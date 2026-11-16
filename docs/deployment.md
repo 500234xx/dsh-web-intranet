@@ -6,10 +6,9 @@
 
 ```bash
 cd deploy
-cp dsh-web.env.example dsh-web.env
-# 编辑 dsh-web.env：对外地址 DSH_PUBLIC_ORIGIN、管理员账号密码等
-docker compose build   # 构建 hub 镜像和实例镜像
-docker compose up -d   # 启动 hub（唯一对外服务）
+cp .env.example .env
+# 编辑 .env：对外地址 DSH_PUBLIC_ORIGIN、管理员账号密码等
+docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务）
 ```
 
 浏览器打开 `DSH_PUBLIC_ORIGIN`（默认 `http://127.0.0.1:8000`）即登录页。
@@ -20,7 +19,7 @@ docker compose up -d   # 启动 hub（唯一对外服务）
 |---|---|---|
 | hub 容器 | `deploy/hub/` | JupyterHub：登录、会话、把 `/user/<用户名>/` 的请求（含 WebSocket）转给该用户的实例 |
 | 实例容器 | `deploy/instance/` | 每用户一个容器，跑 DSH `0.2.2-rc.2`，由 DockerSpawner 创建 |
-| 部署配置 | `deploy/dsh-web.env` | 对外地址、管理员账号、实例资源上限 |
+| 部署配置 | `deploy/.env` | 对外地址、管理员账号、实例资源上限 |
 | 数据 | 两个 docker 卷 | `hub-data`（hub 的用户库和日志）+ 每用户 `dsh-web-<用户名>`（DSH 数据和文件） |
 
 浏览器只访问 hub 的端口；实例在 `dsh-web-internal` 内部网络上，没有对外路由，只能访问 hub。
@@ -31,7 +30,7 @@ docker compose up -d   # 启动 hub（唯一对外服务）
 - 用户的 DSH：`/user/<用户名>/`
 - 未登录访问任何地址都会回到登录页；用户甲的地址只有甲自己能访问（实例里的代理按 hub 会话校验用户名）。
 
-## 配置项（dsh-web.env）
+## 配置项（.env）
 
 | 变量 | 说明 |
 |---|---|

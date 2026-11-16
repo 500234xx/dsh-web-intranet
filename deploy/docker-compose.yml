@@ -5,7 +5,7 @@ services:
   hub:
     build: ./hub
     image: dsh-web-hub:local
-    env_file: dsh-web.env
+    env_file: .env
     environment:
       DSH_INTERNAL_NETWORK: dsh-web-internal
       JUPYTERHUB_API_URL: http://hub:8081/hub/api
@@ -19,12 +19,14 @@ services:
       - internal
     restart: unless-stopped
 
-  # 只负责把实例镜像 build 出来，不作为服务运行：
-  #   docker compose build
+  # 只负责把实例镜像 build 出来：up --build 时会构建它，
+  # 然后以 true 入口立即退出，不作为常驻服务运行
   instance-image:
     build: ./instance
     image: ${DSH_INSTANCE_IMAGE:-dsh-web-instance:0.2.2-rc.2}
-    profiles: ["assets"]
+    pull_policy: build
+    entrypoint: ["true"]
+    restart: "no"
 
 networks:
   # 浏览器到达 hub 的入口

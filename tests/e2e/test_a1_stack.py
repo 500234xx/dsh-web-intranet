@@ -2,7 +2,7 @@
 
 跑法（仓库根目录）：
     pip install pytest requests websocket-client
-    cp deploy/dsh-web.env.example deploy/dsh-web.env   # 改管理员密码等
+    cp deploy/.env.example deploy/.env   # 改管理员密码等
     pytest tests/e2e -x
 
 测试行为全部是外部可见的：HTTP 响应、容器是否运行、数据是否还在。
@@ -132,7 +132,7 @@ def create_native_user(username, password):
 
 @pytest.fixture(scope="session", autouse=True)
 def stack():
-    env = DEPLOY / "dsh-web.env"
+    env = DEPLOY / ".env"
     env.write_text(
         "DSH_PUBLIC_ORIGIN=http://127.0.0.1:8000\n"
         "DSH_PUBLIC_PORT=8000\n"

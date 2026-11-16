@@ -26,7 +26,7 @@ DSH_PID=$!
 # 2. 等启动令牌行 "dsh web: http://...?token=..."
 TOKEN_URL=""
 for _ in $(seq 1 1200); do
-    TOKEN_URL="$(grep -o 'dsh web: http://[^[:space:]]*' /tmp/dsh.log 2>/dev/null | head -1 || true)"
+    TOKEN_URL="$(grep -oE 'dsh web: https?://[^[:space:]]*' /tmp/dsh.log 2>/dev/null | head -1 || true)"
     TOKEN_URL="${TOKEN_URL#dsh web: }"
     if [ -n "${TOKEN_URL}" ]; then break; fi
     if ! kill -0 "${DSH_PID}" 2>/dev/null; then
