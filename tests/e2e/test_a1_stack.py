@@ -1,0 +1,248 @@
+"""A1 端到端测试：真实 Docker + 真实 DSH 镜像 + JupyterHub。
+
+跑法（仓库根目录）：
+    pip install pytest requests websocket-client
+    cp deploy/dsh-web.env.example deploy/dsh-web.env   # 改管理员密码等
+    pytest tests/e2e -x
+
+测试行为全部是外部可见的：HTTP 响应、容器是否运行、数据是否还在。
+"""
+import json
+import os
+import re
+import subprocess
+import time
+import urllib.parse
+import uuid
+from pathlib import Path
+
+import pytest
+import requests
+import websocket
+
+REPO = Path(__file__).resolve().parents[2]
+DEPLOY = REPO / "deploy"
+ORIGIN = "http://127.0.0.1:8000"
+ADMIN = "admin"
+ADMIN_PW = "e2e-admin-pw-1"
+
+USER_B = f"user{uuid.uuid4().hex[:6]}"
+USER_B_PW = "e2e-user-pw-2"
+
+
+def compose(*args, check=True, **kwargs):
+    return subprocess.run(
+        ["docker", "compose", *args],
+        cwd=DEPLOY, check=check, capture_output=True, text=True, **kwargs,
+    )
+
+
+def docker(*args):
+    return subprocess.run(
+        ["docker", *args], check=True, capture_output=True, text=True,
+    ).stdout.strip()
+
+
+def wait_http(url, timeout=120, expect=200):
+    deadline = time.time() + timeout
+    last = None
+    while time.time() < deadline:
+        try:
+            r = requests.get(url, timeout=5, allow_redirects=False)
+            if r.status_code == expect:
+                return r
+            last = f"HTTP {r.status_code}"
+        except Exception as e:
+            last = str(e)
+        time.sleep(1)
+    raise AssertionError(f"{url} 没就绪: {last}")
+
+
+def login(username, password, expect_ok=True):
+    """走真实登录表单（含 _xsrf），返回带会话 cookie 的 Session。"""
+    s = requests.Session()
+    r = s.get(f"{ORIGIN}/hub/login", timeout=10)
+    m = re.search(r'name="_xsrf"[^>]*value="([^"]+)"', r.text) or \
+        re.search(r'value="([^"]+)"[^>]*name="_xsrf"', r.text)
+    assert m, "登录页没有 _xsrf"
+    r = s.post(f"{ORIGIN}/hub/login",
+               data={"_xsrf": m.group(1), "username": username, "password": password},
+               timeout=10, allow_redirects=True)
+    if expect_ok:
+        assert "Invalid username or password" not in r.text and \
+               "login_error" not in r.url, f"登录失败: {r.url}"
+    return s, r
+
+
+def wait_spawned(s, username, timeout=240):
+    """容器被拉起且 standaloneproxy 就绪（DSH 页面可取）。"""
+    # 浏览器里这一步由 spawn-pending 页的 JS 发起，requests 要显式触发
+    xsrf = next((c.value for c in s.cookies if c.name == "_xsrf" and c.path == "/hub/"), "")
+    s.post(f"{ORIGIN}/hub/api/users/{username}/servers/",
+           headers={"X-Xsrftoken": xsrf}, timeout=15)
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        out = docker("ps", "--filter", f"name=dsh-web-{username}",
+                     "--format", "{{.Names}} {{.Status}}")
+        if f"dsh-web-{username} " in out and "Up" in out:
+            return True
+        time.sleep(1)
+    raise AssertionError(f"{username} 的容器没起来")
+
+
+def open_dsh(s, username, timeout=300):
+    """访问 /user/<name>/，跟随 spawn-pending/oauth 跳转，直到拿到 DSH 页面。"""
+    deadline = time.time() + timeout
+    last = ""
+    while time.time() < deadline:
+        r = s.get(f"{ORIGIN}/user/{username}/", timeout=15)
+        last = f"{r.status_code} {r.url}"
+        if r.status_code == 200 and r.url.startswith(f"{ORIGIN}/user/{username}/") \
+           and ("token=" not in r.url) and "spawn" not in r.url:
+            return r
+        if r.status_code in (502, 503) or "starting up" in r.text.lower():
+            time.sleep(2)
+            continue
+        time.sleep(2)
+    raise AssertionError(f"DSH 页面没就绪: {last}")
+
+
+def dsh_api(s, username):
+    """POST DSH 的 /api/settings/describe —— 证明令牌换 cookie、注入转发都通了。"""
+    body = json.dumps({
+        "type": "client-request", "rpcId": "e2e",
+        "method": "settings/describe", "payload": {"args": {}},
+    })
+    return s.post(f"{ORIGIN}/user/{username}/api/settings/describe",
+                  data=body,
+                  headers={"content-type": "application/json"}, timeout=15)
+
+
+def create_native_user(username, password):
+    """直接向 hub 库写 NativeAuthenticator 的用户行（等价管理员建号）。"""
+    script = (
+        "import sqlite3, bcrypt; "
+        "c = sqlite3.connect('/srv/jupyterhub/jupyterhub.sqlite'); "
+        f"h = bcrypt.hashpw('{password}'.encode(), bcrypt.gensalt()); "
+        f"c.execute(\"insert into users_info (username,password,is_authorized) "
+        f"values ('{username}', ?, 1)\", (h,)); c.commit(); c.close()"
+    )
+    compose("exec", "-T", "hub", "python", "-c", script)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def stack():
+    env = DEPLOY / "dsh-web.env"
+    env.write_text(
+        "DSH_PUBLIC_ORIGIN=http://127.0.0.1:8000\n"
+        "DSH_PUBLIC_PORT=8000\n"
+        f"DSH_ADMIN_USER={ADMIN}\nDSH_ADMIN_PASSWORD={ADMIN_PW}\n"
+        "DSH_INSTANCE_IMAGE=dsh-web-instance:0.2.2-rc.2\n"
+        "DSH_INSTANCE_CPU_LIMIT=2\nDSH_INSTANCE_MEM_LIMIT=4g\n"
+    )
+    compose("build")
+    compose("up", "-d", "hub")
+    wait_http(f"{ORIGIN}/hub/login", timeout=180)
+    yield
+    # 留下现场供人工查；人工清理用 docker compose down -v && docker volume rm ...
+
+
+def test_unauthenticated_sees_login_only():
+    r = requests.get(ORIGIN, timeout=10)
+    assert urllib.parse.urlparse(r.url).path == "/hub/login"
+    r = requests.get(f"{ORIGIN}/user/{ADMIN}/", timeout=10, allow_redirects=True)
+    assert "/hub/login" in r.url or "oauth2/authorize" in r.url
+
+
+def test_bad_login_shows_error():
+    _, r = login(ADMIN, "wrong-password", expect_ok=False)
+    assert "Invalid username or password" in r.text or "password" in r.text.lower()
+
+
+def test_login_lands_on_own_dsh():
+    s, _ = login(ADMIN, ADMIN_PW)
+    wait_spawned(s, ADMIN)
+    r = open_dsh(s, ADMIN)
+    # 令牌不出现在地址栏
+    assert "token=" not in r.url
+    assert r.url.startswith(f"{ORIGIN}/user/{ADMIN}/")
+    resp = dsh_api(s, ADMIN)
+    assert resp.status_code == 200
+    assert json.loads(resp.text)["type"] == "server-response"
+
+
+def test_websocket_remote_mux(s=None):
+    s, _ = login(ADMIN, ADMIN_PW)
+    wait_spawned(s, ADMIN)
+    open_dsh(s, ADMIN)
+    cookies = "; ".join(f"{c.name}={c.value}" for c in s.cookies)
+    ws = websocket.create_connection(
+        f"ws://127.0.0.1:8000/user/{ADMIN}/api/remote.mux",
+        header={"Cookie": cookies}, timeout=15,
+    )
+    ws.close()
+
+
+def test_second_browser_same_instance():
+    s1, _ = login(ADMIN, ADMIN_PW)
+    wait_spawned(s1, ADMIN)
+    open_dsh(s1, ADMIN)
+    cid1 = docker("ps", "-q", "--filter", f"name=dsh-web-{ADMIN}")
+    s2, _ = login(ADMIN, ADMIN_PW)
+    open_dsh(s2, ADMIN)
+    cid2 = docker("ps", "-q", "--filter", f"name=dsh-web-{ADMIN}")
+    assert cid1 == cid2
+
+
+def test_fresh_user_isolated_and_denied_cross_user():
+    create_native_user(USER_B, USER_B_PW)
+    sb, _ = login(USER_B, USER_B_PW)
+    wait_spawned(sb, USER_B)          # 空数据卷首次启动
+    open_dsh(sb, USER_B)
+    assert dsh_api(sb, USER_B).status_code == 200
+    # B 改地址去 admin：被拒
+    r = sb.get(f"{ORIGIN}/user/{ADMIN}/", timeout=15)
+    assert r.status_code in (403, 404)
+    resp = sb.post(f"{ORIGIN}/user/{ADMIN}/api/settings/describe",
+                   data="{}", timeout=15)
+    assert resp.status_code in (403, 404)
+
+
+def test_data_survives_container_recreate():
+    s, _ = login(ADMIN, ADMIN_PW)
+    wait_spawned(s, ADMIN)
+    open_dsh(s, ADMIN)
+    docker("exec", f"dsh-web-{ADMIN}", "touch", "/home/dsh/e2e-marker")
+    docker("rm", "-f", f"dsh-web-{ADMIN}")
+    # 等 hub 探测到容器消失并拆掉 CHP 路由，否则登录跳转会挂死
+    for _ in range(60):
+        try:
+            r = requests.get(f"{ORIGIN}/user/{ADMIN}/", timeout=5,
+                             allow_redirects=False)
+            if r.status_code in (301, 302, 303, 502):
+                break
+        except requests.exceptions.RequestException:
+            pass
+        time.sleep(1)
+    # 重新登录拉起
+    s2, _ = login(ADMIN, ADMIN_PW)
+    wait_spawned(s2, ADMIN)
+    open_dsh(s2, ADMIN)
+    assert docker("exec", f"dsh-web-{ADMIN}", "cat", "/home/dsh/e2e-marker") == ""
+
+
+def test_logout_and_login_records_on_host():
+    s, _ = login(ADMIN, ADMIN_PW)
+    s.get(f"{ORIGIN}/hub/logout", timeout=10)
+    r2 = s.get(f"{ORIGIN}/", timeout=10)
+    assert "/hub/login" in r2.url
+    hub = docker("ps", "--format", "{{.Names}}",
+                 "--filter", "name=dsh-web-hub")
+    assert hub, "hub 容器不在"
+    out = docker("exec", hub.split()[0], "test", "-f",
+                 "/srv/jupyterhub/logs/hub.log")  # 退出码非 0 会抛
+    # 文件存在且有登录/拉起记录
+    content = subprocess.run(
+        ["docker", "exec", hub.split()[0], "cat", "/srv/jupyterhub/logs/hub.log"],
+        capture_output=True, text=True).stdout
+    assert re.search(r"(?:login|spawn|Spawn)", content), "hub.log 里没有登录/拉起记录"

@@ -1,0 +1,39 @@
+name: dsh-web
+
+services:
+  # 唯一对外服务：JupyterHub（登录、把请求转给各用户的实例）。
+  hub:
+    build: ./hub
+    image: dsh-web-hub:local
+    env_file: dsh-web.env
+    environment:
+      DSH_INTERNAL_NETWORK: dsh-web-internal
+      JUPYTERHUB_API_URL: http://hub:8081/hub/api
+    ports:
+      - "${DSH_PUBLIC_PORT:-8000}:8000"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - hub-data:/srv/jupyterhub
+    networks:
+      - front
+      - internal
+    restart: unless-stopped
+
+  # 只负责把实例镜像 build 出来，不作为服务运行：
+  #   docker compose build
+  instance-image:
+    build: ./instance
+    image: ${DSH_INSTANCE_IMAGE:-dsh-web-instance:0.2.2-rc.2}
+    profiles: ["assets"]
+
+networks:
+  # 浏览器到达 hub 的入口
+  front:
+  # 实例只挂这张网：internal 网络没有出站路由，实例只能访问 hub
+  internal:
+    name: dsh-web-internal
+    internal: true
+
+volumes:
+  # hub 的用户库（SQLite）和日志；用户数据卷由 DockerSpawner 按用户创建
+  hub-data:
