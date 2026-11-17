@@ -127,6 +127,8 @@ def test_client_entry_in_boot_graph(stack):
                "/tmp/cases.mjs", "/tmp/served.js")
     finally:
         Path(served).unlink(missing_ok=True)
+        docker("exec", f"dsh-web-{ADMIN}", "rm", "-f",
+               "/tmp/cases.mjs", "/tmp/served.js")
 
 
 def test_plugin_survives_instance_recreate(stack):
@@ -188,7 +190,7 @@ def test_empty_plugin_list_uninstalls(stack):
         # 在容器内以空名单直接跑预装脚本（等价于下次启动的效果；
         # exec 环境没有 start.sh 的 DSH_HOME/HOME，显式带上——pnpm
         # store 路径按 HOME 解析，HOME 错了 remove 会失败）
-        docker("exec", f"dsh-web-{ADMIN}", "env",
+        docker("exec", "-u", "dsh", f"dsh-web-{ADMIN}", "env",
                "DSH_PLUGINS=", "DSH_HOME=/home/dsh/.dsh",
                "HOME=/home/dsh",
                "sh", "/opt/dsh-web/preinstall-plugins.sh")
@@ -201,7 +203,7 @@ def test_empty_plugin_list_uninstalls(stack):
         assert "dsh-web-sample" not in out, "安装记录没清掉"
     finally:
         # 恢复：按默认名单重装，避免影响同栈其他用例
-        docker("exec", f"dsh-web-{ADMIN}", "env",
+        docker("exec", "-u", "dsh", f"dsh-web-{ADMIN}", "env",
                "DSH_PLUGINS=dsh-web-sample", "DSH_HOME=/home/dsh/.dsh",
                "HOME=/home/dsh",
                "sh", "/opt/dsh-web/preinstall-plugins.sh")

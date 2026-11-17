@@ -2,9 +2,11 @@
 
 实例镜像在 `/opt/dsh-plugins/` 下带插件目录；**预装哪些由部署配置
 `DSH_PLUGINS` 名单决定**（`.env`，空格分隔的目录名）。`deploy/instance/
-start.sh` 启动时按名单把每项 `dsh plugin --profile web add -w file://<dir>`
-装进实例的 `web` profile（profile 是 pnpm workspace，`-w` 是写入
-workspace 根所必需）。安装记录写在 `$DSH_HOME/.deploy-plugins`：
+start.sh` 启动时调用 `deploy/instance/preinstall-plugins.sh`，按名单把
+每项 `dsh plugin --profile web add -w file://<dir>` 装进实例的 `web`
+profile（profile 是 pnpm workspace，`-w` 是写入 workspace 根所必需；
+脚本独立成文件便于 e2e 直接调用验证）。安装记录写在
+`$DSH_HOME/.deploy-plugins`：
 
 - profile 在持久卷上，重复启动幂等，不重复安装；
 - 从 `DSH_PLUGINS` 名单移除某插件后，下次启动按记录 `dsh plugin
