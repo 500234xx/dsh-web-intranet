@@ -32,7 +32,7 @@ c.JupyterHub.template_paths = [
 ]
 c.JupyterHub.authenticator_class = IntranetAuthenticator
 # 不用内置 admin 角色：它带 access:servers，管理员能进别人的 DSH。
-# intranet-admin 管账号、管实例启停，但没有访问他人服务器的权限。
+# intranet-admin 只管账号（建号/启停用/改密），没有访问他人服务器的权限。
 # （启停用保护也按这个角色判断，见 intranet_auth.py）
 ADMIN_ROLE = "intranet-admin"
 c.Authenticator.admin_users = set()

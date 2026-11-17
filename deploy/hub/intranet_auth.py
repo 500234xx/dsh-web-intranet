@@ -144,17 +144,23 @@ class AdminToggleAuthorizationHandler(LocalBase):
 
     @admin_users_scope
     async def post(self, slug):
+        # 管理页列的是 UserInfo；orm.User 要到首次登录才创建，
+        # 已建号未登录的用户也要能停用/启用——先查 UserInfo
+        user_info = self.authenticator.get_user(slug)
         orm_user = self.db.query(orm.User).filter_by(name=slug).first()
-        if orm_user is None:
+        if user_info is None and orm_user is None:
             self.send_error(404)
             return
-        if any(r.name == "intranet-admin" for r in orm_user.roles):
+        if orm_user is not None and any(
+            r.name == "intranet-admin" for r in orm_user.roles
+        ):
             # 管理员不可被停用（防止把自己锁在门外）
             self.set_status(403)
             self.finish("管理员账号不可停用")
             return
         UserInfo.change_authorization(self.db, slug)
         user_info = self.authenticator.get_user(slug)
+        # 未登录过的用户没有 spawner/cookie/token 可清，只翻授权标志
         if user_info is not None and not user_info.is_authorized:
             user = self.users.get(slug)
             if user is not None:

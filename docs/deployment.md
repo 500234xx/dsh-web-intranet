@@ -113,15 +113,16 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
   等于能以该用户身份登录——这是密码重置的固有能力（管理员本来就
   控制宿主机、数据卷和 hub 数据库，物理上总能看到全部数据）；
   "看不到别人对话和文件"指的是**页面接口层面**（服务端 403/404），
-  不承诺挡住有主机权限的管理员。hub 日志记录每次改密请求。
+  不承诺挡住有主机权限的管理员。hub 访问日志记录每次改密请求（URI/用户名/IP，非独立审计条目）。
 
 管理员同时有自己的 DSH；管理账号用的是自建 `intranet-admin` 角色而不是
 JupyterHub 内置 `admin` 角色——后者含 `access:servers`，能进任何人的
 实例。管理员看不到、也打不开其他用户的对话和文件（服务端返回 403/404）。
 启动时会撤销历史遗留的 admin 角色授予和 `users.admin` 标志位。
 
-注意：JupyterHub 自带的 `/hub/admin` 页面里"Add Users"建的账号没有
-密码、登不进系统，建号请走 `/hub/authorize` 的表单。
+注意：JupyterHub 自带的 `/hub/admin` 页面对 intranet-admin 不可见
+（需要 `admin-ui` scope，刻意没给）；即使可见，那里 "Add Users"
+建的账号没有密码、登不进系统。建号请走 `/hub/authorize` 的表单。
 
 ## 已知边界
 

@@ -36,12 +36,21 @@ def xsrf_of(session):
 
 
 def create_via_admin_page(admin_session, username, password):
-    """管理员在 /hub/authorize 的表单上建号（POST /hub/create-user）。"""
-    xsrf = xsrf_of(admin_session)
+    """像浏览器一样提交建号表单：GET 页面解析 form 的 action 和
+    隐藏 _xsrf，再 POST 回去——模板写错 action/字段名这里会抓到。"""
+    page = admin_session.get(f"{ORIGIN}/hub/authorize", timeout=15)
+    m = re.search(
+        r'<form[^>]*action="([^"]*create-user[^"]*)"[^>]*>(.*?)</form>',
+        page.text, re.S)
+    assert m, "管理页缺建号表单"
+    action, body = m.groups()
+    xsrf = re.search(r'name="_xsrf"[^>]*value="([^"]+)"', body)
+    assert xsrf, "建号表单缺 _xsrf 隐藏字段"
+    url = action if action.startswith("http") else f"{ORIGIN}{action}"
     return admin_session.post(
-        f"{ORIGIN}/hub/create-user",
+        url,
         data={
-            "_xsrf": xsrf,
+            "_xsrf": xsrf.group(1),
             "username": username,
             "password": password,
             "password_confirm": password,
@@ -132,6 +141,22 @@ def test_admin_page_lists_users_and_denies_normal_user():
 def test_admin_created_user_can_login(managed):
     s, r = login(USER_C, USER_C_PW)
     assert f"/user/{USER_C}/" in r.url or r.url.startswith(f"{ORIGIN}/hub/")
+
+
+def test_toggle_user_never_logged_in():
+    """已建号但从未登录（orm.User 还没创建）的用户也能停用/启用。"""
+    sa, _ = login(ADMIN, ADMIN_PW)
+    fresh = f"fresh{uuid.uuid4().hex[:5]}"
+    r = create_via_admin_page(sa, fresh, USER_C_PW)
+    assert r.status_code == 200
+    r = toggle(sa, fresh)     # 停用：不能因 orm.User 不存在而 404
+    assert r.status_code == 200
+    row = _row(sa.get(f"{ORIGIN}/hub/authorize", timeout=15).text, fresh)
+    assert ">No<" in row, f"未登录用户停用后行状态没翻: {row[:300]}"
+    r = toggle(sa, fresh)     # 再启用
+    assert r.status_code == 200
+    row = _row(sa.get(f"{ORIGIN}/hub/authorize", timeout=15).text, fresh)
+    assert ">Yes<" in row, f"未登录用户启用后行状态没翻: {row[:300]}"
 
 
 def test_disable_stops_instance_revokes_session_blocks_login(managed):
