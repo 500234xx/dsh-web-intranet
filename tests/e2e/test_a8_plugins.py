@@ -10,7 +10,10 @@
 
 import json
 import re
+import subprocess
+import tempfile
 import time
+from pathlib import Path
 
 import pytest
 import requests
@@ -18,6 +21,7 @@ import requests
 from test_a1_stack import ADMIN, ADMIN_PW, ORIGIN, docker, login, stack, wait_spawned
 
 PING_PATH = "api/dsh-web-sample/ping"
+E2E_DIR = Path(__file__).resolve().parent
 
 
 def _open_dsh(s, username):
@@ -74,6 +78,15 @@ def test_authed_backend_route(stack):
     r = requests.get(f"{ORIGIN}/user/{ADMIN}/{PING_PATH}",
                      timeout=10, allow_redirects=False)
     assert r.status_code in (302, 401, 403), f"未登录应被拒: {r.status_code}"
+    # 容器内直连 DSH 端口、不带任何凭据：路由自己的鉴权必须拒绝——
+    # hub 拦不到这层，是路由丢鉴权时唯一会响的报警
+    r = docker(
+        "exec", f"dsh-web-{ADMIN}",
+        "node", "-e",
+        "fetch('http://127.0.0.1:3080/api/dsh-web-sample/ping')"
+        ".then(r=>console.log(r.status))",
+    )
+    assert r.strip() == "401", f"容器内无凭据直连应 401: {r!r}"
     r = s.get(f"{ORIGIN}/user/{ADMIN}/{PING_PATH}", timeout=10)
     assert r.status_code == 200, f"登录请求被拒: {r.status_code} {r.text[:200]}"
     body = r.json()
@@ -100,6 +113,22 @@ def test_client_entry_in_boot_graph(stack):
     assert r.status_code == 200, f"client.js 取不回: {r.status_code}"
     assert "sidebar.panellist" in r.text, "client.js 没注册侧栏入口"
     assert PING_PATH in r.text, "client.js 没指向后端路由"
+    # 服务端下发的模块必须按 __ModuleLoader__.load 工厂协议打包——
+    # 在 fake loader/ctx 下执行真实下发字节，断言入口和面板真正注册
+    # （原始 CJS 会被原样下发但浏览器执行即抛错，文本断言查不出来）
+    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
+        f.write(r.text)
+        served = f.name
+    try:
+        p = subprocess.run(
+            ["node", str(E2E_DIR / "client_module_cases.mjs"), served],
+            capture_output=True, text=True, timeout=30,
+        )
+        assert p.returncode == 0, (
+            f"下发模块未按模块协议执行:\n{p.stdout}\n{p.stderr}"
+        )
+    finally:
+        Path(served).unlink(missing_ok=True)
 
 
 def test_plugin_survives_instance_recreate(stack):

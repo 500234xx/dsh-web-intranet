@@ -158,28 +158,41 @@ fs.writeFileSync(
 );
 NODE
 
-# 0.5 预装插件：/opt/dsh-plugins 下每个目录 dsh plugin add 进 web profile，
-# 用户实例启动即装好。安装记录写在 $DSH_HOME/.deploy-plugins；镜像里
-# 移除的插件下次启动按记录卸载。profile 在持久卷上，重复启动是幂等的。
+# 0.5 预装插件：部署配置的 DSH_PLUGINS 名单（空格分隔，名字对应
+# /opt/dsh-plugins 下的目录）逐项 dsh plugin add 进 web profile，用户
+# 实例启动即装好。安装记录写在 $DSH_HOME/.deploy-plugins；名单里移除
+# 的插件下次启动按记录卸载。profile 在持久卷上，重复启动是幂等的。
+# 注意 pnpm file: 依赖是安装时拷贝的：插件内容变了要重装，否则卷里
+# 留着旧拷贝——按安装记录和目录差异决定是否重装。
 PLUGIN_LIST="$DSH_HOME/.deploy-plugins"
 touch "$PLUGIN_LIST"
-for _d in /opt/dsh-plugins/*/; do
-    [ -d "$_d" ] || continue
-    _pkg="$(basename "$_d")"
-    if ! grep -qxF "$_pkg" "$PLUGIN_LIST"; then
-        echo "[dsh-web] 安装预装插件 ${_pkg}"
-        if dsh plugin --profile web add -w "file://${_d}"; then
-            echo "$_pkg" >> "$PLUGIN_LIST"
-        else
-            echo "[dsh-web] 插件 ${_pkg} 安装失败（跳过）" >&2
-        fi
+: "${DSH_PLUGINS:=dsh-web-sample}"
+for _pkg in $DSH_PLUGINS; do
+    _d="/opt/dsh-plugins/${_pkg}"
+    if [ ! -d "$_d" ]; then
+        echo "[dsh-web] 预装插件 ${_pkg} 不在镜像里（跳过）" >&2
+        continue
+    fi
+    _installed="$DSH_HOME/profiles/web/node_modules/${_pkg}"
+    if grep -qxF "$_pkg" "$PLUGIN_LIST" \
+        && diff -r -q "$_d" "$_installed" >/dev/null 2>&1; then
+        continue
+    fi
+    echo "[dsh-web] 安装/更新预装插件 ${_pkg}"
+    if dsh plugin --profile web add -w "file://${_d}/"; then
+        grep -qxF "$_pkg" "$PLUGIN_LIST" || echo "$_pkg" >> "$PLUGIN_LIST"
+    else
+        echo "[dsh-web] 插件 ${_pkg} 安装失败（跳过）" >&2
     fi
 done
 while IFS= read -r _pkg; do
-    [ -n "$_pkg" ] && [ ! -d "/opt/dsh-plugins/${_pkg}" ] || continue
+    [ -n "$_pkg" ] || continue
+    case " $DSH_PLUGINS " in *" $_pkg "*) continue;; esac
     echo "[dsh-web] 卸载已移除的插件 ${_pkg}"
     dsh plugin --profile web remove "$_pkg" || true
-    grep -vxF "$_pkg" "$PLUGIN_LIST" > "$PLUGIN_LIST.tmp" && mv "$PLUGIN_LIST.tmp" "$PLUGIN_LIST"
+    # grep 无匹配返回 1：记录里最后一项被移除时也要清空文件
+    grep -vxF "$_pkg" "$PLUGIN_LIST" > "$PLUGIN_LIST.tmp" || true
+    mv "$PLUGIN_LIST.tmp" "$PLUGIN_LIST"
 done < "$PLUGIN_LIST"
 unset _d _pkg
 
