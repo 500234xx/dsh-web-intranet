@@ -138,8 +138,12 @@ def test_principal_and_inspectors(admin):
 
 
 def test_disabled_user_kept_but_not_selectable(admin):
-    """停用用户保留在数据里，但不能再被选为新角色。"""
+    """停用用户保留在数据里，但不能再被选为新角色；已拿的平台
+    会话也立即失效（whoami 回查 hub 授权状态）。"""
     did = _dept_id(admin, DEPT2)
+    # U2 先拿到平台会话（停用前），后面验证停用后它立即失效
+    su, _ = login(U2, PW)
+    assert _browser_login(su).status_code == 200
     # U2 已是 dept head；把 U2 在 hub 侧停用
     r = toggle(admin, U2)
     assert r.status_code == 200
@@ -159,6 +163,9 @@ def test_disabled_user_kept_but_not_selectable(admin):
         r = admin.put(f"{P}/api/admin/users/ghost-x/department",
                       json={"dept_id": did}, timeout=15)
         assert r.status_code == 404
+        # 停用前的平台会话：whoami 回查授权状态后立即 401
+        r = su.get(f"{P}/api/whoami", timeout=15)
+        assert r.status_code == 401, f"停用用户的平台会话仍有效: {r.status_code}"
     finally:
         toggle(admin, U2)  # 恢复启用，不污染后续用例
 

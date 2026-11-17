@@ -85,6 +85,12 @@ def whoami(request: Request):
         return {"username": name, "source": "instance"}
     name = _browser_user(request)
     if name:
+        # 签名 cookie 在 24h 内自证有效：回查 hub 授权状态，被停用
+        # 的账号会话立即失效（与 A4 停用语义一致）
+        if not _users_directory().get(name, False):
+            return JSONResponse(
+                {"error": "account disabled"}, status_code=401
+            )
         _seen_user(name, "browser")
         return {"username": name, "source": "browser"}
     return JSONResponse(
