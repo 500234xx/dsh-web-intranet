@@ -132,22 +132,26 @@ class AdminCreateUserHandler(LocalBase):
 
 
 class AdminToggleAuthorizationHandler(LocalBase):
-    """GET /hub/authorize/<用户>：翻转授权状态。
+    """POST /hub/authorize/<用户>：翻转授权状态。
 
     停用不是只改标志位——要求"已登录立刻失效、实例立刻停止"，所以
     用户被停用后要停掉 spawner、轮换 cookie_id（浏览器登录态就是
     这个值，换掉所有已发 cookie 全部作废）并删掉 api_tokens。
     管理员的授权不翻转，防止把自己锁在门外。
+    用 POST+xsrf 而不是 NativeAuthenticator 自带的 GET：停用是有
+    副作用的破坏性动作，GET 可能被预取/csrf 触发。
     """
 
     @admin_users_scope
-    async def get(self, slug):
+    async def post(self, slug):
         orm_user = self.db.query(orm.User).filter_by(name=slug).first()
-        if orm_user is not None and any(
-            r.name == "intranet-admin" for r in orm_user.roles
-        ):
+        if orm_user is None:
+            self.send_error(404)
+            return
+        if any(r.name == "intranet-admin" for r in orm_user.roles):
             # 管理员不可被停用（防止把自己锁在门外）
-            self.redirect(self.hub.base_url + "authorize")
+            self.set_status(403)
+            self.finish("管理员账号不可停用")
             return
         UserInfo.change_authorization(self.db, slug)
         user_info = self.authenticator.get_user(slug)

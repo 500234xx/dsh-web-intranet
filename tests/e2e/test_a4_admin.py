@@ -1,11 +1,12 @@
 """A4 端到端测试：管理员管理账号。
 
 管理页是 NativeAuthenticator 的 /hub/authorize（加了"新建用户"表单的定制
-模板），建号走 POST /hub/create-user，启停用走 GET /hub/authorize/<用户>
-（停用同时停实例、吊销该用户全部会话令牌），改密走自带的
+模板），建号走 POST /hub/create-user，启停用走 POST /hub/authorize/<用户>
+（带 _xsrf；停用同时停实例、吊销该用户全部会话令牌），改密走自带的
 /hub/change-password/<用户>。
 断言的都是浏览器侧可见行为。
 """
+import re
 import time
 import uuid
 
@@ -50,7 +51,27 @@ def create_via_admin_page(admin_session, username, password):
 
 
 def toggle(admin_session, username):
-    return admin_session.get(f"{ORIGIN}/hub/authorize/{username}", timeout=30)
+    """POST 翻转授权（带 _xsrf）。"""
+    return admin_session.post(
+        f"{ORIGIN}/hub/authorize/{username}",
+        data={"_xsrf": xsrf_of(admin_session)},
+        timeout=30,
+    )
+
+
+@pytest.fixture(scope="module")
+def managed(stack):  # noqa: F811
+    """经管理员页面建一个普通用户；需要它的测试不依赖执行顺序。"""
+    sa, _ = login(ADMIN, ADMIN_PW)
+    create_via_admin_page(sa, USER_C, USER_C_PW)
+    return USER_C
+
+
+def _row(page_html, username):
+    """取用户行文本（含启用状态和操作按钮）。"""
+    m = re.search(r"<tr[^>]*id=%s[^>]*>.*?</tr>" % re.escape(username),
+                  page_html, re.S)
+    return m.group(0) if m else ""
 
 
 def wait_container_gone(username, timeout=30):
@@ -82,9 +103,17 @@ def test_admin_page_lists_users_and_denies_normal_user():
     r = sa.get(f"{ORIGIN}/hub/authorize", timeout=15)
     assert r.status_code == 200
     assert ADMIN in r.text
+    # 建号表单在页面上真实存在（字段名与 action 错了这里会抓出来）
+    assert 'name="username"' in r.text and 'name="password"' in r.text \
+        and "create-user" in r.text, "管理页缺新建用户表单"
     # 普通用户直接访问管理页被拒（权限在后端判断，不是靠藏入口）；
     # 先用管理员建一个确实存在普通用户
     create_via_admin_page(sa, USER_C, USER_C_PW)
+    # 列表行显示新用户且启用状态为 Yes，翻转按钮是 POST 表单
+    r = sa.get(f"{ORIGIN}/hub/authorize", timeout=15)
+    row = _row(r.text, USER_C)
+    assert row and ">Yes<" in row, f"新用户行缺/状态不对: {row[:300]}"
+    assert 'method="post"' in row and "_xsrf" in row, "启停用不是 POST 表单"
     su, _ = login(USER_C, USER_C_PW)
     r = su.get(f"{ORIGIN}/hub/authorize", timeout=15)
     assert r.status_code == 403
@@ -94,15 +123,18 @@ def test_admin_page_lists_users_and_denies_normal_user():
                       "password": "x", "password_confirm": "x"},
                 timeout=15)
     assert r.status_code == 403
+    # 非管理员直接 POST 启停用同样被拒
+    r = su.post(f"{ORIGIN}/hub/authorize/{USER_C}",
+                data={"_xsrf": xsrf_of(su)}, timeout=15)
+    assert r.status_code == 403
 
 
-def test_admin_created_user_can_login():
-    # USER_C 由上一条测试建出（同一会话内顺序执行）
+def test_admin_created_user_can_login(managed):
     s, r = login(USER_C, USER_C_PW)
     assert f"/user/{USER_C}/" in r.url or r.url.startswith(f"{ORIGIN}/hub/")
 
 
-def test_disable_stops_instance_revokes_session_blocks_login():
+def test_disable_stops_instance_revokes_session_blocks_login(managed):
     # 先把 USER_C 的实例跑起来、写个标记文件
     su, _ = login(USER_C, USER_C_PW)
     wait_spawned(su, USER_C)
@@ -110,8 +142,26 @@ def test_disable_stops_instance_revokes_session_blocks_login():
     docker("exec", f"dsh-web-{USER_C}", "touch", "/home/dsh/e2e-a4-marker")
 
     sa, _ = login(ADMIN, ADMIN_PW)
+    # GET 不再翻转状态（破坏性动作只走 POST）
+    r = sa.get(f"{ORIGIN}/hub/authorize/{USER_C}", timeout=15)
+    assert r.status_code in (403, 404, 405)
+    # 缺 _xsrf 的 POST 被拒
+    r = sa.post(f"{ORIGIN}/hub/authorize/{USER_C}", timeout=15)
+    assert r.status_code == 403
+    # 不存在的用户返回 404 而不是 500
+    r = sa.post(f"{ORIGIN}/hub/authorize/ghost-{uuid.uuid4().hex[:4]}",
+                data={"_xsrf": xsrf_of(sa)}, timeout=15)
+    assert r.status_code == 404
+    # 管理员自己不可被停用
+    r = sa.post(f"{ORIGIN}/hub/authorize/{ADMIN}",
+                data={"_xsrf": xsrf_of(sa)}, timeout=15)
+    assert r.status_code == 403 and "不可停用" in r.content.decode("utf-8")
+
     r = toggle(sa, USER_C)
     assert r.status_code == 200
+    # 管理页上该行状态翻成 No
+    row = _row(sa.get(f"{ORIGIN}/hub/authorize", timeout=15).text, USER_C)
+    assert ">No<" in row, f"停用后行状态没翻: {row[:300]}"
 
     # 实例立刻停止（remove=True → 容器消失）
     wait_container_gone(USER_C)
@@ -123,10 +173,12 @@ def test_disable_stops_instance_revokes_session_blocks_login():
     assert "/hub/login" in r.url or "Invalid" in r.text
 
 
-def test_enable_restores_login_and_data():
+def test_enable_restores_login_and_data(managed):
     sa, _ = login(ADMIN, ADMIN_PW)
     r = toggle(sa, USER_C)          # 翻转回 authorized
     assert r.status_code == 200
+    row = _row(sa.get(f"{ORIGIN}/hub/authorize", timeout=15).text, USER_C)
+    assert ">Yes<" in row, f"重新启用后行状态没翻: {row[:300]}"
     su, _ = login(USER_C, USER_C_PW)
     wait_spawned(su, USER_C)
     open_dsh(su, USER_C)
@@ -134,12 +186,15 @@ def test_enable_restores_login_and_data():
     assert "e2e-a4-marker" in out
 
 
-def test_admin_resets_password():
+def test_admin_resets_password(managed):
+    # 用独立用户，不碰其他测试共享的 managed 账号（改完旧密码失效）
     sa, _ = login(ADMIN, ADMIN_PW)
+    user_d = f"userd{uuid.uuid4().hex[:5]}"
+    create_via_admin_page(sa, user_d, USER_C_PW)
     # 先取改密页拿 xsrf cookie，再 POST
-    sa.get(f"{ORIGIN}/hub/change-password/{USER_C}", timeout=15)
+    sa.get(f"{ORIGIN}/hub/change-password/{user_d}", timeout=15)
     r = sa.post(
-        f"{ORIGIN}/hub/change-password/{USER_C}",
+        f"{ORIGIN}/hub/change-password/{user_d}",
         data={
             "_xsrf": xsrf_of(sa),
             "new_password": USER_C_PW2,
@@ -148,22 +203,28 @@ def test_admin_resets_password():
         timeout=15,
     )
     assert r.status_code == 200
-    _, r = login(USER_C, USER_C_PW, expect_ok=False)
+    _, r = login(user_d, USER_C_PW, expect_ok=False)
     assert "/hub/login" in r.url or "Invalid" in r.text
-    s, _ = login(USER_C, USER_C_PW2)
+    s, _ = login(user_d, USER_C_PW2)
 
 
-def test_admin_cannot_open_other_users_dsh():
+def test_admin_cannot_open_other_users_dsh(managed):
+    su, _ = login(USER_C, USER_C_PW)
+    wait_spawned(su, USER_C)   # 用本人会话把实例跑起来
     sa, _ = login(ADMIN, ADMIN_PW)
-    wait_spawned(sa, USER_C)   # 确保 USER_C 实例在跑（管理员可代为拉起）
     r = sa.get(f"{ORIGIN}/user/{USER_C}/", timeout=15, allow_redirects=True)
+    assert r.status_code in (403, 404)
+    # 也不能代管他人实例生命周期（没有 admin:servers；
+    # JupyterHub 对无权资源回 404 不暴露存在性）
+    r = sa.post(f"{ORIGIN}/hub/api/users/{USER_C}/servers/",
+                headers={"X-XSRFToken": xsrf_of(sa)}, timeout=15)
     assert r.status_code in (403, 404)
 
 
 def test_admin_cannot_unauthorize_self():
     sa, _ = login(ADMIN, ADMIN_PW)
     r = toggle(sa, ADMIN)
-    assert r.status_code == 200
+    assert r.status_code == 403
     # 管理员仍是 authorized——还能登录
     sa2, _ = login(ADMIN, ADMIN_PW)
     r = sa2.get(f"{ORIGIN}/hub/authorize", timeout=15)

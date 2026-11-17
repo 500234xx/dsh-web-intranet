@@ -39,16 +39,13 @@ c.Authenticator.admin_users = set()
 c.JupyterHub.load_roles = [
     {
         "name": ADMIN_ROLE,
-        "description": "账号管理员：建号、启停用、改密、管实例启停；"
+        "description": "账号管理员：建号、启停用、改密；"
         "看不到别人的对话和文件",
         "scopes": [
-            "admin:users",     # 账号管理页（authorize/create-user/change-password）
-            "admin:servers",   # 停用用户时停掉其实例、代管生命周期
-            "list:users",      # 管理页用户列表
-            "read:users",
-            "read:servers",    # 管理页看实例运行状态
-            "admin-ui",        # /hub/admin 界面
-            "users:activity",  # 管理页"最近活跃"列
+            # 账号管理页（authorize/create-user/change-password）只需
+            # admin:users；停实例走 hub 内部 API 不经 scope；管理员管
+            # 他人实例生命周期不在本票范围
+            "admin:users",
         ],
         "users": [ADMIN_USER],
     }
