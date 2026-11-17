@@ -104,7 +104,8 @@ def test_patch_carries_first_run_suppression(stack):
                  "/tmp/dsh-admin.patch.yml")
     patch = json.loads(out)
     gen = next(e for e in patch if e.get("id") == "ui-settings-general")
-    assert gen["config"]["welcomeNoticeVersion"] == "9999-12-31.1"
+    # 抑制值必须等于包内当前 WELCOME_NOTICE_VERSION，不等于会照弹
+    assert gen["config"]["welcomeNoticeVersion"] == "2026-09-28.1"
     disabled = {e["id"] for e in patch if e.get("disabled") is True}
     for must in ("deepseek-account", "web-search-deepseek", "otel",
                  "message-feedback", "ui-plugin-manager", "schedule",
