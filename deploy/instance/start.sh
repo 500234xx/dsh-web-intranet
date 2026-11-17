@@ -137,6 +137,12 @@ const adminPatch = [
       'schedule', 'ui-schedule',
       'ui-brand-official',
     ].map((id) => ({ id, disabled: true })),
+    // 封死用户自配 MCP：--patch 是最后一层，Settings 拒写被更高层
+    // 覆盖的值；运行时 dsh-web-mcp 还会持续清空 config.servers（P3）
+    {
+      id: 'mcp-manager',
+      config: { servers: {} },
+    },
     // 首次打开的"预览提示"：welcomeNoticeVersion 与当前版本精确相等
     // 才视为已读——写死一个超大版本号反而会一直弹。值必须等于
     // dsh-client-ui-settings-models 的 WELCOME_NOTICE_VERSION，

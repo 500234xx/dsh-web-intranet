@@ -158,9 +158,13 @@ hub 认定调用者，因此 `whoami` 在谁的实例里就答谁。工具在智
 profile 自带，再 insert 会报重复 id）。注册走 `register()` 而非
 `Config.servers`，界面上没有用户可加 MCP 服务的入口——通道归部署管。
 
-往通道里加平台工具：在 `deploy/platform/app/main.py` 的 MCP 工具表
-里加一项（名字+参数模式+实现），所有实例下次起会话即可调用，不用
-改实例侧。
+往通道里加平台工具：在 `deploy/platform/app/main.py` 的
+`_MCP_TOOLS` 里加工具声明（名字/描述/参数 JSON Schema），并在
+`mcp()` 的 `tools/call` 分支里加实现。注意 MCP 客户端只在连接时
+`tools/list`（服务端声明 `tools.listChanged: false`），所以新
+工具要实例重连/重启后才会出现在工具列表里；用户侧的
+`mcp-manager.config.servers` 可写字段会被 `dsh-web-mcp` 插件持续
+清空，用户自己加不了 MCP 服务。
 
 ## 空闲回收
 

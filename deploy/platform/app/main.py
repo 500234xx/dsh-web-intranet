@@ -184,10 +184,20 @@ async def mcp(request: Request):
     auth = request.headers.get("authorization", "")
     if not auth.lower().startswith("token "):
         return JSONResponse({"error": "login required"}, status_code=401)
-    name = _user_for_token(auth.split(None, 1)[1])
+    parts = auth.split(None, 1)
+    if len(parts) != 2 or not parts[1].strip():
+        return JSONResponse({"error": "invalid token"}, status_code=401)
+    name = _user_for_token(parts[1].strip())
     if not name:
         return JSONResponse({"error": "invalid token"}, status_code=401)
-    body = await request.json()
+    # 任何 /mcp 调用都是实例在说话：统一记来源，新增工具不会漏
+    _seen_user(name, "instance")
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "invalid JSON body"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "invalid JSON body"}, status_code=400)
     method = body.get("method", "")
     mid = body.get("id")
 
@@ -223,9 +233,10 @@ async def mcp(request: Request):
     if method == "tools/list":
         return _result({"tools": _MCP_TOOLS})
     if method == "tools/call":
-        params = body.get("params") or {}
+        params = body.get("params")
+        if not isinstance(params, dict):
+            params = {}
         if params.get("name") == "whoami":
-            _seen_user(name, "instance")
             return _result(
                 {
                     "content": [{"type": "text", "text": name}],
