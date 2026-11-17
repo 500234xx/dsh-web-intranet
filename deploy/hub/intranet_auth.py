@@ -17,6 +17,7 @@ from nativeauthenticator.handlers import (
 )
 from jupyterhub import orm
 from jupyterhub.orm import new_token
+from jupyterhub.scopes import needs_scope
 from nativeauthenticator.orm import UserInfo
 
 
@@ -104,6 +105,8 @@ class IntranetAuthenticator(NativeAuthenticator):
                 cls = AdminToggleAuthorizationHandler
             handlers.append((regex, cls))
         handlers.append((r"/create-user", AdminCreateUserHandler))
+        # 平台后端（P2）查"用户存在且未被停用"用的只读名单
+        handlers.append((r"/api-ext/users", UsersInfoApiHandler))
         return handlers
 
 
@@ -173,3 +176,30 @@ class AdminToggleAuthorizationHandler(LocalBase):
                     self.db.delete(token)
                 self.db.commit()
         self.redirect(self.hub.base_url + "authorize#" + name)
+
+
+class UsersInfoApiHandler(LocalBase):
+    """GET /hub/api-ext/users：全部账号的授权状态（含未登录过的）。
+
+    JupyterHub 自带的 /api/users 只含建过 orm.User 的人，也没有
+    is_authorized；平台后端判断"停用用户不能再选角色"需要这份名单。
+    调用方是平台 service 的 api_token——页面级 handler 默认只认
+    cookie，这里显式开 token 认证。
+    """
+
+    _accept_token_auth = True
+
+    @needs_scope("read:users")
+    def get(self):
+        rows = self.db.query(UserInfo).all()
+        self.finish(
+            {
+                "users": [
+                    {
+                        "username": r.username,
+                        "authorized": bool(r.is_authorized),
+                    }
+                    for r in rows
+                ]
+            }
+        )

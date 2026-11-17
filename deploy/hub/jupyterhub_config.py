@@ -60,6 +60,13 @@ c.JupyterHub.load_roles = [
         ],
         "users": [ADMIN_USER],
     },
+    # 平台后端：查用户名单/授权状态（判断停用用户）和用户角色
+    # （判断平台管理员）；只读
+    {
+        "name": "platform-api",
+        "scopes": ["read:users", "list:users", "read:roles"],
+        "services": ["platform"],
+    },
     # 空闲回收服务：只读用户/活动/实例状态 + 停实例
     {
         "name": "idle-culler",

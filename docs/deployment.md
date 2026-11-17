@@ -136,6 +136,14 @@ hub `/api/user` 得到属主——返回里 `source` 区分 `browser`/`instance`
 自报用户名或伪造 cookie 一律无效。实例出网白名单默认放行 `platform`。
 所有用户经重定义的 `user` 角色获得 `access:services!service=platform`。
 
+平台管理员 = hub 里有 `intranet-admin` 角色的人（平台拿 service
+token 回查，不另存名单）；管理页面在 `/services/platform/admin`，
+管部门名单（建/改名/停用）、用户所属部门、部门三类角色（部门
+管理员/负责人/分管领导）、主要负责人和督办专责。管理动作只接受
+"人在页面"的来源；组织架构查询对实例内部也开放（`/api/org`、
+`/api/users/<name>/org`）。被停用的用户保留在历史数据里但不能再
+被选为新角色（平台经 hub 的 `/hub/api-ext/users` 拿授权状态）。
+
 ## 空闲回收
 
 实例在"浏览器关了、也没有智能体任务在跑"的状态超过 `DSH_IDLE_TIMEOUT`
