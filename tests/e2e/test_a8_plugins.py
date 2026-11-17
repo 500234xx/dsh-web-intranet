@@ -206,6 +206,7 @@ def test_empty_plugin_list_uninstalls(stack):
     finally:
         # 恢复：按默认名单重装，避免影响同栈其他用例
         docker("exec", "-u", "dsh", f"dsh-web-{ADMIN}", "env",
-               "DSH_PLUGINS=dsh-web-sample", "DSH_HOME=/home/dsh/.dsh",
+               "DSH_PLUGINS=dsh-web-sample dsh-web-supervision",
+               "DSH_HOME=/home/dsh/.dsh",
                "HOME=/home/dsh",
                "sh", "/opt/dsh-web/preinstall-plugins.sh")

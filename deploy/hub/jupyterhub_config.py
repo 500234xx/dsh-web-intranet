@@ -166,7 +166,7 @@ c.DockerSpawner.environment = {
     # 实例出网放行名单（空格分隔的主机名/IP）；默认只有 hub 和网关可达
     "DSH_NET_ALLOW": os.environ.get("DSH_NET_ALLOW", ""),
     # 预装插件名单（空格分隔，对应镜像 /opt/dsh-plugins 下的目录名）
-    "DSH_PLUGINS": os.environ.get("DSH_PLUGINS", "dsh-web-sample"),
+    "DSH_PLUGINS": os.environ.get("DSH_PLUGINS", "dsh-web-sample dsh-web-supervision"),
 }
 
 # 每个用户一把虚拟密钥：首次启动实例时向网关签发，存持久卷复用。

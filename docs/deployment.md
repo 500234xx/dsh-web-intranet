@@ -209,10 +209,26 @@ profile 自带，再 insert 会报重复 id）。注册走 `register()` 而非
 ## 预装插件
 
 预装集合由 `.env` 的 `DSH_PLUGINS` 名单决定（空格分隔的目录名，
-未设置时默认 `dsh-web-sample`，显式置空表示不预装）；名单里的
+未设置时默认 `dsh-web-sample dsh-web-supervision`，显式置空表示不预装）；名单里的
 每项是镜像 `/opt/dsh-plugins/` 下的插件目录，由 `start.sh` 在每个
 用户实例启动时 `dsh plugin add` 进该实例的 profile（安装记录与
-卸载逻辑见 [plugins.md](plugins.md)）。当前自带 `dsh-web-sample`
-示例插件：
-左栏入口 + 主区面板 + 需登录的 `/api/dsh-web-sample/ping` 路由，
-作为平台插件（督办、知识库）的载体模板。
+卸载逻辑见 [plugins.md](plugins.md)）。当前自带两个：`dsh-web-sample` 示例插件（左栏入口 + 主区面板 +
+需登录的 `/api/dsh-web-sample/ping` 路由，作为插件载体模板）和
+`dsh-web-supervision` 督办插件（见下节）。
+
+## 督办（S1）
+
+- **入口**：侧栏"督办"→ 督办页面；类别按区块折叠展示任务表，
+  点行原地展开详情；督办专责有"新建任务"侧边面板。
+- **数据**：类别配置和任务都在平台库（`sup_categories`/`sup_tasks`）；
+  出厂预置"周月会部署任务"（流程图审批链写在 config JSON 里，
+  不是代码分支）。编号 = `<类别码>-<年>-<流水号4位>`，流水号按
+  类别递增。
+- **权限**：可见范围由平台后端按身份过滤（督办专责全见；部门
+  管理员/负责人看本部门任务；执行人看自己；任务上写着的牵头
+  领导/下达领导/主要负责人能看）。建任务、取部门带出名单仅
+  督办专责（`platform_roles` 的 `inspector`，经平台管理页登记）。
+- **接口**：`GET/POST /api/supervision/*`（categories、me、depts、
+  tasks、tasks/<id>）；插件宿主侧按实例令牌代理，浏览器走
+  `/services/platform/...` 亦可。选定责任部门后自动带出部门
+  管理员/负责人/分管领导（默认牵头领导）和主要负责人，可改。

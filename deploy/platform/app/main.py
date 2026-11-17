@@ -6,6 +6,8 @@
   该令牌回查 hub /api/user 得到令牌属主——伪造不了别人的名字。
 """
 
+import datetime
+import json
 import os
 import secrets
 import urllib.parse
@@ -697,6 +699,248 @@ def admin_page(request: Request):
     return HTMLResponse(html)
 
 
+# ---------- S1：督办（类别配置 + 任务 + 可见范围） ----------
+
+SUP_FIELDS = (
+    "id", "category_id", "seq", "code", "assign_date", "title",
+    "lead_leader", "dept_id", "dept_admin", "dept_head", "issue_leader",
+    "principal", "executor", "deadline", "progress", "status", "remark",
+    "created_by", "created_at",
+)
+
+
+def _require_user(request: Request):
+    """业务端点入口：browser 或 instance 任一已识别身份即可。"""
+    name, source = _identify(request)
+    if not name:
+        return None, JSONResponse({"error": "login required"}, 401)
+    return name, None
+
+
+def _inspectors() -> set[str]:
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text("SELECT username FROM platform_roles WHERE role='inspector'")
+        ).all()
+    return {r.username for r in rows}
+
+
+def _is_inspector(username: str) -> bool:
+    return username in _inspectors()
+
+
+def _my_dept_roles(username: str) -> set[int]:
+    """我是哪些部门的部门管理员/部门负责人（看本部门任务的依据）。"""
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT dept_id FROM dept_roles WHERE username = :u"
+                " AND role IN ('admin','head')"
+            ),
+            {"u": username},
+        ).all()
+    return {r.dept_id for r in rows}
+
+
+def _task_visible(task, username: str, inspectors: set[str],
+                 dept_admin_of: set[int]) -> bool:
+    """可见范围（spec）：督办专责全见；部门管理员/负责人看本部门任务；
+    执行人看自己的；牵头领导/下达领导/主要负责人看任务上写着自己的。"""
+    if username in inspectors:
+        return True
+    if task.dept_id in dept_admin_of:
+        return True
+    return username in (
+        task.executor, task.lead_leader, task.issue_leader, task.principal,
+    )
+
+
+def _task_out(task, cat_names: dict) -> dict:
+    row = {f: getattr(task, f) for f in SUP_FIELDS}
+    row["category_name"] = cat_names.get(task.category_id)
+    return row
+
+
+def sup_categories(request: Request):
+    """类别列表：所有已识别用户（页面渲染需要）。"""
+    name, err = _require_user(request)
+    if err:
+        return err
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT id, name, code, enabled, config FROM sup_categories"
+                " ORDER BY id"
+            )
+        ).mappings().all()
+    return {
+        "categories": [
+            {**dict(r), "config": json.loads(r["config"])} for r in rows
+        ]
+    }
+
+
+def sup_me(request: Request):
+    """页面判断要不要显示"新建"入口（权限仍由后端判）。"""
+    name, err = _require_user(request)
+    if err:
+        return err
+    return {"username": name, "inspector": _is_inspector(name)}
+
+
+def sup_depts(request: Request):
+    """建任务的部门下拉和自动带出：只有督办专责能取。"""
+    name, err = _require_user(request)
+    if err:
+        return err
+    if not _is_inspector(name):
+        return JSONResponse({"error": "inspector only"}, 403)
+    org = _org_map()
+    return {
+        "departments": [
+            {
+                "id": d["id"],
+                "name": d["name"],
+                "enabled": d["enabled"],
+                "roles": d["roles"],
+            }
+            for d in org["departments"]
+        ],
+        "principal": org["principal"],
+    }
+
+
+def sup_tasks(request: Request):
+    """任务列表：按当前用户可见范围过滤。"""
+    name, err = _require_user(request)
+    if err:
+        return err
+    inspectors = _inspectors()
+    dept_admin_of = _my_dept_roles(name)
+    cat_id = request.query_params.get("category_id")
+    sql = "SELECT * FROM sup_tasks"
+    params = {}
+    if cat_id:
+        sql += " WHERE category_id = :c"
+        params["c"] = int(cat_id)
+    sql += " ORDER BY id"
+    with engine.connect() as conn:
+        rows = conn.execute(text(sql), params).mappings().all()
+        cats = conn.execute(
+            text("SELECT id, name FROM sup_categories")
+        ).all()
+    cat_names = {c.id: c.name for c in cats}
+    return {
+        "tasks": [
+            _task_out(r, cat_names)
+            for r in rows
+            if _task_visible(r, name, inspectors, dept_admin_of)
+        ]
+    }
+
+
+def sup_task_detail(task_id: int, request: Request):
+    name, err = _require_user(request)
+    if err:
+        return err
+    with engine.connect() as conn:
+        r = conn.execute(
+            text("SELECT * FROM sup_tasks WHERE id = :i"), {"i": task_id}
+        ).mappings().first()
+    if not r:
+        return JSONResponse({"error": "not found"}, 404)
+    if not _task_visible(
+        r, name, _inspectors(), _my_dept_roles(name)
+    ):
+        return JSONResponse({"error": "not found"}, 404)
+    return _task_out(r, {})
+
+
+def sup_create_task(request: Request, body: dict):
+    """手工新建任务：督办专责专属。选定责任部门后部门管理员/负责人/
+    分管领导自动带出（可改）；编号和流水号由系统生成。"""
+    name, err = _require_user(request)
+    if err:
+        return err
+    if not _is_inspector(name):
+        return JSONResponse({"error": "inspector only"}, 403)
+    category_id = body.get("category_id")
+    title = (body.get("title") or "").strip()
+    dept_id = body.get("dept_id")
+    assign_date = (body.get("assign_date") or "").strip()
+    deadline = (body.get("deadline") or "").strip()
+    if not (category_id and title and dept_id and assign_date and deadline):
+        return JSONResponse(
+            {"error": "category_id/title/dept_id/assign_date/deadline"
+                      " required"},
+            400,
+        )
+    org = _org_map()
+    depts = {d["id"]: d for d in org["departments"]}
+    dept = depts.get(dept_id)
+    if not dept:
+        return JSONResponse({"error": "no such department"}, 400)
+    roles = dept["roles"]
+
+    def _pick(field, default=None):
+        v = (body.get(field) or "").strip()
+        return v or default
+
+    fields = {
+        "category_id": category_id,
+        "assign_date": assign_date,
+        "title": title,
+        "dept_id": dept_id,
+        "lead_leader": _pick("lead_leader", roles.get("leader")),
+        "dept_admin": _pick("dept_admin", roles.get("admin")),
+        "dept_head": _pick("dept_head", roles.get("head")),
+        "issue_leader": _pick("issue_leader"),
+        "principal": _pick("principal", org["principal"]),
+        "executor": _pick("executor"),
+        "deadline": deadline,
+        "progress": _pick("progress", ""),
+        "status": _pick("status", "推进中"),
+        "remark": _pick("remark", ""),
+        "created_by": name,
+    }
+    with engine.begin() as conn:
+        cat = conn.execute(
+            text(
+                "SELECT id, name, code, enabled FROM sup_categories"
+                " WHERE id = :c"
+            ),
+            {"c": category_id},
+        ).mappings().first()
+        if not cat or not cat.enabled:
+            return JSONResponse(
+                {"error": "no such (enabled) category"}, 400
+            )
+        seq = (
+            conn.execute(
+                text(
+                    "SELECT COALESCE(MAX(seq), 0) + 1 AS s FROM sup_tasks"
+                    " WHERE category_id = :c"
+                ),
+                {"c": category_id},
+            ).scalar()
+        )
+        fields["seq"] = seq
+        fields["code"] = (
+            f"{cat.code}-{datetime.date.today().year}-{seq:04d}"
+        )
+        conn.execute(
+            text(
+                "INSERT INTO sup_tasks ("
+                + ", ".join(fields.keys())
+                + ", created_at) VALUES ("
+                + ", ".join(f":{k}" for k in fields.keys())
+                + ", now())"
+            ),
+            fields,
+        )
+    return {"ok": True, "code": fields["code"], "seq": seq}
+
+
 # 同一套路由挂两份：浏览器经 hub 代理走 /services/platform 前缀，
 # 实例直接打容器 http://platform:8000 不带前缀
 for prefix in ("", SERVICE_PATH):
@@ -749,4 +993,29 @@ for prefix in ("", SERVICE_PATH):
         prefix + "/api/admin/org/inspectors",
         admin_set_inspectors,
         methods=["PUT"],
+    )
+    # S1 督办：已识别身份按可见范围查；建任务/部门带出仅督办专责
+    app.add_api_route(
+        prefix + "/api/supervision/categories",
+        sup_categories,
+        methods=["GET"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/me", sup_me, methods=["GET"]
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/depts", sup_depts, methods=["GET"]
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/tasks", sup_tasks, methods=["GET"]
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/tasks",
+        sup_create_task,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/tasks/{task_id}",
+        sup_task_detail,
+        methods=["GET"],
     )
