@@ -163,9 +163,14 @@ def test_disabled_user_kept_but_not_selectable(admin):
         r = admin.put(f"{P}/api/admin/users/ghost-x/department",
                       json={"dept_id": did}, timeout=15)
         assert r.status_code == 404
-        # 停用前的平台会话：whoami 回查授权状态后立即 401
+        # 停用前的平台会话整体失效：whoami 和所有 browser 端点都 401
+        # （授权回查在 _identify 的 browser 分支，不只在 whoami）
         r = su.get(f"{P}/api/whoami", timeout=15)
         assert r.status_code == 401, f"停用用户的平台会话仍有效: {r.status_code}"
+        r = su.get(f"{P}/api/org", timeout=15)
+        assert r.status_code == 401, f"停用用户仍可查 /api/org: {r.status_code}"
+        r = su.get(f"{P}/api/users/{U1}/org", timeout=15)
+        assert r.status_code == 401, f"停用用户仍可查 user org: {r.status_code}"
     finally:
         toggle(admin, U2)  # 恢复启用，不污染后续用例
 

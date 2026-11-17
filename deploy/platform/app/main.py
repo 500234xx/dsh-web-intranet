@@ -85,12 +85,7 @@ def whoami(request: Request):
         return {"username": name, "source": "instance"}
     name = _browser_user(request)
     if name:
-        # 签名 cookie 在 24h 内自证有效：回查 hub 授权状态，被停用
-        # 的账号会话立即失效（与 A4 停用语义一致）
-        if not _users_directory().get(name, False):
-            return JSONResponse(
-                {"error": "account disabled"}, status_code=401
-            )
+        _check_enabled(name)
         _seen_user(name, "browser")
         return {"username": name, "source": "browser"}
     return JSONResponse(
@@ -176,14 +171,43 @@ HUB_ADMIN_ROLE = "intranet-admin"
 DEPT_ROLES = ("admin", "head", "leader")
 
 
+class _AuthDenied(Exception):
+    """已识别的浏览器身份被平台拒绝（停用/状态不可核验）。"""
+
+    def __init__(self, message: str, status: int):
+        self.message = message
+        self.status = status
+
+
+@app.exception_handler(_AuthDenied)
+async def _auth_denied(request: Request, exc: _AuthDenied):
+    return JSONResponse({"error": exc.message}, status_code=exc.status)
+
+
+def _check_enabled(username: str):
+    """停用账号的浏览器会话立即失效；查不到状态时按平台故障拒绝
+    （不能把 hub 抖动误判成"全员停用"）。"""
+    directory = _users_directory()
+    if directory is None:
+        raise _AuthDenied("cannot verify account status", 503)
+    if not directory.get(username, False):
+        raise _AuthDenied("account disabled", 401)
+
+
 def _identify(request: Request):
-    """返回 (username, source)；未认出时 (None, None)。"""
+    """返回 (username, source)；未认出时 (None, None)。
+
+    browser 来源会被停用检查（_check_enabled 抛 _AuthDenied）。
+    """
     auth = request.headers.get("authorization", "")
     if auth.lower().startswith("token "):
         name = _user_for_token(auth.split(None, 1)[1])
         return (name, "instance") if name else (None, None)
     name = _browser_user(request)
-    return (name, "browser") if name else (None, None)
+    if name:
+        _check_enabled(name)
+        return (name, "browser")
+    return (None, None)
 
 
 def _hub_get(path: str) -> httpx.Response:
@@ -205,8 +229,9 @@ def _is_admin(username: str) -> bool:
     return HUB_ADMIN_ROLE in (r.json().get("roles") or [])
 
 
-def _users_directory() -> dict:
-    """hub 的全量账号表：{username: authorized}（含未登录过的）。"""
+def _users_directory() -> dict | None:
+    """hub 的全量账号表：{username: authorized}（含未登录过的）。
+    查询失败返回 None——调用方要区分"查不到"和"全部停用"。"""
     try:
         r = httpx.get(
             f"{HUB_BASE}/api-ext/users",
@@ -214,9 +239,9 @@ def _users_directory() -> dict:
             timeout=10,
         )
     except httpx.HTTPError:
-        return {}
+        return None
     if r.status_code != 200:
-        return {}
+        return None
     return {
         u["username"]: bool(u["authorized"]) for u in r.json()["users"]
     }
@@ -239,6 +264,10 @@ def _require_admin(request: Request):
 def _check_selectable(username: str):
     """被选为角色的人：必须在 hub 账号表里、且没被停用。"""
     directory = _users_directory()
+    if directory is None:
+        return JSONResponse(
+            {"error": "cannot verify account status"}, status_code=503
+        )
     if username not in directory:
         return JSONResponse({"error": f"no such user: {username}"}, 404)
     if not directory[username]:
@@ -449,7 +478,7 @@ def admin_set_dept_roles(dept_id: int, request: Request, body: dict):
     _, err = _require_admin(request)
     if err:
         return err
-    with engine.begin() as conn:
+    with engine.connect() as conn:
         dept = (
             conn.execute(
                 text("SELECT enabled FROM departments WHERE id = :i"),
@@ -458,13 +487,24 @@ def admin_set_dept_roles(dept_id: int, request: Request, body: dict):
             .mappings()
             .first()
         )
-        if not dept:
-            return JSONResponse({"error": "no such department"}, 404)
+    if not dept:
+        return JSONResponse({"error": "no such department"}, 404)
+    # 先校验完所有角色再开事务写，避免部分提交
+    for role in DEPT_ROLES:
+        if role not in body or body[role] is None:
+            continue
+        if not dept["enabled"]:
+            return JSONResponse(
+                {"error": "department disabled"}, status_code=409
+            )
+        err = _check_selectable(body[role])
+        if err:
+            return err
+    with engine.begin() as conn:
         for role in DEPT_ROLES:
             if role not in body:
                 continue
-            user = body[role]
-            if user is None:
+            if body[role] is None:
                 conn.execute(
                     text(
                         "DELETE FROM dept_roles"
@@ -473,20 +513,13 @@ def admin_set_dept_roles(dept_id: int, request: Request, body: dict):
                     {"d": dept_id, "r": role},
                 )
                 continue
-            err = _check_selectable(user)
-            if err:
-                return err
-            if not dept["enabled"]:
-                return JSONResponse(
-                    {"error": "department disabled"}, status_code=409
-                )
             conn.execute(
                 text(
                     "INSERT INTO dept_roles (dept_id, role, username)"
                     " VALUES (:d, :r, :u) ON CONFLICT (dept_id, role)"
                     " DO UPDATE SET username = :u"
                 ),
-                {"d": dept_id, "r": role, "u": user},
+                {"d": dept_id, "r": role, "u": body[role]},
             )
     return {"ok": True}
 
@@ -522,6 +555,7 @@ def admin_set_inspectors(request: Request, body: dict):
     usernames = body.get("usernames")
     if not isinstance(usernames, list):
         return JSONResponse({"error": "usernames must be a list"}, 400)
+    usernames = sorted(set(usernames))
     for u in usernames:
         err = _check_selectable(u)
         if err:
@@ -547,6 +581,10 @@ def admin_directory(request: Request):
     if err:
         return err
     directory = _users_directory()
+    if directory is None:
+        return JSONResponse(
+            {"error": "cannot verify account status"}, status_code=503
+        )
     return {
         "users": [
             {"username": u, "authorized": a}
@@ -559,6 +597,11 @@ def admin_page(request: Request):
     """平台管理员界面：部门名单 + 角色登记（一个页面搞定）。"""
     _, err = _require_admin(request)
     if err:
+        if err.status_code == 401:
+            # 页面端点未登录时送去 OAuth，而不是吐 401 JSON
+            return RedirectResponse(
+                f"{SERVICE_PATH}/oauth_login?next={SERVICE_PATH}/admin"
+            )
         return err
     with open(
         os.path.join(os.path.dirname(__file__), "admin.html"),

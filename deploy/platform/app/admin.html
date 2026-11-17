@@ -48,6 +48,8 @@ const api = (p, opts) => fetch(`${BASE}/api${p}`, {
   ...opts,
 }).then(r => r.json().then(b => ({ status: r.status, body: b })));
 const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"']/g,
+  c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let ORG = null, USERS = [];
 
 function note(ok, text) {
@@ -67,16 +69,16 @@ async function load() {
 
 function deptOptions(sel) {
   return ORG.departments.filter(d => d.enabled)
-    .map(d => `<option value="${d.id}"${sel === d.id ? ' selected' : ''}>${d.name}</option>`).join('');
+    .map(d => `<option value="${d.id}"${sel === d.id ? ' selected' : ''}>${esc(d.name)}</option>`).join('');
 }
 function userOptions(sel) {
   return USERS.filter(u => u.authorized)
-    .map(u => `<option${sel === u.username ? ' selected' : ''}>${u.username}</option>`).join('');
+    .map(u => `<option${sel === u.username ? ' selected' : ''}>${esc(u.username)}</option>`).join('');
 }
 
 function render() {
   $('#depts tbody').innerHTML = ORG.departments.map(d => `<tr>
-    <td>${d.id}</td><td>${d.name}</td>
+    <td>${d.id}</td><td>${esc(d.name)}</td>
     <td>${d.enabled ? '启用' : '<span class="muted">已停用</span>'}</td>
     ${['admin','head','leader'].map(r =>
       `<td><select data-dept="${d.id}" data-role="${r}" class="dept-role">
@@ -87,8 +89,8 @@ function render() {
 
   const deptOf = {}; ORG.departments.forEach(d => d.members.forEach(u => deptOf[u] = d.id));
   $('#users tbody').innerHTML = USERS.map(u => `<tr>
-    <td>${u.username}</td><td>${u.authorized ? '正常' : '<span class="muted">已停用</span>'}</td>
-    <td><select class="user-dept" data-u="${u.username}"${u.authorized ? '' : ' disabled'}>
+    <td>${esc(u.username)}</td><td>${u.authorized ? '正常' : '<span class="muted">已停用</span>'}</td>
+    <td><select class="user-dept" data-u="${esc(u.username)}"${u.authorized ? '' : ' disabled'}>
       <option value="">（未分配）</option>${deptOptions(deptOf[u.username])}</select></td></tr>`).join('');
 
   $('#sel-principal').innerHTML = '<option value="">（未登记）</option>' + userOptions(ORG.principal);
@@ -96,7 +98,7 @@ function render() {
   const ins = new Set(ORG.inspectors);
   $('#inspector-box').innerHTML = USERS.filter(u => u.authorized).map(u =>
     `<label style="margin-right:12px"><input type="checkbox" class="ins-cb"
-      value="${u.username}"${ins.has(u.username) ? ' checked' : ''}> ${u.username}</label>`).join('');
+      value="${esc(u.username)}"${ins.has(u.username) ? ' checked' : ''}> ${esc(u.username)}</label>`).join('');
 }
 
 $('#f-dept').onsubmit = async (e) => {
