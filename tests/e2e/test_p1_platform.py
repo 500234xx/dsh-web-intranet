@@ -46,6 +46,12 @@ def _browser_login(session):
     r = session.get(PLATFORM_WHOAMI, timeout=15)
     assert r.status_code == 401, f"未走 OAuth 不该认出用户: {r.status_code}"
     r = session.get(PLATFORM_LOGIN, timeout=30, allow_redirects=True)
+    if r.status_code == 503 and "/user/" in r.url:
+        # 回跳终点落在用户实例而容器还在拉：等 spawn 就绪再重走一遍登录
+        from test_a1_stack import wait_spawned
+
+        wait_spawned(session, r.url.split("/user/", 1)[1].split("/", 1)[0])
+        r = session.get(PLATFORM_LOGIN, timeout=30, allow_redirects=True)
     assert r.status_code == 200, f"OAuth 回跳失败: {r.status_code} {r.url}"
     return session.get(PLATFORM_WHOAMI, timeout=15)
 
