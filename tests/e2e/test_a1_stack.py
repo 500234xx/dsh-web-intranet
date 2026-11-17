@@ -140,7 +140,8 @@ def stack():
         "DSH_PUBLIC_PORT=8000\n"
         f"DSH_ADMIN_USER={ADMIN}\nDSH_ADMIN_PASSWORD={ADMIN_PW}\n"
         "DSH_INSTANCE_IMAGE=dsh-web-instance:0.2.2-rc.2\n"
-        "DSH_INSTANCE_CPU_LIMIT=2\nDSH_INSTANCE_MEM_LIMIT=4g\n"
+        # 故意用非默认值：测试断言绑这些值，证明上限真从部署配置传入
+        "DSH_INSTANCE_CPU_LIMIT=1.5\nDSH_INSTANCE_MEM_LIMIT=3g\n"
         "DSH_LLM_GATEWAY_URL=http://model-gateway:4000/v1\n"
         "LITELLM_MASTER_KEY=sk-e2e-master\n"
         # 含 @ : / % 的密码：转义若坏，网关连不上 DB、整条栈起不来——顺带覆盖

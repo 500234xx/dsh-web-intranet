@@ -51,13 +51,20 @@ def test_instance_processes_non_root():
     wait_spawned(s, ADMIN)
     open_dsh(s, ADMIN)
     # 服务进程（dsh/node/python/jupyter）全部以 dsh 用户的 uid 运行；
-    # root 只剩 start.sh 的短暂初始化（已退出）和本次 exec 本身
+    # root 初始化由 setpriv exec 降权，没有 root 父进程常驻
     dsh_uid = _exec(ADMIN, "id", "-u", "dsh").stdout.strip()
     out = _exec(ADMIN, "sh", "-c",
                 "ps -eo uid=,comm= | grep -iE 'dsh|node|python|jupyter' "
                 "| awk '{print $1}' | sort -u").stdout
     uids = [u.strip() for u in out.splitlines() if u.strip()]
     assert uids == [dsh_uid], f"服务进程不全是 dsh 用户(uid={dsh_uid}): {uids}"
+    # 以 dsh 身份再探一遍，root 进程数应为 0（exec 探头不混入）
+    roots = subprocess.run(
+        ["docker", "exec", "--user", "dsh", f"dsh-web-{ADMIN}",
+         "sh", "-c", "ps -eo uid= | awk '$1==0' | wc -l"],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    assert roots == "0", f"容器里还有 root 进程: {roots} 个"
 
 
 def test_instance_resource_limits():
@@ -71,8 +78,10 @@ def test_instance_resource_limits():
         capture_output=True, text=True, check=True,
     ).stdout.split()
     quota, period, mem = int(out[0]), int(out[1]), int(out[2])
-    assert quota == 2 * period, f"CPU 上限不符: quota={quota} period={period}"
-    assert mem == 4 * 1024**3, f"内存上限不符: {mem}"
+    # fixture 用非默认值（.env: 1.5 / 3g），证明数值真从部署配置传入
+    assert quota == int(1.5 * period), \
+        f"CPU 上限不符: quota={quota} period={period}"
+    assert mem == 3 * 1024**3, f"内存上限不符: {mem}"
 
 
 def test_no_privileged_mode():
@@ -97,6 +106,32 @@ def test_landlock_kernel_check_logged():
     ).stderr
     assert "Landlock" in logs, "启动日志里没有 Landlock 检查结果"
     assert "拒绝启动" not in logs, f"Landlock 检查不该失败: {logs[-800:]}"
+
+
+def test_landlock_refuses_when_syscall_blocked(tmp_path):
+    """seccomp 让 landlock_create_ruleset 返回 EPERM → 实例拒绝启动并报错。
+
+    ABI 降级（1<=ABI<3 告警继续跑）分支无法在本机模拟——内核 ABI 由
+    宿主机决定，属环境限制；该分支逻辑与拒绝分支共用同一段探测代码。
+    """
+    prof = tmp_path / "seccomp.json"
+    prof.write_text(json.dumps({
+        "defaultAction": "SCMP_ACT_ALLOW",
+        "syscalls": [{
+            "names": ["landlock_create_ruleset"],
+            "action": "SCMP_ACT_ERRNO",
+        }],
+    }))
+    r = subprocess.run(
+        ["docker", "run", "--rm",
+         "--security-opt", f"seccomp={prof}",
+         "dsh-web-instance:0.2.2-rc.2"],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert r.returncode != 0, "Landlock 被屏蔽时实例居然起来了"
+    out = r.stdout + r.stderr
+    assert "Landlock" in out and "拒绝启动" in out, \
+        f"没有可读的拒绝启动报错: {out[-500:]}"
 
 
 def _dsh_headless(username, prompt, timeout=300):
@@ -146,11 +181,12 @@ def test_network_boundary():
     assert userb_ip
     assert not _can_reach(ADMIN, userb_ip, 8888), "其他用户的容器可达（不该）"
 
-    # 宿主网桥网关（宿主机的内网入口）不可达
+    # 宿主网桥网关地址不可达。探测 hub 发布到宿主的 8000——宿主上
+    # 确有监听，能区分"策略拦了"和"那个端口本来就没服务"
     gw = subprocess.run(
         ["docker", "network", "inspect", "dsh-web-internal",
          "--format", "{{(index .IPAM.Config 0).Gateway}}"],
         capture_output=True, text=True, check=True,
     ).stdout.strip()
     if gw:
-        assert not _can_reach(ADMIN, gw, 8081), "宿主网桥地址可达（不该）"
+        assert not _can_reach(ADMIN, gw, 8000), "宿主网桥地址可达（不该）"
