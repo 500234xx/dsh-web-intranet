@@ -21,9 +21,9 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
 | 实例容器 | `deploy/instance/` | 每用户一个容器，跑 DSH `0.2.2-rc.2`，由 DockerSpawner 创建 |
 | 部署配置 | `deploy/.env` | 对外地址、管理员账号、实例资源上限、模型网关配置 |
 | 模型网关 | `deploy/model-gateway/` | LiteLLM Proxy：唯一握着真实上游密钥的服务，给每个用户签发虚拟密钥 |
-| 数据 | 两个 docker 卷 | `hub-data`（hub 的用户库和日志）+ 每用户 `dsh-web-<用户名>`（DSH 数据和文件） |
+| 数据 | docker 卷 | `hub-data`（hub 的用户库和日志）+ `litellm-db-data`（虚拟密钥表）+ 每用户 `dsh-web-<用户名>`（DSH 数据和文件） |
 
-浏览器只访问 hub 的端口；实例在 `dsh-web-internal` 内部网络上，没有对外路由，只能访问 hub。
+浏览器只访问 hub 的端口；实例在 `dsh-web-internal` 内部网络上，没有对外路由，只能访问 hub 和 model-gateway。model-gateway 另外挂一张有出站能力的 `egress` 网，真实上游必须经它到达。
 
 ## 地址形状
 
@@ -42,13 +42,15 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
 | `DSH_INSTANCE_CPU_LIMIT` / `DSH_INSTANCE_MEM_LIMIT` | 每实例的 CPU 核数上限和内存上限 |
 | `DSH_LLM_GATEWAY_URL` | 实例访问模型网关的地址（内网） |
 | `LITELLM_MASTER_KEY` | 网关主密钥，只用于签发虚拟密钥；改成随机长串 |
+| `LITELLM_DB_PASSWORD` | 虚拟密钥落库的 postgres 密码；改成随机长串。特殊字符由网关入口转义，直接填原始密码即可 |
 | `LLM_UPSTREAM_BASE_URL` / `LLM_UPSTREAM_API_KEY` | 真实模型的 OpenAI 兼容地址和密钥，只进网关容器 |
-| `LLM_MODELS` | 模型列表（JSON：`id`/`name`/`upstream`/`contextWindow`）。改动后重启，用户在对话里看到新列表 |
+| `LLM_MODELS` | 模型列表（JSON：`id`/`name`/`upstream`/`contextWindow`）。改动后 `docker compose up -d` 重启，**已在运行的实例需重新拉起**（用户再进时自动重拉）才看到新列表 |
 
 ## 模型链路
 
-用户实例里的 DSH 通过管理员补丁（实例启动时生成 `$DSH_HOME/cordis.patch.yml`）
-把 `intranet` 提供方指向模型网关并设为默认模型。密钥流向：
+用户实例里的 DSH 通过管理员补丁（实例启动时生成 `/tmp/dsh-admin.patch.yml`，
+经 `dsh web --patch` 叠加；不碰用户自己的 `$DSH_HOME/cordis.patch.yml`，
+主题/字号等设置跨重启保留）把 `intranet` 提供方指向模型网关并设为默认模型。密钥流向：
 
 - hub 在拉起实例时向网关 `/key/generate` 签发一把该用户的虚拟密钥
   （存 `hub-data` 卷的 `llm-keys.json` 复用），注入实例环境 `PLATFORM_LLM_KEY`；
@@ -87,5 +89,3 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
 - 空闲回收（关掉浏览器后按时长停实例、任务在跑时不停）由任务单 A5 实现，
   本版实例不自动停止。
 - 实例意外停止后页面自动恢复在 A6。
-- 模型转发（密钥留在平台一侧）在 A2：当前实例里没有模型密钥，
-  对话框暂时不可用，界面可正常打开。

@@ -70,41 +70,52 @@ c.DockerSpawner.environment = {
 
 # 每个用户一把虚拟密钥：首次启动实例时向网关签发，存持久卷复用。
 # 实例环境只有这把虚拟密钥；真实上游密钥只在 model-gateway 容器里。
+import asyncio
 import json
+import os
+import tempfile
+import threading
 import urllib.request
 
 _KEYS_PATH = "/srv/jupyterhub/llm-keys.json"
 _GATEWAY_ADMIN = LLM_GATEWAY_URL.removesuffix("/v1")
+# 签发和写文件放到线程里做：hub 事件循环上不能做阻塞网络 I/O；
+# 并发 spawn 时 llm-keys.json 的读-改-写也要串行，避免互相覆盖
+_KEYS_LOCK = threading.Lock()
 
 
 def _issue_llm_key(username: str) -> str:
-    try:
-        with open(_KEYS_PATH) as f:
-            keys = json.load(f)
-    except (OSError, ValueError):
-        keys = {}
-    if username in keys:
-        return keys[username]
-    req = urllib.request.Request(
-        f"{_GATEWAY_ADMIN}/key/generate",
-        data=json.dumps(
-            {"key_alias": f"dsh-web-{username}", "metadata": {"user": username}}
-        ).encode(),
-        headers={
-            "Authorization": f"Bearer {LLM_MASTER_KEY}",
-            "Content-Type": "application/json",
-        },
-    )
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        key = json.load(resp)["key"]
-    keys[username] = key
-    with open(_KEYS_PATH, "w") as f:
-        json.dump(keys, f)
-    return key
+    with _KEYS_LOCK:
+        try:
+            with open(_KEYS_PATH) as f:
+                keys = json.load(f)
+        except (OSError, ValueError):
+            keys = {}
+        if username in keys:
+            return keys[username]
+        req = urllib.request.Request(
+            f"{_GATEWAY_ADMIN}/key/generate",
+            data=json.dumps(
+                {"key_alias": f"dsh-web-{username}", "metadata": {"user": username}}
+            ).encode(),
+            headers={
+                "Authorization": f"Bearer {LLM_MASTER_KEY}",
+                "Content-Type": "application/json",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            key = json.load(resp)["key"]
+        keys[username] = key
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(_KEYS_PATH))
+        with os.fdopen(fd, "w") as f:
+            json.dump(keys, f)
+        os.replace(tmp, _KEYS_PATH)
+        return key
 
 
 async def _llm_pre_spawn_hook(spawner):
-    spawner.environment["PLATFORM_LLM_KEY"] = _issue_llm_key(spawner.user.name)
+    key = await asyncio.to_thread(_issue_llm_key, spawner.user.name)
+    spawner.environment["PLATFORM_LLM_KEY"] = key
 
 
 c.Spawner.pre_spawn_hook = _llm_pre_spawn_hook

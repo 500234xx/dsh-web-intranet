@@ -12,12 +12,27 @@ SEEN_AUTH = []
 LOCK = threading.Lock()
 
 REPLY_TEXT = "内网假模型的回复：你好！"
+
+
+def _tool_result_text(req):
+    """第二轮（带 tool 结果）：把收到的工具输出回声进回复，
+    让测试能断言命令真的在实例里执行过、结果到了上游。"""
+    for m in reversed(req.get("messages", [])):
+        if m.get("role") == "tool":
+            c = m.get("content")
+            if isinstance(c, list):
+                c = "".join(p.get("text", "") for p in c if isinstance(p, dict))
+            return f"内网假模型的回复：收到工具结果 {c}"
+    return REPLY_TEXT
 TOOL_CALL = {
     "id": "call_fake_bash",
     "type": "function",
     "function": {
         "name": "bash",
-        "arguments": json.dumps({"command": "echo fake-llm-tool-ran"}),
+        "arguments": json.dumps({
+            "command": "echo fake-llm-tool-ran",
+            "description": "打印工具执行标记",
+        }),
     },
 }
 
@@ -70,6 +85,7 @@ class Handler(BaseHTTPRequestHandler):
         wants_tool = bool(req.get("tools"))
         # 第二轮（带 tool 结果）回文本，不回新 tool_call
         has_tool_result = any(m.get("role") == "tool" for m in req.get("messages", []))
+        reply = _tool_result_text(req) if has_tool_result else REPLY_TEXT
         cid = "chatcmpl-fake"
 
         if wants_stream:
@@ -89,7 +105,7 @@ class Handler(BaseHTTPRequestHandler):
                 chunks = [
                     _sse_chunk(cid, {"role": "assistant", "content": ""}),
                 ] + [
-                    _sse_chunk(cid, {"content": w}) for w in REPLY_TEXT
+                    _sse_chunk(cid, {"content": w}) for w in reply
                 ] + [
                     _sse_chunk(cid, {}, finish="stop"),
                 ]
@@ -102,7 +118,7 @@ class Handler(BaseHTTPRequestHandler):
                 msg = {"role": "assistant", "content": None, "tool_calls": [TOOL_CALL]}
                 finish = "tool_calls"
             else:
-                msg = {"role": "assistant", "content": REPLY_TEXT}
+                msg = {"role": "assistant", "content": reply}
                 finish = "stop"
             self._send(
                 200,

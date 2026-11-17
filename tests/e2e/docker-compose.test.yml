@@ -1,4 +1,5 @@
-# 测试编排覆盖：假模型服务挂在 internal 网，网关上游指向它。
+# 测试编排覆盖：假模型服务挂在 egress 网，复刻生产里"上游在 internal 网外"
+# 的边界——网关必须经 egress 出站才能到达它。
 name: dsh-web
 services:
   model-gateway:
@@ -8,4 +9,4 @@ services:
   fake-llm:
     build: ../tests/e2e/fake-llm
     networks:
-      - internal
+      - egress

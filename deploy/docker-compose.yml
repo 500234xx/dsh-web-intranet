@@ -5,8 +5,17 @@ services:
   hub:
     build: ./hub
     image: dsh-web-hub:local
-    env_file: .env
+    # 只显式传入 hub 需要的变量：上游密钥、DB 密码等不进对外暴露的 hub
     environment:
+      DSH_PUBLIC_ORIGIN: ${DSH_PUBLIC_ORIGIN}
+      DSH_ADMIN_USER: ${DSH_ADMIN_USER}
+      DSH_ADMIN_PASSWORD: ${DSH_ADMIN_PASSWORD}
+      DSH_INSTANCE_IMAGE: ${DSH_INSTANCE_IMAGE}
+      DSH_INSTANCE_CPU_LIMIT: ${DSH_INSTANCE_CPU_LIMIT:-}
+      DSH_INSTANCE_MEM_LIMIT: ${DSH_INSTANCE_MEM_LIMIT:-}
+      DSH_LLM_GATEWAY_URL: ${DSH_LLM_GATEWAY_URL}
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      LLM_MODELS: ${LLM_MODELS}
       DSH_INTERNAL_NETWORK: dsh-web-internal
       JUPYTERHUB_API_URL: http://hub:8081/hub/api
     ports:
@@ -17,10 +26,13 @@ services:
     networks:
       - front
       - internal
+    depends_on:
+      model-gateway:
+        condition: service_healthy
     restart: unless-stopped
 
-  # 模型网关：唯一握着真实上游密钥的服务。只挂 internal 网，
-  # 实例和用户都只能拿虚拟密钥访问它。
+  # 模型网关：唯一握着真实上游密钥的服务。
+  # internal 网供实例用虚拟密钥访问；egress 网给出站路由，真实上游在其上。
   model-gateway:
     build: ./model-gateway
     image: dsh-web-model-gateway:local
@@ -29,9 +41,17 @@ services:
       LLM_UPSTREAM_BASE_URL: ${LLM_UPSTREAM_BASE_URL}
       LLM_UPSTREAM_API_KEY: ${LLM_UPSTREAM_API_KEY}
       LLM_MODELS: ${LLM_MODELS}
-      DATABASE_URL: postgresql://litellm:${LITELLM_DB_PASSWORD}@litellm-db:5432/litellm
+      # 原始密码分开传；含特殊字符的密码由 entrypoint 转义后拼进 URI
+      LITELLM_DB_PASSWORD: ${LITELLM_DB_PASSWORD}
+      LITELLM_DB_DSN: postgresql://litellm@litellm-db:5432/litellm
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request;urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness',timeout=5)\""]
+      interval: 5s
+      timeout: 5s
+      retries: 30
     networks:
       - internal
+      - egress
     depends_on:
       litellm-db:
         condition: service_healthy
@@ -67,10 +87,12 @@ services:
 networks:
   # 浏览器到达 hub 的入口
   front:
-  # 实例只挂这张网：internal 网络没有出站路由，实例只能访问 hub
+  # 实例只挂这张网：internal 网络没有出站路由，实例只能访问 hub 和网关
   internal:
     name: dsh-web-internal
     internal: true
+  # 有出站能力的网：只挂需要访问部署外真实上游的服务（model-gateway）
+  egress:
 
 volumes:
   # hub 的用户库（SQLite）和日志；用户数据卷由 DockerSpawner 按用户创建

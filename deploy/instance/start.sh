@@ -20,35 +20,58 @@ echo "[dsh-web] public-url: ${PUBLIC_URL} (authority: ${AUTHORITY})"
 # 0. 管理员补丁：把平台一侧的模型网关声明成默认提供方。
 # PLATFORM_LLM_KEY 是网关签发的虚拟密钥，由 apiKeyEnv 按引用解析，
 # 补丁文件和实例里都找不到真实密钥。
+# 补丁写到独立文件经 --patch 叠加，不碰 $DSH_HOME/cordis.patch.yml
+# （那是用户自己的 patch 层，主题/字号等设置持久化在里面）。
 node - <<'NODE'
 const fs = require('fs');
-const models = JSON.parse(process.env.PLATFORM_LLM_MODELS || '[]');
+const die = (msg) => { console.error(`[dsh-web] ${msg}`); process.exit(1); };
 const base = process.env.PLATFORM_LLM_BASE_URL;
-const entries = models
-  .map(m => `          - id: ${m.id}\n            name: ${m.name}\n            contextWindow: ${m.contextWindow}`)
-  .join('\n');
+if (!base) die('PLATFORM_LLM_BASE_URL 未配置');
+let models;
+try {
+  models = JSON.parse(process.env.PLATFORM_LLM_MODELS || '[]');
+} catch (e) {
+  die(`PLATFORM_LLM_MODELS 不是合法 JSON: ${e.message}`);
+}
+if (!Array.isArray(models) || models.length === 0)
+  die('PLATFORM_LLM_MODELS 必须是非空 JSON 数组');
+for (const m of models)
+  if (!m || typeof m.id !== 'string' || !m.id || typeof m.contextWindow !== 'number')
+    die(`PLATFORM_LLM_MODELS 条目缺 id/contextWindow: ${JSON.stringify(m)}`);
+// JSON 是合法 YAML：整份序列化输出，字段值不需要再转义
 fs.writeFileSync(
-  `${process.env.DSH_HOME}/cordis.patch.yml`,
-  `- id: llm-pi-ai
-  config:
-    providers:
-      intranet:
-        displayName: 内网模型
-        apiKeyEnv: PLATFORM_LLM_KEY
-        api: openai-completions
-        baseURL: ${base}
-        models:
-${entries}
-- id: agent-default-model
-  config:
-    provider: intranet
-    model: ${models[0].id}
-`,
+  '/tmp/dsh-admin.patch.yml',
+  JSON.stringify([
+    {
+      id: 'llm-pi-ai',
+      config: {
+        providers: {
+          intranet: {
+            displayName: '内网模型',
+            apiKeyEnv: 'PLATFORM_LLM_KEY',
+            api: 'openai-completions',
+            baseURL: base,
+            models: models.map((m) => ({
+              id: m.id,
+              name: m.name,
+              contextWindow: m.contextWindow,
+            })),
+          },
+        },
+      },
+    },
+    {
+      id: 'agent-default-model',
+      config: { provider: 'intranet', model: models[0].id },
+    },
+  ], null, 2) + '\n',
 );
 NODE
 
 # 1. 起 DSH：只监听容器内 127.0.0.1
-dsh web --no-open --host 127.0.0.1 --port 3080 \
+# --patch 是 dsh 启动器参数，必须放在 web 之后、app 参数之前才会被解析
+dsh web --patch /tmp/dsh-admin.patch.yml \
+    --no-open --host 127.0.0.1 --port 3080 \
     --public-url "${PUBLIC_URL}" --trusted-host "${AUTHORITY}" \
     > /tmp/dsh.log 2>&1 &
 DSH_PID=$!
