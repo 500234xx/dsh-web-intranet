@@ -156,7 +156,8 @@ JupyterHub 内置 `admin` 角色——后者含 `access:servers`，能进任何�
   页面导航到该落点。
 - **自动拉起**（hub 侧）：`c.JupyterHub.implicit_spawn_seconds = 4`
   让"server not running"页在 4 秒后自动点 Launch，进 spawn-pending
-  等就绪后自动回到 `/user/<name>/`。hub 靠 `last_activity_interval`
-  周期的 spawner 轮询发现容器消失，间隔越大用户等的越久。
+  等就绪后自动回到 `/user/<name>/`。hub 发现容器消失靠
+  `Spawner.poll_interval`（JupyterHub 默认 30s，未单独配置），
+  加上看门狗 4s 轮询就是恢复前的等待量级。
 - 恢复后会话、设置、文件完整保留（持久卷）；正在跑的 agent 任务
   随容器消失不会续跑。

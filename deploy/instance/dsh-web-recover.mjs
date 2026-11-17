@@ -23,10 +23,15 @@ const WATCHDOG = `(function () {
     overlay = null;
   }
   async function poll() {
+    // AbortController+setTimeout：比 AbortSignal.timeout 兼容更老的浏览器
+    var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 8000) : null;
     try {
+      // HEAD 探活就够，不用每 4s 拉完整首页
       var r = await fetch(POLL_URL, {
+        method: 'HEAD',
         credentials: 'same-origin',
-        signal: AbortSignal.timeout(8000),
+        signal: ctrl ? ctrl.signal : undefined,
       });
       if (new URL(r.url).pathname.indexOf('/hub/') === 0) {
         // 请求已落到 hub（not_running / spawn-pending / login），交给 hub 页面接管
@@ -37,9 +42,15 @@ const WATCHDOG = `(function () {
       if (r.ok) hide(); else show();
     } catch (e) {
       show();
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
-  setInterval(poll, 4000);
+  // 一次结束再约下一次，故障时不会有并发请求堆积
+  function loop() {
+    poll().finally(function () { setTimeout(loop, 4000); });
+  }
+  loop();
 })();`
 
 export function apply(ctx) {
