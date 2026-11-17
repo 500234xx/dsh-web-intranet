@@ -150,10 +150,11 @@ JupyterHub 内置 `admin` 角色——后者含 `access:servers`，能进任何�
 
 - **看门狗**（实例侧）：`dsh-web-recover` 插件经 `dsh web` 的管理
   补丁挂载，订阅 `webserver/index-inject` 往每个页面注入一段脚本，
-  每 4s 请求 `/hub/user/<name>/` 并中止超时 8s——实例死而路由未撤
-  时该请求卡住，看门狗只显示"实例已停止，正在重新启动…"蒙层继续
-  轮询；一旦请求落到 hub（not_running/spawn-pending/login 之一），
-  页面导航到该落点。
+  每 4s 用 GET 请求 `/hub/user/<name>/`（hub 该路由只实现了 GET，
+  HEAD 会 405）并中止超时 8s——实例死而路由未撤时该请求卡住，
+  看门狗只显示"实例已停止，正在重新启动…"蒙层继续轮询；一旦
+  请求落到 hub（not_running/spawn-pending/login 之一），页面
+  导航到该落点。
 - **自动拉起**（hub 侧）：`c.JupyterHub.implicit_spawn_seconds = 4`
   让"server not running"页在 4 秒后自动点 Launch，进 spawn-pending
   等就绪后自动回到 `/user/<name>/`。hub 发现容器消失靠

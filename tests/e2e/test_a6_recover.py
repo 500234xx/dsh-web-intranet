@@ -7,6 +7,7 @@
 spawn_url 拉起 → 等 /user/<u>/ 回 200）。
 """
 
+import os
 import re
 import subprocess
 import time
@@ -81,11 +82,12 @@ def _session_files(username):
 
 def test_watchdog_js_behaviors():
     """注入的看门狗 JS 在 fake DOM/fetch 下执行：活着不打扰、
-    落 hub 显示提示并导航、超时继续等、非用户页不轮询。"""
+    落 hub 显示提示并导航、超时继续等、无 AbortController 有兜底、非用户页不轮询。"""
     r = subprocess.run(
         ["docker", "run", "--rm", "--entrypoint", "node",
          "-v", f"{E2E_DIR}:/t:ro",
-         "dsh-web-instance:0.2.2-rc.2", "/t/watchdog_cases.mjs"],
+         os.environ.get("DSH_INSTANCE_IMAGE", "dsh-web-instance:0.2.2-rc.2"),
+         "/t/watchdog_cases.mjs"],
         capture_output=True, text=True, timeout=60,
     )
     assert r.returncode == 0, f"看门狗脚本场景测试失败:\n{r.stdout}{r.stderr}"

@@ -1,5 +1,5 @@
 // 在实例镜像里用 Node 执行 dsh-web-recover 注入页面的看门狗脚本：
-// 从插件文件取真实注入文本，套上 fake DOM/fetch/location 跑四个场景。
+// 从插件文件取真实注入文本，套上 fake DOM/fetch/location 跑五个场景。
 // 用法：docker run --rm --entrypoint node -v <repo>/tests/e2e:/t:ro \
 //        dsh-web-instance:<tag> /t/watchdog_cases.mjs
 import assert from 'node:assert/strict';
@@ -11,7 +11,8 @@ assert.ok(injected?.includes('poll'), '没取到注入脚本');
 assert.ok(!injected.includes('setInterval'), '轮询不该用 setInterval（会重叠）');
 assert.ok(!/AbortSignal\.timeout\s*\(/.test(injected),
           'AbortSignal.timeout 老浏览器没有，应走 AbortController 兜底');
-assert.ok(injected.includes("method: 'HEAD'"), '轮询该是 HEAD 探活');
+assert.ok(!/method:\s*['\"]HEAD/.test(injected),
+          'hub /hub/user/<name>/ 只实现 GET，HEAD 会 405，轮询必须走 GET');
 
 function makeWorld(pathname, respond) {
   const w = {
@@ -29,7 +30,7 @@ function makeWorld(pathname, respond) {
     body: { appendChild(x) { w.overlayText = x.textContent; } },
     createElement: () => el,
   };
-  w.fetch = (url, opts) => { w.fetchCalls++; return respond(url, opts); };
+  w.fetch = (url, opts) => { w.fetchCalls++; w.fetchOpts = opts; return respond(url, opts); };
   w.setTimeout = (fn) => { w.timers.push(fn); return w.timers.length; };
   w.clearTimeout = () => {};
   w.AbortController = class {
@@ -94,7 +95,23 @@ async function tick(w, n = 1) {
   assert.ok(w.timers.length > 0, '超时该继续约下一次轮询');
 }
 
-// 场景 4：不在 /user/<name>/ 页面——脚本直接退出，一次都不轮询
+// 场景 4：没有 AbortController 且请求悬挂——计时器兜底，蒙层+继续轮询
+{
+  const w = makeWorld('/user/admin/', () => new Promise(() => {}));
+  w.AbortController = undefined;
+  run(w);
+  // tick 跑 fire 掉 poll 内的 8s 兜底计时器
+  for (let i = 0; i < 3; i++) {
+    const fns = w.timers.splice(0);
+    for (const fn of fns) fn();
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+  }
+  assert.equal(w.overlayText, '实例已停止，正在重新启动…');
+  assert.ok(w.timers.length > 0, '悬挂请求后该继续约下一次轮询');
+}
+
+// 场景 5：不在 /user/<name>/ 页面——脚本直接退出，一次都不轮询
 {
   const w = makeWorld('/hub/home', async () => {
     throw new Error('不该被调用');
@@ -104,4 +121,4 @@ async function tick(w, n = 1) {
   assert.equal(w.fetchCalls, 0, '非用户页不该轮询');
 }
 
-console.log('watchdog_cases: 4 个场景全部通过');
+console.log('watchdog_cases: 5 个场景全部通过');

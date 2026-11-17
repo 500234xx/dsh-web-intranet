@@ -23,16 +23,25 @@ const WATCHDOG = `(function () {
     overlay = null;
   }
   async function poll() {
-    // AbortController+setTimeout：比 AbortSignal.timeout 兼容更老的浏览器
+    // AbortController+setTimeout：比 AbortSignal.timeout 兼容更老的浏览器。
+    // hub 的 /hub/user/<name>/ 只实现了 GET（HEAD 会 405），这里必须用 GET。
     var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 8000) : null;
+    var timer = null;
+    var req;
+    if (ctrl) {
+      timer = setTimeout(function () { ctrl.abort(); }, 8000);
+      req = fetch(POLL_URL, { credentials: 'same-origin', signal: ctrl.signal });
+    } else {
+      // 没有 AbortController 时与计时器赛跑，避免悬挂请求让轮询永久停住
+      req = Promise.race([
+        fetch(POLL_URL, { credentials: 'same-origin' }),
+        new Promise(function (resolve, reject) {
+          timer = setTimeout(function () { reject(new Error('timeout')); }, 8000);
+        }),
+      ]);
+    }
     try {
-      // HEAD 探活就够，不用每 4s 拉完整首页
-      var r = await fetch(POLL_URL, {
-        method: 'HEAD',
-        credentials: 'same-origin',
-        signal: ctrl ? ctrl.signal : undefined,
-      });
+      var r = await req;
       if (new URL(r.url).pathname.indexOf('/hub/') === 0) {
         // 请求已落到 hub（not_running / spawn-pending / login），交给 hub 页面接管
         show();
