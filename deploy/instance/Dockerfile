@@ -11,7 +11,7 @@ RUN pip3 install --no-cache-dir --break-system-packages "jupyter-server-proxy==4
 # DSH 官方版本，锁定 0.2.2-rc.2，不修改
 RUN npm install -g @deepseek-ai/dsh@0.2.2-rc.2
 
-COPY start.sh dsh-web-activity.mjs dsh-web-recover.mjs /opt/dsh-web/
+COPY start.sh dsh-web-activity.mjs dsh-web-recover.mjs dsh-web-branding.mjs /opt/dsh-web/
 RUN chmod +x /opt/dsh-web/start.sh
 
 # 入口以 root 起跑：修卷权限 + Landlock 检查 + iptables 出网策略，

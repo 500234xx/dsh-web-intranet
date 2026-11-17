@@ -9,6 +9,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SEEN_AUTH = []
+SEEN_TOOLS = []
 LOCK = threading.Lock()
 
 REPLY_TEXT = "内网假模型的回复：你好！"
@@ -94,7 +95,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, body)
         elif self.path == "/_seen":
             with LOCK:
-                self._send(200, {"auth_headers": list(SEEN_AUTH)})
+                self._send(200, {"auth_headers": list(SEEN_AUTH),
+                                 "tools": list(SEEN_TOOLS)})
         else:
             self._send(404, {"error": "not found"})
 
@@ -110,6 +112,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._auth()
         req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        with LOCK:
+            if req.get("tools") is not None:
+                SEEN_TOOLS[:] = [
+                    t.get("function", {}).get("name", "?") for t in req["tools"]
+                ]
         self._maybe_sleep(req)
         wants_stream = bool(req.get("stream"))
         wants_tool = bool(req.get("tools"))

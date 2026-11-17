@@ -122,12 +122,34 @@ fs.writeFileSync(
       id: 'agent-default-model',
       config: { provider: 'intranet', model: models[0].id },
     },
-    // 平台活动上报插件：有 agent 在跑就向 hub 报"还在忙"，
-    // 空闲回收因此不会打断任务（详见 docs/deployment.md）
+    // 内网版裁剪（A7，逐项依据见 docs/a7-removal-manifest.md）：
+    // 账号体系、公网搜索抓取、遥测上报、反馈、插件市场、定时任务、品牌
+    ...[
+      'deepseek-account', 'llm-deepseek-account', 'llm-deepseek',
+      'deepseek-llm-api-extensions', 'ui-settings-account',
+      'ui-account-notifications',
+      'web-search-deepseek', 'web-deepseek-api', 'web-fetch-http',
+      'tool-web', 'ui-settings-web-search',
+      'otel', 'session-telemetry-otel', 'session-log-deepseek',
+      'message-feedback', 'ui-message-feedback', 'command-feedback',
+      'ui-plugin-manager', 'ui-settings-plugins',
+      'plugin-package-inventory-deepseek', 'plugin-inventory',
+      'ui-settings-plugin-inventory', 'entry-customization',
+      'schedule', 'ui-schedule',
+      'ui-brand-official',
+    ].map((id) => ({ id, disabled: true })),
+    // 首次打开的"预览提示"：welcomeNoticeVersion 是"已读到的版本"，
+    // 直接给一个大版本号视为已全部读毕
+    {
+      id: 'ui-settings-general',
+      config: { welcomeNoticeVersion: '9999-12-31.1' },
+    },
+    // 平台插件：活动上报（A5）、页面恢复看门狗（A6）、内网产品名（A7）
     {
       insert: [
         { id: 'dsh-web-activity', name: '/opt/dsh-web/dsh-web-activity.mjs' },
         { id: 'dsh-web-recover', name: '/opt/dsh-web/dsh-web-recover.mjs' },
+        { id: 'dsh-web-branding', name: '/opt/dsh-web/dsh-web-branding.mjs' },
       ],
     },
   ], null, 2) + '\n',
