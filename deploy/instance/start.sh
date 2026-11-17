@@ -158,6 +158,31 @@ fs.writeFileSync(
 );
 NODE
 
+# 0.5 预装插件：/opt/dsh-plugins 下每个目录 dsh plugin add 进 web profile，
+# 用户实例启动即装好。安装记录写在 $DSH_HOME/.deploy-plugins；镜像里
+# 移除的插件下次启动按记录卸载。profile 在持久卷上，重复启动是幂等的。
+PLUGIN_LIST="$DSH_HOME/.deploy-plugins"
+touch "$PLUGIN_LIST"
+for _d in /opt/dsh-plugins/*/; do
+    [ -d "$_d" ] || continue
+    _pkg="$(basename "$_d")"
+    if ! grep -qxF "$_pkg" "$PLUGIN_LIST"; then
+        echo "[dsh-web] 安装预装插件 ${_pkg}"
+        if dsh plugin --profile web add -w "file://${_d}"; then
+            echo "$_pkg" >> "$PLUGIN_LIST"
+        else
+            echo "[dsh-web] 插件 ${_pkg} 安装失败（跳过）" >&2
+        fi
+    fi
+done
+while IFS= read -r _pkg; do
+    [ -n "$_pkg" ] && [ ! -d "/opt/dsh-plugins/${_pkg}" ] || continue
+    echo "[dsh-web] 卸载已移除的插件 ${_pkg}"
+    dsh plugin --profile web remove "$_pkg" || true
+    grep -vxF "$_pkg" "$PLUGIN_LIST" > "$PLUGIN_LIST.tmp" && mv "$PLUGIN_LIST.tmp" "$PLUGIN_LIST"
+done < "$PLUGIN_LIST"
+unset _d _pkg
+
 # 1. 起 DSH：只监听容器内 127.0.0.1
 # --patch 是 dsh 启动器参数，必须放在 web 之后、app 参数之前才会被解析
 dsh web --patch /tmp/dsh-admin.patch.yml \

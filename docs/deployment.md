@@ -162,3 +162,11 @@ JupyterHub 内置 `admin` 角色——后者含 `access:servers`，能进任何�
   加上看门狗 4s 轮询就是恢复前的等待量级。
 - 恢复后会话、设置、文件完整保留（持久卷）；正在跑的 agent 任务
   随容器消失不会续跑。
+
+## 预装插件
+
+镜像 `/opt/dsh-plugins/` 下的插件目录由 `start.sh` 在每个用户实例
+启动时 `dsh plugin add` 进该实例的 profile（安装记录与卸载逻辑见
+[plugins.md](plugins.md)）。当前自带 `dsh-web-sample` 示例插件：
+左栏入口 + 主区面板 + 需登录的 `/api/dsh-web-sample/ping` 路由，
+作为平台插件（督办、知识库）的载体模板。

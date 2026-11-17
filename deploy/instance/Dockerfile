@@ -11,7 +11,14 @@ RUN pip3 install --no-cache-dir --break-system-packages "jupyter-server-proxy==4
 # DSH 官方版本，锁定 0.2.2-rc.2，不修改
 RUN npm install -g @deepseek-ai/dsh@0.2.2-rc.2
 
+# dsh plugin 安装走 pnpm（profile 是 pnpm workspace）。全局装 pnpm：
+# corepack 按用户缓存，dsh 用户首次用要联网下载，但实例出网是白名单
+RUN npm install -g pnpm@9.15.9
+
 COPY start.sh dsh-web-activity.mjs dsh-web-recover.mjs dsh-web-branding.mjs /opt/dsh-web/
+
+# 预装插件目录：start.sh 把每个子目录 add 进实例的 web profile
+COPY plugins /opt/dsh-plugins/
 RUN chmod +x /opt/dsh-web/start.sh
 
 # 入口以 root 起跑：修卷权限 + Landlock 检查 + iptables 出网策略，

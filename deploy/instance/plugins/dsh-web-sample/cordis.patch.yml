@@ -1,0 +1,5 @@
+# 插件自身的挂载补丁：name 相对本包目录解析（dsh.bundle.patch 语义），
+# 等价于把 host.js 插入插件树根部。
+- insert:
+    - id: dsh-web-sample
+      name: ./host.js

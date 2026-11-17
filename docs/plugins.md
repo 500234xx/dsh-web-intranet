@@ -1,0 +1,42 @@
+# 预装插件机制
+
+实例镜像在 `/opt/dsh-plugins/` 下带插件目录，`deploy/instance/start.sh`
+启动时把每个子目录 `dsh plugin --profile web add -w file://<dir>` 装进
+实例的 `web` profile（profile 是 pnpm workspace，`-w` 是写入 workspace
+根所必需）。安装记录写在 `$DSH_HOME/.deploy-plugins`：
+
+- profile 在持久卷上，重复启动幂等，不重复安装；
+- 镜像里移除某插件后，下次启动按记录 `dsh plugin remove` 卸载；
+- `dsh plugin add` 会把包名登记进 `dsh.profile.bundles`，包的
+  `dsh.bundle.patch` 指向的补丁文件随之生效。
+
+## 插件包结构（以 `deploy/instance/plugins/dsh-web-sample` 为准）
+
+```
+dsh-web-sample/
+  package.json        # dsh.bundle.patch + dsh.client 清单
+  cordis.patch.yml    # bundle 补丁：把 host.js insert 进插件树
+  host.js             # 宿主侧：name/inject/apply(ctx)
+  lib/client.js       # 浏览器侧（可选）：exports.apply/exports.inject
+```
+
+要点：
+
+- `cordis.patch.yml` 挂自己用 `- insert: [{id: <插件id>, name: ./host.js}]`，
+  `name` 相对包目录解析；改别人配置用 `- id: <目标id>` + 覆盖字段。
+- host.js 的 `inject` 声明需要的服务（如 `connection`、`webServer`），
+  不声明就停在 pending 永远不 apply。
+- 需登录的后端路由用 `ctx.connection.fetch.register`（路径在 `/api` 下），
+  未认证请求在 handler 前被拒，不要在 handler 里自己判 cookie。
+- 浏览器侧贡献界面：`ctx.slots.register({name:'main',key:<id>},Panel)`
+  注册主区面板，`ctx.slots.inject('sidebar.panellist', …)` 挂左栏入口，
+  两者 id 相同即点开面板；文案走 `ctx.locale.register/bind`。
+- `package.json` 的 `dsh.client.inject` 列 client.js 所需服务对应的包名，
+  `exports` 必须有 `./client` 指向 client.js。
+
+## 新增一个预装插件
+
+1. 在 `deploy/instance/plugins/<插件名>/` 按上面结构放代码；
+2. 重建实例镜像：`docker compose build instance-image`；
+3. 验证：实例 profile `package.json` 出现依赖、`__DSH_BOOT__` 入口图
+   含插件 id（测试见 `tests/e2e/test_a8_plugins.py`）。
