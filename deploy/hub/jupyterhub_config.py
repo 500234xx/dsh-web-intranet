@@ -25,11 +25,34 @@ LLM_MODELS = os.environ["LLM_MODELS"]
 # ---- 身份：本地用户名密码，可替换层 ----
 import nativeauthenticator  # noqa: E402
 
+# 自定义模板目录排在包内之前：同名模板（authorization-area.html）用我们的
 c.JupyterHub.template_paths = [
+    "/etc/dsh-web/templates",
     os.path.join(os.path.dirname(nativeauthenticator.__file__), "templates"),
 ]
 c.JupyterHub.authenticator_class = IntranetAuthenticator
-c.Authenticator.admin_users = {ADMIN_USER}
+# 不用内置 admin 角色：它带 access:servers，管理员能进别人的 DSH。
+# intranet-admin 管账号、管实例启停，但没有访问他人服务器的权限。
+# （启停用保护也按这个角色判断，见 intranet_auth.py）
+ADMIN_ROLE = "intranet-admin"
+c.Authenticator.admin_users = set()
+c.JupyterHub.load_roles = [
+    {
+        "name": ADMIN_ROLE,
+        "description": "账号管理员：建号、启停用、改密、管实例启停；"
+        "看不到别人的对话和文件",
+        "scopes": [
+            "admin:users",     # 账号管理页（authorize/create-user/change-password）
+            "admin:servers",   # 停用用户时停掉其实例、代管生命周期
+            "list:users",      # 管理页用户列表
+            "read:users",
+            "read:servers",    # 管理页看实例运行状态
+            "admin-ui",        # /hub/admin 界面
+            "users:activity",  # 管理页"最近活跃"列
+        ],
+        "users": [ADMIN_USER],
+    }
+]
 # JupyterHub 5 里 allowed_users 为空集会拒绝所有人；账号准入由
 # NativeAuthenticator 的 is_authorized 把关，故放开这一层
 c.Authenticator.allow_all = True

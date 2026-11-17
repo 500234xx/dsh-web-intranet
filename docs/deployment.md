@@ -100,9 +100,24 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
 
 ## 管理员管账号
 
-当前版本：管理员登录后进 `/hub/authorize`（NativeAuthenticator 自带页面）
-可以给已存在的账号授权/停权、在 `/hub/change-password/<用户名>` 重置密码。
-新建账号的页面在任务单 A4 实现。
+管理员登录后进 `/hub/authorize`（在 NativeAuthenticator 自带授权页上加了
+"新建用户"表单）。页面上能做的事：
+
+- **新建账号**：填用户名和初始密码，账号立刻可用（系统不开放自助注册，
+  `/hub/signup` 返回 404，没建过号的人不能登录）。
+- **停用/启用**（Authorize/Unauthorize）：停用一个账号会**立刻**停掉它的
+  实例、让已登录的浏览器失效（轮换 cookie_id 并删掉全部 api_tokens）、
+  拒绝再登录；数据卷原样保留，重新启用后登录看到原来的数据。管理员的
+  授权不可翻转，防止把自己锁在门外。
+- **重置密码**（Change password）：改后旧密码失效。
+
+管理员同时有自己的 DSH；管理账号用的是自建 `intranet-admin` 角色而不是
+JupyterHub 内置 `admin` 角色——后者含 `access:servers`，能进任何人的
+实例。管理员看不到、也打不开其他用户的对话和文件（服务端返回 403/404）。
+启动时会撤销历史遗留的 admin 角色授予和 `users.admin` 标志位。
+
+注意：JupyterHub 自带的 `/hub/admin` 页面里"Add Users"建的账号没有
+密码、登不进系统，建号请走 `/hub/authorize` 的表单。
 
 ## 已知边界
 
