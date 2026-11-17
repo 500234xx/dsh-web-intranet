@@ -27,6 +27,18 @@ def _tool_result_text(req):
 TOOL_CALL_ID = "call_fake_bash"
 
 
+def _sleep_seconds(req):
+    """用户消息含 `SLEEP:<秒>` 时，先睡这么久再应答——把模型响应拉慢，
+    让 agent 在这段时间内一直停在 running（A5 长任务验收用）。"""
+    import re
+    for m in reversed(req.get("messages", [])):
+        if m.get("role") == "user":
+            hit = re.search(r"SLEEP:(\d+)", m.get("content") or "")
+            if hit:
+                return int(hit.group(1))
+    return 0
+
+
 def _tool_call(req):
     """返回 bash 工具调用：用户消息含 `RUN:<命令>` 时按它跑（用于驱动
     工作区写限制等特定命令的验收），否则跑默认命令。"""
@@ -86,12 +98,19 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._send(404, {"error": "not found"})
 
+    def _maybe_sleep(self, req):
+        secs = _sleep_seconds(req)
+        if secs:
+            import time
+            time.sleep(secs)
+
     def do_POST(self):
         if self.path != "/v1/chat/completions":
             self._send(404, {"error": "not found"})
             return
         self._auth()
         req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self._maybe_sleep(req)
         wants_stream = bool(req.get("stream"))
         wants_tool = bool(req.get("tools"))
         # 第二轮（带 tool 结果）回文本，不回新 tool_call

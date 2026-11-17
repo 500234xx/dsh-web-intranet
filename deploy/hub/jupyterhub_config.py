@@ -48,11 +48,50 @@ c.JupyterHub.load_roles = [
             "admin:users",
         ],
         "users": [ADMIN_USER],
-    }
+    },
+    # 空闲回收服务：只读用户/活动/实例状态 + 停实例
+    {
+        "name": "idle-culler",
+        "scopes": [
+            "list:users",
+            "read:users:activity",
+            "read:servers",
+            "delete:servers",
+        ],
+        "services": ["dsh-idle-culler"],
+    },
 ]
 # JupyterHub 5 里 allowed_users 为空集会拒绝所有人；账号准入由
 # NativeAuthenticator 的 is_authorized 把关，故放开这一层
 c.Authenticator.allow_all = True
+
+# ---- 空闲回收：浏览器关了、也没智能体任务在跑，超过时长就停实例 ----
+# 浏览器开着 DSH 页面本身算活跃（hub 侧记录），不用插件；
+# 任务在跑由实例里的 dsh-web-activity 插件上报（见 deploy/instance/）。
+IDLE_TIMEOUT = int(os.environ.get("DSH_IDLE_TIMEOUT", "1800"))
+ACTIVITY_INTERVAL = int(os.environ.get("DSH_ACTIVITY_INTERVAL", "300"))
+if IDLE_TIMEOUT <= ACTIVITY_INTERVAL:
+    raise ValueError(
+        f"DSH_IDLE_TIMEOUT({IDLE_TIMEOUT}s) 必须大于活动采样间隔 "
+        f"DSH_ACTIVITY_INTERVAL({ACTIVITY_INTERVAL}s)：回收判断用的是"
+        "采样到的 last_activity，回收时长不比采样间隔大就会误收活跃实例"
+    )
+c.JupyterHub.last_activity_interval = ACTIVITY_INTERVAL
+
+_cull_every = max(10, min(60, IDLE_TIMEOUT // 4))
+c.JupyterHub.services = [
+    {
+        "name": "dsh-idle-culler",
+        "command": [
+            sys.executable,
+            "-m",
+            "jupyterhub_idle_culler",
+            f"--timeout={IDLE_TIMEOUT}",
+            f"--cull-every={_cull_every}",
+            "--concurrency=5",
+        ],
+    }
+]
 c.NativeAuthenticator.enable_signup = False  # 账号只由管理员创建
 c.NativeAuthenticator.minimum_password_length = 4
 c.NativeAuthenticator.check_common_password = False
