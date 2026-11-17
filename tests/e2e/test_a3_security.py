@@ -2,7 +2,8 @@
 
 - 服务进程以非 root（dsh, uid 1000）运行，资源上限来自部署配置；
 - Landlock 启动检查有输出，工作区内可写、工作区外写不进去；
-- 出网白名单：hub/网关/放行名单可达，其他容器、宿主网桥、DB（名单外）不可达。
+- 出网白名单：hub/网关/平台/放行名单可达，其他容器、宿主网桥、
+  平台库和名单外 DB 不可达。
 """
 import json
 import subprocess
@@ -123,7 +124,8 @@ def test_workspace_write_boundary():
 
 
 def test_network_boundary():
-    """白名单出网：网关、hub、放行名单可达；其他容器、宿主网桥不可达。"""
+    """白名单出网：网关、hub、平台、放行名单可达；其他容器、宿主网桥、
+    平台库不可达。"""
     create_native_user(USER_B, USER_B_PW)
     sa, _ = login(ADMIN, ADMIN_PW)
     wait_spawned(sa, ADMIN)
@@ -133,6 +135,9 @@ def test_network_boundary():
 
     assert _can_reach(ADMIN, "model-gateway", 4000), "网关不可达"
     assert _can_reach(ADMIN, "hub", 8081), "hub 不可达"
+    # DSH_PLATFORM_URL 放行平台（实例要直连平台）；平台库不在名单
+    assert _can_reach(ADMIN, "platform", 8000), "平台不可达"
+    assert not _can_reach(ADMIN, "platform-db", 5432), "平台库可达（不该）"
     # DSH_NET_ALLOW=litellm-db（测试编排注入）：名单内地址可达
     assert _can_reach(ADMIN, "litellm-db", 5432), "放行名单里的 DB 不可达"
 

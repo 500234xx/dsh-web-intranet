@@ -113,13 +113,15 @@ def test_instance_token_cannot_fake_username_or_browser(stack):
         ".then(r=>console.log(r.status))",
     )
     assert out.strip() == "401"
-    # 实例里没有浏览器登录态：走 OAuth authorize 只会被弹回登录页，
+    # 实例里没有浏览器登录态：就算把 JUPYTERHUB_API_TOKEN 当凭证带上
+    # 走 OAuth authorize，页面级 handler 不收令牌，照样被弹回登录页，
     # 拿不到 code，完不成"人在页面"的证明
     out = docker(
         "exec", f"dsh-web-{ADMIN}", "node", "-e",
         "fetch('http://hub:8081/hub/api/oauth2/authorize?client_id="
         "service-platform&redirect_uri=http://x/services/platform/"
-        "oauth_callback&response_type=code',{redirect:'manual'})"
+        "oauth_callback&response_type=code',{redirect:'manual',headers:{"
+        "authorization:'token '+process.env.JUPYTERHUB_API_TOKEN}})"
         ".then(r=>console.log(r.status+' '+(r.headers.get('location')||'')))",
     )
     status, loc = out.strip().split(" ", 1)
@@ -154,3 +156,38 @@ def test_plugin_page_fetches_platform_whoami(stack):
     r = sa.get(url, timeout=15)
     assert "/services/platform/api/whoami" in r.text, \
         "插件页面没有调平台 whoami"
+
+
+def test_plugin_panel_renders_identity_browser(stack):
+    """浏览器里点开示例插件面板：页面身份和实例身份真实渲染出来。
+
+    先经 oauth_login 建好平台会话（浏览器完成 hub OAuth），再开面板，
+    断言 [data-testid] 两处分别显示 {username: admin, source: browser}
+    和实例回显的 admin/instance。"""
+    from playwright.sync_api import sync_playwright
+
+    from browser import DshPage
+
+    sa, _ = login(ADMIN, ADMIN_PW)
+    wait_spawned(sa, ADMIN)
+    with sync_playwright() as pw:
+        d = DshPage(pw)
+        try:
+            d.login()
+            # 先建平台会话：走一遍 oauth_login→authorize→callback
+            d.page.goto(PLATFORM_LOGIN, wait_until="domcontentloaded")
+            d.open_dsh(ADMIN)
+            d.open_sample_panel()
+            d.page.wait_for_selector(
+                "[data-testid='browser-identity']", timeout=60_000
+            )
+            ident = d.page.inner_text("[data-testid='browser-identity']")
+            assert ADMIN in ident and "browser" in ident, ident
+            d.page.wait_for_selector(
+                f"[data-testid='instance-identity']:has-text('{ADMIN}')",
+                timeout=60_000,
+            )
+            inst = d.page.inner_text("[data-testid='instance-identity']")
+            assert "instance" in inst, inst
+        finally:
+            d.close()

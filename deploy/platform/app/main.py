@@ -72,7 +72,7 @@ def _browser_user(request: Request) -> str | None:
         return None
 
 
-async def whoami(request: Request):
+def whoami(request: Request):
     auth = request.headers.get("authorization", "")
     if auth.lower().startswith("token "):
         # 实例侧：令牌属主就是用户名，头部/参数里报谁都不算数
@@ -119,7 +119,7 @@ async def oauth_login(request: Request):
     return resp
 
 
-async def oauth_callback(request: Request, code: str = "", state: str = ""):
+def oauth_callback(request: Request, code: str = "", state: str = ""):
     raw = request.cookies.get(OAUTH_STATE_COOKIE)
     try:
         saved = signer.loads(raw, max_age=600)

@@ -91,7 +91,8 @@ services:
       DSH_PUBLIC_ORIGIN: ${DSH_PUBLIC_ORIGIN}
       DSH_PLATFORM_API_TOKEN: ${DSH_PLATFORM_API_TOKEN}
       DSH_PLATFORM_SECRET: ${DSH_PLATFORM_SECRET}
-      DATABASE_URL: postgresql+psycopg2://platform:${DSH_PLATFORM_DB_PASSWORD}@platform-db:5432/platform
+      DSH_PLATFORM_DB_DSN: postgresql+psycopg2://platform@platform-db:5432/platform
+      DSH_PLATFORM_DB_PASSWORD: ${DSH_PLATFORM_DB_PASSWORD}
     networks:
       - internal
     depends_on:

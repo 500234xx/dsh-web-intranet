@@ -1,7 +1,8 @@
 """A1 端到端测试：真实 Docker + 真实 DSH 镜像 + JupyterHub。
 
 跑法（仓库根目录）：
-    pip install pytest requests websocket-client
+    pip install pytest requests websocket-client playwright
+    # 浏览器级断言用本机 Chrome（channel="chrome"），无需 playwright install
     cp deploy/.env.example deploy/.env   # 改管理员密码等
     pytest tests/e2e -x
 
@@ -160,6 +161,8 @@ def stack():
     compose("up", "-d", "hub", "model-gateway", "litellm-db", "fake-llm",
             "platform", "platform-db")
     wait_http(f"{ORIGIN}/hub/login", timeout=180)
+    # 平台也要就绪：迁移+uvicorn 起慢，未就绪时代理回 502/503 而非 401
+    wait_http(f"{ORIGIN}/services/platform/healthz", timeout=180)
     yield
     # 留下现场供人工查；人工清理用 docker compose down -v && docker volume rm ...
 
