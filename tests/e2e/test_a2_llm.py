@@ -247,3 +247,18 @@ def test_gateway_fails_fast_on_bad_models():
     )
     assert bad.returncode != 0
     assert "LLM_MODELS" in bad.stderr + bad.stdout
+
+
+def test_instance_fails_fast_on_bad_models():
+    """实例侧同样的校验：PLATFORM_LLM_MODELS 坏了，start.sh 报可读错误退出。"""
+    bad = subprocess.run(
+        ["docker", "run", "--rm",
+         "-e", "DSH_PUBLIC_ORIGIN=http://127.0.0.1:8000",
+         "-e", "PLATFORM_LLM_BASE_URL=http://x/v1",
+         "-e", "PLATFORM_LLM_KEY=sk-x",
+         "-e", "PLATFORM_LLM_MODELS=not-json",
+         "dsh-web-instance:0.2.2-rc.2"],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert bad.returncode != 0
+    assert "PLATFORM_LLM_MODELS" in bad.stderr + bad.stdout

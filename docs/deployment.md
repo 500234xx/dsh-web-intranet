@@ -23,7 +23,7 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
 | 模型网关 | `deploy/model-gateway/` | LiteLLM Proxy：唯一握着真实上游密钥的服务，给每个用户签发虚拟密钥 |
 | 数据 | docker 卷 | `hub-data`（hub 的用户库和日志）+ `litellm-db-data`（虚拟密钥表）+ 每用户 `dsh-web-<用户名>`（DSH 数据和文件） |
 
-浏览器只访问 hub 的端口；实例在 `dsh-web-internal` 内部网络上，没有对外路由，只能访问 hub 和 model-gateway。model-gateway 另外挂一张有出站能力的 `egress` 网，真实上游必须经它到达。
+浏览器只访问 hub 的端口；实例在 `dsh-web-internal` 内部网络上，没有对外路由，能访问的只有同一张内网上的 hub、model-gateway 和 litellm-db（后两个监听端口供密钥转发/存储用）。model-gateway 另外挂一张有出站能力的 `egress` 网，真实上游必须经它到达。
 
 ## 地址形状
 
@@ -57,7 +57,8 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
 - 实例拿虚拟密钥调网关；网关用部署配置里的真实密钥转发到上游；
 - 实例环境、补丁文件、智能体输出里都找不到真实密钥。
 
-用户没有填写密钥的入口；改模型列表只需改 `.env` 的 `LLM_MODELS` 并重启。
+用户没有填写密钥的入口；改模型列表改 `.env` 的 `LLM_MODELS` 后
+`docker compose up -d` 重启，运行中的实例在用户下次进入时自动重新拉起、看到新列表。
 
 ## 日志
 

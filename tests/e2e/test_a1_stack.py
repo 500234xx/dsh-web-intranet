@@ -143,7 +143,8 @@ def stack():
         "DSH_INSTANCE_CPU_LIMIT=2\nDSH_INSTANCE_MEM_LIMIT=4g\n"
         "DSH_LLM_GATEWAY_URL=http://model-gateway:4000/v1\n"
         "LITELLM_MASTER_KEY=sk-e2e-master\n"
-        "LITELLM_DB_PASSWORD=e2e-db-pw\n"
+        # 含 @ : / % 的密码：转义若坏，网关连不上 DB、整条栈起不来——顺带覆盖
+        "LITELLM_DB_PASSWORD=e2e-p@ss:w/rd%\n"
         "LLM_UPSTREAM_BASE_URL=http://fake-llm:8080/v1\n"
         "LLM_UPSTREAM_API_KEY=fake-upstream-key-for-tests\n"
         'LLM_MODELS=[{"id":"intranet-chat","name":"内网对话模型",'
