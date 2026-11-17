@@ -2,7 +2,11 @@
 
 ## Workflow
 
-Development in this repo follows the Matt Pocock flow: the maintainer is interviewed (`/grill-me`, `/grill-with-docs`) until shared understanding, `/to-spec` publishes a spec as a GitHub issue for maintainer sign-off, `/to-tickets` slices it into vertical-slice tickets, `/implement` builds ticket by ticket with TDD at agreed seams, and `/code-review` reviews the diff. Code lands on a branch as a PR; an external superagent (DeepSeek Harness) reviews PRs, and review comments are addressed until clean. Nothing merges without the maintainer.
+通用协作流程（阶段、技能、迭代规则）见全局 `~/.codex/guides/agent-dev-workflow.md`。本仓库的角色绑定：
+
+- **开发**：本地 Devin。
+- **审查**：dsh-superagent（GitHub 账号 `junlin500234-pixel`，运行在 linux-laptop）。开发方开 PR 后在评论 `@` 它请求审查，它按 `docs/agents/review.md` 以「必须改 / 建议改 / 没问题」三组输出；修完再次 `@` 复审直到意见清零。
+- **合并**：PR 依次叠在前一票分支上；全部票完成、维护者试用通过后按序并入 `main`。
 
 ## Agent skills
 
