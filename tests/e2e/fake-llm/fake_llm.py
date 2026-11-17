@@ -41,8 +41,18 @@ def _sleep_seconds(req):
 
 
 def _tool_call(req):
-    """返回 bash 工具调用：用户消息含 `RUN:<命令>` 时按它跑（用于驱动
-    工作区写限制等特定命令的验收），否则跑默认命令。"""
+    """返回工具调用：用户消息含 `MCP:` 时调平台 MCP 工具（P3 验收）；
+    含 `RUN:<命令>` 时调 bash 按它跑；否则跑默认命令。"""
+    for m in reversed(req.get("messages", [])):
+        if m.get("role") == "user" and "MCP:" in (m.get("content") or ""):
+            return {
+                "id": "call_mcp_whoami",
+                "type": "function",
+                "function": {
+                    "name": "mcp__platform__whoami",
+                    "arguments": "{}",
+                },
+            }
     command = "echo fake-llm-tool-ran"
     for m in reversed(req.get("messages", [])):
         if m.get("role") == "user" and "RUN:" in (m.get("content") or ""):

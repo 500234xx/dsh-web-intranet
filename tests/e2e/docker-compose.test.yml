@@ -16,5 +16,8 @@ services:
       LLM_UPSTREAM_API_KEY: fake-upstream-key-for-tests
   fake-llm:
     build: ../tests/e2e/fake-llm
+    ports:
+      # 供宿主机测试读取 /_seen（假模型记录的工具名单）
+      - "127.0.0.1:8080:8080"
     networks:
       - egress

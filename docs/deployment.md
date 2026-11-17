@@ -144,6 +144,24 @@ token 回查，不另存名单）；管理页面在 `/services/platform/admin`�
 `/api/users/<name>/org`）。被停用的用户保留在历史数据里但不能再
 被选为新角色（平台经 hub 的 `/hub/api-ext/users` 拿授权状态）。
 
+## 平台工具通道（P3）
+
+平台在 `/mcp` 暴露一个 streamable-http JSON-RPC 端点，向智能体下发
+工具（当前一个：`whoami`，回实例令牌属主的用户名）。每个实例启动
+时 `dsh-web-mcp` 插件（管理补丁挂载）用 `mcpManager.register()`
+登记该服务，鉴权头是实例自己的 `JUPYTERHUB_API_TOKEN`——平台回查
+hub 认定调用者，因此 `whoami` 在谁的实例里就答谁。工具在智能体侧
+名为 `mcp__platform__<工具名>`；插件的 apply 会等 `mcpManager`
+报 `connected` 再放行启动（MCP 探测是异步的，不等的话 headless
+一发即跑时工具还没注册）。headless profile 不内置 `mcp-manager`，
+`start.sh` 给它单独生成 `/tmp/dsh-headless.patch.yml` 补挂（web
+profile 自带，再 insert 会报重复 id）。注册走 `register()` 而非
+`Config.servers`，界面上没有用户可加 MCP 服务的入口——通道归部署管。
+
+往通道里加平台工具：在 `deploy/platform/app/main.py` 的 MCP 工具表
+里加一项（名字+参数模式+实现），所有实例下次起会话即可调用，不用
+改实例侧。
+
 ## 空闲回收
 
 实例在"浏览器关了、也没有智能体任务在跑"的状态超过 `DSH_IDLE_TIMEOUT`

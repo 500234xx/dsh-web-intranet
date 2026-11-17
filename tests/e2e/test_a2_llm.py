@@ -161,7 +161,7 @@ def _dsh_headless(username, prompt, timeout=300):
     走与 web 同一套 home + 管理员补丁 → 虚拟密钥 → 网关 → 上游。"""
     r = subprocess.run(
         ["docker", "exec", f"dsh-web-{username}", "dsh", "headless",
-         "--patch", "/tmp/dsh-admin.patch.yml", prompt],
+         "--patch", "/tmp/dsh-headless.patch.yml", prompt],
         capture_output=True, text=True, timeout=timeout,
     )
     return r

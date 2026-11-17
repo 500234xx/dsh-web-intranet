@@ -98,9 +98,7 @@ for (const m of models)
   if (!m || typeof m.id !== 'string' || !m.id || typeof m.contextWindow !== 'number')
     die(`PLATFORM_LLM_MODELS 条目缺 id/contextWindow: ${JSON.stringify(m)}`);
 // JSON 是合法 YAML：整份序列化输出，字段值不需要再转义
-fs.writeFileSync(
-  '/tmp/dsh-admin.patch.yml',
-  JSON.stringify([
+const adminPatch = [
     {
       id: 'llm-pi-ai',
       config: {
@@ -147,15 +145,35 @@ fs.writeFileSync(
       id: 'ui-settings-general',
       config: { welcomeNoticeVersion: '2026-09-28.1' },
     },
-    // 平台插件：活动上报（A5）、页面恢复看门狗（A6）、内网产品名（A7）
+    // 平台插件：活动上报（A5）、页面恢复看门狗（A6）、内网产品名（A7）、平台 MCP 工具（P3）
     {
       insert: [
         { id: 'dsh-web-activity', name: '/opt/dsh-web/dsh-web-activity.mjs' },
         { id: 'dsh-web-recover', name: '/opt/dsh-web/dsh-web-recover.mjs' },
         { id: 'dsh-web-branding', name: '/opt/dsh-web/dsh-web-branding.mjs' },
+        { id: 'dsh-web-mcp', name: '/opt/dsh-web/dsh-web-mcp.mjs' },
       ],
     },
-  ], null, 2) + '\n',
+  ];
+fs.writeFileSync(
+  '/tmp/dsh-admin.patch.yml',
+  JSON.stringify(adminPatch, null, 2) + '\n',
+);
+// headless profile 不内置 mcp-manager（web 有，再 insert 会重复），
+// 给 headless 的补丁多一份 mcp-manager 挂载——测试驱动 agent 用
+fs.writeFileSync(
+  '/tmp/dsh-headless.patch.yml',
+  JSON.stringify(
+    adminPatch.concat([
+      {
+        insert: [
+          { id: 'mcp-manager', name: '@deepseek-ai/dsh-mcp-manager' },
+        ],
+      },
+    ]),
+    null,
+    2,
+  ) + '\n',
 );
 NODE
 

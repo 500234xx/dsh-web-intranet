@@ -163,6 +163,79 @@ async def healthz():
     return {"ok": True}
 
 
+# ---------- P3：智能体工具的 MCP 通道 ----------
+
+_MCP_TOOLS = [
+    {
+        "name": "whoami",
+        "description": "返回当前调用者的用户名（平台按实例令牌认定，"
+        "实例不能冒充别的用户）",
+        "inputSchema": {"type": "object", "properties": {}},
+    }
+]
+
+
+async def mcp(request: Request):
+    """平台 MCP 服务（streamable-http）：所有实例的工具都加在这里。
+
+    身份 = Authorization: token <实例的 JUPYTERHUB_API_TOKEN>，
+    回查 hub 得到令牌属主——谁调用就是谁，报不出别人的名字。
+    """
+    auth = request.headers.get("authorization", "")
+    if not auth.lower().startswith("token "):
+        return JSONResponse({"error": "login required"}, status_code=401)
+    name = _user_for_token(auth.split(None, 1)[1])
+    if not name:
+        return JSONResponse({"error": "invalid token"}, status_code=401)
+    body = await request.json()
+    method = body.get("method", "")
+    mid = body.get("id")
+
+    def _result(res):
+        return {"jsonrpc": "2.0", "id": mid, "result": res}
+
+    def _error(code, msg):
+        return {
+            "jsonrpc": "2.0",
+            "id": mid,
+            "error": {"code": code, "message": msg},
+        }
+
+    if method == "initialize":
+        return _result(
+            {
+                "protocolVersion": body.get("params", {}).get(
+                    "protocolVersion", "2024-11-05"
+                ),
+                "capabilities": {"tools": {"listChanged": False}},
+                "serverInfo": {
+                    "name": "dsh-web-platform",
+                    "version": "0.1.0",
+                },
+            }
+        )
+    if method == "ping":
+        return _result({})
+    if method.startswith("notifications/"):
+        from fastapi.responses import Response
+
+        return Response(status_code=202)
+    if method == "tools/list":
+        return _result({"tools": _MCP_TOOLS})
+    if method == "tools/call":
+        params = body.get("params") or {}
+        if params.get("name") == "whoami":
+            _seen_user(name, "instance")
+            return _result(
+                {
+                    "content": [{"type": "text", "text": name}],
+                    "isError": False,
+                }
+            )
+        return _error(-32601, f"unknown tool: {params.get('name')}")
+    return _error(-32601, f"method not found: {method}")
+
+
 # ---------- P2：部门名单和角色 ----------
 
 # hub 里管账号的角色名（A4 定的）；平台管理员 = 有这些角色的人
@@ -622,6 +695,8 @@ for prefix in ("", SERVICE_PATH):
         prefix + "/oauth_callback", oauth_callback, methods=["GET"]
     )
     app.add_api_route(prefix + "/healthz", healthz, methods=["GET"])
+    # P3 MCP 通道（streamable-http）：实例直连，浏览器用不上
+    app.add_api_route(prefix + "/mcp", mcp, methods=["POST"])
     # P2 查询端点：任何已识别身份（browser 或 instance）都可查
     app.add_api_route(prefix + "/api/org", org_overview, methods=["GET"])
     app.add_api_route(
