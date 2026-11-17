@@ -60,12 +60,19 @@ def create_via_admin_page(admin_session, username, password):
 
 
 def toggle(admin_session, username):
-    """POST 翻转授权（带 _xsrf）。"""
-    return admin_session.post(
-        f"{ORIGIN}/hub/authorize/{username}",
-        data={"_xsrf": xsrf_of(admin_session)},
-        timeout=30,
-    )
+    """像浏览器一样提交该用户行的启停用表单：解析行内 form 的
+    action 和隐藏 _xsrf 再 POST——模板拼错 action 这里会抓到。"""
+    page = admin_session.get(f"{ORIGIN}/hub/authorize", timeout=15)
+    m = re.search(
+        r'<form[^>]*action="([^"]*authorize/' + re.escape(username)
+        + r'[^"]*)"[^>]*>(.*?)</form>',
+        page.text, re.S)
+    assert m, f"管理页缺 {username} 的启停用表单"
+    action, body = m.groups()
+    xsrf = re.search(r'name="_xsrf"[^>]*value="([^"]+)"', body)
+    assert xsrf, "启停用表单缺 _xsrf 隐藏字段"
+    url = action if action.startswith("http") else f"{ORIGIN}{action}"
+    return admin_session.post(url, data={"_xsrf": xsrf.group(1)}, timeout=30)
 
 
 @pytest.fixture(scope="module")
@@ -157,6 +164,27 @@ def test_toggle_user_never_logged_in():
     assert r.status_code == 200
     row = _row(sa.get(f"{ORIGIN}/hub/authorize", timeout=15).text, fresh)
     assert ">Yes<" in row, f"未登录用户启用后行状态没翻: {row[:300]}"
+
+
+def test_toggle_orm_only_user_404s():
+    """只有 orm.User 没有 UserInfo 的账号（API/Add Users 建的）：授权
+    状态记在 UserInfo，翻转应对其 404，不能退化成 500。"""
+    sa, _ = login(ADMIN, ADMIN_PW)
+    api_user = f"ormonly{uuid.uuid4().hex[:5]}"
+    xsrf = xsrf_of(sa)
+    r = sa.post(
+        f"{ORIGIN}/hub/api/users/{api_user}",
+        headers={"X-Xsrftoken": xsrf},
+        json={},
+        timeout=15,
+    )
+    assert r.status_code in (200, 201), f"API 建号失败: {r.status_code}"
+    r = sa.post(
+        f"{ORIGIN}/hub/authorize/{api_user}",
+        data={"_xsrf": xsrf_of(sa)},
+        timeout=15,
+    )
+    assert r.status_code == 404, f"orm.User-only 账号启停用应为 404: {r.status_code}"
 
 
 def test_disable_stops_instance_revokes_session_blocks_login(managed):

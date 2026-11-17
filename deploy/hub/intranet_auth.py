@@ -144,13 +144,16 @@ class AdminToggleAuthorizationHandler(LocalBase):
 
     @admin_users_scope
     async def post(self, slug):
-        # 管理页列的是 UserInfo；orm.User 要到首次登录才创建，
-        # 已建号未登录的用户也要能停用/启用——先查 UserInfo
+        # 授权状态记的是 UserInfo；orm.User 只用于管理员角色判断和
+        # 停实例/会话。只有 orm.User 没有 UserInfo（API/Add Users 建
+        # 的号）没有可翻转的授权记录——404，不拿 orm.User 兜底。
         user_info = self.authenticator.get_user(slug)
-        orm_user = self.db.query(orm.User).filter_by(name=slug).first()
-        if user_info is None and orm_user is None:
+        if user_info is None:
             self.send_error(404)
             return
+        # 后续统一用归一化用户名（get_user 归一化，URL slug 可能不标准）
+        name = user_info.username
+        orm_user = self.db.query(orm.User).filter_by(name=name).first()
         if orm_user is not None and any(
             r.name == "intranet-admin" for r in orm_user.roles
         ):
@@ -158,15 +161,15 @@ class AdminToggleAuthorizationHandler(LocalBase):
             self.set_status(403)
             self.finish("管理员账号不可停用")
             return
-        UserInfo.change_authorization(self.db, slug)
-        user_info = self.authenticator.get_user(slug)
+        UserInfo.change_authorization(self.db, name)
+        user_info = self.authenticator.get_user(name)
         # 未登录过的用户没有 spawner/cookie/token 可清，只翻授权标志
         if user_info is not None and not user_info.is_authorized:
-            user = self.users.get(slug)
+            user = self.users.get(name)
             if user is not None:
                 await user.stop()
                 user.orm_user.cookie_id = new_token()
                 for token in list(user.orm_user.api_tokens):
                     self.db.delete(token)
                 self.db.commit()
-        self.redirect(self.hub.base_url + "authorize#" + slug)
+        self.redirect(self.hub.base_url + "authorize#" + name)
