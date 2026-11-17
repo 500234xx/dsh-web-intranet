@@ -21,6 +21,8 @@ from test_a1_stack import ADMIN, ADMIN_PW, ORIGIN, docker, login, stack, wait_sp
 
 PING_PATH = "api/dsh-web-sample/ping"
 E2E_DIR = Path(__file__).resolve().parent
+# 面板实际请求的后端路由（P1 起面板改成展示平台身份）
+PANEL_API_PATH = "api/dsh-web-sample/whoami-instance"
 
 
 def _open_dsh(s, username):
@@ -111,7 +113,7 @@ def test_client_entry_in_boot_graph(stack):
     r = s.get(url, timeout=15)
     assert r.status_code == 200, f"client.js 取不回: {r.status_code}"
     assert "sidebar.panellist" in r.text, "client.js 没注册侧栏入口"
-    assert PING_PATH in r.text, "client.js 没指向后端路由"
+    assert PANEL_API_PATH in r.text, "client.js 没指向后端路由"
     # 服务端下发的模块必须按 __ModuleLoader__.load 工厂协议打包——
     # 在 fake loader/ctx 下执行真实下发字节，断言入口和面板真正注册
     # （原始 CJS 会被原样下发但浏览器执行即抛错，文本断言查不出来）。

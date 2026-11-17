@@ -124,6 +124,18 @@ JupyterHub 内置 `admin` 角色——后者含 `access:servers`，能进任何�
 （需要 `admin-ui` scope，刻意没给）；即使可见，那里 "Add Users"
 建的账号没有密码、登不进系统。建号请走 `/hub/authorize` 的表单。
 
+## 平台后端（P1）
+
+`platform`（FastAPI）是所有实例共用的后端，知识库和督办以后都放里面；
+库是独立的 `platform-db`（postgres，`platform-db-data` 持久卷，启动时
+`alembic upgrade head` 自动迁移）。平台注册为 JupyterHub service：
+浏览器经 `/services/platform/*` 代理访问，OAuth（`service-platform`
+客户端）证明"人在页面"后平台签发自己的会话 cookie；实例内部用
+`JUPYTERHUB_API_TOKEN` 直连 `http://platform:8000`，平台拿令牌回查
+hub `/api/user` 得到属主——返回里 `source` 区分 `browser`/`instance`，
+自报用户名或伪造 cookie 一律无效。实例出网白名单默认放行 `platform`。
+所有用户经重定义的 `user` 角色获得 `access:services!service=platform`。
+
 ## 空闲回收
 
 实例在"浏览器关了、也没有智能体任务在跑"的状态超过 `DSH_IDLE_TIMEOUT`

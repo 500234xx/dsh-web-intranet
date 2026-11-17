@@ -1,7 +1,8 @@
-// 示例插件浏览器侧：左栏入口 + 主区面板，面板打开时请求宿主侧路由。
-// client 模块必须按 __ModuleLoader__.load 工厂协议打包（combo 服务只
-// 原样拼接文件，不会补包装）；apply(ctx) 用注入的服务注册界面贡献，
-// React 等外部模块经 require 取（见 package.json 的 dsh.client.inject）。
+// 示例插件浏览器侧：左栏入口 + 主区面板，面板打开时请求宿主侧路由和
+// 平台 whoami。client 模块必须按 __ModuleLoader__.load 工厂协议打包
+// （combo 服务只原样拼接文件，不会补包装）；apply(ctx) 用注入的服务
+// 注册界面贡献，React 等外部模块经 require 取（见 package.json 的
+// dsh.client.inject）。
 window.__ModuleLoader__.load({
     id: 'dsh-web-sample',
     factory: (require) => {
@@ -17,27 +18,77 @@ window.__ModuleLoader__.load({
             return jsx('span', { 'aria-hidden': 'true', children: '◈' });
         }
 
+        // 平台后端（P1）：经 hub 代理的同源地址；浏览器侧的身份由平台
+        // OAuth 证明
+        const PLATFORM_WHOAMI = '/services/platform/api/whoami';
+        const PLATFORM_LOGIN = '/services/platform/oauth_login';
+
         function Panel({ t }) {
-            const [result, setResult] = React.useState(null);
+            const [browser, setBrowser] = React.useState(null);
+            const [instance, setInstance] = React.useState(null);
             React.useEffect(() => {
-                fetch('api/dsh-web-sample/ping', { credentials: 'same-origin' })
+                // "人在页面"：平台会话 cookie；401 时返回里带 login_url
+                fetch(PLATFORM_WHOAMI, { credentials: 'same-origin' })
                     .then((r) =>
-                        r.ok
-                            ? r.json()
-                            : Promise.reject(new Error(`HTTP ${r.status}`)),
+                        r.json().then((b) => ({ status: r.status, body: b })),
                     )
-                    .then(setResult)
-                    .catch((e) => setResult({ error: String(e) }));
+                    .then(({ status, body }) =>
+                        setBrowser(
+                            status === 200
+                                ? body
+                                : {
+                                      error: body.error || `HTTP ${status}`,
+                                      loginUrl: body.login_url,
+                                  },
+                        ),
+                    )
+                    .catch((e) => setBrowser({ error: String(e) }));
+                // "实例内部"：插件宿主侧用实例令牌调平台的回显
+                fetch('api/dsh-web-sample/whoami-instance', {
+                    credentials: 'same-origin',
+                })
+                    .then((r) => r.json())
+                    .then(setInstance)
+                    .catch((e) => setInstance({ error: String(e) }));
             }, []);
+            const loginUrl =
+                browser && browser.loginUrl
+                    ? `${PLATFORM_LOGIN}?next=${encodeURIComponent(
+                          location.pathname + location.search,
+                      )}`
+                    : null;
             return jsxs('div', {
                 style: { padding: 24 },
                 children: [
                     jsx('h2', { children: t('title') }),
+                    jsx('h3', { children: t('whoamiBrowser') }),
+                    browser && browser.username
+                        ? jsxs('p', {
+                              'data-testid': 'browser-identity',
+                              children: [
+                                  jsx('strong', {
+                                      children: browser.username,
+                                  }),
+                                  ` (${browser.source})`,
+                              ],
+                          })
+                        : jsxs('p', {
+                              children: [
+                                  JSON.stringify(browser || t('loading')),
+                                  loginUrl &&
+                                      jsx('a', {
+                                          href: loginUrl,
+                                          children: ` ${t('loginPlatform')}`,
+                                      }),
+                              ],
+                          }),
+                    jsx('h3', { children: t('whoamiInstance') }),
                     jsx('pre', {
+                        'data-testid': 'instance-identity',
                         children:
-                            result === null
+                            instance === null
                                 ? t('loading')
-                                : JSON.stringify(result, null, 2),
+                                : JSON.stringify(instance, null, 2),
                     }),
                 ],
             });
@@ -50,11 +101,17 @@ window.__ModuleLoader__.load({
                     panel: '示例插件',
                     title: '示例插件',
                     loading: '加载中…',
+                    whoamiBrowser: '页面身份（浏览器 → 平台）',
+                    whoamiInstance: '实例身份（实例内部 → 平台）',
+                    loginPlatform: '登录平台',
                 },
                 en: {
                     panel: 'Sample',
                     title: 'Sample plugin',
                     loading: 'Loading…',
+                    whoamiBrowser: 'Page identity (browser → platform)',
+                    whoamiInstance: 'Instance identity (in-instance → platform)',
+                    loginPlatform: 'Sign in to platform',
                 },
             });
             const t = ctx.locale.bind(NS);

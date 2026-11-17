@@ -21,6 +21,10 @@ INTERNAL_NETWORK = os.environ["DSH_INTERNAL_NETWORK"]
 LLM_GATEWAY_URL = os.environ["DSH_LLM_GATEWAY_URL"].rstrip("/")
 LLM_MASTER_KEY = os.environ["LITELLM_MASTER_KEY"]
 LLM_MODELS = os.environ["LLM_MODELS"]
+# 平台后端（P1）：注册为 service 经 /services/platform 代理；
+# 实例在内网直连 http://platform:8000 并用 JUPYTERHUB_API_TOKEN 自证
+PLATFORM_API_TOKEN = os.environ["DSH_PLATFORM_API_TOKEN"]
+PLATFORM_INTERNAL_URL = "http://platform:8000"
 
 # ---- 身份：本地用户名密码，可替换层 ----
 import nativeauthenticator  # noqa: E402
@@ -37,6 +41,13 @@ c.JupyterHub.authenticator_class = IntranetAuthenticator
 ADMIN_ROLE = "intranet-admin"
 c.Authenticator.admin_users = set()
 c.JupyterHub.load_roles = [
+    # 重定义默认 user 角色：在 self 之外追加平台服务的访问权——
+    # 每个用户都有 user 角色，OAuth 进平台（/services/platform）
+    # 需要 access:services 过滤到该服务
+    {
+        "name": "user",
+        "scopes": ["self", "access:services!service=platform"],
+    },
     {
         "name": ADMIN_ROLE,
         "description": "账号管理员：建号、启停用、改密；"
@@ -95,7 +106,17 @@ c.JupyterHub.services = [
             f"--cull-every={_cull_every}",
             "--concurrency=5",
         ],
-    }
+    },
+    # 平台后端：知识库/督办共用。url 让 hub 把 /services/platform/*
+    # 代理过去；api_token 是 OAuth client_secret（client_id=service-platform）
+    {
+        "name": "platform",
+        "url": PLATFORM_INTERNAL_URL,
+        "api_token": PLATFORM_API_TOKEN,
+        "oauth_redirect_uri": f"{PUBLIC_ORIGIN}/services/platform/oauth_callback",
+        # 一方内部服务，免"授权此应用"确认页
+        "oauth_no_confirm": True,
+    },
 ]
 c.NativeAuthenticator.enable_signup = False  # 账号只由管理员创建
 c.NativeAuthenticator.minimum_password_length = 4
@@ -132,6 +153,8 @@ c.DockerSpawner.environment = {
     "DSH_PUBLIC_ORIGIN": PUBLIC_ORIGIN,
     "PLATFORM_LLM_BASE_URL": LLM_GATEWAY_URL,
     "PLATFORM_LLM_MODELS": LLM_MODELS,
+    # 平台后端内网地址（实例直连并用自身令牌自证身份）
+    "DSH_PLATFORM_URL": PLATFORM_INTERNAL_URL,
     # 实例出网放行名单（空格分隔的主机名/IP）；默认只有 hub 和网关可达
     "DSH_NET_ALLOW": os.environ.get("DSH_NET_ALLOW", ""),
     # 预装插件名单（空格分隔，对应镜像 /opt/dsh-plugins 下的目录名）

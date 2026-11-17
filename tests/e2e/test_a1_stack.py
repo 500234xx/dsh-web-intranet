@@ -145,6 +145,9 @@ def stack():
         "DSH_INSTANCE_IMAGE=dsh-web-instance:0.2.2-rc.2\n"
         "DSH_INSTANCE_CPU_LIMIT=2\nDSH_INSTANCE_MEM_LIMIT=4g\n"
         "DSH_LLM_GATEWAY_URL=http://model-gateway:4000/v1\n"
+        "DSH_PLATFORM_API_TOKEN=e2e-platform-token\n"
+        "DSH_PLATFORM_SECRET=e2e-platform-secret\n"
+        "DSH_PLATFORM_DB_PASSWORD=e2e-platform-db\n"
         "LITELLM_MASTER_KEY=sk-e2e-master\n"
         # 含 @ : / % 的密码：转义若坏，网关连不上 DB、整条栈起不来——顺带覆盖
         "LITELLM_DB_PASSWORD=e2e-p@ss:w/rd%\n"
@@ -154,7 +157,8 @@ def stack():
         '"upstream":"fake-chat","contextWindow":200000}]\n'
     )
     compose("build")
-    compose("up", "-d", "hub", "model-gateway", "litellm-db", "fake-llm")
+    compose("up", "-d", "hub", "model-gateway", "litellm-db", "fake-llm",
+            "platform", "platform-db")
     wait_http(f"{ORIGIN}/hub/login", timeout=180)
     yield
     # 留下现场供人工查；人工清理用 docker compose down -v && docker volume rm ...

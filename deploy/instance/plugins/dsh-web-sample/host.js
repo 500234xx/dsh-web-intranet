@@ -23,4 +23,43 @@ export function apply(ctx) {
             }),
         'dsh-web-sample: /api/dsh-web-sample/ping',
     );
+
+    // 实例侧调平台后端：用 JUPYTERHUB_API_TOKEN 自证，平台回查 hub
+    // 得到的是令牌属主——返回 source: instance
+    ctx.effect(
+        () =>
+            ctx.connection.fetch.register({
+                path: '/api/dsh-web-sample/whoami-instance',
+                methods: ['GET'],
+                requestBody: 'buffered',
+                fetch: async () => {
+                    const base =
+                        process.env.DSH_PLATFORM_URL ||
+                        'http://platform:8000';
+                    const token = process.env.JUPYTERHUB_API_TOKEN || '';
+                    try {
+                        const r = await fetch(`${base}/api/whoami`, {
+                            headers: { authorization: `token ${token}` },
+                        });
+                        return new Response(await r.text(), {
+                            status: r.status,
+                            headers: {
+                                'content-type': 'application/json',
+                            },
+                        });
+                    } catch (e) {
+                        return new Response(
+                            JSON.stringify({ error: String(e) }),
+                            {
+                                status: 502,
+                                headers: {
+                                    'content-type': 'application/json',
+                                },
+                            },
+                        );
+                    }
+                },
+            }),
+        'dsh-web-sample: /api/dsh-web-sample/whoami-instance',
+    );
 }
