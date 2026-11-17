@@ -254,3 +254,10 @@ profile 自带，再 insert 会报重复 id）。注册走 `register()` 而非
   `DSH_PLATFORM_TEST_HOOKS=1` 时挂 `POST /api/supervision/_cycle`
   （仅平台管理员）供测试拨动时间；compose 默认不开，e2e 环境
   在 `deploy/.env` 里显式置 1，正式部署保持置空。
+- **完成销项（S4）**：填报"已完成"并通过周期审批后，按类别
+  `config.completion` 开销项步骤——`approver`/`approvers` 为
+  审批链，`read` 为查阅对象（进对方"待阅"不卡流程，阅后消失）。
+  `completion.score` 为真时最后一步审批必须给评分档
+  （优秀/良好/合格/未完成）：未完成 → 任务回推进中，下周期
+  继续填报；其余 → 任务 `stage=archived` 归档、不再生成填报、
+  仍可查看。

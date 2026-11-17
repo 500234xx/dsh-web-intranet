@@ -706,7 +706,7 @@ SUP_FIELDS = (
     "lead_leader", "dept_id", "dept_admin", "dept_head", "issue_leader",
     "principal", "executor", "deadline", "progress", "status", "remark",
     "created_by", "created_at",
-    "stage", "accept_criteria", "feedback_freq",
+    "stage", "accept_criteria", "feedback_freq", "score",
 )
 
 
@@ -925,11 +925,36 @@ def sup_task_detail(task_id: int, request: Request):
         _rep_out(rp) for rp in reps if rp["status"] in ("open", "flow")
     ]
     current = _rep_out(reps[-1]) if reps else None
+    # 任务层面"卡在谁手里"：待落实在部门管理员；有待批步骤在
+    # 审批人；填报待填在执行人（查阅步不算卡流程）
+    held = None
+    active_step = next(
+        (
+            s for s in steps
+            if s["status"] == "active" and s["kind"] == "approve"
+        ),
+        None,
+    )
+    if active_step:
+        held = active_step["approver"]
+    elif current and current["held_by"]:
+        held = current["held_by"]
+    elif r["stage"] == "accept_fill":
+        held = r["dept_admin"]
+    with engine.connect() as conn:
+        cat = conn.execute(
+            text("SELECT config FROM sup_categories WHERE id = :c"),
+            {"c": r["category_id"]},
+        ).mappings().first()
+    comp = (json.loads(cat["config"]).get("completion") or {}) \
+        if cat else {}
     return {
         **_task_out(r, {}),
         "steps": [dict(s) for s in steps],
         "current_report": current,
         "open_reports": open_reps,
+        "held_by": held,
+        "completion_score_required": bool(comp.get("score")),
     }
 
 
@@ -1164,6 +1189,111 @@ async def sup_accept(task_id: int, request: Request):
     return {"ok": True, "stage": new_stage, "steps": len(steps)}
 
 
+def _completion_cfg(conn, task) -> dict:
+    """类别销项配置：approver（单人）或 approvers（列表）规范成
+    列表；read 是查阅对象（只进待阅不卡流程）；score 是否必评。"""
+    cat = conn.execute(
+        text("SELECT config FROM sup_categories WHERE id = :c"),
+        {"c": task["category_id"]},
+    ).mappings().first()
+    cfg = (json.loads(cat["config"]).get("completion") or {}) \
+        if cat else {}
+    approvers = cfg.get("approvers") or (
+        [cfg["approver"]] if cfg.get("approver") else []
+    )
+    return {
+        "approvers": approvers,
+        "read": cfg.get("read") or [],
+        "score": bool(cfg.get("score")),
+    }
+
+
+def _insert_steps(conn, task_id, stage, report_id, round_,
+                  pairs, kind, start_no=1):
+    """落一轮步骤：approve 第一步 active 其余 pending；
+    read 全部 active（不卡流程，阅后即 read）。"""
+    for i, (role, person) in enumerate(pairs, start=start_no):
+        status = (
+            "active"
+            if kind == "read" or i == start_no
+            else "pending"
+        )
+        conn.execute(
+            text(
+                "INSERT INTO sup_steps (task_id, stage, report_id,"
+                " round, step_no, role, approver, kind, status,"
+                " comment, created_at) VALUES (:t, :s, :rid, :r, :n,"
+                " :ro, :a, :k, :st, '', now())"
+            ),
+            {
+                "t": task_id, "s": stage, "rid": report_id,
+                "r": round_, "n": i, "ro": role, "a": person,
+                "k": kind, "st": status,
+            },
+        )
+
+
+def _finish_report(conn, report_id):
+    """填报审批链批完：填报 done；填报状态是"已完成"则开销项
+    环节（审批步骤 + 查阅步骤），无审批配置时直接归档。"""
+    conn.execute(
+        text("UPDATE sup_reports SET status = 'done' WHERE id = :i"),
+        {"i": report_id},
+    )
+    rep = conn.execute(
+        text("SELECT * FROM sup_reports WHERE id = :i"),
+        {"i": report_id},
+    ).mappings().first()
+    task = conn.execute(
+        text("SELECT * FROM sup_tasks WHERE id = :i"),
+        {"i": rep["task_id"]},
+    ).mappings().first()
+    if rep["report_status"] != "已完成" or task["stage"] != "active":
+        return
+    cfg = _completion_cfg(conn, task)
+    approvers, _ = _resolve_approvers(task, cfg["approvers"])
+    if not approvers:
+        _finish_completion(conn, task["id"], "")
+        return
+    round_ = conn.execute(
+        text(
+            "SELECT COALESCE(MAX(round), 0) + 1 AS r FROM sup_steps"
+            " WHERE task_id = :t AND stage = 'completion'"
+        ),
+        {"t": task["id"]},
+    ).scalar()
+    _insert_steps(
+        conn, task["id"], "completion", report_id, round_,
+        approvers, "approve",
+    )
+    reads, _ = _resolve_approvers(task, cfg["read"])
+    _insert_steps(
+        conn, task["id"], "completion", report_id, round_,
+        reads, "read", start_no=len(approvers) + 1,
+    )
+
+
+def _finish_completion(conn, task_id, score):
+    """销项最后一步批完：评为"未完成"回推进中继续填报；
+    其余评分（或类别不评分）归档——不再生成新填报期。"""
+    if score == "未完成":
+        conn.execute(
+            text(
+                "UPDATE sup_tasks SET status = '推进中',"
+                " score = :s WHERE id = :i"
+            ),
+            {"s": score, "i": task_id},
+        )
+    else:
+        conn.execute(
+            text(
+                "UPDATE sup_tasks SET stage = 'archived',"
+                " status = '已完成', score = :s WHERE id = :i"
+            ),
+            {"s": score or None, "i": task_id},
+        )
+
+
 async def sup_step_act(step_id: int, request: Request):
     """审批一步：{action: approve|reject, comment}。
     approve 推进到下一步，最后一步通过后任务生效；
@@ -1196,7 +1326,49 @@ async def sup_step_act(step_id: int, request: Request):
             return JSONResponse(
                 {"error": "step not awaiting action"}, 409
             )
+        if step["kind"] == "read":
+            # 查阅步骤：只能标记已阅，不卡流程
+            if action != "read":
+                return JSONResponse(
+                    {"error": "read step accepts action 'read' only"},
+                    400,
+                )
+            conn.execute(
+                text(
+                    "UPDATE sup_steps SET status = 'read',"
+                    " acted_at = now() WHERE id = :i"
+                ),
+                {"i": step_id},
+            )
+            return {"ok": True}
         if action == "approve":
+            score = (body.get("score") or "").strip()
+            if step["stage"] == "completion":
+                # 销项审批：类别配置了评分则必须给档；
+                # 这步是不是最后一步决定要不要立刻要分
+                nxt_exists = conn.execute(
+                    text(
+                        "SELECT 1 FROM sup_steps WHERE task_id = :t"
+                        " AND stage = 'completion' AND round = :r"
+                        " AND step_no > :n AND kind = 'approve'"
+                        " AND status = 'pending'"
+                    ),
+                    {
+                        "t": step["task_id"], "r": step["round"],
+                        "n": step["step_no"],
+                    },
+                ).first()
+                if not nxt_exists:
+                    cfg = _completion_cfg(conn, task)
+                    if cfg["score"]:
+                        if score not in (
+                            "优秀", "良好", "合格", "未完成"
+                        ):
+                            return JSONResponse(
+                                {"error": "score required: "
+                                          "优秀/良好/合格/未完成"},
+                                400,
+                            )
             conn.execute(
                 text(
                     "UPDATE sup_steps SET status = 'approved',"
@@ -1210,7 +1382,7 @@ async def sup_step_act(step_id: int, request: Request):
                     " WHERE task_id = :t AND stage = :s"
                     " AND report_id IS NOT DISTINCT FROM :rid"
                     " AND round = :r AND step_no = :n"
-                    " AND status = 'pending'"
+                    " AND status = 'pending' AND kind = 'approve'"
                 ),
                 {
                     "t": step["task_id"], "s": step["stage"],
@@ -1229,13 +1401,9 @@ async def sup_step_act(step_id: int, request: Request):
                         {"i": step["task_id"]},
                     )
                 elif step["stage"] == "report" and step["report_id"]:
-                    conn.execute(
-                        text(
-                            "UPDATE sup_reports SET status = 'done'"
-                            " WHERE id = :i"
-                        ),
-                        {"i": step["report_id"]},
-                    )
+                    _finish_report(conn, step["report_id"])
+                elif step["stage"] == "completion":
+                    _finish_completion(conn, step["task_id"], score)
         elif action == "reject":
             conn.execute(
                 text(
@@ -1319,8 +1487,12 @@ def sup_todos(request: Request):
         for r in reports
     ] + [
         {
-            "kind": ("accept_approve" if s["stage"] == "accept"
-                     else "report_approve"),
+            "kind": (
+                "read" if s["kind"] == "read" else
+                "accept_approve" if s["stage"] == "accept" else
+                "completion_approve" if s["stage"] == "completion"
+                else "report_approve"
+            ),
             "task_id": s["task_id"], "title": s["title"],
             "code": s["code"], "step_id": s["id"], "role": s["role"],
         }

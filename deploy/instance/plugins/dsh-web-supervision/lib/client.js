@@ -2745,7 +2745,8 @@ var COLUMNS = [
 var STAGE_NAMES = {
   accept_fill: "\u5F85\u843D\u5B9E",
   accept_flow: "\u843D\u5B9E\u5BA1\u6279\u4E2D",
-  active: "\u5DF2\u751F\u6548"
+  active: "\u5DF2\u751F\u6548",
+  archived: "\u5DF2\u5F52\u6863"
 };
 var REPORT_STATUS_OPTIONS = ["\u63A8\u8FDB\u4E2D", "\u5DF2\u5B8C\u6210", "\u5EF6\u671F", "\u6EDE\u540E"];
 var REPORT_STATE_NAMES = {
@@ -2753,6 +2754,7 @@ var REPORT_STATE_NAMES = {
   flow: "\u586B\u62A5\u5BA1\u6279\u4E2D",
   done: "\u5DF2\u901A\u8FC7"
 };
+var SCORE_OPTIONS = ["\u4F18\u79C0", "\u826F\u597D", "\u5408\u683C", "\u672A\u5B8C\u6210"];
 var STEP_ROLE_NAMES = {
   dept_head: "\u90E8\u95E8\u8D1F\u8D23\u4EBA",
   lead_leader: "\u7275\u5934\u9886\u5BFC",
@@ -2939,17 +2941,19 @@ function AcceptForm({ task, t, onDone }) {
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "primary", disabled: busy, onClick: submit, "data-testid": "sup-accept-submit", children: t("acceptSubmit") })
   ] });
 }
-function ApproveBox({ step, t, onDone }) {
+function ApproveBox({ step, t, onDone, scoreRequired }) {
   const [comment, setComment] = (0, import_react.useState)("");
+  const [score, setScore] = (0, import_react.useState)("");
   const [err, setErr] = (0, import_react.useState)(null);
   const [busy, setBusy] = (0, import_react.useState)(false);
+  const isCompletion = step.stage === "completion";
   const act = async (action) => {
     setBusy(true);
     setErr(null);
     try {
       await api(`/steps/${step.id}`, {
         method: "POST",
-        body: JSON.stringify({ action, comment })
+        body: JSON.stringify({ action, comment, score })
       });
       onDone();
     } catch (e) {
@@ -2962,14 +2966,42 @@ function ApproveBox({ step, t, onDone }) {
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginBottom: 6 }, children: [
       t("myStep"),
       "\uFF1A",
-      STEP_ROLE_NAMES[step.role] || step.role
+      STEP_ROLE_NAMES[step.role] || step.role,
+      isCompletion ? `\uFF08${t("completionStage")}\uFF09` : ""
     ] }),
+    isCompletion && scoreRequired && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("score"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", { style: ST.input, value: score, onChange: (e) => setScore(e.target.value), "data-testid": "sup-score", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "", children: t("pickScore") }),
+      SCORE_OPTIONS.map((o) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: o, children: o }, o))
+    ] }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("comment"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: comment, onChange: (e) => setComment(e.target.value) }) }),
     err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12, marginBottom: 8 }, children: err }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 8 }, children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "primary", disabled: busy, onClick: () => act("approve"), "data-testid": "sup-approve", children: t("approve") }),
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "outline", disabled: busy, onClick: () => act("reject"), "data-testid": "sup-reject", children: t("reject") })
     ] })
+  ] });
+}
+function ReadBox({ step, t, onDone }) {
+  const [busy, setBusy] = (0, import_react.useState)(false);
+  const [err, setErr] = (0, import_react.useState)(null);
+  const mark = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api(`/steps/${step.id}`, {
+        method: "POST",
+        body: JSON.stringify({ action: "read" })
+      });
+      onDone();
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-read-box", style: { margin: "8px 0" }, children: [
+    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12, marginBottom: 8 }, children: err }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { style: ST.btn, disabled: busy, onClick: mark, "data-testid": "sup-read", children: t("markRead") })
   ] });
 }
 function ReportForm({ report, t, onDone }) {
@@ -3049,7 +3081,6 @@ function TaskDetail({ task, me, t, onChanged }) {
   const acceptRound = Math.max(0, ...acceptSteps.map((s) => s.round));
   const curAccept = acceptSteps.filter((s) => s.round === acceptRound);
   const rep = detail.current_report;
-<<<<<<< HEAD
   const openReps = detail.open_reports || (rep ? [rep] : []);
   const repRounds = openReps.map((rp) => {
     const rs = steps.filter(
@@ -3059,16 +3090,17 @@ function TaskDetail({ task, me, t, onChanged }) {
     return { rep: rp, cur: rs.filter((s) => s.round === rr) };
   });
   const curRep = repRounds.flatMap((x) => x.cur);
-=======
-  const repSteps = rep ? steps.filter((s) => s.stage === "report" && s.report_id === rep.id) : [];
-  const repRound = Math.max(0, ...repSteps.map((s) => s.round));
-  const curRep = repSteps.filter((s) => s.round === repRound);
->>>>>>> d16b2e0 (fix(S3): 审批步骤按填报期次隔离并展示填报内容)
-  const myActiveStep = [...curAccept, ...curRep].find(
-    (s) => s.status === "active" && s.approver === me?.username
+  const compSteps = steps.filter((s) => s.stage === "completion");
+  const compRound = Math.max(0, ...compSteps.map((s) => s.round));
+  const curComp = compSteps.filter((s) => s.round === compRound);
+  const allCur = [...curAccept, ...curRep, ...curComp];
+  const myActiveStep = allCur.find(
+    (s) => s.kind !== "read" && s.status === "active" && s.approver === me?.username
+  );
+  const myReadStep = allCur.find(
+    (s) => s.kind === "read" && s.status === "active" && s.approver === me?.username
   );
   const fillable = detail.stage === "accept_fill" && (detail.dept_admin === me?.username || (me?.dept_admin_of || []).includes(detail.dept_id));
-<<<<<<< HEAD
   const reportable = (rp) => rp.status === "open" && detail.executor === me?.username;
   const repReportContent = (rp) => rp.submitted_by && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": `sup-report-content-${rp.id}`, style: { marginTop: 4 }, children: [
     t("reportContent"),
@@ -3098,9 +3130,6 @@ function TaskDetail({ task, me, t, onChanged }) {
       "\uFF09"
     ] })
   ] });
-=======
-  const reportable = rep && rep.status === "open" && detail.executor === me?.username;
->>>>>>> d16b2e0 (fix(S3): 审批步骤按填报期次隔离并展示填报内容)
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": `sup-detail-${task.id}`, children: [
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
       t("code"),
@@ -3158,7 +3187,6 @@ function TaskDetail({ task, me, t, onChanged }) {
       detail.created_at
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(StepChain, { steps: curAccept, t, testid: "sup-steps" }),
-<<<<<<< HEAD
     repRounds.map(({ rep: rp, cur }) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 6 }, "data-testid": `sup-report-${rp.id}`, children: [
         t("currentReport"),
@@ -3196,9 +3224,6 @@ function TaskDetail({ task, me, t, onChanged }) {
       )
     ] }, rp.id)),
     rep && rep.status === "done" && !openReps.some((o) => o.id === rep.id) && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 6 }, "data-testid": "sup-current-report", children: [
-=======
-    rep && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 6 }, "data-testid": "sup-current-report", children: [
->>>>>>> d16b2e0 (fix(S3): 审批步骤按填报期次隔离并展示填报内容)
       t("currentReport"),
       "\uFF1A",
       rep.period_start,
@@ -3207,8 +3232,28 @@ function TaskDetail({ task, me, t, onChanged }) {
       " \xB7",
       " ",
       REPORT_STATE_NAMES[rep.status] || rep.status,
-<<<<<<< HEAD
+      rep.late && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { color: "#cf222e" }, children: [
+        "\uFF08",
+        t("late"),
+        "\uFF09"
+      ] }),
+      rep.held_by && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+        " \xB7 ",
+        t("heldBy"),
+        "\uFF1A",
+        rep.held_by
+      ] }),
       repReportContent(rep)
+    ] }),
+    curComp.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 6 }, "data-testid": "sup-completion", children: [
+      t("completionStage"),
+      "\uFF1A"
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(StepChain, { steps: curComp, t, testid: "sup-completion-steps" }),
+    detail.score && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+      t("score"),
+      "\uFF1A",
+      detail.score
     ] }),
     fillable && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
       AcceptForm,
@@ -3229,55 +3274,21 @@ function TaskDetail({ task, me, t, onChanged }) {
         onDone: () => {
           load();
           onChanged();
+        },
+        scoreRequired: detail.completion_score_required
+      }
+    ),
+    myReadStep && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      ReadBox,
+      {
+        step: myReadStep,
+        t,
+        onDone: () => {
+          load();
+          onChanged();
         }
       }
     )
-=======
-      rep.late && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { color: "#cf222e" }, children: [
-        "\uFF08",
-        t("late"),
-        "\uFF09"
-      ] }),
-      rep.held_by && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-        " \xB7 ",
-        t("heldBy"),
-        "\uFF1A",
-        rep.held_by
-      ] }),
-      rep.submitted_by && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-report-content", style: { marginTop: 4 }, children: [
-        t("reportContent"),
-        "\uFF1A",
-        rep.report_status,
-        rep.progress_pct != null && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-          " \xB7 ",
-          rep.progress_pct,
-          "%"
-        ] }),
-        rep.progress_note && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-          " \xB7 ",
-          rep.progress_note
-        ] }),
-        rep.delay_note && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-          " \xB7 ",
-          t("delayNote"),
-          "\uFF1A",
-          rep.delay_note
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { color: "#57606a" }, children: [
-          " ",
-          "\uFF08",
-          rep.submitted_by,
-          " ",
-          rep.submitted_at,
-          "\uFF09"
-        ] })
-      ] })
-    ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(StepChain, { steps: curRep, t, testid: "sup-report-steps" }),
-    fillable && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(AcceptForm, { task: detail, t, onDone: onChanged }),
-    reportable && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ReportForm, { report: rep, t, onDone: onChanged }),
-    myActiveStep && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ApproveBox, { step: myActiveStep, t, onDone: onChanged })
->>>>>>> d16b2e0 (fix(S3): 审批步骤按填报期次隔离并展示填报内容)
   ] });
 }
 function TaskTable({ tasks, deptNames, me, t, onChanged }) {
@@ -3367,7 +3378,9 @@ function Panel({ t }) {
           accept_fill: t("todoFill"),
           accept_approve: t("todoApprove"),
           report_fill: t("todoReport"),
-          report_approve: t("todoApprove")
+          report_approve: t("todoApprove"),
+          completion_approve: t("todoApprove"),
+          read: t("todoRead")
         }[td.kind] || td.kind,
         "]",
         " ",
@@ -3461,7 +3474,12 @@ function apply(ctx) {
       progressNote: "\u5B8C\u6210\u60C5\u51B5",
       progressPct: "\u5F62\u8C61\u8FDB\u5EA6%",
       delayNote: "\u5EF6\u671F\u60C5\u51B5",
-      reportSubmit: "\u63D0\u4EA4\u586B\u62A5"
+      reportSubmit: "\u63D0\u4EA4\u586B\u62A5",
+      todoRead: "\u5F85\u9605",
+      markRead: "\u6807\u4E3A\u5DF2\u9605",
+      completionStage: "\u5B8C\u6210\u9500\u9879",
+      score: "\u8BC4\u5206",
+      pickScore: "\u9009\u62E9\u8BC4\u5206"
     },
     en: {
       panel: "Supervision",
@@ -3511,7 +3529,12 @@ function apply(ctx) {
       progressNote: "Progress",
       progressPct: "Progress %",
       delayNote: "Delay reason",
-      reportSubmit: "Submit report"
+      reportSubmit: "Submit report",
+      todoRead: "To read",
+      markRead: "Mark read",
+      completionStage: "Completion",
+      score: "Score",
+      pickScore: "Pick score"
     }
   });
   const t = ctx.locale.bind(NS);

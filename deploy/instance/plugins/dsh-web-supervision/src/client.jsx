@@ -38,6 +38,7 @@ const STAGE_NAMES = {
     accept_fill: '待落实',
     accept_flow: '落实审批中',
     active: '已生效',
+    archived: '已归档',
 };
 
 const REPORT_STATUS_OPTIONS = ['推进中', '已完成', '延期', '滞后'];
@@ -47,6 +48,8 @@ const REPORT_STATE_NAMES = {
     flow: '填报审批中',
     done: '已通过',
 };
+
+const SCORE_OPTIONS = ['优秀', '良好', '合格', '未完成'];
 
 const STEP_ROLE_NAMES = {
     dept_head: '部门负责人',
@@ -220,17 +223,20 @@ function AcceptForm({ task, t, onDone }) {
     );
 }
 
-// 审批操作：当前步骤审批人可通过/退回（退回必须填意见）
-function ApproveBox({ step, t, onDone }) {
+// 审批操作：当前步骤审批人可通过/退回（退回必须填意见）；
+// 销项步骤在类别配置评分时必须选评分档
+function ApproveBox({ step, t, onDone, scoreRequired }) {
     const [comment, setComment] = useState('');
+    const [score, setScore] = useState('');
     const [err, setErr] = useState(null);
     const [busy, setBusy] = useState(false);
+    const isCompletion = step.stage === 'completion';
     const act = async (action) => {
         setBusy(true); setErr(null);
         try {
             await api(`/steps/${step.id}`, {
                 method: 'POST',
-                body: JSON.stringify({ action, comment }),
+                body: JSON.stringify({ action, comment, score }),
             });
             onDone();
         } catch (e) { setErr(e.message); } finally { setBusy(false); }
@@ -239,7 +245,16 @@ function ApproveBox({ step, t, onDone }) {
         <div data-testid="sup-approve-box" style={{ margin: '8px 0' }}>
             <div style={{ marginBottom: 6 }}>
                 {t('myStep')}：{STEP_ROLE_NAMES[step.role] || step.role}
+                {isCompletion ? `（${t('completionStage')}）` : ''}
             </div>
+            {isCompletion && scoreRequired && (
+                <Field label={t('score')}>
+                    <select style={ST.input} value={score} onChange={(e) => setScore(e.target.value)} data-testid="sup-score">
+                        <option value="">{t('pickScore')}</option>
+                        {SCORE_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
+                    </select>
+                </Field>
+            )}
             <Field label={t('comment')}>
                 <Input style={ST.input} value={comment} onChange={(e) => setComment(e.target.value)} />
             </Field>
@@ -248,6 +263,27 @@ function ApproveBox({ step, t, onDone }) {
                 <Button variant="primary" disabled={busy} onClick={() => act('approve')} data-testid="sup-approve">{t('approve')}</Button>
                 <Button variant="outline" disabled={busy} onClick={() => act('reject')} data-testid="sup-reject">{t('reject')}</Button>
             </div>
+        </div>
+    );
+}
+
+// 查阅步骤：进待阅不卡流程，点"已阅"消失
+function ReadBox({ step, t, onDone }) {
+    const [busy, setBusy] = useState(false);
+    const [err, setErr] = useState(null);
+    const mark = async () => {
+        setBusy(true); setErr(null);
+        try {
+            await api(`/steps/${step.id}`, {
+                method: 'POST', body: JSON.stringify({ action: 'read' }),
+            });
+            onDone();
+        } catch (e) { setErr(e.message); } finally { setBusy(false); }
+    };
+    return (
+        <div data-testid="sup-read-box" style={{ margin: '8px 0' }}>
+            {err && <div style={{ color: '#cf222e', fontSize: 12, marginBottom: 8 }}>{err}</div>}
+            <button style={ST.btn} disabled={busy} onClick={mark} data-testid="sup-read">{t('markRead')}</button>
         </div>
     );
 }
@@ -333,8 +369,18 @@ function TaskDetail({ task, me, t, onChanged }) {
         return { rep: rp, cur: rs.filter((s) => s.round === rr) };
     });
     const curRep = repRounds.flatMap((x) => x.cur);
-    const myActiveStep = [...curAccept, ...curRep].find(
-        (s) => s.status === 'active' && s.approver === me?.username,
+    // 销项环节最新一轮（含查阅步骤）
+    const compSteps = steps.filter((s) => s.stage === 'completion');
+    const compRound = Math.max(0, ...compSteps.map((s) => s.round));
+    const curComp = compSteps.filter((s) => s.round === compRound);
+    const allCur = [...curAccept, ...curRep, ...curComp];
+    const myActiveStep = allCur.find(
+        (s) => s.kind !== 'read' && s.status === 'active' &&
+            s.approver === me?.username,
+    );
+    const myReadStep = allCur.find(
+        (s) => s.kind === 'read' && s.status === 'active' &&
+            s.approver === me?.username,
     );
     const fillable =
         detail.stage === 'accept_fill' &&
@@ -386,28 +432,26 @@ function TaskDetail({ task, me, t, onChanged }) {
                 <div style={{ marginTop: 6 }} data-testid="sup-current-report">
                     {t('currentReport')}：{rep.period_start} ~ {rep.period_end} ·{' '}
                     {REPORT_STATE_NAMES[rep.status] || rep.status}
-<<<<<<< HEAD
-                    {repReportContent(rep)}
-=======
                     {rep.late && <span style={{ color: '#cf222e' }}>（{t('late')}）</span>}
                     {rep.held_by && <> · {t('heldBy')}：{rep.held_by}</>}
-                    {rep.submitted_by && (
-                        <div data-testid="sup-report-content" style={{ marginTop: 4 }}>
-                            {t('reportContent')}：{rep.report_status}
-                            {rep.progress_pct != null && <> · {rep.progress_pct}%</>}
-                            {rep.progress_note && <> · {rep.progress_note}</>}
-                            {rep.delay_note && <> · {t('delayNote')}：{rep.delay_note}</>}
-                            <span style={{ color: '#57606a' }}>
-                                {' '}（{rep.submitted_by} {rep.submitted_at}）
-                            </span>
-                        </div>
-                    )}
->>>>>>> d16b2e0 (fix(S3): 审批步骤按填报期次隔离并展示填报内容)
+                    {repReportContent(rep)}
                 </div>
             )}
+            {curComp.length > 0 && (
+                <div style={{ marginTop: 6 }} data-testid="sup-completion">
+                    {t('completionStage')}：
+                </div>
+            )}
+            <StepChain steps={curComp} t={t} testid="sup-completion-steps" />
+            {detail.score && <div>{t('score')}：{detail.score}</div>}
             {fillable && <AcceptForm task={detail} t={t}
                 onDone={() => { load(); onChanged(); }} />}
-            {myActiveStep && <ApproveBox step={myActiveStep} t={t}
+            {myActiveStep && (
+                <ApproveBox step={myActiveStep} t={t}
+                    onDone={() => { load(); onChanged(); }}
+                    scoreRequired={detail.completion_score_required} />
+            )}
+            {myReadStep && <ReadBox step={myReadStep} t={t}
                 onDone={() => { load(); onChanged(); }} />}
         </div>
     );
@@ -513,6 +557,8 @@ function Panel({ t }) {
                                 accept_approve: t('todoApprove'),
                                 report_fill: t('todoReport'),
                                 report_approve: t('todoApprove'),
+                                completion_approve: t('todoApprove'),
+                                read: t('todoRead'),
                             }[td.kind] || td.kind}]
                             {' '}{td.code} {td.title}
                             {td.role ? `（${STEP_ROLE_NAMES[td.role] || td.role}）` : ''}
@@ -563,6 +609,9 @@ export function apply(ctx) {
             reportTitle: '本期填报', reportStatus: '完成状态',
             progressNote: '完成情况', progressPct: '形象进度%',
             delayNote: '延期情况', reportSubmit: '提交填报',
+            todoRead: '待阅', markRead: '标为已阅',
+            completionStage: '完成销项', score: '评分',
+            pickScore: '选择评分',
         },
         en: {
             panel: 'Supervision', loading: 'Loading…', createTask: 'New task',
@@ -586,6 +635,9 @@ export function apply(ctx) {
             reportTitle: 'Report', reportStatus: 'Status',
             progressNote: 'Progress', progressPct: 'Progress %',
             delayNote: 'Delay reason', reportSubmit: 'Submit report',
+            todoRead: 'To read', markRead: 'Mark read',
+            completionStage: 'Completion', score: 'Score',
+            pickScore: 'Pick score',
         },
     });
     const t = ctx.locale.bind(NS);
