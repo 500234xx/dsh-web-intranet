@@ -45,6 +45,7 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
 | `LITELLM_DB_PASSWORD` | 虚拟密钥落库的 postgres 密码；改成随机长串。特殊字符由网关入口转义，直接填原始密码即可 |
 | `LLM_UPSTREAM_BASE_URL` / `LLM_UPSTREAM_API_KEY` | 真实模型的 OpenAI 兼容地址和密钥，只进网关容器 |
 | `LLM_MODELS` | 模型列表（JSON：`id`/`name`/`upstream`/`contextWindow`）。改动后 `docker compose up -d` 重启，**已在运行的实例需重新拉起**（用户再进时自动重拉）才看到新列表 |
+| `DSH_NET_ALLOW` | 实例出网放行名单（空格分隔的主机名/IP），在 hub、模型网关之外追加。实例需要访问的内网服务（如内部 git、文件服务）填这里 |
 
 ## 模型链路
 
@@ -63,7 +64,8 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
 ## 实例安全边界（A3）
 
 - **非 root**：容器入口以 root 起跑仅为修卷权限、做内核检查和配出网
-  策略，随即降权到 `dsh` 用户（uid 1000）跑全部服务进程；不使用特权
+  策略，随即 `setpriv` exec 降权到 `dsh` 用户（uid 由镜像分配）跑全部
+  服务进程，容器内不留 root 进程；不使用特权
   模式，只加 `NET_ADMIN`（作用范围限实例自己的 netns）。
 - **资源上限**：`DSH_INSTANCE_CPU_LIMIT` / `DSH_INSTANCE_MEM_LIMIT`
   决定每实例的 CPU 核数和内存上限（Docker HostConfig 层强制执行）。

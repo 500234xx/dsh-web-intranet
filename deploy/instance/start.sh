@@ -106,7 +106,11 @@ for u in urls.values():
     python3 /opt/dsh-web/patch-entry-menu.py || true
 
     echo "[dsh-web] root 初始化完成，降权到 dsh 用户"
-    exec su -s /bin/bash dsh -c "exec $0 --as-user"
+    # setpriv exec 换进程：root 不会像 su 那样作为父进程常驻
+    exec setpriv --reuid=dsh --regid=dsh --init-groups "$0" --as-user
+elif [ "${1:-}" != "--as-user" ]; then
+    echo "[dsh-web] 警告：非 root 直接启动，卷权限修复、Landlock 检查和" \
+         "出网策略都被跳过（正常部署由 hub 以 root 拉起）" >&2
 fi
 
 export HOME=/home/dsh
