@@ -78,6 +78,11 @@ if IDLE_TIMEOUT <= ACTIVITY_INTERVAL:
     )
 c.JupyterHub.last_activity_interval = ACTIVITY_INTERVAL
 
+# 实例已停时，访问 /user/<name> 打开的"server not running"页在 N 秒后
+# 自动点 Launch 发起拉起——配合实例页面的恢复看门狗（A6），用户开着
+# 页面遇到回收/容器消失不用手动刷新即可回到 DSH
+c.JupyterHub.implicit_spawn_seconds = 4
+
 _cull_every = max(10, min(60, IDLE_TIMEOUT // 4))
 c.JupyterHub.services = [
     {

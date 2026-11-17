@@ -125,7 +125,10 @@ fs.writeFileSync(
     // 平台活动上报插件：有 agent 在跑就向 hub 报"还在忙"，
     // 空闲回收因此不会打断任务（详见 docs/deployment.md）
     {
-      insert: [{ id: 'dsh-web-activity', name: '/opt/dsh-web/dsh-web-activity.mjs' }],
+      insert: [
+        { id: 'dsh-web-activity', name: '/opt/dsh-web/dsh-web-activity.mjs' },
+        { id: 'dsh-web-recover', name: '/opt/dsh-web/dsh-web-recover.mjs' },
+      ],
     },
   ], null, 2) + '\n',
 );

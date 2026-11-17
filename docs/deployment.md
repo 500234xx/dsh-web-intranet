@@ -142,4 +142,21 @@ JupyterHub 内置 `admin` 角色——后者含 `access:servers`，能进任何�
 - `DSH_IDLE_TIMEOUT` 必须大于 `DSH_ACTIVITY_INTERVAL`（活动采样
   间隔，默认 300s），否则 hub 启动直接报错——回收判断用的是采样
   到的 last_activity，不比间隔大会误收活跃实例。
-- 实例意外停止后页面自动恢复在 A6。
+
+## 实例停了页面自己恢复
+
+实例被空闲回收或容器意外删除后，开着的 DSH 页面不用手动刷新即可
+回到 DSH；登录过期的用户先被带回登录页，登录后继续。机制分两层：
+
+- **看门狗**（实例侧）：`dsh-web-recover` 插件经 `dsh web` 的管理
+  补丁挂载，订阅 `webserver/index-inject` 往每个页面注入一段脚本，
+  每 4s 请求 `/hub/user/<name>/` 并中止超时 8s——实例死而路由未撤
+  时该请求卡住，看门狗只显示"实例已停止，正在重新启动…"蒙层继续
+  轮询；一旦请求落到 hub（not_running/spawn-pending/login 之一），
+  页面导航到该落点。
+- **自动拉起**（hub 侧）：`c.JupyterHub.implicit_spawn_seconds = 4`
+  让"server not running"页在 4 秒后自动点 Launch，进 spawn-pending
+  等就绪后自动回到 `/user/<name>/`。hub 靠 `last_activity_interval`
+  周期的 spawner 轮询发现容器消失，间隔越大用户等的越久。
+- 恢复后会话、设置、文件完整保留（持久卷）；正在跑的 agent 任务
+  随容器消失不会续跑。
