@@ -240,6 +240,16 @@ profile 自带，再 insert 会报重复 id）。注册走 `register()` 而非
   审批；退回带意见回到落实人、可改后重提交（步骤记 round）。
   全部通过后任务 `stage=active` 生效。审批机制是通用的：
   填报、完成、变更环节复用 `sup_steps` 同一套流转。
-- **写操作边界**：建任务/落实/审批只认 browser 平台会话，
+- **写操作边界**：建任务/落实/审批/填报只认 browser 平台会话，
   经插件代理或实例令牌发起的写调用平台一律 403（智能体通道
   是只读的）。页面未建平台会话时引导走 `/oauth_login` 再回页。
+- **周期填报（S3）**：平台内 APScheduler 每天跑一次周期任务
+  `_run_report_cycle`——到类别 `config.report.gen_day`（默认周一）
+  给每条生效任务生成本期填报（`(task_id, period_start)` 唯一，
+  重跑/重启不重复），过了 `due_day`（默认周五）还没提交的标
+  `late`（未按时反馈，督办专责按 `?late=1` 可查）。执行人原地
+  填报完成状态/完成情况/形象进度（"延期"必填延期情况），提交
+  后按 `config.report.weekly.approvers` 逐级审批（复用 S2 的
+  `sup_steps`，stage=`report`）；退回回到执行人可重提交。
+  `DSH_PLATFORM_TEST_HOOKS=1` 时挂 `POST /api/supervision/_cycle`
+  （仅平台管理员）供测试拨动时间；正式部署置空该变量。

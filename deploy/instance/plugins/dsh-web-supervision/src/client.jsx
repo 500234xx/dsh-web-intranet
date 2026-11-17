@@ -40,6 +40,14 @@ const STAGE_NAMES = {
     active: '已生效',
 };
 
+const REPORT_STATUS_OPTIONS = ['推进中', '已完成', '延期', '滞后'];
+
+const REPORT_STATE_NAMES = {
+    open: '待填报',
+    flow: '填报审批中',
+    done: '已通过',
+};
+
 const STEP_ROLE_NAMES = {
     dept_head: '部门负责人',
     lead_leader: '牵头领导',
@@ -244,21 +252,92 @@ function ApproveBox({ step, t, onDone }) {
     );
 }
 
+// 填报表单：执行人填完成状态/完成情况/形象进度；选"延期"必须填延期情况
+function ReportForm({ report, t, onDone }) {
+    const [form, setForm] = useState({
+        report_status: '推进中', progress_note: '',
+        progress_pct: '', delay_note: '',
+    });
+    const [err, setErr] = useState(null);
+    const [busy, setBusy] = useState(false);
+    const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+    const submit = async () => {
+        setBusy(true); setErr(null);
+        try {
+            await api(`/reports/${report.id}/submit`, {
+                method: 'POST',
+                body: JSON.stringify({
+                    ...form,
+                    progress_pct: form.progress_pct === '' ? null : Number(form.progress_pct),
+                }),
+            });
+            onDone();
+        } catch (e) { setErr(e.message); } finally { setBusy(false); }
+    };
+    return (
+        <div data-testid="sup-report-form" style={{ margin: '8px 0' }}>
+            <div style={{ fontWeight: 600, marginBottom: 6 }}>
+                {t('reportTitle')} {report.period_start} ~ {report.period_end}
+                {report.late && <span style={{ color: '#cf222e' }}>（{t('late')}）</span>}
+            </div>
+            <Field label={t('reportStatus')}>
+                <select style={ST.input} value={form.report_status} onChange={set('report_status')} data-testid="sup-report-status">
+                    {REPORT_STATUS_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
+                </select>
+            </Field>
+            <Field label={t('progressNote')}><textarea style={{ ...ST.input, minHeight: 40 }} value={form.progress_note} onChange={set('progress_note')} /></Field>
+            <Field label={t('progressPct')}><input type="number" min="0" max="100" style={ST.input} value={form.progress_pct} onChange={set('progress_pct')} /></Field>
+            {form.report_status === '延期' && (
+                <Field label={t('delayNote')}><textarea style={{ ...ST.input, minHeight: 40 }} value={form.delay_note} onChange={set('delay_note')} data-testid="sup-delay-note" /></Field>
+            )}
+            {err && <div style={{ color: '#cf222e', fontSize: 12, marginBottom: 8 }}>{err}</div>}
+            <button style={ST.btnPrimary} disabled={busy} onClick={submit} data-testid="sup-report-submit">{t('reportSubmit')}</button>
+        </div>
+    );
+}
+
+function StepChain({ steps, t, testid }) {
+    if (!steps.length) return null;
+    return (
+        <div style={{ marginTop: 6 }} data-testid={testid}>
+            {t('approvalChain')}：
+            {steps.map((s) => (
+                <span key={s.id} style={{ marginRight: 10 }}>
+                    {STEP_ROLE_NAMES[s.role] || s.role}({s.approver})：
+                    {STEP_STATUS_NAMES[s.status] || s.status}
+                    {s.comment ? `「${s.comment}」` : ''}
+                </span>
+            ))}
+        </div>
+    );
+}
+
 function TaskDetail({ task, me, t, onChanged }) {
     const [detail, setDetail] = useState(null);
     const load = () => api(`/tasks/${task.id}`).then(setDetail).catch(() => {});
     useEffect(() => { load(); }, [task.id]);
     if (!detail) return <div>{t('loading')}</div>;
     const steps = detail.steps || [];
-    const lastRound = Math.max(0, ...steps.map((s) => s.round));
-    const curSteps = steps.filter((s) => s.round === lastRound && s.stage === 'accept');
-    const myActiveStep = curSteps.find(
+    // 落实环节最新一轮
+    const acceptSteps = steps.filter((s) => s.stage === 'accept');
+    const acceptRound = Math.max(0, ...acceptSteps.map((s) => s.round));
+    const curAccept = acceptSteps.filter((s) => s.round === acceptRound);
+    // 当前填报及其最新一轮审批
+    const rep = detail.current_report;
+    const repSteps = rep
+        ? steps.filter((s) => s.stage === 'report' && s.report_id === rep.id)
+        : [];
+    const repRound = Math.max(0, ...repSteps.map((s) => s.round));
+    const curRep = repSteps.filter((s) => s.round === repRound);
+    const myActiveStep = [...curAccept, ...curRep].find(
         (s) => s.status === 'active' && s.approver === me?.username,
     );
     const fillable =
         detail.stage === 'accept_fill' &&
         (detail.dept_admin === me?.username ||
             (me?.dept_admin_of || []).includes(detail.dept_id));
+    const reportable =
+        rep && rep.status === 'open' && detail.executor === me?.username;
     return (
         <div data-testid={`sup-detail-${task.id}`}>
             <div>
@@ -273,19 +352,19 @@ function TaskDetail({ task, me, t, onChanged }) {
             </div>
             {detail.accept_criteria && <div>{t('acceptCriteria')}：{detail.accept_criteria}</div>}
             <div>{t('created')}：{detail.created_by} {detail.created_at}</div>
-            {curSteps.length > 0 && (
-                <div style={{ marginTop: 6 }} data-testid="sup-steps">
-                    {t('approvalChain')}：
-                    {curSteps.map((s) => (
-                        <span key={s.id} style={{ marginRight: 10 }}>
-                            {STEP_ROLE_NAMES[s.role] || s.role}({s.approver})：
-                            {STEP_STATUS_NAMES[s.status] || s.status}
-                            {s.comment ? `「${s.comment}」` : ''}
-                        </span>
-                    ))}
+            <StepChain steps={curAccept} t={t} testid="sup-steps" />
+            {rep && (
+                <div style={{ marginTop: 6 }} data-testid="sup-current-report">
+                    {t('currentReport')}：{rep.period_start} ~ {rep.period_end} ·{' '}
+                    {REPORT_STATE_NAMES[rep.status] || rep.status}
+                    {rep.late && <span style={{ color: '#cf222e' }}>（{t('late')}）</span>}
+                    {rep.held_by && <> · {t('heldBy')}：{rep.held_by}</>}
                 </div>
             )}
+            <StepChain steps={curRep} t={t} testid="sup-report-steps" />
             {fillable && <AcceptForm task={detail} t={t}
+                onDone={() => { load(); onChanged(); }} />}
+            {reportable && <ReportForm report={rep} t={t}
                 onDone={() => { load(); onChanged(); }} />}
             {myActiveStep && <ApproveBox step={myActiveStep} t={t}
                 onDone={() => { load(); onChanged(); }} />}
@@ -387,10 +466,17 @@ function Panel({ t }) {
                 <div style={ST.todo} data-testid="sup-todos">
                     <b>{t('myTodos')}</b>
                     {todos.map((td, i) => (
-                        <div key={i} data-testid={`sup-todo-${td.task_id}`}>
-                            [{td.kind === 'accept_fill' ? t('todoFill') : t('todoApprove')}]
+                        <div key={i} data-testid={`sup-todo-${td.kind}-${td.report_id || td.step_id || td.task_id}`}>
+                            [{{
+                                accept_fill: t('todoFill'),
+                                accept_approve: t('todoApprove'),
+                                report_fill: t('todoReport'),
+                                report_approve: t('todoApprove'),
+                            }[td.kind] || td.kind}]
                             {' '}{td.code} {td.title}
                             {td.role ? `（${STEP_ROLE_NAMES[td.role] || td.role}）` : ''}
+                            {td.period_end ? ` · ${t('due')} ${td.period_end}` : ''}
+                            {td.late ? <span style={{ color: '#cf222e' }}> · {t('late')}</span> : null}
                         </div>
                     ))}
                 </div>
@@ -431,6 +517,11 @@ export function apply(ctx) {
             acceptSubmit: '落实并提交', approvalChain: '审批链',
             myStep: '轮到我审批', comment: '审批意见',
             approve: '通过', reject: '退回',
+            todoReport: '待填报', due: '截止', late: '未按时反馈',
+            currentReport: '本期填报', heldBy: '在办',
+            reportTitle: '本期填报', reportStatus: '完成状态',
+            progressNote: '完成情况', progressPct: '形象进度%',
+            delayNote: '延期情况', reportSubmit: '提交填报',
         },
         en: {
             panel: 'Supervision', loading: 'Loading…', createTask: 'New task',
@@ -449,6 +540,11 @@ export function apply(ctx) {
             acceptSubmit: 'Submit acceptance', approvalChain: 'Approval chain',
             myStep: 'My turn to approve', comment: 'Comment',
             approve: 'Approve', reject: 'Return',
+            todoReport: 'To report', due: 'Due', late: 'Late',
+            currentReport: 'Current report', heldBy: 'With',
+            reportTitle: 'Report', reportStatus: 'Status',
+            progressNote: 'Progress', progressPct: 'Progress %',
+            delayNote: 'Delay reason', reportSubmit: 'Submit report',
         },
     });
     const t = ctx.locale.bind(NS);

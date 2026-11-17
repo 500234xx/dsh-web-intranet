@@ -2747,6 +2747,12 @@ var STAGE_NAMES = {
   accept_flow: "\u843D\u5B9E\u5BA1\u6279\u4E2D",
   active: "\u5DF2\u751F\u6548"
 };
+var REPORT_STATUS_OPTIONS = ["\u63A8\u8FDB\u4E2D", "\u5DF2\u5B8C\u6210", "\u5EF6\u671F", "\u6EDE\u540E"];
+var REPORT_STATE_NAMES = {
+  open: "\u5F85\u586B\u62A5",
+  flow: "\u586B\u62A5\u5BA1\u6279\u4E2D",
+  done: "\u5DF2\u901A\u8FC7"
+};
 var STEP_ROLE_NAMES = {
   dept_head: "\u90E8\u95E8\u8D1F\u8D23\u4EBA",
   lead_leader: "\u7275\u5934\u9886\u5BFC",
@@ -2966,6 +2972,70 @@ function ApproveBox({ step, t, onDone }) {
     ] })
   ] });
 }
+function ReportForm({ report, t, onDone }) {
+  const [form, setForm] = (0, import_react.useState)({
+    report_status: "\u63A8\u8FDB\u4E2D",
+    progress_note: "",
+    progress_pct: "",
+    delay_note: ""
+  });
+  const [err, setErr] = (0, import_react.useState)(null);
+  const [busy, setBusy] = (0, import_react.useState)(false);
+  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+  const submit = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api(`/reports/${report.id}/submit`, {
+        method: "POST",
+        body: JSON.stringify({
+          ...form,
+          progress_pct: form.progress_pct === "" ? null : Number(form.progress_pct)
+        })
+      });
+      onDone();
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-report-form", style: { margin: "8px 0" }, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { fontWeight: 600, marginBottom: 6 }, children: [
+      t("reportTitle"),
+      " ",
+      report.period_start,
+      " ~ ",
+      report.period_end,
+      report.late && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { color: "#cf222e" }, children: [
+        "\uFF08",
+        t("late"),
+        "\uFF09"
+      ] })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("reportStatus"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", { style: ST.input, value: form.report_status, onChange: set("report_status"), "data-testid": "sup-report-status", children: REPORT_STATUS_OPTIONS.map((o) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: o, children: o }, o)) }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("progressNote"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", { style: { ...ST.input, minHeight: 40 }, value: form.progress_note, onChange: set("progress_note") }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("progressPct"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "number", min: "0", max: "100", style: ST.input, value: form.progress_pct, onChange: set("progress_pct") }) }),
+    form.report_status === "\u5EF6\u671F" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("delayNote"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", { style: { ...ST.input, minHeight: 40 }, value: form.delay_note, onChange: set("delay_note"), "data-testid": "sup-delay-note" }) }),
+    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12, marginBottom: 8 }, children: err }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { style: ST.btnPrimary, disabled: busy, onClick: submit, "data-testid": "sup-report-submit", children: t("reportSubmit") })
+  ] });
+}
+function StepChain({ steps, t, testid }) {
+  if (!steps.length) return null;
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 6 }, "data-testid": testid, children: [
+    t("approvalChain"),
+    "\uFF1A",
+    steps.map((s) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { marginRight: 10 }, children: [
+      STEP_ROLE_NAMES[s.role] || s.role,
+      "(",
+      s.approver,
+      ")\uFF1A",
+      STEP_STATUS_NAMES[s.status] || s.status,
+      s.comment ? `\u300C${s.comment}\u300D` : ""
+    ] }, s.id))
+  ] });
+}
 function TaskDetail({ task, me, t, onChanged }) {
   const [detail, setDetail] = (0, import_react.useState)(null);
   const load = () => api(`/tasks/${task.id}`).then(setDetail).catch(() => {
@@ -2975,12 +3045,18 @@ function TaskDetail({ task, me, t, onChanged }) {
   }, [task.id]);
   if (!detail) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { children: t("loading") });
   const steps = detail.steps || [];
-  const lastRound = Math.max(0, ...steps.map((s) => s.round));
-  const curSteps = steps.filter((s) => s.round === lastRound && s.stage === "accept");
-  const myActiveStep = curSteps.find(
+  const acceptSteps = steps.filter((s) => s.stage === "accept");
+  const acceptRound = Math.max(0, ...acceptSteps.map((s) => s.round));
+  const curAccept = acceptSteps.filter((s) => s.round === acceptRound);
+  const rep = detail.current_report;
+  const repSteps = rep ? steps.filter((s) => s.stage === "report" && s.report_id === rep.id) : [];
+  const repRound = Math.max(0, ...repSteps.map((s) => s.round));
+  const curRep = repSteps.filter((s) => s.round === repRound);
+  const myActiveStep = [...curAccept, ...curRep].find(
     (s) => s.status === "active" && s.approver === me?.username
   );
   const fillable = detail.stage === "accept_fill" && (detail.dept_admin === me?.username || (me?.dept_admin_of || []).includes(detail.dept_id));
+  const reportable = rep && rep.status === "open" && detail.executor === me?.username;
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": `sup-detail-${task.id}`, children: [
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
       t("code"),
@@ -3037,22 +3113,44 @@ function TaskDetail({ task, me, t, onChanged }) {
       " ",
       detail.created_at
     ] }),
-    curSteps.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 6 }, "data-testid": "sup-steps", children: [
-      t("approvalChain"),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(StepChain, { steps: curAccept, t, testid: "sup-steps" }),
+    rep && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 6 }, "data-testid": "sup-current-report", children: [
+      t("currentReport"),
       "\uFF1A",
-      curSteps.map((s) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { marginRight: 10 }, children: [
-        STEP_ROLE_NAMES[s.role] || s.role,
-        "(",
-        s.approver,
-        ")\uFF1A",
-        STEP_STATUS_NAMES[s.status] || s.status,
-        s.comment ? `\u300C${s.comment}\u300D` : ""
-      ] }, s.id))
+      rep.period_start,
+      " ~ ",
+      rep.period_end,
+      " \xB7",
+      " ",
+      REPORT_STATE_NAMES[rep.status] || rep.status,
+      rep.late && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { color: "#cf222e" }, children: [
+        "\uFF08",
+        t("late"),
+        "\uFF09"
+      ] }),
+      rep.held_by && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+        " \xB7 ",
+        t("heldBy"),
+        "\uFF1A",
+        rep.held_by
+      ] })
     ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(StepChain, { steps: curRep, t, testid: "sup-report-steps" }),
     fillable && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
       AcceptForm,
       {
         task: detail,
+        t,
+        onDone: () => {
+          load();
+          onChanged();
+        }
+      }
+    ),
+    reportable && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      ReportForm,
+      {
+        report: rep,
         t,
         onDone: () => {
           load();
@@ -3154,15 +3252,25 @@ function Panel({ t }) {
     ] }),
     todos && todos.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: ST.todo, "data-testid": "sup-todos", children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: t("myTodos") }),
-      todos.map((td, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": `sup-todo-${td.task_id}`, children: [
+      todos.map((td, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": `sup-todo-${td.kind}-${td.report_id || td.step_id || td.task_id}`, children: [
         "[",
-        td.kind === "accept_fill" ? t("todoFill") : t("todoApprove"),
+        {
+          accept_fill: t("todoFill"),
+          accept_approve: t("todoApprove"),
+          report_fill: t("todoReport"),
+          report_approve: t("todoApprove")
+        }[td.kind] || td.kind,
         "]",
         " ",
         td.code,
         " ",
         td.title,
-        td.role ? `\uFF08${STEP_ROLE_NAMES[td.role] || td.role}\uFF09` : ""
+        td.role ? `\uFF08${STEP_ROLE_NAMES[td.role] || td.role}\uFF09` : "",
+        td.period_end ? ` \xB7 ${t("due")} ${td.period_end}` : "",
+        td.late ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { color: "#cf222e" }, children: [
+          " \xB7 ",
+          t("late")
+        ] }) : null
       ] }, i))
     ] }),
     cats.map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
@@ -3232,7 +3340,18 @@ function apply(ctx) {
       myStep: "\u8F6E\u5230\u6211\u5BA1\u6279",
       comment: "\u5BA1\u6279\u610F\u89C1",
       approve: "\u901A\u8FC7",
-      reject: "\u9000\u56DE"
+      reject: "\u9000\u56DE",
+      todoReport: "\u5F85\u586B\u62A5",
+      due: "\u622A\u6B62",
+      late: "\u672A\u6309\u65F6\u53CD\u9988",
+      currentReport: "\u672C\u671F\u586B\u62A5",
+      heldBy: "\u5728\u529E",
+      reportTitle: "\u672C\u671F\u586B\u62A5",
+      reportStatus: "\u5B8C\u6210\u72B6\u6001",
+      progressNote: "\u5B8C\u6210\u60C5\u51B5",
+      progressPct: "\u5F62\u8C61\u8FDB\u5EA6%",
+      delayNote: "\u5EF6\u671F\u60C5\u51B5",
+      reportSubmit: "\u63D0\u4EA4\u586B\u62A5"
     },
     en: {
       panel: "Supervision",
@@ -3270,7 +3389,18 @@ function apply(ctx) {
       myStep: "My turn to approve",
       comment: "Comment",
       approve: "Approve",
-      reject: "Return"
+      reject: "Return",
+      todoReport: "To report",
+      due: "Due",
+      late: "Late",
+      currentReport: "Current report",
+      heldBy: "With",
+      reportTitle: "Report",
+      reportStatus: "Status",
+      progressNote: "Progress",
+      progressPct: "Progress %",
+      delayNote: "Delay reason",
+      reportSubmit: "Submit report"
     }
   });
   const t = ctx.locale.bind(NS);

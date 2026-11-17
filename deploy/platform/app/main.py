@@ -880,11 +880,44 @@ def sup_task_detail(task_id: int, request: Request):
         steps = conn.execute(
             text(
                 "SELECT * FROM sup_steps WHERE task_id = :i"
-                " ORDER BY round, step_no"
+                " ORDER BY stage, report_id, round, step_no"
             ),
             {"i": task_id},
         ).mappings().all()
-    return {**_task_out(r, {}), "steps": [dict(s) for s in steps]}
+        # 当前填报：最新一期 + 当前持有人（卡在谁手里一眼可见）
+        rep = conn.execute(
+            text(
+                "SELECT * FROM sup_reports WHERE task_id = :i"
+                " ORDER BY id DESC LIMIT 1"
+            ),
+            {"i": task_id},
+        ).mappings().first()
+    current = None
+    if rep:
+        held_by = None
+        if rep["status"] == "open":
+            held_by = r["executor"]
+        else:
+            active = next(
+                (
+                    s
+                    for s in steps
+                    if s["report_id"] == rep["id"]
+                    and s["status"] == "active"
+                ),
+                None,
+            )
+            held_by = active["approver"] if active else None
+        current = {
+            "id": rep["id"], "period_start": rep["period_start"],
+            "period_end": rep["period_end"], "status": rep["status"],
+            "late": rep["late"], "held_by": held_by,
+        }
+    return {
+        **_task_out(r, {}),
+        "steps": [dict(s) for s in steps],
+        "current_report": current,
+    }
 
 
 def sup_create_task(request: Request, body: dict):
@@ -1171,13 +1204,23 @@ async def sup_step_act(step_id: int, request: Request):
                 },
             )
             if nxt.rowcount == 0:
-                conn.execute(
-                    text(
-                        "UPDATE sup_tasks SET stage = 'active'"
-                        " WHERE id = :i"
-                    ),
-                    {"i": step["task_id"]},
-                )
+                # 最后一步批完：按环节推进主体状态
+                if step["stage"] == "accept":
+                    conn.execute(
+                        text(
+                            "UPDATE sup_tasks SET stage = 'active'"
+                            " WHERE id = :i"
+                        ),
+                        {"i": step["task_id"]},
+                    )
+                elif step["stage"] == "report" and step["report_id"]:
+                    conn.execute(
+                        text(
+                            "UPDATE sup_reports SET status = 'done'"
+                            " WHERE id = :i"
+                        ),
+                        {"i": step["report_id"]},
+                    )
         elif action == "reject":
             conn.execute(
                 text(
@@ -1186,13 +1229,23 @@ async def sup_step_act(step_id: int, request: Request):
                 ),
                 {"c": comment, "i": step_id},
             )
-            conn.execute(
-                text(
-                    "UPDATE sup_tasks SET stage = 'accept_fill'"
-                    " WHERE id = :i"
-                ),
-                {"i": step["task_id"]},
-            )
+            # 退回：回到该环节的提交人手里
+            if step["stage"] == "accept":
+                conn.execute(
+                    text(
+                        "UPDATE sup_tasks SET stage = 'accept_fill'"
+                        " WHERE id = :i"
+                    ),
+                    {"i": step["task_id"]},
+                )
+            elif step["stage"] == "report" and step["report_id"]:
+                conn.execute(
+                    text(
+                        "UPDATE sup_reports SET status = 'open'"
+                        " WHERE id = :i"
+                    ),
+                    {"i": step["report_id"]},
+                )
         else:
             return JSONResponse({"error": "unknown action"}, 400)
     return {"ok": True}
@@ -1220,7 +1273,18 @@ def sup_todos(request: Request):
                 " AND s.round = ("
                 "   SELECT MAX(round) FROM sup_steps s2"
                 "   WHERE s2.task_id = s.task_id AND s2.stage = s.stage"
+                "   AND s2.report_id IS NOT DISTINCT FROM s.report_id"
                 " ) ORDER BY s.id"
+            ),
+            {"u": name},
+        ).mappings().all()
+        # 待填报：我是执行人且本期 open 的填报
+        reports = conn.execute(
+            text(
+                "SELECT r.*, t.title, t.code FROM sup_reports r"
+                " JOIN sup_tasks t ON t.id = r.task_id"
+                " WHERE t.executor = :u AND r.status = 'open'"
+                " ORDER BY r.id"
             ),
             {"u": name},
         ).mappings().all()
@@ -1232,13 +1296,272 @@ def sup_todos(request: Request):
         for t in fills
     ] + [
         {
-            "kind": "accept_approve",
+            "kind": "report_fill",
+            "task_id": r["task_id"], "title": r["title"],
+            "code": r["code"], "report_id": r["id"],
+            "period_end": r["period_end"], "late": r["late"],
+        }
+        for r in reports
+    ] + [
+        {
+            "kind": ("accept_approve" if s["stage"] == "accept"
+                     else "report_approve"),
             "task_id": s["task_id"], "title": s["title"],
             "code": s["code"], "step_id": s["id"], "role": s["role"],
         }
         for s in steps
     ]
     return {"todos": todos}
+
+
+# ---------- S3：周期填报 ----------
+#
+# 周期生成由平台定时跑（APScheduler 日任务），不依赖实例在线；
+# (task_id, period_start) 唯一约束保证重启/重跑不重复生成。
+# 填报审批复用 sup_steps（stage='report'）。
+
+REPORT_FIELDS = (
+    "id", "task_id", "period_start", "period_end", "status", "late",
+    "report_status", "progress_note", "progress_pct", "delay_note",
+    "submitted_by", "submitted_at", "created_at",
+)
+
+
+def _report_chain(conn, task) -> list[str]:
+    cat = conn.execute(
+        text("SELECT config FROM sup_categories WHERE id = :c"),
+        {"c": task["category_id"]},
+    ).mappings().first()
+    if not cat:
+        return []
+    cfg = (json.loads(cat["config"]).get("report") or {})
+    return (cfg.get("weekly") or {}).get("approvers") or []
+
+
+def _report_cfg() -> list[dict]:
+    """启用类别的填报配置（生成日/截止日/审批链）。"""
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT id, config FROM sup_categories WHERE enabled"
+            )
+        ).mappings().all()
+    out = []
+    for r in rows:
+        rep = (json.loads(r["config"]).get("report") or {})
+        if rep.get("gen_day") and rep.get("due_day"):
+            out.append({"id": r["id"], **rep})
+    return out
+
+
+def _run_report_cycle(today: datetime.date) -> dict:
+    """周期任务本体（日跑）：生成日给生效任务开本期填报；
+    过了截止日还没提交的标 late。重跑/重启都幂等。"""
+    created = marked = 0
+    with engine.begin() as conn:
+        for cfg in _report_cfg():
+            if today.isoweekday() != cfg["gen_day"]:
+                continue
+            offset = (cfg["due_day"] - cfg["gen_day"]) % 7 or 7
+            period_end = today + datetime.timedelta(days=offset)
+            tasks = conn.execute(
+                text(
+                    "SELECT id FROM sup_tasks"
+                    " WHERE category_id = :c AND stage = 'active'"
+                ),
+                {"c": cfg["id"]},
+            ).all()
+            for t in tasks:
+                r = conn.execute(
+                    text(
+                        "INSERT INTO sup_reports (task_id, period_start,"
+                        " period_end, status, created_at) VALUES"
+                        " (:t, :s, :e, 'open', now())"
+                        " ON CONFLICT (task_id, period_start)"
+                        " DO NOTHING"
+                    ),
+                    {
+                        "t": t.id, "s": today.isoformat(),
+                        "e": period_end.isoformat(),
+                    },
+                )
+                created += r.rowcount
+        marked = conn.execute(
+            text(
+                "UPDATE sup_reports SET late = true"
+                " WHERE status = 'open' AND period_end < :d"
+            ),
+            {"d": today.isoformat()},
+        ).rowcount
+    return {"generated": created, "marked_late": marked}
+
+
+async def _cycle_hook(request: Request):
+    """测试钩子：拨动时间跑周期（DSH_PLATFORM_TEST_HOOKS 开启才挂，
+    且只有浏览器里的平台管理员能调）。线上靠 APScheduler 日任务
+    跑同一函数。"""
+    _, err = _require_admin(request)
+    if err:
+        return err
+    body = await request.json()
+    today = datetime.date.fromisoformat(body["date"])
+    return _run_report_cycle(today)
+
+
+def _report_visible(task, name, inspectors, dept_admin_of) -> bool:
+    return _task_visible(task, name, inspectors, dept_admin_of)
+
+
+def _report_out(r, task) -> dict:
+    row = {f: r[f] for f in REPORT_FIELDS}
+    row["task_code"] = task["code"] if task else None
+    row["task_title"] = task["title"] if task else None
+    return row
+
+
+def sup_reports(request: Request):
+    """填报列表：按任务可见范围过滤；可用 task_id/late 过滤。"""
+    name, err = _require_user(request)
+    if err:
+        return err
+    inspectors = _inspectors()
+    dept_admin_of = _my_dept_roles(name)
+    task_id = request.query_params.get("task_id")
+    late = request.query_params.get("late")
+    sql = (
+        "SELECT r.*, t.code, t.title, t.category_id, t.dept_id,"
+        " t.executor, t.lead_leader, t.issue_leader, t.principal"
+        " FROM sup_reports r JOIN sup_tasks t ON t.id = r.task_id"
+    )
+    cond, params = [], {}
+    if task_id:
+        cond.append("r.task_id = :t")
+        params["t"] = int(task_id)
+    if late in ("1", "true"):
+        cond.append("r.late = true")
+    if cond:
+        sql += " WHERE " + " AND ".join(cond)
+    sql += " ORDER BY r.id"
+    out = []
+    with engine.connect() as conn:
+        for r in conn.execute(text(sql), params).mappings().all():
+            if _report_visible(
+                r, name, inspectors, dept_admin_of
+            ):
+                out.append(_report_out(r, r))
+    return {"reports": out}
+
+
+def sup_report_detail(report_id: int, request: Request):
+    name, err = _require_user(request)
+    if err:
+        return err
+    with engine.connect() as conn:
+        r = conn.execute(
+            text("SELECT * FROM sup_reports WHERE id = :i"),
+            {"i": report_id},
+        ).mappings().first()
+        if not r:
+            return JSONResponse({"error": "not found"}, 404)
+        task = conn.execute(
+            text("SELECT * FROM sup_tasks WHERE id = :i"),
+            {"i": r["task_id"]},
+        ).mappings().first()
+        if not _task_visible(
+            task, name, _inspectors(), _my_dept_roles(name)
+        ):
+            return JSONResponse({"error": "not found"}, 404)
+        steps = conn.execute(
+            text(
+                "SELECT * FROM sup_steps WHERE report_id = :r"
+                " ORDER BY round, step_no"
+            ),
+            {"r": report_id},
+        ).mappings().all()
+    return {**_report_out(r, task), "steps": [dict(s) for s in steps]}
+
+
+async def sup_report_submit(report_id: int, request: Request):
+    """执行人填报：完成状态/完成情况/形象进度（延期必填延期情况），
+    提交后按类别配置开新一轮审批步骤（退回后回到 open 可重提交）。"""
+    name, err = _require_browser(request)
+    if err:
+        return err
+    body = await request.json()
+    status = (body.get("report_status") or "").strip()
+    note = (body.get("progress_note") or "").strip()
+    pct = body.get("progress_pct")
+    delay = (body.get("delay_note") or "").strip()
+    if not status:
+        return JSONResponse({"error": "report_status required"}, 400)
+    if status == "延期" and not delay:
+        return JSONResponse(
+            {"error": "delay_note required when 延期"}, 400
+        )
+    with engine.begin() as conn:
+        r = conn.execute(
+            text("SELECT * FROM sup_reports WHERE id = :i"),
+            {"i": report_id},
+        ).mappings().first()
+        if not r:
+            return JSONResponse({"error": "not found"}, 404)
+        task = conn.execute(
+            text("SELECT * FROM sup_tasks WHERE id = :i"),
+            {"i": r["task_id"]},
+        ).mappings().first()
+        if not _task_visible(
+            task, name, _inspectors(), _my_dept_roles(name)
+        ):
+            return JSONResponse({"error": "not found"}, 404)
+        if r["status"] != "open":
+            return JSONResponse({"error": "report not open"}, 409)
+        if task["executor"] != name:
+            return JSONResponse({"error": "not the executor"}, 403)
+        roles = _report_chain(conn, task)
+        steps, missing = _resolve_approvers(task, roles)
+        if missing:
+            return JSONResponse(
+                {"error": "approver roles unresolved: "
+                          + ", ".join(missing)},
+                400,
+            )
+        last_round = conn.execute(
+            text(
+                "SELECT COALESCE(MAX(round), 0) AS r FROM sup_steps"
+                " WHERE report_id = :i AND stage = 'report'"
+            ),
+            {"i": report_id},
+        ).scalar()
+        new_status = "done" if not steps else "flow"
+        conn.execute(
+            text(
+                "UPDATE sup_reports SET report_status = :rs,"
+                " progress_note = :n, progress_pct = :p,"
+                " delay_note = :d, status = :s,"
+                " submitted_by = :u, submitted_at = now()"
+                " WHERE id = :i"
+            ),
+            {
+                "rs": status, "n": note, "p": pct, "d": delay,
+                "s": new_status, "u": name, "i": report_id,
+            },
+        )
+        for no, (role, person) in enumerate(steps, start=1):
+            conn.execute(
+                text(
+                    "INSERT INTO sup_steps (task_id, stage, report_id,"
+                    " round, step_no, role, approver, status, comment,"
+                    " created_at) VALUES (:t, 'report', :rid, :r, :n,"
+                    " :ro, :a, :st, '', now())"
+                ),
+                {
+                    "t": r["task_id"], "rid": report_id,
+                    "r": last_round + 1, "n": no, "ro": role,
+                    "a": person,
+                    "st": "active" if no == 1 else "pending",
+                },
+            )
+    return {"ok": True, "status": new_status, "steps": len(steps)}
 
 
 # 同一套路由挂两份：浏览器经 hub 代理走 /services/platform 前缀，
@@ -1333,3 +1656,52 @@ for prefix in ("", SERVICE_PATH):
         sup_step_act,
         methods=["POST"],
     )
+    # S3 周期填报：查询任一身份；提交只认 browser
+    app.add_api_route(
+        prefix + "/api/supervision/reports",
+        sup_reports,
+        methods=["GET"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/reports/{report_id}",
+        sup_report_detail,
+        methods=["GET"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/reports/{report_id}/submit",
+        sup_report_submit,
+        methods=["POST"],
+    )
+    # 测试钩子：拨动时间跑周期（compose 里 DSH_PLATFORM_TEST_HOOKS=1
+    # 才挂；生产不设这个变量就没有该路由）
+    if os.environ.get("DSH_PLATFORM_TEST_HOOKS"):
+        app.add_api_route(
+            prefix + "/api/supervision/_cycle",
+            _cycle_hook,
+            methods=["POST"],
+        )
+
+
+@app.on_event("startup")
+def _start_scheduler():
+    """周期生成的真实驱动：每天跑一次 _run_report_cycle。
+    重启后当天会再跑一次——(task_id, period_start) 唯一约束
+    保证不重复、不重生成。"""
+    if os.environ.get("DSH_PLATFORM_SCHEDULER", "1") != "1":
+        return
+    try:
+        from apscheduler.schedulers.background import (
+            BackgroundScheduler,
+        )
+    except ImportError:
+        return
+    sch = BackgroundScheduler()
+    sch.add_job(
+        lambda: _run_report_cycle(datetime.date.today()),
+        "cron",
+        hour=0,
+        minute=5,
+        id="report-cycle",
+        replace_existing=True,
+    )
+    sch.start()

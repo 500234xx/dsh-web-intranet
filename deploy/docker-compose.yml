@@ -93,6 +93,8 @@ services:
       DSH_PLATFORM_SECRET: ${DSH_PLATFORM_SECRET}
       DSH_PLATFORM_DB_DSN: postgresql+psycopg2://platform@platform-db:5432/platform
       DSH_PLATFORM_DB_PASSWORD: ${DSH_PLATFORM_DB_PASSWORD}
+      # 测试钩子（拨时间跑填报周期）：仅平台管理员可调；正式部署置空
+      DSH_PLATFORM_TEST_HOOKS: ${DSH_PLATFORM_TEST_HOOKS-1}
     networks:
       - internal
     depends_on:
