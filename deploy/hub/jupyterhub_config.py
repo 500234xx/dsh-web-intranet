@@ -17,6 +17,10 @@ PUBLIC_ORIGIN = os.environ["DSH_PUBLIC_ORIGIN"].rstrip("/")
 ADMIN_USER = os.environ["DSH_ADMIN_USER"]
 INSTANCE_IMAGE = os.environ["DSH_INSTANCE_IMAGE"]
 INTERNAL_NETWORK = os.environ["DSH_INTERNAL_NETWORK"]
+# 模型网关（平台一侧）：实例拿虚拟密钥访问，真实密钥不进实例
+LLM_GATEWAY_URL = os.environ["DSH_LLM_GATEWAY_URL"].rstrip("/")
+LLM_MASTER_KEY = os.environ["LITELLM_MASTER_KEY"]
+LLM_MODELS = os.environ["LLM_MODELS"]
 
 # ---- 身份：本地用户名密码，可替换层 ----
 import nativeauthenticator  # noqa: E402
@@ -60,7 +64,50 @@ c.Spawner.cmd = ["/opt/dsh-web/start.sh"]
 # 传给实例的环境：对外来源（实例据此算 --public-url / --trusted-host）
 c.DockerSpawner.environment = {
     "DSH_PUBLIC_ORIGIN": PUBLIC_ORIGIN,
+    "PLATFORM_LLM_BASE_URL": LLM_GATEWAY_URL,
+    "PLATFORM_LLM_MODELS": LLM_MODELS,
 }
+
+# 每个用户一把虚拟密钥：首次启动实例时向网关签发，存持久卷复用。
+# 实例环境只有这把虚拟密钥；真实上游密钥只在 model-gateway 容器里。
+import json
+import urllib.request
+
+_KEYS_PATH = "/srv/jupyterhub/llm-keys.json"
+_GATEWAY_ADMIN = LLM_GATEWAY_URL.removesuffix("/v1")
+
+
+def _issue_llm_key(username: str) -> str:
+    try:
+        with open(_KEYS_PATH) as f:
+            keys = json.load(f)
+    except (OSError, ValueError):
+        keys = {}
+    if username in keys:
+        return keys[username]
+    req = urllib.request.Request(
+        f"{_GATEWAY_ADMIN}/key/generate",
+        data=json.dumps(
+            {"key_alias": f"dsh-web-{username}", "metadata": {"user": username}}
+        ).encode(),
+        headers={
+            "Authorization": f"Bearer {LLM_MASTER_KEY}",
+            "Content-Type": "application/json",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        key = json.load(resp)["key"]
+    keys[username] = key
+    with open(_KEYS_PATH, "w") as f:
+        json.dump(keys, f)
+    return key
+
+
+async def _llm_pre_spawn_hook(spawner):
+    spawner.environment["PLATFORM_LLM_KEY"] = _issue_llm_key(spawner.user.name)
+
+
+c.Spawner.pre_spawn_hook = _llm_pre_spawn_hook
 
 # 实例资源上限（DockerSpawner 原生支持 cpu_limit/mem_limit）
 _cpu = os.environ.get("DSH_INSTANCE_CPU_LIMIT")

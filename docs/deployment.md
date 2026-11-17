@@ -19,7 +19,8 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
 |---|---|---|
 | hub 容器 | `deploy/hub/` | JupyterHub：登录、会话、把 `/user/<用户名>/` 的请求（含 WebSocket）转给该用户的实例 |
 | 实例容器 | `deploy/instance/` | 每用户一个容器，跑 DSH `0.2.2-rc.2`，由 DockerSpawner 创建 |
-| 部署配置 | `deploy/.env` | 对外地址、管理员账号、实例资源上限 |
+| 部署配置 | `deploy/.env` | 对外地址、管理员账号、实例资源上限、模型网关配置 |
+| 模型网关 | `deploy/model-gateway/` | LiteLLM Proxy：唯一握着真实上游密钥的服务，给每个用户签发虚拟密钥 |
 | 数据 | 两个 docker 卷 | `hub-data`（hub 的用户库和日志）+ 每用户 `dsh-web-<用户名>`（DSH 数据和文件） |
 
 浏览器只访问 hub 的端口；实例在 `dsh-web-internal` 内部网络上，没有对外路由，只能访问 hub。
@@ -39,6 +40,22 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
 | `DSH_ADMIN_USER` / `DSH_ADMIN_PASSWORD` | 第一个管理员账号，hub 首次启动时创建 |
 | `DSH_INSTANCE_IMAGE` | 实例镜像名，`docker compose build` 产出 |
 | `DSH_INSTANCE_CPU_LIMIT` / `DSH_INSTANCE_MEM_LIMIT` | 每实例的 CPU 核数上限和内存上限 |
+| `DSH_LLM_GATEWAY_URL` | 实例访问模型网关的地址（内网） |
+| `LITELLM_MASTER_KEY` | 网关主密钥，只用于签发虚拟密钥；改成随机长串 |
+| `LLM_UPSTREAM_BASE_URL` / `LLM_UPSTREAM_API_KEY` | 真实模型的 OpenAI 兼容地址和密钥，只进网关容器 |
+| `LLM_MODELS` | 模型列表（JSON：`id`/`name`/`upstream`/`contextWindow`）。改动后重启，用户在对话里看到新列表 |
+
+## 模型链路
+
+用户实例里的 DSH 通过管理员补丁（实例启动时生成 `$DSH_HOME/cordis.patch.yml`）
+把 `intranet` 提供方指向模型网关并设为默认模型。密钥流向：
+
+- hub 在拉起实例时向网关 `/key/generate` 签发一把该用户的虚拟密钥
+  （存 `hub-data` 卷的 `llm-keys.json` 复用），注入实例环境 `PLATFORM_LLM_KEY`；
+- 实例拿虚拟密钥调网关；网关用部署配置里的真实密钥转发到上游；
+- 实例环境、补丁文件、智能体输出里都找不到真实密钥。
+
+用户没有填写密钥的入口；改模型列表只需改 `.env` 的 `LLM_MODELS` 并重启。
 
 ## 日志
 

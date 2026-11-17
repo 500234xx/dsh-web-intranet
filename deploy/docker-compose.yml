@@ -19,6 +19,42 @@ services:
       - internal
     restart: unless-stopped
 
+  # 模型网关：唯一握着真实上游密钥的服务。只挂 internal 网，
+  # 实例和用户都只能拿虚拟密钥访问它。
+  model-gateway:
+    build: ./model-gateway
+    image: dsh-web-model-gateway:local
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      LLM_UPSTREAM_BASE_URL: ${LLM_UPSTREAM_BASE_URL}
+      LLM_UPSTREAM_API_KEY: ${LLM_UPSTREAM_API_KEY}
+      LLM_MODELS: ${LLM_MODELS}
+      DATABASE_URL: postgresql://litellm:${LITELLM_DB_PASSWORD}@litellm-db:5432/litellm
+    networks:
+      - internal
+    depends_on:
+      litellm-db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # 虚拟密钥落库用的 postgres，只在 internal 网
+  litellm-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: litellm
+      POSTGRES_PASSWORD: ${LITELLM_DB_PASSWORD}
+      POSTGRES_DB: litellm
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U litellm -d litellm"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - litellm-db-data:/var/lib/postgresql/data
+    networks:
+      - internal
+    restart: unless-stopped
+
   # 只负责把实例镜像 build 出来：up --build 时会构建它，
   # 然后以 true 入口立即退出，不作为常驻服务运行
   instance-image:
@@ -39,3 +75,5 @@ networks:
 volumes:
   # hub 的用户库（SQLite）和日志；用户数据卷由 DockerSpawner 按用户创建
   hub-data:
+  # 网关签发的虚拟密钥表
+  litellm-db-data:

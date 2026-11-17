@@ -17,6 +17,36 @@ AUTHORITY="$(printf '%s' "${DSH_PUBLIC_ORIGIN}" | sed -E 's#^https?://([^/]+).*#
 
 echo "[dsh-web] public-url: ${PUBLIC_URL} (authority: ${AUTHORITY})"
 
+# 0. 管理员补丁：把平台一侧的模型网关声明成默认提供方。
+# PLATFORM_LLM_KEY 是网关签发的虚拟密钥，由 apiKeyEnv 按引用解析，
+# 补丁文件和实例里都找不到真实密钥。
+node - <<'NODE'
+const fs = require('fs');
+const models = JSON.parse(process.env.PLATFORM_LLM_MODELS || '[]');
+const base = process.env.PLATFORM_LLM_BASE_URL;
+const entries = models
+  .map(m => `          - id: ${m.id}\n            name: ${m.name}\n            contextWindow: ${m.contextWindow}`)
+  .join('\n');
+fs.writeFileSync(
+  `${process.env.DSH_HOME}/cordis.patch.yml`,
+  `- id: llm-pi-ai
+  config:
+    providers:
+      intranet:
+        displayName: 内网模型
+        apiKeyEnv: PLATFORM_LLM_KEY
+        api: openai-completions
+        baseURL: ${base}
+        models:
+${entries}
+- id: agent-default-model
+  config:
+    provider: intranet
+    model: ${models[0].id}
+`,
+);
+NODE
+
 # 1. 起 DSH：只监听容器内 127.0.0.1
 dsh web --no-open --host 127.0.0.1 --port 3080 \
     --public-url "${PUBLIC_URL}" --trusted-host "${AUTHORITY}" \

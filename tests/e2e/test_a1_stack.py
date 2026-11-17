@@ -31,8 +31,10 @@ USER_B_PW = "e2e-user-pw-2"
 
 
 def compose(*args, check=True, **kwargs):
+    # 测试编排：叠加 fake-llm 假模型服务并把网关上游指向它
     return subprocess.run(
-        ["docker", "compose", *args],
+        ["docker", "compose", "-f", "docker-compose.yml",
+         "-f", "../tests/e2e/docker-compose.test.yml", *args],
         cwd=DEPLOY, check=check, capture_output=True, text=True, **kwargs,
     )
 
@@ -139,9 +141,16 @@ def stack():
         f"DSH_ADMIN_USER={ADMIN}\nDSH_ADMIN_PASSWORD={ADMIN_PW}\n"
         "DSH_INSTANCE_IMAGE=dsh-web-instance:0.2.2-rc.2\n"
         "DSH_INSTANCE_CPU_LIMIT=2\nDSH_INSTANCE_MEM_LIMIT=4g\n"
+        "DSH_LLM_GATEWAY_URL=http://model-gateway:4000/v1\n"
+        "LITELLM_MASTER_KEY=sk-e2e-master\n"
+        "LITELLM_DB_PASSWORD=e2e-db-pw\n"
+        "LLM_UPSTREAM_BASE_URL=http://fake-llm:8080/v1\n"
+        "LLM_UPSTREAM_API_KEY=fake-upstream-key-for-tests\n"
+        'LLM_MODELS=[{"id":"intranet-chat","name":"内网对话模型",'
+        '"upstream":"fake-chat","contextWindow":200000}]\n'
     )
     compose("build")
-    compose("up", "-d", "hub")
+    compose("up", "-d", "hub", "model-gateway", "litellm-db", "fake-llm")
     wait_http(f"{ORIGIN}/hub/login", timeout=180)
     yield
     # 留下现场供人工查；人工清理用 docker compose down -v && docker volume rm ...

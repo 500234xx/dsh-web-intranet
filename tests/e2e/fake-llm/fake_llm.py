@@ -1,0 +1,128 @@
+"""测试用假模型服务：OpenAI 兼容，支持流式和工具调用。
+
+只进测试编排，不进部署镜像。另有一个 /_seen 调试端点记录
+到达上游的 Authorization 头，用来断言两个用户的虚拟密钥不同。
+"""
+
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+SEEN_AUTH = []
+LOCK = threading.Lock()
+
+REPLY_TEXT = "内网假模型的回复：你好！"
+TOOL_CALL = {
+    "id": "call_fake_bash",
+    "type": "function",
+    "function": {
+        "name": "bash",
+        "arguments": json.dumps({"command": "echo fake-llm-tool-ran"}),
+    },
+}
+
+
+def _sse_chunk(cid, delta, finish=None):
+    return (
+        "data: "
+        + json.dumps(
+            {
+                "id": cid,
+                "object": "chat.completion.chunk",
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": delta,
+                        "finish_reason": finish,
+                    }
+                ],
+            }
+        )
+        + "\n\n"
+    )
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _auth(self):
+        with LOCK:
+            SEEN_AUTH.append(self.headers.get("Authorization", ""))
+
+    def do_GET(self):
+        if self.path == "/v1/models":
+            body = {"object": "list", "data": [{"id": "fake-chat", "object": "model"}]}
+            self._send(200, body)
+        elif self.path == "/_seen":
+            with LOCK:
+                self._send(200, {"auth_headers": list(SEEN_AUTH)})
+        else:
+            self._send(404, {"error": "not found"})
+
+    def do_POST(self):
+        if self.path != "/v1/chat/completions":
+            self._send(404, {"error": "not found"})
+            return
+        self._auth()
+        req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        wants_stream = bool(req.get("stream"))
+        wants_tool = bool(req.get("tools"))
+        # 第二轮（带 tool 结果）回文本，不回新 tool_call
+        has_tool_result = any(m.get("role") == "tool" for m in req.get("messages", []))
+        cid = "chatcmpl-fake"
+
+        if wants_stream:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            if wants_tool and not has_tool_result:
+                chunks = [
+                    _sse_chunk(cid, {"role": "assistant", "content": ""}),
+                    _sse_chunk(
+                        cid,
+                        {"tool_calls": [{"index": 0, **TOOL_CALL}]},
+                    ),
+                    _sse_chunk(cid, {}, finish="tool_calls"),
+                ]
+            else:
+                chunks = [
+                    _sse_chunk(cid, {"role": "assistant", "content": ""}),
+                ] + [
+                    _sse_chunk(cid, {"content": w}) for w in REPLY_TEXT
+                ] + [
+                    _sse_chunk(cid, {}, finish="stop"),
+                ]
+            for c in chunks:
+                self.wfile.write(c.encode())
+                self.wfile.flush()
+            self.wfile.write(b"data: [DONE]\n\n")
+        else:
+            if wants_tool and not has_tool_result:
+                msg = {"role": "assistant", "content": None, "tool_calls": [TOOL_CALL]}
+                finish = "tool_calls"
+            else:
+                msg = {"role": "assistant", "content": REPLY_TEXT}
+                finish = "stop"
+            self._send(
+                200,
+                {
+                    "id": cid,
+                    "object": "chat.completion",
+                    "choices": [
+                        {"index": 0, "message": msg, "finish_reason": finish}
+                    ],
+                },
+            )
+
+    def _send(self, code, obj):
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+if __name__ == "__main__":
+    ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()

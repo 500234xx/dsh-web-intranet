@@ -1,0 +1,11 @@
+# 测试编排覆盖：假模型服务挂在 internal 网，网关上游指向它。
+name: dsh-web
+services:
+  model-gateway:
+    environment:
+      LLM_UPSTREAM_BASE_URL: http://fake-llm:8080/v1
+      LLM_UPSTREAM_API_KEY: fake-upstream-key-for-tests
+  fake-llm:
+    build: ../tests/e2e/fake-llm
+    networks:
+      - internal
