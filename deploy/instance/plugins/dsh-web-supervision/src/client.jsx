@@ -1,7 +1,13 @@
-// 督办插件浏览器侧：侧栏入口 + 督办页面（类别区块/任务表/建单侧边面板）。
+// 督办插件浏览器侧：侧栏入口 + 督办页面（待办/类别区块/任务表/
+// 建单侧边面板/落实与审批操作）。
 // 由 build.mjs 经 esbuild 打包成 lib/client.js 的模块工厂形式。
 // 表格用 spec 指定的 TanStack Table（@tanstack/react-table）；侧边滑出
 // 面板用固定定位自绘——DSH 没有现成的 drawer/日期控件，S 系列沿用此做法。
+//
+// 接口走 /services/platform 直连（平台会话 cookie = "人在页面"）；
+// 写操作（建单/落实/审批）平台只认 browser 来源，实例内代理身份
+// 会被 403，所以页面不经插件 host.js 代理。未建平台会话时 401
+// 响应带 login_url，页面引导走一遍平台 OAuth 再回来。
 import React, { useEffect, useMemo, useState } from 'react';
 import {
     createColumnHelper,
@@ -15,7 +21,7 @@ import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives';
 
 const NS = 'dsh-web-supervision';
 const PANEL_ID = 'dsh-web-supervision';
-const API = 'api/dsh-web-supervision';
+const API = '/services/platform/api/supervision';
 
 const COLUMNS = [
     { key: 'assign_date', label: '交办时间' },
@@ -27,6 +33,27 @@ const COLUMNS = [
     { key: 'status', label: '完成状态' },
     { key: 'remark', label: '备注' },
 ];
+
+const STAGE_NAMES = {
+    accept_fill: '待落实',
+    accept_flow: '落实审批中',
+    active: '已生效',
+};
+
+const STEP_ROLE_NAMES = {
+    dept_head: '部门负责人',
+    lead_leader: '牵头领导',
+    issue_leader: '下达领导',
+    principal: '主要负责人',
+};
+
+const STEP_STATUS_NAMES = {
+    pending: '等待',
+    active: '待审批',
+    approved: '已通过',
+    rejected: '已退回',
+    read: '已阅',
+};
 
 const ST = {
     block: { border: '1px solid var(--border-color,#e1e4e8)', borderRadius: 8, margin: '0 0 12px' },
@@ -49,6 +76,11 @@ const ST = {
     input: { width: '100%', padding: '6px 8px', border: '1px solid var(--border-color,#d0d7de)', borderRadius: 6, boxSizing: 'border-box' },
     btn: { padding: '6px 14px', borderRadius: 6, border: '1px solid var(--border-color,#d0d7de)', background: 'var(--bg-color,#fff)', cursor: 'pointer' },
     btnPrimary: { padding: '6px 14px', borderRadius: 6, border: 'none', background: '#1f6feb', color: '#fff', cursor: 'pointer' },
+    btnDanger: { padding: '6px 14px', borderRadius: 6, border: 'none', background: '#cf222e', color: '#fff', cursor: 'pointer' },
+    todo: {
+        border: '1px solid #d0a144', borderRadius: 8, margin: '0 0 12px',
+        padding: '8px 12px', fontSize: 13, background: '#fff8e6',
+    },
 };
 
 async function api(path, opts) {
@@ -58,7 +90,12 @@ async function api(path, opts) {
         ...opts,
     });
     const body = await r.json().catch(() => ({}));
-    if (!r.ok) throw Object.assign(new Error(body.error || `HTTP ${r.status}`), { status: r.status });
+    if (!r.ok) {
+        throw Object.assign(
+            new Error(body.error || `HTTP ${r.status}`),
+            { status: r.status, loginUrl: body.login_url },
+        );
+    }
     return body;
 }
 
@@ -126,7 +163,6 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
             <Field label={t('leadLeader')}><Input style={ST.input} value={form.lead_leader} onChange={set('lead_leader')} /></Field>
             <Field label={t('issueLeader')}><Input style={ST.input} value={form.issue_leader} onChange={set('issue_leader')} /></Field>
             <Field label={t('principal')}><Input style={ST.input} value={form.principal} onChange={set('principal')} /></Field>
-            <Field label={t('executor')}><Input style={ST.input} value={form.executor} onChange={set('executor')} /></Field>
             <Field label={t('deadline')}><input type="date" style={ST.input} value={form.deadline} onChange={set('deadline')} /></Field>
             <Field label={t('remark')}><Input style={ST.input} value={form.remark} onChange={set('remark')} /></Field>
             {err && <div style={{ color: '#cf222e', fontSize: 12, marginBottom: 8 }}>{err}</div>}
@@ -138,7 +174,119 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
     );
 }
 
-function TaskTable({ tasks, deptNames }) {
+// 落实表单：部门管理员填执行人/完成标准/完成时限/反馈频率后提交，
+// 触发按类别配置生成审批步骤（退回后同一表单重新提交开新一轮）
+function AcceptForm({ task, t, onDone }) {
+    const [form, setForm] = useState({
+        executor: task.executor || '',
+        accept_criteria: task.accept_criteria || '',
+        deadline: task.deadline || '',
+        feedback_freq: task.feedback_freq || '',
+    });
+    const [err, setErr] = useState(null);
+    const [busy, setBusy] = useState(false);
+    const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+    const submit = async () => {
+        setBusy(true); setErr(null);
+        try {
+            await api(`/tasks/${task.id}/accept`, {
+                method: 'POST', body: JSON.stringify(form),
+            });
+            onDone();
+        } catch (e) { setErr(e.message); } finally { setBusy(false); }
+    };
+    return (
+        <div data-testid="sup-accept-form" style={{ margin: '8px 0' }}>
+            <Field label={t('executor')}><input style={ST.input} value={form.executor} onChange={set('executor')} /></Field>
+            <Field label={t('acceptCriteria')}><textarea style={{ ...ST.input, minHeight: 40 }} value={form.accept_criteria} onChange={set('accept_criteria')} /></Field>
+            <Field label={t('deadline')}><input type="date" style={ST.input} value={form.deadline} onChange={set('deadline')} /></Field>
+            <Field label={t('feedbackFreq')}><input style={ST.input} value={form.feedback_freq} onChange={set('feedback_freq')} placeholder={t('feedbackFreqPh')} /></Field>
+            {err && <div style={{ color: '#cf222e', fontSize: 12, marginBottom: 8 }}>{err}</div>}
+            <button style={ST.btnPrimary} disabled={busy} onClick={submit} data-testid="sup-accept-submit">{t('acceptSubmit')}</button>
+        </div>
+    );
+}
+
+// 审批操作：当前步骤审批人可通过/退回（退回必须填意见）
+function ApproveBox({ step, t, onDone }) {
+    const [comment, setComment] = useState('');
+    const [err, setErr] = useState(null);
+    const [busy, setBusy] = useState(false);
+    const act = async (action) => {
+        setBusy(true); setErr(null);
+        try {
+            await api(`/steps/${step.id}`, {
+                method: 'POST',
+                body: JSON.stringify({ action, comment }),
+            });
+            onDone();
+        } catch (e) { setErr(e.message); } finally { setBusy(false); }
+    };
+    return (
+        <div data-testid="sup-approve-box" style={{ margin: '8px 0' }}>
+            <div style={{ marginBottom: 6 }}>
+                {t('myStep')}：{STEP_ROLE_NAMES[step.role] || step.role}
+            </div>
+            <Field label={t('comment')}>
+                <input style={ST.input} value={comment} onChange={(e) => setComment(e.target.value)} />
+            </Field>
+            {err && <div style={{ color: '#cf222e', fontSize: 12, marginBottom: 8 }}>{err}</div>}
+            <div style={{ display: 'flex', gap: 8 }}>
+                <button style={ST.btnPrimary} disabled={busy} onClick={() => act('approve')} data-testid="sup-approve">{t('approve')}</button>
+                <button style={ST.btnDanger} disabled={busy} onClick={() => act('reject')} data-testid="sup-reject">{t('reject')}</button>
+            </div>
+        </div>
+    );
+}
+
+function TaskDetail({ task, me, t, onChanged }) {
+    const [detail, setDetail] = useState(null);
+    const load = () => api(`/tasks/${task.id}`).then(setDetail).catch(() => {});
+    useEffect(load, [task.id]);
+    if (!detail) return <div>{t('loading')}</div>;
+    const steps = detail.steps || [];
+    const lastRound = Math.max(0, ...steps.map((s) => s.round));
+    const curSteps = steps.filter((s) => s.round === lastRound && s.stage === 'accept');
+    const myActiveStep = curSteps.find(
+        (s) => s.status === 'active' && s.approver === me?.username,
+    );
+    const fillable =
+        detail.stage === 'accept_fill' &&
+        (detail.dept_admin === me?.username ||
+            (me?.dept_admin_of || []).includes(detail.dept_id));
+    return (
+        <div data-testid={`sup-detail-${task.id}`}>
+            <div>
+                {t('code')} {detail.code} · {t('seq')} {detail.seq} ·{' '}
+                {detail.category_name} · {t('stage')}：
+                <b data-testid="sup-stage">{STAGE_NAMES[detail.stage] || detail.stage}</b>
+            </div>
+            <div>
+                {t('deptAdmin')}：{detail.dept_admin || '—'} · {t('deptHead')}：{detail.dept_head || '—'} ·{' '}
+                {t('issueLeader')}：{detail.issue_leader || '—'} · {t('principal')}：{detail.principal || '—'} ·{' '}
+                {t('executor')}：{detail.executor || '—'} · {t('feedbackFreq')}：{detail.feedback_freq || '—'}
+            </div>
+            {detail.accept_criteria && <div>{t('acceptCriteria')}：{detail.accept_criteria}</div>}
+            <div>{t('created')}：{detail.created_by} {detail.created_at}</div>
+            {curSteps.length > 0 && (
+                <div style={{ marginTop: 6 }} data-testid="sup-steps">
+                    {t('approvalChain')}：
+                    {curSteps.map((s) => (
+                        <span key={s.id} style={{ marginRight: 10 }}>
+                            {STEP_ROLE_NAMES[s.role] || s.role}({s.approver})：
+                            {STEP_STATUS_NAMES[s.status] || s.status}
+                            {s.comment ? `「${s.comment}」` : ''}
+                        </span>
+                    ))}
+                </div>
+            )}
+            {fillable && <AcceptForm task={detail} t={t} onDone={onChanged} />}
+            {myActiveStep && <ApproveBox step={myActiveStep} t={t} onDone={onChanged} />}
+        </div>
+    );
+}
+
+function TaskTable({ tasks, deptNames, me, t, onChanged }) {
     const [open, setOpen] = useState(null);
     const col = createColumnHelper();
     const columns = useMemo(
@@ -162,9 +310,8 @@ function TaskTable({ tasks, deptNames }) {
                         </tr>
                         {open === row.original.id && (
                             <tr><td colSpan={COLUMNS.length} style={{ ...ST.td, ...ST.detail }}>
-                                <div>编号 {row.original.code} · 流水号 {row.original.seq} · {row.original.category_name}</div>
-                                <div>部门管理员：{row.original.dept_admin || '—'} · 部门负责人：{row.original.dept_head || '—'} · 下达领导：{row.original.issue_leader || '—'} · 主要负责人：{row.original.principal || '—'} · 执行人：{row.original.executor || '—'}</div>
-                                <div>创建：{row.original.created_by} {row.original.created_at}</div>
+                                <TaskDetail task={row.original} me={me} t={t}
+                                    onChanged={() => { setOpen(row.original.id); onChanged(); }} />
                             </td></tr>
                         )}
                     </React.Fragment>
@@ -174,7 +321,7 @@ function TaskTable({ tasks, deptNames }) {
     );
 }
 
-function CategoryBlock({ cat, tasks, deptNames }) {
+function CategoryBlock({ cat, tasks, deptNames, me, t, onChanged }) {
     const [folded, setFolded] = useState(false);
     return (
         <div style={ST.block} data-testid={`sup-cat-${cat.id}`}>
@@ -183,7 +330,7 @@ function CategoryBlock({ cat, tasks, deptNames }) {
                 <span>{cat.name}</span>
                 <span style={{ color: 'var(--fg-muted,#888)', fontWeight: 400 }}>({tasks.length})</span>
             </div>
-            {!folded && <TaskTable tasks={tasks} deptNames={deptNames} />}
+            {!folded && <TaskTable tasks={tasks} deptNames={deptNames} me={me} t={t} onChanged={onChanged} />}
         </div>
     );
 }
@@ -191,13 +338,16 @@ function CategoryBlock({ cat, tasks, deptNames }) {
 function Panel({ t }) {
     const [cats, setCats] = useState(null);
     const [tasks, setTasks] = useState(null);
+    const [todos, setTodos] = useState(null);
     const [me, setMe] = useState(null);
     const [deptNames, setDeptNames] = useState({});
     const [drawer, setDrawer] = useState(false);
+    const [login, setLogin] = useState(null);
     const load = () => {
-        api('/categories').then((b) => setCats(b.categories));
-        api('/tasks').then((b) => setTasks(b.tasks));
-        api('/me').then((b) => setMe(b));
+        api('/categories').then((b) => setCats(b.categories)).catch((e) => e.loginUrl && setLogin(e.loginUrl));
+        api('/tasks').then((b) => setTasks(b.tasks)).catch(() => {});
+        api('/me').then((b) => setMe(b)).catch(() => {});
+        api('/todos').then((b) => setTodos(b.todos)).catch(() => {});
     };
     useEffect(load, []);
     // 部门名展示：走插件宿主代理（实例令牌），不要求用户先有平台会话
@@ -209,6 +359,16 @@ function Panel({ t }) {
             })
             .catch(() => {});
     }, [tasks]);
+    if (login) {
+        return (
+            <div style={{ padding: 16 }} data-testid="sup-panel">
+                {t('needLogin')}{' '}
+                <a href={`${login}?next=${encodeURIComponent(location.pathname)}`} data-testid="sup-login">
+                    {t('loginPlatform')}
+                </a>
+            </div>
+        );
+    }
     if (!cats || !tasks) return <div style={{ padding: 16 }}>{t('loading')}</div>;
     return (
         <div style={{ padding: 16 }} data-testid="sup-panel">
@@ -216,9 +376,22 @@ function Panel({ t }) {
                 <h2 style={{ margin: 0 }}>{t('panel')}</h2>
                 {me?.inspector && <Button variant="primary" onClick={() => setDrawer(true)} data-testid="sup-create">{t('createTask')}</Button>}
             </div>
+            {todos && todos.length > 0 && (
+                <div style={ST.todo} data-testid="sup-todos">
+                    <b>{t('myTodos')}</b>
+                    {todos.map((td, i) => (
+                        <div key={i} data-testid={`sup-todo-${td.task_id}`}>
+                            [{td.kind === 'accept_fill' ? t('todoFill') : t('todoApprove')}]
+                            {' '}{td.code} {td.title}
+                            {td.role ? `（${STEP_ROLE_NAMES[td.role] || td.role}）` : ''}
+                        </div>
+                    ))}
+                </div>
+            )}
             {cats.map((c) => (
-                <CategoryBlock key={c.id} cat={c} deptNames={deptNames}
-                    tasks={tasks.filter((x) => x.category_id === c.id)} />
+                <CategoryBlock key={c.id} cat={c} deptNames={deptNames} me={me} t={t}
+                    tasks={tasks.filter((x) => x.category_id === c.id)}
+                    onChanged={load} />
             ))}
             {drawer && (
                 <CreateDrawer t={t} categories={cats.filter((c) => c.enabled)}
@@ -243,6 +416,14 @@ export function apply(ctx) {
             issueLeader: '下达领导', principal: '主要负责人',
             executor: '执行人', deadline: '完成时限', remark: '备注',
             submit: '提交', cancel: '取消',
+            needLogin: '需要先登录平台', loginPlatform: '登录平台',
+            myTodos: '待办', todoFill: '待落实', todoApprove: '待审批',
+            code: '编号', seq: '流水号', stage: '环节', created: '创建',
+            acceptCriteria: '完成标准', feedbackFreq: '反馈频率',
+            feedbackFreqPh: '如：每周五',
+            acceptSubmit: '落实并提交', approvalChain: '审批链',
+            myStep: '轮到我审批', comment: '审批意见',
+            approve: '通过', reject: '退回',
         },
         en: {
             panel: 'Supervision', loading: 'Loading…', createTask: 'New task',
@@ -252,6 +433,15 @@ export function apply(ctx) {
             issueLeader: 'Issued by', principal: 'Principal',
             executor: 'Assignee', deadline: 'Deadline', remark: 'Note',
             submit: 'Submit', cancel: 'Cancel',
+            needLogin: 'Platform sign-in required',
+            loginPlatform: 'Sign in to platform',
+            myTodos: 'My todos', todoFill: 'To fill', todoApprove: 'To approve',
+            code: 'Code', seq: 'Seq', stage: 'Stage', created: 'Created',
+            acceptCriteria: 'Acceptance criteria', feedbackFreq: 'Feedback freq.',
+            feedbackFreqPh: 'e.g. every Friday',
+            acceptSubmit: 'Submit acceptance', approvalChain: 'Approval chain',
+            myStep: 'My turn to approve', comment: 'Comment',
+            approve: 'Approve', reject: 'Return',
         },
     });
     const t = ctx.locale.bind(NS);

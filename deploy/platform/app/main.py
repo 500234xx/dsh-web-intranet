@@ -706,6 +706,7 @@ SUP_FIELDS = (
     "lead_leader", "dept_id", "dept_admin", "dept_head", "issue_leader",
     "principal", "executor", "deadline", "progress", "status", "remark",
     "created_by", "created_at",
+    "stage", "accept_criteria", "feedback_freq",
 )
 
 
@@ -781,11 +782,15 @@ def sup_categories(request: Request):
 
 
 def sup_me(request: Request):
-    """页面判断要不要显示"新建"入口（权限仍由后端判）。"""
+    """页面判断要不要显示"新建/落实"入口（权限仍由后端判）。"""
     name, err = _require_user(request)
     if err:
         return err
-    return {"username": name, "inspector": _is_inspector(name)}
+    return {
+        "username": name,
+        "inspector": _is_inspector(name),
+        "dept_admin_of": sorted(_my_dept_roles(name)),
+    }
 
 
 def sup_depts(request: Request):
@@ -847,19 +852,27 @@ def sup_task_detail(task_id: int, request: Request):
         r = conn.execute(
             text("SELECT * FROM sup_tasks WHERE id = :i"), {"i": task_id}
         ).mappings().first()
-    if not r:
-        return JSONResponse({"error": "not found"}, 404)
-    if not _task_visible(
-        r, name, _inspectors(), _my_dept_roles(name)
-    ):
-        return JSONResponse({"error": "not found"}, 404)
-    return _task_out(r, {})
+        if not r:
+            return JSONResponse({"error": "not found"}, 404)
+        if not _task_visible(
+            r, name, _inspectors(), _my_dept_roles(name)
+        ):
+            return JSONResponse({"error": "not found"}, 404)
+        steps = conn.execute(
+            text(
+                "SELECT * FROM sup_steps WHERE task_id = :i"
+                " ORDER BY round, step_no"
+            ),
+            {"i": task_id},
+        ).mappings().all()
+    return {**_task_out(r, {}), "steps": [dict(s) for s in steps]}
 
 
 def sup_create_task(request: Request, body: dict):
-    """手工新建任务：督办专责专属。选定责任部门后部门管理员/负责人/
-    分管领导自动带出（可改）；编号和流水号由系统生成。"""
-    name, err = _require_user(request)
+    """手工新建任务：督办专责专属（只认 browser 会话，与审批一致）。
+    选定责任部门后部门管理员/负责人/分管领导自动带出（可改）；
+    编号和流水号由系统生成。建好后进入 accept_fill 等环节。"""
+    name, err = _require_browser(request)
     if err:
         return err
     if not _is_inspector(name):
@@ -941,6 +954,274 @@ def sup_create_task(request: Request, body: dict):
     return {"ok": True, "code": fields["code"], "seq": seq}
 
 
+# ---------- S2：落实生效（通用环节审批机制） ----------
+#
+# 环节步骤解析是通用机制：类别的 config.<stage>.approvers 给出
+# 审批角色列表，落实提交时按任务上的角色字段解析成人、相邻同一人
+# 合并成一步；之后的填报、完成、变更环节复用同一套 sup_steps 流转。
+
+# 审批人可选角色 = 任务上的同名字段（spec：部门负责人/牵头领导/
+# 下达领导/主要负责人；部门管理员是落实提交人不在审批链里）
+STEP_ROLES = ("dept_head", "lead_leader", "issue_leader", "principal")
+
+# 任务 stage 流转：accept_fill（待部门管理员落实）→
+# accept_flow（逐级审批中）→ active（生效）
+
+
+def _resolve_approvers(task, roles):
+    """配置的角色名 → (角色, 人名) 步骤列表；相邻同人合并为一步。
+    返回 (steps, missing)：missing 是链上配了但任务没填人的角色。"""
+    steps, missing = [], []
+    for role in roles:
+        person = task[role] if role in STEP_ROLES else None
+        if not person:
+            missing.append(role)
+            continue
+        if steps and steps[-1][1] == person:
+            continue  # 相邻同一人只批一次
+        steps.append((role, person))
+    return steps, missing
+
+
+def _require_browser(request: Request):
+    """写操作只认"人在页面"：实例通道一律 403（S2/S16 语义）。"""
+    name, source = _identify(request)
+    if not name:
+        return None, JSONResponse({"error": "login required"}, 401)
+    if source != "browser":
+        return None, JSONResponse(
+            {"error": "human action requires browser session"}, 403
+        )
+    return name, None
+
+
+def _task_fillable(task, name: str) -> bool:
+    """落实提交人：任务上的部门管理员，或该部门的部门管理员角色。"""
+    if task["dept_admin"] == name:
+        return True
+    with engine.connect() as conn:
+        row = conn.execute(
+            text(
+                "SELECT 1 FROM dept_roles"
+                " WHERE dept_id = :d AND role = 'admin'"
+                " AND username = :u"
+            ),
+            {"d": task["dept_id"], "u": name},
+        ).first()
+    return row is not None
+
+
+def _accept_chain(conn, task) -> list[str]:
+    cat = conn.execute(
+        text("SELECT config FROM sup_categories WHERE id = :c"),
+        {"c": task["category_id"]},
+    ).mappings().first()
+    if not cat:
+        return []
+    config = json.loads(cat["config"])
+    return (config.get("accept") or {}).get("approvers") or []
+
+
+async def sup_accept(task_id: int, request: Request):
+    """部门管理员落实：填执行人/完成标准/完成时限/反馈频率后提交，
+    按类别配置生成新一轮审批步骤；全部批完任务生效。"""
+    name, err = _require_browser(request)
+    if err:
+        return err
+    body = await request.json()
+    executor = (body.get("executor") or "").strip()
+    criteria = (body.get("accept_criteria") or "").strip()
+    deadline = (body.get("deadline") or "").strip()
+    freq = (body.get("feedback_freq") or "").strip()
+    if not (executor and criteria and deadline and freq):
+        return JSONResponse(
+            {"error": "executor/accept_criteria/deadline"
+                      "/feedback_freq required"},
+            400,
+        )
+    with engine.begin() as conn:
+        task = conn.execute(
+            text("SELECT * FROM sup_tasks WHERE id = :i"), {"i": task_id}
+        ).mappings().first()
+        if not task or not _task_visible(
+            task, name, _inspectors(), _my_dept_roles(name)
+        ):
+            return JSONResponse({"error": "not found"}, 404)
+        if task["stage"] != "accept_fill":
+            return JSONResponse(
+                {"error": "task not awaiting acceptance"}, 409
+            )
+        if not _task_fillable(task, name):
+            return JSONResponse(
+                {"error": "not the responsible dept admin"}, 403
+            )
+        roles = _accept_chain(conn, task)
+        steps, missing = _resolve_approvers(task, roles)
+        if missing:
+            return JSONResponse(
+                {"error": "approver roles unresolved: "
+                          + ", ".join(missing)},
+                400,
+            )
+        last_round = conn.execute(
+            text(
+                "SELECT COALESCE(MAX(round), 0) AS r FROM sup_steps"
+                " WHERE task_id = :i AND stage = 'accept'"
+            ),
+            {"i": task_id},
+        ).scalar()
+        new_stage = "active" if not steps else "accept_flow"
+        conn.execute(
+            text(
+                "UPDATE sup_tasks SET executor = :e,"
+                " accept_criteria = :c, deadline = :d,"
+                " feedback_freq = :f, stage = :s WHERE id = :i"
+            ),
+            {
+                "e": executor, "c": criteria, "d": deadline,
+                "f": freq, "s": new_stage, "i": task_id,
+            },
+        )
+        for no, (role, person) in enumerate(steps, start=1):
+            conn.execute(
+                text(
+                    "INSERT INTO sup_steps (task_id, stage, round,"
+                    " step_no, role, approver, status, comment,"
+                    " created_at) VALUES (:t, 'accept', :r, :n, :ro,"
+                    " :a, :st, '', now())"
+                ),
+                {
+                    "t": task_id, "r": last_round + 1, "n": no,
+                    "ro": role, "a": person,
+                    "st": "active" if no == 1 else "pending",
+                },
+            )
+    return {"ok": True, "stage": new_stage, "steps": len(steps)}
+
+
+async def sup_step_act(step_id: int, request: Request):
+    """审批一步：{action: approve|reject, comment}。
+    approve 推进到下一步，最后一步通过后任务生效；
+    reject（须填意见）退回落实人，可改后重新提交开新一轮。"""
+    name, err = _require_browser(request)
+    if err:
+        return err
+    body = await request.json()
+    action = body.get("action")
+    comment = (body.get("comment") or "").strip()
+    if action == "reject" and not comment:
+        return JSONResponse(
+            {"error": "comment required for reject"}, 400
+        )
+    with engine.begin() as conn:
+        step = conn.execute(
+            text("SELECT * FROM sup_steps WHERE id = :i"), {"i": step_id}
+        ).mappings().first()
+        if not step:
+            return JSONResponse({"error": "not found"}, 404)
+        task = conn.execute(
+            text("SELECT * FROM sup_tasks WHERE id = :i"),
+            {"i": step["task_id"]},
+        ).mappings().first()
+        if step["approver"] != name:
+            return JSONResponse(
+                {"error": "not the current approver"}, 403
+            )
+        if step["status"] != "active":
+            return JSONResponse(
+                {"error": "step not awaiting action"}, 409
+            )
+        if action == "approve":
+            conn.execute(
+                text(
+                    "UPDATE sup_steps SET status = 'approved',"
+                    " comment = :c, acted_at = now() WHERE id = :i"
+                ),
+                {"c": comment, "i": step_id},
+            )
+            nxt = conn.execute(
+                text(
+                    "UPDATE sup_steps SET status = 'active'"
+                    " WHERE task_id = :t AND stage = :s"
+                    " AND round = :r AND step_no = :n"
+                    " AND status = 'pending'"
+                ),
+                {
+                    "t": step["task_id"], "s": step["stage"],
+                    "r": step["round"], "n": step["step_no"] + 1,
+                },
+            )
+            if nxt.rowcount == 0:
+                conn.execute(
+                    text(
+                        "UPDATE sup_tasks SET stage = 'active'"
+                        " WHERE id = :i"
+                    ),
+                    {"i": step["task_id"]},
+                )
+        elif action == "reject":
+            conn.execute(
+                text(
+                    "UPDATE sup_steps SET status = 'rejected',"
+                    " comment = :c, acted_at = now() WHERE id = :i"
+                ),
+                {"c": comment, "i": step_id},
+            )
+            conn.execute(
+                text(
+                    "UPDATE sup_tasks SET stage = 'accept_fill'"
+                    " WHERE id = :i"
+                ),
+                {"i": step["task_id"]},
+            )
+        else:
+            return JSONResponse({"error": "unknown action"}, 400)
+    return {"ok": True}
+
+
+def sup_todos(request: Request):
+    """我的待办：待我落实的任务 + 当前轮到我审批的步骤。"""
+    name, err = _require_user(request)
+    if err:
+        return err
+    dept_admin_of = _my_dept_roles(name)
+    with engine.connect() as conn:
+        fills = conn.execute(
+            text(
+                "SELECT * FROM sup_tasks WHERE stage = 'accept_fill'"
+                " AND (dept_admin = :u OR dept_id = ANY(:ids))"
+            ),
+            {"u": name, "ids": list(dept_admin_of)},
+        ).mappings().all()
+        steps = conn.execute(
+            text(
+                "SELECT s.*, t.title, t.code FROM sup_steps s"
+                " JOIN sup_tasks t ON t.id = s.task_id"
+                " WHERE s.approver = :u AND s.status = 'active'"
+                " AND s.round = ("
+                "   SELECT MAX(round) FROM sup_steps s2"
+                "   WHERE s2.task_id = s.task_id AND s2.stage = s.stage"
+                " ) ORDER BY s.id"
+            ),
+            {"u": name},
+        ).mappings().all()
+    todos = [
+        {
+            "kind": "accept_fill",
+            "task_id": t["id"], "title": t["title"], "code": t["code"],
+        }
+        for t in fills
+    ] + [
+        {
+            "kind": "accept_approve",
+            "task_id": s["task_id"], "title": s["title"],
+            "code": s["code"], "step_id": s["id"], "role": s["role"],
+        }
+        for s in steps
+    ]
+    return {"todos": todos}
+
+
 # 同一套路由挂两份：浏览器经 hub 代理走 /services/platform 前缀，
 # 实例直接打容器 http://platform:8000 不带前缀
 for prefix in ("", SERVICE_PATH):
@@ -1018,4 +1299,18 @@ for prefix in ("", SERVICE_PATH):
         prefix + "/api/supervision/tasks/{task_id}",
         sup_task_detail,
         methods=["GET"],
+    )
+    # S2 落实生效：待办查询两种身份都可；落实/审批必须 browser
+    app.add_api_route(
+        prefix + "/api/supervision/todos", sup_todos, methods=["GET"]
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/tasks/{task_id}/accept",
+        sup_accept,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/steps/{step_id}",
+        sup_step_act,
+        methods=["POST"],
     )

@@ -2731,7 +2731,7 @@ var import_dsh_client_ui_primitives = require("@deepseek-ai/dsh-client-ui-primit
 var import_jsx_runtime = require("react/jsx-runtime");
 var NS = "dsh-web-supervision";
 var PANEL_ID = "dsh-web-supervision";
-var API = "api/dsh-web-supervision";
+var API = "/services/platform/api/supervision";
 var COLUMNS = [
   { key: "assign_date", label: "\u4EA4\u529E\u65F6\u95F4" },
   { key: "title", label: "\u4EFB\u52A1\u5185\u5BB9" },
@@ -2742,6 +2742,24 @@ var COLUMNS = [
   { key: "status", label: "\u5B8C\u6210\u72B6\u6001" },
   { key: "remark", label: "\u5907\u6CE8" }
 ];
+var STAGE_NAMES = {
+  accept_fill: "\u5F85\u843D\u5B9E",
+  accept_flow: "\u843D\u5B9E\u5BA1\u6279\u4E2D",
+  active: "\u5DF2\u751F\u6548"
+};
+var STEP_ROLE_NAMES = {
+  dept_head: "\u90E8\u95E8\u8D1F\u8D23\u4EBA",
+  lead_leader: "\u7275\u5934\u9886\u5BFC",
+  issue_leader: "\u4E0B\u8FBE\u9886\u5BFC",
+  principal: "\u4E3B\u8981\u8D1F\u8D23\u4EBA"
+};
+var STEP_STATUS_NAMES = {
+  pending: "\u7B49\u5F85",
+  active: "\u5F85\u5BA1\u6279",
+  approved: "\u5DF2\u901A\u8FC7",
+  rejected: "\u5DF2\u9000\u56DE",
+  read: "\u5DF2\u9605"
+};
 var ST = {
   block: { border: "1px solid var(--border-color,#e1e4e8)", borderRadius: 8, margin: "0 0 12px" },
   blockHead: {
@@ -2774,7 +2792,16 @@ var ST = {
   label: { display: "block", fontSize: 12, marginBottom: 4, color: "var(--fg-muted,#666)" },
   input: { width: "100%", padding: "6px 8px", border: "1px solid var(--border-color,#d0d7de)", borderRadius: 6, boxSizing: "border-box" },
   btn: { padding: "6px 14px", borderRadius: 6, border: "1px solid var(--border-color,#d0d7de)", background: "var(--bg-color,#fff)", cursor: "pointer" },
-  btnPrimary: { padding: "6px 14px", borderRadius: 6, border: "none", background: "#1f6feb", color: "#fff", cursor: "pointer" }
+  btnPrimary: { padding: "6px 14px", borderRadius: 6, border: "none", background: "#1f6feb", color: "#fff", cursor: "pointer" },
+  btnDanger: { padding: "6px 14px", borderRadius: 6, border: "none", background: "#cf222e", color: "#fff", cursor: "pointer" },
+  todo: {
+    border: "1px solid #d0a144",
+    borderRadius: 8,
+    margin: "0 0 12px",
+    padding: "8px 12px",
+    fontSize: 13,
+    background: "#fff8e6"
+  }
 };
 async function api(path, opts) {
   const r = await fetch(`${API}${path}`, {
@@ -2783,7 +2810,12 @@ async function api(path, opts) {
     ...opts
   });
   const body = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error(body.error || `HTTP ${r.status}`), { status: r.status });
+  if (!r.ok) {
+    throw Object.assign(
+      new Error(body.error || `HTTP ${r.status}`),
+      { status: r.status, loginUrl: body.login_url }
+    );
+  }
   return body;
 }
 function Field({ label, children }) {
@@ -2855,7 +2887,6 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("leadLeader"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.lead_leader, onChange: set("lead_leader") }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("issueLeader"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.issue_leader, onChange: set("issue_leader") }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("principal"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.principal, onChange: set("principal") }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("executor"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.executor, onChange: set("executor") }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("deadline"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "date", style: ST.input, value: form.deadline, onChange: set("deadline") }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("remark"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.remark, onChange: set("remark") }) }),
     err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12, marginBottom: 8 }, children: err }),
@@ -2865,7 +2896,159 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
     ] })
   ] });
 }
-function TaskTable({ tasks, deptNames }) {
+function AcceptForm({ task, t, onDone }) {
+  const [form, setForm] = (0, import_react.useState)({
+    executor: task.executor || "",
+    accept_criteria: task.accept_criteria || "",
+    deadline: task.deadline || "",
+    feedback_freq: task.feedback_freq || ""
+  });
+  const [err, setErr] = (0, import_react.useState)(null);
+  const [busy, setBusy] = (0, import_react.useState)(false);
+  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+  const submit = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api(`/tasks/${task.id}/accept`, {
+        method: "POST",
+        body: JSON.stringify(form)
+      });
+      onDone();
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-accept-form", style: { margin: "8px 0" }, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("executor"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { style: ST.input, value: form.executor, onChange: set("executor") }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("acceptCriteria"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", { style: { ...ST.input, minHeight: 40 }, value: form.accept_criteria, onChange: set("accept_criteria") }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("deadline"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "date", style: ST.input, value: form.deadline, onChange: set("deadline") }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("feedbackFreq"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { style: ST.input, value: form.feedback_freq, onChange: set("feedback_freq"), placeholder: t("feedbackFreqPh") }) }),
+    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12, marginBottom: 8 }, children: err }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { style: ST.btnPrimary, disabled: busy, onClick: submit, "data-testid": "sup-accept-submit", children: t("acceptSubmit") })
+  ] });
+}
+function ApproveBox({ step, t, onDone }) {
+  const [comment, setComment] = (0, import_react.useState)("");
+  const [err, setErr] = (0, import_react.useState)(null);
+  const [busy, setBusy] = (0, import_react.useState)(false);
+  const act = async (action) => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api(`/steps/${step.id}`, {
+        method: "POST",
+        body: JSON.stringify({ action, comment })
+      });
+      onDone();
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-approve-box", style: { margin: "8px 0" }, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginBottom: 6 }, children: [
+      t("myStep"),
+      "\uFF1A",
+      STEP_ROLE_NAMES[step.role] || step.role
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("comment"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { style: ST.input, value: comment, onChange: (e) => setComment(e.target.value) }) }),
+    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12, marginBottom: 8 }, children: err }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 8 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { style: ST.btnPrimary, disabled: busy, onClick: () => act("approve"), "data-testid": "sup-approve", children: t("approve") }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { style: ST.btnDanger, disabled: busy, onClick: () => act("reject"), "data-testid": "sup-reject", children: t("reject") })
+    ] })
+  ] });
+}
+function TaskDetail({ task, me, t, onChanged }) {
+  const [detail, setDetail] = (0, import_react.useState)(null);
+  const load = () => api(`/tasks/${task.id}`).then(setDetail).catch(() => {
+  });
+  (0, import_react.useEffect)(load, [task.id]);
+  if (!detail) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { children: t("loading") });
+  const steps = detail.steps || [];
+  const lastRound = Math.max(0, ...steps.map((s) => s.round));
+  const curSteps = steps.filter((s) => s.round === lastRound && s.stage === "accept");
+  const myActiveStep = curSteps.find(
+    (s) => s.status === "active" && s.approver === me?.username
+  );
+  const fillable = detail.stage === "accept_fill" && (detail.dept_admin === me?.username || (me?.dept_admin_of || []).includes(detail.dept_id));
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": `sup-detail-${task.id}`, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+      t("code"),
+      " ",
+      detail.code,
+      " \xB7 ",
+      t("seq"),
+      " ",
+      detail.seq,
+      " \xB7",
+      " ",
+      detail.category_name,
+      " \xB7 ",
+      t("stage"),
+      "\uFF1A",
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { "data-testid": "sup-stage", children: STAGE_NAMES[detail.stage] || detail.stage })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+      t("deptAdmin"),
+      "\uFF1A",
+      detail.dept_admin || "\u2014",
+      " \xB7 ",
+      t("deptHead"),
+      "\uFF1A",
+      detail.dept_head || "\u2014",
+      " \xB7",
+      " ",
+      t("issueLeader"),
+      "\uFF1A",
+      detail.issue_leader || "\u2014",
+      " \xB7 ",
+      t("principal"),
+      "\uFF1A",
+      detail.principal || "\u2014",
+      " \xB7",
+      " ",
+      t("executor"),
+      "\uFF1A",
+      detail.executor || "\u2014",
+      " \xB7 ",
+      t("feedbackFreq"),
+      "\uFF1A",
+      detail.feedback_freq || "\u2014"
+    ] }),
+    detail.accept_criteria && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+      t("acceptCriteria"),
+      "\uFF1A",
+      detail.accept_criteria
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+      t("created"),
+      "\uFF1A",
+      detail.created_by,
+      " ",
+      detail.created_at
+    ] }),
+    curSteps.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 6 }, "data-testid": "sup-steps", children: [
+      t("approvalChain"),
+      "\uFF1A",
+      curSteps.map((s) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { marginRight: 10 }, children: [
+        STEP_ROLE_NAMES[s.role] || s.role,
+        "(",
+        s.approver,
+        ")\uFF1A",
+        STEP_STATUS_NAMES[s.status] || s.status,
+        s.comment ? `\u300C${s.comment}\u300D` : ""
+      ] }, s.id))
+    ] }),
+    fillable && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(AcceptForm, { task: detail, t, onDone: onChanged }),
+    myActiveStep && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ApproveBox, { step: myActiveStep, t, onDone: onChanged })
+  ] });
+}
+function TaskTable({ tasks, deptNames, me, t, onChanged }) {
   const [open, setOpen] = (0, import_react.useState)(null);
   const col = createColumnHelper();
   const columns = (0, import_react.useMemo)(
@@ -2877,38 +3060,22 @@ function TaskTable({ tasks, deptNames }) {
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)("thead", { children: table.getHeaderGroups().map((hg) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: hg.headers.map((h) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th, children: flexRender(h.column.columnDef.header, h.getContext()) }, h.id)) }, hg.id)) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tbody", { children: table.getRowModel().rows.map((row) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_react.default.Fragment, { children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { style: { cursor: "pointer" }, onClick: () => setOpen(open === row.original.id ? null : row.original.id), "data-testid": `sup-task-${row.original.id}`, children: row.getVisibleCells().map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: ST.td, children: flexRender(c.column.columnDef.cell ?? c.column.columnDef.header, c.getContext()) }, c.id)) }),
-      open === row.original.id && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("td", { colSpan: COLUMNS.length, style: { ...ST.td, ...ST.detail }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
-          "\u7F16\u53F7 ",
-          row.original.code,
-          " \xB7 \u6D41\u6C34\u53F7 ",
-          row.original.seq,
-          " \xB7 ",
-          row.original.category_name
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
-          "\u90E8\u95E8\u7BA1\u7406\u5458\uFF1A",
-          row.original.dept_admin || "\u2014",
-          " \xB7 \u90E8\u95E8\u8D1F\u8D23\u4EBA\uFF1A",
-          row.original.dept_head || "\u2014",
-          " \xB7 \u4E0B\u8FBE\u9886\u5BFC\uFF1A",
-          row.original.issue_leader || "\u2014",
-          " \xB7 \u4E3B\u8981\u8D1F\u8D23\u4EBA\uFF1A",
-          row.original.principal || "\u2014",
-          " \xB7 \u6267\u884C\u4EBA\uFF1A",
-          row.original.executor || "\u2014"
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
-          "\u521B\u5EFA\uFF1A",
-          row.original.created_by,
-          " ",
-          row.original.created_at
-        ] })
-      ] }) })
+      open === row.original.id && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { colSpan: COLUMNS.length, style: { ...ST.td, ...ST.detail }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        TaskDetail,
+        {
+          task: row.original,
+          me,
+          t,
+          onChanged: () => {
+            setOpen(row.original.id);
+            onChanged();
+          }
+        }
+      ) }) })
     ] }, row.id)) })
   ] });
 }
-function CategoryBlock({ cat, tasks, deptNames }) {
+function CategoryBlock({ cat, tasks, deptNames, me, t, onChanged }) {
   const [folded, setFolded] = (0, import_react.useState)(false);
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: ST.block, "data-testid": `sup-cat-${cat.id}`, children: [
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: ST.blockHead, onClick: () => setFolded(!folded), children: [
@@ -2920,19 +3087,25 @@ function CategoryBlock({ cat, tasks, deptNames }) {
         ")"
       ] })
     ] }),
-    !folded && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TaskTable, { tasks, deptNames })
+    !folded && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TaskTable, { tasks, deptNames, me, t, onChanged })
   ] });
 }
 function Panel({ t }) {
   const [cats, setCats] = (0, import_react.useState)(null);
   const [tasks, setTasks] = (0, import_react.useState)(null);
+  const [todos, setTodos] = (0, import_react.useState)(null);
   const [me, setMe] = (0, import_react.useState)(null);
   const [deptNames, setDeptNames] = (0, import_react.useState)({});
   const [drawer, setDrawer] = (0, import_react.useState)(false);
+  const [login, setLogin] = (0, import_react.useState)(null);
   const load = () => {
-    api("/categories").then((b) => setCats(b.categories));
-    api("/tasks").then((b) => setTasks(b.tasks));
-    api("/me").then((b) => setMe(b));
+    api("/categories").then((b) => setCats(b.categories)).catch((e) => e.loginUrl && setLogin(e.loginUrl));
+    api("/tasks").then((b) => setTasks(b.tasks)).catch(() => {
+    });
+    api("/me").then((b) => setMe(b)).catch(() => {
+    });
+    api("/todos").then((b) => setTodos(b.todos)).catch(() => {
+    });
   };
   (0, import_react.useEffect)(load, []);
   (0, import_react.useEffect)(() => {
@@ -2941,18 +3114,41 @@ function Panel({ t }) {
     }).catch(() => {
     });
   }, [tasks]);
+  if (login) {
+    return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { padding: 16 }, "data-testid": "sup-panel", children: [
+      t("needLogin"),
+      " ",
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("a", { href: `${login}?next=${encodeURIComponent(location.pathname)}`, "data-testid": "sup-login", children: t("loginPlatform") })
+    ] });
+  }
   if (!cats || !tasks) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { padding: 16 }, children: t("loading") });
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { padding: 16 }, "data-testid": "sup-panel", children: [
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", justifyContent: "space-between", marginBottom: 12 }, children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", { style: { margin: 0 }, children: t("panel") }),
       me?.inspector && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "primary", onClick: () => setDrawer(true), "data-testid": "sup-create", children: t("createTask") })
     ] }),
+    todos && todos.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: ST.todo, "data-testid": "sup-todos", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: t("myTodos") }),
+      todos.map((td, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": `sup-todo-${td.task_id}`, children: [
+        "[",
+        td.kind === "accept_fill" ? t("todoFill") : t("todoApprove"),
+        "]",
+        " ",
+        td.code,
+        " ",
+        td.title,
+        td.role ? `\uFF08${STEP_ROLE_NAMES[td.role] || td.role}\uFF09` : ""
+      ] }, i))
+    ] }),
     cats.map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
       CategoryBlock,
       {
         cat: c,
         deptNames,
-        tasks: tasks.filter((x) => x.category_id === c.id)
+        me,
+        t,
+        tasks: tasks.filter((x) => x.category_id === c.id),
+        onChanged: load
       },
       c.id
     )),
@@ -2993,7 +3189,25 @@ function apply(ctx) {
       deadline: "\u5B8C\u6210\u65F6\u9650",
       remark: "\u5907\u6CE8",
       submit: "\u63D0\u4EA4",
-      cancel: "\u53D6\u6D88"
+      cancel: "\u53D6\u6D88",
+      needLogin: "\u9700\u8981\u5148\u767B\u5F55\u5E73\u53F0",
+      loginPlatform: "\u767B\u5F55\u5E73\u53F0",
+      myTodos: "\u5F85\u529E",
+      todoFill: "\u5F85\u843D\u5B9E",
+      todoApprove: "\u5F85\u5BA1\u6279",
+      code: "\u7F16\u53F7",
+      seq: "\u6D41\u6C34\u53F7",
+      stage: "\u73AF\u8282",
+      created: "\u521B\u5EFA",
+      acceptCriteria: "\u5B8C\u6210\u6807\u51C6",
+      feedbackFreq: "\u53CD\u9988\u9891\u7387",
+      feedbackFreqPh: "\u5982\uFF1A\u6BCF\u5468\u4E94",
+      acceptSubmit: "\u843D\u5B9E\u5E76\u63D0\u4EA4",
+      approvalChain: "\u5BA1\u6279\u94FE",
+      myStep: "\u8F6E\u5230\u6211\u5BA1\u6279",
+      comment: "\u5BA1\u6279\u610F\u89C1",
+      approve: "\u901A\u8FC7",
+      reject: "\u9000\u56DE"
     },
     en: {
       panel: "Supervision",
@@ -3013,7 +3227,25 @@ function apply(ctx) {
       deadline: "Deadline",
       remark: "Note",
       submit: "Submit",
-      cancel: "Cancel"
+      cancel: "Cancel",
+      needLogin: "Platform sign-in required",
+      loginPlatform: "Sign in to platform",
+      myTodos: "My todos",
+      todoFill: "To fill",
+      todoApprove: "To approve",
+      code: "Code",
+      seq: "Seq",
+      stage: "Stage",
+      created: "Created",
+      acceptCriteria: "Acceptance criteria",
+      feedbackFreq: "Feedback freq.",
+      feedbackFreqPh: "e.g. every Friday",
+      acceptSubmit: "Submit acceptance",
+      approvalChain: "Approval chain",
+      myStep: "My turn to approve",
+      comment: "Comment",
+      approve: "Approve",
+      reject: "Return"
     }
   });
   const t = ctx.locale.bind(NS);

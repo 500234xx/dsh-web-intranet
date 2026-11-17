@@ -17,6 +17,11 @@ const ROUTES = [
     ['/api/dsh-web-supervision/tasks', ['GET', 'POST'], '/api/supervision/tasks'],
     // 平台侧详情是 /tasks/<id>；fetch 路由只能精确匹配，走 ?id=
     ['/api/dsh-web-supervision/task', ['GET'], '/api/supervision/tasks/'],
+    ['/api/dsh-web-supervision/todos', ['GET'], '/api/supervision/todos'],
+    // 审批动作也代理（?id=）：平台对实例身份一律 403，这条链路
+    // 专供验证"实例内发起审批被拒"——智能体通道是只读的
+    ['/api/dsh-web-supervision/step', ['POST'], '/api/supervision/steps/'],
+    // 落实不代理：写操作平台只认 browser 会话，实例身份一律 403
 ];
 
 async function proxy(request, platformPath) {

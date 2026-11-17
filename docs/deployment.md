@@ -229,6 +229,17 @@ profile 自带，再 insert 会报重复 id）。注册走 `register()` 而非
   领导/下达领导/主要负责人能看）。建任务、取部门带出名单仅
   督办专责（`platform_roles` 的 `inspector`，经平台管理页登记）。
 - **接口**：`GET/POST /api/supervision/*`（categories、me、depts、
-  tasks、tasks/<id>）；插件宿主侧按实例令牌代理，浏览器走
-  `/services/platform/...` 亦可。选定责任部门后自动带出部门
+  tasks、tasks/<id>、todos、tasks/<id>/accept、steps/<id>）；
+  插件宿主侧按实例令牌代理只读路径，写操作浏览器走
+  `/services/platform/...` 直连。选定责任部门后自动带出部门
   管理员/负责人/分管领导（默认牵头领导）和主要负责人，可改。
+- **落实生效（S2）**：任务下发先进 `accept_fill` 环节——出现在
+  责任部门部门管理员的"待办"；他填执行人/完成标准/完成时限/
+  反馈频率提交后，按类别 `config.accept.approvers` 生成步骤
+  （角色名解析到任务上的同名字段，相邻同人合并为一步），逐级
+  审批；退回带意见回到落实人、可改后重提交（步骤记 round）。
+  全部通过后任务 `stage=active` 生效。审批机制是通用的：
+  填报、完成、变更环节复用 `sup_steps` 同一套流转。
+- **写操作边界**：建任务/落实/审批只认 browser 平台会话，
+  经插件代理或实例令牌发起的写调用平台一律 403（智能体通道
+  是只读的）。页面未建平台会话时引导走 `/oauth_login` 再回页。
