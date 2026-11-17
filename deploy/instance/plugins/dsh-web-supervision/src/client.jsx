@@ -34,6 +34,19 @@ const COLUMNS = [
     { key: 'remark', label: '备注' },
 ];
 
+const BUILTIN_FIELDS = COLUMNS.map((c) => c.label);
+const FLOW_REQUIRED = ['任务内容', '责任部门', '完成时限', '完成状态'];
+const SOURCE_NAMES = {
+    upload: '上传文件识别', sheet: '表格导入',
+    manual: '手工新建', dept: '部门自行申报',
+};
+const PERIOD_NAMES = { weekly: '周', monthly: '月', quarterly: '季' };
+const STAGE_SECTIONS = [
+    ['accept', '落实生效'],
+    ['completion', '完成销项'],
+    ['change', '变更延期'],
+];
+
 const STAGE_NAMES = {
     accept_fill: '待落实',
     accept_flow: '落实审批中',
@@ -136,6 +149,10 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
     const [err, setErr] = useState(null);
     const [busy, setBusy] = useState(false);
     const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+    // 字段显隐随所选类别的 columns 配置（角色字段属流程不受限）
+    const curCat = categories.find((c) => c.id === Number(form.category_id));
+    const cols = curCat?.config?.columns || BUILTIN_FIELDS;
+    const show = (label) => cols.includes(label);
 
     useEffect(() => {
         api('/depts').then((b) => setDepts(b)).catch((e) => setErr(e.message));
@@ -167,7 +184,7 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
                     {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
             </Field>
-            <Field label={t('assignDate')}><input type="date" style={ST.input} value={form.assign_date} onChange={set('assign_date')} /></Field>
+            {show('交办时间') && <Field label={t('assignDate')}><input type="date" style={ST.input} value={form.assign_date} onChange={set('assign_date')} /></Field>}
             <Field label={t('title')}><textarea style={{ ...ST.input, minHeight: 60 }} value={form.title} onChange={set('title')} /></Field>
             <Field label={t('dept')}>
                 <select style={ST.input} value={form.dept_id} onChange={pickDept}>
@@ -181,7 +198,7 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
             <Field label={t('issueLeader')}><Input style={ST.input} value={form.issue_leader} onChange={set('issue_leader')} /></Field>
             <Field label={t('principal')}><Input style={ST.input} value={form.principal} onChange={set('principal')} /></Field>
             <Field label={t('deadline')}><input type="date" style={ST.input} value={form.deadline} onChange={set('deadline')} /></Field>
-            <Field label={t('remark')}><Input style={ST.input} value={form.remark} onChange={set('remark')} /></Field>
+            {show('备注') && <Field label={t('remark')}><Input style={ST.input} value={form.remark} onChange={set('remark')} /></Field>}
             {err && <div style={{ color: '#cf222e', fontSize: 12, marginBottom: 8 }}>{err}</div>}
             <div style={{ display: 'flex', gap: 8 }}>
                 <Button variant="primary" disabled={busy} onClick={submit}>{t('submit')}</Button>
@@ -464,13 +481,16 @@ function TaskDetail({ task, me, t, onChanged }) {
     );
 }
 
-function TaskTable({ tasks, deptNames, me, t, onChanged }) {
+function TaskTable({ tasks, deptNames, me, t, onChanged, shownFields }) {
     const [open, setOpen] = useState(null);
     const col = createColumnHelper();
+    const cols = shownFields
+        ? COLUMNS.filter((c) => shownFields.includes(c.label))
+        : COLUMNS;
     const columns = useMemo(
-        () => COLUMNS.map((c) =>
+        () => cols.map((c) =>
             col.accessor((r) => (c.key === 'dept_name' ? deptNames[r.dept_id] || r.dept_id : r[c.key]), { id: c.key, header: c.label })),
-        [deptNames],
+        [deptNames, shownFields],
     );
     const table = useReactTable({ data: tasks, columns, getCoreRowModel: getCoreRowModel() });
     return (
@@ -487,7 +507,7 @@ function TaskTable({ tasks, deptNames, me, t, onChanged }) {
                             {row.getVisibleCells().map((c) => <td key={c.id} style={ST.td}>{flexRender(c.column.columnDef.cell ?? c.column.columnDef.header, c.getContext())}</td>)}
                         </tr>
                         {open === row.original.id && (
-                            <tr><td colSpan={COLUMNS.length} style={{ ...ST.td, ...ST.detail }}>
+                            <tr><td colSpan={cols.length} style={{ ...ST.td, ...ST.detail }}>
                                 <TaskDetail task={row.original} me={me} t={t}
                                     onChanged={() => { setOpen(row.original.id); onChanged(); }} />
                             </td></tr>
@@ -508,7 +528,8 @@ function CategoryBlock({ cat, tasks, deptNames, me, t, onChanged }) {
                 <span>{cat.name}</span>
                 <span style={{ color: 'var(--fg-muted,#888)', fontWeight: 400 }}>({tasks.length})</span>
             </div>
-            {!folded && <TaskTable tasks={tasks} deptNames={deptNames} me={me} t={t} onChanged={onChanged} />}
+            {!folded && <TaskTable tasks={tasks} deptNames={deptNames} me={me} t={t} onChanged={onChanged}
+                shownFields={cat.config?.columns} />}
         </div>
     );
 }
@@ -520,6 +541,7 @@ function Panel({ t }) {
     const [me, setMe] = useState(null);
     const [deptNames, setDeptNames] = useState({});
     const [drawer, setDrawer] = useState(false);
+    const [catAdmin, setCatAdmin] = useState(false);
     const [login, setLogin] = useState(null);
     const load = () => {
         api('/categories').then((b) => setCats(b.categories)).catch((e) => e.loginUrl && setLogin(e.loginUrl));
@@ -552,7 +574,10 @@ function Panel({ t }) {
         <div style={{ padding: 16 }} data-testid="sup-panel">
             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
                 <h2 style={{ margin: 0 }}>{t('panel')}</h2>
-                {me?.inspector && <Button variant="primary" onClick={() => setDrawer(true)} data-testid="sup-create">{t('createTask')}</Button>}
+                <div style={{ display: 'flex', gap: 8 }}>
+                    {me?.inspector && <Button variant="outline" onClick={() => setCatAdmin(true)} data-testid="sup-cat-admin-btn">{t('catAdmin')}</Button>}
+                    {me?.inspector && <Button variant="primary" onClick={() => setDrawer(true)} data-testid="sup-create">{t('createTask')}</Button>}
+                </div>
             </div>
             {todos && todos.length > 0 && (
                 <div style={ST.todo} data-testid="sup-todos">
@@ -581,9 +606,243 @@ function Panel({ t }) {
                     onChanged={load} />
             ))}
             {drawer && (
-                <CreateDrawer t={t} categories={cats.filter((c) => c.enabled)}
+                <CreateDrawer t={t}
+                    categories={cats.filter(
+                        (c) => c.enabled &&
+                            (c.config?.sources || []).includes('manual'))}
                     onClose={() => setDrawer(false)}
                     onCreated={() => { setDrawer(false); load(); }} />
+            )}
+            {catAdmin && (
+                <CatAdmin cats={cats} t={t}
+                    onClose={() => setCatAdmin(false)}
+                    onSaved={() => { setCatAdmin(false); load(); }} />
+            )}
+        </div>
+    );
+}
+
+// ---------- 类别配置（S5）：专责自建/修改/停用，不改代码 ----------
+
+function StepsEditor({ steps, onChange, t }) {
+    const move = (i, d) => {
+        const j = i + d;
+        if (j < 0 || j >= steps.length) return;
+        const next = [...steps];
+        [next[i], next[j]] = [next[j], next[i]];
+        onChange(next);
+    };
+    const setField = (i, k, v) =>
+        onChange(steps.map((s, x) => (x === i ? { ...s, [k]: v } : s)));
+    return (
+        <div data-testid="sup-steps-editor">
+            {steps.map((s, i) => (
+                <div key={i} style={{ display: 'flex', gap: 4, marginBottom: 4 }}>
+                    <select style={{ ...ST.input, width: 130 }} value={s.role}
+                        onChange={(e) => setField(i, 'role', e.target.value)}>
+                        {Object.entries(STEP_ROLE_NAMES).map(([k, v]) =>
+                            <option key={k} value={k}>{v}</option>)}
+                    </select>
+                    <select style={{ ...ST.input, width: 80 }} value={s.kind || 'approve'}
+                        onChange={(e) => setField(i, 'kind', e.target.value)}>
+                        <option value="approve">{t('kindApprove')}</option>
+                        <option value="read">{t('kindRead')}</option>
+                    </select>
+                    <button style={ST.btn} onClick={() => move(i, -1)}>↑</button>
+                    <button style={ST.btn} onClick={() => move(i, 1)}>↓</button>
+                    <button style={ST.btn}
+                        onClick={() => onChange(steps.filter((_, x) => x !== i))}>✕</button>
+                </div>
+            ))}
+            <button style={ST.btn} data-testid="sup-add-step"
+                onClick={() => onChange([...steps, { role: 'dept_head', kind: 'approve' }])}>
+                {t('addStep')}
+            </button>
+        </div>
+    );
+}
+
+function PeriodsEditor({ periods, onChange, t }) {
+    const setP = (i, k, v) =>
+        onChange(periods.map((p, x) => (x === i ? { ...p, [k]: v } : p)));
+    const num = (v) => (v === '' ? 1 : Math.max(1, Math.min(31, Number(v) || 1)));
+    return (
+        <div data-testid="sup-periods-editor">
+            {periods.map((p, i) => (
+                <div key={i} style={{ border: '1px solid var(--border-color,#e1e4e8)', borderRadius: 6, padding: 8, marginBottom: 8 }}>
+                    <div style={{ display: 'flex', gap: 4, marginBottom: 6, alignItems: 'center' }}>
+                        <select style={{ ...ST.input, width: 70 }} value={p.period}
+                            onChange={(e) => setP(i, 'period', e.target.value)}>
+                            {Object.entries(PERIOD_NAMES).map(([k, v]) =>
+                                <option key={k} value={k}>{v}</option>)}
+                        </select>
+                        <label style={{ fontSize: 12 }}>{t('genDay')}
+                            <input type="number" style={{ ...ST.input, width: 56, display: 'inline-block', marginLeft: 4 }}
+                                value={p.gen_day} onChange={(e) => setP(i, 'gen_day', num(e.target.value))} /></label>
+                        <label style={{ fontSize: 12 }}>{t('dueDay')}
+                            <input type="number" style={{ ...ST.input, width: 56, display: 'inline-block', marginLeft: 4 }}
+                                value={p.due_day} onChange={(e) => setP(i, 'due_day', num(e.target.value))} /></label>
+                        <button style={ST.btn}
+                            onClick={() => onChange(periods.filter((_, x) => x !== i))}>✕</button>
+                    </div>
+                    <StepsEditor steps={p.steps || []}
+                        onChange={(s) => setP(i, 'steps', s)} t={t} />
+                </div>
+            ))}
+            <button style={ST.btn} data-testid="sup-add-period"
+                onClick={() => onChange([...periods, {
+                    period: 'weekly', gen_day: 1, due_day: 5, steps: [],
+                }])}>
+                {t('addPeriod')}
+            </button>
+        </div>
+    );
+}
+
+function CatForm({ cat, t, onClose, onSaved }) {
+    // cat 为 null → 新建；否则编辑
+    const isNew = !cat;
+    const [form, setForm] = useState({
+        name: cat?.name || '',
+        code: cat?.code || '',
+        enabled: cat?.enabled ?? true,
+        columns: cat?.config?.columns || [...BUILTIN_FIELDS],
+        required: cat?.config?.required || [...FLOW_REQUIRED],
+        sources: cat?.config?.sources || ['manual'],
+        accept: cat?.config?.accept?.steps || [],
+        periods: cat?.config?.report?.periods || [],
+        compSteps: cat?.config?.completion?.steps || [],
+        score: Boolean(cat?.config?.completion?.score),
+        change: cat?.config?.change?.steps || [],
+    });
+    const [err, setErr] = useState(null);
+    const [busy, setBusy] = useState(false);
+    const toggle = (list, v) =>
+        list.includes(v) ? list.filter((x) => x !== v) : [...list, v];
+    const save = async () => {
+        setBusy(true); setErr(null);
+        const config = {
+            columns: form.columns,
+            required: form.required.filter((f) => form.columns.includes(f)),
+            sources: form.sources,
+            classify: cat?.config?.classify || [],
+            accept: { steps: form.accept },
+            report: { periods: form.periods },
+            completion: { steps: form.compSteps, score: form.score },
+            change: { steps: form.change },
+        };
+        try {
+            if (isNew) {
+                await api('/categories', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        name: form.name, code: form.code, config,
+                    }),
+                });
+            } else {
+                await api(`/categories/${cat.id}`, {
+                    method: 'PATCH',
+                    body: JSON.stringify({
+                        name: form.name, enabled: form.enabled, config,
+                    }),
+                });
+            }
+            onSaved();
+        } catch (e) { setErr(e.message); } finally { setBusy(false); }
+    };
+    return (
+        <div data-testid="sup-cat-form">
+            <Field label={t('catName')}>
+                <input style={ST.input} value={form.name} data-testid="sup-cat-name"
+                    onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
+            {isNew && (
+                <Field label={t('catCode')}>
+                    <input style={ST.input} value={form.code} data-testid="sup-cat-code"
+                        placeholder="如 ZJH" onChange={(e) => setForm({ ...form, code: e.target.value })} /></Field>)}
+            {!isNew && (
+                <label style={{ fontSize: 13, display: 'block', marginBottom: 8 }}>
+                    <input type="checkbox" checked={form.enabled} data-testid="sup-cat-enabled"
+                        onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />
+                    {' '}{t('catEnabled')}
+                </label>)}
+            <Field label={t('showFields')}>
+                <div data-testid="sup-cat-columns">
+                    {BUILTIN_FIELDS.map((f) => (
+                        <label key={f} style={{ display: 'inline-block', marginRight: 10, fontSize: 12 }}>
+                            <input type="checkbox" checked={form.columns.includes(f)}
+                                disabled={FLOW_REQUIRED.includes(f)}
+                                onChange={() => setForm({ ...form, columns: toggle(form.columns, f) })} />
+                            {' '}{f}
+                        </label>))}
+                </div></Field>
+            <Field label={t('requiredFields')}>
+                <div data-testid="sup-cat-required">
+                    {form.columns.map((f) => (
+                        <label key={f} style={{ display: 'inline-block', marginRight: 10, fontSize: 12 }}>
+                            <input type="checkbox" checked={form.required.includes(f)}
+                                onChange={() => setForm({ ...form, required: toggle(form.required, f) })} />
+                            {' '}{f}
+                        </label>))}
+                </div></Field>
+            <Field label={t('sources')}>
+                <div data-testid="sup-cat-sources">
+                    {Object.entries(SOURCE_NAMES).map(([k, v]) => (
+                        <label key={k} style={{ display: 'inline-block', marginRight: 10, fontSize: 12 }}>
+                            <input type="checkbox" checked={form.sources.includes(k)}
+                                onChange={() => setForm({ ...form, sources: toggle(form.sources, k) })} />
+                            {' '}{v}
+                        </label>))}
+                </div></Field>
+            {STAGE_SECTIONS.map(([key, label]) => (
+                <Field key={key} label={`${t('stageCfg')}：${label}`}>
+                    <StepsEditor steps={form[key === 'completion' ? 'compSteps' : key]}
+                        onChange={(s) => setForm({
+                            ...form,
+                            [key === 'completion' ? 'compSteps' : key]: s,
+                        })} t={t} /></Field>))}
+            <Field label={t('reportPeriods')}>
+                <PeriodsEditor periods={form.periods}
+                    onChange={(p) => setForm({ ...form, periods: p })} t={t} /></Field>
+            <label style={{ fontSize: 13, display: 'block', marginBottom: 8 }}>
+                <input type="checkbox" checked={form.score} data-testid="sup-cat-score"
+                    onChange={(e) => setForm({ ...form, score: e.target.checked })} />
+                {' '}{t('scoreOn')}
+            </label>
+            {err && <div style={{ color: '#cf222e', fontSize: 12, marginBottom: 8 }}>{err}</div>}
+            <div style={{ display: 'flex', gap: 8 }}>
+                <button style={ST.btnPrimary} disabled={busy} onClick={save}
+                    data-testid="sup-cat-save">{t('save')}</button>
+                <button style={ST.btn} onClick={onClose}>{t('cancel')}</button>
+            </div>
+        </div>
+    );
+}
+
+function CatAdmin({ cats, t, onClose, onSaved }) {
+    const [editing, setEditing] = useState(undefined); // undefined 列表 / null 新建
+    return (
+        <div style={{ ...ST.drawer, width: 460 }} data-testid="sup-cat-admin">
+            <h3 style={{ marginTop: 0 }}>{t('catAdmin')}</h3>
+            {editing === undefined ? (
+                <>
+                    {cats.map((c) => (
+                        <div key={c.id} style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}
+                            data-testid={`sup-cat-row-${c.id}`}>
+                            <span>{c.name}{c.enabled ? '' : `（${t('disabled')}）`}</span>
+                            <button style={ST.btn} data-testid={`sup-cat-edit-${c.id}`}
+                                onClick={() => setEditing(c)}>{t('edit')}</button>
+                        </div>
+                    ))}
+                    <button style={ST.btnPrimary} data-testid="sup-cat-new"
+                        onClick={() => setEditing(null)}>{t('newCat')}</button>
+                    <div style={{ marginTop: 10 }}>
+                        <button style={ST.btn} onClick={onClose}>{t('close')}</button>
+                    </div>
+                </>
+            ) : (
+                <CatForm cat={editing} t={t}
+                    onClose={() => setEditing(undefined)}
+                    onSaved={() => { setEditing(undefined); onSaved(); }} />
             )}
         </div>
     );
@@ -619,6 +878,14 @@ export function apply(ctx) {
             todoRead: '待阅', markRead: '标为已阅',
             completionStage: '完成销项', score: '评分',
             pickScore: '选择评分',
+            catAdmin: '类别配置', newCat: '新建类别', edit: '配置',
+            disabled: '已停用', close: '关闭', save: '保存',
+            catName: '类别名称', catCode: '编号前缀', catEnabled: '启用',
+            showFields: '显示字段', requiredFields: '必填字段',
+            sources: '允许来源', stageCfg: '环节审批步骤',
+            reportPeriods: '填报周期', scoreOn: '完成时评分',
+            genDay: '生成日', dueDay: '截止日', addPeriod: '加周期',
+            addStep: '加步骤', kindApprove: '审批', kindRead: '查阅',
         },
         en: {
             panel: 'Supervision', loading: 'Loading…', createTask: 'New task',
@@ -645,6 +912,14 @@ export function apply(ctx) {
             todoRead: 'To read', markRead: 'Mark read',
             completionStage: 'Completion', score: 'Score',
             pickScore: 'Pick score',
+            catAdmin: 'Categories', newCat: 'New category', edit: 'Config',
+            disabled: 'Disabled', close: 'Close', save: 'Save',
+            catName: 'Name', catCode: 'Code prefix', catEnabled: 'Enabled',
+            showFields: 'Shown fields', requiredFields: 'Required',
+            sources: 'Sources', stageCfg: 'Stage steps',
+            reportPeriods: 'Report periods', scoreOn: 'Score on completion',
+            genDay: 'Gen day', dueDay: 'Due day', addPeriod: 'Add period',
+            addStep: 'Add step', kindApprove: 'Approve', kindRead: 'Read',
         },
     });
     const t = ctx.locale.bind(NS);

@@ -6,9 +6,11 @@
   该令牌回查 hub /api/user 得到令牌属主——伪造不了别人的名字。
 """
 
+import calendar as _cal
 import datetime
 import json
 import os
+import re
 import secrets
 import urllib.parse
 
@@ -33,7 +35,16 @@ OAUTH_STATE_COOKIE = "dsh-platform-oauth"
 signer = URLSafeTimedSerializer(
     os.environ["DSH_PLATFORM_SECRET"], salt="dsh-platform"
 )
-engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+# lock_timeout 防"某事务 idle 占着行锁"拖死整个服务；
+# idle_in_transaction_session_timeout 清掉客户端断开留下的事务
+engine = create_engine(
+    DATABASE_URL,
+    pool_pre_ping=True,
+    connect_args={
+        "options": "-c lock_timeout=10s"
+                   " -c idle_in_transaction_session_timeout=30s"
+    },
+)
 
 app = FastAPI(title="dsh-web platform")
 
@@ -800,6 +811,189 @@ def sup_categories(request: Request):
     }
 
 
+# ---------- S5：类别配置（专责自建，不改代码） ----------
+
+# 内置字段清单（spec ③"字段"节）；前四个是流程必需不能关
+BUILTIN_FIELDS = (
+    "交办时间", "任务内容", "牵头领导", "责任部门",
+    "完成时限", "完成情况", "完成状态", "备注",
+)
+FLOW_REQUIRED = ("任务内容", "责任部门", "完成时限", "完成状态")
+TASK_SOURCES = ("upload", "sheet", "manual", "dept")
+PERIOD_KINDS = ("weekly", "monthly", "quarterly")
+# 字段名 → 建任务表单字段
+FIELD_FORM = {
+    "交办时间": "assign_date", "任务内容": "title",
+    "牵头领导": "lead_leader", "责任部门": "dept_id",
+    "完成时限": "deadline", "完成情况": "progress",
+    "完成状态": "status", "备注": "remark",
+}
+
+
+def _steps_valid(steps) -> str | None:
+    if not isinstance(steps, list):
+        return "steps must be a list"
+    for s in steps:
+        if s.get("role") not in STEP_ROLES:
+            return f"unknown step role: {s.get('role')}"
+        if s.get("kind", "approve") not in ("approve", "read"):
+            return f"unknown step kind: {s.get('kind')}"
+    return None
+
+
+def _cat_config_valid(cfg: dict) -> str | None:
+    """类别配置校验：字段/必填/来源/各环节步骤/周期合法才收。"""
+    cols = cfg.get("columns") or []
+    if not isinstance(cols, list) or any(
+            c not in BUILTIN_FIELDS for c in cols):
+        return "columns: unknown field"
+    if any(f not in cols for f in FLOW_REQUIRED):
+        return f"columns: {FLOW_REQUIRED} are required by the flow"
+    req = cfg.get("required") or []
+    if any(f not in cols for f in req):
+        return "required: must be a subset of columns"
+    src = cfg.get("sources") or []
+    if any(s not in TASK_SOURCES for s in src):
+        return f"sources: allowed are {TASK_SOURCES}"
+    for stage in ("accept", "completion", "change"):
+        sec = cfg.get(stage) or {}
+        err = _steps_valid(sec.get("steps") or [])
+        if err:
+            return f"{stage}.{err}"
+    periods = (cfg.get("report") or {}).get("periods") or []
+    for p in periods:
+        if p.get("period") not in PERIOD_KINDS:
+            return f"report.periods: unknown period {p.get('period')}"
+        for k in ("gen_day", "due_day"):
+            if not isinstance(p.get(k), int) or not (1 <= p[k] <= 31):
+                return f"report.periods: {k} out of range"
+        err = _steps_valid(p.get("steps") or [])
+        if err:
+            return f"report.periods.{err}"
+    return None
+
+
+def _require_inspector(request: Request):
+    """类别/建单等专责动作：browser 会话 + inspector。"""
+    name, err = _require_browser(request)
+    if err:
+        return None, err
+    if not _is_inspector(name):
+        return None, JSONResponse({"error": "inspector only"}, 403)
+    return name, None
+
+
+async def sup_create_category(request: Request):
+    """新建类别：名称 + 编号前缀 + 配置（缺省给一套可跑通的默认）。
+    督专责专属；配置先过 _cat_config_valid。"""
+    name, err = _require_inspector(request)
+    if err:
+        return err
+    body = await request.json()
+    cat_name = (body.get("name") or "").strip()
+    code = (body.get("code") or "").strip()
+    if not cat_name or not code:
+        return JSONResponse({"error": "name/code required"}, 400)
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,16}", code):
+        return JSONResponse(
+            {"error": "code: [A-Za-z0-9_-]{1,16}"}, 400)
+    cfg = body.get("config") or {
+        "columns": list(BUILTIN_FIELDS),
+        "required": list(FLOW_REQUIRED),
+        "sources": ["manual"],
+        "classify": [],
+        "accept": {"steps": []},
+        "report": {"periods": []},
+        "completion": {"steps": [], "score": False},
+        "change": {"steps": []},
+    }
+    bad = _cat_config_valid(cfg)
+    if bad:
+        return JSONResponse({"error": bad}, 400)
+    with engine.begin() as conn:
+        dup = conn.execute(
+            text(
+                "SELECT 1 FROM sup_categories WHERE name = :n"
+                " OR code = :c"
+            ),
+            {"n": cat_name, "c": code},
+        ).first()
+        if dup:
+            return JSONResponse({"error": "duplicate name/code"}, 409)
+        row = conn.execute(
+            text(
+                "INSERT INTO sup_categories (name, code, enabled,"
+                " config, created_at) VALUES (:n, :c, true, :cfg,"
+                " now()) RETURNING id"
+            ),
+            {"n": cat_name, "c": code,
+             "cfg": json.dumps(cfg, ensure_ascii=False)},
+        ).first()
+    return JSONResponse(
+        {"id": row.id, "name": cat_name, "code": code,
+         "enabled": True, "config": cfg}, 201)
+
+
+async def sup_update_category(category_id: int, request: Request):
+    """改类别：name/enabled/config 局部更新。配置改动只影响之后
+    开始的环节——在途步骤已物化在 sup_steps。"""
+    _, err = _require_inspector(request)
+    if err:
+        return err
+    body = await request.json()
+    with engine.begin() as conn:
+        cat = conn.execute(
+            text(
+                "SELECT * FROM sup_categories WHERE id = :i"
+            ),
+            {"i": category_id},
+        ).mappings().first()
+        if not cat:
+            return JSONResponse({"error": "not found"}, 404)
+        if "name" in body:
+            nm = (body["name"] or "").strip()
+            if not nm:
+                return JSONResponse({"error": "name empty"}, 400)
+            dup = conn.execute(
+                text(
+                    "SELECT 1 FROM sup_categories"
+                    " WHERE name = :n AND id != :i"
+                ),
+                {"n": nm, "i": category_id},
+            ).first()
+            if dup:
+                return JSONResponse(
+                    {"error": "duplicate name"}, 409)
+            conn.execute(
+                text(
+                    "UPDATE sup_categories SET name = :n WHERE id = :i"
+                ),
+                {"n": nm, "i": category_id},
+            )
+        if "enabled" in body:
+            conn.execute(
+                text(
+                    "UPDATE sup_categories SET enabled = :e"
+                    " WHERE id = :i"
+                ),
+                {"e": bool(body["enabled"]), "i": category_id},
+            )
+        if "config" in body:
+            bad = _cat_config_valid(body["config"])
+            if bad:
+                return JSONResponse({"error": bad}, 400)
+            conn.execute(
+                text(
+                    "UPDATE sup_categories SET config = :cfg"
+                    " WHERE id = :i"
+                ),
+                {"cfg": json.dumps(body["config"],
+                                   ensure_ascii=False),
+                 "i": category_id},
+            )
+    return {"ok": True}
+
+
 def sup_me(request: Request):
     """页面判断要不要显示"新建/落实"入口（权限仍由后端判）。"""
     name, err = _require_user(request)
@@ -962,11 +1156,9 @@ def sup_create_task(request: Request, body: dict):
     """手工新建任务：督办专责专属（只认 browser 会话，与审批一致）。
     选定责任部门后部门管理员/负责人/分管领导自动带出（可改）；
     编号和流水号由系统生成。建好后进入 accept_fill 等环节。"""
-    name, err = _require_browser(request)
+    name, err = _require_inspector(request)
     if err:
         return err
-    if not _is_inspector(name):
-        return JSONResponse({"error": "inspector only"}, 403)
     category_id = body.get("category_id")
     title = (body.get("title") or "").strip()
     dept_id = body.get("dept_id")
@@ -1009,8 +1201,8 @@ def sup_create_task(request: Request, body: dict):
     with engine.begin() as conn:
         cat = conn.execute(
             text(
-                "SELECT id, name, code, enabled FROM sup_categories"
-                " WHERE id = :c"
+                "SELECT id, name, code, enabled, config"
+                " FROM sup_categories WHERE id = :c"
             ),
             {"c": category_id},
         ).mappings().first()
@@ -1018,6 +1210,18 @@ def sup_create_task(request: Request, body: dict):
             return JSONResponse(
                 {"error": "no such (enabled) category"}, 400
             )
+        cat_cfg = json.loads(cat["config"])
+        if "manual" not in (cat_cfg.get("sources") or []):
+            return JSONResponse(
+                {"error": "manual source not enabled for category"},
+                400,
+            )
+        # 类别配置的必填字段在建单时强制
+        for f in (cat_cfg.get("required") or []):
+            k = FIELD_FORM.get(f)
+            if k and not fields.get(k):
+                return JSONResponse(
+                    {"error": f"required by category: {f}"}, 400)
         seq = (
             conn.execute(
                 text(
@@ -1055,22 +1259,52 @@ def sup_create_task(request: Request, body: dict):
 STEP_ROLES = ("dept_head", "lead_leader", "issue_leader", "principal")
 
 # 任务 stage 流转：accept_fill（待部门管理员落实）→
-# accept_flow（逐级审批中）→ active（生效）
+# accept_flow（逐级审批中）→ active（生效）→ archived（归档）
 
 
-def _resolve_approvers(task, roles):
-    """配置的角色名 → (角色, 人名) 步骤列表；相邻同人合并为一步。
-    返回 (steps, missing)：missing 是链上配了但任务没填人的角色。"""
-    steps, missing = [], []
-    for role in roles:
+def _resolve_steps(task, step_cfgs):
+    """把 [{role, kind}] 配置解析成人：approve 步相邻同人合并；
+    read 步同人只留一条、不卡流程。
+    返回 (approve_pairs, read_pairs, missing)——missing 是
+    approve 步配了但任务上没填人的角色。"""
+    approve, read, missing = [], [], []
+    for sc in step_cfgs or []:
+        role = sc.get("role")
+        kind = sc.get("kind", "approve")
         person = task[role] if role in STEP_ROLES else None
         if not person:
-            missing.append(role)
+            if kind != "read":
+                missing.append(role)
             continue
-        if steps and steps[-1][1] == person:
+        if kind == "read":
+            if person not in [p for _, p in read]:
+                read.append((role, person))
+            continue
+        if approve and approve[-1][1] == person:
             continue  # 相邻同一人只批一次
-        steps.append((role, person))
-    return steps, missing
+        approve.append((role, person))
+    return approve, read, missing
+
+
+def _stage_step_cfgs(cat_config: dict, stage: str,
+                     report_kind: str = ""):
+    """某环节的步骤配置：accept/completion/change 直接取 steps；
+    report 按 period_kind 找对应周期。"""
+    if stage == "report":
+        periods = (cat_config.get("report") or {}).get("periods") or []
+        for p in periods:
+            if p.get("period") == report_kind:
+                return p.get("steps") or []
+        return []
+    return ((cat_config.get(stage) or {}).get("steps")) or []
+
+
+def _cat_config(conn, category_id) -> dict:
+    cat = conn.execute(
+        text("SELECT config FROM sup_categories WHERE id = :c"),
+        {"c": category_id},
+    ).mappings().first()
+    return json.loads(cat["config"]) if cat else {}
 
 
 def _require_browser(request: Request):
@@ -1101,15 +1335,9 @@ def _task_fillable(task, name: str) -> bool:
     return row is not None
 
 
-def _accept_chain(conn, task) -> list[str]:
-    cat = conn.execute(
-        text("SELECT config FROM sup_categories WHERE id = :c"),
-        {"c": task["category_id"]},
-    ).mappings().first()
-    if not cat:
-        return []
-    config = json.loads(cat["config"])
-    return (config.get("accept") or {}).get("approvers") or []
+def _accept_chain(conn, task) -> list[dict]:
+    return _stage_step_cfgs(_cat_config(conn, task["category_id"]),
+                            "accept")
 
 
 async def sup_accept(task_id: int, request: Request):
@@ -1145,8 +1373,8 @@ async def sup_accept(task_id: int, request: Request):
             return JSONResponse(
                 {"error": "not the responsible dept admin"}, 403
             )
-        roles = _accept_chain(conn, task)
-        steps, missing = _resolve_approvers(task, roles)
+        steps_cfg = _accept_chain(conn, task)
+        approve, reads, missing = _resolve_steps(task, steps_cfg)
         if missing:
             return JSONResponse(
                 {"error": "approver roles unresolved: "
@@ -1160,7 +1388,7 @@ async def sup_accept(task_id: int, request: Request):
             ),
             {"i": task_id},
         ).scalar()
-        new_stage = "active" if not steps else "accept_flow"
+        new_stage = "active" if not approve else "accept_flow"
         conn.execute(
             text(
                 "UPDATE sup_tasks SET executor = :e,"
@@ -1172,38 +1400,20 @@ async def sup_accept(task_id: int, request: Request):
                 "f": freq, "s": new_stage, "i": task_id,
             },
         )
-        for no, (role, person) in enumerate(steps, start=1):
-            conn.execute(
-                text(
-                    "INSERT INTO sup_steps (task_id, stage, round,"
-                    " step_no, role, approver, status, comment,"
-                    " created_at) VALUES (:t, 'accept', :r, :n, :ro,"
-                    " :a, :st, '', now())"
-                ),
-                {
-                    "t": task_id, "r": last_round + 1, "n": no,
-                    "ro": role, "a": person,
-                    "st": "active" if no == 1 else "pending",
-                },
-            )
-    return {"ok": True, "stage": new_stage, "steps": len(steps)}
+        _insert_steps(conn, task_id, "accept", None,
+                      last_round + 1, approve, "approve")
+        _insert_steps(conn, task_id, "accept", None,
+                      last_round + 1, reads, "read",
+                      start_no=len(approve) + 1)
+    return {"ok": True, "stage": new_stage, "steps": len(approve)}
 
 
 def _completion_cfg(conn, task) -> dict:
-    """类别销项配置：approver（单人）或 approvers（列表）规范成
-    列表；read 是查阅对象（只进待阅不卡流程）；score 是否必评。"""
-    cat = conn.execute(
-        text("SELECT config FROM sup_categories WHERE id = :c"),
-        {"c": task["category_id"]},
-    ).mappings().first()
-    cfg = (json.loads(cat["config"]).get("completion") or {}) \
-        if cat else {}
-    approvers = cfg.get("approvers") or (
-        [cfg["approver"]] if cfg.get("approver") else []
-    )
+    """类别销项配置：steps 是 [{role,kind}]，score 是否必评。"""
+    cfg = (_cat_config(conn, task["category_id"])
+           .get("completion") or {})
     return {
-        "approvers": approvers,
-        "read": cfg.get("read") or [],
+        "steps": cfg.get("steps") or [],
         "score": bool(cfg.get("score")),
     }
 
@@ -1251,8 +1461,7 @@ def _finish_report(conn, report_id):
     if rep["report_status"] != "已完成" or task["stage"] != "active":
         return
     cfg = _completion_cfg(conn, task)
-    approvers, _ = _resolve_approvers(task, cfg["approvers"])
-    reads, _ = _resolve_approvers(task, cfg["read"])
+    approvers, reads, _ = _resolve_steps(task, cfg["steps"])
     round_ = conn.execute(
         text(
             "SELECT COALESCE(MAX(round), 0) + 1 AS r FROM sup_steps"
@@ -1527,25 +1736,59 @@ def sup_todos(request: Request):
 # 填报审批复用 sup_steps（stage='report'）。
 
 REPORT_FIELDS = (
-    "id", "task_id", "period_start", "period_end", "status", "late",
+    "id", "task_id", "period_kind", "period_start", "period_end",
+    "status", "late",
     "report_status", "progress_note", "progress_pct", "delay_note",
     "submitted_by", "submitted_at", "created_at",
 )
 
 
-def _report_chain(conn, task) -> list[str]:
-    cat = conn.execute(
-        text("SELECT config FROM sup_categories WHERE id = :c"),
-        {"c": task["category_id"]},
-    ).mappings().first()
-    if not cat:
-        return []
-    cfg = (json.loads(cat["config"]).get("report") or {})
-    return (cfg.get("weekly") or {}).get("approvers") or []
+def _report_chain(conn, task, period_kind) -> list[dict]:
+    cfg = _cat_config(conn, task["category_id"])
+    return _stage_step_cfgs(cfg, "report", period_kind)
+
+
+def _period_current(kind: str, gen: int, due: int,
+                    today: datetime.date) -> tuple[str, str]:
+    """当前生效期（period_start, period_end）：最近的已过生成日
+    所在那一期。weekly：生成日/截止日都是星期几；monthly：每月
+    几号生成、同月几号截止；quarterly：季末月几号生成/截止
+    （spec"按季的季度最后一周"）。错过生成日补跑仍得到同一期
+    ——幂等靠 (task_id, period_kind, period_start) 唯一约束。"""
+    if kind == "monthly":
+        last = _cal.monthrange(today.year, today.month)[1]
+        g = today.replace(day=min(gen, last))
+        if today < g:
+            m = today.replace(day=1) - datetime.timedelta(days=1)
+            g = m.replace(day=min(gen, _cal.monthrange(m.year,
+                                                     m.month)[1]))
+        start = g.replace(day=1).isoformat()
+        end = g.replace(day=min(
+            due, _cal.monthrange(g.year, g.month)[1])).isoformat()
+    elif kind == "quarterly":
+        q = (today.month - 1) // 3 + 1
+        g = datetime.date(today.year, q * 3, 1)
+        g = g.replace(day=min(gen, _cal.monthrange(g.year,
+                                                 g.month)[1]))
+        if today < g:
+            q = q - 1 or 4
+            y = today.year if q < 4 else today.year - 1
+            g = datetime.date(y, q * 3, min(
+                gen, _cal.monthrange(y, q * 3)[1]))
+        start = f"{g.year}-Q{(g.month - 1) // 3 + 1}"
+        end = g.replace(day=min(
+            due, _cal.monthrange(g.year, g.month)[1])).isoformat()
+    else:  # weekly
+        g = today - datetime.timedelta(
+            days=(today.isoweekday() - gen) % 7)
+        start = g.isoformat()
+        end = (g + datetime.timedelta(
+            days=(due - gen) % 7 or 7)).isoformat()
+    return start, end
 
 
 def _report_cfg() -> list[dict]:
-    """启用类别的填报配置（生成日/截止日/审批链）。"""
+    """启用类别的全部填报周期（生成日/截止日/审批链）。"""
     with engine.connect() as conn:
         rows = conn.execute(
             text(
@@ -1554,25 +1797,24 @@ def _report_cfg() -> list[dict]:
         ).mappings().all()
     out = []
     for r in rows:
-        rep = (json.loads(r["config"]).get("report") or {})
-        if rep.get("gen_day") and rep.get("due_day"):
-            out.append({"id": r["id"], **rep})
+        for p in (json.loads(r["config"]).get("report") or {}) \
+                .get("periods") or []:
+            if p.get("gen_day") and p.get("due_day"):
+                out.append({"id": r["id"], **p})
     return out
 
 
 def _run_report_cycle(today: datetime.date) -> dict:
-    """周期任务本体（日跑）：本期生成日已过且还没有本期填报的
-    生效任务开本期填报（重启/停机错过当天也会补上）；过了截止日
-    还没提交过的标 late（提交过又被退回不算逾期）。幂等。"""
+    """周期任务本体（日跑）：各类别每个周期给生效任务开本期
+    填报——本期生成日已过且还没有本期填报就补上（停机/重启错过
+    当天也补）；过了截止日还没提交过的标 late（提交过又被退回
+    不算逾期）。重跑/重启都幂等。"""
     created = marked = 0
     with engine.begin() as conn:
         for cfg in _report_cfg():
-            # 本周生成日：今天或今天之前最近的一个 gen_day；
-            # 平台中途停机/重启错过当天时这期照样生成
-            gen = today - datetime.timedelta(
-                days=(today.isoweekday() - cfg["gen_day"]) % 7)
-            offset = (cfg["due_day"] - cfg["gen_day"]) % 7 or 7
-            period_end = gen + datetime.timedelta(days=offset)
+            kind = cfg.get("period", "weekly")
+            start, end = _period_current(
+                kind, cfg["gen_day"], cfg["due_day"], today)
             tasks = conn.execute(
                 text(
                     "SELECT id FROM sup_tasks"
@@ -1589,15 +1831,16 @@ def _run_report_cycle(today: datetime.date) -> dict:
             for t in tasks:
                 r = conn.execute(
                     text(
-                        "INSERT INTO sup_reports (task_id, period_start,"
-                        " period_end, status, created_at) VALUES"
-                        " (:t, :s, :e, 'open', now())"
-                        " ON CONFLICT (task_id, period_start)"
-                        " DO NOTHING"
+                        "INSERT INTO sup_reports (task_id, period_kind,"
+                        " period_start, period_end, status, step_cfgs,"
+                        " created_at)"
+                        " VALUES (:t, :k, :s, :e, 'open', :sc, now())"
+                        " ON CONFLICT (task_id, period_kind,"
+                        " period_start) DO NOTHING"
                     ),
                     {
-                        "t": t.id, "s": gen.isoformat(),
-                        "e": period_end.isoformat(),
+                        "t": t.id, "k": kind, "s": start, "e": end,
+                        "sc": json.dumps(cfg.get("steps") or []),
                     },
                 )
                 created += r.rowcount
@@ -1741,8 +1984,8 @@ async def sup_report_submit(report_id: int, request: Request):
             return JSONResponse({"error": "report not open"}, 409)
         if task["executor"] != name:
             return JSONResponse({"error": "not the executor"}, 403)
-        roles = _report_chain(conn, task)
-        steps, missing = _resolve_approvers(task, roles)
+        steps_cfg = _report_chain(conn, task, r["period_kind"])
+        approve, reads, missing = _resolve_steps(task, steps_cfg)
         if missing:
             return JSONResponse(
                 {"error": "approver roles unresolved: "
@@ -1756,7 +1999,7 @@ async def sup_report_submit(report_id: int, request: Request):
             ),
             {"i": report_id},
         ).scalar()
-        new_status = "done" if not steps else "flow"
+        new_status = "done" if not approve else "flow"
         # late 只看首次提交是否过截止——按时交过被退回重提不误标；
         # 条件 UPDATE 兜并发重复提交（第二个请求 rowcount=0）
         upd = conn.execute(
@@ -1776,25 +2019,15 @@ async def sup_report_submit(report_id: int, request: Request):
         )
         if upd.rowcount == 0:
             return JSONResponse({"error": "report not open"}, 409)
-        for no, (role, person) in enumerate(steps, start=1):
-            conn.execute(
-                text(
-                    "INSERT INTO sup_steps (task_id, stage, report_id,"
-                    " round, step_no, role, approver, status, comment,"
-                    " created_at) VALUES (:t, 'report', :rid, :r, :n,"
-                    " :ro, :a, :st, '', now())"
-                ),
-                {
-                    "t": r["task_id"], "rid": report_id,
-                    "r": last_round + 1, "n": no, "ro": role,
-                    "a": person,
-                    "st": "active" if no == 1 else "pending",
-                },
-            )
-        if not steps:
+        _insert_steps(conn, r["task_id"], "report", report_id,
+                      last_round + 1, approve, "approve")
+        _insert_steps(conn, r["task_id"], "report", report_id,
+                      last_round + 1, reads, "read",
+                      start_no=len(approve) + 1)
+        if not approve:
             # 无审批链直接办结："已完成"照常开销项环节
             _finish_report(conn, report_id)
-    return {"ok": True, "status": new_status, "steps": len(steps)}
+    return {"ok": True, "status": new_status, "steps": len(approve)}
 
 
 # 同一套路由挂两份：浏览器经 hub 代理走 /services/platform 前缀，
@@ -1855,6 +2088,17 @@ for prefix in ("", SERVICE_PATH):
         prefix + "/api/supervision/categories",
         sup_categories,
         methods=["GET"],
+    )
+    # S5 类别配置：专责新建/修改/停用（browser only）
+    app.add_api_route(
+        prefix + "/api/supervision/categories",
+        sup_create_category,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/categories/{category_id}",
+        sup_update_category,
+        methods=["PATCH"],
     )
     app.add_api_route(
         prefix + "/api/supervision/me", sup_me, methods=["GET"]

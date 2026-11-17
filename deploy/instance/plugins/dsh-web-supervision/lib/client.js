@@ -2742,6 +2742,20 @@ var COLUMNS = [
   { key: "status", label: "\u5B8C\u6210\u72B6\u6001" },
   { key: "remark", label: "\u5907\u6CE8" }
 ];
+var BUILTIN_FIELDS = COLUMNS.map((c) => c.label);
+var FLOW_REQUIRED = ["\u4EFB\u52A1\u5185\u5BB9", "\u8D23\u4EFB\u90E8\u95E8", "\u5B8C\u6210\u65F6\u9650", "\u5B8C\u6210\u72B6\u6001"];
+var SOURCE_NAMES = {
+  upload: "\u4E0A\u4F20\u6587\u4EF6\u8BC6\u522B",
+  sheet: "\u8868\u683C\u5BFC\u5165",
+  manual: "\u624B\u5DE5\u65B0\u5EFA",
+  dept: "\u90E8\u95E8\u81EA\u884C\u7533\u62A5"
+};
+var PERIOD_NAMES = { weekly: "\u5468", monthly: "\u6708", quarterly: "\u5B63" };
+var STAGE_SECTIONS = [
+  ["accept", "\u843D\u5B9E\u751F\u6548"],
+  ["completion", "\u5B8C\u6210\u9500\u9879"],
+  ["change", "\u53D8\u66F4\u5EF6\u671F"]
+];
 var STAGE_NAMES = {
   accept_fill: "\u5F85\u843D\u5B9E",
   accept_flow: "\u843D\u5B9E\u5BA1\u6279\u4E2D",
@@ -2857,6 +2871,9 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
   const [err, setErr] = (0, import_react.useState)(null);
   const [busy, setBusy] = (0, import_react.useState)(false);
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+  const curCat = categories.find((c) => c.id === Number(form.category_id));
+  const cols = curCat?.config?.columns || BUILTIN_FIELDS;
+  const show = (label) => cols.includes(label);
   (0, import_react.useEffect)(() => {
     api("/depts").then((b) => setDepts(b)).catch((e) => setErr(e.message));
   }, []);
@@ -2888,7 +2905,7 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: ST.drawer, "data-testid": "sup-drawer", children: [
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", { style: { marginTop: 0 }, children: t("createTask") }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("category"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", { style: ST.input, value: form.category_id, onChange: set("category_id"), children: categories.map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: c.id, children: c.name }, c.id)) }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("assignDate"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "date", style: ST.input, value: form.assign_date, onChange: set("assign_date") }) }),
+    show("\u4EA4\u529E\u65F6\u95F4") && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("assignDate"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "date", style: ST.input, value: form.assign_date, onChange: set("assign_date") }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("title"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", { style: { ...ST.input, minHeight: 60 }, value: form.title, onChange: set("title") }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("dept"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", { style: ST.input, value: form.dept_id, onChange: pickDept, children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "", children: t("pickDept") }),
@@ -2900,7 +2917,7 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("issueLeader"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.issue_leader, onChange: set("issue_leader") }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("principal"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.principal, onChange: set("principal") }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("deadline"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "date", style: ST.input, value: form.deadline, onChange: set("deadline") }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("remark"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.remark, onChange: set("remark") }) }),
+    show("\u5907\u6CE8") && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("remark"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.remark, onChange: set("remark") }) }),
     err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12, marginBottom: 8 }, children: err }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 8 }, children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "primary", disabled: busy, onClick: submit, children: t("submit") }),
@@ -3295,19 +3312,20 @@ function TaskDetail({ task, me, t, onChanged }) {
     )
   ] });
 }
-function TaskTable({ tasks, deptNames, me, t, onChanged }) {
+function TaskTable({ tasks, deptNames, me, t, onChanged, shownFields }) {
   const [open, setOpen] = (0, import_react.useState)(null);
   const col = createColumnHelper();
+  const cols = shownFields ? COLUMNS.filter((c) => shownFields.includes(c.label)) : COLUMNS;
   const columns = (0, import_react.useMemo)(
-    () => COLUMNS.map((c) => col.accessor((r) => c.key === "dept_name" ? deptNames[r.dept_id] || r.dept_id : r[c.key], { id: c.key, header: c.label })),
-    [deptNames]
+    () => cols.map((c) => col.accessor((r) => c.key === "dept_name" ? deptNames[r.dept_id] || r.dept_id : r[c.key], { id: c.key, header: c.label })),
+    [deptNames, shownFields]
   );
   const table = useReactTable({ data: tasks, columns, getCoreRowModel: getCoreRowModel() });
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("table", { style: ST.table, children: [
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)("thead", { children: table.getHeaderGroups().map((hg) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: hg.headers.map((h) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th, children: flexRender(h.column.columnDef.header, h.getContext()) }, h.id)) }, hg.id)) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tbody", { children: table.getRowModel().rows.map((row) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_react.default.Fragment, { children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { style: { cursor: "pointer" }, onClick: () => setOpen(open === row.original.id ? null : row.original.id), "data-testid": `sup-task-${row.original.id}`, children: row.getVisibleCells().map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: ST.td, children: flexRender(c.column.columnDef.cell ?? c.column.columnDef.header, c.getContext()) }, c.id)) }),
-      open === row.original.id && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { colSpan: COLUMNS.length, style: { ...ST.td, ...ST.detail }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      open === row.original.id && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { colSpan: cols.length, style: { ...ST.td, ...ST.detail }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
         TaskDetail,
         {
           task: row.original,
@@ -3334,7 +3352,17 @@ function CategoryBlock({ cat, tasks, deptNames, me, t, onChanged }) {
         ")"
       ] })
     ] }),
-    !folded && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TaskTable, { tasks, deptNames, me, t, onChanged })
+    !folded && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      TaskTable,
+      {
+        tasks,
+        deptNames,
+        me,
+        t,
+        onChanged,
+        shownFields: cat.config?.columns
+      }
+    )
   ] });
 }
 function Panel({ t }) {
@@ -3344,6 +3372,7 @@ function Panel({ t }) {
   const [me, setMe] = (0, import_react.useState)(null);
   const [deptNames, setDeptNames] = (0, import_react.useState)({});
   const [drawer, setDrawer] = (0, import_react.useState)(false);
+  const [catAdmin, setCatAdmin] = (0, import_react.useState)(false);
   const [login, setLogin] = (0, import_react.useState)(null);
   const load = () => {
     api("/categories").then((b) => setCats(b.categories)).catch((e) => e.loginUrl && setLogin(e.loginUrl));
@@ -3372,7 +3401,10 @@ function Panel({ t }) {
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { padding: 16 }, "data-testid": "sup-panel", children: [
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", justifyContent: "space-between", marginBottom: 12 }, children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", { style: { margin: 0 }, children: t("panel") }),
-      me?.inspector && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "primary", onClick: () => setDrawer(true), "data-testid": "sup-create", children: t("createTask") })
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 8 }, children: [
+        me?.inspector && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "outline", onClick: () => setCatAdmin(true), "data-testid": "sup-cat-admin-btn", children: t("catAdmin") }),
+        me?.inspector && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "primary", onClick: () => setDrawer(true), "data-testid": "sup-create", children: t("createTask") })
+      ] })
     ] }),
     todos && todos.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: ST.todo, "data-testid": "sup-todos", children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: t("myTodos") }),
@@ -3415,11 +3447,380 @@ function Panel({ t }) {
       CreateDrawer,
       {
         t,
-        categories: cats.filter((c) => c.enabled),
+        categories: cats.filter(
+          (c) => c.enabled && (c.config?.sources || []).includes("manual")
+        ),
         onClose: () => setDrawer(false),
         onCreated: () => {
           setDrawer(false);
           load();
+        }
+      }
+    ),
+    catAdmin && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      CatAdmin,
+      {
+        cats,
+        t,
+        onClose: () => setCatAdmin(false),
+        onSaved: () => {
+          setCatAdmin(false);
+          load();
+        }
+      }
+    )
+  ] });
+}
+function StepsEditor({ steps, onChange, t }) {
+  const move = (i, d) => {
+    const j = i + d;
+    if (j < 0 || j >= steps.length) return;
+    const next = [...steps];
+    [next[i], next[j]] = [next[j], next[i]];
+    onChange(next);
+  };
+  const setField = (i, k, v) => onChange(steps.map((s, x) => x === i ? { ...s, [k]: v } : s));
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-steps-editor", children: [
+    steps.map((s, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 4, marginBottom: 4 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "select",
+        {
+          style: { ...ST.input, width: 130 },
+          value: s.role,
+          onChange: (e) => setField(i, "role", e.target.value),
+          children: Object.entries(STEP_ROLE_NAMES).map(([k, v]) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: k, children: v }, k))
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+        "select",
+        {
+          style: { ...ST.input, width: 80 },
+          value: s.kind || "approve",
+          onChange: (e) => setField(i, "kind", e.target.value),
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "approve", children: t("kindApprove") }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "read", children: t("kindRead") })
+          ]
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { style: ST.btn, onClick: () => move(i, -1), children: "\u2191" }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { style: ST.btn, onClick: () => move(i, 1), children: "\u2193" }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "button",
+        {
+          style: ST.btn,
+          onClick: () => onChange(steps.filter((_, x) => x !== i)),
+          children: "\u2715"
+        }
+      )
+    ] }, i)),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      "button",
+      {
+        style: ST.btn,
+        "data-testid": "sup-add-step",
+        onClick: () => onChange([...steps, { role: "dept_head", kind: "approve" }]),
+        children: t("addStep")
+      }
+    )
+  ] });
+}
+function PeriodsEditor({ periods, onChange, t }) {
+  const setP = (i, k, v) => onChange(periods.map((p, x) => x === i ? { ...p, [k]: v } : p));
+  const num = (v) => v === "" ? 1 : Math.max(1, Math.min(31, Number(v) || 1));
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-periods-editor", children: [
+    periods.map((p, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { border: "1px solid var(--border-color,#e1e4e8)", borderRadius: 6, padding: 8, marginBottom: 8 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 4, marginBottom: 6, alignItems: "center" }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          "select",
+          {
+            style: { ...ST.input, width: 70 },
+            value: p.period,
+            onChange: (e) => setP(i, "period", e.target.value),
+            children: Object.entries(PERIOD_NAMES).map(([k, v]) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: k, children: v }, k))
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { style: { fontSize: 12 }, children: [
+          t("genDay"),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+            "input",
+            {
+              type: "number",
+              style: { ...ST.input, width: 56, display: "inline-block", marginLeft: 4 },
+              value: p.gen_day,
+              onChange: (e) => setP(i, "gen_day", num(e.target.value))
+            }
+          )
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { style: { fontSize: 12 }, children: [
+          t("dueDay"),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+            "input",
+            {
+              type: "number",
+              style: { ...ST.input, width: 56, display: "inline-block", marginLeft: 4 },
+              value: p.due_day,
+              onChange: (e) => setP(i, "due_day", num(e.target.value))
+            }
+          )
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          "button",
+          {
+            style: ST.btn,
+            onClick: () => onChange(periods.filter((_, x) => x !== i)),
+            children: "\u2715"
+          }
+        )
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        StepsEditor,
+        {
+          steps: p.steps || [],
+          onChange: (s) => setP(i, "steps", s),
+          t
+        }
+      )
+    ] }, i)),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      "button",
+      {
+        style: ST.btn,
+        "data-testid": "sup-add-period",
+        onClick: () => onChange([...periods, {
+          period: "weekly",
+          gen_day: 1,
+          due_day: 5,
+          steps: []
+        }]),
+        children: t("addPeriod")
+      }
+    )
+  ] });
+}
+function CatForm({ cat, t, onClose, onSaved }) {
+  const isNew = !cat;
+  const [form, setForm] = (0, import_react.useState)({
+    name: cat?.name || "",
+    code: cat?.code || "",
+    enabled: cat?.enabled ?? true,
+    columns: cat?.config?.columns || [...BUILTIN_FIELDS],
+    required: cat?.config?.required || [...FLOW_REQUIRED],
+    sources: cat?.config?.sources || ["manual"],
+    accept: cat?.config?.accept?.steps || [],
+    periods: cat?.config?.report?.periods || [],
+    compSteps: cat?.config?.completion?.steps || [],
+    score: Boolean(cat?.config?.completion?.score),
+    change: cat?.config?.change?.steps || []
+  });
+  const [err, setErr] = (0, import_react.useState)(null);
+  const [busy, setBusy] = (0, import_react.useState)(false);
+  const toggle = (list, v) => list.includes(v) ? list.filter((x) => x !== v) : [...list, v];
+  const save = async () => {
+    setBusy(true);
+    setErr(null);
+    const config = {
+      columns: form.columns,
+      required: form.required.filter((f) => form.columns.includes(f)),
+      sources: form.sources,
+      classify: cat?.config?.classify || [],
+      accept: { steps: form.accept },
+      report: { periods: form.periods },
+      completion: { steps: form.compSteps, score: form.score },
+      change: { steps: form.change }
+    };
+    try {
+      if (isNew) {
+        await api("/categories", {
+          method: "POST",
+          body: JSON.stringify({
+            name: form.name,
+            code: form.code,
+            config
+          })
+        });
+      } else {
+        await api(`/categories/${cat.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            name: form.name,
+            enabled: form.enabled,
+            config
+          })
+        });
+      }
+      onSaved();
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-cat-form", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("catName"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      "input",
+      {
+        style: ST.input,
+        value: form.name,
+        "data-testid": "sup-cat-name",
+        onChange: (e) => setForm({ ...form, name: e.target.value })
+      }
+    ) }),
+    isNew && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("catCode"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      "input",
+      {
+        style: ST.input,
+        value: form.code,
+        "data-testid": "sup-cat-code",
+        placeholder: "\u5982 ZJH",
+        onChange: (e) => setForm({ ...form, code: e.target.value })
+      }
+    ) }),
+    !isNew && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { style: { fontSize: 13, display: "block", marginBottom: 8 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "input",
+        {
+          type: "checkbox",
+          checked: form.enabled,
+          "data-testid": "sup-cat-enabled",
+          onChange: (e) => setForm({ ...form, enabled: e.target.checked })
+        }
+      ),
+      " ",
+      t("catEnabled")
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("showFields"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { "data-testid": "sup-cat-columns", children: BUILTIN_FIELDS.map((f) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { style: { display: "inline-block", marginRight: 10, fontSize: 12 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "input",
+        {
+          type: "checkbox",
+          checked: form.columns.includes(f),
+          disabled: FLOW_REQUIRED.includes(f),
+          onChange: () => setForm({ ...form, columns: toggle(form.columns, f) })
+        }
+      ),
+      " ",
+      f
+    ] }, f)) }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("requiredFields"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { "data-testid": "sup-cat-required", children: form.columns.map((f) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { style: { display: "inline-block", marginRight: 10, fontSize: 12 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "input",
+        {
+          type: "checkbox",
+          checked: form.required.includes(f),
+          onChange: () => setForm({ ...form, required: toggle(form.required, f) })
+        }
+      ),
+      " ",
+      f
+    ] }, f)) }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("sources"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { "data-testid": "sup-cat-sources", children: Object.entries(SOURCE_NAMES).map(([k, v]) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { style: { display: "inline-block", marginRight: 10, fontSize: 12 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "input",
+        {
+          type: "checkbox",
+          checked: form.sources.includes(k),
+          onChange: () => setForm({ ...form, sources: toggle(form.sources, k) })
+        }
+      ),
+      " ",
+      v
+    ] }, k)) }) }),
+    STAGE_SECTIONS.map(([key, label]) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: `${t("stageCfg")}\uFF1A${label}`, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      StepsEditor,
+      {
+        steps: form[key === "completion" ? "compSteps" : key],
+        onChange: (s) => setForm({
+          ...form,
+          [key === "completion" ? "compSteps" : key]: s
+        }),
+        t
+      }
+    ) }, key)),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("reportPeriods"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      PeriodsEditor,
+      {
+        periods: form.periods,
+        onChange: (p) => setForm({ ...form, periods: p }),
+        t
+      }
+    ) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { style: { fontSize: 13, display: "block", marginBottom: 8 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "input",
+        {
+          type: "checkbox",
+          checked: form.score,
+          "data-testid": "sup-cat-score",
+          onChange: (e) => setForm({ ...form, score: e.target.checked })
+        }
+      ),
+      " ",
+      t("scoreOn")
+    ] }),
+    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12, marginBottom: 8 }, children: err }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 8 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "button",
+        {
+          style: ST.btnPrimary,
+          disabled: busy,
+          onClick: save,
+          "data-testid": "sup-cat-save",
+          children: t("save")
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { style: ST.btn, onClick: onClose, children: t("cancel") })
+    ] })
+  ] });
+}
+function CatAdmin({ cats, t, onClose, onSaved }) {
+  const [editing, setEditing] = (0, import_react.useState)(void 0);
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { ...ST.drawer, width: 460 }, "data-testid": "sup-cat-admin", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", { style: { marginTop: 0 }, children: t("catAdmin") }),
+    editing === void 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+      cats.map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+        "div",
+        {
+          style: { display: "flex", justifyContent: "space-between", marginBottom: 6 },
+          "data-testid": `sup-cat-row-${c.id}`,
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
+              c.name,
+              c.enabled ? "" : `\uFF08${t("disabled")}\uFF09`
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+              "button",
+              {
+                style: ST.btn,
+                "data-testid": `sup-cat-edit-${c.id}`,
+                onClick: () => setEditing(c),
+                children: t("edit")
+              }
+            )
+          ]
+        },
+        c.id
+      )),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "button",
+        {
+          style: ST.btnPrimary,
+          "data-testid": "sup-cat-new",
+          onClick: () => setEditing(null),
+          children: t("newCat")
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { marginTop: 10 }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { style: ST.btn, onClick: onClose, children: t("close") }) })
+    ] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      CatForm,
+      {
+        cat: editing,
+        t,
+        onClose: () => setEditing(void 0),
+        onSaved: () => {
+          setEditing(void 0);
+          onSaved();
         }
       }
     )
@@ -3483,7 +3884,28 @@ function apply(ctx) {
       markRead: "\u6807\u4E3A\u5DF2\u9605",
       completionStage: "\u5B8C\u6210\u9500\u9879",
       score: "\u8BC4\u5206",
-      pickScore: "\u9009\u62E9\u8BC4\u5206"
+      pickScore: "\u9009\u62E9\u8BC4\u5206",
+      catAdmin: "\u7C7B\u522B\u914D\u7F6E",
+      newCat: "\u65B0\u5EFA\u7C7B\u522B",
+      edit: "\u914D\u7F6E",
+      disabled: "\u5DF2\u505C\u7528",
+      close: "\u5173\u95ED",
+      save: "\u4FDD\u5B58",
+      catName: "\u7C7B\u522B\u540D\u79F0",
+      catCode: "\u7F16\u53F7\u524D\u7F00",
+      catEnabled: "\u542F\u7528",
+      showFields: "\u663E\u793A\u5B57\u6BB5",
+      requiredFields: "\u5FC5\u586B\u5B57\u6BB5",
+      sources: "\u5141\u8BB8\u6765\u6E90",
+      stageCfg: "\u73AF\u8282\u5BA1\u6279\u6B65\u9AA4",
+      reportPeriods: "\u586B\u62A5\u5468\u671F",
+      scoreOn: "\u5B8C\u6210\u65F6\u8BC4\u5206",
+      genDay: "\u751F\u6210\u65E5",
+      dueDay: "\u622A\u6B62\u65E5",
+      addPeriod: "\u52A0\u5468\u671F",
+      addStep: "\u52A0\u6B65\u9AA4",
+      kindApprove: "\u5BA1\u6279",
+      kindRead: "\u67E5\u9605"
     },
     en: {
       panel: "Supervision",
@@ -3538,7 +3960,28 @@ function apply(ctx) {
       markRead: "Mark read",
       completionStage: "Completion",
       score: "Score",
-      pickScore: "Pick score"
+      pickScore: "Pick score",
+      catAdmin: "Categories",
+      newCat: "New category",
+      edit: "Config",
+      disabled: "Disabled",
+      close: "Close",
+      save: "Save",
+      catName: "Name",
+      catCode: "Code prefix",
+      catEnabled: "Enabled",
+      showFields: "Shown fields",
+      requiredFields: "Required",
+      sources: "Sources",
+      stageCfg: "Stage steps",
+      reportPeriods: "Report periods",
+      scoreOn: "Score on completion",
+      genDay: "Gen day",
+      dueDay: "Due day",
+      addPeriod: "Add period",
+      addStep: "Add step",
+      kindApprove: "Approve",
+      kindRead: "Read"
     }
   });
   const t = ctx.locale.bind(NS);
