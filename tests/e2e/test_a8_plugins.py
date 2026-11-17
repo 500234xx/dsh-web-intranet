@@ -147,3 +147,35 @@ def test_plugin_survives_instance_recreate(stack):
         raise AssertionError("重建后插件依赖丢失")
     r = s.get(f"{ORIGIN}/user/{ADMIN}/{PING_PATH}", timeout=10)
     assert r.status_code == 200, f"重建后路由不可用: {r.status_code}"
+
+
+def test_plugin_content_change_reinstalls(stack):
+    """镜像侧插件内容变了要重装：pnpm file: 是安装时拷贝，diff 触发
+    重装后新内容下发——防止持久卷里永远留着旧拷贝。"""
+    s, _ = login(ADMIN, ADMIN_PW)
+    _open_dsh(s, ADMIN)   # 先确保实例起来且插件已装
+    marker = "REINSTALL-MARKER-A8"
+    try:
+        docker(
+            "exec", f"dsh-web-{ADMIN}", "sh", "-c",
+            f"echo '/* {marker} */' >>"
+            " /opt/dsh-plugins/dsh-web-sample/lib/client.js",
+        )
+        docker("restart", f"dsh-web-{ADMIN}")
+        # 重装后 combo 的 rev 变化：重新从入口图取模块地址
+        html = _open_dsh(s, ADMIN)
+        m = re.search(r'"url":"([^"]*dsh-web-sample/client\.js[^"]*)"', html)
+        assert m
+        url = m.group(1)
+        if not url.startswith("http"):
+            url = f"{ORIGIN}/user/{ADMIN}/" + url.lstrip("/")
+        r = s.get(url, timeout=15)
+        assert marker in r.text, "镜像侧插件内容变化没有触发重装"
+    finally:
+        # 恢复镜像层一致状态（顺手清掉标记）
+        docker(
+            "exec", f"dsh-web-{ADMIN}", "sh", "-c",
+            "sed -i '/REINSTALL-MARKER-A8/d'"
+            " /opt/dsh-plugins/dsh-web-sample/lib/client.js",
+        )
+        docker("restart", f"dsh-web-{ADMIN}")
