@@ -252,7 +252,7 @@ def test_gateway_fails_fast_on_bad_models():
 def test_instance_fails_fast_on_bad_models():
     """实例侧同样的校验：PLATFORM_LLM_MODELS 坏了，start.sh 报可读错误退出。"""
     bad = subprocess.run(
-        ["docker", "run", "--rm",
+        ["docker", "run", "--rm", "--user", "dsh",
          "-e", "DSH_PUBLIC_ORIGIN=http://127.0.0.1:8000",
          "-e", "PLATFORM_LLM_BASE_URL=http://x/v1",
          "-e", "PLATFORM_LLM_KEY=sk-x",

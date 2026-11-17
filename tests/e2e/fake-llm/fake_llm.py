@@ -24,17 +24,28 @@ def _tool_result_text(req):
                 c = "".join(p.get("text", "") for p in c if isinstance(p, dict))
             return f"内网假模型的回复：收到工具结果 {c}"
     return REPLY_TEXT
-TOOL_CALL = {
-    "id": "call_fake_bash",
-    "type": "function",
-    "function": {
-        "name": "bash",
-        "arguments": json.dumps({
-            "command": "echo fake-llm-tool-ran",
-            "description": "打印工具执行标记",
-        }),
-    },
-}
+TOOL_CALL_ID = "call_fake_bash"
+
+
+def _tool_call(req):
+    """返回 bash 工具调用：用户消息含 `RUN:<命令>` 时按它跑（用于驱动
+    工作区写限制等特定命令的验收），否则跑默认命令。"""
+    command = "echo fake-llm-tool-ran"
+    for m in reversed(req.get("messages", [])):
+        if m.get("role") == "user" and "RUN:" in (m.get("content") or ""):
+            command = m["content"].split("RUN:", 1)[1].strip()
+            break
+    return {
+        "id": TOOL_CALL_ID,
+        "type": "function",
+        "function": {
+            "name": "bash",
+            "arguments": json.dumps({
+                "command": command,
+                "description": "执行请求的命令",
+            }),
+        },
+    }
 
 
 def _sse_chunk(cid, delta, finish=None):
@@ -97,7 +108,7 @@ class Handler(BaseHTTPRequestHandler):
                     _sse_chunk(cid, {"role": "assistant", "content": ""}),
                     _sse_chunk(
                         cid,
-                        {"tool_calls": [{"index": 0, **TOOL_CALL}]},
+                        {"tool_calls": [{"index": 0, **_tool_call(req)}]},
                     ),
                     _sse_chunk(cid, {}, finish="tool_calls"),
                 ]
@@ -115,7 +126,8 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(b"data: [DONE]\n\n")
         else:
             if wants_tool and not has_tool_result:
-                msg = {"role": "assistant", "content": None, "tool_calls": [TOOL_CALL]}
+                msg = {"role": "assistant", "content": None,
+                       "tool_calls": [_tool_call(req)]}
                 finish = "tool_calls"
             else:
                 msg = {"role": "assistant", "content": reply}

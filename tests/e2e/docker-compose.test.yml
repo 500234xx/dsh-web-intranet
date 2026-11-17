@@ -2,6 +2,11 @@
 # 的边界——网关必须经 egress 出站才能到达它。
 name: dsh-web
 services:
+  hub:
+    environment:
+      # A3 验收：litellm-db 在放行名单里——从实例应可达；
+      # 其他用户容器、宿主网桥地址等名单外地址不可达
+      DSH_NET_ALLOW: litellm-db
   model-gateway:
     environment:
       LLM_UPSTREAM_BASE_URL: http://fake-llm:8080/v1

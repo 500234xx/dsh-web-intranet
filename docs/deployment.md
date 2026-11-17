@@ -60,6 +60,25 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
 用户没有填写密钥的入口；改模型列表改 `.env` 的 `LLM_MODELS` 后
 `docker compose up -d` 重启，运行中的实例在用户下次进入时自动重新拉起、看到新列表。
 
+## 实例安全边界（A3）
+
+- **非 root**：容器入口以 root 起跑仅为修卷权限、做内核检查和配出网
+  策略，随即降权到 `dsh` 用户（uid 1000）跑全部服务进程；不使用特权
+  模式，只加 `NET_ADMIN`（作用范围限实例自己的 netns）。
+- **资源上限**：`DSH_INSTANCE_CPU_LIMIT` / `DSH_INSTANCE_MEM_LIMIT`
+  决定每实例的 CPU 核数和内存上限（Docker HostConfig 层强制执行）。
+- **命令沙箱**：智能体执行的命令由 DSH 的 Landlock 限制在工作区内。
+  启动时检查宿主内核支持：
+  - 完全不支持（内核 <5.13 或 LSM 未启用）：实例**拒绝启动**并输出
+    明确报错——没有 Landlock 工作区写边界就不成立；
+  - ABI 较旧（部分支持）：打出告警，工作区写限制仍然生效，其余
+    能力按内核版本降级。Docker Desktop 的 VM 内核一般较新；
+    部署到旧内核 Linux 前请确认 `landlock` ABI（实例日志有输出）。
+- **出网白名单**：实例只挂无对外路由的 internal 网，且出方向默认丢包。
+  固定放行 hub 和模型网关；`DSH_NET_ALLOW`（空格分隔的主机名/IP）里的
+  地址额外放行。宿主网桥地址、其他用户的容器、其他内网地址都不可达。
+  注意：放行按启动时解析到的 IP 固定，被放行方重建换 IP 后实例需重拉。
+
 ## 日志
 
 登录记录和实例启停记录写在持久卷的 `/srv/jupyterhub/logs/hub.log`（hub-data 卷），hub 容器重建后仍可查。DSH 侧日志在实例容器内 `/tmp/dsh.log`（容器存活期间可查）。

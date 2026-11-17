@@ -60,12 +60,16 @@ c.DockerSpawner.name_template = "dsh-web-{username}"
 c.DockerSpawner.volumes = {"dsh-web-{username}": "/home/dsh"}
 c.Spawner.port = 8888
 c.Spawner.cmd = ["/opt/dsh-web/start.sh"]
+# NET_ADMIN 只给实例自己的 netns 配 iptables（出网放行名单），非特权模式
+c.DockerSpawner.extra_host_config = {"cap_add": ["NET_ADMIN"]}
 
 # 传给实例的环境：对外来源（实例据此算 --public-url / --trusted-host）
 c.DockerSpawner.environment = {
     "DSH_PUBLIC_ORIGIN": PUBLIC_ORIGIN,
     "PLATFORM_LLM_BASE_URL": LLM_GATEWAY_URL,
     "PLATFORM_LLM_MODELS": LLM_MODELS,
+    # 实例出网放行名单（空格分隔的主机名/IP）；默认只有 hub 和网关可达
+    "DSH_NET_ALLOW": os.environ.get("DSH_NET_ALLOW", ""),
 }
 
 # 每个用户一把虚拟密钥：首次启动实例时向网关签发，存持久卷复用。

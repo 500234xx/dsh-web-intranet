@@ -5,6 +5,64 @@
 # 令牌只出现在容器内部，浏览器和地址栏永远看不到。
 set -euo pipefail
 
+# ============ root 初始化段 ============
+# 容器以 root 起跑只为三件事：修卷权限、Landlock 内核检查、iptables 出网
+# 策略；随后降权到 dsh 用户重跑本脚本（--as-user），服务进程全非 root。
+if [ "$(id -u)" = "0" ] && [ "${1:-}" != "--as-user" ]; then
+    # 持久卷可能来自早期 root 运行的版本，或宿主重建后属主漂移；保证 dsh 可写
+    chown -R dsh:dsh /home/dsh
+
+    # Landlock 内核支持检查：完全不支持则拒绝启动（命令沙箱是安全边界，
+    # 没有它工作区外写限制不成立）；ABI 较旧只告警——工作区外写仍然生效
+    python3 - <<'PY'
+import ctypes, sys
+try:
+    abi = ctypes.CDLL(None, use_errno=True).syscall(
+        444, None, 0, 1)  # landlock_create_ruleset(NULL,0,VERSION)
+except AttributeError:
+    print("[dsh-web] Landlock 不支持：内核未提供该系统调用，实例拒绝启动",
+          file=sys.stderr)
+    sys.exit(1)
+if abi < 1:
+    err = ctypes.get_errno()
+    print(f"[dsh-web] Landlock 不支持（errno={err}）：内核 <5.13 或 LSM 未启用，"
+          "实例拒绝启动", file=sys.stderr)
+    sys.exit(1)
+if abi < 3:
+    print(f"[dsh-web] Landlock ABI v{abi} 部分生效（较旧）："
+          "工作区写限制生效，其余能力按内核版本降级", file=sys.stderr)
+else:
+    print(f"[dsh-web] Landlock ABI v{abi}")
+PY
+
+    # 出网策略：默认丢，只放行 loopback、已建立的入站应答、docker DNS、
+    # hub、模型网关和放行名单。实例因此只能到达平台一侧，够不到宿主、
+    # 其他用户的容器和其他内网地址。
+    iptables -P OUTPUT DROP
+    iptables -A OUTPUT -o lo -j ACCEPT
+    iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+    iptables -A OUTPUT -d 127.0.0.11 -j ACCEPT  # docker 内置 DNS（先放行才能解析名字）
+
+    _allow_host() {  # 解析主机名/IP 并放行；解析不了告警但不拦启动
+        local host="$1" ip
+        ip="$(getent hosts "$host" | awk '{print $1; exit}')"
+        if [ -n "$ip" ]; then
+            iptables -A OUTPUT -d "$ip" -j ACCEPT
+            echo "[dsh-web] egress 放行 $host ($ip)"
+        else
+            echo "[dsh-web] egress 放行名单解析失败: $host（跳过）" >&2
+        fi
+    }
+    _gw_host="$(printf '%s' "${PLATFORM_LLM_BASE_URL:-}" | sed -E 's#^[a-z]+://([^/:]+).*#\1#')"
+    for _h in hub "${_gw_host}" ${DSH_NET_ALLOW:-}; do
+        [ -n "$_h" ] && _allow_host "$_h"
+    done
+    unset -f _allow_host
+
+    echo "[dsh-web] root 初始化完成，降权到 dsh 用户"
+    exec su -s /bin/bash dsh -c "exec $0 --as-user"
+fi
+
 export HOME=/home/dsh
 export DSH_HOME="${DSH_HOME:-/home/dsh/.dsh}"
 export DSH_TELEMETRY_DISABLED=1
