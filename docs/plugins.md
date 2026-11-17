@@ -8,7 +8,10 @@ workspace 根所必需）。安装记录写在 `$DSH_HOME/.deploy-plugins`：
 
 - profile 在持久卷上，重复启动幂等，不重复安装；
 - 从 `DSH_PLUGINS` 名单移除某插件后，下次启动按记录 `dsh plugin
-  remove` 卸载（增减名单 + 用户下次进入实例即生效，无需重建镜像）；
+  remove` 卸载；`DSH_PLUGINS=`（显式置空）表示不预装并卸载全部
+  ——默认值只在未设置时生效，空名单不会回退成样例默认；
+- 名单项必须等于 `/opt/dsh-plugins/` 下的目录名，也等于插件包名
+  （diff 重装按 `node_modules/<包名>` 找安装副本；scoped 包未支持）；
 - 名单里的插件在镜像中找不到对应目录时打印告警并跳过；
 - `dsh plugin add` 失败只记日志、实例照常启动（该实例静默少这个
   插件）——失败不进实例健康状态，验收/排障时看实例启动日志的
@@ -46,9 +49,12 @@ dsh-web-sample/
 
 ## 新增一个预装插件
 
-1. 在 `deploy/instance/plugins/<插件名>/` 按上面结构放代码；
+1. 在 `deploy/instance/plugins/<插件名>/` 按上面结构放代码（插件代码
+   由 `deploy/instance/Dockerfile` COPY 进镜像，新代码要重建镜像，
+   `docker compose up -d` 会自动构建）；
 2. 把目录名加进 `.env` 的 `DSH_PLUGINS` 名单；
-3. `docker compose up -d` 后用户下次进入实例即装好（名单是部署配置，
-   不用重建镜像；镜像里没有的目录名会被跳过并告警）；
+3. 名单在**实例下次启动**时生效（空闲回收后重新拉起或容器重建；
+   运行中的实例不会重跑 start.sh；只改名单且目录已在镜像里时
+   无需重建，只重建 hub 让新环境生效）；
 4. 验证：实例 profile `package.json` 出现依赖、`__DSH_BOOT__` 入口图
    含插件 id（测试见 `tests/e2e/test_a8_plugins.py`）。

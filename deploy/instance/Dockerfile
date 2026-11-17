@@ -15,7 +15,7 @@ RUN npm install -g @deepseek-ai/dsh@0.2.2-rc.2
 # corepack 按用户缓存，dsh 用户首次用要联网下载，但实例出网是白名单
 RUN npm install -g pnpm@9.15.9
 
-COPY start.sh dsh-web-activity.mjs dsh-web-recover.mjs dsh-web-branding.mjs /opt/dsh-web/
+COPY start.sh preinstall-plugins.sh dsh-web-activity.mjs dsh-web-recover.mjs dsh-web-branding.mjs /opt/dsh-web/
 
 # 预装插件目录：start.sh 把每个子目录 add 进实例的 web profile
 COPY plugins /opt/dsh-plugins/

@@ -165,8 +165,11 @@ JupyterHub 内置 `admin` 角色——后者含 `access:servers`，能进任何�
 
 ## 预装插件
 
-镜像 `/opt/dsh-plugins/` 下的插件目录由 `start.sh` 在每个用户实例
-启动时 `dsh plugin add` 进该实例的 profile（安装记录与卸载逻辑见
-[plugins.md](plugins.md)）。当前自带 `dsh-web-sample` 示例插件：
+预装集合由 `.env` 的 `DSH_PLUGINS` 名单决定（空格分隔的目录名，
+未设置时默认 `dsh-web-sample`，显式置空表示不预装）；名单里的
+每项是镜像 `/opt/dsh-plugins/` 下的插件目录，由 `start.sh` 在每个
+用户实例启动时 `dsh plugin add` 进该实例的 profile（安装记录与
+卸载逻辑见 [plugins.md](plugins.md)）。当前自带 `dsh-web-sample`
+示例插件：
 左栏入口 + 主区面板 + 需登录的 `/api/dsh-web-sample/ping` 路由，
 作为平台插件（督办、知识库）的载体模板。

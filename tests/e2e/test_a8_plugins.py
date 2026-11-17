@@ -10,7 +10,6 @@
 
 import json
 import re
-import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -115,18 +114,17 @@ def test_client_entry_in_boot_graph(stack):
     assert PING_PATH in r.text, "client.js 没指向后端路由"
     # 服务端下发的模块必须按 __ModuleLoader__.load 工厂协议打包——
     # 在 fake loader/ctx 下执行真实下发字节，断言入口和面板真正注册
-    # （原始 CJS 会被原样下发但浏览器执行即抛错，文本断言查不出来）
+    # （原始 CJS 会被原样下发但浏览器执行即抛错，文本断言查不出来）。
+    # 在实例容器内跑（镜像自带 node），不给 e2e 加宿主机前置条件
     with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
         f.write(r.text)
         served = f.name
     try:
-        p = subprocess.run(
-            ["node", str(E2E_DIR / "client_module_cases.mjs"), served],
-            capture_output=True, text=True, timeout=30,
-        )
-        assert p.returncode == 0, (
-            f"下发模块未按模块协议执行:\n{p.stdout}\n{p.stderr}"
-        )
+        docker("cp", str(E2E_DIR / "client_module_cases.mjs"),
+               f"dsh-web-{ADMIN}:/tmp/cases.mjs")
+        docker("cp", served, f"dsh-web-{ADMIN}:/tmp/served.js")
+        docker("exec", f"dsh-web-{ADMIN}", "node",
+               "/tmp/cases.mjs", "/tmp/served.js")
     finally:
         Path(served).unlink(missing_ok=True)
 
@@ -179,3 +177,31 @@ def test_plugin_content_change_reinstalls(stack):
             " /opt/dsh-plugins/dsh-web-sample/lib/client.js",
         )
         docker("restart", f"dsh-web-{ADMIN}")
+
+
+def test_empty_plugin_list_uninstalls(stack):
+    """名单显式置空（DSH_PLUGINS=）= 不预装且按记录卸载全部——
+    默认值只在未设置时生效，空名单不能回退成样例默认。"""
+    s, _ = login(ADMIN, ADMIN_PW)
+    _open_dsh(s, ADMIN)
+    try:
+        # 在容器内以空名单直接跑预装脚本（等价于下次启动的效果；
+        # exec 环境没有 start.sh 的 DSH_HOME/HOME，显式带上——pnpm
+        # store 路径按 HOME 解析，HOME 错了 remove 会失败）
+        docker("exec", f"dsh-web-{ADMIN}", "env",
+               "DSH_PLUGINS=", "DSH_HOME=/home/dsh/.dsh",
+               "HOME=/home/dsh",
+               "sh", "/opt/dsh-web/preinstall-plugins.sh")
+        pkg = _instance_profile_pkg()
+        assert pkg is not None
+        assert "dsh-web-sample" not in json.loads(pkg).get("dependencies", {}), \
+            "空名单没有卸载样例插件"
+        out = docker("exec", f"dsh-web-{ADMIN}",
+                     "cat", "/home/dsh/.dsh/.deploy-plugins")
+        assert "dsh-web-sample" not in out, "安装记录没清掉"
+    finally:
+        # 恢复：按默认名单重装，避免影响同栈其他用例
+        docker("exec", f"dsh-web-{ADMIN}", "env",
+               "DSH_PLUGINS=dsh-web-sample", "DSH_HOME=/home/dsh/.dsh",
+               "HOME=/home/dsh",
+               "sh", "/opt/dsh-web/preinstall-plugins.sh")
