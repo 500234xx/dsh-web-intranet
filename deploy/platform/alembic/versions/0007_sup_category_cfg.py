@@ -71,7 +71,6 @@ _NEW_CFG = {
     "completion": {
         "steps": [
             {"role": "issue_leader", "kind": "approve"},
-            {"role": "principal", "kind": "read"},
         ],
         "score": True,
     },
