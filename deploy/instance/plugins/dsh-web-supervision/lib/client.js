@@ -3097,6 +3097,9 @@ function TaskDetail({ task, me, t, onChanged }) {
   const myActiveStep = allCur.find(
     (s) => s.kind !== "read" && s.status === "active" && s.approver === me?.username
   );
+  const isLastCompApprove = myActiveStep && myActiveStep.stage === "completion" && !curComp.some(
+    (s) => s.kind === "approve" && s.step_no > myActiveStep.step_no
+  );
   const myReadStep = allCur.find(
     (s) => s.kind === "read" && s.status === "active" && s.approver === me?.username
   );
@@ -3275,7 +3278,7 @@ function TaskDetail({ task, me, t, onChanged }) {
           load();
           onChanged();
         },
-        scoreRequired: detail.completion_score_required
+        scoreRequired: detail.completion_score_required && isLastCompApprove
       }
     ),
     myReadStep && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(

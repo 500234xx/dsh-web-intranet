@@ -378,6 +378,12 @@ function TaskDetail({ task, me, t, onChanged }) {
         (s) => s.kind !== 'read' && s.status === 'active' &&
             s.approver === me?.username,
     );
+    const isLastCompApprove = myActiveStep &&
+        myActiveStep.stage === 'completion' &&
+        !curComp.some(
+            (s) => s.kind === 'approve' &&
+                s.step_no > myActiveStep.step_no,
+        );
     const myReadStep = allCur.find(
         (s) => s.kind === 'read' && s.status === 'active' &&
             s.approver === me?.username,
@@ -449,7 +455,7 @@ function TaskDetail({ task, me, t, onChanged }) {
             {myActiveStep && (
                 <ApproveBox step={myActiveStep} t={t}
                     onDone={() => { load(); onChanged(); }}
-                    scoreRequired={detail.completion_score_required} />
+                    scoreRequired={detail.completion_score_required && isLastCompApprove} />
             )}
             {myReadStep && <ReadBox step={myReadStep} t={t}
                 onDone={() => { load(); onChanged(); }} />}

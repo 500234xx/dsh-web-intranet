@@ -1252,9 +1252,7 @@ def _finish_report(conn, report_id):
         return
     cfg = _completion_cfg(conn, task)
     approvers, _ = _resolve_approvers(task, cfg["approvers"])
-    if not approvers:
-        _finish_completion(conn, task["id"], "")
-        return
+    reads, _ = _resolve_approvers(task, cfg["read"])
     round_ = conn.execute(
         text(
             "SELECT COALESCE(MAX(round), 0) + 1 AS r FROM sup_steps"
@@ -1266,11 +1264,12 @@ def _finish_report(conn, report_id):
         conn, task["id"], "completion", report_id, round_,
         approvers, "approve",
     )
-    reads, _ = _resolve_approvers(task, cfg["read"])
     _insert_steps(
         conn, task["id"], "completion", report_id, round_,
         reads, "read", start_no=len(approvers) + 1,
     )
+    if not approvers:
+        _finish_completion(conn, task["id"], "")
 
 
 def _finish_completion(conn, task_id, score):
@@ -1358,17 +1357,22 @@ async def sup_step_act(step_id: int, request: Request):
                         "n": step["step_no"],
                     },
                 ).first()
-                if not nxt_exists:
-                    cfg = _completion_cfg(conn, task)
-                    if cfg["score"]:
-                        if score not in (
-                            "优秀", "良好", "合格", "未完成"
-                        ):
-                            return JSONResponse(
-                                {"error": "score required: "
-                                          "优秀/良好/合格/未完成"},
-                                400,
-                            )
+                cfg = _completion_cfg(conn, task)
+                if score and not cfg["score"]:
+                    return JSONResponse(
+                        {"error": "score not enabled "
+                                  "for this category"}, 400,
+                    )
+                if not cfg["score"] or nxt_exists:
+                    score = ""
+                elif score not in ("优秀", "良好", "合格", "未完成"):
+                    return JSONResponse(
+                        {"error": "score required: "
+                                  "优秀/良好/合格/未完成"},
+                        400,
+                    )
+            else:
+                score = ""
             conn.execute(
                 text(
                     "UPDATE sup_steps SET status = 'approved',"
@@ -1421,7 +1425,8 @@ async def sup_step_act(step_id: int, request: Request):
                     ),
                     {"i": step["task_id"]},
                 )
-            elif step["stage"] == "report" and step["report_id"]:
+            elif step["stage"] in ("report", "completion") \
+                    and step["report_id"]:
                 conn.execute(
                     text(
                         "UPDATE sup_reports SET status = 'open'"
@@ -1558,6 +1563,12 @@ def _run_report_cycle(today: datetime.date) -> dict:
                 text(
                     "SELECT id FROM sup_tasks"
                     " WHERE category_id = :c AND stage = 'active'"
+                    " AND NOT EXISTS ("
+                    "   SELECT 1 FROM sup_steps s"
+                    "   WHERE s.task_id = sup_tasks.id"
+                    "   AND s.stage = 'completion' AND s.kind = 'approve'"
+                    "   AND s.status IN ('active', 'pending')"
+                    " )"
                 ),
                 {"c": cfg["id"]},
             ).all()
@@ -1766,6 +1777,9 @@ async def sup_report_submit(report_id: int, request: Request):
                     "st": "active" if no == 1 else "pending",
                 },
             )
+        if not steps:
+            # 无审批链直接办结："已完成"照常开销项环节
+            _finish_report(conn, report_id)
     return {"ok": True, "status": new_status, "steps": len(steps)}
 
 
