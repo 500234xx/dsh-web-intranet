@@ -113,13 +113,22 @@ def org(stack):  # noqa: F811
 
 
 def test_issue_generates_per_dept(org):
-    """发起 2026-11 一期 → 每部门一份；DEPT 附表带当月进展；
+    """发起一期 → 每部门一份；DEPT 附表带当月进展；
     首章开头统计句。"""
     si = _state["insp"]
-    r = si.post(f"{SUP}/mreport/issues",
-                json={"month": "2026-11"}, timeout=30)
-    assert r.status_code == 200, r.text
-    items = si.get(f"{SUP}/mreports?month=2026-11",
+    # 期次全局唯一：从 2030-01 起顺找空月（共享库多轮跑）
+    month = None
+    for i in range(240):
+        cand = f"{2030 + i // 12}-{i % 12 + 1:02d}"
+        r = si.post(f"{SUP}/mreport/issues",
+                    json={"month": cand}, timeout=30)
+        if r.status_code == 200:
+            month = cand
+            break
+        assert r.status_code == 409, r.text
+    assert month, "no free month"
+    _state["month"] = month
+    items = si.get(f"{SUP}/mreports?month={month}",
                    timeout=15).json()["items"]
     depts = {i["dept_name"] for i in items}
     assert DEPT in depts and DEPT2 in depts
@@ -193,7 +202,8 @@ def test_head_submit_inspector_reject(org):
                      json={}, timeout=15)
     assert r.status_code == 200, r.text
     items = _state["insp"].get(
-        f"{SUP}/mreports?month=2026-11", timeout=15).json()["items"]
+        f"{SUP}/mreports?month={_state['month']}",
+        timeout=15).json()["items"]
     mine = next(i for i in items if i["id"] == rid)
     assert mine["status"] == "submitted"
     # 专责退回
@@ -220,4 +230,7 @@ def test_plan_to_task_candidates(org):
     mine = [t for t in tasks if t["code"] in codes]
     assert len(mine) == 2
     assert all(t["self_declared"] for t in mine)
-    assert all(t["assign_date"] == "2026-12-01" for t in mine)
+    y, m = (int(x) for x in _state["month"].split("-"))
+    ny, nm = (y + 1, 1) if m == 12 else (y, m + 1)
+    expect = f"{ny:04d}-{nm:02d}-01"
+    assert all(t["assign_date"] == expect for t in mine)
