@@ -242,14 +242,26 @@ def test_disable_235_only(org):
 
 def _enable_manual(si, cat_id):
     """预置类别可改：给缺 manual 来源的类别临时开手工建单
-    （dept/upload 通道属 S10/S11 票）。"""
+    （dept/upload 通道属 S10/S11 票）。改动记入 _state，由
+    _restore_manual 还原——不污染共享库。"""
     cat = next(c for c in _cats(si) if c["id"] == cat_id)
     cfg = dict(cat["config"])
     if "manual" not in cfg["sources"]:
+        _state.setdefault("manual_restore", {})[cat_id] =             cfg["sources"]
         cfg["sources"] = [*cfg["sources"], "manual"]
         r = si.patch(f"{SUP}/categories/{cat_id}",
                      json={"config": cfg}, timeout=15)
         assert r.status_code == 200, r.text
+
+
+def _restore_manual(si):
+    for cat_id, sources in _state.get("manual_restore", {}).items():
+        cat = next(c for c in _cats(si) if c["id"] == cat_id)
+        cfg = dict(cat["config"])
+        cfg["sources"] = sources
+        si.patch(f"{SUP}/categories/{cat_id}",
+                 json={"config": cfg}, timeout=15)
+    _state.pop("manual_restore", None)
 
 
 def _create(si, cat_id, dept_id, **kw):
@@ -340,14 +352,17 @@ def test_walkthrough_all_presets(org):
     if "cat_ids" not in _state:
         test_six_presets_configured(org)
         # 还原被幂等用例依赖的状态：直接重建映射即可
-    _walk(si, "周月会部署任务", org, MON, score="良好")
-    _walk(si, "年度目标任务", org, MONTH_D, score="优秀",
-          classify=["年度重点", "指标一", "要求一"],
-          assist_dept_ids=[])
-    _walk(si, '"1388"落地举措', org, QUARTER_D, score="合格",
-          classify=["板块一", "要求一", "子项一"])
-    _walk(si, '"235"落地举措', org, QUARTER_D, score="合格",
-          classify=["板块二", "要求二", "子项二"])
-    _walk(si, "月度目标任务", org, MONTH_D,
-          extra={"reflect": "本月思考"})
-    _walk(si, "领导指示批示任务", org, MON)
+    try:
+        _walk(si, "周月会部署任务", org, MON, score="良好")
+        _walk(si, "年度目标任务", org, MONTH_D, score="优秀",
+              classify=["年度重点", "指标一", "要求一"],
+              assist_dept_ids=[])
+        _walk(si, '"1388"落地举措', org, QUARTER_D, score="合格",
+              classify=["板块一", "要求一", "子项一"])
+        _walk(si, '"235"落地举措', org, QUARTER_D, score="合格",
+              classify=["板块二", "要求二", "子项二"])
+        _walk(si, "月度目标任务", org, MONTH_D,
+              extra={"reflect": "本月思考"})
+        _walk(si, "领导指示批示任务", org, MON)
+    finally:
+        _restore_manual(si)
