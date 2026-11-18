@@ -2,7 +2,7 @@
 
 sup_steps.kind：approve（卡流程）/ read（查阅——进对方待阅，
 不阻塞流转，看过后消失）。sup_tasks.score 存评分结果。
-种子类别 completion 补 read:["principal"]（主要负责人查阅）。
+种子类别 completion 配置（按 spec 预置表：审批链+评分）。
 """
 
 import json
@@ -52,7 +52,6 @@ def upgrade() -> None:
                     "completion": {
                         "approver": "issue_leader",
                         "score": True,
-                        "read": ["principal"],
                     },
                     "change": {
                         "approvers": [

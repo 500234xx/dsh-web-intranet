@@ -1434,6 +1434,20 @@ async def sup_step_act(step_id: int, request: Request):
                     ),
                     {"i": step["report_id"]},
                 )
+                # 退回作废同轮剩余 pending 步——否则 generation 的
+                # "有 pending 销项不生成"检查会让任务永远不出新期
+                conn.execute(
+                    text(
+                        "UPDATE sup_steps SET status = 'voided'"
+                        " WHERE task_id = :t AND stage = :s"
+                        " AND report_id = :r AND round = :d"
+                        " AND status = 'pending'"
+                    ),
+                    {
+                        "t": step["task_id"], "s": step["stage"],
+                        "r": step["report_id"], "d": step["round"],
+                    },
+                )
         else:
             return JSONResponse({"error": "unknown action"}, 400)
     return {"ok": True}

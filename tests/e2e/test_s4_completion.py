@@ -11,6 +11,7 @@
 - 评分/审批只认 browser 会话
 """
 
+import subprocess
 import uuid
 
 import pytest
@@ -35,6 +36,17 @@ DEPT = f"S4测试部{uuid.uuid4().hex[:4]}"
 MON, MON2 = "2026-11-16", "2026-11-23"
 
 _state = {}
+
+
+def _psql(sql):
+    """直接改库：测试-only 配置调整（无管理端点时用）。"""
+    subprocess.run(
+        [
+            "docker", "exec", "dsh-web-platform-db-1",
+            "psql", "-U", "platform", "-d", "platform", "-c", sql,
+        ],
+        check=True, capture_output=True, text=True,
+    )
 
 
 def _bsession(username):
@@ -145,10 +157,16 @@ def org(stack):  # noqa: F811
         f"{SUP}/categories", timeout=15).json()["categories"]
     cat = next(c for c in cats if c["name"] == "周月会部署任务")
     _state["cat_id"] = cat["id"]
-    # 销项配置：下达领导审批 + 评分 + 主要负责人查阅
+    # 销项配置：下达领导审批 + 评分（按 spec 预置表）
     assert cat["config"]["completion"]["score"] is True
     assert cat["config"]["completion"]["approver"] == "issue_leader"
-    assert cat["config"]["completion"]["read"] == ["principal"]
+    assert not cat["config"]["completion"].get("read")
+    # 查阅步流程覆盖：预置表不带 read，测试临时加"主要负责人查阅"
+    _psql(
+        "UPDATE sup_categories SET config = jsonb_set(config,"
+        " '{completion,read}', '[\"principal\"]')"
+        " WHERE code = 'ZYH'"
+    )
     return did
 
 
