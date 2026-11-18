@@ -836,6 +836,19 @@ def _my_dept_roles(username: str) -> set[int]:
     return {r.dept_id for r in rows}
 
 
+def _my_head_depts(username: str) -> set[int]:
+    """我是哪些部门的部门负责人（S19 月报提交入口判定）。"""
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT dept_id FROM dept_roles WHERE username = :u"
+                " AND role = 'head'"
+            ),
+            {"u": username},
+        ).all()
+    return {r.dept_id for r in rows}
+
+
 def _my_admin_depts(username: str) -> set[int]:
     """我是哪些部门的部门管理员（可落实的口径；负责人不算）。"""
     with engine.connect() as conn:
