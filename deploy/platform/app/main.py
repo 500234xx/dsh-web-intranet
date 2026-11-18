@@ -898,10 +898,10 @@ def sup_categories(request: Request):
 
 # ---------- S5：类别配置（专责自建，不改代码） ----------
 
-# 内置字段清单（spec ③"字段"节）；前四个是流程必需不能关
+# 内置字段清单（spec ③"字段"节）；FLOW_REQUIRED 是流程必需不能关
 BUILTIN_FIELDS = (
-    "交办时间", "任务内容", "牵头领导", "责任部门",
-    "完成时限", "完成情况", "完成状态", "备注",
+    "交办时间", "任务内容", "完成标准", "牵头领导", "责任部门",
+    "配合部门", "完成时限", "完成情况", "完成状态", "备注",
 )
 FLOW_REQUIRED = ("任务内容", "责任部门", "完成时限", "完成状态")
 TASK_SOURCES = ("upload", "sheet", "manual", "dept")
@@ -913,7 +913,8 @@ LEVEL_FIELDS = ("dept",)
 # 字段名 → 建任务表单字段
 FIELD_FORM = {
     "交办时间": "assign_date", "任务内容": "title",
-    "牵头领导": "lead_leader", "责任部门": "dept_id",
+    "完成标准": "accept_criteria", "牵头领导": "lead_leader",
+    "责任部门": "dept_id", "配合部门": "assist_dept_ids",
     "完成时限": "deadline", "完成情况": "progress",
     "完成状态": "status", "备注": "remark",
 }
@@ -1030,6 +1031,178 @@ def _cat_config_valid(cfg) -> str | None:
     if err:
         return err
     return None
+
+
+def _step(role, kind="approve"):
+    return {"role": role, "kind": kind}
+
+
+# ---------- S8：出厂预置六类别 ----------
+# spec ③"预置的六个类别"+"各预置类别的分类层级和特有字段"两张表。
+# 周/月/季的生成日/截止日：周一=1 周五=5；月/季 25 号生成、
+# 月末（31 自动截到当月最后一天）截止——专责可在配置面板改。
+_REQ = list(FLOW_REQUIRED)
+_COLS_ZH = [
+    "交办时间", "任务内容", "牵头领导", "责任部门",
+    "完成时限", "完成情况", "完成状态", "备注",
+]
+PRESET_CATEGORIES = [
+    {
+        "name": "周月会部署任务", "code": "ZYH",
+        "config": {
+            "columns": _COLS_ZH,
+            "required": [*_REQ, "交办时间"],
+            "sources": ["upload", "manual"],
+            "classify": [], "levels": [], "custom_fields": [],
+            "accept": {"steps": [_step("lead_leader"),
+                               _step("issue_leader")]},
+            "report": {"periods": [
+                {"period": "weekly", "gen_day": 1, "due_day": 5,
+                 "steps": [_step("dept_head"),
+                           _step("lead_leader")]},
+            ]},
+            "completion": {"steps": [_step("issue_leader")],
+                           "score": True},
+            "change": {"steps": [_step("dept_head"),
+                               _step("lead_leader"),
+                               _step("issue_leader")]},
+        },
+    },
+    {
+        "name": "年度目标任务", "code": "NDMB",
+        "config": {
+            "columns": [
+                "交办时间", "任务内容", "牵头领导", "责任部门",
+                "配合部门", "完成时限", "完成情况", "完成状态",
+            ],
+            "required": _REQ,
+            "sources": ["upload", "sheet"],
+            "classify": [],
+            "levels": [{"name": "任务名称"},
+                       {"name": "分项指标"},
+                       {"name": "工作要求"}],
+            "custom_fields": [],
+            "accept": {"steps": [_step("lead_leader"),
+                               _step("principal")]},
+            "report": {"periods": [
+                {"period": "monthly", "gen_day": 25, "due_day": 31,
+                 "steps": [_step("dept_head"),
+                           _step("lead_leader", "read")]},
+                {"period": "quarterly", "gen_day": 25, "due_day": 31,
+                 "steps": [_step("dept_head"),
+                           _step("lead_leader")]},
+            ]},
+            "completion": {"steps": [_step("principal")],
+                           "score": True},
+            "change": {"steps": [_step("dept_head"),
+                               _step("lead_leader"),
+                               _step("principal")]},
+        },
+    },
+] + [
+    {
+        "name": name, "code": code,
+        "config": {
+            "columns": [
+                "任务内容", "责任部门", "完成时限",
+                "完成情况", "完成状态",
+            ],
+            "required": _REQ,
+            "sources": ["sheet", "manual"],
+            "classify": [],
+            "levels": [{"name": "板块"},
+                       {"name": "工作要求"},
+                       {"name": "子项"}],
+            "custom_fields": [],
+            "accept": {"steps": [_step("lead_leader"),
+                               _step("principal")]},
+            "report": {"periods": [
+                {"period": "quarterly", "gen_day": 25, "due_day": 31,
+                 "steps": [_step("dept_head"),
+                           _step("lead_leader")]},
+            ]},
+            "completion": {"steps": [_step("principal")],
+                           "score": True},
+            "change": {"steps": [_step("dept_head"),
+                               _step("lead_leader"),
+                               _step("principal")]},
+        },
+    }
+    for name, code in (('"1388"落地举措', "A1388"),
+                       ('"235"落地举措', "A235"))
+] + [
+    {
+        "name": "月度目标任务", "code": "YDMB",
+        "config": {
+            "columns": [
+                "任务内容", "完成标准", "责任部门", "完成时限",
+                "完成情况", "完成状态",
+            ],
+            "required": _REQ,
+            "sources": ["upload", "dept"],
+            "classify": [],
+            "levels": [{"name": "部门", "field": "dept"}],
+            "custom_fields": [
+                {"key": "reflect", "label": "思考与提升",
+                 "type": "text"},
+            ],
+            "accept": {"steps": [_step("lead_leader"),
+                               _step("principal")]},
+            "report": {"periods": [
+                {"period": "monthly", "gen_day": 25, "due_day": 31,
+                 "steps": [_step("dept_head"),
+                           _step("lead_leader")]},
+            ]},
+            "completion": {"steps": [_step("lead_leader")],
+                           "score": False},
+            "change": {"steps": [_step("dept_head"),
+                               _step("lead_leader")]},
+        },
+    },
+    {
+        "name": "领导指示批示任务", "code": "LDZS",
+        "config": {
+            "columns": _COLS_ZH,
+            "required": [*_REQ, "交办时间"],
+            "sources": ["upload", "manual"],
+            "classify": [], "levels": [], "custom_fields": [],
+            "accept": {"steps": []},
+            "report": {"periods": [
+                {"period": "weekly", "gen_day": 1, "due_day": 5,
+                 "steps": [_step("dept_head"),
+                           _step("lead_leader", "read")]},
+            ]},
+            "completion": {"steps": [_step("dept_head"),
+                                   _step("lead_leader", "read")],
+                           "score": False},
+            "change": {"steps": [_step("dept_head"),
+                               _step("lead_leader")]},
+        },
+    },
+]
+
+
+def _seed_presets() -> int:
+    """出厂类别落库：code 或 name 已存在就跳过——重装/重启
+    不重复、不覆盖专责改过的配置。返回本次新增条数。"""
+    created = 0
+    with engine.begin() as conn:
+        for p in PRESET_CATEGORIES:
+            res = conn.execute(
+                text(
+                    "INSERT INTO sup_categories"
+                    " (name, code, enabled, config, created_at)"
+                    " SELECT :n, :c, true, :cfg, now()"
+                    " WHERE NOT EXISTS ("
+                    "   SELECT 1 FROM sup_categories"
+                    "   WHERE code = :c OR name = :n)"
+                ),
+                {"n": p["name"], "c": p["code"],
+                 "cfg": json.dumps(p["config"],
+                                   ensure_ascii=False)},
+            )
+            created += res.rowcount or 0
+    return created
 
 
 def _require_inspector(request: Request):
@@ -1220,9 +1393,15 @@ def sup_tasks(request: Request):
         ).mappings().all()
     cat_names = {c.id: c.name for c in cats}
     involved: dict[int, set[int]] = {}
+    resp_ids: dict[int, set[int]] = {}
+    assist_ids: dict[int, set[int]] = {}
     line_ppl: dict[int, set[str]] = {}
     for lr in line_rows:
         involved.setdefault(lr.task_id, set()).add(lr.dept_id)
+        if lr.kind == "assist":
+            assist_ids.setdefault(lr.task_id, set()).add(lr.dept_id)
+        else:
+            resp_ids.setdefault(lr.task_id, set()).add(lr.dept_id)
         line_ppl.setdefault(lr.task_id, set()).update(
             _line_people(lr))
     out = []
@@ -1232,7 +1411,8 @@ def sup_tasks(request: Request):
                              line_ppl.get(r.id)):
             continue
         row = _task_out(r, cat_names)
-        row["dept_ids"] = sorted(involved.get(r.id) or [])
+        row["dept_ids"] = sorted(resp_ids.get(r.id) or [])
+        row["assist_ids"] = sorted(assist_ids.get(r.id) or [])
         out.append(row)
     return {"tasks": out}
 
@@ -1518,6 +1698,7 @@ def sup_create_task(request: Request, body: dict):
         "issue_leader": _pick("issue_leader"),
         "principal": _pick("principal", org["principal"]),
         "executor": _pick("executor"),
+        "accept_criteria": _pick("accept_criteria", ""),
         "deadline": deadline,
         "progress": _pick("progress", ""),
         "status": _pick("status", "推进中"),
@@ -1545,7 +1726,9 @@ def sup_create_task(request: Request, body: dict):
         # 类别配置的必填字段在建单时强制
         for f in (cat_cfg.get("required") or []):
             k = FIELD_FORM.get(f)
-            if k and not fields.get(k):
+            v = assist_ids if k == "assist_dept_ids" \
+                else fields.get(k)
+            if k and not v:
                 return JSONResponse(
                     {"error": f"required by category: {f}"}, 400)
         # 快照落实审批链：配置改动不影响在途任务
@@ -2437,6 +2620,15 @@ async def _cycle_hook(request: Request):
     return _run_report_cycle(today)
 
 
+async def _seed_hook(request: Request):
+    """测试钩子：重跑出厂类别种子（DSH_PLATFORM_TEST_HOOKS，
+    平台管理员）。验证"重复初装不重复不覆盖"用。"""
+    _, err = _require_admin(request)
+    if err:
+        return err
+    return {"created": _seed_presets()}
+
+
 def _report_visible(task, name, inspectors, dept_admin_of,
                     involved=None, people=None) -> bool:
     return _task_visible(task, name, inspectors, dept_admin_of,
@@ -2778,6 +2970,18 @@ for prefix in ("", SERVICE_PATH):
             _cycle_hook,
             methods=["POST"],
         )
+        app.add_api_route(
+            prefix + "/api/supervision/_seed",
+            _seed_hook,
+            methods=["POST"],
+        )
+
+
+@app.on_event("startup")
+def _seed_preset_categories():
+    """初装/升级启动时补齐出厂类别（S8）。已有同名/同码
+    类别一律跳过，不覆盖专责修改。"""
+    _seed_presets()
 
 
 @app.on_event("startup")

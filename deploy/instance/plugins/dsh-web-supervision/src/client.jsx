@@ -26,8 +26,10 @@ const API = '/services/platform/api/supervision';
 const COLUMNS = [
     { key: 'assign_date', label: '交办时间' },
     { key: 'title', label: '任务内容' },
+    { key: 'accept_criteria', label: '完成标准' },
     { key: 'lead_leader', label: '牵头领导' },
     { key: 'dept_name', label: '责任部门' },
+    { key: 'assist_depts', label: '配合部门' },
     { key: 'deadline', label: '完成时限' },
     { key: 'progress', label: '完成情况' },
     { key: 'status', label: '完成状态' },
@@ -806,10 +808,15 @@ function TaskTable({ tasks, deptNames, me, t, onChanged, cat }) {
     const columns = useMemo(
         () => [
             ...cols.map((c) =>
-                col.accessor((r) => (c.key === 'dept_name'
-                    ? (r.dept_ids || [r.dept_id])
-                        .map((d) => deptNames[d] || d).join('、')
-                    : r[c.key]), { id: c.key, header: c.label })),
+                col.accessor((r) => {
+                    if (c.key === 'dept_name')
+                        return (r.dept_ids?.length ? r.dept_ids : [r.dept_id])
+                            .map((d) => deptNames[d] || d).join('、');
+                    if (c.key === 'assist_depts')
+                        return (r.assist_ids || [])
+                            .map((d) => deptNames[d] || d).join('、');
+                    return r[c.key];
+                }, { id: c.key, header: c.label })),
             // 自定义字段在任务表里也是列，值在 task.extra[key]
             ...customFields.map((f) =>
                 col.accessor((r) => r.extra?.[f.key] ?? '', { id: `extra.${f.key}`, header: f.label })),
