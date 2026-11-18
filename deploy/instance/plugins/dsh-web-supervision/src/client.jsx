@@ -243,6 +243,9 @@ function CreateDrawer({ t, categories, onClose, onCreated, me, deptNames: deptNa
     const submit = async () => {
         setBusy(true); setErr(null);
         try {
+            if (declaring && resp.length !== 1) {
+                throw new Error(t('declOneDept'));
+            }
             const body = { ...form };
             if (allDepts) {
                 body.all_depts = true;
@@ -276,7 +279,8 @@ function CreateDrawer({ t, categories, onClose, onCreated, me, deptNames: deptNa
     };
     return (
         <div style={ST.drawer} data-testid="sup-drawer">
-            <h3 style={{ marginTop: 0 }}>{t('createTask')}</h3>
+            <h3 style={{ marginTop: 0 }}>
+                {declaring ? t('declareTask') : t('createTask')}</h3>
             <Field label={t('category')}>
                 <select style={ST.input} value={form.category_id} onChange={set('category_id')}>
                     {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -321,7 +325,7 @@ function CreateDrawer({ t, categories, onClose, onCreated, me, deptNames: deptNa
                     ))}
                 </div>
             </Field>
-            {single && (
+            {single && !declaring && (
                 <>
                     <Field label={t('deptAdmin')}><input style={ST.input} value={form.dept_admin} onChange={set('dept_admin')} /></Field>
                     <Field label={t('deptHead')}><input style={ST.input} value={form.dept_head} onChange={set('dept_head')} /></Field>
@@ -356,7 +360,9 @@ function CreateDrawer({ t, categories, onClose, onCreated, me, deptNames: deptNa
                 </Field>
             )}
             <Field label={t('issueLeader')}><Input style={ST.input} value={form.issue_leader} onChange={set('issue_leader')} /></Field>
-            <Field label={t('principal')}><Input style={ST.input} value={form.principal} onChange={set('principal')} /></Field>
+            {!declaring && (
+                <Field label={t('principal')}><Input style={ST.input} value={form.principal} onChange={set('principal')} /></Field>
+            )}
             <Field label={t('deadline')}><input type="date" style={ST.input} value={form.deadline} onChange={set('deadline')} /></Field>
             {show('完成情况') && <Field label={t('progress') + star('完成情况')}><Input style={ST.input} value={form.progress} onChange={set('progress')} data-testid="sup-create-progress" /></Field>}
             {show('备注') && <Field label={t('remark') + star('备注')}><Input style={ST.input} value={form.remark} onChange={set('remark')} /></Field>}
@@ -946,6 +952,8 @@ function TaskTable({ tasks, deptNames, me, t, onChanged, cat }) {
         () => [
             ...cols.map((c) =>
                 col.accessor((r) => {
+                    if (c.key === 'title')
+                        return r; // cell 渲染里拼徽标
                     if (c.key === 'dept_name')
                         return (r.dept_ids?.length ? r.dept_ids : [r.dept_id])
                             .map((d) => deptNames[d] || d).join('、');
@@ -953,7 +961,26 @@ function TaskTable({ tasks, deptNames, me, t, onChanged, cat }) {
                         return (r.assist_ids || [])
                             .map((d) => deptNames[d] || d).join('、');
                     return r[c.key];
-                }, { id: c.key, header: c.label })),
+                }, {
+                    id: c.key, header: c.label,
+                    cell: c.key === 'title'
+                        ? (info) => {
+                            const tk = info.getValue();
+                            return <>
+                                {tk.title}
+                                {tk.included === false && (
+                                    <span data-testid={`sup-notinc-${tk.id}`}
+                                        style={{ marginLeft: 6, fontSize: 11,
+                                            color: '#cf222e', border:
+                                            '1px solid #cf222e',
+                                            borderRadius: 4,
+                                            padding: '0 4px' }}>
+                                        {t('notIncluded')}</span>
+                                )}
+                            </>;
+                        }
+                        : undefined,
+                })),
             // 自定义字段在任务表里也是列，值在 task.extra[key]
             ...customFields.map((f) =>
                 col.accessor((r) => r.extra?.[f.key] ?? '', { id: `extra.${f.key}`, header: f.label })),
@@ -1606,6 +1633,7 @@ export function apply(ctx) {
             uncategorized: '未分类', filterLabel: '筛选',
             allDepts: '各部门', assistDepts: '配合部门',
             declareTask: '部门申报', notIncluded: '未纳入督办',
+            declOneDept: '申报须且只能选一个责任部门',
             includeInSup: '纳入督办',
             assistDept: '配合', assistNote: '补充进展',
             assistNotePh: '补充本部门进展（不走审批）',

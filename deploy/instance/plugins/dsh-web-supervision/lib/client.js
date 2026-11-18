@@ -2956,6 +2956,9 @@ function CreateDrawer({ t, categories, onClose, onCreated, me, deptNames: deptNa
     setBusy(true);
     setErr(null);
     try {
+      if (declaring && resp.length !== 1) {
+        throw new Error(t("declOneDept"));
+      }
       const body = { ...form };
       if (allDepts) {
         body.all_depts = true;
@@ -2990,7 +2993,7 @@ function CreateDrawer({ t, categories, onClose, onCreated, me, deptNames: deptNa
     }
   };
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: ST.drawer, "data-testid": "sup-drawer", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", { style: { marginTop: 0 }, children: t("createTask") }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", { style: { marginTop: 0 }, children: declaring ? t("declareTask") : t("createTask") }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("category"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", { style: ST.input, value: form.category_id, onChange: set("category_id"), children: categories.map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: c.id, children: c.name }, c.id)) }) }),
     show("\u4EA4\u529E\u65F6\u95F4") && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("assignDate") + star("\u4EA4\u529E\u65F6\u95F4"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "date", style: ST.input, value: form.assign_date, onChange: set("assign_date") }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("title"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", { style: { ...ST.input, minHeight: 60 }, value: form.title, onChange: set("title") }) }),
@@ -3035,7 +3038,7 @@ function CreateDrawer({ t, categories, onClose, onCreated, me, deptNames: deptNa
         d.name
       ] }, d.id))
     ] }) }),
-    single && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+    single && !declaring && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("deptAdmin"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { style: ST.input, value: form.dept_admin, onChange: set("dept_admin") }) }),
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("deptHead"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { style: ST.input, value: form.dept_head, onChange: set("dept_head") }) }),
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("leadLeader"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { style: ST.input, value: form.lead_leader, onChange: set("lead_leader") }) })
@@ -3073,7 +3076,7 @@ function CreateDrawer({ t, categories, onClose, onCreated, me, deptNames: deptNa
       d.name
     ] }, d.id)) }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("issueLeader"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.issue_leader, onChange: set("issue_leader") }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("principal"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.principal, onChange: set("principal") }) }),
+    !declaring && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("principal"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.principal, onChange: set("principal") }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("deadline"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "date", style: ST.input, value: form.deadline, onChange: set("deadline") }) }),
     show("\u5B8C\u6210\u60C5\u51B5") && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("progress") + star("\u5B8C\u6210\u60C5\u51B5"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.progress, onChange: set("progress"), "data-testid": "sup-create-progress" }) }),
     show("\u5907\u6CE8") && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("remark") + star("\u5907\u6CE8"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.remark, onChange: set("remark") }) }),
@@ -3922,12 +3925,38 @@ function TaskTable({ tasks, deptNames, me, t, onChanged, cat }) {
   const columns = (0, import_react.useMemo)(
     () => [
       ...cols.map((c) => col.accessor((r) => {
+        if (c.key === "title")
+          return r;
         if (c.key === "dept_name")
           return (r.dept_ids?.length ? r.dept_ids : [r.dept_id]).map((d) => deptNames[d] || d).join("\u3001");
         if (c.key === "assist_depts")
           return (r.assist_ids || []).map((d) => deptNames[d] || d).join("\u3001");
         return r[c.key];
-      }, { id: c.key, header: c.label })),
+      }, {
+        id: c.key,
+        header: c.label,
+        cell: c.key === "title" ? (info) => {
+          const tk = info.getValue();
+          return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+            tk.title,
+            tk.included === false && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+              "span",
+              {
+                "data-testid": `sup-notinc-${tk.id}`,
+                style: {
+                  marginLeft: 6,
+                  fontSize: 11,
+                  color: "#cf222e",
+                  border: "1px solid #cf222e",
+                  borderRadius: 4,
+                  padding: "0 4px"
+                },
+                children: t("notIncluded")
+              }
+            )
+          ] });
+        } : void 0
+      })),
       // 自定义字段在任务表里也是列，值在 task.extra[key]
       ...customFields.map((f) => col.accessor((r) => r.extra?.[f.key] ?? "", { id: `extra.${f.key}`, header: f.label }))
     ],
@@ -4906,6 +4935,7 @@ function apply(ctx) {
       assistDepts: "\u914D\u5408\u90E8\u95E8",
       declareTask: "\u90E8\u95E8\u7533\u62A5",
       notIncluded: "\u672A\u7EB3\u5165\u7763\u529E",
+      declOneDept: "\u7533\u62A5\u987B\u4E14\u53EA\u80FD\u9009\u4E00\u4E2A\u8D23\u4EFB\u90E8\u95E8",
       includeInSup: "\u7EB3\u5165\u7763\u529E",
       assistDept: "\u914D\u5408",
       assistNote: "\u8865\u5145\u8FDB\u5C55",
