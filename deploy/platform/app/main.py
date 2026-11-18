@@ -2615,11 +2615,8 @@ async def sup_step_act(step_id: int, request: Request):
     return {"ok": True}
 
 
-def sup_todos(request: Request):
-    """我的待办：待我落实的任务 + 当前轮到我审批的步骤。"""
-    name, err = _require_user(request)
-    if err:
-        return err
+def _my_todos(name: str) -> list[dict]:
+    """我的待办清单：待落实 + 待填报 + 待审批/待阅步骤。"""
     dept_admin_of = _my_admin_depts(name)
     with engine.connect() as conn:
         fills = conn.execute(
@@ -2689,8 +2686,130 @@ def sup_todos(request: Request):
         }
         for s in steps
     ]
-    return {"todos": todos}
+    return todos
 
+
+def sup_todos(request: Request):
+    """我的待办：待我落实的任务 + 当前轮到我审批的步骤。"""
+    name, err = _require_user(request)
+    if err:
+        return err
+    return {"todos": _my_todos(name)}
+
+
+
+# ---------- S13：顶部总览数字 ----------
+
+
+def _safe_date(v):
+    try:
+        return datetime.date.fromisoformat(str(v)[:10])
+    except (TypeError, ValueError):
+        return None
+
+
+def sup_stats(request: Request):
+    """顶部数字（S13）：当前用户可见范围统计，未纳入督办
+    （included=false）一律不计。计数由后端算，筛选 id 集返回
+    给前端做点击过滤；各启用类别给本期上报率。"""
+    name, err = _require_user(request)
+    if err:
+        return err
+    today = datetime.date.today()
+    week_end = today + datetime.timedelta(
+        days=6 - today.weekday())
+    month_end = today.replace(day=_cal.monthrange(
+        today.year, today.month)[1])
+    inspectors = _inspectors()
+    dept_admin_of = _my_dept_roles(name)
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text("SELECT * FROM sup_tasks WHERE included")
+        ).mappings().all()
+        line_rows = conn.execute(
+            text(
+                "SELECT task_id, dept_id, kind, executor, dept_admin,"
+                " dept_head, lead_leader FROM sup_task_depts"
+            )
+        ).mappings().all()
+        reps = conn.execute(
+            text(
+                "SELECT task_id, dept_id, status, period_kind,"
+                " period_start FROM sup_reports"
+            )
+        ).mappings().all()
+    involved, line_ppl = {}, {}
+    for lr in line_rows:
+        involved.setdefault(lr["task_id"], set()).add(lr["dept_id"])
+        line_ppl.setdefault(lr["task_id"], set()).update(
+            _line_people(lr))
+    vis = {
+        r["id"] for r in rows
+        if _task_visible(r, name, inspectors, dept_admin_of,
+                         involved.get(r["id"]), line_ppl.get(r["id"]))
+    }
+    active = due_week = due_month = overdue = 0
+    for r in rows:
+        if r["id"] not in vis or r["stage"] == "archived":
+            continue
+        active += 1
+        dl = _safe_date(r["deadline"])
+        if not dl:
+            continue
+        if dl < today:
+            overdue += 1
+        elif dl <= week_end:
+            due_week += 1
+        if dl <= month_end:
+            due_month += 1
+    # 本周应办：open 填报 period_end 落在本周内
+    due_ids = set()
+    for rp in reps:
+        if rp["task_id"] in vis and rp["status"] == "open" \
+                and rp["period_kind"] != "import" \
+                and _safe_date(rp["period_start"]) \
+                and _safe_date(rp["period_start"]) <= week_end:
+            due_ids.add(rp["task_id"])
+    # 待办/待阅：与 sup_todos 同一口径（不计 included=false 任务）
+    todos = _my_todos(name)
+    todo_ids, read_ids = set(), set()
+    for td in todos:
+        if td["task_id"] not in vis:
+            continue
+        (read_ids if td["kind"] == "read" else todo_ids).add(
+            td["task_id"])
+    # 本期上报率：各责任线最新一期填报（非 import），
+    # 已提交(flow/done)/全部
+    latest, rates = {}, {}
+    for rp in reps:
+        if rp["task_id"] not in vis or rp["period_kind"] == "import":
+            continue
+        k = (rp["task_id"], rp["dept_id"])
+        if k not in latest or rp["period_start"] > latest[k][0]:
+            latest[k] = (rp["period_start"], rp["status"],
+                         rp["task_id"])
+    cat_of = {r["id"]: r["category_id"] for r in rows}
+    for _k, (_ps, st, tid) in latest.items():
+        c = rates.setdefault(cat_of.get(tid), [0, 0])
+        c[1] += 1
+        if st in ("flow", "done"):
+            c[0] += 1
+    return {
+        "counts": {
+            "active": active, "due_week": due_week,
+            "due_month": due_month, "overdue": overdue,
+            "due": len(due_ids),
+            "todo": len(todo_ids), "read": len(read_ids),
+        },
+        "ids": {
+            "due": sorted(due_ids), "todo": sorted(todo_ids),
+            "read": sorted(read_ids),
+        },
+        "rates": {
+            str(k): {"reported": v[0], "total": v[1]}
+            for k, v in rates.items() if k is not None
+        },
+    }
 
 
 # ---------- S11：台账导入（规整→智能体候选→确认入库） ----------
@@ -3506,6 +3625,9 @@ for prefix in ("", SERVICE_PATH):
     # S2 落实生效：待办查询两种身份都可；落实/审批必须 browser
     app.add_api_route(
         prefix + "/api/supervision/todos", sup_todos, methods=["GET"]
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/stats", sup_stats, methods=["GET"]
     )
     app.add_api_route(
         prefix + "/api/supervision/tasks/{task_id}/accept",

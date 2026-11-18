@@ -2844,6 +2844,7 @@ var ST = {
     padding: 16,
     overflowY: "auto"
   },
+  input2: { padding: "4px 6px", border: "1px solid var(--border-color,#d0d7de)", borderRadius: 6 },
   field: { marginBottom: 10 },
   label: { display: "block", fontSize: 12, marginBottom: 4, color: "var(--fg-muted,#666)" },
   input: { width: "100%", padding: "6px 8px", border: "1px solid var(--border-color,#d0d7de)", borderRadius: 6, boxSizing: "border-box" },
@@ -4131,7 +4132,7 @@ function CustomInput({ fd, value, onChange, deptNames, orgUsers, filter, testid 
     }
   );
 }
-function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, onChanged }) {
+function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, rate, onChanged }) {
   const [folded, setFolded] = (0, import_react.useState)(false);
   const [importOpen, setImportOpen] = (0, import_react.useState)(false);
   const [lvF, setLvF] = (0, import_react.useState)({});
@@ -4163,6 +4164,20 @@ function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, onChanged }) {
         tasks.length,
         ")"
       ] }),
+      rate && rate.total > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+        "span",
+        {
+          style: { color: "var(--fg-muted,#888)", fontSize: 12, fontWeight: 400 },
+          "data-testid": `sup-rate-${cat.id}`,
+          children: [
+            t("reportRate"),
+            " ",
+            rate.reported,
+            "/",
+            rate.total
+          ]
+        }
+      ),
       me?.inspector && (cat.config?.sources || []).some((x) => x === "sheet" || x === "upload") && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
         import_dsh_client_ui_primitives.Button,
         {
@@ -4487,6 +4502,25 @@ function ImportDrawer({ t, cat, onClose, onDone }) {
     err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { "data-testid": "sup-import-err", style: { color: "#cf222e", marginTop: 8 }, children: err })
   ] });
 }
+function applyFilters(tasks, statF, stats, fDept, fStatus) {
+  const today = /* @__PURE__ */ new Date();
+  const iso = (d) => d.toISOString().slice(0, 10);
+  const weekEnd = new Date(today);
+  weekEnd.setDate(today.getDate() + (6 - (today.getDay() + 6) % 7));
+  const monthEnd = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+  const ids = stats?.ids || {};
+  return tasks.filter((tk) => {
+    if (statF === "active" && tk.stage === "archived") return false;
+    if (statF === "due" && !(tk.deadline >= iso(today) && tk.deadline <= iso(weekEnd))) return false;
+    if (statF === "overdue" && !(tk.deadline < iso(today) && tk.stage !== "archived")) return false;
+    if (statF === "duer" && !(ids.due || []).includes(tk.id)) return false;
+    if (statF === "todo" && !(ids.todo || []).includes(tk.id)) return false;
+    if (statF === "read" && !(ids.read || []).includes(tk.id)) return false;
+    if (fDept && !(tk.dept_ids || [tk.dept_id]).map(String).includes(fDept)) return false;
+    if (fStatus && tk.stage !== fStatus) return false;
+    return true;
+  });
+}
 function Panel({ t }) {
   const [cats, setCats] = (0, import_react.useState)(null);
   const [tasks, setTasks] = (0, import_react.useState)(null);
@@ -4497,6 +4531,12 @@ function Panel({ t }) {
   const [drawer, setDrawer] = (0, import_react.useState)(false);
   const [catAdmin, setCatAdmin] = (0, import_react.useState)(false);
   const [login, setLogin] = (0, import_react.useState)(null);
+  const [stats, setStats] = (0, import_react.useState)(null);
+  const [statF, setStatF] = (0, import_react.useState)(null);
+  const [fCat, setFCat] = (0, import_react.useState)("");
+  const [fDept, setFDept] = (0, import_react.useState)("");
+  const [fStatus, setFStatus] = (0, import_react.useState)("");
+  const [picked, setPicked] = (0, import_react.useState)([]);
   const load = () => {
     api("/categories").then((b) => setCats(b.categories)).catch((e) => e.loginUrl && setLogin(e.loginUrl));
     api("/tasks").then((b) => setTasks(b.tasks)).catch(() => {
@@ -4505,6 +4545,9 @@ function Panel({ t }) {
     });
     api("/todos").then((b) => setTodos(b.todos)).catch(() => {
     });
+    api("/stats").then(setStats).catch(() => {
+    });
+    setPicked([]);
   };
   (0, import_react.useEffect)(load, []);
   (0, import_react.useEffect)(() => {
@@ -4538,9 +4581,128 @@ function Panel({ t }) {
         (me?.inspector || me?.dept_admin_of?.length > 0 && cats.some((c) => c.enabled && (c.config?.sources || []).includes("dept"))) && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "primary", onClick: () => setDrawer(true), "data-testid": "sup-create", children: me?.inspector ? t("createTask") : t("declareTask") })
       ] })
     ] }),
+    stats && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      "div",
+      {
+        style: { display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap" },
+        "data-testid": "sup-stats",
+        children: [
+          ["active", t("stActive"), stats.counts.active],
+          ["due", t("stDue"), `${stats.counts.due_week}/${stats.counts.due_month}`],
+          ["overdue", t("stOverdue"), stats.counts.overdue],
+          ["duer", t("stDueReport"), stats.counts.due],
+          ["todo", t("stTodo"), stats.counts.todo],
+          ["read", t("stRead"), stats.counts.read]
+        ].map(([k, label, n]) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+          "button",
+          {
+            type: "button",
+            "data-testid": `sup-stat-${k}`,
+            onClick: () => setStatF(statF === k ? null : k),
+            style: {
+              ...ST.btn,
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              minWidth: 72,
+              padding: "6px 12px",
+              borderColor: statF === k ? "var(--accent,#0969da)" : void 0,
+              fontWeight: statF === k ? 700 : 400
+            },
+            children: [
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { fontSize: 18 }, children: n }),
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { fontSize: 11, color: "var(--fg-muted,#666)" }, children: label })
+            ]
+          },
+          k
+        ))
+      }
+    ),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+      "div",
+      {
+        style: { display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap" },
+        "data-testid": "sup-filters",
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+            "select",
+            {
+              style: ST.input2,
+              "data-testid": "sup-f-cat",
+              value: fCat,
+              onChange: (e) => setFCat(e.target.value),
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "", children: t("allCats") }),
+                cats.map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: c.id, children: c.name }, c.id))
+              ]
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+            "select",
+            {
+              style: ST.input2,
+              "data-testid": "sup-f-dept",
+              value: fDept,
+              onChange: (e) => setFDept(e.target.value),
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "", children: t("allDepts") }),
+                Object.entries(deptNames).map(([id, n]) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: id, children: n }, id))
+              ]
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+            "select",
+            {
+              style: ST.input2,
+              "data-testid": "sup-f-status",
+              value: fStatus,
+              onChange: (e) => setFStatus(e.target.value),
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "", children: t("allStatus") }),
+                Object.entries(STAGE_NAMES).map(([k, v]) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: k, children: v }, k))
+              ]
+            }
+          )
+        ]
+      }
+    ),
     todos && todos.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: ST.todo, "data-testid": "sup-todos", children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: t("myTodos") }),
+      picked.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+        import_dsh_client_ui_primitives.Button,
+        {
+          variant: "primary",
+          "data-testid": "sup-batch-approve",
+          onClick: async () => {
+            for (const id of picked) {
+              await api(`/steps/${id}`, {
+                method: "POST",
+                body: JSON.stringify({ action: "approve" })
+              }).catch(() => {
+              });
+            }
+            load();
+          },
+          children: [
+            t("batchApprove"),
+            "\uFF08",
+            picked.length,
+            "\uFF09"
+          ]
+        }
+      ),
       todos.map((td, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": `sup-todo-${td.kind}-${td.report_id || td.step_id || td.task_id}`, children: [
+        td.step_id && td.kind !== "read" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          "input",
+          {
+            type: "checkbox",
+            "data-testid": `sup-todo-check-${td.step_id}`,
+            checked: picked.includes(td.step_id),
+            onChange: () => setPicked(
+              picked.includes(td.step_id) ? picked.filter((x) => x !== td.step_id) : [...picked, td.step_id]
+            )
+          }
+        ),
         "[",
         {
           accept_fill: t("todoFill"),
@@ -4564,7 +4726,7 @@ function Panel({ t }) {
         ] }) : null
       ] }, i))
     ] }),
-    cats.map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+    cats.filter((c) => !fCat || String(c.id) === fCat).map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
       CategoryBlock,
       {
         cat: c,
@@ -4572,7 +4734,14 @@ function Panel({ t }) {
         orgUsers,
         me,
         t,
-        tasks: tasks.filter((x) => x.category_id === c.id),
+        tasks: applyFilters(
+          tasks.filter((x) => x.category_id === c.id),
+          statF,
+          stats,
+          fDept,
+          fStatus
+        ),
+        rate: stats?.rates?.[c.id],
         onChanged: load
       },
       c.id
@@ -5141,6 +5310,16 @@ function apply(ctx) {
       panel: "\u7763\u529E",
       loading: "\u52A0\u8F7D\u4E2D\u2026",
       createTask: "\u65B0\u5EFA\u4EFB\u52A1",
+      stActive: "\u5728\u529E",
+      stDue: "\u5230\u671F(\u5468/\u6708)",
+      stOverdue: "\u8D85\u671F",
+      stDueReport: "\u672C\u5468\u5E94\u529E",
+      stTodo: "\u5F85\u529E",
+      stRead: "\u5F85\u9605",
+      allCats: "\u5168\u90E8\u7C7B\u522B",
+      allStatus: "\u5168\u90E8\u72B6\u6001",
+      batchApprove: "\u6279\u91CF\u901A\u8FC7",
+      reportRate: "\u672C\u671F\u4E0A\u62A5",
       importLedger: "\u53F0\u8D26\u5BFC\u5165",
       importDoc: "\u6587\u4EF6\u8BC6\u522B",
       pickXlsx: "\u9009\u62E9 Excel \u53F0\u8D26",
@@ -5274,6 +5453,16 @@ function apply(ctx) {
       panel: "Supervision",
       loading: "Loading\u2026",
       createTask: "New task",
+      stActive: "Active",
+      stDue: "Due(w/m)",
+      stOverdue: "Overdue",
+      stDueReport: "Due this week",
+      stTodo: "To-do",
+      stRead: "To-read",
+      allCats: "All categories",
+      allStatus: "All states",
+      batchApprove: "Approve all",
+      reportRate: "Reported",
       importLedger: "Ledger import",
       importDoc: "File import",
       pickXlsx: "Pick xlsx ledger",
@@ -5401,6 +5590,42 @@ function apply(ctx) {
     }
   });
   const t = ctx.locale.bind(NS);
+  function SideBadge() {
+    const [n, setN] = (0, import_react.useState)(0);
+    (0, import_react.useEffect)(() => {
+      let alive = true;
+      const poll = () => fetch("api/dsh-web-supervision/todos", {
+        credentials: "same-origin"
+      }).then((r) => r.ok ? r.json() : null).then((b) => {
+        if (alive && b) setN((b.todos || []).length);
+      }).catch(() => {
+      });
+      poll();
+      const iv = setInterval(poll, 2e4);
+      return () => {
+        alive = false;
+        clearInterval(iv);
+      };
+    }, []);
+    if (!n) return null;
+    return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { "data-testid": "sup-badge", style: {
+      marginLeft: 4,
+      minWidth: 16,
+      padding: "0 4px",
+      borderRadius: 8,
+      background: "#cf222e",
+      color: "#fff",
+      fontSize: 11,
+      textAlign: "center"
+    }, children: n });
+  }
+  ctx.slots.inject(
+    "sidebar.toggle.badge",
+    () => ctx.slots.register(
+      { name: "sidebar.toggle.badge", id: `${PANEL_ID}-badge` },
+      SideBadge
+    )
+  );
   ctx.slots.register(
     { name: "main", key: PANEL_ID, locale: NS, inject: () => ({ t }) },
     Panel

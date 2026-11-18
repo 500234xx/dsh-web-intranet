@@ -18,6 +18,7 @@ const ROUTES = [
     // 平台侧详情是 /tasks/<id>；fetch 路由只能精确匹配，走 ?id=
     ['/api/dsh-web-supervision/task', ['GET'], '/api/supervision/tasks/'],
     ['/api/dsh-web-supervision/todos', ['GET'], '/api/supervision/todos'],
+    ['/api/dsh-web-supervision/stats', ['GET'], '/api/supervision/stats'],
     ['/api/dsh-web-supervision/reports', ['GET'], '/api/supervision/reports'],
     ['/api/dsh-web-supervision/report', ['GET'], '/api/supervision/reports/'],
     // 审批动作也代理（?id=）：平台对实例身份一律 403，这条链路

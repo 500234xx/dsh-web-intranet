@@ -129,6 +129,7 @@ const ST = {
         boxShadow: '-4px 0 16px rgba(0,0,0,.12)', zIndex: 1000,
         padding: 16, overflowY: 'auto',
     },
+    input2: { padding: '4px 6px', border: '1px solid var(--border-color,#d0d7de)', borderRadius: 6 },
     field: { marginBottom: 10 },
     label: { display: 'block', fontSize: 12, marginBottom: 4, color: 'var(--fg-muted,#666)' },
     input: { width: '100%', padding: '6px 8px', border: '1px solid var(--border-color,#d0d7de)', borderRadius: 6, boxSizing: 'border-box' },
@@ -1115,7 +1116,7 @@ function CustomInput({ fd, value, onChange, deptNames, orgUsers, filter, testid 
     );
 }
 
-function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, onChanged }) {
+function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, rate, onChanged }) {
     const [folded, setFolded] = useState(false);
     const [importOpen, setImportOpen] = useState(false);
     const [lvF, setLvF] = useState({});
@@ -1142,6 +1143,12 @@ function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, onChanged }) {
                 <span>{folded ? '▸' : '▾'}</span>
                 <span>{cat.name}</span>
                 <span style={{ color: 'var(--fg-muted,#888)', fontWeight: 400 }}>({filtered.length}/{tasks.length})</span>
+                {rate && rate.total > 0 && (
+                    <span style={{ color: 'var(--fg-muted,#888)', fontSize: 12, fontWeight: 400 }}
+                        data-testid={`sup-rate-${cat.id}`}>
+                        {t('reportRate')} {rate.reported}/{rate.total}
+                    </span>
+                )}
                 {me?.inspector && (cat.config?.sources || [])
                     .some((x) => x === 'sheet' || x === 'upload') && (
                     <Button variant="outline" data-testid={`sup-import-btn-${cat.id}`}
@@ -1395,6 +1402,27 @@ function ImportDrawer({ t, cat, onClose, onDone }) {
     );
 }
 
+// S13 顶部数字点击过滤：口径与后端 sup_stats 一致
+function applyFilters(tasks, statF, stats, fDept, fStatus) {
+    const today = new Date();
+    const iso = (d) => d.toISOString().slice(0, 10);
+    const weekEnd = new Date(today);
+    weekEnd.setDate(today.getDate() + (6 - ((today.getDay() + 6) % 7)));
+    const monthEnd = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+    const ids = stats?.ids || {};
+    return tasks.filter((tk) => {
+        if (statF === 'active' && tk.stage === 'archived') return false;
+        if (statF === 'due' && !(tk.deadline >= iso(today) && tk.deadline <= iso(weekEnd))) return false;
+        if (statF === 'overdue' && !(tk.deadline < iso(today) && tk.stage !== 'archived')) return false;
+        if (statF === 'duer' && !(ids.due || []).includes(tk.id)) return false;
+        if (statF === 'todo' && !(ids.todo || []).includes(tk.id)) return false;
+        if (statF === 'read' && !(ids.read || []).includes(tk.id)) return false;
+        if (fDept && !(tk.dept_ids || [tk.dept_id]).map(String).includes(fDept)) return false;
+        if (fStatus && tk.stage !== fStatus) return false;
+        return true;
+    });
+}
+
 function Panel({ t }) {
     const [cats, setCats] = useState(null);
     const [tasks, setTasks] = useState(null);
@@ -1405,11 +1433,19 @@ function Panel({ t }) {
     const [drawer, setDrawer] = useState(false);
     const [catAdmin, setCatAdmin] = useState(false);
     const [login, setLogin] = useState(null);
+    const [stats, setStats] = useState(null);
+    const [statF, setStatF] = useState(null);
+    const [fCat, setFCat] = useState('');
+    const [fDept, setFDept] = useState('');
+    const [fStatus, setFStatus] = useState('');
+    const [picked, setPicked] = useState([]);
     const load = () => {
         api('/categories').then((b) => setCats(b.categories)).catch((e) => e.loginUrl && setLogin(e.loginUrl));
         api('/tasks').then((b) => setTasks(b.tasks)).catch(() => {});
         api('/me').then((b) => setMe(b)).catch(() => {});
         api('/todos').then((b) => setTodos(b.todos)).catch(() => {});
+        api('/stats').then(setStats).catch(() => {});
+        setPicked([]);
     };
     useEffect(load, []);
     // 部门名展示 + 人员型自定义字段候选：走插件宿主代理（实例令牌），
@@ -1451,11 +1487,80 @@ function Panel({ t }) {
                     {(me?.inspector || (me?.dept_admin_of?.length > 0 && cats.some((c) => c.enabled && (c.config?.sources || []).includes('dept')))) && <Button variant="primary" onClick={() => setDrawer(true)} data-testid="sup-create">{me?.inspector ? t('createTask') : t('declareTask')}</Button>}
                 </div>
             </div>
+            {stats && (
+                <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}
+                    data-testid="sup-stats">
+                    {[
+                        ['active', t('stActive'), stats.counts.active],
+                        ['due', t('stDue'), `${stats.counts.due_week}/${stats.counts.due_month}`],
+                        ['overdue', t('stOverdue'), stats.counts.overdue],
+                        ['duer', t('stDueReport'), stats.counts.due],
+                        ['todo', t('stTodo'), stats.counts.todo],
+                        ['read', t('stRead'), stats.counts.read],
+                    ].map(([k, label, n]) => (
+                        <button key={k} type="button"
+                            data-testid={`sup-stat-${k}`}
+                            onClick={() => setStatF(statF === k ? null : k)}
+                            style={{
+                                ...ST.btn, display: 'flex', flexDirection: 'column',
+                                alignItems: 'center', minWidth: 72, padding: '6px 12px',
+                                borderColor: statF === k ? 'var(--accent,#0969da)' : undefined,
+                                fontWeight: statF === k ? 700 : 400,
+                            }}>
+                            <span style={{ fontSize: 18 }}>{n}</span>
+                            <span style={{ fontSize: 11, color: 'var(--fg-muted,#666)' }}>{label}</span>
+                        </button>
+                    ))}
+                </div>
+            )}
+            <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}
+                data-testid="sup-filters">
+                <select style={ST.input2} data-testid="sup-f-cat" value={fCat}
+                    onChange={(e) => setFCat(e.target.value)}>
+                    <option value="">{t('allCats')}</option>
+                    {cats.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+                <select style={ST.input2} data-testid="sup-f-dept" value={fDept}
+                    onChange={(e) => setFDept(e.target.value)}>
+                    <option value="">{t('allDepts')}</option>
+                    {Object.entries(deptNames).map(([id, n]) => (
+                        <option key={id} value={id}>{n}</option>))}
+                </select>
+                <select style={ST.input2} data-testid="sup-f-status" value={fStatus}
+                    onChange={(e) => setFStatus(e.target.value)}>
+                    <option value="">{t('allStatus')}</option>
+                    {Object.entries(STAGE_NAMES).map(([k, v]) => (
+                        <option key={k} value={k}>{v}</option>))}
+                </select>
+            </div>
             {todos && todos.length > 0 && (
                 <div style={ST.todo} data-testid="sup-todos">
                     <b>{t('myTodos')}</b>
+                    {picked.length > 0 && (
+                        <Button variant="primary" data-testid="sup-batch-approve"
+                            onClick={async () => {
+                                for (const id of picked) {
+                                    await api(`/steps/${id}`, {
+                                        method: 'POST',
+                                        body: JSON.stringify({ action: 'approve' }),
+                                    }).catch(() => {});
+                                }
+                                load();
+                            }}>
+                            {t('batchApprove')}（{picked.length}）
+                        </Button>
+                    )}
                     {todos.map((td, i) => (
                         <div key={i} data-testid={`sup-todo-${td.kind}-${td.report_id || td.step_id || td.task_id}`}>
+                            {td.step_id && td.kind !== 'read' && (
+                                <input type="checkbox"
+                                    data-testid={`sup-todo-check-${td.step_id}`}
+                                    checked={picked.includes(td.step_id)}
+                                    onChange={() => setPicked(
+                                        picked.includes(td.step_id)
+                                            ? picked.filter((x) => x !== td.step_id)
+                                            : [...picked, td.step_id])} />
+                            )}
                             [{{
                                 accept_fill: t('todoFill'),
                                 accept_approve: t('todoApprove'),
@@ -1473,9 +1578,12 @@ function Panel({ t }) {
                     ))}
                 </div>
             )}
-            {cats.map((c) => (
+            {cats.filter((c) => !fCat || String(c.id) === fCat).map((c) => (
                 <CategoryBlock key={c.id} cat={c} deptNames={deptNames} orgUsers={orgUsers} me={me} t={t}
-                    tasks={tasks.filter((x) => x.category_id === c.id)}
+                    tasks={applyFilters(
+                        tasks.filter((x) => x.category_id === c.id),
+                        statF, stats, fDept, fStatus)}
+                    rate={stats?.rates?.[c.id]}
                     onChanged={load} />
             ))}
             {drawer && (
@@ -1837,6 +1945,11 @@ export function apply(ctx) {
     ctx.locale.register(NS, {
         zh: {
             panel: '督办', loading: '加载中…', createTask: '新建任务',
+            stActive: '在办', stDue: '到期(周/月)',
+            stOverdue: '超期', stDueReport: '本周应办',
+            stTodo: '待办', stRead: '待阅',
+            allCats: '全部类别', allStatus: '全部状态',
+            batchApprove: '批量通过', reportRate: '本期上报',
             importLedger: '台账导入', importDoc: '文件识别',
             pickXlsx: '选择 Excel 台账', pickDoc: '选择 Word/PDF 文件',
             normPreview: '规整预览', normText: '文本预览',
@@ -1901,6 +2014,11 @@ export function apply(ctx) {
         },
         en: {
             panel: 'Supervision', loading: 'Loading…', createTask: 'New task',
+            stActive: 'Active', stDue: 'Due(w/m)',
+            stOverdue: 'Overdue', stDueReport: 'Due this week',
+            stTodo: 'To-do', stRead: 'To-read',
+            allCats: 'All categories', allStatus: 'All states',
+            batchApprove: 'Approve all', reportRate: 'Reported',
             importLedger: 'Ledger import', importDoc: 'File import',
             pickXlsx: 'Pick xlsx ledger', pickDoc: 'Pick Word/PDF',
             normPreview: 'Normalized preview', normText: 'Text preview',
@@ -1963,6 +2081,39 @@ export function apply(ctx) {
         },
     });
     const t = ctx.locale.bind(NS);
+    // S13 入口角标：侧边栏"督办"入口未办数量，20s 轮询更新
+    function SideBadge() {
+        const [n, setN] = useState(0);
+        useEffect(() => {
+            let alive = true;
+            const poll = () =>
+                fetch('api/dsh-web-supervision/todos', {
+                    credentials: 'same-origin',
+                })
+                    .then((r) => (r.ok ? r.json() : null))
+                    .then((b) => {
+                        if (alive && b) setN((b.todos || []).length);
+                    })
+                    .catch(() => {});
+            poll();
+            const iv = setInterval(poll, 20000);
+            return () => { alive = false; clearInterval(iv); };
+        }, []);
+        if (!n) return null;
+        return (
+            <span data-testid="sup-badge" style={{
+                marginLeft: 4, minWidth: 16, padding: '0 4px',
+                borderRadius: 8, background: '#cf222e',
+                color: '#fff', fontSize: 11, textAlign: 'center',
+            }}>{n}</span>
+        );
+    }
+    ctx.slots.inject('sidebar.toggle.badge', () =>
+        ctx.slots.register(
+            { name: 'sidebar.toggle.badge', id: `${PANEL_ID}-badge` },
+            SideBadge,
+        ),
+    );
     ctx.slots.register(
         { name: 'main', key: PANEL_ID, locale: NS, inject: () => ({ t }) },
         Panel,
