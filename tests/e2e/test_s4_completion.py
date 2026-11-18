@@ -163,8 +163,8 @@ def org(stack):  # noqa: F811
     assert not cat["config"]["completion"].get("read")
     # 查阅步流程覆盖：预置表不带 read，测试临时加"主要负责人查阅"
     _psql(
-        "UPDATE sup_categories SET config = jsonb_set(config,"
-        " '{completion,read}', '[\"principal\"]')"
+        "UPDATE sup_categories SET config = jsonb_set(config::jsonb,"
+        " '{completion,read}', '[\"principal\"]')::text"
         " WHERE code = 'ZYH'"
     )
     return did
