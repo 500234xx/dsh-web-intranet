@@ -1046,28 +1046,10 @@ _COLS_ZH = [
     "交办时间", "任务内容", "牵头领导", "责任部门",
     "完成时限", "完成情况", "完成状态", "备注",
 ]
+# ZYH（周月会部署任务）不在此列：迁移 0003 初装时总是先建它，
+# 这里再写一份永远是跳过的死配置且两份会漂移——ZYH 的唯一
+# 事实源是迁移。其余五个类别由本表幂等落库。
 PRESET_CATEGORIES = [
-    {
-        "name": "周月会部署任务", "code": "ZYH",
-        "config": {
-            "columns": _COLS_ZH,
-            "required": [*_REQ, "交办时间"],
-            "sources": ["upload", "manual"],
-            "classify": [], "levels": [], "custom_fields": [],
-            "accept": {"steps": [_step("lead_leader"),
-                               _step("issue_leader")]},
-            "report": {"periods": [
-                {"period": "weekly", "gen_day": 1, "due_day": 5,
-                 "steps": [_step("dept_head"),
-                           _step("lead_leader")]},
-            ]},
-            "completion": {"steps": [_step("issue_leader")],
-                           "score": True},
-            "change": {"steps": [_step("dept_head"),
-                               _step("lead_leader"),
-                               _step("issue_leader")]},
-        },
-    },
     {
         "name": "年度目标任务", "code": "NDMB",
         "config": {

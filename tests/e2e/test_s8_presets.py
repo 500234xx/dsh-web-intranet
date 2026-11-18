@@ -68,9 +68,9 @@ EXPECT = {
         [("lead_leader", "approve"), ("issue_leader", "approve")],
         [("weekly", [("dept_head", "approve"),
                      ("lead_leader", "approve")])],
-        # ZYH 行是 0003/0006/0007 迁移产物，销项多带一条
-        # principal 查阅（不卡流程，属允许偏差）
-        ([("issue_leader", "approve"), ("principal", "read")], True),
+        # ZYH 行是 0003/0006/0007 迁移产物（唯一事实源，
+        # PRESET 不再重复定义）
+        ([("issue_leader", "approve")], True),
         [("dept_head", "approve"), ("lead_leader", "approve"),
          ("issue_leader", "approve")],
         ["交办时间", "任务内容", "牵头领导", "责任部门",
