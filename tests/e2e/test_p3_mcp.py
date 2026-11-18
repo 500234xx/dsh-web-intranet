@@ -96,10 +96,10 @@ def test_mcp_endpoint_requires_token(stack):
 
 
 def test_user_cannot_add_mcp_server(stack):
-    """用户往自己的 patch 层塞 MCP 条目也不生效：admin --patch 是
-    更高层会覆盖它，运行时 dsh-web-mcp 还持续清空 config.servers。
-    真写一个能活的 evil server（指向平台自身）再跑 headless——
-    模型收到的工具里不能有它的命名空间。"""
+    """用户往自己的 patch 层塞 MCP 条目也不生效：admin --patch 的
+    `servers: {}` 在更高层把用户条目整体遮蔽。真写一个能活的
+    evil server（指向平台自身）再跑 headless——模型收到的工具里
+    不能有它的命名空间。"""
     sa, _ = login(ADMIN, ADMIN_PW)
     wait_spawned(sa, ADMIN)
     # 用户可写的层：profiles/headless/cordis.patch.yml。

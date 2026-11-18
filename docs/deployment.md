@@ -163,8 +163,9 @@ profile 自带，再 insert 会报重复 id）。注册走 `register()` 而非
 `mcp()` 的 `tools/call` 分支里加实现。注意 MCP 客户端只在连接时
 `tools/list`（服务端声明 `tools.listChanged: false`），所以新
 工具要实例重连/重启后才会出现在工具列表里；用户侧的
-`mcp-manager.config.servers` 可写字段会被 `dsh-web-mcp` 插件持续
-清空，用户自己加不了 MCP 服务。
+`mcp-manager.config.servers` 被 admin `--patch` 在最高配置层钉成
+`{}`（Settings 拒写被更高层覆盖的键、用户层 patch 条目解析时
+被遮蔽），用户自己加不了 MCP 服务。
 
 ## 空闲回收
 

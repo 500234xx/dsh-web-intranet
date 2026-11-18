@@ -137,8 +137,9 @@ const adminPatch = [
       'schedule', 'ui-schedule',
       'ui-brand-official',
     ].map((id) => ({ id, disabled: true })),
-    // 封死用户自配 MCP：--patch 是最后一层，Settings 拒写被更高层
-    // 覆盖的值；运行时 dsh-web-mcp 还会持续清空 config.servers（P3）
+    // 封死用户自配 MCP：--patch 是最后一层，servers 在用户层写的
+    // 任何条目都在解析时被这里的 {} 整体遮蔽；Settings 也拒写被
+    // 更高层覆盖的值（P3）
     {
       id: 'mcp-manager',
       config: { servers: {} },
