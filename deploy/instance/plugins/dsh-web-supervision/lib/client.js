@@ -3049,6 +3049,7 @@ function TaskDetail({ task, me, t, onChanged }) {
   const acceptRound = Math.max(0, ...acceptSteps.map((s) => s.round));
   const curAccept = acceptSteps.filter((s) => s.round === acceptRound);
   const rep = detail.current_report;
+<<<<<<< HEAD
   const openReps = detail.open_reports || (rep ? [rep] : []);
   const repRounds = openReps.map((rp) => {
     const rs = steps.filter(
@@ -3058,10 +3059,16 @@ function TaskDetail({ task, me, t, onChanged }) {
     return { rep: rp, cur: rs.filter((s) => s.round === rr) };
   });
   const curRep = repRounds.flatMap((x) => x.cur);
+=======
+  const repSteps = rep ? steps.filter((s) => s.stage === "report" && s.report_id === rep.id) : [];
+  const repRound = Math.max(0, ...repSteps.map((s) => s.round));
+  const curRep = repSteps.filter((s) => s.round === repRound);
+>>>>>>> d16b2e0 (fix(S3): 审批步骤按填报期次隔离并展示填报内容)
   const myActiveStep = [...curAccept, ...curRep].find(
     (s) => s.status === "active" && s.approver === me?.username
   );
   const fillable = detail.stage === "accept_fill" && (detail.dept_admin === me?.username || (me?.dept_admin_of || []).includes(detail.dept_id));
+<<<<<<< HEAD
   const reportable = (rp) => rp.status === "open" && detail.executor === me?.username;
   const repReportContent = (rp) => rp.submitted_by && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": `sup-report-content-${rp.id}`, style: { marginTop: 4 }, children: [
     t("reportContent"),
@@ -3091,6 +3098,9 @@ function TaskDetail({ task, me, t, onChanged }) {
       "\uFF09"
     ] })
   ] });
+=======
+  const reportable = rep && rep.status === "open" && detail.executor === me?.username;
+>>>>>>> d16b2e0 (fix(S3): 审批步骤按填报期次隔离并展示填报内容)
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": `sup-detail-${task.id}`, children: [
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
       t("code"),
@@ -3148,6 +3158,7 @@ function TaskDetail({ task, me, t, onChanged }) {
       detail.created_at
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(StepChain, { steps: curAccept, t, testid: "sup-steps" }),
+<<<<<<< HEAD
     repRounds.map(({ rep: rp, cur }) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 6 }, "data-testid": `sup-report-${rp.id}`, children: [
         t("currentReport"),
@@ -3185,6 +3196,9 @@ function TaskDetail({ task, me, t, onChanged }) {
       )
     ] }, rp.id)),
     rep && rep.status === "done" && !openReps.some((o) => o.id === rep.id) && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 6 }, "data-testid": "sup-current-report", children: [
+=======
+    rep && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 6 }, "data-testid": "sup-current-report", children: [
+>>>>>>> d16b2e0 (fix(S3): 审批步骤按填报期次隔离并展示填报内容)
       t("currentReport"),
       "\uFF1A",
       rep.period_start,
@@ -3193,6 +3207,7 @@ function TaskDetail({ task, me, t, onChanged }) {
       " \xB7",
       " ",
       REPORT_STATE_NAMES[rep.status] || rep.status,
+<<<<<<< HEAD
       repReportContent(rep)
     ] }),
     fillable && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
@@ -3217,6 +3232,52 @@ function TaskDetail({ task, me, t, onChanged }) {
         }
       }
     )
+=======
+      rep.late && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { color: "#cf222e" }, children: [
+        "\uFF08",
+        t("late"),
+        "\uFF09"
+      ] }),
+      rep.held_by && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+        " \xB7 ",
+        t("heldBy"),
+        "\uFF1A",
+        rep.held_by
+      ] }),
+      rep.submitted_by && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-report-content", style: { marginTop: 4 }, children: [
+        t("reportContent"),
+        "\uFF1A",
+        rep.report_status,
+        rep.progress_pct != null && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+          " \xB7 ",
+          rep.progress_pct,
+          "%"
+        ] }),
+        rep.progress_note && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+          " \xB7 ",
+          rep.progress_note
+        ] }),
+        rep.delay_note && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+          " \xB7 ",
+          t("delayNote"),
+          "\uFF1A",
+          rep.delay_note
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { color: "#57606a" }, children: [
+          " ",
+          "\uFF08",
+          rep.submitted_by,
+          " ",
+          rep.submitted_at,
+          "\uFF09"
+        ] })
+      ] })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(StepChain, { steps: curRep, t, testid: "sup-report-steps" }),
+    fillable && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(AcceptForm, { task: detail, t, onDone: onChanged }),
+    reportable && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ReportForm, { report: rep, t, onDone: onChanged }),
+    myActiveStep && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ApproveBox, { step: myActiveStep, t, onDone: onChanged })
+>>>>>>> d16b2e0 (fix(S3): 审批步骤按填报期次隔离并展示填报内容)
   ] });
 }
 function TaskTable({ tasks, deptNames, me, t, onChanged }) {

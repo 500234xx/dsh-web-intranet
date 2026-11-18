@@ -386,7 +386,23 @@ function TaskDetail({ task, me, t, onChanged }) {
                 <div style={{ marginTop: 6 }} data-testid="sup-current-report">
                     {t('currentReport')}：{rep.period_start} ~ {rep.period_end} ·{' '}
                     {REPORT_STATE_NAMES[rep.status] || rep.status}
+<<<<<<< HEAD
                     {repReportContent(rep)}
+=======
+                    {rep.late && <span style={{ color: '#cf222e' }}>（{t('late')}）</span>}
+                    {rep.held_by && <> · {t('heldBy')}：{rep.held_by}</>}
+                    {rep.submitted_by && (
+                        <div data-testid="sup-report-content" style={{ marginTop: 4 }}>
+                            {t('reportContent')}：{rep.report_status}
+                            {rep.progress_pct != null && <> · {rep.progress_pct}%</>}
+                            {rep.progress_note && <> · {rep.progress_note}</>}
+                            {rep.delay_note && <> · {t('delayNote')}：{rep.delay_note}</>}
+                            <span style={{ color: '#57606a' }}>
+                                {' '}（{rep.submitted_by} {rep.submitted_at}）
+                            </span>
+                        </div>
+                    )}
+>>>>>>> d16b2e0 (fix(S3): 审批步骤按填报期次隔离并展示填报内容)
                 </div>
             )}
             {fillable && <AcceptForm task={detail} t={t}
