@@ -102,6 +102,7 @@ def org(stack):  # noqa: F811
     base_cfg = {
         "columns": ["任务内容", "责任部门", "完成时限", "完成状态"],
         "required": ["任务内容", "责任部门", "完成时限"],
+        "levels": [{"name": "片区"}, {"name": "楼栋"}],
         "accept": {"steps": [
             {"role": "lead_leader", "kind": "approve"}]},
         "report": {"periods": [{
@@ -245,13 +246,21 @@ def test_confirm_validation(org):
     assert r.status_code == 200
     r = si.post(f"{SUP}/imports/{iid}/confirm", timeout=15)
     assert r.status_code == 400                       # 标题空
-    # 作废：不建任务、状态落库
+    # 作废：放着有效候选作废 → confirm 409 且一条任务都没建
+    r = si.post(f"{SUP}/imports/{iid}", json={
+        "candidates": [{"title": f"作废不入库{uuid.uuid4().hex[:4]}",
+                        "dept_names": [DEPT],
+                        "deadline": "2026-12-01"}]}, timeout=15)
+    assert r.status_code == 200
+    before = si.get(f"{SUP}/tasks", timeout=15).json()["tasks"]
     r = si.post(f"{SUP}/imports/{iid}/discard", timeout=15)
     assert r.status_code == 200
     d = si.get(f"{SUP}/imports/{iid}", timeout=15).json()
     assert d["status"] == "discarded"
     r = si.post(f"{SUP}/imports/{iid}/confirm", timeout=15)
-    assert r.status_code == 400                       # 作废后无候选可入
+    assert r.status_code == 409                       # 已作废拒确认
+    after = si.get(f"{SUP}/tasks", timeout=15).json()["tasks"]
+    assert len(after) == len(before)
 
 
 def test_instance_cannot_confirm(org):
@@ -272,31 +281,46 @@ def test_instance_cannot_confirm(org):
     assert r.status_code == 403
 
 
+def _ledger_bytes(fname):
+    """样例台账按本 fixture 部门名替换占位符后回字节。"""
+    path = (__file__.rsplit("/", 1)[0] + "/ledgers/" + fname)
+    from openpyxl import load_workbook
+    wb = load_workbook(path)
+    for ws in wb.worksheets:
+        for row in ws.iter_rows():
+            for c in row:
+                if c.value == "{DEPT}":
+                    c.value = DEPT
+                elif c.value == "{DEPT2}":
+                    c.value = DEPT2
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
 @pytest.mark.parametrize("fname,expect", [
     # 四份脱敏样例台账（tests/e2e/ledgers/，make_samples.py 生成）
     ("sample1_标准台账.xlsx",
-     {"headers": ["序号", "任务内容", "责任部门", "完成时限", "进度%"],
-      "rows": 2}),
+     {"headers": ["片区", "楼栋", "序号", "任务内容", "责任部门",
+                  "完成时限", "完成状态", "形象进度(%)"],
+      "rows": 3}),
     ("sample2_空首行.xlsx",
      {"headers": ["编号", "工作事项", "责任单位", "完成期限", "进展情况"],
       "rows": 2}),
-    ("sample3_多表含隐藏.xlsx",
-     {"headers": ["序号", "任务", "部门", "时限"], "rows": 1,
-      "sheets": 1}),
+    ("sample3_双可见表.xlsx",
+     {"headers": ["序号", "任务", "部门", "时限"], "rows": 2,
+      "sheets": 2}),
     ("sample4_空行混合进度.xlsx",
      {"headers": ["序号", "任务内容", "责任部门", "完成时限", "进度%"],
       "rows": 2}),
 ])
 def test_sample_ledgers(org, fname, expect):
     """四份样例台账逐份上传规整：表头定位、空行跳过、隐藏
-    sheet 丢弃。"""
-    path = (__file__.rsplit("/", 1)[0] + "/ledgers/" + fname)
+    sheet 丢弃、双可见表都出、层级合并回填。"""
     si = _state["insp"]
-    with open(path, "rb") as f:
-        data = f.read()
     r = si.post(
         f"{SUP}/imports",
-        files={"file": (fname, data,
+        files={"file": (fname, _ledger_bytes(fname),
                         "application/vnd.openxmlformats-"
                         "officedocument.spreadsheetml.sheet")},
         data={"category_id": str(_state["cat_sheet"])}, timeout=20)
@@ -306,3 +330,57 @@ def test_sample_ledgers(org, fname, expect):
     sh = sheets[0]
     assert sh["headers"] == expect["headers"]
     assert len(sh["rows"]) == expect["rows"]
+    if fname == "sample1_标准台账.xlsx":
+        # 片区合并回填 + "推进中50%" 拆出形象进度列
+        assert sh["rows"][0][0] == "北区" == sh["rows"][1][0]
+        assert sh["rows"][0][6] == "推进中"
+        assert sh["rows"][0][7] == "50"
+
+
+def test_sample_end_to_end(org):
+    """AC8：样例台账全链路——规整出的行映射成候选 → 确认 →
+    任务条数/分类层级/责任部门/进展拆分全对。"""
+    si = _state["insp"]
+    r = si.post(
+        f"{SUP}/imports",
+        files={"file": ("sample1.xlsx",
+                        _ledger_bytes("sample1_标准台账.xlsx"),
+                        "application/vnd.openxmlformats-"
+                        "officedocument.spreadsheetml.sheet")},
+        data={"category_id": str(_state["cat_sheet"])}, timeout=20)
+    assert r.status_code == 200
+    iid = r.json()["id"]
+    rows = r.json()["sheets"][0]["rows"]
+    # 模拟智能体列映射：内容/部门/时限/层级/状态+进度
+    cands = [{
+        "title": f"{row[3]}{uuid.uuid4().hex[:4]}",
+        "dept_names": [row[4]],
+        "deadline": row[5],
+        "classify": [row[0], row[1]],
+        "status": row[6],
+        "progress": {
+            "report_status": row[6],
+            "progress_pct": int(row[7]) if row[7] else None,
+            "progress_note": "",
+        },
+    } for row in rows]
+    r = si.post(f"{SUP}/imports/{iid}",
+                json={"candidates": cands}, timeout=15)
+    assert r.status_code == 200
+    r = si.post(f"{SUP}/imports/{iid}/confirm", timeout=20)
+    assert r.status_code == 200, f"{r.status_code} {r.text}"
+    created = r.json()["created"]
+    assert len(created) == 3
+    d = si.get(f"{SUP}/tasks/{created[0]['id']}",
+               timeout=15).json()
+    # 分类层级、责任部门归属原样入库
+    assert d["classify"][:2] == ["北区", "1栋"]
+    resp = [l["dept_id"] for l in d["dept_lines"]
+            if l["kind"] == "resp"]
+    assert resp == [_state["dept"]]
+    # "推进中50%" 拆出 pct 进 import 期填报
+    reps = si.get(f"{SUP}/reports?task_id={created[0]['id']}",
+                  timeout=15).json()["reports"]
+    imp = [x for x in reps if x["period_kind"] == "import"]
+    assert imp and imp[0]["progress_pct"] == 50
+    assert imp[0]["report_status"] == "推进中"

@@ -1199,13 +1199,18 @@ function ImportDrawer({ t, cat, onClose, onDone }) {
             const b = await api(`/imports/${imp.id}`);
             setImp(b);
             if (b.status === 'candidates' && cands === null) {
+                // ...c 保留 classify/extra 等未编辑字段，
+                // 确认时原样回传，不丢层级和自定义列
                 setCands(b.candidates.map((c) => ({
+                    ...c,
                     title: c.title || '',
                     dept_names: (c.dept_names || []).join('/'),
                     deadline: c.deadline || '',
                     status: c.status || '推进中',
                     progress_pct: c.progress?.progress_pct ?? '',
                     progress_note: c.progress?.progress_note || '',
+                    report_status: c.progress?.report_status || '',
+                    delay_note: c.progress?.delay_note || '',
                 })));
             }
         } catch (e2) { setErr(e2.message); }
@@ -1218,21 +1223,32 @@ function ImportDrawer({ t, cat, onClose, onDone }) {
     const confirm = async () => {
         setBusy(true); setErr(null);
         try {
-            const body = cands.map((c) => ({
-                title: c.title,
-                dept_names: String(c.dept_names || '')
-                    .split(/[/,，、]/).map((x) => x.trim())
-                    .filter(Boolean),
-                deadline: c.deadline,
-                status: c.status,
-                progress: (c.progress_pct !== '' || c.progress_note)
-                    ? {
-                        progress_pct: c.progress_pct === ''
-                            ? null : Number(c.progress_pct),
-                        progress_note: c.progress_note,
-                    }
-                    : null,
-            }));
+            const body = cands.map((c) => {
+                const {
+                    dept_names, progress_pct, progress_note,
+                    report_status, delay_note,
+                    progress: origProgress, ...rest
+                } = c;
+                const hasProgress = progress_pct !== '' || progress_note
+                    || report_status || delay_note;
+                return {
+                    ...rest,
+                    dept_names: String(dept_names || '')
+                        .split(/[/,，、]/).map((x) => x.trim())
+                        .filter(Boolean),
+                    progress: hasProgress
+                        ? {
+                            ...(origProgress || {}),
+                            progress_pct: progress_pct === ''
+                                ? null : Number(progress_pct),
+                            progress_note,
+                            report_status: report_status
+                                || origProgress?.report_status || null,
+                            delay_note,
+                        }
+                        : null,
+                };
+            });
             await api(`/imports/${imp.id}`, {
                 method: 'POST', body: JSON.stringify({ candidates: body }),
             });

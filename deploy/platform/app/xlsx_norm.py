@@ -8,12 +8,17 @@
 
 import datetime
 import io
+import re
 
 from openpyxl import load_workbook
 from openpyxl.utils import column_index_from_string
 from openpyxl.utils.datetime import from_excel
 
 _DATE_HINTS = ("时限", "日期", "时间", "下达", "交办", "期限")
+_STATUS_PCT = re.compile(
+    r"^(推进中|已完成|未开始|滞后|暂停|终止)\s*"
+    r"(\d{1,3}(?:\.\d+)?)\s*%?$")
+
 _PCT_HINTS = ("进度", "%", "完成率")
 
 
@@ -101,6 +106,25 @@ def normalize_xlsx(data: bytes) -> list[dict]:
                 cells.append(v)
             if any(v not in (None, "") for v in cells):
                 rows.append(cells)
+        # 6) 完成状态列的"推进中80%"拆成状态 + 形象进度；
+        #    该列没有任何带数字的值时不造空列
+        for hi, h in enumerate(headers):
+            if "完成状态" not in h:
+                continue
+            m = [
+                _STATUS_PCT.match(str(r[hi] or "").strip())
+                for r in rows
+            ]
+            if not any(mm and mm.group(2) for mm in m):
+                continue
+            headers.append("形象进度(%)")
+            for row, mm in zip(rows, m):
+                if mm:
+                    row[hi] = mm.group(1)
+                    row.append(mm.group(2))
+                else:
+                    row.append(None)
+            break
         if rows:
             out.append({
                 "sheet": ws.title, "headers": headers, "rows": rows})

@@ -2856,6 +2856,9 @@ def sup_import_confirm(import_id: int, request: Request):
         if r["status"] == "confirmed":
             return JSONResponse(
                 {"error": "already confirmed"}, 409)
+        if r["status"] == "discarded":
+            return JSONResponse(
+                {"error": "already discarded"}, 409)
         cands = json.loads(r["candidates"] or "[]")
         if not cands:
             return JSONResponse({"error": "no candidates"}, 400)
@@ -2934,7 +2937,9 @@ def sup_import_confirm(import_id: int, request: Request):
                 "executor": _pick("executor"),
                 "accept_criteria": _pick("accept_criteria", ""),
                 "deadline": deadline,
-                "progress": _pick("progress", ""),
+                # 台账进展只进 import 期 sup_reports；任务
+                # progress 列是文本，不塞字典字符串
+                "progress": "",
                 "status": _pick("status", "推进中"),
                 "remark": _pick("remark", ""),
                 "created_by": name,
