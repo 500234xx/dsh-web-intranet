@@ -197,9 +197,9 @@ function Panel({ t }) {
         api('/me').then((b) => setMe(b));
     };
     useEffect(load, []);
-    // 部门名展示：取可见任务涉及的部门；名单经组织查询接口（登录即可查）
+    // 部门名展示：走插件宿主代理（实例令牌），不要求用户先有平台会话
     useEffect(() => {
-        fetch('/services/platform/api/org', { credentials: 'same-origin' })
+        fetch('api/dsh-web-supervision/org', { credentials: 'same-origin' })
             .then((r) => (r.ok ? r.json() : null))
             .then((b) => {
                 if (b) setDeptNames(Object.fromEntries((b.departments || []).map((d) => [d.id, d.name])));
