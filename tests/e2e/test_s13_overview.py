@@ -170,6 +170,7 @@ def test_rates_and_todo_ids(org):
     # 落实一条线让 LD 有审批待办 → todo ids 含该任务
     tid = next(iter(_state["tids"]))
     sa = _bs(AD)
+    sa_admin = _state["admin"]
     r = sa.post(f"{SUP}/tasks/{tid}/accept", json={
         "dept_id": _state["dept"], "executor": EX,
         "accept_criteria": "标准", "deadline": "2099-12-31",
@@ -183,7 +184,15 @@ def test_rates_and_todo_ids(org):
     today = datetime.date.today()
     monday = (today - datetime.timedelta(days=today.weekday())
               ).isoformat()
-    sa.post(f"{SUP}/_cycle", json={"date": monday}, timeout=15)
+    # 落实链非空：LD 批过后线才 active，周期才生成填报
+    det0 = sl.get(f"{SUP}/tasks/{tid}", timeout=15).json()
+    sid = next(st["id"] for st in det0["steps"]
+               if st["stage"] == "accept" and st["status"] == "active")
+    r = sl.post(f"{SUP}/steps/{sid}",
+                json={"action": "approve"}, timeout=15)
+    assert r.status_code == 200, r.text
+    sa_admin.post(f"{SUP}/_cycle", json={"date": monday},
+                  timeout=15)
     se = _bs(EX)
     det = se.get(f"{SUP}/tasks/{tid}", timeout=15).json()
     rid = (det.get("open_reports")
