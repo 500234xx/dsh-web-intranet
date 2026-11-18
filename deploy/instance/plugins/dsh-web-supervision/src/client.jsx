@@ -202,12 +202,12 @@ function AcceptForm({ task, t, onDone }) {
     };
     return (
         <div data-testid="sup-accept-form" style={{ margin: '8px 0' }}>
-            <Field label={t('executor')}><input style={ST.input} value={form.executor} onChange={set('executor')} /></Field>
+            <Field label={t('executor')}><Input style={ST.input} value={form.executor} onChange={set('executor')} /></Field>
             <Field label={t('acceptCriteria')}><textarea style={{ ...ST.input, minHeight: 40 }} value={form.accept_criteria} onChange={set('accept_criteria')} /></Field>
             <Field label={t('deadline')}><input type="date" style={ST.input} value={form.deadline} onChange={set('deadline')} /></Field>
-            <Field label={t('feedbackFreq')}><input style={ST.input} value={form.feedback_freq} onChange={set('feedback_freq')} placeholder={t('feedbackFreqPh')} /></Field>
+            <Field label={t('feedbackFreq')}><Input style={ST.input} value={form.feedback_freq} onChange={set('feedback_freq')} placeholder={t('feedbackFreqPh')} /></Field>
             {err && <div style={{ color: '#cf222e', fontSize: 12, marginBottom: 8 }}>{err}</div>}
-            <button style={ST.btnPrimary} disabled={busy} onClick={submit} data-testid="sup-accept-submit">{t('acceptSubmit')}</button>
+            <Button variant="primary" disabled={busy} onClick={submit} data-testid="sup-accept-submit">{t('acceptSubmit')}</Button>
         </div>
     );
 }
@@ -233,12 +233,12 @@ function ApproveBox({ step, t, onDone }) {
                 {t('myStep')}：{STEP_ROLE_NAMES[step.role] || step.role}
             </div>
             <Field label={t('comment')}>
-                <input style={ST.input} value={comment} onChange={(e) => setComment(e.target.value)} />
+                <Input style={ST.input} value={comment} onChange={(e) => setComment(e.target.value)} />
             </Field>
             {err && <div style={{ color: '#cf222e', fontSize: 12, marginBottom: 8 }}>{err}</div>}
             <div style={{ display: 'flex', gap: 8 }}>
-                <button style={ST.btnPrimary} disabled={busy} onClick={() => act('approve')} data-testid="sup-approve">{t('approve')}</button>
-                <button style={ST.btnDanger} disabled={busy} onClick={() => act('reject')} data-testid="sup-reject">{t('reject')}</button>
+                <Button variant="primary" disabled={busy} onClick={() => act('approve')} data-testid="sup-approve">{t('approve')}</Button>
+                <Button variant="outline" disabled={busy} onClick={() => act('reject')} data-testid="sup-reject">{t('reject')}</Button>
             </div>
         </div>
     );
@@ -285,8 +285,10 @@ function TaskDetail({ task, me, t, onChanged }) {
                     ))}
                 </div>
             )}
-            {fillable && <AcceptForm task={detail} t={t} onDone={onChanged} />}
-            {myActiveStep && <ApproveBox step={myActiveStep} t={t} onDone={onChanged} />}
+            {fillable && <AcceptForm task={detail} t={t}
+                onDone={() => { load(); onChanged(); }} />}
+            {myActiveStep && <ApproveBox step={myActiveStep} t={t}
+                onDone={() => { load(); onChanged(); }} />}
         </div>
     );
 }

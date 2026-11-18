@@ -749,6 +749,19 @@ def _my_dept_roles(username: str) -> set[int]:
     return {r.dept_id for r in rows}
 
 
+def _my_admin_depts(username: str) -> set[int]:
+    """我是哪些部门的部门管理员（可落实的口径；负责人不算）。"""
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT dept_id FROM dept_roles WHERE username = :u"
+                " AND role = 'admin'"
+            ),
+            {"u": username},
+        ).all()
+    return {r.dept_id for r in rows}
+
+
 def _task_visible(task, username: str, inspectors: set[str],
                  dept_admin_of: set[int]) -> bool:
     """可见范围（spec）：督办专责全见；部门管理员/负责人看本部门任务；
@@ -795,7 +808,7 @@ def sup_me(request: Request):
     return {
         "username": name,
         "inspector": _is_inspector(name),
-        "dept_admin_of": sorted(_my_dept_roles(name)),
+        "dept_admin_of": sorted(_my_admin_depts(name)),
     }
 
 
@@ -1190,7 +1203,7 @@ def sup_todos(request: Request):
     name, err = _require_user(request)
     if err:
         return err
-    dept_admin_of = _my_dept_roles(name)
+    dept_admin_of = _my_admin_depts(name)
     with engine.connect() as conn:
         fills = conn.execute(
             text(

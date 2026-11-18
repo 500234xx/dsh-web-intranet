@@ -32,7 +32,9 @@ LEADER = f"s2l{uuid.uuid4().hex[:4]}"   # 牵头领导（分管领导兼任）
 ISSUER = f"s2u{uuid.uuid4().hex[:4]}"   # 下达领导
 EXEC = f"s2e{uuid.uuid4().hex[:4]}"
 OUTSIDER = f"s2o{uuid.uuid4().hex[:4]}"
+DHEAD = f"s2h{uuid.uuid4().hex[:4]}"
 DEPT = f"S2测试部{uuid.uuid4().hex[:4]}"
+DEPT2 = f"S2二部{uuid.uuid4().hex[:4]}"
 
 _state = {}
 
@@ -90,7 +92,7 @@ def _todo_kinds(s):
 @pytest.fixture(scope="module")
 def org(stack):  # noqa: F811
     sa, _ = login(ADMIN, ADMIN_PW)
-    for u in (INSPECTOR, DADMIN, LEADER, ISSUER, EXEC, OUTSIDER):
+    for u in (INSPECTOR, DADMIN, LEADER, ISSUER, EXEC, OUTSIDER, DHEAD):
         r = create_via_admin_page(sa, u, PW)
         assert r.status_code == 200, f"建号 {u}: {r.status_code}"
     _browser_login(sa)
@@ -103,6 +105,16 @@ def org(stack):  # noqa: F811
         r = sa.put(f"{P}/api/admin/departments/{did}/roles",
                    json={role: user}, timeout=15)
         assert r.status_code == 200, f"{role}: {r.status_code} {r.text}"
+    # 二部：admin 与 head 不同人，验"负责人不算可落实"口径
+    r = sa.post(f"{P}/api/admin/departments",
+                json={"name": DEPT2}, timeout=15)
+    assert r.status_code == 201
+    did2 = r.json()["id"]
+    for role, user in (("admin", DADMIN), ("head", DHEAD)):
+        assert sa.put(f"{P}/api/admin/departments/{did2}/roles",
+                      json={role: user},
+                      timeout=15).status_code == 200
+    _state["dept2"] = did2
     r = sa.put(f"{P}/api/admin/org/inspectors",
                json={"usernames": [INSPECTOR]}, timeout=15)
     assert r.status_code == 200
@@ -251,3 +263,27 @@ def test_unauthenticated_redirected(org):
     """未登录打督办接口：302 去登录或 401，不放行。"""
     r = requests.get(f"{SUP}/todos", timeout=15, allow_redirects=False)
     assert r.status_code in (302, 401, 403)
+
+
+def test_dept_head_no_fill_todo(org):
+    """部门负责人不是部门管理员：看得到本部门任务，但待办里
+    没有"待落实"（原来会看到、点了必 403）。"""
+    si = _state["inspector"]
+    code = _create(si, _state["dept2"])
+    sd = _bsession(DHEAD)
+    tasks = sd.get(f"{SUP}/tasks", timeout=15).json()["tasks"]
+    tid = next(t["id"] for t in tasks if t["code"] == code)
+    assert tid, "负责人应能看到本部门任务"
+    todos = _todo_kinds(sd)
+    assert (tid, "accept_fill") not in todos
+    # 部门管理员照常收到
+    sa = _bsession(DADMIN)
+    assert (tid, "accept_fill") in _todo_kinds(sa)
+
+
+def test_unauthenticated_gets_login_url(org):
+    """未建平台会话打督办接口：401 带 login_url（前端登录引导）。"""
+    s, _ = login(OUTSIDER, PW)
+    r = s.get(f"{SUP}/categories", timeout=15)
+    assert r.status_code == 401
+    assert r.json().get("login_url"), r.text

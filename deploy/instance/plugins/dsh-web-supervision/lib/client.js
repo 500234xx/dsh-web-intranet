@@ -2925,12 +2925,12 @@ function AcceptForm({ task, t, onDone }) {
     }
   };
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-accept-form", style: { margin: "8px 0" }, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("executor"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { style: ST.input, value: form.executor, onChange: set("executor") }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("executor"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.executor, onChange: set("executor") }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("acceptCriteria"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", { style: { ...ST.input, minHeight: 40 }, value: form.accept_criteria, onChange: set("accept_criteria") }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("deadline"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "date", style: ST.input, value: form.deadline, onChange: set("deadline") }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("feedbackFreq"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { style: ST.input, value: form.feedback_freq, onChange: set("feedback_freq"), placeholder: t("feedbackFreqPh") }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("feedbackFreq"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.feedback_freq, onChange: set("feedback_freq"), placeholder: t("feedbackFreqPh") }) }),
     err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12, marginBottom: 8 }, children: err }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { style: ST.btnPrimary, disabled: busy, onClick: submit, "data-testid": "sup-accept-submit", children: t("acceptSubmit") })
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "primary", disabled: busy, onClick: submit, "data-testid": "sup-accept-submit", children: t("acceptSubmit") })
   ] });
 }
 function ApproveBox({ step, t, onDone }) {
@@ -2958,11 +2958,11 @@ function ApproveBox({ step, t, onDone }) {
       "\uFF1A",
       STEP_ROLE_NAMES[step.role] || step.role
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("comment"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { style: ST.input, value: comment, onChange: (e) => setComment(e.target.value) }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("comment"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: comment, onChange: (e) => setComment(e.target.value) }) }),
     err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12, marginBottom: 8 }, children: err }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 8 }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { style: ST.btnPrimary, disabled: busy, onClick: () => act("approve"), "data-testid": "sup-approve", children: t("approve") }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { style: ST.btnDanger, disabled: busy, onClick: () => act("reject"), "data-testid": "sup-reject", children: t("reject") })
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "primary", disabled: busy, onClick: () => act("approve"), "data-testid": "sup-approve", children: t("approve") }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "outline", disabled: busy, onClick: () => act("reject"), "data-testid": "sup-reject", children: t("reject") })
     ] })
   ] });
 }
@@ -3047,8 +3047,28 @@ function TaskDetail({ task, me, t, onChanged }) {
         s.comment ? `\u300C${s.comment}\u300D` : ""
       ] }, s.id))
     ] }),
-    fillable && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(AcceptForm, { task: detail, t, onDone: onChanged }),
-    myActiveStep && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ApproveBox, { step: myActiveStep, t, onDone: onChanged })
+    fillable && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      AcceptForm,
+      {
+        task: detail,
+        t,
+        onDone: () => {
+          load();
+          onChanged();
+        }
+      }
+    ),
+    myActiveStep && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      ApproveBox,
+      {
+        step: myActiveStep,
+        t,
+        onDone: () => {
+          load();
+          onChanged();
+        }
+      }
+    )
   ] });
 }
 function TaskTable({ tasks, deptNames, me, t, onChanged }) {
