@@ -64,7 +64,9 @@ def _cfg(**kw):
             {"key": "dp", "label": "部门项", "type": "dept"},
         ],
         "accept": {"steps": []},
-        "report": {"periods": []},
+        "report": {"periods": [{
+            "period": "weekly", "gen_day": 1, "due_day": 5,
+            "steps": []}]},
         "completion": {"steps": [], "score": False},
         "change": {"steps": []},
     }
