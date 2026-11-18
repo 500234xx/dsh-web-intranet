@@ -2686,6 +2686,31 @@ def _my_todos(name: str) -> list[dict]:
         }
         for s in steps
     ]
+    # 销项末步且开评分的待办标 score_required——批量通过
+    # 会 400，前端不给勾选
+    for td in todos:
+        if td.get("kind") != "completion_approve":
+            continue
+        st = next(x for x in steps if x["id"] == td["step_id"])
+        snap = conn.execute(
+            text(
+                "SELECT comp_cfgs FROM sup_reports WHERE id = :i"),
+            {"i": st["report_id"]},
+        ).scalar()
+        later = conn.execute(
+            text(
+                "SELECT 1 FROM sup_steps WHERE task_id = :t"
+                " AND stage = 'completion'"
+                " AND report_id IS NOT DISTINCT FROM :r"
+                " AND round = :ro AND kind = 'approve'"
+                " AND step_no > :n"
+                " AND status IN ('pending', 'active')"),
+            {"t": st["task_id"], "r": st["report_id"],
+             "ro": st["round"], "n": st["step_no"]},
+        ).first()
+        td["score_required"] = bool(
+            (json.loads(snap) if snap else {}).get("score")
+        ) and not later
     return todos
 
 
@@ -2716,8 +2741,8 @@ def sup_stats(request: Request):
     if err:
         return err
     today = datetime.date.today()
-    week_end = today + datetime.timedelta(
-        days=6 - today.weekday())
+    week_start = today - datetime.timedelta(days=today.weekday())
+    week_end = week_start + datetime.timedelta(days=6)
     month_end = today.replace(day=_cal.monthrange(
         today.year, today.month)[1])
     inspectors = _inspectors()
@@ -2735,7 +2760,8 @@ def sup_stats(request: Request):
         reps = conn.execute(
             text(
                 "SELECT task_id, dept_id, status, period_kind,"
-                " period_start FROM sup_reports"
+                " period_start, period_end, submitted_at"
+                " FROM sup_reports"
             )
         ).mappings().all()
     involved, line_ppl = {}, {}
@@ -2762,13 +2788,20 @@ def sup_stats(request: Request):
             due_week += 1
         if dl <= month_end:
             due_month += 1
-    # 本周应办：open 填报 period_end 落在本周内
+    # 本周应办（已报上来 / 应报）：本期截止日落本周的非
+    # import 填报；period_end 一律 ISO 日期，季度类别也认
     due_ids = set()
+    due_total = due_reported = 0
     for rp in reps:
-        if rp["task_id"] in vis and rp["status"] == "open" \
-                and rp["period_kind"] != "import" \
-                and _safe_date(rp["period_start"]) \
-                and _safe_date(rp["period_start"]) <= week_end:
+        if rp["task_id"] not in vis or rp["period_kind"] == "import":
+            continue
+        pe = _safe_date(rp["period_end"])
+        if not pe or not (week_start <= pe <= week_end):
+            continue
+        due_total += 1
+        if rp["status"] in ("flow", "done") or rp["submitted_at"]:
+            due_reported += 1
+        else:
             due_ids.add(rp["task_id"])
     # 待办/待阅：与 sup_todos 同一口径（不计 included=false 任务）
     todos = _my_todos(name)
@@ -2798,7 +2831,7 @@ def sup_stats(request: Request):
         "counts": {
             "active": active, "due_week": due_week,
             "due_month": due_month, "overdue": overdue,
-            "due": len(due_ids),
+            "due": due_total, "due_reported": due_reported,
             "todo": len(todo_ids), "read": len(read_ids),
         },
         "ids": {

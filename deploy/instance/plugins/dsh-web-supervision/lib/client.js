@@ -4510,8 +4510,9 @@ function applyFilters(tasks, statF, stats, fDept, fStatus) {
   const monthEnd = new Date(today.getFullYear(), today.getMonth() + 1, 0);
   const ids = stats?.ids || {};
   return tasks.filter((tk) => {
+    if (statF && tk.included === false) return false;
     if (statF === "active" && tk.stage === "archived") return false;
-    if (statF === "due" && !(tk.deadline >= iso(today) && tk.deadline <= iso(weekEnd))) return false;
+    if (statF === "due" && !(tk.deadline >= iso(today) && tk.deadline <= iso(monthEnd) && tk.stage !== "archived")) return false;
     if (statF === "overdue" && !(tk.deadline < iso(today) && tk.stage !== "archived")) return false;
     if (statF === "duer" && !(ids.due || []).includes(tk.id)) return false;
     if (statF === "todo" && !(ids.todo || []).includes(tk.id)) return false;
@@ -4537,6 +4538,7 @@ function Panel({ t }) {
   const [fDept, setFDept] = (0, import_react.useState)("");
   const [fStatus, setFStatus] = (0, import_react.useState)("");
   const [picked, setPicked] = (0, import_react.useState)([]);
+  const [err, setErr] = (0, import_react.useState)(null);
   const load = () => {
     api("/categories").then((b) => setCats(b.categories)).catch((e) => e.loginUrl && setLogin(e.loginUrl));
     api("/tasks").then((b) => setTasks(b.tasks)).catch(() => {
@@ -4590,7 +4592,11 @@ function Panel({ t }) {
           ["active", t("stActive"), stats.counts.active],
           ["due", t("stDue"), `${stats.counts.due_week}/${stats.counts.due_month}`],
           ["overdue", t("stOverdue"), stats.counts.overdue],
-          ["duer", t("stDueReport"), stats.counts.due],
+          [
+            "duer",
+            t("stDueReport"),
+            `${stats.counts.due_reported ?? 0}/${stats.counts.due}`
+          ],
           ["todo", t("stTodo"), stats.counts.todo],
           ["read", t("stRead"), stats.counts.read]
         ].map(([k, label, n]) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
@@ -4666,6 +4672,18 @@ function Panel({ t }) {
         ]
       }
     ),
+    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      "div",
+      {
+        "data-testid": "sup-batch-err",
+        style: {
+          color: "#cf222e",
+          fontSize: 12,
+          marginBottom: 8
+        },
+        children: err
+      }
+    ),
     todos && todos.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: ST.todo, "data-testid": "sup-todos", children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: t("myTodos") }),
       picked.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
@@ -4674,13 +4692,20 @@ function Panel({ t }) {
           variant: "primary",
           "data-testid": "sup-batch-approve",
           onClick: async () => {
+            const failed = [];
             for (const id of picked) {
-              await api(`/steps/${id}`, {
-                method: "POST",
-                body: JSON.stringify({ action: "approve" })
-              }).catch(() => {
-              });
+              try {
+                await api(`/steps/${id}`, {
+                  method: "POST",
+                  body: JSON.stringify({ action: "approve" })
+                });
+              } catch (e) {
+                failed.push(`${id}: ${e.message}`);
+              }
             }
+            if (failed.length) setErr(
+              `${t("batchFailed")} ${failed.join("\uFF1B")}`
+            );
             load();
           },
           children: [
@@ -4692,7 +4717,7 @@ function Panel({ t }) {
         }
       ),
       todos.map((td, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": `sup-todo-${td.kind}-${td.report_id || td.step_id || td.task_id}`, children: [
-        td.step_id && td.kind !== "read" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        td.step_id && td.kind !== "read" && !td.score_required && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
           "input",
           {
             type: "checkbox",
@@ -5354,6 +5379,7 @@ function apply(ctx) {
       allStatus: "\u5168\u90E8\u72B6\u6001",
       batchApprove: "\u6279\u91CF\u901A\u8FC7",
       reportRate: "\u672C\u671F\u4E0A\u62A5",
+      batchFailed: "\u4EE5\u4E0B\u672A\u901A\u8FC7\uFF1A",
       importLedger: "\u53F0\u8D26\u5BFC\u5165",
       importDoc: "\u6587\u4EF6\u8BC6\u522B",
       pickXlsx: "\u9009\u62E9 Excel \u53F0\u8D26",

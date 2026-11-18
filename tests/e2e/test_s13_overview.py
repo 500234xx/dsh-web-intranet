@@ -125,6 +125,20 @@ def test_stats_counts_consistent(org):
     assert c["due_week"] == sum(
         1 for t in visible
         if today.isoformat() <= t["deadline"] <= week_end.isoformat())
+    assert c["due_month"] >= c["due_week"]
+    # 本周应办：拨期生成本周截止的填报 → due/ids 精确命中
+    sa = _state["admin"]
+    monday = (today - datetime.timedelta(
+        days=today.weekday())).isoformat()
+    sa.post(f"{SUP}/_cycle", json={"date": monday}, timeout=15)
+    c2 = si.get(f"{SUP}/stats", timeout=15).json()
+    new_dues = c2["counts"]["due"] - c["due"]
+    assert new_dues >= 0
+    # 已报 ≤ 应报
+    assert 0 <= c2["counts"]["due_reported"] <= c2["counts"]["due"]
+    # ids.due ⊆ 有本周截止填报的任务，且与 counts 口径一致
+    assert set(c2["ids"]["due"]).issubset(
+        {t["id"] for t in visible})
 
 
 def test_excluded_not_counted(org):
@@ -141,7 +155,9 @@ def test_excluded_not_counted(org):
          f"UPDATE sup_tasks SET included=false WHERE id={t}"],
         check=True, capture_output=True)
     after = si.get(f"{SUP}/stats", timeout=15).json()["counts"]
-    assert after["active"] == before["active"]
+    for k in ("active", "due_week", "due_month", "overdue",
+              "due", "due_reported"):
+        assert after[k] == before[k], k
 
 
 def test_rates_and_todo_ids(org):
@@ -151,8 +167,6 @@ def test_rates_and_todo_ids(org):
     rates = r.json()["rates"]
     # S13 类别的任务还未落实、没有填报 → 可能无率值或 0
     cat_rate = rates.get(str(_state["cat"]))
-    if cat_rate:
-        assert cat_rate["total"] >= cat_rate["reported"] >= 0
     # 落实一条线让 LD 有审批待办 → todo ids 含该任务
     tid = next(iter(_state["tids"]))
     sa = _bs(AD)
@@ -165,6 +179,22 @@ def test_rates_and_todo_ids(org):
     c = sl.get(f"{SUP}/stats", timeout=15).json()
     assert c["counts"]["todo"] >= 1
     assert tid in c["ids"]["todo"]
+    # 上报率：生成并提交一期 → reported/total 精确 >=1
+    today = datetime.date.today()
+    monday = (today - datetime.timedelta(days=today.weekday())
+              ).isoformat()
+    sa.post(f"{SUP}/_cycle", json={"date": monday}, timeout=15)
+    se = _bs(EX)
+    det = se.get(f"{SUP}/tasks/{tid}", timeout=15).json()
+    rid = (det.get("open_reports")
+           or [det.get("current_report")])[0]["id"]
+    r = se.post(f"{SUP}/reports/{rid}/submit", json={
+        "report_status": "推进中", "progress_note": "60%",
+        "progress_pct": 60}, timeout=15)
+    assert r.status_code == 200, r.text
+    rate = si.get(f"{SUP}/stats", timeout=15).json(
+        )["rates"].get(str(_state["cat"]))
+    assert rate["total"] >= 1 and rate["reported"] >= 1
 
 
 def test_panel_stats_strip(org):
@@ -185,8 +215,14 @@ def test_panel_stats_strip(org):
             assert page.locator(
                 f"[data-testid='sup-stat-{k}']").count() == 1, k
         assert page.locator("[data-testid='sup-filters']").count() == 1
-        # 点"在办"→ 任务行只剩未归档；再点取消
+        # 点"在办"→ 明细只剩未归档且行数与接口口径一致
         page.locator("[data-testid='sup-stat-active']").click()
+        expect_n = sum(
+            1 for t in _state["insp"].get(
+                f"{SUP}/tasks", timeout=15).json()["tasks"]
+            if t["stage"] != "archived" and t.get("included") is not False)
+        got = page.locator("[data-testid^='sup-task-']").count()
+        assert got == expect_n, f"在办筛选 {got} != {expect_n}"
         page.locator("[data-testid='sup-stat-active']").click()
         # 批量审批：勾选一条待办步骤 → 批量通过按钮出现
         check = page.locator("[data-testid^='sup-todo-check-']")

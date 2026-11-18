@@ -1411,8 +1411,12 @@ function applyFilters(tasks, statF, stats, fDept, fStatus) {
     const monthEnd = new Date(today.getFullYear(), today.getMonth() + 1, 0);
     const ids = stats?.ids || {};
     return tasks.filter((tk) => {
+        // 数字口径：未纳入督办的任务一律不进数字明细
+        if (statF && tk.included === false) return false;
         if (statF === 'active' && tk.stage === 'archived') return false;
-        if (statF === 'due' && !(tk.deadline >= iso(today) && tk.deadline <= iso(weekEnd))) return false;
+        if (statF === 'due' && !(tk.deadline >= iso(today)
+                && tk.deadline <= iso(monthEnd)
+                && tk.stage !== 'archived')) return false;
         if (statF === 'overdue' && !(tk.deadline < iso(today) && tk.stage !== 'archived')) return false;
         if (statF === 'duer' && !(ids.due || []).includes(tk.id)) return false;
         if (statF === 'todo' && !(ids.todo || []).includes(tk.id)) return false;
@@ -1439,6 +1443,7 @@ function Panel({ t }) {
     const [fDept, setFDept] = useState('');
     const [fStatus, setFStatus] = useState('');
     const [picked, setPicked] = useState([]);
+    const [err, setErr] = useState(null);
     const load = () => {
         api('/categories').then((b) => setCats(b.categories)).catch((e) => e.loginUrl && setLogin(e.loginUrl));
         api('/tasks').then((b) => setTasks(b.tasks)).catch(() => {});
@@ -1494,7 +1499,8 @@ function Panel({ t }) {
                         ['active', t('stActive'), stats.counts.active],
                         ['due', t('stDue'), `${stats.counts.due_week}/${stats.counts.due_month}`],
                         ['overdue', t('stOverdue'), stats.counts.overdue],
-                        ['duer', t('stDueReport'), stats.counts.due],
+                        ['duer', t('stDueReport'),
+                            `${stats.counts.due_reported ?? 0}/${stats.counts.due}`],
                         ['todo', t('stTodo'), stats.counts.todo],
                         ['read', t('stRead'), stats.counts.read],
                     ].map(([k, label, n]) => (
@@ -1533,18 +1539,30 @@ function Panel({ t }) {
                         <option key={k} value={k}>{v}</option>))}
                 </select>
             </div>
+            {err && (
+                <div data-testid="sup-batch-err"
+                    style={{ color: '#cf222e', fontSize: 12,
+                             marginBottom: 8 }}>{err}</div>
+            )}
             {todos && todos.length > 0 && (
                 <div style={ST.todo} data-testid="sup-todos">
                     <b>{t('myTodos')}</b>
                     {picked.length > 0 && (
                         <Button variant="primary" data-testid="sup-batch-approve"
                             onClick={async () => {
+                                const failed = [];
                                 for (const id of picked) {
-                                    await api(`/steps/${id}`, {
-                                        method: 'POST',
-                                        body: JSON.stringify({ action: 'approve' }),
-                                    }).catch(() => {});
+                                    try {
+                                        await api(`/steps/${id}`, {
+                                            method: 'POST',
+                                            body: JSON.stringify({ action: 'approve' }),
+                                        });
+                                    } catch (e) {
+                                        failed.push(`${id}: ${e.message}`);
+                                    }
                                 }
+                                if (failed.length) setErr(
+                                    `${t('batchFailed')} ${failed.join('；')}`);
                                 load();
                             }}>
                             {t('batchApprove')}（{picked.length}）
@@ -1552,7 +1570,8 @@ function Panel({ t }) {
                     )}
                     {todos.map((td, i) => (
                         <div key={i} data-testid={`sup-todo-${td.kind}-${td.report_id || td.step_id || td.task_id}`}>
-                            {td.step_id && td.kind !== 'read' && (
+                            {td.step_id && td.kind !== 'read'
+                                    && !td.score_required && (
                                 <input type="checkbox"
                                     data-testid={`sup-todo-check-${td.step_id}`}
                                     checked={picked.includes(td.step_id)}
@@ -1985,6 +2004,7 @@ export function apply(ctx) {
             stTodo: '待办', stRead: '待阅',
             allCats: '全部类别', allStatus: '全部状态',
             batchApprove: '批量通过', reportRate: '本期上报',
+            batchFailed: '以下未通过：',
             importLedger: '台账导入', importDoc: '文件识别',
             pickXlsx: '选择 Excel 台账', pickDoc: '选择 Word/PDF 文件',
             normPreview: '规整预览', normText: '文本预览',
