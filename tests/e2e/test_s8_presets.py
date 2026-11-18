@@ -32,7 +32,7 @@ DEPT = f"S8测试部{uuid.uuid4().hex[:3]}"
 
 MON = "2026-11-23"      # 周一：weekly 生成日
 MONTH_D = "2026-11-25"  # monthly gen_day=25
-QUARTER_D = "2026-10-25"  # 季首月 25 号：quarterly 生成日
+QUARTER_D = "2026-12-25"  # 季末月 25 号：quarterly 生成日
 
 _state = {}
 _sessions = {}
