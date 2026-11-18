@@ -190,7 +190,49 @@ _MCP_TOOLS = [
         "description": "返回当前调用者的用户名（平台按实例令牌认定，"
         "实例不能冒充别的用户）",
         "inputSchema": {"type": "object", "properties": {}},
-    }
+    },
+    {
+        "name": "sup_tasks",
+        "description": "督办：返回调用者可见范围内的任务列表"
+        "（牵头/分管/负责人/执行人/专责/申报线），"
+        "只含可见任务，不含别人的任务。",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "sup_task_detail",
+        "description": "督办：返回某条任务的详情和历次进展填报"
+        "（含草稿），仅限调用者可见的任务。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "integer"},
+            },
+            "required": ["task_id"],
+        },
+    },
+    {
+        "name": "sup_todos",
+        "description": "督办：返回调用者本人当前的待办"
+        "（落实/填报/审批/知晓领导要求）。",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "sup_report_draft",
+        "description": "督办：把起草的进展写进某条填报的草稿"
+        "（仅调用者是该部门线执行人的填报）。草稿不是提交，"
+        "提交仍需执行人在页面操作。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "report_id": {"type": "integer"},
+                "report_status": {"type": "string"},
+                "progress_note": {"type": "string"},
+                "progress_pct": {"type": "number"},
+                "delay_note": {"type": "string"},
+            },
+            "required": ["report_id"],
+        },
+    },
 ]
 
 
@@ -255,13 +297,38 @@ async def mcp(request: Request):
         params = body.get("params")
         if not isinstance(params, dict):
             params = {}
-        if params.get("name") == "whoami":
+        tool = params.get("name")
+        args = params.get("arguments")
+        if not isinstance(args, dict):
+            args = {}
+        if tool == "whoami":
             return _result(
                 {
                     "content": [{"type": "text", "text": name}],
                     "isError": False,
                 }
             )
+        if tool == "sup_tasks":
+            return _result(_mcp_text(_sup_tasks_payload(name)))
+        if tool == "sup_task_detail":
+            tid = args.get("task_id")
+            if not isinstance(tid, int) or tid <= 0:
+                return _error(-32602, "task_id must be a positive int")
+            payload = _sup_task_payload(name, tid)
+            if payload is None:
+                return _error(-32004, "task not found or not visible")
+            return _result(_mcp_text(payload))
+        if tool == "sup_todos":
+            return _result(_mcp_text(_my_todos(name)))
+        if tool == "sup_report_draft":
+            rid = args.get("report_id")
+            if not isinstance(rid, int) or rid <= 0:
+                return _error(-32602, "report_id must be a positive int")
+            draft = {k: args.get(k) for k in _DRAFT_KEYS if k in args}
+            err = _sup_report_draft_write(name, rid, draft)
+            if err is not None:
+                return _error(err[0], err[1])
+            return _result(_mcp_text({"ok": True}))
         return _error(-32601, f"unknown tool: {params.get('name')}")
     return _error(-32601, f"method not found: {method}")
 
@@ -1470,7 +1537,8 @@ def sup_task_detail(task_id: int, request: Request):
             )
             held_by = active["approver"] if active else None
         return {
-            "id": rep["id"], "period_kind": rep["period_kind"],
+            "id": rep["id"], "task_id": rep["task_id"],
+            "period_kind": rep["period_kind"],
             "period_start": rep["period_start"],
             "period_end": rep["period_end"], "status": rep["status"],
             "late": rep["late"], "held_by": held_by,
@@ -1480,6 +1548,7 @@ def sup_task_detail(task_id: int, request: Request):
             "delay_note": rep["delay_note"],
             "submitted_by": rep["submitted_by"],
             "submitted_at": rep["submitted_at"],
+            "draft": rep["draft"],
         }
 
     open_reports = [
@@ -1580,10 +1649,12 @@ def sup_task_detail(task_id: int, request: Request):
             # 该线全部未结填报（多周期并存时不止最新一期）
             "open_reports": [
                 {
-                    "id": rp["id"], "period_kind": rp["period_kind"],
+                    "id": rp["id"], "task_id": rp["task_id"],
+                    "period_kind": rp["period_kind"],
                     "period_start": rp["period_start"],
                     "period_end": rp["period_end"],
                     "status": rp["status"], "late": rp["late"],
+                    "draft": rp["draft"],
                 }
                 for rp in reps if rp["status"] in ("open", "flow")
             ],
@@ -3017,6 +3088,170 @@ def sup_charts(request: Request):
     }
 
 
+# ---------- S16：智能体起草进展 ----------
+
+_DRAFT_KEYS = ("report_status", "progress_note",
+               "progress_pct", "delay_note")
+
+
+async def sup_report_draft(report_id: int, request: Request):
+    """写填报草稿：该部门线执行人——browser 页面或其实例里的
+    智能体都可写（实例身份=执行人本人）。草稿不是提交。"""
+    name, _src = _identify(request)
+    if not name:
+        return JSONResponse({"error": "login required"}, 401)
+    body = await request.json()
+    report_id = body.get("report_id", report_id)
+    draft = {k: body.get(k) for k in _DRAFT_KEYS
+             if k in body}
+    with engine.begin() as conn:
+        rep = conn.execute(
+            text("SELECT * FROM sup_reports WHERE id = :i"),
+            {"i": report_id},
+        ).mappings().first()
+        if not rep:
+            return JSONResponse({"error": "not found"}, 404)
+        line = conn.execute(
+            text(
+                "SELECT executor FROM sup_task_depts"
+                " WHERE task_id = :t AND dept_id = :d"
+            ),
+            {"t": rep["task_id"], "d": rep["dept_id"]},
+        ).mappings().first()
+        if not line or line["executor"] != name:
+            return JSONResponse(
+                {"error": "only the line executor"}, 403)
+        conn.execute(
+            text(
+                "UPDATE sup_reports SET draft = :d WHERE id = :i"
+            ),
+            {"d": json.dumps(draft, ensure_ascii=False),
+             "i": report_id},
+        )
+    return {"ok": True}
+
+
+def _sup_report_draft_write(name, report_id, draft):
+    """MCP 草稿写入：返回 None 成功，或 (code, message)。"""
+    with engine.begin() as conn:
+        rep = conn.execute(
+            text("SELECT * FROM sup_reports WHERE id = :i"),
+            {"i": report_id},
+        ).mappings().first()
+        if not rep:
+            return (-32004, "report not found")
+        line = conn.execute(
+            text(
+                "SELECT executor FROM sup_task_depts"
+                " WHERE task_id = :t AND dept_id = :d"
+            ),
+            {"t": rep["task_id"], "d": rep["dept_id"]},
+        ).mappings().first()
+        if not line or line["executor"] != name:
+            return (-32003, "only the line executor")
+        conn.execute(
+            text(
+                "UPDATE sup_reports SET draft = :d WHERE id = :i"
+            ),
+            {"d": json.dumps(draft, ensure_ascii=False),
+             "i": report_id},
+        )
+    return None
+
+
+def _mcp_text(payload):
+    return {
+        "content": [
+            {
+                "type": "text",
+                "text": json.dumps(payload, ensure_ascii=False,
+                                 default=str),
+            }
+        ],
+        "isError": False,
+    }
+
+
+def _sup_tasks_payload(name):
+    """调用者可见任务列表（MCP sup_tasks）——与 REST 列表
+    同一口径。"""
+    inspectors = _inspectors()
+    dept_admin_of = _my_dept_roles(name)
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text("SELECT * FROM sup_tasks ORDER BY id"),
+        ).mappings().all()
+        cats = conn.execute(
+            text("SELECT id, name FROM sup_categories")
+        ).all()
+        line_rows = conn.execute(
+            text(
+                "SELECT task_id, dept_id, kind, executor, dept_admin,"
+                " dept_head, lead_leader FROM sup_task_depts"
+            )
+        ).mappings().all()
+    cat_names = {c.id: c.name for c in cats}
+    involved: dict[int, set[int]] = {}
+    line_ppl: dict[int, set[str]] = {}
+    for lr in line_rows:
+        involved.setdefault(lr.task_id, set()).add(lr.dept_id)
+        line_ppl.setdefault(lr.task_id, set()).update(
+            _line_people(lr))
+    out = []
+    for r in rows:
+        if not _task_visible(r, name, inspectors, dept_admin_of,
+                             involved.get(r.id),
+                             line_ppl.get(r.id)):
+            continue
+        out.append(_task_out(r, cat_names))
+    return {"tasks": out}
+
+
+def _sup_task_payload(name, task_id):
+    with engine.connect() as conn:
+        task = conn.execute(
+            text("SELECT * FROM sup_tasks WHERE id = :i"),
+            {"i": task_id},
+        ).mappings().first()
+        lines = _task_lines(conn, task_id)
+        if not task or not _task_visible(
+            task, name, _inspectors(), _my_dept_roles(name),
+            {l["dept_id"] for l in lines},
+            set().union(*(_line_people(l) for l in lines))
+            if lines else None,
+        ):
+            return None
+        reps = conn.execute(
+            text(
+                "SELECT * FROM sup_reports WHERE task_id = :t"
+                " ORDER BY id"
+            ),
+            {"t": task_id},
+        ).mappings().all()
+        task = dict(task)
+        task["assign_date"] = str(task["assign_date"])
+        if task.get("deadline") is not None:
+            task["deadline"] = str(task["deadline"])
+        task["reports"] = [
+            {
+                "id": r["id"], "dept_id": r["dept_id"],
+                "period_kind": r["period_kind"],
+                "period_start": r["period_start"],
+                "period_end": r["period_end"],
+                "status": r["status"], "late": r["late"],
+                "report_status": r["report_status"],
+                "progress_note": r["progress_note"],
+                "progress_pct": r["progress_pct"],
+                "delay_note": r["delay_note"],
+                "submitted_by": r["submitted_by"],
+                "submitted_at": str(r["submitted_at"]),
+                "draft": r["draft"],
+            }
+            for r in reps
+        ]
+        return task
+
+
 # ---------- S15：领导追加最新要求 ----------
 
 DIRECTIVE_ROLES = ("lead_leader", "issue_leader", "principal")
@@ -3462,7 +3697,7 @@ REPORT_FIELDS = (
     "id", "task_id", "dept_id", "period_kind", "period_start",
     "period_end", "status", "late",
     "report_status", "progress_note", "progress_pct", "delay_note",
-    "submitted_by", "submitted_at", "created_at",
+    "submitted_by", "submitted_at", "created_at", "draft",
 )
 
 
@@ -3788,6 +4023,7 @@ async def sup_report_submit(report_id: int, request: Request):
                 " progress_note = :n, progress_pct = :p,"
                 " delay_note = :d, status = :s,"
                 " submitted_by = :u, submitted_at = now(),"
+                " draft = NULL,"
                 " late = (late OR (submitted_at IS NULL"
                 " AND period_end < CURRENT_DATE::text))"
                 " WHERE id = :i AND status = 'open'"
@@ -3931,6 +4167,16 @@ for prefix in ("", SERVICE_PATH):
     app.add_api_route(
         prefix + "/api/supervision/tasks/{task_id}/directives",
         sup_directive_create,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/reports/{report_id}/draft",
+        sup_report_draft,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/report-draft",
+        lambda request: sup_report_draft(0, request),
         methods=["POST"],
     )
     app.add_api_route(

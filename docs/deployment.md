@@ -329,3 +329,9 @@ profile 自带，再 insert 会报重复 id）。注册走 `register()` 而非
   追加最新要求 → 未知晓前挂专责待办（`directive`），专责
   `POST /directives/{id}/ack` 知晓即消；详情 `directives`
   留历次记录，执行人填报横幅带最新一条。
+- **智能体工具（S16）**：平台 /mcp 暴露
+  `sup_tasks`/`sup_task_detail`/`sup_todos` 只读 +
+  `sup_report_draft`（仅执行人可写草稿）；无提交/审批/
+  评分工具——责任动作只认浏览器会话。填报页"让智能体
+  起草"开预填会话，草稿 `sup_reports.draft` 回显进表单，
+  提交后清空。

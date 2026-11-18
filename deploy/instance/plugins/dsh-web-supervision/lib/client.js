@@ -42222,13 +42222,39 @@ function ReadBox({ step, t, onDone }) {
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { style: ST.btn, disabled: busy, onClick: mark, "data-testid": "sup-read", children: t("markRead") })
   ] });
 }
+var _uiWorkspace = null;
 function ReportForm({ report, t, directive, onDone }) {
-  const [form, setForm] = (0, import_react.useState)({
-    report_status: "\u63A8\u8FDB\u4E2D",
-    progress_note: "",
-    progress_pct: "",
-    delay_note: ""
+  const [form, setForm] = (0, import_react.useState)(() => {
+    const base2 = {
+      report_status: "\u63A8\u8FDB\u4E2D",
+      progress_note: "",
+      progress_pct: "",
+      delay_note: ""
+    };
+    if (!report.draft) return base2;
+    try {
+      const d = JSON.parse(report.draft);
+      for (const k of Object.keys(base2)) {
+        if (d[k] !== void 0 && d[k] !== null) base2[k] = String(d[k]);
+      }
+    } catch (e2) {
+    }
+    return base2;
   });
+  const askAgent = () => {
+    if (!_uiWorkspace) return;
+    const prompt = [
+      "\u8BF7\u5E2E\u6211\u8D77\u8349\u7763\u529E\u4EFB\u52A1\u7684\u8FDB\u5C55\u586B\u62A5\u3002\u6B65\u9AA4\uFF1A",
+      `1. \u7528 sup_task_detail \u5DE5\u5177\u8BFB\u53D6\u4EFB\u52A1 id=${report.task_id} \u7684\u8BE6\u60C5\u548C\u5386\u6B21\u8FDB\u5C55\uFF1B`,
+      "2. \u6839\u636E\u4E0A\u9762\u7684\u6750\u6599\u8D77\u8349\u672C\u671F\u8FDB\u5C55\uFF08\u5B8C\u6210\u60C5\u51B5/\u8FDB\u5C55\u8BF4\u660E/\u8FDB\u5EA6\u767E\u5206\u6BD4/\u5EF6\u671F\u8BF4\u660E\uFF09\uFF1B",
+      `3. \u7528 sup_report_draft \u5DE5\u5177\u628A\u8349\u7A3F\u5199\u8FDB\u586B\u62A5 id=${report.id}\uFF08report_id=${report.id}\uFF09\u3002`,
+      "\u5199\u597D\u540E\u544A\u8BC9\u6211\uFF0C\u6211\u4F1A\u56DE\u7763\u529E\u9875\u9762\u68C0\u67E5\u540E\u81EA\u5DF1\u63D0\u4EA4\u2014\u2014\u4E0D\u8981\u66FF\u6211\u63D0\u4EA4\u3002"
+    ].join("\n");
+    _uiWorkspace.startSession(void 0, {
+      prompt,
+      whenDraftExists: "replace"
+    });
+  };
   const [err, setErr] = (0, import_react.useState)(null);
   const [busy, setBusy] = (0, import_react.useState)(false);
   const set2 = (k) => (e2) => setForm({ ...form, [k]: e2.target.value });
@@ -42294,7 +42320,19 @@ function ReportForm({ report, t, directive, onDone }) {
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("progressPct"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "number", min: "0", max: "100", style: ST.input, value: form.progress_pct, onChange: set2("progress_pct") }) }),
     form.report_status === "\u5EF6\u671F" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("delayNote"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", { style: { ...ST.input, minHeight: 40 }, value: form.delay_note, onChange: set2("delay_note"), "data-testid": "sup-delay-note" }) }),
     err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12, marginBottom: 8 }, children: err }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { style: ST.btnPrimary, disabled: busy, onClick: submit, "data-testid": "sup-report-submit", children: t("reportSubmit") })
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 8 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { style: ST.btnPrimary, disabled: busy, onClick: submit, "data-testid": "sup-report-submit", children: t("reportSubmit") }),
+      _uiWorkspace && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "button",
+        {
+          style: ST.btn,
+          disabled: busy,
+          onClick: askAgent,
+          "data-testid": "sup-report-draft-by-agent",
+          children: t("draftByAgent")
+        }
+      )
+    ] })
   ] });
 }
 function StepChain({ steps, t, testid }) {
@@ -44474,8 +44512,9 @@ function PanelIcon() {
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SideBadge, {})
   ] });
 }
-var inject = ["slots", "locale"];
+var inject = ["slots", "locale", "uiWorkspace"];
 function apply(ctx) {
+  _uiWorkspace = ctx.uiWorkspace || ctx.get("uiWorkspace") || null;
   ctx.locale.register(NS, {
     zh: {
       panel: "\u7763\u529E",
@@ -44492,6 +44531,8 @@ function apply(ctx) {
       batchApprove: "\u6279\u91CF\u901A\u8FC7",
       reportRate: "\u672C\u671F\u4E0A\u62A5",
       batchFailed: "\u4EE5\u4E0B\u672A\u901A\u8FC7\uFF1A",
+      draftByAgent: "\u8BA9\u667A\u80FD\u4F53\u8D77\u8349",
+      draftLoaded: "\u5DF2\u8F7D\u5165\u667A\u80FD\u4F53\u8349\u7A3F",
       directives: "\u5386\u6B21\u8981\u6C42",
       addDirective: "\u8FFD\u52A0\u8981\u6C42",
       directivePh: "\u7ED9\u6267\u884C\u4EBA\u7684\u6700\u65B0\u8981\u6C42\u2026",

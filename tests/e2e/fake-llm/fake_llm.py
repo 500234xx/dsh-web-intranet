@@ -5,6 +5,7 @@
 """
 
 import json
+import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -44,15 +45,32 @@ def _tool_call(req):
     """返回工具调用：用户消息含 `MCP:` 时调平台 MCP 工具（P3 验收）；
     含 `RUN:<命令>` 时调 bash 按它跑；否则跑默认命令。"""
     for m in reversed(req.get("messages", [])):
-        if m.get("role") == "user" and "MCP:" in (m.get("content") or ""):
+        if m.get("role") != "user":
+            continue
+        content = m.get("content") or ""
+        if "MCP:" not in content:
+            continue
+        # MCP:<tool>[:<json-args>] → 指定的平台工具（S16 验收：
+        # 假模型驱动 sup_* 工具调用）；裸 MCP: → whoami（P3）
+        hit = re.search(r"MCP:(sup_\w+)(?::(\{.*\}))?",
+                        content)
+        if hit:
             return {
-                "id": "call_mcp_whoami",
+                "id": "call_mcp_sup",
                 "type": "function",
                 "function": {
-                    "name": "mcp__platform__whoami",
-                    "arguments": "{}",
+                    "name": f"mcp__platform__{hit.group(1)}",
+                    "arguments": hit.group(2) or "{}",
                 },
             }
+        return {
+            "id": "call_mcp_whoami",
+            "type": "function",
+            "function": {
+                "name": "mcp__platform__whoami",
+                "arguments": "{}",
+            },
+        }
     command = "echo fake-llm-tool-ran"
     for m in reversed(req.get("messages", [])):
         if m.get("role") == "user" and "RUN:" in (m.get("content") or ""):

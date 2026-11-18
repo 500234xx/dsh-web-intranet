@@ -613,11 +613,36 @@ function ReadBox({ step, t, onDone }) {
 }
 
 // 填报表单：执行人填完成状态/完成情况/形象进度；选"延期"必须填延期情况
+let _uiWorkspace = null;
+
 function ReportForm({ report, t, directive, onDone }) {
-    const [form, setForm] = useState({
-        report_status: '推进中', progress_note: '',
-        progress_pct: '', delay_note: '',
+    const [form, setForm] = useState(() => {
+        const base = {
+            report_status: '推进中', progress_note: '',
+            progress_pct: '', delay_note: '',
+        };
+        if (!report.draft) return base;
+        try {
+            const d = JSON.parse(report.draft);
+            for (const k of Object.keys(base)) {
+                if (d[k] !== undefined && d[k] !== null) base[k] = String(d[k]);
+            }
+        } catch (e) { /* 坏草稿按空白处理 */ }
+        return base;
     });
+    const askAgent = () => {
+        if (!_uiWorkspace) return;
+        const prompt = [
+            '请帮我起草督办任务的进展填报。步骤：',
+            `1. 用 sup_task_detail 工具读取任务 id=${report.task_id} 的详情和历次进展；`,
+            '2. 根据上面的材料起草本期进展（完成情况/进展说明/进度百分比/延期说明）；',
+            `3. 用 sup_report_draft 工具把草稿写进填报 id=${report.id}（report_id=${report.id}）。`,
+            '写好后告诉我，我会回督办页面检查后自己提交——不要替我提交。',
+        ].join('\n');
+        _uiWorkspace.startSession(undefined, {
+            prompt, whenDraftExists: 'replace',
+        });
+    };
     const [err, setErr] = useState(null);
     const [busy, setBusy] = useState(false);
     const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
@@ -659,7 +684,13 @@ function ReportForm({ report, t, directive, onDone }) {
                 <Field label={t('delayNote')}><textarea style={{ ...ST.input, minHeight: 40 }} value={form.delay_note} onChange={set('delay_note')} data-testid="sup-delay-note" /></Field>
             )}
             {err && <div style={{ color: '#cf222e', fontSize: 12, marginBottom: 8 }}>{err}</div>}
-            <button style={ST.btnPrimary} disabled={busy} onClick={submit} data-testid="sup-report-submit">{t('reportSubmit')}</button>
+            <div style={{ display: 'flex', gap: 8 }}>
+                <button style={ST.btnPrimary} disabled={busy} onClick={submit} data-testid="sup-report-submit">{t('reportSubmit')}</button>
+                {_uiWorkspace && (
+                    <button style={ST.btn} disabled={busy} onClick={askAgent}
+                        data-testid="sup-report-draft-by-agent">{t('draftByAgent')}</button>
+                )}
+            </div>
         </div>
     );
 }
@@ -2229,9 +2260,10 @@ function PanelIcon() {
 
 // cordis 插件注入声明：模块级导出，列出本插件 apply 用到的服务名
 // （package.json 的 dsh.client.inject 声明的是依赖包，两者都要）
-export const inject = ['slots', 'locale'];
+export const inject = ['slots', 'locale', 'uiWorkspace'];
 
 export function apply(ctx) {
+    _uiWorkspace = ctx.uiWorkspace || ctx.get('uiWorkspace') || null;
     ctx.locale.register(NS, {
         zh: {
             panel: '督办', loading: '加载中…', createTask: '新建任务',
@@ -2241,6 +2273,7 @@ export function apply(ctx) {
             allCats: '全部类别', allStatus: '全部状态',
             batchApprove: '批量通过', reportRate: '本期上报',
             batchFailed: '以下未通过：',
+            draftByAgent: '让智能体起草', draftLoaded: '已载入智能体草稿',
             directives: '历次要求', addDirective: '追加要求',
             directivePh: '给执行人的最新要求…',
             todoDirective: '新要求知晓', ack: '知晓',

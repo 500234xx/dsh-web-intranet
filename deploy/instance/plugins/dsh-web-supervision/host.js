@@ -29,6 +29,10 @@ const ROUTES = [
     // 不代理——写库动作平台只认 browser 会话
     ['/api/dsh-web-supervision/imports', ['GET'], '/api/supervision/imports'],
     ['/api/dsh-web-supervision/import', ['GET', 'POST'], '/api/supervision/imports/'],
+    // S16 起草草稿：智能体（实例身份=执行人本人）唯一允许的
+    // 写动作——把起草的进展写进填报草稿，平台校验执行人身份；
+    // 提交/审批/评分仍不代理
+    ['/api/dsh-web-supervision/draft', ['POST'], '/api/supervision/report-draft'],
     // 落实不代理：写操作平台只认 browser 会话，实例身份一律 403
 ];
 
