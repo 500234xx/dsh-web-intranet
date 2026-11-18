@@ -180,6 +180,7 @@ def test_change_request_and_approve(org):
     assert d["deadline"] == "2027-01-31"  # 主责任线同步任务级字段
     ch = next(c for c in d["changes"] if c["id"] == cid)
     assert ch["status"] == "approved" and ch["reason"] == "客观延期"
+    _state["chg_tid"] = tid
 
 
 def test_change_reject(org):
@@ -243,8 +244,11 @@ def test_change_empty_chain_auto(org):
 def test_change_visible_in_detail_and_reporting_unblocked(org):
     """变更历史在详情可见；填报仍按新时限口径继续。"""
     si = _state["insp"]
-    tid = next(t["id"] for t in si.get(f"{SUP}/tasks", timeout=15)
-               .json()["tasks"] if t["title"] == "S9 变更任务")
+    # 用建单那轮的 tid——共享库里可能有前几轮同名任务
+    tid = _state.get("chg_tid")
+    if tid is None:
+        tid = next(t["id"] for t in si.get(f"{SUP}/tasks", timeout=15)
+                   .json()["tasks"] if t["title"] == "S9 变更任务")
     d = _detail(si, tid)
     assert len(d["changes"]) == 1
     c = d["changes"][0]
