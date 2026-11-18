@@ -719,6 +719,7 @@ SUP_FIELDS = (
     "principal", "executor", "deadline", "progress", "status", "remark",
     "created_by", "created_at",
     "stage", "accept_criteria", "feedback_freq", "score",
+    "self_declared", "included",
 )
 
 
@@ -1357,9 +1358,16 @@ def sup_tasks(request: Request):
     cat_id = request.query_params.get("category_id")
     sql = "SELECT * FROM sup_tasks"
     params = {}
+    where = []
     if cat_id:
-        sql += " WHERE category_id = :c"
+        where.append("category_id = :c")
         params["c"] = int(cat_id)
+    inc = request.query_params.get("included")
+    if inc in ("0", "1"):
+        where.append("included = :inc")
+        params["inc"] = inc == "1"
+    if where:
+        sql += " WHERE " + " AND ".join(where)
     sql += " ORDER BY id"
     with engine.connect() as conn:
         rows = conn.execute(text(sql), params).mappings().all()
@@ -1627,11 +1635,14 @@ def _extra_value_bad(fd, v, dept_names) -> str | None:
 
 
 def sup_create_task(request: Request, body: dict):
-    """手工新建任务：督办专责专属（只认 browser 会话，与审批一致）。
-    责任部门可多个（dept_ids）或"各部门"（all_depts）；配合部门
-    （assist_dept_ids）只查看和补充进展。选定部门后其管理员/
-    负责人/分管领导自动带出；编号和流水号由系统生成。"""
-    name, err = _require_inspector(request)
+    """新建任务两条通道（都只认 browser 会话）：
+    - 督办专责：manual 来源类别，多责任部门/配合部门/各部门皆可；
+    - 部门管理员：dept 来源类别"部门自行申报"，只能申报本部门
+      为唯一责任部门，任务记 self_declared，由主要负责人在
+      落实审批时定是否纳入督办。
+    选定部门后其管理员/负责人/分管领导自动带出；编号和流水号
+    由系统生成。"""
+    name, err = _require_browser(request)
     if err:
         return err
     category_id = body.get("category_id")
@@ -1710,7 +1721,24 @@ def sup_create_task(request: Request, body: dict):
                 {"error": "no such (enabled) category"}, 400
             )
         cat_cfg = json.loads(cat["config"])
-        if "manual" not in (cat_cfg.get("sources") or []):
+        declaring = not _is_inspector(name)
+        if declaring:
+            # 部门自行申报：dept 来源类别 + 唯一责任部门是本人
+            # 管理的部门 + 不带配合部门
+            if (
+                "dept" not in (cat_cfg.get("sources") or [])
+                or body.get("all_depts")
+                or len(resp_ids) != 1
+                or resp_ids[0] not in _my_admin_depts(name)
+                or assist_ids
+            ):
+                return JSONResponse(
+                    {"error": "self-declare: dept source, own "
+                              "single dept, no assist required"},
+                    403,
+                )
+            fields["self_declared"] = True
+        elif "manual" not in (cat_cfg.get("sources") or []):
             return JSONResponse(
                 {"error": "manual source not enabled for category"},
                 400,
@@ -2436,6 +2464,19 @@ async def sup_step_act(step_id: int, request: Request):
                 ),
                 {"c": comment, "i": step_id},
             )
+            # 部门申报任务：主要负责人在落实链批时可指定不纳入
+            # 督办（默认纳入；仍可填报，只是不进统计）
+            if (step["stage"] == "accept"
+                    and step["role"] == "principal"
+                    and task["self_declared"]
+                    and body.get("included") is False):
+                conn.execute(
+                    text(
+                        "UPDATE sup_tasks SET included = false"
+                        " WHERE id = :i"
+                    ),
+                    {"i": step["task_id"]},
+                )
             nxt = conn.execute(
                 text(
                     "UPDATE sup_steps SET status = 'active'"

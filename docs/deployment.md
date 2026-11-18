@@ -262,3 +262,35 @@ profile 自带，再 insert 会报重复 id）。注册走 `register()` 而非
   继续填报；其余 → 任务 `stage=archived` 归档、不再生成填报、
   仍可查看。销项链任一步"退回"会把该期填报重新置 open 交还
   执行人重提，同轮其余 pending 审批步作废（`voided`）。
+- **类别配置（S5）**：督办专责在面板"类别管理"建/改/停用
+  类别。配置规范化：`columns`（列显隐）/`required`（建单必填，
+  流程必需字段强制在列）/`sources`（upload/sheet/manual/dept）
+  /`levels`（分类层级，`field:"dept"` 级由责任部门带出）/
+  `custom_fields`（text/number/date/select/user/dept，可必填）
+  /各环节 `steps: [{role, kind}]`（kind=approve 卡流程、read
+  只阅不卡）。任务建单时快照落实链，周期生成时快照填报链
+  （`step_cfgs`/`comp_cfgs`），配置改动不影响在途。季度按
+  季末月生成。校验：steps 非 dict→400、weekly 限 1..7、
+  due 不早于 gen、period kind 去重、periods 至少一条、
+  score 需审批步。停用类别在办任务继续出填报。
+- **多责任部门（S7）**：`dept_ids` 多选/`all_depts` 各部门——
+  每部门一条线（`sup_task_depts`）独立落实/填报/审批/销项；
+  `assist_dept_ids` 配合部门只查看+补充本部门进展
+  （POST /tasks/{id}/notes，不走审批）。全部责任线归档任务
+  才归档。角色按线解析：线上空缺部门角色回落 dept_roles，
+  不回落任务级字段。
+- **出厂预置（S8）**：启动幂等补齐六个类别——周月会部署
+  （ZYH）、年度目标（NDMB）、"1388"（A1388）、"235"（A235）、
+  月度目标（YDMB）、领导指示批示（LDZS）；已有同名/同码
+  跳过不覆盖。`完成标准`/`配合部门` 为内置字段。
+- **变更和延期申请（S9）**：执行人对本部门线提完成标准/
+  完成时限变更（`POST /tasks/{id}/changes`，理由必填）→ 走
+  类别 `change.steps` 审批；批过即生效（线字段+主责任线镜像
+  任务字段），退回终止。同线一个在途。`sup_steps.report_id`
+  为多态父级 id（change 环节存变更 id）。
+- **部门自行申报（S10）**：`sources` 含 `dept` 的类别（如月度
+  目标任务），部门管理员可申报本部门任务（唯一责任部门、
+  不带配合部门），记 `self_declared` 直接进落实审批。主要负责
+  人在落实审批时可指定不纳入督办（`included=false`，默认
+  纳入）；未纳入任务仍可填报/审批、详情有标记、列表按
+  `?included=0` 过滤——只是不进总览统计（S13/S14 按此过滤）。

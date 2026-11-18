@@ -171,7 +171,8 @@ function Field({ label, children }) {
     );
 }
 
-function CreateDrawer({ t, categories, onClose, onCreated }) {
+function CreateDrawer({ t, categories, onClose, onCreated, me, deptNames: deptNamesProp }) {
+    const declaring = !me?.inspector;
     const [depts, setDepts] = useState(null);
     const [form, setForm] = useState({
         category_id: categories[0]?.id, assign_date: '', title: '',
@@ -199,7 +200,15 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
     const cfields = curCat?.config?.custom_fields || [];
 
     useEffect(() => {
-        api('/depts').then((b) => setDepts(b)).catch((e) => setErr(e.message));
+        // 申报模式：部门管理员只能申报本部门，名单由 me+面板部门名凑
+        if (declaring) {
+            setDepts({
+                departments: (me?.dept_admin_of || []).map(
+                    (id) => ({ id, name: deptNamesProp?.[id] || `#${id}`, enabled: true })),
+            });
+        } else {
+            api('/depts').then((b) => setDepts(b)).catch((e) => setErr(e.message));
+        }
         // 人员型自定义字段的候选名单（登录即可查组织）
         fetch('/services/platform/api/org', { credentials: 'same-origin' })
             .then((r) => (r.ok ? r.json() : null))
@@ -226,6 +235,11 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
         ? (depts?.departments || []).filter((d) => d.enabled).map((d) => d.id)
         : resp;
     const single = !allDepts && resp.length === 1;
+    useEffect(() => {
+        if (declaring && resp.length === 0 && (me?.dept_admin_of || []).length > 0) {
+            setResp([me.dept_admin_of[0]]);
+        }
+    }, [declaring, me, resp.length]);
     const submit = async () => {
         setBusy(true); setErr(null);
         try {
@@ -272,12 +286,14 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
             <Field label={t('title')}><textarea style={{ ...ST.input, minHeight: 60 }} value={form.title} onChange={set('title')} /></Field>
             <Field label={t('dept')}>
                 <div data-testid="sup-resp-depts">
-                    <label style={{ display: 'block', fontSize: 13, marginBottom: 4 }}>
-                        <input type="checkbox" checked={allDepts}
-                            data-testid="sup-all-depts"
-                            onChange={(e) => setAllDepts(e.target.checked)} />
-                        {' '}{t('allDepts')}
-                    </label>
+                    {!declaring && (
+                        <label style={{ display: 'block', fontSize: 13, marginBottom: 4 }}>
+                            <input type="checkbox" checked={allDepts}
+                                data-testid="sup-all-depts"
+                                onChange={(e) => setAllDepts(e.target.checked)} />
+                            {' '}{t('allDepts')}
+                        </label>
+                    )}
                     {!allDepts && (depts?.departments || []).map((d) => (
                         <label key={d.id} style={{ display: 'block', fontSize: 13, marginBottom: 2 }}>
                             <input type="checkbox" checked={resp.includes(d.id)}
@@ -325,18 +341,20 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
                     })}
                 </div>
             )}
-            <Field label={t('assistDepts')}>
-                <div data-testid="sup-assist-depts">
-                    {(depts?.departments || []).filter((d) => !effResp.includes(d.id)).map((d) => (
-                        <label key={d.id} style={{ display: 'block', fontSize: 13, marginBottom: 2 }}>
-                            <input type="checkbox" checked={assist.includes(d.id)}
-                                data-testid={`sup-assist-${d.id}`}
-                                onChange={() => toggleId(assist, setAssist, d.id)} />
-                            {' '}{d.name}
-                        </label>
-                    ))}
-                </div>
-            </Field>
+            {!declaring && (
+                <Field label={t('assistDepts')}>
+                    <div data-testid="sup-assist-depts">
+                        {(depts?.departments || []).filter((d) => !effResp.includes(d.id)).map((d) => (
+                            <label key={d.id} style={{ display: 'block', fontSize: 13, marginBottom: 2 }}>
+                                <input type="checkbox" checked={assist.includes(d.id)}
+                                    data-testid={`sup-assist-${d.id}`}
+                                    onChange={() => toggleId(assist, setAssist, d.id)} />
+                                {' '}{d.name}
+                            </label>
+                        ))}
+                    </div>
+                </Field>
+            )}
             <Field label={t('issueLeader')}><Input style={ST.input} value={form.issue_leader} onChange={set('issue_leader')} /></Field>
             <Field label={t('principal')}><Input style={ST.input} value={form.principal} onChange={set('principal')} /></Field>
             <Field label={t('deadline')}><input type="date" style={ST.input} value={form.deadline} onChange={set('deadline')} /></Field>
@@ -404,18 +422,24 @@ function AcceptForm({ task, line, t, onDone }) {
 
 // 审批操作：当前步骤审批人可通过/退回（退回必须填意见）；
 // 销项步骤在类别配置评分时必须选评分档
-function ApproveBox({ step, t, onDone, scoreRequired }) {
+function ApproveBox({ step, t, onDone, scoreRequired, selfDeclared }) {
     const [comment, setComment] = useState('');
     const [score, setScore] = useState('');
+    const [included, setIncluded] = useState(true);
     const [err, setErr] = useState(null);
     const [busy, setBusy] = useState(false);
     const isCompletion = step.stage === 'completion';
     const act = async (action) => {
         setBusy(true); setErr(null);
         try {
+            const body = { action, comment, score };
+            if (step.stage === 'accept' && step.role === 'principal'
+                    && selfDeclared && !included) {
+                body.included = false;
+            }
             await api(`/steps/${step.id}`, {
                 method: 'POST',
-                body: JSON.stringify({ action, comment, score }),
+                body: JSON.stringify(body),
             });
             onDone();
         } catch (e) { setErr(e.message); } finally { setBusy(false); }
@@ -426,6 +450,15 @@ function ApproveBox({ step, t, onDone, scoreRequired }) {
                 {t('myStep')}：{STEP_ROLE_NAMES[step.role] || step.role}
                 {isCompletion ? `（${t('completionStage')}）` : ''}
             </div>
+            {step.stage === 'accept' && step.role === 'principal'
+                    && selfDeclared && (
+                <label style={{ display: 'block', fontSize: 13, marginBottom: 6 }}
+                    data-testid="sup-include-check">
+                    <input type="checkbox" checked={included}
+                        onChange={(e) => setIncluded(e.target.checked)} />
+                    {' '}{t('includeInSup')}
+                </label>
+            )}
             {isCompletion && scoreRequired && (
                 <Field label={t('score')}>
                     <select style={ST.input} value={score} onChange={(e) => setScore(e.target.value)} data-testid="sup-score">
@@ -711,6 +744,12 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
                 {t('code')} {detail.code} · {t('seq')} {detail.seq} ·{' '}
                 {detail.category_name} · {t('stage')}：
                 <b data-testid="sup-stage">{STAGE_NAMES[detail.stage] || detail.stage}</b>
+                {detail.included === false && (
+                    <span data-testid="sup-not-included"
+                        style={{ marginLeft: 8, color: '#9a6700', fontSize: 12 }}>
+                        〔{t('notIncluded')}〕
+                    </span>
+                )}
             </div>
             <div>
                 {t('deptAdmin')}：{detail.dept_admin || '—'} · {t('deptHead')}：{detail.dept_head || '—'} ·{' '}
@@ -854,6 +893,7 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
             {myActiveStep && (
                 <ApproveBox step={myActiveStep} t={t}
                     onDone={() => { load(); onChanged(); }}
+                    selfDeclared={detail.self_declared}
                     scoreRequired={detail.completion_score_required && isLastCompApprove} />
             )}
             {myReadStep && <ReadBox step={myReadStep} t={t}
@@ -1136,7 +1176,7 @@ function Panel({ t }) {
                 <h2 style={{ margin: 0 }}>{t('panel')}</h2>
                 <div style={{ display: 'flex', gap: 8 }}>
                     {me?.inspector && <Button variant="outline" onClick={() => setCatAdmin(true)} data-testid="sup-cat-admin-btn">{t('catAdmin')}</Button>}
-                    {me?.inspector && <Button variant="primary" onClick={() => setDrawer(true)} data-testid="sup-create">{t('createTask')}</Button>}
+                    {(me?.inspector || (me?.dept_admin_of?.length > 0 && cats.some((c) => c.enabled && (c.config?.sources || []).includes('dept')))) && <Button variant="primary" onClick={() => setDrawer(true)} data-testid="sup-create">{me?.inspector ? t('createTask') : t('declareTask')}</Button>}
                 </div>
             </div>
             {todos && todos.length > 0 && (
@@ -1167,10 +1207,10 @@ function Panel({ t }) {
                     onChanged={load} />
             ))}
             {drawer && (
-                <CreateDrawer t={t}
+                <CreateDrawer t={t} me={me} deptNames={deptNames}
                     categories={cats.filter(
-                        (c) => c.enabled &&
-                            (c.config?.sources || []).includes('manual'))}
+                        (c) => c.enabled && (c.config?.sources || [])
+                            .includes(me?.inspector ? 'manual' : 'dept'))}
                     onClose={() => setDrawer(false)}
                     onCreated={() => { setDrawer(false); load(); }} />
             )}
@@ -1564,6 +1604,8 @@ export function apply(ctx) {
             ctSelect: '单选', ctUser: '人员', ctDept: '部门',
             uncategorized: '未分类', filterLabel: '筛选',
             allDepts: '各部门', assistDepts: '配合部门',
+            declareTask: '部门申报', notIncluded: '未纳入督办',
+            includeInSup: '纳入督办',
             assistDept: '配合', assistNote: '补充进展',
             assistNotePh: '补充本部门进展（不走审批）',
             submitChange: '提交变更申请', newCriteria: '新完成标准',

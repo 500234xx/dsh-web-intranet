@@ -2883,7 +2883,8 @@ function Field({ label, children }) {
     children
   ] });
 }
-function CreateDrawer({ t, categories, onClose, onCreated }) {
+function CreateDrawer({ t, categories, onClose, onCreated, me, deptNames: deptNamesProp }) {
+  const declaring = !me?.inspector;
   const [depts, setDepts] = (0, import_react.useState)(null);
   const [form, setForm] = (0, import_react.useState)({
     category_id: categories[0]?.id,
@@ -2918,7 +2919,15 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
   const levels = curCat?.config?.levels || [];
   const cfields = curCat?.config?.custom_fields || [];
   (0, import_react.useEffect)(() => {
-    api("/depts").then((b) => setDepts(b)).catch((e) => setErr(e.message));
+    if (declaring) {
+      setDepts({
+        departments: (me?.dept_admin_of || []).map(
+          (id) => ({ id, name: deptNamesProp?.[id] || `#${id}`, enabled: true })
+        )
+      });
+    } else {
+      api("/depts").then((b) => setDepts(b)).catch((e) => setErr(e.message));
+    }
     fetch("/services/platform/api/org", { credentials: "same-origin" }).then((r) => r.ok ? r.json() : null).then((b) => b && setOrg(b)).catch(() => {
     });
   }, []);
@@ -2938,6 +2947,11 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
   const toggleId = (list, setList, id) => setList(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
   const effResp = allDepts ? (depts?.departments || []).filter((d) => d.enabled).map((d) => d.id) : resp;
   const single = !allDepts && resp.length === 1;
+  (0, import_react.useEffect)(() => {
+    if (declaring && resp.length === 0 && (me?.dept_admin_of || []).length > 0) {
+      setResp([me.dept_admin_of[0]]);
+    }
+  }, [declaring, me, resp.length]);
   const submit = async () => {
     setBusy(true);
     setErr(null);
@@ -2981,7 +2995,7 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
     show("\u4EA4\u529E\u65F6\u95F4") && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("assignDate") + star("\u4EA4\u529E\u65F6\u95F4"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "date", style: ST.input, value: form.assign_date, onChange: set("assign_date") }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("title"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", { style: { ...ST.input, minHeight: 60 }, value: form.title, onChange: set("title") }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("dept"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-resp-depts", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { style: { display: "block", fontSize: 13, marginBottom: 4 }, children: [
+      !declaring && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { style: { display: "block", fontSize: 13, marginBottom: 4 }, children: [
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
           "input",
           {
@@ -3045,7 +3059,7 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
         })
       }
     ),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("assistDepts"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { "data-testid": "sup-assist-depts", children: (depts?.departments || []).filter((d) => !effResp.includes(d.id)).map((d) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { style: { display: "block", fontSize: 13, marginBottom: 2 }, children: [
+    !declaring && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("assistDepts"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { "data-testid": "sup-assist-depts", children: (depts?.departments || []).filter((d) => !effResp.includes(d.id)).map((d) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { style: { display: "block", fontSize: 13, marginBottom: 2 }, children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
         "input",
         {
@@ -3127,9 +3141,10 @@ function AcceptForm({ task, line, t, onDone }) {
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "primary", disabled: busy, onClick: submit, "data-testid": "sup-accept-submit", children: t("acceptSubmit") })
   ] });
 }
-function ApproveBox({ step, t, onDone, scoreRequired }) {
+function ApproveBox({ step, t, onDone, scoreRequired, selfDeclared }) {
   const [comment, setComment] = (0, import_react.useState)("");
   const [score, setScore] = (0, import_react.useState)("");
+  const [included, setIncluded] = (0, import_react.useState)(true);
   const [err, setErr] = (0, import_react.useState)(null);
   const [busy, setBusy] = (0, import_react.useState)(false);
   const isCompletion = step.stage === "completion";
@@ -3137,9 +3152,13 @@ function ApproveBox({ step, t, onDone, scoreRequired }) {
     setBusy(true);
     setErr(null);
     try {
+      const body = { action, comment, score };
+      if (step.stage === "accept" && step.role === "principal" && selfDeclared && !included) {
+        body.included = false;
+      }
       await api(`/steps/${step.id}`, {
         method: "POST",
-        body: JSON.stringify({ action, comment, score })
+        body: JSON.stringify(body)
       });
       onDone();
     } catch (e) {
@@ -3155,6 +3174,25 @@ function ApproveBox({ step, t, onDone, scoreRequired }) {
       STEP_ROLE_NAMES[step.role] || step.role,
       isCompletion ? `\uFF08${t("completionStage")}\uFF09` : ""
     ] }),
+    step.stage === "accept" && step.role === "principal" && selfDeclared && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+      "label",
+      {
+        style: { display: "block", fontSize: 13, marginBottom: 6 },
+        "data-testid": "sup-include-check",
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+            "input",
+            {
+              type: "checkbox",
+              checked: included,
+              onChange: (e) => setIncluded(e.target.checked)
+            }
+          ),
+          " ",
+          t("includeInSup")
+        ]
+      }
+    ),
     isCompletion && scoreRequired && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("score"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", { style: ST.input, value: score, onChange: (e) => setScore(e.target.value), "data-testid": "sup-score", children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "", children: t("pickScore") }),
       SCORE_OPTIONS.map((o) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: o, children: o }, o))
@@ -3490,7 +3528,19 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
       " \xB7 ",
       t("stage"),
       "\uFF1A",
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { "data-testid": "sup-stage", children: STAGE_NAMES[detail.stage] || detail.stage })
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { "data-testid": "sup-stage", children: STAGE_NAMES[detail.stage] || detail.stage }),
+      detail.included === false && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+        "span",
+        {
+          "data-testid": "sup-not-included",
+          style: { marginLeft: 8, color: "#9a6700", fontSize: 12 },
+          children: [
+            "\u3014",
+            t("notIncluded"),
+            "\u3015"
+          ]
+        }
+      )
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
       t("deptAdmin"),
@@ -3813,6 +3863,7 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
           load();
           onChanged();
         },
+        selfDeclared: detail.self_declared,
         scoreRequired: detail.completion_score_required && isLastCompApprove
       }
     ),
@@ -4154,7 +4205,7 @@ function Panel({ t }) {
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", { style: { margin: 0 }, children: t("panel") }),
       /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 8 }, children: [
         me?.inspector && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "outline", onClick: () => setCatAdmin(true), "data-testid": "sup-cat-admin-btn", children: t("catAdmin") }),
-        me?.inspector && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "primary", onClick: () => setDrawer(true), "data-testid": "sup-create", children: t("createTask") })
+        (me?.inspector || me?.dept_admin_of?.length > 0 && cats.some((c) => c.enabled && (c.config?.sources || []).includes("dept"))) && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "primary", onClick: () => setDrawer(true), "data-testid": "sup-create", children: me?.inspector ? t("createTask") : t("declareTask") })
       ] })
     ] }),
     todos && todos.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: ST.todo, "data-testid": "sup-todos", children: [
@@ -4200,8 +4251,10 @@ function Panel({ t }) {
       CreateDrawer,
       {
         t,
+        me,
+        deptNames,
         categories: cats.filter(
-          (c) => c.enabled && (c.config?.sources || []).includes("manual")
+          (c) => c.enabled && (c.config?.sources || []).includes(me?.inspector ? "manual" : "dept")
         ),
         onClose: () => setDrawer(false),
         onCreated: () => {
@@ -4850,6 +4903,9 @@ function apply(ctx) {
       filterLabel: "\u7B5B\u9009",
       allDepts: "\u5404\u90E8\u95E8",
       assistDepts: "\u914D\u5408\u90E8\u95E8",
+      declareTask: "\u90E8\u95E8\u7533\u62A5",
+      notIncluded: "\u672A\u7EB3\u5165\u7763\u529E",
+      includeInSup: "\u7EB3\u5165\u7763\u529E",
       assistDept: "\u914D\u5408",
       assistNote: "\u8865\u5145\u8FDB\u5C55",
       assistNotePh: "\u8865\u5145\u672C\u90E8\u95E8\u8FDB\u5C55\uFF08\u4E0D\u8D70\u5BA1\u6279\uFF09",
