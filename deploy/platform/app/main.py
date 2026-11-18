@@ -912,6 +912,12 @@ def sup_task_detail(task_id: int, request: Request):
             "id": rep["id"], "period_start": rep["period_start"],
             "period_end": rep["period_end"], "status": rep["status"],
             "late": rep["late"], "held_by": held_by,
+            "report_status": rep["report_status"],
+            "progress_note": rep["progress_note"],
+            "progress_pct": rep["progress_pct"],
+            "delay_note": rep["delay_note"],
+            "submitted_by": rep["submitted_by"],
+            "submitted_at": rep["submitted_at"],
         }
     return {
         **_task_out(r, {}),
@@ -1195,11 +1201,13 @@ async def sup_step_act(step_id: int, request: Request):
                 text(
                     "UPDATE sup_steps SET status = 'active'"
                     " WHERE task_id = :t AND stage = :s"
+                    " AND report_id IS NOT DISTINCT FROM :rid"
                     " AND round = :r AND step_no = :n"
                     " AND status = 'pending'"
                 ),
                 {
                     "t": step["task_id"], "s": step["stage"],
+                    "rid": step["report_id"],
                     "r": step["round"], "n": step["step_no"] + 1,
                 },
             )

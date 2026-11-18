@@ -3133,6 +3133,34 @@ function TaskDetail({ task, me, t, onChanged }) {
         t("heldBy"),
         "\uFF1A",
         rep.held_by
+      ] }),
+      rep.submitted_by && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-report-content", style: { marginTop: 4 }, children: [
+        t("reportContent"),
+        "\uFF1A",
+        rep.report_status,
+        rep.progress_pct != null && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+          " \xB7 ",
+          rep.progress_pct,
+          "%"
+        ] }),
+        rep.progress_note && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+          " \xB7 ",
+          rep.progress_note
+        ] }),
+        rep.delay_note && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+          " \xB7 ",
+          t("delayNote"),
+          "\uFF1A",
+          rep.delay_note
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { color: "#57606a" }, children: [
+          " ",
+          "\uFF08",
+          rep.submitted_by,
+          " ",
+          rep.submitted_at,
+          "\uFF09"
+        ] })
       ] })
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(StepChain, { steps: curRep, t, testid: "sup-report-steps" }),
@@ -3346,6 +3374,7 @@ function apply(ctx) {
       late: "\u672A\u6309\u65F6\u53CD\u9988",
       currentReport: "\u672C\u671F\u586B\u62A5",
       heldBy: "\u5728\u529E",
+      reportContent: "\u586B\u62A5\u5185\u5BB9",
       reportTitle: "\u672C\u671F\u586B\u62A5",
       reportStatus: "\u5B8C\u6210\u72B6\u6001",
       progressNote: "\u5B8C\u6210\u60C5\u51B5",
@@ -3395,6 +3424,7 @@ function apply(ctx) {
       late: "Late",
       currentReport: "Current report",
       heldBy: "With",
+      reportContent: "Reported",
       reportTitle: "Report",
       reportStatus: "Status",
       progressNote: "Progress",

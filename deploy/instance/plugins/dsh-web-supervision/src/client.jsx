@@ -359,6 +359,17 @@ function TaskDetail({ task, me, t, onChanged }) {
                     {REPORT_STATE_NAMES[rep.status] || rep.status}
                     {rep.late && <span style={{ color: '#cf222e' }}>（{t('late')}）</span>}
                     {rep.held_by && <> · {t('heldBy')}：{rep.held_by}</>}
+                    {rep.submitted_by && (
+                        <div data-testid="sup-report-content" style={{ marginTop: 4 }}>
+                            {t('reportContent')}：{rep.report_status}
+                            {rep.progress_pct != null && <> · {rep.progress_pct}%</>}
+                            {rep.progress_note && <> · {rep.progress_note}</>}
+                            {rep.delay_note && <> · {t('delayNote')}：{rep.delay_note}</>}
+                            <span style={{ color: '#57606a' }}>
+                                {' '}（{rep.submitted_by} {rep.submitted_at}）
+                            </span>
+                        </div>
+                    )}
                 </div>
             )}
             <StepChain steps={curRep} t={t} testid="sup-report-steps" />
@@ -518,7 +529,7 @@ export function apply(ctx) {
             myStep: '轮到我审批', comment: '审批意见',
             approve: '通过', reject: '退回',
             todoReport: '待填报', due: '截止', late: '未按时反馈',
-            currentReport: '本期填报', heldBy: '在办',
+            currentReport: '本期填报', heldBy: '在办', reportContent: '填报内容',
             reportTitle: '本期填报', reportStatus: '完成状态',
             progressNote: '完成情况', progressPct: '形象进度%',
             delayNote: '延期情况', reportSubmit: '提交填报',
@@ -541,7 +552,7 @@ export function apply(ctx) {
             myStep: 'My turn to approve', comment: 'Comment',
             approve: 'Approve', reject: 'Return',
             todoReport: 'To report', due: 'Due', late: 'Late',
-            currentReport: 'Current report', heldBy: 'With',
+            currentReport: 'Current report', heldBy: 'With', reportContent: 'Reported',
             reportTitle: 'Report', reportStatus: 'Status',
             progressNote: 'Progress', progressPct: 'Progress %',
             delayNote: 'Delay reason', reportSubmit: 'Submit report',
