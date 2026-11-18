@@ -3764,6 +3764,7 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
               c.new_criteria && ` \xB7 ${t("acceptCriteria")}\u2192${c.new_criteria}`,
               c.new_deadline && ` \xB7 ${t("deadline")}\u2192${c.new_deadline}`,
               ` \xB7 ${c.submitted_by}`,
+              c.reason && ` \xB7 ${t("changeReason")}\uFF1A${c.reason}`,
               rej?.comment && ` \xB7 ${t("rejectReason")}\uFF1A${rej.comment}`
             ]
           },
@@ -4172,6 +4173,7 @@ function Panel({ t }) {
           report_fill: t("todoReport"),
           report_approve: t("todoApprove"),
           completion_approve: t("todoApprove"),
+          change_approve: t("todoApprove"),
           read: t("todoRead")
         }[td.kind] || td.kind,
         "]",

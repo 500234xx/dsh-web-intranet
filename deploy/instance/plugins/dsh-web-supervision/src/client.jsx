@@ -834,6 +834,8 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
                                 {c.new_deadline &&
                                     ` · ${t('deadline')}→${c.new_deadline}`}
                                 {` · ${c.submitted_by}`}
+                                {c.reason &&
+                                    ` · ${t('changeReason')}：${c.reason}`}
                                 {rej?.comment &&
                                     ` · ${t('rejectReason')}：${rej.comment}`}
                             </div>
@@ -1148,6 +1150,7 @@ function Panel({ t }) {
                                 report_fill: t('todoReport'),
                                 report_approve: t('todoApprove'),
                                 completion_approve: t('todoApprove'),
+                                change_approve: t('todoApprove'),
                                 read: t('todoRead'),
                             }[td.kind] || td.kind}]
                             {' '}{td.code} {td.title}

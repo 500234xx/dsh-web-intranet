@@ -48,8 +48,14 @@ def upgrade() -> None:
         "sup_steps_report_id_fkey", "sup_steps",
         type_="foreignkey")
 
+    # 同线同时只准一个在途申请（代码先查后插的并发兜底）
+    op.execute(
+        "CREATE UNIQUE INDEX sup_changes_one_flow"
+        " ON sup_changes (task_id, dept_id) WHERE status = 'flow'")
+
 
 def downgrade() -> None:
+    op.execute("DROP INDEX IF EXISTS sup_changes_one_flow")
     op.create_foreign_key(
         "sup_steps_report_id_fkey", "sup_steps", "sup_reports",
         ["report_id"], ["id"])

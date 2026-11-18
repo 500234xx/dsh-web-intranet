@@ -2089,8 +2089,10 @@ async def sup_change_create(task_id: int, request: Request):
     if not (new_criteria or new_deadline):
         return JSONResponse(
             {"error": "new_criteria or new_deadline required"}, 400)
-    if new_deadline and not re.fullmatch(
-            r"\d{4}-\d{2}-\d{2}", new_deadline):
+    try:
+        if new_deadline:
+            datetime.date.fromisoformat(new_deadline)
+    except ValueError:
         return JSONResponse({"error": "new_deadline: YYYY-MM-DD"}, 400)
     if not reason:
         return JSONResponse({"error": "reason required"}, 400)
@@ -2535,6 +2537,19 @@ async def sup_step_act(step_id: int, request: Request):
                         " decided_at = now() WHERE id = :i"
                     ),
                     {"i": step["report_id"]},
+                )
+                # 与填报/销项退回一致：作废同轮剩余 pending 步
+                conn.execute(
+                    text(
+                        "UPDATE sup_steps SET status = 'voided'"
+                        " WHERE task_id = :t AND stage = 'change'"
+                        " AND report_id = :r AND round = :d"
+                        " AND status = 'pending'"
+                    ),
+                    {
+                        "t": step["task_id"], "r": step["report_id"],
+                        "d": step["round"],
+                    },
                 )
         else:
             return JSONResponse({"error": "unknown action"}, 400)
