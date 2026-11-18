@@ -35,7 +35,8 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 // src/client.jsx
 var client_exports = {};
 __export(client_exports, {
-  apply: () => apply
+  apply: () => apply,
+  inject: () => inject
 });
 module.exports = __toCommonJS(client_exports);
 var import_react = __toESM(require("react"), 1);
@@ -2769,6 +2770,31 @@ var REPORT_STATE_NAMES = {
   done: "\u5DF2\u901A\u8FC7"
 };
 var SCORE_OPTIONS = ["\u4F18\u79C0", "\u826F\u597D", "\u5408\u683C", "\u672A\u5B8C\u6210"];
+var LINE_STATUS_NAMES = {
+  fill: "\u5F85\u843D\u5B9E",
+  flow: "\u843D\u5B9E\u5BA1\u6279\u4E2D",
+  active: "\u586B\u62A5\u4E2D",
+  done: "\u5DF2\u5B8C\u6210"
+};
+var CUSTOM_TYPE_NAMES = {
+  text: "\u6587\u672C",
+  number: "\u6570\u5B57",
+  date: "\u65E5\u671F",
+  select: "\u5355\u9009",
+  user: "\u4EBA\u5458",
+  dept: "\u90E8\u95E8"
+};
+var CUSTOM_TYPES = Object.keys(CUSTOM_TYPE_NAMES);
+function levelValue(task, lv, i, deptNames) {
+  if (lv.field === "dept") return deptNames[task.dept_id] || "";
+  return task.classify && task.classify[i] || "";
+}
+function matchCustom(fd, actual, want) {
+  if (!want) return true;
+  const v = actual == null ? "" : String(actual);
+  if (fd.type === "text") return v.includes(want);
+  return v === want;
+}
 var STEP_ROLE_NAMES = {
   dept_head: "\u90E8\u95E8\u8D1F\u8D23\u4EBA",
   lead_leader: "\u7275\u5934\u9886\u5BFC",
@@ -2868,35 +2894,73 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
     status: "\u63A8\u8FDB\u4E2D",
     remark: ""
   });
+  const [resp, setResp] = (0, import_react.useState)([]);
+  const [allDepts, setAllDepts] = (0, import_react.useState)(false);
+  const [assist, setAssist] = (0, import_react.useState)([]);
   const [err, setErr] = (0, import_react.useState)(null);
   const [busy, setBusy] = (0, import_react.useState)(false);
+  const [classify, setClassify] = (0, import_react.useState)({});
+  const [extra, setExtra] = (0, import_react.useState)({});
+  const [org, setOrg] = (0, import_react.useState)(null);
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
   const curCat = categories.find((c) => c.id === Number(form.category_id));
   const cols = curCat?.config?.columns || BUILTIN_FIELDS;
   const req = curCat?.config?.required || [];
   const show = (label) => cols.includes(label);
   const star = (label) => req.includes(label) ? " *" : "";
+  const levels = curCat?.config?.levels || [];
+  const cfields = curCat?.config?.custom_fields || [];
   (0, import_react.useEffect)(() => {
     api("/depts").then((b) => setDepts(b)).catch((e) => setErr(e.message));
-  }, []);
-  const pickDept = (e) => {
-    const id = Number(e.target.value);
-    const d = (depts?.departments || []).find((x) => x.id === id);
-    setForm({
-      ...form,
-      dept_id: id,
-      // 选定责任部门自动带出三角色，仍可改
-      lead_leader: d?.roles?.leader || "",
-      dept_admin: d?.roles?.admin || "",
-      dept_head: d?.roles?.head || "",
-      principal: depts?.principal || ""
+    fetch("/services/platform/api/org", { credentials: "same-origin" }).then((r) => r.ok ? r.json() : null).then((b) => b && setOrg(b)).catch(() => {
     });
-  };
+  }, []);
+  const deptNames = Object.fromEntries(
+    (depts?.departments || []).map((d) => [d.id, d.name])
+  );
+  const orgUsers = (() => {
+    const s = /* @__PURE__ */ new Set();
+    for (const d of org?.departments || []) {
+      for (const u of d.members || []) s.add(u);
+      for (const u of Object.values(d.roles || {})) if (u) s.add(u);
+    }
+    if (org?.principal) s.add(org.principal);
+    for (const u of org?.inspectors || []) s.add(u);
+    return [...s].sort();
+  })();
+  const toggleId = (list, setList, id) => setList(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
+  const effResp = allDepts ? (depts?.departments || []).filter((d) => d.enabled).map((d) => d.id) : resp;
+  const single = !allDepts && resp.length === 1;
   const submit = async () => {
     setBusy(true);
     setErr(null);
     try {
-      await api("/tasks", { method: "POST", body: JSON.stringify(form) });
+      const body = { ...form };
+      if (allDepts) {
+        body.all_depts = true;
+      } else {
+        body.dept_ids = resp;
+      }
+      delete body.dept_id;
+      if (!single) {
+        delete body.lead_leader;
+        delete body.dept_admin;
+        delete body.dept_head;
+      }
+      if (assist.length) body.assist_dept_ids = assist;
+      if (levels.length) {
+        body.classify = levels.map(
+          (lv, i) => lv.field ? "" : classify[i] || ""
+        );
+      }
+      const ex = {};
+      for (const fd of cfields) {
+        if (extra[fd.key] !== "" && extra[fd.key] != null) {
+          ex[fd.key] = extra[fd.key];
+        }
+      }
+      if (Object.keys(ex).length) body.extra = ex;
+      await api("/tasks", { method: "POST", body: JSON.stringify(body) });
       onCreated();
     } catch (e) {
       setErr(e.message);
@@ -2909,18 +2973,109 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("category"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", { style: ST.input, value: form.category_id, onChange: set("category_id"), children: categories.map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: c.id, children: c.name }, c.id)) }) }),
     show("\u4EA4\u529E\u65F6\u95F4") && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("assignDate") + star("\u4EA4\u529E\u65F6\u95F4"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "date", style: ST.input, value: form.assign_date, onChange: set("assign_date") }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("title"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", { style: { ...ST.input, minHeight: 60 }, value: form.title, onChange: set("title") }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("dept"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", { style: ST.input, value: form.dept_id, onChange: pickDept, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "", children: t("pickDept") }),
-      (depts?.departments || []).map((d) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: d.id, children: d.name }, d.id))
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("dept"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-resp-depts", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { style: { display: "block", fontSize: 13, marginBottom: 4 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          "input",
+          {
+            type: "checkbox",
+            checked: allDepts,
+            "data-testid": "sup-all-depts",
+            onChange: (e) => setAllDepts(e.target.checked)
+          }
+        ),
+        " ",
+        t("allDepts")
+      ] }),
+      !allDepts && (depts?.departments || []).map((d) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { style: { display: "block", fontSize: 13, marginBottom: 2 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          "input",
+          {
+            type: "checkbox",
+            checked: resp.includes(d.id),
+            "data-testid": `sup-resp-${d.id}`,
+            onChange: () => {
+              const next = resp.includes(d.id) ? resp.filter((x) => x !== d.id) : [...resp, d.id];
+              setResp(next);
+              if (next.length === 1) {
+                const dd = (depts?.departments || []).find((x) => x.id === next[0]);
+                setForm({
+                  ...form,
+                  dept_admin: dd?.roles?.admin || "",
+                  dept_head: dd?.roles?.head || "",
+                  lead_leader: dd?.roles?.leader || "",
+                  principal: depts?.principal || ""
+                });
+              }
+            }
+          }
+        ),
+        " ",
+        d.name
+      ] }, d.id))
     ] }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("deptAdmin"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.dept_admin, onChange: set("dept_admin") }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("deptHead"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.dept_head, onChange: set("dept_head") }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("leadLeader"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.lead_leader, onChange: set("lead_leader") }) }),
+    single && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("deptAdmin"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { style: ST.input, value: form.dept_admin, onChange: set("dept_admin") }) }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("deptHead"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { style: ST.input, value: form.dept_head, onChange: set("dept_head") }) }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("leadLeader"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { style: ST.input, value: form.lead_leader, onChange: set("lead_leader") }) })
+    ] }),
+    !single && effResp.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      "div",
+      {
+        style: { fontSize: 12, color: "var(--fg-muted,#666)", marginBottom: 8 },
+        "data-testid": "sup-resp-roles",
+        children: effResp.map((id) => {
+          const d = (depts?.departments || []).find((x) => x.id === id);
+          return d ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+            d.name,
+            "\uFF1A",
+            d.roles?.admin || "\u2014",
+            " / ",
+            d.roles?.head || "\u2014",
+            " / ",
+            d.roles?.leader || "\u2014"
+          ] }, id) : null;
+        })
+      }
+    ),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("assistDepts"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { "data-testid": "sup-assist-depts", children: (depts?.departments || []).filter((d) => !effResp.includes(d.id)).map((d) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { style: { display: "block", fontSize: 13, marginBottom: 2 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "input",
+        {
+          type: "checkbox",
+          checked: assist.includes(d.id),
+          "data-testid": `sup-assist-${d.id}`,
+          onChange: () => toggleId(assist, setAssist, d.id)
+        }
+      ),
+      " ",
+      d.name
+    ] }, d.id)) }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("issueLeader"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.issue_leader, onChange: set("issue_leader") }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("principal"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.principal, onChange: set("principal") }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("deadline"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "date", style: ST.input, value: form.deadline, onChange: set("deadline") }) }),
     show("\u5B8C\u6210\u60C5\u51B5") && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("progress") + star("\u5B8C\u6210\u60C5\u51B5"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.progress, onChange: set("progress"), "data-testid": "sup-create-progress" }) }),
     show("\u5907\u6CE8") && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("remark") + star("\u5907\u6CE8"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.remark, onChange: set("remark") }) }),
+    levels.map((lv, i) => !lv.field && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: lv.name, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      import_dsh_client_ui_primitives.Input,
+      {
+        style: ST.input,
+        value: classify[i] || "",
+        "data-testid": `sup-cl-${i}`,
+        onChange: (e) => setClassify({ ...classify, [i]: e.target.value })
+      }
+    ) }, i)),
+    cfields.map((fd) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: fd.label + (fd.required ? " *" : ""), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      CustomInput,
+      {
+        fd,
+        value: extra[fd.key] || "",
+        deptNames,
+        orgUsers,
+        testid: `sup-x-${fd.key}`,
+        onChange: (v) => setExtra({ ...extra, [fd.key]: v })
+      }
+    ) }, fd.key)),
     err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12, marginBottom: 8 }, children: err }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 8 }, children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "primary", disabled: busy, onClick: submit, children: t("submit") }),
@@ -2928,12 +3083,12 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
     ] })
   ] });
 }
-function AcceptForm({ task, t, onDone }) {
+function AcceptForm({ task, line, t, onDone }) {
   const [form, setForm] = (0, import_react.useState)({
-    executor: task.executor || "",
-    accept_criteria: task.accept_criteria || "",
-    deadline: task.deadline || "",
-    feedback_freq: task.feedback_freq || ""
+    executor: line?.executor || task.executor || "",
+    accept_criteria: line?.accept_criteria || task.accept_criteria || "",
+    deadline: line?.deadline || task.deadline || "",
+    feedback_freq: line?.feedback_freq || task.feedback_freq || ""
   });
   const [err, setErr] = (0, import_react.useState)(null);
   const [busy, setBusy] = (0, import_react.useState)(false);
@@ -2942,9 +3097,11 @@ function AcceptForm({ task, t, onDone }) {
     setBusy(true);
     setErr(null);
     try {
+      const body = { ...form };
+      if (line) body.dept_id = line.dept_id;
       await api(`/tasks/${task.id}/accept`, {
         method: "POST",
-        body: JSON.stringify(form)
+        body: JSON.stringify(body)
       });
       onDone();
     } catch (e) {
@@ -2954,6 +3111,7 @@ function AcceptForm({ task, t, onDone }) {
     }
   };
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-accept-form", style: { margin: "8px 0" }, children: [
+    line && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { fontSize: 12, marginBottom: 4 }, children: line.dept_name }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("executor"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.executor, onChange: set("executor") }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("acceptCriteria"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", { style: { ...ST.input, minHeight: 40 }, value: form.accept_criteria, onChange: set("accept_criteria") }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("deadline"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "date", style: ST.input, value: form.deadline, onChange: set("deadline") }) }),
@@ -3000,6 +3158,51 @@ function ApproveBox({ step, t, onDone, scoreRequired }) {
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "primary", disabled: busy, onClick: () => act("approve"), "data-testid": "sup-approve", children: t("approve") }),
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "outline", disabled: busy, onClick: () => act("reject"), "data-testid": "sup-reject", children: t("reject") })
     ] })
+  ] });
+}
+function NoteForm({ task, line, t, onDone }) {
+  const [note, setNote] = (0, import_react.useState)("");
+  const [err, setErr] = (0, import_react.useState)(null);
+  const [busy, setBusy] = (0, import_react.useState)(false);
+  const submit = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api(`/tasks/${task.id}/notes`, {
+        method: "POST",
+        body: JSON.stringify({ note, dept_id: line?.dept_id })
+      });
+      onDone();
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-note-form", style: { marginTop: 6 }, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 6 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "input",
+        {
+          style: ST.input,
+          value: note,
+          placeholder: t("assistNotePh"),
+          "data-testid": "sup-note-input",
+          onChange: (e) => setNote(e.target.value)
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "button",
+        {
+          style: ST.btn,
+          disabled: busy || !note.trim(),
+          onClick: submit,
+          "data-testid": "sup-note-submit",
+          children: t("assistNote")
+        }
+      )
+    ] }),
+    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12 }, children: err })
   ] });
 }
 function ReadBox({ step, t, onDone }) {
@@ -3089,7 +3292,7 @@ function StepChain({ steps, t, testid }) {
     ] }, s.id))
   ] });
 }
-function TaskDetail({ task, me, t, onChanged }) {
+function TaskDetail({ task, me, t, cat, onChanged }) {
   const [detail, setDetail] = (0, import_react.useState)(null);
   const load = () => api(`/tasks/${task.id}`).then(setDetail).catch(() => {
   });
@@ -3099,8 +3302,14 @@ function TaskDetail({ task, me, t, onChanged }) {
   if (!detail) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { children: t("loading") });
   const steps = detail.steps || [];
   const acceptSteps = steps.filter((s) => s.stage === "accept");
-  const acceptRound = Math.max(0, ...acceptSteps.map((s) => s.round));
-  const curAccept = acceptSteps.filter((s) => s.round === acceptRound);
+  const accMax = /* @__PURE__ */ new Map();
+  for (const st of acceptSteps) {
+    const k = st.dept_id || 0;
+    accMax.set(k, Math.max(accMax.get(k) || 0, st.round));
+  }
+  const curAccept = acceptSteps.filter(
+    (s) => s.round === accMax.get(s.dept_id || 0)
+  );
   const rep = detail.current_report;
   const openReps = detail.open_reports || (rep ? [rep] : []);
   const repRounds = openReps.map((rp) => {
@@ -3124,8 +3333,30 @@ function TaskDetail({ task, me, t, onChanged }) {
   const myReadStep = allCur.find(
     (s) => s.kind === "read" && s.status === "active" && s.approver === me?.username
   );
-  const fillable = detail.stage === "accept_fill" && (detail.dept_admin === me?.username || (me?.dept_admin_of || []).includes(detail.dept_id));
+  const lines = detail.dept_lines || [];
+  const respLines = lines.filter((l) => l.kind === "resp");
+  const assistLines = lines.filter((l) => l.kind === "assist");
+  const multi = lines.length > 1;
+  const fillLines = respLines.filter(
+    (l) => l.status === "fill" && (l.dept_admin === me?.username || (me?.dept_admin_of || []).includes(l.dept_id))
+  );
+  const fillable = !multi ? detail.stage === "accept_fill" && (detail.dept_admin === me?.username || (me?.dept_admin_of || []).includes(detail.dept_id)) : fillLines.length > 0;
   const reportable = (rp) => rp.status === "open" && detail.executor === me?.username;
+  const noteLines = assistLines.filter((l) => l.mine);
+  const lineSteps = (d) => {
+    const acc = steps.filter(
+      (s) => s.stage === "accept" && s.dept_id === d
+    );
+    const r = Math.max(0, ...acc.map((s) => s.round));
+    return acc.filter((s) => s.round === r);
+  };
+  const repStepsOf = (rid) => {
+    const rs = steps.filter(
+      (s) => s.stage === "report" && s.report_id === rid
+    );
+    const rr = Math.max(0, ...rs.map((x) => x.round));
+    return rs.filter((x) => x.round === rr);
+  };
   const repReportContent = (rp) => rp.submitted_by && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": `sup-report-content-${rp.id}`, style: { marginTop: 4 }, children: [
     t("reportContent"),
     "\uFF1A",
@@ -3203,6 +3434,18 @@ function TaskDetail({ task, me, t, onChanged }) {
       "\uFF1A",
       detail.accept_criteria
     ] }),
+    (cat?.config?.levels || []).length > 0 && detail.classify && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { "data-testid": "sup-classify", children: cat.config.levels.map((lv, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
+      lv.name,
+      "\uFF1A",
+      detail.classify[i] || "\u2014",
+      i < cat.config.levels.length - 1 ? " \xB7 " : ""
+    ] }, i)) }),
+    (cat?.config?.custom_fields || []).length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { "data-testid": "sup-extra", children: cat.config.custom_fields.map((fd) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
+      fd.label,
+      "\uFF1A",
+      detail.extra?.[fd.key] ?? "\u2014",
+      "\u3000"
+    ] }, fd.key)) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
       t("created"),
       "\uFF1A",
@@ -3210,8 +3453,123 @@ function TaskDetail({ task, me, t, onChanged }) {
       " ",
       detail.created_at
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(StepChain, { steps: curAccept, t, testid: "sup-steps" }),
-    repRounds.map(({ rep: rp, cur }) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+    multi && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { "data-testid": "sup-dept-lines", style: { marginTop: 8 }, children: lines.map((l) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+      "div",
+      {
+        "data-testid": `sup-line-${l.dept_id}`,
+        style: { border: "1px solid var(--border-color,#e1e4e8)", borderRadius: 6, padding: 8, marginBottom: 6 },
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: l.dept_name || l.dept_id }),
+            l.kind === "assist" && `\uFF08${t("assistDept")}\uFF09`,
+            " \xB7 ",
+            LINE_STATUS_NAMES[l.status] || l.status,
+            l.executor && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+              " \xB7 ",
+              t("executor"),
+              ":",
+              l.executor
+            ] })
+          ] }),
+          l.accept_criteria && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { fontSize: 12 }, children: [
+            t("acceptCriteria"),
+            "\uFF1A",
+            l.accept_criteria
+          ] }),
+          (l.open_reports || []).map((rp) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+            "div",
+            {
+              style: { fontSize: 12 },
+              "data-testid": `sup-line-rep-${l.dept_id}-${rp.id}`,
+              children: [
+                t("currentReport"),
+                "\uFF1A",
+                rp.period_start,
+                " ~ ",
+                rp.period_end,
+                " \xB7",
+                " ",
+                REPORT_STATE_NAMES[rp.status] || rp.status,
+                rp.late && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { color: "#cf222e" }, children: [
+                  "\uFF08",
+                  t("late"),
+                  "\uFF09"
+                ] }),
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+                  StepChain,
+                  {
+                    steps: repStepsOf(rp.id),
+                    t,
+                    testid: `sup-line-rep-steps-${rp.id}`
+                  }
+                ),
+                rp.status === "open" && l.executor === me?.username && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+                  ReportForm,
+                  {
+                    report: rp,
+                    t,
+                    onDone: () => {
+                      load();
+                      onChanged();
+                    }
+                  }
+                )
+              ]
+            },
+            rp.id
+          )),
+          !l.open_reports?.length && l.current_report && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { fontSize: 12 }, "data-testid": `sup-line-rep-${l.dept_id}`, children: [
+            t("currentReport"),
+            " ~",
+            l.current_report.period_end,
+            " \xB7",
+            " ",
+            REPORT_STATE_NAMES[l.current_report.status] || l.current_report.status,
+            l.current_report.late && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { color: "#cf222e" }, children: [
+              "\uFF08",
+              t("late"),
+              "\uFF09"
+            ] })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+            StepChain,
+            {
+              steps: lineSteps(l.dept_id),
+              t,
+              testid: `sup-line-steps-${l.dept_id}`
+            }
+          ),
+          (l.notes || []).map((n, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+            "div",
+            {
+              style: { fontSize: 12, color: "var(--fg-muted,#666)" },
+              "data-testid": `sup-note-${l.dept_id}-${i}`,
+              children: [
+                n.author,
+                "\uFF1A",
+                n.note
+              ]
+            },
+            i
+          )),
+          noteLines.includes(l) && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+            NoteForm,
+            {
+              task: detail,
+              line: l,
+              t,
+              onDone: () => {
+                load();
+                onChanged();
+              }
+            }
+          )
+        ]
+      },
+      l.dept_id
+    )) }),
+    !multi && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(StepChain, { steps: curAccept, t, testid: "sup-steps" }),
+    !multi && repRounds.map(({ rep: rp, cur }) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 6 }, "data-testid": `sup-report-${rp.id}`, children: [
         t("currentReport"),
         "\uFF1A",
@@ -3247,7 +3605,7 @@ function TaskDetail({ task, me, t, onChanged }) {
         }
       )
     ] }, rp.id)),
-    rep && rep.status === "done" && !openReps.some((o) => o.id === rep.id) && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 6 }, "data-testid": "sup-current-report", children: [
+    rep && !multi && rep.status === "done" && !openReps.some((o) => o.id === rep.id) && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 6 }, "data-testid": "sup-current-report", children: [
       t("currentReport"),
       "\uFF1A",
       rep.period_start,
@@ -3279,10 +3637,11 @@ function TaskDetail({ task, me, t, onChanged }) {
       "\uFF1A",
       detail.score
     ] }),
-    fillable && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+    !multi && fillable && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
       AcceptForm,
       {
         task: detail,
+        line: respLines[0],
         t,
         onDone: () => {
           load();
@@ -3290,6 +3649,19 @@ function TaskDetail({ task, me, t, onChanged }) {
         }
       }
     ),
+    multi && fillLines.map((l) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      AcceptForm,
+      {
+        task: detail,
+        line: l,
+        t,
+        onDone: () => {
+          load();
+          onChanged();
+        }
+      },
+      l.dept_id
+    )),
     myActiveStep && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
       ApproveBox,
       {
@@ -3315,57 +3687,275 @@ function TaskDetail({ task, me, t, onChanged }) {
     )
   ] });
 }
-function TaskTable({ tasks, deptNames, me, t, onChanged, shownFields }) {
+function buildGroupRows(tasks, levels, deptNames, collapsed, t) {
+  const rows = [];
+  const walk = (list, depth, path) => {
+    if (depth >= levels.length) {
+      for (const tk of list) rows.push({ kind: "t", task: tk, depth });
+      return;
+    }
+    const lv = levels[depth];
+    const byVal = /* @__PURE__ */ new Map();
+    for (const tk of list) {
+      const v = levelValue(tk, lv, depth, deptNames) || t("uncategorized");
+      if (!byVal.has(v)) byVal.set(v, []);
+      byVal.get(v).push(tk);
+    }
+    for (const [v, items] of byVal) {
+      const key = [...path, v].join("");
+      rows.push({
+        kind: "h",
+        key,
+        name: lv.name,
+        value: v,
+        count: items.length,
+        depth
+      });
+      if (!collapsed.has(key)) walk(items, depth + 1, [...path, v]);
+    }
+  };
+  walk(tasks, 0, []);
+  return rows;
+}
+function TaskTable({ tasks, deptNames, me, t, onChanged, cat }) {
   const [open, setOpen] = (0, import_react.useState)(null);
+  const [collapsed, setCollapsed] = (0, import_react.useState)(/* @__PURE__ */ new Set());
+  const shownFields = cat?.config?.columns;
+  const levels = cat?.config?.levels || [];
+  const customFields = cat?.config?.custom_fields || [];
   const col = createColumnHelper();
   const cols = shownFields ? COLUMNS.filter((c) => shownFields.includes(c.label)) : COLUMNS;
   const columns = (0, import_react.useMemo)(
-    () => cols.map((c) => col.accessor((r) => c.key === "dept_name" ? deptNames[r.dept_id] || r.dept_id : r[c.key], { id: c.key, header: c.label })),
-    [deptNames, shownFields]
+    () => [
+      ...cols.map((c) => col.accessor((r) => c.key === "dept_name" ? (r.dept_ids || [r.dept_id]).map((d) => deptNames[d] || d).join("\u3001") : r[c.key], { id: c.key, header: c.label })),
+      // 自定义字段在任务表里也是列，值在 task.extra[key]
+      ...customFields.map((f) => col.accessor((r) => r.extra?.[f.key] ?? "", { id: `extra.${f.key}`, header: f.label }))
+    ],
+    [deptNames, shownFields, customFields]
   );
   const table = useReactTable({ data: tasks, columns, getCoreRowModel: getCoreRowModel() });
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("table", { style: ST.table, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("thead", { children: table.getHeaderGroups().map((hg) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: hg.headers.map((h) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th, children: flexRender(h.column.columnDef.header, h.getContext()) }, h.id)) }, hg.id)) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tbody", { children: table.getRowModel().rows.map((row) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_react.default.Fragment, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { style: { cursor: "pointer" }, onClick: () => setOpen(open === row.original.id ? null : row.original.id), "data-testid": `sup-task-${row.original.id}`, children: row.getVisibleCells().map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: ST.td, children: flexRender(c.column.columnDef.cell ?? c.column.columnDef.header, c.getContext()) }, c.id)) }),
-      open === row.original.id && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { colSpan: cols.length, style: { ...ST.td, ...ST.detail }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+  const rowById = new Map(table.getRowModel().rows.map((r) => [r.original.id, r]));
+  const flat = levels.length === 0;
+  const rows = (0, import_react.useMemo)(
+    () => flat ? tasks.map((tk) => ({ kind: "t", task: tk, depth: 0 })) : buildGroupRows(tasks, levels, deptNames, collapsed, t),
+    [tasks, levels, deptNames, collapsed, flat]
+  );
+  const nCols = cols.length + customFields.length;
+  const taskRow = (tk, depth) => {
+    const row = rowById.get(tk.id);
+    if (!row) return null;
+    return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_react.default.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { style: { cursor: "pointer" }, onClick: () => setOpen(open === tk.id ? null : tk.id), "data-testid": `sup-task-${tk.id}`, children: row.getVisibleCells().map((c, ci) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: { ...ST.td, paddingLeft: ci === 0 ? 10 + depth * 16 : ST.td.paddingLeft }, children: flexRender(c.column.columnDef.cell ?? c.column.columnDef.header, c.getContext()) }, c.id)) }),
+      open === tk.id && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { colSpan: nCols, style: { ...ST.td, ...ST.detail }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
         TaskDetail,
         {
-          task: row.original,
+          task: tk,
           me,
           t,
+          cat,
           onChanged: () => {
-            setOpen(row.original.id);
+            setOpen(tk.id);
             onChanged();
           }
         }
       ) }) })
-    ] }, row.id)) })
+    ] }, tk.id);
+  };
+  const toggle = (key) => {
+    const next = new Set(collapsed);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    setCollapsed(next);
+  };
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("table", { style: ST.table, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("thead", { children: table.getHeaderGroups().map((hg) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: hg.headers.map((h) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th, children: flexRender(h.column.columnDef.header, h.getContext()) }, h.id)) }, hg.id)) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tbody", { children: rows.map((it) => it.kind === "h" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      "tr",
+      {
+        style: { cursor: "pointer", background: "var(--bg-muted,#f6f8fa)" },
+        onClick: () => toggle(it.key),
+        "data-testid": `sup-group-${it.key}`,
+        children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("td", { colSpan: nCols, style: { ...ST.td, paddingLeft: 10 + it.depth * 16, fontWeight: 600 }, children: [
+          collapsed.has(it.key) ? "\u25B8" : "\u25BE",
+          " ",
+          it.name,
+          "\uFF1A",
+          it.value,
+          "\uFF08",
+          it.count,
+          "\uFF09"
+        ] })
+      },
+      it.key
+    ) : taskRow(it.task, it.depth)) })
   ] });
 }
-function CategoryBlock({ cat, tasks, deptNames, me, t, onChanged }) {
+function CatFilter({ cat, tasks, deptNames, orgUsers, t, lvF, exF, setLvF, setExF }) {
+  const levels = cat.config?.levels || [];
+  const cfields = cat.config?.custom_fields || [];
+  if (!levels.length && !cfields.length) return null;
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+    "div",
+    {
+      style: { display: "flex", flexWrap: "wrap", gap: 6, padding: "0 12px 8px", alignItems: "center" },
+      "data-testid": "sup-filter",
+      children: [
+        levels.map((lv, i) => {
+          const vals = [...new Set(tasks.map(
+            (tk) => levelValue(tk, lv, i, deptNames) || t("uncategorized")
+          ))].sort();
+          return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+            "select",
+            {
+              style: { ...ST.input, width: "auto" },
+              value: lvF[i] || "",
+              onChange: (e) => setLvF({ ...lvF, [i]: e.target.value }),
+              "data-testid": `sup-filter-lv${i}`,
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "", children: lv.name }),
+                vals.map((v) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: v, children: v }, v))
+              ]
+            },
+            i
+          );
+        }),
+        cfields.map((fd) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          CustomInput,
+          {
+            fd,
+            value: exF[fd.key] || "",
+            deptNames,
+            orgUsers,
+            filter: true,
+            onChange: (v) => setExF({ ...exF, [fd.key]: v })
+          },
+          fd.key
+        ))
+      ]
+    }
+  );
+}
+function CustomInput({ fd, value, onChange, deptNames, orgUsers, filter, testid }) {
+  const base = { ...ST.input, width: filter ? "auto" : "100%" };
+  const tid = testid || `sup-f-${fd.key}`;
+  if (fd.type === "select") {
+    return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+      "select",
+      {
+        style: base,
+        value,
+        "data-testid": tid,
+        onChange: (e) => onChange(e.target.value),
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "", children: fd.label }),
+          (fd.options || []).map((o) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: o, children: o }, o))
+        ]
+      }
+    );
+  }
+  if (fd.type === "dept") {
+    const names = Object.values(deptNames).sort();
+    return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+      "select",
+      {
+        style: base,
+        value,
+        "data-testid": tid,
+        onChange: (e) => onChange(e.target.value),
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "", children: fd.label }),
+          names.map((n) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: n, children: n }, n))
+        ]
+      }
+    );
+  }
+  if (fd.type === "user") {
+    return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+      "select",
+      {
+        style: base,
+        value,
+        "data-testid": tid,
+        onChange: (e) => onChange(e.target.value),
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "", children: fd.label }),
+          orgUsers.map((u) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: u, children: u }, u))
+        ]
+      }
+    );
+  }
+  const type = fd.type === "number" ? "number" : fd.type === "date" ? "date" : "text";
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+    "input",
+    {
+      style: base,
+      type,
+      placeholder: fd.label,
+      value,
+      "data-testid": tid,
+      onChange: (e) => onChange(e.target.value)
+    }
+  );
+}
+function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, onChanged }) {
   const [folded, setFolded] = (0, import_react.useState)(false);
+  const [lvF, setLvF] = (0, import_react.useState)({});
+  const [exF, setExF] = (0, import_react.useState)({});
+  const levels = cat.config?.levels || [];
+  const cfields = cat.config?.custom_fields || [];
+  const cfByKey = Object.fromEntries(cfields.map((f) => [f.key, f]));
+  const filtered = tasks.filter((tk) => {
+    for (const [i, v] of Object.entries(lvF)) {
+      const lv = levels[Number(i)];
+      if (!v || !lv) continue;
+      const actual = levelValue(tk, lv, Number(i), deptNames) || t("uncategorized");
+      if (actual !== v) return false;
+    }
+    for (const [k, v] of Object.entries(exF)) {
+      const fd = cfByKey[k];
+      if (fd && !matchCustom(fd, tk.extra?.[k], v)) return false;
+    }
+    return true;
+  });
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: ST.block, "data-testid": `sup-cat-${cat.id}`, children: [
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: ST.blockHead, onClick: () => setFolded(!folded), children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: folded ? "\u25B8" : "\u25BE" }),
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: cat.name }),
       /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { color: "var(--fg-muted,#888)", fontWeight: 400 }, children: [
         "(",
+        filtered.length,
+        "/",
         tasks.length,
         ")"
       ] })
     ] }),
-    !folded && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-      TaskTable,
-      {
-        tasks,
-        deptNames,
-        me,
-        t,
-        onChanged,
-        shownFields: cat.config?.columns
-      }
-    )
+    !folded && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        CatFilter,
+        {
+          cat,
+          tasks,
+          deptNames,
+          orgUsers,
+          t,
+          lvF,
+          exF,
+          setLvF,
+          setExF
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        TaskTable,
+        {
+          tasks: filtered,
+          deptNames,
+          me,
+          t,
+          cat,
+          onChanged
+        }
+      )
+    ] })
   ] });
 }
 function Panel({ t }) {
@@ -3374,6 +3964,7 @@ function Panel({ t }) {
   const [todos, setTodos] = (0, import_react.useState)(null);
   const [me, setMe] = (0, import_react.useState)(null);
   const [deptNames, setDeptNames] = (0, import_react.useState)({});
+  const [orgUsers, setOrgUsers] = (0, import_react.useState)([]);
   const [drawer, setDrawer] = (0, import_react.useState)(false);
   const [catAdmin, setCatAdmin] = (0, import_react.useState)(false);
   const [login, setLogin] = (0, import_react.useState)(null);
@@ -3389,7 +3980,16 @@ function Panel({ t }) {
   (0, import_react.useEffect)(load, []);
   (0, import_react.useEffect)(() => {
     fetch("api/dsh-web-supervision/org", { credentials: "same-origin" }).then((r) => r.ok ? r.json() : null).then((b) => {
-      if (b) setDeptNames(Object.fromEntries((b.departments || []).map((d) => [d.id, d.name])));
+      if (!b) return;
+      setDeptNames(Object.fromEntries((b.departments || []).map((d) => [d.id, d.name])));
+      const users = /* @__PURE__ */ new Set();
+      for (const d of b.departments || []) {
+        for (const u of d.members || []) users.add(u);
+        for (const u of Object.values(d.roles || {})) if (u) users.add(u);
+      }
+      if (b.principal) users.add(b.principal);
+      for (const u of b.inspectors || []) users.add(u);
+      setOrgUsers([...users].sort());
     }).catch(() => {
     });
   }, [tasks]);
@@ -3439,6 +4039,7 @@ function Panel({ t }) {
       {
         cat: c,
         deptNames,
+        orgUsers,
         me,
         t,
         tasks: tasks.filter((x) => x.category_id === c.id),
@@ -3601,6 +4202,148 @@ function PeriodsEditor({ periods, onChange, t }) {
     )
   ] });
 }
+function LevelsEditor({ levels, onChange, t }) {
+  const setLv = (i, k, v) => onChange(levels.map((lv, x) => x === i ? { ...lv, [k]: v } : lv));
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-levels-editor", children: [
+    levels.map((lv, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 4, marginBottom: 4, alignItems: "center" }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { fontSize: 12, color: "var(--fg-muted,#666)" }, children: [
+        i + 1,
+        "."
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "input",
+        {
+          style: ST.input,
+          value: lv.name || "",
+          placeholder: t("levelNamePh"),
+          "data-testid": `sup-lv-name-${i}`,
+          onChange: (e) => setLv(i, "name", e.target.value)
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+        "select",
+        {
+          style: { ...ST.input, width: 130 },
+          value: lv.field || "",
+          "data-testid": `sup-lv-field-${i}`,
+          onChange: (e) => setLv(i, "field", e.target.value || void 0),
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "", children: t("levelCustom") }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "dept", children: t("levelDept") })
+          ]
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "button",
+        {
+          style: ST.btn,
+          onClick: () => onChange(levels.filter((_, x) => x !== i)),
+          children: "\u2715"
+        }
+      )
+    ] }, i)),
+    levels.length < 3 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      "button",
+      {
+        style: ST.btn,
+        "data-testid": "sup-add-level",
+        onClick: () => onChange([...levels, { name: "" }]),
+        children: t("addLevel")
+      }
+    )
+  ] });
+}
+function CustomFieldsEditor({ fields, onChange, t }) {
+  const nextKey = () => {
+    let n = 1;
+    const used = new Set(fields.map((f) => f.key));
+    while (used.has(`cf${n}`)) n += 1;
+    return `cf${n}`;
+  };
+  const setF = (i, k, v) => onChange(fields.map((f, x) => x === i ? { ...f, [k]: v } : f));
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-cf-editor", children: [
+    fields.map((f, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { border: "1px solid var(--border-color,#e1e4e8)", borderRadius: 6, padding: 6, marginBottom: 6 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 4, marginBottom: 4, alignItems: "center" }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          "input",
+          {
+            style: { ...ST.input, width: 100 },
+            value: f.key,
+            placeholder: "key",
+            "data-testid": `sup-cf-key-${i}`,
+            onChange: (e) => setF(i, "key", e.target.value)
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          "input",
+          {
+            style: ST.input,
+            value: f.label,
+            placeholder: t("cfLabelPh"),
+            "data-testid": `sup-cf-label-${i}`,
+            onChange: (e) => setF(i, "label", e.target.value)
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          "select",
+          {
+            style: { ...ST.input, width: 80 },
+            value: f.type,
+            "data-testid": `sup-cf-type-${i}`,
+            onChange: (e) => setF(i, "type", e.target.value),
+            children: CUSTOM_TYPES.map((ty) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: ty, children: CUSTOM_TYPE_NAMES[ty] }, ty))
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { style: { fontSize: 12, whiteSpace: "nowrap" }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+            "input",
+            {
+              type: "checkbox",
+              checked: Boolean(f.required),
+              onChange: (e) => setF(i, "required", e.target.checked)
+            }
+          ),
+          " ",
+          t("cfRequired")
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          "button",
+          {
+            style: ST.btn,
+            onClick: () => onChange(fields.filter((_, x) => x !== i)),
+            children: "\u2715"
+          }
+        )
+      ] }),
+      f.type === "select" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "input",
+        {
+          style: ST.input,
+          placeholder: t("cfOptionsPh"),
+          value: (f.options || []).join("\uFF0C"),
+          "data-testid": `sup-cf-opts-${i}`,
+          onChange: (e) => setF(
+            i,
+            "options",
+            e.target.value.split(/[,，]/).map((s) => s.trim()).filter(Boolean)
+          )
+        }
+      )
+    ] }, i)),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      "button",
+      {
+        style: ST.btn,
+        "data-testid": "sup-add-cf",
+        onClick: () => onChange([
+          ...fields,
+          { key: nextKey(), label: "", type: "text" }
+        ]),
+        children: t("addCustomField")
+      }
+    )
+  ] });
+}
 function CatForm({ cat, t, onClose, onSaved }) {
   const isNew = !cat;
   const [form, setForm] = (0, import_react.useState)({
@@ -3610,6 +4353,8 @@ function CatForm({ cat, t, onClose, onSaved }) {
     columns: cat?.config?.columns || [...BUILTIN_FIELDS],
     required: cat?.config?.required || [...FLOW_REQUIRED],
     sources: cat?.config?.sources || ["manual"],
+    levels: cat?.config?.levels || [],
+    customFields: cat?.config?.custom_fields || [],
     accept: cat?.config?.accept?.steps || [],
     periods: cat?.config?.report?.periods || [
       { period: "weekly", gen_day: 1, due_day: 5, steps: [] }
@@ -3629,6 +4374,13 @@ function CatForm({ cat, t, onClose, onSaved }) {
       required: form.required.filter((f) => form.columns.includes(f)),
       sources: form.sources,
       classify: cat?.config?.classify || [],
+      levels: form.levels.filter((lv) => (lv.name || "").trim()).map((lv) => lv.field ? { name: lv.name, field: lv.field } : { name: lv.name }),
+      custom_fields: form.customFields.filter((f) => f.key.trim() && f.label.trim()).map((f) => {
+        const out = { key: f.key, label: f.label, type: f.type };
+        if (f.type === "select") out.options = f.options || [];
+        if (f.required) out.required = true;
+        return out;
+      }),
       accept: { steps: form.accept },
       report: { periods: form.periods },
       completion: { steps: form.compSteps, score: form.score },
@@ -3731,6 +4483,22 @@ function CatForm({ cat, t, onClose, onSaved }) {
       " ",
       v
     ] }, k)) }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("levelsCfg"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      LevelsEditor,
+      {
+        levels: form.levels,
+        onChange: (l) => setForm({ ...form, levels: l }),
+        t
+      }
+    ) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("customFields"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      CustomFieldsEditor,
+      {
+        fields: form.customFields,
+        onChange: (f) => setForm({ ...form, customFields: f }),
+        t
+      }
+    ) }),
     STAGE_SECTIONS.map(([key, label]) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: `${t("stageCfg")}\uFF1A${label}`, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
       StepsEditor,
       {
@@ -3834,6 +4602,7 @@ function CatAdmin({ cats, t, onClose, onSaved }) {
 function PanelIcon() {
   return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { "aria-hidden": "true", children: "\u7763" });
 }
+var inject = ["slots", "locale"];
 function apply(ctx) {
   ctx.locale.register(NS, {
     zh: {
@@ -3911,7 +4680,30 @@ function apply(ctx) {
       addPeriod: "\u52A0\u5468\u671F",
       addStep: "\u52A0\u6B65\u9AA4",
       kindApprove: "\u5BA1\u6279",
-      kindRead: "\u67E5\u9605"
+      kindRead: "\u67E5\u9605",
+      levelsCfg: "\u5206\u7C7B\u5C42\u7EA7",
+      levelNamePh: "\u5C42\u7EA7\u540D\u79F0",
+      levelCustom: "\u81EA\u586B\u5206\u7C7B\u503C",
+      levelDept: "\u6309\u8D23\u4EFB\u90E8\u95E8",
+      addLevel: "\u52A0\u5C42\u7EA7",
+      customFields: "\u81EA\u5B9A\u4E49\u5B57\u6BB5",
+      cfLabelPh: "\u663E\u793A\u540D\u79F0",
+      cfRequired: "\u5FC5\u586B",
+      cfOptionsPh: "\u9009\u9879\uFF0C\u9017\u53F7\u5206\u9694",
+      addCustomField: "\u52A0\u5B57\u6BB5",
+      ctText: "\u6587\u672C",
+      ctNumber: "\u6570\u5B57",
+      ctDate: "\u65E5\u671F",
+      ctSelect: "\u5355\u9009",
+      ctUser: "\u4EBA\u5458",
+      ctDept: "\u90E8\u95E8",
+      uncategorized: "\u672A\u5206\u7C7B",
+      filterLabel: "\u7B5B\u9009",
+      allDepts: "\u5404\u90E8\u95E8",
+      assistDepts: "\u914D\u5408\u90E8\u95E8",
+      assistDept: "\u914D\u5408",
+      assistNote: "\u8865\u5145\u8FDB\u5C55",
+      assistNotePh: "\u8865\u5145\u672C\u90E8\u95E8\u8FDB\u5C55\uFF08\u4E0D\u8D70\u5BA1\u6279\uFF09"
     },
     en: {
       panel: "Supervision",
@@ -3988,7 +4780,30 @@ function apply(ctx) {
       addPeriod: "Add period",
       addStep: "Add step",
       kindApprove: "Approve",
-      kindRead: "Read"
+      kindRead: "Read",
+      levelsCfg: "Classify levels",
+      levelNamePh: "Level name",
+      levelCustom: "Custom value",
+      levelDept: "By department",
+      addLevel: "Add level",
+      customFields: "Custom fields",
+      cfLabelPh: "Label",
+      cfRequired: "Required",
+      cfOptionsPh: "Options, comma-separated",
+      addCustomField: "Add field",
+      ctText: "Text",
+      ctNumber: "Number",
+      ctDate: "Date",
+      ctSelect: "Select",
+      ctUser: "Person",
+      ctDept: "Dept",
+      uncategorized: "Uncategorized",
+      filterLabel: "Filter",
+      allDepts: "All departments",
+      assistDepts: "Assisting",
+      assistDept: "assisting",
+      assistNote: "Add note",
+      assistNotePh: "Supplement progress (no approval)"
     }
   });
   const t = ctx.locale.bind(NS);

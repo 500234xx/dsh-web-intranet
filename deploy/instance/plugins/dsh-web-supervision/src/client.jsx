@@ -615,10 +615,9 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
         : fillLines.length > 0;
     const reportable = (rp) =>
         rp.status === 'open' && detail.executor === me?.username;
-    // 我可补充进展的配合部门线
-    const noteLines = assistLines.filter(
-        (l) => (me?.dept_admin_of || []).includes(l.dept_id),
-    );
+    // 我可补充进展的配合部门线：mine 是后端按
+    // admin+head 算的（负责人也有补充权）
+    const noteLines = assistLines.filter((l) => l.mine);
     const lineSteps = (d) => {
         const acc = steps.filter(
             (s) => s.stage === 'accept' && s.dept_id === d);
