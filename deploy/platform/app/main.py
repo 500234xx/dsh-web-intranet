@@ -9,6 +9,7 @@
 import calendar as _cal
 import datetime
 import json
+import math
 import os
 import re
 import secrets
@@ -1270,15 +1271,16 @@ def _extra_value_bad(fd, v, dept_names) -> str | None:
         if isinstance(v, bool):
             return "not a number"
         try:
-            float(v)
+            f = float(v)
         except (TypeError, ValueError):
             return "not a number"
-        return None
+        return None if math.isfinite(f) else "not a number"
     if t == "date":
-        return (
-            None if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(v))
-            else "not a date"
-        )
+        try:
+            datetime.date.fromisoformat(str(v))
+        except ValueError:
+            return "not a date"
+        return None
     if t == "select":
         return (
             None if v in (fd.get("options") or []) else "not in options"

@@ -570,7 +570,7 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
 
 // 把任务按 levels 配置分组：返回扁平行列表（组头行 + 任务行），
 // collapsed 集合里的路径不展开。无分类值归入（未分类）。
-function buildGroupRows(tasks, levels, deptNames, collapsed) {
+function buildGroupRows(tasks, levels, deptNames, collapsed, t) {
     const rows = [];
     const walk = (list, depth, path) => {
         if (depth >= levels.length) {
@@ -622,7 +622,7 @@ function TaskTable({ tasks, deptNames, me, t, onChanged, cat }) {
     const flat = levels.length === 0;
     const rows = useMemo(
         () => (flat ? tasks.map((tk) => ({ kind: 't', task: tk, depth: 0 }))
-                    : buildGroupRows(tasks, levels, deptNames, collapsed)),
+                    : buildGroupRows(tasks, levels, deptNames, collapsed, t)),
         [tasks, levels, deptNames, collapsed, flat],
     );
     const nCols = cols.length + customFields.length;
@@ -751,8 +751,9 @@ function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, onChanged }) {
     const cfByKey = Object.fromEntries(cfields.map((f) => [f.key, f]));
     const filtered = tasks.filter((tk) => {
         for (const [i, v] of Object.entries(lvF)) {
-            if (!v) continue;
-            const actual = levelValue(tk, levels[i], Number(i), deptNames) || t('uncategorized');
+            const lv = levels[Number(i)];
+            if (!v || !lv) continue;
+            const actual = levelValue(tk, lv, Number(i), deptNames) || t('uncategorized');
             if (actual !== v) return false;
         }
         for (const [k, v] of Object.entries(exF)) {
@@ -988,8 +989,13 @@ function LevelsEditor({ levels, onChange, t }) {
 }
 
 // 自定义字段编辑器：key / 名称 / 类型（单选要给选项）/ 必填
-let cfSeq = 1;
 function CustomFieldsEditor({ fields, onChange, t }) {
+    const nextKey = () => {
+        let n = 1;
+        const used = new Set(fields.map((f) => f.key));
+        while (used.has(`cf${n}`)) n += 1;
+        return `cf${n}`;
+    };
     const setF = (i, k, v) =>
         onChange(fields.map((f, x) => (x === i ? { ...f, [k]: v } : f)));
     return (
@@ -1027,7 +1033,7 @@ function CustomFieldsEditor({ fields, onChange, t }) {
             ))}
             <button style={ST.btn} data-testid="sup-add-cf"
                 onClick={() => onChange([...fields,
-                    { key: `cf${cfSeq++}`, label: '', type: 'text' }])}>
+                    { key: nextKey(), label: '', type: 'text' }])}>
                 {t('addCustomField')}
             </button>
         </div>
