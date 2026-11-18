@@ -9,6 +9,9 @@ import {
     getCoreRowModel,
     useReactTable,
 } from '@tanstack/react-table';
+// spec 要求按钮/输入用 DSH 自带控件；Select/Textarea/日期
+// 该包在 0.2.2-rc.2 没有导出，维持原生（spec 允许原生日期）。
+import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives';
 
 const NS = 'dsh-web-supervision';
 const PANEL_ID = 'dsh-web-supervision';
@@ -118,18 +121,18 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
                     {(depts?.departments || []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
                 </select>
             </Field>
-            <Field label={t('deptAdmin')}><input style={ST.input} value={form.dept_admin} onChange={set('dept_admin')} /></Field>
-            <Field label={t('deptHead')}><input style={ST.input} value={form.dept_head} onChange={set('dept_head')} /></Field>
-            <Field label={t('leadLeader')}><input style={ST.input} value={form.lead_leader} onChange={set('lead_leader')} /></Field>
-            <Field label={t('issueLeader')}><input style={ST.input} value={form.issue_leader} onChange={set('issue_leader')} /></Field>
-            <Field label={t('principal')}><input style={ST.input} value={form.principal} onChange={set('principal')} /></Field>
-            <Field label={t('executor')}><input style={ST.input} value={form.executor} onChange={set('executor')} /></Field>
+            <Field label={t('deptAdmin')}><Input style={ST.input} value={form.dept_admin} onChange={set('dept_admin')} /></Field>
+            <Field label={t('deptHead')}><Input style={ST.input} value={form.dept_head} onChange={set('dept_head')} /></Field>
+            <Field label={t('leadLeader')}><Input style={ST.input} value={form.lead_leader} onChange={set('lead_leader')} /></Field>
+            <Field label={t('issueLeader')}><Input style={ST.input} value={form.issue_leader} onChange={set('issue_leader')} /></Field>
+            <Field label={t('principal')}><Input style={ST.input} value={form.principal} onChange={set('principal')} /></Field>
+            <Field label={t('executor')}><Input style={ST.input} value={form.executor} onChange={set('executor')} /></Field>
             <Field label={t('deadline')}><input type="date" style={ST.input} value={form.deadline} onChange={set('deadline')} /></Field>
-            <Field label={t('remark')}><input style={ST.input} value={form.remark} onChange={set('remark')} /></Field>
+            <Field label={t('remark')}><Input style={ST.input} value={form.remark} onChange={set('remark')} /></Field>
             {err && <div style={{ color: '#cf222e', fontSize: 12, marginBottom: 8 }}>{err}</div>}
             <div style={{ display: 'flex', gap: 8 }}>
-                <button style={ST.btnPrimary} disabled={busy} onClick={submit}>{t('submit')}</button>
-                <button style={ST.btn} onClick={onClose}>{t('cancel')}</button>
+                <Button variant="primary" disabled={busy} onClick={submit}>{t('submit')}</Button>
+                <Button variant="outline" onClick={onClose}>{t('cancel')}</Button>
             </div>
         </div>
     );
@@ -211,7 +214,7 @@ function Panel({ t }) {
         <div style={{ padding: 16 }} data-testid="sup-panel">
             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
                 <h2 style={{ margin: 0 }}>{t('panel')}</h2>
-                {me?.inspector && <button style={ST.btnPrimary} onClick={() => setDrawer(true)} data-testid="sup-create">{t('createTask')}</button>}
+                {me?.inspector && <Button variant="primary" onClick={() => setDrawer(true)} data-testid="sup-create">{t('createTask')}</Button>}
             </div>
             {cats.map((c) => (
                 <CategoryBlock key={c.id} cat={c} deptNames={deptNames}

@@ -17,6 +17,9 @@ import uuid
 import pytest
 import requests
 
+from playwright.sync_api import sync_playwright
+
+from browser import DshPage
 from test_a1_stack import ADMIN, ADMIN_PW, ORIGIN, docker, login, stack, wait_spawned
 from test_a4_admin import create_via_admin_page
 from test_p1_platform import _browser_login
@@ -217,3 +220,67 @@ def test_visibility_matrix(org):
     assert tid not in ids, "无关用户不该看到"
     # 详情接口同样遵守可见范围
     assert so.get(f"{SUP}/tasks/{tid}", timeout=15).status_code == 404
+
+
+def test_plugin_proxy_write_and_detail(org):
+    """页面实际走的插件代理写路径：POST /tasks 建单、
+    GET /task?id= 取详情，都经 /user/<u>/api/dsh-web-supervision。"""
+    s = _bsession(INSPECTOR)
+    wait_spawned(s, INSPECTOR)
+    base = f"{ORIGIN}/user/{INSPECTOR}/{PLUGIN_API}"
+    r = s.post(f"{base}/tasks", json={
+        "category_id": _state["cat_id"], "assign_date": "2026-11-11",
+        "title": "经插件代理建的任务", "dept_id": org,
+        "issue_leader": ISSUER, "executor": EXECUTOR,
+        "deadline": "2026-12-31",
+    }, timeout=15)
+    assert r.status_code == 200, f"{r.status_code} {r.text}"
+    code = r.json()["code"]
+    tasks = s.get(f"{base}/tasks", timeout=15).json()["tasks"]
+    tid = next(t["id"] for t in tasks if t["code"] == code)
+    r = s.get(f"{base}/task", params={"id": tid}, timeout=15)
+    assert r.status_code == 200
+    assert r.json()["code"] == code
+    assert r.json()["dept_id"] == org
+
+
+def test_panel_browser(org):
+    """浏览器级验收：侧栏入口 → 面板渲染（部门名列是名不是
+    数字 ID）→ 类别区块折叠 → 点行原地展开 → 侧边面板建单。"""
+    tid = _state["task_id"]
+    pw = sync_playwright().start()
+    dsh = DshPage(pw)
+    try:
+        dsh.login(INSPECTOR, PW)
+        # 先建平台会话（面板数据接口要 OAuth；S2 才有登录引导）
+        dsh.page.goto(
+            f"{ORIGIN}/services/platform/oauth_login",
+            wait_until="domcontentloaded")
+        dsh.open_dsh(INSPECTOR)
+        dsh.open_supervision_panel(INSPECTOR)
+        page = dsh.page
+        # 部门名列显示部门名（/org 代理），不是数字 ID
+        row = page.locator(f"[data-testid='sup-task-{tid}']")
+        assert row.locator(f"text={DEPT}").count() > 0, \
+            f"行里没有部门名: {row.inner_text()}"
+        # 点行原地展开详情
+        row.click()
+        page.wait_for_selector(f"text=编号", timeout=15_000)
+        row.click()
+        # 类别区块折叠/展开
+        cat = page.locator(f"[data-testid='sup-cat-{_state['cat_id']}']")
+        cat.locator("div").first.click()
+        assert row.count() == 0, "折叠后任务行还在"
+        cat.locator("div").first.click()
+        page.wait_for_selector(
+            f"[data-testid='sup-task-{tid}']", timeout=15_000)
+        # 侧边面板建单
+        page.locator("[data-testid='sup-create']").click()
+        page.wait_for_selector("[data-testid='sup-drawer']",
+                               timeout=15_000)
+        # 部门下拉列的是部门名（org 代理取数）
+        sel = page.locator("[data-testid='sup-drawer'] select").nth(1)
+        assert sel.locator(f"option:has-text('{DEPT}')").count() == 1
+    finally:
+        dsh.close()
+        pw.stop()

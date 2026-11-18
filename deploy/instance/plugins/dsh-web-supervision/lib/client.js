@@ -2727,6 +2727,7 @@ function useReactTable(options) {
 }
 
 // src/client.jsx
+var import_dsh_client_ui_primitives = require("@deepseek-ai/dsh-client-ui-primitives");
 var import_jsx_runtime = require("react/jsx-runtime");
 var NS = "dsh-web-supervision";
 var PANEL_ID = "dsh-web-supervision";
@@ -2849,18 +2850,18 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "", children: t("pickDept") }),
       (depts?.departments || []).map((d) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: d.id, children: d.name }, d.id))
     ] }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("deptAdmin"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { style: ST.input, value: form.dept_admin, onChange: set("dept_admin") }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("deptHead"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { style: ST.input, value: form.dept_head, onChange: set("dept_head") }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("leadLeader"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { style: ST.input, value: form.lead_leader, onChange: set("lead_leader") }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("issueLeader"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { style: ST.input, value: form.issue_leader, onChange: set("issue_leader") }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("principal"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { style: ST.input, value: form.principal, onChange: set("principal") }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("executor"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { style: ST.input, value: form.executor, onChange: set("executor") }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("deptAdmin"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.dept_admin, onChange: set("dept_admin") }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("deptHead"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.dept_head, onChange: set("dept_head") }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("leadLeader"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.lead_leader, onChange: set("lead_leader") }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("issueLeader"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.issue_leader, onChange: set("issue_leader") }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("principal"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.principal, onChange: set("principal") }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("executor"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.executor, onChange: set("executor") }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("deadline"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "date", style: ST.input, value: form.deadline, onChange: set("deadline") }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("remark"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { style: ST.input, value: form.remark, onChange: set("remark") }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("remark"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.remark, onChange: set("remark") }) }),
     err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12, marginBottom: 8 }, children: err }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 8 }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { style: ST.btnPrimary, disabled: busy, onClick: submit, children: t("submit") }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { style: ST.btn, onClick: onClose, children: t("cancel") })
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "primary", disabled: busy, onClick: submit, children: t("submit") }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "outline", onClick: onClose, children: t("cancel") })
     ] })
   ] });
 }
@@ -2944,7 +2945,7 @@ function Panel({ t }) {
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { padding: 16 }, "data-testid": "sup-panel", children: [
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", justifyContent: "space-between", marginBottom: 12 }, children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", { style: { margin: 0 }, children: t("panel") }),
-      me?.inspector && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { style: ST.btnPrimary, onClick: () => setDrawer(true), "data-testid": "sup-create", children: t("createTask") })
+      me?.inspector && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "primary", onClick: () => setDrawer(true), "data-testid": "sup-create", children: t("createTask") })
     ] }),
     cats.map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
       CategoryBlock,
