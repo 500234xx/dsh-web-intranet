@@ -787,13 +787,32 @@ def _resp_lines(lines) -> list:
     return [l for l in lines if l["kind"] == "resp"]
 
 
-def _dept_ctx(task, line) -> dict:
+def _dept_ctx(conn, task, line) -> dict:
     """部门线维度的角色解析上下文：dept_* / lead_leader / executor
-    取线上的，任务级角色（issue_leader/principal）回落任务。"""
+    取线上的；线上空缺的部门角色查该部门自己的 dept_roles——不
+    回落任务级字段（那是牵头线的人）；任务级角色
+    （issue_leader/principal）才回落任务。"""
     ctx = dict(task)
-    for k in ("dept_id", "dept_admin", "dept_head", "lead_leader",
-              "executor"):
-        ctx[k] = line[k] if line[k] is not None else ctx[k]
+    dept_role = {
+        "dept_admin": "admin", "dept_head": "head",
+        "lead_leader": "leader",
+    }
+    found = {}
+    if any(line[k] is None for k in dept_role):
+        rows = conn.execute(
+            text(
+                "SELECT role, username FROM dept_roles"
+                " WHERE dept_id = :d"
+            ),
+            {"d": line["dept_id"]},
+        ).mappings().all()
+        found = {r["role"]: r["username"] for r in rows}
+    for k, role in dept_role.items():
+        ctx[k] = (
+            line[k] if line[k] is not None else found.get(role)
+        )
+    ctx["dept_id"] = line["dept_id"]
+    ctx["executor"] = line["executor"]
     return ctx
 
 
@@ -1382,6 +1401,16 @@ def sup_task_detail(task_id: int, request: Request):
                 }
                 if cur else None
             ),
+            # 该线全部未结填报（多周期并存时不止最新一期）
+            "open_reports": [
+                {
+                    "id": rp["id"], "period_kind": rp["period_kind"],
+                    "period_start": rp["period_start"],
+                    "period_end": rp["period_end"],
+                    "status": rp["status"], "late": rp["late"],
+                }
+                for rp in reps if rp["status"] in ("open", "flow")
+            ],
             "mine": l["dept_id"] in dept_roles_me,
         })
     return {
@@ -1762,7 +1791,7 @@ async def sup_accept(task_id: int, request: Request):
             json.loads(task["accept_steps"])
             if task.get("accept_steps") else _accept_chain(conn, task)
         )
-        ctx = _dept_ctx(task, line)
+        ctx = _dept_ctx(conn, task, line)
         approve, reads, missing = _resolve_steps(ctx, steps_cfg)
         if missing:
             return JSONResponse(
@@ -1843,9 +1872,11 @@ async def sup_dept_note(task_id: int, request: Request):
             if lines else None,
         ):
             return JSONResponse({"error": "not found"}, 404)
+        want = body.get("dept_id")
         line = next(
             (l for l in lines
-             if l["kind"] == "assist" and l["dept_id"] in my_depts),
+             if l["kind"] == "assist" and l["dept_id"] in my_depts
+             and (want is None or l["dept_id"] == want)),
             None,
         )
         if not line:
@@ -1921,9 +1952,10 @@ def _finish_report(conn, report_id):
         text("SELECT * FROM sup_tasks WHERE id = :i"),
         {"i": rep["task_id"]},
     ).mappings().first()
-    if rep["report_status"] != "已完成" or task["stage"] != "active":
+    if rep["report_status"] != "已完成":
         return
-    # 该部门线完成；其它线还在办的只标这条线
+    # 该部门线完成——只标这条线，不依赖任务级 stage（别的线
+    # 还在落实/填报时任务未必 active，不能把这条线卡住）
     if rep["dept_id"]:
         conn.execute(
             text(
@@ -1933,7 +1965,8 @@ def _finish_report(conn, report_id):
             {"t": rep["task_id"], "d": rep["dept_id"]},
         )
     lines = _resp_lines(_task_lines(conn, rep["task_id"]))
-    if lines and any(l["status"] != "done" for l in lines):
+    if task["stage"] != "active" or (
+            lines and any(l["status"] != "done" for l in lines)):
         return
     cfg = _completion_cfg(conn, task)
     conn.execute(
@@ -2212,6 +2245,7 @@ def sup_todos(request: Request):
                 "   SELECT MAX(round) FROM sup_steps s2"
                 "   WHERE s2.task_id = s.task_id AND s2.stage = s.stage"
                 "   AND s2.report_id IS NOT DISTINCT FROM s.report_id"
+                "   AND s2.dept_id IS NOT DISTINCT FROM s.dept_id"
                 " ) ORDER BY s.id"
             ),
             {"u": name},
@@ -2564,7 +2598,7 @@ async def sup_report_submit(report_id: int, request: Request):
             else _report_chain(conn, task, r["period_kind"])
         )
         approve, reads, missing = _resolve_steps(
-            _dept_ctx(task, line), steps_cfg)
+            _dept_ctx(conn, task, line), steps_cfg)
         if missing:
             return JSONResponse(
                 {"error": "approver roles unresolved: "

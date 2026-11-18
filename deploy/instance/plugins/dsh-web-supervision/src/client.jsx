@@ -441,7 +441,7 @@ function ApproveBox({ step, t, onDone, scoreRequired }) {
 }
 
 // 配合部门补充本部门进展：不走审批，追加到本部门线（S7）
-function NoteForm({ task, t, onDone }) {
+function NoteForm({ task, line, t, onDone }) {
     const [note, setNote] = useState('');
     const [err, setErr] = useState(null);
     const [busy, setBusy] = useState(false);
@@ -449,7 +449,8 @@ function NoteForm({ task, t, onDone }) {
         setBusy(true); setErr(null);
         try {
             await api(`/tasks/${task.id}/notes`, {
-                method: 'POST', body: JSON.stringify({ note }),
+                method: 'POST',
+                body: JSON.stringify({ note, dept_id: line?.dept_id }),
             });
             onDone();
         } catch (e) { setErr(e.message); } finally { setBusy(false); }
@@ -559,8 +560,14 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
     const steps = detail.steps || [];
     // 落实环节最新一轮
     const acceptSteps = steps.filter((s) => s.stage === 'accept');
-    const acceptRound = Math.max(0, ...acceptSteps.map((s) => s.round));
-    const curAccept = acceptSteps.filter((s) => s.round === acceptRound);
+    // 轮次按部门线算——A 线重提到第 2 轮不盖掉 B 线还在的第 1 轮
+    const accMax = new Map();
+    for (const st of acceptSteps) {
+        const k = st.dept_id || 0;
+        accMax.set(k, Math.max(accMax.get(k) || 0, st.round));
+    }
+    const curAccept = acceptSteps.filter(
+        (s) => s.round === accMax.get(s.dept_id || 0));
     // 未结填报（旧期 open/flow 与新一期可并存）：逐期渲染 +
     // 各自最新一轮审批，旧期也能补填/补批
     const rep = detail.current_report;
@@ -606,11 +613,6 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
             (detail.dept_admin === me?.username ||
                 (me?.dept_admin_of || []).includes(detail.dept_id))
         : fillLines.length > 0;
-    // 我可填报的部门线：线的本期填报 open + 我是该线执行人
-    const reportLines = respLines.filter(
-        (l) => l.current_report?.status === 'open' &&
-            l.executor === me?.username,
-    );
     const reportable = (rp) =>
         rp.status === 'open' && detail.executor === me?.username;
     // 我可补充进展的配合部门线
@@ -622,6 +624,12 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
             (s) => s.stage === 'accept' && s.dept_id === d);
         const r = Math.max(0, ...acc.map((s) => s.round));
         return acc.filter((s) => s.round === r);
+    };
+    const repStepsOf = (rid) => {
+        const rs = steps.filter(
+            (s) => s.stage === 'report' && s.report_id === rid);
+        const rr = Math.max(0, ...rs.map((x) => x.round));
+        return rs.filter((x) => x.round === rr);
     };
     const repReportContent = (rp) => rp.submitted_by && (
         <div data-testid={`sup-report-content-${rp.id}`} style={{ marginTop: 4 }}>
@@ -674,7 +682,21 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
                                 {l.executor && <> · {t('executor')}:{l.executor}</>}
                             </div>
                             {l.accept_criteria && <div style={{ fontSize: 12 }}>{t('acceptCriteria')}：{l.accept_criteria}</div>}
-                            {l.current_report && (
+                            {(l.open_reports || []).map((rp) => (
+                                <div key={rp.id} style={{ fontSize: 12 }}
+                                    data-testid={`sup-line-rep-${l.dept_id}-${rp.id}`}>
+                                    {t('currentReport')}：{rp.period_start} ~ {rp.period_end} ·{' '}
+                                    {REPORT_STATE_NAMES[rp.status] || rp.status}
+                                    {rp.late && <span style={{ color: '#cf222e' }}>（{t('late')}）</span>}
+                                    <StepChain steps={repStepsOf(rp.id)} t={t}
+                                        testid={`sup-line-rep-steps-${rp.id}`} />
+                                    {rp.status === 'open' && l.executor === me?.username && (
+                                        <ReportForm report={rp} t={t}
+                                            onDone={() => { load(); onChanged(); }} />
+                                    )}
+                                </div>
+                            ))}
+                            {!l.open_reports?.length && l.current_report && (
                                 <div style={{ fontSize: 12 }} data-testid={`sup-line-rep-${l.dept_id}`}>
                                     {t('currentReport')} ~{l.current_report.period_end} ·{' '}
                                     {REPORT_STATE_NAMES[l.current_report.status] || l.current_report.status}
@@ -690,7 +712,8 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
                                 </div>
                             ))}
                             {noteLines.includes(l) && (
-                                <NoteForm task={detail} t={t} onDone={onChanged} />)}
+                                <NoteForm task={detail} line={l} t={t}
+                                    onDone={() => { load(); onChanged(); }} />)}
                         </div>
                     ))}
                 </div>
@@ -730,9 +753,6 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
                 onDone={() => { load(); onChanged(); }} />}
             {multi && fillLines.map((l) => (
                 <AcceptForm key={l.dept_id} task={detail} line={l} t={t}
-                    onDone={() => { load(); onChanged(); }} />))}
-            {multi && reportLines.map((l) => (
-                <ReportForm key={l.dept_id} report={l.current_report} t={t}
                     onDone={() => { load(); onChanged(); }} />))}
             {myActiveStep && (
                 <ApproveBox step={myActiveStep} t={t}
