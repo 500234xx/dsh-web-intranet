@@ -1569,7 +1569,7 @@ async def sup_report_submit(report_id: int, request: Request):
                 " delay_note = :d, status = :s,"
                 " submitted_by = :u, submitted_at = now(),"
                 " late = (late OR (submitted_at IS NULL"
-                " AND period_end < CURRENT_DATE))"
+                " AND period_end < CURRENT_DATE::text))"
                 " WHERE id = :i AND status = 'open'"
             ),
             {
