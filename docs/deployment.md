@@ -252,4 +252,5 @@ profile 自带，再 insert 会报重复 id）。注册走 `register()` 而非
   后按 `config.report.weekly.approvers` 逐级审批（复用 S2 的
   `sup_steps`，stage=`report`）；退回回到执行人可重提交。
   `DSH_PLATFORM_TEST_HOOKS=1` 时挂 `POST /api/supervision/_cycle`
-  （仅平台管理员）供测试拨动时间；正式部署置空该变量。
+  （仅平台管理员）供测试拨动时间；compose 默认不开，e2e 环境
+  在 `deploy/.env` 里显式置 1，正式部署保持置空。

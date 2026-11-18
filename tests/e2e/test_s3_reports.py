@@ -268,3 +268,92 @@ def test_unauthenticated_blocked(org):
     se = _bsession(EXEC)
     assert se.post(f"{SUP}/_cycle", json={"date": MON},
                    timeout=15).status_code == 403
+
+WED, NEXT_SAT = "2026-11-18", "2026-11-28"
+
+
+def test_catchup_missed_gen_day(org):
+    """错过生成日（重启/停机）也会补：拨到周三跑周期，本周
+    （周一生成日）这期照样生成，period_start 是周一。"""
+    tid = _activate(_state["inspector"], _bsession(DADMIN),
+                    _bsession(LEADER), _bsession(ISSUER), org,
+                    "周例会部署：S3 补生成任务")
+    r = _cycle(_state["admin"], WED)   # 周三，过了周一生成日
+    assert r["generated"] >= 1
+    rep = _detail(_state["inspector"], tid)["current_report"]
+    assert rep["period_start"] == MON and rep["period_end"] == FRI
+    assert rep["status"] == "open"
+
+
+def test_old_period_still_fillable(org):
+    """被退回的旧一期与新一期并存：详情 open_reports 两期都在，
+    旧期还能补提交；审批步骤按期次隔离不串。"""
+    si = _state["inspector"]
+    tid = _activate(si, _bsession(DADMIN), _bsession(LEADER),
+                    _bsession(ISSUER), org, "周例会部署：S3 多期任务")
+    _cycle(_state["admin"], MON)
+    se = _bsession(EXEC)
+    d = _detail(si, tid)
+    old_rep = d["current_report"]
+    assert _submit(se, old_rep["id"]).status_code == 200
+    sh = _bsession(DHEAD)
+    st = next(s for s in _detail(sh, tid)["steps"]
+              if s["stage"] == "report" and s["status"] == "active")
+    assert sh.post(f"{SUP}/steps/{st['id']}", json={
+        "action": "reject", "comment": "补材料"}, timeout=15
+    ).status_code == 200
+    # 下一周生成新期：旧 open 与新 open 并存
+    _cycle(_state["admin"], MON2)
+    d = _detail(si, tid)
+    open_ids = {r["id"] for r in d["open_reports"]}
+    assert len(d["open_reports"]) == 2, d["open_reports"]
+    assert old_rep["id"] in open_ids
+    # 旧期还能提交（新一轮步骤挂旧期 report_id）
+    assert _submit(se, old_rep["id"]).status_code == 200
+    d = _detail(si, tid)
+    new_rep = next(r for r in d["open_reports"]
+                   if r["id"] != old_rep["id"])
+    old_steps = [s for s in d["steps"]
+                 if s["stage"] == "report"
+                 and s["report_id"] == old_rep["id"]
+                 and s["status"] == "active"]
+    assert old_steps and all(
+        s["report_id"] == old_rep["id"] for s in old_steps)
+    assert new_rep["status"] == "open"
+
+
+def test_ontime_submit_reject_not_late(org):
+    """按时提交后被退回：周期把填报置回 open，但它不该被标
+    late（提交过的不算未按时反馈）。"""
+    si = _state["inspector"]
+    tid = _activate(si, _bsession(DADMIN), _bsession(LEADER),
+                    _bsession(ISSUER), org, "周例会部署：S3 误标任务")
+    _cycle(_state["admin"], MON)
+    se = _bsession(EXEC)
+    rep = _detail(si, tid)["current_report"]
+    assert _submit(se, rep["id"]).status_code == 200  # 截止前提交
+    sh = _bsession(DHEAD)
+    st = next(s for s in _detail(sh, tid)["steps"]
+              if s["stage"] == "report" and s["status"] == "active")
+    assert sh.post(f"{SUP}/steps/{st['id']}", json={
+        "action": "reject", "comment": "重写"}, timeout=15
+    ).status_code == 200
+    # 拨过截止日跑周期：这条提交过的填报不得标 late
+    _cycle(_state["admin"], NEXT_SAT)
+    rep = next(r for r in _detail(si, tid)["open_reports"]
+               if r["id"] == rep["id"])
+    assert rep["late"] is False, "按时提交被退回误标 late"
+
+
+def test_progress_pct_must_be_number(org):
+    """形象进度非数字 → 400，不是 500 入库。"""
+    si = _state["inspector"]
+    tid = _activate(si, _bsession(DADMIN), _bsession(LEADER),
+                    _bsession(ISSUER), org, "周例会部署：S3 进度校验")
+    _cycle(_state["admin"], "2026-11-30")   # 新的一周生成新期
+    se = _bsession(EXEC)
+    rep = _detail(si, tid)["current_report"]
+    r = _submit(se, rep["id"], progress_pct="abc")
+    assert r.status_code == 400, f"{r.status_code} {r.text}"
+    # 合法数字仍收
+    assert _submit(se, rep["id"], progress_pct=55).status_code == 200

@@ -3049,14 +3049,48 @@ function TaskDetail({ task, me, t, onChanged }) {
   const acceptRound = Math.max(0, ...acceptSteps.map((s) => s.round));
   const curAccept = acceptSteps.filter((s) => s.round === acceptRound);
   const rep = detail.current_report;
-  const repSteps = rep ? steps.filter((s) => s.stage === "report" && s.report_id === rep.id) : [];
-  const repRound = Math.max(0, ...repSteps.map((s) => s.round));
-  const curRep = repSteps.filter((s) => s.round === repRound);
+  const openReps = detail.open_reports || (rep ? [rep] : []);
+  const repRounds = openReps.map((rp) => {
+    const rs = steps.filter(
+      (s) => s.stage === "report" && s.report_id === rp.id
+    );
+    const rr = Math.max(0, ...rs.map((s) => s.round));
+    return { rep: rp, cur: rs.filter((s) => s.round === rr) };
+  });
+  const curRep = repRounds.flatMap((x) => x.cur);
   const myActiveStep = [...curAccept, ...curRep].find(
     (s) => s.status === "active" && s.approver === me?.username
   );
   const fillable = detail.stage === "accept_fill" && (detail.dept_admin === me?.username || (me?.dept_admin_of || []).includes(detail.dept_id));
-  const reportable = rep && rep.status === "open" && detail.executor === me?.username;
+  const reportable = (rp) => rp.status === "open" && detail.executor === me?.username;
+  const repReportContent = (rp) => rp.submitted_by && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": `sup-report-content-${rp.id}`, style: { marginTop: 4 }, children: [
+    t("reportContent"),
+    "\uFF1A",
+    rp.report_status,
+    rp.progress_pct != null && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+      " \xB7 ",
+      rp.progress_pct,
+      "%"
+    ] }),
+    rp.progress_note && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+      " \xB7 ",
+      rp.progress_note
+    ] }),
+    rp.delay_note && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+      " \xB7 ",
+      t("delayNote"),
+      "\uFF1A",
+      rp.delay_note
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { color: "#57606a" }, children: [
+      " ",
+      "\uFF08",
+      rp.submitted_by,
+      " ",
+      rp.submitted_at,
+      "\uFF09"
+    ] })
+  ] });
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": `sup-detail-${task.id}`, children: [
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
       t("code"),
@@ -3114,7 +3148,43 @@ function TaskDetail({ task, me, t, onChanged }) {
       detail.created_at
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(StepChain, { steps: curAccept, t, testid: "sup-steps" }),
-    rep && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 6 }, "data-testid": "sup-current-report", children: [
+    repRounds.map(({ rep: rp, cur }) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 6 }, "data-testid": `sup-report-${rp.id}`, children: [
+        t("currentReport"),
+        "\uFF1A",
+        rp.period_start,
+        " ~ ",
+        rp.period_end,
+        " \xB7",
+        " ",
+        REPORT_STATE_NAMES[rp.status] || rp.status,
+        rp.late && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { color: "#cf222e" }, children: [
+          "\uFF08",
+          t("late"),
+          "\uFF09"
+        ] }),
+        rp.held_by && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+          " \xB7 ",
+          t("heldBy"),
+          "\uFF1A",
+          rp.held_by
+        ] }),
+        repReportContent(rp)
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(StepChain, { steps: cur, t, testid: `sup-report-steps-${rp.id}` }),
+      reportable(rp) && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        ReportForm,
+        {
+          report: rp,
+          t,
+          onDone: () => {
+            load();
+            onChanged();
+          }
+        }
+      )
+    ] }, rp.id)),
+    rep && rep.status === "done" && !openReps.some((o) => o.id === rep.id) && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 6 }, "data-testid": "sup-current-report", children: [
       t("currentReport"),
       "\uFF1A",
       rep.period_start,
@@ -3123,62 +3193,12 @@ function TaskDetail({ task, me, t, onChanged }) {
       " \xB7",
       " ",
       REPORT_STATE_NAMES[rep.status] || rep.status,
-      rep.late && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { color: "#cf222e" }, children: [
-        "\uFF08",
-        t("late"),
-        "\uFF09"
-      ] }),
-      rep.held_by && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-        " \xB7 ",
-        t("heldBy"),
-        "\uFF1A",
-        rep.held_by
-      ] }),
-      rep.submitted_by && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-report-content", style: { marginTop: 4 }, children: [
-        t("reportContent"),
-        "\uFF1A",
-        rep.report_status,
-        rep.progress_pct != null && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-          " \xB7 ",
-          rep.progress_pct,
-          "%"
-        ] }),
-        rep.progress_note && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-          " \xB7 ",
-          rep.progress_note
-        ] }),
-        rep.delay_note && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-          " \xB7 ",
-          t("delayNote"),
-          "\uFF1A",
-          rep.delay_note
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { color: "#57606a" }, children: [
-          " ",
-          "\uFF08",
-          rep.submitted_by,
-          " ",
-          rep.submitted_at,
-          "\uFF09"
-        ] })
-      ] })
+      repReportContent(rep)
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(StepChain, { steps: curRep, t, testid: "sup-report-steps" }),
     fillable && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
       AcceptForm,
       {
         task: detail,
-        t,
-        onDone: () => {
-          load();
-          onChanged();
-        }
-      }
-    ),
-    reportable && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-      ReportForm,
-      {
-        report: rep,
         t,
         onDone: () => {
           load();

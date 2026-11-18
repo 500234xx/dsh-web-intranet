@@ -884,16 +884,17 @@ def sup_task_detail(task_id: int, request: Request):
             ),
             {"i": task_id},
         ).mappings().all()
-        # 当前填报：最新一期 + 当前持有人（卡在谁手里一眼可见）
-        rep = conn.execute(
+        # 未结填报：open/flow 的全部期次（多期并存可各自补填/
+        # 补批）；current_report 仍指最新一期供旧端兼容
+        reps = conn.execute(
             text(
                 "SELECT * FROM sup_reports WHERE task_id = :i"
-                " ORDER BY id DESC LIMIT 1"
+                " ORDER BY id"
             ),
             {"i": task_id},
-        ).mappings().first()
-    current = None
-    if rep:
+        ).mappings().all()
+
+    def _rep_out(rep):
         held_by = None
         if rep["status"] == "open":
             held_by = r["executor"]
@@ -908,7 +909,7 @@ def sup_task_detail(task_id: int, request: Request):
                 None,
             )
             held_by = active["approver"] if active else None
-        current = {
+        return {
             "id": rep["id"], "period_start": rep["period_start"],
             "period_end": rep["period_end"], "status": rep["status"],
             "late": rep["late"], "held_by": held_by,
@@ -919,10 +920,16 @@ def sup_task_detail(task_id: int, request: Request):
             "submitted_by": rep["submitted_by"],
             "submitted_at": rep["submitted_at"],
         }
+
+    open_reps = [
+        _rep_out(rp) for rp in reps if rp["status"] in ("open", "flow")
+    ]
+    current = _rep_out(reps[-1]) if reps else None
     return {
         **_task_out(r, {}),
         "steps": [dict(s) for s in steps],
         "current_report": current,
+        "open_reports": open_reps,
     }
 
 
@@ -1363,15 +1370,18 @@ def _report_cfg() -> list[dict]:
 
 
 def _run_report_cycle(today: datetime.date) -> dict:
-    """周期任务本体（日跑）：生成日给生效任务开本期填报；
-    过了截止日还没提交的标 late。重跑/重启都幂等。"""
+    """周期任务本体（日跑）：本期生成日已过且还没有本期填报的
+    生效任务开本期填报（重启/停机错过当天也会补上）；过了截止日
+    还没提交过的标 late（提交过又被退回不算逾期）。幂等。"""
     created = marked = 0
     with engine.begin() as conn:
         for cfg in _report_cfg():
-            if today.isoweekday() != cfg["gen_day"]:
-                continue
+            # 本周生成日：今天或今天之前最近的一个 gen_day；
+            # 平台中途停机/重启错过当天时这期照样生成
+            gen = today - datetime.timedelta(
+                days=(today.isoweekday() - cfg["gen_day"]) % 7)
             offset = (cfg["due_day"] - cfg["gen_day"]) % 7 or 7
-            period_end = today + datetime.timedelta(days=offset)
+            period_end = gen + datetime.timedelta(days=offset)
             tasks = conn.execute(
                 text(
                     "SELECT id FROM sup_tasks"
@@ -1389,7 +1399,7 @@ def _run_report_cycle(today: datetime.date) -> dict:
                         " DO NOTHING"
                     ),
                     {
-                        "t": t.id, "s": today.isoformat(),
+                        "t": t.id, "s": gen.isoformat(),
                         "e": period_end.isoformat(),
                     },
                 )
@@ -1398,6 +1408,7 @@ def _run_report_cycle(today: datetime.date) -> dict:
             text(
                 "UPDATE sup_reports SET late = true"
                 " WHERE status = 'open' AND period_end < :d"
+                " AND submitted_at IS NULL"
             ),
             {"d": today.isoformat()},
         ).rowcount
@@ -1506,6 +1517,14 @@ async def sup_report_submit(report_id: int, request: Request):
         return JSONResponse(
             {"error": "delay_note required when 延期"}, 400
         )
+    if pct is not None and pct != "":
+        try:
+            pct = float(pct)
+        except (TypeError, ValueError):
+            return JSONResponse(
+                {"error": "progress_pct must be a number"}, 400)
+    else:
+        pct = None
     with engine.begin() as conn:
         r = conn.execute(
             text("SELECT * FROM sup_reports WHERE id = :i"),
@@ -1541,19 +1560,25 @@ async def sup_report_submit(report_id: int, request: Request):
             {"i": report_id},
         ).scalar()
         new_status = "done" if not steps else "flow"
-        conn.execute(
+        # late 只看首次提交是否过截止——按时交过被退回重提不误标；
+        # 条件 UPDATE 兜并发重复提交（第二个请求 rowcount=0）
+        upd = conn.execute(
             text(
                 "UPDATE sup_reports SET report_status = :rs,"
                 " progress_note = :n, progress_pct = :p,"
                 " delay_note = :d, status = :s,"
-                " submitted_by = :u, submitted_at = now()"
-                " WHERE id = :i"
+                " submitted_by = :u, submitted_at = now(),"
+                " late = (late OR (submitted_at IS NULL"
+                " AND period_end < CURRENT_DATE))"
+                " WHERE id = :i AND status = 'open'"
             ),
             {
                 "rs": status, "n": note, "p": pct, "d": delay,
                 "s": new_status, "u": name, "i": report_id,
             },
         )
+        if upd.rowcount == 0:
+            return JSONResponse({"error": "report not open"}, 409)
         for no, (role, person) in enumerate(steps, start=1):
             conn.execute(
                 text(
@@ -1713,3 +1738,8 @@ def _start_scheduler():
         replace_existing=True,
     )
     sch.start()
+    # 启动即补跑一遍：停机跨过 00:05 的缺口当场补齐
+    try:
+        _run_report_cycle(datetime.date.today())
+    except Exception:
+        pass

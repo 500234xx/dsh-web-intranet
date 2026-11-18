@@ -132,4 +132,5 @@ def downgrade() -> None:
             )
         )
     )
+    op.execute(sa.text("DELETE FROM sup_steps WHERE report_id IS NOT NULL"))
     op.drop_table("sup_reports")

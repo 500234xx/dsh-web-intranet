@@ -322,13 +322,17 @@ function TaskDetail({ task, me, t, onChanged }) {
     const acceptSteps = steps.filter((s) => s.stage === 'accept');
     const acceptRound = Math.max(0, ...acceptSteps.map((s) => s.round));
     const curAccept = acceptSteps.filter((s) => s.round === acceptRound);
-    // 当前填报及其最新一轮审批
+    // 未结填报（旧期 open/flow 与新一期可并存）：逐期渲染 +
+    // 各自最新一轮审批，旧期也能补填/补批
     const rep = detail.current_report;
-    const repSteps = rep
-        ? steps.filter((s) => s.stage === 'report' && s.report_id === rep.id)
-        : [];
-    const repRound = Math.max(0, ...repSteps.map((s) => s.round));
-    const curRep = repSteps.filter((s) => s.round === repRound);
+    const openReps = detail.open_reports || (rep ? [rep] : []);
+    const repRounds = openReps.map((rp) => {
+        const rs = steps.filter(
+            (s) => s.stage === 'report' && s.report_id === rp.id);
+        const rr = Math.max(0, ...rs.map((s) => s.round));
+        return { rep: rp, cur: rs.filter((s) => s.round === rr) };
+    });
+    const curRep = repRounds.flatMap((x) => x.cur);
     const myActiveStep = [...curAccept, ...curRep].find(
         (s) => s.status === 'active' && s.approver === me?.username,
     );
@@ -336,8 +340,19 @@ function TaskDetail({ task, me, t, onChanged }) {
         detail.stage === 'accept_fill' &&
         (detail.dept_admin === me?.username ||
             (me?.dept_admin_of || []).includes(detail.dept_id));
-    const reportable =
-        rep && rep.status === 'open' && detail.executor === me?.username;
+    const reportable = (rp) =>
+        rp.status === 'open' && detail.executor === me?.username;
+    const repReportContent = (rp) => rp.submitted_by && (
+        <div data-testid={`sup-report-content-${rp.id}`} style={{ marginTop: 4 }}>
+            {t('reportContent')}：{rp.report_status}
+            {rp.progress_pct != null && <> · {rp.progress_pct}%</>}
+            {rp.progress_note && <> · {rp.progress_note}</>}
+            {rp.delay_note && <> · {t('delayNote')}：{rp.delay_note}</>}
+            <span style={{ color: '#57606a' }}>
+                {' '}（{rp.submitted_by} {rp.submitted_at}）
+            </span>
+        </div>
+    );
     return (
         <div data-testid={`sup-detail-${task.id}`}>
             <div>
@@ -353,29 +368,28 @@ function TaskDetail({ task, me, t, onChanged }) {
             {detail.accept_criteria && <div>{t('acceptCriteria')}：{detail.accept_criteria}</div>}
             <div>{t('created')}：{detail.created_by} {detail.created_at}</div>
             <StepChain steps={curAccept} t={t} testid="sup-steps" />
-            {rep && (
+            {repRounds.map(({ rep: rp, cur }) => (
+                <div key={rp.id}>
+                    <div style={{ marginTop: 6 }} data-testid={`sup-report-${rp.id}`}>
+                        {t('currentReport')}：{rp.period_start} ~ {rp.period_end} ·{' '}
+                        {REPORT_STATE_NAMES[rp.status] || rp.status}
+                        {rp.late && <span style={{ color: '#cf222e' }}>（{t('late')}）</span>}
+                        {rp.held_by && <> · {t('heldBy')}：{rp.held_by}</>}
+                        {repReportContent(rp)}
+                    </div>
+                    <StepChain steps={cur} t={t} testid={`sup-report-steps-${rp.id}`} />
+                    {reportable(rp) && <ReportForm report={rp} t={t}
+                        onDone={() => { load(); onChanged(); }} />}
+                </div>
+            ))}
+            {rep && rep.status === 'done' && !openReps.some((o) => o.id === rep.id) && (
                 <div style={{ marginTop: 6 }} data-testid="sup-current-report">
                     {t('currentReport')}：{rep.period_start} ~ {rep.period_end} ·{' '}
                     {REPORT_STATE_NAMES[rep.status] || rep.status}
-                    {rep.late && <span style={{ color: '#cf222e' }}>（{t('late')}）</span>}
-                    {rep.held_by && <> · {t('heldBy')}：{rep.held_by}</>}
-                    {rep.submitted_by && (
-                        <div data-testid="sup-report-content" style={{ marginTop: 4 }}>
-                            {t('reportContent')}：{rep.report_status}
-                            {rep.progress_pct != null && <> · {rep.progress_pct}%</>}
-                            {rep.progress_note && <> · {rep.progress_note}</>}
-                            {rep.delay_note && <> · {t('delayNote')}：{rep.delay_note}</>}
-                            <span style={{ color: '#57606a' }}>
-                                {' '}（{rep.submitted_by} {rep.submitted_at}）
-                            </span>
-                        </div>
-                    )}
+                    {repReportContent(rep)}
                 </div>
             )}
-            <StepChain steps={curRep} t={t} testid="sup-report-steps" />
             {fillable && <AcceptForm task={detail} t={t}
-                onDone={() => { load(); onChanged(); }} />}
-            {reportable && <ReportForm report={rep} t={t}
                 onDone={() => { load(); onChanged(); }} />}
             {myActiveStep && <ApproveBox step={myActiveStep} t={t}
                 onDone={() => { load(); onChanged(); }} />}
