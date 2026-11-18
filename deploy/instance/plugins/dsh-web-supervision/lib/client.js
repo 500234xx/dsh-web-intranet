@@ -42230,6 +42230,110 @@ function ReadBox({ step, t, onDone }) {
 }
 var _uiWorkspace = null;
 var _workspaces = null;
+function SimilarBox({ task, t, onDone }) {
+  const cands = task.similar_candidates || [];
+  const links = task.links || [];
+  const [other, setOther] = (0, import_react.useState)("");
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-similar", style: { marginTop: 8 }, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: t("similar") }),
+    cands.map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+      "div",
+      {
+        "data-testid": `sup-sim-${c.id}`,
+        style: { fontSize: 12 },
+        children: [
+          "#",
+          c.other_id,
+          " ",
+          c.reason ? ` \u2014 ${c.reason}` : "",
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+            "button",
+            {
+              style: { ...ST.btn, margin: "0 4px", padding: "0 8px" },
+              "data-testid": `sup-sim-ok-${c.id}`,
+              onClick: () => api(
+                `/tasks/${task.id}/similar/${c.other_id}`,
+                {
+                  method: "POST",
+                  body: JSON.stringify({ action: "confirm" })
+                }
+              ).then(onDone),
+              children: t("simConfirm")
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+            "button",
+            {
+              style: { ...ST.btn, padding: "0 8px" },
+              "data-testid": `sup-sim-no-${c.id}`,
+              onClick: () => api(
+                `/tasks/${task.id}/similar/${c.other_id}`,
+                {
+                  method: "POST",
+                  body: JSON.stringify({ action: "dismiss" })
+                }
+              ).then(onDone),
+              children: t("simDismiss")
+            }
+          )
+        ]
+      },
+      c.id
+    )),
+    links.map((l) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+      "div",
+      {
+        "data-testid": `sup-linked-${l.task_id}`,
+        style: { fontSize: 12 },
+        children: [
+          t("linked"),
+          " #",
+          l.task_id,
+          " ",
+          l.title,
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+            "button",
+            {
+              style: { ...ST.btn, marginLeft: 6, padding: "0 8px" },
+              "data-testid": `sup-unlink-${l.task_id}`,
+              onClick: () => api(
+                `/tasks/${task.id}/links/${l.task_id}`,
+                {
+                  method: "DELETE"
+                }
+              ).then(onDone),
+              children: t("unlink")
+            }
+          )
+        ]
+      },
+      l.task_id
+    )),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      "input",
+      {
+        style: { ...ST.input, width: 120 },
+        placeholder: t("linkById"),
+        value: other,
+        "data-testid": "sup-link-input",
+        onChange: (e2) => setOther(e2.target.value)
+      }
+    ),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      "button",
+      {
+        style: ST.btn,
+        "data-testid": "sup-link-add",
+        onClick: () => api(`/tasks/${task.id}/links`, {
+          method: "POST",
+          body: JSON.stringify({ other_id: Number(other) })
+        }).then(onDone).catch(() => {
+        }),
+        children: t("linkAdd")
+      }
+    )
+  ] });
+}
 function AssessForm({ task, t, onDone, onClose }) {
   const [note, setNote] = (0, import_react.useState)("");
   const [file, setFile] = (0, import_react.useState)(null);
@@ -42297,7 +42401,7 @@ function AssessForm({ task, t, onDone, onClose }) {
     err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12 }, children: err })
   ] });
 }
-function ReportForm({ report, t, directive, onDone }) {
+function ReportForm({ report, t, directive, links, onDone }) {
   const [form, setForm] = (0, import_react.useState)(() => {
     const base2 = {
       report_status: "\u63A8\u8FDB\u4E2D",
@@ -42380,6 +42484,35 @@ function ReportForm({ report, t, directive, onDone }) {
         "\uFF09"
       ] })
     ] }),
+    (links || []).map((l) => l.latest && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: {
+      fontSize: 12,
+      padding: "6px 8px",
+      margin: "4px 0",
+      background: "rgba(9,105,218,.07)",
+      borderRadius: 6
+    }, "data-testid": `sup-link-${l.task_id}`, children: [
+      t("linkedLatest"),
+      " ",
+      l.title,
+      "\uFF08",
+      l.code,
+      "\uFF09\uFF1A",
+      l.latest.progress_note,
+      l.latest.progress_pct != null && ` ${l.latest.progress_pct}%`,
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "button",
+        {
+          style: { ...ST.btn, marginLeft: 8, padding: "0 8px" },
+          "data-testid": `sup-cite-${l.task_id}`,
+          onClick: () => setForm({
+            ...form,
+            progress_note: l.latest.progress_note || form.progress_note,
+            progress_pct: l.latest.progress_pct != null ? String(l.latest.progress_pct) : form.progress_pct
+          }),
+          children: t("cite")
+        }
+      )
+    ] }, l.task_id)),
     directive && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
       "div",
       {
@@ -42684,6 +42817,7 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
                     report: rp,
                     t,
                     directive: latestDir,
+                    links: detail.links,
                     onDone: () => {
                       load();
                       onChanged();
@@ -42817,6 +42951,7 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
         {
           report: rp,
           t,
+          links: detail.links,
           directive: latestDir,
           onDone: () => {
             load();
@@ -42930,6 +43065,7 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
         a.id
       ))
     ] }),
+    me?.inspector && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SimilarBox, { task: detail, t, onDone: onChanged }),
     me?.inspector && !assessOpen && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
       "button",
       {
@@ -44724,6 +44860,15 @@ function apply(ctx) {
       attention: "\u9700\u8981\u5173\u6CE8",
       checks: "\u8D28\u68C0\u7ED3\u679C",
       checkOk: "\u65E0\u95EE\u9898",
+      similar: "\u76F8\u4F3C\u4EFB\u52A1",
+      simConfirm: "\u786E\u8BA4",
+      simDismiss: "\u6392\u9664",
+      linked: "\u5DF2\u7ED1\u5B9A",
+      linkedLatest: "\u5DF2\u7ED1\u5B9A\u4EFB\u52A1\u7684\u6700\u65B0\u8FDB\u5C55",
+      cite: "\u5F15\u7528",
+      unlink: "\u89E3\u9664",
+      linkById: "\u4EFB\u52A1ID",
+      linkAdd: "\u624B\u5DE5\u7ED1\u5B9A",
       assessments: "\u8003\u6838\u8BB0\u5F55",
       assessNote: "\u8003\u6838\u8BF4\u660E\u2026",
       assessGo: "\u53D1\u8D77\u8003\u6838",

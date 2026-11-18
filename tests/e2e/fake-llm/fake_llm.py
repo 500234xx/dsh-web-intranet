@@ -61,6 +61,28 @@ def _check_reply(req):
     }, ensure_ascii=False)
 
 
+def _similar_reply(req):
+    """相似比对（S18）：系统消息含"相似比对员"时回 JSON 数组——
+    新任务标题带 SIMILAR 就回第一个候选，否则 []。"""
+    msgs = req.get("messages", [])
+    if not any(m.get("role") == "system"
+               and "相似比对员" in (m.get("content") or "")
+               for m in msgs):
+        return None
+    payload = "\n".join(
+        m.get("content") or "" for m in msgs
+        if m.get("role") == "user")
+    if "SIMILAR" not in payload:
+        return "[]"
+    # 候选行格式：id|标题|时限
+    ids = re.findall(r"\n(\d+)\|", payload)
+    if not ids:
+        return "[]"
+    return json.dumps(
+        [{"id": int(ids[0]), "reason": "题材相近"}],
+        ensure_ascii=False)
+
+
 def _tool_call(req):
     """返回工具调用：用户消息含 `MCP:` 时调平台 MCP 工具（P3 验收）；
     含 `RUN:<命令>` 时调 bash 按它跑；否则跑默认命令。"""
@@ -177,8 +199,12 @@ class Handler(BaseHTTPRequestHandler):
         # 第二轮（带 tool 结果）回文本，不回新 tool_call
         has_tool_result = any(m.get("role") == "tool" for m in req.get("messages", []))
         check = _check_reply(req)
-        reply = check if check is not None else (
-            _tool_result_text(req) if has_tool_result else REPLY_TEXT)
+        sim = _similar_reply(req)
+        reply = (
+            check if check is not None else
+            sim if sim is not None else
+            (_tool_result_text(req) if has_tool_result else REPLY_TEXT)
+        )
         cid = "chatcmpl-fake"
 
         if wants_stream:

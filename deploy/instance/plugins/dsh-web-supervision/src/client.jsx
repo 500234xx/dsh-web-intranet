@@ -620,6 +620,58 @@ function ReadBox({ step, t, onDone }) {
 let _uiWorkspace = null;
 let _workspaces = null;
 
+
+function SimilarBox({ task, t, onDone }) {
+    const cands = task.similar_candidates || [];
+    const links = task.links || [];
+    const [other, setOther] = useState('');
+    return (
+        <div data-testid="sup-similar" style={{ marginTop: 8 }}>
+            <b>{t('similar')}</b>
+            {cands.map((c) => (
+                <div key={c.id} data-testid={`sup-sim-${c.id}`}
+                    style={{ fontSize: 12 }}>
+                    #{c.other_id} {c.reason ? ` — ${c.reason}` : ''}
+                    <button style={{ ...ST.btn, margin: '0 4px', padding: '0 8px' }}
+                        data-testid={`sup-sim-ok-${c.id}`}
+                        onClick={() => api(
+                            `/tasks/${task.id}/similar/${c.other_id}`, {
+                                method: 'POST',
+                                body: JSON.stringify({ action: 'confirm' }),
+                            }).then(onDone)}>{t('simConfirm')}</button>
+                    <button style={{ ...ST.btn, padding: '0 8px' }}
+                        data-testid={`sup-sim-no-${c.id}`}
+                        onClick={() => api(
+                            `/tasks/${task.id}/similar/${c.other_id}`, {
+                                method: 'POST',
+                                body: JSON.stringify({ action: 'dismiss' }),
+                            }).then(onDone)}>{t('simDismiss')}</button>
+                </div>
+            ))}
+            {links.map((l) => (
+                <div key={l.task_id} data-testid={`sup-linked-${l.task_id}`}
+                    style={{ fontSize: 12 }}>
+                    {t('linked')} #{l.task_id} {l.title}
+                    <button style={{ ...ST.btn, marginLeft: 6, padding: '0 8px' }}
+                        data-testid={`sup-unlink-${l.task_id}`}
+                        onClick={() => api(
+                            `/tasks/${task.id}/links/${l.task_id}`, {
+                                method: 'DELETE',
+                            }).then(onDone)}>{t('unlink')}</button>
+                </div>
+            ))}
+            <input style={{ ...ST.input, width: 120 }} placeholder={t('linkById')}
+                value={other} data-testid="sup-link-input"
+                onChange={(e) => setOther(e.target.value)} />
+            <button style={ST.btn} data-testid="sup-link-add"
+                onClick={() => api(`/tasks/${task.id}/links`, {
+                    method: 'POST',
+                    body: JSON.stringify({ other_id: Number(other) }),
+                }).then(onDone).catch(() => {})}>{t('linkAdd')}</button>
+        </div>
+    );
+}
+
 function AssessForm({ task, t, onDone, onClose }) {
     const [note, setNote] = useState('');
     const [file, setFile] = useState(null);
@@ -665,7 +717,7 @@ function AssessForm({ task, t, onDone, onClose }) {
     );
 }
 
-function ReportForm({ report, t, directive, onDone }) {
+function ReportForm({ report, t, directive, links, onDone }) {
     const [form, setForm] = useState(() => {
         const base = {
             report_status: '推进中', progress_note: '',
@@ -735,6 +787,23 @@ function ReportForm({ report, t, directive, onDone }) {
                 {t('reportTitle')} {report.period_start} ~ {report.period_end}
                 {report.late && <span style={{ color: '#cf222e' }}>（{t('late')}）</span>}
             </div>
+            {(links || []).map((l) => l.latest && (
+                <div key={l.task_id} style={{ fontSize: 12, padding: '6px 8px',
+                    margin: '4px 0', background: 'rgba(9,105,218,.07)',
+                    borderRadius: 6 }} data-testid={`sup-link-${l.task_id}`}>
+                    {t('linkedLatest')} {l.title}（{l.code}）：
+                    {l.latest.progress_note}
+                    {l.latest.progress_pct != null && ` ${l.latest.progress_pct}%`}
+                    <button style={{ ...ST.btn, marginLeft: 8, padding: '0 8px' }}
+                        data-testid={`sup-cite-${l.task_id}`}
+                        onClick={() => setForm({
+                            ...form,
+                            progress_note: l.latest.progress_note || form.progress_note,
+                            progress_pct: l.latest.progress_pct != null
+                                ? String(l.latest.progress_pct) : form.progress_pct,
+                        })}>{t('cite')}</button>
+                </div>
+            ))}
             {directive && (
                 <div style={{ fontSize: 12, padding: '6px 8px', margin: '4px 0',
                     background: 'rgba(207,34,46,.08)', borderRadius: 6 }}
@@ -948,6 +1017,7 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
                                     {rp.status === 'open' && l.executor === me?.username && (
                                         <ReportForm report={rp} t={t}
                                             directive={latestDir}
+                                            links={detail.links}
                                             onDone={() => { load(); onChanged(); }} />
                                     )}
                                 </div>
@@ -1001,7 +1071,7 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
                         {repReportContent(rp)}
                     </div>
                     <StepChain steps={cur} t={t} testid={`sup-report-steps-${rp.id}`} />
-                    {reportable(rp) && <ReportForm report={rp} t={t} directive={latestDir}
+                    {reportable(rp) && <ReportForm report={rp} t={t} links={detail.links} directive={latestDir}
                         onDone={() => { load(); onChanged(); }} />}
                 </div>
             ))}
@@ -1084,6 +1154,9 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
                         </div>
                     ))}
                 </div>
+            )}
+            {me?.inspector && (
+                <SimilarBox task={detail} t={t} onDone={onChanged} />
             )}
             {me?.inspector && !assessOpen && (
                 <button style={{ ...ST.btn, marginTop: 6 }}
@@ -2413,6 +2486,10 @@ export function apply(ctx) {
             batchFailed: '以下未通过：',
             draftByAgent: '让智能体起草',
             attention: '需要关注', checks: '质检结果', checkOk: '无问题',
+            similar: '相似任务', simConfirm: '确认', simDismiss: '排除',
+            linked: '已绑定', linkedLatest: '已绑定任务的最新进展',
+            cite: '引用', unlink: '解除', linkById: '任务ID',
+            linkAdd: '手工绑定',
             assessments: '考核记录', assessNote: '考核说明…',
             assessGo: '发起考核',
             directives: '历次要求', addDirective: '追加要求',

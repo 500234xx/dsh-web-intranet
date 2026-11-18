@@ -341,3 +341,8 @@ profile 自带，再 insert 会报重复 id）。注册走 `register()` 而非
   `GET /attention`"需要关注"；模型失败/超时提交照常。
   专责 `POST /tasks/{id}/assess` 发起考核（说明+佐证 base64），
   类别 `assess.steps` 定审批链，预置空链录入即归档。
+- **相似任务关联（S18）**：新任务入库时平台后端调模型与
+  在办任务比对（限在办+最近100控规模；失败不挡入库），
+  候选写 `sup_similar`(pending)；专责 confirm/dismiss 或
+  手工 `POST /links` 绑定、`DELETE` 解除。详情 `links`
+  带对方最新进展供填报"引用"；绑定不自动同步。

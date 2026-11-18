@@ -1701,6 +1701,42 @@ def sup_task_detail(task_id: int, request: Request):
             ),
             {"i": task_id},
         ).mappings().all()
+        sims = conn.execute(
+            text(
+                "SELECT * FROM sup_similar WHERE"
+                " task_id = :i OR other_id = :i ORDER BY id"
+            ),
+            {"i": task_id},
+        ).mappings().all()
+        link_ids = [
+            x["other_id"] if x["task_id"] == task_id
+            else x["task_id"]
+            for x in sims if x["status"] == "confirmed"
+        ]
+        links = []
+        for oid in link_ids:
+            ot = conn.execute(
+                text("SELECT id, title, code FROM sup_tasks"
+                     " WHERE id = :i"),
+                {"i": oid},
+            ).mappings().first()
+            if not ot:
+                continue
+            last = conn.execute(
+                text(
+                    "SELECT progress_note, progress_pct,"
+                    " report_status, period_end FROM sup_reports"
+                    " WHERE task_id = :i"
+                    " AND submitted_at IS NOT NULL"
+                    " ORDER BY id DESC LIMIT 1"
+                ),
+                {"i": oid},
+            ).mappings().first()
+            links.append({
+                "task_id": oid, "title": ot["title"],
+                "code": ot["code"],
+                "latest": dict(last) if last else None,
+            })
     return {
         **_task_out(r, {}),
         "steps": [dict(s) for s in steps],
@@ -1715,9 +1751,21 @@ def sup_task_detail(task_id: int, request: Request):
                 "created_by", "created_at")}
             for a in assessments
         ],
-        # 质检结果只给督办专责——执行人/审批人看不到
-        **({"checks": [dict(c) for c in checks]}
-           if _is_inspector(name) else {}),
+        "links": links,
+        # 质检结果 + 待确认相似候选只给督办专责
+        **({
+            "checks": [dict(c) for c in checks],
+            "similar_candidates": [
+                {
+                    "id": x["id"],
+                    "other_id": x["other_id"]
+                    if x["task_id"] == task_id else x["task_id"],
+                    "reason": x["reason"],
+                    "status": x["status"],
+                }
+                for x in sims if x["status"] == "pending"
+            ],
+        } if _is_inspector(name) else {}),
         "held_by": held,
         "completion_score_required": bool(comp.get("score")),
     }
@@ -1927,6 +1975,8 @@ def sup_create_task(request: Request, body: dict):
         task_id, code, seq = _insert_task_rows(
             conn, cat["id"], cat["code"], depts, fields,
             resp_ids, assist_ids)
+        # S18：模型失败只是没有候选，不挡入库
+        _find_similar(conn, task_id, fields.get("title", ""))
     return {"ok": True, "code": code, "seq": seq}
 
 
@@ -3140,6 +3190,169 @@ def sup_charts(request: Request):
             for d, ids in sorted(due_days.items())
         ],
     }
+
+
+# ---------- S18：相似任务关联 ----------
+
+def _llm_similar(new_text: str, candidates: list[dict]) -> list:
+    """模型比对相似任务：返回 [{id, reason}]；任何异常回 []。"""
+    url = os.environ.get("DSH_LLM_GATEWAY_URL", "").rstrip("/")
+    key = os.environ.get("LITELLM_MASTER_KEY", "")
+    model = os.environ.get("DSH_PLATFORM_MODEL", "intranet-chat")
+    if not url or not key or not candidates:
+        return []
+    cand = "\n".join(
+        f"{c['id']}|{c['title']}|{c.get('deadline') or ''}"
+        for c in candidates)
+    try:
+        r = httpx.post(
+            f"{url}/chat/completions",
+            headers={"authorization": f"Bearer {key}"},
+            json={
+                "model": model,
+                "messages": [
+                    {"role": "system", "content":
+                     "你是任务相似比对员。从新任务和候选清单里找出"
+                     "实质相同的任务（同一件事换个说法/换个部门）。"
+                     "只回 JSON 数组：[{\"id\":候选id,\"reason\":\"理由\"}]，"
+                     "没有就回 []"},
+                    {"role": "user", "content":
+                     f"新任务：{new_text}\n候选（id|标题|时限）：\n{cand}"},
+                ],
+                "temperature": 0,
+            },
+            timeout=30,
+        )
+        if r.status_code != 200:
+            return []
+        content = (
+            r.json().get("choices") or [{}]
+        )[0].get("message", {}).get("content") or ""
+        hit = re.search(r"\[.*\]", content, re.S)
+        if not hit:
+            return []
+        out = json.loads(hit.group(0))
+        if not isinstance(out, list):
+            return []
+        valid = {c["id"] for c in candidates}
+        return [
+            {"id": int(o["id"]), "reason": str(o.get("reason") or "")}
+            for o in out
+            if isinstance(o, dict) and o.get("id") in valid
+        ]
+    except Exception:
+        return []
+
+
+def _find_similar(conn, task_id: int, title: str) -> None:
+    """新任务入库后比相似（限定在办、最近 100 条控规模），
+    命中写 pending 候选待专责确认。"""
+    cands = conn.execute(
+        text(
+            "SELECT id, title, deadline FROM sup_tasks"
+            " WHERE id != :i AND stage != 'archived'"
+            " ORDER BY id DESC LIMIT 100"
+        ),
+        {"i": task_id},
+    ).mappings().all()
+    hits = _llm_similar(title, [dict(c) for c in cands])
+    for h in hits:
+        conn.execute(
+            text(
+                "INSERT INTO sup_similar (task_id, other_id, reason,"
+                " status, origin, created_at) VALUES"
+                " (:t, :o, :r, 'pending', 'model', now())"
+                " ON CONFLICT (task_id, other_id) DO NOTHING"
+            ),
+            {"t": task_id, "o": h["id"], "r": h["reason"]},
+        )
+
+
+def _similar_row(conn, task_id: int, other_id: int):
+    return conn.execute(
+        text(
+            "SELECT * FROM sup_similar WHERE"
+            " (task_id = :t AND other_id = :o)"
+            " OR (task_id = :o AND other_id = :t)"
+        ),
+        {"t": task_id, "o": other_id},
+    ).mappings().first()
+
+
+def _similar_status(conn, task_id: int, other_id: int,
+                    status: str, name: str):
+    row = _similar_row(conn, task_id, other_id)
+    if not row:
+        return JSONResponse({"error": "not found"}, 404)
+    conn.execute(
+        text("UPDATE sup_similar SET status = :s WHERE id = :i"),
+        {"s": status, "i": row["id"]},
+    )
+    return {"ok": True}
+
+
+async def sup_similar_act(task_id: int, other_id: int,
+                          request: Request):
+    """专责确认/解除相似候选；动作 body.action=confirm|dismiss。"""
+    name, err = _require_inspector(request)
+    if err:
+        return err
+    body = await request.json()
+    action = (body.get("action") or "").strip()
+    if action not in ("confirm", "dismiss"):
+        return JSONResponse(
+            {"error": "action must be confirm|dismiss"}, 400)
+    with engine.begin() as conn:
+        return _similar_status(
+            conn, task_id, other_id,
+            "confirmed" if action == "confirm" else "dismissed",
+            name)
+
+
+async def sup_link_create(task_id: int, request: Request):
+    """专责手工绑定两条任务。"""
+    name, err = _require_inspector(request)
+    if err:
+        return err
+    body = await request.json()
+    other = body.get("other_id")
+    if not isinstance(other, int) or other == task_id or other <= 0:
+        return JSONResponse({"error": "other_id invalid"}, 400)
+    with engine.begin() as conn:
+        if not conn.execute(
+                text("SELECT 1 FROM sup_tasks WHERE id = :i"),
+                {"i": other}).first():
+            return JSONResponse({"error": "other not found"}, 404)
+        conn.execute(
+            text(
+                "INSERT INTO sup_similar (task_id, other_id, reason,"
+                " status, origin, created_by, created_at) VALUES"
+                " (:t, :o, 'manual', 'confirmed', 'manual', :u,"
+                " now())"
+                " ON CONFLICT (task_id, other_id)"
+                " DO UPDATE SET status = 'confirmed'"
+            ),
+            {"t": task_id, "o": other, "u": name},
+        )
+    return {"ok": True}
+
+
+async def sup_link_delete(task_id: int, other_id: int,
+                          request: Request):
+    """专责解除绑定。"""
+    name, err = _require_inspector(request)
+    if err:
+        return err
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "DELETE FROM sup_similar WHERE"
+                " (task_id = :t AND other_id = :o)"
+                " OR (task_id = :o AND other_id = :t)"
+            ),
+            {"t": task_id, "o": other_id},
+        )
+    return {"ok": True}
 
 
 # ---------- S17：填报质量检测和考核 ----------
@@ -4419,6 +4632,21 @@ for prefix in ("", SERVICE_PATH):
         prefix + "/api/supervision/tasks/{task_id}/directives",
         sup_directive_create,
         methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/tasks/{task_id}/similar/{other_id}",
+        sup_similar_act,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/tasks/{task_id}/links",
+        sup_link_create,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/tasks/{task_id}/links/{other_id}",
+        sup_link_delete,
+        methods=["DELETE"],
     )
     app.add_api_route(
         prefix + "/api/supervision/attention",
