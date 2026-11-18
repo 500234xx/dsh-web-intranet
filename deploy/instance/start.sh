@@ -138,11 +138,13 @@ fs.writeFileSync(
       'schedule', 'ui-schedule',
       'ui-brand-official',
     ].map((id) => ({ id, disabled: true })),
-    // 首次打开的"预览提示"：welcomeNoticeVersion 是"已读到的版本"，
-    // 直接给一个大版本号视为已全部读毕
+    // 首次打开的"预览提示"：welcomeNoticeVersion 与当前版本精确相等
+    // 才视为已读——写死一个超大版本号反而会一直弹。值必须等于
+    // dsh-client-ui-settings-models 的 WELCOME_NOTICE_VERSION，
+    // 升 DSH 版本时跟着核对
     {
       id: 'ui-settings-general',
-      config: { welcomeNoticeVersion: '9999-12-31.1' },
+      config: { welcomeNoticeVersion: '2026-09-28.1' },
     },
     // 平台插件：活动上报（A5）、页面恢复看门狗（A6）、内网产品名（A7）
     {
