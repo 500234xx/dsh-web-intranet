@@ -43455,6 +43455,16 @@ function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, rate, onChanged
           },
           children: (cat.config?.sources || []).includes("sheet") ? t("importLedger") : t("importDoc")
         }
+      ),
+      me?.inspector && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "a",
+        {
+          "data-testid": `sup-export-${cat.id}`,
+          href: `${API}/export/tasks?category_id=${cat.id}`,
+          onClick: (e2) => e2.stopPropagation(),
+          style: { fontSize: 12, alignSelf: "center" },
+          children: t("exportLedger")
+        }
       )
     ] }),
     importOpen && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
@@ -44344,6 +44354,7 @@ function MReportDrawer({ rid, me, t, onClose }) {
   const mine = me?.inspector || (me?.dept_admin_of || []).includes(d.dept_id) || (me?.dept_head_of || []).includes(d.dept_id);
   const lockedByOther = d.editor && me && d.editor !== me.username;
   const canEdit = mine && d.status !== "submitted" && !lockedByOther;
+  const exportHref = `${API}/mreports/${rid}/export`;
   const lock = () => api(`/mreports/${rid}/lock`, { method: "POST" }).then(load).catch((e2) => setErr(e2.message));
   const save = () => api(`/mreports/${rid}`, {
     method: "PUT",
@@ -44376,6 +44387,15 @@ function MReportDrawer({ rid, me, t, onClose }) {
       " \xB7 ",
       MR_STATUS[d.status]
     ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      "a",
+      {
+        "data-testid": "sup-mr-export",
+        href: exportHref,
+        style: { fontSize: 12 },
+        children: t("exportWord")
+      }
+    ),
     lockedByOther && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-mr-busy", style: { color: "#cf222e" }, children: [
       d.editor,
       " ",
@@ -45438,6 +45458,8 @@ function apply(ctx) {
       mrReject: "\u9000\u56DE",
       mrBusy: "\u6B63\u5728\u7F16\u8F91",
       mrPlan: "\u8BA1\u5212\u8F6C\u5019\u9009",
+      exportWord: "\u5BFC\u51FA Word",
+      exportLedger: "\u5BFC\u51FA\u53F0\u8D26",
       similar: "\u76F8\u4F3C\u4EFB\u52A1",
       simConfirm: "\u786E\u8BA4",
       simDismiss: "\u6392\u9664",

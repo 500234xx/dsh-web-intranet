@@ -3250,6 +3250,143 @@ def sup_charts(request: Request):
     }
 
 
+# ---------- S20：导出 Word 月报和 Excel 台账 ----------
+
+def sup_mreport_export(report_id: int, request: Request):
+    """部门月报导出公文 Word：可编辑人（部门角色/专责）。"""
+    name, err = _require_user(request)
+    if err:
+        return err
+    with engine.connect() as conn:
+        mr = conn.execute(
+            text(
+                "SELECT m.*, i.month, i.template_id, d.name AS dept_name"
+                " FROM sup_mreports m"
+                " JOIN sup_mreport_issues i ON i.id = m.issue_id"
+                " JOIN departments d ON d.id = m.dept_id"
+                " WHERE m.id = :i"
+            ),
+            {"i": report_id},
+        ).mappings().first()
+        if not mr:
+            return JSONResponse({"error": "not found"}, 404)
+        if not (_is_inspector(name)
+                or mr["dept_id"] in _my_dept_roles(name)):
+            return JSONResponse({"error": "not found"}, 404)
+        sections = json.loads(mr["sections"] or "{}")
+        tables = json.loads(mr["tables"] or "[]")
+        tpl = conn.execute(
+            text(
+                "SELECT config FROM sup_mreport_templates"
+                " WHERE id = :t"
+            ),
+            {"t": mr["template_id"]},
+        ).scalar()
+        # 未填章节也按模板顺序占位导出
+        names = (json.loads(tpl or "{}").get("sections")
+                 or list(sections))
+        sections = {n: sections.get(n, "") for n in names}
+    from app.xexport import export_mreport_docx
+    from fastapi.responses import Response
+
+    data = export_mreport_docx(
+        f"{mr['dept_name']}{mr['month']}月报", sections, tables)
+    return Response(
+        data,
+        media_type="application/vnd.openxmlformats-officedocument"
+                   ".wordprocessingml.document",
+        headers={"content-disposition":
+                 f"attachment; filename=mreport-{report_id}.docx"},
+    )
+
+
+def sup_export_tasks(request: Request):
+    """专责导某类别台账 Excel（列含分类层级；汇总行直算）。"""
+    name, err = _require_inspector(request)
+    if err:
+        return err
+    cat_id = request.query_params.get("category_id")
+    if not cat_id:
+        return JSONResponse({"error": "category_id required"}, 400)
+    with engine.connect() as conn:
+        cat = conn.execute(
+            text("SELECT * FROM sup_categories WHERE id = :i"),
+            {"i": int(cat_id)},
+        ).mappings().first()
+        if not cat:
+            return JSONResponse({"error": "not found"}, 404)
+        cfg = json.loads(cat["config"])
+        tasks = conn.execute(
+            text(
+                "SELECT * FROM sup_tasks WHERE category_id = :c"
+                " AND included ORDER BY id"
+            ),
+            {"c": int(cat_id)},
+        ).mappings().all()
+        recent = conn.execute(
+            text(
+                "SELECT DISTINCT task_id FROM sup_reports"
+                " WHERE submitted_at IS NOT NULL"
+                " AND submitted_at::date"
+                " >= CURRENT_DATE - INTERVAL '7 days'"
+            ),
+        ).scalars().all()
+    recent = set(recent)
+    dept_names = {d["id"]: d["name"]
+                  for d in _org_map()["departments"]}
+    colmap = {
+        "交办时间": "assign_date", "任务内容": "title",
+        "完成标准": "accept_criteria", "牵头领导": "lead_leader",
+        "完成时限": "deadline", "完成情况": "progress",
+        "完成状态": "status", "备注": "remark",
+        "下达领导": "issue_leader", "主要负责人": "principal",
+        "编号": "code",
+    }
+    levels = cfg.get("classify_levels") or cfg.get("levels") or []
+    level_names = [
+        lv["name"] if isinstance(lv, dict) else str(lv)
+        for lv in levels
+    ]
+    columns = cfg.get("columns") or []
+    rows = []
+    doing = 0
+    for t in tasks:
+        classify = json.loads(t["classify"] or "[]")
+        cvals = [
+            str(classify[i]) if i < len(classify) else ""
+            for i in range(len(level_names))
+        ]
+        dept = dept_names.get(t["dept_id"], "")
+        row = list(cvals)
+        for c in columns:
+            if c == "责任部门":
+                row.append(dept)
+            elif c == "配合部门":
+                row.append("")
+            else:
+                row.append(t[colmap.get(c, "title")] or "")
+        rows.append(row)
+        if t["status"] == "推进中":
+            doing += 1
+    updated = sum(1 for t in tasks if t["id"] in recent)
+    summary = (
+        f"{cat['name']}督办任务有 {doing} 项推进中，"
+        f"本周更新进度 {updated} 项"
+    )
+    from app.xexport import export_tasks_xlsx
+    from fastapi.responses import Response
+
+    data = export_tasks_xlsx(
+        cat["name"], columns, level_names, rows, summary)
+    return Response(
+        data,
+        media_type="application/vnd.openxmlformats-officedocument"
+                   ".spreadsheetml.sheet",
+        headers={"content-disposition":
+                 f"attachment; filename=tasks-{cat_id}.xlsx"},
+    )
+
+
 # ---------- S19：月报生成、修改、提交 ----------
 
 _MR_DEFAULT_TEMPLATE = {
@@ -5402,6 +5539,16 @@ for prefix in ("", SERVICE_PATH):
         prefix + "/api/supervision/tasks/{task_id}/directives",
         sup_directive_create,
         methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/mreports/{report_id}/export",
+        sup_mreport_export,
+        methods=["GET"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/export/tasks",
+        sup_export_tasks,
+        methods=["GET"],
     )
     app.add_api_route(
         prefix + "/api/supervision/mreport/templates",

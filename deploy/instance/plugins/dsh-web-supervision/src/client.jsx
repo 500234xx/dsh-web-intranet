@@ -1440,6 +1440,14 @@ function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, rate, onChanged
                             ? t('importLedger') : t('importDoc')}
                     </Button>
                 )}
+                {me?.inspector && (
+                    <a data-testid={`sup-export-${cat.id}`}
+                        href={`${API}/export/tasks?category_id=${cat.id}`}
+                        onClick={(e) => e.stopPropagation()}
+                        style={{ fontSize: 12, alignSelf: 'center' }}>
+                        {t('exportLedger')}
+                    </a>
+                )}
             </div>
             {importOpen && (
                 <ImportDrawer t={t} cat={cat}
@@ -2136,6 +2144,7 @@ function MReportDrawer({ rid, me, t, onClose }) {
         || (me?.dept_head_of || []).includes(d.dept_id);
     const lockedByOther = d.editor && me && d.editor !== me.username;
     const canEdit = mine && d.status !== 'submitted' && !lockedByOther;
+    const exportHref = `${API}/mreports/${rid}/export`;
     const lock = () => api(`/mreports/${rid}/lock`, { method: 'POST' })
         .then(load).catch((e) => setErr(e.message));
     const save = () => api(`/mreports/${rid}`, {
@@ -2165,6 +2174,8 @@ function MReportDrawer({ rid, me, t, onClose }) {
     return (
         <div style={ST.drawer} data-testid="sup-mr-drawer">
             <h3>{d.month} · {d.dept_name} · {MR_STATUS[d.status]}</h3>
+            <a data-testid="sup-mr-export" href={exportHref}
+                style={{ fontSize: 12 }}>{t('exportWord')}</a>
             {lockedByOther && (
                 <div data-testid="sup-mr-busy" style={{ color: '#cf222e' }}>
                     {d.editor} {t('mrBusy')}
@@ -2885,6 +2896,7 @@ export function apply(ctx) {
             mrEdit: '开始编辑', mrEditing: '编辑中', mrSave: '保存',
             mrSubmit: '确认提交', mrReject: '退回', mrBusy: '正在编辑',
             mrPlan: '计划转候选',
+            exportWord: '导出 Word', exportLedger: '导出台账',
             similar: '相似任务', simConfirm: '确认', simDismiss: '排除',
             linked: '已绑定', linkedLatest: '已绑定任务的最新进展',
             cite: '引用', unlink: '解除', linkById: '任务编号或ID',
