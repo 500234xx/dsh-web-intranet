@@ -5300,8 +5300,42 @@ function CatAdmin({ cats, t, onClose, onSaved }) {
     )
   ] });
 }
+function SideBadge() {
+  const [n, setN] = (0, import_react.useState)(0);
+  (0, import_react.useEffect)(() => {
+    let alive = true;
+    const poll = () => fetch("api/dsh-web-supervision/todos", {
+      credentials: "same-origin"
+    }).then((r) => r.ok ? r.json() : null).then((b) => {
+      if (alive && b) setN((b.todos || []).length);
+    }).catch(() => {
+    });
+    poll();
+    const iv = setInterval(poll, 2e4);
+    return () => {
+      alive = false;
+      clearInterval(iv);
+    };
+  }, []);
+  if (!n) return null;
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { "data-testid": "sup-badge", style: {
+    position: "absolute",
+    top: -6,
+    right: -10,
+    minWidth: 16,
+    padding: "0 4px",
+    borderRadius: 8,
+    background: "#cf222e",
+    color: "#fff",
+    fontSize: 11,
+    textAlign: "center"
+  }, children: n });
+}
 function PanelIcon() {
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { "aria-hidden": "true", children: "\u7763" });
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { position: "relative", display: "inline-flex" }, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { "aria-hidden": "true", children: "\u7763" }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SideBadge, {})
+  ] });
 }
 var inject = ["slots", "locale"];
 function apply(ctx) {
@@ -5590,42 +5624,6 @@ function apply(ctx) {
     }
   });
   const t = ctx.locale.bind(NS);
-  function SideBadge() {
-    const [n, setN] = (0, import_react.useState)(0);
-    (0, import_react.useEffect)(() => {
-      let alive = true;
-      const poll = () => fetch("api/dsh-web-supervision/todos", {
-        credentials: "same-origin"
-      }).then((r) => r.ok ? r.json() : null).then((b) => {
-        if (alive && b) setN((b.todos || []).length);
-      }).catch(() => {
-      });
-      poll();
-      const iv = setInterval(poll, 2e4);
-      return () => {
-        alive = false;
-        clearInterval(iv);
-      };
-    }, []);
-    if (!n) return null;
-    return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { "data-testid": "sup-badge", style: {
-      marginLeft: 4,
-      minWidth: 16,
-      padding: "0 4px",
-      borderRadius: 8,
-      background: "#cf222e",
-      color: "#fff",
-      fontSize: 11,
-      textAlign: "center"
-    }, children: n });
-  }
-  ctx.slots.inject(
-    "sidebar.toggle.badge",
-    () => ctx.slots.register(
-      { name: "sidebar.toggle.badge", id: `${PANEL_ID}-badge` },
-      SideBadge
-    )
-  );
   ctx.slots.register(
     { name: "main", key: PANEL_ID, locale: NS, inject: () => ({ t }) },
     Panel

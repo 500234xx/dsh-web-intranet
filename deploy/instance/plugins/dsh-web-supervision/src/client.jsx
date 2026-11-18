@@ -1933,8 +1933,43 @@ function CatAdmin({ cats, t, onClose, onSaved }) {
     );
 }
 
+function SideBadge() {
+    const [n, setN] = useState(0);
+    useEffect(() => {
+        let alive = true;
+        const poll = () =>
+            fetch('api/dsh-web-supervision/todos', {
+                credentials: 'same-origin',
+            })
+                .then((r) => (r.ok ? r.json() : null))
+                .then((b) => {
+                    if (alive && b) setN((b.todos || []).length);
+                })
+                .catch(() => {});
+        poll();
+        const iv = setInterval(poll, 20000);
+        return () => { alive = false; clearInterval(iv); };
+    }, []);
+    if (!n) return null;
+    return (
+        <span data-testid="sup-badge" style={{
+            position: 'absolute', top: -6, right: -10,
+            minWidth: 16, padding: '0 4px',
+            borderRadius: 8, background: '#cf222e',
+            color: '#fff', fontSize: 11, textAlign: 'center',
+        }}>{n}</span>
+    );
+}
+
+// S13 侧边栏角标：sidebar.toggle.badge 是全局单例槽（被
+// settings-general 的更新角标占用），挂自己图标的右上角。
 function PanelIcon() {
-    return <span aria-hidden="true">督</span>;
+    return (
+        <span style={{ position: 'relative', display: 'inline-flex' }}>
+            <span aria-hidden="true">督</span>
+            <SideBadge />
+        </span>
+    );
 }
 
 // cordis 插件注入声明：模块级导出，列出本插件 apply 用到的服务名
@@ -2082,38 +2117,6 @@ export function apply(ctx) {
     });
     const t = ctx.locale.bind(NS);
     // S13 入口角标：侧边栏"督办"入口未办数量，20s 轮询更新
-    function SideBadge() {
-        const [n, setN] = useState(0);
-        useEffect(() => {
-            let alive = true;
-            const poll = () =>
-                fetch('api/dsh-web-supervision/todos', {
-                    credentials: 'same-origin',
-                })
-                    .then((r) => (r.ok ? r.json() : null))
-                    .then((b) => {
-                        if (alive && b) setN((b.todos || []).length);
-                    })
-                    .catch(() => {});
-            poll();
-            const iv = setInterval(poll, 20000);
-            return () => { alive = false; clearInterval(iv); };
-        }, []);
-        if (!n) return null;
-        return (
-            <span data-testid="sup-badge" style={{
-                marginLeft: 4, minWidth: 16, padding: '0 4px',
-                borderRadius: 8, background: '#cf222e',
-                color: '#fff', fontSize: 11, textAlign: 'center',
-            }}>{n}</span>
-        );
-    }
-    ctx.slots.inject('sidebar.toggle.badge', () =>
-        ctx.slots.register(
-            { name: 'sidebar.toggle.badge', id: `${PANEL_ID}-badge` },
-            SideBadge,
-        ),
-    );
     ctx.slots.register(
         { name: 'main', key: PANEL_ID, locale: NS, inject: () => ({ t }) },
         Panel,
