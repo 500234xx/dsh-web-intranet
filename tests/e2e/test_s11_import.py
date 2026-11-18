@@ -35,6 +35,9 @@ AD, HD, LD, PR, OUT = (f"s11{r}{uuid.uuid4().hex[:3]}"
                        for r in ("a", "h", "l", "p", "o"))
 DEPT = f"S11部{uuid.uuid4().hex[:3]}"
 DEPT2 = f"S11乙部{uuid.uuid4().hex[:3]}"
+# 标题带轮次后缀：共享库里上轮已确认任务不撞名
+T1 = f"完成方案编制{uuid.uuid4().hex[:4]}"
+T2 = f"完成试点建设{uuid.uuid4().hex[:4]}"
 
 _state = {}
 
@@ -55,9 +58,9 @@ def _ledger_xlsx() -> bytes:
     ws["A1"] = "2026年重点督办台账"
     ws.append(["序号", "任务内容", "责任部门", "完成时限",
                "进度%", "内部备注"])
-    ws.append([1, "完成方案编制", DEPT, 46357, 0.5, "x"])  # 46357=2026-11-30
-    ws.append([2, "完成试点建设", DEPT, 46388, 0.25, "y"])
-    ws.merge_cells("C2:C3")  # 责任部门两行合并
+    ws.append([1, T1, DEPT, 46357, 0.5, "x"])  # 46357=2026-12-01
+    ws.append([2, T2, DEPT, 46388, 0.25, "y"])
+    ws.merge_cells("C3:C4")  # 责任部门两行数据合并
     ws.column_dimensions[get_column_letter(6)].hidden = True
     buf = io.BytesIO()
     wb.save(buf)
@@ -134,11 +137,11 @@ def test_upload_normalizes(org):
     rows = sh["rows"]
     assert len(rows) == 2                            # 标题行被跳过
     assert rows[0][2] == DEPT and rows[1][2] == DEPT  # 合并回填
-    assert rows[0][3] == "2026-11-30"                # 数字日期转 ISO
+    assert rows[0][3] == "2026-12-01"                # 数字日期转 ISO
     assert rows[0][4] == 50 and rows[1][4] == 25     # 0.5→50
     # 确认前不产生任务
     tasks = _state["insp"].get(f"{SUP}/tasks", timeout=15).json()
-    assert not any("方案编制" in (t["title"] or "")
+    assert not any(T1 == (t["title"] or "")
                    for t in tasks["tasks"])
 
 
@@ -154,19 +157,26 @@ def test_agent_reads_and_posts_candidates(org):
     s, _ = login(INSP, PW)
     wait_spawned(s, INSP)
     base = f"{ORIGIN}/user/{INSP}/{PLUGIN_API}"
-    r = s.get(f"{base}/import?id={iid}", timeout=15)
-    assert r.status_code == 200, f"{r.status_code} {r.text}"
-    detail = r.json()
+    # 容器 Up 后 standaloneproxy 注册还有窗口期，轮询到不再 424
+    detail = None
+    for _ in range(60):
+        r = s.get(f"{base}/import?id={iid}", timeout=15)
+        if r.status_code == 200:
+            detail = r.json()
+            break
+        import time as _t
+        _t.sleep(1)
+    assert detail is not None, f"proxy never ready: {r.status_code}"
     assert detail["status"] == "pending"
-    assert detail["normalized"][0]["rows"][0][1] == "完成方案编制"
+    assert detail["normalized"][0]["rows"][0][1] == T1
     # 智能体按台账内容交候选：两行 → 两个任务，一行带进展
     r = s.post(f"{base}/import?id={iid}", json={
         "candidates": [
-            {"title": "完成方案编制", "dept_names": [DEPT],
+            {"title": T1, "dept_names": [DEPT],
              "deadline": "2026-11-30", "status": "推进中",
              "progress": {"progress_pct": 50,
                           "progress_note": "初稿已出"}},
-            {"title": "完成试点建设", "dept_names": [DEPT, DEPT2],
+            {"title": T2, "dept_names": [DEPT, DEPT2],
              "deadline": "2026-12-31", "status": "推进中"},
         ]}, timeout=15)
     assert r.status_code == 200, f"{r.status_code} {r.text}"
@@ -175,7 +185,7 @@ def test_agent_reads_and_posts_candidates(org):
     assert len(d["candidates"]) == 2
     # 仍未建任务
     tasks = _state["insp"].get(f"{SUP}/tasks", timeout=15).json()
-    assert not any("试点建设" in (t["title"] or "")
+    assert not any(T2 == (t["title"] or "")
                    for t in tasks["tasks"])
 
 
@@ -196,8 +206,8 @@ def test_confirm_creates_tasks(org):
     assert len(created) == 2
     # 任务落地：责任部门线 = 候选部门（一格多部门拆多线）
     tasks = si.get(f"{SUP}/tasks", timeout=15).json()["tasks"]
-    t1 = next(t for t in tasks if "方案编制" in (t["title"] or ""))
-    t2 = next(t for t in tasks if "试点建设" in (t["title"] or ""))
+    t1 = next(t for t in tasks if t["title"] == T1)
+    t2 = next(t for t in tasks if t["title"] == T2)
     assert t1["deadline"] == "2026-11-30"
     d2 = si.get(f"{SUP}/tasks/{t2['id']}", timeout=15).json()
     resp = [l["dept_id"] for l in d2["dept_lines"] if l["kind"] == "resp"]

@@ -21,7 +21,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from sqlalchemy import create_engine, text
 
-from xlsx_norm import normalize_xlsx
+from app.xlsx_norm import normalize_xlsx
 
 HUB_API = os.environ["JUPYTERHUB_API_URL"].rstrip("/")
 # /api-ext 挂在 hub 根路径下（认证器注册的页面级路由），不在 /hub/api 下
@@ -2874,17 +2874,23 @@ def sup_import_confirm(import_id: int, request: Request):
         }
         # 先全量校验，任何一条不过关整个不入库
         prepared = []
-        bad_names = set()
         for i, cand in enumerate(cands):
             title = (cand.get("title") or "").strip()
             deadline = (cand.get("deadline") or "").strip()
             ids = []
+            bad_names = []
             for n in (cand.get("dept_names") or []):
                 did = dept_by_name.get(str(n).strip())
                 if did is None:
-                    bad_names.add(str(n))
+                    bad_names.append(str(n))
                 else:
                     ids.append(did)
+            if bad_names:
+                return JSONResponse(
+                    {"error": f"candidate #{i + 1}: unknown "
+                              "departments: " + ", ".join(bad_names)},
+                    400,
+                )
             resp_ids = list(dict.fromkeys(ids))
             if not (title and deadline and resp_ids):
                 return JSONResponse(
@@ -2893,12 +2899,6 @@ def sup_import_confirm(import_id: int, request: Request):
                     400,
                 )
             prepared.append((cand, title, deadline, resp_ids))
-        if bad_names:
-            return JSONResponse(
-                {"error": "unknown departments: "
-                          + ", ".join(sorted(bad_names))},
-                400,
-            )
         for cand, title, deadline, resp_ids in prepared:
             roles = depts[resp_ids[0]]["roles"]
 
