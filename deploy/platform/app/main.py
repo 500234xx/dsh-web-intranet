@@ -2145,7 +2145,7 @@ async def sup_change_create(task_id: int, request: Request):
         cfgs = _stage_step_cfgs(
             _cat_config(conn, task["category_id"]), "change")
         approve, reads, missing = _resolve_steps(
-            _dept_ctx(task, line), cfgs)
+            _dept_ctx(conn, task, line), cfgs)
         if missing:
             return JSONResponse(
                 {"error": "approver roles unresolved: "
