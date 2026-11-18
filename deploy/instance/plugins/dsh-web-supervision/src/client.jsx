@@ -64,6 +64,7 @@ const STEP_STATUS_NAMES = {
     approved: '已通过',
     rejected: '已退回',
     read: '已阅',
+    voided: '已作废',
 };
 
 const ST = {

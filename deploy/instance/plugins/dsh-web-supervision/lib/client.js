@@ -2766,7 +2766,8 @@ var STEP_STATUS_NAMES = {
   active: "\u5F85\u5BA1\u6279",
   approved: "\u5DF2\u901A\u8FC7",
   rejected: "\u5DF2\u9000\u56DE",
-  read: "\u5DF2\u9605"
+  read: "\u5DF2\u9605",
+  voided: "\u5DF2\u4F5C\u5E9F"
 };
 var ST = {
   block: { border: "1px solid var(--border-color,#e1e4e8)", borderRadius: 8, margin: "0 0 12px" },
