@@ -64,6 +64,12 @@ const REPORT_STATE_NAMES = {
 
 const SCORE_OPTIONS = ['优秀', '良好', '合格', '未完成'];
 
+// 部门线状态（S7）：配合部门线恒 active（只看/补，不走流程）
+const LINE_STATUS_NAMES = {
+    fill: '待落实', flow: '落实审批中',
+    active: '填报中', done: '已完成',
+};
+
 // 自定义字段六型（S6）
 const CUSTOM_TYPE_NAMES = {
     text: '文本', number: '数字', date: '日期',
@@ -167,6 +173,10 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
         issue_leader: '', principal: '', executor: '',
         deadline: '', progress: '', status: '推进中', remark: '',
     });
+    // S7 多责任部门：resp 勾选集 / "各部门" / 配合部门勾选集
+    const [resp, setResp] = useState([]);
+    const [allDepts, setAllDepts] = useState(false);
+    const [assist, setAssist] = useState([]);
     const [err, setErr] = useState(null);
     const [busy, setBusy] = useState(false);
     const [classify, setClassify] = useState({});
@@ -201,22 +211,32 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
         for (const u of org?.inspectors || []) s.add(u);
         return [...s].sort();
     })();
-    const pickDept = (e) => {
-        const id = Number(e.target.value);
-        const d = (depts?.departments || []).find((x) => x.id === id);
-        setForm({
-            ...form, dept_id: id,
-            // 选定责任部门自动带出三角色，仍可改
-            lead_leader: d?.roles?.leader || '',
-            dept_admin: d?.roles?.admin || '',
-            dept_head: d?.roles?.head || '',
-            principal: depts?.principal || '',
-        });
-    };
+    const toggleId = (list, setList, id) =>
+        setList(list.includes(id)
+            ? list.filter((x) => x !== id) : [...list, id]);
+    // 只选一个责任部门时角色字段仍可手改（与旧行为一致）；多选
+    // 时各部门角色由后端按 dept_roles 带出
+    const effResp = allDepts
+        ? (depts?.departments || []).filter((d) => d.enabled).map((d) => d.id)
+        : resp;
+    const single = !allDepts && resp.length === 1;
     const submit = async () => {
         setBusy(true); setErr(null);
         try {
             const body = { ...form };
+            if (allDepts) {
+                body.all_depts = true;
+            } else {
+                body.dept_ids = resp;
+            }
+            delete body.dept_id;
+            if (!single) {
+                // 多部门：各线角色由部门自带，不带主部门角色覆盖
+                delete body.lead_leader;
+                delete body.dept_admin;
+                delete body.dept_head;
+            }
+            if (assist.length) body.assist_dept_ids = assist;
             if (levels.length) {
                 // classify 与 levels 位置对齐；field:"dept" 级由后端
                 // 按责任部门带出，这里只收自填级
@@ -245,14 +265,72 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
             {show('交办时间') && <Field label={t('assignDate') + star('交办时间')}><input type="date" style={ST.input} value={form.assign_date} onChange={set('assign_date')} /></Field>}
             <Field label={t('title')}><textarea style={{ ...ST.input, minHeight: 60 }} value={form.title} onChange={set('title')} /></Field>
             <Field label={t('dept')}>
-                <select style={ST.input} value={form.dept_id} onChange={pickDept}>
-                    <option value="">{t('pickDept')}</option>
-                    {(depts?.departments || []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-                </select>
+                <div data-testid="sup-resp-depts">
+                    <label style={{ display: 'block', fontSize: 13, marginBottom: 4 }}>
+                        <input type="checkbox" checked={allDepts}
+                            data-testid="sup-all-depts"
+                            onChange={(e) => setAllDepts(e.target.checked)} />
+                        {' '}{t('allDepts')}
+                    </label>
+                    {!allDepts && (depts?.departments || []).map((d) => (
+                        <label key={d.id} style={{ display: 'block', fontSize: 13, marginBottom: 2 }}>
+                            <input type="checkbox" checked={resp.includes(d.id)}
+                                data-testid={`sup-resp-${d.id}`}
+                                onChange={() => {
+                                    const next = resp.includes(d.id)
+                                        ? resp.filter((x) => x !== d.id)
+                                        : [...resp, d.id];
+                                    setResp(next);
+                                    // 恰好一个时带出该部门角色供修改
+                                    if (next.length === 1) {
+                                        const dd = (depts?.departments || [])
+                                            .find((x) => x.id === next[0]);
+                                        setForm({
+                                            ...form,
+                                            dept_admin: dd?.roles?.admin || '',
+                                            dept_head: dd?.roles?.head || '',
+                                            lead_leader: dd?.roles?.leader || '',
+                                            principal: depts?.principal || '',
+                                        });
+                                    }
+                                }} />
+                            {' '}{d.name}
+                        </label>
+                    ))}
+                </div>
             </Field>
-            <Field label={t('deptAdmin')}><Input style={ST.input} value={form.dept_admin} onChange={set('dept_admin')} /></Field>
-            <Field label={t('deptHead')}><Input style={ST.input} value={form.dept_head} onChange={set('dept_head')} /></Field>
-            <Field label={t('leadLeader')}><Input style={ST.input} value={form.lead_leader} onChange={set('lead_leader')} /></Field>
+            {single && (
+                <>
+                    <Field label={t('deptAdmin')}><input style={ST.input} value={form.dept_admin} onChange={set('dept_admin')} /></Field>
+                    <Field label={t('deptHead')}><input style={ST.input} value={form.dept_head} onChange={set('dept_head')} /></Field>
+                    <Field label={t('leadLeader')}><input style={ST.input} value={form.lead_leader} onChange={set('lead_leader')} /></Field>
+                </>
+            )}
+            {!single && effResp.length > 0 && (
+                <div style={{ fontSize: 12, color: 'var(--fg-muted,#666)', marginBottom: 8 }}
+                    data-testid="sup-resp-roles">
+                    {effResp.map((id) => {
+                        const d = (depts?.departments || []).find((x) => x.id === id);
+                        return d ? (
+                            <div key={id}>
+                                {d.name}：{d.roles?.admin || '—'} / {d.roles?.head || '—'} / {d.roles?.leader || '—'}
+                            </div>
+                        ) : null;
+                    })}
+                </div>
+            )}
+            <Field label={t('assistDepts')}>
+                <div data-testid="sup-assist-depts">
+                    {(depts?.departments || []).filter((d) => !effResp.includes(d.id)).map((d) => (
+                        <label key={d.id} style={{ display: 'block', fontSize: 13, marginBottom: 2 }}>
+                            <input type="checkbox" checked={assist.includes(d.id)}
+                                data-testid={`sup-assist-${d.id}`}
+                                onChange={() => toggleId(assist, setAssist, d.id)} />
+                            {' '}{d.name}
+                        </label>
+                    ))}
+                </div>
+            </Field>
             <Field label={t('issueLeader')}><Input style={ST.input} value={form.issue_leader} onChange={set('issue_leader')} /></Field>
             <Field label={t('principal')}><Input style={ST.input} value={form.principal} onChange={set('principal')} /></Field>
             <Field label={t('deadline')}><input type="date" style={ST.input} value={form.deadline} onChange={set('deadline')} /></Field>
@@ -283,12 +361,13 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
 
 // 落实表单：部门管理员填执行人/完成标准/完成时限/反馈频率后提交，
 // 触发按类别配置生成审批步骤（退回后同一表单重新提交开新一轮）
-function AcceptForm({ task, t, onDone }) {
+function AcceptForm({ task, line, t, onDone }) {
+    // line 是部门线（S7）：单部门任务 = 主责任部门线
     const [form, setForm] = useState({
-        executor: task.executor || '',
-        accept_criteria: task.accept_criteria || '',
-        deadline: task.deadline || '',
-        feedback_freq: task.feedback_freq || '',
+        executor: line?.executor || task.executor || '',
+        accept_criteria: line?.accept_criteria || task.accept_criteria || '',
+        deadline: line?.deadline || task.deadline || '',
+        feedback_freq: line?.feedback_freq || task.feedback_freq || '',
     });
     const [err, setErr] = useState(null);
     const [busy, setBusy] = useState(false);
@@ -296,14 +375,17 @@ function AcceptForm({ task, t, onDone }) {
     const submit = async () => {
         setBusy(true); setErr(null);
         try {
+            const body = { ...form };
+            if (line) body.dept_id = line.dept_id;
             await api(`/tasks/${task.id}/accept`, {
-                method: 'POST', body: JSON.stringify(form),
+                method: 'POST', body: JSON.stringify(body),
             });
             onDone();
         } catch (e) { setErr(e.message); } finally { setBusy(false); }
     };
     return (
         <div data-testid="sup-accept-form" style={{ margin: '8px 0' }}>
+            {line && <div style={{ fontSize: 12, marginBottom: 4 }}>{line.dept_name}</div>}
             <Field label={t('executor')}><Input style={ST.input} value={form.executor} onChange={set('executor')} /></Field>
             <Field label={t('acceptCriteria')}><textarea style={{ ...ST.input, minHeight: 40 }} value={form.accept_criteria} onChange={set('accept_criteria')} /></Field>
             <Field label={t('deadline')}><input type="date" style={ST.input} value={form.deadline} onChange={set('deadline')} /></Field>
@@ -354,6 +436,36 @@ function ApproveBox({ step, t, onDone, scoreRequired }) {
                 <Button variant="primary" disabled={busy} onClick={() => act('approve')} data-testid="sup-approve">{t('approve')}</Button>
                 <Button variant="outline" disabled={busy} onClick={() => act('reject')} data-testid="sup-reject">{t('reject')}</Button>
             </div>
+        </div>
+    );
+}
+
+// 配合部门补充本部门进展：不走审批，追加到本部门线（S7）
+function NoteForm({ task, t, onDone }) {
+    const [note, setNote] = useState('');
+    const [err, setErr] = useState(null);
+    const [busy, setBusy] = useState(false);
+    const submit = async () => {
+        setBusy(true); setErr(null);
+        try {
+            await api(`/tasks/${task.id}/notes`, {
+                method: 'POST', body: JSON.stringify({ note }),
+            });
+            onDone();
+        } catch (e) { setErr(e.message); } finally { setBusy(false); }
+    };
+    return (
+        <div data-testid="sup-note-form" style={{ marginTop: 6 }}>
+            <div style={{ display: 'flex', gap: 6 }}>
+                <input style={ST.input} value={note} placeholder={t('assistNotePh')}
+                    data-testid="sup-note-input"
+                    onChange={(e) => setNote(e.target.value)} />
+                <button style={ST.btn} disabled={busy || !note.trim()}
+                    onClick={submit} data-testid="sup-note-submit">
+                    {t('assistNote')}
+                </button>
+            </div>
+            {err && <div style={{ color: '#cf222e', fontSize: 12 }}>{err}</div>}
         </div>
     );
 }
@@ -479,12 +591,38 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
         (s) => s.kind === 'read' && s.status === 'active' &&
             s.approver === me?.username,
     );
-    const fillable =
-        detail.stage === 'accept_fill' &&
-        (detail.dept_admin === me?.username ||
-            (me?.dept_admin_of || []).includes(detail.dept_id));
+    const lines = detail.dept_lines || [];
+    const respLines = lines.filter((l) => l.kind === 'resp');
+    const assistLines = lines.filter((l) => l.kind === 'assist');
+    const multi = lines.length > 1;
+    // 我可落实的部门线：线在待落实 + 我是该线管理员/该部门 admin
+    const fillLines = respLines.filter(
+        (l) => l.status === 'fill' &&
+            (l.dept_admin === me?.username ||
+                (me?.dept_admin_of || []).includes(l.dept_id)),
+    );
+    const fillable = !multi
+        ? detail.stage === 'accept_fill' &&
+            (detail.dept_admin === me?.username ||
+                (me?.dept_admin_of || []).includes(detail.dept_id))
+        : fillLines.length > 0;
+    // 我可填报的部门线：线的本期填报 open + 我是该线执行人
+    const reportLines = respLines.filter(
+        (l) => l.current_report?.status === 'open' &&
+            l.executor === me?.username,
+    );
     const reportable = (rp) =>
         rp.status === 'open' && detail.executor === me?.username;
+    // 我可补充进展的配合部门线
+    const noteLines = assistLines.filter(
+        (l) => (me?.dept_admin_of || []).includes(l.dept_id),
+    );
+    const lineSteps = (d) => {
+        const acc = steps.filter(
+            (s) => s.stage === 'accept' && s.dept_id === d);
+        const r = Math.max(0, ...acc.map((s) => s.round));
+        return acc.filter((s) => s.round === r);
+    };
     const repReportContent = (rp) => rp.submitted_by && (
         <div data-testid={`sup-report-content-${rp.id}`} style={{ marginTop: 4 }}>
             {t('reportContent')}：{rp.report_status}
@@ -524,8 +662,41 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
                 </div>
             )}
             <div>{t('created')}：{detail.created_by} {detail.created_at}</div>
-            <StepChain steps={curAccept} t={t} testid="sup-steps" />
-            {repRounds.map(({ rep: rp, cur }) => (
+            {multi && (
+                <div data-testid="sup-dept-lines" style={{ marginTop: 8 }}>
+                    {lines.map((l) => (
+                        <div key={l.dept_id} data-testid={`sup-line-${l.dept_id}`}
+                            style={{ border: '1px solid var(--border-color,#e1e4e8)', borderRadius: 6, padding: 8, marginBottom: 6 }}>
+                            <div>
+                                <b>{l.dept_name || l.dept_id}</b>
+                                {l.kind === 'assist' && `（${t('assistDept')}）`}
+                                {' · '}{LINE_STATUS_NAMES[l.status] || l.status}
+                                {l.executor && <> · {t('executor')}:{l.executor}</>}
+                            </div>
+                            {l.accept_criteria && <div style={{ fontSize: 12 }}>{t('acceptCriteria')}：{l.accept_criteria}</div>}
+                            {l.current_report && (
+                                <div style={{ fontSize: 12 }} data-testid={`sup-line-rep-${l.dept_id}`}>
+                                    {t('currentReport')} ~{l.current_report.period_end} ·{' '}
+                                    {REPORT_STATE_NAMES[l.current_report.status] || l.current_report.status}
+                                    {l.current_report.late && <span style={{ color: '#cf222e' }}>（{t('late')}）</span>}
+                                </div>
+                            )}
+                            <StepChain steps={lineSteps(l.dept_id)} t={t}
+                                testid={`sup-line-steps-${l.dept_id}`} />
+                            {(l.notes || []).map((n, i) => (
+                                <div key={i} style={{ fontSize: 12, color: 'var(--fg-muted,#666)' }}
+                                    data-testid={`sup-note-${l.dept_id}-${i}`}>
+                                    {n.author}：{n.note}
+                                </div>
+                            ))}
+                            {noteLines.includes(l) && (
+                                <NoteForm task={detail} t={t} onDone={onChanged} />)}
+                        </div>
+                    ))}
+                </div>
+            )}
+            {!multi && <StepChain steps={curAccept} t={t} testid="sup-steps" />}
+            {!multi && repRounds.map(({ rep: rp, cur }) => (
                 <div key={rp.id}>
                     <div style={{ marginTop: 6 }} data-testid={`sup-report-${rp.id}`}>
                         {t('currentReport')}：{rp.period_start} ~ {rp.period_end} ·{' '}
@@ -539,7 +710,7 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
                         onDone={() => { load(); onChanged(); }} />}
                 </div>
             ))}
-            {rep && rep.status === 'done' && !openReps.some((o) => o.id === rep.id) && (
+            {rep && !multi && rep.status === 'done' && !openReps.some((o) => o.id === rep.id) && (
                 <div style={{ marginTop: 6 }} data-testid="sup-current-report">
                     {t('currentReport')}：{rep.period_start} ~ {rep.period_end} ·{' '}
                     {REPORT_STATE_NAMES[rep.status] || rep.status}
@@ -555,8 +726,14 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
             )}
             <StepChain steps={curComp} t={t} testid="sup-completion-steps" />
             {detail.score && <div>{t('score')}：{detail.score}</div>}
-            {fillable && <AcceptForm task={detail} t={t}
+            {!multi && fillable && <AcceptForm task={detail} line={respLines[0]} t={t}
                 onDone={() => { load(); onChanged(); }} />}
+            {multi && fillLines.map((l) => (
+                <AcceptForm key={l.dept_id} task={detail} line={l} t={t}
+                    onDone={() => { load(); onChanged(); }} />))}
+            {multi && reportLines.map((l) => (
+                <ReportForm key={l.dept_id} report={l.current_report} t={t}
+                    onDone={() => { load(); onChanged(); }} />))}
             {myActiveStep && (
                 <ApproveBox step={myActiveStep} t={t}
                     onDone={() => { load(); onChanged(); }}
@@ -610,7 +787,10 @@ function TaskTable({ tasks, deptNames, me, t, onChanged, cat }) {
     const columns = useMemo(
         () => [
             ...cols.map((c) =>
-                col.accessor((r) => (c.key === 'dept_name' ? deptNames[r.dept_id] || r.dept_id : r[c.key]), { id: c.key, header: c.label })),
+                col.accessor((r) => (c.key === 'dept_name'
+                    ? (r.dept_ids || [r.dept_id])
+                        .map((d) => deptNames[d] || d).join('、')
+                    : r[c.key]), { id: c.key, header: c.label })),
             // 自定义字段在任务表里也是列，值在 task.extra[key]
             ...customFields.map((f) =>
                 col.accessor((r) => r.extra?.[f.key] ?? '', { id: `extra.${f.key}`, header: f.label })),
@@ -1260,6 +1440,9 @@ export function apply(ctx) {
             ctText: '文本', ctNumber: '数字', ctDate: '日期',
             ctSelect: '单选', ctUser: '人员', ctDept: '部门',
             uncategorized: '未分类', filterLabel: '筛选',
+            allDepts: '各部门', assistDepts: '配合部门',
+            assistDept: '配合', assistNote: '补充进展',
+            assistNotePh: '补充本部门进展（不走审批）',
         },
         en: {
             panel: 'Supervision', loading: 'Loading…', createTask: 'New task',
@@ -1302,6 +1485,9 @@ export function apply(ctx) {
             ctText: 'Text', ctNumber: 'Number', ctDate: 'Date',
             ctSelect: 'Select', ctUser: 'Person', ctDept: 'Dept',
             uncategorized: 'Uncategorized', filterLabel: 'Filter',
+            allDepts: 'All departments', assistDepts: 'Assisting',
+            assistDept: 'assisting', assistNote: 'Add note',
+            assistNotePh: 'Supplement progress (no approval)',
         },
     });
     const t = ctx.locale.bind(NS);

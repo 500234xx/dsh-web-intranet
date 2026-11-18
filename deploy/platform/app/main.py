@@ -772,19 +772,81 @@ def _my_admin_depts(username: str) -> set[int]:
             {"u": username},
         ).all()
     return {r.dept_id for r in rows}
+def _task_lines(conn, task_id: int) -> list:
+    """任务的部门线（责任 resp + 配合 assist）。"""
+    return conn.execute(
+        text(
+            "SELECT * FROM sup_task_depts WHERE task_id = :i"
+            " ORDER BY id"
+        ),
+        {"i": task_id},
+    ).mappings().all()
+
+
+def _resp_lines(lines) -> list:
+    return [l for l in lines if l["kind"] == "resp"]
+
+
+def _dept_ctx(task, line) -> dict:
+    """部门线维度的角色解析上下文：dept_* / lead_leader / executor
+    取线上的，任务级角色（issue_leader/principal）回落任务。"""
+    ctx = dict(task)
+    for k in ("dept_id", "dept_admin", "dept_head", "lead_leader",
+              "executor"):
+        ctx[k] = line[k] if line[k] is not None else ctx[k]
+    return ctx
 
 
 def _task_visible(task, username: str, inspectors: set[str],
-                 dept_admin_of: set[int]) -> bool:
-    """可见范围（spec）：督办专责全见；部门管理员/负责人看本部门任务；
-    执行人看自己的；牵头领导/下达领导/主要负责人看任务上写着自己的。"""
+                 dept_admin_of: set[int],
+                 involved: set[int] | None = None,
+                 people: set[str] | None = None) -> bool:
+    """可见范围（spec）：督办专责全见；任一责任/配合部门的管理员和
+    负责人看本部门任务；执行人看自己的；牵头领导/下达领导/主要
+    负责人看任务上写着自己的。involved 是任务的全部部门线 id 集；
+    people 是各线上的人（执行人/管理员/负责人/牵头领导）。"""
     if username in inspectors:
         return True
-    if task.dept_id in dept_admin_of:
+    depts = involved if involved is not None else (
+        {task.dept_id} if task.dept_id else set())
+    if depts & dept_admin_of:
+        return True
+    if people and username in people:
         return True
     return username in (
         task.executor, task.lead_leader, task.issue_leader, task.principal,
     )
+
+
+def _line_people(line) -> set[str]:
+    return {p for p in (
+        line["executor"], line["dept_admin"],
+        line["dept_head"], line["lead_leader"],
+    ) if p}
+
+
+def _refresh_task_stage(conn, task_id: int):
+    """任务环节从责任线的汇聚推导：有部门线待落实→accept_fill；
+    都在审批→accept_flow；全部生效→active。归档不动。"""
+    t = conn.execute(
+        text("SELECT stage FROM sup_tasks WHERE id = :i"),
+        {"i": task_id},
+    ).mappings().first()
+    if not t or t["stage"] == "archived":
+        return
+    lines = _resp_lines(_task_lines(conn, task_id))
+    statuses = {l["status"] for l in lines}
+    if statuses and statuses <= {"active", "done"}:
+        stage = "active"
+    elif statuses & {"flow", "active", "done"}:
+        stage = "accept_flow"
+    else:
+        stage = "accept_fill"
+    if stage != t["stage"]:
+        conn.execute(
+            text("UPDATE sup_tasks SET stage = :s WHERE id = :i"),
+            {"s": stage, "i": task_id},
+        )
 
 
 def _task_out(task, cat_names: dict) -> dict:
@@ -1130,14 +1192,30 @@ def sup_tasks(request: Request):
         cats = conn.execute(
             text("SELECT id, name FROM sup_categories")
         ).all()
+        # 部门线一次取回：可见性判断 + 列表的多部门展示
+        line_rows = conn.execute(
+            text(
+                "SELECT task_id, dept_id, kind, executor, dept_admin,"
+                " dept_head, lead_leader FROM sup_task_depts"
+            )
+        ).mappings().all()
     cat_names = {c.id: c.name for c in cats}
-    return {
-        "tasks": [
-            _task_out(r, cat_names)
-            for r in rows
-            if _task_visible(r, name, inspectors, dept_admin_of)
-        ]
-    }
+    involved: dict[int, set[int]] = {}
+    line_ppl: dict[int, set[str]] = {}
+    for lr in line_rows:
+        involved.setdefault(lr.task_id, set()).add(lr.dept_id)
+        line_ppl.setdefault(lr.task_id, set()).update(
+            _line_people(lr))
+    out = []
+    for r in rows:
+        if not _task_visible(r, name, inspectors, dept_admin_of,
+                             involved.get(r.id),
+                             line_ppl.get(r.id)):
+            continue
+        row = _task_out(r, cat_names)
+        row["dept_ids"] = sorted(involved.get(r.id) or [])
+        out.append(row)
+    return {"tasks": out}
 
 
 def sup_task_detail(task_id: int, request: Request):
@@ -1150,8 +1228,12 @@ def sup_task_detail(task_id: int, request: Request):
         ).mappings().first()
         if not r:
             return JSONResponse({"error": "not found"}, 404)
+        lines = _task_lines(conn, task_id)
         if not _task_visible(
-            r, name, _inspectors(), _my_dept_roles(name)
+            r, name, _inspectors(), _my_dept_roles(name),
+            {l["dept_id"] for l in lines},
+            set().union(*(_line_people(l) for l in lines))
+            if lines else None,
         ):
             return JSONResponse({"error": "not found"}, 404)
         steps = conn.execute(
@@ -1174,7 +1256,13 @@ def sup_task_detail(task_id: int, request: Request):
     def _rep_out(rep):
         held_by = None
         if rep["status"] == "open":
-            held_by = r["executor"]
+            line = next(
+                (l for l in lines
+                 if l["dept_id"] == rep["dept_id"]),
+                None,
+            )
+            held_by = (
+                line["executor"] if line else r["executor"])
         else:
             active = next(
                 (
@@ -1218,7 +1306,11 @@ def sup_task_detail(task_id: int, request: Request):
     elif current and current["held_by"]:
         held = current["held_by"]
     elif r["stage"] == "accept_fill":
-        held = r["dept_admin"]
+        held = next(
+            (l["dept_admin"] for l in _resp_lines(lines)
+             if l["status"] == "fill"),
+            r["dept_admin"],
+        )
     with engine.connect() as conn:
         cat = conn.execute(
             text("SELECT config FROM sup_categories WHERE id = :c"),
@@ -1252,11 +1344,52 @@ def sup_task_detail(task_id: int, request: Request):
     else:
         comp = (json.loads(cat["config"]).get("completion") or {}) \
             if cat else {}
+    # 部门线明细：每条线的状态/执行人/各自审批步骤/各自最新填报；
+    # 操作权限由后端在写接口校验，这里带 mine 供界面提示
+    dept_roles_me = _my_dept_roles(name)
+    dept_names = {
+        d["id"]: d["name"] for d in _org_map()["departments"]
+    }
+    line_reports = {}
+    with engine.connect() as conn:
+        for rp in conn.execute(
+            text(
+                "SELECT * FROM sup_reports WHERE task_id = :i"
+                " ORDER BY id"
+            ),
+            {"i": task_id},
+        ).mappings().all():
+            line_reports.setdefault(rp["dept_id"], []).append(rp)
+    dept_lines = []
+    for l in lines:
+        reps = line_reports.get(l["dept_id"], [])
+        cur = reps[-1] if reps else None
+        dept_lines.append({
+            "dept_id": l["dept_id"], "dept_name": dept_names.get(l["dept_id"]),
+            "kind": l["kind"], "status": l["status"],
+            "dept_admin": l["dept_admin"], "dept_head": l["dept_head"],
+            "lead_leader": l["lead_leader"], "executor": l["executor"],
+            "accept_criteria": l["accept_criteria"],
+            "deadline": l["deadline"],
+            "feedback_freq": l["feedback_freq"],
+            "notes": l["notes"] or [],
+            "current_report": (
+                {
+                    "id": cur["id"],
+                    "period_start": cur["period_start"],
+                    "period_end": cur["period_end"],
+                    "status": cur["status"], "late": cur["late"],
+                }
+                if cur else None
+            ),
+            "mine": l["dept_id"] in dept_roles_me,
+        })
     return {
         **_task_out(r, {}),
         "steps": [dict(s) for s in steps],
         "current_report": current,
         "open_reports": open_reports,
+        "dept_lines": dept_lines,
         "held_by": held,
         "completion_score_required": bool(comp.get("score")),
     }
@@ -1294,27 +1427,51 @@ def _extra_value_bad(fd, v, dept_names) -> str | None:
 
 def sup_create_task(request: Request, body: dict):
     """手工新建任务：督办专责专属（只认 browser 会话，与审批一致）。
-    选定责任部门后部门管理员/负责人/分管领导自动带出（可改）；
-    编号和流水号由系统生成。建好后进入 accept_fill 等环节。"""
+    责任部门可多个（dept_ids）或"各部门"（all_depts）；配合部门
+    （assist_dept_ids）只查看和补充进展。选定部门后其管理员/
+    负责人/分管领导自动带出；编号和流水号由系统生成。"""
     name, err = _require_inspector(request)
     if err:
         return err
     category_id = body.get("category_id")
     title = (body.get("title") or "").strip()
-    dept_id = body.get("dept_id")
     assign_date = (body.get("assign_date") or "").strip()
     deadline = (body.get("deadline") or "").strip()
-    if not (category_id and title and dept_id and deadline):
+    org = _org_map()
+    depts = {d["id"]: d for d in org["departments"]}
+    # 责任部门集合：all_depts 展开全部启用部门；否则 dept_ids 或
+    # 单部门 dept_id（旧调用兼容）
+    raw_assist = body.get("assist_dept_ids") or []
+    if not isinstance(raw_assist, list):
+        return JSONResponse({"error": "assist_dept_ids must be a list"},
+                            400)
+    try:
+        assist_ids = [int(x) for x in raw_assist]
+        if body.get("all_depts"):
+            resp_ids = [
+                d["id"] for d in org["departments"] if d["enabled"]]
+        else:
+            raw = body.get("dept_ids")
+            if raw is None:
+                raw = ([body.get("dept_id")]
+                       if body.get("dept_id") else [])
+            if not isinstance(raw, list):
+                return JSONResponse(
+                    {"error": "dept_ids must be a list"}, 400)
+            resp_ids = list(dict.fromkeys(int(x) for x in raw))
+    except (TypeError, ValueError):
+        return JSONResponse({"error": "bad dept id"}, 400)
+    assist_ids = [x for x in assist_ids if x not in resp_ids]
+    if not (category_id and title and resp_ids and deadline):
         return JSONResponse(
-            {"error": "category_id/title/dept_id/deadline"
+            {"error": "category_id/title/dept_id(s)/deadline"
                       " required"},
             400,
         )
-    org = _org_map()
-    depts = {d["id"]: d for d in org["departments"]}
-    dept = depts.get(dept_id)
-    if not dept:
+    if any(i not in depts for i in resp_ids + assist_ids):
         return JSONResponse({"error": "no such department"}, 400)
+    dept_id = resp_ids[0]  # 主责任部门（列表展示/旧字段冗余）
+    dept = depts[dept_id]
     roles = dept["roles"]
 
     def _pick(field, default=None):
@@ -1426,16 +1583,39 @@ def sup_create_task(request: Request, body: dict):
         fields["code"] = (
             f"{cat.code}-{datetime.date.today().year}-{seq:04d}"
         )
-        conn.execute(
+        task_id = conn.execute(
             text(
                 "INSERT INTO sup_tasks ("
                 + ", ".join(fields.keys())
                 + ", created_at) VALUES ("
                 + ", ".join(f":{k}" for k in fields.keys())
-                + ", now())"
+                + ", now()) RETURNING id"
             ),
             fields,
-        )
+        ).scalar()
+        # 部门线：责任部门各自独立落实/填报/审批；配合部门只查补
+        for did in resp_ids:
+            r = depts[did]["roles"]
+            conn.execute(
+                text(
+                    "INSERT INTO sup_task_depts (task_id, dept_id,"
+                    " kind, dept_admin, dept_head, lead_leader)"
+                    " VALUES (:t, :d, 'resp', :a, :h, :l)"
+                ),
+                {"t": task_id, "d": did, "a": r.get("admin"),
+                 "h": r.get("head"), "l": r.get("leader")},
+            )
+        for did in assist_ids:
+            r = depts[did]["roles"]
+            conn.execute(
+                text(
+                    "INSERT INTO sup_task_depts (task_id, dept_id,"
+                    " kind, dept_admin, dept_head, lead_leader, status)"
+                    " VALUES (:t, :d, 'assist', :a, :h, :l, 'active')"
+                ),
+                {"t": task_id, "d": did, "a": r.get("admin"),
+                 "h": r.get("head"), "l": r.get("leader")},
+            )
     return {"ok": True, "code": fields["code"], "seq": seq}
 
 
@@ -1510,19 +1690,19 @@ def _require_browser(request: Request):
     return name, None
 
 
-def _task_fillable(task, name: str) -> bool:
-    """落实提交人：任务上的部门管理员，或该部门的部门管理员角色。"""
-    if task["dept_admin"] == name:
+def _line_fillable(conn, line, name: str) -> bool:
+    """落实提交人：该部门线上记的部门管理员，或 dept_roles 里该
+    部门的 admin（建任务后角色又换人时仍认现任）。"""
+    if line["dept_admin"] == name:
         return True
-    with engine.connect() as conn:
-        row = conn.execute(
-            text(
-                "SELECT 1 FROM dept_roles"
-                " WHERE dept_id = :d AND role = 'admin'"
-                " AND username = :u"
-            ),
-            {"d": task["dept_id"], "u": name},
-        ).first()
+    row = conn.execute(
+        text(
+            "SELECT 1 FROM dept_roles"
+            " WHERE dept_id = :d AND role = 'admin'"
+            " AND username = :u"
+        ),
+        {"d": line["dept_id"], "u": name},
+    ).first()
     return row is not None
 
 
@@ -1532,8 +1712,9 @@ def _accept_chain(conn, task) -> list[dict]:
 
 
 async def sup_accept(task_id: int, request: Request):
-    """部门管理员落实：填执行人/完成标准/完成时限/反馈频率后提交，
-    按类别配置生成新一轮审批步骤；全部批完任务生效。"""
+    """部门管理员落实本部门线：填执行人/完成标准/完成时限/反馈频率
+    后提交，按类别配置生成本部门线的审批步骤；全部部门线生效
+    后任务生效（S7：body.dept_id 指定部门线，单部门省略）。"""
     name, err = _require_browser(request)
     if err:
         return err
@@ -1552,15 +1733,28 @@ async def sup_accept(task_id: int, request: Request):
         task = conn.execute(
             text("SELECT * FROM sup_tasks WHERE id = :i"), {"i": task_id}
         ).mappings().first()
-        if not task or not _task_visible(
-            task, name, _inspectors(), _my_dept_roles(name)
+        if not task:
+            return JSONResponse({"error": "not found"}, 404)
+        lines = _task_lines(conn, task_id)
+        if not _task_visible(
+            task, name, _inspectors(), _my_dept_roles(name),
+            {l["dept_id"] for l in lines},
+            set().union(*(_line_people(l) for l in lines))
+            if lines else None,
         ):
             return JSONResponse({"error": "not found"}, 404)
-        if task["stage"] != "accept_fill":
+        want = body.get("dept_id") or task["dept_id"]
+        line = next(
+            (l for l in _resp_lines(lines) if l["dept_id"] == want),
+            None,
+        )
+        if not line:
+            return JSONResponse({"error": "no such dept line"}, 404)
+        if line["status"] != "fill":
             return JSONResponse(
-                {"error": "task not awaiting acceptance"}, 409
+                {"error": "dept line not awaiting acceptance"}, 409
             )
-        if not _task_fillable(task, name):
+        if not _line_fillable(conn, line, name):
             return JSONResponse(
                 {"error": "not the responsible dept admin"}, 403
             )
@@ -1568,7 +1762,8 @@ async def sup_accept(task_id: int, request: Request):
             json.loads(task["accept_steps"])
             if task.get("accept_steps") else _accept_chain(conn, task)
         )
-        approve, reads, missing = _resolve_steps(task, steps_cfg)
+        ctx = _dept_ctx(task, line)
+        approve, reads, missing = _resolve_steps(ctx, steps_cfg)
         if missing:
             return JSONResponse(
                 {"error": "approver roles unresolved: "
@@ -1579,27 +1774,99 @@ async def sup_accept(task_id: int, request: Request):
             text(
                 "SELECT COALESCE(MAX(round), 0) AS r FROM sup_steps"
                 " WHERE task_id = :i AND stage = 'accept'"
+                " AND dept_id = :d"
             ),
-            {"i": task_id},
+            {"i": task_id, "d": line["dept_id"]},
         ).scalar()
-        new_stage = "active" if not approve else "accept_flow"
+        new_status = "active" if not approve else "flow"
         conn.execute(
             text(
-                "UPDATE sup_tasks SET executor = :e,"
+                "UPDATE sup_task_depts SET executor = :e,"
                 " accept_criteria = :c, deadline = :d,"
-                " feedback_freq = :f, stage = :s WHERE id = :i"
+                " feedback_freq = :f, status = :s"
+                " WHERE id = :i"
             ),
             {
                 "e": executor, "c": criteria, "d": deadline,
-                "f": freq, "s": new_stage, "i": task_id,
+                "f": freq, "s": new_status, "i": line["id"],
             },
         )
+        # 主责任部门线落实时把任务级冗余字段同步（单部门任务
+        # 与旧行为一致）
+        if line["dept_id"] == task["dept_id"]:
+            conn.execute(
+                text(
+                    "UPDATE sup_tasks SET executor = :e,"
+                    " accept_criteria = :c, deadline = :d,"
+                    " feedback_freq = :f WHERE id = :i"
+                ),
+                {
+                    "e": executor, "c": criteria, "d": deadline,
+                    "f": freq, "i": task_id,
+                },
+            )
         _insert_steps(conn, task_id, "accept", None,
-                      last_round + 1, approve, "approve")
+                      last_round + 1, approve, "approve",
+                      dept_id=line["dept_id"])
         _insert_steps(conn, task_id, "accept", None,
                       last_round + 1, reads, "read",
-                      start_no=len(approve) + 1)
-    return {"ok": True, "stage": new_stage, "steps": len(approve)}
+                      start_no=len(approve) + 1,
+                      dept_id=line["dept_id"])
+        _refresh_task_stage(conn, task_id)
+    return {"ok": True, "status": new_status,
+            "steps": len(approve)}
+
+
+async def sup_dept_note(task_id: int, request: Request):
+    """配合部门补充进展（S7）：assist 线的部门管理员/负责人在本
+    部门线上追加一条进展记录，不走审批、非必填。"""
+    name, err = _require_browser(request)
+    if err:
+        return err
+    body = await request.json()
+    note = (body.get("note") or "").strip()
+    if not note:
+        return JSONResponse({"error": "note required"}, 400)
+    with engine.begin() as conn:
+        task = conn.execute(
+            text("SELECT * FROM sup_tasks WHERE id = :i"),
+            {"i": task_id},
+        ).mappings().first()
+        if not task:
+            return JSONResponse({"error": "not found"}, 404)
+        lines = _task_lines(conn, task_id)
+        my_depts = _my_dept_roles(name)
+        if not _task_visible(
+            task, name, _inspectors(), my_depts,
+            {l["dept_id"] for l in lines},
+            set().union(*(_line_people(l) for l in lines))
+            if lines else None,
+        ):
+            return JSONResponse({"error": "not found"}, 404)
+        line = next(
+            (l for l in lines
+             if l["kind"] == "assist" and l["dept_id"] in my_depts),
+            None,
+        )
+        if not line:
+            return JSONResponse(
+                {"error": "not an assist dept admin/head"}, 403,
+            )
+        notes = list(line["notes"] or [])
+        notes.append({
+            "author": name, "note": note,
+            "at": datetime.datetime.now(
+                datetime.timezone.utc).isoformat(),
+        })
+        conn.execute(
+            text(
+                "UPDATE sup_task_depts SET notes = CAST(:n AS JSONB)"
+                " WHERE id = :i"
+            ),
+            {"n": json.dumps(notes, ensure_ascii=False),
+             "i": line["id"]},
+        )
+    return {"ok": True}
 
 
 def _completion_cfg(conn, task) -> dict:
@@ -1613,9 +1880,10 @@ def _completion_cfg(conn, task) -> dict:
 
 
 def _insert_steps(conn, task_id, stage, report_id, round_,
-                  pairs, kind, start_no=1):
+                  pairs, kind, start_no=1, dept_id=None):
     """落一轮步骤：approve 第一步 active 其余 pending；
-    read 全部 active（不卡流程，阅后即 read）。"""
+    read 全部 active（不卡流程，阅后即 read）。dept_id 标识
+    所属部门线（S7），任务级步骤为空。"""
     for i, (role, person) in enumerate(pairs, start=start_no):
         status = (
             "active"
@@ -1625,12 +1893,13 @@ def _insert_steps(conn, task_id, stage, report_id, round_,
         conn.execute(
             text(
                 "INSERT INTO sup_steps (task_id, stage, report_id,"
-                " round, step_no, role, approver, kind, status,"
-                " comment, created_at) VALUES (:t, :s, :rid, :r, :n,"
-                " :ro, :a, :k, :st, '', now())"
+                " dept_id, round, step_no, role, approver, kind,"
+                " status, comment, created_at) VALUES (:t, :s, :rid,"
+                " :d, :r, :n, :ro, :a, :k, :st, '', now())"
             ),
             {
                 "t": task_id, "s": stage, "rid": report_id,
+                "d": dept_id,
                 "r": round_, "n": i, "ro": role, "a": person,
                 "k": kind, "st": status,
             },
@@ -1638,8 +1907,8 @@ def _insert_steps(conn, task_id, stage, report_id, round_,
 
 
 def _finish_report(conn, report_id):
-    """填报审批链批完：填报 done；填报状态是"已完成"则开销项
-    环节（审批步骤 + 查阅步骤），无审批配置时直接归档。"""
+    """填报审批链批完：填报 done；填报状态是"已完成"则该部门线
+    标 done，全部责任线完成才开销项环节（S7）。"""
     conn.execute(
         text("UPDATE sup_reports SET status = 'done' WHERE id = :i"),
         {"i": report_id},
@@ -1653,6 +1922,18 @@ def _finish_report(conn, report_id):
         {"i": rep["task_id"]},
     ).mappings().first()
     if rep["report_status"] != "已完成" or task["stage"] != "active":
+        return
+    # 该部门线完成；其它线还在办的只标这条线
+    if rep["dept_id"]:
+        conn.execute(
+            text(
+                "UPDATE sup_task_depts SET status = 'done'"
+                " WHERE task_id = :t AND dept_id = :d"
+            ),
+            {"t": rep["task_id"], "d": rep["dept_id"]},
+        )
+    lines = _resp_lines(_task_lines(conn, rep["task_id"]))
+    if lines and any(l["status"] != "done" for l in lines):
         return
     cfg = _completion_cfg(conn, task)
     conn.execute(
@@ -1691,6 +1972,14 @@ def _finish_completion(conn, task_id, score):
                 " score = :s WHERE id = :i"
             ),
             {"s": score, "i": task_id},
+        )
+        # 回推进中：已完成的部门线重新激活，下周期继续填报
+        conn.execute(
+            text(
+                "UPDATE sup_task_depts SET status = 'active'"
+                " WHERE task_id = :i AND status = 'done'"
+            ),
+            {"i": task_id},
         )
     else:
         conn.execute(
@@ -1807,23 +2096,37 @@ async def sup_step_act(step_id: int, request: Request):
                     " AND report_id IS NOT DISTINCT FROM :rid"
                     " AND round = :r AND step_no = :n"
                     " AND status = 'pending' AND kind = 'approve'"
+                    " AND dept_id IS NOT DISTINCT FROM :d"
                 ),
                 {
                     "t": step["task_id"], "s": step["stage"],
                     "rid": step["report_id"],
                     "r": step["round"], "n": step["step_no"] + 1,
+                    "d": step["dept_id"],
                 },
             )
             if nxt.rowcount == 0:
                 # 最后一步批完：按环节推进主体状态
                 if step["stage"] == "accept":
-                    conn.execute(
-                        text(
-                            "UPDATE sup_tasks SET stage = 'active'"
-                            " WHERE id = :i"
-                        ),
-                        {"i": step["task_id"]},
-                    )
+                    if step["dept_id"]:
+                        conn.execute(
+                            text(
+                                "UPDATE sup_task_depts"
+                                " SET status = 'active'"
+                                " WHERE task_id = :t AND dept_id = :d"
+                            ),
+                            {"t": step["task_id"],
+                             "d": step["dept_id"]},
+                        )
+                        _refresh_task_stage(conn, step["task_id"])
+                    else:
+                        conn.execute(
+                            text(
+                                "UPDATE sup_tasks SET stage = 'active'"
+                                " WHERE id = :i"
+                            ),
+                            {"i": step["task_id"]},
+                        )
                 elif step["stage"] == "report" and step["report_id"]:
                     _finish_report(conn, step["report_id"])
                 elif step["stage"] == "completion":
@@ -1836,15 +2139,25 @@ async def sup_step_act(step_id: int, request: Request):
                 ),
                 {"c": comment, "i": step_id},
             )
-            # 退回：回到该环节的提交人手里
+            # 退回：回到该环节该部门线的提交人手里，不影响其他线
             if step["stage"] == "accept":
-                conn.execute(
-                    text(
-                        "UPDATE sup_tasks SET stage = 'accept_fill'"
-                        " WHERE id = :i"
-                    ),
-                    {"i": step["task_id"]},
-                )
+                if step["dept_id"]:
+                    conn.execute(
+                        text(
+                            "UPDATE sup_task_depts SET status = 'fill'"
+                            " WHERE task_id = :t AND dept_id = :d"
+                        ),
+                        {"t": step["task_id"], "d": step["dept_id"]},
+                    )
+                    _refresh_task_stage(conn, step["task_id"])
+                else:
+                    conn.execute(
+                        text(
+                            "UPDATE sup_tasks SET stage = 'accept_fill'"
+                            " WHERE id = :i"
+                        ),
+                        {"i": step["task_id"]},
+                    )
             elif step["stage"] in ("report", "completion") \
                     and step["report_id"]:
                 conn.execute(
@@ -1882,8 +2195,11 @@ def sup_todos(request: Request):
     with engine.connect() as conn:
         fills = conn.execute(
             text(
-                "SELECT * FROM sup_tasks WHERE stage = 'accept_fill'"
-                " AND (dept_admin = :u OR dept_id = ANY(:ids))"
+                "SELECT t.id, t.title, t.code, d.dept_id"
+                " FROM sup_task_depts d"
+                " JOIN sup_tasks t ON t.id = d.task_id"
+                " WHERE d.kind = 'resp' AND d.status = 'fill'"
+                " AND (d.dept_admin = :u OR d.dept_id = ANY(:ids))"
             ),
             {"u": name, "ids": list(dept_admin_of)},
         ).mappings().all()
@@ -1900,12 +2216,14 @@ def sup_todos(request: Request):
             ),
             {"u": name},
         ).mappings().all()
-        # 待填报：我是执行人且本期 open 的填报
+        # 待填报：我是该部门线执行人且本期 open 的填报
         reports = conn.execute(
             text(
                 "SELECT r.*, t.title, t.code FROM sup_reports r"
                 " JOIN sup_tasks t ON t.id = r.task_id"
-                " WHERE t.executor = :u AND r.status = 'open'"
+                " JOIN sup_task_depts d ON d.task_id = r.task_id"
+                " AND d.dept_id = r.dept_id"
+                " WHERE d.executor = :u AND r.status = 'open'"
                 " ORDER BY r.id"
             ),
             {"u": name},
@@ -1914,6 +2232,7 @@ def sup_todos(request: Request):
         {
             "kind": "accept_fill",
             "task_id": t["id"], "title": t["title"], "code": t["code"],
+            "dept_id": t["dept_id"],
         }
         for t in fills
     ] + [
@@ -1922,6 +2241,7 @@ def sup_todos(request: Request):
             "task_id": r["task_id"], "title": r["title"],
             "code": r["code"], "report_id": r["id"],
             "period_end": r["period_end"], "late": r["late"],
+            "dept_id": r["dept_id"],
         }
         for r in reports
     ] + [
@@ -1934,6 +2254,7 @@ def sup_todos(request: Request):
             ),
             "task_id": s["task_id"], "title": s["title"],
             "code": s["code"], "step_id": s["id"], "role": s["role"],
+            "dept_id": s["dept_id"],
         }
         for s in steps
     ]
@@ -1947,8 +2268,8 @@ def sup_todos(request: Request):
 # 填报审批复用 sup_steps（stage='report'）。
 
 REPORT_FIELDS = (
-    "id", "task_id", "period_kind", "period_start", "period_end",
-    "status", "late",
+    "id", "task_id", "dept_id", "period_kind", "period_start",
+    "period_end", "status", "late",
     "report_status", "progress_note", "progress_pct", "delay_note",
     "submitted_by", "submitted_at", "created_at",
 )
@@ -2025,31 +2346,36 @@ def _run_report_cycle(today: datetime.date) -> dict:
             kind = cfg.get("period", "weekly")
             start, end = _period_current(
                 kind, cfg["gen_day"], cfg["due_day"], today)
-            tasks = conn.execute(
+            # 每条生效的责任部门线各出一期填报（S7）
+            lines = conn.execute(
                 text(
-                    "SELECT id FROM sup_tasks"
-                    " WHERE category_id = :c AND stage = 'active'"
+                    "SELECT d.task_id, d.dept_id FROM sup_task_depts d"
+                    " JOIN sup_tasks t ON t.id = d.task_id"
+                    " WHERE t.category_id = :c AND d.kind = 'resp'"
+                    " AND d.status = 'active'"
                     " AND NOT EXISTS ("
                     "   SELECT 1 FROM sup_steps s"
-                    "   WHERE s.task_id = sup_tasks.id"
+                    "   WHERE s.task_id = t.id"
                     "   AND s.stage = 'completion' AND s.kind = 'approve'"
                     "   AND s.status IN ('active', 'pending')"
                     " )"
                 ),
                 {"c": cfg["id"]},
             ).all()
-            for t in tasks:
+            for l in lines:
                 r = conn.execute(
                     text(
-                        "INSERT INTO sup_reports (task_id, period_kind,"
-                        " period_start, period_end, status, step_cfgs,"
-                        " created_at)"
-                        " VALUES (:t, :k, :s, :e, 'open', :sc, now())"
-                        " ON CONFLICT (task_id, period_kind,"
+                        "INSERT INTO sup_reports (task_id, dept_id,"
+                        " period_kind, period_start, period_end,"
+                        " status, step_cfgs, created_at)"
+                        " VALUES (:t, :d, :k, :s, :e, 'open', :sc,"
+                        " now())"
+                        " ON CONFLICT (task_id, dept_id, period_kind,"
                         " period_start) DO NOTHING"
                     ),
                     {
-                        "t": t.id, "k": kind, "s": start, "e": end,
+                        "t": l.task_id, "d": l.dept_id,
+                        "k": kind, "s": start, "e": end,
                         "sc": json.dumps(cfg.get("steps") or []),
                     },
                 )
@@ -2077,8 +2403,30 @@ async def _cycle_hook(request: Request):
     return _run_report_cycle(today)
 
 
-def _report_visible(task, name, inspectors, dept_admin_of) -> bool:
-    return _task_visible(task, name, inspectors, dept_admin_of)
+def _report_visible(task, name, inspectors, dept_admin_of,
+                    involved=None, people=None) -> bool:
+    return _task_visible(task, name, inspectors, dept_admin_of,
+                         involved, people)
+
+
+def _task_involved(conn, task_ids) -> tuple[dict, dict]:
+    """task_id → (部门线 id 集, 线上人名集)，用于可见性判断。"""
+    if not task_ids:
+        return {}, {}
+    depts: dict[int, set[int]] = {}
+    people: dict[int, set[str]] = {}
+    for lr in conn.execute(
+        text(
+            "SELECT task_id, dept_id, executor, dept_admin,"
+            " dept_head, lead_leader FROM sup_task_depts"
+            " WHERE task_id = ANY(:ids)"
+        ),
+        {"ids": list(task_ids)},
+    ).mappings().all():
+        depts.setdefault(lr["task_id"], set()).add(lr["dept_id"])
+        people.setdefault(lr["task_id"], set()).update(
+            _line_people(lr))
+    return depts, people
 
 
 def _report_out(r, task) -> dict:
@@ -2098,7 +2446,7 @@ def sup_reports(request: Request):
     task_id = request.query_params.get("task_id")
     late = request.query_params.get("late")
     sql = (
-        "SELECT r.*, t.code, t.title, t.category_id, t.dept_id,"
+        "SELECT r.*, t.code, t.title, t.category_id,"
         " t.executor, t.lead_leader, t.issue_leader, t.principal"
         " FROM sup_reports r JOIN sup_tasks t ON t.id = r.task_id"
     )
@@ -2113,9 +2461,13 @@ def sup_reports(request: Request):
     sql += " ORDER BY r.id"
     out = []
     with engine.connect() as conn:
-        for r in conn.execute(text(sql), params).mappings().all():
+        rows = conn.execute(text(sql), params).mappings().all()
+        depts, people = _task_involved(
+            conn, {r["task_id"] for r in rows})
+        for r in rows:
             if _report_visible(
-                r, name, inspectors, dept_admin_of
+                r, name, inspectors, dept_admin_of,
+                depts.get(r["task_id"]), people.get(r["task_id"]),
             ):
                 out.append(_report_out(r, r))
     return {"reports": out}
@@ -2136,8 +2488,10 @@ def sup_report_detail(report_id: int, request: Request):
             text("SELECT * FROM sup_tasks WHERE id = :i"),
             {"i": r["task_id"]},
         ).mappings().first()
+        depts, people = _task_involved(conn, {r["task_id"]})
         if not _task_visible(
-            task, name, _inspectors(), _my_dept_roles(name)
+            task, name, _inspectors(), _my_dept_roles(name),
+            depts.get(r["task_id"]), people.get(r["task_id"]),
         ):
             return JSONResponse({"error": "not found"}, 404)
         steps = conn.execute(
@@ -2186,20 +2540,31 @@ async def sup_report_submit(report_id: int, request: Request):
             text("SELECT * FROM sup_tasks WHERE id = :i"),
             {"i": r["task_id"]},
         ).mappings().first()
+        line = conn.execute(
+            text(
+                "SELECT * FROM sup_task_depts"
+                " WHERE task_id = :t AND dept_id = :d"
+            ),
+            {"t": r["task_id"], "d": r["dept_id"]},
+        ).mappings().first()
+        depts, people = _task_involved(conn, {r["task_id"]})
         if not _task_visible(
-            task, name, _inspectors(), _my_dept_roles(name)
+            task, name, _inspectors(), _my_dept_roles(name),
+            depts.get(r["task_id"]), people.get(r["task_id"]),
         ):
             return JSONResponse({"error": "not found"}, 404)
         if r["status"] != "open":
             return JSONResponse({"error": "report not open"}, 409)
-        if task["executor"] != name:
+        # 该部门线的执行人才可填（其他部门线只看不填）
+        if not line or line["executor"] != name:
             return JSONResponse({"error": "not the executor"}, 403)
         steps_cfg = (
             json.loads(r["step_cfgs"])
             if r["step_cfgs"]
             else _report_chain(conn, task, r["period_kind"])
         )
-        approve, reads, missing = _resolve_steps(task, steps_cfg)
+        approve, reads, missing = _resolve_steps(
+            _dept_ctx(task, line), steps_cfg)
         if missing:
             return JSONResponse(
                 {"error": "approver roles unresolved: "
@@ -2234,10 +2599,12 @@ async def sup_report_submit(report_id: int, request: Request):
         if upd.rowcount == 0:
             return JSONResponse({"error": "report not open"}, 409)
         _insert_steps(conn, r["task_id"], "report", report_id,
-                      last_round + 1, approve, "approve")
+                      last_round + 1, approve, "approve",
+                      dept_id=r["dept_id"])
         _insert_steps(conn, r["task_id"], "report", report_id,
                       last_round + 1, reads, "read",
-                      start_no=len(approve) + 1)
+                      start_no=len(approve) + 1,
+                      dept_id=r["dept_id"])
         if not approve:
             # 无审批链直接办结："已完成"照常开销项环节
             _finish_report(conn, report_id)
@@ -2340,6 +2707,12 @@ for prefix in ("", SERVICE_PATH):
     app.add_api_route(
         prefix + "/api/supervision/tasks/{task_id}/accept",
         sup_accept,
+        methods=["POST"],
+    )
+    # S7 配合部门进展补充（browser only）
+    app.add_api_route(
+        prefix + "/api/supervision/tasks/{task_id}/notes",
+        sup_dept_note,
         methods=["POST"],
     )
     app.add_api_route(

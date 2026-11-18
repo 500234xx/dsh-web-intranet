@@ -117,5 +117,17 @@ class DshPage:
             self.open_dsh(username)
             self.dismiss_first_run_dialogs()
             self.page.locator(SUP_CLICK).first.click()
-        self.page.wait_for_selector("[data-testid='sup-panel']",
-                                    timeout=60_000)
+        try:
+            self.page.wait_for_selector("[data-testid='sup-panel']",
+                                        timeout=60_000)
+        except Exception:
+            page = self.page
+            print(f"[sup-panel 未出现] url={page.url}")
+            print(f"[sup-panel 未出现] sup-login={page.locator('[data-testid=sup-login]').count()}"
+                  f" sup-click-matches={page.locator(SUP_CLICK).count()}"
+                  f" dialogs={page.locator('[role=dialog]').count()}"
+                  f" inert={page.locator('div[inert]').count()}")
+            body = page.locator("body").inner_text()[:800]
+            print(f"[sup-panel 未出现] body={body!r}")
+            page.screenshot(path="/tmp/sup_panel_fail.png")
+            raise
