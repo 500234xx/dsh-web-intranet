@@ -43952,6 +43952,244 @@ function ChartsSection({ t, tasks }) {
     ] })
   ] });
 }
+var MR_STATUS = {
+  draft: "\u672A\u5F00\u59CB",
+  editing: "\u7F16\u8F91\u4E2D",
+  submitted: "\u5DF2\u63D0\u4EA4"
+};
+function MReportPanel({ me, t, onOpen }) {
+  const [items, setItems] = (0, import_react.useState)(null);
+  const [month, setMonth] = (0, import_react.useState)(() => {
+    const d = /* @__PURE__ */ new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  });
+  const load = () => api("/mreports").then((b) => setItems(b.items)).catch(() => setItems([]));
+  (0, import_react.useEffect)(load, []);
+  if (!items || !me?.inspector && !items.length) return null;
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-mreports", style: { margin: "8px 0" }, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: t("mreports") }),
+    me?.inspector && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { marginLeft: 8 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "input",
+        {
+          style: { ...ST.input, width: 110 },
+          "data-testid": "sup-mr-month",
+          value: month,
+          onChange: (e2) => setMonth(e2.target.value)
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "button",
+        {
+          style: ST.btn,
+          "data-testid": "sup-mr-issue",
+          onClick: () => api("/mreport/issues", {
+            method: "POST",
+            body: JSON.stringify({ month })
+          }).then(load).catch(() => {
+          }),
+          children: t("mrIssue")
+        }
+      )
+    ] }),
+    items.map((m2) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+      "div",
+      {
+        "data-testid": `sup-mr-${m2.id}`,
+        style: { fontSize: 12, marginTop: 4 },
+        children: [
+          m2.month,
+          " \xB7 ",
+          m2.dept_name,
+          " \xB7",
+          " ",
+          MR_STATUS[m2.status] || m2.status,
+          m2.editor && `\uFF08${m2.editor} ${t("mrEditing")}\uFF09`,
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+            "button",
+            {
+              style: { ...ST.btn, marginLeft: 6, padding: "0 8px" },
+              "data-testid": `sup-mr-open-${m2.id}`,
+              onClick: () => onOpen(m2.id),
+              children: t("mrOpen")
+            }
+          )
+        ]
+      },
+      m2.id
+    ))
+  ] });
+}
+function MReportDrawer({ rid, me, t, onClose }) {
+  const [d, setD] = (0, import_react.useState)(null);
+  const [sections, setSections] = (0, import_react.useState)({});
+  const [tables, setTables] = (0, import_react.useState)([]);
+  const [err, setErr] = (0, import_react.useState)(null);
+  const load = () => api(`/mreports/${rid}`).then((r) => {
+    setD(r);
+    setSections(r.sections || {});
+    setTables(r.tables || []);
+  }).catch(() => {
+  });
+  (0, import_react.useEffect)(load, [rid]);
+  if (!d) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: ST.drawer, children: t("loading") });
+  const mine = me?.inspector || (me?.dept_admin_of || []).includes(d.dept_id) || (me?.dept_head_of || []).includes(d.dept_id);
+  const lockedByOther = d.editor && me && d.editor !== me.username;
+  const canEdit = mine && d.status !== "submitted" && !lockedByOther;
+  const lock = () => api(`/mreports/${rid}/lock`, { method: "POST" }).then(load).catch((e2) => setErr(e2.message));
+  const save = () => api(`/mreports/${rid}`, {
+    method: "PUT",
+    body: JSON.stringify({ sections, tables })
+  }).then(load).catch((e2) => setErr(e2.message));
+  const submit = (action) => api(`/mreports/${rid}/submit`, {
+    method: "POST",
+    body: JSON.stringify({ action })
+  }).then(load).catch((e2) => setErr(e2.message));
+  const draftByAgent = () => {
+    if (!_uiWorkspace) return;
+    _uiWorkspace.startSession(void 0, {
+      prompt: [
+        "\u8BF7\u5E2E\u6211\u8D77\u8349\u672C\u6708\u90E8\u95E8\u7763\u529E\u6708\u62A5\u6B63\u6587\u3002\u6B65\u9AA4\uFF1A",
+        "1. \u7528 sup_tasks / sup_task_detail \u8BFB\u53D6\u672C\u90E8\u95E8\u5F53\u6708\u4EFB\u52A1\u8FDB\u5C55\uFF1B",
+        `2. \u6309\u7AE0\u8282\u8D77\u8349\u6B63\u6587\uFF08${Object.keys(sections).join("\u3001")}\uFF09\uFF1B`,
+        `3. \u8C03\u5E73\u53F0\u63A5\u53E3\u628A\u8349\u7A3F\u5199\u8FDB\u6708\u62A5\uFF1APOST /api/supervision/mreports/${rid}/draft\uFF0Cbody \u4E3A {"sections":{"\u7AE0\u8282\u540D":"\u6B63\u6587"}}\u3002`,
+        "\u5199\u597D\u540E\u544A\u8BC9\u6211\uFF0C\u6211\u4F1A\u5728\u9875\u9762\u68C0\u67E5\u540E\u63D0\u4EA4\u2014\u2014\u4E0D\u8981\u66FF\u6211\u63D0\u4EA4\u3002"
+      ].join("\n"),
+      whenDraftExists: "replace"
+    });
+  };
+  const planToTasks = () => {
+    const plan = (sections["\u672C\u6708\u5DE5\u4F5C\u8BA1\u5212"] || "").split("\n").map((x) => x.trim()).filter(Boolean);
+    if (!plan.length) return;
+    api(`/mreports/${rid}/plan-tasks`, {
+      method: "POST",
+      body: JSON.stringify({ items: plan })
+    }).then(() => setErr(null)).catch((e2) => setErr(e2.message));
+  };
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: ST.drawer, "data-testid": "sup-mr-drawer", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("h3", { children: [
+      d.month,
+      " \xB7 ",
+      d.dept_name,
+      " \xB7 ",
+      MR_STATUS[d.status]
+    ] }),
+    lockedByOther && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-mr-busy", style: { color: "#cf222e" }, children: [
+      d.editor,
+      " ",
+      t("mrBusy")
+    ] }),
+    canEdit && d.editor !== me?.username && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      "button",
+      {
+        style: ST.btn,
+        "data-testid": "sup-mr-lock",
+        onClick: lock,
+        children: t("mrEdit")
+      }
+    ),
+    d.editor === me?.username && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "button",
+        {
+          style: ST.btn,
+          "data-testid": "sup-mr-save",
+          onClick: save,
+          children: t("mrSave")
+        }
+      ),
+      _uiWorkspace && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "button",
+        {
+          style: ST.btn,
+          "data-testid": "sup-mr-agent",
+          onClick: draftByAgent,
+          children: t("draftByAgent")
+        }
+      )
+    ] }),
+    Object.keys(sections).map((sec) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 8 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: sec }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "textarea",
+        {
+          style: {
+            ...ST.input,
+            width: "100%",
+            minHeight: 60
+          },
+          "data-testid": `sup-mr-sec-${sec}`,
+          value: sections[sec] || "",
+          readOnly: d.editor !== me?.username,
+          onChange: (e2) => setSections(
+            { ...sections, [sec]: e2.target.value }
+          )
+        }
+      )
+    ] }, sec)),
+    tables.map((tb, ti) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 8, overflowX: "auto" }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: tb.name }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("table", { style: { borderCollapse: "collapse", fontSize: 12 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("thead", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: tb.columns.map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: {
+          border: "1px solid #ccc",
+          padding: 2
+        }, children: c }, c)) }) }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tbody", { children: tb.rows.map((row, ri) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: tb.columns.map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: {
+          border: "1px solid #ccc",
+          padding: 2
+        }, children: c === "\u5DE5\u4F5C\u8FDB\u5C55" && d.editor === me?.username ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          "input",
+          {
+            style: ST.input,
+            "data-testid": `sup-mr-cell-${ti}-${ri}`,
+            value: row[c] || "",
+            onChange: (e2) => {
+              const nt = [...tables];
+              nt[ti] = {
+                ...nt[ti],
+                rows: nt[ti].rows.map(
+                  (r, i) => i === ri ? { ...r, [c]: e2.target.value } : r
+                )
+              };
+              setTables(nt);
+            }
+          }
+        ) : row[c] || "" }, c)) }, ri)) })
+      ] })
+    ] }, ti)),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 10, display: "flex", gap: 8 }, children: [
+      d.status !== "submitted" && mine && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "button",
+        {
+          style: ST.btnPrimary,
+          "data-testid": "sup-mr-submit",
+          onClick: () => submit("submit"),
+          children: t("mrSubmit")
+        }
+      ),
+      me?.inspector && d.status === "submitted" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "button",
+        {
+          style: ST.btn,
+          "data-testid": "sup-mr-reject",
+          onClick: () => submit("reject"),
+          children: t("mrReject")
+        }
+      ),
+      me?.inspector && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "button",
+        {
+          style: ST.btn,
+          "data-testid": "sup-mr-plan",
+          onClick: planToTasks,
+          children: t("mrPlan")
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { style: ST.btn, onClick: onClose, children: t("close") })
+    ] }),
+    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12 }, children: err })
+  ] });
+}
 function Panel({ t }) {
   const [cats, setCats] = (0, import_react.useState)(null);
   const [tasks, setTasks] = (0, import_react.useState)(null);
@@ -43969,6 +44207,7 @@ function Panel({ t }) {
   const [fStatus, setFStatus] = (0, import_react.useState)("");
   const [picked, setPicked] = (0, import_react.useState)([]);
   const [attention, setAttention] = (0, import_react.useState)(null);
+  const [mrOpen, setMrOpen] = (0, import_react.useState)(null);
   const [err, setErr] = (0, import_react.useState)(null);
   const load = () => {
     api("/categories").then((b) => setCats(b.categories)).catch((e2) => e2.loginUrl && setLogin(e2.loginUrl));
@@ -44114,6 +44353,16 @@ function Panel({ t }) {
           marginBottom: 8
         },
         children: err
+      }
+    ),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(MReportPanel, { me, t, onOpen: setMrOpen }),
+    mrOpen && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      MReportDrawer,
+      {
+        rid: mrOpen,
+        me,
+        t,
+        onClose: () => setMrOpen(null)
       }
     ),
     me?.inspector && attention && attention.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-attention", style: {
@@ -44860,6 +45109,16 @@ function apply(ctx) {
       attention: "\u9700\u8981\u5173\u6CE8",
       checks: "\u8D28\u68C0\u7ED3\u679C",
       checkOk: "\u65E0\u95EE\u9898",
+      mreports: "\u6708\u62A5",
+      mrIssue: "\u53D1\u8D77\u672C\u671F",
+      mrOpen: "\u6253\u5F00",
+      mrEdit: "\u5F00\u59CB\u7F16\u8F91",
+      mrEditing: "\u7F16\u8F91\u4E2D",
+      mrSave: "\u4FDD\u5B58",
+      mrSubmit: "\u786E\u8BA4\u63D0\u4EA4",
+      mrReject: "\u9000\u56DE",
+      mrBusy: "\u6B63\u5728\u7F16\u8F91",
+      mrPlan: "\u8BA1\u5212\u8F6C\u5019\u9009",
       similar: "\u76F8\u4F3C\u4EFB\u52A1",
       simConfirm: "\u786E\u8BA4",
       simDismiss: "\u6392\u9664",

@@ -1397,6 +1397,7 @@ def sup_me(request: Request):
         "username": name,
         "inspector": _is_inspector(name),
         "dept_admin_of": sorted(_my_admin_depts(name)),
+        "dept_head_of": sorted(_my_head_depts(name)),
     }
 
 
@@ -3209,6 +3210,516 @@ def sup_charts(request: Request):
     }
 
 
+# ---------- S19：月报生成、修改、提交 ----------
+
+_MR_DEFAULT_TEMPLATE = {
+    "sections": ["上月工作开展情况", "本月工作计划",
+                 "工作提醒", "存在问题及建议"],
+    "tables": [{
+        "name": "年度重点工作开展情况表",
+        "categories": None,
+        "columns": ["任务内容", "牵头领导", "责任部门",
+                    "工作进展", "完成时限", "完成状态"],
+    }],
+}
+
+
+def _mr_template_cfg(conn, template_id) -> dict:
+    row = conn.execute(
+        text("SELECT config FROM sup_mreport_templates"
+             " WHERE id = :i"),
+        {"i": template_id},
+    ).mappings().first()
+    return json.loads(row["config"]) if row         else _MR_DEFAULT_TEMPLATE
+
+
+def _mr_dept_tasks(conn, dept_id: int):
+    """部门作为责任或配合部门的任务（多部门线按线取）。"""
+    return conn.execute(
+        text(
+            "SELECT DISTINCT t.* FROM sup_tasks t"
+            " JOIN sup_task_depts d ON d.task_id = t.id"
+            " WHERE d.dept_id = :d AND t.stage != 'archived'"
+            " ORDER BY t.id"
+        ),
+        {"d": dept_id},
+    ).mappings().all()
+
+
+def _mr_latest_progress(conn, task_id: int, month: str):
+    """当月最新已提交进展；没有则取最近一次历史提交。"""
+    rows = conn.execute(
+        text(
+            "SELECT progress_note, progress_pct, submitted_at"
+            " FROM sup_reports WHERE task_id = :t"
+            " AND submitted_at IS NOT NULL ORDER BY id DESC"
+        ),
+        {"t": task_id},
+    ).mappings().all()
+    if not rows:
+        return None
+    for r in rows:
+        if str(r["submitted_at"])[:7] == month:
+            return r
+    return rows[0]
+
+
+def _mr_fill_tables(conn, cfg, dept_id: int, month: str,
+                    dept_name: str) -> list:
+    tasks = _mr_dept_tasks(conn, dept_id)
+    out = []
+    for tbl in cfg.get("tables") or []:
+        cats = tbl.get("categories")
+        rows = []
+        for t in tasks:
+            if cats and t["category_id"] not in cats:
+                continue
+            prog = _mr_latest_progress(conn, t["id"], month)
+            note = (prog["progress_note"] if prog else "") or ""
+            rowmap = {
+                "任务内容": t["title"],
+                "牵头领导": t["lead_leader"] or "",
+                "责任部门": dept_name,
+                "工作进展": note,
+                "完成时限": t["deadline"] or "",
+                "完成状态": t["status"],
+            }
+            rows.append({c: rowmap.get(c, "")
+                         for c in (tbl.get("columns") or [])})
+        out.append({"name": tbl["name"],
+                    "columns": tbl.get("columns") or [],
+                    "rows": rows})
+    return out
+
+
+def _mr_stats_sentence(conn, dept_id: int, month: str) -> str:
+    """"上月工作开展情况"开头统计句：平台按数据直算，不过模型。
+    月度会布置 = 当月 assign_date 的责任线任务；年度重点 =
+    类别名含"重点"的责任线任务。"""
+    tasks = _mr_dept_tasks(conn, dept_id)
+    assigned = [t for t in tasks
+                if str(t["assign_date"])[:7] == month]
+    def _lag(t):
+        return bool(t["deadline"]
+                    and str(t["deadline"]) < f"{month}-31"
+                    and t["status"] not in ("已完成",))
+    a = len(assigned)
+    a_ok = a - sum(1 for t in assigned if _lag(t))
+    cat_names = {
+        r.id: r.name for r in conn.execute(
+            text("SELECT id, name FROM sup_categories")).all()}
+    annual = [t for t in tasks
+              if "重点" in (cat_names.get(t["category_id"]) or "")]
+    c = len(annual)
+    c_lag = sum(1 for t in annual if _lag(t))
+    return (
+        f"上月月度会布置{a}项、正常推进{a_ok}项；"
+        f"承担年度重点工作{c}项、正常推进{c - c_lag}项、"
+        f"滞后{c_lag}项。"
+    )
+
+
+def _mr_mine(conn, name: str):
+    """我（部门管理员/负责人）可编辑的部门 id 集合。"""
+    return _my_dept_roles(name)
+
+
+def sup_mreport_templates(request: Request):
+    """模板列表（识别用户可读——编辑页要按模板渲染）。"""
+    name, err = _require_user(request)
+    if err:
+        return err
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text("SELECT * FROM sup_mreport_templates ORDER BY id"),
+        ).mappings().all()
+    return {"templates": [
+        {**dict(r), "config": json.loads(r["config"])}
+        for r in rows
+    ]}
+
+
+async def sup_mreport_template_create(request: Request):
+    """专责维护模板。"""
+    name, err = _require_inspector(request)
+    if err:
+        return err
+    body = await request.json()
+    cfg = body.get("config")
+    if not isinstance(cfg, dict)             or not isinstance(cfg.get("sections"), list)             or not isinstance(cfg.get("tables"), list):
+        return JSONResponse(
+            {"error": "config.sections/tables must be lists"}, 400)
+    tname = (body.get("name") or "").strip()
+    if not tname:
+        return JSONResponse({"error": "name required"}, 400)
+    with engine.begin() as conn:
+        tid = conn.execute(
+            text(
+                "INSERT INTO sup_mreport_templates"
+                " (name, config, created_by, created_at) VALUES"
+                " (:n, :c, :u, now()) RETURNING id"
+            ),
+            {"n": tname,
+             "c": json.dumps(cfg, ensure_ascii=False), "u": name},
+        ).scalar()
+    return {"ok": True, "id": tid}
+
+
+async def sup_mreport_issue_create(request: Request):
+    """专责为某月发起一期：每个部门一份，附表自动填 +
+    统计句直算写进首章。"""
+    name, err = _require_inspector(request)
+    if err:
+        return err
+    body = await request.json()
+    month = (body.get("month") or "").strip()
+    if not re.fullmatch(r"\d{4}-\d{2}", month):
+        return JSONResponse({"error": "month: YYYY-MM"}, 400)
+    with engine.begin() as conn:
+        tpl = body.get("template_id") or conn.execute(
+            text(
+                "SELECT id FROM sup_mreport_templates"
+                " WHERE enabled ORDER BY id LIMIT 1"
+            ),
+        ).scalar()
+        if not tpl:
+            # 无模板时种默认四章+年度重点工作开展情况表
+            tpl = conn.execute(
+                text(
+                    "INSERT INTO sup_mreport_templates"
+                    " (name, config, created_by, created_at)"
+                    " VALUES ('默认月报模板', :c, :u, now())"
+                    " RETURNING id"
+                ),
+                {"c": json.dumps(_MR_DEFAULT_TEMPLATE,
+                                 ensure_ascii=False),
+                 "u": name},
+            ).scalar()
+        cfg = _mr_template_cfg(conn, tpl)
+        depts = conn.execute(
+            text("SELECT id, name FROM departments ORDER BY id"),
+        ).mappings().all()
+        try:
+            issue = conn.execute(
+                text(
+                    "INSERT INTO sup_mreport_issues"
+                    " (month, template_id, created_by, created_at)"
+                    " VALUES (:m, :t, :u, now()) RETURNING id"
+                ),
+                {"m": month, "t": tpl, "u": name},
+            ).scalar()
+        except Exception:
+            return JSONResponse(
+                {"error": "issue for month exists"}, 409)
+        for d in depts:
+            tables = _mr_fill_tables(
+                conn, cfg, d["id"], month, d["name"])
+            sections = {}
+            secs = cfg.get("sections") or []
+            if secs:
+                sections[secs[0]] = _mr_stats_sentence(
+                    conn, d["id"], month)
+            conn.execute(
+                text(
+                    "INSERT INTO sup_mreports (issue_id, dept_id,"
+                    " sections, tables, status, created_at) VALUES"
+                    " (:i, :d, :s, :t, 'draft', now())"
+                ),
+                {"i": issue, "d": d["id"],
+                 "s": json.dumps(sections, ensure_ascii=False),
+                 "t": json.dumps(tables, ensure_ascii=False)},
+            )
+    return {"ok": True, "issue_id": issue}
+
+
+def _mr_editable(request, mr) -> str | None:
+    """返回可编辑者用户名或 None：该部门管理员/负责人、专责。"""
+    name, _src = _identify(request)
+    if not name:
+        return None
+    if _is_inspector(name):
+        return name
+    if mr["dept_id"] in _my_dept_roles(name):
+        return name
+    return None
+
+
+def sup_mreports_list(request: Request):
+    """本期各部门状态：专责全见；部门角色只见本部门。"""
+    name, err = _require_user(request)
+    if err:
+        return err
+    month = request.query_params.get("month")
+    with engine.connect() as conn:
+        sql = (
+            "SELECT m.*, i.month, i.template_id, d.name AS dept_name"
+            " FROM sup_mreports m"
+            " JOIN sup_mreport_issues i ON i.id = m.issue_id"
+            " JOIN departments d ON d.id = m.dept_id"
+        )
+        params = {}
+        where = []
+        if month:
+            where.append("i.month = :m")
+            params["m"] = month
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sql += " ORDER BY m.dept_id"
+        rows = conn.execute(text(sql), params).mappings().all()
+        my_depts = _my_dept_roles(name)
+        insp = _is_inspector(name)
+        out = [
+            dict(r) for r in rows
+            if insp or r["dept_id"] in my_depts
+        ]
+    return {"items": out}
+
+
+def sup_mreport_detail(report_id: int, request: Request):
+    name, err = _require_user(request)
+    if err:
+        return err
+    with engine.connect() as conn:
+        mr = conn.execute(
+            text(
+                "SELECT m.*, i.month, d.name AS dept_name"
+                " FROM sup_mreports m"
+                " JOIN sup_mreport_issues i ON i.id = m.issue_id"
+                " JOIN departments d ON d.id = m.dept_id"
+                " WHERE m.id = :i"
+            ),
+            {"i": report_id},
+        ).mappings().first()
+        if not mr:
+            return JSONResponse({"error": "not found"}, 404)
+        if not (_is_inspector(name)
+                or mr["dept_id"] in _my_dept_roles(name)):
+            return JSONResponse({"error": "not found"}, 404)
+        out = dict(mr)
+        out["sections"] = json.loads(mr["sections"] or "{}")
+        out["tables"] = json.loads(mr["tables"] or "[]")
+    return out
+
+
+async def sup_mreport_lock(report_id: int, request: Request):
+    """编辑锁：同一时间只一人；别人拿到 409 + 谁在编。"""
+    name, err = _require_browser(request)
+    if err:
+        return err
+    with engine.begin() as conn:
+        mr = conn.execute(
+            text("SELECT * FROM sup_mreports WHERE id = :i"),
+            {"i": report_id},
+        ).mappings().first()
+        if not mr:
+            return JSONResponse({"error": "not found"}, 404)
+        if not _mr_editable(request, mr):
+            return JSONResponse({"error": "not editable"}, 403)
+        if mr["editor"] and mr["editor"] != name:
+            return JSONResponse(
+                {"error": f"{mr['editor']} 正在编辑",
+                 "editor": mr["editor"]}, 409)
+        conn.execute(
+            text(
+                "UPDATE sup_mreports SET editor = :u,"
+                " editor_at = now() WHERE id = :i"
+            ),
+            {"u": name, "i": report_id},
+        )
+    return {"ok": True, "editor": name}
+
+
+async def sup_mreport_save(report_id: int, request: Request):
+    """在线修改正文各章节 + 附表工作进展栏：当前编辑人。"""
+    name, err = _require_browser(request)
+    if err:
+        return err
+    body = await request.json()
+    sections = body.get("sections")
+    tables = body.get("tables")
+    if not isinstance(sections, dict)             or not isinstance(tables, list):
+        return JSONResponse(
+            {"error": "sections dict / tables list required"}, 400)
+    with engine.begin() as conn:
+        mr = conn.execute(
+            text("SELECT * FROM sup_mreports WHERE id = :i"),
+            {"i": report_id},
+        ).mappings().first()
+        if not mr:
+            return JSONResponse({"error": "not found"}, 404)
+        if not _mr_editable(request, mr):
+            return JSONResponse({"error": "not editable"}, 403)
+        if mr["editor"] != name:
+            return JSONResponse(
+                {"error": "not the current editor"}, 409)
+        conn.execute(
+            text(
+                "UPDATE sup_mreports SET sections = :s,"
+                " tables = :t WHERE id = :i"
+            ),
+            {"s": json.dumps(sections, ensure_ascii=False),
+             "t": json.dumps(tables, ensure_ascii=False),
+             "i": report_id},
+        )
+    return {"ok": True}
+
+
+async def sup_mreport_draft(report_id: int, request: Request):
+    """智能体起草正文：实例身份=该部门管理员/负责人才可写；
+    写 sections（各章文本）。提交仍是页面动作。"""
+    name, _src = _identify(request)
+    if not name:
+        return JSONResponse({"error": "login required"}, 401)
+    body = await request.json()
+    sections = body.get("sections")
+    if not isinstance(sections, dict):
+        return JSONResponse(
+            {"error": "sections dict required"}, 400)
+    with engine.begin() as conn:
+        mr = conn.execute(
+            text("SELECT * FROM sup_mreports WHERE id = :i"),
+            {"i": report_id},
+        ).mappings().first()
+        if not mr:
+            return JSONResponse({"error": "not found"}, 404)
+        if not _mr_editable(request, mr):
+            return JSONResponse({"error": "not editable"}, 403)
+        cur = json.loads(mr["sections"] or "{}")
+        cur.update({k: str(v) for k, v in sections.items()})
+        conn.execute(
+            text(
+                "UPDATE sup_mreports SET sections = :s WHERE id = :i"
+            ),
+            {"s": json.dumps(cur, ensure_ascii=False),
+             "i": report_id},
+        )
+    return {"ok": True}
+
+
+async def sup_mreport_submit(report_id: int, request: Request):
+    """部门负责人确认提交；专责可退回（body.action=reject）。"""
+    name, err = _require_browser(request)
+    if err:
+        return err
+    body = await request.json()
+    action = (body.get("action") or "submit").strip()
+    with engine.begin() as conn:
+        mr = conn.execute(
+            text(
+                "SELECT m.*, d.id AS did FROM sup_mreports m"
+                " JOIN departments d ON d.id = m.dept_id"
+                " WHERE m.id = :i"
+            ),
+            {"i": report_id},
+        ).mappings().first()
+        if not mr:
+            return JSONResponse({"error": "not found"}, 404)
+        if action == "reject":
+            if not _is_inspector(name):
+                return JSONResponse(
+                    {"error": "inspectors only"}, 403)
+            conn.execute(
+                text(
+                    "UPDATE sup_mreports SET status = 'draft',"
+                    " editor = NULL, submitted_at = NULL"
+                    " WHERE id = :i"
+                ),
+                {"i": report_id},
+            )
+            return {"ok": True}
+        # 提交 = 部门负责人在页面上确认
+        head = conn.execute(
+            text(
+                "SELECT username FROM dept_roles"
+                " WHERE dept_id = :d AND role = 'head'"
+            ),
+            {"d": mr["dept_id"]},
+        ).scalar()
+        if name != head and not _is_inspector(name):
+            return JSONResponse(
+                {"error": "dept head or inspector only"}, 403)
+        conn.execute(
+            text(
+                "UPDATE sup_mreports SET status = 'submitted',"
+                " submitted_by = :u, submitted_at = now(),"
+                " editor = NULL WHERE id = :i"
+            ),
+            {"u": name, "i": report_id},
+        )
+    return {"ok": True}
+
+
+async def sup_mreport_plan_to_task(report_id: int, request: Request):
+    """"本月工作计划"条目转下月任务候选：走 dept 申报源
+    （进 S10 申报流程，不直接生效）。"""
+    name, err = _require_inspector(request)
+    if err:
+        return err
+    body = await request.json()
+    items = body.get("items")
+    if not isinstance(items, list) or not items:
+        return JSONResponse({"error": "items required"}, 400)
+    with engine.begin() as conn:
+        mr = conn.execute(
+            text(
+                "SELECT m.*, i.month FROM sup_mreports m"
+                " JOIN sup_mreport_issues i ON i.id = m.issue_id"
+                " WHERE m.id = :i"
+            ),
+            {"i": report_id},
+        ).mappings().first()
+        if not mr:
+            return JSONResponse({"error": "not found"}, 404)
+        # 候选进申报流程：dept 来源类别（未指定则第一个开申报的）
+        cat_id = body.get("category_id")
+        if cat_id:
+            cat = conn.execute(
+                text("SELECT * FROM sup_categories WHERE id = :i"),
+                {"i": cat_id},
+            ).mappings().first()
+        else:
+            cat = next(
+                (c for c in conn.execute(
+                    text("SELECT * FROM sup_categories"
+                         " WHERE enabled ORDER BY id")
+                ).mappings().all()
+                 if "dept" in (json.loads(c["config"])
+                               .get("sources") or [])),
+                None,
+            )
+        if not cat:
+            return JSONResponse(
+                {"error": "no dept-source category"}, 400)
+        depts = {d["id"]: d
+                 for d in _org_map()["departments"]}
+        y, m = map(int, mr["month"].split("-"))
+        m += 1
+        if m > 12:
+            y, m = y + 1, 1
+        assign = f"{y:04d}-{m:02d}-01"
+        creator = next(
+            (d["roles"].get("admin") or name
+             for d in depts.values() if d["id"] == mr["dept_id"]),
+            name)
+        created = []
+        for title in items:
+            t = str(title).strip()
+            if not t:
+                continue
+            _tid, code, _seq = _insert_task_rows(
+                conn, cat["id"], cat["code"], depts, {
+                    "category_id": cat["id"],
+                    "title": t, "assign_date": assign,
+                    "dept_id": mr["dept_id"],
+                    "deadline": f"{y:04d}-{m:02d}-28",
+                    "created_by": creator,
+                    "self_declared": True,
+                },
+                {mr["dept_id"]}, set())
+            created.append(code)
+    return {"ok": True, "codes": created}
+
+
 # ---------- S18：相似任务关联 ----------
 
 def _llm_similar(new_text: str, candidates: list[dict]) -> list:
@@ -4680,6 +5191,56 @@ for prefix in ("", SERVICE_PATH):
     app.add_api_route(
         prefix + "/api/supervision/tasks/{task_id}/directives",
         sup_directive_create,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/mreport/templates",
+        sup_mreport_templates,
+        methods=["GET"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/mreport/templates",
+        sup_mreport_template_create,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/mreport/issues",
+        sup_mreport_issue_create,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/mreports",
+        sup_mreports_list,
+        methods=["GET"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/mreports/{report_id}",
+        sup_mreport_detail,
+        methods=["GET"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/mreports/{report_id}/lock",
+        sup_mreport_lock,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/mreports/{report_id}",
+        sup_mreport_save,
+        methods=["PUT"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/mreports/{report_id}/draft",
+        sup_mreport_draft,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/mreports/{report_id}/submit",
+        sup_mreport_submit,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/mreports/{report_id}/plan-tasks",
+        sup_mreport_plan_to_task,
         methods=["POST"],
     )
     app.add_api_route(

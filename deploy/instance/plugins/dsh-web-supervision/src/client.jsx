@@ -1876,6 +1876,185 @@ function ChartsSection({ t, tasks }) {
     );
 }
 
+const MR_STATUS = {
+    draft: '未开始', editing: '编辑中', submitted: '已提交',
+};
+
+function MReportPanel({ me, t, onOpen }) {
+    const [items, setItems] = useState(null);
+    const [month, setMonth] = useState(() => {
+        const d = new Date();
+        return `${d.getFullYear()}-${String(d.getMonth() + 1)
+            .padStart(2, '0')}`;
+    });
+    const load = () => api('/mreports')
+        .then((b) => setItems(b.items)).catch(() => setItems([]));
+    useEffect(load, []);
+    if (!items || (!me?.inspector && !items.length)) return null;
+    return (
+        <div data-testid="sup-mreports" style={{ margin: '8px 0' }}>
+            <b>{t('mreports')}</b>
+            {me?.inspector && (
+                <span style={{ marginLeft: 8 }}>
+                    <input style={{ ...ST.input, width: 110 }}
+                        data-testid="sup-mr-month" value={month}
+                        onChange={(e) => setMonth(e.target.value)} />
+                    <button style={ST.btn} data-testid="sup-mr-issue"
+                        onClick={() => api('/mreport/issues', {
+                            method: 'POST',
+                            body: JSON.stringify({ month }),
+                        }).then(load).catch(() => {})}>{t('mrIssue')}</button>
+                </span>
+            )}
+            {items.map((m) => (
+                <div key={m.id} data-testid={`sup-mr-${m.id}`}
+                    style={{ fontSize: 12, marginTop: 4 }}>
+                    {m.month} · {m.dept_name} ·{' '}
+                    {MR_STATUS[m.status] || m.status}
+                    {m.editor && `（${m.editor} ${t('mrEditing')}）`}
+                    <button style={{ ...ST.btn, marginLeft: 6, padding: '0 8px' }}
+                        data-testid={`sup-mr-open-${m.id}`}
+                        onClick={() => onOpen(m.id)}>{t('mrOpen')}</button>
+                </div>
+            ))}
+        </div>
+    );
+}
+
+function MReportDrawer({ rid, me, t, onClose }) {
+    const [d, setD] = useState(null);
+    const [sections, setSections] = useState({});
+    const [tables, setTables] = useState([]);
+    const [err, setErr] = useState(null);
+    const load = () => api(`/mreports/${rid}`).then((r) => {
+        setD(r);
+        setSections(r.sections || {});
+        setTables(r.tables || []);
+    }).catch(() => {});
+    useEffect(load, [rid]);
+    if (!d) return <div style={ST.drawer}>{t('loading')}</div>;
+    const mine = me?.inspector
+        || (me?.dept_admin_of || []).includes(d.dept_id)
+        || (me?.dept_head_of || []).includes(d.dept_id);
+    const lockedByOther = d.editor && me && d.editor !== me.username;
+    const canEdit = mine && d.status !== 'submitted' && !lockedByOther;
+    const lock = () => api(`/mreports/${rid}/lock`, { method: 'POST' })
+        .then(load).catch((e) => setErr(e.message));
+    const save = () => api(`/mreports/${rid}`, {
+        method: 'PUT',
+        body: JSON.stringify({ sections, tables }),
+    }).then(load).catch((e) => setErr(e.message));
+    const submit = (action) => api(`/mreports/${rid}/submit`, {
+        method: 'POST',
+        body: JSON.stringify({ action }),
+    }).then(load).catch((e) => setErr(e.message));
+    const draftByAgent = () => {
+        if (!_uiWorkspace) return;
+        _uiWorkspace.startSession(undefined, {
+            prompt: [
+                '请帮我起草本月部门督办月报正文。步骤：',
+                '1. 用 sup_tasks / sup_task_detail 读取本部门当月任务进展；',
+                `2. 按章节起草正文（${Object.keys(sections).join('、')}）；`,
+                `3. 调平台接口把草稿写进月报：POST /api/supervision/mreports/${rid}/draft，body 为 {"sections":{"章节名":"正文"}}。`,
+                '写好后告诉我，我会在页面检查后提交——不要替我提交。',
+            ].join('\n'),
+            whenDraftExists: 'replace',
+        });
+    };
+    const planToTasks = () => {
+        const plan = (sections['本月工作计划'] || '')
+            .split('\n').map((x) => x.trim()).filter(Boolean);
+        if (!plan.length) return;
+        api(`/mreports/${rid}/plan-tasks`, {
+            method: 'POST',
+            body: JSON.stringify({ items: plan }),
+        }).then(() => setErr(null)).catch((e) => setErr(e.message));
+    };
+    return (
+        <div style={ST.drawer} data-testid="sup-mr-drawer">
+            <h3>{d.month} · {d.dept_name} · {MR_STATUS[d.status]}</h3>
+            {lockedByOther && (
+                <div data-testid="sup-mr-busy" style={{ color: '#cf222e' }}>
+                    {d.editor} {t('mrBusy')}
+                </div>
+            )}
+            {canEdit && d.editor !== me?.username && (
+                <button style={ST.btn} data-testid="sup-mr-lock"
+                    onClick={lock}>{t('mrEdit')}</button>
+            )}
+            {d.editor === me?.username && (
+                <>
+                    <button style={ST.btn} data-testid="sup-mr-save"
+                        onClick={save}>{t('mrSave')}</button>
+                    {_uiWorkspace && (
+                        <button style={ST.btn} data-testid="sup-mr-agent"
+                            onClick={draftByAgent}>{t('draftByAgent')}</button>
+                    )}
+                </>
+            )}
+            {Object.keys(sections).map((sec) => (
+                <div key={sec} style={{ marginTop: 8 }}>
+                    <b>{sec}</b>
+                    <textarea style={{ ...ST.input, width: '100%',
+                        minHeight: 60 }}
+                        data-testid={`sup-mr-sec-${sec}`}
+                        value={sections[sec] || ''}
+                        readOnly={d.editor !== me?.username}
+                        onChange={(e) => setSections(
+                            { ...sections, [sec]: e.target.value })} />
+                </div>
+            ))}
+            {tables.map((tb, ti) => (
+                <div key={ti} style={{ marginTop: 8, overflowX: 'auto' }}>
+                    <b>{tb.name}</b>
+                    <table style={{ borderCollapse: 'collapse', fontSize: 12 }}>
+                        <thead><tr>{tb.columns.map((c) => (
+                            <th key={c} style={{ border: '1px solid #ccc',
+                                padding: 2 }}>{c}</th>))}</tr></thead>
+                        <tbody>{tb.rows.map((row, ri) => (
+                            <tr key={ri}>{tb.columns.map((c) => (
+                                <td key={c} style={{ border: '1px solid #ccc',
+                                    padding: 2 }}>
+                                    {c === '工作进展' && d.editor === me?.username ? (
+                                        <input style={ST.input}
+                                            data-testid={`sup-mr-cell-${ti}-${ri}`}
+                                            value={row[c] || ''}
+                                            onChange={(e) => {
+                                                const nt = [...tables];
+                                                nt[ti] = { ...nt[ti],
+                                                    rows: nt[ti].rows.map(
+                                                        (r, i) => i === ri
+                                                            ? { ...r, [c]: e.target.value }
+                                                            : r) };
+                                                setTables(nt);
+                                            }} />
+                                    ) : (row[c] || '')}
+                                </td>))}
+                            </tr>))}
+                        </tbody>
+                    </table>
+                </div>
+            ))}
+            <div style={{ marginTop: 10, display: 'flex', gap: 8 }}>
+                {d.status !== 'submitted' && mine && (
+                    <button style={ST.btnPrimary} data-testid="sup-mr-submit"
+                        onClick={() => submit('submit')}>{t('mrSubmit')}</button>
+                )}
+                {me?.inspector && d.status === 'submitted' && (
+                    <button style={ST.btn} data-testid="sup-mr-reject"
+                        onClick={() => submit('reject')}>{t('mrReject')}</button>
+                )}
+                {me?.inspector && (
+                    <button style={ST.btn} data-testid="sup-mr-plan"
+                        onClick={planToTasks}>{t('mrPlan')}</button>
+                )}
+                <button style={ST.btn} onClick={onClose}>{t('close')}</button>
+            </div>
+            {err && <div style={{ color: '#cf222e', fontSize: 12 }}>{err}</div>}
+        </div>
+    );
+}
+
 function Panel({ t }) {
     const [cats, setCats] = useState(null);
     const [tasks, setTasks] = useState(null);
@@ -1893,6 +2072,7 @@ function Panel({ t }) {
     const [fStatus, setFStatus] = useState('');
     const [picked, setPicked] = useState([]);
     const [attention, setAttention] = useState(null);
+    const [mrOpen, setMrOpen] = useState(null);
     const [err, setErr] = useState(null);
     const load = () => {
         api('/categories').then((b) => setCats(b.categories)).catch((e) => e.loginUrl && setLogin(e.loginUrl));
@@ -1995,6 +2175,11 @@ function Panel({ t }) {
                 <div data-testid="sup-batch-err"
                     style={{ color: '#cf222e', fontSize: 12,
                              marginBottom: 8 }}>{err}</div>
+            )}
+            <MReportPanel me={me} t={t} onOpen={setMrOpen} />
+            {mrOpen && (
+                <MReportDrawer rid={mrOpen} me={me} t={t}
+                    onClose={() => setMrOpen(null)} />
             )}
             {me?.inspector && attention && attention.length > 0 && (
                 <div data-testid="sup-attention" style={{
@@ -2489,6 +2674,10 @@ export function apply(ctx) {
             batchFailed: '以下未通过：',
             draftByAgent: '让智能体起草',
             attention: '需要关注', checks: '质检结果', checkOk: '无问题',
+            mreports: '月报', mrIssue: '发起本期', mrOpen: '打开',
+            mrEdit: '开始编辑', mrEditing: '编辑中', mrSave: '保存',
+            mrSubmit: '确认提交', mrReject: '退回', mrBusy: '正在编辑',
+            mrPlan: '计划转候选',
             similar: '相似任务', simConfirm: '确认', simDismiss: '排除',
             linked: '已绑定', linkedLatest: '已绑定任务的最新进展',
             cite: '引用', unlink: '解除', linkById: '任务编号或ID',

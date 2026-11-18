@@ -346,3 +346,10 @@ profile 自带，再 insert 会报重复 id）。注册走 `register()` 而非
   候选写 `sup_similar`(pending)；专责 confirm/dismiss 或
   手工 `POST /links` 绑定、`DELETE` 解除。详情 `links`
   带对方最新进展供填报"引用"；绑定不自动同步。
+- **月报（S19）**：模板 `sup_mreport_templates`（正文章节+
+  附表）；`POST /mreport/issues` 发起某月一期→每部门一份
+  `sup_mreports`：附表自动填当月最新进展、首章统计句平台
+  直算。编辑锁一人（POST /lock），PUT 存正文+附表，
+  /draft 供智能体写 sections，负责人 /submit 提交、专责
+  action=reject 退回；/plan-tasks 把本月工作计划转下月
+  dept 申报候选。
