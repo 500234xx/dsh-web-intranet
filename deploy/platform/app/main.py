@@ -21,6 +21,9 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from sqlalchemy import create_engine, text
 
+from app.doc_extract import (
+    NoTextExtracted, extract_text, is_doc_name,
+)
 from app.xlsx_norm import normalize_xlsx
 
 HUB_API = os.environ["JUPYTERHUB_API_URL"].rstrip("/")
@@ -2701,10 +2704,12 @@ def sup_todos(request: Request):
 
 
 def _import_row(r) -> dict:
+    normalized = json.loads(r["normalized"])
     return {
         "id": r["id"], "category_id": r["category_id"],
         "filename": r["filename"], "status": r["status"],
-        "normalized": json.loads(r["normalized"]),
+        "kind": "doc" if isinstance(normalized, dict) else "sheet",
+        "normalized": normalized,
         "candidates": json.loads(r["candidates"] or "[]"),
         "created_at": r["created_at"],
     }
@@ -2745,12 +2750,13 @@ async def sup_import_create(request: Request):
     if f is None or not getattr(f, "filename", ""):
         return JSONResponse({"error": "file required"}, 400)
     data = await f.read()
-    try:
-        sheets = normalize_xlsx(data)
-    except Exception:
-        return JSONResponse({"error": "not a readable xlsx"}, 400)
-    if not sheets:
-        return JSONResponse({"error": "no usable sheet"}, 400)
+    fname = f.filename
+    # sheet=Excel 台账规整；upload=Word/PDF 文件转文本（S12）。
+    # 先按扩展名验来源门控，再花成本抽取/规整
+    if is_doc_name(fname):
+        kind, source = "doc", "upload"
+    else:
+        kind, source = "sheet", "sheet"
     with engine.begin() as conn:
         cat = conn.execute(
             text(
@@ -2760,12 +2766,36 @@ async def sup_import_create(request: Request):
             {"c": cat_id},
         ).mappings().first()
         if not cat or not cat["enabled"] \
-                or "sheet" not in (
+                or source not in (
                     json.loads(cat["config"]).get("sources") or []):
             return JSONResponse(
-                {"error": "sheet source not enabled for category"},
+                {"error": f"{source} source not enabled for "
+                          "category"},
                 403,
             )
+        if kind == "doc":
+            try:
+                text_body = extract_text(fname, data)
+            except NoTextExtracted:
+                return JSONResponse(
+                    {"error": "file has no extractable text "
+                              "(scanned/image-only)"},
+                    422,
+                )
+            except Exception:
+                return JSONResponse(
+                    {"error": "not a readable document"}, 400)
+            normalized = {"kind": "doc", "text": text_body}
+        else:
+            try:
+                sheets = normalize_xlsx(data)
+            except Exception:
+                return JSONResponse(
+                    {"error": "not a readable xlsx"}, 400)
+            if not sheets:
+                return JSONResponse(
+                    {"error": "no usable sheet"}, 400)
+            normalized = sheets
         iid = conn.execute(
             text(
                 "INSERT INTO sup_imports (category_id, created_by,"
@@ -2773,10 +2803,15 @@ async def sup_import_create(request: Request):
                 " VALUES (:c, :u, :f, :n, 'pending', now())"
                 " RETURNING id"
             ),
-            {"c": cat_id, "u": name, "f": f.filename,
-             "n": json.dumps(sheets, ensure_ascii=False)},
+            {"c": cat_id, "u": name, "f": fname,
+             "n": json.dumps(normalized, ensure_ascii=False)},
         ).scalar()
-    return {"id": iid, "sheets": sheets}
+    out = {"id": iid, "kind": kind}
+    if kind == "doc":
+        out["text"] = normalized["text"]
+    else:
+        out["sheets"] = normalized
+    return out
 
 
 def sup_import_list(request: Request):

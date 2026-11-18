@@ -304,3 +304,10 @@ profile 自带，再 insert 会报重复 id）。注册走 `register()` 而非
   `period_kind='import'` 的已完成填报当最近一期进展。
   上传/确认/作废只认 browser 专责；读和交候选专责实例会话
   亦可。确认前不产生任何任务。
+- **文件识别（S12）**：`sources` 含 `upload` 的类别头部出现
+  "文件识别"。专责上传 Word/PDF → 平台文档模块
+  （`doc_extract`，MarkItDown）转文本存 `sup_imports`，扫描件
+  等转不出文字 422 明确提示 → 智能体同样经
+  `GET/POST /import?id=` 读文本交候选（交办时间/建议部门）→
+  专责在同一候选表增删改后确认入库。识别协议写成插件预装
+  技能 `skills/sup-doc-import`。

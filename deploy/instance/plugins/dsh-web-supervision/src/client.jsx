@@ -1142,10 +1142,12 @@ function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, onChanged }) {
                 <span>{folded ? '▸' : '▾'}</span>
                 <span>{cat.name}</span>
                 <span style={{ color: 'var(--fg-muted,#888)', fontWeight: 400 }}>({filtered.length}/{tasks.length})</span>
-                {me?.inspector && (cat.config?.sources || []).includes('sheet') && (
+                {me?.inspector && (cat.config?.sources || [])
+                    .some((x) => x === 'sheet' || x === 'upload') && (
                     <Button variant="outline" data-testid={`sup-import-btn-${cat.id}`}
                         onClick={(e) => { e.stopPropagation(); setImportOpen(true); }}>
-                        {t('importLedger')}
+                        {(cat.config?.sources || []).includes('sheet')
+                            ? t('importLedger') : t('importDoc')}
                     </Button>
                 )}
             </div>
@@ -1188,7 +1190,11 @@ function ImportDrawer({ t, cat, onClose, onDone }) {
             });
             const b = await r.json().catch(() => ({}));
             if (!r.ok) throw new Error(b.error || `HTTP ${r.status}`);
-            setImp({ ...b, status: 'pending', normalized: b.sheets });
+            setImp({
+                ...b, status: 'pending',
+                normalized: b.kind === 'doc'
+                    ? { kind: 'doc', text: b.text } : b.sheets,
+            });
             setCands(null);
         } catch (e2) { setErr(e2.message); }
         setBusy(false);
@@ -1270,16 +1276,24 @@ function ImportDrawer({ t, cat, onClose, onDone }) {
             </div>
             {!imp && (
                 <Field label={t('pickXlsx')}>
-                    <input type="file" accept=".xlsx,.xlsm"
+                    <input type="file" accept=".xlsx,.xlsm,.docx,.doc,.pdf,.pptx"
                         data-testid="sup-import-file" onChange={upload} />
                 </Field>
             )}
             {imp && !done && (
                 <>
                     <div style={{ fontSize: 12, color: 'var(--fg-muted,#666)', margin: '8px 0' }}>
-                        {t('normPreview')}（{(imp.normalized || []).length} {t('sheetCount')}）
+                        {t('normPreview')}
+                        {imp.kind !== 'doc' && `（${(imp.normalized || []).length} ${t('sheetCount')}）`}
                     </div>
-                    {(imp.normalized || []).map((sh, si) => (
+                    {imp.kind === 'doc' && (
+                        <pre style={{ whiteSpace: 'pre-wrap', fontSize: 12, maxHeight: 240, overflowY: 'auto',
+                            border: '1px solid var(--border-color,#e1e4e8)', borderRadius: 6, padding: 8 }}
+                            data-testid="sup-import-text">
+                            {(imp.normalized || {}).text}
+                        </pre>
+                    )}
+                    {imp.kind !== 'doc' && (imp.normalized || []).map((sh, si) => (
                         <div key={si} style={{ marginBottom: 8, fontSize: 12 }}>
                             <b>{sh.sheet}</b>
                             <div style={{ overflowX: 'auto' }}>
@@ -1807,7 +1821,8 @@ export function apply(ctx) {
     ctx.locale.register(NS, {
         zh: {
             panel: '督办', loading: '加载中…', createTask: '新建任务',
-            importLedger: '台账导入', pickXlsx: '选择 Excel 台账',
+            importLedger: '台账导入', importDoc: '文件识别',
+            pickXlsx: '选择 Excel 台账',
             normPreview: '规整预览', sheetCount: '张表',
             waitAgent: '已规整完成。让你的智能体读表交回候选，或直接等待。',
             refresh: '刷新', candidates: '候选任务表',
@@ -1867,7 +1882,8 @@ export function apply(ctx) {
         },
         en: {
             panel: 'Supervision', loading: 'Loading…', createTask: 'New task',
-            importLedger: 'Ledger import', pickXlsx: 'Pick xlsx ledger',
+            importLedger: 'Ledger import', importDoc: 'File import',
+            pickXlsx: 'Pick xlsx ledger',
             normPreview: 'Normalized preview', sheetCount: 'sheets',
             waitAgent: 'Normalized. Let your agent read it and post candidates.',
             refresh: 'Refresh', candidates: 'Candidate tasks',

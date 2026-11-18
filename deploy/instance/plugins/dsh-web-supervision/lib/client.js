@@ -4163,7 +4163,7 @@ function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, onChanged }) {
         tasks.length,
         ")"
       ] }),
-      me?.inspector && (cat.config?.sources || []).includes("sheet") && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      me?.inspector && (cat.config?.sources || []).some((x) => x === "sheet" || x === "upload") && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
         import_dsh_client_ui_primitives.Button,
         {
           variant: "outline",
@@ -4172,7 +4172,7 @@ function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, onChanged }) {
             e.stopPropagation();
             setImportOpen(true);
           },
-          children: t("importLedger")
+          children: (cat.config?.sources || []).includes("sheet") ? t("importLedger") : t("importDoc")
         }
       )
     ] }),
@@ -4239,7 +4239,11 @@ function ImportDrawer({ t, cat, onClose, onDone }) {
       });
       const b = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(b.error || `HTTP ${r.status}`);
-      setImp({ ...b, status: "pending", normalized: b.sheets });
+      setImp({
+        ...b,
+        status: "pending",
+        normalized: b.kind === "doc" ? { kind: "doc", text: b.text } : b.sheets
+      });
       setCands(null);
     } catch (e2) {
       setErr(e2.message);
@@ -4329,7 +4333,7 @@ function ImportDrawer({ t, cat, onClose, onDone }) {
       "input",
       {
         type: "file",
-        accept: ".xlsx,.xlsm",
+        accept: ".xlsx,.xlsm,.docx,.doc,.pdf,.pptx",
         "data-testid": "sup-import-file",
         onChange: upload
       }
@@ -4337,13 +4341,25 @@ function ImportDrawer({ t, cat, onClose, onDone }) {
     imp && !done && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { fontSize: 12, color: "var(--fg-muted,#666)", margin: "8px 0" }, children: [
         t("normPreview"),
-        "\uFF08",
-        (imp.normalized || []).length,
-        " ",
-        t("sheetCount"),
-        "\uFF09"
+        imp.kind !== "doc" && `\uFF08${(imp.normalized || []).length} ${t("sheetCount")}\uFF09`
       ] }),
-      (imp.normalized || []).map((sh, si) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginBottom: 8, fontSize: 12 }, children: [
+      imp.kind === "doc" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "pre",
+        {
+          style: {
+            whiteSpace: "pre-wrap",
+            fontSize: 12,
+            maxHeight: 240,
+            overflowY: "auto",
+            border: "1px solid var(--border-color,#e1e4e8)",
+            borderRadius: 6,
+            padding: 8
+          },
+          "data-testid": "sup-import-text",
+          children: (imp.normalized || {}).text
+        }
+      ),
+      imp.kind !== "doc" && (imp.normalized || []).map((sh, si) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginBottom: 8, fontSize: 12 }, children: [
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: sh.sheet }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { overflowX: "auto" }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("table", { style: ST.table, children: [
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("thead", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: sh.headers.map((h, hi) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th, children: h }, hi)) }) }),
@@ -5108,6 +5124,7 @@ function apply(ctx) {
       loading: "\u52A0\u8F7D\u4E2D\u2026",
       createTask: "\u65B0\u5EFA\u4EFB\u52A1",
       importLedger: "\u53F0\u8D26\u5BFC\u5165",
+      importDoc: "\u6587\u4EF6\u8BC6\u522B",
       pickXlsx: "\u9009\u62E9 Excel \u53F0\u8D26",
       normPreview: "\u89C4\u6574\u9884\u89C8",
       sheetCount: "\u5F20\u8868",
@@ -5235,6 +5252,7 @@ function apply(ctx) {
       loading: "Loading\u2026",
       createTask: "New task",
       importLedger: "Ledger import",
+      importDoc: "File import",
       pickXlsx: "Pick xlsx ledger",
       normPreview: "Normalized preview",
       sheetCount: "sheets",
