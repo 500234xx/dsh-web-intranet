@@ -2857,6 +2857,120 @@ def sup_stats(request: Request):
     }
 
 
+def sup_charts(request: Request):
+    """图表区数据（S14）：当前用户可见范围、未纳入督办不计。
+    部门承办数/办结率、类别占比、近 12 周应办结/按时办结趋势、
+    本月到期日历。"""
+    name, err = _require_user(request)
+    if err:
+        return err
+    today = datetime.date.today()
+    inspectors = _inspectors()
+    dept_admin_of = _my_dept_roles(name)
+    month_start = today.replace(day=1)
+    month_end = today.replace(day=_cal.monthrange(
+        today.year, today.month)[1])
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text("SELECT * FROM sup_tasks WHERE included")
+        ).mappings().all()
+        line_rows = conn.execute(
+            text(
+                "SELECT task_id, dept_id, kind, executor, dept_admin,"
+                " dept_head, lead_leader FROM sup_task_depts"
+            )
+        ).mappings().all()
+        # 办结时刻 = 该线最后一条已批销项步骤
+        done_steps = conn.execute(
+            text(
+                "SELECT task_id, dept_id, MAX(acted_at) AS at"
+                " FROM sup_steps WHERE stage = 'completion'"
+                " AND status = 'approved' GROUP BY task_id, dept_id"
+            )
+        ).mappings().all()
+        cats = conn.execute(
+            text("SELECT id, name FROM sup_categories")
+        ).mappings().all()
+    involved, line_ppl = {}, {}
+    for lr in line_rows:
+        involved.setdefault(lr["task_id"], set()).add(lr["dept_id"])
+        line_ppl.setdefault(lr["task_id"], set()).update(
+            _line_people(lr))
+    vis = {
+        r["id"]: r for r in rows
+        if _task_visible(r, name, inspectors, dept_admin_of,
+                         involved.get(r["id"]), line_ppl.get(r["id"]))
+    }
+    dept_stats, cat_stats = {}, {}
+    for r in vis.values():
+        c = cat_stats.setdefault(r["category_id"], 0)
+        cat_stats[r["category_id"]] = c + 1
+        dids = involved.get(r["id"]) or {r["dept_id"]}
+        for did in dids:
+            d = dept_stats.setdefault(did, {"total": 0, "done": 0})
+            d["total"] += 1
+            if r["stage"] == "archived":
+                d["done"] += 1
+    dept_names = {
+        d["id"]: d["name"] for d in _org_map()["departments"]
+    }
+    cat_names = {c["id"]: c["name"] for c in cats}
+    # 近 12 周趋势：deadline 落在该周 = 应办结；销项最后一批
+    # acted_at 落在该周且 <= deadline = 按时办结
+    monday = today - datetime.timedelta(days=today.weekday())
+    done_at = {}
+    for ds in done_steps:
+        if ds["task_id"] in vis:
+            t = done_at.setdefault(ds["task_id"], [])
+            t.append(ds["at"])
+    trend = []
+    for i in range(11, -1, -1):
+        ws = monday - datetime.timedelta(days=7 * i)
+        we = ws + datetime.timedelta(days=6)
+        due = done = 0
+        for tid, r in vis.items():
+            dl = _safe_date(r["deadline"])
+            if dl and ws <= dl <= we:
+                due += 1
+            ats = [a for a in (done_at.get(tid) or []) if a]
+            if ats and dl:
+                last = max(ats)
+                try:
+                    at_d = datetime.date.fromisoformat(
+                        str(last)[:10])
+                except ValueError:
+                    continue
+                if ws <= at_d <= we and at_d <= dl:
+                    done += 1
+        trend.append({
+            "week": ws.isoformat(), "due": due, "done": done})
+    # 本月到期日历
+    due_days = {}
+    for tid, r in vis.items():
+        dl = _safe_date(r["deadline"])
+        if dl and month_start <= dl <= month_end:
+            due_days.setdefault(dl.isoformat(), []).append(tid)
+    return {
+        "departments": [
+            {"dept_id": k, "name": dept_names.get(k, str(k)),
+             "total": v["total"], "done": v["done"],
+             "rate": round(v["done"] / v["total"] * 100, 1)
+             if v["total"] else 0}
+            for k, v in sorted(dept_stats.items())
+        ],
+        "categories": [
+            {"category_id": k, "name": cat_names.get(k, str(k)),
+             "total": v}
+            for k, v in sorted(cat_stats.items())
+        ],
+        "trend": trend,
+        "due_days": [
+            {"date": d, "task_ids": ids}
+            for d, ids in sorted(due_days.items())
+        ],
+    }
+
+
 # ---------- S11：台账导入（规整→智能体候选→确认入库） ----------
 #
 # 流程：专责在 sheet 来源类别上上传 Excel → 平台规整
@@ -3673,6 +3787,10 @@ for prefix in ("", SERVICE_PATH):
     )
     app.add_api_route(
         prefix + "/api/supervision/stats", sup_stats, methods=["GET"]
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/charts", sup_charts,
+        methods=["GET"],
     )
     app.add_api_route(
         prefix + "/api/supervision/tasks/{task_id}/accept",

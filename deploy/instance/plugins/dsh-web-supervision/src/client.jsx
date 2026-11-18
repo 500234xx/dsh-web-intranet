@@ -18,6 +18,10 @@ import {
 // spec 要求按钮/输入用 DSH 自带控件；Select/Textarea/日期
 // 该包在 0.2.2-rc.2 没有导出，维持原生（spec 允许原生日期）。
 import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives';
+import * as echarts from 'echarts/core';
+import { BarChart, LineChart, PieChart } from 'echarts/charts';
+import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
+import { CanvasRenderer } from 'echarts/renderers';
 
 const NS = 'dsh-web-supervision';
 const PANEL_ID = 'dsh-web-supervision';
@@ -1425,6 +1429,158 @@ function applyFilters(tasks, statF, stats, fDept, fStatus) {
     });
 }
 
+// S14 图表区：默认折叠，展开才取 /charts。ECharts 按需打包；
+// 日历自绘月网格（库选型：无额外依赖、主题变量配色深浅通吃）。
+echarts.use([BarChart, LineChart, PieChart, GridComponent,
+    LegendComponent, TooltipComponent, CanvasRenderer]);
+
+function EChart({ option, height }) {
+    const ref = React.useRef(null);
+    useEffect(() => {
+        if (!ref.current) return undefined;
+        const ch = echarts.init(ref.current);
+        ch.setOption(option);
+        const onR = () => ch.resize();
+        window.addEventListener('resize', onR);
+        return () => {
+            window.removeEventListener('resize', onR);
+            ch.dispose();
+        };
+    }, [JSON.stringify(option)]);
+    return <div ref={ref} style={{ width: '100%', height }} />;
+}
+
+function ChartsSection({ t, tasks, deptNames }) {
+    const [open, setOpen] = useState(false);
+    const [data, setData] = useState(null);
+    const [day, setDay] = useState(null);
+    useEffect(() => {
+        if (open && !data) {
+            api('/charts').then(setData).catch(() => {});
+        }
+    }, [open]);
+    const fg = getComputedStyle(document.body).color || '#24292f';
+    const mut = 'var(--fg-muted,#888)';
+    const grid = { left: 40, right: 20, top: 30, bottom: 28 };
+    const base = { textStyle: { color: fg }, tooltip: { trigger: 'axis' } };
+    const today = new Date();
+    const year = today.getFullYear();
+    const month = today.getMonth();
+    const first = new Date(year, month, 1);
+    const days = new Date(year, month + 1, 0).getDate();
+    const offset = (first.getDay() + 6) % 7;   // 周一开头
+    const dueMap = {};
+    for (const d of (data?.due_days || [])) {
+        const dayN = Number(d.date.slice(8, 10));
+        dueMap[dayN] = d.task_ids;
+    }
+    const dayTasks = day
+        ? (dueMap[day] || []).map((id) => tasks.find((x) => x.id === id)).filter(Boolean)
+        : [];
+    return (
+        <div style={ST.block} data-testid="sup-charts">
+            <div style={ST.blockHead} onClick={() => setOpen(!open)}>
+                <span>{open ? '▾' : '▸'}</span>
+                <span>{t('charts')}</span>
+            </div>
+            {open && (
+                <div style={{ padding: 12 }}>
+                    {!data && <div>{t('loading')}</div>}
+                    {data && (
+                        <>
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+                                <div data-testid="sup-chart-dept">
+                                    <div style={{ fontWeight: 600, fontSize: 13 }}>{t('chartDept')}</div>
+                                    <EChart height={220} option={{
+                                        ...base, grid,
+                                        legend: { textStyle: { color: mut } },
+                                        xAxis: {
+                                            type: 'category',
+                                            data: data.departments.map((d) => d.name),
+                                            axisLabel: { color: mut },
+                                        },
+                                        yAxis: [
+                                            { type: 'value', axisLabel: { color: mut } },
+                                            { type: 'value', max: 100, axisLabel: { color: mut, formatter: '{value}%' } },
+                                        ],
+                                        series: [
+                                            { name: t('chartTotal'), type: 'bar', data: data.departments.map((d) => d.total) },
+                                            { name: t('chartRate'), type: 'line', yAxisIndex: 1, data: data.departments.map((d) => d.rate) },
+                                        ],
+                                    }} />
+                                </div>
+                                <div data-testid="sup-chart-cat">
+                                    <div style={{ fontWeight: 600, fontSize: 13 }}>{t('chartCat')}</div>
+                                    <EChart height={220} option={{
+                                        ...base,
+                                        tooltip: { trigger: 'item' },
+                                        series: [{
+                                            type: 'pie', radius: '62%',
+                                            data: data.categories.map((c) => ({ name: c.name, value: c.total })),
+                                            label: { color: fg },
+                                        }],
+                                    }} />
+                                </div>
+                                <div data-testid="sup-chart-trend">
+                                    <div style={{ fontWeight: 600, fontSize: 13 }}>{t('chartTrend')}</div>
+                                    <EChart height={220} option={{
+                                        ...base, grid,
+                                        legend: { textStyle: { color: mut } },
+                                        xAxis: {
+                                            type: 'category',
+                                            data: data.trend.map((w) => w.week.slice(5)),
+                                            axisLabel: { color: mut },
+                                        },
+                                        yAxis: { type: 'value', axisLabel: { color: mut } },
+                                        series: [
+                                            { name: t('chartDue'), type: 'line', data: data.trend.map((w) => w.due) },
+                                            { name: t('chartDoneOnTime'), type: 'line', data: data.trend.map((w) => w.done) },
+                                        ],
+                                    }} />
+                                </div>
+                                <div data-testid="sup-chart-cal">
+                                    <div style={{ fontWeight: 600, fontSize: 13 }}>{t('chartCal')}</div>
+                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 2, fontSize: 12 }}>
+                                        {['一', '二', '三', '四', '五', '六', '日'].map((w) => (
+                                            <div key={w} style={{ textAlign: 'center', color: 'var(--fg-muted,#888)' }}>{w}</div>
+                                        ))}
+                                        {Array.from({ length: offset }).map((_, i) => <div key={`e${i}`} />)}
+                                        {Array.from({ length: days }).map((_, i) => {
+                                            const d = i + 1;
+                                            const n = (dueMap[d] || []).length;
+                                            return (
+                                                <div key={d} data-testid={`sup-cal-${d}`}
+                                                    onClick={() => n && setDay(day === d ? null : d)}
+                                                    style={{
+                                                        textAlign: 'center', padding: '3px 0',
+                                                        borderRadius: 4, cursor: n ? 'pointer' : 'default',
+                                                        background: day === d ? 'var(--accent,#0969da)' : n ? 'rgba(207,34,46,.12)' : 'transparent',
+                                                        color: day === d ? '#fff' : undefined,
+                                                    }}>
+                                                    {d}{n ? <span style={{ fontSize: 9, color: day === d ? '#fff' : '#cf222e' }}> ●{n}</span> : ''}
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                    {day && (
+                                        <div style={{ marginTop: 6 }} data-testid="sup-cal-list">
+                                            {dayTasks.map((x) => (
+                                                <div key={x.id} style={{ fontSize: 12 }}>
+                                                    {x.code} {x.title}
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        </>
+                    )}
+                </div>
+            )}
+        </div>
+    );
+}
+
 function Panel({ t }) {
     const [cats, setCats] = useState(null);
     const [tasks, setTasks] = useState(null);
@@ -1604,6 +1760,7 @@ function Panel({ t }) {
                     rate={stats?.rates?.[c.id]}
                     onChanged={load} />
             ))}
+            <ChartsSection t={t} tasks={tasks} deptNames={deptNames} />
             {drawer && (
                 <CreateDrawer t={t} me={me} deptNames={deptNames}
                     categories={cats.filter(
@@ -2004,6 +2161,11 @@ export function apply(ctx) {
             allCats: '全部类别', allStatus: '全部状态',
             batchApprove: '批量通过', reportRate: '本期上报',
             batchFailed: '以下未通过：',
+            charts: '图表', chartDept: '各部门承办与办结率',
+            chartCat: '各类别占比', chartTrend: '按时办结趋势',
+            chartCal: '到期日历', chartTotal: '承办数',
+            chartRate: '办结率', chartDue: '应办结',
+            chartDoneOnTime: '按时办结',
             importLedger: '台账导入', importDoc: '文件识别',
             pickXlsx: '选择 Excel 台账', pickDoc: '选择 Word/PDF 文件',
             normPreview: '规整预览', normText: '文本预览',
@@ -2074,6 +2236,11 @@ export function apply(ctx) {
             allCats: 'All categories', allStatus: 'All states',
             batchApprove: 'Approve all', reportRate: 'Reported',
             batchFailed: 'Failed:',
+            charts: 'Charts', chartDept: 'By dept & done rate',
+            chartCat: 'By category', chartTrend: 'On-time trend',
+            chartCal: 'Due calendar', chartTotal: 'Total',
+            chartRate: 'Done rate', chartDue: 'Due',
+            chartDoneOnTime: 'Done on time',
             importLedger: 'Ledger import', importDoc: 'File import',
             pickXlsx: 'Pick xlsx ledger', pickDoc: 'Pick Word/PDF',
             normPreview: 'Normalized preview', normText: 'Text preview',
