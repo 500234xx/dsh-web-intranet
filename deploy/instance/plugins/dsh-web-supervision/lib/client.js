@@ -2873,7 +2873,9 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
   const curCat = categories.find((c) => c.id === Number(form.category_id));
   const cols = curCat?.config?.columns || BUILTIN_FIELDS;
+  const req = curCat?.config?.required || [];
   const show = (label) => cols.includes(label);
+  const star = (label) => req.includes(label) ? " *" : "";
   (0, import_react.useEffect)(() => {
     api("/depts").then((b) => setDepts(b)).catch((e) => setErr(e.message));
   }, []);
@@ -2905,7 +2907,7 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: ST.drawer, "data-testid": "sup-drawer", children: [
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", { style: { marginTop: 0 }, children: t("createTask") }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("category"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", { style: ST.input, value: form.category_id, onChange: set("category_id"), children: categories.map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: c.id, children: c.name }, c.id)) }) }),
-    show("\u4EA4\u529E\u65F6\u95F4") && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("assignDate"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "date", style: ST.input, value: form.assign_date, onChange: set("assign_date") }) }),
+    show("\u4EA4\u529E\u65F6\u95F4") && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("assignDate") + star("\u4EA4\u529E\u65F6\u95F4"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "date", style: ST.input, value: form.assign_date, onChange: set("assign_date") }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("title"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", { style: { ...ST.input, minHeight: 60 }, value: form.title, onChange: set("title") }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("dept"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", { style: ST.input, value: form.dept_id, onChange: pickDept, children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "", children: t("pickDept") }),
@@ -2917,7 +2919,8 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("issueLeader"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.issue_leader, onChange: set("issue_leader") }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("principal"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.principal, onChange: set("principal") }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("deadline"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "date", style: ST.input, value: form.deadline, onChange: set("deadline") }) }),
-    show("\u5907\u6CE8") && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("remark"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.remark, onChange: set("remark") }) }),
+    show("\u5B8C\u6210\u60C5\u51B5") && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("progress") + star("\u5B8C\u6210\u60C5\u51B5"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.progress, onChange: set("progress"), "data-testid": "sup-create-progress" }) }),
+    show("\u5907\u6CE8") && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("remark") + star("\u5907\u6CE8"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.remark, onChange: set("remark") }) }),
     err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12, marginBottom: 8 }, children: err }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 8 }, children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "primary", disabled: busy, onClick: submit, children: t("submit") }),
@@ -3848,6 +3851,7 @@ function apply(ctx) {
       executor: "\u6267\u884C\u4EBA",
       deadline: "\u5B8C\u6210\u65F6\u9650",
       remark: "\u5907\u6CE8",
+      progress: "\u5B8C\u6210\u60C5\u51B5",
       submit: "\u63D0\u4EA4",
       cancel: "\u53D6\u6D88",
       needLogin: "\u9700\u8981\u5148\u767B\u5F55\u5E73\u53F0",
@@ -3924,6 +3928,7 @@ function apply(ctx) {
       executor: "Assignee",
       deadline: "Deadline",
       remark: "Note",
+      progress: "Progress",
       submit: "Submit",
       cancel: "Cancel",
       needLogin: "Platform sign-in required",

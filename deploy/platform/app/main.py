@@ -834,6 +834,8 @@ def _steps_valid(steps) -> str | None:
     if not isinstance(steps, list):
         return "steps must be a list"
     for s in steps:
+        if not isinstance(s, dict):
+            return "steps: step must be an object"
         if s.get("role") not in STEP_ROLES:
             return f"unknown step role: {s.get('role')}"
         if s.get("kind", "approve") not in ("approve", "read"):
@@ -841,8 +843,10 @@ def _steps_valid(steps) -> str | None:
     return None
 
 
-def _cat_config_valid(cfg: dict) -> str | None:
+def _cat_config_valid(cfg) -> str | None:
     """类别配置校验：字段/必填/来源/各环节步骤/周期合法才收。"""
+    if not isinstance(cfg, dict):
+        return "config must be an object"
     cols = cfg.get("columns") or []
     if not isinstance(cols, list) or any(
             c not in BUILTIN_FIELDS for c in cols):
@@ -857,16 +861,38 @@ def _cat_config_valid(cfg: dict) -> str | None:
         return f"sources: allowed are {TASK_SOURCES}"
     for stage in ("accept", "completion", "change"):
         sec = cfg.get(stage) or {}
+        if not isinstance(sec, dict):
+            return f"{stage} must be an object"
         err = _steps_valid(sec.get("steps") or [])
         if err:
             return f"{stage}.{err}"
-    periods = (cfg.get("report") or {}).get("periods") or []
+    comp = cfg.get("completion") or {}
+    if isinstance(comp, dict) and comp.get("score") and not any(
+            isinstance(s, dict) and
+            s.get("kind", "approve") == "approve"
+            for s in (comp.get("steps") or [])):
+        return "completion.score requires an approve step"
+    rep = cfg.get("report") or {}
+    if not isinstance(rep, dict):
+        return "report must be an object"
+    periods = rep.get("periods") or []
+    if not periods:
+        return "report.periods: at least one period required"
+    seen = set()
     for p in periods:
+        if not isinstance(p, dict):
+            return "report.periods: period must be an object"
         if p.get("period") not in PERIOD_KINDS:
             return f"report.periods: unknown period {p.get('period')}"
+        if p["period"] in seen:
+            return f"report.periods: duplicate period {p['period']}"
+        seen.add(p["period"])
+        hi = 7 if p["period"] == "weekly" else 31
         for k in ("gen_day", "due_day"):
-            if not isinstance(p.get(k), int) or not (1 <= p[k] <= 31):
-                return f"report.periods: {k} out of range"
+            if not isinstance(p.get(k), int) or not (1 <= p[k] <= hi):
+                return f"report.periods: {k} out of range 1..{hi}"
+        if p["due_day"] < p["gen_day"]:
+            return "report.periods: due_day before gen_day"
         err = _steps_valid(p.get("steps") or [])
         if err:
             return f"report.periods.{err}"
@@ -903,7 +929,10 @@ async def sup_create_category(request: Request):
         "sources": ["manual"],
         "classify": [],
         "accept": {"steps": []},
-        "report": {"periods": []},
+        "report": {"periods": [
+            {"period": "weekly", "gen_day": 1, "due_day": 5,
+             "steps": []},
+        ]},
         "completion": {"steps": [], "score": False},
         "change": {"steps": []},
     }
@@ -1104,7 +1133,8 @@ def sup_task_detail(task_id: int, request: Request):
             )
             held_by = active["approver"] if active else None
         return {
-            "id": rep["id"], "period_start": rep["period_start"],
+            "id": rep["id"], "period_kind": rep["period_kind"],
+            "period_start": rep["period_start"],
             "period_end": rep["period_end"], "status": rep["status"],
             "late": rep["late"], "held_by": held_by,
             "report_status": rep["report_status"],
@@ -1115,7 +1145,7 @@ def sup_task_detail(task_id: int, request: Request):
             "submitted_at": rep["submitted_at"],
         }
 
-    open_reps = [
+    open_reports = [
         _rep_out(rp) for rp in reps if rp["status"] in ("open", "flow")
     ]
     current = _rep_out(reps[-1]) if reps else None
@@ -1146,7 +1176,7 @@ def sup_task_detail(task_id: int, request: Request):
         **_task_out(r, {}),
         "steps": [dict(s) for s in steps],
         "current_report": current,
-        "open_reports": open_reps,
+        "open_reports": open_reports,
         "held_by": held,
         "completion_score_required": bool(comp.get("score")),
     }
@@ -1164,9 +1194,9 @@ def sup_create_task(request: Request, body: dict):
     dept_id = body.get("dept_id")
     assign_date = (body.get("assign_date") or "").strip()
     deadline = (body.get("deadline") or "").strip()
-    if not (category_id and title and dept_id and assign_date and deadline):
+    if not (category_id and title and dept_id and deadline):
         return JSONResponse(
-            {"error": "category_id/title/dept_id/assign_date/deadline"
+            {"error": "category_id/title/dept_id/deadline"
                       " required"},
             400,
         )
@@ -1222,6 +1252,9 @@ def sup_create_task(request: Request, body: dict):
             if k and not fields.get(k):
                 return JSONResponse(
                     {"error": f"required by category: {f}"}, 400)
+        # 快照落实审批链：配置改动不影响在途任务
+        fields["accept_steps"] = json.dumps(
+            _stage_step_cfgs(cat_cfg, "accept"))
         seq = (
             conn.execute(
                 text(
@@ -1373,7 +1406,10 @@ async def sup_accept(task_id: int, request: Request):
             return JSONResponse(
                 {"error": "not the responsible dept admin"}, 403
             )
-        steps_cfg = _accept_chain(conn, task)
+        steps_cfg = (
+            json.loads(task["accept_steps"])
+            if task.get("accept_steps") else _accept_chain(conn, task)
+        )
         approve, reads, missing = _resolve_steps(task, steps_cfg)
         if missing:
             return JSONResponse(
@@ -1788,12 +1824,11 @@ def _period_current(kind: str, gen: int, due: int,
 
 
 def _report_cfg() -> list[dict]:
-    """启用类别的全部填报周期（生成日/截止日/审批链）。"""
+    """各类别的全部填报周期（生成日/截止日/审批链）。停用只挡
+    新建任务，在办任务继续按周期跑直到销项。"""
     with engine.connect() as conn:
         rows = conn.execute(
-            text(
-                "SELECT id, config FROM sup_categories WHERE enabled"
-            )
+            text("SELECT id, config FROM sup_categories")
         ).mappings().all()
     out = []
     for r in rows:
@@ -1984,7 +2019,11 @@ async def sup_report_submit(report_id: int, request: Request):
             return JSONResponse({"error": "report not open"}, 409)
         if task["executor"] != name:
             return JSONResponse({"error": "not the executor"}, 403)
-        steps_cfg = _report_chain(conn, task, r["period_kind"])
+        steps_cfg = (
+            json.loads(r["step_cfgs"])
+            if r["step_cfgs"]
+            else _report_chain(conn, task, r["period_kind"])
+        )
         approve, reads, missing = _resolve_steps(task, steps_cfg)
         if missing:
             return JSONResponse(

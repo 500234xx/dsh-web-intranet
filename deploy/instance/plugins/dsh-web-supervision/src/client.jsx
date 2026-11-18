@@ -149,10 +149,12 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
     const [err, setErr] = useState(null);
     const [busy, setBusy] = useState(false);
     const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
-    // 字段显隐随所选类别的 columns 配置（角色字段属流程不受限）
+    // 字段显隐/必填随所选类别配置（角色字段属流程不受限）
     const curCat = categories.find((c) => c.id === Number(form.category_id));
     const cols = curCat?.config?.columns || BUILTIN_FIELDS;
+    const req = curCat?.config?.required || [];
     const show = (label) => cols.includes(label);
+    const star = (label) => (req.includes(label) ? ' *' : '');
 
     useEffect(() => {
         api('/depts').then((b) => setDepts(b)).catch((e) => setErr(e.message));
@@ -184,7 +186,7 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
                     {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
             </Field>
-            {show('交办时间') && <Field label={t('assignDate')}><input type="date" style={ST.input} value={form.assign_date} onChange={set('assign_date')} /></Field>}
+            {show('交办时间') && <Field label={t('assignDate') + star('交办时间')}><input type="date" style={ST.input} value={form.assign_date} onChange={set('assign_date')} /></Field>}
             <Field label={t('title')}><textarea style={{ ...ST.input, minHeight: 60 }} value={form.title} onChange={set('title')} /></Field>
             <Field label={t('dept')}>
                 <select style={ST.input} value={form.dept_id} onChange={pickDept}>
@@ -198,7 +200,8 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
             <Field label={t('issueLeader')}><Input style={ST.input} value={form.issue_leader} onChange={set('issue_leader')} /></Field>
             <Field label={t('principal')}><Input style={ST.input} value={form.principal} onChange={set('principal')} /></Field>
             <Field label={t('deadline')}><input type="date" style={ST.input} value={form.deadline} onChange={set('deadline')} /></Field>
-            {show('备注') && <Field label={t('remark')}><Input style={ST.input} value={form.remark} onChange={set('remark')} /></Field>}
+            {show('完成情况') && <Field label={t('progress') + star('完成情况')}><Input style={ST.input} value={form.progress} onChange={set('progress')} data-testid="sup-create-progress" /></Field>}
+            {show('备注') && <Field label={t('remark') + star('备注')}><Input style={ST.input} value={form.remark} onChange={set('remark')} /></Field>}
             {err && <div style={{ color: '#cf222e', fontSize: 12, marginBottom: 8 }}>{err}</div>}
             <div style={{ display: 'flex', gap: 8 }}>
                 <Button variant="primary" disabled={busy} onClick={submit}>{t('submit')}</Button>
@@ -860,7 +863,7 @@ export function apply(ctx) {
             dept: '责任部门', pickDept: '选择部门', deptAdmin: '部门管理员',
             deptHead: '部门负责人', leadLeader: '牵头领导',
             issueLeader: '下达领导', principal: '主要负责人',
-            executor: '执行人', deadline: '完成时限', remark: '备注',
+            executor: '执行人', deadline: '完成时限', remark: '备注', progress: '完成情况',
             submit: '提交', cancel: '取消',
             needLogin: '需要先登录平台', loginPlatform: '登录平台',
             myTodos: '待办', todoFill: '待落实', todoApprove: '待审批',
@@ -893,7 +896,7 @@ export function apply(ctx) {
             dept: 'Department', pickDept: 'Pick…', deptAdmin: 'Dept admin',
             deptHead: 'Dept head', leadLeader: 'Lead',
             issueLeader: 'Issued by', principal: 'Principal',
-            executor: 'Assignee', deadline: 'Deadline', remark: 'Note',
+            executor: 'Assignee', deadline: 'Deadline', remark: 'Note', progress: 'Progress',
             submit: 'Submit', cancel: 'Cancel',
             needLogin: 'Platform sign-in required',
             loginPlatform: 'Sign in to platform',

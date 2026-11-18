@@ -266,6 +266,126 @@ def test_config_change_only_affects_new(org):
                     timeout=15).status_code == 200
 
 
+def test_config_validation_bounds(org):
+    """审查#62：畸形/越界配置全部 400 而不是 500。"""
+    si = _state["inspector"]
+
+    def _post(cfg, code):
+        return si.post(
+            f"{SUP}/categories",
+            json={"name": f"坏{code}", "code": code, "config": cfg},
+            timeout=15,
+        ).status_code
+
+    # weekly 的 gen_day 限 1..7；due_day 不早于 gen_day
+    bad = _cat_cfg()
+    bad["report"] = {"periods": [{
+        "period": "weekly", "gen_day": 9, "due_day": 5, "steps": []}]}
+    assert _post(bad, "BV1") == 400
+    bad["report"]["periods"][0].update({"gen_day": 5, "due_day": 1})
+    assert _post(bad, "BV2") == 400
+    # 重复 period kind
+    bad = _cat_cfg()
+    bad["report"]["periods"].append(
+        {"period": "weekly", "gen_day": 2, "due_day": 4, "steps": []})
+    assert _post(bad, "BV3") == 400
+    # 空 periods
+    bad = _cat_cfg()
+    bad["report"] = {"periods": []}
+    assert _post(bad, "BV4") == 400
+    # steps 元素非 dict → 400 而不是 500
+    bad = _cat_cfg()
+    bad["accept"] = {"steps": ["dept_head"]}
+    assert _post(bad, "BV5") == 400
+    # score 开了却没有审批步
+    bad = _cat_cfg()
+    bad["completion"] = {"steps": [], "score": True}
+    assert _post(bad, "BV6") == 400
+
+
+def test_inflight_accept_snapshot(org):
+    """审查#62：建单快照 accept 链——改配置后在途任务仍走旧链。"""
+    si = _state["inspector"]
+    cid = _state["cat_id"]
+    r = si.post(f"{SUP}/tasks", json={
+        "category_id": cid, "title": "S5 快照任务", "dept_id": org,
+        "assign_date": "2026-11-17", "deadline": "2026-12-31",
+    }, timeout=15)
+    assert r.status_code == 200, r.text
+    code = r.json()["code"]
+    sd = _bsession(DADMIN)
+    tid = next(t["id"] for t in sd.get(f"{SUP}/tasks", timeout=15)
+               .json()["tasks"] if t["code"] == code)
+    cfg = _cat_cfg()
+    cfg["accept"] = {"steps": [{"role": "issue_leader",
+                              "kind": "approve"}]}
+    assert si.patch(f"{SUP}/categories/{cid}",
+                    json={"config": cfg}, timeout=15).status_code == 200
+    try:
+        assert sd.post(f"{SUP}/tasks/{tid}/accept", json={
+            "executor": EXEC, "accept_criteria": "标准",
+            "deadline": "2026-12-31", "feedback_freq": "每周五",
+        }, timeout=15).status_code == 200
+        steps = _steps(sd, tid, "accept")
+        assert len(steps) == 1 and steps[0]["approver"] == DHEAD
+    finally:
+        assert si.patch(f"{SUP}/categories/{cid}",
+                        json={"config": _cat_cfg()},
+                        timeout=15).status_code == 200
+
+
+def test_multi_period_open_reports(org):
+    """审查#62：多周期同时 open——详情带出全部未结填报各自可提交。"""
+    si = _state["inspector"]
+    cid = _state["cat_id"]
+    cfg = _cat_cfg()
+    cfg["report"] = {"periods": [
+        {"period": "weekly", "gen_day": 1, "due_day": 5,
+         "steps": [{"role": "dept_head", "kind": "approve"}]},
+        {"period": "monthly", "gen_day": 16, "due_day": 25,
+         "steps": [{"role": "dept_head", "kind": "approve"}]},
+    ]}
+    assert si.patch(f"{SUP}/categories/{cid}",
+                    json={"config": cfg}, timeout=15).status_code == 200
+    try:
+        r = si.post(f"{SUP}/tasks", json={
+            "category_id": cid, "title": "S5 多周期任务", "dept_id": org,
+            "assign_date": "2026-11-16", "deadline": "2026-12-31",
+        }, timeout=15)
+        assert r.status_code == 200, r.text
+        code = r.json()["code"]
+        sd = _bsession(DADMIN)
+        tid = next(t["id"] for t in sd.get(f"{SUP}/tasks", timeout=15)
+                   .json()["tasks"] if t["code"] == code)
+        assert sd.post(f"{SUP}/tasks/{tid}/accept", json={
+            "executor": EXEC, "accept_criteria": "标准",
+            "deadline": "2026-12-31", "feedback_freq": "每周五",
+        }, timeout=15).status_code == 200
+        st = _steps(sd, tid, "accept")[0]
+        assert _bsession(DHEAD).post(
+            f"{SUP}/steps/{st['id']}", json={"action": "approve"},
+            timeout=15).status_code == 200
+        _state["admin"].post(f"{SUP}/_cycle",
+                             json={"date": MON}, timeout=15)
+        d = _detail(si, tid)
+        kinds = sorted(x["period_kind"] for x in d["open_reports"])
+        assert kinds == ["monthly", "weekly"], d["open_reports"]
+        se = _bsession(EXEC)
+        rep = next(x for x in d["open_reports"]
+                   if x["period_kind"] == "monthly")
+        assert se.post(f"{SUP}/reports/{rep['id']}/submit", json={
+            "report_status": "推进中", "progress_note": "进展",
+        }, timeout=15).status_code == 200
+        d2 = _detail(si, tid)
+        # 月报在审批中、周报仍 open 可填——两期并行互不吞
+        assert any(x["period_kind"] == "weekly" and
+                   x["status"] == "open" for x in d2["open_reports"])
+    finally:
+        assert si.patch(f"{SUP}/categories/{cid}",
+                        json={"config": _cat_cfg()},
+                        timeout=15).status_code == 200
+
+
 def test_disable_category(org):
     """停用 → 不能新建、历史任务仍可见。"""
     si = _state["inspector"]
