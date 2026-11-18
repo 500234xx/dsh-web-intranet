@@ -3425,13 +3425,7 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
   );
   const fillable = !multi ? detail.stage === "accept_fill" && (detail.dept_admin === me?.username || (me?.dept_admin_of || []).includes(detail.dept_id)) : fillLines.length > 0;
   const reportable = (rp) => rp.status === "open" && detail.executor === me?.username;
-<<<<<<< HEAD
   const noteLines = assistLines.filter((l) => l.mine);
-=======
-  const noteLines = assistLines.filter(
-    (l) => (me?.dept_admin_of || []).includes(l.dept_id)
-  );
->>>>>>> f0ffd28 (chore(S9): 重建前端打包产物)
   const changes = detail.changes || [];
   const changeLines = respLines.filter(
     (l) => l.status === "active" && l.executor === me?.username && !changes.some(
