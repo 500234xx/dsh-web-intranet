@@ -963,8 +963,11 @@ function TaskTable({ tasks, deptNames, me, t, onChanged, cat }) {
                     return r[c.key];
                 }, {
                     id: c.key, header: c.label,
-                    cell: c.key === 'title'
-                        ? (info) => {
+                    // 只有 title 自带 cell；其余列不定义——显式
+                    // undefined 会盖掉 tanstack 合并的默认
+                    // renderValue，列里会渲染成列头文字
+                    ...(c.key === 'title' && {
+                        cell: (info) => {
                             const tk = info.getValue();
                             return <>
                                 {tk.title}
@@ -978,8 +981,8 @@ function TaskTable({ tasks, deptNames, me, t, onChanged, cat }) {
                                         {t('notIncluded')}</span>
                                 )}
                             </>;
-                        }
-                        : undefined,
+                        },
+                    }),
                 })),
             // 自定义字段在任务表里也是列，值在 task.extra[key]
             ...customFields.map((f) =>

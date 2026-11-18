@@ -3935,27 +3935,32 @@ function TaskTable({ tasks, deptNames, me, t, onChanged, cat }) {
       }, {
         id: c.key,
         header: c.label,
-        cell: c.key === "title" ? (info) => {
-          const tk = info.getValue();
-          return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-            tk.title,
-            tk.included === false && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-              "span",
-              {
-                "data-testid": `sup-notinc-${tk.id}`,
-                style: {
-                  marginLeft: 6,
-                  fontSize: 11,
-                  color: "#cf222e",
-                  border: "1px solid #cf222e",
-                  borderRadius: 4,
-                  padding: "0 4px"
-                },
-                children: t("notIncluded")
-              }
-            )
-          ] });
-        } : void 0
+        // 只有 title 自带 cell；其余列不定义——显式
+        // undefined 会盖掉 tanstack 合并的默认
+        // renderValue，列里会渲染成列头文字
+        ...c.key === "title" && {
+          cell: (info) => {
+            const tk = info.getValue();
+            return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+              tk.title,
+              tk.included === false && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+                "span",
+                {
+                  "data-testid": `sup-notinc-${tk.id}`,
+                  style: {
+                    marginLeft: 6,
+                    fontSize: 11,
+                    color: "#cf222e",
+                    border: "1px solid #cf222e",
+                    borderRadius: 4,
+                    padding: "0 4px"
+                  },
+                  children: t("notIncluded")
+                }
+              )
+            ] });
+          }
+        }
       })),
       // 自定义字段在任务表里也是列，值在 task.extra[key]
       ...customFields.map((f) => col.accessor((r) => r.extra?.[f.key] ?? "", { id: `extra.${f.key}`, header: f.label }))
