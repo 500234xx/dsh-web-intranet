@@ -815,8 +815,6 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
             )}
             <StepChain steps={curComp} t={t} testid="sup-completion-steps" />
             {detail.score && <div>{t('score')}：{detail.score}</div>}
-            {!multi && fillable && <AcceptForm task={detail} line={respLines[0]} t={t}
-                onDone={() => { load(); onChanged(); }} />}
             {changes.length > 0 && (
                 <div data-testid="sup-changes" style={{ marginTop: 8 }}>
                     <b>{t('changeHistory')}</b>

@@ -42,5 +42,15 @@ def upgrade() -> None:
     )
 
 
+    # sup_steps.report_id 复用存 sup_changes.id——去掉
+    # 0005 建的指向 sup_reports 的外键（行内数据由 stage 区分）
+    op.drop_constraint(
+        "sup_steps_report_id_fkey", "sup_steps",
+        type_="foreignkey")
+
+
 def downgrade() -> None:
+    op.create_foreign_key(
+        "sup_steps_report_id_fkey", "sup_steps", "sup_reports",
+        ["report_id"], ["id"])
     op.drop_table("sup_changes")

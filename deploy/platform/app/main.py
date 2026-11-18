@@ -1449,7 +1449,8 @@ def sup_task_detail(task_id: int, request: Request):
                 (
                     s
                     for s in steps
-                    if s["report_id"] == rep["id"]
+                    if s["stage"] == "report"
+                    and s["report_id"] == rep["id"]
                     and s["status"] == "active"
                 ),
                 None,
@@ -2117,6 +2118,10 @@ async def sup_change_create(task_id: int, request: Request):
         if line["executor"] != name:
             return JSONResponse(
                 {"error": "only the line executor"}, 403)
+        # 任务生效（线在办、未归档）才允许申请
+        if line["status"] != "active" or task["stage"] == "archived":
+            return JSONResponse(
+                {"error": "line not active"}, 409)
         # 同线同时只准一个在途申请
         pending = conn.execute(
             text(
@@ -2128,6 +2133,17 @@ async def sup_change_create(task_id: int, request: Request):
         if pending:
             return JSONResponse(
                 {"error": "change already pending"}, 409)
+        # 先解析审批链再落库——缺审批人时不留无步骤的死申请
+        cfgs = _stage_step_cfgs(
+            _cat_config(conn, task["category_id"]), "change")
+        approve, reads, missing = _resolve_steps(
+            _dept_ctx(conn, task, line), cfgs)
+        if missing:
+            return JSONResponse(
+                {"error": "approver roles unresolved: "
+                          + ", ".join(missing)},
+                400,
+            )
         ch_id = conn.execute(
             text(
                 "INSERT INTO sup_changes (task_id, dept_id,"
@@ -2142,16 +2158,6 @@ async def sup_change_create(task_id: int, request: Request):
                 "dl": new_deadline or None, "r": reason, "u": name,
             },
         ).scalar()
-        cfgs = _stage_step_cfgs(
-            _cat_config(conn, task["category_id"]), "change")
-        approve, reads, missing = _resolve_steps(
-            _dept_ctx(conn, task, line), cfgs)
-        if missing:
-            return JSONResponse(
-                {"error": "approver roles unresolved: "
-                          + ", ".join(missing)},
-                400,
-            )
         _insert_steps(conn, task_id, "change", ch_id, 1,
                       approve, "approve", dept_id=line["dept_id"])
         _insert_steps(conn, task_id, "change", ch_id, 1,
@@ -2857,6 +2863,7 @@ def sup_report_detail(report_id: int, request: Request):
         steps = conn.execute(
             text(
                 "SELECT * FROM sup_steps WHERE report_id = :r"
+                " AND stage = 'report'"
                 " ORDER BY round, step_no"
             ),
             {"r": report_id},

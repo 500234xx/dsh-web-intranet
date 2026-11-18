@@ -3745,18 +3745,6 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
       "\uFF1A",
       detail.score
     ] }),
-    !multi && fillable && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-      AcceptForm,
-      {
-        task: detail,
-        line: respLines[0],
-        t,
-        onDone: () => {
-          load();
-          onChanged();
-        }
-      }
-    ),
     changes.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-changes", style: { marginTop: 8 }, children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: t("changeHistory") }),
       changes.map((c) => {
