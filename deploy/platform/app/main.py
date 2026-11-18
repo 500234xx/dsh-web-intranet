@@ -1497,6 +1497,12 @@ def _finish_report(conn, report_id):
     if rep["report_status"] != "已完成" or task["stage"] != "active":
         return
     cfg = _completion_cfg(conn, task)
+    conn.execute(
+        text(
+            "UPDATE sup_reports SET comp_cfgs = :c WHERE id = :i"
+        ),
+        {"c": json.dumps(cfg), "i": report_id},
+    )
     approvers, reads, _ = _resolve_steps(task, cfg["steps"])
     round_ = conn.execute(
         text(
@@ -1602,7 +1608,18 @@ async def sup_step_act(step_id: int, request: Request):
                         "n": step["step_no"],
                     },
                 ).first()
-                cfg = _completion_cfg(conn, task)
+                # 评分开关按开销项时的快照读——在途不随配置改动
+                snap = conn.execute(
+                    text(
+                        "SELECT comp_cfgs FROM sup_reports"
+                        " WHERE id = :i"
+                    ),
+                    {"i": step["report_id"]},
+                ).scalar()
+                cfg = (
+                    json.loads(snap) if snap
+                    else _completion_cfg(conn, task)
+                )
                 if score and not cfg["score"]:
                     return JSONResponse(
                         {"error": "score not enabled "

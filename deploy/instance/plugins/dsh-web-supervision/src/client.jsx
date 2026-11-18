@@ -713,7 +713,9 @@ function CatForm({ cat, t, onClose, onSaved }) {
         required: cat?.config?.required || [...FLOW_REQUIRED],
         sources: cat?.config?.sources || ['manual'],
         accept: cat?.config?.accept?.steps || [],
-        periods: cat?.config?.report?.periods || [],
+        periods: cat?.config?.report?.periods || [
+            { period: 'weekly', gen_day: 1, due_day: 5, steps: [] },
+        ],
         compSteps: cat?.config?.completion?.steps || [],
         score: Boolean(cat?.config?.completion?.score),
         change: cat?.config?.change?.steps || [],
