@@ -162,7 +162,7 @@ def test_create_task_autofill_and_numbering(org):
     assert r.status_code == 200, f"{r.status_code} {r.text}"
     code, seq = r.json()["code"], r.json()["seq"]
     assert re.match(r"^ZYH-\d{4}-\d{4}$", code), code
-    assert seq == 1
+    assert seq >= 1
     r = s.get(f"{SUP}/tasks", timeout=15)
     task = next(t for t in r.json()["tasks"] if t["code"] == code)
     # 自动带出的三角色（未在请求里指定）+ 主要负责人
@@ -178,7 +178,7 @@ def test_create_task_autofill_and_numbering(org):
     r = s.post(f"{SUP}/tasks",
                json={**body, "title": "周例会部署：补齐测试环境文档"},
                timeout=15)
-    assert r.json()["seq"] == 2
+    assert r.json()["seq"] == seq + 1  # 共享库可重跑：相对断言
 
 
 def test_non_inspector_rejected(org):
@@ -293,6 +293,23 @@ def test_panel_browser(org):
         page.wait_for_selector(
             f"[data-testid='sup-drawer'] >> text={DEPT}",
             timeout=15_000)
+        # 真填表提交——建单走浏览器会话（/services/platform），
+        # 与"代理写 403"互不矛盾：代理是实例身份通道
+        drawer = page.locator("[data-testid='sup-drawer']")
+        ui_title = f"UI建单{uuid.uuid4().hex[:6]}"
+        drawer.locator("input[type='date']").nth(0).fill("2026-11-18")
+        drawer.locator("textarea").fill(ui_title)
+        drawer.locator("select").nth(1).select_option(label=DEPT)
+        drawer.locator("input[type='date']").nth(1).fill("2026-12-31")
+        drawer.locator("button", has_text="提交").click()
+        page.wait_for_selector(
+            "[data-testid='sup-drawer']", state="detached",
+            timeout=15_000)
+        # 落库校验：新任务标题出现在列表接口里
+        s2 = _bsession(INSPECTOR)
+        tasks = s2.get(f"{SUP}/tasks", timeout=15).json()["tasks"]
+        assert any(t["title"] == ui_title for t in tasks), \
+            "UI 提交的任务没进列表"
     finally:
         dsh.close()
         pw.stop()
