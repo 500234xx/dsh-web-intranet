@@ -247,7 +247,7 @@ function ApproveBox({ step, t, onDone }) {
 function TaskDetail({ task, me, t, onChanged }) {
     const [detail, setDetail] = useState(null);
     const load = () => api(`/tasks/${task.id}`).then(setDetail).catch(() => {});
-    useEffect(load, [task.id]);
+    useEffect(() => { load(); }, [task.id]);
     if (!detail) return <div>{t('loading')}</div>;
     const steps = detail.steps || [];
     const lastRound = Math.max(0, ...steps.map((s) => s.round));

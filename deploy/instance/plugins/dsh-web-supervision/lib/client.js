@@ -2970,7 +2970,9 @@ function TaskDetail({ task, me, t, onChanged }) {
   const [detail, setDetail] = (0, import_react.useState)(null);
   const load = () => api(`/tasks/${task.id}`).then(setDetail).catch(() => {
   });
-  (0, import_react.useEffect)(load, [task.id]);
+  (0, import_react.useEffect)(() => {
+    load();
+  }, [task.id]);
   if (!detail) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { children: t("loading") });
   const steps = detail.steps || [];
   const lastRound = Math.max(0, ...steps.map((s) => s.round));
