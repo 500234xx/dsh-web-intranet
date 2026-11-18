@@ -789,6 +789,9 @@ def _task_visible(task, username: str, inspectors: set[str],
 def _task_out(task, cat_names: dict) -> dict:
     row = {f: getattr(task, f) for f in SUP_FIELDS}
     row["category_name"] = cat_names.get(task.category_id)
+    # 分类层级值/自定义字段值以 JSON 存列里
+    row["classify"] = json.loads(getattr(task, "classify", None) or "[]")
+    row["extra"] = json.loads(getattr(task, "extra", None) or "{}")
     return row
 
 
@@ -821,6 +824,10 @@ BUILTIN_FIELDS = (
 FLOW_REQUIRED = ("任务内容", "责任部门", "完成时限", "完成状态")
 TASK_SOURCES = ("upload", "sheet", "manual", "dept")
 PERIOD_KINDS = ("weekly", "monthly", "quarterly")
+# 自定义字段六型（S6）；人员=用户名、部门=部门名
+CUSTOM_FIELD_TYPES = ("text", "number", "date", "select", "user", "dept")
+# 特殊层级：值由内置字段带出，不自填（如"按责任部门分组"）
+LEVEL_FIELDS = ("dept",)
 # 字段名 → 建任务表单字段
 FIELD_FORM = {
     "交办时间": "assign_date", "任务内容": "title",
@@ -840,6 +847,44 @@ def _steps_valid(steps) -> str | None:
             return f"unknown step role: {s.get('role')}"
         if s.get("kind", "approve") not in ("approve", "read"):
             return f"unknown step kind: {s.get('kind')}"
+    return None
+
+
+def _levels_valid(levels) -> str | None:
+    if not isinstance(levels, list) or len(levels) > 3:
+        return "levels: 0 到 3 级"
+    for lv in levels:
+        if not isinstance(lv, dict) or not (
+                (lv.get("name") or "").strip()):
+            return "levels: 每级要有名称"
+        if lv.get("field") is not None \
+                and lv["field"] not in LEVEL_FIELDS:
+            return f"levels: unknown field {lv.get('field')}"
+    return None
+
+
+def _custom_fields_valid(fields) -> str | None:
+    if not isinstance(fields, list):
+        return "custom_fields must be a list"
+    keys = set()
+    for f in fields:
+        if not isinstance(f, dict):
+            return "custom_fields: field must be an object"
+        key = f.get("key") or ""
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,32}", key):
+            return f"custom_fields: bad key {key!r}"
+        if key in keys:
+            return f"custom_fields: duplicate key {key}"
+        keys.add(key)
+        if f.get("type") not in CUSTOM_FIELD_TYPES:
+            return f"custom_fields: bad type {f.get('type')}"
+        if not (f.get("label") or "").strip():
+            return f"custom_fields: {key} needs label"
+        if f["type"] == "select":
+            opts = f.get("options")
+            if not isinstance(opts, list) \
+                    or not all(isinstance(o, str) and o for o in opts):
+                return f"custom_fields: {key} select needs options"
     return None
 
 
@@ -896,6 +941,12 @@ def _cat_config_valid(cfg) -> str | None:
         err = _steps_valid(p.get("steps") or [])
         if err:
             return f"report.periods.{err}"
+    err = _levels_valid(cfg.get("levels") or [])
+    if err:
+        return err
+    err = _custom_fields_valid(cfg.get("custom_fields") or [])
+    if err:
+        return err
     return None
 
 
@@ -928,6 +979,8 @@ async def sup_create_category(request: Request):
         "required": list(FLOW_REQUIRED),
         "sources": ["manual"],
         "classify": [],
+        "levels": [],
+        "custom_fields": [],
         "accept": {"steps": []},
         "report": {"periods": [
             {"period": "weekly", "gen_day": 1, "due_day": 5,
@@ -1208,6 +1261,35 @@ def sup_task_detail(task_id: int, request: Request):
     }
 
 
+def _extra_value_bad(fd, v, dept_names) -> str | None:
+    """自定义字段值校验；user 型返回 "user" 由调用方查名单。"""
+    t = fd["type"]
+    if t == "text":
+        return None if isinstance(v, str) else "not a string"
+    if t == "number":
+        if isinstance(v, bool):
+            return "not a number"
+        try:
+            float(v)
+        except (TypeError, ValueError):
+            return "not a number"
+        return None
+    if t == "date":
+        return (
+            None if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(v))
+            else "not a date"
+        )
+    if t == "select":
+        return (
+            None if v in (fd.get("options") or []) else "not in options"
+        )
+    if t == "dept":
+        return None if v in dept_names else "unknown dept"
+    if t == "user":
+        return "user"
+    return "bad type"
+
+
 def sup_create_task(request: Request, body: dict):
     """手工新建任务：督办专责专属（只认 browser 会话，与审批一致）。
     选定责任部门后部门管理员/负责人/分管领导自动带出（可改）；
@@ -1281,6 +1363,54 @@ def sup_create_task(request: Request, body: dict):
         # 快照落实审批链：配置改动不影响在途任务
         fields["accept_steps"] = json.dumps(
             _stage_step_cfgs(cat_cfg, "accept"))
+        # 分类层级：值与 config.levels 位置对齐；field:"dept" 级
+        # 由责任部门自动带出（S6）
+        levels_cfg = cat_cfg.get("levels") or []
+        raw_cl = body.get("classify") or []
+        if not isinstance(raw_cl, list) \
+                or len(raw_cl) > len(levels_cfg):
+            return JSONResponse(
+                {"error": "classify: 超出类别层级数"}, 400)
+        classify = ["" if v is None else str(v) for v in raw_cl]
+        classify += [""] * (len(levels_cfg) - len(classify))
+        for i, lv in enumerate(levels_cfg):
+            if lv.get("field") == "dept":
+                classify[i] = dept["name"]
+        fields["classify"] = json.dumps(classify, ensure_ascii=False)
+        # 自定义字段：只收声明过的 key，按类型校验值（S6）
+        cf_defs = {
+            f["key"]: f
+            for f in (cat_cfg.get("custom_fields") or [])
+        }
+        extra_in = body.get("extra") or {}
+        if not isinstance(extra_in, dict):
+            return JSONResponse({"error": "extra must be an object"}, 400)
+        extra = {}
+        directory = None
+        dept_names = {d["name"] for d in org["departments"]}
+        for k, v in extra_in.items():
+            fd = cf_defs.get(k)
+            if not fd:
+                return JSONResponse(
+                    {"error": f"extra: unknown field {k}"}, 400)
+            if v is None or v == "":
+                continue
+            bad = _extra_value_bad(fd, v, dept_names)
+            if bad == "user":
+                if directory is None:
+                    directory = _users_directory() or {}
+                if not directory.get(v):
+                    return JSONResponse(
+                        {"error": f"extra: unknown user {v}"}, 400)
+            elif bad:
+                return JSONResponse(
+                    {"error": f"extra: {k} {bad}"}, 400)
+            extra[k] = v
+        for k, fd in cf_defs.items():
+            if fd.get("required") and k not in extra:
+                return JSONResponse(
+                    {"error": f"extra: {k} required"}, 400)
+        fields["extra"] = json.dumps(extra, ensure_ascii=False)
         seq = (
             conn.execute(
                 text(

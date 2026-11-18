@@ -64,6 +64,27 @@ const REPORT_STATE_NAMES = {
 
 const SCORE_OPTIONS = ['优秀', '良好', '合格', '未完成'];
 
+// 自定义字段六型（S6）
+const CUSTOM_TYPE_NAMES = {
+    text: '文本', number: '数字', date: '日期',
+    select: '单选', user: '人员', dept: '部门',
+};
+const CUSTOM_TYPES = Object.keys(CUSTOM_TYPE_NAMES);
+
+// 层级 i 的分组值：field:"dept" 级按责任部门，否则取任务存的分类值
+function levelValue(task, lv, i, deptNames) {
+    if (lv.field === 'dept') return deptNames[task.dept_id] || '';
+    return (task.classify && task.classify[i]) || '';
+}
+
+// 筛选匹配：select/dept/user 全等，text 含子串，number/date 全等
+function matchCustom(fd, actual, want) {
+    if (!want) return true;
+    const v = actual == null ? '' : String(actual);
+    if (fd.type === 'text') return v.includes(want);
+    return v === want;
+}
+
 const STEP_ROLE_NAMES = {
     dept_head: '部门负责人',
     lead_leader: '牵头领导',
@@ -148,6 +169,9 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
     });
     const [err, setErr] = useState(null);
     const [busy, setBusy] = useState(false);
+    const [classify, setClassify] = useState({});
+    const [extra, setExtra] = useState({});
+    const [org, setOrg] = useState(null);
     const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
     // 字段显隐/必填随所选类别配置（角色字段属流程不受限）
     const curCat = categories.find((c) => c.id === Number(form.category_id));
@@ -155,10 +179,28 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
     const req = curCat?.config?.required || [];
     const show = (label) => cols.includes(label);
     const star = (label) => (req.includes(label) ? ' *' : '');
+    const levels = curCat?.config?.levels || [];
+    const cfields = curCat?.config?.custom_fields || [];
 
     useEffect(() => {
         api('/depts').then((b) => setDepts(b)).catch((e) => setErr(e.message));
+        // 人员型自定义字段的候选名单（登录即可查组织）
+        fetch('/services/platform/api/org', { credentials: 'same-origin' })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((b) => b && setOrg(b)).catch(() => {});
     }, []);
+    const deptNames = Object.fromEntries(
+        (depts?.departments || []).map((d) => [d.id, d.name]));
+    const orgUsers = (() => {
+        const s = new Set();
+        for (const d of org?.departments || []) {
+            for (const u of d.members || []) s.add(u);
+            for (const u of Object.values(d.roles || {})) if (u) s.add(u);
+        }
+        if (org?.principal) s.add(org.principal);
+        for (const u of org?.inspectors || []) s.add(u);
+        return [...s].sort();
+    })();
     const pickDept = (e) => {
         const id = Number(e.target.value);
         const d = (depts?.departments || []).find((x) => x.id === id);
@@ -174,7 +216,21 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
     const submit = async () => {
         setBusy(true); setErr(null);
         try {
-            await api('/tasks', { method: 'POST', body: JSON.stringify(form) });
+            const body = { ...form };
+            if (levels.length) {
+                // classify 与 levels 位置对齐；field:"dept" 级由后端
+                // 按责任部门带出，这里只收自填级
+                body.classify = levels.map(
+                    (lv, i) => (lv.field ? '' : (classify[i] || '')));
+            }
+            const ex = {};
+            for (const fd of cfields) {
+                if (extra[fd.key] !== '' && extra[fd.key] != null) {
+                    ex[fd.key] = extra[fd.key];
+                }
+            }
+            if (Object.keys(ex).length) body.extra = ex;
+            await api('/tasks', { method: 'POST', body: JSON.stringify(body) });
             onCreated();
         } catch (e) { setErr(e.message); } finally { setBusy(false); }
     };
@@ -202,6 +258,20 @@ function CreateDrawer({ t, categories, onClose, onCreated }) {
             <Field label={t('deadline')}><input type="date" style={ST.input} value={form.deadline} onChange={set('deadline')} /></Field>
             {show('完成情况') && <Field label={t('progress') + star('完成情况')}><Input style={ST.input} value={form.progress} onChange={set('progress')} data-testid="sup-create-progress" /></Field>}
             {show('备注') && <Field label={t('remark') + star('备注')}><Input style={ST.input} value={form.remark} onChange={set('remark')} /></Field>}
+            {levels.map((lv, i) => !lv.field && (
+                <Field key={i} label={lv.name}>
+                    <Input style={ST.input} value={classify[i] || ''}
+                        data-testid={`sup-cl-${i}`}
+                        onChange={(e) => setClassify({ ...classify, [i]: e.target.value })} />
+                </Field>
+            ))}
+            {cfields.map((fd) => (
+                <Field key={fd.key} label={fd.label + (fd.required ? ' *' : '')}>
+                    <CustomInput fd={fd} value={extra[fd.key] || ''} deptNames={deptNames}
+                        orgUsers={orgUsers} testid={`sup-x-${fd.key}`}
+                        onChange={(v) => setExtra({ ...extra, [fd.key]: v })} />
+                </Field>
+            ))}
             {err && <div style={{ color: '#cf222e', fontSize: 12, marginBottom: 8 }}>{err}</div>}
             <div style={{ display: 'flex', gap: 8 }}>
                 <Button variant="primary" disabled={busy} onClick={submit}>{t('submit')}</Button>
@@ -369,7 +439,7 @@ function StepChain({ steps, t, testid }) {
     );
 }
 
-function TaskDetail({ task, me, t, onChanged }) {
+function TaskDetail({ task, me, t, cat, onChanged }) {
     const [detail, setDetail] = useState(null);
     const load = () => api(`/tasks/${task.id}`).then(setDetail).catch(() => {});
     useEffect(() => { load(); }, [task.id]);
@@ -439,6 +509,20 @@ function TaskDetail({ task, me, t, onChanged }) {
                 {t('executor')}：{detail.executor || '—'} · {t('feedbackFreq')}：{detail.feedback_freq || '—'}
             </div>
             {detail.accept_criteria && <div>{t('acceptCriteria')}：{detail.accept_criteria}</div>}
+            {(cat?.config?.levels || []).length > 0 && detail.classify && (
+                <div data-testid="sup-classify">
+                    {(cat.config.levels).map((lv, i) => (
+                        <span key={i}>{lv.name}：{detail.classify[i] || '—'}{i < cat.config.levels.length - 1 ? ' · ' : ''}</span>
+                    ))}
+                </div>
+            )}
+            {(cat?.config?.custom_fields || []).length > 0 && (
+                <div data-testid="sup-extra">
+                    {cat.config.custom_fields.map((fd) => (
+                        <span key={fd.key}>{fd.label}：{detail.extra?.[fd.key] ?? '—'}　</span>
+                    ))}
+                </div>
+            )}
             <div>{t('created')}：{detail.created_by} {detail.created_at}</div>
             <StepChain steps={curAccept} t={t} testid="sup-steps" />
             {repRounds.map(({ rep: rp, cur }) => (
@@ -484,18 +568,90 @@ function TaskDetail({ task, me, t, onChanged }) {
     );
 }
 
-function TaskTable({ tasks, deptNames, me, t, onChanged, shownFields }) {
+// 把任务按 levels 配置分组：返回扁平行列表（组头行 + 任务行），
+// collapsed 集合里的路径不展开。无分类值归入（未分类）。
+function buildGroupRows(tasks, levels, deptNames, collapsed) {
+    const rows = [];
+    const walk = (list, depth, path) => {
+        if (depth >= levels.length) {
+            for (const tk of list) rows.push({ kind: 't', task: tk, depth });
+            return;
+        }
+        const lv = levels[depth];
+        const byVal = new Map();
+        for (const tk of list) {
+            const v = levelValue(tk, lv, depth, deptNames) || t('uncategorized');
+            if (!byVal.has(v)) byVal.set(v, []);
+            byVal.get(v).push(tk);
+        }
+        for (const [v, items] of byVal) {
+            const key = [...path, v].join('\u0001');
+            rows.push({
+                kind: 'h', key, name: lv.name, value: v,
+                count: items.length, depth,
+            });
+            if (!collapsed.has(key)) walk(items, depth + 1, [...path, v]);
+        }
+    };
+    walk(tasks, 0, []);
+    return rows;
+}
+
+function TaskTable({ tasks, deptNames, me, t, onChanged, cat }) {
     const [open, setOpen] = useState(null);
+    const [collapsed, setCollapsed] = useState(new Set());
+    const shownFields = cat?.config?.columns;
+    const levels = cat?.config?.levels || [];
+    const customFields = cat?.config?.custom_fields || [];
     const col = createColumnHelper();
     const cols = shownFields
         ? COLUMNS.filter((c) => shownFields.includes(c.label))
         : COLUMNS;
     const columns = useMemo(
-        () => cols.map((c) =>
-            col.accessor((r) => (c.key === 'dept_name' ? deptNames[r.dept_id] || r.dept_id : r[c.key]), { id: c.key, header: c.label })),
-        [deptNames, shownFields],
+        () => [
+            ...cols.map((c) =>
+                col.accessor((r) => (c.key === 'dept_name' ? deptNames[r.dept_id] || r.dept_id : r[c.key]), { id: c.key, header: c.label })),
+            // 自定义字段在任务表里也是列，值在 task.extra[key]
+            ...customFields.map((f) =>
+                col.accessor((r) => r.extra?.[f.key] ?? '', { id: `extra.${f.key}`, header: f.label })),
+        ],
+        [deptNames, shownFields, customFields],
     );
     const table = useReactTable({ data: tasks, columns, getCoreRowModel: getCoreRowModel() });
+    const rowById = new Map(table.getRowModel().rows.map((r) => [r.original.id, r]));
+    const flat = levels.length === 0;
+    const rows = useMemo(
+        () => (flat ? tasks.map((tk) => ({ kind: 't', task: tk, depth: 0 }))
+                    : buildGroupRows(tasks, levels, deptNames, collapsed)),
+        [tasks, levels, deptNames, collapsed, flat],
+    );
+    const nCols = cols.length + customFields.length;
+    const taskRow = (tk, depth) => {
+        const row = rowById.get(tk.id);
+        if (!row) return null;
+        return (
+            <React.Fragment key={tk.id}>
+                <tr style={{ cursor: 'pointer' }} onClick={() => setOpen(open === tk.id ? null : tk.id)} data-testid={`sup-task-${tk.id}`}>
+                    {row.getVisibleCells().map((c, ci) => (
+                        <td key={c.id} style={{ ...ST.td, paddingLeft: ci === 0 ? 10 + depth * 16 : ST.td.paddingLeft }}>
+                            {flexRender(c.column.columnDef.cell ?? c.column.columnDef.header, c.getContext())}
+                        </td>
+                    ))}
+                </tr>
+                {open === tk.id && (
+                    <tr><td colSpan={nCols} style={{ ...ST.td, ...ST.detail }}>
+                        <TaskDetail task={tk} me={me} t={t} cat={cat}
+                            onChanged={() => { setOpen(tk.id); onChanged(); }} />
+                    </td></tr>
+                )}
+            </React.Fragment>
+        );
+    };
+    const toggle = (key) => {
+        const next = new Set(collapsed);
+        if (next.has(key)) next.delete(key); else next.add(key);
+        setCollapsed(next);
+    };
     return (
         <table style={ST.table}>
             <thead>
@@ -504,35 +660,122 @@ function TaskTable({ tasks, deptNames, me, t, onChanged, shownFields }) {
                 ))}
             </thead>
             <tbody>
-                {table.getRowModel().rows.map((row) => (
-                    <React.Fragment key={row.id}>
-                        <tr style={{ cursor: 'pointer' }} onClick={() => setOpen(open === row.original.id ? null : row.original.id)} data-testid={`sup-task-${row.original.id}`}>
-                            {row.getVisibleCells().map((c) => <td key={c.id} style={ST.td}>{flexRender(c.column.columnDef.cell ?? c.column.columnDef.header, c.getContext())}</td>)}
-                        </tr>
-                        {open === row.original.id && (
-                            <tr><td colSpan={cols.length} style={{ ...ST.td, ...ST.detail }}>
-                                <TaskDetail task={row.original} me={me} t={t}
-                                    onChanged={() => { setOpen(row.original.id); onChanged(); }} />
-                            </td></tr>
-                        )}
-                    </React.Fragment>
-                ))}
+                {rows.map((it) => it.kind === 'h' ? (
+                    <tr key={it.key} style={{ cursor: 'pointer', background: 'var(--bg-muted,#f6f8fa)' }}
+                        onClick={() => toggle(it.key)} data-testid={`sup-group-${it.key}`}>
+                        <td colSpan={nCols} style={{ ...ST.td, paddingLeft: 10 + it.depth * 16, fontWeight: 600 }}>
+                            {collapsed.has(it.key) ? '▸' : '▾'} {it.name}：{it.value}（{it.count}）
+                        </td>
+                    </tr>
+                ) : taskRow(it.task, it.depth))}
             </tbody>
         </table>
     );
 }
 
-function CategoryBlock({ cat, tasks, deptNames, me, t, onChanged }) {
+// 类别内筛选条：每个层级一个下拉（distinct 值），每个自定义字段
+// 按其类型给控件——全客户端过滤（台账量级 ~300，见 spec）
+function CatFilter({ cat, tasks, deptNames, orgUsers, t, lvF, exF, setLvF, setExF }) {
+    const levels = cat.config?.levels || [];
+    const cfields = cat.config?.custom_fields || [];
+    if (!levels.length && !cfields.length) return null;
+    return (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, padding: '0 12px 8px', alignItems: 'center' }}
+            data-testid="sup-filter">
+            {levels.map((lv, i) => {
+                const vals = [...new Set(tasks.map(
+                    (tk) => levelValue(tk, lv, i, deptNames) || t('uncategorized')))].sort();
+                return (
+                    <select key={i} style={{ ...ST.input, width: 'auto' }} value={lvF[i] || ''}
+                        onChange={(e) => setLvF({ ...lvF, [i]: e.target.value })}
+                        data-testid={`sup-filter-lv${i}`}>
+                        <option value="">{lv.name}</option>
+                        {vals.map((v) => <option key={v} value={v}>{v}</option>)}
+                    </select>
+                );
+            })}
+            {cfields.map((fd) => (
+                <CustomInput key={fd.key} fd={fd} value={exF[fd.key] || ''}
+                    deptNames={deptNames} orgUsers={orgUsers} filter
+                    onChange={(v) => setExF({ ...exF, [fd.key]: v })} />
+            ))}
+        </div>
+    );
+}
+
+// 自定义字段的输入控件（建单/筛选用同一个）：按类型渲染
+function CustomInput({ fd, value, onChange, deptNames, orgUsers, filter, testid }) {
+    const base = { ...ST.input, width: filter ? 'auto' : '100%' };
+    const tid = testid || `sup-f-${fd.key}`;
+    if (fd.type === 'select') {
+        return (
+            <select style={base} value={value} data-testid={tid}
+                onChange={(e) => onChange(e.target.value)}>
+                <option value="">{fd.label}</option>
+                {(fd.options || []).map((o) => <option key={o} value={o}>{o}</option>)}
+            </select>
+        );
+    }
+    if (fd.type === 'dept') {
+        const names = Object.values(deptNames).sort();
+        return (
+            <select style={base} value={value} data-testid={tid}
+                onChange={(e) => onChange(e.target.value)}>
+                <option value="">{fd.label}</option>
+                {names.map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+        );
+    }
+    if (fd.type === 'user') {
+        return (
+            <select style={base} value={value} data-testid={tid}
+                onChange={(e) => onChange(e.target.value)}>
+                <option value="">{fd.label}</option>
+                {orgUsers.map((u) => <option key={u} value={u}>{u}</option>)}
+            </select>
+        );
+    }
+    const type = fd.type === 'number' ? 'number' : fd.type === 'date' ? 'date' : 'text';
+    return (
+        <input style={base} type={type} placeholder={fd.label} value={value}
+            data-testid={tid} onChange={(e) => onChange(e.target.value)} />
+    );
+}
+
+function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, onChanged }) {
     const [folded, setFolded] = useState(false);
+    const [lvF, setLvF] = useState({});
+    const [exF, setExF] = useState({});
+    const levels = cat.config?.levels || [];
+    const cfields = cat.config?.custom_fields || [];
+    const cfByKey = Object.fromEntries(cfields.map((f) => [f.key, f]));
+    const filtered = tasks.filter((tk) => {
+        for (const [i, v] of Object.entries(lvF)) {
+            if (!v) continue;
+            const actual = levelValue(tk, levels[i], Number(i), deptNames) || t('uncategorized');
+            if (actual !== v) return false;
+        }
+        for (const [k, v] of Object.entries(exF)) {
+            const fd = cfByKey[k];
+            if (fd && !matchCustom(fd, tk.extra?.[k], v)) return false;
+        }
+        return true;
+    });
     return (
         <div style={ST.block} data-testid={`sup-cat-${cat.id}`}>
             <div style={ST.blockHead} onClick={() => setFolded(!folded)}>
                 <span>{folded ? '▸' : '▾'}</span>
                 <span>{cat.name}</span>
-                <span style={{ color: 'var(--fg-muted,#888)', fontWeight: 400 }}>({tasks.length})</span>
+                <span style={{ color: 'var(--fg-muted,#888)', fontWeight: 400 }}>({filtered.length}/{tasks.length})</span>
             </div>
-            {!folded && <TaskTable tasks={tasks} deptNames={deptNames} me={me} t={t} onChanged={onChanged}
-                shownFields={cat.config?.columns} />}
+            {!folded && (
+                <>
+                    <CatFilter cat={cat} tasks={tasks} deptNames={deptNames} orgUsers={orgUsers}
+                        t={t} lvF={lvF} exF={exF} setLvF={setLvF} setExF={setExF} />
+                    <TaskTable tasks={filtered} deptNames={deptNames} me={me} t={t}
+                        cat={cat} onChanged={onChanged} />
+                </>
+            )}
         </div>
     );
 }
@@ -543,6 +786,7 @@ function Panel({ t }) {
     const [todos, setTodos] = useState(null);
     const [me, setMe] = useState(null);
     const [deptNames, setDeptNames] = useState({});
+    const [orgUsers, setOrgUsers] = useState([]);
     const [drawer, setDrawer] = useState(false);
     const [catAdmin, setCatAdmin] = useState(false);
     const [login, setLogin] = useState(null);
@@ -553,12 +797,22 @@ function Panel({ t }) {
         api('/todos').then((b) => setTodos(b.todos)).catch(() => {});
     };
     useEffect(load, []);
-    // 部门名展示：走插件宿主代理（实例令牌），不要求用户先有平台会话
+    // 部门名展示 + 人员型自定义字段候选：走插件宿主代理（实例令牌），
+    // 不要求用户先有平台会话
     useEffect(() => {
         fetch('api/dsh-web-supervision/org', { credentials: 'same-origin' })
             .then((r) => (r.ok ? r.json() : null))
             .then((b) => {
-                if (b) setDeptNames(Object.fromEntries((b.departments || []).map((d) => [d.id, d.name])));
+                if (!b) return;
+                setDeptNames(Object.fromEntries((b.departments || []).map((d) => [d.id, d.name])));
+                const users = new Set();
+                for (const d of b.departments || []) {
+                    for (const u of d.members || []) users.add(u);
+                    for (const u of Object.values(d.roles || {})) if (u) users.add(u);
+                }
+                if (b.principal) users.add(b.principal);
+                for (const u of b.inspectors || []) users.add(u);
+                setOrgUsers([...users].sort());
             })
             .catch(() => {});
     }, [tasks]);
@@ -604,7 +858,7 @@ function Panel({ t }) {
                 </div>
             )}
             {cats.map((c) => (
-                <CategoryBlock key={c.id} cat={c} deptNames={deptNames} me={me} t={t}
+                <CategoryBlock key={c.id} cat={c} deptNames={deptNames} orgUsers={orgUsers} me={me} t={t}
                     tasks={tasks.filter((x) => x.category_id === c.id)}
                     onChanged={load} />
             ))}
@@ -702,6 +956,84 @@ function PeriodsEditor({ periods, onChange, t }) {
     );
 }
 
+// 分类层级编辑器：0-3 级，每级名字 + 取值方式（自填分类值 / 按责任部门）
+function LevelsEditor({ levels, onChange, t }) {
+    const setLv = (i, k, v) =>
+        onChange(levels.map((lv, x) => (x === i ? { ...lv, [k]: v } : lv)));
+    return (
+        <div data-testid="sup-levels-editor">
+            {levels.map((lv, i) => (
+                <div key={i} style={{ display: 'flex', gap: 4, marginBottom: 4, alignItems: 'center' }}>
+                    <span style={{ fontSize: 12, color: 'var(--fg-muted,#666)' }}>{i + 1}.</span>
+                    <input style={ST.input} value={lv.name || ''} placeholder={t('levelNamePh')}
+                        data-testid={`sup-lv-name-${i}`}
+                        onChange={(e) => setLv(i, 'name', e.target.value)} />
+                    <select style={{ ...ST.input, width: 130 }} value={lv.field || ''}
+                        data-testid={`sup-lv-field-${i}`}
+                        onChange={(e) => setLv(i, 'field', e.target.value || undefined)}>
+                        <option value="">{t('levelCustom')}</option>
+                        <option value="dept">{t('levelDept')}</option>
+                    </select>
+                    <button style={ST.btn}
+                        onClick={() => onChange(levels.filter((_, x) => x !== i))}>✕</button>
+                </div>
+            ))}
+            {levels.length < 3 && (
+                <button style={ST.btn} data-testid="sup-add-level"
+                    onClick={() => onChange([...levels, { name: '' }])}>
+                    {t('addLevel')}
+                </button>)}
+        </div>
+    );
+}
+
+// 自定义字段编辑器：key / 名称 / 类型（单选要给选项）/ 必填
+let cfSeq = 1;
+function CustomFieldsEditor({ fields, onChange, t }) {
+    const setF = (i, k, v) =>
+        onChange(fields.map((f, x) => (x === i ? { ...f, [k]: v } : f)));
+    return (
+        <div data-testid="sup-cf-editor">
+            {fields.map((f, i) => (
+                <div key={i} style={{ border: '1px solid var(--border-color,#e1e4e8)', borderRadius: 6, padding: 6, marginBottom: 6 }}>
+                    <div style={{ display: 'flex', gap: 4, marginBottom: 4, alignItems: 'center' }}>
+                        <input style={{ ...ST.input, width: 100 }} value={f.key} placeholder="key"
+                            data-testid={`sup-cf-key-${i}`}
+                            onChange={(e) => setF(i, 'key', e.target.value)} />
+                        <input style={ST.input} value={f.label} placeholder={t('cfLabelPh')}
+                            data-testid={`sup-cf-label-${i}`}
+                            onChange={(e) => setF(i, 'label', e.target.value)} />
+                        <select style={{ ...ST.input, width: 80 }} value={f.type}
+                            data-testid={`sup-cf-type-${i}`}
+                            onChange={(e) => setF(i, 'type', e.target.value)}>
+                            {CUSTOM_TYPES.map((ty) => (
+                                <option key={ty} value={ty}>{CUSTOM_TYPE_NAMES[ty]}</option>))}
+                        </select>
+                        <label style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+                            <input type="checkbox" checked={Boolean(f.required)}
+                                onChange={(e) => setF(i, 'required', e.target.checked)} />
+                            {' '}{t('cfRequired')}
+                        </label>
+                        <button style={ST.btn}
+                            onClick={() => onChange(fields.filter((_, x) => x !== i))}>✕</button>
+                    </div>
+                    {f.type === 'select' && (
+                        <input style={ST.input} placeholder={t('cfOptionsPh')}
+                            value={(f.options || []).join('，')}
+                            data-testid={`sup-cf-opts-${i}`}
+                            onChange={(e) => setF(i, 'options',
+                                e.target.value.split(/[,，]/).map((s) => s.trim()).filter(Boolean))} />)}
+                </div>
+            ))}
+            <button style={ST.btn} data-testid="sup-add-cf"
+                onClick={() => onChange([...fields,
+                    { key: `cf${cfSeq++}`, label: '', type: 'text' }])}>
+                {t('addCustomField')}
+            </button>
+        </div>
+    );
+}
+
 function CatForm({ cat, t, onClose, onSaved }) {
     // cat 为 null → 新建；否则编辑
     const isNew = !cat;
@@ -712,6 +1044,8 @@ function CatForm({ cat, t, onClose, onSaved }) {
         columns: cat?.config?.columns || [...BUILTIN_FIELDS],
         required: cat?.config?.required || [...FLOW_REQUIRED],
         sources: cat?.config?.sources || ['manual'],
+        levels: cat?.config?.levels || [],
+        customFields: cat?.config?.custom_fields || [],
         accept: cat?.config?.accept?.steps || [],
         periods: cat?.config?.report?.periods || [
             { period: 'weekly', gen_day: 1, due_day: 5, steps: [] },
@@ -731,6 +1065,17 @@ function CatForm({ cat, t, onClose, onSaved }) {
             required: form.required.filter((f) => form.columns.includes(f)),
             sources: form.sources,
             classify: cat?.config?.classify || [],
+            levels: form.levels
+                .filter((lv) => (lv.name || '').trim())
+                .map((lv) => (lv.field ? { name: lv.name, field: lv.field } : { name: lv.name })),
+            custom_fields: form.customFields
+                .filter((f) => f.key.trim() && f.label.trim())
+                .map((f) => {
+                    const out = { key: f.key, label: f.label, type: f.type };
+                    if (f.type === 'select') out.options = f.options || [];
+                    if (f.required) out.required = true;
+                    return out;
+                }),
             accept: { steps: form.accept },
             report: { periods: form.periods },
             completion: { steps: form.compSteps, score: form.score },
@@ -798,6 +1143,12 @@ function CatForm({ cat, t, onClose, onSaved }) {
                             {' '}{v}
                         </label>))}
                 </div></Field>
+            <Field label={t('levelsCfg')}>
+                <LevelsEditor levels={form.levels}
+                    onChange={(l) => setForm({ ...form, levels: l })} t={t} /></Field>
+            <Field label={t('customFields')}>
+                <CustomFieldsEditor fields={form.customFields}
+                    onChange={(f) => setForm({ ...form, customFields: f })} t={t} /></Field>
             {STAGE_SECTIONS.map(([key, label]) => (
                 <Field key={key} label={`${t('stageCfg')}：${label}`}>
                     <StepsEditor steps={form[key === 'completion' ? 'compSteps' : key]}
@@ -857,6 +1208,10 @@ function PanelIcon() {
     return <span aria-hidden="true">督</span>;
 }
 
+// cordis 插件注入声明：模块级导出，列出本插件 apply 用到的服务名
+// （package.json 的 dsh.client.inject 声明的是依赖包，两者都要）
+export const inject = ['slots', 'locale'];
+
 export function apply(ctx) {
     ctx.locale.register(NS, {
         zh: {
@@ -891,6 +1246,14 @@ export function apply(ctx) {
             reportPeriods: '填报周期', scoreOn: '完成时评分',
             genDay: '生成日', dueDay: '截止日', addPeriod: '加周期',
             addStep: '加步骤', kindApprove: '审批', kindRead: '查阅',
+            levelsCfg: '分类层级', levelNamePh: '层级名称',
+            levelCustom: '自填分类值', levelDept: '按责任部门',
+            addLevel: '加层级', customFields: '自定义字段',
+            cfLabelPh: '显示名称', cfRequired: '必填',
+            cfOptionsPh: '选项，逗号分隔', addCustomField: '加字段',
+            ctText: '文本', ctNumber: '数字', ctDate: '日期',
+            ctSelect: '单选', ctUser: '人员', ctDept: '部门',
+            uncategorized: '未分类', filterLabel: '筛选',
         },
         en: {
             panel: 'Supervision', loading: 'Loading…', createTask: 'New task',
@@ -925,6 +1288,14 @@ export function apply(ctx) {
             reportPeriods: 'Report periods', scoreOn: 'Score on completion',
             genDay: 'Gen day', dueDay: 'Due day', addPeriod: 'Add period',
             addStep: 'Add step', kindApprove: 'Approve', kindRead: 'Read',
+            levelsCfg: 'Classify levels', levelNamePh: 'Level name',
+            levelCustom: 'Custom value', levelDept: 'By department',
+            addLevel: 'Add level', customFields: 'Custom fields',
+            cfLabelPh: 'Label', cfRequired: 'Required',
+            cfOptionsPh: 'Options, comma-separated', addCustomField: 'Add field',
+            ctText: 'Text', ctNumber: 'Number', ctDate: 'Date',
+            ctSelect: 'Select', ctUser: 'Person', ctDept: 'Dept',
+            uncategorized: 'Uncategorized', filterLabel: 'Filter',
         },
     });
     const t = ctx.locale.bind(NS);

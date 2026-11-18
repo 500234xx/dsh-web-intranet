@@ -22,6 +22,7 @@ SUP_CLICK = (
     ' [role="button"]:has-text("Supervision"),'
     ' a:has-text("Supervision"),'
     ' [class*=panelRow]:has-text("Supervision")'
+
 )
 
 
