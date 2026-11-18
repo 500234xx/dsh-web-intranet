@@ -3079,7 +3079,15 @@ def sup_directive_ack(directive_id: int, request: Request):
             {"u": name, "i": directive_id},
         )
         if r.rowcount == 0:
-            return JSONResponse({"error": "not found"}, 404)
+            # 已知晓或不存在——重复点击幂等放行；确实不存在
+            # 的 id 由下面存在性检查兜底
+            exists = conn.execute(
+                text(
+                    "SELECT 1 FROM sup_directives WHERE id = :i"),
+                {"i": directive_id},
+            ).first()
+            if not exists:
+                return JSONResponse({"error": "not found"}, 404)
     return {"ok": True}
 
 

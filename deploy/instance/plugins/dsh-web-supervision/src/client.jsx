@@ -705,9 +705,9 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
         ? directives[directives.length - 1] : null;
     const canDirect = me && (
         [detail.lead_leader, detail.issue_leader, detail.principal]
-            .includes(me.name)
+            .includes(me.username)
         || (detail.dept_lines || [])
-            .some((l) => l.lead_leader === me.name));
+            .some((l) => l.lead_leader === me.username));
     const repRounds = openReps.map((rp) => {
         const rs = steps.filter(
             (s) => s.stage === 'report' && s.report_id === rp.id);
@@ -845,6 +845,7 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
                                         testid={`sup-line-rep-steps-${rp.id}`} />
                                     {rp.status === 'open' && l.executor === me?.username && (
                                         <ReportForm report={rp} t={t}
+                                            directive={latestDir}
                                             onDone={() => { load(); onChanged(); }} />
                                     )}
                                 </div>
