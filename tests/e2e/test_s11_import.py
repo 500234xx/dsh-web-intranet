@@ -270,3 +270,39 @@ def test_instance_cannot_confirm(org):
     so = _bs(OUT)
     r = _upload(so, _state["cat_sheet"])
     assert r.status_code == 403
+
+
+@pytest.mark.parametrize("fname,expect", [
+    # 四份脱敏样例台账（tests/e2e/ledgers/，make_samples.py 生成）
+    ("sample1_标准台账.xlsx",
+     {"headers": ["序号", "任务内容", "责任部门", "完成时限", "进度%"],
+      "rows": 2}),
+    ("sample2_空首行.xlsx",
+     {"headers": ["编号", "工作事项", "责任单位", "完成期限", "进展情况"],
+      "rows": 2}),
+    ("sample3_多表含隐藏.xlsx",
+     {"headers": ["序号", "任务", "部门", "时限"], "rows": 1,
+      "sheets": 1}),
+    ("sample4_空行混合进度.xlsx",
+     {"headers": ["序号", "任务内容", "责任部门", "完成时限", "进度%"],
+      "rows": 2}),
+])
+def test_sample_ledgers(org, fname, expect):
+    """四份样例台账逐份上传规整：表头定位、空行跳过、隐藏
+    sheet 丢弃。"""
+    path = (__file__.rsplit("/", 1)[0] + "/ledgers/" + fname)
+    si = _state["insp"]
+    with open(path, "rb") as f:
+        data = f.read()
+    r = si.post(
+        f"{SUP}/imports",
+        files={"file": (fname, data,
+                        "application/vnd.openxmlformats-"
+                        "officedocument.spreadsheetml.sheet")},
+        data={"category_id": str(_state["cat_sheet"])}, timeout=20)
+    assert r.status_code == 200, f"{fname}: {r.status_code} {r.text}"
+    sheets = r.json()["sheets"]
+    assert len(sheets) == expect.get("sheets", 1)
+    sh = sheets[0]
+    assert sh["headers"] == expect["headers"]
+    assert len(sh["rows"]) == expect["rows"]
