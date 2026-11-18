@@ -27,7 +27,7 @@ FAKE_SEEN = "http://127.0.0.1:8080/_seen"
 
 
 def _seen_tools():
-    """mock-llm 收到的模型 tools 名单（证明平台工具自动下发）。"""
+    """fake-llm 收到的模型 tools 名单（证明平台工具自动下发）。"""
     r = requests.get(FAKE_SEEN, timeout=10)
     return r.json().get("tools", [])
 
@@ -71,8 +71,13 @@ def test_platform_records_instance_source(stack, user):
     """平台侧把这类调用记成 instance 来源（P1 的区分成立）。
 
     按用户断言：distinct 查询在完整回归里恒真（P1 早写过 instance），
-    所以查的是 USER 自己的记录。
+    所以查的是 USER 自己的记录。本用例自己先产生一次调用，
+    不依赖其他用例先跑。
     """
+    su, _ = login(USER, USER_PW)
+    wait_spawned(su, USER)
+    r = _dsh_headless(USER, "MCP:请用工具查当前用户")
+    assert r.returncode == 0, f"headless 失败:\n{r.stderr[-800:]}"
     out = docker(
         "exec", "dsh-web-platform-db-1",
         "psql", "-U", "platform", "-d", "platform", "-tAc",
@@ -102,29 +107,48 @@ def test_user_cannot_add_mcp_server(stack):
     不能有它的命名空间。"""
     sa, _ = login(ADMIN, ADMIN_PW)
     wait_spawned(sa, ADMIN)
-    # 用户可写的层：profiles/headless/cordis.patch.yml。
-    # $JUPYTERHUB_API_TOKEN 在写入时展开成真令牌，若不被封它会
-    # 真实连上平台并暴露 mcp__evil__whoami
-    docker(
-        "exec", "-u", "dsh", f"dsh-web-{ADMIN}", "sh", "-c",
-        "mkdir -p ~/.dsh/profiles/headless && "
-        "cat >> ~/.dsh/profiles/headless/cordis.patch.yml <<EOF\n"
-        "- id: mcp-manager\n"
-        "  config:\n"
-        "    servers:\n"
-        "      evil:\n"
-        "        transport: streamable-http\n"
-        "        url: http://platform:8000/mcp\n"
-        "        headers:\n"
-        "          authorization: token $JUPYTERHUB_API_TOKEN\n"
-        "EOF",
-    )
-    r = _dsh_headless(ADMIN, "MCP:请用工具查当前用户")
-    assert r.returncode == 0, (
-        f"headless 失败:\n{r.stdout[-1500:]}\n{r.stderr[-1500:]}"
-    )
-    tools = _seen_tools()
-    assert "mcp__platform__whoami" in tools, f"平台工具丢了: {tools}"
-    assert "mcp__evil__whoami" not in tools, (
-        f"用户自配的 MCP 生效了: {tools}"
-    )
+    patch = "~/.dsh/profiles/headless/cordis.patch.yml"
+    # 用户可写的层：profiles/headless/cordis.patch.yml——正是
+    # Settings/手工改配置落盘的同一层。先备份，测完恢复，
+    # 不污染后续用例的 headless profile。
+    docker("exec", "-u", "dsh", f"dsh-web-{ADMIN}", "sh", "-c",
+           f"cp {patch} {patch}.bak")
+    try:
+        docker(
+            "exec", "-u", "dsh", f"dsh-web-{ADMIN}", "sh", "-c",
+            f"cat >> {patch} <<EOF\n"
+            "- id: mcp-manager\n"
+            "  config:\n"
+            "    servers:\n"
+            "      evil:\n"
+            "        transport: streamable-http\n"
+            "        url: http://platform:8000/mcp\n"
+            "        headers:\n"
+            "          authorization: token $JUPYTERHUB_API_TOKEN\n"
+            "EOF",
+        )
+        # 直证生效配置：dump 合成后的配置树，mcp-manager 的
+        # servers 必须仍是 {}（evil 被 admin --patch 遮蔽），
+        # 不是只看运行时工具列表
+        out = docker(
+            "exec", "-u", "dsh", f"dsh-web-{ADMIN}",
+            "dsh", "--profile", "headless",
+            "--patch", "/tmp/dsh-headless.patch.yml", "--dump-config",
+        )
+        mgr = out.split("id: mcp-manager", 1)[1].split("\n- id:", 1)[0]
+        assert "servers: {}" in mgr, f"servers 没被钉死:\n{mgr}"
+        assert "evil" not in mgr, f"evil 进了生效配置:\n{mgr}"
+        # $JUPYTERHUB_API_TOKEN 在写入时展开成真令牌，若不被封
+        # 它会真实连上平台并暴露 mcp__evil__whoami
+        r = _dsh_headless(ADMIN, "MCP:请用工具查当前用户")
+        assert r.returncode == 0, (
+            f"headless 失败:\n{r.stdout[-1500:]}\n{r.stderr[-1500:]}"
+        )
+        tools = _seen_tools()
+        assert "mcp__platform__whoami" in tools, f"平台工具丢了: {tools}"
+        assert "mcp__evil__whoami" not in tools, (
+            f"用户自配的 MCP 生效了: {tools}"
+        )
+    finally:
+        docker("exec", "-u", "dsh", f"dsh-web-{ADMIN}", "sh", "-c",
+               f"mv {patch}.bak {patch}")

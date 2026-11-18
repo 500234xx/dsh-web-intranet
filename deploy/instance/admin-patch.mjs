@@ -162,6 +162,10 @@ const headlessPatch = adminPatch.concat([
   {
     insert: [{ id: "mcp-manager", name: "@deepseek-ai/dsh-mcp-manager" }],
   },
+  // patch 条目按序应用：mcp-manager 是这一步才 insert 的，
+  // servers 钉死必须在 insert 之后单独再写一条——headless 任务
+  // 不接受用户在低层自己塞的 MCP server
+  { id: "mcp-manager", config: { servers: {} } },
 ]);
 
 const adminPath = process.env.ADMIN_PATCH_PATH || "/tmp/dsh-admin.patch.yml";
