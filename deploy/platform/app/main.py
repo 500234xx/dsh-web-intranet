@@ -1597,12 +1597,20 @@ def sup_task_detail(task_id: int, request: Request):
             ),
             {"i": task_id},
         ).mappings().all()
+        directives = conn.execute(
+            text(
+                "SELECT * FROM sup_directives WHERE task_id = :i"
+                " ORDER BY id"
+            ),
+            {"i": task_id},
+        ).mappings().all()
     return {
         **_task_out(r, {}),
         "steps": [dict(s) for s in steps],
         "current_report": current,
         "open_reports": open_reports,
         "dept_lines": dept_lines,
+        "directives": [dict(d) for d in directives],
         "changes": [dict(c) for c in changes],
         "held_by": held,
         "completion_score_required": bool(comp.get("score")),
@@ -2715,6 +2723,25 @@ def _my_todos(name: str) -> list[dict]:
                 td["score_required"] = bool(
                     (json.loads(snap) if snap else {}).get("score")
                 ) and not later
+    # S15：未知晓的最新要求挂专责待办（点"知晓"即消）
+    if _is_inspector(name):
+        with engine.connect() as conn:
+            dirs = conn.execute(
+                text(
+                    "SELECT d.*, t.title, t.code FROM sup_directives d"
+                    " JOIN sup_tasks t ON t.id = d.task_id"
+                    " WHERE d.acked_at IS NULL ORDER BY d.id"
+                )
+            ).mappings().all()
+        todos += [
+            {
+                "kind": "directive", "task_id": d["task_id"],
+                "title": d["title"], "code": d["code"],
+                "directive_id": d["id"], "author": d["author"],
+                "text": d["text"],
+            }
+            for d in dirs
+        ]
     return todos
 
 
@@ -2988,6 +3015,72 @@ def sup_charts(request: Request):
             for d, ids in sorted(due_days.items())
         ],
     }
+
+
+# ---------- S15：领导追加最新要求 ----------
+
+DIRECTIVE_ROLES = ("lead_leader", "issue_leader", "principal")
+
+
+async def sup_directive_create(task_id: int, request: Request):
+    """追加最新要求：本人须是任务上的牵头领导/下达领导/主要
+    负责人（含部门线的牵头领导）且对该任务有可见权。"""
+    name, err = _require_browser(request)
+    if err:
+        return err
+    body = await request.json()
+    txt = (body.get("text") or "").strip()
+    if not txt:
+        return JSONResponse({"error": "text required"}, 400)
+    with engine.begin() as conn:
+        task = conn.execute(
+            text("SELECT * FROM sup_tasks WHERE id = :i"),
+            {"i": task_id},
+        ).mappings().first()
+        if not task:
+            return JSONResponse({"error": "not found"}, 404)
+        lines = _task_lines(conn, task_id)
+        role = next(
+            (r for r in DIRECTIVE_ROLES if task[r] == name), None)
+        if not role and any(
+                l["lead_leader"] == name for l in lines):
+            role = "lead_leader"
+        visible = _task_visible(
+            task, name, _inspectors(), _my_dept_roles(name),
+            {l["dept_id"] for l in lines},
+            set().union(*(_line_people(l) for l in lines))
+            if lines else None,
+        )
+        if not role or not visible:
+            return JSONResponse({"error": "not allowed"}, 403)
+        did = conn.execute(
+            text(
+                "INSERT INTO sup_directives (task_id, author, role,"
+                " text, created_at) VALUES (:t, :a, :r, :x, now())"
+                " RETURNING id"
+            ),
+            {"t": task_id, "a": name, "r": role, "x": txt},
+        ).scalar()
+    return {"ok": True, "id": did}
+
+
+def sup_directive_ack(directive_id: int, request: Request):
+    """督办专责"知晓"：从待办消失，记录留在详情。"""
+    name, err = _require_inspector(request)
+    if err:
+        return err
+    with engine.begin() as conn:
+        r = conn.execute(
+            text(
+                "UPDATE sup_directives SET acked_by = :u,"
+                " acked_at = now() WHERE id = :i"
+                " AND acked_at IS NULL"
+            ),
+            {"u": name, "i": directive_id},
+        )
+        if r.rowcount == 0:
+            return JSONResponse({"error": "not found"}, 404)
+    return {"ok": True}
 
 
 # ---------- S11：台账导入（规整→智能体候选→确认入库） ----------
@@ -3825,6 +3918,16 @@ for prefix in ("", SERVICE_PATH):
     app.add_api_route(
         prefix + "/api/supervision/tasks/{task_id}/notes",
         sup_dept_note,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/tasks/{task_id}/directives",
+        sup_directive_create,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/directives/{directive_id}/ack",
+        sup_directive_ack,
         methods=["POST"],
     )
     app.add_api_route(

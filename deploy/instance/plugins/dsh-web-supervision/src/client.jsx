@@ -492,6 +492,29 @@ function ApproveBox({ step, t, onDone, scoreRequired, principal }) {
 }
 
 // 配合部门补充本部门进展：不走审批，追加到本部门线（S7）
+function DirectiveForm({ task, t, onDone }) {
+    const [text, setText] = useState('');
+    const [err, setErr] = useState(null);
+    const submit = async () => {
+        setErr(null);
+        try {
+            await api(`/tasks/${task.id}/directives`, {
+                method: 'POST', body: JSON.stringify({ text }),
+            });
+            onDone();
+        } catch (e) { setErr(e.message); }
+    };
+    return (
+        <div style={{ margin: '4px 0' }} data-testid="sup-directive-form">
+            <Input value={text} placeholder={t('directivePh')}
+                onChange={(e) => setText(e.target.value)} />
+            <Button variant="outline" onClick={submit}
+                data-testid="sup-directive-add">{t('addDirective')}</Button>
+            {err && <span style={{ color: '#cf222e' }}> {err}</span>}
+        </div>
+    );
+}
+
 function NoteForm({ task, line, t, onDone }) {
     const [note, setNote] = useState('');
     const [err, setErr] = useState(null);
@@ -590,7 +613,7 @@ function ReadBox({ step, t, onDone }) {
 }
 
 // 填报表单：执行人填完成状态/完成情况/形象进度；选"延期"必须填延期情况
-function ReportForm({ report, t, onDone }) {
+function ReportForm({ report, t, directive, onDone }) {
     const [form, setForm] = useState({
         report_status: '推进中', progress_note: '',
         progress_pct: '', delay_note: '',
@@ -617,6 +640,14 @@ function ReportForm({ report, t, onDone }) {
                 {t('reportTitle')} {report.period_start} ~ {report.period_end}
                 {report.late && <span style={{ color: '#cf222e' }}>（{t('late')}）</span>}
             </div>
+            {directive && (
+                <div style={{ fontSize: 12, padding: '6px 8px', margin: '4px 0',
+                    background: 'rgba(207,34,46,.08)', borderRadius: 6 }}
+                    data-testid="sup-report-directive">
+                    {t('directiveBy')}（{STEP_ROLE_NAMES[directive.role] || directive.role} {directive.author}）：{directive.text}
+                    <span style={{ color: 'var(--fg-muted,#888)' }}> {String(directive.created_at).slice(0, 16)}</span>
+                </div>
+            )}
             <Field label={t('reportStatus')}>
                 <select style={ST.input} value={form.report_status} onChange={set('report_status')} data-testid="sup-report-status">
                     {REPORT_STATUS_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
@@ -669,6 +700,14 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
     // 各自最新一轮审批，旧期也能补填/补批
     const rep = detail.current_report;
     const openReps = detail.open_reports || (rep ? [rep] : []);
+    const directives = detail.directives || [];
+    const latestDir = directives.length
+        ? directives[directives.length - 1] : null;
+    const canDirect = me && (
+        [detail.lead_leader, detail.issue_leader, detail.principal]
+            .includes(me.name)
+        || (detail.dept_lines || [])
+            .some((l) => l.lead_leader === me.name));
     const repRounds = openReps.map((rp) => {
         const rs = steps.filter(
             (s) => s.stage === 'report' && s.report_id === rp.id);
@@ -835,6 +874,19 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
                     ))}
                 </div>
             )}
+            {(directives.length > 0 || canDirect) && (
+                <div style={{ marginTop: 8 }} data-testid="sup-directives">
+                    <b style={{ fontSize: 13 }}>{t('directives')}</b>
+                    {directives.map((d) => (
+                        <div key={d.id} style={{ fontSize: 12 }}
+                            data-testid={`sup-directive-${d.id}`}>
+                            {STEP_ROLE_NAMES[d.role] || d.role} {d.author}（{String(d.created_at).slice(0, 16)}）：{d.text}
+                        </div>
+                    ))}
+                    {canDirect && <DirectiveForm task={detail} t={t}
+                        onDone={() => { load(); onChanged(); }} />}
+                </div>
+            )}
             {!multi && <StepChain steps={curAccept} t={t} testid="sup-steps" />}
             {!multi && repRounds.map(({ rep: rp, cur }) => (
                 <div key={rp.id}>
@@ -846,7 +898,7 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
                         {repReportContent(rp)}
                     </div>
                     <StepChain steps={cur} t={t} testid={`sup-report-steps-${rp.id}`} />
-                    {reportable(rp) && <ReportForm report={rp} t={t}
+                    {reportable(rp) && <ReportForm report={rp} t={t} directive={latestDir}
                         onDone={() => { load(); onChanged(); }} />}
                 </div>
             ))}
@@ -1753,6 +1805,7 @@ function Panel({ t }) {
                                             : [...picked, td.step_id])} />
                             )}
                             [{{
+                                directive: t('todoDirective'),
                                 accept_fill: t('todoFill'),
                                 accept_approve: t('todoApprove'),
                                 report_fill: t('todoReport'),
@@ -1761,6 +1814,15 @@ function Panel({ t }) {
                                 change_approve: t('todoApprove'),
                                 read: t('todoRead'),
                             }[td.kind] || td.kind}]
+                            {td.kind === 'directive' && (
+                                <Button variant="outline"
+                                    data-testid={`sup-ack-${td.directive_id}`}
+                                    onClick={() => api(
+                                        `/directives/${td.directive_id}/ack`,
+                                        { method: 'POST' }).then(load)}>
+                                    {t('ack')}
+                                </Button>
+                            )}
                             {' '}{td.code} {td.title}
                             {td.role ? `（${STEP_ROLE_NAMES[td.role] || td.role}）` : ''}
                             {td.period_end ? ` · ${t('due')} ${td.period_end}` : ''}
@@ -2178,6 +2240,10 @@ export function apply(ctx) {
             allCats: '全部类别', allStatus: '全部状态',
             batchApprove: '批量通过', reportRate: '本期上报',
             batchFailed: '以下未通过：',
+            directives: '历次要求', addDirective: '追加要求',
+            directivePh: '给执行人的最新要求…',
+            todoDirective: '新要求知晓', ack: '知晓',
+            directiveBy: '最新要求',
             charts: '图表', chartDept: '各部门承办与办结率',
             chartCat: '各类别占比', chartTrend: '按时办结趋势',
             chartCal: '到期日历', chartTotal: '承办数',
@@ -2254,6 +2320,10 @@ export function apply(ctx) {
             allCats: 'All categories', allStatus: 'All states',
             batchApprove: 'Approve all', reportRate: 'Reported',
             batchFailed: 'Failed:',
+            directives: 'Directives', addDirective: 'Add directive',
+            directivePh: 'Latest directive for the executor…',
+            todoDirective: 'New directive', ack: 'Ack',
+            directiveBy: 'Directive',
             charts: 'Charts', chartDept: 'By dept & done rate',
             chartCat: 'By category', chartTrend: 'On-time trend',
             chartCal: 'Due calendar', chartTotal: 'Total',

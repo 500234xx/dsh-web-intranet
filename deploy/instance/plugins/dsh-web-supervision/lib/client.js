@@ -42042,6 +42042,45 @@ function ApproveBox({ step, t, onDone, scoreRequired, principal }) {
     ] })
   ] });
 }
+function DirectiveForm({ task, t, onDone }) {
+  const [text2, setText] = (0, import_react.useState)("");
+  const [err, setErr] = (0, import_react.useState)(null);
+  const submit = async () => {
+    setErr(null);
+    try {
+      await api(`/tasks/${task.id}/directives`, {
+        method: "POST",
+        body: JSON.stringify({ text: text2 })
+      });
+      onDone();
+    } catch (e2) {
+      setErr(e2.message);
+    }
+  };
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { margin: "4px 0" }, "data-testid": "sup-directive-form", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      import_dsh_client_ui_primitives.Input,
+      {
+        value: text2,
+        placeholder: t("directivePh"),
+        onChange: (e2) => setText(e2.target.value)
+      }
+    ),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      import_dsh_client_ui_primitives.Button,
+      {
+        variant: "outline",
+        onClick: submit,
+        "data-testid": "sup-directive-add",
+        children: t("addDirective")
+      }
+    ),
+    err && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { color: "#cf222e" }, children: [
+      " ",
+      err
+    ] })
+  ] });
+}
 function NoteForm({ task, line, t, onDone }) {
   const [note, setNote] = (0, import_react.useState)("");
   const [err, setErr] = (0, import_react.useState)(null);
@@ -42183,7 +42222,7 @@ function ReadBox({ step, t, onDone }) {
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { style: ST.btn, disabled: busy, onClick: mark, "data-testid": "sup-read", children: t("markRead") })
   ] });
 }
-function ReportForm({ report, t, onDone }) {
+function ReportForm({ report, t, directive, onDone }) {
   const [form, setForm] = (0, import_react.useState)({
     report_status: "\u63A8\u8FDB\u4E2D",
     progress_note: "",
@@ -42224,6 +42263,32 @@ function ReportForm({ report, t, onDone }) {
         "\uFF09"
       ] })
     ] }),
+    directive && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+      "div",
+      {
+        style: {
+          fontSize: 12,
+          padding: "6px 8px",
+          margin: "4px 0",
+          background: "rgba(207,34,46,.08)",
+          borderRadius: 6
+        },
+        "data-testid": "sup-report-directive",
+        children: [
+          t("directiveBy"),
+          "\uFF08",
+          STEP_ROLE_NAMES[directive.role] || directive.role,
+          " ",
+          directive.author,
+          "\uFF09\uFF1A",
+          directive.text,
+          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { color: "var(--fg-muted,#888)" }, children: [
+            " ",
+            String(directive.created_at).slice(0, 16)
+          ] })
+        ]
+      }
+    ),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("reportStatus"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", { style: ST.input, value: form.report_status, onChange: set2("report_status"), "data-testid": "sup-report-status", children: REPORT_STATUS_OPTIONS.map((o) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: o, children: o }, o)) }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("progressNote"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", { style: { ...ST.input, minHeight: 40 }, value: form.progress_note, onChange: set2("progress_note") }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("progressPct"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "number", min: "0", max: "100", style: ST.input, value: form.progress_pct, onChange: set2("progress_pct") }) }),
@@ -42267,6 +42332,9 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
   );
   const rep = detail.current_report;
   const openReps = detail.open_reports || (rep ? [rep] : []);
+  const directives = detail.directives || [];
+  const latestDir = directives.length ? directives[directives.length - 1] : null;
+  const canDirect = me && ([detail.lead_leader, detail.issue_leader, detail.principal].includes(me.name) || (detail.dept_lines || []).some((l) => l.lead_leader === me.name));
   const repRounds = openReps.map((rp) => {
     const rs = steps.filter(
       (s) => s.stage === "report" && s.report_id === rp.id
@@ -42557,6 +42625,37 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
       },
       l.dept_id
     )) }),
+    (directives.length > 0 || canDirect) && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 8 }, "data-testid": "sup-directives", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { style: { fontSize: 13 }, children: t("directives") }),
+      directives.map((d) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+        "div",
+        {
+          style: { fontSize: 12 },
+          "data-testid": `sup-directive-${d.id}`,
+          children: [
+            STEP_ROLE_NAMES[d.role] || d.role,
+            " ",
+            d.author,
+            "\uFF08",
+            String(d.created_at).slice(0, 16),
+            "\uFF09\uFF1A",
+            d.text
+          ]
+        },
+        d.id
+      )),
+      canDirect && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        DirectiveForm,
+        {
+          task: detail,
+          t,
+          onDone: () => {
+            load();
+            onChanged();
+          }
+        }
+      )
+    ] }),
     !multi && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(StepChain, { steps: curAccept, t, testid: "sup-steps" }),
     !multi && repRounds.map(({ rep: rp, cur }) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 6 }, "data-testid": `sup-report-${rp.id}`, children: [
@@ -42587,6 +42686,7 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
         {
           report: rp,
           t,
+          directive: latestDir,
           onDone: () => {
             load();
             onChanged();
@@ -43727,6 +43827,7 @@ function Panel({ t }) {
         ),
         "[",
         {
+          directive: t("todoDirective"),
           accept_fill: t("todoFill"),
           accept_approve: t("todoApprove"),
           report_fill: t("todoReport"),
@@ -43736,6 +43837,18 @@ function Panel({ t }) {
           read: t("todoRead")
         }[td.kind] || td.kind,
         "]",
+        td.kind === "directive" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          import_dsh_client_ui_primitives.Button,
+          {
+            variant: "outline",
+            "data-testid": `sup-ack-${td.directive_id}`,
+            onClick: () => api(
+              `/directives/${td.directive_id}/ack`,
+              { method: "POST" }
+            ).then(load),
+            children: t("ack")
+          }
+        ),
         " ",
         td.code,
         " ",
@@ -44378,6 +44491,12 @@ function apply(ctx) {
       batchApprove: "\u6279\u91CF\u901A\u8FC7",
       reportRate: "\u672C\u671F\u4E0A\u62A5",
       batchFailed: "\u4EE5\u4E0B\u672A\u901A\u8FC7\uFF1A",
+      directives: "\u5386\u6B21\u8981\u6C42",
+      addDirective: "\u8FFD\u52A0\u8981\u6C42",
+      directivePh: "\u7ED9\u6267\u884C\u4EBA\u7684\u6700\u65B0\u8981\u6C42\u2026",
+      todoDirective: "\u65B0\u8981\u6C42\u77E5\u6653",
+      ack: "\u77E5\u6653",
+      directiveBy: "\u6700\u65B0\u8981\u6C42",
       charts: "\u56FE\u8868",
       chartDept: "\u5404\u90E8\u95E8\u627F\u529E\u4E0E\u529E\u7ED3\u7387",
       chartCat: "\u5404\u7C7B\u522B\u5360\u6BD4",
@@ -44532,6 +44651,12 @@ function apply(ctx) {
       batchApprove: "Approve all",
       reportRate: "Reported",
       batchFailed: "Failed:",
+      directives: "Directives",
+      addDirective: "Add directive",
+      directivePh: "Latest directive for the executor\u2026",
+      todoDirective: "New directive",
+      ack: "Ack",
+      directiveBy: "Directive",
       charts: "Charts",
       chartDept: "By dept & done rate",
       chartCat: "By category",

@@ -324,3 +324,8 @@ profile 自带，再 insert 会报重复 id）。注册走 `register()` 而非
   柱线双轴、类别占比饼图、近 12 周应办结/按时办结折线、
   本月到期日历（自绘月网格，点日出任务清单）。ECharts 按需
   打包进插件 bundle，文本色跟随 DSH 主题变量。
+- **领导追加要求（S15）**：牵头领导/下达领导/主要负责人
+  （含线牵头领导）在可见任务上 `POST /tasks/{id}/directives`
+  追加最新要求 → 未知晓前挂专责待办（`directive`），专责
+  `POST /directives/{id}/ack` 知晓即消；详情 `directives`
+  留历次记录，执行人填报横幅带最新一条。
