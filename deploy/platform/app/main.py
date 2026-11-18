@@ -1170,8 +1170,34 @@ def sup_task_detail(task_id: int, request: Request):
             text("SELECT config FROM sup_categories WHERE id = :c"),
             {"c": r["category_id"]},
         ).mappings().first()
-    comp = (json.loads(cat["config"]).get("completion") or {}) \
-        if cat else {}
+        # 在途销项按开单时的 comp_cfgs 快照判断评分必填，
+        # 与 sup_step_act 的快照校验同口径（配置中途改动
+        # 不翻在途）；没有在途销项回落当前配置
+        comp_step = next(
+            (
+                s for s in steps
+                if s["stage"] == "completion"
+                and s["report_id"] is not None
+                and s["status"] in ("pending", "active")
+            ),
+            None,
+        )
+        snap = (
+            conn.execute(
+                text(
+                    "SELECT comp_cfgs FROM sup_reports"
+                    " WHERE id = :i"
+                ),
+                {"i": comp_step["report_id"]},
+            ).scalar()
+            if comp_step
+            else None
+        )
+    if snap:
+        comp = json.loads(snap)
+    else:
+        comp = (json.loads(cat["config"]).get("completion") or {}) \
+            if cat else {}
     return {
         **_task_out(r, {}),
         "steps": [dict(s) for s in steps],
