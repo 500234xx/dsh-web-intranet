@@ -422,19 +422,21 @@ function AcceptForm({ task, line, t, onDone }) {
 
 // 审批操作：当前步骤审批人可通过/退回（退回必须填意见）；
 // 销项步骤在类别配置评分时必须选评分档
-function ApproveBox({ step, t, onDone, scoreRequired, selfDeclared }) {
+function ApproveBox({ step, t, onDone, scoreRequired, principal }) {
     const [comment, setComment] = useState('');
     const [score, setScore] = useState('');
     const [included, setIncluded] = useState(true);
     const [err, setErr] = useState(null);
     const [busy, setBusy] = useState(false);
     const isCompletion = step.stage === 'completion';
+    // 主要负责人步：同人合并时按实际审批人识别
+    const principalStep = step.stage === 'accept'
+        && (step.role === 'principal' || step.approver === principal);
     const act = async (action) => {
         setBusy(true); setErr(null);
         try {
             const body = { action, comment, score };
-            if (step.stage === 'accept' && step.role === 'principal'
-                    && selfDeclared && !included) {
+            if (principalStep && !included) {
                 body.included = false;
             }
             await api(`/steps/${step.id}`, {
@@ -450,8 +452,7 @@ function ApproveBox({ step, t, onDone, scoreRequired, selfDeclared }) {
                 {t('myStep')}：{STEP_ROLE_NAMES[step.role] || step.role}
                 {isCompletion ? `（${t('completionStage')}）` : ''}
             </div>
-            {step.stage === 'accept' && step.role === 'principal'
-                    && selfDeclared && (
+            {principalStep && (
                 <label style={{ display: 'block', fontSize: 13, marginBottom: 6 }}
                     data-testid="sup-include-check">
                     <input type="checkbox" checked={included}
@@ -893,7 +894,7 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
             {myActiveStep && (
                 <ApproveBox step={myActiveStep} t={t}
                     onDone={() => { load(); onChanged(); }}
-                    selfDeclared={detail.self_declared}
+                    principal={detail.principal}
                     scoreRequired={detail.completion_score_required && isLastCompApprove} />
             )}
             {myReadStep && <ReadBox step={myReadStep} t={t}

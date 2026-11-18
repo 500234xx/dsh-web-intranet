@@ -3141,19 +3141,20 @@ function AcceptForm({ task, line, t, onDone }) {
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "primary", disabled: busy, onClick: submit, "data-testid": "sup-accept-submit", children: t("acceptSubmit") })
   ] });
 }
-function ApproveBox({ step, t, onDone, scoreRequired, selfDeclared }) {
+function ApproveBox({ step, t, onDone, scoreRequired, principal }) {
   const [comment, setComment] = (0, import_react.useState)("");
   const [score, setScore] = (0, import_react.useState)("");
   const [included, setIncluded] = (0, import_react.useState)(true);
   const [err, setErr] = (0, import_react.useState)(null);
   const [busy, setBusy] = (0, import_react.useState)(false);
   const isCompletion = step.stage === "completion";
+  const principalStep = step.stage === "accept" && (step.role === "principal" || step.approver === principal);
   const act = async (action) => {
     setBusy(true);
     setErr(null);
     try {
       const body = { action, comment, score };
-      if (step.stage === "accept" && step.role === "principal" && selfDeclared && !included) {
+      if (principalStep && !included) {
         body.included = false;
       }
       await api(`/steps/${step.id}`, {
@@ -3174,7 +3175,7 @@ function ApproveBox({ step, t, onDone, scoreRequired, selfDeclared }) {
       STEP_ROLE_NAMES[step.role] || step.role,
       isCompletion ? `\uFF08${t("completionStage")}\uFF09` : ""
     ] }),
-    step.stage === "accept" && step.role === "principal" && selfDeclared && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+    principalStep && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
       "label",
       {
         style: { display: "block", fontSize: 13, marginBottom: 6 },
@@ -3863,7 +3864,7 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
           load();
           onChanged();
         },
-        selfDeclared: detail.self_declared,
+        principal: detail.principal,
         scoreRequired: detail.completion_score_required && isLastCompApprove
       }
     ),

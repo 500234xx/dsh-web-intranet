@@ -1737,6 +1737,9 @@ def sup_create_task(request: Request, body: dict):
                               "single dept, no assist required"},
                     403,
                 )
+            # 主要负责人只能取部门配置——申报人不得覆盖成
+            # 自己再自批 included=false
+            fields["principal"] = org["principal"]
             fields["self_declared"] = True
         elif "manual" not in (cat_cfg.get("sources") or []):
             return JSONResponse(
@@ -2464,11 +2467,12 @@ async def sup_step_act(step_id: int, request: Request):
                 ),
                 {"c": comment, "i": step_id},
             )
-            # 部门申报任务：主要负责人在落实链批时可指定不纳入
-            # 督办（默认纳入；仍可填报，只是不进统计）
+            # 主要负责人在落实链批时可指定不纳入督办（默认
+            # 纳入；仍可填报，只是不进统计）。同人合并步时
+            # 按实际审批人==主要负责人识别
             if (step["stage"] == "accept"
-                    and step["role"] == "principal"
-                    and task["self_declared"]
+                    and (step["role"] == "principal"
+                         or step["approver"] == task["principal"])
                     and body.get("included") is False):
                 conn.execute(
                     text(
