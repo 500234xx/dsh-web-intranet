@@ -288,8 +288,11 @@ def test_panel_browser(org):
         page.wait_for_selector("[data-testid='sup-drawer']",
                                timeout=15_000)
         # 部门下拉列的是部门名（org 代理取数）
-        sel = page.locator("[data-testid='sup-drawer'] select").nth(1)
-        assert sel.locator(f"option:has-text('{DEPT}')").count() == 1
+        # 部门控件列出部门名（org 代理取数；后续切片改为多选
+        # 复选框，这里只断言抽屉里出现部门名）
+        page.wait_for_selector(
+            f"[data-testid='sup-drawer'] >> text={DEPT}",
+            timeout=15_000)
     finally:
         dsh.close()
         pw.stop()
