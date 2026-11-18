@@ -157,6 +157,16 @@ def org(stack):  # noqa: F811
         f"{SUP}/categories", timeout=15).json()["categories"]
     cat = next(c for c in cats if c["name"] == "周月会部署任务")
     _state["cat_id"] = cat["id"]
+    # 上一轮的注入可能还在：先把销项链拨回 spec 形态再断言
+    _psql(
+        "UPDATE sup_categories SET config = jsonb_set(config::jsonb,"
+        " '{completion,steps}',"
+        " '[{\"role\": \"issue_leader\", \"kind\": \"approve\"}]'"
+        "::jsonb)::text WHERE code = 'ZYH'"
+    )
+    cat = next(c for c in _state["inspector"].get(
+        f"{SUP}/categories", timeout=15).json()["categories"]
+        if c["name"] == "周月会部署任务")
     # 销项配置：下达领导审批 + 评分（按 spec 预置表）
     assert cat["config"]["completion"]["score"] is True
     assert cat["config"]["completion"]["approver"] == "issue_leader"
@@ -167,7 +177,14 @@ def org(stack):  # noqa: F811
         " '{completion,read}', '[\"principal\"]')::text"
         " WHERE code = 'ZYH'"
     )
-    return did
+    yield did
+    # 恢复 spec 形态，不污染共享库
+    _psql(
+        "UPDATE sup_categories SET config = jsonb_set(config::jsonb,"
+        " '{completion,steps}',"
+        " '[{\"role\": \"issue_leader\", \"kind\": \"approve\"}]'"
+        "::jsonb)::text WHERE code = 'ZYH'"
+    )
 
 
 def test_completion_spawns_after_report_done(org):
