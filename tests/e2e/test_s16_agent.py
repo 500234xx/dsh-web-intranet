@@ -81,8 +81,8 @@ def org(stack):  # noqa: F811
     si = _bs(INSP)
     _state["insp"] = si
     r = si.post(f"{SUP}/categories", json={
-        "name": f"S16类{uuid.uuid4().hex[:3]}",
-        "code": f"AG{uuid.uuid4().hex[:3].upper()}",
+        "name": f"S16类{uuid.uuid4().hex[:8]}",
+        "code": f"AG{uuid.uuid4().hex[:8].upper()}",
         "config": {
             "columns": ["任务内容", "责任部门", "完成时限", "完成状态"],
             "required": ["任务内容", "责任部门", "完成时限"],
