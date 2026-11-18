@@ -41597,6 +41597,11 @@ var STAGE_NAMES = {
   active: "\u5DF2\u751F\u6548",
   archived: "\u5DF2\u5F52\u6863"
 };
+var ASSESS_STATE_NAMES = {
+  flow: "\u8003\u6838\u5BA1\u6279\u4E2D",
+  archived: "\u5DF2\u5F52\u6863",
+  rejected: "\u5DF2\u9000\u56DE"
+};
 var CHANGE_STATE_NAMES = {
   flow: "\u5BA1\u6279\u4E2D",
   approved: "\u5DF2\u751F\u6548",
@@ -42224,6 +42229,69 @@ function ReadBox({ step, t, onDone }) {
 }
 var _uiWorkspace = null;
 var _workspaces = null;
+function AssessForm({ task, t, onDone }) {
+  const [note, setNote] = (0, import_react.useState)("");
+  const [file, setFile] = (0, import_react.useState)(null);
+  const [err, setErr] = (0, import_react.useState)(null);
+  const submit = async () => {
+    setErr(null);
+    let fileData = null;
+    if (file) {
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      let bin = "";
+      for (let i = 0; i < bytes.length; i += 8192) {
+        bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      }
+      fileData = btoa(bin);
+    }
+    try {
+      await api(`/tasks/${task.id}/assess`, {
+        method: "POST",
+        body: JSON.stringify({
+          note,
+          file_name: file ? file.name : null,
+          file_data: fileData
+        })
+      });
+      setNote("");
+      setFile(null);
+      onDone();
+    } catch (e2) {
+      setErr(e2.message);
+    }
+  };
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-assess-form", style: { marginTop: 6 }, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      "input",
+      {
+        style: ST.input,
+        placeholder: t("assessNote"),
+        value: note,
+        "data-testid": "sup-assess-note",
+        onChange: (e2) => setNote(e2.target.value)
+      }
+    ),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      "input",
+      {
+        type: "file",
+        "data-testid": "sup-assess-file",
+        onChange: (e2) => setFile(e2.target.files[0] || null)
+      }
+    ),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      "button",
+      {
+        style: ST.btn,
+        onClick: submit,
+        "data-testid": "sup-assess-submit",
+        children: t("assessGo")
+      }
+    ),
+    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12 }, children: err })
+  ] });
+}
 function ReportForm({ report, t, directive, onDone }) {
   const [form, setForm] = (0, import_react.useState)(() => {
     const base2 = {
@@ -42810,6 +42878,42 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
         );
       })
     ] }),
+    (detail.checks || []).length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-checks", style: { marginTop: 8 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: t("checks") }),
+      (detail.checks || []).map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+        "div",
+        {
+          "data-testid": `sup-check-${c.id}`,
+          style: { fontSize: 12 },
+          children: [
+            "\u586B\u62A5#",
+            c.report_id,
+            " \xB7",
+            " ",
+            c.has_issue ? `[${c.category || "?"}] ${c.opinion || ""}` : t("checkOk")
+          ]
+        },
+        c.id
+      ))
+    ] }),
+    (detail.assessments || []).length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-assessments", style: { marginTop: 8 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: t("assessments") }),
+      (detail.assessments || []).map((a) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+        "div",
+        {
+          "data-testid": `sup-assessment-${a.id}`,
+          style: { fontSize: 12 },
+          children: [
+            a.note,
+            a.file_name ? ` \xB7 ${a.file_name}` : "",
+            ` \xB7 ${ASSESS_STATE_NAMES[a.status] || a.status}`,
+            ` \xB7 ${a.created_by}`
+          ]
+        },
+        a.id
+      ))
+    ] }),
+    me?.inspector && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(AssessForm, { task: detail, t, onDone: onChanged }),
     !multi && changeLines.map((l) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
       ChangeForm,
       {
@@ -43691,6 +43795,7 @@ function Panel({ t }) {
   const [fDept, setFDept] = (0, import_react.useState)("");
   const [fStatus, setFStatus] = (0, import_react.useState)("");
   const [picked, setPicked] = (0, import_react.useState)([]);
+  const [attention, setAttention] = (0, import_react.useState)(null);
   const [err, setErr] = (0, import_react.useState)(null);
   const load = () => {
     api("/categories").then((b) => setCats(b.categories)).catch((e2) => e2.loginUrl && setLogin(e2.loginUrl));
@@ -43702,6 +43807,7 @@ function Panel({ t }) {
     });
     api("/stats").then(setStats).catch(() => {
     });
+    api("/attention").then((b) => setAttention(b.items)).catch(() => setAttention([]));
     setPicked([]);
   };
   (0, import_react.useEffect)(load, []);
@@ -43837,6 +43943,31 @@ function Panel({ t }) {
         children: err
       }
     ),
+    me?.inspector && attention && attention.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-attention", style: {
+      margin: "8px 0",
+      padding: 8,
+      borderRadius: 6,
+      background: "rgba(207,34,46,.06)"
+    }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: t("attention") }),
+      attention.map((a) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+        "div",
+        {
+          style: { fontSize: 12, marginTop: 4 },
+          "data-testid": `sup-attn-${a.id}`,
+          children: [
+            "[",
+            a.category,
+            "] ",
+            a.title,
+            " \xB7 ",
+            a.period_end,
+            a.opinion ? ` \u2014 ${a.opinion}` : ""
+          ]
+        },
+        a.id
+      ))
+    ] }),
     todos && todos.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: ST.todo, "data-testid": "sup-todos", children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: t("myTodos") }),
       picked.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
@@ -44551,6 +44682,12 @@ function apply(ctx) {
       reportRate: "\u672C\u671F\u4E0A\u62A5",
       batchFailed: "\u4EE5\u4E0B\u672A\u901A\u8FC7\uFF1A",
       draftByAgent: "\u8BA9\u667A\u80FD\u4F53\u8D77\u8349",
+      attention: "\u9700\u8981\u5173\u6CE8",
+      checks: "\u8D28\u68C0\u7ED3\u679C",
+      checkOk: "\u65E0\u95EE\u9898",
+      assessments: "\u8003\u6838\u8BB0\u5F55",
+      assessNote: "\u8003\u6838\u8BF4\u660E\u2026",
+      assessGo: "\u53D1\u8D77\u8003\u6838",
       directives: "\u5386\u6B21\u8981\u6C42",
       addDirective: "\u8FFD\u52A0\u8981\u6C42",
       directivePh: "\u7ED9\u6267\u884C\u4EBA\u7684\u6700\u65B0\u8981\u6C42\u2026",

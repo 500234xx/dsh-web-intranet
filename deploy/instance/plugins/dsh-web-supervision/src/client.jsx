@@ -60,6 +60,9 @@ const STAGE_NAMES = {
     archived: '已归档',
 };
 
+const ASSESS_STATE_NAMES = {
+    flow: '考核审批中', archived: '已归档', rejected: '已退回',
+};
 const CHANGE_STATE_NAMES = {
     flow: '审批中', approved: '已生效', rejected: '已退回',
 };
@@ -616,6 +619,47 @@ function ReadBox({ step, t, onDone }) {
 let _uiWorkspace = null;
 let _workspaces = null;
 
+function AssessForm({ task, t, onDone }) {
+    const [note, setNote] = useState('');
+    const [file, setFile] = useState(null);
+    const [err, setErr] = useState(null);
+    const submit = async () => {
+        setErr(null);
+        let fileData = null;
+        if (file) {
+            const buf = await file.arrayBuffer();
+            const bytes = new Uint8Array(buf);
+            let bin = '';
+            for (let i = 0; i < bytes.length; i += 8192) {
+                bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+            }
+            fileData = btoa(bin);
+        }
+        try {
+            await api(`/tasks/${task.id}/assess`, {
+                method: 'POST',
+                body: JSON.stringify({
+                    note, file_name: file ? file.name : null,
+                    file_data: fileData,
+                }),
+            });
+            setNote(''); setFile(null); onDone();
+        } catch (e) { setErr(e.message); }
+    };
+    return (
+        <div data-testid="sup-assess-form" style={{ marginTop: 6 }}>
+            <input style={ST.input} placeholder={t('assessNote')}
+                value={note} data-testid="sup-assess-note"
+                onChange={(e) => setNote(e.target.value)} />
+            <input type="file" data-testid="sup-assess-file"
+                onChange={(e) => setFile(e.target.files[0] || null)} />
+            <button style={ST.btn} onClick={submit}
+                data-testid="sup-assess-submit">{t('assessGo')}</button>
+            {err && <div style={{ color: '#cf222e', fontSize: 12 }}>{err}</div>}
+        </div>
+    );
+}
+
 function ReportForm({ report, t, directive, onDone }) {
     const [form, setForm] = useState(() => {
         const base = {
@@ -998,6 +1042,38 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
                         );
                     })}
                 </div>
+            )}
+            {(detail.checks || []).length > 0 && (
+                <div data-testid="sup-checks" style={{ marginTop: 8 }}>
+                    <b>{t('checks')}</b>
+                    {(detail.checks || []).map((c) => (
+                        <div key={c.id}
+                            data-testid={`sup-check-${c.id}`}
+                            style={{ fontSize: 12 }}>
+                            填报#{c.report_id} ·{' '}
+                            {c.has_issue ? `[${c.category || '?'}] ${c.opinion || ''}`
+                                : t('checkOk')}
+                        </div>
+                    ))}
+                </div>
+            )}
+            {(detail.assessments || []).length > 0 && (
+                <div data-testid="sup-assessments" style={{ marginTop: 8 }}>
+                    <b>{t('assessments')}</b>
+                    {(detail.assessments || []).map((a) => (
+                        <div key={a.id}
+                            data-testid={`sup-assessment-${a.id}`}
+                            style={{ fontSize: 12 }}>
+                            {a.note}
+                            {a.file_name ? ` · ${a.file_name}` : ''}
+                            {` · ${ASSESS_STATE_NAMES[a.status] || a.status}`}
+                            {` · ${a.created_by}`}
+                        </div>
+                    ))}
+                </div>
+            )}
+            {me?.inspector && (
+                <AssessForm task={detail} t={t} onDone={onChanged} />
             )}
             {!multi && changeLines.map((l) => (
                 <ChangeForm key={l.dept_id} task={detail} line={l}
@@ -1719,6 +1795,7 @@ function Panel({ t }) {
     const [fDept, setFDept] = useState('');
     const [fStatus, setFStatus] = useState('');
     const [picked, setPicked] = useState([]);
+    const [attention, setAttention] = useState(null);
     const [err, setErr] = useState(null);
     const load = () => {
         api('/categories').then((b) => setCats(b.categories)).catch((e) => e.loginUrl && setLogin(e.loginUrl));
@@ -1726,6 +1803,8 @@ function Panel({ t }) {
         api('/me').then((b) => setMe(b)).catch(() => {});
         api('/todos').then((b) => setTodos(b.todos)).catch(() => {});
         api('/stats').then(setStats).catch(() => {});
+        api('/attention').then((b) => setAttention(b.items))
+            .catch(() => setAttention([]));
         setPicked([]);
     };
     useEffect(load, []);
@@ -1819,6 +1898,20 @@ function Panel({ t }) {
                 <div data-testid="sup-batch-err"
                     style={{ color: '#cf222e', fontSize: 12,
                              marginBottom: 8 }}>{err}</div>
+            )}
+            {me?.inspector && attention && attention.length > 0 && (
+                <div data-testid="sup-attention" style={{
+                    margin: '8px 0', padding: 8, borderRadius: 6,
+                    background: 'rgba(207,34,46,.06)'}}>
+                    <b>{t('attention')}</b>
+                    {attention.map((a) => (
+                        <div key={a.id} style={{ fontSize: 12, marginTop: 4 }}
+                            data-testid={`sup-attn-${a.id}`}>
+                            [{a.category}] {a.title} · {a.period_end}
+                            {a.opinion ? ` — ${a.opinion}` : ''}
+                        </div>
+                    ))}
+                </div>
             )}
             {todos && todos.length > 0 && (
                 <div style={ST.todo} data-testid="sup-todos">
@@ -2296,6 +2389,9 @@ export function apply(ctx) {
             batchApprove: '批量通过', reportRate: '本期上报',
             batchFailed: '以下未通过：',
             draftByAgent: '让智能体起草',
+            attention: '需要关注', checks: '质检结果', checkOk: '无问题',
+            assessments: '考核记录', assessNote: '考核说明…',
+            assessGo: '发起考核',
             directives: '历次要求', addDirective: '追加要求',
             directivePh: '给执行人的最新要求…',
             todoDirective: '新要求知晓', ack: '知晓',

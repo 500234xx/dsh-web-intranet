@@ -1685,6 +1685,20 @@ def sup_task_detail(task_id: int, request: Request):
             ),
             {"i": task_id},
         ).mappings().all()
+        checks = conn.execute(
+            text(
+                "SELECT * FROM sup_report_checks WHERE task_id = :i"
+                " ORDER BY id"
+            ),
+            {"i": task_id},
+        ).mappings().all()
+        assessments = conn.execute(
+            text(
+                "SELECT * FROM sup_assessments WHERE task_id = :i"
+                " ORDER BY id"
+            ),
+            {"i": task_id},
+        ).mappings().all()
     return {
         **_task_out(r, {}),
         "steps": [dict(s) for s in steps],
@@ -1693,6 +1707,15 @@ def sup_task_detail(task_id: int, request: Request):
         "dept_lines": dept_lines,
         "directives": [dict(d) for d in directives],
         "changes": [dict(c) for c in changes],
+        "assessments": [
+            {k: a[k] for k in (
+                "id", "note", "file_name", "status",
+                "created_by", "created_at")}
+            for a in assessments
+        ],
+        # 质检结果只给督办专责——执行人/审批人看不到
+        **({"checks": [dict(c) for c in checks]}
+           if _is_inspector(name) else {}),
         "held_by": held,
         "completion_score_required": bool(comp.get("score")),
     }
@@ -2628,6 +2651,15 @@ async def sup_step_act(step_id: int, request: Request):
                     _finish_completion(conn, step["task_id"], score)
                 elif step["stage"] == "change" and step["report_id"]:
                     _finish_change(conn, step["report_id"])
+                elif step["stage"] == "assess" and step["report_id"]:
+                    conn.execute(
+                        text(
+                            "UPDATE sup_assessments"
+                            " SET status = 'archived',"
+                            " decided_at = now() WHERE id = :i"
+                        ),
+                        {"i": step["report_id"]},
+                    )
         elif action == "reject":
             conn.execute(
                 text(
@@ -2699,6 +2731,15 @@ async def sup_step_act(step_id: int, request: Request):
                         "d": step["round"],
                     },
                 )
+            elif step["stage"] == "assess" and step["report_id"]:
+                conn.execute(
+                    text(
+                        "UPDATE sup_assessments"
+                        " SET status = 'rejected',"
+                        " decided_at = now() WHERE id = :i"
+                    ),
+                    {"i": step["report_id"]},
+                )
         else:
             return JSONResponse({"error": "unknown action"}, 400)
     return {"ok": True}
@@ -2766,12 +2807,13 @@ def _my_todos(name: str) -> list[dict]:
                 "read" if s["kind"] == "read" else
                 "accept_approve" if s["stage"] == "accept" else
                 "completion_approve" if s["stage"] == "completion" else
-                "change_approve" if s["stage"] == "change"
+                "change_approve" if s["stage"] == "change" else
+                "assess_approve" if s["stage"] == "assess"
                 else "report_approve"
             ),
             "task_id": s["task_id"], "title": s["title"],
             "code": s["code"], "step_id": s["id"], "role": s["role"],
-            "dept_id": s["dept_id"],
+            "stage": s["stage"], "dept_id": s["dept_id"],
         }
         for s in steps
     ]
@@ -3096,6 +3138,188 @@ def sup_charts(request: Request):
             for d, ids in sorted(due_days.items())
         ],
     }
+
+
+# ---------- S17：填报质量检测和考核 ----------
+
+def _llm_check(payload_text: str) -> dict | None:
+    """平台后端经模型网关做质检判断；任何异常返回 None——
+    检测失败不影响提交。"""
+    url = os.environ.get("DSH_LLM_GATEWAY_URL", "").rstrip("/")
+    key = os.environ.get("LITELLM_MASTER_KEY", "")
+    model = os.environ.get("DSH_PLATFORM_MODEL", "intranet-chat")
+    if not url or not key:
+        return None
+    try:
+        r = httpx.post(
+            f"{url}/chat/completions",
+            headers={"authorization": f"Bearer {key}"},
+            json={
+                "model": model,
+                "messages": [
+                    {"role": "system", "content":
+                     "你是督办填报质检员。只回 JSON："
+                     '{"has_issue":true/false,"category":'
+                     '"空话套话|进度滞后|回避新要求|无",'
+                     '"opinion":"一段诊断意见"}'},
+                    {"role": "user", "content": payload_text},
+                ],
+                "temperature": 0,
+            },
+            timeout=30,
+        )
+        if r.status_code != 200:
+            return None
+        content = (
+            r.json().get("choices") or [{}]
+        )[0].get("message", {}).get("content") or ""
+        hit = re.search(r"\{.*\}", content, re.S)
+        if not hit:
+            return None
+        out = json.loads(hit.group(0))
+        return {
+            "has_issue": bool(out.get("has_issue")),
+            "category": out.get("category"),
+            "opinion": str(out.get("opinion") or "")[:2000],
+        }
+    except Exception:
+        return None
+
+
+def _run_quality_check(conn, task, rep) -> None:
+    """组织质检输入并写 sup_report_checks；失败什么都不写。"""
+    dirs = conn.execute(
+        text(
+            "SELECT text FROM sup_directives WHERE task_id = :t"
+            " ORDER BY id"
+        ),
+        {"t": task["id"]},
+    ).scalars().all()
+    priors = conn.execute(
+        text(
+            "SELECT period_end, progress_note, progress_pct"
+            " FROM sup_reports WHERE task_id = :t AND id < :i"
+            " AND submitted_at IS NOT NULL ORDER BY id"
+        ),
+        {"t": task["id"], "i": rep["id"]},
+    ).mappings().all()
+    payload = "\n".join(
+        [
+            f"任务内容：{task['title']}",
+            f"完成标准：{task['accept_criteria'] or '-'}",
+            f"完成时限：{task['deadline']}",
+            "最新要求：" + ("；".join(dirs) if dirs else "-"),
+            "历次进展：" + (
+                "；".join(
+                    f"{p['period_end']}:{p['progress_note']}"
+                    f"({p['progress_pct']}%)"
+                    for p in priors)
+                or "-"),
+            f"本次填报：{rep['report_status']}，"
+            f"进展：{rep['progress_note']}，"
+            f"进度：{rep['progress_pct']}%，"
+            f"延期说明：{rep['delay_note'] or '-'}",
+        ]
+    )
+    verdict = _llm_check(payload)
+    if verdict is None:
+        return
+    conn.execute(
+        text(
+            "INSERT INTO sup_report_checks"
+            " (report_id, task_id, has_issue, category, opinion,"
+            " created_at) VALUES (:r, :t, :h, :c, :o, now())"
+        ),
+        {
+            "r": rep["id"], "t": task["id"],
+            "h": verdict["has_issue"], "c": verdict["category"],
+            "o": verdict["opinion"],
+        },
+    )
+
+
+def sup_attention(request: Request):
+    """需要关注：质检有问题的填报（仅督办专责）。"""
+    name, err = _require_inspector(request)
+    if err:
+        return err
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT c.*, t.title, t.code, r.period_end,"
+                " r.progress_note, r.progress_pct FROM"
+                " sup_report_checks c"
+                " JOIN sup_tasks t ON t.id = c.task_id"
+                " JOIN sup_reports r ON r.id = c.report_id"
+                " WHERE c.has_issue ORDER BY c.id DESC"
+            ),
+        ).mappings().all()
+    return {"items": [dict(r) for r in rows]}
+
+
+async def sup_assess_create(task_id: int, request: Request):
+    """督办专责发起考核：说明 + 可选佐证文件（base64）。
+    类别 assess.steps 为空 → 录入直接归档（预置口径）。"""
+    name, err = _require_browser(request)
+    if err:
+        return err
+    if not _is_inspector(name):
+        return JSONResponse({"error": "inspectors only"}, 403)
+    body = await request.json()
+    note = (body.get("note") or "").strip()
+    if not note:
+        return JSONResponse({"error": "note required"}, 400)
+    file_name = (body.get("file_name") or "").strip() or None
+    file_data = body.get("file_data") or None
+    with engine.begin() as conn:
+        task = conn.execute(
+            text("SELECT * FROM sup_tasks WHERE id = :i"),
+            {"i": task_id},
+        ).mappings().first()
+        if not task:
+            return JSONResponse({"error": "not found"}, 404)
+        aid = conn.execute(
+            text(
+                "INSERT INTO sup_assessments (task_id, note,"
+                " file_name, file_data, status, created_by,"
+                " created_at) VALUES (:t, :n, :fn, :fd, 'flow',"
+                " :u, now()) RETURNING id"
+            ),
+            {"t": task_id, "n": note, "fn": file_name,
+             "fd": file_data, "u": name},
+        ).scalar()
+        # 任务级环节：角色解析上下文用第一条责任线（部门角色
+        # 落到该线部门；任务级角色本就回落任务）
+        line = next(
+            (l for l in _resp_lines(_task_lines(conn, task_id))),
+            None,
+        )
+        if not line:
+            return JSONResponse(
+                {"error": "no dept line"}, 400)
+        cfgs = _stage_step_cfgs(
+            _cat_config(conn, task["category_id"]), "assess")
+        approve, reads, missing = _resolve_steps(
+            _dept_ctx(conn, task, line), cfgs)
+        if missing:
+            return JSONResponse(
+                {"error": "approver roles unresolved: "
+                          + ", ".join(missing)},
+                400,
+            )
+        _insert_steps(conn, task_id, "assess", aid, 1,
+                      approve, "approve")
+        _insert_steps(conn, task_id, "assess", aid, 1,
+                      reads, "read", start_no=len(approve) + 1)
+        if not approve:
+            conn.execute(
+                text(
+                    "UPDATE sup_assessments SET status = 'archived',"
+                    " decided_at = now() WHERE id = :i"
+                ),
+                {"i": aid},
+            )
+    return {"ok": True, "assessment_id": aid}
 
 
 # ---------- S16：智能体起草进展 ----------
@@ -4028,6 +4252,11 @@ async def sup_report_submit(report_id: int, request: Request):
         if not approve:
             # 无审批链直接办结："已完成"照常开销项环节
             _finish_report(conn, report_id)
+        _run_quality_check(conn, task, {
+            **dict(r), "report_status": status,
+            "progress_note": note, "progress_pct": pct,
+            "delay_note": delay,
+        })
     return {"ok": True, "status": new_status, "steps": len(approve)}
 
 
@@ -4150,6 +4379,16 @@ for prefix in ("", SERVICE_PATH):
     app.add_api_route(
         prefix + "/api/supervision/tasks/{task_id}/directives",
         sup_directive_create,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/attention",
+        sup_attention,
+        methods=["GET"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/tasks/{task_id}/assess",
+        sup_assess_create,
         methods=["POST"],
     )
     app.add_api_route(

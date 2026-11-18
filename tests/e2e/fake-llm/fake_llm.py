@@ -41,6 +41,26 @@ def _sleep_seconds(req):
     return 0
 
 
+def _check_reply(req):
+    """填报质检（S17）：系统消息含"质检员"时回 JSON 判定——
+    用户材料带 BADREPORT 判有问题，否则判无问题。"""
+    msgs = req.get("messages", [])
+    if not any(m.get("role") == "system"
+               and "质检员" in (m.get("content") or "")
+               for m in msgs):
+        return None
+    payload = "\n".join(
+        m.get("content") or "" for m in msgs
+        if m.get("role") == "user")
+    bad = "BADREPORT" in payload
+    return json.dumps({
+        "has_issue": bad,
+        "category": "空话套话" if bad else "无",
+        "opinion": ("填报空泛、无实质进展内容" if bad
+                    else "填报内容具体、进展正常"),
+    }, ensure_ascii=False)
+
+
 def _tool_call(req):
     """返回工具调用：用户消息含 `MCP:` 时调平台 MCP 工具（P3 验收）；
     含 `RUN:<命令>` 时调 bash 按它跑；否则跑默认命令。"""
@@ -145,12 +165,20 @@ class Handler(BaseHTTPRequestHandler):
                 SEEN_TOOLS[:] = [
                     t.get("function", {}).get("name", "?") for t in req["tools"]
                 ]
+        # S17 质检故障注入：材料带 CHECKFAIL → 网关下游 500，
+        # 平台应吞掉并让提交照常成功
+        if any("CHECKFAIL" in (m.get("content") or "")
+               for m in req.get("messages", [])):
+            self._send(500, {"error": "fake downstream failure"})
+            return
         self._maybe_sleep(req)
         wants_stream = bool(req.get("stream"))
         wants_tool = bool(req.get("tools"))
         # 第二轮（带 tool 结果）回文本，不回新 tool_call
         has_tool_result = any(m.get("role") == "tool" for m in req.get("messages", []))
-        reply = _tool_result_text(req) if has_tool_result else REPLY_TEXT
+        check = _check_reply(req)
+        reply = check if check is not None else (
+            _tool_result_text(req) if has_tool_result else REPLY_TEXT)
         cid = "chatcmpl-fake"
 
         if wants_stream:

@@ -95,6 +95,10 @@ services:
       DSH_PLATFORM_DB_PASSWORD: ${DSH_PLATFORM_DB_PASSWORD}
       # 测试钩子（拨时间跑填报周期）：仅平台管理员可调；正式部署置空
       DSH_PLATFORM_TEST_HOOKS: ${DSH_PLATFORM_TEST_HOOKS-}
+      # S17 填报质检：平台后端直接调模型网关（不经用户实例）
+      DSH_LLM_GATEWAY_URL: ${DSH_LLM_GATEWAY_URL}
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      DSH_PLATFORM_MODEL: ${DSH_PLATFORM_MODEL:-intranet-chat}
     networks:
       - internal
     depends_on:

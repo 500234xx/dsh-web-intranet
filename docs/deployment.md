@@ -335,3 +335,9 @@ profile 自带，再 insert 会报重复 id）。注册走 `register()` 而非
   评分工具——责任动作只认浏览器会话。填报页"让智能体
   起草"开预填会话，草稿 `sup_reports.draft` 回显进表单，
   提交后清空。
+- **填报质检与考核（S17）**：提交填报后平台后端经模型网关
+  （`DSH_LLM_GATEWAY_URL`+`LITELLM_MASTER_KEY`，不经实例）
+  出质检判定写 `sup_report_checks`——只给专责看；坏填报进
+  `GET /attention`"需要关注"；模型失败/超时提交照常。
+  专责 `POST /tasks/{id}/assess` 发起考核（说明+佐证 base64），
+  类别 `assess.steps` 定审批链，预置空链录入即归档。
