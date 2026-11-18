@@ -268,8 +268,16 @@ def test_panel_browser(org):
         row.click()
         page.wait_for_selector(f"text=编号", timeout=15_000)
         row.click()
-        # 类别区块折叠/展开
-        cat = page.locator(f"[data-testid='sup-cat-{_state['cat_id']}']")
+        # 类别区块折叠/展开（中途会话失效会回登录引导，
+        # 补一趟 OAuth 往返再进来）
+        cat_sel = f"[data-testid='sup-cat-{_state['cat_id']}']"
+        if page.locator("[data-testid='sup-login']").count():
+            page.locator("[data-testid='sup-login']").click()
+            page.wait_for_url(lambda u: "/user/" in u, timeout=60_000)
+            dsh.open_dsh(INSPECTOR)
+            dsh.open_supervision_panel(INSPECTOR)
+        page.wait_for_selector(cat_sel, timeout=30_000)
+        cat = page.locator(cat_sel)
         cat.locator("div").first.click()
         assert row.count() == 0, "折叠后任务行还在"
         cat.locator("div").first.click()
