@@ -1117,6 +1117,7 @@ function CustomInput({ fd, value, onChange, deptNames, orgUsers, filter, testid 
 
 function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, onChanged }) {
     const [folded, setFolded] = useState(false);
+    const [importOpen, setImportOpen] = useState(false);
     const [lvF, setLvF] = useState({});
     const [exF, setExF] = useState({});
     const levels = cat.config?.levels || [];
@@ -1141,7 +1142,18 @@ function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, onChanged }) {
                 <span>{folded ? '▸' : '▾'}</span>
                 <span>{cat.name}</span>
                 <span style={{ color: 'var(--fg-muted,#888)', fontWeight: 400 }}>({filtered.length}/{tasks.length})</span>
+                {me?.inspector && (cat.config?.sources || []).includes('sheet') && (
+                    <Button variant="outline" data-testid={`sup-import-btn-${cat.id}`}
+                        onClick={(e) => { e.stopPropagation(); setImportOpen(true); }}>
+                        {t('importLedger')}
+                    </Button>
+                )}
             </div>
+            {importOpen && (
+                <ImportDrawer t={t} cat={cat}
+                    onClose={() => setImportOpen(false)}
+                    onDone={() => { setImportOpen(false); onChanged(); }} />
+            )}
             {!folded && (
                 <>
                     <CatFilter cat={cat} tasks={tasks} deptNames={deptNames} orgUsers={orgUsers}
@@ -1150,6 +1162,189 @@ function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, onChanged }) {
                         cat={cat} onChanged={onChanged} />
                 </>
             )}
+        </div>
+    );
+}
+
+// S11 台账导入抽屉：上传 Excel → 平台规整 → 智能体经实例
+// 会话交候选 → 页面增删改 → 确认入库。规整结果和候选都按
+// 导入会话存平台，刷新/换端不丢。
+function ImportDrawer({ t, cat, onClose, onDone }) {
+    const [imp, setImp] = useState(null);   // {id,status,normalized,candidates,...}
+    const [cands, setCands] = useState(null);
+    const [err, setErr] = useState(null);
+    const [busy, setBusy] = useState(false);
+    const [done, setDone] = useState(null);
+    const upload = async (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (!f) return;
+        setBusy(true); setErr(null);
+        try {
+            const fd = new FormData();
+            fd.append('file', f);
+            fd.append('category_id', String(cat.id));
+            const r = await fetch(`${API}/imports`, {
+                method: 'POST', credentials: 'same-origin', body: fd,
+            });
+            const b = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(b.error || `HTTP ${r.status}`);
+            setImp({ ...b, status: 'pending', normalized: b.sheets });
+            setCands(null);
+        } catch (e2) { setErr(e2.message); }
+        setBusy(false);
+    };
+    const refresh = async () => {
+        if (!imp) return;
+        try {
+            const b = await api(`/imports/${imp.id}`);
+            setImp(b);
+            if (b.status === 'candidates' && cands === null) {
+                setCands(b.candidates.map((c) => ({
+                    title: c.title || '',
+                    dept_names: (c.dept_names || []).join('/'),
+                    deadline: c.deadline || '',
+                    status: c.status || '推进中',
+                    progress_pct: c.progress?.progress_pct ?? '',
+                    progress_note: c.progress?.progress_note || '',
+                })));
+            }
+        } catch (e2) { setErr(e2.message); }
+    };
+    const edit = (i, k) => (e) => {
+        const next = cands.slice();
+        next[i] = { ...next[i], [k]: e.target.value };
+        setCands(next);
+    };
+    const confirm = async () => {
+        setBusy(true); setErr(null);
+        try {
+            const body = cands.map((c) => ({
+                title: c.title,
+                dept_names: String(c.dept_names || '')
+                    .split(/[/,，、]/).map((x) => x.trim())
+                    .filter(Boolean),
+                deadline: c.deadline,
+                status: c.status,
+                progress: (c.progress_pct !== '' || c.progress_note)
+                    ? {
+                        progress_pct: c.progress_pct === ''
+                            ? null : Number(c.progress_pct),
+                        progress_note: c.progress_note,
+                    }
+                    : null,
+            }));
+            await api(`/imports/${imp.id}`, {
+                method: 'POST', body: JSON.stringify({ candidates: body }),
+            });
+            const b = await api(`/imports/${imp.id}/confirm`, { method: 'POST' });
+            setDone(b.created || []);
+        } catch (e2) { setErr(e2.message); }
+        setBusy(false);
+    };
+    const discard = async () => {
+        await api(`/imports/${imp.id}/discard`, { method: 'POST' })
+            .catch(() => {});
+        onClose();
+    };
+    return (
+        <div style={{ ...ST.drawer, width: 720 }} data-testid="sup-import">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <h3 style={{ margin: 0 }}>{t('importLedger')} · {cat.name}</h3>
+                <Button variant="outline" onClick={onClose}>{t('close')}</Button>
+            </div>
+            {!imp && (
+                <Field label={t('pickXlsx')}>
+                    <input type="file" accept=".xlsx,.xlsm"
+                        data-testid="sup-import-file" onChange={upload} />
+                </Field>
+            )}
+            {imp && !done && (
+                <>
+                    <div style={{ fontSize: 12, color: 'var(--fg-muted,#666)', margin: '8px 0' }}>
+                        {t('normPreview')}（{(imp.normalized || []).length} {t('sheetCount')}）
+                    </div>
+                    {(imp.normalized || []).map((sh, si) => (
+                        <div key={si} style={{ marginBottom: 8, fontSize: 12 }}>
+                            <b>{sh.sheet}</b>
+                            <div style={{ overflowX: 'auto' }}>
+                                <table style={ST.table}>
+                                    <thead><tr>{sh.headers.map((h, hi) => (
+                                        <th key={hi} style={ST.th}>{h}</th>))}</tr></thead>
+                                    <tbody>{sh.rows.slice(0, 3).map((r, ri) => (
+                                        <tr key={ri}>{r.map((c, ci) => (
+                                            <td key={ci} style={ST.td}>{String(c ?? '')}</td>))}
+                                        </tr>))}</tbody>
+                                </table>
+                            </div>
+                        </div>
+                    ))}
+                    {imp.status === 'pending' && (
+                        <div style={{ margin: '8px 0' }} data-testid="sup-import-wait">
+                            {t('waitAgent')}{' '}
+                            <Button variant="outline" onClick={refresh}
+                                data-testid="sup-import-refresh">{t('refresh')}</Button>
+                        </div>
+                    )}
+                    {imp.status === 'candidates' && (
+                        <Button variant="outline" onClick={refresh}
+                            data-testid="sup-import-refresh2">{t('refresh')}</Button>
+                    )}
+                    {cands && (
+                        <>
+                            <div style={{ margin: '12px 0 4px', fontWeight: 600 }}>{t('candidates')}</div>
+                            <table style={ST.table} data-testid="sup-import-cands">
+                                <thead><tr>
+                                    <th style={ST.th}>{t('colTitle')}</th>
+                                    <th style={ST.th}>{t('colDept')}</th>
+                                    <th style={ST.th}>{t('colDeadline')}</th>
+                                    <th style={ST.th}>{t('colStatus')}</th>
+                                    <th style={ST.th}>{t('colPct')}</th>
+                                    <th style={ST.th}>{t('colNote')}</th>
+                                    <th style={ST.th}></th>
+                                </tr></thead>
+                                <tbody>
+                                    {cands.map((c, i) => (
+                                        <tr key={i}>
+                                            <td style={ST.td}><Input value={c.title} onChange={edit(i, 'title')} /></td>
+                                            <td style={ST.td}><Input value={c.dept_names} onChange={edit(i, 'dept_names')} /></td>
+                                            <td style={ST.td}><Input value={c.deadline} onChange={edit(i, 'deadline')} /></td>
+                                            <td style={ST.td}><Input value={c.status} onChange={edit(i, 'status')} /></td>
+                                            <td style={ST.td}><Input value={c.progress_pct} onChange={edit(i, 'progress_pct')} /></td>
+                                            <td style={ST.td}><Input value={c.progress_note} onChange={edit(i, 'progress_note')} /></td>
+                                            <td style={ST.td}>
+                                                <Button variant="outline" data-testid={`sup-import-del-${i}`}
+                                                    onClick={() => setCands(cands.filter((_, j) => j !== i))}>×</Button>
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                            <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+                                <Button variant="outline" data-testid="sup-import-add"
+                                    onClick={() => setCands([...cands, {
+                                        title: '', dept_names: '', deadline: '',
+                                        status: '推进中', progress_pct: '',
+                                        progress_note: '',
+                                    }])}>{t('addRow')}</Button>
+                                <Button variant="primary" disabled={busy || !cands.length}
+                                    data-testid="sup-import-confirm"
+                                    onClick={confirm}>{t('confirmImport')}</Button>
+                                <Button variant="outline" onClick={discard}
+                                    data-testid="sup-import-discard">{t('discardImport')}</Button>
+                            </div>
+                        </>
+                    )}
+                </>
+            )}
+            {done && (
+                <div data-testid="sup-import-done" style={{ marginTop: 12 }}>
+                    {t('importDone')}{done.length}：{done.map((d) => d.code).join('、')}
+                    <div style={{ marginTop: 10 }}>
+                        <Button variant="primary" onClick={() => { onDone(); }}>{t('close')}</Button>
+                    </div>
+                </div>
+            )}
+            {err && <div data-testid="sup-import-err" style={{ color: '#cf222e', marginTop: 8 }}>{err}</div>}
         </div>
     );
 }
@@ -1596,6 +1791,16 @@ export function apply(ctx) {
     ctx.locale.register(NS, {
         zh: {
             panel: '督办', loading: '加载中…', createTask: '新建任务',
+            importLedger: '台账导入', pickXlsx: '选择 Excel 台账',
+            normPreview: '规整预览', sheetCount: '张表',
+            waitAgent: '已规整完成。让你的智能体读表交回候选，或直接等待。',
+            refresh: '刷新', candidates: '候选任务表',
+            colTitle: '任务内容', colDept: '责任部门',
+            colDeadline: '完成时限', colStatus: '完成状态',
+            colPct: '进度%', colNote: '进展说明',
+            addRow: '添加行', confirmImport: '确认导入',
+            discardImport: '放弃',
+            importDone: '已导入 ', 
             category: '任务类别', assignDate: '交办时间', title: '任务内容',
             dept: '责任部门', pickDept: '选择部门', deptAdmin: '部门管理员',
             deptHead: '部门负责人', leadLeader: '牵头领导',
@@ -1646,6 +1851,16 @@ export function apply(ctx) {
         },
         en: {
             panel: 'Supervision', loading: 'Loading…', createTask: 'New task',
+            importLedger: 'Ledger import', pickXlsx: 'Pick xlsx ledger',
+            normPreview: 'Normalized preview', sheetCount: 'sheets',
+            waitAgent: 'Normalized. Let your agent read it and post candidates.',
+            refresh: 'Refresh', candidates: 'Candidate tasks',
+            colTitle: 'Title', colDept: 'Departments',
+            colDeadline: 'Deadline', colStatus: 'Status',
+            colPct: 'Pct%', colNote: 'Progress note',
+            addRow: 'Add row', confirmImport: 'Confirm import',
+            discardImport: 'Discard',
+            importDone: 'Imported ', 
             category: 'Category', assignDate: 'Assigned', title: 'Task',
             dept: 'Department', pickDept: 'Pick…', deptAdmin: 'Dept admin',
             deptHead: 'Dept head', leadLeader: 'Lead',
