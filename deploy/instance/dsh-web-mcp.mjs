@@ -3,8 +3,9 @@
 // JUPYTERHUB_API_TOKEN，平台回查 hub 认定调用者。
 // 通道只认 register() 注册的条目：mcp-manager.config.servers 由
 // admin --patch 在最高配置层钉成 {}（见 start.sh adminPatch）——
-// Settings UI 拒写被更高层覆盖的键，用户层 patch 条目在解析时
-// 被整体遮蔽，永远不会进到 mcp-manager 的生效配置。
+// 用户在任何更低层（profile cordis.patch.yml、Settings 写入）
+// 配置的条目都在解析时被整体遮蔽，`dsh --dump-config` 里
+// 生效的 servers 恒为 {}，永远不会进到 mcp-manager。
 export const name = 'dsh-web-mcp'
 export const inject = ['mcpManager']
 

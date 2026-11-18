@@ -156,7 +156,9 @@ hub 认定调用者，因此 `whoami` 在谁的实例里就答谁。工具在智
 一发即跑时工具还没注册）。headless profile 不内置 `mcp-manager`，
 `start.sh` 给它单独生成 `/tmp/dsh-headless.patch.yml` 补挂（web
 profile 自带，再 insert 会报重复 id）。注册走 `register()` 而非
-`Config.servers`，界面上没有用户可加 MCP 服务的入口——通道归部署管。
+`Config.servers`；用户写进任何更低层的 `servers` 条目
+都在解析时被 admin `--patch` 的 `servers: {}` 整体遮蔽，
+进不了生效配置——通道归部署管。
 
 往通道里加平台工具：在 `deploy/platform/app/main.py` 的
 `_MCP_TOOLS` 里加工具声明（名字/描述/参数 JSON Schema），并在

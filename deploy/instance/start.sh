@@ -177,6 +177,9 @@ fs.writeFileSync(
           { id: 'mcp-manager', name: '@deepseek-ai/dsh-mcp-manager' },
         ],
       },
+      // patch 条目按序应用：mcp-manager 是这一步才 insert 的，
+      // servers 钉死必须在 insert 之后单独再写一条
+      { id: 'mcp-manager', config: { servers: {} } },
     ]),
     null,
     2,
