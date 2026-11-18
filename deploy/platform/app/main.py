@@ -714,7 +714,13 @@ def _require_user(request: Request):
     """业务端点入口：browser 或 instance 任一已识别身份即可。"""
     name, source = _identify(request)
     if not name:
-        return None, JSONResponse({"error": "login required"}, 401)
+        return None, JSONResponse(
+            {
+                "error": "login required",
+                "login_url": f"{SERVICE_PATH}/oauth_login",
+            },
+            401,
+        )
     return name, None
 
 

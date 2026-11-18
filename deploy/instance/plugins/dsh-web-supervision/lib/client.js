@@ -2813,7 +2813,10 @@ async function api(path, opts) {
   if (!r.ok) {
     throw Object.assign(
       new Error(body.error || `HTTP ${r.status}`),
-      { status: r.status, loginUrl: body.login_url }
+      {
+        status: r.status,
+        loginUrl: r.status === 401 ? body.login_url || "/services/platform/oauth_login" : body.login_url
+      }
     );
   }
   return body;
