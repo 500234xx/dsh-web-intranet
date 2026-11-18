@@ -2736,8 +2736,10 @@ var API = "/services/platform/api/supervision";
 var COLUMNS = [
   { key: "assign_date", label: "\u4EA4\u529E\u65F6\u95F4" },
   { key: "title", label: "\u4EFB\u52A1\u5185\u5BB9" },
+  { key: "accept_criteria", label: "\u5B8C\u6210\u6807\u51C6" },
   { key: "lead_leader", label: "\u7275\u5934\u9886\u5BFC" },
   { key: "dept_name", label: "\u8D23\u4EFB\u90E8\u95E8" },
+  { key: "assist_depts", label: "\u914D\u5408\u90E8\u95E8" },
   { key: "deadline", label: "\u5B8C\u6210\u65F6\u9650" },
   { key: "progress", label: "\u5B8C\u6210\u60C5\u51B5" },
   { key: "status", label: "\u5B8C\u6210\u72B6\u6001" },
@@ -2762,6 +2764,11 @@ var STAGE_NAMES = {
   accept_flow: "\u843D\u5B9E\u5BA1\u6279\u4E2D",
   active: "\u5DF2\u751F\u6548",
   archived: "\u5DF2\u5F52\u6863"
+};
+var CHANGE_STATE_NAMES = {
+  flow: "\u5BA1\u6279\u4E2D",
+  approved: "\u5DF2\u751F\u6548",
+  rejected: "\u5DF2\u9000\u56DE"
 };
 var REPORT_STATUS_OPTIONS = ["\u63A8\u8FDB\u4E2D", "\u5DF2\u5B8C\u6210", "\u5EF6\u671F", "\u6EDE\u540E"];
 var REPORT_STATE_NAMES = {
@@ -3205,6 +3212,79 @@ function NoteForm({ task, line, t, onDone }) {
     err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12 }, children: err })
   ] });
 }
+function ChangeForm({ task, line, t, onDone }) {
+  const [form, setForm] = (0, import_react.useState)({
+    new_criteria: "",
+    new_deadline: "",
+    reason: ""
+  });
+  const [err, setErr] = (0, import_react.useState)(null);
+  const [busy, setBusy] = (0, import_react.useState)(false);
+  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+  const submit = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api(`/tasks/${task.id}/changes`, {
+        method: "POST",
+        body: JSON.stringify({ ...form, dept_id: line.dept_id })
+      });
+      onDone();
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+    "div",
+    {
+      "data-testid": `sup-change-form-${line.dept_id}`,
+      style: { borderTop: "1px dashed var(--border-color,#e1e4e8)", marginTop: 6, paddingTop: 6 },
+      children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("newCriteria"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          "input",
+          {
+            style: ST.input,
+            value: form.new_criteria,
+            "data-testid": "sup-change-criteria",
+            onChange: set("new_criteria")
+          }
+        ) }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("newDeadline"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          "input",
+          {
+            style: ST.input,
+            type: "date",
+            value: form.new_deadline,
+            "data-testid": "sup-change-deadline",
+            onChange: set("new_deadline")
+          }
+        ) }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: `${t("changeReason")} *`, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          "input",
+          {
+            style: ST.input,
+            value: form.reason,
+            "data-testid": "sup-change-reason",
+            onChange: set("reason")
+          }
+        ) }),
+        err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12, marginBottom: 8 }, children: err }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          "button",
+          {
+            style: ST.btnPrimary,
+            disabled: busy,
+            onClick: submit,
+            "data-testid": "sup-change-submit",
+            children: t("submitChange")
+          }
+        )
+      ]
+    }
+  );
+}
 function ReadBox({ step, t, onDone }) {
   const [busy, setBusy] = (0, import_react.useState)(false);
   const [err, setErr] = (0, import_react.useState)(null);
@@ -3323,7 +3403,10 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
   const compSteps = steps.filter((s) => s.stage === "completion");
   const compRound = Math.max(0, ...compSteps.map((s) => s.round));
   const curComp = compSteps.filter((s) => s.round === compRound);
-  const allCur = [...curAccept, ...curRep, ...curComp];
+  const curChange = steps.filter(
+    (s) => s.stage === "change" && s.status === "active"
+  );
+  const allCur = [...curAccept, ...curRep, ...curComp, ...curChange];
   const myActiveStep = allCur.find(
     (s) => s.kind !== "read" && s.status === "active" && s.approver === me?.username
   );
@@ -3343,6 +3426,13 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
   const fillable = !multi ? detail.stage === "accept_fill" && (detail.dept_admin === me?.username || (me?.dept_admin_of || []).includes(detail.dept_id)) : fillLines.length > 0;
   const reportable = (rp) => rp.status === "open" && detail.executor === me?.username;
   const noteLines = assistLines.filter((l) => l.mine);
+  const changes = detail.changes || [];
+  const changeLines = respLines.filter(
+    (l) => l.status === "active" && l.executor === me?.username && !changes.some(
+      (c) => c.dept_id === l.dept_id && c.status === "flow"
+    )
+  );
+  const lineName = (d) => (lines.find((l) => l.dept_id === d) || {}).dept_name || d;
   const lineSteps = (d) => {
     const acc = steps.filter(
       (s) => s.stage === "accept" && s.dept_id === d
@@ -3563,6 +3653,18 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
                 onChanged();
               }
             }
+          ),
+          changeLines.includes(l) && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+            ChangeForm,
+            {
+              task: detail,
+              line: l,
+              t,
+              onDone: () => {
+                load();
+                onChanged();
+              }
+            }
           )
         ]
       },
@@ -3637,6 +3739,57 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
       "\uFF1A",
       detail.score
     ] }),
+    !multi && fillable && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      AcceptForm,
+      {
+        task: detail,
+        line: respLines[0],
+        t,
+        onDone: () => {
+          load();
+          onChanged();
+        }
+      }
+    ),
+    changes.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-changes", style: { marginTop: 8 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: t("changeHistory") }),
+      changes.map((c) => {
+        const rej = steps.find(
+          (st) => st.stage === "change" && st.report_id === c.id && st.status === "rejected"
+        );
+        return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+          "div",
+          {
+            "data-testid": `sup-change-${c.id}`,
+            style: { fontSize: 12 },
+            children: [
+              lineName(c.dept_id),
+              " \xB7",
+              " ",
+              CHANGE_STATE_NAMES[c.status] || c.status,
+              c.new_criteria && ` \xB7 ${t("acceptCriteria")}\u2192${c.new_criteria}`,
+              c.new_deadline && ` \xB7 ${t("deadline")}\u2192${c.new_deadline}`,
+              ` \xB7 ${c.submitted_by}`,
+              rej?.comment && ` \xB7 ${t("rejectReason")}\uFF1A${rej.comment}`
+            ]
+          },
+          c.id
+        );
+      })
+    ] }),
+    !multi && changeLines.map((l) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      ChangeForm,
+      {
+        task: detail,
+        line: l,
+        t,
+        onDone: () => {
+          load();
+          onChanged();
+        }
+      },
+      l.dept_id
+    )),
     !multi && fillable && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
       AcceptForm,
       {
@@ -3727,7 +3880,13 @@ function TaskTable({ tasks, deptNames, me, t, onChanged, cat }) {
   const cols = shownFields ? COLUMNS.filter((c) => shownFields.includes(c.label)) : COLUMNS;
   const columns = (0, import_react.useMemo)(
     () => [
-      ...cols.map((c) => col.accessor((r) => c.key === "dept_name" ? (r.dept_ids || [r.dept_id]).map((d) => deptNames[d] || d).join("\u3001") : r[c.key], { id: c.key, header: c.label })),
+      ...cols.map((c) => col.accessor((r) => {
+        if (c.key === "dept_name")
+          return (r.dept_ids?.length ? r.dept_ids : [r.dept_id]).map((d) => deptNames[d] || d).join("\u3001");
+        if (c.key === "assist_depts")
+          return (r.assist_ids || []).map((d) => deptNames[d] || d).join("\u3001");
+        return r[c.key];
+      }, { id: c.key, header: c.label })),
       // 自定义字段在任务表里也是列，值在 task.extra[key]
       ...customFields.map((f) => col.accessor((r) => r.extra?.[f.key] ?? "", { id: `extra.${f.key}`, header: f.label }))
     ],
@@ -4703,7 +4862,13 @@ function apply(ctx) {
       assistDepts: "\u914D\u5408\u90E8\u95E8",
       assistDept: "\u914D\u5408",
       assistNote: "\u8865\u5145\u8FDB\u5C55",
-      assistNotePh: "\u8865\u5145\u672C\u90E8\u95E8\u8FDB\u5C55\uFF08\u4E0D\u8D70\u5BA1\u6279\uFF09"
+      assistNotePh: "\u8865\u5145\u672C\u90E8\u95E8\u8FDB\u5C55\uFF08\u4E0D\u8D70\u5BA1\u6279\uFF09",
+      submitChange: "\u63D0\u4EA4\u53D8\u66F4\u7533\u8BF7",
+      newCriteria: "\u65B0\u5B8C\u6210\u6807\u51C6",
+      newDeadline: "\u65B0\u5B8C\u6210\u65F6\u9650",
+      changeReason: "\u7533\u8BF7\u7406\u7531",
+      changeHistory: "\u53D8\u66F4\u8BB0\u5F55",
+      rejectReason: "\u9000\u56DE\u610F\u89C1"
     },
     en: {
       panel: "Supervision",
@@ -4803,7 +4968,13 @@ function apply(ctx) {
       assistDepts: "Assisting",
       assistDept: "assisting",
       assistNote: "Add note",
-      assistNotePh: "Supplement progress (no approval)"
+      assistNotePh: "Supplement progress (no approval)",
+      submitChange: "Request change",
+      newCriteria: "New criteria",
+      newDeadline: "New deadline",
+      changeReason: "Reason",
+      changeHistory: "Change history",
+      rejectReason: "Rejection"
     }
   });
   const t = ctx.locale.bind(NS);

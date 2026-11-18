@@ -56,6 +56,10 @@ const STAGE_NAMES = {
     archived: '已归档',
 };
 
+const CHANGE_STATE_NAMES = {
+    flow: '审批中', approved: '已生效', rejected: '已退回',
+};
+
 const REPORT_STATUS_OPTIONS = ['推进中', '已完成', '延期', '滞后'];
 
 const REPORT_STATE_NAMES = {
@@ -473,6 +477,52 @@ function NoteForm({ task, line, t, onDone }) {
     );
 }
 
+// 变更/延期申请（S9）：部门线执行人对本线提出新标准或新时限，
+// 至少填一项 + 理由必填；走类别 change.steps 审批
+function ChangeForm({ task, line, t, onDone }) {
+    const [form, setForm] = useState({
+        new_criteria: '', new_deadline: '', reason: '',
+    });
+    const [err, setErr] = useState(null);
+    const [busy, setBusy] = useState(false);
+    const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+    const submit = async () => {
+        setBusy(true); setErr(null);
+        try {
+            await api(`/tasks/${task.id}/changes`, {
+                method: 'POST',
+                body: JSON.stringify({ ...form, dept_id: line.dept_id }),
+            });
+            onDone();
+        } catch (e) { setErr(e.message); } finally { setBusy(false); }
+    };
+    return (
+        <div data-testid={`sup-change-form-${line.dept_id}`}
+            style={{ borderTop: '1px dashed var(--border-color,#e1e4e8)', marginTop: 6, paddingTop: 6 }}>
+            <Field label={t('newCriteria')}>
+                <input style={ST.input} value={form.new_criteria}
+                    data-testid="sup-change-criteria"
+                    onChange={set('new_criteria')} />
+            </Field>
+            <Field label={t('newDeadline')}>
+                <input style={ST.input} type="date" value={form.new_deadline}
+                    data-testid="sup-change-deadline"
+                    onChange={set('new_deadline')} />
+            </Field>
+            <Field label={`${t('changeReason')} *`}>
+                <input style={ST.input} value={form.reason}
+                    data-testid="sup-change-reason"
+                    onChange={set('reason')} />
+            </Field>
+            {err && <div style={{ color: '#cf222e', fontSize: 12, marginBottom: 8 }}>{err}</div>}
+            <button style={ST.btnPrimary} disabled={busy}
+                onClick={submit} data-testid="sup-change-submit">
+                {t('submitChange')}
+            </button>
+        </div>
+    );
+}
+
 // 查阅步骤：进待阅不卡流程，点"已阅"消失
 function ReadBox({ step, t, onDone }) {
     const [busy, setBusy] = useState(false);
@@ -585,7 +635,9 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
     const compSteps = steps.filter((s) => s.stage === 'completion');
     const compRound = Math.max(0, ...compSteps.map((s) => s.round));
     const curComp = compSteps.filter((s) => s.round === compRound);
-    const allCur = [...curAccept, ...curRep, ...curComp];
+    const curChange = steps.filter(
+        (s) => s.stage === 'change' && s.status === 'active');
+    const allCur = [...curAccept, ...curRep, ...curComp, ...curChange];
     const myActiveStep = allCur.find(
         (s) => s.kind !== 'read' && s.status === 'active' &&
             s.approver === me?.username,
@@ -620,6 +672,16 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
     // 我可补充进展的配合部门线：mine 是后端按
     // admin+head 算的（负责人也有补充权）
     const noteLines = assistLines.filter((l) => l.mine);
+    // 我可申请变更的责任线：线已生效 + 我是该线执行人 + 无在途申请
+    const changes = detail.changes || [];
+    const changeLines = respLines.filter(
+        (l) => l.status === 'active' &&
+            l.executor === me?.username &&
+            !changes.some(
+                (c) => c.dept_id === l.dept_id && c.status === 'flow'),
+    );
+    const lineName = (d) =>
+        (lines.find((l) => l.dept_id === d) || {}).dept_name || d;
     const lineSteps = (d) => {
         const acc = steps.filter(
             (s) => s.stage === 'accept' && s.dept_id === d);
@@ -715,6 +777,9 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
                             {noteLines.includes(l) && (
                                 <NoteForm task={detail} line={l} t={t}
                                     onDone={() => { load(); onChanged(); }} />)}
+                            {changeLines.includes(l) && (
+                                <ChangeForm task={detail} line={l}
+                                    t={t} onDone={() => { load(); onChanged(); }} />)}
                         </div>
                     ))}
                 </div>
@@ -750,6 +815,37 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
             )}
             <StepChain steps={curComp} t={t} testid="sup-completion-steps" />
             {detail.score && <div>{t('score')}：{detail.score}</div>}
+            {!multi && fillable && <AcceptForm task={detail} line={respLines[0]} t={t}
+                onDone={() => { load(); onChanged(); }} />}
+            {changes.length > 0 && (
+                <div data-testid="sup-changes" style={{ marginTop: 8 }}>
+                    <b>{t('changeHistory')}</b>
+                    {changes.map((c) => {
+                        const rej = steps.find(
+                            (st) => st.stage === 'change' &&
+                                st.report_id === c.id &&
+                                st.status === 'rejected');
+                        return (
+                            <div key={c.id}
+                                data-testid={`sup-change-${c.id}`}
+                                style={{ fontSize: 12 }}>
+                                {lineName(c.dept_id)} ·{' '}
+                                {CHANGE_STATE_NAMES[c.status] || c.status}
+                                {c.new_criteria &&
+                                    ` · ${t('acceptCriteria')}→${c.new_criteria}`}
+                                {c.new_deadline &&
+                                    ` · ${t('deadline')}→${c.new_deadline}`}
+                                {` · ${c.submitted_by}`}
+                                {rej?.comment &&
+                                    ` · ${t('rejectReason')}：${rej.comment}`}
+                            </div>
+                        );
+                    })}
+                </div>
+            )}
+            {!multi && changeLines.map((l) => (
+                <ChangeForm key={l.dept_id} task={detail} line={l}
+                    t={t} onDone={() => { load(); onChanged(); }} />))}
             {!multi && fillable && <AcceptForm task={detail} line={respLines[0]} t={t}
                 onDone={() => { load(); onChanged(); }} />}
             {multi && fillLines.map((l) => (
@@ -1469,6 +1565,9 @@ export function apply(ctx) {
             allDepts: '各部门', assistDepts: '配合部门',
             assistDept: '配合', assistNote: '补充进展',
             assistNotePh: '补充本部门进展（不走审批）',
+            submitChange: '提交变更申请', newCriteria: '新完成标准',
+            newDeadline: '新完成时限', changeReason: '申请理由',
+            changeHistory: '变更记录', rejectReason: '退回意见',
         },
         en: {
             panel: 'Supervision', loading: 'Loading…', createTask: 'New task',
@@ -1514,6 +1613,9 @@ export function apply(ctx) {
             allDepts: 'All departments', assistDepts: 'Assisting',
             assistDept: 'assisting', assistNote: 'Add note',
             assistNotePh: 'Supplement progress (no approval)',
+            submitChange: 'Request change', newCriteria: 'New criteria',
+            newDeadline: 'New deadline', changeReason: 'Reason',
+            changeHistory: 'Change history', rejectReason: 'Rejection',
         },
     });
     const t = ctx.locale.bind(NS);

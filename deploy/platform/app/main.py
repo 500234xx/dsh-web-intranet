@@ -1575,12 +1575,21 @@ def sup_task_detail(task_id: int, request: Request):
             ],
             "mine": l["dept_id"] in dept_roles_me,
         })
+    with engine.connect() as conn:
+        changes = conn.execute(
+            text(
+                "SELECT * FROM sup_changes WHERE task_id = :i"
+                " ORDER BY id"
+            ),
+            {"i": task_id},
+        ).mappings().all()
     return {
         **_task_out(r, {}),
         "steps": [dict(s) for s in steps],
         "current_report": current,
         "open_reports": open_reports,
         "dept_lines": dept_lines,
+        "changes": [dict(c) for c in changes],
         "held_by": held,
         "completion_score_required": bool(comp.get("score")),
     }
@@ -2065,6 +2074,94 @@ async def sup_dept_note(task_id: int, request: Request):
     return {"ok": True}
 
 
+async def sup_change_create(task_id: int, request: Request):
+    """变更/延期申请（S9）：部门线执行人提交新完成标准或新完成
+    时限+理由，按类别 change.steps 审批；批过生效，退回终止。
+    审批期间周期填报与超期计算照旧。"""
+    name, err = _require_browser(request)
+    if err:
+        return err
+    body = await request.json()
+    new_criteria = (body.get("new_criteria") or "").strip()
+    new_deadline = (body.get("new_deadline") or "").strip()
+    reason = (body.get("reason") or "").strip()
+    if not (new_criteria or new_deadline):
+        return JSONResponse(
+            {"error": "new_criteria or new_deadline required"}, 400)
+    if new_deadline and not re.fullmatch(
+            r"\d{4}-\d{2}-\d{2}", new_deadline):
+        return JSONResponse({"error": "new_deadline: YYYY-MM-DD"}, 400)
+    if not reason:
+        return JSONResponse({"error": "reason required"}, 400)
+    with engine.begin() as conn:
+        task = conn.execute(
+            text("SELECT * FROM sup_tasks WHERE id = :i"), {"i": task_id}
+        ).mappings().first()
+        if not task:
+            return JSONResponse({"error": "not found"}, 404)
+        lines = _task_lines(conn, task_id)
+        if not _task_visible(
+            task, name, _inspectors(), _my_dept_roles(name),
+            {l["dept_id"] for l in lines},
+            set().union(*(_line_people(l) for l in lines))
+            if lines else None,
+        ):
+            return JSONResponse({"error": "not found"}, 404)
+        want = body.get("dept_id") or task["dept_id"]
+        line = next(
+            (l for l in _resp_lines(lines) if l["dept_id"] == want),
+            None,
+        )
+        if not line:
+            return JSONResponse({"error": "no such dept line"}, 404)
+        if line["executor"] != name:
+            return JSONResponse(
+                {"error": "only the line executor"}, 403)
+        # 同线同时只准一个在途申请
+        pending = conn.execute(
+            text(
+                "SELECT 1 FROM sup_changes WHERE task_id = :t"
+                " AND dept_id = :d AND status = 'flow'"
+            ),
+            {"t": task_id, "d": line["dept_id"]},
+        ).first()
+        if pending:
+            return JSONResponse(
+                {"error": "change already pending"}, 409)
+        ch_id = conn.execute(
+            text(
+                "INSERT INTO sup_changes (task_id, dept_id,"
+                " new_criteria, new_deadline, reason, status,"
+                " submitted_by, submitted_at) VALUES"
+                " (:t, :d, :c, :dl, :r, 'flow', :u, now())"
+                " RETURNING id"
+            ),
+            {
+                "t": task_id, "d": line["dept_id"],
+                "c": new_criteria or None,
+                "dl": new_deadline or None, "r": reason, "u": name,
+            },
+        ).scalar()
+        cfgs = _stage_step_cfgs(
+            _cat_config(conn, task["category_id"]), "change")
+        approve, reads, missing = _resolve_steps(
+            _dept_ctx(task, line), cfgs)
+        if missing:
+            return JSONResponse(
+                {"error": "approver roles unresolved: "
+                          + ", ".join(missing)},
+                400,
+            )
+        _insert_steps(conn, task_id, "change", ch_id, 1,
+                      approve, "approve", dept_id=line["dept_id"])
+        _insert_steps(conn, task_id, "change", ch_id, 1,
+                      reads, "read", start_no=len(approve) + 1,
+                      dept_id=line["dept_id"])
+        if not approve:
+            _finish_change(conn, ch_id)  # 无审批链直接生效
+    return {"ok": True, "change_id": ch_id}
+
+
 def _completion_cfg(conn, task) -> dict:
     """类别销项配置：steps 是 [{role,kind}]，score 是否必评。"""
     cfg = (_cat_config(conn, task["category_id"])
@@ -2186,6 +2283,50 @@ def _finish_completion(conn, task_id, score):
                 " status = '已完成', score = :s WHERE id = :i"
             ),
             {"s": score or None, "i": task_id},
+        )
+
+
+def _finish_change(conn, change_id: int):
+    """变更申请末步批过：新标准/时限落到该部门线（主责任线
+    同步任务级冗余字段），申请记 approved。"""
+    ch = conn.execute(
+        text("SELECT * FROM sup_changes WHERE id = :i"),
+        {"i": change_id},
+    ).mappings().first()
+    conn.execute(
+        text(
+            "UPDATE sup_changes SET status = 'approved',"
+            " decided_at = now() WHERE id = :i"
+        ),
+        {"i": change_id},
+    )
+    sets, params = [], {}
+    if ch["new_criteria"]:
+        sets.append("accept_criteria = :nc")
+        params["nc"] = ch["new_criteria"]
+    if ch["new_deadline"]:
+        sets.append("deadline = :nd")
+        params["nd"] = ch["new_deadline"]
+    if not sets:
+        return
+    conn.execute(
+        text(
+            f"UPDATE sup_task_depts SET {', '.join(sets)}"
+            " WHERE task_id = :t AND dept_id = :d"
+        ),
+        {**params, "t": ch["task_id"], "d": ch["dept_id"]},
+    )
+    task = conn.execute(
+        text("SELECT dept_id FROM sup_tasks WHERE id = :i"),
+        {"i": ch["task_id"]},
+    ).mappings().first()
+    if task and task["dept_id"] == ch["dept_id"]:
+        conn.execute(
+            text(
+                f"UPDATE sup_tasks SET {', '.join(sets)}"
+                " WHERE id = :i"
+            ),
+            {**params, "i": ch["task_id"]},
         )
 
 
@@ -2329,6 +2470,8 @@ async def sup_step_act(step_id: int, request: Request):
                     _finish_report(conn, step["report_id"])
                 elif step["stage"] == "completion":
                     _finish_completion(conn, step["task_id"], score)
+                elif step["stage"] == "change" and step["report_id"]:
+                    _finish_change(conn, step["report_id"])
         elif action == "reject":
             conn.execute(
                 text(
@@ -2378,6 +2521,14 @@ async def sup_step_act(step_id: int, request: Request):
                         "t": step["task_id"], "s": step["stage"],
                         "r": step["report_id"], "d": step["round"],
                     },
+                )
+            elif step["stage"] == "change" and step["report_id"]:
+                conn.execute(
+                    text(
+                        "UPDATE sup_changes SET status = 'rejected',"
+                        " decided_at = now() WHERE id = :i"
+                    ),
+                    {"i": step["report_id"]},
                 )
         else:
             return JSONResponse({"error": "unknown action"}, 400)
@@ -2448,7 +2599,8 @@ def sup_todos(request: Request):
             "kind": (
                 "read" if s["kind"] == "read" else
                 "accept_approve" if s["stage"] == "accept" else
-                "completion_approve" if s["stage"] == "completion"
+                "completion_approve" if s["stage"] == "completion" else
+                "change_approve" if s["stage"] == "change"
                 else "report_approve"
             ),
             "task_id": s["task_id"], "title": s["title"],
@@ -2918,6 +3070,11 @@ for prefix in ("", SERVICE_PATH):
         methods=["POST"],
     )
     # S7 配合部门进展补充（browser only）
+    app.add_api_route(
+        prefix + "/api/supervision/tasks/{task_id}/changes",
+        sup_change_create,
+        methods=["POST"],
+    )
     app.add_api_route(
         prefix + "/api/supervision/tasks/{task_id}/notes",
         sup_dept_note,
