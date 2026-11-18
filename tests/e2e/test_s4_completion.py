@@ -169,13 +169,15 @@ def org(stack):  # noqa: F811
         if c["name"] == "周月会部署任务")
     # 销项配置：下达领导审批 + 评分（按 spec 预置表）
     assert cat["config"]["completion"]["score"] is True
-    assert cat["config"]["completion"]["approver"] == "issue_leader"
-    assert not cat["config"]["completion"].get("read")
+    steps_cfg = cat["config"]["completion"]["steps"]
+    assert {"role": "issue_leader", "kind": "approve"} in steps_cfg
+    assert not any(x.get("kind") == "read" for x in steps_cfg)
     # 查阅步流程覆盖：预置表不带 read，测试临时加"主要负责人查阅"
     _psql(
         "UPDATE sup_categories SET config = jsonb_set(config::jsonb,"
-        " '{completion,read}', '[\"principal\"]')::text"
-        " WHERE code = 'ZYH'"
+        " '{completion,steps}', (config::jsonb->'completion'->'steps')"
+        " || '[{\"role\": \"principal\", \"kind\": \"read\"}]'"
+        "::jsonb)::text WHERE code = 'ZYH'"
     )
     yield did
     # 恢复 spec 形态，不污染共享库
