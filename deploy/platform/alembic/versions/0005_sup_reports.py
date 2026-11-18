@@ -132,5 +132,7 @@ def downgrade() -> None:
             )
         )
     )
-    op.execute(sa.text("DELETE FROM sup_steps WHERE report_id IS NOT NULL"))
+    # 先去掉 sup_steps 指向 sup_reports 的列（含 FK），
+    # 否则 Postgres 以外键依赖拒 drop_table
+    op.drop_column("sup_steps", "report_id")
     op.drop_table("sup_reports")
