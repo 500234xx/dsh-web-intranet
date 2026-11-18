@@ -223,8 +223,8 @@ def test_visibility_matrix(org):
 
 
 def test_plugin_proxy_write_and_detail(org):
-    """页面实际走的插件代理写路径：POST /tasks 建单、
-    GET /task?id= 取详情，都经 /user/<u>/api/dsh-web-supervision。"""
+    """插件代理通道：写一律 403（实例身份不是浏览器会话——
+    智能体通道只读的边界）；读正常返回。"""
     s = _bsession(INSPECTOR)
     wait_spawned(s, INSPECTOR)
     base = f"{ORIGIN}/user/{INSPECTOR}/{PLUGIN_API}"
@@ -234,13 +234,14 @@ def test_plugin_proxy_write_and_detail(org):
         "issue_leader": ISSUER, "executor": EXECUTOR,
         "deadline": "2026-12-31",
     }, timeout=15)
-    assert r.status_code == 200, f"{r.status_code} {r.text}"
-    code = r.json()["code"]
+    assert r.status_code == 403, f"{r.status_code} {r.text}"
+    # 代理读：任务列表/详情照常（只读通道）
     tasks = s.get(f"{base}/tasks", timeout=15).json()["tasks"]
-    tid = next(t["id"] for t in tasks if t["code"] == code)
+    tid = _state["task_id"]
+    assert any(t["id"] == tid for t in tasks)
     r = s.get(f"{base}/task", params={"id": tid}, timeout=15)
     assert r.status_code == 200
-    assert r.json()["code"] == code
+    assert r.json()["code"]
     assert r.json()["dept_id"] == org
 
 
