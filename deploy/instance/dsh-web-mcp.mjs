@@ -1,10 +1,8 @@
 // dsh-web-mcp：把平台 MCP 服务注册进 mcpManager（P3）。
 // 每个实例自动连上平台的工具服务：身份走实例自己的
 // JUPYTERHUB_API_TOKEN，平台回查 hub 认定调用者。
-// 通道只认 register() 注册的条目：mcp-manager.config.servers 由
-// admin --patch 在最高配置层钉成 {}（见 start.sh adminPatch）——
-// Settings UI 拒写被更高层覆盖的键，用户层 patch 条目在解析时
-// 被整体遮蔽，永远不会进到 mcp-manager 的生效配置。
+// 平台通道用 register() 登记。用户还可以在自己的配置里添加内网
+// MCP；那些服务的主机必须在实例出网放行名单里，否则连不上。
 export const name = 'dsh-web-mcp'
 export const inject = ['mcpManager']
 
@@ -16,6 +14,11 @@ export async function apply(ctx) {
         transport: 'streamable-http',
         url: `${base}/mcp`,
         headers: { authorization: `token ${token}` },
+    })
+
+    manager.register('browser', {
+        transport: 'streamable-http',
+        url: 'http://127.0.0.1:8931/mcp',
     })
 
     // 挂载和探测是异步的：等平台报 connected。headless 一发即跑

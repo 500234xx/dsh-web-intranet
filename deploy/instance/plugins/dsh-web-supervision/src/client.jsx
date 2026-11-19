@@ -2868,7 +2868,10 @@ function SideBadge() {
 function PanelIcon() {
     return (
         <span style={{ position: 'relative', display: 'inline-flex' }}>
-            <span aria-hidden="true">督</span>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none">
+                <rect x="2.5" y="1.5" width="11" height="13" rx="1.5" stroke="currentColor" />
+                <path d="M5 6.5h6M5 9.5h4" stroke="currentColor" strokeLinecap="round" />
+            </svg>
             <SideBadge />
         </span>
     );

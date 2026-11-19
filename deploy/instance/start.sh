@@ -35,9 +35,16 @@ else:
     print(f"[dsh-web] Landlock ABI v{abi}")
 PY
 
+    # 出网网卡由 hub 在启动前接上。internal 网本身没有默认路由，
+    # 这里补上，随后防火墙仍默认丢弃，只放行名单里的地址。
+    if [ -n "${DSH_EGRESS_GATEWAY:-}" ] && command -v route >/dev/null 2>&1; then
+        route -n | awk '$1=="0.0.0.0"{found=1} END{exit found?0:1}' \
+            || route add default gw "${DSH_EGRESS_GATEWAY}" \
+            || echo "[dsh-web] 默认路由没加上" >&2
+    fi
+
     # 出网策略：默认丢，只放行 loopback、已建立的入站应答、docker DNS、
-    # hub、模型网关和放行名单。实例因此只能到达平台一侧，够不到宿主、
-    # 其他用户的容器和其他内网地址。
+    # hub、模型网关和放行名单。
     iptables -P OUTPUT DROP
     iptables -A OUTPUT -o lo -j ACCEPT
     iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
@@ -45,9 +52,11 @@ PY
 
     _allow_host() {  # 解析主机名/IP 并放行；解析不了告警但不拦启动
         local host="$1" ip
-        ip="$(getent hosts "$host" | awk '{print $1; exit}')"
+        ip="$(getent ahostsv4 "$host" 2>/dev/null | awk '{print $1}' | awk '!seen[$0]++')"
         if [ -n "$ip" ]; then
-            iptables -A OUTPUT -d "$ip" -j ACCEPT
+            for _ip in $ip; do
+                iptables -A OUTPUT -d "$_ip" -j ACCEPT
+            done
             echo "[dsh-web] egress 放行 $host ($ip)"
         else
             echo "[dsh-web] egress 放行名单解析失败: $host（跳过）" >&2
@@ -55,10 +64,19 @@ PY
     }
     _gw_host="$(printf '%s' "${PLATFORM_LLM_BASE_URL:-}" | sed -E 's#^[a-z]+://([^/:]+).*#\1#')"
     _pf_host="$(printf '%s' "${DSH_PLATFORM_URL:-}" | sed -E 's#^[a-z]+://([^/:]+).*#\1#')"
-    for _h in hub "${_gw_host}" "${_pf_host}" ${DSH_NET_ALLOW:-}; do
+    for _h in hub verdaccio "${_gw_host}" "${_pf_host}" ${DSH_NET_ALLOW:-}; do
         [ -n "$_h" ] && _allow_host "$_h"
     done
     unset -f _allow_host
+    # 没放行的地址立刻拒绝。用 DROP 的话，安装插件时连注册表会一直等到超时，
+    # 实例就过不了 hub 的就绪时限。
+    iptables -A OUTPUT -j REJECT --reject-with icmp-port-unreachable
+
+    if [ -d /root/.cache/ms-playwright ]; then
+        chmod o+x /root /root/.cache /root/.cache/ms-playwright 2>/dev/null || true
+    fi
+
+    python3 /opt/dsh-web/patch-sidebar-browser.py || true
 
     echo "[dsh-web] root 初始化完成，降权到 dsh 用户"
     exec su -s /bin/bash dsh -c "exec $0 --as-user"
@@ -68,6 +86,10 @@ export HOME=/home/dsh
 export DSH_HOME="${DSH_HOME:-/home/dsh/.dsh}"
 export DSH_TELEMETRY_DISABLED=1
 mkdir -p "$DSH_HOME"
+# DSH 的 profile 自己就是 pnpm workspace 根，插件页的 pnpm add 不带 -w。
+# 这个开关只让安装落到 profile 根上，不改变包的来源。
+touch "$HOME/.npmrc"
+grep -q '^ignore-workspace-root-check=' "$HOME/.npmrc" || echo 'ignore-workspace-root-check=true' >> "$HOME/.npmrc"
 
 # JupyterHub/DockerSpawner 注入：JUPYTERHUB_SERVICE_PREFIX = /user/<用户名>/
 PREFIX="${JUPYTERHUB_SERVICE_PREFIX:-/}"
@@ -81,111 +103,46 @@ echo "[dsh-web] public-url: ${PUBLIC_URL} (authority: ${AUTHORITY})"
 # 补丁文件和实例里都找不到真实密钥。
 # 补丁写到独立文件经 --patch 叠加，不碰 $DSH_HOME/cordis.patch.yml
 # （那是用户自己的 patch 层，主题/字号等设置持久化在里面）。
-node - <<'NODE'
-const fs = require('fs');
-const die = (msg) => { console.error(`[dsh-web] ${msg}`); process.exit(1); };
-const base = process.env.PLATFORM_LLM_BASE_URL;
-if (!base) die('PLATFORM_LLM_BASE_URL 未配置');
-let models;
-try {
-  models = JSON.parse(process.env.PLATFORM_LLM_MODELS || '[]');
-} catch (e) {
-  die(`PLATFORM_LLM_MODELS 不是合法 JSON: ${e.message}`);
-}
-if (!Array.isArray(models) || models.length === 0)
-  die('PLATFORM_LLM_MODELS 必须是非空 JSON 数组');
-for (const m of models)
-  if (!m || typeof m.id !== 'string' || !m.id || typeof m.contextWindow !== 'number')
-    die(`PLATFORM_LLM_MODELS 条目缺 id/contextWindow: ${JSON.stringify(m)}`);
-// JSON 是合法 YAML：整份序列化输出，字段值不需要再转义
-const adminPatch = [
-    {
-      id: 'llm-pi-ai',
-      config: {
-        providers: {
-          intranet: {
-            displayName: '内网模型',
-            apiKeyEnv: 'PLATFORM_LLM_KEY',
-            api: 'openai-completions',
-            baseURL: base,
-            models: models.map((m) => ({
-              id: m.id,
-              name: m.name,
-              contextWindow: m.contextWindow,
-            })),
-          },
-        },
-      },
-    },
-    {
-      id: 'agent-default-model',
-      config: { provider: 'intranet', model: models[0].id },
-    },
-    // 内网版裁剪（A7，逐项依据见 docs/a7-removal-manifest.md）：
-    // 账号体系、公网搜索抓取、遥测上报、反馈、插件市场、定时任务、品牌
-    ...[
-      'deepseek-account', 'llm-deepseek-account', 'llm-deepseek',
-      'deepseek-llm-api-extensions', 'ui-settings-account',
-      'ui-account-notifications',
-      'web-search-deepseek', 'web-deepseek-api', 'web-fetch-http',
-      'tool-web', 'ui-settings-web-search',
-      'otel', 'session-telemetry-otel', 'session-log-deepseek',
-      'message-feedback', 'ui-message-feedback', 'command-feedback',
-      'ui-plugin-manager', 'ui-settings-plugins',
-      'plugin-package-inventory-deepseek', 'plugin-inventory',
-      'ui-settings-plugin-inventory', 'entry-customization',
-      'schedule', 'ui-schedule',
-      'ui-brand-official',
-    ].map((id) => ({ id, disabled: true })),
-    // 封死用户自配 MCP：--patch 是最后一层，servers 在用户层写的
-    // 任何条目都在解析时被这里的 {} 整体遮蔽；Settings 也拒写被
-    // 更高层覆盖的值（P3）
-    {
-      id: 'mcp-manager',
-      config: { servers: {} },
-    },
-    // 首次打开的"预览提示"：welcomeNoticeVersion 与当前版本精确相等
-    // 才视为已读——写死一个超大版本号反而会一直弹。值必须等于
-    // dsh-client-ui-settings-models 的 WELCOME_NOTICE_VERSION，
-    // 升 DSH 版本时跟着核对
-    {
-      id: 'ui-settings-general',
-      config: { welcomeNoticeVersion: '2026-09-28.1' },
-    },
-    // 平台插件：活动上报（A5）、页面恢复看门狗（A6）、内网产品名（A7）、平台 MCP 工具（P3）
-    {
-      insert: [
-        { id: 'dsh-web-activity', name: '/opt/dsh-web/dsh-web-activity.mjs' },
-        { id: 'dsh-web-recover', name: '/opt/dsh-web/dsh-web-recover.mjs' },
-        { id: 'dsh-web-branding', name: '/opt/dsh-web/dsh-web-branding.mjs' },
-        { id: 'dsh-web-mcp', name: '/opt/dsh-web/dsh-web-mcp.mjs' },
-      ],
-    },
-  ];
-fs.writeFileSync(
-  '/tmp/dsh-admin.patch.yml',
-  JSON.stringify(adminPatch, null, 2) + '\n',
-);
-// headless profile 不内置 mcp-manager（web 有，再 insert 会重复），
-// 给 headless 的补丁多一份 mcp-manager 挂载——测试驱动 agent 用
-fs.writeFileSync(
-  '/tmp/dsh-headless.patch.yml',
-  JSON.stringify(
-    adminPatch.concat([
-      {
-        insert: [
-          { id: 'mcp-manager', name: '@deepseek-ai/dsh-mcp-manager' },
-        ],
-      },
-    ]),
-    null,
-    2,
-  ) + '\n',
-);
-NODE
+# 裁剪规则在 admin-patch.mjs：只关闭必须使用互联网的能力。
+node /opt/dsh-web/admin-patch.mjs
 
-# 0.5 预装插件：名单驱动的安装/卸载/更新（详见脚本头注释）
-sh /opt/dsh-web/preinstall-plugins.sh
+# 右侧栏打开的是实例里那一个 Chromium，每个人都要有这个入口。
+DSH_PLUGINS="${DSH_PLUGINS:-} dsh-web-shared-browser"
+
+# 0.4 按公司、部门、层级或名单再装插件。平台不可达时不挡启动。
+if [ -n "${JUPYTERHUB_API_TOKEN:-}" ] && [ -n "${DSH_PLATFORM_URL:-}" ]; then
+    _extra="$(curl -fsS --max-time 5 \
+        -H "Authorization: token ${JUPYTERHUB_API_TOKEN}" \
+        "${DSH_PLATFORM_URL}/api/presets/mine" \
+        | python3 -c 'import json,sys
+try:
+    print(" ".join(json.load(sys.stdin).get("plugins") or []))
+except Exception:
+    pass' || true)"
+    if [ -n "${_extra}" ]; then
+        DSH_PLUGINS="${DSH_PLUGINS:-} ${_extra}"
+        echo "[dsh-web] 范围预装: ${_extra}"
+    fi
+fi
+
+# 0.5 预装插件。已装过的更新如果卡住，不能挡住实例启动。
+setsid sh /opt/dsh-web/preinstall-plugins.sh >/tmp/preinstall.log 2>&1 &
+_pre_pid=$!
+for _ in $(seq 1 15); do
+    kill -0 "$_pre_pid" 2>/dev/null || break
+    sleep 1
+done
+if kill -0 "$_pre_pid" 2>/dev/null; then
+    echo "[dsh-web] 预装超过 15 秒，先启动服务" >&2
+    kill -- "-$_pre_pid" 2>/dev/null || kill "$_pre_pid" 2>/dev/null || true
+fi
+
+# 只记新出现的命令和网址，不回放旧会话，也不上传对话原文。
+node /opt/dsh-web/audit-watch.mjs >/tmp/audit-watch.log 2>&1 &
+
+# 浏览器画面和 Playwright MCP（失败不挡住 DSH）
+# 浏览器在后台起。等 Chromium 会拖过 hub 的 30 秒就绪时限。
+sh /opt/dsh-web/browser-start.sh >/tmp/dsh-browser-boot.log 2>&1 &
 
 # 1. 起 DSH：只监听容器内 127.0.0.1
 # --patch 是 dsh 启动器参数，必须放在 web 之后、app 参数之前才会被解析
@@ -244,6 +201,8 @@ c.StandaloneProxyServer.request_headers_override = {"Cookie": "${SET_COOKIE}"}
 EOF
 
 exec jupyter standaloneproxy \
-    --address=0.0.0.0 --port=8888 --server-port=3080 \
+    --address=127.0.0.1 --port=8889 --server-port=3080 \
     --activity-interval=0 \
-    -- sleep infinity
+    -- sleep infinity &
+export NODE_PATH=/usr/local/lib/node_modules
+exec node /opt/dsh-web/front-proxy.cjs

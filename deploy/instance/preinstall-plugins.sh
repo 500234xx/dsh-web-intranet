@@ -12,22 +12,26 @@ PLUGIN_LIST="$DSH_HOME/.deploy-plugins"
 touch "$PLUGIN_LIST"
 # 只在未设置时填默认；显式设空（DSH_PLUGINS=）表示不预装、卸载全部
 : "${DSH_PLUGINS=dsh-web-sample dsh-web-supervision}"
-for _pkg in $DSH_PLUGINS; do
+# 浏览器用 DSH 自带的侧边浏览器，不另装画面插件
+KEEP_PLUGINS="${DSH_PLUGINS-}"
+for _pkg in $KEEP_PLUGINS; do
     _d="/opt/dsh-plugins/${_pkg}"
     if [ ! -d "$_d" ]; then
         echo "[dsh-web] 预装插件 ${_pkg} 不在镜像里（跳过）" >&2
         continue
     fi
     _installed="$DSH_HOME/profiles/web/node_modules/${_pkg}"
-    if grep -qxF "$_pkg" "$PLUGIN_LIST" \
-        && diff -r -q "$_d" "$_installed" >/dev/null 2>&1; then
-        continue
-    fi
-    echo "[dsh-web] 安装/更新预装插件 ${_pkg}"
-    if dsh plugin --profile web add -w "file://${_d}/"; then
-        grep -qxF "$_pkg" "$PLUGIN_LIST" || echo "$_pkg" >> "$PLUGIN_LIST"
+    if [ -d "$_installed" ] && grep -qxF "$_pkg" "$PLUGIN_LIST"; then
+        # 已经装过就直接覆盖文件。再走 dsh plugin add 会在已有 profile 上卡住，
+        # 实例就过不了 hub 的就绪时限。
+        cp -a "$_d/." "$_installed/"
     else
-        echo "[dsh-web] 插件 ${_pkg} 安装失败（跳过）" >&2
+        echo "[dsh-web] 安装预装插件 ${_pkg}"
+        if dsh plugin --profile web add -w "file://${_d}/"; then
+            grep -qxF "$_pkg" "$PLUGIN_LIST" || echo "$_pkg" >> "$PLUGIN_LIST"
+        else
+            echo "[dsh-web] 插件 ${_pkg} 安装失败（跳过）" >&2
+        fi
     fi
     # 插件随包技能：同步进 $DSH_HOME/skills/<name>/——
     # dsh-skill-filesystem 的 user-dsh 技能根，会话里自动可见
@@ -42,7 +46,7 @@ for _pkg in $DSH_PLUGINS; do
 done
 while IFS= read -r _pkg; do
     [ -n "$_pkg" ] || continue
-    case " $DSH_PLUGINS " in *" $_pkg "*) continue;; esac
+    case " $KEEP_PLUGINS " in *" $_pkg "*) continue;; esac
     echo "[dsh-web] 卸载已移除的插件 ${_pkg}"
     # 连带清掉它同步过的技能目录
     _sd="/opt/dsh-plugins/${_pkg}/skills"

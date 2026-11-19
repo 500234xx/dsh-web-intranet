@@ -34,14 +34,16 @@ for m in models:
     if not isinstance(m, dict) or not m.get("id") or not m.get("upstream"):
         sys.exit(f"LLM_MODELS 条目缺 id/upstream: {m!r}")
     # openai/<id> 走 OpenAI 兼容协议；上游可以是任意 OpenAI 兼容服务
-    entries.append({
-        "model_name": m["id"],
-        "litellm_params": {
-            "model": f"openai/{m['upstream']}",
-            "api_base": "os.environ/LLM_UPSTREAM_BASE_URL",
-            "api_key": "os.environ/LLM_UPSTREAM_API_KEY",
-        },
-    })
+    params = {
+        "model": f"openai/{m['upstream']}",
+        "api_base": "os.environ/LLM_UPSTREAM_BASE_URL",
+        "api_key": "os.environ/LLM_UPSTREAM_API_KEY",
+    }
+    # 部分上游要求额外请求头（如 OpenCode Go 的 x-opencode-session）
+    extra = os.environ.get("LLM_UPSTREAM_EXTRA_HEADERS")
+    if extra:
+        params["extra_headers"] = json.loads(extra)
+    entries.append({"model_name": m["id"], "litellm_params": params})
 
 config = {
     "model_list": entries,

@@ -1,0 +1,3 @@
+- insert:
+    - id: dsh-web-shared-browser
+      name: ./host.js

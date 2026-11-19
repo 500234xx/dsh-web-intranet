@@ -1,0 +1,130 @@
+"""F1：管理员补丁只关掉必须上网的能力，并恢复本地原生能力。"""
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "deploy" / "instance" / "admin-patch.mjs"
+
+MODELS = json.dumps(
+    [{"id": "intranet-chat", "name": "内网对话模型", "contextWindow": 8192}]
+)
+
+
+def _patch(tmp_path):
+    out = tmp_path / "admin.patch.yml"
+    headless = tmp_path / "headless.patch.yml"
+    env = os.environ.copy()
+    env.update(
+        {
+            "PLATFORM_LLM_BASE_URL": "http://model-gateway:4000/v1",
+            "PLATFORM_LLM_MODELS": MODELS,
+            "ADMIN_PATCH_PATH": str(out),
+            "HEADLESS_PATCH_PATH": str(headless),
+        }
+    )
+    result = subprocess.run(
+        ["node", str(SCRIPT)],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(out.read_text()), json.loads(headless.read_text())
+
+
+def test_patch_keeps_local_capabilities_and_drops_branding(tmp_path):
+    """用户能用的本地能力留在补丁里；自写标题插件不再插入。"""
+    patch, _ = _patch(tmp_path)
+    disabled = {item["id"] for item in patch if item.get("disabled") is True}
+    for kept_off in (
+        "deepseek-account",
+        "web-search-deepseek",
+        "web-fetch-http",
+        "tool-web",
+        "ui-settings-web-search",
+        "forge",
+        "forge-github",
+        "forge-session",
+        "forge-panel",
+        "webhook-github",
+        "otel",
+        "session-log-deepseek",
+        "plugin-package-inventory-deepseek",
+    ):
+        assert kept_off in disabled
+    for restored in (
+        "schedule",
+        "ui-schedule",
+        "ui-plugin-manager",
+        "entry-customization",
+        "message-feedback",
+        "ui-brand-official",
+    ):
+        assert restored not in disabled
+    inserted = [
+        row["id"]
+        for item in patch
+        if "insert" in item
+        for row in item["insert"]
+    ]
+    sidebar = next(item for item in patch if item.get("id") == "ui-sidebar-browser")
+    assert sidebar.get("disabled") is False
+    assert "dsh-web-branding" not in inserted
+    assert "dsh-web-mcp" in inserted
+    assert "plugin-market" in inserted
+    assert "ui-plugin-market" in inserted
+    assert all(
+        item.get("config", {}).get("servers") != {}
+        for item in patch
+        if item.get("id") == "mcp-manager"
+    )
+
+
+def test_plugin_index_is_prefilled_when_configured(tmp_path):
+    """发现页使用部署给定的索引，不另写市场。"""
+    out = tmp_path / "admin.patch.yml"
+    headless = tmp_path / "headless.patch.yml"
+    env = os.environ.copy()
+    env.update(
+        {
+            "PLATFORM_LLM_BASE_URL": "http://model-gateway:4000/v1",
+            "PLATFORM_LLM_MODELS": MODELS,
+            "ADMIN_PATCH_PATH": str(out),
+            "HEADLESS_PATCH_PATH": str(headless),
+            "DSH_PLUGIN_INDEX_URL": "http://verdaccio:4873/index.json",
+        }
+    )
+    result = subprocess.run(
+        ["node", str(SCRIPT)],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    patch = json.loads(out.read_text())
+    market = next(item for item in patch if item.get("id") == "plugin-market" and "config" in item)
+    assert market["config"]["indexes"] == ["http://verdaccio:4873/index.json"]
+
+
+def test_patch_still_points_at_intranet_model_and_hides_preview(tmp_path):
+    """默认模型仍是内网网关，预览弹窗仍然按已读处理。"""
+    patch, headless = _patch(tmp_path)
+    provider = next(item for item in patch if item.get("id") == "llm-pi-ai")
+    intranet = provider["config"]["providers"]["intranet"]
+    assert intranet["baseURL"] == "http://model-gateway:4000/v1"
+    assert intranet["apiKeyEnv"] == "PLATFORM_LLM_KEY"
+    assert intranet["models"][0]["id"] == "intranet-chat"
+    general = next(item for item in patch if item.get("id") == "ui-settings-general")
+    assert general["config"]["welcomeNoticeVersion"] == "2026-09-28.1"
+    inserted = [
+        row["id"]
+        for item in headless
+        if "insert" in item
+        for row in item["insert"]
+    ]
+    assert inserted.count("mcp-manager") == 1

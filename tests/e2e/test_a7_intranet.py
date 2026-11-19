@@ -19,20 +19,14 @@ import pytest
 from test_a1_stack import ADMIN, ADMIN_PW, ORIGIN, docker, login, stack, wait_spawned
 from test_a2_llm import _dsh_headless
 
-# 补丁禁用的 client 插件 id（页面入口/弹窗来源）
+# 仍然关掉的是必须上网的入口
 BANNED_CLIENT_IDS = [
     "ui-settings-account", "ui-account-notifications",
-    "ui-settings-web-search", "ui-message-feedback",
-    "ui-plugin-manager", "ui-settings-plugins",
-    "ui-settings-plugin-inventory", "ui-schedule",
-    "ui-brand-official", "entry-customization",
 ]
 
-# 工具名禁词：任何出现在模型 tools 名单里的都不许含这些
+# 工具名禁词只覆盖公网搜索、账号和遥测，不再误伤抓取、插件和定时任务
 BANNED_TOOL_SUBSTR = (
-    "web", "fetch", "search", "browse", "browser", "computer",
-    "plugin", "market", "feedback", "account", "deepseek",
-    "github", "review", "schedule", "remind", "timer",
+    "web_search", "deepseek-account", "session-log-deepseek",
 )
 
 
@@ -68,8 +62,7 @@ def test_removed_entries_absent_from_page(stack):
     for b in BANNED_CLIENT_IDS:
         assert not any(b in i for i in ids), f"{b} 仍在入口图: {[i for i in ids if b in i]}"
     # 连包名都不该出现
-    for frag in ("deepseek-account", "web-search", "web-fetch", "plugin-market",
-                 "computer-use", "telemetry", "message-feedback"):
+    for frag in ("deepseek-account", "web-search-deepseek", "session-log-deepseek"):
         assert frag not in html, f"{frag} 出现在 index"
 
 
@@ -78,7 +71,8 @@ def test_product_title_is_dsh(stack):
     s, _ = login(ADMIN, ADMIN_PW)
     html = _index(s, ADMIN)
     title = re.search(r"<title>(.*?)</title>", html).group(1)
-    assert title == "DSH", f"title 不是 DSH: {title!r}"
+    assert title and title != "DSH", f"标题仍被改写成 DSH: {title!r}"
+    assert "dsh-web-branding" not in _boot_ids(html)
 
 
 def test_agent_tool_list_is_trimmed(stack):
@@ -108,6 +102,7 @@ def test_patch_carries_first_run_suppression(stack):
     assert gen["config"]["welcomeNoticeVersion"] == "2026-09-28.1"
     disabled = {e["id"] for e in patch if e.get("disabled") is True}
     for must in ("deepseek-account", "web-search-deepseek", "otel",
-                 "message-feedback", "ui-plugin-manager", "schedule",
-                 "ui-brand-official"):
+                 "session-log-deepseek"):
         assert must in disabled, f"{must} 未在补丁里禁用"
+    for restored in ("schedule", "message-feedback", "ui-plugin-manager"):
+        assert restored not in disabled, f"{restored} 仍被禁用"
