@@ -1,0 +1,18 @@
+storage: /verdaccio/storage
+auth:
+  htpasswd:
+    file: /verdaccio/storage/htpasswd
+    max_users: 1000
+uplinks: {}
+packages:
+  "**":
+    access: $all
+    publish: $all
+    unpublish: $all
+security:
+  api:
+    legacy: true
+log:
+  type: stdout
+  format: pretty
+  level: http

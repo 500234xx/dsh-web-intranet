@@ -9,6 +9,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import intranet_auth
 from intranet_auth import IntranetAuthenticator
 
 c = get_config()  # noqa: F821
@@ -34,7 +35,73 @@ c.JupyterHub.template_paths = [
     "/etc/dsh-web/templates",
     os.path.join(os.path.dirname(nativeauthenticator.__file__), "templates"),
 ]
-c.JupyterHub.authenticator_class = IntranetAuthenticator
+# 配了 DSH_OIDC_ISSUER 时登录交给 Casdoor。这个地址是 hub 容器能打开的
+# （http://casdoor:8000）。浏览器打开的是 DSH_OIDC_PUBLIC_ORIGIN。
+# 用户名用 OIDC 的 sub，改显示名不会换掉数据卷。
+OIDC_ISSUER = os.environ.get("DSH_OIDC_ISSUER", "").rstrip("/")
+OIDC_PUBLIC = os.environ.get("DSH_OIDC_PUBLIC_ORIGIN", "http://127.0.0.1:8001").rstrip("/")
+
+
+def _group_names(auth_state):
+    """Casdoor 的分组是「组织/名字」。角色绑定只用名字。部门路径里的斜杠保留。"""
+    raw = (auth_state.get("oauth_user") or {}).get("groups") or []
+    if isinstance(raw, str):
+        raw = [raw]
+    names = set()
+    for group in raw:
+        name = str(group).split("/", 1)[-1].replace("／", "/").replace("：", ":")
+        if name.startswith("dept|"):
+            name = "dept:" + name.split("|", 1)[1].replace("|", "/")
+        elif name.startswith("company|"):
+            name = "company:" + name.split("|", 1)[1]
+        elif name.startswith("level|"):
+            name = "level:" + name.split("|", 1)[1]
+        names.add(name)
+    return names
+
+
+if OIDC_ISSUER:
+    from oauthenticator.oidc import OIDCOAuthenticator
+    from urllib.parse import urlsplit, urlunsplit
+
+    class CasdoorAuthenticator(OIDCOAuthenticator):
+        async def _load_openid_configuration(self):
+            await super()._load_openid_configuration()
+            public = urlsplit(OIDC_PUBLIC)
+
+            def _public(url):
+                parts = urlsplit(url)
+                return urlunsplit(
+                    (public.scheme, public.netloc, parts.path, parts.query, "")
+                )
+
+            self.authorize_url = _public(self.authorize_url)
+            if self.logout_redirect_url:
+                self.logout_redirect_url = _public(self.logout_redirect_url)
+
+        async def authenticate(self, handler, data=None, **kwargs):
+            user = await super().authenticate(handler, data, **kwargs)
+            if user and intranet_auth.AUDIT_HOOK:
+                actor = user["name"] if isinstance(user, dict) else getattr(user, "name", "")
+                if actor:
+                    try:
+                        intranet_auth.AUDIT_HOOK("login", actor)
+                    except Exception:
+                        self.log.warning("登录审计失败", exc_info=True)
+            return user
+
+    c.JupyterHub.authenticator_class = CasdoorAuthenticator
+    c.CasdoorAuthenticator.openid_provider_url = OIDC_ISSUER
+    c.CasdoorAuthenticator.client_id = os.environ["DSH_OIDC_CLIENT_ID"]
+    c.CasdoorAuthenticator.client_secret = os.environ["DSH_OIDC_CLIENT_SECRET"]
+    c.CasdoorAuthenticator.oauth_callback_url = f"{PUBLIC_ORIGIN}/hub/oauth_callback"
+    c.CasdoorAuthenticator.scope = ["openid", "profile", "groups"]
+    c.CasdoorAuthenticator.username_claim = "sub"
+    c.CasdoorAuthenticator.allow_all = True
+    c.CasdoorAuthenticator.manage_groups = True
+    c.CasdoorAuthenticator.auth_state_groups_key = _group_names
+else:
+    c.JupyterHub.authenticator_class = IntranetAuthenticator
 # 不用内置 admin 角色：它带 access:servers，管理员能进别人的 DSH。
 # intranet-admin 只管账号（建号/启停用/改密），没有访问他人服务器的权限。
 # （启停用保护也按这个角色判断，见 intranet_auth.py）
@@ -55,17 +122,37 @@ c.JupyterHub.load_roles = [
         "scopes": [
             # 账号管理页（authorize/create-user/change-password）只需
             # admin:users；停实例走 hub 内部 API 不经 scope；管理员管
-            # 他人实例生命周期不在本票范围
+            # 他人实例生命周期不在本票范围。
+            # platform-admin 分组来自 Casdoor，不能再拆给小管理员。
             "admin:users",
         ],
         "users": [ADMIN_USER],
+        "groups": ["platform-admin"],
+    },
+    {
+        "name": "plugin-publisher",
+        "description": "上架和下架插件",
+        "scopes": ["access:services!service=platform"],
+        "groups": ["plugins"],
+    },
+    {
+        "name": "preset-admin",
+        "description": "设置预装",
+        "scopes": ["access:services!service=platform"],
+        "groups": ["presets"],
+    },
+    {
+        "name": "audit-reader",
+        "description": "查看审计",
+        "scopes": ["access:services!service=platform"],
+        "groups": ["audit"],
     },
     # 平台后端：查用户名单/授权状态（判断停用用户）和用户角色
     # （判断平台管理员）；只读。read:users 覆盖 /api/users/<name>
     # 的 roles 字段和 api-ext 账号表
     {
         "name": "platform-api",
-        "scopes": ["read:users"],
+        "scopes": ["read:users", "list:users"],
         "services": ["platform"],
     },
     # 空闲回收服务：只读用户/活动/实例状态 + 停实例
@@ -143,7 +230,27 @@ c.JupyterHub.redirect_to_server = True
 c.Spawner.default_url = "/"
 
 # ---- 实例：DockerSpawner ----
-c.JupyterHub.spawner_class = "dockerspawner.DockerSpawner"
+from dockerspawner import DockerSpawner
+
+
+class IntranetSpawner(DockerSpawner):
+    """实例先挂 internal。启动前再接 egress，这样放行名单里的站点才有路由。"""
+
+    async def start_object(self):
+        network = os.environ.get("DSH_EGRESS_NETWORK", "dsh-web_egress")
+        try:
+            await asyncio.to_thread(
+                self.client.connect_container_to_network,
+                self.container_id,
+                network,
+            )
+        except Exception as exc:
+            if "already" not in str(exc).lower():
+                self.log.warning("实例接出网网卡失败: %s", exc)
+        return await super().start_object()
+
+
+c.JupyterHub.spawner_class = IntranetSpawner
 c.DockerSpawner.image = INSTANCE_IMAGE
 c.DockerSpawner.network_name = INTERNAL_NETWORK
 c.DockerSpawner.use_internal_ip = True
@@ -152,6 +259,7 @@ c.DockerSpawner.name_template = "dsh-web-{username}"
 # 每用户一个持久卷：DSH 数据目录（含 cookie 签名密钥、会话历史）和工作区都在里面
 c.DockerSpawner.volumes = {"dsh-web-{username}": "/home/dsh"}
 c.Spawner.port = 8888
+c.Spawner.http_timeout = 90
 c.Spawner.cmd = ["/opt/dsh-web/start.sh"]
 # NET_ADMIN 只给实例自己的 netns 配 iptables（出网放行名单），非特权模式
 c.DockerSpawner.extra_host_config = {"cap_add": ["NET_ADMIN"]}
@@ -167,6 +275,7 @@ c.DockerSpawner.environment = {
     "DSH_NET_ALLOW": os.environ.get("DSH_NET_ALLOW", ""),
     # 预装插件名单（空格分隔，对应镜像 /opt/dsh-plugins 下的目录名）
     "DSH_PLUGINS": os.environ.get("DSH_PLUGINS", "dsh-web-sample dsh-web-supervision"),
+    "DSH_PLUGIN_INDEX_URL": os.environ.get("DSH_PLUGIN_INDEX_URL", ""),
 }
 
 # 每个用户一把虚拟密钥：首次启动实例时向网关签发，存持久卷复用。
@@ -214,12 +323,80 @@ def _issue_llm_key(username: str) -> str:
         return key
 
 
+def _post_audit(action, actor, target="account"):
+    """记到平台审计。平台暂时不可达时不挡登录和启停。"""
+    try:
+        req = urllib.request.Request(
+            f"{PLATFORM_INTERNAL_URL}/api/audit",
+            data=json.dumps(
+                {"action": action, "actor": actor, "target": target, "detail": {}}
+            ).encode(),
+            headers={
+                "Authorization": f"token {PLATFORM_API_TOKEN}",
+                "Content-Type": "application/json",
+            },
+        )
+        urllib.request.urlopen(req, timeout=5).read()
+    except Exception as exc:
+        print(f"[dsh-web] 审计 {action} 没记上: {exc}", file=sys.stderr)
+
+
+intranet_auth.AUDIT_HOOK = lambda action, actor: _post_audit(action, actor)
+
+
+def _install_logout_audit():
+    from jupyterhub.handlers.login import LogoutHandler
+
+    if getattr(LogoutHandler.get, "_dsh_audit", False):
+        return
+    orig = LogoutHandler.get
+
+    async def get(self, *args, **kwargs):
+        user = self.current_user
+        if user is not None:
+            _post_audit("logout", user.name)
+        return await orig(self, *args, **kwargs)
+
+    get._dsh_audit = True
+    LogoutHandler.get = get
+
+
+_install_logout_audit()
+
+
+def _egress_gateway(spawner) -> str:
+    network = os.environ.get("DSH_EGRESS_NETWORK", "dsh-web_egress")
+    try:
+        info = spawner.client.inspect_network(network)
+    except Exception:
+        return ""
+    for cfg in (info.get("IPAM") or {}).get("Config") or []:
+        if cfg.get("Gateway"):
+            return cfg["Gateway"]
+        subnet = cfg.get("Subnet") or ""
+        base = subnet.split("/", 1)[0]
+        parts = base.split(".")
+        if len(parts) == 4:
+            parts[-1] = "1"
+            return ".".join(parts)
+    return ""
+
+
 async def _llm_pre_spawn_hook(spawner):
     key = await asyncio.to_thread(_issue_llm_key, spawner.user.name)
     spawner.environment["PLATFORM_LLM_KEY"] = key
+    spawner.environment["DSH_EGRESS_GATEWAY"] = await asyncio.to_thread(
+        _egress_gateway, spawner
+    )
+    await asyncio.to_thread(_post_audit, "instance_start", spawner.user.name, "instance")
+
+
+async def _audit_post_stop(spawner):
+    await asyncio.to_thread(_post_audit, "instance_stop", spawner.user.name, "instance")
 
 
 c.Spawner.pre_spawn_hook = _llm_pre_spawn_hook
+c.Spawner.post_stop_hook = _audit_post_stop
 
 # 实例资源上限（DockerSpawner 原生支持 cpu_limit/mem_limit）
 _cpu = os.environ.get("DSH_INSTANCE_CPU_LIMIT")

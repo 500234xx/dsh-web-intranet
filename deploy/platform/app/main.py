@@ -26,6 +26,8 @@ from sqlalchemy import create_engine, text
 from app.doc_extract import (
     NoTextExtracted, extract_text, is_doc_name,
 )
+from app.foundation_http import register_foundation
+from app.market_index import build_market_index
 from app.xlsx_norm import normalize_xlsx
 
 HUB_API = os.environ["JUPYTERHUB_API_URL"].rstrip("/")
@@ -417,6 +419,66 @@ def _hub_get(path: str) -> httpx.Response:
     )
 
 
+def _hub_user(username: str) -> dict | None:
+    try:
+        r = _hub_get("/users/" + urllib.parse.quote(username, safe=""))
+    except httpx.HTTPError:
+        return None
+    if r.status_code != 200:
+        return None
+    return r.json()
+
+
+def _roles_of(username: str) -> set:
+    user = _hub_user(username)
+    if not user:
+        return set()
+    return set(user.get("roles") or [])
+
+
+def plugin_index():
+    """发现页读的索引。源是内网 Verdaccio，打不开时给一份空索引。"""
+    registry = os.environ.get("DSH_NPM_REGISTRY", "http://verdaccio:4873").rstrip("/")
+    documents = []
+    try:
+        listing = httpx.get(f"{registry}/-/verdaccio/data/packages", timeout=5)
+        names = []
+        if listing.status_code == 200 and isinstance(listing.json(), list):
+            names = [
+                item.get("name")
+                for item in listing.json()
+                if isinstance(item, dict) and item.get("name")
+            ]
+        for name in names:
+            detail = httpx.get(f"{registry}/{name}", timeout=5)
+            if detail.status_code == 200:
+                documents.append(detail.json())
+    except httpx.HTTPError:
+        documents = []
+    return build_market_index(documents, registry)
+
+
+def _casdoor_rule_groups() -> list:
+    """Casdoor 暂时不可达时，预装只看这个人自己的 plugin| 分组。"""
+    try:
+        from app.casdoor_groups import list_group_names
+
+        return list_group_names(
+            os.environ.get("DSH_CASDOOR_INTERNAL_ORIGIN", "http://casdoor:8000"),
+            os.environ.get("DSH_CASDOOR_ADMIN_USER", ""),
+            os.environ.get("DSH_CASDOOR_ADMIN_PASSWORD", ""),
+        )
+    except Exception:
+        return []
+
+
+def _groups_of(username: str) -> list:
+    user = _hub_user(username)
+    if not user:
+        return []
+    return list(user.get("groups") or [])
+
+
 def _is_admin(username: str) -> bool:
     """平台管理员 = hub 里有 intranet-admin 角色的用户。"""
     try:
@@ -429,8 +491,9 @@ def _is_admin(username: str) -> bool:
 
 
 def _users_directory() -> dict | None:
-    """hub 的全量账号表：{username: authorized}（含未登录过的）。
-    查询失败返回 None——调用方要区分"查不到"和"全部停用"。"""
+    """账号是否还能用。本地账号看授权表；门户账号不在那张表里，
+    只要 hub 里有这个人就按启用。查询失败返回 None。"""
+    native = None
     try:
         r = httpx.get(
             f"{HUB_BASE}/api-ext/users",
@@ -438,12 +501,26 @@ def _users_directory() -> dict | None:
             timeout=10,
         )
     except httpx.HTTPError:
+        r = None
+    if r is not None and r.status_code == 200:
+        native = {
+            u["username"]: bool(u["authorized"]) for u in r.json()["users"]
+        }
+    elif r is not None and r.status_code != 404:
         return None
-    if r.status_code != 200:
-        return None
-    return {
-        u["username"]: bool(u["authorized"]) for u in r.json()["users"]
-    }
+    else:
+        native = {}
+    try:
+        listed = _hub_get("/users")
+    except httpx.HTTPError:
+        return native or None
+    if listed.status_code != 200:
+        return native or None
+    for user in listed.json():
+        name = user.get("name")
+        if name and name not in native:
+            native[name] = True
+    return native
 
 
 def _require_admin(request: Request):
@@ -5473,12 +5550,26 @@ async def sup_report_submit(report_id: int, request: Request):
 # 同一套路由挂两份：浏览器经 hub 代理走 /services/platform 前缀，
 # 实例直接打容器 http://platform:8000 不带前缀
 for prefix in ("", SERVICE_PATH):
+    register_foundation(
+        app,
+        prefix,
+        engine,
+        _identify,
+        _roles_of,
+        _groups_of,
+        SERVICE_TOKEN,
+        rule_groups_of=_casdoor_rule_groups,
+        casdoor_origin=os.environ.get(
+            "DSH_CASDOOR_PUBLIC_ORIGIN", "http://127.0.0.1:8001"
+        ),
+    )
     app.add_api_route(prefix + "/api/whoami", whoami, methods=["GET"])
     app.add_api_route(prefix + "/oauth_login", oauth_login, methods=["GET"])
     app.add_api_route(
         prefix + "/oauth_callback", oauth_callback, methods=["GET"]
     )
     app.add_api_route(prefix + "/healthz", healthz, methods=["GET"])
+    app.add_api_route(prefix + "/plugin-index.json", plugin_index, methods=["GET"])
     # P3 MCP 通道（streamable-http）：实例直连，浏览器用不上
     app.add_api_route(prefix + "/mcp", mcp, methods=["POST"])
     # P2 查询端点：任何已识别身份（browser 或 instance）都可查

@@ -21,6 +21,10 @@ from jupyterhub.scopes import needs_scope
 from nativeauthenticator.orm import UserInfo
 
 
+# jupyterhub_config 在登录成功后挂上审计回调。未挂上时登录照常。
+AUDIT_HOOK = None
+
+
 class IntranetAuthenticator(NativeAuthenticator):
     """本地用户名密码认证，启动时把部署配置里的第一个管理员建出来。"""
 
@@ -28,6 +32,17 @@ class IntranetAuthenticator(NativeAuthenticator):
         super().__init__(*args, **kwargs)
         self._bootstrap_admin()
         self._strip_builtin_admin_role()
+
+    async def authenticate(self, handler, data):
+        username = await super().authenticate(handler, data)
+        if username and AUDIT_HOOK:
+            actor = username if isinstance(username, str) else getattr(username, "name", "")
+            if actor:
+                try:
+                    AUDIT_HOOK("login", actor)
+                except Exception:
+                    self.log.warning("登录审计失败", exc_info=True)
+        return username
 
     def _strip_builtin_admin_role(self):
         """内置 admin 角色含 access:servers（能进别人的实例），平台用
