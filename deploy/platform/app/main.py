@@ -2687,30 +2687,34 @@ def _my_todos(name: str) -> list[dict]:
         for s in steps
     ]
     # 销项末步且开评分的待办标 score_required——批量通过
-    # 会 400，前端不给勾选
-    for td in todos:
-        if td.get("kind") != "completion_approve":
-            continue
-        st = next(x for x in steps if x["id"] == td["step_id"])
-        snap = conn.execute(
-            text(
-                "SELECT comp_cfgs FROM sup_reports WHERE id = :i"),
-            {"i": st["report_id"]},
-        ).scalar()
-        later = conn.execute(
-            text(
-                "SELECT 1 FROM sup_steps WHERE task_id = :t"
-                " AND stage = 'completion'"
-                " AND report_id IS NOT DISTINCT FROM :r"
-                " AND round = :ro AND kind = 'approve'"
-                " AND step_no > :n"
-                " AND status IN ('pending', 'active')"),
-            {"t": st["task_id"], "r": st["report_id"],
-             "ro": st["round"], "n": st["step_no"]},
-        ).first()
-        td["score_required"] = bool(
-            (json.loads(snap) if snap else {}).get("score")
-        ) and not later
+    # 会 400，前端不给勾选（连接已随 with 归还，这里单开）
+    if any(td.get("kind") == "completion_approve" for td in todos):
+        with engine.connect() as conn2:
+            for td in todos:
+                if td.get("kind") != "completion_approve":
+                    continue
+                st = next(x for x in steps
+                          if x["id"] == td["step_id"])
+                snap = conn2.execute(
+                    text(
+                        "SELECT comp_cfgs FROM sup_reports"
+                        " WHERE id = :i"),
+                    {"i": st["report_id"]},
+                ).scalar()
+                later = conn2.execute(
+                    text(
+                        "SELECT 1 FROM sup_steps WHERE task_id = :t"
+                        " AND stage = 'completion'"
+                        " AND report_id IS NOT DISTINCT FROM :r"
+                        " AND round = :ro AND kind = 'approve'"
+                        " AND step_no > :n"
+                        " AND status IN ('pending', 'active')"),
+                    {"t": st["task_id"], "r": st["report_id"],
+                     "ro": st["round"], "n": st["step_no"]},
+                ).first()
+                td["score_required"] = bool(
+                    (json.loads(snap) if snap else {}).get("score")
+                ) and not later
     return todos
 
 
@@ -2784,10 +2788,12 @@ def sup_stats(request: Request):
             continue
         if dl < today:
             overdue += 1
-        elif dl <= week_end:
-            due_week += 1
-        elif dl <= month_end:
-            due_month += 1
+        else:
+            if dl <= week_end:
+                due_week += 1
+            # 到期（本月）：含本周，只排超期（不与 overdue 重复计）
+            if dl <= month_end:
+                due_month += 1
     # 本周应办（已报上来 / 应报）：本期截止日落本周的非
     # import 填报；period_end 一律 ISO 日期，季度类别也认
     due_ids = set()

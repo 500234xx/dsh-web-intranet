@@ -301,7 +301,8 @@ def test_panel_stats_strip(org):
         assert _rows(page).count() == exp
         page.locator("[data-testid='sup-stat-overdue']").click()
         # 部门筛选：选本切片部门 → 行都属该部门且计数一致
-        exp_d = sum(1 for t in vis
+        # （筛选行不算数字口径，未纳入任务也显示——带徽标）
+        exp_d = sum(1 for t in tasks
                     if _state["dept"] in (t.get("dept_ids")
                                           or [t["dept_id"]]))
         page.locator("[data-testid='sup-f-dept']").select_option(
@@ -311,7 +312,7 @@ def test_panel_stats_strip(org):
         # 状态筛选：选"待落实"→ 行 stage 全为 accept_fill
         page.locator("[data-testid='sup-f-status']").select_option(
             "accept_fill")
-        exp_s = sum(1 for t in vis
+        exp_s = sum(1 for t in tasks
                     if _state["dept"] in (t.get("dept_ids")
                                           or [t["dept_id"]])
                     and t["stage"] == "accept_fill")
@@ -402,8 +403,12 @@ def test_due_report_precise(org):
     week_start = today - datetime.timedelta(days=today.weekday())
     week_end = week_start + datetime.timedelta(days=6)
     reps = si.get(f"{SUP}/reports", timeout=15).json()["reports"]
+    tasks = si.get(f"{SUP}/tasks", timeout=15).json()["tasks"]
+    inc_ids = {t["id"] for t in tasks
+               if t.get("included") is not False}
     mine = [r for r in reps
-            if r["period_kind"] != "import"
+            if r["task_id"] in inc_ids
+            and r["period_kind"] != "import"
             and week_start.isoformat()
             <= (r["period_end"] or "")
             <= week_end.isoformat()]
