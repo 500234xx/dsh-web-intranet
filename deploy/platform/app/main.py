@@ -6,6 +6,7 @@
   该令牌回查 hub /api/user 得到令牌属主——伪造不了别人的名字。
 """
 
+import base64
 import calendar as _cal
 import datetime
 import json
@@ -17,7 +18,8 @@ import urllib.parse
 
 import httpx
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import (
+    JSONResponse, RedirectResponse, Response)
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from sqlalchemy import create_engine, text
 
@@ -1060,7 +1062,7 @@ def _cat_config_valid(cfg) -> str | None:
     src = cfg.get("sources") or []
     if any(s not in TASK_SOURCES for s in src):
         return f"sources: allowed are {TASK_SOURCES}"
-    for stage in ("accept", "completion", "change"):
+    for stage in ("accept", "completion", "change", "assess"):
         sec = cfg.get(stage) or {}
         if not isinstance(sec, dict):
             return f"{stage} must be an object"
@@ -3278,18 +3280,9 @@ async def sup_assess_create(task_id: int, request: Request):
         ).mappings().first()
         if not task:
             return JSONResponse({"error": "not found"}, 404)
-        aid = conn.execute(
-            text(
-                "INSERT INTO sup_assessments (task_id, note,"
-                " file_name, file_data, status, created_by,"
-                " created_at) VALUES (:t, :n, :fn, :fd, 'flow',"
-                " :u, now()) RETURNING id"
-            ),
-            {"t": task_id, "n": note, "fn": file_name,
-             "fd": file_data, "u": name},
-        ).scalar()
         # 任务级环节：角色解析上下文用第一条责任线（部门角色
-        # 落到该线部门；任务级角色本就回落任务）
+        # 落到该线部门；任务级角色本就回落任务）。校验先于
+        # INSERT——校验不过不能留下已提交的考核行
         line = next(
             (l for l in _resp_lines(_task_lines(conn, task_id))),
             None,
@@ -3307,6 +3300,16 @@ async def sup_assess_create(task_id: int, request: Request):
                           + ", ".join(missing)},
                 400,
             )
+        aid = conn.execute(
+            text(
+                "INSERT INTO sup_assessments (task_id, note,"
+                " file_name, file_data, status, created_by,"
+                " created_at) VALUES (:t, :n, :fn, :fd, 'flow',"
+                " :u, now()) RETURNING id"
+            ),
+            {"t": task_id, "n": note, "fn": file_name,
+             "fd": file_data, "u": name},
+        ).scalar()
         _insert_steps(conn, task_id, "assess", aid, 1,
                       approve, "approve")
         _insert_steps(conn, task_id, "assess", aid, 1,
@@ -3320,6 +3323,42 @@ async def sup_assess_create(task_id: int, request: Request):
                 {"i": aid},
             )
     return {"ok": True, "assessment_id": aid}
+
+
+def sup_assessment_file(assessment_id: int, request: Request):
+    """下载考核佐证文件：任务可见者可取。"""
+    name, err = _require_user(request)
+    if err:
+        return err
+    with engine.connect() as conn:
+        a = conn.execute(
+            text(
+                "SELECT * FROM sup_assessments WHERE id = :i"
+            ),
+            {"i": assessment_id},
+        ).mappings().first()
+        if not a or not a["file_data"]:
+            return JSONResponse({"error": "not found"}, 404)
+        task = conn.execute(
+            text("SELECT * FROM sup_tasks WHERE id = :i"),
+            {"i": a["task_id"]},
+        ).mappings().first()
+        lines = _task_lines(conn, a["task_id"])
+        if not _task_visible(
+            task, name, _inspectors(), _my_dept_roles(name),
+            {l["dept_id"] for l in lines},
+            set().union(*(_line_people(l) for l in lines))
+            if lines else None,
+        ):
+            return JSONResponse({"error": "not found"}, 404)
+    fname = urllib.parse.quote(a["file_name"] or "file")
+    return Response(
+        base64.b64decode(a["file_data"]),
+        media_type="application/octet-stream",
+        headers={
+            "content-disposition":
+            f"attachment; filename*=UTF-8''{fname}"},
+    )
 
 
 # ---------- S16：智能体起草进展 ----------
@@ -4390,6 +4429,11 @@ for prefix in ("", SERVICE_PATH):
         prefix + "/api/supervision/tasks/{task_id}/assess",
         sup_assess_create,
         methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/assessments/{assessment_id}/file",
+        sup_assessment_file,
+        methods=["GET"],
     )
     app.add_api_route(
         prefix + "/api/supervision/directives/{directive_id}/ack",

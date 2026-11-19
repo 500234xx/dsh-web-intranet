@@ -41589,7 +41589,8 @@ var PERIOD_NAMES = { weekly: "\u5468", monthly: "\u6708", quarterly: "\u5B63" };
 var STAGE_SECTIONS = [
   ["accept", "\u843D\u5B9E\u751F\u6548"],
   ["completion", "\u5B8C\u6210\u9500\u9879"],
-  ["change", "\u53D8\u66F4\u5EF6\u671F"]
+  ["change", "\u53D8\u66F4\u5EF6\u671F"],
+  ["assess", "\u8003\u6838"]
 ];
 var STAGE_NAMES = {
   accept_fill: "\u5F85\u843D\u5B9E",
@@ -42229,7 +42230,7 @@ function ReadBox({ step, t, onDone }) {
 }
 var _uiWorkspace = null;
 var _workspaces = null;
-function AssessForm({ task, t, onDone }) {
+function AssessForm({ task, t, onDone, onClose }) {
   const [note, setNote] = (0, import_react.useState)("");
   const [file, setFile] = (0, import_react.useState)(null);
   const [err, setErr] = (0, import_react.useState)(null);
@@ -42261,7 +42262,8 @@ function AssessForm({ task, t, onDone }) {
       setErr(e2.message);
     }
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-assess-form", style: { marginTop: 6 }, children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: ST.drawer, "data-testid": "sup-assess-form", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", { style: { marginTop: 0 }, children: t("assessGo") }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
       "input",
       {
@@ -42280,15 +42282,18 @@ function AssessForm({ task, t, onDone }) {
         onChange: (e2) => setFile(e2.target.files[0] || null)
       }
     ),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-      "button",
-      {
-        style: ST.btn,
-        onClick: submit,
-        "data-testid": "sup-assess-submit",
-        children: t("assessGo")
-      }
-    ),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 8, marginTop: 8 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "button",
+        {
+          style: ST.btnPrimary,
+          onClick: submit,
+          "data-testid": "sup-assess-submit",
+          children: t("assessGo")
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { style: ST.btn, onClick: onClose, children: t("cancel") })
+    ] }),
     err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12 }, children: err })
   ] });
 }
@@ -42438,6 +42443,7 @@ function StepChain({ steps, t, testid }) {
 }
 function TaskDetail({ task, me, t, cat, onChanged }) {
   const [detail, setDetail] = (0, import_react.useState)(null);
+  const [assessOpen, setAssessOpen] = (0, import_react.useState)(false);
   const load = () => api(`/tasks/${task.id}`).then(setDetail).catch(() => {
   });
   (0, import_react.useEffect)(() => {
@@ -42905,7 +42911,18 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
           style: { fontSize: 12 },
           children: [
             a.note,
-            a.file_name ? ` \xB7 ${a.file_name}` : "",
+            a.file_name ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+              " \xB7 ",
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+                "a",
+                {
+                  href: `${API}/assessments/${a.id}/file`,
+                  "data-testid": `sup-assess-file-${a.id}`,
+                  download: true,
+                  children: a.file_name
+                }
+              )
+            ] }) : "",
             ` \xB7 ${ASSESS_STATE_NAMES[a.status] || a.status}`,
             ` \xB7 ${a.created_by}`
           ]
@@ -42913,7 +42930,27 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
         a.id
       ))
     ] }),
-    me?.inspector && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(AssessForm, { task: detail, t, onDone: onChanged }),
+    me?.inspector && !assessOpen && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      "button",
+      {
+        style: { ...ST.btn, marginTop: 6 },
+        "data-testid": "sup-assess-open",
+        onClick: () => setAssessOpen(true),
+        children: t("assessGo")
+      }
+    ),
+    me?.inspector && assessOpen && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      AssessForm,
+      {
+        task: detail,
+        t,
+        onDone: () => {
+          setAssessOpen(false);
+          onChanged();
+        },
+        onClose: () => setAssessOpen(false)
+      }
+    ),
     !multi && changeLines.map((l) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
       ChangeForm,
       {
@@ -44386,7 +44423,8 @@ function CatForm({ cat, t, onClose, onSaved }) {
     ],
     compSteps: cat?.config?.completion?.steps || [],
     score: Boolean(cat?.config?.completion?.score),
-    change: cat?.config?.change?.steps || []
+    change: cat?.config?.change?.steps || [],
+    assess: cat?.config?.assess?.steps || []
   });
   const [err, setErr] = (0, import_react.useState)(null);
   const [busy, setBusy] = (0, import_react.useState)(false);
@@ -44409,7 +44447,8 @@ function CatForm({ cat, t, onClose, onSaved }) {
       accept: { steps: form.accept },
       report: { periods: form.periods },
       completion: { steps: form.compSteps, score: form.score },
-      change: { steps: form.change }
+      change: { steps: form.change },
+      assess: { steps: form.assess }
     };
     try {
       if (isNew) {

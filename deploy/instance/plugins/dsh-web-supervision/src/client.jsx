@@ -51,6 +51,7 @@ const STAGE_SECTIONS = [
     ['accept', '落实生效'],
     ['completion', '完成销项'],
     ['change', '变更延期'],
+    ['assess', '考核'],
 ];
 
 const STAGE_NAMES = {
@@ -619,7 +620,7 @@ function ReadBox({ step, t, onDone }) {
 let _uiWorkspace = null;
 let _workspaces = null;
 
-function AssessForm({ task, t, onDone }) {
+function AssessForm({ task, t, onDone, onClose }) {
     const [note, setNote] = useState('');
     const [file, setFile] = useState(null);
     const [err, setErr] = useState(null);
@@ -647,14 +648,18 @@ function AssessForm({ task, t, onDone }) {
         } catch (e) { setErr(e.message); }
     };
     return (
-        <div data-testid="sup-assess-form" style={{ marginTop: 6 }}>
+        <div style={ST.drawer} data-testid="sup-assess-form">
+            <h3 style={{ marginTop: 0 }}>{t('assessGo')}</h3>
             <input style={ST.input} placeholder={t('assessNote')}
                 value={note} data-testid="sup-assess-note"
                 onChange={(e) => setNote(e.target.value)} />
             <input type="file" data-testid="sup-assess-file"
                 onChange={(e) => setFile(e.target.files[0] || null)} />
-            <button style={ST.btn} onClick={submit}
-                data-testid="sup-assess-submit">{t('assessGo')}</button>
+            <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                <button style={ST.btnPrimary} onClick={submit}
+                    data-testid="sup-assess-submit">{t('assessGo')}</button>
+                <button style={ST.btn} onClick={onClose}>{t('cancel')}</button>
+            </div>
             {err && <div style={{ color: '#cf222e', fontSize: 12 }}>{err}</div>}
         </div>
     );
@@ -778,6 +783,7 @@ function StepChain({ steps, t, testid }) {
 
 function TaskDetail({ task, me, t, cat, onChanged }) {
     const [detail, setDetail] = useState(null);
+    const [assessOpen, setAssessOpen] = useState(false);
     const load = () => api(`/tasks/${task.id}`).then(setDetail).catch(() => {});
     useEffect(() => { load(); }, [task.id]);
     if (!detail) return <div>{t('loading')}</div>;
@@ -1065,15 +1071,30 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
                             data-testid={`sup-assessment-${a.id}`}
                             style={{ fontSize: 12 }}>
                             {a.note}
-                            {a.file_name ? ` · ${a.file_name}` : ''}
+                            {a.file_name ? (
+                                <>
+                                    {' · '}
+                                    <a href={`${API}/assessments/${a.id}/file`}
+                                        data-testid={`sup-assess-file-${a.id}`}
+                                        download>{a.file_name}</a>
+                                </>
+                            ) : ''}
                             {` · ${ASSESS_STATE_NAMES[a.status] || a.status}`}
                             {` · ${a.created_by}`}
                         </div>
                     ))}
                 </div>
             )}
-            {me?.inspector && (
-                <AssessForm task={detail} t={t} onDone={onChanged} />
+            {me?.inspector && !assessOpen && (
+                <button style={{ ...ST.btn, marginTop: 6 }}
+                    data-testid="sup-assess-open"
+                    onClick={() => setAssessOpen(true)}>
+                    {t('assessGo')}</button>
+            )}
+            {me?.inspector && assessOpen && (
+                <AssessForm task={detail} t={t}
+                    onDone={() => { setAssessOpen(false); onChanged(); }}
+                    onClose={() => setAssessOpen(false)} />
             )}
             {!multi && changeLines.map((l) => (
                 <ChangeForm key={l.dept_id} task={detail} line={l}
@@ -2182,6 +2203,7 @@ function CatForm({ cat, t, onClose, onSaved }) {
         compSteps: cat?.config?.completion?.steps || [],
         score: Boolean(cat?.config?.completion?.score),
         change: cat?.config?.change?.steps || [],
+        assess: cat?.config?.assess?.steps || [],
     });
     const [err, setErr] = useState(null);
     const [busy, setBusy] = useState(false);
@@ -2209,6 +2231,7 @@ function CatForm({ cat, t, onClose, onSaved }) {
             report: { periods: form.periods },
             completion: { steps: form.compSteps, score: form.score },
             change: { steps: form.change },
+            assess: { steps: form.assess },
         };
         try {
             if (isNew) {

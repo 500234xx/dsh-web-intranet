@@ -214,3 +214,60 @@ def test_assess_with_approval(org):
     assert r.status_code == 200, r.text
     d = _state["insp"].get(f"{SUP}/tasks/{tid}", timeout=15).json()
     assert d["assessments"][-1]["status"] == "archived"
+
+
+def test_assess_no_orphan_on_bad_config(org):
+    """考核审批链角色不可解析 → 400 且不留任何考核行
+    （校验必须先于 INSERT）。"""
+    si = _state["insp"]
+    # issue_leader 未指派 → assess 步解析 missing
+    cat3 = _cat(si, "C", assess_steps=[{"role": "issue_leader"}])
+    tid = _task(si, cat3, _state["dept"], "孤儿")
+    r = si.post(f"{SUP}/tasks/{tid}/assess",
+                json={"note": "角色解析不了"}, timeout=15)
+    assert r.status_code == 400, r.text
+    d = si.get(f"{SUP}/tasks/{tid}", timeout=15).json()
+    assert not d["assessments"], (
+        f"400 后残留考核行: {d['assessments']}")
+
+
+def test_assess_file_download(org):
+    """佐证文件可下载回原文；任务外人员 404。"""
+    si = _state["insp"]
+    tid = _state["tid"]
+    r = si.post(f"{SUP}/tasks/{tid}/assess", json={
+        "note": "带佐证的考核",
+        "file_name": "evidence.bin",
+        "file_data": "AAECAwQ="}, timeout=15)
+    assert r.status_code == 200, r.text
+    aid = r.json()["assessment_id"]
+    # 执行人（任务可见）能下载到原文
+    r = _bs(EX).get(f"{SUP}/assessments/{aid}/file", timeout=15)
+    assert r.status_code == 200, r.text
+    assert r.content == b"\x00\x01\x02\x03\x04"
+    # 无关用户：404
+    sa = _state["admin"]
+    out = f"s17o{uuid.uuid4().hex[:3]}"
+    assert create_via_admin_page(sa, out, PW).status_code == 200
+    r = _bs(out).get(f"{SUP}/assessments/{aid}/file", timeout=15)
+    assert r.status_code == 404
+
+
+def test_assess_steps_validated(org):
+    """类别配置 assess 段同样过 steps 校验——坏角色 400。"""
+    r = _state["insp"].post(f"{SUP}/categories", json={
+        "name": f"S17坏{uuid.uuid4().hex[:3]}",
+        "code": f"BX{uuid.uuid4().hex[:3].upper()}",
+        "config": {
+            "columns": ["任务内容", "责任部门", "完成时限", "完成状态"],
+            "required": ["任务内容", "责任部门", "完成时限"],
+            "sources": ["manual"],
+            "accept": {"steps": []},
+            "report": {"periods": [{
+                "period": "weekly", "gen_day": 1, "due_day": 5,
+                "steps": []}]},
+            "completion": {"steps": [], "score": False},
+            "change": {"steps": []},
+            "assess": {"steps": [{"role": "bogus_role"}]},
+        }}, timeout=15)
+    assert r.status_code == 400, r.text
