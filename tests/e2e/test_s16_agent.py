@@ -31,6 +31,7 @@ PW = "s16-pass"
 INSP = f"s16i{uuid.uuid4().hex[:4]}"
 AD, HD, LD, EX, OUT = (
     f"s16{r}{uuid.uuid4().hex[:3]}" for r in ("a", "h", "l", "e", "o"))
+EXB = f"s16b{uuid.uuid4().hex[:3]}"
 DEPT = f"S16部{uuid.uuid4().hex[:3]}"
 
 _state = {}
@@ -280,9 +281,15 @@ def test_fake_llm_drives_sup_tool(org):
 
 
 def test_draft_prefill_browser(org):
-    """假模型驱动 sup_report_draft 写草稿 → 非执行人详情拿
-    不到草稿；执行人回面板打开填报表单预填草稿。"""
+    """sup_report_draft 写草稿 → 非执行人详情拿不到草稿；
+    执行人回面板打开填报表单预填草稿，并真点"让智能体
+    起草"验证新会话输入框带起草提示词。"""
     si = _state["insp"]
+    # 专用执行人：前序用例给 EX 留过 headless DSH 会话，
+    # 侧栏在带 headless 会话时再导航开新会话会渲染崩溃
+    # （上游 DSH 问题），本条用全新用户规避。
+    assert create_via_admin_page(
+        _state["admin"], EXB, PW).status_code == 200
     r = si.post(f"{SUP}/tasks", json={
         "category_id": _state["cat"],
         "title": f"S16起草{uuid.uuid4().hex[:4]}",
@@ -294,27 +301,24 @@ def test_draft_prefill_browser(org):
         t["id"] for t in si.get(f"{SUP}/tasks", timeout=15)
         .json()["tasks"] if t["code"] == code)
     assert _bs(AD).post(f"{SUP}/tasks/{tid}/accept", json={
-        "dept_id": _state["dept"], "executor": EX,
+        "dept_id": _state["dept"], "executor": EXB,
         "accept_criteria": "x", "deadline": "2026-12-31",
         "feedback_freq": "每周"}, timeout=15).status_code == 200
     _state["admin"].post(
         f"{SUP}/_cycle", json={"date": "2026-11-23"}, timeout=15)
-    d = _bs(EX).get(f"{SUP}/tasks/{tid}", timeout=15).json()
+    d = _bs(EXB).get(f"{SUP}/tasks/{tid}", timeout=15).json()
     rid = d["open_reports"][0]["id"]
-    # 假模型驱动 MCP 工具链写草稿（实例→网关→fake-llm→/mcp）
-    wait_spawned(_bs(EX), EX)
-    r = _dsh_headless(
-        EX,
-        'MCP:sup_report_draft:{"report_id": %d,'
-        ' "progress_note": "假模型起草内容",'
-        ' "progress_pct": 66}' % rid)
-    assert r.returncode == 0, (
-        f"headless 失败:\n{r.stdout[-1200:]}\n{r.stderr[-600:]}")
+    # MCP 直调写草稿（LLM→工具链路已由
+    # test_fake_llm_drives_sup_tool 覆盖）
+    ok, err = _mcp_text(EXB, "sup_report_draft", {
+        "report_id": rid, "progress_note": "假模型起草内容",
+        "progress_pct": 66})
+    assert err is None and ok.get("ok") is True, err
     # 草稿只给执行人：专责详情看不到，执行人看得到
     d2 = si.get(f"{SUP}/tasks/{tid}", timeout=15).json()
     rep = next(x for x in d2["open_reports"] if x["id"] == rid)
     assert rep["draft"] is None, "非执行人详情带出了草稿"
-    rep2 = next(x for x in _bs(EX).get(
+    rep2 = next(x for x in _bs(EXB).get(
         f"{SUP}/tasks/{tid}", timeout=15)
         .json()["open_reports"] if x["id"] == rid)
     assert json.loads(rep2["draft"])["progress_pct"] == 66
@@ -329,11 +333,11 @@ def test_draft_prefill_browser(org):
     pw = sync_playwright().start()
     dsh = DshPage(pw)
     try:
-        dsh.login(EX, PW)
+        dsh.login(EXB, PW)
         dsh.page.goto(f"{ORIGIN}/services/platform/oauth_login",
                       wait_until="domcontentloaded")
-        dsh.open_dsh(EX)
-        dsh.open_supervision_panel(EX)
+        dsh.open_dsh(EXB)
+        dsh.open_supervision_panel(EXB)
         page = dsh.page
         page.wait_for_selector("[data-testid='sup-panel']",
                                timeout=30_000)
