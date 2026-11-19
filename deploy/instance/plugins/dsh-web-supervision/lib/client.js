@@ -42230,6 +42230,30 @@ function ReadBox({ step, t, onDone }) {
 }
 var _uiWorkspace = null;
 var _workspaces = null;
+var openAgentSession = async (prompt) => {
+  try {
+    let ws = await (_workspaces?.initializeDefault?.().catch?.(() => void 0) ?? Promise.resolve(void 0));
+    if (!ws && _uiWorkspace?.listDirectory) {
+      const home = await _uiWorkspace.listDirectory();
+      if (home?.path) {
+        ws = await _workspaces?.create?.({ path: home.path });
+      }
+    }
+    if (ws?.workspaceId) {
+      _uiWorkspace?.startSession(ws.workspaceId, {
+        prompt,
+        whenDraftExists: "replace"
+      });
+      return;
+    }
+  } catch (e2) {
+    console.warn("[sup] workspace init failed", e2);
+  }
+  _uiWorkspace?.startSession(void 0, {
+    prompt,
+    whenDraftExists: "replace"
+  });
+};
 function SimilarBox({ task, t, onDone }) {
   const cands = task.similar_candidates || [];
   const links = task.links || [];
@@ -42419,37 +42443,13 @@ function ReportForm({ report, t, directive, links, onDone }) {
     }
     return base2;
   });
-  const askAgent = async () => {
-    const prompt = [
-      "\u8BF7\u5E2E\u6211\u8D77\u8349\u7763\u529E\u4EFB\u52A1\u7684\u8FDB\u5C55\u586B\u62A5\u3002\u6B65\u9AA4\uFF1A",
-      `1. \u7528 sup_task_detail \u5DE5\u5177\u8BFB\u53D6\u4EFB\u52A1 id=${report.task_id} \u7684\u8BE6\u60C5\u548C\u5386\u6B21\u8FDB\u5C55\uFF1B`,
-      "2. \u6839\u636E\u4E0A\u9762\u7684\u6750\u6599\u8D77\u8349\u672C\u671F\u8FDB\u5C55\uFF08\u5B8C\u6210\u60C5\u51B5/\u8FDB\u5C55\u8BF4\u660E/\u8FDB\u5EA6\u767E\u5206\u6BD4/\u5EF6\u671F\u8BF4\u660E\uFF09\uFF1B",
-      `3. \u7528 sup_report_draft \u5DE5\u5177\u628A\u8349\u7A3F\u5199\u8FDB\u586B\u62A5 id=${report.id}\uFF08report_id=${report.id}\uFF09\u3002`,
-      "\u5199\u597D\u540E\u544A\u8BC9\u6211\uFF0C\u6211\u4F1A\u56DE\u7763\u529E\u9875\u9762\u68C0\u67E5\u540E\u81EA\u5DF1\u63D0\u4EA4\u2014\u2014\u4E0D\u8981\u66FF\u6211\u63D0\u4EA4\u3002"
-    ].join("\n");
-    try {
-      let ws = await (_workspaces?.initializeDefault?.().catch?.(() => void 0) ?? Promise.resolve(void 0));
-      if (!ws && _uiWorkspace?.listDirectory) {
-        const home = await _uiWorkspace.listDirectory();
-        if (home?.path) {
-          ws = await _workspaces?.create?.({ path: home.path });
-        }
-      }
-      if (ws?.workspaceId) {
-        _uiWorkspace?.startSession(ws.workspaceId, {
-          prompt,
-          whenDraftExists: "replace"
-        });
-        return;
-      }
-    } catch (e2) {
-      console.warn("[sup] workspace init failed", e2);
-    }
-    _uiWorkspace?.startSession(void 0, {
-      prompt,
-      whenDraftExists: "replace"
-    });
-  };
+  const askAgent = () => openAgentSession([
+    "\u8BF7\u5E2E\u6211\u8D77\u8349\u7763\u529E\u4EFB\u52A1\u7684\u8FDB\u5C55\u586B\u62A5\u3002\u6B65\u9AA4\uFF1A",
+    `1. \u7528 sup_task_detail \u5DE5\u5177\u8BFB\u53D6\u4EFB\u52A1 id=${report.task_id} \u7684\u8BE6\u60C5\u548C\u5386\u6B21\u8FDB\u5C55\uFF1B`,
+    "2. \u6839\u636E\u4E0A\u9762\u7684\u6750\u6599\u8D77\u8349\u672C\u671F\u8FDB\u5C55\uFF08\u5B8C\u6210\u60C5\u51B5/\u8FDB\u5C55\u8BF4\u660E/\u8FDB\u5EA6\u767E\u5206\u6BD4/\u5EF6\u671F\u8BF4\u660E\uFF09\uFF1B",
+    `3. \u7528 sup_report_draft \u5DE5\u5177\u628A\u8349\u7A3F\u5199\u8FDB\u586B\u62A5 id=${report.id}\uFF08report_id=${report.id}\uFF09\u3002`,
+    "\u5199\u597D\u540E\u544A\u8BC9\u6211\uFF0C\u6211\u4F1A\u56DE\u7763\u529E\u9875\u9762\u68C0\u67E5\u540E\u81EA\u5DF1\u63D0\u4EA4\u2014\u2014\u4E0D\u8981\u66FF\u6211\u63D0\u4EA4\u3002"
+  ].join("\n"));
   const [err, setErr] = (0, import_react.useState)(null);
   const [busy, setBusy] = (0, import_react.useState)(false);
   const set2 = (k) => (e2) => setForm({ ...form, [k]: e2.target.value });
@@ -43955,18 +43955,26 @@ function ChartsSection({ t, tasks }) {
 var MR_STATUS = {
   draft: "\u672A\u5F00\u59CB",
   editing: "\u7F16\u8F91\u4E2D",
-  submitted: "\u5DF2\u63D0\u4EA4"
+  submitted: "\u5DF2\u63D0\u4EA4",
+  rejected: "\u5DF2\u9000\u56DE"
 };
-function MReportPanel({ me, t, onOpen }) {
+function MReportPanel({ me, t, cats, onOpen }) {
   const [items, setItems] = (0, import_react.useState)(null);
+  const [tpls, setTpls] = (0, import_react.useState)([]);
+  const [tplId, setTplId] = (0, import_react.useState)("");
+  const [tplOpen, setTplOpen] = (0, import_react.useState)(false);
   const [month, setMonth] = (0, import_react.useState)(() => {
     const d = /* @__PURE__ */ new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
   });
   const load = () => {
     api("/mreports").then((b) => setItems(b.items)).catch(() => setItems([]));
+    if (me?.inspector) {
+      api("/mreport/templates").then((b) => setTpls(b.templates)).catch(() => {
+      });
+    }
   };
-  (0, import_react.useEffect)(load, []);
+  (0, import_react.useEffect)(load, [me?.inspector]);
   if (!items || !me?.inspector && !items.length) return null;
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-mreports", style: { margin: "8px 0" }, children: [
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: t("mreports") }),
@@ -43980,6 +43988,19 @@ function MReportPanel({ me, t, onOpen }) {
           onChange: (e2) => setMonth(e2.target.value)
         }
       ),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+        "select",
+        {
+          style: { ...ST.input, width: 140 },
+          "data-testid": "sup-mr-tpl",
+          value: tplId,
+          onChange: (e2) => setTplId(e2.target.value),
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "", children: t("mrTplDefault") }),
+            tpls.filter((tp) => tp.enabled).map((tp) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: tp.id, children: tp.name }, tp.id))
+          ]
+        }
+      ),
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
         "button",
         {
@@ -43987,10 +44008,22 @@ function MReportPanel({ me, t, onOpen }) {
           "data-testid": "sup-mr-issue",
           onClick: () => api("/mreport/issues", {
             method: "POST",
-            body: JSON.stringify({ month })
+            body: JSON.stringify({
+              month,
+              template_id: tplId ? Number(tplId) : void 0
+            })
           }).then(load).catch(() => {
           }),
           children: t("mrIssue")
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "button",
+        {
+          style: { ...ST.btn, marginLeft: 6 },
+          "data-testid": "sup-mr-tpl-admin",
+          onClick: () => setTplOpen(true),
+          children: t("mrTplAdmin")
         }
       )
     ] }),
@@ -44019,7 +44052,276 @@ function MReportPanel({ me, t, onOpen }) {
         ]
       },
       m2.id
-    ))
+    )),
+    tplOpen && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      MRTemplateDrawer,
+      {
+        t,
+        cats,
+        onClose: () => {
+          setTplOpen(false);
+          load();
+        }
+      }
+    )
+  ] });
+}
+function MRTemplateDrawer({ t, cats, onClose }) {
+  const [items, setItems] = (0, import_react.useState)(null);
+  const [edit, setEdit] = (0, import_react.useState)(null);
+  const [err, setErr] = (0, import_react.useState)(null);
+  const load = () => api("/mreport/templates").then((b) => setItems(b.templates)).catch(() => setItems([]));
+  (0, import_react.useEffect)(load, []);
+  const startEdit = (tp) => setEdit(tp ? {
+    id: tp.id,
+    name: tp.name,
+    secs: (tp.config?.sections || []).join("\n"),
+    tbls: (tp.config?.tables || []).map((tb) => ({
+      name: tb.name || "",
+      cols: (tb.columns || []).join(","),
+      cats: tb.categories || []
+    }))
+  } : {
+    name: "",
+    secs: "\u4E0A\u6708\u5DE5\u4F5C\u5F00\u5C55\u60C5\u51B5\n\u5B58\u5728\u7684\u95EE\u9898\n\u9700\u8981\u534F\u8C03\u7684\u4E8B\u9879\n\u672C\u6708\u5DE5\u4F5C\u8BA1\u5212",
+    tbls: [{
+      name: "\u5E74\u5EA6\u91CD\u70B9\u5DE5\u4F5C\u5F00\u5C55\u60C5\u51B5\u8868",
+      cols: "\u4EFB\u52A1\u5185\u5BB9,\u7275\u5934\u9886\u5BFC,\u8D23\u4EFB\u90E8\u95E8,\u5DE5\u4F5C\u8FDB\u5C55,\u5B8C\u6210\u65F6\u9650,\u5B8C\u6210\u72B6\u6001",
+      cats: []
+    }]
+  });
+  const toCfg = () => ({
+    sections: edit.secs.split("\n").map((x) => x.trim()).filter(Boolean),
+    tables: edit.tbls.map((tb) => ({
+      name: tb.name.trim(),
+      columns: tb.cols.split(/[,，]/).map((x) => x.trim()).filter(Boolean),
+      ...tb.cats.length ? { categories: tb.cats } : {}
+    }))
+  });
+  const save = () => api(
+    edit.id ? `/mreport/templates/${edit.id}` : "/mreport/templates",
+    {
+      method: edit.id ? "PUT" : "POST",
+      body: JSON.stringify({ name: edit.name, config: toCfg() })
+    }
+  ).then(() => {
+    setEdit(null);
+    load();
+  }).catch((e2) => setErr(e2.message));
+  const del = (id) => api(`/mreport/templates/${id}`, { method: "DELETE" }).then(load).catch((e2) => setErr(e2.message));
+  const toggle = (tp) => api(`/mreport/templates/${tp.id}`, {
+    method: "PUT",
+    body: JSON.stringify({ enabled: !tp.enabled })
+  }).then(load).catch(() => {
+  });
+  const setTbl = (i, patch) => setEdit({
+    ...edit,
+    tbls: edit.tbls.map((tb, j) => j === i ? { ...tb, ...patch } : tb)
+  });
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: ST.drawer, "data-testid": "sup-mr-tpl-drawer", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", { children: t("mrTplAdmin") }),
+    !edit && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      "button",
+      {
+        style: ST.btn,
+        "data-testid": "sup-mr-tpl-new",
+        onClick: () => startEdit(null),
+        children: t("mrTplNew")
+      }
+    ),
+    (items || []).map((tp) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+      "div",
+      {
+        "data-testid": `sup-mr-tpl-${tp.id}`,
+        style: { fontSize: 12, marginTop: 6 },
+        children: [
+          tp.name,
+          !tp.enabled && `\uFF08${t("mrTplDisabled")}\uFF09`,
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+            "button",
+            {
+              style: {
+                ...ST.btn,
+                marginLeft: 6,
+                padding: "0 8px"
+              },
+              "data-testid": `sup-mr-tpl-edit-${tp.id}`,
+              onClick: () => startEdit(tp),
+              children: t("edit")
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+            "button",
+            {
+              style: {
+                ...ST.btn,
+                marginLeft: 4,
+                padding: "0 8px"
+              },
+              "data-testid": `sup-mr-tpl-toggle-${tp.id}`,
+              onClick: () => toggle(tp),
+              children: tp.enabled ? t("mrTplDisable") : t("mrTplEnable")
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+            "button",
+            {
+              style: {
+                ...ST.btn,
+                marginLeft: 4,
+                padding: "0 8px"
+              },
+              "data-testid": `sup-mr-tpl-del-${tp.id}`,
+              onClick: () => del(tp.id),
+              children: t("mrTplDel")
+            }
+          )
+        ]
+      },
+      tp.id
+    )),
+    edit && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-mr-tpl-form", style: { marginTop: 10 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: t("mrTplName") }) }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "input",
+        {
+          style: { ...ST.input, width: "100%" },
+          "data-testid": "sup-mr-tpl-name",
+          value: edit.name,
+          onChange: (e2) => setEdit(
+            { ...edit, name: e2.target.value }
+          )
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { marginTop: 6 }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: t("mrTplSecs") }) }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "textarea",
+        {
+          style: {
+            ...ST.input,
+            width: "100%",
+            minHeight: 80
+          },
+          "data-testid": "sup-mr-tpl-secs",
+          value: edit.secs,
+          onChange: (e2) => setEdit(
+            { ...edit, secs: e2.target.value }
+          )
+        }
+      ),
+      edit.tbls.map((tb, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: {
+        marginTop: 8,
+        padding: 6,
+        border: "1px solid var(--border,#ddd)",
+        borderRadius: 6
+      }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: t("mrTplTable") }) }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          "input",
+          {
+            style: { ...ST.input, width: "100%" },
+            "data-testid": `sup-mr-tbl-name-${i}`,
+            value: tb.name,
+            onChange: (e2) => setTbl(
+              i,
+              { name: e2.target.value }
+            )
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { marginTop: 4 }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: t("mrTplCols") }) }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          "input",
+          {
+            style: { ...ST.input, width: "100%" },
+            "data-testid": `sup-mr-tbl-cols-${i}`,
+            value: tb.cols,
+            onChange: (e2) => setTbl(
+              i,
+              { cols: e2.target.value }
+            )
+          }
+        ),
+        (cats || []).length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 4 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: t("mrTplCats") }),
+          (cats || []).map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+            "label",
+            {
+              style: {
+                marginRight: 8,
+                fontSize: 12
+              },
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+                  "input",
+                  {
+                    type: "checkbox",
+                    "data-testid": `sup-mr-tbl-cat-${i}-${c.id}`,
+                    checked: tb.cats.includes(c.id),
+                    onChange: (e2) => setTbl(i, {
+                      cats: e2.target.checked ? [...tb.cats, c.id] : tb.cats.filter(
+                        (x) => x !== c.id
+                      )
+                    })
+                  }
+                ),
+                c.name
+              ]
+            },
+            c.id
+          ))
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          "button",
+          {
+            style: { ...ST.btn, marginTop: 4 },
+            "data-testid": `sup-mr-tbl-rm-${i}`,
+            onClick: () => setEdit({
+              ...edit,
+              tbls: edit.tbls.filter(
+                (_, j) => j !== i
+              )
+            }),
+            children: t("mrTplRmTable")
+          }
+        )
+      ] }, i)),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "button",
+        {
+          style: { ...ST.btn, marginTop: 6 },
+          "data-testid": "sup-mr-tbl-add",
+          onClick: () => setEdit({
+            ...edit,
+            tbls: [
+              ...edit.tbls,
+              { name: "", cols: "", cats: [] }
+            ]
+          }),
+          children: t("mrTplAddTable")
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 8, display: "flex", gap: 8 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          "button",
+          {
+            style: ST.btnPrimary,
+            "data-testid": "sup-mr-tpl-save",
+            onClick: save,
+            children: t("save")
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          "button",
+          {
+            style: ST.btn,
+            onClick: () => setEdit(null),
+            children: t("cancel")
+          }
+        )
+      ] })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { marginTop: 10 }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { style: ST.btn, onClick: onClose, children: t("close") }) }),
+    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12 }, children: err })
   ] });
 }
 function MReportDrawer({ rid, me, t, onClose }) {
@@ -44049,19 +44351,13 @@ function MReportDrawer({ rid, me, t, onClose }) {
     method: "POST",
     body: JSON.stringify({ action })
   }).then(load).catch((e2) => setErr(e2.message));
-  const draftByAgent = () => {
-    if (!_uiWorkspace) return;
-    _uiWorkspace.startSession(void 0, {
-      prompt: [
-        "\u8BF7\u5E2E\u6211\u8D77\u8349\u672C\u6708\u90E8\u95E8\u7763\u529E\u6708\u62A5\u6B63\u6587\u3002\u6B65\u9AA4\uFF1A",
-        "1. \u7528 sup_tasks / sup_task_detail \u8BFB\u53D6\u672C\u90E8\u95E8\u5F53\u6708\u4EFB\u52A1\u8FDB\u5C55\uFF1B",
-        `2. \u6309\u7AE0\u8282\u8D77\u8349\u6B63\u6587\uFF08${Object.keys(sections).join("\u3001")}\uFF09\uFF1B`,
-        `3. \u8C03\u5E73\u53F0\u63A5\u53E3\u628A\u8349\u7A3F\u5199\u8FDB\u6708\u62A5\uFF1APOST /api/supervision/mreports/${rid}/draft\uFF0Cbody \u4E3A {"sections":{"\u7AE0\u8282\u540D":"\u6B63\u6587"}}\u3002`,
-        "\u5199\u597D\u540E\u544A\u8BC9\u6211\uFF0C\u6211\u4F1A\u5728\u9875\u9762\u68C0\u67E5\u540E\u63D0\u4EA4\u2014\u2014\u4E0D\u8981\u66FF\u6211\u63D0\u4EA4\u3002"
-      ].join("\n"),
-      whenDraftExists: "replace"
-    });
-  };
+  const draftByAgent = () => openAgentSession([
+    "\u8BF7\u5E2E\u6211\u8D77\u8349\u672C\u6708\u90E8\u95E8\u7763\u529E\u6708\u62A5\u6B63\u6587\u3002\u6B65\u9AA4\uFF1A",
+    "1. \u7528 sup_tasks / sup_task_detail \u8BFB\u53D6\u672C\u90E8\u95E8\u5F53\u6708\u4EFB\u52A1\u8FDB\u5C55\uFF1B",
+    `2. \u6309\u7AE0\u8282\u8D77\u8349\u6B63\u6587\uFF08${Object.keys(sections).join("\u3001")}\uFF09\uFF1B`,
+    `3. \u7528 sup_mreport_draft \u5DE5\u5177\u628A\u8349\u7A3F\u5199\u8FDB\u6708\u62A5\uFF08mreport_id=${rid}\uFF0Csections \u4E3A {"\u7AE0\u8282\u540D":"\u6B63\u6587"}\uFF09\u3002\u9996\u7AE0\u5F00\u5934\u7EDF\u8BA1\u53E5\u7531\u5E73\u53F0\u76F4\u7B97\uFF0C\u8349\u7A3F\u91CC\u4E0D\u7528\u5199\u3002`,
+    "\u5199\u597D\u540E\u544A\u8BC9\u6211\uFF0C\u6211\u4F1A\u5728\u9875\u9762\u68C0\u67E5\u540E\u63D0\u4EA4\u2014\u2014\u4E0D\u8981\u66FF\u6211\u63D0\u4EA4\u3002"
+  ].join("\n"));
   const planToTasks = () => {
     const plan = (sections["\u672C\u6708\u5DE5\u4F5C\u8BA1\u5212"] || "").split("\n").map((x) => x.trim()).filter(Boolean);
     if (!plan.length) return;
@@ -44112,25 +44408,42 @@ function MReportDrawer({ rid, me, t, onClose }) {
         }
       )
     ] }),
-    Object.keys(sections).map((sec) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 8 }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: sec }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-        "textarea",
-        {
-          style: {
-            ...ST.input,
-            width: "100%",
-            minHeight: 60
-          },
-          "data-testid": `sup-mr-sec-${sec}`,
-          value: sections[sec] || "",
-          readOnly: d.editor !== me?.username,
-          onChange: (e2) => setSections(
-            { ...sections, [sec]: e2.target.value }
-          )
-        }
-      )
-    ] }, sec)),
+    Object.keys(sections).map((sec) => {
+      const first = (d.section_order || [])[0];
+      const v = sections[sec] || "";
+      const body = sec === first && d.stats && v.startsWith(d.stats) ? v.slice(d.stats.length).replace(/^\n+/, "") : v;
+      return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 8 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: sec }),
+        sec === first && d.stats && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          "div",
+          {
+            "data-testid": "sup-mr-stats",
+            style: {
+              fontSize: 12,
+              color: "var(--fg-muted,#666)",
+              margin: "2px 0"
+            },
+            children: d.stats
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          "textarea",
+          {
+            style: {
+              ...ST.input,
+              width: "100%",
+              minHeight: 60
+            },
+            "data-testid": `sup-mr-sec-${sec}`,
+            value: body,
+            readOnly: d.editor !== me?.username,
+            onChange: (e2) => setSections(
+              { ...sections, [sec]: e2.target.value }
+            )
+          }
+        )
+      ] }, sec);
+    }),
     tables.map((tb, ti) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 8, overflowX: "auto" }, children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: tb.name }),
       /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("table", { style: { borderCollapse: "collapse", fontSize: 12 }, children: [
@@ -44162,7 +44475,7 @@ function MReportDrawer({ rid, me, t, onClose }) {
       ] })
     ] }, ti)),
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 10, display: "flex", gap: 8 }, children: [
-      d.status !== "submitted" && mine && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      d.status !== "submitted" && (me?.inspector || (me?.dept_head_of || []).includes(d.dept_id)) && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
         "button",
         {
           style: ST.btnPrimary,
@@ -44180,7 +44493,7 @@ function MReportDrawer({ rid, me, t, onClose }) {
           children: t("mrReject")
         }
       ),
-      me?.inspector && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      mine && d.status !== "submitted" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
         "button",
         {
           style: ST.btn,
@@ -44359,7 +44672,7 @@ function Panel({ t }) {
         children: err
       }
     ),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(MReportPanel, { me, t, onOpen: setMrOpen }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(MReportPanel, { me, t, cats, onOpen: setMrOpen }),
     mrOpen && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
       MReportDrawer,
       {
@@ -45278,7 +45591,21 @@ function apply(ctx) {
       newDeadline: "\u65B0\u5B8C\u6210\u65F6\u9650",
       changeReason: "\u7533\u8BF7\u7406\u7531",
       changeHistory: "\u53D8\u66F4\u8BB0\u5F55",
-      rejectReason: "\u9000\u56DE\u610F\u89C1"
+      rejectReason: "\u9000\u56DE\u610F\u89C1",
+      mrTplDefault: "\u9ED8\u8BA4\u6A21\u677F",
+      mrTplAdmin: "\u6A21\u677F\u7EF4\u62A4",
+      mrTplNew: "\u65B0\u5EFA\u6A21\u677F",
+      mrTplDisabled: "\u5DF2\u505C\u7528",
+      mrTplDisable: "\u505C\u7528",
+      mrTplEnable: "\u542F\u7528",
+      mrTplDel: "\u5220\u9664",
+      mrTplName: "\u6A21\u677F\u540D",
+      mrTplSecs: "\u7AE0\u8282\uFF08\u6BCF\u884C\u4E00\u4E2A\uFF09",
+      mrTplTable: "\u9644\u8868\u540D",
+      mrTplCols: "\u5217\u540D\uFF08\u9017\u53F7\u5206\u9694\uFF09",
+      mrTplCats: "\u9650\u5B9A\u7C7B\u522B\uFF08\u4E0D\u9009=\u5168\u90E8\uFF09",
+      mrTplAddTable: "\u52A0\u9644\u8868",
+      mrTplRmTable: "\u5220\u6B64\u8868"
     },
     en: {
       panel: "Supervision",
@@ -45435,7 +45762,21 @@ function apply(ctx) {
       newDeadline: "New deadline",
       changeReason: "Reason",
       changeHistory: "Change history",
-      rejectReason: "Rejection"
+      rejectReason: "Rejection",
+      mrTplDefault: "Default template",
+      mrTplAdmin: "Templates",
+      mrTplNew: "New template",
+      mrTplDisabled: "disabled",
+      mrTplDisable: "Disable",
+      mrTplEnable: "Enable",
+      mrTplDel: "Delete",
+      mrTplName: "Template name",
+      mrTplSecs: "Sections (one per line)",
+      mrTplTable: "Table name",
+      mrTplCols: "Columns (comma-separated)",
+      mrTplCats: "Limit categories (none = all)",
+      mrTplAddTable: "Add table",
+      mrTplRmTable: "Remove table"
     }
   });
   const t = ctx.locale.bind(NS);
