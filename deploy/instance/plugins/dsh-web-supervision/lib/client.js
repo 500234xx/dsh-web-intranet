@@ -4218,6 +4218,7 @@ function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, onChanged }) {
   ] });
 }
 function ImportDrawer({ t, cat, onClose, onDone }) {
+  const isDoc = !(cat.config?.sources || []).includes("sheet");
   const [imp, setImp] = (0, import_react.useState)(null);
   const [cands, setCands] = (0, import_react.useState)(null);
   const [err, setErr] = (0, import_react.useState)(null);
@@ -4260,6 +4261,9 @@ function ImportDrawer({ t, cat, onClose, onDone }) {
           ...c,
           title: c.title || "",
           dept_names: (c.dept_names || []).join("/"),
+          assist_names: (c.assist_names || []).join("/"),
+          assign_date: c.assign_date || "",
+          classify: (c.classify || []).join("/"),
           deadline: c.deadline || "",
           status: c.status || "\u63A8\u8FDB\u4E2D",
           progress_pct: c.progress?.progress_pct ?? "",
@@ -4284,6 +4288,8 @@ function ImportDrawer({ t, cat, onClose, onDone }) {
       const body = cands.map((c) => {
         const {
           dept_names,
+          assist_names,
+          classify,
           progress_pct,
           progress_note,
           report_status,
@@ -4292,9 +4298,12 @@ function ImportDrawer({ t, cat, onClose, onDone }) {
           ...rest
         } = c;
         const hasProgress = progress_pct !== "" || progress_note || report_status || delay_note;
+        const names = (v) => String(v || "").split(/[/,，、]/).map((x) => x.trim()).filter(Boolean);
         return {
           ...rest,
-          dept_names: String(dept_names || "").split(/[/,，、]/).map((x) => x.trim()).filter(Boolean),
+          dept_names: names(dept_names),
+          assist_names: names(assist_names),
+          classify: names(classify),
           progress: hasProgress ? {
             ...origProgress || {},
             progress_pct: progress_pct === "" ? null : Number(progress_pct),
@@ -4323,24 +4332,24 @@ function ImportDrawer({ t, cat, onClose, onDone }) {
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { ...ST.drawer, width: 720 }, "data-testid": "sup-import", children: [
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center" }, children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("h3", { style: { margin: 0 }, children: [
-        t("importLedger"),
+        isDoc ? t("importDoc") : t("importLedger"),
         " \xB7 ",
         cat.name
       ] }),
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "outline", onClick: onClose, children: t("close") })
     ] }),
-    !imp && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("pickXlsx"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+    !imp && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: isDoc ? t("pickDoc") : t("pickXlsx"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
       "input",
       {
         type: "file",
-        accept: ".xlsx,.xlsm,.docx,.doc,.pdf,.pptx",
+        accept: ".xlsx,.xlsm,.docx,.pdf",
         "data-testid": "sup-import-file",
         onChange: upload
       }
     ) }),
     imp && !done && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { fontSize: 12, color: "var(--fg-muted,#666)", margin: "8px 0" }, children: [
-        t("normPreview"),
+        imp.kind === "doc" ? t("normText") : t("normPreview"),
         imp.kind !== "doc" && `\uFF08${(imp.normalized || []).length} ${t("sheetCount")}\uFF09`
       ] }),
       imp.kind === "doc" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
@@ -4394,6 +4403,9 @@ function ImportDrawer({ t, cat, onClose, onDone }) {
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("thead", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("tr", { children: [
             /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th, children: t("colTitle") }),
             /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th, children: t("colDept") }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th, children: t("colAssist") }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th, children: t("colAssign") }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th, children: t("colClassify") }),
             /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th, children: t("colDeadline") }),
             /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th, children: t("colStatus") }),
             /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th, children: t("colPct") }),
@@ -4403,6 +4415,9 @@ function ImportDrawer({ t, cat, onClose, onDone }) {
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tbody", { children: cands.map((c, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("tr", { children: [
             /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: ST.td, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { value: c.title, onChange: edit(i, "title") }) }),
             /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: ST.td, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { value: c.dept_names, onChange: edit(i, "dept_names") }) }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: ST.td, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { value: c.assist_names, onChange: edit(i, "assist_names") }) }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: ST.td, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { value: c.assign_date, onChange: edit(i, "assign_date") }) }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: ST.td, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { value: c.classify, onChange: edit(i, "classify") }) }),
             /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: ST.td, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { value: c.deadline, onChange: edit(i, "deadline") }) }),
             /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: ST.td, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { value: c.status, onChange: edit(i, "status") }) }),
             /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: ST.td, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { value: c.progress_pct, onChange: edit(i, "progress_pct") }) }),
@@ -4427,6 +4442,9 @@ function ImportDrawer({ t, cat, onClose, onDone }) {
               onClick: () => setCands([...cands, {
                 title: "",
                 dept_names: "",
+                assist_names: "",
+                assign_date: "",
+                classify: "",
                 deadline: "",
                 status: "\u63A8\u8FDB\u4E2D",
                 progress_pct: "",
@@ -5126,13 +5144,18 @@ function apply(ctx) {
       importLedger: "\u53F0\u8D26\u5BFC\u5165",
       importDoc: "\u6587\u4EF6\u8BC6\u522B",
       pickXlsx: "\u9009\u62E9 Excel \u53F0\u8D26",
+      pickDoc: "\u9009\u62E9 Word/PDF \u6587\u4EF6",
       normPreview: "\u89C4\u6574\u9884\u89C8",
+      normText: "\u6587\u672C\u9884\u89C8",
       sheetCount: "\u5F20\u8868",
       waitAgent: "\u5DF2\u89C4\u6574\u5B8C\u6210\u3002\u8BA9\u4F60\u7684\u667A\u80FD\u4F53\u8BFB\u8868\u4EA4\u56DE\u5019\u9009\uFF0C\u6216\u76F4\u63A5\u7B49\u5F85\u3002",
       refresh: "\u5237\u65B0",
       candidates: "\u5019\u9009\u4EFB\u52A1\u8868",
       colTitle: "\u4EFB\u52A1\u5185\u5BB9",
       colDept: "\u8D23\u4EFB\u90E8\u95E8",
+      colAssist: "\u914D\u5408\u90E8\u95E8",
+      colAssign: "\u4EA4\u529E\u65F6\u95F4",
+      colClassify: "\u5206\u7C7B",
       colDeadline: "\u5B8C\u6210\u65F6\u9650",
       colStatus: "\u5B8C\u6210\u72B6\u6001",
       colPct: "\u8FDB\u5EA6%",
@@ -5254,13 +5277,18 @@ function apply(ctx) {
       importLedger: "Ledger import",
       importDoc: "File import",
       pickXlsx: "Pick xlsx ledger",
+      pickDoc: "Pick Word/PDF",
       normPreview: "Normalized preview",
+      normText: "Text preview",
       sheetCount: "sheets",
       waitAgent: "Normalized. Let your agent read it and post candidates.",
       refresh: "Refresh",
       candidates: "Candidate tasks",
       colTitle: "Title",
       colDept: "Departments",
+      colAssist: "Assist",
+      colAssign: "Assigned",
+      colClassify: "Classify",
       colDeadline: "Deadline",
       colStatus: "Status",
       colPct: "Pct%",

@@ -9,6 +9,7 @@
   S11 的暂存/候选/确认机制和页面
 """
 
+import subprocess
 import uuid
 
 import pytest
@@ -28,6 +29,7 @@ INSP = f"s12i{uuid.uuid4().hex[:4]}"
 AD, HD, LD, PR, OUT = (f"s12{r}{uuid.uuid4().hex[:3]}"
                        for r in ("a", "h", "l", "p", "o"))
 DEPT = f"S12部{uuid.uuid4().hex[:3]}"
+DEPT2 = f"S12配{uuid.uuid4().hex[:3]}"
 DOCX = (__file__.rsplit("/", 1)[0] + "/ledgers/sample_minutes_纪要.docx")
 BLANK_PDF = (
     b"%PDF-1.4\n"
@@ -61,9 +63,15 @@ def org(stack):  # noqa: F811
     r = sa.post(f"{P}/api/admin/departments",
                 json={"name": DEPT}, timeout=15)
     did = r.json()["id"]
+    r = sa.post(f"{P}/api/admin/departments",
+                json={"name": DEPT2}, timeout=15)
+    did2 = r.json()["id"]
     for role, user in (("admin", AD), ("head", HD), ("leader", LD)):
         assert sa.put(f"{P}/api/admin/departments/{did}/roles",
                       json={role: user}, timeout=15).status_code == 200
+        assert sa.put(f"{P}/api/admin/departments/{did2}/roles",
+                      json={role: user}, timeout=15).status_code == 200
+    _state["dept2"] = did2
     assert sa.put(f"{P}/api/admin/org/principal",
                   json={"username": PR}, timeout=15).status_code == 200
     assert sa.put(f"{P}/api/admin/org/inspectors",
@@ -86,6 +94,8 @@ def org(stack):  # noqa: F811
             ("cat_up", "UD", ["upload"]),
             ("cat_sheet", "US", ["sheet"])):
         cfg = dict(base_cfg, sources=sources)
+        if key == "cat_up":
+            cfg["levels"] = [{"name": "板块"}]
         r = si.post(f"{SUP}/categories", json={
             "name": f"S12{code}{uuid.uuid4().hex[:3]}",
             "code": f"{code}{uuid.uuid4().hex[:3].upper()}",
@@ -152,7 +162,9 @@ def test_agent_proposes_and_confirm(org):
     r = s.post(f"{base}/import?id={iid}", json={
         "candidates": [{
             "title": title, "dept_names": [DEPT],
+            "assist_names": [DEPT2],
             "assign_date": "2026-11-18", "deadline": "2026-11-30",
+            "classify": ["板块A"],
             "status": "推进中"}]}, timeout=15)
     assert r.status_code == 200, f"{r.status_code} {r.text}"
     si = _state["insp"]
@@ -163,3 +175,31 @@ def test_agent_proposes_and_confirm(org):
     assert t is not None
     assert t["assign_date"] == "2026-11-18"
     assert t["deadline"] == "2026-11-30"
+    assert t["classify"] == ["板块A"]
+    # 配合部门落成 assist 线
+    d = si.get(f"{SUP}/tasks/{t['id']}", timeout=15).json()
+    kinds = {(l["dept_id"], l["kind"]) for l in d["dept_lines"]}
+    assert (_state["dept2"], "assist") in kinds, d["dept_lines"]
+
+
+def test_unsupported_doc_ext_rejected(org):
+    """.doc/.pptx 名义收了也只能 400——不接受，给清楚提示。"""
+    for fname in ("m.doc", "m.pptx"):
+        r = _upload(_state["insp"], _state["cat_up"], fname,
+                    b"PK\x03\x04fake", "application/octet-stream")
+        assert r.status_code == 400, (fname, r.status_code)
+        assert "unsupported" in r.json()["error"], r.text
+
+
+def test_skill_installed_in_instance(org):
+    """sup-doc-import 技能随实例启动同步进 $DSH_HOME/skills，
+    智能体技能根可见。"""
+    s, _ = login(INSP, PW)
+    wait_spawned(s, INSP)
+    out = subprocess.run(
+        ["docker", "exec", f"dsh-web-{INSP}",
+         "test", "-f",
+         "/home/dsh/.dsh/skills/sup-doc-import/SKILL.md"],
+        capture_output=True)
+    assert out.returncode == 0, (
+        f"技能未装进实例: {out.stderr.decode()[:300]}")

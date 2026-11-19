@@ -1172,6 +1172,7 @@ function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, onChanged }) {
 // 会话交候选 → 页面增删改 → 确认入库。规整结果和候选都按
 // 导入会话存平台，刷新/换端不丢。
 function ImportDrawer({ t, cat, onClose, onDone }) {
+    const isDoc = !(cat.config?.sources || []).includes('sheet');
     const [imp, setImp] = useState(null);   // {id,status,normalized,candidates,...}
     const [cands, setCands] = useState(null);
     const [err, setErr] = useState(null);
@@ -1211,6 +1212,9 @@ function ImportDrawer({ t, cat, onClose, onDone }) {
                     ...c,
                     title: c.title || '',
                     dept_names: (c.dept_names || []).join('/'),
+                    assist_names: (c.assist_names || []).join('/'),
+                    assign_date: c.assign_date || '',
+                    classify: (c.classify || []).join('/'),
                     deadline: c.deadline || '',
                     status: c.status || '推进中',
                     progress_pct: c.progress?.progress_pct ?? '',
@@ -1231,17 +1235,21 @@ function ImportDrawer({ t, cat, onClose, onDone }) {
         try {
             const body = cands.map((c) => {
                 const {
-                    dept_names, progress_pct, progress_note,
+                    dept_names, assist_names, classify,
+                    progress_pct, progress_note,
                     report_status, delay_note,
                     progress: origProgress, ...rest
                 } = c;
                 const hasProgress = progress_pct !== '' || progress_note
                     || report_status || delay_note;
+                const names = (v) => String(v || '')
+                    .split(/[/,，、]/).map((x) => x.trim())
+                    .filter(Boolean);
                 return {
                     ...rest,
-                    dept_names: String(dept_names || '')
-                        .split(/[/,，、]/).map((x) => x.trim())
-                        .filter(Boolean),
+                    dept_names: names(dept_names),
+                    assist_names: names(assist_names),
+                    classify: names(classify),
                     progress: hasProgress
                         ? {
                             ...(origProgress || {}),
@@ -1271,19 +1279,20 @@ function ImportDrawer({ t, cat, onClose, onDone }) {
     return (
         <div style={{ ...ST.drawer, width: 720 }} data-testid="sup-import">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <h3 style={{ margin: 0 }}>{t('importLedger')} · {cat.name}</h3>
+                <h3 style={{ margin: 0 }}>
+                    {(isDoc ? t('importDoc') : t('importLedger'))} · {cat.name}</h3>
                 <Button variant="outline" onClick={onClose}>{t('close')}</Button>
             </div>
             {!imp && (
-                <Field label={t('pickXlsx')}>
-                    <input type="file" accept=".xlsx,.xlsm,.docx,.doc,.pdf,.pptx"
+                <Field label={isDoc ? t('pickDoc') : t('pickXlsx')}>
+                    <input type="file" accept=".xlsx,.xlsm,.docx,.pdf"
                         data-testid="sup-import-file" onChange={upload} />
                 </Field>
             )}
             {imp && !done && (
                 <>
                     <div style={{ fontSize: 12, color: 'var(--fg-muted,#666)', margin: '8px 0' }}>
-                        {t('normPreview')}
+                        {imp.kind === 'doc' ? t('normText') : t('normPreview')}
                         {imp.kind !== 'doc' && `（${(imp.normalized || []).length} ${t('sheetCount')}）`}
                     </div>
                     {imp.kind === 'doc' && (
@@ -1326,6 +1335,9 @@ function ImportDrawer({ t, cat, onClose, onDone }) {
                                 <thead><tr>
                                     <th style={ST.th}>{t('colTitle')}</th>
                                     <th style={ST.th}>{t('colDept')}</th>
+                                    <th style={ST.th}>{t('colAssist')}</th>
+                                    <th style={ST.th}>{t('colAssign')}</th>
+                                    <th style={ST.th}>{t('colClassify')}</th>
                                     <th style={ST.th}>{t('colDeadline')}</th>
                                     <th style={ST.th}>{t('colStatus')}</th>
                                     <th style={ST.th}>{t('colPct')}</th>
@@ -1337,6 +1349,9 @@ function ImportDrawer({ t, cat, onClose, onDone }) {
                                         <tr key={i}>
                                             <td style={ST.td}><Input value={c.title} onChange={edit(i, 'title')} /></td>
                                             <td style={ST.td}><Input value={c.dept_names} onChange={edit(i, 'dept_names')} /></td>
+                                            <td style={ST.td}><Input value={c.assist_names} onChange={edit(i, 'assist_names')} /></td>
+                                            <td style={ST.td}><Input value={c.assign_date} onChange={edit(i, 'assign_date')} /></td>
+                                            <td style={ST.td}><Input value={c.classify} onChange={edit(i, 'classify')} /></td>
                                             <td style={ST.td}><Input value={c.deadline} onChange={edit(i, 'deadline')} /></td>
                                             <td style={ST.td}><Input value={c.status} onChange={edit(i, 'status')} /></td>
                                             <td style={ST.td}><Input value={c.progress_pct} onChange={edit(i, 'progress_pct')} /></td>
@@ -1352,7 +1367,8 @@ function ImportDrawer({ t, cat, onClose, onDone }) {
                             <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
                                 <Button variant="outline" data-testid="sup-import-add"
                                     onClick={() => setCands([...cands, {
-                                        title: '', dept_names: '', deadline: '',
+                                        title: '', dept_names: '', assist_names: '',
+                                        assign_date: '', classify: '', deadline: '',
                                         status: '推进中', progress_pct: '',
                                         progress_note: '',
                                     }])}>{t('addRow')}</Button>
@@ -1822,11 +1838,14 @@ export function apply(ctx) {
         zh: {
             panel: '督办', loading: '加载中…', createTask: '新建任务',
             importLedger: '台账导入', importDoc: '文件识别',
-            pickXlsx: '选择 Excel 台账',
-            normPreview: '规整预览', sheetCount: '张表',
+            pickXlsx: '选择 Excel 台账', pickDoc: '选择 Word/PDF 文件',
+            normPreview: '规整预览', normText: '文本预览',
+            sheetCount: '张表',
             waitAgent: '已规整完成。让你的智能体读表交回候选，或直接等待。',
             refresh: '刷新', candidates: '候选任务表',
             colTitle: '任务内容', colDept: '责任部门',
+            colAssist: '配合部门', colAssign: '交办时间',
+            colClassify: '分类',
             colDeadline: '完成时限', colStatus: '完成状态',
             colPct: '进度%', colNote: '进展说明',
             addRow: '添加行', confirmImport: '确认导入',
@@ -1883,11 +1902,14 @@ export function apply(ctx) {
         en: {
             panel: 'Supervision', loading: 'Loading…', createTask: 'New task',
             importLedger: 'Ledger import', importDoc: 'File import',
-            pickXlsx: 'Pick xlsx ledger',
-            normPreview: 'Normalized preview', sheetCount: 'sheets',
+            pickXlsx: 'Pick xlsx ledger', pickDoc: 'Pick Word/PDF',
+            normPreview: 'Normalized preview', normText: 'Text preview',
+            sheetCount: 'sheets',
             waitAgent: 'Normalized. Let your agent read it and post candidates.',
             refresh: 'Refresh', candidates: 'Candidate tasks',
             colTitle: 'Title', colDept: 'Departments',
+            colAssist: 'Assist', colAssign: 'Assigned',
+            colClassify: 'Classify',
             colDeadline: 'Deadline', colStatus: 'Status',
             colPct: 'Pct%', colNote: 'Progress note',
             addRow: 'Add row', confirmImport: 'Confirm import',

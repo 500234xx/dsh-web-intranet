@@ -9,7 +9,9 @@ import io
 
 from markitdown import MarkItDown
 
-_DOC_EXTS = {".docx", ".doc", ".pdf", ".pptx"}
+# Spec 只要求 Word/PDF；MarkItDown 0.1.8 无 .doc 转换器，.pptx
+# 未装 extra——收了也只会 400，故不放进接受清单。
+_DOC_EXTS = {".docx", ".pdf"}
 
 
 class NoTextExtracted(Exception):

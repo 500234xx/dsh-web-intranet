@@ -18,11 +18,13 @@ description: 把督办专责上传的纪要/报告/批示件或 Excel 台账识�
 
 ## 候选字段
 
-每条 `{title, dept_names, deadline, status?, assign_date?, classify?, extra?, progress?}`：
+每条 `{title, dept_names, assist_names?, deadline, status?, assign_date?, classify?, extra?, progress?}`：
 
 - `title`：任务内容（必填）
 - `dept_names`：责任部门名数组，必须精确匹配平台部门名；
   台账一格写多个部门的拆成多个名字（会建多条责任线）
+- `assist_names`：配合部门名数组，同样精确匹配平台部门名；
+  没有配合部门就省略
 - `deadline`：完成时限 ISO 日期（必填）
 - `status`：完成状态（推进中/已完成/延期/滞后），默认推进中
 - `assign_date`：交办时间（文件识别时给出；台账没有就用上传日）

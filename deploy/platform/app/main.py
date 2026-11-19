@@ -2755,6 +2755,10 @@ async def sup_import_create(request: Request):
     # 先按扩展名验来源门控，再花成本抽取/规整
     if is_doc_name(fname):
         kind, source = "doc", "upload"
+    elif fname.lower().endswith((".doc", ".ppt", ".pptx")):
+        return JSONResponse(
+            {"error": "unsupported format; upload .docx/.pdf "
+                      "or .xlsx"}, 400)
     else:
         kind, source = "sheet", "sheet"
     with engine.begin() as conn:
@@ -2923,6 +2927,13 @@ def sup_import_confirm(import_id: int, request: Request):
                     bad_names.append(str(n))
                 else:
                     ids.append(did)
+            assist_ids = []
+            for n in (cand.get("assist_names") or []):
+                did = dept_by_name.get(str(n).strip())
+                if did is None:
+                    bad_names.append(str(n))
+                elif did not in ids:
+                    assist_ids.append(did)
             if bad_names:
                 return JSONResponse(
                     {"error": f"candidate #{i + 1}: unknown "
@@ -2930,14 +2941,16 @@ def sup_import_confirm(import_id: int, request: Request):
                     400,
                 )
             resp_ids = list(dict.fromkeys(ids))
+            assist_ids = list(dict.fromkeys(assist_ids))
             if not (title and deadline and resp_ids):
                 return JSONResponse(
                     {"error": f"candidate #{i + 1}: "
                               "title/deadline/dept_names required"},
                     400,
                 )
-            prepared.append((cand, title, deadline, resp_ids))
-        for cand, title, deadline, resp_ids in prepared:
+            prepared.append(
+                (cand, title, deadline, resp_ids, assist_ids))
+        for cand, title, deadline, resp_ids, assist_ids in prepared:
             roles = depts[resp_ids[0]]["roles"]
 
             def _pick(k, default=None):
@@ -2985,7 +2998,7 @@ def sup_import_confirm(import_id: int, request: Request):
             }
             task_id, code, _ = _insert_task_rows(
                 conn, cat["id"], cat["code"], depts, fields,
-                resp_ids, [])
+                resp_ids, assist_ids)
             # 台账已有的完成情况 → import 期已完成填报
             prog = cand.get("progress")
             if isinstance(prog, dict) and any(

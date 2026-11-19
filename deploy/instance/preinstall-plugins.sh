@@ -29,11 +29,29 @@ for _pkg in $DSH_PLUGINS; do
     else
         echo "[dsh-web] 插件 ${_pkg} 安装失败（跳过）" >&2
     fi
+    # 插件随包技能：同步进 $DSH_HOME/skills/<name>/——
+    # dsh-skill-filesystem 的 user-dsh 技能根，会话里自动可见
+    _sd="/opt/dsh-plugins/${_pkg}/skills"
+    if [ -d "$_sd" ]; then
+        mkdir -p "$DSH_HOME/skills"
+        for _sk in "$_sd"/*/; do
+            [ -d "$_sk" ] || continue
+            cp -Rf "$_sk" "$DSH_HOME/skills/"
+        done
+    fi
 done
 while IFS= read -r _pkg; do
     [ -n "$_pkg" ] || continue
     case " $DSH_PLUGINS " in *" $_pkg "*) continue;; esac
     echo "[dsh-web] 卸载已移除的插件 ${_pkg}"
+    # 连带清掉它同步过的技能目录
+    _sd="/opt/dsh-plugins/${_pkg}/skills"
+    if [ -d "$_sd" ]; then
+        for _sk in "$_sd"/*/; do
+            [ -d "$_sk" ] || continue
+            rm -rf "$DSH_HOME/skills/$(basename "$_sk")"
+        done
+    fi
     if dsh plugin --profile web remove "$_pkg"; then
         # grep 无匹配返回 1：记录里最后一项被移除时也要清空文件
         grep -vxF "$_pkg" "$PLUGIN_LIST" > "$PLUGIN_LIST.tmp" || true
