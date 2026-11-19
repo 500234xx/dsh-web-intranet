@@ -318,6 +318,13 @@ def test_draft_prefill_browser(org):
         f"{SUP}/tasks/{tid}", timeout=15)
         .json()["open_reports"] if x["id"] == rid)
     assert json.loads(rep2["draft"])["progress_pct"] == 66
+    # MCP 通道同口径：dept_lines[].open_reports 的 draft 也收口
+    d3, err = _mcp_text(INSP, "sup_task_detail", {"task_id": tid})
+    assert err is None
+    for l in d3.get("dept_lines", []):
+        for rp in l.get("open_reports", []):
+            assert rp.get("draft") is None, (
+                "MCP 非执行人详情带出了草稿")
     # 浏览器打开填报表单 → 字段预填草稿
     pw = sync_playwright().start()
     dsh = DshPage(pw)
@@ -340,6 +347,16 @@ def test_draft_prefill_browser(org):
         assert page.locator(
             "[data-testid='sup-report-draft-by-agent']"
         ).count() == 1
+        # 点按钮 → 自动建默认工作区并在其中开新会话，
+        # 会话输入框（Lexical contenteditable）预填起草提示词
+        page.locator(
+            "[data-testid='sup-report-draft-by-agent']").click()
+        box = page.locator(
+            "[role='textbox'], [contenteditable='true']").filter(
+            has_text="请帮我起草督办任务")
+        box.first.wait_for(state="visible", timeout=20_000)
+        assert box.first.text_content().startswith(
+            "请帮我起草督办任务")
     finally:
         dsh.close()
         pw.stop()

@@ -614,6 +614,9 @@ function ReadBox({ step, t, onDone }) {
 
 // 填报表单：执行人填完成状态/完成情况/形象进度；选"延期"必须填延期情况
 let _uiWorkspace = null;
+let _sessions = null;
+let _conversation = null;
+let _workspaces = null;
 
 function ReportForm({ report, t, directive, onDone }) {
     const [form, setForm] = useState(() => {
@@ -630,8 +633,7 @@ function ReportForm({ report, t, directive, onDone }) {
         } catch (e) { /* 坏草稿按空白处理 */ }
         return base;
     });
-    const askAgent = () => {
-        if (!_uiWorkspace) return;
+    const askAgent = async () => {
         const prompt = [
             '请帮我起草督办任务的进展填报。步骤：',
             `1. 用 sup_task_detail 工具读取任务 id=${report.task_id} 的详情和历次进展；`,
@@ -639,7 +641,28 @@ function ReportForm({ report, t, directive, onDone }) {
             `3. 用 sup_report_draft 工具把草稿写进填报 id=${report.id}（report_id=${report.id}）。`,
             '写好后告诉我，我会回督办页面检查后自己提交——不要替我提交。',
         ].join('\n');
-        _uiWorkspace.startSession(undefined, {
+        // 草稿只能写进绑定工作区的会话：startSession(undefined) 在无
+        // 工作区环境直接拒绝，未分组会话的输入框又被工作区选择器占住。
+        // 先确保默认工作区存在，再走 startSession 的建会话+灌草稿路径。
+        try {
+            let ws = await (_workspaces?.initializeDefault?.()
+                .catch?.(() => undefined) ?? Promise.resolve(undefined));
+            if (!ws && _uiWorkspace?.listDirectory) {
+                const home = await _uiWorkspace.listDirectory();
+                if (home?.path) {
+                    ws = await _workspaces?.create?.({ path: home.path });
+                }
+            }
+            if (ws?.workspaceId) {
+                _uiWorkspace?.startSession(ws.workspaceId, {
+                    prompt, whenDraftExists: 'replace',
+                });
+                return;
+            }
+        } catch (e) {
+            console.warn('[sup] workspace init failed', e);
+        }
+        _uiWorkspace?.startSession(undefined, {
             prompt, whenDraftExists: 'replace',
         });
     };
@@ -2260,10 +2283,13 @@ function PanelIcon() {
 
 // cordis 插件注入声明：模块级导出，列出本插件 apply 用到的服务名
 // （package.json 的 dsh.client.inject 声明的是依赖包，两者都要）
-export const inject = ['slots', 'locale', 'uiWorkspace'];
+export const inject = ['slots', 'locale', 'uiWorkspace', 'sessions', 'conversation', 'workspaces'];
 
 export function apply(ctx) {
     _uiWorkspace = ctx.uiWorkspace || ctx.get('uiWorkspace') || null;
+    _sessions = ctx.sessions || ctx.get('sessions') || null;
+    _conversation = ctx.conversation || ctx.get('conversation') || null;
+    _workspaces = ctx.workspaces || ctx.get('workspaces') || null;
     ctx.locale.register(NS, {
         zh: {
             panel: '督办', loading: '加载中…', createTask: '新建任务',

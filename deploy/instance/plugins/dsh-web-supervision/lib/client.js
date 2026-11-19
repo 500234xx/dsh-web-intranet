@@ -42223,6 +42223,9 @@ function ReadBox({ step, t, onDone }) {
   ] });
 }
 var _uiWorkspace = null;
+var _sessions = null;
+var _conversation = null;
+var _workspaces = null;
 function ReportForm({ report, t, directive, onDone }) {
   const [form, setForm] = (0, import_react.useState)(() => {
     const base2 = {
@@ -42241,8 +42244,7 @@ function ReportForm({ report, t, directive, onDone }) {
     }
     return base2;
   });
-  const askAgent = () => {
-    if (!_uiWorkspace) return;
+  const askAgent = async () => {
     const prompt = [
       "\u8BF7\u5E2E\u6211\u8D77\u8349\u7763\u529E\u4EFB\u52A1\u7684\u8FDB\u5C55\u586B\u62A5\u3002\u6B65\u9AA4\uFF1A",
       `1. \u7528 sup_task_detail \u5DE5\u5177\u8BFB\u53D6\u4EFB\u52A1 id=${report.task_id} \u7684\u8BE6\u60C5\u548C\u5386\u6B21\u8FDB\u5C55\uFF1B`,
@@ -42250,7 +42252,25 @@ function ReportForm({ report, t, directive, onDone }) {
       `3. \u7528 sup_report_draft \u5DE5\u5177\u628A\u8349\u7A3F\u5199\u8FDB\u586B\u62A5 id=${report.id}\uFF08report_id=${report.id}\uFF09\u3002`,
       "\u5199\u597D\u540E\u544A\u8BC9\u6211\uFF0C\u6211\u4F1A\u56DE\u7763\u529E\u9875\u9762\u68C0\u67E5\u540E\u81EA\u5DF1\u63D0\u4EA4\u2014\u2014\u4E0D\u8981\u66FF\u6211\u63D0\u4EA4\u3002"
     ].join("\n");
-    _uiWorkspace.startSession(void 0, {
+    try {
+      let ws = await (_workspaces?.initializeDefault?.().catch?.(() => void 0) ?? Promise.resolve(void 0));
+      if (!ws && _uiWorkspace?.listDirectory) {
+        const home = await _uiWorkspace.listDirectory();
+        if (home?.path) {
+          ws = await _workspaces?.create?.({ path: home.path });
+        }
+      }
+      if (ws?.workspaceId) {
+        _uiWorkspace?.startSession(ws.workspaceId, {
+          prompt,
+          whenDraftExists: "replace"
+        });
+        return;
+      }
+    } catch (e2) {
+      console.warn("[sup] workspace init failed", e2);
+    }
+    _uiWorkspace?.startSession(void 0, {
       prompt,
       whenDraftExists: "replace"
     });
@@ -44512,9 +44532,12 @@ function PanelIcon() {
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SideBadge, {})
   ] });
 }
-var inject = ["slots", "locale", "uiWorkspace"];
+var inject = ["slots", "locale", "uiWorkspace", "sessions", "conversation", "workspaces"];
 function apply(ctx) {
   _uiWorkspace = ctx.uiWorkspace || ctx.get("uiWorkspace") || null;
+  _sessions = ctx.sessions || ctx.get("sessions") || null;
+  _conversation = ctx.conversation || ctx.get("conversation") || null;
+  _workspaces = ctx.workspaces || ctx.get("workspaces") || null;
   ctx.locale.register(NS, {
     zh: {
       panel: "\u7763\u529E",
