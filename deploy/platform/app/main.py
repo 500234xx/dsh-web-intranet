@@ -870,15 +870,17 @@ def admin_directory(request: Request):
 
 
 def admin_page(request: Request):
-    """平台管理员界面：部门名单 + 角色登记（一个页面搞定）。"""
-    _, err = _require_admin(request)
-    if err:
-        if err.status_code == 401:
-            # 页面端点未登录时送去 OAuth，而不是吐 401 JSON
-            return RedirectResponse(
-                f"{SERVICE_PATH}/oauth_login?next={SERVICE_PATH}/admin"
-            )
-        return err
+    """管理界面：部门与角色 + 预装 + 审计入口，各区块按权限显隐。"""
+    name, source = _identify(request)
+    if not name:
+        return RedirectResponse(
+            f"{SERVICE_PATH}/oauth_login?next={SERVICE_PATH}/admin"
+        )
+    if source != "browser":
+        return JSONResponse({"error": "forbidden"}, status_code=403)
+    roles = _roles_of(name)
+    if not ({"intranet-admin", "preset-admin", "audit-reader"} & roles):
+        return JSONResponse({"error": "forbidden"}, status_code=403)
     with open(
         os.path.join(os.path.dirname(__file__), "admin.html"),
         encoding="utf-8",

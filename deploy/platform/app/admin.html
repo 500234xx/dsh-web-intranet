@@ -1,22 +1,34 @@
 <!DOCTYPE html>
 <html lang="zh">
 <head>
-<meta charset="utf-8"><title>平台管理 · 部门与角色</title>
+<meta charset="utf-8"><title>管理控制台</title>
 <style>
  body{font:14px/1.6 system-ui,sans-serif;max-width:960px;margin:24px auto;padding:0 16px;color:#222}
- h1{font-size:20px}h2{font-size:16px;margin-top:28px}
+ h1{font-size:20px}h2{font-size:16px;margin-top:0}
  table{border-collapse:collapse;width:100%}td,th{border:1px solid #ddd;padding:6px 10px;text-align:left}
- input,select,button{font:inherit;padding:4px 8px}button{cursor:pointer}
+ input,select,button,textarea{font:inherit;padding:4px 8px}button{cursor:pointer}
  .muted{color:#888}.err{color:#c0392b}.ok{color:#27ae60}
  section{border:1px solid #e0e0e0;border-radius:8px;padding:14px 18px;margin-top:16px}
+ nav{display:flex;gap:14px;align-items:center;margin:8px 0 4px}
+ nav a{color:#2563eb;text-decoration:none}
+ .form-row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;align-items:center}
+ .form-row label{display:flex;gap:4px;align-items:center}
+ textarea{width:100%;min-height:56px}
+ details{margin-top:8px}
+ [hidden]{display:none!important}
 </style>
 </head>
 <body>
-<h1>平台管理 · 部门与角色</h1>
+<h1>管理控制台</h1>
 <p id="who" class="muted"></p>
 <p id="msg"></p>
+<nav>
+ <a href="#" id="link-casdoor" target="_blank">账号与权限（Casdoor）</a>
+ <a href="#sec-presets">预装规则</a>
+ <a href="#sec-audit">操作审计</a>
+</nav>
 
-<section>
+<section id="sec-org">
  <h2>部门名单</h2>
  <form id="f-dept"><input name="name" placeholder="新部门名" required>
   <button>新建部门</button></form>
@@ -25,19 +37,51 @@
  <tbody></tbody></table>
 </section>
 
-<section>
+<section id="sec-org2">
  <h2>用户所属部门</h2>
  <table id="users"><thead><tr><th>用户</th><th>状态</th><th>所属部门</th></tr></thead>
  <tbody></tbody></table>
 </section>
 
-<section>
+<section id="sec-org3">
  <h2>公司级角色</h2>
  <p>主要负责人：<select id="sel-principal"></select>
   <button id="b-principal">保存</button></p>
  <p>督办专责：<span id="ins"></span></p>
  <div id="inspector-box"></div>
  <button id="b-inspectors">保存督办专责</button>
+</section>
+
+<section id="sec-presets" hidden>
+ <h2>预装规则</h2>
+ <p class="muted">命中的用户在下次启动实例时自动装上对应插件。公司、部门、层级、名单可以组合填写，也可以只填一项。</p>
+ <table id="presets"><thead><tr><th>ID</th><th>插件</th><th>公司</th><th>部门路径</th>
+  <th>层级</th><th>指定人</th><th>创建者</th><th>操作</th></tr></thead><tbody></tbody></table>
+ <form id="f-preset">
+  <div class="form-row">
+   <label>插件 <input name="plugin" placeholder="dsh-web-supervision" required></label>
+   <label>公司 <input name="company" placeholder="试用公司"></label>
+   <label>部门路径 <input name="dept_path" placeholder="试用公司/业务一部"></label>
+   <label>层级 <input name="level" placeholder="员工"></label>
+  </div>
+  <div class="form-row">
+   <button>新增规则</button>
+  </div>
+  <details><summary>按名单导入（每行一个登录名）</summary>
+   <textarea name="import_text" placeholder="zhangsan&#10;lisi"></textarea>
+  </details>
+ </form>
+</section>
+
+<section id="sec-audit" hidden>
+ <h2>操作审计</h2>
+ <p class="muted">登录、建号、权限、上下架、预装、实例启停、命令、网址。完整检索在 Casdoor 记录页。</p>
+ <div class="form-row">
+  <label>操作人 <input id="f-actor" placeholder="全部"></label>
+  <button id="b-audit-refresh">查询</button>
+ </div>
+ <table id="audit"><thead><tr><th>时间</th><th>操作人</th><th>动作</th><th>对象</th><th>明细</th></tr></thead>
+ <tbody></tbody></table>
 </section>
 
 <script>
@@ -59,13 +103,69 @@ function note(ok, text) {
 async function load() {
   const me = await api('/whoami');
   if (me.status === 200) $('#who').textContent = `当前用户：${me.body.username}（${me.body.source}）`;
-  const org = await api('/org');
-  if (org.status !== 200) return note(false, '加载组织架构失败：' + JSON.stringify(org.body));
-  ORG = org.body;
-  const ud = await api('/admin/directory');
-  USERS = ud.status === 200 ? ud.body.users : [];
-  render();
+  const fm = await api('/foundation/me');
+  const flags = fm.status === 200 ? fm.body : {};
+  for (const id of ['sec-org', 'sec-org2', 'sec-org3'])
+    document.getElementById(id).hidden = !flags.is_admin;
+  $('#sec-presets').hidden = !flags.can_preset;
+  $('#sec-audit').hidden = !flags.can_audit;
+  $('#link-casdoor').href = `${BASE}/admin/foundation`;
+  if (flags.is_admin) {
+    const org = await api('/org');
+    if (org.status !== 200) return note(false, '加载组织架构失败：' + JSON.stringify(org.body));
+    ORG = org.body;
+    const ud = await api('/admin/directory');
+    USERS = ud.status === 200 ? ud.body.users : [];
+    render();
+  }
+  if (flags.can_preset) loadPresets();
+  if (flags.can_audit) loadAudit();
 }
+
+async function loadPresets() {
+  const r = await api('/admin/presets');
+  if (r.status !== 200) return note(false, '预装规则读取失败：' + JSON.stringify(r.body));
+  $('#presets tbody').innerHTML = r.body.presets.map(p => `<tr>
+    <td>${p.id}</td><td>${esc(p.plugin)}</td><td>${esc(p.company)}</td>
+    <td>${esc(p.dept_path)}</td><td>${esc(p.level)}</td>
+    <td>${esc(p.usernames.join('、'))}</td><td>${esc(p.created_by)}</td>
+    <td><button class="preset-del" data-id="${p.id}">删除</button></td></tr>`).join('')
+    || '<tr><td colspan="8" class="muted">还没有预装规则</td></tr>';
+}
+
+$('#f-preset').onsubmit = async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const imported = f.import_text.value.trim();
+  const url = imported ? '/admin/presets/import' : '/admin/presets';
+  const body = imported
+    ? { plugin: f.plugin.value, text: f.import_text.value }
+    : {
+        plugin: f.plugin.value,
+        company: f.company.value,
+        dept_path: f.dept_path.value,
+        level: f.level.value,
+        usernames: [],
+      };
+  const r = await api(url, { method: 'POST', body: JSON.stringify(body) });
+  note(r.status === 200 || r.status === 201, r.status < 400 ? '已新增预装规则' : JSON.stringify(r.body));
+  if (r.status < 400) { f.reset(); loadPresets(); }
+};
+
+async function loadAudit() {
+  const actor = $('#f-actor').value.trim();
+  const r = await api('/admin/audit?limit=200');
+  if (r.status !== 200) return note(false, '审计读取失败：' + JSON.stringify(r.body));
+  const rows = (r.body.events || [])
+    .filter(e => !actor || e.actor === actor)
+    .slice(-100).reverse();
+  $('#audit tbody').innerHTML = rows.map(e => `<tr>
+    <td>${esc((e.at || '').slice(0, 19).replace('T', ' '))}</td>
+    <td>${esc(e.actor)}</td><td>${esc(e.action)}</td><td>${esc(e.target)}</td>
+    <td class="muted">${esc(JSON.stringify(e.detail || {}).slice(0, 120))}</td></tr>`).join('')
+    || '<tr><td colspan="5" class="muted">没有符合条件的记录</td></tr>';
+}
+$('#b-audit-refresh').onclick = loadAudit;
 
 function deptOptions(sel) {
   return ORG.departments.filter(d => d.enabled)
@@ -119,6 +219,10 @@ document.addEventListener('click', async (e) => {
     const enabled = b.dataset.on !== 'true';
     const r = await api(`/admin/departments/${b.dataset.id}`, { method: 'PATCH', body: JSON.stringify({ enabled }) });
     note(r.status === 200, r.status === 200 ? '已更新' : JSON.stringify(r.body)); load();
+  }
+  if (b.classList.contains('preset-del')) {
+    const r = await api(`/admin/presets/${b.dataset.id}`, { method: 'DELETE' });
+    note(r.status === 200, r.status === 200 ? '已删除' : JSON.stringify(r.body)); loadPresets();
   }
 });
 document.addEventListener('change', async (e) => {

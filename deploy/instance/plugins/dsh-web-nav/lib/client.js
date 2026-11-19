@@ -1,6 +1,5 @@
-// 管理中心插件浏览器侧：侧栏入口 + 主区面板，集中放内网部署的系统
-// 入口——账号管理、平台管理、退出登录。内网裁剪后 DSH 界面里没有
-// 这些链接的原生位置（账号体系插件已禁用），由此插件补齐。
+// 账户面板：显示当前登录身份，给管理员管理入口，给所有人退出登录。
+// 账号体系插件在内网版禁用，界面里没有原生位置放这些链接，由此插件补齐。
 window.__ModuleLoader__.load({
     id: 'dsh-web-nav',
     factory: (require) => {
@@ -16,46 +15,69 @@ window.__ModuleLoader__.load({
             return jsx('span', { 'aria-hidden': 'true', children: '⚙' });
         }
 
-        // 三个入口都在 hub/平台侧：新标签打开管理页、整页跳转退出
-        const LINKS = [
-            {
-                key: 'accounts',
-                href: '/hub/authorize',
-                newTab: true,
-            },
-            {
-                key: 'platform',
-                href: '/services/platform/admin',
-                newTab: true,
-            },
-            {
-                key: 'logout',
-                href: '/hub/logout',
-                newTab: false,
-            },
-        ];
-
         function Panel({ t }) {
+            const [me, setMe] = React.useState(null);
+            const [flags, setFlags] = React.useState(null);
+            React.useEffect(() => {
+                // 平台 OAuth 免确认：iframe 静默走一遍登录链，cookie 落好后再取数。
+                const warm = () =>
+                    new Promise((resolve) => {
+                        const f = document.createElement('iframe');
+                        f.style.display = 'none';
+                        f.src =
+                            '/services/platform/oauth_login?next=' +
+                            encodeURIComponent(
+                                '/services/platform/api/whoami',
+                            );
+                        f.onload = () => setTimeout(resolve, 300);
+                        f.onerror = () => resolve();
+                        document.body.appendChild(f);
+                        setTimeout(resolve, 8000);
+                    });
+                const load = () => {
+                    fetch('/services/platform/api/whoami', {
+                        credentials: 'same-origin',
+                    })
+                        .then((r) => (r.ok ? r.json() : null))
+                        .then(setMe)
+                        .catch(() => {});
+                    fetch('/services/platform/api/foundation/me', {
+                        credentials: 'same-origin',
+                    })
+                        .then((r) => (r.ok ? r.json() : null))
+                        .then(setFlags)
+                        .catch(() => {});
+                };
+                warm().then(load);
+            }, []);
+            const manager =
+                flags &&
+                (flags.is_admin || flags.can_preset || flags.can_audit);
             return jsxs('div', {
                 style: { padding: 24, maxWidth: 480 },
                 children: [
                     jsx('h2', { children: t('title') }),
-                    jsx('ul', {
-                        style: { listStyle: 'none', padding: 0 },
-                        children: LINKS.map((l) =>
-                            jsx('li', {
-                                key: l.key,
-                                style: { margin: '12px 0' },
-                                children: jsx('a', {
-                                    href: l.href,
-                                    target: l.newTab ? '_blank' : undefined,
-                                    rel: l.newTab
-                                        ? 'noopener noreferrer'
-                                        : undefined,
-                                    children: t(l.key),
-                                }),
-                            }),
-                        ),
+                    jsx('p', {
+                        children:
+                            me && me.username
+                                ? `${t('signedInAs')}：${me.username}`
+                                : t('loading'),
+                    }),
+                    manager
+                        ? jsx('p', {
+                              children: jsx('a', {
+                                  href: '/services/platform/admin',
+                                  target: '_blank',
+                                  rel: 'noopener noreferrer',
+                                  children: t('console'),
+                              }),
+                          })
+                        : null,
+                    jsx('p', {
+                        children: jsx('a', {
+                            href: '/hub/logout',
+                            children: t('logout'),
+                        }),
                     }),
                 ],
             });
@@ -65,17 +87,19 @@ window.__ModuleLoader__.load({
         exports.apply = (ctx) => {
             ctx.locale.register(NS, {
                 zh: {
-                    panel: '管理中心',
-                    title: '管理中心',
-                    accounts: '账号管理（建号 / 启停用 / 改密）',
-                    platform: '平台管理（部门与角色）',
+                    panel: '账户',
+                    title: '账户',
+                    signedInAs: '当前登录',
+                    loading: '读取中…',
+                    console: '管理控制台',
                     logout: '退出登录',
                 },
                 en: {
-                    panel: 'Admin Center',
-                    title: 'Admin Center',
-                    accounts: 'Accounts (create / disable / password)',
-                    platform: 'Platform (departments & roles)',
+                    panel: 'Account',
+                    title: 'Account',
+                    signedInAs: 'Signed in as',
+                    loading: 'Loading…',
+                    console: 'Admin console',
                     logout: 'Sign out',
                 },
             });

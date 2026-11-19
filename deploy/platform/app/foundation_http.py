@@ -5,12 +5,15 @@ import secrets
 from fastapi import Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
+import os
+
 from app.foundation import (
     INSTANCE_ACTIONS,
     SERVICE_ACTIONS,
     AuditLog,
     PresetStore,
     access,
+    casdoor_record,
     plugins_from_casdoor,
     profile_from_groups,
     usernames_from_import,
@@ -30,6 +33,28 @@ def register_foundation(
 ):
     audit = AuditLog(engine)
     presets = PresetStore(engine)
+    _record_seq = [0]
+
+    def _mirror_to_casdoor(actor, action, target, detail):
+        """审计在 Casdoor 记录页也可见。不可达不挡主流程。"""
+        origin = os.environ.get("DSH_CASDOOR_INTERNAL_ORIGIN", "")
+        user = os.environ.get("DSH_CASDOOR_ADMIN_USER", "")
+        password = os.environ.get("DSH_CASDOOR_ADMIN_PASSWORD", "")
+        if not origin or not user or not password:
+            return
+        try:
+            from app.casdoor_groups import post_record
+
+            _record_seq[0] += 1
+            post_record(
+                origin,
+                user,
+                password,
+                casdoor_record(actor, action, target, detail,
+                               f"dsh-audit-{_record_seq[0]}"),
+            )
+        except Exception:
+            pass
 
     def _json_error(status, message):
         return JSONResponse({"error": message}, status_code=status)
@@ -50,6 +75,7 @@ def register_foundation(
         roles = set(roles_of(name))
         return {
             "username": name,
+            "is_admin": "intranet-admin" in roles,
             "can_preset": access("write_preset", "browser", roles) is None,
             "can_audit": access("read_audit", "browser", roles) is None,
         }
@@ -85,6 +111,7 @@ def register_foundation(
             audit.record(actor, action, target, detail)
         except ValueError as exc:
             return _json_error(400, str(exc))
+        _mirror_to_casdoor(actor, action, target, detail)
         return {"ok": True}
 
     async def get_audit(request: Request):

@@ -38,7 +38,6 @@ const internetOnly = [
   "ui-account-notifications",
   "web-search-deepseek",
   "web-deepseek-api",
-  "web-fetch-http",
   "tool-web",
   "ui-settings-web-search",
   "forge",

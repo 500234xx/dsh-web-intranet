@@ -1,0 +1,168 @@
+# 架构视图
+
+内网智能体平台的四张架构图：业务、应用、数据、技术。与 `docs/foundation.md` 的地基决策配套阅读。
+
+## 业务架构
+
+```mermaid
+flowchart TB
+    subgraph 使用侧["使用侧（普通用户）"]
+        U["单位同事<br/>按 公司/部门/层级 归属"]
+    end
+
+    subgraph 管理侧["管理侧（分权角色）"]
+        PA["平台管理员<br/>platform-admin"]
+        PR["预装管理员<br/>presets"]
+        AU["审计员<br/>audit"]
+    end
+
+    subgraph 平台能力["平台能力"]
+        ACC["账号与组织<br/>（Casdoor）"]
+        INS["个人 DSH 实例<br/>对话/文件/终端/任务/技能"]
+        MKT["内网插件市场<br/>管理员发布，用户自选"]
+        PST["范围预装<br/>按组织/名单下发插件"]
+        BRW["人机共用浏览器<br/>人看画面，智能体操作"]
+        AUD["操作审计<br/>登录/命令/抓取/网址"]
+    end
+
+    U -->|OIDC 登录| ACC
+    ACC --> INS
+    INS --> MKT
+    INS --> BRW
+    PR --> PST
+    PST --> INS
+    PA --> ACC
+    PA & PR & AU --> AUD
+    INS -.->|事件上报| AUD
+```
+
+## 应用架构
+
+```mermaid
+flowchart LR
+    Browser["同事浏览器"]
+
+    subgraph Hub["hub（认证+实例编排）"]
+        CHP["configurable-http-proxy :8000"]
+        AUTH["CasdoorAuthenticator<br/>OIDC / 本地回退"]
+        SPAWN["IntranetSpawner<br/>建容器+接 egress 网"]
+    end
+
+    subgraph IdP["casdoor :8001"]
+        LOGIN["登录/组织/分组/应用"]
+        CADB["账号管理台"]
+    end
+
+    subgraph Plat["platform :8000（内部）"]
+        ORG["部门/角色 API"]
+        FOUND["foundation_http<br/>预装规则 + 审计 + 身份"]
+        IDX["plugin-index.json<br/>市场索引"]
+        ADM["/admin 管理控制台页"]
+        MCPS["平台 MCP /mcp"]
+    end
+
+    subgraph Reg["verdaccio :4873（内部）"]
+        NPM["内网 npm 源<br/>插件包托管"]
+    end
+
+    subgraph Inst["实例容器 / 每用户一个"]
+        FP["front-proxy :8888"]
+        DSH["dsh web :3080"]
+        PLUGS["插件: supervision/nav/browser/…"]
+        CHROME["Chromium + Xvfb + noVNC"]
+        MCP["Playwright MCP :8931"]
+        AW["audit-watch.mjs"]
+        JSP["standaloneproxy :8889"]
+    end
+
+    GW["model-gateway（litellm）"]
+
+    Browser --> CHP
+    CHP --> AUTH --> LOGIN
+    CHP --> FP --> DSH
+    FP --> CHROME
+    DSH --> PLUGS
+    DSH --> MCP --> CHROME
+    AW --> FOUND
+    SPAWN --> Inst
+    PLUGS --> IDX --> NPM
+    FOUND --> ORG
+    DSH --> GW
+    ADM --> FOUND
+```
+
+## 数据架构
+
+```mermaid
+flowchart TB
+    subgraph 账号域["账号域"]
+        CDB[("Casdoor DB<br/>用户/组织/分组/应用")]
+    end
+    subgraph 平台域["平台域（platform-db）"]
+        AL[("action_log<br/>审计流水")]
+        PP[("plugin_presets<br/>预装规则")]
+        ORGT[("部门/角色名单")]
+    end
+    subgraph 调度域["调度域"]
+        HDB[("hub DB<br/>会话/实例状态")]
+    end
+    subgraph 用户域["用户域（每实例一卷）"]
+        UD[("~/.dsh<br/>会话/工作区/插件清单/凭据/浏览器画像")]
+    end
+    subgraph 制品域["制品域"]
+        VD[("verdaccio 存储<br/>插件包")]
+    end
+    subgraph 模型域["模型域"]
+        LDB[("litellm-db<br/>虚拟密钥/用量")]
+    end
+
+    CDB -->|"分组→角色/组织"| AL
+    PP -->|"实例启动时拉取"| UD
+    UD -->|"审计事件"| AL
+    VD -->|"安装来源"| UD
+    HDB -->|"生命周期事件"| AL
+```
+
+## 技术架构
+
+```mermaid
+flowchart TB
+    subgraph 宿主["单台部署机（docker compose）"]
+        subgraph 对外["对外可达"]
+            P8000["hub CHP :8000<br/>唯一入口"]
+            P8001["casdoor :8001"]
+        end
+        subgraph 内网["dsh-web-internal（无出网）"]
+            HUB["hub"]
+            CAS["casdoor"]
+            PLT["platform"]
+            PDB["platform-db"]
+            VER["verdaccio"]
+            GW2["model-gateway"]
+            LDB2["litellm-db"]
+        end
+        subgraph 实例池["实例池（hub 动态创建）"]
+            I1["dsh-web-&lt;user&gt;<br/>internal + egress 双网"]
+        end
+        subgraph 出口["dsh-web-egress"]
+            IPT["iptables 白名单<br/>hub/verdaccio/网关/平台<br/>+ DSH_NET_ALLOW"]
+        end
+    end
+
+    P8000 --> HUB
+    P8001 --> CAS
+    HUB -->|spawn| I1
+    I1 -->|egress gw| IPT
+    I1 -->|npm 拉包| VER
+    I1 -->|审计/预装/MCP| PLT
+    I1 -->|模型调用| GW2
+    GW2 --> LDB2
+    PLT --> PDB
+    HUB -->|OIDC| CAS
+```
+
+说明：
+
+- 唯一对同事暴露的入口是 `:8000`（hub 代理）与 `:8001`（Casdoor）；verdaccio、platform、数据库均不对外。
+- 每个用户实例两张网卡：internal 通平台服务，egress 经 iptables 白名单出网，默认拒绝。
+- 智能体浏览器 = 实例内 Chromium（Xvfb 显示 + x11vnc/websockify 画面 + Playwright MCP 驱动），人与智能体看同一块屏幕。

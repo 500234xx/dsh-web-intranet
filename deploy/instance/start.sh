@@ -77,6 +77,7 @@ PY
     fi
 
     python3 /opt/dsh-web/patch-sidebar-browser.py || true
+    python3 /opt/dsh-web/patch-plugin-catalog.py || true
 
     echo "[dsh-web] root 初始化完成，降权到 dsh 用户"
     exec su -s /bin/bash dsh -c "exec $0 --as-user"
@@ -106,8 +107,8 @@ echo "[dsh-web] public-url: ${PUBLIC_URL} (authority: ${AUTHORITY})"
 # 裁剪规则在 admin-patch.mjs：只关闭必须使用互联网的能力。
 node /opt/dsh-web/admin-patch.mjs
 
-# 右侧栏打开的是实例里那一个 Chromium，每个人都要有这个入口。
-DSH_PLUGINS="${DSH_PLUGINS:-} dsh-web-shared-browser"
+# 侧栏「浏览器」面板打开的是实例里那一个 Chromium 的画面，每个人都要有。
+DSH_PLUGINS="${DSH_PLUGINS:-} dsh-web-browser"
 
 # 0.4 按公司、部门、层级或名单再装插件。平台不可达时不挡启动。
 if [ -n "${JUPYTERHUB_API_TOKEN:-}" ] && [ -n "${DSH_PLATFORM_URL:-}" ]; then

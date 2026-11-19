@@ -39,6 +39,8 @@ done
 if [ -n "$CHROME" ]; then
   DISPLAY="$DISPLAY" "$CHROME" \
     --no-sandbox --disable-dev-shm-usage --no-first-run \
+    --no-default-browser-check --hide-crash-restore-bubble \
+    --disable-session-crashed-bubble --disable-infobars --test-type \
     --user-data-dir="$DSH_HOME/browser-profile" \
     --remote-debugging-port=9222 \
     --window-size=1280,800 --window-position=0,0 \

@@ -43,7 +43,6 @@ def test_patch_keeps_local_capabilities_and_drops_branding(tmp_path):
     for kept_off in (
         "deepseek-account",
         "web-search-deepseek",
-        "web-fetch-http",
         "tool-web",
         "ui-settings-web-search",
         "forge",
@@ -63,6 +62,7 @@ def test_patch_keeps_local_capabilities_and_drops_branding(tmp_path):
         "entry-customization",
         "message-feedback",
         "ui-brand-official",
+        "web-fetch-http",
     ):
         assert restored not in disabled
     inserted = [
