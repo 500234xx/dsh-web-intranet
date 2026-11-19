@@ -107,8 +107,9 @@ echo "[dsh-web] public-url: ${PUBLIC_URL} (authority: ${AUTHORITY})"
 # 裁剪规则在 admin-patch.mjs：只关闭必须使用互联网的能力。
 node /opt/dsh-web/admin-patch.mjs
 
-# 侧栏「浏览器」面板打开的是实例里那一个 Chromium 的画面，每个人都要有。
-DSH_PLUGINS="${DSH_PLUGINS:-} dsh-web-browser"
+# 侧栏右栏「浏览器」页签是原生面板（patch-sidebar-browser.py 已把它的
+# iframe 指向实例里那一个 Chromium 的 noVNC 画面），会话里直接可用，
+# 不需要再挂自研面板插件。
 
 # 0.4 按公司、部门、层级或名单再装插件。平台不可达时不挡启动。
 if [ -n "${JUPYTERHUB_API_TOKEN:-}" ] && [ -n "${DSH_PLATFORM_URL:-}" ]; then
