@@ -138,7 +138,7 @@ window.__ModuleLoader__.load({
                 },
                 children: jsx('span', {
                     'aria-hidden': 'true',
-                    children: '⚙',
+                    children: '👤',
                 }),
             });
         }

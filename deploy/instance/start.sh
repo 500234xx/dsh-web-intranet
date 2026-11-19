@@ -78,6 +78,7 @@ PY
 
     python3 /opt/dsh-web/patch-sidebar-browser.py || true
     python3 /opt/dsh-web/patch-plugin-catalog.py || true
+    python3 /opt/dsh-web/patch-entry-menu.py || true
 
     echo "[dsh-web] root 初始化完成，降权到 dsh 用户"
     exec su -s /bin/bash dsh -c "exec $0 --as-user"

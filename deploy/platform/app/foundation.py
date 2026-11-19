@@ -61,23 +61,6 @@ _DETAIL_MAX = 500
 _PLUGIN_OK = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@./-")
 
 
-def casdoor_record(actor: str, action: str, target: str, detail, name: str) -> dict:
-    """一条审计变成 Casdoor 记录页能显示的字段。密码和原文不进去。"""
-    cleaned = audit_detail(detail or {})
-    where = str(target or "").strip()
-    return {
-        "owner": "built-in",
-        "name": name,
-        "organization": "dsh",
-        "user": str(actor).strip()[:200],
-        "method": "POST",
-        "requestUri": f"/audit/{where}"[:1000],
-        "action": action,
-        "object": json.dumps(cleaned, ensure_ascii=False)[:500],
-        "isTriggered": False,
-    }
-
-
 def audit_detail(detail) -> dict:
     """只留短的标量。密码、表单和对话原文整段丢掉。"""
     if not isinstance(detail, dict):
@@ -126,8 +109,8 @@ def _group_name(group: str) -> str:
     return name
 
 
-def plugins_from_casdoor(profile: dict, user_groups: list, rule_groups: list) -> list:
-    """预装规则写在 Casdoor 分组名里，管理用 Casdoor 的界面。
+def plugins_from_groups(profile: dict, user_groups: list, rule_groups: list) -> list:
+    """预装规则写在 IdP 分组名里，管理用 IdP 自己的界面。
 
     用户自己所在的 plugin|<包名> 直接安装。
     全局分组 rule|<包名>|dept|公司|部门、company|、level|、user| 按一项匹配。

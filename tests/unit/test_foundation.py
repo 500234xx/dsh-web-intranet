@@ -7,7 +7,6 @@ from app.foundation import (
     AuditLog,
     PresetStore,
     audit_detail,
-    casdoor_record,
     plugins_for,
     preset_matches,
     profile_from_groups,
@@ -98,8 +97,8 @@ def test_profile_accepts_casdoor_pipe_names():
     assert profile["level"] == "员工"
 
 
-def test_casdoor_groups_assign_plugins_without_a_custom_page():
-    from app.foundation import plugins_from_casdoor
+def test_idp_groups_assign_plugins_without_a_custom_page():
+    from app.foundation import plugins_from_groups
 
     profile = {
         "username": "yewu1",
@@ -107,7 +106,7 @@ def test_casdoor_groups_assign_plugins_without_a_custom_page():
         "dept_path": "试用公司/业务一部",
         "level": "员工",
     }
-    got = plugins_from_casdoor(
+    got = plugins_from_groups(
         profile,
         user_groups=["dsh/plugin|dsh-web-sample", "dsh/dept|试用公司|业务一部"],
         rule_groups=[
@@ -147,8 +146,10 @@ def test_audit_detail_truncates_long_values():
     assert len(detail["command"]) == 500
 
 
-def test_casdoor_record_keeps_the_action_and_drops_secrets():
-    record = casdoor_record(
+def test_idp_audit_record_keeps_the_action_and_drops_secrets():
+    from app import identity
+
+    record = identity.audit_record(
         "admin",
         "command",
         "shell",

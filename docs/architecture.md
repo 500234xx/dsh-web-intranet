@@ -2,6 +2,52 @@
 
 内网智能体平台的四张架构图：业务、应用、数据、技术。与 `docs/foundation.md` 的地基决策配套阅读。
 
+## 分层职责
+
+```mermaid
+flowchart TB
+    subgraph L5["L5 治理界面"]
+        C1["账号/组织/权限/审计 → Casdoor 原生管理台"]
+        C2["预装规则 → 平台管理控制台（唯一自研管理页）"]
+        C3["督办组织名单 → /admin/org（场景页，不进平台导航）"]
+    end
+    subgraph L4["L4 实例层（DSH web，每用户一容器）"]
+        I1["工作面：对话/文件/终端/插件/右栏浏览器/设置-账户页"]
+        I2["消费 presets/mine、MCP、模型网关；audit-watch 上报"]
+    end
+    subgraph L3["L3 平台服务层（platform）"]
+        P1["预装规则、审计流水、插件索引、MCP、场景 API"]
+        P2["app/identity.py：唯一跟 IdP 打交道的模块"]
+    end
+    subgraph L2["L2 编排层（hub）"]
+        H1["认证接入（OIDC）+ 实例生命周期"]
+        H2["唯一把 IdP 分组翻译成内部角色的地方"]
+    end
+    subgraph L1["L1 身份层（IdP）"]
+        ID1["当前实现：Casdoor（账号/组织/分组/应用/记录页）"]
+        ID2["对外契约：OIDC + 组名约定 dept|、plugin|、rule|…"]
+    end
+    subgraph L0["L0 基础设施"]
+        F1["model-gateway、platform-db、litellm-db、verdaccio、网络"]
+    end
+    L5 --> L3
+    L4 --> L3
+    L3 --> L1
+    L2 --> L1
+    L2 --> L4
+```
+
+## 换账号系统的接缝
+
+账号系统的替换收敛到四处，其余代码不感知 IdP 实现：
+
+| 接缝 | 位置 | 替换时动什么 |
+|---|---|---|
+| 登录 | `deploy/hub/intranet_auth.py` `CasdoorAuthenticator` | 换 authenticator（LDAP/其他 OIDC 有官方实现） |
+| 组→角色映射 | hub 角色 + `profile_from_groups` | 组名约定 `dept|`、`plugin|`、`rule|`、`company|`、`level|` 是平台契约，新 IdP 只要能表达分组 |
+| 平台侧 IdP 调用 | `deploy/platform/app/identity.py` | **全部** IdP 调用在这一个文件：`rule_groups()`、`mirror_audit()`、`console_url()`、`records_url()`。换 IdP 只改它 |
+| 审计镜像 | `identity.mirror_audit()` | IdP 无记录页概念时返回 False 即可，不挡主流程 |
+
 ## 业务架构
 
 ```mermaid

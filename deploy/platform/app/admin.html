@@ -52,7 +52,7 @@
 
 <section id="sec-audit" hidden>
  <h2>操作审计</h2>
- <p class="muted">登录、建号、权限、上下架、预装、实例启停、命令、网址。完整检索在 Casdoor 记录页。</p>
+ <p class="muted">登录、建号、权限、上下架、预装、实例启停、命令、网址。<a href="#" id="link-records" target="_blank">完整检索在 Casdoor 记录页</a>。</p>
  <div class="form-row">
   <label>操作人 <input id="f-actor" placeholder="全部"></label>
   <button id="b-audit-refresh">查询</button>
@@ -84,6 +84,7 @@ async function load() {
   $('#sec-presets').hidden = !flags.can_preset;
   $('#sec-audit').hidden = !flags.can_audit;
   $('#link-casdoor').href = `${BASE}/admin/foundation`;
+  $('#link-records').href = `${BASE}/admin/foundation?to=records`;
   if (flags.can_preset) loadPresets();
   if (flags.can_audit) loadAudit();
 }

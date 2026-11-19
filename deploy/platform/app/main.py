@@ -458,18 +458,11 @@ def plugin_index():
     return build_market_index(documents, registry)
 
 
-def _casdoor_rule_groups() -> list:
-    """Casdoor 暂时不可达时，预装只看这个人自己的 plugin| 分组。"""
-    try:
-        from app.casdoor_groups import list_group_names
+def _rule_groups() -> list:
+    """IdP 里的规则分组；不可达时预装只看这个人自己的 plugin| 分组。"""
+    from app import identity
 
-        return list_group_names(
-            os.environ.get("DSH_CASDOOR_INTERNAL_ORIGIN", "http://casdoor:8000"),
-            os.environ.get("DSH_CASDOOR_ADMIN_USER", ""),
-            os.environ.get("DSH_CASDOOR_ADMIN_PASSWORD", ""),
-        )
-    except Exception:
-        return []
+    return identity.rule_groups()
 
 
 def _groups_of(username: str) -> list:
@@ -5579,10 +5572,7 @@ for prefix in ("", SERVICE_PATH):
         _roles_of,
         _groups_of,
         SERVICE_TOKEN,
-        rule_groups_of=_casdoor_rule_groups,
-        casdoor_origin=os.environ.get(
-            "DSH_CASDOOR_PUBLIC_ORIGIN", "http://127.0.0.1:8001"
-        ),
+        rule_groups_of=_rule_groups,
     )
     app.add_api_route(prefix + "/api/whoami", whoami, methods=["GET"])
     app.add_api_route(prefix + "/oauth_login", oauth_login, methods=["GET"])
