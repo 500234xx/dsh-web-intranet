@@ -1708,6 +1708,18 @@ def sup_task_detail(task_id: int, request: Request):
             ),
             {"i": task_id},
         ).mappings().all()
+        other_ids = {
+            x["other_id"] if x["task_id"] == task_id
+            else x["task_id"]
+            for x in sims
+        }
+        oid_code = {}
+        for oid in other_ids:
+            oc = conn.execute(
+                text("SELECT code FROM sup_tasks WHERE id = :i"),
+                {"i": oid}).scalar()
+            if oc:
+                oid_code[oid] = oc
         link_ids = [
             x["other_id"] if x["task_id"] == task_id
             else x["task_id"]
@@ -1760,6 +1772,11 @@ def sup_task_detail(task_id: int, request: Request):
                     "id": x["id"],
                     "other_id": x["other_id"]
                     if x["task_id"] == task_id else x["task_id"],
+                    "other_code": (
+                        oid_code.get(
+                            x["other_id"]
+                            if x["task_id"] == task_id
+                            else x["task_id"])),
                     "reason": x["reason"],
                     "status": x["status"],
                 }
@@ -1975,8 +1992,8 @@ def sup_create_task(request: Request, body: dict):
         task_id, code, seq = _insert_task_rows(
             conn, cat["id"], cat["code"], depts, fields,
             resp_ids, assist_ids)
-        # S18：模型失败只是没有候选，不挡入库
-        _find_similar(conn, task_id, fields.get("title", ""))
+    # S18：相似比对在事务提交后跑——模型慢/挂不拖垮建单
+    _find_similar(task_id, fields.get("title", ""))
     return {"ok": True, "code": code, "seq": seq}
 
 
@@ -3244,28 +3261,42 @@ def _llm_similar(new_text: str, candidates: list[dict]) -> list:
         return []
 
 
-def _find_similar(conn, task_id: int, title: str) -> None:
+def _find_similar(task_id: int, title: str) -> None:
     """新任务入库后比相似（限定在办、最近 100 条控规模），
-    命中写 pending 候选待专责确认。"""
-    cands = conn.execute(
-        text(
-            "SELECT id, title, deadline FROM sup_tasks"
-            " WHERE id != :i AND stage != 'archived'"
-            " ORDER BY id DESC LIMIT 100"
-        ),
-        {"i": task_id},
-    ).mappings().all()
-    hits = _llm_similar(title, [dict(c) for c in cands])
-    for h in hits:
-        conn.execute(
-            text(
-                "INSERT INTO sup_similar (task_id, other_id, reason,"
-                " status, origin, created_at) VALUES"
-                " (:t, :o, :r, 'pending', 'model', now())"
-                " ON CONFLICT (task_id, other_id) DO NOTHING"
-            ),
-            {"t": task_id, "o": h["id"], "r": h["reason"]},
-        )
+    命中写 pending 候选待专责确认。模型调用耗时不可控
+    （30s 超时），全程不持有建单事务——模型失败/超时
+    只是没有候选，任务已落库不受影响。"""
+    try:
+        with engine.connect() as conn:
+            cands = conn.execute(
+                text(
+                    "SELECT id, title, deadline FROM sup_tasks"
+                    " WHERE id != :i AND stage != 'archived'"
+                    " ORDER BY id DESC LIMIT 100"
+                ),
+                {"i": task_id},
+            ).mappings().all()
+        hits = _llm_similar(title, [dict(c) for c in cands])
+        if not hits:
+            return
+        with engine.begin() as conn:
+            for h in hits:
+                # 归一化方向（小 id 在前）——与手工绑定同
+                # 一对 (a,b) 不会因插入顺序产生重复行
+                a, b = sorted((task_id, int(h["id"])))
+                conn.execute(
+                    text(
+                        "INSERT INTO sup_similar"
+                        " (task_id, other_id, reason, status,"
+                        " origin, created_at) VALUES"
+                        " (:t, :o, :r, 'pending', 'model', now())"
+                        " ON CONFLICT (task_id, other_id)"
+                        " DO NOTHING"
+                    ),
+                    {"t": a, "o": b, "r": h["reason"]},
+                )
+    except Exception:
+        pass
 
 
 def _similar_row(conn, task_id: int, other_id: int):
@@ -3316,13 +3347,26 @@ async def sup_link_create(task_id: int, request: Request):
         return err
     body = await request.json()
     other = body.get("other_id")
-    if not isinstance(other, int) or other == task_id or other <= 0:
-        return JSONResponse({"error": "other_id invalid"}, 400)
+    other_code = (body.get("other_code") or "").strip()
     with engine.begin() as conn:
+        if other_code:
+            other = conn.execute(
+                text("SELECT id FROM sup_tasks WHERE code = :c"),
+                {"c": other_code}).scalar()
+            if other is None:
+                return JSONResponse(
+                    {"error": "other not found"}, 404)
+        if not isinstance(other, int) or other <= 0:
+            return JSONResponse(
+                {"error": "other_id invalid"}, 400)
+        if other == task_id:
+            return JSONResponse(
+                {"error": "other_id invalid"}, 400)
         if not conn.execute(
                 text("SELECT 1 FROM sup_tasks WHERE id = :i"),
                 {"i": other}).first():
             return JSONResponse({"error": "other not found"}, 404)
+        a, b = sorted((task_id, other))
         conn.execute(
             text(
                 "INSERT INTO sup_similar (task_id, other_id, reason,"
@@ -3332,7 +3376,7 @@ async def sup_link_create(task_id: int, request: Request):
                 " ON CONFLICT (task_id, other_id)"
                 " DO UPDATE SET status = 'confirmed'"
             ),
-            {"t": task_id, "o": other, "u": name},
+            {"t": a, "o": b, "u": name},
         )
     return {"ok": True}
 
@@ -4114,7 +4158,8 @@ def sup_import_confirm(import_id: int, request: Request):
                      "dn": prog.get("delay_note") or "",
                      "u": name},
                 )
-            created.append({"id": task_id, "code": code})
+            created.append(
+                {"id": task_id, "code": code, "title": title})
         conn.execute(
             text(
                 "UPDATE sup_imports SET status = 'confirmed'"
@@ -4122,6 +4167,10 @@ def sup_import_confirm(import_id: int, request: Request):
             ),
             {"i": import_id},
         )
+    # S18：台账确认入库的任务同样过相似比对（事务外，
+    # 模型慢/挂不影响已入库任务）
+    for c in created:
+        _find_similar(c["id"], c["title"])
     return {"ok": True, "created": created}
 
 

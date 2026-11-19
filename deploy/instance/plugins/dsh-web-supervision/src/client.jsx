@@ -631,7 +631,7 @@ function SimilarBox({ task, t, onDone }) {
             {cands.map((c) => (
                 <div key={c.id} data-testid={`sup-sim-${c.id}`}
                     style={{ fontSize: 12 }}>
-                    #{c.other_id} {c.reason ? ` — ${c.reason}` : ''}
+                    {c.other_code || `#${c.other_id}`}{c.reason ? ` — ${c.reason}` : ''}
                     <button style={{ ...ST.btn, margin: '0 4px', padding: '0 8px' }}
                         data-testid={`sup-sim-ok-${c.id}`}
                         onClick={() => api(
@@ -651,7 +651,7 @@ function SimilarBox({ task, t, onDone }) {
             {links.map((l) => (
                 <div key={l.task_id} data-testid={`sup-linked-${l.task_id}`}
                     style={{ fontSize: 12 }}>
-                    {t('linked')} #{l.task_id} {l.title}
+                    {t('linked')} {l.code || `#${l.task_id}`} {l.title}
                     <button style={{ ...ST.btn, marginLeft: 6, padding: '0 8px' }}
                         data-testid={`sup-unlink-${l.task_id}`}
                         onClick={() => api(
@@ -666,7 +666,10 @@ function SimilarBox({ task, t, onDone }) {
             <button style={ST.btn} data-testid="sup-link-add"
                 onClick={() => api(`/tasks/${task.id}/links`, {
                     method: 'POST',
-                    body: JSON.stringify({ other_id: Number(other) }),
+                    body: JSON.stringify(
+                        /^\d+$/.test(other.trim())
+                            ? { other_id: Number(other.trim()) }
+                            : { other_code: other.trim() }),
                 }).then(onDone).catch(() => {})}>{t('linkAdd')}</button>
         </div>
     );
@@ -2488,7 +2491,7 @@ export function apply(ctx) {
             attention: '需要关注', checks: '质检结果', checkOk: '无问题',
             similar: '相似任务', simConfirm: '确认', simDismiss: '排除',
             linked: '已绑定', linkedLatest: '已绑定任务的最新进展',
-            cite: '引用', unlink: '解除', linkById: '任务ID',
+            cite: '引用', unlink: '解除', linkById: '任务编号或ID',
             linkAdd: '手工绑定',
             assessments: '考核记录', assessNote: '考核说明…',
             assessGo: '发起考核',

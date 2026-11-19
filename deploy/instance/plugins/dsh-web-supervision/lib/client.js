@@ -42242,9 +42242,7 @@ function SimilarBox({ task, t, onDone }) {
         "data-testid": `sup-sim-${c.id}`,
         style: { fontSize: 12 },
         children: [
-          "#",
-          c.other_id,
-          " ",
+          c.other_code || `#${c.other_id}`,
           c.reason ? ` \u2014 ${c.reason}` : "",
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
             "button",
@@ -42287,8 +42285,8 @@ function SimilarBox({ task, t, onDone }) {
         style: { fontSize: 12 },
         children: [
           t("linked"),
-          " #",
-          l.task_id,
+          " ",
+          l.code || `#${l.task_id}`,
           " ",
           l.title,
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
@@ -42326,7 +42324,9 @@ function SimilarBox({ task, t, onDone }) {
         "data-testid": "sup-link-add",
         onClick: () => api(`/tasks/${task.id}/links`, {
           method: "POST",
-          body: JSON.stringify({ other_id: Number(other) })
+          body: JSON.stringify(
+            /^\d+$/.test(other.trim()) ? { other_id: Number(other.trim()) } : { other_code: other.trim() }
+          )
         }).then(onDone).catch(() => {
         }),
         children: t("linkAdd")
@@ -44867,7 +44867,7 @@ function apply(ctx) {
       linkedLatest: "\u5DF2\u7ED1\u5B9A\u4EFB\u52A1\u7684\u6700\u65B0\u8FDB\u5C55",
       cite: "\u5F15\u7528",
       unlink: "\u89E3\u9664",
-      linkById: "\u4EFB\u52A1ID",
+      linkById: "\u4EFB\u52A1\u7F16\u53F7\u6216ID",
       linkAdd: "\u624B\u5DE5\u7ED1\u5B9A",
       assessments: "\u8003\u6838\u8BB0\u5F55",
       assessNote: "\u8003\u6838\u8BF4\u660E\u2026",

@@ -176,3 +176,103 @@ def test_executor_sees_linked_progress(org):
     link = next(l for l in d["links"] if l["task_id"] == oid)
     assert link["latest"]["progress_note"] == "旧任务本周进展：完成评审"
     assert link["latest"]["progress_pct"] == 55
+
+
+def test_reverse_link_dedup(org):
+    """反向手工绑定不产生第二行——(a,b) 与 (b,a) 是同一条。"""
+    si = _state["insp"]
+    a = _mk(si, f"反绑A{uuid.uuid4().hex[:4]}")
+    b = _mk(si, f"反绑B{uuid.uuid4().hex[:4]}")
+    r = si.post(f"{SUP}/tasks/{a}/links",
+                json={"other_id": b}, timeout=15)
+    assert r.status_code == 200, r.text
+    r = si.post(f"{SUP}/tasks/{b}/links",
+                json={"other_id": a}, timeout=15)
+    assert r.status_code == 200, r.text
+    links = _d(si, a)["links"]
+    assert len(links) == 1 and links[0]["task_id"] == b, links
+    links = _d(si, b)["links"]
+    assert len(links) == 1 and links[0]["task_id"] == a, links
+    si.delete(f"{SUP}/tasks/{a}/links/{b}", timeout=15)
+
+
+def test_link_by_code(org):
+    """手工绑定可按任务编号指定对方；links/candidates 带编号。"""
+    si = _state["insp"]
+    a = _mk(si, f"码绑A{uuid.uuid4().hex[:4]}")
+    b = _mk(si, f"码绑B{uuid.uuid4().hex[:4]}")
+    code_b = next(
+        t["code"] for t in si.get(f"{SUP}/tasks", timeout=15)
+        .json()["tasks"] if t["id"] == b)
+    r = si.post(f"{SUP}/tasks/{a}/links",
+                json={"other_code": code_b}, timeout=15)
+    assert r.status_code == 200, r.text
+    link = next(l for l in _d(si, a)["links"]
+                if l["task_id"] == b)
+    assert link["code"] == code_b
+    # 不存在的编号 404
+    r = si.post(f"{SUP}/tasks/{a}/links",
+                json={"other_code": "ZZZ-2099-9999"}, timeout=15)
+    assert r.status_code == 404
+    si.delete(f"{SUP}/tasks/{a}/links/{b}", timeout=15)
+
+
+def test_candidate_has_task_code(org):
+    """模型候选投影带对方任务编号（可辨认，不是内部 id）。"""
+    si = _state["insp"]
+    tid = _mk(si, f"SIMILAR带码{uuid.uuid4().hex[:4]}")
+    d = _d(si, tid)
+    hit = next((c for c in d["similar_candidates"]
+                if c.get("other_code")), None)
+    assert hit, f"候选没带任务编号: {d['similar_candidates']}"
+
+
+def test_import_confirm_triggers_similar(org):
+    """台账确认入库的任务同样过模型相似比对。"""
+    import io
+
+    from openpyxl import Workbook
+
+    si = _state["insp"]
+    # sheet 来源类别
+    r = si.post(f"{SUP}/categories", json={
+        "name": f"S18导{uuid.uuid4().hex[:3]}",
+        "code": f"SI{uuid.uuid4().hex[:3].upper()}",
+        "config": {
+            "columns": ["任务内容", "责任部门", "完成时限", "完成状态"],
+            "required": ["任务内容", "责任部门", "完成时限"],
+            "sources": ["sheet"],
+            "accept": {"steps": []},
+            "report": {"periods": [{
+                "period": "weekly", "gen_day": 1, "due_day": 5,
+                "steps": []}]},
+            "completion": {"steps": [], "score": False},
+            "change": {"steps": []},
+        }}, timeout=15)
+    assert r.status_code == 201, r.text
+    cat = r.json()["id"]
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["任务内容", "责任部门", "完成时限"])
+    ws.append(["占位行", DEPT, "2030-01-31"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    r = si.post(f"{SUP}/imports",
+                files={"file": ("l.xlsx", buf.getvalue(),
+                                "application/vnd.openxmlformats-"
+                                "officedocument.spreadsheetml.sheet")},
+                data={"category_id": str(cat)}, timeout=20)
+    assert r.status_code == 200, r.text
+    iid = r.json()["id"]
+    r = si.post(f"{SUP}/imports/{iid}", json={
+        "candidates": [{
+            "title": f"SIMILAR导入{uuid.uuid4().hex[:4]}",
+            "dept_names": [DEPT], "deadline": "2030-01-31"}],
+    }, timeout=15)
+    assert r.status_code == 200, r.text
+    r = si.post(f"{SUP}/imports/{iid}/confirm", timeout=20)
+    assert r.status_code == 200, r.text
+    tid = r.json()["created"][0]["id"]
+    d = _d(si, tid)
+    assert d["similar_candidates"], (
+        f"导入任务没触发相似比对: {d.get('similar_candidates')}")
