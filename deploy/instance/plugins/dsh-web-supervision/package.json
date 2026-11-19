@@ -1,6 +1,6 @@
 {
   "name": "dsh-web-supervision",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "main": "host.js",
   "exports": {
@@ -32,6 +32,8 @@
         "@deepseek-ai/dsh-client-ui-primitives",
         "@deepseek-ai/dsh-api-workspace-controller"
       ]
-    }
-  }
+    },
+    "title": "督办任务"
+  },
+  "description": "督办任务的看板、起草、文档识别与技能"
 }

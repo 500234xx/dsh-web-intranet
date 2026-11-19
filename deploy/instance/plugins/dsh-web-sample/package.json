@@ -1,6 +1,6 @@
 {
   "name": "dsh-web-sample",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "main": "host.js",
   "exports": {
@@ -9,7 +9,9 @@
     "./package.json": "./package.json"
   },
   "dsh": {
-    "bundle": { "patch": "./cordis.patch.yml" },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
     "client": {
       "platform": "web",
       "inject": [
@@ -19,6 +21,8 @@
         "@deepseek-ai/dsh-client-ui-workspace",
         "@deepseek-ai/dsh-client-ui-primitives"
       ]
-    }
-  }
+    },
+    "title": "示例插件"
+  },
+  "description": "插件开发示例"
 }
