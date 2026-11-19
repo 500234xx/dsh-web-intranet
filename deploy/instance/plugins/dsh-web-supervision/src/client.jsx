@@ -1450,17 +1450,34 @@ function EChart({ option, height }) {
     return <div ref={ref} style={{ width: '100%', height }} />;
 }
 
-function ChartsSection({ t, tasks, deptNames }) {
+function ChartsSection({ t, tasks }) {
     const [open, setOpen] = useState(false);
     const [data, setData] = useState(null);
+    const [chartErr, setChartErr] = useState(null);
     const [day, setDay] = useState(null);
+    // 主题变量值变了（深浅切换）就重渲染——ECharts 走 canvas，
+    // 不认 CSS 变量，颜色必须在 JS 侧解析成具体值
+    const [themeTick, setThemeTick] = useState(0);
+    useEffect(() => {
+        const mo = new MutationObserver(
+            () => setThemeTick((x) => x + 1));
+        for (const el of [document.documentElement, document.body]) {
+            mo.observe(el, {
+                attributes: true,
+                attributeFilter: ['class', 'style', 'data-theme'],
+            });
+        }
+        return () => mo.disconnect();
+    }, []);
     useEffect(() => {
         if (open && !data) {
-            api('/charts').then(setData).catch(() => {});
+            api('/charts').then(setData)
+                .catch((e) => setChartErr(e.message || 'charts'));
         }
     }, [open]);
-    const fg = getComputedStyle(document.body).color || '#24292f';
-    const mut = 'var(--fg-muted,#888)';
+    const cs = getComputedStyle(document.body);
+    const fg = cs.color || '#24292f';
+    const mut = cs.getPropertyValue('--fg-muted').trim() || '#888';
     const grid = { left: 40, right: 20, top: 30, bottom: 28 };
     const base = { textStyle: { color: fg }, tooltip: { trigger: 'axis' } };
     const today = new Date();
@@ -1485,7 +1502,7 @@ function ChartsSection({ t, tasks, deptNames }) {
             </div>
             {open && (
                 <div style={{ padding: 12 }}>
-                    {!data && <div>{t('loading')}</div>}
+                    {!data && <div>{chartErr || t('loading')}</div>}
                     {data && (
                         <>
                             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
@@ -1541,7 +1558,7 @@ function ChartsSection({ t, tasks, deptNames }) {
                                 <div data-testid="sup-chart-cal">
                                     <div style={{ fontWeight: 600, fontSize: 13 }}>{t('chartCal')}</div>
                                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 2, fontSize: 12 }}>
-                                        {['一', '二', '三', '四', '五', '六', '日'].map((w) => (
+                                        {t('calWeekDays').split(',').map((w) => (
                                             <div key={w} style={{ textAlign: 'center', color: 'var(--fg-muted,#888)' }}>{w}</div>
                                         ))}
                                         {Array.from({ length: offset }).map((_, i) => <div key={`e${i}`} />)}
@@ -1760,7 +1777,7 @@ function Panel({ t }) {
                     rate={stats?.rates?.[c.id]}
                     onChanged={load} />
             ))}
-            <ChartsSection t={t} tasks={tasks} deptNames={deptNames} />
+            <ChartsSection t={t} tasks={tasks} />
             {drawer && (
                 <CreateDrawer t={t} me={me} deptNames={deptNames}
                     categories={cats.filter(
@@ -2166,6 +2183,7 @@ export function apply(ctx) {
             chartCal: '到期日历', chartTotal: '承办数',
             chartRate: '办结率', chartDue: '应办结',
             chartDoneOnTime: '按时办结',
+            calWeekDays: '一,二,三,四,五,六,日',
             importLedger: '台账导入', importDoc: '文件识别',
             pickXlsx: '选择 Excel 台账', pickDoc: '选择 Word/PDF 文件',
             normPreview: '规整预览', normText: '文本预览',
@@ -2241,6 +2259,7 @@ export function apply(ctx) {
             chartCal: 'Due calendar', chartTotal: 'Total',
             chartRate: 'Done rate', chartDue: 'Due',
             chartDoneOnTime: 'Done on time',
+            calWeekDays: 'Mon,Tue,Wed,Thu,Fri,Sat,Sun',
             importLedger: 'Ledger import', importDoc: 'File import',
             pickXlsx: 'Pick xlsx ledger', pickDoc: 'Pick Word/PDF',
             normPreview: 'Normalized preview', normText: 'Text preview',

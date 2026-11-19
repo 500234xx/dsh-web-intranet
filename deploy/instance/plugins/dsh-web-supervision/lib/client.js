@@ -43375,18 +43375,32 @@ function EChart({ option, height }) {
   }, [JSON.stringify(option)]);
   return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { ref, style: { width: "100%", height } });
 }
-function ChartsSection({ t, tasks, deptNames }) {
+function ChartsSection({ t, tasks }) {
   const [open, setOpen] = (0, import_react.useState)(false);
   const [data, setData] = (0, import_react.useState)(null);
+  const [chartErr, setChartErr] = (0, import_react.useState)(null);
   const [day, setDay] = (0, import_react.useState)(null);
+  const [themeTick, setThemeTick] = (0, import_react.useState)(0);
   (0, import_react.useEffect)(() => {
-    if (open && !data) {
-      api("/charts").then(setData).catch(() => {
+    const mo = new MutationObserver(
+      () => setThemeTick((x) => x + 1)
+    );
+    for (const el of [document.documentElement, document.body]) {
+      mo.observe(el, {
+        attributes: true,
+        attributeFilter: ["class", "style", "data-theme"]
       });
     }
+    return () => mo.disconnect();
+  }, []);
+  (0, import_react.useEffect)(() => {
+    if (open && !data) {
+      api("/charts").then(setData).catch((e2) => setChartErr(e2.message || "charts"));
+    }
   }, [open]);
-  const fg = getComputedStyle(document.body).color || "#24292f";
-  const mut = "var(--fg-muted,#888)";
+  const cs = getComputedStyle(document.body);
+  const fg = cs.color || "#24292f";
+  const mut = cs.getPropertyValue("--fg-muted").trim() || "#888";
   const grid = { left: 40, right: 20, top: 30, bottom: 28 };
   const base2 = { textStyle: { color: fg }, tooltip: { trigger: "axis" } };
   const today = /* @__PURE__ */ new Date();
@@ -43407,7 +43421,7 @@ function ChartsSection({ t, tasks, deptNames }) {
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: t("charts") })
     ] }),
     open && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { padding: 12 }, children: [
-      !data && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { children: t("loading") }),
+      !data && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { children: chartErr || t("loading") }),
       data && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_jsx_runtime.Fragment, { children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }, children: [
         /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-chart-dept", children: [
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { fontWeight: 600, fontSize: 13 }, children: t("chartDept") }),
@@ -43464,7 +43478,7 @@ function ChartsSection({ t, tasks, deptNames }) {
         /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-chart-cal", children: [
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { fontWeight: 600, fontSize: 13 }, children: t("chartCal") }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "grid", gridTemplateColumns: "repeat(7,1fr)", gap: 2, fontSize: 12 }, children: [
-            ["\u4E00", "\u4E8C", "\u4E09", "\u56DB", "\u4E94", "\u516D", "\u65E5"].map((w) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { textAlign: "center", color: "var(--fg-muted,#888)" }, children: w }, w)),
+            t("calWeekDays").split(",").map((w) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { textAlign: "center", color: "var(--fg-muted,#888)" }, children: w }, w)),
             Array.from({ length: offset }).map((_, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {}, `e${i}`)),
             Array.from({ length: days }).map((_, i) => {
               const d = i + 1;
@@ -43754,7 +43768,7 @@ function Panel({ t }) {
       },
       c.id
     )),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChartsSection, { t, tasks, deptNames }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChartsSection, { t, tasks }),
     drawer && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
       CreateDrawer,
       {
@@ -44373,6 +44387,7 @@ function apply(ctx) {
       chartRate: "\u529E\u7ED3\u7387",
       chartDue: "\u5E94\u529E\u7ED3",
       chartDoneOnTime: "\u6309\u65F6\u529E\u7ED3",
+      calWeekDays: "\u4E00,\u4E8C,\u4E09,\u56DB,\u4E94,\u516D,\u65E5",
       importLedger: "\u53F0\u8D26\u5BFC\u5165",
       importDoc: "\u6587\u4EF6\u8BC6\u522B",
       pickXlsx: "\u9009\u62E9 Excel \u53F0\u8D26",
@@ -44526,6 +44541,7 @@ function apply(ctx) {
       chartRate: "Done rate",
       chartDue: "Due",
       chartDoneOnTime: "Done on time",
+      calWeekDays: "Mon,Tue,Wed,Thu,Fri,Sat,Sun",
       importLedger: "Ledger import",
       importDoc: "File import",
       pickXlsx: "Pick xlsx ledger",

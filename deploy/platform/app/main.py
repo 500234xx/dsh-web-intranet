@@ -2880,20 +2880,35 @@ def sup_charts(request: Request):
                 " dept_head, lead_leader FROM sup_task_depts"
             )
         ).mappings().all()
-        # 办结时刻 = 该线最后一条已批销项步骤
+        # 办结时刻 = 归档触发的最后事件：最后一条已批步骤的
+        # acted_at 或最后一次填报提交（销项链为空时归档跟随
+        # 填报批完/提交发生，无独立时间戳列）。被退回（评分
+        # 未完成）的已批步骤不算——届时任务已非归档也进不了
+        # archived 判定，但时刻取全任务最后已批步与归档真实
+        # 时刻吻合
         done_steps = conn.execute(
             text(
-                "SELECT task_id, dept_id, MAX(acted_at) AS at"
-                " FROM sup_steps WHERE stage = 'completion'"
-                " AND status = 'approved' GROUP BY task_id, dept_id"
+                "SELECT task_id, MAX(acted_at) AS at"
+                " FROM sup_steps WHERE status = 'approved'"
+                " GROUP BY task_id"
+            )
+        ).mappings().all()
+        last_sub = conn.execute(
+            text(
+                "SELECT task_id, MAX(submitted_at) AS at"
+                " FROM sup_reports WHERE submitted_at IS NOT NULL"
+                " GROUP BY task_id"
             )
         ).mappings().all()
         cats = conn.execute(
             text("SELECT id, name FROM sup_categories")
         ).mappings().all()
-    involved, line_ppl = {}, {}
+    involved, resp_involved, line_ppl = {}, {}, {}
     for lr in line_rows:
         involved.setdefault(lr["task_id"], set()).add(lr["dept_id"])
+        if lr["kind"] == "resp":
+            resp_involved.setdefault(
+                lr["task_id"], set()).add(lr["dept_id"])
         line_ppl.setdefault(lr["task_id"], set()).update(
             _line_people(lr))
     vis = {
@@ -2905,7 +2920,8 @@ def sup_charts(request: Request):
     for r in vis.values():
         c = cat_stats.setdefault(r["category_id"], 0)
         cat_stats[r["category_id"]] = c + 1
-        dids = involved.get(r["id"]) or {r["dept_id"]}
+        # 承办只算责任部门线；配合部门与"责任部门"筛选同口径
+        dids = resp_involved.get(r["id"]) or {r["dept_id"]}
         for did in dids:
             d = dept_stats.setdefault(did, {"total": 0, "done": 0})
             d["total"] += 1
@@ -2919,10 +2935,12 @@ def sup_charts(request: Request):
     # acted_at 落在该周且 <= deadline = 按时办结
     monday = today - datetime.timedelta(days=today.weekday())
     done_at = {}
-    for ds in done_steps:
-        if ds["task_id"] in vis:
-            t = done_at.setdefault(ds["task_id"], [])
-            t.append(ds["at"])
+    for ds in list(done_steps) + list(last_sub):
+        if ds["task_id"] not in vis or not ds["at"]:
+            continue
+        prev = done_at.get(ds["task_id"])
+        done_at[ds["task_id"]] = (
+            max(prev, ds["at"]) if prev else ds["at"])
     trend = []
     for i in range(11, -1, -1):
         ws = monday - datetime.timedelta(days=7 * i)
@@ -2932,9 +2950,10 @@ def sup_charts(request: Request):
             dl = _safe_date(r["deadline"])
             if dl and ws <= dl <= we:
                 due += 1
-            ats = [a for a in (done_at.get(tid) or []) if a]
-            if ats and dl:
-                last = max(ats)
+            last = done_at.get(tid)
+            # 按时办结只认已归档任务：评分退回的任务虽有已批
+            # 销项步但未办结；空销项链的归档取最后事件时刻
+            if r["stage"] == "archived" and last and dl:
                 try:
                     at_d = datetime.date.fromisoformat(
                         str(last)[:10])
