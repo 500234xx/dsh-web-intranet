@@ -678,7 +678,7 @@ function ReportForm({ report, t, directive, onDone }) {
                     {REPORT_STATUS_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
                 </select>
             </Field>
-            <Field label={t('progressNote')}><textarea style={{ ...ST.input, minHeight: 40 }} value={form.progress_note} onChange={set('progress_note')} /></Field>
+            <Field label={t('progressNote')}><textarea style={{ ...ST.input, minHeight: 40 }} value={form.progress_note} onChange={set('progress_note')} data-testid="sup-progress-note" /></Field>
             <Field label={t('progressPct')}><input type="number" min="0" max="100" style={ST.input} value={form.progress_pct} onChange={set('progress_pct')} /></Field>
             {form.report_status === '延期' && (
                 <Field label={t('delayNote')}><textarea style={{ ...ST.input, minHeight: 40 }} value={form.delay_note} onChange={set('delay_note')} data-testid="sup-delay-note" /></Field>
@@ -2273,7 +2273,7 @@ export function apply(ctx) {
             allCats: '全部类别', allStatus: '全部状态',
             batchApprove: '批量通过', reportRate: '本期上报',
             batchFailed: '以下未通过：',
-            draftByAgent: '让智能体起草', draftLoaded: '已载入智能体草稿',
+            draftByAgent: '让智能体起草',
             directives: '历次要求', addDirective: '追加要求',
             directivePh: '给执行人的最新要求…',
             todoDirective: '新要求知晓', ack: '知晓',
@@ -2354,6 +2354,7 @@ export function apply(ctx) {
             allCats: 'All categories', allStatus: 'All states',
             batchApprove: 'Approve all', reportRate: 'Reported',
             batchFailed: 'Failed:',
+            draftByAgent: 'Draft by agent',
             directives: 'Directives', addDirective: 'Add directive',
             directivePh: 'Latest directive for the executor…',
             todoDirective: 'New directive', ack: 'Ack',

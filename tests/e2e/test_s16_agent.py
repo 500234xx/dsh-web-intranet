@@ -16,7 +16,9 @@ import uuid
 
 import pytest
 import requests
+from playwright.sync_api import sync_playwright
 
+from browser import DshPage
 from test_a1_stack import ADMIN, ADMIN_PW, ORIGIN, docker, login, stack
 from test_a2_llm import _dsh_headless, instance_env, wait_spawned
 from test_a4_admin import create_via_admin_page
@@ -204,9 +206,27 @@ def test_instance_token_cannot_submit(org):
     wait_spawned(_bs(EX), EX)
     token = instance_env(EX, "JUPYTERHUB_API_TOKEN")
     # 需要一条 open 填报 + active 审批步的现场：再起一任务
+    # （fixture 类别 accept.steps 为空不产生审批步，此处专用
+    # 带部门负责人审批步的类别）
     si = _state["insp"]
+    r = si.post(f"{SUP}/categories", json={
+        "name": f"S16审{uuid.uuid4().hex[:8]}",
+        "code": f"AA{uuid.uuid4().hex[:8].upper()}",
+        "config": {
+            "columns": ["任务内容", "责任部门", "完成时限", "完成状态"],
+            "required": ["任务内容", "责任部门", "完成时限"],
+            "sources": ["manual"],
+            "accept": {"steps": [{"role": "dept_head"}]},
+            "report": {"periods": [{
+                "period": "weekly", "gen_day": 1, "due_day": 5,
+                "steps": []}]},
+            "completion": {"steps": [], "score": False},
+            "change": {"steps": []},
+        }}, timeout=15)
+    assert r.status_code == 201, r.text
+    cat2 = r.json()["id"]
     r = si.post(f"{SUP}/tasks", json={
-        "category_id": _state["cat"],
+        "category_id": cat2,
         "title": f"S16禁写{uuid.uuid4().hex[:4]}",
         "assign_date": "2026-11-18", "dept_ids": [_state["dept"]],
         "deadline": "2026-12-31"}, timeout=15)
@@ -220,19 +240,31 @@ def test_instance_token_cannot_submit(org):
         "accept_criteria": "x", "deadline": "2026-12-31",
         "feedback_freq": "每周"}, timeout=15)
     assert r.status_code == 200
+    d = _bs(EX).get(f"{SUP}/tasks/{tid}", timeout=15).json()
+    # 审批/评分共用的步骤端点（本任务有 active 落实步）
+    sid = next(s["id"] for s in d["steps"]
+               if s["stage"] == "accept" and s["status"] == "active")
+    h = {"authorization": f"token {token}"}
+    for path in (
+        f"{SUP}/tasks/{tid}/accept",
+        f"{SUP}/steps/{sid}",
+    ):
+        r = requests.post(path, headers=h, json={}, timeout=15)
+        assert r.status_code == 403, (
+            f"{path} 实例凭证未被拒: {r.status_code}")
+    # 负责人批过落实步 → 线 active → 拨期出填报，再验提交端点
+    r = _bs(HD).post(f"{SUP}/steps/{sid}",
+                     json={"action": "approve"}, timeout=15)
+    assert r.status_code == 200, r.text
     r = _state["admin"].post(
         f"{SUP}/_cycle", json={"date": "2026-11-23"}, timeout=15)
     assert r.status_code == 200, r.text
     d = _bs(EX).get(f"{SUP}/tasks/{tid}", timeout=15).json()
     rid = d["open_reports"][0]["id"]
-    h = {"authorization": f"token {token}"}
-    for path in (
-        f"{SUP}/reports/{rid}/submit",
-        f"{SUP}/tasks/{tid}/accept",
-    ):
-        r = requests.post(path, headers=h, json={}, timeout=15)
-        assert r.status_code == 403, (
-            f"{path} 实例凭证未被拒: {r.status_code}")
+    r = requests.post(f"{SUP}/reports/{rid}/submit",
+                      headers=h, json={}, timeout=15)
+    assert r.status_code == 403, (
+        f"submit 实例凭证未被拒: {r.status_code}")
 
 
 def test_fake_llm_drives_sup_tool(org):
@@ -245,3 +277,69 @@ def test_fake_llm_drives_sup_tool(org):
         f"headless 失败:\n{r.stdout[-1500:]}\n{r.stderr[-1500:]}")
     assert "S16任务0" in r.stdout, (
         f"工具结果没带本人可见任务: {r.stdout[-800:]}")
+
+
+def test_draft_prefill_browser(org):
+    """假模型驱动 sup_report_draft 写草稿 → 非执行人详情拿
+    不到草稿；执行人回面板打开填报表单预填草稿。"""
+    si = _state["insp"]
+    r = si.post(f"{SUP}/tasks", json={
+        "category_id": _state["cat"],
+        "title": f"S16起草{uuid.uuid4().hex[:4]}",
+        "assign_date": "2026-11-18", "dept_ids": [_state["dept"]],
+        "deadline": "2026-12-31"}, timeout=15)
+    assert r.status_code == 200, r.text
+    code = r.json()["code"]
+    tid = next(
+        t["id"] for t in si.get(f"{SUP}/tasks", timeout=15)
+        .json()["tasks"] if t["code"] == code)
+    assert _bs(AD).post(f"{SUP}/tasks/{tid}/accept", json={
+        "dept_id": _state["dept"], "executor": EX,
+        "accept_criteria": "x", "deadline": "2026-12-31",
+        "feedback_freq": "每周"}, timeout=15).status_code == 200
+    _state["admin"].post(
+        f"{SUP}/_cycle", json={"date": "2026-11-23"}, timeout=15)
+    d = _bs(EX).get(f"{SUP}/tasks/{tid}", timeout=15).json()
+    rid = d["open_reports"][0]["id"]
+    # 假模型驱动 MCP 工具链写草稿（实例→网关→fake-llm→/mcp）
+    wait_spawned(_bs(EX), EX)
+    r = _dsh_headless(
+        EX,
+        'MCP:sup_report_draft:{"report_id": %d,'
+        ' "progress_note": "假模型起草内容",'
+        ' "progress_pct": 66}' % rid)
+    assert r.returncode == 0, (
+        f"headless 失败:\n{r.stdout[-1200:]}\n{r.stderr[-600:]}")
+    # 草稿只给执行人：专责详情看不到，执行人看得到
+    d2 = si.get(f"{SUP}/tasks/{tid}", timeout=15).json()
+    rep = next(x for x in d2["open_reports"] if x["id"] == rid)
+    assert rep["draft"] is None, "非执行人详情带出了草稿"
+    rep2 = next(x for x in _bs(EX).get(
+        f"{SUP}/tasks/{tid}", timeout=15)
+        .json()["open_reports"] if x["id"] == rid)
+    assert json.loads(rep2["draft"])["progress_pct"] == 66
+    # 浏览器打开填报表单 → 字段预填草稿
+    pw = sync_playwright().start()
+    dsh = DshPage(pw)
+    try:
+        dsh.login(EX, PW)
+        dsh.page.goto(f"{ORIGIN}/services/platform/oauth_login",
+                      wait_until="domcontentloaded")
+        dsh.open_dsh(EX)
+        dsh.open_supervision_panel(EX)
+        page = dsh.page
+        page.wait_for_selector("[data-testid='sup-panel']",
+                               timeout=30_000)
+        page.locator(f"tr[data-testid='sup-task-{tid}']"
+                     ).first.click()
+        page.wait_for_selector("[data-testid='sup-report-form']",
+                               timeout=30_000)
+        assert page.locator(
+            "[data-testid='sup-progress-note']"
+        ).input_value() == "假模型起草内容"
+        assert page.locator(
+            "[data-testid='sup-report-draft-by-agent']"
+        ).count() == 1
+    finally:
+        dsh.close()
+        pw.stop()

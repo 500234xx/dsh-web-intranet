@@ -1516,12 +1516,12 @@ def sup_task_detail(task_id: int, request: Request):
 
     def _rep_out(rep):
         held_by = None
+        line = next(
+            (l for l in lines
+             if l["dept_id"] == rep["dept_id"]),
+            None,
+        )
         if rep["status"] == "open":
-            line = next(
-                (l for l in lines
-                 if l["dept_id"] == rep["dept_id"]),
-                None,
-            )
             held_by = (
                 line["executor"] if line else r["executor"])
         else:
@@ -1548,7 +1548,13 @@ def sup_task_detail(task_id: int, request: Request):
             "delay_note": rep["delay_note"],
             "submitted_by": rep["submitted_by"],
             "submitted_at": rep["submitted_at"],
-            "draft": rep["draft"],
+            # 草稿是执行人的预填内容，只回给该线执行人本人
+            "draft": (
+                rep["draft"]
+                if name == ((line or {}).get("executor")
+                            or r["executor"])
+                else None
+            ),
         }
 
     open_reports = [
@@ -1654,7 +1660,11 @@ def sup_task_detail(task_id: int, request: Request):
                     "period_start": rp["period_start"],
                     "period_end": rp["period_end"],
                     "status": rp["status"], "late": rp["late"],
-                    "draft": rp["draft"],
+                    # 草稿只给该线执行人本人
+                    "draft": (
+                        rp["draft"]
+                        if name == l["executor"] else None
+                    ),
                 }
                 for rp in reps if rp["status"] in ("open", "flow")
             ],
@@ -3094,43 +3104,6 @@ _DRAFT_KEYS = ("report_status", "progress_note",
                "progress_pct", "delay_note")
 
 
-async def sup_report_draft(report_id: int, request: Request):
-    """写填报草稿：该部门线执行人——browser 页面或其实例里的
-    智能体都可写（实例身份=执行人本人）。草稿不是提交。"""
-    name, _src = _identify(request)
-    if not name:
-        return JSONResponse({"error": "login required"}, 401)
-    body = await request.json()
-    report_id = body.get("report_id", report_id)
-    draft = {k: body.get(k) for k in _DRAFT_KEYS
-             if k in body}
-    with engine.begin() as conn:
-        rep = conn.execute(
-            text("SELECT * FROM sup_reports WHERE id = :i"),
-            {"i": report_id},
-        ).mappings().first()
-        if not rep:
-            return JSONResponse({"error": "not found"}, 404)
-        line = conn.execute(
-            text(
-                "SELECT executor FROM sup_task_depts"
-                " WHERE task_id = :t AND dept_id = :d"
-            ),
-            {"t": rep["task_id"], "d": rep["dept_id"]},
-        ).mappings().first()
-        if not line or line["executor"] != name:
-            return JSONResponse(
-                {"error": "only the line executor"}, 403)
-        conn.execute(
-            text(
-                "UPDATE sup_reports SET draft = :d WHERE id = :i"
-            ),
-            {"d": json.dumps(draft, ensure_ascii=False),
-             "i": report_id},
-        )
-    return {"ok": True}
-
-
 def _sup_report_draft_write(name, report_id, draft):
     """MCP 草稿写入：返回 None 成功，或 (code, message)。"""
     with engine.begin() as conn:
@@ -3149,6 +3122,8 @@ def _sup_report_draft_write(name, report_id, draft):
         ).mappings().first()
         if not line or line["executor"] != name:
             return (-32003, "only the line executor")
+        if rep["status"] != "open":
+            return (-32003, "report not open")
         conn.execute(
             text(
                 "UPDATE sup_reports SET draft = :d WHERE id = :i"
@@ -3229,6 +3204,7 @@ def _sup_task_payload(name, task_id):
             {"t": task_id},
         ).mappings().all()
         task = dict(task)
+        exec_of = {l["dept_id"]: l["executor"] for l in lines}
         task["assign_date"] = str(task["assign_date"])
         if task.get("deadline") is not None:
             task["deadline"] = str(task["deadline"])
@@ -3245,7 +3221,14 @@ def _sup_task_payload(name, task_id):
                 "delay_note": r["delay_note"],
                 "submitted_by": r["submitted_by"],
                 "submitted_at": str(r["submitted_at"]),
-                "draft": r["draft"],
+                # 草稿只给该线执行人本人
+                "draft": (
+                    r["draft"]
+                    if name == (
+                        exec_of.get(r["dept_id"])
+                        or task["executor"])
+                    else None
+                ),
             }
             for r in reps
         ]
@@ -3697,7 +3680,7 @@ REPORT_FIELDS = (
     "id", "task_id", "dept_id", "period_kind", "period_start",
     "period_end", "status", "late",
     "report_status", "progress_note", "progress_pct", "delay_note",
-    "submitted_by", "submitted_at", "created_at", "draft",
+    "submitted_by", "submitted_at", "created_at",
 )
 
 
@@ -4167,16 +4150,6 @@ for prefix in ("", SERVICE_PATH):
     app.add_api_route(
         prefix + "/api/supervision/tasks/{task_id}/directives",
         sup_directive_create,
-        methods=["POST"],
-    )
-    app.add_api_route(
-        prefix + "/api/supervision/reports/{report_id}/draft",
-        sup_report_draft,
-        methods=["POST"],
-    )
-    app.add_api_route(
-        prefix + "/api/supervision/report-draft",
-        lambda request: sup_report_draft(0, request),
         methods=["POST"],
     )
     app.add_api_route(
