@@ -317,4 +317,5 @@ profile 自带，再 insert 会报重复 id）。注册走 `register()` 而非
   上报率（各责任线最新一期填报已提交/全部）。面板顶部数字
   条点击筛选、类别/部门/状态筛选行、类别头上报率、待办
   勾选"批量通过"（前端逐条走步骤端点）、侧边栏
-  `sidebar.toggle.badge` 未办数 20s 轮询。
+  督办入口图标右上角未办数角标 20s 轮询（`sidebar.toggle.badge`
+  是全局单例槽、被 settings-general 占用，故挂自家图标）。

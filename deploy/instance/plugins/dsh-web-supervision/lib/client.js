@@ -4503,17 +4503,14 @@ function ImportDrawer({ t, cat, onClose, onDone }) {
   ] });
 }
 function applyFilters(tasks, statF, stats, fDept, fStatus) {
-  const today = /* @__PURE__ */ new Date();
-  const iso = (d) => d.toISOString().slice(0, 10);
-  const weekEnd = new Date(today);
-  weekEnd.setDate(today.getDate() + (6 - (today.getDay() + 6) % 7));
-  const monthEnd = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+  const bounds = stats?.bounds || {};
+  const today = bounds.today || "";
   const ids = stats?.ids || {};
   return tasks.filter((tk) => {
     if (statF && tk.included === false) return false;
     if (statF === "active" && tk.stage === "archived") return false;
-    if (statF === "due" && !(tk.deadline >= iso(today) && tk.deadline <= iso(monthEnd) && tk.stage !== "archived")) return false;
-    if (statF === "overdue" && !(tk.deadline < iso(today) && tk.stage !== "archived")) return false;
+    if (statF === "due" && !(tk.deadline >= today && tk.deadline <= (bounds.month_end || "") && tk.stage !== "archived")) return false;
+    if (statF === "overdue" && !(tk.deadline < today && tk.stage !== "archived")) return false;
     if (statF === "duer" && !(ids.due || []).includes(tk.id)) return false;
     if (statF === "todo" && !(ids.todo || []).includes(tk.id)) return false;
     if (statF === "read" && !(ids.read || []).includes(tk.id)) return false;
@@ -4706,6 +4703,7 @@ function Panel({ t }) {
             if (failed.length) setErr(
               `${t("batchFailed")} ${failed.join("\uFF1B")}`
             );
+            else setErr(null);
             load();
           },
           children: [
@@ -5345,8 +5343,8 @@ function SideBadge() {
   if (!n) return null;
   return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { "data-testid": "sup-badge", style: {
     position: "absolute",
-    top: -6,
-    right: -10,
+    top: -5,
+    right: -8,
     minWidth: 16,
     padding: "0 4px",
     borderRadius: 8,
@@ -5523,6 +5521,7 @@ function apply(ctx) {
       allStatus: "All states",
       batchApprove: "Approve all",
       reportRate: "Reported",
+      batchFailed: "Failed:",
       importLedger: "Ledger import",
       importDoc: "File import",
       pickXlsx: "Pick xlsx ledger",

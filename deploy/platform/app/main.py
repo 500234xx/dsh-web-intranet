@@ -2786,7 +2786,7 @@ def sup_stats(request: Request):
             overdue += 1
         elif dl <= week_end:
             due_week += 1
-        if dl <= month_end:
+        elif dl <= month_end:
             due_month += 1
     # 本周应办（已报上来 / 应报）：本期截止日落本周的非
     # import 填报；period_end 一律 ISO 日期，季度类别也认
@@ -2841,6 +2841,12 @@ def sup_stats(request: Request):
         "rates": {
             str(k): {"reported": v[0], "total": v[1]}
             for k, v in rates.items() if k is not None
+        },
+        # 本周/本月边界由服务端给（UTC），前端筛选不猜时区
+        "bounds": {
+            "today": today.isoformat(),
+            "week_end": week_end.isoformat(),
+            "month_end": month_end.isoformat(),
         },
     }
 
