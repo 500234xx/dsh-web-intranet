@@ -3331,9 +3331,24 @@ def sup_export_tasks(request: Request):
                 " >= CURRENT_DATE - INTERVAL '7 days'"
             ),
         ).scalars().all()
+        # 责任/配合部门取任务全部部门线（责任线可多部门、
+        # 配合线单列）
+        line_rows = conn.execute(
+            text(
+                "SELECT task_id, dept_id, kind FROM sup_task_depts"
+                " WHERE task_id = ANY(:ids) ORDER BY id"
+            ),
+            {"ids": [t["id"] for t in tasks] or [-1]},
+        ).mappings().all()
     recent = set(recent)
     dept_names = {d["id"]: d["name"]
                   for d in _org_map()["departments"]}
+    line_map = {}
+    for lr in line_rows:
+        line_map.setdefault(lr["task_id"], {"resp": [],
+                                            "assist": []})
+        line_map[lr["task_id"]][lr["kind"]].append(
+            dept_names.get(lr["dept_id"], ""))
     colmap = {
         "交办时间": "assign_date", "任务内容": "title",
         "完成标准": "accept_criteria", "牵头领导": "lead_leader",
@@ -3357,12 +3372,13 @@ def sup_export_tasks(request: Request):
             for i in range(len(level_names))
         ]
         dept = dept_names.get(t["dept_id"], "")
+        lm = line_map.get(t["id"], {"resp": [], "assist": []})
         row = list(cvals)
         for c in columns:
             if c == "责任部门":
-                row.append(dept)
+                row.append("、".join(lm["resp"]) or dept)
             elif c == "配合部门":
-                row.append("")
+                row.append("、".join(lm["assist"]))
             else:
                 row.append(t[colmap.get(c, "title")] or "")
         rows.append(row)
@@ -3445,7 +3461,8 @@ def _mr_latest_progress(conn, task_id: int, dept_id: int,
 def _mr_fill_tables(conn, cfg, dept_id: int, month: str,
                     dept_name: str) -> list:
     """按部门线生成附表行：责任线取该线当月最新填报，配合线
-    取该线的配合进展 notes，责任部门列显示真正的责任部门。"""
+    取该线的配合进展 notes，责任部门列显示真正的责任部门；
+    层级列取值任务分类并按父组合并。"""
     lines = conn.execute(
         text(
             "SELECT d.kind AS line_kind, d.notes AS line_notes,"
@@ -3465,10 +3482,32 @@ def _mr_fill_tables(conn, cfg, dept_id: int, month: str,
         ),
     ).all():
         resp_names.setdefault(r.task_id, []).append(r.name)
+    # 每个类别的分类层级定义/名称，供附表 "类别"/层级列取值
+    cat_lv = {}
+    cat_nm = {}
+    for l in lines:
+        cid = l["category_id"]
+        if cid not in cat_lv:
+            row = conn.execute(
+                text(
+                    "SELECT name, config FROM sup_categories"
+                    " WHERE id = :i"),
+                {"i": cid}).mappings().first()
+            if not row:
+                cat_lv[cid], cat_nm[cid] = [], ""
+                continue
+            cc = json.loads(row["config"])
+            cat_lv[cid] = [
+                lv["name"] if isinstance(lv, dict) else str(lv)
+                for lv in (cc.get("levels") or [])
+            ]
+            cat_nm[cid] = row["name"]
     out = []
     for tbl in cfg.get("tables") or []:
         cats = tbl.get("categories")
+        tcols = tbl.get("columns") or []
         rows = []
+        group_cols = []
         for l in lines:
             if cats and l["category_id"] not in cats:
                 continue
@@ -3484,6 +3523,8 @@ def _mr_fill_tables(conn, cfg, dept_id: int, month: str,
                     conn, l["id"], dept_id, month)
                 note = (prog["progress_note"] if prog else "") or ""
                 resp = dept_name
+            lv_names = cat_lv.get(l["category_id"], [])
+            cvals = json.loads(l["classify"] or "[]")
             rowmap = {
                 "任务内容": l["title"],
                 "牵头领导": l["lead_leader"] or "",
@@ -3491,11 +3532,21 @@ def _mr_fill_tables(conn, cfg, dept_id: int, month: str,
                 "工作进展": note,
                 "完成时限": l["deadline"] or "",
                 "完成状态": l["status"],
+                "类别": cat_nm.get(l["category_id"], ""),
             }
-            rows.append({c: rowmap.get(c, "")
-                         for c in (tbl.get("columns") or [])})
+            for i, ln in enumerate(lv_names):
+                rowmap[ln] = (
+                    str(cvals[i]) if i < len(cvals) else "")
+                if ln in tcols and ln not in group_cols:
+                    group_cols.append(ln)
+            rows.append({c: rowmap.get(c, "") for c in tcols})
+        # 层级列相邻才能合并——按组值排序行
+        if group_cols:
+            rows.sort(key=lambda r: tuple(
+                str(r.get(g) or "") for g in group_cols))
         out.append({"name": tbl["name"],
-                    "columns": tbl.get("columns") or [],
+                    "columns": tcols,
+                    "group_cols": group_cols,
                     "rows": rows})
     return out
 
