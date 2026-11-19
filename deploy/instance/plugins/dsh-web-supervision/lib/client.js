@@ -44070,7 +44070,9 @@ function MRTemplateDrawer({ t, cats, onClose }) {
   const [items, setItems] = (0, import_react.useState)(null);
   const [edit, setEdit] = (0, import_react.useState)(null);
   const [err, setErr] = (0, import_react.useState)(null);
-  const load = () => api("/mreport/templates").then((b) => setItems(b.templates)).catch(() => setItems([]));
+  const load = () => {
+    api("/mreport/templates").then((b) => setItems(b.templates)).catch(() => setItems([]));
+  };
   (0, import_react.useEffect)(load, []);
   const startEdit = (tp) => setEdit(tp ? {
     id: tp.id,
