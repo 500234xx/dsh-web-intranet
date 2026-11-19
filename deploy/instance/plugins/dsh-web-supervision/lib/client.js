@@ -43963,7 +43963,9 @@ function MReportPanel({ me, t, onOpen }) {
     const d = /* @__PURE__ */ new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
   });
-  const load = () => api("/mreports").then((b) => setItems(b.items)).catch(() => setItems([]));
+  const load = () => {
+    api("/mreports").then((b) => setItems(b.items)).catch(() => setItems([]));
+  };
   (0, import_react.useEffect)(load, []);
   if (!items || !me?.inspector && !items.length) return null;
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-mreports", style: { margin: "8px 0" }, children: [
@@ -44025,12 +44027,14 @@ function MReportDrawer({ rid, me, t, onClose }) {
   const [sections, setSections] = (0, import_react.useState)({});
   const [tables, setTables] = (0, import_react.useState)([]);
   const [err, setErr] = (0, import_react.useState)(null);
-  const load = () => api(`/mreports/${rid}`).then((r) => {
-    setD(r);
-    setSections(r.sections || {});
-    setTables(r.tables || []);
-  }).catch(() => {
-  });
+  const load = () => {
+    api(`/mreports/${rid}`).then((r) => {
+      setD(r);
+      setSections(r.sections || {});
+      setTables(r.tables || []);
+    }).catch(() => {
+    });
+  };
   (0, import_react.useEffect)(load, [rid]);
   if (!d) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: ST.drawer, children: t("loading") });
   const mine = me?.inspector || (me?.dept_admin_of || []).includes(d.dept_id) || (me?.dept_head_of || []).includes(d.dept_id);

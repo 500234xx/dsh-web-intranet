@@ -1887,8 +1887,10 @@ function MReportPanel({ me, t, onOpen }) {
         return `${d.getFullYear()}-${String(d.getMonth() + 1)
             .padStart(2, '0')}`;
     });
-    const load = () => api('/mreports')
-        .then((b) => setItems(b.items)).catch(() => setItems([]));
+    const load = () => {
+        api('/mreports')
+            .then((b) => setItems(b.items)).catch(() => setItems([]));
+    };
     useEffect(load, []);
     if (!items || (!me?.inspector && !items.length)) return null;
     return (
@@ -1926,11 +1928,13 @@ function MReportDrawer({ rid, me, t, onClose }) {
     const [sections, setSections] = useState({});
     const [tables, setTables] = useState([]);
     const [err, setErr] = useState(null);
-    const load = () => api(`/mreports/${rid}`).then((r) => {
-        setD(r);
-        setSections(r.sections || {});
-        setTables(r.tables || []);
-    }).catch(() => {});
+    const load = () => {
+        api(`/mreports/${rid}`).then((r) => {
+            setD(r);
+            setSections(r.sections || {});
+            setTables(r.tables || []);
+        }).catch(() => {});
+    };
     useEffect(load, [rid]);
     if (!d) return <div style={ST.drawer}>{t('loading')}</div>;
     const mine = me?.inspector
