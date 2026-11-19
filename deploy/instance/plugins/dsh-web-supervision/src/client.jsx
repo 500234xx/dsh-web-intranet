@@ -614,8 +614,6 @@ function ReadBox({ step, t, onDone }) {
 
 // 填报表单：执行人填完成状态/完成情况/形象进度；选"延期"必须填延期情况
 let _uiWorkspace = null;
-let _sessions = null;
-let _conversation = null;
 let _workspaces = null;
 
 function ReportForm({ report, t, directive, onDone }) {
@@ -2283,12 +2281,10 @@ function PanelIcon() {
 
 // cordis 插件注入声明：模块级导出，列出本插件 apply 用到的服务名
 // （package.json 的 dsh.client.inject 声明的是依赖包，两者都要）
-export const inject = ['slots', 'locale', 'uiWorkspace', 'sessions', 'conversation', 'workspaces'];
+export const inject = ['slots', 'locale', 'uiWorkspace', 'workspaces'];
 
 export function apply(ctx) {
     _uiWorkspace = ctx.uiWorkspace || ctx.get('uiWorkspace') || null;
-    _sessions = ctx.sessions || ctx.get('sessions') || null;
-    _conversation = ctx.conversation || ctx.get('conversation') || null;
     _workspaces = ctx.workspaces || ctx.get('workspaces') || null;
     ctx.locale.register(NS, {
         zh: {

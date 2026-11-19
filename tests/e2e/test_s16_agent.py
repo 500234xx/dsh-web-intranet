@@ -322,13 +322,16 @@ def test_draft_prefill_browser(org):
         f"{SUP}/tasks/{tid}", timeout=15)
         .json()["open_reports"] if x["id"] == rid)
     assert json.loads(rep2["draft"])["progress_pct"] == 66
-    # MCP 通道同口径：dept_lines[].open_reports 的 draft 也收口
+    # MCP 通道同口径：reports[].draft 也收口——专责拿不到，
+    # 执行人本人能拿到
     d3, err = _mcp_text(INSP, "sup_task_detail", {"task_id": tid})
     assert err is None
-    for l in d3.get("dept_lines", []):
-        for rp in l.get("open_reports", []):
-            assert rp.get("draft") is None, (
-                "MCP 非执行人详情带出了草稿")
+    mrep = next(r for r in d3.get("reports", []) if r["id"] == rid)
+    assert mrep.get("draft") is None, "MCP 非执行人详情带出了草稿"
+    d4, err = _mcp_text(EXB, "sup_task_detail", {"task_id": tid})
+    assert err is None
+    mrep2 = next(r for r in d4.get("reports", []) if r["id"] == rid)
+    assert json.loads(mrep2["draft"])["progress_pct"] == 66
     # 浏览器打开填报表单 → 字段预填草稿
     pw = sync_playwright().start()
     dsh = DshPage(pw)

@@ -42223,8 +42223,6 @@ function ReadBox({ step, t, onDone }) {
   ] });
 }
 var _uiWorkspace = null;
-var _sessions = null;
-var _conversation = null;
 var _workspaces = null;
 function ReportForm({ report, t, directive, onDone }) {
   const [form, setForm] = (0, import_react.useState)(() => {
@@ -44532,11 +44530,9 @@ function PanelIcon() {
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SideBadge, {})
   ] });
 }
-var inject = ["slots", "locale", "uiWorkspace", "sessions", "conversation", "workspaces"];
+var inject = ["slots", "locale", "uiWorkspace", "workspaces"];
 function apply(ctx) {
   _uiWorkspace = ctx.uiWorkspace || ctx.get("uiWorkspace") || null;
-  _sessions = ctx.sessions || ctx.get("sessions") || null;
-  _conversation = ctx.conversation || ctx.get("conversation") || null;
   _workspaces = ctx.workspaces || ctx.get("workspaces") || null;
   ctx.locale.register(NS, {
     zh: {
