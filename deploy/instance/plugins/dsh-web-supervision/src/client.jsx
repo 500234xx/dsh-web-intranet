@@ -620,6 +620,33 @@ function ReadBox({ step, t, onDone }) {
 let _uiWorkspace = null;
 let _workspaces = null;
 
+const openAgentSession = async (prompt) => {
+    // 草稿只能写进绑定工作区的会话：startSession(undefined) 在无
+    // 工作区环境直接拒绝，未分组会话的输入框又被工作区选择器占住。
+    // 先确保默认工作区存在，再走 startSession 的建会话+灌草稿路径。
+    try {
+        let ws = await (_workspaces?.initializeDefault?.()
+            .catch?.(() => undefined) ?? Promise.resolve(undefined));
+        if (!ws && _uiWorkspace?.listDirectory) {
+            const home = await _uiWorkspace.listDirectory();
+            if (home?.path) {
+                ws = await _workspaces?.create?.({ path: home.path });
+            }
+        }
+        if (ws?.workspaceId) {
+            _uiWorkspace?.startSession(ws.workspaceId, {
+                prompt, whenDraftExists: 'replace',
+            });
+            return;
+        }
+    } catch (e) {
+        console.warn('[sup] workspace init failed', e);
+    }
+    _uiWorkspace?.startSession(undefined, {
+        prompt, whenDraftExists: 'replace',
+    });
+};
+
 
 function SimilarBox({ task, t, onDone }) {
     const cands = task.similar_candidates || [];
@@ -735,39 +762,13 @@ function ReportForm({ report, t, directive, links, onDone }) {
         } catch (e) { /* 坏草稿按空白处理 */ }
         return base;
     });
-    const askAgent = async () => {
-        const prompt = [
-            '请帮我起草督办任务的进展填报。步骤：',
-            `1. 用 sup_task_detail 工具读取任务 id=${report.task_id} 的详情和历次进展；`,
-            '2. 根据上面的材料起草本期进展（完成情况/进展说明/进度百分比/延期说明）；',
-            `3. 用 sup_report_draft 工具把草稿写进填报 id=${report.id}（report_id=${report.id}）。`,
-            '写好后告诉我，我会回督办页面检查后自己提交——不要替我提交。',
-        ].join('\n');
-        // 草稿只能写进绑定工作区的会话：startSession(undefined) 在无
-        // 工作区环境直接拒绝，未分组会话的输入框又被工作区选择器占住。
-        // 先确保默认工作区存在，再走 startSession 的建会话+灌草稿路径。
-        try {
-            let ws = await (_workspaces?.initializeDefault?.()
-                .catch?.(() => undefined) ?? Promise.resolve(undefined));
-            if (!ws && _uiWorkspace?.listDirectory) {
-                const home = await _uiWorkspace.listDirectory();
-                if (home?.path) {
-                    ws = await _workspaces?.create?.({ path: home.path });
-                }
-            }
-            if (ws?.workspaceId) {
-                _uiWorkspace?.startSession(ws.workspaceId, {
-                    prompt, whenDraftExists: 'replace',
-                });
-                return;
-            }
-        } catch (e) {
-            console.warn('[sup] workspace init failed', e);
-        }
-        _uiWorkspace?.startSession(undefined, {
-            prompt, whenDraftExists: 'replace',
-        });
-    };
+    const askAgent = () => openAgentSession([
+        '请帮我起草督办任务的进展填报。步骤：',
+        `1. 用 sup_task_detail 工具读取任务 id=${report.task_id} 的详情和历次进展；`,
+        '2. 根据上面的材料起草本期进展（完成情况/进展说明/进度百分比/延期说明）；',
+        `3. 用 sup_report_draft 工具把草稿写进填报 id=${report.id}（report_id=${report.id}）。`,
+        '写好后告诉我，我会回督办页面检查后自己提交——不要替我提交。',
+    ].join('\n'));
     const [err, setErr] = useState(null);
     const [busy, setBusy] = useState(false);
     const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
@@ -1878,10 +1879,14 @@ function ChartsSection({ t, tasks }) {
 
 const MR_STATUS = {
     draft: '未开始', editing: '编辑中', submitted: '已提交',
+    rejected: '已退回',
 };
 
-function MReportPanel({ me, t, onOpen }) {
+function MReportPanel({ me, t, cats, onOpen }) {
     const [items, setItems] = useState(null);
+    const [tpls, setTpls] = useState([]);
+    const [tplId, setTplId] = useState('');
+    const [tplOpen, setTplOpen] = useState(false);
     const [month, setMonth] = useState(() => {
         const d = new Date();
         return `${d.getFullYear()}-${String(d.getMonth() + 1)
@@ -1890,8 +1895,12 @@ function MReportPanel({ me, t, onOpen }) {
     const load = () => {
         api('/mreports')
             .then((b) => setItems(b.items)).catch(() => setItems([]));
+        if (me?.inspector) {
+            api('/mreport/templates')
+                .then((b) => setTpls(b.templates)).catch(() => {});
+        }
     };
-    useEffect(load, []);
+    useEffect(load, [me?.inspector]);
     if (!items || (!me?.inspector && !items.length)) return null;
     return (
         <div data-testid="sup-mreports" style={{ margin: '8px 0' }}>
@@ -1901,11 +1910,25 @@ function MReportPanel({ me, t, onOpen }) {
                     <input style={{ ...ST.input, width: 110 }}
                         data-testid="sup-mr-month" value={month}
                         onChange={(e) => setMonth(e.target.value)} />
+                    <select style={{ ...ST.input, width: 140 }}
+                        data-testid="sup-mr-tpl" value={tplId}
+                        onChange={(e) => setTplId(e.target.value)}>
+                        <option value="">{t('mrTplDefault')}</option>
+                        {tpls.filter((tp) => tp.enabled).map((tp) => (
+                            <option key={tp.id} value={tp.id}>{tp.name}</option>
+                        ))}
+                    </select>
                     <button style={ST.btn} data-testid="sup-mr-issue"
                         onClick={() => api('/mreport/issues', {
                             method: 'POST',
-                            body: JSON.stringify({ month }),
+                            body: JSON.stringify({
+                                month,
+                                template_id: tplId ? Number(tplId) : undefined,
+                            }),
                         }).then(load).catch(() => {})}>{t('mrIssue')}</button>
+                    <button style={{ ...ST.btn, marginLeft: 6 }}
+                        data-testid="sup-mr-tpl-admin"
+                        onClick={() => setTplOpen(true)}>{t('mrTplAdmin')}</button>
                 </span>
             )}
             {items.map((m) => (
@@ -1919,6 +1942,175 @@ function MReportPanel({ me, t, onOpen }) {
                         onClick={() => onOpen(m.id)}>{t('mrOpen')}</button>
                 </div>
             ))}
+            {tplOpen && (
+                <MRTemplateDrawer t={t} cats={cats}
+                    onClose={() => { setTplOpen(false); load(); }} />
+            )}
+        </div>
+    );
+}
+
+function MRTemplateDrawer({ t, cats, onClose }) {
+    const [items, setItems] = useState(null);
+    const [edit, setEdit] = useState(null);
+    const [err, setErr] = useState(null);
+    const load = () => api('/mreport/templates')
+        .then((b) => setItems(b.templates)).catch(() => setItems([]));
+    useEffect(load, []);
+    const startEdit = (tp) => setEdit(tp ? {
+        id: tp.id,
+        name: tp.name,
+        secs: (tp.config?.sections || []).join('\n'),
+        tbls: (tp.config?.tables || []).map((tb) => ({
+            name: tb.name || '',
+            cols: (tb.columns || []).join(','),
+            cats: tb.categories || [],
+        })),
+    } : {
+        name: '',
+        secs: '上月工作开展情况\n存在的问题\n需要协调的事项\n本月工作计划',
+        tbls: [{
+            name: '年度重点工作开展情况表',
+            cols: '任务内容,牵头领导,责任部门,工作进展,完成时限,完成状态',
+            cats: [],
+        }],
+    });
+    const toCfg = () => ({
+        sections: edit.secs.split('\n').map((x) => x.trim())
+            .filter(Boolean),
+        tables: edit.tbls.map((tb) => ({
+            name: tb.name.trim(),
+            columns: tb.cols.split(/[,，]/).map((x) => x.trim())
+                .filter(Boolean),
+            ...(tb.cats.length ? { categories: tb.cats } : {}),
+        })),
+    });
+    const save = () => api(
+        edit.id ? `/mreport/templates/${edit.id}` : '/mreport/templates',
+        {
+            method: edit.id ? 'PUT' : 'POST',
+            body: JSON.stringify({ name: edit.name, config: toCfg() }),
+        }).then(() => { setEdit(null); load(); })
+        .catch((e) => setErr(e.message));
+    const del = (id) => api(`/mreport/templates/${id}`, { method: 'DELETE' })
+        .then(load).catch((e) => setErr(e.message));
+    const toggle = (tp) => api(`/mreport/templates/${tp.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ enabled: !tp.enabled }),
+    }).then(load).catch(() => {});
+    const setTbl = (i, patch) => setEdit({
+        ...edit,
+        tbls: edit.tbls.map((tb, j) => (j === i ? { ...tb, ...patch } : tb)),
+    });
+    return (
+        <div style={ST.drawer} data-testid="sup-mr-tpl-drawer">
+            <h3>{t('mrTplAdmin')}</h3>
+            {!edit && (
+                <button style={ST.btn} data-testid="sup-mr-tpl-new"
+                    onClick={() => startEdit(null)}>{t('mrTplNew')}</button>
+            )}
+            {(items || []).map((tp) => (
+                <div key={tp.id} data-testid={`sup-mr-tpl-${tp.id}`}
+                    style={{ fontSize: 12, marginTop: 6 }}>
+                    {tp.name}
+                    {!tp.enabled && `（${t('mrTplDisabled')}）`}
+                    <button style={{ ...ST.btn, marginLeft: 6,
+                        padding: '0 8px' }}
+                        data-testid={`sup-mr-tpl-edit-${tp.id}`}
+                        onClick={() => startEdit(tp)}>{t('edit')}</button>
+                    <button style={{ ...ST.btn, marginLeft: 4,
+                        padding: '0 8px' }}
+                        data-testid={`sup-mr-tpl-toggle-${tp.id}`}
+                        onClick={() => toggle(tp)}>
+                        {tp.enabled ? t('mrTplDisable') : t('mrTplEnable')}
+                    </button>
+                    <button style={{ ...ST.btn, marginLeft: 4,
+                        padding: '0 8px' }}
+                        data-testid={`sup-mr-tpl-del-${tp.id}`}
+                        onClick={() => del(tp.id)}>{t('mrTplDel')}</button>
+                </div>
+            ))}
+            {edit && (
+                <div data-testid="sup-mr-tpl-form" style={{ marginTop: 10 }}>
+                    <div><b>{t('mrTplName')}</b></div>
+                    <input style={{ ...ST.input, width: '100%' }}
+                        data-testid="sup-mr-tpl-name" value={edit.name}
+                        onChange={(e) => setEdit(
+                            { ...edit, name: e.target.value })} />
+                    <div style={{ marginTop: 6 }}><b>{t('mrTplSecs')}</b></div>
+                    <textarea style={{ ...ST.input, width: '100%',
+                        minHeight: 80 }}
+                        data-testid="sup-mr-tpl-secs" value={edit.secs}
+                        onChange={(e) => setEdit(
+                            { ...edit, secs: e.target.value })} />
+                    {edit.tbls.map((tb, i) => (
+                        <div key={i} style={{ marginTop: 8, padding: 6,
+                            border: '1px solid var(--border,#ddd)',
+                            borderRadius: 6 }}>
+                            <div><b>{t('mrTplTable')}</b></div>
+                            <input style={{ ...ST.input, width: '100%' }}
+                                data-testid={`sup-mr-tbl-name-${i}`}
+                                value={tb.name}
+                                onChange={(e) => setTbl(i,
+                                    { name: e.target.value })} />
+                            <div style={{ marginTop: 4 }}>
+                                <b>{t('mrTplCols')}</b>
+                            </div>
+                            <input style={{ ...ST.input, width: '100%' }}
+                                data-testid={`sup-mr-tbl-cols-${i}`}
+                                value={tb.cols}
+                                onChange={(e) => setTbl(i,
+                                    { cols: e.target.value })} />
+                            {(cats || []).length > 0 && (
+                                <div style={{ marginTop: 4 }}>
+                                    <b>{t('mrTplCats')}</b>
+                                    {(cats || []).map((c) => (
+                                        <label key={c.id}
+                                            style={{ marginRight: 8,
+                                                fontSize: 12 }}>
+                                            <input type="checkbox"
+                                                data-testid={
+                                                    `sup-mr-tbl-cat-${i}-${c.id}`}
+                                                checked={tb.cats.includes(c.id)}
+                                                onChange={(e) => setTbl(i, {
+                                                    cats: e.target.checked
+                                                        ? [...tb.cats, c.id]
+                                                        : tb.cats.filter(
+                                                            (x) => x !== c.id),
+                                                })} />{c.name}
+                                        </label>
+                                    ))}
+                                </div>
+                            )}
+                            <button style={{ ...ST.btn, marginTop: 4 }}
+                                data-testid={`sup-mr-tbl-rm-${i}`}
+                                onClick={() => setEdit({
+                                    ...edit,
+                                    tbls: edit.tbls.filter(
+                                        (_, j) => j !== i),
+                                })}>{t('mrTplRmTable')}</button>
+                        </div>
+                    ))}
+                    <button style={{ ...ST.btn, marginTop: 6 }}
+                        data-testid="sup-mr-tbl-add"
+                        onClick={() => setEdit({
+                            ...edit,
+                            tbls: [...edit.tbls,
+                                { name: '', cols: '', cats: [] }],
+                        })}>{t('mrTplAddTable')}</button>
+                    <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
+                        <button style={ST.btnPrimary}
+                            data-testid="sup-mr-tpl-save"
+                            onClick={save}>{t('save')}</button>
+                        <button style={ST.btn}
+                            onClick={() => setEdit(null)}>{t('cancel')}</button>
+                    </div>
+                </div>
+            )}
+            <div style={{ marginTop: 10 }}>
+                <button style={ST.btn} onClick={onClose}>{t('close')}</button>
+            </div>
+            {err && <div style={{ color: '#cf222e', fontSize: 12 }}>{err}</div>}
         </div>
     );
 }
@@ -1952,19 +2144,13 @@ function MReportDrawer({ rid, me, t, onClose }) {
         method: 'POST',
         body: JSON.stringify({ action }),
     }).then(load).catch((e) => setErr(e.message));
-    const draftByAgent = () => {
-        if (!_uiWorkspace) return;
-        _uiWorkspace.startSession(undefined, {
-            prompt: [
-                '请帮我起草本月部门督办月报正文。步骤：',
-                '1. 用 sup_tasks / sup_task_detail 读取本部门当月任务进展；',
-                `2. 按章节起草正文（${Object.keys(sections).join('、')}）；`,
-                `3. 调平台接口把草稿写进月报：POST /api/supervision/mreports/${rid}/draft，body 为 {"sections":{"章节名":"正文"}}。`,
-                '写好后告诉我，我会在页面检查后提交——不要替我提交。',
-            ].join('\n'),
-            whenDraftExists: 'replace',
-        });
-    };
+    const draftByAgent = () => openAgentSession([
+        '请帮我起草本月部门督办月报正文。步骤：',
+        '1. 用 sup_tasks / sup_task_detail 读取本部门当月任务进展；',
+        `2. 按章节起草正文（${Object.keys(sections).join('、')}）；`,
+        `3. 用 sup_mreport_draft 工具把草稿写进月报（mreport_id=${rid}，sections 为 {"章节名":"正文"}）。首章开头统计句由平台直算，草稿里不用写。`,
+        '写好后告诉我，我会在页面检查后提交——不要替我提交。',
+    ].join('\n'));
     const planToTasks = () => {
         const plan = (sections['本月工作计划'] || '')
             .split('\n').map((x) => x.trim()).filter(Boolean);
@@ -1996,18 +2182,32 @@ function MReportDrawer({ rid, me, t, onClose }) {
                     )}
                 </>
             )}
-            {Object.keys(sections).map((sec) => (
-                <div key={sec} style={{ marginTop: 8 }}>
-                    <b>{sec}</b>
-                    <textarea style={{ ...ST.input, width: '100%',
-                        minHeight: 60 }}
-                        data-testid={`sup-mr-sec-${sec}`}
-                        value={sections[sec] || ''}
-                        readOnly={d.editor !== me?.username}
-                        onChange={(e) => setSections(
-                            { ...sections, [sec]: e.target.value })} />
-                </div>
-            ))}
+            {Object.keys(sections).map((sec) => {
+                const first = (d.section_order || [])[0];
+                const v = sections[sec] || '';
+                const body = sec === first && d.stats
+                    && v.startsWith(d.stats)
+                    ? v.slice(d.stats.length).replace(/^\n+/, '')
+                    : v;
+                return (
+                    <div key={sec} style={{ marginTop: 8 }}>
+                        <b>{sec}</b>
+                        {sec === first && d.stats && (
+                            <div data-testid="sup-mr-stats"
+                                style={{ fontSize: 12,
+                                    color: 'var(--fg-muted,#666)',
+                                    margin: '2px 0' }}>{d.stats}</div>
+                        )}
+                        <textarea style={{ ...ST.input, width: '100%',
+                            minHeight: 60 }}
+                            data-testid={`sup-mr-sec-${sec}`}
+                            value={body}
+                            readOnly={d.editor !== me?.username}
+                            onChange={(e) => setSections(
+                                { ...sections, [sec]: e.target.value })} />
+                    </div>
+                );
+            })}
             {tables.map((tb, ti) => (
                 <div key={ti} style={{ marginTop: 8, overflowX: 'auto' }}>
                     <b>{tb.name}</b>
@@ -2040,7 +2240,8 @@ function MReportDrawer({ rid, me, t, onClose }) {
                 </div>
             ))}
             <div style={{ marginTop: 10, display: 'flex', gap: 8 }}>
-                {d.status !== 'submitted' && mine && (
+                {d.status !== 'submitted' && (me?.inspector
+                    || (me?.dept_head_of || []).includes(d.dept_id)) && (
                     <button style={ST.btnPrimary} data-testid="sup-mr-submit"
                         onClick={() => submit('submit')}>{t('mrSubmit')}</button>
                 )}
@@ -2048,7 +2249,7 @@ function MReportDrawer({ rid, me, t, onClose }) {
                     <button style={ST.btn} data-testid="sup-mr-reject"
                         onClick={() => submit('reject')}>{t('mrReject')}</button>
                 )}
-                {me?.inspector && (
+                {mine && d.status !== 'submitted' && (
                     <button style={ST.btn} data-testid="sup-mr-plan"
                         onClick={planToTasks}>{t('mrPlan')}</button>
                 )}
@@ -2180,7 +2381,7 @@ function Panel({ t }) {
                     style={{ color: '#cf222e', fontSize: 12,
                              marginBottom: 8 }}>{err}</div>
             )}
-            <MReportPanel me={me} t={t} onOpen={setMrOpen} />
+            <MReportPanel me={me} t={t} cats={cats} onOpen={setMrOpen} />
             {mrOpen && (
                 <MReportDrawer rid={mrOpen} me={me} t={t}
                     onClose={() => setMrOpen(null)} />
@@ -2759,6 +2960,15 @@ export function apply(ctx) {
             submitChange: '提交变更申请', newCriteria: '新完成标准',
             newDeadline: '新完成时限', changeReason: '申请理由',
             changeHistory: '变更记录', rejectReason: '退回意见',
+            mrTplDefault: '默认模板', mrTplAdmin: '模板维护',
+            mrTplNew: '新建模板', mrTplDisabled: '已停用',
+            mrTplDisable: '停用', mrTplEnable: '启用',
+            mrTplDel: '删除', mrTplName: '模板名',
+            mrTplSecs: '章节（每行一个）',
+            mrTplTable: '附表名',
+            mrTplCols: '列名（逗号分隔）',
+            mrTplCats: '限定类别（不选=全部）',
+            mrTplAddTable: '加附表', mrTplRmTable: '删此表',
         },
         en: {
             panel: 'Supervision', loading: 'Loading…', createTask: 'New task',
@@ -2838,6 +3048,16 @@ export function apply(ctx) {
             submitChange: 'Request change', newCriteria: 'New criteria',
             newDeadline: 'New deadline', changeReason: 'Reason',
             changeHistory: 'Change history', rejectReason: 'Rejection',
+            mrTplDefault: 'Default template',
+            mrTplAdmin: 'Templates', mrTplNew: 'New template',
+            mrTplDisabled: 'disabled', mrTplDisable: 'Disable',
+            mrTplEnable: 'Enable', mrTplDel: 'Delete',
+            mrTplName: 'Template name',
+            mrTplSecs: 'Sections (one per line)',
+            mrTplTable: 'Table name',
+            mrTplCols: 'Columns (comma-separated)',
+            mrTplCats: 'Limit categories (none = all)',
+            mrTplAddTable: 'Add table', mrTplRmTable: 'Remove table',
         },
     });
     const t = ctx.locale.bind(NS);
