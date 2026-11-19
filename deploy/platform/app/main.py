@@ -1738,8 +1738,14 @@ def sup_create_task(request: Request, body: dict):
                     403,
                 )
             # 主要负责人只能取部门配置——申报人不得覆盖成
-            # 自己再自批 included=false
+            # 自己再自批 included=false；同理三类部门角色和
+            # 下达领导全部按部门/组织带出，不采用 body 值，
+            # 防止申报人借可见角色把任务暴露给任意用户
             fields["principal"] = org["principal"]
+            fields["lead_leader"] = roles.get("leader")
+            fields["dept_admin"] = roles.get("admin")
+            fields["dept_head"] = roles.get("head")
+            fields["issue_leader"] = ""
             fields["self_declared"] = True
         elif "manual" not in (cat_cfg.get("sources") or []):
             return JSONResponse(

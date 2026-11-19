@@ -3075,7 +3075,7 @@ function CreateDrawer({ t, categories, onClose, onCreated, me, deptNames: deptNa
       " ",
       d.name
     ] }, d.id)) }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("issueLeader"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.issue_leader, onChange: set("issue_leader") }) }),
+    !declaring && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("issueLeader"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.issue_leader, onChange: set("issue_leader") }) }),
     !declaring && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("principal"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.principal, onChange: set("principal") }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("deadline"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "date", style: ST.input, value: form.deadline, onChange: set("deadline") }) }),
     show("\u5B8C\u6210\u60C5\u51B5") && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("progress") + star("\u5B8C\u6210\u60C5\u51B5"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.progress, onChange: set("progress"), "data-testid": "sup-create-progress" }) }),
