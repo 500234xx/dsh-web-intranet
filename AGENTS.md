@@ -10,6 +10,10 @@ Development in this repo follows the Matt Pocock flow: the maintainer is intervi
 
 Issues and specs live as GitHub issues on this repo. See `docs/agents/issue-tracker.md`.
 
+### Review
+
+PR review and pre-delivery self-review share one bar in `docs/agents/review.md`: spec coverage, coding standards, and a real-browser product walkthrough of every UI/interaction change with screenshots.
+
 ### Triage labels
 
 Canonical five-role vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
