@@ -13,7 +13,11 @@
 
 ### Issue tracker
 
-Issues and specs live as GitHub issues on this repo. See `docs/agents/issue-tracker.md`.
+Issues and tickets live as GitHub issues on this repo. See `docs/agents/issue-tracker.md`.
+
+### Specs
+
+Living specs are repo files under `docs/specs/`, published and evolved via PR. See `docs/agents/spec.md`.
 
 ### Triage labels
 

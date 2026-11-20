@@ -1,6 +1,6 @@
 # Issue tracker: GitHub
 
-Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all operations.
+Issues and tickets for this repo live as GitHub issues. Use the `gh` CLI for all operations. **Specs do not live as issues**: they are files under `docs/specs/`, published and updated via PR. See `docs/agents/spec.md`.
 
 ## Conventions
 
@@ -9,7 +9,7 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 - **List issues**: `gh issue list --state open --json number,title,body,labels,comments --jq '[.[] | {number, title, body, labels: [.labels[].name], comments: [.comments[].body]}]'` with appropriate `--label` and `--state` filters.
 - **Make an issue a sub-issue of a parent**: `gh issue create --parent <parent> ...`, or `gh issue edit <parent> --add-sub-issue <child>` afterwards (`gh` 2.94+). Older `gh`: `gh api --method POST repos/<owner>/<repo>/issues/<parent>/sub_issues -F sub_issue_id=<child-db-id>` (database id, as in **Blocking** below). Without sub-issues, put `Part of #<parent>` at the top of the child body.
 - **Blocking**: GitHub's **native issue dependencies**, the canonical, UI-visible representation. Add an edge with `gh issue create --blocked-by <n>,<n> ...` or `gh issue edit <child> --add-blocked-by <blocker>` (`gh` 2.94+). Older `gh`: `gh api --method POST repos/<owner>/<repo>/issues/<child>/dependencies/blocked_by -F issue_id=<blocker-db-id>`, where `<blocker-db-id>` is the blocker's numeric **database id** (`gh api repos/<owner>/<repo>/issues/<n> --jq .id`, _not_ the `#number` or `node_id`). Where dependencies aren't available, fall back to a `Blocked by: #<n>, #<n>` line at the top of the child body. A ticket is unblocked when every blocker is closed.
-- **Traceability chain**: tickets are sub-issues of their spec (`## Parent` in body plus native sub-issue); spec bodies carry a `## 票` index (ticket → PR → status), refreshed when PRs land; implementation PRs carry `Closes #<ticket>` so the issue's Development panel and auto-close work.
+- **Traceability chain**: tickets link their spec via a `Spec: #<spec-pr>` line at the top of the body; ticket bodies carry a `## 票` index line back to sibling tickets where useful; implementation PRs carry `Closes #<ticket>` so the issue's Development panel and auto-close work. Legacy spec issues (pre-`docs/specs/`) keep their sub-issue chains unchanged.
 - **Count open blockers**: `gh api repos/<owner>/<repo>/issues/<n> --jq .issue_dependencies_summary.blocked_by` (open blockers only; 0 means startable). `gh issue view <n> --json blockedBy` also lists closed blockers, so filter it: `--jq '[.blockedBy.nodes[] | select(.state == "OPEN")] | length'`.
 - **Comment on an issue**: `gh issue comment <number> --body "..."`
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
@@ -33,7 +33,8 @@ GitHub shares one number space across issues and PRs, so a bare `#42` may be eit
 
 ## When a skill says "publish to the issue tracker"
 
-Create a GitHub issue.
+- **A ticket, question, or work item**: create a GitHub issue.
+- **A spec** (`/to-spec` output): do not create an issue. Write `docs/specs/<name>.md` on a branch and open a spec PR titled `Spec: <name>` labelled `ready-for-human`. See `docs/agents/spec.md`.
 
 ## When a skill says "fetch the relevant ticket"
 
