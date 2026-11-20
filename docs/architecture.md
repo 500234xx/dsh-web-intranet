@@ -212,8 +212,8 @@ flowchart LR
         FP["front-proxy :8888"]
         DSH["dsh web :3080"]
         PLUGS["插件: supervision/nav/browser/…"]
-        CHROME["Chromium + Xvfb + noVNC"]
-        MCP["Playwright MCP :8931"]
+        CHROME["Chromium + Xvfb + noVNC（按需拉起）"]
+        MCP["Playwright MCP :8931（gate 门面）"]
         AW["audit-watch.mjs"]
         JSP["standaloneproxy :8889"]
     end

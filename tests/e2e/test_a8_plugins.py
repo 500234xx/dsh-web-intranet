@@ -11,6 +11,7 @@
 import json
 import re
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -183,11 +184,27 @@ def test_plugin_content_change_reinstalls(stack):
         docker("restart", f"dsh-web-{ADMIN}")
 
 
+def _keepalive(s, username, stop):
+    """长 exec 期间轮询实例页顶住闲置回收——代理流量算 last_activity。"""
+    while not stop.is_set():
+        try:
+            s.get(f"{ORIGIN}/user/{username}/", timeout=10)
+        except requests.RequestException:
+            pass
+        stop.wait(20)
+
+
 def test_empty_plugin_list_uninstalls(stack):
     """名单显式置空（DSH_PLUGINS=）= 不预装且按记录卸载全部——
     默认值只在未设置时生效，空名单不能回退成样例默认。"""
     s, _ = login(ADMIN, ADMIN_PW)
     _open_dsh(s, ADMIN)
+    # 四个插件逐个 dsh plugin remove 超过闲置回收窗（60s），
+    # exec 期间要轮询实例页防容器被 culler 收走
+    stop = threading.Event()
+    ka = threading.Thread(
+        target=_keepalive, args=(s, ADMIN, stop), daemon=True)
+    ka.start()
     try:
         # 在容器内以空名单直接跑预装脚本（等价于下次启动的效果；
         # exec 环境没有 start.sh 的 DSH_HOME/HOME，显式带上——pnpm
@@ -205,8 +222,12 @@ def test_empty_plugin_list_uninstalls(stack):
         assert "dsh-web-sample" not in out, "安装记录没清掉"
     finally:
         # 恢复：按默认名单重装，避免影响同栈其他用例
-        docker("exec", "-u", "dsh", f"dsh-web-{ADMIN}", "env",
-               "DSH_PLUGINS=dsh-web-sample dsh-web-supervision",
-               "DSH_HOME=/home/dsh/.dsh",
-               "HOME=/home/dsh",
-               "sh", "/opt/dsh-web/preinstall-plugins.sh")
+        try:
+            docker("exec", "-u", "dsh", f"dsh-web-{ADMIN}", "env",
+                   "DSH_PLUGINS=dsh-web-sample dsh-web-supervision",
+                   "DSH_HOME=/home/dsh/.dsh",
+                   "HOME=/home/dsh",
+                   "sh", "/opt/dsh-web/preinstall-plugins.sh")
+        finally:
+            stop.set()
+            ka.join(timeout=5)

@@ -144,9 +144,9 @@ fi
 # 只记新出现的命令和网址，不回放旧会话，也不上传对话原文。
 node /opt/dsh-web/audit-watch.mjs >/tmp/audit-watch.log 2>&1 &
 
-# 浏览器画面和 Playwright MCP（失败不挡住 DSH）
-# 浏览器在后台起。等 Chromium 会拖过 hub 的 30 秒就绪时限。
-sh /opt/dsh-web/browser-start.sh >/tmp/dsh-browser-boot.log 2>&1 &
+# 社区浏览器按需拉起：gate 占住 6080/9222/8931 门面端口，
+# 首个连接才跑 browser-start.sh（Chrome+Xvfb 空转约 600MiB，不常驻）。
+node /opt/dsh-web/browser-gate.mjs >/tmp/dsh-browser-gate.log 2>&1 &
 
 # 1. 起 DSH：只监听容器内 127.0.0.1
 # --patch 是 dsh 启动器参数，必须放在 web 之后、app 参数之前才会被解析

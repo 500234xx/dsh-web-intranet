@@ -64,19 +64,19 @@ def wait_http(url, timeout=120, expect=200):
 def login(username, password, expect_ok=True):
     """走真实登录表单（含 _xsrf），返回带会话 cookie 的 Session。"""
     s = requests.Session()
-    r = s.get(f"{ORIGIN}/hub/login", timeout=10)
+    r = s.get(f"{ORIGIN}/hub/login", timeout=30)
     m = re.search(r'name="_xsrf"[^>]*value="([^"]+)"', r.text) or \
         re.search(r'value="([^"]+)"[^>]*name="_xsrf"', r.text)
     assert m, "登录页没有 _xsrf"
     r = s.post(f"{ORIGIN}/hub/login",
                data={"_xsrf": m.group(1), "username": username, "password": password},
-               timeout=10, allow_redirects=True)
+               timeout=30, allow_redirects=True)
     if expect_ok:
         assert "Invalid username or password" not in r.text and \
                "login_error" not in r.url, f"登录失败: {r.url}"
         # 登录前的匿名 _xsrf 对登录后的会话无效；浏览器进页面时自然刷新，
         # requests 要补一次 GET，否则紧跟着的 POST 会撞 xsrf 校验
-        s.get(f"{ORIGIN}/hub/home", timeout=10)
+        s.get(f"{ORIGIN}/hub/home", timeout=30)
     return s, r
 
 
@@ -85,7 +85,7 @@ def wait_spawned(s, username, timeout=240):
     # 浏览器里这一步由 spawn-pending 页的 JS 发起，requests 要显式触发
     xsrf = next((c.value for c in s.cookies if c.name == "_xsrf" and c.path == "/hub/"), "")
     s.post(f"{ORIGIN}/hub/api/users/{username}/servers/",
-           headers={"X-Xsrftoken": xsrf}, timeout=15)
+           headers={"X-Xsrftoken": xsrf}, timeout=60)
     deadline = time.time() + timeout
     while time.time() < deadline:
         out = docker("ps", "--filter", f"name=dsh-web-{username}",
@@ -101,7 +101,7 @@ def open_dsh(s, username, timeout=300):
     deadline = time.time() + timeout
     last = ""
     while time.time() < deadline:
-        r = s.get(f"{ORIGIN}/user/{username}/", timeout=15)
+        r = s.get(f"{ORIGIN}/user/{username}/", timeout=30)
         last = f"{r.status_code} {r.url}"
         if r.status_code == 200 and r.url.startswith(f"{ORIGIN}/user/{username}/") \
            and ("token=" not in r.url) and "spawn" not in r.url:

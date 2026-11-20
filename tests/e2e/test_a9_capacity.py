@@ -45,9 +45,10 @@ def _spawn_one(name):
 
 
 def _keepalive(sessions, stop):
-    """页面开着的等效行为：周期取 /user/<u>/ 让 CHP 记 last_activity。"""
+    """页面开着的等效行为：周期取 /user/<u>/ 让 CHP 记 last_activity。
+    sessions 表在拉起阶段边拉边加，每轮取快照遍历。"""
     while not stop.is_set():
-        for name, s in sessions.items():
+        for name, s in list(sessions.items()):
             try:
                 s.get(f"{ORIGIN}/user/{name}/", timeout=10)
             except requests.RequestException:
@@ -77,6 +78,12 @@ def capacity(stack):  # noqa: F811
         assert r.status_code == 200, f"建号 {name} 失败: {r.status_code}"
 
     sessions, spawn_secs, failures = {}, {}, []
+    # 拉起风暴可能拖过闲置回收窗：keepalive 从拉起阶段就开始，
+    # 先起好的实例不会等全量就绪期间被回收
+    ka_stop = threading.Event()
+    ka = threading.Thread(
+        target=_keepalive, args=(sessions, ka_stop), daemon=True)
+    ka.start()
     with cf.ThreadPoolExecutor(max_workers=SPAWN_WORKERS) as pool:
         fut = {pool.submit(_spawn_one, n): n for n in NAMES}
         for f in cf.as_completed(fut):
@@ -88,11 +95,16 @@ def capacity(stack):  # noqa: F811
             else:
                 sessions[name], spawn_secs[name] = s, secs
     if failures:
+        ka_stop.set()
+        ka.join(timeout=5)
         raise AssertionError(f"拉起失败的实例: {failures}")
 
-    yield {"sessions": sessions, "spawn_secs": spawn_secs}
+    yield {"sessions": sessions, "spawn_secs": spawn_secs,
+           "_ka_stop": ka_stop}
 
-    # 收尾：把容量测试的实例停掉，别占着内存
+    # 收尾：停保活、把容量测试的实例停掉，别占着内存
+    ka_stop.set()
+    ka.join(timeout=5)
     for name in sessions:
         subprocess.run(["docker", "rm", "-f", f"dsh-web-{name}"],
                        capture_output=True)
@@ -102,35 +114,27 @@ def test_capacity_online_and_chatting(capacity):
     sessions = capacity["sessions"]
     assert len(sessions) == USERS, f"在线实例数 {len(sessions)} != {USERS}"
 
-    # 页面开着的模拟 + 并发对话
-    stop = threading.Event()
-    ka = threading.Thread(
-        target=_keepalive, args=(sessions, stop), daemon=True)
-    ka.start()
+    # 保活由 capacity 夹具在拉起阶段就挂着；这里只跑并发对话
+    chatters = sorted(sessions)[:CHATTERS]
+    t0 = time.time()
     chat_results = {}
-    try:
-        chatters = sorted(sessions)[:CHATTERS]
-        t0 = time.time()
-        with cf.ThreadPoolExecutor(max_workers=CHATTERS) as pool:
-            fut = {
-                pool.submit(_dsh_headless, n, "用一句话打个招呼"): n
-                for n in chatters
-            }
-            for f in cf.as_completed(fut):
-                name = fut[f]
-                try:
-                    r = f.result()
-                except Exception as e:
-                    chat_results[name] = f"exception: {e}"
-                else:
-                    chat_results[name] = (
-                        "ok" if r.returncode == 0 and "假模型" in r.stdout
-                        else f"rc={r.returncode} {r.stdout[-200:]} {r.stderr[-200:]}"
-                    )
-        chat_secs = time.time() - t0
-    finally:
-        stop.set()
-        ka.join(timeout=5)
+    with cf.ThreadPoolExecutor(max_workers=CHATTERS) as pool:
+        fut = {
+            pool.submit(_dsh_headless, n, "用一句话打个招呼"): n
+            for n in chatters
+        }
+        for f in cf.as_completed(fut):
+            name = fut[f]
+            try:
+                r = f.result()
+            except Exception as e:
+                chat_results[name] = f"exception: {e}"
+            else:
+                chat_results[name] = (
+                    "ok" if r.returncode == 0 and "假模型" in r.stdout
+                    else f"rc={r.returncode} {r.stdout[-200:]} {r.stderr[-200:]}"
+                )
+    chat_secs = time.time() - t0
 
     stats = _stats()
     inst_stats = {n: stats.get(f"dsh-web-{n}") for n in sessions}

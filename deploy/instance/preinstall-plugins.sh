@@ -21,10 +21,12 @@ for _pkg in $KEEP_PLUGINS; do
         continue
     fi
     _installed="$DSH_HOME/profiles/web/node_modules/${_pkg}"
-    if [ -d "$_installed" ] && grep -qxF "$_pkg" "$PLUGIN_LIST"; then
-        # 已经装过就直接覆盖文件。再走 dsh plugin add 会在已有 profile 上卡住，
-        # 实例就过不了 hub 的就绪时限。
+    if grep -q "\"${_pkg}\"" "$DSH_HOME/profiles/web/package.json" 2>/dev/null; then
+        # profile 已声明依赖（预装或市场装的都算）就直接覆盖文件——
+        # 再走 dsh plugin add 会在已有 profile 上卡住，实例过不了就绪时限。
+        mkdir -p "$_installed"
         cp -a "$_d/." "$_installed/"
+        grep -qxF "$_pkg" "$PLUGIN_LIST" || echo "$_pkg" >> "$PLUGIN_LIST"
     else
         echo "[dsh-web] 安装预装插件 ${_pkg}"
         if dsh plugin --profile web add -w "file://${_d}/"; then

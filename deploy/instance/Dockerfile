@@ -17,7 +17,7 @@ RUN npm install -g @deepseek-ai/dsh@0.2.2-rc.2
 RUN npm install -g pnpm@9.15.9 http-proxy@1.18.1 @playwright/mcp@0.0.86 \
     && npx --yes playwright install --with-deps chromium
 
-COPY start.sh preinstall-plugins.sh admin-patch.mjs browser-start.sh front-proxy.cjs playwright-mcp.json patch-sidebar-browser.py patch-plugin-catalog.py patch-entry-menu.py dsh-web-activity.mjs dsh-web-recover.mjs dsh-web-branding.mjs dsh-web-mcp.mjs audit-watch.mjs /opt/dsh-web/
+COPY start.sh preinstall-plugins.sh admin-patch.mjs browser-start.sh browser-gate.mjs front-proxy.cjs playwright-mcp.json patch-sidebar-browser.py patch-plugin-catalog.py patch-entry-menu.py dsh-web-activity.mjs dsh-web-recover.mjs dsh-web-branding.mjs dsh-web-mcp.mjs audit-watch.mjs /opt/dsh-web/
 
 # 预装插件目录：start.sh 把每个子目录 add 进实例的 web profile
 COPY plugins /opt/dsh-plugins/
