@@ -124,6 +124,8 @@ services:
       DSH_ISC_ADMIN_URL: ${DSH_ISC_ADMIN_URL:-}
       DSH_ISC_RECORDS_URL: ${DSH_ISC_RECORDS_URL:-}
       DSH_ISC_ROLE_MAP: ${DSH_ISC_ROLE_MAP:-}
+      # 平台内部角色的种子管理员（逗号分隔）
+      DSH_PLATFORM_ADMINS: ${DSH_PLATFORM_ADMINS:-}
     networks:
       - internal
     depends_on:

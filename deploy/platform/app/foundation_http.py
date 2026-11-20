@@ -8,10 +8,12 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from app import identity
 from app.foundation import (
     INSTANCE_ACTIONS,
+    INTERNAL_ROLES,
     SERVICE_ACTIONS,
     AuditLog,
     IscSyncStore,
     PresetStore,
+    RoleStore,
     access,
     plugins_from_groups,
     profile_from_groups,
@@ -32,6 +34,7 @@ def register_foundation(
     audit = AuditLog(engine)
     presets = PresetStore(engine)
     idp_sync = IscSyncStore(engine)
+    roles = RoleStore(engine)
 
     def _json_error(status, message):
         return JSONResponse({"error": message}, status_code=status)
@@ -228,6 +231,58 @@ def register_foundation(
             return _json_error(403, "service token required")
         return {"groups": groups_of(username)}
 
+    def _guard_admin(request: Request):
+        name, source = identify(request)
+        if not name:
+            return None, _json_error(401, "login required")
+        if "intranet-admin" not in roles_of(name):
+            return None, _json_error(403, "forbidden")
+        return name, None
+
+    async def list_roles(request: Request):
+        name, err = _guard_admin(request)
+        if err:
+            return err
+        return {"roles": roles.list(), "kinds": list(INTERNAL_ROLES)}
+
+    async def grant_role(request: Request):
+        name, err = _guard_admin(request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            return _json_error(400, "bad json")
+        try:
+            roles.grant(
+                str((body or {}).get("username") or ""),
+                str((body or {}).get("role") or ""),
+            )
+        except ValueError as exc:
+            return _json_error(400, str(exc))
+        audit.record(name, "permission_change",
+                     str((body or {}).get("username") or ""),
+                     {"grant": str((body or {}).get("role") or "")})
+        return {"ok": True}
+
+    async def revoke_role(request: Request):
+        name, err = _guard_admin(request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            return _json_error(400, "bad json")
+        if not roles.revoke(
+            str((body or {}).get("username") or ""),
+            str((body or {}).get("role") or ""),
+        ):
+            return _json_error(404, "not found")
+        audit.record(name, "permission_change",
+                     str((body or {}).get("username") or ""),
+                     {"revoke": str((body or {}).get("role") or "")})
+        return {"ok": True}
+
     async def foundation_page(request: Request):
         # 管理界面用 Casdoor。这个地址只负责把旧入口送过去。
         name, source = identify(request)
@@ -255,6 +310,15 @@ def register_foundation(
         prefix + "/api/admin/presets/{preset_id}",
         delete_preset,
         methods=["DELETE"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/roles", list_roles, methods=["GET"]
+    )
+    app.add_api_route(
+        prefix + "/api/admin/roles", grant_role, methods=["POST"]
+    )
+    app.add_api_route(
+        prefix + "/api/admin/roles", revoke_role, methods=["DELETE"]
     )
     app.add_api_route(prefix + "/api/idp/sync", post_idp_sync, methods=["POST"])
     app.add_api_route(

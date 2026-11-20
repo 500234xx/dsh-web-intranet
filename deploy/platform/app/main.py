@@ -480,12 +480,16 @@ def _groups_of(username: str) -> list:
     是空的；ISC 时代 hub 没分组、全靠同步表。"""
     from app.foundation import IscSyncStore
 
+    from app.foundation import RoleStore
+
     user = _hub_user(username)
     groups = list(user.get("groups") or []) if user else []
     try:
         groups += IscSyncStore(engine).groups_of(
             username, _isc_role_map()
         )
+        # 我们自己的授权：用户名→内部角色名，直接当组名吐出去
+        groups += RoleStore(engine).roles_of(username)
     except Exception:
         pass
     return groups
@@ -5924,6 +5928,23 @@ for prefix in ("", SERVICE_PATH):
             _seed_hook,
             methods=["POST"],
         )
+
+
+@app.on_event("startup")
+def _seed_internal_roles():
+    """种子管理员：DSH_PLATFORM_ADMINS（逗号分隔用户名）挂上
+    platform-admin，保证至少一个人能进 /ops 分配角色。"""
+    from app.foundation import RoleStore
+
+    names = [
+        n.strip()
+        for n in os.environ.get("DSH_PLATFORM_ADMINS", "").split(",")
+        if n.strip()
+    ]
+    if names:
+        store = RoleStore(engine)
+        store.ensure()
+        store.seed(names)
 
 
 @app.on_event("startup")

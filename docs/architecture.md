@@ -75,12 +75,14 @@ flowchart TB
   自动接上，名字不一致才用 `DSH_ISC_ROLE_MAP` 补对照。
   hub 登录时经 `GET /api/idp/user_groups/{username}`
   （服务令牌）拿组名做角色绑定。
-- **权限模型**：基准组织 + 业务组织单元 + 业务角色/用户组 +
-  分级授权。内部四角色（intranet-admin/preset-admin/
-  audit-reader/plugin-publisher）届时映射到 ISC 业务角色，
-  映射点仍在 hub 登录后的角色翻译，不动。过渡期可用
-  `DSH_ISC_USER_GROUPS`（JSON：`iscAdCode → 组名列表`）
-  手工给用户挂组，仿真联调不用等同步链路。
+- **权限模型**：ISC 只给身份（人、组织树），**不替 DSH 建
+  角色**。"谁在 DSH 里是什么角色"是平台自己的数据：
+  `platform_user_roles` 表 + /ops「内部角色分配」界面维护，
+  组名直吐进契约（platform-admin 等），hub 的
+  `GET /api/idp/user_groups` 拿到后照旧绑角色。
+  种子管理员走 `DSH_PLATFORM_ADMINS` env。若 ISC 后来真推
+  业务角色也兼容：原名透传为组名 + `DSH_ISC_ROLE_MAP`
+  异名对照。过渡期 `DSH_ISC_USER_GROUPS` 手工挂组可兜底。
 - **接入手续**：先填接入申请单 → 权限平台管理员注册应用 →
   颁发 client_id/密钥/加密 key/签名 key + redirect_uri 白名单。
   **正式试用前要定好内网正式入口 URL**，注册后改地址要走变更。
@@ -130,10 +132,10 @@ syncBizRoleOfUser 等），权限平台调它们同步身份授权数据；
    载荷 `{"op": "syncUser", "records": […]}` 照手册报文原样。
    对方只能推 SOAP 就在边缘加个 WSDL 终结点翻成这个 HTTP 调用；
    走 REST 拉取就写个定时拉取的薄脚本。记录字段零翻译。
-6. **对角色名**：让权限平台方建业务角色时直接用内部名
-   （platform-admin / presets / audit-reader / plugin-publisher），
-   零映射自动接上；若对方已用别的名建好了，再填
-   `DSH_ISC_ROLE_MAP={"<ISC业务角色名>":"platform-admin", …}` 补对照。
+6. **分配角色**：`DSH_PLATFORM_ADMINS=<种子管理员用户名>` 重启后
+   该用户进 `/ops` → 「内部角色分配」给其他人授权
+   （platform-admin / presets / audit-reader / plugin-publisher）。
+   角色分配是平台自己的数据，不依赖 ISC 推角色。
 7. **验证**：浏览器登录走 ISC → 进工作区；
    `GET /api/idp/user_groups/<iscAdCode>`（服务令牌）应吐出
    `company|/dept|` 等组名；`/services/platform/ops` 门户显示

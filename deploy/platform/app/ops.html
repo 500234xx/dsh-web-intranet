@@ -55,6 +55,19 @@
  <tbody></tbody></table>
 </section>
 
+<section id="sec-roles" hidden>
+ <h2>内部角色分配</h2>
+ <p class="muted">身份归账号体系管（人是谁、在哪个部门）；这里是平台自己的授权——谁在 DSH 里能干什么。</p>
+ <table id="roles"><thead><tr><th>用户</th><th>角色</th><th>操作</th></tr></thead><tbody></tbody></table>
+ <form id="f-role">
+  <div class="form-row">
+   <label>用户 <input name="username" placeholder="登录名" required></label>
+   <label>角色 <select name="role" id="f-role-kind"></select></label>
+   <button>授权</button>
+  </div>
+ </form>
+</section>
+
 <section id="sec-presets" hidden>
  <h2>预装规则</h2>
  <p class="muted">命中的用户在下次启动实例时自动装上对应插件。公司、部门、层级、名单可以组合填写，也可以只填一项。</p>
@@ -112,12 +125,42 @@ async function load() {
   $('#sec-presets').hidden = !flags.can_preset;
   $('#sec-audit').hidden = !flags.can_audit;
   $('#sec-instances').hidden = !flags.is_admin;
+  $('#sec-roles').hidden = !flags.is_admin;
   $('#link-idp').href = `${BASE}/admin/foundation`;
   $('#link-records').href = `${BASE}/admin/foundation?to=records`;
   if (flags.can_preset) loadPresets();
   if (flags.can_audit) loadAudit();
-  if (flags.is_admin) loadInstances();
+  if (flags.is_admin) { loadInstances(); loadRoles(); }
 }
+
+const ROLE_LABELS = {
+  'platform-admin': '平台管理员',
+  'presets': '预装管理员',
+  'audit-reader': '审计查看',
+  'plugin-publisher': '插件发布',
+};
+
+async function loadRoles() {
+  const r = await api('/admin/roles');
+  if (r.status !== 200) return note(false, '角色分配读取失败：' + JSON.stringify(r.body));
+  const kinds = r.body.kinds || [];
+  $('#f-role-kind').innerHTML = kinds.map(k =>
+    `<option value="${k}">${esc(ROLE_LABELS[k] || k)}</option>`).join('');
+  $('#roles tbody').innerHTML = r.body.roles.map(x => `<tr>
+    <td>${esc(x.username)}</td>
+    <td>${esc(ROLE_LABELS[x.role] || x.role)} <span class="muted">${esc(x.role)}</span></td>
+    <td><button class="role-del" data-u="${esc(x.username)}" data-r="${esc(x.role)}">收回</button></td></tr>`).join('')
+    || '<tr><td colspan="3" class="muted">还没有分配</td></tr>';
+}
+
+$('#f-role').onsubmit = async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const r = await api('/admin/roles', { method: 'POST', body: JSON.stringify({
+    username: f.username.value, role: f.role.value }) });
+  note(r.status === 200, r.status === 200 ? '已授权' : JSON.stringify(r.body));
+  if (r.status === 200) { f.reset(); loadRoles(); }
+};
 
 async function loadInstances() {
   const r = await api('/ops/instances');
@@ -179,6 +222,11 @@ document.addEventListener('click', async (e) => {
   if (b.classList.contains('preset-del')) {
     const r = await api(`/admin/presets/${b.dataset.id}`, { method: 'DELETE' });
     note(r.status === 200, r.status === 200 ? '已删除' : JSON.stringify(r.body)); loadPresets();
+  }
+  if (b.classList.contains('role-del')) {
+    const r = await api('/admin/roles', { method: 'DELETE',
+      body: JSON.stringify({ username: b.dataset.u, role: b.dataset.r }) });
+    note(r.status === 200, r.status === 200 ? '已收回' : JSON.stringify(r.body)); loadRoles();
   }
 });
 load();

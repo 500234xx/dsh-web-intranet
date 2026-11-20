@@ -389,6 +389,84 @@ def _preset_row(row) -> dict:
     }
 
 
+# 平台自己维护的「用户名 → 内部角色」分配。身份归 IdP 管
+# （人是谁、在哪个部门），授权归我们管（在 DSH 里能干什么）——
+# ISC 不会替 DSH 建角色，这张表就是授权的唯一落点。
+INTERNAL_ROLES = ("platform-admin", "presets", "audit-reader",
+                  "plugin-publisher")
+
+
+class RoleStore:
+    """内部角色分配。组名即角色名，直接吐进 groups_of 契约，
+    hub 的 load_roles 照旧绑定成 intranet-admin 等角色。"""
+
+    def __init__(self, engine):
+        self.engine = engine
+
+    def ensure(self) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(text(
+                "CREATE TABLE IF NOT EXISTS platform_user_roles ("
+                " username TEXT NOT NULL,"
+                " role TEXT NOT NULL,"
+                " PRIMARY KEY (username, role))"
+            ))
+
+    def seed(self, usernames) -> None:
+        """启动时把 env 给的种子管理员挂上 platform-admin。"""
+        with self.engine.begin() as conn:
+            for name in usernames:
+                name = str(name).strip()
+                if name:
+                    conn.execute(text(
+                        "INSERT INTO platform_user_roles (username, role)"
+                        " SELECT :u, 'platform-admin'"
+                        " WHERE NOT EXISTS (SELECT 1 FROM"
+                        " platform_user_roles WHERE username=:u"
+                        " AND role='platform-admin')"
+                    ), {"u": name})
+
+    def list(self) -> list:
+        with self.engine.connect() as conn:
+            return [
+                {"username": r.username, "role": r.role}
+                for r in conn.execute(text(
+                    "SELECT username, role FROM platform_user_roles"
+                    " ORDER BY username, role"
+                ))
+            ]
+
+    def grant(self, username: str, role: str) -> None:
+        if role not in INTERNAL_ROLES:
+            raise ValueError(f"未知角色: {role}")
+        username = str(username).strip()
+        if not username:
+            raise ValueError("empty username")
+        with self.engine.begin() as conn:
+            conn.execute(text(
+                "INSERT INTO platform_user_roles (username, role)"
+                " SELECT :u, :r WHERE NOT EXISTS (SELECT 1 FROM"
+                " platform_user_roles WHERE username=:u AND role=:r)"
+            ), {"u": username, "r": role})
+
+    def revoke(self, username: str, role: str) -> bool:
+        with self.engine.begin() as conn:
+            n = conn.execute(text(
+                "DELETE FROM platform_user_roles"
+                " WHERE username=:u AND role=:r"
+            ), {"u": str(username).strip(), "r": role}).rowcount
+        return bool(n)
+
+    def roles_of(self, username: str) -> list:
+        with self.engine.connect() as conn:
+            return [
+                r.role for r in conn.execute(text(
+                    "SELECT role FROM platform_user_roles"
+                    " WHERE username=:u"
+                ), {"u": username})
+            ]
+
+
 class IscSyncStore:
     """ISC 统一权限推送数据的落地表：实体和字段与手册 WSDL 一一对应。
 
