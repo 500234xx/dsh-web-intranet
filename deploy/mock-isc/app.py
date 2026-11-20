@@ -1,0 +1,233 @@
+"""模拟 ISC 统一权限平台：按手册实现 OAuth2 三步 + 同步推送。
+
+只用于开发联调（DSH_IDP=isc 时顶替真 ISC），验证整条链路：
+  authorize（登录页→回 ticket）→ accessToken（ticket 换 token）
+  → profile（iscAdCode 等字段）。启动后把组织/用户按
+  {"op","records"} 原报文推给 platform 的 /api/idp/sync。
+
+用户/组织数据走 ISC_MOCK_DATA JSON 环境变量；默认值见 SEED。
+"""
+
+import asyncio
+import json
+import os
+import secrets
+import time
+import urllib.parse
+
+import httpx
+from fastapi import FastAPI, Form, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+
+ISC_BASE = os.environ.get("ISC_MOCK_BASE", "http://mock-isc:9100").rstrip("/")
+ISC_PUBLIC = os.environ.get(
+    "ISC_MOCK_PUBLIC_BASE", "http://127.0.0.1:9100"
+).rstrip("/")
+CLIENT_ID = os.environ.get("ISC_MOCK_CLIENT_ID", "dsh-web")
+CLIENT_SECRET = os.environ.get("ISC_MOCK_CLIENT_SECRET", "dsh-web-secret")
+PLATFORM_URL = os.environ.get(
+    "DSH_PLATFORM_INTERNAL_URL", "http://platform:8000"
+).rstrip("/")
+PLATFORM_TOKEN = os.environ.get("DSH_PLATFORM_API_TOKEN", "")
+
+# 默认用户和组织：用户名与试用环境一致（admin/zonghe/yewu1/yewu2），
+# iscAdCode 即登录名 → 我们的 username，数据卷不换名。
+SEED = {
+    "orgs": [
+        {"BIZORG_ID": "o1", "BIZORG_NAME": "试用公司",
+         "PARENT_BIZORG_ID": "", "BIZORG_TYPE": "公司"},
+        {"BIZORG_ID": "o2", "BIZORG_NAME": "综合部",
+         "PARENT_BIZORG_ID": "o1", "BIZORG_TYPE": "部门"},
+        {"BIZORG_ID": "o3", "BIZORG_NAME": "业务一部",
+         "PARENT_BIZORG_ID": "o1", "BIZORG_TYPE": "部门"},
+    ],
+    "users": [
+        {"USER_ID": "u-admin", "LOGIN_NAME": "admin",
+         "REAL_NAME": "管理员", "USER_STATUS": "1",
+         "BIZORG_ID": "o2", "POSITION_NAME": "主管",
+         "password": "wsad8246"},
+        {"USER_ID": "u-zonghe", "LOGIN_NAME": "zonghe",
+         "REAL_NAME": "综合一", "USER_STATUS": "1",
+         "BIZORG_ID": "o2", "POSITION_NAME": "员工",
+         "password": "bLPQKB43royIEF8l"},
+        {"USER_ID": "u-yewu1", "LOGIN_NAME": "yewu1",
+         "REAL_NAME": "业务员一", "USER_STATUS": "1",
+         "BIZORG_ID": "o3", "POSITION_NAME": "员工",
+         "password": "bLPQKB43royIEF8l"},
+        {"USER_ID": "u-yewu2", "LOGIN_NAME": "yewu2",
+         "REAL_NAME": "业务员二", "USER_STATUS": "1",
+         "BIZORG_ID": "o3", "POSITION_NAME": "员工",
+         "password": "bLPQKB43royIEF8l"},
+    ],
+}
+
+_data = json.loads(os.environ.get("ISC_MOCK_DATA") or "null") or SEED
+USERS = {u["LOGIN_NAME"]: u for u in _data["users"]}
+ORGS = _data["orgs"]
+
+# ticket → {user, redirect_uri, at}；token → user_login_name
+TICKETS = {}
+TOKENS = {}
+
+app = FastAPI()
+
+LOGIN_PAGE = """<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8">
+<title>统一权限平台登录（模拟）</title><style>
+body{font:14px/1.6 system-ui,sans-serif;display:flex;justify-content:center;
+align-items:center;min-height:100vh;margin:0;background:#f5f6f8}
+.card{background:#fff;border:1px solid #e5e5e5;border-radius:10px;
+padding:32px 36px;width:320px}
+h1{font-size:18px;margin:0 0 4px}p{color:#888;font-size:13px;margin:0 0 20px}
+input{width:100%;box-sizing:border-box;padding:8px 10px;margin:6px 0;
+border:1px solid #ddd;border-radius:6px;font:inherit}
+button{width:100%;padding:9px;margin-top:14px;background:#2563eb;color:#fff;
+border:0;border-radius:6px;font:inherit;cursor:pointer}
+.err{color:#c0392b;font-size:13px;min-height:18px}
+.tag{display:inline-block;background:#fff7e6;color:#ad6800;border:1px solid
+#ffd591;border-radius:4px;font-size:12px;padding:0 6px;margin-left:6px}
+</style></head><body><div class="card">
+<h1>统一权限平台<span class="tag">模拟</span></h1>
+<p>ISC_SSO · OAuth2 单点登录</p>
+<form method="post" action="/isc_sso/oauth2.0/authorize">
+<input type="hidden" name="client_id" value="__CID__">
+<input type="hidden" name="redirect_uri" value="__URI__">
+<input type="hidden" name="state" value="__STATE__">
+<input name="login_name" placeholder="登录账号" autofocus required>
+<input name="password" type="password" placeholder="口令" required>
+<div class="err">__ERR__</div>
+<button>登 录</button>
+</form></div></body></html>"""
+
+
+def _page(client_id="", redirect_uri="", state="", err=""):
+    return (LOGIN_PAGE
+            .replace("__CID__", client_id)
+            .replace("__URI__", redirect_uri)
+            .replace("__STATE__", state)
+            .replace("__ERR__", err))
+
+
+def _issue_ticket(login_name: str, redirect_uri: str) -> str:
+    ticket = "ST-" + secrets.token_hex(16)
+    TICKETS[ticket] = {
+        "user": login_name, "redirect_uri": redirect_uri, "at": time.time(),
+    }
+    return ticket
+
+
+@app.get("/isc_sso/oauth2.0/authorize", response_class=HTMLResponse)
+async def authorize_get(request: Request):
+    q = request.query_params
+    return _page(q.get("client_id", ""), q.get("redirect_uri", ""),
+                 q.get("state", ""))
+
+
+@app.post("/isc_sso/oauth2.0/authorize", response_class=HTMLResponse)
+async def authorize_post(
+    login_name: str = Form(""),
+    password: str = Form(""),
+    client_id: str = Form(""),
+    redirect_uri: str = Form(""),
+    state: str = Form(""),
+):
+    user = USERS.get(login_name)
+    if client_id != CLIENT_ID:
+        return _page(client_id, redirect_uri, state, "client_id 未注册")
+    if not user or user.get("password") != password:
+        return _page(client_id, redirect_uri, state, "账号或口令错误")
+    ticket = _issue_ticket(login_name, redirect_uri)
+    sep = "&" if "?" in redirect_uri else "?"
+    return RedirectResponse(
+        f"{redirect_uri}{sep}ticket={ticket}&state={state}",
+        status_code=302,
+    )
+
+
+@app.post("/isc_sso/oauth2.0/accessToken")
+async def access_token(request: Request):
+    form = await request.form()
+    ticket = form.get("code", "")
+    if form.get("client_id") != CLIENT_ID:
+        return JSONResponse({"error": "invalid_client"}, status_code=401)
+    if CLIENT_SECRET and form.get("client_secret") not in (
+        CLIENT_SECRET, None, ""
+    ):
+        return JSONResponse({"error": "invalid_secret"}, status_code=401)
+    t = TICKETS.pop(ticket, None)
+    if not t or time.time() - t["at"] > 600:
+        return JSONResponse({"error": "invalid_ticket"}, status_code=400)
+    token = "at-" + secrets.token_hex(24)
+    TOKENS[token] = t["user"]
+    return {
+        "access_token": token,
+        "expires": 7200,
+        "token_type": "bearer",
+    }
+
+
+@app.get("/isc_sso/oauth2.0/profile")
+async def profile(access_token: str = ""):
+    login = TOKENS.get(access_token)
+    user = USERS.get(login) if login else None
+    if not user:
+        return JSONResponse({"error": "invalid_token"}, status_code=401)
+    return {
+        "iscAdCode": user["LOGIN_NAME"],
+        "name": user.get("REAL_NAME", ""),
+        "iscUserId": user["USER_ID"],
+        "baseOrgId": user.get("BIZORG_ID", ""),
+        "provinceId": "500000",
+    }
+
+
+@app.get("/isc_sso/logout")
+async def logout(redirect_uri: str = "", iscUserId: str = ""):
+    if redirect_uri:
+        return RedirectResponse(redirect_uri)
+    return {"ok": True}
+
+
+async def _push_sync():
+    """启动后把组织+用户按手册报文推给平台。等 platform 就绪。"""
+    if not PLATFORM_TOKEN:
+        return
+    headers = {
+        "Authorization": f"token {PLATFORM_TOKEN}",
+        "Content-Type": "application/json",
+    }
+    ud = time.strftime("%Y-%m-%d %H:%M:%S")
+    payloads = [
+        {"op": "syncBizOrganization",
+         "records": [{**o, "UPDATE_DATE": ud, "IS_DELETED": "0"}
+                     for o in ORGS]},
+        {"op": "syncUser",
+         "records": [{k: v for k, v in u.items() if k != "password"}
+                     | {"UPDATE_DATE": ud, "IS_DELETED": "0"}
+                     for u in USERS.values()]},
+    ]
+    async with httpx.AsyncClient(timeout=10) as cli:
+        for _ in range(60):
+            try:
+                ok = True
+                for p in payloads:
+                    r = await cli.post(
+                        f"{PLATFORM_URL}/api/idp/sync",
+                        headers=headers, json=p,
+                    )
+                    ok = ok and r.status_code == 200
+                if ok:
+                    print("[mock-isc] sync pushed", flush=True)
+                    return
+            except Exception:
+                pass
+            await asyncio.sleep(3)
+
+
+@app.on_event("startup")
+async def _startup():
+    asyncio.create_task(_push_sync())
+
+
+@app.get("/healthz")
+async def healthz():
+    return {"ok": True, "users": len(USERS), "orgs": len(ORGS)}

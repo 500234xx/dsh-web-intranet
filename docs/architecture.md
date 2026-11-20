@@ -107,6 +107,12 @@ syncBizRoleOfUser 等），权限平台调它们同步身份授权数据；
 
 #### 切换操作步骤
 
+0. **本地联调可用模拟 ISC**（`deploy/mock-isc/`）：实现手册的
+   authorize→ticket→accessToken→profile 三步 + 登录页 +
+   启动时按原报文推组织/用户到 `/api/idp/sync`。
+   `.env` 里照 `.env.example` 的注释填 `DSH_IDP=isc` 和
+   `mock-isc:9100` 那组地址即可走通整条链路。接真 ISC 时
+   把地址换成对方发的，其余不动。
 1. **填配置**。`deploy/.env` 加（值来自权限平台方颁发）：
    ```
    DSH_IDP=isc

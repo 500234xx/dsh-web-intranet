@@ -150,6 +150,24 @@ services:
       - internal
     restart: unless-stopped
 
+  # 模拟 ISC 统一权限：DSH_IDP=isc 联调用，顶替真 ISC。
+  # 登录页在宿主机 9100（DSH_ISC_PUBLIC_BASE）；hub/platform
+  # 容器内走 http://mock-isc:9100（DSH_ISC_BASE）。
+  mock-isc:
+    build: ./mock-isc
+    image: dsh-web-mock-isc:local
+    environment:
+      ISC_MOCK_CLIENT_ID: ${DSH_ISC_CLIENT_ID:-dsh-web}
+      ISC_MOCK_CLIENT_SECRET: ${DSH_ISC_CLIENT_SECRET:-}
+      ISC_MOCK_DATA: ${ISC_MOCK_DATA:-}
+      DSH_PLATFORM_API_TOKEN: ${DSH_PLATFORM_API_TOKEN}
+    ports:
+      - "127.0.0.1:9100:9100"
+    networks:
+      - internal
+      - front  # 浏览器要开 9100 登录页；internal 网无外网关不能发布端口
+    restart: unless-stopped
+
   # 内网 npm 源：上架的 DSH 插件包放这里。不对宿主机发布。
   verdaccio:
     image: verdaccio/verdaccio:6
