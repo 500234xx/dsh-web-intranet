@@ -75,6 +75,25 @@ const internetOnly = [
   "plugin-package-inventory-deepseek",
 ];
 
+// 平台接管后失效的原生面：模型由管理运营平台分档下发、凭据是虚拟密钥、
+// 远程访问/桌面联动在内网没意义、遥测与官方品牌指向公网
+const platformManaged = [
+  "ui-settings-models",          // 模型提供方配置页 → 档位由网关统一下发
+  "ui-open-in-app",              // 跳桌面端
+  "ui-message-feedback",         // 云端反馈通道（平台审计已有 action_log）
+  "ui-brand-official",           // 官方品牌位 → 我们自己的 branding 补丁
+  "client-product-analytics",    // 产品埋点
+  "anonymous-user-id",           // 遥测身份
+  "api-remote-access",           // 实例对外暴露
+  "api-remotes",
+  "experimental-liveshare",      // 会话共享链接 → 内网不该有
+  "ui-plugin-recommendations",   // 公网生态推荐
+  "plugin-recommendations",
+  "ui-creation-recommendations",
+  "experimental-cot-translation-bundle",
+  "experimental-ralph-bundle",
+];
+
 const adminPatch = [
   {
     id: "llm-pi-ai",
@@ -106,6 +125,7 @@ const adminPatch = [
     },
   },
   ...internetOnly.map((id) => ({ id, disabled: true })),
+  ...platformManaged.map((id) => ({ id, disabled: true })),
   {
     id: "ui-settings-general",
     config: {
