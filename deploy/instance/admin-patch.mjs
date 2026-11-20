@@ -6,17 +6,17 @@ const die = (msg) => {
   process.exit(1);
 };
 
-const base = process.env.PLATFORM_LLM_BASE_URL;
-if (!base) die("PLATFORM_LLM_BASE_URL 未配置");
+const base = process.env.DSH_MODEL_BASE_URL;
+if (!base) die("DSH_MODEL_BASE_URL 未配置");
 
 let models;
 try {
-  models = JSON.parse(process.env.PLATFORM_LLM_MODELS || "[]");
+  models = JSON.parse(process.env.DSH_MODEL_LIST || "[]");
 } catch (error) {
-  die(`PLATFORM_LLM_MODELS 不是合法 JSON: ${error.message}`);
+  die(`DSH_MODEL_LIST 不是合法 JSON: ${error.message}`);
 }
 if (!Array.isArray(models) || models.length === 0) {
-  die("PLATFORM_LLM_MODELS 必须是非空 JSON 数组");
+  die("DSH_MODEL_LIST 必须是非空 JSON 数组");
 }
 for (const model of models) {
   if (
@@ -25,7 +25,7 @@ for (const model of models) {
     !model.id ||
     typeof model.contextWindow !== "number"
   ) {
-    die(`PLATFORM_LLM_MODELS 条目缺 id/contextWindow: ${JSON.stringify(model)}`);
+    die(`DSH_MODEL_LIST 条目缺 id/contextWindow: ${JSON.stringify(model)}`);
   }
 }
 
@@ -58,7 +58,7 @@ const adminPatch = [
       providers: {
         intranet: {
           displayName: "内网模型",
-          apiKeyEnv: "PLATFORM_LLM_KEY",
+          apiKeyEnv: "DSH_MODEL_API_KEY",
           api: "openai-completions",
           baseURL: base,
           models: models.map((model) => ({

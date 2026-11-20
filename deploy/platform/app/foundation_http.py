@@ -57,7 +57,7 @@ def register_foundation(
         roles = set(roles_of(name))
         return {
             "username": name,
-            "is_admin": "intranet-admin" in roles,
+            "is_admin": "platform-admin" in roles,
             "can_preset": access("write_preset", "browser", roles) is None,
             "can_audit": access("read_audit", "browser", roles) is None,
             "idp": identity.provider_name(),
@@ -208,7 +208,7 @@ def register_foundation(
             name, source = identify(request)
             if not name:
                 return _json_error(401, "login required")
-            if "intranet-admin" not in roles_of(name):
+            if "platform-admin" not in roles_of(name):
                 return _json_error(403, "forbidden")
         try:
             body = await request.json()
@@ -253,7 +253,7 @@ def register_foundation(
         name, source = identify(request)
         if not name:
             return None, _json_error(401, "login required")
-        if "intranet-admin" not in roles_of(name):
+        if "platform-admin" not in roles_of(name):
             return None, _json_error(403, "forbidden")
         return name, None
 

@@ -46,7 +46,7 @@ class IntranetAuthenticator(NativeAuthenticator):
 
     def _strip_builtin_admin_role(self):
         """内置 admin 角色含 access:servers（能进别人的实例），平台用
-        自建 intranet-admin 角色代替（见 jupyterhub_config.load_roles）。
+        自建 platform-admin 角色代替（见 jupyterhub_config.load_roles）。
         早期配置可能给账号授过 admin，撤销所有残留授予。"""
         role = orm.Role.find(self.db, "admin")
         if role is None:
@@ -62,7 +62,7 @@ class IntranetAuthenticator(NativeAuthenticator):
         if holders or flagged:
             self.db.commit()
             self.log.info(
-                "已撤销 %d 个账号的内置 admin 角色（由 intranet-admin 代替）：%s",
+                "已撤销 %d 个账号的内置 admin 角色（由 platform-admin 代替）：%s",
                 len(holders),
                 ", ".join(u.name for u in holders),
             )
@@ -173,7 +173,7 @@ class AdminToggleAuthorizationHandler(LocalBase):
         name = user_info.username
         orm_user = self.db.query(orm.User).filter_by(name=name).first()
         if orm_user is not None and any(
-            r.name == "intranet-admin" for r in orm_user.roles
+            r.name == "platform-admin" for r in orm_user.roles
         ):
             # 管理员不可被停用（防止把自己锁在门外）
             self.set_status(403)

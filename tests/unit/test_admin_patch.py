@@ -19,8 +19,8 @@ def _patch(tmp_path):
     env = os.environ.copy()
     env.update(
         {
-            "PLATFORM_LLM_BASE_URL": "http://model-gateway:4000/v1",
-            "PLATFORM_LLM_MODELS": MODELS,
+            "DSH_MODEL_BASE_URL": "http://model-gateway:4000/v1",
+            "DSH_MODEL_LIST": MODELS,
             "ADMIN_PATCH_PATH": str(out),
             "HEADLESS_PATCH_PATH": str(headless),
         }
@@ -91,8 +91,8 @@ def test_plugin_index_is_prefilled_when_configured(tmp_path):
     env = os.environ.copy()
     env.update(
         {
-            "PLATFORM_LLM_BASE_URL": "http://model-gateway:4000/v1",
-            "PLATFORM_LLM_MODELS": MODELS,
+            "DSH_MODEL_BASE_URL": "http://model-gateway:4000/v1",
+            "DSH_MODEL_LIST": MODELS,
             "ADMIN_PATCH_PATH": str(out),
             "HEADLESS_PATCH_PATH": str(headless),
             "DSH_PLUGIN_INDEX_URL": "http://verdaccio:4873/index.json",
@@ -117,7 +117,7 @@ def test_patch_still_points_at_intranet_model_and_hides_preview(tmp_path):
     provider = next(item for item in patch if item.get("id") == "llm-pi-ai")
     intranet = provider["config"]["providers"]["intranet"]
     assert intranet["baseURL"] == "http://model-gateway:4000/v1"
-    assert intranet["apiKeyEnv"] == "PLATFORM_LLM_KEY"
+    assert intranet["apiKeyEnv"] == "DSH_MODEL_API_KEY"
     assert intranet["models"][0]["id"] == "intranet-chat"
     general = next(item for item in patch if item.get("id") == "ui-settings-general")
     assert general["config"]["welcomeNoticeVersion"] == "2026-09-28.1"

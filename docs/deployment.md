@@ -53,7 +53,7 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
 主题/字号等设置跨重启保留）把 `intranet` 提供方指向模型网关并设为默认模型。密钥流向：
 
 - hub 在拉起实例时向网关 `/key/generate` 签发一把该用户的虚拟密钥
-  （存 `hub-data` 卷的 `llm-keys.json` 复用），注入实例环境 `PLATFORM_LLM_KEY`；
+  （存 `hub-data` 卷的 `llm-keys.json` 复用），注入实例环境 `DSH_MODEL_API_KEY`；
 - 实例拿虚拟密钥调网关；网关用部署配置里的真实密钥转发到上游；
 - 实例环境、补丁文件、智能体输出里都找不到真实密钥。
 
@@ -136,12 +136,12 @@ ISC 不替 DSH 建角色。
   "看不到别人对话和文件"指的是**页面接口层面**（服务端 403/404），
   不承诺挡住有主机权限的管理员。hub 访问日志记录每次改密请求（URI/用户名/IP，非独立审计条目）。
 
-管理员同时有自己的 DSH；管理账号用的是自建 `intranet-admin` 角色而不是
+管理员同时有自己的 DSH；管理账号用的是自建 `platform-admin` 角色而不是
 JupyterHub 内置 `admin` 角色——后者含 `access:servers`，能进任何人的
 实例。管理员看不到、也打不开其他用户的对话和文件（服务端返回 403/404）。
 启动时会撤销历史遗留的 admin 角色授予和 `users.admin` 标志位。
 
-注意：JupyterHub 自带的 `/hub/admin` 页面对 intranet-admin 不可见
+注意：JupyterHub 自带的 `/hub/admin` 页面对 platform-admin 不可见
 （需要 `admin-ui` scope，刻意没给）；即使可见，那里 "Add Users"
 建的账号没有密码、登不进系统。建号请走 `/hub/authorize` 的表单。
 
@@ -159,7 +159,7 @@ hub `/api/user` 得到属主——返回里 `source` 区分 `browser`/`instance`
 自报用户名或伪造 cookie 一律无效。实例 internal 分段默认放行 `platform`。
 所有用户经重定义的 `user` 角色获得 `access:services!service=platform`。
 
-平台管理员 = hub 里有 `intranet-admin` 角色的人（平台拿 service
+平台管理员 = hub 里有 `platform-admin` 角色的人（平台拿 service
 token 回查，不另存名单）。部门/角色管理走 supervision 的
 `/api/admin/*` 接口（建/改名/停用部门、用户所属部门、部门三类角色
 ——部门管理员/负责人/分管领导、主要负责人和督办专责），管理动作

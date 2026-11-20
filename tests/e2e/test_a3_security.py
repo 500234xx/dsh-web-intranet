@@ -2,7 +2,7 @@
 
 - 服务进程以非 root（dsh, uid 1000）运行，资源上限来自部署配置；
 - Landlock 启动检查有输出，工作区内可写、工作区外写不进去；
-- 出站全放开（egress 网）：fake-llm 等内网站点可达；internal 网
+- 出站全放开（egress 网）：mock-llm 等内网站点可达；internal 网
   分段保留——平台库、其他用户实例、宿主网桥不可达。
 """
 import json
@@ -124,7 +124,7 @@ def test_workspace_write_boundary():
 
 
 def test_network_boundary():
-    """egress 出站全放开（fake-llm 等内网站点可达）；internal 网分段
+    """egress 出站全放开（mock-llm 等内网站点可达）；internal 网分段
     保留：网关/hub/平台可达，平台库、其他用户容器、宿主网桥不可达。"""
     create_native_user(USER_B, USER_B_PW)
     sa, _ = login(ADMIN, ADMIN_PW)
@@ -136,8 +136,8 @@ def test_network_boundary():
     assert _can_reach(ADMIN, "model-gateway", 4000), "网关不可达"
     assert _can_reach(ADMIN, "hub", 8081), "hub 不可达"
     assert _can_reach(ADMIN, "platform", 8000), "平台不可达"
-    # egress 全放开：fake-llm 只挂 egress 网，可达即出站放开生效
-    assert _can_reach(ADMIN, "fake-llm", 8080), "egress 不可达（出站没放开）"
+    # egress 全放开：mock-llm 只挂 egress 网，可达即出站放开生效
+    assert _can_reach(ADMIN, "mock-llm", 8080), "egress 不可达（出站没放开）"
     # internal 分段仍在：平台库不在放行服务里
     assert not _can_reach(ADMIN, "platform-db", 5432), "平台库可达（不该）"
 

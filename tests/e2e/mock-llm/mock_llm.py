@@ -113,7 +113,7 @@ def _tool_call(req):
                 "arguments": "{}",
             },
         }
-    command = "echo fake-llm-tool-ran"
+    command = "echo mock-llm-tool-ran"
     for m in reversed(req.get("messages", [])):
         if m.get("role") == "user" and "RUN:" in (m.get("content") or ""):
             command = m["content"].split("RUN:", 1)[1].strip()

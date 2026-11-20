@@ -81,9 +81,9 @@ if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
 else:
     c.JupyterHub.authenticator_class = IntranetAuthenticator
 # 不用内置 admin 角色：它带 access:servers，管理员能进别人的 DSH。
-# intranet-admin 只管账号（建号/启停用/改密），没有访问他人服务器的权限。
+# platform-admin 只管账号（建号/启停用/改密），没有访问他人服务器的权限。
 # （启停用保护也按这个角色判断，见 intranet_auth.py）
-ADMIN_ROLE = "intranet-admin"
+ADMIN_ROLE = "platform-admin"
 c.Authenticator.admin_users = set()
 c.JupyterHub.load_roles = [
     # 重定义默认 user 角色：在 self 之外追加平台服务的访问权——
@@ -274,8 +274,8 @@ c.DockerSpawner.extra_host_config = {"cap_add": ["NET_ADMIN"]}
 # 传给实例的环境：对外来源（实例据此算 --public-url / --trusted-host）
 c.DockerSpawner.environment = {
     "DSH_PUBLIC_ORIGIN": PUBLIC_ORIGIN,
-    "PLATFORM_LLM_BASE_URL": LLM_GATEWAY_URL,
-    "PLATFORM_LLM_MODELS": LLM_MODELS,
+    "DSH_MODEL_BASE_URL": LLM_GATEWAY_URL,
+    "DSH_MODEL_LIST": LLM_MODELS,
     # 平台后端内网地址（实例直连并用自身令牌自证身份）
     "DSH_PLATFORM_URL": PLATFORM_INTERNAL_URL,
     "DSH_SUPERVISION_URL": SUPERVISION_INTERNAL_URL,
@@ -392,7 +392,7 @@ def _egress_gateway(spawner) -> str:
 
 async def _llm_pre_spawn_hook(spawner):
     key = await asyncio.to_thread(_issue_llm_key, spawner.user.name)
-    spawner.environment["PLATFORM_LLM_KEY"] = key
+    spawner.environment["DSH_MODEL_API_KEY"] = key
     spawner.environment["DSH_EGRESS_GATEWAY"] = await asyncio.to_thread(
         _egress_gateway, spawner
     )

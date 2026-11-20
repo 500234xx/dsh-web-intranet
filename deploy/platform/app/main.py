@@ -272,7 +272,7 @@ async def mcp(request: Request):
 # ---------- P2：部门名单和角色 ----------
 
 # hub 里管账号的角色名（A4 定的）；平台管理员 = 有这些角色的人
-HUB_ADMIN_ROLE = "intranet-admin"
+HUB_ADMIN_ROLE = "platform-admin"
 # 部门内三类角色：部门管理员 / 部门负责人 / 分管领导
 
 class _AuthDenied(Exception):
@@ -383,7 +383,7 @@ def _groups_of(username: str) -> list:
 
 
 def _is_admin(username: str) -> bool:
-    """平台管理员 = hub 里有 intranet-admin 角色的用户。"""
+    """平台管理员 = hub 里有 platform-admin 角色的用户。"""
     try:
         r = _hub_get("/users/" + urllib.parse.quote(username, safe=""))
     except httpx.HTTPError:
@@ -466,7 +466,7 @@ def ops_page(request: Request):
     if source != "browser":
         return JSONResponse({"error": "forbidden"}, status_code=403)
     roles = _roles_of(name)
-    if "intranet-admin" not in roles:
+    if "platform-admin" not in roles:
         return JSONResponse({"error": "forbidden"}, status_code=403)
     with open(
         os.path.join(os.path.dirname(__file__), "ops.html"),
@@ -488,7 +488,7 @@ def ops_instances(request: Request):
     name, source = _identify(request)
     if not name:
         return JSONResponse({"error": "login required"}, status_code=401)
-    if source != "browser" or "intranet-admin" not in _roles_of(name):
+    if source != "browser" or "platform-admin" not in _roles_of(name):
         return JSONResponse({"error": "forbidden"}, status_code=403)
     try:
         r = _hub_get("/users")

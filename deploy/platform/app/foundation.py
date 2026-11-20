@@ -155,9 +155,9 @@ def usernames_from_import(text_value: str) -> list:
 def access(kind: str, source: str, roles) -> int | None:
     """允许则返回 None，拒绝则返回 403。没有提权这个入口。"""
     roles = set(roles or [])
-    admin = "intranet-admin" in roles
+    admin = "platform-admin" in roles
     if kind in ("read_audit", "write_preset"):
-        # 角色只有一档：intranet-admin 拥有全部管理权限
+        # 角色只有一档：platform-admin 拥有全部管理权限
         return None if (source == "browser" and admin) else 403
     if kind == "record_instance":
         return None if source == "instance" else 403
@@ -347,7 +347,7 @@ INTERNAL_ROLES = ("platform-admin",)
 
 class RoleStore:
     """内部角色分配。组名即角色名，直接吐进 groups_of 契约，
-    hub 的 load_roles 照旧绑定成 intranet-admin 等角色。"""
+    hub 的 load_roles 照旧绑定成 platform-admin 等角色。"""
 
     def __init__(self, engine):
         self.engine = engine

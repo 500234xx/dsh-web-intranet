@@ -226,7 +226,7 @@ def test_audit_log_appends_and_has_no_delete():
 def test_access_admin_has_all_powers_and_blocks_grant():
     from app.foundation import access
 
-    admin = {"intranet-admin"}
+    admin = {"platform-admin"}
     assert access("write_preset", "browser", admin) is None
     assert access("read_audit", "browser", admin) is None
     assert access("write_preset", "browser", set()) == 403

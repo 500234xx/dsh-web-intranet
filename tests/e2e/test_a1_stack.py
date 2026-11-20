@@ -32,7 +32,7 @@ USER_B_PW = "e2e-user-pw-2"
 
 
 def compose(*args, check=True, **kwargs):
-    # 测试编排：叠加 fake-llm 假模型服务并把网关上游指向它
+    # 测试编排：叠加 mock-llm 假模型服务并把网关上游指向它
     return subprocess.run(
         ["docker", "compose", "-f", "docker-compose.yml",
          "-f", "../tests/e2e/docker-compose.test.yml", *args],
@@ -156,7 +156,7 @@ def stack():
         "LITELLM_MASTER_KEY=sk-e2e-master\n"
         # 含 @ : / % 的密码：转义若坏，网关连不上 DB、整条栈起不来——顺带覆盖
         "LITELLM_DB_PASSWORD=e2e-p@ss:w/rd%\n"
-        "LLM_UPSTREAM_BASE_URL=http://fake-llm:8080/v1\n"
+        "LLM_UPSTREAM_BASE_URL=http://mock-llm:8080/v1\n"
         "LLM_UPSTREAM_API_KEY=fake-upstream-key-for-tests\n"
         'LLM_MODELS=[{"id":"intranet-chat","name":"内网对话模型",'
         '"upstream":"fake-chat","contextWindow":200000}]\n'
@@ -164,7 +164,7 @@ def stack():
         "DSH_SUPERVISION_TEST_HOOKS=1\n"
     )
     compose("build")
-    compose("up", "-d", "hub", "model-gateway", "litellm-db", "fake-llm",
+    compose("up", "-d", "hub", "model-gateway", "litellm-db", "mock-llm",
             "platform", "platform-db", "supervision")
     wait_http(f"{ORIGIN}/hub/login", timeout=180)
     # 平台也要就绪：迁移+uvicorn 起慢，未就绪时代理回 502/503 而非 401
