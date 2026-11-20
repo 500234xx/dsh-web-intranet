@@ -170,7 +170,6 @@ async function load() {
 
 const ROLE_LABELS = {
   'platform-admin': '平台管理员',
-  'presets': '预装管理员',
 };
 
 async function loadRoles() {
@@ -196,7 +195,7 @@ $('#f-role').onsubmit = async (e) => {
 };
 
 async function loadInstances() {
-  const r = await api('/ops/instances');
+  const r = await api('/admin/instances');
   if (r.status !== 200) return note(false, '实例状态读取失败：' + JSON.stringify(r.body));
   $('#instances tbody').innerHTML = r.body.instances.map(i => `<tr>
     <td>${esc(i.username)}</td>
@@ -207,7 +206,7 @@ async function loadInstances() {
 }
 
 async function loadHealth() {
-  const r = await api('/ops/health');
+  const r = await api('/admin/health');
   if (r.status !== 200) return note(false, '集成状态读取失败：' + JSON.stringify(r.body));
   $('#health tbody').innerHTML = (r.body.services || []).map(s => `<tr>
     <td>${esc(s.name)}</td>
@@ -256,7 +255,7 @@ async function loadServices() {
     <td>${esc(s.name)}</td>
     <td class="muted">${esc(s.url)}</td>
     <td class="muted">${esc(s.healthz)}</td>
-    <td>${s.enabled ? '接入中' : '<span class="err">已停用</span>'}</td>
+    <td class="muted">${esc((s.created_at || '').slice(0, 10))}</td>
     <td><button class="svc-del" data-n="${esc(s.name)}">注销</button></td></tr>`).join('')
     || '<tr><td colspan="5" class="muted">没有已接入的服务</td></tr>';
 }
@@ -331,7 +330,7 @@ document.addEventListener('click', async (e) => {
   }
   if (b.classList.contains('inst-stop')) {
     if (!confirm(`停止 ${b.dataset.u} 的实例？其未保存的会话将断开。`)) return;
-    const r = await api(`/ops/instances/${encodeURIComponent(b.dataset.u)}/stop`,
+    const r = await api(`/admin/instances/${encodeURIComponent(b.dataset.u)}/stop`,
       { method: 'POST' });
     note(r.status === 200, r.status === 200
       ? `已停止 ${b.dataset.u}（${(r.body.stopped || []).length} 个实例）`

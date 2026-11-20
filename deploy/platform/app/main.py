@@ -493,11 +493,9 @@ def admin_page(request: Request):
 
 def ops_instances(request: Request):
     """hub 里的用户实例状态。仅平台管理员。"""
-    name, source = _identify(request)
-    if not name:
-        return JSONResponse({"error": "login required"}, status_code=401)
-    if source != "browser" or "platform-admin" not in _roles_of(name):
-        return JSONResponse({"error": "forbidden"}, status_code=403)
+    name, err = _require_admin(request)
+    if err:
+        return err
     try:
         r = _hub_get("/users")
     except httpx.HTTPError:
@@ -575,14 +573,13 @@ def ops_health(request: Request):
     name, err = _require_admin(request)
     if err:
         return err
-    checks = [("platform-db", None)]
+    checks = [("platform", "self"), ("platform-db", None)]
     checks.append(("hub", f"{HUB_API}/"))
     # 已注册的场景服务从接入表探测；基础设施（网关/源）写死
     from app.foundation import ServiceStore
 
     for svc in ServiceStore(engine).list():
-        if svc["enabled"]:
-            checks.append((svc["name"], svc["url"].rstrip("/") + svc["healthz"]))
+        checks.append((svc["name"], svc["url"].rstrip("/") + svc["healthz"]))
     checks.append((
         "model-gateway",
         os.environ.get("DSH_MODEL_GATEWAY_URL", "http://model-gateway:4000")
@@ -601,7 +598,11 @@ def ops_health(request: Request):
 
     services = []
     for svc, url in checks:
-        if svc == "platform-db":
+        if svc == "platform":
+            # 能跑到这里说明进程活着：自检行做健康墙的基准对照
+            services.append({"name": svc, "ok": True, "ms": 0,
+                             "detail": "self"})
+        elif svc == "platform-db":
             import time as _time
 
             start = _time.monotonic()
@@ -652,15 +653,15 @@ for prefix in ("", SERVICE_PATH):
     app.add_api_route(prefix + "/ops", ops_page, methods=["GET"])
     app.add_api_route(prefix + "/admin", admin_page, methods=["GET"])
     app.add_api_route(
-        prefix + "/api/ops/instances", ops_instances, methods=["GET"]
+        prefix + "/api/admin/instances", ops_instances, methods=["GET"]
     )
     app.add_api_route(
-        prefix + "/api/ops/instances/{username}/stop",
+        prefix + "/api/admin/instances/{username}/stop",
         ops_stop_instance,
         methods=["POST"],
     )
     app.add_api_route(
-        prefix + "/api/ops/health", ops_health, methods=["GET"]
+        prefix + "/api/admin/health", ops_health, methods=["GET"]
     )
 
 

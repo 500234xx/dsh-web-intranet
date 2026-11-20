@@ -245,6 +245,8 @@ flowchart TB
     subgraph 平台域["平台域（platform-db）"]
         AL[("action_log<br/>审计流水")]
         PP[("plugin_presets<br/>预装规则")]
+        PC[("platform_config<br/>配置中心")]
+        PS[("platform_services<br/>服务接入注册")]
         ORGT[("部门/角色名单")]
     end
     subgraph 调度域["调度域"]
@@ -291,7 +293,7 @@ flowchart TB
             I1["dsh-web-&lt;user&gt;<br/>internal + egress 双网"]
         end
         subgraph 出口["dsh-web-egress"]
-            IPT["egress 出站全放开<br/>（iptables 只分段 internal：放行<br/>hub/verdaccio/网关/platform/supervision）"]
+            IPT["egress 出站全放开<br/>（iptables 只分段 internal：放行<br/>hub/verdaccio/网关/platform<br/>+ 服务接入表注册的场景服务）"]
         end
     end
 
@@ -313,5 +315,5 @@ flowchart TB
 
 - 唯一对同事暴露的入口是 `:8000`（hub 代理）；开发期另有 `:9100`（mock-isc 登录页）；verdaccio、platform、supervision、数据库均不对外。
 - 场景服务的边界：platform = 内核（身份/预装/审计/实例治理），supervision = 督办场景（任务/填报/审批/月报/台账），插件前端经 `/services/supervision` 或实例内直连访问；会话 cookie 与平台共用（平台 oauth_login 签发，同密钥同名），登录跳转由 supervision 的 oauth_login 转给平台。
-- 每个用户实例两张网卡：internal 通平台服务（iptables 只放行 hub/verdaccio/网关/platform/supervision，实例间隔离），egress 出站全放开。
+- 每个用户实例两张网卡：internal 通平台服务（iptables 放行 hub/verdaccio/网关/platform + 服务接入表注册的场景服务，名单随注册表自动下发，实例间隔离），egress 出站全放开。
 - 智能体浏览器 = 实例内 Chromium（Xvfb 显示 + x11vnc/websockify 画面 + Playwright MCP 驱动），人与智能体看同一块屏幕。按需拉起：`browser-gate.mjs` 占住门面端口 6080/9222/8931，MCP 探测只起 playwright-mcp，打开画面或首次浏览器调用才起全套（省 ~280MiB/实例）；无连接闲置 `DSH_BROWSER_IDLE_MS`（默认 15min，0=不回收）后自动停栈，playwright-mcp 常驻不受影响，再访问经 gate 重新拉起。

@@ -170,11 +170,20 @@ def stack():
     # 平台也要就绪：迁移+uvicorn 起慢，未就绪时代理回 502/503 而非 401
     wait_http(f"{ORIGIN}/services/platform/healthz", timeout=180)
     wait_http(f"{ORIGIN}/services/supervision/healthz", timeout=180)
+    # 测试会拉起大量临时用户实例，每个实例一个卷；记下基线，收尾只删
+    # 本轮新增的，避免 e2e 跑完留一堆孤儿卷（基础设施卷 dsh-web_* 不在
+    # 这个前缀下，不会误删）
+    vols_before = set(docker(
+        "volume", "ls", "-q", "--filter", "name=dsh-web-").split())
     yield
     if saved_env is None:
         env.unlink(missing_ok=True)
     else:
         env.write_bytes(saved_env)
+    new_vols = set(docker(
+        "volume", "ls", "-q", "--filter", "name=dsh-web-").split()) - vols_before
+    if new_vols:
+        docker("volume", "rm", "-f", *sorted(new_vols))
     # 留下现场供人工查；人工清理用 docker compose down -v && docker volume rm ...
 
 

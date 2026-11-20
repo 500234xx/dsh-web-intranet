@@ -22,9 +22,6 @@ def upgrade() -> None:
             "healthz", sa.Text, nullable=False, server_default="/healthz"
         ),
         sa.Column("token", sa.Text, nullable=False),
-        sa.Column(
-            "enabled", sa.Integer, nullable=False, server_default="1"
-        ),
         sa.Column("created_by", sa.Text, nullable=False, server_default=""),
         sa.Column("created_at", sa.Text, nullable=False, server_default=""),
     )

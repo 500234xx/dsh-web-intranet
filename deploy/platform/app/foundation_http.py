@@ -298,6 +298,14 @@ def register_foundation(
             return _json_error(403, "forbidden")
         return {"config": config.get_all()}
 
+    async def get_public_config(request: Request):
+        """免登公开配置：hub 登录/等待页渲染用，只放白名单键。"""
+        all_conf = config.get_all()
+        return {"config": {
+            k: all_conf.get(k, CONFIG_KEYS[k][0])
+            for k in ("product_name", "login_notice")
+        }}
+
     async def get_admin_config(request: Request):
         name, err = _guard_admin(request)
         if err:
@@ -441,6 +449,9 @@ def register_foundation(
     )
     app.add_api_route(
         prefix + "/api/config", get_config, methods=["GET"]
+    )
+    app.add_api_route(
+        prefix + "/api/public/config", get_public_config, methods=["GET"]
     )
     app.add_api_route(
         prefix + "/api/admin/config", get_admin_config, methods=["GET"]

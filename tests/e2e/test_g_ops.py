@@ -12,9 +12,8 @@ import uuid
 import pytest
 import requests
 
-from test_a1_stack import ADMIN, ADMIN_PW, ORIGIN, docker, login, stack
+from test_a1_stack import ADMIN, ADMIN_PW, ORIGIN, login, stack
 
-OPS = f"{ORIGIN}/services/platform/api/ops"
 ADMIN_API = f"{ORIGIN}/services/platform/api/admin"
 PLATFORM_LOGIN = f"{ORIGIN}/services/platform/oauth_login"
 SVC = f"g{uuid.uuid4().hex[:5]}"
@@ -30,7 +29,7 @@ def admin(stack):  # noqa: F811
 
 
 def test_health_wall(admin):
-    r = admin.get(f"{OPS}/health", timeout=20)
+    r = admin.get(f"{ADMIN_API}/health", timeout=20)
     assert r.status_code == 200
     services = {s["name"]: s["ok"] for s in r.json()["services"]}
     # 注册表里的场景服务动态出现在健康墙（G4）
@@ -39,11 +38,11 @@ def test_health_wall(admin):
 
 
 def test_instances_list_and_stop_404(admin):
-    r = admin.get(f"{OPS}/instances", timeout=15)
+    r = admin.get(f"{ADMIN_API}/instances", timeout=15)
     assert r.status_code == 200
     names = [i["username"] for i in r.json()["instances"]]
     assert ADMIN in names
-    r = admin.post(f"{OPS}/instances/no-such-user/stop", timeout=15)
+    r = admin.post(f"{ADMIN_API}/instances/no-such-user/stop", timeout=15)
     assert r.status_code == 404
 
 
@@ -90,7 +89,7 @@ def test_service_registry_lifecycle(admin):
     assert token.startswith("dsh-svc-")
 
     # 注册后健康墙立刻能看到（探测失败也算"在名单里"）
-    health = admin.get(f"{OPS}/health", timeout=20).json()["services"]
+    health = admin.get(f"{ADMIN_API}/health", timeout=20).json()["services"]
     assert SVC in [s["name"] for s in health]
 
     assert admin.delete(
@@ -106,5 +105,5 @@ def test_admin_audit_records_ops(admin):
 
 
 def test_non_admin_rejected(stack):  # noqa: F811
-    r = requests.get(f"{OPS}/health", timeout=10)
+    r = requests.get(f"{ADMIN_API}/health", timeout=10)
     assert r.status_code in (401, 403)

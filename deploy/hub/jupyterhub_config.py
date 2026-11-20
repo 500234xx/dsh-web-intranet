@@ -48,7 +48,7 @@ def _fetch_service_registry() -> list:
                 data = json.loads(resp.read())
             return [
                 s for s in (data.get("services") or [])
-                if s.get("enabled") and s.get("url") and s.get("token")
+                if s.get("url") and s.get("token")
             ]
         except Exception:
             if attempt == 4:
@@ -137,9 +137,8 @@ c.JupyterHub.load_roles = [
         "看不到别人的对话和文件",
         "scopes": [
             # 账号管理页（authorize/create-user/change-password）只需
-            # admin:users；停实例走 hub 内部 API 不经 scope；管理员管
-            # 他人实例生命周期不在本票范围。
-            # platform-admin 是最高分组，不能再拆给小管理员。
+            # admin:users；停实例走平台 /ops（经 hub 内部 API 不经
+            # scope）。platform-admin 是最高分组，不能再拆给小管理员。
             "admin:users",
         ],
         "users": [ADMIN_USER],
@@ -332,11 +331,8 @@ c.DockerSpawner.environment = {
 # 每个用户一把虚拟密钥：首次启动实例时向网关签发，存持久卷复用。
 # 实例环境只有这把虚拟密钥；真实上游密钥只在 model-gateway 容器里。
 import asyncio
-import json
-import os
 import tempfile
 import threading
-import urllib.request
 
 _KEYS_PATH = "/srv/jupyterhub/llm-keys.json"
 _GATEWAY_ADMIN = LLM_GATEWAY_URL.removesuffix("/v1")

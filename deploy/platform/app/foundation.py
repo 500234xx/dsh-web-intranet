@@ -817,7 +817,6 @@ class ServiceStore:
                 " url TEXT NOT NULL,"
                 " healthz TEXT NOT NULL DEFAULT '/healthz',"
                 " token TEXT NOT NULL,"
-                " enabled INTEGER NOT NULL DEFAULT 1,"
                 " created_by TEXT NOT NULL DEFAULT '',"
                 " created_at TEXT NOT NULL DEFAULT '')"
             ))
@@ -839,9 +838,9 @@ class ServiceStore:
             })
 
     def list(self, with_token: bool = False) -> list:
-        cols = ("name, url, healthz, token, enabled, created_by, created_at"
+        cols = ("name, url, healthz, token, created_by, created_at"
                 if with_token else
-                "name, url, healthz, enabled, created_by, created_at")
+                "name, url, healthz, created_by, created_at")
         with self.engine.connect() as conn:
             rows = conn.execute(text(
                 f"SELECT {cols} FROM platform_services ORDER BY name"
@@ -850,7 +849,6 @@ class ServiceStore:
         for r in rows:
             item = {
                 "name": r.name, "url": r.url, "healthz": r.healthz,
-                "enabled": bool(r.enabled),
                 "created_by": r.created_by, "created_at": r.created_at,
             }
             if with_token:
@@ -861,14 +859,14 @@ class ServiceStore:
     def get(self, name: str) -> dict | None:
         with self.engine.connect() as conn:
             r = conn.execute(text(
-                "SELECT name, url, healthz, token, enabled"
+                "SELECT name, url, healthz, token"
                 " FROM platform_services WHERE name=:n"
             ), {"n": name}).first()
         if not r:
             return None
         return {
             "name": r.name, "url": r.url, "healthz": r.healthz,
-            "token": r.token, "enabled": bool(r.enabled),
+            "token": r.token,
         }
 
     def register(self, actor: str, name: str, url: str,
