@@ -19,7 +19,7 @@ from test_a4_admin import create_via_admin_page
 from test_p1_platform import _browser_login
 from browser import DshPage
 
-P = f"{ORIGIN}/services/platform"
+P = f"{ORIGIN}/services/supervision"
 SUP = f"{P}/api/supervision"
 PW = "s6-pass"
 INSPECTOR = f"s6i{uuid.uuid4().hex[:4]}"

@@ -26,6 +26,9 @@ LLM_MODELS = os.environ["LLM_MODELS"]
 # 实例在内网直连 http://platform:8000 并用 JUPYTERHUB_API_TOKEN 自证
 PLATFORM_API_TOKEN = os.environ["DSH_PLATFORM_API_TOKEN"]
 PLATFORM_INTERNAL_URL = "http://platform:8000"
+# 督办场景后端：与平台平级的独立服务，/services/supervision 代理过去
+SUPERVISION_API_TOKEN = os.environ["DSH_SUPERVISION_API_TOKEN"]
+SUPERVISION_INTERNAL_URL = "http://supervision:8000"
 
 # ---- 身份：本地用户名密码，可替换层 ----
 import nativeauthenticator  # noqa: E402
@@ -70,6 +73,7 @@ if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
         f"?redirect_uri={PUBLIC_ORIGIN}/hub/login"
     )
     c.IscAuthenticator.allow_all = True
+    c.IscAuthenticator.enable_auth_state = True
     # 跳过 hub 的「Sign in with…」中间页：/hub/login 直接跳 ISC 登录页
     c.IscAuthenticator.auto_login = True
     # 组名经 /api/idp/user_groups 拿（同步表 + 平台自有授权表）
@@ -87,7 +91,11 @@ c.JupyterHub.load_roles = [
     # 需要 access:services 过滤到该服务
     {
         "name": "user",
-        "scopes": ["self", "access:services!service=platform"],
+        "scopes": [
+            "self",
+            "access:services!service=platform",
+            "access:services!service=supervision",
+        ],
     },
     {
         "name": ADMIN_ROLE,
@@ -104,12 +112,22 @@ c.JupyterHub.load_roles = [
         "groups": ["platform-admin"],
     },
     # 平台后端：查用户名单/授权状态（判断停用用户）和用户角色
-    # （判断平台管理员）；只读。read:users 覆盖 /api/users/<name>
-    # 的 roles 字段和 api-ext 账号表；read:servers 给运维门户看实例状态
+    # （判断平台管理员）。read:users 覆盖 /api/users/<name>
+    # 的 roles 字段和 api-ext 账号表；read:servers 给运维门户看实例状态；
+    # delete:servers + admin:users 给 ISC 删除同步踢人（停实例+吊销令牌）
     {
         "name": "platform-api",
-        "scopes": ["read:users", "list:users", "read:servers"],
+        "scopes": [
+            "read:users", "list:users", "read:servers",
+            "delete:servers", "admin:users", "tokens",
+        ],
         "services": ["platform"],
+    },
+    # 督办后端：认实例令牌属主、查账号停用状态；只读
+    {
+        "name": "supervision-api",
+        "scopes": ["read:users", "list:users"],
+        "services": ["supervision"],
     },
     # 空闲回收服务：只读用户/活动/实例状态 + 停实例
     {
@@ -126,6 +144,10 @@ c.JupyterHub.load_roles = [
 # JupyterHub 5 里 allowed_users 为空集会拒绝所有人；账号准入由
 # NativeAuthenticator 的 is_authorized 把关，故放开这一层
 c.Authenticator.allow_all = True
+# 会话最长 10 分钟，到期回 IdP 重认证——权限回收能生效到人。
+# ISC 已删的人换不到 profile，重认证失败即被踢出
+c.Authenticator.auth_refresh_age = 600
+c.Authenticator.refresh_pre_spawn = True
 
 # ---- 空闲回收：浏览器关了、也没智能体任务在跑，超过时长就停实例 ----
 # 浏览器开着 DSH 页面本身算活跃（hub 侧记录），不用插件；
@@ -167,6 +189,13 @@ c.JupyterHub.services = [
         "oauth_redirect_uri": f"{PUBLIC_ORIGIN}/services/platform/oauth_callback",
         # 一方内部服务，免"授权此应用"确认页
         "oauth_no_confirm": True,
+    },
+    # 督办场景后端：会话复用平台签发的 cookie，不需要自己的
+    # OAuth client；api_token 只用来查 hub 用户/账号状态
+    {
+        "name": "supervision",
+        "url": SUPERVISION_INTERNAL_URL,
+        "api_token": SUPERVISION_API_TOKEN,
     },
 ]
 c.NativeAuthenticator.enable_signup = False  # 账号只由管理员创建
@@ -227,6 +256,7 @@ c.DockerSpawner.environment = {
     "PLATFORM_LLM_MODELS": LLM_MODELS,
     # 平台后端内网地址（实例直连并用自身令牌自证身份）
     "DSH_PLATFORM_URL": PLATFORM_INTERNAL_URL,
+    "DSH_SUPERVISION_URL": SUPERVISION_INTERNAL_URL,
     # 实例出网放行名单（空格分隔的主机名/IP）；默认只有 hub 和网关可达
     "DSH_NET_ALLOW": os.environ.get("DSH_NET_ALLOW", ""),
     # 预装插件名单（空格分隔，对应镜像 /opt/dsh-plugins 下的目录名）

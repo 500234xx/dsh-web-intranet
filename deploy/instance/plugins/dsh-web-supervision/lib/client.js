@@ -41564,7 +41564,7 @@ function install11(registers) {
 var import_jsx_runtime = require("react/jsx-runtime");
 var NS = "dsh-web-supervision";
 var PANEL_ID = "dsh-web-supervision";
-var API = "/services/platform/api/supervision";
+var API = "/services/supervision/api/supervision";
 var COLUMNS = [
   { key: "assign_date", label: "\u4EA4\u529E\u65F6\u95F4" },
   { key: "title", label: "\u4EFB\u52A1\u5185\u5BB9" },
@@ -41710,7 +41710,7 @@ async function api(path, opts) {
       new Error(body.error || `HTTP ${r.status}`),
       {
         status: r.status,
-        loginUrl: r.status === 401 ? body.login_url || "/services/platform/oauth_login" : body.login_url
+        loginUrl: r.status === 401 ? body.login_url || "/services/supervision/oauth_login" : body.login_url
       }
     );
   }
@@ -41767,7 +41767,7 @@ function CreateDrawer({ t, categories, onClose, onCreated, me, deptNames: deptNa
     } else {
       api("/depts").then((b) => setDepts(b)).catch((e2) => setErr(e2.message));
     }
-    fetch("/services/platform/api/org", { credentials: "same-origin" }).then((r) => r.ok ? r.json() : null).then((b) => b && setOrg(b)).catch(() => {
+    fetch("/services/supervision/api/org", { credentials: "same-origin" }).then((r) => r.ok ? r.json() : null).then((b) => b && setOrg(b)).catch(() => {
     });
   }, []);
   const deptNames = Object.fromEntries(

@@ -9,15 +9,15 @@ flowchart TB
     subgraph L5["L5 治理界面"]
         C1["/ops 运维门户（独立 URL，不进工作区）"]
         C2["账号/组织/权限 → IdP 管理台（identity.console_url 注入）"]
-        C3["督办组织名单 → /admin/org（场景页，不进平台导航）"]
     end
     subgraph L4["L4 实例层（DSH web，每用户一容器）"]
         I1["工作面：对话/文件/终端/插件/右栏浏览器/设置-账户页"]
         I2["消费 presets/mine、MCP、模型网关；audit-watch 上报"]
     end
-    subgraph L3["L3 平台服务层（platform）"]
-        P1["预装规则、审计流水、插件索引、MCP、场景 API"]
+    subgraph L3["L3 共享后端服务"]
+        P1["platform：身份/组名契约、预装、审计、实例治理、插件索引"]
         P2["app/identity.py：唯一跟 IdP 打交道的模块"]
+        P3["supervision：督办场景后端（与 platform 平级，/services/supervision）"]
     end
     subgraph L2["L2 编排层（hub）"]
         H1["认证接入（OIDC）+ 实例生命周期"]
@@ -192,11 +192,16 @@ flowchart LR
     end
 
     subgraph Plat["platform :8000（内部）"]
-        ORG["部门/角色 API"]
-        FOUND["foundation_http<br/>预装规则 + 审计 + 身份"]
+        FOUND["foundation_http<br/>预装规则 + 审计 + 身份 + 角色分配"]
         IDX["plugin-index.json<br/>市场索引"]
         ADM["/ops 运维门户页"]
         MCPS["平台 MCP /mcp"]
+    end
+
+    subgraph Sup["supervision :8000（内部）"]
+        SUPAPI["督办场景 API<br/>/api/supervision/*、组织名单、MCP"]
+        ORG["部门/角色 API"]
+        SCH["周期填报调度器"]
     end
 
     subgraph Reg["verdaccio :4873（内部）"]
@@ -276,6 +281,7 @@ flowchart TB
             HUB["hub"]
             CAS["mock-isc"]
             PLT["platform"]
+            SUP["supervision"]
             PDB["platform-db"]
             VER["verdaccio"]
             GW2["model-gateway"]
@@ -295,14 +301,17 @@ flowchart TB
     I1 -->|egress gw| IPT
     I1 -->|npm 拉包| VER
     I1 -->|审计/预装/MCP| PLT
+    I1 -->|督办 API/MCP| SUP
     I1 -->|模型调用| GW2
     GW2 --> LDB2
     PLT --> PDB
+    SUP --> PDB
     HUB -->|OIDC| CAS
 ```
 
 说明：
 
-- 唯一对同事暴露的入口是 `:8000`（hub 代理）；开发期另有 `:9100`（mock-isc 登录页）；verdaccio、platform、数据库均不对外。
+- 唯一对同事暴露的入口是 `:8000`（hub 代理）；开发期另有 `:9100`（mock-isc 登录页）；verdaccio、platform、supervision、数据库均不对外。
+- 场景服务的边界：platform = 内核（身份/预装/审计/实例治理），supervision = 督办场景（任务/填报/审批/月报/台账），插件前端经 `/services/supervision` 或实例内直连访问；会话 cookie 与平台共用（平台 oauth_login 签发，同密钥同名），登录跳转由 supervision 的 oauth_login 转给平台。
 - 每个用户实例两张网卡：internal 通平台服务，egress 经 iptables 白名单出网，默认拒绝。
 - 智能体浏览器 = 实例内 Chromium（Xvfb 显示 + x11vnc/websockify 画面 + Playwright MCP 驱动），人与智能体看同一块屏幕。

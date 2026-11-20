@@ -21,7 +21,7 @@ from test_a1_stack import (
 from test_a4_admin import create_via_admin_page
 from test_p1_platform import _browser_login
 
-P = f"{ORIGIN}/services/platform"
+P = f"{ORIGIN}/services/supervision"
 SUP = f"{P}/api/supervision"
 PLUGIN_API = "api/dsh-web-supervision"
 PW = "s12-pass"

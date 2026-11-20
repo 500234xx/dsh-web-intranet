@@ -18,7 +18,7 @@ from test_a1_stack import ADMIN, ADMIN_PW, ORIGIN, docker, login, stack
 from test_p1_platform import _browser_login
 from test_a4_admin import create_via_admin_page, toggle
 
-P = f"{ORIGIN}/services/platform"
+P = f"{ORIGIN}/services/supervision"
 U1 = f"p2a{uuid.uuid4().hex[:5]}"
 U2 = f"p2b{uuid.uuid4().hex[:5]}"
 PW = "p2-pass"
@@ -66,7 +66,7 @@ def test_admin_endpoints_reject_normal_and_instance(admin):
     wait_spawned(sa, ADMIN)
     out = docker(
         "exec", f"dsh-web-{ADMIN}", "node", "-e",
-        "fetch('http://platform:8000/api/admin/org/principal',{method:'PUT',"
+        "fetch('http://supervision:8000/api/admin/org/principal',{method:'PUT',"
         "headers:{authorization:'token '+process.env.JUPYTERHUB_API_TOKEN,"
         "'content-type':'application/json'},body:'{\"username\":\"x\"}'})"
         ".then(r=>console.log(r.status))",
@@ -182,7 +182,7 @@ def test_query_from_instance_source(admin):
     wait_spawned(sa, ADMIN)
     out = docker(
         "exec", f"dsh-web-{ADMIN}", "node", "-e",
-        "fetch('http://platform:8000/api/org',{headers:{authorization:"
+        "fetch('http://supervision:8000/api/org',{headers:{authorization:"
         "'token '+process.env.JUPYTERHUB_API_TOKEN}})"
         ".then(r=>r.json()).then(j=>console.log(JSON.stringify("
         "{depts:j.departments.length,principal:j.principal})))",

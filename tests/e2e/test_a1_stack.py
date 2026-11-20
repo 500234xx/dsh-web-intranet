@@ -147,6 +147,7 @@ def stack():
         "DSH_INSTANCE_CPU_LIMIT=2\nDSH_INSTANCE_MEM_LIMIT=4g\n"
         "DSH_LLM_GATEWAY_URL=http://model-gateway:4000/v1\n"
         "DSH_PLATFORM_API_TOKEN=e2e-platform-token\n"
+        "DSH_SUPERVISION_API_TOKEN=e2e-supervision-token\n"
         "DSH_PLATFORM_SECRET=e2e-platform-secret\n"
         "DSH_PLATFORM_DB_PASSWORD=e2e-platform-db\n"
         "LITELLM_MASTER_KEY=sk-e2e-master\n"
@@ -157,14 +158,15 @@ def stack():
         'LLM_MODELS=[{"id":"intranet-chat","name":"内网对话模型",'
         '"upstream":"fake-chat","contextWindow":200000}]\n'
         # 测试栈开 _cycle/_seed 钩子（生产不设；S3+ 用例拨期/补种）
-        "DSH_PLATFORM_TEST_HOOKS=1\n"
+        "DSH_SUPERVISION_TEST_HOOKS=1\n"
     )
     compose("build")
     compose("up", "-d", "hub", "model-gateway", "litellm-db", "fake-llm",
-            "platform", "platform-db")
+            "platform", "platform-db", "supervision")
     wait_http(f"{ORIGIN}/hub/login", timeout=180)
     # 平台也要就绪：迁移+uvicorn 起慢，未就绪时代理回 502/503 而非 401
     wait_http(f"{ORIGIN}/services/platform/healthz", timeout=180)
+    wait_http(f"{ORIGIN}/services/supervision/healthz", timeout=180)
     yield
     # 留下现场供人工查；人工清理用 docker compose down -v && docker volume rm ...
 

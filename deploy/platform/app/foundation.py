@@ -101,51 +101,6 @@ def preset_matches(profile: dict, rule: dict) -> bool:
     return True
 
 
-def _group_name(group: str) -> str:
-    name = str(group).replace("／", "/").replace("：", ":")
-    head, sep, tail = name.partition("/")
-    if sep and ":" not in head and "|" not in head:
-        return tail
-    return name
-
-
-def plugins_from_groups(profile: dict, user_groups: list, rule_groups: list) -> list:
-    """预装规则写在 IdP 分组名里，管理用 IdP 自己的界面。
-
-    用户自己所在的 plugin|<包名> 直接安装。
-    全局分组 rule|<包名>|dept|公司|部门、company|、level|、user| 按一项匹配。
-    """
-    found = []
-
-    def add(plugin: str) -> None:
-        plugin = (plugin or "").strip()
-        if plugin and plugin not in found:
-            found.append(plugin)
-
-    for group in user_groups or []:
-        name = _group_name(group)
-        if name.startswith("plugin|"):
-            add(name.split("|", 1)[1])
-    for group in rule_groups or []:
-        parts = _group_name(group).split("|")
-        if len(parts) < 4 or parts[0] != "rule":
-            continue
-        plugin, kind, rest = parts[1], parts[2], "|".join(parts[3:])
-        if kind == "dept":
-            rule = {"plugin": plugin, "dept_path": rest.replace("|", "/")}
-        elif kind == "company":
-            rule = {"plugin": plugin, "company": rest}
-        elif kind == "level":
-            rule = {"plugin": plugin, "level": rest}
-        elif kind == "user":
-            rule = {"plugin": plugin, "usernames": [rest]}
-        else:
-            continue
-        if preset_matches(profile, rule):
-            add(plugin)
-    return found
-
-
 def plugins_for(profile: dict, rules: list) -> list:
     found = []
     for rule in rules:
@@ -510,15 +465,22 @@ class IscSyncStore:
         return bool(row and row.update_date and row.update_date > update_date)
 
     def apply(self, op: str, records) -> dict:
-        """应用一批 ISC 同步记录。op 必须是手册里的操作名。"""
+        """应用一批 ISC 同步记录。op 必须是手册里的操作名。
+
+        syncUser 里 IS_DELETED=1 的用户登录名收进 ``deleted``——
+        调用方拿去踢会话。"""
         if op not in self.OPS:
             raise ValueError(f"未知同步操作: {op}")
         if isinstance(records, dict):
             records = [records]
         records = [r for r in (records or []) if isinstance(r, dict)]
+        self._deleted_logins = []
         with self.engine.begin() as conn:
             n = getattr(self, self.OPS[op])(conn, records)
-        return {op: n}
+        result = {op: n}
+        if self._deleted_logins:
+            result["deleted"] = self._deleted_logins
+        return result
 
     # ---- 各 sync 操作：字段名照搬 WSDL ----
 
@@ -534,6 +496,10 @@ class IscSyncStore:
             conn.execute(
                 text("DELETE FROM isc_users WHERE user_id=:u"), {"u": uid}
             )
+            if self._deleted(r):
+                login = self._s(r.get("LOGIN_NAME"), 200)
+                if login:
+                    self._deleted_logins.append(login)
             conn.execute(text(
                 "INSERT INTO isc_users (user_id, login_name, real_name,"
                 " user_status, bizorg_id, position_name,"

@@ -146,7 +146,9 @@ JupyterHub 内置 `admin` 角色——后者含 `access:servers`，能进任何�
 
 ## 平台后端（P1）
 
-`platform`（FastAPI）是所有实例共用的后端，知识库和督办以后都放里面；
+`platform`（FastAPI）是所有实例共用的后端内核：身份/组名契约、
+预装、审计、实例治理、插件索引；督办场景在独立的 `supervision`
+服务（`deploy/supervision`，`/services/supervision` 代理）里；
 库是独立的 `platform-db`（postgres，`platform-db-data` 持久卷，启动时
 `alembic upgrade head` 自动迁移）。平台注册为 JupyterHub service：
 浏览器经 `/services/platform/*` 代理访问，OAuth（`service-platform`
@@ -234,7 +236,9 @@ profile 自带，再 insert 会报重复 id）。注册走 `register()` 而非
 用户实例启动时 `dsh plugin add` 进该实例的 profile（安装记录与
 卸载逻辑见 [plugins.md](plugins.md)）。当前自带两个：`dsh-web-sample` 示例插件（左栏入口 + 主区面板 +
 需登录的 `/api/dsh-web-sample/ping` 路由，作为插件载体模板）和
-`dsh-web-supervision` 督办插件（见下节）。
+`dsh-web-supervision` 督办插件（见下节）；其后端是独立的
+`supervision` 服务（`deploy/supervision`，`/services/supervision`
+代理，会话复用平台签发的 cookie），与 platform 内核平级。
 
 ## 督办（S1）
 
@@ -244,14 +248,15 @@ profile 自带，再 insert 会报重复 id）。注册走 `register()` 而非
   出厂预置"周月会部署任务"（流程图审批链写在 config JSON 里，
   不是代码分支）。编号 = `<类别码>-<年>-<流水号4位>`，流水号按
   类别递增。
-- **权限**：可见范围由平台后端按身份过滤（督办专责全见；部门
+- **权限**：可见范围由 supervision 后端按身份过滤（督办专责全见；部门
   管理员/负责人看本部门任务；执行人看自己；任务上写着的牵头
   领导/下达领导/主要负责人能看）。建任务、取部门带出名单仅
   督办专责（`platform_roles` 的 `inspector`，经平台管理页登记）。
 - **接口**：`GET/POST /api/supervision/*`（categories、me、depts、
   tasks、tasks/<id>、todos、tasks/<id>/accept、steps/<id>）；
-  插件宿主侧按实例令牌代理只读路径，写操作浏览器走
-  `/services/platform/...` 直连。选定责任部门后自动带出部门
+  插件宿主侧按实例令牌代理只读路径（直连
+  `http://supervision:8000`），写操作浏览器走
+  `/services/supervision/...` 直连。选定责任部门后自动带出部门
   管理员/负责人/分管领导（默认牵头领导）和主要负责人，可改。
 - **落实生效（S2）**：任务下发先进 `accept_fill` 环节——出现在
   责任部门部门管理员的"待办"；他填执行人/完成标准/完成时限/
@@ -260,10 +265,11 @@ profile 自带，再 insert 会报重复 id）。注册走 `register()` 而非
   审批；退回带意见回到落实人、可改后重提交（步骤记 round）。
   全部通过后任务 `stage=active` 生效。审批机制是通用的：
   填报、完成、变更环节复用 `sup_steps` 同一套流转。
-- **写操作边界**：建任务/落实/审批/填报只认 browser 平台会话，
-  经插件代理或实例令牌发起的写调用平台一律 403（智能体通道
-  是只读的）。页面未建平台会话时引导走 `/oauth_login` 再回页。
-- **周期填报（S3）**：平台内 APScheduler 每天跑一次周期任务
+- **写操作边界**：建任务/落实/审批/填报只认 browser 会话，
+  经插件代理或实例令牌发起的写调用一律 403（智能体通道
+  是只读的）。页面无会话时 supervision 的 `/oauth_login`
+  转去平台完成认证再回页。
+- **周期填报（S3）**：supervision 内 APScheduler 每天跑一次周期任务
   `_run_report_cycle`——到类别 `config.report.gen_day`（默认周一）
   给每条生效任务生成本期填报（`(task_id, period_start)` 唯一，
   重跑/重启不重复），过了 `due_day`（默认周五）还没提交的标
@@ -271,7 +277,7 @@ profile 自带，再 insert 会报重复 id）。注册走 `register()` 而非
   填报完成状态/完成情况/形象进度（"延期"必填延期情况），提交
   后按 `config.report.weekly.approvers` 逐级审批（复用 S2 的
   `sup_steps`，stage=`report`）；退回回到执行人可重提交。
-  `DSH_PLATFORM_TEST_HOOKS=1` 时挂 `POST /api/supervision/_cycle`
+  `DSH_SUPERVISION_TEST_HOOKS=1` 时挂 `POST /api/supervision/_cycle`
   （仅平台管理员）供测试拨动时间；compose 默认不开，e2e 环境
   在 `deploy/.env` 里显式置 1，正式部署保持置空。
 - **完成销项（S4）**：填报"已完成"并通过周期审批后，按类别

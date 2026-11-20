@@ -64,7 +64,8 @@ PY
     }
     _gw_host="$(printf '%s' "${PLATFORM_LLM_BASE_URL:-}" | sed -E 's#^[a-z]+://([^/:]+).*#\1#')"
     _pf_host="$(printf '%s' "${DSH_PLATFORM_URL:-}" | sed -E 's#^[a-z]+://([^/:]+).*#\1#')"
-    for _h in hub verdaccio "${_gw_host}" "${_pf_host}" ${DSH_NET_ALLOW:-}; do
+    _sv_host="$(printf '%s' "${DSH_SUPERVISION_URL:-}" | sed -E 's#^[a-z]+://([^/:]+).*#\1#')"
+    for _h in hub verdaccio "${_gw_host}" "${_pf_host}" "${_sv_host}" ${DSH_NET_ALLOW:-}; do
         [ -n "$_h" ] && _allow_host "$_h"
     done
     unset -f _allow_host

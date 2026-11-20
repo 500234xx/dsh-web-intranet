@@ -97,28 +97,6 @@ def test_profile_accepts_pipe_group_names():
     assert profile["level"] == "员工"
 
 
-def test_idp_groups_assign_plugins_without_a_custom_page():
-    from app.foundation import plugins_from_groups
-
-    profile = {
-        "username": "yewu1",
-        "company": "试用公司",
-        "dept_path": "试用公司/业务一部",
-        "level": "员工",
-    }
-    got = plugins_from_groups(
-        profile,
-        user_groups=["dsh/plugin|dsh-web-sample", "dsh/dept|试用公司|业务一部"],
-        rule_groups=[
-            "dsh/rule|dsh-web-supervision|dept|试用公司|业务一部",
-            "dsh/rule|other|dept|试用公司|综合部",
-            "dsh/rule|by-level|level|员工",
-            "dsh/rule|named|user|zonghe",
-        ],
-    )
-    assert got == ["dsh-web-sample", "dsh-web-supervision", "by-level"]
-
-
 def test_import_drops_blanks_and_duplicates():
     assert usernames_from_import(" a,a \n\nb, a ") == ["a", "b"]
 

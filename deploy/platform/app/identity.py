@@ -2,8 +2,6 @@
 
 换账号系统时只改这一个文件。对外接口：
 
-- ``rule_groups()``：IdP 里的预装规则分组名（Casdoor 特产语法，
-  已随 Casdoor 退役——现在恒返回空，预装全走平台库表）
 - ``mirror_audit(actor, action, target, detail)``：把一条平台审计
   镜像到 IdP 的记录页；当前实现恒返回 False
 - ``console_url()``：账号/权限管理界面地址（给用户点的）
@@ -53,12 +51,6 @@ def logout_url(redirect: str = "") -> str | None:
             url += "?redirect_uri=" + urllib.parse.quote(redirect, safe="")
         return url
     return None
-
-
-def rule_groups() -> list:
-    """IdP 里的规则分组。Casdoor 组名语法已退役，恒为空——
-    预装规则全走平台库表。"""
-    return []
 
 
 def mirror_audit(actor: str, action: str, target: str, detail) -> bool:

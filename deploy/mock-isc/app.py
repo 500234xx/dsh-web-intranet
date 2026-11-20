@@ -135,6 +135,8 @@ async def authorize_post(
         return _page(client_id, redirect_uri, state, "client_id 未注册")
     if not user or user.get("password") != password:
         return _page(client_id, redirect_uri, state, "账号或口令错误")
+    if user.get("IS_DELETED") == "1":
+        return _page(client_id, redirect_uri, state, "账号已停用")
     ticket = _issue_ticket(login_name, redirect_uri)
     sep = "&" if "?" in redirect_uri else "?"
     return RedirectResponse(
@@ -169,7 +171,7 @@ async def access_token(request: Request):
 async def profile(access_token: str = ""):
     login = TOKENS.get(access_token)
     user = USERS.get(login) if login else None
-    if not user:
+    if not user or user.get("IS_DELETED") == "1":
         return JSONResponse({"error": "invalid_token"}, status_code=401)
     return {
         "iscAdCode": user["LOGIN_NAME"],

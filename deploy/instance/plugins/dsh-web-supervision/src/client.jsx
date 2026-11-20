@@ -4,7 +4,7 @@
 // 表格用 spec 指定的 TanStack Table（@tanstack/react-table）；侧边滑出
 // 面板用固定定位自绘——DSH 没有现成的 drawer/日期控件，S 系列沿用此做法。
 //
-// 接口走 /services/platform 直连（平台会话 cookie = "人在页面"）；
+// 接口走 /services/supervision 直连（会话 cookie 与平台共用）;
 // 写操作（建单/落实/审批）平台只认 browser 来源，实例内代理身份
 // 会被 403，所以页面不经插件 host.js 代理。未建平台会话时 401
 // 响应带 login_url，页面引导走一遍平台 OAuth 再回来。
@@ -25,7 +25,7 @@ import { CanvasRenderer } from 'echarts/renderers';
 
 const NS = 'dsh-web-supervision';
 const PANEL_ID = 'dsh-web-supervision';
-const API = '/services/platform/api/supervision';
+const API = '/services/supervision/api/supervision';
 
 const COLUMNS = [
     { key: 'assign_date', label: '交办时间' },
@@ -163,7 +163,7 @@ async function api(path, opts) {
             {
                 status: r.status,
                 loginUrl: r.status === 401
-                    ? body.login_url || '/services/platform/oauth_login'
+                    ? body.login_url || '/services/supervision/oauth_login'
                     : body.login_url,
             },
         );
@@ -219,7 +219,7 @@ function CreateDrawer({ t, categories, onClose, onCreated, me, deptNames: deptNa
             api('/depts').then((b) => setDepts(b)).catch((e) => setErr(e.message));
         }
         // 人员型自定义字段的候选名单（登录即可查组织）
-        fetch('/services/platform/api/org', { credentials: 'same-origin' })
+        fetch('/services/supervision/api/org', { credentials: 'same-origin' })
             .then((r) => (r.ok ? r.json() : null))
             .then((b) => b && setOrg(b)).catch(() => {});
     }, []);

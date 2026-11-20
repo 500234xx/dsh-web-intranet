@@ -21,7 +21,7 @@ from test_a1_stack import ADMIN, ADMIN_PW, ORIGIN, login, stack
 from test_a4_admin import create_via_admin_page
 from test_p1_platform import _browser_login
 
-P = f"{ORIGIN}/services/platform"
+P = f"{ORIGIN}/services/supervision"
 SUP = f"{P}/api/supervision"
 PW = "s3-pass"
 INSPECTOR = f"s3i{uuid.uuid4().hex[:4]}"

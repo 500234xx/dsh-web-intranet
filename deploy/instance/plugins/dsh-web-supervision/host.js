@@ -3,7 +3,7 @@
 // JUPYTERHUB_API_TOKEN 回查 hub 认实例属主——可见范围和建单
 // 权限全部由平台判断，插件只搬字节。
 export const name = 'dsh-web-supervision';
-export const inject = ['connection'];
+export const inject = ['connection', 'mcpManager'];
 
 const ROUTES = [
     // [本地路径, 方法列表, 平台路径或（以 / 结尾时）查询 id 映射]
@@ -33,7 +33,7 @@ const ROUTES = [
 ];
 
 async function proxy(request, platformPath) {
-    const base = process.env.DSH_PLATFORM_URL || 'http://platform:8000';
+    const base = process.env.DSH_SUPERVISION_URL || 'http://supervision:8000';
     const token = process.env.JUPYTERHUB_API_TOKEN || '';
     const url = new URL(request.url);
     let target = base + platformPath;
@@ -67,6 +67,15 @@ async function proxy(request, platformPath) {
 }
 
 export function apply(ctx) {
+    // 督办智能体工具：supervision 服务的 MCP 通道
+    const mcpBase = process.env.DSH_SUPERVISION_URL || 'http://supervision:8000';
+    ctx.mcpManager.register('supervision', {
+        transport: 'streamable-http',
+        url: `${mcpBase}/mcp`,
+        headers: {
+            authorization: `token ${process.env.JUPYTERHUB_API_TOKEN || ''}`,
+        },
+    });
     for (const [path, methods, target] of ROUTES) {
         ctx.effect(
             () =>

@@ -24,9 +24,9 @@ from test_a2_llm import _dsh_headless, instance_env, wait_spawned
 from test_a4_admin import create_via_admin_page
 from test_p1_platform import _browser_login
 
-P = f"{ORIGIN}/services/platform"
+P = f"{ORIGIN}/services/supervision"
 SUP = f"{P}/api/supervision"
-MCP = f"{ORIGIN}/services/platform/mcp"
+MCP = f"{ORIGIN}/services/supervision/mcp"
 PW = "s16-pass"
 INSP = f"s16i{uuid.uuid4().hex[:4]}"
 AD, HD, LD, EX, OUT = (

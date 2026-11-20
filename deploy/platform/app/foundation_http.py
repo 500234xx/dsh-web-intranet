@@ -1,6 +1,10 @@
 """预装和审计的 HTTP 入口。身份由调用方传入，这里不自己认人。"""
 
+import os
 import secrets
+import urllib.parse
+
+import httpx
 
 from fastapi import Request
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -15,7 +19,6 @@ from app.foundation import (
     PresetStore,
     RoleStore,
     access,
-    plugins_from_groups,
     profile_from_groups,
     usernames_from_import,
 )
@@ -29,7 +32,6 @@ def register_foundation(
     roles_of,
     groups_of,
     service_token,
-    rule_groups_of=None,
 ):
     audit = AuditLog(engine)
     presets = PresetStore(engine)
@@ -113,12 +115,10 @@ def register_foundation(
             return _json_error(403, "instance token required")
         user_groups = groups_of(name)
         profile = profile_from_groups(name, user_groups)
-        plugins = presets.plugins_for_profile(profile)
-        rules = rule_groups_of() if rule_groups_of else []
-        for plugin in plugins_from_groups(profile, user_groups, rules):
-            if plugin not in plugins:
-                plugins.append(plugin)
-        return {"plugins": plugins, "profile": profile}
+        return {
+            "plugins": presets.plugins_for_profile(profile),
+            "profile": profile,
+        }
 
     def _guard_preset(request: Request):
         name, source = identify(request)
@@ -222,6 +222,7 @@ def register_foundation(
             )
         except ValueError as exc:
             return _json_error(400, str(exc))
+        _kick_deleted(counts.pop("deleted", []))
         return {"ok": True, **counts}
 
     async def get_idp_user_groups(username: str, request: Request):
@@ -230,6 +231,23 @@ def register_foundation(
         if not _service(request):
             return _json_error(403, "service token required")
         return {"groups": groups_of(username)}
+
+    def _kick_deleted(names):
+        """ISC 删掉的人当场失效：删 hub 用户实体——实例停、令牌
+        废、会话失锚（cookie 认出的用户已不存在）。用户数据卷
+        不动，ISC 恢复同名账号后照常登回来。"""
+        hub = os.environ.get("JUPYTERHUB_API_URL", "").rstrip("/")
+        if not hub or not names:
+            return
+        headers = {"Authorization": f"token {service_token}"}
+        for name in names:
+            u = urllib.parse.quote(name, safe="")
+            try:
+                httpx.delete(
+                    f"{hub}/users/{u}", headers=headers, timeout=10
+                )
+            except httpx.HTTPError:
+                pass
 
     def _guard_admin(request: Request):
         name, source = identify(request)
