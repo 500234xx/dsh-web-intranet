@@ -130,7 +130,7 @@ syncBizRoleOfUser 等），权限平台调它们同步身份授权数据；
    走 REST 拉取就写个定时拉取的薄脚本。记录字段零翻译。
 5. **分配角色**：`DSH_PLATFORM_ADMINS=<种子管理员用户名>` 重启后
    该用户进 `/ops` → 「内部角色分配」给其他人授权
-   （platform-admin / presets / audit-reader / plugin-publisher）。
+   （platform-admin，管理员拥有所有权限）。
    角色分配是平台自己的数据，不依赖 ISC 推角色。
 6. **验证**：浏览器登录走 ISC → 进工作区；
    `GET /api/idp/user_groups/<iscAdCode>`（服务令牌）应吐出

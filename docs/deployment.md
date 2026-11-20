@@ -95,9 +95,9 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
 种子数据里），管理页 `http://127.0.0.1:9100/admin`。
 
 **授权是平台自己的数据**：`DSH_PLATFORM_ADMINS=<逗号分隔用户名>`
-种子首个管理员，之后谁在 DSH 里是什么角色（platform-admin /
-presets / audit-reader / plugin-publisher）由 `/ops` 的
-「内部角色分配」维护。ISC 不替 DSH 建角色。
+种子首个管理员，之后谁是管理员（platform-admin，拥有全部
+管理权限）由 `/ops` 的「内部角色分配」维护，其余都是普通用户。
+ISC 不替 DSH 建角色。
 
 预装按库表规则匹配（公司/部门路径/层级/名单），同步数据翻译成
 `company|`、`dept|`、`level|` 组名后走同一契约。命令和网址

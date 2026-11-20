@@ -245,18 +245,14 @@ def test_audit_log_appends_and_has_no_delete():
         log.record("admin", "chat", "x", {})
 
 
-def test_access_splits_admin_powers_and_blocks_grant():
+def test_access_admin_has_all_powers_and_blocks_grant():
     from app.foundation import access
 
     admin = {"intranet-admin"}
-    presets = {"preset-admin"}
-    audit = {"audit-reader"}
     assert access("write_preset", "browser", admin) is None
     assert access("read_audit", "browser", admin) is None
-    assert access("write_preset", "browser", presets) is None
-    assert access("read_audit", "browser", presets) == 403
-    assert access("read_audit", "browser", audit) is None
-    assert access("write_preset", "browser", audit) == 403
+    assert access("write_preset", "browser", set()) == 403
+    assert access("read_audit", "browser", set()) == 403
     assert access("write_preset", "instance", admin) == 403
     assert access("record_instance", "instance", set()) is None
     assert access("record_instance", "browser", admin) == 403

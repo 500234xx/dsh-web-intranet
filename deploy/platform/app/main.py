@@ -885,7 +885,7 @@ def ops_page(request: Request):
     if source != "browser":
         return JSONResponse({"error": "forbidden"}, status_code=403)
     roles = _roles_of(name)
-    if not ({"intranet-admin", "preset-admin", "audit-reader"} & roles):
+    if "intranet-admin" not in roles:
         return JSONResponse({"error": "forbidden"}, status_code=403)
     with open(
         os.path.join(os.path.dirname(__file__), "ops.html"),
@@ -931,37 +931,6 @@ def ops_instances(request: Request):
             "url": running[0]["url"] if running else "",
         })
     return {"instances": sorted(out, key=lambda x: x["username"])}
-
-
-def org_page(request: Request):
-    """督办场景的组织名单页，从管理控制台拆出，不占平台治理入口。"""
-    name, source = _identify(request)
-    if not name:
-        return RedirectResponse(
-            f"{SERVICE_PATH}/oauth_login?next={SERVICE_PATH}/admin/org"
-        )
-    if source != "browser" or "intranet-admin" not in _roles_of(name):
-        return JSONResponse({"error": "forbidden"}, status_code=403)
-    with open(
-        os.path.join(os.path.dirname(__file__), "org.html"),
-        encoding="utf-8",
-    ) as f:
-        html = f.read()
-    from fastapi.responses import HTMLResponse
-
-    return HTMLResponse(html)
-
-
-# ---------- S1：督办（类别配置 + 任务 + 可见范围） ----------
-
-SUP_FIELDS = (
-    "id", "category_id", "seq", "code", "assign_date", "title",
-    "lead_leader", "dept_id", "dept_admin", "dept_head", "issue_leader",
-    "principal", "executor", "deadline", "progress", "status", "remark",
-    "created_by", "created_at",
-    "stage", "accept_criteria", "feedback_freq", "score",
-    "self_declared", "included",
-)
 
 
 def _require_user(request: Request):
@@ -5640,7 +5609,6 @@ for prefix in ("", SERVICE_PATH):
     # P2 管理端点：必须是浏览器里的平台管理员
     app.add_api_route(prefix + "/ops", ops_page, methods=["GET"])
     app.add_api_route(prefix + "/admin", admin_page, methods=["GET"])
-    app.add_api_route(prefix + "/admin/org", org_page, methods=["GET"])
     app.add_api_route(
         prefix + "/api/ops/instances", ops_instances, methods=["GET"]
     )

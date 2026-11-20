@@ -103,24 +103,6 @@ c.JupyterHub.load_roles = [
         "users": [ADMIN_USER],
         "groups": ["platform-admin"],
     },
-    {
-        "name": "plugin-publisher",
-        "description": "上架和下架插件",
-        "scopes": ["access:services!service=platform"],
-        "groups": ["plugins"],
-    },
-    {
-        "name": "preset-admin",
-        "description": "设置预装",
-        "scopes": ["access:services!service=platform"],
-        "groups": ["presets"],
-    },
-    {
-        "name": "audit-reader",
-        "description": "查看审计",
-        "scopes": ["access:services!service=platform"],
-        "groups": ["audit"],
-    },
     # 平台后端：查用户名单/授权状态（判断停用用户）和用户角色
     # （判断平台管理员）；只读。read:users 覆盖 /api/users/<name>
     # 的 roles 字段和 api-ext 账号表；read:servers 给运维门户看实例状态

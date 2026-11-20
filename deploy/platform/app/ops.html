@@ -32,7 +32,6 @@
 <p id="msg"></p>
 <nav>
  <a href="/">返回工作区</a>
- <a href="admin/org">组织名单（督办场景）</a>
 </nav>
 
 <div class="cards" id="sec-idp" hidden>
@@ -136,8 +135,6 @@ async function load() {
 const ROLE_LABELS = {
   'platform-admin': '平台管理员',
   'presets': '预装管理员',
-  'audit-reader': '审计查看',
-  'plugin-publisher': '插件发布',
 };
 
 async function loadRoles() {

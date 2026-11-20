@@ -201,14 +201,9 @@ def access(kind: str, source: str, roles) -> int | None:
     """允许则返回 None，拒绝则返回 403。没有提权这个入口。"""
     roles = set(roles or [])
     admin = "intranet-admin" in roles
-    if kind == "read_audit":
-        if source == "browser" and (admin or "audit-reader" in roles):
-            return None
-        return 403
-    if kind == "write_preset":
-        if source == "browser" and (admin or "preset-admin" in roles):
-            return None
-        return 403
+    if kind in ("read_audit", "write_preset"):
+        # 角色只有一档：intranet-admin 拥有全部管理权限
+        return None if (source == "browser" and admin) else 403
     if kind == "record_instance":
         return None if source == "instance" else 403
     if kind == "record_service":
@@ -392,8 +387,7 @@ def _preset_row(row) -> dict:
 # 平台自己维护的「用户名 → 内部角色」分配。身份归 IdP 管
 # （人是谁、在哪个部门），授权归我们管（在 DSH 里能干什么）——
 # ISC 不会替 DSH 建角色，这张表就是授权的唯一落点。
-INTERNAL_ROLES = ("platform-admin", "presets", "audit-reader",
-                  "plugin-publisher")
+INTERNAL_ROLES = ("platform-admin",)
 
 
 class RoleStore:
