@@ -465,17 +465,27 @@ def _rule_groups() -> list:
     return identity.rule_groups()
 
 
-def _groups_of(username: str) -> list:
-    """hub 分组（Casdoor 登录时镜像）+ IdP 同步落地表翻译的组名。
+def _isc_role_map() -> dict:
+    """ISC 业务角色名 → 内部分组名的映射（DSH_ISC_ROLE_MAP JSON）。"""
+    try:
+        return json.loads(os.environ.get("DSH_ISC_ROLE_MAP", "{}"))
+    except ValueError:
+        return {}
 
-    组名契约 dept|、company|、level|、plugin|、role| 不变——
-    Casdoor 时代同步表是空的；ISC 时代 hub 没分组、全靠同步表。"""
-    from app.foundation import IdpSyncStore
+
+def _groups_of(username: str) -> list:
+    """hub 分组（Casdoor 登录时镜像）+ ISC 同步落地表翻译的组名。
+
+    组名契约 dept|、company|、level| 不变——Casdoor 时代同步表
+    是空的；ISC 时代 hub 没分组、全靠同步表。"""
+    from app.foundation import IscSyncStore
 
     user = _hub_user(username)
     groups = list(user.get("groups") or []) if user else []
     try:
-        groups += IdpSyncStore(engine).groups_of(username)
+        groups += IscSyncStore(engine).groups_of(
+            username, _isc_role_map()
+        )
     except Exception:
         pass
     return groups

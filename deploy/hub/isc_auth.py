@@ -71,7 +71,37 @@ class IscAuthenticator(OAuthenticator):
     async def token_to_user(self, token_info):
         user_info = await super().token_to_user(token_info)
         name = self.user_info_to_username(user_info)
-        # ISC profile 不带分组：过渡期映射进 groups，
-        # hub 的 manage_groups + load_roles 照旧翻译成角色
-        user_info["groups"] = list(self.user_groups.get(name, []))
+        # ISC profile 不带分组：优先问平台的同步落地表
+        # （/api/idp/user_groups，ISC 推送已翻译成组名契约）；
+        # 够不着时退回 user_groups 手工映射（仿真联调用）
+        groups = await self._platform_groups(name)
+        groups += self.user_groups.get(name, [])
+        user_info["groups"] = list(dict.fromkeys(groups))
         return user_info
+
+    async def _platform_groups(self, username: str) -> list:
+        import os
+        import urllib.parse
+
+        from tornado.httpclient import AsyncHTTPClient, HTTPRequest
+
+        base = os.environ.get(
+            "DSH_PLATFORM_INTERNAL_URL", "http://platform:8000"
+        ).rstrip("/")
+        token = os.environ.get("DSH_PLATFORM_API_TOKEN", "")
+        if not token:
+            return []
+        try:
+            resp = await AsyncHTTPClient().fetch(HTTPRequest(
+                f"{base}/api/idp/user_groups/"
+                + urllib.parse.quote(username, safe=""),
+                headers={"Authorization": f"token {token}"},
+                request_timeout=8,
+            ))
+            import json as _json
+
+            return list(
+                _json.loads(resp.body.decode()).get("groups") or []
+            )
+        except Exception:
+            return []

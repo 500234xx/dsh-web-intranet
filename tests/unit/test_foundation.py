@@ -1,7 +1,7 @@
 """预装匹配和审计流水的契约。不连真实库、不连 hub。"""
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 
 from app.foundation import (
     AuditLog,
@@ -166,40 +166,98 @@ def test_idp_audit_record_keeps_the_action_and_drops_secrets():
     assert "nope" not in record["object"]
 
 
-def test_idp_sync_groups_feed_the_preset_contract():
-    from app.foundation import IdpSyncStore, preset_matches
-
+def _isc_engine():
+    """建一套 isc_* 落地表（sqlite 版，字段与 0020 迁移一致）。"""
     engine = create_engine("sqlite://")
-    store = IdpSyncStore(engine)
-    store.ensure()
-    store.replace_all(
-        orgs=[
-            {"id": "root", "name": "试用公司", "parent_id": ""},
-            {"id": "d1", "name": "业务一部", "parent_id": "root",
-             "nature": "员工"},
-        ],
-        users=[
-            {"username": "yewu1", "display": "业务员一", "org_id": "d1"},
-            {"username": "gone", "org_id": "d1", "enabled": False},
-        ],
-        user_plugins=[{"username": "yewu1", "plugin": "dsh-web-sample"}],
-        user_roles=[{"username": "yewu1", "role": "auditor"}],
-    )
-    groups = store.groups_of("yewu1")
+    with engine.begin() as c:
+        for ddl in [
+            "CREATE TABLE isc_users (user_id TEXT PRIMARY KEY,"
+            " login_name TEXT, real_name TEXT, user_status TEXT,"
+            " bizorg_id TEXT, position_name TEXT,"
+            " is_deleted INTEGER DEFAULT 0,"
+            " update_date TEXT DEFAULT '', raw TEXT)",
+            "CREATE TABLE isc_bizorgs (bizorg_id TEXT PRIMARY KEY,"
+            " bizorg_name TEXT, parent_bizorg_id TEXT, bizorg_type TEXT,"
+            " is_deleted INTEGER DEFAULT 0,"
+            " update_date TEXT DEFAULT '', raw TEXT)",
+            "CREATE TABLE isc_bizroles (bizrole_id TEXT PRIMARY KEY,"
+            " bizrole_name TEXT, bizrolegroup_id TEXT,"
+            " is_deleted INTEGER DEFAULT 0,"
+            " update_date TEXT DEFAULT '', raw TEXT)",
+            "CREATE TABLE isc_bizrolegroups"
+            " (bizrolegroup_id TEXT PRIMARY KEY, bizrolegroup_name TEXT,"
+            " is_deleted INTEGER DEFAULT 0,"
+            " update_date TEXT DEFAULT '', raw TEXT)",
+            "CREATE TABLE isc_bizorgroles (bizorgrole_id TEXT PRIMARY KEY,"
+            " bizorgrole_name TEXT, bizrole_id TEXT, bizorg_id TEXT,"
+            " is_deleted INTEGER DEFAULT 0,"
+            " update_date TEXT DEFAULT '', raw TEXT)",
+            "CREATE TABLE isc_user_bizroles (user_id TEXT, bizrole_id TEXT,"
+            " update_date TEXT DEFAULT '')",
+            "CREATE TABLE isc_user_bizorgroles (user_id TEXT,"
+            " bizorgrole_id TEXT, bizorg_id TEXT,"
+            " update_date TEXT DEFAULT '')",
+        ]:
+            c.execute(text(ddl))
+    return engine
+
+
+def test_isc_sync_groups_feed_the_preset_contract():
+    """ISC 报文原样灌入 → 组名契约 → profile/预装匹配不变。"""
+    from sqlalchemy import text as _t  # noqa: F401  # noqa
+    from app.foundation import IscSyncStore, preset_matches
+
+    store = IscSyncStore(_isc_engine())
+    store.apply("syncBizOrganization", [
+        {"BIZORG_ID": "o1", "BIZORG_NAME": "试用公司",
+         "PARENT_BIZORG_ID": "", "UPDATE_DATE": "2026-01-01"},
+        {"BIZORG_ID": "o2", "BIZORG_NAME": "业务一部",
+         "PARENT_BIZORG_ID": "o1", "UPDATE_DATE": "2026-01-01"},
+    ])
+    store.apply("syncUser", [
+        {"USER_ID": "u1", "LOGIN_NAME": "yewu1", "REAL_NAME": "业务员一",
+         "USER_STATUS": "1", "BIZORG_ID": "o2",
+         "POSITION_NAME": "业务员", "UPDATE_DATE": "2026-01-01"},
+        {"USER_ID": "u2", "LOGIN_NAME": "gone", "BIZORG_ID": "o2",
+         "IS_DELETED": "1", "UPDATE_DATE": "2026-01-01"},
+    ])
+    store.apply("syncBizRole", [
+        {"BIZROLE_ID": "r1", "BIZROLE_NAME": "平台管理员",
+         "UPDATE_DATE": "2026-01-01"},
+    ])
+    store.apply("syncBizRoleOfUser", [
+        {"USER_ID": "u1", "BIZROLE_ID": "r1",
+         "UPDATE_DATE": "2026-01-01"},
+    ])
+
+    role_map = {"平台管理员": "platform-admin"}
+    groups = store.groups_of("yewu1", role_map)
     assert "company|试用公司" in groups
     assert "dept|试用公司|业务一部" in groups
-    assert "level|员工" in groups
-    assert "plugin|dsh-web-sample" in groups
-    assert "role|auditor" in groups
-    assert store.groups_of("gone") == []
+    assert "level|业务员" in groups
+    assert "platform-admin" in groups
+    assert store.groups_of("gone", role_map) == []
 
     # 组名流回 profile_from_groups / preset_matches 契约不变
     profile = profile_from_groups("yewu1", groups)
     assert profile["company"] == "试用公司"
     assert profile["dept_path"] == "试用公司/业务一部"
-    assert profile["level"] == "员工"
     assert preset_matches(profile, {
         "plugin": "pkg", "dept_path": "试用公司/业务一部"})
+
+    # 乱序重发：旧 UPDATE_DATE 不覆盖新数据
+    store.apply("syncUser", [
+        {"USER_ID": "u1", "LOGIN_NAME": "yewu1", "BIZORG_ID": "o1",
+         "UPDATE_DATE": "2025-01-01"},
+    ])
+    assert "dept|试用公司|业务一部" in store.groups_of("yewu1", role_map)
+
+    # 按用户全量：bizrole 重推只有删后剩下的
+    store.apply("syncBizRoleOfUser", [
+        {"USER_ID": "u1", "BIZROLE_ID": "r2",
+         "UPDATE_DATE": "2026-02-01"},
+    ])
+    assert "platform-admin" not in store.groups_of("yewu1", role_map)
 
 
 def test_audit_log_appends_and_has_no_delete():

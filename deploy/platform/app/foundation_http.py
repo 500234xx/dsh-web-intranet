@@ -10,7 +10,7 @@ from app.foundation import (
     INSTANCE_ACTIONS,
     SERVICE_ACTIONS,
     AuditLog,
-    IdpSyncStore,
+    IscSyncStore,
     PresetStore,
     access,
     plugins_from_groups,
@@ -31,7 +31,7 @@ def register_foundation(
 ):
     audit = AuditLog(engine)
     presets = PresetStore(engine)
-    idp_sync = IdpSyncStore(engine)
+    idp_sync = IscSyncStore(engine)
 
     def _json_error(status, message):
         return JSONResponse({"error": message}, status_code=status)
@@ -195,10 +195,12 @@ def register_foundation(
         return {"ok": True}
 
     async def post_idp_sync(request: Request):
-        """IdP 同步数据的规范化落点。服务令牌或平台管理员可写。
+        """ISC 同步推送的落点。服务令牌或平台管理员可写。
 
-        不管上游是 ISC 的 webservices 推送还是 REST 拉取，边缘翻成
-        这个格式灌进来：orgs/users/user_plugins/user_roles 全量。"""
+        载荷照搬 ISC webservices 的报文形态，不自造格式：
+        {"op": "syncUser", "records": [{LOGIN_NAME, ...}]}
+        ——op 是手册里的操作名，records 是该操作的实体数组，
+        字段名、IS_DELETED、UPDATE_DATE 语义全照手册。"""
         if not _service(request):
             name, source = identify(request)
             if not name:
@@ -211,13 +213,20 @@ def register_foundation(
             return _json_error(400, "bad json")
         if not isinstance(body, dict):
             return _json_error(400, "bad json")
-        counts = idp_sync.replace_all(
-            orgs=body.get("orgs"),
-            users=body.get("users"),
-            user_plugins=body.get("user_plugins"),
-            user_roles=body.get("user_roles"),
-        )
+        try:
+            counts = idp_sync.apply(
+                str(body.get("op") or ""), body.get("records")
+            )
+        except ValueError as exc:
+            return _json_error(400, str(exc))
         return {"ok": True, **counts}
+
+    async def get_idp_user_groups(username: str, request: Request):
+        """hub 登录时来取这个用户的 IdP 侧组名（ISC 模式：
+        同步落地表翻译）。服务令牌专用。"""
+        if not _service(request):
+            return _json_error(403, "service token required")
+        return {"groups": groups_of(username)}
 
     async def foundation_page(request: Request):
         # 管理界面用 Casdoor。这个地址只负责把旧入口送过去。
@@ -248,3 +257,8 @@ def register_foundation(
         methods=["DELETE"],
     )
     app.add_api_route(prefix + "/api/idp/sync", post_idp_sync, methods=["POST"])
+    app.add_api_route(
+        prefix + "/api/idp/user_groups/{username}",
+        get_idp_user_groups,
+        methods=["GET"],
+    )

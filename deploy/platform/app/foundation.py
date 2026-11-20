@@ -389,145 +389,331 @@ def _preset_row(row) -> dict:
     }
 
 
-class IdpSyncStore:
-    """IdP 同步数据的落地表：组织树、用户归属、业务角色。
+class IscSyncStore:
+    """ISC 统一权限推送数据的落地表：实体和字段与手册 WSDL 一一对应。
 
-    ISC 之类的外部 IdP 把组织/角色同步进来（不管走的是 SOAP 推送
-    还是 REST 拉取，都在边缘翻成 /api/idp/sync 的规范化 JSON），
-    然后这里以「组名」的形式吐回给平台——dept|、company|、level|、
-    plugin| 的组名契约不变，预装解析 profile_from_groups 零改动。
+    不自造格式——ISC 推什么就落什么：
+    - 每张表对应一个 sync* 操作的实体（字段名小写化 + raw JSONB
+      存原始报文，一分不丢）
+    - IS_DELETED=1 标记删除不抹行（保留 UPDATE_DATE 可比对）
+    - UPDATE_DATE 比库里的旧则丢弃（幂等，重发乱序都安全）
+    - syncBizRoleOfUser / syncBizOrgRoleOfUser 是"按用户全量"语义：
+      来一批就替换该用户的那部分
+
+    读侧 groups_of 把落地数据翻译成组名契约（company|/dept|/
+    level| + 角色映射出的内部分组名），预装链路零改动。
     """
+
+    # ISC webservices 操作名 → 本 store 的处理方法名
+    OPS = {
+        "syncUser": "_sync_user",
+        "syncBizOrganization": "_sync_bizorg",
+        "syncBizRole": "_sync_bizrole",
+        "syncBizRoleGroup": "_sync_bizrolegroup",
+        "syncBizOrgRole": "_sync_bizorgrole",
+        "syncBizRoleOfUser": "_sync_bizrole_of_user",
+        "syncBizOrgRoleOfUser": "_sync_bizorgrole_of_user",
+    }
 
     def __init__(self, engine):
         self.engine = engine
 
-    def ensure(self) -> None:
-        with self.engine.begin() as conn:
-            conn.execute(text(
-                "CREATE TABLE IF NOT EXISTS idp_orgs ("
-                " org_id TEXT PRIMARY KEY,"
-                " name TEXT NOT NULL,"
-                " parent_id TEXT NOT NULL DEFAULT '',"
-                " nature TEXT NOT NULL DEFAULT '')"
-            ))
-            conn.execute(text(
-                "CREATE TABLE IF NOT EXISTS idp_users ("
-                " username TEXT PRIMARY KEY,"
-                " display TEXT NOT NULL DEFAULT '',"
-                " org_id TEXT NOT NULL DEFAULT '',"
-                " enabled INTEGER NOT NULL DEFAULT 1)"
-            ))
-            conn.execute(text(
-                "CREATE TABLE IF NOT EXISTS idp_user_plugins ("
-                " username TEXT NOT NULL,"
-                " plugin TEXT NOT NULL)"
-            ))
-            conn.execute(text(
-                "CREATE TABLE IF NOT EXISTS idp_user_roles ("
-                " username TEXT NOT NULL,"
-                " role TEXT NOT NULL)"
-            ))
+    @staticmethod
+    def _s(v, n=200):
+        return str(v or "").strip()[:n]
 
-    def replace_all(self, orgs=None, users=None, user_plugins=None,
-                    user_roles=None) -> dict:
-        """全量替换（同步以全量为准；增量删除由 IdP 侧给 IS_DELETED，
-        边缘翻译时已经展开成"还在的人/组织"）。"""
-        orgs = orgs or []
-        users = users or []
-        user_plugins = user_plugins or []
-        user_roles = user_roles or []
-        with self.engine.begin() as conn:
-            conn.execute(text("DELETE FROM idp_orgs"))
-            conn.execute(text("DELETE FROM idp_users"))
-            conn.execute(text("DELETE FROM idp_user_plugins"))
-            conn.execute(text("DELETE FROM idp_user_roles"))
-            for o in orgs:
-                conn.execute(text(
-                    "INSERT INTO idp_orgs (org_id, name, parent_id, nature)"
-                    " VALUES (:i, :n, :p, :t)"
-                ), {
-                    "i": str(o.get("id") or "")[:100],
-                    "n": str(o.get("name") or "")[:200],
-                    "p": str(o.get("parent_id") or "")[:100],
-                    "t": str(o.get("nature") or "")[:80],
-                })
-            for u in users:
-                conn.execute(text(
-                    "INSERT INTO idp_users (username, display, org_id, enabled)"
-                    " VALUES (:u, :d, :o, :e)"
-                ), {
-                    "u": str(u.get("username") or "")[:200],
-                    "d": str(u.get("display") or "")[:200],
-                    "o": str(u.get("org_id") or "")[:100],
-                    "e": 1 if u.get("enabled", True) else 0,
-                })
-            for r in user_plugins:
-                conn.execute(text(
-                    "INSERT INTO idp_user_plugins (username, plugin)"
-                    " VALUES (:u, :p)"
-                ), {
-                    "u": str(r.get("username") or "")[:200],
-                    "p": str(r.get("plugin") or "")[:200],
-                })
-            for r in user_roles:
-                conn.execute(text(
-                    "INSERT INTO idp_user_roles (username, role)"
-                    " VALUES (:u, :r)"
-                ), {
-                    "u": str(r.get("username") or "")[:200],
-                    "r": str(r.get("role") or "")[:200],
-                })
-        return {"orgs": len(orgs), "users": len(users),
-                "user_plugins": len(user_plugins),
-                "user_roles": len(user_roles)}
+    @staticmethod
+    def _deleted(rec: dict) -> bool:
+        return str(rec.get("IS_DELETED") or "") == "1"
 
-    def _org_path(self, conn, org_id: str) -> list:
-        """从叶子组织沿 parent_id 走到根，返回自顶向下的名字路径。"""
+    def _stale(self, conn, table, key_col, key, update_date) -> bool:
+        """库里已有更新的 UPDATE_DATE → 这条是乱序重发，丢弃。"""
+        if not update_date:
+            return False
+        row = conn.execute(
+            text(f"SELECT update_date FROM {table} WHERE {key_col}=:k"),
+            {"k": key},
+        ).first()
+        return bool(row and row.update_date and row.update_date > update_date)
+
+    def apply(self, op: str, records) -> dict:
+        """应用一批 ISC 同步记录。op 必须是手册里的操作名。"""
+        if op not in self.OPS:
+            raise ValueError(f"未知同步操作: {op}")
+        if isinstance(records, dict):
+            records = [records]
+        records = [r for r in (records or []) if isinstance(r, dict)]
+        with self.engine.begin() as conn:
+            n = getattr(self, self.OPS[op])(conn, records)
+        return {op: n}
+
+    # ---- 各 sync 操作：字段名照搬 WSDL ----
+
+    def _sync_user(self, conn, records) -> int:
+        n = 0
+        for r in records:
+            uid = self._s(r.get("USER_ID"), 100)
+            if not uid:
+                continue
+            ud = self._s(r.get("UPDATE_DATE"), 40)
+            if self._stale(conn, "isc_users", "user_id", uid, ud):
+                continue
+            conn.execute(
+                text("DELETE FROM isc_users WHERE user_id=:u"), {"u": uid}
+            )
+            conn.execute(text(
+                "INSERT INTO isc_users (user_id, login_name, real_name,"
+                " user_status, bizorg_id, position_name,"
+                " is_deleted, update_date, raw)"
+                " VALUES (:a,:b,:c,:d,:e,:f,:g,:h,:i)"
+            ), {
+                "a": uid,
+                "b": self._s(r.get("LOGIN_NAME"), 200),
+                "c": self._s(r.get("REAL_NAME"), 200),
+                "d": self._s(r.get("USER_STATUS"), 40),
+                "e": self._s(r.get("BIZORG_ID"), 100),
+                "f": self._s(r.get("POSITION_NAME"), 200),
+                "g": 1 if self._deleted(r) else 0,
+                "h": ud,
+                "i": json.dumps(r, ensure_ascii=False),
+            })
+            n += 1
+        return n
+
+    def _sync_bizorg(self, conn, records) -> int:
+        n = 0
+        for r in records:
+            oid = self._s(r.get("BIZORG_ID"), 100)
+            if not oid:
+                continue
+            ud = self._s(r.get("UPDATE_DATE"), 40)
+            if self._stale(conn, "isc_bizorgs", "bizorg_id", oid, ud):
+                continue
+            conn.execute(
+                text("DELETE FROM isc_bizorgs WHERE bizorg_id=:o"),
+                {"o": oid},
+            )
+            conn.execute(text(
+                "INSERT INTO isc_bizorgs (bizorg_id, bizorg_name,"
+                " parent_bizorg_id, bizorg_type,"
+                " is_deleted, update_date, raw)"
+                " VALUES (:a,:b,:c,:d,:e,:f,:g)"
+            ), {
+                "a": oid,
+                "b": self._s(r.get("BIZORG_NAME"), 200),
+                "c": self._s(r.get("PARENT_BIZORG_ID"), 100),
+                "d": self._s(r.get("BIZORG_TYPE"), 80),
+                "e": 1 if self._deleted(r) else 0,
+                "f": ud,
+                "g": json.dumps(r, ensure_ascii=False),
+            })
+            n += 1
+        return n
+
+    def _sync_bizrole(self, conn, records) -> int:
+        n = 0
+        for r in records:
+            rid = self._s(r.get("BIZROLE_ID"), 100)
+            if not rid:
+                continue
+            ud = self._s(r.get("UPDATE_DATE"), 40)
+            if self._stale(conn, "isc_bizroles", "bizrole_id", rid, ud):
+                continue
+            conn.execute(
+                text("DELETE FROM isc_bizroles WHERE bizrole_id=:r"),
+                {"r": rid},
+            )
+            conn.execute(text(
+                "INSERT INTO isc_bizroles (bizrole_id, bizrole_name,"
+                " bizrolegroup_id, is_deleted, update_date, raw)"
+                " VALUES (:a,:b,:c,:d,:e,:f)"
+            ), {
+                "a": rid,
+                "b": self._s(r.get("BIZROLE_NAME"), 200),
+                "c": self._s(r.get("BIZROLEGROUP_ID"), 100),
+                "d": 1 if self._deleted(r) else 0,
+                "e": ud,
+                "f": json.dumps(r, ensure_ascii=False),
+            })
+            n += 1
+        return n
+
+    def _sync_bizrolegroup(self, conn, records) -> int:
+        n = 0
+        for r in records:
+            gid = self._s(r.get("BIZROLEGROUP_ID"), 100)
+            if not gid:
+                continue
+            conn.execute(
+                text("DELETE FROM isc_bizrolegroups"
+                     " WHERE bizrolegroup_id=:g"),
+                {"g": gid},
+            )
+            conn.execute(text(
+                "INSERT INTO isc_bizrolegroups (bizrolegroup_id,"
+                " bizrolegroup_name, is_deleted, update_date, raw)"
+                " VALUES (:a,:b,:c,:d,:e)"
+            ), {
+                "a": gid,
+                "b": self._s(r.get("BIZROLEGROUP_NAME"), 200),
+                "c": 1 if self._deleted(r) else 0,
+                "d": self._s(r.get("UPDATE_DATE"), 40),
+                "e": json.dumps(r, ensure_ascii=False),
+            })
+            n += 1
+        return n
+
+    def _sync_bizorgrole(self, conn, records) -> int:
+        n = 0
+        for r in records:
+            rid = self._s(r.get("BIZORGROLE_ID"), 100)
+            if not rid:
+                continue
+            ud = self._s(r.get("UPDATE_DATE"), 40)
+            if self._stale(conn, "isc_bizorgroles", "bizorgrole_id", rid, ud):
+                continue
+            conn.execute(
+                text("DELETE FROM isc_bizorgroles WHERE bizorgrole_id=:r"),
+                {"r": rid},
+            )
+            conn.execute(text(
+                "INSERT INTO isc_bizorgroles (bizorgrole_id,"
+                " bizorgrole_name, bizrole_id, bizorg_id,"
+                " is_deleted, update_date, raw)"
+                " VALUES (:a,:b,:c,:d,:e,:f,:g)"
+            ), {
+                "a": rid,
+                "b": self._s(r.get("BIZORGROLE_NAME"), 200),
+                "c": self._s(r.get("BIZROLE_ID"), 100),
+                "d": self._s(r.get("BIZORG_ID"), 100),
+                "e": 1 if self._deleted(r) else 0,
+                "f": ud,
+                "g": json.dumps(r, ensure_ascii=False),
+            })
+            n += 1
+        return n
+
+    def _sync_bizrole_of_user(self, conn, records) -> int:
+        """{USER_ID, BIZROLE_ID} 授权对。按用户全量语义：先清该用户再插。"""
+        by_user = {}
+        for r in records:
+            uid = self._s(r.get("USER_ID"), 100)
+            rid = self._s(r.get("BIZROLE_ID"), 100)
+            if uid:
+                by_user.setdefault(uid, set()).add(rid)
+        for uid, rids in by_user.items():
+            conn.execute(
+                text("DELETE FROM isc_user_bizroles WHERE user_id=:u"),
+                {"u": uid},
+            )
+            for rid in sorted(rids):
+                conn.execute(text(
+                    "INSERT INTO isc_user_bizroles (user_id, bizrole_id)"
+                    " VALUES (:u,:r)"
+                ), {"u": uid, "r": rid})
+        return sum(len(v) for v in by_user.values())
+
+    def _sync_bizorgrole_of_user(self, conn, records) -> int:
+        """{USER_ID, OrgRoleOfUserList:[{BIZORGROLE_ID,BIZORG_ID}]}。
+        按用户全量：先清该用户再插。"""
+        n = 0
+        for r in records:
+            uid = self._s(r.get("USER_ID"), 100)
+            if not uid:
+                continue
+            conn.execute(
+                text("DELETE FROM isc_user_bizorgroles WHERE user_id=:u"),
+                {"u": uid},
+            )
+            for item in r.get("OrgRoleOfUserList") or []:
+                rid = self._s(item.get("BIZORGROLE_ID"), 100)
+                if not rid:
+                    continue
+                conn.execute(text(
+                    "INSERT INTO isc_user_bizorgroles"
+                    " (user_id, bizorgrole_id, bizorg_id)"
+                    " VALUES (:u,:r,:o)"
+                ), {
+                    "u": uid,
+                    "r": rid,
+                    "o": self._s(item.get("BIZORG_ID"), 100),
+                })
+                n += 1
+        return n
+
+    # ---- 读侧：落地数据 → 组名契约 ----
+
+    def _org_path(self, conn, bizorg_id: str) -> list:
+        """从用户所属组织沿 PARENT_BIZORG_ID 走到根，自顶向下名字路径。"""
         names = []
         seen = set()
-        cur = org_id
+        cur = bizorg_id
         while cur and cur not in seen:
             seen.add(cur)
             row = conn.execute(
-                text("SELECT name, parent_id FROM idp_orgs WHERE org_id=:i"),
+                text("SELECT bizorg_name, parent_bizorg_id, is_deleted"
+                     " FROM isc_bizorgs WHERE bizorg_id=:i"),
                 {"i": cur},
             ).first()
             if not row:
-                names.append(str(cur))
                 break
-            names.append(row.name)
-            cur = row.parent_id
+            names.append(row.bizorg_name)
+            cur = "" if row.is_deleted else row.parent_bizorg_id
         names.reverse()
         return names
 
-    def groups_of(self, username: str) -> list:
-        """同步数据翻译成组名契约：company|根、dept|路径、level|性质、plugin|包。"""
+    def groups_of(self, login_name: str, role_map=None) -> list:
+        """ISC 落地数据翻译成组名契约。
+
+        - company|根组织名、dept|组织路径（沿用 Casdoor 时代契约）
+        - level|岗位名（ISC UserType.POSITION_NAME，ISC 没有"层级"
+          维度，岗位是最接近的语义字段）
+        - 业务角色 → 经 role_map（DSH_ISC_ROLE_MAP：ISC 角色名→
+          内部分组名）吐内部分组名，hub 的 load_roles 照旧接
+        """
+        role_map = role_map or {}
         groups = []
         with self.engine.connect() as conn:
             user = conn.execute(
-                text("SELECT org_id FROM idp_users WHERE username=:u AND enabled=1"),
-                {"u": username},
+                text("SELECT user_id, bizorg_id, position_name"
+                     " FROM isc_users"
+                     " WHERE login_name=:u AND is_deleted=0"),
+                {"u": login_name},
             ).first()
-            if user and user.org_id:
-                path = self._org_path(conn, user.org_id)
+            if not user:
+                return groups
+            if user.bizorg_id:
+                path = self._org_path(conn, user.bizorg_id)
                 if path:
                     groups.append("company|" + path[0])
                     if len(path) > 1:
                         groups.append("dept|" + "|".join(path))
-                nature = conn.execute(
-                    text("SELECT nature FROM idp_orgs WHERE org_id=:i"),
-                    {"i": user.org_id},
-                ).first()
-                if nature and nature.nature:
-                    groups.append("level|" + nature.nature)
-            for row in conn.execute(
-                text("SELECT plugin FROM idp_user_plugins WHERE username=:u"),
-                {"u": username},
-            ):
-                groups.append("plugin|" + row.plugin)
-            for row in conn.execute(
-                text("SELECT role FROM idp_user_roles WHERE username=:u"),
-                {"u": username},
-            ):
-                groups.append("role|" + row.role)
+            if user.position_name:
+                groups.append("level|" + user.position_name)
+            # 业务角色：直挂的 + 经组织角色间接挂的，都翻成 bizrole 名
+            names = [
+                r.bizrole_name for r in conn.execute(text(
+                    "SELECT DISTINCT r.bizrole_name"
+                    " FROM isc_user_bizroles ub"
+                    " JOIN isc_bizroles r ON r.bizrole_id=ub.bizrole_id"
+                    "   AND r.is_deleted=0"
+                    " WHERE ub.user_id=:u"
+                ), {"u": user.user_id})
+            ]
+            names += [
+                r.bizrole_name for r in conn.execute(text(
+                    "SELECT DISTINCT r.bizrole_name"
+                    " FROM isc_user_bizorgroles uo"
+                    " JOIN isc_bizorgroles o"
+                    "   ON o.bizorgrole_id=uo.bizorgrole_id"
+                    "   AND o.is_deleted=0"
+                    " JOIN isc_bizroles r ON r.bizrole_id=o.bizrole_id"
+                    "   AND r.is_deleted=0"
+                    " WHERE uo.user_id=:u"
+                ), {"u": user.user_id})
+            ]
+            for name in dict.fromkeys(names):
+                mapped = role_map.get(name)
+                if mapped:
+                    groups.append(mapped)
         return groups

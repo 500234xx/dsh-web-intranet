@@ -61,12 +61,18 @@ flowchart TB
 - **profile 字段**：`iscAdCode`（登录账号→我们的 username）、
   `name`（姓名→显示名）、`iscUserId`（数字 ID）、`baseOrgId`
   （基准组织）。组织树和角色**不随登录下发**，走 webservices/REST
-  同步接口另取 → 平台侧 `idp_orgs/idp_users/idp_user_roles`
-  落地表（`IdpSyncStore`）+ `POST /api/idp/sync` 规范化
-  入口（服务令牌或平台管理员可写）已实现：ISC 的 SOAP/REST
-  推送届时在边缘翻成这个格式灌进来，落地表产出与 Casdoor
-  相同的 `dept|/company|/level|/plugin|/role|` 组名契约，
-  `profile_from_groups`/预装链路零改动。
+  同步接口另取 → 接收侧已实现且**格式照搬 ISC 不自造**：
+  `isc_users/isc_bizorgs/isc_bizroles/isc_bizrolegroups/
+  isc_bizorgroles/isc_user_bizroles/isc_user_bizorgroles`
+  落地表（`IscSyncStore`）字段与 WSDL 实体一一对应
+  （小写化 + `raw` JSONB 存原始报文），`POST /api/idp/sync`
+  收 `{"op": "syncUser", "records": […]}` 原报文形态，
+  `IS_DELETED` 标删、`UPDATE_DATE` 乱序丢弃、按用户全量
+  语义全照手册。读侧 `groups_of` 把落地数据翻译成
+  `company|/dept|/level|` 组名契约，`profile_from_groups`/
+  预装链路零改动；ISC 业务角色名经 `DSH_ISC_ROLE_MAP`
+  映射成内部分组名。hub 登录时经 `GET /api/idp/user_groups/
+  {username}`（服务令牌）拿组名做角色绑定。
 - **权限模型**：基准组织 + 业务组织单元 + 业务角色/用户组 +
   分级授权。内部四角色（intranet-admin/preset-admin/
   audit-reader/plugin-publisher）届时映射到 ISC 业务角色，
@@ -94,9 +100,10 @@ flowchart TB
 | 组织/角色数据 | ISC 是"平台推"模型：应用暴露 webservices
 端点（syncUser/syncBizOrganization/syncBizRole/
 syncBizRoleOfUser 等），权限平台调它们同步身份授权数据；
-也有 REST 拉取接口。接收侧已就绪：`/api/idp/sync` 规范化
-入口 + `idp_*` 落地表 + `identity.user_groups` 分发。
-剩一件事：接入时把 ISC 推送格式翻成本入口载荷的薄适配 |
+也有 REST 拉取接口。接收侧已实现且格式照搬：`isc_*` 落地表
+字段与 WSDL 一一对应，`/api/idp/sync` 收 `{op, records}`
+原报文形态。剩一件事：接入时按对方实际给的通道接 SOAP
+终结点或 REST 拉取——记录字段零翻译 |
 
 ## 业务架构
 
