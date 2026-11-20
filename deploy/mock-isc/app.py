@@ -238,34 +238,172 @@ async def _startup():
     asyncio.create_task(_push_sync())
 
 
+def _now() -> str:
+    return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+async def _push(op: str, records: list):
+    """模拟 ISC 推送：管理台每处变更立刻按原报文推给平台。"""
+    if not PLATFORM_TOKEN:
+        return
+    try:
+        async with httpx.AsyncClient(timeout=8) as cli:
+            await cli.post(
+                f"{PLATFORM_URL}/api/idp/sync",
+                headers={
+                    "Authorization": f"token {PLATFORM_TOKEN}",
+                    "Content-Type": "application/json",
+                },
+                json={"op": op, "records": records},
+            )
+    except Exception:
+        pass
+
+
+ADMIN_CSS = """<style>
+body{font:14px/1.6 system-ui,sans-serif;max-width:900px;margin:24px auto;padding:0 16px}
+h1{font-size:20px}h2{font-size:16px;margin-bottom:6px}
+table{border-collapse:collapse;width:100%;margin:8px 0 16px}
+td,th{border:1px solid #ddd;padding:6px 10px;text-align:left}
+input,select{font:inherit;padding:4px 8px;margin-right:6px}
+button{font:inherit;padding:4px 12px;cursor:pointer}
+.del{color:#c0392b;border:1px solid #c0392b;background:#fff;border-radius:4px}
+.tag{display:inline-block;background:#fff7e6;color:#ad6800;border:1px solid
+#ffd591;border-radius:4px;font-size:12px;padding:0 6px;margin-left:6px}
+fieldset{border:1px solid #e0e0e0;border-radius:8px;margin-bottom:18px;padding:12px 16px}
+legend{font-size:13px;color:#666;padding:0 6px}
+form{display:inline}
+</style>"""
+
+
+def _org_options(sel=""):
+    return "".join(
+        f'<option value="{o["BIZORG_ID"]}"'
+        f'{" selected" if o["BIZORG_ID"] == sel else ""}>'
+        f'{o["BIZORG_NAME"]}</option>'
+        for o in ORGS
+    )
+
+
 @app.get("/admin", response_class=HTMLResponse)
 async def admin_page():
-    """模拟管理台：只读的用户/组织列表。真 ISC 有自己的管理界面。"""
+    """模拟管理台：用户/组织增删改查。改动立刻推给平台（sync* 报文）。"""
     org_rows = "".join(
         f"<tr><td>{o['BIZORG_ID']}</td><td>{o['BIZORG_NAME']}</td>"
-        f"<td>{o.get('PARENT_BIZORG_ID','')}</td></tr>"
+        f"<td>{o.get('PARENT_BIZORG_ID','')}</td>"
+        f"<td>{o.get('BIZORG_TYPE','')}</td>"
+        f'<td><form method="post" action="/admin/org/delete">'
+        f'<input type="hidden" name="bizorg_id" value="{o["BIZORG_ID"]}">'
+        f'<button class="del">删除</button></form></td></tr>'
         for o in ORGS
     )
     user_rows = "".join(
         f"<tr><td>{u['LOGIN_NAME']}</td><td>{u.get('REAL_NAME','')}</td>"
         f"<td>{u['USER_ID']}</td><td>{u.get('BIZORG_ID','')}</td>"
-        f"<td>{u.get('POSITION_NAME','')}</td></tr>"
+        f"<td>{u.get('POSITION_NAME','')}</td>"
+        f'<td><form method="post" action="/admin/user/delete">'
+        f'<input type="hidden" name="user_id" value="{u["USER_ID"]}">'
+        f'<button class="del">删除</button></form></td></tr>'
         for u in USERS.values()
     )
     return f"""<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8">
-<title>统一权限平台管理台（模拟）</title><style>
-body{{font:14px/1.6 system-ui,sans-serif;max-width:860px;margin:24px auto;padding:0 16px}}
-h1{{font-size:20px}}h2{{font-size:16px}}
-table{{border-collapse:collapse;width:100%;margin:8px 0 20px}}
-td,th{{border:1px solid #ddd;padding:6px 10px;text-align:left}}
-.tag{{display:inline-block;background:#fff7e6;color:#ad6800;border:1px solid
-#ffd591;border-radius:4px;font-size:12px;padding:0 6px;margin-left:6px}}
-</style></head><body>
+<title>统一权限平台管理台（模拟）</title>{ADMIN_CSS}</head><body>
 <h1>统一权限平台管理台<span class="tag">模拟</span></h1>
-<h2>组织</h2><table><tr><th>BIZORG_ID</th><th>名称</th><th>上级</th></tr>{org_rows}</table>
+
+<fieldset><legend>新增用户</legend>
+<form method="post" action="/admin/user/save">
+<input name="login_name" placeholder="登录名" required>
+<input name="real_name" placeholder="姓名" required>
+<input name="position_name" placeholder="岗位">
+<select name="bizorg_id"><option value="">所属组织</option>{_org_options()}</select>
+<input name="password" type="text" placeholder="口令" value="123456">
+<button>保存</button></form></fieldset>
+
 <h2>用户</h2><table><tr><th>登录名</th><th>姓名</th><th>USER_ID</th>
-<th>所属组织</th><th>岗位</th></tr>{user_rows}</table>
+<th>所属组织</th><th>岗位</th><th></th></tr>{user_rows}</table>
+
+<fieldset><legend>新增组织</legend>
+<form method="post" action="/admin/org/save">
+<input name="bizorg_name" placeholder="组织名" required>
+<select name="parent_bizorg_id"><option value="">上级（空=根）</option>{_org_options()}</select>
+<input name="bizorg_type" placeholder="类型（部门/科室）" value="部门">
+<button>保存</button></form></fieldset>
+
+<h2>组织</h2><table><tr><th>BIZORG_ID</th><th>名称</th><th>上级</th>
+<th>类型</th><th></th></tr>{org_rows}</table>
 </body></html>"""
+
+
+@app.post("/admin/user/save", response_class=HTMLResponse)
+async def admin_user_save(
+    login_name: str = Form(""),
+    real_name: str = Form(""),
+    position_name: str = Form(""),
+    bizorg_id: str = Form(""),
+    password: str = Form(""),
+):
+    user = USERS.get(login_name) or {
+        "USER_ID": "u-" + secrets.token_hex(4),
+        "LOGIN_NAME": login_name,
+    }
+    user.update({
+        "REAL_NAME": real_name,
+        "USER_STATUS": "1",
+        "BIZORG_ID": bizorg_id,
+        "POSITION_NAME": position_name,
+        "password": password or "123456",
+    })
+    USERS[login_name] = user
+    await _push("syncUser", [
+        {k: v for k, v in user.items() if k != "password"}
+        | {"UPDATE_DATE": _now(), "IS_DELETED": "0"}
+    ])
+    return RedirectResponse("/admin", status_code=303)
+
+
+@app.post("/admin/user/delete", response_class=HTMLResponse)
+async def admin_user_delete(user_id: str = Form("")):
+    for name, u in list(USERS.items()):
+        if u["USER_ID"] == user_id:
+            del USERS[name]
+            await _push("syncUser", [{
+                "USER_ID": user_id, "LOGIN_NAME": name,
+                "UPDATE_DATE": _now(), "IS_DELETED": "1",
+            }])
+            break
+    return RedirectResponse("/admin", status_code=303)
+
+
+@app.post("/admin/org/save", response_class=HTMLResponse)
+async def admin_org_save(
+    bizorg_name: str = Form(""),
+    parent_bizorg_id: str = Form(""),
+    bizorg_type: str = Form(""),
+):
+    org = {
+        "BIZORG_ID": "o-" + secrets.token_hex(4),
+        "BIZORG_NAME": bizorg_name,
+        "PARENT_BIZORG_ID": parent_bizorg_id,
+        "BIZORG_TYPE": bizorg_type or "部门",
+    }
+    ORGS.append(org)
+    await _push("syncBizOrganization", [
+        {**org, "UPDATE_DATE": _now(), "IS_DELETED": "0"}
+    ])
+    return RedirectResponse("/admin", status_code=303)
+
+
+@app.post("/admin/org/delete", response_class=HTMLResponse)
+async def admin_org_delete(bizorg_id: str = Form("")):
+    for o in list(ORGS):
+        if o["BIZORG_ID"] == bizorg_id:
+            ORGS.remove(o)
+            await _push("syncBizOrganization", [{
+                "BIZORG_ID": bizorg_id,
+                "UPDATE_DATE": _now(), "IS_DELETED": "1",
+            }])
+            break
+    return RedirectResponse("/admin", status_code=303)
 
 
 @app.get("/healthz")
