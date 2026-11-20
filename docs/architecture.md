@@ -7,7 +7,7 @@
 ```mermaid
 flowchart TB
     subgraph L5["L5 治理界面"]
-        C1["/ops 运维门户（独立 URL，不进工作区）"]
+        C1["/ops 管理运营台（独立 URL，不进工作区）"]
         C2["账号/组织/权限 → IdP 管理台（identity.console_url 注入）"]
     end
     subgraph L4["L4 实例层（DSH web，每用户一容器）"]
@@ -76,7 +76,7 @@ flowchart TB
 - **权限模型**：ISC 只给身份（人、组织树），**不替 DSH 建
   角色**——ISC 推来的业务角色同步照样落 `isc_*` 表存档，
   但**不参与授权**。"谁在 DSH 里是什么角色"是平台自己的
-  数据：`platform_user_roles` 表 + /ops「内部角色分配」界面
+  数据：`platform_user_roles` 表 + /ops「角色与授权」界面
   维护，组名直吐进契约（platform-admin 等），hub 经
   `GET /api/idp/user_groups` 拿到后照旧绑角色。
   种子管理员走 `DSH_PLATFORM_ADMINS` env。
@@ -129,7 +129,7 @@ syncBizRoleOfUser 等），权限平台调它们同步身份授权数据；
    对方只能推 SOAP 就在边缘加个 WSDL 终结点翻成这个 HTTP 调用；
    走 REST 拉取就写个定时拉取的薄脚本。记录字段零翻译。
 5. **分配角色**：`DSH_PLATFORM_ADMINS=<种子管理员用户名>` 重启后
-   该用户进 `/ops` → 「内部角色分配」给其他人授权
+   该用户进 `/ops` → 「角色与授权」给其他人授权
    （platform-admin，管理员拥有所有权限）。
    角色分配是平台自己的数据，不依赖 ISC 推角色。
 6. **验证**：浏览器登录走 ISC → 进工作区；
@@ -194,7 +194,7 @@ flowchart LR
     subgraph Plat["platform :8000（内部）"]
         FOUND["foundation_http<br/>预装规则 + 审计 + 身份 + 角色分配"]
         IDX["plugin-index.json<br/>市场索引"]
-        ADM["/ops 运维门户页"]
+        ADM["/ops 管理运营台"]
         MCPS["平台 MCP /mcp"]
     end
 

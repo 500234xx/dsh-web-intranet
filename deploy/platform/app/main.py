@@ -322,6 +322,14 @@ def _hub_get(path: str) -> httpx.Response:
     )
 
 
+def _hub_delete(path: str) -> httpx.Response:
+    return httpx.delete(
+        f"{HUB_API}{path}",
+        headers={"Authorization": f"token {SERVICE_TOKEN}"},
+        timeout=15,
+    )
+
+
 def _hub_user(username: str) -> dict | None:
     try:
         r = _hub_get("/users/" + urllib.parse.quote(username, safe=""))
@@ -519,6 +527,105 @@ def root_page(request: Request):
     return RedirectResponse(f"{SERVICE_PATH}/ops")
 
 
+def ops_stop_instance(username: str, request: Request):
+    """停掉某用户的全部运行实例（强制下线）。仅平台管理员。"""
+    name, err = _require_admin(request)
+    if err:
+        return err
+    user = _hub_user(username)
+    if not user:
+        return JSONResponse({"error": "no such user"}, status_code=404)
+    servers = user.get("servers") or {}
+    stopped = []
+    for sname in servers:
+        try:
+            r = _hub_delete(
+                "/users/" + urllib.parse.quote(username, safe="")
+                + "/servers/" + sname
+            )
+        except httpx.HTTPError:
+            continue
+        if r.status_code in (200, 202, 204):
+            stopped.append(sname)
+    if stopped:
+        from app.foundation import AuditLog
+
+        AuditLog(engine).record(
+            name, "instance_stop", username, {"count": len(stopped)}
+        )
+    return {"stopped": stopped}
+
+
+def _probe(url: str, timeout: float = 3.0):
+    """健康探测：能拿到 <500 的 HTTP 响应就算活着。"""
+    import time as _time
+
+    start = _time.monotonic()
+    try:
+        r = httpx.get(url, timeout=timeout)
+        ms = int((_time.monotonic() - start) * 1000)
+        return {"ok": r.status_code < 500, "ms": ms, "detail": r.status_code}
+    except httpx.HTTPError as exc:
+        ms = int((_time.monotonic() - start) * 1000)
+        return {"ok": False, "ms": ms, "detail": str(exc)[:80]}
+
+
+def ops_health(request: Request):
+    """集成状态健康墙：底座各服务的可达性聚合。仅平台管理员。"""
+    name, err = _require_admin(request)
+    if err:
+        return err
+    checks = [("platform-db", None)]
+    checks.append(("hub", f"{HUB_API}/"))
+    checks.append((
+        "supervision",
+        os.environ.get("DSH_SUPERVISION_URL", "http://supervision:8000")
+        .rstrip("/") + "/healthz",
+    ))
+    checks.append((
+        "model-gateway",
+        os.environ.get("DSH_MODEL_GATEWAY_URL", "http://model-gateway:4000")
+        .rstrip("/") + "/health/liveliness",
+    ))
+    checks.append((
+        "verdaccio",
+        os.environ.get("DSH_NPM_REGISTRY", "http://verdaccio:4873")
+        .rstrip("/") + "/-/verdaccio/data/packages",
+    ))
+    if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
+        checks.append((
+            "isc",
+            os.environ.get("DSH_ISC_BASE", "").rstrip("/") or None,
+        ))
+
+    services = []
+    for svc, url in checks:
+        if svc == "platform-db":
+            import time as _time
+
+            start = _time.monotonic()
+            try:
+                with engine.connect() as conn:
+                    conn.execute(text("SELECT 1"))
+                services.append({
+                    "name": svc, "ok": True,
+                    "ms": int((_time.monotonic() - start) * 1000),
+                    "detail": 200,
+                })
+            except Exception as exc:
+                services.append({
+                    "name": svc, "ok": False,
+                    "ms": int((_time.monotonic() - start) * 1000),
+                    "detail": str(exc)[:80],
+                })
+        elif not url:
+            services.append({"name": svc, "ok": False, "ms": 0,
+                             "detail": "未配置"})
+        else:
+            services.append({"name": svc, **_probe(url)})
+    return {"services": services}
+
+
 # 同一套路由挂两份：浏览器经 hub 代理走 /services/platform 前缀，
 # 实例直接打容器 http://platform:8000 不带前缀
 for prefix in ("", SERVICE_PATH):
@@ -545,6 +652,14 @@ for prefix in ("", SERVICE_PATH):
     app.add_api_route(prefix + "/admin", admin_page, methods=["GET"])
     app.add_api_route(
         prefix + "/api/ops/instances", ops_instances, methods=["GET"]
+    )
+    app.add_api_route(
+        prefix + "/api/ops/instances/{username}/stop",
+        ops_stop_instance,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/ops/health", ops_health, methods=["GET"]
     )
 
 

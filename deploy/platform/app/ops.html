@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh">
 <head>
-<meta charset="utf-8"><title>运维门户</title>
+<meta charset="utf-8"><title>管理运营台</title>
 <style>
  body{font:14px/1.6 system-ui,sans-serif;max-width:960px;margin:24px auto;padding:0 16px;color:#222}
  h1{font-size:20px}h2{font-size:16px;margin-top:0}
@@ -27,12 +27,24 @@
 </style>
 </head>
 <body>
-<h1>运维门户</h1>
+<h1>管理运营台</h1>
 <p id="who" class="muted"></p>
 <p id="msg"></p>
 <nav>
  <a href="/">返回工作区</a>
+ <a href="#sec-health">集成状态</a>
+ <a href="#sec-instances">实例监控</a>
+ <a href="#sec-roles">角色与授权</a>
+ <a href="#sec-presets">预装规则</a>
+ <a href="#sec-audit">操作审计</a>
 </nav>
+
+<section id="sec-health" hidden>
+ <h2>集成状态 <button id="b-health-refresh" style="font-size:12px">刷新</button></h2>
+ <p class="muted">底座各服务的可达性。异常项先查对应容器日志。</p>
+ <table id="health"><thead><tr><th>服务</th><th>状态</th><th>耗时</th><th>详情</th></tr></thead>
+ <tbody></tbody></table>
+</section>
 
 <div class="cards" id="sec-idp" hidden>
  <div class="card">
@@ -48,14 +60,14 @@
 </div>
 
 <section id="sec-instances" hidden>
- <h2>实例状态</h2>
- <p class="muted">hub 里的用户实例。运行中 = 容器在跑。</p>
- <table id="instances"><thead><tr><th>用户</th><th>状态</th><th>实例</th></tr></thead>
+ <h2>实例监控</h2>
+ <p class="muted">hub 里的用户实例。运行中 = 容器在跑；停止实例即强制下线该用户。</p>
+ <table id="instances"><thead><tr><th>用户</th><th>状态</th><th>实例</th><th>操作</th></tr></thead>
  <tbody></tbody></table>
 </section>
 
 <section id="sec-roles" hidden>
- <h2>内部角色分配</h2>
+ <h2>角色与授权</h2>
  <p class="muted">身份归账号体系管（人是谁、在哪个部门）；这里是平台自己的授权——谁在 DSH 里能干什么。</p>
  <table id="roles"><thead><tr><th>用户</th><th>角色</th><th>操作</th></tr></thead><tbody></tbody></table>
  <form id="f-role">
@@ -127,9 +139,10 @@ async function load() {
   $('#sec-roles').hidden = !flags.is_admin;
   $('#link-idp').href = `${BASE}/admin/foundation`;
   $('#link-records').href = `${BASE}/admin/foundation?to=records`;
+  $('#sec-health').hidden = !flags.is_admin;
   if (flags.can_preset) loadPresets();
   if (flags.can_audit) loadAudit();
-  if (flags.is_admin) { loadInstances(); loadRoles(); }
+  if (flags.is_admin) { loadInstances(); loadRoles(); loadHealth(); }
 }
 
 const ROLE_LABELS = {
@@ -165,9 +178,22 @@ async function loadInstances() {
   $('#instances tbody').innerHTML = r.body.instances.map(i => `<tr>
     <td>${esc(i.username)}</td>
     <td><span class="dot ${i.running ? 'up' : 'down'}"></span>${i.running ? '运行中' : '已停止'}</td>
-    <td class="muted">${esc(i.url || '')}</td></tr>`).join('')
-    || '<tr><td colspan="3" class="muted">没有实例记录</td></tr>';
+    <td class="muted">${esc(i.url || '')}</td>
+    <td>${i.running ? `<button class="inst-stop" data-u="${esc(i.username)}">停止实例</button>` : ''}</td></tr>`).join('')
+    || '<tr><td colspan="4" class="muted">没有实例记录</td></tr>';
 }
+
+async function loadHealth() {
+  const r = await api('/ops/health');
+  if (r.status !== 200) return note(false, '集成状态读取失败：' + JSON.stringify(r.body));
+  $('#health tbody').innerHTML = (r.body.services || []).map(s => `<tr>
+    <td>${esc(s.name)}</td>
+    <td><span class="dot ${s.ok ? 'up' : 'down'}"></span>${s.ok ? '在线' : '异常'}</td>
+    <td class="muted">${s.ms}ms</td>
+    <td class="muted">${esc(String(s.detail ?? ''))}</td></tr>`).join('')
+    || '<tr><td colspan="4" class="muted">没有可探测的服务</td></tr>';
+}
+$('#b-health-refresh').onclick = loadHealth;
 
 async function loadPresets() {
   const r = await api('/admin/presets');
@@ -224,6 +250,15 @@ document.addEventListener('click', async (e) => {
     const r = await api('/admin/roles', { method: 'DELETE',
       body: JSON.stringify({ username: b.dataset.u, role: b.dataset.r }) });
     note(r.status === 200, r.status === 200 ? '已收回' : JSON.stringify(r.body)); loadRoles();
+  }
+  if (b.classList.contains('inst-stop')) {
+    if (!confirm(`停止 ${b.dataset.u} 的实例？其未保存的会话将断开。`)) return;
+    const r = await api(`/ops/instances/${encodeURIComponent(b.dataset.u)}/stop`,
+      { method: 'POST' });
+    note(r.status === 200, r.status === 200
+      ? `已停止 ${b.dataset.u}（${(r.body.stopped || []).length} 个实例）`
+      : JSON.stringify(r.body));
+    loadInstances();
   }
 });
 load();

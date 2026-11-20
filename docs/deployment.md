@@ -97,8 +97,22 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
 
 **授权是平台自己的数据**：`DSH_PLATFORM_ADMINS=<逗号分隔用户名>`
 种子首个管理员，之后谁是管理员（platform-admin，拥有全部
-管理权限）由 `/ops` 的「内部角色分配」维护，其余都是普通用户。
+管理权限）由 `/ops` 的「角色与授权」维护，其余都是普通用户。
 ISC 不替 DSH 建角色。
+
+## 管理运营台（/ops）
+
+`/services/platform/ops`（浏览器经 hub 代理到达，实例直连时
+`/ops`），仅 platform-admin 可进。分区块：
+
+- **集成状态**：platform-db / hub / supervision / model-gateway /
+  verdaccio / ISC 的可达性探测，异常项查对应容器日志；
+- **实例监控**：在线实例列表 + 「停止实例」强制下线该用户
+  （走 hub `DELETE /users/{name}/servers/`，记 `instance_stop`）；
+- **角色与授权**：platform-admin 授权的增删（记 `permission_change`）；
+- **预装规则**：公司/部门路径/层级/名单 → 插件（记 `preset_set/remove`）；
+- **操作审计**：`action_log` 追加日志查询，管理员操作和用户操作
+  都在同一张表里（操作人即 actor）。
 
 预装按库表规则匹配（公司/部门路径/层级/名单），同步数据翻译成
 `company|`、`dept|`、`level|` 组名后走同一契约。命令和网址
