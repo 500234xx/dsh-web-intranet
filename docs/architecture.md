@@ -70,9 +70,11 @@ flowchart TB
   `IS_DELETED` 标删、`UPDATE_DATE` 乱序丢弃、按用户全量
   语义全照手册。读侧 `groups_of` 把落地数据翻译成
   `company|/dept|/level|` 组名契约，`profile_from_groups`/
-  预装链路零改动；ISC 业务角色名经 `DSH_ISC_ROLE_MAP`
-  映射成内部分组名。hub 登录时经 `GET /api/idp/user_groups/
-  {username}`（服务令牌）拿组名做角色绑定。
+  预装链路零改动；ISC 业务角色名**原样透传为组名**——
+  对方建角色时直接用内部名（platform-admin 等）即零映射
+  自动接上，名字不一致才用 `DSH_ISC_ROLE_MAP` 补对照。
+  hub 登录时经 `GET /api/idp/user_groups/{username}`
+  （服务令牌）拿组名做角色绑定。
 - **权限模型**：基准组织 + 业务组织单元 + 业务角色/用户组 +
   分级授权。内部四角色（intranet-admin/preset-admin/
   audit-reader/plugin-publisher）届时映射到 ISC 业务角色，
@@ -128,9 +130,10 @@ syncBizRoleOfUser 等），权限平台调它们同步身份授权数据；
    载荷 `{"op": "syncUser", "records": […]}` 照手册报文原样。
    对方只能推 SOAP 就在边缘加个 WSDL 终结点翻成这个 HTTP 调用；
    走 REST 拉取就写个定时拉取的薄脚本。记录字段零翻译。
-6. **填角色映射**：`DSH_ISC_ROLE_MAP={"<ISC业务角色名>":"platform-admin", …}`，
-   对照 ISC 侧建好的业务角色逐个映射内部四角色
-   （platform-admin / presets / audit-reader / plugin-publisher）。
+6. **对角色名**：让权限平台方建业务角色时直接用内部名
+   （platform-admin / presets / audit-reader / plugin-publisher），
+   零映射自动接上；若对方已用别的名建好了，再填
+   `DSH_ISC_ROLE_MAP={"<ISC业务角色名>":"platform-admin", …}` 补对照。
 7. **验证**：浏览器登录走 ISC → 进工作区；
    `GET /api/idp/user_groups/<iscAdCode>`（服务令牌）应吐出
    `company|/dept|` 等组名；`/services/platform/ops` 门户显示

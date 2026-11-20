@@ -401,7 +401,9 @@ class IscSyncStore:
       来一批就替换该用户的那部分
 
     读侧 groups_of 把落地数据翻译成组名契约（company|/dept|/
-    level| + 角色映射出的内部分组名），预装链路零改动。
+    level|）+ 业务角色名透传成组名（ISC 名与内部名相同时零
+    映射自动接上；不一致时 DSH_ISC_ROLE_MAP 补对照），
+    预装链路零改动。
     """
 
     # ISC webservices 操作名 → 本 store 的处理方法名
@@ -668,8 +670,9 @@ class IscSyncStore:
         - company|根组织名、dept|组织路径（沿用 Casdoor 时代契约）
         - level|岗位名（ISC UserType.POSITION_NAME，ISC 没有"层级"
           维度，岗位是最接近的语义字段）
-        - 业务角色 → 经 role_map（DSH_ISC_ROLE_MAP：ISC 角色名→
-          内部分组名）吐内部分组名，hub 的 load_roles 照旧接
+        - 业务角色 → 原名原样透传为组名（ISC 角色若直接用内部名
+          建，零映射自动接上）；role_map（DSH_ISC_ROLE_MAP）
+          只在 ISC 名与内部名不一致时追加映射名
         """
         role_map = role_map or {}
         groups = []
@@ -713,6 +716,7 @@ class IscSyncStore:
                 ), {"u": user.user_id})
             ]
             for name in dict.fromkeys(names):
+                groups.append(name)
                 mapped = role_map.get(name)
                 if mapped:
                     groups.append(mapped)
