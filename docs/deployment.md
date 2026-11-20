@@ -126,6 +126,37 @@ ISC 不替 DSH 建角色。
 `company|`、`dept|`、`level|` 组名后走同一契约。命令和网址
 记在平台的追加日志里，不记对话原文、密码和表单内容。
 
+## 离线部署与备份
+
+**离线部署**（目标机没公网、没内网 registry）：
+
+```bash
+cd deploy
+./offline-export.sh            # 产出 offline-dist/dsh-web-images-<ts>.tar
+# tar 拷到目标机后：
+docker load -i dsh-web-images-*.tar
+cp .env.example .env           # 按目标机改 DSH_PUBLIC_ORIGIN 等
+docker compose up -d
+```
+
+注意两件 tar 之外的东西：插件包在 `verdaccio-data` 卷里
+（离线机要用 `backup.sh` 产物恢复，或逐包重新 publish）；
+实例镜像标签以 `.env` 的 `DSH_INSTANCE_IMAGE` 为准，
+换标签要 hub 重建配置同步改。
+
+**备份**：
+
+```bash
+cd deploy
+./backup.sh [输出目录]         # 默认 ./backups/<时间戳>
+```
+
+产物：两个 PG 库的逻辑导出（`platform-db.sql`、`litellm-db.sql`）
++ 全部 docker 卷的 tar（`dsh-web_*` 编排卷和 `dsh-web-<用户名>`
+用户数据卷）。恢复：sql 用 `psql` 灌回对应库；卷 tar 建同名空卷后
+`docker run --rm -v <vol>:/data -v <备份目录>:/b alpine tar -C /data -xzf /b/vol-<vol>.tar.gz`。
+试运行期建议加到 cron 每日跑。
+
 ## 换成门户登录
 
 "验证用户身份"是独立的一层：`deploy/hub/intranet_auth.py` 的
