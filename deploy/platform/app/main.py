@@ -21,6 +21,8 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from sqlalchemy import create_engine, text
 
+from app.xlsx_norm import normalize_xlsx
+
 HUB_API = os.environ["JUPYTERHUB_API_URL"].rstrip("/")
 # /api-ext 挂在 hub 根路径下（认证器注册的页面级路由），不在 /hub/api 下
 HUB_BASE = HUB_API.removesuffix("/api")
@@ -1811,53 +1813,62 @@ def sup_create_task(request: Request, body: dict):
                 return JSONResponse(
                     {"error": f"extra: {k} required"}, 400)
         fields["extra"] = json.dumps(extra, ensure_ascii=False)
-        seq = (
-            conn.execute(
-                text(
-                    "SELECT COALESCE(MAX(seq), 0) + 1 AS s FROM sup_tasks"
-                    " WHERE category_id = :c"
-                ),
-                {"c": category_id},
-            ).scalar()
-        )
-        fields["seq"] = seq
-        fields["code"] = (
-            f"{cat.code}-{datetime.date.today().year}-{seq:04d}"
-        )
-        task_id = conn.execute(
+        task_id, code, seq = _insert_task_rows(
+            conn, cat["id"], cat["code"], depts, fields,
+            resp_ids, assist_ids)
+    return {"ok": True, "code": code, "seq": seq}
+
+
+def _insert_task_rows(conn, cat_id, cat_code, depts, fields,
+                      resp_ids, assist_ids):
+    """编号/流水号 + 写任务行 + 建部门线（责任线待落实、配合线
+    即生效）。S11 台账确认入库复用。"""
+    seq = (
+        conn.execute(
             text(
-                "INSERT INTO sup_tasks ("
-                + ", ".join(fields.keys())
-                + ", created_at) VALUES ("
-                + ", ".join(f":{k}" for k in fields.keys())
-                + ", now()) RETURNING id"
+                "SELECT COALESCE(MAX(seq), 0) + 1 AS s FROM sup_tasks"
+                " WHERE category_id = :c"
             ),
-            fields,
+            {"c": cat_id},
         ).scalar()
-        # 部门线：责任部门各自独立落实/填报/审批；配合部门只查补
-        for did in resp_ids:
-            r = depts[did]["roles"]
-            conn.execute(
-                text(
-                    "INSERT INTO sup_task_depts (task_id, dept_id,"
-                    " kind, dept_admin, dept_head, lead_leader)"
-                    " VALUES (:t, :d, 'resp', :a, :h, :l)"
-                ),
-                {"t": task_id, "d": did, "a": r.get("admin"),
-                 "h": r.get("head"), "l": r.get("leader")},
-            )
-        for did in assist_ids:
-            r = depts[did]["roles"]
-            conn.execute(
-                text(
-                    "INSERT INTO sup_task_depts (task_id, dept_id,"
-                    " kind, dept_admin, dept_head, lead_leader, status)"
-                    " VALUES (:t, :d, 'assist', :a, :h, :l, 'active')"
-                ),
-                {"t": task_id, "d": did, "a": r.get("admin"),
-                 "h": r.get("head"), "l": r.get("leader")},
-            )
-    return {"ok": True, "code": fields["code"], "seq": seq}
+    )
+    fields["seq"] = seq
+    fields["code"] = (
+        f"{cat_code}-{datetime.date.today().year}-{seq:04d}"
+    )
+    task_id = conn.execute(
+        text(
+            "INSERT INTO sup_tasks ("
+            + ", ".join(fields.keys())
+            + ", created_at) VALUES ("
+            + ", ".join(f":{k}" for k in fields.keys())
+            + ", now()) RETURNING id"
+        ),
+        fields,
+    ).scalar()
+    for did in resp_ids:
+        r = depts[did]["roles"]
+        conn.execute(
+            text(
+                "INSERT INTO sup_task_depts (task_id, dept_id,"
+                " kind, dept_admin, dept_head, lead_leader)"
+                " VALUES (:t, :d, 'resp', :a, :h, :l)"
+            ),
+            {"t": task_id, "d": did, "a": r.get("admin"),
+             "h": r.get("head"), "l": r.get("leader")},
+        )
+    for did in assist_ids:
+        r = depts[did]["roles"]
+        conn.execute(
+            text(
+                "INSERT INTO sup_task_depts (task_id, dept_id,"
+                " kind, dept_admin, dept_head, lead_leader, status)"
+                " VALUES (:t, :d, 'assist', :a, :h, :l, 'active')"
+            ),
+            {"t": task_id, "d": did, "a": r.get("admin"),
+             "h": r.get("head"), "l": r.get("leader")},
+        )
+    return task_id, fields["code"], seq
 
 
 # ---------- S2：落实生效（通用环节审批机制） ----------
@@ -2684,6 +2695,323 @@ def sup_todos(request: Request):
     return {"todos": todos}
 
 
+
+# ---------- S11：台账导入（规整→智能体候选→确认入库） ----------
+#
+# 流程：专责在 sheet 来源类别上上传 Excel → 平台规整
+# （xlsx_norm：合并回填/跳标题行/去隐藏列/数字日期/小数百分比）
+# 存 normalized → 专责实例里的智能体经插件代理读规整结果、
+# 交回候选任务表存 candidates → 专责页面增删改后 confirm
+# 才真正建任务（台账已有完成情况补一条 kind='import' 的
+# 已完成填报当最近一期进展）。确认前不产生任何任务。
+
+
+def _import_row(r) -> dict:
+    return {
+        "id": r["id"], "category_id": r["category_id"],
+        "filename": r["filename"], "status": r["status"],
+        "normalized": json.loads(r["normalized"]),
+        "candidates": json.loads(r["candidates"] or "[]"),
+        "created_at": r["created_at"],
+    }
+
+
+def _get_import(conn, iid, name):
+    return conn.execute(
+        text(
+            "SELECT * FROM sup_imports WHERE id = :i"
+            " AND created_by = :u"
+        ),
+        {"i": iid, "u": name},
+    ).mappings().first()
+
+
+def _import_user(request: Request):
+    """导入读/候选：专责本人，browser 或其实例会话皆可。"""
+    name, err = _require_user(request)
+    if err:
+        return None, err
+    if not _is_inspector(name):
+        return None, JSONResponse(
+            {"error": "inspector only"}, 403)
+    return name, None
+
+
+async def sup_import_create(request: Request):
+    """上传台账 Excel（browser 专责）：规整后存 normalized。"""
+    name, err = _require_inspector(request)
+    if err:
+        return err
+    form = await request.form()
+    f = form.get("file")
+    try:
+        cat_id = int(form.get("category_id"))
+    except (TypeError, ValueError):
+        return JSONResponse({"error": "category_id required"}, 400)
+    if f is None or not getattr(f, "filename", ""):
+        return JSONResponse({"error": "file required"}, 400)
+    data = await f.read()
+    try:
+        sheets = normalize_xlsx(data)
+    except Exception:
+        return JSONResponse({"error": "not a readable xlsx"}, 400)
+    if not sheets:
+        return JSONResponse({"error": "no usable sheet"}, 400)
+    with engine.begin() as conn:
+        cat = conn.execute(
+            text(
+                "SELECT id, enabled, config FROM sup_categories"
+                " WHERE id = :c"
+            ),
+            {"c": cat_id},
+        ).mappings().first()
+        if not cat or not cat["enabled"] \
+                or "sheet" not in (
+                    json.loads(cat["config"]).get("sources") or []):
+            return JSONResponse(
+                {"error": "sheet source not enabled for category"},
+                403,
+            )
+        iid = conn.execute(
+            text(
+                "INSERT INTO sup_imports (category_id, created_by,"
+                " filename, normalized, status, created_at)"
+                " VALUES (:c, :u, :f, :n, 'pending', now())"
+                " RETURNING id"
+            ),
+            {"c": cat_id, "u": name, "f": f.filename,
+             "n": json.dumps(sheets, ensure_ascii=False)},
+        ).scalar()
+    return {"id": iid, "sheets": sheets}
+
+
+def sup_import_list(request: Request):
+    """我的导入会话列表（专责；实例同身份可读）。"""
+    name, err = _import_user(request)
+    if err:
+        return err
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT id, category_id, filename, status, created_at"
+                " FROM sup_imports WHERE created_by = :u ORDER BY id"
+            ),
+            {"u": name},
+        ).mappings().all()
+    return {"imports": [dict(r) for r in rows]}
+
+
+def sup_import_detail(import_id: int, request: Request):
+    """规整结果 + 候选表：专责本人或其实例会话（智能体）可读。"""
+    name, err = _import_user(request)
+    if err:
+        return err
+    with engine.connect() as conn:
+        r = _get_import(conn, import_id, name)
+    if not r:
+        return JSONResponse({"error": "not found"}, 404)
+    return _import_row(r)
+
+
+async def sup_import_candidates(import_id: int, request: Request):
+    """提交/替换候选任务表：实例会话（智能体读规整结果后提交）
+    或专责页面改完直传。"""
+    name, err = _import_user(request)
+    if err:
+        return err
+    body = await request.json()
+    cands = body.get("candidates")
+    if not isinstance(cands, list) \
+            or not all(isinstance(c, dict) for c in cands):
+        return JSONResponse(
+            {"error": "candidates: list of objects required"}, 400)
+    with engine.begin() as conn:
+        r = _get_import(conn, import_id, name)
+        if not r:
+            return JSONResponse({"error": "not found"}, 404)
+        if r["status"] not in ("pending", "candidates"):
+            return JSONResponse(
+                {"error": f"import already {r['status']}"}, 409)
+        conn.execute(
+            text(
+                "UPDATE sup_imports SET candidates = :c,"
+                " status = 'candidates' WHERE id = :i"
+            ),
+            {"c": json.dumps(cands, ensure_ascii=False),
+             "i": import_id},
+        )
+    return {"ok": True, "count": len(cands)}
+
+
+def sup_import_confirm(import_id: int, request: Request):
+    """确认入库（browser 专责）：先全量校验（标题/时限/部门名
+    可解析），逐条候选建任务建部门线；带 progress 的补一条
+    kind='import' 已完成填报当最近一期进展。"""
+    name, err = _require_inspector(request)
+    if err:
+        return err
+    org = _org_map()
+    depts = {d["id"]: d for d in org["departments"]}
+    dept_by_name = {d["name"]: d["id"] for d in org["departments"]}
+    today = datetime.date.today().isoformat()
+    created = []
+    with engine.begin() as conn:
+        r = _get_import(conn, import_id, name)
+        if not r:
+            return JSONResponse({"error": "not found"}, 404)
+        if r["status"] == "confirmed":
+            return JSONResponse(
+                {"error": "already confirmed"}, 409)
+        if r["status"] == "discarded":
+            return JSONResponse(
+                {"error": "already discarded"}, 409)
+        cands = json.loads(r["candidates"] or "[]")
+        if not cands:
+            return JSONResponse({"error": "no candidates"}, 400)
+        cat = conn.execute(
+            text(
+                "SELECT id, code, config FROM sup_categories"
+                " WHERE id = :c"
+            ),
+            {"c": r["category_id"]},
+        ).mappings().first()
+        cat_cfg = json.loads(cat["config"])
+        levels_cfg = cat_cfg.get("levels") or []
+        cf_defs = {
+            f["key"]: f
+            for f in (cat_cfg.get("custom_fields") or [])
+        }
+        # 先全量校验，任何一条不过关整个不入库
+        prepared = []
+        for i, cand in enumerate(cands):
+            title = (cand.get("title") or "").strip()
+            deadline = (cand.get("deadline") or "").strip()
+            ids = []
+            bad_names = []
+            for n in (cand.get("dept_names") or []):
+                did = dept_by_name.get(str(n).strip())
+                if did is None:
+                    bad_names.append(str(n))
+                else:
+                    ids.append(did)
+            if bad_names:
+                return JSONResponse(
+                    {"error": f"candidate #{i + 1}: unknown "
+                              "departments: " + ", ".join(bad_names)},
+                    400,
+                )
+            resp_ids = list(dict.fromkeys(ids))
+            if not (title and deadline and resp_ids):
+                return JSONResponse(
+                    {"error": f"candidate #{i + 1}: "
+                              "title/deadline/dept_names required"},
+                    400,
+                )
+            prepared.append((cand, title, deadline, resp_ids))
+        for cand, title, deadline, resp_ids in prepared:
+            roles = depts[resp_ids[0]]["roles"]
+
+            def _pick(k, default=None):
+                v = cand.get(k)
+                return str(v).strip() if v not in (None, "") \
+                    else default
+
+            classify = [""] * len(levels_cfg)
+            for i_, v in enumerate(cand.get("classify") or []):
+                if i_ < len(classify):
+                    classify[i_] = str(v)
+            for i_, lv in enumerate(levels_cfg):
+                if lv.get("field") == "dept":
+                    classify[i_] = depts[resp_ids[0]]["name"]
+            extra = {
+                k: v for k, v in (cand.get("extra") or {}).items()
+                if k in cf_defs and v not in (None, "")
+            }
+            fields = {
+                "category_id": cat["id"],
+                "assign_date": _pick("assign_date", today),
+                "title": title,
+                "dept_id": resp_ids[0],
+                "lead_leader": _pick(
+                    "lead_leader", roles.get("leader")),
+                "dept_admin": _pick(
+                    "dept_admin", roles.get("admin")),
+                "dept_head": _pick(
+                    "dept_head", roles.get("head")),
+                "issue_leader": _pick("issue_leader"),
+                "principal": _pick("principal", org["principal"]),
+                "executor": _pick("executor"),
+                "accept_criteria": _pick("accept_criteria", ""),
+                "deadline": deadline,
+                # 台账进展只进 import 期 sup_reports；任务
+                # progress 列是文本，不塞字典字符串
+                "progress": "",
+                "status": _pick("status", "推进中"),
+                "remark": _pick("remark", ""),
+                "created_by": name,
+                "accept_steps": json.dumps(
+                    _stage_step_cfgs(cat_cfg, "accept")),
+                "classify": json.dumps(classify, ensure_ascii=False),
+                "extra": json.dumps(extra, ensure_ascii=False),
+            }
+            task_id, code, _ = _insert_task_rows(
+                conn, cat["id"], cat["code"], depts, fields,
+                resp_ids, [])
+            # 台账已有的完成情况 → import 期已完成填报
+            prog = cand.get("progress")
+            if isinstance(prog, dict) and any(
+                    v not in (None, "") for v in prog.values()):
+                conn.execute(
+                    text(
+                        "INSERT INTO sup_reports (task_id, dept_id,"
+                        " period_kind, period_start, period_end,"
+                        " status, late, report_status,"
+                        " progress_note, progress_pct, delay_note,"
+                        " submitted_by, submitted_at, created_at)"
+                        " VALUES (:t, :d, 'import', :ps, :pe,"
+                        " 'done', false, :rs, :n, :p, :dn,"
+                        " :u, now(), now())"
+                    ),
+                    {"t": task_id, "d": resp_ids[0],
+                     "ps": today, "pe": deadline,
+                     "rs": prog.get("report_status") or "推进中",
+                     "n": prog.get("progress_note") or "",
+                     "p": prog.get("progress_pct"),
+                     "dn": prog.get("delay_note") or "",
+                     "u": name},
+                )
+            created.append({"id": task_id, "code": code})
+        conn.execute(
+            text(
+                "UPDATE sup_imports SET status = 'confirmed'"
+                " WHERE id = :i"
+            ),
+            {"i": import_id},
+        )
+    return {"ok": True, "created": created}
+
+
+def sup_import_discard(import_id: int, request: Request):
+    """放弃本次导入：不建任何任务。"""
+    name, err = _require_inspector(request)
+    if err:
+        return err
+    with engine.begin() as conn:
+        r = _get_import(conn, import_id, name)
+        if not r:
+            return JSONResponse({"error": "not found"}, 404)
+        if r["status"] == "confirmed":
+            return JSONResponse(
+                {"error": "already confirmed"}, 409)
+        conn.execute(
+            text(
+                "UPDATE sup_imports SET status = 'discarded'"
+                " WHERE id = :i"
+            ),
+            {"i": import_id},
+        )
+    return {"ok": True}
+
 # ---------- S3：周期填报 ----------
 #
 # 周期生成由平台定时跑（APScheduler 日任务），不依赖实例在线；
@@ -3172,6 +3500,38 @@ for prefix in ("", SERVICE_PATH):
     app.add_api_route(
         prefix + "/api/supervision/reports/{report_id}/submit",
         sup_report_submit,
+        methods=["POST"],
+    )
+    # S11 台账导入：上传/确认/作废 browser 专责；列表/详情/候选
+    # 专责本人或其实例会话（智能体读表交候选）
+    app.add_api_route(
+        prefix + "/api/supervision/imports",
+        sup_import_create,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/imports",
+        sup_import_list,
+        methods=["GET"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/imports/{import_id}",
+        sup_import_detail,
+        methods=["GET"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/imports/{import_id}",
+        sup_import_candidates,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/imports/{import_id}/confirm",
+        sup_import_confirm,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/supervision/imports/{import_id}/discard",
+        sup_import_discard,
         methods=["POST"],
     )
     # 测试钩子：拨动时间跑周期（compose 里 DSH_PLATFORM_TEST_HOOKS=1

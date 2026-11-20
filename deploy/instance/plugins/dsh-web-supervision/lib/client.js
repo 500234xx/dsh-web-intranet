@@ -4133,6 +4133,7 @@ function CustomInput({ fd, value, onChange, deptNames, orgUsers, filter, testid 
 }
 function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, onChanged }) {
   const [folded, setFolded] = (0, import_react.useState)(false);
+  const [importOpen, setImportOpen] = (0, import_react.useState)(false);
   const [lvF, setLvF] = (0, import_react.useState)({});
   const [exF, setExF] = (0, import_react.useState)({});
   const levels = cat.config?.levels || [];
@@ -4161,8 +4162,32 @@ function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, onChanged }) {
         "/",
         tasks.length,
         ")"
-      ] })
+      ] }),
+      me?.inspector && (cat.config?.sources || []).includes("sheet") && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        import_dsh_client_ui_primitives.Button,
+        {
+          variant: "outline",
+          "data-testid": `sup-import-btn-${cat.id}`,
+          onClick: (e) => {
+            e.stopPropagation();
+            setImportOpen(true);
+          },
+          children: t("importLedger")
+        }
+      )
     ] }),
+    importOpen && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      ImportDrawer,
+      {
+        t,
+        cat,
+        onClose: () => setImportOpen(false),
+        onDone: () => {
+          setImportOpen(false);
+          onChanged();
+        }
+      }
+    ),
     !folded && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
         CatFilter,
@@ -4190,6 +4215,242 @@ function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, onChanged }) {
         }
       )
     ] })
+  ] });
+}
+function ImportDrawer({ t, cat, onClose, onDone }) {
+  const [imp, setImp] = (0, import_react.useState)(null);
+  const [cands, setCands] = (0, import_react.useState)(null);
+  const [err, setErr] = (0, import_react.useState)(null);
+  const [busy, setBusy] = (0, import_react.useState)(false);
+  const [done, setDone] = (0, import_react.useState)(null);
+  const upload = async (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const fd = new FormData();
+      fd.append("file", f);
+      fd.append("category_id", String(cat.id));
+      const r = await fetch(`${API}/imports`, {
+        method: "POST",
+        credentials: "same-origin",
+        body: fd
+      });
+      const b = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(b.error || `HTTP ${r.status}`);
+      setImp({ ...b, status: "pending", normalized: b.sheets });
+      setCands(null);
+    } catch (e2) {
+      setErr(e2.message);
+    }
+    setBusy(false);
+  };
+  const refresh = async () => {
+    if (!imp) return;
+    try {
+      const b = await api(`/imports/${imp.id}`);
+      setImp(b);
+      if (b.status === "candidates" && cands === null) {
+        setCands(b.candidates.map((c) => ({
+          ...c,
+          title: c.title || "",
+          dept_names: (c.dept_names || []).join("/"),
+          deadline: c.deadline || "",
+          status: c.status || "\u63A8\u8FDB\u4E2D",
+          progress_pct: c.progress?.progress_pct ?? "",
+          progress_note: c.progress?.progress_note || "",
+          report_status: c.progress?.report_status || "",
+          delay_note: c.progress?.delay_note || ""
+        })));
+      }
+    } catch (e2) {
+      setErr(e2.message);
+    }
+  };
+  const edit = (i, k) => (e) => {
+    const next = cands.slice();
+    next[i] = { ...next[i], [k]: e.target.value };
+    setCands(next);
+  };
+  const confirm = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      const body = cands.map((c) => {
+        const {
+          dept_names,
+          progress_pct,
+          progress_note,
+          report_status,
+          delay_note,
+          progress: origProgress,
+          ...rest
+        } = c;
+        const hasProgress = progress_pct !== "" || progress_note || report_status || delay_note;
+        return {
+          ...rest,
+          dept_names: String(dept_names || "").split(/[/,，、]/).map((x) => x.trim()).filter(Boolean),
+          progress: hasProgress ? {
+            ...origProgress || {},
+            progress_pct: progress_pct === "" ? null : Number(progress_pct),
+            progress_note,
+            report_status: report_status || origProgress?.report_status || null,
+            delay_note
+          } : null
+        };
+      });
+      await api(`/imports/${imp.id}`, {
+        method: "POST",
+        body: JSON.stringify({ candidates: body })
+      });
+      const b = await api(`/imports/${imp.id}/confirm`, { method: "POST" });
+      setDone(b.created || []);
+    } catch (e2) {
+      setErr(e2.message);
+    }
+    setBusy(false);
+  };
+  const discard = async () => {
+    await api(`/imports/${imp.id}/discard`, { method: "POST" }).catch(() => {
+    });
+    onClose();
+  };
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { ...ST.drawer, width: 720 }, "data-testid": "sup-import", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center" }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("h3", { style: { margin: 0 }, children: [
+        t("importLedger"),
+        " \xB7 ",
+        cat.name
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "outline", onClick: onClose, children: t("close") })
+    ] }),
+    !imp && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("pickXlsx"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      "input",
+      {
+        type: "file",
+        accept: ".xlsx,.xlsm",
+        "data-testid": "sup-import-file",
+        onChange: upload
+      }
+    ) }),
+    imp && !done && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { fontSize: 12, color: "var(--fg-muted,#666)", margin: "8px 0" }, children: [
+        t("normPreview"),
+        "\uFF08",
+        (imp.normalized || []).length,
+        " ",
+        t("sheetCount"),
+        "\uFF09"
+      ] }),
+      (imp.normalized || []).map((sh, si) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginBottom: 8, fontSize: 12 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: sh.sheet }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { overflowX: "auto" }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("table", { style: ST.table, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("thead", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: sh.headers.map((h, hi) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th, children: h }, hi)) }) }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tbody", { children: sh.rows.slice(0, 3).map((r, ri) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: r.map((c, ci) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: ST.td, children: String(c ?? "") }, ci)) }, ri)) })
+        ] }) })
+      ] }, si)),
+      imp.status === "pending" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { margin: "8px 0" }, "data-testid": "sup-import-wait", children: [
+        t("waitAgent"),
+        " ",
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          import_dsh_client_ui_primitives.Button,
+          {
+            variant: "outline",
+            onClick: refresh,
+            "data-testid": "sup-import-refresh",
+            children: t("refresh")
+          }
+        )
+      ] }),
+      imp.status === "candidates" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        import_dsh_client_ui_primitives.Button,
+        {
+          variant: "outline",
+          onClick: refresh,
+          "data-testid": "sup-import-refresh2",
+          children: t("refresh")
+        }
+      ),
+      cands && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { margin: "12px 0 4px", fontWeight: 600 }, children: t("candidates") }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("table", { style: ST.table, "data-testid": "sup-import-cands", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("thead", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("tr", { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th, children: t("colTitle") }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th, children: t("colDept") }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th, children: t("colDeadline") }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th, children: t("colStatus") }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th, children: t("colPct") }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th, children: t("colNote") }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th })
+          ] }) }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tbody", { children: cands.map((c, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("tr", { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: ST.td, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { value: c.title, onChange: edit(i, "title") }) }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: ST.td, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { value: c.dept_names, onChange: edit(i, "dept_names") }) }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: ST.td, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { value: c.deadline, onChange: edit(i, "deadline") }) }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: ST.td, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { value: c.status, onChange: edit(i, "status") }) }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: ST.td, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { value: c.progress_pct, onChange: edit(i, "progress_pct") }) }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: ST.td, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { value: c.progress_note, onChange: edit(i, "progress_note") }) }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: ST.td, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+              import_dsh_client_ui_primitives.Button,
+              {
+                variant: "outline",
+                "data-testid": `sup-import-del-${i}`,
+                onClick: () => setCands(cands.filter((_, j) => j !== i)),
+                children: "\xD7"
+              }
+            ) })
+          ] }, i)) })
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 8, marginTop: 10 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+            import_dsh_client_ui_primitives.Button,
+            {
+              variant: "outline",
+              "data-testid": "sup-import-add",
+              onClick: () => setCands([...cands, {
+                title: "",
+                dept_names: "",
+                deadline: "",
+                status: "\u63A8\u8FDB\u4E2D",
+                progress_pct: "",
+                progress_note: ""
+              }]),
+              children: t("addRow")
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+            import_dsh_client_ui_primitives.Button,
+            {
+              variant: "primary",
+              disabled: busy || !cands.length,
+              "data-testid": "sup-import-confirm",
+              onClick: confirm,
+              children: t("confirmImport")
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+            import_dsh_client_ui_primitives.Button,
+            {
+              variant: "outline",
+              onClick: discard,
+              "data-testid": "sup-import-discard",
+              children: t("discardImport")
+            }
+          )
+        ] })
+      ] })
+    ] }),
+    done && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-import-done", style: { marginTop: 12 }, children: [
+      t("importDone"),
+      done.length,
+      "\uFF1A",
+      done.map((d) => d.code).join("\u3001"),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { marginTop: 10 }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "primary", onClick: () => {
+        onDone();
+      }, children: t("close") }) })
+    ] }),
+    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { "data-testid": "sup-import-err", style: { color: "#cf222e", marginTop: 8 }, children: err })
   ] });
 }
 function Panel({ t }) {
@@ -4846,6 +5107,23 @@ function apply(ctx) {
       panel: "\u7763\u529E",
       loading: "\u52A0\u8F7D\u4E2D\u2026",
       createTask: "\u65B0\u5EFA\u4EFB\u52A1",
+      importLedger: "\u53F0\u8D26\u5BFC\u5165",
+      pickXlsx: "\u9009\u62E9 Excel \u53F0\u8D26",
+      normPreview: "\u89C4\u6574\u9884\u89C8",
+      sheetCount: "\u5F20\u8868",
+      waitAgent: "\u5DF2\u89C4\u6574\u5B8C\u6210\u3002\u8BA9\u4F60\u7684\u667A\u80FD\u4F53\u8BFB\u8868\u4EA4\u56DE\u5019\u9009\uFF0C\u6216\u76F4\u63A5\u7B49\u5F85\u3002",
+      refresh: "\u5237\u65B0",
+      candidates: "\u5019\u9009\u4EFB\u52A1\u8868",
+      colTitle: "\u4EFB\u52A1\u5185\u5BB9",
+      colDept: "\u8D23\u4EFB\u90E8\u95E8",
+      colDeadline: "\u5B8C\u6210\u65F6\u9650",
+      colStatus: "\u5B8C\u6210\u72B6\u6001",
+      colPct: "\u8FDB\u5EA6%",
+      colNote: "\u8FDB\u5C55\u8BF4\u660E",
+      addRow: "\u6DFB\u52A0\u884C",
+      confirmImport: "\u786E\u8BA4\u5BFC\u5165",
+      discardImport: "\u653E\u5F03",
+      importDone: "\u5DF2\u5BFC\u5165 ",
       category: "\u4EFB\u52A1\u7C7B\u522B",
       assignDate: "\u4EA4\u529E\u65F6\u95F4",
       title: "\u4EFB\u52A1\u5185\u5BB9",
@@ -4956,6 +5234,23 @@ function apply(ctx) {
       panel: "Supervision",
       loading: "Loading\u2026",
       createTask: "New task",
+      importLedger: "Ledger import",
+      pickXlsx: "Pick xlsx ledger",
+      normPreview: "Normalized preview",
+      sheetCount: "sheets",
+      waitAgent: "Normalized. Let your agent read it and post candidates.",
+      refresh: "Refresh",
+      candidates: "Candidate tasks",
+      colTitle: "Title",
+      colDept: "Departments",
+      colDeadline: "Deadline",
+      colStatus: "Status",
+      colPct: "Pct%",
+      colNote: "Progress note",
+      addRow: "Add row",
+      confirmImport: "Confirm import",
+      discardImport: "Discard",
+      importDone: "Imported ",
       category: "Category",
       assignDate: "Assigned",
       title: "Task",

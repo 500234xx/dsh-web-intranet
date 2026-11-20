@@ -23,6 +23,11 @@ const ROUTES = [
     // 审批动作也代理（?id=）：平台对实例身份一律 403，这条链路
     // 专供验证"实例内发起审批被拒"——智能体通道是只读的
     ['/api/dsh-web-supervision/step', ['POST'], '/api/supervision/steps/'],
+    // S11 台账导入：智能体读规整结果（GET ?id=）、交回候选
+    // 任务表（POST ?id= 是 candidates 端点）；上传/确认/作废
+    // 不代理——写库动作平台只认 browser 会话
+    ['/api/dsh-web-supervision/imports', ['GET'], '/api/supervision/imports'],
+    ['/api/dsh-web-supervision/import', ['GET', 'POST'], '/api/supervision/imports/'],
     // 落实不代理：写操作平台只认 browser 会话，实例身份一律 403
 ];
 
