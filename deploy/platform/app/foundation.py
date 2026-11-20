@@ -226,7 +226,7 @@ class AuditLog:
             rows = conn.execute(
                 text(
                     "SELECT id, at, actor, action, target, detail"
-                    " FROM action_log ORDER BY id ASC LIMIT :n"
+                    " FROM action_log ORDER BY id DESC LIMIT :n"
                 ),
                 {"n": limit},
             ).all()

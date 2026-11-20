@@ -295,7 +295,7 @@ async function loadAudit() {
   if (r.status !== 200) return note(false, '审计读取失败：' + JSON.stringify(r.body));
   const rows = (r.body.events || [])
     .filter(e => !actor || e.actor === actor)
-    .slice(-100).reverse();
+    .slice(0, 100);
   $('#audit tbody').innerHTML = rows.map(e => `<tr>
     <td>${esc((e.at || '').slice(0, 19).replace('T', ' '))}</td>
     <td>${esc(e.actor)}</td><td>${esc(e.action)}</td><td>${esc(e.target)}</td>
