@@ -53,6 +53,7 @@ def register_foundation(
             "is_admin": "intranet-admin" in roles,
             "can_preset": access("write_preset", "browser", roles) is None,
             "can_audit": access("read_audit", "browser", roles) is None,
+            "idp": identity.provider_name(),
         }
 
     async def post_audit(request: Request):

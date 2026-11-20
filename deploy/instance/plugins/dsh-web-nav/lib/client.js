@@ -12,7 +12,7 @@ window.__ModuleLoader__.load({
         const NS = 'dsh-web-nav';
 
         function useIdentity() {
-            const [state, setState] = React.useState({ me: null, flags: null });
+            const [state, setState] = React.useState({ me: null });
             React.useEffect(() => {
                 let off = false;
                 // 平台 OAuth 免确认：iframe 静默走一遍登录链，cookie 落好后再取数。
@@ -32,17 +32,12 @@ window.__ModuleLoader__.load({
                     });
                 warm()
                     .then(() =>
-                        Promise.all([
-                            fetch('/services/platform/api/whoami', {
-                                credentials: 'same-origin',
-                            }).then((r) => (r.ok ? r.json() : null)),
-                            fetch('/services/platform/api/foundation/me', {
-                                credentials: 'same-origin',
-                            }).then((r) => (r.ok ? r.json() : null)),
-                        ]),
+                        fetch('/services/platform/api/whoami', {
+                            credentials: 'same-origin',
+                        }).then((r) => (r.ok ? r.json() : null)),
                     )
-                    .then(([me, flags]) => {
-                        if (!off) setState({ me, flags });
+                    .then((me) => {
+                        if (!off) setState({ me });
                     })
                     .catch(() => {});
                 return () => {
@@ -75,9 +70,7 @@ window.__ModuleLoader__.load({
         }
 
         function AccountSection({ close, t }) {
-            const { me, flags } = useIdentity();
-            const manager =
-                flags && (flags.is_admin || flags.can_preset || flags.can_audit);
+            const { me } = useIdentity();
             return jsxs('div', {
                 style: { maxWidth: 520 },
                 children: [
@@ -85,17 +78,6 @@ window.__ModuleLoader__.load({
                         label: t('signedInAs'),
                         value: me && me.username ? me.username : t('loading'),
                     }),
-                    manager
-                        ? jsx('div', {
-                              style: { padding: '16px 0' },
-                              children: jsx('a', {
-                                  href: '/services/platform/admin',
-                                  target: '_blank',
-                                  rel: 'noopener noreferrer',
-                                  children: t('console'),
-                              }),
-                          })
-                        : null,
                     jsx('div', {
                         style: { paddingTop: 24 },
                         children: jsx('a', {
@@ -150,14 +132,12 @@ window.__ModuleLoader__.load({
                     account: '账户',
                     signedInAs: '当前登录',
                     loading: '读取中…',
-                    console: '管理控制台',
                     logout: '退出登录',
                 },
                 en: {
                     account: 'Account',
                     signedInAs: 'Signed in as',
                     loading: 'Loading…',
-                    console: 'Admin console',
                     logout: 'Sign out',
                 },
             });

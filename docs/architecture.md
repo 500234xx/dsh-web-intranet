@@ -7,8 +7,8 @@
 ```mermaid
 flowchart TB
     subgraph L5["L5 治理界面"]
-        C1["账号/组织/权限/审计 → Casdoor 原生管理台"]
-        C2["预装规则 → 平台管理控制台（唯一自研管理页）"]
+        C1["/ops 运维门户（独立 URL，不进工作区）"]
+        C2["账号/组织/权限 → IdP 管理台（identity.console_url 注入）"]
         C3["督办组织名单 → /admin/org（场景页，不进平台导航）"]
     end
     subgraph L4["L4 实例层（DSH web，每用户一容器）"]
@@ -103,7 +103,7 @@ flowchart LR
         ORG["部门/角色 API"]
         FOUND["foundation_http<br/>预装规则 + 审计 + 身份"]
         IDX["plugin-index.json<br/>市场索引"]
-        ADM["/admin 管理控制台页"]
+        ADM["/ops 运维门户页"]
         MCPS["平台 MCP /mcp"]
     end
 

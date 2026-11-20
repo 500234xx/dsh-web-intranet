@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh">
 <head>
-<meta charset="utf-8"><title>管理控制台</title>
+<meta charset="utf-8"><title>运维门户</title>
 <style>
  body{font:14px/1.6 system-ui,sans-serif;max-width:960px;margin:24px auto;padding:0 16px;color:#222}
  h1{font-size:20px}h2{font-size:16px;margin-top:0}
@@ -11,6 +11,14 @@
  section{border:1px solid #e0e0e0;border-radius:8px;padding:14px 18px;margin-top:16px}
  nav{display:flex;gap:14px;align-items:center;margin:8px 0 4px}
  nav a{color:#2563eb;text-decoration:none}
+ .cards{display:flex;gap:14px;flex-wrap:wrap;margin-top:16px}
+ .card{flex:1;min-width:200px;border:1px solid #e0e0e0;border-radius:8px;padding:14px 18px}
+ .card h3{font-size:14px;margin:0 0 6px}
+ .card p{margin:0 0 10px;font-size:13px}
+ .btn{display:inline-block;padding:5px 14px;border:1px solid #2563eb;border-radius:6px;
+      color:#2563eb;text-decoration:none;font-size:13px}
+ .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+ .up{background:#27ae60}.down{background:#bbb}
  .form-row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;align-items:center}
  .form-row label{display:flex;gap:4px;align-items:center}
  textarea{width:100%;min-height:56px}
@@ -19,15 +27,33 @@
 </style>
 </head>
 <body>
-<h1>管理控制台</h1>
+<h1>运维门户</h1>
 <p id="who" class="muted"></p>
 <p id="msg"></p>
 <nav>
- <a href="#" id="link-casdoor" target="_blank">账号与权限（Casdoor）</a>
- <a href="#sec-presets">预装规则</a>
- <a href="#sec-audit">操作审计</a>
+ <a href="/">返回工作区</a>
  <a href="admin/org">组织名单（督办场景）</a>
 </nav>
+
+<div class="cards" id="sec-idp" hidden>
+ <div class="card">
+  <h3>账号体系</h3>
+  <p class="muted">当前实现：<span id="idp-name">…</span>。账号、组织、权限都在这里管理。</p>
+  <a class="btn" id="link-idp" href="#" target="_blank">打开管理台</a>
+ </div>
+ <div class="card">
+  <h3>审计记录</h3>
+  <p class="muted">平台流水在下方表格；账号系统侧完整检索在记录页。</p>
+  <a class="btn" id="link-records" href="#" target="_blank">打开记录页</a>
+ </div>
+</div>
+
+<section id="sec-instances" hidden>
+ <h2>实例状态</h2>
+ <p class="muted">hub 里的用户实例。运行中 = 容器在跑。</p>
+ <table id="instances"><thead><tr><th>用户</th><th>状态</th><th>实例</th></tr></thead>
+ <tbody></tbody></table>
+</section>
 
 <section id="sec-presets" hidden>
  <h2>预装规则</h2>
@@ -52,7 +78,7 @@
 
 <section id="sec-audit" hidden>
  <h2>操作审计</h2>
- <p class="muted">登录、建号、权限、上下架、预装、实例启停、命令、网址。<a href="#" id="link-records" target="_blank">完整检索在 Casdoor 记录页</a>。</p>
+ <p class="muted">登录、建号、权限、上下架、预装、实例启停、命令、网址。</p>
  <div class="form-row">
   <label>操作人 <input id="f-actor" placeholder="全部"></label>
   <button id="b-audit-refresh">查询</button>
@@ -62,7 +88,7 @@
 </section>
 
 <script>
-const BASE = location.pathname.replace(/\/admin$/, '');
+const BASE = location.pathname.replace(/\/ops$/, '');
 const api = (p, opts) => fetch(`${BASE}/api${p}`, {
   credentials: 'same-origin',
   headers: { 'content-type': 'application/json' },
@@ -78,15 +104,29 @@ function note(ok, text) {
 
 async function load() {
   const me = await api('/whoami');
-  if (me.status === 200) $('#who').textContent = `当前用户：${me.body.username}（${me.body.source}）`;
+  if (me.status === 200) $('#who').textContent = `当前用户：${me.body.username}`;
   const fm = await api('/foundation/me');
   const flags = fm.status === 200 ? fm.body : {};
+  if (flags.idp) $('#idp-name').textContent = flags.idp;
+  $('#sec-idp').hidden = !flags.is_admin && !flags.can_audit;
   $('#sec-presets').hidden = !flags.can_preset;
   $('#sec-audit').hidden = !flags.can_audit;
-  $('#link-casdoor').href = `${BASE}/admin/foundation`;
+  $('#sec-instances').hidden = !flags.is_admin;
+  $('#link-idp').href = `${BASE}/admin/foundation`;
   $('#link-records').href = `${BASE}/admin/foundation?to=records`;
   if (flags.can_preset) loadPresets();
   if (flags.can_audit) loadAudit();
+  if (flags.is_admin) loadInstances();
+}
+
+async function loadInstances() {
+  const r = await api('/ops/instances');
+  if (r.status !== 200) return note(false, '实例状态读取失败：' + JSON.stringify(r.body));
+  $('#instances tbody').innerHTML = r.body.instances.map(i => `<tr>
+    <td>${esc(i.username)}</td>
+    <td><span class="dot ${i.running ? 'up' : 'down'}"></span>${i.running ? '运行中' : '已停止'}</td>
+    <td class="muted">${esc(i.url || '')}</td></tr>`).join('')
+    || '<tr><td colspan="3" class="muted">没有实例记录</td></tr>';
 }
 
 async function loadPresets() {

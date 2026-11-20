@@ -43,6 +43,11 @@ def _env():
     return _ORIGIN, _USER, _PASSWORD, _PUBLIC_ORIGIN
 
 
+def provider_name() -> str:
+    """当前 IdP 的显示名，给运维门户标出来。"""
+    return "Casdoor"
+
+
 def console_url() -> str:
     """账号、组织、权限的管理界面。"""
     return _env()[3]

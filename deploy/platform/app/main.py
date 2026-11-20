@@ -862,12 +862,12 @@ def admin_directory(request: Request):
     }
 
 
-def admin_page(request: Request):
-    """管理界面：账号入口 + 预装 + 审计，各区块按权限显隐。"""
+def ops_page(request: Request):
+    """运维门户：账号体系入口 + 实例状态 + 预装 + 审计，各区块按权限显隐。"""
     name, source = _identify(request)
     if not name:
         return RedirectResponse(
-            f"{SERVICE_PATH}/oauth_login?next={SERVICE_PATH}/admin"
+            f"{SERVICE_PATH}/oauth_login?next={SERVICE_PATH}/ops"
         )
     if source != "browser":
         return JSONResponse({"error": "forbidden"}, status_code=403)
@@ -875,13 +875,49 @@ def admin_page(request: Request):
     if not ({"intranet-admin", "preset-admin", "audit-reader"} & roles):
         return JSONResponse({"error": "forbidden"}, status_code=403)
     with open(
-        os.path.join(os.path.dirname(__file__), "admin.html"),
+        os.path.join(os.path.dirname(__file__), "ops.html"),
         encoding="utf-8",
     ) as f:
         html = f.read()
     from fastapi.responses import HTMLResponse
 
     return HTMLResponse(html)
+
+
+def admin_page(request: Request):
+    """旧入口，运维门户在 /ops。"""
+    return RedirectResponse(f"{SERVICE_PATH}/ops")
+
+
+def ops_instances(request: Request):
+    """hub 里的用户实例状态。仅平台管理员。"""
+    name, source = _identify(request)
+    if not name:
+        return JSONResponse({"error": "login required"}, status_code=401)
+    if source != "browser" or "intranet-admin" not in _roles_of(name):
+        return JSONResponse({"error": "forbidden"}, status_code=403)
+    try:
+        r = _hub_get("/users")
+    except httpx.HTTPError:
+        return JSONResponse(
+            {"error": "cannot reach hub"}, status_code=503
+        )
+    if r.status_code != 200:
+        return JSONResponse({"error": "hub error"}, status_code=502)
+    out = []
+    for user in r.json():
+        servers = user.get("servers") or {}
+        running = [
+            {"url": f"/user/{user['name']}/" + ("" if sname == "" else sname + "/")}
+            for sname, srv in servers.items()
+            if srv.get("ready")
+        ]
+        out.append({
+            "username": user.get("name"),
+            "running": bool(running),
+            "url": running[0]["url"] if running else "",
+        })
+    return {"instances": sorted(out, key=lambda x: x["username"])}
 
 
 def org_page(request: Request):
@@ -5589,8 +5625,12 @@ for prefix in ("", SERVICE_PATH):
         prefix + "/api/users/{username}/org", user_org, methods=["GET"]
     )
     # P2 管理端点：必须是浏览器里的平台管理员
+    app.add_api_route(prefix + "/ops", ops_page, methods=["GET"])
     app.add_api_route(prefix + "/admin", admin_page, methods=["GET"])
     app.add_api_route(prefix + "/admin/org", org_page, methods=["GET"])
+    app.add_api_route(
+        prefix + "/api/ops/instances", ops_instances, methods=["GET"]
+    )
     app.add_api_route(
         prefix + "/api/admin/directory",
         admin_directory,
