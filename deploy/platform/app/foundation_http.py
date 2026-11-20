@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 
 from app import identity
 from app.foundation import (
+    TaskStore,
     CONFIG_KEYS,
     INSTANCE_ACTIONS,
     INTERNAL_ROLES,
@@ -42,6 +43,7 @@ def register_foundation(
     roles = RoleStore(engine)
     config = ConfigStore(engine)
     services = ServiceStore(engine)
+    tasks = TaskStore(engine)
 
     def _json_error(status, message):
         return JSONResponse({"error": message}, status_code=status)
@@ -410,6 +412,95 @@ def register_foundation(
                      {"revoke": str((body or {}).get("role") or "")})
         return {"ok": True}
 
+    async def post_task(request: Request):
+        """建 agent 任务：实例令牌给自己建，浏览器管理员可给任何人建。"""
+        name, source = identify(request)
+        if not name:
+            return _json_error(401, "login required")
+        try:
+            body = await request.json()
+        except Exception:
+            return _json_error(400, "bad json")
+        target = str((body or {}).get("username") or "")
+        if source == "instance":
+            target = name  # 实例只能给自己排任务
+        elif access("write_preset", source, roles_of(name)) is not None:
+            return _json_error(403, "forbidden")
+        try:
+            task = tasks.create(
+                name, target,
+                str((body or {}).get("kind") or "interval"),
+                str((body or {}).get("spec") or ""),
+                str((body or {}).get("prompt") or ""))
+        except ValueError as exc:
+            return _json_error(400, str(exc))
+        audit.record(name, "task_set", target,
+                     {"kind": task["kind"], "id": task["id"]})
+        return {"ok": True, "task": task}
+
+    async def get_tasks(request: Request):
+        """实例看自己；admin 名单走 /api/admin/tasks。"""
+        name, source = identify(request)
+        if not name or source != "instance":
+            return _json_error(403, "forbidden")
+        return {"tasks": tasks.list(name)}
+
+    async def admin_list_tasks(request: Request):
+        name, err = _guard_admin(request)
+        if err:
+            return err
+        return {"tasks": tasks.list(),
+                "runs": tasks.recent_runs()}
+
+    async def admin_revoke_task(request: Request):
+        name, err = _guard_admin(request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            return _json_error(400, "bad json")
+        if not tasks.disable(int((body or {}).get("id") or 0)):
+            return _json_error(404, "not found")
+        audit.record(name, "task_revoke",
+                     str((body or {}).get("id") or ""), {})
+        return {"ok": True}
+
+    async def admin_create_hook(request: Request):
+        name, err = _guard_admin(request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            return _json_error(400, "bad json")
+        username = str((body or {}).get("username") or "")
+        prompt = str((body or {}).get("prompt") or "")
+        if not username or not prompt:
+            return _json_error(400, "username/prompt required")
+        hook = tasks.create_hook(
+            name, str((body or {}).get("name") or ""), username, prompt)
+        # 令牌只在这一次响应里给；库里存 SHA-256
+        return {"ok": True, "hook": hook,
+                "url": f"{prefix}/api/hooks/fire/{hook['token']}"}
+
+    async def admin_list_hooks(request: Request):
+        name, err = _guard_admin(request)
+        if err:
+            return err
+        return {"hooks": tasks.list_hooks()}
+
+    async def fire_hook(token: str, request: Request):
+        """webhook 入站：令牌即凭据。校验后插一条 once 任务，
+        调度器下个周期拉起实例执行。"""
+        hook = tasks.hook_by_token(token)
+        if not hook:
+            return _json_error(404, "not found")
+        tasks.create("hook:" + hook["name"], hook["username"],
+                     "once", "", hook["prompt"])
+        audit.record(hook["name"], "webhook_fire", hook["username"], {})
+        return {"ok": True, "queued": True}
+
     async def foundation_page(request: Request):
         # 管理界面在 IdP 那边。这个地址只负责把旧入口送过去。
         name, source = identify(request)
@@ -458,6 +549,28 @@ def register_foundation(
     )
     app.add_api_route(
         prefix + "/api/admin/config", put_admin_config, methods=["PUT"]
+    )
+    app.add_api_route(
+        prefix + "/api/tasks", post_task, methods=["POST"]
+    )
+    app.add_api_route(
+        prefix + "/api/tasks", get_tasks, methods=["GET"]
+    )
+    app.add_api_route(
+        prefix + "/api/admin/tasks", admin_list_tasks, methods=["GET"]
+    )
+    app.add_api_route(
+        prefix + "/api/admin/tasks", admin_revoke_task,
+        methods=["DELETE"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/hooks", admin_create_hook, methods=["POST"]
+    )
+    app.add_api_route(
+        prefix + "/api/admin/hooks", admin_list_hooks, methods=["GET"]
+    )
+    app.add_api_route(
+        prefix + "/api/hooks/fire/{token}", fire_hook, methods=["POST"]
     )
     app.add_api_route(
         prefix + "/api/services", list_services, methods=["GET"]

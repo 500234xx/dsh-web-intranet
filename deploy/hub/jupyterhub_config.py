@@ -152,7 +152,7 @@ c.JupyterHub.load_roles = [
         "name": "platform-api",
         "scopes": [
             "read:users", "list:users", "read:servers",
-            "delete:servers", "admin:users", "tokens",
+            "delete:servers", "admin:users", "tokens", "admin:servers",
         ],
         "services": ["platform"],
     },
@@ -215,6 +215,12 @@ c.JupyterHub.services = [
             f"--cull-every={_cull_every}",
             "--concurrency=5",
         ],
+    },
+    # 实例守护：崩溃重拉（docker die 事件非 0/143）+ /run agent 执行器
+    #（platform 调度器带 PLATFORM_API_TOKEN 调 http://hub:8091/run）
+    {
+        "name": "dsh-guardian",
+        "command": [sys.executable, "/etc/dsh-web/guardian.py"],
     },
     # 平台后端：知识库/督办共用。url 让 hub 把 /services/platform/*
     # 代理过去；api_token 是 OAuth client_secret（client_id=service-platform）

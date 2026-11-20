@@ -11,7 +11,7 @@ COPY requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir -r /tmp/requirements.txt
 
 # 配置放 /etc/dsh-web，不能被 hub-data 卷（/srv/jupyterhub）盖住
-COPY jupyterhub_config.py intranet_auth.py isc_auth.py /etc/dsh-web/
+COPY jupyterhub_config.py intranet_auth.py isc_auth.py guardian.py /etc/dsh-web/
 COPY templates/ /etc/dsh-web/templates/
 RUN mkdir -p /srv/jupyterhub/logs
 

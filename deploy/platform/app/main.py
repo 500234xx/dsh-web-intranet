@@ -15,6 +15,8 @@ import os
 import re
 import secrets
 import urllib.parse
+import threading
+import time
 
 import httpx
 from fastapi import FastAPI, Request
@@ -319,6 +321,14 @@ def _hub_get(path: str) -> httpx.Response:
         f"{HUB_API}{path}",
         headers={"Authorization": f"token {SERVICE_TOKEN}"},
         timeout=10,
+    )
+
+
+def _hub_post(path: str) -> httpx.Response:
+    return httpx.post(
+        f"{HUB_API}{path}",
+        headers={"Authorization": f"token {SERVICE_TOKEN}"},
+        timeout=30,
     )
 
 
@@ -693,3 +703,90 @@ def _seed_internal_roles():
         os.environ.get("DSH_SUPERVISION_URL", "http://supervision:8000"),
         os.environ.get("DSH_SUPERVISION_API_TOKEN", ""),
     )
+    # agent 任务表 + 调度线程
+    from app.foundation import TaskStore
+
+    TaskStore(engine).ensure()
+    threading.Thread(target=_task_scheduler, daemon=True).start()
+
+# ---- agent 任务调度：到点拉实例 → guardian 跑 headless dsh ----
+# 借鉴社区版（dsh-admin）的定时 agent：任务在 platform-db，执行经
+# hub 容器里的 guardian（它有 docker sock）。同一用户串行。
+
+from app.foundation import AuditLog, TaskStore
+
+RUNNER_URL = os.environ.get("DSH_RUNNER_URL", "http://hub:8091")
+_running_users = set()
+_sched_lock = threading.Lock()
+
+
+def _ensure_server(username: str, wait: int = 300) -> bool:
+    """实例没在跑就拉起，等 ready。"""
+    user = _hub_user(username)
+    if user is None:
+        try:
+            _hub_post("/users/" + urllib.parse.quote(username, safe=""))
+        except httpx.HTTPError:
+            return False
+    srv = (user or {}).get("servers") or {}
+    if not any(s.get("ready") for s in srv.values()):
+        try:
+            _hub_post("/users/" + urllib.parse.quote(username, safe="")
+                      + "/server")
+        except httpx.HTTPError:
+            return False
+    deadline = time.time() + wait
+    while time.time() < deadline:
+        user = _hub_user(username) or {}
+        if any(s.get("ready") for s in (user.get("servers") or {}).values()):
+            return True
+        time.sleep(3)
+    return False
+
+
+def _run_agent_task(task: dict) -> None:
+    started = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    status, output = "spawn_failed", ""
+    if _ensure_server(task["username"]):
+        try:
+            r = httpx.post(
+                f"{RUNNER_URL}/run",
+                headers={
+                    "Authorization": f"Bearer {SERVICE_TOKEN}"},
+                json={"username": task["username"],
+                      "prompt": task["prompt"], "timeout": 600},
+                timeout=700)
+            body = r.json() if r.status_code == 200 else {}
+            status = body.get("status") or f"http_{r.status_code}"
+            output = body.get("output", "")
+        except httpx.HTTPError as exc:
+            status = f"runner_error"
+            output = str(exc)[:500]
+    TaskStore(engine).after_run(task, status, output, started)
+    AuditLog(engine).record(
+        "scheduler", "agent_run", task["username"],
+        {"task": task["id"], "status": status})
+
+
+def _task_scheduler() -> None:
+    while True:
+        time.sleep(30)
+        try:
+            due = TaskStore(engine).due(
+                datetime.datetime.now(datetime.timezone.utc).isoformat())
+            for task in due:
+                u = task["username"]
+                with _sched_lock:
+                    if u in _running_users:
+                        continue
+                    _running_users.add(u)
+                try:
+                    _run_agent_task(task)
+                except Exception as exc:
+                    print(f"[scheduler] task {task['id']} 失败: {exc}",
+                          flush=True)
+                finally:
+                    with _sched_lock:
+                        _running_users.discard(u)
+        except Exception as exc:
+            print(f"[scheduler] 轮询失败: {exc}", flush=True)

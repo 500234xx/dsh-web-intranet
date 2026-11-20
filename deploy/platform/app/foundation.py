@@ -1,9 +1,10 @@
 """预装规则和操作审计。审计只追加，不提供删除。"""
 
 import json
+import hashlib
 import re
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import text
 
@@ -26,6 +27,10 @@ ACTIONS = {
     "config_change",
     "service_register",
     "service_revoke",
+    "task_set",
+    "task_revoke",
+    "agent_run",
+    "webhook_fire",
 }
 
 # 实例令牌只能记自己的动作。账号、权限、上下架由 hub 的服务令牌记。
@@ -901,3 +906,162 @@ class ServiceStore:
                 "DELETE FROM platform_services WHERE name=:n"
             ), {"n": name}).rowcount
         return bool(n)
+
+
+# ---- agent 任务调度：定时任务 + webhook 触发，共用跑记 ----
+# 借鉴社区多租户方案（dsh-admin）：任务落库，平台调度器按需拉实例、
+# 经 hub guardian 在实例里跑 headless dsh。webhook 是"触发即跑"的
+# 一次性任务，令牌只创建时给一次，库里存 SHA-256。
+
+
+class TaskStore:
+    def __init__(self, engine):
+        self.engine = engine
+
+    def ensure(self) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(text(
+                "CREATE TABLE IF NOT EXISTS agent_tasks ("
+                " id INTEGER PRIMARY KEY,"
+                " username TEXT NOT NULL,"
+                " kind TEXT NOT NULL,"          # interval|daily|once
+                " spec TEXT NOT NULL DEFAULT '',"  # interval:分钟数 daily:HH:MM
+                " prompt TEXT NOT NULL,"
+                " enabled INTEGER NOT NULL DEFAULT 1,"
+                " next_run_at TEXT NOT NULL,"
+                " last_run_at TEXT NOT NULL DEFAULT '',"
+                " created_by TEXT NOT NULL DEFAULT '',"
+                " created_at TEXT NOT NULL DEFAULT '')"))
+            conn.execute(text(
+                "CREATE TABLE IF NOT EXISTS agent_task_runs ("
+                " id INTEGER PRIMARY KEY,"
+                " task_id INTEGER NOT NULL DEFAULT 0,"
+                " username TEXT NOT NULL,"
+                " started_at TEXT NOT NULL,"
+                " finished_at TEXT NOT NULL DEFAULT '',"
+                " status TEXT NOT NULL DEFAULT '',"
+                " output_tail TEXT NOT NULL DEFAULT '')"))
+            conn.execute(text(
+                "CREATE TABLE IF NOT EXISTS webhook_hooks ("
+                " id INTEGER PRIMARY KEY,"
+                " name TEXT NOT NULL,"
+                " username TEXT NOT NULL,"
+                " token_hash TEXT NOT NULL UNIQUE,"
+                " prompt TEXT NOT NULL,"
+                " created_by TEXT NOT NULL DEFAULT '',"
+                " created_at TEXT NOT NULL DEFAULT '')"))
+
+    @staticmethod
+    def next_run(kind: str, spec: str, now: datetime) -> str:
+        if kind == "interval":
+            mins = max(1, int(spec or 60))
+            return (now + timedelta(minutes=mins)).isoformat()
+        if kind == "daily":
+            hh, mm = (spec or "09:00").split(":")[:2]
+            nxt = now.replace(hour=int(hh), minute=int(mm),
+                              second=0, microsecond=0)
+            if nxt <= now:
+                nxt += timedelta(days=1)
+            return nxt.isoformat()
+        return now.isoformat()  # once：立即
+
+    def create(self, actor: str, username: str, kind: str, spec: str,
+               prompt: str, enabled: bool = True) -> dict:
+        if kind not in ("interval", "daily", "once"):
+            raise ValueError("bad kind")
+        if not username or not prompt:
+            raise ValueError("username/prompt required")
+        if kind != "once":
+            self.next_run(kind, spec, datetime.now(timezone.utc))  # 校验 spec
+        now = datetime.now(timezone.utc)
+        with self.engine.begin() as conn:
+            conn.execute(text(
+                "INSERT INTO agent_tasks (username, kind, spec, prompt,"
+                " enabled, next_run_at, created_by, created_at)"
+                " VALUES (:u,:k,:sp,:p,:e,:n,:by,:at)"),
+                {"u": username, "k": kind, "sp": spec, "p": prompt,
+                 "e": 1 if enabled else 0,
+                 "n": self.next_run(kind, spec, now), "by": actor,
+                 "at": now.isoformat()})
+            row = conn.execute(text(
+                "SELECT * FROM agent_tasks ORDER BY id DESC LIMIT 1")).first()
+        return dict(row._mapping)
+
+    def list(self, username: str = "") -> list:
+        q = "SELECT * FROM agent_tasks"
+        args = {}
+        if username:
+            q += " WHERE username=:u"
+            args["u"] = username
+        with self.engine.connect() as conn:
+            return [dict(r._mapping) for r in
+                    conn.execute(text(q + " ORDER BY id DESC"), args).all()]
+
+    def due(self, now_iso: str) -> list:
+        with self.engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(text(
+                "SELECT * FROM agent_tasks WHERE enabled=1"
+                " AND next_run_at<=:n ORDER BY next_run_at"),
+                {"n": now_iso}).all()]
+
+    def disable(self, task_id: int) -> bool:
+        with self.engine.begin() as conn:
+            return bool(conn.execute(text(
+                "UPDATE agent_tasks SET enabled=0 WHERE id=:i"),
+                {"i": task_id}).rowcount)
+
+    def after_run(self, task: dict, status: str, output: str,
+                  started: str) -> None:
+        now = datetime.now(timezone.utc)
+        nxt = (self.next_run(task["kind"], task["spec"], now)
+               if task["kind"] != "once" else "")
+        with self.engine.begin() as conn:
+            conn.execute(text(
+                "INSERT INTO agent_task_runs (task_id, username, started_at,"
+                " finished_at, status, output_tail)"
+                " VALUES (:t,:u,:s,:f,:st,:o)"),
+                {"t": task["id"], "u": task["username"], "s": started,
+                 "f": now.isoformat(), "st": status, "o": (output or "")[-2000:]})
+            if task["kind"] == "once":
+                conn.execute(text(
+                    "UPDATE agent_tasks SET enabled=0, last_run_at=:n"
+                    " WHERE id=:i"), {"n": now.isoformat(), "i": task["id"]})
+            else:
+                conn.execute(text(
+                    "UPDATE agent_tasks SET last_run_at=:n, next_run_at=:x"
+                    " WHERE id=:i"),
+                    {"n": now.isoformat(), "x": nxt, "i": task["id"]})
+
+    def recent_runs(self, limit: int = 50) -> list:
+        with self.engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(text(
+                "SELECT * FROM agent_task_runs ORDER BY id DESC"
+                " LIMIT :n"), {"n": limit}).all()]
+
+    # --- webhook ---
+    def create_hook(self, actor: str, name: str, username: str,
+                    prompt: str) -> dict:
+        token = "dsh-hook-" + secrets.token_hex(24)
+        now = datetime.now(timezone.utc).isoformat()
+        with self.engine.begin() as conn:
+            conn.execute(text(
+                "INSERT INTO webhook_hooks (name, username, token_hash,"
+                " prompt, created_by, created_at)"
+                " VALUES (:n,:u,:h,:p,:by,:at)"),
+                {"n": name, "u": username,
+                 "h": hashlib.sha256(token.encode()).hexdigest(),
+                 "p": prompt, "by": actor, "at": now})
+        return {"name": name, "username": username, "token": token}
+
+    def hook_by_token(self, token: str) -> dict | None:
+        with self.engine.connect() as conn:
+            r = conn.execute(text(
+                "SELECT * FROM webhook_hooks WHERE token_hash=:h"),
+                {"h": hashlib.sha256(token.encode()).hexdigest()}).first()
+        return dict(r._mapping) if r else None
+
+    def list_hooks(self) -> list:
+        with self.engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(text(
+                "SELECT id, name, username, created_by, created_at"
+                " FROM webhook_hooks ORDER BY id")).all()]
