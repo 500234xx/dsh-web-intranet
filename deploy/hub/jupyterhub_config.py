@@ -221,6 +221,9 @@ c.JupyterHub.services = [
     {
         "name": "dsh-guardian",
         "command": [sys.executable, "/etc/dsh-web/guardian.py"],
+        # JupyterHub 给 service 子进程的 env 只含 JUPYTERHUB_*，
+        # 平台令牌要显式传——缺了 /run 恒 403
+        "environment": {"DSH_PLATFORM_API_TOKEN": PLATFORM_API_TOKEN},
     },
     # 平台后端：知识库/督办共用。url 让 hub 把 /services/platform/*
     # 代理过去；api_token 是 OAuth client_secret（client_id=service-platform）

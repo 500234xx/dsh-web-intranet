@@ -204,6 +204,15 @@ services:
       - internal
     restart: unless-stopped
 
+  # 开发期假模型：真实内网模型接入前顶位。profile 隔离，
+  # 正式部署不带它；开发用 docker compose --profile dev-mock up -d
+  mock-llm:
+    build: ../tests/e2e/mock-llm
+    profiles: ["dev-mock"]
+    networks:
+      - egress
+    restart: unless-stopped
+
   # 只负责把实例镜像 build 出来：up --build 时会构建它，
   # 然后以 true 入口立即退出，不作为常驻服务运行
   instance-image:

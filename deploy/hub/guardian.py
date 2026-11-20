@@ -69,8 +69,13 @@ def _watch_events():
         try:
             for ev in cli.events(decode=True,
                                filters={"type": "container", "event": "die"}):
-                name = (ev.get("Actor") or {}).get("Attributes", {}).get("name", "")
+                attrs = (ev.get("Actor") or {}).get("Attributes", {})
+                name = attrs.get("name", "")
                 if not name.startswith("dsh-web-"):
+                    continue
+                # compose 基础设施（dsh-web-mock-llm-1 等）也叫这前缀，
+                # 靠 compose 标签区分：hub 拉的用户实例没有这个标签
+                if attrs.get("com.docker.compose.project"):
                     continue
                 user = name.removeprefix("dsh-web-")
                 try:
@@ -128,7 +133,10 @@ class Handler(BaseHTTPRequestHandler):
             return {"status": "no_instance"}
         if c.status != "running":
             return {"status": "not_running"}
-        cmd = ["dsh", "--profile", "headless", prompt]
+        # --patch 带上实例启动时生成的 headless patch（含模型提供方），
+        # 否则只读用户层 patch，默认模型是 UI 哨兵 user-choice → NO_ADAPTER
+        cmd = ["dsh", "headless", "--patch", "/tmp/dsh-headless.patch.yml",
+               prompt]
         box = {}
 
         def _exec():

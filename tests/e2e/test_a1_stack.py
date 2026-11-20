@@ -142,48 +142,54 @@ def stack():
     # 测试编排要往 .env 写测试配置；先存住开发用的，收尾还原，
     # 不然跑完 e2e 开发栈会被测试配置顶掉
     saved_env = env.read_bytes() if env.exists() else None
-    env.write_text(
-        "DSH_PUBLIC_ORIGIN=http://127.0.0.1:8000\n"
-        "DSH_PUBLIC_PORT=8000\n"
-        f"DSH_ADMIN_USER={ADMIN}\nDSH_ADMIN_PASSWORD={ADMIN_PW}\n"
-        "DSH_INSTANCE_IMAGE=dsh-web-instance:0.2.2-rc.2\n"
-        "DSH_INSTANCE_CPU_LIMIT=2\nDSH_INSTANCE_MEM_LIMIT=4g\n"
-        "DSH_LLM_GATEWAY_URL=http://model-gateway:4000/v1\n"
-        "DSH_PLATFORM_API_TOKEN=e2e-platform-token\n"
-        "DSH_SUPERVISION_API_TOKEN=e2e-supervision-token\n"
-        "DSH_PLATFORM_SECRET=e2e-platform-secret\n"
-        "DSH_PLATFORM_DB_PASSWORD=e2e-platform-db\n"
-        "LITELLM_MASTER_KEY=sk-e2e-master\n"
-        # 含 @ : / % 的密码：转义若坏，网关连不上 DB、整条栈起不来——顺带覆盖
-        "LITELLM_DB_PASSWORD=e2e-p@ss:w/rd%\n"
-        "LLM_UPSTREAM_BASE_URL=http://mock-llm:8080/v1\n"
-        "LLM_UPSTREAM_API_KEY=fake-upstream-key-for-tests\n"
-        'LLM_MODELS=[{"id":"intranet-chat","name":"内网对话模型",'
-        '"upstream":"fake-chat","contextWindow":200000}]\n'
-        # 测试栈开 _cycle/_seed 钩子（生产不设；S3+ 用例拨期/补种）
-        "DSH_SUPERVISION_TEST_HOOKS=1\n"
-    )
-    compose("build")
-    compose("up", "-d", "hub", "model-gateway", "litellm-db", "mock-llm",
-            "platform", "platform-db", "supervision")
-    wait_http(f"{ORIGIN}/hub/login", timeout=180)
-    # 平台也要就绪：迁移+uvicorn 起慢，未就绪时代理回 502/503 而非 401
-    wait_http(f"{ORIGIN}/services/platform/healthz", timeout=180)
-    wait_http(f"{ORIGIN}/services/supervision/healthz", timeout=180)
-    # 测试会拉起大量临时用户实例，每个实例一个卷；记下基线，收尾只删
-    # 本轮新增的，避免 e2e 跑完留一堆孤儿卷（基础设施卷 dsh-web_* 不在
-    # 这个前缀下，不会误删）
-    vols_before = set(docker(
-        "volume", "ls", "-q", "--filter", "name=dsh-web-").split())
-    yield
-    if saved_env is None:
-        env.unlink(missing_ok=True)
-    else:
-        env.write_bytes(saved_env)
-    new_vols = set(docker(
-        "volume", "ls", "-q", "--filter", "name=dsh-web-").split()) - vols_before
-    if new_vols:
-        docker("volume", "rm", "-f", *sorted(new_vols))
+    # setup 段任何一步失败都要还原 .env——之前 yield 前崩溃把开发 .env
+    # 留在了测试配置上，污染了整栈
+    vols_before: set[str] = set()
+    try:
+        env.write_text(
+            "DSH_PUBLIC_ORIGIN=http://127.0.0.1:8000\n"
+            "DSH_PUBLIC_PORT=8000\n"
+            f"DSH_ADMIN_USER={ADMIN}\nDSH_ADMIN_PASSWORD={ADMIN_PW}\n"
+            "DSH_INSTANCE_IMAGE=dsh-web-instance:0.2.2-rc.2\n"
+            "DSH_INSTANCE_CPU_LIMIT=2\nDSH_INSTANCE_MEM_LIMIT=4g\n"
+            "DSH_LLM_GATEWAY_URL=http://model-gateway:4000/v1\n"
+            "DSH_PLATFORM_API_TOKEN=e2e-platform-token\n"
+            "DSH_SUPERVISION_API_TOKEN=e2e-supervision-token\n"
+            "DSH_PLATFORM_SECRET=e2e-platform-secret\n"
+            "DSH_PLATFORM_DB_PASSWORD=e2e-platform-db\n"
+            "LITELLM_MASTER_KEY=sk-e2e-master\n"
+            # 含 @ : / % 的密码：转义若坏，网关连不上 DB、整条栈起不来——顺带覆盖
+            "LITELLM_DB_PASSWORD=e2e-p@ss:w/rd%\n"
+            "LLM_UPSTREAM_BASE_URL=http://mock-llm:8080/v1\n"
+            "LLM_UPSTREAM_API_KEY=fake-upstream-key-for-tests\n"
+            'LLM_MODELS=[{"id":"intranet-chat","name":"内网对话模型",'
+            '"upstream":"fake-chat","contextWindow":200000}]\n'
+            # 测试栈开 _cycle/_seed 钩子（生产不设；S3+ 用例拨期/补种）
+            "DSH_SUPERVISION_TEST_HOOKS=1\n"
+        )
+        compose("build")
+        compose("up", "-d", "hub", "model-gateway", "litellm-db", "mock-llm",
+                "platform", "platform-db", "supervision")
+        wait_http(f"{ORIGIN}/hub/login", timeout=180)
+        # 平台也要就绪：迁移+uvicorn 起慢，未就绪时代理回 502/503 而非 401
+        wait_http(f"{ORIGIN}/services/platform/healthz", timeout=180)
+        wait_http(f"{ORIGIN}/services/supervision/healthz", timeout=180)
+        # 测试会拉起大量临时用户实例，每个实例一个卷；记下基线，收尾只删
+        # 本轮新增的，避免 e2e 跑完留一堆孤儿卷（基础设施卷 dsh-web_* 不在
+        # 这个前缀下，不会误删）
+        vols_before = set(docker(
+            "volume", "ls", "-q", "--filter", "name=dsh-web-").split())
+        yield
+    finally:
+        if saved_env is None:
+            env.unlink(missing_ok=True)
+        else:
+            env.write_bytes(saved_env)
+        if vols_before:
+            new_vols = set(docker(
+                "volume", "ls", "-q", "--filter", "name=dsh-web-").split()) - vols_before
+            if new_vols:
+                docker("volume", "rm", "-f", *sorted(new_vols))
     # 留下现场供人工查；人工清理用 docker compose down -v && docker volume rm ...
 
 
