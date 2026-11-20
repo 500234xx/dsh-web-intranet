@@ -158,7 +158,7 @@ def root_page(request: Request):
 # ---------- P2：部门名单和角色 ----------
 
 # hub 里管账号的角色名（A4 定的）；平台管理员 = 有这些角色的人
-HUB_ADMIN_ROLE = "intranet-admin"
+HUB_ADMIN_ROLE = "platform-admin"
 # 部门内三类角色：部门管理员 / 部门负责人 / 分管领导
 DEPT_ROLES = ("admin", "head", "leader")
 
@@ -228,7 +228,7 @@ def _roles_of(username: str) -> set:
 
 
 def _is_admin(username: str) -> bool:
-    """平台管理员 = hub 里有 intranet-admin 角色的用户。"""
+    """平台管理员 = hub 里有 platform-admin 角色的用户。"""
     try:
         r = _hub_get("/users/" + urllib.parse.quote(username, safe=""))
     except httpx.HTTPError:

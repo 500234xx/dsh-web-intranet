@@ -6,17 +6,41 @@ const die = (msg) => {
   process.exit(1);
 };
 
-const base = process.env.PLATFORM_LLM_BASE_URL;
-if (!base) die("PLATFORM_LLM_BASE_URL 未配置");
+const base = process.env.DSH_MODEL_BASE_URL;
+if (!base) die("DSH_MODEL_BASE_URL 未配置");
+
+// 平台配置中心：/api/config 给的是产品名、欢迎抑制、默认模型这类
+// 原来写死在补丁里的运行配置。拉不到就用内置默认（平台不可达
+// 时实例照样要能起）。
+let platformConfig = {};
+try {
+  const resp = await fetch(
+    `${(process.env.DSH_PLATFORM_URL || "http://platform:8000").replace(/\/$/, "")}/api/config`,
+    {
+      headers: {
+        Authorization: `token ${process.env.JUPYTERHUB_API_TOKEN || ""}`,
+      },
+      signal: AbortSignal.timeout(4000),
+    },
+  );
+  if (resp.ok) platformConfig = (await resp.json()).config || {};
+} catch {
+  platformConfig = {};
+}
+// branding 等实例内插件按这个文件读产品名
+fs.writeFileSync(
+  "/tmp/dsh-platform-config.json",
+  `${JSON.stringify(platformConfig)}\n`,
+);
 
 let models;
 try {
-  models = JSON.parse(process.env.PLATFORM_LLM_MODELS || "[]");
+  models = JSON.parse(process.env.DSH_MODEL_LIST || "[]");
 } catch (error) {
-  die(`PLATFORM_LLM_MODELS 不是合法 JSON: ${error.message}`);
+  die(`DSH_MODEL_LIST 不是合法 JSON: ${error.message}`);
 }
 if (!Array.isArray(models) || models.length === 0) {
-  die("PLATFORM_LLM_MODELS 必须是非空 JSON 数组");
+  die("DSH_MODEL_LIST 必须是非空 JSON 数组");
 }
 for (const model of models) {
   if (
@@ -25,7 +49,7 @@ for (const model of models) {
     !model.id ||
     typeof model.contextWindow !== "number"
   ) {
-    die(`PLATFORM_LLM_MODELS 条目缺 id/contextWindow: ${JSON.stringify(model)}`);
+    die(`DSH_MODEL_LIST 条目缺 id/contextWindow: ${JSON.stringify(model)}`);
   }
 }
 
@@ -58,7 +82,7 @@ const adminPatch = [
       providers: {
         intranet: {
           displayName: "内网模型",
-          apiKeyEnv: "PLATFORM_LLM_KEY",
+          apiKeyEnv: "DSH_MODEL_API_KEY",
           api: "openai-completions",
           baseURL: base,
           models: models.map((model) => ({
@@ -72,12 +96,22 @@ const adminPatch = [
   },
   {
     id: "agent-default-model",
-    config: { provider: "intranet", model: models[0].id },
+    config: {
+      provider: "intranet",
+      model:
+        platformConfig.default_model &&
+        models.some((m) => m.id === platformConfig.default_model)
+          ? platformConfig.default_model
+          : models[0].id,
+    },
   },
   ...internetOnly.map((id) => ({ id, disabled: true })),
   {
     id: "ui-settings-general",
-    config: { welcomeNoticeVersion: "2026-09-28.1" },
+    config: {
+      welcomeNoticeVersion:
+        platformConfig.welcome_notice_version || "2026-09-28.1",
+    },
   },
   { id: "ui-sidebar-browser", disabled: false },
   {
@@ -85,6 +119,7 @@ const adminPatch = [
       { id: "dsh-web-activity", name: "/opt/dsh-web/dsh-web-activity.mjs" },
       { id: "dsh-web-recover", name: "/opt/dsh-web/dsh-web-recover.mjs" },
       { id: "dsh-web-mcp", name: "/opt/dsh-web/dsh-web-mcp.mjs" },
+      { id: "dsh-web-branding", name: "/opt/dsh-web/dsh-web-branding.mjs" },
       // DSH 自带的自定义插件索引。发现页用它，不另写市场界面。
       { id: "plugin-market", name: "@deepseek-ai/dsh-plugin-market" },
       {

@@ -27,7 +27,7 @@ FAKE_SEEN = "http://127.0.0.1:8080/_seen"
 
 
 def _seen_tools():
-    """fake-llm 收到的模型 tools 名单（证明平台工具自动下发）。"""
+    """mock-llm 收到的模型 tools 名单（证明平台工具自动下发）。"""
     r = requests.get(FAKE_SEEN, timeout=10)
     return r.json().get("tools", [])
 

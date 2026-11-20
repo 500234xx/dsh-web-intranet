@@ -1,6 +1,8 @@
 """预装规则和操作审计。审计只追加，不提供删除。"""
 
 import json
+import re
+import secrets
 from datetime import datetime, timezone
 
 from sqlalchemy import text
@@ -21,6 +23,9 @@ ACTIONS = {
     "fetch_url",
     "browser_url",
     "mcp_add",
+    "config_change",
+    "service_register",
+    "service_revoke",
 }
 
 # 实例令牌只能记自己的动作。账号、权限、上下架由 hub 的服务令牌记。
@@ -155,9 +160,9 @@ def usernames_from_import(text_value: str) -> list:
 def access(kind: str, source: str, roles) -> int | None:
     """允许则返回 None，拒绝则返回 403。没有提权这个入口。"""
     roles = set(roles or [])
-    admin = "intranet-admin" in roles
+    admin = "platform-admin" in roles
     if kind in ("read_audit", "write_preset"):
-        # 角色只有一档：intranet-admin 拥有全部管理权限
+        # 角色只有一档：platform-admin 拥有全部管理权限
         return None if (source == "browser" and admin) else 403
     if kind == "record_instance":
         return None if source == "instance" else 403
@@ -221,7 +226,7 @@ class AuditLog:
             rows = conn.execute(
                 text(
                     "SELECT id, at, actor, action, target, detail"
-                    " FROM action_log ORDER BY id ASC LIMIT :n"
+                    " FROM action_log ORDER BY id DESC LIMIT :n"
                 ),
                 {"n": limit},
             ).all()
@@ -345,9 +350,71 @@ def _preset_row(row) -> dict:
 INTERNAL_ROLES = ("platform-admin",)
 
 
+# 配置中心：原来写死在实例构建期补丁里的东西改成库表 + /ops 可改。
+# key → (默认值, 说明)。实例启动时经 /api/config 整体拉取。
+CONFIG_KEYS = {
+    "product_name": ("DSH", "产品名：实例界面标题"),
+    "welcome_notice_version": (
+        "2026-09-28.1",
+        "欢迎公告版本号：置成已读版本即抑制首次启动弹窗",
+    ),
+    "default_model": ("", "新会话默认模型 id，空 = 模型清单第一个"),
+    "login_notice": ("", "登录与启动等待页显示的公告文字，空 = 不显示"),
+}
+
+
+class ConfigStore:
+    def __init__(self, engine):
+        self.engine = engine
+
+    def ensure(self) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(text(
+                "CREATE TABLE IF NOT EXISTS platform_config ("
+                " key TEXT PRIMARY KEY,"
+                " value TEXT NOT NULL,"
+                " updated_by TEXT NOT NULL DEFAULT '',"
+                " updated_at TEXT NOT NULL DEFAULT '')"
+            ))
+            # 只补缺省的键，管理员改过的值不动
+            for key, (default, _doc) in CONFIG_KEYS.items():
+                conn.execute(text(
+                    "INSERT INTO platform_config (key, value, updated_at)"
+                    " SELECT :k, :v, '' WHERE NOT EXISTS (SELECT 1 FROM"
+                    " platform_config WHERE key=:k)"
+                ), {"k": key, "v": default})
+
+    def get_all(self) -> dict:
+        conf = {k: v for k, (v, _d) in CONFIG_KEYS.items()}
+        with self.engine.connect() as conn:
+            for r in conn.execute(text(
+                "SELECT key, value FROM platform_config"
+            )):
+                if r.key in conf:
+                    conf[r.key] = r.value
+        return conf
+
+    def set(self, actor: str, key: str, value) -> str:
+        if key not in CONFIG_KEYS:
+            raise ValueError(f"未知配置项: {key}")
+        value = str(value or "")
+        if len(value) > 2000:
+            raise ValueError("value too long")
+        now = datetime.now(timezone.utc).isoformat()
+        with self.engine.begin() as conn:
+            conn.execute(text(
+                "INSERT INTO platform_config (key, value, updated_by, updated_at)"
+                " VALUES (:k, :v, :by, :at)"
+                " ON CONFLICT (key) DO UPDATE SET"
+                " value=EXCLUDED.value, updated_by=EXCLUDED.updated_by,"
+                " updated_at=EXCLUDED.updated_at"
+            ), {"k": key, "v": value, "by": actor, "at": now})
+        return value
+
+
 class RoleStore:
     """内部角色分配。组名即角色名，直接吐进 groups_of 契约，
-    hub 的 load_roles 照旧绑定成 intranet-admin 等角色。"""
+    hub 的 load_roles 照旧绑定成 platform-admin 等角色。"""
 
     def __init__(self, engine):
         self.engine = engine
@@ -727,3 +794,110 @@ class IscSyncStore:
             if user.position_name:
                 groups.append("level|" + user.position_name)
         return groups
+
+
+# ---- 服务接入注册 ----
+# 场景服务（supervision 这类）原来手工接：hub services 写死 +
+# 共享 env 令牌 + 实例 iptables 硬编码。这张表是接入的唯一登记处：
+# 注册即发令牌，hub 启动时拉注册表构建 services/scopes，实例
+# 启动时拉名单放行 internal。令牌明文存库——hub 需要它配置
+# api_token 校验，与 .env 同等级；内网库、不出本机。
+_SERVICE_NAME_OK = re.compile(r"^[a-z0-9][a-z0-9-]{0,30}$")
+
+
+class ServiceStore:
+    def __init__(self, engine):
+        self.engine = engine
+
+    def ensure(self) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(text(
+                "CREATE TABLE IF NOT EXISTS platform_services ("
+                " name TEXT PRIMARY KEY,"
+                " url TEXT NOT NULL,"
+                " healthz TEXT NOT NULL DEFAULT '/healthz',"
+                " token TEXT NOT NULL,"
+                " created_by TEXT NOT NULL DEFAULT '',"
+                " created_at TEXT NOT NULL DEFAULT '')"
+            ))
+
+    def seed(self, name: str, url: str, token: str,
+             healthz: str = "/healthz") -> None:
+        """内置服务的静态令牌搬进注册表（有同名行就不动）。"""
+        if not name or not url or not token:
+            return
+        with self.engine.begin() as conn:
+            conn.execute(text(
+                "INSERT INTO platform_services"
+                " (name, url, healthz, token, created_by, created_at)"
+                " SELECT :n, :u, :h, :t, 'seed', :at WHERE NOT EXISTS"
+                " (SELECT 1 FROM platform_services WHERE name=:n)"
+            ), {
+                "n": name, "u": url, "h": healthz, "t": token,
+                "at": datetime.now(timezone.utc).isoformat(),
+            })
+
+    def list(self, with_token: bool = False) -> list:
+        cols = ("name, url, healthz, token, created_by, created_at"
+                if with_token else
+                "name, url, healthz, created_by, created_at")
+        with self.engine.connect() as conn:
+            rows = conn.execute(text(
+                f"SELECT {cols} FROM platform_services ORDER BY name"
+            )).all()
+        out = []
+        for r in rows:
+            item = {
+                "name": r.name, "url": r.url, "healthz": r.healthz,
+                "created_by": r.created_by, "created_at": r.created_at,
+            }
+            if with_token:
+                item["token"] = r.token
+            out.append(item)
+        return out
+
+    def get(self, name: str) -> dict | None:
+        with self.engine.connect() as conn:
+            r = conn.execute(text(
+                "SELECT name, url, healthz, token"
+                " FROM platform_services WHERE name=:n"
+            ), {"n": name}).first()
+        if not r:
+            return None
+        return {
+            "name": r.name, "url": r.url, "healthz": r.healthz,
+            "token": r.token,
+        }
+
+    def register(self, actor: str, name: str, url: str,
+                 healthz: str = "/healthz") -> dict:
+        name = (name or "").strip()
+        url = (url or "").strip().rstrip("/")
+        healthz = (healthz or "").strip() or "/healthz"
+        if not _SERVICE_NAME_OK.match(name):
+            raise ValueError("bad service name")
+        if not url.startswith("http://") and not url.startswith("https://"):
+            raise ValueError("bad url")
+        if not healthz.startswith("/"):
+            raise ValueError("bad healthz")
+        if self.get(name):
+            raise ValueError("service exists")
+        token = "dsh-svc-" + secrets.token_hex(24)
+        with self.engine.begin() as conn:
+            conn.execute(text(
+                "INSERT INTO platform_services"
+                " (name, url, healthz, token, created_by, created_at)"
+                " VALUES (:n, :u, :h, :t, :by, :at)"
+            ), {
+                "n": name, "u": url, "h": healthz, "t": token,
+                "by": actor,
+                "at": datetime.now(timezone.utc).isoformat(),
+            })
+        return self.get(name)
+
+    def revoke(self, name: str) -> bool:
+        with self.engine.begin() as conn:
+            n = conn.execute(text(
+                "DELETE FROM platform_services WHERE name=:n"
+            ), {"n": name}).rowcount
+        return bool(n)

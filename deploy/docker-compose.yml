@@ -46,6 +46,8 @@ services:
     depends_on:
       model-gateway:
         condition: service_healthy
+      platform:
+        condition: service_healthy
     restart: unless-stopped
 
   # 模型网关：唯一握着真实上游密钥的服务。
@@ -107,6 +109,9 @@ services:
       DSH_PLATFORM_DB_DSN: postgresql+psycopg2://platform@platform-db:5432/platform
       DSH_PLATFORM_DB_PASSWORD: ${DSH_PLATFORM_DB_PASSWORD}
       DSH_NPM_REGISTRY: http://verdaccio:4873
+      # 服务接入表播种：supervision 是第一个注册户
+      DSH_SUPERVISION_URL: http://supervision:8000
+      DSH_SUPERVISION_API_TOKEN: ${DSH_SUPERVISION_API_TOKEN}
       # ISC 统一权限：identity 分发 + 同步落地表的角色映射
       DSH_IDP: ${DSH_IDP:-}
       DSH_ISC_BASE: ${DSH_ISC_BASE:-}
@@ -119,8 +124,11 @@ services:
     depends_on:
       platform-db:
         condition: service_healthy
-      hub:
-        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/healthz',timeout=5)\""]
+      interval: 2s
+      timeout: 5s
+      retries: 30
     restart: unless-stopped
 
   # 督办场景后端：与平台平级的独立服务。会话复用平台签发的
@@ -144,7 +152,7 @@ services:
     networks:
       - internal
     depends_on:
-      platform-db:
+      platform:
         condition: service_healthy
       hub:
         condition: service_started

@@ -216,8 +216,8 @@ def test_audit_log_appends_and_has_no_delete():
     log.record("admin", "command", "shell", {"command": "ls", "password": "nope"})
     log.record("admin", "fetch_url", "http://a", {"url": "http://a"})
     rows = log.list()
-    assert [r["action"] for r in rows] == ["command", "fetch_url"]
-    assert rows[0]["detail"] == {"command": "ls"}
+    assert [r["action"] for r in rows] == ["fetch_url", "command"]
+    assert rows[-1]["detail"] == {"command": "ls"}
     assert not hasattr(log, "delete")
     with pytest.raises(ValueError):
         log.record("admin", "chat", "x", {})
@@ -226,7 +226,7 @@ def test_audit_log_appends_and_has_no_delete():
 def test_access_admin_has_all_powers_and_blocks_grant():
     from app.foundation import access
 
-    admin = {"intranet-admin"}
+    admin = {"platform-admin"}
     assert access("write_preset", "browser", admin) is None
     assert access("read_audit", "browser", admin) is None
     assert access("write_preset", "browser", set()) == 403

@@ -1,6 +1,6 @@
 """A2 端到端测试：模型网关 + 每用户虚拟密钥。
 
-fake-llm 假模型服务只挂在 egress 网（见 docker-compose.test.yml），
+mock-llm 假模型服务只挂在 egress 网（见 docker-compose.test.yml），
 复刻生产里"上游在 internal 网外"的边界；网关经 egress 出站到达它。
 断言的都是外部可见行为：实例环境、网关应答、到达上游的 Authorization，
 以及 DSH 真实对话/工具执行的端到端链路。
@@ -60,7 +60,7 @@ def test_instance_gets_virtual_key_only():
     s, _ = login(ADMIN, ADMIN_PW)
     wait_spawned(s, ADMIN)
     open_dsh(s, ADMIN)
-    key = instance_env(ADMIN, "PLATFORM_LLM_KEY")
+    key = instance_env(ADMIN, "DSH_MODEL_API_KEY")
     assert key.startswith("sk-"), f"虚拟密钥没签发到实例: {key!r}"
     # 实例里没有真实上游密钥（环境和整个工作区都查）
     env_dump = docker("exec", f"dsh-web-{ADMIN}", "env")
@@ -77,7 +77,7 @@ def test_streaming_reply_via_gateway():
     s, _ = login(ADMIN, ADMIN_PW)
     wait_spawned(s, ADMIN)
     open_dsh(s, ADMIN)
-    key = instance_env(ADMIN, "PLATFORM_LLM_KEY")
+    key = instance_env(ADMIN, "DSH_MODEL_API_KEY")
     out = hub_request("/v1/chat/completions", key, {
         "model": "intranet-chat",
         "messages": [{"role": "user", "content": "你好"}],
@@ -100,7 +100,7 @@ def test_streaming_reply_via_gateway():
 def test_tool_call_via_gateway():
     s, _ = login(ADMIN, ADMIN_PW)
     wait_spawned(s, ADMIN)
-    key = instance_env(ADMIN, "PLATFORM_LLM_KEY")
+    key = instance_env(ADMIN, "DSH_MODEL_API_KEY")
     out = hub_request("/v1/chat/completions", key, {
         "model": "intranet-chat",
         "messages": [{"role": "user", "content": "跑个命令"}],
@@ -133,8 +133,8 @@ def test_two_users_different_keys_at_upstream():
     wait_spawned(sa, ADMIN)
     sb, _ = login(USER_B, USER_B_PW)
     wait_spawned(sb, USER_B)
-    ka = instance_env(ADMIN, "PLATFORM_LLM_KEY")
-    kb = instance_env(USER_B, "PLATFORM_LLM_KEY")
+    ka = instance_env(ADMIN, "DSH_MODEL_API_KEY")
+    kb = instance_env(USER_B, "DSH_MODEL_API_KEY")
     assert ka != kb, "两个用户拿到了同一把虚拟密钥"
     hub_request("/v1/chat/completions", ka, {
         "model": "intranet-chat",
@@ -145,13 +145,13 @@ def test_two_users_different_keys_at_upstream():
         "messages": [{"role": "user", "content": "hi"}],
     })
     # 上游只见到真实密钥（网关把虚拟密钥换成了它），两个用户的虚拟密钥不同。
-    # fake-llm 只挂 egress 网，/_seen 从它容器里读
+    # mock-llm 只挂 egress 网，/_seen 从它容器里读
     script = (
         "import urllib.request;"
         "print(urllib.request.urlopen('http://127.0.0.1:8080/_seen',timeout=10)"
         ".read().decode())"
     )
-    seen = compose("exec", "-T", "fake-llm", "python", "-c", script).stdout
+    seen = compose("exec", "-T", "mock-llm", "python", "-c", script).stdout
     auths = json.loads(seen)["auth_headers"]
     assert auths and all(a == "Bearer fake-upstream-key-for-tests" for a in auths)
 
@@ -178,15 +178,15 @@ def test_dsh_conversation_via_gateway():
 
 
 def test_dsh_tool_call_via_gateway():
-    """智能体执行命令：fake-llm 回 bash 工具调用，DSH 在实例里执行后
+    """智能体执行命令：mock-llm 回 bash 工具调用，DSH 在实例里执行后
     把结果送回上游；假模型第二轮把工具输出回声进回复，据此断言整链。"""
     s, _ = login(ADMIN, ADMIN_PW)
     wait_spawned(s, ADMIN)
     open_dsh(s, ADMIN)
     r = _dsh_headless(ADMIN, "用 bash 工具执行一条命令")
     assert r.returncode == 0, f"headless 失败:\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}"
-    # echo fake-llm-tool-ran 的输出必须真的在实例里跑出来并到达上游
-    assert "fake-llm-tool-ran" in r.stdout, \
+    # echo mock-llm-tool-ran 的输出必须真的在实例里跑出来并到达上游
+    assert "mock-llm-tool-ran" in r.stdout, \
         f"工具输出没回到回复里:\n{r.stdout[-2000:]}"
 
 
@@ -250,15 +250,15 @@ def test_gateway_fails_fast_on_bad_models():
 
 
 def test_instance_fails_fast_on_bad_models():
-    """实例侧同样的校验：PLATFORM_LLM_MODELS 坏了，start.sh 报可读错误退出。"""
+    """实例侧同样的校验：DSH_MODEL_LIST 坏了，start.sh 报可读错误退出。"""
     bad = subprocess.run(
         ["docker", "run", "--rm", "--user", "dsh",
          "-e", "DSH_PUBLIC_ORIGIN=http://127.0.0.1:8000",
-         "-e", "PLATFORM_LLM_BASE_URL=http://x/v1",
-         "-e", "PLATFORM_LLM_KEY=sk-x",
-         "-e", "PLATFORM_LLM_MODELS=not-json",
+         "-e", "DSH_MODEL_BASE_URL=http://x/v1",
+         "-e", "DSH_MODEL_API_KEY=sk-x",
+         "-e", "DSH_MODEL_LIST=not-json",
          "dsh-web-instance:0.2.2-rc.2"],
         capture_output=True, text=True, timeout=60,
     )
     assert bad.returncode != 0
-    assert "PLATFORM_LLM_MODELS" in bad.stderr + bad.stdout
+    assert "DSH_MODEL_LIST" in bad.stderr + bad.stdout

@@ -20,7 +20,7 @@ Canonical five-role vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`,
 
 ### Domain docs
 
-Single-context: `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+Single-context: `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`. Naming for services, roles, env vars, tables, ticket ids and docs layout follows `docs/agents/naming.md`.
 
 ### Architecture docs
 

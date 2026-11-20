@@ -1,8 +1,8 @@
 """A7 内网版 DSH：去掉用不了的功能。
 
-逐项验收（清单见 docs/a7-removal-manifest.md）：
+逐项验收（清单见 docs/tickets/a7-removal-manifest.md）：
 - 界面入口：被禁用的 client 插件不出现在 __DSH_BOOT__ 入口图里
-- 智能体工具列表：fake-llm 记录 DSH 发给模型的 tools，断言无
+- 智能体工具列表：mock-llm 记录 DSH 发给模型的 tools，断言无
   web 抓取/账号/市场/反馈/定时类工具
 - 产品名：<title> 为 DSH
 - 首次弹窗：账号体系插件不在入口图即弹窗代码不随页面下发；
@@ -49,7 +49,7 @@ def _seen_tools():
     out = subprocess.run(
         ["docker", "exec", "dsh-web-model-gateway-1", "python3", "-c",
          "import urllib.request,json;print(json.dumps(json.load("
-         "urllib.request.urlopen('http://fake-llm:8080/_seen'))['tools']))"],
+         "urllib.request.urlopen('http://mock-llm:8080/_seen'))['tools']))"],
         capture_output=True, text=True, timeout=30)
     return json.loads(out.stdout)
 

@@ -11,10 +11,10 @@ services:
       DSH_BROWSER_IDLE_MS: 15000
   model-gateway:
     environment:
-      LLM_UPSTREAM_BASE_URL: http://fake-llm:8080/v1
+      LLM_UPSTREAM_BASE_URL: http://mock-llm:8080/v1
       LLM_UPSTREAM_API_KEY: fake-upstream-key-for-tests
-  fake-llm:
-    build: ../tests/e2e/fake-llm
+  mock-llm:
+    build: ../tests/e2e/mock-llm
     ports:
       # 供宿主机测试读取 /_seen（假模型记录的工具名单）
       - "127.0.0.1:8080:8080"

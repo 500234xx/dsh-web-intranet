@@ -268,7 +268,7 @@ def test_instance_token_cannot_submit(org):
         f"submit 实例凭证未被拒: {r.status_code}")
 
 
-def test_fake_llm_drives_sup_tool(org):
+def test_mock_llm_drives_sup_tool(org):
     """假模型服务触发平台工具调用：headless 会话让智能体调
     sup_tasks，工具结果回声进回复（证明工具链真实可用，
     不仅是 API 可达）。"""
@@ -309,7 +309,7 @@ def test_draft_prefill_browser(org):
     d = _bs(EXB).get(f"{SUP}/tasks/{tid}", timeout=15).json()
     rid = d["open_reports"][0]["id"]
     # MCP 直调写草稿（LLM→工具链路已由
-    # test_fake_llm_drives_sup_tool 覆盖）
+    # test_mock_llm_drives_sup_tool 覆盖）
     ok, err = _mcp_text(EXB, "sup_report_draft", {
         "report_id": rid, "progress_note": "假模型起草内容",
         "progress_pct": 66})

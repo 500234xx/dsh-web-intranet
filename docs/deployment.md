@@ -53,7 +53,7 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
 主题/字号等设置跨重启保留）把 `intranet` 提供方指向模型网关并设为默认模型。密钥流向：
 
 - hub 在拉起实例时向网关 `/key/generate` 签发一把该用户的虚拟密钥
-  （存 `hub-data` 卷的 `llm-keys.json` 复用），注入实例环境 `PLATFORM_LLM_KEY`；
+  （存 `hub-data` 卷的 `llm-keys.json` 复用），注入实例环境 `DSH_MODEL_API_KEY`；
 - 实例拿虚拟密钥调网关；网关用部署配置里的真实密钥转发到上游；
 - 实例环境、补丁文件、智能体输出里都找不到真实密钥。
 
@@ -97,12 +97,65 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
 
 **授权是平台自己的数据**：`DSH_PLATFORM_ADMINS=<逗号分隔用户名>`
 种子首个管理员，之后谁是管理员（platform-admin，拥有全部
-管理权限）由 `/ops` 的「内部角色分配」维护，其余都是普通用户。
+管理权限）由 `/ops` 的「角色与授权」维护，其余都是普通用户。
 ISC 不替 DSH 建角色。
+
+## 管理运营台（/ops）
+
+`/services/platform/ops`（浏览器经 hub 代理到达，实例直连时
+`/ops`），仅 platform-admin 可进。分区块：
+
+- **集成状态**：platform-db / hub / supervision / model-gateway /
+  verdaccio / ISC 的可达性探测，异常项查对应容器日志；
+- **实例监控**：在线实例列表 + 「停止实例」强制下线该用户
+  （走 hub `DELETE /users/{name}/servers/`，记 `instance_stop`）；
+- **角色与授权**：platform-admin 授权的增删（记 `permission_change`）；
+- **预装规则**：公司/部门路径/层级/名单 → 插件（记 `preset_set/remove`）；
+- **服务接入**：`platform_services` 表是场景服务的接入登记处
+  （supervision 是第一个注册户）。注册发一次性令牌给服务容器 env；
+  hub 启动时拉注册表完成代理路由/访问 scope/服务角色接线，实例
+  启动时经 `DSH_SERVICE_URLS` 自动放行 internal 网——接新服务：
+  改表 → 服务容器带上令牌 → 重启 hub（记 `service_register/revoke`）；
+- **配置中心**：`platform_config` 表管实例启动时拉取的运行配置
+  （产品名 / 欢迎公告版本 / 默认模型 / 公告文字），改完对新启动的
+  实例生效（记 `config_change`）；
+- **操作审计**：`action_log` 追加日志查询，管理员操作和用户操作
+  都在同一张表里（操作人即 actor）。
 
 预装按库表规则匹配（公司/部门路径/层级/名单），同步数据翻译成
 `company|`、`dept|`、`level|` 组名后走同一契约。命令和网址
 记在平台的追加日志里，不记对话原文、密码和表单内容。
+
+## 离线部署与备份
+
+**离线部署**（目标机没公网、没内网 registry）：
+
+```bash
+cd deploy
+./offline-export.sh            # 产出 offline-dist/dsh-web-images-<ts>.tar
+# tar 拷到目标机后：
+docker load -i dsh-web-images-*.tar
+cp .env.example .env           # 按目标机改 DSH_PUBLIC_ORIGIN 等
+docker compose up -d
+```
+
+注意两件 tar 之外的东西：插件包在 `verdaccio-data` 卷里
+（离线机要用 `backup.sh` 产物恢复，或逐包重新 publish）；
+实例镜像标签以 `.env` 的 `DSH_INSTANCE_IMAGE` 为准，
+换标签要 hub 重建配置同步改。
+
+**备份**：
+
+```bash
+cd deploy
+./backup.sh [输出目录]         # 默认 ./backups/<时间戳>
+```
+
+产物：两个 PG 库的逻辑导出（`platform-db.sql`、`litellm-db.sql`）
++ 全部 docker 卷的 tar（`dsh-web_*` 编排卷和 `dsh-web-<用户名>`
+用户数据卷）。恢复：sql 用 `psql` 灌回对应库；卷 tar 建同名空卷后
+`docker run --rm -v <vol>:/data -v <备份目录>:/b alpine tar -C /data -xzf /b/vol-<vol>.tar.gz`。
+试运行期建议加到 cron 每日跑。
 
 ## 换成门户登录
 
@@ -136,12 +189,12 @@ ISC 不替 DSH 建角色。
   "看不到别人对话和文件"指的是**页面接口层面**（服务端 403/404），
   不承诺挡住有主机权限的管理员。hub 访问日志记录每次改密请求（URI/用户名/IP，非独立审计条目）。
 
-管理员同时有自己的 DSH；管理账号用的是自建 `intranet-admin` 角色而不是
+管理员同时有自己的 DSH；管理账号用的是自建 `platform-admin` 角色而不是
 JupyterHub 内置 `admin` 角色——后者含 `access:servers`，能进任何人的
 实例。管理员看不到、也打不开其他用户的对话和文件（服务端返回 403/404）。
 启动时会撤销历史遗留的 admin 角色授予和 `users.admin` 标志位。
 
-注意：JupyterHub 自带的 `/hub/admin` 页面对 intranet-admin 不可见
+注意：JupyterHub 自带的 `/hub/admin` 页面对 platform-admin 不可见
 （需要 `admin-ui` scope，刻意没给）；即使可见，那里 "Add Users"
 建的账号没有密码、登不进系统。建号请走 `/hub/authorize` 的表单。
 
@@ -159,7 +212,7 @@ hub `/api/user` 得到属主——返回里 `source` 区分 `browser`/`instance`
 自报用户名或伪造 cookie 一律无效。实例 internal 分段默认放行 `platform`。
 所有用户经重定义的 `user` 角色获得 `access:services!service=platform`。
 
-平台管理员 = hub 里有 `intranet-admin` 角色的人（平台拿 service
+平台管理员 = hub 里有 `platform-admin` 角色的人（平台拿 service
 token 回查，不另存名单）。部门/角色管理走 supervision 的
 `/api/admin/*` 接口（建/改名/停用部门、用户所属部门、部门三类角色
 ——部门管理员/负责人/分管领导、主要负责人和督办专责），管理动作

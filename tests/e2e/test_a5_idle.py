@@ -3,7 +3,7 @@
 测试栈把回收时长缩到 60s、活动采样 15s（docker-compose.test.yml），
 让"空闲回收"在测试时长内可见。DSH_IDLE_TIMEOUT <= 采样间隔时
 hub 启动直接报错。任务在跑由实例里的 dsh-web-activity 插件上报
-（fake-llm 用 SLEEP:<秒> 把模型响应拉慢，agent 停在 running）。
+（mock-llm 用 SLEEP:<秒> 把模型响应拉慢，agent 停在 running）。
 """
 import subprocess
 import time
@@ -85,7 +85,7 @@ def test_running_task_holds_then_culled_and_recovers():
     wait_spawned(s, ADMIN)
     open_dsh(s, ADMIN)
     # 关掉"浏览器"：不再发任何请求。同时起一个约 130s 的任务
-    # （fake-llm 两轮各 SLEEP:60，期间 agent 一直 running）
+    # （mock-llm 两轮各 SLEEP:60，期间 agent 一直 running）
     docker("exec", "-d", INSTANCE, "sh", "-c",
            'dsh headless --patch /tmp/dsh-admin.patch.yml '
            '"SLEEP:60 RUN:touch /home/dsh/a5-task-done" > /tmp/a5-task.log 2>&1')

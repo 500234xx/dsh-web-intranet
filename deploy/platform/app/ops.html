@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh">
 <head>
-<meta charset="utf-8"><title>运维门户</title>
+<meta charset="utf-8"><title>管理运营台</title>
 <style>
  body{font:14px/1.6 system-ui,sans-serif;max-width:960px;margin:24px auto;padding:0 16px;color:#222}
  h1{font-size:20px}h2{font-size:16px;margin-top:0}
@@ -27,12 +27,26 @@
 </style>
 </head>
 <body>
-<h1>运维门户</h1>
+<h1>管理运营台</h1>
 <p id="who" class="muted"></p>
 <p id="msg"></p>
 <nav>
  <a href="/">返回工作区</a>
+ <a href="#sec-health">集成状态</a>
+ <a href="#sec-instances">实例监控</a>
+ <a href="#sec-roles">角色与授权</a>
+ <a href="#sec-presets">预装规则</a>
+ <a href="#sec-services">服务接入</a>
+ <a href="#sec-config">配置中心</a>
+ <a href="#sec-audit">操作审计</a>
 </nav>
+
+<section id="sec-health" hidden>
+ <h2>集成状态 <button id="b-health-refresh" style="font-size:12px">刷新</button></h2>
+ <p class="muted">底座各服务的可达性。异常项先查对应容器日志。</p>
+ <table id="health"><thead><tr><th>服务</th><th>状态</th><th>耗时</th><th>详情</th></tr></thead>
+ <tbody></tbody></table>
+</section>
 
 <div class="cards" id="sec-idp" hidden>
  <div class="card">
@@ -48,14 +62,14 @@
 </div>
 
 <section id="sec-instances" hidden>
- <h2>实例状态</h2>
- <p class="muted">hub 里的用户实例。运行中 = 容器在跑。</p>
- <table id="instances"><thead><tr><th>用户</th><th>状态</th><th>实例</th></tr></thead>
+ <h2>实例监控</h2>
+ <p class="muted">hub 里的用户实例。运行中 = 容器在跑；停止实例即强制下线该用户。</p>
+ <table id="instances"><thead><tr><th>用户</th><th>状态</th><th>实例</th><th>操作</th></tr></thead>
  <tbody></tbody></table>
 </section>
 
 <section id="sec-roles" hidden>
- <h2>内部角色分配</h2>
+ <h2>角色与授权</h2>
  <p class="muted">身份归账号体系管（人是谁、在哪个部门）；这里是平台自己的授权——谁在 DSH 里能干什么。</p>
  <table id="roles"><thead><tr><th>用户</th><th>角色</th><th>操作</th></tr></thead><tbody></tbody></table>
  <form id="f-role">
@@ -86,6 +100,27 @@
    <textarea name="import_text" placeholder="zhangsan&#10;lisi"></textarea>
   </details>
  </form>
+</section>
+
+<section id="sec-services" hidden>
+ <h2>服务接入</h2>
+ <p class="muted">场景服务的接入登记处。注册后：hub 重启完成代理和令牌接线，实例下次启动自动放行。令牌只在注册时给一次。</p>
+ <table id="services"><thead><tr><th>服务</th><th>内网地址</th><th>健康路径</th><th>状态</th><th>操作</th></tr></thead>
+ <tbody></tbody></table>
+ <form id="f-service">
+  <div class="form-row">
+   <label>服务名 <input name="name" placeholder="supervision" required pattern="[a-z0-9][a-z0-9-]*"></label>
+   <label>内网地址 <input name="url" placeholder="http://supervision:8000" required></label>
+   <button>注册</button>
+  </div>
+ </form>
+</section>
+
+<section id="sec-config" hidden>
+ <h2>配置中心</h2>
+ <p class="muted">实例启动时拉取的运行配置。改完对新启动的实例生效；已在跑的实例重启后生效。</p>
+ <table id="config"><thead><tr><th>配置项</th><th>说明</th><th>值</th><th>操作</th></tr></thead>
+ <tbody></tbody></table>
 </section>
 
 <section id="sec-audit" hidden>
@@ -127,14 +162,14 @@ async function load() {
   $('#sec-roles').hidden = !flags.is_admin;
   $('#link-idp').href = `${BASE}/admin/foundation`;
   $('#link-records').href = `${BASE}/admin/foundation?to=records`;
+  $('#sec-health').hidden = !flags.is_admin;
   if (flags.can_preset) loadPresets();
   if (flags.can_audit) loadAudit();
-  if (flags.is_admin) { loadInstances(); loadRoles(); }
+  if (flags.is_admin) { loadInstances(); loadRoles(); loadHealth(); loadConfig(); loadServices(); }
 }
 
 const ROLE_LABELS = {
   'platform-admin': '平台管理员',
-  'presets': '预装管理员',
 };
 
 async function loadRoles() {
@@ -160,14 +195,27 @@ $('#f-role').onsubmit = async (e) => {
 };
 
 async function loadInstances() {
-  const r = await api('/ops/instances');
+  const r = await api('/admin/instances');
   if (r.status !== 200) return note(false, '实例状态读取失败：' + JSON.stringify(r.body));
   $('#instances tbody').innerHTML = r.body.instances.map(i => `<tr>
     <td>${esc(i.username)}</td>
     <td><span class="dot ${i.running ? 'up' : 'down'}"></span>${i.running ? '运行中' : '已停止'}</td>
-    <td class="muted">${esc(i.url || '')}</td></tr>`).join('')
-    || '<tr><td colspan="3" class="muted">没有实例记录</td></tr>';
+    <td class="muted">${esc(i.url || '')}</td>
+    <td>${i.running ? `<button class="inst-stop" data-u="${esc(i.username)}">停止实例</button>` : ''}</td></tr>`).join('')
+    || '<tr><td colspan="4" class="muted">没有实例记录</td></tr>';
 }
+
+async function loadHealth() {
+  const r = await api('/admin/health');
+  if (r.status !== 200) return note(false, '集成状态读取失败：' + JSON.stringify(r.body));
+  $('#health tbody').innerHTML = (r.body.services || []).map(s => `<tr>
+    <td>${esc(s.name)}</td>
+    <td><span class="dot ${s.ok ? 'up' : 'down'}"></span>${s.ok ? '在线' : '异常'}</td>
+    <td class="muted">${s.ms}ms</td>
+    <td class="muted">${esc(String(s.detail ?? ''))}</td></tr>`).join('')
+    || '<tr><td colspan="4" class="muted">没有可探测的服务</td></tr>';
+}
+$('#b-health-refresh').onclick = loadHealth;
 
 async function loadPresets() {
   const r = await api('/admin/presets');
@@ -199,13 +247,54 @@ $('#f-preset').onsubmit = async (e) => {
   if (r.status < 400) { f.reset(); loadPresets(); }
 };
 
+async function loadServices() {
+  const r = await api('/admin/services');
+  if (r.status !== 200) return note(false, '服务名单读取失败：' + JSON.stringify(r.body));
+  $('#sec-services').hidden = false;
+  $('#services tbody').innerHTML = (r.body.services || []).map(s => `<tr>
+    <td>${esc(s.name)}</td>
+    <td class="muted">${esc(s.url)}</td>
+    <td class="muted">${esc(s.healthz)}</td>
+    <td class="muted">${esc((s.created_at || '').slice(0, 10))}</td>
+    <td><button class="svc-del" data-n="${esc(s.name)}">注销</button></td></tr>`).join('')
+    || '<tr><td colspan="5" class="muted">没有已接入的服务</td></tr>';
+}
+
+$('#f-service').onsubmit = async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const r = await api('/admin/services', { method: 'POST', body: JSON.stringify({
+    name: f.name.value, url: f.url.value }) });
+  if (r.status === 200) {
+    const t = r.body.service && r.body.service.token;
+    note(true, `已注册 ${f.name.value}。令牌（只显示这一次）：${t}`);
+    f.reset();
+    loadServices();
+  } else {
+    note(false, JSON.stringify(r.body));
+  }
+};
+
+async function loadConfig() {
+  const r = await api('/admin/config');
+  if (r.status !== 200) return note(false, '配置读取失败：' + JSON.stringify(r.body));
+  $('#sec-config').hidden = false;
+  const conf = r.body.config || {};
+  $('#config tbody').innerHTML = (r.body.keys || []).map(k => `<tr>
+    <td>${esc(k.key)}</td>
+    <td class="muted">${esc(k.doc)}</td>
+    <td><input class="cfg-val" data-k="${esc(k.key)}" value="${esc(conf[k.key] ?? k.default)}" style="width:100%"></td>
+    <td><button class="cfg-save" data-k="${esc(k.key)}">保存</button></td></tr>`).join('')
+    || '<tr><td colspan="4" class="muted">没有配置项</td></tr>';
+}
+
 async function loadAudit() {
   const actor = $('#f-actor').value.trim();
   const r = await api('/admin/audit?limit=200');
   if (r.status !== 200) return note(false, '审计读取失败：' + JSON.stringify(r.body));
   const rows = (r.body.events || [])
     .filter(e => !actor || e.actor === actor)
-    .slice(-100).reverse();
+    .slice(0, 100);
   $('#audit tbody').innerHTML = rows.map(e => `<tr>
     <td>${esc((e.at || '').slice(0, 19).replace('T', ' '))}</td>
     <td>${esc(e.actor)}</td><td>${esc(e.action)}</td><td>${esc(e.target)}</td>
@@ -224,6 +313,29 @@ document.addEventListener('click', async (e) => {
     const r = await api('/admin/roles', { method: 'DELETE',
       body: JSON.stringify({ username: b.dataset.u, role: b.dataset.r }) });
     note(r.status === 200, r.status === 200 ? '已收回' : JSON.stringify(r.body)); loadRoles();
+  }
+  if (b.classList.contains('cfg-save')) {
+    const k = b.dataset.k;
+    const input = document.querySelector(`.cfg-val[data-k="${k}"]`);
+    const r = await api('/admin/config', { method: 'PUT',
+      body: JSON.stringify({ key: k, value: input ? input.value : '' }) });
+    note(r.status === 200, r.status === 200 ? `已保存 ${k}` : JSON.stringify(r.body));
+  }
+  if (b.classList.contains('svc-del')) {
+    if (!confirm(`注销服务 ${b.dataset.n}？其令牌立即失效，hub 重启后摘除代理。`)) return;
+    const r = await api(`/admin/services/${encodeURIComponent(b.dataset.n)}`,
+      { method: 'DELETE' });
+    note(r.status === 200, r.status === 200 ? '已注销' : JSON.stringify(r.body));
+    loadServices();
+  }
+  if (b.classList.contains('inst-stop')) {
+    if (!confirm(`停止 ${b.dataset.u} 的实例？其未保存的会话将断开。`)) return;
+    const r = await api(`/admin/instances/${encodeURIComponent(b.dataset.u)}/stop`,
+      { method: 'POST' });
+    note(r.status === 200, r.status === 200
+      ? `已停止 ${b.dataset.u}（${(r.body.stopped || []).length} 个实例）`
+      : JSON.stringify(r.body));
+    loadInstances();
   }
 });
 load();

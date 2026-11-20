@@ -28,11 +28,15 @@
     text-decoration: none;
   }
   .auto { color: #57606a; font-size: 13px; margin-top: 14px; }
+
+  .pf-notice { color: #b58407; background: #fff8e6; border: 1px solid #f0e1b3;
+    border-radius: 6px; padding: 8px 12px; font-size: 13px; margin: -14px 0 18px; }
 </style>
 </head>
 <body>
 <div class="card">
-  <div class="logo">内网智能体工作台</div>
+  <div class="logo" id="pf-name">内网智能体工作台</div>
+  <p class="pf-notice" id="pf-notice" hidden></p>
   {% if failed %}
     <h1>工作区启动失败</h1>
     <p class="err">
@@ -56,5 +60,20 @@
   </script>
   {% endif %}
 </div>
+
+<script>
+  fetch('/services/platform/api/public/config').then(function(r) {
+    return r.ok ? r.json() : null;
+  }).then(function(d) {
+    if (!d || !d.config) return;
+    if (d.config.product_name)
+      document.getElementById('pf-name').textContent = d.config.product_name;
+    if (d.config.login_notice) {
+      var n = document.getElementById('pf-notice');
+      n.textContent = d.config.login_notice;
+      n.hidden = false;
+    }
+  }).catch(function() {});
+</script>
 </body>
 </html>

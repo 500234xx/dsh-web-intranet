@@ -54,11 +54,15 @@
     font: inherit; color: #fff; background: #2f6feb;
     border: 0; border-radius: 6px; cursor: pointer;
   }
+
+  .pf-notice { color: #b58407; background: #fff8e6; border: 1px solid #f0e1b3;
+    border-radius: 6px; padding: 8px 12px; font-size: 13px; margin: -14px 0 18px; }
 </style>
 </head>
 <body>
 <div class="card">
-  <div class="logo">内网智能体工作台</div>
+  <div class="logo" id="pf-name">内网智能体工作台</div>
+  <p class="pf-notice" id="pf-notice" hidden></p>
   <div class="spinner" id="spinner"></div>
   <h1>正在为您准备工作区</h1>
   <p class="hint">首次启动稍慢，完成后会自动进入，请勿关闭页面</p>
@@ -106,6 +110,21 @@
       document.getElementById('progress-details').open = true;
     }
   };
+</script>
+
+<script>
+  fetch('/services/platform/api/public/config').then(function(r) {
+    return r.ok ? r.json() : null;
+  }).then(function(d) {
+    if (!d || !d.config) return;
+    if (d.config.product_name)
+      document.getElementById('pf-name').textContent = d.config.product_name;
+    if (d.config.login_notice) {
+      var n = document.getElementById('pf-notice');
+      n.textContent = d.config.login_notice;
+      n.hidden = false;
+    }
+  }).catch(function() {});
 </script>
 </body>
 </html>
