@@ -1,0 +1,48 @@
+name: e2e
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Skip when the test suite is not on this ref
+        id: guard
+        run: |
+          if [ ! -d tests/e2e ]; then echo "skip=true" >> "$GITHUB_OUTPUT"; fi
+
+      - uses: actions/setup-python@v5
+        if: steps.guard.outputs.skip != 'true'
+        with:
+          python-version: '3.12'
+
+      - name: Install test dependencies
+        if: steps.guard.outputs.skip != 'true'
+        run: pip install pytest requests websocket-client playwright
+
+      - name: Prepare deploy env
+        if: steps.guard.outputs.skip != 'true'
+        run: cp deploy/.env.example deploy/.env
+
+      - name: Build stack images
+        if: steps.guard.outputs.skip != 'true'
+        run: docker compose -f deploy/docker-compose.yml -f tests/e2e/docker-compose.test.yml build
+
+      - name: Run e2e suite
+        if: steps.guard.outputs.skip != 'true'
+        env:
+          A9_USERS: "3"
+          A9_CHATTERS: "2"
+        run: pytest tests/e2e -x -q
