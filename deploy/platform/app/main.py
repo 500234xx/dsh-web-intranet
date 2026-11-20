@@ -678,3 +678,8 @@ def _seed_internal_roles():
         store = RoleStore(engine)
         store.ensure()
         store.seed(names)
+    # 配置中心：建表 + 补默认值（幂等，管理员改过的值不动）
+    from app.foundation import ConfigStore
+
+    conf = ConfigStore(engine)
+    conf.ensure()

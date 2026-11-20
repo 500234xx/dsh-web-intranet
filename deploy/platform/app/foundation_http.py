@@ -11,10 +11,12 @@ from fastapi.responses import JSONResponse, RedirectResponse
 
 from app import identity
 from app.foundation import (
+    CONFIG_KEYS,
     INSTANCE_ACTIONS,
     INTERNAL_ROLES,
     SERVICE_ACTIONS,
     AuditLog,
+    ConfigStore,
     IscSyncStore,
     PresetStore,
     RoleStore,
@@ -37,6 +39,7 @@ def register_foundation(
     presets = PresetStore(engine)
     idp_sync = IscSyncStore(engine)
     roles = RoleStore(engine)
+    config = ConfigStore(engine)
 
     def _json_error(status, message):
         return JSONResponse({"error": message}, status_code=status)
@@ -283,6 +286,49 @@ def register_foundation(
                      {"grant": str((body or {}).get("role") or "")})
         return {"ok": True}
 
+    async def get_config(request: Request):
+        """实例启动时整体拉取的运行配置。实例令牌、服务令牌、
+        浏览器会话都可读——配置项不含秘密。"""
+        if _service(request):
+            return {"config": config.get_all()}
+        name, source = identify(request)
+        if not name or source not in ("instance", "browser"):
+            return _json_error(403, "forbidden")
+        return {"config": config.get_all()}
+
+    async def get_admin_config(request: Request):
+        name, err = _guard_admin(request)
+        if err:
+            return err
+        return {
+            "config": config.get_all(),
+            "keys": [
+                {"key": k, "default": d, "doc": doc}
+                for k, (d, doc) in CONFIG_KEYS.items()
+            ],
+        }
+
+    async def put_admin_config(request: Request):
+        name, err = _guard_admin(request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            return _json_error(400, "bad json")
+        try:
+            value = config.set(
+                name,
+                str((body or {}).get("key") or ""),
+                (body or {}).get("value"),
+            )
+        except ValueError as exc:
+            return _json_error(400, str(exc))
+        audit.record(name, "config_change",
+                     str((body or {}).get("key") or ""),
+                     {"value": value})
+        return {"ok": True, "value": value}
+
     async def revoke_role(request: Request):
         name, err = _guard_admin(request)
         if err:
@@ -337,6 +383,15 @@ def register_foundation(
     )
     app.add_api_route(
         prefix + "/api/admin/roles", revoke_role, methods=["DELETE"]
+    )
+    app.add_api_route(
+        prefix + "/api/config", get_config, methods=["GET"]
+    )
+    app.add_api_route(
+        prefix + "/api/admin/config", get_admin_config, methods=["GET"]
+    )
+    app.add_api_route(
+        prefix + "/api/admin/config", put_admin_config, methods=["PUT"]
     )
     app.add_api_route(prefix + "/api/idp/sync", post_idp_sync, methods=["POST"])
     app.add_api_route(

@@ -36,6 +36,7 @@
  <a href="#sec-instances">实例监控</a>
  <a href="#sec-roles">角色与授权</a>
  <a href="#sec-presets">预装规则</a>
+ <a href="#sec-config">配置中心</a>
  <a href="#sec-audit">操作审计</a>
 </nav>
 
@@ -100,6 +101,13 @@
  </form>
 </section>
 
+<section id="sec-config" hidden>
+ <h2>配置中心</h2>
+ <p class="muted">实例启动时拉取的运行配置。改完对新启动的实例生效；已在跑的实例重启后生效。</p>
+ <table id="config"><thead><tr><th>配置项</th><th>说明</th><th>值</th><th>操作</th></tr></thead>
+ <tbody></tbody></table>
+</section>
+
 <section id="sec-audit" hidden>
  <h2>操作审计</h2>
  <p class="muted">登录、建号、权限、上下架、预装、实例启停、命令、网址。</p>
@@ -142,7 +150,7 @@ async function load() {
   $('#sec-health').hidden = !flags.is_admin;
   if (flags.can_preset) loadPresets();
   if (flags.can_audit) loadAudit();
-  if (flags.is_admin) { loadInstances(); loadRoles(); loadHealth(); }
+  if (flags.is_admin) { loadInstances(); loadRoles(); loadHealth(); loadConfig(); }
 }
 
 const ROLE_LABELS = {
@@ -225,6 +233,19 @@ $('#f-preset').onsubmit = async (e) => {
   if (r.status < 400) { f.reset(); loadPresets(); }
 };
 
+async function loadConfig() {
+  const r = await api('/admin/config');
+  if (r.status !== 200) return note(false, '配置读取失败：' + JSON.stringify(r.body));
+  $('#sec-config').hidden = false;
+  const conf = r.body.config || {};
+  $('#config tbody').innerHTML = (r.body.keys || []).map(k => `<tr>
+    <td>${esc(k.key)}</td>
+    <td class="muted">${esc(k.doc)}</td>
+    <td><input class="cfg-val" data-k="${esc(k.key)}" value="${esc(conf[k.key] ?? k.default)}" style="width:100%"></td>
+    <td><button class="cfg-save" data-k="${esc(k.key)}">保存</button></td></tr>`).join('')
+    || '<tr><td colspan="4" class="muted">没有配置项</td></tr>';
+}
+
 async function loadAudit() {
   const actor = $('#f-actor').value.trim();
   const r = await api('/admin/audit?limit=200');
@@ -250,6 +271,13 @@ document.addEventListener('click', async (e) => {
     const r = await api('/admin/roles', { method: 'DELETE',
       body: JSON.stringify({ username: b.dataset.u, role: b.dataset.r }) });
     note(r.status === 200, r.status === 200 ? '已收回' : JSON.stringify(r.body)); loadRoles();
+  }
+  if (b.classList.contains('cfg-save')) {
+    const k = b.dataset.k;
+    const input = document.querySelector(`.cfg-val[data-k="${k}"]`);
+    const r = await api('/admin/config', { method: 'PUT',
+      body: JSON.stringify({ key: k, value: input ? input.value : '' }) });
+    note(r.status === 200, r.status === 200 ? `已保存 ${k}` : JSON.stringify(r.body));
   }
   if (b.classList.contains('inst-stop')) {
     if (!confirm(`停止 ${b.dataset.u} 的实例？其未保存的会话将断开。`)) return;

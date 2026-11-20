@@ -21,6 +21,7 @@ ACTIONS = {
     "fetch_url",
     "browser_url",
     "mcp_add",
+    "config_change",
 }
 
 # 实例令牌只能记自己的动作。账号、权限、上下架由 hub 的服务令牌记。
@@ -343,6 +344,68 @@ def _preset_row(row) -> dict:
 # （人是谁、在哪个部门），授权归我们管（在 DSH 里能干什么）——
 # ISC 不会替 DSH 建角色，这张表就是授权的唯一落点。
 INTERNAL_ROLES = ("platform-admin",)
+
+
+# 配置中心：原来写死在实例构建期补丁里的东西改成库表 + /ops 可改。
+# key → (默认值, 说明)。实例启动时经 /api/config 整体拉取。
+CONFIG_KEYS = {
+    "product_name": ("DSH", "产品名：实例界面标题"),
+    "welcome_notice_version": (
+        "2026-09-28.1",
+        "欢迎公告版本号：置成已读版本即抑制首次启动弹窗",
+    ),
+    "default_model": ("", "新会话默认模型 id，空 = 模型清单第一个"),
+    "login_notice": ("", "登录与启动等待页显示的公告文字，空 = 不显示"),
+}
+
+
+class ConfigStore:
+    def __init__(self, engine):
+        self.engine = engine
+
+    def ensure(self) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(text(
+                "CREATE TABLE IF NOT EXISTS platform_config ("
+                " key TEXT PRIMARY KEY,"
+                " value TEXT NOT NULL,"
+                " updated_by TEXT NOT NULL DEFAULT '',"
+                " updated_at TEXT NOT NULL DEFAULT '')"
+            ))
+            # 只补缺省的键，管理员改过的值不动
+            for key, (default, _doc) in CONFIG_KEYS.items():
+                conn.execute(text(
+                    "INSERT INTO platform_config (key, value, updated_at)"
+                    " SELECT :k, :v, '' WHERE NOT EXISTS (SELECT 1 FROM"
+                    " platform_config WHERE key=:k)"
+                ), {"k": key, "v": default})
+
+    def get_all(self) -> dict:
+        conf = {k: v for k, (v, _d) in CONFIG_KEYS.items()}
+        with self.engine.connect() as conn:
+            for r in conn.execute(text(
+                "SELECT key, value FROM platform_config"
+            )):
+                if r.key in conf:
+                    conf[r.key] = r.value
+        return conf
+
+    def set(self, actor: str, key: str, value) -> str:
+        if key not in CONFIG_KEYS:
+            raise ValueError(f"未知配置项: {key}")
+        value = str(value or "")
+        if len(value) > 2000:
+            raise ValueError("value too long")
+        now = datetime.now(timezone.utc).isoformat()
+        with self.engine.begin() as conn:
+            conn.execute(text(
+                "INSERT INTO platform_config (key, value, updated_by, updated_at)"
+                " VALUES (:k, :v, :by, :at)"
+                " ON CONFLICT (key) DO UPDATE SET"
+                " value=EXCLUDED.value, updated_by=EXCLUDED.updated_by,"
+                " updated_at=EXCLUDED.updated_at"
+            ), {"k": key, "v": value, "by": actor, "at": now})
+        return value
 
 
 class RoleStore:
