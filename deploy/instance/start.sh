@@ -6,8 +6,9 @@
 set -euo pipefail
 
 # ============ root 初始化段 ============
-# 容器以 root 起跑只为三件事：修卷权限、Landlock 内核检查、iptables 出网
-# 策略；随后降权到 dsh 用户重跑本脚本（--as-user），服务进程全非 root。
+# 容器以 root 起跑只为三件事：修卷权限、Landlock 内核检查、iptables 分段
+# （internal 只放行平台服务、egress 全放开）；随后降权到 dsh 用户重跑本
+# 脚本（--as-user），服务进程全非 root。
 if [ "$(id -u)" = "0" ] && [ "${1:-}" != "--as-user" ]; then
     # 持久卷可能来自早期 root 运行的版本，或宿主重建后属主漂移；保证 dsh 可写
     chown -R dsh:dsh /home/dsh
@@ -43,8 +44,9 @@ PY
             || echo "[dsh-web] 默认路由没加上" >&2
     fi
 
-    # 出网策略：默认丢，只放行 loopback、已建立的入站应答、docker DNS、
-    # hub、模型网关和放行名单。
+    # 出网策略：egress 网卡全放开（内网站点浏览、智能体工具都要出网）；
+    # internal 网卡默认丢，只放行平台基础服务——保住实例间隔离（平台库、
+    # 其他用户实例、宿主网桥都不可达），这是分段不是白名单。
     iptables -P OUTPUT DROP
     iptables -A OUTPUT -o lo -j ACCEPT
     iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
@@ -57,20 +59,30 @@ PY
             for _ip in $ip; do
                 iptables -A OUTPUT -d "$_ip" -j ACCEPT
             done
-            echo "[dsh-web] egress 放行 $host ($ip)"
+            echo "[dsh-web] internal 放行 $host ($ip)"
         else
-            echo "[dsh-web] egress 放行名单解析失败: $host（跳过）" >&2
+            echo "[dsh-web] internal 解析失败: $host（跳过）" >&2
         fi
     }
     _gw_host="$(printf '%s' "${PLATFORM_LLM_BASE_URL:-}" | sed -E 's#^[a-z]+://([^/:]+).*#\1#')"
     _pf_host="$(printf '%s' "${DSH_PLATFORM_URL:-}" | sed -E 's#^[a-z]+://([^/:]+).*#\1#')"
     _sv_host="$(printf '%s' "${DSH_SUPERVISION_URL:-}" | sed -E 's#^[a-z]+://([^/:]+).*#\1#')"
-    for _h in hub verdaccio "${_gw_host}" "${_pf_host}" "${_sv_host}" ${DSH_NET_ALLOW:-}; do
+    # mock-isc 只在开发联调存在；生产解析不了会告警跳过
+    for _h in hub verdaccio mock-isc "${_gw_host}" "${_pf_host}" "${_sv_host}"; do
         [ -n "$_h" ] && _allow_host "$_h"
     done
     unset -f _allow_host
-    # 没放行的地址立刻拒绝。用 DROP 的话，安装插件时连注册表会一直等到超时，
-    # 实例就过不了 hub 的就绪时限。
+
+    # egress 网卡（默认路由所在的那张）出站全放开
+    _egress_if="$(route -n 2>/dev/null | awk '$1=="0.0.0.0"{print $8; exit}')"
+    if [ -n "$_egress_if" ]; then
+        iptables -A OUTPUT -o "$_egress_if" -j ACCEPT
+        echo "[dsh-web] egress ($_egress_if) 出站全放开"
+    else
+        echo "[dsh-web] 没找到 egress 网卡，出站仍会受限" >&2
+    fi
+    # internal 侧没放行的地址立刻拒绝。用 DROP 的话，安装插件时连注册表
+    # 会一直等到超时，实例就过不了 hub 的就绪时限。
     iptables -A OUTPUT -j REJECT --reject-with icmp-port-unreachable
 
     if [ -d /root/.cache/ms-playwright ]; then

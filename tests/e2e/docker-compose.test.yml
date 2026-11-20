@@ -4,9 +4,6 @@ name: dsh-web
 services:
   hub:
     environment:
-      # A3 验收：litellm-db 在放行名单里——从实例应可达；
-      # 其他用户容器、宿主网桥地址等名单外地址不可达
-      DSH_NET_ALLOW: litellm-db
       # A5 验收：回收时长缩到 60s、采样 15s，让空闲回收在测试时长内可见
       DSH_IDLE_TIMEOUT: 60
       DSH_ACTIVITY_INTERVAL: 15

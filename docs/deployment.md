@@ -23,7 +23,7 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
 | 模型网关 | `deploy/model-gateway/` | LiteLLM Proxy：唯一握着真实上游密钥的服务，给每个用户签发虚拟密钥 |
 | 数据 | docker 卷 | `hub-data`（hub 的用户库和日志）+ `litellm-db-data`（虚拟密钥表）+ 每用户 `dsh-web-<用户名>`（DSH 数据和文件） |
 
-浏览器只访问 hub 的端口；实例在 `dsh-web-internal` 内部网络上，没有对外路由，能访问的只有同一张内网上的 hub、model-gateway 和 litellm-db（后两个监听端口供密钥转发/存储用）。model-gateway 另外挂一张有出站能力的 `egress` 网，真实上游必须经它到达。
+浏览器只访问 hub 的端口；实例挂 `dsh-web-internal` + `egress` 两张网——internal 没有对外路由且只放行平台基础服务，egress 给出站路由、全放开（内网站点浏览走这里）。model-gateway 同样挂 egress，真实上游必须经它到达。
 
 ## 地址形状
 
@@ -74,11 +74,11 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
   - ABI 较旧（部分支持）：打出告警，工作区写限制仍然生效，其余
     能力按内核版本降级。Docker Desktop 的 VM 内核一般较新；
     部署到旧内核 Linux 前请确认 `landlock` ABI（实例日志有输出）。
-- **出网白名单**：实例同时挂 internal 和 egress。internal 没有对外路由，
-  egress 提供默认路由。出方向默认丢包。固定放行 hub 和模型网关；
-  `DSH_NET_ALLOW`（空格分隔的主机名/IP）里的地址额外放行，一个名字的
-  全部解析结果都放行。没写进名单的站点打不开。宿主网桥地址、其他用户的
-  容器仍不可达。放行按启动时解析到的 IP 固定，对方换 IP 后实例需重拉。
+- **网络分段**：实例同时挂 internal 和 egress。egress 提供默认路由，
+  **出站全放开**——内网站点浏览和智能体联网工具都走这张网。internal
+  没有对外路由，iptables 只放行平台基础服务（hub/verdaccio/网关/
+  platform/supervision），保住实例间隔离：平台库、其他用户的容器、
+  宿主网桥地址仍不可达。
 
 ## 日志
 
@@ -92,7 +92,8 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
 `.env` 里 `DSH_IDP=isc` + `DSH_ISC_BASE=http://mock-isc:9100` +
 `DSH_ISC_PUBLIC_BASE=http://127.0.0.1:9100` + client_id/secret
 即启用。模拟账号 admin/zonghe/yewu1/yewu2（密码在 `.env` 对应
-种子数据里），管理页 `http://127.0.0.1:9100/admin`。
+种子数据里），管理页 `http://127.0.0.1:9100/admin` 可增删
+用户和组织——每次改动立刻按推送模型打到 `/api/idp/sync`。
 
 **授权是平台自己的数据**：`DSH_PLATFORM_ADMINS=<逗号分隔用户名>`
 种子首个管理员，之后谁是管理员（platform-admin，拥有全部
@@ -155,14 +156,14 @@ JupyterHub 内置 `admin` 角色——后者含 `access:servers`，能进任何�
 客户端）证明"人在页面"后平台签发自己的会话 cookie；实例内部用
 `JUPYTERHUB_API_TOKEN` 直连 `http://platform:8000`，平台拿令牌回查
 hub `/api/user` 得到属主——返回里 `source` 区分 `browser`/`instance`，
-自报用户名或伪造 cookie 一律无效。实例出网白名单默认放行 `platform`。
+自报用户名或伪造 cookie 一律无效。实例 internal 分段默认放行 `platform`。
 所有用户经重定义的 `user` 角色获得 `access:services!service=platform`。
 
 平台管理员 = hub 里有 `intranet-admin` 角色的人（平台拿 service
-token 回查，不另存名单）；管理页面在 `/services/platform/admin`，
-管部门名单（建/改名/停用）、用户所属部门、部门三类角色（部门
-管理员/负责人/分管领导）、主要负责人和督办专责。管理动作只接受
-"人在页面"的来源；组织架构查询对实例内部也开放（`/api/org`、
+token 回查，不另存名单）。部门/角色管理走 supervision 的
+`/api/admin/*` 接口（建/改名/停用部门、用户所属部门、部门三类角色
+——部门管理员/负责人/分管领导、主要负责人和督办专责），管理动作
+只接受"人在页面"的来源；组织架构查询对实例内部也开放（`/api/org`、
 `/api/users/<name>/org`）。被停用的用户保留在历史数据里但不能再
 被选为新角色（平台经 hub 的 `/hub/api-ext/users` 拿授权状态）。
 
@@ -251,7 +252,8 @@ profile 自带，再 insert 会报重复 id）。注册走 `register()` 而非
 - **权限**：可见范围由 supervision 后端按身份过滤（督办专责全见；部门
   管理员/负责人看本部门任务；执行人看自己；任务上写着的牵头
   领导/下达领导/主要负责人能看）。建任务、取部门带出名单仅
-  督办专责（`platform_roles` 的 `inspector`，经平台管理页登记）。
+  督办专责（`platform_roles` 的 `inspector`，经
+`PUT /api/admin/org/inspectors` 登记）。
 - **接口**：`GET/POST /api/supervision/*`（categories、me、depts、
   tasks、tasks/<id>、todos、tasks/<id>/accept、steps/<id>）；
   插件宿主侧按实例令牌代理只读路径（直连

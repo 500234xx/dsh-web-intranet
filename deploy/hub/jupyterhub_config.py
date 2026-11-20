@@ -220,7 +220,7 @@ from dockerspawner import DockerSpawner
 
 
 class IntranetSpawner(DockerSpawner):
-    """实例先挂 internal。启动前再接 egress，这样放行名单里的站点才有路由。"""
+    """实例先挂 internal。启动前再接 egress，给出站路由（egress 全放开）。"""
 
     async def create_object(self):
         # 回收（stop+remove）还没走完名字仍占用时撞上重建：等尸体被清
@@ -268,7 +268,7 @@ c.Spawner.port = 8888
 # 并发拉起风暴里实例就绪慢于单发起：90s 在 A9 满载时不够
 c.Spawner.http_timeout = 180
 c.Spawner.cmd = ["/opt/dsh-web/start.sh"]
-# NET_ADMIN 只给实例自己的 netns 配 iptables（出网放行名单），非特权模式
+# NET_ADMIN 只给实例自己的 netns 配 iptables（internal 分段），非特权模式
 c.DockerSpawner.extra_host_config = {"cap_add": ["NET_ADMIN"]}
 
 # 传给实例的环境：对外来源（实例据此算 --public-url / --trusted-host）
@@ -279,8 +279,6 @@ c.DockerSpawner.environment = {
     # 平台后端内网地址（实例直连并用自身令牌自证身份）
     "DSH_PLATFORM_URL": PLATFORM_INTERNAL_URL,
     "DSH_SUPERVISION_URL": SUPERVISION_INTERNAL_URL,
-    # 实例出网放行名单（空格分隔的主机名/IP）；默认只有 hub 和网关可达
-    "DSH_NET_ALLOW": os.environ.get("DSH_NET_ALLOW", ""),
     # 预装插件名单（空格分隔，对应镜像 /opt/dsh-plugins 下的目录名）
     "DSH_PLUGINS": os.environ.get("DSH_PLUGINS", "dsh-web-sample dsh-web-supervision"),
     "DSH_PLUGIN_INDEX_URL": os.environ.get("DSH_PLUGIN_INDEX_URL", ""),
