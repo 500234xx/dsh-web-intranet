@@ -48,6 +48,41 @@ flowchart TB
 | 平台侧 IdP 调用 | `deploy/platform/app/identity.py` | **全部** IdP 调用在这一个文件：`rule_groups()`、`mirror_audit()`、`console_url()`、`records_url()`。换 IdP 只改它 |
 | 审计镜像 | `identity.mirror_audit()` | IdP 无记录页概念时返回 False 即可，不挡主流程 |
 
+### 接统一权限平台（ISC_SSO）的切换路线
+
+目标 IdP 是国网 ISC 统一权限平台（4A），集成规范见
+《内网-业务系统集成统一权限指导手册》。它的形态：
+
+- **认证**：OAuth2 变种三步——`isc_sso/oauth2.0/authorize`
+  （回 ticket）→ `/accessToken`（ticket+client_id 换 token）→
+  `/profile`（用户 JSON）。不是标准 OIDC，hub 侧要写
+  `IscAuthenticator` 适配（约百行，authorize/换票/取 profile）。
+- **profile 字段**：`iscAdCode`（登录账号→我们的 username）、
+  `name`（姓名→显示名）、`iscUserId`（数字 ID）、`baseOrgId`
+  （基准组织）。组织树和角色**不随登录下发**，走 webservices/REST
+  同步接口另取 → `identity.py` 负责适配成平台契约
+  `{company, dept_path, level}`。
+- **权限模型**：基准组织 + 业务组织单元 + 业务角色/用户组 +
+  分级授权。内部四角色（intranet-admin/preset-admin/
+  audit-reader/plugin-publisher）届时映射到 ISC 业务角色，
+  映射点仍在 hub 登录后的角色翻译，不动。
+- **接入手续**：先填接入申请单 → 权限平台管理员注册应用 →
+  颁发 client_id/密钥/加密 key/签名 key + redirect_uri 白名单。
+  **正式试用前要定好内网正式入口 URL**，注册后改地址要走变更。
+
+换到 ISC 时各部分的命运：
+
+| 部件 | 命运 |
+|---|---|
+| `IscAuthenticator`（新写） | 替换 `CasdoorAuthenticator`，hub 编排不动 |
+| `identity.py` | 换实现：profile 接口 + 组织同步；契约不变 |
+| 平台预装库表 `plugin_presets` | **长期机制，原样保留** |
+| Casdoor `plugin\|`/`rule\|` 组名语法 | Casdoor 特产，随其退役；ISC 预装全走库表 |
+| 审计镜像 | 钩子保留，改投 ISC 统一审计或停用 |
+| 登出 | 联动 `isc_sso/logout`（`identity.logout_url` 已留接缝） |
+| Casdoor 本体 | **不删，降级为仿真/兜底 IdP**：ISC 接入要走申请+仿真
+测试，期间 Casdoor 继续当本地仿真环境，双轨可切 |
+
 ## 业务架构
 
 ```mermaid

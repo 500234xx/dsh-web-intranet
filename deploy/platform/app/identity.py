@@ -11,8 +11,11 @@
   镜像到 IdP 的记录页，不可达时不挡主流程
 - ``console_url()``：账号/权限管理界面地址（给用户点的）
 - ``records_url()``：审计记录页地址
+- ``logout_url(redirect)``：IdP 侧登出地址，没有则返回 None
 
-当前实现：Casdoor。
+当前实现：Casdoor。换 ISC_SSO 时实现换成 profile 接口 +
+组织同步接口，对外契约不变；rule_groups 是 Casdoor 特产，
+ISC 版可返回空（预装走平台库表）。
 """
 
 import json
@@ -56,6 +59,12 @@ def console_url() -> str:
 def records_url() -> str:
     """审计在 IdP 侧的完整记录页。"""
     return _env()[3] + "/records"
+
+
+def logout_url(redirect: str = "") -> str | None:
+    """IdP 侧登出地址。Casdoor 没有公开的统一登出端点，返回 None
+    表示登出只清本地会话；ISC_SSO 有 isc_sso/logout 可用。"""
+    return None
 
 
 def _session(origin: str, username: str, password: str):
