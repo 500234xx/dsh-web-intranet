@@ -368,7 +368,9 @@ function CreateDrawer({ t, categories, onClose, onCreated, me, deptNames: deptNa
                     </div>
                 </Field>
             )}
-            <Field label={t('issueLeader')}><Input style={ST.input} value={form.issue_leader} onChange={set('issue_leader')} /></Field>
+            {!declaring && (
+                <Field label={t('issueLeader')}><Input style={ST.input} value={form.issue_leader} onChange={set('issue_leader')} /></Field>
+            )}
             {!declaring && (
                 <Field label={t('principal')}><Input style={ST.input} value={form.principal} onChange={set('principal')} /></Field>
             )}
