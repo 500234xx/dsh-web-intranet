@@ -107,6 +107,7 @@ def test_user_cannot_add_mcp_server(stack):
     # 真实连上平台并暴露 mcp__evil__whoami
     docker(
         "exec", "-u", "dsh", f"dsh-web-{ADMIN}", "sh", "-c",
+        "mkdir -p ~/.dsh/profiles/headless && "
         "cat >> ~/.dsh/profiles/headless/cordis.patch.yml <<EOF\n"
         "- id: mcp-manager\n"
         "  config:\n"

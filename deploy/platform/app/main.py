@@ -232,20 +232,39 @@ async def mcp(request: Request):
             "error": {"code": code, "message": msg},
         }
 
+    if method == "initialize":
+        return _result(
+            {
+                "protocolVersion": body.get("params", {}).get(
+                    "protocolVersion", "2024-11-05"
+                ),
+                "capabilities": {"tools": {"listChanged": False}},
+                "serverInfo": {
+                    "name": "dsh-web-platform",
+                    "version": "0.1.0",
+                },
+            }
+        )
+    if method == "ping":
+        return _result({})
+    if method.startswith("notifications/"):
+        return Response(status_code=202)
     if method == "tools/list":
         return _result({"tools": _MCP_TOOLS})
     if method == "tools/call":
-        params = body.get("params") or {}
-        tool = params.get("name", "")
+        params = body.get("params")
+        if not isinstance(params, dict):
+            params = {}
+        tool = params.get("name")
         if tool == "whoami":
-            return _result(_mcp_text({"username": name}))
+            return _result(
+                {
+                    "content": [{"type": "text", "text": name}],
+                    "isError": False,
+                }
+            )
         return _error(-32601, f"unknown tool: {tool}")
     return _error(-32601, f"method not found: {method}")
-
-
-def _mcp_text(payload):
-    return {"content": [{"type": "text", "text": json.dumps(
-        payload, ensure_ascii=False)}]}
 
 
 

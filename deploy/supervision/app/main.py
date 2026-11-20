@@ -5473,8 +5473,18 @@ for prefix in ("", SERVICE_PATH):
         methods=["POST"],
     )
     app.add_api_route(
+        prefix + "/api/admin/departments/{dept_id}",
+        admin_update_dept,
+        methods=["PATCH"],
+    )
+    app.add_api_route(
         prefix + "/api/admin/users/{username}/department",
         admin_set_user_dept,
+        methods=["PUT"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/departments/{dept_id}/roles",
+        admin_set_dept_roles,
         methods=["PUT"],
     )
     app.add_api_route(

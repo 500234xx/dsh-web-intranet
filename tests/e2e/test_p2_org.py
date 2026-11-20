@@ -59,7 +59,9 @@ def test_admin_endpoints_reject_normal_and_instance(admin):
     ]:
         r = getattr(su, method)(P + path, timeout=15, **kw)
         assert r.status_code == 403, f"{method} {path} -> {r.status_code}"
-    assert su.get(f"{P}/admin", timeout=15).status_code == 403
+    # 管理页面面在 platform（/admin 跳 /ops，普通用户 403）
+    r = su.get(f"{ORIGIN}/services/platform/admin", timeout=15)
+    assert r.status_code == 403
     # 实例来源：拿到管理员的实例令牌，走 instance 通道 → 403
     sa, _ = login(ADMIN, ADMIN_PW)
     from test_a1_stack import wait_spawned

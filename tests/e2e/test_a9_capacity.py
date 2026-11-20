@@ -1,11 +1,12 @@
-"""A9 容量检查：20 个实例同时在线，其中 10 个同时在对话。
+"""A9 容量检查：10 个实例同时在线，其中 6 个同时在对话。
 
-流程：批量建 20 个用户 → 全部登录 → 并发拉起全部实例（测拉起耗时）
+流程：批量建 10 个用户 → 全部登录 → 并发拉起全部实例（测拉起耗时）
 → 模拟页面开着（周期取 /user/<u>/，和浏览器看门狗一样让 CHP 记活）
-→ 前 10 个并发跑一轮 dsh headless 对话（假模型）→ 采集 docker stats。
+→ 前 6 个并发跑一轮 dsh headless 对话（假模型）→ 采集 docker stats。
 
-规模可用环境变量调：A9_USERS（默认 20）、A9_CHATTERS（默认 10）、
-A9_SPAWN_WORKERS（并发拉起数，默认 5）。
+规模可用环境变量调：A9_USERS（默认 10）、A9_CHATTERS（默认 6）、
+A9_SPAWN_WORKERS（并发拉起数，默认 5）。默认规模按单实例空闲
+~430MiB、8GiB Docker VM 的实测容量取的。
 
 结果落在 /tmp/dsh-a9-report.json 供 docs/capacity.md 引用。
 """
@@ -27,8 +28,8 @@ from test_a1_stack import (
 from test_a2_llm import _dsh_headless
 from test_a4_admin import create_via_admin_page
 
-USERS = int(os.environ.get("A9_USERS", "20"))
-CHATTERS = int(os.environ.get("A9_CHATTERS", "10"))
+USERS = int(os.environ.get("A9_USERS", "10"))
+CHATTERS = int(os.environ.get("A9_CHATTERS", "6"))
 SPAWN_WORKERS = int(os.environ.get("A9_SPAWN_WORKERS", "5"))
 KEEPALIVE_INTERVAL = 10
 PW = "e2e-cap-pw-1"
