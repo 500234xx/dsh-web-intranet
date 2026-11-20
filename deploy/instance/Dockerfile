@@ -19,6 +19,11 @@ COPY start.sh preinstall-plugins.sh dsh-web-activity.mjs dsh-web-recover.mjs dsh
 
 # 预装插件目录：start.sh 把每个子目录 add 进实例的 web profile
 COPY plugins /opt/dsh-plugins/
+# 督办插件的浏览器侧要打包（TanStack Table 等依赖打进 lib/client.js，
+# 见 plugins/dsh-web-supervision/build.mjs）；产物随镜像固定
+RUN cd /opt/dsh-plugins/dsh-web-supervision \
+    && npm install --no-audit --no-fund && npm run build \
+    && rm -rf node_modules
 RUN chmod +x /opt/dsh-web/start.sh
 
 # 入口以 root 起跑：修卷权限 + Landlock 检查 + iptables 出网策略，

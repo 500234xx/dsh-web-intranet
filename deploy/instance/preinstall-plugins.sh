@@ -11,7 +11,7 @@ set -e
 PLUGIN_LIST="$DSH_HOME/.deploy-plugins"
 touch "$PLUGIN_LIST"
 # 只在未设置时填默认；显式设空（DSH_PLUGINS=）表示不预装、卸载全部
-: "${DSH_PLUGINS=dsh-web-sample}"
+: "${DSH_PLUGINS=dsh-web-sample dsh-web-supervision}"
 for _pkg in $DSH_PLUGINS; do
     _d="/opt/dsh-plugins/${_pkg}"
     if [ ! -d "$_d" ]; then
