@@ -1,0 +1,68 @@
+# 预装插件：部署配置的 DSH_PLUGINS 名单（空格分隔，名字对应
+# /opt/dsh-plugins 下的目录）逐项 dsh plugin add 进 web profile，用户
+# 实例启动即装好。安装记录写在 $DSH_HOME/.deploy-plugins；名单里移除
+# 的插件下次启动按记录卸载。profile 在持久卷上，重复启动是幂等的。
+# 注意 pnpm file: 依赖是安装时拷贝的：插件内容变了要重装，否则卷里
+# 留着旧拷贝——按安装记录和目录差异决定是否重装。
+# 约束：名单项 = /opt/dsh-plugins 下的目录名 = 包名（scoped 包未支持）。
+# 独立成脚本供 start.sh 调用和 e2e 在容器内按不同名单直接验证。
+set -e
+
+PLUGIN_LIST="$DSH_HOME/.deploy-plugins"
+touch "$PLUGIN_LIST"
+# 只在未设置时填默认；显式设空（DSH_PLUGINS=）表示不预装、卸载全部
+: "${DSH_PLUGINS=dsh-web-sample dsh-web-supervision}"
+# 浏览器用 DSH 自带的侧边浏览器，不另装画面插件
+KEEP_PLUGINS="${DSH_PLUGINS-}"
+for _pkg in $KEEP_PLUGINS; do
+    _d="/opt/dsh-plugins/${_pkg}"
+    if [ ! -d "$_d" ]; then
+        echo "[dsh-web] 预装插件 ${_pkg} 不在镜像里（跳过）" >&2
+        continue
+    fi
+    _installed="$DSH_HOME/profiles/web/node_modules/${_pkg}"
+    if grep -q "\"${_pkg}\"" "$DSH_HOME/profiles/web/package.json" 2>/dev/null; then
+        # profile 已声明依赖（预装或市场装的都算）就直接覆盖文件——
+        # 再走 dsh plugin add 会在已有 profile 上卡住，实例过不了就绪时限。
+        mkdir -p "$_installed"
+        cp -a "$_d/." "$_installed/"
+        grep -qxF "$_pkg" "$PLUGIN_LIST" || echo "$_pkg" >> "$PLUGIN_LIST"
+    else
+        echo "[dsh-web] 安装预装插件 ${_pkg}"
+        if dsh plugin --profile web add -w "file://${_d}/"; then
+            grep -qxF "$_pkg" "$PLUGIN_LIST" || echo "$_pkg" >> "$PLUGIN_LIST"
+        else
+            echo "[dsh-web] 插件 ${_pkg} 安装失败（跳过）" >&2
+        fi
+    fi
+    # 插件随包技能：同步进 $DSH_HOME/skills/<name>/——
+    # dsh-skill-filesystem 的 user-dsh 技能根，会话里自动可见
+    _sd="/opt/dsh-plugins/${_pkg}/skills"
+    if [ -d "$_sd" ]; then
+        mkdir -p "$DSH_HOME/skills"
+        for _sk in "$_sd"/*/; do
+            [ -d "$_sk" ] || continue
+            cp -Rf "$_sk" "$DSH_HOME/skills/"
+        done
+    fi
+done
+while IFS= read -r _pkg; do
+    [ -n "$_pkg" ] || continue
+    case " $KEEP_PLUGINS " in *" $_pkg "*) continue;; esac
+    echo "[dsh-web] 卸载已移除的插件 ${_pkg}"
+    # 连带清掉它同步过的技能目录
+    _sd="/opt/dsh-plugins/${_pkg}/skills"
+    if [ -d "$_sd" ]; then
+        for _sk in "$_sd"/*/; do
+            [ -d "$_sk" ] || continue
+            rm -rf "$DSH_HOME/skills/$(basename "$_sk")"
+        done
+    fi
+    if dsh plugin --profile web remove "$_pkg"; then
+        # grep 无匹配返回 1：记录里最后一项被移除时也要清空文件
+        grep -vxF "$_pkg" "$PLUGIN_LIST" > "$PLUGIN_LIST.tmp" || true
+        mv "$PLUGIN_LIST.tmp" "$PLUGIN_LIST"
+    else
+        echo "[dsh-web] 插件 ${_pkg} 卸载失败（保留记录，下次重试）" >&2
+    fi
+done < "$PLUGIN_LIST"

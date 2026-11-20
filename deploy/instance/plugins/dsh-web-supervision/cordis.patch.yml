@@ -1,0 +1,3 @@
+- insert:
+    - id: dsh-web-supervision
+      name: ./host.js

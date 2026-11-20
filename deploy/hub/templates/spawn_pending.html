@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>正在准备工作区</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: flex;
+    align-items: center; justify-content: center;
+    font: 14px/1.6 system-ui, -apple-system, "PingFang SC", sans-serif;
+    background: #f4f5f7; color: #24292f;
+  }
+  .card {
+    width: 420px; max-width: calc(100vw - 32px);
+    background: #fff; border: 1px solid #e4e7eb;
+    border-radius: 12px; padding: 40px 36px 28px;
+    text-align: center; box-shadow: 0 4px 24px rgba(0,0,0,.05);
+  }
+  .logo { font-size: 17px; font-weight: 600; margin-bottom: 28px; }
+  .logo .muted { color: #8b949e; font-weight: 400; }
+  .spinner {
+    width: 36px; height: 36px; margin: 0 auto 18px;
+    border: 3px solid #e4e7eb; border-top-color: #2f6feb;
+    border-radius: 50%; animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  h1 { font-size: 16px; font-weight: 600; margin: 0 0 6px; }
+  .hint { color: #8b949e; margin: 0 0 22px; }
+  .track {
+    height: 6px; border-radius: 3px; background: #eef1f4;
+    overflow: hidden; margin-bottom: 10px;
+  }
+  .bar {
+    height: 100%; width: 0; border-radius: 3px;
+    background: #2f6feb; transition: width .4s ease;
+  }
+  .bar.failed { background: #d1242f; }
+  #progress-message { color: #57606a; font-size: 13px; min-height: 20px; }
+  details { margin-top: 18px; text-align: left; }
+  summary {
+    color: #8b949e; font-size: 12px; cursor: pointer; text-align: center;
+  }
+  #progress-log {
+    margin-top: 8px; max-height: 140px; overflow: auto;
+    font: 12px/1.5 ui-monospace, SFMono-Regular, monospace;
+    color: #57606a; background: #f6f8fa; border-radius: 6px;
+    padding: 8px 10px;
+  }
+  #progress-log:empty { display: none; }
+  #retry {
+    display: none; margin-top: 16px; padding: 7px 20px;
+    font: inherit; color: #fff; background: #2f6feb;
+    border: 0; border-radius: 6px; cursor: pointer;
+  }
+
+  .pf-notice { color: #b58407; background: #fff8e6; border: 1px solid #f0e1b3;
+    border-radius: 6px; padding: 8px 12px; font-size: 13px; margin: -14px 0 18px; }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="logo" id="pf-name">内网智能体工作台</div>
+  <p class="pf-notice" id="pf-notice" hidden></p>
+  <div class="spinner" id="spinner"></div>
+  <h1>正在为您准备工作区</h1>
+  <p class="hint">首次启动稍慢，完成后会自动进入，请勿关闭页面</p>
+  <div class="track"><div class="bar" id="progress-bar"></div></div>
+  <p id="progress-message">&nbsp;</p>
+  <button id="retry" onclick="window.location.reload()">重试</button>
+  <details id="progress-details">
+    <summary>启动日志</summary>
+    <div id="progress-log"></div>
+  </details>
+</div>
+<script>
+  var spinner = document.getElementById('spinner');
+  var bar = document.getElementById('progress-bar');
+  var msg = document.getElementById('progress-message');
+  var log = document.getElementById('progress-log');
+  var evtSource = new EventSource("{{ progress_url }}");
+  evtSource.onmessage = function(e) {
+    var evt = JSON.parse(e.data);
+    if (evt.progress !== undefined) {
+      bar.style.width = evt.progress + '%';
+    }
+    var text;
+    if (evt.html_message !== undefined) {
+      msg.innerHTML = evt.html_message;
+      text = evt.html_message;
+    } else if (evt.message !== undefined) {
+      msg.textContent = evt.message;
+      text = evt.message;
+    }
+    if (text) {
+      var line = document.createElement('div');
+      line.innerHTML = text;
+      log.appendChild(line);
+    }
+    if (evt.ready) {
+      evtSource.close();
+      window.location.reload();
+    }
+    if (evt.failed) {
+      evtSource.close();
+      bar.className = 'bar failed';
+      spinner.style.display = 'none';
+      document.getElementById('retry').style.display = 'inline-block';
+      document.getElementById('progress-details').open = true;
+    }
+  };
+</script>
+
+<script>
+  fetch('/services/platform/api/public/config').then(function(r) {
+    return r.ok ? r.json() : null;
+  }).then(function(d) {
+    if (!d || !d.config) return;
+    if (d.config.product_name)
+      document.getElementById('pf-name').textContent = d.config.product_name;
+    if (d.config.login_notice) {
+      var n = document.getElementById('pf-notice');
+      n.textContent = d.config.login_notice;
+      n.hidden = false;
+    }
+  }).catch(function() {});
+</script>
+</body>
+</html>

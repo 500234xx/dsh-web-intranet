@@ -1,0 +1,109 @@
+"""G2/G3/G4 管理运营台：集成状态、停实例、配置中心、服务接入。
+
+逐项验收（全走 /services/platform 真实代理 + 管理员会话）：
+- 健康墙聚合各服务探测，注册表里的场景服务动态出现
+- 配置中心：admin 可读写，未知键拒绝，改动进审计
+- 服务接入：注册发令牌/审计留痕/吊销，名单接口不吐令牌
+- 实例监控：列表可读，停不存在用户 404
+"""
+
+import uuid
+
+import pytest
+import requests
+
+from test_a1_stack import ADMIN, ADMIN_PW, ORIGIN, login, stack
+
+ADMIN_API = f"{ORIGIN}/services/platform/api/admin"
+PLATFORM_LOGIN = f"{ORIGIN}/services/platform/oauth_login"
+SVC = f"g{uuid.uuid4().hex[:5]}"
+
+
+@pytest.fixture(scope="module")
+def admin(stack):  # noqa: F811
+    sa, _ = login(ADMIN, ADMIN_PW)
+    # ops 端点认 dsh-platform-session：带 hub 会话走 oauth_login 回跳即签发
+    r = sa.get(PLATFORM_LOGIN, timeout=30, allow_redirects=True)
+    assert r.status_code != 401, f"平台会话没拿到: {r.status_code} {r.url}"
+    return sa
+
+
+def test_health_wall(admin):
+    r = admin.get(f"{ADMIN_API}/health", timeout=20)
+    assert r.status_code == 200
+    services = {s["name"]: s["ok"] for s in r.json()["services"]}
+    # 注册表里的场景服务动态出现在健康墙（G4）
+    assert "supervision" in services and services["supervision"]
+    assert services.get("platform-db") and services.get("hub")
+
+
+def test_instances_list_and_stop_404(admin):
+    r = admin.get(f"{ADMIN_API}/instances", timeout=15)
+    assert r.status_code == 200
+    names = [i["username"] for i in r.json()["instances"]]
+    assert ADMIN in names
+    r = admin.post(f"{ADMIN_API}/instances/no-such-user/stop", timeout=15)
+    assert r.status_code == 404
+
+
+def test_config_center_roundtrip(admin):
+    r = admin.get(f"{ADMIN_API}/config", timeout=15)
+    assert r.status_code == 200
+    conf = r.json()["config"]
+    assert "product_name" in conf
+
+    r = admin.put(
+        f"{ADMIN_API}/config",
+        json={"key": "product_name", "value": "DSH-e2e"},
+        timeout=15,
+    )
+    assert r.status_code == 200
+    assert admin.get(f"{ADMIN_API}/config", timeout=15).json()[
+        "config"]["product_name"] == "DSH-e2e"
+    # 未知键拒绝；恢复默认
+    assert admin.put(
+        f"{ADMIN_API}/config", json={"key": "nope", "value": "x"},
+        timeout=15,
+    ).status_code == 400
+    admin.put(
+        f"{ADMIN_API}/config",
+        json={"key": "product_name", "value": "DSH"},
+        timeout=15,
+    )
+
+
+def test_service_registry_lifecycle(admin):
+    # supervision 作为第一个注册户已在表里
+    r = admin.get(f"{ADMIN_API}/services", timeout=15)
+    assert r.status_code == 200
+    assert "supervision" in [s["name"] for s in r.json()["services"]]
+    assert all("token" not in s for s in r.json()["services"])
+
+    r = admin.post(
+        f"{ADMIN_API}/services",
+        json={"name": SVC, "url": f"http://{SVC}:9000"},
+        timeout=15,
+    )
+    assert r.status_code == 200
+    token = r.json()["service"]["token"]
+    assert token.startswith("dsh-svc-")
+
+    # 注册后健康墙立刻能看到（探测失败也算"在名单里"）
+    health = admin.get(f"{ADMIN_API}/health", timeout=20).json()["services"]
+    assert SVC in [s["name"] for s in health]
+
+    assert admin.delete(
+        f"{ADMIN_API}/services/{SVC}", timeout=15
+    ).status_code == 200
+
+
+def test_admin_audit_records_ops(admin):
+    r = admin.get(f"{ADMIN_API}/audit?limit=500", timeout=15)
+    assert r.status_code == 200
+    actions = {e["action"] for e in r.json()["events"]}
+    assert {"config_change", "service_register", "service_revoke"} <= actions
+
+
+def test_non_admin_rejected(stack):  # noqa: F811
+    r = requests.get(f"{ADMIN_API}/health", timeout=10)
+    assert r.status_code in (401, 403)

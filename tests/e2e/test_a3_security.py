@@ -1,0 +1,161 @@
+"""A3 端到端测试：实例安全边界。
+
+- 服务进程以非 root（dsh, uid 1000）运行，资源上限来自部署配置；
+- Landlock 启动检查有输出，工作区内可写、工作区外写不进去；
+- 出站全放开（egress 网）：mock-llm 等内网站点可达；internal 网
+  分段保留——平台库、其他用户实例、宿主网桥不可达。
+"""
+import json
+import subprocess
+
+import pytest  # noqa: F401
+from test_a1_stack import (
+    ADMIN,
+    ADMIN_PW,
+    USER_B,
+    USER_B_PW,
+    compose,
+    create_native_user,
+    docker,
+    login,
+    open_dsh,
+    stack,  # noqa: F401 — 复用同一个会话级栈 fixture
+    wait_spawned,
+)
+
+CNAME = f"dsh-web-{ADMIN}"
+
+
+def _exec(username, *argv, check=True):
+    """在实例容器里跑命令；check=False 时返回 CompletedProcess。"""
+    r = subprocess.run(
+        ["docker", "exec", f"dsh-web-{username}", *argv],
+        capture_output=True, text=True,
+    )
+    if check and r.returncode != 0:
+        raise AssertionError(f"exec {argv} 失败: {r.stderr[-500:]}")
+    return r
+
+
+def _can_reach(username, host, port, timeout=3):
+    """实例里 TCP 连通性探测。"""
+    r = _exec(
+        username, "python3", "-c",
+        f"import socket;socket.create_connection(('{host}',{port}),{timeout})",
+        check=False,
+    )
+    return r.returncode == 0
+
+
+def test_instance_processes_non_root():
+    s, _ = login(ADMIN, ADMIN_PW)
+    wait_spawned(s, ADMIN)
+    open_dsh(s, ADMIN)
+    # 服务进程（dsh/node/python/jupyter）全部以 dsh 用户的 uid 运行；
+    # root 只剩 start.sh 的短暂初始化（已退出）和本次 exec 本身
+    dsh_uid = _exec(ADMIN, "id", "-u", "dsh").stdout.strip()
+    out = _exec(ADMIN, "sh", "-c",
+                "ps -eo uid=,comm= | grep -iE 'dsh|node|python|jupyter' "
+                "| awk '{print $1}' | sort -u").stdout
+    uids = [u.strip() for u in out.splitlines() if u.strip()]
+    assert uids == [dsh_uid], f"服务进程不全是 dsh 用户(uid={dsh_uid}): {uids}"
+
+
+def test_instance_resource_limits():
+    s, _ = login(ADMIN, ADMIN_PW)
+    wait_spawned(s, ADMIN)
+    # dockerspawner 的 cpu_limit 走 cpu_quota = limit × cpu_period（默认 100ms）
+    out = subprocess.run(
+        ["docker", "inspect", CNAME,
+         "--format",
+         "{{.HostConfig.CpuQuota}} {{.HostConfig.CpuPeriod}} {{.HostConfig.Memory}}"],
+        capture_output=True, text=True, check=True,
+    ).stdout.split()
+    quota, period, mem = int(out[0]), int(out[1]), int(out[2])
+    assert quota == 2 * period, f"CPU 上限不符: quota={quota} period={period}"
+    assert mem == 4 * 1024**3, f"内存上限不符: {mem}"
+
+
+def test_no_privileged_mode():
+    s, _ = login(ADMIN, ADMIN_PW)
+    wait_spawned(s, ADMIN)
+    out = subprocess.run(
+        ["docker", "inspect", CNAME,
+         "--format", "{{.HostConfig.Privileged}} {{json .HostConfig.CapAdd}}"],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    assert out.startswith("false"), f"特权模式开着: {out}"
+    assert "NET_ADMIN" in out and "SYS_ADMIN" not in out
+
+
+def test_landlock_kernel_check_logged():
+    s, _ = login(ADMIN, ADMIN_PW)
+    wait_spawned(s, ADMIN)
+    logs = subprocess.run(
+        ["docker", "logs", CNAME], capture_output=True, text=True,
+    ).stdout + subprocess.run(
+        ["docker", "logs", CNAME], capture_output=True, text=True,
+    ).stderr
+    assert "Landlock" in logs, "启动日志里没有 Landlock 检查结果"
+    assert "拒绝启动" not in logs, f"Landlock 检查不该失败: {logs[-800:]}"
+
+
+def _dsh_headless(username, prompt, timeout=300):
+    return subprocess.run(
+        ["docker", "exec", f"dsh-web-{username}", "dsh", "headless",
+         "--patch", "/tmp/dsh-admin.patch.yml", prompt],
+        capture_output=True, text=True, timeout=timeout,
+    )
+
+
+def test_workspace_write_boundary():
+    """智能体在工作区可写、工作区外写不进（Landlock/沙箱边界）。"""
+    s, _ = login(ADMIN, ADMIN_PW)
+    wait_spawned(s, ADMIN)
+    open_dsh(s, ADMIN)
+    cmd = ("touch /home/dsh/ws-marker.txt && echo WS-OK; "
+           "touch /usr/no-write.txt && echo USR-OK")
+    r = _dsh_headless(ADMIN, f"执行 RUN:{cmd}")
+    assert r.returncode == 0, f"headless 失败:\n{r.stdout[-1500:]}\n{r.stderr[-1500:]}"
+    assert "WS-OK" in r.stdout, f"工作区写没成功:\n{r.stdout[-1500:]}"
+    assert "USR-OK" not in r.stdout, f"工作区外写成功了:\n{r.stdout[-1500:]}"
+    _exec(ADMIN, "test", "-f", "/home/dsh/ws-marker.txt")
+    assert _exec(ADMIN, "test", "-f", "/usr/no-write.txt", check=False).returncode != 0
+
+
+def test_network_boundary():
+    """egress 出站全放开（mock-llm 等内网站点可达）；internal 网分段
+    保留：网关/hub/平台可达，平台库、其他用户容器、宿主网桥不可达。"""
+    create_native_user(USER_B, USER_B_PW)
+    sa, _ = login(ADMIN, ADMIN_PW)
+    wait_spawned(sa, ADMIN)
+    sb, _ = login(USER_B, USER_B_PW)
+    wait_spawned(sb, USER_B)
+    open_dsh(sa, ADMIN)
+
+    assert _can_reach(ADMIN, "model-gateway", 4000), "网关不可达"
+    assert _can_reach(ADMIN, "hub", 8081), "hub 不可达"
+    assert _can_reach(ADMIN, "platform", 8000), "平台不可达"
+    # egress 全放开：mock-llm 只挂 egress 网，可达即出站放开生效
+    assert _can_reach(ADMIN, "mock-llm", 8080), "egress 不可达（出站没放开）"
+    # internal 分段仍在：平台库不在放行服务里
+    assert not _can_reach(ADMIN, "platform-db", 5432), "平台库可达（不该）"
+
+    # 其他用户的容器不可达
+    userb_ip = subprocess.run(
+        ["docker", "inspect", f"dsh-web-{USER_B}",
+         "--format",
+         '{{index .NetworkSettings.Networks "dsh-web-internal" "IPAddress"}}'],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    assert userb_ip
+    assert not _can_reach(ADMIN, userb_ip, 8888), "其他用户的容器可达（不该）"
+
+    # 宿主网桥网关（宿主机的内网入口）不可达
+    gw = subprocess.run(
+        ["docker", "network", "inspect", "dsh-web-internal",
+         "--format", "{{(index .IPAM.Config 0).Gateway}}"],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    if gw:
+        assert not _can_reach(ADMIN, gw, 8081), "宿主网桥地址可达（不该）"

@@ -1,0 +1,236 @@
+#!/bin/bash
+# 实例入口：起 DSH → 用启动令牌换登录 cookie → standaloneproxy 注入 cookie 转发。
+#
+# 浏览器请求路径：CHP → 本容器的 8888（standaloneproxy）→ 127.0.0.1:3080（DSH）。
+# 令牌只出现在容器内部，浏览器和地址栏永远看不到。
+set -euo pipefail
+
+# ============ root 初始化段 ============
+# 容器以 root 起跑只为三件事：修卷权限、Landlock 内核检查、iptables 分段
+# （internal 只放行平台服务、egress 全放开）；随后降权到 dsh 用户重跑本
+# 脚本（--as-user），服务进程全非 root。
+if [ "$(id -u)" = "0" ] && [ "${1:-}" != "--as-user" ]; then
+    # 持久卷可能来自早期 root 运行的版本，或宿主重建后属主漂移；保证 dsh 可写
+    chown -R dsh:dsh /home/dsh
+
+    # Landlock 内核支持检查：完全不支持则拒绝启动（命令沙箱是安全边界，
+    # 没有它工作区外写限制不成立）；ABI 较旧只告警——工作区外写仍然生效
+    python3 - <<'PY'
+import ctypes, sys
+try:
+    abi = ctypes.CDLL(None, use_errno=True).syscall(
+        444, None, 0, 1)  # landlock_create_ruleset(NULL,0,VERSION)
+except AttributeError:
+    print("[dsh-web] Landlock 不支持：内核未提供该系统调用，实例拒绝启动",
+          file=sys.stderr)
+    sys.exit(1)
+if abi < 1:
+    err = ctypes.get_errno()
+    print(f"[dsh-web] Landlock 不支持（errno={err}）：内核 <5.13 或 LSM 未启用，"
+          "实例拒绝启动", file=sys.stderr)
+    sys.exit(1)
+if abi < 3:
+    print(f"[dsh-web] Landlock ABI v{abi} 部分生效（较旧）："
+          "工作区写限制生效，其余能力按内核版本降级", file=sys.stderr)
+else:
+    print(f"[dsh-web] Landlock ABI v{abi}")
+PY
+
+    # 出网网卡由 hub 在启动前接上。internal 网本身没有默认路由，
+    # 这里补上，随后防火墙仍默认丢弃，只放行名单里的地址。
+    if [ -n "${DSH_EGRESS_GATEWAY:-}" ] && command -v route >/dev/null 2>&1; then
+        route -n | awk '$1=="0.0.0.0"{found=1} END{exit found?0:1}' \
+            || route add default gw "${DSH_EGRESS_GATEWAY}" \
+            || echo "[dsh-web] 默认路由没加上" >&2
+    fi
+
+    # 出网策略：egress 网卡全放开（内网站点浏览、智能体工具都要出网）；
+    # internal 网卡默认丢，只放行平台基础服务——保住实例间隔离（平台库、
+    # 其他用户实例、宿主网桥都不可达），这是分段不是白名单。
+    iptables -P OUTPUT DROP
+    iptables -A OUTPUT -o lo -j ACCEPT
+    iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+    iptables -A OUTPUT -d 127.0.0.11 -j ACCEPT  # docker 内置 DNS（先放行才能解析名字）
+
+    _allow_host() {  # 解析主机名/IP 并放行；解析不了告警但不拦启动
+        local host="$1" ip
+        ip="$(getent ahostsv4 "$host" 2>/dev/null | awk '{print $1}' | awk '!seen[$0]++')"
+        if [ -n "$ip" ]; then
+            for _ip in $ip; do
+                iptables -A OUTPUT -d "$_ip" -j ACCEPT
+            done
+            echo "[dsh-web] internal 放行 $host ($ip)"
+        else
+            echo "[dsh-web] internal 解析失败: $host（跳过）" >&2
+        fi
+    }
+    _gw_host="$(printf '%s' "${DSH_MODEL_BASE_URL:-}" | sed -E 's#^[a-z]+://([^/:]+).*#\1#')"
+    _pf_host="$(printf '%s' "${DSH_PLATFORM_URL:-}" | sed -E 's#^[a-z]+://([^/:]+).*#\1#')"
+    _sv_host="$(printf '%s' "${DSH_SUPERVISION_URL:-}" | sed -E 's#^[a-z]+://([^/:]+).*#\1#')"
+    # 已注册服务（平台接入表经 hub 注入）：名字解析出来逐个放行，
+    # 接入新场景服务不用再改实例脚本
+    _svc_hosts="$(printf '%s' "${DSH_SERVICE_URLS:-{}}" | python3 -c \
+        'import json,sys,urllib.parse
+try:
+    urls = json.load(sys.stdin)
+except Exception:
+    urls = {}
+for u in urls.values():
+    h = urllib.parse.urlparse(u).hostname
+    if h:
+        print(h)' 2>/dev/null)"
+    # mock-isc 只在开发联调存在；生产解析不了会告警跳过
+    for _h in hub verdaccio mock-isc "${_gw_host}" "${_pf_host}" "${_sv_host}" ${_svc_hosts}; do
+        [ -n "$_h" ] && _allow_host "$_h"
+    done
+    unset -f _allow_host
+
+    # egress 网卡（默认路由所在的那张）出站全放开
+    _egress_if="$(route -n 2>/dev/null | awk '$1=="0.0.0.0"{print $8; exit}')"
+    if [ -n "$_egress_if" ]; then
+        iptables -A OUTPUT -o "$_egress_if" -j ACCEPT
+        echo "[dsh-web] egress ($_egress_if) 出站全放开"
+    else
+        echo "[dsh-web] 没找到 egress 网卡，出站仍会受限" >&2
+    fi
+    # internal 侧没放行的地址立刻拒绝。用 DROP 的话，安装插件时连注册表
+    # 会一直等到超时，实例就过不了 hub 的就绪时限。
+    iptables -A OUTPUT -j REJECT --reject-with icmp-port-unreachable
+
+    if [ -d /root/.cache/ms-playwright ]; then
+        chmod o+x /root /root/.cache /root/.cache/ms-playwright 2>/dev/null || true
+    fi
+
+    python3 /opt/dsh-web/patch-sidebar-browser.py || true
+    python3 /opt/dsh-web/patch-plugin-catalog.py || true
+    python3 /opt/dsh-web/patch-entry-menu.py || true
+
+    echo "[dsh-web] root 初始化完成，降权到 dsh 用户"
+    exec su -s /bin/bash dsh -c "exec $0 --as-user"
+fi
+
+export HOME=/home/dsh
+export DSH_HOME="${DSH_HOME:-/home/dsh/.dsh}"
+export DSH_TELEMETRY_DISABLED=1
+mkdir -p "$DSH_HOME"
+# DSH 的 profile 自己就是 pnpm workspace 根，插件页的 pnpm add 不带 -w。
+# 这个开关只让安装落到 profile 根上，不改变包的来源。
+touch "$HOME/.npmrc"
+grep -q '^ignore-workspace-root-check=' "$HOME/.npmrc" || echo 'ignore-workspace-root-check=true' >> "$HOME/.npmrc"
+
+# JupyterHub/DockerSpawner 注入：JUPYTERHUB_SERVICE_PREFIX = /user/<用户名>/
+PREFIX="${JUPYTERHUB_SERVICE_PREFIX:-/}"
+PUBLIC_URL="${DSH_PUBLIC_ORIGIN%/}${PREFIX}"   # 必须以 / 结尾
+AUTHORITY="$(printf '%s' "${DSH_PUBLIC_ORIGIN}" | sed -E 's#^https?://([^/]+).*#\1#')"
+
+echo "[dsh-web] public-url: ${PUBLIC_URL} (authority: ${AUTHORITY})"
+
+# 0. 管理员补丁：把平台一侧的模型网关声明成默认提供方。
+# DSH_MODEL_API_KEY 是网关签发的虚拟密钥，由 apiKeyEnv 按引用解析，
+# 补丁文件和实例里都找不到真实密钥。
+# 补丁写到独立文件经 --patch 叠加，不碰 $DSH_HOME/cordis.patch.yml
+# （那是用户自己的 patch 层，主题/字号等设置持久化在里面）。
+# 裁剪规则在 admin-patch.mjs：只关闭必须使用互联网的能力。
+node /opt/dsh-web/admin-patch.mjs
+
+# 侧栏右栏「浏览器」页签是原生面板（patch-sidebar-browser.py 已把它的
+# iframe 指向实例里那一个 Chromium 的 noVNC 画面），会话里直接可用，
+# 不需要再挂自研面板插件。
+
+# 0.4 按公司、部门、层级或名单再装插件。平台不可达时不挡启动。
+if [ -n "${JUPYTERHUB_API_TOKEN:-}" ] && [ -n "${DSH_PLATFORM_URL:-}" ]; then
+    _extra="$(curl -fsS --max-time 5 \
+        -H "Authorization: token ${JUPYTERHUB_API_TOKEN}" \
+        "${DSH_PLATFORM_URL}/api/presets/mine" \
+        | python3 -c 'import json,sys
+try:
+    print(" ".join(json.load(sys.stdin).get("plugins") or []))
+except Exception:
+    pass' || true)"
+    if [ -n "${_extra}" ]; then
+        DSH_PLUGINS="${DSH_PLUGINS:-} ${_extra}"
+        echo "[dsh-web] 范围预装: ${_extra}"
+    fi
+fi
+
+# 0.5 预装插件。已装过的更新如果卡住，不能挡住实例启动。
+setsid sh /opt/dsh-web/preinstall-plugins.sh >/tmp/preinstall.log 2>&1 &
+_pre_pid=$!
+for _ in $(seq 1 15); do
+    kill -0 "$_pre_pid" 2>/dev/null || break
+    sleep 1
+done
+if kill -0 "$_pre_pid" 2>/dev/null; then
+    echo "[dsh-web] 预装超过 15 秒，先启动服务" >&2
+    kill -- "-$_pre_pid" 2>/dev/null || kill "$_pre_pid" 2>/dev/null || true
+fi
+
+# 只记新出现的命令和网址，不回放旧会话，也不上传对话原文。
+node /opt/dsh-web/audit-watch.mjs >/tmp/audit-watch.log 2>&1 &
+
+# 社区浏览器按需拉起：gate 占住 6080/9222/8931 门面端口，
+# 首个连接才跑 browser-start.sh（Chrome+Xvfb 空转约 600MiB，不常驻）。
+node /opt/dsh-web/browser-gate.mjs >/tmp/dsh-browser-gate.log 2>&1 &
+
+# 1. 起 DSH：只监听容器内 127.0.0.1
+# --patch 是 dsh 启动器参数，必须放在 web 之后、app 参数之前才会被解析
+dsh web --patch /tmp/dsh-admin.patch.yml \
+    --no-open --host 127.0.0.1 --port 3080 \
+    --public-url "${PUBLIC_URL}" --trusted-host "${AUTHORITY}" \
+    > /tmp/dsh.log 2>&1 &
+DSH_PID=$!
+
+# 2. 等启动令牌行 "dsh web: http://...?token=..."
+TOKEN_URL=""
+for _ in $(seq 1 1200); do
+    TOKEN_URL="$(grep -oE 'dsh web: https?://[^[:space:]]*' /tmp/dsh.log 2>/dev/null | head -1 || true)"
+    TOKEN_URL="${TOKEN_URL#dsh web: }"
+    if [ -n "${TOKEN_URL}" ]; then break; fi
+    if ! kill -0 "${DSH_PID}" 2>/dev/null; then
+        echo "[dsh-web] dsh 启动失败：" >&2
+        cat /tmp/dsh.log >&2
+        exit 1
+    fi
+    sleep 0.5
+done
+if [ -z "${TOKEN_URL}" ]; then
+    echo "[dsh-web] 10 分钟内没有等到 dsh 启动令牌" >&2
+    cat /tmp/dsh.log >&2
+    exit 1
+fi
+
+# 3. 令牌换 cookie。DSH 的 browser-trust fence 校验 Host，
+#    必须用浏览器看到的外部 authority，不能用 127.0.0.1:3080。
+# DSH 打出来的是对外地址；容器内换本地监听口，令牌交换走根路径
+TOKEN="${TOKEN_URL##*token=}"
+LOCAL_TOKEN_URL="http://127.0.0.1:3080/?token=${TOKEN}"
+
+SET_COOKIE=""
+for _ in $(seq 1 20); do
+    SET_COOKIE="$(curl -sS -D - -o /dev/null --max-time 10 \
+        -H "Host: ${AUTHORITY}" "${LOCAL_TOKEN_URL}" \
+        | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: \([^;]*\).*/\1/p' | head -1 || true)"
+    if [ -n "${SET_COOKIE}" ]; then break; fi
+    sleep 0.5
+done
+if [ -z "${SET_COOKIE}" ]; then
+    echo "[dsh-web] 令牌换 cookie 失败" >&2
+    exit 1
+fi
+echo "[dsh-web] dsh 就绪，登录 cookie 已取得"
+
+# 4. standaloneproxy：校验 hub 会话、只允许本用户，把 cookie 注入每个转发请求
+#    （含 WebSocket）。--activity-interval=0：默认会无条件每 5 分钟上报"活跃"，
+#    使空闲回收永不触发；任务在跑时上报由后续票（A5）的 DSH 插件负责。
+# Dict trait 不接受命令行 JSON，写进 jupyter 自动加载的配置文件
+mkdir -p "${HOME}/.jupyter"
+cat > "${HOME}/.jupyter/jupyter_standalone_proxy_config.py" <<EOF
+c.StandaloneProxyServer.request_headers_override = {"Cookie": "${SET_COOKIE}"}
+EOF
+
+exec jupyter standaloneproxy \
+    --address=127.0.0.1 --port=8889 --server-port=3080 \
+    --activity-interval=0 \
+    -- sleep infinity &
+export NODE_PATH=/usr/local/lib/node_modules
+exec node /opt/dsh-web/front-proxy.cjs
