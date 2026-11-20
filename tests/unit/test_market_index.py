@@ -27,8 +27,9 @@ def test_empty_registry_is_a_valid_empty_index():
     index = build_market_index([], "http://verdaccio:4873")
     assert index == {
         "format": 1,
-        "title": "内网插件",
-        "description": "内网 npm 源里可以安装的插件",
+        "title": "内网市场",
+        "description": "内网 npm 源里可以安装的插件、技能与 MCP 服务",
+        "kinds": ["plugin", "skill", "mcp", "suite"],
         "plugins": [],
     }
 
@@ -58,3 +59,36 @@ def test_bad_package_names_are_left_out():
         "http://verdaccio:4873",
     )
     assert index["plugins"] == []
+
+
+def test_kind_and_mcp_spec_ride_on_the_dsh_manifest():
+    index = build_market_index(
+        [{
+            "name": "dsh-web-time-mcp",
+            "versions": {
+                "0.1.0": {
+                    "dsh": {
+                        "kind": "mcp",
+                        "title": "时间服务",
+                        "mcp": {"transport": "streamable-http",
+                              "url": "http://time:9000/mcp"},
+                    },
+                },
+            },
+            "time": {"0.1.0": "2026-11-19T00:00:00Z"},
+        }, {
+            "name": "dsh-web-weekly-skill",
+            "versions": {"0.1.0": {"dsh": {"kind": "skill"}}},
+            "time": {"0.1.0": "2026-11-19T00:00:00Z"},
+        }, {
+            "name": "dsh-web-plain",
+            "versions": {"0.1.0": {}},
+            "time": {"0.1.0": "2026-11-19T00:00:00Z"},
+        }],
+        "http://verdaccio:4873",
+    )
+    by_name = {p["name"]: p for p in index["plugins"]}
+    assert by_name["dsh-web-time-mcp"]["kind"] == "mcp"
+    assert by_name["dsh-web-time-mcp"]["mcp"]["url"] == "http://time:9000/mcp"
+    assert by_name["dsh-web-weekly-skill"]["kind"] == "skill"
+    assert by_name["dsh-web-plain"]["kind"] == "plugin"

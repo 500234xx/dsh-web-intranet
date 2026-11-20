@@ -30,20 +30,44 @@ except ValueError as e:
 if not isinstance(models, list) or not models:
     sys.exit("LLM_MODELS 必须是非空 JSON 数组（[{id, upstream, ...}]）")
 entries = []
+pool = {}
 for m in models:
     if not isinstance(m, dict) or not m.get("id") or not m.get("upstream"):
         sys.exit(f"LLM_MODELS 条目缺 id/upstream: {m!r}")
+    pool[m["id"]] = m
+
+
+def params_for(upstream):
     # openai/<id> 走 OpenAI 兼容协议；上游可以是任意 OpenAI 兼容服务
-    params = {
-        "model": f"openai/{m['upstream']}",
+    p = {
+        "model": f"openai/{upstream}",
         "api_base": "os.environ/LLM_UPSTREAM_BASE_URL",
         "api_key": "os.environ/LLM_UPSTREAM_API_KEY",
     }
     # 部分上游要求额外请求头（如 OpenCode Go 的 x-opencode-session）
     extra = os.environ.get("LLM_UPSTREAM_EXTRA_HEADERS")
     if extra:
-        params["extra_headers"] = json.loads(extra)
-    entries.append({"model_name": m["id"], "litellm_params": params})
+        p["extra_headers"] = json.loads(extra)
+    return p
+
+
+# 池模型按原名注册：运营后台测试与用量日志认原名
+for m in models:
+    entries.append(
+        {"model_name": m["id"], "litellm_params": params_for(m["upstream"])})
+
+# 档位：实例只调 dsh-deep/std/fast，默认指向池里第一个/指定项；
+# 运营后台改档经管理 API 热更新（platform 启动也会按配置中心重放）
+first = models[0]["id"]
+for t in json.loads(os.environ.get("DSH_MODEL_TIERS") or "[]"):
+    if not isinstance(t, dict) or not t.get("id"):
+        continue
+    target = pool.get(t.get("default") or "", pool.get(first, {}))
+    if not target:
+        continue
+    entries.append(
+        {"model_name": t["id"],
+         "litellm_params": params_for(target["upstream"])})
 
 config = {
     "model_list": entries,

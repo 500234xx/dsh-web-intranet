@@ -14,21 +14,29 @@
 3. **新增**（`insert`/自有插件包）。上游没有的能力写成自己的
    插件插进树（activity/branding/mcp/recover、nav/browser 等）。
 
-## 替换清单（#92 执行）
+## 替换清单（#92 落地）
 
-| 上游件 | 替换件 |
-|---|---|
-| `ui-plugin-market` / `plugin-market` | `dsh-web-market`（统一市场，顺手消化 patch-plugin-catalog 的 forge 隐藏） |
-| `ui-sidebar-browser` | `dsh-web-browser-sidebar`（fork，改地址栏走本地 view.html） |
-| `ui-entry-customization` | `dsh-web-entry`（fork，去掉「浏览更多插件」项） |
-| `agent-default-model` | `dsh-web-default-model`（读配置中心定默认档） |
-| `llm-pi-ai` | `dsh-web-llm`（fork，intranet provider + 档位清单做成默认值；若上游暴露 provider 注册 API 则可不 fork、由默认模型插件注册，实现时先查） |
-| `ui-settings-general` | 欢迎版本改走 `dsh-web-intranet-conf` 或并入 default-model 插件，实现时定归属，不混 patch config |
+| 上游件 | 替换件 | 状态 |
+|---|---|---|
+| `ui-plugin-market` | `dsh-web-market`（统一市场：插件/技能/MCP/套件按 `dsh.kind` 分组） | 已替换；`plugin-market` 宿主保留（agent 市场搜索工具） |
+| `ui-sidebar-browser` | `dsh-web-browser-sidebar`（自写；iframe 固定走实例 Chromium 的 view.html） | 已替换 |
+| `ui-entry-customization` | `dsh-web-entry-menu`（自写；同一菜单形状去掉「浏览更多插件」行） | 已替换 |
+| `agent-default-model` | `dsh-web-default-model`（`ctx.provide` 同名服务；默认档读平台配置中心） | 已替换 |
+| `llm-pi-ai` | 保留 + patch config 喂 provider 定义 | 不替换：`ctx.llm.registerAdapter` 要自带整个 openai 适配引擎（流式/重试/工具调用），fork = 重写 LLM 客户端零收益；`providers` 声明属部署拓扑（baseURL/密钥 env/档位清单）|
+| `ui-settings-general` | 保留 + patch config 喂 `welcomeNoticeVersion` | 不替换：版本号是部署参数 |
+
+## 残留手术
+
+`patch-plugin-catalog.py`（往 `dsh-official-bundles` 与
+`ui-plugin-manager` 的 `HIDDEN_BUNDLES` 常量里塞 forge 包）保留：
+它是**库级数据常量**，没有 cordis 接缝可以替换——唯一能缝的持有方
+`ui-plugin-manager` 在 `PROTECTED_PLUGINS` 里且承载 plugins.tab 槽位
+宿主，整个换掉代价远超收益。上游哪天给出隐藏清单的配置口，再迁走。
 
 ## 禁止
 
 - 文件手术：改 `node_modules` 里上游 build 产物（`patch-*.py` 替换
-  client.js）。历史三个手术全部按上表退役。
+  client.js）。除上表「残留手术」外一律禁止。
 - config 注入改上游插件行为：要动行为就替换，config 只允许放真正
   的部署参数（端口、路径这类每个部署都不一样的值）。
 - 新增禁用项进 `admin-patch.mjs` 分组清单并注明被平台哪部分接管。

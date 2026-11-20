@@ -31,6 +31,16 @@ ACTIONS = {
     "task_revoke",
     "agent_run",
     "webhook_fire",
+    "model_tier",
+    "market_install",
+    "market_remove",
+    "isc_syncUser",
+    "isc_syncBizOrganization",
+    "isc_syncBizRole",
+    "isc_syncBizRoleGroup",
+    "isc_syncBizOrgRole",
+    "isc_syncBizRoleOfUser",
+    "isc_syncBizOrgRoleOfUser",
 }
 
 # 实例令牌只能记自己的动作。账号、权限、上下架由 hub 的服务令牌记。
@@ -365,6 +375,10 @@ CONFIG_KEYS = {
     ),
     "default_model": ("", "新会话默认模型 id，空 = 模型清单第一个"),
     "login_notice": ("", "登录与启动等待页显示的公告文字，空 = 不显示"),
+    "model_tiers": (
+        "{}",
+        "模型档位映射 JSON：{档位id: 池模型id}，运营后台改完经网关热更新",
+    ),
 }
 
 
@@ -1065,3 +1079,56 @@ class TaskStore:
             return [dict(r._mapping) for r in conn.execute(text(
                 "SELECT id, name, username, created_by, created_at"
                 " FROM webhook_hooks ORDER BY id")).all()]
+
+class MarketInstallStore:
+    """统一市场里"非插件类"项目的安装记录。
+
+    插件/套件走实例内 pluginManager.installBundle 本地安装，不在这里记；
+    skill/mcp 需要实例启动时由 dsh-web-market 按这张表履约
+    （技能解包到 $DSH_HOME/skills、MCP 注册进 mcpManager）。"""
+    KINDS = ("skill", "mcp")
+
+    def __init__(self, engine):
+        self.engine = engine
+
+    def ensure(self) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(text(
+                "CREATE TABLE IF NOT EXISTS market_installs ("
+                " id INTEGER PRIMARY KEY,"
+                " username TEXT NOT NULL,"
+                " kind TEXT NOT NULL,"            # skill|mcp
+                " item TEXT NOT NULL,"            # 索引里的包名
+                " spec TEXT NOT NULL DEFAULT '',"  # 安装规格 json
+                " created_by TEXT NOT NULL DEFAULT '',"
+                " created_at TEXT NOT NULL DEFAULT '',"
+                " UNIQUE(username, kind, item))"))
+
+    def list_for(self, username: str) -> list:
+        with self.engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(text(
+                "SELECT kind, item, spec, created_by, created_at"
+                " FROM market_installs WHERE username=:u ORDER BY id"),
+                {"u": username}).all()]
+
+    def install(self, actor: str, username: str, kind: str,
+                item: str, spec: dict) -> None:
+        if kind not in self.KINDS:
+            raise ValueError("bad kind")
+        now = datetime.now(timezone.utc).isoformat()
+        with self.engine.begin() as conn:
+            conn.execute(text(
+                "INSERT INTO market_installs (username, kind, item, spec,"
+                " created_by, created_at) VALUES (:u,:k,:i,:s,:by,:at)"
+                " ON CONFLICT(username, kind, item)"
+                " DO UPDATE SET spec=:s, created_by=:by, created_at=:at"),
+                {"u": username, "k": kind, "i": item,
+                 "s": json.dumps(spec or {}, ensure_ascii=False),
+                 "by": actor, "at": now})
+
+    def remove(self, username: str, kind: str, item: str) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(text(
+                "DELETE FROM market_installs WHERE username=:u"
+                " AND kind=:k AND item=:i"),
+                {"u": username, "k": kind, "i": item})

@@ -638,6 +638,251 @@ def ops_health(request: Request):
     return {"services": services}
 
 
+# ---- 模型分档运营：档位↔池映射存配置中心，经网关管理 API 热更新 ----
+# 实例只见档位名（dsh-deep/std/fast）；LLM_MODELS 是模型池（真实上游），
+# 池只给运营后台做下拉，不下发实例。
+
+_LITELLM = os.environ.get(
+    "DSH_MODEL_GATEWAY_URL", "http://model-gateway:4000").rstrip("/")
+_LITELLM_KEY = os.environ.get("LITELLM_MASTER_KEY", "")
+
+
+def _tier_defs() -> list:
+    try:
+        tiers = json.loads(os.environ.get("DSH_MODEL_TIERS") or "[]")
+    except ValueError:
+        return []
+    return [t for t in tiers if isinstance(t, dict) and t.get("id")]
+
+
+def _pool() -> dict:
+    try:
+        models = json.loads(os.environ.get("LLM_MODELS") or "[]")
+    except ValueError:
+        return {}
+    return {m["id"]: m for m in models
+            if isinstance(m, dict) and m.get("id")}
+
+
+def _tier_map() -> dict:
+    from app.foundation import ConfigStore
+
+    try:
+        saved = json.loads(
+            ConfigStore(engine).get_all().get("model_tiers") or "{}")
+    except ValueError:
+        saved = {}
+    first = next(iter(_pool()), "")
+    return {t["id"]: saved.get(t["id"]) or t.get("default") or first
+            for t in _tier_defs()}
+
+
+def _litellm(method: str, path: str, body=None) -> httpx.Response:
+    return httpx.request(
+        method, f"{_LITELLM}{path}",
+        headers={"Authorization": f"Bearer {_LITELLM_KEY}"},
+        json=body, timeout=15)
+
+
+def _apply_tier(tier_id: str, pool_id: str) -> str | None:
+    """档位部署重指向池模型：先撤该 model_name 的旧部署再新建，
+    避免同名多部署被负载均摊。返回错误串或 None。"""
+    m = _pool().get(pool_id)
+    if not m:
+        return f"模型池里没有 {pool_id}"
+    params = {
+        "model": f"openai/{m['upstream']}",
+        "api_base": "os.environ/LLM_UPSTREAM_BASE_URL",
+        "api_key": "os.environ/LLM_UPSTREAM_API_KEY",
+    }
+    if os.environ.get("LLM_UPSTREAM_EXTRA_HEADERS"):
+        params["extra_headers"] = "os.environ/LLM_UPSTREAM_EXTRA_HEADERS"
+    try:
+        info = _litellm("GET", "/model/info")
+        if info.status_code == 200:
+            for d in info.json().get("data") or []:
+                if d.get("model_name") == tier_id:
+                    _litellm("POST", "/model/delete",
+                             {"id": (d.get("model_info") or {}).get("id")})
+        r = _litellm("POST", "/model/new",
+                     {"model_name": tier_id, "litellm_params": params})
+        if r.status_code != 200:
+            return f"model/new HTTP {r.status_code}: {r.text[:150]}"
+    except httpx.HTTPError as exc:
+        return str(exc)[:200]
+    return None
+
+
+def _apply_tiers() -> None:
+    for tier_id, pool_id in _tier_map().items():
+        err = _apply_tier(tier_id, pool_id)
+        if err:
+            print(f"[tiers] {tier_id}→{pool_id} 应用失败: {err}",
+                  flush=True)
+
+
+def _apply_tiers_with_retry(attempts: int = 12) -> None:
+    """启动时网关可能还没就绪，重放到通为止。"""
+    for _ in range(attempts):
+        try:
+            if _litellm("GET", "/health/liveliness").status_code == 200:
+                _apply_tiers()
+                return
+        except httpx.HTTPError:
+            pass
+        time.sleep(10)
+
+
+def ops_model_tiers(request: Request):
+    name, err = _require_admin(request)
+    if err:
+        return err
+    live = []
+    try:
+        info = _litellm("GET", "/model/info")
+        if info.status_code == 200:
+            live = sorted(
+                {d.get("model_name") for d in info.json().get("data") or []
+                 if d.get("model_name")})
+    except httpx.HTTPError:
+        pass
+    return {
+        "tiers": [{"id": t["id"], "name": t.get("name", t["id"]),
+                   "contextWindow": t.get("contextWindow")}
+                  for t in _tier_defs()],
+        "pool": [{"id": k, "name": m.get("name", k), "upstream": m["upstream"]}
+                 for k, m in _pool().items()],
+        "mapping": _tier_map(),
+        "live": live,
+    }
+
+
+async def ops_set_tier(request: Request):
+    name, err = _require_admin(request)
+    if err:
+        return err
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "bad json"}, 400)
+    tier, pool = str(body.get("tier") or ""), str(body.get("pool") or "")
+    if tier not in {t["id"] for t in _tier_defs()}:
+        return JSONResponse({"error": f"未知档位: {tier}"}, 400)
+    if pool not in _pool():
+        return JSONResponse({"error": f"池里没有: {pool}"}, 400)
+    from app.foundation import ConfigStore
+
+    mapping = _tier_map()
+    mapping[tier] = pool
+    ConfigStore(engine).set(name, "model_tiers", json.dumps(mapping))
+    err = _apply_tier(tier, pool)
+    AuditLog(engine).record(
+        name, "model_tier", tier, {"pool": pool, "err": err or ""})
+    if err:
+        return JSONResponse(
+            {"ok": False, "error": f"已存映射但网关应用失败: {err}"},
+            502)
+    return {"ok": True, "tier": tier, "pool": pool}
+
+
+# ---- 工作台：/ops 首屏一屏看全 ----
+
+def ops_overview(request: Request):
+    name, err = _require_admin(request)
+    if err:
+        return err
+    users = _hub_get("/users")
+    total, running = 0, 0
+    if users.status_code == 200:
+        for u in users.json():
+            total += 1
+            if any(s.get("ready") for s in (u.get("servers") or {}).values()):
+                running += 1
+    from app.foundation import AuditLog, TaskStore
+
+    today = datetime.date.today().isoformat()
+    runs = TaskStore(engine).recent_runs()
+    runs_today = [r for r in runs if str(r.get("started_at", ""))[:10]
+                  == today]
+    health = ops_health(request)["services"]
+    unhealthy = [s["name"] for s in health if not s.get("ok")]
+    return {
+        "users_total": total, "instances_running": running,
+        "tasks_today": len(runs_today),
+        "tasks_failed": sum(
+            1 for r in runs_today if r.get("status") != "ok"),
+        "last_runs": runs[:5],
+        "unhealthy": unhealthy,
+        "ops_last": AuditLog(engine).list(8),
+    }
+
+
+def ops_ai_usage(request: Request):
+    """AI 调用日志：按人/按档的用量聚合 + 最近调用流水。
+    虚拟密钥 alias=dsh-web-<用户>，spend 日志按 token hash 归并。"""
+    name, err = _require_admin(request)
+    if err:
+        return err
+    try:
+        keys = _litellm("GET", "/key/list").json().get("keys") or []
+    except httpx.HTTPError:
+        keys = []
+    alias = {}
+    for k in keys:
+        if not isinstance(k, dict):
+            continue
+        tok = k.get("token") or ""
+        a = (k.get("key_alias") or "").removeprefix("dsh-web-")
+        if a:
+            alias[tok] = a
+    rows = []
+    try:
+        logs = _litellm(
+            "GET", "/spend/logs",
+            ).json()
+        rows = logs if isinstance(logs, list) else logs.get("data") or []
+    except Exception:
+        pass
+    by_user, by_model = {}, {}
+    recent = []
+    for r in rows[-200:]:
+        u = alias.get(r.get("api_key") or "", r.get("api_key") or "?")
+        m = r.get("model") or "?"
+        t = int(r.get("total_tokens") or 0)
+        by_user[u] = by_user.get(u, 0) + t
+        by_model[m] = by_model.get(m, 0) + t
+        recent.append({
+            "user": u, "model": m, "tokens": t,
+            "spend": r.get("spend"), "at": r.get("startTime"),
+        })
+    return {"by_user": by_user, "by_model": by_model,
+            "recent": recent[-50:]}
+
+
+def ops_isc_sync(request: Request):
+    """ISC 同步状态：各落地表的存量 + 最近同步事件（走审计流水）。"""
+    name, err = _require_admin(request)
+    if err:
+        return err
+    tables = {}
+    for tbl in ("isc_users", "isc_departments", "isc_positions",
+                "isc_user_groups"):
+        try:
+            with engine.connect() as conn:
+                n = conn.execute(
+                    text(f"SELECT COUNT(*) FROM {tbl}")).scalar()
+            tables[tbl] = n
+        except Exception:
+            pass
+    from app.foundation import AuditLog
+
+    events = [
+        a for a in AuditLog(engine).list(100)
+        if a.get("action", "").startswith("isc_")][:20]
+    return {"tables": tables, "events": events,
+            "idp": os.environ.get("DSH_IDP", "")}
+
+
 # 同一套路由挂两份：浏览器经 hub 代理走 /services/platform 前缀，
 # 实例直接打容器 http://platform:8000 不带前缀
 for prefix in ("", SERVICE_PATH):
@@ -672,6 +917,23 @@ for prefix in ("", SERVICE_PATH):
     )
     app.add_api_route(
         prefix + "/api/admin/health", ops_health, methods=["GET"]
+    )
+    app.add_api_route(
+        prefix + "/api/admin/model-tiers", ops_model_tiers,
+        methods=["GET"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/model-tiers", ops_set_tier,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/overview", ops_overview, methods=["GET"]
+    )
+    app.add_api_route(
+        prefix + "/api/admin/ai-usage", ops_ai_usage, methods=["GET"]
+    )
+    app.add_api_route(
+        prefix + "/api/admin/isc-sync", ops_isc_sync, methods=["GET"]
     )
 
 
@@ -708,6 +970,9 @@ def _seed_internal_roles():
 
     TaskStore(engine).ensure()
     threading.Thread(target=_task_scheduler, daemon=True).start()
+    # 档位映射重放：网关重启会丢 API 加的部署，按配置中心兜底
+    threading.Thread(
+        target=_apply_tiers_with_retry, daemon=True).start()
 
 # ---- agent 任务调度：到点拉实例 → guardian 跑 headless dsh ----
 # 借鉴社区版（dsh-admin）的定时 agent：任务在 platform-db，执行经

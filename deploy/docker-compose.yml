@@ -17,7 +17,7 @@ services:
       DSH_ACTIVITY_INTERVAL: ${DSH_ACTIVITY_INTERVAL:-300}
       DSH_BROWSER_IDLE_MS: ${DSH_BROWSER_IDLE_MS:-}
       DSH_LLM_GATEWAY_URL: ${DSH_LLM_GATEWAY_URL}
-      DSH_PLUGINS: ${DSH_PLUGINS-dsh-web-sample dsh-web-supervision}
+      DSH_PLUGINS: ${DSH_PLUGINS-dsh-web-sample dsh-web-supervision dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model}
       DSH_PLATFORM_API_TOKEN: ${DSH_PLATFORM_API_TOKEN}
       DSH_SUPERVISION_API_TOKEN: ${DSH_SUPERVISION_API_TOKEN}
       # auth_state（refresh_user 重认证用）加密密钥
@@ -31,6 +31,8 @@ services:
       DSH_PLUGIN_INDEX_URL: ${DSH_PLUGIN_INDEX_URL:-http://platform:8000/plugin-index.json}
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
       LLM_MODELS: ${LLM_MODELS}
+      # 档位元数据：下发给实例的模型清单只有档位，不见真实上游
+      DSH_MODEL_TIERS: ${DSH_MODEL_TIERS:-}
       DSH_INTERNAL_NETWORK: dsh-web-internal
       JUPYTERHUB_API_URL: http://hub:8081/hub/api
     ports:
@@ -61,6 +63,10 @@ services:
       LLM_UPSTREAM_API_KEY: ${LLM_UPSTREAM_API_KEY}
       LLM_UPSTREAM_EXTRA_HEADERS: ${LLM_UPSTREAM_EXTRA_HEADERS:-}
       LLM_MODELS: ${LLM_MODELS}
+      # 档位：按 default 指到池模型；运营改档走管理 API，不走这里
+      DSH_MODEL_TIERS: ${DSH_MODEL_TIERS:-}
+      # 管理 API 加的部署落 litellm-db：改档热更新且重启不丢
+      STORE_MODEL_IN_DB: "True"
       # 原始密码分开传；含特殊字符的密码由 entrypoint 转义后拼进 URI
       LITELLM_DB_PASSWORD: ${LITELLM_DB_PASSWORD}
       LITELLM_DB_DSN: postgresql://litellm@litellm-db:5432/litellm
@@ -119,6 +125,12 @@ services:
       DSH_ISC_RECORDS_URL: ${DSH_ISC_RECORDS_URL:-}
       # 平台内部角色的种子管理员（逗号分隔）
       DSH_PLATFORM_ADMINS: ${DSH_PLATFORM_ADMINS:-}
+      # 模型分档运营：池清单（LLM_MODELS）+ 档位元数据 + 网关管理入口
+      LLM_MODELS: ${LLM_MODELS}
+      DSH_MODEL_TIERS: ${DSH_MODEL_TIERS:-}
+      DSH_MODEL_GATEWAY_URL: http://model-gateway:4000
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      LLM_UPSTREAM_EXTRA_HEADERS: ${LLM_UPSTREAM_EXTRA_HEADERS:-}
     networks:
       - internal
     depends_on:

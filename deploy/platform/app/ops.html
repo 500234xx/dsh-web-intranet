@@ -32,14 +32,35 @@
 <p id="msg"></p>
 <nav>
  <a href="/">返回工作区</a>
+ <a href="#sec-overview">工作台</a>
  <a href="#sec-health">集成状态</a>
  <a href="#sec-instances">实例监控</a>
+ <a href="#sec-models">模型运营</a>
+ <a href="#sec-tasks">任务与钩子</a>
+ <a href="#sec-ai">AI 调用</a>
+ <a href="#sec-isc">ISC 同步</a>
  <a href="#sec-roles">角色与授权</a>
  <a href="#sec-presets">预装规则</a>
  <a href="#sec-services">服务接入</a>
  <a href="#sec-config">配置中心</a>
  <a href="#sec-audit">操作审计</a>
 </nav>
+
+<section id="sec-overview" hidden>
+ <h2>工作台</h2>
+ <div class="cards">
+  <div class="card"><h3>在线实例</h3><p id="ov-inst" style="font-size:24px;margin:0">-</p></div>
+  <div class="card"><h3>注册用户</h3><p id="ov-users" style="font-size:24px;margin:0">-</p></div>
+  <div class="card"><h3>今日任务</h3><p id="ov-tasks" style="font-size:24px;margin:0">-</p></div>
+  <div class="card"><h3>异常服务</h3><p id="ov-health" style="font-size:24px;margin:0">-</p></div>
+ </div>
+ <h3 style="margin:14px 0 6px">最近任务跑记</h3>
+ <table id="ov-runs"><thead><tr><th>任务</th><th>用户</th><th>状态</th><th>时间</th></tr></thead>
+ <tbody></tbody></table>
+ <h3 style="margin:14px 0 6px">最近管理操作</h3>
+ <table id="ov-ops"><thead><tr><th>操作者</th><th>动作</th><th>对象</th><th>时间</th></tr></thead>
+ <tbody></tbody></table>
+</section>
 
 <section id="sec-health" hidden>
  <h2>集成状态 <button id="b-health-refresh" style="font-size:12px">刷新</button></h2>
@@ -116,6 +137,67 @@
  </form>
 </section>
 
+<section id="sec-models" hidden>
+ <h2>模型运营</h2>
+ <p class="muted">用户侧只出三个档位名，背后真实模型由这里映射到模型池。保存即生效，不需要重启。</p>
+ <table id="tiers"><thead><tr><th>档位</th><th>说明</th><th>当前指向</th></tr></thead>
+ <tbody></tbody></table>
+ <div class="form-row"><button id="b-tiers-save">保存档位映射</button><span id="tiers-msg" class="muted"></span></div>
+ <h3 style="margin:14px 0 6px">模型池（部署配置）</h3>
+ <p class="muted">池由部署侧 LLM_MODELS 决定，增减模型找运维。这里只做"档位→池"的映射。</p>
+ <table id="pool"><thead><tr><th>id</th><th>名称</th><th>上游模型</th></tr></thead>
+ <tbody></tbody></table>
+ <p class="muted" style="margin-top:8px">网关当前生效模型：<span id="tiers-live"></span></p>
+</section>
+
+<section id="sec-tasks" hidden>
+ <h2>任务与钩子</h2>
+ <p class="muted">定时/触发式 agent 任务：到点拉起指定用户实例，在里面跑一次对话。webhook 供外部系统推事件入站。</p>
+ <table id="tasks"><thead><tr><th>ID</th><th>用户</th><th>类型</th><th>规则</th><th>提示词</th><th>下次执行</th><th>操作</th></tr></thead>
+ <tbody></tbody></table>
+ <form id="f-task" class="form-row">
+  <input name="username" placeholder="登录名" required>
+  <select name="kind"><option value="interval">每 N 分钟</option><option value="daily">每天</option><option value="once">立即一次</option></select>
+  <input name="spec" placeholder="分钟数 或 HH:MM" style="width:130px">
+  <input name="prompt" placeholder="提示词" style="flex:1;min-width:220px" required>
+  <button>新建任务</button>
+ </form>
+ <h3 style="margin:14px 0 6px">最近跑记</h3>
+ <table id="task-runs"><thead><tr><th>ID</th><th>任务</th><th>用户</th><th>状态</th><th>时间</th><th>输出尾</th></tr></thead>
+ <tbody></tbody></table>
+ <h3 style="margin:14px 0 6px">Webhook 钩子</h3>
+ <table id="hooks"><thead><tr><th>ID</th><th>名称</th><th>用户</th><th>提示词</th></tr></thead>
+ <tbody></tbody></table>
+ <form id="f-hook" class="form-row">
+  <input name="name" placeholder="钩子名" required>
+  <input name="username" placeholder="执行人登录名" required>
+  <input name="prompt" placeholder="提示词" style="flex:1;min-width:220px" required>
+  <button>新建钩子</button>
+ </form>
+ <p id="hook-url" class="muted"></p>
+</section>
+
+<section id="sec-ai" hidden>
+ <h2>AI 调用日志 <button id="b-ai-refresh" style="font-size:12px">刷新</button></h2>
+ <div class="cards">
+  <div class="card" style="flex:2"><h3>按人用量（token）</h3><table id="ai-user"><tbody></tbody></table></div>
+  <div class="card"><h3>按模型/档用量</h3><table id="ai-model"><tbody></tbody></table></div>
+ </div>
+ <h3 style="margin:14px 0 6px">最近调用</h3>
+ <table id="ai-recent"><thead><tr><th>用户</th><th>模型</th><th>token</th><th>时间</th></tr></thead>
+ <tbody></tbody></table>
+</section>
+
+<section id="sec-isc" hidden>
+ <h2>ISC 同步</h2>
+ <p class="muted">身份与组织唯一权威在统一权限（ISC）。平台只收推送、落到内部表。</p>
+ <table id="isc-tables"><thead><tr><th>落地表</th><th>记录数</th></tr></thead>
+ <tbody></tbody></table>
+ <h3 style="margin:14px 0 6px">最近同步事件</h3>
+ <table id="isc-events"><thead><tr><th>操作</th><th>详情</th><th>时间</th></tr></thead>
+ <tbody></tbody></table>
+</section>
+
 <section id="sec-config" hidden>
  <h2>配置中心</h2>
  <p class="muted">实例启动时拉取的运行配置。改完对新启动的实例生效；已在跑的实例重启后生效。</p>
@@ -163,9 +245,17 @@ async function load() {
   $('#link-idp').href = `${BASE}/admin/foundation`;
   $('#link-records').href = `${BASE}/admin/foundation?to=records`;
   $('#sec-health').hidden = !flags.is_admin;
+  $('#sec-overview').hidden = !flags.is_admin;
+  $('#sec-models').hidden = !flags.is_admin;
+  $('#sec-tasks').hidden = !flags.is_admin;
+  $('#sec-ai').hidden = !flags.is_admin;
+  $('#sec-isc').hidden = !flags.is_admin;
   if (flags.can_preset) loadPresets();
   if (flags.can_audit) loadAudit();
-  if (flags.is_admin) { loadInstances(); loadRoles(); loadHealth(); loadConfig(); loadServices(); }
+  if (flags.is_admin) {
+    loadInstances(); loadRoles(); loadHealth(); loadConfig(); loadServices();
+    loadOverview(); loadTiers(); loadTasks(); loadAi(); loadIsc();
+  }
 }
 
 const ROLE_LABELS = {
@@ -337,7 +427,138 @@ document.addEventListener('click', async (e) => {
       : JSON.stringify(r.body));
     loadInstances();
   }
+  if (b.classList.contains('task-del')) {
+    const r = await api('/admin/tasks', { method: 'DELETE',
+      body: JSON.stringify({ id: Number(b.dataset.id) }) });
+    note(r.status === 200, r.status === 200 ? '已停用' : JSON.stringify(r.body));
+    loadTasks();
+  }
 });
+
+const KIND_LABELS = { interval: '每 N 分钟', daily: '每天', once: '一次' };
+const fmt = (s) => String(s || '').slice(0, 19).replace('T', ' ');
+
+async function loadOverview() {
+  const r = await api('/admin/overview');
+  if (r.status !== 200) return;
+  $('#ov-inst').textContent = r.body.instances_running;
+  $('#ov-users').textContent = r.body.users_total;
+  $('#ov-tasks').textContent =
+    `${r.body.tasks_today}${r.body.tasks_failed ? `（失败 ${r.body.tasks_failed}）` : ''}`;
+  $('#ov-health').textContent = (r.body.unhealthy || []).length
+    ? (r.body.unhealthy || []).join('、') : '全部正常';
+  $('#ov-runs tbody').innerHTML = (r.body.last_runs || []).map(x => `<tr>
+    <td>${x.task_id}</td><td>${esc(x.username)}</td>
+    <td>${esc(x.status)}</td><td class="muted">${fmt(x.started_at)}</td></tr>`).join('')
+    || '<tr><td colspan="4" class="muted">还没有跑记</td></tr>';
+  $('#ov-ops tbody').innerHTML = (r.body.ops_last || []).map(e => `<tr>
+    <td>${esc(e.actor)}</td><td>${esc(e.action)}</td><td>${esc(e.target)}</td>
+    <td class="muted">${fmt(e.at)}</td></tr>`).join('')
+    || '<tr><td colspan="4" class="muted">还没有管理操作</td></tr>';
+}
+
+async function loadTiers() {
+  const r = await api('/admin/model-tiers');
+  if (r.status !== 200) return note(false, '模型档位读取失败：' + JSON.stringify(r.body));
+  const poolOpts = (sel) => (r.body.pool || []).map(m =>
+    `<option value="${esc(m.id)}"${m.id === sel ? ' selected' : ''}>${esc(m.name)}（${esc(m.upstream)}）</option>`).join('');
+  $('#tiers tbody').innerHTML = (r.body.tiers || []).map(t => `<tr>
+    <td><b>${esc(t.name)}</b> <span class="muted">${esc(t.id)}</span></td>
+    <td class="muted">窗口 ${esc(String(t.contextWindow ?? '-'))}</td>
+    <td><select class="tier-sel" data-t="${esc(t.id)}">${poolOpts(r.body.mapping[t.id])}</select></td></tr>`).join('')
+    || '<tr><td colspan="3" class="muted">没有档位定义（DSH_MODEL_TIERS）</td></tr>';
+  $('#pool tbody').innerHTML = (r.body.pool || []).map(m => `<tr>
+    <td>${esc(m.id)}</td><td>${esc(m.name)}</td><td class="muted">${esc(m.upstream)}</td></tr>`).join('')
+    || '<tr><td colspan="3" class="muted">模型池为空</td></tr>';
+  $('#tiers-live').textContent = (r.body.live || []).join('、') || '（网关未上报）';
+}
+$('#b-tiers-save').onclick = async () => {
+  const sels = [...document.querySelectorAll('.tier-sel')];
+  let fails = 0;
+  for (const s of sels) {
+    const r = await api('/admin/model-tiers', { method: 'POST',
+      body: JSON.stringify({ tier: s.dataset.t, pool: s.value }) });
+    if (r.status !== 200 || !r.body.ok) {
+      fails++;
+      $('#tiers-msg').textContent = `${s.dataset.t}: ${r.body.error || JSON.stringify(r.body)}`;
+    }
+  }
+  if (!fails) $('#tiers-msg').textContent = '全部保存并热更新到网关';
+  loadTiers();
+};
+
+async function loadTasks() {
+  const r = await api('/admin/tasks');
+  if (r.status !== 200) return note(false, '任务读取失败：' + JSON.stringify(r.body));
+  $('#tasks tbody').innerHTML = (r.body.tasks || []).map(t => `<tr>
+    <td>${t.id}</td><td>${esc(t.username)}</td>
+    <td>${esc(KIND_LABELS[t.kind] || t.kind)}</td><td class="muted">${esc(t.spec || '-')}</td>
+    <td class="muted">${esc((t.prompt || '').slice(0, 40))}</td>
+    <td class="muted">${fmt(t.next_run_at)}</td>
+    <td>${t.enabled ? `<button class="task-del" data-id="${t.id}">停用</button>` : '<span class="muted">已停用</span>'}</td></tr>`).join('')
+    || '<tr><td colspan="7" class="muted">还没有任务</td></tr>';
+  $('#task-runs tbody').innerHTML = (r.body.runs || []).slice(0, 15).map(x => `<tr>
+    <td>${x.id}</td><td>${x.task_id}</td><td>${esc(x.username)}</td>
+    <td>${esc(x.status)}</td><td class="muted">${fmt(x.started_at)}</td>
+    <td class="muted">${esc((x.output_tail || '').slice(0, 60))}</td></tr>`).join('')
+    || '<tr><td colspan="6" class="muted">还没有跑记</td></tr>';
+  const h = await api('/admin/hooks');
+  if (h.status === 200)
+    $('#hooks tbody').innerHTML = (h.body.hooks || []).map(k => `<tr>
+      <td>${k.id}</td><td>${esc(k.name)}</td><td>${esc(k.username)}</td>
+      <td class="muted">${esc((k.prompt || '').slice(0, 50))}</td></tr>`).join('')
+      || '<tr><td colspan="4" class="muted">还没有钩子</td></tr>';
+}
+$('#f-task').onsubmit = async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const r = await api('/tasks', { method: 'POST', body: JSON.stringify({
+    username: f.username.value, kind: f.kind.value,
+    spec: f.spec.value, prompt: f.prompt.value }) });
+  note(r.status === 200 && r.body.ok,
+       r.status === 200 && r.body.ok ? '已建任务' : JSON.stringify(r.body));
+  if (r.status === 200 && r.body.ok) { f.reset(); loadTasks(); }
+};
+$('#f-hook').onsubmit = async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const r = await api('/admin/hooks', { method: 'POST', body: JSON.stringify({
+    name: f.name.value, username: f.username.value, prompt: f.prompt.value }) });
+  if (r.status === 200 && r.body.ok) {
+    $('#hook-url').textContent = `调用地址（仅此一次展示令牌）：${location.origin}${r.body.url}`;
+    f.reset(); loadTasks();
+  } else note(false, JSON.stringify(r.body));
+};
+
+async function loadAi() {
+  const r = await api('/admin/ai-usage');
+  if (r.status !== 200) return note(false, '用量读取失败：' + JSON.stringify(r.body));
+  const rows = (o) => Object.entries(o || {})
+    .sort((a, b) => b[1] - a[1])
+    .map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v}</td></tr>`).join('')
+    || '<tr><td class="muted">暂无用量</td></tr>';
+  $('#ai-user tbody').innerHTML = rows(r.body.by_user);
+  $('#ai-model tbody').innerHTML = rows(r.body.by_model);
+  $('#ai-recent tbody').innerHTML = (r.body.recent || []).reverse().map(x => `<tr>
+    <td>${esc(x.user)}</td><td>${esc(x.model)}</td><td>${x.tokens}</td>
+    <td class="muted">${fmt(x.at)}</td></tr>`).join('')
+    || '<tr><td colspan="4" class="muted">还没有调用记录</td></tr>';
+}
+$('#b-ai-refresh').onclick = loadAi;
+
+async function loadIsc() {
+  const r = await api('/admin/isc-sync');
+  if (r.status !== 200) return note(false, 'ISC 状态读取失败：' + JSON.stringify(r.body));
+  $('#isc-tables tbody').innerHTML = Object.entries(r.body.tables || {}).map(([k, v]) =>
+    `<tr><td>${esc(k)}</td><td>${v}</td></tr>`).join('')
+    || '<tr><td colspan="2" class="muted">还没有落地数据' +
+     `${r.body.idp ? '' : '（当前非 ISC 模式）'}</td></tr>`;
+  $('#isc-events tbody').innerHTML = (r.body.events || []).map(e => `<tr>
+    <td>${esc(e.action)}</td>
+    <td class="muted">${esc(JSON.stringify(e.detail || {}).slice(0, 100))}</td>
+    <td class="muted">${fmt(e.at)}</td></tr>`).join('')
+    || '<tr><td colspan="3" class="muted">还没有同步事件</td></tr>';
+}
 load();
 </script>
 </body>

@@ -165,6 +165,11 @@ def stack():
             "LLM_UPSTREAM_API_KEY=fake-upstream-key-for-tests\n"
             'LLM_MODELS=[{"id":"intranet-chat","name":"内网对话模型",'
             '"upstream":"fake-chat","contextWindow":200000}]\n'
+            'DSH_MODEL_TIERS=[{"id":"dsh-deep","name":"深思",'
+            '"default":"intranet-chat","contextWindow":200000},'
+            '{"id":"dsh-std","name":"标准","default":"intranet-chat",'
+            '"contextWindow":200000},{"id":"dsh-fast","name":"疾速",'
+            '"default":"intranet-chat","contextWindow":200000}]\n'
             # 测试栈开 _cycle/_seed 钩子（生产不设；S3+ 用例拨期/补种）
             "DSH_SUPERVISION_TEST_HOOKS=1\n"
         )

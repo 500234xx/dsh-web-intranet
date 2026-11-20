@@ -12,9 +12,14 @@ _NAME = re.compile(r"^(?:@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*$")
 
 
 def _display(document: dict, versions: dict) -> tuple:
-    """包上的 dsh.title 作为发现页标题，description 作为简介。"""
+    """包上的 dsh.title 作为发现页标题，description 作为简介。
+
+    一并读出统一市场的 `dsh.kind`（plugin/skill/mcp/suite，缺省 plugin）
+    和 mcp 包的 `dsh.mcp` 连接规格。"""
     title = ""
     description = document.get("description") if isinstance(document.get("description"), str) else ""
+    kind = "plugin"
+    mcp = None
     for meta in versions.values():
         if not isinstance(meta, dict):
             continue
@@ -25,7 +30,13 @@ def _display(document: dict, versions: dict) -> tuple:
         described = meta.get("description")
         if isinstance(described, str) and described.strip():
             description = described.strip()
-    return title, description.strip() if isinstance(description, str) else ""
+        k = dsh.get("kind")
+        if isinstance(k, str) and k in ("plugin", "skill", "mcp", "suite"):
+            kind = k
+        spec = dsh.get("mcp")
+        if isinstance(spec, dict) and spec:
+            mcp = spec
+    return title, description.strip() if isinstance(description, str) else "", kind, mcp
 
 
 def _timestamp(value) -> int:
@@ -71,17 +82,22 @@ def build_market_index(documents: list, registry: str) -> dict:
             entries.append(entry)
         if not entries:
             continue
-        title, description = _display(document, versions)
-        plugins.append({
+        title, description, kind, mcp = _display(document, versions)
+        item = {
             "name": name,
             "title": title or name,
             "description": description or name,
+            "kind": kind,
             "versions": entries,
-        })
+        }
+        if mcp:
+            item["mcp"] = mcp
+        plugins.append(item)
     plugins.sort(key=lambda item: item["name"])
     return {
         "format": 1,
-        "title": "内网插件",
-        "description": "内网 npm 源里可以安装的插件",
+        "title": "内网市场",
+        "description": "内网 npm 源里可以安装的插件、技能与 MCP 服务",
+        "kinds": ["plugin", "skill", "mcp", "suite"],
         "plugins": plugins,
     }

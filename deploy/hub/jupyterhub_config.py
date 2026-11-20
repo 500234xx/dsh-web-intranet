@@ -24,6 +24,17 @@ INTERNAL_NETWORK = os.environ["DSH_INTERNAL_NETWORK"]
 LLM_GATEWAY_URL = os.environ["DSH_LLM_GATEWAY_URL"].rstrip("/")
 LLM_MASTER_KEY = os.environ["LITELLM_MASTER_KEY"]
 LLM_MODELS = os.environ["LLM_MODELS"]
+# 档位清单：实例模型菜单只出这些，真实上游由运营后台在网关侧映射
+DSH_MODEL_TIERS = os.environ.get("DSH_MODEL_TIERS", "")
+try:
+    _tiers = [
+        {"id": t["id"], "name": t.get("name", t["id"]),
+         "contextWindow": t.get("contextWindow", 200000)}
+        for t in json.loads(DSH_MODEL_TIERS) if isinstance(t, dict)
+        and t.get("id")]
+except ValueError:
+    _tiers = []
+DSH_MODEL_LIST = json.dumps(_tiers) if _tiers else LLM_MODELS
 # 平台后端（P1）：注册为 service 经 /services/platform 代理；
 # 实例在内网直连 http://platform:8000 并用 JUPYTERHUB_API_TOKEN 自证
 PLATFORM_API_TOKEN = os.environ["DSH_PLATFORM_API_TOKEN"]
@@ -324,14 +335,14 @@ c.DockerSpawner.extra_host_config = {"cap_add": ["NET_ADMIN"]}
 c.DockerSpawner.environment = {
     "DSH_PUBLIC_ORIGIN": PUBLIC_ORIGIN,
     "DSH_MODEL_BASE_URL": LLM_GATEWAY_URL,
-    "DSH_MODEL_LIST": LLM_MODELS,
+    "DSH_MODEL_LIST": DSH_MODEL_LIST,
     # 平台后端内网地址（实例直连并用自身令牌自证身份）
     "DSH_PLATFORM_URL": PLATFORM_INTERNAL_URL,
     # 已注册服务的地址表：实例用它放行 internal + 插件发现端点
     "DSH_SERVICE_URLS": json.dumps(DSH_SERVICE_URLS, ensure_ascii=False),
     "DSH_SUPERVISION_URL": SUPERVISION_INTERNAL_URL,
     # 预装插件名单（空格分隔，对应镜像 /opt/dsh-plugins 下的目录名）
-    "DSH_PLUGINS": os.environ.get("DSH_PLUGINS", "dsh-web-sample dsh-web-supervision"),
+    "DSH_PLUGINS": os.environ.get("DSH_PLUGINS", "dsh-web-sample dsh-web-supervision dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model"),
     "DSH_PLUGIN_INDEX_URL": os.environ.get("DSH_PLUGIN_INDEX_URL", ""),
     # 浏览器画面栈无连接闲置多久自动停（ms），空串=gate 内默认 15min，0=不回收
     "DSH_BROWSER_IDLE_MS": os.environ.get("DSH_BROWSER_IDLE_MS", ""),
