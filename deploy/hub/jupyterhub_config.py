@@ -69,6 +69,8 @@ if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
         f"{ISC_PUBLIC}/isc_sso/logout"
     )
     c.IscAuthenticator.allow_all = True
+    # 跳过 hub 的「Sign in with…」中间页：/hub/login 直接跳 ISC 登录页
+    c.IscAuthenticator.auto_login = True
     # 组名经 /api/idp/user_groups 拿（同步表 + 平台自有授权表）
     c.IscAuthenticator.manage_groups = True
 else:
