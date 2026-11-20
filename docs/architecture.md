@@ -105,6 +105,43 @@ syncBizRoleOfUser 等），权限平台调它们同步身份授权数据；
 原报文形态。剩一件事：接入时按对方实际给的通道接 SOAP
 终结点或 REST 拉取——记录字段零翻译 |
 
+#### 切换操作步骤
+
+1. **填配置**。`deploy/.env` 加（值来自权限平台方颁发）：
+   ```
+   DSH_IDP=isc
+   DSH_ISC_BASE=http://<isc 内网地址>          # hub 容器内访问
+   DSH_ISC_PUBLIC_BASE=http://<isc 对外地址>   # 浏览器访问
+   DSH_ISC_CLIENT_ID=<颁发>
+   DSH_ISC_CLIENT_SECRET=<颁发>
+   DSH_ISC_ADMIN_URL=<ISC 管理界面地址>
+   ```
+   同时注释掉 `DSH_OIDC_*` 四项（ISC 分支优先，留着只是死配置）。
+2. **给权限平台方报回调地址**：`http://<内网正式入口>/hub/oauth_callback`，
+   进他们的 redirect_uri 白名单。地址定了就别改。
+3. **重启**：`cd deploy && docker compose up -d hub platform`。
+   hub 起 `IscAuthenticator`；platform 的 `identity` 切 ISC 实现。
+4. **仿真联调期先手工挂组**（同步链路没通时也能登录验证）：
+   `DSH_ISC_USER_GROUPS={"<iscAdCode>":["platform-admin"]}`。
+5. **通同步**：权限平台方的推送打到
+   `POST /api/idp/sync`（`Authorization: token $DSH_PLATFORM_API_TOKEN`），
+   载荷 `{"op": "syncUser", "records": […]}` 照手册报文原样。
+   对方只能推 SOAP 就在边缘加个 WSDL 终结点翻成这个 HTTP 调用；
+   走 REST 拉取就写个定时拉取的薄脚本。记录字段零翻译。
+6. **填角色映射**：`DSH_ISC_ROLE_MAP={"<ISC业务角色名>":"platform-admin", …}`，
+   对照 ISC 侧建好的业务角色逐个映射内部四角色
+   （platform-admin / presets / audit-reader / plugin-publisher）。
+7. **验证**：浏览器登录走 ISC → 进工作区；
+   `GET /api/idp/user_groups/<iscAdCode>`（服务令牌）应吐出
+   `company|/dept|` 等组名；`/services/platform/ops` 门户显示
+   「ISC 统一权限」且各入口指向 ISC 地址。
+8. **正式切换后删 Casdoor**（演练期短暂双轨，上线即删）：
+   `docker compose stop casdoor && docker compose rm casdoor`，
+   删 `casdoor-data` 卷；hub 库里清本地账号
+   （`jupyterhub` sqlite/postgres 的 users 表）；
+   compose/`.env` 里 Casdoor 服务和 `DSH_CASDOOR_*`、`DSH_OIDC_*`
+   变量一并移除。
+
 ## 业务架构
 
 ```mermaid
