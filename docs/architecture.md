@@ -80,8 +80,15 @@ flowchart TB
 | Casdoor `plugin\|`/`rule\|` 组名语法 | Casdoor 特产，随其退役；ISC 预装全走库表 |
 | 审计镜像 | 钩子保留，改投 ISC 统一审计或停用 |
 | 登出 | 联动 `isc_sso/logout`（`identity.logout_url` 已留接缝） |
-| Casdoor 本体 | **不删，降级为仿真/兜底 IdP**：ISC 接入要走申请+仿真
-测试，期间 Casdoor 继续当本地仿真环境，双轨可切 |
+| Casdoor 本体 | **上线即删**（下线容器+清数据卷+清 hub 本地账号）。
+统一权限平台的目的就是消灭自建账号，留着是绕过统一认证
+的暗道。只在 ISC 接入演练期（申请单+仿真联调阶段）暂时
+双轨，切完即下线 |
+| 组织/角色数据 | ISC 是"平台推"模型：应用暴露 webservices
+端点（syncUser/syncBizOrganization/syncBizRole/
+syncBizRoleOfUser 等），权限平台调它们同步身份授权数据；
+也有 REST 拉取接口。platform 届时加同步接收端点+组织/角色
+落地表，profile 从落地表解析 dept_path/company/level |
 
 ## 业务架构
 
