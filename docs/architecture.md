@@ -70,19 +70,15 @@ flowchart TB
   `IS_DELETED` 标删、`UPDATE_DATE` 乱序丢弃、按用户全量
   语义全照手册。读侧 `groups_of` 把落地数据翻译成
   `company|/dept|/level|` 组名契约，`profile_from_groups`/
-  预装链路零改动；ISC 业务角色名**原样透传为组名**——
-  对方建角色时直接用内部名（platform-admin 等）即零映射
-  自动接上，名字不一致才用 `DSH_ISC_ROLE_MAP` 补对照。
-  hub 登录时经 `GET /api/idp/user_groups/{username}`
-  （服务令牌）拿组名做角色绑定。
+  预装链路零改动。hub 登录时经 `GET /api/idp/user_groups/
+  {username}`（服务令牌）拿组名做角色绑定。
 - **权限模型**：ISC 只给身份（人、组织树），**不替 DSH 建
-  角色**。"谁在 DSH 里是什么角色"是平台自己的数据：
-  `platform_user_roles` 表 + /ops「内部角色分配」界面维护，
-  组名直吐进契约（platform-admin 等），hub 的
+  角色**——ISC 推来的业务角色同步照样落 `isc_*` 表存档，
+  但**不参与授权**。"谁在 DSH 里是什么角色"是平台自己的
+  数据：`platform_user_roles` 表 + /ops「内部角色分配」界面
+  维护，组名直吐进契约（platform-admin 等），hub 经
   `GET /api/idp/user_groups` 拿到后照旧绑角色。
-  种子管理员走 `DSH_PLATFORM_ADMINS` env。若 ISC 后来真推
-  业务角色也兼容：原名透传为组名 + `DSH_ISC_ROLE_MAP`
-  异名对照。过渡期 `DSH_ISC_USER_GROUPS` 手工挂组可兜底。
+  种子管理员走 `DSH_PLATFORM_ADMINS` env。
 - **接入手续**：先填接入申请单 → 权限平台管理员注册应用 →
   颁发 client_id/密钥/加密 key/签名 key + redirect_uri 白名单。
   **正式试用前要定好内网正式入口 URL**，注册后改地址要走变更。
@@ -125,22 +121,20 @@ syncBizRoleOfUser 等），权限平台调它们同步身份授权数据；
    进他们的 redirect_uri 白名单。地址定了就别改。
 3. **重启**：`cd deploy && docker compose up -d hub platform`。
    hub 起 `IscAuthenticator`；platform 的 `identity` 切 ISC 实现。
-4. **仿真联调期先手工挂组**（同步链路没通时也能登录验证）：
-   `DSH_ISC_USER_GROUPS={"<iscAdCode>":["platform-admin"]}`。
-5. **通同步**：权限平台方的推送打到
+4. **通同步**：权限平台方的推送打到
    `POST /api/idp/sync`（`Authorization: token $DSH_PLATFORM_API_TOKEN`），
    载荷 `{"op": "syncUser", "records": […]}` 照手册报文原样。
    对方只能推 SOAP 就在边缘加个 WSDL 终结点翻成这个 HTTP 调用；
    走 REST 拉取就写个定时拉取的薄脚本。记录字段零翻译。
-6. **分配角色**：`DSH_PLATFORM_ADMINS=<种子管理员用户名>` 重启后
+5. **分配角色**：`DSH_PLATFORM_ADMINS=<种子管理员用户名>` 重启后
    该用户进 `/ops` → 「内部角色分配」给其他人授权
    （platform-admin / presets / audit-reader / plugin-publisher）。
    角色分配是平台自己的数据，不依赖 ISC 推角色。
-7. **验证**：浏览器登录走 ISC → 进工作区；
+6. **验证**：浏览器登录走 ISC → 进工作区；
    `GET /api/idp/user_groups/<iscAdCode>`（服务令牌）应吐出
    `company|/dept|` 等组名；`/services/platform/ops` 门户显示
    「ISC 统一权限」且各入口指向 ISC 地址。
-8. **正式切换后删 Casdoor**（演练期短暂双轨，上线即删）：
+7. **正式切换后删 Casdoor**（演练期短暂双轨，上线即删）：
    `docker compose stop casdoor && docker compose rm casdoor`，
    删 `casdoor-data` 卷；hub 库里清本地账号
    （`jupyterhub` sqlite/postgres 的 users 表）；

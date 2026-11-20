@@ -11,14 +11,13 @@
 username = iscAdCode（登录账号）；name 是显示名，不进 username
 ——用户数据卷按 username 命名，改名不换卷。
 
-ISC profile 不带分组。过渡期用 ``user_groups`` 配置把 iscAdCode
-映射到平台分组名（platform-admin、dept|…、plugin|… 同 Casdoor
-组名契约）；正式接入后业务角色由平台侧同步顶替。
+ISC profile 不带分组：登录时 hub 调平台的
+``/api/idp/user_groups`` 拿组名（同步落地表 + 自有授权表
+已翻成组名契约）。
 """
 
 from oauthenticator.oauth2 import OAuthCallbackHandler, OAuthenticator
 from tornado import web
-from traitlets import Dict
 
 
 class IscCallbackHandler(OAuthCallbackHandler):
@@ -37,13 +36,6 @@ class IscAuthenticator(OAuthenticator):
 
     callback_handler = IscCallbackHandler
     login_service = "ISC_SSO"
-
-    # 过渡期的分组映射：{iscAdCode: ["platform-admin", "dept|…", ...]}
-    # 正式接入后由业务角色同步顶替（platform 侧 /api/idp/sync）。
-    user_groups = Dict(
-        config=True,
-        help="iscAdCode → 组名列表（platform-admin/dept|/plugin| 契约）",
-    )
 
     def build_access_tokens_request_params(self, handler, data=None):
         ticket = handler.get_argument("code", "") or handler.get_argument(
@@ -71,12 +63,9 @@ class IscAuthenticator(OAuthenticator):
     async def token_to_user(self, token_info):
         user_info = await super().token_to_user(token_info)
         name = self.user_info_to_username(user_info)
-        # ISC profile 不带分组：优先问平台的同步落地表
-        # （/api/idp/user_groups，ISC 推送已翻译成组名契约）；
-        # 够不着时退回 user_groups 手工映射（仿真联调用）
-        groups = await self._platform_groups(name)
-        groups += self.user_groups.get(name, [])
-        user_info["groups"] = list(dict.fromkeys(groups))
+        # ISC profile 不带分组：问平台的同步落地表 + 自有授权表
+        # （/api/idp/user_groups 已翻译成组名契约）
+        user_info["groups"] = await self._platform_groups(name)
         return user_info
 
     async def _platform_groups(self, username: str) -> list:

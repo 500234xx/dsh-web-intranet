@@ -479,9 +479,8 @@ class IscSyncStore:
       来一批就替换该用户的那部分
 
     读侧 groups_of 把落地数据翻译成组名契约（company|/dept|/
-    level|）+ 业务角色名透传成组名（ISC 名与内部名相同时零
-    映射自动接上；不一致时 DSH_ISC_ROLE_MAP 补对照），
-    预装链路零改动。
+    level|），预装链路零改动。授权不走这条：内部角色是平台
+    自己的 platform_user_roles。
     """
 
     # ISC webservices 操作名 → 本 store 的处理方法名
@@ -742,17 +741,13 @@ class IscSyncStore:
         names.reverse()
         return names
 
-    def groups_of(self, login_name: str, role_map=None) -> list:
+    def groups_of(self, login_name: str) -> list:
         """ISC 落地数据翻译成组名契约。
 
-        - company|根组织名、dept|组织路径（沿用 Casdoor 时代契约）
-        - level|岗位名（ISC UserType.POSITION_NAME，ISC 没有"层级"
-          维度，岗位是最接近的语义字段）
-        - 业务角色 → 原名原样透传为组名（ISC 角色若直接用内部名
-          建，零映射自动接上）；role_map（DSH_ISC_ROLE_MAP）
-          只在 ISC 名与内部名不一致时追加映射名
+        只出身份/组织信息——company|根组织名、dept|组织路径、
+        level|岗位名（POSITION_NAME）。授权不在 ISC 那边：
+        "谁在 DSH 里是什么角色"是平台自己的 platform_user_roles。
         """
-        role_map = role_map or {}
         groups = []
         with self.engine.connect() as conn:
             user = conn.execute(
@@ -771,31 +766,4 @@ class IscSyncStore:
                         groups.append("dept|" + "|".join(path))
             if user.position_name:
                 groups.append("level|" + user.position_name)
-            # 业务角色：直挂的 + 经组织角色间接挂的，都翻成 bizrole 名
-            names = [
-                r.bizrole_name for r in conn.execute(text(
-                    "SELECT DISTINCT r.bizrole_name"
-                    " FROM isc_user_bizroles ub"
-                    " JOIN isc_bizroles r ON r.bizrole_id=ub.bizrole_id"
-                    "   AND r.is_deleted=0"
-                    " WHERE ub.user_id=:u"
-                ), {"u": user.user_id})
-            ]
-            names += [
-                r.bizrole_name for r in conn.execute(text(
-                    "SELECT DISTINCT r.bizrole_name"
-                    " FROM isc_user_bizorgroles uo"
-                    " JOIN isc_bizorgroles o"
-                    "   ON o.bizorgrole_id=uo.bizorgrole_id"
-                    "   AND o.is_deleted=0"
-                    " JOIN isc_bizroles r ON r.bizrole_id=o.bizrole_id"
-                    "   AND r.is_deleted=0"
-                    " WHERE uo.user_id=:u"
-                ), {"u": user.user_id})
-            ]
-            for name in dict.fromkeys(names):
-                groups.append(name)
-                mapped = role_map.get(name)
-                if mapped:
-                    groups.append(mapped)
         return groups

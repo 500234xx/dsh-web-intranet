@@ -63,8 +63,6 @@ def _group_names(auth_state):
 if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
     # ISC 统一权限平台：OAuth2 变种三步（ticket→accessToken→profile），
     # 见 deploy/hub/isc_auth.py 和 docs/architecture.md 的切换路线
-    import json as _json
-
     from isc_auth import IscAuthenticator
 
     ISC_BASE = os.environ["DSH_ISC_BASE"].rstrip("/")
@@ -93,11 +91,8 @@ if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
         f"{ISC_PUBLIC}/isc_sso/logout"
     )
     c.IscAuthenticator.allow_all = True
-    # 过渡期映射：DSH_ISC_USER_GROUPS={"iscAdCode": ["platform-admin", ...]}
+    # 组名经 /api/idp/user_groups 拿（同步表 + 平台自有授权表）
     c.IscAuthenticator.manage_groups = True
-    c.IscAuthenticator.user_groups = _json.loads(
-        os.environ.get("DSH_ISC_USER_GROUPS", "{}")
-    )
 elif OIDC_ISSUER:
     from oauthenticator.oidc import OIDCOAuthenticator
     from urllib.parse import urlsplit, urlunsplit

@@ -207,7 +207,8 @@ def test_isc_sync_groups_feed_the_preset_contract():
     from sqlalchemy import text as _t  # noqa: F401  # noqa
     from app.foundation import IscSyncStore, preset_matches
 
-    store = IscSyncStore(_isc_engine())
+    engine = _isc_engine()
+    store = IscSyncStore(engine)
     store.apply("syncBizOrganization", [
         {"BIZORG_ID": "o1", "BIZORG_NAME": "试用公司",
          "PARENT_BIZORG_ID": "", "UPDATE_DATE": "2026-01-01"},
@@ -221,22 +222,19 @@ def test_isc_sync_groups_feed_the_preset_contract():
         {"USER_ID": "u2", "LOGIN_NAME": "gone", "BIZORG_ID": "o2",
          "IS_DELETED": "1", "UPDATE_DATE": "2026-01-01"},
     ])
-    store.apply("syncBizRole", [
-        {"BIZROLE_ID": "r1", "BIZROLE_NAME": "平台管理员",
-         "UPDATE_DATE": "2026-01-01"},
-    ])
-    store.apply("syncBizRoleOfUser", [
-        {"USER_ID": "u1", "BIZROLE_ID": "r1",
-         "UPDATE_DATE": "2026-01-01"},
-    ])
-
-    role_map = {"平台管理员": "platform-admin"}
-    groups = store.groups_of("yewu1", role_map)
+    groups = store.groups_of("yewu1")
     assert "company|试用公司" in groups
     assert "dept|试用公司|业务一部" in groups
     assert "level|业务员" in groups
-    assert "platform-admin" in groups
-    assert store.groups_of("gone", role_map) == []
+    assert store.groups_of("gone") == []
+
+    # 授权不走 ISC：内部角色是平台自己的 RoleStore
+    from app.foundation import RoleStore
+
+    roles = RoleStore(engine)
+    roles.ensure()
+    roles.grant("yewu1", "platform-admin")
+    assert roles.roles_of("yewu1") == ["platform-admin"]
 
     # 组名流回 profile_from_groups / preset_matches 契约不变
     profile = profile_from_groups("yewu1", groups)
@@ -250,14 +248,7 @@ def test_isc_sync_groups_feed_the_preset_contract():
         {"USER_ID": "u1", "LOGIN_NAME": "yewu1", "BIZORG_ID": "o1",
          "UPDATE_DATE": "2025-01-01"},
     ])
-    assert "dept|试用公司|业务一部" in store.groups_of("yewu1", role_map)
-
-    # 按用户全量：bizrole 重推只有删后剩下的
-    store.apply("syncBizRoleOfUser", [
-        {"USER_ID": "u1", "BIZROLE_ID": "r2",
-         "UPDATE_DATE": "2026-02-01"},
-    ])
-    assert "platform-admin" not in store.groups_of("yewu1", role_map)
+    assert "dept|试用公司|业务一部" in store.groups_of("yewu1")
 
 
 def test_audit_log_appends_and_has_no_delete():
