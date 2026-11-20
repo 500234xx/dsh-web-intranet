@@ -36,6 +36,7 @@
  <a href="#sec-instances">实例监控</a>
  <a href="#sec-roles">角色与授权</a>
  <a href="#sec-presets">预装规则</a>
+ <a href="#sec-services">服务接入</a>
  <a href="#sec-config">配置中心</a>
  <a href="#sec-audit">操作审计</a>
 </nav>
@@ -101,6 +102,20 @@
  </form>
 </section>
 
+<section id="sec-services" hidden>
+ <h2>服务接入</h2>
+ <p class="muted">场景服务的接入登记处。注册后：hub 重启完成代理和令牌接线，实例下次启动自动放行。令牌只在注册时给一次。</p>
+ <table id="services"><thead><tr><th>服务</th><th>内网地址</th><th>健康路径</th><th>状态</th><th>操作</th></tr></thead>
+ <tbody></tbody></table>
+ <form id="f-service">
+  <div class="form-row">
+   <label>服务名 <input name="name" placeholder="supervision" required pattern="[a-z0-9][a-z0-9-]*"></label>
+   <label>内网地址 <input name="url" placeholder="http://supervision:8000" required></label>
+   <button>注册</button>
+  </div>
+ </form>
+</section>
+
 <section id="sec-config" hidden>
  <h2>配置中心</h2>
  <p class="muted">实例启动时拉取的运行配置。改完对新启动的实例生效；已在跑的实例重启后生效。</p>
@@ -150,7 +165,7 @@ async function load() {
   $('#sec-health').hidden = !flags.is_admin;
   if (flags.can_preset) loadPresets();
   if (flags.can_audit) loadAudit();
-  if (flags.is_admin) { loadInstances(); loadRoles(); loadHealth(); loadConfig(); }
+  if (flags.is_admin) { loadInstances(); loadRoles(); loadHealth(); loadConfig(); loadServices(); }
 }
 
 const ROLE_LABELS = {
@@ -233,6 +248,34 @@ $('#f-preset').onsubmit = async (e) => {
   if (r.status < 400) { f.reset(); loadPresets(); }
 };
 
+async function loadServices() {
+  const r = await api('/admin/services');
+  if (r.status !== 200) return note(false, '服务名单读取失败：' + JSON.stringify(r.body));
+  $('#sec-services').hidden = false;
+  $('#services tbody').innerHTML = (r.body.services || []).map(s => `<tr>
+    <td>${esc(s.name)}</td>
+    <td class="muted">${esc(s.url)}</td>
+    <td class="muted">${esc(s.healthz)}</td>
+    <td>${s.enabled ? '接入中' : '<span class="err">已停用</span>'}</td>
+    <td><button class="svc-del" data-n="${esc(s.name)}">注销</button></td></tr>`).join('')
+    || '<tr><td colspan="5" class="muted">没有已接入的服务</td></tr>';
+}
+
+$('#f-service').onsubmit = async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const r = await api('/admin/services', { method: 'POST', body: JSON.stringify({
+    name: f.name.value, url: f.url.value }) });
+  if (r.status === 200) {
+    const t = r.body.service && r.body.service.token;
+    note(true, `已注册 ${f.name.value}。令牌（只显示这一次）：${t}`);
+    f.reset();
+    loadServices();
+  } else {
+    note(false, JSON.stringify(r.body));
+  }
+};
+
 async function loadConfig() {
   const r = await api('/admin/config');
   if (r.status !== 200) return note(false, '配置读取失败：' + JSON.stringify(r.body));
@@ -278,6 +321,13 @@ document.addEventListener('click', async (e) => {
     const r = await api('/admin/config', { method: 'PUT',
       body: JSON.stringify({ key: k, value: input ? input.value : '' }) });
     note(r.status === 200, r.status === 200 ? `已保存 ${k}` : JSON.stringify(r.body));
+  }
+  if (b.classList.contains('svc-del')) {
+    if (!confirm(`注销服务 ${b.dataset.n}？其令牌立即失效，hub 重启后摘除代理。`)) return;
+    const r = await api(`/admin/services/${encodeURIComponent(b.dataset.n)}`,
+      { method: 'DELETE' });
+    note(r.status === 200, r.status === 200 ? '已注销' : JSON.stringify(r.body));
+    loadServices();
   }
   if (b.classList.contains('inst-stop')) {
     if (!confirm(`停止 ${b.dataset.u} 的实例？其未保存的会话将断开。`)) return;

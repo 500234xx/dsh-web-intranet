@@ -20,6 +20,7 @@ from app.foundation import (
     IscSyncStore,
     PresetStore,
     RoleStore,
+    ServiceStore,
     access,
     profile_from_groups,
     usernames_from_import,
@@ -40,6 +41,7 @@ def register_foundation(
     idp_sync = IscSyncStore(engine)
     roles = RoleStore(engine)
     config = ConfigStore(engine)
+    services = ServiceStore(engine)
 
     def _json_error(status, message):
         return JSONResponse({"error": message}, status_code=status)
@@ -329,6 +331,59 @@ def register_foundation(
                      {"value": value})
         return {"ok": True, "value": value}
 
+    async def list_services(request: Request):
+        """服务接入名单：实例拿它放行 internal（不含令牌）。"""
+        if _service(request):
+            return {"services": services.list()}
+        name, source = identify(request)
+        if not name or source != "instance":
+            return _json_error(403, "forbidden")
+        return {"services": services.list()}
+
+    async def get_service_registry(request: Request):
+        """hub 启动时拉取的服务接线表（含 api_token）。服务令牌专用。"""
+        if not _service(request):
+            return _json_error(403, "service token required")
+        return {"services": services.list(with_token=True)}
+
+    async def admin_list_services(request: Request):
+        name, err = _guard_admin(request)
+        if err:
+            return err
+        return {"services": services.list()}
+
+    async def admin_register_service(request: Request):
+        name, err = _guard_admin(request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            return _json_error(400, "bad json")
+        try:
+            svc = services.register(
+                name,
+                str((body or {}).get("name") or ""),
+                str((body or {}).get("url") or ""),
+                healthz=str((body or {}).get("healthz") or "/healthz"),
+            )
+        except ValueError as exc:
+            return _json_error(400, str(exc))
+        audit.record(name, "service_register", svc["name"],
+                     {"url": svc["url"]})
+        # 令牌只在这里给一次：管理员拿去配服务容器 env；
+        # hub 自己从注册表读，不需要管理员再手抄。
+        return {"ok": True, "service": svc}
+
+    async def admin_revoke_service(svc_name: str, request: Request):
+        name, err = _guard_admin(request)
+        if err:
+            return err
+        if not services.revoke(svc_name):
+            return _json_error(404, "not found")
+        audit.record(name, "service_revoke", svc_name, {})
+        return {"ok": True}
+
     async def revoke_role(request: Request):
         name, err = _guard_admin(request)
         if err:
@@ -392,6 +447,27 @@ def register_foundation(
     )
     app.add_api_route(
         prefix + "/api/admin/config", put_admin_config, methods=["PUT"]
+    )
+    app.add_api_route(
+        prefix + "/api/services", list_services, methods=["GET"]
+    )
+    app.add_api_route(
+        prefix + "/api/services/registry",
+        get_service_registry,
+        methods=["GET"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/services", admin_list_services, methods=["GET"]
+    )
+    app.add_api_route(
+        prefix + "/api/admin/services",
+        admin_register_service,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/services/{svc_name}",
+        admin_revoke_service,
+        methods=["DELETE"],
     )
     app.add_api_route(prefix + "/api/idp/sync", post_idp_sync, methods=["POST"])
     app.add_api_route(

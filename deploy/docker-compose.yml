@@ -107,6 +107,9 @@ services:
       DSH_PLATFORM_DB_DSN: postgresql+psycopg2://platform@platform-db:5432/platform
       DSH_PLATFORM_DB_PASSWORD: ${DSH_PLATFORM_DB_PASSWORD}
       DSH_NPM_REGISTRY: http://verdaccio:4873
+      # 服务接入表播种：supervision 是第一个注册户
+      DSH_SUPERVISION_URL: http://supervision:8000
+      DSH_SUPERVISION_API_TOKEN: ${DSH_SUPERVISION_API_TOKEN}
       # ISC 统一权限：identity 分发 + 同步落地表的角色映射
       DSH_IDP: ${DSH_IDP:-}
       DSH_ISC_BASE: ${DSH_ISC_BASE:-}

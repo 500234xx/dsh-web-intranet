@@ -111,6 +111,11 @@ ISC 不替 DSH 建角色。
   （走 hub `DELETE /users/{name}/servers/`，记 `instance_stop`）；
 - **角色与授权**：platform-admin 授权的增删（记 `permission_change`）；
 - **预装规则**：公司/部门路径/层级/名单 → 插件（记 `preset_set/remove`）；
+- **服务接入**：`platform_services` 表是场景服务的接入登记处
+  （supervision 是第一个注册户）。注册发一次性令牌给服务容器 env；
+  hub 启动时拉注册表完成代理路由/访问 scope/服务角色接线，实例
+  启动时经 `DSH_SERVICE_URLS` 自动放行 internal 网——接新服务：
+  改表 → 服务容器带上令牌 → 重启 hub（记 `service_register/revoke`）；
 - **配置中心**：`platform_config` 表管实例启动时拉取的运行配置
   （产品名 / 欢迎公告版本 / 默认模型 / 公告文字），改完对新启动的
   实例生效（记 `config_change`）；

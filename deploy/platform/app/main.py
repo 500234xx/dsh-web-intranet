@@ -577,11 +577,12 @@ def ops_health(request: Request):
         return err
     checks = [("platform-db", None)]
     checks.append(("hub", f"{HUB_API}/"))
-    checks.append((
-        "supervision",
-        os.environ.get("DSH_SUPERVISION_URL", "http://supervision:8000")
-        .rstrip("/") + "/healthz",
-    ))
+    # 已注册的场景服务从接入表探测；基础设施（网关/源）写死
+    from app.foundation import ServiceStore
+
+    for svc in ServiceStore(engine).list():
+        if svc["enabled"]:
+            checks.append((svc["name"], svc["url"].rstrip("/") + svc["healthz"]))
     checks.append((
         "model-gateway",
         os.environ.get("DSH_MODEL_GATEWAY_URL", "http://model-gateway:4000")
@@ -679,7 +680,15 @@ def _seed_internal_roles():
         store.ensure()
         store.seed(names)
     # 配置中心：建表 + 补默认值（幂等，管理员改过的值不动）
-    from app.foundation import ConfigStore
+    from app.foundation import ConfigStore, ServiceStore
 
     conf = ConfigStore(engine)
     conf.ensure()
+    # 服务接入表：监督办是第一个注册户，静态 env 令牌搬进表里
+    svc = ServiceStore(engine)
+    svc.ensure()
+    svc.seed(
+        "supervision",
+        os.environ.get("DSH_SUPERVISION_URL", "http://supervision:8000"),
+        os.environ.get("DSH_SUPERVISION_API_TOKEN", ""),
+    )

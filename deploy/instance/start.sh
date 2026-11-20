@@ -67,8 +67,20 @@ PY
     _gw_host="$(printf '%s' "${DSH_MODEL_BASE_URL:-}" | sed -E 's#^[a-z]+://([^/:]+).*#\1#')"
     _pf_host="$(printf '%s' "${DSH_PLATFORM_URL:-}" | sed -E 's#^[a-z]+://([^/:]+).*#\1#')"
     _sv_host="$(printf '%s' "${DSH_SUPERVISION_URL:-}" | sed -E 's#^[a-z]+://([^/:]+).*#\1#')"
+    # 已注册服务（平台接入表经 hub 注入）：名字解析出来逐个放行，
+    # 接入新场景服务不用再改实例脚本
+    _svc_hosts="$(printf '%s' "${DSH_SERVICE_URLS:-{}}" | python3 -c \
+        'import json,sys,urllib.parse
+try:
+    urls = json.load(sys.stdin)
+except Exception:
+    urls = {}
+for u in urls.values():
+    h = urllib.parse.urlparse(u).hostname
+    if h:
+        print(h)' 2>/dev/null)"
     # mock-isc 只在开发联调存在；生产解析不了会告警跳过
-    for _h in hub verdaccio mock-isc "${_gw_host}" "${_pf_host}" "${_sv_host}"; do
+    for _h in hub verdaccio mock-isc "${_gw_host}" "${_pf_host}" "${_sv_host}" ${_svc_hosts}; do
         [ -n "$_h" ] && _allow_host "$_h"
     done
     unset -f _allow_host

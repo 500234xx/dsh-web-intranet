@@ -4,8 +4,10 @@
 要换成门户登录：把 authenticator_class 换掉即可，见 docs/deployment.md。
 """
 
+import json
 import os
 import sys
+import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -26,9 +28,40 @@ LLM_MODELS = os.environ["LLM_MODELS"]
 # 实例在内网直连 http://platform:8000 并用 JUPYTERHUB_API_TOKEN 自证
 PLATFORM_API_TOKEN = os.environ["DSH_PLATFORM_API_TOKEN"]
 PLATFORM_INTERNAL_URL = "http://platform:8000"
-# 督办场景后端：与平台平级的独立服务，/services/supervision 代理过去
-SUPERVISION_API_TOKEN = os.environ["DSH_SUPERVISION_API_TOKEN"]
-SUPERVISION_INTERNAL_URL = "http://supervision:8000"
+
+
+def _fetch_service_registry() -> list:
+    """服务接入注册表（platform_services）：场景服务的接入登记处。
+
+    hub 启动时拉一次，构建 services、访问 scope 和实例环境；拉不到
+    就只接平台自身——场景服务挂了不阻断用户登录。"""
+    import time
+
+    url = f"{PLATFORM_INTERNAL_URL}/api/services/registry"
+    for attempt in range(5):
+        try:
+            req = urllib.request.Request(
+                url,
+                headers={"Authorization": f"token {PLATFORM_API_TOKEN}"},
+            )
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                data = json.loads(resp.read())
+            return [
+                s for s in (data.get("services") or [])
+                if s.get("enabled") and s.get("url") and s.get("token")
+            ]
+        except Exception:
+            if attempt == 4:
+                print("[hub] 服务注册表拉取失败，仅接平台自身")
+                return []
+            time.sleep(2)
+    return []
+
+
+_SERVICE_REGISTRY = _fetch_service_registry()
+# 实例环境里的服务地址表：iptables 放行 + 插件端点发现共用
+DSH_SERVICE_URLS = {s["name"]: s["url"] for s in _SERVICE_REGISTRY}
+SUPERVISION_INTERNAL_URL = DSH_SERVICE_URLS.get("supervision", "")
 
 # ---- 身份：本地用户名密码，可替换层 ----
 import nativeauthenticator  # noqa: E402
@@ -88,13 +121,14 @@ c.Authenticator.admin_users = set()
 c.JupyterHub.load_roles = [
     # 重定义默认 user 角色：在 self 之外追加平台服务的访问权——
     # 每个用户都有 user 角色，OAuth 进平台（/services/platform）
-    # 需要 access:services 过滤到该服务
+    # 需要 access:services 过滤到该服务。已注册的场景服务同样
+    # 逐个发放访问 scope，名单来自服务接入注册表。
     {
         "name": "user",
-        "scopes": [
-            "self",
-            "access:services!service=platform",
-            "access:services!service=supervision",
+        "scopes": ["self", "access:services!service=platform"]
+        + [
+            f"access:services!service={s['name']}"
+            for s in _SERVICE_REGISTRY
         ],
     },
     {
@@ -123,12 +157,15 @@ c.JupyterHub.load_roles = [
         ],
         "services": ["platform"],
     },
-    # 督办后端：认实例令牌属主、查账号停用状态；只读
-    {
-        "name": "supervision-api",
-        "scopes": ["read:users", "list:users"],
-        "services": ["supervision"],
-    },
+    # 已注册场景服务：认实例令牌属主、查账号停用状态；只读
+    *[
+        {
+            "name": f"{s['name']}-api",
+            "scopes": ["read:users", "list:users"],
+            "services": [s["name"]],
+        }
+        for s in _SERVICE_REGISTRY
+    ],
     # 空闲回收服务：只读用户/活动/实例状态 + 停实例
     {
         "name": "idle-culler",
@@ -190,13 +227,17 @@ c.JupyterHub.services = [
         # 一方内部服务，免"授权此应用"确认页
         "oauth_no_confirm": True,
     },
-    # 督办场景后端：会话复用平台签发的 cookie，不需要自己的
-    # OAuth client；api_token 只用来查 hub 用户/账号状态
-    {
-        "name": "supervision",
-        "url": SUPERVISION_INTERNAL_URL,
-        "api_token": SUPERVISION_API_TOKEN,
-    },
+    # 已注册场景服务：会话复用平台签发的 cookie，不需要自己的
+    # OAuth client；api_token 只用来查 hub 用户/账号状态。
+    # 名单来自服务接入注册表（改表后重启 hub 生效）。
+    *[
+        {
+            "name": s["name"],
+            "url": s["url"],
+            "api_token": s["token"],
+        }
+        for s in _SERVICE_REGISTRY
+    ],
 ]
 c.NativeAuthenticator.enable_signup = False  # 账号只由管理员创建
 c.NativeAuthenticator.minimum_password_length = 4
@@ -278,6 +319,8 @@ c.DockerSpawner.environment = {
     "DSH_MODEL_LIST": LLM_MODELS,
     # 平台后端内网地址（实例直连并用自身令牌自证身份）
     "DSH_PLATFORM_URL": PLATFORM_INTERNAL_URL,
+    # 已注册服务的地址表：实例用它放行 internal + 插件发现端点
+    "DSH_SERVICE_URLS": json.dumps(DSH_SERVICE_URLS, ensure_ascii=False),
     "DSH_SUPERVISION_URL": SUPERVISION_INTERNAL_URL,
     # 预装插件名单（空格分隔，对应镜像 /opt/dsh-plugins 下的目录名）
     "DSH_PLUGINS": os.environ.get("DSH_PLUGINS", "dsh-web-sample dsh-web-supervision"),

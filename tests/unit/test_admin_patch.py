@@ -37,7 +37,7 @@ def _patch(tmp_path):
 
 
 def test_patch_keeps_local_capabilities_and_drops_branding(tmp_path):
-    """用户能用的本地能力留在补丁里；自写标题插件不再插入。"""
+    """用户能用的本地能力留在补丁里；产品名插件走配置中心下发。"""
     patch, _ = _patch(tmp_path)
     disabled = {item["id"] for item in patch if item.get("disabled") is True}
     for kept_off in (
@@ -73,7 +73,8 @@ def test_patch_keeps_local_capabilities_and_drops_branding(tmp_path):
     ]
     sidebar = next(item for item in patch if item.get("id") == "ui-sidebar-browser")
     assert sidebar.get("disabled") is False
-    assert "dsh-web-branding" not in inserted
+    # 产品名插件在配置中心化后回归：读平台下发的 product_name
+    assert "dsh-web-branding" in inserted
     assert "dsh-web-mcp" in inserted
     assert "plugin-market" in inserted
     assert "ui-plugin-market" in inserted

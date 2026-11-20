@@ -1,6 +1,8 @@
 """预装规则和操作审计。审计只追加，不提供删除。"""
 
 import json
+import re
+import secrets
 from datetime import datetime, timezone
 
 from sqlalchemy import text
@@ -22,6 +24,8 @@ ACTIONS = {
     "browser_url",
     "mcp_add",
     "config_change",
+    "service_register",
+    "service_revoke",
 }
 
 # 实例令牌只能记自己的动作。账号、权限、上下架由 hub 的服务令牌记。
@@ -790,3 +794,112 @@ class IscSyncStore:
             if user.position_name:
                 groups.append("level|" + user.position_name)
         return groups
+
+
+# ---- 服务接入注册 ----
+# 场景服务（supervision 这类）原来手工接：hub services 写死 +
+# 共享 env 令牌 + 实例 iptables 硬编码。这张表是接入的唯一登记处：
+# 注册即发令牌，hub 启动时拉注册表构建 services/scopes，实例
+# 启动时拉名单放行 internal。令牌明文存库——hub 需要它配置
+# api_token 校验，与 .env 同等级；内网库、不出本机。
+_SERVICE_NAME_OK = re.compile(r"^[a-z0-9][a-z0-9-]{0,30}$")
+
+
+class ServiceStore:
+    def __init__(self, engine):
+        self.engine = engine
+
+    def ensure(self) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(text(
+                "CREATE TABLE IF NOT EXISTS platform_services ("
+                " name TEXT PRIMARY KEY,"
+                " url TEXT NOT NULL,"
+                " healthz TEXT NOT NULL DEFAULT '/healthz',"
+                " token TEXT NOT NULL,"
+                " enabled INTEGER NOT NULL DEFAULT 1,"
+                " created_by TEXT NOT NULL DEFAULT '',"
+                " created_at TEXT NOT NULL DEFAULT '')"
+            ))
+
+    def seed(self, name: str, url: str, token: str,
+             healthz: str = "/healthz") -> None:
+        """内置服务的静态令牌搬进注册表（有同名行就不动）。"""
+        if not name or not url or not token:
+            return
+        with self.engine.begin() as conn:
+            conn.execute(text(
+                "INSERT INTO platform_services"
+                " (name, url, healthz, token, created_by, created_at)"
+                " SELECT :n, :u, :h, :t, 'seed', :at WHERE NOT EXISTS"
+                " (SELECT 1 FROM platform_services WHERE name=:n)"
+            ), {
+                "n": name, "u": url, "h": healthz, "t": token,
+                "at": datetime.now(timezone.utc).isoformat(),
+            })
+
+    def list(self, with_token: bool = False) -> list:
+        cols = ("name, url, healthz, token, enabled, created_by, created_at"
+                if with_token else
+                "name, url, healthz, enabled, created_by, created_at")
+        with self.engine.connect() as conn:
+            rows = conn.execute(text(
+                f"SELECT {cols} FROM platform_services ORDER BY name"
+            )).all()
+        out = []
+        for r in rows:
+            item = {
+                "name": r.name, "url": r.url, "healthz": r.healthz,
+                "enabled": bool(r.enabled),
+                "created_by": r.created_by, "created_at": r.created_at,
+            }
+            if with_token:
+                item["token"] = r.token
+            out.append(item)
+        return out
+
+    def get(self, name: str) -> dict | None:
+        with self.engine.connect() as conn:
+            r = conn.execute(text(
+                "SELECT name, url, healthz, token, enabled"
+                " FROM platform_services WHERE name=:n"
+            ), {"n": name}).first()
+        if not r:
+            return None
+        return {
+            "name": r.name, "url": r.url, "healthz": r.healthz,
+            "token": r.token, "enabled": bool(r.enabled),
+        }
+
+    def register(self, actor: str, name: str, url: str,
+                 healthz: str = "/healthz") -> dict:
+        name = (name or "").strip()
+        url = (url or "").strip().rstrip("/")
+        healthz = (healthz or "").strip() or "/healthz"
+        if not _SERVICE_NAME_OK.match(name):
+            raise ValueError("bad service name")
+        if not url.startswith("http://") and not url.startswith("https://"):
+            raise ValueError("bad url")
+        if not healthz.startswith("/"):
+            raise ValueError("bad healthz")
+        if self.get(name):
+            raise ValueError("service exists")
+        token = "dsh-svc-" + secrets.token_hex(24)
+        with self.engine.begin() as conn:
+            conn.execute(text(
+                "INSERT INTO platform_services"
+                " (name, url, healthz, token, created_by, created_at)"
+                " VALUES (:n, :u, :h, :t, :by, :at)"
+            ), {
+                "n": name, "u": url, "h": healthz, "t": token,
+                "by": actor,
+                "at": datetime.now(timezone.utc).isoformat(),
+            })
+        return self.get(name)
+
+    def revoke(self, name: str) -> bool:
+        with self.engine.begin() as conn:
+            n = conn.execute(text(
+                "DELETE FROM platform_services WHERE name=:n"
+            ), {"n": name}).rowcount
+        return bool(n)
