@@ -26,6 +26,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import (
     JSONResponse,
     RedirectResponse,
+    Response,
 )
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from sqlalchemy import create_engine, text
@@ -144,6 +145,14 @@ async def oauth_login(request: Request):
 
 async def healthz():
     return {"ok": True}
+
+
+def root_page(request: Request):
+    """服务根路径：不裸 404——已登录报身份，未登录送去认证。"""
+    name, _ = _identify(request)
+    if not name:
+        return RedirectResponse(f"{SERVICE_PATH}/oauth_login")
+    return {"service": "supervision", "user": name}
 
 
 # ---------- P2：部门名单和角色 ----------
@@ -767,6 +776,16 @@ def _refresh_task_stage(conn, task_id: int):
             text("UPDATE sup_tasks SET stage = :s WHERE id = :i"),
             {"s": stage, "i": task_id},
         )
+
+
+SUP_FIELDS = (
+    "id", "category_id", "seq", "code", "assign_date", "title",
+    "lead_leader", "dept_id", "dept_admin", "dept_head", "issue_leader",
+    "principal", "executor", "deadline", "progress", "status", "remark",
+    "created_by", "created_at",
+    "stage", "accept_criteria", "feedback_freq", "score",
+    "self_declared", "included",
+)
 
 
 def _task_out(task, cat_names: dict) -> dict:
@@ -3073,7 +3092,6 @@ def sup_mreport_export(report_id: int, request: Request):
                  or list(sections))
         sections = {n: sections.get(n, "") for n in names}
     from app.xexport import export_mreport_docx
-    from fastapi.responses import Response
 
     data = export_mreport_docx(
         f"{mr['dept_name']}{mr['month']}月报", sections, tables)
@@ -3176,7 +3194,6 @@ def sup_export_tasks(request: Request):
         f"本周更新进度 {updated} 项"
     )
     from app.xexport import export_tasks_xlsx
-    from fastapi.responses import Response
 
     data = export_tasks_xlsx(
         cat["name"], columns, level_names, rows, summary)
@@ -5376,7 +5393,6 @@ async def mcp(request: Request):
     if method == "ping":
         return _result({})
     if method.startswith("notifications/"):
-        from fastapi.responses import Response
 
         return Response(status_code=202)
     if method == "tools/list":
@@ -5436,6 +5452,7 @@ async def mcp(request: Request):
 # 同一套路由挂两份：浏览器经 hub 代理走 /services/supervision 前缀，
 # 实例直接打容器 http://supervision:8000 不带前缀
 for prefix in ("", SERVICE_PATH):
+    app.add_api_route(prefix + "/", root_page, methods=["GET"])
     app.add_api_route(prefix + "/api/whoami", whoami, methods=["GET"])
     app.add_api_route(prefix + "/oauth_login", oauth_login, methods=["GET"])
     app.add_api_route(prefix + "/healthz", healthz, methods=["GET"])
