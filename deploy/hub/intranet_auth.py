@@ -10,6 +10,14 @@
 import os
 
 from nativeauthenticator import NativeAuthenticator
+from nativeauthenticator.handlers import (
+    LocalBase,
+    ToggleAuthorizationHandler,
+    admin_users_scope,
+)
+from jupyterhub import orm
+from jupyterhub.orm import new_token
+from nativeauthenticator.orm import UserInfo
 
 
 class IntranetAuthenticator(NativeAuthenticator):
@@ -18,6 +26,59 @@ class IntranetAuthenticator(NativeAuthenticator):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._bootstrap_admin()
+        self._strip_builtin_admin_role()
+
+    def _strip_builtin_admin_role(self):
+        """内置 admin 角色含 access:servers（能进别人的实例），平台用
+        自建 intranet-admin 角色代替（见 jupyterhub_config.load_roles）。
+        早期配置可能给账号授过 admin，撤销所有残留授予。"""
+        role = orm.Role.find(self.db, "admin")
+        if role is None:
+            return
+        holders = [u for u in self.db.query(orm.User).all() if role in u.roles]
+        for user in holders:
+            user.roles.remove(role)
+        # users.admin=True 的账号会在每次启动时被重新授回 admin 角色，
+        # 标志位也要清掉
+        flagged = [u for u in self.db.query(orm.User).all() if u.admin]
+        for user in flagged:
+            user.admin = False
+        if holders or flagged:
+            self.db.commit()
+            self.log.info(
+                "已撤销 %d 个账号的内置 admin 角色（由 intranet-admin 代替）：%s",
+                len(holders),
+                ", ".join(u.name for u in holders),
+            )
+
+    def _create_authorized(self, username, password):
+        """建一个立即可用的账号；create_user 在 enable_signup=False 时
+        直接拒绝，临时放开建号再恢复。"""
+        previous = self.enable_signup
+        self.enable_signup = True
+        try:
+            user_info = self.create_user(username, password)
+        finally:
+            self.enable_signup = previous
+        if user_info is not None and not user_info.is_authorized:
+            user_info.is_authorized = True
+            self.db.commit()
+        return user_info
+
+    def create_managed_user(self, username, password, confirm):
+        """管理员建号（管理页表单调用）。返回 (message, alert)。"""
+        username = username.strip()
+        if password != confirm:
+            return "两次输入的密码不一致", "alert-danger"
+        if self._create_authorized(username, password) is None:
+            minimum = self.minimum_password_length
+            return (
+                f"建号失败：用户名已存在、含空格/逗号/斜杠，"
+                f"或密码不足 {minimum} 位",
+                "alert-danger",
+            )
+        self.log.info("管理员已创建账号 %s", username)
+        return f"已创建用户 {username}", "alert-success"
 
     def _bootstrap_admin(self):
         admin = os.environ.get("DSH_ADMIN_USER")
@@ -30,18 +91,85 @@ class IntranetAuthenticator(NativeAuthenticator):
             return
         if self.user_exists(admin):
             return
-        # create_user 在 enable_signup=False 时直接拒绝，这里临时放开建号再恢复
-        previous = self.enable_signup
-        self.enable_signup = True
-        try:
-            self.create_user(admin, password)
-        finally:
-            self.enable_signup = previous
-        if self.user_exists(admin):
-            user_info = self.get_user(admin)
-            if not user_info.is_authorized:
-                user_info.is_authorized = True
-                self.db.commit()
+        if self._create_authorized(admin, password) is not None:
             self.log.info("已创建初始管理员账号 %s", admin)
         else:
             self.log.error("初始管理员账号创建失败：%s", admin)
+
+    def get_handlers(self, app):
+        handlers = []
+        for regex, cls in super().get_handlers(app):
+            # 停用要同时停实例、吊销会话：换成带收尾动作的版本
+            if cls is ToggleAuthorizationHandler:
+                cls = AdminToggleAuthorizationHandler
+            handlers.append((regex, cls))
+        handlers.append((r"/create-user", AdminCreateUserHandler))
+        return handlers
+
+
+class AdminCreateUserHandler(LocalBase):
+    """POST /hub/create-user：管理员建号，表单在 authorization-area.html。"""
+
+    @admin_users_scope
+    async def post(self):
+        username = self.get_body_argument("username", "")
+        password = self.get_body_argument("password", strip=False)
+        confirm = self.get_body_argument("password_confirm", strip=False)
+        message, alert = self.authenticator.create_managed_user(
+            username, password, confirm
+        )
+        if alert == "alert-success":
+            self.redirect(self.hub.base_url + "authorize#" + username.strip())
+            return
+        html = await self.render_template(
+            "authorization-area.html",
+            ask_email=self.authenticator.ask_email_on_signup,
+            users=self.db.query(UserInfo).all(),
+            create_message=message,
+            create_alert=alert,
+        )
+        self.finish(html)
+
+
+class AdminToggleAuthorizationHandler(LocalBase):
+    """POST /hub/authorize/<用户>：翻转授权状态。
+
+    停用不是只改标志位——要求"已登录立刻失效、实例立刻停止"，所以
+    用户被停用后要停掉 spawner、轮换 cookie_id（浏览器登录态就是
+    这个值，换掉所有已发 cookie 全部作废）并删掉 api_tokens。
+    管理员的授权不翻转，防止把自己锁在门外。
+    用 POST+xsrf 而不是 NativeAuthenticator 自带的 GET：停用是有
+    副作用的破坏性动作，GET 可能被预取/csrf 触发。
+    """
+
+    @admin_users_scope
+    async def post(self, slug):
+        # 授权状态记的是 UserInfo；orm.User 只用于管理员角色判断和
+        # 停实例/会话。只有 orm.User 没有 UserInfo（API/Add Users 建
+        # 的号）没有可翻转的授权记录——404，不拿 orm.User 兜底。
+        user_info = self.authenticator.get_user(slug)
+        if user_info is None:
+            self.send_error(404)
+            return
+        # 后续统一用归一化用户名（get_user 归一化，URL slug 可能不标准）
+        name = user_info.username
+        orm_user = self.db.query(orm.User).filter_by(name=name).first()
+        if orm_user is not None and any(
+            r.name == "intranet-admin" for r in orm_user.roles
+        ):
+            # 管理员不可被停用（防止把自己锁在门外）
+            self.set_status(403)
+            self.finish("管理员账号不可停用")
+            return
+        UserInfo.change_authorization(self.db, name)
+        user_info = self.authenticator.get_user(name)
+        # 未登录过的用户没有 spawner/cookie/token 可清，只翻授权标志
+        if user_info is not None and not user_info.is_authorized:
+            user = self.users.get(name)
+            if user is not None:
+                await user.stop()
+                user.orm_user.cookie_id = new_token()
+                for token in list(user.orm_user.api_tokens):
+                    self.db.delete(token)
+                self.db.commit()
+        self.redirect(self.hub.base_url + "authorize#" + name)

@@ -1,0 +1,66 @@
+{% extends "page.html" %}
+
+{# 在 NativeAuthenticator 自带授权页基础上加了"新建用户"表单；
+   表/行的结构保持一致，模板路径里本目录排在包内模板之前，故同名覆盖生效。 #}
+{% block main %}
+<div class="container">
+    <h1>账号管理</h1>
+
+    {% if create_message %}
+    <div class="alert {{ create_alert }}">{{ create_message }}</div>
+    {% endif %}
+
+    <form class="form-inline" method="post" action="{{ base_url }}create-user">
+        <input type="hidden" name="_xsrf" value="{{ xsrf }}"/>
+        <div class="form-group">
+            <input type="text" class="form-control" name="username" placeholder="用户名" required/>
+        </div>
+        <div class="form-group">
+            <input type="password" class="form-control" name="password" placeholder="初始密码" required/>
+        </div>
+        <div class="form-group">
+            <input type="password" class="form-control" name="password_confirm" placeholder="再输一遍密码" required/>
+        </div>
+        <button type="submit" class="btn btn-jupyter">新建用户</button>
+    </form>
+
+    <table class="table">
+        <thead>
+            <tr>
+                <th>Username</th>
+                {% if ask_email %}<th>Email</th>{% endif %}
+                <th>Has 2FA?</th>
+                <th>Is authorized?</th>
+                <th></th>
+                <th></th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for user in users %}
+            {% if user.is_authorized %}
+            <tr class="success" id={{ user.username }}>
+                <td>{{ user.username }}</td>
+                {% if ask_email %}<td>{{ user.email }}</td>{% endif %}
+                <td>{{ user.has_2fa }}</td>
+                <td>Yes</td>
+                <td><form method="post" action="{{ base_url }}authorize/{{ user.username }}" style="display:inline"><input type="hidden" name="_xsrf" value="{{ xsrf }}"/><button type="submit" class="btn btn-default">Unauthorize</button></form></td>
+                <td><a class="btn btn-jupyter" href="{{ base_url }}change-password/{{ user.username }}" role="button">Change password</a></td>
+                <td></td>
+            </tr>
+            {% else %}
+            <tr id={{ user.username }}>
+                <td>{{ user.username }}</td>
+                {% if ask_email %}<td>{{ user.email }}</td>{% endif %}
+                <td>{{ user.has_2fa }}</td>
+                <td>No</td>
+                <td><form method="post" action="{{ base_url }}authorize/{{ user.username }}" style="display:inline"><input type="hidden" name="_xsrf" value="{{ xsrf }}"/><button type="submit" class="btn btn-jupyter">Authorize</button></form></td>
+                <td><a class="btn btn-jupyter" href="{{ base_url }}change-password/{{ user.username }}" role="button">Change password</a></td>
+                <td><a class="btn btn-jupyter" href="{{ base_url }}discard/{{ user.username }}" role="button">Discard</a></td>
+            </tr>
+            {% endif %}
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

@@ -73,6 +73,9 @@ def login(username, password, expect_ok=True):
     if expect_ok:
         assert "Invalid username or password" not in r.text and \
                "login_error" not in r.url, f"登录失败: {r.url}"
+        # 登录前的匿名 _xsrf 对登录后的会话无效；浏览器进页面时自然刷新，
+        # requests 要补一次 GET，否则紧跟着的 POST 会撞 xsrf 校验
+        s.get(f"{ORIGIN}/hub/home", timeout=10)
     return s, r
 
 
