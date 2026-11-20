@@ -21,6 +21,7 @@ ISC 版可返回空（预装走平台库表）。
 import json
 import os
 import time
+import urllib.parse
 import urllib.request
 from http.cookiejar import CookieJar
 
@@ -48,22 +49,38 @@ def _env():
 
 def provider_name() -> str:
     """当前 IdP 的显示名，给运维门户标出来。"""
-    return "Casdoor"
+    return "ISC 统一权限" if _idp() == "isc" else "Casdoor"
+
+
+def _idp() -> str:
+    return os.environ.get("DSH_IDP", "casdoor").strip().lower() or "casdoor"
 
 
 def console_url() -> str:
     """账号、组织、权限的管理界面。"""
+    if _idp() == "isc":
+        return os.environ.get("DSH_ISC_ADMIN_URL", "")
     return _env()[3]
 
 
 def records_url() -> str:
-    """审计在 IdP 侧的完整记录页。"""
+    """审计在 IdP 侧的完整记录页。ISC 统一审计由平台侧留存，无应用入口。"""
+    if _idp() == "isc":
+        return os.environ.get("DSH_ISC_RECORDS_URL", "")
     return _env()[3] + "/records"
 
 
 def logout_url(redirect: str = "") -> str | None:
     """IdP 侧登出地址。Casdoor 没有公开的统一登出端点，返回 None
     表示登出只清本地会话；ISC_SSO 有 isc_sso/logout 可用。"""
+    if _idp() == "isc":
+        base = os.environ.get("DSH_ISC_BASE", "").rstrip("/")
+        if not base:
+            return None
+        url = base + "/isc_sso/logout"
+        if redirect:
+            url += "?redirect_uri=" + urllib.parse.quote(redirect, safe="")
+        return url
     return None
 
 
@@ -93,7 +110,12 @@ _group_cache = {"at": 0.0, "names": []}
 
 
 def rule_groups(ttl: float = 30) -> list:
-    """IdP 里的全部规则分组名。IdP 不可达时返回空，预装退化为只看库表。"""
+    """IdP 里的全部规则分组名。IdP 不可达时返回空，预装退化为只看库表。
+
+    rule| 组名语法是 Casdoor 特产；ISC 模式直接返回空，
+    预装规则全走平台库表 + 同步落地表（plugin| 用户组）。"""
+    if _idp() == "isc":
+        return []
     origin, user, password, _ = _env()
     now = time.monotonic()
     if _group_cache["names"] and now - _group_cache["at"] < ttl:
@@ -143,7 +165,11 @@ def audit_record(actor: str, action: str, target: str, detail, name: str) -> dic
 
 
 def mirror_audit(actor: str, action: str, target: str, detail) -> bool:
-    """审计在 IdP 记录页也可见。不可达返回 False，不挡主流程。"""
+    """审计在 IdP 记录页也可见。不可达返回 False，不挡主流程。
+
+    ISC 模式返回 False：ISC 有统一认证审计但不接应用操作流水。"""
+    if _idp() == "isc":
+        return False
     origin, user, password, _ = _env()
     if not user or not password:
         return False

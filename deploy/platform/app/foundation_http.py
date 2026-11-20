@@ -10,6 +10,7 @@ from app.foundation import (
     INSTANCE_ACTIONS,
     SERVICE_ACTIONS,
     AuditLog,
+    IdpSyncStore,
     PresetStore,
     access,
     plugins_from_groups,
@@ -30,6 +31,7 @@ def register_foundation(
 ):
     audit = AuditLog(engine)
     presets = PresetStore(engine)
+    idp_sync = IdpSyncStore(engine)
 
     def _json_error(status, message):
         return JSONResponse({"error": message}, status_code=status)
@@ -192,6 +194,31 @@ def register_foundation(
         audit.record(name, "preset_remove", str(preset_id), {})
         return {"ok": True}
 
+    async def post_idp_sync(request: Request):
+        """IdP 同步数据的规范化落点。服务令牌或平台管理员可写。
+
+        不管上游是 ISC 的 webservices 推送还是 REST 拉取，边缘翻成
+        这个格式灌进来：orgs/users/user_plugins/user_roles 全量。"""
+        if not _service(request):
+            name, source = identify(request)
+            if not name:
+                return _json_error(401, "login required")
+            if "intranet-admin" not in roles_of(name):
+                return _json_error(403, "forbidden")
+        try:
+            body = await request.json()
+        except Exception:
+            return _json_error(400, "bad json")
+        if not isinstance(body, dict):
+            return _json_error(400, "bad json")
+        counts = idp_sync.replace_all(
+            orgs=body.get("orgs"),
+            users=body.get("users"),
+            user_plugins=body.get("user_plugins"),
+            user_roles=body.get("user_roles"),
+        )
+        return {"ok": True, **counts}
+
     async def foundation_page(request: Request):
         # 管理界面用 Casdoor。这个地址只负责把旧入口送过去。
         name, source = identify(request)
@@ -220,3 +247,4 @@ def register_foundation(
         delete_preset,
         methods=["DELETE"],
     )
+    app.add_api_route(prefix + "/api/idp/sync", post_idp_sync, methods=["POST"])

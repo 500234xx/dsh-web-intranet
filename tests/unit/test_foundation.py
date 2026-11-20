@@ -166,6 +166,42 @@ def test_idp_audit_record_keeps_the_action_and_drops_secrets():
     assert "nope" not in record["object"]
 
 
+def test_idp_sync_groups_feed_the_preset_contract():
+    from app.foundation import IdpSyncStore, preset_matches
+
+    engine = create_engine("sqlite://")
+    store = IdpSyncStore(engine)
+    store.ensure()
+    store.replace_all(
+        orgs=[
+            {"id": "root", "name": "试用公司", "parent_id": ""},
+            {"id": "d1", "name": "业务一部", "parent_id": "root",
+             "nature": "员工"},
+        ],
+        users=[
+            {"username": "yewu1", "display": "业务员一", "org_id": "d1"},
+            {"username": "gone", "org_id": "d1", "enabled": False},
+        ],
+        user_plugins=[{"username": "yewu1", "plugin": "dsh-web-sample"}],
+        user_roles=[{"username": "yewu1", "role": "auditor"}],
+    )
+    groups = store.groups_of("yewu1")
+    assert "company|试用公司" in groups
+    assert "dept|试用公司|业务一部" in groups
+    assert "level|员工" in groups
+    assert "plugin|dsh-web-sample" in groups
+    assert "role|auditor" in groups
+    assert store.groups_of("gone") == []
+
+    # 组名流回 profile_from_groups / preset_matches 契约不变
+    profile = profile_from_groups("yewu1", groups)
+    assert profile["company"] == "试用公司"
+    assert profile["dept_path"] == "试用公司/业务一部"
+    assert profile["level"] == "员工"
+    assert preset_matches(profile, {
+        "plugin": "pkg", "dept_path": "试用公司/业务一部"})
+
+
 def test_audit_log_appends_and_has_no_delete():
     engine = create_engine("sqlite://")
     log = AuditLog(engine)

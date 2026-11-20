@@ -466,10 +466,19 @@ def _rule_groups() -> list:
 
 
 def _groups_of(username: str) -> list:
+    """hub 分组（Casdoor 登录时镜像）+ IdP 同步落地表翻译的组名。
+
+    组名契约 dept|、company|、level|、plugin|、role| 不变——
+    Casdoor 时代同步表是空的；ISC 时代 hub 没分组、全靠同步表。"""
+    from app.foundation import IdpSyncStore
+
     user = _hub_user(username)
-    if not user:
-        return []
-    return list(user.get("groups") or [])
+    groups = list(user.get("groups") or []) if user else []
+    try:
+        groups += IdpSyncStore(engine).groups_of(username)
+    except Exception:
+        pass
+    return groups
 
 
 def _is_admin(username: str) -> bool:

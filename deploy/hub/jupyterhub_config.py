@@ -60,7 +60,45 @@ def _group_names(auth_state):
     return names
 
 
-if OIDC_ISSUER:
+if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
+    # ISC 统一权限平台：OAuth2 变种三步（ticket→accessToken→profile），
+    # 见 deploy/hub/isc_auth.py 和 docs/architecture.md 的切换路线
+    import json as _json
+
+    from isc_auth import IscAuthenticator
+
+    ISC_BASE = os.environ["DSH_ISC_BASE"].rstrip("/")
+    ISC_PUBLIC = os.environ.get("DSH_ISC_PUBLIC_BASE", ISC_BASE).rstrip("/")
+
+    c.JupyterHub.authenticator_class = IscAuthenticator
+    c.IscAuthenticator.authorize_url = (
+        f"{ISC_PUBLIC}/isc_sso/oauth2.0/authorize"
+    )
+    c.IscAuthenticator.token_url = f"{ISC_BASE}/isc_sso/oauth2.0/accessToken"
+    c.IscAuthenticator.userdata_url = f"{ISC_BASE}/isc_sso/oauth2.0/profile"
+    c.IscAuthenticator.userdata_token_method = "url"
+    # ISC 要求凭证走 body 不走 Basic header
+    c.IscAuthenticator.basic_auth = False
+    c.IscAuthenticator.client_id = os.environ["DSH_ISC_CLIENT_ID"]
+    c.IscAuthenticator.client_secret = os.environ.get(
+        "DSH_ISC_CLIENT_SECRET", ""
+    )
+    c.IscAuthenticator.oauth_callback_url = (
+        f"{PUBLIC_ORIGIN}/hub/oauth_callback"
+    )
+    c.IscAuthenticator.scope = []
+    # ISC 是老式实现，authorize 参数表没有 PKCE，关掉免得多发参数
+    c.IscAuthenticator.enable_pkce = False
+    c.IscAuthenticator.logout_redirect_url = (
+        f"{ISC_PUBLIC}/isc_sso/logout"
+    )
+    c.IscAuthenticator.allow_all = True
+    # 过渡期映射：DSH_ISC_USER_GROUPS={"iscAdCode": ["platform-admin", ...]}
+    c.IscAuthenticator.manage_groups = True
+    c.IscAuthenticator.user_groups = _json.loads(
+        os.environ.get("DSH_ISC_USER_GROUPS", "{}")
+    )
+elif OIDC_ISSUER:
     from oauthenticator.oidc import OIDCOAuthenticator
     from urllib.parse import urlsplit, urlunsplit
 

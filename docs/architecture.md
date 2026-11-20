@@ -55,17 +55,24 @@ flowchart TB
 
 - **认证**：OAuth2 变种三步——`isc_sso/oauth2.0/authorize`
   （回 ticket）→ `/accessToken`（ticket+client_id 换 token）→
-  `/profile`（用户 JSON）。不是标准 OIDC，hub 侧要写
-  `IscAuthenticator` 适配（约百行，authorize/换票/取 profile）。
+  `/profile`（用户 JSON）。不是标准 OIDC。`deploy/hub/isc_auth.py`
+  的 `IscAuthenticator` 已实现这三步，环境变量 `DSH_IDP=isc`
+  时启用（不配置则走 Casdoor/本地），编排不动。
 - **profile 字段**：`iscAdCode`（登录账号→我们的 username）、
   `name`（姓名→显示名）、`iscUserId`（数字 ID）、`baseOrgId`
   （基准组织）。组织树和角色**不随登录下发**，走 webservices/REST
-  同步接口另取 → `identity.py` 负责适配成平台契约
-  `{company, dept_path, level}`。
+  同步接口另取 → 平台侧 `idp_orgs/idp_users/idp_user_roles`
+  落地表（`IdpSyncStore`）+ `POST /api/idp/sync` 规范化
+  入口（服务令牌或平台管理员可写）已实现：ISC 的 SOAP/REST
+  推送届时在边缘翻成这个格式灌进来，落地表产出与 Casdoor
+  相同的 `dept|/company|/level|/plugin|/role|` 组名契约，
+  `profile_from_groups`/预装链路零改动。
 - **权限模型**：基准组织 + 业务组织单元 + 业务角色/用户组 +
   分级授权。内部四角色（intranet-admin/preset-admin/
   audit-reader/plugin-publisher）届时映射到 ISC 业务角色，
-  映射点仍在 hub 登录后的角色翻译，不动。
+  映射点仍在 hub 登录后的角色翻译，不动。过渡期可用
+  `DSH_ISC_USER_GROUPS`（JSON：`iscAdCode → 组名列表`）
+  手工给用户挂组，仿真联调不用等同步链路。
 - **接入手续**：先填接入申请单 → 权限平台管理员注册应用 →
   颁发 client_id/密钥/加密 key/签名 key + redirect_uri 白名单。
   **正式试用前要定好内网正式入口 URL**，注册后改地址要走变更。
@@ -74,7 +81,7 @@ flowchart TB
 
 | 部件 | 命运 |
 |---|---|
-| `IscAuthenticator`（新写） | 替换 `CasdoorAuthenticator`，hub 编排不动 |
+| `IscAuthenticator`（已实现） | `DSH_IDP=isc` 时替换 `CasdoorAuthenticator`，hub 编排不动 |
 | `identity.py` | 换实现：profile 接口 + 组织同步；契约不变 |
 | 平台预装库表 `plugin_presets` | **长期机制，原样保留** |
 | Casdoor `plugin\|`/`rule\|` 组名语法 | Casdoor 特产，随其退役；ISC 预装全走库表 |
@@ -87,8 +94,9 @@ flowchart TB
 | 组织/角色数据 | ISC 是"平台推"模型：应用暴露 webservices
 端点（syncUser/syncBizOrganization/syncBizRole/
 syncBizRoleOfUser 等），权限平台调它们同步身份授权数据；
-也有 REST 拉取接口。platform 届时加同步接收端点+组织/角色
-落地表，profile 从落地表解析 dept_path/company/level |
+也有 REST 拉取接口。接收侧已就绪：`/api/idp/sync` 规范化
+入口 + `idp_*` 落地表 + `identity.user_groups` 分发。
+剩一件事：接入时把 ISC 推送格式翻成本入口载荷的薄适配 |
 
 ## 业务架构
 

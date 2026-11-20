@@ -387,3 +387,147 @@ def _preset_row(row) -> dict:
         "created_by": row.created_by,
         "created_at": row.created_at,
     }
+
+
+class IdpSyncStore:
+    """IdP 同步数据的落地表：组织树、用户归属、业务角色。
+
+    ISC 之类的外部 IdP 把组织/角色同步进来（不管走的是 SOAP 推送
+    还是 REST 拉取，都在边缘翻成 /api/idp/sync 的规范化 JSON），
+    然后这里以「组名」的形式吐回给平台——dept|、company|、level|、
+    plugin| 的组名契约不变，预装解析 profile_from_groups 零改动。
+    """
+
+    def __init__(self, engine):
+        self.engine = engine
+
+    def ensure(self) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(text(
+                "CREATE TABLE IF NOT EXISTS idp_orgs ("
+                " org_id TEXT PRIMARY KEY,"
+                " name TEXT NOT NULL,"
+                " parent_id TEXT NOT NULL DEFAULT '',"
+                " nature TEXT NOT NULL DEFAULT '')"
+            ))
+            conn.execute(text(
+                "CREATE TABLE IF NOT EXISTS idp_users ("
+                " username TEXT PRIMARY KEY,"
+                " display TEXT NOT NULL DEFAULT '',"
+                " org_id TEXT NOT NULL DEFAULT '',"
+                " enabled INTEGER NOT NULL DEFAULT 1)"
+            ))
+            conn.execute(text(
+                "CREATE TABLE IF NOT EXISTS idp_user_plugins ("
+                " username TEXT NOT NULL,"
+                " plugin TEXT NOT NULL)"
+            ))
+            conn.execute(text(
+                "CREATE TABLE IF NOT EXISTS idp_user_roles ("
+                " username TEXT NOT NULL,"
+                " role TEXT NOT NULL)"
+            ))
+
+    def replace_all(self, orgs=None, users=None, user_plugins=None,
+                    user_roles=None) -> dict:
+        """全量替换（同步以全量为准；增量删除由 IdP 侧给 IS_DELETED，
+        边缘翻译时已经展开成"还在的人/组织"）。"""
+        orgs = orgs or []
+        users = users or []
+        user_plugins = user_plugins or []
+        user_roles = user_roles or []
+        with self.engine.begin() as conn:
+            conn.execute(text("DELETE FROM idp_orgs"))
+            conn.execute(text("DELETE FROM idp_users"))
+            conn.execute(text("DELETE FROM idp_user_plugins"))
+            conn.execute(text("DELETE FROM idp_user_roles"))
+            for o in orgs:
+                conn.execute(text(
+                    "INSERT INTO idp_orgs (org_id, name, parent_id, nature)"
+                    " VALUES (:i, :n, :p, :t)"
+                ), {
+                    "i": str(o.get("id") or "")[:100],
+                    "n": str(o.get("name") or "")[:200],
+                    "p": str(o.get("parent_id") or "")[:100],
+                    "t": str(o.get("nature") or "")[:80],
+                })
+            for u in users:
+                conn.execute(text(
+                    "INSERT INTO idp_users (username, display, org_id, enabled)"
+                    " VALUES (:u, :d, :o, :e)"
+                ), {
+                    "u": str(u.get("username") or "")[:200],
+                    "d": str(u.get("display") or "")[:200],
+                    "o": str(u.get("org_id") or "")[:100],
+                    "e": 1 if u.get("enabled", True) else 0,
+                })
+            for r in user_plugins:
+                conn.execute(text(
+                    "INSERT INTO idp_user_plugins (username, plugin)"
+                    " VALUES (:u, :p)"
+                ), {
+                    "u": str(r.get("username") or "")[:200],
+                    "p": str(r.get("plugin") or "")[:200],
+                })
+            for r in user_roles:
+                conn.execute(text(
+                    "INSERT INTO idp_user_roles (username, role)"
+                    " VALUES (:u, :r)"
+                ), {
+                    "u": str(r.get("username") or "")[:200],
+                    "r": str(r.get("role") or "")[:200],
+                })
+        return {"orgs": len(orgs), "users": len(users),
+                "user_plugins": len(user_plugins),
+                "user_roles": len(user_roles)}
+
+    def _org_path(self, conn, org_id: str) -> list:
+        """从叶子组织沿 parent_id 走到根，返回自顶向下的名字路径。"""
+        names = []
+        seen = set()
+        cur = org_id
+        while cur and cur not in seen:
+            seen.add(cur)
+            row = conn.execute(
+                text("SELECT name, parent_id FROM idp_orgs WHERE org_id=:i"),
+                {"i": cur},
+            ).first()
+            if not row:
+                names.append(str(cur))
+                break
+            names.append(row.name)
+            cur = row.parent_id
+        names.reverse()
+        return names
+
+    def groups_of(self, username: str) -> list:
+        """同步数据翻译成组名契约：company|根、dept|路径、level|性质、plugin|包。"""
+        groups = []
+        with self.engine.connect() as conn:
+            user = conn.execute(
+                text("SELECT org_id FROM idp_users WHERE username=:u AND enabled=1"),
+                {"u": username},
+            ).first()
+            if user and user.org_id:
+                path = self._org_path(conn, user.org_id)
+                if path:
+                    groups.append("company|" + path[0])
+                    if len(path) > 1:
+                        groups.append("dept|" + "|".join(path))
+                nature = conn.execute(
+                    text("SELECT nature FROM idp_orgs WHERE org_id=:i"),
+                    {"i": user.org_id},
+                ).first()
+                if nature and nature.nature:
+                    groups.append("level|" + nature.nature)
+            for row in conn.execute(
+                text("SELECT plugin FROM idp_user_plugins WHERE username=:u"),
+                {"u": username},
+            ):
+                groups.append("plugin|" + row.plugin)
+            for row in conn.execute(
+                text("SELECT role FROM idp_user_roles WHERE username=:u"),
+                {"u": username},
+            ):
+                groups.append("role|" + row.role)
+        return groups
