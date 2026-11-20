@@ -24,8 +24,8 @@ flowchart TB
         H2["唯一把 IdP 分组翻译成内部角色的地方"]
     end
     subgraph L1["L1 身份层（IdP）"]
-        ID1["当前实现：Casdoor（账号/组织/分组/应用/记录页）"]
-        ID2["对外契约：OIDC + 组名约定 dept|、plugin|、rule|…"]
+        ID1["ISC_SSO 统一权限（账号/组织/角色同步）；<br/>本地开发用 deploy/mock-isc 顶替"]
+        ID2["对外契约：OAuth2 认证 + sync 推送组织/用户；<br/>平台翻成组名约定 dept|、company|、level|"]
     end
     subgraph L0["L0 基础设施"]
         F1["model-gateway、platform-db、litellm-db、verdaccio、网络"]
@@ -43,9 +43,10 @@ flowchart TB
 
 | 接缝 | 位置 | 替换时动什么 |
 |---|---|---|
-| 登录 | `deploy/hub/intranet_auth.py` `CasdoorAuthenticator` | 换 authenticator（LDAP/其他 OIDC 有官方实现） |
-| 组→角色映射 | hub 角色 + `profile_from_groups` | 组名约定 `dept|`、`plugin|`、`rule|`、`company|`、`level|` 是平台契约，新 IdP 只要能表达分组 |
-| 平台侧 IdP 调用 | `deploy/platform/app/identity.py` | **全部** IdP 调用在这一个文件：`rule_groups()`、`mirror_audit()`、`console_url()`、`records_url()`。换 IdP 只改它 |
+| 登录 | `deploy/hub/isc_auth.py` `IscAuthenticator`（ISC）/ `intranet_auth.py`（本地回退） | 换 authenticator |
+| 组织/身份→组名 | `IscSyncStore.groups_of` + `profile_from_groups` | 组名约定 `dept|`、`company|`、`level|` 是平台契约；同步数据怎么进来归 `/api/idp/sync` |
+| 授权（谁是什么角色） | `platform_user_roles` 表 + /ops 分配界面 | 平台自有数据，不随 IdP 换 |
+| 平台侧 IdP 调用 | `deploy/platform/app/identity.py` | **全部** IdP 调用在这一个文件：`console_url()`、`records_url()`、`logout_url()`、`provider_name()`。换 IdP 只改它 |
 | 审计镜像 | `identity.mirror_audit()` | IdP 无记录页概念时返回 False 即可，不挡主流程 |
 
 ### 接统一权限平台（ISC_SSO）的切换路线
@@ -57,7 +58,7 @@ flowchart TB
   （回 ticket）→ `/accessToken`（ticket+client_id 换 token）→
   `/profile`（用户 JSON）。不是标准 OIDC。`deploy/hub/isc_auth.py`
   的 `IscAuthenticator` 已实现这三步，环境变量 `DSH_IDP=isc`
-  时启用（不配置则走 Casdoor/本地），编排不动。
+  时启用（不配置走本地账号），编排不动。
 - **profile 字段**：`iscAdCode`（登录账号→我们的 username）、
   `name`（姓名→显示名）、`iscUserId`（数字 ID）、`baseOrgId`
   （基准组织）。组织树和角色**不随登录下发**，走 webservices/REST
@@ -87,16 +88,11 @@ flowchart TB
 
 | 部件 | 命运 |
 |---|---|
-| `IscAuthenticator`（已实现） | `DSH_IDP=isc` 时替换 `CasdoorAuthenticator`，hub 编排不动 |
+| `IscAuthenticator`（已实现） | `DSH_IDP=isc` 启用，hub 编排不动 |
 | `identity.py` | 换实现：profile 接口 + 组织同步；契约不变 |
 | 平台预装库表 `plugin_presets` | **长期机制，原样保留** |
-| Casdoor `plugin\|`/`rule\|` 组名语法 | Casdoor 特产，随其退役；ISC 预装全走库表 |
 | 审计镜像 | 钩子保留，改投 ISC 统一审计或停用 |
-| 登出 | 联动 `isc_sso/logout`（`identity.logout_url` 已留接缝） |
-| Casdoor 本体 | **上线即删**（下线容器+清数据卷+清 hub 本地账号）。
-统一权限平台的目的就是消灭自建账号，留着是绕过统一认证
-的暗道。只在 ISC 接入演练期（申请单+仿真联调阶段）暂时
-双轨，切完即下线 |
+| 登出 | 联动 `isc_sso/logout`（`identity.logout_url` 已实现） |
 | 组织/角色数据 | ISC 是"平台推"模型：应用暴露 webservices
 端点（syncUser/syncBizOrganization/syncBizRole/
 syncBizRoleOfUser 等），权限平台调它们同步身份授权数据；
@@ -140,12 +136,9 @@ syncBizRoleOfUser 等），权限平台调它们同步身份授权数据；
    `GET /api/idp/user_groups/<iscAdCode>`（服务令牌）应吐出
    `company|/dept|` 等组名；`/services/platform/ops` 门户显示
    「ISC 统一权限」且各入口指向 ISC 地址。
-7. **正式切换后删 Casdoor**（演练期短暂双轨，上线即删）：
-   `docker compose stop casdoor && docker compose rm casdoor`，
-   删 `casdoor-data` 卷；hub 库里清本地账号
-   （`jupyterhub` sqlite/postgres 的 users 表）；
-   compose/`.env` 里 Casdoor 服务和 `DSH_CASDOOR_*`、`DSH_OIDC_*`
-   变量一并移除。
+7. **清理旧账号**：hub 库里删本地试用账号
+   （`jupyterhub` sqlite 的 users 表），`.env` 里
+   `DSH_ADMIN_*` 本地管理员不再需要。
 
 ## 业务架构
 
@@ -162,7 +155,7 @@ flowchart TB
     end
 
     subgraph 平台能力["平台能力"]
-        ACC["账号与组织<br/>（Casdoor）"]
+        ACC["账号与组织<br/>（ISC 统一权限）"]
         INS["个人 DSH 实例<br/>对话/文件/终端/任务/技能"]
         MKT["内网插件市场<br/>管理员发布，用户自选"]
         PST["范围预装<br/>按组织/名单下发插件"]
@@ -170,7 +163,7 @@ flowchart TB
         AUD["操作审计<br/>登录/命令/抓取/网址"]
     end
 
-    U -->|OIDC 登录| ACC
+    U -->|OAuth2 登录| ACC
     ACC --> INS
     INS --> MKT
     INS --> BRW
@@ -189,13 +182,13 @@ flowchart LR
 
     subgraph Hub["hub（认证+实例编排）"]
         CHP["configurable-http-proxy :8000"]
-        AUTH["CasdoorAuthenticator<br/>OIDC / 本地回退"]
+        AUTH["IscAuthenticator / 本地回退"]
         SPAWN["IntranetSpawner<br/>建容器+接 egress 网"]
     end
 
-    subgraph IdP["casdoor :8001"]
-        LOGIN["登录/组织/分组/应用"]
-        CADB["账号管理台"]
+    subgraph IdP["isc_sso（开发: mock-isc :9100）"]
+        LOGIN["登录/组织/角色同步"]
+        CADB["权限管理台"]
     end
 
     subgraph Plat["platform :8000（内部）"]
@@ -240,8 +233,9 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-    subgraph 账号域["账号域"]
-        CDB[("Casdoor DB<br/>用户/组织/分组/应用")]
+    subgraph 账号域["账号域（ISC 推送 + 自有授权）"]
+        CDB[("isc_* 落地表<br/>用户/组织/角色原始报文")]
+        PUR[("platform_user_roles<br/>内部角色分配")]
     end
     subgraph 平台域["平台域（platform-db）"]
         AL[("action_log<br/>审计流水")]
@@ -261,7 +255,8 @@ flowchart TB
         LDB[("litellm-db<br/>虚拟密钥/用量")]
     end
 
-    CDB -->|"分组→角色/组织"| AL
+    CDB -->|"组织→组名契约"| PP
+    PUR -->|"角色→组名"| PP
     PP -->|"实例启动时拉取"| UD
     UD -->|"审计事件"| AL
     VD -->|"安装来源"| UD
@@ -275,11 +270,11 @@ flowchart TB
     subgraph 宿主["单台部署机（docker compose）"]
         subgraph 对外["对外可达"]
             P8000["hub CHP :8000<br/>唯一入口"]
-            P8001["casdoor :8001"]
+            P8001["mock-isc :9100<br/>（开发期模拟）"]
         end
         subgraph 内网["dsh-web-internal（无出网）"]
             HUB["hub"]
-            CAS["casdoor"]
+            CAS["mock-isc"]
             PLT["platform"]
             PDB["platform-db"]
             VER["verdaccio"]
@@ -308,6 +303,6 @@ flowchart TB
 
 说明：
 
-- 唯一对同事暴露的入口是 `:8000`（hub 代理）与 `:8001`（Casdoor）；verdaccio、platform、数据库均不对外。
+- 唯一对同事暴露的入口是 `:8000`（hub 代理）；开发期另有 `:9100`（mock-isc 登录页）；verdaccio、platform、数据库均不对外。
 - 每个用户实例两张网卡：internal 通平台服务，egress 经 iptables 白名单出网，默认拒绝。
 - 智能体浏览器 = 实例内 Chromium（Xvfb 显示 + x11vnc/websockify 画面 + Playwright MCP 驱动），人与智能体看同一块屏幕。

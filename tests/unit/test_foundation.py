@@ -86,7 +86,7 @@ def test_profile_keeps_dept_path_stored_by_hub():
     assert profile["company"] == "试用公司"
 
 
-def test_profile_accepts_casdoor_pipe_names():
+def test_profile_accepts_pipe_group_names():
     profile = profile_from_groups("zonghe", [
         "built-in/company|试用公司",
         "built-in/dept|试用公司|综合部",
@@ -144,26 +144,6 @@ def test_audit_detail_drops_secrets_and_transcripts():
 def test_audit_detail_truncates_long_values():
     detail = audit_detail({"command": "x" * 800})
     assert len(detail["command"]) == 500
-
-
-def test_idp_audit_record_keeps_the_action_and_drops_secrets():
-    from app import identity
-
-    record = identity.audit_record(
-        "admin",
-        "command",
-        "shell",
-        {"command": "echo ok", "password": "nope"},
-        name="audit-command-1",
-    )
-    assert record["owner"] == "built-in"
-    assert record["organization"] == "dsh"
-    assert record["user"] == "admin"
-    assert record["action"] == "command"
-    assert record["requestUri"] == "/audit/shell"
-    assert record["name"] == "audit-command-1"
-    assert "echo ok" in record["object"]
-    assert "nope" not in record["object"]
 
 
 def _isc_engine():

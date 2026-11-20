@@ -19,9 +19,6 @@ services:
       DSH_NET_ALLOW: ${DSH_NET_ALLOW:-}
       DSH_PLUGINS: ${DSH_PLUGINS-dsh-web-sample dsh-web-supervision}
       DSH_PLATFORM_API_TOKEN: ${DSH_PLATFORM_API_TOKEN}
-      DSH_OIDC_ISSUER: ${DSH_OIDC_ISSUER:-}
-      DSH_OIDC_CLIENT_ID: ${DSH_OIDC_CLIENT_ID:-}
-      DSH_OIDC_CLIENT_SECRET: ${DSH_OIDC_CLIENT_SECRET:-}
       # ISC 统一权限：DSH_IDP=isc 时启用（替代 OIDC 分支）
       DSH_IDP: ${DSH_IDP:-}
       DSH_ISC_BASE: ${DSH_ISC_BASE:-}
@@ -113,10 +110,6 @@ services:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
       DSH_PLATFORM_MODEL: ${DSH_PLATFORM_MODEL:-intranet-chat}
       DSH_NPM_REGISTRY: http://verdaccio:4873
-      DSH_CASDOOR_INTERNAL_ORIGIN: http://casdoor:8000
-      DSH_CASDOOR_PUBLIC_ORIGIN: ${DSH_OIDC_PUBLIC_ORIGIN:-http://127.0.0.1:8001}
-      DSH_CASDOOR_ADMIN_USER: ${DSH_CASDOOR_ADMIN_USER:-}
-      DSH_CASDOOR_ADMIN_PASSWORD: ${DSH_CASDOOR_ADMIN_PASSWORD:-}
       # ISC 统一权限：identity 分发 + 同步落地表的角色映射
       DSH_IDP: ${DSH_IDP:-}
       DSH_ISC_BASE: ${DSH_ISC_BASE:-}
@@ -131,23 +124,6 @@ services:
         condition: service_healthy
       hub:
         condition: service_started
-    restart: unless-stopped
-
-  # 社区账号（Casdoor）。没配 DSH_OIDC_ISSUER 时 hub 仍用本地账号。
-  # 管理台在宿主机 8001。浏览器和 hub 都用 DSH_OIDC_ISSUER 访问它。
-  casdoor:
-    image: casbin/casdoor-all-in-one
-    environment:
-      initAdminPassword: ${DSH_CASDOOR_ADMIN_PASSWORD:-}
-      driverName: sqlite
-      dataSourceName: "file:/casdoor-data/casdoor.db?cache=shared&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
-    ports:
-      - "127.0.0.1:8001:8000"
-    volumes:
-      - casdoor-data:/casdoor-data
-    networks:
-      - front
-      - internal
     restart: unless-stopped
 
   # 模拟 ISC 统一权限：DSH_IDP=isc 联调用，顶替真 ISC。
@@ -223,4 +199,3 @@ volumes:
   # 平台后端库
   platform-db-data:
   verdaccio-data:
-  casdoor-data:

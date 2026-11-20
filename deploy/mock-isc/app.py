@@ -228,6 +228,36 @@ async def _startup():
     asyncio.create_task(_push_sync())
 
 
+@app.get("/admin", response_class=HTMLResponse)
+async def admin_page():
+    """模拟管理台：只读的用户/组织列表。真 ISC 有自己的管理界面。"""
+    org_rows = "".join(
+        f"<tr><td>{o['BIZORG_ID']}</td><td>{o['BIZORG_NAME']}</td>"
+        f"<td>{o.get('PARENT_BIZORG_ID','')}</td></tr>"
+        for o in ORGS
+    )
+    user_rows = "".join(
+        f"<tr><td>{u['LOGIN_NAME']}</td><td>{u.get('REAL_NAME','')}</td>"
+        f"<td>{u['USER_ID']}</td><td>{u.get('BIZORG_ID','')}</td>"
+        f"<td>{u.get('POSITION_NAME','')}</td></tr>"
+        for u in USERS.values()
+    )
+    return f"""<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8">
+<title>统一权限平台管理台（模拟）</title><style>
+body{{font:14px/1.6 system-ui,sans-serif;max-width:860px;margin:24px auto;padding:0 16px}}
+h1{{font-size:20px}}h2{{font-size:16px}}
+table{{border-collapse:collapse;width:100%;margin:8px 0 20px}}
+td,th{{border:1px solid #ddd;padding:6px 10px;text-align:left}}
+.tag{{display:inline-block;background:#fff7e6;color:#ad6800;border:1px solid
+#ffd591;border-radius:4px;font-size:12px;padding:0 6px;margin-left:6px}}
+</style></head><body>
+<h1>统一权限平台管理台<span class="tag">模拟</span></h1>
+<h2>组织</h2><table><tr><th>BIZORG_ID</th><th>名称</th><th>上级</th></tr>{org_rows}</table>
+<h2>用户</h2><table><tr><th>登录名</th><th>姓名</th><th>USER_ID</th>
+<th>所属组织</th><th>岗位</th></tr>{user_rows}</table>
+</body></html>"""
+
+
 @app.get("/healthz")
 async def healthz():
     return {"ok": True, "users": len(USERS), "orgs": len(ORGS)}

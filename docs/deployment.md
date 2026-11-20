@@ -84,19 +84,24 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
 
 登录记录和实例启停记录写在持久卷的 `/srv/jupyterhub/logs/hub.log`（hub-data 卷），hub 容器重建后仍可查。DSH 侧日志在实例容器内 `/tmp/dsh.log`（容器存活期间可查）。
 
-## 社区账号（Casdoor）
+## 账号体系（ISC_SSO / mock-isc）
 
-账号、组织、角色和登录审计用 Casdoor，不自写账号库。管理台在 `http://127.0.0.1:8001`，组织是 `built-in`。管理员用户名和密码写在本机 `deploy/.env` 的 `DSH_CASDOOR_ADMIN_USER`、`DSH_CASDOOR_ADMIN_PASSWORD`，不进仓库。
+开发期账号体系用自带的模拟 ISC（`deploy/mock-isc/`）：按手册
+实现 OAuth2 三步（authorize→ticket→accessToken→profile）+
+登录页 + 启动时按原报文推组织/用户到 `/api/idp/sync`。
+`.env` 里 `DSH_IDP=isc` + `DSH_ISC_BASE=http://mock-isc:9100` +
+`DSH_ISC_PUBLIC_BASE=http://127.0.0.1:9100` + client_id/secret
+即启用。模拟账号 admin/zonghe/yewu1/yewu2（密码在 `.env` 对应
+种子数据里），管理页 `http://127.0.0.1:9100/admin`。
 
-应用、分组和试用部门由 `deploy/casdoor/init.py` 补齐。它写入 `DSH_OIDC_ISSUER=http://casdoor:8000`（hub 容器访问）、`DSH_OIDC_PUBLIC_ORIGIN=http://127.0.0.1:8001`（浏览器打开）、应用 `dsh-hub` 的 client id/secret，以及三个试用账号的 `DSH_TRIAL_PASSWORD`。试用账号是 `zonghe`、`yewu1`、`yewu2`，部门是 `试用公司/综合部`、`试用公司/业务一部`、`试用公司/业务二部`。登录用的组织是 `dsh`。管理员在这个组织里的 id 是 `admin`，数据卷仍是 `dsh-web-admin`。`8001` 上的控制台仍用组织 `built-in`。
+**授权是平台自己的数据**：`DSH_PLATFORM_ADMINS=<逗号分隔用户名>`
+种子首个管理员，之后谁在 DSH 里是什么角色（platform-admin /
+presets / audit-reader / plugin-publisher）由 `/ops` 的
+「内部角色分配」维护。ISC 不替 DSH 建角色。
 
-OIDC 四项留空时，登录仍是本地账号。配上之后重启 hub，登录页改为 Casdoor。分组 `platform-admin` 是平台管理员；`plugins`、`presets`、`audit` 分别对应上架、预装和查看审计。这三项不能提权。
-
-账号、部门、分组和登录审计在 Casdoor 管理台看。预装不另做页面：在 Casdoor 里建分组，人在 `plugin|<插件名>` 里就安装；`rule|<插件名>|dept|公司|部门`、`company|`、`level|`、`user|` 按这一项匹配。实例启动时调用已有的 `dsh plugin add`。命令和网址记在平台的追加日志里，不记对话原文、密码和表单内容。
-
-插件包放在内网 npm 源 `verdaccio`（只在 internal 网，`http://verdaccio:4873`）。发现页默认读 `http://platform:8000/plugin-index.json`，里面列出这个源上已发布的包。上架先在 internal 网上 `npm adduser --registry http://verdaccio:4873`，再 `npm publish --registry http://verdaccio:4873`。实例启动时会在用户主目录写下 `ignore-workspace-root-check=true`，这样插件页的安装能落到 DSH 自己的 profile 上。
-
-人看到的浏览器是 DSH 自带的侧边浏览器。实例里另外有 Playwright MCP，目前还不能操作侧边栏里的那一个画面。
+预装按库表规则匹配（公司/部门路径/层级/名单），同步数据翻译成
+`company|`、`dept|`、`level|` 组名后走同一契约。命令和网址
+记在平台的追加日志里，不记对话原文、密码和表单内容。
 
 ## 换成门户登录
 

@@ -466,10 +466,10 @@ def _rule_groups() -> list:
 
 
 def _groups_of(username: str) -> list:
-    """hub 分组（Casdoor 登录时镜像）+ ISC 同步落地表翻译的组名。
+    """hub 分组 + ISC 同步落地表翻译的组名 + 自有授权表。
 
-    组名契约 dept|、company|、level| 不变——Casdoor 时代同步表
-    是空的；ISC 时代 hub 没分组、全靠同步表。"""
+    组名契约 dept|、company|、level| 不变；ISC 模式 hub 没分组，
+    组织全靠同步表、角色全靠 platform_user_roles。"""
     from app.foundation import IscSyncStore
 
     from app.foundation import RoleStore

@@ -58,10 +58,10 @@
 
 | 能力 | 采用 |
 |---|---|
-| 账号、组织、角色、导入、以后换正规账号 | [Casdoor](https://github.com/casdoor/casdoor)（Apache-2.0）。登录用 JupyterHub 已有的 OIDC 认证器接它 |
+| 账号、组织、角色 | ISC_SSO 统一权限（4A）。登录用自写 `IscAuthenticator`（OAuth2 变种三步）；开发期用 `deploy/mock-isc` 顶替。DSH 内部角色是平台自有 `platform_user_roles`，不靠 IdP |
 | 插件、技能、MCP 的上架和发现 | [agentregistry](https://github.com/agentregistry-dev/agentregistry)（Apache-2.0）。DSH 插件包若必须走 npm，再用 [Verdaccio](https://github.com/verdaccio/verdaccio) 存包 |
 | 人和智能体同一个可见浏览器 | [Playwright MCP](https://github.com/microsoft/playwright-mcp) 驱动浏览器，[browser-sandbox](https://github.com/pranavgade20/browser-sandbox) 这一类 Xvfb + noVNC 把同一个画面给用户看。登录态放在该用户的数据卷 |
-| 登录和管理员操作的审计 | Casdoor 自带审计 |
+| 登录和管理员操作的审计 | 平台 `action_log` 追加表（ISC 统一审计另存认证侧） |
 | 命令、网址、MCP 变更且不含对话原文 | 不采用会存下整段提示词的观测产品。动作事件送到用户删不到的日志库，不在用户卷里 |
 
-按部门预装没有现成产品。人从 Casdoor 的组织、分组来，安装仍调用已有的 `dsh plugin add`。
+按部门预装没有现成产品。人从 ISC 同步的组织来（翻译为组名契约），安装仍调用已有的 `dsh plugin add`。

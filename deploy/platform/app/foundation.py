@@ -159,7 +159,7 @@ def plugins_for(profile: dict, rules: list) -> list:
 def profile_from_groups(username: str, groups: list) -> dict:
     company = dept = level = ""
     for group in groups or []:
-        # Casdoor 原始分组是「组织/名字」。hub 存下来的部门名自己也带斜杠，
+        # hub 存下来的组名可能带「组织/名字」前缀，部门名自己也带斜杠，
         # 只有组织那一段（里面没有冒号）才去掉。
         name = str(group).replace("／", "/").replace("：", ":")
         head, sep, tail = name.partition("/")

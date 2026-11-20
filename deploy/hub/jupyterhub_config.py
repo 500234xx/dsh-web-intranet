@@ -35,30 +35,8 @@ c.JupyterHub.template_paths = [
     "/etc/dsh-web/templates",
     os.path.join(os.path.dirname(nativeauthenticator.__file__), "templates"),
 ]
-# 配了 DSH_OIDC_ISSUER 时登录交给 Casdoor。这个地址是 hub 容器能打开的
-# （http://casdoor:8000）。浏览器打开的是 DSH_OIDC_PUBLIC_ORIGIN。
-# 用户名用 OIDC 的 sub，改显示名不会换掉数据卷。
-OIDC_ISSUER = os.environ.get("DSH_OIDC_ISSUER", "").rstrip("/")
-OIDC_PUBLIC = os.environ.get("DSH_OIDC_PUBLIC_ORIGIN", "http://127.0.0.1:8001").rstrip("/")
-
-
-def _group_names(auth_state):
-    """Casdoor 的分组是「组织/名字」。角色绑定只用名字。部门路径里的斜杠保留。"""
-    raw = (auth_state.get("oauth_user") or {}).get("groups") or []
-    if isinstance(raw, str):
-        raw = [raw]
-    names = set()
-    for group in raw:
-        name = str(group).split("/", 1)[-1].replace("／", "/").replace("：", ":")
-        if name.startswith("dept|"):
-            name = "dept:" + name.split("|", 1)[1].replace("|", "/")
-        elif name.startswith("company|"):
-            name = "company:" + name.split("|", 1)[1]
-        elif name.startswith("level|"):
-            name = "level:" + name.split("|", 1)[1]
-        names.add(name)
-    return names
-
+# DSH_IDP=isc 时登录走 ISC 统一权限平台；否则本地账号。
+# 用户名是 ISC 的 iscAdCode（登录账号），改显示名不会换掉数据卷。
 
 if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
     # ISC 统一权限平台：OAuth2 变种三步（ticket→accessToken→profile），
@@ -93,46 +71,6 @@ if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
     c.IscAuthenticator.allow_all = True
     # 组名经 /api/idp/user_groups 拿（同步表 + 平台自有授权表）
     c.IscAuthenticator.manage_groups = True
-elif OIDC_ISSUER:
-    from oauthenticator.oidc import OIDCOAuthenticator
-    from urllib.parse import urlsplit, urlunsplit
-
-    class CasdoorAuthenticator(OIDCOAuthenticator):
-        async def _load_openid_configuration(self):
-            await super()._load_openid_configuration()
-            public = urlsplit(OIDC_PUBLIC)
-
-            def _public(url):
-                parts = urlsplit(url)
-                return urlunsplit(
-                    (public.scheme, public.netloc, parts.path, parts.query, "")
-                )
-
-            self.authorize_url = _public(self.authorize_url)
-            if self.logout_redirect_url:
-                self.logout_redirect_url = _public(self.logout_redirect_url)
-
-        async def authenticate(self, handler, data=None, **kwargs):
-            user = await super().authenticate(handler, data, **kwargs)
-            if user and intranet_auth.AUDIT_HOOK:
-                actor = user["name"] if isinstance(user, dict) else getattr(user, "name", "")
-                if actor:
-                    try:
-                        intranet_auth.AUDIT_HOOK("login", actor)
-                    except Exception:
-                        self.log.warning("登录审计失败", exc_info=True)
-            return user
-
-    c.JupyterHub.authenticator_class = CasdoorAuthenticator
-    c.CasdoorAuthenticator.openid_provider_url = OIDC_ISSUER
-    c.CasdoorAuthenticator.client_id = os.environ["DSH_OIDC_CLIENT_ID"]
-    c.CasdoorAuthenticator.client_secret = os.environ["DSH_OIDC_CLIENT_SECRET"]
-    c.CasdoorAuthenticator.oauth_callback_url = f"{PUBLIC_ORIGIN}/hub/oauth_callback"
-    c.CasdoorAuthenticator.scope = ["openid", "profile", "groups"]
-    c.CasdoorAuthenticator.username_claim = "sub"
-    c.CasdoorAuthenticator.allow_all = True
-    c.CasdoorAuthenticator.manage_groups = True
-    c.CasdoorAuthenticator.auth_state_groups_key = _group_names
 else:
     c.JupyterHub.authenticator_class = IntranetAuthenticator
 # 不用内置 admin 角色：它带 access:servers，管理员能进别人的 DSH。
@@ -156,7 +94,7 @@ c.JupyterHub.load_roles = [
             # 账号管理页（authorize/create-user/change-password）只需
             # admin:users；停实例走 hub 内部 API 不经 scope；管理员管
             # 他人实例生命周期不在本票范围。
-            # platform-admin 分组来自 Casdoor，不能再拆给小管理员。
+            # platform-admin 是最高分组，不能再拆给小管理员。
             "admin:users",
         ],
         "users": [ADMIN_USER],

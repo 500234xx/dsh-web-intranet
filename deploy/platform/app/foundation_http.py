@@ -284,7 +284,7 @@ def register_foundation(
         return {"ok": True}
 
     async def foundation_page(request: Request):
-        # 管理界面用 Casdoor。这个地址只负责把旧入口送过去。
+        # 管理界面在 IdP 那边。这个地址只负责把旧入口送过去。
         name, source = identify(request)
         if not name:
             return RedirectResponse(
