@@ -215,11 +215,32 @@ c.JupyterHub.redirect_to_server = True
 c.Spawner.default_url = "/"
 
 # ---- 实例：DockerSpawner ----
+import docker.errors as docker_errors
 from dockerspawner import DockerSpawner
 
 
 class IntranetSpawner(DockerSpawner):
     """实例先挂 internal。启动前再接 egress，这样放行名单里的站点才有路由。"""
+
+    async def create_object(self):
+        # 回收（stop+remove）还没走完名字仍占用时撞上重建：等尸体被清
+        # 或自己强删（同名只会是本实例的旧容器），不能让页面吃 500。
+        for attempt in range(15):
+            try:
+                return await super().create_object()
+            except docker_errors.APIError as exc:
+                if exc.status_code != 409:
+                    raise
+                try:
+                    await asyncio.to_thread(
+                        self.client.remove_container,
+                        self.container_name,
+                        force=True,
+                    )
+                except Exception:
+                    pass
+                await asyncio.sleep(2)
+        return await super().create_object()
 
     async def start_object(self):
         network = os.environ.get("DSH_EGRESS_NETWORK", "dsh-web_egress")

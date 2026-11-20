@@ -63,7 +63,7 @@ def _recover_via_hub(s, username):
         time.sleep(4)
     # 浏览器导航到落点：not_running 页（424）内含 implicit_spawn 自动 Launch
     r = s.get(f"{ORIGIN}/hub/user/{username}/", timeout=15)
-    m = re.search(r'var spawn_url = "([^"]+)"', r.text)
+    m = re.search(r'window.location = "([^"]+)"', r.text)
     assert m, f"没有 implicit spawn 的 not_running 页: {r.status_code} {r.url}"
     # implicit_spawn_seconds 到期后页面自动请求 spawn_url
     r = s.get(ORIGIN + m.group(1), timeout=15)
@@ -149,7 +149,7 @@ def test_expired_login_returns_to_login_then_dsh(stack):
     # 登录后落在 not_running（含 implicit spawn）或 spawn-pending
     deadline = time.time() + 240
     while True:
-        m = re.search(r'var spawn_url = "([^"]+)"', r.text)
+        m = re.search(r'window.location = "([^"]+)"', r.text)
         if m:
             r = s2.get(ORIGIN + m.group(1), timeout=15)
         if r.status_code == 200 and "__DSH_BOOT__" in r.text:
