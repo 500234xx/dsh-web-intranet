@@ -13,22 +13,31 @@ export HOME="${HOME:-/home/dsh}"
 export DSH_HOME="${DSH_HOME:-$HOME/.dsh}"
 mkdir -p "$DSH_HOME/browser-profile" /tmp/dsh-browser
 
+# pgrep 查活但排除僵尸：画面栈被 browser-stop 杀掉后、init 收尸前的
+# <defunct> 仍带原命令行，会骗过裸 pgrep 让组件永远不再拉起
+_alive() {
+  for _p in $(pgrep -f -- "$1" 2>/dev/null); do
+    ps -o stat= -p "$_p" 2>/dev/null | grep -qv '^Z' && return 0
+  done
+  return 1
+}
+
 if [ "$UNIT" != "mcp" ]; then
   if ! command -v Xvfb >/dev/null 2>&1; then
     echo "[dsh-web] 未安装 Xvfb，浏览器画面不起" >&2
     exit 0
   fi
 
-  pgrep -f "Xvfb $DISPLAY" >/dev/null 2>&1 || \
+  _alive "Xvfb $DISPLAY" || \
     Xvfb "$DISPLAY" -screen 0 1280x800x24 -ac +extension GLX +render -noreset \
       > /tmp/dsh-browser/xvfb.log 2>&1 &
   sleep 0.5
-  if command -v x11vnc >/dev/null 2>&1 && ! pgrep -f "x11vnc -display" >/dev/null 2>&1; then
+  if command -v x11vnc >/dev/null 2>&1 && ! _alive "x11vnc -display"; then
     x11vnc -display "$DISPLAY" -nopw -forever -shared -localhost -rfbport 5900 \
       > /tmp/dsh-browser/x11vnc.log 2>&1 &
   fi
   if command -v websockify >/dev/null 2>&1 && [ -d /usr/share/novnc ] \
-      && ! pgrep -f "websockify" >/dev/null 2>&1; then
+      && ! _alive "websockify"; then
     websockify --web /usr/share/novnc 127.0.0.1:6081 127.0.0.1:5900 \
       > /tmp/dsh-browser/websockify.log 2>&1 &
   fi
@@ -45,7 +54,7 @@ if [ "$UNIT" != "mcp" ]; then
       break
     fi
   done
-  if [ -n "$CHROME" ] && ! pgrep -f "remote-debugging-port=9223" >/dev/null 2>&1; then
+  if [ -n "$CHROME" ] && ! _alive "remote-debugging-port=9223"; then
     DISPLAY="$DISPLAY" "$CHROME" \
       --no-sandbox --disable-dev-shm-usage --no-first-run \
       --no-default-browser-check --hide-crash-restore-bubble \
@@ -69,7 +78,7 @@ else
   exit 0
 fi
 
-pgrep -f -- "--port 8932" >/dev/null 2>&1 || \
+_alive "--port 8932" || \
   DISPLAY="$DISPLAY" PLAYWRIGHT_MCP_SANDBOX=false \
     $MCP_BIN --port 8932 --host 127.0.0.1 \
     --config /opt/dsh-web/playwright-mcp.json \

@@ -282,6 +282,8 @@ c.DockerSpawner.environment = {
     # 预装插件名单（空格分隔，对应镜像 /opt/dsh-plugins 下的目录名）
     "DSH_PLUGINS": os.environ.get("DSH_PLUGINS", "dsh-web-sample dsh-web-supervision"),
     "DSH_PLUGIN_INDEX_URL": os.environ.get("DSH_PLUGIN_INDEX_URL", ""),
+    # 浏览器画面栈无连接闲置多久自动停（ms），空串=gate 内默认 15min，0=不回收
+    "DSH_BROWSER_IDLE_MS": os.environ.get("DSH_BROWSER_IDLE_MS", ""),
 }
 
 # 每个用户一把虚拟密钥：首次启动实例时向网关签发，存持久卷复用。

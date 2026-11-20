@@ -21,3 +21,7 @@ Canonical five-role vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`,
 ### Domain docs
 
 Single-context: `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+### Architecture docs
+
+`docs/architecture.md` carries the four architecture views — 业务架构、应用架构、数据架构、技术架构 — as mermaid diagrams. Any structural change (new service, data store, network boundary, responsibility move) updates the affected views in the same change; the four views are the standing table of contents for architecture docs.

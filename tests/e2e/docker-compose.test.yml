@@ -7,6 +7,8 @@ services:
       # A5 验收：回收时长缩到 60s、采样 15s，让空闲回收在测试时长内可见
       DSH_IDLE_TIMEOUT: 60
       DSH_ACTIVITY_INTERVAL: 15
+      # F6 验收：浏览器画面栈闲置回收缩到 15s，让停在测试时长内可见
+      DSH_BROWSER_IDLE_MS: 15000
   model-gateway:
     environment:
       LLM_UPSTREAM_BASE_URL: http://fake-llm:8080/v1

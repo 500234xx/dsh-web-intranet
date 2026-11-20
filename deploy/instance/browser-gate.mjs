@@ -18,7 +18,12 @@ const ROUTES = {
   6080: { internal: 6081, unit: "all", markers: [6081] },
 };
 const DEADLINE_MS = 60000;
+// 无连接闲置后停掉画面栈（Chrome/Xvfb/noVNC），playwright-mcp 常驻不在回收
+// 范围。DSH_BROWSER_IDLE_MS=0 关闭；未设默认 15 分钟。
+const IDLE_STOP_MS = Number(process.env.DSH_BROWSER_IDLE_MS || 15 * 60 * 1000);
 let booting = null;
+let active = 0;
+let lastUse = Date.now();
 
 function portOpen(port) {
   return new Promise((resolve) => {
@@ -52,6 +57,14 @@ async function ensureBoot(unit, markers) {
 }
 
 function handle(client, route) {
+  if (route.unit === "all") {
+    active += 1;
+    lastUse = Date.now();
+    client.once("close", () => {
+      active -= 1;
+      lastUse = Date.now();
+    });
+  }
   (async () => {
     const deadline = Date.now() + DEADLINE_MS;
     for (;;) {
@@ -71,6 +84,18 @@ function handle(client, route) {
       await sleep(400);
     }
   })();
+}
+
+if (IDLE_STOP_MS > 0) {
+  const idleTimer = setInterval(async () => {
+    if (active > 0 || booting || Date.now() - lastUse < IDLE_STOP_MS) return;
+    if (!(await Promise.all([9223, 6081].map(portOpen))).some(Boolean)) return;
+    lastUse = Date.now();
+    spawn("sh", ["/opt/dsh-web/browser-stop.sh"], {
+      detached: true, stdio: "ignore",
+    }).unref();
+  }, Math.min(IDLE_STOP_MS, 30000));
+  idleTimer.unref();
 }
 
 for (const [publicPort, route] of Object.entries(ROUTES)) {

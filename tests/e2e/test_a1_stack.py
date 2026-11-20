@@ -139,6 +139,9 @@ def create_native_user(username, password):
 @pytest.fixture(scope="session", autouse=True)
 def stack():
     env = DEPLOY / ".env"
+    # 测试编排要往 .env 写测试配置；先存住开发用的，收尾还原，
+    # 不然跑完 e2e 开发栈会被测试配置顶掉
+    saved_env = env.read_bytes() if env.exists() else None
     env.write_text(
         "DSH_PUBLIC_ORIGIN=http://127.0.0.1:8000\n"
         "DSH_PUBLIC_PORT=8000\n"
@@ -168,6 +171,10 @@ def stack():
     wait_http(f"{ORIGIN}/services/platform/healthz", timeout=180)
     wait_http(f"{ORIGIN}/services/supervision/healthz", timeout=180)
     yield
+    if saved_env is None:
+        env.unlink(missing_ok=True)
+    else:
+        env.write_bytes(saved_env)
     # 留下现场供人工查；人工清理用 docker compose down -v && docker volume rm ...
 
 

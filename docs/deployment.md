@@ -208,6 +208,11 @@ profile 自带，再 insert 会报重复 id）。注册走 `register()` 而非
 - `DSH_IDLE_TIMEOUT` 必须大于 `DSH_ACTIVITY_INTERVAL`（活动采样
   间隔，默认 300s），否则 hub 启动直接报错——回收判断用的是采样
   到的 last_activity，不比间隔大会误收活跃实例。
+- **浏览器画面栈另有一层回收**：Chrome+Xvfb+noVNC 按需拉起后，
+  所有连接（noVNC 画面、CDP）断开超过 `DSH_BROWSER_IDLE_MS`
+  （默认 900000=15min，0=不回收）由 `browser-gate` 停掉；playwright-mcp
+  常驻不在此列，下次浏览器调用经 gate 自动重拉。这层回收在实例内部，
+  与实例级 `DSH_IDLE_TIMEOUT` 独立。
 
 ## 实例停了页面自己恢复
 
