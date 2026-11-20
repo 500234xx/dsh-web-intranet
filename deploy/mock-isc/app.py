@@ -180,11 +180,21 @@ async def profile(access_token: str = ""):
     }
 
 
-@app.get("/isc_sso/logout")
+@app.get("/isc_sso/logout", response_class=HTMLResponse)
 async def logout(redirect_uri: str = "", iscUserId: str = ""):
+    TOKENS.clear()  # 模拟统一登出：清掉服务端会话
     if redirect_uri:
         return RedirectResponse(redirect_uri)
-    return {"ok": True}
+    return """<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8">
+<title>已退出</title><style>
+body{font:14px/1.6 system-ui,sans-serif;display:flex;justify-content:center;
+align-items:center;min-height:100vh;margin:0;background:#f5f6f8}
+.card{background:#fff;border:1px solid #e5e5e5;border-radius:10px;
+padding:32px 36px;text-align:center}
+a{color:#2563eb}</style></head><body><div class="card">
+<h1>已退出登录</h1>
+<p><a href="javascript:history.back()">返回</a></p>
+</div></body></html>"""
 
 
 async def _push_sync():

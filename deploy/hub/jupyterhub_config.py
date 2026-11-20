@@ -67,6 +67,7 @@ if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
     c.IscAuthenticator.enable_pkce = False
     c.IscAuthenticator.logout_redirect_url = (
         f"{ISC_PUBLIC}/isc_sso/logout"
+        f"?redirect_uri={PUBLIC_ORIGIN}/hub/login"
     )
     c.IscAuthenticator.allow_all = True
     # 跳过 hub 的「Sign in with…」中间页：/hub/login 直接跳 ISC 登录页
