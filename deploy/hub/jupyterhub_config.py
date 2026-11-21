@@ -325,8 +325,9 @@ c.DockerSpawner.name_template = "dsh-web-{username}"
 # 每用户一个持久卷：DSH 数据目录（含 cookie 签名密钥、会话历史）和工作区都在里面
 c.DockerSpawner.volumes = {"dsh-web-{username}": "/home/dsh"}
 c.Spawner.port = 8888
-# 并发拉起风暴里实例就绪慢于单发起：90s 在 A9 满载时不够
-c.Spawner.http_timeout = 180
+# 并发拉起风暴里实例就绪慢于单发起：90s 在 A9 满载时不够；
+# 冷环境（CI runner、低配机）更慢，部署可用 DSH_SPAWN_HTTP_TIMEOUT 加预算
+c.Spawner.http_timeout = int(os.environ.get("DSH_SPAWN_HTTP_TIMEOUT", "180"))
 c.Spawner.cmd = ["/opt/dsh-web/start.sh"]
 # NET_ADMIN 只给实例自己的 netns 配 iptables（internal 分段），非特权模式
 c.DockerSpawner.extra_host_config = {"cap_add": ["NET_ADMIN"]}
