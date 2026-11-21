@@ -53,8 +53,10 @@ PY
     iptables -A OUTPUT -d 127.0.0.11 -j ACCEPT  # docker 内置 DNS（先放行才能解析名字）
 
     _allow_host() {  # 解析主机名/IP 并放行；解析不了告警但不拦启动
+        # set -e 下 getent 未知名退出码是 2，会撕毁「不拦启动」的约定——
+        # || true 让空结果走 else 分支，单个名字解析不了只降权不杀启动
         local host="$1" ip
-        ip="$(getent ahostsv4 "$host" 2>/dev/null | awk '{print $1}' | awk '!seen[$0]++')"
+        ip="$(getent ahostsv4 "$host" 2>/dev/null | awk '{print $1}' | awk '!seen[$0]++' || true)"
         if [ -n "$ip" ]; then
             for _ip in $ip; do
                 iptables -A OUTPUT -d "$_ip" -j ACCEPT

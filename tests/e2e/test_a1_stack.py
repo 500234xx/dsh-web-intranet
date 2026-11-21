@@ -205,8 +205,11 @@ def stack():
             "DSH_SUPERVISION_TEST_HOOKS=1\n"
         )
         compose("build")
+        # verdaccio/mock-isc 必须在册：实例放行名单解析它们，缺了
+        # 实例启动就死在 getent（本地开发栈曾长期续命掩盖此断点）
         compose("up", "-d", "hub", "model-gateway", "litellm-db", "mock-llm",
-                "platform", "platform-db", "supervision")
+                "platform", "platform-db", "supervision", "verdaccio",
+                "mock-isc")
         wait_http(f"{ORIGIN}/hub/login", timeout=180)
         # 平台也要就绪：迁移+uvicorn 起慢，未就绪时代理回 502/503 而非 401
         wait_http(f"{ORIGIN}/services/platform/healthz", timeout=180)
