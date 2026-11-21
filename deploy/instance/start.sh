@@ -101,8 +101,6 @@ for u in urls.values():
         chmod o+x /root /root/.cache /root/.cache/ms-playwright 2>/dev/null || true
     fi
 
-    python3 /opt/dsh-web/patch-plugin-catalog.py || true
-
     echo "[dsh-web] root 初始化完成，降权到 dsh 用户"
     # setpriv exec 换进程：root 不会像 su 那样作为父进程常驻
     exec setpriv --reuid=dsh --regid=dsh --init-groups "$0" --as-user

@@ -25,11 +25,9 @@
 | `llm-pi-ai` | 保留 + patch config 喂 provider 定义 | 不替换：`ctx.llm.registerAdapter` 要自带整个 openai 适配引擎（流式/重试/工具调用），fork = 重写 LLM 客户端零收益；`providers` 声明属部署拓扑（baseURL/密钥 env/档位清单）|
 | `ui-settings-general` | 保留 + patch config 喂 `welcomeNoticeVersion` | 不替换：版本号是部署参数 |
 
-## 残留手术
+## 官方目录裁剪
 
-`patch-plugin-catalog.py`（往 `dsh-official-bundles` 与
-`ui-plugin-manager` 的 `HIDDEN_BUNDLES` 常量里塞**全部官方组合包**）
-保留，和 Dockerfile 的删目录配合成两层：
+官方目录包经「删目录 + 影子包」两步原生裁剪，无文件手术：
 
 - **镜像层**（`market-bundles.py` + Dockerfile）：官方目录里全部
   可选 bundle 的 `node_modules` 目录直接删除（系统件
@@ -39,18 +37,24 @@
   inspector-profile）先连依赖闭包打成 tgz 随镜像带走，
   `market-sync` 服务部署时发进 verdaccio——这些包经由统一市场
   正常安装，装完出现在「已安装」列表。
-- **UI 层**（本脚本）：包目录删了，`OFFICIAL_ON_DEMAND_CATALOG`
-  常量还在，`listBundles` 仍枚举出 `availability: 'missing'`
-  的死卡；`HIDDEN_BUNDLES` 是**库级数据常量**，没有 cordis
-  接缝可以替换——唯一能缝的持有方 `ui-plugin-manager` 在
-  `PROTECTED_PLUGINS` 里且承载 plugins.tab 槽位宿主，整个换掉
-  代价远超收益。包名现解析自上游 `*_BUNDLES` 数组，上游改名单
-  不用动脚本；上游哪天给出隐藏清单的配置口，再迁走。
+- **目录层**（`dsh-official-bundles-shim/`）：删了目录的包不产卡，
+  但 `OFFICIAL_ON_DEMAND_CATALOG` 常量（subagent-claude-code 与
+  subagent-codex，指向 GitHub 的按需安装目录，内网走不通）仍被
+  `dsh-plugin-manager` 枚举为 `availability: 'missing'` 死卡。
+  这个常量是库级数据，唯一消费方是 plugin-manager 的一个
+  import——影子包利用 node 就近解析：放在
+  `dsh-plugin-manager/node_modules/@deepseek-ai/dsh-official-bundles/`，
+  只遮 plugin-manager 的解析结果，`OFFICIAL_ON_DEMAND_CATALOG`
+  置空、其余导出原样转发上游包。`dsh-app-boot` 等其他消费方
+  仍解析到上游原包；上游新增导出时具名 import 响亮报错，照
+  名单补齐即可。上游哪天提供 catalog 的配置口或 cordis 接缝，
+  再迁走。
 
 ## 禁止
 
 - 文件手术：改 `node_modules` 里上游 build 产物（`patch-*.py` 替换
-  client.js）。除上表「残留手术」外一律禁止。
+  client.js）。一律禁止，无例外——库级数据没有 cordis 接缝时走
+  node 解析层（影子包）替代。
 - config 注入改上游插件行为：要动行为就替换，config 只允许放真正
   的部署参数（端口、路径这类每个部署都不一样的值）。
 - 新增禁用项进 `admin-patch.mjs` 分组清单并注明被平台哪部分接管。

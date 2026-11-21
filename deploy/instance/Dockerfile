@@ -17,7 +17,7 @@ RUN npm install -g @deepseek-ai/dsh@0.2.2-rc.2
 RUN npm install -g pnpm@9.15.9 http-proxy@1.18.1 @playwright/mcp@0.0.86 \
     && npx --yes playwright install --with-deps chromium
 
-COPY start.sh preinstall-plugins.sh admin-patch.mjs browser-start.sh browser-stop.sh browser-gate.mjs front-proxy.cjs playwright-mcp.json patch-plugin-catalog.py market-bundles.py market-publish.py dsh-web-activity.mjs dsh-web-recover.mjs dsh-web-branding.mjs dsh-web-mcp.mjs audit-watch.mjs /opt/dsh-web/
+COPY start.sh preinstall-plugins.sh admin-patch.mjs browser-start.sh browser-stop.sh browser-gate.mjs front-proxy.cjs playwright-mcp.json market-bundles.py market-publish.py dsh-web-activity.mjs dsh-web-recover.mjs dsh-web-branding.mjs dsh-web-mcp.mjs audit-watch.mjs /opt/dsh-web/
 
 # 统一市场货源：内网能用的官方可选 bundle 连依赖闭包打成 tgz 随镜像
 # （market-sync 服务部署时发进 verdaccio），然后把官方目录里全部
@@ -46,6 +46,13 @@ for n in sorted(names):
         shutil.rmtree(d)
         print(f"[market-bundles] 删官方目录包 {n}")
 PY
+
+# 官方「按需目录」屏蔽：在 plugin-manager 的嵌套 node_modules 放同名
+# 影子包（node 就近解析），OFFICIAL_ON_DEMAND_CATALOG 置空——指向
+# GitHub 的按需安装目录在内网本就走不通，剩的 2 张 missing 死卡消失；
+# 其余导出原样转发上游包。不改上游任何文件。
+COPY dsh-official-bundles-shim/ \
+    /usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-plugin-manager/node_modules/@deepseek-ai/dsh-official-bundles/
 
 # 预装插件目录：start.sh 把每个子目录 add 进实例的 web profile
 COPY plugins /opt/dsh-plugins/
