@@ -9,10 +9,35 @@
 
 import pytest
 
-from test_a1_stack import ADMIN, ADMIN_PW, ORIGIN, login, stack
+from test_a1_stack import ADMIN, ADMIN_PW, ORIGIN, compose, login, stack
 from test_g_ops import ADMIN_API, PLATFORM_LOGIN
 
 API = f"{ORIGIN}/services/platform/api"
+GATEWAY = "http://model-gateway:4000"
+MASTER = "sk-e2e-master"
+
+
+def gw(path, body=None, timeout=90):
+    """在 hub 容器里（internal 网）调网关管理 API；网关重建期间重试。"""
+    import time
+    script = (
+        "import json,urllib.request;"
+        f"req=urllib.request.Request('{GATEWAY}{path}',"
+        f"data=json.dumps({body!r}).encode() if {body is not None} else None,"
+        f"headers={{'Authorization':'Bearer {MASTER}',"
+        f"'Content-Type':'application/json'}});"
+        "print(urllib.request.urlopen(req,timeout=30).read().decode())"
+    )
+    deadline = time.time() + timeout
+    last = None
+    while time.time() < deadline:
+        r = compose("exec", "-T", "hub", "python", "-c", script,
+                    check=False)
+        if r.returncode == 0:
+            return r.stdout
+        last = r.stderr or r.stdout
+        time.sleep(3)
+    raise RuntimeError(f"网关管理 API {path} 超时不通: {last}")
 
 
 @pytest.fixture(scope="module")
@@ -54,6 +79,25 @@ def test_model_tiers_roundtrip(admin):
                for a in audit["events"])
 
 
+def test_model_tier_single_deployment(admin):
+    """改档后每档在 litellm 只能有一条部署——同名两条会被负载均摊，
+    新映射看似生效实际请求仍打旧池。再断言部署真指向所选池。"""
+    import json
+
+    r = admin.post(f"{ADMIN_API}/model-tiers",
+                   json={"tier": "dsh-std", "pool": "intranet-chat"},
+                   timeout=20)
+    assert r.status_code == 200 and r.json()["ok"], r.text
+    info = json.loads(gw("/model/info"))
+    for tier in ("dsh-deep", "dsh-std", "dsh-fast"):
+        same = [d for d in info["data"] if d.get("model_name") == tier]
+        assert len(same) == 1, \
+            f"{tier} 有 {len(same)} 条部署: {[d.get('model_info') for d in same]}"
+    dep = next(d for d in info["data"] if d.get("model_name") == "dsh-std")
+    assert dep["litellm_params"]["model"] == "openai/fake-chat", \
+        dep["litellm_params"]
+
+
 def test_ai_usage_shape(admin):
     r = admin.get(f"{ADMIN_API}/ai-usage", timeout=20)
     assert r.status_code == 200
@@ -63,10 +107,22 @@ def test_ai_usage_shape(admin):
 
 
 def test_isc_sync_shape(admin):
+    # 先推一条 syncUser 让落地表有存量——干净栈上 isc_users 是空的
+    r = admin.post(f"{API}/idp/sync", json={
+        "op": "syncUser",
+        "records": [{"USER_ID": "e2e-isc-1", "LOGIN_NAME": "e2e-isc-user",
+                     "REAL_NAME": "E2E ISC 用户",
+                     "UPDATE_DATE": "2026-01-01 00:00:00"}]}, timeout=15)
+    assert r.status_code == 200 and r.json().get("ok"), r.text
     r = admin.get(f"{ADMIN_API}/isc-sync", timeout=15)
     assert r.status_code == 200
     b = r.json()
     assert b["tables"]["isc_users"] >= 1
+    for tbl in ("isc_bizorgs", "isc_bizroles", "isc_bizrolegroups",
+                "isc_bizorgroles", "isc_user_bizroles",
+                "isc_user_bizorgroles"):
+        assert isinstance(b["tables"].get(tbl), int), \
+            f"{tbl} 不在 isc-sync 返回里: {b['tables']}"
     assert "events" in b
 
 

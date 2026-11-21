@@ -11,6 +11,17 @@ _SEMVER = re.compile(
 _NAME = re.compile(r"^(?:@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*$")
 
 
+def _installable(versions: dict) -> bool:
+    """可选安装单元：任一版本带 dsh.kind 或 dsh.bundle.patch。"""
+    for meta in (versions or {}).values():
+        if not isinstance(meta, dict):
+            continue
+        dsh = meta.get("dsh") if isinstance(meta.get("dsh"), dict) else {}
+        if dsh.get("kind") or (dsh.get("bundle") or {}).get("patch"):
+            return True
+    return False
+
+
 def _display(document: dict, versions: dict) -> tuple:
     """包上的 dsh.title 作为发现页标题，description 作为简介。
 
@@ -83,6 +94,12 @@ def build_market_index(documents: list, registry: str) -> dict:
         if not entries:
             continue
         title, description, kind, mcp = _display(document, versions)
+        # 市场只放可选安装单元：dsh.kind（技能/MCP/套件）或
+        # dsh.bundle.patch（bundle 标记）至少要有一个；
+        # 两个都没有的是闭包依赖库（zod、dsh-util-values 这类
+        # 基础件），随安装自带来，不该出现在发现页
+        if not _installable(versions):
+            continue
         item = {
             "name": name,
             "title": title or name,

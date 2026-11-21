@@ -234,6 +234,23 @@ services:
     entrypoint: ["true"]
     restart: "no"
 
+  # 统一市场货源同步：把镜像里打好的官方 bundle tgz 发进
+  # verdaccio（幂等，已存在的版本跳过），跑完即退
+  market-sync:
+    image: ${DSH_INSTANCE_IMAGE:-dsh-web-instance:0.2.2-rc.2}
+    depends_on:
+      instance-image:
+        condition: service_completed_successfully
+      verdaccio:
+        condition: service_started
+    entrypoint: ["python3", "/opt/dsh-web/market-publish.py"]
+    environment:
+      DSH_NPM_REGISTRY: http://verdaccio:4873
+      MARKET_BOT_PASSWORD: ${MARKET_BOT_PASSWORD:-market-bot-pw}
+    networks:
+      - internal
+    restart: "no"
+
 networks:
   # 浏览器到达 hub 的入口
   front:

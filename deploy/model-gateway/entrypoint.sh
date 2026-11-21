@@ -56,18 +56,10 @@ for m in models:
     entries.append(
         {"model_name": m["id"], "litellm_params": params_for(m["upstream"])})
 
-# 档位：实例只调 dsh-deep/std/fast，默认指向池里第一个/指定项；
-# 运营后台改档经管理 API 热更新（platform 启动也会按配置中心重放）
-first = models[0]["id"]
-for t in json.loads(os.environ.get("DSH_MODEL_TIERS") or "[]"):
-    if not isinstance(t, dict) or not t.get("id"):
-        continue
-    target = pool.get(t.get("default") or "", pool.get(first, {}))
-    if not target:
-        continue
-    entries.append(
-        {"model_name": t["id"],
-         "litellm_params": params_for(target["upstream"])})
+# 档位部署不进 config：它们由 platform 经 litellm 管理 API
+# 落 DB（STORE_MODEL_IN_DB），运营改档和启动重放都走同一条
+# delete+new 通道。若 config 里也写档位，同名会有两条部署
+# 被负载均摊，改档看似生效实际请求仍打旧池。
 
 config = {
     "model_list": entries,

@@ -30,7 +30,7 @@ jobs:
 
       - name: Install test dependencies
         if: steps.guard.outputs.skip != 'true'
-        run: pip install pytest requests websocket-client playwright
+        run: pip install pytest requests websocket-client playwright openpyxl
 
       - name: Prepare deploy env
         if: steps.guard.outputs.skip != 'true'

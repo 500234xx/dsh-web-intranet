@@ -1,4 +1,6 @@
 // 右侧栏浏览器页签：一对一顶替上游 ui-sidebar-browser。
+// fork 自 @deepseek-ai/dsh-client-ui-sidebar-browser（随 dsh 0.2.2-rc.2
+// 发行版内的实现），上游升级时对照该包再同步。
 // 行为差异（即原 patch-sidebar-browser.py 的改动）：地址栏的目标网址
 // 不直接进 iframe，统一包进实例内 Chromium 的 browser/view.html —
 // 用户看到的是「实例里那个浏览器」的画面，不是另开一个内嵌站点。

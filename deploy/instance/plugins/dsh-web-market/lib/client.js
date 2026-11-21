@@ -51,36 +51,63 @@ window.__ModuleLoader__.load({
             return vs.length ? vs[vs.length - 1] : null;
         }
 
-        function EntryCard({ entry, mine, remote, onChanged }) {
+        // installBundle 返回 Result<ChangeResult>：先判 ok，再看
+        // value.application —— failed/cancelled 不能算装成功。
+        const changeError = (cr) =>
+            cr && cr.error
+                ? (cr.error.message || cr.error.code || String(cr.error))
+                : null;
+
+        function EntryCard({ entry, mine, remote, installed, onChanged }) {
             const [busy, setBusy] = React.useState(false);
             const [msg, setMsg] = React.useState('');
             const kind = entry.kind || 'plugin';
             const v = newest(entry);
-            const recorded = (mine || []).some(
-                (m) => m.kind === kind && m.item === entry.name);
+            const isBundle = kind === 'plugin' || kind === 'suite';
+            const recorded = isBundle
+                ? (installed || new Set()).has(entry.name)
+                : (mine || []).some(
+                    (m) => m.kind === kind && m.item === entry.name);
 
-            const platformSpec = () => kind === 'mcp'
-                ? { mcp: entry.mcp || {} }
-                : { version: v && v.version,
-                    registry: v && v.source && v.source.registry };
+            const recordOnPlatform = () =>
+                api('/market/install', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        kind, item: entry.name,
+                        spec: isBundle
+                            ? { version: v && v.version,
+                                registry: v && v.source && v.source.registry }
+                            : kind === 'mcp'
+                                ? { mcp: entry.mcp || {} }
+                                : { version: v && v.version,
+                                    registry: v && v.source &&
+                                        v.source.registry } }) });
 
             const install = async () => {
                 setBusy(true); setMsg('');
                 try {
-                    if (kind === 'plugin' || kind === 'suite') {
+                    if (isBundle) {
                         const spec = `${entry.name}@${v ? v.version : 'latest'}`;
                         const r = await remote.pluginManager.installBundle(
                             spec,
                             { registry: v && v.source && v.source.registry });
-                        const ok = r && (r.ok === true ||
-                            (r.result && r.result.ok !== false));
-                        setMsg(ok ? '已安装' : JSON.stringify(r).slice(0, 120));
+                        const cr = r && r.value;
+                        const app = cr && cr.application;
+                        if (!r || r.ok !== true ||
+                                !['done', 'restart-required'].includes(app)) {
+                            const why = app === 'cancelled'
+                                ? '已取消'
+                                : (changeError(cr) ||
+                                    JSON.stringify(cr || r).slice(0, 120));
+                            setMsg(`安装失败：${String(why).slice(0, 120)}`);
+                        } else {
+                            setMsg(app === 'restart-required'
+                                ? '已安装，重启实例后生效' : '已安装');
+                            await recordOnPlatform().catch(() => {});
+                            onChanged();
+                        }
                     } else {
-                        const r = await api('/market/install', {
-                            method: 'POST',
-                            body: JSON.stringify({
-                                kind, item: entry.name,
-                                spec: platformSpec() }) });
+                        const r = await recordOnPlatform();
                         setMsg(r.status === 200 && r.body.ok
                             ? '已登记，实例下次启动生效'
                             : JSON.stringify(r.body).slice(0, 120));
@@ -91,12 +118,27 @@ window.__ModuleLoader__.load({
             };
 
             const remove = async () => {
-                setBusy(true);
-                const r = await api('/market/install', {
-                    method: 'DELETE',
-                    body: JSON.stringify({ kind, item: entry.name }) });
+                setBusy(true); setMsg('');
+                try {
+                    if (isBundle) {
+                        const r = await remote.pluginManager
+                            .removeBundle(entry.name);
+                        if (!r || r.ok !== true) {
+                            setMsg('移除失败');
+                            setBusy(false);
+                            return;
+                        }
+                    }
+                    const r = await api('/market/install', {
+                        method: 'DELETE',
+                        body: JSON.stringify({ kind, item: entry.name }) });
+                    if (r.body && r.body.ok) {
+                        setMsg(isBundle ? '已移除'
+                            : '已移除，实例下次启动清理');
+                        onChanged();
+                    }
+                } catch (e) { setMsg(String(e).slice(0, 120)); }
                 setBusy(false);
-                if (r.body && r.body.ok) { setMsg('已移除'); onChanged(); }
             };
 
             return jsxs('div', { style: css.card, children: [
@@ -127,18 +169,48 @@ window.__ModuleLoader__.load({
             ] });
         }
 
+        // 平台市场接口要浏览器会话；和 dsh-web-nav 一样先用隐藏 iframe
+        // 静默走一遍平台 OAuth 把 cookie 暖上，再取索引和已装清单。
+        const warmSession = () =>
+            new Promise((resolve) => {
+                const f = document.createElement('iframe');
+                f.style.display = 'none';
+                f.src = `${PBASE}/oauth_login?next=` +
+                    encodeURIComponent(`${PBASE}/api/whoami`);
+                f.onload = () => setTimeout(resolve, 300);
+                f.onerror = () => resolve();
+                document.body.appendChild(f);
+                setTimeout(resolve, 8000);
+            });
+
         function DiscoverSection({ t, remote }) {
             const [state, setState] = React.useState({ status: 'loading' });
             const [mine, setMine] = React.useState([]);
+            const [installed, setInstalled] = React.useState(new Set());
 
             const loadMine = () =>
                 api('/market/mine').then((r) => {
                     if (r.status === 200) setMine(r.body.items || []);
                 }).catch(() => {});
 
+            // listBundles 同时枚举官方目录里未安装的项
+            // （availability: 'missing'）；只把真正落到实例的算已安装。
+            const loadInstalled = () =>
+                remote.pluginManager.listBundles()
+                    .then((r) => {
+                        if (r && r.ok && Array.isArray(r.value))
+                            setInstalled(new Set(r.value
+                                .filter((b) => b.availability !== 'missing')
+                                .map((b) => b.name)));
+                    }).catch(() => {});
+
+            const refresh = () => { loadMine(); loadInstalled(); };
+
             React.useEffect(() => {
                 let off = false;
-                fetch(`${PBASE}/plugin-index.json`)
+                warmSession()
+                    .then(() => fetch(`${PBASE}/plugin-index.json`,
+                        { credentials: 'same-origin' }))
                     .then((r) => (r.ok ? r.json() : null))
                     .then((idx) => {
                         if (!off) setState(idx
@@ -146,7 +218,7 @@ window.__ModuleLoader__.load({
                             : { status: 'error' });
                     })
                     .catch(() => { if (!off) setState({ status: 'error' }); });
-                loadMine();
+                refresh();
                 return () => { off = true; };
             }, []);
 
@@ -168,12 +240,18 @@ window.__ModuleLoader__.load({
                                  children: KIND_LABEL[kind] || kind }),
                     jsx('div', { style: css.grid, children: list.map((e) =>
                         jsx(EntryCard, {
-                            key: e.name, entry: e, mine, remote,
-                            onChanged: loadMine })) }),
+                            key: e.name, entry: e, mine, remote, installed,
+                            onChanged: refresh })) }),
                 ] }, kind)) });
         }
 
-        exports.inject = ['slots', 'locale', 'remote'];
+        exports.inject = [
+            'slots',
+            'locale',
+            'remote',
+            'remote.pluginManager',
+            'remote.pluginInventory',
+        ];
         exports.apply = (ctx) => {
             ctx.locale.register(NS, {
                 zh: { loading: '读取中…', loadError: '市场索引读取失败',

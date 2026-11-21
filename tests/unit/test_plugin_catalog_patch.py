@@ -7,18 +7,30 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 
 SOURCE = (
-    "const HIDDEN_BUNDLES=new Set([`@deepseek-ai/dsh-experimental-tool-worktree`]);"
+    "const HIDDEN_BUNDLES=new Set([`@deepseek-ai/dsh-base`]);"
     "const EXTENSION_BUNDLES=[`@deepseek-ai/dsh-experimental-forge-bundle`];"
+    "const MORE_BUNDLES=[`@deepseek-ai/dsh-subagent-codex`];"
 )
+NAMES = {
+    "@deepseek-ai/dsh-experimental-forge-bundle",
+    "@deepseek-ai/dsh-subagent-codex",
+}
 
 
-def test_github_forge_bundle_is_hidden_from_the_plugin_page():
-    updated = module.patch_text(SOURCE)
-    hidden, _, _rest = updated.partition("const EXTENSION_BUNDLES")
+def test_all_official_catalog_bundles_are_hidden_from_the_plugin_page():
+    updated = module.patch_text(SOURCE, NAMES)
+    hidden = updated.split("const EXTENSION_BUNDLES")[0]
     assert "@deepseek-ai/dsh-experimental-forge-bundle" in hidden
-    assert updated.count("@deepseek-ai/dsh-experimental-forge-bundle") == 2
+    assert "@deepseek-ai/dsh-subagent-codex" in hidden
+    # 已装的核心包仍在隐藏名单里，目录数组本身不动
+    assert "@deepseek-ai/dsh-base`" in hidden
+    assert updated.count("dsh-subagent-codex") == 2
 
 
 def test_plugin_catalog_patch_is_idempotent():
-    once = module.patch_text(SOURCE)
-    assert module.patch_text(once) == once
+    once = module.patch_text(SOURCE, NAMES)
+    assert module.patch_text(once, NAMES) == once
+
+
+def test_plugin_catalog_patch_no_names_is_noop():
+    assert module.patch_text(SOURCE, set()) == SOURCE

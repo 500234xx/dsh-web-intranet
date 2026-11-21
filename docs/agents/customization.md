@@ -28,10 +28,24 @@
 ## 残留手术
 
 `patch-plugin-catalog.py`（往 `dsh-official-bundles` 与
-`ui-plugin-manager` 的 `HIDDEN_BUNDLES` 常量里塞 forge 包）保留：
-它是**库级数据常量**，没有 cordis 接缝可以替换——唯一能缝的持有方
-`ui-plugin-manager` 在 `PROTECTED_PLUGINS` 里且承载 plugins.tab 槽位
-宿主，整个换掉代价远超收益。上游哪天给出隐藏清单的配置口，再迁走。
+`ui-plugin-manager` 的 `HIDDEN_BUNDLES` 常量里塞**全部官方组合包**）
+保留，和 Dockerfile 的删目录配合成两层：
+
+- **镜像层**（`market-bundles.py` + Dockerfile）：官方目录里全部
+  可选 bundle 的 `node_modules` 目录直接删除（系统件
+  base/web-app/terminal/worktree 保留）；内网可用的九个
+  （auto-review、voice-input、session-titles、recommendations、
+  cot-translation、session-search、badge-skill、ralph、
+  inspector-profile）先连依赖闭包打成 tgz 随镜像带走，
+  `market-sync` 服务部署时发进 verdaccio——这些包经由统一市场
+  正常安装，装完出现在「已安装」列表。
+- **UI 层**（本脚本）：包目录删了，`OFFICIAL_ON_DEMAND_CATALOG`
+  常量还在，`listBundles` 仍枚举出 `availability: 'missing'`
+  的死卡；`HIDDEN_BUNDLES` 是**库级数据常量**，没有 cordis
+  接缝可以替换——唯一能缝的持有方 `ui-plugin-manager` 在
+  `PROTECTED_PLUGINS` 里且承载 plugins.tab 槽位宿主，整个换掉
+  代价远超收益。包名现解析自上游 `*_BUNDLES` 数组，上游改名单
+  不用动脚本；上游哪天给出隐藏清单的配置口，再迁走。
 
 ## 禁止
 

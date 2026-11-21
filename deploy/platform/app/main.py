@@ -793,28 +793,88 @@ def ops_overview(request: Request):
         return err
     users = _hub_get("/users")
     total, running = 0, 0
+    idle_names: list[str] = []
+    idle_after = datetime.datetime.now(datetime.timezone.utc) \
+        - datetime.timedelta(seconds=_IDLE_TIMEOUT)
     if users.status_code == 200:
         for u in users.json():
             total += 1
-            if any(s.get("ready") for s in (u.get("servers") or {}).values()):
-                running += 1
+            servers = (u.get("servers") or {}).values()
+            if not any(s.get("ready") for s in servers):
+                continue
+            running += 1
+            last = u.get("last_activity")
+            try:
+                seen = datetime.datetime.fromisoformat(
+                    str(last).replace("Z", "+00:00"))
+            except (TypeError, ValueError):
+                continue
+            if seen < idle_after:
+                idle_names.append(u.get("name") or "")
     from app.foundation import AuditLog, TaskStore
 
     today = datetime.date.today().isoformat()
     runs = TaskStore(engine).recent_runs()
     runs_today = [r for r in runs if str(r.get("started_at", ""))[:10]
                   == today]
+    with engine.connect() as conn:
+        active_today = conn.execute(
+            text("SELECT COUNT(*) FROM seen_users"
+                 " WHERE last_seen::date = CURRENT_DATE")).scalar() or 0
     health = ops_health(request)["services"]
     unhealthy = [s["name"] for s in health if not s.get("ok")]
     return {
-        "users_total": total, "instances_running": running,
+        "users_total": total, "users_active_today": active_today,
+        "instances_running": running,
+        "instances_idle": idle_names,
         "tasks_today": len(runs_today),
         "tasks_failed": sum(
-            1 for r in runs_today if r.get("status") != "ok"),
+            1 for r in runs_today
+            if r.get("status") not in ("ok", "running", "queued")),
         "last_runs": runs[:5],
         "unhealthy": unhealthy,
         "ops_last": AuditLog(engine).list(8),
     }
+
+
+_IDLE_TIMEOUT = int(os.environ.get("DSH_IDLE_TIMEOUT", "1800"))
+
+
+def ops_recycle(request: Request):
+    """一键回收：停掉所有闲置超时的用户实例（和 idle-culler 同口径）。"""
+    name, err = _require_admin(request)
+    if err:
+        return err
+    stopped = []
+    idle_after = datetime.datetime.now(datetime.timezone.utc) \
+        - datetime.timedelta(seconds=_IDLE_TIMEOUT)
+    users = _hub_get("/users")
+    if users.status_code != 200:
+        return JSONResponse({"error": "hub 不可达"}, status_code=502)
+    for u in users.json():
+        uname = u.get("name") or ""
+        servers = u.get("servers") or {}
+        if not any(s.get("ready") for s in servers.values()):
+            continue
+        try:
+            seen = datetime.datetime.fromisoformat(
+                str(u.get("last_activity")).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            continue
+        if seen >= idle_after:
+            continue
+        for sname in servers:
+            path = "/users/" + urllib.parse.quote(uname, safe="") \
+                + "/server" if sname in ("", "default") else \
+                "/users/" + urllib.parse.quote(uname, safe="") \
+                + "/servers/" + urllib.parse.quote(sname, safe="")
+            r = _hub_delete(path)
+            if r.status_code in (200, 202, 204):
+                stopped.append(uname + (f"/{sname}" if sname else ""))
+    from app.foundation import AuditLog
+    AuditLog(engine).record(
+        name, "ops_recycle", {"stopped": stopped})
+    return {"stopped": stopped, "idle_timeout": _IDLE_TIMEOUT}
 
 
 def ops_ai_usage(request: Request):
@@ -864,16 +924,19 @@ def ops_isc_sync(request: Request):
     name, err = _require_admin(request)
     if err:
         return err
+    # 表名与 alembic 0020_isc_sync 的落地表一一对应
     tables = {}
-    for tbl in ("isc_users", "isc_departments", "isc_positions",
-                "isc_user_groups"):
+    for tbl in (
+            "isc_users", "isc_bizorgs", "isc_bizroles",
+            "isc_bizrolegroups", "isc_bizorgroles",
+            "isc_user_bizroles", "isc_user_bizorgroles"):
         try:
             with engine.connect() as conn:
                 n = conn.execute(
                     text(f"SELECT COUNT(*) FROM {tbl}")).scalar()
             tables[tbl] = n
-        except Exception:
-            pass
+        except Exception as exc:
+            tables[tbl] = f"error: {exc}"
     from app.foundation import AuditLog
 
     events = [
@@ -928,6 +991,9 @@ for prefix in ("", SERVICE_PATH):
     )
     app.add_api_route(
         prefix + "/api/admin/overview", ops_overview, methods=["GET"]
+    )
+    app.add_api_route(
+        prefix + "/api/admin/recycle", ops_recycle, methods=["POST"]
     )
     app.add_api_route(
         prefix + "/api/admin/ai-usage", ops_ai_usage, methods=["GET"]

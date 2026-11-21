@@ -32,6 +32,7 @@ ACTIONS = {
     "agent_run",
     "webhook_fire",
     "model_tier",
+    "ops_recycle",
     "market_install",
     "market_remove",
     "isc_syncUser",

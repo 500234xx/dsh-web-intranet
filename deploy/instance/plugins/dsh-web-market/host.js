@@ -3,7 +3,8 @@
 // 技能解包进 $DSH_HOME/skills/（user-dsh 技能根，自动可见），
 // MCP 服务经 ctx.mcpManager.register() 挂载。平台不可达不挡启动。
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
+         writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -57,7 +58,7 @@ function installSkill(ctx, item, spec) {
             ctx.logger.warn(`dsh-web-market: ${item} 解包失败`)
             return
         }
-        const dest = join(SKILLS_DIR, item.replace(/^@[^/]+\//, ''))
+        const dest = skillDir(item)
         mkdirSync(SKILLS_DIR, { recursive: true })
         // npm tarball 顶层是 package/，整包拷成技能目录
         rmSync(dest, { recursive: true, force: true })
@@ -72,8 +73,35 @@ function installSkill(ctx, item, spec) {
     }
 }
 
+const skillDir = (item) => join(SKILLS_DIR, item.replace(/^@[^/]+\//, ''))
+// 市场装过的技能记在这个文件里；对账只删名单内的目录，
+// 预装/手工放进 skills/ 的目录不受影响。
+const STATE_FILE = join(SKILLS_DIR, '.dsh-web-market.json')
+
+function reconcileSkills(ctx, wanted) {
+    let prev = []
+    try { prev = JSON.parse(readFileSync(STATE_FILE, 'utf8')) }
+    catch { /* 第一次跑没有状态文件 */ }
+    for (const item of prev) {
+        if (wanted.has(item)) continue
+        const dest = skillDir(item)
+        if (!dest.startsWith(SKILLS_DIR)) continue
+        rmSync(dest, { recursive: true, force: true })
+        ctx.logger.info(`dsh-web-market: 技能 ${item} 已清理`)
+    }
+    try {
+        mkdirSync(SKILLS_DIR, { recursive: true })
+        writeFileSync(STATE_FILE, JSON.stringify([...wanted]) + '\n')
+    } catch (e) {
+        ctx.logger.warn(`dsh-web-market: 状态文件写失败: ${e}`)
+    }
+}
+
 export async function apply(ctx) {
     const items = await installedItems()
+    const wantedSkills = new Set(
+        items.filter((r) => r.kind === 'skill').map((r) => r.item))
+    reconcileSkills(ctx, wantedSkills)
     for (const row of items) {
         const spec = typeof row.spec === 'string'
             ? JSON.parse(row.spec || '{}') : (row.spec || {})

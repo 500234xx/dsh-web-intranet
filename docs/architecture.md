@@ -193,7 +193,9 @@ flowchart LR
 
     subgraph Plat["platform :8000（内部）"]
         FOUND["foundation_http<br/>预装规则 + 审计 + 身份 + 角色分配"]
-        IDX["plugin-index.json<br/>市场索引"]
+        IDX["plugin-index.json<br/>市场索引（kind: plugin/skill/mcp/suite；<br/>只列可选安装单元，依赖库不进市场）"]
+        MKTA["/api/market/*<br/>安装记账 + 实例履约清单"]
+        TIER["模型分档<br/>档位→池映射存配置中心，litellm API 热更新"]
         ADM["/ops 管理运营台"]
         MCPS["平台 MCP /mcp"]
     end
@@ -211,7 +213,7 @@ flowchart LR
     subgraph Inst["实例容器 / 每用户一个"]
         FP["front-proxy :8888"]
         DSH["dsh web :3080"]
-        PLUGS["插件: supervision/nav/browser/…"]
+        PLUGS["插件: supervision/nav/browser/market/…"]
         CHROME["Chromium + Xvfb + noVNC（按需拉起）"]
         MCP["Playwright MCP :8931（gate 门面）"]
         AW["audit-watch.mjs"]
@@ -245,7 +247,8 @@ flowchart TB
     subgraph 平台域["平台域（platform-db）"]
         AL[("action_log<br/>审计流水")]
         PP[("plugin_presets<br/>预装规则")]
-        PC[("platform_config<br/>配置中心")]
+        PC[("platform_config<br/>配置中心（含 model_tiers 档位映射）")]
+        MI[("market_installs<br/>技能/MCP 安装记录")]
         PS[("platform_services<br/>服务接入注册")]
         ORGT[("部门/角色名单")]
     end
@@ -259,12 +262,13 @@ flowchart TB
         VD[("verdaccio 存储<br/>插件包")]
     end
     subgraph 模型域["模型域"]
-        LDB[("litellm-db<br/>虚拟密钥/用量")]
+        LDB[("litellm-db<br/>虚拟密钥/用量/档位部署")]
     end
 
     CDB -->|"组织→组名契约"| PP
     PUR -->|"角色→组名"| PP
     PP -->|"实例启动时拉取"| UD
+    MI -->|"实例启动履约：技能落盘 + MCP 注册"| UD
     UD -->|"审计事件"| AL
     VD -->|"安装来源"| UD
     HDB -->|"生命周期事件"| AL

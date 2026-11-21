@@ -27,10 +27,13 @@ try {
 } catch {
   platformConfig = {};
 }
-// branding 等实例内插件按这个文件读产品名
+// branding 等实例内插件按这个文件读产品名。
+// model_tiers 是档位→池模型的运营映射，实例只见档位名不见映射，
+// 留在平台侧不下发。
+const { model_tiers: _dropTiers, ...instanceConfig } = platformConfig;
 fs.writeFileSync(
   "/tmp/dsh-platform-config.json",
-  `${JSON.stringify(platformConfig)}\n`,
+  `${JSON.stringify(instanceConfig)}\n`,
 );
 
 let models;

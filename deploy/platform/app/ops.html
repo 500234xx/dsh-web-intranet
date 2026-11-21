@@ -49,8 +49,11 @@
 <section id="sec-overview" hidden>
  <h2>工作台</h2>
  <div class="cards">
-  <div class="card"><h3>在线实例</h3><p id="ov-inst" style="font-size:24px;margin:0">-</p></div>
-  <div class="card"><h3>注册用户</h3><p id="ov-users" style="font-size:24px;margin:0">-</p></div>
+  <div class="card"><h3>在线实例</h3><p id="ov-inst" style="font-size:24px;margin:0">-</p>
+   <p class="muted" style="margin:4px 0 0">闲置 <span id="ov-idle">0</span> 个
+    <button id="b-recycle" class="btn" style="font-size:12px;padding:2px 10px;margin-left:8px">一键回收</button></p></div>
+  <div class="card"><h3>注册用户</h3><p id="ov-users" style="font-size:24px;margin:0">-</p>
+   <p class="muted" style="margin:4px 0 0">今日活跃 <span id="ov-active">-</span></p></div>
   <div class="card"><h3>今日任务</h3><p id="ov-tasks" style="font-size:24px;margin:0">-</p></div>
   <div class="card"><h3>异常服务</h3><p id="ov-health" style="font-size:24px;margin:0">-</p></div>
  </div>
@@ -393,6 +396,17 @@ async function loadAudit() {
 }
 $('#b-audit-refresh').onclick = loadAudit;
 
+$('#b-recycle').onclick = async () => {
+  if (!confirm('停掉所有闲置超时的用户实例？')) return;
+  const r = await api('/admin/recycle', { method: 'POST' });
+  note(r.status === 200,
+    r.status === 200
+      ? (r.body.stopped && r.body.stopped.length
+          ? `已回收：${r.body.stopped.join('、')}` : '没有闲置实例')
+      : JSON.stringify(r.body));
+  loadOverview();
+};
+
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.classList.contains('preset-del')) {
@@ -442,7 +456,9 @@ async function loadOverview() {
   const r = await api('/admin/overview');
   if (r.status !== 200) return;
   $('#ov-inst').textContent = r.body.instances_running;
+  $('#ov-idle').textContent = (r.body.instances_idle || []).length;
   $('#ov-users').textContent = r.body.users_total;
+  $('#ov-active').textContent = r.body.users_active_today;
   $('#ov-tasks').textContent =
     `${r.body.tasks_today}${r.body.tasks_failed ? `（失败 ${r.body.tasks_failed}）` : ''}`;
   $('#ov-health').textContent = (r.body.unhealthy || []).length

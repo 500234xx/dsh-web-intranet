@@ -1,0 +1,116 @@
+"""把内网能用的官方可选 bundle 连依赖闭包打成 tgz，供部署时
+发进内网 npm 源（verdaccio）——用户经统一市场安装。
+
+镜像构建期跑一次：在 dsh 安装的 node_modules 里按 npm 的
+嵌套解析规则（先 requester/node_modules 再顶层）BFS 依赖闭包，
+每个包打成 package/ 前缀的 tarball 落 /opt/dsh-web/market-bundles/。
+之后 Dockerfile 删掉全部官方目录 bundle 目录，包本体只以
+tgz 形式随镜像——插件页目录区天然为空，要装只能走市场。
+
+部署期由同目录 market-publish.py 发布，见该文件。
+"""
+
+import json
+import os
+import tarfile
+from pathlib import Path
+
+NM = Path(
+    "/usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules")
+OUT = Path("/opt/dsh-web/market-bundles")
+
+# 进内网市场的官方可选 bundle：都是纯 LLM/本地能力，
+# 不依赖 GitHub、外网 API 或桌面宿主。
+SEEDS = [
+    "dsh-experimental-auto-review",
+    "dsh-experimental-voice-input-bundle",
+    "dsh-experimental-session-titles-bundle",
+    "dsh-experimental-cot-translation-bundle",
+    "dsh-experimental-session-search",
+    "dsh-experimental-badge-skill-bundle",
+    "dsh-experimental-ralph-bundle",
+    "dsh-experimental-inspector-profile",
+    "dsh-personalized-recommendations",
+]
+
+# 官方目录里不上市场的（依赖外网/已被替代），只删不发：
+# forge-bundle（GitHub）、plugin-market-bundle（被统一市场顶替）、
+# liveshare（实例外联不通）、cua-bundle（桌面 macOS 专用）、
+# subagent-claude-code/codex（要外部 CLI+外网 API）。
+# dsh-base/terminal-bundle/tool-worktree 是系统件，不删不发。
+
+
+def pkg_json(pkg_dir: Path) -> dict:
+    f = pkg_dir / "package.json"
+    return json.loads(f.read_text()) if f.exists() else {}
+
+
+def resolve(name: str, requester_dir: Path) -> Path | None:
+    """npm 解析顺序：requester/node_modules → 顶层 node_modules。"""
+    for base in (requester_dir / "node_modules", NM):
+        d = base.joinpath(*name.split("/"))
+        if (d / "package.json").exists():
+            return d
+    return None
+
+
+def closure() -> dict[str, Path]:
+    """BFS 依赖闭包：seed 的 dependencies+peerDependencies 全展开。"""
+    seen: dict[str, Path] = {}
+    queue = [resolve(f"@deepseek-ai/{s}", NM) for s in SEEDS]
+    while queue:
+        d = queue.pop(0)
+        if d is None:
+            continue
+        d = Path(os.path.realpath(d))
+        if d in seen:
+            continue
+        meta = pkg_json(d)
+        seen[d] = meta.get("name", d.name)
+        for sec in ("dependencies", "peerDependencies"):
+            for dep in meta.get(sec) or {}:
+                r = resolve(dep, d)
+                if r is None:
+                    print(f"[market-bundles] 未解析 {dep}"
+                          f"（{meta.get('name')} 需要）——发布时缺它")
+                elif r not in seen:
+                    queue.append(r)
+    return seen
+
+
+def pack(pkg_dir: Path, name: str) -> str:
+    meta = pkg_json(pkg_dir)
+    version = meta.get("version", "0.0.0")
+    base = name.split("/")[-1]
+    tgz = OUT / f"{base}-{version}.tgz"
+    with tarfile.open(tgz, "w:gz") as tf:
+        tf.add(pkg_dir, arcname="package",
+               filter=lambda ti: None if "node_modules" in ti.name or
+               ti.name.endswith((".tgz", ".log")) else ti)
+    return tgz.name
+
+
+def main() -> None:
+    OUT.mkdir(parents=True, exist_ok=True)
+    dirs = closure()
+    manifest = {}
+    for d, name in dirs.items():
+        manifest[name] = pack(d, name)
+        print(f"[market-bundles] pack {name} -> {manifest[name]}")
+    seeds_manifest = {}
+    for s in SEEDS:
+        d = resolve(f"@deepseek-ai/{s}", NM)
+        if d:
+            meta = pkg_json(d)
+            seeds_manifest[f"@deepseek-ai/{s}"] = meta.get("version")
+        else:
+            print(f"[market-bundles] seed {s} 不在镜像里")
+    (OUT / "manifest.json").write_text(json.dumps(
+        {"seeds": seeds_manifest, "packages": manifest},
+        ensure_ascii=False, indent=2) + "\n")
+    print(f"[market-bundles] {len(manifest)} 个包，"
+          f"其中 {len(seeds_manifest)} 个是市场种子")
+
+
+if __name__ == "__main__":
+    main()
