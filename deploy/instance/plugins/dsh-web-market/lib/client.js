@@ -1,5 +1,6 @@
 // 统一市场「发现」页：替换上游 ui-plugin-market 的 plugins.tab。
-// 目录读平台 /plugin-index.json（内网 npm 源聚合），按 dsh.kind 分组：
+// 目录读平台 /plugin-index.json（内网 npm 源聚合），按 dsh.kind 分组；
+// 卡片可点进详情页（标题/版本/徽标/描述/头图/组件/来源）。
 //   插件/套件 → 实例内 pluginManager.installBundle 直装
 //   技能/MCP → 平台记安装，实例下次启动由 dsh-web-market 宿主侧履约
 window.__ModuleLoader__.load({
@@ -29,12 +30,29 @@ window.__ModuleLoader__.load({
                     gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))' },
             card: { border: '1px solid var(--dsh-border, rgba(0,0,0,.1))',
                     borderRadius: 10, padding: '14px 16px',
-                    background: 'var(--dsh-bg-card, #fff)' },
+                    background: 'var(--dsh-bg-card, #fff)',
+                    cursor: 'pointer' },
+            icon: { width: 36, height: 36, borderRadius: 8,
+                    display: 'inline-flex', alignItems: 'center',
+                    justifyContent: 'center', flexShrink: 0,
+                    background: 'var(--dsh-accent-bg, rgba(60,110,240,.10))',
+                    color: 'var(--dsh-accent, #3c6ef0)',
+                    fontSize: 16, fontWeight: 600, overflow: 'hidden' },
             badge: { display: 'inline-block', fontSize: 11, padding: '1px 8px',
                      borderRadius: 99,
                      background: 'var(--dsh-accent-bg, rgba(60,110,240,.12))',
-                     color: 'var(--dsh-accent, #3c6ef0)', marginRight: 8 },
+                     color: 'var(--dsh-accent, #3c6ef0)', marginRight: 6 },
+            badgeWarn: { display: 'inline-block', fontSize: 11,
+                         padding: '1px 8px', borderRadius: 99,
+                         background: 'rgba(230,150,40,.14)',
+                         color: '#a06a10', marginRight: 6 },
+            ver: { fontSize: 11, opacity: 0.55, marginLeft: 6 },
             muted: { opacity: 0.65, fontSize: 12 },
+            mono: { opacity: 0.55, fontSize: 12,
+                    fontFamily: 'ui-monospace, monospace' },
+            desc: { opacity: 0.65, fontSize: 12, marginTop: 8,
+                    display: '-webkit-box', WebkitLineClamp: 2,
+                    WebkitBoxOrient: 'vertical', overflow: 'hidden' },
             btn: { padding: '6px 14px', borderRadius: 8, border: 'none',
                    background: 'var(--dsh-accent, #3c6ef0)', color: '#fff',
                    cursor: 'pointer', fontSize: 13 },
@@ -44,6 +62,18 @@ window.__ModuleLoader__.load({
                         fontSize: 13 },
             groupTitle: { fontSize: 14, fontWeight: 600,
                           margin: '20px 0 10px', opacity: 0.85 },
+            back: { fontSize: 13, opacity: 0.7, cursor: 'pointer',
+                    marginBottom: 16, display: 'inline-block' },
+            hero: { borderRadius: 10, overflow: 'hidden', margin: '16px 0',
+                    border: '1px solid var(--dsh-border, rgba(0,0,0,.08))' },
+            secTitle: { fontSize: 13, fontWeight: 600,
+                        margin: '22px 0 10px', opacity: 0.85 },
+            compRow: { display: 'flex', gap: 10, alignItems: 'flex-start',
+                       padding: '12px 0',
+                       borderTop: '1px solid var(--dsh-border, rgba(0,0,0,.07))' },
+            srcRow: { display: 'flex', justifyContent: 'space-between',
+                      padding: '10px 0', fontSize: 13,
+                      borderTop: '1px solid var(--dsh-border, rgba(0,0,0,.07))' },
         };
 
         function newest(entry) {
@@ -58,7 +88,19 @@ window.__ModuleLoader__.load({
                 ? (cr.error.message || cr.error.code || String(cr.error))
                 : null;
 
-        function EntryCard({ entry, mine, remote, installed, onChanged }) {
+        function PkgIcon({ detail, title, size }) {
+            const s = size || 36;
+            if (detail && detail.icon)
+                return jsx('span', {
+                    style: { ...css.icon, width: s, height: s,
+                             background: 'transparent' },
+                    dangerouslySetInnerHTML: { __html: detail.icon } });
+            return jsx('span', {
+                style: { ...css.icon, width: s, height: s },
+                children: (title || '?').slice(0, 1) });
+        }
+
+        function useActions(entry, mine, remote, installed, onChanged) {
             const [busy, setBusy] = React.useState(false);
             const [msg, setMsg] = React.useState('');
             const kind = entry.kind || 'plugin';
@@ -141,30 +183,159 @@ window.__ModuleLoader__.load({
                 setBusy(false);
             };
 
-            return jsxs('div', { style: css.card, children: [
-                jsxs('div', { style: { marginBottom: 6 }, children: [
-                    jsx('span', { style: css.badge,
-                                  children: KIND_LABEL[kind] || kind }),
-                    jsx('b', { children: entry.title || entry.name }),
-                    v && jsx('span', {
-                        style: { ...css.muted, marginLeft: 8 },
-                        children: v.version }),
+            return { busy, msg, recorded, install, remove };
+        }
+
+        function ActionRow({ a }) {
+            return jsxs('div', { style: { display: 'flex', gap: 8,
+                                          alignItems: 'center' }, children: [
+                a.recorded
+                    ? jsxs(React.Fragment, { children: [
+                        jsx('span', { style: css.muted,
+                                      children: '已安装' }),
+                        jsx('button', { style: css.btnGhost,
+                            disabled: a.busy,
+                            onClick: (e) => { e.stopPropagation(); a.remove(); },
+                            children: '移除' }),
+                    ] })
+                    : jsx('button', { style: css.btn, disabled: a.busy,
+                        onClick: (e) => { e.stopPropagation(); a.install(); },
+                        children: '安装' }),
+                a.msg && jsx('span', { style: css.muted, children: a.msg }),
+            ] });
+        }
+
+        function Badges({ entry }) {
+            const kind = entry.kind || 'plugin';
+            const exp = entry.detail && entry.detail.experimental;
+            return jsxs(React.Fragment, { children: [
+                jsx('span', { style: css.badge,
+                              children: KIND_LABEL[kind] || kind }),
+                exp && jsx('span', { style: css.badgeWarn,
+                                     children: '实验性' }),
+            ] });
+        }
+
+        function EntryCard({ entry, a, onOpen }) {
+            const v = newest(entry);
+            const title = entry.title || entry.name;
+            return jsxs('div', {
+                style: css.card,
+                onClick: onOpen,
+                children: [
+                    jsxs('div', { style: { display: 'flex', gap: 10,
+                                           alignItems: 'flex-start' },
+                                  children: [
+                        jsx(PkgIcon, { detail: entry.detail, title }),
+                        jsxs('div', { style: { minWidth: 0 }, children: [
+                            jsxs('div', { children: [
+                                jsx('b', { children: title }),
+                                v && jsx('span', { style: css.ver,
+                                    children: `v${v.version}` }),
+                            ] }),
+                            jsxs('div', { style: { marginTop: 4 },
+                                          children: [
+                                jsx(Badges, { entry }),
+                            ] }),
+                        ] }),
+                    ] }),
+                    jsx('div', { style: css.desc,
+                                 children: entry.description || entry.name }),
+                    jsx('div', { style: { marginTop: 10 },
+                                 children: jsx(ActionRow, { a }) }),
+                ] });
+        }
+
+        function DetailView({ entry, a, onBack }) {
+            const v = newest(entry);
+            const d = entry.detail || {};
+            const title = entry.title || entry.name;
+            const comps = Array.isArray(d.components) ? d.components : [];
+            const kind = entry.kind || 'plugin';
+            const registry = v && v.source && v.source.registry;
+            return jsxs('div', { style: { maxWidth: 760 }, children: [
+                jsx('span', { style: css.back, onClick: onBack,
+                              children: '‹ 插件' }),
+                jsxs('div', { style: { display: 'flex', gap: 14,
+                                       alignItems: 'flex-start' },
+                              children: [
+                    jsx(PkgIcon, { detail: d, title, size: 48 }),
+                    jsxs('div', { style: { flex: 1, minWidth: 0 }, children: [
+                        jsxs('div', { children: [
+                            jsx('b', { style: { fontSize: 18 },
+                                       children: title }),
+                            v && jsx('span', { style: css.ver,
+                                children: `v${v.version}` }),
+                            jsx('span', { style: { marginLeft: 6 },
+                                          children: jsx(Badges, { entry }) }),
+                        ] }),
+                        jsx('div', { style: { ...css.mono, marginTop: 4 },
+                                     children: entry.name }),
+                        jsx('div', { style: { ...css.muted, marginTop: 8,
+                                              WebkitLineClamp: 'unset',
+                                              display: 'block' },
+                                     children: entry.description || '' }),
+                    ] }),
+                    jsx('div', { onClick: (e) => e.stopPropagation(),
+                                 children: jsx(ActionRow, { a }) }),
                 ] }),
-                jsx('div', { style: { ...css.muted, marginBottom: 10 },
-                             children: entry.description || entry.name }),
-                jsxs('div', { style: { display: 'flex', gap: 8,
-                                       alignItems: 'center' }, children: [
-                    recorded
-                        ? jsxs(React.Fragment, { children: [
-                            jsx('span', { style: css.muted,
-                                          children: '已安装' }),
-                            jsx('button', { style: css.btnGhost,
-                                disabled: busy, onClick: remove,
-                                children: '移除' }),
-                        ] })
-                        : jsx('button', { style: css.btn, disabled: busy,
-                            onClick: install, children: '安装' }),
-                    msg && jsx('span', { style: css.muted, children: msg }),
+                d.preview && jsx('div', {
+                    style: css.hero,
+                    dangerouslySetInnerHTML: { __html: d.preview } }),
+                comps.length > 0 && jsxs(React.Fragment, { children: [
+                    jsxs('div', { style: css.secTitle, children: [
+                        '包含的组件 ',
+                        jsx('span', { style: css.muted,
+                            children: `共 ${comps.length} 个` }),
+                    ] }),
+                    jsxs('div', { children: comps.map((c) =>
+                        jsxs('div', { style: css.compRow, children: [
+                            jsx('span', { style: { ...css.icon,
+                                                   width: 28, height: 28,
+                                                   fontSize: 13 },
+                                children: (c.title || '?').slice(0, 1) }),
+                            jsxs('div', { style: { minWidth: 0 }, children: [
+                                jsxs('div', { children: [
+                                    jsx('b', { style: { fontSize: 13 },
+                                               children: c.title || c.id }),
+                                    jsx('span', { style: { ...css.muted,
+                                                           marginLeft: 8 },
+                                                  children: c.id || '' }),
+                                ] }),
+                                jsx('div', { style: css.muted,
+                                             children: c.description || '' }),
+                                jsx('div', { style: css.mono,
+                                             children: c.name }),
+                            ] }),
+                        ] }, c.name)) }),
+                ] }),
+                entry.mcp && jsxs(React.Fragment, { children: [
+                    jsx('div', { style: css.secTitle, children: '连接规格' }),
+                    jsxs('div', { style: { ...css.muted,
+                        fontFamily: 'ui-monospace, monospace' }, children: [
+                        entry.mcp.url && jsxs('div', { children: [
+                            'URL: ', entry.mcp.url] }),
+                        entry.mcp.command && jsxs('div', { children: [
+                            '命令: ', entry.mcp.command, ' ',
+                            (entry.mcp.args || []).join(' ')] }),
+                    ] }),
+                ] }),
+                jsxs('div', { children: [
+                    jsx('div', { style: css.secTitle, children: '来源信息' }),
+                    jsxs('div', { style: css.srcRow, children: [
+                        jsx('span', { style: css.muted, children: '代码来源' }),
+                        jsx('span', { children: registry
+                            ? `内网市场（${registry.replace(/^https?:\/\//, '')}）`
+                            : '内网市场' }),
+                    ] }),
+                    jsxs('div', { style: css.srcRow, children: [
+                        jsx('span', { style: css.muted, children: '当前版本' }),
+                        jsx('span', { children: v ? v.version : '—' }),
+                    ] }),
+                    jsxs('div', { style: css.srcRow, children: [
+                        jsx('span', { style: css.muted, children: '类型' }),
+                        jsx('span', { children: KIND_LABEL[kind] || kind }),
+                    ] }),
                 ] }),
             ] });
         }
@@ -187,6 +358,7 @@ window.__ModuleLoader__.load({
             const [state, setState] = React.useState({ status: 'loading' });
             const [mine, setMine] = React.useState([]);
             const [installed, setInstalled] = React.useState(new Set());
+            const [selected, setSelected] = React.useState(null);
 
             const loadMine = () =>
                 api('/market/mine').then((r) => {
@@ -228,6 +400,16 @@ window.__ModuleLoader__.load({
                 return jsx('div', { style: css.muted, children: t('loadError') });
 
             const entries = state.index.plugins || [];
+
+            if (selected) {
+                const entry = entries.find((e) => e.name === selected);
+                if (entry)
+                    return jsx(DetailWrap, {
+                        entry, mine, remote, installed,
+                        onBack: () => setSelected(null),
+                        onChanged: refresh });
+            }
+
             const groups = KINDS
                 .map((k) => [k, entries.filter((e) => (e.kind || 'plugin') === k)])
                 .filter(([, list]) => list.length);
@@ -239,10 +421,23 @@ window.__ModuleLoader__.load({
                     jsx('div', { style: css.groupTitle,
                                  children: KIND_LABEL[kind] || kind }),
                     jsx('div', { style: css.grid, children: list.map((e) =>
-                        jsx(EntryCard, {
+                        jsx(EntryCardWrap, {
                             key: e.name, entry: e, mine, remote, installed,
+                            onOpen: () => setSelected(e.name),
                             onChanged: refresh })) }),
                 ] }, kind)) });
+        }
+
+        function EntryCardWrap({ entry, mine, remote, installed,
+                                onOpen, onChanged }) {
+            const a = useActions(entry, mine, remote, installed, onChanged);
+            return jsx(EntryCard, { entry, a, onOpen });
+        }
+
+        function DetailWrap({ entry, mine, remote, installed,
+                             onBack, onChanged }) {
+            const a = useActions(entry, mine, remote, installed, onChanged);
+            return jsx(DetailView, { entry, a, onBack });
         }
 
         exports.inject = [

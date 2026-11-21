@@ -96,6 +96,42 @@ def test_kind_and_mcp_spec_ride_on_the_dsh_manifest():
     assert by_name["dsh-web-plain"]["kind"] == "plugin"
 
 
+def test_market_detail_metadata_rides_through():
+    """打包期注入的 dsh.market（本地化标题/组件/icon）进索引条目。"""
+    index = build_market_index(
+        [{
+            "name": "@deepseek-ai/dsh-experimental-voice-input-bundle",
+            "description": "Experimental voice input",
+            "versions": {
+                "0.2.2-rc.2": {
+                    "dsh": {
+                        "bundle": {"patch": "./cordis.patch.yml"},
+                        "market": {
+                            "title": "语音输入",
+                            "description": "在本机使用 SenseVoice 转写录音",
+                            "experimental": True,
+                            "components": [
+                                {"id": "speech-to-text",
+                                 "name": "@deepseek-ai/dsh-experimental-speech-to-text",
+                                 "title": "语音识别",
+                                 "description": "管理语音转写服务"},
+                            ],
+                            "icon": "<svg/>",
+                        },
+                    },
+                },
+            },
+            "time": {"0.2.2-rc.2": "2026-11-19T00:00:00Z"},
+        }],
+        "http://verdaccio:4873",
+    )
+    plugin = index["plugins"][0]
+    assert plugin["title"] == "语音输入"
+    assert plugin["description"] == "在本机使用 SenseVoice 转写录音"
+    assert plugin["detail"]["components"][0]["title"] == "语音识别"
+    assert plugin["detail"]["icon"] == "<svg/>"
+
+
 def test_dependency_libs_are_not_market_items():
     """闭包依赖库（没有任何 dsh.kind/dsh.bundle 标记）不进发现页。"""
     index = build_market_index(

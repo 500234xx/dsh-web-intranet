@@ -12,6 +12,7 @@ tgz 形式随镜像——插件页目录区天然为空，要装只能走市场�
 
 import json
 import os
+import re
 import tarfile
 from pathlib import Path
 
@@ -43,6 +44,107 @@ SEEDS = [
 def pkg_json(pkg_dir: Path) -> dict:
     f = pkg_dir / "package.json"
     return json.loads(f.read_text()) if f.exists() else {}
+
+
+def zh_meta(pkg_dir: Path | None) -> dict:
+    """上游包的 locale/zh.json meta：本地化的标题/描述/详情文档。"""
+    if not pkg_dir:
+        return {}
+    f = pkg_dir / "locale" / "zh.json"
+    if not f.exists():
+        return {}
+    try:
+        meta = json.loads(f.read_text()).get("meta")
+        return meta if isinstance(meta, dict) else {}
+    except (json.JSONDecodeError, OSError):
+        return {}
+
+
+def _patch_inserts(patch: Path) -> list:
+    """cordis.patch.yml 的 insert 条目；!!js 标记先剥掉再按
+    扁平结构解析，解析失败就退正则抓 id/name 对。"""
+    try:
+        import yaml
+
+        class L(yaml.SafeLoader):
+            pass
+
+        L.add_multi_constructor(
+            "tag:yaml.org,2002:js", lambda loader, suffix, node: None)
+        doc = yaml.load(patch.read_text(), Loader=L)
+        rows = doc if isinstance(doc, list) else [doc]
+        out = []
+        for row in rows:
+            if isinstance(row, dict) and isinstance(row.get("insert"), list):
+                out.extend(
+                    e for e in row["insert"]
+                    if isinstance(e, dict) and e.get("name"))
+        return out
+    except Exception:
+        text = patch.read_text()
+        pairs = re.findall(
+            r"id:\s*(\S+)\s*\n\s*name:\s*['\"]?([^'\"\n]+)['\"]?",
+            text)
+        return [{"id": i, "name": n.strip()} for i, n in pairs]
+
+
+def components(pkg_dir: Path) -> list:
+    """bundle 的组件清单：patch insert 条目 + 各组件包自己的
+    中文标题/描述（详情页「包含的组件」区块用）。"""
+    patch = pkg_dir / "cordis.patch.yml"
+    if not patch.exists():
+        return []
+    out = []
+    for e in _patch_inserts(patch):
+        name = e["name"]
+        d = resolve(name, pkg_dir)
+        loc = zh_meta(d)
+        meta = pkg_json(d) if d else {}
+        out.append({
+            "id": e.get("id"),
+            "name": name,
+            "title": loc.get("title") or name.split("/")[-1],
+            "description": loc.get("description")
+                or meta.get("description") or "",
+        })
+    return out
+
+
+def _text(path: Path, cap: int) -> str | None:
+    try:
+        if path.exists() and path.stat().st_size <= cap:
+            return path.read_text()
+    except OSError:
+        pass
+    return None
+
+
+def enrich(pkg_dir: Path) -> None:
+    """市场包打包前把展示元数据注进 package.json 的 dsh.market——
+    本地化标题/描述、组件清单、icon、preview 头图，随 tgz 经
+    verdaccio 元数据进市场索引，详情页拿它渲染。"""
+    meta = pkg_json(pkg_dir)
+    name = meta.get("name", "")
+    loc = zh_meta(pkg_dir)
+    detail = {
+        "title": loc.get("title"),
+        "description": loc.get("description"),
+        "experimental": "experimental" in name or None,
+        "components": components(pkg_dir) or None,
+        "icon": _text(pkg_dir / "icon.svg", 30_000),
+    }
+    for pv in ("docs/preview.zh.svg", "docs/preview.svg"):
+        v = _text(pkg_dir / pv, 150_000)
+        if v:
+            detail["preview"] = v
+            break
+    detail = {k: v for k, v in detail.items() if v}
+    if not detail:
+        return
+    meta.setdefault("dsh", {})["market"] = detail
+    (pkg_dir / "package.json").write_text(
+        json.dumps(meta, ensure_ascii=False, indent=2) + "\n")
+    print(f"[market-bundles] 富化展示元数据 {name}")
 
 
 def resolve(name: str, requester_dir: Path) -> Path | None:
@@ -92,6 +194,12 @@ def pack(pkg_dir: Path, name: str) -> str:
 
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
+    # 种子包先富化展示元数据再打包（目录随后会被 Dockerfile
+    # 删掉，package.json 就地改不回滚）
+    for s in SEEDS:
+        d = resolve(f"@deepseek-ai/{s}", NM)
+        if d:
+            enrich(Path(os.path.realpath(d)))
     dirs = closure()
     manifest = {}
     for d, name in dirs.items():

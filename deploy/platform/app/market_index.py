@@ -25,12 +25,14 @@ def _installable(versions: dict) -> bool:
 def _display(document: dict, versions: dict) -> tuple:
     """包上的 dsh.title 作为发现页标题，description 作为简介。
 
-    一并读出统一市场的 `dsh.kind`（plugin/skill/mcp/suite，缺省 plugin）
-    和 mcp 包的 `dsh.mcp` 连接规格。"""
+    一并读出统一市场的 `dsh.kind`（plugin/skill/mcp/suite，缺省 plugin）、
+    mcp 包的 `dsh.mcp` 连接规格，以及打包期注入的 `dsh.market`
+    详情展示元数据（本地化标题、组件清单、icon、preview）。"""
     title = ""
     description = document.get("description") if isinstance(document.get("description"), str) else ""
     kind = "plugin"
     mcp = None
+    detail = None
     for meta in versions.values():
         if not isinstance(meta, dict):
             continue
@@ -47,7 +49,17 @@ def _display(document: dict, versions: dict) -> tuple:
         spec = dsh.get("mcp")
         if isinstance(spec, dict) and spec:
             mcp = spec
-    return title, description.strip() if isinstance(description, str) else "", kind, mcp
+        market = dsh.get("market")
+        if isinstance(market, dict) and market:
+            detail = market
+            # 打包期富化的本地化标题优先于裸包名
+            if isinstance(market.get("title"), str) and market["title"].strip():
+                title = market["title"].strip()
+            if isinstance(market.get("description"), str) \
+                    and market["description"].strip():
+                description = market["description"].strip()
+    return (title, description.strip() if isinstance(description, str) else "",
+            kind, mcp, detail)
 
 
 def _timestamp(value) -> int:
@@ -93,7 +105,7 @@ def build_market_index(documents: list, registry: str) -> dict:
             entries.append(entry)
         if not entries:
             continue
-        title, description, kind, mcp = _display(document, versions)
+        title, description, kind, mcp, detail = _display(document, versions)
         # 市场只放可选安装单元：dsh.kind（技能/MCP/套件）或
         # dsh.bundle.patch（bundle 标记）至少要有一个；
         # 两个都没有的是闭包依赖库（zod、dsh-util-values 这类
@@ -109,6 +121,8 @@ def build_market_index(documents: list, registry: str) -> dict:
         }
         if mcp:
             item["mcp"] = mcp
+        if detail:
+            item["detail"] = detail
         plugins.append(item)
     plugins.sort(key=lambda item: item["name"])
     return {

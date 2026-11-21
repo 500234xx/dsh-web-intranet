@@ -50,19 +50,18 @@ def ensure_bot() -> None:
         print(f"[market-publish] 建发布用户返回 {status}: {body}")
 
 
-def published_versions(name: str) -> set:
+def published_meta(name: str) -> dict:
     status, body = http("GET", f"/{urllib.request.quote(name, safe='@')}")
     if status != 200:
-        return set()
-    return set((body.get("versions") or {}).keys())
+        return {}
+    return body.get("versions") or {}
 
 
-def tgz_meta(tgz: Path) -> tuple[str, str]:
+def tgz_meta(tgz: Path) -> dict:
     import tarfile
     with tarfile.open(tgz) as tf:
         m = tf.extractfile("package/package.json")
-        meta = json.loads(m.read())
-    return meta["name"], meta["version"]
+        return json.loads(m.read())
 
 
 def main() -> int:
@@ -75,26 +74,38 @@ def main() -> int:
     if not tgzs:
         print("[market-publish] market-bundles 里没有 tgz")
         return 1
-    # 先收集要发的版本，缺的才 publish（幂等）
-    want = {}
-    for t in tgzs:
-        name, ver = tgz_meta(t)
-        want[t] = (name, ver)
-    have_cache: dict[str, set] = {}
+    # 先收集要发的版本；同版本但 dsh 展示元数据变了的
+    # （富化过的市场包）先 unpublish 再重发，其余幂等跳过
+    want = {t: tgz_meta(t) for t in tgzs}
+    have_cache: dict[str, dict] = {}
     ok = skipped = failed = 0
-    for t, (name, ver) in want.items():
+    for t, meta in want.items():
+        name, ver = meta["name"], meta["version"]
         if name not in have_cache:
-            have_cache[name] = published_versions(name)
-        if ver in have_cache[name]:
-            skipped += 1
-            continue
+            have_cache[name] = published_meta(name)
+        remote = have_cache[name].get(ver)
+        if remote is not None:
+            if (remote.get("dsh") or {}) == (meta.get("dsh") or {}):
+                skipped += 1
+                continue
+            u = subprocess.run(
+                ["npm", "unpublish", f"{name}@{ver}", "--force",
+                 "--registry", REG, "--userconfig", str(npmrc)],
+                capture_output=True, text=True)
+            if u.returncode != 0:
+                tail = (u.stderr or u.stdout).strip().splitlines()
+                print(f"[market-publish] {name}@{ver} 撤版失败:"
+                      f" {tail[-1] if tail else '?'}")
+                failed += 1
+                continue
+            print(f"[market-publish] {name}@{ver} 元数据变了，重发")
         r = subprocess.run(
             ["npm", "publish", str(t), "--registry", REG,
              "--userconfig", str(npmrc), "--ignore-scripts"],
             capture_output=True, text=True)
         if r.returncode == 0:
             ok += 1
-            have_cache[name].add(ver)
+            have_cache[name][ver] = meta
             print(f"[market-publish] 发布 {name}@{ver}")
         else:
             tail = (r.stderr or r.stdout).strip().splitlines()
