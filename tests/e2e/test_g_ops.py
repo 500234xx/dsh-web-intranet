@@ -63,8 +63,17 @@ def test_preset_endpoints_retired(admin):
 
 
 def test_admin_grant_revoke_roundtrip(admin):
-    """P4：权限二元——台账上设/撤管理员（platform-admin），落审计。"""
+    """P4：权限二元——台账上设/撤管理员（platform-admin），落审计。
+
+    台账只收 ISC 名录 ∪ hub 活跃里的人，凭空名字不进台账——
+    所以先推一条 syncUser 让名录里有这个人，再走真实管理员流。"""
     name = f"p4-user-{uuid.uuid4().hex[:5]}"
+    r = admin.post(f"{ORIGIN}/services/platform/api/idp/sync", json={
+        "op": "syncUser",
+        "records": [{"USER_ID": f"e2e-{name}", "LOGIN_NAME": name,
+                     "REAL_NAME": "P4 用户", "UPDATE_DATE": "2026-01-03 00:00:00"}]},
+        timeout=15)
+    assert r.status_code == 200 and r.json().get("ok"), r.text
     r = admin.post(f"{ADMIN_API}/roles",
                    json={"username": name, "role": "platform-admin"}, timeout=15)
     assert r.status_code == 200, r.text
