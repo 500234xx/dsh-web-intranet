@@ -99,6 +99,39 @@ def test_model_tier_single_deployment(admin):
         dep["litellm_params"]
 
 
+def test_pool_model_roundtrip(admin):
+    """O2：台上加池模型→档位可映射→被引用时拒删→改回后可下池；
+    部署侧基底不可删。顺手修了池表上游列显示键错（model→upstream）。"""
+    r = admin.post(f"{ADMIN_API}/model-pool",
+                   json={"id": "intranet-e2e", "name": "e2e 池模型",
+                         "upstream": "fake-chat"}, timeout=15)
+    assert r.status_code == 200, r.text
+    tiers = admin.get(f"{ADMIN_API}/model-tiers", timeout=15).json()
+    row = next(p for p in tiers["pool"] if p["id"] == "intranet-e2e")
+    assert row["source"] == "console" and row["upstream"] == "fake-chat"
+    # 台加模型能被档位映射（litellm 部署热换）
+    r = admin.post(f"{ADMIN_API}/model-tiers",
+                   json={"tier": "dsh-fast", "pool": "intranet-e2e"}, timeout=20)
+    assert r.status_code == 200 and r.json()["ok"], r.text
+    # 被引用时下池被拒
+    r = admin.delete(f"{ADMIN_API}/model-pool/intranet-e2e", timeout=15)
+    assert r.status_code == 409
+    # 改回映射后可下池（收尾恢复原映射）
+    r = admin.post(f"{ADMIN_API}/model-tiers",
+                   json={"tier": "dsh-fast", "pool": "intranet-chat"}, timeout=20)
+    assert r.status_code == 200, r.text
+    r = admin.delete(f"{ADMIN_API}/model-pool/intranet-e2e", timeout=15)
+    assert r.status_code == 200, r.text
+    tiers = admin.get(f"{ADMIN_API}/model-tiers", timeout=15).json()
+    assert all(p["id"] != "intranet-e2e" for p in tiers["pool"])
+    # 部署侧基底（env 播种）不可删
+    r = admin.delete(f"{ADMIN_API}/model-pool/intranet-chat", timeout=15)
+    assert r.status_code == 404
+    audit = admin.get(f"{ADMIN_API}/audit", timeout=15).json()["events"]
+    assert any(a["action"] == "model_pool_add" and a["target"] == "intranet-e2e"
+               for a in audit)
+
+
 def test_ai_usage_shape(admin):
     r = admin.get(f"{ADMIN_API}/ai-usage", timeout=20)
     assert r.status_code == 200

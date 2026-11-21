@@ -19,7 +19,8 @@ IscAuthenticator 三步登录；JupyterHub 按人拉容器 `dsh-web-<user>`；
 普通用户无管理权限。
 
 **模型** — 密钥只在 model-gateway（litellm）；用户只见「深思/标准/疾速」
-三档，档位映射存配置中心、热更新不重启。
+三档，档位映射存配置中心、热更新不重启。模型池以部署 `LLM_MODELS` 为
+基底，运营台可加池模型（台上加即可被档位选用，下池前须先解除引用）。
 
 **插件与工具箱** — 工具箱（plugin/skill/mcp/suite 四类，实例侧发现页 +
 用户 tgz 自传；运营台工具箱页上架/下架直发内网源 verdaccio，安装源锁

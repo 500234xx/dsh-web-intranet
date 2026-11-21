@@ -635,10 +635,24 @@ def _tier_defs() -> list:
 
 
 def _pool() -> dict:
+    """池 = 部署侧 LLM_MODELS 播种 + 运营台加的模型（存平台库）。
+    env 是基底不可删；台加的可删（档位引用时拒删）。"""
+    pool = {}
     try:
         models = json.loads(os.environ.get("LLM_MODELS") or "[]")
     except ValueError:
-        return {}
+        models = []
+    from app.foundation import ConfigStore
+
+    try:
+        extra = json.loads(
+            ConfigStore(engine).get_all().get("model_pool") or "[]")
+    except ValueError:
+        extra = []
+    for m in list(models) + [x for x in extra if isinstance(x, dict)]:
+        if isinstance(m, dict) and m.get("id"):
+            pool[m["id"]] = m
+    return pool
     return {m["id"]: m for m in models
             if isinstance(m, dict) and m.get("id")}
 
@@ -725,15 +739,85 @@ def ops_model_tiers(request: Request):
                  if d.get("model_name")})
     except httpx.HTTPError:
         pass
+    try:
+        env_ids = {m["id"] for m in json.loads(
+            os.environ.get("LLM_MODELS") or "[]")
+            if isinstance(m, dict) and m.get("id")}
+    except ValueError:
+        env_ids = set()
     return {
         "tiers": [{"id": t["id"], "name": t.get("name", t["id"]),
                    "contextWindow": t.get("contextWindow")}
                   for t in _tier_defs()],
-        "pool": [{"id": k, "name": m.get("name", k), "upstream": m["upstream"]}
-                 for k, m in _pool().items()],
+        "pool": [
+            {"id": k, "name": m.get("name", k), "upstream": m["upstream"],
+             "source": "env" if k in env_ids else "console"}
+            for k, m in _pool().items()],
         "mapping": _tier_map(),
         "live": live,
     }
+
+
+def _pool_stored() -> list:
+    from app.foundation import ConfigStore
+
+    try:
+        extra = json.loads(
+            ConfigStore(engine).get_all().get("model_pool") or "[]")
+    except ValueError:
+        extra = []
+    return [x for x in extra if isinstance(x, dict) and x.get("id")]
+
+
+async def ops_add_pool_model(request: Request):
+    """加池模型：上台即出现在档位映射下拉里；档位指过来时才在
+    网关建部署，所以这里不需要动网关。"""
+    name, err = _require_admin(request)
+    if err:
+        return err
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "bad json"}, 400)
+    mid = str(body.get("id") or "").strip()
+    upstream = str(body.get("upstream") or "").strip()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,60}", mid):
+        return JSONResponse({"error": "模型 id 只能小写字母数字与连字符"}, 400)
+    if not upstream or len(upstream) > 200:
+        return JSONResponse({"error": "要填真实上游模型名"}, 400)
+    if mid in _pool():
+        return JSONResponse({"error": f"池里已有 {mid}"}, 409)
+    entry = {"id": mid, "name": str(body.get("name") or mid)[:80],
+             "upstream": upstream}
+    if body.get("contextWindow"):
+        entry["contextWindow"] = body["contextWindow"]
+    from app.foundation import AuditLog, ConfigStore
+
+    stored = _pool_stored()
+    stored.append(entry)
+    ConfigStore(engine).set(name, "model_pool", json.dumps(stored))
+    AuditLog(engine).record(name, "model_pool_add", mid,
+                            {"upstream": upstream})
+    return {"ok": True, "model": entry}
+
+
+async def ops_remove_pool_model(model_id: str, request: Request):
+    """下池：部署侧 LLM_MODELS 播种的不可删；被档位引用的先改映射。"""
+    name, err = _require_admin(request)
+    if err:
+        return err
+    if model_id in _tier_map().values():
+        return JSONResponse(
+            {"error": f"{model_id} 正被档位引用，先改档位映射"}, 409)
+    from app.foundation import AuditLog, ConfigStore
+
+    stored = _pool_stored()
+    rest = [x for x in stored if x["id"] != model_id]
+    if len(rest) == len(stored):
+        return JSONResponse({"error": "没有这个台加模型"}, 404)
+    ConfigStore(engine).set(name, "model_pool", json.dumps(rest))
+    AuditLog(engine).record(name, "model_pool_remove", model_id, {})
+    return {"ok": True}
 
 
 async def ops_set_tier(request: Request):
@@ -1147,6 +1231,14 @@ for prefix in ("", SERVICE_PATH):
     app.add_api_route(
         prefix + "/api/admin/model-tiers", ops_set_tier,
         methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/model-pool", ops_add_pool_model,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/model-pool/{model_id}",
+        ops_remove_pool_model, methods=["DELETE"],
     )
     app.add_api_route(
         prefix + "/api/admin/overview", ops_overview, methods=["GET"]

@@ -103,10 +103,16 @@
  <table id="tiers"><thead><tr><th>档位</th><th>说明</th><th>当前指向</th></tr></thead>
  <tbody></tbody></table>
  <div class="form-row"><button id="b-tiers-save">保存档位映射</button><span id="tiers-msg" class="muted"></span></div>
- <h3 style="margin:14px 0 6px">模型池（部署配置）</h3>
- <p class="muted">池由部署侧 LLM_MODELS 决定，增减模型找运维。这里只做"档位→池"的映射。</p>
- <table id="pool"><thead><tr><th>id</th><th>名称</th><th>上游模型</th></tr></thead>
+ <h3 style="margin:14px 0 6px">模型池</h3>
+ <p class="muted">部署侧 LLM_MODELS 是基底（来源=部署，不可删）；台上加的模型立即可被档位映射选用。</p>
+ <table id="pool"><thead><tr><th>id</th><th>名称</th><th>上游模型</th><th>来源</th><th>操作</th></tr></thead>
  <tbody></tbody></table>
+ <form id="f-pool" class="form-row">
+  <input name="id" placeholder="模型 id（如 intranet-pro）" required>
+  <input name="name" placeholder="显示名" style="width:140px">
+  <input name="upstream" placeholder="真实上游模型名" required style="width:220px">
+  <button>加模型</button>
+ </form>
  <p class="muted" style="margin-top:8px">网关当前生效模型：<span id="tiers-live"></span></p>
 </section>
 
@@ -506,6 +512,12 @@ document.addEventListener('click', async (e) => {
     note(r.status === 200, r.status === 200
       ? (grant ? '已设为管理员，对方刷新页面后生效' : '已撤销管理员') : JSON.stringify(r.body));
     loadUsers();
+  } else if (b.classList.contains('pool-del')) {
+    if (!confirm(`把 ${b.dataset.id} 移出模型池？被档位引用时会拒删。`)) return;
+    const r = await api(`/admin/model-pool/${encodeURIComponent(b.dataset.id)}`,
+      { method: 'DELETE' });
+    note(r.status === 200, r.status === 200 ? '已下池' : JSON.stringify(r.body));
+    if (r.status === 200) loadTiers();
   } else if (b.classList.contains('tbx-del')) {
     if (!confirm(`下架 ${b.dataset.n}？已装实例不受影响，目录里不再出现。`)) return;
     const r = await api(`/admin/toolbox/${encodeURIComponent(b.dataset.n)}`,
@@ -564,10 +576,24 @@ async function loadTiers() {
     || '<tr><td colspan="3" class="muted">没有档位配置</td></tr>';
   $('#pool tbody').innerHTML = (t.pool || []).map(p => `<tr>
     <td>${esc(p.id)}</td><td>${esc(p.name)}</td>
-    <td class="muted">${esc(p.model)}</td></tr>`).join('')
-    || '<tr><td colspan="3" class="muted">模型池为空（部署侧 LLM_MODELS 未配）</td></tr>';
+    <td class="muted">${esc(p.upstream)}</td>
+    <td>${p.source === 'console' ? '台上加' : '部署'}</td>
+    <td>${p.source === 'console'
+      ? `<button class="pool-del" data-id="${esc(p.id)}">下池</button>`
+      : '<span class="muted">—</span>'}</td></tr>`).join('')
+    || '<tr><td colspan="5" class="muted">模型池为空（部署侧 LLM_MODELS 未配）</td></tr>';
   $('#tiers-live').textContent = (t.live || []).join('、') || '未知';
 }
+
+$('#f-pool').onsubmit = async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const r = await api('/admin/model-pool', { method: 'POST', body: JSON.stringify({
+    id: f.id.value, name: f.name.value, upstream: f.upstream.value }) });
+  note(r.status === 200, r.status === 200
+    ? `已加 ${r.body.model.id}，档位映射里即可选用` : JSON.stringify(r.body));
+  if (r.status === 200) { f.reset(); loadTiers(); }
+};
 
 $('#b-tiers-save').onclick = async () => {
   const map = {};

@@ -29,6 +29,8 @@ ACTIONS = {
     "agent_run",
     "webhook_fire",
     "model_tier",
+    "model_pool_add",
+    "model_pool_remove",
     "ops_recycle",
     "market_install",
     "market_remove",
@@ -190,6 +192,10 @@ CONFIG_KEYS = {
     "model_tiers": (
         "{}",
         "模型档位映射 JSON：{档位id: 池模型id}，运营后台改完经网关热更新",
+    ),
+    "model_pool": (
+        "[]",
+        "运营台加的池模型 JSON 数组（env LLM_MODELS 是基底，不可删）",
     ),
 }
 
