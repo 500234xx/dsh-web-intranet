@@ -21,6 +21,11 @@ import pytest
 import requests
 import websocket
 
+# 回环测试流量不走本机代理：开发机若设了 HTTP_PROXY，requests 会把
+# 127.0.0.1 也送进代理，整条 e2e 在第一道门就假阳性 502
+os.environ.setdefault("NO_PROXY", "127.0.0.1,localhost")
+os.environ.setdefault("no_proxy", os.environ["NO_PROXY"])
+
 REPO = Path(__file__).resolve().parents[2]
 DEPLOY = REPO / "deploy"
 ORIGIN = "http://127.0.0.1:8000"
