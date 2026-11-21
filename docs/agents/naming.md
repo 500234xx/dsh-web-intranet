@@ -4,7 +4,7 @@
 
 ## 服务与路由
 
-- 平台层服务叫 `platform`（身份/预装/审计/实例治理/插件索引），
+- 平台层服务叫 `platform`（身份/审计/实例治理/插件索引），
   场景服务用场景域英文小写单词（`supervision`）。路由一律
   `/services/<服务名>`，容器名 `dsh-web-<服务名>-<n>`。
 - 内部支撑件直说其作用：`model-gateway`、`platform-db`、`litellm-db`、
@@ -30,7 +30,7 @@
 - 组名契约：`company|`、`dept|`、`level|`（ISC 同步翻译），
   `platform-admin`（内部角色组）。新增契约组先写进 foundation.md。
 - 表名按域带前缀：`sup_*` 督办、`isc_*` 同步落地；平台核心表裸名
-  （`platform_user_roles`、`plugin_presets`、`action_log`）。
+  （`platform_user_roles`、`platform_config`、`action_log`）。
 
 ## 工程件
 

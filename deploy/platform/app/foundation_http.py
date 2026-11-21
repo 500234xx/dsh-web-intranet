@@ -1,4 +1,4 @@
-"""预装和审计的 HTTP 入口。身份由调用方传入，这里不自己认人。"""
+"""平台基座的 HTTP 入口。身份由调用方传入，这里不自己认人。"""
 
 import json
 import os
@@ -21,12 +21,9 @@ from app.foundation import (
     ConfigStore,
     IscSyncStore,
     MarketInstallStore,
-    PresetStore,
     RoleStore,
     ServiceStore,
     access,
-    profile_from_groups,
-    usernames_from_import,
 )
 
 
@@ -36,11 +33,9 @@ def register_foundation(
     engine,
     identify,
     roles_of,
-    groups_of,
     service_token,
 ):
     audit = AuditLog(engine)
-    presets = PresetStore(engine)
     idp_sync = IscSyncStore(engine)
     roles = RoleStore(engine)
     config = ConfigStore(engine)
@@ -69,7 +64,6 @@ def register_foundation(
         return {
             "username": name,
             "is_admin": "platform-admin" in roles,
-            "can_preset": access("write_preset", "browser", roles) is None,
             "can_audit": access("read_audit", "browser", roles) is None,
             "idp": identity.provider_name(),
         }
@@ -120,94 +114,6 @@ def register_foundation(
             limit = 200
         return {"events": audit.list(limit)}
 
-    async def presets_mine(request: Request):
-        name, source = identify(request)
-        if not name or source != "instance":
-            return _json_error(403, "instance token required")
-        user_groups = groups_of(name)
-        profile = profile_from_groups(name, user_groups)
-        return {
-            "plugins": presets.plugins_for_profile(profile),
-            "profile": profile,
-        }
-
-    def _guard_preset(request: Request):
-        name, source = identify(request)
-        if not name:
-            return None, _json_error(401, "login required")
-        if access("write_preset", source, roles_of(name)) is not None:
-            return None, _json_error(403, "forbidden")
-        return name, None
-
-    async def list_presets(request: Request):
-        name, err = _guard_preset(request)
-        if err:
-            return err
-        return {"presets": presets.list()}
-
-    async def add_preset(request: Request):
-        name, err = _guard_preset(request)
-        if err:
-            return err
-        try:
-            body = await request.json()
-        except Exception:
-            return _json_error(400, "bad json")
-        try:
-            row = presets.add(
-                name,
-                (body or {}).get("plugin", ""),
-                company=(body or {}).get("company", ""),
-                dept_path=(body or {}).get("dept_path", ""),
-                level=(body or {}).get("level", ""),
-                usernames=(body or {}).get("usernames") or [],
-            )
-        except ValueError as exc:
-            return _json_error(400, str(exc))
-        audit.record(name, "preset_set", row["plugin"], {
-            "company": row["company"],
-            "dept_path": row["dept_path"],
-            "level": row["level"],
-            "users": ",".join(row["usernames"]),
-        })
-        return row
-
-    async def import_presets(request: Request):
-        name, err = _guard_preset(request)
-        if err:
-            return err
-        try:
-            body = await request.json()
-        except Exception:
-            return _json_error(400, "bad json")
-        body = body or {}
-        try:
-            names = usernames_from_import(body.get("text") or "")
-            row = presets.add(
-                name,
-                body.get("plugin", ""),
-                company=body.get("company", ""),
-                dept_path=body.get("dept_path", ""),
-                level=body.get("level", ""),
-                usernames=names,
-            )
-        except ValueError as exc:
-            return _json_error(400, str(exc))
-        audit.record(name, "preset_set", row["plugin"], {
-            "users": ",".join(row["usernames"]),
-            "imported": len(row["usernames"]),
-        })
-        return row
-
-    async def delete_preset(preset_id: int, request: Request):
-        name, err = _guard_preset(request)
-        if err:
-            return err
-        if not presets.remove(preset_id):
-            return _json_error(404, "not found")
-        audit.record(name, "preset_remove", str(preset_id), {})
-        return {"ok": True}
-
     async def post_idp_sync(request: Request):
         """ISC 同步推送的落点。服务令牌或平台管理员可写。
 
@@ -239,11 +145,12 @@ def register_foundation(
         return {"ok": True, **counts}
 
     async def get_idp_user_groups(username: str, request: Request):
-        """hub 登录时来取这个用户的 IdP 侧组名（ISC 模式：
-        同步落地表翻译）。服务令牌专用。"""
+        """hub 登录时来取这个用户的内部角色组名（组名即角色名，
+        如 platform-admin）。服务令牌专用；ISC 的组织/岗位信息
+        落 isc_* 表供用户台账直读，不再翻组名。"""
         if not _service(request):
             return _json_error(403, "service token required")
-        return {"groups": groups_of(username)}
+        return {"groups": list(roles_of(username) or [])}
 
     def _kick_deleted(names):
         """ISC 删掉的人当场失效：删 hub 用户实体——实例停、令牌
@@ -430,7 +337,7 @@ def register_foundation(
         target = str((body or {}).get("username") or "")
         if source == "instance":
             target = name  # 实例只能给自己排任务
-        elif access("write_preset", source, roles_of(name)) is not None:
+        elif "platform-admin" not in roles_of(name):
             return _json_error(403, "forbidden")
         try:
             task = tasks.create(
@@ -571,21 +478,10 @@ def register_foundation(
     app.add_api_route(prefix + "/api/foundation/me", foundation_me, methods=["GET"])
     app.add_api_route(prefix + "/api/audit", post_audit, methods=["POST"])
     app.add_api_route(prefix + "/api/admin/audit", get_audit, methods=["GET"])
-    app.add_api_route(prefix + "/api/presets/mine", presets_mine, methods=["GET"])
     app.add_api_route(prefix + "/api/market/mine", market_mine, methods=["GET"])
     app.add_api_route(prefix + "/api/market/install", market_install, methods=["POST"])
     app.add_api_route(prefix + "/api/market/install", market_remove, methods=["DELETE"])
     app.add_api_route(prefix + "/api/instance/market", instance_market, methods=["GET"])
-    app.add_api_route(prefix + "/api/admin/presets", list_presets, methods=["GET"])
-    app.add_api_route(prefix + "/api/admin/presets", add_preset, methods=["POST"])
-    app.add_api_route(
-        prefix + "/api/admin/presets/import", import_presets, methods=["POST"]
-    )
-    app.add_api_route(
-        prefix + "/api/admin/presets/{preset_id}",
-        delete_preset,
-        methods=["DELETE"],
-    )
     app.add_api_route(
         prefix + "/api/admin/roles", list_roles, methods=["GET"]
     )

@@ -12,8 +12,8 @@ username = iscAdCode（登录账号）；name 是显示名，不进 username
 ——用户数据卷按 username 命名，改名不换卷。
 
 ISC profile 不带分组：登录时 hub 调平台的
-``/api/idp/user_groups`` 拿组名（同步落地表 + 自有授权表
-已翻成组名契约）。
+``/api/idp/user_groups`` 拿内部角色组名（组名即角色名，
+platform-admin 等；组织/岗位信息落 isc_* 表供台账直读）。
 """
 
 from oauthenticator.oauth2 import OAuthCallbackHandler, OAuthenticator

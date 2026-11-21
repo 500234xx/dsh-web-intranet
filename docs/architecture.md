@@ -14,7 +14,7 @@ flowchart LR
         O3["任务与钩子<br/>agent_tasks + webhook"]
         O4["AI 用量<br/>litellm 调用日志"]
         O5["ISC 同步<br/>推送记录与状态"]
-        O6["角色与授权<br/>platform-admin/presets/audit"]
+        O6["角色与授权<br/>platform-admin 角色分配/audit"]
         O7["市场货源<br/>market-sync 发 verdaccio"]
     end
     subgraph USER["用户面 —— 自己的 DSH 实例 /user/&lt;名&gt;/"]
@@ -25,14 +25,14 @@ flowchart LR
         W5["浏览器<br/>人看画面，智能体操作"]
         W6["更多<br/>模型档位选择/创建插件"]
     end
-    ADMIN -.->|下发：档位映射/预装规则/<br/>货源/角色| USER
+    ADMIN -.->|下发：档位映射/<br/>货源/角色| USER
     USER -.->|上报：审计事件/用量| ADMIN
 ```
 
 | | 管理面（运营） | 用户面（同事） |
 |---|---|---|
 | 入口 | 运营台 `/services/platform/ops` | `/user/<用户名>/` |
-| 供给物 | 模型档位、预装、市场货源、角色 | 实例环境、市场目录、技能/MCP 履约 |
+| 供给物 | 模型档位、市场货源、角色 | 实例环境、市场目录、技能/MCP 履约 |
 | 回流 | 审计流水、AI 用量、实例健康 | 个人数据进自己的卷 |
 
 ## 分层职责
@@ -45,10 +45,10 @@ flowchart TB
     end
     subgraph L4["L4 实例层（DSH web，每用户一容器）"]
         I1["工作面：对话/文件/终端/插件/右栏浏览器/设置-账户页"]
-        I2["消费 presets/mine、MCP、模型网关；audit-watch 上报"]
+        I2["消费市场履约、MCP、模型网关；audit-watch 上报"]
     end
     subgraph L3["L3 共享后端服务"]
-        P1["platform：身份/组名契约、预装、审计、实例治理、插件索引"]
+        P1["platform：身份、审计、实例治理、插件索引"]
         P2["app/identity.py：唯一跟 IdP 打交道的模块"]
         P3["supervision：督办场景后端（与 platform 平级，/services/supervision）"]
     end
@@ -58,7 +58,7 @@ flowchart TB
     end
     subgraph L1["L1 身份层（IdP）"]
         ID1["ISC_SSO 统一权限（账号/组织/角色同步）；<br/>本地开发用 deploy/mock-isc 顶替"]
-        ID2["对外契约：OAuth2 认证 + sync 推送组织/用户；<br/>平台翻成组名约定 dept|、company|、level|"]
+        ID2["对外契约：OAuth2 认证 + sync 推送组织/用户；<br/>原报文落 isc_* 表，用户台账直读"]
     end
     subgraph L0["L0 基础设施"]
         F1["model-gateway、platform-db、litellm-db、verdaccio、网络"]
@@ -77,7 +77,6 @@ flowchart TB
 | 接缝 | 位置 | 替换时动什么 |
 |---|---|---|
 | 登录 | `deploy/hub/isc_auth.py` `IscAuthenticator`（ISC）/ `intranet_auth.py`（本地回退） | 换 authenticator |
-| 组织/身份→组名 | `IscSyncStore.groups_of` + `profile_from_groups` | 组名约定 `dept|`、`company|`、`level|` 是平台契约；同步数据怎么进来归 `/api/idp/sync` |
 | 授权（谁是什么角色） | `platform_user_roles` 表 + /ops 分配界面 | 平台自有数据，不随 IdP 换 |
 | 平台侧 IdP 调用 | `deploy/platform/app/identity.py` | **全部** IdP 调用在这一个文件：`console_url()`、`records_url()`、`logout_url()`、`provider_name()`。换 IdP 只改它 |
 | 审计镜像 | `identity.mirror_audit()` | IdP 无记录页概念时返回 False 即可，不挡主流程 |
@@ -102,10 +101,10 @@ flowchart TB
   （小写化 + `raw` JSONB 存原始报文），`POST /api/idp/sync`
   收 `{"op": "syncUser", "records": […]}` 原报文形态，
   `IS_DELETED` 标删、`UPDATE_DATE` 乱序丢弃、按用户全量
-  语义全照手册。读侧 `groups_of` 把落地数据翻译成
-  `company|/dept|/level|` 组名契约，`profile_from_groups`/
-  预装链路零改动。hub 登录时经 `GET /api/idp/user_groups/
-  {username}`（服务令牌）拿组名做角色绑定。
+  语义全照手册。读侧就是表本身：用户台账（/api/admin/users）
+  直读 `isc_users/isc_bizorgs` 拼部门路径。hub 登录时经
+  `GET /api/idp/user_groups/{username}`（服务令牌）拿
+  **内部角色组名**（组名即角色名）做角色绑定。
 - **权限模型**：ISC 只给身份（人、组织树），**不替 DSH 建
   角色**——ISC 推来的业务角色同步照样落 `isc_*` 表存档，
   但**不参与授权**。"谁在 DSH 里是什么角色"是平台自己的
@@ -123,7 +122,7 @@ flowchart TB
 |---|---|
 | `IscAuthenticator`（已实现） | `DSH_IDP=isc` 启用，hub 编排不动 |
 | `identity.py` | 换实现：profile 接口 + 组织同步；契约不变 |
-| 平台预装库表 `plugin_presets` | **长期机制，原样保留** |
+| 预装 | 只剩 `DSH_PLUGINS` 全员通道（镜像层，docs/plugins.md）；圈选式规则已随 F7 退役 |
 | 审计镜像 | 钩子保留，改投 ISC 统一审计或停用 |
 | 登出 | 联动 `isc_sso/logout`（`identity.logout_url` 已实现） |
 | 组织/角色数据 | ISC 是"平台推"模型：应用暴露 webservices
@@ -167,7 +166,7 @@ syncBizRoleOfUser 等），权限平台调它们同步身份授权数据；
    角色分配是平台自己的数据，不依赖 ISC 推角色。
 6. **验证**：浏览器登录走 ISC → 进工作区；
    `GET /api/idp/user_groups/<iscAdCode>`（服务令牌）应吐出
-   `company|/dept|` 等组名；`/services/platform/ops` 门户显示
+   `platform-admin` 等角色组名；`/services/platform/ops` 门户显示
    「ISC 统一权限」且各入口指向 ISC 地址。
 7. **清理旧账号**：hub 库里删本地试用账号
    （`jupyterhub` sqlite 的 users 表），`.env` 里
@@ -181,17 +180,14 @@ flowchart TB
         U["单位同事<br/>按 公司/部门/层级 归属"]
     end
 
-    subgraph 管理侧["管理侧（分权角色）"]
+    subgraph 管理侧["管理侧"]
         PA["平台管理员<br/>platform-admin"]
-        PR["预装管理员<br/>presets"]
-        AU["审计员<br/>audit"]
     end
 
     subgraph 平台能力["平台能力"]
         ACC["账号与组织<br/>（ISC 统一权限）"]
         INS["个人 DSH 实例<br/>对话/文件/终端/任务/技能"]
         MKT["内网插件市场<br/>管理员发布，用户自选"]
-        PST["范围预装<br/>按组织/名单下发插件"]
         BRW["人机共用浏览器<br/>人看画面，智能体操作"]
         AUD["操作审计<br/>登录/命令/抓取/网址"]
     end
@@ -200,10 +196,8 @@ flowchart TB
     ACC --> INS
     INS --> MKT
     INS --> BRW
-    PR --> PST
-    PST --> INS
     PA --> ACC
-    PA & PR & AU --> AUD
+    PA --> AUD
     INS -.->|事件上报| AUD
 ```
 
@@ -225,7 +219,7 @@ flowchart LR
     end
 
     subgraph Plat["platform :8000（内部）"]
-        FOUND["foundation_http<br/>预装规则 + 审计 + 身份 + 角色分配"]
+        FOUND["foundation_http<br/>审计 + 身份 + 角色分配"]
         IDX["plugin-index.json<br/>市场索引（kind: plugin/skill/mcp/suite；<br/>只列可选安装单元，依赖库不进市场）"]
         MKTA["/api/market/*<br/>安装记账 + 实例履约清单"]
         TIER["模型分档<br/>档位→池映射存配置中心，litellm API 热更新"]
@@ -279,7 +273,6 @@ flowchart TB
     end
     subgraph 平台域["平台域（platform-db）"]
         AL[("action_log<br/>审计流水")]
-        PP[("plugin_presets<br/>预装规则")]
         PC[("platform_config<br/>配置中心（含 model_tiers 档位映射）")]
         MI[("market_installs<br/>技能/MCP 安装记录")]
         PS[("platform_services<br/>服务接入注册")]
@@ -298,9 +291,8 @@ flowchart TB
         LDB[("litellm-db<br/>虚拟密钥/用量/档位部署")]
     end
 
-    CDB -->|"组织→组名契约"| PP
-    PUR -->|"角色→组名"| PP
-    PP -->|"实例启动时拉取"| UD
+    CDB -->|"台账直读（部门路径）"| ORGT
+    PUR -->|"登录时经 /api/idp/user_groups 取角色组"| HDB
     MI -->|"实例启动履约：技能落盘 + MCP 注册"| UD
     UD -->|"审计事件"| AL
     VD -->|"安装来源"| UD
@@ -339,7 +331,7 @@ flowchart TB
     HUB -->|spawn| I1
     I1 -->|egress gw| IPT
     I1 -->|npm 拉包| VER
-    I1 -->|审计/预装/MCP| PLT
+        I1 -->|审计/MCP| PLT
     I1 -->|督办 API/MCP| SUP
     I1 -->|模型调用| GW2
     GW2 --> LDB2
@@ -351,7 +343,7 @@ flowchart TB
 说明：
 
 - 唯一对同事暴露的入口是 `:8000`（hub 代理）；开发期另有 `:9100`（mock-isc 登录页）；verdaccio、platform、supervision、数据库均不对外。
-- 场景服务的边界：platform = 内核（身份/预装/审计/实例治理），supervision = 督办场景（任务/填报/审批/月报/台账），插件前端经 `/services/supervision` 或实例内直连访问；会话 cookie 与平台共用（平台 oauth_login 签发，同密钥同名），登录跳转由 supervision 的 oauth_login 转给平台。
+- 场景服务的边界：platform = 内核（身份/审计/实例治理），supervision = 督办场景（任务/填报/审批/月报/台账），插件前端经 `/services/supervision` 或实例内直连访问；会话 cookie 与平台共用（平台 oauth_login 签发，同密钥同名），登录跳转由 supervision 的 oauth_login 转给平台。
 - 每个用户实例两张网卡：internal 通平台服务（iptables 放行 hub/verdaccio/网关/platform + 服务接入表注册的场景服务，名单随注册表自动下发，实例间隔离），egress 出站全放开。
 - 智能体浏览器 = 实例内 Chromium（Xvfb 显示 + x11vnc/websockify 画面 + Playwright MCP 驱动），人与智能体看同一块屏幕。按需拉起：`browser-gate.mjs` 占住门面端口 6080/9222/8931，MCP 探测只起 playwright-mcp，打开画面或首次浏览器调用才起全套（省 ~280MiB/实例）；无连接闲置 `DSH_BROWSER_IDLE_MS`（默认 15min，0=不回收）后自动停栈，playwright-mcp 常驻不受影响，再访问经 gate 重新拉起。
 - 实例侧插件生态（细节见 `docs/agents/customization.md`）：官方目录经「镜像删目录 + `dsh-official-bundles-shim` 影子包」裁剪，插件页只剩已装列表；安装源锁内网（`.npmrc` registry=`DSH_NPM_REGISTRY` + plugin-manager 备用源清空）；「添加插件」唯一形态是 `plugins.add.actions` 槽位的 .tgz 上传 → `api/dsh-web-market/upload` 落盘 → `file:` spec 走 `installBundle` 原生链；可选官方件与自研件经统一市场从 verdaccio 装，技能/MCP 由平台记账、实例启动履约。
