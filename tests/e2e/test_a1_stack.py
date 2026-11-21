@@ -84,8 +84,8 @@ def wait_spawned(s, username, timeout=240):
     """容器被拉起且 standaloneproxy 就绪（DSH 页面可取）。"""
     # 浏览器里这一步由 spawn-pending 页的 JS 发起，requests 要显式触发
     xsrf = next((c.value for c in s.cookies if c.name == "_xsrf" and c.path == "/hub/"), "")
-    s.post(f"{ORIGIN}/hub/api/users/{username}/servers/",
-           headers={"X-Xsrftoken": xsrf}, timeout=60)
+    r = s.post(f"{ORIGIN}/hub/api/users/{username}/servers/",
+               headers={"X-Xsrftoken": xsrf}, timeout=60)
     deadline = time.time() + timeout
     while time.time() < deadline:
         out = docker("ps", "--filter", f"name=dsh-web-{username}",
@@ -93,7 +93,19 @@ def wait_spawned(s, username, timeout=240):
         if f"dsh-web-{username} " in out and "Up" in out:
             return True
         time.sleep(1)
-    raise AssertionError(f"{username} 的容器没起来")
+    # 超时先把现场全 dump 进断言：spawn 响应、容器全列表（含已退出）、
+    # 实例与 hub 日志尾部——不然红 CI 只有「没起来」三个字，无从下手
+    scene = [f"spawn POST -> {r.status_code} {r.text[:400]}"]
+    scene.append("docker ps -a:\n" + docker(
+        "ps", "-a", "--filter", f"name=dsh-web-{username}",
+        "--format", "{{.Names}} {{.Status}}"))
+    clog = subprocess.run(["docker", "logs", "--tail", "50", f"dsh-web-{username}"],
+                           capture_output=True, text=True)
+    if clog.returncode == 0:
+        scene.append("instance logs:\n" + clog.stdout + clog.stderr)
+    hub = compose("logs", "--tail", "100", "hub", check=False)
+    scene.append("hub logs:\n" + hub.stdout[-6000:] + hub.stderr[-2000:])
+    raise AssertionError(f"{username} 的容器没起来\n" + "\n".join(scene))
 
 
 def open_dsh(s, username, timeout=300):
