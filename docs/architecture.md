@@ -2,12 +2,45 @@
 
 内网智能体平台的四张架构图：业务、应用、数据、技术。与 `docs/foundation.md` 的地基决策配套阅读。
 
+## 使用视角（两个面）
+
+同事只碰两个面：**运营台**（管理面）和**自己的 DSH 实例**（用户面）。其余全是内部实现。
+
+```mermaid
+flowchart LR
+    subgraph ADMIN["管理面 —— 运营台（platform-admin 可进）"]
+        O1["总览与回收<br/>实例/活跃/任务/健康，一键回收"]
+        O2["模型分档<br/>档位→池映射，litellm 热改"]
+        O3["任务与钩子<br/>agent_tasks + webhook"]
+        O4["AI 用量<br/>litellm 调用日志"]
+        O5["ISC 同步<br/>推送记录与状态"]
+        O6["角色与授权<br/>platform-admin/presets/audit"]
+        O7["市场货源<br/>market-sync 发 verdaccio"]
+    end
+    subgraph USER["用户面 —— 自己的 DSH 实例 /user/&lt;名&gt;/"]
+        W1["工作区<br/>对话/文件/终端/任务"]
+        W2["插件页<br/>已装列表（官方目录已裁）"]
+        W3["市场「发现」页<br/>插件/套件/技能/MCP 卡片+详情"]
+        W4["添加插件<br/>.tgz 上传（唯一形态）"]
+        W5["浏览器<br/>人看画面，智能体操作"]
+        W6["更多<br/>模型档位选择/创建插件"]
+    end
+    ADMIN -.->|下发：档位映射/预装规则/<br/>货源/角色| USER
+    USER -.->|上报：审计事件/用量| ADMIN
+```
+
+| | 管理面（运营） | 用户面（同事） |
+|---|---|---|
+| 入口 | 运营台 `/services/platform/ops` | `/user/<用户名>/` |
+| 供给物 | 模型档位、预装、市场货源、角色 | 实例环境、市场目录、技能/MCP 履约 |
+| 回流 | 审计流水、AI 用量、实例健康 | 个人数据进自己的卷 |
+
 ## 分层职责
 
 ```mermaid
 flowchart TB
     subgraph L5["L5 治理界面"]
-        C1["/ops 管理运营台（独立 URL，不进工作区）"]
+        C1["运营台 /ops（独立 URL，不进工作区）"]
         C2["账号/组织/权限 → IdP 管理台（identity.console_url 注入）"]
     end
     subgraph L4["L4 实例层（DSH web，每用户一容器）"]
@@ -196,7 +229,7 @@ flowchart LR
         IDX["plugin-index.json<br/>市场索引（kind: plugin/skill/mcp/suite；<br/>只列可选安装单元，依赖库不进市场）"]
         MKTA["/api/market/*<br/>安装记账 + 实例履约清单"]
         TIER["模型分档<br/>档位→池映射存配置中心，litellm API 热更新"]
-        ADM["/ops 管理运营台"]
+        ADM["运营台"]
         MCPS["平台 MCP /mcp"]
     end
 

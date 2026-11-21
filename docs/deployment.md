@@ -111,7 +111,7 @@ delete+new 热切换，配置中心留痕、审计有记录；platform 启动时
 管理权限）由 `/ops` 的「角色与授权」维护，其余都是普通用户。
 ISC 不替 DSH 建角色。
 
-## 管理运营台（/ops）
+## 运营台（/ops）
 
 `/services/platform/ops`（浏览器经 hub 代理到达，实例直连时
 `/ops`），仅 platform-admin 可进。分区块：
