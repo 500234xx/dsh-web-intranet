@@ -1,24 +1,44 @@
 <!DOCTYPE html>
 <html lang="zh">
 <head>
-<meta charset="utf-8"><title>运营台</title>
+<meta charset="utf-8"><title>运营管理台</title>
 <style>
- body{font:14px/1.6 system-ui,sans-serif;max-width:960px;margin:24px auto;padding:0 16px;color:#222}
- h1{font-size:20px}h2{font-size:16px;margin-top:0}
- table{border-collapse:collapse;width:100%}td,th{border:1px solid #ddd;padding:6px 10px;text-align:left}
+ *{box-sizing:border-box}
+ body{font:14px/1.6 system-ui,sans-serif;margin:0;color:#222;display:flex;min-height:100vh}
+ aside{width:230px;flex-shrink:0;background:#0e4b43;color:#d7e8e5;display:flex;flex-direction:column}
+ .brand{padding:18px 16px 14px;font-size:16px;font-weight:600;color:#fff;border-bottom:1px solid rgba(255,255,255,.12)}
+ .brand span{display:block;font-size:12px;font-weight:400;color:#9ec9c2;margin-top:2px}
+ .me{padding:10px 16px;font-size:12px;color:#9ec9c2}
+ .me b{color:#fff;font-weight:500}
+ nav{flex:1;padding:6px 0;overflow-y:auto}
+ nav .grp{padding:12px 16px 4px;font-size:12px;color:#7fb3ab}
+ nav a{display:block;padding:8px 16px 8px 26px;color:#d7e8e5;text-decoration:none;font-size:13px}
+ nav a:hover{background:rgba(255,255,255,.06)}
+ nav a.on{background:#177a6d;color:#fff}
+ main{flex:1;min-width:0;padding:20px 26px;background:#f6f8f8}
+ h2{font-size:17px;margin:0 0 10px}
+ h3{font-size:14px}
+ .side-health{border-top:1px solid rgba(255,255,255,.12);padding:10px 16px;font-size:12px}
+ .side-health .grp{color:#7fb3ab;margin-bottom:6px}
+ .side-health div.row{display:flex;justify-content:space-between;padding:2px 0}
+ .side-health .st{color:#9ec9c2}
+ .side-health .st.ok{color:#5fd4a0}
+ .side-health .st.bad{color:#ff9d8a}
+ section{background:#fff;border:1px solid #e2e8e8;border-radius:8px;padding:16px 20px;margin-bottom:14px}
+ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #eee;padding:6px 10px;text-align:left;font-size:13px}
+ th{color:#666;font-weight:500}
  input,select,button,textarea{font:inherit;padding:4px 8px}button{cursor:pointer}
  .muted{color:#888}.err{color:#c0392b}.ok{color:#27ae60}
- section{border:1px solid #e0e0e0;border-radius:8px;padding:14px 18px;margin-top:16px}
- nav{display:flex;gap:14px;align-items:center;margin:8px 0 4px}
- nav a{color:#2563eb;text-decoration:none}
- .cards{display:flex;gap:14px;flex-wrap:wrap;margin-top:16px}
- .card{flex:1;min-width:200px;border:1px solid #e0e0e0;border-radius:8px;padding:14px 18px}
- .card h3{font-size:14px;margin:0 0 6px}
- .card p{margin:0 0 10px;font-size:13px}
- .btn{display:inline-block;padding:5px 14px;border:1px solid #2563eb;border-radius:6px;
-      color:#2563eb;text-decoration:none;font-size:13px}
+ #msg{min-height:20px;font-size:13px;margin:0 0 8px}
+ .cards{display:flex;gap:14px;flex-wrap:wrap}
+ .card{flex:1;min-width:190px;border:1px solid #e2e8e8;border-radius:8px;padding:12px 16px;background:#fff}
+ .card h3{font-size:13px;margin:0 0 6px;color:#555}
+ .btn{display:inline-block;padding:5px 14px;border:1px solid #177a6d;border-radius:6px;
+      color:#177a6d;text-decoration:none;font-size:13px;background:#fff}
  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
  .up{background:#27ae60}.down{background:#bbb}
+ .tag{display:inline-block;padding:1px 8px;border-radius:10px;background:#eef4f3;
+      color:#0e4b43;font-size:12px;margin-right:4px}
  .form-row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;align-items:center}
  .form-row label{display:flex;gap:4px;align-items:center}
  textarea{width:100%;min-height:56px}
@@ -27,24 +47,14 @@
 </style>
 </head>
 <body>
-<h1>运营台</h1>
-<p id="who" class="muted"></p>
-<p id="msg"></p>
-<nav>
- <a href="/">返回工作区</a>
- <a href="#sec-overview">工作台</a>
- <a href="#sec-health">集成状态</a>
- <a href="#sec-instances">实例监控</a>
- <a href="#sec-models">模型运营</a>
- <a href="#sec-tasks">任务与钩子</a>
- <a href="#sec-ai">AI 调用</a>
- <a href="#sec-isc">ISC 同步</a>
- <a href="#sec-roles">角色与授权</a>
- <a href="#sec-presets">预装规则</a>
- <a href="#sec-services">服务接入</a>
- <a href="#sec-config">配置中心</a>
- <a href="#sec-audit">操作审计</a>
-</nav>
+<aside>
+ <div class="brand">智能助手平台<span>运营管理台</span></div>
+ <div class="me"><b id="who">…</b><br>平台管理员</div>
+ <nav id="nav"></nav>
+ <div class="side-health" id="side-health"><div class="grp">集成状态</div></div>
+</aside>
+<main>
+ <p id="msg"></p>
 
 <section id="sec-overview" hidden>
  <h2>工作台</h2>
@@ -65,36 +75,16 @@
  <tbody></tbody></table>
 </section>
 
-<section id="sec-health" hidden>
- <h2>集成状态 <button id="b-health-refresh" style="font-size:12px">刷新</button></h2>
- <p class="muted">底座各服务的可达性。异常项先查对应容器日志。</p>
- <table id="health"><thead><tr><th>服务</th><th>状态</th><th>耗时</th><th>详情</th></tr></thead>
- <tbody></tbody></table>
-</section>
-
-<div class="cards" id="sec-idp" hidden>
- <div class="card">
-  <h3>账号体系</h3>
-  <p class="muted">当前实现：<span id="idp-name">…</span>。账号、组织、权限都在这里管理。</p>
-  <a class="btn" id="link-idp" href="#" target="_blank">打开管理台</a>
- </div>
- <div class="card">
-  <h3>审计记录</h3>
-  <p class="muted">平台流水在下方表格；账号系统侧完整检索在记录页。</p>
-  <a class="btn" id="link-records" href="#" target="_blank">打开记录页</a>
- </div>
-</div>
-
-<section id="sec-instances" hidden>
- <h2>实例监控</h2>
- <p class="muted">hub 里的用户实例。运行中 = 容器在跑；停止实例即强制下线该用户。</p>
- <table id="instances"><thead><tr><th>用户</th><th>状态</th><th>实例</th><th>操作</th></tr></thead>
- <tbody></tbody></table>
+<section id="sec-users" hidden>
+ <h2>用户管理</h2>
+ <p class="muted">账号名录由统一权限推送；这里汇总平台侧的用户视图：部门、岗位、角色、实例与活跃。账号增删在统一权限侧办理。</p>
+ <table id="users"><thead><tr><th>登录名</th><th>姓名</th><th>部门</th><th>岗位</th>
+  <th>平台角色</th><th>实例</th><th>最近活跃</th></tr></thead><tbody></tbody></table>
 </section>
 
 <section id="sec-roles" hidden>
  <h2>角色与授权</h2>
- <p class="muted">身份归账号体系管（人是谁、在哪个部门）；这里是平台自己的授权——谁在 DSH 里能干什么。</p>
+ <p class="muted">身份归统一权限管（人是谁、在哪个部门）；这里是平台自己的授权——谁在平台里能干什么。</p>
  <table id="roles"><thead><tr><th>用户</th><th>角色</th><th>操作</th></tr></thead><tbody></tbody></table>
  <form id="f-role">
   <div class="form-row">
@@ -103,6 +93,29 @@
    <button>授权</button>
   </div>
  </form>
+</section>
+
+<section id="sec-isc" hidden>
+ <h2>ISC 同步</h2>
+ <p class="muted">身份与组织唯一权威在统一权限（ISC）。平台只收推送、落到内部表。</p>
+ <table id="isc-tables"><thead><tr><th>落地表</th><th>记录数</th></tr></thead>
+ <tbody></tbody></table>
+ <h3 style="margin:14px 0 6px">最近同步事件</h3>
+ <table id="isc-events"><thead><tr><th>操作</th><th>详情</th><th>时间</th></tr></thead>
+ <tbody></tbody></table>
+</section>
+
+<section id="sec-models" hidden>
+ <h2>模型运营</h2>
+ <p class="muted">用户侧只出三个档位名，背后真实模型由这里映射到模型池。保存即生效，不需要重启。</p>
+ <table id="tiers"><thead><tr><th>档位</th><th>说明</th><th>当前指向</th></tr></thead>
+ <tbody></tbody></table>
+ <div class="form-row"><button id="b-tiers-save">保存档位映射</button><span id="tiers-msg" class="muted"></span></div>
+ <h3 style="margin:14px 0 6px">模型池（部署配置）</h3>
+ <p class="muted">池由部署侧 LLM_MODELS 决定，增减模型找运维。这里只做"档位→池"的映射。</p>
+ <table id="pool"><thead><tr><th>id</th><th>名称</th><th>上游模型</th></tr></thead>
+ <tbody></tbody></table>
+ <p class="muted" style="margin-top:8px">网关当前生效模型：<span id="tiers-live"></span></p>
 </section>
 
 <section id="sec-presets" hidden>
@@ -140,17 +153,11 @@
  </form>
 </section>
 
-<section id="sec-models" hidden>
- <h2>模型运营</h2>
- <p class="muted">用户侧只出三个档位名，背后真实模型由这里映射到模型池。保存即生效，不需要重启。</p>
- <table id="tiers"><thead><tr><th>档位</th><th>说明</th><th>当前指向</th></tr></thead>
+<section id="sec-instances" hidden>
+ <h2>实例监控</h2>
+ <p class="muted">hub 里的用户实例。运行中 = 容器在跑；停止实例即强制下线该用户。</p>
+ <table id="instances"><thead><tr><th>用户</th><th>状态</th><th>实例</th><th>操作</th></tr></thead>
  <tbody></tbody></table>
- <div class="form-row"><button id="b-tiers-save">保存档位映射</button><span id="tiers-msg" class="muted"></span></div>
- <h3 style="margin:14px 0 6px">模型池（部署配置）</h3>
- <p class="muted">池由部署侧 LLM_MODELS 决定，增减模型找运维。这里只做"档位→池"的映射。</p>
- <table id="pool"><thead><tr><th>id</th><th>名称</th><th>上游模型</th></tr></thead>
- <tbody></tbody></table>
- <p class="muted" style="margin-top:8px">网关当前生效模型：<span id="tiers-live"></span></p>
 </section>
 
 <section id="sec-tasks" hidden>
@@ -191,23 +198,6 @@
  <tbody></tbody></table>
 </section>
 
-<section id="sec-isc" hidden>
- <h2>ISC 同步</h2>
- <p class="muted">身份与组织唯一权威在统一权限（ISC）。平台只收推送、落到内部表。</p>
- <table id="isc-tables"><thead><tr><th>落地表</th><th>记录数</th></tr></thead>
- <tbody></tbody></table>
- <h3 style="margin:14px 0 6px">最近同步事件</h3>
- <table id="isc-events"><thead><tr><th>操作</th><th>详情</th><th>时间</th></tr></thead>
- <tbody></tbody></table>
-</section>
-
-<section id="sec-config" hidden>
- <h2>配置中心</h2>
- <p class="muted">实例启动时拉取的运行配置。改完对新启动的实例生效；已在跑的实例重启后生效。</p>
- <table id="config"><thead><tr><th>配置项</th><th>说明</th><th>值</th><th>操作</th></tr></thead>
- <tbody></tbody></table>
-</section>
-
 <section id="sec-audit" hidden>
  <h2>操作审计</h2>
  <p class="muted">登录、建号、权限、上下架、预装、实例启停、命令、网址。</p>
@@ -219,6 +209,21 @@
  <tbody></tbody></table>
 </section>
 
+<section id="sec-health" hidden>
+ <h2>集成状态 <button id="b-health-refresh" style="font-size:12px">刷新</button></h2>
+ <p class="muted">底座各服务的可达性。异常项先查对应容器日志。</p>
+ <table id="health"><thead><tr><th>服务</th><th>状态</th><th>耗时</th><th>详情</th></tr></thead>
+ <tbody></tbody></table>
+</section>
+
+<section id="sec-config" hidden>
+ <h2>配置中心</h2>
+ <p class="muted">实例启动时拉取的运行配置。改完对新启动的实例生效；已在跑的实例重启后生效。</p>
+ <table id="config"><thead><tr><th>配置项</th><th>说明</th><th>值</th><th>操作</th></tr></thead>
+ <tbody></tbody></table>
+</section>
+</main>
+
 <script>
 const BASE = location.pathname.replace(/\/ops$/, '');
 const api = (p, opts) => fetch(`${BASE}/api${p}`, {
@@ -229,41 +234,113 @@ const api = (p, opts) => fetch(`${BASE}/api${p}`, {
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g,
   c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = (s) => s ? String(s).replace('T', ' ').slice(0, 19) : '';
 
 function note(ok, text) {
   const el = $('#msg'); el.className = ok ? 'ok' : 'err'; el.textContent = text;
 }
 
+// 侧栏目录：分组标题 + 区块。显示规则与区块的 hidden 一致，
+// 由 load() 按角色裁剪后生成。
+const NAV = [
+  { t: '工作台', sec: 'sec-overview' },
+  { g: '组织与人员' },
+  { t: '用户管理', sec: 'sec-users' },
+  { t: '角色与授权', sec: 'sec-roles' },
+  { t: 'ISC 同步', sec: 'sec-isc' },
+  { g: '资产运营' },
+  { t: '模型运营', sec: 'sec-models' },
+  { t: '预装规则', sec: 'sec-presets' },
+  { t: '服务接入', sec: 'sec-services' },
+  { g: '运行管控' },
+  { t: '实例监控', sec: 'sec-instances' },
+  { t: '任务与钩子', sec: 'sec-tasks' },
+  { g: '数据运营' },
+  { t: 'AI 调用日志', sec: 'sec-ai' },
+  { t: '操作审计', sec: 'sec-audit' },
+  { g: '平台配置' },
+  { t: '集成状态', sec: 'sec-health' },
+  { t: '配置中心', sec: 'sec-config' },
+];
+
+function buildNav() {
+  const nav = $('#nav');
+  nav.innerHTML = NAV.map(item => {
+    if (item.g) {
+      // 该组（到下一组标题之间）没有任何可见项时不画组标题
+      const idx = NAV.indexOf(item);
+      let hasVisible = false;
+      for (const x of NAV.slice(idx + 1)) {
+        if (x.g) break;
+        if (x.sec && !$(`#${x.sec}`).hidden) { hasVisible = true; break; }
+      }
+      return hasVisible ? `<div class="grp">${item.g}</div>` : '';
+    }
+    const hidden = $(`#${item.sec}`).hidden;
+    return hidden ? '' :
+      `<a href="#" data-sec="${item.sec}">${item.t}</a>`;
+  }).join('');
+  nav.querySelectorAll('a').forEach(a => {
+    a.onclick = (e) => { e.preventDefault(); showSec(a.dataset.sec); };
+  });
+  const first = nav.querySelector('a');
+  if (first) showSec(first.dataset.sec);
+}
+
+function showSec(id) {
+  document.querySelectorAll('main section').forEach(s => { s.hidden = true; });
+  $(`#${id}`).hidden = false;
+  document.querySelectorAll('#nav a').forEach(a =>
+    a.classList.toggle('on', a.dataset.sec === id));
+}
+
 async function load() {
   const me = await api('/whoami');
-  if (me.status === 200) $('#who').textContent = `当前用户：${me.body.username}`;
+  if (me.status === 200) $('#who').textContent = me.body.username;
   const fm = await api('/foundation/me');
   const flags = fm.status === 200 ? fm.body : {};
-  if (flags.idp) $('#idp-name').textContent = flags.idp;
-  $('#sec-idp').hidden = !flags.is_admin && !flags.can_audit;
   $('#sec-presets').hidden = !flags.can_preset;
   $('#sec-audit').hidden = !flags.can_audit;
-  $('#sec-instances').hidden = !flags.is_admin;
+  $('#sec-users').hidden = !flags.is_admin;
   $('#sec-roles').hidden = !flags.is_admin;
-  $('#link-idp').href = `${BASE}/admin/foundation`;
-  $('#link-records').href = `${BASE}/admin/foundation?to=records`;
+  $('#sec-isc').hidden = !flags.is_admin;
+  $('#sec-instances').hidden = !flags.is_admin;
   $('#sec-health').hidden = !flags.is_admin;
   $('#sec-overview').hidden = !flags.is_admin;
   $('#sec-models').hidden = !flags.is_admin;
   $('#sec-tasks').hidden = !flags.is_admin;
   $('#sec-ai').hidden = !flags.is_admin;
-  $('#sec-isc').hidden = !flags.is_admin;
+  $('#sec-services').hidden = !flags.is_admin;
+  $('#sec-config').hidden = !flags.is_admin;
   if (flags.can_preset) loadPresets();
   if (flags.can_audit) loadAudit();
   if (flags.is_admin) {
     loadInstances(); loadRoles(); loadHealth(); loadConfig(); loadServices();
-    loadOverview(); loadTiers(); loadTasks(); loadAi(); loadIsc();
+    loadOverview(); loadTiers(); loadTasks(); loadAi(); loadIsc(); loadUsers();
   }
+  buildNav();
 }
 
 const ROLE_LABELS = {
   'platform-admin': '平台管理员',
 };
+
+async function loadUsers() {
+  const r = await api('/admin/users');
+  if (r.status !== 200) return note(false, '用户台账读取失败：' + JSON.stringify(r.body));
+  $('#users tbody').innerHTML = (r.body.users || []).map(u => `<tr>
+    <td>${esc(u.username)}</td>
+    <td>${esc(u.real_name || '—')}</td>
+    <td>${esc(u.dept || '—')}</td>
+    <td>${esc(u.position || '—')}</td>
+    <td>${(u.roles || []).map(x =>
+      `<span class="tag">${esc(ROLE_LABELS[x] || x)}</span>`).join('') ||
+      '<span class="muted">—</span>'}</td>
+    <td><span class="dot ${u.running ? 'up' : 'down'}"></span>${u.running ? '运行中' : '未启动'}</td>
+    <td class="muted">${fmt(u.last_activity) || '—'}</td></tr>`).join('')
+    || '<tr><td colspan="7" class="muted">还没有用户数据' +
+       `${r.body.idp ? '' : '（本地模式：登录过的账号会自动出现）'}</td></tr>`;
+}
 
 async function loadRoles() {
   const r = await api('/admin/roles');
@@ -301,12 +378,16 @@ async function loadInstances() {
 async function loadHealth() {
   const r = await api('/admin/health');
   if (r.status !== 200) return note(false, '集成状态读取失败：' + JSON.stringify(r.body));
-  $('#health tbody').innerHTML = (r.body.services || []).map(s => `<tr>
+  const svcs = r.body.services || [];
+  $('#health tbody').innerHTML = svcs.map(s => `<tr>
     <td>${esc(s.name)}</td>
     <td><span class="dot ${s.ok ? 'up' : 'down'}"></span>${s.ok ? '在线' : '异常'}</td>
     <td class="muted">${s.ms}ms</td>
     <td class="muted">${esc(String(s.detail ?? ''))}</td></tr>`).join('')
     || '<tr><td colspan="4" class="muted">没有可探测的服务</td></tr>';
+  $('#side-health').innerHTML = '<div class="grp">集成状态</div>' +
+    svcs.map(s => `<div class="row"><span>${esc(s.name)}</span>
+      <span class="st ${s.ok ? 'ok' : 'bad'}">${s.ok ? '正常' : '异常'}</span></div>`).join('');
 }
 $('#b-health-refresh').onclick = loadHealth;
 
@@ -318,39 +399,33 @@ async function loadPresets() {
     <td>${esc(p.dept_path)}</td><td>${esc(p.level)}</td>
     <td>${esc(p.usernames.join('、'))}</td><td>${esc(p.created_by)}</td>
     <td><button class="preset-del" data-id="${p.id}">删除</button></td></tr>`).join('')
-    || '<tr><td colspan="8" class="muted">还没有预装规则</td></tr>';
+    || '<tr><td colspan="8" class="muted">还没有规则</td></tr>';
 }
 
 $('#f-preset').onsubmit = async (e) => {
   e.preventDefault();
   const f = e.target;
-  const imported = f.import_text.value.trim();
-  const url = imported ? '/admin/presets/import' : '/admin/presets';
-  const body = imported
-    ? { plugin: f.plugin.value, text: f.import_text.value }
-    : {
-        plugin: f.plugin.value,
-        company: f.company.value,
-        dept_path: f.dept_path.value,
-        level: f.level.value,
-        usernames: [],
-      };
+  const names = (f.import_text.value || '').split('\n').map(s => s.trim()).filter(Boolean);
+  const body = {
+    plugin: f.plugin.value, company: f.company.value,
+    dept_path: f.dept_path.value, level: f.level.value,
+    usernames: names,
+  };
+  const url = '/admin/presets';
   const r = await api(url, { method: 'POST', body: JSON.stringify(body) });
-  note(r.status === 200 || r.status === 201, r.status < 400 ? '已新增预装规则' : JSON.stringify(r.body));
-  if (r.status < 400) { f.reset(); loadPresets(); }
+  note(r.status === 200, r.status === 200 ? '已保存' : JSON.stringify(r.body));
+  if (r.status === 200) { f.reset(); loadPresets(); }
 };
 
 async function loadServices() {
   const r = await api('/admin/services');
-  if (r.status !== 200) return note(false, '服务名单读取失败：' + JSON.stringify(r.body));
-  $('#sec-services').hidden = false;
+  if (r.status !== 200) return note(false, '服务接入读取失败：' + JSON.stringify(r.body));
   $('#services tbody').innerHTML = (r.body.services || []).map(s => `<tr>
-    <td>${esc(s.name)}</td>
-    <td class="muted">${esc(s.url)}</td>
+    <td>${esc(s.name)}</td><td class="muted">${esc(s.url)}</td>
     <td class="muted">${esc(s.healthz)}</td>
-    <td class="muted">${esc((s.created_at || '').slice(0, 10))}</td>
+    <td><span class="dot ${s.ok ? 'up' : 'down'}"></span>${s.ok ? '在线' : '异常'}</td>
     <td><button class="svc-del" data-n="${esc(s.name)}">注销</button></td></tr>`).join('')
-    || '<tr><td colspan="5" class="muted">没有已接入的服务</td></tr>';
+    || '<tr><td colspan="5" class="muted">没有登记的服务</td></tr>';
 }
 
 $('#f-service').onsubmit = async (e) => {
@@ -358,90 +433,69 @@ $('#f-service').onsubmit = async (e) => {
   const f = e.target;
   const r = await api('/admin/services', { method: 'POST', body: JSON.stringify({
     name: f.name.value, url: f.url.value }) });
-  if (r.status === 200) {
-    const t = r.body.service && r.body.service.token;
-    note(true, `已注册 ${f.name.value}。令牌（只显示这一次）：${t}`);
-    f.reset();
-    loadServices();
-  } else {
-    note(false, JSON.stringify(r.body));
-  }
+  if (r.status === 200 && r.body.token) {
+    note(true, `已注册 ${r.body.name}，令牌（仅此一次展示）：${r.body.token}`);
+  } else note(false, JSON.stringify(r.body));
+  if (r.status === 200) { f.reset(); loadServices(); }
 };
 
 async function loadConfig() {
   const r = await api('/admin/config');
   if (r.status !== 200) return note(false, '配置读取失败：' + JSON.stringify(r.body));
-  $('#sec-config').hidden = false;
-  const conf = r.body.config || {};
-  $('#config tbody').innerHTML = (r.body.keys || []).map(k => `<tr>
-    <td>${esc(k.key)}</td>
-    <td class="muted">${esc(k.doc)}</td>
-    <td><input class="cfg-val" data-k="${esc(k.key)}" value="${esc(conf[k.key] ?? k.default)}" style="width:100%"></td>
-    <td><button class="cfg-save" data-k="${esc(k.key)}">保存</button></td></tr>`).join('')
-    || '<tr><td colspan="4" class="muted">没有配置项</td></tr>';
+  $('#config tbody').innerHTML = (r.body.items || []).map(c => `<tr>
+    <td><code>${esc(c.key)}</code></td><td class="muted">${esc(c.desc || '')}</td>
+    <td><input class="cfg-val" data-k="${esc(c.key)}" value="${esc(c.value)}"></td>
+    <td><button class="cfg-save" data-k="${esc(c.key)}">保存</button></td></tr>`).join('')
+    || '<tr><td colspan="4" class="muted">没有可配置项</td></tr>';
 }
 
 async function loadAudit() {
   const actor = $('#f-actor').value.trim();
-  const r = await api('/admin/audit?limit=200');
+  const q = actor ? `&actor=${encodeURIComponent(actor)}` : '';
+  const r = await api(`/admin/audit?limit=200${q}`);
   if (r.status !== 200) return note(false, '审计读取失败：' + JSON.stringify(r.body));
-  const rows = (r.body.events || [])
-    .filter(e => !actor || e.actor === actor)
-    .slice(0, 100);
-  $('#audit tbody').innerHTML = rows.map(e => `<tr>
-    <td>${esc((e.at || '').slice(0, 19).replace('T', ' '))}</td>
-    <td>${esc(e.actor)}</td><td>${esc(e.action)}</td><td>${esc(e.target)}</td>
+  $('#audit tbody').innerHTML = (r.body.events || []).map(e => `<tr>
+    <td class="muted">${fmt(e.at)}</td><td>${esc(e.actor)}</td>
+    <td>${esc(e.action)}</td><td>${esc(e.target)}</td>
     <td class="muted">${esc(JSON.stringify(e.detail || {}).slice(0, 120))}</td></tr>`).join('')
-    || '<tr><td colspan="5" class="muted">没有符合条件的记录</td></tr>';
+    || '<tr><td colspan="5" class="muted">没有记录</td></tr>';
 }
 $('#b-audit-refresh').onclick = loadAudit;
 
 $('#b-recycle').onclick = async () => {
-  if (!confirm('停掉所有闲置超时的用户实例？')) return;
   const r = await api('/admin/recycle', { method: 'POST' });
-  note(r.status === 200,
-    r.status === 200
-      ? (r.body.stopped && r.body.stopped.length
-          ? `已回收：${r.body.stopped.join('、')}` : '没有闲置实例')
-      : JSON.stringify(r.body));
-  loadOverview();
+  note(r.status === 200, r.status === 200
+    ? `已回收 ${r.body.stopped ?? 0} 个闲置实例` : JSON.stringify(r.body));
+  loadOverview(); loadInstances();
 };
 
 document.addEventListener('click', async (e) => {
-  const b = e.target.closest('button'); if (!b) return;
+  const b = e.target;
   if (b.classList.contains('preset-del')) {
     const r = await api(`/admin/presets/${b.dataset.id}`, { method: 'DELETE' });
-    note(r.status === 200, r.status === 200 ? '已删除' : JSON.stringify(r.body)); loadPresets();
-  }
-  if (b.classList.contains('role-del')) {
+    note(r.status === 200, r.status === 200 ? '已删除' : JSON.stringify(r.body));
+    loadPresets();
+  } else if (b.classList.contains('role-del')) {
     const r = await api('/admin/roles', { method: 'DELETE',
       body: JSON.stringify({ username: b.dataset.u, role: b.dataset.r }) });
-    note(r.status === 200, r.status === 200 ? '已收回' : JSON.stringify(r.body)); loadRoles();
-  }
-  if (b.classList.contains('cfg-save')) {
-    const k = b.dataset.k;
-    const input = document.querySelector(`.cfg-val[data-k="${k}"]`);
+    note(r.status === 200, r.status === 200 ? '已收回' : JSON.stringify(r.body));
+    loadRoles();
+  } else if (b.classList.contains('cfg-save')) {
+    const input = document.querySelector(`.cfg-val[data-k="${b.dataset.k}"]`);
     const r = await api('/admin/config', { method: 'PUT',
-      body: JSON.stringify({ key: k, value: input ? input.value : '' }) });
-    note(r.status === 200, r.status === 200 ? `已保存 ${k}` : JSON.stringify(r.body));
-  }
-  if (b.classList.contains('svc-del')) {
-    if (!confirm(`注销服务 ${b.dataset.n}？其令牌立即失效，hub 重启后摘除代理。`)) return;
+      body: JSON.stringify({ key: b.dataset.k, value: input.value }) });
+    note(r.status === 200, r.status === 200 ? '已保存' : JSON.stringify(r.body));
+  } else if (b.classList.contains('svc-del')) {
     const r = await api(`/admin/services/${encodeURIComponent(b.dataset.n)}`,
       { method: 'DELETE' });
     note(r.status === 200, r.status === 200 ? '已注销' : JSON.stringify(r.body));
     loadServices();
-  }
-  if (b.classList.contains('inst-stop')) {
-    if (!confirm(`停止 ${b.dataset.u} 的实例？其未保存的会话将断开。`)) return;
+  } else if (b.classList.contains('inst-stop')) {
     const r = await api(`/admin/instances/${encodeURIComponent(b.dataset.u)}/stop`,
       { method: 'POST' });
-    note(r.status === 200, r.status === 200
-      ? `已停止 ${b.dataset.u}（${(r.body.stopped || []).length} 个实例）`
-      : JSON.stringify(r.body));
-    loadInstances();
-  }
-  if (b.classList.contains('task-del')) {
+    note(r.status === 200, r.status === 200 ? '已停止' : JSON.stringify(r.body));
+    loadInstances(); loadUsers();
+  } else if (b.classList.contains('task-del')) {
     const r = await api('/admin/tasks', { method: 'DELETE',
       body: JSON.stringify({ id: Number(b.dataset.id) }) });
     note(r.status === 200, r.status === 200 ? '已停用' : JSON.stringify(r.body));
@@ -449,92 +503,87 @@ document.addEventListener('click', async (e) => {
   }
 });
 
-const KIND_LABELS = { interval: '每 N 分钟', daily: '每天', once: '一次' };
-const fmt = (s) => String(s || '').slice(0, 19).replace('T', ' ');
-
 async function loadOverview() {
   const r = await api('/admin/overview');
   if (r.status !== 200) return;
-  $('#ov-inst').textContent = r.body.instances_running;
-  $('#ov-idle').textContent = (r.body.instances_idle || []).length;
-  $('#ov-users').textContent = r.body.users_total;
-  $('#ov-active').textContent = r.body.users_active_today;
-  $('#ov-tasks').textContent =
-    `${r.body.tasks_today}${r.body.tasks_failed ? `（失败 ${r.body.tasks_failed}）` : ''}`;
-  $('#ov-health').textContent = (r.body.unhealthy || []).length
-    ? (r.body.unhealthy || []).join('、') : '全部正常';
-  $('#ov-runs tbody').innerHTML = (r.body.last_runs || []).map(x => `<tr>
-    <td>${x.task_id}</td><td>${esc(x.username)}</td>
-    <td>${esc(x.status)}</td><td class="muted">${fmt(x.started_at)}</td></tr>`).join('')
-    || '<tr><td colspan="4" class="muted">还没有跑记</td></tr>';
-  $('#ov-ops tbody').innerHTML = (r.body.ops_last || []).map(e => `<tr>
-    <td>${esc(e.actor)}</td><td>${esc(e.action)}</td><td>${esc(e.target)}</td>
-    <td class="muted">${fmt(e.at)}</td></tr>`).join('')
-    || '<tr><td colspan="4" class="muted">还没有管理操作</td></tr>';
+  const o = r.body;
+  $('#ov-inst').textContent = o.instances_running ?? '-';
+  $('#ov-idle').textContent = o.instances_idle ?? 0;
+  $('#ov-users').textContent = o.users_total ?? '-';
+  $('#ov-active').textContent = o.users_active_today ?? '-';
+  $('#ov-tasks').textContent = o.tasks_today ?? '-';
+  $('#ov-health').textContent = o.services_down ?? '-';
+  $('#ov-runs tbody').innerHTML = (o.recent_runs || []).map(x => `<tr>
+    <td>${esc(x.name)}</td><td>${esc(x.username)}</td>
+    <td>${esc(x.status)}</td><td class="muted">${fmt(x.at)}</td></tr>`).join('')
+    || '<tr><td colspan="4" class="muted">暂无</td></tr>';
+  $('#ov-ops tbody').innerHTML = (o.recent_audit || []).map(x => `<tr>
+    <td>${esc(x.actor)}</td><td>${esc(x.action)}</td><td>${esc(x.target)}</td>
+    <td class="muted">${fmt(x.at)}</td></tr>`).join('')
+    || '<tr><td colspan="4" class="muted">暂无</td></tr>';
 }
 
 async function loadTiers() {
   const r = await api('/admin/model-tiers');
   if (r.status !== 200) return note(false, '模型档位读取失败：' + JSON.stringify(r.body));
-  const poolOpts = (sel) => (r.body.pool || []).map(m =>
-    `<option value="${esc(m.id)}"${m.id === sel ? ' selected' : ''}>${esc(m.name)}（${esc(m.upstream)}）</option>`).join('');
-  $('#tiers tbody').innerHTML = (r.body.tiers || []).map(t => `<tr>
-    <td><b>${esc(t.name)}</b> <span class="muted">${esc(t.id)}</span></td>
-    <td class="muted">窗口 ${esc(String(t.contextWindow ?? '-'))}</td>
-    <td><select class="tier-sel" data-t="${esc(t.id)}">${poolOpts(r.body.mapping[t.id])}</select></td></tr>`).join('')
-    || '<tr><td colspan="3" class="muted">没有档位定义（DSH_MODEL_TIERS）</td></tr>';
-  $('#pool tbody').innerHTML = (r.body.pool || []).map(m => `<tr>
-    <td>${esc(m.id)}</td><td>${esc(m.name)}</td><td class="muted">${esc(m.upstream)}</td></tr>`).join('')
-    || '<tr><td colspan="3" class="muted">模型池为空</td></tr>';
-  $('#tiers-live').textContent = (r.body.live || []).join('、') || '（网关未上报）';
+  const t = r.body;
+  $('#tiers tbody').innerHTML = (t.tiers || []).map(x => `<tr>
+    <td><b>${esc(x.label)}</b> <span class="muted">${esc(x.id)}</span></td>
+    <td class="muted">${esc(x.desc || '')}</td>
+    <td><select class="tier-sel" data-tier="${esc(x.id)}">
+      ${(t.pool || []).map(p => `<option value="${esc(p.id)}"
+        ${p.id === x.model ? 'selected' : ''}>${esc(p.name)}（${esc(p.model)}）</option>`).join('')}
+    </select></td></tr>`).join('')
+    || '<tr><td colspan="3" class="muted">没有档位配置</td></tr>';
+  $('#pool tbody').innerHTML = (t.pool || []).map(p => `<tr>
+    <td>${esc(p.id)}</td><td>${esc(p.name)}</td>
+    <td class="muted">${esc(p.model)}</td></tr>`).join('')
+    || '<tr><td colspan="3" class="muted">模型池为空（部署侧 LLM_MODELS 未配）</td></tr>';
+  $('#tiers-live').textContent = (t.live || []).join('、') || '未知';
 }
+
 $('#b-tiers-save').onclick = async () => {
-  const sels = [...document.querySelectorAll('.tier-sel')];
-  let fails = 0;
-  for (const s of sels) {
-    const r = await api('/admin/model-tiers', { method: 'POST',
-      body: JSON.stringify({ tier: s.dataset.t, pool: s.value }) });
-    if (r.status !== 200 || !r.body.ok) {
-      fails++;
-      $('#tiers-msg').textContent = `${s.dataset.t}: ${r.body.error || JSON.stringify(r.body)}`;
-    }
-  }
-  if (!fails) $('#tiers-msg').textContent = '全部保存并热更新到网关';
-  loadTiers();
+  const map = {};
+  document.querySelectorAll('.tier-sel').forEach(s => { map[s.dataset.tier] = s.value; });
+  const r = await api('/admin/model-tiers', { method: 'POST',
+    body: JSON.stringify({ mapping: map }) });
+  $('#tiers-msg').textContent = r.status === 200 ? '已生效' : JSON.stringify(r.body);
+  note(r.status === 200, r.status === 200 ? '档位映射已下发' : JSON.stringify(r.body));
 };
 
 async function loadTasks() {
   const r = await api('/admin/tasks');
   if (r.status !== 200) return note(false, '任务读取失败：' + JSON.stringify(r.body));
   $('#tasks tbody').innerHTML = (r.body.tasks || []).map(t => `<tr>
-    <td>${t.id}</td><td>${esc(t.username)}</td>
-    <td>${esc(KIND_LABELS[t.kind] || t.kind)}</td><td class="muted">${esc(t.spec || '-')}</td>
-    <td class="muted">${esc((t.prompt || '').slice(0, 40))}</td>
-    <td class="muted">${fmt(t.next_run_at)}</td>
-    <td>${t.enabled ? `<button class="task-del" data-id="${t.id}">停用</button>` : '<span class="muted">已停用</span>'}</td></tr>`).join('')
-    || '<tr><td colspan="7" class="muted">还没有任务</td></tr>';
-  $('#task-runs tbody').innerHTML = (r.body.runs || []).slice(0, 15).map(x => `<tr>
-    <td>${x.id}</td><td>${x.task_id}</td><td>${esc(x.username)}</td>
-    <td>${esc(x.status)}</td><td class="muted">${fmt(x.started_at)}</td>
-    <td class="muted">${esc((x.output_tail || '').slice(0, 60))}</td></tr>`).join('')
-    || '<tr><td colspan="6" class="muted">还没有跑记</td></tr>';
+    <td>${t.id}</td><td>${esc(t.username)}</td><td>${esc(t.kind)}</td>
+    <td>${esc(t.spec)}</td><td class="muted">${esc(t.prompt.slice(0, 40))}</td>
+    <td class="muted">${fmt(t.next_run)}</td>
+    <td><button class="task-del" data-id="${t.id}">停用</button></td></tr>`).join('')
+    || '<tr><td colspan="7" class="muted">没有任务</td></tr>';
+  $('#task-runs tbody').innerHTML = (r.body.runs || []).map(x => `<tr>
+    <td>${x.task_id}</td><td>${esc(x.name)}</td><td>${esc(x.username)}</td>
+    <td>${esc(x.status)}</td><td class="muted">${fmt(x.at)}</td>
+    <td class="muted">${esc((x.output || '').slice(0, 60))}</td></tr>`).join('')
+    || '<tr><td colspan="6" class="muted">暂无跑记</td></tr>';
   const h = await api('/admin/hooks');
-  if (h.status === 200)
-    $('#hooks tbody').innerHTML = (h.body.hooks || []).map(k => `<tr>
-      <td>${k.id}</td><td>${esc(k.name)}</td><td>${esc(k.username)}</td>
-      <td class="muted">${esc((k.prompt || '').slice(0, 50))}</td></tr>`).join('')
-      || '<tr><td colspan="4" class="muted">还没有钩子</td></tr>';
+  if (h.status === 200) {
+    $('#hooks tbody').innerHTML = (h.body.hooks || []).map(x => `<tr>
+      <td>${x.id}</td><td>${esc(x.name)}</td><td>${esc(x.username)}</td>
+      <td class="muted">${esc(x.prompt.slice(0, 50))}</td></tr>`).join('')
+      || '<tr><td colspan="4" class="muted">没有钩子</td></tr>';
+  }
 }
+
 $('#f-task').onsubmit = async (e) => {
   e.preventDefault();
   const f = e.target;
   const r = await api('/tasks', { method: 'POST', body: JSON.stringify({
     username: f.username.value, kind: f.kind.value,
     spec: f.spec.value, prompt: f.prompt.value }) });
-  note(r.status === 200 && r.body.ok,
-       r.status === 200 && r.body.ok ? '已建任务' : JSON.stringify(r.body));
-  if (r.status === 200 && r.body.ok) { f.reset(); loadTasks(); }
+  note(r.status === 200, r.status === 200 ? '已创建' : JSON.stringify(r.body));
+  if (r.status === 200) { f.reset(); loadTasks(); }
 };
+
 $('#f-hook').onsubmit = async (e) => {
   e.preventDefault();
   const f = e.target;
