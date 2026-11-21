@@ -4,6 +4,7 @@
 - 模型分档 /api/admin/model-tiers：档位清单+映射，POST 热改进配置中心+审计
 - AI 调用日志 /api/admin/ai-usage：按人/按模型聚合
 - ISC 同步 /api/admin/isc-sync：落地表存量 + 同步事件
+- 用户台账 /api/admin/users：ISC 名录 + hub 活跃 + 平台角色汇总
 - 统一市场 /api/market/*：浏览器会话记账/移除；实例通道取履约清单
 """
 
@@ -124,6 +125,27 @@ def test_isc_sync_shape(admin):
         assert isinstance(b["tables"].get(tbl), int), \
             f"{tbl} 不在 isc-sync 返回里: {b['tables']}"
     assert "events" in b
+
+
+def test_users_ledger_shape(admin):
+    # 先推一条 syncUser 让名录有数据；台账把 ISC 名录、hub 活跃、角色汇成一表
+    r = admin.post(f"{API}/idp/sync", json={
+        "op": "syncUser",
+        "records": [{"USER_ID": "e2e-isc-9", "LOGIN_NAME": "e2e-ledger-user",
+                     "REAL_NAME": "台账用户", "POSITION_NAME": "专员",
+                     "UPDATE_DATE": "2026-01-02 00:00:00"}]}, timeout=15)
+    assert r.status_code == 200 and r.json().get("ok"), r.text
+    r = admin.get(f"{ADMIN_API}/users", timeout=15)
+    assert r.status_code == 200
+    b = r.json()
+    assert "idp" in b and isinstance(b["users"], list)
+    row = next((u for u in b["users"] if u["username"] == "e2e-ledger-user"), None)
+    assert row, b["users"]
+    assert row["real_name"] == "台账用户"
+    assert row["position"] == "专员"
+    assert isinstance(row["dept"], str) and isinstance(row["roles"], list)
+    # hub 注册账号兜底出现——本地模式下名录空，至少登录过的人要在
+    assert any(u["username"] == "admin" for u in b["users"])
 
 
 def test_market_install_roundtrip(admin):

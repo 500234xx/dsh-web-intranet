@@ -919,6 +919,76 @@ def ops_ai_usage(request: Request):
             "recent": recent[-50:]}
 
 
+def ops_users(request: Request):
+    """用户台账：ISC 名录 + 平台角色 + 实例状态 + 最近活跃。
+
+    账号权威在 IdP（ISC 推送落地 isc_* 表）；这里只是把平台掌握的
+    用户信息汇成一张运营视图，不做账号增删改。本地模式（非 ISC）
+    时名录为空，退化为 hub 注册账号 + 角色。"""
+    name, err = _require_admin(request)
+    if err:
+        return err
+    orgs, users, roles = {}, {}, {}
+    with engine.connect() as conn:
+        for r in conn.execute(text(
+                "SELECT bizorg_id, bizorg_name, parent_bizorg_id,"
+                " is_deleted FROM isc_bizorgs")):
+            orgs[r.bizorg_id] = (
+                r.bizorg_name, r.parent_bizorg_id, r.is_deleted)
+        for r in conn.execute(text(
+                "SELECT login_name, real_name, user_status, bizorg_id,"
+                " position_name, is_deleted FROM isc_users"
+                " WHERE is_deleted=0")):
+            users[r.login_name] = {
+                "real_name": r.real_name or "",
+                "status": r.user_status or "",
+                "bizorg_id": r.bizorg_id or "",
+                "position": r.position_name or "",
+            }
+        for r in conn.execute(text(
+                "SELECT username, role FROM platform_user_roles")):
+            roles.setdefault(r.username, []).append(r.role)
+
+    def org_path(oid: str) -> str:
+        names, seen, cur = [], set(), oid
+        while cur and cur not in seen and cur in orgs:
+            seen.add(cur)
+            nm, parent, deleted = orgs[cur]
+            names.append(nm)
+            cur = "" if deleted else parent
+        names.reverse()
+        return "/".join(names)
+
+    activity = {}
+    try:
+        r = _hub_get("/users")
+        if r.status_code == 200:
+            for u in r.json():
+                servers = u.get("servers") or {}
+                activity[u["name"]] = {
+                    "last_activity": u.get("last_activity") or "",
+                    "running": any(
+                        s.get("ready") for s in servers.values()),
+                }
+    except httpx.HTTPError:
+        pass
+
+    out = []
+    for n in sorted(set(users) | set(activity)):
+        u = users.get(n, {})
+        a = activity.get(n, {})
+        out.append({
+            "username": n,
+            "real_name": u.get("real_name", ""),
+            "dept": org_path(u.get("bizorg_id", "")),
+            "position": u.get("position", ""),
+            "roles": roles.get(n, []),
+            "running": bool(a.get("running")),
+            "last_activity": a.get("last_activity", ""),
+        })
+    return {"users": out, "idp": os.environ.get("DSH_IDP", "")}
+
+
 def ops_isc_sync(request: Request):
     """ISC 同步状态：各落地表的存量 + 最近同步事件（走审计流水）。"""
     name, err = _require_admin(request)
@@ -1000,6 +1070,9 @@ for prefix in ("", SERVICE_PATH):
     )
     app.add_api_route(
         prefix + "/api/admin/isc-sync", ops_isc_sync, methods=["GET"]
+    )
+    app.add_api_route(
+        prefix + "/api/admin/users", ops_users, methods=["GET"]
     )
 
 
