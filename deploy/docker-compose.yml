@@ -20,6 +20,8 @@ services:
       DSH_PRODUCT_NAME: ${DSH_PRODUCT_NAME:-DSH}
       DSH_WELCOME_NOTICE_VERSION: ${DSH_WELCOME_NOTICE_VERSION:-2026-09-28.1}
       DSH_DEFAULT_MODEL: ${DSH_DEFAULT_MODEL:-}
+      # 实例就绪等待预算（冷环境放大；测试两侧与 hub 同源）
+      DSH_SPAWN_HTTP_TIMEOUT: ${DSH_SPAWN_HTTP_TIMEOUT:-180}
       DSH_LLM_GATEWAY_URL: ${DSH_LLM_GATEWAY_URL}
       DSH_PLUGINS: ${DSH_PLUGINS-dsh-web-sample dsh-web-supervision dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model}
       DSH_PLATFORM_API_TOKEN: ${DSH_PLATFORM_API_TOKEN}
