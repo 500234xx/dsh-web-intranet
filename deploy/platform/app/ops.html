@@ -129,6 +129,11 @@
  <p class="muted">hub 里的用户实例。运行中 = 容器在跑；停止实例即强制下线该用户。</p>
  <table id="instances"><thead><tr><th>用户</th><th>状态</th><th>实例</th><th>操作</th></tr></thead>
  <tbody></tbody></table>
+ <div class="form-row">
+  <button id="instances-prev">上一页</button>
+  <span id="instances-page" class="muted"></span>
+  <button id="instances-next">下一页</button>
+ </div>
 </section>
 
 <section id="sec-tasks" hidden>
@@ -136,6 +141,11 @@
  <p class="muted">定时/触发式 agent 任务：到点拉起指定用户实例，在里面跑一次对话。webhook 供外部系统推事件入站。</p>
  <table id="tasks"><thead><tr><th>ID</th><th>用户</th><th>类型</th><th>规则</th><th>提示词</th><th>下次执行</th><th>操作</th></tr></thead>
  <tbody></tbody></table>
+ <div class="form-row">
+  <button id="tasks-prev">上一页</button>
+  <span id="tasks-page" class="muted"></span>
+  <button id="tasks-next">下一页</button>
+ </div>
  <form id="f-task" class="form-row">
   <input name="username" placeholder="登录名" required>
   <select name="kind"><option value="interval">每 N 分钟</option><option value="daily">每天</option><option value="once">立即一次</option></select>
@@ -146,6 +156,11 @@
  <h3 style="margin:14px 0 6px">最近跑记</h3>
  <table id="task-runs"><thead><tr><th>ID</th><th>任务</th><th>用户</th><th>状态</th><th>时间</th><th>输出尾</th></tr></thead>
  <tbody></tbody></table>
+ <div class="form-row">
+  <button id="task-runs-prev">上一页</button>
+  <span id="task-runs-page" class="muted"></span>
+  <button id="task-runs-next">下一页</button>
+ </div>
  <h3 style="margin:14px 0 6px">Webhook 钩子</h3>
  <table id="hooks"><thead><tr><th>ID</th><th>名称</th><th>用户</th><th>提示词</th></tr></thead>
  <tbody></tbody></table>
@@ -169,6 +184,11 @@
  <h3 style="margin:14px 0 6px">最近调用</h3>
  <table id="ai-recent"><thead><tr><th>用户</th><th>模型</th><th>token</th><th>时间</th></tr></thead>
  <tbody></tbody></table>
+ <div class="form-row">
+  <button id="ai-recent-prev">上一页</button>
+  <span id="ai-recent-page" class="muted"></span>
+  <button id="ai-recent-next">下一页</button>
+ </div>
 </section>
 
 <section id="sec-audit" hidden>
@@ -181,6 +201,11 @@
  </div>
  <table id="audit"><thead><tr><th>时间</th><th>操作人</th><th>动作</th><th>对象</th><th>明细</th></tr></thead>
  <tbody></tbody></table>
+ <div class="form-row">
+  <button id="audit-prev">上一页</button>
+  <span id="audit-page" class="muted"></span>
+  <button id="audit-next">下一页</button>
+ </div>
 </section>
 
 <section id="sec-health" hidden>
@@ -200,6 +225,11 @@
  </div>
  <table id="toolbox"><thead><tr><th>包</th><th>类型</th><th>标题</th><th>最新版本</th><th>操作</th></tr></thead>
  <tbody></tbody></table>
+ <div class="form-row">
+  <button id="toolbox-prev">上一页</button>
+  <span id="toolbox-page" class="muted"></span>
+  <button id="toolbox-next">下一页</button>
+ </div>
 </section>
 </main>
 
@@ -294,15 +324,26 @@ const ROLE_LABELS = {
   'platform-admin': '平台管理员',
 };
 
-let usersAll = [], usersPage = 0;
-const USERS_PAGE_SIZE = 20;
+// 通用客户端分页：表下配 <div class="form-row"> 内 #<base>-prev/-page/-next
+// 三件；loader 每次 set(rows) 即整页重画，翻页状态保留在闭包里
+function makePager(base, rowOf, emptyHtml, size = 20) {
+  let page = 0, rows = [];
+  const draw = () => {
+    const pages = Math.max(1, Math.ceil(rows.length / size));
+    page = Math.min(page, pages - 1);
+    const slice = rows.slice(page * size, (page + 1) * size);
+    $(`#${base} tbody`).innerHTML = slice.length
+      ? slice.map(rowOf).join('') : emptyHtml;
+    $(`#${base}-page`).textContent = rows.length
+      ? `第 ${page + 1}/${pages} 页 · 共 ${rows.length} 条` : '';
+  };
+  $(`#${base}-prev`).onclick = () => { if (page > 0) { page--; draw(); } };
+  $(`#${base}-next`).onclick = () => {
+    if ((page + 1) * size < rows.length) { page++; draw(); } };
+  return { set(next) { rows = next || []; draw(); } };
+}
 
-function renderUsers() {
-  const pages = Math.max(1, Math.ceil(usersAll.length / USERS_PAGE_SIZE));
-  usersPage = Math.min(usersPage, pages - 1);
-  const slice = usersAll.slice(
-    usersPage * USERS_PAGE_SIZE, (usersPage + 1) * USERS_PAGE_SIZE);
-  $('#users tbody').innerHTML = slice.map(u => `<tr>
+const usersPager = makePager('users', u => `<tr>
     <td>${esc(u.username)}</td>
     <td>${esc(u.real_name || '—')}</td>
     <td>${esc(u.dept || '—')}</td>
@@ -314,35 +355,33 @@ function renderUsers() {
     <td class="muted">${fmt(u.last_activity) || '—'}</td>
     <td>${(u.roles || []).includes('platform-admin')
       ? `<button class="admin-revoke" data-u="${esc(u.username)}">撤销管理员</button>`
-      : `<button class="admin-grant" data-u="${esc(u.username)}">设为管理员</button>`}</td></tr>`).join('')
-    || '<tr><td colspan="8" class="muted">还没有用户数据</td></tr>';
-  $('#users-page').textContent = usersAll.length
-    ? `第 ${usersPage + 1}/${pages} 页 · 共 ${usersAll.length} 人` : '';
-}
+      : `<button class="admin-grant" data-u="${esc(u.username)}">设为管理员</button>`}</td></tr>`,
+  '<tr><td colspan="8" class="muted">还没有用户数据</td></tr>');
 
 async function loadUsers() {
   const r = await api('/admin/users');
   if (r.status !== 200) return note(false, '用户台账读取失败：' + JSON.stringify(r.body));
-  usersAll = r.body.users || [];
-  if (!usersAll.length && !r.body.idp)
+  const all = r.body.users || [];
+  if (!all.length && !r.body.idp) {
     $('#users tbody').innerHTML =
       '<tr><td colspan="8" class="muted">还没有用户数据（本地模式：登录过的账号会自动出现）</td></tr>';
-  else renderUsers();
+    $('#users-page').textContent = '';
+    return;
+  }
+  usersPager.set(all);
 }
-$('#users-prev').onclick = () => { if (usersPage > 0) { usersPage--; renderUsers(); } };
-$('#users-next').onclick = () => {
-  if ((usersPage + 1) * USERS_PAGE_SIZE < usersAll.length) { usersPage++; renderUsers(); }
-};
+
+const instancesPager = makePager('instances', i => `<tr>
+    <td>${esc(i.username)}</td>
+    <td><span class="dot ${i.running ? 'up' : 'down'}"></span>${i.running ? '运行中' : '已停止'}</td>
+    <td class="muted">${esc(i.url || '')}</td>
+    <td>${i.running ? `<button class="inst-stop" data-u="${esc(i.username)}">停止实例</button>` : ''}</td></tr>`,
+  '<tr><td colspan="4" class="muted">没有实例记录</td></tr>');
 
 async function loadInstances() {
   const r = await api('/admin/instances');
   if (r.status !== 200) return note(false, '实例状态读取失败：' + JSON.stringify(r.body));
-  $('#instances tbody').innerHTML = r.body.instances.map(i => `<tr>
-    <td>${esc(i.username)}</td>
-    <td><span class="dot ${i.running ? 'up' : 'down'}"></span>${i.running ? '运行中' : '已停止'}</td>
-    <td class="muted">${esc(i.url || '')}</td>
-    <td>${i.running ? `<button class="inst-stop" data-u="${esc(i.username)}">停止实例</button>` : ''}</td></tr>`).join('')
-    || '<tr><td colspan="4" class="muted">没有实例记录</td></tr>';
+  instancesPager.set(r.body.instances);
 }
 
 async function loadHealth() {
@@ -383,16 +422,18 @@ $('#f-service').onsubmit = async (e) => {
   if (r.status === 200) { f.reset(); loadServices(); }
 };
 
-async function loadToolbox() {
-  const r = await api('/admin/toolbox');
-  if (r.status !== 200) return note(false, '工具箱读取失败：' + JSON.stringify(r.body));
-  $('#toolbox tbody').innerHTML = (r.body.items || []).map(x => `<tr>
+const toolboxPager = makePager('toolbox', x => `<tr>
     <td>${esc(x.name)}</td>
     <td><span class="tag">${esc(x.kind)}</span></td>
     <td>${esc(x.title)}</td>
     <td class="muted">${esc((x.versions || []).slice(-1)[0]?.version || '')}</td>
-    <td><button class="tbx-del" data-n="${esc(x.name)}">下架</button></td></tr>`).join('')
-    || '<tr><td colspan="5" class="muted">内网源里还没有可安装的包</td></tr>';
+    <td><button class="tbx-del" data-n="${esc(x.name)}">下架</button></td></tr>`,
+  '<tr><td colspan="5" class="muted">内网源里还没有可安装的包</td></tr>');
+
+async function loadToolbox() {
+  const r = await api('/admin/toolbox');
+  if (r.status !== 200) return note(false, '工具箱读取失败：' + JSON.stringify(r.body));
+  toolboxPager.set(r.body.items || []);
 }
 
 $('#b-tbx-upload').onclick = async () => {
@@ -423,6 +464,11 @@ function downloadCsv(name, rows) {
 }
 
 let auditRows = [];
+const auditPager = makePager('audit', e => `<tr>
+    <td class="muted">${fmt(e.at)}</td><td>${esc(e.actor)}</td>
+    <td>${esc(e.action)}</td><td>${esc(e.target)}</td>
+    <td class="muted">${esc(JSON.stringify(e.detail || {}).slice(0, 120))}</td></tr>`,
+  '<tr><td colspan="5" class="muted">没有记录</td></tr>');
 
 async function loadAudit() {
   const actor = $('#f-actor').value.trim();
@@ -430,11 +476,7 @@ async function loadAudit() {
   const r = await api(`/admin/audit?limit=200${q}`);
   if (r.status !== 200) return note(false, '审计读取失败：' + JSON.stringify(r.body));
   auditRows = r.body.events || [];
-  $('#audit tbody').innerHTML = auditRows.map(e => `<tr>
-    <td class="muted">${fmt(e.at)}</td><td>${esc(e.actor)}</td>
-    <td>${esc(e.action)}</td><td>${esc(e.target)}</td>
-    <td class="muted">${esc(JSON.stringify(e.detail || {}).slice(0, 120))}</td></tr>`).join('')
-    || '<tr><td colspan="5" class="muted">没有记录</td></tr>';
+  auditPager.set(auditRows);
 }
 $('#b-audit-refresh').onclick = loadAudit;
 $('#b-audit-csv').onclick = () => {
@@ -536,20 +578,23 @@ $('#b-tiers-save').onclick = async () => {
   note(r.status === 200, r.status === 200 ? '档位映射已下发' : JSON.stringify(r.body));
 };
 
-async function loadTasks() {
-  const r = await api('/admin/tasks');
-  if (r.status !== 200) return note(false, '任务读取失败：' + JSON.stringify(r.body));
-  $('#tasks tbody').innerHTML = (r.body.tasks || []).map(t => `<tr>
+const tasksPager = makePager('tasks', t => `<tr>
     <td>${t.id}</td><td>${esc(t.username)}</td><td>${esc(t.kind)}</td>
     <td>${esc(t.spec)}</td><td class="muted">${esc(t.prompt.slice(0, 40))}</td>
     <td class="muted">${fmt(t.next_run)}</td>
-    <td><button class="task-del" data-id="${t.id}">停用</button></td></tr>`).join('')
-    || '<tr><td colspan="7" class="muted">没有任务</td></tr>';
-  $('#task-runs tbody').innerHTML = (r.body.runs || []).map(x => `<tr>
+    <td><button class="task-del" data-id="${t.id}">停用</button></td></tr>`,
+  '<tr><td colspan="7" class="muted">没有任务</td></tr>');
+const runsPager = makePager('task-runs', x => `<tr>
     <td>${x.task_id}</td><td>${esc(x.name)}</td><td>${esc(x.username)}</td>
     <td>${esc(x.status)}</td><td class="muted">${fmt(x.at)}</td>
-    <td class="muted">${esc((x.output || '').slice(0, 60))}</td></tr>`).join('')
-    || '<tr><td colspan="6" class="muted">暂无跑记</td></tr>';
+    <td class="muted">${esc((x.output || '').slice(0, 60))}</td></tr>`,
+  '<tr><td colspan="6" class="muted">暂无跑记</td></tr>');
+
+async function loadTasks() {
+  const r = await api('/admin/tasks');
+  if (r.status !== 200) return note(false, '任务读取失败：' + JSON.stringify(r.body));
+  tasksPager.set(r.body.tasks || []);
+  runsPager.set(r.body.runs || []);
   const h = await api('/admin/hooks');
   if (h.status === 200) {
     $('#hooks tbody').innerHTML = (h.body.hooks || []).map(x => `<tr>
@@ -581,6 +626,10 @@ $('#f-hook').onsubmit = async (e) => {
 };
 
 let aiRecent = [];
+const aiRecentPager = makePager('ai-recent', x => `<tr>
+    <td>${esc(x.user)}</td><td>${esc(x.model)}</td><td>${x.tokens}</td>
+    <td class="muted">${fmt(x.at)}</td></tr>`,
+  '<tr><td colspan="4" class="muted">还没有调用记录</td></tr>');
 
 async function loadAi() {
   const r = await api('/admin/ai-usage');
@@ -592,10 +641,7 @@ async function loadAi() {
   $('#ai-user tbody').innerHTML = rows(r.body.by_user);
   $('#ai-model tbody').innerHTML = rows(r.body.by_model);
   aiRecent = (r.body.recent || []).reverse();
-  $('#ai-recent tbody').innerHTML = aiRecent.map(x => `<tr>
-    <td>${esc(x.user)}</td><td>${esc(x.model)}</td><td>${x.tokens}</td>
-    <td class="muted">${fmt(x.at)}</td></tr>`).join('')
-    || '<tr><td colspan="4" class="muted">还没有调用记录</td></tr>';
+  aiRecentPager.set(aiRecent);
 }
 $('#b-ai-refresh').onclick = loadAi;
 $('#b-ai-csv').onclick = () => {
