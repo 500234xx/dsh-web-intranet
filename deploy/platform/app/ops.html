@@ -116,20 +116,6 @@
  <p class="muted" style="margin-top:8px">网关当前生效模型：<span id="tiers-live"></span></p>
 </section>
 
-<section id="sec-services" hidden>
- <h2>服务接入</h2>
- <p class="muted">场景服务的接入登记处。注册后：hub 重启完成代理和令牌接线，实例下次启动自动放行。令牌只在注册时给一次。</p>
- <table id="services"><thead><tr><th>服务</th><th>内网地址</th><th>健康路径</th><th>状态</th><th>操作</th></tr></thead>
- <tbody></tbody></table>
- <form id="f-service">
-  <div class="form-row">
-   <label>服务名 <input name="name" placeholder="supervision" required pattern="[a-z0-9][a-z0-9-]*"></label>
-   <label>内网地址 <input name="url" placeholder="http://supervision:8000" required></label>
-   <button>注册</button>
-  </div>
- </form>
-</section>
-
 <section id="sec-instances" hidden>
  <h2>实例监控</h2>
  <p class="muted">hub 里的用户实例。运行中 = 容器在跑；停止实例即强制下线该用户。</p>
@@ -264,9 +250,7 @@ const NAV = [
   { t: 'ISC 同步', sec: 'sec-isc' },
   { g: '工具箱' },
   { t: '工具箱', sec: 'sec-toolbox' },
-  { g: '模型与接入' },
   { t: '模型运营', sec: 'sec-models' },
-  { t: '服务接入', sec: 'sec-services' },
   { g: '实例' },
   { t: '实例监控', sec: 'sec-instances' },
   { g: '自动化' },
@@ -316,11 +300,11 @@ async function load() {
   // 权限二元：is_admin 之外没有别的档；非管理员整台不可见
   for (const id of ['sec-audit', 'sec-users', 'sec-isc', 'sec-instances',
                     'sec-health', 'sec-overview', 'sec-models', 'sec-tasks',
-                    'sec-ai', 'sec-services', 'sec-toolbox'])
+                    'sec-ai', 'sec-toolbox'])
     $('#' + id).hidden = !flags.is_admin;
   if (flags.is_admin) {
     loadAudit();
-    loadInstances(); loadHealth(); loadToolbox(); loadServices();
+    loadInstances(); loadHealth(); loadToolbox();
     loadOverview(); loadTiers(); loadTasks(); loadAi(); loadIsc(); loadUsers();
   }
   buildNav();
@@ -405,28 +389,6 @@ async function loadHealth() {
       <span class="st ${s.ok ? 'ok' : 'bad'}">${s.ok ? '正常' : '异常'}</span></div>`).join('');
 }
 $('#b-health-refresh').onclick = loadHealth;
-
-async function loadServices() {
-  const r = await api('/admin/services');
-  if (r.status !== 200) return note(false, '服务接入读取失败：' + JSON.stringify(r.body));
-  $('#services tbody').innerHTML = (r.body.services || []).map(s => `<tr>
-    <td>${esc(s.name)}</td><td class="muted">${esc(s.url)}</td>
-    <td class="muted">${esc(s.healthz)}</td>
-    <td><span class="dot ${s.ok ? 'up' : 'down'}"></span>${s.ok ? '在线' : '异常'}</td>
-    <td><button class="svc-del" data-n="${esc(s.name)}">注销</button></td></tr>`).join('')
-    || '<tr><td colspan="5" class="muted">没有登记的服务</td></tr>';
-}
-
-$('#f-service').onsubmit = async (e) => {
-  e.preventDefault();
-  const f = e.target;
-  const r = await api('/admin/services', { method: 'POST', body: JSON.stringify({
-    name: f.name.value, url: f.url.value }) });
-  if (r.status === 200 && r.body.token) {
-    note(true, `已注册 ${r.body.name}，令牌（仅此一次展示）：${r.body.token}`);
-  } else note(false, JSON.stringify(r.body));
-  if (r.status === 200) { f.reset(); loadServices(); }
-};
 
 const toolboxPager = makePager('toolbox', x => `<tr>
     <td>${esc(x.name)}</td>
@@ -524,11 +486,6 @@ document.addEventListener('click', async (e) => {
       { method: 'DELETE' });
     note(r.status === 200, r.status === 200 ? '已下架' : JSON.stringify(r.body));
     if (r.status === 200) loadToolbox();
-  } else if (b.classList.contains('svc-del')) {
-    const r = await api(`/admin/services/${encodeURIComponent(b.dataset.n)}`,
-      { method: 'DELETE' });
-    note(r.status === 200, r.status === 200 ? '已注销' : JSON.stringify(r.body));
-    loadServices();
   } else if (b.classList.contains('inst-stop')) {
     const r = await api(`/admin/instances/${encodeURIComponent(b.dataset.u)}/stop`,
       { method: 'POST' });
