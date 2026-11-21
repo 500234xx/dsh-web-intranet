@@ -80,6 +80,11 @@
  <p class="muted">账号名录由统一权限推送；这里汇总平台侧的用户视图：部门、岗位、角色、实例与活跃。账号增删在统一权限侧办理。</p>
  <table id="users"><thead><tr><th>登录名</th><th>姓名</th><th>部门</th><th>岗位</th>
   <th>平台角色</th><th>实例</th><th>最近活跃</th><th>操作</th></tr></thead><tbody></tbody></table>
+ <div class="form-row">
+  <button id="users-prev">上一页</button>
+  <span id="users-page" class="muted"></span>
+  <button id="users-next">下一页</button>
+ </div>
 </section>
 
 <section id="sec-isc" hidden>
@@ -154,7 +159,9 @@
 </section>
 
 <section id="sec-ai" hidden>
- <h2>AI 调用日志 <button id="b-ai-refresh" style="font-size:12px">刷新</button></h2>
+ <h2>AI 调用日志 <button id="b-ai-refresh" style="font-size:12px">刷新</button>
+  <button id="b-ai-csv" style="font-size:12px">导最近调用 CSV</button></h2>
+ <p class="muted">网关 per-key/model 用量：按人、按模型档聚合；明细为最近 50 次调用。</p>
  <div class="cards">
   <div class="card" style="flex:2"><h3>按人用量（token）</h3><table id="ai-user"><tbody></tbody></table></div>
   <div class="card"><h3>按模型/档用量</h3><table id="ai-model"><tbody></tbody></table></div>
@@ -166,10 +173,11 @@
 
 <section id="sec-audit" hidden>
  <h2>操作审计</h2>
- <p class="muted">登录、建号、权限、上下架、实例启停、命令、网址。</p>
+ <p class="muted">登录、建号、权限、上下架、实例启停、命令、网址。追加式日志、长期保留（不设自动清理）；单次查询最近 200 条，按操作人过滤。</p>
  <div class="form-row">
   <label>操作人 <input id="f-actor" placeholder="全部"></label>
   <button id="b-audit-refresh">查询</button>
+  <button id="b-audit-csv">导出 CSV</button>
  </div>
  <table id="audit"><thead><tr><th>时间</th><th>操作人</th><th>动作</th><th>对象</th><th>明细</th></tr></thead>
  <tbody></tbody></table>
@@ -182,10 +190,15 @@
  <tbody></tbody></table>
 </section>
 
-<section id="sec-config" hidden>
- <h2>配置中心</h2>
- <p class="muted">实例启动时拉取的运行配置。改完对新启动的实例生效；已在跑的实例重启后生效。</p>
- <table id="config"><thead><tr><th>配置项</th><th>说明</th><th>值</th><th>操作</th></tr></thead>
+<section id="sec-toolbox" hidden>
+ <h2>工具箱</h2>
+ <p class="muted">内网源里的插件、技能、MCP 与套件——上传 .tgz 即上架，实例侧工具箱同源可装；下架不影响已装实例。</p>
+ <div class="form-row">
+  <input type="file" id="tbx-file" accept=".tgz,.tar.gz" style="max-width:300px">
+  <button id="b-tbx-upload">上架</button>
+  <span id="tbx-msg" class="muted"></span>
+ </div>
+ <table id="toolbox"><thead><tr><th>包</th><th>类型</th><th>标题</th><th>最新版本</th><th>操作</th></tr></thead>
  <tbody></tbody></table>
 </section>
 </main>
@@ -213,18 +226,19 @@ const NAV = [
   { g: '组织与人员' },
   { t: '用户管理', sec: 'sec-users' },
   { t: 'ISC 同步', sec: 'sec-isc' },
-  { g: '资产运营' },
+  { g: '工具箱' },
+  { t: '工具箱', sec: 'sec-toolbox' },
+  { g: '模型与接入' },
   { t: '模型运营', sec: 'sec-models' },
   { t: '服务接入', sec: 'sec-services' },
-  { g: '运行管控' },
+  { g: '实例' },
   { t: '实例监控', sec: 'sec-instances' },
+  { g: '自动化' },
   { t: '任务与钩子', sec: 'sec-tasks' },
   { g: '数据运营' },
-  { t: 'AI 调用日志', sec: 'sec-ai' },
   { t: '操作审计', sec: 'sec-audit' },
-  { g: '平台配置' },
+  { t: 'AI 调用日志', sec: 'sec-ai' },
   { t: '集成状态', sec: 'sec-health' },
-  { t: '配置中心', sec: 'sec-config' },
 ];
 
 function buildNav() {
@@ -266,11 +280,11 @@ async function load() {
   // 权限二元：is_admin 之外没有别的档；非管理员整台不可见
   for (const id of ['sec-audit', 'sec-users', 'sec-isc', 'sec-instances',
                     'sec-health', 'sec-overview', 'sec-models', 'sec-tasks',
-                    'sec-ai', 'sec-services', 'sec-config'])
+                    'sec-ai', 'sec-services', 'sec-toolbox'])
     $('#' + id).hidden = !flags.is_admin;
   if (flags.is_admin) {
     loadAudit();
-    loadInstances(); loadHealth(); loadConfig(); loadServices();
+    loadInstances(); loadHealth(); loadToolbox(); loadServices();
     loadOverview(); loadTiers(); loadTasks(); loadAi(); loadIsc(); loadUsers();
   }
   buildNav();
@@ -280,10 +294,15 @@ const ROLE_LABELS = {
   'platform-admin': '平台管理员',
 };
 
-async function loadUsers() {
-  const r = await api('/admin/users');
-  if (r.status !== 200) return note(false, '用户台账读取失败：' + JSON.stringify(r.body));
-  $('#users tbody').innerHTML = (r.body.users || []).map(u => `<tr>
+let usersAll = [], usersPage = 0;
+const USERS_PAGE_SIZE = 20;
+
+function renderUsers() {
+  const pages = Math.max(1, Math.ceil(usersAll.length / USERS_PAGE_SIZE));
+  usersPage = Math.min(usersPage, pages - 1);
+  const slice = usersAll.slice(
+    usersPage * USERS_PAGE_SIZE, (usersPage + 1) * USERS_PAGE_SIZE);
+  $('#users tbody').innerHTML = slice.map(u => `<tr>
     <td>${esc(u.username)}</td>
     <td>${esc(u.real_name || '—')}</td>
     <td>${esc(u.dept || '—')}</td>
@@ -296,9 +315,24 @@ async function loadUsers() {
     <td>${(u.roles || []).includes('platform-admin')
       ? `<button class="admin-revoke" data-u="${esc(u.username)}">撤销管理员</button>`
       : `<button class="admin-grant" data-u="${esc(u.username)}">设为管理员</button>`}</td></tr>`).join('')
-    || '<tr><td colspan="8" class="muted">还没有用户数据' +
-       `${r.body.idp ? '' : '（本地模式：登录过的账号会自动出现）'}</td></tr>`;
+    || '<tr><td colspan="8" class="muted">还没有用户数据</td></tr>';
+  $('#users-page').textContent = usersAll.length
+    ? `第 ${usersPage + 1}/${pages} 页 · 共 ${usersAll.length} 人` : '';
 }
+
+async function loadUsers() {
+  const r = await api('/admin/users');
+  if (r.status !== 200) return note(false, '用户台账读取失败：' + JSON.stringify(r.body));
+  usersAll = r.body.users || [];
+  if (!usersAll.length && !r.body.idp)
+    $('#users tbody').innerHTML =
+      '<tr><td colspan="8" class="muted">还没有用户数据（本地模式：登录过的账号会自动出现）</td></tr>';
+  else renderUsers();
+}
+$('#users-prev').onclick = () => { if (usersPage > 0) { usersPage--; renderUsers(); } };
+$('#users-next').onclick = () => {
+  if ((usersPage + 1) * USERS_PAGE_SIZE < usersAll.length) { usersPage++; renderUsers(); }
+};
 
 async function loadInstances() {
   const r = await api('/admin/instances');
@@ -349,28 +383,67 @@ $('#f-service').onsubmit = async (e) => {
   if (r.status === 200) { f.reset(); loadServices(); }
 };
 
-async function loadConfig() {
-  const r = await api('/admin/config');
-  if (r.status !== 200) return note(false, '配置读取失败：' + JSON.stringify(r.body));
-  $('#config tbody').innerHTML = (r.body.items || []).map(c => `<tr>
-    <td><code>${esc(c.key)}</code></td><td class="muted">${esc(c.desc || '')}</td>
-    <td><input class="cfg-val" data-k="${esc(c.key)}" value="${esc(c.value)}"></td>
-    <td><button class="cfg-save" data-k="${esc(c.key)}">保存</button></td></tr>`).join('')
-    || '<tr><td colspan="4" class="muted">没有可配置项</td></tr>';
+async function loadToolbox() {
+  const r = await api('/admin/toolbox');
+  if (r.status !== 200) return note(false, '工具箱读取失败：' + JSON.stringify(r.body));
+  $('#toolbox tbody').innerHTML = (r.body.items || []).map(x => `<tr>
+    <td>${esc(x.name)}</td>
+    <td><span class="tag">${esc(x.kind)}</span></td>
+    <td>${esc(x.title)}</td>
+    <td class="muted">${esc((x.versions || []).slice(-1)[0]?.version || '')}</td>
+    <td><button class="tbx-del" data-n="${esc(x.name)}">下架</button></td></tr>`).join('')
+    || '<tr><td colspan="5" class="muted">内网源里还没有可安装的包</td></tr>';
 }
+
+$('#b-tbx-upload').onclick = async () => {
+  const f = $('#tbx-file').files[0];
+  if (!f) return note(false, '先选择一个 .tgz 包');
+  const buf = await f.arrayBuffer();
+  const r = await api('/admin/toolbox', { method: 'POST', body: buf,
+    headers: { 'content-type': 'application/octet-stream' } });
+  const msg = r.status === 200
+    ? `已上架 ${r.body.name}@${r.body.version}（${r.body.kind}）` : JSON.stringify(r.body);
+  note(r.status === 200, msg);
+  $('#tbx-msg').textContent = msg;
+  if (r.status === 200) { $('#tbx-file').value = ''; loadToolbox(); }
+};
+
+// CSV 导出：表里的当前数据原样落盘（含 BOM，Excel 直开）
+function csvOf(rows) {
+  return rows.map(r => r.map(c => {
+    const s = String(c ?? '');
+    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }).join(',')).join('\n');
+}
+function downloadCsv(name, rows) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(
+    new Blob(['\ufeff' + csvOf(rows)], { type: 'text/csv' }));
+  a.download = name; a.click(); URL.revokeObjectURL(a.href);
+}
+
+let auditRows = [];
 
 async function loadAudit() {
   const actor = $('#f-actor').value.trim();
   const q = actor ? `&actor=${encodeURIComponent(actor)}` : '';
   const r = await api(`/admin/audit?limit=200${q}`);
   if (r.status !== 200) return note(false, '审计读取失败：' + JSON.stringify(r.body));
-  $('#audit tbody').innerHTML = (r.body.events || []).map(e => `<tr>
+  auditRows = r.body.events || [];
+  $('#audit tbody').innerHTML = auditRows.map(e => `<tr>
     <td class="muted">${fmt(e.at)}</td><td>${esc(e.actor)}</td>
     <td>${esc(e.action)}</td><td>${esc(e.target)}</td>
     <td class="muted">${esc(JSON.stringify(e.detail || {}).slice(0, 120))}</td></tr>`).join('')
     || '<tr><td colspan="5" class="muted">没有记录</td></tr>';
 }
 $('#b-audit-refresh').onclick = loadAudit;
+$('#b-audit-csv').onclick = () => {
+  if (!auditRows.length) return note(false, '先查询出数据再导出');
+  downloadCsv('操作审计.csv', [
+    ['时间', '操作人', '动作', '对象', '明细'],
+    ...auditRows.map(e => [fmt(e.at), e.actor, e.action, e.target,
+      JSON.stringify(e.detail || {})])]);
+};
 
 $('#b-recycle').onclick = async () => {
   const r = await api('/admin/recycle', { method: 'POST' });
@@ -391,11 +464,12 @@ document.addEventListener('click', async (e) => {
     note(r.status === 200, r.status === 200
       ? (grant ? '已设为管理员，对方刷新页面后生效' : '已撤销管理员') : JSON.stringify(r.body));
     loadUsers();
-  } else if (b.classList.contains('cfg-save')) {
-    const input = document.querySelector(`.cfg-val[data-k="${b.dataset.k}"]`);
-    const r = await api('/admin/config', { method: 'PUT',
-      body: JSON.stringify({ key: b.dataset.k, value: input.value }) });
-    note(r.status === 200, r.status === 200 ? '已保存' : JSON.stringify(r.body));
+  } else if (b.classList.contains('tbx-del')) {
+    if (!confirm(`下架 ${b.dataset.n}？已装实例不受影响，目录里不再出现。`)) return;
+    const r = await api(`/admin/toolbox/${encodeURIComponent(b.dataset.n)}`,
+      { method: 'DELETE' });
+    note(r.status === 200, r.status === 200 ? '已下架' : JSON.stringify(r.body));
+    if (r.status === 200) loadToolbox();
   } else if (b.classList.contains('svc-del')) {
     const r = await api(`/admin/services/${encodeURIComponent(b.dataset.n)}`,
       { method: 'DELETE' });
@@ -506,6 +580,8 @@ $('#f-hook').onsubmit = async (e) => {
   } else note(false, JSON.stringify(r.body));
 };
 
+let aiRecent = [];
+
 async function loadAi() {
   const r = await api('/admin/ai-usage');
   if (r.status !== 200) return note(false, '用量读取失败：' + JSON.stringify(r.body));
@@ -515,12 +591,19 @@ async function loadAi() {
     || '<tr><td class="muted">暂无用量</td></tr>';
   $('#ai-user tbody').innerHTML = rows(r.body.by_user);
   $('#ai-model tbody').innerHTML = rows(r.body.by_model);
-  $('#ai-recent tbody').innerHTML = (r.body.recent || []).reverse().map(x => `<tr>
+  aiRecent = (r.body.recent || []).reverse();
+  $('#ai-recent tbody').innerHTML = aiRecent.map(x => `<tr>
     <td>${esc(x.user)}</td><td>${esc(x.model)}</td><td>${x.tokens}</td>
     <td class="muted">${fmt(x.at)}</td></tr>`).join('')
     || '<tr><td colspan="4" class="muted">还没有调用记录</td></tr>';
 }
 $('#b-ai-refresh').onclick = loadAi;
+$('#b-ai-csv').onclick = () => {
+  if (!aiRecent.length) return note(false, '先刷新出数据再导出');
+  downloadCsv('AI调用日志.csv', [
+    ['用户', '模型', 'token', '时间'],
+    ...aiRecent.map(x => [x.user, x.model, x.tokens, fmt(x.at)])]);
+};
 
 async function loadIsc() {
   const r = await api('/admin/isc-sync');

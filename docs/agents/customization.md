@@ -18,10 +18,10 @@
 
 | 上游件 | 替换件 | 状态 |
 |---|---|---|
-| `ui-plugin-market` | `dsh-web-market`（统一市场：插件/技能/MCP/套件按 `dsh.kind` 分组） | 已替换；`plugin-market` 宿主保留（agent 市场搜索工具） |
+| `ui-plugin-market` | `dsh-web-market`（工具箱：插件/技能/MCP/套件按 `dsh.kind` 分组） | 已替换；`plugin-market` 宿主保留（agent 市场搜索工具） |
 | `ui-sidebar-browser` | `dsh-web-browser-sidebar`（自写；iframe 固定走实例 Chromium 的 view.html） | 已替换 |
 | `ui-entry-customization` | `dsh-web-entry-menu`（自写；同一菜单形状去掉「浏览更多插件」行） | 已替换 |
-| `agent-default-model` | `dsh-web-default-model`（`ctx.provide` 同名服务；默认档读平台配置中心） | 已替换 |
+| `agent-default-model` | `dsh-web-default-model`（`ctx.provide` 同名服务；默认档读部署 env 落的 /tmp/dsh-platform-config.json） | 已替换 |
 | `llm-pi-ai` | 保留 + patch config 喂 provider 定义 | 不替换：`ctx.llm.registerAdapter` 要自带整个 openai 适配引擎（流式/重试/工具调用），fork = 重写 LLM 客户端零收益；`providers` 声明属部署拓扑（baseURL/密钥 env/档位清单）|
 | `ui-settings-general` | 保留 + patch config 喂 `welcomeNoticeVersion` | 不替换：版本号是部署参数 |
 
@@ -35,7 +35,7 @@
   （auto-review、voice-input、session-titles、recommendations、
   cot-translation、session-search、badge-skill、ralph、
   inspector-profile）先连依赖闭包打成 tgz 随镜像带走，
-  `market-sync` 服务部署时发进 verdaccio——这些包经由统一市场
+  `market-sync` 服务部署时发进 verdaccio——这些包经由工具箱
   正常安装，装完出现在「已安装」列表。
 - **目录层**（`dsh-official-bundles-shim/`）：删了目录的包不产卡，
   但 `OFFICIAL_ON_DEMAND_CATALOG` 常量（subagent-claude-code 与

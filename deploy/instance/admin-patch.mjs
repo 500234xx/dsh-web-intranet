@@ -9,28 +9,15 @@ const die = (msg) => {
 const base = process.env.DSH_MODEL_BASE_URL;
 if (!base) die("DSH_MODEL_BASE_URL 未配置");
 
-// 平台配置中心：/api/config 给的是产品名、欢迎抑制、默认模型这类
-// 原来写死在补丁里的运行配置。拉不到就用内置默认（平台不可达
-// 时实例照样要能起）。
-let platformConfig = {};
-try {
-  const resp = await fetch(
-    `${(process.env.DSH_PLATFORM_URL || "http://platform:8000").replace(/\/$/, "")}/api/config`,
-    {
-      headers: {
-        Authorization: `token ${process.env.JUPYTERHUB_API_TOKEN || ""}`,
-      },
-      signal: AbortSignal.timeout(4000),
-    },
-  );
-  if (resp.ok) platformConfig = (await resp.json()).config || {};
-} catch {
-  platformConfig = {};
-}
+// 产品名、欢迎抑制、默认模型随部署 .env 定死（配置中心机制已随 O1
+// 退役）：hub 经 DockerSpawner.environment 下发，这里直接读 env。
 // branding 等实例内插件按这个文件读产品名。
-// model_tiers 是档位→池模型的运营映射，实例只见档位名不见映射，
-// 留在平台侧不下发。
-const { model_tiers: _dropTiers, ...instanceConfig } = platformConfig;
+const instanceConfig = {
+  product_name: process.env.DSH_PRODUCT_NAME || "DSH",
+  welcome_notice_version:
+    process.env.DSH_WELCOME_NOTICE_VERSION || "2026-09-28.1",
+  default_model: process.env.DSH_DEFAULT_MODEL || "",
+};
 fs.writeFileSync(
   "/tmp/dsh-platform-config.json",
   `${JSON.stringify(instanceConfig)}\n`,
@@ -127,8 +114,7 @@ const adminPatch = [
   {
     id: "ui-settings-general",
     config: {
-      welcomeNoticeVersion:
-        platformConfig.welcome_notice_version || "2026-09-28.1",
+      welcomeNoticeVersion: instanceConfig.welcome_notice_version,
     },
   },
   {

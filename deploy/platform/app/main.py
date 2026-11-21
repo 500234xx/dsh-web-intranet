@@ -995,6 +995,117 @@ def ops_isc_sync(request: Request):
             "idp": os.environ.get("DSH_IDP", "")}
 
 
+_TGZ_MAX = 50 * 1024 * 1024
+_TBX_KINDS = ("plugin", "skill", "mcp", "suite")
+_TBX_NAME = re.compile(r"^[a-z0-9][a-z0-9@/.-]{0,200}$")
+
+
+def _tbx_manifest(data: bytes) -> dict:
+    """tgz 里只读 package/package.json，不解包落盘——没有路径风险。"""
+    import io
+    import tarfile
+
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
+        member = tf.getmember("package/package.json")
+        if member.size > 1_000_000:
+            raise ValueError("package.json too large")
+        return json.loads(tf.extractfile(member).read())
+
+
+def _tbx_registry() -> str:
+    return os.environ.get(
+        "DSH_NPM_REGISTRY", "http://verdaccio:4873").rstrip("/")
+
+
+def ops_toolbox(request: Request):
+    """工具箱目录：内网源里可安装的四类包（上架即出现在这里）。"""
+    name, err = _require_admin(request)
+    if err:
+        return err
+    return {"items": plugin_index().get("plugins") or []}
+
+
+async def ops_toolbox_publish(request: Request):
+    """上架：tgz 原文进体 → 验 manifest → 直发内网源（npm publish
+    的 HTTP 形态，不需要 npm CLI）。四类安装单元都走这一条路。"""
+    name, err = _require_admin(request)
+    if err:
+        return err
+    data = await request.body()
+    if not data or len(data) > _TGZ_MAX:
+        return JSONResponse({"error": "bad size"}, status_code=400)
+    try:
+        manifest = _tbx_manifest(data)
+        pkg = manifest["name"]
+        version = manifest["version"]
+    except Exception:
+        return JSONResponse({"error": "bad tarball"}, status_code=400)
+    if not isinstance(pkg, str) or not _TBX_NAME.match(pkg):
+        return JSONResponse({"error": "bad name"}, status_code=400)
+    dsh = manifest.get("dsh") if isinstance(manifest.get("dsh"), dict) else {}
+    kind = (dsh or {}).get("kind", "plugin")
+    if kind not in _TBX_KINDS:
+        return JSONResponse({"error": "dsh.kind must be one of "
+                            + "/".join(_TBX_KINDS)}, status_code=400)
+
+    reg = _tbx_registry()
+    manifest["_id"] = f"{pkg}@{version}"
+    payload = {
+        "_id": pkg,
+        "name": pkg,
+        "description": manifest.get("description", ""),
+        "dist-tags": {"latest": version},
+        "versions": {version: manifest},
+        "_attachments": {
+            f"{pkg}-{version}.tgz": {
+                "content_type": "application/octet-stream",
+                "data": base64.b64encode(data).decode(),
+                "length": len(data),
+            }},
+    }
+    quoted = urllib.parse.quote(pkg, safe="@/")
+    put = httpx.put(f"{reg}/{quoted}", json=payload, timeout=30)
+    if put.status_code == 409:
+        # 已有同名包：带上服务端的 _rev 重放一次（新版本合入）
+        doc = httpx.get(f"{reg}/{quoted}", timeout=10)
+        if doc.status_code != 200:
+            return JSONResponse(
+                {"error": "conflict, doc unreadable"}, status_code=502)
+        payload["_rev"] = doc.json().get("_rev")
+        put = httpx.put(f"{reg}/{quoted}", json=payload, timeout=30)
+    if put.status_code not in (200, 201):
+        return JSONResponse({"error": f"registry {put.status_code}"},
+                            status_code=502)
+
+    from app.foundation import AuditLog
+    AuditLog(engine).record(name, "plugin_publish", f"{pkg}@{version}",
+                            {"kind": kind, "bytes": len(data)})
+    return {"ok": True, "name": pkg, "version": version, "kind": kind}
+
+
+async def ops_toolbox_unpublish(name_arg: str, request: Request):
+    """下架：整包从内网源移除（目录随之消失，已装实例不受影响）。"""
+    actor, err = _require_admin(request)
+    if err:
+        return err
+    if not _TBX_NAME.match(name_arg):
+        return JSONResponse({"error": "bad name"}, status_code=400)
+    reg = _tbx_registry()
+    quoted = urllib.parse.quote(name_arg, safe="@/")
+    doc = httpx.get(f"{reg}/{quoted}", timeout=10)
+    if doc.status_code != 200:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    rev = doc.json().get("_rev")
+    gone = httpx.request("DELETE", f"{reg}/{quoted}/-rev/{rev}",
+                         timeout=30)
+    if gone.status_code not in (200, 201):
+        return JSONResponse({"error": f"registry {gone.status_code}"},
+                            status_code=502)
+    from app.foundation import AuditLog
+    AuditLog(engine).record(actor, "plugin_unpublish", name_arg, {})
+    return {"ok": True}
+
+
 # 同一套路由挂两份：浏览器经 hub 代理走 /services/platform 前缀，
 # 实例直接打容器 http://platform:8000 不带前缀
 for prefix in ("", SERVICE_PATH):
@@ -1051,6 +1162,16 @@ for prefix in ("", SERVICE_PATH):
     )
     app.add_api_route(
         prefix + "/api/admin/users", ops_users, methods=["GET"]
+    )
+    app.add_api_route(
+        prefix + "/api/admin/toolbox", ops_toolbox, methods=["GET"]
+    )
+    app.add_api_route(
+        prefix + "/api/admin/toolbox", ops_toolbox_publish, methods=["POST"]
+    )
+    app.add_api_route(
+        prefix + "/api/admin/toolbox/{name_arg}",
+        ops_toolbox_unpublish, methods=["DELETE"]
     )
 
 

@@ -22,7 +22,7 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
 | 部署配置 | `deploy/.env` | 对外地址、管理员账号、实例资源上限、模型网关配置 |
 | 模型网关 | `deploy/model-gateway/` | LiteLLM Proxy：唯一握着真实上游密钥的服务，给每个用户签发虚拟密钥 |
 | 数据 | docker 卷 | `hub-data`（hub 的用户库和日志）+ `litellm-db-data`（虚拟密钥表）+ 每用户 `dsh-web-<用户名>`（DSH 数据和文件） |
-| 市场货源 | `market-sync` 服务 | 一次性容器：把实例镜像里预打的可选 bundle tgz（含依赖闭包）发布进 verdaccio，幂等，跑完即退 |
+| 工具箱货源 | `market-sync` 服务 | 一次性容器：把实例镜像里预打的可选 bundle tgz（含依赖闭包）发布进 verdaccio，幂等，跑完即退 |
 
 浏览器只访问 hub 的端口；实例挂 `dsh-web-internal` + `egress` 两张网——internal 没有对外路由且只放行平台基础服务，egress 给出站路由、全放开（内网站点浏览走这里）。model-gateway 同样挂 egress，真实上游必须经它到达。
 
@@ -46,7 +46,7 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
 | `LITELLM_DB_PASSWORD` | 虚拟密钥落库的 postgres 密码；改成随机长串。特殊字符由网关入口转义，直接填原始密码即可 |
 | `LLM_UPSTREAM_BASE_URL` / `LLM_UPSTREAM_API_KEY` | 真实模型的 OpenAI 兼容地址和密钥，只进网关容器 |
 | `LLM_MODELS` | 模型池列表（JSON：`id`/`name`/`upstream`/`contextWindow`）。改动后 `docker compose up -d` 重启，**已在运行的实例需重新拉起**（用户再进时自动重拉）才看到新列表 |
-| `DSH_MODEL_TIERS` | 用户可见的模型档位（JSON：`id`/`name`/`default`/`contextWindow`），`default` 指向 `LLM_MODELS` 的池 id。实例只看到档位名，档位→池的映射在 `/ops` 模型页热改（存配置中心 + litellm DB 部署，不重启网关） |
+| `DSH_MODEL_TIERS` | 用户可见的模型档位（JSON：`id`/`name`/`default`/`contextWindow`），`default` 指向 `LLM_MODELS` 的池 id。实例只看到档位名，档位→池的映射在 `/ops` 模型页热改（存平台库 + litellm DB 部署，不重启网关） |
 | `DSH_NET_ALLOW` | 实例出网放行名单（空格分隔的主机名/IP），在 hub、模型网关之外追加。实例需要访问的内网服务（如内部 git、文件服务）填这里 |
 
 ## 模型链路
@@ -67,8 +67,8 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
 （如深思/标准/疾速），不是池模型原名。档位部署由 platform 经 litellm
 管理 API 落 DB（`STORE_MODEL_IN_DB`），不进网关 config 文件——每个
 档位始终只有一条部署，运营在 `/ops` 模型页改「档位→池」映射后
-delete+new 热切换，配置中心留痕、审计有记录；platform 启动时按
-配置中心重放一次兜底。默认档位用配置中心 `default_model` 键指定。
+delete+new 热切换，审计有记录；platform 启动时按
+平台库重放一次兜底。默认档位用部署 env `DSH_DEFAULT_MODEL` 指定。
 
 ## 实例安全边界（A3）
 
@@ -120,15 +120,13 @@ ISC 不替 DSH 建角色。
   verdaccio / ISC 的可达性探测，异常项查对应容器日志；
 - **实例监控**：在线实例列表 + 「停止实例」强制下线该用户
   （走 hub `DELETE /users/{name}/servers/`，记 `instance_stop`）；
-- **角色与授权**：platform-admin 授权的增删（记 `permission_change`）；
+- **用户管理**：台账 + 「设为管理员 / 撤销管理员」（platform-admin，
+  记 `permission_change`；撤销立即失去 /ops）；
 - **服务接入**：`platform_services` 表是场景服务的接入登记处
   （supervision 是第一个注册户）。注册发一次性令牌给服务容器 env；
   hub 启动时拉注册表完成代理路由/访问 scope/服务角色接线，实例
   启动时经 `DSH_SERVICE_URLS` 自动放行 internal 网——接新服务：
   改表 → 服务容器带上令牌 → 重启 hub（记 `service_register/revoke`）；
-- **配置中心**：`platform_config` 表管实例启动时拉取的运行配置
-  （产品名 / 欢迎公告版本 / 默认模型 / 公告文字），改完对新启动的
-  实例生效（记 `config_change`）；
 - **操作审计**：`action_log` 追加日志查询，管理员操作和用户操作
   都在同一张表里（操作人即 actor）。
 

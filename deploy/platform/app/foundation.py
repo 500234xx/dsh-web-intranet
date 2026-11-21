@@ -22,7 +22,6 @@ ACTIONS = {
     "fetch_url",
     "browser_url",
     "mcp_add",
-    "config_change",
     "service_register",
     "service_revoke",
     "task_set",
@@ -188,13 +187,6 @@ INTERNAL_ROLES = ("platform-admin",)
 # 配置中心：原来写死在实例构建期补丁里的东西改成库表 + /ops 可改。
 # key → (默认值, 说明)。实例启动时经 /api/config 整体拉取。
 CONFIG_KEYS = {
-    "product_name": ("DSH", "产品名：实例界面标题"),
-    "welcome_notice_version": (
-        "2026-09-28.1",
-        "欢迎公告版本号：置成已读版本即抑制首次启动弹窗",
-    ),
-    "default_model": ("", "新会话默认模型 id，空 = 模型清单第一个"),
-    "login_notice": ("", "登录与启动等待页显示的公告文字，空 = 不显示"),
     "model_tiers": (
         "{}",
         "模型档位映射 JSON：{档位id: 池模型id}，运营后台改完经网关热更新",

@@ -347,6 +347,12 @@ c.DockerSpawner.environment = {
     "DSH_PLUGIN_INDEX_URL": os.environ.get("DSH_PLUGIN_INDEX_URL", ""),
     # pnpm 默认源：实例 .npmrc 的 registry，指内网源而非公网
     "DSH_NPM_REGISTRY": os.environ.get("DSH_NPM_REGISTRY", "http://verdaccio:4873"),
+    # 运行配置随部署 .env 定死（配置中心机制退役）：实例经
+    # admin-patch 读这三个值，登录页文案走平台公开配置端点
+    "DSH_PRODUCT_NAME": os.environ.get("DSH_PRODUCT_NAME", "DSH"),
+    "DSH_WELCOME_NOTICE_VERSION": os.environ.get(
+        "DSH_WELCOME_NOTICE_VERSION", "2026-09-28.1"),
+    "DSH_DEFAULT_MODEL": os.environ.get("DSH_DEFAULT_MODEL", ""),
     # 浏览器画面栈无连接闲置多久自动停（ms），空串=gate 内默认 15min，0=不回收
     "DSH_BROWSER_IDLE_MS": os.environ.get("DSH_BROWSER_IDLE_MS", ""),
 }

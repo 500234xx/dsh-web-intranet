@@ -1,4 +1,4 @@
-// 统一市场「发现」页：替换上游 ui-plugin-market 的 plugins.tab。
+// 工具箱「发现」页：替换上游 ui-plugin-market 的 plugins.tab。
 // 目录读平台 /plugin-index.json（内网 npm 源聚合），按 dsh.kind 分组；
 // 卡片可点进详情页（标题/版本/徽标/描述/头图/组件/来源）。
 //   插件/套件 → 实例内 pluginManager.installBundle 直装
@@ -465,8 +465,8 @@ window.__ModuleLoader__.load({
                     jsxs('div', { style: css.srcRow, children: [
                         jsx('span', { style: css.muted, children: '代码来源' }),
                         jsx('span', { children: registry
-                            ? `内网市场（${registry.replace(/^https?:\/\//, '')}）`
-                            : '内网市场' }),
+                            ? `内网工具箱（${registry.replace(/^https?:\/\//, '')}）`
+                            : '内网工具箱' }),
                     ] }),
                     jsxs('div', { style: css.srcRow, children: [
                         jsx('span', { style: css.muted, children: '当前版本' }),
@@ -589,8 +589,8 @@ window.__ModuleLoader__.load({
         ];
         exports.apply = (ctx) => {
             ctx.locale.register(NS, {
-                zh: { loading: '读取中…', loadError: '市场索引读取失败',
-                      empty: '市场里还没有可安装的项',
+                zh: { loading: '读取中…', loadError: '工具箱索引读取失败',
+                      empty: '工具箱里还没有可安装的项',
                       title: '发现',
                       uploadTitle: '上传插件包',
                       uploadDesc: '安装 .tgz 格式的 npm 插件包',

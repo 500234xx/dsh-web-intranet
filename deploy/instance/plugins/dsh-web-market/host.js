@@ -1,4 +1,4 @@
-// dsh-web-market 宿主侧：统一市场履约。
+// dsh-web-market 宿主侧：工具箱履约。
 // 实例启动时向平台取本用户的非插件类安装记录（skill/mcp），
 // 技能解包进 $DSH_HOME/skills/（user-dsh 技能根，自动可见），
 // MCP 服务经 ctx.mcpManager.register() 挂载。平台不可达不挡启动。
@@ -101,7 +101,7 @@ function installSkill(ctx, item, spec) {
 }
 
 const skillDir = (item) => join(SKILLS_DIR, item.replace(/^@[^/]+\//, ''))
-// 市场装过的技能记在这个文件里；对账只删名单内的目录，
+// 工具箱装过的技能记在这个文件里；对账只删名单内的目录，
 // 预装/手工放进 skills/ 的目录不受影响。
 const STATE_FILE = join(SKILLS_DIR, '.dsh-web-market.json')
 

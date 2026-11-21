@@ -1,11 +1,12 @@
-"""G2/G3/G4 管理运营台：集成状态、停实例、配置中心、服务接入。
+"""G2/G4 管理运营台：集成状态、停实例、服务接入 + F7/P4/O1 收口。
 
 逐项验收（全走 /services/platform 真实代理 + 管理员会话）：
 - 健康墙聚合各服务探测，注册表里的场景服务动态出现
-- 配置中心：admin 可读写，未知键拒绝，改动进审计
 - 服务接入：注册发令牌/审计留痕/吊销，名单接口不吐令牌
 - 实例监控：列表可读，停不存在用户 404
 - F7：按组织预装下线，规则端点全部退役（DSH_PLUGINS 全员通道不受影响）
+- P4：台账上设/撤管理员，foundation/me 二元
+- O1：配置中心退役（404 + 公开配置 env 直供）、工具箱上架/下架回环
 """
 
 import uuid
@@ -96,30 +97,79 @@ def test_admin_grant_revoke_roundtrip(admin):
     assert "can_audit" not in me and "can_preset" not in me
 
 
-def test_config_center_roundtrip(admin):
+def test_config_center_retired(admin):
+    """O1：配置中心机制退役——管理端点与实例拉取通道全部 404，
+    运行配置随部署 .env 定死。"""
     r = admin.get(f"{ADMIN_API}/config", timeout=15)
+    assert r.status_code == 404
+    r = admin.put(f"{ADMIN_API}/config",
+                  json={"key": "product_name", "value": "x"}, timeout=15)
+    assert r.status_code == 404
+    r = admin.get(f"{ORIGIN}/services/platform/api/config", timeout=15)
+    assert r.status_code == 404
+
+
+def test_public_config_from_env(admin):
+    """登录/等待页的公开配置改由部署 env 直供。"""
+    r = admin.get(f"{ORIGIN}/services/platform/api/public/config", timeout=15)
     assert r.status_code == 200
     conf = r.json()["config"]
-    assert "product_name" in conf
+    assert conf["product_name"] == "测试品牌"  # 夹具 env：DSH_PRODUCT_NAME
+    assert "login_notice" in conf
 
-    r = admin.put(
-        f"{ADMIN_API}/config",
-        json={"key": "product_name", "value": "DSH-e2e"},
-        timeout=15,
-    )
-    assert r.status_code == 200
-    assert admin.get(f"{ADMIN_API}/config", timeout=15).json()[
-        "config"]["product_name"] == "DSH-e2e"
-    # 未知键拒绝；恢复默认
-    assert admin.put(
-        f"{ADMIN_API}/config", json={"key": "nope", "value": "x"},
-        timeout=15,
-    ).status_code == 400
-    admin.put(
-        f"{ADMIN_API}/config",
-        json={"key": "product_name", "value": "DSH"},
-        timeout=15,
-    )
+
+def test_toolbox_roundtrip(admin):
+    """O1：工具箱管理面——tgz 上架进内网源、目录可见、下架消失。"""
+    import io
+    import json as _json
+    import tarfile
+
+    pkg = f"e2e-tbx-{uuid.uuid4().hex[:5]}"
+    manifest = {
+        "name": pkg, "version": "0.1.0", "description": "e2e 工具箱用例",
+        "dsh": {"kind": "skill", "title": "工具箱测试技能"},
+    }
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        info = tarfile.TarInfo("package/package.json")
+        payload = _json.dumps(manifest).encode()
+        info.size = len(payload)
+        tf.addfile(info, io.BytesIO(payload))
+    r = admin.post(f"{ADMIN_API}/toolbox", data=buf.getvalue(),
+                   headers={"content-type": "application/octet-stream"},
+                   timeout=30)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["name"] == pkg and body["kind"] == "skill"
+
+    items = admin.get(f"{ADMIN_API}/toolbox", timeout=20).json()["items"]
+    row = next((i for i in items if i["name"] == pkg), None)
+    assert row and row["kind"] == "skill" and row["title"] == "工具箱测试技能"
+
+    # 坏 kind 拒收
+    bad = dict(manifest)
+    bad["dsh"] = {"kind": "library"}
+    buf2 = io.BytesIO()
+    with tarfile.open(fileobj=buf2, mode="w:gz") as tf:
+        info = tarfile.TarInfo("package/package.json")
+        payload = _json.dumps(bad).encode()
+        info.size = len(payload)
+        tf.addfile(info, io.BytesIO(payload))
+    r = admin.post(f"{ADMIN_API}/toolbox", data=buf2.getvalue(),
+                   headers={"content-type": "application/octet-stream"},
+                   timeout=15)
+    assert r.status_code == 400
+
+    r = admin.delete(f"{ADMIN_API}/toolbox/{pkg}", timeout=30)
+    assert r.status_code == 200, r.text
+    items = admin.get(f"{ADMIN_API}/toolbox", timeout=20).json()["items"]
+    assert all(i["name"] != pkg for i in items)
+
+    audit = admin.get(f"{ADMIN_API}/audit", timeout=15).json()["events"]
+    assert any(a["action"] == "plugin_publish" and a["target"].startswith(pkg)
+               for a in audit)
+    assert any(a["action"] == "plugin_unpublish" and a["target"] == pkg
+               for a in audit)
 
 
 def test_service_registry_lifecycle(admin):
@@ -151,7 +201,7 @@ def test_admin_audit_records_ops(admin):
     r = admin.get(f"{ADMIN_API}/audit?limit=500", timeout=15)
     assert r.status_code == 200
     actions = {e["action"] for e in r.json()["events"]}
-    assert {"config_change", "service_register", "service_revoke"} <= actions
+    assert {"permission_change", "service_register", "service_revoke"} <= actions
 
 
 def test_non_admin_rejected(stack):  # noqa: F811

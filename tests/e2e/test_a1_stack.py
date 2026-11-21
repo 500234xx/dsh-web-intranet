@@ -184,6 +184,8 @@ def stack():
             # CI 冷机上实例应用就绪远慢于真机（A9 实测 20 并发 180s 够用），
             # 给测试栈放大等待预算；hub 与测试两侧同源
             "DSH_SPAWN_HTTP_TIMEOUT=600\n"
+            # 运行配置随部署定死（配置中心机制退役）：公开配置断言绑定它
+            "DSH_PRODUCT_NAME=测试品牌\n"
             "DSH_LLM_GATEWAY_URL=http://model-gateway:4000/v1\n"
             "DSH_PLATFORM_API_TOKEN=e2e-platform-token\n"
             "DSH_SUPERVISION_API_TOKEN=e2e-supervision-token\n"
