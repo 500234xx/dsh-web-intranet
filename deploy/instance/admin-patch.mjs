@@ -135,6 +135,11 @@ const adminPatch = [
       { id: "dsh-web-recover", name: "/opt/dsh-web/dsh-web-recover.mjs" },
       { id: "dsh-web-mcp", name: "/opt/dsh-web/dsh-web-mcp.mjs" },
       { id: "dsh-web-branding", name: "/opt/dsh-web/dsh-web-branding.mjs" },
+      // 默认模型服务的顶替件。web 模式经 DSH_PLUGINS 预装进用户
+      // profile；headless 走空 profile + patch 组装，替补件必须显式
+      // insert，漏了就是 headless-runner 等不到 agentDefaultModel。
+      { id: "dsh-web-default-model",
+        name: "/opt/dsh-plugins/dsh-web-default-model/host.js" },
       // DSH 自带的自定义插件索引。发现页用它，不另写市场界面。
       // plugin-market 宿主保留：它给 agent 提供市场搜索工具；
       // 发现页 UI 由 dsh-web-market 顶替（platformManaged 里禁用）。
