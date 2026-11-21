@@ -127,7 +127,12 @@ def open_dsh(s, username, timeout=300):
             time.sleep(2)
             continue
         time.sleep(2)
-    raise AssertionError(f"DSH 页面没就绪: {last}")
+    # 与 wait_spawned 同款：超时带出 hub 日志尾，500 类页面错误
+    # 的 traceback 才能从 CI 里看得见
+    hub = compose("logs", "--tail", "100", "hub", check=False)
+    raise AssertionError(
+        f"DSH 页面没就绪: {last}\nhub logs:\n"
+        + hub.stdout[-6000:] + hub.stderr[-2000:])
 
 
 def dsh_api(s, username):
