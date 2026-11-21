@@ -5,6 +5,7 @@
 
 ## 文档
 
+- `docs/specs/platform.md` — 平台目标态权威规格（取代 issue 内散落拍板）
 - `docs/architecture.md` — 四张架构视图（业务/应用/数据/技术）
 - `docs/foundation.md` — 地基决策记录（账号体系、角色、预装、审计）
 - `docs/deployment.md` — 部署与联调操作手册（含 mock-isc、真 ISC 切换）
