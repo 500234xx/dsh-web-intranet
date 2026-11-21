@@ -11,6 +11,33 @@ import { join } from 'node:path'
 export const name = 'dsh-web-market'
 export const inject = ['mcpManager']
 
+// 上传落盘上限与目录：浏览器拖来的 tgz 先进 /tmp，
+// 装完由实例容器生命周期回收，不额外清理。
+const UPLOAD_MAX = 100 * 1024 * 1024
+const UPLOAD_DIR = '/tmp/dsh-web-uploads'
+
+// 上传端点：POST /api/dsh-web-market/upload?name=x.tgz，body 是包内容。
+// 装「自己的插件」唯一的形态——目录/名字/git 都不走，只收 tarball。
+async function serveUpload(request) {
+    const name = new URL(request.url).searchParams.get('name') || 'plugin.tgz'
+    const safe = name.replace(/[^\w.@-]+/g, '-').replace(/^-+/, '') || 'plugin.tgz'
+    if (!/\.(?:tgz|tar\.gz)$/i.test(safe))
+        return Response.json({ error: '只接受 .tgz/.tar.gz 包' }, { status: 400 })
+    const len = Number(request.headers.get('content-length') || 0)
+    if (len > UPLOAD_MAX)
+        return Response.json({ error: '包太大' }, { status: 413 })
+    const buf = Buffer.from(await request.arrayBuffer())
+    if (buf.length === 0 || buf.length > UPLOAD_MAX)
+        return Response.json({ error: '包太大或为空' }, { status: 413 })
+    // npm tarball 都是 gzip：魔数 1f 8b，挡住改名伪装。
+    if (buf[0] !== 0x1f || buf[1] !== 0x8b)
+        return Response.json({ error: '不是有效的 npm tarball' }, { status: 400 })
+    const dir = mkdtempSync(join(UPLOAD_DIR, 'pkg-'))
+    const path = join(dir, safe)
+    writeFileSync(path, buf)
+    return Response.json({ path, spec: `file:${path}` })
+}
+
 const PLATFORM = process.env.DSH_PLATFORM_URL || 'http://platform:8000'
 const TOKEN = process.env.JUPYTERHUB_API_TOKEN || ''
 const SKILLS_DIR = join(process.env.DSH_HOME || '/home/dsh/.dsh', 'skills')
@@ -98,6 +125,17 @@ function reconcileSkills(ctx, wanted) {
 }
 
 export async function apply(ctx) {
+    // connection 在 headless profile 不一定有，可选注入不挡激活
+    ctx.inject(['connection'], (scope) => {
+        mkdirSync(UPLOAD_DIR, { recursive: true })
+        scope.effect(() => scope.connection.fetch.register({
+            path: '/api/dsh-web-market/upload',
+            methods: ['POST'],
+            requestBody: 'buffered',
+            fetch: serveUpload,
+        }), 'dsh-web-market: upload')
+    })
+
     const items = await installedItems()
     const wantedSkills = new Set(
         items.filter((r) => r.kind === 'skill').map((r) => r.item))

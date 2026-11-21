@@ -3,6 +3,9 @@
 // 卡片可点进详情页（标题/版本/徽标/描述/头图/组件/来源）。
 //   插件/套件 → 实例内 pluginManager.installBundle 直装
 //   技能/MCP → 平台记安装，实例下次启动由 dsh-web-market 宿主侧履约
+// 另有「添加插件」菜单项（plugins.add.actions 槽位）：只收 .tgz
+// 上传，经宿主 /api/dsh-web-market/upload 落盘后 file: spec 直装——
+// 内网唯一正确的「装自己的插件」形态。
 window.__ModuleLoader__.load({
     id: 'dsh-web-market',
     factory: (require) => {
@@ -10,6 +13,7 @@ window.__ModuleLoader__.load({
         var exports = module.exports;
         const React = require('react');
         const { jsx, jsxs } = require('react/jsx-runtime');
+        const P = require('@deepseek-ai/dsh-client-ui-primitives');
 
         const NS = 'dsh-web-market';
         const PBASE = '/services/platform';
@@ -87,6 +91,142 @@ window.__ModuleLoader__.load({
             cr && cr.error
                 ? (cr.error.message || cr.error.code || String(cr.error))
                 : null;
+
+        // ---- 「添加插件」上传通路：菜单项 → 文件选择 → 上传 → file: 直装。
+        // 状态是模块级小仓：菜单项（下拉里）和进度浮层（shell.overlay）
+        // 不在一棵树上，经订阅通知。
+        const upload = {
+            state: { phase: 'idle' },
+            listeners: new Set(),
+            set(patch) {
+                this.state = { ...this.state, ...patch };
+                this.listeners.forEach((f) => f());
+            },
+            sub(f) {
+                this.listeners.add(f);
+                return () => this.listeners.delete(f);
+            },
+        };
+        const useUpload = () =>
+            React.useSyncExternalStore(
+                (f) => upload.sub(f),
+                () => upload.state);
+
+        async function startUpload(remote, file) {
+            upload.set({ phase: 'uploading', name: file.name, msg: '' });
+            // 实例前置 standaloneproxy 是 jupyter 系：POST 要 XSRF 配对。
+            const xsrf = decodeURIComponent(
+                (document.cookie.match(/(?:^|;\s*)_xsrf=([^;]*)/) ||
+                    [])[1] || '');
+            // 实例内端点：应用 <base href="/"> 让相对地址解析到根，
+            // 会丢 /user/<u>/ 前缀打到 Hub 上；按路径自己取前缀，
+            // standalone（无前缀）时 /api 就是 dsh 自身。
+            const prefix =
+                (location.pathname.match(/^\/user\/[^/]+\//) || ['/'])[0];
+            try {
+                const res = await fetch(
+                    `${prefix}api/dsh-web-market/upload?name=` +
+                        encodeURIComponent(file.name),
+                    { method: 'POST', credentials: 'same-origin',
+                      headers: { 'x-xsrf-token': xsrf },
+                      body: file });
+                const body = await res.json().catch(() => ({}));
+                if (!res.ok || !body.spec)
+                    throw new Error(body.error || `HTTP ${res.status}`);
+                upload.set({ phase: 'installing' });
+                const r = await remote.pluginManager.installBundle(
+                    body.spec, {});
+                const cr = r && r.value;
+                const app = cr && cr.application;
+                if (!r || r.ok !== true ||
+                        !['done', 'restart-required'].includes(app)) {
+                    const why = app === 'cancelled'
+                        ? '已取消'
+                        : (changeError(cr) || '安装失败');
+                    upload.set({ phase: 'error', msg: String(why) });
+                } else {
+                    upload.set({ phase: 'done',
+                        msg: app === 'restart-required'
+                            ? '已安装，重启实例后生效' : '已安装' });
+                }
+            } catch (e) {
+                upload.set({ phase: 'error', msg: String(e).slice(0, 160) });
+            }
+        }
+
+        // plugins.add.actions 槽位项：一行菜单按钮，点开文件选择器。
+        function UploadMenuItem({ t, remote, onDismiss }) {
+            return jsx(P.MenuItemButton, {
+                icon: jsx(P.IconPlusOutlineRegular, { size: 14 }),
+                onSelect: () => {
+                    onDismiss();
+                    pickFile(remote);
+                },
+                children: jsxs('span', {
+                    style: { display: 'flex', flexDirection: 'column',
+                             gap: 2, minWidth: 0 },
+                    children: [
+                        jsx('span', { children: t('uploadTitle') }),
+                        jsx('span', {
+                            style: { opacity: 0.6, fontSize: 12,
+                                     overflowWrap: 'anywhere' },
+                            children: t('uploadDesc') }),
+                    ] }) });
+        }
+        function pickFile(remote) {
+            const input = document.createElement('input');
+            input.type = 'file';
+            input.accept = '.tgz,.tar.gz';
+            input.onchange = () => {
+                const f = input.files && input.files[0];
+                if (f) startUpload(remote, f);
+            };
+            input.click();
+        }
+
+        // 上传/安装进度浮层：shell.overlay 常驻，无任务时渲染 null。
+        function UploadOverlay({ t }) {
+            const s = useUpload();
+            if (s.phase === 'idle') return null;
+            const label = {
+                uploading: t('ulUploading'),
+                installing: t('ulInstalling'),
+                done: s.msg || t('ulDone'),
+                error: `${t('ulError')}${s.msg || ''}`,
+            }[s.phase];
+            const done = s.phase === 'done' || s.phase === 'error';
+            return jsx('div', {
+                style: { position: 'fixed', right: 20, bottom: 20,
+                         zIndex: 1000, minWidth: 260, maxWidth: 380,
+                         padding: '12px 14px', borderRadius: 10,
+                         background: 'var(--dsh-bg-card, #fff)',
+                         border: '1px solid var(--dsh-border, rgba(0,0,0,.12))',
+                         boxShadow: '0 6px 24px rgba(0,0,0,.15)',
+                         fontSize: 13 },
+                children: jsxs('div', {
+                    style: { display: 'flex', gap: 10,
+                             alignItems: 'flex-start' },
+                    children: [
+                        jsxs('div', { style: { flex: 1, minWidth: 0 },
+                            children: [
+                                jsx('div', {
+                                    style: { fontWeight: 600,
+                                             overflowWrap: 'anywhere' },
+                                    children: s.name }),
+                                jsx('div', {
+                                    style: { opacity: 0.7, marginTop: 4,
+                                             color: s.phase === 'error'
+                                                 ? '#c0392b' : undefined },
+                                    children: label }),
+                            ] }),
+                        done && jsx('button', {
+                            onClick: () => upload.set({ phase: 'idle' }),
+                            style: { border: 'none', background: 'none',
+                                     cursor: 'pointer', fontSize: 15,
+                                     opacity: 0.6, padding: 0 },
+                            children: '✕' }),
+                    ] }) });
+        }
 
         function PkgIcon({ detail, title, size }) {
             const s = size || 36;
@@ -451,9 +591,21 @@ window.__ModuleLoader__.load({
             ctx.locale.register(NS, {
                 zh: { loading: '读取中…', loadError: '市场索引读取失败',
                       empty: '市场里还没有可安装的项',
-                      title: '发现' },
+                      title: '发现',
+                      uploadTitle: '上传插件包',
+                      uploadDesc: '安装 .tgz 格式的 npm 插件包',
+                      ulUploading: '正在上传…',
+                      ulInstalling: '正在安装…',
+                      ulDone: '已安装',
+                      ulError: '失败：' },
                 en: { loading: 'Loading…', loadError: 'Index unavailable',
-                      empty: 'Nothing to install yet', title: 'Discover' },
+                      empty: 'Nothing to install yet', title: 'Discover',
+                      uploadTitle: 'Upload plugin package',
+                      uploadDesc: 'Install an npm plugin tarball (.tgz)',
+                      ulUploading: 'Uploading…',
+                      ulInstalling: 'Installing…',
+                      ulDone: 'Installed',
+                      ulError: 'Failed: ' },
             });
             const t = ctx.locale.bind(NS);
             ctx.slots.inject('plugins.tab', () =>
@@ -466,6 +618,28 @@ window.__ModuleLoader__.load({
                         inject: () => ({ t, remote: ctx.remote }),
                     },
                     DiscoverSection,
+                ),
+            );
+            ctx.slots.inject('plugins.add.actions', () =>
+                ctx.slots.register(
+                    {
+                        name: 'plugins.add.actions',
+                        id: 'upload-package',
+                        locale: NS,
+                        inject: () => ({ t, remote: ctx.remote }),
+                    },
+                    UploadMenuItem,
+                ),
+            );
+            ctx.slots.inject('shell.overlay', () =>
+                ctx.slots.register(
+                    {
+                        name: 'shell.overlay',
+                        id: 'dsh-web-market-upload',
+                        locale: NS,
+                        inject: () => ({ t }),
+                    },
+                    UploadOverlay,
                 ),
             );
         };

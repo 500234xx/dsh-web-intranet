@@ -132,6 +132,18 @@ const adminPatch = [
     },
   },
   {
+    // 安装源收敛到内网：备用源名单清空（默认 npmmirror），
+    // pnpm 默认源由实例 .npmrc 钉成 DSH_NPM_REGISTRY——
+    // 「添加插件」的安装源选项只剩内网源一档，手填公网也连不通。
+    id: "plugin-manager",
+    config: { fallbackRegistries: [] },
+  },
+  {
+    // npm/npmmirror 公网探测关掉：内网探测必超时，还拖慢对话框。
+    id: "ui-plugin-manager",
+    config: { registryProbeEnabled: false },
+  },
+  {
     insert: [
       { id: "dsh-web-activity", name: "/opt/dsh-web/dsh-web-activity.mjs" },
       { id: "dsh-web-recover", name: "/opt/dsh-web/dsh-web-recover.mjs" },

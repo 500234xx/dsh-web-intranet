@@ -50,6 +50,26 @@
   名单补齐即可。上游哪天提供 catalog 的配置口或 cordis 接缝，
   再迁走。
 
+## 「添加插件」与安装源
+
+内网里「装自己的插件」只有 tarball 一种形态，三层收敛：
+
+- **pnpm 默认源**（`start.sh` → `$HOME/.npmrc` 的 `registry=`，取
+  `DSH_NPM_REGISTRY`，hub 经 `DockerSpawner.environment` 下发，默认
+  `http://verdaccio:4873`）：不带 `--registry` 的安装、插件页安装源
+  里「pnpm 默认」一档全走内网源。
+- **上游安装源选项**（`admin.patch.yml` 条目 config）：
+  `plugin-manager.fallbackRegistries: []` 摘掉默认的 npmmirror 备用源；
+  `ui-plugin-manager.registryProbeEnabled: false` 关掉 npm/npmmirror
+  公网探测。对话框的安装源只剩内网一档；「自定义地址」单选是上游
+  固有项，指向公网必然连不通（egress 不通），填内网私有源则合理放行。
+- **上传通路**（`dsh-web-market`）：`plugins.add.actions` 槽位注册
+  「上传插件包」菜单项 → 文件选择器只收 `.tgz/.tar.gz` → 宿主
+  `connection.fetch` 注册的 `POST /api/dsh-web-market/upload` 落盘
+  `/tmp/dsh-web-uploads/` → `file:` spec 走 `pluginManager.installBundle`
+  原生安装链。进度由 `shell.overlay` 浮层报。上游 spec 输入框（包名
+  走内网源、git/外网死）是页面内建件，替换它=换掉整个插件页，不划算。
+
 ## 禁止
 
 - 文件手术：改 `node_modules` 里上游 build 产物（`patch-*.py` 替换

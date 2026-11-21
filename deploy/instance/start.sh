@@ -117,6 +117,10 @@ mkdir -p "$DSH_HOME"
 # 这个开关只让安装落到 profile 根上，不改变包的来源。
 touch "$HOME/.npmrc"
 grep -q '^ignore-workspace-root-check=' "$HOME/.npmrc" || echo 'ignore-workspace-root-check=true' >> "$HOME/.npmrc"
+# pnpm 默认源钉到内网 registry：插件页「安装源」里 pnpm 默认那一档
+# 与不带 --registry 的安装都走它，公网源只剩手填且连不通。
+DSH_NPM_REGISTRY="${DSH_NPM_REGISTRY:-http://verdaccio:4873}"
+grep -q '^registry=' "$HOME/.npmrc" || echo "registry=$DSH_NPM_REGISTRY" >> "$HOME/.npmrc"
 
 # JupyterHub/DockerSpawner 注入：JUPYTERHUB_SERVICE_PREFIX = /user/<用户名>/
 PREFIX="${JUPYTERHUB_SERVICE_PREFIX:-/}"
