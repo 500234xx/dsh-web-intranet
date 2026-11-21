@@ -97,12 +97,9 @@ def audit_detail(detail) -> dict:
 
 
 def access(kind: str, source: str, roles) -> int | None:
-    """允许则返回 None，拒绝则返回 403。没有提权这个入口。"""
-    roles = set(roles or [])
-    admin = "platform-admin" in roles
-    if kind == "read_audit":
-        # 角色只有一档：platform-admin 拥有全部管理权限
-        return None if (source == "browser" and admin) else 403
+    """服务令牌通道的守门。允许则返回 None，拒绝则返回 403。
+
+    平台内部没有提权这个入口；浏览器侧一律按 platform-admin 直判。"""
     if kind == "record_instance":
         return None if source == "instance" else 403
     if kind == "record_service":

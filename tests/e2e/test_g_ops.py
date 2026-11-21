@@ -62,6 +62,31 @@ def test_preset_endpoints_retired(admin):
     assert r.status_code == 404
 
 
+def test_admin_grant_revoke_roundtrip(admin):
+    """P4：权限二元——台账上设/撤管理员（platform-admin），落审计。"""
+    name = f"p4-user-{uuid.uuid4().hex[:5]}"
+    r = admin.post(f"{ADMIN_API}/roles",
+                   json={"username": name, "role": "platform-admin"}, timeout=15)
+    assert r.status_code == 200, r.text
+    ledger = admin.get(f"{ADMIN_API}/users", timeout=15).json()["users"]
+    row = next(u for u in ledger if u["username"] == name)
+    assert "platform-admin" in row["roles"]
+    r = admin.delete(f"{ADMIN_API}/roles",
+                     json={"username": name, "role": "platform-admin"}, timeout=15)
+    assert r.status_code == 200, r.text
+    ledger = admin.get(f"{ADMIN_API}/users", timeout=15).json()["users"]
+    row = next((u for u in ledger if u["username"] == name), None)
+    assert row is None or "platform-admin" not in row["roles"]
+    audit = admin.get(f"{ADMIN_API}/audit", timeout=15).json()["events"]
+    assert any(a["action"] == "permission_change" for a in audit)
+    # foundation/me 二元化：只剩 is_admin，没有 can_audit
+    r = admin.get(f"{ORIGIN}/services/platform/api/foundation/me", timeout=15)
+    assert r.status_code == 200
+    me = r.json()
+    assert me["is_admin"] is True
+    assert "can_audit" not in me and "can_preset" not in me
+
+
 def test_config_center_roundtrip(admin):
     r = admin.get(f"{ADMIN_API}/config", timeout=15)
     assert r.status_code == 200

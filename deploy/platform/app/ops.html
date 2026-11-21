@@ -79,20 +79,7 @@
  <h2>用户管理</h2>
  <p class="muted">账号名录由统一权限推送；这里汇总平台侧的用户视图：部门、岗位、角色、实例与活跃。账号增删在统一权限侧办理。</p>
  <table id="users"><thead><tr><th>登录名</th><th>姓名</th><th>部门</th><th>岗位</th>
-  <th>平台角色</th><th>实例</th><th>最近活跃</th></tr></thead><tbody></tbody></table>
-</section>
-
-<section id="sec-roles" hidden>
- <h2>角色与授权</h2>
- <p class="muted">身份归统一权限管（人是谁、在哪个部门）；这里是平台自己的授权——谁在平台里能干什么。</p>
- <table id="roles"><thead><tr><th>用户</th><th>角色</th><th>操作</th></tr></thead><tbody></tbody></table>
- <form id="f-role">
-  <div class="form-row">
-   <label>用户 <input name="username" placeholder="登录名" required></label>
-   <label>角色 <select name="role" id="f-role-kind"></select></label>
-   <button>授权</button>
-  </div>
- </form>
+  <th>平台角色</th><th>实例</th><th>最近活跃</th><th>操作</th></tr></thead><tbody></tbody></table>
 </section>
 
 <section id="sec-isc" hidden>
@@ -225,7 +212,6 @@ const NAV = [
   { t: '工作台', sec: 'sec-overview' },
   { g: '组织与人员' },
   { t: '用户管理', sec: 'sec-users' },
-  { t: '角色与授权', sec: 'sec-roles' },
   { t: 'ISC 同步', sec: 'sec-isc' },
   { g: '资产运营' },
   { t: '模型运营', sec: 'sec-models' },
@@ -277,21 +263,14 @@ async function load() {
   if (me.status === 200) $('#who').textContent = me.body.username;
   const fm = await api('/foundation/me');
   const flags = fm.status === 200 ? fm.body : {};
-  $('#sec-audit').hidden = !flags.can_audit;
-  $('#sec-users').hidden = !flags.is_admin;
-  $('#sec-roles').hidden = !flags.is_admin;
-  $('#sec-isc').hidden = !flags.is_admin;
-  $('#sec-instances').hidden = !flags.is_admin;
-  $('#sec-health').hidden = !flags.is_admin;
-  $('#sec-overview').hidden = !flags.is_admin;
-  $('#sec-models').hidden = !flags.is_admin;
-  $('#sec-tasks').hidden = !flags.is_admin;
-  $('#sec-ai').hidden = !flags.is_admin;
-  $('#sec-services').hidden = !flags.is_admin;
-  $('#sec-config').hidden = !flags.is_admin;
-  if (flags.can_audit) loadAudit();
+  // 权限二元：is_admin 之外没有别的档；非管理员整台不可见
+  for (const id of ['sec-audit', 'sec-users', 'sec-isc', 'sec-instances',
+                    'sec-health', 'sec-overview', 'sec-models', 'sec-tasks',
+                    'sec-ai', 'sec-services', 'sec-config'])
+    $('#' + id).hidden = !flags.is_admin;
   if (flags.is_admin) {
-    loadInstances(); loadRoles(); loadHealth(); loadConfig(); loadServices();
+    loadAudit();
+    loadInstances(); loadHealth(); loadConfig(); loadServices();
     loadOverview(); loadTiers(); loadTasks(); loadAi(); loadIsc(); loadUsers();
   }
   buildNav();
@@ -313,32 +292,13 @@ async function loadUsers() {
       `<span class="tag">${esc(ROLE_LABELS[x] || x)}</span>`).join('') ||
       '<span class="muted">—</span>'}</td>
     <td><span class="dot ${u.running ? 'up' : 'down'}"></span>${u.running ? '运行中' : '未启动'}</td>
-    <td class="muted">${fmt(u.last_activity) || '—'}</td></tr>`).join('')
-    || '<tr><td colspan="7" class="muted">还没有用户数据' +
+    <td class="muted">${fmt(u.last_activity) || '—'}</td>
+    <td>${(u.roles || []).includes('platform-admin')
+      ? `<button class="admin-revoke" data-u="${esc(u.username)}">撤销管理员</button>`
+      : `<button class="admin-grant" data-u="${esc(u.username)}">设为管理员</button>`}</td></tr>`).join('')
+    || '<tr><td colspan="8" class="muted">还没有用户数据' +
        `${r.body.idp ? '' : '（本地模式：登录过的账号会自动出现）'}</td></tr>`;
 }
-
-async function loadRoles() {
-  const r = await api('/admin/roles');
-  if (r.status !== 200) return note(false, '角色分配读取失败：' + JSON.stringify(r.body));
-  const kinds = r.body.kinds || [];
-  $('#f-role-kind').innerHTML = kinds.map(k =>
-    `<option value="${k}">${esc(ROLE_LABELS[k] || k)}</option>`).join('');
-  $('#roles tbody').innerHTML = r.body.roles.map(x => `<tr>
-    <td>${esc(x.username)}</td>
-    <td>${esc(ROLE_LABELS[x.role] || x.role)} <span class="muted">${esc(x.role)}</span></td>
-    <td><button class="role-del" data-u="${esc(x.username)}" data-r="${esc(x.role)}">收回</button></td></tr>`).join('')
-    || '<tr><td colspan="3" class="muted">还没有分配</td></tr>';
-}
-
-$('#f-role').onsubmit = async (e) => {
-  e.preventDefault();
-  const f = e.target;
-  const r = await api('/admin/roles', { method: 'POST', body: JSON.stringify({
-    username: f.username.value, role: f.role.value }) });
-  note(r.status === 200, r.status === 200 ? '已授权' : JSON.stringify(r.body));
-  if (r.status === 200) { f.reset(); loadRoles(); }
-};
 
 async function loadInstances() {
   const r = await api('/admin/instances');
@@ -421,11 +381,16 @@ $('#b-recycle').onclick = async () => {
 
 document.addEventListener('click', async (e) => {
   const b = e.target;
-  if (b.classList.contains('role-del')) {
-    const r = await api('/admin/roles', { method: 'DELETE',
-      body: JSON.stringify({ username: b.dataset.u, role: b.dataset.r }) });
-    note(r.status === 200, r.status === 200 ? '已收回' : JSON.stringify(r.body));
-    loadRoles();
+  if (b.classList.contains('admin-grant') || b.classList.contains('admin-revoke')) {
+    const grant = b.classList.contains('admin-grant');
+    const r = grant
+      ? await api('/admin/roles', { method: 'POST', body: JSON.stringify({
+          username: b.dataset.u, role: 'platform-admin' }) })
+      : await api('/admin/roles', { method: 'DELETE', body: JSON.stringify({
+          username: b.dataset.u, role: 'platform-admin' }) });
+    note(r.status === 200, r.status === 200
+      ? (grant ? '已设为管理员，对方刷新页面后生效' : '已撤销管理员') : JSON.stringify(r.body));
+    loadUsers();
   } else if (b.classList.contains('cfg-save')) {
     const input = document.querySelector(`.cfg-val[data-k="${b.dataset.k}"]`);
     const r = await api('/admin/config', { method: 'PUT',
