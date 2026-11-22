@@ -56,11 +56,8 @@ COPY dsh-official-bundles-shim/ \
 
 # 预装插件目录：start.sh 把每个子目录 add 进实例的 web profile
 COPY plugins /opt/dsh-plugins/
-# 督办插件的浏览器侧要打包（TanStack Table 等依赖打进 lib/client.js，
-# 见 plugins/dsh-web-supervision/build.mjs）；产物随镜像固定
-RUN cd /opt/dsh-plugins/dsh-web-supervision \
-    && npm install --no-audit --no-fund && npm run build \
-    && rm -rf node_modules
+# 场景插件（如 dsh-web-supervision）不在底座构建——底座镜像零场景。
+# 场景部署时把插件目录放进本上下文再 build（见各场景仓库 README）。
 RUN chmod +x /opt/dsh-web/start.sh /opt/dsh-web/browser-start.sh /opt/dsh-web/browser-stop.sh
 
 # 入口以 root 起跑：修卷权限 + Landlock 检查 + iptables 出网策略，

@@ -23,7 +23,7 @@ services:
       # 实例就绪等待预算（冷环境放大；测试两侧与 hub 同源）
       DSH_SPAWN_HTTP_TIMEOUT: ${DSH_SPAWN_HTTP_TIMEOUT:-180}
       DSH_LLM_GATEWAY_URL: ${DSH_LLM_GATEWAY_URL}
-      DSH_PLUGINS: ${DSH_PLUGINS-dsh-web-sample dsh-web-supervision dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model}
+      DSH_PLUGINS: ${DSH_PLUGINS-dsh-web-sample dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model}
       DSH_PLATFORM_API_TOKEN: ${DSH_PLATFORM_API_TOKEN}
       DSH_SUPERVISION_API_TOKEN: ${DSH_SUPERVISION_API_TOKEN}
       # auth_state（refresh_user 重认证用）加密密钥
@@ -124,9 +124,9 @@ services:
       DSH_PLATFORM_DB_DSN: postgresql+psycopg2://platform@platform-db:5432/platform
       DSH_PLATFORM_DB_PASSWORD: ${DSH_PLATFORM_DB_PASSWORD}
       DSH_NPM_REGISTRY: http://verdaccio:4873
-      # 服务接入表播种：supervision 是第一个注册户
-      DSH_SUPERVISION_URL: http://supervision:8000
-      DSH_SUPERVISION_API_TOKEN: ${DSH_SUPERVISION_API_TOKEN}
+      # 服务接入表播种（通用）：底座不认识任何场景名——场景仓库的
+      # compose 片段在这里登记自己，见 dsh-supervision/compose.yml
+      DSH_SEED_SERVICES: ${DSH_SEED_SERVICES:-}
       # ISC 统一权限：identity 分发 + 同步落地表的角色映射
       DSH_IDP: ${DSH_IDP:-}
       DSH_ISC_BASE: ${DSH_ISC_BASE:-}
@@ -152,32 +152,6 @@ services:
       retries: 30
     restart: unless-stopped
 
-  # 督办场景后端：与平台平级的独立服务。会话复用平台签发的
-  # cookie（同一 DSH_PLATFORM_SECRET）；表结构由平台侧 alembic 管。
-  supervision:
-    build: ./supervision
-    image: dsh-web-supervision-svc:local
-    environment:
-      JUPYTERHUB_API_URL: http://hub:8081/hub/api
-      DSH_PUBLIC_ORIGIN: ${DSH_PUBLIC_ORIGIN}
-      DSH_SUPERVISION_API_TOKEN: ${DSH_SUPERVISION_API_TOKEN}
-      DSH_PLATFORM_SECRET: ${DSH_PLATFORM_SECRET}
-      DSH_PLATFORM_DB_DSN: postgresql+psycopg2://platform@platform-db:5432/platform
-      DSH_PLATFORM_DB_PASSWORD: ${DSH_PLATFORM_DB_PASSWORD}
-      # 测试钩子（拨时间跑填报周期）：仅平台管理员可调；正式部署置空
-      DSH_SUPERVISION_TEST_HOOKS: ${DSH_SUPERVISION_TEST_HOOKS-}
-      # 填报质检：直接调模型网关（不经用户实例）
-      DSH_LLM_GATEWAY_URL: ${DSH_LLM_GATEWAY_URL}
-      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
-      DSH_PLATFORM_MODEL: ${DSH_PLATFORM_MODEL:-intranet-chat}
-    networks:
-      - internal
-    depends_on:
-      platform:
-        condition: service_healthy
-      hub:
-        condition: service_started
-    restart: unless-stopped
 
   # 模拟 ISC 统一权限：DSH_IDP=isc 联调用，顶替真 ISC。
   # 登录页在宿主机 9100（DSH_ISC_PUBLIC_BASE）；hub/platform

@@ -1,4 +1,4 @@
-"""平台后端：知识库、督办等共用服务的宿主。
+"""平台后端：场景服务的宿主与治理方（场景仓库经服务接入
 
 身份只认 JupyterHub 证明过的两种来源：
 - browser：浏览器完成 hub OAuth 后拿到的平台会话 cookie；
@@ -1430,14 +1430,13 @@ def _seed_internal_roles():
 
     conf = ConfigStore(engine)
     conf.ensure()
-    # 服务接入表：督办是第一个注册户，静态 env 令牌搬进表里
+    # 服务接入表播种（通用）：底座不认识任何场景名——场景仓库的
+    # compose 片段经 DSH_SEED_SERVICES（JSON：name/url/token）登记自己
     svc = ServiceStore(engine)
     svc.ensure()
-    svc.seed(
-        "supervision",
-        os.environ.get("DSH_SUPERVISION_URL", "http://supervision:8000"),
-        os.environ.get("DSH_SUPERVISION_API_TOKEN", ""),
-    )
+    for seed in json.loads(os.environ.get("DSH_SEED_SERVICES") or "[]"):
+        if seed.get("name") and seed.get("url"):
+            svc.seed(seed["name"], seed["url"], seed.get("token") or "")
     # agent 任务表 + 调度线程
     from app.foundation import TaskStore
 

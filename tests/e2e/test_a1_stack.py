@@ -214,7 +214,7 @@ def stack():
             "DSH_PRODUCT_NAME=测试品牌\n"
             "DSH_LLM_GATEWAY_URL=http://model-gateway:4000/v1\n"
             "DSH_PLATFORM_API_TOKEN=e2e-platform-token\n"
-            "DSH_SUPERVISION_API_TOKEN=e2e-supervision-token\n"
+
             "DSH_PLATFORM_SECRET=e2e-platform-secret\n"
             "DSH_PLATFORM_DB_PASSWORD=e2e-platform-db\n"
             "LITELLM_MASTER_KEY=sk-e2e-master\n"
@@ -236,12 +236,11 @@ def stack():
         # verdaccio/mock-isc 必须在册：实例放行名单解析它们，缺了
         # 实例启动就死在 getent（本地开发栈曾长期续命掩盖此断点）
         compose("up", "-d", "hub", "model-gateway", "litellm-db", "mock-llm",
-                "platform", "platform-db", "supervision", "verdaccio",
+                "platform", "platform-db", "verdaccio",
                 "mock-isc")
         wait_http(f"{ORIGIN}/hub/login", timeout=180)
         # 平台也要就绪：迁移+uvicorn 起慢，未就绪时代理回 502/503 而非 401
         wait_http(f"{ORIGIN}/services/platform/healthz", timeout=180)
-        wait_http(f"{ORIGIN}/services/supervision/healthz", timeout=180)
         # 测试会拉起大量临时用户实例，每个实例一个卷；记下基线，收尾只删
         # 本轮新增的，避免 e2e 跑完留一堆孤儿卷（基础设施卷 dsh-web_* 不在
         # 这个前缀下，不会误删）
