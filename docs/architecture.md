@@ -342,6 +342,7 @@ flowchart TB
 说明：
 
 - 唯一对同事暴露的入口是 `:8000`（hub 代理）；开发期另有 `:9100`（mock-isc 登录页）；verdaccio、platform、已接入的场景服务、数据库均不对外。
+- 会话边界：平台与全部场景服务共用一枚 `dsh-platform-session` cookie（平台 oauth_login 统一签发，同密钥同名，24h）。**hub 登出清这枚 cookie**——共享浏览器换人登录不留旧身份；不点登出则随 cookie 自然过期。
 - 场景服务的边界（底座/场景已拆库）：dsh-web-intranet = 底座内核（身份/审计/实例治理/模型/工具箱），**不含任何场景代码与测试**；场景仓库（如 dsh-supervision）自带服务+插件+e2e，经三件通用机制接入——服务接入注册表（场景在 DSH_SEED_SERVICES 自登记，hub 按注册表生成代理/放行/实例服务表 DSH_SERVICE_URLS）、插件进底座构建上下文或工具箱统一下发、headless 补位经 DSH_HEADLESS_INSERTS。会话 cookie 与平台共用（平台 oauth_login 签发，同密钥同名），登录跳转由场景的 oauth_login 转给平台。底座审计只审平台通道行为；场景的审批链/填报历史是场景自身业务数据，两向无管道。
 - 每个用户实例两张网卡：internal 通平台服务（iptables 放行 hub/verdaccio/网关/platform + 服务接入表注册的场景服务，名单随注册表自动下发，实例间隔离），egress 出站全放开。
 - 智能体浏览器 = 实例内 Chromium（Xvfb 显示 + x11vnc/websockify 画面 + Playwright MCP 驱动），人与智能体看同一块屏幕。按需拉起：`browser-gate.mjs` 占住门面端口 6080/9222/8931，MCP 探测只起 playwright-mcp，打开画面或首次浏览器调用才起全套（省 ~280MiB/实例）；无连接闲置 `DSH_BROWSER_IDLE_MS`（默认 15min，0=不回收）后自动停栈，playwright-mcp 常驻不受影响，再访问经 gate 重新拉起。
