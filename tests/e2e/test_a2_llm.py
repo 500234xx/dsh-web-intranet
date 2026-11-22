@@ -124,7 +124,10 @@ def test_models_listed_in_dsh_settings():
     resp = dsh_api(s, ADMIN)
     assert resp.status_code == 200
     text = resp.text
-    assert "intranet-chat" in text, f"模型列表里没有内网模型: {text[:500]}"
+    # 分档模型列表（O3 起）：实例展示三档，档位默认模型由网关侧
+    # 映射到真实上游（intranet-chat 是 e2e 栈的档位默认值）
+    for tier in ("dsh-deep", "dsh-std", "dsh-fast"):
+        assert tier in text, f"模型列表里没有档位 {tier}: {text[:500]}"
 
 
 def test_two_users_different_keys_at_upstream():
@@ -158,9 +161,13 @@ def test_two_users_different_keys_at_upstream():
 
 def _dsh_headless(username, prompt, timeout=300):
     """在实例容器里用真实 DSH 跑一次任务（dsh headless），
-    走与 web 同一套 home + 管理员补丁 → 虚拟密钥 → 网关 → 上游。"""
+    走与 web 同一套 home + 管理员补丁 → 虚拟密钥 → 网关 → 上游。
+
+    以 dsh 用户跑：root exec 的 HOME=/root，会话会落 /root/.dsh，
+    卷持久断言（A6）与用户可见路径都对不上。"""
     r = subprocess.run(
-        ["docker", "exec", f"dsh-web-{username}", "dsh", "headless",
+        ["docker", "exec", "--user", "dsh", f"dsh-web-{username}",
+         "dsh", "headless",
          "--patch", "/tmp/dsh-headless.patch.yml", prompt],
         capture_output=True, text=True, timeout=timeout,
     )

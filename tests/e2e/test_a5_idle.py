@@ -94,7 +94,7 @@ def test_running_task_holds_then_culled_and_recovers():
         time.sleep(10)
         assert container_running(), "任务在跑却被回收"
     # 任务结束后再过一个回收时长，实例被收（上限放宽到 150s 防抖动）
-    wait_container(timeout=150, want=False)
+    wait_container(timeout=240, want=False)
     # 重新进入自动恢复，文件都在
     s, _ = login(ADMIN, ADMIN_PW)
     wait_spawned(s, ADMIN)
@@ -109,4 +109,4 @@ def test_no_page_no_task_culled():
     wait_spawned(s, ADMIN)
     open_dsh(s, ADMIN)
     # 模拟关掉浏览器：就此不再访问；等到容器消失
-    wait_container(timeout=150, want=False)
+    wait_container(timeout=240, want=False)

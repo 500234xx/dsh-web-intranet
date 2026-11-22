@@ -67,8 +67,21 @@ def wait_http(url, timeout=120, expect=200):
 
 
 def login(username, password, expect_ok=True):
-    """走真实登录表单（含 _xsrf），返回带会话 cookie 的 Session。"""
+    """走真实登录表单（含 _xsrf），返回带会话 cookie 的 Session。
+
+    GET 自动重试 502/503/504：hub 的 /services/* 代理在高并发容器
+    churn 下偶发 ECONNRESET/socket hang up（平台本身全程健康，
+    历史全套里 s2/s9/s19 的单发 GET 撞上过）。GET 重试无副作用；
+    POST 不重试，写路径保持单发。"""
     s = requests.Session()
+    retry = requests.adapters.Retry(
+        total=3, backoff_factor=1,
+        status_forcelist=(502, 503, 504),
+        allowed_methods=frozenset(["GET"]),
+    )
+    adapter = requests.adapters.HTTPAdapter(max_retries=retry)
+    s.mount("http://", adapter)
+    s.mount("https://", adapter)
     r = s.get(f"{ORIGIN}/hub/login", timeout=30)
     m = re.search(r'name="_xsrf"[^>]*value="([^"]+)"', r.text) or \
         re.search(r'value="([^"]+)"[^>]*name="_xsrf"', r.text)
