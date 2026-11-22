@@ -114,6 +114,7 @@ def register_foundation(
             return _json_error(401, "login required")
         if "platform-admin" not in roles_of(name):
             return _json_error(403, "forbidden")
+        actor = (request.query_params.get("actor") or "").strip()
         try:
             limit = int(request.query_params.get("limit", "200"))
         except ValueError:
@@ -124,6 +125,9 @@ def register_foundation(
             events = [e for e in events if e["action"] in _USER_ACTIONS]
         elif category == "admin":
             events = [e for e in events if e["action"] not in _USER_ACTIONS]
+        if actor:
+            # 按用户看时间线（P5）：该用户在平台通道上的全量行为流水
+            events = [e for e in events if e.get("actor") == actor]
         return {"events": events}
 
     async def post_idp_sync(request: Request):
