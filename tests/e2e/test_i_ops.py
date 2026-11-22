@@ -224,3 +224,40 @@ def test_instance_market_needs_instance_token(admin):
     s.cookies.clear()
     r = s.get(f"{API}/instance/market", timeout=15)
     assert r.status_code in (401, 403)
+
+
+def test_audit_actor_timeline(admin):
+    """P5：按用户看时间线——actor 过滤生效；台账带名录状态行数据。"""
+    # 先有素材：登录动作必然有 admin 的记录
+    r = admin.get(f"{ADMIN_API}/audit?actor=admin&limit=200", timeout=15)
+    assert r.status_code == 200, r.text
+    events = r.json()["events"]
+    assert events, "admin 应至少有登录动作记录"
+    assert all(e["actor"] == "admin" for e in events)
+    # 不存在的人：空时间线而不是全量
+    r = admin.get(f"{ADMIN_API}/audit?actor=no-such-person", timeout=15)
+    assert r.status_code == 200
+    assert r.json()["events"] == []
+    # 过滤与分类可叠加
+    r = admin.get(
+        f"{ADMIN_API}/audit?actor=admin&category=user&limit=200", timeout=15)
+    assert r.status_code == 200
+    assert all(e["action"] in
+               ("login", "logout", "command", "fetch_url", "file_write",
+                "browser_url", "instance_start")
+               for e in r.json()["events"])
+
+
+def test_users_ledger_source_line(admin):
+    """P5：台账响应带名录状态（最近同步走审计流水 + 人数）。"""
+    admin.post(f"{API}/idp/sync", json={
+        "op": "syncUser",
+        "records": [{"USER_ID": "e2e-isc-src", "LOGIN_NAME": "e2e-src-user",
+                     "REAL_NAME": "状态行用户",
+                     "UPDATE_DATE": "2026-01-02 00:00:00"}]}, timeout=15)
+    r = admin.get(f"{ADMIN_API}/users", timeout=15)
+    assert r.status_code == 200
+    sync = r.json()["idp_sync"]
+    assert isinstance(sync["count"], int) and sync["count"] >= 1
+    # 刚才的 syncUser 在审计流水里留了 isc_syncUser 事件
+    assert sync["last"], "最近同步时间没从审计流水取到"
