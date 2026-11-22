@@ -1,0 +1,26 @@
+{
+  "name": "dsh-web-browser-sidebar",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "host.js",
+  "exports": {
+    ".": "./host.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json",
+    "./locale/*": "./locale/*"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
+    },
+    "title": "浏览器面板"
+  },
+  "description": "右侧栏浏览器页签：地址栏网址经实例内 Chromium 的 view.html 呈现"
+}

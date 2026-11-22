@@ -11,10 +11,28 @@ _SEMVER = re.compile(
 _NAME = re.compile(r"^(?:@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*$")
 
 
+def _installable(versions: dict) -> bool:
+    """可选安装单元：任一版本带 dsh.kind 或 dsh.bundle.patch。"""
+    for meta in (versions or {}).values():
+        if not isinstance(meta, dict):
+            continue
+        dsh = meta.get("dsh") if isinstance(meta.get("dsh"), dict) else {}
+        if dsh.get("kind") or (dsh.get("bundle") or {}).get("patch"):
+            return True
+    return False
+
+
 def _display(document: dict, versions: dict) -> tuple:
-    """包上的 dsh.title 作为发现页标题，description 作为简介。"""
+    """包上的 dsh.title 作为发现页标题，description 作为简介。
+
+    一并读出统一市场的 `dsh.kind`（plugin/skill/mcp/suite，缺省 plugin）、
+    mcp 包的 `dsh.mcp` 连接规格，以及打包期注入的 `dsh.market`
+    详情展示元数据（本地化标题、组件清单、icon、preview）。"""
     title = ""
     description = document.get("description") if isinstance(document.get("description"), str) else ""
+    kind = "plugin"
+    mcp = None
+    detail = None
     for meta in versions.values():
         if not isinstance(meta, dict):
             continue
@@ -25,7 +43,23 @@ def _display(document: dict, versions: dict) -> tuple:
         described = meta.get("description")
         if isinstance(described, str) and described.strip():
             description = described.strip()
-    return title, description.strip() if isinstance(description, str) else ""
+        k = dsh.get("kind")
+        if isinstance(k, str) and k in ("plugin", "skill", "mcp", "suite"):
+            kind = k
+        spec = dsh.get("mcp")
+        if isinstance(spec, dict) and spec:
+            mcp = spec
+        market = dsh.get("market")
+        if isinstance(market, dict) and market:
+            detail = market
+            # 打包期富化的本地化标题优先于裸包名
+            if isinstance(market.get("title"), str) and market["title"].strip():
+                title = market["title"].strip()
+            if isinstance(market.get("description"), str) \
+                    and market["description"].strip():
+                description = market["description"].strip()
+    return (title, description.strip() if isinstance(description, str) else "",
+            kind, mcp, detail)
 
 
 def _timestamp(value) -> int:
@@ -71,17 +105,30 @@ def build_market_index(documents: list, registry: str) -> dict:
             entries.append(entry)
         if not entries:
             continue
-        title, description = _display(document, versions)
-        plugins.append({
+        title, description, kind, mcp, detail = _display(document, versions)
+        # 市场只放可选安装单元：dsh.kind（技能/MCP/套件）或
+        # dsh.bundle.patch（bundle 标记）至少要有一个；
+        # 两个都没有的是闭包依赖库（zod、dsh-util-values 这类
+        # 基础件），随安装自带来，不该出现在发现页
+        if not _installable(versions):
+            continue
+        item = {
             "name": name,
             "title": title or name,
             "description": description or name,
+            "kind": kind,
             "versions": entries,
-        })
+        }
+        if mcp:
+            item["mcp"] = mcp
+        if detail:
+            item["detail"] = detail
+        plugins.append(item)
     plugins.sort(key=lambda item: item["name"])
     return {
         "format": 1,
-        "title": "内网插件",
-        "description": "内网 npm 源里可以安装的插件",
+        "title": "内网市场",
+        "description": "内网 npm 源里可以安装的插件、技能与 MCP 服务",
+        "kinds": ["plugin", "skill", "mcp", "suite"],
         "plugins": plugins,
     }

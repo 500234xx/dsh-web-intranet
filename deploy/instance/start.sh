@@ -101,10 +101,6 @@ for u in urls.values():
         chmod o+x /root /root/.cache /root/.cache/ms-playwright 2>/dev/null || true
     fi
 
-    python3 /opt/dsh-web/patch-sidebar-browser.py || true
-    python3 /opt/dsh-web/patch-plugin-catalog.py || true
-    python3 /opt/dsh-web/patch-entry-menu.py || true
-
     echo "[dsh-web] root 初始化完成，降权到 dsh 用户"
     # setpriv exec 换进程：root 不会像 su 那样作为父进程常驻
     exec setpriv --reuid=dsh --regid=dsh --init-groups "$0" --as-user
@@ -121,6 +117,10 @@ mkdir -p "$DSH_HOME"
 # 这个开关只让安装落到 profile 根上，不改变包的来源。
 touch "$HOME/.npmrc"
 grep -q '^ignore-workspace-root-check=' "$HOME/.npmrc" || echo 'ignore-workspace-root-check=true' >> "$HOME/.npmrc"
+# pnpm 默认源钉到内网 registry：插件页「安装源」里 pnpm 默认那一档
+# 与不带 --registry 的安装都走它，公网源只剩手填且连不通。
+DSH_NPM_REGISTRY="${DSH_NPM_REGISTRY:-http://verdaccio:4873}"
+grep -q '^registry=' "$HOME/.npmrc" || echo "registry=$DSH_NPM_REGISTRY" >> "$HOME/.npmrc"
 
 # JupyterHub/DockerSpawner 注入：JUPYTERHUB_SERVICE_PREFIX = /user/<用户名>/
 PREFIX="${JUPYTERHUB_SERVICE_PREFIX:-/}"
@@ -137,9 +137,9 @@ echo "[dsh-web] public-url: ${PUBLIC_URL} (authority: ${AUTHORITY})"
 # 裁剪规则在 admin-patch.mjs：只关闭必须使用互联网的能力。
 node /opt/dsh-web/admin-patch.mjs
 
-# 侧栏右栏「浏览器」页签是原生面板（patch-sidebar-browser.py 已把它的
-# iframe 指向实例里那一个 Chromium 的 noVNC 画面），会话里直接可用，
-# 不需要再挂自研面板插件。
+# 侧栏右栏「浏览器」页签由 dsh-web-browser-sidebar 提供（顶替上游
+# ui-sidebar-browser）：iframe 固定指向实例里那一个 Chromium 的
+# view.html 画面，地址栏网址经它呈现，会话里直接可用。
 
 # 0.4 按公司、部门、层级或名单再装插件。平台不可达时不挡启动。
 if [ -n "${JUPYTERHUB_API_TOKEN:-}" ] && [ -n "${DSH_PLATFORM_URL:-}" ]; then

@@ -59,10 +59,11 @@ def test_patch_keeps_local_capabilities_and_drops_branding(tmp_path):
         "schedule",
         "ui-schedule",
         "ui-plugin-manager",
-        "entry-customization",
         "message-feedback",
-        "ui-brand-official",
         "web-fetch-http",
+        # remote.* 服务桥：禁了 web 客户端整条起不来，必须保留
+        "api-remotes",
+        "remote-access",
     ):
         assert restored not in disabled
     inserted = [
@@ -71,13 +72,21 @@ def test_patch_keeps_local_capabilities_and_drops_branding(tmp_path):
         if "insert" in item
         for row in item["insert"]
     ]
-    sidebar = next(item for item in patch if item.get("id") == "ui-sidebar-browser")
-    assert sidebar.get("disabled") is False
+    # 一对一替换：上游 UI/服务条目禁用，由 dsh-web-* 插件顶替
+    for replaced in (
+        "ui-plugin-market",
+        "ui-sidebar-browser",
+        "entry-customization",
+        "agent-default-model",
+        "ui-settings-models",
+        "ui-brand-official",
+    ):
+        assert replaced in disabled, replaced
     # 产品名插件在配置中心化后回归：读平台下发的 product_name
     assert "dsh-web-branding" in inserted
     assert "dsh-web-mcp" in inserted
     assert "plugin-market" in inserted
-    assert "ui-plugin-market" in inserted
+    assert "ui-plugin-market" not in inserted
     assert all(
         item.get("config", {}).get("servers") != {}
         for item in patch

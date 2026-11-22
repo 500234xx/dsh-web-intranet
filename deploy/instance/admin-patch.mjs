@@ -27,10 +27,13 @@ try {
 } catch {
   platformConfig = {};
 }
-// branding 等实例内插件按这个文件读产品名
+// branding 等实例内插件按这个文件读产品名。
+// model_tiers 是档位→池模型的运营映射，实例只见档位名不见映射，
+// 留在平台侧不下发。
+const { model_tiers: _dropTiers, ...instanceConfig } = platformConfig;
 fs.writeFileSync(
   "/tmp/dsh-platform-config.json",
-  `${JSON.stringify(platformConfig)}\n`,
+  `${JSON.stringify(instanceConfig)}\n`,
 );
 
 let models;
@@ -82,16 +85,22 @@ const platformManaged = [
   "ui-open-in-app",              // 跳桌面端
   "ui-message-feedback",         // 云端反馈通道（平台审计已有 action_log）
   "ui-brand-official",           // 官方品牌位 → 我们自己的 branding 补丁
-  "client-product-analytics",    // 产品埋点
-  "anonymous-user-id",           // 遥测身份
-  "api-remote-access",           // 实例对外暴露
-  "api-remotes",
+  "product-analytics",           // 产品埋点（真实条目 id；不要写成 client-product-analytics）
+  // api-remotes 不能禁——它是 web 客户端 remote.* 服务桥的提供者，禁了整个 UI 起不来；
+  // remote-access 同理保留（对外暴露在 web profile 由别层控制，禁了曾致连接断开）。
+  // 以下条目只存在于桌面 profile，web 树里没有，禁用是空操作，
+  // 留在清单防上游以后把它们加进 web bundle：
   "experimental-liveshare",      // 会话共享链接 → 内网不该有
   "ui-plugin-recommendations",   // 公网生态推荐
   "plugin-recommendations",
   "ui-creation-recommendations",
   "experimental-cot-translation-bundle",
   "experimental-ralph-bundle",
+  "ui-plugin-market",            // 发现页 → dsh-web-market 统一市场顶替
+  "ui-sidebar-browser",          // 侧栏浏览器 → dsh-web-browser-sidebar 顶替
+  "entry-customization",         // 「更多」菜单 → dsh-web-entry-menu 顶替
+                                 // （真实条目 id；ui-entry-customization 是包名不是条目）
+  "agent-default-model",         // 默认模型服务 → dsh-web-default-model 顶替
 ];
 
 const adminPatch = [
@@ -113,17 +122,6 @@ const adminPatch = [
       },
     },
   },
-  {
-    id: "agent-default-model",
-    config: {
-      provider: "intranet",
-      model:
-        platformConfig.default_model &&
-        models.some((m) => m.id === platformConfig.default_model)
-          ? platformConfig.default_model
-          : models[0].id,
-    },
-  },
   ...internetOnly.map((id) => ({ id, disabled: true })),
   ...platformManaged.map((id) => ({ id, disabled: true })),
   {
@@ -133,7 +131,18 @@ const adminPatch = [
         platformConfig.welcome_notice_version || "2026-09-28.1",
     },
   },
-  { id: "ui-sidebar-browser", disabled: false },
+  {
+    // 安装源收敛到内网：备用源名单清空（默认 npmmirror），
+    // pnpm 默认源由实例 .npmrc 钉成 DSH_NPM_REGISTRY——
+    // 「添加插件」的安装源选项只剩内网源一档，手填公网也连不通。
+    id: "plugin-manager",
+    config: { fallbackRegistries: [] },
+  },
+  {
+    // npm/npmmirror 公网探测关掉：内网探测必超时，还拖慢对话框。
+    id: "ui-plugin-manager",
+    config: { registryProbeEnabled: false },
+  },
   {
     insert: [
       { id: "dsh-web-activity", name: "/opt/dsh-web/dsh-web-activity.mjs" },
@@ -141,11 +150,9 @@ const adminPatch = [
       { id: "dsh-web-mcp", name: "/opt/dsh-web/dsh-web-mcp.mjs" },
       { id: "dsh-web-branding", name: "/opt/dsh-web/dsh-web-branding.mjs" },
       // DSH 自带的自定义插件索引。发现页用它，不另写市场界面。
+      // plugin-market 宿主保留：它给 agent 提供市场搜索工具；
+      // 发现页 UI 由 dsh-web-market 顶替（platformManaged 里禁用）。
       { id: "plugin-market", name: "@deepseek-ai/dsh-plugin-market" },
-      {
-        id: "ui-plugin-market",
-        name: "@deepseek-ai/dsh-client-ui-plugin-market",
-      },
     ],
   },
 ];

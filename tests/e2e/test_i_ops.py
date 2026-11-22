@@ -1,0 +1,183 @@
+"""#92 运营后台 + 统一市场端点验收（全走 /services/platform 真实代理）。
+
+- 工作台 /api/admin/overview：实例/任务/健康/审计聚合
+- 模型分档 /api/admin/model-tiers：档位清单+映射，POST 热改进配置中心+审计
+- AI 调用日志 /api/admin/ai-usage：按人/按模型聚合
+- ISC 同步 /api/admin/isc-sync：落地表存量 + 同步事件
+- 用户台账 /api/admin/users：ISC 名录 + hub 活跃 + 平台角色汇总
+- 统一市场 /api/market/*：浏览器会话记账/移除；实例通道取履约清单
+"""
+
+import pytest
+
+from test_a1_stack import ADMIN, ADMIN_PW, ORIGIN, compose, login, stack
+from test_g_ops import ADMIN_API, PLATFORM_LOGIN
+
+API = f"{ORIGIN}/services/platform/api"
+GATEWAY = "http://model-gateway:4000"
+MASTER = "sk-e2e-master"
+
+
+def gw(path, body=None, timeout=90):
+    """在 hub 容器里（internal 网）调网关管理 API；网关重建期间重试。"""
+    import time
+    script = (
+        "import json,urllib.request;"
+        f"req=urllib.request.Request('{GATEWAY}{path}',"
+        f"data=json.dumps({body!r}).encode() if {body is not None} else None,"
+        f"headers={{'Authorization':'Bearer {MASTER}',"
+        f"'Content-Type':'application/json'}});"
+        "print(urllib.request.urlopen(req,timeout=30).read().decode())"
+    )
+    deadline = time.time() + timeout
+    last = None
+    while time.time() < deadline:
+        r = compose("exec", "-T", "hub", "python", "-c", script,
+                    check=False)
+        if r.returncode == 0:
+            return r.stdout
+        last = r.stderr or r.stdout
+        time.sleep(3)
+    raise RuntimeError(f"网关管理 API {path} 超时不通: {last}")
+
+
+@pytest.fixture(scope="module")
+def admin(stack):  # noqa: F811
+    sa, _ = login(ADMIN, ADMIN_PW)
+    r = sa.get(PLATFORM_LOGIN, timeout=30, allow_redirects=True)
+    assert r.status_code != 401, f"平台会话没拿到: {r.status_code} {r.url}"
+    return sa
+
+
+def test_overview_shape(admin):
+    r = admin.get(f"{ADMIN_API}/overview", timeout=20)
+    assert r.status_code == 200
+    b = r.json()
+    assert b["users_total"] >= 1
+    for key in ("instances_running", "tasks_today", "tasks_failed",
+                "last_runs", "unhealthy", "ops_last"):
+        assert key in b, key
+
+
+def test_model_tiers_roundtrip(admin):
+    r = admin.get(f"{ADMIN_API}/model-tiers", timeout=15)
+    assert r.status_code == 200
+    b = r.json()
+    tier_ids = {t["id"] for t in b["tiers"]}
+    assert {"dsh-deep", "dsh-std", "dsh-fast"} <= tier_ids
+    pool_ids = {p["id"] for p in b["pool"]}
+    assert "intranet-chat" in pool_ids
+    assert "dsh-fast" in b["live"] or "intranet-chat" in b["live"]
+    # 热改一档 → 配置中心 + 审计留痕；改回原样收尾
+    r = admin.post(f"{ADMIN_API}/model-tiers",
+                   json={"tier": "dsh-fast", "pool": "intranet-chat"},
+                   timeout=20)
+    assert r.status_code == 200 and r.json()["ok"], r.text
+    again = admin.get(f"{ADMIN_API}/model-tiers", timeout=15).json()
+    assert again["mapping"]["dsh-fast"] == "intranet-chat"
+    audit = admin.get(f"{ADMIN_API}/audit", timeout=15).json()
+    assert any(a["action"] == "model_tier" and a.get("target") == "dsh-fast"
+               for a in audit["events"])
+
+
+def test_model_tier_single_deployment(admin):
+    """改档后每档在 litellm 只能有一条部署——同名两条会被负载均摊，
+    新映射看似生效实际请求仍打旧池。再断言部署真指向所选池。"""
+    import json
+
+    r = admin.post(f"{ADMIN_API}/model-tiers",
+                   json={"tier": "dsh-std", "pool": "intranet-chat"},
+                   timeout=20)
+    assert r.status_code == 200 and r.json()["ok"], r.text
+    info = json.loads(gw("/model/info"))
+    for tier in ("dsh-deep", "dsh-std", "dsh-fast"):
+        same = [d for d in info["data"] if d.get("model_name") == tier]
+        assert len(same) == 1, \
+            f"{tier} 有 {len(same)} 条部署: {[d.get('model_info') for d in same]}"
+    dep = next(d for d in info["data"] if d.get("model_name") == "dsh-std")
+    assert dep["litellm_params"]["model"] == "openai/fake-chat", \
+        dep["litellm_params"]
+
+
+def test_ai_usage_shape(admin):
+    r = admin.get(f"{ADMIN_API}/ai-usage", timeout=20)
+    assert r.status_code == 200
+    b = r.json()
+    for key in ("by_user", "by_model", "recent"):
+        assert key in b, key
+
+
+def test_isc_sync_shape(admin):
+    # 先推一条 syncUser 让落地表有存量——干净栈上 isc_users 是空的
+    r = admin.post(f"{API}/idp/sync", json={
+        "op": "syncUser",
+        "records": [{"USER_ID": "e2e-isc-1", "LOGIN_NAME": "e2e-isc-user",
+                     "REAL_NAME": "E2E ISC 用户",
+                     "UPDATE_DATE": "2026-01-01 00:00:00"}]}, timeout=15)
+    assert r.status_code == 200 and r.json().get("ok"), r.text
+    r = admin.get(f"{ADMIN_API}/isc-sync", timeout=15)
+    assert r.status_code == 200
+    b = r.json()
+    assert b["tables"]["isc_users"] >= 1
+    for tbl in ("isc_bizorgs", "isc_bizroles", "isc_bizrolegroups",
+                "isc_bizorgroles", "isc_user_bizroles",
+                "isc_user_bizorgroles"):
+        assert isinstance(b["tables"].get(tbl), int), \
+            f"{tbl} 不在 isc-sync 返回里: {b['tables']}"
+    assert "events" in b
+
+
+def test_users_ledger_shape(admin):
+    # 先推一条 syncUser 让名录有数据；台账把 ISC 名录、hub 活跃、角色汇成一表
+    r = admin.post(f"{API}/idp/sync", json={
+        "op": "syncUser",
+        "records": [{"USER_ID": "e2e-isc-9", "LOGIN_NAME": "e2e-ledger-user",
+                     "REAL_NAME": "台账用户", "POSITION_NAME": "专员",
+                     "UPDATE_DATE": "2026-01-02 00:00:00"}]}, timeout=15)
+    assert r.status_code == 200 and r.json().get("ok"), r.text
+    r = admin.get(f"{ADMIN_API}/users", timeout=15)
+    assert r.status_code == 200
+    b = r.json()
+    assert "idp" in b and isinstance(b["users"], list)
+    row = next((u for u in b["users"] if u["username"] == "e2e-ledger-user"), None)
+    assert row, b["users"]
+    assert row["real_name"] == "台账用户"
+    assert row["position"] == "专员"
+    assert isinstance(row["dept"], str) and isinstance(row["roles"], list)
+    # hub 注册账号兜底出现——本地模式下名录空，至少登录过的人要在
+    assert any(u["username"] == "admin" for u in b["users"])
+
+
+def test_market_install_roundtrip(admin):
+    # 安装登记 → mine 出现 → 实例清单带规格 → 移除后消失
+    spec = {"version": "0.1.0", "registry": "http://verdaccio:4873"}
+    r = admin.post(f"{API}/market/install",
+                   json={"kind": "skill", "item": "e2e-skill-pkg", "spec": spec},
+                   timeout=15)
+    assert r.status_code == 200 and r.json()["ok"], r.text
+    mine = admin.get(f"{API}/market/mine", timeout=15).json()["items"]
+    row = next((i for i in mine if i["item"] == "e2e-skill-pkg"), None)
+    assert row and row["kind"] == "skill"
+    r = admin.delete(f"{API}/market/install",
+                     json={"kind": "skill", "item": "e2e-skill-pkg"},
+                     timeout=15)
+    assert r.status_code == 200
+    mine = admin.get(f"{API}/market/mine", timeout=15).json()["items"]
+    assert all(i["item"] != "e2e-skill-pkg" for i in mine)
+
+
+def test_market_install_bad_kind_rejected(admin):
+    r = admin.post(f"{API}/market/install",
+                   json={"kind": "plugin", "item": "x"}, timeout=15)
+    assert r.status_code == 400
+
+
+def test_instance_market_needs_instance_token(admin):
+    # 浏览器会话拿不到履约通道
+    r = admin.get(f"{API}/instance/market", timeout=15)
+    assert r.status_code == 403
+    # 无凭据同样拒
+    s, _ = login(ADMIN, ADMIN_PW)
+    s.cookies.clear()
+    r = s.get(f"{API}/instance/market", timeout=15)
+    assert r.status_code in (401, 403)

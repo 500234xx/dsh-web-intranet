@@ -30,20 +30,36 @@ except ValueError as e:
 if not isinstance(models, list) or not models:
     sys.exit("LLM_MODELS 必须是非空 JSON 数组（[{id, upstream, ...}]）")
 entries = []
+pool = {}
 for m in models:
     if not isinstance(m, dict) or not m.get("id") or not m.get("upstream"):
         sys.exit(f"LLM_MODELS 条目缺 id/upstream: {m!r}")
+    pool[m["id"]] = m
+
+
+def params_for(upstream):
     # openai/<id> 走 OpenAI 兼容协议；上游可以是任意 OpenAI 兼容服务
-    params = {
-        "model": f"openai/{m['upstream']}",
+    p = {
+        "model": f"openai/{upstream}",
         "api_base": "os.environ/LLM_UPSTREAM_BASE_URL",
         "api_key": "os.environ/LLM_UPSTREAM_API_KEY",
     }
     # 部分上游要求额外请求头（如 OpenCode Go 的 x-opencode-session）
     extra = os.environ.get("LLM_UPSTREAM_EXTRA_HEADERS")
     if extra:
-        params["extra_headers"] = json.loads(extra)
-    entries.append({"model_name": m["id"], "litellm_params": params})
+        p["extra_headers"] = json.loads(extra)
+    return p
+
+
+# 池模型按原名注册：运营后台测试与用量日志认原名
+for m in models:
+    entries.append(
+        {"model_name": m["id"], "litellm_params": params_for(m["upstream"])})
+
+# 档位部署不进 config：它们由 platform 经 litellm 管理 API
+# 落 DB（STORE_MODEL_IN_DB），运营改档和启动重放都走同一条
+# delete+new 通道。若 config 里也写档位，同名会有两条部署
+# 被负载均摊，改档看似生效实际请求仍打旧池。
 
 config = {
     "model_list": entries,

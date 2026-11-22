@@ -80,8 +80,12 @@ def login(username, password, expect_ok=True):
     return s, r
 
 
-def wait_spawned(s, username, timeout=240):
+def wait_spawned(s, username, timeout=None):
     """容器被拉起且 standaloneproxy 就绪（DSH 页面可取）。"""
+    # 预算跟 hub 的 DSH_SPAWN_HTTP_TIMEOUT 同源（加轮询余量）：
+    # hub 等不到会连容器一起回收，测试再等也等不到
+    if timeout is None:
+        timeout = int(os.environ.get("DSH_SPAWN_HTTP_TIMEOUT", "180")) + 60
     # 浏览器里这一步由 spawn-pending 页的 JS 发起，requests 要显式触发
     xsrf = next((c.value for c in s.cookies if c.name == "_xsrf" and c.path == "/hub/"), "")
     s.post(f"{ORIGIN}/hub/api/users/{username}/servers/",
@@ -96,8 +100,10 @@ def wait_spawned(s, username, timeout=240):
     raise AssertionError(f"{username} 的容器没起来")
 
 
-def open_dsh(s, username, timeout=300):
+def open_dsh(s, username, timeout=None):
     """访问 /user/<name>/，跟随 spawn-pending/oauth 跳转，直到拿到 DSH 页面。"""
+    if timeout is None:
+        timeout = int(os.environ.get("DSH_SPAWN_HTTP_TIMEOUT", "180")) + 120
     deadline = time.time() + timeout
     last = ""
     while time.time() < deadline:
@@ -153,6 +159,9 @@ def stack():
             "DSH_INSTANCE_IMAGE=dsh-web-instance:0.2.2-rc.2\n"
             # 故意用非默认值：测试断言绑这些值，证明上限真从部署配置传入
             "DSH_INSTANCE_CPU_LIMIT=1.5\nDSH_INSTANCE_MEM_LIMIT=3g\n"
+            # CI 冷机上实例应用就绪远慢于真机（A9 实测 20 并发 180s 够用），
+            # 给测试栈放大等待预算；hub 与测试两侧同源
+            "DSH_SPAWN_HTTP_TIMEOUT=600\n"
             "DSH_LLM_GATEWAY_URL=http://model-gateway:4000/v1\n"
             "DSH_PLATFORM_API_TOKEN=e2e-platform-token\n"
             "DSH_SUPERVISION_API_TOKEN=e2e-supervision-token\n"
@@ -165,6 +174,11 @@ def stack():
             "LLM_UPSTREAM_API_KEY=fake-upstream-key-for-tests\n"
             'LLM_MODELS=[{"id":"intranet-chat","name":"内网对话模型",'
             '"upstream":"fake-chat","contextWindow":200000}]\n'
+            'DSH_MODEL_TIERS=[{"id":"dsh-deep","name":"深思",'
+            '"default":"intranet-chat","contextWindow":200000},'
+            '{"id":"dsh-std","name":"标准","default":"intranet-chat",'
+            '"contextWindow":200000},{"id":"dsh-fast","name":"疾速",'
+            '"default":"intranet-chat","contextWindow":200000}]\n'
             # 测试栈开 _cycle/_seed 钩子（生产不设；S3+ 用例拨期/补种）
             "DSH_SUPERVISION_TEST_HOOKS=1\n"
         )
@@ -190,7 +204,11 @@ def stack():
             new_vols = set(docker(
                 "volume", "ls", "-q", "--filter", "name=dsh-web-").split()) - vols_before
             if new_vols:
-                docker("volume", "rm", "-f", *sorted(new_vols))
+                # 还挂在使用中的卷（实例在跑）删不动是正常收尾态，跳过即可；
+                # 之前 check=True 会把整场会话标成 error——测试全过也炸红
+                subprocess.run(
+                    ["docker", "volume", "rm", "-f", *sorted(new_vols)],
+                    capture_output=True, text=True)
     # 留下现场供人工查；人工清理用 docker compose down -v && docker volume rm ...
 
 

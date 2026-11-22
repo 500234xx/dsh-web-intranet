@@ -2,12 +2,45 @@
 
 内网智能体平台的四张架构图：业务、应用、数据、技术。与 `docs/foundation.md` 的地基决策配套阅读。
 
+## 使用视角（两个面）
+
+同事只碰两个面：**运营台**（管理面）和**自己的 DSH 实例**（用户面）。其余全是内部实现。
+
+```mermaid
+flowchart LR
+    subgraph ADMIN["管理面 —— 运营台（platform-admin 可进）"]
+        O1["总览与回收<br/>实例/活跃/任务/健康，一键回收"]
+        O2["模型分档<br/>档位→池映射，litellm 热改"]
+        O3["任务与钩子<br/>agent_tasks + webhook"]
+        O4["AI 用量<br/>litellm 调用日志"]
+        O5["ISC 同步<br/>推送记录与状态"]
+        O6["角色与授权<br/>platform-admin/presets/audit"]
+        O7["市场货源<br/>market-sync 发 verdaccio"]
+    end
+    subgraph USER["用户面 —— 自己的 DSH 实例 /user/&lt;名&gt;/"]
+        W1["工作区<br/>对话/文件/终端/任务"]
+        W2["插件页<br/>已装列表（官方目录已裁）"]
+        W3["市场「发现」页<br/>插件/套件/技能/MCP 卡片+详情"]
+        W4["添加插件<br/>.tgz 上传（唯一形态）"]
+        W5["浏览器<br/>人看画面，智能体操作"]
+        W6["更多<br/>模型档位选择/创建插件"]
+    end
+    ADMIN -.->|下发：档位映射/预装规则/<br/>货源/角色| USER
+    USER -.->|上报：审计事件/用量| ADMIN
+```
+
+| | 管理面（运营） | 用户面（同事） |
+|---|---|---|
+| 入口 | 运营台 `/services/platform/ops` | `/user/<用户名>/` |
+| 供给物 | 模型档位、预装、市场货源、角色 | 实例环境、市场目录、技能/MCP 履约 |
+| 回流 | 审计流水、AI 用量、实例健康 | 个人数据进自己的卷 |
+
 ## 分层职责
 
 ```mermaid
 flowchart TB
     subgraph L5["L5 治理界面"]
-        C1["/ops 管理运营台（独立 URL，不进工作区）"]
+        C1["运营台 /ops（独立 URL，不进工作区）"]
         C2["账号/组织/权限 → IdP 管理台（identity.console_url 注入）"]
     end
     subgraph L4["L4 实例层（DSH web，每用户一容器）"]
@@ -193,8 +226,10 @@ flowchart LR
 
     subgraph Plat["platform :8000（内部）"]
         FOUND["foundation_http<br/>预装规则 + 审计 + 身份 + 角色分配"]
-        IDX["plugin-index.json<br/>市场索引"]
-        ADM["/ops 管理运营台"]
+        IDX["plugin-index.json<br/>市场索引（kind: plugin/skill/mcp/suite；<br/>只列可选安装单元，依赖库不进市场）"]
+        MKTA["/api/market/*<br/>安装记账 + 实例履约清单"]
+        TIER["模型分档<br/>档位→池映射存配置中心，litellm API 热更新"]
+        ADM["运营台"]
         MCPS["平台 MCP /mcp"]
     end
 
@@ -211,7 +246,7 @@ flowchart LR
     subgraph Inst["实例容器 / 每用户一个"]
         FP["front-proxy :8888"]
         DSH["dsh web :3080"]
-        PLUGS["插件: supervision/nav/browser/…"]
+        PLUGS["插件: supervision/nav/browser/<br/>market（发现页+tgz 上传）/…"]
         CHROME["Chromium + Xvfb + noVNC（按需拉起）"]
         MCP["Playwright MCP :8931（gate 门面）"]
         AW["audit-watch.mjs"]
@@ -245,7 +280,8 @@ flowchart TB
     subgraph 平台域["平台域（platform-db）"]
         AL[("action_log<br/>审计流水")]
         PP[("plugin_presets<br/>预装规则")]
-        PC[("platform_config<br/>配置中心")]
+        PC[("platform_config<br/>配置中心（含 model_tiers 档位映射）")]
+        MI[("market_installs<br/>技能/MCP 安装记录")]
         PS[("platform_services<br/>服务接入注册")]
         ORGT[("部门/角色名单")]
     end
@@ -259,12 +295,13 @@ flowchart TB
         VD[("verdaccio 存储<br/>插件包")]
     end
     subgraph 模型域["模型域"]
-        LDB[("litellm-db<br/>虚拟密钥/用量")]
+        LDB[("litellm-db<br/>虚拟密钥/用量/档位部署")]
     end
 
     CDB -->|"组织→组名契约"| PP
     PUR -->|"角色→组名"| PP
     PP -->|"实例启动时拉取"| UD
+    MI -->|"实例启动履约：技能落盘 + MCP 注册"| UD
     UD -->|"审计事件"| AL
     VD -->|"安装来源"| UD
     HDB -->|"生命周期事件"| AL
@@ -317,3 +354,4 @@ flowchart TB
 - 场景服务的边界：platform = 内核（身份/预装/审计/实例治理），supervision = 督办场景（任务/填报/审批/月报/台账），插件前端经 `/services/supervision` 或实例内直连访问；会话 cookie 与平台共用（平台 oauth_login 签发，同密钥同名），登录跳转由 supervision 的 oauth_login 转给平台。
 - 每个用户实例两张网卡：internal 通平台服务（iptables 放行 hub/verdaccio/网关/platform + 服务接入表注册的场景服务，名单随注册表自动下发，实例间隔离），egress 出站全放开。
 - 智能体浏览器 = 实例内 Chromium（Xvfb 显示 + x11vnc/websockify 画面 + Playwright MCP 驱动），人与智能体看同一块屏幕。按需拉起：`browser-gate.mjs` 占住门面端口 6080/9222/8931，MCP 探测只起 playwright-mcp，打开画面或首次浏览器调用才起全套（省 ~280MiB/实例）；无连接闲置 `DSH_BROWSER_IDLE_MS`（默认 15min，0=不回收）后自动停栈，playwright-mcp 常驻不受影响，再访问经 gate 重新拉起。
+- 实例侧插件生态（细节见 `docs/agents/customization.md`）：官方目录经「镜像删目录 + `dsh-official-bundles-shim` 影子包」裁剪，插件页只剩已装列表；安装源锁内网（`.npmrc` registry=`DSH_NPM_REGISTRY` + plugin-manager 备用源清空）；「添加插件」唯一形态是 `plugins.add.actions` 槽位的 .tgz 上传 → `api/dsh-web-market/upload` 落盘 → `file:` spec 走 `installBundle` 原生链；可选官方件与自研件经统一市场从 verdaccio 装，技能/MCP 由平台记账、实例启动履约。

@@ -30,7 +30,7 @@ jobs:
 
       - name: Install test dependencies
         if: steps.guard.outputs.skip != 'true'
-        run: pip install pytest requests websocket-client playwright
+        run: pip install pytest requests websocket-client playwright openpyxl
 
       - name: Prepare deploy env
         if: steps.guard.outputs.skip != 'true'
@@ -45,4 +45,7 @@ jobs:
         env:
           A9_USERS: "3"
           A9_CHATTERS: "2"
+          # CI 冷机实例就绪远慢于真机（本地 17s、A9 真机 20 并发 180s 足够）：
+          # hub 等待与测试轮询两侧同源放大到 600s
+          DSH_SPAWN_HTTP_TIMEOUT: "600"
         run: pytest tests/e2e -x -q

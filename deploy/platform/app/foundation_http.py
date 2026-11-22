@@ -1,5 +1,6 @@
 """预装和审计的 HTTP 入口。身份由调用方传入，这里不自己认人。"""
 
+import json
 import os
 import secrets
 import urllib.parse
@@ -19,6 +20,7 @@ from app.foundation import (
     AuditLog,
     ConfigStore,
     IscSyncStore,
+    MarketInstallStore,
     PresetStore,
     RoleStore,
     ServiceStore,
@@ -43,6 +45,8 @@ def register_foundation(
     roles = RoleStore(engine)
     config = ConfigStore(engine)
     services = ServiceStore(engine)
+    market = MarketInstallStore(engine)
+    market.ensure()
     tasks = TaskStore(engine)
 
     def _json_error(status, message):
@@ -230,6 +234,8 @@ def register_foundation(
         except ValueError as exc:
             return _json_error(400, str(exc))
         _kick_deleted(counts.pop("deleted", []))
+        audit.record("isc", f"isc_{body.get('op')}",
+                     "", {k: v for k, v in counts.items()})
         return {"ok": True, **counts}
 
     async def get_idp_user_groups(username: str, request: Request):
@@ -514,11 +520,62 @@ def register_foundation(
             return RedirectResponse(identity.records_url())
         return RedirectResponse(identity.console_url())
 
+    async def market_mine(request: Request):
+        name, source = identify(request)
+        if not name or source != "browser":
+            return _json_error(403, "browser session required")
+        return {"items": market.list_for(name)}
+
+    async def market_install(request: Request):
+        name, source = identify(request)
+        if not name or source != "browser":
+            return _json_error(403, "browser session required")
+        body = await request.json()
+        kind = body.get("kind")
+        item = str(body.get("item") or "").strip()
+        if not item:
+            return _json_error(400, "missing item")
+        try:
+            market.install(name, name, kind, item, body.get("spec") or {})
+        except ValueError:
+            return _json_error(400, "kind must be skill or mcp")
+        audit.record(name, "market_install", item, {"kind": kind})
+        return {"ok": True}
+
+    async def market_remove(request: Request):
+        name, source = identify(request)
+        if not name or source != "browser":
+            return _json_error(403, "browser session required")
+        body = await request.json()
+        kind = body.get("kind")
+        item = str(body.get("item") or "").strip()
+        market.remove(name, kind, item)
+        audit.record(name, "market_remove", item, {"kind": kind})
+        return {"ok": True}
+
+    async def instance_market(request: Request):
+        """实例启动取本用户的市场安装清单（skill/mcp 履约输入）。"""
+        name, source = identify(request)
+        if not name or source != "instance":
+            return _json_error(403, "instance token required")
+        items = []
+        for row in market.list_for(name):
+            try:
+                row["spec"] = json.loads(row["spec"] or "{}")
+            except ValueError:
+                row["spec"] = {}
+            items.append(row)
+        return {"items": items}
+
     app.add_api_route(prefix + "/admin/foundation", foundation_page, methods=["GET"])
     app.add_api_route(prefix + "/api/foundation/me", foundation_me, methods=["GET"])
     app.add_api_route(prefix + "/api/audit", post_audit, methods=["POST"])
     app.add_api_route(prefix + "/api/admin/audit", get_audit, methods=["GET"])
     app.add_api_route(prefix + "/api/presets/mine", presets_mine, methods=["GET"])
+    app.add_api_route(prefix + "/api/market/mine", market_mine, methods=["GET"])
+    app.add_api_route(prefix + "/api/market/install", market_install, methods=["POST"])
+    app.add_api_route(prefix + "/api/market/install", market_remove, methods=["DELETE"])
+    app.add_api_route(prefix + "/api/instance/market", instance_market, methods=["GET"])
     app.add_api_route(prefix + "/api/admin/presets", list_presets, methods=["GET"])
     app.add_api_route(prefix + "/api/admin/presets", add_preset, methods=["POST"])
     app.add_api_route(
