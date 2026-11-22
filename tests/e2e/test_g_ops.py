@@ -5,6 +5,7 @@
 - 配置中心：admin 可读写，未知键拒绝，改动进审计
 - 服务接入：注册发令牌/审计留痕/吊销，名单接口不吐令牌
 - 实例监控：列表可读，停不存在用户 404
+- F7：按组织预装下线，规则端点全部退役（DSH_PLUGINS 全员通道不受影响）
 """
 
 import uuid
@@ -43,6 +44,21 @@ def test_instances_list_and_stop_404(admin):
     names = [i["username"] for i in r.json()["instances"]]
     assert ADMIN in names
     r = admin.post(f"{ADMIN_API}/instances/no-such-user/stop", timeout=15)
+    assert r.status_code == 404
+
+
+def test_preset_endpoints_retired(admin):
+    """F7：圈选式预装退役——管理端点与实例履约通道全部 404。"""
+    r = admin.get(f"{ADMIN_API}/presets", timeout=15)
+    assert r.status_code == 404
+    r = admin.post(f"{ADMIN_API}/presets", json={"plugin": "x"}, timeout=15)
+    assert r.status_code == 404
+    r = admin.delete(f"{ADMIN_API}/presets/1", timeout=15)
+    assert r.status_code == 404
+    r = admin.post(f"{ADMIN_API}/presets/import", json={"text": "a"}, timeout=15)
+    assert r.status_code == 404
+    # 实例侧履约通道（原 instance-token 专用）同轮退役
+    r = admin.get(f"{ORIGIN}/services/platform/api/presets/mine", timeout=15)
     assert r.status_code == 404
 
 

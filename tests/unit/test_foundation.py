@@ -1,109 +1,12 @@
-"""预装匹配和审计流水的契约。不连真实库、不连 hub。"""
+"""审计流水与访问控制的契约。不连真实库、不连 hub。"""
 
 import pytest
 from sqlalchemy import create_engine, text
 
 from app.foundation import (
     AuditLog,
-    PresetStore,
     audit_detail,
-    plugins_for,
-    preset_matches,
-    profile_from_groups,
-    usernames_from_import,
 )
-
-
-def test_empty_rule_matches_nobody():
-    profile = {"username": "a", "company": "试用公司", "dept_path": "综合部", "level": "员工"}
-    assert preset_matches(profile, {"plugin": "pkg"}) is False
-
-
-def test_dept_path_matches_itself_and_children_only():
-    rule = {"plugin": "pkg", "dept_path": "试用公司/综合部"}
-    assert preset_matches(
-        {"username": "a", "dept_path": "试用公司/综合部"}, rule
-    )
-    assert preset_matches(
-        {"username": "a", "dept_path": "试用公司/综合部/文书"}, rule
-    )
-    assert not preset_matches(
-        {"username": "a", "dept_path": "试用公司/业务一部"}, rule
-    )
-    assert not preset_matches(
-        {"username": "a", "dept_path": "试用公司/综合"}, rule
-    )
-
-
-def test_criteria_are_anded():
-    rule = {
-        "plugin": "pkg",
-        "company": "试用公司",
-        "level": "处长",
-        "usernames": ["a", "b"],
-    }
-    ok = {"username": "a", "company": "试用公司", "level": "处长", "dept_path": ""}
-    assert preset_matches(ok, rule)
-    assert not preset_matches({**ok, "level": "员工"}, rule)
-    assert not preset_matches({**ok, "username": "c"}, rule)
-    assert not preset_matches({**ok, "company": "另一家"}, rule)
-
-
-def test_plugins_for_dedupes_and_skips_blank_plugin():
-    profile = {"username": "a", "company": "试用公司", "dept_path": "", "level": ""}
-    got = plugins_for(profile, [
-        {"plugin": "one", "company": "试用公司"},
-        {"plugin": "one", "usernames": ["a"]},
-        {"plugin": "  ", "usernames": ["a"]},
-        {"plugin": "two", "company": "另一家"},
-    ])
-    assert got == ["one"]
-
-
-def test_profile_from_groups_strips_org_prefix():
-    profile = profile_from_groups("a", [
-        "built-in/company:试用公司",
-        "built-in/dept:试用公司/综合部",
-        "built-in/level:员工",
-        "built-in/platform-admin",
-    ])
-    assert profile == {
-        "username": "a",
-        "company": "试用公司",
-        "dept_path": "试用公司/综合部",
-        "level": "员工",
-    }
-
-
-def test_profile_keeps_dept_path_stored_by_hub():
-    profile = profile_from_groups("admin", [
-        "company:试用公司",
-        "dept:试用公司/综合部",
-        "level:员工",
-        "platform-admin",
-    ])
-    assert profile["dept_path"] == "试用公司/综合部"
-    assert profile["company"] == "试用公司"
-
-
-def test_profile_accepts_pipe_group_names():
-    profile = profile_from_groups("zonghe", [
-        "built-in/company|试用公司",
-        "built-in/dept|试用公司|综合部",
-        "built-in/level|员工",
-    ])
-    assert profile["company"] == "试用公司"
-    assert profile["dept_path"] == "试用公司/综合部"
-    assert profile["level"] == "员工"
-
-
-def test_import_drops_blanks_and_duplicates():
-    assert usernames_from_import(" a,a \n\nb, a ") == ["a", "b"]
-
-
-def test_import_empty_is_rejected():
-    with pytest.raises(ValueError):
-        usernames_from_import(" , \n ")
 
 
 def test_audit_detail_drops_secrets_and_transcripts():
@@ -160,10 +63,10 @@ def _isc_engine():
     return engine
 
 
-def test_isc_sync_groups_feed_the_preset_contract():
-    """ISC 报文原样灌入 → 组名契约 → profile/预装匹配不变。"""
-    from sqlalchemy import text as _t  # noqa: F401  # noqa
-    from app.foundation import IscSyncStore, preset_matches
+def test_isc_sync_apply_keeps_latest_update_date():
+    """ISC 报文灌入落地表；乱序重发时旧 UPDATE_DATE 不覆盖新数据。
+    台账（/api/admin/users）直读这些表，行级语义就是契约。"""
+    from app.foundation import IscSyncStore
 
     engine = _isc_engine()
     store = IscSyncStore(engine)
@@ -180,11 +83,26 @@ def test_isc_sync_groups_feed_the_preset_contract():
         {"USER_ID": "u2", "LOGIN_NAME": "gone", "BIZORG_ID": "o2",
          "IS_DELETED": "1", "UPDATE_DATE": "2026-01-01"},
     ])
-    groups = store.groups_of("yewu1")
-    assert "company|试用公司" in groups
-    assert "dept|试用公司|业务一部" in groups
-    assert "level|业务员" in groups
-    assert store.groups_of("gone") == []
+    with engine.connect() as conn:
+        row = conn.execute(text(
+            "SELECT real_name, bizorg_id, position_name, is_deleted"
+            " FROM isc_users WHERE login_name='yewu1'")).first()
+        assert row.real_name == "业务员一"
+        assert row.bizorg_id == "o2"
+        assert row.position_name == "业务员"
+        gone = conn.execute(text(
+            "SELECT is_deleted FROM isc_users WHERE login_name='gone'")).first()
+        assert gone.is_deleted == 1
+
+    # 乱序重发：旧 UPDATE_DATE 不覆盖新数据
+    store.apply("syncUser", [
+        {"USER_ID": "u1", "LOGIN_NAME": "yewu1", "BIZORG_ID": "o1",
+         "UPDATE_DATE": "2025-01-01"},
+    ])
+    with engine.connect() as conn:
+        row = conn.execute(text(
+            "SELECT bizorg_id FROM isc_users WHERE login_name='yewu1'")).first()
+        assert row.bizorg_id == "o2"
 
     # 授权不走 ISC：内部角色是平台自己的 RoleStore
     from app.foundation import RoleStore
@@ -193,20 +111,6 @@ def test_isc_sync_groups_feed_the_preset_contract():
     roles.ensure()
     roles.grant("yewu1", "platform-admin")
     assert roles.roles_of("yewu1") == ["platform-admin"]
-
-    # 组名流回 profile_from_groups / preset_matches 契约不变
-    profile = profile_from_groups("yewu1", groups)
-    assert profile["company"] == "试用公司"
-    assert profile["dept_path"] == "试用公司/业务一部"
-    assert preset_matches(profile, {
-        "plugin": "pkg", "dept_path": "试用公司/业务一部"})
-
-    # 乱序重发：旧 UPDATE_DATE 不覆盖新数据
-    store.apply("syncUser", [
-        {"USER_ID": "u1", "LOGIN_NAME": "yewu1", "BIZORG_ID": "o1",
-         "UPDATE_DATE": "2025-01-01"},
-    ])
-    assert "dept|试用公司|业务一部" in store.groups_of("yewu1")
 
 
 def test_audit_log_appends_and_has_no_delete():
@@ -227,34 +131,13 @@ def test_access_admin_has_all_powers_and_blocks_grant():
     from app.foundation import access
 
     admin = {"platform-admin"}
-    assert access("write_preset", "browser", admin) is None
     assert access("read_audit", "browser", admin) is None
-    assert access("write_preset", "browser", set()) == 403
     assert access("read_audit", "browser", set()) == 403
-    assert access("write_preset", "instance", admin) == 403
     assert access("record_instance", "instance", set()) is None
     assert access("record_instance", "browser", admin) == 403
     assert access("record_service", "service", set()) is None
     assert access("record_service", "instance", admin) == 403
     assert access("grant", "browser", admin) == 403
-
-
-def test_preset_store_rejects_empty_rule_and_audit_survives_removal():
-    engine = create_engine("sqlite://")
-    store = PresetStore(engine)
-    store.ensure()
-    with pytest.raises(ValueError):
-        store.add("admin", "pkg")
-    row = store.add("admin", "pkg", dept_path="试用公司/综合部", usernames=[" a ", "a", ""])
-    assert row["usernames"] == ["a"]
-    assert store.plugins_for_profile(
-        {"username": "a", "company": "", "dept_path": "试用公司/综合部/文书", "level": ""}
-    ) == ["pkg"]
-    assert store.remove(row["id"]) is True
-    log = AuditLog(engine)
-    log.ensure()
-    log.record("admin", "preset_remove", str(row["id"]), {})
-    assert log.list()[0]["action"] == "preset_remove"
 
 
 def test_repeat_record_keeps_both():

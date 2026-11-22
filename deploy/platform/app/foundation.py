@@ -15,8 +15,6 @@ ACTIONS = {
     "permission_change",
     "plugin_publish",
     "plugin_unpublish",
-    "preset_set",
-    "preset_remove",
     "instance_start",
     "instance_stop",
     "command",
@@ -98,86 +96,11 @@ def audit_detail(detail) -> dict:
     return out
 
 
-def preset_matches(profile: dict, rule: dict) -> bool:
-    """公司、部门路径、层级、名单同时满足才命中。一项都没写则谁也不命中。"""
-    plugin = (rule.get("plugin") or "").strip()
-    if not plugin:
-        return False
-    company = (rule.get("company") or "").strip()
-    dept = (rule.get("dept_path") or "").strip()
-    level = (rule.get("level") or "").strip()
-    names = [n.strip() for n in (rule.get("usernames") or []) if n and str(n).strip()]
-    if not company and not dept and not level and not names:
-        return False
-    if company and (profile.get("company") or "") != company:
-        return False
-    if dept:
-        path = profile.get("dept_path") or ""
-        if path != dept and not path.startswith(dept + "/"):
-            return False
-    if level and (profile.get("level") or "") != level:
-        return False
-    if names and profile.get("username") not in names:
-        return False
-    return True
-
-
-def plugins_for(profile: dict, rules: list) -> list:
-    found = []
-    for rule in rules:
-        if preset_matches(profile, rule):
-            name = rule["plugin"].strip()
-            if name not in found:
-                found.append(name)
-    return found
-
-
-def profile_from_groups(username: str, groups: list) -> dict:
-    company = dept = level = ""
-    for group in groups or []:
-        # hub 存下来的组名可能带「组织/名字」前缀，部门名自己也带斜杠，
-        # 只有组织那一段（里面没有冒号）才去掉。
-        name = str(group).replace("／", "/").replace("：", ":")
-        head, sep, tail = name.partition("/")
-        if sep and ":" not in head and "|" not in head:
-            name = tail
-        if name.startswith("company|"):
-            company = name.split("|", 1)[1]
-        elif name.startswith("company:"):
-            company = name.split(":", 1)[1]
-        elif name.startswith("dept|"):
-            dept = name.split("|", 1)[1].replace("|", "/")
-        elif name.startswith("dept:"):
-            dept = name.split(":", 1)[1]
-        elif name.startswith("level|"):
-            level = name.split("|", 1)[1]
-        elif name.startswith("level:"):
-            level = name.split(":", 1)[1]
-    return {
-        "username": username,
-        "company": company,
-        "dept_path": dept,
-        "level": level,
-    }
-
-
-def usernames_from_import(text_value: str) -> list:
-    raw = (text_value or "").replace(",", "\n").splitlines()
-    names = []
-    for item in raw:
-        name = item.strip()
-        if name and name not in names:
-            names.append(name)
-    if not names:
-        raise ValueError("empty import")
-    return names
-
-
 def access(kind: str, source: str, roles) -> int | None:
     """允许则返回 None，拒绝则返回 403。没有提权这个入口。"""
     roles = set(roles or [])
     admin = "platform-admin" in roles
-    if kind in ("read_audit", "write_preset"):
+    if kind == "read_audit":
         # 角色只有一档：platform-admin 拥有全部管理权限
         return None if (source == "browser" and admin) else 403
     if kind == "record_instance":
@@ -257,107 +180,6 @@ class AuditLog:
             }
             for r in rows
         ]
-
-
-class PresetStore:
-    def __init__(self, engine):
-        self.engine = engine
-
-    def ensure(self) -> None:
-        with self.engine.begin() as conn:
-            conn.execute(
-                text(
-                    "CREATE TABLE IF NOT EXISTS plugin_presets ("
-                    " id INTEGER PRIMARY KEY,"
-                    " plugin TEXT NOT NULL,"
-                    " company TEXT NOT NULL DEFAULT '',"
-                    " dept_path TEXT NOT NULL DEFAULT '',"
-                    " level TEXT NOT NULL DEFAULT '',"
-                    " usernames TEXT NOT NULL DEFAULT '[]',"
-                    " created_by TEXT NOT NULL,"
-                    " created_at TEXT NOT NULL)"
-                )
-            )
-
-    def add(self, actor: str, plugin: str, company="", dept_path="", level="", usernames=None) -> dict:
-        plugin = check_plugin_name(plugin)
-        company = (company or "").strip()
-        dept_path = (dept_path or "").strip()
-        level = (level or "").strip()
-        names = []
-        for name in usernames or []:
-            item = str(name).strip()
-            if item and item not in names:
-                names.append(item)
-        if len(company) > 200 or len(dept_path) > 500 or len(level) > 80:
-            raise ValueError("field too long")
-        if not company and not dept_path and not level and not names:
-            raise ValueError("empty rule")
-        now = datetime.now(timezone.utc).isoformat()
-        with self.engine.begin() as conn:
-            row_id = conn.execute(
-                text(
-                    "INSERT INTO plugin_presets"
-                    " (plugin, company, dept_path, level, usernames, created_by, created_at)"
-                    " VALUES (:plugin, :company, :dept, :level, :names, :by, :at)"
-                    " RETURNING id"
-                ),
-                {
-                    "plugin": plugin,
-                    "company": company,
-                    "dept": dept_path,
-                    "level": level,
-                    "names": json.dumps(names, ensure_ascii=False),
-                    "by": actor,
-                    "at": now,
-                },
-            ).scalar()
-        return self.get(row_id)
-
-    def get(self, row_id: int) -> dict | None:
-        with self.engine.connect() as conn:
-            row = conn.execute(
-                text(
-                    "SELECT id, plugin, company, dept_path, level, usernames,"
-                    " created_by, created_at FROM plugin_presets WHERE id = :id"
-                ),
-                {"id": row_id},
-            ).first()
-        return _preset_row(row) if row else None
-
-    def list(self) -> list:
-        with self.engine.connect() as conn:
-            rows = conn.execute(
-                text(
-                    "SELECT id, plugin, company, dept_path, level, usernames,"
-                    " created_by, created_at FROM plugin_presets ORDER BY id ASC"
-                )
-            ).all()
-        return [_preset_row(r) for r in rows]
-
-    def remove(self, row_id: int) -> bool:
-        with self.engine.begin() as conn:
-            result = conn.execute(
-                text("DELETE FROM plugin_presets WHERE id = :id"),
-                {"id": row_id},
-            )
-        return result.rowcount == 1
-
-    def plugins_for_profile(self, profile: dict) -> list:
-        return plugins_for(profile, self.list())
-
-
-def _preset_row(row) -> dict:
-    return {
-        "id": row.id,
-        "plugin": row.plugin,
-        "company": row.company,
-        "dept_path": row.dept_path,
-        "level": row.level,
-        "usernames": json.loads(row.usernames),
-        "created_by": row.created_by,
-        "created_at": row.created_at,
-    }
 
 
 # 平台自己维护的「用户名 → 内部角色」分配。身份归 IdP 管
@@ -514,9 +336,9 @@ class IscSyncStore:
     - syncBizRoleOfUser / syncBizOrgRoleOfUser 是"按用户全量"语义：
       来一批就替换该用户的那部分
 
-    读侧 groups_of 把落地数据翻译成组名契约（company|/dept|/
-    level|），预装链路零改动。授权不走这条：内部角色是平台
-    自己的 platform_user_roles。
+    读侧就是表本身：用户台账（/api/admin/users）直读 isc_users/
+    isc_bizorgs 拼部门路径，不再翻组名。授权不走这条：内部角色
+    是平台自己的 platform_user_roles。
     """
 
     # ISC webservices 操作名 → 本 store 的处理方法名
@@ -766,54 +588,6 @@ class IscSyncStore:
                 })
                 n += 1
         return n
-
-    # ---- 读侧：落地数据 → 组名契约 ----
-
-    def _org_path(self, conn, bizorg_id: str) -> list:
-        """从用户所属组织沿 PARENT_BIZORG_ID 走到根，自顶向下名字路径。"""
-        names = []
-        seen = set()
-        cur = bizorg_id
-        while cur and cur not in seen:
-            seen.add(cur)
-            row = conn.execute(
-                text("SELECT bizorg_name, parent_bizorg_id, is_deleted"
-                     " FROM isc_bizorgs WHERE bizorg_id=:i"),
-                {"i": cur},
-            ).first()
-            if not row:
-                break
-            names.append(row.bizorg_name)
-            cur = "" if row.is_deleted else row.parent_bizorg_id
-        names.reverse()
-        return names
-
-    def groups_of(self, login_name: str) -> list:
-        """ISC 落地数据翻译成组名契约。
-
-        只出身份/组织信息——company|根组织名、dept|组织路径、
-        level|岗位名（POSITION_NAME）。授权不在 ISC 那边：
-        "谁在 DSH 里是什么角色"是平台自己的 platform_user_roles。
-        """
-        groups = []
-        with self.engine.connect() as conn:
-            user = conn.execute(
-                text("SELECT user_id, bizorg_id, position_name"
-                     " FROM isc_users"
-                     " WHERE login_name=:u AND is_deleted=0"),
-                {"u": login_name},
-            ).first()
-            if not user:
-                return groups
-            if user.bizorg_id:
-                path = self._org_path(conn, user.bizorg_id)
-                if path:
-                    groups.append("company|" + path[0])
-                    if len(path) > 1:
-                        groups.append("dept|" + "|".join(path))
-            if user.position_name:
-                groups.append("level|" + user.position_name)
-        return groups
 
 
 # ---- 服务接入注册 ----

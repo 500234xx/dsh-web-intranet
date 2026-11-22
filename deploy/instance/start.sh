@@ -143,22 +143,6 @@ node /opt/dsh-web/admin-patch.mjs
 # ui-sidebar-browser）：iframe 固定指向实例里那一个 Chromium 的
 # view.html 画面，地址栏网址经它呈现，会话里直接可用。
 
-# 0.4 按公司、部门、层级或名单再装插件。平台不可达时不挡启动。
-if [ -n "${JUPYTERHUB_API_TOKEN:-}" ] && [ -n "${DSH_PLATFORM_URL:-}" ]; then
-    _extra="$(curl -fsS --max-time 5 \
-        -H "Authorization: token ${JUPYTERHUB_API_TOKEN}" \
-        "${DSH_PLATFORM_URL}/api/presets/mine" \
-        | python3 -c 'import json,sys
-try:
-    print(" ".join(json.load(sys.stdin).get("plugins") or []))
-except Exception:
-    pass' || true)"
-    if [ -n "${_extra}" ]; then
-        DSH_PLUGINS="${DSH_PLUGINS:-} ${_extra}"
-        echo "[dsh-web] 范围预装: ${_extra}"
-    fi
-fi
-
 # 0.5 预装插件。已装过的更新如果卡住，不能挡住实例启动。
 setsid sh /opt/dsh-web/preinstall-plugins.sh >/tmp/preinstall.log 2>&1 &
 _pre_pid=$!

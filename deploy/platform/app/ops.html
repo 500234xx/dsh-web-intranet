@@ -118,27 +118,6 @@
  <p class="muted" style="margin-top:8px">网关当前生效模型：<span id="tiers-live"></span></p>
 </section>
 
-<section id="sec-presets" hidden>
- <h2>预装规则</h2>
- <p class="muted">命中的用户在下次启动实例时自动装上对应插件。公司、部门、层级、名单可以组合填写，也可以只填一项。</p>
- <table id="presets"><thead><tr><th>ID</th><th>插件</th><th>公司</th><th>部门路径</th>
-  <th>层级</th><th>指定人</th><th>创建者</th><th>操作</th></tr></thead><tbody></tbody></table>
- <form id="f-preset">
-  <div class="form-row">
-   <label>插件 <input name="plugin" placeholder="dsh-web-supervision" required></label>
-   <label>公司 <input name="company" placeholder="试用公司"></label>
-   <label>部门路径 <input name="dept_path" placeholder="试用公司/业务一部"></label>
-   <label>层级 <input name="level" placeholder="员工"></label>
-  </div>
-  <div class="form-row">
-   <button>新增规则</button>
-  </div>
-  <details><summary>按名单导入（每行一个登录名）</summary>
-   <textarea name="import_text" placeholder="zhangsan&#10;lisi"></textarea>
-  </details>
- </form>
-</section>
-
 <section id="sec-services" hidden>
  <h2>服务接入</h2>
  <p class="muted">场景服务的接入登记处。注册后：hub 重启完成代理和令牌接线，实例下次启动自动放行。令牌只在注册时给一次。</p>
@@ -200,7 +179,7 @@
 
 <section id="sec-audit" hidden>
  <h2>操作审计</h2>
- <p class="muted">登录、建号、权限、上下架、预装、实例启停、命令、网址。</p>
+ <p class="muted">登录、建号、权限、上下架、实例启停、命令、网址。</p>
  <div class="form-row">
   <label>操作人 <input id="f-actor" placeholder="全部"></label>
   <button id="b-audit-refresh">查询</button>
@@ -250,7 +229,6 @@ const NAV = [
   { t: 'ISC 同步', sec: 'sec-isc' },
   { g: '资产运营' },
   { t: '模型运营', sec: 'sec-models' },
-  { t: '预装规则', sec: 'sec-presets' },
   { t: '服务接入', sec: 'sec-services' },
   { g: '运行管控' },
   { t: '实例监控', sec: 'sec-instances' },
@@ -299,7 +277,6 @@ async function load() {
   if (me.status === 200) $('#who').textContent = me.body.username;
   const fm = await api('/foundation/me');
   const flags = fm.status === 200 ? fm.body : {};
-  $('#sec-presets').hidden = !flags.can_preset;
   $('#sec-audit').hidden = !flags.can_audit;
   $('#sec-users').hidden = !flags.is_admin;
   $('#sec-roles').hidden = !flags.is_admin;
@@ -312,7 +289,6 @@ async function load() {
   $('#sec-ai').hidden = !flags.is_admin;
   $('#sec-services').hidden = !flags.is_admin;
   $('#sec-config').hidden = !flags.is_admin;
-  if (flags.can_preset) loadPresets();
   if (flags.can_audit) loadAudit();
   if (flags.is_admin) {
     loadInstances(); loadRoles(); loadHealth(); loadConfig(); loadServices();
@@ -391,32 +367,6 @@ async function loadHealth() {
 }
 $('#b-health-refresh').onclick = loadHealth;
 
-async function loadPresets() {
-  const r = await api('/admin/presets');
-  if (r.status !== 200) return note(false, '预装规则读取失败：' + JSON.stringify(r.body));
-  $('#presets tbody').innerHTML = r.body.presets.map(p => `<tr>
-    <td>${p.id}</td><td>${esc(p.plugin)}</td><td>${esc(p.company)}</td>
-    <td>${esc(p.dept_path)}</td><td>${esc(p.level)}</td>
-    <td>${esc(p.usernames.join('、'))}</td><td>${esc(p.created_by)}</td>
-    <td><button class="preset-del" data-id="${p.id}">删除</button></td></tr>`).join('')
-    || '<tr><td colspan="8" class="muted">还没有规则</td></tr>';
-}
-
-$('#f-preset').onsubmit = async (e) => {
-  e.preventDefault();
-  const f = e.target;
-  const names = (f.import_text.value || '').split('\n').map(s => s.trim()).filter(Boolean);
-  const body = {
-    plugin: f.plugin.value, company: f.company.value,
-    dept_path: f.dept_path.value, level: f.level.value,
-    usernames: names,
-  };
-  const url = '/admin/presets';
-  const r = await api(url, { method: 'POST', body: JSON.stringify(body) });
-  note(r.status === 200, r.status === 200 ? '已保存' : JSON.stringify(r.body));
-  if (r.status === 200) { f.reset(); loadPresets(); }
-};
-
 async function loadServices() {
   const r = await api('/admin/services');
   if (r.status !== 200) return note(false, '服务接入读取失败：' + JSON.stringify(r.body));
@@ -471,11 +421,7 @@ $('#b-recycle').onclick = async () => {
 
 document.addEventListener('click', async (e) => {
   const b = e.target;
-  if (b.classList.contains('preset-del')) {
-    const r = await api(`/admin/presets/${b.dataset.id}`, { method: 'DELETE' });
-    note(r.status === 200, r.status === 200 ? '已删除' : JSON.stringify(r.body));
-    loadPresets();
-  } else if (b.classList.contains('role-del')) {
+  if (b.classList.contains('role-del')) {
     const r = await api('/admin/roles', { method: 'DELETE',
       body: JSON.stringify({ username: b.dataset.u, role: b.dataset.r }) });
     note(r.status === 200, r.status === 200 ? '已收回' : JSON.stringify(r.body));

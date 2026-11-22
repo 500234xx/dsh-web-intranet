@@ -121,7 +121,6 @@ ISC 不替 DSH 建角色。
 - **实例监控**：在线实例列表 + 「停止实例」强制下线该用户
   （走 hub `DELETE /users/{name}/servers/`，记 `instance_stop`）；
 - **角色与授权**：platform-admin 授权的增删（记 `permission_change`）；
-- **预装规则**：公司/部门路径/层级/名单 → 插件（记 `preset_set/remove`）；
 - **服务接入**：`platform_services` 表是场景服务的接入登记处
   （supervision 是第一个注册户）。注册发一次性令牌给服务容器 env；
   hub 启动时拉注册表完成代理路由/访问 scope/服务角色接线，实例
@@ -133,8 +132,8 @@ ISC 不替 DSH 建角色。
 - **操作审计**：`action_log` 追加日志查询，管理员操作和用户操作
   都在同一张表里（操作人即 actor）。
 
-预装按库表规则匹配（公司/部门路径/层级/名单），同步数据翻译成
-`company|`、`dept|`、`level|` 组名后走同一契约。命令和网址
+预装只剩 `DSH_PLUGINS` 全员通道（镜像层，见 docs/plugins.md）；
+圈选式规则（按公司/部门路径/层级/名单）已随 F7 下线。命令和网址
 记在平台的追加日志里，不记对话原文、密码和表单内容。
 
 ## 离线部署与备份

@@ -379,27 +379,6 @@ def plugin_index():
     return build_market_index(documents, registry)
 
 
-
-def _groups_of(username: str) -> list:
-    """hub 分组 + ISC 同步落地表翻译的组名 + 自有授权表。
-
-    组名契约 dept|、company|、level| 不变；ISC 模式 hub 没分组，
-    组织全靠同步表、角色全靠 platform_user_roles。"""
-    from app.foundation import IscSyncStore
-
-    from app.foundation import RoleStore
-
-    user = _hub_user(username)
-    groups = list(user.get("groups") or []) if user else []
-    try:
-        groups += IscSyncStore(engine).groups_of(username)
-        # 我们自己的授权：用户名→内部角色名，直接当组名吐出去
-        groups += RoleStore(engine).roles_of(username)
-    except Exception:
-        pass
-    return groups
-
-
 def _is_admin(username: str) -> bool:
     """平台管理员 = hub 里有 platform-admin 角色的用户。"""
     try:
@@ -475,7 +454,7 @@ def _check_selectable(username: str):
 
 
 def ops_page(request: Request):
-    """运维门户：账号体系入口 + 实例状态 + 预装 + 审计，各区块按权限显隐。"""
+    """运维门户：账号体系、实例状态、市场、审计等区块按权限显隐。"""
     name, source = _identify(request)
     if not name:
         return RedirectResponse(
@@ -1025,7 +1004,6 @@ for prefix in ("", SERVICE_PATH):
         engine,
         _identify,
         _roles_of,
-        _groups_of,
         SERVICE_TOKEN,
     )
     app.add_api_route(prefix + "/", root_page, methods=["GET"])
