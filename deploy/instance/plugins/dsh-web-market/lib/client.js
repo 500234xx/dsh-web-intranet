@@ -1,11 +1,8 @@
-// 统一市场「发现」页：替换上游 ui-plugin-market 的 plugins.tab。
+// 工具箱「发现」页：替换上游 ui-plugin-market 的 plugins.tab。
 // 目录读平台 /plugin-index.json（内网 npm 源聚合），按 dsh.kind 分组；
 // 卡片可点进详情页（标题/版本/徽标/描述/头图/组件/来源）。
-//   插件/套件 → 实例内 pluginManager.installBundle 直装
-//   技能/MCP → 平台记安装，实例下次启动由 dsh-web-market 宿主侧履约
-// 另有「添加插件」菜单项（plugins.add.actions 槽位）：只收 .tgz
-// 上传，经宿主 /api/dsh-web-market/upload 落盘后 file: spec 直装——
-// 内网唯一正确的「装自己的插件」形态。
+// O3 统一下发：清单由管理员上架、全员自动履约（宿主侧实例启动装齐），
+// 本页只读展示——无安装/移除/上传动作。
 window.__ModuleLoader__.load({
     id: 'dsh-web-market',
     factory: (require) => {
@@ -17,9 +14,9 @@ window.__ModuleLoader__.load({
 
         const NS = 'dsh-web-market';
         const PBASE = '/services/platform';
-        const KINDS = ['plugin', 'suite', 'skill', 'mcp'];
+        const KINDS = ['plugin', 'skill', 'mcp'];
         const KIND_LABEL = {
-            plugin: '插件', suite: '套件', skill: '技能', mcp: 'MCP 服务',
+            plugin: '插件', skill: '技能', mcp: 'MCP 服务',
         };
 
         const api = (p, opts) =>
@@ -85,149 +82,6 @@ window.__ModuleLoader__.load({
             return vs.length ? vs[vs.length - 1] : null;
         }
 
-        // installBundle 返回 Result<ChangeResult>：先判 ok，再看
-        // value.application —— failed/cancelled 不能算装成功。
-        const changeError = (cr) =>
-            cr && cr.error
-                ? (cr.error.message || cr.error.code || String(cr.error))
-                : null;
-
-        // ---- 「添加插件」上传通路：菜单项 → 文件选择 → 上传 → file: 直装。
-        // 状态是模块级小仓：菜单项（下拉里）和进度浮层（shell.overlay）
-        // 不在一棵树上，经订阅通知。
-        const upload = {
-            state: { phase: 'idle' },
-            listeners: new Set(),
-            set(patch) {
-                this.state = { ...this.state, ...patch };
-                this.listeners.forEach((f) => f());
-            },
-            sub(f) {
-                this.listeners.add(f);
-                return () => this.listeners.delete(f);
-            },
-        };
-        const useUpload = () =>
-            React.useSyncExternalStore(
-                (f) => upload.sub(f),
-                () => upload.state);
-
-        async function startUpload(remote, file) {
-            upload.set({ phase: 'uploading', name: file.name, msg: '' });
-            // 实例前置 standaloneproxy 是 jupyter 系：POST 要 XSRF 配对。
-            const xsrf = decodeURIComponent(
-                (document.cookie.match(/(?:^|;\s*)_xsrf=([^;]*)/) ||
-                    [])[1] || '');
-            // 实例内端点：应用 <base href="/"> 让相对地址解析到根，
-            // 会丢 /user/<u>/ 前缀打到 Hub 上；按路径自己取前缀，
-            // standalone（无前缀）时 /api 就是 dsh 自身。
-            const prefix =
-                (location.pathname.match(/^\/user\/[^/]+\//) || ['/'])[0];
-            try {
-                const res = await fetch(
-                    `${prefix}api/dsh-web-market/upload?name=` +
-                        encodeURIComponent(file.name),
-                    { method: 'POST', credentials: 'same-origin',
-                      headers: { 'x-xsrf-token': xsrf },
-                      body: file });
-                const body = await res.json().catch(() => ({}));
-                if (!res.ok || !body.spec)
-                    throw new Error(body.error || `HTTP ${res.status}`);
-                upload.set({ phase: 'installing' });
-                const r = await remote.pluginManager.installBundle(
-                    body.spec, {});
-                const cr = r && r.value;
-                const app = cr && cr.application;
-                if (!r || r.ok !== true ||
-                        !['done', 'restart-required'].includes(app)) {
-                    const why = app === 'cancelled'
-                        ? '已取消'
-                        : (changeError(cr) || '安装失败');
-                    upload.set({ phase: 'error', msg: String(why) });
-                } else {
-                    upload.set({ phase: 'done',
-                        msg: app === 'restart-required'
-                            ? '已安装，重启实例后生效' : '已安装' });
-                }
-            } catch (e) {
-                upload.set({ phase: 'error', msg: String(e).slice(0, 160) });
-            }
-        }
-
-        // plugins.add.actions 槽位项：一行菜单按钮，点开文件选择器。
-        function UploadMenuItem({ t, remote, onDismiss }) {
-            return jsx(P.MenuItemButton, {
-                icon: jsx(P.IconPlusOutlineRegular, { size: 14 }),
-                onSelect: () => {
-                    onDismiss();
-                    pickFile(remote);
-                },
-                children: jsxs('span', {
-                    style: { display: 'flex', flexDirection: 'column',
-                             gap: 2, minWidth: 0 },
-                    children: [
-                        jsx('span', { children: t('uploadTitle') }),
-                        jsx('span', {
-                            style: { opacity: 0.6, fontSize: 12,
-                                     overflowWrap: 'anywhere' },
-                            children: t('uploadDesc') }),
-                    ] }) });
-        }
-        function pickFile(remote) {
-            const input = document.createElement('input');
-            input.type = 'file';
-            input.accept = '.tgz,.tar.gz';
-            input.onchange = () => {
-                const f = input.files && input.files[0];
-                if (f) startUpload(remote, f);
-            };
-            input.click();
-        }
-
-        // 上传/安装进度浮层：shell.overlay 常驻，无任务时渲染 null。
-        function UploadOverlay({ t }) {
-            const s = useUpload();
-            if (s.phase === 'idle') return null;
-            const label = {
-                uploading: t('ulUploading'),
-                installing: t('ulInstalling'),
-                done: s.msg || t('ulDone'),
-                error: `${t('ulError')}${s.msg || ''}`,
-            }[s.phase];
-            const done = s.phase === 'done' || s.phase === 'error';
-            return jsx('div', {
-                style: { position: 'fixed', right: 20, bottom: 20,
-                         zIndex: 1000, minWidth: 260, maxWidth: 380,
-                         padding: '12px 14px', borderRadius: 10,
-                         background: 'var(--dsh-bg-card, #fff)',
-                         border: '1px solid var(--dsh-border, rgba(0,0,0,.12))',
-                         boxShadow: '0 6px 24px rgba(0,0,0,.15)',
-                         fontSize: 13 },
-                children: jsxs('div', {
-                    style: { display: 'flex', gap: 10,
-                             alignItems: 'flex-start' },
-                    children: [
-                        jsxs('div', { style: { flex: 1, minWidth: 0 },
-                            children: [
-                                jsx('div', {
-                                    style: { fontWeight: 600,
-                                             overflowWrap: 'anywhere' },
-                                    children: s.name }),
-                                jsx('div', {
-                                    style: { opacity: 0.7, marginTop: 4,
-                                             color: s.phase === 'error'
-                                                 ? '#c0392b' : undefined },
-                                    children: label }),
-                            ] }),
-                        done && jsx('button', {
-                            onClick: () => upload.set({ phase: 'idle' }),
-                            style: { border: 'none', background: 'none',
-                                     cursor: 'pointer', fontSize: 15,
-                                     opacity: 0.6, padding: 0 },
-                            children: '✕' }),
-                    ] }) });
-        }
-
         function PkgIcon({ detail, title, size }) {
             const s = size || 36;
             if (detail && detail.icon)
@@ -240,109 +94,15 @@ window.__ModuleLoader__.load({
                 children: (title || '?').slice(0, 1) });
         }
 
-        function useActions(entry, mine, remote, installed, onChanged) {
-            const [busy, setBusy] = React.useState(false);
-            const [msg, setMsg] = React.useState('');
-            const kind = entry.kind || 'plugin';
-            const v = newest(entry);
-            const isBundle = kind === 'plugin' || kind === 'suite';
-            const recorded = isBundle
-                ? (installed || new Set()).has(entry.name)
-                : (mine || []).some(
-                    (m) => m.kind === kind && m.item === entry.name);
-
-            const recordOnPlatform = () =>
-                api('/market/install', {
-                    method: 'POST',
-                    body: JSON.stringify({
-                        kind, item: entry.name,
-                        spec: isBundle
-                            ? { version: v && v.version,
-                                registry: v && v.source && v.source.registry }
-                            : kind === 'mcp'
-                                ? { mcp: entry.mcp || {} }
-                                : { version: v && v.version,
-                                    registry: v && v.source &&
-                                        v.source.registry } }) });
-
-            const install = async () => {
-                setBusy(true); setMsg('');
-                try {
-                    if (isBundle) {
-                        const spec = `${entry.name}@${v ? v.version : 'latest'}`;
-                        const r = await remote.pluginManager.installBundle(
-                            spec,
-                            { registry: v && v.source && v.source.registry });
-                        const cr = r && r.value;
-                        const app = cr && cr.application;
-                        if (!r || r.ok !== true ||
-                                !['done', 'restart-required'].includes(app)) {
-                            const why = app === 'cancelled'
-                                ? '已取消'
-                                : (changeError(cr) ||
-                                    JSON.stringify(cr || r).slice(0, 120));
-                            setMsg(`安装失败：${String(why).slice(0, 120)}`);
-                        } else {
-                            setMsg(app === 'restart-required'
-                                ? '已安装，重启实例后生效' : '已安装');
-                            await recordOnPlatform().catch(() => {});
-                            onChanged();
-                        }
-                    } else {
-                        const r = await recordOnPlatform();
-                        setMsg(r.status === 200 && r.body.ok
-                            ? '已登记，实例下次启动生效'
-                            : JSON.stringify(r.body).slice(0, 120));
-                        if (r.body.ok) onChanged();
-                    }
-                } catch (e) { setMsg(String(e).slice(0, 120)); }
-                setBusy(false);
-            };
-
-            const remove = async () => {
-                setBusy(true); setMsg('');
-                try {
-                    if (isBundle) {
-                        const r = await remote.pluginManager
-                            .removeBundle(entry.name);
-                        if (!r || r.ok !== true) {
-                            setMsg('移除失败');
-                            setBusy(false);
-                            return;
-                        }
-                    }
-                    const r = await api('/market/install', {
-                        method: 'DELETE',
-                        body: JSON.stringify({ kind, item: entry.name }) });
-                    if (r.body && r.body.ok) {
-                        setMsg(isBundle ? '已移除'
-                            : '已移除，实例下次启动清理');
-                        onChanged();
-                    }
-                } catch (e) { setMsg(String(e).slice(0, 120)); }
-                setBusy(false);
-            };
-
-            return { busy, msg, recorded, install, remove };
+        // 统一下发（O3）：无安装/移除动作——清单由管理员上架，
+        // 实例启动时宿主侧按全员清单履约；这里只读展示。
+        function useStatus(entry, installed) {
+            return (installed || new Set()).has(entry.name);
         }
 
-        function ActionRow({ a }) {
-            return jsxs('div', { style: { display: 'flex', gap: 8,
-                                          alignItems: 'center' }, children: [
-                a.recorded
-                    ? jsxs(React.Fragment, { children: [
-                        jsx('span', { style: css.muted,
-                                      children: '已安装' }),
-                        jsx('button', { style: css.btnGhost,
-                            disabled: a.busy,
-                            onClick: (e) => { e.stopPropagation(); a.remove(); },
-                            children: '移除' }),
-                    ] })
-                    : jsx('button', { style: css.btn, disabled: a.busy,
-                        onClick: (e) => { e.stopPropagation(); a.install(); },
-                        children: '安装' }),
-                a.msg && jsx('span', { style: css.muted, children: a.msg }),
-            ] });
+        function ActionRow({ recorded }) {
+            return jsx('span', { style: css.muted,
+                children: recorded ? '已装' : '下次启动生效' });
         }
 
         function Badges({ entry }) {
@@ -465,8 +225,8 @@ window.__ModuleLoader__.load({
                     jsxs('div', { style: css.srcRow, children: [
                         jsx('span', { style: css.muted, children: '代码来源' }),
                         jsx('span', { children: registry
-                            ? `内网市场（${registry.replace(/^https?:\/\//, '')}）`
-                            : '内网市场' }),
+                            ? `内网工具箱（${registry.replace(/^https?:\/\//, '')}）`
+                            : '内网工具箱' }),
                     ] }),
                     jsxs('div', { style: css.srcRow, children: [
                         jsx('span', { style: css.muted, children: '当前版本' }),
@@ -496,14 +256,8 @@ window.__ModuleLoader__.load({
 
         function DiscoverSection({ t, remote }) {
             const [state, setState] = React.useState({ status: 'loading' });
-            const [mine, setMine] = React.useState([]);
             const [installed, setInstalled] = React.useState(new Set());
             const [selected, setSelected] = React.useState(null);
-
-            const loadMine = () =>
-                api('/market/mine').then((r) => {
-                    if (r.status === 200) setMine(r.body.items || []);
-                }).catch(() => {});
 
             // listBundles 同时枚举官方目录里未安装的项
             // （availability: 'missing'）；只把真正落到实例的算已安装。
@@ -516,7 +270,7 @@ window.__ModuleLoader__.load({
                                 .map((b) => b.name)));
                     }).catch(() => {});
 
-            const refresh = () => { loadMine(); loadInstalled(); };
+            const refresh = () => { loadInstalled(); };
 
             React.useEffect(() => {
                 let off = false;
@@ -545,9 +299,8 @@ window.__ModuleLoader__.load({
                 const entry = entries.find((e) => e.name === selected);
                 if (entry)
                     return jsx(DetailWrap, {
-                        entry, mine, remote, installed,
-                        onBack: () => setSelected(null),
-                        onChanged: refresh });
+                        entry, installed,
+                        onBack: () => setSelected(null) });
             }
 
             const groups = KINDS
@@ -568,16 +321,16 @@ window.__ModuleLoader__.load({
                 ] }, kind)) });
         }
 
-        function EntryCardWrap({ entry, mine, remote, installed,
-                                onOpen, onChanged }) {
-            const a = useActions(entry, mine, remote, installed, onChanged);
-            return jsx(EntryCard, { entry, a, onOpen });
+        function EntryCardWrap({ entry, installed, onOpen }) {
+            const recorded = useStatus(entry, installed);
+            return jsx(EntryCard,
+                { entry, a: { recorded }, onOpen });
         }
 
-        function DetailWrap({ entry, mine, remote, installed,
-                             onBack, onChanged }) {
-            const a = useActions(entry, mine, remote, installed, onChanged);
-            return jsx(DetailView, { entry, a, onBack });
+        function DetailWrap({ entry, installed, onBack }) {
+            const recorded = useStatus(entry, installed);
+            return jsx(DetailView,
+                { entry, a: { recorded }, onBack });
         }
 
         exports.inject = [
@@ -589,22 +342,12 @@ window.__ModuleLoader__.load({
         ];
         exports.apply = (ctx) => {
             ctx.locale.register(NS, {
-                zh: { loading: '读取中…', loadError: '市场索引读取失败',
-                      empty: '市场里还没有可安装的项',
+                zh: { loading: '读取中…', loadError: '工具箱索引读取失败',
+                      empty: '工具箱里还没有可安装的项',
                       title: '发现',
-                      uploadTitle: '上传插件包',
-                      uploadDesc: '安装 .tgz 格式的 npm 插件包',
-                      ulUploading: '正在上传…',
-                      ulInstalling: '正在安装…',
-                      ulDone: '已安装',
                       ulError: '失败：' },
                 en: { loading: 'Loading…', loadError: 'Index unavailable',
                       empty: 'Nothing to install yet', title: 'Discover',
-                      uploadTitle: 'Upload plugin package',
-                      uploadDesc: 'Install an npm plugin tarball (.tgz)',
-                      ulUploading: 'Uploading…',
-                      ulInstalling: 'Installing…',
-                      ulDone: 'Installed',
                       ulError: 'Failed: ' },
             });
             const t = ctx.locale.bind(NS);
@@ -618,28 +361,6 @@ window.__ModuleLoader__.load({
                         inject: () => ({ t, remote: ctx.remote }),
                     },
                     DiscoverSection,
-                ),
-            );
-            ctx.slots.inject('plugins.add.actions', () =>
-                ctx.slots.register(
-                    {
-                        name: 'plugins.add.actions',
-                        id: 'upload-package',
-                        locale: NS,
-                        inject: () => ({ t, remote: ctx.remote }),
-                    },
-                    UploadMenuItem,
-                ),
-            );
-            ctx.slots.inject('shell.overlay', () =>
-                ctx.slots.register(
-                    {
-                        name: 'shell.overlay',
-                        id: 'dsh-web-market-upload',
-                        locale: NS,
-                        inject: () => ({ t }),
-                    },
-                    UploadOverlay,
                 ),
             );
         };

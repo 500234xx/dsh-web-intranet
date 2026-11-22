@@ -30,73 +30,88 @@ PLATFORM_URL = os.environ.get(
 ).rstrip("/")
 PLATFORM_TOKEN = os.environ.get("DSH_PLATFORM_API_TOKEN", "")
 
-# 默认用户和组织：用户名与试用环境一致（admin/zonghe/yewu1/yewu2），
-# iscAdCode 即登录名 → 我们的 username，数据卷不换名。
-# 树仿真实权限平台的规模：公司 → 部门 → 班组三级，岗位分主管/专责/员工。
+# 默认用户和组织：仿真实统一权限（4A）名录——市供电公司 → 职能部门 →
+# 班组三级，人名/登录名（拼音）/岗位（主任·主管·专责·职员·班组长）
+# 均按真实样式。iscAdCode 即登录名 → 我们的 username。admin 是平台
+# 种子管理员保留；其余登录名与 e2e 零耦合（测试不引用种子账号）。
 SEED = {
     "orgs": [
-        {"BIZORG_ID": "o1", "BIZORG_NAME": "试用公司",
+        {"BIZORG_ID": "o1", "BIZORG_NAME": "清源供电公司",
          "PARENT_BIZORG_ID": "", "BIZORG_TYPE": "公司"},
-        {"BIZORG_ID": "o2", "BIZORG_NAME": "综合部",
+        {"BIZORG_ID": "o2", "BIZORG_NAME": "办公室",
          "PARENT_BIZORG_ID": "o1", "BIZORG_TYPE": "部门"},
-        {"BIZORG_ID": "o3", "BIZORG_NAME": "业务一部",
+        {"BIZORG_ID": "o3", "BIZORG_NAME": "发展策划部",
          "PARENT_BIZORG_ID": "o1", "BIZORG_TYPE": "部门"},
-        {"BIZORG_ID": "o4", "BIZORG_NAME": "业务二部",
+        {"BIZORG_ID": "o4", "BIZORG_NAME": "财务资产部",
          "PARENT_BIZORG_ID": "o1", "BIZORG_TYPE": "部门"},
-        {"BIZORG_ID": "o5", "BIZORG_NAME": "技术中心",
+        {"BIZORG_ID": "o5", "BIZORG_NAME": "人力资源部",
          "PARENT_BIZORG_ID": "o1", "BIZORG_TYPE": "部门"},
-        {"BIZORG_ID": "o6", "BIZORG_NAME": "研发组",
-         "PARENT_BIZORG_ID": "o5", "BIZORG_TYPE": "班组"},
-        {"BIZORG_ID": "o7", "BIZORG_NAME": "运维组",
-         "PARENT_BIZORG_ID": "o5", "BIZORG_TYPE": "班组"},
-        {"BIZORG_ID": "o8", "BIZORG_NAME": "财务部",
+        {"BIZORG_ID": "o6", "BIZORG_NAME": "安全监察部",
          "PARENT_BIZORG_ID": "o1", "BIZORG_TYPE": "部门"},
+        {"BIZORG_ID": "o7", "BIZORG_NAME": "信息通信分公司",
+         "PARENT_BIZORG_ID": "o1", "BIZORG_TYPE": "部门"},
+        {"BIZORG_ID": "o8", "BIZORG_NAME": "调度自动化班",
+         "PARENT_BIZORG_ID": "o7", "BIZORG_TYPE": "班组"},
+        {"BIZORG_ID": "o9", "BIZORG_NAME": "信息运维班",
+         "PARENT_BIZORG_ID": "o7", "BIZORG_TYPE": "班组"},
     ],
     "users": [
         {"USER_ID": "u-admin", "LOGIN_NAME": "admin",
-         "REAL_NAME": "管理员", "USER_STATUS": "1",
-         "BIZORG_ID": "o2", "POSITION_NAME": "主管",
+         "REAL_NAME": "系统管理员", "USER_STATUS": "1",
+         "BIZORG_ID": "o2", "POSITION_NAME": "信息管理专责",
          "password": "wsad8246"},
-        {"USER_ID": "u-zonghe", "LOGIN_NAME": "zonghe",
-         "REAL_NAME": "综合一", "USER_STATUS": "1",
-         "BIZORG_ID": "o2", "POSITION_NAME": "员工",
-         "password": "bLPQKB43royIEF8l"},
-        {"USER_ID": "u-yewu1", "LOGIN_NAME": "yewu1",
-         "REAL_NAME": "业务员一", "USER_STATUS": "1",
-         "BIZORG_ID": "o3", "POSITION_NAME": "员工",
-         "password": "bLPQKB43royIEF8l"},
-        {"USER_ID": "u-yewu2", "LOGIN_NAME": "yewu2",
-         "REAL_NAME": "业务员二", "USER_STATUS": "1",
-         "BIZORG_ID": "o3", "POSITION_NAME": "员工",
-         "password": "bLPQKB43royIEF8l"},
-        {"USER_ID": "u-yewu2-boss", "LOGIN_NAME": "yewu2-lead",
-         "REAL_NAME": "业务二部长", "USER_STATUS": "1",
-         "BIZORG_ID": "o4", "POSITION_NAME": "主管",
-         "password": "bLPQKB43royIEF8l"},
-        {"USER_ID": "u-yewu2-a", "LOGIN_NAME": "yewu2-a",
-         "REAL_NAME": "业务二专员", "USER_STATUS": "1",
-         "BIZORG_ID": "o4", "POSITION_NAME": "专责",
-         "password": "bLPQKB43royIEF8l"},
-        {"USER_ID": "u-dev1", "LOGIN_NAME": "dev1",
-         "REAL_NAME": "研发一", "USER_STATUS": "1",
-         "BIZORG_ID": "o6", "POSITION_NAME": "员工",
-         "password": "bLPQKB43royIEF8l"},
-        {"USER_ID": "u-dev-lead", "LOGIN_NAME": "dev-lead",
-         "REAL_NAME": "研发组长", "USER_STATUS": "1",
-         "BIZORG_ID": "o6", "POSITION_NAME": "主管",
-         "password": "bLPQKB43royIEF8l"},
-        {"USER_ID": "u-ops1", "LOGIN_NAME": "ops1",
-         "REAL_NAME": "运维一", "USER_STATUS": "1",
-         "BIZORG_ID": "o7", "POSITION_NAME": "专责",
-         "password": "bLPQKB43royIEF8l"},
-        {"USER_ID": "u-caiwu1", "LOGIN_NAME": "caiwu1",
-         "REAL_NAME": "财务一", "USER_STATUS": "1",
-         "BIZORG_ID": "o8", "POSITION_NAME": "员工",
-         "password": "bLPQKB43royIEF8l"},
-        {"USER_ID": "u-tech-boss", "LOGIN_NAME": "tech-boss",
-         "REAL_NAME": "技术中心主任", "USER_STATUS": "1",
-         "BIZORG_ID": "o5", "POSITION_NAME": "主管",
-         "password": "bLPQKB43royIEF8l"},
+        {"USER_ID": "u-zhangwg", "LOGIN_NAME": "zhangwg",
+         "REAL_NAME": "张伟国", "USER_STATUS": "1",
+         "BIZORG_ID": "o2", "POSITION_NAME": "办公室主任",
+         "password": "Demo@2026"},
+        {"USER_ID": "u-liuy", "LOGIN_NAME": "liuy",
+         "REAL_NAME": "刘雅静", "USER_STATUS": "1",
+         "BIZORG_ID": "o3", "POSITION_NAME": "计划主管",
+         "password": "Demo@2026"},
+        {"USER_ID": "u-maj", "LOGIN_NAME": "maj",
+         "REAL_NAME": "马骏", "USER_STATUS": "1",
+         "BIZORG_ID": "o3", "POSITION_NAME": "电网规划专责",
+         "password": "Demo@2026"},
+        {"USER_ID": "u-chenmh", "LOGIN_NAME": "chenmh",
+         "REAL_NAME": "陈明辉", "USER_STATUS": "1",
+         "BIZORG_ID": "o4", "POSITION_NAME": "财务副主任",
+         "password": "Demo@2026"},
+        {"USER_ID": "u-xuf", "LOGIN_NAME": "xuf",
+         "REAL_NAME": "徐帆", "USER_STATUS": "1",
+         "BIZORG_ID": "o4", "POSITION_NAME": "预算管理职员",
+         "password": "Demo@2026"},
+        {"USER_ID": "u-wangyy", "LOGIN_NAME": "wangyy",
+         "REAL_NAME": "王媛媛", "USER_STATUS": "1",
+         "BIZORG_ID": "o5", "POSITION_NAME": "薪酬管理职员",
+         "password": "Demo@2026"},
+        {"USER_ID": "u-zhaop", "LOGIN_NAME": "zhaop",
+         "REAL_NAME": "赵鹏", "USER_STATUS": "1",
+         "BIZORG_ID": "o6", "POSITION_NAME": "安全监察专责",
+         "password": "Demo@2026"},
+        {"USER_ID": "u-sunl", "LOGIN_NAME": "sunl",
+         "REAL_NAME": "孙丽", "USER_STATUS": "1",
+         "BIZORG_ID": "o7", "POSITION_NAME": "信息通信分公司经理",
+         "password": "Demo@2026"},
+        {"USER_ID": "u-zhout", "LOGIN_NAME": "zhout",
+         "REAL_NAME": "周涛", "USER_STATUS": "1",
+         "BIZORG_ID": "o8", "POSITION_NAME": "调度自动化班长",
+         "password": "Demo@2026"},
+        {"USER_ID": "u-wux", "LOGIN_NAME": "wux",
+         "REAL_NAME": "吴霞", "USER_STATUS": "1",
+         "BIZORG_ID": "o8", "POSITION_NAME": "自动化运维技术",
+         "password": "Demo@2026"},
+        {"USER_ID": "u-zhengj", "LOGIN_NAME": "zhengj",
+         "REAL_NAME": "郑建国", "USER_STATUS": "1",
+         "BIZORG_ID": "o9", "POSITION_NAME": "信息运维班长",
+         "password": "Demo@2026"},
+        {"USER_ID": "u-huy", "LOGIN_NAME": "huy",
+         "REAL_NAME": "胡晓燕", "USER_STATUS": "1",
+         "BIZORG_ID": "o9", "POSITION_NAME": "信息系统运维技术",
+         "password": "Demo@2026"},
+        {"USER_ID": "u-lim", "LOGIN_NAME": "lim",
+         "REAL_NAME": "李明", "USER_STATUS": "1",
+         "BIZORG_ID": "o2", "POSITION_NAME": "文书",
+         "password": "Demo@2026"},
     ],
 }
 
@@ -327,48 +342,81 @@ def _org_options(sel=""):
 
 
 @app.get("/admin", response_class=HTMLResponse)
-async def admin_page():
-    """模拟管理台：用户/组织增删改查。改动立刻推给平台（sync* 报文）。"""
+async def admin_page(q: str = "", edit: str = "", org_edit: str = ""):
+    """模拟管理台：用户/组织增删改查、搜索。改动立刻推给平台
+    （sync* 报文）。edit/org_edit 参数把既有行回填进顶部表单。"""
+    editing = USERS.get(edit) or {}
+    org_editing = next(
+        (o for o in ORGS if o["BIZORG_ID"] == org_edit), {}) \
+        if org_edit else {}
+    ql = q.strip().lower()
+    users = [u for u in USERS.values() if not ql or ql in
+             f"{u['LOGIN_NAME']}{u.get('REAL_NAME','')}"
+             f"{u.get('POSITION_NAME','')}".lower()]
+
+    def _org_name(oid):
+        return next((o["BIZORG_NAME"] for o in ORGS
+                     if o["BIZORG_ID"] == oid), oid)
+
     org_rows = "".join(
         f"<tr><td>{o['BIZORG_ID']}</td><td>{o['BIZORG_NAME']}</td>"
-        f"<td>{o.get('PARENT_BIZORG_ID','')}</td>"
+        f"<td>{o.get('PARENT_BIZORG_ID','') or '—'}</td>"
         f"<td>{o.get('BIZORG_TYPE','')}</td>"
-        f'<td><form method="post" action="/admin/org/delete">'
+        f'<td><a href="/admin?org_edit={o["BIZORG_ID"]}">编辑</a> '
+        f'<form method="post" action="/admin/org/delete">'
         f'<input type="hidden" name="bizorg_id" value="{o["BIZORG_ID"]}">'
         f'<button class="del">删除</button></form></td></tr>'
         for o in ORGS
     )
     user_rows = "".join(
         f"<tr><td>{u['LOGIN_NAME']}</td><td>{u.get('REAL_NAME','')}</td>"
-        f"<td>{u['USER_ID']}</td><td>{u.get('BIZORG_ID','')}</td>"
+        f"<td class='muted'>{u['USER_ID']}</td>"
+        f"<td>{_org_name(u.get('BIZORG_ID',''))}</td>"
         f"<td>{u.get('POSITION_NAME','')}</td>"
-        f'<td><form method="post" action="/admin/user/delete">'
+        f'<td><a href="/admin?edit={u["LOGIN_NAME"]}&q={q}">编辑</a> '
+        f'<form method="post" action="/admin/user/delete">'
         f'<input type="hidden" name="user_id" value="{u["USER_ID"]}">'
         f'<button class="del">删除</button></form></td></tr>'
-        for u in USERS.values()
+        for u in users
     )
+    legend = "编辑用户" if editing else "新增用户"
+    org_legend = "编辑组织" if org_editing else "新增组织"
     return f"""<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8">
 <title>统一权限平台管理台（模拟）</title>{ADMIN_CSS}</head><body>
 <h1>统一权限平台管理台<span class="tag">模拟</span></h1>
 
-<fieldset><legend>新增用户</legend>
+<fieldset><legend>{legend}</legend>
 <form method="post" action="/admin/user/save">
-<input name="login_name" placeholder="登录名" required>
-<input name="real_name" placeholder="姓名" required>
-<input name="position_name" placeholder="岗位">
-<select name="bizorg_id"><option value="">所属组织</option>{_org_options()}</select>
+<input name="login_name" placeholder="登录名" required
+ value="{editing.get('LOGIN_NAME','')}"{' readonly' if editing else ''}>
+<input name="real_name" placeholder="姓名" required
+ value="{editing.get('REAL_NAME','')}">
+<input name="position_name" placeholder="岗位"
+ value="{editing.get('POSITION_NAME','')}">
+<select name="bizorg_id"><option value="">所属组织</option>
+{_org_options(editing.get('BIZORG_ID',''))}</select>
 <input name="password" type="text" placeholder="口令" value="123456">
-<button>保存</button></form></fieldset>
+<button>保存</button>{'<a href="/admin">取消编辑</a>' if editing else ''}</form>
+</fieldset>
 
-<h2>用户</h2><table><tr><th>登录名</th><th>姓名</th><th>USER_ID</th>
+<h2>用户（{len(users)}）</h2>
+<form method="get" action="/admin" style="margin:4px 0">
+<input name="q" placeholder="按登录名/姓名/岗位搜索" value="{q}">
+<button>搜索</button>{'<a href="/admin">清除</a>' if q else ''}</form>
+<table><tr><th>登录名</th><th>姓名</th><th>USER_ID</th>
 <th>所属组织</th><th>岗位</th><th></th></tr>{user_rows}</table>
 
-<fieldset><legend>新增组织</legend>
+<fieldset><legend>{org_legend}</legend>
 <form method="post" action="/admin/org/save">
-<input name="bizorg_name" placeholder="组织名" required>
-<select name="parent_bizorg_id"><option value="">上级（空=根）</option>{_org_options()}</select>
-<input name="bizorg_type" placeholder="类型（部门/科室）" value="部门">
-<button>保存</button></form></fieldset>
+{'<input type="hidden" name="bizorg_id" value="' + org_editing.get('BIZORG_ID','') + '">' if org_editing else ''}
+<input name="bizorg_name" placeholder="组织名" required
+ value="{org_editing.get('BIZORG_NAME','')}">
+<select name="parent_bizorg_id"><option value="">上级（空=根）</option>
+{_org_options(org_editing.get('PARENT_BIZORG_ID',''))}</select>
+<input name="bizorg_type" placeholder="类型（公司/部门/班组）"
+ value="{org_editing.get('BIZORG_TYPE','部门')}">
+<button>保存</button>{'<a href="/admin">取消编辑</a>' if org_editing else ''}</form>
+</fieldset>
 
 <h2>组织</h2><table><tr><th>BIZORG_ID</th><th>名称</th><th>上级</th>
 <th>类型</th><th></th></tr>{org_rows}</table>
@@ -420,14 +468,20 @@ async def admin_org_save(
     bizorg_name: str = Form(""),
     parent_bizorg_id: str = Form(""),
     bizorg_type: str = Form(""),
+    bizorg_id: str = Form(""),
 ):
-    org = {
-        "BIZORG_ID": "o-" + secrets.token_hex(4),
-        "BIZORG_NAME": bizorg_name,
-        "PARENT_BIZORG_ID": parent_bizorg_id,
-        "BIZORG_TYPE": bizorg_type or "部门",
-    }
-    ORGS.append(org)
+    # 带 bizorg_id 是编辑既有组织（改名/换上级/换类型）；否则新增
+    org = next((o for o in ORGS if o["BIZORG_ID"] == bizorg_id), None)
+    if org is None:
+        org = {
+            "BIZORG_ID": "o-" + secrets.token_hex(4),
+            "PARENT_BIZORG_ID": parent_bizorg_id,
+            "BIZORG_TYPE": bizorg_type or "部门",
+        }
+        ORGS.append(org)
+    org["BIZORG_NAME"] = bizorg_name
+    org["PARENT_BIZORG_ID"] = parent_bizorg_id
+    org["BIZORG_TYPE"] = bizorg_type or org.get("BIZORG_TYPE") or "部门"
     await _push("syncBizOrganization", [
         {**org, "UPDATE_DATE": _now(), "IS_DELETED": "0"}
     ])

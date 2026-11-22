@@ -1,4 +1,4 @@
-"""把内网 npm 源上的包列成 DSH 插件市场索引。"""
+"""把内网 npm 源上的包列成 DSH 工具箱索引。"""
 
 import re
 from datetime import datetime
@@ -25,7 +25,7 @@ def _installable(versions: dict) -> bool:
 def _display(document: dict, versions: dict) -> tuple:
     """包上的 dsh.title 作为发现页标题，description 作为简介。
 
-    一并读出统一市场的 `dsh.kind`（plugin/skill/mcp/suite，缺省 plugin）、
+    一并读出工具箱的 `dsh.kind`（plugin/skill/mcp/suite，缺省 plugin）、
     mcp 包的 `dsh.mcp` 连接规格，以及打包期注入的 `dsh.market`
     详情展示元数据（本地化标题、组件清单、icon、preview）。"""
     title = ""
@@ -127,8 +127,8 @@ def build_market_index(documents: list, registry: str) -> dict:
     plugins.sort(key=lambda item: item["name"])
     return {
         "format": 1,
-        "title": "内网市场",
-        "description": "内网 npm 源里可以安装的插件、技能与 MCP 服务",
-        "kinds": ["plugin", "skill", "mcp", "suite"],
+        "title": "内网工具箱",
+        "description": "内网 npm 源里可以安装的插件、技能、MCP 与套件",
+        "kinds": ["plugin", "skill", "mcp"],
         "plugins": plugins,
     }

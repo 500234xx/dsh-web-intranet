@@ -101,6 +101,13 @@ def register_foundation(
         identity.mirror_audit(actor, action, target, detail)
         return {"ok": True}
 
+    # 审计分类（O3）：管理动作 vs 用户动作分开看。
+    # 用户动作 = 实例 audit-watch 上报的使用行为 + 登录；其余归管理。
+    _USER_ACTIONS = {
+        "login", "logout", "command", "file_write",
+        "fetch_url", "browser_url", "instance_start",
+    }
+
     async def get_audit(request: Request):
         name, source = identify(request)
         if not name:
@@ -111,7 +118,13 @@ def register_foundation(
             limit = int(request.query_params.get("limit", "200"))
         except ValueError:
             limit = 200
-        return {"events": audit.list(limit)}
+        category = request.query_params.get("category", "")
+        events = audit.list(limit)
+        if category == "user":
+            events = [e for e in events if e["action"] in _USER_ACTIONS]
+        elif category == "admin":
+            events = [e for e in events if e["action"] not in _USER_ACTIONS]
+        return {"events": events}
 
     async def post_idp_sync(request: Request):
         """ISC 同步推送的落点。服务令牌或平台管理员可写。
@@ -202,56 +215,13 @@ def register_foundation(
                      {"grant": str((body or {}).get("role") or "")})
         return {"ok": True}
 
-    async def get_config(request: Request):
-        """实例启动时整体拉取的运行配置。实例令牌、服务令牌、
-        浏览器会话都可读——配置项不含秘密。"""
-        if _service(request):
-            return {"config": config.get_all()}
-        name, source = identify(request)
-        if not name or source not in ("instance", "browser"):
-            return _json_error(403, "forbidden")
-        return {"config": config.get_all()}
-
     async def get_public_config(request: Request):
-        """免登公开配置：hub 登录/等待页渲染用，只放白名单键。"""
-        all_conf = config.get_all()
+        """免登公开配置：hub 登录/等待页渲染用。配置中心机制退役
+        （O1），产品名/登录页文案随部署 .env 定死，这里直接读 env。"""
         return {"config": {
-            k: all_conf.get(k, CONFIG_KEYS[k][0])
-            for k in ("product_name", "login_notice")
+            "product_name": os.environ.get("DSH_PRODUCT_NAME", "DSH"),
+            "login_notice": os.environ.get("DSH_LOGIN_NOTICE", ""),
         }}
-
-    async def get_admin_config(request: Request):
-        name, err = _guard_admin(request)
-        if err:
-            return err
-        return {
-            "config": config.get_all(),
-            "keys": [
-                {"key": k, "default": d, "doc": doc}
-                for k, (d, doc) in CONFIG_KEYS.items()
-            ],
-        }
-
-    async def put_admin_config(request: Request):
-        name, err = _guard_admin(request)
-        if err:
-            return err
-        try:
-            body = await request.json()
-        except Exception:
-            return _json_error(400, "bad json")
-        try:
-            value = config.set(
-                name,
-                str((body or {}).get("key") or ""),
-                (body or {}).get("value"),
-            )
-        except ValueError as exc:
-            return _json_error(400, str(exc))
-        audit.record(name, "config_change",
-                     str((body or {}).get("key") or ""),
-                     {"value": value})
-        return {"ok": True, "value": value}
 
     async def list_services(request: Request):
         """服务接入名单：实例拿它放行 internal（不含令牌）。"""
@@ -426,46 +396,14 @@ def register_foundation(
             return RedirectResponse(identity.records_url())
         return RedirectResponse(identity.console_url())
 
-    async def market_mine(request: Request):
-        name, source = identify(request)
-        if not name or source != "browser":
-            return _json_error(403, "browser session required")
-        return {"items": market.list_for(name)}
-
-    async def market_install(request: Request):
-        name, source = identify(request)
-        if not name or source != "browser":
-            return _json_error(403, "browser session required")
-        body = await request.json()
-        kind = body.get("kind")
-        item = str(body.get("item") or "").strip()
-        if not item:
-            return _json_error(400, "missing item")
-        try:
-            market.install(name, name, kind, item, body.get("spec") or {})
-        except ValueError:
-            return _json_error(400, "kind must be skill or mcp")
-        audit.record(name, "market_install", item, {"kind": kind})
-        return {"ok": True}
-
-    async def market_remove(request: Request):
-        name, source = identify(request)
-        if not name or source != "browser":
-            return _json_error(403, "browser session required")
-        body = await request.json()
-        kind = body.get("kind")
-        item = str(body.get("item") or "").strip()
-        market.remove(name, kind, item)
-        audit.record(name, "market_remove", item, {"kind": kind})
-        return {"ok": True}
-
     async def instance_market(request: Request):
-        """实例启动取本用户的市场安装清单（skill/mcp 履约输入）。"""
+        """实例启动取全员下发清单（O3 统一下发：管理员上架即全员，
+        插件/技能/MCP 都按这张表履约；用户无自装通道）。"""
         name, source = identify(request)
         if not name or source != "instance":
             return _json_error(403, "instance token required")
         items = []
-        for row in market.list_for(name):
+        for row in market.list_all():
             try:
                 row["spec"] = json.loads(row["spec"] or "{}")
             except ValueError:
@@ -477,9 +415,6 @@ def register_foundation(
     app.add_api_route(prefix + "/api/foundation/me", foundation_me, methods=["GET"])
     app.add_api_route(prefix + "/api/audit", post_audit, methods=["POST"])
     app.add_api_route(prefix + "/api/admin/audit", get_audit, methods=["GET"])
-    app.add_api_route(prefix + "/api/market/mine", market_mine, methods=["GET"])
-    app.add_api_route(prefix + "/api/market/install", market_install, methods=["POST"])
-    app.add_api_route(prefix + "/api/market/install", market_remove, methods=["DELETE"])
     app.add_api_route(prefix + "/api/instance/market", instance_market, methods=["GET"])
     app.add_api_route(
         prefix + "/api/admin/roles", list_roles, methods=["GET"]
@@ -491,16 +426,7 @@ def register_foundation(
         prefix + "/api/admin/roles", revoke_role, methods=["DELETE"]
     )
     app.add_api_route(
-        prefix + "/api/config", get_config, methods=["GET"]
-    )
-    app.add_api_route(
         prefix + "/api/public/config", get_public_config, methods=["GET"]
-    )
-    app.add_api_route(
-        prefix + "/api/admin/config", get_admin_config, methods=["GET"]
-    )
-    app.add_api_route(
-        prefix + "/api/admin/config", put_admin_config, methods=["PUT"]
     )
     app.add_api_route(
         prefix + "/api/tasks", post_task, methods=["POST"]
