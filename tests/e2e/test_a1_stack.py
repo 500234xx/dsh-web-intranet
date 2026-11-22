@@ -104,7 +104,7 @@ def wait_spawned(s, username, timeout=None):
     只看容器 Up 不够：hub 侧 spawn 到「Server ready」还有一段
     （重 SPA + 高并发下实测 ~3 分钟），期间 /user/* 落回 hub 页面
     处理器——POST 撞 XSRF 403、GET 撞 302→424，s1 代理用例
-    两轮都栽在这。就绪口径 = GET /user/<name>/ 直达 200。"""
+    两轮都栽在这。就绪口径 = 跟随 OAuth 往返后落回 /user/<name>/。"""
     # 预算跟 hub 的 DSH_SPAWN_HTTP_TIMEOUT 同源（加轮询余量）：
     # hub 等不到会连容器一起回收，测试再等也等不到
     if timeout is None:
@@ -119,9 +119,11 @@ def wait_spawned(s, username, timeout=None):
                      "--format", "{{.Names}} {{.Status}}")
         if f"dsh-web-{username} " in out and "Up" in out:
             try:
-                r = s.get(f"{ORIGIN}/user/{username}/",
-                          allow_redirects=False, timeout=15)
-                if r.status_code == 200:
+                # 跟随 OAuth 往返：就绪的 /user/<name>/ 会先跳
+                # 单用户服务器握手再落回 200；spawn 期间落点是
+                # spawn-pending 页（也是 200，靠 URL 区分）
+                r = s.get(f"{ORIGIN}/user/{username}/", timeout=30)
+                if r.status_code == 200 and f"/user/{username}/" in r.url:
                     return True
             except requests.RequestException:
                 pass  # 代理/网络瞬断：继续等
