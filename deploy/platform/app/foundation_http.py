@@ -64,7 +64,6 @@ def register_foundation(
         return {
             "username": name,
             "is_admin": "platform-admin" in roles,
-            "can_audit": access("read_audit", "browser", roles) is None,
             "idp": identity.provider_name(),
         }
 
@@ -106,7 +105,7 @@ def register_foundation(
         name, source = identify(request)
         if not name:
             return _json_error(401, "login required")
-        if access("read_audit", source, roles_of(name)) is not None:
+        if "platform-admin" not in roles_of(name):
             return _json_error(403, "forbidden")
         try:
             limit = int(request.query_params.get("limit", "200"))

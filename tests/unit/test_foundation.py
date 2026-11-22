@@ -127,17 +127,15 @@ def test_audit_log_appends_and_has_no_delete():
         log.record("admin", "chat", "x", {})
 
 
-def test_access_admin_has_all_powers_and_blocks_grant():
+def test_access_service_token_channels_only():
+    """浏览器侧不走 access（platform-admin 直判），只剩服务令牌通道。"""
     from app.foundation import access
 
-    admin = {"platform-admin"}
-    assert access("read_audit", "browser", admin) is None
-    assert access("read_audit", "browser", set()) == 403
     assert access("record_instance", "instance", set()) is None
-    assert access("record_instance", "browser", admin) == 403
+    assert access("record_instance", "browser", {"platform-admin"}) == 403
     assert access("record_service", "service", set()) is None
-    assert access("record_service", "instance", admin) == 403
-    assert access("grant", "browser", admin) == 403
+    assert access("record_service", "instance", {"platform-admin"}) == 403
+    assert access("anything-else", "browser", {"platform-admin"}) == 403
 
 
 def test_repeat_record_keeps_both():
