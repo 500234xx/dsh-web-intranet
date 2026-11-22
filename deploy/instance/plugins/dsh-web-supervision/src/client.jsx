@@ -269,6 +269,34 @@ textarea.dws-in{min-height:44px;resize:vertical;line-height:1.55}
 .dws-muted{color:var(--fg-muted,#57606a)}
 `;
 
+// 部门名显示是面板必需数据（行/筛选/建单都靠它），实例代理经
+// hub 链路偶发瞬断——失败静默会把整表退化成裸部门 ID（s1 浏览器
+// 断言三轮撞上两次）。三次退避重试，仍拿不到才放弃。
+async function fetchOrg(names, users) {
+    for (let i = 0; i < 3; i++) {
+        try {
+            const r = await fetch('api/dsh-web-supervision/org',
+                { credentials: 'same-origin' })
+            if (r.ok) {
+                const b = await r.json()
+                if (!b) return
+                names(Object.fromEntries(
+                    (b.departments || []).map((d) => [d.id, d.name])))
+                const s = new Set()
+                for (const d of b.departments || []) {
+                    for (const u of d.members || []) s.add(u)
+                    for (const u of Object.values(d.roles || {})) if (u) s.add(u)
+                }
+                if (b.principal) s.add(b.principal)
+                for (const u of b.inspectors || []) s.add(u)
+                users([...s].sort())
+                return
+            }
+        } catch { /* 瞬断：退避后重试 */ }
+        await new Promise((res) => setTimeout(res, i ? 1500 : 300))
+    }
+}
+
 async function api(path, opts) {
     const r = await fetch(`${API}${path}`, {
         credentials: 'same-origin',
@@ -2538,23 +2566,9 @@ function Panel({ t }) {
     };
     useEffect(load, []);
     // 部门名展示 + 人员型自定义字段候选：走插件宿主代理（实例令牌），
-    // 不要求用户先有平台会话
+    // 不要求用户先有平台会话；瞬断三次退避重试（fetchOrg）
     useEffect(() => {
-        fetch('api/dsh-web-supervision/org', { credentials: 'same-origin' })
-            .then((r) => (r.ok ? r.json() : null))
-            .then((b) => {
-                if (!b) return;
-                setDeptNames(Object.fromEntries((b.departments || []).map((d) => [d.id, d.name])));
-                const users = new Set();
-                for (const d of b.departments || []) {
-                    for (const u of d.members || []) users.add(u);
-                    for (const u of Object.values(d.roles || {})) if (u) users.add(u);
-                }
-                if (b.principal) users.add(b.principal);
-                for (const u of b.inspectors || []) users.add(u);
-                setOrgUsers([...users].sort());
-            })
-            .catch(() => {});
+        fetchOrg(setDeptNames, setOrgUsers);
     }, [tasks]);
     if (login) {
         return (

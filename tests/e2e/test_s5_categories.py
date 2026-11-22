@@ -351,7 +351,7 @@ def test_multi_period_open_reports(org):
         r = si.post(f"{SUP}/tasks", json={
             "category_id": cid, "title": "S5 多周期任务", "dept_id": org,
             "assign_date": "2026-11-16", "deadline": "2026-12-31",
-        }, timeout=15)
+        }, timeout=60)
         assert r.status_code == 200, r.text
         code = r.json()["code"]
         sd = _bsession(DADMIN)

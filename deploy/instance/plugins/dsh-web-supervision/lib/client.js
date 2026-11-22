@@ -41807,6 +41807,34 @@ textarea.dws-in{min-height:44px;resize:vertical;line-height:1.55}
     padding:10px 12px;margin-bottom:8px}
 .dws-muted{color:var(--fg-muted,#57606a)}
 `;
+async function fetchOrg(names, users) {
+  for (let i = 0; i < 3; i++) {
+    try {
+      const r = await fetch(
+        "api/dsh-web-supervision/org",
+        { credentials: "same-origin" }
+      );
+      if (r.ok) {
+        const b = await r.json();
+        if (!b) return;
+        names(Object.fromEntries(
+          (b.departments || []).map((d) => [d.id, d.name])
+        ));
+        const s = /* @__PURE__ */ new Set();
+        for (const d of b.departments || []) {
+          for (const u of d.members || []) s.add(u);
+          for (const u of Object.values(d.roles || {})) if (u) s.add(u);
+        }
+        if (b.principal) s.add(b.principal);
+        for (const u of b.inspectors || []) s.add(u);
+        users([...s].sort());
+        return;
+      }
+    } catch {
+    }
+    await new Promise((res) => setTimeout(res, i ? 1500 : 300));
+  }
+}
 async function api(path, opts) {
   const r = await fetch(`${API}${path}`, {
     credentials: "same-origin",
@@ -44720,19 +44748,7 @@ function Panel({ t }) {
   };
   (0, import_react.useEffect)(load, []);
   (0, import_react.useEffect)(() => {
-    fetch("api/dsh-web-supervision/org", { credentials: "same-origin" }).then((r) => r.ok ? r.json() : null).then((b) => {
-      if (!b) return;
-      setDeptNames(Object.fromEntries((b.departments || []).map((d) => [d.id, d.name])));
-      const users = /* @__PURE__ */ new Set();
-      for (const d of b.departments || []) {
-        for (const u of d.members || []) users.add(u);
-        for (const u of Object.values(d.roles || {})) if (u) users.add(u);
-      }
-      if (b.principal) users.add(b.principal);
-      for (const u of b.inspectors || []) users.add(u);
-      setOrgUsers([...users].sort());
-    }).catch(() => {
-    });
+    fetchOrg(setDeptNames, setOrgUsers);
   }, [tasks]);
   if (login) {
     return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { padding: 16 }, "data-testid": "sup-panel", children: [
