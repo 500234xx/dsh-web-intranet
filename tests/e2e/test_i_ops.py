@@ -100,16 +100,24 @@ def test_model_tier_single_deployment(admin):
 
 
 def test_pool_model_roundtrip(admin):
-    """O2：台上加池模型→档位可映射→被引用时拒删→改回后可下池；
-    部署侧基底不可删。顺手修了池表上游列显示键错（model→upstream）。"""
+    """O2/O3：台上加池模型（多上游字段）→档位可映射→被引用拒删→
+    下池；部署侧基底不可删；api_key 任何回显都不出现。"""
     r = admin.post(f"{ADMIN_API}/model-pool",
                    json={"id": "intranet-e2e", "name": "e2e 池模型",
-                         "upstream": "fake-chat"}, timeout=15)
+                         "upstream": "fake-chat",
+                         "base_url": "http://mock-llm:8080/v1",
+                         "api_key": "e2e-own-key",
+                         "contextWindow": 32000, "maxOutput": 4096},
+                   timeout=15)
     assert r.status_code == 200, r.text
     tiers = admin.get(f"{ADMIN_API}/model-tiers", timeout=15).json()
     row = next(p for p in tiers["pool"] if p["id"] == "intranet-e2e")
     assert row["source"] == "console" and row["upstream"] == "fake-chat"
-    # 台加模型能被档位映射（litellm 部署热换）
+    assert row["base_url"] == "http://mock-llm:8080/v1"
+    assert row["contextWindow"] == 32000
+    # api_key 永不出端点
+    assert "api_key" not in row and "e2e-own-key" not in str(tiers)
+    # 台加模型能被档位映射（litellm 部署热换，带自己的 base/key）
     r = admin.post(f"{ADMIN_API}/model-tiers",
                    json={"tier": "dsh-fast", "pool": "intranet-e2e"}, timeout=20)
     assert r.status_code == 200 and r.json()["ok"], r.text
@@ -181,27 +189,29 @@ def test_users_ledger_shape(admin):
     assert any(u["username"] == "admin" for u in b["users"])
 
 
-def test_market_install_roundtrip(admin):
-    # 安装登记 → mine 出现 → 实例清单带规格 → 移除后消失
-    spec = {"version": "0.1.0", "registry": "http://verdaccio:4873"}
+def test_market_user_endpoints_retired(admin):
+    """O3 禁自装：按用户记账的 market/mine、market/install 全部退役。"""
+    r = admin.get(f"{API}/market/mine", timeout=15)
+    assert r.status_code == 404
     r = admin.post(f"{API}/market/install",
-                   json={"kind": "skill", "item": "e2e-skill-pkg", "spec": spec},
-                   timeout=15)
-    assert r.status_code == 200 and r.json()["ok"], r.text
-    mine = admin.get(f"{API}/market/mine", timeout=15).json()["items"]
-    row = next((i for i in mine if i["item"] == "e2e-skill-pkg"), None)
-    assert row and row["kind"] == "skill"
+                   json={"kind": "skill", "item": "x"}, timeout=15)
+    assert r.status_code == 404
     r = admin.delete(f"{API}/market/install",
-                     json={"kind": "skill", "item": "e2e-skill-pkg"},
-                     timeout=15)
-    assert r.status_code == 200
-    mine = admin.get(f"{API}/market/mine", timeout=15).json()["items"]
-    assert all(i["item"] != "e2e-skill-pkg" for i in mine)
+                     json={"kind": "skill", "item": "x"}, timeout=15)
+    assert r.status_code == 404
 
 
-def test_market_install_bad_kind_rejected(admin):
-    r = admin.post(f"{API}/market/install",
-                   json={"kind": "plugin", "item": "x"}, timeout=15)
+def test_model_test_endpoint(admin):
+    """O3 档位测试：经网关真发一条对话，回显耗时/上游/结果（mock-llm
+    在假上游后面，dsh-fast 默认映射 intranet-chat → 必通）。"""
+    r = admin.get(f"{ADMIN_API}/model-test/dsh-fast", timeout=60)
+    assert r.status_code == 200, r.text
+    b = r.json()
+    assert b["ok"] is True, b
+    assert b["tier"] == "dsh-fast" and b["ms"] >= 0
+    assert b["upstream"] == "fake-chat"
+    # 未知档位 400
+    r = admin.get(f"{ADMIN_API}/model-test/no-such-tier", timeout=15)
     assert r.status_code == 400
 
 

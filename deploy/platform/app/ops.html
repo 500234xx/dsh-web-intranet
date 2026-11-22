@@ -39,6 +39,9 @@
  .up{background:#27ae60}.down{background:#bbb}
  .tag{display:inline-block;padding:1px 8px;border-radius:10px;background:#eef4f3;
       color:#0e4b43;font-size:12px;margin-right:4px}
+ .tbx-chip{margin-right:6px;border:1px solid #177a6d;background:#fff;
+      color:#177a6d;border-radius:14px;padding:2px 12px;font-size:12px;cursor:pointer}
+ .tbx-chip.on{background:#177a6d;color:#fff}
  .form-row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;align-items:center}
  .form-row label{display:flex;gap:4px;align-items:center}
  textarea{width:100%;min-height:56px}
@@ -64,12 +67,8 @@
     <button id="b-recycle" class="btn" style="font-size:12px;padding:2px 10px;margin-left:8px">一键回收</button></p></div>
   <div class="card"><h3>注册用户</h3><p id="ov-users" style="font-size:24px;margin:0">-</p>
    <p class="muted" style="margin:4px 0 0">今日活跃 <span id="ov-active">-</span></p></div>
-  <div class="card"><h3>今日任务</h3><p id="ov-tasks" style="font-size:24px;margin:0">-</p></div>
   <div class="card"><h3>异常服务</h3><p id="ov-health" style="font-size:24px;margin:0">-</p></div>
  </div>
- <h3 style="margin:14px 0 6px">最近任务跑记</h3>
- <table id="ov-runs"><thead><tr><th>任务</th><th>用户</th><th>状态</th><th>时间</th></tr></thead>
- <tbody></tbody></table>
  <h3 style="margin:14px 0 6px">最近管理操作</h3>
  <table id="ov-ops"><thead><tr><th>操作者</th><th>动作</th><th>对象</th><th>时间</th></tr></thead>
  <tbody></tbody></table>
@@ -99,18 +98,21 @@
 
 <section id="sec-models" hidden>
  <h2>模型运营</h2>
- <p class="muted">用户侧只出三个档位名，背后真实模型由这里映射到模型池。保存即生效，不需要重启。</p>
- <table id="tiers"><thead><tr><th>档位</th><th>说明</th><th>当前指向</th></tr></thead>
- <tbody></tbody></table>
+ <p class="muted">用户侧只出三个档位名；映射改完即生效。「测试」经网关真发一条对话，验证映射→部署→上游全链。</p>
+ <div class="cards" id="tier-cards"></div>
  <div class="form-row"><button id="b-tiers-save">保存档位映射</button><span id="tiers-msg" class="muted"></span></div>
  <h3 style="margin:14px 0 6px">模型池</h3>
- <p class="muted">部署侧 LLM_MODELS 是基底（来源=部署，不可删）；台上加的模型立即可被档位映射选用。</p>
- <table id="pool"><thead><tr><th>id</th><th>名称</th><th>上游模型</th><th>来源</th><th>操作</th></tr></thead>
+ <p class="muted">部署侧 LLM_MODELS 是基底（来源=部署，不可删）；台上加的模型可填自己的接口地址与密钥（多上游），留空走部署默认上游。密钥只存平台库、下发网关，不出现在任何回显里。</p>
+ <table id="pool"><thead><tr><th>id</th><th>名称</th><th>上游模型</th><th>接口地址</th><th>上下文</th><th>来源</th><th>被引用</th><th>操作</th></tr></thead>
  <tbody></tbody></table>
  <form id="f-pool" class="form-row">
-  <input name="id" placeholder="模型 id（如 intranet-pro）" required>
-  <input name="name" placeholder="显示名" style="width:140px">
-  <input name="upstream" placeholder="真实上游模型名" required style="width:220px">
+  <input name="id" placeholder="模型 id" required style="width:150px">
+  <input name="name" placeholder="显示名" style="width:110px">
+  <input name="upstream" placeholder="上游模型名" required style="width:170px">
+  <input name="base_url" placeholder="接口地址（留空=部署默认）" style="width:200px">
+  <input name="api_key" type="password" placeholder="密钥（留空=部署默认）" style="width:140px">
+  <input name="contextWindow" placeholder="上下文窗口" style="width:90px">
+  <input name="maxOutput" placeholder="最大输出" style="width:80px">
   <button>加模型</button>
  </form>
  <p class="muted" style="margin-top:8px">网关当前生效模型：<span id="tiers-live"></span></p>
@@ -126,43 +128,6 @@
   <span id="instances-page" class="muted"></span>
   <button id="instances-next">下一页</button>
  </div>
-</section>
-
-<section id="sec-tasks" hidden>
- <h2>任务与钩子</h2>
- <p class="muted">定时/触发式 agent 任务：到点拉起指定用户实例，在里面跑一次对话。webhook 供外部系统推事件入站。</p>
- <table id="tasks"><thead><tr><th>ID</th><th>用户</th><th>类型</th><th>规则</th><th>提示词</th><th>下次执行</th><th>操作</th></tr></thead>
- <tbody></tbody></table>
- <div class="form-row">
-  <button id="tasks-prev">上一页</button>
-  <span id="tasks-page" class="muted"></span>
-  <button id="tasks-next">下一页</button>
- </div>
- <form id="f-task" class="form-row">
-  <input name="username" placeholder="登录名" required>
-  <select name="kind"><option value="interval">每 N 分钟</option><option value="daily">每天</option><option value="once">立即一次</option></select>
-  <input name="spec" placeholder="分钟数 或 HH:MM" style="width:130px">
-  <input name="prompt" placeholder="提示词" style="flex:1;min-width:220px" required>
-  <button>新建任务</button>
- </form>
- <h3 style="margin:14px 0 6px">最近跑记</h3>
- <table id="task-runs"><thead><tr><th>ID</th><th>任务</th><th>用户</th><th>状态</th><th>时间</th><th>输出尾</th></tr></thead>
- <tbody></tbody></table>
- <div class="form-row">
-  <button id="task-runs-prev">上一页</button>
-  <span id="task-runs-page" class="muted"></span>
-  <button id="task-runs-next">下一页</button>
- </div>
- <h3 style="margin:14px 0 6px">Webhook 钩子</h3>
- <table id="hooks"><thead><tr><th>ID</th><th>名称</th><th>用户</th><th>提示词</th></tr></thead>
- <tbody></tbody></table>
- <form id="f-hook" class="form-row">
-  <input name="name" placeholder="钩子名" required>
-  <input name="username" placeholder="执行人登录名" required>
-  <input name="prompt" placeholder="提示词" style="flex:1;min-width:220px" required>
-  <button>新建钩子</button>
- </form>
- <p id="hook-url" class="muted"></p>
 </section>
 
 <section id="sec-ai" hidden>
@@ -185,9 +150,14 @@
 
 <section id="sec-audit" hidden>
  <h2>操作审计</h2>
- <p class="muted">登录、建号、权限、上下架、实例启停、命令、网址。追加式日志、长期保留（不设自动清理）；单次查询最近 200 条，按操作人过滤。</p>
+ <p class="muted">管理动作（建号、权限、上下架、模型、回收）与用户动作（登录、智能体的命令/抓取/写文件）同本流水、分类看。追加式日志、长期保留；单次查询最近 200 条。</p>
  <div class="form-row">
   <label>操作人 <input id="f-actor" placeholder="全部"></label>
+  <select id="f-category">
+   <option value="">全部分类</option>
+   <option value="admin">管理动作</option>
+   <option value="user">用户动作</option>
+  </select>
   <button id="b-audit-refresh">查询</button>
   <button id="b-audit-csv">导出 CSV</button>
  </div>
@@ -209,12 +179,13 @@
 
 <section id="sec-toolbox" hidden>
  <h2>工具箱</h2>
- <p class="muted">内网源里的插件、技能、MCP 与套件——上传 .tgz 即上架，实例侧工具箱同源可装；下架不影响已装实例。</p>
+ <p class="muted">单位统一提供的能力：上传 .tgz 即<b>全员下发</b>（插件/技能/MCP 三类，实例下次启动自动装上）；下架只撤目录不再下发，已装不追删。MCP 上架即探测服务地址可达。</p>
  <div class="form-row">
-  <input type="file" id="tbx-file" accept=".tgz,.tar.gz" style="max-width:300px">
+  <input type="file" id="tbx-file" accept=".tgz,.tar.gz" style="max-width:280px">
   <button id="b-tbx-upload">上架</button>
   <span id="tbx-msg" class="muted"></span>
  </div>
+ <div class="form-row" id="tbx-chips"></div>
  <table id="toolbox"><thead><tr><th>包</th><th>类型</th><th>标题</th><th>最新版本</th><th>操作</th></tr></thead>
  <tbody></tbody></table>
  <div class="form-row">
@@ -253,8 +224,6 @@ const NAV = [
   { t: '模型运营', sec: 'sec-models' },
   { g: '实例' },
   { t: '实例监控', sec: 'sec-instances' },
-  { g: '自动化' },
-  { t: '任务与钩子', sec: 'sec-tasks' },
   { g: '数据运营' },
   { t: '操作审计', sec: 'sec-audit' },
   { t: 'AI 调用日志', sec: 'sec-ai' },
@@ -299,13 +268,13 @@ async function load() {
   const flags = fm.status === 200 ? fm.body : {};
   // 权限二元：is_admin 之外没有别的档；非管理员整台不可见
   for (const id of ['sec-audit', 'sec-users', 'sec-isc', 'sec-instances',
-                    'sec-health', 'sec-overview', 'sec-models', 'sec-tasks',
+                    'sec-health', 'sec-overview', 'sec-models',
                     'sec-ai', 'sec-toolbox'])
     $('#' + id).hidden = !flags.is_admin;
   if (flags.is_admin) {
     loadAudit();
     loadInstances(); loadHealth(); loadToolbox();
-    loadOverview(); loadTiers(); loadTasks(); loadAi(); loadIsc(); loadUsers();
+    loadOverview(); loadTiers(); loadAi(); loadIsc(); loadUsers();
   }
   buildNav();
 }
@@ -390,18 +359,38 @@ async function loadHealth() {
 }
 $('#b-health-refresh').onclick = loadHealth;
 
+let toolboxAll = [], tbxKind = '';
+
 const toolboxPager = makePager('toolbox', x => `<tr>
     <td>${esc(x.name)}</td>
     <td><span class="tag">${esc(x.kind)}</span></td>
     <td>${esc(x.title)}</td>
     <td class="muted">${esc((x.versions || []).slice(-1)[0]?.version || '')}</td>
     <td><button class="tbx-del" data-n="${esc(x.name)}">下架</button></td></tr>`,
-  '<tr><td colspan="5" class="muted">内网源里还没有可安装的包</td></tr>');
+  '<tr><td colspan="5" class="muted">这一类还没有包</td></tr>');
+
+function renderToolbox() {
+  const kinds = ['plugin', 'skill', 'mcp'];
+  $('#tbx-chips').innerHTML =
+    ['', ...kinds].map(k => {
+      const label = k ? ({plugin: '插件', skill: '技能', mcp: 'MCP'})[k] : '全部';
+      const n = k ? toolboxAll.filter(x => x.kind === k).length
+                  : toolboxAll.length;
+      return `<button class="tbx-chip ${tbxKind === k ? 'on' : ''}"
+        data-kind="${k}">${label} ${n}</button>`;
+    }).join('') + '<span class="muted" style="align-self:center">点击筛选</span>';
+  $('#tbx-chips').querySelectorAll('.tbx-chip').forEach(chip => {
+    chip.onclick = () => { tbxKind = chip.dataset.kind; renderToolbox(); };
+  });
+  toolboxPager.set(tbxKind
+    ? toolboxAll.filter(x => x.kind === tbxKind) : toolboxAll);
+}
 
 async function loadToolbox() {
   const r = await api('/admin/toolbox');
   if (r.status !== 200) return note(false, '工具箱读取失败：' + JSON.stringify(r.body));
-  toolboxPager.set(r.body.items || []);
+  toolboxAll = r.body.items || [];
+  renderToolbox();
 }
 
 $('#b-tbx-upload').onclick = async () => {
@@ -440,7 +429,9 @@ const auditPager = makePager('audit', e => `<tr>
 
 async function loadAudit() {
   const actor = $('#f-actor').value.trim();
-  const q = actor ? `&actor=${encodeURIComponent(actor)}` : '';
+  const cat = $('#f-category').value;
+  const q = (actor ? `&actor=${encodeURIComponent(actor)}` : '')
+    + (cat ? `&category=${cat}` : '');
   const r = await api(`/admin/audit?limit=200${q}`);
   if (r.status !== 200) return note(false, '审计读取失败：' + JSON.stringify(r.body));
   auditRows = r.body.events || [];
@@ -491,11 +482,19 @@ document.addEventListener('click', async (e) => {
       { method: 'POST' });
     note(r.status === 200, r.status === 200 ? '已停止' : JSON.stringify(r.body));
     loadInstances(); loadUsers();
-  } else if (b.classList.contains('task-del')) {
-    const r = await api('/admin/tasks', { method: 'DELETE',
-      body: JSON.stringify({ id: Number(b.dataset.id) }) });
-    note(r.status === 200, r.status === 200 ? '已停用' : JSON.stringify(r.body));
-    loadTasks();
+  } else if (b.classList.contains('tier-test')) {
+    const tier = b.dataset.tier;
+    const line = $(`#test-${CSS.escape(tier)}`);
+    line.textContent = '测试中…';
+    const r = await api(`/admin/model-test/${encodeURIComponent(tier)}`);
+    if (r.status !== 200) {
+      line.textContent = '失败：' + JSON.stringify(r.body);
+      return;
+    }
+    const t = r.body;
+    line.textContent = t.ok
+      ? `✓ ${t.ms}ms · 上游 ${t.upstream}${t.snippet ? ' · 回复「' + esc(t.snippet) + '」' : ''}`
+      : `✗ ${t.error || '失败'}`;
   }
 });
 
@@ -507,12 +506,7 @@ async function loadOverview() {
   $('#ov-idle').textContent = o.instances_idle ?? 0;
   $('#ov-users').textContent = o.users_total ?? '-';
   $('#ov-active').textContent = o.users_active_today ?? '-';
-  $('#ov-tasks').textContent = o.tasks_today ?? '-';
   $('#ov-health').textContent = o.services_down ?? '-';
-  $('#ov-runs tbody').innerHTML = (o.recent_runs || []).map(x => `<tr>
-    <td>${esc(x.name)}</td><td>${esc(x.username)}</td>
-    <td>${esc(x.status)}</td><td class="muted">${fmt(x.at)}</td></tr>`).join('')
-    || '<tr><td colspan="4" class="muted">暂无</td></tr>';
   $('#ov-ops tbody').innerHTML = (o.recent_audit || []).map(x => `<tr>
     <td>${esc(x.actor)}</td><td>${esc(x.action)}</td><td>${esc(x.target)}</td>
     <td class="muted">${fmt(x.at)}</td></tr>`).join('')
@@ -523,22 +517,34 @@ async function loadTiers() {
   const r = await api('/admin/model-tiers');
   if (r.status !== 200) return note(false, '模型档位读取失败：' + JSON.stringify(r.body));
   const t = r.body;
-  $('#tiers tbody').innerHTML = (t.tiers || []).map(x => `<tr>
-    <td><b>${esc(x.label)}</b> <span class="muted">${esc(x.id)}</span></td>
-    <td class="muted">${esc(x.desc || '')}</td>
-    <td><select class="tier-sel" data-tier="${esc(x.id)}">
-      ${(t.pool || []).map(p => `<option value="${esc(p.id)}"
-        ${p.id === x.model ? 'selected' : ''}>${esc(p.name)}（${esc(p.model)}）</option>`).join('')}
-    </select></td></tr>`).join('')
-    || '<tr><td colspan="3" class="muted">没有档位配置</td></tr>';
+  const mapping = t.mapping || {};
+  $('#tier-cards').innerHTML = (t.tiers || []).map(x => `<div class="card">
+    <h3>${esc(x.name)} <span class="muted">${esc(x.id)}</span></h3>
+    <div class="form-row">
+      <select class="tier-sel" data-tier="${esc(x.id)}" style="flex:1">
+        ${(t.pool || []).map(p => `<option value="${esc(p.id)}"
+          ${p.id === mapping[x.id] ? 'selected' : ''}>${esc(p.name)}（${esc(p.upstream)}）</option>`).join('')}
+      </select>
+      <button class="tier-test" data-tier="${esc(x.id)}">测试</button>
+    </div>
+    <p class="muted" id="test-${esc(x.id)}" style="margin:6px 0 0"></p>
+  </div>`).join('')
+    || '<p class="muted">未配置档位（DSH_MODEL_TIERS）</p>';
+  // 被引用档位反查（下池影响一目了然）
+  const refs = {};
+  for (const [tier, pool] of Object.entries(mapping))
+    (refs[pool] = refs[pool] || []).push(tier);
   $('#pool tbody').innerHTML = (t.pool || []).map(p => `<tr>
     <td>${esc(p.id)}</td><td>${esc(p.name)}</td>
     <td class="muted">${esc(p.upstream)}</td>
+    <td class="muted">${p.base_url ? esc(p.base_url) : '部署默认'}</td>
+    <td class="muted">${esc(String(p.contextWindow ?? '')) || '—'}</td>
     <td>${p.source === 'console' ? '台上加' : '部署'}</td>
+    <td class="muted">${esc((refs[p.id] || []).join('、')) || '—'}</td>
     <td>${p.source === 'console'
       ? `<button class="pool-del" data-id="${esc(p.id)}">下池</button>`
       : '<span class="muted">—</span>'}</td></tr>`).join('')
-    || '<tr><td colspan="5" class="muted">模型池为空（部署侧 LLM_MODELS 未配）</td></tr>';
+    || '<tr><td colspan="8" class="muted">模型池为空（部署侧 LLM_MODELS 未配）</td></tr>';
   $('#tiers-live').textContent = (t.live || []).join('、') || '未知';
 }
 
@@ -546,7 +552,9 @@ $('#f-pool').onsubmit = async (e) => {
   e.preventDefault();
   const f = e.target;
   const r = await api('/admin/model-pool', { method: 'POST', body: JSON.stringify({
-    id: f.id.value, name: f.name.value, upstream: f.upstream.value }) });
+    id: f.id.value, name: f.name.value, upstream: f.upstream.value,
+    base_url: f.base_url.value, api_key: f.api_key.value,
+    contextWindow: f.contextWindow.value, maxOutput: f.maxOutput.value }) });
   note(r.status === 200, r.status === 200
     ? `已加 ${r.body.model.id}，档位映射里即可选用` : JSON.stringify(r.body));
   if (r.status === 200) { f.reset(); loadTiers(); }
@@ -559,53 +567,6 @@ $('#b-tiers-save').onclick = async () => {
     body: JSON.stringify({ mapping: map }) });
   $('#tiers-msg').textContent = r.status === 200 ? '已生效' : JSON.stringify(r.body);
   note(r.status === 200, r.status === 200 ? '档位映射已下发' : JSON.stringify(r.body));
-};
-
-const tasksPager = makePager('tasks', t => `<tr>
-    <td>${t.id}</td><td>${esc(t.username)}</td><td>${esc(t.kind)}</td>
-    <td>${esc(t.spec)}</td><td class="muted">${esc(t.prompt.slice(0, 40))}</td>
-    <td class="muted">${fmt(t.next_run)}</td>
-    <td><button class="task-del" data-id="${t.id}">停用</button></td></tr>`,
-  '<tr><td colspan="7" class="muted">没有任务</td></tr>');
-const runsPager = makePager('task-runs', x => `<tr>
-    <td>${x.task_id}</td><td>${esc(x.name)}</td><td>${esc(x.username)}</td>
-    <td>${esc(x.status)}</td><td class="muted">${fmt(x.at)}</td>
-    <td class="muted">${esc((x.output || '').slice(0, 60))}</td></tr>`,
-  '<tr><td colspan="6" class="muted">暂无跑记</td></tr>');
-
-async function loadTasks() {
-  const r = await api('/admin/tasks');
-  if (r.status !== 200) return note(false, '任务读取失败：' + JSON.stringify(r.body));
-  tasksPager.set(r.body.tasks || []);
-  runsPager.set(r.body.runs || []);
-  const h = await api('/admin/hooks');
-  if (h.status === 200) {
-    $('#hooks tbody').innerHTML = (h.body.hooks || []).map(x => `<tr>
-      <td>${x.id}</td><td>${esc(x.name)}</td><td>${esc(x.username)}</td>
-      <td class="muted">${esc(x.prompt.slice(0, 50))}</td></tr>`).join('')
-      || '<tr><td colspan="4" class="muted">没有钩子</td></tr>';
-  }
-}
-
-$('#f-task').onsubmit = async (e) => {
-  e.preventDefault();
-  const f = e.target;
-  const r = await api('/tasks', { method: 'POST', body: JSON.stringify({
-    username: f.username.value, kind: f.kind.value,
-    spec: f.spec.value, prompt: f.prompt.value }) });
-  note(r.status === 200, r.status === 200 ? '已创建' : JSON.stringify(r.body));
-  if (r.status === 200) { f.reset(); loadTasks(); }
-};
-
-$('#f-hook').onsubmit = async (e) => {
-  e.preventDefault();
-  const f = e.target;
-  const r = await api('/admin/hooks', { method: 'POST', body: JSON.stringify({
-    name: f.name.value, username: f.username.value, prompt: f.prompt.value }) });
-  if (r.status === 200 && r.body.ok) {
-    $('#hook-url').textContent = `调用地址（仅此一次展示令牌）：${location.origin}${r.body.url}`;
-    f.reset(); loadTasks();
-  } else note(false, JSON.stringify(r.body));
 };
 
 let aiRecent = [];

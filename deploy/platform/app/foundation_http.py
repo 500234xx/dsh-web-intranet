@@ -101,6 +101,13 @@ def register_foundation(
         identity.mirror_audit(actor, action, target, detail)
         return {"ok": True}
 
+    # 审计分类（O3）：管理动作 vs 用户动作分开看。
+    # 用户动作 = 实例 audit-watch 上报的使用行为 + 登录；其余归管理。
+    _USER_ACTIONS = {
+        "login", "logout", "command", "file_write",
+        "fetch_url", "browser_url", "instance_start",
+    }
+
     async def get_audit(request: Request):
         name, source = identify(request)
         if not name:
@@ -111,7 +118,13 @@ def register_foundation(
             limit = int(request.query_params.get("limit", "200"))
         except ValueError:
             limit = 200
-        return {"events": audit.list(limit)}
+        category = request.query_params.get("category", "")
+        events = audit.list(limit)
+        if category == "user":
+            events = [e for e in events if e["action"] in _USER_ACTIONS]
+        elif category == "admin":
+            events = [e for e in events if e["action"] not in _USER_ACTIONS]
+        return {"events": events}
 
     async def post_idp_sync(request: Request):
         """ISC 同步推送的落点。服务令牌或平台管理员可写。
@@ -383,46 +396,14 @@ def register_foundation(
             return RedirectResponse(identity.records_url())
         return RedirectResponse(identity.console_url())
 
-    async def market_mine(request: Request):
-        name, source = identify(request)
-        if not name or source != "browser":
-            return _json_error(403, "browser session required")
-        return {"items": market.list_for(name)}
-
-    async def market_install(request: Request):
-        name, source = identify(request)
-        if not name or source != "browser":
-            return _json_error(403, "browser session required")
-        body = await request.json()
-        kind = body.get("kind")
-        item = str(body.get("item") or "").strip()
-        if not item:
-            return _json_error(400, "missing item")
-        try:
-            market.install(name, name, kind, item, body.get("spec") or {})
-        except ValueError:
-            return _json_error(400, "kind must be skill or mcp")
-        audit.record(name, "market_install", item, {"kind": kind})
-        return {"ok": True}
-
-    async def market_remove(request: Request):
-        name, source = identify(request)
-        if not name or source != "browser":
-            return _json_error(403, "browser session required")
-        body = await request.json()
-        kind = body.get("kind")
-        item = str(body.get("item") or "").strip()
-        market.remove(name, kind, item)
-        audit.record(name, "market_remove", item, {"kind": kind})
-        return {"ok": True}
-
     async def instance_market(request: Request):
-        """实例启动取本用户的市场安装清单（skill/mcp 履约输入）。"""
+        """实例启动取全员下发清单（O3 统一下发：管理员上架即全员，
+        插件/技能/MCP 都按这张表履约；用户无自装通道）。"""
         name, source = identify(request)
         if not name or source != "instance":
             return _json_error(403, "instance token required")
         items = []
-        for row in market.list_for(name):
+        for row in market.list_all():
             try:
                 row["spec"] = json.loads(row["spec"] or "{}")
             except ValueError:
@@ -434,9 +415,6 @@ def register_foundation(
     app.add_api_route(prefix + "/api/foundation/me", foundation_me, methods=["GET"])
     app.add_api_route(prefix + "/api/audit", post_audit, methods=["POST"])
     app.add_api_route(prefix + "/api/admin/audit", get_audit, methods=["GET"])
-    app.add_api_route(prefix + "/api/market/mine", market_mine, methods=["GET"])
-    app.add_api_route(prefix + "/api/market/install", market_install, methods=["POST"])
-    app.add_api_route(prefix + "/api/market/install", market_remove, methods=["DELETE"])
     app.add_api_route(prefix + "/api/instance/market", instance_market, methods=["GET"])
     app.add_api_route(
         prefix + "/api/admin/roles", list_roles, methods=["GET"]

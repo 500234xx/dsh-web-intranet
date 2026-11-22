@@ -11,7 +11,6 @@ flowchart LR
     subgraph ADMIN["管理面 —— 运营台（platform-admin 可进）"]
         O1["总览与回收<br/>实例/活跃/任务/健康，一键回收"]
         O2["模型分档<br/>档位→池映射，litellm 热改"]
-        O3["任务与钩子<br/>agent_tasks + webhook"]
         O4["AI 用量<br/>litellm 调用日志"]
         O5["ISC 同步<br/>推送记录与状态"]
         O6["用户管理<br/>台账 + 设/撤管理员"]
@@ -20,8 +19,8 @@ flowchart LR
     subgraph USER["用户面 —— 自己的 DSH 实例 /user/&lt;名&gt;/"]
         W1["工作区<br/>对话/文件/终端/任务"]
         W2["插件页<br/>已装列表（官方目录已裁）"]
-        W3["市场「发现」页<br/>插件/套件/技能/MCP 卡片+详情"]
-        W4["添加插件<br/>.tgz 上传（唯一形态）"]
+        W3["工具箱「发现」页<br/>插件/技能/MCP 卡片+详情（只读）"]
+        W4["能力统一下发<br/>管理员上架，实例启动自动装齐"]
         W5["浏览器<br/>人看画面，智能体操作"]
         W6["更多<br/>模型档位选择/创建插件"]
     end
@@ -187,7 +186,7 @@ flowchart TB
     subgraph 平台能力["平台能力"]
         ACC["账号与组织<br/>（ISC 统一权限）"]
         INS["个人 DSH 实例<br/>对话/文件/终端/任务/技能"]
-        MKT["内网工具箱<br/>管理员上架，用户自选"]
+        MKT["内网工具箱<br/>管理员上架，全员统一下发"]
         BRW["人机共用浏览器<br/>人看画面，智能体操作"]
         AUD["操作审计<br/>登录/命令/抓取/网址"]
     end
@@ -220,7 +219,7 @@ flowchart LR
 
     subgraph Plat["platform :8000（内部）"]
         FOUND["foundation_http<br/>审计 + 身份 + 角色分配"]
-        IDX["plugin-index.json<br/>工具箱索引（kind: plugin/skill/mcp/suite；<br/>只列可选安装单元，依赖库不进目录）"]
+        IDX["plugin-index.json<br/>工具箱索引（kind: plugin/skill/mcp；<br/>只列下发单元，依赖库不进目录）"]
         MKTA["/api/market/*<br/>安装记账 + 实例履约清单"]
         TIER["模型分档<br/>档位→池映射存配置中心，litellm API 热更新"]
         ADM["运营台"]
@@ -240,7 +239,7 @@ flowchart LR
     subgraph Inst["实例容器 / 每用户一个"]
         FP["front-proxy :8888"]
         DSH["dsh web :3080"]
-        PLUGS["插件: supervision/nav/browser/<br/>market（发现页+tgz 上传）/…"]
+        PLUGS["插件: supervision/nav/browser/<br/>market（只读发现页+全员履约宿主）/…"]
         CHROME["Chromium + Xvfb + noVNC（按需拉起）"]
         MCP["Playwright MCP :8931（gate 门面）"]
         AW["audit-watch.mjs"]
@@ -346,4 +345,4 @@ flowchart TB
 - 场景服务的边界：platform = 内核（身份/审计/实例治理），supervision = 督办场景（任务/填报/审批/月报/台账），插件前端经 `/services/supervision` 或实例内直连访问；会话 cookie 与平台共用（平台 oauth_login 签发，同密钥同名），登录跳转由 supervision 的 oauth_login 转给平台。
 - 每个用户实例两张网卡：internal 通平台服务（iptables 放行 hub/verdaccio/网关/platform + 服务接入表注册的场景服务，名单随注册表自动下发，实例间隔离），egress 出站全放开。
 - 智能体浏览器 = 实例内 Chromium（Xvfb 显示 + x11vnc/websockify 画面 + Playwright MCP 驱动），人与智能体看同一块屏幕。按需拉起：`browser-gate.mjs` 占住门面端口 6080/9222/8931，MCP 探测只起 playwright-mcp，打开画面或首次浏览器调用才起全套（省 ~280MiB/实例）；无连接闲置 `DSH_BROWSER_IDLE_MS`（默认 15min，0=不回收）后自动停栈，playwright-mcp 常驻不受影响，再访问经 gate 重新拉起。
-- 实例侧插件生态（细节见 `docs/agents/customization.md`）：官方目录经「镜像删目录 + `dsh-official-bundles-shim` 影子包」裁剪，插件页只剩已装列表；安装源锁内网（`.npmrc` registry=`DSH_NPM_REGISTRY` + plugin-manager 备用源清空）；「添加插件」唯一形态是 `plugins.add.actions` 槽位的 .tgz 上传 → `api/dsh-web-market/upload` 落盘 → `file:` spec 走 `installBundle` 原生链；可选官方件与自研件经工具箱从 verdaccio 装，技能/MCP 由平台记账、实例启动履约。
+- 实例侧插件生态（细节见 `docs/agents/customization.md`）：官方目录经「镜像删目录 + `dsh-official-bundles-shim` 影子包」裁剪，插件页只剩已装列表；安装源锁内网（`.npmrc` registry=`DSH_NPM_REGISTRY` + plugin-manager 备用源清空）；用户无自装通道（O3 统一下发）：管理员在运营台工具箱上架 tgz（MCP 上架即探测服务可达），verdaccio 存包、`market_installs` 全员清单，实例启动由 dsh-web-market 宿主按清单履约（插件 installBundle、技能落 skills、MCP 注册），下架只撤目录不追删。

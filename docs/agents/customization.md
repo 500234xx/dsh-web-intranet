@@ -18,7 +18,7 @@
 
 | 上游件 | 替换件 | 状态 |
 |---|---|---|
-| `ui-plugin-market` | `dsh-web-market`（工具箱：插件/技能/MCP/套件按 `dsh.kind` 分组） | 已替换；`plugin-market` 宿主保留（agent 市场搜索工具） |
+| `ui-plugin-market` | `dsh-web-market`（工具箱：插件/技能/MCP 按 `dsh.kind` 分组，只读发现页 + 全员履约宿主） | 已替换；`plugin-market` 宿主保留（agent 市场搜索工具） |
 | `ui-sidebar-browser` | `dsh-web-browser-sidebar`（自写；iframe 固定走实例 Chromium 的 view.html） | 已替换 |
 | `ui-entry-customization` | `dsh-web-entry-menu`（自写；同一菜单形状去掉「浏览更多插件」行） | 已替换 |
 | `agent-default-model` | `dsh-web-default-model`（`ctx.provide` 同名服务；默认档读部署 env 落的 /tmp/dsh-platform-config.json） | 已替换 |
@@ -50,9 +50,12 @@
   名单补齐即可。上游哪天提供 catalog 的配置口或 cordis 接缝，
   再迁走。
 
-## 「添加插件」与安装源
+## 工具箱统一下发与安装源
 
-内网里「装自己的插件」只有 tarball 一种形态，三层收敛：
+O3 拍板：**用户无自装通道**——能力全部由管理员在运营台工具箱上架
+（tgz 直发 verdaccio，MCP 上架即探测服务可达），实例启动时
+`dsh-web-market` 宿主按全员清单履约（插件 `installBundle`、技能落
+`skills/`、MCP 注册），下架只撤目录不追删。安装源仍三层收敛：
 
 - **pnpm 默认源**（`start.sh` → `$HOME/.npmrc` 的 `registry=`，取
   `DSH_NPM_REGISTRY`，hub 经 `DockerSpawner.environment` 下发，默认
@@ -63,12 +66,10 @@
   `ui-plugin-manager.registryProbeEnabled: false` 关掉 npm/npmmirror
   公网探测。对话框的安装源只剩内网一档；「自定义地址」单选是上游
   固有项，指向公网必然连不通（egress 不通），填内网私有源则合理放行。
-- **上传通路**（`dsh-web-market`）：`plugins.add.actions` 槽位注册
-  「上传插件包」菜单项 → 文件选择器只收 `.tgz/.tar.gz` → 宿主
-  `connection.fetch` 注册的 `POST /api/dsh-web-market/upload` 落盘
-  `/tmp/dsh-web-uploads/` → `file:` spec 走 `pluginManager.installBundle`
-  原生安装链。进度由 `shell.overlay` 浮层报。上游 spec 输入框（包名
-  走内网源、git/外网死）是页面内建件，替换它=换掉整个插件页，不划算。
+- **用户侧发现页**（`dsh-web-market` client）：只读展示单位提供的
+  目录（插件/技能/MCP 分组 + 详情），无安装/移除/上传动作——状态
+  徽标显示已装或「下次启动生效」；原 `plugins.add.actions` 上传
+  菜单项与 `shell.overlay` 进度浮层已随自装通道退役。
 
 ## 禁止
 

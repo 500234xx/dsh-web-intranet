@@ -679,14 +679,18 @@ def _litellm(method: str, path: str, body=None) -> httpx.Response:
 
 def _apply_tier(tier_id: str, pool_id: str) -> str | None:
     """档位部署重指向池模型：先撤该 model_name 的旧部署再新建，
-    避免同名多部署被负载均摊。返回错误串或 None。"""
+    避免同名多部署被负载均摊。返回错误串或 None。
+
+    池模型可带自己的接口地址/密钥（多上游，台上表单填写）；
+    没填的回落部署 env 的上游（os.environ 引用形态，密钥不落
+    litellm 库）。"""
     m = _pool().get(pool_id)
     if not m:
         return f"模型池里没有 {pool_id}"
     params = {
         "model": f"openai/{m['upstream']}",
-        "api_base": "os.environ/LLM_UPSTREAM_BASE_URL",
-        "api_key": "os.environ/LLM_UPSTREAM_API_KEY",
+        "api_base": m.get("base_url") or "os.environ/LLM_UPSTREAM_BASE_URL",
+        "api_key": m.get("api_key") or "os.environ/LLM_UPSTREAM_API_KEY",
     }
     if os.environ.get("LLM_UPSTREAM_EXTRA_HEADERS"):
         params["extra_headers"] = "os.environ/LLM_UPSTREAM_EXTRA_HEADERS"
@@ -749,9 +753,12 @@ def ops_model_tiers(request: Request):
         "tiers": [{"id": t["id"], "name": t.get("name", t["id"]),
                    "contextWindow": t.get("contextWindow")}
                   for t in _tier_defs()],
+        # api_key 永不出端点——回显只带接口地址与窗口
         "pool": [
             {"id": k, "name": m.get("name", k), "upstream": m["upstream"],
-             "source": "env" if k in env_ids else "console"}
+             "source": "env" if k in env_ids else "console",
+             "base_url": m.get("base_url", ""),
+             "contextWindow": m.get("contextWindow", "")}
             for k, m in _pool().items()],
         "mapping": _tier_map(),
         "live": live,
@@ -770,8 +777,8 @@ def _pool_stored() -> list:
 
 
 async def ops_add_pool_model(request: Request):
-    """加池模型：上台即出现在档位映射下拉里；档位指过来时才在
-    网关建部署，所以这里不需要动网关。"""
+    """加池模型（多上游）：接口地址/密钥留空回落部署 env 的上游。
+    上台即出现在档位映射下拉里；档位指过来时才在网关建部署。"""
     name, err = _require_admin(request)
     if err:
         return err
@@ -787,37 +794,87 @@ async def ops_add_pool_model(request: Request):
         return JSONResponse({"error": "要填真实上游模型名"}, 400)
     if mid in _pool():
         return JSONResponse({"error": f"池里已有 {mid}"}, 409)
+    base_url = str(body.get("base_url") or "").strip()
+    if base_url and not base_url.startswith(("http://", "https://")):
+        return JSONResponse({"error": "接口地址要以 http(s):// 开头"}, 400)
     entry = {"id": mid, "name": str(body.get("name") or mid)[:80],
              "upstream": upstream}
+    for key in ("base_url", "api_key"):
+        if str(body.get(key) or "").strip():
+            entry[key] = str(body[key]).strip()
     if body.get("contextWindow"):
         entry["contextWindow"] = body["contextWindow"]
+    if body.get("maxOutput"):
+        entry["maxOutput"] = body["maxOutput"]
     from app.foundation import AuditLog, ConfigStore
 
     stored = _pool_stored()
     stored.append(entry)
     ConfigStore(engine).set(name, "model_pool", json.dumps(stored))
     AuditLog(engine).record(name, "model_pool_add", mid,
-                            {"upstream": upstream})
+                            {"upstream": upstream,
+                             "own_upstream": bool(base_url)})
     return {"ok": True, "model": entry}
 
 
 async def ops_remove_pool_model(model_id: str, request: Request):
-    """下池：部署侧 LLM_MODELS 播种的不可删；被档位引用的先改映射。"""
+    """下池：先认是不是台加模型（部署侧 LLM_MODELS 播种的 404 不可删），
+    再看档位引用（被引用的 409 先改映射）。"""
     name, err = _require_admin(request)
     if err:
         return err
-    if model_id in _tier_map().values():
-        return JSONResponse(
-            {"error": f"{model_id} 正被档位引用，先改档位映射"}, 409)
     from app.foundation import AuditLog, ConfigStore
 
     stored = _pool_stored()
     rest = [x for x in stored if x["id"] != model_id]
     if len(rest) == len(stored):
-        return JSONResponse({"error": "没有这个台加模型"}, 404)
+        return JSONResponse({"error": "没有这个台加模型（部署侧基底不可删）"},
+                            404)
+    if model_id in _tier_map().values():
+        return JSONResponse(
+            {"error": f"{model_id} 正被档位引用，先改档位映射"}, 409)
     ConfigStore(engine).set(name, "model_pool", json.dumps(rest))
     AuditLog(engine).record(name, "model_pool_remove", model_id, {})
     return {"ok": True}
+
+
+async def ops_model_test(tier_id: str, request: Request):
+    """档位测试：经网关以该档位真发一条对话，回显耗时/上游/结果。
+    网关按部署名路由（model=档位 id），一验全链：映射→部署→上游。"""
+    name, err = _require_admin(request)
+    if err:
+        return err
+    if tier_id not in {t["id"] for t in _tier_defs()}:
+        return JSONResponse({"error": f"未知档位: {tier_id}"}, 400)
+    pool_id = _tier_map().get(tier_id)
+    m = _pool().get(pool_id) or {}
+    out = {"tier": tier_id, "pool": pool_id,
+           "upstream": m.get("upstream", "")}
+    started = time.time()
+    try:
+        r = httpx.post(
+            f"{_LITELLM}/chat/completions",
+            headers={"Authorization": f"Bearer {_LITELLM_KEY}"},
+            json={"model": tier_id, "max_tokens": 16,
+                  "messages": [{"role": "user",
+                                "content": "回复一个字：ok"}]},
+            timeout=30,
+        )
+    except httpx.HTTPError as exc:
+        out.update(ok=False, error=str(exc)[:200])
+        return out
+    out["ms"] = int((time.time() - started) * 1000)
+    if r.status_code != 200:
+        out.update(ok=False,
+                   error=f"HTTP {r.status_code}: {r.text[:200]}")
+        return out
+    try:
+        snippet = ((r.json().get("choices") or [{}])[0]
+                   .get("message", {}).get("content", ""))[:120]
+    except ValueError:
+        snippet = ""
+    out.update(ok=True, snippet=snippet)
+    return out
 
 
 async def ops_set_tier(request: Request):
@@ -1080,7 +1137,7 @@ def ops_isc_sync(request: Request):
 
 
 _TGZ_MAX = 50 * 1024 * 1024
-_TBX_KINDS = ("plugin", "skill", "mcp", "suite")
+_TBX_KINDS = ("plugin", "skill", "mcp")
 _TBX_NAME = re.compile(r"^[a-z0-9][a-z0-9@/.-]{0,200}$")
 
 
@@ -1148,6 +1205,25 @@ async def ops_toolbox_publish(request: Request):
             }},
     }
     quoted = urllib.parse.quote(pkg, safe="@/")
+    # MCP 上架即探测：连接清单里声明的服务地址要真可达，连不通拒收
+    if kind == "mcp":
+        urls = [v for v in _mcp_urls(dsh.get("mcp"))
+                if v.startswith(("http://", "https://"))]
+        dead = []
+        for u in urls[:5]:
+            try:
+                probe = httpx.get(u, timeout=6)
+            except httpx.HTTPError:
+                dead.append(u)
+                continue
+            # 404/405 也算服务在——探的是"地址活着"，不是业务语义
+            if probe.status_code >= 500:
+                dead.append(u)
+        if dead:
+            return JSONResponse(
+                {"error": "MCP 服务地址不可达: " + "、".join(dead)},
+                status_code=400)
+
     put = httpx.put(f"{reg}/{quoted}", json=payload, timeout=30)
     if put.status_code == 409:
         # 已有同名包：带上服务端的 _rev 重放一次（新版本合入）
@@ -1161,14 +1237,38 @@ async def ops_toolbox_publish(request: Request):
         return JSONResponse({"error": f"registry {put.status_code}"},
                             status_code=502)
 
-    from app.foundation import AuditLog
+    # 统一下发：上架即全员——清单里落一行，实例启动按表履约
+    from app.foundation import AuditLog, MarketInstallStore
+    MarketInstallStore(engine).install(
+        name, kind, pkg,
+        {"version": version, "registry": reg, **(
+            {"mcp": dsh.get("mcp")} if kind == "mcp" and dsh.get("mcp")
+            else {})})
     AuditLog(engine).record(name, "plugin_publish", f"{pkg}@{version}",
                             {"kind": kind, "bytes": len(data)})
     return {"ok": True, "name": pkg, "version": version, "kind": kind}
 
 
+def _mcp_urls(spec, found=None) -> list:
+    """递归捞 dsh.mcp 连接规格里的 http(s) 地址。"""
+    import re as _re
+
+    if found is None:
+        found = []
+    if isinstance(spec, dict):
+        for v in spec.values():
+            _mcp_urls(v, found)
+    elif isinstance(spec, list):
+        for v in spec:
+            _mcp_urls(v, found)
+    elif isinstance(spec, str) and _re.match(r"^https?://", spec.strip()):
+        found.append(spec.strip())
+    return found
+
+
 async def ops_toolbox_unpublish(name_arg: str, request: Request):
-    """下架：整包从内网源移除（目录随之消失，已装实例不受影响）。"""
+    """下架：整包从内网源移除 + 全员清单去行（目录消失、不再下发，
+    已装实例不追删）。"""
     actor, err = _require_admin(request)
     if err:
         return err
@@ -1179,14 +1279,24 @@ async def ops_toolbox_unpublish(name_arg: str, request: Request):
     doc = httpx.get(f"{reg}/{quoted}", timeout=10)
     if doc.status_code != 200:
         return JSONResponse({"error": "not found"}, status_code=404)
+    versions = doc.json().get("versions") or {}
+    kind = "plugin"
+    for meta in versions.values():
+        dsh = meta.get("dsh") if isinstance(meta, dict) \
+            and isinstance(meta.get("dsh"), dict) else {}
+        if dsh.get("kind") in _TBX_KINDS:
+            kind = dsh["kind"]
+            break
     rev = doc.json().get("_rev")
     gone = httpx.request("DELETE", f"{reg}/{quoted}/-rev/{rev}",
                          timeout=30)
     if gone.status_code not in (200, 201):
         return JSONResponse({"error": f"registry {gone.status_code}"},
                             status_code=502)
-    from app.foundation import AuditLog
-    AuditLog(engine).record(actor, "plugin_unpublish", name_arg, {})
+    from app.foundation import AuditLog, MarketInstallStore
+    MarketInstallStore(engine).remove(kind, name_arg)
+    AuditLog(engine).record(actor, "plugin_unpublish", name_arg,
+                            {"kind": kind})
     return {"ok": True}
 
 
@@ -1239,6 +1349,10 @@ for prefix in ("", SERVICE_PATH):
     app.add_api_route(
         prefix + "/api/admin/model-pool/{model_id}",
         ops_remove_pool_model, methods=["DELETE"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/model-test/{tier_id}",
+        ops_model_test, methods=["GET"],
     )
     app.add_api_route(
         prefix + "/api/admin/overview", ops_overview, methods=["GET"]

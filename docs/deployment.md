@@ -23,7 +23,7 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
    是种子账号；他登录后进 `DSH_PUBLIC_ORIGIN/services/platform/ops`
    （运营台），在「用户管理」里把其他人「设为管理员」。
 3. **试用者路径**：登录 → 直接进自己的 DSH（首次拉起约几十秒）→
-   右侧「工具箱」里自选插件/技能/MCP；模型只有「深思/标准/疾速」三档。
+   能力由管理员在工具箱统一下发（实例启动自动装齐，用户无自选/自装）；模型只有「深思/标准/疾速」三档。
 4. **管理员日常**：运营台七组——工作台看在线与回收、用户管理设撤
    管理员、工具箱上下架、模型运营改档位映射（即时生效）、数据运营
    查审计与用量、集成状态看服务健康。
@@ -197,6 +197,30 @@ cd deploy
 3. `IntranetAuthenticator._bootstrap_admin` 建初始管理员的逻辑可删掉或保留。
 
 除认证层外不需要改其他代码。
+
+### 切换 ISC（统一权限）验收清单
+
+接真 ISC 时逐步过，每步看到对应现象才算过（详细设计见
+`docs/architecture.md`「接统一权限平台的切换路线」）：
+
+| 步 | 动作 | 该看到 |
+|---|---|---|
+| 1 | 交接入申请单（系统名/地址/管理员/邮箱） | 权限管理员回执：平台地址、统一认证地址、接口地址、`client_id`、加密 key、签名 key |
+| 2 | `.env` 四项：`DSH_IDP=isc` + `DSH_ISC_BASE`（hub 容器内可达）+ `DSH_ISC_PUBLIC_BASE`（浏览器可达）+ `DSH_ISC_CLIENT_ID/SECRET`；注释掉 `DSH_OIDC_*` | 重启后 `/hub/login` 直接跳 ISC 登录页 |
+| 3 | 向对方报回调：`http://<正式入口>/hub/oauth_callback` 进 redirect 白名单 | 对方确认入单；地址定了不改，改要走变更 |
+| 4 | `docker compose up -d hub platform` | hub 日志出现 IscAuthenticator；platform 健康墙全绿 |
+| 5 | 权限方推名录（或我方拉）打到 `POST /api/idp/sync`（`Authorization: token $DSH_PLATFORM_API_TOKEN`，原报文形态） | `/ops`「ISC 同步」页落地表计数 > 0、事件在列 |
+| 6 | 用 ISC 账号登录一次 | 三步跳转（authorize→accessToken→profile）回平台，直接进自己的 DSH；/ops「用户台账」出现该人及部门路径 |
+| 7 | 种子管理员 `DSH_PLATFORM_ADMINS` 重启生效 | /ops 用户台账给他人「设为管理员」可用 |
+| 8 | `GET /api/idp/user_groups/<登录名>`（服务令牌） | 只吐 `platform-admin` 等角色组名（组名即角色名） |
+| 9 | ISC 侧停用一个测试账号并推送 | 该账号立即不能登录、实例停止；/ops 用户台账状态同步 |
+| 10 | 收尾：hub 库清理本地试用账号、`.env` 删 `DSH_ADMIN_*` | 旧账号登录被拒；管理员全部来自 ISC 名录 |
+
+mock-isc 定位注记：`deploy/mock-isc` 是**开发联调模拟**——实现
+OAuth2 三步 + 启动推种子 + 管理台增删（推送原报文），与真 ISC 同构；
+它不模拟 ISC 的角色审批体系（授权平台自管二元角色，见
+`docs/specs/platform.md` 账号系统节），组织树为固定种子，正式名录
+以真 ISC 推送覆盖。
 
 ## 管理员管账号
 

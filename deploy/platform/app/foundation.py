@@ -32,8 +32,6 @@ ACTIONS = {
     "model_pool_add",
     "model_pool_remove",
     "ops_recycle",
-    "market_install",
-    "market_remove",
     "isc_syncUser",
     "isc_syncBizOrganization",
     "isc_syncBizRole",
@@ -851,12 +849,14 @@ class TaskStore:
                 " FROM webhook_hooks ORDER BY id")).all()]
 
 class MarketInstallStore:
-    """统一市场里"非插件类"项目的安装记录。
+    """工具箱全员下发清单（O3 统一下发）。
 
-    插件/套件走实例内 pluginManager.installBundle 本地安装，不在这里记；
-    skill/mcp 需要实例启动时由 dsh-web-market 按这张表履约
-    （技能解包到 $DSH_HOME/skills、MCP 注册进 mcpManager）。"""
-    KINDS = ("skill", "mcp")
+    管理员上架即全员：行由上架动作写入，实例启动时 dsh-web-market
+    按这张表履约（插件 installBundle、技能解包到 $DSH_HOME/skills、
+    MCP 注册进 mcpManager）。用户无自装通道，行里的 username 记 '*'
+    （历史按用户记账的行同表兼容、不再产生）。"""
+    KINDS = ("plugin", "skill", "mcp")
+    ALL = "*"
 
     def __init__(self, engine):
         self.engine = engine
@@ -867,21 +867,21 @@ class MarketInstallStore:
                 "CREATE TABLE IF NOT EXISTS market_installs ("
                 " id INTEGER PRIMARY KEY,"
                 " username TEXT NOT NULL,"
-                " kind TEXT NOT NULL,"            # skill|mcp
+                " kind TEXT NOT NULL,"            # plugin|skill|mcp
                 " item TEXT NOT NULL,"            # 索引里的包名
                 " spec TEXT NOT NULL DEFAULT '',"  # 安装规格 json
                 " created_by TEXT NOT NULL DEFAULT '',"
                 " created_at TEXT NOT NULL DEFAULT '',"
                 " UNIQUE(username, kind, item))"))
 
-    def list_for(self, username: str) -> list:
+    def list_all(self) -> list:
         with self.engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(text(
                 "SELECT kind, item, spec, created_by, created_at"
                 " FROM market_installs WHERE username=:u ORDER BY id"),
-                {"u": username}).all()]
+                {"u": self.ALL}).all()]
 
-    def install(self, actor: str, username: str, kind: str,
+    def install(self, actor: str, kind: str,
                 item: str, spec: dict) -> None:
         if kind not in self.KINDS:
             raise ValueError("bad kind")
@@ -892,13 +892,13 @@ class MarketInstallStore:
                 " created_by, created_at) VALUES (:u,:k,:i,:s,:by,:at)"
                 " ON CONFLICT(username, kind, item)"
                 " DO UPDATE SET spec=:s, created_by=:by, created_at=:at"),
-                {"u": username, "k": kind, "i": item,
+                {"u": self.ALL, "k": kind, "i": item,
                  "s": json.dumps(spec or {}, ensure_ascii=False),
                  "by": actor, "at": now})
 
-    def remove(self, username: str, kind: str, item: str) -> None:
+    def remove(self, kind: str, item: str) -> None:
         with self.engine.begin() as conn:
             conn.execute(text(
                 "DELETE FROM market_installs WHERE username=:u"
                 " AND kind=:k AND item=:i"),
-                {"u": username, "k": kind, "i": item})
+                {"u": self.ALL, "k": kind, "i": item})

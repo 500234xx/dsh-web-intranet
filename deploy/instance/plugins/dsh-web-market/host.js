@@ -1,7 +1,9 @@
-// dsh-web-market 宿主侧：工具箱履约。
-// 实例启动时向平台取本用户的非插件类安装记录（skill/mcp），
-// 技能解包进 $DSH_HOME/skills/（user-dsh 技能根，自动可见），
-// MCP 服务经 ctx.mcpManager.register() 挂载。平台不可达不挡启动。
+// dsh-web-market 宿主侧：工具箱全员履约。
+// 实例启动时向平台取全员下发清单（插件/技能/MCP 三类）：
+// 插件经 pluginManager.installBundle 从内网源直装，技能解包进
+// $DSH_HOME/skills/（user-dsh 技能根，自动可见），MCP 服务经
+// ctx.mcpManager.register() 挂载。平台不可达不挡启动。
+// 用户无自装通道（O3 统一下发）：本插件不再提供上传端点。
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
          writeFileSync } from 'node:fs'
@@ -9,34 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 export const name = 'dsh-web-market'
-export const inject = ['mcpManager']
-
-// 上传落盘上限与目录：浏览器拖来的 tgz 先进 /tmp，
-// 装完由实例容器生命周期回收，不额外清理。
-const UPLOAD_MAX = 100 * 1024 * 1024
-const UPLOAD_DIR = '/tmp/dsh-web-uploads'
-
-// 上传端点：POST /api/dsh-web-market/upload?name=x.tgz，body 是包内容。
-// 装「自己的插件」唯一的形态——目录/名字/git 都不走，只收 tarball。
-async function serveUpload(request) {
-    const name = new URL(request.url).searchParams.get('name') || 'plugin.tgz'
-    const safe = name.replace(/[^\w.@-]+/g, '-').replace(/^-+/, '') || 'plugin.tgz'
-    if (!/\.(?:tgz|tar\.gz)$/i.test(safe))
-        return Response.json({ error: '只接受 .tgz/.tar.gz 包' }, { status: 400 })
-    const len = Number(request.headers.get('content-length') || 0)
-    if (len > UPLOAD_MAX)
-        return Response.json({ error: '包太大' }, { status: 413 })
-    const buf = Buffer.from(await request.arrayBuffer())
-    if (buf.length === 0 || buf.length > UPLOAD_MAX)
-        return Response.json({ error: '包太大或为空' }, { status: 413 })
-    // npm tarball 都是 gzip：魔数 1f 8b，挡住改名伪装。
-    if (buf[0] !== 0x1f || buf[1] !== 0x8b)
-        return Response.json({ error: '不是有效的 npm tarball' }, { status: 400 })
-    const dir = mkdtempSync(join(UPLOAD_DIR, 'pkg-'))
-    const path = join(dir, safe)
-    writeFileSync(path, buf)
-    return Response.json({ path, spec: `file:${path}` })
-}
+export const inject = ['mcpManager', 'pluginManager']
 
 const PLATFORM = process.env.DSH_PLATFORM_URL || 'http://platform:8000'
 const TOKEN = process.env.JUPYTERHUB_API_TOKEN || ''
@@ -124,18 +99,30 @@ function reconcileSkills(ctx, wanted) {
     }
 }
 
-export async function apply(ctx) {
-    // connection 在 headless profile 不一定有，可选注入不挡激活
-    ctx.inject(['connection'], (scope) => {
-        mkdirSync(UPLOAD_DIR, { recursive: true })
-        scope.effect(() => scope.connection.fetch.register({
-            path: '/api/dsh-web-market/upload',
-            methods: ['POST'],
-            requestBody: 'buffered',
-            fetch: serveUpload,
-        }), 'dsh-web-market: upload')
-    })
+async function installPlugin(ctx, item, spec) {
+    const registry = (spec.registry || '').replace(/\/$/, '')
+    const version = spec.version
+    if (!registry || !version) return
+    try {
+        // 与客户端直装同形：Result<ChangeResult>，done/restart-required
+        // 都算装上（重启类在下次容器启动自然生效）
+        const r = await ctx.pluginManager.installBundle(
+            `${item}@${version}`, { registry })
+        const cr = r && r.value
+        const app = cr && cr.application
+        if (!r || r.ok !== true || !['done', 'restart-required'].includes(app)) {
+            const why = cr && cr.error && (cr.error.message || cr.error.code)
+            ctx.logger.warn(
+                `dsh-web-market: 插件 ${item} 下发失败: ${why || '未知'}`)
+            return
+        }
+        ctx.logger.info(`dsh-web-market: 插件 ${item} 已下发`)
+    } catch (e) {
+        ctx.logger.warn(`dsh-web-market: 插件 ${item} 下发异常: ${e}`)
+    }
+}
 
+export async function apply(ctx) {
     const items = await installedItems()
     const wantedSkills = new Set(
         items.filter((r) => r.kind === 'skill').map((r) => r.item))
@@ -156,5 +143,6 @@ export async function apply(ctx) {
             }
         }
         if (row.kind === 'skill') installSkill(ctx, row.item, spec)
+        if (row.kind === 'plugin') await installPlugin(ctx, row.item, spec)
     }
 }

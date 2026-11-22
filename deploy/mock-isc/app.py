@@ -97,6 +97,28 @@ SEED = {
          "REAL_NAME": "技术中心主任", "USER_STATUS": "1",
          "BIZORG_ID": "o5", "POSITION_NAME": "主管",
          "password": "bLPQKB43royIEF8l"},
+        # 扩充种子（T3）：层级更深、岗位多样、各部都有负责人——
+        # 只加不改，e2e 依赖的既有登录名一个不动。
+        {"USER_ID": "u-zonghe-b", "LOGIN_NAME": "zonghe2",
+         "REAL_NAME": "综合二", "USER_STATUS": "1",
+         "BIZORG_ID": "o2", "POSITION_NAME": "专责",
+         "password": "bLPQKB43royIEF8l"},
+        {"USER_ID": "u-caiwu-boss", "LOGIN_NAME": "caiwu-lead",
+         "REAL_NAME": "财务部长", "USER_STATUS": "1",
+         "BIZORG_ID": "o8", "POSITION_NAME": "主管",
+         "password": "bLPQKB43royIEF8l"},
+        {"USER_ID": "u-yewu1-boss", "LOGIN_NAME": "yewu1-lead",
+         "REAL_NAME": "业务一部长", "USER_STATUS": "1",
+         "BIZORG_ID": "o3", "POSITION_NAME": "主管",
+         "password": "bLPQKB43royIEF8l"},
+        {"USER_ID": "u-dev2", "LOGIN_NAME": "dev2",
+         "REAL_NAME": "研发二", "USER_STATUS": "1",
+         "BIZORG_ID": "o6", "POSITION_NAME": "员工",
+         "password": "bLPQKB43royIEF8l"},
+        {"USER_ID": "u-ops-lead", "LOGIN_NAME": "ops-lead",
+         "REAL_NAME": "运维组长", "USER_STATUS": "1",
+         "BIZORG_ID": "o7", "POSITION_NAME": "主管",
+         "password": "bLPQKB43royIEF8l"},
     ],
 }
 
@@ -327,48 +349,81 @@ def _org_options(sel=""):
 
 
 @app.get("/admin", response_class=HTMLResponse)
-async def admin_page():
-    """模拟管理台：用户/组织增删改查。改动立刻推给平台（sync* 报文）。"""
+async def admin_page(q: str = "", edit: str = "", org_edit: str = ""):
+    """模拟管理台：用户/组织增删改查、搜索。改动立刻推给平台
+    （sync* 报文）。edit/org_edit 参数把既有行回填进顶部表单。"""
+    editing = USERS.get(edit) or {}
+    org_editing = next(
+        (o for o in ORGS if o["BIZORG_ID"] == org_edit), {}) \
+        if org_edit else {}
+    ql = q.strip().lower()
+    users = [u for u in USERS.values() if not ql or ql in
+             f"{u['LOGIN_NAME']}{u.get('REAL_NAME','')}"
+             f"{u.get('POSITION_NAME','')}".lower()]
+
+    def _org_name(oid):
+        return next((o["BIZORG_NAME"] for o in ORGS
+                     if o["BIZORG_ID"] == oid), oid)
+
     org_rows = "".join(
         f"<tr><td>{o['BIZORG_ID']}</td><td>{o['BIZORG_NAME']}</td>"
-        f"<td>{o.get('PARENT_BIZORG_ID','')}</td>"
+        f"<td>{o.get('PARENT_BIZORG_ID','') or '—'}</td>"
         f"<td>{o.get('BIZORG_TYPE','')}</td>"
-        f'<td><form method="post" action="/admin/org/delete">'
+        f'<td><a href="/admin?org_edit={o["BIZORG_ID"]}">编辑</a> '
+        f'<form method="post" action="/admin/org/delete">'
         f'<input type="hidden" name="bizorg_id" value="{o["BIZORG_ID"]}">'
         f'<button class="del">删除</button></form></td></tr>'
         for o in ORGS
     )
     user_rows = "".join(
         f"<tr><td>{u['LOGIN_NAME']}</td><td>{u.get('REAL_NAME','')}</td>"
-        f"<td>{u['USER_ID']}</td><td>{u.get('BIZORG_ID','')}</td>"
+        f"<td class='muted'>{u['USER_ID']}</td>"
+        f"<td>{_org_name(u.get('BIZORG_ID',''))}</td>"
         f"<td>{u.get('POSITION_NAME','')}</td>"
-        f'<td><form method="post" action="/admin/user/delete">'
+        f'<td><a href="/admin?edit={u["LOGIN_NAME"]}&q={q}">编辑</a> '
+        f'<form method="post" action="/admin/user/delete">'
         f'<input type="hidden" name="user_id" value="{u["USER_ID"]}">'
         f'<button class="del">删除</button></form></td></tr>'
-        for u in USERS.values()
+        for u in users
     )
+    legend = "编辑用户" if editing else "新增用户"
+    org_legend = "编辑组织" if org_editing else "新增组织"
     return f"""<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8">
 <title>统一权限平台管理台（模拟）</title>{ADMIN_CSS}</head><body>
 <h1>统一权限平台管理台<span class="tag">模拟</span></h1>
 
-<fieldset><legend>新增用户</legend>
+<fieldset><legend>{legend}</legend>
 <form method="post" action="/admin/user/save">
-<input name="login_name" placeholder="登录名" required>
-<input name="real_name" placeholder="姓名" required>
-<input name="position_name" placeholder="岗位">
-<select name="bizorg_id"><option value="">所属组织</option>{_org_options()}</select>
+<input name="login_name" placeholder="登录名" required
+ value="{editing.get('LOGIN_NAME','')}"{' readonly' if editing else ''}>
+<input name="real_name" placeholder="姓名" required
+ value="{editing.get('REAL_NAME','')}">
+<input name="position_name" placeholder="岗位"
+ value="{editing.get('POSITION_NAME','')}">
+<select name="bizorg_id"><option value="">所属组织</option>
+{_org_options(editing.get('BIZORG_ID',''))}</select>
 <input name="password" type="text" placeholder="口令" value="123456">
-<button>保存</button></form></fieldset>
+<button>保存</button>{'<a href="/admin">取消编辑</a>' if editing else ''}</form>
+</fieldset>
 
-<h2>用户</h2><table><tr><th>登录名</th><th>姓名</th><th>USER_ID</th>
+<h2>用户（{len(users)}）</h2>
+<form method="get" action="/admin" style="margin:4px 0">
+<input name="q" placeholder="按登录名/姓名/岗位搜索" value="{q}">
+<button>搜索</button>{'<a href="/admin">清除</a>' if q else ''}</form>
+<table><tr><th>登录名</th><th>姓名</th><th>USER_ID</th>
 <th>所属组织</th><th>岗位</th><th></th></tr>{user_rows}</table>
 
-<fieldset><legend>新增组织</legend>
+<fieldset><legend>{org_legend}</legend>
 <form method="post" action="/admin/org/save">
-<input name="bizorg_name" placeholder="组织名" required>
-<select name="parent_bizorg_id"><option value="">上级（空=根）</option>{_org_options()}</select>
-<input name="bizorg_type" placeholder="类型（部门/科室）" value="部门">
-<button>保存</button></form></fieldset>
+{'<input type="hidden" name="bizorg_id" value="' + org_editing.get('BIZORG_ID','') + '">' if org_editing else ''}
+<input name="bizorg_name" placeholder="组织名" required
+ value="{org_editing.get('BIZORG_NAME','')}">
+<select name="parent_bizorg_id"><option value="">上级（空=根）</option>
+{_org_options(org_editing.get('PARENT_BIZORG_ID',''))}</select>
+<input name="bizorg_type" placeholder="类型（公司/部门/班组）"
+ value="{org_editing.get('BIZORG_TYPE','部门')}">
+<button>保存</button>{'<a href="/admin">取消编辑</a>' if org_editing else ''}</form>
+</fieldset>
 
 <h2>组织</h2><table><tr><th>BIZORG_ID</th><th>名称</th><th>上级</th>
 <th>类型</th><th></th></tr>{org_rows}</table>
@@ -420,14 +475,20 @@ async def admin_org_save(
     bizorg_name: str = Form(""),
     parent_bizorg_id: str = Form(""),
     bizorg_type: str = Form(""),
+    bizorg_id: str = Form(""),
 ):
-    org = {
-        "BIZORG_ID": "o-" + secrets.token_hex(4),
-        "BIZORG_NAME": bizorg_name,
-        "PARENT_BIZORG_ID": parent_bizorg_id,
-        "BIZORG_TYPE": bizorg_type or "部门",
-    }
-    ORGS.append(org)
+    # 带 bizorg_id 是编辑既有组织（改名/换上级/换类型）；否则新增
+    org = next((o for o in ORGS if o["BIZORG_ID"] == bizorg_id), None)
+    if org is None:
+        org = {
+            "BIZORG_ID": "o-" + secrets.token_hex(4),
+            "PARENT_BIZORG_ID": parent_bizorg_id,
+            "BIZORG_TYPE": bizorg_type or "部门",
+        }
+        ORGS.append(org)
+    org["BIZORG_NAME"] = bizorg_name
+    org["PARENT_BIZORG_ID"] = parent_bizorg_id
+    org["BIZORG_TYPE"] = bizorg_type or org.get("BIZORG_TYPE") or "部门"
     await _push("syncBizOrganization", [
         {**org, "UPDATE_DATE": _now(), "IS_DELETED": "0"}
     ])

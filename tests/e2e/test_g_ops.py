@@ -119,23 +119,27 @@ def test_public_config_from_env(admin):
 
 
 def test_toolbox_roundtrip(admin):
-    """O1：工具箱管理面——tgz 上架进内网源、目录可见、下架消失。"""
+    """O1/O3：工具箱管理面——tgz 上架即全员下发、目录可见、下架撤清单。
+    suite 已砍（三类白名单），MCP 上架即探测。"""
     import io
     import json as _json
     import tarfile
+
+    def pack(m):
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+            info = tarfile.TarInfo("package/package.json")
+            payload = _json.dumps(m).encode()
+            info.size = len(payload)
+            tf.addfile(info, io.BytesIO(payload))
+        return buf.getvalue()
 
     pkg = f"e2e-tbx-{uuid.uuid4().hex[:5]}"
     manifest = {
         "name": pkg, "version": "0.1.0", "description": "e2e 工具箱用例",
         "dsh": {"kind": "skill", "title": "工具箱测试技能"},
     }
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
-        info = tarfile.TarInfo("package/package.json")
-        payload = _json.dumps(manifest).encode()
-        info.size = len(payload)
-        tf.addfile(info, io.BytesIO(payload))
-    r = admin.post(f"{ADMIN_API}/toolbox", data=buf.getvalue(),
+    r = admin.post(f"{ADMIN_API}/toolbox", data=pack(manifest),
                    headers={"content-type": "application/octet-stream"},
                    timeout=30)
     assert r.status_code == 200, r.text
@@ -146,30 +150,53 @@ def test_toolbox_roundtrip(admin):
     row = next((i for i in items if i["name"] == pkg), None)
     assert row and row["kind"] == "skill" and row["title"] == "工具箱测试技能"
 
-    # 坏 kind 拒收
-    bad = dict(manifest)
-    bad["dsh"] = {"kind": "library"}
-    buf2 = io.BytesIO()
-    with tarfile.open(fileobj=buf2, mode="w:gz") as tf:
-        info = tarfile.TarInfo("package/package.json")
-        payload = _json.dumps(bad).encode()
-        info.size = len(payload)
-        tf.addfile(info, io.BytesIO(payload))
-    r = admin.post(f"{ADMIN_API}/toolbox", data=buf2.getvalue(),
-                   headers={"content-type": "application/octet-stream"},
-                   timeout=15)
-    assert r.status_code == 400
+    # O3：suite 已砍——三类白名单外一律 400
+    for bad_kind in ("suite", "library"):
+        bad = dict(manifest)
+        bad["dsh"] = {"kind": bad_kind}
+        r = admin.post(f"{ADMIN_API}/toolbox", data=pack(bad),
+                       headers={"content-type": "application/octet-stream"},
+                       timeout=15)
+        assert r.status_code == 400, bad_kind
 
+    # O3：MCP 上架即探测——清单里的服务地址不可达即拒收
+    mcp_pkg = f"e2e-mcp-{uuid.uuid4().hex[:5]}"
+    mcp = {
+        "name": mcp_pkg, "version": "0.1.0",
+        "dsh": {"kind": "mcp", "title": "探测用例",
+                "mcp": {"url": "http://no-such-host-e2e:1/mcp"}},
+    }
+    r = admin.post(f"{ADMIN_API}/toolbox", data=pack(mcp),
+                   headers={"content-type": "application/octet-stream"},
+                   timeout=30)
+    assert r.status_code == 400 and "不可达" in r.json()["error"], r.text
+
+    # 下架撤目录 + 撤全员下发清单（audit 的 plugin_unpublish 带 kind）
     r = admin.delete(f"{ADMIN_API}/toolbox/{pkg}", timeout=30)
     assert r.status_code == 200, r.text
     items = admin.get(f"{ADMIN_API}/toolbox", timeout=20).json()["items"]
     assert all(i["name"] != pkg for i in items)
-
     audit = admin.get(f"{ADMIN_API}/audit", timeout=15).json()["events"]
-    assert any(a["action"] == "plugin_publish" and a["target"].startswith(pkg)
+    assert any(a["action"] == "plugin_unpublish"
+               and a["target"] == pkg and a["detail"].get("kind") == "skill"
                for a in audit)
-    assert any(a["action"] == "plugin_unpublish" and a["target"] == pkg
-               for a in audit)
+
+
+def test_audit_category_filter(admin):
+    """O3：审计分类——用户动作与管理动作分开看。"""
+    # 本会话管理动作（service_register 等）必然存在
+    r = admin.get(f"{ADMIN_API}/audit?category=admin&limit=200", timeout=15)
+    assert r.status_code == 200
+    assert all(a["action"] not in
+               ("login", "logout", "command", "fetch_url", "file_write")
+               for a in r.json()["events"])
+    # 用户动作类：过滤参数生效即可（测试栈未必有用户行为记录）
+    r = admin.get(f"{ADMIN_API}/audit?category=user&limit=200", timeout=15)
+    assert r.status_code == 200
+    assert all(a["action"] in
+               ("login", "logout", "command", "fetch_url", "file_write",
+                "browser_url", "instance_start")
+               for a in r.json()["events"])
 
 
 def test_service_registry_lifecycle(admin):
