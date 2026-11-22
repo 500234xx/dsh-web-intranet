@@ -885,13 +885,42 @@ async def ops_set_tier(request: Request):
         body = await request.json()
     except Exception:
         return JSONResponse({"error": "bad json"}, 400)
+    from app.foundation import AuditLog, ConfigStore
+
+    # 两种口径：{mapping: {...}} 批量（保存按钮）、{tier, pool} 单档。
+    # 批量曾是前端唯一形态而后端只认单档——保存按钮自 #92 起就是坏的。
+    if isinstance(body.get("mapping"), dict) and body["mapping"]:
+        wanted = body["mapping"]
+        valid_tiers = {t["id"] for t in _tier_defs()}
+        bad_tier = [t for t in wanted if t not in valid_tiers]
+        if bad_tier:
+            return JSONResponse(
+                {"error": f"未知档位: {', '.join(bad_tier)}"}, 400)
+        bad_pool = [p for p in wanted.values() if p not in _pool()]
+        if bad_pool:
+            return JSONResponse(
+                {"error": f"池里没有: {', '.join(bad_pool)}"}, 400)
+        mapping = _tier_map()
+        mapping.update(wanted)
+        ConfigStore(engine).set(
+            name, "model_tiers", json.dumps(mapping))
+        errors = {}
+        for tier, pool in wanted.items():
+            err = _apply_tier(tier, pool)
+            AuditLog(engine).record(
+                name, "model_tier", tier, {"pool": pool, "err": err or ""})
+            if err:
+                errors[tier] = err
+        if errors:
+            return JSONResponse(
+                {"ok": False, "error": f"已存映射但网关应用失败: {errors}"},
+                502)
+        return {"ok": True, "applied": wanted}
     tier, pool = str(body.get("tier") or ""), str(body.get("pool") or "")
     if tier not in {t["id"] for t in _tier_defs()}:
         return JSONResponse({"error": f"未知档位: {tier}"}, 400)
     if pool not in _pool():
         return JSONResponse({"error": f"池里没有: {pool}"}, 400)
-    from app.foundation import ConfigStore
-
     mapping = _tier_map()
     mapping[tier] = pool
     ConfigStore(engine).set(name, "model_tiers", json.dumps(mapping))
