@@ -82,6 +82,26 @@ def test_two_users_each_see_own_name(p1user):
         assert body["source"] == "browser", body
 
 
+def test_logout_clears_service_session(p1user):
+    """hub 登出清平台会话 cookie：换人登录不再顶着上一人身份。
+
+    回归共享浏览器身份残留（服务会话 24h 不随登出失效，
+    2026-11-23 走查实测发现）。"""
+    sa, _ = login(ADMIN, ADMIN_PW)
+    assert _browser_login(sa).status_code == 200
+    r = sa.get(f"{ORIGIN}/hub/logout", timeout=30,
+               allow_redirects=False)
+    assert r.status_code == 302, r.status_code
+    # 登出后平台不再认旧身份
+    r = sa.get(PLATFORM_WHOAMI, timeout=15)
+    assert r.status_code == 401, (r.status_code, r.text[:200])
+    # 换人登录 + OAuth：新身份正常签发
+    su, _ = login(USER, USER_PW)
+    r = _browser_login(su)
+    assert r.status_code == 200
+    assert r.json()["username"] == USER, r.text[:200]
+
+
 def test_instance_call_identifies_instance(stack):
     """实例内部调用：插件宿主侧用实例令牌，平台回查 hub 出用户名。"""
     sa, _ = login(ADMIN, ADMIN_PW)
