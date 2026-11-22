@@ -34,8 +34,8 @@ def test_health_wall(admin):
     r = admin.get(f"{ADMIN_API}/health", timeout=20)
     assert r.status_code == 200
     services = {s["name"]: s["ok"] for s in r.json()["services"]}
-    # 注册表里的场景服务动态出现在健康墙（G4）
-    assert "supervision" in services and services["supervision"]
+    # 底座核心服务常在；场景服务经服务接入注册表动态出现（G4），
+    # 底座默认栈不预置任何场景
     assert services.get("platform-db") and services.get("hub")
 
 
@@ -200,10 +200,8 @@ def test_audit_category_filter(admin):
 
 
 def test_service_registry_lifecycle(admin):
-    # supervision 作为第一个注册户已在表里
     r = admin.get(f"{ADMIN_API}/services", timeout=15)
     assert r.status_code == 200
-    assert "supervision" in [s["name"] for s in r.json()["services"]]
     assert all("token" not in s for s in r.json()["services"])
 
     r = admin.post(

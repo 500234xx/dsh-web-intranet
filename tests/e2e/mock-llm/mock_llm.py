@@ -92,19 +92,18 @@ def _tool_call(req):
         content = m.get("content") or ""
         if "MCP:" not in content:
             continue
-        # MCP:<tool>[:<json-args>] → 指定督办服务工具（S16 验收：
-        # 假模型驱动 sup_* 工具调用）；裸 MCP: → whoami（P3）。
-        # 9bbfb27 督办从平台摘出后 sup_* 住 supervision 自己的 /mcp，
-        # DSH 会话里注册名是 supervision（平台 /mcp 只剩 whoami）
-        hit = re.search(r"MCP:(sup_\w+)(?::(\{.*\}))?",
-                        content)
+        # MCP:<server>:<tool>[:<json-args>] → 调指定服务的工具
+        # （服务名由提示词给，底座 mock 不认识任何具体场景）；
+        # 裸 MCP: → whoami（P3 平台能力验收）
+        hit = re.search(
+            r"MCP:([a-z][a-z0-9_]*):([a-z]\w*)(?::(\{.*\}))?", content)
         if hit:
             return {
-                "id": "call_mcp_sup",
+                "id": "call_mcp_named",
                 "type": "function",
                 "function": {
-                    "name": f"mcp__supervision__{hit.group(1)}",
-                    "arguments": hit.group(2) or "{}",
+                    "name": f"mcp__{hit.group(1)}__{hit.group(2)}",
+                    "arguments": hit.group(3) or "{}",
                 },
             }
         return {

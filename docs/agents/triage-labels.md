@@ -22,7 +22,7 @@ Orthogonal to triage: `area/*` marks which layer/plugin a ticket or PR touches. 
 | ----- | ----- |
 | `area/a-base` | A 底座层 |
 | `area/p-platform` | P 平台层 |
-| `area/s-supervision` | S 督办层 |
+| `area/s-supervision` | S 督办层（已随场景拆库迁至 dsh-supervision 仓库，本仓停用） |
 | `area/k-knowledge` | K 知识库层 |
 | `area/f-feature` | F 系列产品化功能 |
 | `area/infra` | CI、部署、文档、流水线 |

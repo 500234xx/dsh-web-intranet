@@ -15,6 +15,6 @@ GitHub issues remain the surface for **change proposals, tickets, triage, and di
 
 ## Conventions
 
-- One file per capability area (`docs/specs/supervision.md`, not per-ticket).
+- One file per capability area (`docs/specs/platform.md`, not per-ticket).
 - Use the `/to-spec` template sections (Problem / Solution / User Stories / Implementation Decisions / Testing Decisions); drop sections once the capability matures and keep the behavioral contract.
 - Keep `GLOSSARY.md` vocabulary; record durable rationale in `docs/adr/`, not in the spec.

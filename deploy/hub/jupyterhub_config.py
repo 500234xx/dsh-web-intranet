@@ -72,7 +72,6 @@ def _fetch_service_registry() -> list:
 _SERVICE_REGISTRY = _fetch_service_registry()
 # 实例环境里的服务地址表：iptables 放行 + 插件端点发现共用
 DSH_SERVICE_URLS = {s["name"]: s["url"] for s in _SERVICE_REGISTRY}
-SUPERVISION_INTERNAL_URL = DSH_SERVICE_URLS.get("supervision", "")
 
 # ---- 身份：本地用户名密码，可替换层 ----
 import nativeauthenticator  # noqa: E402
@@ -236,7 +235,7 @@ c.JupyterHub.services = [
         # 平台令牌要显式传——缺了 /run 恒 403
         "environment": {"DSH_PLATFORM_API_TOKEN": PLATFORM_API_TOKEN},
     },
-    # 平台后端：知识库/督办共用。url 让 hub 把 /services/platform/*
+    # 平台后端。url 让 hub 把 /services/platform/*
     # 代理过去；api_token 是 OAuth client_secret（client_id=service-platform）
     {
         "name": "platform",
@@ -341,9 +340,10 @@ c.DockerSpawner.environment = {
     "DSH_PLATFORM_URL": PLATFORM_INTERNAL_URL,
     # 已注册服务的地址表：实例用它放行 internal + 插件发现端点
     "DSH_SERVICE_URLS": json.dumps(DSH_SERVICE_URLS, ensure_ascii=False),
-    "DSH_SUPERVISION_URL": SUPERVISION_INTERNAL_URL,
+    # 场景插件等 headless 补位插入表（通用机制，底座不写死任何场景名）
+    "DSH_HEADLESS_INSERTS": os.environ.get("DSH_HEADLESS_INSERTS", ""),
     # 预装插件名单（空格分隔，对应镜像 /opt/dsh-plugins 下的目录名）
-    "DSH_PLUGINS": os.environ.get("DSH_PLUGINS", "dsh-web-sample dsh-web-supervision dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model"),
+    "DSH_PLUGINS": os.environ.get("DSH_PLUGINS", "dsh-web-sample dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model"),
     "DSH_PLUGIN_INDEX_URL": os.environ.get("DSH_PLUGIN_INDEX_URL", ""),
     # pnpm 默认源：实例 .npmrc 的 registry，指内网源而非公网
     "DSH_NPM_REGISTRY": os.environ.get("DSH_NPM_REGISTRY", "http://verdaccio:4873"),
