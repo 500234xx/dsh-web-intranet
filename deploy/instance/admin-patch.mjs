@@ -164,6 +164,16 @@ const headlessPatch = adminPatch.concat([
   // servers 钉死必须在 insert 之后单独再写一条——headless 任务
   // 不接受用户在低层自己塞的 MCP server
   { id: "mcp-manager", config: { servers: {} } },
+  // 督办插件只在 headless 显式 insert：web profile 经 DSH_PLUGINS
+  // 预装，headless 走空 profile 组装，缺了它 headless 会话里
+  // 智能体拿不到 mcp__supervision__* 工具（9bbfb27 摘出后 sup 工具
+  // 住 supervision 自己的 /mcp，不再由平台 /mcp 代发）
+  {
+    insert: [{
+      id: "dsh-web-supervision",
+      name: "/opt/dsh-plugins/dsh-web-supervision/host.js",
+    }],
+  },
 ]);
 
 const adminPath = process.env.ADMIN_PATCH_PATH || "/tmp/dsh-admin.patch.yml";
