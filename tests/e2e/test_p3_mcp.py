@@ -124,9 +124,12 @@ def test_user_cannot_add_mcp_server(stack):
     docker("exec", "-u", "dsh", f"dsh-web-{ADMIN}", "sh", "-c",
            f"cp {patch} {patch}.bak")
     try:
+        # 覆写而非追加：预热落盘的层含字面 `[]`，追加列表项在
+        # YAML 里不合法（p3 曾因此 dump 报 failed to parse）；
+        # 层里本就只有空数组，覆写语义等价
         docker(
             "exec", "-u", "dsh", f"dsh-web-{ADMIN}", "sh", "-c",
-            f"cat >> {patch} <<EOF\n"
+            f"cat > {patch} <<EOF\n"
             "- id: mcp-manager\n"
             "  config:\n"
             "    servers:\n"
