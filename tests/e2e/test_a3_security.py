@@ -59,13 +59,14 @@ def test_instance_processes_non_root():
                 "| awk '{print $1}' | sort -u").stdout
     uids = [u.strip() for u in out.splitlines() if u.strip()]
     assert uids == [dsh_uid], f"服务进程不全是 dsh 用户(uid={dsh_uid}): {uids}"
-    # 以 dsh 身份再探一遍，root 进程数应为 0（exec 探头不混入）
+    # 以 dsh 身份再探一遍：root 只允许 PID1 tini——入口以 root 起跑做
+    # 初始化后降权，tini 留守收尸（6f86c29 起，见 Dockerfile 注记）
     roots = subprocess.run(
         ["docker", "exec", "--user", "dsh", f"dsh-web-{ADMIN}",
-         "sh", "-c", "ps -eo uid= | awk '$1==0' | wc -l"],
+         "sh", "-c", "ps -eo uid=,pid=,comm= | awk '$1==0 {print $2, $3}'"],
         capture_output=True, text=True, check=True,
-    ).stdout.strip()
-    assert roots == "0", f"容器里还有 root 进程: {roots} 个"
+    ).stdout.splitlines()
+    assert roots == ["1 tini"], f"root 进程超出预期（只允许 PID1 tini）: {roots}"
 
 
 def test_instance_resource_limits():

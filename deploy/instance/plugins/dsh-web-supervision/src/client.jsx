@@ -1,8 +1,8 @@
-// 督办插件浏览器侧：侧栏入口 + 督办页面（待办/类别区块/任务表/
-// 建单侧边面板/落实与审批操作）。
+// 督办插件浏览器侧（场景插件，跑在 DSH 面板里——平台不管这里长什么样，
+// 视觉只对齐 DSH 主题变量）。
 // 由 build.mjs 经 esbuild 打包成 lib/client.js 的模块工厂形式。
-// 表格用 spec 指定的 TanStack Table（@tanstack/react-table）；侧边滑出
-// 面板用固定定位自绘——DSH 没有现成的 drawer/日期控件，S 系列沿用此做法。
+// 表格用 TanStack Table（@tanstack/react-table）；抽屉/日历自绘，
+// 样式走 apply() 注入的 .dws-* 命名空间样式表，跟随 DSH 深浅主题变量。
 //
 // 接口走 /services/supervision 直连（会话 cookie 与平台共用）;
 // 写操作（建单/落实/审批）平台只认 browser 来源，实例内代理身份
@@ -15,9 +15,9 @@ import {
     getCoreRowModel,
     useReactTable,
 } from '@tanstack/react-table';
-// spec 要求按钮/输入用 DSH 自带控件；Select/Textarea/日期
-// 该包在 0.2.2-rc.2 没有导出，维持原生（spec 允许原生日期）。
-import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives';
+// 按钮统一用 DSH 自带控件（主题一致）；Select/Textarea/日期该包
+// 0.2.2-rc.2 没有导出，走 .dws-in 原生控件（spec 允许原生日期）。
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
 import * as echarts from 'echarts/core';
 import { BarChart, LineChart, PieChart } from 'echarts/charts';
 import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
@@ -59,6 +59,29 @@ const STAGE_NAMES = {
     accept_flow: '落实审批中',
     active: '已生效',
     archived: '已归档',
+};
+
+// 状态 → 徽标色调：红=超期/退回，绿=完成/通过，蓝=在办/审批中，
+// 琥珀=待办，灰=归档/未分类。
+const STAGE_TONES = {
+    accept_fill: 'warn', accept_flow: 'info',
+    active: 'info', archived: 'muted',
+};
+const STATUS_TONES = {
+    '推进中': 'info', '已完成': 'ok',
+    '延期': 'warn', '滞后': 'danger',
+};
+const LINE_TONES = {
+    fill: 'warn', flow: 'info', active: 'info', done: 'ok',
+};
+const REP_STATE_TONES = { open: 'warn', flow: 'info', done: 'ok' };
+const ASSESS_TONES = { flow: 'info', archived: 'muted', rejected: 'danger' };
+const CHANGE_TONES = { flow: 'info', approved: 'ok', rejected: 'danger' };
+const TODO_TONES = {
+    directive: 'warn', accept_fill: 'warn',
+    accept_approve: 'info', report_fill: 'info',
+    report_approve: 'info', completion_approve: 'info',
+    change_approve: 'info', read: 'muted',
 };
 
 const ASSESS_STATE_NAMES = {
@@ -121,34 +144,158 @@ const STEP_STATUS_NAMES = {
     voided: '已作废',
 };
 
-const ST = {
-    block: { border: '1px solid var(--border-color,#e1e4e8)', borderRadius: 8, margin: '0 0 12px' },
-    blockHead: {
-        display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer',
-        padding: '8px 12px', fontWeight: 600, userSelect: 'none',
-    },
-    table: { width: '100%', borderCollapse: 'collapse', fontSize: 13 },
-    th: { textAlign: 'left', padding: '6px 10px', borderTop: '1px solid var(--border-color,#e1e4e8)', color: 'var(--fg-muted,#666)', fontWeight: 500 },
-    td: { padding: '6px 10px', borderTop: '1px solid var(--border-color,#f0f0f0)', verticalAlign: 'top' },
-    detail: { background: 'var(--bg-muted,#fafafa)', fontSize: 12, lineHeight: 1.7 },
-    drawer: {
-        position: 'fixed', top: 0, right: 0, bottom: 0, width: 380,
-        background: 'var(--bg-color,#fff)', borderLeft: '1px solid var(--border-color,#e1e4e8)',
-        boxShadow: '-4px 0 16px rgba(0,0,0,.12)', zIndex: 1000,
-        padding: 16, overflowY: 'auto',
-    },
-    input2: { padding: '4px 6px', border: '1px solid var(--border-color,#d0d7de)', borderRadius: 6 },
-    field: { marginBottom: 10 },
-    label: { display: 'block', fontSize: 12, marginBottom: 4, color: 'var(--fg-muted,#666)' },
-    input: { width: '100%', padding: '6px 8px', border: '1px solid var(--border-color,#d0d7de)', borderRadius: 6, boxSizing: 'border-box' },
-    btn: { padding: '6px 14px', borderRadius: 6, border: '1px solid var(--border-color,#d0d7de)', background: 'var(--bg-color,#fff)', cursor: 'pointer' },
-    btnPrimary: { padding: '6px 14px', borderRadius: 6, border: 'none', background: '#1f6feb', color: '#fff', cursor: 'pointer' },
-    btnDanger: { padding: '6px 14px', borderRadius: 6, border: 'none', background: '#cf222e', color: '#fff', cursor: 'pointer' },
-    todo: {
-        border: '1px solid #d0a144', borderRadius: 8, margin: '0 0 12px',
-        padding: '8px 12px', fontSize: 13, background: '#fff8e6',
-    },
-};
+// ---------- 视觉基建：.dws-* 命名空间样式表（apply 时注入一次）。
+// 颜色只锚 DSH 主题变量 + 少量场景语义色；深浅主题由变量自带。
+const CSS = `
+.dws-root{font-size:14px;line-height:1.65;color:var(--fg-color,#1f2328)}
+.dws-root *,.dws-drawer *{box-sizing:border-box}
+.dws-pagehead{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin:0 0 16px;flex-wrap:wrap}
+.dws-title{display:flex;align-items:center;gap:10px}
+.dws-title h2{margin:0;font-size:19px;font-weight:700;line-height:1.3}
+.dws-sub{font-size:12px;color:var(--fg-muted,#57606a);margin-top:3px;display:flex;gap:6px;align-items:center}
+.dws-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.dws-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:10px;margin:0 0 14px}
+.dws-stat{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:2px;
+    padding:10px 12px;border:1px solid var(--border-color,#d0d7de);border-radius:10px;
+    background:var(--bg-color,#fff);cursor:pointer;text-align:left;
+    transition:border-color .15s,box-shadow .15s,transform .1s;
+    font:inherit;color:inherit}
+.dws-stat:hover{border-color:var(--accent,#2563eb)}
+.dws-stat.on{border-color:var(--accent,#2563eb);box-shadow:inset 0 0 0 1px var(--accent,#2563eb);
+    background:rgba(37,99,235,.06)}
+.dws-stat-num{font-size:20px;font-weight:700;line-height:1.25;font-variant-numeric:tabular-nums}
+.dws-stat-num.bad{color:#d1242f}
+.dws-stat-num.warn{color:#9a6700}
+.dws-stat-label{font-size:11px;color:var(--fg-muted,#57606a)}
+.dws-toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 12px}
+.dws-card{border:1px solid var(--border-color,#d0d7de);border-radius:12px;
+    background:var(--bg-color,#fff);box-shadow:0 1px 2px rgba(31,35,40,.05);
+    margin:0 0 14px;overflow:hidden}
+.dws-card-head{display:flex;align-items:center;gap:8px;padding:10px 14px;
+    cursor:pointer;user-select:none;flex-wrap:wrap}
+.dws-card-head.static{cursor:default}
+.dws-card-title{font-weight:600;font-size:14px}
+.dws-card-body{padding:0 14px 14px}
+.dws-count{font-size:12px;color:var(--fg-muted,#57606a);font-weight:400}
+.dws-caret{color:var(--fg-muted,#57606a);font-size:11px;transition:transform .15s;display:inline-block;width:12px}
+.dws-pill{display:inline-flex;align-items:center;gap:4px;padding:1px 9px;border-radius:999px;
+    font-size:11px;font-weight:500;line-height:18px;white-space:nowrap}
+.dws-pill.muted{background:var(--bg-muted,#eff1f3);color:var(--fg-muted,#57606a)}
+.dws-pill.info{background:rgba(9,105,218,.10);color:#0969da}
+.dws-pill.ok{background:rgba(26,127,55,.11);color:#1a7f37}
+.dws-pill.warn{background:rgba(191,143,0,.16);color:#9a6700}
+.dws-pill.danger{background:rgba(209,36,47,.09);color:#d1242f}
+.dws-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;
+    background:var(--bg-muted,#eff1f3);border-radius:6px;padding:1px 7px;white-space:nowrap}
+.dws-lab{display:block;font-size:12px;color:var(--fg-muted,#57606a);margin:0 0 4px;font-weight:500}
+.dws-fld{margin:0 0 10px}
+.dws-in{width:100%;padding:6px 10px;border:1px solid var(--border-color,#d0d7de);border-radius:8px;
+    background:var(--bg-color,#fff);color:var(--fg-color,#1f2328);font-size:13px;font-family:inherit}
+.dws-in:focus{outline:2px solid rgba(37,99,235,.35);outline-offset:-1px;border-color:var(--accent,#2563eb)}
+.dws-in.auto{width:auto}
+textarea.dws-in{min-height:44px;resize:vertical;line-height:1.55}
+.dws-err{color:#d1242f;font-size:12px;margin:6px 0}
+.dws-mini{padding:2px 10px;font-size:12px;border:1px solid var(--border-color,#d0d7de);border-radius:6px;
+    background:var(--bg-color,#fff);cursor:pointer;color:var(--fg-color,#1f2328);font-family:inherit}
+.dws-mini:hover{border-color:var(--accent,#2563eb);color:var(--accent,#2563eb)}
+.dws-table{width:100%;border-collapse:collapse;font-size:13px}
+.dws-table th{text-align:left;padding:8px 10px;font-size:12px;font-weight:600;
+    color:var(--fg-muted,#57606a);border-bottom:1px solid var(--border-color,#d0d7de);
+    background:var(--bg-color,#fff);white-space:nowrap}
+.dws-table td{padding:8px 10px;border-bottom:1px solid var(--border-color,#e7ecf0);vertical-align:top}
+.dws-row{cursor:pointer;transition:background .1s}
+.dws-row:hover{background:var(--bg-muted,#f6f8fa)}
+.dws-group td{background:var(--bg-muted,#f6f8fa);font-weight:600;font-size:12.5px;
+    border-bottom:1px solid var(--border-color,#d0d7de)}
+.dws-detail-td{background:var(--bg-muted,#fafbfc);padding:12px 14px;border-bottom:1px solid var(--border-color,#d0d7de)}
+.dws-late{color:#d1242f}
+.dws-empty{padding:20px;text-align:center;color:var(--fg-muted,#57606a);font-size:13px}
+.dws-attn{border:1px solid rgba(209,36,47,.35);background:rgba(209,36,47,.05);
+    border-radius:12px;padding:10px 14px;margin:0 0 12px}
+.dws-attn-title{font-weight:600;font-size:13px;display:flex;align-items:center;gap:6px;color:#d1242f}
+.dws-attn-item{font-size:13px;margin-top:5px;line-height:1.6}
+.dws-todo{display:flex;align-items:center;gap:8px;padding:7px 10px;
+    border:1px solid var(--border-color,#e4e9ee);border-radius:8px;margin-top:8px;
+    font-size:13px;flex-wrap:wrap}
+.dws-todo-text{flex:1;min-width:200px;line-height:1.5}
+.dws-chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--border-color,#d0d7de);
+    border-radius:8px;padding:3px 10px;font-size:13px;cursor:pointer;user-select:none;
+    background:var(--bg-color,#fff);margin:0 6px 6px 0;transition:all .12s}
+.dws-chip:hover{border-color:var(--accent,#2563eb)}
+.dws-chip.on{border-color:var(--accent,#2563eb);background:rgba(37,99,235,.07)}
+.dws-chip input{margin:0;accent-color:var(--accent,#2563eb)}
+.dws-kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));
+    gap:4px 16px;margin:10px 0;font-size:12.5px}
+.dws-kv-k{color:var(--fg-muted,#57606a)}
+.dws-sec{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;margin:12px 0 6px}
+.dws-drawer{position:fixed;top:0;right:0;bottom:0;width:420px;
+    background:var(--bg-color,#fff);border-left:1px solid var(--border-color,#d0d7de);
+    box-shadow:-8px 0 24px rgba(31,35,40,.14);z-index:1000;
+    display:flex;flex-direction:column}
+.dws-drawer.wide{width:760px}
+.dws-drawer.mid{width:520px}
+.dws-drawer-head{display:flex;align-items:center;justify-content:space-between;gap:8px;
+    padding:14px 16px;border-bottom:1px solid var(--border-color,#e7ecf0)}
+.dws-drawer-head h3{margin:0;font-size:15px;font-weight:700}
+.dws-drawer-body{flex:1;overflow-y:auto;padding:14px 16px}
+.dws-drawer-foot{padding:12px 16px;border-top:1px solid var(--border-color,#e7ecf0);
+    display:flex;gap:8px;align-items:center}
+.dws-tl{margin:6px 0 0;display:flex;flex-direction:column}
+.dws-tl-item{position:relative;padding:0 0 12px 24px;margin-left:9px;
+    border-left:2px solid var(--border-color,#d0d7de);font-size:12.5px}
+.dws-tl-item:last-child{padding-bottom:2px}
+.dws-tl-item:before{content:'';position:absolute;left:-7px;top:3px;width:10px;height:10px;
+    border-radius:50%;background:var(--border-color,#c6cfd6);border:2px solid var(--bg-color,#fff)}
+.dws-tl-item.done:before{background:#1a7f37}
+.dws-tl-item.act:before{background:var(--accent,#2563eb);box-shadow:0 0 0 3px rgba(37,99,235,.2)}
+.dws-tl-item.rej:before{background:#d1242f;box-shadow:0 0 0 3px rgba(209,36,47,.15)}
+.dws-tl-cm{color:var(--fg-muted,#57606a);margin-top:1px}
+.dws-charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px}
+.dws-chart-title{font-weight:600;font-size:13px;margin-bottom:6px}
+.dws-cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;font-size:12px;margin-top:4px}
+.dws-cal-h{text-align:center;color:var(--fg-muted,#57606a);font-size:11px;padding:2px 0}
+.dws-cal-d{text-align:center;padding:5px 0;border-radius:8px;border:1px solid transparent}
+.dws-cal-d.has{cursor:pointer;background:rgba(209,36,47,.07);border-color:rgba(209,36,47,.28)}
+.dws-cal-d.has:hover{background:rgba(209,36,47,.14)}
+.dws-cal-d.on{background:var(--accent,#2563eb);color:#fff}
+.dws-cal-n{font-size:10px;color:#d1242f;font-weight:600;margin-left:2px}
+.dws-cal-d.on .dws-cal-n{color:#fff}
+.dws-info{font-size:12px;padding:6px 10px;margin:4px 0;border-radius:8px;
+    background:rgba(9,105,218,.07)}
+.dws-directive{font-size:12px;padding:6px 10px;margin:4px 0;border-radius:8px;
+    background:rgba(191,143,0,.10);border:1px solid rgba(191,143,0,.25)}
+.dws-subcard{border:1px solid var(--border-color,#e4e9ee);border-radius:10px;
+    padding:10px 12px;margin-bottom:8px}
+.dws-muted{color:var(--fg-muted,#57606a)}
+`;
+
+// 部门名显示是面板必需数据（行/筛选/建单都靠它），实例代理经
+// hub 链路偶发瞬断——失败静默会把整表退化成裸部门 ID（s1 浏览器
+// 断言三轮撞上两次）。三次退避重试，仍拿不到才放弃。
+async function fetchOrg(names, users) {
+    for (let i = 0; i < 3; i++) {
+        try {
+            const r = await fetch('api/dsh-web-supervision/org',
+                { credentials: 'same-origin' })
+            if (r.ok) {
+                const b = await r.json()
+                if (!b) return
+                names(Object.fromEntries(
+                    (b.departments || []).map((d) => [d.id, d.name])))
+                const s = new Set()
+                for (const d of b.departments || []) {
+                    for (const u of d.members || []) s.add(u)
+                    for (const u of Object.values(d.roles || {})) if (u) s.add(u)
+                }
+                if (b.principal) s.add(b.principal)
+                for (const u of b.inspectors || []) s.add(u)
+                users([...s].sort())
+                return
+            }
+        } catch { /* 瞬断：退避后重试 */ }
+        await new Promise((res) => setTimeout(res, i ? 1500 : 300))
+    }
+}
 
 async function api(path, opts) {
     const r = await fetch(`${API}${path}`, {
@@ -173,9 +320,36 @@ async function api(path, opts) {
 
 function Field({ label, children }) {
     return (
-        <div style={ST.field}>
-            <span style={ST.label}>{label}</span>
+        <div className="dws-fld">
+            <span className="dws-lab">{label}</span>
             {children}
+        </div>
+    );
+}
+
+function Pill({ tone, children, testid, style }) {
+    return (
+        <span className={`dws-pill ${tone || 'muted'}`}
+            data-testid={testid} style={style}>{children}</span>
+    );
+}
+
+function Section({ children }) {
+    return <div className="dws-sec">{children}</div>;
+}
+
+// 抽屉骨架：头（标题+关闭）/可滚体/尾（动作条）。
+// 根节点带 kind 宽度类与 testid。
+function Drawer({ title, kind, testid, onClose, children, foot, width }) {
+    return (
+        <div className={`dws-drawer ${kind || ''}`} data-testid={testid}
+            style={width ? { width } : undefined}>
+            <div className="dws-drawer-head">
+                <h3>{title}</h3>
+                <button className="dws-mini" onClick={onClose} aria-label="close">✕</button>
+            </div>
+            <div className="dws-drawer-body">{children}</div>
+            {foot && <div className="dws-drawer-foot">{foot}</div>}
         </div>
     );
 }
@@ -203,10 +377,10 @@ function CreateDrawer({ t, categories, onClose, onCreated, me, deptNames: deptNa
     const curCat = categories.find((c) => c.id === Number(form.category_id));
     const cols = curCat?.config?.columns || BUILTIN_FIELDS;
     const req = curCat?.config?.required || [];
-    const show = (label) => cols.includes(label);
-    const star = (label) => (req.includes(label) ? ' *' : '');
     const levels = curCat?.config?.levels || [];
     const cfields = curCat?.config?.custom_fields || [];
+    const show = (label) => cols.includes(label);
+    const star = (label) => (req.includes(label) ? ' *' : '');
 
     useEffect(() => {
         // 申报模式：部门管理员只能申报本部门，名单由 me+面板部门名凑
@@ -287,28 +461,33 @@ function CreateDrawer({ t, categories, onClose, onCreated, me, deptNames: deptNa
         } catch (e) { setErr(e.message); } finally { setBusy(false); }
     };
     return (
-        <div style={ST.drawer} data-testid="sup-drawer">
-            <h3 style={{ marginTop: 0 }}>
-                {declaring ? t('declareTask') : t('createTask')}</h3>
+        <Drawer testid="sup-drawer"
+            title={declaring ? t('declareTask') : t('createTask')}
+            onClose={onClose}
+            foot={<>
+                <Button variant="primary" disabled={busy} onClick={submit}>{t('submit')}</Button>
+                <Button variant="outline" onClick={onClose}>{t('cancel')}</Button>
+            </>}>
             <Field label={t('category')}>
-                <select style={ST.input} value={form.category_id} onChange={set('category_id')}>
+                <select className="dws-in" value={form.category_id} onChange={set('category_id')}>
                     {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
             </Field>
-            {show('交办时间') && <Field label={t('assignDate') + star('交办时间')}><input type="date" style={ST.input} value={form.assign_date} onChange={set('assign_date')} /></Field>}
-            <Field label={t('title')}><textarea style={{ ...ST.input, minHeight: 60 }} value={form.title} onChange={set('title')} /></Field>
+            {show('交办时间') && <Field label={t('assignDate') + star('交办时间')}><input type="date" className="dws-in" value={form.assign_date} onChange={set('assign_date')} /></Field>}
+            <Field label={t('title')}><textarea className="dws-in" style={{ minHeight: 64 }} value={form.title} onChange={set('title')} /></Field>
             <Field label={t('dept')}>
                 <div data-testid="sup-resp-depts">
                     {!declaring && (
-                        <label style={{ display: 'block', fontSize: 13, marginBottom: 4 }}>
+                        <label className={`dws-chip ${allDepts ? 'on' : ''}`}>
                             <input type="checkbox" checked={allDepts}
                                 data-testid="sup-all-depts"
                                 onChange={(e) => setAllDepts(e.target.checked)} />
-                            {' '}{t('allDepts')}
+                            {t('allDepts')}
                         </label>
                     )}
                     {!allDepts && (depts?.departments || []).map((d) => (
-                        <label key={d.id} style={{ display: 'block', fontSize: 13, marginBottom: 2 }}>
+                        <label key={d.id}
+                            className={`dws-chip ${resp.includes(d.id) ? 'on' : ''}`}>
                             <input type="checkbox" checked={resp.includes(d.id)}
                                 data-testid={`sup-resp-${d.id}`}
                                 onChange={() => {
@@ -329,21 +508,20 @@ function CreateDrawer({ t, categories, onClose, onCreated, me, deptNames: deptNa
                                         });
                                     }
                                 }} />
-                            {' '}{d.name}
+                            {d.name}
                         </label>
                     ))}
                 </div>
             </Field>
             {single && !declaring && (
                 <>
-                    <Field label={t('deptAdmin')}><input style={ST.input} value={form.dept_admin} onChange={set('dept_admin')} /></Field>
-                    <Field label={t('deptHead')}><input style={ST.input} value={form.dept_head} onChange={set('dept_head')} /></Field>
-                    <Field label={t('leadLeader')}><input style={ST.input} value={form.lead_leader} onChange={set('lead_leader')} /></Field>
+                    <Field label={t('deptAdmin')}><input className="dws-in" value={form.dept_admin} onChange={set('dept_admin')} /></Field>
+                    <Field label={t('deptHead')}><input className="dws-in" value={form.dept_head} onChange={set('dept_head')} /></Field>
+                    <Field label={t('leadLeader')}><input className="dws-in" value={form.lead_leader} onChange={set('lead_leader')} /></Field>
                 </>
             )}
             {!single && effResp.length > 0 && (
-                <div style={{ fontSize: 12, color: 'var(--fg-muted,#666)', marginBottom: 8 }}
-                    data-testid="sup-resp-roles">
+                <div className="dws-info" data-testid="sup-resp-roles">
                     {effResp.map((id) => {
                         const d = (depts?.departments || []).find((x) => x.id === id);
                         return d ? (
@@ -358,28 +536,29 @@ function CreateDrawer({ t, categories, onClose, onCreated, me, deptNames: deptNa
                 <Field label={t('assistDepts')}>
                     <div data-testid="sup-assist-depts">
                         {(depts?.departments || []).filter((d) => !effResp.includes(d.id)).map((d) => (
-                            <label key={d.id} style={{ display: 'block', fontSize: 13, marginBottom: 2 }}>
+                            <label key={d.id}
+                                className={`dws-chip ${assist.includes(d.id) ? 'on' : ''}`}>
                                 <input type="checkbox" checked={assist.includes(d.id)}
                                     data-testid={`sup-assist-${d.id}`}
                                     onChange={() => toggleId(assist, setAssist, d.id)} />
-                                {' '}{d.name}
+                                {d.name}
                             </label>
                         ))}
                     </div>
                 </Field>
             )}
             {!declaring && (
-                <Field label={t('issueLeader')}><Input style={ST.input} value={form.issue_leader} onChange={set('issue_leader')} /></Field>
+                <Field label={t('issueLeader')}><input className="dws-in" value={form.issue_leader} onChange={set('issue_leader')} /></Field>
             )}
             {!declaring && (
-                <Field label={t('principal')}><Input style={ST.input} value={form.principal} onChange={set('principal')} /></Field>
+                <Field label={t('principal')}><input className="dws-in" value={form.principal} onChange={set('principal')} /></Field>
             )}
-            <Field label={t('deadline')}><input type="date" style={ST.input} value={form.deadline} onChange={set('deadline')} /></Field>
-            {show('完成情况') && <Field label={t('progress') + star('完成情况')}><Input style={ST.input} value={form.progress} onChange={set('progress')} data-testid="sup-create-progress" /></Field>}
-            {show('备注') && <Field label={t('remark') + star('备注')}><Input style={ST.input} value={form.remark} onChange={set('remark')} /></Field>}
+            <Field label={t('deadline')}><input type="date" className="dws-in" value={form.deadline} onChange={set('deadline')} /></Field>
+            {show('完成情况') && <Field label={t('progress') + star('完成情况')}><input className="dws-in" value={form.progress} onChange={set('progress')} data-testid="sup-create-progress" /></Field>}
+            {show('备注') && <Field label={t('remark') + star('备注')}><input className="dws-in" value={form.remark} onChange={set('remark')} /></Field>}
             {levels.map((lv, i) => !lv.field && (
                 <Field key={i} label={lv.name}>
-                    <Input style={ST.input} value={classify[i] || ''}
+                    <input className="dws-in" value={classify[i] || ''}
                         data-testid={`sup-cl-${i}`}
                         onChange={(e) => setClassify({ ...classify, [i]: e.target.value })} />
                 </Field>
@@ -391,12 +570,8 @@ function CreateDrawer({ t, categories, onClose, onCreated, me, deptNames: deptNa
                         onChange={(v) => setExtra({ ...extra, [fd.key]: v })} />
                 </Field>
             ))}
-            {err && <div style={{ color: '#cf222e', fontSize: 12, marginBottom: 8 }}>{err}</div>}
-            <div style={{ display: 'flex', gap: 8 }}>
-                <Button variant="primary" disabled={busy} onClick={submit}>{t('submit')}</Button>
-                <Button variant="outline" onClick={onClose}>{t('cancel')}</Button>
-            </div>
-        </div>
+            {err && <div className="dws-err">{err}</div>}
+        </Drawer>
     );
 }
 
@@ -425,13 +600,13 @@ function AcceptForm({ task, line, t, onDone }) {
         } catch (e) { setErr(e.message); } finally { setBusy(false); }
     };
     return (
-        <div data-testid="sup-accept-form" style={{ margin: '8px 0' }}>
-            {line && <div style={{ fontSize: 12, marginBottom: 4 }}>{line.dept_name}</div>}
-            <Field label={t('executor')}><Input style={ST.input} value={form.executor} onChange={set('executor')} /></Field>
-            <Field label={t('acceptCriteria')}><textarea style={{ ...ST.input, minHeight: 40 }} value={form.accept_criteria} onChange={set('accept_criteria')} /></Field>
-            <Field label={t('deadline')}><input type="date" style={ST.input} value={form.deadline} onChange={set('deadline')} /></Field>
-            <Field label={t('feedbackFreq')}><Input style={ST.input} value={form.feedback_freq} onChange={set('feedback_freq')} placeholder={t('feedbackFreqPh')} /></Field>
-            {err && <div style={{ color: '#cf222e', fontSize: 12, marginBottom: 8 }}>{err}</div>}
+        <div className="dws-subcard" data-testid="sup-accept-form">
+            {line && <div className="dws-lab" style={{ marginBottom: 8 }}>{line.dept_name}</div>}
+            <Field label={t('executor')}><input className="dws-in" value={form.executor} onChange={set('executor')} /></Field>
+            <Field label={t('acceptCriteria')}><textarea className="dws-in" value={form.accept_criteria} onChange={set('accept_criteria')} /></Field>
+            <Field label={t('deadline')}><input type="date" className="dws-in" value={form.deadline} onChange={set('deadline')} /></Field>
+            <Field label={t('feedbackFreq')}><input className="dws-in" value={form.feedback_freq} onChange={set('feedback_freq')} placeholder={t('feedbackFreqPh')} /></Field>
+            {err && <div className="dws-err">{err}</div>}
             <Button variant="primary" disabled={busy} onClick={submit} data-testid="sup-accept-submit">{t('acceptSubmit')}</Button>
         </div>
     );
@@ -464,8 +639,8 @@ function ApproveBox({ step, t, onDone, scoreRequired, principal }) {
         } catch (e) { setErr(e.message); } finally { setBusy(false); }
     };
     return (
-        <div data-testid="sup-approve-box" style={{ margin: '8px 0' }}>
-            <div style={{ marginBottom: 6 }}>
+        <div className="dws-subcard" data-testid="sup-approve-box">
+            <div className="dws-lab" style={{ marginBottom: 6 }}>
                 {t('myStep')}：{STEP_ROLE_NAMES[step.role] || step.role}
                 {isCompletion ? `（${t('completionStage')}）` : ''}
             </div>
@@ -479,16 +654,16 @@ function ApproveBox({ step, t, onDone, scoreRequired, principal }) {
             )}
             {isCompletion && scoreRequired && (
                 <Field label={t('score')}>
-                    <select style={ST.input} value={score} onChange={(e) => setScore(e.target.value)} data-testid="sup-score">
+                    <select className="dws-in" value={score} onChange={(e) => setScore(e.target.value)} data-testid="sup-score">
                         <option value="">{t('pickScore')}</option>
                         {SCORE_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
                     </select>
                 </Field>
             )}
             <Field label={t('comment')}>
-                <Input style={ST.input} value={comment} onChange={(e) => setComment(e.target.value)} />
+                <input className="dws-in" value={comment} onChange={(e) => setComment(e.target.value)} />
             </Field>
-            {err && <div style={{ color: '#cf222e', fontSize: 12, marginBottom: 8 }}>{err}</div>}
+            {err && <div className="dws-err">{err}</div>}
             <div style={{ display: 'flex', gap: 8 }}>
                 <Button variant="primary" disabled={busy} onClick={() => act('approve')} data-testid="sup-approve">{t('approve')}</Button>
                 <Button variant="outline" disabled={busy} onClick={() => act('reject')} data-testid="sup-reject">{t('reject')}</Button>
@@ -511,12 +686,14 @@ function DirectiveForm({ task, t, onDone }) {
         } catch (e) { setErr(e.message); }
     };
     return (
-        <div style={{ margin: '4px 0' }} data-testid="sup-directive-form">
-            <Input value={text} placeholder={t('directivePh')}
-                onChange={(e) => setText(e.target.value)} />
-            <Button variant="outline" onClick={submit}
-                data-testid="sup-directive-add">{t('addDirective')}</Button>
-            {err && <span style={{ color: '#cf222e' }}> {err}</span>}
+        <div style={{ margin: '8px 0' }} data-testid="sup-directive-form">
+            <div style={{ display: 'flex', gap: 6 }}>
+                <input className="dws-in" value={text} placeholder={t('directivePh')}
+                    onChange={(e) => setText(e.target.value)} />
+                <Button variant="outline" onClick={submit}
+                    data-testid="sup-directive-add">{t('addDirective')}</Button>
+            </div>
+            {err && <span className="dws-err"> {err}</span>}
         </div>
     );
 }
@@ -538,15 +715,15 @@ function NoteForm({ task, line, t, onDone }) {
     return (
         <div data-testid="sup-note-form" style={{ marginTop: 6 }}>
             <div style={{ display: 'flex', gap: 6 }}>
-                <input style={ST.input} value={note} placeholder={t('assistNotePh')}
+                <input className="dws-in" value={note} placeholder={t('assistNotePh')}
                     data-testid="sup-note-input"
                     onChange={(e) => setNote(e.target.value)} />
-                <button style={ST.btn} disabled={busy || !note.trim()}
+                <button className="dws-mini" disabled={busy || !note.trim()}
                     onClick={submit} data-testid="sup-note-submit">
                     {t('assistNote')}
                 </button>
             </div>
-            {err && <div style={{ color: '#cf222e', fontSize: 12 }}>{err}</div>}
+            {err && <div className="dws-err">{err}</div>}
         </div>
     );
 }
@@ -571,28 +748,30 @@ function ChangeForm({ task, line, t, onDone }) {
         } catch (e) { setErr(e.message); } finally { setBusy(false); }
     };
     return (
-        <div data-testid={`sup-change-form-${line.dept_id}`}
-            style={{ borderTop: '1px dashed var(--border-color,#e1e4e8)', marginTop: 6, paddingTop: 6 }}>
+        <div className="dws-subcard" data-testid={`sup-change-form-${line.dept_id}`}>
+            <div className="dws-lab" style={{ marginBottom: 8 }}>
+                {line.dept_name} · {t('submitChange')}
+            </div>
             <Field label={t('newCriteria')}>
-                <input style={ST.input} value={form.new_criteria}
+                <input className="dws-in" value={form.new_criteria}
                     data-testid="sup-change-criteria"
                     onChange={set('new_criteria')} />
             </Field>
             <Field label={t('newDeadline')}>
-                <input style={ST.input} type="date" value={form.new_deadline}
+                <input type="date" className="dws-in" value={form.new_deadline}
                     data-testid="sup-change-deadline"
                     onChange={set('new_deadline')} />
             </Field>
             <Field label={`${t('changeReason')} *`}>
-                <input style={ST.input} value={form.reason}
+                <input className="dws-in" value={form.reason}
                     data-testid="sup-change-reason"
                     onChange={set('reason')} />
             </Field>
-            {err && <div style={{ color: '#cf222e', fontSize: 12, marginBottom: 8 }}>{err}</div>}
-            <button style={ST.btnPrimary} disabled={busy}
+            {err && <div className="dws-err">{err}</div>}
+            <Button variant="primary" disabled={busy}
                 onClick={submit} data-testid="sup-change-submit">
                 {t('submitChange')}
-            </button>
+            </Button>
         </div>
     );
 }
@@ -612,8 +791,8 @@ function ReadBox({ step, t, onDone }) {
     };
     return (
         <div data-testid="sup-read-box" style={{ margin: '8px 0' }}>
-            {err && <div style={{ color: '#cf222e', fontSize: 12, marginBottom: 8 }}>{err}</div>}
-            <button style={ST.btn} disabled={busy} onClick={mark} data-testid="sup-read">{t('markRead')}</button>
+            {err && <div className="dws-err">{err}</div>}
+            <Button variant="outline" disabled={busy} onClick={mark} data-testid="sup-read">{t('markRead')}</Button>
         </div>
     );
 }
@@ -656,19 +835,20 @@ function SimilarBox({ task, t, onDone }) {
     const [other, setOther] = useState('');
     return (
         <div data-testid="sup-similar" style={{ marginTop: 8 }}>
-            <b>{t('similar')}</b>
+            <Section>{t('similar')}</Section>
             {cands.map((c) => (
                 <div key={c.id} data-testid={`sup-sim-${c.id}`}
-                    style={{ fontSize: 12 }}>
-                    {c.other_code || `#${c.other_id}`}{c.reason ? ` — ${c.reason}` : ''}
-                    <button style={{ ...ST.btn, margin: '0 4px', padding: '0 8px' }}
+                    className="dws-todo">
+                    <span className="dws-code">{c.other_code || `#${c.other_id}`}</span>
+                    <span className="dws-todo-text">{c.reason}</span>
+                    <button className="dws-mini"
                         data-testid={`sup-sim-ok-${c.id}`}
                         onClick={() => api(
                             `/tasks/${task.id}/similar/${c.other_id}`, {
                                 method: 'POST',
                                 body: JSON.stringify({ action: 'confirm' }),
                             }).then(onDone)}>{t('simConfirm')}</button>
-                    <button style={{ ...ST.btn, padding: '0 8px' }}
+                    <button className="dws-mini"
                         data-testid={`sup-sim-no-${c.id}`}
                         onClick={() => api(
                             `/tasks/${task.id}/similar/${c.other_id}`, {
@@ -679,27 +859,30 @@ function SimilarBox({ task, t, onDone }) {
             ))}
             {links.map((l) => (
                 <div key={l.task_id} data-testid={`sup-linked-${l.task_id}`}
-                    style={{ fontSize: 12 }}>
-                    {t('linked')} {l.code || `#${l.task_id}`} {l.title}
-                    <button style={{ ...ST.btn, marginLeft: 6, padding: '0 8px' }}
+                    className="dws-todo">
+                    <span className="dws-todo-text">
+                        {t('linked')} <span className="dws-code">{l.code || `#${l.task_id}`}</span> {l.title}
+                    </span>
+                    <button className="dws-mini"
                         data-testid={`sup-unlink-${l.task_id}`}
-                        onClick={() => api(
-                            `/tasks/${task.id}/links/${l.task_id}`, {
-                                method: 'DELETE',
-                            }).then(onDone)}>{t('unlink')}</button>
+                        onClick={() => api(`/tasks/${task.id}/links/${l.task_id}`, {
+                            method: 'DELETE',
+                        }).then(onDone)}>{t('unlink')}</button>
                 </div>
             ))}
-            <input style={{ ...ST.input, width: 120 }} placeholder={t('linkById')}
-                value={other} data-testid="sup-link-input"
-                onChange={(e) => setOther(e.target.value)} />
-            <button style={ST.btn} data-testid="sup-link-add"
-                onClick={() => api(`/tasks/${task.id}/links`, {
-                    method: 'POST',
-                    body: JSON.stringify(
-                        /^\d+$/.test(other.trim())
-                            ? { other_id: Number(other.trim()) }
-                            : { other_code: other.trim() }),
-                }).then(onDone).catch(() => {})}>{t('linkAdd')}</button>
+            <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                <input className="dws-in" style={{ width: 160 }} placeholder={t('linkById')}
+                    value={other} data-testid="sup-link-input"
+                    onChange={(e) => setOther(e.target.value)} />
+                <button className="dws-mini" data-testid="sup-link-add"
+                    onClick={() => api(`/tasks/${task.id}/links`, {
+                        method: 'POST',
+                        body: JSON.stringify(
+                            /^\d+$/.test(other.trim())
+                                ? { other_id: Number(other.trim()) }
+                                : { other_code: other.trim() }),
+                    }).then(onDone).catch(() => {})}>{t('linkAdd')}</button>
+            </div>
         </div>
     );
 }
@@ -732,19 +915,22 @@ function AssessForm({ task, t, onDone, onClose }) {
         } catch (e) { setErr(e.message); }
     };
     return (
-        <div style={ST.drawer} data-testid="sup-assess-form">
-            <h3 style={{ marginTop: 0 }}>{t('assessGo')}</h3>
-            <input style={ST.input} placeholder={t('assessNote')}
-                value={note} data-testid="sup-assess-note"
-                onChange={(e) => setNote(e.target.value)} />
-            <input type="file" data-testid="sup-assess-file"
-                onChange={(e) => setFile(e.target.files[0] || null)} />
-            <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                <button style={ST.btnPrimary} onClick={submit}
-                    data-testid="sup-assess-submit">{t('assessGo')}</button>
-                <button style={ST.btn} onClick={onClose}>{t('cancel')}</button>
+        <div className="dws-subcard" data-testid="sup-assess-form">
+            <div className="dws-lab" style={{ marginBottom: 8 }}>{t('assessGo')}</div>
+            <Field label={t('assessNote')}>
+                <input className="dws-in" value={note} data-testid="sup-assess-note"
+                    onChange={(e) => setNote(e.target.value)} />
+            </Field>
+            <Field label="附件">
+                <input type="file" className="dws-in" data-testid="sup-assess-file"
+                    onChange={(e) => setFile(e.target.files[0] || null)} />
+            </Field>
+            {err && <div className="dws-err">{err}</div>}
+            <div style={{ display: 'flex', gap: 8 }}>
+                <Button variant="primary" onClick={submit}
+                    data-testid="sup-assess-submit">{t('assessGo')}</Button>
+                <Button variant="outline" onClick={onClose}>{t('cancel')}</Button>
             </div>
-            {err && <div style={{ color: '#cf222e', fontSize: 12 }}>{err}</div>}
         </div>
     );
 }
@@ -788,19 +974,17 @@ function ReportForm({ report, t, directive, links, onDone }) {
         } catch (e) { setErr(e.message); } finally { setBusy(false); }
     };
     return (
-        <div data-testid="sup-report-form" style={{ margin: '8px 0' }}>
-            <div style={{ fontWeight: 600, marginBottom: 6 }}>
+        <div className="dws-subcard" data-testid="sup-report-form">
+            <div style={{ fontWeight: 600, marginBottom: 6, display: 'flex', gap: 8, alignItems: 'center' }}>
                 {t('reportTitle')} {report.period_start} ~ {report.period_end}
-                {report.late && <span style={{ color: '#cf222e' }}>（{t('late')}）</span>}
+                {report.late && <Pill tone="danger">{t('late')}</Pill>}
             </div>
             {(links || []).map((l) => l.latest && (
-                <div key={l.task_id} style={{ fontSize: 12, padding: '6px 8px',
-                    margin: '4px 0', background: 'rgba(9,105,218,.07)',
-                    borderRadius: 6 }} data-testid={`sup-link-${l.task_id}`}>
+                <div key={l.task_id} className="dws-info" data-testid={`sup-link-${l.task_id}`}>
                     {t('linkedLatest')} {l.title}（{l.code}）：
                     {l.latest.progress_note}
                     {l.latest.progress_pct != null && ` ${l.latest.progress_pct}%`}
-                    <button style={{ ...ST.btn, marginLeft: 8, padding: '0 8px' }}
+                    <button className="dws-mini" style={{ marginLeft: 8 }}
                         data-testid={`sup-cite-${l.task_id}`}
                         onClick={() => setForm({
                             ...form,
@@ -811,57 +995,68 @@ function ReportForm({ report, t, directive, links, onDone }) {
                 </div>
             ))}
             {directive && (
-                <div style={{ fontSize: 12, padding: '6px 8px', margin: '4px 0',
-                    background: 'rgba(207,34,46,.08)', borderRadius: 6 }}
-                    data-testid="sup-report-directive">
+                <div className="dws-directive" data-testid="sup-report-directive">
                     {t('directiveBy')}（{STEP_ROLE_NAMES[directive.role] || directive.role} {directive.author}）：{directive.text}
-                    <span style={{ color: 'var(--fg-muted,#888)' }}> {String(directive.created_at).slice(0, 16)}</span>
+                    <span className="dws-muted"> {String(directive.created_at).slice(0, 16)}</span>
                 </div>
             )}
             <Field label={t('reportStatus')}>
-                <select style={ST.input} value={form.report_status} onChange={set('report_status')} data-testid="sup-report-status">
+                <select className="dws-in" value={form.report_status} onChange={set('report_status')} data-testid="sup-report-status">
                     {REPORT_STATUS_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
                 </select>
             </Field>
-            <Field label={t('progressNote')}><textarea style={{ ...ST.input, minHeight: 40 }} value={form.progress_note} onChange={set('progress_note')} data-testid="sup-progress-note" /></Field>
-            <Field label={t('progressPct')}><input type="number" min="0" max="100" style={ST.input} value={form.progress_pct} onChange={set('progress_pct')} /></Field>
+            <Field label={t('progressNote')}><textarea className="dws-in" value={form.progress_note} onChange={set('progress_note')} data-testid="sup-progress-note" /></Field>
+            <Field label={t('progressPct')}><input type="number" min="0" max="100" className="dws-in" value={form.progress_pct} onChange={set('progress_pct')} /></Field>
             {form.report_status === '延期' && (
-                <Field label={t('delayNote')}><textarea style={{ ...ST.input, minHeight: 40 }} value={form.delay_note} onChange={set('delay_note')} data-testid="sup-delay-note" /></Field>
+                <Field label={t('delayNote')}><textarea className="dws-in" value={form.delay_note} onChange={set('delay_note')} data-testid="sup-delay-note" /></Field>
             )}
-            {err && <div style={{ color: '#cf222e', fontSize: 12, marginBottom: 8 }}>{err}</div>}
+            {err && <div className="dws-err">{err}</div>}
             <div style={{ display: 'flex', gap: 8 }}>
-                <button style={ST.btnPrimary} disabled={busy} onClick={submit} data-testid="sup-report-submit">{t('reportSubmit')}</button>
+                <Button variant="primary" disabled={busy} onClick={submit} data-testid="sup-report-submit">{t('reportSubmit')}</Button>
                 {_uiWorkspace && (
-                    <button style={ST.btn} disabled={busy} onClick={askAgent}
-                        data-testid="sup-report-draft-by-agent">{t('draftByAgent')}</button>
+                    <Button variant="outline" disabled={busy} onClick={askAgent}
+                        data-testid="sup-report-draft-by-agent">{t('draftByAgent')}</Button>
                 )}
             </div>
         </div>
     );
 }
 
+// 审批链时间线：每步角色(审批人)：状态 + 意见气泡
 function StepChain({ steps, t, testid }) {
     if (!steps.length) return null;
     return (
         <div style={{ marginTop: 6 }} data-testid={testid}>
-            {t('approvalChain')}：
-            {steps.map((s) => (
-                <span key={s.id} style={{ marginRight: 10 }}>
-                    {STEP_ROLE_NAMES[s.role] || s.role}({s.approver})：
-                    {STEP_STATUS_NAMES[s.status] || s.status}
-                    {s.comment ? `「${s.comment}」` : ''}
-                </span>
-            ))}
+            <span className="dws-muted" style={{ fontSize: 12 }}>{t('approvalChain')}</span>
+            <div className="dws-tl">
+                {steps.map((s) => (
+                    <div key={s.id} className={`dws-tl-item ${
+                        s.status === 'approved' || s.status === 'read' ? 'done'
+                            : s.status === 'rejected' ? 'rej'
+                                : s.status === 'active' ? 'act' : ''}`}>
+                        <div>
+                            {STEP_ROLE_NAMES[s.role] || s.role}（{s.approver}）：
+                            <Pill tone={
+                                s.status === 'approved' || s.status === 'read' ? 'ok'
+                                    : s.status === 'rejected' ? 'danger'
+                                        : s.status === 'active' ? 'info' : 'muted'}>
+                                {STEP_STATUS_NAMES[s.status] || s.status}
+                            </Pill>
+                        </div>
+                        {s.comment && <div className="dws-tl-cm">「{s.comment}」</div>}
+                    </div>
+                ))}
+            </div>
         </div>
     );
 }
 
-function TaskDetail({ task, me, t, cat, onChanged }) {
+function TaskDetail({ task, me, t, cat, onChanged, today }) {
     const [detail, setDetail] = useState(null);
     const [assessOpen, setAssessOpen] = useState(false);
     const load = () => api(`/tasks/${task.id}`).then(setDetail).catch(() => {});
     useEffect(() => { load(); }, [task.id]);
-    if (!detail) return <div>{t('loading')}</div>;
+    if (!detail) return <div className="dws-muted">{t('loading')}</div>;
     const steps = detail.steps || [];
     // 落实环节最新一轮
     const acceptSteps = steps.filter((s) => s.stage === 'accept');
@@ -957,67 +1152,86 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
     };
     const repReportContent = (rp) => rp.submitted_by && (
         <div data-testid={`sup-report-content-${rp.id}`} style={{ marginTop: 4 }}>
-            {t('reportContent')}：{rp.report_status}
-            {rp.progress_pct != null && <> · {rp.progress_pct}%</>}
-            {rp.progress_note && <> · {rp.progress_note}</>}
-            {rp.delay_note && <> · {t('delayNote')}：{rp.delay_note}</>}
-            <span style={{ color: '#57606a' }}>
-                {' '}（{rp.submitted_by} {rp.submitted_at}）
+            <Pill tone={STATUS_TONES[rp.report_status] || 'info'}
+                style={{ marginRight: 6 }}>{rp.report_status}</Pill>
+            {rp.progress_pct != null && <>· {rp.progress_pct}%{' '}</>}
+            {rp.progress_note && <>{rp.progress_note}{' '}</>}
+            {rp.delay_note && <>· {t('delayNote')}：{rp.delay_note}{' '}</>}
+            <span className="dws-muted">
+                （{rp.submitted_by} {rp.submitted_at}）
             </span>
         </div>
     );
     return (
         <div data-testid={`sup-detail-${task.id}`}>
-            <div>
-                {t('code')} {detail.code} · {t('seq')} {detail.seq} ·{' '}
-                {detail.category_name} · {t('stage')}：
-                <b data-testid="sup-stage">{STAGE_NAMES[detail.stage] || detail.stage}</b>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <span className="dws-code">{t('code')} {detail.code}</span>
+                <span className="dws-muted" style={{ fontSize: 12 }}>{t('seq')} {detail.seq} · {detail.category_name}</span>
+                <Pill tone={STAGE_TONES[detail.stage] || 'muted'}
+                    testid="sup-stage">{STAGE_NAMES[detail.stage] || detail.stage}</Pill>
                 {detail.included === false && (
-                    <span data-testid="sup-not-included"
-                        style={{ marginLeft: 8, color: '#9a6700', fontSize: 12 }}>
-                        〔{t('notIncluded')}〕
-                    </span>
+                    <Pill tone="warn" testid="sup-not-included">〔{t('notIncluded')}〕</Pill>
                 )}
             </div>
-            <div>
-                {t('deptAdmin')}：{detail.dept_admin || '—'} · {t('deptHead')}：{detail.dept_head || '—'} ·{' '}
-                {t('issueLeader')}：{detail.issue_leader || '—'} · {t('principal')}：{detail.principal || '—'} ·{' '}
-                {t('executor')}：{detail.executor || '—'} · {t('feedbackFreq')}：{detail.feedback_freq || '—'}
+            <div className="dws-kv" style={{ marginTop: 8 }}>
+                <div><span className="dws-kv-k">{t('deptAdmin')}：</span>{detail.dept_admin || '—'}</div>
+                <div><span className="dws-kv-k">{t('deptHead')}：</span>{detail.dept_head || '—'}</div>
+                <div><span className="dws-kv-k">{t('issueLeader')}：</span>{detail.issue_leader || '—'}</div>
+                <div><span className="dws-kv-k">{t('principal')}：</span>{detail.principal || '—'}</div>
+                <div><span className="dws-kv-k">{t('executor')}：</span>{detail.executor || '—'}</div>
+                <div><span className="dws-kv-k">{t('feedbackFreq')}：</span>{detail.feedback_freq || '—'}</div>
             </div>
-            {detail.accept_criteria && <div>{t('acceptCriteria')}：{detail.accept_criteria}</div>}
+            {detail.accept_criteria && (
+                <div style={{ fontSize: 13 }}>
+                    <span className="dws-kv-k">{t('acceptCriteria')}：</span>{detail.accept_criteria}
+                </div>
+            )}
             {(cat?.config?.levels || []).length > 0 && detail.classify && (
-                <div data-testid="sup-classify">
+                <div data-testid="sup-classify" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
                     {(cat.config.levels).map((lv, i) => (
-                        <span key={i}>{lv.name}：{detail.classify[i] || '—'}{i < cat.config.levels.length - 1 ? ' · ' : ''}</span>
+                        <span key={i} className="dws-pill muted">
+                            {lv.name}：{detail.classify[i] || '—'}
+                        </span>
                     ))}
                 </div>
             )}
             {(cat?.config?.custom_fields || []).length > 0 && (
-                <div data-testid="sup-extra">
+                <div data-testid="sup-extra" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
                     {cat.config.custom_fields.map((fd) => (
-                        <span key={fd.key}>{fd.label}：{detail.extra?.[fd.key] ?? '—'}　</span>
+                        <span key={fd.key} className="dws-pill muted">
+                            {fd.label}：{detail.extra?.[fd.key] ?? '—'}
+                        </span>
                     ))}
                 </div>
             )}
-            <div>{t('created')}：{detail.created_by} {detail.created_at}</div>
+            <div className="dws-muted" style={{ fontSize: 12, marginTop: 4 }}>
+                {t('created')}：{detail.created_by} {detail.created_at}
+            </div>
             {multi && (
                 <div data-testid="sup-dept-lines" style={{ marginTop: 8 }}>
                     {lines.map((l) => (
                         <div key={l.dept_id} data-testid={`sup-line-${l.dept_id}`}
-                            style={{ border: '1px solid var(--border-color,#e1e4e8)', borderRadius: 6, padding: 8, marginBottom: 6 }}>
-                            <div>
+                            className="dws-subcard">
+                            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                                 <b>{l.dept_name || l.dept_id}</b>
-                                {l.kind === 'assist' && `（${t('assistDept')}）`}
-                                {' · '}{LINE_STATUS_NAMES[l.status] || l.status}
-                                {l.executor && <> · {t('executor')}:{l.executor}</>}
+                                {l.kind === 'assist' && <Pill tone="muted">{t('assistDept')}</Pill>}
+                                <Pill tone={LINE_TONES[l.status] || 'muted'}>
+                                    {LINE_STATUS_NAMES[l.status] || l.status}
+                                </Pill>
+                                {l.executor && <span className="dws-muted" style={{ fontSize: 12 }}>{t('executor')}:{l.executor}</span>}
                             </div>
-                            {l.accept_criteria && <div style={{ fontSize: 12 }}>{t('acceptCriteria')}：{l.accept_criteria}</div>}
+                            {l.accept_criteria && <div style={{ fontSize: 12, marginTop: 4 }}>
+                                <span className="dws-kv-k">{t('acceptCriteria')}：</span>{l.accept_criteria}
+                            </div>}
                             {(l.open_reports || []).map((rp) => (
-                                <div key={rp.id} style={{ fontSize: 12 }}
+                                <div key={rp.id} style={{ fontSize: 12, marginTop: 4 }}
                                     data-testid={`sup-line-rep-${l.dept_id}-${rp.id}`}>
-                                    {t('currentReport')}：{rp.period_start} ~ {rp.period_end} ·{' '}
-                                    {REPORT_STATE_NAMES[rp.status] || rp.status}
-                                    {rp.late && <span style={{ color: '#cf222e' }}>（{t('late')}）</span>}
+                                    {t('currentReport')}：{rp.period_start} ~ {rp.period_end}{' '}
+                                    <Pill tone={REP_STATE_TONES[rp.status] || 'muted'}
+                                        style={{ marginRight: 4 }}>
+                                        {REPORT_STATE_NAMES[rp.status] || rp.status}
+                                    </Pill>
+                                    {rp.late && <Pill tone="danger">{t('late')}</Pill>}
                                     <StepChain steps={repStepsOf(rp.id)} t={t}
                                         testid={`sup-line-rep-steps-${rp.id}`} />
                                     {rp.status === 'open' && l.executor === me?.username && (
@@ -1029,16 +1243,18 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
                                 </div>
                             ))}
                             {!l.open_reports?.length && l.current_report && (
-                                <div style={{ fontSize: 12 }} data-testid={`sup-line-rep-${l.dept_id}`}>
-                                    {t('currentReport')} ~{l.current_report.period_end} ·{' '}
-                                    {REPORT_STATE_NAMES[l.current_report.status] || l.current_report.status}
-                                    {l.current_report.late && <span style={{ color: '#cf222e' }}>（{t('late')}）</span>}
+                                <div style={{ fontSize: 12, marginTop: 4 }} data-testid={`sup-line-rep-${l.dept_id}`}>
+                                    {t('currentReport')} ~{l.current_report.period_end}{' '}
+                                    <Pill tone={REP_STATE_TONES[l.current_report.status] || 'muted'}>
+                                        {REPORT_STATE_NAMES[l.current_report.status] || l.current_report.status}
+                                    </Pill>
+                                    {l.current_report.late && <Pill tone="danger">{t('late')}</Pill>}
                                 </div>
                             )}
                             <StepChain steps={lineSteps(l.dept_id)} t={t}
                                 testid={`sup-line-steps-${l.dept_id}`} />
                             {(l.notes || []).map((n, i) => (
-                                <div key={i} style={{ fontSize: 12, color: 'var(--fg-muted,#666)' }}
+                                <div key={i} className="dws-muted" style={{ fontSize: 12 }}
                                     data-testid={`sup-note-${l.dept_id}-${i}`}>
                                     {n.author}：{n.note}
                                 </div>
@@ -1055,11 +1271,13 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
             )}
             {(directives.length > 0 || canDirect) && (
                 <div style={{ marginTop: 8 }} data-testid="sup-directives">
-                    <b style={{ fontSize: 13 }}>{t('directives')}</b>
+                    <Section>{t('directives')}</Section>
                     {directives.map((d) => (
-                        <div key={d.id} style={{ fontSize: 12 }}
+                        <div key={d.id} className="dws-info"
                             data-testid={`sup-directive-${d.id}`}>
-                            {STEP_ROLE_NAMES[d.role] || d.role} {d.author}（{String(d.created_at).slice(0, 16)}）：{d.text}
+                            <b>{STEP_ROLE_NAMES[d.role] || d.role} {d.author}</b>
+                            <span className="dws-muted">（{String(d.created_at).slice(0, 16)}）</span>
+                            ：{d.text}
                         </div>
                     ))}
                     {canDirect && <DirectiveForm task={detail} t={t}
@@ -1070,10 +1288,13 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
             {!multi && repRounds.map(({ rep: rp, cur }) => (
                 <div key={rp.id}>
                     <div style={{ marginTop: 6 }} data-testid={`sup-report-${rp.id}`}>
-                        {t('currentReport')}：{rp.period_start} ~ {rp.period_end} ·{' '}
-                        {REPORT_STATE_NAMES[rp.status] || rp.status}
-                        {rp.late && <span style={{ color: '#cf222e' }}>（{t('late')}）</span>}
-                        {rp.held_by && <> · {t('heldBy')}：{rp.held_by}</>}
+                        {t('currentReport')}：{rp.period_start} ~ {rp.period_end}{' '}
+                        <Pill tone={REP_STATE_TONES[rp.status] || 'muted'}
+                            style={{ marginRight: 4 }}>
+                            {REPORT_STATE_NAMES[rp.status] || rp.status}
+                        </Pill>
+                        {rp.late && <Pill tone="danger">{t('late')}</Pill>}
+                        {rp.held_by && <span className="dws-muted"> · {t('heldBy')}：{rp.held_by}</span>}
                         {repReportContent(rp)}
                     </div>
                     <StepChain steps={cur} t={t} testid={`sup-report-steps-${rp.id}`} />
@@ -1083,23 +1304,30 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
             ))}
             {rep && !multi && rep.status === 'done' && !openReps.some((o) => o.id === rep.id) && (
                 <div style={{ marginTop: 6 }} data-testid="sup-current-report">
-                    {t('currentReport')}：{rep.period_start} ~ {rep.period_end} ·{' '}
-                    {REPORT_STATE_NAMES[rep.status] || rep.status}
-                    {rep.late && <span style={{ color: '#cf222e' }}>（{t('late')}）</span>}
-                    {rep.held_by && <> · {t('heldBy')}：{rep.held_by}</>}
+                    {t('currentReport')}：{rep.period_start} ~ {rep.period_end}{' '}
+                    <Pill tone={REP_STATE_TONES[rep.status] || 'muted'}
+                        style={{ marginRight: 4 }}>
+                        {REPORT_STATE_NAMES[rep.status] || rep.status}
+                    </Pill>
+                    {rep.late && <Pill tone="danger">{t('late')}</Pill>}
+                    {rep.held_by && <span className="dws-muted"> · {t('heldBy')}：{rep.held_by}</span>}
                     {repReportContent(rep)}
                 </div>
             )}
             {curComp.length > 0 && (
                 <div style={{ marginTop: 6 }} data-testid="sup-completion">
-                    {t('completionStage')}：
+                    <Section>{t('completionStage')}</Section>
                 </div>
             )}
             <StepChain steps={curComp} t={t} testid="sup-completion-steps" />
-            {detail.score && <div>{t('score')}：{detail.score}</div>}
+            {detail.score && (
+                <div style={{ marginTop: 4 }}>{t('score')}：
+                    <Pill tone="ok" style={{ marginLeft: 4 }}>{detail.score}</Pill>
+                </div>
+            )}
             {changes.length > 0 && (
                 <div data-testid="sup-changes" style={{ marginTop: 8 }}>
-                    <b>{t('changeHistory')}</b>
+                    <Section>{t('changeHistory')}</Section>
                     {changes.map((c) => {
                         const rej = steps.find(
                             (st) => st.stage === 'change' &&
@@ -1108,18 +1336,18 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
                         return (
                             <div key={c.id}
                                 data-testid={`sup-change-${c.id}`}
-                                style={{ fontSize: 12 }}>
-                                {lineName(c.dept_id)} ·{' '}
-                                {CHANGE_STATE_NAMES[c.status] || c.status}
-                                {c.new_criteria &&
-                                    ` · ${t('acceptCriteria')}→${c.new_criteria}`}
-                                {c.new_deadline &&
-                                    ` · ${t('deadline')}→${c.new_deadline}`}
-                                {` · ${c.submitted_by}`}
-                                {c.reason &&
-                                    ` · ${t('changeReason')}：${c.reason}`}
-                                {rej?.comment &&
-                                    ` · ${t('rejectReason')}：${rej.comment}`}
+                                className="dws-todo">
+                                <span className="dws-code">{lineName(c.dept_id)}</span>
+                                <Pill tone={CHANGE_TONES[c.status] || 'muted'}>
+                                    {CHANGE_STATE_NAMES[c.status] || c.status}
+                                </Pill>
+                                <span className="dws-todo-text">
+                                    {c.new_criteria && ` · ${t('acceptCriteria')}→${c.new_criteria}`}
+                                    {c.new_deadline && ` · ${t('deadline')}→${c.new_deadline}`}
+                                    {` · ${c.submitted_by}`}
+                                    {c.reason && ` · ${t('changeReason')}：${c.reason}`}
+                                    {rej?.comment && ` · ${t('rejectReason')}：${rej.comment}`}
+                                </span>
                             </div>
                         );
                     })}
@@ -1127,36 +1355,43 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
             )}
             {(detail.checks || []).length > 0 && (
                 <div data-testid="sup-checks" style={{ marginTop: 8 }}>
-                    <b>{t('checks')}</b>
+                    <Section>{t('checks')}</Section>
                     {(detail.checks || []).map((c) => (
-                        <div key={c.id}
-                            data-testid={`sup-check-${c.id}`}
-                            style={{ fontSize: 12 }}>
-                            填报#{c.report_id} ·{' '}
-                            {c.has_issue ? `[${c.category || '?'}] ${c.opinion || ''}`
-                                : t('checkOk')}
+                        <div key={c.id} data-testid={`sup-check-${c.id}`}
+                            className="dws-todo">
+                            <span className="dws-code">填报#{c.report_id}</span>
+                            {c.has_issue
+                                ? <span className="dws-todo-text">
+                                    <Pill tone="danger" style={{ marginRight: 6 }}>
+                                        {c.category || '?'}
+                                    </Pill>{c.opinion || ''}
+                                </span>
+                                : <Pill tone="ok">{t('checkOk')}</Pill>}
                         </div>
                     ))}
                 </div>
             )}
             {(detail.assessments || []).length > 0 && (
                 <div data-testid="sup-assessments" style={{ marginTop: 8 }}>
-                    <b>{t('assessments')}</b>
+                    <Section>{t('assessments')}</Section>
                     {(detail.assessments || []).map((a) => (
-                        <div key={a.id}
-                            data-testid={`sup-assessment-${a.id}`}
-                            style={{ fontSize: 12 }}>
-                            {a.note}
-                            {a.file_name ? (
-                                <>
-                                    {' · '}
-                                    <a href={`${API}/assessments/${a.id}/file`}
-                                        data-testid={`sup-assess-file-${a.id}`}
-                                        download>{a.file_name}</a>
-                                </>
-                            ) : ''}
-                            {` · ${ASSESS_STATE_NAMES[a.status] || a.status}`}
-                            {` · ${a.created_by}`}
+                        <div key={a.id} data-testid={`sup-assessment-${a.id}`}
+                            className="dws-todo">
+                            <Pill tone={ASSESS_TONES[a.status] || 'muted'}>
+                                {ASSESS_STATE_NAMES[a.status] || a.status}
+                            </Pill>
+                            <span className="dws-todo-text">
+                                {a.note}
+                                {a.file_name ? (
+                                    <>
+                                        {' · '}
+                                        <a href={`${API}/assessments/${a.id}/file`}
+                                            data-testid={`sup-assess-file-${a.id}`}
+                                            download>{a.file_name}</a>
+                                    </>
+                                ) : ''}
+                                {` · ${a.created_by}`}
+                            </span>
                         </div>
                     ))}
                 </div>
@@ -1165,10 +1400,10 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
                 <SimilarBox task={detail} t={t} onDone={onChanged} />
             )}
             {me?.inspector && !assessOpen && (
-                <button style={{ ...ST.btn, marginTop: 6 }}
-                    data-testid="sup-assess-open"
+                <Button variant="outline" data-testid="sup-assess-open"
+                    style={{ marginTop: 8 }}
                     onClick={() => setAssessOpen(true)}>
-                    {t('assessGo')}</button>
+                    {t('assessGo')}</Button>
             )}
             {me?.inspector && assessOpen && (
                 <AssessForm task={detail} t={t}
@@ -1224,7 +1459,7 @@ function buildGroupRows(tasks, levels, deptNames, collapsed, t) {
     return rows;
 }
 
-function TaskTable({ tasks, deptNames, me, t, onChanged, cat }) {
+function TaskTable({ tasks, deptNames, me, t, onChanged, cat, today }) {
     const [open, setOpen] = useState(null);
     const [collapsed, setCollapsed] = useState(new Set());
     const shownFields = cat?.config?.columns;
@@ -1249,8 +1484,8 @@ function TaskTable({ tasks, deptNames, me, t, onChanged, cat }) {
                     return r[c.key];
                 }, {
                     id: c.key, header: c.label,
-                    // 只有 title 自带 cell；其余列不定义——显式
-                    // undefined 会盖掉 tanstack 合并的默认
+                    // title/status/deadline 有专属 cell；其余列不定义——
+                    // 显式 undefined 会盖掉 tanstack 合并的默认
                     // renderValue，列里会渲染成列头文字
                     ...(c.key === 'title' && {
                         cell: (info) => {
@@ -1258,15 +1493,27 @@ function TaskTable({ tasks, deptNames, me, t, onChanged, cat }) {
                             return <>
                                 {tk.title}
                                 {tk.included === false && (
-                                    <span data-testid={`sup-notinc-${tk.id}`}
-                                        style={{ marginLeft: 6, fontSize: 11,
-                                            color: '#cf222e', border:
-                                            '1px solid #cf222e',
-                                            borderRadius: 4,
-                                            padding: '0 4px' }}>
-                                        {t('notIncluded')}</span>
+                                    <span data-testid={`sup-notinc-${tk.id}`}>
+                                        <Pill tone="warn" style={{ marginLeft: 6 }}>
+                                            {t('notIncluded')}
+                                        </Pill>
+                                    </span>
                                 )}
                             </>;
+                        },
+                    }),
+                    ...(c.key === 'status' && {
+                        cell: (info) => (
+                            <Pill tone={STATUS_TONES[info.getValue()] || 'muted'}>
+                                {info.getValue()}
+                            </Pill>
+                        ),
+                    }),
+                    ...(c.key === 'deadline' && {
+                        cell: (info) => {
+                            const v = info.getValue();
+                            return <span className={
+                                today && v && v < today ? 'dws-late' : ''}>{v}</span>;
                         },
                     }),
                 })),
@@ -1274,7 +1521,7 @@ function TaskTable({ tasks, deptNames, me, t, onChanged, cat }) {
             ...customFields.map((f) =>
                 col.accessor((r) => r.extra?.[f.key] ?? '', { id: `extra.${f.key}`, header: f.label })),
         ],
-        [deptNames, shownFields, customFields],
+        [deptNames, shownFields, customFields, today],
     );
     const table = useReactTable({ data: tasks, columns, getCoreRowModel: getCoreRowModel() });
     const rowById = new Map(table.getRowModel().rows.map((r) => [r.original.id, r]));
@@ -1290,16 +1537,16 @@ function TaskTable({ tasks, deptNames, me, t, onChanged, cat }) {
         if (!row) return null;
         return (
             <React.Fragment key={tk.id}>
-                <tr style={{ cursor: 'pointer' }} onClick={() => setOpen(open === tk.id ? null : tk.id)} data-testid={`sup-task-${tk.id}`}>
+                <tr className="dws-row" onClick={() => setOpen(open === tk.id ? null : tk.id)} data-testid={`sup-task-${tk.id}`}>
                     {row.getVisibleCells().map((c, ci) => (
-                        <td key={c.id} style={{ ...ST.td, paddingLeft: ci === 0 ? 10 + depth * 16 : ST.td.paddingLeft }}>
+                        <td key={c.id} style={ci === 0 ? { paddingLeft: 10 + depth * 16 } : undefined}>
                             {flexRender(c.column.columnDef.cell ?? c.column.columnDef.header, c.getContext())}
                         </td>
                     ))}
                 </tr>
                 {open === tk.id && (
-                    <tr><td colSpan={nCols} style={{ ...ST.td, ...ST.detail }}>
-                        <TaskDetail task={tk} me={me} t={t} cat={cat}
+                    <tr><td colSpan={nCols} className="dws-detail-td">
+                        <TaskDetail task={tk} me={me} t={t} cat={cat} today={today}
                             onChanged={() => { setOpen(tk.id); onChanged(); }} />
                     </td></tr>
                 )}
@@ -1312,23 +1559,30 @@ function TaskTable({ tasks, deptNames, me, t, onChanged, cat }) {
         setCollapsed(next);
     };
     return (
-        <table style={ST.table}>
-            <thead>
-                {table.getHeaderGroups().map((hg) => (
-                    <tr key={hg.id}>{hg.headers.map((h) => <th key={h.id} style={ST.th}>{flexRender(h.column.columnDef.header, h.getContext())}</th>)}</tr>
-                ))}
-            </thead>
-            <tbody>
-                {rows.map((it) => it.kind === 'h' ? (
-                    <tr key={it.key} style={{ cursor: 'pointer', background: 'var(--bg-muted,#f6f8fa)' }}
-                        onClick={() => toggle(it.key)} data-testid={`sup-group-${it.key}`}>
-                        <td colSpan={nCols} style={{ ...ST.td, paddingLeft: 10 + it.depth * 16, fontWeight: 600 }}>
-                            {collapsed.has(it.key) ? '▸' : '▾'} {it.name}：{it.value}（{it.count}）
-                        </td>
-                    </tr>
-                ) : taskRow(it.task, it.depth))}
-            </tbody>
-        </table>
+        <div style={{ overflowX: 'auto' }}>
+            <table className="dws-table">
+                <thead>
+                    {table.getHeaderGroups().map((hg) => (
+                        <tr key={hg.id}>{hg.headers.map((h) => <th key={h.id}>{flexRender(h.column.columnDef.header, h.getContext())}</th>)}</tr>
+                    ))}
+                </thead>
+                <tbody>
+                    {rows.length === 0 && (
+                        <tr><td colSpan={nCols} className="dws-empty">{t('noTasks')}</td></tr>
+                    )}
+                    {rows.map((it) => it.kind === 'h' ? (
+                        <tr key={it.key} className="dws-group"
+                            onClick={() => toggle(it.key)} data-testid={`sup-group-${it.key}`}>
+                            <td colSpan={nCols} style={{ paddingLeft: 10 + it.depth * 16 }}>
+                                <span className="dws-caret">{collapsed.has(it.key) ? '▸' : '▾'}</span>
+                                {it.name}：{it.value}
+                                <span className="dws-count" style={{ marginLeft: 6 }}>（{it.count}）</span>
+                            </td>
+                        </tr>
+                    ) : taskRow(it.task, it.depth))}
+                </tbody>
+            </table>
+        </div>
     );
 }
 
@@ -1339,13 +1593,13 @@ function CatFilter({ cat, tasks, deptNames, orgUsers, t, lvF, exF, setLvF, setEx
     const cfields = cat.config?.custom_fields || [];
     if (!levels.length && !cfields.length) return null;
     return (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, padding: '0 12px 8px', alignItems: 'center' }}
+        <div className="dws-toolbar" style={{ margin: '0 0 8px', padding: 0 }}
             data-testid="sup-filter">
             {levels.map((lv, i) => {
                 const vals = [...new Set(tasks.map(
                     (tk) => levelValue(tk, lv, i, deptNames) || t('uncategorized')))].sort();
                 return (
-                    <select key={i} style={{ ...ST.input, width: 'auto' }} value={lvF[i] || ''}
+                    <select key={i} className="dws-in auto" value={lvF[i] || ''}
                         onChange={(e) => setLvF({ ...lvF, [i]: e.target.value })}
                         data-testid={`sup-filter-lv${i}`}>
                         <option value="">{lv.name}</option>
@@ -1364,11 +1618,10 @@ function CatFilter({ cat, tasks, deptNames, orgUsers, t, lvF, exF, setLvF, setEx
 
 // 自定义字段的输入控件（建单/筛选用同一个）：按类型渲染
 function CustomInput({ fd, value, onChange, deptNames, orgUsers, filter, testid }) {
-    const base = { ...ST.input, width: filter ? 'auto' : '100%' };
     const tid = testid || `sup-f-${fd.key}`;
     if (fd.type === 'select') {
         return (
-            <select style={base} value={value} data-testid={tid}
+            <select className="dws-in auto" value={value} data-testid={tid}
                 onChange={(e) => onChange(e.target.value)}>
                 <option value="">{fd.label}</option>
                 {(fd.options || []).map((o) => <option key={o} value={o}>{o}</option>)}
@@ -1378,7 +1631,7 @@ function CustomInput({ fd, value, onChange, deptNames, orgUsers, filter, testid 
     if (fd.type === 'dept') {
         const names = Object.values(deptNames).sort();
         return (
-            <select style={base} value={value} data-testid={tid}
+            <select className="dws-in auto" value={value} data-testid={tid}
                 onChange={(e) => onChange(e.target.value)}>
                 <option value="">{fd.label}</option>
                 {names.map((n) => <option key={n} value={n}>{n}</option>)}
@@ -1387,7 +1640,7 @@ function CustomInput({ fd, value, onChange, deptNames, orgUsers, filter, testid 
     }
     if (fd.type === 'user') {
         return (
-            <select style={base} value={value} data-testid={tid}
+            <select className="dws-in auto" value={value} data-testid={tid}
                 onChange={(e) => onChange(e.target.value)}>
                 <option value="">{fd.label}</option>
                 {orgUsers.map((u) => <option key={u} value={u}>{u}</option>)}
@@ -1396,12 +1649,12 @@ function CustomInput({ fd, value, onChange, deptNames, orgUsers, filter, testid 
     }
     const type = fd.type === 'number' ? 'number' : fd.type === 'date' ? 'date' : 'text';
     return (
-        <input style={base} type={type} placeholder={fd.label} value={value}
+        <input className={`dws-in ${filter ? 'auto' : ''}`} type={type} placeholder={fd.label} value={value}
             data-testid={tid} onChange={(e) => onChange(e.target.value)} />
     );
 }
 
-function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, rate, onChanged }) {
+function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, rate, onChanged, today }) {
     const [folded, setFolded] = useState(false);
     const [importOpen, setImportOpen] = useState(false);
     const [lvF, setLvF] = useState({});
@@ -1423,17 +1676,17 @@ function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, rate, onChanged
         return true;
     });
     return (
-        <div style={ST.block} data-testid={`sup-cat-${cat.id}`}>
-            <div style={ST.blockHead} onClick={() => setFolded(!folded)}>
-                <span>{folded ? '▸' : '▾'}</span>
-                <span>{cat.name}</span>
-                <span style={{ color: 'var(--fg-muted,#888)', fontWeight: 400 }}>({filtered.length}/{tasks.length})</span>
+        <div className="dws-card" data-testid={`sup-cat-${cat.id}`}>
+            <div className="dws-card-head" onClick={() => setFolded(!folded)}>
+                <span className="dws-caret">{folded ? '▸' : '▾'}</span>
+                <span className="dws-card-title">{cat.name}</span>
+                <span className="dws-count">({filtered.length}/{tasks.length})</span>
                 {rate && rate.total > 0 && (
-                    <span style={{ color: 'var(--fg-muted,#888)', fontSize: 12, fontWeight: 400 }}
-                        data-testid={`sup-rate-${cat.id}`}>
-                        {t('reportRate')} {rate.reported}/{rate.total}
+                    <span data-testid={`sup-rate-${cat.id}`}>
+                        <Pill tone="info">{t('reportRate')} {rate.reported}/{rate.total}</Pill>
                     </span>
                 )}
+                <span style={{ flex: 1 }} />
                 {me?.inspector && (cat.config?.sources || [])
                     .some((x) => x === 'sheet' || x === 'upload') && (
                     <Button variant="outline" data-testid={`sup-import-btn-${cat.id}`}
@@ -1446,7 +1699,7 @@ function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, rate, onChanged
                     <a data-testid={`sup-export-${cat.id}`}
                         href={`${API}/export/tasks?category_id=${cat.id}`}
                         onClick={(e) => e.stopPropagation()}
-                        style={{ fontSize: 12, alignSelf: 'center' }}>
+                        className="dws-mini" style={{ textDecoration: 'none' }}>
                         {t('exportLedger')}
                     </a>
                 )}
@@ -1458,10 +1711,12 @@ function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, rate, onChanged
             )}
             {!folded && (
                 <>
-                    <CatFilter cat={cat} tasks={tasks} deptNames={deptNames} orgUsers={orgUsers}
-                        t={t} lvF={lvF} exF={exF} setLvF={setLvF} setExF={setExF} />
+                    <div style={{ padding: '0 14px' }}>
+                        <CatFilter cat={cat} tasks={tasks} deptNames={deptNames} orgUsers={orgUsers}
+                            t={t} lvF={lvF} exF={exF} setLvF={setLvF} setExF={setExF} />
+                    </div>
                     <TaskTable tasks={filtered} deptNames={deptNames} me={me} t={t}
-                        cat={cat} onChanged={onChanged} />
+                        cat={cat} onChanged={onChanged} today={today} />
                 </>
             )}
         </div>
@@ -1577,41 +1832,40 @@ function ImportDrawer({ t, cat, onClose, onDone }) {
         onClose();
     };
     return (
-        <div style={{ ...ST.drawer, width: 720 }} data-testid="sup-import">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <h3 style={{ margin: 0 }}>
-                    {(isDoc ? t('importDoc') : t('importLedger'))} · {cat.name}</h3>
-                <Button variant="outline" onClick={onClose}>{t('close')}</Button>
-            </div>
+        <Drawer testid="sup-import" kind="wide"
+            title={`${isDoc ? t('importDoc') : t('importLedger')} · ${cat.name}`}
+            onClose={onClose}>
             {!imp && (
                 <Field label={isDoc ? t('pickDoc') : t('pickXlsx')}>
-                    <input type="file" accept=".xlsx,.xlsm,.docx,.pdf"
+                    <input type="file" accept=".xlsx,.xlsm,.docx,.pdf" className="dws-in"
                         data-testid="sup-import-file" onChange={upload} />
                 </Field>
             )}
             {imp && !done && (
                 <>
-                    <div style={{ fontSize: 12, color: 'var(--fg-muted,#666)', margin: '8px 0' }}>
+                    <div className="dws-muted" style={{ fontSize: 12, margin: '8px 0' }}>
                         {imp.kind === 'doc' ? t('normText') : t('normPreview')}
                         {imp.kind !== 'doc' && `（${(imp.normalized || []).length} ${t('sheetCount')}）`}
                     </div>
                     {imp.kind === 'doc' && (
-                        <pre style={{ whiteSpace: 'pre-wrap', fontSize: 12, maxHeight: 240, overflowY: 'auto',
-                            border: '1px solid var(--border-color,#e1e4e8)', borderRadius: 6, padding: 8 }}
+                        <pre style={{ whiteSpace: 'pre-wrap', fontSize: 12, maxHeight: 240,
+                            overflowY: 'auto', margin: 0,
+                            border: '1px solid var(--border-color,#d0d7de)', borderRadius: 8,
+                            padding: 10 }}
                             data-testid="sup-import-text">
                             {(imp.normalized || {}).text}
                         </pre>
                     )}
                     {imp.kind !== 'doc' && (imp.normalized || []).map((sh, si) => (
-                        <div key={si} style={{ marginBottom: 8, fontSize: 12 }}>
+                        <div key={si} style={{ marginBottom: 10, fontSize: 12 }}>
                             <b>{sh.sheet}</b>
                             <div style={{ overflowX: 'auto' }}>
-                                <table style={ST.table}>
+                                <table className="dws-table">
                                     <thead><tr>{sh.headers.map((h, hi) => (
-                                        <th key={hi} style={ST.th}>{h}</th>))}</tr></thead>
+                                        <th key={hi}>{h}</th>))}</tr></thead>
                                     <tbody>{sh.rows.slice(0, 3).map((r, ri) => (
                                         <tr key={ri}>{r.map((c, ci) => (
-                                            <td key={ci} style={ST.td}>{String(c ?? '')}</td>))}
+                                            <td key={ci}>{String(c ?? '')}</td>))}
                                         </tr>))}</tbody>
                                 </table>
                             </div>
@@ -1630,40 +1884,42 @@ function ImportDrawer({ t, cat, onClose, onDone }) {
                     )}
                     {cands && (
                         <>
-                            <div style={{ margin: '12px 0 4px', fontWeight: 600 }}>{t('candidates')}</div>
-                            <table style={ST.table} data-testid="sup-import-cands">
-                                <thead><tr>
-                                    <th style={ST.th}>{t('colTitle')}</th>
-                                    <th style={ST.th}>{t('colDept')}</th>
-                                    <th style={ST.th}>{t('colAssist')}</th>
-                                    <th style={ST.th}>{t('colAssign')}</th>
-                                    <th style={ST.th}>{t('colClassify')}</th>
-                                    <th style={ST.th}>{t('colDeadline')}</th>
-                                    <th style={ST.th}>{t('colStatus')}</th>
-                                    <th style={ST.th}>{t('colPct')}</th>
-                                    <th style={ST.th}>{t('colNote')}</th>
-                                    <th style={ST.th}></th>
-                                </tr></thead>
-                                <tbody>
-                                    {cands.map((c, i) => (
-                                        <tr key={i}>
-                                            <td style={ST.td}><Input value={c.title} onChange={edit(i, 'title')} /></td>
-                                            <td style={ST.td}><Input value={c.dept_names} onChange={edit(i, 'dept_names')} /></td>
-                                            <td style={ST.td}><Input value={c.assist_names} onChange={edit(i, 'assist_names')} /></td>
-                                            <td style={ST.td}><Input value={c.assign_date} onChange={edit(i, 'assign_date')} /></td>
-                                            <td style={ST.td}><Input value={c.classify} onChange={edit(i, 'classify')} /></td>
-                                            <td style={ST.td}><Input value={c.deadline} onChange={edit(i, 'deadline')} /></td>
-                                            <td style={ST.td}><Input value={c.status} onChange={edit(i, 'status')} /></td>
-                                            <td style={ST.td}><Input value={c.progress_pct} onChange={edit(i, 'progress_pct')} /></td>
-                                            <td style={ST.td}><Input value={c.progress_note} onChange={edit(i, 'progress_note')} /></td>
-                                            <td style={ST.td}>
-                                                <Button variant="outline" data-testid={`sup-import-del-${i}`}
-                                                    onClick={() => setCands(cands.filter((_, j) => j !== i))}>×</Button>
-                                            </td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
+                            <Section>{t('candidates')}</Section>
+                            <div style={{ overflowX: 'auto' }}>
+                                <table className="dws-table" data-testid="sup-import-cands">
+                                    <thead><tr>
+                                        <th>{t('colTitle')}</th>
+                                        <th>{t('colDept')}</th>
+                                        <th>{t('colAssist')}</th>
+                                        <th>{t('colAssign')}</th>
+                                        <th>{t('colClassify')}</th>
+                                        <th>{t('colDeadline')}</th>
+                                        <th>{t('colStatus')}</th>
+                                        <th>{t('colPct')}</th>
+                                        <th>{t('colNote')}</th>
+                                        <th></th>
+                                    </tr></thead>
+                                    <tbody>
+                                        {cands.map((c, i) => (
+                                            <tr key={i}>
+                                                <td><input className="dws-in" value={c.title} onChange={edit(i, 'title')} /></td>
+                                                <td><input className="dws-in" value={c.dept_names} onChange={edit(i, 'dept_names')} /></td>
+                                                <td><input className="dws-in" value={c.assist_names} onChange={edit(i, 'assist_names')} /></td>
+                                                <td><input className="dws-in" value={c.assign_date} onChange={edit(i, 'assign_date')} /></td>
+                                                <td><input className="dws-in" value={c.classify} onChange={edit(i, 'classify')} /></td>
+                                                <td><input className="dws-in" value={c.deadline} onChange={edit(i, 'deadline')} /></td>
+                                                <td><input className="dws-in" value={c.status} onChange={edit(i, 'status')} /></td>
+                                                <td><input className="dws-in" value={c.progress_pct} onChange={edit(i, 'progress_pct')} /></td>
+                                                <td><input className="dws-in" value={c.progress_note} onChange={edit(i, 'progress_note')} /></td>
+                                                <td>
+                                                    <button className="dws-mini" data-testid={`sup-import-del-${i}`}
+                                                        onClick={() => setCands(cands.filter((_, j) => j !== i))}>×</button>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
                             <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
                                 <Button variant="outline" data-testid="sup-import-add"
                                     onClick={() => setCands([...cands, {
@@ -1684,14 +1940,16 @@ function ImportDrawer({ t, cat, onClose, onDone }) {
             )}
             {done && (
                 <div data-testid="sup-import-done" style={{ marginTop: 12 }}>
-                    {t('importDone')}{done.length}：{done.map((d) => d.code).join('、')}
+                    <div className="dws-info">
+                        {t('importDone')}{done.length}：<span className="dws-code">{done.map((d) => d.code).join('、')}</span>
+                    </div>
                     <div style={{ marginTop: 10 }}>
                         <Button variant="primary" onClick={() => { onDone(); }}>{t('close')}</Button>
                     </div>
                 </div>
             )}
-            {err && <div data-testid="sup-import-err" style={{ color: '#cf222e', marginTop: 8 }}>{err}</div>}
-        </div>
+            {err && <div data-testid="sup-import-err" className="dws-err">{err}</div>}
+        </Drawer>
     );
 }
 
@@ -1767,6 +2025,7 @@ function ChartsSection({ t, tasks }) {
     const cs = getComputedStyle(document.body);
     const fg = cs.color || '#24292f';
     const mut = cs.getPropertyValue('--fg-muted').trim() || '#888';
+    const acc = cs.getPropertyValue('--accent').trim() || '#2563eb';
     const grid = { left: 40, right: 20, top: 30, bottom: 28 };
     const base = { textStyle: { color: fg }, tooltip: { trigger: 'axis' } };
     const today = new Date();
@@ -1784,102 +2043,98 @@ function ChartsSection({ t, tasks }) {
         ? (dueMap[day] || []).map((id) => tasks.find((x) => x.id === id)).filter(Boolean)
         : [];
     return (
-        <div style={ST.block} data-testid="sup-charts">
-            <div style={ST.blockHead} onClick={() => setOpen(!open)}>
-                <span>{open ? '▾' : '▸'}</span>
-                <span>{t('charts')}</span>
+        <div className="dws-card" data-testid="sup-charts">
+            <div className="dws-card-head" onClick={() => setOpen(!open)}>
+                <span className="dws-caret">{open ? '▾' : '▸'}</span>
+                <span className="dws-card-title">{t('charts')}</span>
             </div>
             {open && (
-                <div style={{ padding: 12 }}>
-                    {!data && <div>{chartErr || t('loading')}</div>}
+                <div style={{ padding: 14 }}>
+                    {!data && <div className="dws-muted">{chartErr || t('loading')}</div>}
                     {data && (
-                        <>
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-                                <div data-testid="sup-chart-dept">
-                                    <div style={{ fontWeight: 600, fontSize: 13 }}>{t('chartDept')}</div>
-                                    <EChart height={220} option={{
-                                        ...base, grid,
-                                        legend: { textStyle: { color: mut } },
-                                        xAxis: {
-                                            type: 'category',
-                                            data: data.departments.map((d) => d.name),
-                                            axisLabel: { color: mut },
-                                        },
-                                        yAxis: [
-                                            { type: 'value', axisLabel: { color: mut } },
-                                            { type: 'value', max: 100, axisLabel: { color: mut, formatter: '{value}%' } },
-                                        ],
-                                        series: [
-                                            { name: t('chartTotal'), type: 'bar', data: data.departments.map((d) => d.total) },
-                                            { name: t('chartRate'), type: 'line', yAxisIndex: 1, data: data.departments.map((d) => d.rate) },
-                                        ],
-                                    }} />
-                                </div>
-                                <div data-testid="sup-chart-cat">
-                                    <div style={{ fontWeight: 600, fontSize: 13 }}>{t('chartCat')}</div>
-                                    <EChart height={220} option={{
-                                        ...base,
-                                        tooltip: { trigger: 'item' },
-                                        series: [{
-                                            type: 'pie', radius: '62%',
-                                            data: data.categories.map((c) => ({ name: c.name, value: c.total })),
-                                            label: { color: fg },
-                                        }],
-                                    }} />
-                                </div>
-                                <div data-testid="sup-chart-trend">
-                                    <div style={{ fontWeight: 600, fontSize: 13 }}>{t('chartTrend')}</div>
-                                    <EChart height={220} option={{
-                                        ...base, grid,
-                                        legend: { textStyle: { color: mut } },
-                                        xAxis: {
-                                            type: 'category',
-                                            data: data.trend.map((w) => w.week.slice(5)),
-                                            axisLabel: { color: mut },
-                                        },
-                                        yAxis: { type: 'value', axisLabel: { color: mut } },
-                                        series: [
-                                            { name: t('chartDue'), type: 'line', data: data.trend.map((w) => w.due) },
-                                            { name: t('chartDoneOnTime'), type: 'line', data: data.trend.map((w) => w.done) },
-                                        ],
-                                    }} />
-                                </div>
-                                <div data-testid="sup-chart-cal">
-                                    <div style={{ fontWeight: 600, fontSize: 13 }}>{t('chartCal')}</div>
-                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 2, fontSize: 12 }}>
-                                        {t('calWeekDays').split(',').map((w) => (
-                                            <div key={w} style={{ textAlign: 'center', color: 'var(--fg-muted,#888)' }}>{w}</div>
-                                        ))}
-                                        {Array.from({ length: offset }).map((_, i) => <div key={`e${i}`} />)}
-                                        {Array.from({ length: days }).map((_, i) => {
-                                            const d = i + 1;
-                                            const n = (dueMap[d] || []).length;
-                                            return (
-                                                <div key={d} data-testid={`sup-cal-${d}`}
-                                                    onClick={() => n && setDay(day === d ? null : d)}
-                                                    style={{
-                                                        textAlign: 'center', padding: '3px 0',
-                                                        borderRadius: 4, cursor: n ? 'pointer' : 'default',
-                                                        background: day === d ? 'var(--accent,#0969da)' : n ? 'rgba(207,34,46,.12)' : 'transparent',
-                                                        color: day === d ? '#fff' : undefined,
-                                                    }}>
-                                                    {d}{n ? <span style={{ fontSize: 9, color: day === d ? '#fff' : '#cf222e' }}> ●{n}</span> : ''}
-                                                </div>
-                                            );
-                                        })}
-                                    </div>
-                                    {day && (
-                                        <div style={{ marginTop: 6 }} data-testid="sup-cal-list">
-                                            {dayTasks.map((x) => (
-                                                <div key={x.id} style={{ fontSize: 12 }}>
-                                                    {x.code} {x.title}
-                                                </div>
-                                            ))}
-                                        </div>
-                                    )}
-                                </div>
+                        <div className="dws-charts">
+                            <div data-testid="sup-chart-dept">
+                                <div className="dws-chart-title">{t('chartDept')}</div>
+                                <EChart height={220} option={{
+                                    ...base, grid, color: [acc, '#1a7f37'],
+                                    legend: { textStyle: { color: mut } },
+                                    xAxis: {
+                                        type: 'category',
+                                        data: data.departments.map((d) => d.name),
+                                        axisLabel: { color: mut },
+                                    },
+                                    yAxis: [
+                                        { type: 'value', axisLabel: { color: mut }, splitLine: { lineStyle: { color: 'rgba(128,128,128,.18)' } } },
+                                        { type: 'value', max: 100, axisLabel: { color: mut, formatter: '{value}%' }, splitLine: { show: false } },
+                                    ],
+                                    series: [
+                                        { name: t('chartTotal'), type: 'bar', data: data.departments.map((d) => d.total), itemStyle: { borderRadius: [4, 4, 0, 0] } },
+                                        { name: t('chartRate'), type: 'line', yAxisIndex: 1, data: data.departments.map((d) => d.rate), smooth: true },
+                                    ],
+                                }} />
                             </div>
-                        </>
+                            <div data-testid="sup-chart-cat">
+                                <div className="dws-chart-title">{t('chartCat')}</div>
+                                <EChart height={220} option={{
+                                    ...base,
+                                    color: [acc, '#1a7f37', '#d1880d', '#d1242f', '#8250df', '#0969da', '#bf3989', '#57606a'],
+                                    tooltip: { trigger: 'item' },
+                                    series: [{
+                                        type: 'pie', radius: '62%',
+                                        data: data.categories.map((c) => ({ name: c.name, value: c.total })),
+                                        label: { color: fg },
+                                    }],
+                                }} />
+                            </div>
+                            <div data-testid="sup-chart-trend">
+                                <div className="dws-chart-title">{t('chartTrend')}</div>
+                                <EChart height={220} option={{
+                                    ...base, grid, color: [acc, '#1a7f37'],
+                                    legend: { textStyle: { color: mut } },
+                                    xAxis: {
+                                        type: 'category',
+                                        data: data.trend.map((w) => w.week.slice(5)),
+                                        axisLabel: { color: mut },
+                                    },
+                                    yAxis: { type: 'value', axisLabel: { color: mut }, splitLine: { lineStyle: { color: 'rgba(128,128,128,.18)' } } },
+                                    series: [
+                                        { name: t('chartDue'), type: 'line', data: data.trend.map((w) => w.due), smooth: true },
+                                        { name: t('chartDoneOnTime'), type: 'line', data: data.trend.map((w) => w.done), smooth: true },
+                                    ],
+                                }} />
+                            </div>
+                            <div data-testid="sup-chart-cal">
+                                <div className="dws-chart-title">{t('chartCal')}</div>
+                                <div className="dws-cal">
+                                    {t('calWeekDays').split(',').map((w) => (
+                                        <div key={w} className="dws-cal-h">{w}</div>
+                                    ))}
+                                    {Array.from({ length: offset }).map((_, i) => <div key={`e${i}`} />)}
+                                    {Array.from({ length: days }).map((_, i) => {
+                                        const d = i + 1;
+                                        const n = (dueMap[d] || []).length;
+                                        return (
+                                            <div key={d} data-testid={`sup-cal-${d}`}
+                                                className={`dws-cal-d ${n ? 'has' : ''} ${day === d ? 'on' : ''}`}
+                                                onClick={() => n && setDay(day === d ? null : d)}>
+                                                {d}{n ? <span className="dws-cal-n">●{n}</span> : ''}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                                {day && (
+                                    <div style={{ marginTop: 8 }} data-testid="sup-cal-list">
+                                        {dayTasks.length === 0 && <div className="dws-empty">{t('noTasks')}</div>}
+                                        {dayTasks.map((x) => (
+                                            <div key={x.id} className="dws-todo" style={{ marginTop: 4 }}>
+                                                <span className="dws-code">{x.code}</span>
+                                                <span>{x.title}</span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        </div>
                     )}
                 </div>
             )}
@@ -1890,6 +2145,9 @@ function ChartsSection({ t, tasks }) {
 const MR_STATUS = {
     draft: '未开始', editing: '编辑中', submitted: '已提交',
     rejected: '已退回',
+};
+const MR_TONES = {
+    draft: 'muted', editing: 'info', submitted: 'ok', rejected: 'danger',
 };
 
 function MReportPanel({ me, t, cats, onOpen }) {
@@ -1913,41 +2171,48 @@ function MReportPanel({ me, t, cats, onOpen }) {
     useEffect(load, [me?.inspector]);
     if (!items || (!me?.inspector && !items.length)) return null;
     return (
-        <div data-testid="sup-mreports" style={{ margin: '8px 0' }}>
-            <b>{t('mreports')}</b>
-            {me?.inspector && (
-                <span style={{ marginLeft: 8 }}>
-                    <input style={{ ...ST.input, width: 110 }}
-                        data-testid="sup-mr-month" value={month}
-                        onChange={(e) => setMonth(e.target.value)} />
-                    <select style={{ ...ST.input, width: 140 }}
-                        data-testid="sup-mr-tpl" value={tplId}
-                        onChange={(e) => setTplId(e.target.value)}>
-                        <option value="">{t('mrTplDefault')}</option>
-                        {tpls.filter((tp) => tp.enabled).map((tp) => (
-                            <option key={tp.id} value={tp.id}>{tp.name}</option>
-                        ))}
-                    </select>
-                    <button style={ST.btn} data-testid="sup-mr-issue"
-                        onClick={() => api('/mreport/issues', {
-                            method: 'POST',
-                            body: JSON.stringify({
-                                month,
-                                template_id: tplId ? Number(tplId) : undefined,
-                            }),
-                        }).then(load).catch(() => {})}>{t('mrIssue')}</button>
-                    <button style={{ ...ST.btn, marginLeft: 6 }}
-                        data-testid="sup-mr-tpl-admin"
-                        onClick={() => setTplOpen(true)}>{t('mrTplAdmin')}</button>
-                </span>
-            )}
+        <div className="dws-card" data-testid="sup-mreports">
+            <div className="dws-card-head static">
+                <span className="dws-card-title">{t('mreports')}</span>
+                {me?.inspector && (
+                    <span style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                        <input className="dws-in auto" style={{ width: 100 }}
+                            data-testid="sup-mr-month" value={month}
+                            onChange={(e) => setMonth(e.target.value)} />
+                        <select className="dws-in auto" style={{ width: 140 }}
+                            data-testid="sup-mr-tpl" value={tplId}
+                            onChange={(e) => setTplId(e.target.value)}>
+                            <option value="">{t('mrTplDefault')}</option>
+                            {tpls.filter((tp) => tp.enabled).map((tp) => (
+                                <option key={tp.id} value={tp.id}>{tp.name}</option>
+                            ))}
+                        </select>
+                        <Button variant="outline" data-testid="sup-mr-issue"
+                            onClick={() => api('/mreport/issues', {
+                                method: 'POST',
+                                body: JSON.stringify({
+                                    month,
+                                    template_id: tplId ? Number(tplId) : undefined,
+                                }),
+                            }).then(load).catch(() => {})}>{t('mrIssue')}</Button>
+                        <Button variant="outline" data-testid="sup-mr-tpl-admin"
+                            onClick={() => setTplOpen(true)}>{t('mrTplAdmin')}</Button>
+                    </span>
+                )}
+            </div>
             {items.map((m) => (
                 <div key={m.id} data-testid={`sup-mr-${m.id}`}
-                    style={{ fontSize: 12, marginTop: 4 }}>
-                    {m.month} · {m.dept_name} ·{' '}
-                    {MR_STATUS[m.status] || m.status}
-                    {m.editor && `（${m.editor} ${t('mrEditing')}）`}
-                    <button style={{ ...ST.btn, marginLeft: 6, padding: '0 8px' }}
+                    className="dws-todo" style={{ margin: '0 14px 10px' }}>
+                    <span className="dws-code">{m.month}</span>
+                    <span>{m.dept_name}</span>
+                    <Pill tone={MR_TONES[m.status] || 'muted'}>
+                        {MR_STATUS[m.status] || m.status}
+                    </Pill>
+                    {m.editor && <span className="dws-muted" style={{ fontSize: 12 }}>
+                        {m.editor} {t('mrEditing')}
+                    </span>}
+                    <span style={{ flex: 1 }} />
+                    <button className="dws-mini"
                         data-testid={`sup-mr-open-${m.id}`}
                         onClick={() => onOpen(m.id)}>{t('mrOpen')}</button>
                 </div>
@@ -2015,86 +2280,82 @@ function MRTemplateDrawer({ t, cats, onClose }) {
         tbls: edit.tbls.map((tb, j) => (j === i ? { ...tb, ...patch } : tb)),
     });
     return (
-        <div style={ST.drawer} data-testid="sup-mr-tpl-drawer">
-            <h3>{t('mrTplAdmin')}</h3>
+        <Drawer testid="sup-mr-tpl-drawer" title={t('mrTplAdmin')} onClose={onClose}>
             {!edit && (
-                <button style={ST.btn} data-testid="sup-mr-tpl-new"
-                    onClick={() => startEdit(null)}>{t('mrTplNew')}</button>
+                <Button variant="primary" data-testid="sup-mr-tpl-new"
+                    onClick={() => startEdit(null)}>{t('mrTplNew')}</Button>
             )}
             {(items || []).map((tp) => (
                 <div key={tp.id} data-testid={`sup-mr-tpl-${tp.id}`}
-                    style={{ fontSize: 12, marginTop: 6 }}>
-                    {tp.name}
-                    {!tp.enabled && `（${t('mrTplDisabled')}）`}
-                    <button style={{ ...ST.btn, marginLeft: 6,
-                        padding: '0 8px' }}
+                    className="dws-todo">
+                    <span>{tp.name}</span>
+                    {!tp.enabled && <Pill tone="muted">{t('mrTplDisabled')}</Pill>}
+                    <span style={{ flex: 1 }} />
+                    <button className="dws-mini"
                         data-testid={`sup-mr-tpl-edit-${tp.id}`}
                         onClick={() => startEdit(tp)}>{t('edit')}</button>
-                    <button style={{ ...ST.btn, marginLeft: 4,
-                        padding: '0 8px' }}
+                    <button className="dws-mini"
                         data-testid={`sup-mr-tpl-toggle-${tp.id}`}
                         onClick={() => toggle(tp)}>
                         {tp.enabled ? t('mrTplDisable') : t('mrTplEnable')}
                     </button>
-                    <button style={{ ...ST.btn, marginLeft: 4,
-                        padding: '0 8px' }}
+                    <button className="dws-mini"
                         data-testid={`sup-mr-tpl-del-${tp.id}`}
                         onClick={() => del(tp.id)}>{t('mrTplDel')}</button>
                 </div>
             ))}
             {edit && (
                 <div data-testid="sup-mr-tpl-form" style={{ marginTop: 10 }}>
-                    <div><b>{t('mrTplName')}</b></div>
-                    <input style={{ ...ST.input, width: '100%' }}
-                        data-testid="sup-mr-tpl-name" value={edit.name}
-                        onChange={(e) => setEdit(
-                            { ...edit, name: e.target.value })} />
-                    <div style={{ marginTop: 6 }}><b>{t('mrTplSecs')}</b></div>
-                    <textarea style={{ ...ST.input, width: '100%',
-                        minHeight: 80 }}
-                        data-testid="sup-mr-tpl-secs" value={edit.secs}
-                        onChange={(e) => setEdit(
-                            { ...edit, secs: e.target.value })} />
+                    <Field label={t('mrTplName')}>
+                        <input className="dws-in"
+                            data-testid="sup-mr-tpl-name" value={edit.name}
+                            onChange={(e) => setEdit(
+                                { ...edit, name: e.target.value })} />
+                    </Field>
+                    <Field label={t('mrTplSecs')}>
+                        <textarea className="dws-in" style={{ minHeight: 88 }}
+                            data-testid="sup-mr-tpl-secs" value={edit.secs}
+                            onChange={(e) => setEdit(
+                                { ...edit, secs: e.target.value })} />
+                    </Field>
                     {edit.tbls.map((tb, i) => (
-                        <div key={i} style={{ marginTop: 8, padding: 6,
-                            border: '1px solid var(--border,#ddd)',
-                            borderRadius: 6 }}>
-                            <div><b>{t('mrTplTable')}</b></div>
-                            <input style={{ ...ST.input, width: '100%' }}
-                                data-testid={`sup-mr-tbl-name-${i}`}
-                                value={tb.name}
-                                onChange={(e) => setTbl(i,
-                                    { name: e.target.value })} />
-                            <div style={{ marginTop: 4 }}>
-                                <b>{t('mrTplCols')}</b>
-                            </div>
-                            <input style={{ ...ST.input, width: '100%' }}
-                                data-testid={`sup-mr-tbl-cols-${i}`}
-                                value={tb.cols}
-                                onChange={(e) => setTbl(i,
-                                    { cols: e.target.value })} />
+                        <div key={i} className="dws-subcard">
+                            <Field label={t('mrTplTable')}>
+                                <input className="dws-in"
+                                    data-testid={`sup-mr-tbl-name-${i}`}
+                                    value={tb.name}
+                                    onChange={(e) => setTbl(i,
+                                        { name: e.target.value })} />
+                            </Field>
+                            <Field label={t('mrTplCols')}>
+                                <input className="dws-in"
+                                    data-testid={`sup-mr-tbl-cols-${i}`}
+                                    value={tb.cols}
+                                    onChange={(e) => setTbl(i,
+                                        { cols: e.target.value })} />
+                            </Field>
                             {(cats || []).length > 0 && (
-                                <div style={{ marginTop: 4 }}>
-                                    <b>{t('mrTplCats')}</b>
-                                    {(cats || []).map((c) => (
-                                        <label key={c.id}
-                                            style={{ marginRight: 8,
-                                                fontSize: 12 }}>
-                                            <input type="checkbox"
-                                                data-testid={
-                                                    `sup-mr-tbl-cat-${i}-${c.id}`}
-                                                checked={tb.cats.includes(c.id)}
-                                                onChange={(e) => setTbl(i, {
-                                                    cats: e.target.checked
-                                                        ? [...tb.cats, c.id]
-                                                        : tb.cats.filter(
-                                                            (x) => x !== c.id),
-                                                })} />{c.name}
-                                        </label>
-                                    ))}
-                                </div>
+                                <Field label={t('mrTplCats')}>
+                                    <div>
+                                        {(cats || []).map((c) => (
+                                            <label key={c.id}
+                                                className={`dws-chip ${tb.cats.includes(c.id) ? 'on' : ''}`}>
+                                                <input type="checkbox"
+                                                    data-testid={
+                                                        `sup-mr-tbl-cat-${i}-${c.id}`}
+                                                    checked={tb.cats.includes(c.id)}
+                                                    onChange={(e) => setTbl(i, {
+                                                        cats: e.target.checked
+                                                            ? [...tb.cats, c.id]
+                                                            : tb.cats.filter(
+                                                                (x) => x !== c.id),
+                                                    })} />{c.name}
+                                            </label>
+                                        ))}
+                                    </div>
+                                </Field>
                             )}
-                            <button style={{ ...ST.btn, marginTop: 4 }}
+                            <button className="dws-mini"
                                 data-testid={`sup-mr-tbl-rm-${i}`}
                                 onClick={() => setEdit({
                                     ...edit,
@@ -2103,27 +2364,24 @@ function MRTemplateDrawer({ t, cats, onClose }) {
                                 })}>{t('mrTplRmTable')}</button>
                         </div>
                     ))}
-                    <button style={{ ...ST.btn, marginTop: 6 }}
-                        data-testid="sup-mr-tbl-add"
+                    <Button variant="outline" data-testid="sup-mr-tbl-add"
+                        style={{ marginTop: 6 }}
                         onClick={() => setEdit({
                             ...edit,
                             tbls: [...edit.tbls,
                                 { name: '', cols: '', cats: [] }],
-                        })}>{t('mrTplAddTable')}</button>
-                    <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
-                        <button style={ST.btnPrimary}
+                        })}>{t('mrTplAddTable')}</Button>
+                    <div style={{ marginTop: 10, display: 'flex', gap: 8 }}>
+                        <Button variant="primary"
                             data-testid="sup-mr-tpl-save"
-                            onClick={save}>{t('save')}</button>
-                        <button style={ST.btn}
-                            onClick={() => setEdit(null)}>{t('cancel')}</button>
+                            onClick={save}>{t('save')}</Button>
+                        <Button variant="outline"
+                            onClick={() => setEdit(null)}>{t('cancel')}</Button>
                     </div>
                 </div>
             )}
-            <div style={{ marginTop: 10 }}>
-                <button style={ST.btn} onClick={onClose}>{t('close')}</button>
-            </div>
-            {err && <div style={{ color: '#cf222e', fontSize: 12 }}>{err}</div>}
-        </div>
+            {err && <div className="dws-err">{err}</div>}
+        </Drawer>
     );
 }
 
@@ -2140,7 +2398,8 @@ function MReportDrawer({ rid, me, t, onClose }) {
         }).catch(() => {});
     };
     useEffect(load, [rid]);
-    if (!d) return <div style={ST.drawer}>{t('loading')}</div>;
+    if (!d) return <Drawer testid="sup-mr-drawer" title={t('loading')}
+        onClose={onClose}><div className="dws-muted">{t('loading')}</div></Drawer>;
     const mine = me?.inspector
         || (me?.dept_admin_of || []).includes(d.dept_id)
         || (me?.dept_head_of || []).includes(d.dept_id);
@@ -2174,28 +2433,50 @@ function MReportDrawer({ rid, me, t, onClose }) {
         }).then(() => setErr(null)).catch((e) => setErr(e.message));
     };
     return (
-        <div style={ST.drawer} data-testid="sup-mr-drawer">
-            <h3>{d.month} · {d.dept_name} · {MR_STATUS[d.status]}</h3>
-            <a data-testid="sup-mr-export" href={exportHref}
-                style={{ fontSize: 12 }}>{t('exportWord')}</a>
+        <Drawer testid="sup-mr-drawer"
+            title={<>{d.month} · {d.dept_name}{' '}
+                <Pill tone={MR_TONES[d.status] || 'muted'}>
+                    {MR_STATUS[d.status]}
+                </Pill></>}
+            onClose={onClose}
+            foot={<>
+                {d.status !== 'submitted' && (me?.inspector
+                    || (me?.dept_head_of || []).includes(d.dept_id)) && (
+                    <Button variant="primary" data-testid="sup-mr-submit"
+                        onClick={() => submit('submit')}>{t('mrSubmit')}</Button>
+                )}
+                {me?.inspector && d.status === 'submitted' && (
+                    <Button variant="outline" data-testid="sup-mr-reject"
+                        onClick={() => submit('reject')}>{t('mrReject')}</Button>
+                )}
+                {mine && d.status !== 'submitted' && (
+                    <Button variant="outline" data-testid="sup-mr-plan"
+                        onClick={planToTasks}>{t('mrPlan')}</Button>
+                )}
+                <span style={{ flex: 1 }} />
+                <a data-testid="sup-mr-export" href={exportHref}
+                    className="dws-mini" style={{ textDecoration: 'none' }}>
+                    {t('exportWord')}
+                </a>
+            </>}>
             {lockedByOther && (
-                <div data-testid="sup-mr-busy" style={{ color: '#cf222e' }}>
+                <div data-testid="sup-mr-busy" className="dws-err">
                     {d.editor} {t('mrBusy')}
                 </div>
             )}
             {canEdit && d.editor !== me?.username && (
-                <button style={ST.btn} data-testid="sup-mr-lock"
-                    onClick={lock}>{t('mrEdit')}</button>
+                <Button variant="outline" data-testid="sup-mr-lock"
+                    onClick={lock}>{t('mrEdit')}</Button>
             )}
             {d.editor === me?.username && (
-                <>
-                    <button style={ST.btn} data-testid="sup-mr-save"
-                        onClick={save}>{t('mrSave')}</button>
+                <div style={{ display: 'flex', gap: 8, margin: '0 0 10px' }}>
+                    <Button variant="primary" data-testid="sup-mr-save"
+                        onClick={save}>{t('mrSave')}</Button>
                     {_uiWorkspace && (
-                        <button style={ST.btn} data-testid="sup-mr-agent"
-                            onClick={draftByAgent}>{t('draftByAgent')}</button>
+                        <Button variant="outline" data-testid="sup-mr-agent"
+                            onClick={draftByAgent}>{t('draftByAgent')}</Button>
                     )}
-                </>
+                </div>
             )}
             {Object.keys(sections).map((sec) => {
                 const first = (d.section_order || [])[0];
@@ -2206,15 +2487,12 @@ function MReportDrawer({ rid, me, t, onClose }) {
                     : v;
                 return (
                     <div key={sec} style={{ marginTop: 8 }}>
-                        <b>{sec}</b>
+                        <div className="dws-lab" style={{ fontWeight: 600, color: 'inherit' }}>{sec}</div>
                         {sec === first && d.stats && (
-                            <div data-testid="sup-mr-stats"
-                                style={{ fontSize: 12,
-                                    color: 'var(--fg-muted,#666)',
-                                    margin: '2px 0' }}>{d.stats}</div>
+                            <div data-testid="sup-mr-stats" className="dws-muted"
+                                style={{ fontSize: 12, margin: '2px 0' }}>{d.stats}</div>
                         )}
-                        <textarea style={{ ...ST.input, width: '100%',
-                            minHeight: 60 }}
+                        <textarea className="dws-in" style={{ minHeight: 72 }}
                             data-testid={`sup-mr-sec-${sec}`}
                             value={body}
                             readOnly={d.editor !== me?.username}
@@ -2225,17 +2503,15 @@ function MReportDrawer({ rid, me, t, onClose }) {
             })}
             {tables.map((tb, ti) => (
                 <div key={ti} style={{ marginTop: 8, overflowX: 'auto' }}>
-                    <b>{tb.name}</b>
-                    <table style={{ borderCollapse: 'collapse', fontSize: 12 }}>
+                    <div className="dws-lab" style={{ fontWeight: 600, color: 'inherit' }}>{tb.name}</div>
+                    <table className="dws-table" style={{ fontSize: 12 }}>
                         <thead><tr>{tb.columns.map((c) => (
-                            <th key={c} style={{ border: '1px solid #ccc',
-                                padding: 2 }}>{c}</th>))}</tr></thead>
+                            <th key={c}>{c}</th>))}</tr></thead>
                         <tbody>{tb.rows.map((row, ri) => (
                             <tr key={ri}>{tb.columns.map((c) => (
-                                <td key={c} style={{ border: '1px solid #ccc',
-                                    padding: 2 }}>
+                                <td key={c}>
                                     {c === '工作进展' && d.editor === me?.username ? (
-                                        <input style={ST.input}
+                                        <input className="dws-in"
                                             data-testid={`sup-mr-cell-${ti}-${ri}`}
                                             value={row[c] || ''}
                                             onChange={(e) => {
@@ -2254,24 +2530,8 @@ function MReportDrawer({ rid, me, t, onClose }) {
                     </table>
                 </div>
             ))}
-            <div style={{ marginTop: 10, display: 'flex', gap: 8 }}>
-                {d.status !== 'submitted' && (me?.inspector
-                    || (me?.dept_head_of || []).includes(d.dept_id)) && (
-                    <button style={ST.btnPrimary} data-testid="sup-mr-submit"
-                        onClick={() => submit('submit')}>{t('mrSubmit')}</button>
-                )}
-                {me?.inspector && d.status === 'submitted' && (
-                    <button style={ST.btn} data-testid="sup-mr-reject"
-                        onClick={() => submit('reject')}>{t('mrReject')}</button>
-                )}
-                {mine && d.status !== 'submitted' && (
-                    <button style={ST.btn} data-testid="sup-mr-plan"
-                        onClick={planToTasks}>{t('mrPlan')}</button>
-                )}
-                <button style={ST.btn} onClick={onClose}>{t('close')}</button>
-            </div>
-            {err && <div style={{ color: '#cf222e', fontSize: 12 }}>{err}</div>}
-        </div>
+            {err && <div className="dws-err">{err}</div>}
+        </Drawer>
     );
 }
 
@@ -2306,23 +2566,9 @@ function Panel({ t }) {
     };
     useEffect(load, []);
     // 部门名展示 + 人员型自定义字段候选：走插件宿主代理（实例令牌），
-    // 不要求用户先有平台会话
+    // 不要求用户先有平台会话；瞬断三次退避重试（fetchOrg）
     useEffect(() => {
-        fetch('api/dsh-web-supervision/org', { credentials: 'same-origin' })
-            .then((r) => (r.ok ? r.json() : null))
-            .then((b) => {
-                if (!b) return;
-                setDeptNames(Object.fromEntries((b.departments || []).map((d) => [d.id, d.name])));
-                const users = new Set();
-                for (const d of b.departments || []) {
-                    for (const u of d.members || []) users.add(u);
-                    for (const u of Object.values(d.roles || {})) if (u) users.add(u);
-                }
-                if (b.principal) users.add(b.principal);
-                for (const u of b.inspectors || []) users.add(u);
-                setOrgUsers([...users].sort());
-            })
-            .catch(() => {});
+        fetchOrg(setDeptNames, setOrgUsers);
     }, [tasks]);
     if (login) {
         return (
@@ -2334,67 +2580,82 @@ function Panel({ t }) {
             </div>
         );
     }
-    if (!cats || !tasks) return <div style={{ padding: 16 }}>{t('loading')}</div>;
+    if (!cats || !tasks) return <div className="dws-muted" style={{ padding: 16 }}>{t('loading')}</div>;
+    const today = stats?.bounds?.today || '';
+    const myRole = me
+        ? (me.inspector ? t('meRoleInsp')
+            : (me.dept_admin_of || []).length ? t('meRoleDept')
+                : (me.dept_head_of || []).length ? t('meRoleHead')
+                    : t('meRoleMember'))
+        : '';
     return (
-        <div style={{ padding: 16 }} data-testid="sup-panel">
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
-                <h2 style={{ margin: 0 }}>{t('panel')}</h2>
-                <div style={{ display: 'flex', gap: 8 }}>
+        <div className="dws-root" style={{ padding: 16 }} data-testid="sup-panel">
+            <div className="dws-pagehead">
+                <div className="dws-title">
+                    <svg aria-hidden="true" width="22" height="22" viewBox="0 0 16 16" fill="none"
+                        style={{ color: 'var(--accent,#2563eb)', flexShrink: 0 }}>
+                        <rect x="2.5" y="1.5" width="11" height="13" rx="2" stroke="currentColor" strokeWidth="1.2" />
+                        <path d="M5 6.5h6M5 9.5h4" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+                    </svg>
+                    <div>
+                        <h2>{t('panel')}</h2>
+                        {me && <div className="dws-sub">
+                            <span className="dws-code">{me.username}</span>
+                            {myRole}
+                        </div>}
+                    </div>
+                </div>
+                <div className="dws-actions">
                     {me?.inspector && <Button variant="outline" onClick={() => setCatAdmin(true)} data-testid="sup-cat-admin-btn">{t('catAdmin')}</Button>}
                     {(me?.inspector || (me?.dept_admin_of?.length > 0 && cats.some((c) => c.enabled && (c.config?.sources || []).includes('dept')))) && <Button variant="primary" onClick={() => setDrawer(true)} data-testid="sup-create">{me?.inspector ? t('createTask') : t('declareTask')}</Button>}
                 </div>
             </div>
             {stats && (
-                <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}
-                    data-testid="sup-stats">
+                <div className="dws-stats" data-testid="sup-stats">
                     {[
-                        ['active', t('stActive'), stats.counts.active],
-                        ['due', t('stDue'), `${stats.counts.due_week}/${stats.counts.due_month}`],
-                        ['overdue', t('stOverdue'), stats.counts.overdue],
+                        ['active', t('stActive'), stats.counts.active, ''],
+                        ['due', t('stDue'), `${stats.counts.due_week}/${stats.counts.due_month}`, ''],
+                        ['overdue', t('stOverdue'), stats.counts.overdue, 'bad'],
                         ['duer', t('stDueReport'),
-                            `${stats.counts.due_reported ?? 0}/${stats.counts.due}`],
-                        ['todo', t('stTodo'), stats.counts.todo],
-                        ['read', t('stRead'), stats.counts.read],
-                    ].map(([k, label, n]) => (
+                            `${stats.counts.due_reported ?? 0}/${stats.counts.due}`, ''],
+                        ['todo', t('stTodo'), stats.counts.todo, 'warn'],
+                        ['read', t('stRead'), stats.counts.read, ''],
+                    ].map(([k, label, n, tone]) => (
                         <button key={k} type="button"
                             data-testid={`sup-stat-${k}`}
                             onClick={() => setStatF(statF === k ? null : k)}
-                            style={{
-                                ...ST.btn, display: 'flex', flexDirection: 'column',
-                                alignItems: 'center', minWidth: 72, padding: '6px 12px',
-                                borderColor: statF === k ? 'var(--accent,#0969da)' : undefined,
-                                fontWeight: statF === k ? 700 : 400,
-                            }}>
-                            <span style={{ fontSize: 18 }}>{n}</span>
-                            <span style={{ fontSize: 11, color: 'var(--fg-muted,#666)' }}>{label}</span>
+                            className={`dws-stat ${statF === k ? 'on' : ''}`}>
+                            <span className={`dws-stat-num ${tone}`}>{n}</span>
+                            <span className="dws-stat-label">{label}</span>
                         </button>
                     ))}
                 </div>
             )}
-            <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}
-                data-testid="sup-filters">
-                <select style={ST.input2} data-testid="sup-f-cat" value={fCat}
+            <div className="dws-toolbar" data-testid="sup-filters">
+                <select className="dws-in auto" data-testid="sup-f-cat" value={fCat}
                     onChange={(e) => setFCat(e.target.value)}>
                     <option value="">{t('allCats')}</option>
                     {cats.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
-                <select style={ST.input2} data-testid="sup-f-dept" value={fDept}
+                <select className="dws-in auto" data-testid="sup-f-dept" value={fDept}
                     onChange={(e) => setFDept(e.target.value)}>
                     <option value="">{t('allDepts')}</option>
                     {Object.entries(deptNames).map(([id, n]) => (
                         <option key={id} value={id}>{n}</option>))}
                 </select>
-                <select style={ST.input2} data-testid="sup-f-status" value={fStatus}
+                <select className="dws-in auto" data-testid="sup-f-status" value={fStatus}
                     onChange={(e) => setFStatus(e.target.value)}>
                     <option value="">{t('allStatus')}</option>
                     {Object.entries(STAGE_NAMES).map(([k, v]) => (
                         <option key={k} value={k}>{v}</option>))}
                 </select>
+                {statF && (
+                    <button className="dws-mini"
+                        onClick={() => setStatF(null)}>{t('clearFilter')}</button>
+                )}
             </div>
             {err && (
-                <div data-testid="sup-batch-err"
-                    style={{ color: '#cf222e', fontSize: 12,
-                             marginBottom: 8 }}>{err}</div>
+                <div data-testid="sup-batch-err" className="dws-err">{err}</div>
             )}
             <MReportPanel me={me} t={t} cats={cats} onOpen={setMrOpen} />
             {mrOpen && (
@@ -2402,81 +2663,89 @@ function Panel({ t }) {
                     onClose={() => setMrOpen(null)} />
             )}
             {me?.inspector && attention && attention.length > 0 && (
-                <div data-testid="sup-attention" style={{
-                    margin: '8px 0', padding: 8, borderRadius: 6,
-                    background: 'rgba(207,34,46,.06)'}}>
-                    <b>{t('attention')}</b>
+                <div data-testid="sup-attention" className="dws-attn">
+                    <div className="dws-attn-title">⚠ {t('attention')}</div>
                     {attention.map((a) => (
-                        <div key={a.id} style={{ fontSize: 12, marginTop: 4 }}
+                        <div key={a.id} className="dws-attn-item"
                             data-testid={`sup-attn-${a.id}`}>
-                            [{a.category}] {a.title} · {a.period_end}
+                            <span className="dws-code" style={{ marginRight: 6 }}>{a.category}</span>
+                            {a.title} · {a.period_end}
                             {a.opinion ? ` — ${a.opinion}` : ''}
                         </div>
                     ))}
                 </div>
             )}
             {todos && todos.length > 0 && (
-                <div style={ST.todo} data-testid="sup-todos">
-                    <b>{t('myTodos')}</b>
-                    {picked.length > 0 && (
-                        <Button variant="primary" data-testid="sup-batch-approve"
-                            onClick={async () => {
-                                const failed = [];
-                                for (const id of picked) {
-                                    try {
-                                        await api(`/steps/${id}`, {
-                                            method: 'POST',
-                                            body: JSON.stringify({ action: 'approve' }),
-                                        });
-                                    } catch (e) {
-                                        failed.push(`${id}: ${e.message}`);
+                <div className="dws-card" data-testid="sup-todos">
+                    <div className="dws-card-head static">
+                        <span className="dws-card-title">{t('myTodos')}</span>
+                        {picked.length > 0 && (
+                            <Button variant="primary" data-testid="sup-batch-approve"
+                                onClick={async () => {
+                                    const failed = [];
+                                    for (const id of picked) {
+                                        try {
+                                            await api(`/steps/${id}`, {
+                                                method: 'POST',
+                                                body: JSON.stringify({ action: 'approve' }),
+                                            });
+                                        } catch (e) {
+                                            failed.push(`${id}: ${e.message}`);
+                                        }
                                     }
-                                }
-                                if (failed.length) setErr(
-                                    `${t('batchFailed')} ${failed.join('；')}`);
-                                else setErr(null);
-                                load();
-                            }}>
-                            {t('batchApprove')}（{picked.length}）
-                        </Button>
-                    )}
-                    {todos.map((td, i) => (
-                        <div key={i} data-testid={`sup-todo-${td.kind}-${td.report_id || td.step_id || td.task_id}`}>
-                            {td.step_id && td.kind !== 'read'
-                                    && !td.score_required && (
-                                <input type="checkbox"
-                                    data-testid={`sup-todo-check-${td.step_id}`}
-                                    checked={picked.includes(td.step_id)}
-                                    onChange={() => setPicked(
-                                        picked.includes(td.step_id)
-                                            ? picked.filter((x) => x !== td.step_id)
-                                            : [...picked, td.step_id])} />
-                            )}
-                            [{{
-                                directive: t('todoDirective'),
-                                accept_fill: t('todoFill'),
-                                accept_approve: t('todoApprove'),
-                                report_fill: t('todoReport'),
-                                report_approve: t('todoApprove'),
-                                completion_approve: t('todoApprove'),
-                                change_approve: t('todoApprove'),
-                                read: t('todoRead'),
-                            }[td.kind] || td.kind}]
-                            {td.kind === 'directive' && (
-                                <Button variant="outline"
-                                    data-testid={`sup-ack-${td.directive_id}`}
-                                    onClick={() => api(
-                                        `/directives/${td.directive_id}/ack`,
-                                        { method: 'POST' }).then(load)}>
-                                    {t('ack')}
-                                </Button>
-                            )}
-                            {' '}{td.code} {td.title}
-                            {td.role ? `（${STEP_ROLE_NAMES[td.role] || td.role}）` : ''}
-                            {td.period_end ? ` · ${t('due')} ${td.period_end}` : ''}
-                            {td.late ? <span style={{ color: '#cf222e' }}> · {t('late')}</span> : null}
-                        </div>
-                    ))}
+                                    if (failed.length) setErr(
+                                        `${t('batchFailed')} ${failed.join('；')}`);
+                                    else setErr(null);
+                                    load();
+                                }}>
+                                {t('batchApprove')}（{picked.length}）
+                            </Button>
+                        )}
+                    </div>
+                    <div style={{ padding: '0 14px 12px' }}>
+                        {todos.map((td, i) => (
+                            <div key={i} className="dws-todo"
+                                data-testid={`sup-todo-${td.kind}-${td.report_id || td.step_id || td.task_id}`}>
+                                {td.step_id && td.kind !== 'read'
+                                        && !td.score_required && (
+                                    <input type="checkbox"
+                                        data-testid={`sup-todo-check-${td.step_id}`}
+                                        checked={picked.includes(td.step_id)}
+                                        onChange={() => setPicked(
+                                            picked.includes(td.step_id)
+                                                ? picked.filter((x) => x !== td.step_id)
+                                                : [...picked, td.step_id])} />
+                                )}
+                                <Pill tone={TODO_TONES[td.kind] || 'muted'}>{
+                                    {
+                                        directive: t('todoDirective'),
+                                        accept_fill: t('todoFill'),
+                                        accept_approve: t('todoApprove'),
+                                        report_fill: t('todoReport'),
+                                        report_approve: t('todoApprove'),
+                                        completion_approve: t('todoApprove'),
+                                        change_approve: t('todoApprove'),
+                                        read: t('todoRead'),
+                                    }[td.kind] || td.kind}
+                                </Pill>
+                                {td.kind === 'directive' && (
+                                    <Button variant="outline"
+                                        data-testid={`sup-ack-${td.directive_id}`}
+                                        onClick={() => api(
+                                            `/directives/${td.directive_id}/ack`,
+                                            { method: 'POST' }).then(load)}>
+                                        {t('ack')}
+                                    </Button>
+                                )}
+                                <span className="dws-todo-text">
+                                    {td.code} {td.title}
+                                    {td.role ? `（${STEP_ROLE_NAMES[td.role] || td.role}）` : ''}
+                                    {td.period_end ? <span className="dws-muted"> · {t('due')} {td.period_end}</span> : ''}
+                                    {td.late && <span className="dws-late"> · {t('late')}</span>}
+                                </span>
+                            </div>
+                        ))}
+                    </div>
                 </div>
             )}
             {cats.filter((c) => !fCat || String(c.id) === fCat).map((c) => (
@@ -2485,6 +2754,7 @@ function Panel({ t }) {
                         tasks.filter((x) => x.category_id === c.id),
                         statF, stats, fDept, fStatus)}
                     rate={stats?.rates?.[c.id]}
+                    today={today}
                     onChanged={load} />
             ))}
             <ChartsSection t={t} tasks={tasks} />
@@ -2520,27 +2790,28 @@ function StepsEditor({ steps, onChange, t }) {
     return (
         <div data-testid="sup-steps-editor">
             {steps.map((s, i) => (
-                <div key={i} style={{ display: 'flex', gap: 4, marginBottom: 4 }}>
-                    <select style={{ ...ST.input, width: 130 }} value={s.role}
+                <div key={i} className="dws-todo" style={{ cursor: 'default' }}>
+                    <select className="dws-in auto" style={{ width: 130 }} value={s.role}
                         onChange={(e) => setField(i, 'role', e.target.value)}>
                         {Object.entries(STEP_ROLE_NAMES).map(([k, v]) =>
                             <option key={k} value={k}>{v}</option>)}
                     </select>
-                    <select style={{ ...ST.input, width: 80 }} value={s.kind || 'approve'}
+                    <select className="dws-in auto" style={{ width: 90 }} value={s.kind || 'approve'}
                         onChange={(e) => setField(i, 'kind', e.target.value)}>
                         <option value="approve">{t('kindApprove')}</option>
                         <option value="read">{t('kindRead')}</option>
                     </select>
-                    <button style={ST.btn} onClick={() => move(i, -1)}>↑</button>
-                    <button style={ST.btn} onClick={() => move(i, 1)}>↓</button>
-                    <button style={ST.btn}
+                    <span style={{ flex: 1 }} />
+                    <button className="dws-mini" onClick={() => move(i, -1)}>↑</button>
+                    <button className="dws-mini" onClick={() => move(i, 1)}>↓</button>
+                    <button className="dws-mini"
                         onClick={() => onChange(steps.filter((_, x) => x !== i))}>✕</button>
                 </div>
             ))}
-            <button style={ST.btn} data-testid="sup-add-step"
+            <Button variant="outline" data-testid="sup-add-step"
                 onClick={() => onChange([...steps, { role: 'dept_head', kind: 'approve' }])}>
                 {t('addStep')}
-            </button>
+            </Button>
         </div>
     );
 }
@@ -2552,32 +2823,33 @@ function PeriodsEditor({ periods, onChange, t }) {
     return (
         <div data-testid="sup-periods-editor">
             {periods.map((p, i) => (
-                <div key={i} style={{ border: '1px solid var(--border-color,#e1e4e8)', borderRadius: 6, padding: 8, marginBottom: 8 }}>
-                    <div style={{ display: 'flex', gap: 4, marginBottom: 6, alignItems: 'center' }}>
-                        <select style={{ ...ST.input, width: 70 }} value={p.period}
+                <div key={i} className="dws-subcard">
+                    <div style={{ display: 'flex', gap: 6, marginBottom: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                        <select className="dws-in auto" style={{ width: 70 }} value={p.period}
                             onChange={(e) => setP(i, 'period', e.target.value)}>
                             {Object.entries(PERIOD_NAMES).map(([k, v]) =>
                                 <option key={k} value={k}>{v}</option>)}
                         </select>
                         <label style={{ fontSize: 12 }}>{t('genDay')}
-                            <input type="number" style={{ ...ST.input, width: 56, display: 'inline-block', marginLeft: 4 }}
+                            <input type="number" className="dws-in auto" style={{ width: 56, marginLeft: 4 }}
                                 value={p.gen_day} onChange={(e) => setP(i, 'gen_day', num(e.target.value))} /></label>
                         <label style={{ fontSize: 12 }}>{t('dueDay')}
-                            <input type="number" style={{ ...ST.input, width: 56, display: 'inline-block', marginLeft: 4 }}
+                            <input type="number" className="dws-in auto" style={{ width: 56, marginLeft: 4 }}
                                 value={p.due_day} onChange={(e) => setP(i, 'due_day', num(e.target.value))} /></label>
-                        <button style={ST.btn}
+                        <span style={{ flex: 1 }} />
+                        <button className="dws-mini"
                             onClick={() => onChange(periods.filter((_, x) => x !== i))}>✕</button>
                     </div>
                     <StepsEditor steps={p.steps || []}
                         onChange={(s) => setP(i, 'steps', s)} t={t} />
                 </div>
             ))}
-            <button style={ST.btn} data-testid="sup-add-period"
+            <Button variant="outline" data-testid="sup-add-period"
                 onClick={() => onChange([...periods, {
                     period: 'weekly', gen_day: 1, due_day: 5, steps: [],
                 }])}>
                 {t('addPeriod')}
-            </button>
+            </Button>
         </div>
     );
 }
@@ -2589,26 +2861,26 @@ function LevelsEditor({ levels, onChange, t }) {
     return (
         <div data-testid="sup-levels-editor">
             {levels.map((lv, i) => (
-                <div key={i} style={{ display: 'flex', gap: 4, marginBottom: 4, alignItems: 'center' }}>
-                    <span style={{ fontSize: 12, color: 'var(--fg-muted,#666)' }}>{i + 1}.</span>
-                    <input style={ST.input} value={lv.name || ''} placeholder={t('levelNamePh')}
+                <div key={i} className="dws-todo" style={{ cursor: 'default' }}>
+                    <span className="dws-muted" style={{ fontSize: 12 }}>{i + 1}.</span>
+                    <input className="dws-in" value={lv.name || ''} placeholder={t('levelNamePh')}
                         data-testid={`sup-lv-name-${i}`}
                         onChange={(e) => setLv(i, 'name', e.target.value)} />
-                    <select style={{ ...ST.input, width: 130 }} value={lv.field || ''}
+                    <select className="dws-in auto" style={{ width: 130 }} value={lv.field || ''}
                         data-testid={`sup-lv-field-${i}`}
                         onChange={(e) => setLv(i, 'field', e.target.value || undefined)}>
                         <option value="">{t('levelCustom')}</option>
                         <option value="dept">{t('levelDept')}</option>
                     </select>
-                    <button style={ST.btn}
+                    <button className="dws-mini"
                         onClick={() => onChange(levels.filter((_, x) => x !== i))}>✕</button>
                 </div>
             ))}
             {levels.length < 3 && (
-                <button style={ST.btn} data-testid="sup-add-level"
+                <Button variant="outline" data-testid="sup-add-level"
                     onClick={() => onChange([...levels, { name: '' }])}>
                     {t('addLevel')}
-                </button>)}
+                </Button>)}
         </div>
     );
 }
@@ -2626,15 +2898,15 @@ function CustomFieldsEditor({ fields, onChange, t }) {
     return (
         <div data-testid="sup-cf-editor">
             {fields.map((f, i) => (
-                <div key={i} style={{ border: '1px solid var(--border-color,#e1e4e8)', borderRadius: 6, padding: 6, marginBottom: 6 }}>
-                    <div style={{ display: 'flex', gap: 4, marginBottom: 4, alignItems: 'center' }}>
-                        <input style={{ ...ST.input, width: 100 }} value={f.key} placeholder="key"
+                <div key={i} className="dws-subcard">
+                    <div style={{ display: 'flex', gap: 6, marginBottom: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                        <input className="dws-in auto" style={{ width: 100 }} value={f.key} placeholder="key"
                             data-testid={`sup-cf-key-${i}`}
                             onChange={(e) => setF(i, 'key', e.target.value)} />
-                        <input style={ST.input} value={f.label} placeholder={t('cfLabelPh')}
+                        <input className="dws-in" style={{ flex: 1, minWidth: 120 }} value={f.label} placeholder={t('cfLabelPh')}
                             data-testid={`sup-cf-label-${i}`}
                             onChange={(e) => setF(i, 'label', e.target.value)} />
-                        <select style={{ ...ST.input, width: 80 }} value={f.type}
+                        <select className="dws-in auto" style={{ width: 90 }} value={f.type}
                             data-testid={`sup-cf-type-${i}`}
                             onChange={(e) => setF(i, 'type', e.target.value)}>
                             {CUSTOM_TYPES.map((ty) => (
@@ -2645,22 +2917,22 @@ function CustomFieldsEditor({ fields, onChange, t }) {
                                 onChange={(e) => setF(i, 'required', e.target.checked)} />
                             {' '}{t('cfRequired')}
                         </label>
-                        <button style={ST.btn}
+                        <button className="dws-mini"
                             onClick={() => onChange(fields.filter((_, x) => x !== i))}>✕</button>
                     </div>
                     {f.type === 'select' && (
-                        <input style={ST.input} placeholder={t('cfOptionsPh')}
+                        <input className="dws-in" placeholder={t('cfOptionsPh')}
                             value={(f.options || []).join('，')}
                             data-testid={`sup-cf-opts-${i}`}
                             onChange={(e) => setF(i, 'options',
                                 e.target.value.split(/[,，]/).map((s) => s.trim()).filter(Boolean))} />)}
                 </div>
             ))}
-            <button style={ST.btn} data-testid="sup-add-cf"
+            <Button variant="outline" data-testid="sup-add-cf"
                 onClick={() => onChange([...fields,
                     { key: nextKey(), label: '', type: 'text' }])}>
                 {t('addCustomField')}
-            </button>
+            </Button>
         </div>
     );
 }
@@ -2736,11 +3008,11 @@ function CatForm({ cat, t, onClose, onSaved }) {
     return (
         <div data-testid="sup-cat-form">
             <Field label={t('catName')}>
-                <input style={ST.input} value={form.name} data-testid="sup-cat-name"
+                <input className="dws-in" value={form.name} data-testid="sup-cat-name"
                     onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
             {isNew && (
                 <Field label={t('catCode')}>
-                    <input style={ST.input} value={form.code} data-testid="sup-cat-code"
+                    <input className="dws-in" value={form.code} data-testid="sup-cat-code"
                         placeholder="如 ZJH" onChange={(e) => setForm({ ...form, code: e.target.value })} /></Field>)}
             {!isNew && (
                 <label style={{ fontSize: 13, display: 'block', marginBottom: 8 }}>
@@ -2751,29 +3023,29 @@ function CatForm({ cat, t, onClose, onSaved }) {
             <Field label={t('showFields')}>
                 <div data-testid="sup-cat-columns">
                     {BUILTIN_FIELDS.map((f) => (
-                        <label key={f} style={{ display: 'inline-block', marginRight: 10, fontSize: 12 }}>
+                        <label key={f} className={`dws-chip ${form.columns.includes(f) ? 'on' : ''}`}>
                             <input type="checkbox" checked={form.columns.includes(f)}
                                 disabled={FLOW_REQUIRED.includes(f)}
                                 onChange={() => setForm({ ...form, columns: toggle(form.columns, f) })} />
-                            {' '}{f}
+                            {f}
                         </label>))}
                 </div></Field>
             <Field label={t('requiredFields')}>
                 <div data-testid="sup-cat-required">
                     {form.columns.map((f) => (
-                        <label key={f} style={{ display: 'inline-block', marginRight: 10, fontSize: 12 }}>
+                        <label key={f} className={`dws-chip ${form.required.includes(f) ? 'on' : ''}`}>
                             <input type="checkbox" checked={form.required.includes(f)}
                                 onChange={() => setForm({ ...form, required: toggle(form.required, f) })} />
-                            {' '}{f}
+                            {f}
                         </label>))}
                 </div></Field>
             <Field label={t('sources')}>
                 <div data-testid="sup-cat-sources">
                     {Object.entries(SOURCE_NAMES).map(([k, v]) => (
-                        <label key={k} style={{ display: 'inline-block', marginRight: 10, fontSize: 12 }}>
+                        <label key={k} className={`dws-chip ${form.sources.includes(k) ? 'on' : ''}`}>
                             <input type="checkbox" checked={form.sources.includes(k)}
                                 onChange={() => setForm({ ...form, sources: toggle(form.sources, k) })} />
-                            {' '}{v}
+                            {v}
                         </label>))}
                 </div></Field>
             <Field label={t('levelsCfg')}>
@@ -2797,11 +3069,11 @@ function CatForm({ cat, t, onClose, onSaved }) {
                     onChange={(e) => setForm({ ...form, score: e.target.checked })} />
                 {' '}{t('scoreOn')}
             </label>
-            {err && <div style={{ color: '#cf222e', fontSize: 12, marginBottom: 8 }}>{err}</div>}
+            {err && <div className="dws-err">{err}</div>}
             <div style={{ display: 'flex', gap: 8 }}>
-                <button style={ST.btnPrimary} disabled={busy} onClick={save}
-                    data-testid="sup-cat-save">{t('save')}</button>
-                <button style={ST.btn} onClick={onClose}>{t('cancel')}</button>
+                <Button variant="primary" disabled={busy} onClick={save}
+                    data-testid="sup-cat-save">{t('save')}</Button>
+                <Button variant="outline" onClick={onClose}>{t('cancel')}</Button>
             </div>
         </div>
     );
@@ -2810,30 +3082,30 @@ function CatForm({ cat, t, onClose, onSaved }) {
 function CatAdmin({ cats, t, onClose, onSaved }) {
     const [editing, setEditing] = useState(undefined); // undefined 列表 / null 新建
     return (
-        <div style={{ ...ST.drawer, width: 460 }} data-testid="sup-cat-admin">
-            <h3 style={{ marginTop: 0 }}>{t('catAdmin')}</h3>
+        <Drawer testid="sup-cat-admin" kind="mid" title={t('catAdmin')}
+            onClose={onClose}>
             {editing === undefined ? (
                 <>
                     {cats.map((c) => (
-                        <div key={c.id} style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}
+                        <div key={c.id} className="dws-todo" style={{ justifyContent: 'space-between' }}
                             data-testid={`sup-cat-row-${c.id}`}>
-                            <span>{c.name}{c.enabled ? '' : `（${t('disabled')}）`}</span>
-                            <button style={ST.btn} data-testid={`sup-cat-edit-${c.id}`}
-                                onClick={() => setEditing(c)}>{t('edit')}</button>
+                            <span>{c.name}{c.enabled ? '' : <Pill tone="muted" style={{ marginLeft: 6 }}>{t('disabled')}</Pill>}</span>
+                            <span style={{ display: 'flex', gap: 6 }}>
+                                <button className="dws-mini" data-testid={`sup-cat-edit-${c.id}`}
+                                    onClick={() => setEditing(c)}>{t('edit')}</button>
+                            </span>
                         </div>
                     ))}
-                    <button style={ST.btnPrimary} data-testid="sup-cat-new"
-                        onClick={() => setEditing(null)}>{t('newCat')}</button>
-                    <div style={{ marginTop: 10 }}>
-                        <button style={ST.btn} onClick={onClose}>{t('close')}</button>
-                    </div>
+                    <Button variant="primary" data-testid="sup-cat-new"
+                        style={{ marginTop: 8 }}
+                        onClick={() => setEditing(null)}>{t('newCat')}</Button>
                 </>
             ) : (
                 <CatForm cat={editing} t={t}
                     onClose={() => setEditing(undefined)}
                     onSaved={() => { setEditing(undefined); onSaved(); }} />
             )}
-        </div>
+        </Drawer>
     );
 }
 
@@ -2859,7 +3131,7 @@ function SideBadge() {
         <span data-testid="sup-badge" style={{
             position: 'absolute', top: -5, right: -8,
             minWidth: 16, padding: '0 4px',
-            borderRadius: 8, background: '#cf222e',
+            borderRadius: 8, background: '#d1242f',
             color: '#fff', fontSize: 11, textAlign: 'center',
         }}>{n}</span>
     );
@@ -2886,6 +3158,14 @@ export const inject = ['slots', 'locale', 'uiWorkspace', 'workspaces'];
 export function apply(ctx) {
     _uiWorkspace = ctx.uiWorkspace || ctx.get('uiWorkspace') || null;
     _workspaces = ctx.workspaces || ctx.get('workspaces') || null;
+    // 场景样式表：.dws- 命名空间注入一次，跟随 DSH 主题变量
+    if (typeof document !== 'undefined'
+        && !document.getElementById('dws-style')) {
+        const el = document.createElement('style');
+        el.id = 'dws-style';
+        el.textContent = CSS;
+        document.head.appendChild(el);
+    }
     ctx.locale.register(NS, {
         zh: {
             panel: '督办', loading: '加载中…', createTask: '新建任务',
@@ -2931,7 +3211,7 @@ export function apply(ctx) {
             colPct: '进度%', colNote: '进展说明',
             addRow: '添加行', confirmImport: '确认导入',
             discardImport: '放弃',
-            importDone: '已导入 ', 
+            importDone: '已导入 ',
             category: '任务类别', assignDate: '交办时间', title: '任务内容',
             dept: '责任部门', pickDept: '选择部门', deptAdmin: '部门管理员',
             deptHead: '部门负责人', leadLeader: '牵头领导',
@@ -2988,6 +3268,9 @@ export function apply(ctx) {
             mrTplCols: '列名（逗号分隔）',
             mrTplCats: '限定类别（不选=全部）',
             mrTplAddTable: '加附表', mrTplRmTable: '删此表',
+            noTasks: '暂无任务', clearFilter: '清除数字筛选',
+            meRoleInsp: '督办专责', meRoleDept: '部门管理员',
+            meRoleHead: '部门负责人', meRoleMember: '成员',
         },
         en: {
             panel: 'Supervision', loading: 'Loading…', createTask: 'New task',
@@ -3021,7 +3304,7 @@ export function apply(ctx) {
             colPct: 'Pct%', colNote: 'Progress note',
             addRow: 'Add row', confirmImport: 'Confirm import',
             discardImport: 'Discard',
-            importDone: 'Imported ', 
+            importDone: 'Imported ',
             category: 'Category', assignDate: 'Assigned', title: 'Task',
             dept: 'Department', pickDept: 'Pick…', deptAdmin: 'Dept admin',
             deptHead: 'Dept head', leadLeader: 'Lead',
@@ -3077,6 +3360,26 @@ export function apply(ctx) {
             mrTplCols: 'Columns (comma-separated)',
             mrTplCats: 'Limit categories (none = all)',
             mrTplAddTable: 'Add table', mrTplRmTable: 'Remove table',
+            mreports: 'Monthly reports', mrIssue: 'Issue period',
+            mrOpen: 'Open', mrEdit: 'Start editing', mrEditing: 'editing',
+            mrSave: 'Save', mrSubmit: 'Submit', mrReject: 'Return',
+            mrBusy: 'is editing', mrPlan: 'Plan to candidates',
+            exportWord: 'Export Word', exportLedger: 'Export ledger',
+            similar: 'Similar tasks', simConfirm: 'Confirm',
+            simDismiss: 'Dismiss', linked: 'Linked',
+            linkedLatest: 'Latest progress of linked task',
+            cite: 'Cite', unlink: 'Unlink', linkById: 'Task code or ID',
+            linkAdd: 'Link manually',
+            assessments: 'Assessments', assessNote: 'Assessment note…',
+            assessGo: 'Launch assessment',
+            attention: 'Needs attention',
+            checks: 'QC results', checkOk: 'No issues',
+            declareTask: 'Dept declaration',
+            declOneDept: 'Declare exactly one responsible department',
+            notIncluded: 'Not supervised', includeInSup: 'Include in supervision',
+            noTasks: 'No tasks yet', clearFilter: 'Clear stat filter',
+            meRoleInsp: 'Inspector', meRoleDept: 'Dept admin',
+            meRoleHead: 'Dept head', meRoleMember: 'Member',
         },
     });
     const t = ctx.locale.bind(NS);

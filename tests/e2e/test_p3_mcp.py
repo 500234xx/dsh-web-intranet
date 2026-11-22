@@ -10,6 +10,7 @@
 """
 
 import json
+import subprocess
 import uuid
 
 import pytest
@@ -107,6 +108,15 @@ def test_user_cannot_add_mcp_server(stack):
     不能有它的命名空间。"""
     sa, _ = login(ADMIN, ADMIN_PW)
     wait_spawned(sa, ADMIN)
+    # 物化 headless profile 层：`dsh headless`（不带 --patch）首次
+    # 运行会落盘 profiles/headless/{cordis.yml,cordis.patch.yml}——
+    # 平台任务调度休眠后没有别的运行会生成它。无 patch 时模型
+    # 不可用（NO_ADAPTER）属预期，产物已写出，退出码忽略。
+    subprocess.run(
+        ["docker", "exec", "-u", "dsh", f"dsh-web-{ADMIN}",
+         "dsh", "headless", "profile 预热"],
+        capture_output=True, text=True, timeout=120,
+    )
     patch = "~/.dsh/profiles/headless/cordis.patch.yml"
     # 用户可写的层：profiles/headless/cordis.patch.yml——正是
     # Settings/手工改配置落盘的同一层。先备份，测完恢复，
@@ -114,9 +124,12 @@ def test_user_cannot_add_mcp_server(stack):
     docker("exec", "-u", "dsh", f"dsh-web-{ADMIN}", "sh", "-c",
            f"cp {patch} {patch}.bak")
     try:
+        # 覆写而非追加：预热落盘的层含字面 `[]`，追加列表项在
+        # YAML 里不合法（p3 曾因此 dump 报 failed to parse）；
+        # 层里本就只有空数组，覆写语义等价
         docker(
             "exec", "-u", "dsh", f"dsh-web-{ADMIN}", "sh", "-c",
-            f"cat >> {patch} <<EOF\n"
+            f"cat > {patch} <<EOF\n"
             "- id: mcp-manager\n"
             "  config:\n"
             "    servers:\n"

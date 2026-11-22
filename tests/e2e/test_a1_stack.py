@@ -67,8 +67,21 @@ def wait_http(url, timeout=120, expect=200):
 
 
 def login(username, password, expect_ok=True):
-    """走真实登录表单（含 _xsrf），返回带会话 cookie 的 Session。"""
+    """走真实登录表单（含 _xsrf），返回带会话 cookie 的 Session。
+
+    GET 自动重试 502/503/504：hub 的 /services/* 代理在高并发容器
+    churn 下偶发 ECONNRESET/socket hang up（平台本身全程健康，
+    历史全套里 s2/s9/s19 的单发 GET 撞上过）。GET 重试无副作用；
+    POST 不重试，写路径保持单发。"""
     s = requests.Session()
+    retry = requests.adapters.Retry(
+        total=3, backoff_factor=1,
+        status_forcelist=(502, 503, 504),
+        allowed_methods=frozenset(["GET"]),
+    )
+    adapter = requests.adapters.HTTPAdapter(max_retries=retry)
+    s.mount("http://", adapter)
+    s.mount("https://", adapter)
     r = s.get(f"{ORIGIN}/hub/login", timeout=30)
     m = re.search(r'name="_xsrf"[^>]*value="([^"]+)"', r.text) or \
         re.search(r'value="([^"]+)"[^>]*name="_xsrf"', r.text)
@@ -86,7 +99,12 @@ def login(username, password, expect_ok=True):
 
 
 def wait_spawned(s, username, timeout=None):
-    """容器被拉起且 standaloneproxy 就绪（DSH 页面可取）。"""
+    """容器被拉起且 standaloneproxy 就绪（DSH 页面可取）。
+
+    只看容器 Up 不够：hub 侧 spawn 到「Server ready」还有一段
+    （重 SPA + 高并发下实测 ~3 分钟），期间 /user/* 落回 hub 页面
+    处理器——POST 撞 XSRF 403、GET 撞 302→424，s1 代理用例
+    两轮都栽在这。就绪口径 = 跟随 OAuth 往返后落回 /user/<name>/。"""
     # 预算跟 hub 的 DSH_SPAWN_HTTP_TIMEOUT 同源（加轮询余量）：
     # hub 等不到会连容器一起回收，测试再等也等不到
     if timeout is None:
@@ -100,8 +118,16 @@ def wait_spawned(s, username, timeout=None):
         out = docker("ps", "--filter", f"name=dsh-web-{username}",
                      "--format", "{{.Names}} {{.Status}}")
         if f"dsh-web-{username} " in out and "Up" in out:
-            return True
-        time.sleep(1)
+            try:
+                # 跟随 OAuth 往返：就绪的 /user/<name>/ 会先跳
+                # 单用户服务器握手再落回 200；spawn 期间落点是
+                # spawn-pending 页（也是 200，靠 URL 区分）
+                r = s.get(f"{ORIGIN}/user/{username}/", timeout=30)
+                if r.status_code == 200 and f"/user/{username}/" in r.url:
+                    return True
+            except requests.RequestException:
+                pass  # 代理/网络瞬断：继续等
+        time.sleep(2)
     # 超时先把现场全 dump 进断言：spawn 响应、容器全列表（含已退出）、
     # 实例与 hub 日志尾部——不然红 CI 只有「没起来」三个字，无从下手
     scene = [f"spawn POST -> {r.status_code} {r.text[:400]}"]

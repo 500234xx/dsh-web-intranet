@@ -41598,6 +41598,37 @@ var STAGE_NAMES = {
   active: "\u5DF2\u751F\u6548",
   archived: "\u5DF2\u5F52\u6863"
 };
+var STAGE_TONES = {
+  accept_fill: "warn",
+  accept_flow: "info",
+  active: "info",
+  archived: "muted"
+};
+var STATUS_TONES = {
+  "\u63A8\u8FDB\u4E2D": "info",
+  "\u5DF2\u5B8C\u6210": "ok",
+  "\u5EF6\u671F": "warn",
+  "\u6EDE\u540E": "danger"
+};
+var LINE_TONES = {
+  fill: "warn",
+  flow: "info",
+  active: "info",
+  done: "ok"
+};
+var REP_STATE_TONES = { open: "warn", flow: "info", done: "ok" };
+var ASSESS_TONES = { flow: "info", archived: "muted", rejected: "danger" };
+var CHANGE_TONES = { flow: "info", approved: "ok", rejected: "danger" };
+var TODO_TONES = {
+  directive: "warn",
+  accept_fill: "warn",
+  accept_approve: "info",
+  report_fill: "info",
+  report_approve: "info",
+  completion_approve: "info",
+  change_approve: "info",
+  read: "muted"
+};
 var ASSESS_STATE_NAMES = {
   flow: "\u8003\u6838\u5BA1\u6279\u4E2D",
   archived: "\u5DF2\u5F52\u6863",
@@ -41654,50 +41685,156 @@ var STEP_STATUS_NAMES = {
   read: "\u5DF2\u9605",
   voided: "\u5DF2\u4F5C\u5E9F"
 };
-var ST = {
-  block: { border: "1px solid var(--border-color,#e1e4e8)", borderRadius: 8, margin: "0 0 12px" },
-  blockHead: {
-    display: "flex",
-    alignItems: "center",
-    gap: 8,
-    cursor: "pointer",
-    padding: "8px 12px",
-    fontWeight: 600,
-    userSelect: "none"
-  },
-  table: { width: "100%", borderCollapse: "collapse", fontSize: 13 },
-  th: { textAlign: "left", padding: "6px 10px", borderTop: "1px solid var(--border-color,#e1e4e8)", color: "var(--fg-muted,#666)", fontWeight: 500 },
-  td: { padding: "6px 10px", borderTop: "1px solid var(--border-color,#f0f0f0)", verticalAlign: "top" },
-  detail: { background: "var(--bg-muted,#fafafa)", fontSize: 12, lineHeight: 1.7 },
-  drawer: {
-    position: "fixed",
-    top: 0,
-    right: 0,
-    bottom: 0,
-    width: 380,
-    background: "var(--bg-color,#fff)",
-    borderLeft: "1px solid var(--border-color,#e1e4e8)",
-    boxShadow: "-4px 0 16px rgba(0,0,0,.12)",
-    zIndex: 1e3,
-    padding: 16,
-    overflowY: "auto"
-  },
-  input2: { padding: "4px 6px", border: "1px solid var(--border-color,#d0d7de)", borderRadius: 6 },
-  field: { marginBottom: 10 },
-  label: { display: "block", fontSize: 12, marginBottom: 4, color: "var(--fg-muted,#666)" },
-  input: { width: "100%", padding: "6px 8px", border: "1px solid var(--border-color,#d0d7de)", borderRadius: 6, boxSizing: "border-box" },
-  btn: { padding: "6px 14px", borderRadius: 6, border: "1px solid var(--border-color,#d0d7de)", background: "var(--bg-color,#fff)", cursor: "pointer" },
-  btnPrimary: { padding: "6px 14px", borderRadius: 6, border: "none", background: "#1f6feb", color: "#fff", cursor: "pointer" },
-  btnDanger: { padding: "6px 14px", borderRadius: 6, border: "none", background: "#cf222e", color: "#fff", cursor: "pointer" },
-  todo: {
-    border: "1px solid #d0a144",
-    borderRadius: 8,
-    margin: "0 0 12px",
-    padding: "8px 12px",
-    fontSize: 13,
-    background: "#fff8e6"
+var CSS = `
+.dws-root{font-size:14px;line-height:1.65;color:var(--fg-color,#1f2328)}
+.dws-root *,.dws-drawer *{box-sizing:border-box}
+.dws-pagehead{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin:0 0 16px;flex-wrap:wrap}
+.dws-title{display:flex;align-items:center;gap:10px}
+.dws-title h2{margin:0;font-size:19px;font-weight:700;line-height:1.3}
+.dws-sub{font-size:12px;color:var(--fg-muted,#57606a);margin-top:3px;display:flex;gap:6px;align-items:center}
+.dws-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.dws-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:10px;margin:0 0 14px}
+.dws-stat{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:2px;
+    padding:10px 12px;border:1px solid var(--border-color,#d0d7de);border-radius:10px;
+    background:var(--bg-color,#fff);cursor:pointer;text-align:left;
+    transition:border-color .15s,box-shadow .15s,transform .1s;
+    font:inherit;color:inherit}
+.dws-stat:hover{border-color:var(--accent,#2563eb)}
+.dws-stat.on{border-color:var(--accent,#2563eb);box-shadow:inset 0 0 0 1px var(--accent,#2563eb);
+    background:rgba(37,99,235,.06)}
+.dws-stat-num{font-size:20px;font-weight:700;line-height:1.25;font-variant-numeric:tabular-nums}
+.dws-stat-num.bad{color:#d1242f}
+.dws-stat-num.warn{color:#9a6700}
+.dws-stat-label{font-size:11px;color:var(--fg-muted,#57606a)}
+.dws-toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 12px}
+.dws-card{border:1px solid var(--border-color,#d0d7de);border-radius:12px;
+    background:var(--bg-color,#fff);box-shadow:0 1px 2px rgba(31,35,40,.05);
+    margin:0 0 14px;overflow:hidden}
+.dws-card-head{display:flex;align-items:center;gap:8px;padding:10px 14px;
+    cursor:pointer;user-select:none;flex-wrap:wrap}
+.dws-card-head.static{cursor:default}
+.dws-card-title{font-weight:600;font-size:14px}
+.dws-card-body{padding:0 14px 14px}
+.dws-count{font-size:12px;color:var(--fg-muted,#57606a);font-weight:400}
+.dws-caret{color:var(--fg-muted,#57606a);font-size:11px;transition:transform .15s;display:inline-block;width:12px}
+.dws-pill{display:inline-flex;align-items:center;gap:4px;padding:1px 9px;border-radius:999px;
+    font-size:11px;font-weight:500;line-height:18px;white-space:nowrap}
+.dws-pill.muted{background:var(--bg-muted,#eff1f3);color:var(--fg-muted,#57606a)}
+.dws-pill.info{background:rgba(9,105,218,.10);color:#0969da}
+.dws-pill.ok{background:rgba(26,127,55,.11);color:#1a7f37}
+.dws-pill.warn{background:rgba(191,143,0,.16);color:#9a6700}
+.dws-pill.danger{background:rgba(209,36,47,.09);color:#d1242f}
+.dws-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;
+    background:var(--bg-muted,#eff1f3);border-radius:6px;padding:1px 7px;white-space:nowrap}
+.dws-lab{display:block;font-size:12px;color:var(--fg-muted,#57606a);margin:0 0 4px;font-weight:500}
+.dws-fld{margin:0 0 10px}
+.dws-in{width:100%;padding:6px 10px;border:1px solid var(--border-color,#d0d7de);border-radius:8px;
+    background:var(--bg-color,#fff);color:var(--fg-color,#1f2328);font-size:13px;font-family:inherit}
+.dws-in:focus{outline:2px solid rgba(37,99,235,.35);outline-offset:-1px;border-color:var(--accent,#2563eb)}
+.dws-in.auto{width:auto}
+textarea.dws-in{min-height:44px;resize:vertical;line-height:1.55}
+.dws-err{color:#d1242f;font-size:12px;margin:6px 0}
+.dws-mini{padding:2px 10px;font-size:12px;border:1px solid var(--border-color,#d0d7de);border-radius:6px;
+    background:var(--bg-color,#fff);cursor:pointer;color:var(--fg-color,#1f2328);font-family:inherit}
+.dws-mini:hover{border-color:var(--accent,#2563eb);color:var(--accent,#2563eb)}
+.dws-table{width:100%;border-collapse:collapse;font-size:13px}
+.dws-table th{text-align:left;padding:8px 10px;font-size:12px;font-weight:600;
+    color:var(--fg-muted,#57606a);border-bottom:1px solid var(--border-color,#d0d7de);
+    background:var(--bg-color,#fff);white-space:nowrap}
+.dws-table td{padding:8px 10px;border-bottom:1px solid var(--border-color,#e7ecf0);vertical-align:top}
+.dws-row{cursor:pointer;transition:background .1s}
+.dws-row:hover{background:var(--bg-muted,#f6f8fa)}
+.dws-group td{background:var(--bg-muted,#f6f8fa);font-weight:600;font-size:12.5px;
+    border-bottom:1px solid var(--border-color,#d0d7de)}
+.dws-detail-td{background:var(--bg-muted,#fafbfc);padding:12px 14px;border-bottom:1px solid var(--border-color,#d0d7de)}
+.dws-late{color:#d1242f}
+.dws-empty{padding:20px;text-align:center;color:var(--fg-muted,#57606a);font-size:13px}
+.dws-attn{border:1px solid rgba(209,36,47,.35);background:rgba(209,36,47,.05);
+    border-radius:12px;padding:10px 14px;margin:0 0 12px}
+.dws-attn-title{font-weight:600;font-size:13px;display:flex;align-items:center;gap:6px;color:#d1242f}
+.dws-attn-item{font-size:13px;margin-top:5px;line-height:1.6}
+.dws-todo{display:flex;align-items:center;gap:8px;padding:7px 10px;
+    border:1px solid var(--border-color,#e4e9ee);border-radius:8px;margin-top:8px;
+    font-size:13px;flex-wrap:wrap}
+.dws-todo-text{flex:1;min-width:200px;line-height:1.5}
+.dws-chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--border-color,#d0d7de);
+    border-radius:8px;padding:3px 10px;font-size:13px;cursor:pointer;user-select:none;
+    background:var(--bg-color,#fff);margin:0 6px 6px 0;transition:all .12s}
+.dws-chip:hover{border-color:var(--accent,#2563eb)}
+.dws-chip.on{border-color:var(--accent,#2563eb);background:rgba(37,99,235,.07)}
+.dws-chip input{margin:0;accent-color:var(--accent,#2563eb)}
+.dws-kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));
+    gap:4px 16px;margin:10px 0;font-size:12.5px}
+.dws-kv-k{color:var(--fg-muted,#57606a)}
+.dws-sec{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;margin:12px 0 6px}
+.dws-drawer{position:fixed;top:0;right:0;bottom:0;width:420px;
+    background:var(--bg-color,#fff);border-left:1px solid var(--border-color,#d0d7de);
+    box-shadow:-8px 0 24px rgba(31,35,40,.14);z-index:1000;
+    display:flex;flex-direction:column}
+.dws-drawer.wide{width:760px}
+.dws-drawer.mid{width:520px}
+.dws-drawer-head{display:flex;align-items:center;justify-content:space-between;gap:8px;
+    padding:14px 16px;border-bottom:1px solid var(--border-color,#e7ecf0)}
+.dws-drawer-head h3{margin:0;font-size:15px;font-weight:700}
+.dws-drawer-body{flex:1;overflow-y:auto;padding:14px 16px}
+.dws-drawer-foot{padding:12px 16px;border-top:1px solid var(--border-color,#e7ecf0);
+    display:flex;gap:8px;align-items:center}
+.dws-tl{margin:6px 0 0;display:flex;flex-direction:column}
+.dws-tl-item{position:relative;padding:0 0 12px 24px;margin-left:9px;
+    border-left:2px solid var(--border-color,#d0d7de);font-size:12.5px}
+.dws-tl-item:last-child{padding-bottom:2px}
+.dws-tl-item:before{content:'';position:absolute;left:-7px;top:3px;width:10px;height:10px;
+    border-radius:50%;background:var(--border-color,#c6cfd6);border:2px solid var(--bg-color,#fff)}
+.dws-tl-item.done:before{background:#1a7f37}
+.dws-tl-item.act:before{background:var(--accent,#2563eb);box-shadow:0 0 0 3px rgba(37,99,235,.2)}
+.dws-tl-item.rej:before{background:#d1242f;box-shadow:0 0 0 3px rgba(209,36,47,.15)}
+.dws-tl-cm{color:var(--fg-muted,#57606a);margin-top:1px}
+.dws-charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px}
+.dws-chart-title{font-weight:600;font-size:13px;margin-bottom:6px}
+.dws-cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;font-size:12px;margin-top:4px}
+.dws-cal-h{text-align:center;color:var(--fg-muted,#57606a);font-size:11px;padding:2px 0}
+.dws-cal-d{text-align:center;padding:5px 0;border-radius:8px;border:1px solid transparent}
+.dws-cal-d.has{cursor:pointer;background:rgba(209,36,47,.07);border-color:rgba(209,36,47,.28)}
+.dws-cal-d.has:hover{background:rgba(209,36,47,.14)}
+.dws-cal-d.on{background:var(--accent,#2563eb);color:#fff}
+.dws-cal-n{font-size:10px;color:#d1242f;font-weight:600;margin-left:2px}
+.dws-cal-d.on .dws-cal-n{color:#fff}
+.dws-info{font-size:12px;padding:6px 10px;margin:4px 0;border-radius:8px;
+    background:rgba(9,105,218,.07)}
+.dws-directive{font-size:12px;padding:6px 10px;margin:4px 0;border-radius:8px;
+    background:rgba(191,143,0,.10);border:1px solid rgba(191,143,0,.25)}
+.dws-subcard{border:1px solid var(--border-color,#e4e9ee);border-radius:10px;
+    padding:10px 12px;margin-bottom:8px}
+.dws-muted{color:var(--fg-muted,#57606a)}
+`;
+async function fetchOrg(names, users) {
+  for (let i = 0; i < 3; i++) {
+    try {
+      const r = await fetch(
+        "api/dsh-web-supervision/org",
+        { credentials: "same-origin" }
+      );
+      if (r.ok) {
+        const b = await r.json();
+        if (!b) return;
+        names(Object.fromEntries(
+          (b.departments || []).map((d) => [d.id, d.name])
+        ));
+        const s = /* @__PURE__ */ new Set();
+        for (const d of b.departments || []) {
+          for (const u of d.members || []) s.add(u);
+          for (const u of Object.values(d.roles || {})) if (u) s.add(u);
+        }
+        if (b.principal) s.add(b.principal);
+        for (const u of b.inspectors || []) s.add(u);
+        users([...s].sort());
+        return;
+      }
+    } catch {
+    }
+    await new Promise((res) => setTimeout(res, i ? 1500 : 300));
   }
-};
+}
 async function api(path, opts) {
   const r = await fetch(`${API}${path}`, {
     credentials: "same-origin",
@@ -41717,10 +41854,42 @@ async function api(path, opts) {
   return body;
 }
 function Field({ label, children }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: ST.field, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: ST.label, children: label }),
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-fld", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "dws-lab", children: label }),
     children
   ] });
+}
+function Pill({ tone, children, testid, style }) {
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+    "span",
+    {
+      className: `dws-pill ${tone || "muted"}`,
+      "data-testid": testid,
+      style,
+      children
+    }
+  );
+}
+function Section({ children }) {
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dws-sec", children });
+}
+function Drawer({ title, kind, testid, onClose, children, foot, width }) {
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+    "div",
+    {
+      className: `dws-drawer ${kind || ""}`,
+      "data-testid": testid,
+      style: width ? { width } : void 0,
+      children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-drawer-head", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", { children: title }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "dws-mini", onClick: onClose, "aria-label": "close", children: "\u2715" })
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dws-drawer-body", children }),
+        foot && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dws-drawer-foot", children: foot })
+      ]
+    }
+  );
 }
 function CreateDrawer({ t, categories, onClose, onCreated, me, deptNames: deptNamesProp }) {
   const declaring = !me?.inspector;
@@ -41753,10 +41922,10 @@ function CreateDrawer({ t, categories, onClose, onCreated, me, deptNames: deptNa
   const curCat = categories.find((c) => c.id === Number(form.category_id));
   const cols = curCat?.config?.columns || BUILTIN_FIELDS;
   const req = curCat?.config?.required || [];
-  const show = (label) => cols.includes(label);
-  const star = (label) => req.includes(label) ? " *" : "";
   const levels = curCat?.config?.levels || [];
   const cfields = curCat?.config?.custom_fields || [];
+  const show = (label) => cols.includes(label);
+  const star = (label) => req.includes(label) ? " *" : "";
   (0, import_react.useEffect)(() => {
     if (declaring) {
       setDepts({
@@ -41831,63 +42000,72 @@ function CreateDrawer({ t, categories, onClose, onCreated, me, deptNames: deptNa
       setBusy(false);
     }
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: ST.drawer, "data-testid": "sup-drawer", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", { style: { marginTop: 0 }, children: declaring ? t("declareTask") : t("createTask") }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("category"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", { style: ST.input, value: form.category_id, onChange: set2("category_id"), children: categories.map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: c.id, children: c.name }, c.id)) }) }),
-    show("\u4EA4\u529E\u65F6\u95F4") && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("assignDate") + star("\u4EA4\u529E\u65F6\u95F4"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "date", style: ST.input, value: form.assign_date, onChange: set2("assign_date") }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("title"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", { style: { ...ST.input, minHeight: 60 }, value: form.title, onChange: set2("title") }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("dept"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-resp-depts", children: [
-      !declaring && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { style: { display: "block", fontSize: 13, marginBottom: 4 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-          "input",
-          {
-            type: "checkbox",
-            checked: allDepts,
-            "data-testid": "sup-all-depts",
-            onChange: (e2) => setAllDepts(e2.target.checked)
-          }
-        ),
-        " ",
-        t("allDepts")
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+    Drawer,
+    {
+      testid: "sup-drawer",
+      title: declaring ? t("declareTask") : t("createTask"),
+      onClose,
+      foot: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "primary", disabled: busy, onClick: submit, children: t("submit") }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "outline", onClick: onClose, children: t("cancel") })
       ] }),
-      !allDepts && (depts?.departments || []).map((d) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { style: { display: "block", fontSize: 13, marginBottom: 2 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-          "input",
-          {
-            type: "checkbox",
-            checked: resp.includes(d.id),
-            "data-testid": `sup-resp-${d.id}`,
-            onChange: () => {
-              const next = resp.includes(d.id) ? resp.filter((x) => x !== d.id) : [...resp, d.id];
-              setResp(next);
-              if (next.length === 1) {
-                const dd = (depts?.departments || []).find((x) => x.id === next[0]);
-                setForm({
-                  ...form,
-                  dept_admin: dd?.roles?.admin || "",
-                  dept_head: dd?.roles?.head || "",
-                  lead_leader: dd?.roles?.leader || "",
-                  principal: depts?.principal || ""
-                });
+      children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("category"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", { className: "dws-in", value: form.category_id, onChange: set2("category_id"), children: categories.map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: c.id, children: c.name }, c.id)) }) }),
+        show("\u4EA4\u529E\u65F6\u95F4") && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("assignDate") + star("\u4EA4\u529E\u65F6\u95F4"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "date", className: "dws-in", value: form.assign_date, onChange: set2("assign_date") }) }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("title"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", { className: "dws-in", style: { minHeight: 64 }, value: form.title, onChange: set2("title") }) }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("dept"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-resp-depts", children: [
+          !declaring && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { className: `dws-chip ${allDepts ? "on" : ""}`, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+              "input",
+              {
+                type: "checkbox",
+                checked: allDepts,
+                "data-testid": "sup-all-depts",
+                onChange: (e2) => setAllDepts(e2.target.checked)
               }
-            }
-          }
-        ),
-        " ",
-        d.name
-      ] }, d.id))
-    ] }) }),
-    single && !declaring && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("deptAdmin"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { style: ST.input, value: form.dept_admin, onChange: set2("dept_admin") }) }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("deptHead"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { style: ST.input, value: form.dept_head, onChange: set2("dept_head") }) }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("leadLeader"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { style: ST.input, value: form.lead_leader, onChange: set2("lead_leader") }) })
-    ] }),
-    !single && effResp.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-      "div",
-      {
-        style: { fontSize: 12, color: "var(--fg-muted,#666)", marginBottom: 8 },
-        "data-testid": "sup-resp-roles",
-        children: effResp.map((id) => {
+            ),
+            t("allDepts")
+          ] }),
+          !allDepts && (depts?.departments || []).map((d) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+            "label",
+            {
+              className: `dws-chip ${resp.includes(d.id) ? "on" : ""}`,
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+                  "input",
+                  {
+                    type: "checkbox",
+                    checked: resp.includes(d.id),
+                    "data-testid": `sup-resp-${d.id}`,
+                    onChange: () => {
+                      const next = resp.includes(d.id) ? resp.filter((x) => x !== d.id) : [...resp, d.id];
+                      setResp(next);
+                      if (next.length === 1) {
+                        const dd = (depts?.departments || []).find((x) => x.id === next[0]);
+                        setForm({
+                          ...form,
+                          dept_admin: dd?.roles?.admin || "",
+                          dept_head: dd?.roles?.head || "",
+                          lead_leader: dd?.roles?.leader || "",
+                          principal: depts?.principal || ""
+                        });
+                      }
+                    }
+                  }
+                ),
+                d.name
+              ]
+            },
+            d.id
+          ))
+        ] }) }),
+        single && !declaring && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("deptAdmin"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { className: "dws-in", value: form.dept_admin, onChange: set2("dept_admin") }) }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("deptHead"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { className: "dws-in", value: form.dept_head, onChange: set2("dept_head") }) }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("leadLeader"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { className: "dws-in", value: form.lead_leader, onChange: set2("lead_leader") }) })
+        ] }),
+        !single && effResp.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dws-info", "data-testid": "sup-resp-roles", children: effResp.map((id) => {
           const d = (depts?.departments || []).find((x) => x.id === id);
           return d ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
             d.name,
@@ -41898,53 +42076,55 @@ function CreateDrawer({ t, categories, onClose, onCreated, me, deptNames: deptNa
             " / ",
             d.roles?.leader || "\u2014"
           ] }, id) : null;
-        })
-      }
-    ),
-    !declaring && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("assistDepts"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { "data-testid": "sup-assist-depts", children: (depts?.departments || []).filter((d) => !effResp.includes(d.id)).map((d) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { style: { display: "block", fontSize: 13, marginBottom: 2 }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-        "input",
-        {
-          type: "checkbox",
-          checked: assist.includes(d.id),
-          "data-testid": `sup-assist-${d.id}`,
-          onChange: () => toggleId(assist, setAssist, d.id)
-        }
-      ),
-      " ",
-      d.name
-    ] }, d.id)) }) }),
-    !declaring && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("issueLeader"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.issue_leader, onChange: set2("issue_leader") }) }),
-    !declaring && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("principal"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.principal, onChange: set2("principal") }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("deadline"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "date", style: ST.input, value: form.deadline, onChange: set2("deadline") }) }),
-    show("\u5B8C\u6210\u60C5\u51B5") && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("progress") + star("\u5B8C\u6210\u60C5\u51B5"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.progress, onChange: set2("progress"), "data-testid": "sup-create-progress" }) }),
-    show("\u5907\u6CE8") && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("remark") + star("\u5907\u6CE8"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.remark, onChange: set2("remark") }) }),
-    levels.map((lv, i) => !lv.field && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: lv.name, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-      import_dsh_client_ui_primitives.Input,
-      {
-        style: ST.input,
-        value: classify[i] || "",
-        "data-testid": `sup-cl-${i}`,
-        onChange: (e2) => setClassify({ ...classify, [i]: e2.target.value })
-      }
-    ) }, i)),
-    cfields.map((fd) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: fd.label + (fd.required ? " *" : ""), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-      CustomInput,
-      {
-        fd,
-        value: extra[fd.key] || "",
-        deptNames,
-        orgUsers,
-        testid: `sup-x-${fd.key}`,
-        onChange: (v) => setExtra({ ...extra, [fd.key]: v })
-      }
-    ) }, fd.key)),
-    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12, marginBottom: 8 }, children: err }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 8 }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "primary", disabled: busy, onClick: submit, children: t("submit") }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "outline", onClick: onClose, children: t("cancel") })
-    ] })
-  ] });
+        }) }),
+        !declaring && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("assistDepts"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { "data-testid": "sup-assist-depts", children: (depts?.departments || []).filter((d) => !effResp.includes(d.id)).map((d) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+          "label",
+          {
+            className: `dws-chip ${assist.includes(d.id) ? "on" : ""}`,
+            children: [
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+                "input",
+                {
+                  type: "checkbox",
+                  checked: assist.includes(d.id),
+                  "data-testid": `sup-assist-${d.id}`,
+                  onChange: () => toggleId(assist, setAssist, d.id)
+                }
+              ),
+              d.name
+            ]
+          },
+          d.id
+        )) }) }),
+        !declaring && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("issueLeader"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { className: "dws-in", value: form.issue_leader, onChange: set2("issue_leader") }) }),
+        !declaring && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("principal"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { className: "dws-in", value: form.principal, onChange: set2("principal") }) }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("deadline"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "date", className: "dws-in", value: form.deadline, onChange: set2("deadline") }) }),
+        show("\u5B8C\u6210\u60C5\u51B5") && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("progress") + star("\u5B8C\u6210\u60C5\u51B5"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { className: "dws-in", value: form.progress, onChange: set2("progress"), "data-testid": "sup-create-progress" }) }),
+        show("\u5907\u6CE8") && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("remark") + star("\u5907\u6CE8"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { className: "dws-in", value: form.remark, onChange: set2("remark") }) }),
+        levels.map((lv, i) => !lv.field && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: lv.name, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          "input",
+          {
+            className: "dws-in",
+            value: classify[i] || "",
+            "data-testid": `sup-cl-${i}`,
+            onChange: (e2) => setClassify({ ...classify, [i]: e2.target.value })
+          }
+        ) }, i)),
+        cfields.map((fd) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: fd.label + (fd.required ? " *" : ""), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          CustomInput,
+          {
+            fd,
+            value: extra[fd.key] || "",
+            deptNames,
+            orgUsers,
+            testid: `sup-x-${fd.key}`,
+            onChange: (v) => setExtra({ ...extra, [fd.key]: v })
+          }
+        ) }, fd.key)),
+        err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dws-err", children: err })
+      ]
+    }
+  );
 }
 function AcceptForm({ task, line, t, onDone }) {
   const [form, setForm] = (0, import_react.useState)({
@@ -41973,13 +42153,13 @@ function AcceptForm({ task, line, t, onDone }) {
       setBusy(false);
     }
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-accept-form", style: { margin: "8px 0" }, children: [
-    line && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { fontSize: 12, marginBottom: 4 }, children: line.dept_name }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("executor"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.executor, onChange: set2("executor") }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("acceptCriteria"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", { style: { ...ST.input, minHeight: 40 }, value: form.accept_criteria, onChange: set2("accept_criteria") }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("deadline"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "date", style: ST.input, value: form.deadline, onChange: set2("deadline") }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("feedbackFreq"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: form.feedback_freq, onChange: set2("feedback_freq"), placeholder: t("feedbackFreqPh") }) }),
-    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12, marginBottom: 8 }, children: err }),
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-subcard", "data-testid": "sup-accept-form", children: [
+    line && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dws-lab", style: { marginBottom: 8 }, children: line.dept_name }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("executor"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { className: "dws-in", value: form.executor, onChange: set2("executor") }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("acceptCriteria"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", { className: "dws-in", value: form.accept_criteria, onChange: set2("accept_criteria") }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("deadline"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "date", className: "dws-in", value: form.deadline, onChange: set2("deadline") }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("feedbackFreq"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { className: "dws-in", value: form.feedback_freq, onChange: set2("feedback_freq"), placeholder: t("feedbackFreqPh") }) }),
+    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dws-err", children: err }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "primary", disabled: busy, onClick: submit, "data-testid": "sup-accept-submit", children: t("acceptSubmit") })
   ] });
 }
@@ -42010,8 +42190,8 @@ function ApproveBox({ step, t, onDone, scoreRequired, principal }) {
       setBusy(false);
     }
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-approve-box", style: { margin: "8px 0" }, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginBottom: 6 }, children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-subcard", "data-testid": "sup-approve-box", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-lab", style: { marginBottom: 6 }, children: [
       t("myStep"),
       "\uFF1A",
       STEP_ROLE_NAMES[step.role] || step.role,
@@ -42036,12 +42216,12 @@ function ApproveBox({ step, t, onDone, scoreRequired, principal }) {
         ]
       }
     ),
-    isCompletion && scoreRequired && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("score"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", { style: ST.input, value: score, onChange: (e2) => setScore(e2.target.value), "data-testid": "sup-score", children: [
+    isCompletion && scoreRequired && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("score"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", { className: "dws-in", value: score, onChange: (e2) => setScore(e2.target.value), "data-testid": "sup-score", children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "", children: t("pickScore") }),
       SCORE_OPTIONS.map((o) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: o, children: o }, o))
     ] }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("comment"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { style: ST.input, value: comment, onChange: (e2) => setComment(e2.target.value) }) }),
-    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12, marginBottom: 8 }, children: err }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("comment"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { className: "dws-in", value: comment, onChange: (e2) => setComment(e2.target.value) }) }),
+    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dws-err", children: err }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 8 }, children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "primary", disabled: busy, onClick: () => act("approve"), "data-testid": "sup-approve", children: t("approve") }),
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "outline", disabled: busy, onClick: () => act("reject"), "data-testid": "sup-reject", children: t("reject") })
@@ -42063,25 +42243,28 @@ function DirectiveForm({ task, t, onDone }) {
       setErr(e2.message);
     }
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { margin: "4px 0" }, "data-testid": "sup-directive-form", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-      import_dsh_client_ui_primitives.Input,
-      {
-        value: text2,
-        placeholder: t("directivePh"),
-        onChange: (e2) => setText(e2.target.value)
-      }
-    ),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-      import_dsh_client_ui_primitives.Button,
-      {
-        variant: "outline",
-        onClick: submit,
-        "data-testid": "sup-directive-add",
-        children: t("addDirective")
-      }
-    ),
-    err && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { color: "#cf222e" }, children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { margin: "8px 0" }, "data-testid": "sup-directive-form", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 6 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "input",
+        {
+          className: "dws-in",
+          value: text2,
+          placeholder: t("directivePh"),
+          onChange: (e2) => setText(e2.target.value)
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        import_dsh_client_ui_primitives.Button,
+        {
+          variant: "outline",
+          onClick: submit,
+          "data-testid": "sup-directive-add",
+          children: t("addDirective")
+        }
+      )
+    ] }),
+    err && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-err", children: [
       " ",
       err
     ] })
@@ -42111,7 +42294,7 @@ function NoteForm({ task, line, t, onDone }) {
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
         "input",
         {
-          style: ST.input,
+          className: "dws-in",
           value: note,
           placeholder: t("assistNotePh"),
           "data-testid": "sup-note-input",
@@ -42121,7 +42304,7 @@ function NoteForm({ task, line, t, onDone }) {
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
         "button",
         {
-          style: ST.btn,
+          className: "dws-mini",
           disabled: busy || !note.trim(),
           onClick: submit,
           "data-testid": "sup-note-submit",
@@ -42129,7 +42312,7 @@ function NoteForm({ task, line, t, onDone }) {
         }
       )
     ] }),
-    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12 }, children: err })
+    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dws-err", children: err })
   ] });
 }
 function ChangeForm({ task, line, t, onDone }) {
@@ -42156,54 +42339,52 @@ function ChangeForm({ task, line, t, onDone }) {
       setBusy(false);
     }
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
-    "div",
-    {
-      "data-testid": `sup-change-form-${line.dept_id}`,
-      style: { borderTop: "1px dashed var(--border-color,#e1e4e8)", marginTop: 6, paddingTop: 6 },
-      children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("newCriteria"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-          "input",
-          {
-            style: ST.input,
-            value: form.new_criteria,
-            "data-testid": "sup-change-criteria",
-            onChange: set2("new_criteria")
-          }
-        ) }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("newDeadline"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-          "input",
-          {
-            style: ST.input,
-            type: "date",
-            value: form.new_deadline,
-            "data-testid": "sup-change-deadline",
-            onChange: set2("new_deadline")
-          }
-        ) }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: `${t("changeReason")} *`, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-          "input",
-          {
-            style: ST.input,
-            value: form.reason,
-            "data-testid": "sup-change-reason",
-            onChange: set2("reason")
-          }
-        ) }),
-        err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12, marginBottom: 8 }, children: err }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-          "button",
-          {
-            style: ST.btnPrimary,
-            disabled: busy,
-            onClick: submit,
-            "data-testid": "sup-change-submit",
-            children: t("submitChange")
-          }
-        )
-      ]
-    }
-  );
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-subcard", "data-testid": `sup-change-form-${line.dept_id}`, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-lab", style: { marginBottom: 8 }, children: [
+      line.dept_name,
+      " \xB7 ",
+      t("submitChange")
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("newCriteria"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      "input",
+      {
+        className: "dws-in",
+        value: form.new_criteria,
+        "data-testid": "sup-change-criteria",
+        onChange: set2("new_criteria")
+      }
+    ) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("newDeadline"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      "input",
+      {
+        type: "date",
+        className: "dws-in",
+        value: form.new_deadline,
+        "data-testid": "sup-change-deadline",
+        onChange: set2("new_deadline")
+      }
+    ) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: `${t("changeReason")} *`, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      "input",
+      {
+        className: "dws-in",
+        value: form.reason,
+        "data-testid": "sup-change-reason",
+        onChange: set2("reason")
+      }
+    ) }),
+    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dws-err", children: err }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      import_dsh_client_ui_primitives.Button,
+      {
+        variant: "primary",
+        disabled: busy,
+        onClick: submit,
+        "data-testid": "sup-change-submit",
+        children: t("submitChange")
+      }
+    )
+  ] });
 }
 function ReadBox({ step, t, onDone }) {
   const [busy, setBusy] = (0, import_react.useState)(false);
@@ -42224,8 +42405,8 @@ function ReadBox({ step, t, onDone }) {
     }
   };
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-read-box", style: { margin: "8px 0" }, children: [
-    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12, marginBottom: 8 }, children: err }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { style: ST.btn, disabled: busy, onClick: mark, "data-testid": "sup-read", children: t("markRead") })
+    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dws-err", children: err }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "outline", disabled: busy, onClick: mark, "data-testid": "sup-read", children: t("markRead") })
   ] });
 }
 var _uiWorkspace = null;
@@ -42259,19 +42440,19 @@ function SimilarBox({ task, t, onDone }) {
   const links = task.links || [];
   const [other, setOther] = (0, import_react.useState)("");
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-similar", style: { marginTop: 8 }, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: t("similar") }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Section, { children: t("similar") }),
     cands.map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
       "div",
       {
         "data-testid": `sup-sim-${c.id}`,
-        style: { fontSize: 12 },
+        className: "dws-todo",
         children: [
-          c.other_code || `#${c.other_id}`,
-          c.reason ? ` \u2014 ${c.reason}` : "",
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "dws-code", children: c.other_code || `#${c.other_id}` }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "dws-todo-text", children: c.reason }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
             "button",
             {
-              style: { ...ST.btn, margin: "0 4px", padding: "0 8px" },
+              className: "dws-mini",
               "data-testid": `sup-sim-ok-${c.id}`,
               onClick: () => api(
                 `/tasks/${task.id}/similar/${c.other_id}`,
@@ -42286,7 +42467,7 @@ function SimilarBox({ task, t, onDone }) {
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
             "button",
             {
-              style: { ...ST.btn, padding: "0 8px" },
+              className: "dws-mini",
               "data-testid": `sup-sim-no-${c.id}`,
               onClick: () => api(
                 `/tasks/${task.id}/similar/${c.other_id}`,
@@ -42306,24 +42487,23 @@ function SimilarBox({ task, t, onDone }) {
       "div",
       {
         "data-testid": `sup-linked-${l.task_id}`,
-        style: { fontSize: 12 },
+        className: "dws-todo",
         children: [
-          t("linked"),
-          " ",
-          l.code || `#${l.task_id}`,
-          " ",
-          l.title,
+          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-todo-text", children: [
+            t("linked"),
+            " ",
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "dws-code", children: l.code || `#${l.task_id}` }),
+            " ",
+            l.title
+          ] }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
             "button",
             {
-              style: { ...ST.btn, marginLeft: 6, padding: "0 8px" },
+              className: "dws-mini",
               "data-testid": `sup-unlink-${l.task_id}`,
-              onClick: () => api(
-                `/tasks/${task.id}/links/${l.task_id}`,
-                {
-                  method: "DELETE"
-                }
-              ).then(onDone),
+              onClick: () => api(`/tasks/${task.id}/links/${l.task_id}`, {
+                method: "DELETE"
+              }).then(onDone),
               children: t("unlink")
             }
           )
@@ -42331,31 +42511,34 @@ function SimilarBox({ task, t, onDone }) {
       },
       l.task_id
     )),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-      "input",
-      {
-        style: { ...ST.input, width: 120 },
-        placeholder: t("linkById"),
-        value: other,
-        "data-testid": "sup-link-input",
-        onChange: (e2) => setOther(e2.target.value)
-      }
-    ),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-      "button",
-      {
-        style: ST.btn,
-        "data-testid": "sup-link-add",
-        onClick: () => api(`/tasks/${task.id}/links`, {
-          method: "POST",
-          body: JSON.stringify(
-            /^\d+$/.test(other.trim()) ? { other_id: Number(other.trim()) } : { other_code: other.trim() }
-          )
-        }).then(onDone).catch(() => {
-        }),
-        children: t("linkAdd")
-      }
-    )
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 6, marginTop: 6 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "input",
+        {
+          className: "dws-in",
+          style: { width: 160 },
+          placeholder: t("linkById"),
+          value: other,
+          "data-testid": "sup-link-input",
+          onChange: (e2) => setOther(e2.target.value)
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "button",
+        {
+          className: "dws-mini",
+          "data-testid": "sup-link-add",
+          onClick: () => api(`/tasks/${task.id}/links`, {
+            method: "POST",
+            body: JSON.stringify(
+              /^\d+$/.test(other.trim()) ? { other_id: Number(other.trim()) } : { other_code: other.trim() }
+            )
+          }).then(onDone).catch(() => {
+          }),
+          children: t("linkAdd")
+        }
+      )
+    ] })
   ] });
 }
 function AssessForm({ task, t, onDone, onClose }) {
@@ -42390,39 +42573,39 @@ function AssessForm({ task, t, onDone, onClose }) {
       setErr(e2.message);
     }
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: ST.drawer, "data-testid": "sup-assess-form", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", { style: { marginTop: 0 }, children: t("assessGo") }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-subcard", "data-testid": "sup-assess-form", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dws-lab", style: { marginBottom: 8 }, children: t("assessGo") }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("assessNote"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
       "input",
       {
-        style: ST.input,
-        placeholder: t("assessNote"),
+        className: "dws-in",
         value: note,
         "data-testid": "sup-assess-note",
         onChange: (e2) => setNote(e2.target.value)
       }
-    ),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+    ) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: "\u9644\u4EF6", children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
       "input",
       {
         type: "file",
+        className: "dws-in",
         "data-testid": "sup-assess-file",
         onChange: (e2) => setFile(e2.target.files[0] || null)
       }
-    ),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 8, marginTop: 8 }, children: [
+    ) }),
+    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dws-err", children: err }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 8 }, children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-        "button",
+        import_dsh_client_ui_primitives.Button,
         {
-          style: ST.btnPrimary,
+          variant: "primary",
           onClick: submit,
           "data-testid": "sup-assess-submit",
           children: t("assessGo")
         }
       ),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { style: ST.btn, onClick: onClose, children: t("cancel") })
-    ] }),
-    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12 }, children: err })
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "outline", onClick: onClose, children: t("cancel") })
+    ] })
   ] });
 }
 function ReportForm({ report, t, directive, links, onDone }) {
@@ -42471,26 +42654,16 @@ function ReportForm({ report, t, directive, links, onDone }) {
       setBusy(false);
     }
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-report-form", style: { margin: "8px 0" }, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { fontWeight: 600, marginBottom: 6 }, children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-subcard", "data-testid": "sup-report-form", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { fontWeight: 600, marginBottom: 6, display: "flex", gap: 8, alignItems: "center" }, children: [
       t("reportTitle"),
       " ",
       report.period_start,
       " ~ ",
       report.period_end,
-      report.late && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { color: "#cf222e" }, children: [
-        "\uFF08",
-        t("late"),
-        "\uFF09"
-      ] })
+      report.late && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pill, { tone: "danger", children: t("late") })
     ] }),
-    (links || []).map((l) => l.latest && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: {
-      fontSize: 12,
-      padding: "6px 8px",
-      margin: "4px 0",
-      background: "rgba(9,105,218,.07)",
-      borderRadius: 6
-    }, "data-testid": `sup-link-${l.task_id}`, children: [
+    (links || []).map((l) => l.latest && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-info", "data-testid": `sup-link-${l.task_id}`, children: [
       t("linkedLatest"),
       " ",
       l.title,
@@ -42502,7 +42675,8 @@ function ReportForm({ report, t, directive, links, onDone }) {
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
         "button",
         {
-          style: { ...ST.btn, marginLeft: 8, padding: "0 8px" },
+          className: "dws-mini",
+          style: { marginLeft: 8 },
           "data-testid": `sup-cite-${l.task_id}`,
           onClick: () => setForm({
             ...form,
@@ -42513,43 +42687,30 @@ function ReportForm({ report, t, directive, links, onDone }) {
         }
       )
     ] }, l.task_id)),
-    directive && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
-      "div",
-      {
-        style: {
-          fontSize: 12,
-          padding: "6px 8px",
-          margin: "4px 0",
-          background: "rgba(207,34,46,.08)",
-          borderRadius: 6
-        },
-        "data-testid": "sup-report-directive",
-        children: [
-          t("directiveBy"),
-          "\uFF08",
-          STEP_ROLE_NAMES[directive.role] || directive.role,
-          " ",
-          directive.author,
-          "\uFF09\uFF1A",
-          directive.text,
-          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { color: "var(--fg-muted,#888)" }, children: [
-            " ",
-            String(directive.created_at).slice(0, 16)
-          ] })
-        ]
-      }
-    ),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("reportStatus"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", { style: ST.input, value: form.report_status, onChange: set2("report_status"), "data-testid": "sup-report-status", children: REPORT_STATUS_OPTIONS.map((o) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: o, children: o }, o)) }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("progressNote"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", { style: { ...ST.input, minHeight: 40 }, value: form.progress_note, onChange: set2("progress_note"), "data-testid": "sup-progress-note" }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("progressPct"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "number", min: "0", max: "100", style: ST.input, value: form.progress_pct, onChange: set2("progress_pct") }) }),
-    form.report_status === "\u5EF6\u671F" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("delayNote"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", { style: { ...ST.input, minHeight: 40 }, value: form.delay_note, onChange: set2("delay_note"), "data-testid": "sup-delay-note" }) }),
-    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12, marginBottom: 8 }, children: err }),
+    directive && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-directive", "data-testid": "sup-report-directive", children: [
+      t("directiveBy"),
+      "\uFF08",
+      STEP_ROLE_NAMES[directive.role] || directive.role,
+      " ",
+      directive.author,
+      "\uFF09\uFF1A",
+      directive.text,
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-muted", children: [
+        " ",
+        String(directive.created_at).slice(0, 16)
+      ] })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("reportStatus"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", { className: "dws-in", value: form.report_status, onChange: set2("report_status"), "data-testid": "sup-report-status", children: REPORT_STATUS_OPTIONS.map((o) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: o, children: o }, o)) }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("progressNote"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", { className: "dws-in", value: form.progress_note, onChange: set2("progress_note"), "data-testid": "sup-progress-note" }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("progressPct"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "number", min: "0", max: "100", className: "dws-in", value: form.progress_pct, onChange: set2("progress_pct") }) }),
+    form.report_status === "\u5EF6\u671F" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("delayNote"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", { className: "dws-in", value: form.delay_note, onChange: set2("delay_note"), "data-testid": "sup-delay-note" }) }),
+    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dws-err", children: err }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 8 }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { style: ST.btnPrimary, disabled: busy, onClick: submit, "data-testid": "sup-report-submit", children: t("reportSubmit") }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "primary", disabled: busy, onClick: submit, "data-testid": "sup-report-submit", children: t("reportSubmit") }),
       _uiWorkspace && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-        "button",
+        import_dsh_client_ui_primitives.Button,
         {
-          style: ST.btn,
+          variant: "outline",
           disabled: busy,
           onClick: askAgent,
           "data-testid": "sup-report-draft-by-agent",
@@ -42562,19 +42723,24 @@ function ReportForm({ report, t, directive, links, onDone }) {
 function StepChain({ steps, t, testid }) {
   if (!steps.length) return null;
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 6 }, "data-testid": testid, children: [
-    t("approvalChain"),
-    "\uFF1A",
-    steps.map((s) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { marginRight: 10 }, children: [
-      STEP_ROLE_NAMES[s.role] || s.role,
-      "(",
-      s.approver,
-      ")\uFF1A",
-      STEP_STATUS_NAMES[s.status] || s.status,
-      s.comment ? `\u300C${s.comment}\u300D` : ""
-    ] }, s.id))
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "dws-muted", style: { fontSize: 12 }, children: t("approvalChain") }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dws-tl", children: steps.map((s) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: `dws-tl-item ${s.status === "approved" || s.status === "read" ? "done" : s.status === "rejected" ? "rej" : s.status === "active" ? "act" : ""}`, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+        STEP_ROLE_NAMES[s.role] || s.role,
+        "\uFF08",
+        s.approver,
+        "\uFF09\uFF1A",
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pill, { tone: s.status === "approved" || s.status === "read" ? "ok" : s.status === "rejected" ? "danger" : s.status === "active" ? "info" : "muted", children: STEP_STATUS_NAMES[s.status] || s.status })
+      ] }),
+      s.comment && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-tl-cm", children: [
+        "\u300C",
+        s.comment,
+        "\u300D"
+      ] })
+    ] }, s.id)) })
   ] });
 }
-function TaskDetail({ task, me, t, cat, onChanged }) {
+function TaskDetail({ task, me, t, cat, onChanged, today }) {
   const [detail, setDetail] = (0, import_react.useState)(null);
   const [assessOpen, setAssessOpen] = (0, import_react.useState)(false);
   const load = () => api(`/tasks/${task.id}`).then(setDetail).catch(() => {
@@ -42582,7 +42748,7 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
   (0, import_react.useEffect)(() => {
     load();
   }, [task.id]);
-  if (!detail) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { children: t("loading") });
+  if (!detail) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dws-muted", children: t("loading") });
   const steps = detail.steps || [];
   const acceptSteps = steps.filter((s) => s.stage === "accept");
   const accMax = /* @__PURE__ */ new Map();
@@ -42654,26 +42820,32 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
     return rs.filter((x) => x.round === rr);
   };
   const repReportContent = (rp) => rp.submitted_by && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": `sup-report-content-${rp.id}`, style: { marginTop: 4 }, children: [
-    t("reportContent"),
-    "\uFF1A",
-    rp.report_status,
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      Pill,
+      {
+        tone: STATUS_TONES[rp.report_status] || "info",
+        style: { marginRight: 6 },
+        children: rp.report_status
+      }
+    ),
     rp.progress_pct != null && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-      " \xB7 ",
+      "\xB7 ",
       rp.progress_pct,
-      "%"
+      "%",
+      " "
     ] }),
     rp.progress_note && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-      " \xB7 ",
-      rp.progress_note
+      rp.progress_note,
+      " "
     ] }),
     rp.delay_note && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-      " \xB7 ",
+      "\xB7 ",
       t("delayNote"),
       "\uFF1A",
-      rp.delay_note
+      rp.delay_note,
+      " "
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { color: "#57606a" }, children: [
-      " ",
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-muted", children: [
       "\uFF08",
       rp.submitted_by,
       " ",
@@ -42682,79 +42854,95 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
     ] })
   ] });
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": `sup-detail-${task.id}`, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
-      t("code"),
-      " ",
-      detail.code,
-      " \xB7 ",
-      t("seq"),
-      " ",
-      detail.seq,
-      " \xB7",
-      " ",
-      detail.category_name,
-      " \xB7 ",
-      t("stage"),
-      "\uFF1A",
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { "data-testid": "sup-stage", children: STAGE_NAMES[detail.stage] || detail.stage }),
-      detail.included === false && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
-        "span",
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-code", children: [
+        t("code"),
+        " ",
+        detail.code
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-muted", style: { fontSize: 12 }, children: [
+        t("seq"),
+        " ",
+        detail.seq,
+        " \xB7 ",
+        detail.category_name
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        Pill,
         {
-          "data-testid": "sup-not-included",
-          style: { marginLeft: 8, color: "#9a6700", fontSize: 12 },
-          children: [
-            "\u3014",
-            t("notIncluded"),
-            "\u3015"
-          ]
+          tone: STAGE_TONES[detail.stage] || "muted",
+          testid: "sup-stage",
+          children: STAGE_NAMES[detail.stage] || detail.stage
         }
-      )
+      ),
+      detail.included === false && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Pill, { tone: "warn", testid: "sup-not-included", children: [
+        "\u3014",
+        t("notIncluded"),
+        "\u3015"
+      ] })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
-      t("deptAdmin"),
-      "\uFF1A",
-      detail.dept_admin || "\u2014",
-      " \xB7 ",
-      t("deptHead"),
-      "\uFF1A",
-      detail.dept_head || "\u2014",
-      " \xB7",
-      " ",
-      t("issueLeader"),
-      "\uFF1A",
-      detail.issue_leader || "\u2014",
-      " \xB7 ",
-      t("principal"),
-      "\uFF1A",
-      detail.principal || "\u2014",
-      " \xB7",
-      " ",
-      t("executor"),
-      "\uFF1A",
-      detail.executor || "\u2014",
-      " \xB7 ",
-      t("feedbackFreq"),
-      "\uFF1A",
-      detail.feedback_freq || "\u2014"
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-kv", style: { marginTop: 8 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-kv-k", children: [
+          t("deptAdmin"),
+          "\uFF1A"
+        ] }),
+        detail.dept_admin || "\u2014"
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-kv-k", children: [
+          t("deptHead"),
+          "\uFF1A"
+        ] }),
+        detail.dept_head || "\u2014"
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-kv-k", children: [
+          t("issueLeader"),
+          "\uFF1A"
+        ] }),
+        detail.issue_leader || "\u2014"
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-kv-k", children: [
+          t("principal"),
+          "\uFF1A"
+        ] }),
+        detail.principal || "\u2014"
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-kv-k", children: [
+          t("executor"),
+          "\uFF1A"
+        ] }),
+        detail.executor || "\u2014"
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-kv-k", children: [
+          t("feedbackFreq"),
+          "\uFF1A"
+        ] }),
+        detail.feedback_freq || "\u2014"
+      ] })
     ] }),
-    detail.accept_criteria && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
-      t("acceptCriteria"),
-      "\uFF1A",
+    detail.accept_criteria && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { fontSize: 13 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-kv-k", children: [
+        t("acceptCriteria"),
+        "\uFF1A"
+      ] }),
       detail.accept_criteria
     ] }),
-    (cat?.config?.levels || []).length > 0 && detail.classify && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { "data-testid": "sup-classify", children: cat.config.levels.map((lv, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
+    (cat?.config?.levels || []).length > 0 && detail.classify && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { "data-testid": "sup-classify", style: { display: "flex", gap: 6, flexWrap: "wrap", marginTop: 4 }, children: cat.config.levels.map((lv, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-pill muted", children: [
       lv.name,
       "\uFF1A",
-      detail.classify[i] || "\u2014",
-      i < cat.config.levels.length - 1 ? " \xB7 " : ""
+      detail.classify[i] || "\u2014"
     ] }, i)) }),
-    (cat?.config?.custom_fields || []).length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { "data-testid": "sup-extra", children: cat.config.custom_fields.map((fd) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
+    (cat?.config?.custom_fields || []).length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { "data-testid": "sup-extra", style: { display: "flex", gap: 6, flexWrap: "wrap", marginTop: 4 }, children: cat.config.custom_fields.map((fd) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-pill muted", children: [
       fd.label,
       "\uFF1A",
-      detail.extra?.[fd.key] ?? "\u2014",
-      "\u3000"
+      detail.extra?.[fd.key] ?? "\u2014"
     ] }, fd.key)) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-muted", style: { fontSize: 12, marginTop: 4 }, children: [
       t("created"),
       "\uFF1A",
       detail.created_by,
@@ -42765,29 +42953,29 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
       "div",
       {
         "data-testid": `sup-line-${l.dept_id}`,
-        style: { border: "1px solid var(--border-color,#e1e4e8)", borderRadius: 6, padding: 8, marginBottom: 6 },
+        className: "dws-subcard",
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }, children: [
             /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: l.dept_name || l.dept_id }),
-            l.kind === "assist" && `\uFF08${t("assistDept")}\uFF09`,
-            " \xB7 ",
-            LINE_STATUS_NAMES[l.status] || l.status,
-            l.executor && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-              " \xB7 ",
+            l.kind === "assist" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pill, { tone: "muted", children: t("assistDept") }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pill, { tone: LINE_TONES[l.status] || "muted", children: LINE_STATUS_NAMES[l.status] || l.status }),
+            l.executor && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-muted", style: { fontSize: 12 }, children: [
               t("executor"),
               ":",
               l.executor
             ] })
           ] }),
-          l.accept_criteria && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { fontSize: 12 }, children: [
-            t("acceptCriteria"),
-            "\uFF1A",
+          l.accept_criteria && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { fontSize: 12, marginTop: 4 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-kv-k", children: [
+              t("acceptCriteria"),
+              "\uFF1A"
+            ] }),
             l.accept_criteria
           ] }),
           (l.open_reports || []).map((rp) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
             "div",
             {
-              style: { fontSize: 12 },
+              style: { fontSize: 12, marginTop: 4 },
               "data-testid": `sup-line-rep-${l.dept_id}-${rp.id}`,
               children: [
                 t("currentReport"),
@@ -42795,14 +42983,16 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
                 rp.period_start,
                 " ~ ",
                 rp.period_end,
-                " \xB7",
                 " ",
-                REPORT_STATE_NAMES[rp.status] || rp.status,
-                rp.late && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { color: "#cf222e" }, children: [
-                  "\uFF08",
-                  t("late"),
-                  "\uFF09"
-                ] }),
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+                  Pill,
+                  {
+                    tone: REP_STATE_TONES[rp.status] || "muted",
+                    style: { marginRight: 4 },
+                    children: REPORT_STATE_NAMES[rp.status] || rp.status
+                  }
+                ),
+                rp.late && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pill, { tone: "danger", children: t("late") }),
                 /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
                   StepChain,
                   {
@@ -42828,18 +43018,13 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
             },
             rp.id
           )),
-          !l.open_reports?.length && l.current_report && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { fontSize: 12 }, "data-testid": `sup-line-rep-${l.dept_id}`, children: [
+          !l.open_reports?.length && l.current_report && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { fontSize: 12, marginTop: 4 }, "data-testid": `sup-line-rep-${l.dept_id}`, children: [
             t("currentReport"),
             " ~",
             l.current_report.period_end,
-            " \xB7",
             " ",
-            REPORT_STATE_NAMES[l.current_report.status] || l.current_report.status,
-            l.current_report.late && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { color: "#cf222e" }, children: [
-              "\uFF08",
-              t("late"),
-              "\uFF09"
-            ] })
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pill, { tone: REP_STATE_TONES[l.current_report.status] || "muted", children: REPORT_STATE_NAMES[l.current_report.status] || l.current_report.status }),
+            l.current_report.late && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pill, { tone: "danger", children: t("late") })
           ] }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
             StepChain,
@@ -42852,7 +43037,8 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
           (l.notes || []).map((n, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
             "div",
             {
-              style: { fontSize: 12, color: "var(--fg-muted,#666)" },
+              className: "dws-muted",
+              style: { fontSize: 12 },
               "data-testid": `sup-note-${l.dept_id}-${i}`,
               children: [
                 n.author,
@@ -42891,19 +43077,24 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
       l.dept_id
     )) }),
     (directives.length > 0 || canDirect) && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 8 }, "data-testid": "sup-directives", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { style: { fontSize: 13 }, children: t("directives") }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Section, { children: t("directives") }),
       directives.map((d) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
         "div",
         {
-          style: { fontSize: 12 },
+          className: "dws-info",
           "data-testid": `sup-directive-${d.id}`,
           children: [
-            STEP_ROLE_NAMES[d.role] || d.role,
-            " ",
-            d.author,
-            "\uFF08",
-            String(d.created_at).slice(0, 16),
-            "\uFF09\uFF1A",
+            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("b", { children: [
+              STEP_ROLE_NAMES[d.role] || d.role,
+              " ",
+              d.author
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-muted", children: [
+              "\uFF08",
+              String(d.created_at).slice(0, 16),
+              "\uFF09"
+            ] }),
+            "\uFF1A",
             d.text
           ]
         },
@@ -42929,15 +43120,17 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
         rp.period_start,
         " ~ ",
         rp.period_end,
-        " \xB7",
         " ",
-        REPORT_STATE_NAMES[rp.status] || rp.status,
-        rp.late && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { color: "#cf222e" }, children: [
-          "\uFF08",
-          t("late"),
-          "\uFF09"
-        ] }),
-        rp.held_by && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          Pill,
+          {
+            tone: REP_STATE_TONES[rp.status] || "muted",
+            style: { marginRight: 4 },
+            children: REPORT_STATE_NAMES[rp.status] || rp.status
+          }
+        ),
+        rp.late && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pill, { tone: "danger", children: t("late") }),
+        rp.held_by && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-muted", children: [
           " \xB7 ",
           t("heldBy"),
           "\uFF1A",
@@ -42966,15 +43159,17 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
       rep.period_start,
       " ~ ",
       rep.period_end,
-      " \xB7",
       " ",
-      REPORT_STATE_NAMES[rep.status] || rep.status,
-      rep.late && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { color: "#cf222e" }, children: [
-        "\uFF08",
-        t("late"),
-        "\uFF09"
-      ] }),
-      rep.held_by && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        Pill,
+        {
+          tone: REP_STATE_TONES[rep.status] || "muted",
+          style: { marginRight: 4 },
+          children: REPORT_STATE_NAMES[rep.status] || rep.status
+        }
+      ),
+      rep.late && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pill, { tone: "danger", children: t("late") }),
+      rep.held_by && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-muted", children: [
         " \xB7 ",
         t("heldBy"),
         "\uFF1A",
@@ -42982,18 +43177,15 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
       ] }),
       repReportContent(rep)
     ] }),
-    curComp.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 6 }, "data-testid": "sup-completion", children: [
-      t("completionStage"),
-      "\uFF1A"
-    ] }),
+    curComp.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { marginTop: 6 }, "data-testid": "sup-completion", children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Section, { children: t("completionStage") }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(StepChain, { steps: curComp, t, testid: "sup-completion-steps" }),
-    detail.score && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+    detail.score && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 4 }, children: [
       t("score"),
       "\uFF1A",
-      detail.score
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pill, { tone: "ok", style: { marginLeft: 4 }, children: detail.score })
     ] }),
     changes.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-changes", style: { marginTop: 8 }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: t("changeHistory") }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Section, { children: t("changeHistory") }),
       changes.map((c) => {
         const rej = steps.find(
           (st) => st.stage === "change" && st.report_id === c.id && st.status === "rejected"
@@ -43002,17 +43194,17 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
           "div",
           {
             "data-testid": `sup-change-${c.id}`,
-            style: { fontSize: 12 },
+            className: "dws-todo",
             children: [
-              lineName(c.dept_id),
-              " \xB7",
-              " ",
-              CHANGE_STATE_NAMES[c.status] || c.status,
-              c.new_criteria && ` \xB7 ${t("acceptCriteria")}\u2192${c.new_criteria}`,
-              c.new_deadline && ` \xB7 ${t("deadline")}\u2192${c.new_deadline}`,
-              ` \xB7 ${c.submitted_by}`,
-              c.reason && ` \xB7 ${t("changeReason")}\uFF1A${c.reason}`,
-              rej?.comment && ` \xB7 ${t("rejectReason")}\uFF1A${rej.comment}`
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "dws-code", children: lineName(c.dept_id) }),
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pill, { tone: CHANGE_TONES[c.status] || "muted", children: CHANGE_STATE_NAMES[c.status] || c.status }),
+              /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-todo-text", children: [
+                c.new_criteria && ` \xB7 ${t("acceptCriteria")}\u2192${c.new_criteria}`,
+                c.new_deadline && ` \xB7 ${t("deadline")}\u2192${c.new_deadline}`,
+                ` \xB7 ${c.submitted_by}`,
+                c.reason && ` \xB7 ${t("changeReason")}\uFF1A${c.reason}`,
+                rej?.comment && ` \xB7 ${t("rejectReason")}\uFF1A${rej.comment}`
+              ] })
             ]
           },
           c.id
@@ -43020,46 +43212,51 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
       })
     ] }),
     (detail.checks || []).length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-checks", style: { marginTop: 8 }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: t("checks") }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Section, { children: t("checks") }),
       (detail.checks || []).map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
         "div",
         {
           "data-testid": `sup-check-${c.id}`,
-          style: { fontSize: 12 },
+          className: "dws-todo",
           children: [
-            "\u586B\u62A5#",
-            c.report_id,
-            " \xB7",
-            " ",
-            c.has_issue ? `[${c.category || "?"}] ${c.opinion || ""}` : t("checkOk")
+            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-code", children: [
+              "\u586B\u62A5#",
+              c.report_id
+            ] }),
+            c.has_issue ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-todo-text", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pill, { tone: "danger", style: { marginRight: 6 }, children: c.category || "?" }),
+              c.opinion || ""
+            ] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pill, { tone: "ok", children: t("checkOk") })
           ]
         },
         c.id
       ))
     ] }),
     (detail.assessments || []).length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-assessments", style: { marginTop: 8 }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: t("assessments") }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Section, { children: t("assessments") }),
       (detail.assessments || []).map((a) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
         "div",
         {
           "data-testid": `sup-assessment-${a.id}`,
-          style: { fontSize: 12 },
+          className: "dws-todo",
           children: [
-            a.note,
-            a.file_name ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-              " \xB7 ",
-              /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-                "a",
-                {
-                  href: `${API}/assessments/${a.id}/file`,
-                  "data-testid": `sup-assess-file-${a.id}`,
-                  download: true,
-                  children: a.file_name
-                }
-              )
-            ] }) : "",
-            ` \xB7 ${ASSESS_STATE_NAMES[a.status] || a.status}`,
-            ` \xB7 ${a.created_by}`
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pill, { tone: ASSESS_TONES[a.status] || "muted", children: ASSESS_STATE_NAMES[a.status] || a.status }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-todo-text", children: [
+              a.note,
+              a.file_name ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+                " \xB7 ",
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+                  "a",
+                  {
+                    href: `${API}/assessments/${a.id}/file`,
+                    "data-testid": `sup-assess-file-${a.id}`,
+                    download: true,
+                    children: a.file_name
+                  }
+                )
+              ] }) : "",
+              ` \xB7 ${a.created_by}`
+            ] })
           ]
         },
         a.id
@@ -43067,10 +43264,11 @@ function TaskDetail({ task, me, t, cat, onChanged }) {
     ] }),
     me?.inspector && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SimilarBox, { task: detail, t, onDone: onChanged }),
     me?.inspector && !assessOpen && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-      "button",
+      import_dsh_client_ui_primitives.Button,
       {
-        style: { ...ST.btn, marginTop: 6 },
+        variant: "outline",
         "data-testid": "sup-assess-open",
+        style: { marginTop: 8 },
         onClick: () => setAssessOpen(true),
         children: t("assessGo")
       }
@@ -43181,7 +43379,7 @@ function buildGroupRows(tasks, levels, deptNames, collapsed, t) {
   walk(tasks, 0, []);
   return rows;
 }
-function TaskTable({ tasks, deptNames, me, t, onChanged, cat }) {
+function TaskTable({ tasks, deptNames, me, t, onChanged, cat, today }) {
   const [open, setOpen] = (0, import_react.useState)(null);
   const [collapsed, setCollapsed] = (0, import_react.useState)(/* @__PURE__ */ new Set());
   const shownFields = cat?.config?.columns;
@@ -43202,37 +43400,32 @@ function TaskTable({ tasks, deptNames, me, t, onChanged, cat }) {
       }, {
         id: c.key,
         header: c.label,
-        // 只有 title 自带 cell；其余列不定义——显式
-        // undefined 会盖掉 tanstack 合并的默认
+        // title/status/deadline 有专属 cell；其余列不定义——
+        // 显式 undefined 会盖掉 tanstack 合并的默认
         // renderValue，列里会渲染成列头文字
         ...c.key === "title" && {
           cell: (info) => {
             const tk = info.getValue();
             return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
               tk.title,
-              tk.included === false && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-                "span",
-                {
-                  "data-testid": `sup-notinc-${tk.id}`,
-                  style: {
-                    marginLeft: 6,
-                    fontSize: 11,
-                    color: "#cf222e",
-                    border: "1px solid #cf222e",
-                    borderRadius: 4,
-                    padding: "0 4px"
-                  },
-                  children: t("notIncluded")
-                }
-              )
+              tk.included === false && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { "data-testid": `sup-notinc-${tk.id}`, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pill, { tone: "warn", style: { marginLeft: 6 }, children: t("notIncluded") }) })
             ] });
+          }
+        },
+        ...c.key === "status" && {
+          cell: (info) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pill, { tone: STATUS_TONES[info.getValue()] || "muted", children: info.getValue() })
+        },
+        ...c.key === "deadline" && {
+          cell: (info) => {
+            const v = info.getValue();
+            return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: today && v && v < today ? "dws-late" : "", children: v });
           }
         }
       })),
       // 自定义字段在任务表里也是列，值在 task.extra[key]
       ...customFields.map((f) => col.accessor((r) => r.extra?.[f.key] ?? "", { id: `extra.${f.key}`, header: f.label }))
     ],
-    [deptNames, shownFields, customFields]
+    [deptNames, shownFields, customFields, today]
   );
   const table = useReactTable({ data: tasks, columns, getCoreRowModel: getCoreRowModel() });
   const rowById = new Map(table.getRowModel().rows.map((r) => [r.original.id, r]));
@@ -43246,14 +43439,15 @@ function TaskTable({ tasks, deptNames, me, t, onChanged, cat }) {
     const row = rowById.get(tk.id);
     if (!row) return null;
     return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_react.default.Fragment, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { style: { cursor: "pointer" }, onClick: () => setOpen(open === tk.id ? null : tk.id), "data-testid": `sup-task-${tk.id}`, children: row.getVisibleCells().map((c, ci) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: { ...ST.td, paddingLeft: ci === 0 ? 10 + depth * 16 : ST.td.paddingLeft }, children: flexRender(c.column.columnDef.cell ?? c.column.columnDef.header, c.getContext()) }, c.id)) }),
-      open === tk.id && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { colSpan: nCols, style: { ...ST.td, ...ST.detail }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { className: "dws-row", onClick: () => setOpen(open === tk.id ? null : tk.id), "data-testid": `sup-task-${tk.id}`, children: row.getVisibleCells().map((c, ci) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: ci === 0 ? { paddingLeft: 10 + depth * 16 } : void 0, children: flexRender(c.column.columnDef.cell ?? c.column.columnDef.header, c.getContext()) }, c.id)) }),
+      open === tk.id && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { colSpan: nCols, className: "dws-detail-td", children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
         TaskDetail,
         {
           task: tk,
           me,
           t,
           cat,
+          today,
           onChanged: () => {
             setOpen(tk.id);
             onChanged();
@@ -43268,28 +43462,32 @@ function TaskTable({ tasks, deptNames, me, t, onChanged, cat }) {
     else next.add(key);
     setCollapsed(next);
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("table", { style: ST.table, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("thead", { children: table.getHeaderGroups().map((hg) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: hg.headers.map((h) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th, children: flexRender(h.column.columnDef.header, h.getContext()) }, h.id)) }, hg.id)) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tbody", { children: rows.map((it) => it.kind === "h" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-      "tr",
-      {
-        style: { cursor: "pointer", background: "var(--bg-muted,#f6f8fa)" },
-        onClick: () => toggle(it.key),
-        "data-testid": `sup-group-${it.key}`,
-        children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("td", { colSpan: nCols, style: { ...ST.td, paddingLeft: 10 + it.depth * 16, fontWeight: 600 }, children: [
-          collapsed.has(it.key) ? "\u25B8" : "\u25BE",
-          " ",
-          it.name,
-          "\uFF1A",
-          it.value,
-          "\uFF08",
-          it.count,
-          "\uFF09"
-        ] })
-      },
-      it.key
-    ) : taskRow(it.task, it.depth)) })
-  ] });
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { overflowX: "auto" }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("table", { className: "dws-table", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("thead", { children: table.getHeaderGroups().map((hg) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: hg.headers.map((h) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { children: flexRender(h.column.columnDef.header, h.getContext()) }, h.id)) }, hg.id)) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("tbody", { children: [
+      rows.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { colSpan: nCols, className: "dws-empty", children: t("noTasks") }) }),
+      rows.map((it) => it.kind === "h" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "tr",
+        {
+          className: "dws-group",
+          onClick: () => toggle(it.key),
+          "data-testid": `sup-group-${it.key}`,
+          children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("td", { colSpan: nCols, style: { paddingLeft: 10 + it.depth * 16 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "dws-caret", children: collapsed.has(it.key) ? "\u25B8" : "\u25BE" }),
+            it.name,
+            "\uFF1A",
+            it.value,
+            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-count", style: { marginLeft: 6 }, children: [
+              "\uFF08",
+              it.count,
+              "\uFF09"
+            ] })
+          ] })
+        },
+        it.key
+      ) : taskRow(it.task, it.depth))
+    ] })
+  ] }) });
 }
 function CatFilter({ cat, tasks, deptNames, orgUsers, t, lvF, exF, setLvF, setExF }) {
   const levels = cat.config?.levels || [];
@@ -43298,7 +43496,8 @@ function CatFilter({ cat, tasks, deptNames, orgUsers, t, lvF, exF, setLvF, setEx
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
     "div",
     {
-      style: { display: "flex", flexWrap: "wrap", gap: 6, padding: "0 12px 8px", alignItems: "center" },
+      className: "dws-toolbar",
+      style: { margin: "0 0 8px", padding: 0 },
       "data-testid": "sup-filter",
       children: [
         levels.map((lv, i) => {
@@ -43308,7 +43507,7 @@ function CatFilter({ cat, tasks, deptNames, orgUsers, t, lvF, exF, setLvF, setEx
           return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
             "select",
             {
-              style: { ...ST.input, width: "auto" },
+              className: "dws-in auto",
               value: lvF[i] || "",
               onChange: (e2) => setLvF({ ...lvF, [i]: e2.target.value }),
               "data-testid": `sup-filter-lv${i}`,
@@ -43337,13 +43536,12 @@ function CatFilter({ cat, tasks, deptNames, orgUsers, t, lvF, exF, setLvF, setEx
   );
 }
 function CustomInput({ fd, value, onChange, deptNames, orgUsers, filter: filter2, testid }) {
-  const base2 = { ...ST.input, width: filter2 ? "auto" : "100%" };
   const tid = testid || `sup-f-${fd.key}`;
   if (fd.type === "select") {
     return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
       "select",
       {
-        style: base2,
+        className: "dws-in auto",
         value,
         "data-testid": tid,
         onChange: (e2) => onChange(e2.target.value),
@@ -43359,7 +43557,7 @@ function CustomInput({ fd, value, onChange, deptNames, orgUsers, filter: filter2
     return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
       "select",
       {
-        style: base2,
+        className: "dws-in auto",
         value,
         "data-testid": tid,
         onChange: (e2) => onChange(e2.target.value),
@@ -43374,7 +43572,7 @@ function CustomInput({ fd, value, onChange, deptNames, orgUsers, filter: filter2
     return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
       "select",
       {
-        style: base2,
+        className: "dws-in auto",
         value,
         "data-testid": tid,
         onChange: (e2) => onChange(e2.target.value),
@@ -43389,7 +43587,7 @@ function CustomInput({ fd, value, onChange, deptNames, orgUsers, filter: filter2
   return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
     "input",
     {
-      style: base2,
+      className: `dws-in ${filter2 ? "auto" : ""}`,
       type,
       placeholder: fd.label,
       value,
@@ -43398,7 +43596,7 @@ function CustomInput({ fd, value, onChange, deptNames, orgUsers, filter: filter2
     }
   );
 }
-function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, rate, onChanged }) {
+function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, rate, onChanged, today }) {
   const [folded, setFolded] = (0, import_react.useState)(false);
   const [importOpen, setImportOpen] = (0, import_react.useState)(false);
   const [lvF, setLvF] = (0, import_react.useState)({});
@@ -43419,31 +43617,25 @@ function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, rate, onChanged
     }
     return true;
   });
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: ST.block, "data-testid": `sup-cat-${cat.id}`, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: ST.blockHead, onClick: () => setFolded(!folded), children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: folded ? "\u25B8" : "\u25BE" }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: cat.name }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { color: "var(--fg-muted,#888)", fontWeight: 400 }, children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-card", "data-testid": `sup-cat-${cat.id}`, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-card-head", onClick: () => setFolded(!folded), children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "dws-caret", children: folded ? "\u25B8" : "\u25BE" }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "dws-card-title", children: cat.name }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-count", children: [
         "(",
         filtered.length,
         "/",
         tasks.length,
         ")"
       ] }),
-      rate && rate.total > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
-        "span",
-        {
-          style: { color: "var(--fg-muted,#888)", fontSize: 12, fontWeight: 400 },
-          "data-testid": `sup-rate-${cat.id}`,
-          children: [
-            t("reportRate"),
-            " ",
-            rate.reported,
-            "/",
-            rate.total
-          ]
-        }
-      ),
+      rate && rate.total > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { "data-testid": `sup-rate-${cat.id}`, children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Pill, { tone: "info", children: [
+        t("reportRate"),
+        " ",
+        rate.reported,
+        "/",
+        rate.total
+      ] }) }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { flex: 1 } }),
       me?.inspector && (cat.config?.sources || []).some((x) => x === "sheet" || x === "upload") && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
         import_dsh_client_ui_primitives.Button,
         {
@@ -43462,7 +43654,8 @@ function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, rate, onChanged
           "data-testid": `sup-export-${cat.id}`,
           href: `${API}/export/tasks?category_id=${cat.id}`,
           onClick: (e2) => e2.stopPropagation(),
-          style: { fontSize: 12, alignSelf: "center" },
+          className: "dws-mini",
+          style: { textDecoration: "none" },
           children: t("exportLedger")
         }
       )
@@ -43480,7 +43673,7 @@ function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, rate, onChanged
       }
     ),
     !folded && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { padding: "0 14px" }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
         CatFilter,
         {
           cat,
@@ -43493,7 +43686,7 @@ function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, rate, onChanged
           setLvF,
           setExF
         }
-      ),
+      ) }),
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
         TaskTable,
         {
@@ -43502,7 +43695,8 @@ function CategoryBlock({ cat, tasks, deptNames, orgUsers, me, t, rate, onChanged
           me,
           t,
           cat,
-          onChanged
+          onChanged,
+          today
         }
       )
     ] })
@@ -43620,163 +43814,168 @@ function ImportDrawer({ t, cat, onClose, onDone }) {
     });
     onClose();
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { ...ST.drawer, width: 720 }, "data-testid": "sup-import", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center" }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("h3", { style: { margin: 0 }, children: [
-        isDoc ? t("importDoc") : t("importLedger"),
-        " \xB7 ",
-        cat.name
-      ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "outline", onClick: onClose, children: t("close") })
-    ] }),
-    !imp && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: isDoc ? t("pickDoc") : t("pickXlsx"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-      "input",
-      {
-        type: "file",
-        accept: ".xlsx,.xlsm,.docx,.pdf",
-        "data-testid": "sup-import-file",
-        onChange: upload
-      }
-    ) }),
-    imp && !done && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { fontSize: 12, color: "var(--fg-muted,#666)", margin: "8px 0" }, children: [
-        imp.kind === "doc" ? t("normText") : t("normPreview"),
-        imp.kind !== "doc" && `\uFF08${(imp.normalized || []).length} ${t("sheetCount")}\uFF09`
-      ] }),
-      imp.kind === "doc" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-        "pre",
-        {
-          style: {
-            whiteSpace: "pre-wrap",
-            fontSize: 12,
-            maxHeight: 240,
-            overflowY: "auto",
-            border: "1px solid var(--border-color,#e1e4e8)",
-            borderRadius: 6,
-            padding: 8
-          },
-          "data-testid": "sup-import-text",
-          children: (imp.normalized || {}).text
-        }
-      ),
-      imp.kind !== "doc" && (imp.normalized || []).map((sh, si) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginBottom: 8, fontSize: 12 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: sh.sheet }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { overflowX: "auto" }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("table", { style: ST.table, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("thead", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: sh.headers.map((h, hi) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th, children: h }, hi)) }) }),
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tbody", { children: sh.rows.slice(0, 3).map((r, ri) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: r.map((c, ci) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: ST.td, children: String(c ?? "") }, ci)) }, ri)) })
-        ] }) })
-      ] }, si)),
-      imp.status === "pending" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { margin: "8px 0" }, "data-testid": "sup-import-wait", children: [
-        t("waitAgent"),
-        " ",
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-          import_dsh_client_ui_primitives.Button,
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+    Drawer,
+    {
+      testid: "sup-import",
+      kind: "wide",
+      title: `${isDoc ? t("importDoc") : t("importLedger")} \xB7 ${cat.name}`,
+      onClose,
+      children: [
+        !imp && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: isDoc ? t("pickDoc") : t("pickXlsx"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          "input",
           {
-            variant: "outline",
-            onClick: refresh,
-            "data-testid": "sup-import-refresh",
-            children: t("refresh")
+            type: "file",
+            accept: ".xlsx,.xlsm,.docx,.pdf",
+            className: "dws-in",
+            "data-testid": "sup-import-file",
+            onChange: upload
           }
-        )
-      ] }),
-      imp.status === "candidates" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-        import_dsh_client_ui_primitives.Button,
-        {
-          variant: "outline",
-          onClick: refresh,
-          "data-testid": "sup-import-refresh2",
-          children: t("refresh")
-        }
-      ),
-      cands && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { margin: "12px 0 4px", fontWeight: 600 }, children: t("candidates") }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("table", { style: ST.table, "data-testid": "sup-import-cands", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("thead", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("tr", { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th, children: t("colTitle") }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th, children: t("colDept") }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th, children: t("colAssist") }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th, children: t("colAssign") }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th, children: t("colClassify") }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th, children: t("colDeadline") }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th, children: t("colStatus") }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th, children: t("colPct") }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th, children: t("colNote") }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: ST.th })
-          ] }) }),
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tbody", { children: cands.map((c, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("tr", { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: ST.td, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { value: c.title, onChange: edit(i, "title") }) }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: ST.td, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { value: c.dept_names, onChange: edit(i, "dept_names") }) }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: ST.td, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { value: c.assist_names, onChange: edit(i, "assist_names") }) }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: ST.td, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { value: c.assign_date, onChange: edit(i, "assign_date") }) }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: ST.td, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { value: c.classify, onChange: edit(i, "classify") }) }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: ST.td, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { value: c.deadline, onChange: edit(i, "deadline") }) }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: ST.td, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { value: c.status, onChange: edit(i, "status") }) }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: ST.td, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { value: c.progress_pct, onChange: edit(i, "progress_pct") }) }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: ST.td, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Input, { value: c.progress_note, onChange: edit(i, "progress_note") }) }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: ST.td, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        ) }),
+        imp && !done && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-muted", style: { fontSize: 12, margin: "8px 0" }, children: [
+            imp.kind === "doc" ? t("normText") : t("normPreview"),
+            imp.kind !== "doc" && `\uFF08${(imp.normalized || []).length} ${t("sheetCount")}\uFF09`
+          ] }),
+          imp.kind === "doc" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+            "pre",
+            {
+              style: {
+                whiteSpace: "pre-wrap",
+                fontSize: 12,
+                maxHeight: 240,
+                overflowY: "auto",
+                margin: 0,
+                border: "1px solid var(--border-color,#d0d7de)",
+                borderRadius: 8,
+                padding: 10
+              },
+              "data-testid": "sup-import-text",
+              children: (imp.normalized || {}).text
+            }
+          ),
+          imp.kind !== "doc" && (imp.normalized || []).map((sh, si) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginBottom: 10, fontSize: 12 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: sh.sheet }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { overflowX: "auto" }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("table", { className: "dws-table", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("thead", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: sh.headers.map((h, hi) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { children: h }, hi)) }) }),
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tbody", { children: sh.rows.slice(0, 3).map((r, ri) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: r.map((c, ci) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { children: String(c ?? "") }, ci)) }, ri)) })
+            ] }) })
+          ] }, si)),
+          imp.status === "pending" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { margin: "8px 0" }, "data-testid": "sup-import-wait", children: [
+            t("waitAgent"),
+            " ",
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
               import_dsh_client_ui_primitives.Button,
               {
                 variant: "outline",
-                "data-testid": `sup-import-del-${i}`,
-                onClick: () => setCands(cands.filter((_, j) => j !== i)),
-                children: "\xD7"
+                onClick: refresh,
+                "data-testid": "sup-import-refresh",
+                children: t("refresh")
               }
-            ) })
-          ] }, i)) })
+            )
+          ] }),
+          imp.status === "candidates" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+            import_dsh_client_ui_primitives.Button,
+            {
+              variant: "outline",
+              onClick: refresh,
+              "data-testid": "sup-import-refresh2",
+              children: t("refresh")
+            }
+          ),
+          cands && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Section, { children: t("candidates") }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { overflowX: "auto" }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("table", { className: "dws-table", "data-testid": "sup-import-cands", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("thead", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("tr", { children: [
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { children: t("colTitle") }),
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { children: t("colDept") }),
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { children: t("colAssist") }),
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { children: t("colAssign") }),
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { children: t("colClassify") }),
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { children: t("colDeadline") }),
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { children: t("colStatus") }),
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { children: t("colPct") }),
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { children: t("colNote") }),
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {})
+              ] }) }),
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tbody", { children: cands.map((c, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("tr", { children: [
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { className: "dws-in", value: c.title, onChange: edit(i, "title") }) }),
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { className: "dws-in", value: c.dept_names, onChange: edit(i, "dept_names") }) }),
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { className: "dws-in", value: c.assist_names, onChange: edit(i, "assist_names") }) }),
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { className: "dws-in", value: c.assign_date, onChange: edit(i, "assign_date") }) }),
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { className: "dws-in", value: c.classify, onChange: edit(i, "classify") }) }),
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { className: "dws-in", value: c.deadline, onChange: edit(i, "deadline") }) }),
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { className: "dws-in", value: c.status, onChange: edit(i, "status") }) }),
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { className: "dws-in", value: c.progress_pct, onChange: edit(i, "progress_pct") }) }),
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { className: "dws-in", value: c.progress_note, onChange: edit(i, "progress_note") }) }),
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+                  "button",
+                  {
+                    className: "dws-mini",
+                    "data-testid": `sup-import-del-${i}`,
+                    onClick: () => setCands(cands.filter((_, j) => j !== i)),
+                    children: "\xD7"
+                  }
+                ) })
+              ] }, i)) })
+            ] }) }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 8, marginTop: 10 }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+                import_dsh_client_ui_primitives.Button,
+                {
+                  variant: "outline",
+                  "data-testid": "sup-import-add",
+                  onClick: () => setCands([...cands, {
+                    title: "",
+                    dept_names: "",
+                    assist_names: "",
+                    assign_date: "",
+                    classify: "",
+                    deadline: "",
+                    status: "\u63A8\u8FDB\u4E2D",
+                    progress_pct: "",
+                    progress_note: ""
+                  }]),
+                  children: t("addRow")
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+                import_dsh_client_ui_primitives.Button,
+                {
+                  variant: "primary",
+                  disabled: busy || !cands.length,
+                  "data-testid": "sup-import-confirm",
+                  onClick: confirm,
+                  children: t("confirmImport")
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+                import_dsh_client_ui_primitives.Button,
+                {
+                  variant: "outline",
+                  onClick: discard,
+                  "data-testid": "sup-import-discard",
+                  children: t("discardImport")
+                }
+              )
+            ] })
+          ] })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 8, marginTop: 10 }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-            import_dsh_client_ui_primitives.Button,
-            {
-              variant: "outline",
-              "data-testid": "sup-import-add",
-              onClick: () => setCands([...cands, {
-                title: "",
-                dept_names: "",
-                assist_names: "",
-                assign_date: "",
-                classify: "",
-                deadline: "",
-                status: "\u63A8\u8FDB\u4E2D",
-                progress_pct: "",
-                progress_note: ""
-              }]),
-              children: t("addRow")
-            }
-          ),
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-            import_dsh_client_ui_primitives.Button,
-            {
-              variant: "primary",
-              disabled: busy || !cands.length,
-              "data-testid": "sup-import-confirm",
-              onClick: confirm,
-              children: t("confirmImport")
-            }
-          ),
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-            import_dsh_client_ui_primitives.Button,
-            {
-              variant: "outline",
-              onClick: discard,
-              "data-testid": "sup-import-discard",
-              children: t("discardImport")
-            }
-          )
-        ] })
-      ] })
-    ] }),
-    done && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-import-done", style: { marginTop: 12 }, children: [
-      t("importDone"),
-      done.length,
-      "\uFF1A",
-      done.map((d) => d.code).join("\u3001"),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { marginTop: 10 }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "primary", onClick: () => {
-        onDone();
-      }, children: t("close") }) })
-    ] }),
-    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { "data-testid": "sup-import-err", style: { color: "#cf222e", marginTop: 8 }, children: err })
-  ] });
+        done && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-import-done", style: { marginTop: 12 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-info", children: [
+            t("importDone"),
+            done.length,
+            "\uFF1A",
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "dws-code", children: done.map((d) => d.code).join("\u3001") })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { marginTop: 10 }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "primary", onClick: () => {
+            onDone();
+          }, children: t("close") }) })
+        ] }),
+        err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { "data-testid": "sup-import-err", className: "dws-err", children: err })
+      ]
+    }
+  );
 }
 function applyFilters(tasks, statF, stats, fDept, fStatus) {
   const bounds = stats?.bounds || {};
@@ -43845,6 +44044,7 @@ function ChartsSection({ t, tasks }) {
   const cs = getComputedStyle(document.body);
   const fg = cs.color || "#24292f";
   const mut = cs.getPropertyValue("--fg-muted").trim() || "#888";
+  const acc = cs.getPropertyValue("--accent").trim() || "#2563eb";
   const grid = { left: 40, right: 20, top: 30, bottom: 28 };
   const base2 = { textStyle: { color: fg }, tooltip: { trigger: "axis" } };
   const today = /* @__PURE__ */ new Date();
@@ -43859,19 +44059,20 @@ function ChartsSection({ t, tasks }) {
     dueMap[dayN] = d.task_ids;
   }
   const dayTasks = day ? (dueMap[day] || []).map((id) => tasks.find((x) => x.id === id)).filter(Boolean) : [];
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: ST.block, "data-testid": "sup-charts", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: ST.blockHead, onClick: () => setOpen(!open), children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: open ? "\u25BE" : "\u25B8" }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: t("charts") })
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-card", "data-testid": "sup-charts", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-card-head", onClick: () => setOpen(!open), children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "dws-caret", children: open ? "\u25BE" : "\u25B8" }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "dws-card-title", children: t("charts") })
     ] }),
-    open && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { padding: 12 }, children: [
-      !data && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { children: chartErr || t("loading") }),
-      data && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_jsx_runtime.Fragment, { children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }, children: [
+    open && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { padding: 14 }, children: [
+      !data && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dws-muted", children: chartErr || t("loading") }),
+      data && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-charts", children: [
         /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-chart-dept", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { fontWeight: 600, fontSize: 13 }, children: t("chartDept") }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dws-chart-title", children: t("chartDept") }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)(EChart, { height: 220, option: {
             ...base2,
             grid,
+            color: [acc, "#1a7f37"],
             legend: { textStyle: { color: mut } },
             xAxis: {
               type: "category",
@@ -43879,19 +44080,20 @@ function ChartsSection({ t, tasks }) {
               axisLabel: { color: mut }
             },
             yAxis: [
-              { type: "value", axisLabel: { color: mut } },
-              { type: "value", max: 100, axisLabel: { color: mut, formatter: "{value}%" } }
+              { type: "value", axisLabel: { color: mut }, splitLine: { lineStyle: { color: "rgba(128,128,128,.18)" } } },
+              { type: "value", max: 100, axisLabel: { color: mut, formatter: "{value}%" }, splitLine: { show: false } }
             ],
             series: [
-              { name: t("chartTotal"), type: "bar", data: data.departments.map((d) => d.total) },
-              { name: t("chartRate"), type: "line", yAxisIndex: 1, data: data.departments.map((d) => d.rate) }
+              { name: t("chartTotal"), type: "bar", data: data.departments.map((d) => d.total), itemStyle: { borderRadius: [4, 4, 0, 0] } },
+              { name: t("chartRate"), type: "line", yAxisIndex: 1, data: data.departments.map((d) => d.rate), smooth: true }
             ]
           } })
         ] }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-chart-cat", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { fontWeight: 600, fontSize: 13 }, children: t("chartCat") }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dws-chart-title", children: t("chartCat") }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)(EChart, { height: 220, option: {
             ...base2,
+            color: [acc, "#1a7f37", "#d1880d", "#d1242f", "#8250df", "#0969da", "#bf3989", "#57606a"],
             tooltip: { trigger: "item" },
             series: [{
               type: "pie",
@@ -43902,27 +44104,28 @@ function ChartsSection({ t, tasks }) {
           } })
         ] }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-chart-trend", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { fontWeight: 600, fontSize: 13 }, children: t("chartTrend") }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dws-chart-title", children: t("chartTrend") }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)(EChart, { height: 220, option: {
             ...base2,
             grid,
+            color: [acc, "#1a7f37"],
             legend: { textStyle: { color: mut } },
             xAxis: {
               type: "category",
               data: data.trend.map((w) => w.week.slice(5)),
               axisLabel: { color: mut }
             },
-            yAxis: { type: "value", axisLabel: { color: mut } },
+            yAxis: { type: "value", axisLabel: { color: mut }, splitLine: { lineStyle: { color: "rgba(128,128,128,.18)" } } },
             series: [
-              { name: t("chartDue"), type: "line", data: data.trend.map((w) => w.due) },
-              { name: t("chartDoneOnTime"), type: "line", data: data.trend.map((w) => w.done) }
+              { name: t("chartDue"), type: "line", data: data.trend.map((w) => w.due), smooth: true },
+              { name: t("chartDoneOnTime"), type: "line", data: data.trend.map((w) => w.done), smooth: true }
             ]
           } })
         ] }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-chart-cal", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { fontWeight: 600, fontSize: 13 }, children: t("chartCal") }),
-          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "grid", gridTemplateColumns: "repeat(7,1fr)", gap: 2, fontSize: 12 }, children: [
-            t("calWeekDays").split(",").map((w) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { textAlign: "center", color: "var(--fg-muted,#888)" }, children: w }, w)),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dws-chart-title", children: t("chartCal") }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-cal", children: [
+            t("calWeekDays").split(",").map((w) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dws-cal-h", children: w }, w)),
             Array.from({ length: offset }).map((_, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {}, `e${i}`)),
             Array.from({ length: days }).map((_, i) => {
               const d = i + 1;
@@ -43931,19 +44134,12 @@ function ChartsSection({ t, tasks }) {
                 "div",
                 {
                   "data-testid": `sup-cal-${d}`,
+                  className: `dws-cal-d ${n ? "has" : ""} ${day === d ? "on" : ""}`,
                   onClick: () => n && setDay(day === d ? null : d),
-                  style: {
-                    textAlign: "center",
-                    padding: "3px 0",
-                    borderRadius: 4,
-                    cursor: n ? "pointer" : "default",
-                    background: day === d ? "var(--accent,#0969da)" : n ? "rgba(207,34,46,.12)" : "transparent",
-                    color: day === d ? "#fff" : void 0
-                  },
                   children: [
                     d,
-                    n ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { fontSize: 9, color: day === d ? "#fff" : "#cf222e" }, children: [
-                      " \u25CF",
+                    n ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-cal-n", children: [
+                      "\u25CF",
                       n
                     ] }) : ""
                   ]
@@ -43952,13 +44148,15 @@ function ChartsSection({ t, tasks }) {
               );
             })
           ] }),
-          day && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { marginTop: 6 }, "data-testid": "sup-cal-list", children: dayTasks.map((x) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { fontSize: 12 }, children: [
-            x.code,
-            " ",
-            x.title
-          ] }, x.id)) })
+          day && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 8 }, "data-testid": "sup-cal-list", children: [
+            dayTasks.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dws-empty", children: t("noTasks") }),
+            dayTasks.map((x) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-todo", style: { marginTop: 4 }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "dws-code", children: x.code }),
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: x.title })
+            ] }, x.id))
+          ] })
         ] })
-      ] }) })
+      ] })
     ] })
   ] });
 }
@@ -43967,6 +44165,12 @@ var MR_STATUS = {
   editing: "\u7F16\u8F91\u4E2D",
   submitted: "\u5DF2\u63D0\u4EA4",
   rejected: "\u5DF2\u9000\u56DE"
+};
+var MR_TONES = {
+  draft: "muted",
+  editing: "info",
+  submitted: "ok",
+  rejected: "danger"
 };
 function MReportPanel({ me, t, cats, onOpen }) {
   const [items, setItems] = (0, import_react.useState)(null);
@@ -43986,74 +44190,81 @@ function MReportPanel({ me, t, cats, onOpen }) {
   };
   (0, import_react.useEffect)(load, [me?.inspector]);
   if (!items || !me?.inspector && !items.length) return null;
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-mreports", style: { margin: "8px 0" }, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: t("mreports") }),
-    me?.inspector && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { marginLeft: 8 }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-        "input",
-        {
-          style: { ...ST.input, width: 110 },
-          "data-testid": "sup-mr-month",
-          value: month,
-          onChange: (e2) => setMonth(e2.target.value)
-        }
-      ),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
-        "select",
-        {
-          style: { ...ST.input, width: 140 },
-          "data-testid": "sup-mr-tpl",
-          value: tplId,
-          onChange: (e2) => setTplId(e2.target.value),
-          children: [
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "", children: t("mrTplDefault") }),
-            tpls.filter((tp) => tp.enabled).map((tp) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: tp.id, children: tp.name }, tp.id))
-          ]
-        }
-      ),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-        "button",
-        {
-          style: ST.btn,
-          "data-testid": "sup-mr-issue",
-          onClick: () => api("/mreport/issues", {
-            method: "POST",
-            body: JSON.stringify({
-              month,
-              template_id: tplId ? Number(tplId) : void 0
-            })
-          }).then(load).catch(() => {
-          }),
-          children: t("mrIssue")
-        }
-      ),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-        "button",
-        {
-          style: { ...ST.btn, marginLeft: 6 },
-          "data-testid": "sup-mr-tpl-admin",
-          onClick: () => setTplOpen(true),
-          children: t("mrTplAdmin")
-        }
-      )
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-card", "data-testid": "sup-mreports", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-card-head static", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "dws-card-title", children: t("mreports") }),
+      me?.inspector && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          "input",
+          {
+            className: "dws-in auto",
+            style: { width: 100 },
+            "data-testid": "sup-mr-month",
+            value: month,
+            onChange: (e2) => setMonth(e2.target.value)
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+          "select",
+          {
+            className: "dws-in auto",
+            style: { width: 140 },
+            "data-testid": "sup-mr-tpl",
+            value: tplId,
+            onChange: (e2) => setTplId(e2.target.value),
+            children: [
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "", children: t("mrTplDefault") }),
+              tpls.filter((tp) => tp.enabled).map((tp) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: tp.id, children: tp.name }, tp.id))
+            ]
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          import_dsh_client_ui_primitives.Button,
+          {
+            variant: "outline",
+            "data-testid": "sup-mr-issue",
+            onClick: () => api("/mreport/issues", {
+              method: "POST",
+              body: JSON.stringify({
+                month,
+                template_id: tplId ? Number(tplId) : void 0
+              })
+            }).then(load).catch(() => {
+            }),
+            children: t("mrIssue")
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          import_dsh_client_ui_primitives.Button,
+          {
+            variant: "outline",
+            "data-testid": "sup-mr-tpl-admin",
+            onClick: () => setTplOpen(true),
+            children: t("mrTplAdmin")
+          }
+        )
+      ] })
     ] }),
     items.map((m2) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
       "div",
       {
         "data-testid": `sup-mr-${m2.id}`,
-        style: { fontSize: 12, marginTop: 4 },
+        className: "dws-todo",
+        style: { margin: "0 14px 10px" },
         children: [
-          m2.month,
-          " \xB7 ",
-          m2.dept_name,
-          " \xB7",
-          " ",
-          MR_STATUS[m2.status] || m2.status,
-          m2.editor && `\uFF08${m2.editor} ${t("mrEditing")}\uFF09`,
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "dws-code", children: m2.month }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: m2.dept_name }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pill, { tone: MR_TONES[m2.status] || "muted", children: MR_STATUS[m2.status] || m2.status }),
+          m2.editor && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-muted", style: { fontSize: 12 }, children: [
+            m2.editor,
+            " ",
+            t("mrEditing")
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { flex: 1 } }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
             "button",
             {
-              style: { ...ST.btn, marginLeft: 6, padding: "0 8px" },
+              className: "dws-mini",
               "data-testid": `sup-mr-open-${m2.id}`,
               onClick: () => onOpen(m2.id),
               children: t("mrOpen")
@@ -44130,12 +44341,11 @@ function MRTemplateDrawer({ t, cats, onClose }) {
     ...edit,
     tbls: edit.tbls.map((tb, j) => j === i ? { ...tb, ...patch } : tb)
   });
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: ST.drawer, "data-testid": "sup-mr-tpl-drawer", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", { children: t("mrTplAdmin") }),
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Drawer, { testid: "sup-mr-tpl-drawer", title: t("mrTplAdmin"), onClose, children: [
     !edit && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-      "button",
+      import_dsh_client_ui_primitives.Button,
       {
-        style: ST.btn,
+        variant: "primary",
         "data-testid": "sup-mr-tpl-new",
         onClick: () => startEdit(null),
         children: t("mrTplNew")
@@ -44145,18 +44355,15 @@ function MRTemplateDrawer({ t, cats, onClose }) {
       "div",
       {
         "data-testid": `sup-mr-tpl-${tp.id}`,
-        style: { fontSize: 12, marginTop: 6 },
+        className: "dws-todo",
         children: [
-          tp.name,
-          !tp.enabled && `\uFF08${t("mrTplDisabled")}\uFF09`,
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: tp.name }),
+          !tp.enabled && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pill, { tone: "muted", children: t("mrTplDisabled") }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { flex: 1 } }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
             "button",
             {
-              style: {
-                ...ST.btn,
-                marginLeft: 6,
-                padding: "0 8px"
-              },
+              className: "dws-mini",
               "data-testid": `sup-mr-tpl-edit-${tp.id}`,
               onClick: () => startEdit(tp),
               children: t("edit")
@@ -44165,11 +44372,7 @@ function MRTemplateDrawer({ t, cats, onClose }) {
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
             "button",
             {
-              style: {
-                ...ST.btn,
-                marginLeft: 4,
-                padding: "0 8px"
-              },
+              className: "dws-mini",
               "data-testid": `sup-mr-tpl-toggle-${tp.id}`,
               onClick: () => toggle(tp),
               children: tp.enabled ? t("mrTplDisable") : t("mrTplEnable")
@@ -44178,11 +44381,7 @@ function MRTemplateDrawer({ t, cats, onClose }) {
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
             "button",
             {
-              style: {
-                ...ST.btn,
-                marginLeft: 4,
-                padding: "0 8px"
-              },
+              className: "dws-mini",
               "data-testid": `sup-mr-tpl-del-${tp.id}`,
               onClick: () => del(tp.id),
               children: t("mrTplDel")
@@ -44193,45 +44392,34 @@ function MRTemplateDrawer({ t, cats, onClose }) {
       tp.id
     )),
     edit && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-mr-tpl-form", style: { marginTop: 10 }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: t("mrTplName") }) }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("mrTplName"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
         "input",
         {
-          style: { ...ST.input, width: "100%" },
+          className: "dws-in",
           "data-testid": "sup-mr-tpl-name",
           value: edit.name,
           onChange: (e2) => setEdit(
             { ...edit, name: e2.target.value }
           )
         }
-      ),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { marginTop: 6 }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: t("mrTplSecs") }) }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      ) }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("mrTplSecs"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
         "textarea",
         {
-          style: {
-            ...ST.input,
-            width: "100%",
-            minHeight: 80
-          },
+          className: "dws-in",
+          style: { minHeight: 88 },
           "data-testid": "sup-mr-tpl-secs",
           value: edit.secs,
           onChange: (e2) => setEdit(
             { ...edit, secs: e2.target.value }
           )
         }
-      ),
-      edit.tbls.map((tb, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: {
-        marginTop: 8,
-        padding: 6,
-        border: "1px solid var(--border,#ddd)",
-        borderRadius: 6
-      }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: t("mrTplTable") }) }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      ) }),
+      edit.tbls.map((tb, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-subcard", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("mrTplTable"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
           "input",
           {
-            style: { ...ST.input, width: "100%" },
+            className: "dws-in",
             "data-testid": `sup-mr-tbl-name-${i}`,
             value: tb.name,
             onChange: (e2) => setTbl(
@@ -44239,12 +44427,11 @@ function MRTemplateDrawer({ t, cats, onClose }) {
               { name: e2.target.value }
             )
           }
-        ),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { marginTop: 4 }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: t("mrTplCols") }) }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        ) }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("mrTplCols"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
           "input",
           {
-            style: { ...ST.input, width: "100%" },
+            className: "dws-in",
             "data-testid": `sup-mr-tbl-cols-${i}`,
             value: tb.cols,
             onChange: (e2) => setTbl(
@@ -44252,40 +44439,34 @@ function MRTemplateDrawer({ t, cats, onClose }) {
               { cols: e2.target.value }
             )
           }
-        ),
-        (cats || []).length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 4 }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: t("mrTplCats") }),
-          (cats || []).map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
-            "label",
-            {
-              style: {
-                marginRight: 8,
-                fontSize: 12
-              },
-              children: [
-                /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-                  "input",
-                  {
-                    type: "checkbox",
-                    "data-testid": `sup-mr-tbl-cat-${i}-${c.id}`,
-                    checked: tb.cats.includes(c.id),
-                    onChange: (e2) => setTbl(i, {
-                      cats: e2.target.checked ? [...tb.cats, c.id] : tb.cats.filter(
-                        (x) => x !== c.id
-                      )
-                    })
-                  }
-                ),
-                c.name
-              ]
-            },
-            c.id
-          ))
-        ] }),
+        ) }),
+        (cats || []).length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("mrTplCats"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { children: (cats || []).map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+          "label",
+          {
+            className: `dws-chip ${tb.cats.includes(c.id) ? "on" : ""}`,
+            children: [
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+                "input",
+                {
+                  type: "checkbox",
+                  "data-testid": `sup-mr-tbl-cat-${i}-${c.id}`,
+                  checked: tb.cats.includes(c.id),
+                  onChange: (e2) => setTbl(i, {
+                    cats: e2.target.checked ? [...tb.cats, c.id] : tb.cats.filter(
+                      (x) => x !== c.id
+                    )
+                  })
+                }
+              ),
+              c.name
+            ]
+          },
+          c.id
+        )) }) }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
           "button",
           {
-            style: { ...ST.btn, marginTop: 4 },
+            className: "dws-mini",
             "data-testid": `sup-mr-tbl-rm-${i}`,
             onClick: () => setEdit({
               ...edit,
@@ -44298,10 +44479,11 @@ function MRTemplateDrawer({ t, cats, onClose }) {
         )
       ] }, i)),
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-        "button",
+        import_dsh_client_ui_primitives.Button,
         {
-          style: { ...ST.btn, marginTop: 6 },
+          variant: "outline",
           "data-testid": "sup-mr-tbl-add",
+          style: { marginTop: 6 },
           onClick: () => setEdit({
             ...edit,
             tbls: [
@@ -44312,28 +44494,27 @@ function MRTemplateDrawer({ t, cats, onClose }) {
           children: t("mrTplAddTable")
         }
       ),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 8, display: "flex", gap: 8 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 10, display: "flex", gap: 8 }, children: [
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-          "button",
+          import_dsh_client_ui_primitives.Button,
           {
-            style: ST.btnPrimary,
+            variant: "primary",
             "data-testid": "sup-mr-tpl-save",
             onClick: save,
             children: t("save")
           }
         ),
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-          "button",
+          import_dsh_client_ui_primitives.Button,
           {
-            style: ST.btn,
+            variant: "outline",
             onClick: () => setEdit(null),
             children: t("cancel")
           }
         )
       ] })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { marginTop: 10 }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { style: ST.btn, onClick: onClose, children: t("close") }) }),
-    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12 }, children: err })
+    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dws-err", children: err })
   ] });
 }
 function MReportDrawer({ rid, me, t, onClose }) {
@@ -44350,7 +44531,15 @@ function MReportDrawer({ rid, me, t, onClose }) {
     });
   };
   (0, import_react.useEffect)(load, [rid]);
-  if (!d) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: ST.drawer, children: t("loading") });
+  if (!d) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+    Drawer,
+    {
+      testid: "sup-mr-drawer",
+      title: t("loading"),
+      onClose,
+      children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dws-muted", children: t("loading") })
+    }
+  );
   const mine = me?.inspector || (me?.dept_admin_of || []).includes(d.dept_id) || (me?.dept_head_of || []).includes(d.dept_id);
   const lockedByOther = d.editor && me && d.editor !== me.username;
   const canEdit = mine && d.status !== "submitted" && !lockedByOther;
@@ -44379,155 +44568,151 @@ function MReportDrawer({ rid, me, t, onClose }) {
       body: JSON.stringify({ items: plan })
     }).then(() => setErr(null)).catch((e2) => setErr(e2.message));
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: ST.drawer, "data-testid": "sup-mr-drawer", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("h3", { children: [
-      d.month,
-      " \xB7 ",
-      d.dept_name,
-      " \xB7 ",
-      MR_STATUS[d.status]
-    ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-      "a",
-      {
-        "data-testid": "sup-mr-export",
-        href: exportHref,
-        style: { fontSize: 12 },
-        children: t("exportWord")
-      }
-    ),
-    lockedByOther && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-mr-busy", style: { color: "#cf222e" }, children: [
-      d.editor,
-      " ",
-      t("mrBusy")
-    ] }),
-    canEdit && d.editor !== me?.username && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-      "button",
-      {
-        style: ST.btn,
-        "data-testid": "sup-mr-lock",
-        onClick: lock,
-        children: t("mrEdit")
-      }
-    ),
-    d.editor === me?.username && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-        "button",
-        {
-          style: ST.btn,
-          "data-testid": "sup-mr-save",
-          onClick: save,
-          children: t("mrSave")
-        }
-      ),
-      _uiWorkspace && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-        "button",
-        {
-          style: ST.btn,
-          "data-testid": "sup-mr-agent",
-          onClick: draftByAgent,
-          children: t("draftByAgent")
-        }
-      )
-    ] }),
-    Object.keys(sections).map((sec) => {
-      const first = (d.section_order || [])[0];
-      const v = sections[sec] || "";
-      const body = sec === first && d.stats && v.startsWith(d.stats) ? v.slice(d.stats.length).replace(/^\n+/, "") : v;
-      return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 8 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: sec }),
-        sec === first && d.stats && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-          "div",
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+    Drawer,
+    {
+      testid: "sup-mr-drawer",
+      title: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+        d.month,
+        " \xB7 ",
+        d.dept_name,
+        " ",
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pill, { tone: MR_TONES[d.status] || "muted", children: MR_STATUS[d.status] })
+      ] }),
+      onClose,
+      foot: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+        d.status !== "submitted" && (me?.inspector || (me?.dept_head_of || []).includes(d.dept_id)) && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          import_dsh_client_ui_primitives.Button,
           {
-            "data-testid": "sup-mr-stats",
-            style: {
-              fontSize: 12,
-              color: "var(--fg-muted,#666)",
-              margin: "2px 0"
-            },
-            children: d.stats
+            variant: "primary",
+            "data-testid": "sup-mr-submit",
+            onClick: () => submit("submit"),
+            children: t("mrSubmit")
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-          "textarea",
+        me?.inspector && d.status === "submitted" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          import_dsh_client_ui_primitives.Button,
           {
-            style: {
-              ...ST.input,
-              width: "100%",
-              minHeight: 60
-            },
-            "data-testid": `sup-mr-sec-${sec}`,
-            value: body,
-            readOnly: d.editor !== me?.username,
-            onChange: (e2) => setSections(
-              { ...sections, [sec]: e2.target.value }
-            )
+            variant: "outline",
+            "data-testid": "sup-mr-reject",
+            onClick: () => submit("reject"),
+            children: t("mrReject")
+          }
+        ),
+        mine && d.status !== "submitted" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          import_dsh_client_ui_primitives.Button,
+          {
+            variant: "outline",
+            "data-testid": "sup-mr-plan",
+            onClick: planToTasks,
+            children: t("mrPlan")
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { flex: 1 } }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          "a",
+          {
+            "data-testid": "sup-mr-export",
+            href: exportHref,
+            className: "dws-mini",
+            style: { textDecoration: "none" },
+            children: t("exportWord")
           }
         )
-      ] }, sec);
-    }),
-    tables.map((tb, ti) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 8, overflowX: "auto" }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: tb.name }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("table", { style: { borderCollapse: "collapse", fontSize: 12 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("thead", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: tb.columns.map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { style: {
-          border: "1px solid #ccc",
-          padding: 2
-        }, children: c }, c)) }) }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tbody", { children: tb.rows.map((row, ri) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: tb.columns.map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { style: {
-          border: "1px solid #ccc",
-          padding: 2
-        }, children: c === "\u5DE5\u4F5C\u8FDB\u5C55" && d.editor === me?.username ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-          "input",
+      ] }),
+      children: [
+        lockedByOther && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-mr-busy", className: "dws-err", children: [
+          d.editor,
+          " ",
+          t("mrBusy")
+        ] }),
+        canEdit && d.editor !== me?.username && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          import_dsh_client_ui_primitives.Button,
           {
-            style: ST.input,
-            "data-testid": `sup-mr-cell-${ti}-${ri}`,
-            value: row[c] || "",
-            onChange: (e2) => {
-              const nt = [...tables];
-              nt[ti] = {
-                ...nt[ti],
-                rows: nt[ti].rows.map(
-                  (r, i) => i === ri ? { ...r, [c]: e2.target.value } : r
-                )
-              };
-              setTables(nt);
-            }
+            variant: "outline",
+            "data-testid": "sup-mr-lock",
+            onClick: lock,
+            children: t("mrEdit")
           }
-        ) : row[c] || "" }, c)) }, ri)) })
-      ] })
-    ] }, ti)),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 10, display: "flex", gap: 8 }, children: [
-      d.status !== "submitted" && (me?.inspector || (me?.dept_head_of || []).includes(d.dept_id)) && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-        "button",
-        {
-          style: ST.btnPrimary,
-          "data-testid": "sup-mr-submit",
-          onClick: () => submit("submit"),
-          children: t("mrSubmit")
-        }
-      ),
-      me?.inspector && d.status === "submitted" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-        "button",
-        {
-          style: ST.btn,
-          "data-testid": "sup-mr-reject",
-          onClick: () => submit("reject"),
-          children: t("mrReject")
-        }
-      ),
-      mine && d.status !== "submitted" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-        "button",
-        {
-          style: ST.btn,
-          "data-testid": "sup-mr-plan",
-          onClick: planToTasks,
-          children: t("mrPlan")
-        }
-      ),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { style: ST.btn, onClick: onClose, children: t("close") })
-    ] }),
-    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12 }, children: err })
-  ] });
+        ),
+        d.editor === me?.username && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 8, margin: "0 0 10px" }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+            import_dsh_client_ui_primitives.Button,
+            {
+              variant: "primary",
+              "data-testid": "sup-mr-save",
+              onClick: save,
+              children: t("mrSave")
+            }
+          ),
+          _uiWorkspace && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+            import_dsh_client_ui_primitives.Button,
+            {
+              variant: "outline",
+              "data-testid": "sup-mr-agent",
+              onClick: draftByAgent,
+              children: t("draftByAgent")
+            }
+          )
+        ] }),
+        Object.keys(sections).map((sec) => {
+          const first = (d.section_order || [])[0];
+          const v = sections[sec] || "";
+          const body = sec === first && d.stats && v.startsWith(d.stats) ? v.slice(d.stats.length).replace(/^\n+/, "") : v;
+          return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 8 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dws-lab", style: { fontWeight: 600, color: "inherit" }, children: sec }),
+            sec === first && d.stats && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+              "div",
+              {
+                "data-testid": "sup-mr-stats",
+                className: "dws-muted",
+                style: { fontSize: 12, margin: "2px 0" },
+                children: d.stats
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+              "textarea",
+              {
+                className: "dws-in",
+                style: { minHeight: 72 },
+                "data-testid": `sup-mr-sec-${sec}`,
+                value: body,
+                readOnly: d.editor !== me?.username,
+                onChange: (e2) => setSections(
+                  { ...sections, [sec]: e2.target.value }
+                )
+              }
+            )
+          ] }, sec);
+        }),
+        tables.map((tb, ti) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 8, overflowX: "auto" }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dws-lab", style: { fontWeight: 600, color: "inherit" }, children: tb.name }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("table", { className: "dws-table", style: { fontSize: 12 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("thead", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: tb.columns.map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { children: c }, c)) }) }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tbody", { children: tb.rows.map((row, ri) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: tb.columns.map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { children: c === "\u5DE5\u4F5C\u8FDB\u5C55" && d.editor === me?.username ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+              "input",
+              {
+                className: "dws-in",
+                "data-testid": `sup-mr-cell-${ti}-${ri}`,
+                value: row[c] || "",
+                onChange: (e2) => {
+                  const nt = [...tables];
+                  nt[ti] = {
+                    ...nt[ti],
+                    rows: nt[ti].rows.map(
+                      (r, i) => i === ri ? { ...r, [c]: e2.target.value } : r
+                    )
+                  };
+                  setTables(nt);
+                }
+              }
+            ) : row[c] || "" }, c)) }, ri)) })
+          ] })
+        ] }, ti)),
+        err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dws-err", children: err })
+      ]
+    }
+  );
 }
 function Panel({ t }) {
   const [cats, setCats] = (0, import_react.useState)(null);
@@ -44563,19 +44748,7 @@ function Panel({ t }) {
   };
   (0, import_react.useEffect)(load, []);
   (0, import_react.useEffect)(() => {
-    fetch("api/dsh-web-supervision/org", { credentials: "same-origin" }).then((r) => r.ok ? r.json() : null).then((b) => {
-      if (!b) return;
-      setDeptNames(Object.fromEntries((b.departments || []).map((d) => [d.id, d.name])));
-      const users = /* @__PURE__ */ new Set();
-      for (const d of b.departments || []) {
-        for (const u of d.members || []) users.add(u);
-        for (const u of Object.values(d.roles || {})) if (u) users.add(u);
-      }
-      if (b.principal) users.add(b.principal);
-      for (const u of b.inspectors || []) users.add(u);
-      setOrgUsers([...users].sort());
-    }).catch(() => {
-    });
+    fetchOrg(setDeptNames, setOrgUsers);
   }, [tasks]);
   if (login) {
     return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { padding: 16 }, "data-testid": "sup-panel", children: [
@@ -44584,116 +44757,116 @@ function Panel({ t }) {
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("a", { href: `${login}?next=${encodeURIComponent(location.pathname)}`, "data-testid": "sup-login", children: t("loginPlatform") })
     ] });
   }
-  if (!cats || !tasks) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { padding: 16 }, children: t("loading") });
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { padding: 16 }, "data-testid": "sup-panel", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", justifyContent: "space-between", marginBottom: 12 }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", { style: { margin: 0 }, children: t("panel") }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 8 }, children: [
+  if (!cats || !tasks) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dws-muted", style: { padding: 16 }, children: t("loading") });
+  const today = stats?.bounds?.today || "";
+  const myRole = me ? me.inspector ? t("meRoleInsp") : (me.dept_admin_of || []).length ? t("meRoleDept") : (me.dept_head_of || []).length ? t("meRoleHead") : t("meRoleMember") : "";
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-root", style: { padding: 16 }, "data-testid": "sup-panel", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-pagehead", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-title", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+          "svg",
+          {
+            "aria-hidden": "true",
+            width: "22",
+            height: "22",
+            viewBox: "0 0 16 16",
+            fill: "none",
+            style: { color: "var(--accent,#2563eb)", flexShrink: 0 },
+            children: [
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("rect", { x: "2.5", y: "1.5", width: "11", height: "13", rx: "2", stroke: "currentColor", strokeWidth: "1.2" }),
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: "M5 6.5h6M5 9.5h4", stroke: "currentColor", strokeWidth: "1.2", strokeLinecap: "round" })
+            ]
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", { children: t("panel") }),
+          me && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-sub", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "dws-code", children: me.username }),
+            myRole
+          ] })
+        ] })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-actions", children: [
         me?.inspector && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "outline", onClick: () => setCatAdmin(true), "data-testid": "sup-cat-admin-btn", children: t("catAdmin") }),
         (me?.inspector || me?.dept_admin_of?.length > 0 && cats.some((c) => c.enabled && (c.config?.sources || []).includes("dept"))) && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "primary", onClick: () => setDrawer(true), "data-testid": "sup-create", children: me?.inspector ? t("createTask") : t("declareTask") })
       ] })
     ] }),
-    stats && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-      "div",
+    stats && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dws-stats", "data-testid": "sup-stats", children: [
+      ["active", t("stActive"), stats.counts.active, ""],
+      ["due", t("stDue"), `${stats.counts.due_week}/${stats.counts.due_month}`, ""],
+      ["overdue", t("stOverdue"), stats.counts.overdue, "bad"],
+      [
+        "duer",
+        t("stDueReport"),
+        `${stats.counts.due_reported ?? 0}/${stats.counts.due}`,
+        ""
+      ],
+      ["todo", t("stTodo"), stats.counts.todo, "warn"],
+      ["read", t("stRead"), stats.counts.read, ""]
+    ].map(([k, label, n, tone]) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+      "button",
       {
-        style: { display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap" },
-        "data-testid": "sup-stats",
+        type: "button",
+        "data-testid": `sup-stat-${k}`,
+        onClick: () => setStatF(statF === k ? null : k),
+        className: `dws-stat ${statF === k ? "on" : ""}`,
         children: [
-          ["active", t("stActive"), stats.counts.active],
-          ["due", t("stDue"), `${stats.counts.due_week}/${stats.counts.due_month}`],
-          ["overdue", t("stOverdue"), stats.counts.overdue],
-          [
-            "duer",
-            t("stDueReport"),
-            `${stats.counts.due_reported ?? 0}/${stats.counts.due}`
-          ],
-          ["todo", t("stTodo"), stats.counts.todo],
-          ["read", t("stRead"), stats.counts.read]
-        ].map(([k, label, n]) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
-          "button",
-          {
-            type: "button",
-            "data-testid": `sup-stat-${k}`,
-            onClick: () => setStatF(statF === k ? null : k),
-            style: {
-              ...ST.btn,
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              minWidth: 72,
-              padding: "6px 12px",
-              borderColor: statF === k ? "var(--accent,#0969da)" : void 0,
-              fontWeight: statF === k ? 700 : 400
-            },
-            children: [
-              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { fontSize: 18 }, children: n }),
-              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { fontSize: 11, color: "var(--fg-muted,#666)" }, children: label })
-            ]
-          },
-          k
-        ))
-      }
-    ),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
-      "div",
-      {
-        style: { display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap" },
-        "data-testid": "sup-filters",
-        children: [
-          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
-            "select",
-            {
-              style: ST.input2,
-              "data-testid": "sup-f-cat",
-              value: fCat,
-              onChange: (e2) => setFCat(e2.target.value),
-              children: [
-                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "", children: t("allCats") }),
-                cats.map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: c.id, children: c.name }, c.id))
-              ]
-            }
-          ),
-          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
-            "select",
-            {
-              style: ST.input2,
-              "data-testid": "sup-f-dept",
-              value: fDept,
-              onChange: (e2) => setFDept(e2.target.value),
-              children: [
-                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "", children: t("allDepts") }),
-                Object.entries(deptNames).map(([id, n]) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: id, children: n }, id))
-              ]
-            }
-          ),
-          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
-            "select",
-            {
-              style: ST.input2,
-              "data-testid": "sup-f-status",
-              value: fStatus,
-              onChange: (e2) => setFStatus(e2.target.value),
-              children: [
-                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "", children: t("allStatus") }),
-                Object.entries(STAGE_NAMES).map(([k, v]) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: k, children: v }, k))
-              ]
-            }
-          )
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `dws-stat-num ${tone}`, children: n }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "dws-stat-label", children: label })
         ]
-      }
-    ),
-    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-      "div",
-      {
-        "data-testid": "sup-batch-err",
-        style: {
-          color: "#cf222e",
-          fontSize: 12,
-          marginBottom: 8
-        },
-        children: err
-      }
-    ),
+      },
+      k
+    )) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-toolbar", "data-testid": "sup-filters", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+        "select",
+        {
+          className: "dws-in auto",
+          "data-testid": "sup-f-cat",
+          value: fCat,
+          onChange: (e2) => setFCat(e2.target.value),
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "", children: t("allCats") }),
+            cats.map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: c.id, children: c.name }, c.id))
+          ]
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+        "select",
+        {
+          className: "dws-in auto",
+          "data-testid": "sup-f-dept",
+          value: fDept,
+          onChange: (e2) => setFDept(e2.target.value),
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "", children: t("allDepts") }),
+            Object.entries(deptNames).map(([id, n]) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: id, children: n }, id))
+          ]
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+        "select",
+        {
+          className: "dws-in auto",
+          "data-testid": "sup-f-status",
+          value: fStatus,
+          onChange: (e2) => setFStatus(e2.target.value),
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "", children: t("allStatus") }),
+            Object.entries(STAGE_NAMES).map(([k, v]) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: k, children: v }, k))
+          ]
+        }
+      ),
+      statF && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        "button",
+        {
+          className: "dws-mini",
+          onClick: () => setStatF(null),
+          children: t("clearFilter")
+        }
+      )
+    ] }),
+    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { "data-testid": "sup-batch-err", className: "dws-err", children: err }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(MReportPanel, { me, t, cats, onOpen: setMrOpen }),
     mrOpen && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
       MReportDrawer,
@@ -44704,22 +44877,18 @@ function Panel({ t }) {
         onClose: () => setMrOpen(null)
       }
     ),
-    me?.inspector && attention && attention.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-attention", style: {
-      margin: "8px 0",
-      padding: 8,
-      borderRadius: 6,
-      background: "rgba(207,34,46,.06)"
-    }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: t("attention") }),
+    me?.inspector && attention && attention.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-attention", className: "dws-attn", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-attn-title", children: [
+        "\u26A0 ",
+        t("attention")
+      ] }),
       attention.map((a) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
         "div",
         {
-          style: { fontSize: 12, marginTop: 4 },
+          className: "dws-attn-item",
           "data-testid": `sup-attn-${a.id}`,
           children: [
-            "[",
-            a.category,
-            "] ",
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "dws-code", style: { marginRight: 6 }, children: a.category }),
             a.title,
             " \xB7 ",
             a.period_end,
@@ -44729,86 +44898,100 @@ function Panel({ t }) {
         a.id
       ))
     ] }),
-    todos && todos.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: ST.todo, "data-testid": "sup-todos", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: t("myTodos") }),
-      picked.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
-        import_dsh_client_ui_primitives.Button,
-        {
-          variant: "primary",
-          "data-testid": "sup-batch-approve",
-          onClick: async () => {
-            const failed = [];
-            for (const id of picked) {
-              try {
-                await api(`/steps/${id}`, {
-                  method: "POST",
-                  body: JSON.stringify({ action: "approve" })
-                });
-              } catch (e2) {
-                failed.push(`${id}: ${e2.message}`);
-              }
-            }
-            if (failed.length) setErr(
-              `${t("batchFailed")} ${failed.join("\uFF1B")}`
-            );
-            else setErr(null);
-            load();
-          },
-          children: [
-            t("batchApprove"),
-            "\uFF08",
-            picked.length,
-            "\uFF09"
-          ]
-        }
-      ),
-      todos.map((td, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": `sup-todo-${td.kind}-${td.report_id || td.step_id || td.task_id}`, children: [
-        td.step_id && td.kind !== "read" && !td.score_required && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-          "input",
-          {
-            type: "checkbox",
-            "data-testid": `sup-todo-check-${td.step_id}`,
-            checked: picked.includes(td.step_id),
-            onChange: () => setPicked(
-              picked.includes(td.step_id) ? picked.filter((x) => x !== td.step_id) : [...picked, td.step_id]
-            )
-          }
-        ),
-        "[",
-        {
-          directive: t("todoDirective"),
-          accept_fill: t("todoFill"),
-          accept_approve: t("todoApprove"),
-          report_fill: t("todoReport"),
-          report_approve: t("todoApprove"),
-          completion_approve: t("todoApprove"),
-          change_approve: t("todoApprove"),
-          read: t("todoRead")
-        }[td.kind] || td.kind,
-        "]",
-        td.kind === "directive" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+    todos && todos.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-card", "data-testid": "sup-todos", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-card-head static", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "dws-card-title", children: t("myTodos") }),
+        picked.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
           import_dsh_client_ui_primitives.Button,
           {
-            variant: "outline",
-            "data-testid": `sup-ack-${td.directive_id}`,
-            onClick: () => api(
-              `/directives/${td.directive_id}/ack`,
-              { method: "POST" }
-            ).then(load),
-            children: t("ack")
+            variant: "primary",
+            "data-testid": "sup-batch-approve",
+            onClick: async () => {
+              const failed = [];
+              for (const id of picked) {
+                try {
+                  await api(`/steps/${id}`, {
+                    method: "POST",
+                    body: JSON.stringify({ action: "approve" })
+                  });
+                } catch (e2) {
+                  failed.push(`${id}: ${e2.message}`);
+                }
+              }
+              if (failed.length) setErr(
+                `${t("batchFailed")} ${failed.join("\uFF1B")}`
+              );
+              else setErr(null);
+              load();
+            },
+            children: [
+              t("batchApprove"),
+              "\uFF08",
+              picked.length,
+              "\uFF09"
+            ]
           }
-        ),
-        " ",
-        td.code,
-        " ",
-        td.title,
-        td.role ? `\uFF08${STEP_ROLE_NAMES[td.role] || td.role}\uFF09` : "",
-        td.period_end ? ` \xB7 ${t("due")} ${td.period_end}` : "",
-        td.late ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { color: "#cf222e" }, children: [
-          " \xB7 ",
-          t("late")
-        ] }) : null
-      ] }, i))
+        )
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { padding: "0 14px 12px" }, children: todos.map((td, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+        "div",
+        {
+          className: "dws-todo",
+          "data-testid": `sup-todo-${td.kind}-${td.report_id || td.step_id || td.task_id}`,
+          children: [
+            td.step_id && td.kind !== "read" && !td.score_required && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+              "input",
+              {
+                type: "checkbox",
+                "data-testid": `sup-todo-check-${td.step_id}`,
+                checked: picked.includes(td.step_id),
+                onChange: () => setPicked(
+                  picked.includes(td.step_id) ? picked.filter((x) => x !== td.step_id) : [...picked, td.step_id]
+                )
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pill, { tone: TODO_TONES[td.kind] || "muted", children: {
+              directive: t("todoDirective"),
+              accept_fill: t("todoFill"),
+              accept_approve: t("todoApprove"),
+              report_fill: t("todoReport"),
+              report_approve: t("todoApprove"),
+              completion_approve: t("todoApprove"),
+              change_approve: t("todoApprove"),
+              read: t("todoRead")
+            }[td.kind] || td.kind }),
+            td.kind === "directive" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+              import_dsh_client_ui_primitives.Button,
+              {
+                variant: "outline",
+                "data-testid": `sup-ack-${td.directive_id}`,
+                onClick: () => api(
+                  `/directives/${td.directive_id}/ack`,
+                  { method: "POST" }
+                ).then(load),
+                children: t("ack")
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-todo-text", children: [
+              td.code,
+              " ",
+              td.title,
+              td.role ? `\uFF08${STEP_ROLE_NAMES[td.role] || td.role}\uFF09` : "",
+              td.period_end ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-muted", children: [
+                " \xB7 ",
+                t("due"),
+                " ",
+                td.period_end
+              ] }) : "",
+              td.late && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-late", children: [
+                " \xB7 ",
+                t("late")
+              ] })
+            ] })
+          ]
+        },
+        i
+      )) })
     ] }),
     cats.filter((c) => !fCat || String(c.id) === fCat).map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
       CategoryBlock,
@@ -44826,6 +45009,7 @@ function Panel({ t }) {
           fStatus
         ),
         rate: stats?.rates?.[c.id],
+        today,
         onChanged: load
       },
       c.id
@@ -44871,11 +45055,12 @@ function StepsEditor({ steps, onChange, t }) {
   };
   const setField = (i, k, v) => onChange(steps.map((s, x) => x === i ? { ...s, [k]: v } : s));
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-steps-editor", children: [
-    steps.map((s, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 4, marginBottom: 4 }, children: [
+    steps.map((s, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-todo", style: { cursor: "default" }, children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
         "select",
         {
-          style: { ...ST.input, width: 130 },
+          className: "dws-in auto",
+          style: { width: 130 },
           value: s.role,
           onChange: (e2) => setField(i, "role", e2.target.value),
           children: Object.entries(STEP_ROLE_NAMES).map(([k, v]) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: k, children: v }, k))
@@ -44884,7 +45069,8 @@ function StepsEditor({ steps, onChange, t }) {
       /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
         "select",
         {
-          style: { ...ST.input, width: 80 },
+          className: "dws-in auto",
+          style: { width: 90 },
           value: s.kind || "approve",
           onChange: (e2) => setField(i, "kind", e2.target.value),
           children: [
@@ -44893,21 +45079,22 @@ function StepsEditor({ steps, onChange, t }) {
           ]
         }
       ),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { style: ST.btn, onClick: () => move(i, -1), children: "\u2191" }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { style: ST.btn, onClick: () => move(i, 1), children: "\u2193" }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { flex: 1 } }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "dws-mini", onClick: () => move(i, -1), children: "\u2191" }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "dws-mini", onClick: () => move(i, 1), children: "\u2193" }),
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
         "button",
         {
-          style: ST.btn,
+          className: "dws-mini",
           onClick: () => onChange(steps.filter((_, x) => x !== i)),
           children: "\u2715"
         }
       )
     ] }, i)),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-      "button",
+      import_dsh_client_ui_primitives.Button,
       {
-        style: ST.btn,
+        variant: "outline",
         "data-testid": "sup-add-step",
         onClick: () => onChange([...steps, { role: "dept_head", kind: "approve" }]),
         children: t("addStep")
@@ -44919,12 +45106,13 @@ function PeriodsEditor({ periods, onChange, t }) {
   const setP = (i, k, v) => onChange(periods.map((p, x) => x === i ? { ...p, [k]: v } : p));
   const num = (v) => v === "" ? 1 : Math.max(1, Math.min(31, Number(v) || 1));
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-periods-editor", children: [
-    periods.map((p, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { border: "1px solid var(--border-color,#e1e4e8)", borderRadius: 6, padding: 8, marginBottom: 8 }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 4, marginBottom: 6, alignItems: "center" }, children: [
+    periods.map((p, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-subcard", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 6, marginBottom: 6, alignItems: "center", flexWrap: "wrap" }, children: [
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
           "select",
           {
-            style: { ...ST.input, width: 70 },
+            className: "dws-in auto",
+            style: { width: 70 },
             value: p.period,
             onChange: (e2) => setP(i, "period", e2.target.value),
             children: Object.entries(PERIOD_NAMES).map(([k, v]) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: k, children: v }, k))
@@ -44936,7 +45124,8 @@ function PeriodsEditor({ periods, onChange, t }) {
             "input",
             {
               type: "number",
-              style: { ...ST.input, width: 56, display: "inline-block", marginLeft: 4 },
+              className: "dws-in auto",
+              style: { width: 56, marginLeft: 4 },
               value: p.gen_day,
               onChange: (e2) => setP(i, "gen_day", num(e2.target.value))
             }
@@ -44948,16 +45137,18 @@ function PeriodsEditor({ periods, onChange, t }) {
             "input",
             {
               type: "number",
-              style: { ...ST.input, width: 56, display: "inline-block", marginLeft: 4 },
+              className: "dws-in auto",
+              style: { width: 56, marginLeft: 4 },
               value: p.due_day,
               onChange: (e2) => setP(i, "due_day", num(e2.target.value))
             }
           )
         ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { flex: 1 } }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
           "button",
           {
-            style: ST.btn,
+            className: "dws-mini",
             onClick: () => onChange(periods.filter((_, x) => x !== i)),
             children: "\u2715"
           }
@@ -44973,9 +45164,9 @@ function PeriodsEditor({ periods, onChange, t }) {
       )
     ] }, i)),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-      "button",
+      import_dsh_client_ui_primitives.Button,
       {
-        style: ST.btn,
+        variant: "outline",
         "data-testid": "sup-add-period",
         onClick: () => onChange([...periods, {
           period: "weekly",
@@ -44991,15 +45182,15 @@ function PeriodsEditor({ periods, onChange, t }) {
 function LevelsEditor({ levels, onChange, t }) {
   const setLv = (i, k, v) => onChange(levels.map((lv, x) => x === i ? { ...lv, [k]: v } : lv));
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-levels-editor", children: [
-    levels.map((lv, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 4, marginBottom: 4, alignItems: "center" }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { fontSize: 12, color: "var(--fg-muted,#666)" }, children: [
+    levels.map((lv, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-todo", style: { cursor: "default" }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dws-muted", style: { fontSize: 12 }, children: [
         i + 1,
         "."
       ] }),
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
         "input",
         {
-          style: ST.input,
+          className: "dws-in",
           value: lv.name || "",
           placeholder: t("levelNamePh"),
           "data-testid": `sup-lv-name-${i}`,
@@ -45009,7 +45200,8 @@ function LevelsEditor({ levels, onChange, t }) {
       /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
         "select",
         {
-          style: { ...ST.input, width: 130 },
+          className: "dws-in auto",
+          style: { width: 130 },
           value: lv.field || "",
           "data-testid": `sup-lv-field-${i}`,
           onChange: (e2) => setLv(i, "field", e2.target.value || void 0),
@@ -45022,16 +45214,16 @@ function LevelsEditor({ levels, onChange, t }) {
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
         "button",
         {
-          style: ST.btn,
+          className: "dws-mini",
           onClick: () => onChange(levels.filter((_, x) => x !== i)),
           children: "\u2715"
         }
       )
     ] }, i)),
     levels.length < 3 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-      "button",
+      import_dsh_client_ui_primitives.Button,
       {
-        style: ST.btn,
+        variant: "outline",
         "data-testid": "sup-add-level",
         onClick: () => onChange([...levels, { name: "" }]),
         children: t("addLevel")
@@ -45048,12 +45240,13 @@ function CustomFieldsEditor({ fields, onChange, t }) {
   };
   const setF = (i, k, v) => onChange(fields.map((f, x) => x === i ? { ...f, [k]: v } : f));
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-testid": "sup-cf-editor", children: [
-    fields.map((f, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { border: "1px solid var(--border-color,#e1e4e8)", borderRadius: 6, padding: 6, marginBottom: 6 }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 4, marginBottom: 4, alignItems: "center" }, children: [
+    fields.map((f, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dws-subcard", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 6, marginBottom: 6, alignItems: "center", flexWrap: "wrap" }, children: [
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
           "input",
           {
-            style: { ...ST.input, width: 100 },
+            className: "dws-in auto",
+            style: { width: 100 },
             value: f.key,
             placeholder: "key",
             "data-testid": `sup-cf-key-${i}`,
@@ -45063,7 +45256,8 @@ function CustomFieldsEditor({ fields, onChange, t }) {
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
           "input",
           {
-            style: ST.input,
+            className: "dws-in",
+            style: { flex: 1, minWidth: 120 },
             value: f.label,
             placeholder: t("cfLabelPh"),
             "data-testid": `sup-cf-label-${i}`,
@@ -45073,7 +45267,8 @@ function CustomFieldsEditor({ fields, onChange, t }) {
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
           "select",
           {
-            style: { ...ST.input, width: 80 },
+            className: "dws-in auto",
+            style: { width: 90 },
             value: f.type,
             "data-testid": `sup-cf-type-${i}`,
             onChange: (e2) => setF(i, "type", e2.target.value),
@@ -45095,7 +45290,7 @@ function CustomFieldsEditor({ fields, onChange, t }) {
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
           "button",
           {
-            style: ST.btn,
+            className: "dws-mini",
             onClick: () => onChange(fields.filter((_, x) => x !== i)),
             children: "\u2715"
           }
@@ -45104,7 +45299,7 @@ function CustomFieldsEditor({ fields, onChange, t }) {
       f.type === "select" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
         "input",
         {
-          style: ST.input,
+          className: "dws-in",
           placeholder: t("cfOptionsPh"),
           value: (f.options || []).join("\uFF0C"),
           "data-testid": `sup-cf-opts-${i}`,
@@ -45117,9 +45312,9 @@ function CustomFieldsEditor({ fields, onChange, t }) {
       )
     ] }, i)),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-      "button",
+      import_dsh_client_ui_primitives.Button,
       {
-        style: ST.btn,
+        variant: "outline",
         "data-testid": "sup-add-cf",
         onClick: () => onChange([
           ...fields,
@@ -45205,7 +45400,7 @@ function CatForm({ cat, t, onClose, onSaved }) {
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("catName"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
       "input",
       {
-        style: ST.input,
+        className: "dws-in",
         value: form.name,
         "data-testid": "sup-cat-name",
         onChange: (e2) => setForm({ ...form, name: e2.target.value })
@@ -45214,7 +45409,7 @@ function CatForm({ cat, t, onClose, onSaved }) {
     isNew && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("catCode"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
       "input",
       {
-        style: ST.input,
+        className: "dws-in",
         value: form.code,
         "data-testid": "sup-cat-code",
         placeholder: "\u5982 ZJH",
@@ -45234,7 +45429,7 @@ function CatForm({ cat, t, onClose, onSaved }) {
       " ",
       t("catEnabled")
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("showFields"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { "data-testid": "sup-cat-columns", children: BUILTIN_FIELDS.map((f) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { style: { display: "inline-block", marginRight: 10, fontSize: 12 }, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("showFields"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { "data-testid": "sup-cat-columns", children: BUILTIN_FIELDS.map((f) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { className: `dws-chip ${form.columns.includes(f) ? "on" : ""}`, children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
         "input",
         {
@@ -45244,10 +45439,9 @@ function CatForm({ cat, t, onClose, onSaved }) {
           onChange: () => setForm({ ...form, columns: toggle(form.columns, f) })
         }
       ),
-      " ",
       f
     ] }, f)) }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("requiredFields"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { "data-testid": "sup-cat-required", children: form.columns.map((f) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { style: { display: "inline-block", marginRight: 10, fontSize: 12 }, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("requiredFields"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { "data-testid": "sup-cat-required", children: form.columns.map((f) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { className: `dws-chip ${form.required.includes(f) ? "on" : ""}`, children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
         "input",
         {
@@ -45256,10 +45450,9 @@ function CatForm({ cat, t, onClose, onSaved }) {
           onChange: () => setForm({ ...form, required: toggle(form.required, f) })
         }
       ),
-      " ",
       f
     ] }, f)) }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("sources"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { "data-testid": "sup-cat-sources", children: Object.entries(SOURCE_NAMES).map(([k, v]) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { style: { display: "inline-block", marginRight: 10, fontSize: 12 }, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("sources"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { "data-testid": "sup-cat-sources", children: Object.entries(SOURCE_NAMES).map(([k, v]) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { className: `dws-chip ${form.sources.includes(k) ? "on" : ""}`, children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
         "input",
         {
@@ -45268,7 +45461,6 @@ function CatForm({ cat, t, onClose, onSaved }) {
           onChange: () => setForm({ ...form, sources: toggle(form.sources, k) })
         }
       ),
-      " ",
       v
     ] }, k)) }) }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Field, { label: t("levelsCfg"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
@@ -45319,73 +45511,80 @@ function CatForm({ cat, t, onClose, onSaved }) {
       " ",
       t("scoreOn")
     ] }),
-    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "#cf222e", fontSize: 12, marginBottom: 8 }, children: err }),
+    err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dws-err", children: err }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 8 }, children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-        "button",
+        import_dsh_client_ui_primitives.Button,
         {
-          style: ST.btnPrimary,
+          variant: "primary",
           disabled: busy,
           onClick: save,
           "data-testid": "sup-cat-save",
           children: t("save")
         }
       ),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { style: ST.btn, onClick: onClose, children: t("cancel") })
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "outline", onClick: onClose, children: t("cancel") })
     ] })
   ] });
 }
 function CatAdmin({ cats, t, onClose, onSaved }) {
   const [editing, setEditing] = (0, import_react.useState)(void 0);
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { ...ST.drawer, width: 460 }, "data-testid": "sup-cat-admin", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", { style: { marginTop: 0 }, children: t("catAdmin") }),
-    editing === void 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-      cats.map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
-        "div",
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+    Drawer,
+    {
+      testid: "sup-cat-admin",
+      kind: "mid",
+      title: t("catAdmin"),
+      onClose,
+      children: editing === void 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+        cats.map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+          "div",
+          {
+            className: "dws-todo",
+            style: { justifyContent: "space-between" },
+            "data-testid": `sup-cat-row-${c.id}`,
+            children: [
+              /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
+                c.name,
+                c.enabled ? "" : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pill, { tone: "muted", style: { marginLeft: 6 }, children: t("disabled") })
+              ] }),
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { display: "flex", gap: 6 }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+                "button",
+                {
+                  className: "dws-mini",
+                  "data-testid": `sup-cat-edit-${c.id}`,
+                  onClick: () => setEditing(c),
+                  children: t("edit")
+                }
+              ) })
+            ]
+          },
+          c.id
+        )),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          import_dsh_client_ui_primitives.Button,
+          {
+            variant: "primary",
+            "data-testid": "sup-cat-new",
+            style: { marginTop: 8 },
+            onClick: () => setEditing(null),
+            children: t("newCat")
+          }
+        )
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        CatForm,
         {
-          style: { display: "flex", justifyContent: "space-between", marginBottom: 6 },
-          "data-testid": `sup-cat-row-${c.id}`,
-          children: [
-            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
-              c.name,
-              c.enabled ? "" : `\uFF08${t("disabled")}\uFF09`
-            ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-              "button",
-              {
-                style: ST.btn,
-                "data-testid": `sup-cat-edit-${c.id}`,
-                onClick: () => setEditing(c),
-                children: t("edit")
-              }
-            )
-          ]
-        },
-        c.id
-      )),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-        "button",
-        {
-          style: ST.btnPrimary,
-          "data-testid": "sup-cat-new",
-          onClick: () => setEditing(null),
-          children: t("newCat")
+          cat: editing,
+          t,
+          onClose: () => setEditing(void 0),
+          onSaved: () => {
+            setEditing(void 0);
+            onSaved();
+          }
         }
-      ),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { marginTop: 10 }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { style: ST.btn, onClick: onClose, children: t("close") }) })
-    ] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-      CatForm,
-      {
-        cat: editing,
-        t,
-        onClose: () => setEditing(void 0),
-        onSaved: () => {
-          setEditing(void 0);
-          onSaved();
-        }
-      }
-    )
-  ] });
+      )
+    }
+  );
 }
 function SideBadge() {
   const [n, setN] = (0, import_react.useState)(0);
@@ -45412,7 +45611,7 @@ function SideBadge() {
     minWidth: 16,
     padding: "0 4px",
     borderRadius: 8,
-    background: "#cf222e",
+    background: "#d1242f",
     color: "#fff",
     fontSize: 11,
     textAlign: "center"
@@ -45431,6 +45630,12 @@ var inject = ["slots", "locale", "uiWorkspace", "workspaces"];
 function apply(ctx) {
   _uiWorkspace = ctx.uiWorkspace || ctx.get("uiWorkspace") || null;
   _workspaces = ctx.workspaces || ctx.get("workspaces") || null;
+  if (typeof document !== "undefined" && !document.getElementById("dws-style")) {
+    const el = document.createElement("style");
+    el.id = "dws-style";
+    el.textContent = CSS;
+    document.head.appendChild(el);
+  }
   ctx.locale.register(NS, {
     zh: {
       panel: "\u7763\u529E",
@@ -45632,7 +45837,13 @@ function apply(ctx) {
       mrTplCols: "\u5217\u540D\uFF08\u9017\u53F7\u5206\u9694\uFF09",
       mrTplCats: "\u9650\u5B9A\u7C7B\u522B\uFF08\u4E0D\u9009=\u5168\u90E8\uFF09",
       mrTplAddTable: "\u52A0\u9644\u8868",
-      mrTplRmTable: "\u5220\u6B64\u8868"
+      mrTplRmTable: "\u5220\u6B64\u8868",
+      noTasks: "\u6682\u65E0\u4EFB\u52A1",
+      clearFilter: "\u6E05\u9664\u6570\u5B57\u7B5B\u9009",
+      meRoleInsp: "\u7763\u529E\u4E13\u8D23",
+      meRoleDept: "\u90E8\u95E8\u7BA1\u7406\u5458",
+      meRoleHead: "\u90E8\u95E8\u8D1F\u8D23\u4EBA",
+      meRoleMember: "\u6210\u5458"
     },
     en: {
       panel: "Supervision",
@@ -45803,7 +46014,44 @@ function apply(ctx) {
       mrTplCols: "Columns (comma-separated)",
       mrTplCats: "Limit categories (none = all)",
       mrTplAddTable: "Add table",
-      mrTplRmTable: "Remove table"
+      mrTplRmTable: "Remove table",
+      mreports: "Monthly reports",
+      mrIssue: "Issue period",
+      mrOpen: "Open",
+      mrEdit: "Start editing",
+      mrEditing: "editing",
+      mrSave: "Save",
+      mrSubmit: "Submit",
+      mrReject: "Return",
+      mrBusy: "is editing",
+      mrPlan: "Plan to candidates",
+      exportWord: "Export Word",
+      exportLedger: "Export ledger",
+      similar: "Similar tasks",
+      simConfirm: "Confirm",
+      simDismiss: "Dismiss",
+      linked: "Linked",
+      linkedLatest: "Latest progress of linked task",
+      cite: "Cite",
+      unlink: "Unlink",
+      linkById: "Task code or ID",
+      linkAdd: "Link manually",
+      assessments: "Assessments",
+      assessNote: "Assessment note\u2026",
+      assessGo: "Launch assessment",
+      attention: "Needs attention",
+      checks: "QC results",
+      checkOk: "No issues",
+      declareTask: "Dept declaration",
+      declOneDept: "Declare exactly one responsible department",
+      notIncluded: "Not supervised",
+      includeInSup: "Include in supervision",
+      noTasks: "No tasks yet",
+      clearFilter: "Clear stat filter",
+      meRoleInsp: "Inspector",
+      meRoleDept: "Dept admin",
+      meRoleHead: "Dept head",
+      meRoleMember: "Member"
     }
   });
   const t = ctx.locale.bind(NS);
