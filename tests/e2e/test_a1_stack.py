@@ -99,7 +99,12 @@ def login(username, password, expect_ok=True):
 
 
 def wait_spawned(s, username, timeout=None):
-    """容器被拉起且 standaloneproxy 就绪（DSH 页面可取）。"""
+    """容器被拉起且 standaloneproxy 就绪（DSH 页面可取）。
+
+    只看容器 Up 不够：hub 侧 spawn 到「Server ready」还有一段
+    （重 SPA + 高并发下实测 ~3 分钟），期间 /user/* 落回 hub 页面
+    处理器——POST 撞 XSRF 403、GET 撞 302→424，s1 代理用例
+    两轮都栽在这。就绪口径 = GET /user/<name>/ 直达 200。"""
     # 预算跟 hub 的 DSH_SPAWN_HTTP_TIMEOUT 同源（加轮询余量）：
     # hub 等不到会连容器一起回收，测试再等也等不到
     if timeout is None:
@@ -113,8 +118,14 @@ def wait_spawned(s, username, timeout=None):
         out = docker("ps", "--filter", f"name=dsh-web-{username}",
                      "--format", "{{.Names}} {{.Status}}")
         if f"dsh-web-{username} " in out and "Up" in out:
-            return True
-        time.sleep(1)
+            try:
+                r = s.get(f"{ORIGIN}/user/{username}/",
+                          allow_redirects=False, timeout=15)
+                if r.status_code == 200:
+                    return True
+            except requests.RequestException:
+                pass  # 代理/网络瞬断：继续等
+        time.sleep(2)
     # 超时先把现场全 dump 进断言：spawn 响应、容器全列表（含已退出）、
     # 实例与 hub 日志尾部——不然红 CI 只有「没起来」三个字，无从下手
     scene = [f"spawn POST -> {r.status_code} {r.text[:400]}"]
