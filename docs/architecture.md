@@ -12,8 +12,8 @@ flowchart LR
         O1["总览与回收<br/>实例/活跃/任务/健康，一键回收"]
         O2["模型分档<br/>档位→池映射，litellm 热改"]
         O4["AI 用量<br/>litellm 调用日志"]
-        O5["ISC 同步<br/>推送记录与状态"]
-        O6["用户管理<br/>台账 + 设/撤管理员"]
+        O5["用户台账<br/>名录状态行（推送计数/最近同步）<br/>+ 审计时间线 isc_* 事件"]
+        O6["角色与授权<br/>设/撤管理员"]
         O7["工具箱货源<br/>market-sync 发 verdaccio + 运营台上架"]
     end
     subgraph USER["用户面 —— 自己的 DSH 实例 /user/&lt;名&gt;/"]
