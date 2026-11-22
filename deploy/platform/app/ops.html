@@ -179,7 +179,7 @@
 
 <section id="sec-toolbox" hidden>
  <h2>工具箱</h2>
- <p class="muted">单位统一提供的能力：上传 .tgz 即<b>全员下发</b>（插件/技能/MCP 三类，实例下次启动自动装上）；下架只撤目录不再下发，已装不追删。MCP 上架即探测服务地址可达。</p>
+ <p class="muted">单位统一提供的能力：上传 .tgz 即<b>全员下发</b>（插件/技能/MCP 三类，实例下次启动自动装上）；下架即回收：实例下次启动按新清单重放，不再下发的插件/技能/MCP 一并卸掉。MCP 上架即探测服务地址可达。</p>
  <div class="form-row">
   <input type="file" id="tbx-file" accept=".tgz,.tar.gz" style="max-width:280px">
   <button id="b-tbx-upload">上架</button>
@@ -472,7 +472,7 @@ document.addEventListener('click', async (e) => {
     note(r.status === 200, r.status === 200 ? '已下池' : JSON.stringify(r.body));
     if (r.status === 200) loadTiers();
   } else if (b.classList.contains('tbx-del')) {
-    if (!confirm(`下架 ${b.dataset.n}？已装实例不受影响，目录里不再出现。`)) return;
+    if (!confirm(`下架 ${b.dataset.n}？实例下次启动会一并卸掉它（不再下发）。`)) return;
     const r = await api(`/admin/toolbox/${encodeURIComponent(b.dataset.n)}`,
       { method: 'DELETE' });
     note(r.status === 200, r.status === 200 ? '已下架' : JSON.stringify(r.body));

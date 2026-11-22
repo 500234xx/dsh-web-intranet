@@ -1296,8 +1296,8 @@ def _mcp_urls(spec, found=None) -> list:
 
 
 async def ops_toolbox_unpublish(name_arg: str, request: Request):
-    """下架：整包从内网源移除 + 全员清单去行（目录消失、不再下发，
-    已装实例不追删）。"""
+    """下架：整包从内网源移除 + 全员清单去行——实例下次启动按新清单
+    重放（技能删目录、插件 removeBundle、MCP 不再注册），预装通道不碰。"""
     actor, err = _require_admin(request)
     if err:
         return err

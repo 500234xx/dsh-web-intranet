@@ -122,11 +122,40 @@ async function installPlugin(ctx, item, spec) {
     }
 }
 
+// 下架即回收：清单是实例的真相，每次启动按清单重放——工具箱曾下发、
+// 现在不在清单里的插件卸掉（预装 DSH_PLUGINS 与用户侧无涉，不碰）。
+const PLUGIN_STATE = join(SKILLS_DIR, '.dsh-web-market-plugins.json')
+
+function reconcilePlugins(ctx, wanted) {
+    let prev = []
+    try { prev = JSON.parse(readFileSync(PLUGIN_STATE, 'utf8')) }
+    catch { /* 第一次跑没有状态文件 */ }
+    for (const item of prev) {
+        if (wanted.has(item)) continue
+        try {
+            const r = ctx.pluginManager.removeBundle(item)
+            if (!r || r.ok !== true) throw new Error('removeBundle 未成功')
+            ctx.logger.info(`dsh-web-market: 插件 ${item} 已随下架回收`)
+        } catch (e) {
+            ctx.logger.warn(`dsh-web-market: 插件 ${item} 回收失败: ${e}`)
+        }
+    }
+    try {
+        mkdirSync(SKILLS_DIR, { recursive: true })
+        writeFileSync(PLUGIN_STATE, JSON.stringify([...wanted]) + '\n')
+    } catch (e) {
+        ctx.logger.warn(`dsh-web-market: 插件状态写失败: ${e}`)
+    }
+}
+
 export async function apply(ctx) {
     const items = await installedItems()
     const wantedSkills = new Set(
         items.filter((r) => r.kind === 'skill').map((r) => r.item))
     reconcileSkills(ctx, wantedSkills)
+    const wantedPlugins = new Set(
+        items.filter((r) => r.kind === 'plugin').map((r) => r.item))
+    reconcilePlugins(ctx, wantedPlugins)
     for (const row of items) {
         const spec = typeof row.spec === 'string'
             ? JSON.parse(row.spec || '{}') : (row.spec || {})

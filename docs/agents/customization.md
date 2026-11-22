@@ -55,7 +55,7 @@
 O3 拍板：**用户无自装通道**——能力全部由管理员在运营台工具箱上架
 （tgz 直发 verdaccio，MCP 上架即探测服务可达），实例启动时
 `dsh-web-market` 宿主按全员清单履约（插件 `installBundle`、技能落
-`skills/`、MCP 注册），下架只撤目录不追删。安装源仍三层收敛：
+`skills/`、MCP 注册），下架即回收——宿主对账（技能删目录、插件 removeBundle、MCP 不再注册），预装 DSH_PLUGINS 不在账内、不碰。安装源仍三层收敛：
 
 - **pnpm 默认源**（`start.sh` → `$HOME/.npmrc` 的 `registry=`，取
   `DSH_NPM_REGISTRY`，hub 经 `DockerSpawner.environment` 下发，默认
