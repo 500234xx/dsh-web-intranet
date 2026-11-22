@@ -1430,7 +1430,7 @@ def _seed_internal_roles():
 
     conf = ConfigStore(engine)
     conf.ensure()
-    # 服务接入表：监督办是第一个注册户，静态 env 令牌搬进表里
+    # 服务接入表：督办是第一个注册户，静态 env 令牌搬进表里
     svc = ServiceStore(engine)
     svc.ensure()
     svc.seed(
