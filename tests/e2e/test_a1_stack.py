@@ -21,6 +21,11 @@ import pytest
 import requests
 import websocket
 
+# 回环测试流量不走本机代理：开发机若设了 HTTP_PROXY，requests 会把
+# 127.0.0.1 也送进代理，整条 e2e 在第一道门就假阳性 502
+os.environ.setdefault("NO_PROXY", "127.0.0.1,localhost")
+os.environ.setdefault("no_proxy", os.environ["NO_PROXY"])
+
 REPO = Path(__file__).resolve().parents[2]
 DEPLOY = REPO / "deploy"
 ORIGIN = "http://127.0.0.1:8000"
@@ -88,8 +93,8 @@ def wait_spawned(s, username, timeout=None):
         timeout = int(os.environ.get("DSH_SPAWN_HTTP_TIMEOUT", "180")) + 60
     # 浏览器里这一步由 spawn-pending 页的 JS 发起，requests 要显式触发
     xsrf = next((c.value for c in s.cookies if c.name == "_xsrf" and c.path == "/hub/"), "")
-    s.post(f"{ORIGIN}/hub/api/users/{username}/servers/",
-           headers={"X-Xsrftoken": xsrf}, timeout=60)
+    r = s.post(f"{ORIGIN}/hub/api/users/{username}/servers/",
+               headers={"X-Xsrftoken": xsrf}, timeout=60)
     deadline = time.time() + timeout
     while time.time() < deadline:
         out = docker("ps", "--filter", f"name=dsh-web-{username}",
@@ -97,7 +102,19 @@ def wait_spawned(s, username, timeout=None):
         if f"dsh-web-{username} " in out and "Up" in out:
             return True
         time.sleep(1)
-    raise AssertionError(f"{username} 的容器没起来")
+    # 超时先把现场全 dump 进断言：spawn 响应、容器全列表（含已退出）、
+    # 实例与 hub 日志尾部——不然红 CI 只有「没起来」三个字，无从下手
+    scene = [f"spawn POST -> {r.status_code} {r.text[:400]}"]
+    scene.append("docker ps -a:\n" + docker(
+        "ps", "-a", "--filter", f"name=dsh-web-{username}",
+        "--format", "{{.Names}} {{.Status}}"))
+    clog = subprocess.run(["docker", "logs", "--tail", "50", f"dsh-web-{username}"],
+                           capture_output=True, text=True)
+    if clog.returncode == 0:
+        scene.append("instance logs:\n" + clog.stdout + clog.stderr)
+    hub = compose("logs", "--tail", "100", "hub", check=False)
+    scene.append("hub logs:\n" + hub.stdout[-6000:] + hub.stderr[-2000:])
+    raise AssertionError(f"{username} 的容器没起来\n" + "\n".join(scene))
 
 
 def open_dsh(s, username, timeout=None):
@@ -116,7 +133,12 @@ def open_dsh(s, username, timeout=None):
             time.sleep(2)
             continue
         time.sleep(2)
-    raise AssertionError(f"DSH 页面没就绪: {last}")
+    # 与 wait_spawned 同款：超时带出 hub 日志尾，500 类页面错误
+    # 的 traceback 才能从 CI 里看得见
+    hub = compose("logs", "--tail", "100", "hub", check=False)
+    raise AssertionError(
+        f"DSH 页面没就绪: {last}\nhub logs:\n"
+        + hub.stdout[-6000:] + hub.stderr[-2000:])
 
 
 def dsh_api(s, username):
@@ -183,8 +205,11 @@ def stack():
             "DSH_SUPERVISION_TEST_HOOKS=1\n"
         )
         compose("build")
+        # verdaccio/mock-isc 必须在册：实例放行名单解析它们，缺了
+        # 实例启动就死在 getent（本地开发栈曾长期续命掩盖此断点）
         compose("up", "-d", "hub", "model-gateway", "litellm-db", "mock-llm",
-                "platform", "platform-db", "supervision")
+                "platform", "platform-db", "supervision", "verdaccio",
+                "mock-isc")
         wait_http(f"{ORIGIN}/hub/login", timeout=180)
         # 平台也要就绪：迁移+uvicorn 起慢，未就绪时代理回 502/503 而非 401
         wait_http(f"{ORIGIN}/services/platform/healthz", timeout=180)
