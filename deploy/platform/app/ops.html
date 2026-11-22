@@ -77,6 +77,7 @@
 <section id="sec-users" hidden>
  <h2>用户管理</h2>
  <p class="muted">账号名录由统一权限推送；这里汇总平台侧的用户视图：部门、岗位、角色、实例与活跃。账号增删在统一权限侧办理。</p>
+ <p id="users-source" class="muted"></p>
  <table id="users"><thead><tr><th>登录名</th><th>姓名</th><th>部门</th><th>岗位</th>
   <th>平台角色</th><th>实例</th><th>最近活跃</th><th>操作</th></tr></thead><tbody></tbody></table>
  <div class="form-row">
@@ -150,9 +151,9 @@
 
 <section id="sec-audit" hidden>
  <h2>操作审计</h2>
- <p class="muted">管理动作（建号、权限、上下架、模型、回收）与用户动作（登录、智能体的命令/抓取/写文件）同本流水、分类看。追加式日志、长期保留；单次查询最近 200 条。</p>
+ <p class="muted">管理动作（建号、权限、上下架、模型、回收）与用户动作（登录、智能体的命令/抓取/写文件）同本流水、分类看。选操作人即出该用户的时间线。追加式日志、长期保留；单次查询最近 200 条。</p>
  <div class="form-row">
-  <label>操作人 <input id="f-actor" placeholder="全部"></label>
+  <label>操作人 <select id="f-actor"><option value="">全部</option></select></label>
   <select id="f-category">
    <option value="">全部分类</option>
    <option value="admin">管理动作</option>
@@ -161,7 +162,7 @@
   <button id="b-audit-refresh">查询</button>
   <button id="b-audit-csv">导出 CSV</button>
  </div>
- <table id="audit"><thead><tr><th>时间</th><th>操作人</th><th>动作</th><th>对象</th><th>明细</th></tr></thead>
+ <table id="audit"><thead><tr><th>时间</th><th>操作人</th><th>来源</th><th>动作</th><th>对象</th><th>明细</th></tr></thead>
  <tbody></tbody></table>
  <div class="form-row">
   <button id="audit-prev">上一页</button>
@@ -321,6 +322,17 @@ async function loadUsers() {
   const r = await api('/admin/users');
   if (r.status !== 200) return note(false, '用户台账读取失败：' + JSON.stringify(r.body));
   const all = r.body.users || [];
+  // 名录状态行（P5）：来源/最近同步/人数；无按钮，机制全自动
+  const sync = r.body.idp_sync || {};
+  $('#users-source').textContent = sync.last
+    ? `名录来源：ISC 同步 · 最近 ${fmt(sync.last)} · ${sync.count} 人`
+    : `名录来源：${r.body.idp ? 'ISC（尚未同步）' : '本地账号'} · ${sync.count ?? all.length} 人`;
+  // 审计页的操作人下拉跟台账同源（按用户看时间线）
+  const sel = $('#f-actor');
+  const keep = sel.value;
+  sel.innerHTML = '<option value="">全部</option>'
+    + all.map(u => `<option value="${esc(u.username)}">${esc(u.username)}</option>`).join('');
+  if (keep) sel.value = keep;
   if (!all.length && !r.body.idp) {
     $('#users tbody').innerHTML =
       '<tr><td colspan="8" class="muted">还没有用户数据（本地模式：登录过的账号会自动出现）</td></tr>';
@@ -421,14 +433,42 @@ function downloadCsv(name, rows) {
 }
 
 let auditRows = [];
+// 动作中文名（P5）：展示层映射，记录面存英文枚举
+const ACTION_NAMES = {
+  login: '登录', logout: '登出', account_update: '账号变更',
+  permission_change: '权限变更', plugin_publish: '插件上架',
+  plugin_unpublish: '插件下架', instance_start: '拉起实例',
+  instance_stop: '停止实例', command: '执行命令',
+  file_write: '写入文件', fetch_url: '抓取网址',
+  browser_url: '浏览器访问', mcp_add: '登记 MCP',
+  service_register: '服务注册', service_revoke: '服务吊销',
+  task_set: '排任务', task_revoke: '撤任务',
+  agent_run: '代理运行', webhook_fire: '钩子触发',
+  model_tier: '档位调整', model_pool_add: '模型池新增',
+  model_pool_remove: '模型池移除', ops_recycle: '运营回收',
+};
+// 来源按动作词表推断（与 category 过滤同一推理，不改记录结构）：
+// 智能体侧事件=实例上报，isc_*=名录同步，其余=平台
+const INSTANCE_ACTIONS = new Set([
+  'command', 'file_write', 'fetch_url', 'browser_url', 'mcp_add']);
+function actionName(a) {
+  if (a.startsWith('isc_'))
+    return '名录同步·' + a.slice(4);
+  return ACTION_NAMES[a] || a;
+}
+function sourceOf(a) {
+  if (a.startsWith('isc_')) return '同步';
+  return INSTANCE_ACTIONS.has(a) ? '实例' : '平台';
+}
 const auditPager = makePager('audit', e => `<tr>
     <td class="muted">${fmt(e.at)}</td><td>${esc(e.actor)}</td>
-    <td>${esc(e.action)}</td><td>${esc(e.target)}</td>
+    <td class="muted">${esc(sourceOf(e.action))}</td>
+    <td>${esc(actionName(e.action))}</td><td>${esc(e.target)}</td>
     <td class="muted">${esc(JSON.stringify(e.detail || {}).slice(0, 120))}</td></tr>`,
-  '<tr><td colspan="5" class="muted">没有记录</td></tr>');
+  '<tr><td colspan="6" class="muted">没有记录</td></tr>');
 
 async function loadAudit() {
-  const actor = $('#f-actor').value.trim();
+  const actor = $('#f-actor').value.trim();  // select 或回退
   const cat = $('#f-category').value;
   const q = (actor ? `&actor=${encodeURIComponent(actor)}` : '')
     + (cat ? `&category=${cat}` : '');
@@ -441,8 +481,9 @@ $('#b-audit-refresh').onclick = loadAudit;
 $('#b-audit-csv').onclick = () => {
   if (!auditRows.length) return note(false, '先查询出数据再导出');
   downloadCsv('操作审计.csv', [
-    ['时间', '操作人', '动作', '对象', '明细'],
-    ...auditRows.map(e => [fmt(e.at), e.actor, e.action, e.target,
+    ['时间', '操作人', '来源', '动作', '对象', '明细'],
+    ...auditRows.map(e => [fmt(e.at), e.actor, sourceOf(e.action),
+      actionName(e.action), e.target,
       JSON.stringify(e.detail || {})])]);
 };
 

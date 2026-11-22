@@ -1135,7 +1135,22 @@ def ops_users(request: Request):
             "running": bool(a.get("running")),
             "last_activity": a.get("last_activity", ""),
         })
-    return {"users": out, "idp": os.environ.get("DSH_IDP", "")}
+    # 名录状态行（P5）：最近一次 ISC 同步（走审计流水）+ 名录人数。
+    # 拉不到按未同步展示，不挡台账本身
+    sync_last = ""
+    try:
+        with engine.connect() as conn:
+            row = conn.execute(text(
+                "SELECT at FROM action_log WHERE action LIKE 'isc_%'"
+                " ORDER BY id DESC LIMIT 1")).first()
+        sync_last = row.at if row else ""
+    except Exception:
+        sync_last = ""
+    return {
+        "users": out,
+        "idp": os.environ.get("DSH_IDP", ""),
+        "idp_sync": {"last": sync_last, "count": len(out)},
+    }
 
 
 def ops_isc_sync(request: Request):
