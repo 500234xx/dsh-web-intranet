@@ -164,14 +164,15 @@ const headlessPatch = adminPatch.concat([
   // servers 钉死必须在 insert 之后单独再写一条——headless 任务
   // 不接受用户在低层自己塞的 MCP server
   { id: "mcp-manager", config: { servers: {} } },
-  // 督办插件只在 headless 显式 insert：web profile 经 DSH_PLUGINS
-  // 预装，headless 走空 profile 组装，缺了它 headless 会话里
-  // 智能体拿不到 mcp__supervision__* 工具（9bbfb27 摘出后 sup 工具
-  // 住 supervision 自己的 /mcp，不再由平台 /mcp 代发）
+  // 督办工具在 headless 的补位：完整插件 host.js 依赖 connection
+  // 服务（web 专属，headless 永远 pending），但 headless 会话的
+  // 智能体同样要能调 sup_* 工具——注册走 mcp.mjs（只依赖
+  // mcpManager，与 host.js 同名同址）。9bbfb27 摘出后 sup 工具住
+  // supervision 自己的 /mcp，不再由平台 /mcp 代发
   {
     insert: [{
-      id: "dsh-web-supervision",
-      name: "/opt/dsh-plugins/dsh-web-supervision/host.js",
+      id: "dsh-web-supervision-mcp",
+      name: "/opt/dsh-plugins/dsh-web-supervision/mcp.mjs",
     }],
   },
 ]);
