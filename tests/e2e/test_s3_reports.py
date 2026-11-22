@@ -32,8 +32,25 @@ ISSUER = f"s3u{uuid.uuid4().hex[:4]}"
 EXEC = f"s3e{uuid.uuid4().hex[:4]}"
 OUTSIDER = f"s3o{uuid.uuid4().hex[:4]}"
 DEPT = f"S3测试部{uuid.uuid4().hex[:4]}"
-MON, FRI, SAT = "2026-11-16", "2026-11-20", "2026-11-21"
-MON2 = "2026-11-23"
+# 周期锚定「下一个周一」：提交时间戳是真实墙钟（周期钩子只拨
+# 服务端的今天），真实今天必须落在被拨周期内，否则按时提交也
+# 会被判迟交——硬编码日期只在写测试那周成立。
+import datetime as _dt
+
+
+def _next_monday() -> str:
+    today = _dt.date.today()
+    days_ahead = 7 - today.weekday()  # 周一=0；今天周一 → 下周一
+    return (today + _dt.timedelta(days=days_ahead)).isoformat()
+
+
+def _d(base: str, offset: int) -> str:
+    return (_dt.date.fromisoformat(base)
+            + _dt.timedelta(days=offset)).isoformat()
+
+
+MON = _next_monday()
+FRI, SAT, MON2 = _d(MON, 4), _d(MON, 5), _d(MON, 7)
 
 _state = {}
 
@@ -269,7 +286,7 @@ def test_unauthenticated_blocked(org):
     assert se.post(f"{SUP}/_cycle", json={"date": MON},
                    timeout=15).status_code == 403
 
-WED, NEXT_SAT = "2026-11-18", "2026-11-28"
+WED, NEXT_SAT = _d(MON, 2), _d(MON, 12)
 
 
 def test_catchup_missed_gen_day(org):
