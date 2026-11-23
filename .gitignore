@@ -1,3 +1,18 @@
 deploy/.env
 __pycache__/
+*.pyc
 node_modules/
+.venv/
+.pytest_cache/
+.DS_Store
+._*
+deploy/backups/
+deploy/offline-dist/
+# 仅跟踪底座内置插件目录，屏蔽场景构建时临时拷入的外部插件（防污染底座仓）
+deploy/instance/plugins/*
+!deploy/instance/plugins/dsh-web-browser-sidebar/
+!deploy/instance/plugins/dsh-web-default-model/
+!deploy/instance/plugins/dsh-web-entry-menu/
+!deploy/instance/plugins/dsh-web-market/
+!deploy/instance/plugins/dsh-web-nav/
+!deploy/instance/plugins/dsh-web-sample/

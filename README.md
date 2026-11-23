@@ -5,15 +5,16 @@
 
 ## 文档
 
-- `docs/specs/platform.md` — 平台目标态权威规格（取代 issue 内散落拍板）
-- `docs/architecture.md` — 四张架构视图（业务/应用/数据/技术）
-- `docs/foundation.md` — 地基决策记录（账号体系、角色、预装、审计）
-- `docs/deployment.md` — 部署与联调操作手册（含 mock-isc、真 ISC 切换）
-- `docs/manual.md` — 平台操作手册（用户面/运营台功能点，供逐条试用）
-- `docs/plugins.md` — 预装插件机制与插件包结构
-- `docs/tickets/capacity.md` — 容量实测与部署建议
-- `docs/tickets/a7-removal-manifest.md` — 内网裁剪清单
-- `docs/agents/` — 开发协作流程（issue/审查/标签）
+- `GLOSSARY.md` — 底座与场景共用标准词汇表
+- `docs/specs/platform.md` — 平台目标态唯一权威行为规格
+- `docs/adr/` — 重大架构取舍记录（如 ADR 0001 工具箱目录与用户安装声明）
+- `docs/architecture.md` — 四张架构视图与全平台页面功能联动表
+- `docs/agents/customization.md` — 上游 `@deepseek-ai/dsh` 定制与版本升级维护账本
+- `docs/deployment.md` — 部署、备份与真 ISC 切换手册
+- `docs/manual.md` — 平台操作手册（配套带图版 `docs/DSH平台操作手册.docx`）
+- `docs/plugins.md` — 系统必须件预装机制与工具箱包结构
+- `docs/tickets/` — 容量实测报告与早期裁剪清单
+- `docs/agents/` — 开发与审查协作规范
 
 ## 开发
 

@@ -1,51 +1,13 @@
-# Domain Docs
+# 领域文档消费约定
 
-How the engineering skills should consume this repo's domain documentation when exploring the codebase.
+本仓库为单上下文（Single-context）底座仓库，与下游各业务场景仓共享核心平台术语。
 
-## Before exploring, read these
+## 编码与开票前必读
 
-- **`GLOSSARY.md`** at the repo root, or
-- **`GLOSSARY-MAP.md`** at the repo root if it exists: it points at one `GLOSSARY.md` per context. Read each one relevant to the topic.
-- **`docs/adr/`**: read ADRs that touch the area you're about to work in. In multi-context repos, also check `src/<context>/docs/adr/` for context-scoped decisions.
+1. **`GLOSSARY.md`**（仓库根）：平台与工具箱分发的标准词条定义。写代码标识、Issue/PR 标题、测试名与界面文案时严格使用词表用词，禁止自造同义词或沿用已废除旧词（如「套件」「插件市场」）。
+2. **`docs/adr/`**：记录难以逆转且存在真实取舍的架构决策（如 `0001` 工具箱目录与用户安装声明模型）。
 
-If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved.
+## 维护纪律
 
-## File structure
-
-Single-context repo (most repos):
-
-```
-/
-├── GLOSSARY.md
-├── docs/adr/
-│   ├── 0001-event-sourced-orders.md
-│   └── 0002-postgres-for-write-model.md
-└── src/
-```
-
-Multi-context repo (presence of `GLOSSARY-MAP.md` at the root):
-
-```
-/
-├── GLOSSARY-MAP.md
-├── docs/adr/                          ← system-wide decisions
-└── src/
-    ├── ordering/
-    │   ├── GLOSSARY.md
-    │   └── docs/adr/                  ← context-specific decisions
-    └── billing/
-        ├── GLOSSARY.md
-        └── docs/adr/
-```
-
-## Use the glossary's vocabulary
-
-When your output names a domain concept (in an issue title, a refactor proposal, a hypothesis, a test name), use the term as defined in `GLOSSARY.md`. Don't drift to synonyms the glossary explicitly avoids.
-
-If the concept you need isn't in the glossary yet, that's a signal: either you're inventing language the project doesn't use (reconsider) or there's a real gap (note it for `/domain-modeling`).
-
-## Flag ADR conflicts
-
-If your output contradicts an existing ADR, surface it explicitly rather than silently overriding:
-
-> _Contradicts ADR-0007 (event-sourced orders), but worth reopening because…_
+- `GLOSSARY.md` 只写业务与平台概念定义，不堆代码实现细节；实现契约写 `docs/specs/platform.md`。
+- 新需求与既有 ADR 冲突时，必须显式向维护者指出并在拍板后新增或修订 ADR，禁止在代码里静默推翻。

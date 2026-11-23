@@ -1,81 +1,49 @@
-# 定制形态约定
+# 上游 DSH 定制形态与升级维护账本
 
-对上游 dsh（`@deepseek-ai/dsh`）的定制只许三种形态，对所有 dsh 系
-项目生效（维护者 2026-11-20 拍板）。
+对上游 `@deepseek-ai/dsh`（当前锁定 `0.2.2-rc.2`，见 `deploy/instance/Dockerfile`）的一切定制严守三种合法形态，**严禁直接修改 `node_modules` 内的上游构建产物（零文件手术）**。未来升级上游 DSH 版本时，按本账本逐项核对即可完成适配。
 
-## 形态
+## 一、三种合法定制形态
 
-1. **一对一替换**（首选）。上游插件 A 的任何行为要改动 → 交出我们
-   自己的插件 A1，禁用 A、装 A1。A1 是 fork/自写的完整插件，不存在
-   "原件还在、打补丁盖住"的状态。替换件命名 `dsh-web-*`，文件头注
-   明 fork 自哪个上游包、对哪个版本，升级上游时按此回 diff。
-2. **减法**（`disabled`）。不要的上游插件在 profile 分层里划掉——
-   它根本没被加载，是声明式缺失，不是覆盖。
-3. **新增**（`insert`/自有插件包）。上游没有的能力写成自己的
-   插件插进树（activity/branding/mcp/recover、nav/browser 等）。
+1. **一对一插件替换（首选）**：要改上游插件 A 的界面或行为 → 在 `admin-patch.mjs` 将 A 设为 `disabled: true`，编写自有插件 `dsh-web-*` 注册同一槽位或同名服务顶替。
+2. **声明式减法（`disabled: true`）**：内网不可用或由平台统一接管的上游插件，在 `admin-patch.mjs` 中声明禁用，使其根本不被加载。
+3. **增量挂载（`insert` / 影子包解析）**：新增平台宿主插件经 `--patch` 的 `insert` 注入；确无 Cordis 配置口的纯常量模块（仅官方按需目录一处），利用 Node 就近模块解析放置转发影子包。
 
-## 替换清单（#92 落地）
+---
 
-| 上游件 | 替换件 | 状态 |
-|---|---|---|
-| `ui-plugin-market` | `dsh-web-market`（工具箱：插件/技能/MCP 按 `dsh.kind` 分组，只读发现页 + 全员履约宿主） | 已替换；`plugin-market` 宿主保留（agent 市场搜索工具） |
-| `ui-sidebar-browser` | `dsh-web-browser-sidebar`（自写；iframe 固定走实例 Chromium 的 view.html） | 已替换 |
-| `ui-entry-customization` | `dsh-web-entry-menu`（自写；同一菜单形状去掉「浏览更多插件」行） | 已替换 |
-| `agent-default-model` | `dsh-web-default-model`（`ctx.provide` 同名服务；默认档读部署 env 落的 /tmp/dsh-platform-config.json） | 已替换 |
-| `llm-pi-ai` | 保留 + patch config 喂 provider 定义 | 不替换：`ctx.llm.registerAdapter` 要自带整个 openai 适配引擎（流式/重试/工具调用），fork = 重写 LLM 客户端零收益；`providers` 声明属部署拓扑（baseURL/密钥 env/档位清单）|
-| `ui-settings-general` | 保留 + patch config 喂 `welcomeNoticeVersion` | 不替换：版本号是部署参数 |
+## 二、系统必须件维护表（`DSH_PLUGINS` 预装 5 件）
 
-## 官方目录裁剪
+位于 `deploy/instance/plugins/`，随实例启动由 `preinstall-plugins.sh` 装入 `web` profile，属于平台骨架，不进入工具箱目录卡片，用户不可卸载：
 
-官方目录包经「删目录 + 影子包」两步原生裁剪，无文件手术：
+| 自有插件包 | 顶替的上游条目 / 包 | 消费或提供的上游契约 | 功能与跨模块联动 | 升级 `@deepseek-ai/dsh` 时核对点 |
+| --- | --- | --- | --- | --- |
+| **`dsh-web-market`** | 整页顶替 `ui-plugin-manager`（`@deepseek-ai/dsh-client-ui-plugin-manager`）及 `ui-plugin-market` | 客户端：`slots`（`main` 主面板 + `sidebar.panellist` 侧栏「工具箱」入口 + `sidebar.panel.icon`）、`remote.pluginManager`（`installBundle`/`removeBundle`/`listBundles`）、`locale`；<br>宿主：`mcpManager.register()`、`$DSH_HOME/skills/`、连接路由 `/api/dsh-web-market/fulfilled` | 渲染单一「工具箱」整页（顶部 `全部/插件/技能/MCP` 筛选 + 三态目录卡片 `未安装/已安装/待重启生效` + 详情页 + 一键重启实例）；宿主在启动时履约本人声明的技能与 MCP，并同步记录前端热装/热卸插件至 `.market-fulfilled`。 | 核对 `sidebar.panellist` / `main` 槽位注册参数，及 `pluginManager.installBundle` / `removeBundle` 返回的 `Result<ChangeResult>` 结构。 |
+| **`dsh-web-nav`** | 补位已禁用的 `ui-settings-account` | 客户端：`slots`（`settings.launcher` 左下角身份片、`settings.section` 设置「账户」页）、`locale` | 左下角展示彩色首字头像与 ISC 真实姓名；设置「账户」页提供登录名、姓名、**「重启我的实例」**、红字 **「退出登录」**，并对兼任 `platform-admin` 的员工提供新开标签页进入 `/ops` 的链接。 | 核对 `settings.launcher` 的 `openSettings('account')` 回调与 `settings.section` 注入方式。 |
+| **`dsh-web-browser-sidebar`** | 一对一顶替 `ui-sidebar-browser`（`@deepseek-ai/dsh-client-ui-sidebar-browser`） | 客户端：`sidebarRight`、`sidebarRightTabs.register`、`slots`（`sidebar.right.pane.tab` 及其 `.title`）、`defineStore`、`shortcuts` | 将右侧栏浏览器页签内嵌 iframe 统一指向本容器 `browser/view.html?url=...`，使人与 Playwright MCP 操作同一实例 Chromium 画面。 | 对照新版本 `dsh-client-ui-sidebar-browser` 的 `EngineStoreHandle` 与 `sidebarRightTabs` 注册协议。 |
+| **`dsh-web-entry-menu`** | 一对一顶替 `entry-customization`（`@deepseek-ai/dsh-client-ui-entry-customization`） | 客户端：`slots`（`sidebar.panellist.actions` 等三处更多菜单）、`uiWorkspace.startSession` | 保留侧栏入口固定/取消固定与「创建你的插件」，去掉跳往公网插件生态的「浏览更多插件」。 | 对照新版本 `EntryMenuContent` 接收的 `entries` / `onPinnedChange` 属性。 |
+| **`dsh-web-default-model`** | 一对一顶替 `agent-default-model` | 宿主：`ctx.provide('agentDefaultModel', { currentSelection, saveSelection })` | 将默认模型固定指向 `intranet` 网关提供方与平台下发的档位清单（同时在 `admin-patch.mjs` 显式 `insert` 供 `headless` 模式使用）。 | 核对上游 `agentDefaultModel` 服务接口是否增减方法或字段。 |
 
-- **镜像层**（`market-bundles.py` + Dockerfile）：官方目录里全部
-  可选 bundle 的 `node_modules` 目录直接删除（系统件
-  base/web-app/terminal/worktree 保留）；内网可用的九个
-  （auto-review、voice-input、session-titles、recommendations、
-  cot-translation、session-search、badge-skill、ralph、
-  inspector-profile）先连依赖闭包打成 tgz 随镜像带走，
-  `market-sync` 服务部署时发进 verdaccio——这些包经由工具箱
-  正常安装，装完出现在「已安装」列表。
-- **目录层**（`dsh-official-bundles-shim/`）：删了目录的包不产卡，
-  但 `OFFICIAL_ON_DEMAND_CATALOG` 常量（subagent-claude-code 与
-  subagent-codex，指向 GitHub 的按需安装目录，内网走不通）仍被
-  `dsh-plugin-manager` 枚举为 `availability: 'missing'` 死卡。
-  这个常量是库级数据，唯一消费方是 plugin-manager 的一个
-  import——影子包利用 node 就近解析：放在
-  `dsh-plugin-manager/node_modules/@deepseek-ai/dsh-official-bundles/`，
-  只遮 plugin-manager 的解析结果，`OFFICIAL_ON_DEMAND_CATALOG`
-  置空、其余导出原样转发上游包。`dsh-app-boot` 等其他消费方
-  仍解析到上游原包；上游新增导出时具名 import 响亮报错，照
-  名单补齐即可。上游哪天提供 catalog 的配置口或 cordis 接缝，
-  再迁走。
+*注：`deploy/instance/plugins/dsh-web-sample` 仅留作仓库内插件开发参考模板，不在 `DSH_PLUGINS` 默认预装名单内。*
 
-## 工具箱统一下发与安装源
+---
 
-O3 拍板：**用户无自装通道**——能力全部由管理员在运营台工具箱上架
-（tgz 直发 verdaccio，MCP 上架即探测服务可达），实例启动时
-`dsh-web-market` 宿主按全员清单履约（插件 `installBundle`、技能落
-`skills/`、MCP 注册），下架即回收——宿主对账（技能删目录、插件 removeBundle、MCP 不再注册），预装 DSH_PLUGINS 不在账内、不碰。安装源仍三层收敛：
+## 三、启动补丁宿主件、影子包与容器守护进程（`deploy/instance/`）
 
-- **pnpm 默认源**（`start.sh` → `$HOME/.npmrc` 的 `registry=`，取
-  `DSH_NPM_REGISTRY`，hub 经 `DockerSpawner.environment` 下发，默认
-  `http://verdaccio:4873`）：不带 `--registry` 的安装、插件页安装源
-  里「pnpm 默认」一档全走内网源。
-- **上游安装源选项**（`admin.patch.yml` 条目 config）：
-  `plugin-manager.fallbackRegistries: []` 摘掉默认的 npmmirror 备用源；
-  `ui-plugin-manager.registryProbeEnabled: false` 关掉 npm/npmmirror
-  公网探测。对话框的安装源只剩内网一档；「自定义地址」单选是上游
-  固有项，指向公网必然连不通（egress 不通），填内网私有源则合理放行。
-- **用户侧发现页**（`dsh-web-market` client）：只读展示单位提供的
-  目录（插件/技能/MCP 分组 + 详情），无安装/移除/上传动作——状态
-  徽标显示已装或「下次启动生效」；原 `plugins.add.actions` 上传
-  菜单项与 `shell.overlay` 进度浮层已随自装通道退役。
+| 组件 | 挂载位置 | 职责说明 | 升级上游 DSH 时核对点 |
+| --- | --- | --- | --- |
+| **`admin-patch.mjs`** | `start.sh` 生成 `/tmp/dsh-admin.patch.yml`（`dsh web --patch`）与 `/tmp/dsh-headless.patch.yml` | 注入 `llm-pi-ai` 内网网关配置、禁用下方两类上游插件、清空 `plugin-manager.fallbackRegistries`、关闭 `ui-plugin-manager.registryProbeEnabled`、挂载宿主插件与 `headless` MCP 补位表（`DSH_HEADLESS_INSERTS`）。 | 核对 `llm-pi-ai` 配置结构及 `dsh web --patch` / `dsh headless --patch` CLI 行为。 |
+| **`dsh-web-activity.mjs`** | `admin-patch` insert | 检查 `ctx.agents.list()` 中是否有 `status === 'running'` 任务，每 30s 向 Hub 上报活跃，防止长任务中途被空闲回收。 | 核对 `ctx.agents.list()` 条目结构。 |
+| **`dsh-web-mcp.mjs`** | `admin-patch` insert | 启动时通过 `ctx.mcpManager.register` 注册平台 `platform` MCP（`whoami`）与本机 `browser` MCP（`:8931`），并在 `headless` 下等待连接就绪。 | 核对 `mcpManager.register` 与 `mcpManager.watch` 协议。 |
+| **`dsh-web-recover.mjs`** | `admin-patch` insert | 订阅 `webserver/index-inject` 向页面注入 4s 轮询看门狗，实例停止或重启时展示恢复蒙层并自动跳回就绪后的实例。 | 核对 `webserver/index-inject` 事件签名。 |
+| **`dsh-web-branding.mjs`** | `admin-patch` insert | 经 `ctx.webServer.tapIndex` 将页面 `<title>` 替换为转义后的 `DSH_PRODUCT_NAME`（默认「信通千问」）。 | 核对 `webServer.tapIndex` 转换钩子。 |
+| **`dsh-official-bundles-shim/`** | Dockerfile 覆盖 `dsh-plugin-manager/node_modules/@deepseek-ai/dsh-official-bundles` | 将指向 GitHub 的 `OFFICIAL_ON_DEMAND_CATALOG` 置空，其余具名导出原样转发上游包；配合构建期 `market-bundles.py` 将官方可用可选包连依赖闭包打成 `.tgz` 同步进 Verdaccio 后删原目录。 | 升级 DSH 时核对 `@deepseek-ai/dsh-official-bundles` 是否新增导出项。 |
+| **`fulfill-plugins.sh`** | `start.sh` 在 `dsh web` 启动前执行 | 向平台拉取本人安装声明（`/api/instance/market`），在应用启动前用 `dsh plugin --profile web add/remove` 装齐新增插件、卸载已撤销声明或已下架插件，避免在运行期 `apply` 中跑 `pnpm` 拖超时。 | 核对 `dsh plugin --profile web add -w` / `remove` CLI 与 `profiles/web/package.json` 结构。 |
+| **`audit-watch.mjs`** | 容器后台常驻 | 监听 `~/.dsh` 下 `.jsonl` 与 `.jsonl.zstd` 会话增量，提取 `type === 'tool/call'` 的命令、抓取网址与浏览器访问上报平台 `/api/audit`（不上传对话正文）。 | 核对新版本会话持久化格式（当前为 `session.v4.jsonl.zstd`）。 |
+| **`front-proxy.cjs` + `browser-gate.mjs`** | 容器 `:8888` 与 `:8931/:9222/:6080` | `:8888` 分流 `/browser/*` 画面请求与 `:8889` `standaloneproxy`（注入本地启动令牌换取的 Cookie 转 `:3080`）；`browser-gate` 按需拉起 Playwright MCP 与 Chromium 桌面栈。 | 核对启动日志 `dsh web: http://...?token=...` 行格式。 |
 
-## 禁止
+---
 
-- 文件手术：改 `node_modules` 里上游 build 产物（`patch-*.py` 替换
-  client.js）。一律禁止，无例外——库级数据没有 cordis 接缝时走
-  node 解析层（影子包）替代。
-- config 注入改上游插件行为：要动行为就替换，config 只允许放真正
-  的部署参数（端口、路径这类每个部署都不一样的值）。
-- 新增禁用项进 `admin-patch.mjs` 分组清单并注明被平台哪部分接管。
+## 四、上游插件禁用全表（`admin-patch.mjs`）
+
+- **`internetOnly`（19 项，强依赖公网必关）**：`deepseek-account`、`llm-deepseek-account`、`llm-deepseek`、`deepseek-llm-api-extensions`、`ui-settings-account`、`ui-account-notifications`、`web-search-deepseek`、`web-deepseek-api`、`tool-web`、`ui-settings-web-search`、`forge`、`forge-github`、`forge-session`、`forge-panel`、`webhook-github`、`otel`、`session-telemetry-otel`、`session-log-deepseek`、`plugin-package-inventory-deepseek`。
+- **`platformManaged`（17 项，由平台自有组件接管或内网停用）**：`ui-plugin-manager`（由 `dsh-web-market` 整页接管）、`ui-plugin-market`、`ui-sidebar-browser`、`entry-customization`、`agent-default-model`、`ui-settings-models`、`ui-open-in-app`、`ui-message-feedback`、`ui-brand-official`、`product-analytics`、`experimental-liveshare`、`ui-plugin-recommendations`、`plugin-recommendations`、`ui-creation-recommendations`、`experimental-cot-translation-bundle`、`experimental-ralph-bundle`。
+- **必须保留的核心项**：`api-remotes`（前端 Remote 服务桥，禁则白屏）、`remote-access`、`plugin-market`（宿主搜索服务）、`ui-settings-general`（喂 `welcomeNoticeVersion` 抑制欢迎弹窗）、`ui-settings-plugins`（保留在设置弹窗内供调节子智能体/终端等内置参数）。

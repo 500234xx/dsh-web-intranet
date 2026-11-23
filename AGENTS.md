@@ -1,37 +1,30 @@
 # dsh-web-intranet
 
-## Workflow
+内网多用户智能体平台底座（「信通千问」）：统一身份（ISC_SSO）、每用户独立 DSH 容器、模型分档网关、工具箱分发与平台通道审计。**本仓严守底座边界，不含任何业务场景代码与测试**；业务场景（如平级仓库 `../dsh-supervision`、未来 `dsh-knowledge`）一律一场景一独立仓，经底座标准机制挂载。
 
-通用协作流程（阶段、技能、迭代规则）见全局 `~/.codex/guides/agent-dev-workflow.md`。不绑定具体执行方——任何 agent 进本仓库都按同一套角色规则执行：
+## Workflow & 铁律
 
-- **开发**：认领 `ready-for-agent` 票，一票一分支开 PR，按审查意见迭代到清零。
-- **审查**：按 `docs/agents/review.md` 契约以「必须改 / 建议改 / 没问题」三组在 PR 评论交付结论；修完复审直到意见清零。
-- **审查独立性**：默认审查方不得是写下被审代码的同一 agent/会话；当前平台底座阶段维护者允许开发方自查（`/code-review`），恢复默认时删除本句。
-- **实现取向**：开发与审查都遵守 `docs/agents/engineering.md`（不过度防御、复用现有实现、不加需求外复杂度）。
-- **合并**：PR 依次叠在前一票分支上；全部票完成、维护者试用通过后按序并入 `main`。
+通用协作与快修门禁见全局 `~/.codex/guides/agent-dev-workflow.md`（当前阶段允许开发方按 `docs/agents/review.md` 自审）：
 
-## Agent skills
+1. **先对齐、先落档、后编码**：需求或交互边界不清先用 `grilling` + `domain-modeling` 对齐；结论必须先落入 `GLOSSARY.md`、`docs/specs/platform.md` 或 `docs/adr/`，再按文档改代码，禁止仅凭对话记忆裸改。
+2. **源头直改，禁补丁与历史兼容**：遵守 `docs/agents/engineering.md`。结构或模型变更直接改源头并清零被替代的代码、状态文件与全仓/界面旧文案，不留兼容分支或回退包装。
+3. **上游零手术定制**：对 `@deepseek-ai/dsh` 的一切裁剪、替换与扩展严守 `docs/agents/customization.md`（一对一插件替换 / `disabled` 减法 / `insert` 新增，严禁改 `node_modules` 构建产物）。
+4. **全链路与跨机验证门禁**：常规票走分支 PR，维护者授权快修可直提 `main`，但提交前均须满足——① 受影响链路在真实浏览器从入口走到结果并留截图；② 本地测试全绿；③ 先在 Mac 本机栈验证通过，再同步部署至 Linux 笔记本正式栈。
 
-### Issue tracker
+## Run / Verify
 
-Issues and tickets live as GitHub issues on this repo. See `docs/agents/issue-tracker.md`.
+- 本机起栈：`cd deploy && cp .env.example .env && docker compose up -d --build`
+- 单元测试：`.venv/bin/python -m pytest tests/unit -q`
+- 端到端测试：`pytest tests/e2e -x -q`（GitHub Actions 恢复前，本地套件绿是合并硬门槛）
+- 文档门禁：`node /Users/D/.codex/scripts/check-agents-docs.mjs /Users/D/Desktop/dsh-web-intranet`
 
-### Specs
+## 文档唯一事实索引（各管一摊，不重复抄写）
 
-Living specs are repo files under `docs/specs/`, published and evolved via PR. See `docs/agents/spec.md`.
-
-### Review
-
-PR review and pre-delivery self-review share one bar in `docs/agents/review.md`: spec coverage, coding standards, and a real-browser product walkthrough of every UI/interaction change with screenshots.
-
-### Triage labels
-
-Canonical five-role vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-Single-context: `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`. Naming for services, roles, env vars, tables, ticket ids and docs layout follows `docs/agents/naming.md`.
-
-### Architecture docs
-
-`docs/architecture.md` carries the four architecture views — 业务架构、应用架构、数据架构、技术架构 — as mermaid diagrams. Any structural change (new service, data store, network boundary, responsibility move) updates the affected views in the same change; the four views are the standing table of contents for architecture docs.
+- **词汇表**：`GLOSSARY.md`（底座与场景共用术语，见 `docs/agents/domain.md` 与 `docs/agents/naming.md`）
+- **行为契约（唯一规格主页）**：`docs/specs/platform.md`（演进规则见 `docs/agents/spec.md`）
+- **重大架构取舍**：`docs/adr/`
+- **架构与页面联动图谱**：`docs/architecture.md`（业务/应用/数据/技术四视图 + 页面功能联动表，结构变动同改）
+- **上游 DSH 定制与升级维护账本**：`docs/agents/customization.md` + `docs/plugins.md`
+- **部署与 ISC 切换运维**：`docs/deployment.md`
+- **功能试用手册**：`docs/manual.md` 及同源生成的 `docs/DSH平台操作手册.docx`
+- **审查、票据与分诊**：`docs/agents/review.md`、`docs/agents/issue-tracker.md`、`docs/agents/triage-labels.md`
