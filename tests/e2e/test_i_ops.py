@@ -240,3 +240,24 @@ def test_users_ledger_source_line(admin):
     assert isinstance(sync["count"], int) and sync["count"] >= 1
     # 刚才的 syncUser 在审计流水里留了 isc_syncUser 事件
     assert sync["last"], "最近同步时间没从审计流水取到"
+
+
+def test_sync_creates_hub_user(admin):
+    """ISC 名录推来的活跃用户当场在 hub 建档（ISC 是唯一账号权威）：
+    台账看得到的人必须登录得进——名录与可登录账号单向一致，
+    管理员无需再去 hub 侧手工建号。"""
+    import uuid as _uuid
+
+    born = f"e2e-born-{_uuid.uuid4().hex[:6]}"
+    r = admin.post(f"{API}/idp/sync", json={
+        "op": "syncUser",
+        "records": [{
+            "USER_ID": f"u-{born}", "LOGIN_NAME": born,
+            "REAL_NAME": "同步即建档",
+            "UPDATE_DATE": "2026-01-03 00:00:00"}]}, timeout=15)
+    assert r.status_code == 200 and r.json().get("ok"), r.text
+    # ensured 是同步→建档的内部交接键（响应不回吐）；契约落点
+    # 是 hub 里这个人已经存在
+    rr = admin.get(f"{ORIGIN}/hub/api/users/{born}", timeout=15)
+    assert rr.status_code == 200, rr.text
+    assert rr.json().get("name") == born
