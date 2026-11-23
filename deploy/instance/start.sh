@@ -120,9 +120,11 @@ export DSH_TELEMETRY_DISABLED=1
 mkdir -p "$DSH_HOME"
 # 首启预置默认工作区：应用没有工作区记录时会弹「选择工作区目录」
 # 拦住新用户第一屏。按应用 storages 的 v2 格式落一份（主目录即
-# 工作区 dsh），仅不存在时写——用户之后的选择不受影响。
+# 工作区 dsh）。镜像骨架自带一份空记录的 workspace.json——
+# 「文件不存在」永远不成立，所以空记录（无任何工作区）也要写；
+# 用户建过工作区后不再碰。
 _WS_STORE="$DSH_HOME/storages/workspace.json"
-if [ ! -f "$_WS_STORE" ]; then
+if [ ! -f "$_WS_STORE" ] || grep -Eq '"workspaceIds": ?\[\]' "$_WS_STORE"; then
     mkdir -p "$DSH_HOME/storages"
     _WS_ID="d5a4c2b1-0000-4000-8000-00000000d5a4"
     cat > "$_WS_STORE" <<WS
