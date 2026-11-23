@@ -1153,33 +1153,6 @@ def ops_users(request: Request):
     }
 
 
-def ops_isc_sync(request: Request):
-    """ISC 同步状态：各落地表的存量 + 最近同步事件（走审计流水）。"""
-    name, err = _require_admin(request)
-    if err:
-        return err
-    # 表名与 alembic 0020_isc_sync 的落地表一一对应
-    tables = {}
-    for tbl in (
-            "isc_users", "isc_bizorgs", "isc_bizroles",
-            "isc_bizrolegroups", "isc_bizorgroles",
-            "isc_user_bizroles", "isc_user_bizorgroles"):
-        try:
-            with engine.connect() as conn:
-                n = conn.execute(
-                    text(f"SELECT COUNT(*) FROM {tbl}")).scalar()
-            tables[tbl] = n
-        except Exception as exc:
-            tables[tbl] = f"error: {exc}"
-    from app.foundation import AuditLog
-
-    events = [
-        a for a in AuditLog(engine).list(100)
-        if a.get("action", "").startswith("isc_")][:20]
-    return {"tables": tables, "events": events,
-            "idp": os.environ.get("DSH_IDP", "")}
-
-
 _TGZ_MAX = 50 * 1024 * 1024
 _TBX_KINDS = ("plugin", "skill", "mcp")
 _TBX_NAME = re.compile(r"^[a-z0-9][a-z0-9@/.-]{0,200}$")
@@ -1406,9 +1379,6 @@ for prefix in ("", SERVICE_PATH):
     )
     app.add_api_route(
         prefix + "/api/admin/ai-usage", ops_ai_usage, methods=["GET"]
-    )
-    app.add_api_route(
-        prefix + "/api/admin/isc-sync", ops_isc_sync, methods=["GET"]
     )
     app.add_api_route(
         prefix + "/api/admin/users", ops_users, methods=["GET"]

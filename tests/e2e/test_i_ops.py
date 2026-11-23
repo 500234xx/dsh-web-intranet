@@ -3,7 +3,6 @@
 - 工作台 /api/admin/overview：实例/任务/健康/审计聚合
 - 模型分档 /api/admin/model-tiers：档位清单+映射，POST 热改进配置中心+审计
 - AI 调用日志 /api/admin/ai-usage：按人/按模型聚合
-- ISC 同步 /api/admin/isc-sync：落地表存量 + 同步事件
 - 用户台账 /api/admin/users：ISC 名录 + hub 活跃 + 平台角色汇总
 - 统一市场 /api/market/*：浏览器会话记账/移除；实例通道取履约清单
 """
@@ -146,26 +145,6 @@ def test_ai_usage_shape(admin):
     b = r.json()
     for key in ("by_user", "by_model", "recent"):
         assert key in b, key
-
-
-def test_isc_sync_shape(admin):
-    # 先推一条 syncUser 让落地表有存量——干净栈上 isc_users 是空的
-    r = admin.post(f"{API}/idp/sync", json={
-        "op": "syncUser",
-        "records": [{"USER_ID": "e2e-isc-1", "LOGIN_NAME": "e2e-isc-user",
-                     "REAL_NAME": "E2E ISC 用户",
-                     "UPDATE_DATE": "2026-01-01 00:00:00"}]}, timeout=15)
-    assert r.status_code == 200 and r.json().get("ok"), r.text
-    r = admin.get(f"{ADMIN_API}/isc-sync", timeout=15)
-    assert r.status_code == 200
-    b = r.json()
-    assert b["tables"]["isc_users"] >= 1
-    for tbl in ("isc_bizorgs", "isc_bizroles", "isc_bizrolegroups",
-                "isc_bizorgroles", "isc_user_bizroles",
-                "isc_user_bizorgroles"):
-        assert isinstance(b["tables"].get(tbl), int), \
-            f"{tbl} 不在 isc-sync 返回里: {b['tables']}"
-    assert "events" in b
 
 
 def test_users_ledger_shape(admin):

@@ -87,15 +87,6 @@
  </div>
 </section>
 
-<section id="sec-isc" hidden>
- <h2>ISC 同步</h2>
- <p class="muted">身份与组织唯一权威在统一权限（ISC）。平台只收推送、落到内部表。</p>
- <table id="isc-tables"><thead><tr><th>落地表</th><th>记录数</th></tr></thead>
- <tbody></tbody></table>
- <h3 style="margin:14px 0 6px">最近同步事件</h3>
- <table id="isc-events"><thead><tr><th>操作</th><th>详情</th><th>时间</th></tr></thead>
- <tbody></tbody></table>
-</section>
 
 <section id="sec-models" hidden>
  <h2>模型运营</h2>
@@ -219,7 +210,6 @@ const NAV = [
   { t: '工作台', sec: 'sec-overview' },
   { g: '组织与人员' },
   { t: '用户管理', sec: 'sec-users' },
-  { t: 'ISC 同步', sec: 'sec-isc' },
   { g: '工具箱' },
   { t: '工具箱', sec: 'sec-toolbox' },
   { t: '模型运营', sec: 'sec-models' },
@@ -268,14 +258,14 @@ async function load() {
   const fm = await api('/foundation/me');
   const flags = fm.status === 200 ? fm.body : {};
   // 权限二元：is_admin 之外没有别的档；非管理员整台不可见
-  for (const id of ['sec-audit', 'sec-users', 'sec-isc', 'sec-instances',
+  for (const id of ['sec-audit', 'sec-users', 'sec-instances',
                     'sec-health', 'sec-overview', 'sec-models',
                     'sec-ai', 'sec-toolbox'])
     $('#' + id).hidden = !flags.is_admin;
   if (flags.is_admin) {
     loadAudit();
     loadInstances(); loadHealth(); loadToolbox();
-    loadOverview(); loadTiers(); loadAi(); loadIsc(); loadUsers();
+    loadOverview(); loadTiers(); loadAi(); loadUsers();
   }
   buildNav();
 }
@@ -636,19 +626,6 @@ $('#b-ai-csv').onclick = () => {
     ...aiRecent.map(x => [x.user, x.model, x.tokens, fmt(x.at)])]);
 };
 
-async function loadIsc() {
-  const r = await api('/admin/isc-sync');
-  if (r.status !== 200) return note(false, 'ISC 状态读取失败：' + JSON.stringify(r.body));
-  $('#isc-tables tbody').innerHTML = Object.entries(r.body.tables || {}).map(([k, v]) =>
-    `<tr><td>${esc(k)}</td><td>${v}</td></tr>`).join('')
-    || '<tr><td colspan="2" class="muted">还没有落地数据' +
-     `${r.body.idp ? '' : '（当前非 ISC 模式）'}</td></tr>`;
-  $('#isc-events tbody').innerHTML = (r.body.events || []).map(e => `<tr>
-    <td>${esc(e.action)}</td>
-    <td class="muted">${esc(JSON.stringify(e.detail || {}).slice(0, 100))}</td>
-    <td class="muted">${fmt(e.at)}</td></tr>`).join('')
-    || '<tr><td colspan="3" class="muted">还没有同步事件</td></tr>';
-}
 load();
 </script>
 </body>
