@@ -144,16 +144,26 @@ node /opt/dsh-web/admin-patch.mjs
 # ui-sidebar-browser）：iframe 固定指向实例里那一个 Chromium 的
 # view.html 画面，地址栏网址经它呈现，会话里直接可用。
 
-# 0.5 预装插件。已装过的更新如果卡住，不能挡住实例启动。
-setsid sh /opt/dsh-web/preinstall-plugins.sh >/tmp/preinstall.log 2>&1 &
-_pre_pid=$!
-for _ in $(seq 1 15); do
-    kill -0 "$_pre_pid" 2>/dev/null || break
-    sleep 1
-done
-if kill -0 "$_pre_pid" 2>/dev/null; then
-    echo "[dsh-web] 预装超过 15 秒，先启动服务" >&2
-    kill -- "-$_pre_pid" 2>/dev/null || kill "$_pre_pid" 2>/dev/null || true
+# 0.5 预装插件。首启（还没有安装记录）必须同步装完再起 web：
+# web 进程启动时读取已装插件清单，后台才装上的要下次拉起才可见；
+# 且 15 秒兜底会杀掉没装完的 add，首启插件最多时会半途而废。
+# 之后的更新走后台，卡住不挡启动。
+if [ -f "$DSH_HOME/.deploy-plugins" ]; then
+    setsid sh /opt/dsh-web/preinstall-plugins.sh \
+        >/tmp/preinstall.log 2>&1 &
+    _pre_pid=$!
+    for _ in $(seq 1 15); do
+        kill -0 "$_pre_pid" 2>/dev/null || break
+        sleep 1
+    done
+    if kill -0 "$_pre_pid" 2>/dev/null; then
+        echo "[dsh-web] 预装更新超过 15 秒，先启动服务" >&2
+        kill -- "-$_pre_pid" 2>/dev/null \
+            || kill "$_pre_pid" 2>/dev/null || true
+    fi
+else
+    echo "[dsh-web] 首启：同步预装插件" >&2
+    sh /opt/dsh-web/preinstall-plugins.sh >/tmp/preinstall.log 2>&1
 fi
 
 # 只记新出现的命令和网址，不回放旧会话，也不上传对话原文。
