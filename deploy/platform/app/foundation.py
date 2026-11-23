@@ -370,18 +370,22 @@ class IscSyncStore:
         """应用一批 ISC 同步记录。op 必须是手册里的操作名。
 
         syncUser 里 IS_DELETED=1 的用户登录名收进 ``deleted``——
-        调用方拿去踢会话。"""
+        调用方拿去踢会话；活跃用户收进 ``ensured``——调用方在 hub
+        建档（ISC 是唯一账号权威，名录推了的人必须能登录）。"""
         if op not in self.OPS:
             raise ValueError(f"未知同步操作: {op}")
         if isinstance(records, dict):
             records = [records]
         records = [r for r in (records or []) if isinstance(r, dict)]
         self._deleted_logins = []
+        self._ensured_logins = []
         with self.engine.begin() as conn:
             n = getattr(self, self.OPS[op])(conn, records)
         result = {op: n}
         if self._deleted_logins:
             result["deleted"] = self._deleted_logins
+        if self._ensured_logins:
+            result["ensured"] = self._ensured_logins
         return result
 
     # ---- 各 sync 操作：字段名照搬 WSDL ----
@@ -402,6 +406,10 @@ class IscSyncStore:
                 login = self._s(r.get("LOGIN_NAME"), 200)
                 if login:
                     self._deleted_logins.append(login)
+            else:
+                login = self._s(r.get("LOGIN_NAME"), 200)
+                if login:
+                    self._ensured_logins.append(login)
             conn.execute(text(
                 "INSERT INTO isc_users (user_id, login_name, real_name,"
                 " user_status, bizorg_id, position_name,"

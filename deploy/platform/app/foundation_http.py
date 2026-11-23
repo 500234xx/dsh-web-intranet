@@ -156,6 +156,7 @@ def register_foundation(
         except ValueError as exc:
             return _json_error(400, str(exc))
         _kick_deleted(counts.pop("deleted", []))
+        _ensure_hub_users(counts.pop("ensured", []))
         audit.record("isc", f"isc_{body.get('op')}",
                      "", {k: v for k, v in counts.items()})
         return {"ok": True, **counts}
@@ -182,6 +183,22 @@ def register_foundation(
                 httpx.delete(
                     f"{hub}/users/{u}", headers=headers, timeout=10
                 )
+            except httpx.HTTPError:
+                pass
+
+    def _ensure_hub_users(names):
+        """ISC 名录里的活跃用户当场在 hub 建档（admin:users）。
+        ISC 是唯一账号权威：名录推来的人必须能登录，不能要求
+        管理员再去 hub 侧手工建号。已存在（409）视为就位。"""
+        hub = os.environ.get("JUPYTERHUB_API_URL", "").rstrip("/")
+        if not hub or not names:
+            return
+        headers = {"Authorization": f"token {service_token}"}
+        for name in names:
+            u = urllib.parse.quote(name, safe="")
+            try:
+                httpx.post(f"{hub}/users/{u}", headers=headers,
+                           timeout=10)
             except httpx.HTTPError:
                 pass
 
