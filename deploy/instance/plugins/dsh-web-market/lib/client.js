@@ -315,9 +315,8 @@ window.__ModuleLoader__.load({
                                  children: KIND_LABEL[kind] || kind }),
                     jsx('div', { style: css.grid, children: list.map((e) =>
                         jsx(EntryCardWrap, {
-                            key: e.name, entry: e, mine, remote, installed,
-                            onOpen: () => setSelected(e.name),
-                            onChanged: refresh })) }),
+                            key: e.name, entry: e, installed,
+                            onOpen: () => setSelected(e.name) })) }),
                 ] }, kind)) });
         }
 
