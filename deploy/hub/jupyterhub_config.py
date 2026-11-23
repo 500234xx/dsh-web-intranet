@@ -1,6 +1,6 @@
 """dsh-web-intranet 的 JupyterHub 配置：登录、每人一个容器、请求转发。
 
-部署值全部来自环境变量（deploy/dsh-web.env 注入），不写死。
+部署值全部来自环境变量（deploy/.env 注入，docker compose 隐式读取），不写死。
 要换成门户登录：把 authenticator_class 换掉即可，见 docs/deployment.md。
 """
 

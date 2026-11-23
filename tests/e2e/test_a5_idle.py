@@ -53,7 +53,6 @@ def test_idle_timeout_must_exceed_activity_interval():
          "-e", "DSH_INTERNAL_NETWORK=n",
          "-e", "DSH_LLM_GATEWAY_URL=http://x/v1",
          "-e", "DSH_PLATFORM_API_TOKEN=t",
-         "-e", "DSH_SUPERVISION_API_TOKEN=t",
          "-e", "LITELLM_MASTER_KEY=k",
          "-e", "LLM_MODELS=[]",
          "-e", "DSH_IDLE_TIMEOUT=10",

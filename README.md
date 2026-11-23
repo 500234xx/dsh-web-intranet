@@ -18,4 +18,4 @@
 
 - 本地起栈：`cd deploy && cp .env.example .env && docker compose up -d`
 - 单测：`.venv/bin/python -m pytest tests/unit`
-- e2e：`tests/e2e/`（a 系列平台底座、p 系列平台后端、s 系列督办场景）
+- e2e：`tests/e2e/`（a/f/g/i/p 系列底座）；督办等场景的 s 系列随各场景仓（如 dsh-supervision）

@@ -82,8 +82,10 @@ for u in urls.values():
     h = urllib.parse.urlparse(u).hostname
     if h:
         print(h)' 2>/dev/null)"
-    # mock-isc 只在开发联调存在；生产解析不了会告警跳过
-    for _h in hub verdaccio mock-isc "${_gw_host}" "${_pf_host}" ${_svc_hosts}; do
+    # mock-isc 只在 ISC 联调模式存在（本地开发 DSH_IDP=isc 走模拟登录）
+    _mock=""
+    [ "${DSH_IDP:-}" = "isc" ] && _mock="mock-isc"
+    for _h in hub verdaccio ${_mock} "${_gw_host}" "${_pf_host}" ${_svc_hosts}; do
         [ -n "$_h" ] && _allow_host "$_h"
     done
     unset -f _allow_host

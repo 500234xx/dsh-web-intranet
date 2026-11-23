@@ -27,9 +27,10 @@
 
 ## 数据与契约
 
-- 组名契约：`company|`、`dept|`、`level|`（ISC 同步翻译），
-  `platform-admin`（内部角色组）。新增契约组先写进 foundation.md。
-- 表名按域带前缀：`sup_*` 督办、`isc_*` 同步落地；平台核心表裸名
+- 角色组：`platform-admin`（内部角色组，`/api/idp/user_groups`
+  直吐组名，不做前缀翻译——圈选式翻译已随 F7 退役）。
+- 表名按域带前缀：`isc_*` 同步落地、场景表随场景仓自管前缀
+  （如 dsh-supervision 的 `sup_*`）；平台核心表裸名
   （`platform_user_roles`、`platform_config`、`action_log`）。
 
 ## 工程件

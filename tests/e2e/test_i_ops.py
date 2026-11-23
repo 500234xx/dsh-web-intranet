@@ -70,7 +70,7 @@ def test_model_tiers_roundtrip(admin):
     assert "dsh-fast" in b["live"] or "intranet-chat" in b["live"]
     # 热改一档 → 配置中心 + 审计留痕；改回原样收尾
     r = admin.post(f"{ADMIN_API}/model-tiers",
-                   json={"tier": "dsh-fast", "pool": "intranet-chat"},
+                   json={"mapping": {"dsh-fast": "intranet-chat"}},
                    timeout=20)
     assert r.status_code == 200 and r.json()["ok"], r.text
     again = admin.get(f"{ADMIN_API}/model-tiers", timeout=15).json()
@@ -86,7 +86,7 @@ def test_model_tier_single_deployment(admin):
     import json
 
     r = admin.post(f"{ADMIN_API}/model-tiers",
-                   json={"tier": "dsh-std", "pool": "intranet-chat"},
+                   json={"mapping": {"dsh-std": "intranet-chat"}},
                    timeout=20)
     assert r.status_code == 200 and r.json()["ok"], r.text
     info = json.loads(gw("/model/info"))
@@ -119,14 +119,14 @@ def test_pool_model_roundtrip(admin):
     assert "api_key" not in row and "e2e-own-key" not in str(tiers)
     # 台加模型能被档位映射（litellm 部署热换，带自己的 base/key）
     r = admin.post(f"{ADMIN_API}/model-tiers",
-                   json={"tier": "dsh-fast", "pool": "intranet-e2e"}, timeout=20)
+                   json={"mapping": {"dsh-fast": "intranet-e2e"}}, timeout=20)
     assert r.status_code == 200 and r.json()["ok"], r.text
     # 被引用时下池被拒
     r = admin.delete(f"{ADMIN_API}/model-pool/intranet-e2e", timeout=15)
     assert r.status_code == 409
     # 改回映射后可下池（收尾恢复原映射）
     r = admin.post(f"{ADMIN_API}/model-tiers",
-                   json={"tier": "dsh-fast", "pool": "intranet-chat"}, timeout=20)
+                   json={"mapping": {"dsh-fast": "intranet-chat"}}, timeout=20)
     assert r.status_code == 200, r.text
     r = admin.delete(f"{ADMIN_API}/model-pool/intranet-e2e", timeout=15)
     assert r.status_code == 200, r.text

@@ -229,8 +229,6 @@ def stack():
             '{"id":"dsh-std","name":"标准","default":"intranet-chat",'
             '"contextWindow":200000},{"id":"dsh-fast","name":"疾速",'
             '"default":"intranet-chat","contextWindow":200000}]\n'
-            # 测试栈开 _cycle/_seed 钩子（生产不设；S3+ 用例拨期/补种）
-            "DSH_SUPERVISION_TEST_HOOKS=1\n"
         )
         compose("build")
         # verdaccio/mock-isc 必须在册：实例放行名单解析它们，缺了

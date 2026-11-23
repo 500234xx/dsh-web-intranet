@@ -52,7 +52,7 @@ flowchart TB
         P3["supervision：督办场景后端（外部场景仓库 dsh-supervision，与 platform 平级，/services/supervision）"]
     end
     subgraph L2["L2 编排层（hub）"]
-        H1["认证接入（OIDC）+ 实例生命周期"]
+        H1["认证接入（IscAuthenticator/本地回退）+ 实例生命周期"]
         H2["唯一把 IdP 分组翻译成内部角色的地方"]
     end
     subgraph L1["L1 身份层（IdP）"]
@@ -77,7 +77,7 @@ flowchart TB
 |---|---|---|
 | 登录 | `deploy/hub/isc_auth.py` `IscAuthenticator`（ISC）/ `intranet_auth.py`（本地回退） | 换 authenticator |
 | 授权（谁是什么角色） | `platform_user_roles` 表 + /ops 分配界面 | 平台自有数据，不随 IdP 换 |
-| 平台侧 IdP 调用 | `deploy/platform/app/identity.py` | **全部** IdP 调用在这一个文件：`console_url()`、`records_url()`、`logout_url()`、`provider_name()`。换 IdP 只改它 |
+| 平台侧 IdP 调用 | `deploy/platform/app/identity.py` | **全部** IdP 调用在这一个文件：`console_url()`、`records_url()`、`provider_name()`。换 IdP 只改它 |
 | 审计镜像 | `identity.mirror_audit()` | IdP 无记录页概念时返回 False 即可，不挡主流程 |
 
 ### 接统一权限平台（ISC_SSO）的切换路线
@@ -123,7 +123,7 @@ flowchart TB
 | `identity.py` | 换实现：profile 接口 + 组织同步；契约不变 |
 | 预装 | 只剩 `DSH_PLUGINS` 全员通道（镜像层，docs/plugins.md）；圈选式规则已随 F7 退役 |
 | 审计镜像 | 钩子保留，改投 ISC 统一审计或停用 |
-| 登出 | 联动 `isc_sso/logout`（`identity.logout_url` 已实现） |
+| 登出 | hub `IscAuthenticator.logout_redirect_url` 联动 `isc_sso/logout`，并清平台会话 cookie（`_install_logout_audit`） |
 | 组织/角色数据 | ISC 是"平台推"模型：应用暴露 webservices
 端点（syncUser/syncBizOrganization/syncBizRole/
 syncBizRoleOfUser 等），权限平台调它们同步身份授权数据；
@@ -149,7 +149,6 @@ syncBizRoleOfUser 等），权限平台调它们同步身份授权数据；
    DSH_ISC_CLIENT_SECRET=<颁发>
    DSH_ISC_ADMIN_URL=<ISC 管理界面地址>
    ```
-   同时注释掉 `DSH_OIDC_*` 四项（ISC 分支优先，留着只是死配置）。
 2. **给权限平台方报回调地址**：`http://<内网正式入口>/hub/oauth_callback`，
    进他们的 redirect_uri 白名单。地址定了就别改。
 3. **重启**：`cd deploy && docker compose up -d hub platform`。
@@ -336,7 +335,7 @@ flowchart TB
     GW2 --> LDB2
     PLT --> PDB
     SUP --> PDB
-    HUB -->|OIDC| CAS
+    HUB -->|ISC OAuth2 三步| CAS
 ```
 
 说明：

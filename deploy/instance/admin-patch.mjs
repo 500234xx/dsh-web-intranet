@@ -168,8 +168,14 @@ const headlessPatch = adminPatch.concat([
   // 服务（如 connection）可用自己的补位模块顶上。底座不写死任何
   // 场景名——场景仓库的 compose 片段经 DSH_HEADLESS_INSERTS 声明，
   // 形如 [{"id":"...","name":"/opt/dsh-plugins/.../mcp.mjs"}]
-  ...JSON.parse(process.env.DSH_HEADLESS_INSERTS || "[]").map(
-      (entry) => ({ insert: [entry] })),
+  ...(() => {
+    try {
+      return JSON.parse(process.env.DSH_HEADLESS_INSERTS || "[]").map(
+        (entry) => ({ insert: [entry] }));
+    } catch (error) {
+      die(`DSH_HEADLESS_INSERTS 不是合法 JSON: ${error.message}`);
+    }
+  })(),
 ]);
 
 const adminPath = process.env.ADMIN_PATCH_PATH || "/tmp/dsh-admin.patch.yml";

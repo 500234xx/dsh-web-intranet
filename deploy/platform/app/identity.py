@@ -6,14 +6,12 @@
   镜像到 IdP 的记录页；当前实现恒返回 False
 - ``console_url()``：账号/权限管理界面地址（给用户点的）
 - ``records_url()``：审计记录页地址
-- ``logout_url(redirect)``：IdP 侧登出地址，没有则返回 None
 - ``provider_name()``：IdP 显示名，给运维门户标出来
 
 当前实现：ISC_SSO（DSH_IDP=isc）或无外部 IdP（本地账号）。
 """
 
 import os
-import urllib.parse
 
 
 def _idp() -> str:
@@ -37,20 +35,6 @@ def records_url() -> str:
     if _idp() == "isc":
         return os.environ.get("DSH_ISC_RECORDS_URL", "")
     return ""
-
-
-def logout_url(redirect: str = "") -> str | None:
-    """IdP 侧登出地址。None 表示登出只清本地会话；
-    ISC_SSO 有 isc_sso/logout 可用。"""
-    if _idp() == "isc":
-        base = os.environ.get("DSH_ISC_BASE", "").rstrip("/")
-        if not base:
-            return None
-        url = base + "/isc_sso/logout"
-        if redirect:
-            url += "?redirect_uri=" + urllib.parse.quote(redirect, safe="")
-        return url
-    return None
 
 
 def mirror_audit(actor: str, action: str, target: str, detail) -> bool:
