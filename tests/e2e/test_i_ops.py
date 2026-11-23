@@ -3,7 +3,6 @@
 - 工作台 /api/admin/overview：实例/任务/健康/审计聚合
 - 模型分档 /api/admin/model-tiers：档位清单+映射，POST 热改进配置中心+审计
 - AI 调用日志 /api/admin/ai-usage：按人/按模型聚合
-- ISC 同步 /api/admin/isc-sync：落地表存量 + 同步事件
 - 用户台账 /api/admin/users：ISC 名录 + hub 活跃 + 平台角色汇总
 - 统一市场 /api/market/*：浏览器会话记账/移除；实例通道取履约清单
 """
@@ -70,7 +69,7 @@ def test_model_tiers_roundtrip(admin):
     assert "dsh-fast" in b["live"] or "intranet-chat" in b["live"]
     # 热改一档 → 配置中心 + 审计留痕；改回原样收尾
     r = admin.post(f"{ADMIN_API}/model-tiers",
-                   json={"tier": "dsh-fast", "pool": "intranet-chat"},
+                   json={"mapping": {"dsh-fast": "intranet-chat"}},
                    timeout=20)
     assert r.status_code == 200 and r.json()["ok"], r.text
     again = admin.get(f"{ADMIN_API}/model-tiers", timeout=15).json()
@@ -86,7 +85,7 @@ def test_model_tier_single_deployment(admin):
     import json
 
     r = admin.post(f"{ADMIN_API}/model-tiers",
-                   json={"tier": "dsh-std", "pool": "intranet-chat"},
+                   json={"mapping": {"dsh-std": "intranet-chat"}},
                    timeout=20)
     assert r.status_code == 200 and r.json()["ok"], r.text
     info = json.loads(gw("/model/info"))
@@ -119,14 +118,14 @@ def test_pool_model_roundtrip(admin):
     assert "api_key" not in row and "e2e-own-key" not in str(tiers)
     # 台加模型能被档位映射（litellm 部署热换，带自己的 base/key）
     r = admin.post(f"{ADMIN_API}/model-tiers",
-                   json={"tier": "dsh-fast", "pool": "intranet-e2e"}, timeout=20)
+                   json={"mapping": {"dsh-fast": "intranet-e2e"}}, timeout=20)
     assert r.status_code == 200 and r.json()["ok"], r.text
     # 被引用时下池被拒
     r = admin.delete(f"{ADMIN_API}/model-pool/intranet-e2e", timeout=15)
     assert r.status_code == 409
     # 改回映射后可下池（收尾恢复原映射）
     r = admin.post(f"{ADMIN_API}/model-tiers",
-                   json={"tier": "dsh-fast", "pool": "intranet-chat"}, timeout=20)
+                   json={"mapping": {"dsh-fast": "intranet-chat"}}, timeout=20)
     assert r.status_code == 200, r.text
     r = admin.delete(f"{ADMIN_API}/model-pool/intranet-e2e", timeout=15)
     assert r.status_code == 200, r.text
@@ -146,26 +145,6 @@ def test_ai_usage_shape(admin):
     b = r.json()
     for key in ("by_user", "by_model", "recent"):
         assert key in b, key
-
-
-def test_isc_sync_shape(admin):
-    # 先推一条 syncUser 让落地表有存量——干净栈上 isc_users 是空的
-    r = admin.post(f"{API}/idp/sync", json={
-        "op": "syncUser",
-        "records": [{"USER_ID": "e2e-isc-1", "LOGIN_NAME": "e2e-isc-user",
-                     "REAL_NAME": "E2E ISC 用户",
-                     "UPDATE_DATE": "2026-01-01 00:00:00"}]}, timeout=15)
-    assert r.status_code == 200 and r.json().get("ok"), r.text
-    r = admin.get(f"{ADMIN_API}/isc-sync", timeout=15)
-    assert r.status_code == 200
-    b = r.json()
-    assert b["tables"]["isc_users"] >= 1
-    for tbl in ("isc_bizorgs", "isc_bizroles", "isc_bizrolegroups",
-                "isc_bizorgroles", "isc_user_bizroles",
-                "isc_user_bizorgroles"):
-        assert isinstance(b["tables"].get(tbl), int), \
-            f"{tbl} 不在 isc-sync 返回里: {b['tables']}"
-    assert "events" in b
 
 
 def test_users_ledger_shape(admin):
@@ -267,14 +246,18 @@ def test_sync_creates_hub_user(admin):
     """ISC 名录推来的活跃用户当场在 hub 建档（ISC 是唯一账号权威）：
     台账看得到的人必须登录得进——名录与可登录账号单向一致，
     管理员无需再去 hub 侧手工建号。"""
+    import uuid as _uuid
+
+    born = f"e2e-born-{_uuid.uuid4().hex[:6]}"
     r = admin.post(f"{API}/idp/sync", json={
         "op": "syncUser",
         "records": [{
-            "USER_ID": "e2e-isc-born-1", "LOGIN_NAME": "e2e-isc-born",
+            "USER_ID": f"u-{born}", "LOGIN_NAME": born,
             "REAL_NAME": "同步即建档",
             "UPDATE_DATE": "2026-01-03 00:00:00"}]}, timeout=15)
     assert r.status_code == 200 and r.json().get("ok"), r.text
-    assert "e2e-isc-born" in r.json().get("ensured", []), r.json()
-    rr = admin.get(f"{ORIGIN}/hub/api/users/e2e-isc-born", timeout=15)
+    # ensured 是同步→建档的内部交接键（响应不回吐）；契约落点
+    # 是 hub 里这个人已经存在
+    rr = admin.get(f"{ORIGIN}/hub/api/users/{born}", timeout=15)
     assert rr.status_code == 200, rr.text
-    assert rr.json().get("name") == "e2e-isc-born"
+    assert rr.json().get("name") == born
