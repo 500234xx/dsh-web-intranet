@@ -16,6 +16,14 @@ export function apply(ctx) {
         .product_name || product
   } catch {}
   ctx.webServer?.tapIndex((html) =>
-    html.replace(/<title>[^<]*<\/title>/, `<title>${product}</title>`),
+    html
+      .replace(/<title>[^<]*<\/title>/, `<title>${product}</title>`)
+      // 隐藏上游「添加插件」组（docs/adr/0001：发现页是唯一安装入口，
+      // 上游无配置开关，只能用结构类名选择器隐藏；上游改类名会在
+      // 走查里暴露）。安装源收敛见 admin-patch（fallbackRegistries 空）。
+      .replace(
+        '</head>',
+        '<style>[class*="_addGroup"]{display:none!important}</style></head>',
+      ),
   )
 }

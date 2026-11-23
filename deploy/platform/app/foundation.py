@@ -22,6 +22,8 @@ ACTIONS = {
     "fetch_url",
     "browser_url",
     "mcp_add",
+    "toolbox_install",
+    "toolbox_uninstall",
     "service_register",
     "service_revoke",
     "task_set",
@@ -857,14 +859,16 @@ class TaskStore:
                 " FROM webhook_hooks ORDER BY id")).all()]
 
 class MarketInstallStore:
-    """工具箱全员下发清单（O3 统一下发）。
+    """工具箱目录与安装声明（2026-11-23 拍板，docs/adr/0001）。
 
-    管理员上架即全员：行由上架动作写入，实例启动时 dsh-web-market
-    按这张表履约（插件 installBundle、技能解包到 $DSH_HOME/skills、
-    MCP 注册进 mcpManager）。用户无自装通道，行里的 username 记 '*'
-    （历史按用户记账的行同表兼容、不再产生）。"""
+    一张表两种行：username='*' 是**目录行**——管理员上架写入，发现页
+    内容即这些行，本身不装载任何人；username=用户名 是**安装声明行**
+    ——用户在发现页点「安装」写入，实例启动履约只读本人声明行
+    （dsh-web-market：插件 installBundle、技能解包到 $DSH_HOME/skills、
+    MCP 注册进 mcpManager）。下架 = 目录行 + 该包全体声明行一起清。"""
+
     KINDS = ("plugin", "skill", "mcp")
-    ALL = "*"
+    CATALOG = "*"
 
     def __init__(self, engine):
         self.engine = engine
@@ -882,15 +886,36 @@ class MarketInstallStore:
                 " created_at TEXT NOT NULL DEFAULT '',"
                 " UNIQUE(username, kind, item))"))
 
-    def list_all(self) -> list:
+    def list_catalog(self) -> list:
+        """目录行：发现页/索引的全部内容。"""
         with self.engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(text(
                 "SELECT kind, item, spec, created_by, created_at"
                 " FROM market_installs WHERE username=:u ORDER BY id"),
-                {"u": self.ALL}).all()]
+                {"u": self.CATALOG}).all()]
 
-    def install(self, actor: str, kind: str,
+    def list_for(self, username: str) -> list:
+        """某用户的安装声明行：实例启动履约读这张。"""
+        with self.engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(text(
+                "SELECT kind, item, spec, created_by, created_at"
+                " FROM market_installs WHERE username=:u ORDER BY id"),
+                {"u": username}).all()]
+
+    def declared_by(self, username: str) -> set:
+        """用户已声明的包名集合（索引打 mine 标用）。目录行 username
+        是 '*'，按用户名筛天然只剩声明行。"""
+        with self.engine.connect() as conn:
+            return {
+                r.item for r in conn.execute(text(
+                    "SELECT DISTINCT item FROM market_installs"
+                    " WHERE username=:u"),
+                {"u": username}).all()
+            }
+
+    def publish(self, actor: str, kind: str,
                 item: str, spec: dict) -> None:
+        """上架：写目录行（不装载任何人）。"""
         if kind not in self.KINDS:
             raise ValueError("bad kind")
         now = datetime.now(timezone.utc).isoformat()
@@ -900,13 +925,37 @@ class MarketInstallStore:
                 " created_by, created_at) VALUES (:u,:k,:i,:s,:by,:at)"
                 " ON CONFLICT(username, kind, item)"
                 " DO UPDATE SET spec=:s, created_by=:by, created_at=:at"),
-                {"u": self.ALL, "k": kind, "i": item,
+                {"u": self.CATALOG, "k": kind, "i": item,
                  "s": json.dumps(spec or {}, ensure_ascii=False),
                  "by": actor, "at": now})
 
-    def remove(self, kind: str, item: str) -> None:
+    def unpublish(self, kind: str, item: str) -> None:
+        """下架=彻底回收：目录行 + 该包全体用户的声明行一起清。"""
+        with self.engine.begin() as conn:
+            conn.execute(text(
+                "DELETE FROM market_installs WHERE kind=:k AND item=:i"),
+                {"k": kind, "i": item})
+
+    def declare(self, username: str, kind: str,
+                item: str, spec: dict) -> None:
+        """安装=声明：写本人行（item 必须已在目录，调用方校验）。"""
+        if kind not in self.KINDS:
+            raise ValueError("bad kind")
+        now = datetime.now(timezone.utc).isoformat()
+        with self.engine.begin() as conn:
+            conn.execute(text(
+                "INSERT INTO market_installs (username, kind, item, spec,"
+                " created_by, created_at) VALUES (:u,:k,:i,:s,:by,:at)"
+                " ON CONFLICT(username, kind, item)"
+                " DO UPDATE SET spec=:s, created_by=:by, created_at=:at"),
+                {"u": username, "k": kind, "i": item,
+                 "s": json.dumps(spec or {}, ensure_ascii=False),
+                 "by": username, "at": now})
+
+    def undeclare(self, username: str, kind: str, item: str) -> None:
+        """卸载=取消声明：删本人行。"""
         with self.engine.begin() as conn:
             conn.execute(text(
                 "DELETE FROM market_installs WHERE username=:u"
                 " AND kind=:k AND item=:i"),
-                {"u": self.ALL, "k": kind, "i": item})
+                {"u": username, "k": kind, "i": item})

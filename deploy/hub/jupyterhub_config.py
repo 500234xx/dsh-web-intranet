@@ -342,8 +342,9 @@ c.DockerSpawner.environment = {
     "DSH_SERVICE_URLS": json.dumps(DSH_SERVICE_URLS, ensure_ascii=False),
     # 场景插件等 headless 补位插入表（通用机制，底座不写死任何场景名）
     "DSH_HEADLESS_INSERTS": os.environ.get("DSH_HEADLESS_INSERTS", ""),
-    # 预装插件名单（空格分隔，对应镜像 /opt/dsh-plugins 下的目录名）
-    "DSH_PLUGINS": os.environ.get("DSH_PLUGINS", "dsh-web-sample dsh-web-nav dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model"),
+    # 系统必须件预装名单（docs/adr/0001：平台骨架，非货架商品；
+    # 业务/场景插件一律走 目录+用户安装声明，不进这里）
+    "DSH_PLUGINS": os.environ.get("DSH_PLUGINS", "dsh-web-nav dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model"),
     "DSH_PLUGIN_INDEX_URL": os.environ.get("DSH_PLUGIN_INDEX_URL", ""),
     # pnpm 默认源：实例 .npmrc 的 registry，指内网源而非公网
     "DSH_NPM_REGISTRY": os.environ.get("DSH_NPM_REGISTRY", "http://verdaccio:4873"),

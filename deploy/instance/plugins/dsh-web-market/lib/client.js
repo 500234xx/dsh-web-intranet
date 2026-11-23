@@ -1,8 +1,9 @@
 // 工具箱「发现」页：替换上游 ui-plugin-market 的 plugins.tab。
-// 目录读平台 /plugin-index.json（内网 npm 源聚合），按 dsh.kind 分组；
-// 卡片可点进详情页（标题/版本/徽标/描述/头图/组件/来源）。
-// O3 统一下发：清单由管理员上架、全员自动履约（宿主侧实例启动装齐），
-// 本页只读展示——无安装/移除/上传动作。
+// 目录 = 平台 /plugin-index.json（管理台上架内容，见 docs/adr/0001），
+// 按 dsh.kind 分组；卡片可点进详情页。
+// 安装/卸载 = 用户级声明：插件类落声明并顺带热装（上游可热即即时
+// 生效，不热则提示重启实例），技能/MCP「下次启动生效」——两种情形
+// 都用 toast 明示；下架（管理台动作）= 目录与声明彻底回收。
 window.__ModuleLoader__.load({
     id: 'dsh-web-market',
     factory: (require) => {
@@ -94,16 +95,47 @@ window.__ModuleLoader__.load({
                 children: (title || '?').slice(0, 1) });
         }
 
-        // 统一下发（O3）：无安装/移除动作——清单由管理员上架，
-        // 实例启动时宿主侧按全员清单履约；这里只读展示。
-        function useStatus(entry, installed) {
-            return (installed || new Set()).has(entry.name);
-        }
+        // 轻提示：安装/卸载的生效方式明示（交互硬要求——热装与
+        // 「下次启动生效」都必须让用户知道发生了什么）
+        const toast = (text) => {
+            let host = document.getElementById('dsh-web-market-toast');
+            if (!host) {
+                host = document.createElement('div');
+                host.id = 'dsh-web-market-toast';
+                host.style.cssText =
+                    'position:fixed;bottom:24px;left:50%;'
+                    + 'transform:translateX(-50%);z-index:99999;'
+                    + 'display:flex;flex-direction:column;gap:8px;'
+                    + 'align-items:center;pointer-events:none;';
+                document.body.appendChild(host);
+            }
+            const el = document.createElement('div');
+            el.textContent = text;
+            el.style.cssText =
+                'background:rgba(30,32,38,.92);color:#fff;font-size:13px;'
+                + 'padding:9px 18px;border-radius:10px;'
+                + 'box-shadow:0 4px 14px rgba(0,0,0,.25);opacity:0;'
+                + 'transition:opacity .25s;max-width:70vw;';
+            host.appendChild(el);
+            requestAnimationFrame(() => { el.style.opacity = '1'; });
+            setTimeout(() => {
+                el.style.opacity = '0';
+                setTimeout(() => el.remove(), 300);
+            }, 4200);
+        };
 
-        function ActionRow({ a }) {
-            return jsx('span', { style: css.muted,
-                children: a && a.recorded ? '已装'
-                    : a && a.managed ? '每次启动自动装齐' : '未下发' });
+        // 安装/卸载按钮（docs/adr/0001：安装=用户声明）
+        function ActionRow({ a, onAct, entry }) {
+            if (a.busy)
+                return jsx('span', { style: css.muted,
+                    children: '处理中…' });
+            return jsx('button', {
+                style: a.mine ? css.btnGhost : css.btn,
+                onClick: (e) => {
+                    e.stopPropagation();
+                    onAct(a.mine ? 'uninstall' : 'install', entry);
+                },
+                children: a.mine ? '卸载' : '安装' });
         }
 
         function Badges({ entry }) {
@@ -117,7 +149,7 @@ window.__ModuleLoader__.load({
             ] });
         }
 
-        function EntryCard({ entry, a, onOpen }) {
+        function EntryCard({ entry, a, onOpen, onAct }) {
             const v = newest(entry);
             const title = entry.title || entry.name;
             return jsxs('div', {
@@ -143,11 +175,12 @@ window.__ModuleLoader__.load({
                     jsx('div', { style: css.desc,
                                  children: entry.description || entry.name }),
                     jsx('div', { style: { marginTop: 10 },
-                                 children: jsx(ActionRow, { a }) }),
+                                 children: jsx(ActionRow,
+                                     { a, onAct, entry }) }),
                 ] });
         }
 
-        function DetailView({ entry, a, onBack }) {
+        function DetailView({ entry, a, onBack, onAct }) {
             const v = newest(entry);
             const d = entry.detail || {};
             const title = entry.title || entry.name;
@@ -178,7 +211,8 @@ window.__ModuleLoader__.load({
                                      children: entry.description || '' }),
                     ] }),
                     jsx('div', { onClick: (e) => e.stopPropagation(),
-                                 children: jsx(ActionRow, { a }) }),
+                                 children: jsx(ActionRow,
+                                     { a, onAct, entry }) }),
                 ] }),
                 d.preview && jsx('div', {
                     style: css.hero,
@@ -257,53 +291,85 @@ window.__ModuleLoader__.load({
 
         function DiscoverSection({ t, remote }) {
             const [state, setState] = React.useState({ status: 'loading' });
-            const [installed, setInstalled] = React.useState(new Set());
+            const [busy, setBusy] = React.useState(null);
             const [selected, setSelected] = React.useState(null);
 
-            // 已装判定两源并集：listBundles（官方目录+市场登记的可装单元，
-            // availability 标 missing 的是没装的）+ listPlugins（实例真实
-            // 加载的插件——file: 预装不在市场登记里，只有它能看见）。
-            // listPlugins 条目形状随上游走，深取全部字符串兜底防形状漂移。
-            const collectStrings = (v, out) => {
-                if (typeof v === 'string') out.add(v);
-                else if (v && typeof v === 'object')
-                    Object.values(v).forEach((x) =>
-                        collectStrings(x, out));
-            };
-            const loadInstalled = () => {
-                Promise.all([
-                    remote.pluginManager.listBundles().catch(() => null),
-                    remote.pluginManager.listPlugins().catch(() => null),
-                ]).then(([bundles, plugins]) => {
-                    const names = new Set();
-                    if (bundles && bundles.ok && Array.isArray(bundles.value))
-                        bundles.value
-                            .filter((b) => b.availability !== 'missing')
-                            .forEach((b) => names.add(b.name));
-                    if (plugins && plugins.ok && Array.isArray(plugins.value))
-                        plugins.value.forEach((p) =>
-                            collectStrings(p, names));
-                    setInstalled(names);
-                }).catch(() => {});
-            };
-
-            const refresh = () => { loadInstalled(); };
-
-            React.useEffect(() => {
-                let off = false;
-                warmSession()
-                    .then(() => fetch(`${PBASE}/plugin-index.json`,
-                        { credentials: 'same-origin' }))
+            const loadIndex = (off) =>
+                fetch(`${PBASE}/plugin-index.json`,
+                    { credentials: 'same-origin' })
                     .then((r) => (r.ok ? r.json() : null))
                     .then((idx) => {
-                        if (!off) setState(idx
+                        if (off && off.current) return;
+                        setState(idx
                             ? { status: 'ready', index: idx }
                             : { status: 'error' });
                     })
-                    .catch(() => { if (!off) setState({ status: 'error' }); });
-                refresh();
-                return () => { off = true; };
+                    .catch(() => {
+                        if (off && off.current) return;
+                        setState({ status: 'error' });
+                    });
+
+            React.useEffect(() => {
+                const off = { current: false };
+                warmSession().then(() => loadIndex(off));
+                return () => { off.current = true; };
             }, []);
+
+            // 安装/卸载 = 用户级声明（docs/adr/0001）。插件类顺带热装/
+            // 热卸——上游能热就即时生效，不能热或技能/MCP 就是「下次
+            // 启动生效」，两种结果都 toast 明说。
+            const act = async (op, entry) => {
+                setBusy(entry.name);
+                try {
+                    const r = await api(`/toolbox/${op}`, {
+                        method: 'POST',
+                        body: JSON.stringify({ name: entry.name }),
+                    });
+                    if (r.status !== 200) {
+                        toast(r.status === 404
+                            ? '不在目录里（可能已下架），刷新页面看看'
+                            : `${op === 'install' ? '安装' : '卸载'}失败（${r.status}）`);
+                        return;
+                    }
+                    const kind = entry.kind || 'plugin';
+                    const v = newest(entry);
+                    const reg2 = (v && v.source && v.source.registry) || '';
+                    if (op === 'install') {
+                        if (kind === 'plugin' && v && reg2) {
+                            try {
+                                const res = await remote.pluginManager
+                                    .installBundle(
+                                        `${entry.name}@${v.version}`,
+                                        { registry: reg2 });
+                                const app = res && res.value
+                                    && res.value.application;
+                                toast(res && res.ok === true && app === 'done'
+                                    ? '已安装并即时生效'
+                                    : '已声明：重启实例后加载');
+                            } catch {
+                                toast('已声明：重启实例后加载');
+                            }
+                        } else {
+                            toast('已声明：下次启动实例时装载');
+                        }
+                    } else if (kind === 'plugin') {
+                        try {
+                            const res = await remote.pluginManager
+                                .removeBundle(entry.name);
+                            toast(res && res.ok === true
+                                ? '已卸载，即时生效'
+                                : '已取消声明：重启实例后不再加载');
+                        } catch {
+                            toast('已取消声明：重启实例后不再加载');
+                        }
+                    } else {
+                        toast('已取消声明：下次启动实例后不再加载');
+                    }
+                } finally {
+                    setBusy(null);
+                    loadIndex();
+                }
+            };
 
             if (state.status === 'loading')
                 return jsx('div', { style: css.muted, children: t('loading') });
@@ -316,7 +382,7 @@ window.__ModuleLoader__.load({
                 const entry = entries.find((e) => e.name === selected);
                 if (entry)
                     return jsx(DetailWrap, {
-                        entry, installed,
+                        entry, busy, onAct: act,
                         onBack: () => setSelected(null) });
             }
 
@@ -332,23 +398,21 @@ window.__ModuleLoader__.load({
                                  children: KIND_LABEL[kind] || kind }),
                     jsx('div', { style: css.grid, children: list.map((e) =>
                         jsx(EntryCardWrap, {
-                            key: e.name, entry: e, installed,
+                            key: e.name, entry: e, busy, onAct: act,
                             onOpen: () => setSelected(e.name) })) }),
                 ] }, kind)) });
         }
 
-        function EntryCardWrap({ entry, installed, onOpen }) {
-            const recorded = useStatus(entry, installed);
+        function EntryCardWrap({ entry, busy, onOpen, onAct }) {
             return jsx(EntryCard,
-                { entry, a: { recorded, managed: !!entry.managed },
-                  onOpen });
+                { entry, onOpen, onAct,
+                  a: { mine: !!entry.mine, busy: busy === entry.name } });
         }
 
-        function DetailWrap({ entry, installed, onBack }) {
-            const recorded = useStatus(entry, installed);
+        function DetailWrap({ entry, busy, onBack, onAct }) {
             return jsx(DetailView,
-                { entry, a: { recorded, managed: !!entry.managed },
-                  onBack });
+                { entry, onBack, onAct,
+                  a: { mine: !!entry.mine, busy: busy === entry.name } });
         }
 
         exports.inject = [

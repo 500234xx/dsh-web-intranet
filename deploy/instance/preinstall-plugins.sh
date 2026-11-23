@@ -11,7 +11,8 @@ set -e
 PLUGIN_LIST="$DSH_HOME/.deploy-plugins"
 touch "$PLUGIN_LIST"
 # 只在未设置时填默认；显式设空（DSH_PLUGINS=）表示不预装、卸载全部
-: "${DSH_PLUGINS=dsh-web-sample dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model}"
+# 默认=系统必须件五件（docs/adr/0001：平台骨架；业务插件走目录+用户声明）
+: "${DSH_PLUGINS=dsh-web-nav dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model}"
 # 浏览器用 DSH 自带的侧边浏览器，不另装画面插件
 KEEP_PLUGINS="${DSH_PLUGINS-}"
 for _pkg in $KEEP_PLUGINS; do

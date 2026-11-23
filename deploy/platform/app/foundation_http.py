@@ -102,11 +102,13 @@ def register_foundation(
         identity.mirror_audit(actor, action, target, detail)
         return {"ok": True}
 
-    # 审计分类（O3）：管理动作 vs 用户动作分开看。
-    # 用户动作 = 实例 audit-watch 上报的使用行为 + 登录 + 模型调用。
+    # 审计分类：管理动作 vs 用户动作分开看。
+    # 用户动作 = 实例 audit-watch 上报的使用行为 + 登录 + 模型调用
+    # + 工具箱安装/卸载（用户级声明，见 docs/adr/0001）。
     _USER_ACTIONS = {
         "login", "logout", "command", "file_write",
         "fetch_url", "browser_url", "instance_start", "ai_call",
+        "toolbox_install", "toolbox_uninstall",
     }
 
     async def get_audit(request: Request):
@@ -430,13 +432,14 @@ def register_foundation(
         return RedirectResponse(identity.console_url())
 
     async def instance_market(request: Request):
-        """实例启动取全员下发清单（O3 统一下发：管理员上架即全员，
-        插件/技能/MCP 都按这张表履约；用户无自装通道）。"""
+        """实例启动取**本人**的安装声明清单（docs/adr/0001：目录+
+        用户声明；上架只进目录不装载，装载由每个用户自己的声明行
+        驱动）。"""
         name, source = identify(request)
         if not name or source != "instance":
             return _json_error(403, "instance token required")
         items = []
-        for row in market.list_all():
+        for row in market.list_for(name):
             try:
                 row["spec"] = json.loads(row["spec"] or "{}")
             except ValueError:
@@ -444,11 +447,59 @@ def register_foundation(
             items.append(row)
         return {"items": items}
 
+    async def toolbox_install(request: Request):
+        """安装 = 用户声明（docs/adr/0001）：发现页点「安装」落本人
+        声明行；装载按声明在实例启动（或插件热装）发生。浏览器会话
+        自证身份；item 必须已在目录。"""
+        name, source = identify(request)
+        if not name or source != "browser":
+            return _json_error(403, "login required")
+        try:
+            body = await request.json()
+        except Exception:
+            return _json_error(400, "bad json")
+        item = str(body.get("name") or "").strip()
+        catalog = {row["item"]: row for row in market.list_catalog()}
+        row = catalog.get(item)
+        if not row:
+            return _json_error(404, "not in catalog")
+        try:
+            spec = json.loads(row["spec"] or "{}")
+        except ValueError:
+            spec = {}
+        market.declare(name, row["kind"], item, spec)
+        audit.record(name, "toolbox_install", item,
+                     {"kind": row["kind"]})
+        return {"ok": True, "kind": row["kind"], "name": item}
+
+    async def toolbox_uninstall(request: Request):
+        """卸载 = 取消本人声明（docs/adr/0001）：下次启动不再加载；
+        页面另行提示生效方式。"""
+        name, source = identify(request)
+        if not name or source != "browser":
+            return _json_error(403, "login required")
+        try:
+            body = await request.json()
+        except Exception:
+            return _json_error(400, "bad json")
+        item = str(body.get("name") or "").strip()
+        catalog = {row["item"]: row for row in market.list_catalog()}
+        row = catalog.get(item)
+        if not row:
+            return _json_error(404, "not in catalog")
+        market.undeclare(name, row["kind"], item)
+        audit.record(name, "toolbox_uninstall", item,
+                     {"kind": row["kind"]})
+        return {"ok": True, "kind": row["kind"], "name": item}
+
     app.add_api_route(prefix + "/admin/foundation", foundation_page, methods=["GET"])
     app.add_api_route(prefix + "/api/foundation/me", foundation_me, methods=["GET"])
     app.add_api_route(prefix + "/api/audit", post_audit, methods=["POST"])
     app.add_api_route(prefix + "/api/admin/audit", get_audit, methods=["GET"])
     app.add_api_route(prefix + "/api/instance/market", instance_market, methods=["GET"])
+    # 安装/卸载 = 用户级声明（docs/adr/0001）：浏览器会话自证身份
+    app.add_api_route(prefix + "/api/toolbox/install", toolbox_install, methods=["POST"])
+    app.add_api_route(prefix + "/api/toolbox/uninstall", toolbox_uninstall, methods=["POST"])
     app.add_api_route(
         prefix + "/api/admin/roles", list_roles, methods=["GET"]
     )

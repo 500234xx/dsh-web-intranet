@@ -375,39 +375,39 @@ def _roles_of(username: str) -> set:
     return set(user.get("roles") or [])
 
 
-def plugin_index():
-    """发现页读的索引。源是内网 Verdaccio，打不开时给一份空索引。
-
-    全员下发清单（market_installs）里的项打 managed 标，发现页据此
-    区分「每次启动自动装齐」与「未下发」。"""
+def plugin_index(request: Request):
+    """发现页读的索引 = 目录（market_installs 目录行）——管理员上
+    架什么，发现页就有什么；没上架的不出现（完整目录聚合是用户自装
+    时代的设计，已废，见 docs/adr/0001）。带请求方视角：已声明的项
+    打 mine 标，安装/卸载按钮据此出。逐包 GET 也从全目录收敛到目录
+    行内的几包。"""
     registry = os.environ.get("DSH_NPM_REGISTRY", "http://verdaccio:4873").rstrip("/")
-    documents = []
+    from app.foundation import MarketInstallStore
+    store = MarketInstallStore(engine)
+    rows = []
+    mine = set()
     try:
-        listing = httpx.get(f"{registry}/-/verdaccio/data/packages", timeout=5)
-        names = []
-        if listing.status_code == 200 and isinstance(listing.json(), list):
-            names = [
-                item.get("name")
-                for item in listing.json()
-                if isinstance(item, dict) and item.get("name")
-            ]
-        for name in names:
+        rows = store.list_catalog()
+        username, _source = _identify(request)
+        if username:
+            mine = store.declared_by(username)
+    except Exception:
+        rows = []
+    documents = []
+    for row in rows:
+        name = row.get("item") if isinstance(row, dict) else None
+        if not isinstance(name, str) or not name:
+            continue
+        try:
             detail = httpx.get(f"{registry}/{name}", timeout=5)
             if detail.status_code == 200:
                 documents.append(detail.json())
-    except httpx.HTTPError:
-        documents = []
-    managed = set()
-    try:
-        from app.foundation import MarketInstallStore
-        managed = {
-            str(row.get("item"))
-            for row in MarketInstallStore(engine).list_all()
-            if isinstance(row, dict) and row.get("item")
-        }
-    except Exception:
-        pass
-    return build_market_index(documents, registry, managed)
+        except httpx.HTTPError:
+            continue
+    index = build_market_index(documents, registry)
+    for item in index.get("plugins") or []:
+        item["mine"] = item.get("name") in mine
+    return index
 
 
 def _is_admin(username: str) -> bool:
@@ -1189,7 +1189,9 @@ def ops_users(request: Request):
 
 _TGZ_MAX = 50 * 1024 * 1024
 _TBX_KINDS = ("plugin", "skill", "mcp")
-_TBX_NAME = re.compile(r"^[a-z0-9][a-z0-9@/.-]{0,200}$")
+# npm 包名全形：可选 @scope/ 前缀 + 原名（scoped 包此前进不来）
+_TBX_NAME = re.compile(
+    r"^(@[a-z0-9-][a-z0-9.-]*/)?[a-z0-9][a-z0-9@/.-]{0,200}$")
 
 
 def _tbx_manifest(data: bytes) -> dict:
@@ -1286,6 +1288,7 @@ async def ops_toolbox_publish(request: Request):
                 status_code=400)
 
     put = httpx.put(f"{reg}/{quoted}", json=payload, timeout=30)
+    catalog_only = False
     if put.status_code == 409:
         # 已有同名包：带上服务端的 _rev 重放一次（新版本合入）；
         # 同版本重传按 npm 语义拒绝，报人话而不是把 409 包成 502
@@ -1294,19 +1297,29 @@ async def ops_toolbox_publish(request: Request):
             return JSONResponse(
                 {"error": "conflict, doc unreadable"}, status_code=502)
         if version in (doc.json().get("versions") or {}):
-            return JSONResponse(
-                {"error": f"{pkg}@{version} 已在源上：同版本不可重传，"
-                          "请升版本号或先在源上卸载后重发"},
-                status_code=409)
-        payload["_rev"] = doc.json().get("_rev")
-        put = httpx.put(f"{reg}/{quoted}", json=payload, timeout=30)
-    if put.status_code not in (200, 201):
+            # 幂等路径：源里已有同版本且字节一致（market-sync 等通道
+            # 先发过），只落目录行、不重写源——「内网化的原生可选件
+            # 上架」就靠这条（重传不同内容仍拒绝）。
+            existing = (doc.json().get("versions") or {}).get(version) or {}
+            same = (existing.get("dist") or {}).get("integrity") \
+                == manifest.get("dist", {}).get("integrity")
+            if not same:
+                return JSONResponse(
+                    {"error": f"{pkg}@{version} 已在源上且内容不同："
+                              "同版本不可覆盖，请升版本号或先卸载重发"},
+                    status_code=409)
+            catalog_only = True
+        else:
+            payload["_rev"] = doc.json().get("_rev")
+            put = httpx.put(f"{reg}/{quoted}", json=payload, timeout=30)
+    if not catalog_only and put.status_code not in (200, 201):
         return JSONResponse({"error": f"registry {put.status_code}"},
                             status_code=502)
 
-    # 统一下发：上架即全员——清单里落一行，实例启动按表履约
+    # 上架=目录行（docs/adr/0001）：发现页内容即这些行，不装载任何
+    # 人——装载由用户「安装」声明驱动
     from app.foundation import AuditLog, MarketInstallStore
-    MarketInstallStore(engine).install(
+    MarketInstallStore(engine).publish(
         name, kind, pkg,
         {"version": version, "registry": reg, **(
             {"mcp": dsh.get("mcp")} if kind == "mcp" and dsh.get("mcp")
@@ -1334,8 +1347,9 @@ def _mcp_urls(spec, found=None) -> list:
 
 
 async def ops_toolbox_unpublish(name_arg: str, request: Request):
-    """下架：整包从内网源移除 + 全员清单去行——实例下次启动按新清单
-    重放（技能删目录、插件 removeBundle、MCP 不再注册），预装通道不碰。"""
+    """下架=彻底回收（docs/adr/0001）：整包从内网源移除 + 目录行与
+    全体用户的安装声明行一起清——实例下次启动按新声明重放，不在声明
+    里的一并卸掉（技能删目录、插件 removeBundle、MCP 不再注册）。"""
     actor, err = _require_admin(request)
     if err:
         return err
@@ -1361,7 +1375,7 @@ async def ops_toolbox_unpublish(name_arg: str, request: Request):
         return JSONResponse({"error": f"registry {gone.status_code}"},
                             status_code=502)
     from app.foundation import AuditLog, MarketInstallStore
-    MarketInstallStore(engine).remove(kind, name_arg)
+    MarketInstallStore(engine).unpublish(kind, name_arg)
     AuditLog(engine).record(actor, "plugin_unpublish", name_arg,
                             {"kind": kind})
     return {"ok": True}

@@ -189,6 +189,11 @@ else
     sh /opt/dsh-web/preinstall-plugins.sh >/tmp/preinstall.log 2>&1
 fi
 
+# 0.6 用户声明的插件履约：应用启动前装齐/对账卸载，实例一起来插件
+# 即可见（fulfill-plugins.sh 管插件——pnpm 大活，不能等应用 apply；
+# 技能/MCP 秒级，留给 dsh-web-market 的宿主侧）
+sh /opt/dsh-web/fulfill-plugins.sh >/tmp/fulfill.log 2>&1
+
 # 只记新出现的命令和网址，不回放旧会话，也不上传对话原文。
 node /opt/dsh-web/audit-watch.mjs >/tmp/audit-watch.log 2>&1 &
 
