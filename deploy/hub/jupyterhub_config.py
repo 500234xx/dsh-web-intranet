@@ -431,6 +431,10 @@ def _install_logout_audit():
         user = self.current_user
         if user is not None:
             _post_audit("logout", user.name)
+        # 登出清平台会话 cookie（名字与 platform app main.py 的
+        # SESSION_COOKIE 同一枚，全平台服务共用）。不清的话同一
+        # 浏览器换人登录，服务侧还顶着上一人的身份（24h 残留）。
+        self.clear_cookie("dsh-platform-session", path="/")
         return await orig(self, *args, **kwargs)
 
     get._dsh_audit = True
