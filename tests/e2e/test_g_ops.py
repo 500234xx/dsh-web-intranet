@@ -119,7 +119,7 @@ def test_public_config_from_env(admin):
 
 
 def test_toolbox_roundtrip(admin):
-    """O1/O3：工具箱管理面——tgz 上架即全员下发、目录可见、下架撤清单。
+    """工具箱管理面（ADR 0001）：tgz 上架只进目录、个人可声明安装与卸载、下架彻底清目录与声明。
     suite 已砍（三类白名单），MCP 上架即探测。"""
     import io
     import json as _json
@@ -149,6 +149,20 @@ def test_toolbox_roundtrip(admin):
     items = admin.get(f"{ADMIN_API}/toolbox", timeout=20).json()["items"]
     row = next((i for i in items if i["name"] == pkg), None)
     assert row and row["kind"] == "skill" and row["title"] == "工具箱测试技能"
+    assert row.get("mine") is False, "上架只进目录，未点安装时 mine 应为 False"
+
+    # 用户安装声明往返：安装 → mine=True → 卸载 → mine=False
+    inst = admin.post(f"{ORIGIN}/services/platform/api/toolbox/install",
+                      json={"name": pkg}, timeout=15)
+    assert inst.status_code == 200, inst.text
+    idx = admin.get(f"{ORIGIN}/services/platform/plugin-index.json", timeout=15).json()
+    assert next(i for i in idx["plugins"] if i["name"] == pkg)["mine"] is True
+
+    uninst = admin.post(f"{ORIGIN}/services/platform/api/toolbox/uninstall",
+                        json={"name": pkg}, timeout=15)
+    assert uninst.status_code == 200, uninst.text
+    idx = admin.get(f"{ORIGIN}/services/platform/plugin-index.json", timeout=15).json()
+    assert next(i for i in idx["plugins"] if i["name"] == pkg)["mine"] is False
 
     # O3：suite 已砍——三类白名单外一律 400
     for bad_kind in ("suite", "library"):
@@ -171,7 +185,7 @@ def test_toolbox_roundtrip(admin):
                    timeout=30)
     assert r.status_code == 400 and "不可达" in r.json()["error"], r.text
 
-    # 下架撤目录 + 撤全员下发清单（audit 的 plugin_unpublish 带 kind）
+    # 下架撤目录 + 清空全体用户的安装声明（audit 的 plugin_unpublish 带 kind）
     r = admin.delete(f"{ADMIN_API}/toolbox/{pkg}", timeout=30)
     assert r.status_code == 200, r.text
     items = admin.get(f"{ADMIN_API}/toolbox", timeout=20).json()["items"]
@@ -195,7 +209,8 @@ def test_audit_category_filter(admin):
     assert r.status_code == 200
     assert all(a["action"] in
                ("login", "logout", "command", "fetch_url", "file_write",
-                "browser_url", "instance_start")
+                "browser_url", "instance_start", "ai_call",
+                "toolbox_install", "toolbox_uninstall")
                for a in r.json()["events"])
 
 

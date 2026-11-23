@@ -223,7 +223,8 @@ def test_audit_actor_timeline(admin):
     assert r.status_code == 200
     assert all(e["action"] in
                ("login", "logout", "command", "fetch_url", "file_write",
-                "browser_url", "instance_start")
+                "browser_url", "instance_start", "ai_call",
+                "toolbox_install", "toolbox_uninstall")
                for e in r.json()["events"])
 
 

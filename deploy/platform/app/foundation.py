@@ -358,6 +358,13 @@ class IscSyncStore:
     def _deleted(rec: dict) -> bool:
         return str(rec.get("IS_DELETED") or "") == "1"
 
+    @classmethod
+    def _inactive(cls, rec: dict) -> bool:
+        if cls._deleted(rec):
+            return True
+        st = str(rec.get("USER_STATUS") or "").strip().lower()
+        return st in ("0", "2", "disabled", "inactive", "停用", "冻结")
+
     def _stale(self, conn, table, key_col, key, update_date) -> bool:
         """库里已有更新的 UPDATE_DATE → 这条是乱序重发，丢弃。"""
         if not update_date:
@@ -404,7 +411,7 @@ class IscSyncStore:
             conn.execute(
                 text("DELETE FROM isc_users WHERE user_id=:u"), {"u": uid}
             )
-            if self._deleted(r):
+            if self._inactive(r):
                 login = self._s(r.get("LOGIN_NAME"), 200)
                 if login:
                     self._deleted_logins.append(login)

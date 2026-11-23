@@ -1,6 +1,6 @@
 // 账户与入口：原生账号体系插件在内网版禁用，这里用原生槽位补上同一位置
-// 的内容——settings.section 是设置弹窗里的「账户」页，settings.launcher
-// 是左侧栏齿轮旁的入口按钮，点开设置直接落到账户页。
+// 的内容——settings.section 是设置弹窗里的「账户」页（含身份信息、重启实例、
+// 退出登录、兼任管理员进入运营台入口），settings.launcher 是左侧栏底部身份片。
 window.__ModuleLoader__.load({
     id: 'dsh-web-nav',
     factory: (require) => {
@@ -10,34 +10,59 @@ window.__ModuleLoader__.load({
         const { jsx, jsxs } = require('react/jsx-runtime');
 
         const NS = 'dsh-web-nav';
+        const PBASE = '/services/platform';
+
+        function warmPlatformSession() {
+            if (!window.__dshPlatformWarm) {
+                window.__dshPlatformWarm = fetch(`${PBASE}/api/whoami`, {
+                    credentials: 'same-origin',
+                })
+                    .then((r) => (r.ok ? true : null))
+                    .catch(() => null)
+                    .then((ok) => {
+                        if (ok) return;
+                        return new Promise((resolve) => {
+                            const f = document.createElement('iframe');
+                            f.style.display = 'none';
+                            const done = () => {
+                                setTimeout(() => {
+                                    try { f.remove(); } catch {}
+                                    resolve();
+                                }, 250);
+                            };
+                            f.onload = done;
+                            f.onerror = done;
+                            f.src =
+                                `${PBASE}/oauth_login?next=` +
+                                encodeURIComponent(`${PBASE}/api/whoami`);
+                            document.body.appendChild(f);
+                            setTimeout(done, 8000);
+                        });
+                    })
+                    .finally(() => {
+                        setTimeout(() => {
+                            window.__dshPlatformWarm = null;
+                        }, 15000);
+                    });
+            }
+            return window.__dshPlatformWarm;
+        }
+
+        let cachedMe = null;
 
         function useIdentity() {
-            const [state, setState] = React.useState({ me: null });
+            const [state, setState] = React.useState({ me: cachedMe });
             React.useEffect(() => {
                 let off = false;
-                // 平台 OAuth 免确认：iframe 静默走一遍登录链，cookie 落好后再取数。
-                const warm = () =>
-                    new Promise((resolve) => {
-                        const f = document.createElement('iframe');
-                        f.style.display = 'none';
-                        f.src =
-                            '/services/platform/oauth_login?next=' +
-                            encodeURIComponent(
-                                '/services/platform/api/whoami',
-                            );
-                        f.onload = () => setTimeout(resolve, 300);
-                        f.onerror = () => resolve();
-                        document.body.appendChild(f);
-                        setTimeout(resolve, 8000);
-                    });
-                warm()
+                warmPlatformSession()
                     .then(() =>
-                        fetch('/services/platform/api/whoami', {
+                        fetch(`${PBASE}/api/whoami`, {
                             credentials: 'same-origin',
                         }).then((r) => (r.ok ? r.json() : null)),
                     )
                     .then((me) => {
-                        if (!off) setState({ me });
+                        if (me) cachedMe = me;
+                        if (!off) setState({ me: me || cachedMe });
                     })
                     .catch(() => {});
                 return () => {
@@ -54,7 +79,8 @@ window.__ModuleLoader__.load({
                     justifyContent: 'space-between',
                     alignItems: 'center',
                     padding: '12px 0',
-                    borderBottom: '1px solid var(--dsh-border, rgba(0,0,0,.08))',
+                    borderBottom:
+                        '1px solid var(--dsh-border, rgba(0,0,0,.08))',
                 },
                 children: [
                     jsx('div', {
@@ -69,8 +95,30 @@ window.__ModuleLoader__.load({
             });
         }
 
-        function AccountSection({ close, t }) {
+        function AccountSection({ t }) {
             const { me } = useIdentity();
+            const [restarting, setRestarting] = React.useState(false);
+
+            const onRestart = async () => {
+                setRestarting(true);
+                let spawnUrl = '';
+                try {
+                    const r = await fetch(`${PBASE}/api/instance/restart`, {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: { 'content-type': 'application/json' },
+                        body: '{}',
+                    });
+                    if (r.ok) {
+                        const b = await r.json();
+                        spawnUrl = (b && b.spawn_url) || '';
+                    }
+                } catch {}
+                const m = location.pathname.match(/^\/user\/([^/]+)\//);
+                location.href =
+                    spawnUrl || (m ? `/hub/spawn/${m[1]}` : '/hub/home');
+            };
+
             return jsxs('div', {
                 style: { maxWidth: 520 },
                 children: [
@@ -83,36 +131,80 @@ window.__ModuleLoader__.load({
                         value:
                             me && me.display_name ? me.display_name : '—',
                     }),
-                    jsx('div', {
-                        style: { paddingTop: 24 },
-                        children: jsx('a', {
-                            href: '/hub/logout',
-                            style: {
-                                display: 'inline-block',
-                                padding: '8px 20px',
-                                borderRadius: 8,
-                                background:
-                                    'var(--dsh-danger-bg, rgba(220,60,60,.12))',
-                                color: 'var(--dsh-danger, #c0392b)',
-                                textDecoration: 'none',
-                            },
-                            children: t('logout'),
+                    me &&
+                        me.is_admin &&
+                        jsx(Row, {
+                            label: t('opsConsole'),
+                            value: jsx('a', {
+                                href: `${PBASE}/ops`,
+                                target: '_blank',
+                                rel: 'noopener noreferrer',
+                                style: {
+                                    color: 'var(--dsh-accent, #3c6ef0)',
+                                    textDecoration: 'none',
+                                    fontWeight: 500,
+                                },
+                                children: t('openOps'),
+                            }),
                         }),
+                    jsxs('div', {
+                        style: {
+                            paddingTop: 24,
+                            display: 'flex',
+                            gap: 12,
+                            flexWrap: 'wrap',
+                            alignItems: 'center',
+                        },
+                        children: [
+                            jsx('button', {
+                                type: 'button',
+                                disabled: restarting,
+                                onClick: onRestart,
+                                'data-testid': 'restart-instance-btn',
+                                style: {
+                                    padding: '8px 18px',
+                                    borderRadius: 8,
+                                    border: '1px solid var(--dsh-border, rgba(0,0,0,.18))',
+                                    background: 'transparent',
+                                    color: 'inherit',
+                                    cursor: 'pointer',
+                                    fontSize: 13,
+                                },
+                                children: restarting
+                                    ? t('restarting')
+                                    : t('restartInstance'),
+                            }),
+                            jsx('a', {
+                                href: '/hub/logout',
+                                style: {
+                                    display: 'inline-block',
+                                    padding: '8px 20px',
+                                    borderRadius: 8,
+                                    background:
+                                        'var(--dsh-danger-bg, rgba(220,60,60,.12))',
+                                    color: 'var(--dsh-danger, #c0392b)',
+                                    textDecoration: 'none',
+                                    fontSize: 13,
+                                },
+                                children: t('logout'),
+                            }),
+                        ],
                     }),
                 ],
             });
         }
 
-        // 身份片：头像圆（首字符，底色按用户名哈希取固定六色）+
-        // 姓名/用户名，点开账户设置。登录后身份要一眼可见，
-        // 不藏在通用图标后面。
         function AccountLauncher({ openSettings, t }) {
             const { me } = useIdentity();
             const name = (me && me.username) || '';
             const label = (me && me.display_name) || name || t('account');
             const palettes = [
-                '#2563eb', '#0d9488', '#b45309',
-                '#7c3aed', '#be185d', '#374151',
+                '#2563eb',
+                '#0d9488',
+                '#b45309',
+                '#7c3aed',
+                '#be185d',
+                '#374151',
             ];
             let hash = 0;
             for (let i = 0; i < name.length; i++) {
@@ -178,6 +270,10 @@ window.__ModuleLoader__.load({
                     account: '账户',
                     signedInAs: '当前登录',
                     displayName: '姓名',
+                    opsConsole: '平台管理',
+                    openOps: '进入运营管理台 ↗',
+                    restartInstance: '重启我的实例',
+                    restarting: '正在重启…',
                     loading: '读取中…',
                     logout: '退出登录',
                 },
@@ -185,6 +281,10 @@ window.__ModuleLoader__.load({
                     account: 'Account',
                     signedInAs: 'Signed in as',
                     displayName: 'Name',
+                    opsConsole: 'Administration',
+                    openOps: 'Open Ops Console ↗',
+                    restartInstance: 'Restart My Instance',
+                    restarting: 'Restarting…',
                     loading: 'Loading…',
                     logout: 'Sign out',
                 },

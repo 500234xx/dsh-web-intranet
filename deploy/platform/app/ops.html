@@ -24,6 +24,10 @@
  .side-health .st{color:#9ec9c2}
  .side-health .st.ok{color:#5fd4a0}
  .side-health .st.bad{color:#ff9d8a}
+ .side-foot{border-top:1px solid rgba(255,255,255,.12);padding:10px 16px;font-size:12px;display:flex;flex-direction:column;gap:6px}
+ .side-foot a{color:#d7e8e5;text-decoration:none}
+ .side-foot a:hover{color:#fff;text-decoration:underline}
+ .side-foot a.logout{color:#ffb4a6}
  section{background:#fff;border:1px solid #e2e8e8;border-radius:8px;padding:16px 20px;margin-bottom:14px}
  table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #eee;padding:6px 10px;text-align:left;font-size:13px}
  th{color:#666;font-weight:500}
@@ -55,6 +59,10 @@
  <div class="me"><b id="who">…</b><br>平台管理员</div>
  <nav id="nav"></nav>
  <div class="side-health" id="side-health"><div class="grp">集成状态</div></div>
+ <div class="side-foot" id="side-foot">
+  <div id="side-scenarios"></div>
+  <a href="/hub/logout" class="logout" id="ops-logout">退出登录</a>
+ </div>
 </aside>
 <main>
  <p id="msg"></p>
@@ -171,7 +179,7 @@
 
 <section id="sec-toolbox" hidden>
  <h2>工具箱</h2>
- <p class="muted">单位统一提供的能力：上传 .tgz 即<b>全员下发</b>（插件/技能/MCP 三类，实例下次启动自动装上）；下架即回收：实例下次启动按新清单重放，不再下发的插件/技能/MCP 一并卸掉。MCP 上架即探测服务地址可达。</p>
+ <p class="muted">上架可选能力包：上传 .tgz 进入<b>工具箱目录</b>（插件 / 技能 / MCP 三类，供用户在个人实例「工具箱」按需安装或卸载，不会自动全员装载）；<b>下架 = 彻底回收</b>：从内网源移除并同步清空目录与全体用户的安装声明，已装实例下次启动自动卸除。MCP 上架即自动探测服务地址可达。</p>
  <div class="form-row">
   <input type="file" id="tbx-file" accept=".tgz,.tar.gz" style="max-width:280px">
   <button id="b-tbx-upload">上架</button>
@@ -358,6 +366,11 @@ async function loadHealth() {
   $('#side-health').innerHTML = '<div class="grp">集成状态</div>' +
     svcs.map(s => `<div class="row"><span>${esc(s.name)}</span>
       <span class="st ${s.ok ? 'ok' : 'bad'}">${s.ok ? '正常' : '异常'}</span></div>`).join('');
+  const baseNames = new Set(['platform', 'platform-db', 'hub', 'model-gateway', 'verdaccio', 'isc']);
+  const scn = svcs.filter(s => !baseNames.has(s.name));
+  $('#side-scenarios').innerHTML = scn.map(s =>
+    `<a href="/services/${encodeURIComponent(s.name)}/admin" target="_blank" rel="noopener">场景管理 · ${esc(s.name)} ↗</a>`
+  ).join('');
 }
 $('#b-health-refresh').onclick = loadHealth;
 
@@ -483,8 +496,11 @@ $('#b-audit-csv').onclick = () => {
 
 $('#b-recycle').onclick = async () => {
   const r = await api('/admin/recycle', { method: 'POST' });
+  const n = r.status === 200
+    ? (Array.isArray(r.body.stopped) ? r.body.stopped.length : (r.body.stopped ?? 0))
+    : 0;
   note(r.status === 200, r.status === 200
-    ? `已回收 ${r.body.stopped ?? 0} 个闲置实例` : JSON.stringify(r.body));
+    ? `已回收 ${n} 个闲置实例` : JSON.stringify(r.body));
   loadOverview(); loadInstances();
 };
 
@@ -507,7 +523,7 @@ document.addEventListener('click', async (e) => {
     note(r.status === 200, r.status === 200 ? '已下池' : JSON.stringify(r.body));
     if (r.status === 200) loadTiers();
   } else if (b.classList.contains('tbx-del')) {
-    if (!confirm(`下架 ${b.dataset.n}？实例下次启动会一并卸掉它（不再下发）。`)) return;
+    if (!confirm(`下架 ${b.dataset.n}？将从内网源移除并清空全体用户的安装声明，已装实例下次启动自动卸除。`)) return;
     const r = await api(`/admin/toolbox/${encodeURIComponent(b.dataset.n)}`,
       { method: 'DELETE' });
     note(r.status === 200, r.status === 200 ? '已下架' : JSON.stringify(r.body));
@@ -538,12 +554,14 @@ async function loadOverview() {
   if (r.status !== 200) return;
   const o = r.body;
   $('#ov-inst').textContent = o.instances_running ?? '-';
-  $('#ov-idle').textContent = o.instances_idle ?? 0;
+  $('#ov-idle').textContent = Array.isArray(o.instances_idle)
+    ? o.instances_idle.length : (o.instances_idle ?? 0);
   $('#ov-users').textContent = o.users_total ?? '-';
   $('#ov-active').textContent = o.users_active_today ?? '-';
-  $('#ov-health').textContent = o.services_down ?? '-';
-  $('#ov-ops tbody').innerHTML = (o.recent_audit || []).map(x => `<tr>
-    <td>${esc(x.actor)}</td><td>${esc(x.action)}</td><td>${esc(x.target)}</td>
+  $('#ov-health').textContent = Array.isArray(o.unhealthy)
+    ? o.unhealthy.length : (o.services_down ?? 0);
+  $('#ov-ops tbody').innerHTML = (o.ops_last || []).map(x => `<tr>
+    <td>${esc(x.actor)}</td><td>${esc(actionName(x.action))}</td><td>${esc(x.target || '—')}</td>
     <td class="muted">${fmt(x.at)}</td></tr>`).join('')
     || '<tr><td colspan="4" class="muted">暂无</td></tr>';
 }

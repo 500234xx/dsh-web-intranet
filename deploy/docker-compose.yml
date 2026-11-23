@@ -23,7 +23,7 @@ services:
       # 实例就绪等待预算（冷环境放大；测试两侧与 hub 同源）
       DSH_SPAWN_HTTP_TIMEOUT: ${DSH_SPAWN_HTTP_TIMEOUT:-180}
       DSH_LLM_GATEWAY_URL: ${DSH_LLM_GATEWAY_URL}
-      DSH_PLUGINS: ${DSH_PLUGINS-dsh-web-sample dsh-web-nav dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model}
+      DSH_PLUGINS: ${DSH_PLUGINS-dsh-web-nav dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model}
       DSH_PLATFORM_API_TOKEN: ${DSH_PLATFORM_API_TOKEN}
       # auth_state（refresh_user 重认证用）加密密钥
       JUPYTERHUB_CRYPT_KEY: ${JUPYTERHUB_CRYPT_KEY}

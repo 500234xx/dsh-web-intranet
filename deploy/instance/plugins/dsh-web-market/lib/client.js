@@ -1,9 +1,10 @@
-// 工具箱「发现」页：替换上游 ui-plugin-market 的 plugins.tab。
-// 目录 = 平台 /plugin-index.json（管理台上架内容，见 docs/adr/0001），
-// 按 dsh.kind 分组；卡片可点进详情页。
-// 安装/卸载 = 用户级声明：插件类落声明并顺带热装（上游可热即即时
-// 生效，不热则提示重启实例），技能/MCP「下次启动生效」——两种情形
-// 都用 toast 明示；下架（管理台动作）= 目录与声明彻底回收。
+// 工具箱整页：一对一顶替上游 ui-plugin-manager 与 ui-plugin-market。
+// 单一页面标题「工具箱」，不设「已安装/发现」双页签，不展示系统必须件与内置配置；
+// 顶部提供「全部 / 插件 / 技能 / MCP 服务」类型筛选与搜索；
+// 卡片按「平台声明账（mine）× 当前容器实际运行态」精确呈现三态：
+//   1. 未安装 → 主按钮「安装」
+//   2. 已安装 →「已安装」徽标 + 线框按钮「卸载」
+//   3. 待重启生效 / 待重启卸载 → 琥珀徽标 +「立即重启实例」闭环按钮
 window.__ModuleLoader__.load({
     id: 'dsh-web-market',
     factory: (require) => {
@@ -11,71 +12,276 @@ window.__ModuleLoader__.load({
         var exports = module.exports;
         const React = require('react');
         const { jsx, jsxs } = require('react/jsx-runtime');
-        const P = require('@deepseek-ai/dsh-client-ui-primitives');
 
         const NS = 'dsh-web-market';
+        const PANEL_ID = 'plugins';
         const PBASE = '/services/platform';
         const KINDS = ['plugin', 'skill', 'mcp'];
         const KIND_LABEL = {
-            plugin: '插件', skill: '技能', mcp: 'MCP 服务',
+            plugin: '插件',
+            skill: '技能',
+            mcp: 'MCP 服务',
         };
+
+        // 全实例共享的单例会话预热：先探测 /api/whoami，已有会话直接过；
+        // 未建会话时仅创建一个隐藏 iframe 走 OAuth，避免与 dsh-web-nav 并发覆写 state cookie。
+        function warmPlatformSession() {
+            if (!window.__dshPlatformWarm) {
+                window.__dshPlatformWarm = fetch(`${PBASE}/api/whoami`, {
+                    credentials: 'same-origin',
+                })
+                    .then((r) => (r.ok ? true : null))
+                    .catch(() => null)
+                    .then((ok) => {
+                        if (ok) return;
+                        return new Promise((resolve) => {
+                            const f = document.createElement('iframe');
+                            f.style.display = 'none';
+                            const done = () => {
+                                setTimeout(() => {
+                                    try { f.remove(); } catch {}
+                                    resolve();
+                                }, 250);
+                            };
+                            f.onload = done;
+                            f.onerror = done;
+                            f.src =
+                                `${PBASE}/oauth_login?next=` +
+                                encodeURIComponent(`${PBASE}/api/whoami`);
+                            document.body.appendChild(f);
+                            setTimeout(done, 8000);
+                        });
+                    })
+                    .finally(() => {
+                        setTimeout(() => {
+                            window.__dshPlatformWarm = null;
+                        }, 15000);
+                    });
+            }
+            return window.__dshPlatformWarm;
+        }
 
         const api = (p, opts) =>
             fetch(`${PBASE}/api${p}`, {
                 credentials: 'same-origin',
                 headers: { 'content-type': 'application/json' },
                 ...opts,
-            }).then((r) => r.json().then((b) => ({ status: r.status, body: b })));
+            }).then((r) =>
+                r.json().then((b) => ({ status: r.status, body: b })),
+            );
 
         const css = {
-            grid: { display: 'grid', gap: 12,
-                    gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))' },
-            card: { border: '1px solid var(--dsh-border, rgba(0,0,0,.1))',
-                    borderRadius: 10, padding: '14px 16px',
-                    background: 'var(--dsh-bg-card, #fff)',
-                    cursor: 'pointer' },
-            icon: { width: 36, height: 36, borderRadius: 8,
-                    display: 'inline-flex', alignItems: 'center',
-                    justifyContent: 'center', flexShrink: 0,
-                    background: 'var(--dsh-accent-bg, rgba(60,110,240,.10))',
-                    color: 'var(--dsh-accent, #3c6ef0)',
-                    fontSize: 16, fontWeight: 600, overflow: 'hidden' },
-            badge: { display: 'inline-block', fontSize: 11, padding: '1px 8px',
-                     borderRadius: 99,
-                     background: 'var(--dsh-accent-bg, rgba(60,110,240,.12))',
-                     color: 'var(--dsh-accent, #3c6ef0)', marginRight: 6 },
-            badgeWarn: { display: 'inline-block', fontSize: 11,
-                         padding: '1px 8px', borderRadius: 99,
-                         background: 'rgba(230,150,40,.14)',
-                         color: '#a06a10', marginRight: 6 },
+            page: {
+                padding: '24px 28px 40px',
+                maxWidth: 1080,
+                margin: '0 auto',
+                width: '100%',
+                boxSizing: 'border-box',
+                overflowY: 'auto',
+                height: '100%',
+            },
+            header: {
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'flex-start',
+                gap: 16,
+                flexWrap: 'wrap',
+                marginBottom: 16,
+            },
+            h2: { fontSize: 20, fontWeight: 600, margin: 0 },
+            sub: { fontSize: 13, opacity: 0.65, marginTop: 4 },
+            banner: {
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 12,
+                flexWrap: 'wrap',
+                padding: '10px 14px',
+                borderRadius: 10,
+                marginBottom: 16,
+                background: 'rgba(230,150,40,.12)',
+                border: '1px solid rgba(230,150,40,.32)',
+                fontSize: 13,
+            },
+            toolbar: {
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 10,
+                flexWrap: 'wrap',
+                marginBottom: 18,
+            },
+            chips: { display: 'flex', gap: 8, flexWrap: 'wrap' },
+            chip: {
+                padding: '5px 14px',
+                borderRadius: 99,
+                border: '1px solid var(--dsh-border, rgba(0,0,0,.14))',
+                background: 'transparent',
+                color: 'inherit',
+                cursor: 'pointer',
+                fontSize: 13,
+            },
+            chipOn: {
+                padding: '5px 14px',
+                borderRadius: 99,
+                border: '1px solid var(--dsh-accent, #3c6ef0)',
+                background: 'var(--dsh-accent, #3c6ef0)',
+                color: '#fff',
+                cursor: 'pointer',
+                fontSize: 13,
+                fontWeight: 500,
+            },
+            search: {
+                padding: '6px 12px',
+                borderRadius: 8,
+                border: '1px solid var(--dsh-border, rgba(0,0,0,.15))',
+                background: 'transparent',
+                color: 'inherit',
+                fontSize: 13,
+                minWidth: 200,
+            },
+            grid: {
+                display: 'grid',
+                gap: 14,
+                gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))',
+            },
+            card: {
+                border: '1px solid var(--dsh-border, rgba(0,0,0,.10))',
+                borderRadius: 12,
+                padding: '16px 18px',
+                background: 'var(--dsh-bg-card, rgba(255,255,255,.02))',
+                cursor: 'pointer',
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'space-between',
+            },
+            cardInstalled: {
+                border: '1px solid rgba(39,174,96,.38)',
+            },
+            cardPending: {
+                border: '1px solid rgba(230,150,40,.45)',
+            },
+            icon: {
+                width: 38,
+                height: 38,
+                borderRadius: 9,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+                background: 'var(--dsh-accent-bg, rgba(60,110,240,.10))',
+                color: 'var(--dsh-accent, #3c6ef0)',
+                fontSize: 16,
+                fontWeight: 600,
+                overflow: 'hidden',
+            },
+            badge: {
+                display: 'inline-block',
+                fontSize: 11,
+                padding: '1px 8px',
+                borderRadius: 99,
+                background: 'var(--dsh-accent-bg, rgba(60,110,240,.12))',
+                color: 'var(--dsh-accent, #3c6ef0)',
+                marginRight: 6,
+            },
+            badgeOk: {
+                display: 'inline-block',
+                fontSize: 11,
+                padding: '1px 8px',
+                borderRadius: 99,
+                background: 'rgba(39,174,96,.14)',
+                color: '#1e874b',
+                marginRight: 6,
+                fontWeight: 500,
+            },
+            badgeWarn: {
+                display: 'inline-block',
+                fontSize: 11,
+                padding: '1px 8px',
+                borderRadius: 99,
+                background: 'rgba(230,150,40,.16)',
+                color: '#a06a10',
+                marginRight: 6,
+                fontWeight: 500,
+            },
             ver: { fontSize: 11, opacity: 0.55, marginLeft: 6 },
             muted: { opacity: 0.65, fontSize: 12 },
-            mono: { opacity: 0.55, fontSize: 12,
-                    fontFamily: 'ui-monospace, monospace' },
-            desc: { opacity: 0.65, fontSize: 12, marginTop: 8,
-                    display: '-webkit-box', WebkitLineClamp: 2,
-                    WebkitBoxOrient: 'vertical', overflow: 'hidden' },
-            btn: { padding: '6px 14px', borderRadius: 8, border: 'none',
-                   background: 'var(--dsh-accent, #3c6ef0)', color: '#fff',
-                   cursor: 'pointer', fontSize: 13 },
-            btnGhost: { padding: '6px 14px', borderRadius: 8,
-                        border: '1px solid var(--dsh-border, rgba(0,0,0,.15))',
-                        background: 'transparent', cursor: 'pointer',
-                        fontSize: 13 },
-            groupTitle: { fontSize: 14, fontWeight: 600,
-                          margin: '20px 0 10px', opacity: 0.85 },
-            back: { fontSize: 13, opacity: 0.7, cursor: 'pointer',
-                    marginBottom: 16, display: 'inline-block' },
-            hero: { borderRadius: 10, overflow: 'hidden', margin: '16px 0',
-                    border: '1px solid var(--dsh-border, rgba(0,0,0,.08))' },
-            secTitle: { fontSize: 13, fontWeight: 600,
-                        margin: '22px 0 10px', opacity: 0.85 },
-            compRow: { display: 'flex', gap: 10, alignItems: 'flex-start',
-                       padding: '12px 0',
-                       borderTop: '1px solid var(--dsh-border, rgba(0,0,0,.07))' },
-            srcRow: { display: 'flex', justifyContent: 'space-between',
-                      padding: '10px 0', fontSize: 13,
-                      borderTop: '1px solid var(--dsh-border, rgba(0,0,0,.07))' },
+            mono: {
+                opacity: 0.55,
+                fontSize: 12,
+                fontFamily: 'ui-monospace, monospace',
+            },
+            desc: {
+                opacity: 0.7,
+                fontSize: 12.5,
+                marginTop: 10,
+                lineHeight: 1.5,
+                display: '-webkit-box',
+                WebkitLineClamp: 2,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
+                minHeight: 37,
+            },
+            btn: {
+                padding: '6px 14px',
+                borderRadius: 8,
+                border: 'none',
+                background: 'var(--dsh-accent, #3c6ef0)',
+                color: '#fff',
+                cursor: 'pointer',
+                fontSize: 13,
+            },
+            btnWarn: {
+                padding: '6px 12px',
+                borderRadius: 8,
+                border: 'none',
+                background: '#d48217',
+                color: '#fff',
+                cursor: 'pointer',
+                fontSize: 12.5,
+            },
+            btnGhost: {
+                padding: '6px 13px',
+                borderRadius: 8,
+                border: '1px solid var(--dsh-border, rgba(0,0,0,.18))',
+                background: 'transparent',
+                color: 'inherit',
+                cursor: 'pointer',
+                fontSize: 13,
+            },
+            back: {
+                fontSize: 13,
+                opacity: 0.75,
+                cursor: 'pointer',
+                marginBottom: 16,
+                display: 'inline-block',
+            },
+            hero: {
+                borderRadius: 10,
+                overflow: 'hidden',
+                margin: '16px 0',
+                border: '1px solid var(--dsh-border, rgba(0,0,0,.08))',
+            },
+            secTitle: {
+                fontSize: 13,
+                fontWeight: 600,
+                margin: '22px 0 10px',
+                opacity: 0.85,
+            },
+            compRow: {
+                display: 'flex',
+                gap: 10,
+                alignItems: 'flex-start',
+                padding: '12px 0',
+                borderTop: '1px solid var(--dsh-border, rgba(0,0,0,.07))',
+            },
+            srcRow: {
+                display: 'flex',
+                justifyContent: 'space-between',
+                padding: '10px 0',
+                fontSize: 13,
+                borderTop: '1px solid var(--dsh-border, rgba(0,0,0,.07))',
+            },
         };
 
         function newest(entry) {
@@ -84,240 +290,563 @@ window.__ModuleLoader__.load({
         }
 
         function PkgIcon({ detail, title, size }) {
-            const s = size || 36;
+            const s = size || 38;
             if (detail && detail.icon)
                 return jsx('span', {
-                    style: { ...css.icon, width: s, height: s,
-                             background: 'transparent' },
-                    dangerouslySetInnerHTML: { __html: detail.icon } });
+                    style: {
+                        ...css.icon,
+                        width: s,
+                        height: s,
+                        background: 'transparent',
+                    },
+                    dangerouslySetInnerHTML: { __html: detail.icon },
+                });
             return jsx('span', {
                 style: { ...css.icon, width: s, height: s },
-                children: (title || '?').slice(0, 1) });
+                children: (title || '?').slice(0, 1),
+            });
         }
 
-        // 轻提示：安装/卸载的生效方式明示（交互硬要求——热装与
-        // 「下次启动生效」都必须让用户知道发生了什么）
         const toast = (text) => {
             let host = document.getElementById('dsh-web-market-toast');
             if (!host) {
                 host = document.createElement('div');
                 host.id = 'dsh-web-market-toast';
                 host.style.cssText =
-                    'position:fixed;bottom:24px;left:50%;'
-                    + 'transform:translateX(-50%);z-index:99999;'
-                    + 'display:flex;flex-direction:column;gap:8px;'
-                    + 'align-items:center;pointer-events:none;';
+                    'position:fixed;bottom:24px;left:50%;' +
+                    'transform:translateX(-50%);z-index:99999;' +
+                    'display:flex;flex-direction:column;gap:8px;' +
+                    'align-items:center;pointer-events:none;';
                 document.body.appendChild(host);
             }
             const el = document.createElement('div');
             el.textContent = text;
             el.style.cssText =
-                'background:rgba(30,32,38,.92);color:#fff;font-size:13px;'
-                + 'padding:9px 18px;border-radius:10px;'
-                + 'box-shadow:0 4px 14px rgba(0,0,0,.25);opacity:0;'
-                + 'transition:opacity .25s;max-width:70vw;';
+                'background:rgba(30,32,38,.94);color:#fff;font-size:13px;' +
+                'padding:9px 18px;border-radius:10px;' +
+                'box-shadow:0 4px 14px rgba(0,0,0,.25);opacity:0;' +
+                'transition:opacity .25s;max-width:70vw;';
             host.appendChild(el);
-            requestAnimationFrame(() => { el.style.opacity = '1'; });
+            requestAnimationFrame(() => {
+                el.style.opacity = '1';
+            });
             setTimeout(() => {
                 el.style.opacity = '0';
                 setTimeout(() => el.remove(), 300);
             }, 4200);
         };
 
-        // 安装/卸载按钮（docs/adr/0001：安装=用户声明）
-        function ActionRow({ a, onAct, entry }) {
-            if (a.busy)
-                return jsx('span', { style: css.muted,
-                    children: '处理中…' });
-            return jsx('button', {
-                style: a.mine ? css.btnGhost : css.btn,
-                onClick: (e) => {
-                    e.stopPropagation();
-                    onAct(a.mine ? 'uninstall' : 'install', entry);
-                },
-                children: a.mine ? '卸载' : '安装' });
+        async function triggerInstanceRestart(setRestarting) {
+            if (setRestarting) setRestarting(true);
+            toast('正在重启实例，完成后将自动重新进入工作区…');
+            let spawnUrl = '';
+            try {
+                const r = await api('/instance/restart', {
+                    method: 'POST',
+                    body: '{}',
+                });
+                if (r.status === 200 && r.body && r.body.spawn_url) {
+                    spawnUrl = r.body.spawn_url;
+                }
+            } catch {}
+            const m = location.pathname.match(/^\/user\/([^/]+)\//);
+            location.href = spawnUrl || (m ? `/hub/spawn/${m[1]}` : '/hub/home');
         }
 
-        function Badges({ entry }) {
+        // 计算单张卡片的精确状态：
+        // - installed: 已声明且当前实例已生效
+        // - uninstalled: 未声明且当前实例未加载
+        // - pending-install: 已声明但需重启实例才加载
+        // - pending-uninstall: 已取消声明但当前实例尚未重启卸除
+        function itemStatus(entry, runtime, hotPending) {
+            const name = entry.name;
+            const kind = entry.kind || 'plugin';
+            const declared = !!entry.mine;
+            const flag = hotPending[name];
+            if (flag === 'pending-install') return 'pending-install';
+            if (flag === 'pending-uninstall') return 'pending-uninstall';
+            const activeNow =
+                kind === 'plugin'
+                    ? runtime.plugins.has(name)
+                    : runtime.booted.has(name);
+            if (declared && activeNow) return 'installed';
+            if (!declared && !activeNow) return 'uninstalled';
+            return declared ? 'pending-install' : 'pending-uninstall';
+        }
+
+        function StatusBadges({ entry, status }) {
             const kind = entry.kind || 'plugin';
             const exp = entry.detail && entry.detail.experimental;
-            return jsxs(React.Fragment, { children: [
-                jsx('span', { style: css.badge,
-                              children: KIND_LABEL[kind] || kind }),
-                exp && jsx('span', { style: css.badgeWarn,
-                                     children: '实验性' }),
-            ] });
+            return jsxs(React.Fragment, {
+                children: [
+                    jsx('span', {
+                        style: css.badge,
+                        children: KIND_LABEL[kind] || kind,
+                    }),
+                    status === 'installed' &&
+                        jsx('span', {
+                            style: css.badgeOk,
+                            'data-testid': 'badge-installed',
+                            children: '已安装',
+                        }),
+                    status === 'pending-install' &&
+                        jsx('span', {
+                            style: css.badgeWarn,
+                            'data-testid': 'badge-pending',
+                            children: '待重启生效',
+                        }),
+                    status === 'pending-uninstall' &&
+                        jsx('span', {
+                            style: css.badgeWarn,
+                            'data-testid': 'badge-pending-rm',
+                            children: '待重启卸载',
+                        }),
+                    exp &&
+                        jsx('span', {
+                            style: css.badgeWarn,
+                            children: '实验性',
+                        }),
+                ],
+            });
         }
 
-        function EntryCard({ entry, a, onOpen, onAct }) {
+        function ActionRow({ status, busy, onAct, onRestart, entry }) {
+            if (busy)
+                return jsx('span', { style: css.muted, children: '处理中…' });
+            if (status === 'pending-install') {
+                return jsxs('div', {
+                    style: { display: 'flex', gap: 8, flexWrap: 'wrap' },
+                    onClick: (e) => e.stopPropagation(),
+                    children: [
+                        jsx('button', {
+                            style: css.btnWarn,
+                            onClick: () => onRestart(),
+                            children: '立即重启实例',
+                        }),
+                        jsx('button', {
+                            style: css.btnGhost,
+                            onClick: () => onAct('uninstall', entry),
+                            children: '取消安装',
+                        }),
+                    ],
+                });
+            }
+            if (status === 'pending-uninstall') {
+                return jsxs('div', {
+                    style: { display: 'flex', gap: 8, flexWrap: 'wrap' },
+                    onClick: (e) => e.stopPropagation(),
+                    children: [
+                        jsx('button', {
+                            style: css.btnWarn,
+                            onClick: () => onRestart(),
+                            children: '立即重启实例',
+                        }),
+                        jsx('button', {
+                            style: css.btnGhost,
+                            onClick: () => onAct('install', entry),
+                            children: '保留安装',
+                        }),
+                    ],
+                });
+            }
+            const installed = status === 'installed';
+            return jsx('button', {
+                style: installed ? css.btnGhost : css.btn,
+                onClick: (e) => {
+                    e.stopPropagation();
+                    onAct(installed ? 'uninstall' : 'install', entry);
+                },
+                children: installed ? '卸载' : '安装',
+            });
+        }
+
+        function EntryCard({ entry, status, busy, onOpen, onAct, onRestart }) {
             const v = newest(entry);
             const title = entry.title || entry.name;
+            const extraBorder =
+                status === 'installed'
+                    ? css.cardInstalled
+                    : status.startsWith('pending')
+                      ? css.cardPending
+                      : {};
             return jsxs('div', {
-                style: css.card,
+                style: { ...css.card, ...extraBorder },
+                'data-testid': `toolbox-card-${entry.name}`,
                 onClick: onOpen,
                 children: [
-                    jsxs('div', { style: { display: 'flex', gap: 10,
-                                           alignItems: 'flex-start' },
-                                  children: [
-                        jsx(PkgIcon, { detail: entry.detail, title }),
-                        jsxs('div', { style: { minWidth: 0 }, children: [
-                            jsxs('div', { children: [
-                                jsx('b', { children: title }),
-                                v && jsx('span', { style: css.ver,
-                                    children: `v${v.version}` }),
-                            ] }),
-                            jsxs('div', { style: { marginTop: 4 },
-                                          children: [
-                                jsx(Badges, { entry }),
-                            ] }),
-                        ] }),
-                    ] }),
-                    jsx('div', { style: css.desc,
-                                 children: entry.description || entry.name }),
-                    jsx('div', { style: { marginTop: 10 },
-                                 children: jsx(ActionRow,
-                                     { a, onAct, entry }) }),
-                ] });
+                    jsxs('div', {
+                        children: [
+                            jsxs('div', {
+                                style: {
+                                    display: 'flex',
+                                    gap: 10,
+                                    alignItems: 'flex-start',
+                                },
+                                children: [
+                                    jsx(PkgIcon, {
+                                        detail: entry.detail,
+                                        title,
+                                    }),
+                                    jsxs('div', {
+                                        style: { minWidth: 0, flex: 1 },
+                                        children: [
+                                            jsxs('div', {
+                                                children: [
+                                                    jsx('b', {
+                                                        children: title,
+                                                    }),
+                                                    v &&
+                                                        jsx('span', {
+                                                            style: css.ver,
+                                                            children: `v${v.version}`,
+                                                        }),
+                                                ],
+                                            }),
+                                            jsx('div', {
+                                                style: { marginTop: 5 },
+                                                children: jsx(StatusBadges, {
+                                                    entry,
+                                                    status,
+                                                }),
+                                            }),
+                                        ],
+                                    }),
+                                ],
+                            }),
+                            jsx('div', {
+                                style: css.desc,
+                                children: entry.description || entry.name,
+                            }),
+                        ],
+                    }),
+                    jsx('div', {
+                        style: { marginTop: 14 },
+                        children: jsx(ActionRow, {
+                            status,
+                            busy,
+                            onAct,
+                            onRestart,
+                            entry,
+                        }),
+                    }),
+                ],
+            });
         }
 
-        function DetailView({ entry, a, onBack, onAct }) {
+        function DetailView({
+            entry,
+            status,
+            busy,
+            onBack,
+            onAct,
+            onRestart,
+        }) {
             const v = newest(entry);
             const d = entry.detail || {};
             const title = entry.title || entry.name;
             const comps = Array.isArray(d.components) ? d.components : [];
             const kind = entry.kind || 'plugin';
             const registry = v && v.source && v.source.registry;
-            return jsxs('div', { style: { maxWidth: 760 }, children: [
-                jsx('span', { style: css.back, onClick: onBack,
-                              children: '‹ 插件' }),
-                jsxs('div', { style: { display: 'flex', gap: 14,
-                                       alignItems: 'flex-start' },
-                              children: [
-                    jsx(PkgIcon, { detail: d, title, size: 48 }),
-                    jsxs('div', { style: { flex: 1, minWidth: 0 }, children: [
-                        jsxs('div', { children: [
-                            jsx('b', { style: { fontSize: 18 },
-                                       children: title }),
-                            v && jsx('span', { style: css.ver,
-                                children: `v${v.version}` }),
-                            jsx('span', { style: { marginLeft: 6 },
-                                          children: jsx(Badges, { entry }) }),
-                        ] }),
-                        jsx('div', { style: { ...css.mono, marginTop: 4 },
-                                     children: entry.name }),
-                        jsx('div', { style: { ...css.muted, marginTop: 8,
-                                              WebkitLineClamp: 'unset',
-                                              display: 'block' },
-                                     children: entry.description || '' }),
-                    ] }),
-                    jsx('div', { onClick: (e) => e.stopPropagation(),
-                                 children: jsx(ActionRow,
-                                     { a, onAct, entry }) }),
-                ] }),
-                d.preview && jsx('div', {
-                    style: css.hero,
-                    dangerouslySetInnerHTML: { __html: d.preview } }),
-                comps.length > 0 && jsxs(React.Fragment, { children: [
-                    jsxs('div', { style: css.secTitle, children: [
-                        '包含的组件 ',
-                        jsx('span', { style: css.muted,
-                            children: `共 ${comps.length} 个` }),
-                    ] }),
-                    jsxs('div', { children: comps.map((c) =>
-                        jsxs('div', { style: css.compRow, children: [
-                            jsx('span', { style: { ...css.icon,
-                                                   width: 28, height: 28,
-                                                   fontSize: 13 },
-                                children: (c.title || '?').slice(0, 1) }),
-                            jsxs('div', { style: { minWidth: 0 }, children: [
-                                jsxs('div', { children: [
-                                    jsx('b', { style: { fontSize: 13 },
-                                               children: c.title || c.id }),
-                                    jsx('span', { style: { ...css.muted,
-                                                           marginLeft: 8 },
-                                                  children: c.id || '' }),
-                                ] }),
-                                jsx('div', { style: css.muted,
-                                             children: c.description || '' }),
-                                jsx('div', { style: css.mono,
-                                             children: c.name }),
-                            ] }),
-                        ] }, c.name)) }),
-                ] }),
-                entry.mcp && jsxs(React.Fragment, { children: [
-                    jsx('div', { style: css.secTitle, children: '连接规格' }),
-                    jsxs('div', { style: { ...css.muted,
-                        fontFamily: 'ui-monospace, monospace' }, children: [
-                        entry.mcp.url && jsxs('div', { children: [
-                            'URL: ', entry.mcp.url] }),
-                        entry.mcp.command && jsxs('div', { children: [
-                            '命令: ', entry.mcp.command, ' ',
-                            (entry.mcp.args || []).join(' ')] }),
-                    ] }),
-                ] }),
-                jsxs('div', { children: [
-                    jsx('div', { style: css.secTitle, children: '来源信息' }),
-                    jsxs('div', { style: css.srcRow, children: [
-                        jsx('span', { style: css.muted, children: '代码来源' }),
-                        jsx('span', { children: registry
-                            ? `内网工具箱（${registry.replace(/^https?:\/\//, '')}）`
-                            : '内网工具箱' }),
-                    ] }),
-                    jsxs('div', { style: css.srcRow, children: [
-                        jsx('span', { style: css.muted, children: '当前版本' }),
-                        jsx('span', { children: v ? v.version : '—' }),
-                    ] }),
-                    jsxs('div', { style: css.srcRow, children: [
-                        jsx('span', { style: css.muted, children: '类型' }),
-                        jsx('span', { children: KIND_LABEL[kind] || kind }),
-                    ] }),
-                ] }),
-            ] });
+            return jsxs('div', {
+                style: { maxWidth: 780 },
+                children: [
+                    jsx('span', {
+                        style: css.back,
+                        onClick: onBack,
+                        children: '‹ 返回工具箱',
+                    }),
+                    jsxs('div', {
+                        style: {
+                            display: 'flex',
+                            gap: 14,
+                            alignItems: 'flex-start',
+                            flexWrap: 'wrap',
+                        },
+                        children: [
+                            jsx(PkgIcon, { detail: d, title, size: 48 }),
+                            jsxs('div', {
+                                style: { flex: 1, minWidth: 220 },
+                                children: [
+                                    jsxs('div', {
+                                        children: [
+                                            jsx('b', {
+                                                style: { fontSize: 18 },
+                                                children: title,
+                                            }),
+                                            v &&
+                                                jsx('span', {
+                                                    style: css.ver,
+                                                    children: `v${v.version}`,
+                                                }),
+                                            jsx('span', {
+                                                style: { marginLeft: 6 },
+                                                children: jsx(StatusBadges, {
+                                                    entry,
+                                                    status,
+                                                }),
+                                            }),
+                                        ],
+                                    }),
+                                    jsx('div', {
+                                        style: { ...css.mono, marginTop: 4 },
+                                        children: entry.name,
+                                    }),
+                                    jsx('div', {
+                                        style: {
+                                            ...css.muted,
+                                            marginTop: 8,
+                                            fontSize: 13,
+                                        },
+                                        children: entry.description || '',
+                                    }),
+                                ],
+                            }),
+                            jsx('div', {
+                                onClick: (e) => e.stopPropagation(),
+                                children: jsx(ActionRow, {
+                                    status,
+                                    busy,
+                                    onAct,
+                                    onRestart,
+                                    entry,
+                                }),
+                            }),
+                        ],
+                    }),
+                    d.preview &&
+                        jsx('div', {
+                            style: css.hero,
+                            dangerouslySetInnerHTML: { __html: d.preview },
+                        }),
+                    comps.length > 0 &&
+                        jsxs(React.Fragment, {
+                            children: [
+                                jsxs('div', {
+                                    style: css.secTitle,
+                                    children: [
+                                        '包含的组件 ',
+                                        jsx('span', {
+                                            style: css.muted,
+                                            children: `共 ${comps.length} 个`,
+                                        }),
+                                    ],
+                                }),
+                                jsxs('div', {
+                                    children: comps.map((c) =>
+                                        jsxs(
+                                            'div',
+                                            {
+                                                style: css.compRow,
+                                                children: [
+                                                    jsx('span', {
+                                                        style: {
+                                                            ...css.icon,
+                                                            width: 28,
+                                                            height: 28,
+                                                            fontSize: 13,
+                                                        },
+                                                        children: (
+                                                            c.title || '?'
+                                                        ).slice(0, 1),
+                                                    }),
+                                                    jsxs('div', {
+                                                        style: { minWidth: 0 },
+                                                        children: [
+                                                            jsxs('div', {
+                                                                children: [
+                                                                    jsx('b', {
+                                                                        style: {
+                                                                            fontSize: 13,
+                                                                        },
+                                                                        children:
+                                                                            c.title ||
+                                                                            c.id,
+                                                                    }),
+                                                                    jsx('span', {
+                                                                        style: {
+                                                                            ...css.muted,
+                                                                            marginLeft: 8,
+                                                                        },
+                                                                        children:
+                                                                            c.id ||
+                                                                            '',
+                                                                    }),
+                                                                ],
+                                                            }),
+                                                            jsx('div', {
+                                                                style: css.muted,
+                                                                children:
+                                                                    c.description ||
+                                                                    '',
+                                                            }),
+                                                            jsx('div', {
+                                                                style: css.mono,
+                                                                children: c.name,
+                                                            }),
+                                                        ],
+                                                    }),
+                                                ],
+                                            },
+                                            c.name,
+                                        ),
+                                    ),
+                                }),
+                            ],
+                        }),
+                    entry.mcp &&
+                        jsxs(React.Fragment, {
+                            children: [
+                                jsx('div', {
+                                    style: css.secTitle,
+                                    children: '连接规格',
+                                }),
+                                jsxs('div', {
+                                    style: {
+                                        ...css.muted,
+                                        fontFamily: 'ui-monospace, monospace',
+                                    },
+                                    children: [
+                                        entry.mcp.url &&
+                                            jsxs('div', {
+                                                children: [
+                                                    'URL: ',
+                                                    entry.mcp.url,
+                                                ],
+                                            }),
+                                        entry.mcp.command &&
+                                            jsxs('div', {
+                                                children: [
+                                                    '命令: ',
+                                                    entry.mcp.command,
+                                                    ' ',
+                                                    (entry.mcp.args || []).join(
+                                                        ' ',
+                                                    ),
+                                                ],
+                                            }),
+                                    ],
+                                }),
+                            ],
+                        }),
+                    jsxs('div', {
+                        children: [
+                            jsx('div', {
+                                style: css.secTitle,
+                                children: '来源信息',
+                            }),
+                            jsxs('div', {
+                                style: css.srcRow,
+                                children: [
+                                    jsx('span', {
+                                        style: css.muted,
+                                        children: '分发来源',
+                                    }),
+                                    jsx('span', {
+                                        children: registry
+                                            ? `内网工具箱（${registry.replace(/^https?:\/\//, '')}）`
+                                            : '内网工具箱',
+                                    }),
+                                ],
+                            }),
+                            jsxs('div', {
+                                style: css.srcRow,
+                                children: [
+                                    jsx('span', {
+                                        style: css.muted,
+                                        children: '当前版本',
+                                    }),
+                                    jsx('span', {
+                                        children: v ? v.version : '—',
+                                    }),
+                                ],
+                            }),
+                            jsxs('div', {
+                                style: css.srcRow,
+                                children: [
+                                    jsx('span', {
+                                        style: css.muted,
+                                        children: '能力类型',
+                                    }),
+                                    jsx('span', {
+                                        children: KIND_LABEL[kind] || kind,
+                                    }),
+                                ],
+                            }),
+                        ],
+                    }),
+                ],
+            });
         }
 
-        // 平台市场接口要浏览器会话；和 dsh-web-nav 一样先用隐藏 iframe
-        // 静默走一遍平台 OAuth 把 cookie 暖上，再取索引和已装清单。
-        const warmSession = () =>
-            new Promise((resolve) => {
-                const f = document.createElement('iframe');
-                f.style.display = 'none';
-                f.src = `${PBASE}/oauth_login?next=` +
-                    encodeURIComponent(`${PBASE}/api/whoami`);
-                f.onload = () => setTimeout(resolve, 300);
-                f.onerror = () => resolve();
-                document.body.appendChild(f);
-                setTimeout(resolve, 8000);
-            });
-
-        function DiscoverSection({ t, remote }) {
+        function ToolboxPage({ t, remote }) {
             const [state, setState] = React.useState({ status: 'loading' });
+            const [runtime, setRuntime] = React.useState({
+                plugins: new Set(),
+                booted: new Set(),
+            });
+            const [hotPending, setHotPending] = React.useState({});
+            const [kindFilter, setKindFilter] = React.useState('');
+            const [query, setQuery] = React.useState('');
             const [busy, setBusy] = React.useState(null);
+            const [restarting, setRestarting] = React.useState(false);
             const [selected, setSelected] = React.useState(null);
 
-            const loadIndex = (off) =>
-                fetch(`${PBASE}/plugin-index.json`,
-                    { credentials: 'same-origin' })
-                    .then((r) => (r.ok ? r.json() : null))
-                    .then((idx) => {
-                        if (off && off.current) return;
-                        setState(idx
-                            ? { status: 'ready', index: idx }
-                            : { status: 'error' });
-                    })
-                    .catch(() => {
-                        if (off && off.current) return;
-                        setState({ status: 'error' });
-                    });
+            const loadAll = async (off) => {
+                try {
+                    const [idxResp, bundlesResp, rtResp] = await Promise.all([
+                        fetch(`${PBASE}/plugin-index.json`, {
+                            credentials: 'same-origin',
+                        }).then((r) => (r.ok ? r.json() : null)),
+                        remote &&
+                        remote.pluginManager &&
+                        remote.pluginManager.listBundles
+                            ? remote.pluginManager
+                                  .listBundles()
+                                  .catch(() => [])
+                            : Promise.resolve([]),
+                        fetch('api/dsh-web-market/runtime-state', {
+                            credentials: 'same-origin',
+                        })
+                            .then((r) => (r.ok ? r.json() : null))
+                            .catch(() => null),
+                    ]);
+                    if (off && off.current) return;
+                    const plugSet = new Set();
+                    for (const b of Array.isArray(bundlesResp)
+                        ? bundlesResp
+                        : []) {
+                        if (b && b.name) plugSet.add(b.name);
+                    }
+                    if (rtResp && Array.isArray(rtResp.profilePlugins)) {
+                        for (const p of rtResp.profilePlugins) plugSet.add(p);
+                    }
+                    const bootSet = new Set(
+                        rtResp && Array.isArray(rtResp.booted)
+                            ? rtResp.booted
+                            : [],
+                    );
+                    setRuntime({ plugins: plugSet, booted: bootSet });
+                    setState(
+                        idxResp
+                            ? { status: 'ready', index: idxResp }
+                            : { status: 'error' },
+                    );
+                } catch {
+                    if (off && off.current) return;
+                    setState({ status: 'error' });
+                }
+            };
 
             React.useEffect(() => {
                 const off = { current: false };
-                warmSession().then(() => loadIndex(off));
-                return () => { off.current = true; };
+                warmPlatformSession().then(() => loadAll(off));
+                return () => {
+                    off.current = true;
+                };
             }, []);
 
-            // 安装/卸载 = 用户级声明（docs/adr/0001）。插件类顺带热装/
-            // 热卸——上游能热就即时生效，不能热或技能/MCP 就是「下次
-            // 启动生效」，两种结果都 toast 明说。
+            const onRestart = () => triggerInstanceRestart(setRestarting);
+
             const act = async (op, entry) => {
                 setBusy(entry.name);
                 try {
@@ -326,93 +855,287 @@ window.__ModuleLoader__.load({
                         body: JSON.stringify({ name: entry.name }),
                     });
                     if (r.status !== 200) {
-                        toast(r.status === 404
-                            ? '不在目录里（可能已下架），刷新页面看看'
-                            : `${op === 'install' ? '安装' : '卸载'}失败（${r.status}）`);
+                        toast(
+                            r.status === 404
+                                ? '该能力不在目录中（可能已下架），请刷新页面'
+                                : `${op === 'install' ? '安装' : '卸载'}失败（HTTP ${r.status}）`,
+                        );
                         return;
                     }
                     const kind = entry.kind || 'plugin';
                     const v = newest(entry);
-                    const reg2 = (v && v.source && v.source.registry) || '';
+                    const reg = (v && v.source && v.source.registry) || '';
                     if (op === 'install') {
-                        if (kind === 'plugin' && v && reg2) {
+                        if (kind === 'plugin' && v && reg && remote?.pluginManager?.installBundle) {
                             try {
-                                const res = await remote.pluginManager
-                                    .installBundle(
+                                const res =
+                                    await remote.pluginManager.installBundle(
                                         `${entry.name}@${v.version}`,
-                                        { registry: reg2 });
-                                const app = res && res.value
-                                    && res.value.application;
-                                toast(res && res.ok === true && app === 'done'
-                                    ? '已安装并即时生效'
-                                    : '已声明：重启实例后加载');
+                                        { registry: reg },
+                                    );
+                                const app =
+                                    res && res.value && res.value.application;
+                                if (res && res.ok === true && app === 'done') {
+                                    setHotPending((prev) => {
+                                        const next = { ...prev };
+                                        delete next[entry.name];
+                                        return next;
+                                    });
+                                    toast('已安装并即时生效');
+                                } else {
+                                    setHotPending((prev) => ({
+                                        ...prev,
+                                        [entry.name]: 'pending-install',
+                                    }));
+                                    toast('已记录安装声明：点击「立即重启实例」即可加载生效');
+                                }
                             } catch {
-                                toast('已声明：重启实例后加载');
+                                setHotPending((prev) => ({
+                                    ...prev,
+                                    [entry.name]: 'pending-install',
+                                }));
+                                toast('已记录安装声明：点击「立即重启实例」即可加载生效');
                             }
                         } else {
-                            toast('已声明：下次启动实例时装载');
+                            toast('已记录安装声明：点击「立即重启实例」即可装载生效');
                         }
-                    } else if (kind === 'plugin') {
+                    } else if (kind === 'plugin' && remote?.pluginManager?.removeBundle) {
                         try {
-                            const res = await remote.pluginManager
-                                .removeBundle(entry.name);
-                            toast(res && res.ok === true
-                                ? '已卸载，即时生效'
-                                : '已取消声明：重启实例后不再加载');
+                            const res =
+                                await remote.pluginManager.removeBundle(
+                                    entry.name,
+                                );
+                            const app =
+                                res && res.value && res.value.application;
+                            if (
+                                res &&
+                                res.ok === true &&
+                                (!app || app === 'done')
+                            ) {
+                                setHotPending((prev) => {
+                                    const next = { ...prev };
+                                    delete next[entry.name];
+                                    return next;
+                                });
+                                toast('已卸载并即时生效');
+                            } else {
+                                setHotPending((prev) => ({
+                                    ...prev,
+                                    [entry.name]: 'pending-uninstall',
+                                }));
+                                toast('已取消安装声明：点击「立即重启实例」完成卸载');
+                            }
                         } catch {
-                            toast('已取消声明：重启实例后不再加载');
+                            setHotPending((prev) => ({
+                                ...prev,
+                                [entry.name]: 'pending-uninstall',
+                            }));
+                            toast('已取消安装声明：点击「立即重启实例」完成卸载');
                         }
                     } else {
-                        toast('已取消声明：下次启动实例后不再加载');
+                        toast('已取消安装声明：点击「立即重启实例」后不再加载');
                     }
                 } finally {
                     setBusy(null);
-                    loadIndex();
+                    await loadAll();
                 }
             };
 
-            if (state.status === 'loading')
-                return jsx('div', { style: css.muted, children: t('loading') });
-            if (state.status === 'error')
-                return jsx('div', { style: css.muted, children: t('loadError') });
-
-            const entries = state.index.plugins || [];
-
-            if (selected) {
-                const entry = entries.find((e) => e.name === selected);
-                if (entry)
-                    return jsx(DetailWrap, {
-                        entry, busy, onAct: act,
-                        onBack: () => setSelected(null) });
+            const entries =
+                state.status === 'ready'
+                    ? state.index.plugins || []
+                    : [];
+            const statusByName = {};
+            let pendingCount = 0;
+            for (const e of entries) {
+                const st = itemStatus(e, runtime, hotPending);
+                statusByName[e.name] = st;
+                if (st === 'pending-install' || st === 'pending-uninstall') {
+                    pendingCount += 1;
+                }
             }
 
-            const groups = KINDS
-                .map((k) => [k, entries.filter((e) => (e.kind || 'plugin') === k)])
-                .filter(([, list]) => list.length);
-            if (!groups.length)
-                return jsx('div', { style: css.muted, children: t('empty') });
+            if (selected && state.status === 'ready') {
+                const entry = entries.find((e) => e.name === selected);
+                if (entry) {
+                    return jsx('div', {
+                        style: css.page,
+                        children: jsx(DetailView, {
+                            entry,
+                            status: statusByName[entry.name] || 'uninstalled',
+                            busy: busy === entry.name || restarting,
+                            onAct: act,
+                            onRestart,
+                            onBack: () => setSelected(null),
+                        }),
+                    });
+                }
+            }
 
-            return jsx('div', { children: groups.map(([kind, list]) =>
-                jsxs('div', { children: [
-                    jsx('div', { style: css.groupTitle,
-                                 children: KIND_LABEL[kind] || kind }),
-                    jsx('div', { style: css.grid, children: list.map((e) =>
-                        jsx(EntryCardWrap, {
-                            key: e.name, entry: e, busy, onAct: act,
-                            onOpen: () => setSelected(e.name) })) }),
-                ] }, kind)) });
+            const q = query.trim().toLowerCase();
+            const filtered = entries.filter((e) => {
+                const k = e.kind || 'plugin';
+                if (kindFilter && k !== kindFilter) return false;
+                if (!q) return true;
+                return (
+                    (e.title || '').toLowerCase().includes(q) ||
+                    (e.name || '').toLowerCase().includes(q) ||
+                    (e.description || '').toLowerCase().includes(q)
+                );
+            });
+
+            return jsxs('div', {
+                style: css.page,
+                'data-testid': 'toolbox-page',
+                children: [
+                    jsxs('div', {
+                        style: css.header,
+                        children: [
+                            jsxs('div', {
+                                children: [
+                                    jsx('h2', {
+                                        style: css.h2,
+                                        'data-testid': 'toolbox-page-title',
+                                        children: t('navPanel'),
+                                    }),
+                                    jsx('div', {
+                                        style: css.sub,
+                                        children: t('subtitle'),
+                                    }),
+                                ],
+                            }),
+                            jsx('button', {
+                                style: css.btnGhost,
+                                disabled: state.status === 'loading' || restarting,
+                                onClick: () => loadAll(),
+                                children: '刷新目录',
+                            }),
+                        ],
+                    }),
+                    pendingCount > 0 &&
+                        jsxs('div', {
+                            style: css.banner,
+                            'data-testid': 'toolbox-restart-banner',
+                            children: [
+                                jsx('span', {
+                                    children: `有 ${pendingCount} 项能力变更需重启实例后正式生效`,
+                                }),
+                                jsx('button', {
+                                    style: css.btnWarn,
+                                    disabled: restarting,
+                                    onClick: onRestart,
+                                    children: restarting
+                                        ? '正在重启…'
+                                        : '立即重启实例',
+                                }),
+                            ],
+                        }),
+                    jsxs('div', {
+                        style: css.toolbar,
+                        children: [
+                            jsxs('div', {
+                                style: css.chips,
+                                'data-testid': 'toolbox-filters',
+                                children: ['', ...KINDS].map((k) => {
+                                    const count = k
+                                        ? entries.filter(
+                                              (e) => (e.kind || 'plugin') === k,
+                                          ).length
+                                        : entries.length;
+                                    const label = k
+                                        ? KIND_LABEL[k]
+                                        : '全部';
+                                    const active = kindFilter === k;
+                                    return jsx(
+                                        'button',
+                                        {
+                                            type: 'button',
+                                            style: active
+                                                ? css.chipOn
+                                                : css.chip,
+                                            'data-kind': k || 'all',
+                                            onClick: () => setKindFilter(k),
+                                            children: `${label} ${count}`,
+                                        },
+                                        k || 'all',
+                                    );
+                                }),
+                            }),
+                            jsx('input', {
+                                style: css.search,
+                                value: query,
+                                onChange: (e) => setQuery(e.target.value),
+                                placeholder: '搜索工具名称或说明…',
+                            }),
+                        ],
+                    }),
+                    state.status === 'loading' &&
+                        jsx('div', {
+                            style: css.muted,
+                            children: t('loading'),
+                        }),
+                    state.status === 'error' &&
+                        jsx('div', {
+                            style: css.muted,
+                            children: t('loadError'),
+                        }),
+                    state.status === 'ready' &&
+                        (filtered.length === 0
+                            ? jsx('div', {
+                                  style: { ...css.muted, padding: '24px 0' },
+                                  children: entries.length
+                                      ? '当前筛选条件下没有匹配项'
+                                      : t('empty'),
+                              })
+                            : jsx('div', {
+                                  style: css.grid,
+                                  children: filtered.map((e) =>
+                                      jsx(
+                                          EntryCard,
+                                          {
+                                              entry: e,
+                                              status:
+                                                  statusByName[e.name] ||
+                                                  'uninstalled',
+                                              busy:
+                                                  busy === e.name || restarting,
+                                              onAct: act,
+                                              onRestart,
+                                              onOpen: () => setSelected(e.name),
+                                          },
+                                          e.name,
+                                      ),
+                                  ),
+                              })),
+                ],
+            });
         }
 
-        function EntryCardWrap({ entry, busy, onOpen, onAct }) {
-            return jsx(EntryCard,
-                { entry, onOpen, onAct,
-                  a: { mine: !!entry.mine, busy: busy === entry.name } });
-        }
-
-        function DetailWrap({ entry, busy, onBack, onAct }) {
-            return jsx(DetailView,
-                { entry, onBack, onAct,
-                  a: { mine: !!entry.mine, busy: busy === entry.name } });
+        function NavPanelIcon() {
+            return jsx('span', {
+                style: { display: 'inline-flex' },
+                children: jsxs('svg', {
+                    'aria-hidden': true,
+                    width: 16,
+                    height: 16,
+                    viewBox: '0 0 16 16',
+                    fill: 'none',
+                    children: [
+                        jsx('rect', {
+                            x: 2.5,
+                            y: 6,
+                            width: 11,
+                            height: 8.5,
+                            rx: 1.5,
+                            stroke: 'currentColor',
+                        }),
+                        jsx('path', {
+                            d: 'M5.5 6V4.5a2.5 2.5 0 0 1 5 0V6',
+                            stroke: 'currentColor',
+                        }),
+                    ],
+                }),
+            });
         }
 
         exports.inject = [
@@ -420,50 +1143,41 @@ window.__ModuleLoader__.load({
             'locale',
             'remote',
             'remote.pluginManager',
-            'remote.pluginInventory',
         ];
-        // 侧栏「插件」入口改名「工具箱」：同一 id 顶替上游词条
-        // （与 plugins.tab 顶替同一机制），面板本体不动。
-        function NavPanelIcon() {
-            return jsx('span', { style: { display: 'inline-flex' },
-                children: jsxs('svg', { 'aria-hidden': true, width: 16,
-                    height: 16, viewBox: '0 0 16 16', fill: 'none',
-                    children: [
-                        jsx('rect', { x: 2.5, y: 6, width: 11, height: 8.5,
-                                      rx: 1.5, stroke: 'currentColor' }),
-                        jsx('path', { d: 'M5.5 6V4.5a2.5 2.5 0 0 1 5 0V6',
-                                      stroke: 'currentColor' }),
-                    ] }) });
-        }
 
         exports.apply = (ctx) => {
             ctx.locale.register(NS, {
-                zh: { loading: '读取中…', loadError: '工具箱索引读取失败',
-                      empty: '工具箱里还没有可安装的项',
-                      title: '发现',
-                      navPanel: '工具箱', ulError: '失败：' },
-                en: { loading: 'Loading…', loadError: 'Index unavailable',
-                      empty: 'Nothing to install yet', title: 'Discover',
-                      navPanel: 'Toolbox', ulError: 'Failed: ' },
+                zh: {
+                    loading: '读取中…',
+                    loadError: '工具箱目录读取失败，请点击右上角刷新重试',
+                    empty: '工具箱目录暂无已上架的可安装项',
+                    navPanel: '工具箱',
+                    subtitle: '按需安装或卸载单位提供的插件、技能与 MCP 服务',
+                },
+                en: {
+                    loading: 'Loading…',
+                    loadError: 'Failed to load toolbox catalog',
+                    empty: 'No items published in toolbox yet',
+                    navPanel: 'Toolbox',
+                    subtitle:
+                        'Install or remove plugins, skills, and MCP services on demand',
+                },
             });
             const t = ctx.locale.bind(NS);
-            ctx.slots.inject('plugins.tab', () =>
-                ctx.slots.register(
-                    {
-                        name: 'plugins.tab',
-                        id: 'discover',
-                        label: () => t('title'),
-                        locale: NS,
-                        inject: () => ({ t, remote: ctx.remote }),
-                    },
-                    DiscoverSection,
-                ),
+            ctx.slots.register(
+                {
+                    name: 'main',
+                    key: PANEL_ID,
+                    locale: NS,
+                    inject: () => ({ t, remote: ctx.remote }),
+                },
+                ToolboxPage,
             );
             ctx.slots.inject('sidebar.panellist', () =>
                 ctx.slots.register(
                     {
                         name: 'sidebar.panellist',
-                        id: 'plugins',
+                        id: PANEL_ID,
                         order: 0,
                         label: () => t('navPanel'),
                         locale: NS,

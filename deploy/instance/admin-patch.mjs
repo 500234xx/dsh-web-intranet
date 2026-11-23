@@ -83,7 +83,11 @@ const platformManaged = [
   "ui-creation-recommendations",
   "experimental-cot-translation-bundle",
   "experimental-ralph-bundle",
-  "ui-plugin-market",            // 发现页 → dsh-web-market 统一市场顶替
+  "ui-plugin-manager",           // 上游插件管理整页 → dsh-web-market「工具箱」整页顶替
+  "ui-plugin-market",            // 发现页 → dsh-web-market 顶替
+  "ui-settings-shell",           // 挂在 ui-plugin-manager 内的内置配置子页，随整页替换一并停用
+  "ui-settings-agent-loop",      // 同上
+  "ui-settings-subagent",        // 同上
   "ui-sidebar-browser",          // 侧栏浏览器 → dsh-web-browser-sidebar 顶替
   "entry-customization",         // 「更多」菜单 → dsh-web-entry-menu 顶替
                                  // （真实条目 id；ui-entry-customization 是包名不是条目）
@@ -119,15 +123,9 @@ const adminPatch = [
   },
   {
     // 安装源收敛到内网：备用源名单清空（默认 npmmirror），
-    // pnpm 默认源由实例 .npmrc 钉成 DSH_NPM_REGISTRY——
-    // 「添加插件」的安装源选项只剩内网源一档，手填公网也连不通。
+    // pnpm 默认源由实例 .npmrc 钉成 DSH_NPM_REGISTRY。
     id: "plugin-manager",
     config: { fallbackRegistries: [] },
-  },
-  {
-    // npm/npmmirror 公网探测关掉：内网探测必超时，还拖慢对话框。
-    id: "ui-plugin-manager",
-    config: { registryProbeEnabled: false },
   },
   {
     insert: [

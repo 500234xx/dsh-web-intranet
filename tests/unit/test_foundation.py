@@ -145,3 +145,38 @@ def test_repeat_record_keeps_both():
     log.record("a", "mcp_add", "http://mcp", {"url": "http://mcp"})
     log.record("a", "mcp_add", "http://mcp", {"url": "http://mcp"})
     assert len(log.list()) == 2
+
+
+def test_isc_user_status_disabled_triggers_kick():
+    """ISC 推来 USER_STATUS=0（停用）且 IS_DELETED=0 时，同样进入踢下线名单。"""
+    from app.foundation import IscSyncStore
+
+    engine = _isc_engine()
+    store = IscSyncStore(engine)
+    res = store.apply("syncUser", [
+        {"USER_ID": "u-stop", "LOGIN_NAME": "stopped_user",
+         "REAL_NAME": "停用员工", "USER_STATUS": "0",
+         "UPDATE_DATE": "2026-11-23"},
+    ])
+    assert "stopped_user" in res.get("deleted", [])
+    assert "stopped_user" not in res.get("ensured", [])
+
+
+def test_market_install_catalog_and_user_declaration():
+    """ADR 0001：上架只写目录行（*），安装写个人声明行，下架清目录+全员声明。"""
+    from app.foundation import MarketInstallStore
+
+    engine = create_engine("sqlite://")
+    store = MarketInstallStore(engine)
+    store.ensure()
+    store.publish("admin", "plugin", "dsh-web-supervision", {"version": "0.1.3"})
+    assert [r["item"] for r in store.list_catalog()] == ["dsh-web-supervision"]
+    assert store.list_for("wux") == []
+
+    store.declare("wux", "plugin", "dsh-web-supervision", {"version": "0.1.3"})
+    assert store.declared_by("wux") == {"dsh-web-supervision"}
+    assert store.declared_by("zhout") == set()
+
+    store.unpublish("plugin", "dsh-web-supervision")
+    assert store.list_catalog() == []
+    assert store.declared_by("wux") == set()

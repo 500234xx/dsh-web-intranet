@@ -58,7 +58,6 @@ def test_patch_keeps_local_capabilities_and_drops_branding(tmp_path):
     for restored in (
         "schedule",
         "ui-schedule",
-        "ui-plugin-manager",
         "message-feedback",
         "web-fetch-http",
         # remote.* 服务桥：禁了 web 客户端整条起不来，必须保留
@@ -74,6 +73,7 @@ def test_patch_keeps_local_capabilities_and_drops_branding(tmp_path):
     ]
     # 一对一替换：上游 UI/服务条目禁用，由 dsh-web-* 插件顶替
     for replaced in (
+        "ui-plugin-manager",
         "ui-plugin-market",
         "ui-sidebar-browser",
         "entry-customization",

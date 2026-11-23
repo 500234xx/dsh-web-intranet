@@ -1,10 +1,6 @@
-// dsh-web-market 宿主侧：按**本人安装声明**履约技能与 MCP
-// （docs/adr/0001）。插件类不在这里——pnpm 是大活，放在应用 apply
-// 钩子里会把就绪拖过 hub 探测预算（两台机同型 180s 超时故障），
-// 已前移到 start.sh 的 fulfill-plugins.sh（应用启动前装齐，实例
-// 一起来插件即可见）。技能解包进 $DSH_HOME/skills/（user-dsh 技能
-// 根，自动可见），MCP 经 ctx.mcpManager.register() 挂载——都是
-// 秒级小活，不挡就绪。平台不可达不挡启动。
+// dsh-web-market 宿主侧：按本人安装声明履约技能与 MCP，并向前端工具箱整页报告
+// 本次容器启动已实际装载的技能/MCP 集合（用于精确计算「已安装 vs 待重启生效」）。
+// 插件类由 start.sh 的 fulfill-plugins.sh 在应用启动前装齐与对账卸载。
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
          writeFileSync } from 'node:fs'
@@ -12,11 +8,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 export const name = 'dsh-web-market'
-export const inject = ['mcpManager', 'pluginManager']
+export const inject = ['mcpManager', 'pluginManager', 'connection']
 
 const PLATFORM = process.env.DSH_PLATFORM_URL || 'http://platform:8000'
 const TOKEN = process.env.JUPYTERHUB_API_TOKEN || ''
-const SKILLS_DIR = join(process.env.DSH_HOME || '/home/dsh/.dsh', 'skills')
+const DSH_HOME = process.env.DSH_HOME || '/home/dsh/.dsh'
+const SKILLS_DIR = join(DSH_HOME, 'skills')
+const PROFILE_PKG = join(DSH_HOME, 'profiles', 'web', 'package.json')
 
 async function installedItems() {
     if (!TOKEN) return []
@@ -36,7 +34,7 @@ async function installedItems() {
 function installSkill(ctx, item, spec) {
     const registry = (spec.registry || '').replace(/\/$/, '')
     const version = spec.version
-    if (!registry || !version) return
+    if (!registry || !version) return false
     const meta = spawnSync(
         'npm', ['view', `${item}@${version}`, 'dist.tarball',
                 '--registry', registry],
@@ -44,7 +42,7 @@ function installSkill(ctx, item, spec) {
     const url = (meta.stdout || '').trim().split('\n').pop()
     if (meta.status !== 0 || !url || !url.startsWith('http')) {
         ctx.logger.warn(`dsh-web-market: ${item} tarball 地址取不到`)
-        return
+        return false
     }
     const dir = mkdtempSync(join(tmpdir(), 'dsh-skill-'))
     try {
@@ -53,32 +51,30 @@ function installSkill(ctx, item, spec) {
             { timeout: 60_000 })
         if (got.status !== 0) {
             ctx.logger.warn(`dsh-web-market: ${item} 下载失败`)
-            return
+            return false
         }
         const un = spawnSync('tar', ['-xzf', tgz, '-C', dir],
             { timeout: 30_000 })
         if (un.status !== 0) {
             ctx.logger.warn(`dsh-web-market: ${item} 解包失败`)
-            return
+            return false
         }
         const dest = skillDir(item)
         mkdirSync(SKILLS_DIR, { recursive: true })
-        // npm tarball 顶层是 package/，整包拷成技能目录
         rmSync(dest, { recursive: true, force: true })
         spawnSync('cp', ['-Rf', join(dir, 'package'), dest])
         if (existsSync(join(dest, 'SKILL.md'))) {
             ctx.logger.info(`dsh-web-market: 技能 ${item} 已装到 ${dest}`)
-        } else {
-            ctx.logger.warn(`dsh-web-market: ${item} 里没有 SKILL.md`)
+            return true
         }
+        ctx.logger.warn(`dsh-web-market: ${item} 里没有 SKILL.md`)
+        return false
     } finally {
         rmSync(dir, { recursive: true, force: true })
     }
 }
 
 const skillDir = (item) => join(SKILLS_DIR, item.replace(/^@[^/]+\//, ''))
-// 工具箱装过的技能记在这个文件里；对账只删名单内的目录，
-// 预装/手工放进 skills/ 的目录不受影响。
 const STATE_FILE = join(SKILLS_DIR, '.dsh-web-market.json')
 
 function reconcileSkills(ctx, wanted) {
@@ -100,26 +96,73 @@ function reconcileSkills(ctx, wanted) {
     }
 }
 
+function profileDeps() {
+    try {
+        return JSON.parse(readFileSync(PROFILE_PKG, 'utf8')).dependencies || {}
+    } catch {
+        return {}
+    }
+}
+
 export async function apply(ctx) {
+    const booted = new Set()
+    ctx.effect(() =>
+        ctx.connection.fetch.register({
+            path: '/api/dsh-web-market/runtime-state',
+            methods: ['GET'],
+            requestBody: 'buffered',
+            fetch: async () =>
+                new Response(
+                    JSON.stringify({
+                        booted: [...booted],
+                        profilePlugins: Object.keys(profileDeps()).filter(
+                            (k) => !String(profileDeps()[k]).startsWith('file:'),
+                        ),
+                    }),
+                    {
+                        status: 200,
+                        headers: { 'content-type': 'application/json' },
+                    },
+                ),
+        }),
+        'dsh-web-market: GET /api/dsh-web-market/runtime-state',
+    )
+
     const items = await installedItems()
+    const deps = profileDeps()
     const wantedSkills = new Set(
         items.filter((r) => r.kind === 'skill').map((r) => r.item))
     reconcileSkills(ctx, wantedSkills)
+
     for (const row of items) {
         const spec = typeof row.spec === 'string'
             ? JSON.parse(row.spec || '{}') : (row.spec || {})
         if (row.kind === 'mcp' && spec.mcp) {
             try {
-                // 规格里的 ${JUPYTERHUB_API_TOKEN} 换成实例自己的令牌——
-                // mcp 包作者不知道每用户凭据，只能写占位符
                 const conf = JSON.parse(JSON.stringify(spec.mcp)
                     .replaceAll('${JUPYTERHUB_API_TOKEN}', TOKEN))
+                // 场景插件本体（如 dsh-web-supervision）已装入时自带同源 supervision MCP，
+                // 跳过同名同址重复注册以避免智能体侧出现双份重复工具，同时记为已履约。
+                if (
+                    row.item === 'sup-mcp' &&
+                    'dsh-web-supervision' in deps &&
+                    String(conf.url || '').includes('/mcp')
+                ) {
+                    booted.add(row.item)
+                    ctx.logger.info(
+                        `dsh-web-market: MCP ${row.item} 与已加载督办插件同源，复用连接`,
+                    )
+                    continue
+                }
                 ctx.mcpManager.register(row.item, conf)
+                booted.add(row.item)
                 ctx.logger.info(`dsh-web-market: MCP ${row.item} 已注册`)
             } catch (e) {
                 ctx.logger.warn(`dsh-web-market: MCP ${row.item} 注册失败: ${e}`)
             }
         }
-        if (row.kind === 'skill') installSkill(ctx, row.item, spec)
+        if (row.kind === 'skill') {
+            if (installSkill(ctx, row.item, spec)) booted.add(row.item)
+        }
     }
 }

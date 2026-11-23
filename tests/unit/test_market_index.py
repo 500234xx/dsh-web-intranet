@@ -29,7 +29,7 @@ def test_empty_registry_is_a_valid_empty_index():
     assert index == {
         "format": 1,
         "title": "内网工具箱",
-        "description": "内网 npm 源里可以安装的插件、技能、MCP 与套件",
+        "description": "内网工具箱可选安装的插件、技能与 MCP 服务",
         "kinds": ["plugin", "skill", "mcp"],
         "plugins": [],
     }

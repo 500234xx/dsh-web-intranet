@@ -23,9 +23,9 @@ def _installable(versions: dict) -> bool:
 
 
 def _display(document: dict, versions: dict) -> tuple:
-    """包上的 dsh.title 作为发现页标题，description 作为简介。
+    """包上的 dsh.title 作为卡片标题，description 作为简介。
 
-    一并读出工具箱的 `dsh.kind`（plugin/skill/mcp/suite，缺省 plugin）、
+    一并读出工具箱的 `dsh.kind`（plugin/skill/mcp，缺省 plugin）、
     mcp 包的 `dsh.mcp` 连接规格，以及打包期注入的 `dsh.market`
     详情展示元数据（本地化标题、组件清单、icon、preview）。"""
     title = ""
@@ -44,7 +44,7 @@ def _display(document: dict, versions: dict) -> tuple:
         if isinstance(described, str) and described.strip():
             description = described.strip()
         k = dsh.get("kind")
-        if isinstance(k, str) and k in ("plugin", "skill", "mcp", "suite"):
+        if isinstance(k, str) and k in ("plugin", "skill", "mcp"):
             kind = k
         spec = dsh.get("mcp")
         if isinstance(spec, dict) and spec:
@@ -74,12 +74,8 @@ def _timestamp(value) -> int:
         return 0
 
 
-def build_market_index(documents: list, registry: str, managed=None) -> dict:
-    """一份 Verdaccio 包文档列表，变成 format 1 索引。没有版本的包不出现。
-
-    managed 是全员下发清单（market_installs）里的包名集合：命中项打
-    managed 标——发现页据此区分「每次启动自动装齐」（宿主侧履约）与
-    「未下发」（纯目录项，没有人会自动装它）。"""
+def build_market_index(documents: list, registry: str) -> dict:
+    """一份 Verdaccio 包文档列表，变成 format 1 索引。没有版本的包不出现。"""
     plugins = []
     for document in documents or []:
         if not isinstance(document, dict):
@@ -110,10 +106,10 @@ def build_market_index(documents: list, registry: str, managed=None) -> dict:
         if not entries:
             continue
         title, description, kind, mcp, detail = _display(document, versions)
-        # 市场只放可选安装单元：dsh.kind（技能/MCP/套件）或
+        # 工具箱只放可选安装单元：dsh.kind（插件/技能/MCP）或
         # dsh.bundle.patch（bundle 标记）至少要有一个；
         # 两个都没有的是闭包依赖库（zod、dsh-util-values 这类
-        # 基础件），随安装自带来，不该出现在发现页
+        # 基础件），随安装自带来，不进工具箱列表
         if not _installable(versions):
             continue
         item = {
@@ -127,14 +123,12 @@ def build_market_index(documents: list, registry: str, managed=None) -> dict:
             item["mcp"] = mcp
         if detail:
             item["detail"] = detail
-        if name in (managed or set()):
-            item["managed"] = True
         plugins.append(item)
     plugins.sort(key=lambda item: item["name"])
     return {
         "format": 1,
         "title": "内网工具箱",
-        "description": "内网 npm 源里可以安装的插件、技能、MCP 与套件",
+        "description": "内网工具箱可选安装的插件、技能与 MCP 服务",
         "kinds": ["plugin", "skill", "mcp"],
         "plugins": plugins,
     }

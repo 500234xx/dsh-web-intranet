@@ -211,7 +211,7 @@ async def authorize_post(
         return _page(client_id, redirect_uri, state, "client_id 未注册")
     if not user or user.get("password") != password:
         return _page(client_id, redirect_uri, state, "账号或口令错误")
-    if user.get("IS_DELETED") == "1":
+    if user.get("IS_DELETED") == "1" or str(user.get("USER_STATUS") or "1").strip().lower() in ("0", "2", "disabled", "inactive", "停用", "冻结"):
         return _page(client_id, redirect_uri, state, "账号已停用")
     ticket = _issue_ticket(login_name, redirect_uri)
     sep = "&" if "?" in redirect_uri else "?"

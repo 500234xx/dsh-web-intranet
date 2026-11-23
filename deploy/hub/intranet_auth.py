@@ -9,6 +9,7 @@
 
 import os
 
+import bcrypt
 from nativeauthenticator import NativeAuthenticator
 from nativeauthenticator.handlers import (
     LocalBase,
@@ -105,7 +106,16 @@ class IntranetAuthenticator(NativeAuthenticator):
                 "平台将无法登录"
             )
             return
-        if self.user_exists(admin):
+        existing = self.get_user(admin)
+        if existing is not None:
+            # env 是初始管理员口令的权威来源：口令变了就重哈希同步，
+            # 只验存在性会在换口令/换部署时把旧口令留成死锁
+            if not existing.is_valid_password(password):
+                existing.password = bcrypt.hashpw(
+                    password.encode(), bcrypt.gensalt())
+                existing.is_authorized = True
+                self.db.commit()
+                self.log.info("已同步初始管理员 %s 的口令", admin)
             return
         if self._create_authorized(admin, password) is not None:
             self.log.info("已创建初始管理员账号 %s", admin)

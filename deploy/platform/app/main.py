@@ -128,7 +128,8 @@ def whoami(request: Request):
         _check_enabled(name)
         _seen_user(name, "browser")
         return {"username": name, "source": "browser",
-                "display_name": _display_name(name)}
+                "display_name": _display_name(name),
+                "is_admin": _is_admin(name)}
     return JSONResponse(
         {
             "error": "login required",
@@ -451,6 +452,21 @@ def _users_directory() -> dict | None:
         name = user.get("name")
         if name and name not in native:
             native[name] = True
+    try:
+        with engine.connect() as conn:
+            for row in conn.execute(text(
+                "SELECT login_name, is_deleted, user_status FROM isc_users"
+            )):
+                ln = (row.login_name or "").strip()
+                if not ln:
+                    continue
+                st = str(row.user_status or "").strip().lower()
+                if row.is_deleted == 1 or st in (
+                    "0", "2", "disabled", "inactive", "停用", "冻结"
+                ):
+                    native[ln] = False
+    except Exception:
+        pass
     return native
 
 
@@ -543,6 +559,44 @@ def ops_instances(request: Request):
 def root_page(request: Request):
     """服务根路径：直接送去运维门户，不裸 404。"""
     return RedirectResponse(f"{SERVICE_PATH}/ops")
+
+
+def instance_restart(request: Request):
+    """用户自助重启本人实例（工具箱装卸需重启生效项或账户页调用）：
+    先完整停掉本人旧实例，再立即发起新实例拉起，前端直落 spawn 进度页。"""
+    name, source = _identify(request)
+    if not name or source != "browser":
+        return JSONResponse({"error": "login required"}, status_code=403)
+    qname = urllib.parse.quote(name, safe="")
+    user = _hub_user(name)
+    if not user:
+        return JSONResponse({"error": "no such user"}, status_code=404)
+    servers = user.get("servers") or {}
+    stopped = []
+    for sname in list(servers.keys()):
+        try:
+            r = _hub_delete(f"/users/{qname}/servers/{sname}")
+        except httpx.HTTPError:
+            continue
+        if r.status_code in (200, 202, 204):
+            stopped.append(sname)
+    # 等待旧容器彻底退出后再触发新 spawn，消除 stop_pending 竞态
+    deadline = time.time() + 20
+    while time.time() < deadline:
+        cur = _hub_user(name) or {}
+        if not (cur.get("servers") or {}):
+            break
+        time.sleep(0.5)
+    try:
+        _hub_post(f"/users/{qname}/servers/")
+    except httpx.HTTPError:
+        pass
+    from app.foundation import AuditLog
+
+    AuditLog(engine).record(
+        name, "instance_stop", "self-restart", {"count": len(stopped)}
+    )
+    return {"ok": True, "stopped": stopped, "spawn_url": f"/hub/spawn/{qname}"}
 
 
 def ops_stop_instance(username: str, request: Request):
@@ -1212,16 +1266,16 @@ def _tbx_registry() -> str:
 
 
 def ops_toolbox(request: Request):
-    """工具箱目录：内网源里可安装的四类包（上架即出现在这里）。"""
+    """工具箱目录：管理员上架的可安装三类包（插件/技能/MCP）。"""
     name, err = _require_admin(request)
     if err:
         return err
-    return {"items": plugin_index().get("plugins") or []}
+    return {"items": plugin_index(request).get("plugins") or []}
 
 
 async def ops_toolbox_publish(request: Request):
     """上架：tgz 原文进体 → 验 manifest → 直发内网源（npm publish
-    的 HTTP 形态，不需要 npm CLI）。四类安装单元都走这一条路。"""
+    的 HTTP 形态，不需要 npm CLI）。三类安装单元都走这一条路。"""
     name, err = _require_admin(request)
     if err:
         return err
@@ -1245,8 +1299,8 @@ async def ops_toolbox_publish(request: Request):
     reg = _tbx_registry()
     manifest["_id"] = f"{pkg}@{version}"
     # npm 客户端发布会把 dist 写进版本文档；手拼载荷少了它，verdaccio
-    # 原样落库 → pnpm 解析 integrity 失败、技能取不到 tarball 地址，
-    # 「上架即全员履约」整条链断。从手里的 tgz 字节直接补齐。
+    # 原样落库 → pnpm 解析 integrity 失败、技能取不到 tarball 地址。
+    # 从手里的 tgz 字节直接补齐。
     quoted = urllib.parse.quote(pkg, safe="@/")
     _base = quoted.rsplit("/", 1)[-1]
     manifest["dist"] = {
@@ -1395,6 +1449,9 @@ for prefix in ("", SERVICE_PATH):
     )
     app.add_api_route(prefix + "/", root_page, methods=["GET"])
     app.add_api_route(prefix + "/api/whoami", whoami, methods=["GET"])
+    app.add_api_route(
+        prefix + "/api/instance/restart", instance_restart, methods=["POST"]
+    )
     app.add_api_route(prefix + "/oauth_login", oauth_login, methods=["GET"])
     app.add_api_route(
         prefix + "/oauth_callback", oauth_callback, methods=["GET"]

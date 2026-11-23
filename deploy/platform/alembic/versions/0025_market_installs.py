@@ -1,6 +1,6 @@
-"""统一市场安装记录：技能/MCP 的市场安装由平台记账，
-实例启动时 dsh-web-market 插件按表履约（解包技能、注册 MCP）。
-插件/套件走实例内 pluginManager 直装，不进这张表。
+"""工具箱声明与目录记录（ADR 0001）：技能/MCP 的用户安装声明由平台记账，
+实例启动时 dsh-web-market 插件按表履约（解包技能、注册 MCP）；
+插件类声明同样落此表，由启动前 fulfill-plugins.sh 用 dsh plugin add/remove 履约。
 """
 
 import sqlalchemy as sa
