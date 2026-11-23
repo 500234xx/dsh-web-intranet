@@ -9,6 +9,7 @@
 - `docs/architecture.md` — 四张架构视图（业务/应用/数据/技术）
 - `docs/foundation.md` — 地基决策记录（账号体系、角色、预装、审计）
 - `docs/deployment.md` — 部署与联调操作手册（含 mock-isc、真 ISC 切换）
+- `docs/manual.md` — 平台操作手册（用户面/运营台功能点，供逐条试用）
 - `docs/plugins.md` — 预装插件机制与插件包结构
 - `docs/tickets/capacity.md` — 容量实测与部署建议
 - `docs/tickets/a7-removal-manifest.md` — 内网裁剪清单
