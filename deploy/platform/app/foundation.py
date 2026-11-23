@@ -620,31 +620,33 @@ class ServiceStore:
                 " name TEXT PRIMARY KEY,"
                 " url TEXT NOT NULL,"
                 " healthz TEXT NOT NULL DEFAULT '/healthz',"
+                " title TEXT NOT NULL DEFAULT '',"
                 " token TEXT NOT NULL,"
                 " created_by TEXT NOT NULL DEFAULT '',"
                 " created_at TEXT NOT NULL DEFAULT '')"
             ))
 
     def seed(self, name: str, url: str, token: str,
-             healthz: str = "/healthz") -> None:
-        """内置服务的静态令牌搬进注册表（有同名行就不动）。"""
-        if not name or not url or not token:
+             healthz: str = "/healthz", title: str = "") -> None:
+        """内置服务的静态令牌搬进注册表（有同名行就不动）。
+        title = 场景自报的中文显示名（健康墙/侧栏直达用它，空则裸显 name）。"""
+        if not name or not url:
             return
         with self.engine.begin() as conn:
             conn.execute(text(
                 "INSERT INTO platform_services"
-                " (name, url, healthz, token, created_by, created_at)"
-                " SELECT :n, :u, :h, :t, 'seed', :at WHERE NOT EXISTS"
+                " (name, url, healthz, title, token, created_by, created_at)"
+                " SELECT :n, :u, :h, :ti, :t, 'seed', :at WHERE NOT EXISTS"
                 " (SELECT 1 FROM platform_services WHERE name=:n)"
             ), {
-                "n": name, "u": url, "h": healthz, "t": token,
+                "n": name, "u": url, "h": healthz, "ti": title, "t": token,
                 "at": datetime.now(timezone.utc).isoformat(),
             })
 
     def list(self, with_token: bool = False) -> list:
-        cols = ("name, url, healthz, token, created_by, created_at"
+        cols = ("name, url, healthz, title, token, created_by, created_at"
                 if with_token else
-                "name, url, healthz, created_by, created_at")
+                "name, url, healthz, title, created_by, created_at")
         with self.engine.connect() as conn:
             rows = conn.execute(text(
                 f"SELECT {cols} FROM platform_services ORDER BY name"
@@ -653,7 +655,8 @@ class ServiceStore:
         for r in rows:
             item = {
                 "name": r.name, "url": r.url, "healthz": r.healthz,
-                "created_by": r.created_by, "created_at": r.created_at,
+                "title": r.title, "created_by": r.created_by,
+                "created_at": r.created_at,
             }
             if with_token:
                 item["token"] = r.token
@@ -663,18 +666,18 @@ class ServiceStore:
     def get(self, name: str) -> dict | None:
         with self.engine.connect() as conn:
             r = conn.execute(text(
-                "SELECT name, url, healthz, token"
+                "SELECT name, url, healthz, title, token"
                 " FROM platform_services WHERE name=:n"
             ), {"n": name}).first()
         if not r:
             return None
         return {
             "name": r.name, "url": r.url, "healthz": r.healthz,
-            "token": r.token,
+            "title": r.title, "token": r.token,
         }
 
     def register(self, actor: str, name: str, url: str,
-                 healthz: str = "/healthz") -> dict:
+                 healthz: str = "/healthz", title: str = "") -> dict:
         name = (name or "").strip()
         url = (url or "").strip().rstrip("/")
         healthz = (healthz or "").strip() or "/healthz"
@@ -690,11 +693,11 @@ class ServiceStore:
         with self.engine.begin() as conn:
             conn.execute(text(
                 "INSERT INTO platform_services"
-                " (name, url, healthz, token, created_by, created_at)"
-                " VALUES (:n, :u, :h, :t, :by, :at)"
+                " (name, url, healthz, title, token, created_by, created_at)"
+                " VALUES (:n, :u, :h, :ti, :t, :by, :at)"
             ), {
-                "n": name, "u": url, "h": healthz, "t": token,
-                "by": actor,
+                "n": name, "u": url, "h": healthz, "ti": title,
+                "t": token, "by": actor,
                 "at": datetime.now(timezone.utc).isoformat(),
             })
         return self.get(name)

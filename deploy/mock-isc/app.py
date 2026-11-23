@@ -346,6 +346,8 @@ td,th{border:1px solid #ddd;padding:6px 10px;text-align:left}
 input,select{font:inherit;padding:4px 8px;margin-right:6px}
 button{font:inherit;padding:4px 12px;cursor:pointer}
 .del{color:#c0392b;border:1px solid #c0392b;background:#fff;border-radius:4px}
+.mock-note{margin:8px 0 16px;padding:8px 12px;font-size:13px;color:#8a6d00;
+background:#fff8e1;border:1px solid #f0d896;border-radius:8px}
 .tag{display:inline-block;background:#fff7e6;color:#ad6800;border:1px solid
 #ffd591;border-radius:4px;font-size:12px;padding:0 6px;margin-left:6px}
 fieldset{border:1px solid #e0e0e0;border-radius:8px;margin-bottom:18px;padding:12px 16px}
@@ -406,6 +408,8 @@ async def admin_page(q: str = "", edit: str = "", org_edit: str = ""):
     return f"""<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8">
 <title>统一权限平台管理台（模拟）</title>{ADMIN_CSS}</head><body>
 <h1>统一权限平台管理台<span class="tag">模拟</span></h1>
+<p class="mock-note">联调模拟环境：本页仅用于开发联调与演示建号，正式部署由
+真实 ISC 统一权限平台接管名录，此入口届时下线。</p>
 
 <fieldset><legend>{legend}</legend>
 <form method="post" action="/admin/user/save">

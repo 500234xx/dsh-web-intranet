@@ -138,6 +138,21 @@ def test_access_service_token_channels_only():
     assert access("anything-else", "browser", {"platform-admin"}) == 403
 
 
+def test_service_seed_title_roundtrip():
+    """场景服务自报中文 title（ADR 0002）：seed/list/get 带得走、缺省为空。"""
+    from app.foundation import ServiceStore
+
+    engine = create_engine("sqlite://")
+    store = ServiceStore(engine)
+    store.ensure()
+    store.seed("supervision", "http://supervision:8000", "t0", title="督办")
+    store.seed("plain", "http://plain:8000", "t1")  # 不带 title 的种子照常
+    rows = {r["name"]: r for r in store.list()}
+    assert rows["supervision"]["title"] == "督办"
+    assert rows["plain"]["title"] == ""
+    assert store.get("supervision")["title"] == "督办"
+
+
 def test_repeat_record_keeps_both():
     engine = create_engine("sqlite://")
     log = AuditLog(engine)

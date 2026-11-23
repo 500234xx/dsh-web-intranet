@@ -699,6 +699,12 @@ def ops_health(request: Request):
                              "detail": "未配置"})
         else:
             services.append({"name": svc, **_probe(url)})
+    # 场景服务自报的中文名（DSH_SEED_SERVICES 的 title）：健康墙与
+    # 运营台侧栏直达显示「督办 · 组织管理」而不是裸英文服务名
+    titles = {s["name"]: s.get("title") or ""
+              for s in ServiceStore(engine).list()}
+    for s in services:
+        s["title"] = titles.get(s["name"], "")
     return {"services": services}
 
 
@@ -1543,7 +1549,8 @@ def _seed_internal_roles():
     svc.ensure()
     for seed in json.loads(os.environ.get("DSH_SEED_SERVICES") or "[]"):
         if seed.get("name") and seed.get("url"):
-            svc.seed(seed["name"], seed["url"], seed.get("token") or "")
+            svc.seed(seed["name"], seed["url"], seed.get("token") or "",
+                     title=seed.get("title") or "")
     # agent 任务表 + 调度线程
     from app.foundation import TaskStore
 

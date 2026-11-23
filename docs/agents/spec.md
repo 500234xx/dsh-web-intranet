@@ -1,20 +1,19 @@
-# Specs
+# 行为规格（specs）演进规则
 
-Specs are **living documents in the repo**, not issues. `docs/specs/<capability>.md` is the authoritative statement of what the system currently does in that capability area; it evolves with the code.
+规格是**仓内的活文档**，不是工单。`docs/specs/<能力域>.md` 是该能力域当前行为的唯一权威表述，随代码同步演进：底座能力域 = `docs/specs/platform.md`，场景能力域在各自场景仓（督办 = `dsh-supervision/docs/specs/supervision.md`）。
 
-## Lifecycle
+## 生命周期
 
-- **Draft**: `/to-spec` output is written to `docs/specs/<name>.md` on a branch and opened as a PR titled `Spec: <name>` (label `ready-for-human`). Discussion happens in PR comments; the spec PR is the sign-off surface.
-- **Ratified**: merging the spec PR makes it the current spec. `/to-tickets` then slices it into ticket issues as usual; tickets link the spec PR (`Spec: #<pr>`) at the top of the body.
-- **Evolving**: when a merged ticket changes observable behavior, update the affected `docs/specs/` file in the same PR (or a follow-up spec PR for larger changes). The spec file always describes the merged reality, not the aspiration.
-- **Retired**: delete or mark a spec section `Deprecated` via PR; never rewrite history silently.
+- **演进**：任何改动 observable 行为的提交，在同一个提交里更新受影响的 `docs/specs/` 文件并追加修订记录行。规格描述的是**已合并的现实**，不是愿望。
+- **拍板**：边界不清的改动先走 `grilling` + `domain-modeling` 对齐，结论落入规格或 `docs/adr/` 后再写码，禁止仅凭对话记忆裸改。
+- **退役**：砍掉的能力在规格正文整段删除（不留「Deprecated」占位假话），重大取舍的理由留在 `docs/adr/`；修订记录行说明去向，不悄悄改写历史。
 
-## Relationship to issues
+## 与工单的关系
 
-GitHub issues remain the surface for **change proposals, tickets, triage, and discussion**. The spec file is the **ratified result**. Spec issue #78 and earlier spec issues stay as historical proposals; their settled content gets distilled into `docs/specs/` over time.
+GitHub issues 只承载变更提案、票据与分诊（见 `issue-tracker.md`）；规格文件是**定稿结果**。历史 spec 票（#78 及更早）只作存档，其定稿内容已陆续蒸馏进 `docs/specs/`。
 
-## Conventions
+## 约定
 
-- One file per capability area (`docs/specs/platform.md`, not per-ticket).
-- Use the `/to-spec` template sections (Problem / Solution / User Stories / Implementation Decisions / Testing Decisions); drop sections once the capability matures and keep the behavioral contract.
-- Keep `GLOSSARY.md` vocabulary; record durable rationale in `docs/adr/`, not in the spec.
+- 一个能力域一个文件，不按票拆分。
+- 词汇表归 `GLOSSARY.md`，不在规格里重复抄写；耐用理由归 `docs/adr/`。
+- 规格只记行为契约与联动关系，实现细节归 `docs/agents/customization.md` 与代码注释。

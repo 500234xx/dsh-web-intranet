@@ -1,0 +1,13 @@
+# 场景插件烘镜像只为 headless MCP 补位（DSH_HEADLESS_INSERTS 引用
+# mcp.mjs + package.json，见底座 docs/adr/0001 与场景仓 README 2a）：
+# 构建上下文里的场景插件副本带来的 node_modules、前端源码与构建产物
+# 一律不进实例镜像（曾把 90MB node_modules 烘进去）。底座 5 件系统
+# 必须件目录不受影响——它们整体进镜像供 profile 装载。
+plugins/dsh-web-supervision/node_modules
+plugins/dsh-web-supervision/package-lock.json
+plugins/dsh-web-supervision/build.mjs
+plugins/dsh-web-supervision/src
+plugins/dsh-web-supervision/lib
+plugins/dsh-web-supervision/skills
+plugins/dsh-web-supervision/locale
+plugins/dsh-web-supervision/cordis.patch.yml

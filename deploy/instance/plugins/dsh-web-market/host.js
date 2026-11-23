@@ -129,7 +129,6 @@ export async function apply(ctx) {
     )
 
     const items = await installedItems()
-    const deps = profileDeps()
     const wantedSkills = new Set(
         items.filter((r) => r.kind === 'skill').map((r) => r.item))
     reconcileSkills(ctx, wantedSkills)
@@ -141,19 +140,6 @@ export async function apply(ctx) {
             try {
                 const conf = JSON.parse(JSON.stringify(spec.mcp)
                     .replaceAll('${JUPYTERHUB_API_TOKEN}', TOKEN))
-                // 场景插件本体（如 dsh-web-supervision）已装入时自带同源 supervision MCP，
-                // 跳过同名同址重复注册以避免智能体侧出现双份重复工具，同时记为已履约。
-                if (
-                    row.item === 'sup-mcp' &&
-                    'dsh-web-supervision' in deps &&
-                    String(conf.url || '').includes('/mcp')
-                ) {
-                    booted.add(row.item)
-                    ctx.logger.info(
-                        `dsh-web-market: MCP ${row.item} 与已加载督办插件同源，复用连接`,
-                    )
-                    continue
-                }
                 ctx.mcpManager.register(row.item, conf)
                 booted.add(row.item)
                 ctx.logger.info(`dsh-web-market: MCP ${row.item} 已注册`)

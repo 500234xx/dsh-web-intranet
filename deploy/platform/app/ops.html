@@ -61,6 +61,7 @@
  <div class="side-health" id="side-health"><div class="grp">集成状态</div></div>
  <div class="side-foot" id="side-foot">
   <div id="side-scenarios"></div>
+  <a href="#" id="ops-back">返回个人工作台</a>
   <a href="/hub/logout" class="logout" id="ops-logout">退出登录</a>
  </div>
 </aside>
@@ -262,7 +263,10 @@ function showSec(id) {
 
 async function load() {
   const me = await api('/whoami');
-  if (me.status === 200) $('#who').textContent = me.body.username;
+  if (me.status === 200) {
+    $('#who').textContent = me.body.username;
+    $('#ops-back').href = '/user/' + encodeURIComponent(me.body.username) + '/';
+  }
   const fm = await api('/foundation/me');
   const flags = fm.status === 200 ? fm.body : {};
   // 权限二元：is_admin 之外没有别的档；非管理员整台不可见
@@ -358,18 +362,18 @@ async function loadHealth() {
   if (r.status !== 200) return note(false, '集成状态读取失败：' + JSON.stringify(r.body));
   const svcs = r.body.services || [];
   $('#health tbody').innerHTML = svcs.map(s => `<tr>
-    <td>${esc(s.name)}</td>
+    <td>${esc(s.title || s.name)}</td>
     <td><span class="dot ${s.ok ? 'up' : 'down'}"></span>${s.ok ? '在线' : '异常'}</td>
     <td class="muted">${s.ms}ms</td>
     <td class="muted">${esc(String(s.detail ?? ''))}</td></tr>`).join('')
     || '<tr><td colspan="4" class="muted">没有可探测的服务</td></tr>';
   $('#side-health').innerHTML = '<div class="grp">集成状态</div>' +
-    svcs.map(s => `<div class="row"><span>${esc(s.name)}</span>
+    svcs.map(s => `<div class="row"><span>${esc(s.title || s.name)}</span>
       <span class="st ${s.ok ? 'ok' : 'bad'}">${s.ok ? '正常' : '异常'}</span></div>`).join('');
   const baseNames = new Set(['platform', 'platform-db', 'hub', 'model-gateway', 'verdaccio', 'isc']);
   const scn = svcs.filter(s => !baseNames.has(s.name));
   $('#side-scenarios').innerHTML = scn.map(s =>
-    `<a href="/services/${encodeURIComponent(s.name)}/admin" target="_blank" rel="noopener">场景管理 · ${esc(s.name)} ↗</a>`
+    `<a href="/services/${encodeURIComponent(s.name)}/admin" target="_blank" rel="noopener">${esc(s.title || s.name)} · 组织管理 ↗</a>`
   ).join('');
 }
 $('#b-health-refresh').onclick = loadHealth;

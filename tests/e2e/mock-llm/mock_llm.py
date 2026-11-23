@@ -93,10 +93,11 @@ def _tool_call(req):
         if "MCP:" not in content:
             continue
         # MCP:<server>:<tool>[:<json-args>] → 调指定服务的工具
-        # （服务名由提示词给，底座 mock 不认识任何具体场景）；
+        # （服务名由提示词给，底座 mock 不认识任何具体场景；
+        # 服务名允许连字符——如 sup-mcp，真实 MCP 别名可含连字符）；
         # 裸 MCP: → whoami（P3 平台能力验收）
         hit = re.search(
-            r"MCP:([a-z][a-z0-9_]*):([a-z]\w*)(?::(\{.*\}))?", content)
+            r"MCP:([a-z][a-z0-9_-]*):([a-z]\w*)(?::(\{.*\}))?", content)
         if hit:
             return {
                 "id": "call_mcp_named",

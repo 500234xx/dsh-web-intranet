@@ -230,7 +230,10 @@ def stack():
             '"contextWindow":200000},{"id":"dsh-fast","name":"疾速",'
             '"default":"intranet-chat","contextWindow":200000}]\n'
         )
-        compose("build")
+        # --profile dev-mock：mock-llm 挂在 dev-mock profile 上（up 指名
+        # 启动会自动激活，但 build 不带名不构建 profile 服务——曾因此
+        # mock_llm.py 的修改静默不进测试栈，工具调用断言假失败）
+        compose("--profile", "dev-mock", "build")
         # verdaccio/mock-isc 必须在册：实例放行名单解析它们，缺了
         # 实例启动就死在 getent（本地开发栈曾长期续命掩盖此断点）
         compose("up", "-d", "hub", "model-gateway", "litellm-db", "mock-llm",

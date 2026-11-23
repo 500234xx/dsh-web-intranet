@@ -104,5 +104,9 @@ def test_patch_carries_first_run_suppression(stack):
     for must in ("deepseek-account", "web-search-deepseek", "otel",
                  "session-log-deepseek"):
         assert must in disabled, f"{must} 未在补丁里禁用"
-    for restored in ("schedule", "message-feedback", "ui-plugin-manager"):
+    for restored in ("schedule", "message-feedback"):
         assert restored not in disabled, f"{restored} 仍被禁用"
+    # a9008b0 整页替换：插件管理/发现页由 dsh-web-market「工具箱」顶替，
+    # 这两个必须禁用
+    for taken_over in ("ui-plugin-manager", "ui-plugin-market"):
+        assert taken_over in disabled, f"{taken_over} 未禁用（应由工具箱整页顶替）"
