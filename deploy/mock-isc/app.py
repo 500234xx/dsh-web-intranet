@@ -125,6 +125,28 @@ TOKENS = {}
 
 app = FastAPI()
 
+
+# 公网试用期 /admin 钥匙门：开发联调的管理页能建号删号，暴露公网
+# 就等于开放注册。DSH_MOCK_ISC_ADMIN_KEY 设了才启用——带对 ?key=
+# 换 cookie 免得每次都带；没设（纯内网联调）保持原样无感。
+@app.middleware("http")
+async def _admin_gate(request: Request, call_next):
+    key = os.environ.get("DSH_MOCK_ISC_ADMIN_KEY", "")
+    if key and request.url.path.startswith("/admin"):
+        ok = request.cookies.get("mock_isc_admin") == key \
+            or request.query_params.get("key", "") == key
+        if not ok:
+            return HTMLResponse(
+                "<h3>管理页已上锁（公网试用期间）</h3>"
+                "<p>需要维护名录请联系管理员，或在链接后加 ?key=钥匙。</p>",
+                status_code=403)
+        resp = await call_next(request)
+        if request.query_params.get("key", "") == key \
+                and request.cookies.get("mock_isc_admin") != key:
+            resp.set_cookie("mock_isc_admin", key, httponly=True)
+        return resp
+    return await call_next(request)
+
 LOGIN_PAGE = """<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8">
 <title>统一权限平台登录（模拟）</title><style>
 body{font:14px/1.6 system-ui,sans-serif;display:flex;justify-content:center;

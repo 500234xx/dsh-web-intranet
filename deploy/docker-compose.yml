@@ -176,6 +176,13 @@ services:
   # 内网 npm 源：上架的 DSH 插件包放这里。不对宿主机发布。
   verdaccio:
     image: verdaccio/verdaccio:6
+    # market-sync 首发依赖「可写」而非「进程在」：started 状态下端口
+    # 未就绪，发布会连接拒绝退出（restart:no 不再重试）
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4873/-/ping >/dev/null 2>&1 || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
     networks:
       - internal
     volumes:
@@ -227,7 +234,7 @@ services:
       instance-image:
         condition: service_completed_successfully
       verdaccio:
-        condition: service_started
+        condition: service_healthy
     entrypoint: ["python3", "/opt/dsh-web/market-publish.py"]
     environment:
       DSH_NPM_REGISTRY: http://verdaccio:4873

@@ -124,3 +124,4 @@ docs/agents/review.md 真实浏览器走查留截图。
 | 2026-11-22 | 第四批：概念边界定型（审计只审平台通道行为，场景业务过程不进审计）；审计呈现层（用户时间线/中文化）；台账名录状态行；督办四视角重构归 S22 | 本文件 |
 | 2026-11-23 | S24（试用反馈批）：首启默认工作区预置；侧栏「插件」入口改名「工具箱」 | start.sh / dsh-web-market |
 | 2026-11-23 | 审计调用记录（维护者试用反馈）：模型调用按网关 spend 日志并入用户时间线（不复制入 action_log，网关仍是唯一事实源）；audit-watch 补 zstd 会话形态（真实会话 session.v4.jsonl.zstd 此前不可见）；ISC 模式登录补记 login（与本地模式同口径） | P6 |
+| 2026-11-23 | 工具箱上架→履约全链整固：上架载荷补 dist（此前手拼 npm publish 载荷缺 dist → verdaccio 原样落库 → pnpm 解析 integrity 失败、技能取不到 tarball，「上架即全员」整链断）；同版本重传改人话 409；发现页已装判定两源并集（listBundles+listPlugins，修 ActionRow props 断线致角标恒「下次启动生效」）+ 索引打 managed 标三分支（已装/每次启动自动装齐/未下发）；verdaccio healthcheck + market-sync healthy 依赖（首启竞态发布失败即退） | main.py / market_index.py / dsh-web-market / docker-compose.yml |

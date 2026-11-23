@@ -74,8 +74,12 @@ def _timestamp(value) -> int:
         return 0
 
 
-def build_market_index(documents: list, registry: str) -> dict:
-    """一份 Verdaccio 包文档列表，变成 format 1 索引。没有版本的包不出现。"""
+def build_market_index(documents: list, registry: str, managed=None) -> dict:
+    """一份 Verdaccio 包文档列表，变成 format 1 索引。没有版本的包不出现。
+
+    managed 是全员下发清单（market_installs）里的包名集合：命中项打
+    managed 标——发现页据此区分「每次启动自动装齐」（宿主侧履约）与
+    「未下发」（纯目录项，没有人会自动装它）。"""
     plugins = []
     for document in documents or []:
         if not isinstance(document, dict):
@@ -123,6 +127,8 @@ def build_market_index(documents: list, registry: str) -> dict:
             item["mcp"] = mcp
         if detail:
             item["detail"] = detail
+        if name in (managed or set()):
+            item["managed"] = True
         plugins.append(item)
     plugins.sort(key=lambda item: item["name"])
     return {

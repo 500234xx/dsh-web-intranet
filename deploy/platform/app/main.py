@@ -9,6 +9,7 @@
 import base64
 import calendar as _cal
 import datetime
+import hashlib
 import json
 import math
 import os
@@ -375,7 +376,10 @@ def _roles_of(username: str) -> set:
 
 
 def plugin_index():
-    """发现页读的索引。源是内网 Verdaccio，打不开时给一份空索引。"""
+    """发现页读的索引。源是内网 Verdaccio，打不开时给一份空索引。
+
+    全员下发清单（market_installs）里的项打 managed 标，发现页据此
+    区分「每次启动自动装齐」与「未下发」。"""
     registry = os.environ.get("DSH_NPM_REGISTRY", "http://verdaccio:4873").rstrip("/")
     documents = []
     try:
@@ -393,7 +397,17 @@ def plugin_index():
                 documents.append(detail.json())
     except httpx.HTTPError:
         documents = []
-    return build_market_index(documents, registry)
+    managed = set()
+    try:
+        from app.foundation import MarketInstallStore
+        managed = {
+            str(row.get("item"))
+            for row in MarketInstallStore(engine).list_all()
+            if isinstance(row, dict) and row.get("item")
+        }
+    except Exception:
+        pass
+    return build_market_index(documents, registry, managed)
 
 
 def _is_admin(username: str) -> bool:
@@ -1228,6 +1242,17 @@ async def ops_toolbox_publish(request: Request):
 
     reg = _tbx_registry()
     manifest["_id"] = f"{pkg}@{version}"
+    # npm 客户端发布会把 dist 写进版本文档；手拼载荷少了它，verdaccio
+    # 原样落库 → pnpm 解析 integrity 失败、技能取不到 tarball 地址，
+    # 「上架即全员履约」整条链断。从手里的 tgz 字节直接补齐。
+    quoted = urllib.parse.quote(pkg, safe="@/")
+    _base = quoted.rsplit("/", 1)[-1]
+    manifest["dist"] = {
+        "tarball": f"{reg}/{quoted}/-/{_base}-{version}.tgz",
+        "integrity": "sha512-" + base64.b64encode(
+            hashlib.sha512(data).digest()).decode(),
+        "shasum": hashlib.sha1(data).hexdigest(),
+    }
     payload = {
         "_id": pkg,
         "name": pkg,
@@ -1241,7 +1266,6 @@ async def ops_toolbox_publish(request: Request):
                 "length": len(data),
             }},
     }
-    quoted = urllib.parse.quote(pkg, safe="@/")
     # MCP 上架即探测：连接清单里声明的服务地址要真可达，连不通拒收
     if kind == "mcp":
         urls = [v for v in _mcp_urls(dsh.get("mcp"))
@@ -1263,11 +1287,17 @@ async def ops_toolbox_publish(request: Request):
 
     put = httpx.put(f"{reg}/{quoted}", json=payload, timeout=30)
     if put.status_code == 409:
-        # 已有同名包：带上服务端的 _rev 重放一次（新版本合入）
+        # 已有同名包：带上服务端的 _rev 重放一次（新版本合入）；
+        # 同版本重传按 npm 语义拒绝，报人话而不是把 409 包成 502
         doc = httpx.get(f"{reg}/{quoted}", timeout=10)
         if doc.status_code != 200:
             return JSONResponse(
                 {"error": "conflict, doc unreadable"}, status_code=502)
+        if version in (doc.json().get("versions") or {}):
+            return JSONResponse(
+                {"error": f"{pkg}@{version} 已在源上：同版本不可重传，"
+                          "请升版本号或先在源上卸载后重发"},
+                status_code=409)
         payload["_rev"] = doc.json().get("_rev")
         put = httpx.put(f"{reg}/{quoted}", json=payload, timeout=30)
     if put.status_code not in (200, 201):

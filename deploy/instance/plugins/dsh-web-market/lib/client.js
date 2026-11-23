@@ -100,9 +100,10 @@ window.__ModuleLoader__.load({
             return (installed || new Set()).has(entry.name);
         }
 
-        function ActionRow({ recorded }) {
+        function ActionRow({ a }) {
             return jsx('span', { style: css.muted,
-                children: recorded ? '已装' : '下次启动生效' });
+                children: a && a.recorded ? '已装'
+                    : a && a.managed ? '每次启动自动装齐' : '未下发' });
         }
 
         function Badges({ entry }) {
@@ -259,16 +260,32 @@ window.__ModuleLoader__.load({
             const [installed, setInstalled] = React.useState(new Set());
             const [selected, setSelected] = React.useState(null);
 
-            // listBundles 同时枚举官方目录里未安装的项
-            // （availability: 'missing'）；只把真正落到实例的算已安装。
-            const loadInstalled = () =>
-                remote.pluginManager.listBundles()
-                    .then((r) => {
-                        if (r && r.ok && Array.isArray(r.value))
-                            setInstalled(new Set(r.value
-                                .filter((b) => b.availability !== 'missing')
-                                .map((b) => b.name)));
-                    }).catch(() => {});
+            // 已装判定两源并集：listBundles（官方目录+市场登记的可装单元，
+            // availability 标 missing 的是没装的）+ listPlugins（实例真实
+            // 加载的插件——file: 预装不在市场登记里，只有它能看见）。
+            // listPlugins 条目形状随上游走，深取全部字符串兜底防形状漂移。
+            const collectStrings = (v, out) => {
+                if (typeof v === 'string') out.add(v);
+                else if (v && typeof v === 'object')
+                    Object.values(v).forEach((x) =>
+                        collectStrings(x, out));
+            };
+            const loadInstalled = () => {
+                Promise.all([
+                    remote.pluginManager.listBundles().catch(() => null),
+                    remote.pluginManager.listPlugins().catch(() => null),
+                ]).then(([bundles, plugins]) => {
+                    const names = new Set();
+                    if (bundles && bundles.ok && Array.isArray(bundles.value))
+                        bundles.value
+                            .filter((b) => b.availability !== 'missing')
+                            .forEach((b) => names.add(b.name));
+                    if (plugins && plugins.ok && Array.isArray(plugins.value))
+                        plugins.value.forEach((p) =>
+                            collectStrings(p, names));
+                    setInstalled(names);
+                }).catch(() => {});
+            };
 
             const refresh = () => { loadInstalled(); };
 
@@ -323,13 +340,15 @@ window.__ModuleLoader__.load({
         function EntryCardWrap({ entry, installed, onOpen }) {
             const recorded = useStatus(entry, installed);
             return jsx(EntryCard,
-                { entry, a: { recorded }, onOpen });
+                { entry, a: { recorded, managed: !!entry.managed },
+                  onOpen });
         }
 
         function DetailWrap({ entry, installed, onBack }) {
             const recorded = useStatus(entry, installed);
             return jsx(DetailView,
-                { entry, a: { recorded }, onBack });
+                { entry, a: { recorded, managed: !!entry.managed },
+                  onBack });
         }
 
         exports.inject = [
