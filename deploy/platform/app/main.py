@@ -670,8 +670,6 @@ def _pool() -> dict:
         if isinstance(m, dict) and m.get("id"):
             pool[m["id"]] = m
     return pool
-    return {m["id"]: m for m in models
-            if isinstance(m, dict) and m.get("id")}
 
 
 def _tier_map() -> dict:
@@ -904,51 +902,35 @@ async def ops_set_tier(request: Request):
         return JSONResponse({"error": "bad json"}, 400)
     from app.foundation import AuditLog, ConfigStore
 
-    # 两种口径：{mapping: {...}} 批量（保存按钮）、{tier, pool} 单档。
-    # 批量曾是前端唯一形态而后端只认单档——保存按钮自 #92 起就是坏的。
-    if isinstance(body.get("mapping"), dict) and body["mapping"]:
-        wanted = body["mapping"]
-        valid_tiers = {t["id"] for t in _tier_defs()}
-        bad_tier = [t for t in wanted if t not in valid_tiers]
-        if bad_tier:
-            return JSONResponse(
-                {"error": f"未知档位: {', '.join(bad_tier)}"}, 400)
-        bad_pool = [p for p in wanted.values() if p not in _pool()]
-        if bad_pool:
-            return JSONResponse(
-                {"error": f"池里没有: {', '.join(bad_pool)}"}, 400)
-        mapping = _tier_map()
-        mapping.update(wanted)
-        ConfigStore(engine).set(
-            name, "model_tiers", json.dumps(mapping))
-        errors = {}
-        for tier, pool in wanted.items():
-            err = _apply_tier(tier, pool)
-            AuditLog(engine).record(
-                name, "model_tier", tier, {"pool": pool, "err": err or ""})
-            if err:
-                errors[tier] = err
-        if errors:
-            return JSONResponse(
-                {"ok": False, "error": f"已存映射但网关应用失败: {errors}"},
-                502)
-        return {"ok": True, "applied": wanted}
-    tier, pool = str(body.get("tier") or ""), str(body.get("pool") or "")
-    if tier not in {t["id"] for t in _tier_defs()}:
-        return JSONResponse({"error": f"未知档位: {tier}"}, 400)
-    if pool not in _pool():
-        return JSONResponse({"error": f"池里没有: {pool}"}, 400)
-    mapping = _tier_map()
-    mapping[tier] = pool
-    ConfigStore(engine).set(name, "model_tiers", json.dumps(mapping))
-    err = _apply_tier(tier, pool)
-    AuditLog(engine).record(
-        name, "model_tier", tier, {"pool": pool, "err": err or ""})
-    if err:
+    # 保存只有一种形态：{mapping: {档位: 池}}（运营台保存按钮）
+    wanted = body.get("mapping")
+    if not (isinstance(wanted, dict) and wanted):
         return JSONResponse(
-            {"ok": False, "error": f"已存映射但网关应用失败: {err}"},
+            {"error": "mapping: {tier: pool} required"}, 400)
+    valid_tiers = {t["id"] for t in _tier_defs()}
+    bad_tier = [t for t in wanted if t not in valid_tiers]
+    if bad_tier:
+        return JSONResponse(
+            {"error": f"未知档位: {', '.join(bad_tier)}"}, 400)
+    bad_pool = [p for p in wanted.values() if p not in _pool()]
+    if bad_pool:
+        return JSONResponse(
+            {"error": f"池里没有: {', '.join(bad_pool)}"}, 400)
+    mapping = _tier_map()
+    mapping.update(wanted)
+    ConfigStore(engine).set(name, "model_tiers", json.dumps(mapping))
+    errors = {}
+    for tier, pool in wanted.items():
+        err = _apply_tier(tier, pool)
+        AuditLog(engine).record(
+            name, "model_tier", tier, {"pool": pool, "err": err or ""})
+        if err:
+            errors[tier] = err
+    if errors:
+        return JSONResponse(
+            {"ok": False, "error": f"已存映射但网关应用失败: {errors}"},
             502)
-    return {"ok": True, "tier": tier, "pool": pool}
+    return {"ok": True, "applied": wanted}
 
 
 # ---- 工作台：/ops 首屏一屏看全 ----
@@ -1039,7 +1021,7 @@ def ops_recycle(request: Request):
                 stopped.append(uname + (f"/{sname}" if sname else ""))
     from app.foundation import AuditLog
     AuditLog(engine).record(
-        name, "ops_recycle", {"stopped": stopped})
+        name, "ops_recycle", "instances", {"stopped": stopped})
     return {"stopped": stopped, "idle_timeout": _IDLE_TIMEOUT}
 
 
@@ -1072,7 +1054,7 @@ def ops_ai_usage(request: Request):
     by_user, by_model = {}, {}
     recent = []
     for r in rows[-200:]:
-        u = alias.get(r.get("api_key") or "", r.get("api_key") or "?")
+        u = alias.get(r.get("api_key") or "") or "?"
         m = r.get("model") or "?"
         t = int(r.get("total_tokens") or 0)
         by_user[u] = by_user.get(u, 0) + t

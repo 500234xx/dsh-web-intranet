@@ -29,7 +29,7 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
    管理员、工具箱上下架（即全员生效/回收）、模型运营改档位映射
    （即时生效）、「测试」按钮逐档验通、数据运营分类查审计与用量、
    集成状态看服务健康。
-5. **退出**：DSH 界面右下角「退出登录」；实例闲置自动停止，数据保留。
+5. **退出**：侧栏身份片 → 账户页「退出登录」；实例闲置自动停止，数据保留。
 6. **重来一遍**：`docker compose down -v` 清卷重来（演示数据全在
    mock-isc 种子里，正式数据别用这招）。
 
@@ -67,7 +67,7 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
 | `LLM_UPSTREAM_BASE_URL` / `LLM_UPSTREAM_API_KEY` | 真实模型的 OpenAI 兼容地址和密钥，只进网关容器 |
 | `LLM_MODELS` | 模型池列表（JSON：`id`/`name`/`upstream`/`contextWindow`）。改动后 `docker compose up -d` 重启，**已在运行的实例需重新拉起**（用户再进时自动重拉）才看到新列表 |
 | `DSH_MODEL_TIERS` | 用户可见的模型档位（JSON：`id`/`name`/`default`/`contextWindow`），`default` 指向 `LLM_MODELS` 的池 id。实例只看到档位名，档位→池的映射在 `/ops` 模型页热改（存平台库 + litellm DB 部署，不重启网关） |
-| `DSH_NET_ALLOW` | 实例出网放行名单（空格分隔的主机名/IP），在 hub、模型网关之外追加。实例需要访问的内网服务（如内部 git、文件服务）填这里 |
+| `DSH_SEED_SERVICES` | 场景服务接入注册表（JSON：name/url/token）：hub 据此生成代理、iptables 放行与实例内 `DSH_SERVICE_URLS`。内网服务（如内部 git）要进实例放行，就自登记成一条（或用场景 compose 片段） |
 
 ## 模型链路
 
@@ -122,8 +122,9 @@ delete+new 热切换，审计有记录；platform 启动时按
 登录页 + 启动时按原报文推组织/用户到 `/api/idp/sync`。
 `.env` 里 `DSH_IDP=isc` + `DSH_ISC_BASE=http://mock-isc:9100` +
 `DSH_ISC_PUBLIC_BASE=http://127.0.0.1:9100` + client_id/secret
-即启用。模拟账号 admin/zonghe/yewu1/yewu2（密码在 `.env` 对应
-种子数据里），管理页 `http://127.0.0.1:9100/admin` 可增删
+即启用。种子账号 admin（wsad8246）、示例人员 zhangwg/liuy/maj 等
+（Demo@2026，人员名单在 `deploy/mock-isc/app.py` 种子里），管理页
+`http://127.0.0.1:9100/admin` 可增删
 用户和组织——每次改动立刻按推送模型打到 `/api/idp/sync`。
 
 **授权是平台自己的数据**：`DSH_PLATFORM_ADMINS=<逗号分隔用户名>`
@@ -208,7 +209,7 @@ cd deploy
 | 步 | 动作 | 该看到 |
 |---|---|---|
 | 1 | 交接入申请单（系统名/地址/管理员/邮箱） | 权限管理员回执：平台地址、统一认证地址、接口地址、`client_id`、加密 key、签名 key |
-| 2 | `.env` 四项：`DSH_IDP=isc` + `DSH_ISC_BASE`（hub 容器内可达）+ `DSH_ISC_PUBLIC_BASE`（浏览器可达）+ `DSH_ISC_CLIENT_ID/SECRET`；注释掉 `DSH_OIDC_*` | 重启后 `/hub/login` 直接跳 ISC 登录页 |
+| 2 | `.env` 四项：`DSH_IDP=isc` + `DSH_ISC_BASE`（hub 容器内可达）+ `DSH_ISC_PUBLIC_BASE`（浏览器可达）+ `DSH_ISC_CLIENT_ID/SECRET` | 重启后 `/hub/login` 直接跳 ISC 登录页 |
 | 3 | 向对方报回调：`http://<正式入口>/hub/oauth_callback` 进 redirect 白名单 | 对方确认入单；地址定了不改，改要走变更 |
 | 4 | `docker compose up -d hub platform` | hub 日志出现 IscAuthenticator；platform 健康墙全绿 |
 | 5 | 权限方推名录（或我方拉）打到 `POST /api/idp/sync`（`Authorization: token $DSH_PLATFORM_API_TOKEN`，原报文形态） | `/ops`「ISC 同步」页落地表计数 > 0、事件在列 |

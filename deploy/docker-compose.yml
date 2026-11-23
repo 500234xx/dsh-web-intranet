@@ -25,7 +25,6 @@ services:
       DSH_LLM_GATEWAY_URL: ${DSH_LLM_GATEWAY_URL}
       DSH_PLUGINS: ${DSH_PLUGINS-dsh-web-sample dsh-web-nav dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model}
       DSH_PLATFORM_API_TOKEN: ${DSH_PLATFORM_API_TOKEN}
-      DSH_SUPERVISION_API_TOKEN: ${DSH_SUPERVISION_API_TOKEN}
       # auth_state（refresh_user 重认证用）加密密钥
       JUPYTERHUB_CRYPT_KEY: ${JUPYTERHUB_CRYPT_KEY}
       # ISC 统一权限：DSH_IDP=isc 时启用（替代 OIDC 分支）

@@ -232,3 +232,17 @@ def test_admin_audit_records_ops(admin):
 def test_non_admin_rejected(stack):  # noqa: F811
     r = requests.get(f"{ADMIN_API}/health", timeout=10)
     assert r.status_code in (401, 403)
+
+
+def test_recycle_returns_and_audits(admin):
+    """一键回收：无在跑实例也 200，审计留 ops_recycle 痕。
+
+    回归：record() 少传 detail 必 TypeError→500（2026-11-23
+    审查发现，此前该端点无任何覆盖）。"""
+    r = admin.post(f"{ADMIN_API}/recycle", json={}, timeout=60)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert "stopped" in body and "idle_timeout" in body, body
+    audit = admin.get(f"{ADMIN_API}/audit", timeout=15).json()
+    assert any(a["action"] == "ops_recycle"
+               for a in audit["events"]), audit["events"][:3]
