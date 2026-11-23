@@ -68,7 +68,10 @@ def test_browser_flow_returns_username(p1user):
     r = _browser_login(sa)
     assert r.status_code == 200
     body = r.json()
-    assert body == {"username": ADMIN, "source": "browser"}, body
+    assert body["username"] == ADMIN, body
+    assert body["source"] == "browser", body
+    # display_name：本地模式无 ISC 名录就是空串，字段恒在
+    assert body["display_name"] == "", body
 
 
 def test_two_users_each_see_own_name(p1user):
@@ -195,5 +198,35 @@ def test_plugin_panel_renders_identity_browser(stack):
             )
             inst = d.page.inner_text("[data-testid='instance-identity']")
             assert "instance" in inst, inst
+        finally:
+            d.close()
+
+
+def test_identity_chip_and_logout_browser(stack):
+    """身份片：侧栏一眼看到登录身份（头像+用户名），账户页有退出登录。
+
+    登录身份不能藏在小图标后面——点身份片进账户页，
+    退出登录是显式入口（hub 登出同时清平台会话）。"""
+    from playwright.sync_api import sync_playwright
+
+    from browser import DshPage
+
+    sa, _ = login(ADMIN, ADMIN_PW)
+    wait_spawned(sa, ADMIN)
+    with sync_playwright() as pw:
+        d = DshPage(pw)
+        try:
+            d.login()
+            d.page.goto(PLATFORM_LOGIN, wait_until="domcontentloaded")
+            d.open_dsh(ADMIN)
+            page = d.page
+            # 身份片带出用户名（whoami 落地后从「账户」占位翻成 admin）
+            chip = page.locator("button[aria-label='账户']:has-text('admin')")
+            chip.wait_for(timeout=60_000)
+            chip.click()
+            page.wait_for_selector("text=当前登录", timeout=30_000)
+            assert page.locator(
+                "[role='dialog'] a[href='/hub/logout']"
+            ).count() >= 1, "账户页没有退出登录入口"
         finally:
             d.close()

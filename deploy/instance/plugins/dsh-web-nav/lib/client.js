@@ -78,6 +78,11 @@ window.__ModuleLoader__.load({
                         label: t('signedInAs'),
                         value: me && me.username ? me.username : t('loading'),
                     }),
+                    jsx(Row, {
+                        label: t('displayName'),
+                        value:
+                            me && me.display_name ? me.display_name : '—',
+                    }),
                     jsx('div', {
                         style: { paddingTop: 24 },
                         children: jsx('a', {
@@ -98,30 +103,71 @@ window.__ModuleLoader__.load({
             });
         }
 
+        // 身份片：头像圆（首字符，底色按用户名哈希取固定六色）+
+        // 姓名/用户名，点开账户设置。登录后身份要一眼可见，
+        // 不藏在通用图标后面。
         function AccountLauncher({ openSettings, t }) {
-            return jsx('button', {
+            const { me } = useIdentity();
+            const name = (me && me.username) || '';
+            const label = (me && me.display_name) || name || t('account');
+            const palettes = [
+                '#2563eb', '#0d9488', '#b45309',
+                '#7c3aed', '#be185d', '#374151',
+            ];
+            let hash = 0;
+            for (let i = 0; i < name.length; i++) {
+                hash = (hash * 31 + name.charCodeAt(i)) | 0;
+            }
+            const bg = palettes[Math.abs(hash) % palettes.length];
+            return jsxs('button', {
                 type: 'button',
                 onClick: () =>
                     openSettings ? openSettings('account') : undefined,
                 'aria-label': t('account'),
-                title: t('account'),
+                title: name || t('account'),
                 style: {
                     display: 'flex',
                     alignItems: 'center',
-                    justifyContent: 'center',
-                    width: 36,
-                    height: 36,
+                    gap: 7,
                     border: 'none',
-                    borderRadius: 8,
+                    borderRadius: 10,
                     background: 'transparent',
                     cursor: 'pointer',
-                    fontSize: 17,
-                    lineHeight: 1,
+                    padding: '4px 6px',
+                    maxWidth: 150,
                 },
-                children: jsx('span', {
-                    'aria-hidden': 'true',
-                    children: '👤',
-                }),
+                children: [
+                    jsx('span', {
+                        'aria-hidden': 'true',
+                        style: {
+                            width: 26,
+                            height: 26,
+                            borderRadius: '50%',
+                            flex: '0 0 auto',
+                            background: name
+                                ? bg
+                                : 'var(--dsh-border, rgba(0,0,0,.15))',
+                            color: '#fff',
+                            fontSize: 13,
+                            fontWeight: 600,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                        },
+                        children: label ? label[0].toUpperCase() : '?',
+                    }),
+                    jsx('span', {
+                        style: {
+                            fontSize: 13,
+                            maxWidth: 96,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                            opacity: 0.85,
+                        },
+                        children: label,
+                    }),
+                ],
             });
         }
 
@@ -131,12 +177,14 @@ window.__ModuleLoader__.load({
                 zh: {
                     account: '账户',
                     signedInAs: '当前登录',
+                    displayName: '姓名',
                     loading: '读取中…',
                     logout: '退出登录',
                 },
                 en: {
                     account: 'Account',
                     signedInAs: 'Signed in as',
+                    displayName: 'Name',
                     loading: 'Loading…',
                     logout: 'Sign out',
                 },
