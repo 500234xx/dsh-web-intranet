@@ -339,15 +339,29 @@ window.__ModuleLoader__.load({
             'remote.pluginManager',
             'remote.pluginInventory',
         ];
+        // 侧栏「插件」入口改名「工具箱」：同一 id 顶替上游词条
+        // （与 plugins.tab 顶替同一机制），面板本体不动。
+        function NavPanelIcon() {
+            return jsx('span', { style: { display: 'inline-flex' },
+                children: jsxs('svg', { 'aria-hidden': true, width: 16,
+                    height: 16, viewBox: '0 0 16 16', fill: 'none',
+                    children: [
+                        jsx('rect', { x: 2.5, y: 6, width: 11, height: 8.5,
+                                      rx: 1.5, stroke: 'currentColor' }),
+                        jsx('path', { d: 'M5.5 6V4.5a2.5 2.5 0 0 1 5 0V6',
+                                      stroke: 'currentColor' }),
+                    ] }) });
+        }
+
         exports.apply = (ctx) => {
             ctx.locale.register(NS, {
                 zh: { loading: '读取中…', loadError: '工具箱索引读取失败',
                       empty: '工具箱里还没有可安装的项',
                       title: '发现',
-                      ulError: '失败：' },
+                      navPanel: '工具箱', ulError: '失败：' },
                 en: { loading: 'Loading…', loadError: 'Index unavailable',
                       empty: 'Nothing to install yet', title: 'Discover',
-                      ulError: 'Failed: ' },
+                      navPanel: 'Toolbox', ulError: 'Failed: ' },
             });
             const t = ctx.locale.bind(NS);
             ctx.slots.inject('plugins.tab', () =>
@@ -360,6 +374,18 @@ window.__ModuleLoader__.load({
                         inject: () => ({ t, remote: ctx.remote }),
                     },
                     DiscoverSection,
+                ),
+            );
+            ctx.slots.inject('sidebar.panellist', () =>
+                ctx.slots.register(
+                    {
+                        name: 'sidebar.panellist',
+                        id: 'plugins',
+                        order: 0,
+                        label: () => t('navPanel'),
+                        locale: NS,
+                    },
+                    NavPanelIcon,
                 ),
             );
         };
