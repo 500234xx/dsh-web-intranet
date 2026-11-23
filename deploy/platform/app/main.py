@@ -1328,9 +1328,18 @@ async def ops_toolbox_publish(request: Request):
                 "length": len(data),
             }},
     }
-    # MCP 上架即探测：连接清单里声明的服务地址要真可达，连不通拒收
+    # MCP 上架即校验+探测：transport 是 dsh-mcp-manager ServerEntrySchema
+    # 的必填字段——缺了它用户侧（dsh-web-market 履约）注册会静默失败
+    # （注册 throw 被履约 catch 吞掉，sup-mcp 0.1.1 实测栽过）；
+    # 连接清单里声明的服务地址要真可达，连不通拒收
     if kind == "mcp":
-        urls = [v for v in _mcp_urls(dsh.get("mcp"))
+        entry = dsh.get("mcp") or {}
+        if entry.get("transport") not in ("stdio", "streamable-http"):
+            return JSONResponse(
+                {"error": "dsh.mcp.transport 必填且只能是 "
+                 "stdio / streamable-http（缺失则用户侧注册必失败）"},
+                status_code=400)
+        urls = [v for v in _mcp_urls(entry)
                 if v.startswith(("http://", "https://"))]
         dead = []
         for u in urls[:5]:

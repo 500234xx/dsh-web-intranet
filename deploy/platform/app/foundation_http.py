@@ -170,7 +170,11 @@ def register_foundation(
         except ValueError as exc:
             return _json_error(400, str(exc))
         _kick_deleted(counts.pop("deleted", []))
-        _ensure_hub_users(counts.pop("ensured", []))
+        hub_unreachable = _ensure_hub_users(counts.pop("ensured", []))
+        if hub_unreachable:
+            # hub 未就绪：DB 行已幂等落库，重推整包无副作用；静默回
+            # 200 会让这批人的 hub 建档永久丢失（ISC 推送方有重试循环）
+            return _json_error(503, "hub not ready; retry the full sync")
         audit.record("isc", f"isc_{body.get('op')}",
                      "", {k: v for k, v in counts.items()})
         return {"ok": True, **counts}
@@ -200,21 +204,25 @@ def register_foundation(
             except httpx.HTTPError:
                 pass
 
-    def _ensure_hub_users(names):
+    def _ensure_hub_users(names) -> int:
         """ISC 名录里的活跃用户当场在 hub 建档（admin:users）。
         ISC 是唯一账号权威：名录推来的人必须能登录，不能要求
-        管理员再去 hub 侧手工建号。已存在（409）视为就位。"""
+        管理员再去 hub 侧手工建号。已存在（409）视为就位。
+        hub 暂时不可达（起栈竞态）不吞错：返回失败数，由调用方回
+        503 让 ISC 重推整包——静默放行会让建档永久丢失（实测栽过）。"""
         hub = os.environ.get("JUPYTERHUB_API_URL", "").rstrip("/")
         if not hub or not names:
-            return
+            return 0
         headers = {"Authorization": f"token {service_token}"}
+        unreachable = 0
         for name in names:
             u = urllib.parse.quote(name, safe="")
             try:
                 httpx.post(f"{hub}/users/{u}", headers=headers,
                            timeout=10)
             except httpx.HTTPError:
-                pass
+                unreachable += 1
+        return unreachable
 
     def _guard_admin(request: Request):
         name, source = identify(request)

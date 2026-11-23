@@ -173,6 +173,18 @@ def test_toolbox_roundtrip(admin):
                        timeout=15)
         assert r.status_code == 400, bad_kind
 
+    # O3：MCP 上架即校验——transport 是注册入口必填字段，缺失 400 人话
+    no_tr = f"e2e-mcp-{uuid.uuid4().hex[:5]}"
+    bad_tr = {
+        "name": no_tr, "version": "0.1.0",
+        "dsh": {"kind": "mcp", "title": "缺 transport 用例",
+                "mcp": {"url": "http://hub:8081/hub/api"}},
+    }
+    r = admin.post(f"{ADMIN_API}/toolbox", data=pack(bad_tr),
+                   headers={"content-type": "application/octet-stream"},
+                   timeout=30)
+    assert r.status_code == 400 and "transport" in r.json()["error"], r.text
+
     # O3：MCP 上架即探测——清单里的服务地址不可达即拒收
     mcp_pkg = f"e2e-mcp-{uuid.uuid4().hex[:5]}"
     mcp = {
