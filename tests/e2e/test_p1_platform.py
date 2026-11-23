@@ -70,8 +70,9 @@ def test_browser_flow_returns_username(p1user):
     body = r.json()
     assert body["username"] == ADMIN, body
     assert body["source"] == "browser", body
-    # display_name：本地模式无 ISC 名录就是空串，字段恒在
-    assert body["display_name"] == "", body
+    # display_name 字段恒在；值随名录（联调栈 mock-ISC 推了
+    # 种子用户，会给出真名）
+    assert isinstance(body.get("display_name"), str), body
 
 
 def test_two_users_each_see_own_name(p1user):
@@ -220,11 +221,21 @@ def test_identity_chip_and_logout_browser(stack):
             d.page.goto(PLATFORM_LOGIN, wait_until="domcontentloaded")
             d.open_dsh(ADMIN)
             page = d.page
-            # 身份片带出用户名（whoami 落地后从「账户」占位翻成 admin）
-            chip = page.locator("button[aria-label='账户']:has-text('admin')")
-            chip.wait_for(timeout=60_000)
-            chip.click()
+            # 身份片：whoami 落地后从「账户」占位翻成登录身份。
+            # 片上显真名（联调栈 mock-ISC 有名录），title 恒带用户名
+            chip = page.locator("button[aria-label='账户']")
+            chip.first.wait_for(timeout=60_000)
+            page.wait_for_function(
+                "document.querySelector(\"button[aria-label='账户']\")"
+                ".textContent.trim() !== '账户'")
+            assert (chip.first.get_attribute("title") or "").endswith(
+                ADMIN), "身份片 title 应带用户名"
+            chip.first.click()
             page.wait_for_selector("text=当前登录", timeout=30_000)
+            # 账户页第一行是账号（用户名），不是真名
+            acct = page.locator(
+                "[role='dialog']").inner_text()
+            assert ADMIN in acct, acct[:200]
             assert page.locator(
                 "[role='dialog'] a[href='/hub/logout']"
             ).count() >= 1, "账户页没有退出登录入口"
