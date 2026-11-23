@@ -161,10 +161,13 @@ services:
     environment:
       ISC_MOCK_CLIENT_ID: ${DSH_ISC_CLIENT_ID:-dsh-web}
       ISC_MOCK_CLIENT_SECRET: ${DSH_ISC_CLIENT_SECRET:-}
+      DSH_MOCK_ISC_ADMIN_KEY: ${DSH_MOCK_ISC_ADMIN_KEY:-}
       ISC_MOCK_DATA: ${ISC_MOCK_DATA:-}
       DSH_PLATFORM_API_TOKEN: ${DSH_PLATFORM_API_TOKEN}
     ports:
-      - "127.0.0.1:9100:9100"
+      # 局域网/公网部署时 DSH_ISC_BIND=0.0.0.0（试用用户浏览器要能
+      # 开 9100 登录页）；纯本机联调保持回环默认。
+      - "${DSH_ISC_BIND:-127.0.0.1}:9100:9100"
     networks:
       - internal
       - front  # 浏览器要开 9100 登录页；internal 网无外网关不能发布端口
