@@ -34,6 +34,7 @@ def register_foundation(
     identify,
     roles_of,
     service_token,
+    ai_calls=None,
 ):
     audit = AuditLog(engine)
     idp_sync = IscSyncStore(engine)
@@ -102,10 +103,10 @@ def register_foundation(
         return {"ok": True}
 
     # 审计分类（O3）：管理动作 vs 用户动作分开看。
-    # 用户动作 = 实例 audit-watch 上报的使用行为 + 登录；其余归管理。
+    # 用户动作 = 实例 audit-watch 上报的使用行为 + 登录 + 模型调用。
     _USER_ACTIONS = {
         "login", "logout", "command", "file_write",
-        "fetch_url", "browser_url", "instance_start",
+        "fetch_url", "browser_url", "instance_start", "ai_call",
     }
 
     async def get_audit(request: Request):
@@ -128,6 +129,17 @@ def register_foundation(
         if actor:
             # 按用户看时间线（P5）：该用户在平台通道上的全量行为流水
             events = [e for e in events if e.get("actor") == actor]
+        # 每用户「调用记录」（P6）：模型调用是平台通道行为，记录在
+        # 网关 spend 日志里——不复制进 action_log，按需合并进时间线。
+        if ai_calls is not None:
+            for ev in ai_calls(actor, limit):
+                if category == "admin":
+                    continue
+                if actor and ev.get("actor") != actor:
+                    continue
+                events.append(ev)
+            events.sort(key=lambda e: e.get("at", ""), reverse=True)
+            events = events[:limit]
         return {"events": events}
 
     async def post_idp_sync(request: Request):

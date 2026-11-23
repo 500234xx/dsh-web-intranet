@@ -3,7 +3,7 @@ FROM node:22-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
        python3 python3-pip websockify curl ca-certificates iptables procps \
-       xvfb x11vnc fluxbox novnc tini \
+       xvfb x11vnc fluxbox novnc tini zstd \
     && rm -rf /var/lib/apt/lists/*
 
 # jupyter-server-proxy 的 standaloneproxy：把 hub 的登录接到 DSH

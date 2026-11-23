@@ -1027,34 +1027,24 @@ def ops_recycle(request: Request):
 
 def ops_ai_usage(request: Request):
     """AI 调用日志：按人/按档的用量聚合 + 最近调用流水。
-    虚拟密钥 alias=dsh-web-<用户>，spend 日志按 token hash 归并。"""
+    归属取每行自带的 user_api_key_alias（dsh-web-<用户>，签发时
+    写入）——/key/list 只回 hash 串，映射不出人。"""
     name, err = _require_admin(request)
     if err:
         return err
-    try:
-        keys = _litellm("GET", "/key/list").json().get("keys") or []
-    except httpx.HTTPError:
-        keys = []
-    alias = {}
-    for k in keys:
-        if not isinstance(k, dict):
-            continue
-        tok = k.get("token") or ""
-        a = (k.get("key_alias") or "").removeprefix("dsh-web-")
-        if a:
-            alias[tok] = a
-    rows = []
     try:
         logs = _litellm(
             "GET", "/spend/logs",
             ).json()
         rows = logs if isinstance(logs, list) else logs.get("data") or []
     except Exception:
-        pass
+        rows = []
     by_user, by_model = {}, {}
     recent = []
     for r in rows[-200:]:
-        u = alias.get(r.get("api_key") or "") or "?"
+        md = r.get("metadata") or {}
+        u = (md.get("user_api_key_alias") or "").removeprefix("dsh-web-") \
+            or "?"
         m = r.get("model") or "?"
         t = int(r.get("total_tokens") or 0)
         by_user[u] = by_user.get(u, 0) + t
@@ -1065,6 +1055,37 @@ def ops_ai_usage(request: Request):
         })
     return {"by_user": by_user, "by_model": by_model,
             "recent": recent[-50:]}
+
+
+def _ai_call_events(actor, limit):
+    """审计时间线用的模型调用事件（P6）：归属取每行自带的
+    user_api_key_alias（dsh-web-<用户>，签发时写入），转成 action_log
+    同形的行。不复制进 action_log——按需合并，网关日志仍是唯一
+    事实源。"""
+    try:
+        logs = _litellm("GET", "/spend/logs").json()
+        rows = logs if isinstance(logs, list) else logs.get("data") or []
+    except Exception:
+        return []
+    out = []
+    for r in rows[-limit:]:
+        md = r.get("metadata") or {}
+        u = (md.get("user_api_key_alias") or "").removeprefix("dsh-web-")
+        if not u:
+            continue
+        if actor and u != actor:
+            continue
+        at = str(r.get("startTime") or "")
+        if at.endswith("Z"):
+            at = at[:-1] + "+00:00"
+        out.append({
+            "at": at,
+            "actor": u,
+            "action": "ai_call",
+            "target": r.get("model") or "?",
+            "detail": {"tokens": int(r.get("total_tokens") or 0)},
+        })
+    return out
 
 
 def ops_users(request: Request):
@@ -1326,6 +1347,7 @@ for prefix in ("", SERVICE_PATH):
         _identify,
         _roles_of,
         SERVICE_TOKEN,
+        ai_calls=_ai_call_events,
     )
     app.add_api_route(prefix + "/", root_page, methods=["GET"])
     app.add_api_route(prefix + "/api/whoami", whoami, methods=["GET"])

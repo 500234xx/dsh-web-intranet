@@ -20,6 +20,11 @@ from oauthenticator.oauth2 import OAuthCallbackHandler, OAuthenticator
 from tornado import web
 
 
+# jupyterhub_config 在登录成功后挂上审计回调。未挂上时登录照常
+# （与 intranet_auth 同一模式）。
+AUDIT_HOOK = None
+
+
 class IscCallbackHandler(OAuthCallbackHandler):
     """ISC 回调给的是 ticket 不是 code，两者等价处理。"""
 
@@ -36,6 +41,22 @@ class IscAuthenticator(OAuthenticator):
 
     callback_handler = IscCallbackHandler
     login_service = "ISC_SSO"
+
+    async def authenticate(self, handler, data):
+        result = await super().authenticate(handler, data)
+        if AUDIT_HOOK:
+            if isinstance(result, str):
+                actor = result
+            elif isinstance(result, dict):
+                actor = str(result.get("name") or "")
+            else:
+                actor = str(getattr(result, "name", "") or "")
+            if actor:
+                try:
+                    AUDIT_HOOK("login", actor)
+                except Exception:
+                    self.log.warning("登录审计失败", exc_info=True)
+        return result
 
     def build_access_tokens_request_params(self, handler, data=None):
         ticket = handler.get_argument("code", "") or handler.get_argument(

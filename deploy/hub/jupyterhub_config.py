@@ -419,6 +419,12 @@ def _post_audit(action, actor, target="account"):
 
 intranet_auth.AUDIT_HOOK = lambda action, actor: _post_audit(action, actor)
 
+# ISC 模式同款：登录成功记一行 login。两种认证只激活一个，
+# 钩子都挂无妨——IscAuthenticator.authenticate 只在 ISC 模式被走到。
+import isc_auth  # noqa: E402
+
+isc_auth.AUDIT_HOOK = lambda action, actor: _post_audit(action, actor)
+
 
 def _install_logout_audit():
     from jupyterhub.handlers.login import LogoutHandler

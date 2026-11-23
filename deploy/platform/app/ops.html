@@ -431,6 +431,7 @@ const ACTION_NAMES = {
   instance_stop: '停止实例', command: '执行命令',
   file_write: '写入文件', fetch_url: '抓取网址',
   browser_url: '浏览器访问', mcp_add: '登记 MCP',
+  ai_call: '调用模型',
   service_register: '服务注册', service_revoke: '服务吊销',
   task_set: '排任务', task_revoke: '撤任务',
   agent_run: '代理运行', webhook_fire: '钩子触发',
@@ -448,6 +449,7 @@ function actionName(a) {
 }
 function sourceOf(a) {
   if (a.startsWith('isc_')) return '同步';
+  if (a === 'ai_call') return '网关';
   return INSTANCE_ACTIONS.has(a) ? '实例' : '平台';
 }
 const auditPager = makePager('audit', e => `<tr>
