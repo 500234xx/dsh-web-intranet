@@ -1153,6 +1153,11 @@ def ops_users(request: Request):
     }
 
 
+_TGZ_MAX = 50 * 1024 * 1024
+_TBX_KINDS = ("plugin", "skill", "mcp")
+_TBX_NAME = re.compile(r"^[a-z0-9][a-z0-9@/.-]{0,200}$")
+
+
 def _tbx_manifest(data: bytes) -> dict:
     """tgz 里只读 package/package.json，不解包落盘——没有路径风险。"""
     import io
