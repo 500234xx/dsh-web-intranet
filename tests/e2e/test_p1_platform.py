@@ -68,7 +68,11 @@ def test_browser_flow_returns_username(p1user):
     r = _browser_login(sa)
     assert r.status_code == 200
     body = r.json()
-    assert body == {"username": ADMIN, "source": "browser"}, body
+    assert body["username"] == ADMIN, body
+    assert body["source"] == "browser", body
+    # display_name 字段恒在；值随名录（联调栈 mock-ISC 推了
+    # 种子用户，会给出真名）
+    assert isinstance(body.get("display_name"), str), body
 
 
 def test_two_users_each_see_own_name(p1user):
@@ -215,5 +219,48 @@ def test_plugin_panel_renders_identity_browser(stack):
             )
             inst = d.page.inner_text("[data-testid='instance-identity']")
             assert "instance" in inst, inst
+        finally:
+            d.close()
+
+
+def test_identity_chip_and_logout_browser(stack):
+    """身份片：侧栏一眼看到登录身份（头像+用户名），账户页有退出登录。
+
+    登录身份不能藏在小图标后面——点身份片进账户页，
+    退出登录是显式入口（hub 登出同时清平台会话）。"""
+    from playwright.sync_api import sync_playwright
+
+    from browser import DshPage
+
+    sa, _ = login(ADMIN, ADMIN_PW)
+    wait_spawned(sa, ADMIN)
+    with sync_playwright() as pw:
+        d = DshPage(pw)
+        try:
+            d.login()
+            d.page.goto(PLATFORM_LOGIN, wait_until="domcontentloaded")
+            d.open_dsh(ADMIN)
+            page = d.page
+            # 身份片：whoami 落地后从「账户」占位翻成登录身份。
+            # 片上显真名（联调栈 mock-ISC 有名录），title 恒带用户名
+            chip = page.locator("button[aria-label='账户']")
+            chip.first.wait_for(timeout=60_000)
+            page.wait_for_function(
+                "document.querySelector(\"button[aria-label='账户']\")"
+                ".textContent.trim() !== '账户'")
+            assert (chip.first.get_attribute("title") or "").endswith(
+                ADMIN), "身份片 title 应带用户名"
+            chip.first.click()
+            page.wait_for_selector("text=当前登录", timeout=30_000)
+            # 账户页有自己一份 whoami，等它落到账号行（读取中→admin）
+            page.wait_for_function(
+                "document.querySelector('[role=dialog]')"
+                ".textContent.includes('admin')", timeout=30_000)
+            acct = page.locator(
+                "[role='dialog']").inner_text()
+            assert ADMIN in acct, acct[:200]
+            assert page.locator(
+                "[role='dialog'] a[href='/hub/logout']"
+            ).count() >= 1, "账户页没有退出登录入口"
         finally:
             d.close()

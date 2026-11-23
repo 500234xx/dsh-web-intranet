@@ -97,6 +97,21 @@ def _browser_user(request: Request) -> str | None:
         return None
 
 
+def _display_name(username: str) -> str:
+    """ISC 名录里的真名（本地模式没这批表、名录没有这个人都是空串）。
+    身份卡展示用，自看自己的名录行不算越权。"""
+    try:
+        with engine.connect() as conn:
+            row = conn.execute(
+                text("SELECT real_name FROM isc_users"
+                     " WHERE login_name = :u AND is_deleted = 0"),
+                {"u": username},
+            ).first()
+    except Exception:
+        return ""
+    return (row.real_name or "") if row else ""
+
+
 def whoami(request: Request):
     auth = request.headers.get("authorization", "")
     if auth.lower().startswith("token "):
@@ -105,12 +120,14 @@ def whoami(request: Request):
         if not name:
             return JSONResponse({"error": "invalid token"}, status_code=401)
         _seen_user(name, "instance")
-        return {"username": name, "source": "instance"}
+        return {"username": name, "source": "instance",
+                "display_name": _display_name(name)}
     name = _browser_user(request)
     if name:
         _check_enabled(name)
         _seen_user(name, "browser")
-        return {"username": name, "source": "browser"}
+        return {"username": name, "source": "browser",
+                "display_name": _display_name(name)}
     return JSONResponse(
         {
             "error": "login required",
