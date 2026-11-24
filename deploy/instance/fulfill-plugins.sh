@@ -44,16 +44,28 @@ rm -f "${LIST}.raw"
 
 [ -f "$OK_FLAG" ] || { rm -f "$LIST" "$OK_FLAG"; exit 0; }
 
-# ① 装：声明了且 profile 里还没有的
+# ① 装：声明了且 profile 里没有的；同名但版本落后的也要升级——
+#    只看名字跳过会让管理员发的新版永远装不上（0.1.4→0.1.5 实测栽过）
 while IFS= read -r spec; do
     [ -n "$spec" ] || continue
     name="${spec%@*}"
-    if grep -q "\"${name}\"" "$PROFILE_PKG" 2>/dev/null; then
-        echo "[dsh-web] 声明履约 ${name} 已在 profile（跳过）"
+    ver="${spec#*@}"
+    have_ver="$(python3 -c '
+import json, sys
+deps = json.load(open(sys.argv[1])).get("dependencies") or {}
+v = str(deps.get(sys.argv[2], ""))
+print("" if v.startswith("file:") else v.lstrip("^~"))
+' "$PROFILE_PKG" "$name" 2>/dev/null || true)"
+    if [ "$have_ver" = "$ver" ]; then
+        echo "[dsh-web] 声明履约 ${spec} 已在 profile（跳过）"
         grep -qxF "$name" "$RECORD" || echo "$name" >> "$RECORD"
         continue
     fi
-    echo "[dsh-web] 声明履约安装 ${spec}" >&2
+    if [ -n "$have_ver" ]; then
+        echo "[dsh-web] 声明履约升级 ${name} ${have_ver} → ${spec}" >&2
+    else
+        echo "[dsh-web] 声明履约安装 ${spec}" >&2
+    fi
     if dsh plugin --profile web add -w "$spec" >/tmp/fulfill-add.log 2>&1; then
         grep -qxF "$name" "$RECORD" || echo "$name" >> "$RECORD"
     else

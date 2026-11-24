@@ -60,7 +60,6 @@
  <nav id="nav"></nav>
  <div class="side-health" id="side-health"><div class="grp">集成状态</div></div>
  <div class="side-foot" id="side-foot">
-  <div id="side-scenarios"></div>
   <a href="#" id="ops-back">返回个人工作台</a>
   <a href="/hub/logout" class="logout" id="ops-logout">退出登录</a>
  </div>
@@ -370,11 +369,8 @@ async function loadHealth() {
   $('#side-health').innerHTML = '<div class="grp">集成状态</div>' +
     svcs.map(s => `<div class="row"><span>${esc(s.title || s.name)}</span>
       <span class="st ${s.ok ? 'ok' : 'bad'}">${s.ok ? '正常' : '异常'}</span></div>`).join('');
-  const baseNames = new Set(['platform', 'platform-db', 'hub', 'model-gateway', 'verdaccio', 'isc']);
-  const scn = svcs.filter(s => !baseNames.has(s.name));
-  $('#side-scenarios').innerHTML = scn.map(s =>
-    `<a href="/services/${encodeURIComponent(s.name)}/admin" target="_blank" rel="noopener">${esc(s.title || s.name)} · 组织管理 ↗</a>`
-  ).join('');
+  // 场景业务管理不设直达链接（ADR 0002 修订：唯一入口是本人工作台的
+  // 场景面板；侧栏只保留健康速览）
 }
 $('#b-health-refresh').onclick = loadHealth;
 
