@@ -1,5 +1,6 @@
 """平台基座的 HTTP 入口。身份由调用方传入，这里不自己认人。"""
 
+from datetime import datetime, timezone
 import json
 import os
 import secrets
@@ -8,11 +9,10 @@ import urllib.parse
 import httpx
 
 from fastapi import Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, Response
 
 from app import identity
 from app.foundation import (
-    TaskStore,
     CONFIG_KEYS,
     INSTANCE_ACTIONS,
     INTERNAL_ROLES,
@@ -24,7 +24,9 @@ from app.foundation import (
     RoleStore,
     ServiceStore,
     access,
+    directory_snapshot,
 )
+from app.isc_soap import build_soap_response, parse_soap_request
 
 
 def register_foundation(
@@ -43,7 +45,6 @@ def register_foundation(
     services = ServiceStore(engine)
     market = MarketInstallStore(engine)
     market.ensure()
-    tasks = TaskStore(engine)
 
     def _json_error(status, message):
         return JSONResponse({"error": message}, status_code=status)
@@ -56,6 +57,22 @@ def register_foundation(
         if not token or not service_token:
             return False
         return secrets.compare_digest(token, service_token)
+
+    def _any_service(request) -> bool:
+        """平台自身令牌或已注册场景服务令牌（platform_services）均放行。"""
+        if _service(request):
+            return True
+        auth = request.headers.get("authorization", "")
+        if not auth.lower().startswith("token "):
+            return False
+        token = auth.split(None, 1)[1].strip()
+        if not token:
+            return False
+        for svc in services.list(with_token=True):
+            st = svc.get("token") or ""
+            if st and secrets.compare_digest(token, st):
+                return True
+        return False
 
     async def foundation_me(request: Request):
         name, source = identify(request)
@@ -96,20 +113,51 @@ def register_foundation(
                 return _json_error(400, "action not allowed")
             actor = name
         try:
-            audit.record(actor, action, target, detail)
+            audit.record(
+                actor,
+                action,
+                target,
+                detail,
+                at=str(body.get("at") or ""),
+                session_id=str(body.get("session_id") or ""),
+                turn=body.get("turn"),
+                step=body.get("step"),
+                call_id=str(body.get("call_id") or ""),
+                tool_name=str(body.get("tool_name") or ""),
+                duration_ms=body.get("duration_ms"),
+                is_error=bool(body.get("is_error")),
+            )
         except ValueError as exc:
             return _json_error(400, str(exc))
         identity.mirror_audit(actor, action, target, detail)
         return {"ok": True}
 
-    # 审计分类：管理动作 vs 用户动作分开看。
-    # 用户动作 = 实例 audit-watch 上报的使用行为 + 登录 + 模型调用
-    # + 工具箱安装/卸载（用户级声明，见 docs/adr/0001）。
+    # 审计分类：管理动作 vs 用户动作 vs 同步日志分开看。
     _USER_ACTIONS = {
-        "login", "logout", "command", "file_write",
-        "fetch_url", "browser_url", "instance_start", "ai_call",
+        "login", "logout", "user_input", "assistant_step",
+        "command", "file_write", "file_read",
+        "workspace_upload", "workspace_download", "workspace_mkdir",
+        "fetch_url", "browser_url", "mcp_call", "ptc_call", "tool_call",
+        "turn_end", "approval", "subagent", "instance_start", "ai_call",
         "toolbox_install", "toolbox_uninstall",
     }
+    _SYNC_ACTIONS = {
+        "isc_syncUser", "isc_syncBizOrganization", "isc_syncBizRole",
+        "isc_syncBizRoleGroup", "isc_syncBizOrgRole",
+        "isc_syncBizRoleOfUser", "isc_syncBizOrgRoleOfUser",
+    }
+
+    def _ts_key(at_str: str) -> float:
+        s = str(at_str or "").strip()
+        if not s:
+            return 0.0
+        try:
+            dt = datetime.fromisoformat(s.replace("Z", "+00:00").replace(" ", "T"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.timestamp()
+        except ValueError:
+            return 0.0
 
     async def get_audit(request: Request):
         name, source = identify(request)
@@ -118,31 +166,142 @@ def register_foundation(
         if "platform-admin" not in roles_of(name):
             return _json_error(403, "forbidden")
         actor = (request.query_params.get("actor") or "").strip()
+        session_id = (request.query_params.get("session_id") or "").strip()
+        q = (request.query_params.get("q") or "").strip()
+        order = (request.query_params.get("order") or "").strip()
+        if not order:
+            order = "asc" if session_id else "desc"
         try:
-            limit = int(request.query_params.get("limit", "200"))
+            limit = int(request.query_params.get("limit", "500" if session_id else "200"))
         except ValueError:
             limit = 200
         category = request.query_params.get("category", "")
-        events = audit.list(limit)
+        inc_actions = None
+        exc_actions = None
         if category == "user":
-            events = [e for e in events if e["action"] in _USER_ACTIONS]
+            inc_actions = _USER_ACTIONS
         elif category == "admin":
-            events = [e for e in events if e["action"] not in _USER_ACTIONS]
-        if actor:
-            # 按用户看时间线（P5）：该用户在平台通道上的全量行为流水
-            events = [e for e in events if e.get("actor") == actor]
-        # 每用户「调用记录」（P6）：模型调用是平台通道行为，记录在
-        # 网关 spend 日志里——不复制进 action_log，按需合并进时间线。
-        if ai_calls is not None:
+            exc_actions = _USER_ACTIONS | _SYNC_ACTIONS
+        elif category == "sync":
+            inc_actions = _SYNC_ACTIONS
+        elif category == "default":
+            # 默认隐藏定时 ISC 名录同步噪音，聚焦人与智能体行为
+            exc_actions = _SYNC_ACTIONS
+        events = audit.list(
+            limit,
+            actor=actor,
+            session_id=session_id,
+            q=q,
+            order=order,
+            actions=inc_actions,
+            exclude_actions=exc_actions,
+        )
+        # 每用户「调用记录」（P6）：模型调用记录在网关 spend 日志里，按需合并进时间线。
+        if ai_calls is not None and category not in ("admin", "sync") and not session_id:
             for ev in ai_calls(actor, limit):
-                if category == "admin":
-                    continue
                 if actor and ev.get("actor") != actor:
                     continue
+                if q and q.lower() not in json.dumps(ev, ensure_ascii=False).lower():
+                    continue
                 events.append(ev)
-            events.sort(key=lambda e: e.get("at", ""), reverse=True)
+            events.sort(
+                key=lambda e: _ts_key(e.get("at", "")),
+                reverse=(order.lower() != "asc"),
+            )
             events = events[:limit]
-        return {"events": events}
+        return {"events": events, "actors": audit.list_actors()}
+
+    async def get_audit_sessions(request: Request):
+        name, source = identify(request)
+        if not name:
+            return _json_error(401, "login required")
+        if "platform-admin" not in roles_of(name):
+            return _json_error(403, "forbidden")
+        actor = (request.query_params.get("actor") or "").strip()
+        q = (request.query_params.get("q") or "").strip()
+        try:
+            limit = int(request.query_params.get("limit", "60"))
+        except ValueError:
+            limit = 60
+        return {"sessions": audit.list_sessions(actor=actor, limit=limit, q=q)}
+
+    async def post_idp_soap(request: Request):
+        """国网 ISC WebServices 原生 SOAP 同步端点（isc_services_v1.0.wsdl）。"""
+        soap_token = os.environ.get("DSH_ISC_SOAP_TOKEN", "").strip()
+        auth_ok = _service(request)
+        if not auth_ok and soap_token:
+            q_tok = request.query_params.get("token", "").strip()
+            h_tok = request.headers.get("x-isc-token", "").strip()
+            auth_ok = bool(
+                (q_tok and secrets.compare_digest(q_tok, soap_token))
+                or (h_tok and secrets.compare_digest(h_tok, soap_token))
+            )
+        if not auth_ok:
+            name, _src = identify(request)
+            if name and "platform-admin" in roles_of(name):
+                auth_ok = True
+        if not auth_ok:
+            return Response(
+                content=build_soap_response("", False, "unauthorized"),
+                media_type="text/xml; charset=utf-8",
+                status_code=401,
+            )
+        raw_xml = await request.body()
+        try:
+            op, records = parse_soap_request(raw_xml)
+        except ValueError as exc:
+            return Response(
+                content=build_soap_response("", False, str(exc)),
+                media_type="text/xml; charset=utf-8",
+                status_code=400,
+            )
+        if op in idp_sync.OPS:
+            try:
+                counts = idp_sync.apply(op, records)
+            except ValueError as exc:
+                return Response(
+                    content=build_soap_response(op, False, str(exc)),
+                    media_type="text/xml; charset=utf-8",
+                    status_code=400,
+                )
+            _kick_deleted(counts.pop("deleted", []))
+            hub_unreachable = _ensure_hub_users(counts.pop("ensured", []))
+            if hub_unreachable:
+                return Response(
+                    content=build_soap_response(
+                        op, False, "hub not ready; retry sync"
+                    ),
+                    media_type="text/xml; charset=utf-8",
+                    status_code=503,
+                )
+            audit.record(
+                "isc", f"isc_{op}", "soap", {k: v for k, v in counts.items()}
+            )
+        return Response(
+            content=build_soap_response(op, True, ""),
+            media_type="text/xml; charset=utf-8",
+            status_code=200,
+        )
+
+    async def get_idp_directory(request: Request):
+        """底座标准多公司组织与人员名录接口：供已注册场景服务（如督办）消费。"""
+        if not _any_service(request):
+            name, _src = identify(request)
+            if not name:
+                return _json_error(401, "login required")
+        snap = directory_snapshot(engine)
+        sync_last = ""
+        try:
+            rows = audit.list(1, actor="isc")
+            if rows:
+                sync_last = rows[0].get("at", "")
+        except Exception:
+            pass
+        return {
+            **snap,
+            "idp": os.environ.get("DSH_IDP", ""),
+            "idp_sync": {"last": sync_last, "count": len(snap["users"])},
+        }
 
     async def post_idp_sync(request: Request):
         """ISC 同步推送的落点。服务令牌或平台管理员可写。
@@ -180,12 +339,11 @@ def register_foundation(
         return {"ok": True, **counts}
 
     async def get_idp_user_groups(username: str, request: Request):
-        """hub 登录时来取这个用户的内部角色组名（组名即角色名，
-        如 platform-admin）。服务令牌专用；ISC 的组织/岗位信息
-        落 isc_* 表供用户台账直读，不再翻组名。"""
-        if not _service(request):
+        """hub 登录及已注册场景服务查询用户的内部角色组名（组名即角色名，
+        如 platform-admin）。直读 RoleStore（platform_user_roles）唯一事实源。"""
+        if not _any_service(request):
             return _json_error(403, "service token required")
-        return {"groups": list(roles_of(username) or [])}
+        return {"groups": list(roles.roles_of(username) or [])}
 
     def _kick_deleted(names):
         """ISC 删掉的人当场失效：删 hub 用户实体——实例停、令牌
@@ -337,108 +495,6 @@ def register_foundation(
                      {"revoke": str((body or {}).get("role") or "")})
         return {"ok": True}
 
-    async def post_task(request: Request):
-        """建 agent 任务：实例令牌给自己建，浏览器管理员可给任何人建。"""
-        name, source = identify(request)
-        if not name:
-            return _json_error(401, "login required")
-        try:
-            body = await request.json()
-        except Exception:
-            return _json_error(400, "bad json")
-        target = str((body or {}).get("username") or "")
-        if source == "instance":
-            target = name  # 实例只能给自己排任务
-        elif "platform-admin" not in roles_of(name):
-            return _json_error(403, "forbidden")
-        try:
-            task = tasks.create(
-                name, target,
-                str((body or {}).get("kind") or "interval"),
-                str((body or {}).get("spec") or ""),
-                str((body or {}).get("prompt") or ""))
-        except ValueError as exc:
-            return _json_error(400, str(exc))
-        audit.record(name, "task_set", target,
-                     {"kind": task["kind"], "id": task["id"]})
-        return {"ok": True, "task": task}
-
-    async def get_tasks(request: Request):
-        """实例看自己；admin 名单走 /api/admin/tasks。"""
-        name, source = identify(request)
-        if not name or source != "instance":
-            return _json_error(403, "forbidden")
-        return {"tasks": tasks.list(name)}
-
-    async def admin_list_tasks(request: Request):
-        name, err = _guard_admin(request)
-        if err:
-            return err
-        return {"tasks": tasks.list(),
-                "runs": tasks.recent_runs()}
-
-    async def admin_revoke_task(request: Request):
-        name, err = _guard_admin(request)
-        if err:
-            return err
-        try:
-            body = await request.json()
-        except Exception:
-            return _json_error(400, "bad json")
-        if not tasks.disable(int((body or {}).get("id") or 0)):
-            return _json_error(404, "not found")
-        audit.record(name, "task_revoke",
-                     str((body or {}).get("id") or ""), {})
-        return {"ok": True}
-
-    async def admin_create_hook(request: Request):
-        name, err = _guard_admin(request)
-        if err:
-            return err
-        try:
-            body = await request.json()
-        except Exception:
-            return _json_error(400, "bad json")
-        username = str((body or {}).get("username") or "")
-        prompt = str((body or {}).get("prompt") or "")
-        if not username or not prompt:
-            return _json_error(400, "username/prompt required")
-        hook = tasks.create_hook(
-            name, str((body or {}).get("name") or ""), username, prompt)
-        # 令牌只在这一次响应里给；库里存 SHA-256
-        return {"ok": True, "hook": hook,
-                "url": f"{prefix}/api/hooks/fire/{hook['token']}"}
-
-    async def admin_list_hooks(request: Request):
-        name, err = _guard_admin(request)
-        if err:
-            return err
-        return {"hooks": tasks.list_hooks()}
-
-    async def fire_hook(token: str, request: Request):
-        """webhook 入站：令牌即凭据。校验后插一条 once 任务，
-        调度器下个周期拉起实例执行。"""
-        hook = tasks.hook_by_token(token)
-        if not hook:
-            return _json_error(404, "not found")
-        tasks.create("hook:" + hook["name"], hook["username"],
-                     "once", "", hook["prompt"])
-        audit.record(hook["name"], "webhook_fire", hook["username"], {})
-        return {"ok": True, "queued": True}
-
-    async def foundation_page(request: Request):
-        # 管理界面在 IdP 那边。这个地址只负责把旧入口送过去。
-        name, source = identify(request)
-        if not name:
-            return RedirectResponse(
-                f"{prefix}/oauth_login?next={prefix}/admin/foundation"
-            )
-        if source != "browser":
-            return _json_error(403, "forbidden")
-        if request.query_params.get("to") == "records":
-            return RedirectResponse(identity.records_url())
-        return RedirectResponse(identity.console_url())
-
     async def instance_market(request: Request):
         """实例启动取**本人**的安装声明清单（docs/adr/0001：目录+
         用户声明；上架只进目录不装载，装载由每个用户自己的声明行
@@ -500,10 +556,14 @@ def register_foundation(
                      {"kind": row["kind"]})
         return {"ok": True, "kind": row["kind"], "name": item}
 
-    app.add_api_route(prefix + "/admin/foundation", foundation_page, methods=["GET"])
     app.add_api_route(prefix + "/api/foundation/me", foundation_me, methods=["GET"])
     app.add_api_route(prefix + "/api/audit", post_audit, methods=["POST"])
     app.add_api_route(prefix + "/api/admin/audit", get_audit, methods=["GET"])
+    app.add_api_route(
+        prefix + "/api/admin/audit/sessions", get_audit_sessions, methods=["GET"]
+    )
+    app.add_api_route(prefix + "/api/idp/isc/soap", post_idp_soap, methods=["POST"])
+    app.add_api_route(prefix + "/api/idp/directory", get_idp_directory, methods=["GET"])
     app.add_api_route(prefix + "/api/instance/market", instance_market, methods=["GET"])
     # 安装/卸载 = 用户级声明（docs/adr/0001）：浏览器会话自证身份
     app.add_api_route(prefix + "/api/toolbox/install", toolbox_install, methods=["POST"])
@@ -519,28 +579,6 @@ def register_foundation(
     )
     app.add_api_route(
         prefix + "/api/public/config", get_public_config, methods=["GET"]
-    )
-    app.add_api_route(
-        prefix + "/api/tasks", post_task, methods=["POST"]
-    )
-    app.add_api_route(
-        prefix + "/api/tasks", get_tasks, methods=["GET"]
-    )
-    app.add_api_route(
-        prefix + "/api/admin/tasks", admin_list_tasks, methods=["GET"]
-    )
-    app.add_api_route(
-        prefix + "/api/admin/tasks", admin_revoke_task,
-        methods=["DELETE"],
-    )
-    app.add_api_route(
-        prefix + "/api/admin/hooks", admin_create_hook, methods=["POST"]
-    )
-    app.add_api_route(
-        prefix + "/api/admin/hooks", admin_list_hooks, methods=["GET"]
-    )
-    app.add_api_route(
-        prefix + "/api/hooks/fire/{token}", fire_hook, methods=["POST"]
     )
     app.add_api_route(
         prefix + "/api/services", list_services, methods=["GET"]

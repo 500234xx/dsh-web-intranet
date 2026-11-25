@@ -98,19 +98,34 @@ def _browser_user(request: Request) -> str | None:
         return None
 
 
-def _display_name(username: str) -> str:
-    """ISC 名录里的真名（本地模式没这批表、名录没有这个人都是空串）。
-    身份卡展示用，自看自己的名录行不算越权。"""
+def _user_profile(username: str) -> dict:
+    """读取本人 ISC 名录资料（姓名、单位、部门路径、岗位、职务），供身份卡与设置页展示。"""
+    from app.foundation import directory_snapshot
+
     try:
-        with engine.connect() as conn:
-            row = conn.execute(
-                text("SELECT real_name FROM isc_users"
-                     " WHERE login_name = :u AND is_deleted = 0"),
-                {"u": username},
-            ).first()
+        snap = directory_snapshot(engine)
+        for u in snap.get("users") or []:
+            if u.get("username") == username:
+                return {
+                    "display_name": u.get("real_name") or "",
+                    "company_name": u.get("company_name") or "",
+                    "dept": u.get("dept_path") or "",
+                    "position": u.get("position_name") or "",
+                    "duty": u.get("duty") or "",
+                }
     except Exception:
-        return ""
-    return (row.real_name or "") if row else ""
+        pass
+    return {
+        "display_name": "",
+        "company_name": "",
+        "dept": "",
+        "position": "",
+        "duty": "",
+    }
+
+
+def _display_name(username: str) -> str:
+    return _user_profile(username).get("display_name") or ""
 
 
 def whoami(request: Request):
@@ -121,15 +136,19 @@ def whoami(request: Request):
         if not name:
             return JSONResponse({"error": "invalid token"}, status_code=401)
         _seen_user(name, "instance")
-        return {"username": name, "source": "instance",
-                "display_name": _display_name(name)}
+        prof = _user_profile(name)
+        return {"username": name, "source": "instance", **prof}
     name = _browser_user(request)
     if name:
         _check_enabled(name)
         _seen_user(name, "browser")
-        return {"username": name, "source": "browser",
-                "display_name": _display_name(name),
-                "is_admin": _is_admin(name)}
+        prof = _user_profile(name)
+        return {
+            "username": name,
+            "source": "browser",
+            **prof,
+            "is_admin": _is_admin(name),
+        }
     return JSONResponse(
         {
             "error": "login required",
@@ -370,6 +389,19 @@ def _hub_user(username: str) -> dict | None:
 
 
 def _roles_of(username: str) -> set:
+    """平台内部角色以 platform_user_roles（RoleStore）为唯一事实源，
+    保证 /ops 设撤管理员与 DSH_PLATFORM_ADMINS 立即生效；仅当库表无记录时回退 Hub。"""
+    from app.foundation import RoleStore
+
+    try:
+        db_roles = set(RoleStore(engine).roles_of(username))
+        if db_roles:
+            return db_roles
+        # 若表里已有任意管理员配置，则以库表为准（撤销后立即失权）
+        if RoleStore(engine).list():
+            return set()
+    except Exception:
+        pass
     user = _hub_user(username)
     if not user:
         return set()
@@ -412,36 +444,29 @@ def plugin_index(request: Request):
 
 
 def _is_admin(username: str) -> bool:
-    """平台管理员 = hub 里有 platform-admin 角色的用户。"""
-    try:
-        r = _hub_get("/users/" + urllib.parse.quote(username, safe=""))
-    except httpx.HTTPError:
-        return False
-    if r.status_code != 200:
-        return False
-    return HUB_ADMIN_ROLE in (r.json().get("roles") or [])
+    """平台管理员 = RoleStore（platform_user_roles）中拥有 platform-admin 角色。"""
+    return HUB_ADMIN_ROLE in _roles_of(username)
 
 
 def _users_directory() -> dict | None:
-    """账号是否还能用。本地账号看授权表；门户账号不在那张表里，
-    只要 hub 里有这个人就按启用。查询失败返回 None。"""
-    native = None
-    try:
-        r = httpx.get(
-            f"{HUB_BASE}/api-ext/users",
-            headers={"Authorization": f"token {SERVICE_TOKEN}"},
-            timeout=10,
-        )
-    except httpx.HTTPError:
+    """账号是否还能用。本地认证模式查授权表；ISC 模式直接以 Hub 与 isc_users 为准（避免无效请求 /api-ext/users 刷 404）。"""
+    native = {}
+    if os.environ.get("DSH_IDP", "").strip().lower() != "isc":
         r = None
-    if r is not None and r.status_code == 200:
-        native = {
-            u["username"]: bool(u["authorized"]) for u in r.json()["users"]
-        }
-    elif r is not None and r.status_code != 404:
-        return None
-    else:
-        native = {}
+        try:
+            r = httpx.get(
+                f"{HUB_BASE}/api-ext/users",
+                headers={"Authorization": f"token {SERVICE_TOKEN}"},
+                timeout=10,
+            )
+        except httpx.HTTPError:
+            r = None
+        if r is not None and r.status_code == 200:
+            native = {
+                u["username"]: bool(u["authorized"]) for u in r.json()["users"]
+            }
+        elif r is not None and r.status_code != 404:
+            return None
     try:
         listed = _hub_get("/users")
     except httpx.HTTPError:
@@ -454,17 +479,20 @@ def _users_directory() -> dict | None:
             native[name] = True
     try:
         with engine.connect() as conn:
+            # 按 update_date 升序覆盖：同 LOGIN_NAME 重建新 USER_ID 时以最新行定启停，
+            # 防止历史 is_deleted=1 行永久锁死新账号
             for row in conn.execute(text(
-                "SELECT login_name, is_deleted, user_status FROM isc_users"
+                "SELECT login_name, is_deleted, user_status, update_date"
+                " FROM isc_users ORDER BY update_date ASC, is_deleted DESC"
             )):
                 ln = (row.login_name or "").strip()
                 if not ln:
                     continue
                 st = str(row.user_status or "").strip().lower()
-                if row.is_deleted == 1 or st in (
+                inactive = (int(row.is_deleted or 0) == 1) or st in (
                     "0", "2", "disabled", "inactive", "停用", "冻结"
-                ):
-                    native[ln] = False
+                )
+                native[ln] = not inactive
     except Exception:
         pass
     return native
@@ -500,35 +528,125 @@ def _check_selectable(username: str):
     return None
 
 
+def _render_forbidden_html(username: str, display_name: str = "") -> str:
+    import html as _html
+
+    who = _html.escape(f"{display_name}（{username}）" if display_name else username)
+    user_href = f"/user/{urllib.parse.quote(username, safe='')}/" if username else "/hub/home"
+    prod = _html.escape(os.environ.get("DSH_PRODUCT_NAME", "信通千问"))
+    return f"""<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{prod} · 访问受限</title>
+<style>
+  * {{ box-sizing: border-box; }}
+  body {{
+    margin: 0; min-height: 100vh; display: flex;
+    align-items: center; justify-content: center;
+    font: 13.5px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: #F7F8FA; color: #182220;
+  }}
+  .card {{
+    width: 440px; max-width: calc(100vw - 32px);
+    background: #FFFFFF; border: 1px solid #E5EBE9;
+    border-radius: 12px; padding: 34px 32px 28px;
+    text-align: center; box-shadow: 0 2px 10px rgba(17, 27, 25, 0.04);
+  }}
+  .logo {{
+    display: inline-flex; align-items: center; gap: 8px;
+    font-size: 16px; font-weight: 600; color: #111B19; margin-bottom: 20px;
+  }}
+  .logo-dot {{ width: 8px; height: 8px; border-radius: 50%; background: #006B5B; }}
+  .badge {{
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 40px; height: 40px; border-radius: 50%;
+    background: #FEF6EC; color: #B56200; font-size: 18px; font-weight: 700;
+    margin: 0 auto 14px;
+  }}
+  h1 {{ font-size: 16px; font-weight: 600; margin: 0 0 8px; color: #111B19; }}
+  .desc {{ color: #5A6966; font-size: 13px; margin: 0 0 22px; line-height: 1.65; }}
+  .who {{
+    display: inline-block; padding: 2px 8px; border-radius: 5px;
+    background: #F2F5F4; color: #182220; font-weight: 600; font-size: 12.5px;
+  }}
+  .actions {{ display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }}
+  .btn {{
+    display: inline-flex; align-items: center; justify-content: center;
+    height: 34px; padding: 0 18px; border-radius: 8px;
+    font-size: 13px; font-weight: 500; text-decoration: none;
+    border: 1px solid #D5DFDC; background: #FFFFFF; color: #243330;
+  }}
+  .btn.primary {{ background: #006B5B; border-color: #006B5B; color: #FFFFFF; }}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="logo"><span class="logo-dot"></span><span>{prod}</span></div>
+  <div class="badge">!</div>
+  <h1>无权访问运营管理台</h1>
+  <p class="desc">
+    当前登录身份为 <span class="who">{who}</span>。<br>
+    运营管理台仅向具备平台管理员（platform-admin）权限的账号开放。
+  </p>
+  <div class="actions">
+    <a class="btn primary" href="{user_href}">返回我的工作台</a>
+    <a class="btn" href="/hub/logout">切换管理员账号登录</a>
+  </div>
+</div>
+</body>
+</html>"""
+
+
 def ops_page(request: Request):
-    """运维门户：账号体系、实例状态、市场、审计等区块按权限显隐。"""
+    """运维门户：账号体系、实例状态、工具箱、轨迹审计与模型运营。"""
+    from fastapi.responses import HTMLResponse
+
     name, source = _identify(request)
     if not name:
         return RedirectResponse(
             f"{SERVICE_PATH}/oauth_login?next={SERVICE_PATH}/ops"
         )
+    accept = (request.headers.get("accept") or "").lower()
+    wants_json = "application/json" in accept and "text/html" not in accept
     if source != "browser":
         return JSONResponse({"error": "forbidden"}, status_code=403)
     roles = _roles_of(name)
     if "platform-admin" not in roles:
-        return JSONResponse({"error": "forbidden"}, status_code=403)
+        if wants_json:
+            return JSONResponse({"error": "forbidden"}, status_code=403)
+        return HTMLResponse(
+            _render_forbidden_html(name, _display_name(name)), status_code=403
+        )
     with open(
         os.path.join(os.path.dirname(__file__), "ops.html"),
         encoding="utf-8",
     ) as f:
         html = f.read()
-    from fastapi.responses import HTMLResponse
-
     return HTMLResponse(html)
 
 
-def admin_page(request: Request):
-    """旧入口，运维门户在 /ops。"""
-    return RedirectResponse(f"{SERVICE_PATH}/ops")
+GUARDIAN_URL = os.environ.get("DSH_RUNNER_URL", "http://hub:8091")
+
+
+def _instance_live_stats() -> dict:
+    """经 guardian /stats 采集用户实例容器实时 CPU/内存/PIDs。"""
+    try:
+        r = httpx.get(
+            f"{GUARDIAN_URL}/stats",
+            headers={"Authorization": f"Bearer {SERVICE_TOKEN}"},
+            timeout=5,
+        )
+        if r.status_code == 200:
+            return r.json().get("stats") or {}
+    except Exception:
+        pass
+    return {}
 
 
 def ops_instances(request: Request):
-    """hub 里的用户实例状态。仅平台管理员。"""
+    """hub 里的用户实例状态 + 实时容器资源监控。仅平台管理员。"""
     name, err = _require_admin(request)
     if err:
         return err
@@ -540,20 +658,29 @@ def ops_instances(request: Request):
         )
     if r.status_code != 200:
         return JSONResponse({"error": "hub error"}, status_code=502)
+    live_stats = _instance_live_stats()
     out = []
     for user in r.json():
+        uname = user.get("name") or ""
         servers = user.get("servers") or {}
         running = [
-            {"url": f"/user/{user['name']}/" + ("" if sname == "" else sname + "/")}
+            {"url": f"/user/{uname}/" + ("" if sname == "" else sname + "/")}
             for sname, srv in servers.items()
             if srv.get("ready")
         ]
+        st = live_stats.get(uname) or {}
         out.append({
-            "username": user.get("name"),
+            "username": uname,
             "running": bool(running),
             "url": running[0]["url"] if running else "",
+            "cpu_pct": st.get("cpu_pct"),
+            "mem_mb": st.get("mem_mb"),
+            "mem_limit_mb": st.get("mem_limit_mb"),
+            "mem_pct": st.get("mem_pct"),
+            "pids": st.get("pids"),
+            "started_at": st.get("started_at", ""),
         })
-    return {"instances": sorted(out, key=lambda x: x["username"])}
+    return {"instances": sorted(out, key=lambda x: (not x["running"], x["username"]))}
 
 
 def root_page(request: Request):
@@ -1016,8 +1143,9 @@ def ops_overview(request: Request):
     users = _hub_get("/users")
     total, running = 0, 0
     idle_names: list[str] = []
+    idle_secs = _runtime_quotas()["idle_timeout_minutes"] * 60
     idle_after = datetime.datetime.now(datetime.timezone.utc) \
-        - datetime.timedelta(seconds=_IDLE_TIMEOUT)
+        - datetime.timedelta(seconds=idle_secs)
     if users.status_code == 200:
         for u in users.json():
             total += 1
@@ -1033,33 +1161,167 @@ def ops_overview(request: Request):
                 continue
             if seen < idle_after:
                 idle_names.append(u.get("name") or "")
-    from app.foundation import AuditLog, TaskStore
+    from app.foundation import AuditLog
 
     today = datetime.date.today().isoformat()
-    runs = TaskStore(engine).recent_runs()
-    runs_today = [r for r in runs if str(r.get("started_at", ""))[:10]
-                  == today]
     with engine.connect() as conn:
         active_today = conn.execute(
             text("SELECT COUNT(*) FROM seen_users"
                  " WHERE last_seen::date = CURRENT_DATE")).scalar() or 0
+        sessions_today = conn.execute(
+            text("SELECT COUNT(DISTINCT session_id) FROM action_log"
+                 " WHERE session_id <> '' AND at LIKE :d"),
+            {"d": f"{today}%"},
+        ).scalar() or 0
     health = ops_health(request)["services"]
     unhealthy = [s["name"] for s in health if not s.get("ok")]
+    _sync_noise = {
+        "isc_syncUser", "isc_syncBizOrganization", "isc_syncBizRole",
+        "isc_syncBizRoleGroup", "isc_syncBizOrgRole",
+        "isc_syncBizRoleOfUser", "isc_syncBizOrgRoleOfUser",
+    }
     return {
         "users_total": total, "users_active_today": active_today,
         "instances_running": running,
         "instances_idle": idle_names,
-        "tasks_today": len(runs_today),
-        "tasks_failed": sum(
-            1 for r in runs_today
-            if r.get("status") not in ("ok", "running", "queued")),
-        "last_runs": runs[:5],
+        "sessions_today": int(sessions_today),
+        "health": health,
         "unhealthy": unhealthy,
-        "ops_last": AuditLog(engine).list(8),
+        "ops_last": AuditLog(engine).list(12, exclude_actions=_sync_noise),
     }
 
 
 _IDLE_TIMEOUT = int(os.environ.get("DSH_IDLE_TIMEOUT", "1800"))
+_MEM_SPEC_RE = re.compile(r"^\d+(?:\.\d+)?[mMgG]$")
+
+
+def _default_runtime_quotas() -> dict:
+    try:
+        cpu = float(os.environ.get("DSH_INSTANCE_CPU_LIMIT", "2") or 2)
+    except ValueError:
+        cpu = 2.0
+    mem = (os.environ.get("DSH_INSTANCE_MEM_LIMIT", "4g") or "4g").strip().lower()
+    if not _MEM_SPEC_RE.match(mem):
+        mem = "4g"
+    try:
+        pids = int(os.environ.get("DSH_INSTANCE_PIDS_LIMIT", "512") or 512)
+    except ValueError:
+        pids = 512
+    try:
+        max_conc = int(os.environ.get("DSH_MAX_CONCURRENT_INSTANCES", "0") or 0)
+    except ValueError:
+        max_conc = 0
+    try:
+        idle_m = max(6, int(os.environ.get("DSH_IDLE_TIMEOUT", "1800") or 1800) // 60)
+    except ValueError:
+        idle_m = 30
+    try:
+        browser_ms = os.environ.get("DSH_BROWSER_IDLE_MS", "")
+        browser_m = int(browser_ms) // 60000 if browser_ms.strip() != "" else 15
+    except ValueError:
+        browser_m = 15
+    try:
+        spawn_t = int(os.environ.get("DSH_SPAWN_HTTP_TIMEOUT", "180") or 180)
+    except ValueError:
+        spawn_t = 180
+    return {
+        "instance_cpu_limit": cpu,
+        "instance_mem_limit": mem,
+        "instance_pids_limit": pids,
+        "max_concurrent_instances": max_conc,
+        "idle_timeout_minutes": idle_m,
+        "browser_idle_minutes": max(0, browser_m),
+        "spawn_http_timeout": spawn_t,
+        "default_model_tier": os.environ.get("DSH_DEFAULT_MODEL", "").strip(),
+    }
+
+
+def _runtime_quotas() -> dict:
+    from app.foundation import ConfigStore
+
+    base = _default_runtime_quotas()
+    try:
+        raw = ConfigStore(engine).get_all().get("runtime_quotas") or "{}"
+        ov = json.loads(raw)
+        if isinstance(ov, dict):
+            for k in base:
+                if k in ov and ov[k] is not None and ov[k] != "":
+                    base[k] = ov[k]
+    except Exception:
+        pass
+    return base
+
+
+def api_runtime_quotas(request: Request):
+    """Hub pre_spawn_hook 内部拉取实时实例配额（需平台服务令牌）。"""
+    auth = request.headers.get("authorization", "")
+    if not auth.lower().startswith("token ") or not secrets.compare_digest(
+        auth.split(None, 1)[1].strip(), SERVICE_TOKEN
+    ):
+        return JSONResponse({"error": "forbidden"}, status_code=403)
+    return {"quotas": _runtime_quotas()}
+
+
+def ops_get_runtime_quotas(request: Request):
+    name, err = _require_admin(request)
+    if err:
+        return err
+    return {
+        "quotas": _runtime_quotas(),
+        "defaults": _default_runtime_quotas(),
+        "tiers": _tier_defs(),
+    }
+
+
+async def ops_set_runtime_quotas(request: Request):
+    name, err = _require_admin(request)
+    if err:
+        return err
+    body = await request.json()
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "body 必须为 JSON 对象"}, status_code=400)
+    cur = _runtime_quotas()
+    try:
+        cpu = round(float(body.get("instance_cpu_limit", cur["instance_cpu_limit"])), 2)
+        if not (0.5 <= cpu <= 32):
+            return JSONResponse({"error": "CPU 上限需在 0.5 ~ 32 核之间"}, status_code=400)
+        mem = str(body.get("instance_mem_limit", cur["instance_mem_limit"])).strip().lower()
+        if not _MEM_SPEC_RE.match(mem):
+            return JSONResponse({"error": "内存上限格式需如 2g、2.5g、3072m"}, status_code=400)
+        pids = int(body.get("instance_pids_limit", cur["instance_pids_limit"]))
+        if not (64 <= pids <= 4096):
+            return JSONResponse({"error": "单实例最大进程数需在 64 ~ 4096 之间"}, status_code=400)
+        max_conc = int(body.get("max_concurrent_instances", cur["max_concurrent_instances"]))
+        if not (0 <= max_conc <= 500):
+            return JSONResponse({"error": "最大并发实例数需在 0 ~ 500 之间（0 表示不限）"}, status_code=400)
+        idle_m = int(body.get("idle_timeout_minutes", cur["idle_timeout_minutes"]))
+        if not (6 <= idle_m <= 1440):
+            return JSONResponse({"error": "实例空闲回收时长需在 6 ~ 1440 分钟之间"}, status_code=400)
+        browser_m = int(body.get("browser_idle_minutes", cur["browser_idle_minutes"]))
+        if not (0 <= browser_m <= 240):
+            return JSONResponse({"error": "浏览器空闲回收时长需在 0 ~ 240 分钟之间（0 表示不回收）"}, status_code=400)
+        spawn_t = int(body.get("spawn_http_timeout", cur["spawn_http_timeout"]))
+        if not (30 <= spawn_t <= 600):
+            return JSONResponse({"error": "实例启动超时需在 30 ~ 600 秒之间"}, status_code=400)
+        default_tier = str(body.get("default_model_tier", cur["default_model_tier"]) or "").strip()
+    except (TypeError, ValueError):
+        return JSONResponse({"error": "参数格式不正确，请检查数值字段"}, status_code=400)
+
+    saved = {
+        "instance_cpu_limit": cpu,
+        "instance_mem_limit": mem,
+        "instance_pids_limit": pids,
+        "max_concurrent_instances": max_conc,
+        "idle_timeout_minutes": idle_m,
+        "browser_idle_minutes": browser_m,
+        "spawn_http_timeout": spawn_t,
+        "default_model_tier": default_tier,
+    }
+    from app.foundation import AuditLog, ConfigStore
+
+    ConfigStore(engine).set(name, "runtime_quotas", json.dumps(saved, ensure_ascii=False))
+    AuditLog(engine).record(name, "runtime_quota", "instances", saved)
+    return {"ok": True, "quotas": saved}
 
 
 def ops_recycle(request: Request):
@@ -1068,8 +1330,9 @@ def ops_recycle(request: Request):
     if err:
         return err
     stopped = []
+    idle_secs = _runtime_quotas()["idle_timeout_minutes"] * 60
     idle_after = datetime.datetime.now(datetime.timezone.utc) \
-        - datetime.timedelta(seconds=_IDLE_TIMEOUT)
+        - datetime.timedelta(seconds=idle_secs)
     users = _hub_get("/users")
     if users.status_code != 200:
         return JSONResponse({"error": "hub 不可达"}, status_code=502)
@@ -1096,7 +1359,7 @@ def ops_recycle(request: Request):
     from app.foundation import AuditLog
     AuditLog(engine).record(
         name, "ops_recycle", "instances", {"stopped": stopped})
-    return {"stopped": stopped, "idle_timeout": _IDLE_TIMEOUT}
+    return {"stopped": stopped, "idle_timeout": idle_secs}
 
 
 def ops_ai_usage(request: Request):
@@ -1142,7 +1405,7 @@ def _ai_call_events(actor, limit):
     except Exception:
         return []
     out = []
-    for r in rows[-limit:]:
+    for r in rows:
         md = r.get("metadata") or {}
         u = (md.get("user_api_key_alias") or "").removeprefix("dsh-web-")
         if not u:
@@ -1156,51 +1419,33 @@ def _ai_call_events(actor, limit):
             "at": at,
             "actor": u,
             "action": "ai_call",
-            "target": r.get("model") or "?",
-            "detail": {"tokens": int(r.get("total_tokens") or 0)},
+            "target": r.get("model_group") or r.get("model") or "?",
+            "duration_ms": r.get("request_duration_ms"),
+            "detail": {
+                "tier": r.get("model_group") or "",
+                "model": r.get("model") or "",
+                "prompt_tokens": int(r.get("prompt_tokens") or 0),
+                "completion_tokens": int(r.get("completion_tokens") or 0),
+                "tokens": int(r.get("total_tokens") or 0),
+            },
         })
-    return out
+    return out[-limit:]
 
 
 def ops_users(request: Request):
-    """用户台账：ISC 名录 + 平台角色 + 实例状态 + 最近活跃。
-
-    账号权威在 IdP（ISC 推送落地 isc_* 表）；这里只是把平台掌握的
-    用户信息汇成一张运营视图，不做账号增删改。本地模式（非 ISC）
-    时名录为空，退化为 hub 注册账号 + 角色。"""
+    """用户台账：ISC 多公司名录 + 平台角色 + 实例状态 + 最近活跃。"""
     name, err = _require_admin(request)
     if err:
         return err
-    orgs, users, roles = {}, {}, {}
+    from app.foundation import directory_snapshot
+
+    snap = directory_snapshot(engine)
+    users = {u["username"]: u for u in snap["users"]}
+    roles = {}
     with engine.connect() as conn:
-        for r in conn.execute(text(
-                "SELECT bizorg_id, bizorg_name, parent_bizorg_id,"
-                " is_deleted FROM isc_bizorgs")):
-            orgs[r.bizorg_id] = (
-                r.bizorg_name, r.parent_bizorg_id, r.is_deleted)
-        for r in conn.execute(text(
-                "SELECT login_name, real_name, user_status, bizorg_id,"
-                " position_name, is_deleted FROM isc_users"
-                " WHERE is_deleted=0")):
-            users[r.login_name] = {
-                "real_name": r.real_name or "",
-                "status": r.user_status or "",
-                "bizorg_id": r.bizorg_id or "",
-                "position": r.position_name or "",
-            }
         for r in conn.execute(text(
                 "SELECT username, role FROM platform_user_roles")):
             roles.setdefault(r.username, []).append(r.role)
-
-    def org_path(oid: str) -> str:
-        names, seen, cur = [], set(), oid
-        while cur and cur not in seen and cur in orgs:
-            seen.add(cur)
-            nm, parent, deleted = orgs[cur]
-            names.append(nm)
-            cur = "" if deleted else parent
-        names.reverse()
-        return "/".join(names)
 
     activity = {}
     try:
@@ -1223,14 +1468,18 @@ def ops_users(request: Request):
         out.append({
             "username": n,
             "real_name": u.get("real_name", ""),
-            "dept": org_path(u.get("bizorg_id", "")),
-            "position": u.get("position", ""),
+            "company_id": u.get("company_id", ""),
+            "company_name": u.get("company_name", ""),
+            "dept": u.get("dept_path", ""),
+            "dept_paths": u.get("dept_paths", []),
+            "position": u.get("position_name", ""),
+            "duty": u.get("duty", ""),
+            "employ_no": u.get("employ_no", ""),
+            "enabled": u.get("enabled", True),
             "roles": roles.get(n, []),
             "running": bool(a.get("running")),
             "last_activity": a.get("last_activity", ""),
         })
-    # 名录状态行（P5）：最近一次 ISC 同步（走审计流水）+ 名录人数。
-    # 拉不到按未同步展示，不挡台账本身
     sync_last = ""
     try:
         with engine.connect() as conn:
@@ -1242,8 +1491,9 @@ def ops_users(request: Request):
         sync_last = ""
     return {
         "users": out,
+        "companies": snap["companies"],
         "idp": os.environ.get("DSH_IDP", ""),
-        "idp_sync": {"last": sync_last, "count": len(out)},
+        "idp_sync": {"last": sync_last, "count": len(users) or len(out)},
     }
 
 
@@ -1272,11 +1522,28 @@ def _tbx_registry() -> str:
 
 
 def ops_toolbox(request: Request):
-    """工具箱目录：管理员上架的可安装三类包（插件/技能/MCP）。"""
+    """工具箱目录：管理员上架的可安装三类包（插件/技能/MCP）+ 每项当前已安装人数。"""
     name, err = _require_admin(request)
     if err:
         return err
-    return {"items": plugin_index(request).get("plugins") or []}
+    items = plugin_index(request).get("plugins") or []
+    counts: dict[str, int] = {}
+    try:
+        with engine.connect() as conn:
+            for r in conn.execute(
+                text(
+                    "SELECT item, COUNT(DISTINCT username) AS cnt"
+                    " FROM market_installs WHERE username <> '*'"
+                    " GROUP BY item"
+                )
+            ):
+                counts[str(r.item)] = int(r.cnt or 0)
+    except Exception:
+        pass
+    for it in items:
+        pkg = it.get("name") or ""
+        it["installed_users"] = counts.get(pkg, 0)
+    return {"items": items}
 
 
 async def ops_toolbox_publish(request: Request):
@@ -1322,7 +1589,7 @@ async def ops_toolbox_publish(request: Request):
         "dist-tags": {"latest": version},
         "versions": {version: manifest},
         "_attachments": {
-            f"{pkg}-{version}.tgz": {
+            f"{_base}-{version}.tgz": {
                 "content_type": "application/octet-stream",
                 "data": base64.b64encode(data).decode(),
                 "length": len(data),
@@ -1476,13 +1743,27 @@ for prefix in ("", SERVICE_PATH):
     # P3 MCP 通道（streamable-http）：实例直连，浏览器用不上
     app.add_api_route(prefix + "/mcp", mcp, methods=["POST"])
     app.add_api_route(prefix + "/ops", ops_page, methods=["GET"])
-    app.add_api_route(prefix + "/admin", admin_page, methods=["GET"])
     app.add_api_route(
         prefix + "/api/admin/instances", ops_instances, methods=["GET"]
     )
     app.add_api_route(
         prefix + "/api/admin/instances/{username}/stop",
         ops_stop_instance,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/runtime-quotas",
+        api_runtime_quotas,
+        methods=["GET"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/runtime-quotas",
+        ops_get_runtime_quotas,
+        methods=["GET"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/runtime-quotas",
+        ops_set_runtime_quotas,
         methods=["POST"],
     )
     app.add_api_route(
@@ -1527,7 +1808,7 @@ for prefix in ("", SERVICE_PATH):
         prefix + "/api/admin/toolbox", ops_toolbox_publish, methods=["POST"]
     )
     app.add_api_route(
-        prefix + "/api/admin/toolbox/{name_arg}",
+        prefix + "/api/admin/toolbox/{name_arg:path}",
         ops_toolbox_unpublish, methods=["DELETE"]
     )
 
@@ -1543,6 +1824,11 @@ def _seed_internal_roles():
         for n in os.environ.get("DSH_PLATFORM_ADMINS", "").split(",")
         if n.strip()
     ]
+    # 本地认证模式下兼容 DSH_ADMIN_USER 种子管理员
+    if not names and os.environ.get("DSH_IDP", "").strip().lower() != "isc":
+        adm = os.environ.get("DSH_ADMIN_USER", "").strip()
+        if adm:
+            names = [adm]
     if names:
         store = RoleStore(engine)
         store.ensure()
@@ -1560,93 +1846,9 @@ def _seed_internal_roles():
         if seed.get("name") and seed.get("url"):
             svc.seed(seed["name"], seed["url"], seed.get("token") or "",
                      title=seed.get("title") or "")
-    # agent 任务表 + 调度线程
-    from app.foundation import TaskStore
-
-    TaskStore(engine).ensure()
-    threading.Thread(target=_task_scheduler, daemon=True).start()
     # 档位映射重放：网关重启会丢 API 加的部署，按配置中心兜底
     threading.Thread(
         target=_apply_tiers_with_retry, daemon=True).start()
 
-# ---- agent 任务调度：到点拉实例 → guardian 跑 headless dsh ----
-# 借鉴社区版（dsh-admin）的定时 agent：任务在 platform-db，执行经
-# hub 容器里的 guardian（它有 docker sock）。同一用户串行。
 
-from app.foundation import AuditLog, TaskStore
-
-RUNNER_URL = os.environ.get("DSH_RUNNER_URL", "http://hub:8091")
-_running_users = set()
-_sched_lock = threading.Lock()
-
-
-def _ensure_server(username: str, wait: int = 300) -> bool:
-    """实例没在跑就拉起，等 ready。"""
-    user = _hub_user(username)
-    if user is None:
-        try:
-            _hub_post("/users/" + urllib.parse.quote(username, safe=""))
-        except httpx.HTTPError:
-            return False
-    srv = (user or {}).get("servers") or {}
-    if not any(s.get("ready") for s in srv.values()):
-        try:
-            _hub_post("/users/" + urllib.parse.quote(username, safe="")
-                      + "/server")
-        except httpx.HTTPError:
-            return False
-    deadline = time.time() + wait
-    while time.time() < deadline:
-        user = _hub_user(username) or {}
-        if any(s.get("ready") for s in (user.get("servers") or {}).values()):
-            return True
-        time.sleep(3)
-    return False
-
-
-def _run_agent_task(task: dict) -> None:
-    started = datetime.datetime.now(datetime.timezone.utc).isoformat()
-    status, output = "spawn_failed", ""
-    if _ensure_server(task["username"]):
-        try:
-            r = httpx.post(
-                f"{RUNNER_URL}/run",
-                headers={
-                    "Authorization": f"Bearer {SERVICE_TOKEN}"},
-                json={"username": task["username"],
-                      "prompt": task["prompt"], "timeout": 600},
-                timeout=700)
-            body = r.json() if r.status_code == 200 else {}
-            status = body.get("status") or f"http_{r.status_code}"
-            output = body.get("output", "")
-        except httpx.HTTPError as exc:
-            status = f"runner_error"
-            output = str(exc)[:500]
-    TaskStore(engine).after_run(task, status, output, started)
-    AuditLog(engine).record(
-        "scheduler", "agent_run", task["username"],
-        {"task": task["id"], "status": status})
-
-
-def _task_scheduler() -> None:
-    while True:
-        time.sleep(30)
-        try:
-            due = TaskStore(engine).due(
-                datetime.datetime.now(datetime.timezone.utc).isoformat())
-            for task in due:
-                u = task["username"]
-                with _sched_lock:
-                    if u in _running_users:
-                        continue
-                    _running_users.add(u)
-                try:
-                    _run_agent_task(task)
-                except Exception as exc:
-                    print(f"[scheduler] task {task['id']} 失败: {exc}",
-                          flush=True)
-                finally:
-                    with _sched_lock:
-                        _running_users.discard(u)
-        except Exception as exc:
-            print(f"[scheduler] 轮询失败: {exc}", flush=True)
+from app.foundation import AuditLog

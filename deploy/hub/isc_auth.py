@@ -16,17 +16,100 @@ ISC profile 不带分组：登录时 hub 调平台的
 platform-admin 等；组织/岗位信息落 isc_* 表供台账直读）。
 """
 
-from oauthenticator.oauth2 import OAuthCallbackHandler, OAuthenticator
+import re
+from oauthenticator.oauth2 import (
+    STATE_COOKIE_NAME,
+    OAuthCallbackHandler,
+    OAuthenticator,
+    OAuthLoginHandler,
+    _deserialize_state,
+    _serialize_state,
+)
 from tornado import web
 
 
 # jupyterhub_config 在登录成功后挂上审计回调。未挂上时登录照常
 # （与 intranet_auth 同一模式）。
 AUDIT_HOOK = None
+_MAX_CONCURRENT_STATES = 12
+_USER_PATH_RE = re.compile(r"^/(?:hub/)?user/([^/]+)(?:/|$)")
+
+
+def _decode_cookie_states(raw_cookie: str) -> dict[str, dict]:
+    """解析 Cookie 中保存的多标签页并发 OAuth state 池（兼容旧单值格式）。"""
+    if not raw_cookie:
+        return {}
+    data = _deserialize_state(raw_cookie)
+    if not isinstance(data, dict):
+        return {}
+    pool: dict[str, dict] = {}
+    raw_states = data.get("states")
+    if isinstance(raw_states, dict):
+        for sid, entry in raw_states.items():
+            if isinstance(sid, str) and sid and isinstance(entry, dict):
+                pool[sid] = entry
+    sid = data.get("state_id")
+    if isinstance(sid, str) and sid and sid not in pool:
+        pool[sid] = {"state_id": sid, "next_url": data.get("next_url")}
+    return pool
+
+
+def _normalize_next_url_for_user(next_url: str | None, username: str | None) -> str | None:
+    """换号登录时，若残留的 next_url 指向前一位用户的 /user/<旧号>/，自动纠正为新登录人本人工作台。"""
+    if not next_url or not username:
+        return next_url
+    m = _USER_PATH_RE.match(next_url)
+    if m and m.group(1) != username:
+        return f"/user/{username}/"
+    return next_url
+
+
+class IscLoginHandler(OAuthLoginHandler):
+    """支持多标签页/多分屏同时发起登录：保留最近 N 个待完成 state_id，避免后台标签页重登覆盖当前登录页 state。"""
+
+    def get(self):
+        redirect_uri = self.authenticator.get_callback_url(self)
+        token_params = self.authenticator.extra_authorize_params.copy()
+        self.log.info(f"OAuth redirect: {redirect_uri}")
+
+        state_id = self._generate_state_id()
+        next_url = self._get_next_url()
+        entry = {"state_id": state_id, "next_url": next_url}
+
+        if self.authenticator.enable_pkce:
+            code_verifier, code_challenge = self._generate_pkce_params()
+            entry["code_verifier"] = code_verifier
+            token_params["code_challenge"] = code_challenge
+            token_params["code_challenge_method"] = "S256"
+
+        raw_prev = (self.get_secure_cookie(STATE_COOKIE_NAME) or b"").decode("utf8", "replace")
+        states = _decode_cookie_states(raw_prev)
+        states[state_id] = entry
+        if len(states) > _MAX_CONCURRENT_STATES:
+            for old_key in list(states.keys())[: len(states) - _MAX_CONCURRENT_STATES]:
+                states.pop(old_key, None)
+
+        cookie_payload = {
+            "state_id": state_id,
+            "next_url": next_url,
+            "states": states,
+        }
+        self.set_state_cookie(_serialize_state(cookie_payload))
+        token_params["state"] = _serialize_state({"state_id": state_id})
+
+        self.authorize_redirect(
+            redirect_uri=redirect_uri,
+            client_id=self.authenticator.client_id,
+            scope=self.authenticator.scope,
+            extra_params=token_params,
+            response_type="code",
+        )
 
 
 class IscCallbackHandler(OAuthCallbackHandler):
-    """ISC 回调给的是 ticket 不是 code，两者等价处理。"""
+    """ISC 回调给的是 ticket 不是 code；按 state_id 精确匹配并发池并在过期刷新时平滑重发起登录。"""
+
+    _matched_state: dict | None = None
 
     def check_code(self):
         if not (
@@ -35,15 +118,91 @@ class IscCallbackHandler(OAuthCallbackHandler):
         ):
             raise web.HTTPError(400, "OAuth callback made without a code")
 
+    def check_state(self):
+        raw_cookie = (self.get_secure_cookie(STATE_COOKIE_NAME) or b"").decode("utf8", "replace")
+        url_state = self.get_argument("state", "")
+        if not raw_cookie or not url_state:
+            raise web.HTTPError(400, "OAuth state missing")
+        url_state_id = _deserialize_state(url_state).get("state_id")
+        states = _decode_cookie_states(raw_cookie)
+        if not url_state_id or url_state_id not in states:
+            self.log.warning(
+                "OAuth state mismatch: url=%s not in active pool %s",
+                url_state_id,
+                list(states.keys()),
+            )
+            raise web.HTTPError(400, "OAuth state mismatch")
+        self._matched_state = states.pop(url_state_id)
+        if states:
+            last_entry = next(reversed(states.values()))
+            self._set_cookie(
+                STATE_COOKIE_NAME,
+                _serialize_state({
+                    "state_id": last_entry.get("state_id"),
+                    "next_url": last_entry.get("next_url"),
+                    "states": states,
+                }),
+                expires_days=1,
+                httponly=True,
+            )
+        else:
+            self.clear_cookie(STATE_COOKIE_NAME)
+
+    def get_next_url(self, user=None):
+        uname = getattr(user, "name", None) if user is not None else None
+        if self._matched_state:
+            next_url = _normalize_next_url_for_user(
+                self._matched_state.get("next_url"), uname
+            )
+            if next_url:
+                return next_url
+        fallback = super().get_next_url(user)
+        return _normalize_next_url_for_user(fallback, uname) or fallback
+
+    async def get(self):
+        try:
+            self.check_arguments()
+        except web.HTTPError as exc:
+            if exc.status_code == 400:
+                # 丢弃失效/重复刷新的回调 ticket，绝不执行 login_user()（严格保持 CSRF 防护），
+                # 已登录则回本人工作台，未登录则自动重新发起干净的 OAuth 登录流程
+                if self.current_user:
+                    self.redirect(f"/user/{self.current_user.name}/")
+                else:
+                    self.redirect("/hub/oauth_login")
+                return
+            raise
+        try:
+            user = await self.login_user()
+        except web.HTTPError as exc:
+            if exc.status_code == 400:
+                if self.current_user:
+                    self.redirect(f"/user/{self.current_user.name}/")
+                else:
+                    self.redirect("/hub/oauth_login")
+                return
+            raise
+        if user is None:
+            raise web.HTTPError(403, self.authenticator.custom_403_message)
+        self.redirect(self.get_next_url(user))
+
 
 class IscAuthenticator(OAuthenticator):
     """ISC_SSO OAuth2。用户名取 profile 的 iscAdCode。"""
 
+    login_handler = IscLoginHandler
     callback_handler = IscCallbackHandler
     login_service = "ISC_SSO"
 
     async def authenticate(self, handler, data):
         result = await super().authenticate(handler, data)
+        if result and handler is not None:
+            # 换账号直接重登时清理上一位用户的平台共用会话 Cookie，彻底杜绝跨账号串身份
+            try:
+                handler.clear_cookie("dsh-platform-session", path="/")
+                handler.clear_cookie("dsh-platform-oauth", path="/")
+            except Exception:
+                pass
         if AUDIT_HOOK:
             if isinstance(result, str):
                 actor = result

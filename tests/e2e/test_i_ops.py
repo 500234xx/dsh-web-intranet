@@ -53,9 +53,11 @@ def test_overview_shape(admin):
     assert r.status_code == 200
     b = r.json()
     assert b["users_total"] >= 1
-    for key in ("instances_running", "tasks_today", "tasks_failed",
-                "last_runs", "unhealthy", "ops_last"):
+    for key in ("instances_running", "sessions_today",
+                "health", "unhealthy", "ops_last"):
         assert key in b, key
+    for retired in ("tasks_today", "tasks_failed", "last_runs"):
+        assert retired not in b, retired
 
 
 def test_model_tiers_roundtrip(admin):
@@ -222,8 +224,11 @@ def test_audit_actor_timeline(admin):
         f"{ADMIN_API}/audit?actor=admin&category=user&limit=200", timeout=15)
     assert r.status_code == 200
     assert all(e["action"] in
-               ("login", "logout", "command", "fetch_url", "file_write",
-                "browser_url", "instance_start", "ai_call",
+               ("login", "logout", "user_input", "assistant_step",
+                "command", "fetch_url", "file_write", "file_read",
+                "workspace_upload", "workspace_download", "workspace_mkdir",
+                "browser_url", "mcp_call", "ptc_call", "tool_call",
+                "turn_end", "approval", "subagent", "instance_start", "ai_call",
                 "toolbox_install", "toolbox_uninstall")
                for e in r.json()["events"])
 

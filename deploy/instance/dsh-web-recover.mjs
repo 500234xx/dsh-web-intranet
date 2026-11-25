@@ -5,16 +5,21 @@ export const name = 'dsh-web-recover'
 const WATCHDOG = `(function () {
   var m = location.pathname.match(/^\\/user\\/[^/]+\\//);
   if (!m) return;
-  var POLL_URL = '/hub/user' + m[0].slice(5);
+  // 探活地址必须打实例自身 /user/<name>/（健康时直返 200）；
+  // 不能用 redirect:'manual' 打 /hub/user/<name>/——hub 在实例健康时会 302 回 /user/<name>/，会引发死循环刷新！
+  var PROBE_URL = m[0];
+  var RECOVER_URL = '/hub/user' + m[0].slice(5);
   var overlay = null;
   function show() {
     if (overlay || !document.body) return;
     overlay = document.createElement('div');
     overlay.id = 'dsh-recover-overlay';
-    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);' +
-      'color:#fff;display:flex;align-items:center;justify-content:center;' +
-      'z-index:2147483647;font:15px/1.6 system-ui,sans-serif;';
-    overlay.textContent = '实例已停止，正在重新启动…';
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(247,248,250,.82);backdrop-filter:blur(2px);' +
+      'color:#182220;display:flex;align-items:center;justify-content:center;' +
+      'z-index:2147483647;font:13.5px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;';
+    overlay.innerHTML = '<div style="background:#fff;border:1px solid #E5EBE9;border-radius:10px;padding:18px 26px;box-shadow:0 4px 18px rgba(17,27,25,.08);display:flex;align-items:center;gap:10px;font-weight:500">' +
+      '<span style="width:8px;height:8px;border-radius:50%;background:#006B5B;display:inline-block"></span>' +
+      '<span>实例连接中断或正在重启，正在自动恢复…</span></div>';
     document.body.appendChild(overlay);
   }
   function hide() {
@@ -22,19 +27,21 @@ const WATCHDOG = `(function () {
     overlay.remove();
     overlay = null;
   }
+  var stopped = false;
   async function poll() {
-    // AbortController+setTimeout：比 AbortSignal.timeout 兼容更老的浏览器。
-    // hub 的 /hub/user/<name>/ 只实现了 GET（HEAD 会 405），这里必须用 GET。
+    if (stopped) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     var timer = null;
+    var opts = { credentials: 'same-origin', redirect: 'manual' };
+    if (ctrl) opts.signal = ctrl.signal;
     var req;
     if (ctrl) {
       timer = setTimeout(function () { ctrl.abort(); }, 8000);
-      req = fetch(POLL_URL, { credentials: 'same-origin', signal: ctrl.signal });
+      req = fetch(PROBE_URL, opts);
     } else {
-      // 没有 AbortController 时与计时器赛跑，避免悬挂请求让轮询永久停住
       req = Promise.race([
-        fetch(POLL_URL, { credentials: 'same-origin' }),
+        fetch(PROBE_URL, opts),
         new Promise(function (resolve, reject) {
           timer = setTimeout(function () { reject(new Error('timeout')); }, 8000);
         }),
@@ -42,10 +49,11 @@ const WATCHDOG = `(function () {
     }
     try {
       var r = await req;
-      if (new URL(r.url).pathname.indexOf('/hub/') === 0) {
-        // 请求已落到 hub（not_running / spawn-pending / login），交给 hub 页面接管
+      if (r.type === 'opaqueredirect' || (r.status >= 300 && r.status < 400)) {
+        // 实例已停止或登录态失效（CHP 落回 hub 发出 302），交由当前可见页签跳转接管，绝不静默跟进 /hub/oauth_login
+        stopped = true;
         show();
-        location.href = r.url;
+        location.href = RECOVER_URL;
         return;
       }
       if (r.ok) hide(); else show();
@@ -55,9 +63,14 @@ const WATCHDOG = `(function () {
       if (timer) clearTimeout(timer);
     }
   }
-  // 一次结束再约下一次，故障时不会有并发请求堆积
   function loop() {
-    poll().finally(function () { setTimeout(loop, 4000); });
+    if (stopped) return;
+    poll().finally(function () { if (!stopped) setTimeout(loop, 4000); });
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible' && !stopped) poll();
+    });
   }
   loop();
 })();`

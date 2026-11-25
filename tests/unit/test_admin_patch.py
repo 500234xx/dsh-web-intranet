@@ -71,10 +71,16 @@ def test_patch_keeps_local_capabilities_and_drops_branding(tmp_path):
         if "insert" in item
         for row in item["insert"]
     ]
-    # 一对一替换：上游 UI/服务条目禁用，由 dsh-web-* 插件顶替
+    # 一对一替换或去开发者化禁用：上游 UI/服务条目禁用，由 dsh-web-* 插件顶替
     for replaced in (
         "ui-plugin-manager",
         "ui-plugin-market",
+        "ui-settings-general",
+        "ui-settings-plugins",
+        "ui-settings-plugin-inventory",
+        "ui-agent-preset",
+        "ui-permission",
+        "ui-settings-session-log",
         "ui-sidebar-browser",
         "entry-customization",
         "agent-default-model",
@@ -82,6 +88,8 @@ def test_patch_keeps_local_capabilities_and_drops_branding(tmp_path):
         "ui-brand-official",
     ):
         assert replaced in disabled, replaced
+    # 配置镜像服务 ui-settings 保持开启，供通用设置内外观/语言/字号/快捷键读写
+    assert "ui-settings" not in disabled
     # 产品名插件在配置中心化后回归：读平台下发的 product_name
     assert "dsh-web-branding" in inserted
     assert "dsh-web-mcp" in inserted
@@ -121,8 +129,8 @@ def test_plugin_index_is_prefilled_when_configured(tmp_path):
     assert market["config"]["indexes"] == ["http://verdaccio:4873/index.json"]
 
 
-def test_patch_still_points_at_intranet_model_and_hides_preview(tmp_path):
-    """默认模型仍是内网网关，预览弹窗仍然按已读处理。"""
+def test_patch_still_points_at_intranet_model_and_replaces_general_settings(tmp_path):
+    """默认模型指向内网网关，ui-settings-general 已交由 dsh-web-nav 接管禁用。"""
     patch, headless = _patch(tmp_path)
     provider = next(item for item in patch if item.get("id") == "llm-pi-ai")
     intranet = provider["config"]["providers"]["intranet"]
@@ -130,7 +138,7 @@ def test_patch_still_points_at_intranet_model_and_hides_preview(tmp_path):
     assert intranet["apiKeyEnv"] == "DSH_MODEL_API_KEY"
     assert intranet["models"][0]["id"] == "intranet-chat"
     general = next(item for item in patch if item.get("id") == "ui-settings-general")
-    assert general["config"]["welcomeNoticeVersion"] == "2026-09-28.1"
+    assert general.get("disabled") is True
     inserted = [
         row["id"]
         for item in headless

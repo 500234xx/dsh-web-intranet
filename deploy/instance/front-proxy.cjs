@@ -91,8 +91,64 @@ async function navigateChrome(url) {
   });
 }
 
-const server = http.createServer((req, res) => {
+// 校验浏览器请求是否持有本实例合法 Hub 会话：向本机 standaloneproxy(:8889)
+// 探测同一份 Cookie，未登录或他人会话会被 302 跳往 /hub/login 或 401/403 拒绝。
+function verifyInstanceSession(req) {
+  return new Promise((resolve) => {
+    const cookie = req.headers.cookie || "";
+    const auth = req.headers.authorization || "";
+    if (!cookie && !auth) {
+      resolve(false);
+      return;
+    }
+    const prefix = (req.url || "/").split("browser/")[0] || "/";
+    const headers = {};
+    if (cookie) headers.cookie = cookie;
+    if (auth) headers.authorization = auth;
+    const probe = http.request(
+      {
+        hostname: "127.0.0.1",
+        port: 8889,
+        path: prefix,
+        method: "HEAD",
+        headers,
+        timeout: 4000,
+      },
+      (resp) => {
+        resp.resume();
+        const code = resp.statusCode || 500;
+        const loc = String(resp.headers.location || "");
+        // standaloneproxy 对未登录/非本人请求会 302 到 /hub/login 或 401/403
+        if (code === 401 || code === 403) {
+          resolve(false);
+          return;
+        }
+        if (code >= 300 && code < 400 && /\/hub\/(login|api\/oauth2)/i.test(loc)) {
+          resolve(false);
+          return;
+        }
+        resolve(code < 500);
+      }
+    );
+    probe.on("error", () => resolve(false));
+    probe.on("timeout", () => {
+      probe.destroy();
+      resolve(false);
+    });
+    probe.end();
+  });
+}
+
+const server = http.createServer(async (req, res) => {
   const path = (req.url || "").split("?")[0];
+  if (/\/browser\//.test(path)) {
+    const ok = await verifyInstanceSession(req);
+    if (!ok) {
+      res.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
+      res.end("forbidden");
+      return;
+    }
+  }
   if (path.endsWith("/browser/view.html")) {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
     res.end(VIEW_HTML);
@@ -124,7 +180,15 @@ const server = http.createServer((req, res) => {
   req.url = route.rewrite(req.url);
   proxy.web(req, res, { target: route.target });
 });
-server.on("upgrade", (req, socket, head) => {
+server.on("upgrade", async (req, socket, head) => {
+  if (/\/browser\//.test(req.url || "")) {
+    const ok = await verifyInstanceSession(req);
+    if (!ok) {
+      socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+  }
   const route = targetFor(req.url);
   req.url = route.rewrite(req.url);
   proxy.ws(req, socket, head, { target: route.target });

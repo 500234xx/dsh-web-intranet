@@ -8,6 +8,9 @@
 # 独立成脚本供 start.sh 调用和 e2e 在容器内按不同名单直接验证。
 set -e
 
+# 启动前尚无 dsh web 进程，清理上次容器强停可能遗留的 profile 原子写锁文件
+rm -rf "$DSH_HOME/profiles/web/"*.lock 2>/dev/null || true
+
 PLUGIN_LIST="$DSH_HOME/.deploy-plugins"
 touch "$PLUGIN_LIST"
 # 只在未设置时填默认；显式设空（DSH_PLUGINS=）表示不预装、卸载全部

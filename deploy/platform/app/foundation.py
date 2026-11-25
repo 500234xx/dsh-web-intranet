@@ -1,5 +1,7 @@
 """预装规则和操作审计。审计只追加，不提供删除。"""
 
+from __future__ import annotations
+
 import json
 import hashlib
 import re
@@ -17,23 +19,32 @@ ACTIONS = {
     "plugin_unpublish",
     "instance_start",
     "instance_stop",
+    "user_input",
+    "assistant_step",
     "command",
     "file_write",
+    "file_read",
+    "workspace_upload",
+    "workspace_download",
+    "workspace_mkdir",
     "fetch_url",
     "browser_url",
     "mcp_add",
+    "mcp_call",
+    "ptc_call",
+    "tool_call",
+    "turn_end",
+    "approval",
+    "subagent",
     "toolbox_install",
     "toolbox_uninstall",
     "service_register",
     "service_revoke",
-    "task_set",
-    "task_revoke",
-    "agent_run",
-    "webhook_fire",
     "model_tier",
     "model_pool_add",
     "model_pool_remove",
     "ops_recycle",
+    "runtime_quota",
     "isc_syncUser",
     "isc_syncBizOrganization",
     "isc_syncBizRole",
@@ -45,11 +56,23 @@ ACTIONS = {
 
 # 实例令牌只能记自己的动作。账号、权限、上下架由 hub 的服务令牌记。
 INSTANCE_ACTIONS = {
+    "user_input",
+    "assistant_step",
     "command",
     "file_write",
+    "file_read",
+    "workspace_upload",
+    "workspace_download",
+    "workspace_mkdir",
     "fetch_url",
     "browser_url",
     "mcp_add",
+    "mcp_call",
+    "ptc_call",
+    "tool_call",
+    "turn_end",
+    "approval",
+    "subagent",
     "instance_start",
     "instance_stop",
 }
@@ -78,22 +101,35 @@ _DENY = {
     "body",
 }
 _DETAIL_MAX = 500
+_TRAJECTORY_TEXT_KEYS = {
+    "user_text",
+    "thinking",
+    "reply",
+    "args_json",
+    "output_text",
+}
+_TRAJECTORY_MAX = 2400
+_SECRET_VAL_RE = re.compile(
+    r"(?i)(bearer\s+[A-Za-z0-9._\-]{12,}|sk-[A-Za-z0-9_\-]{12,})"
+)
 _PLUGIN_OK = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@./-")
 
 
 def audit_detail(detail) -> dict:
-    """只留短的标量。密码、表单和对话原文整段丢掉。"""
+    """只留受控标量并脱敏凭据；结构化轨迹字段保留最多 2400 字符供合规回溯。"""
     if not isinstance(detail, dict):
         raise ValueError("detail must be object")
     out = {}
     for key, value in detail.items():
-        if str(key).lower() in _DENY:
+        k_str = str(key)[:80]
+        if k_str.lower() in _DENY:
             continue
         if not isinstance(value, (str, int, float, bool)):
             continue
         if isinstance(value, str):
-            value = value[:_DETAIL_MAX]
-        out[str(key)[:80]] = value
+            limit = _TRAJECTORY_MAX if k_str in _TRAJECTORY_TEXT_KEYS else _DETAIL_MAX
+            value = _SECRET_VAL_RE.sub("***", value)[:limit]
+        out[k_str] = value
     return out
 
 
@@ -131,41 +167,143 @@ class AuditLog:
                     " actor TEXT NOT NULL,"
                     " action TEXT NOT NULL,"
                     " target TEXT NOT NULL,"
-                    " detail TEXT NOT NULL)"
+                    " detail TEXT NOT NULL,"
+                    " session_id TEXT NOT NULL DEFAULT '',"
+                    " turn INTEGER,"
+                    " step INTEGER,"
+                    " call_id TEXT NOT NULL DEFAULT '',"
+                    " tool_name TEXT NOT NULL DEFAULT '',"
+                    " duration_ms INTEGER,"
+                    " is_error INTEGER NOT NULL DEFAULT 0)"
                 )
             )
 
-    def record(self, actor: str, action: str, target: str, detail) -> None:
+    @staticmethod
+    def _opt_int(val):
+        if val is None or val == "":
+            return None
+        try:
+            return int(val)
+        except (TypeError, ValueError):
+            return None
+
+    def record(
+        self,
+        actor: str,
+        action: str,
+        target: str,
+        detail,
+        *,
+        at: str = "",
+        session_id: str = "",
+        turn=None,
+        step=None,
+        call_id: str = "",
+        tool_name: str = "",
+        duration_ms=None,
+        is_error: bool = False,
+    ) -> None:
         if action not in ACTIONS:
             raise ValueError("unknown action")
         if not actor or not str(actor).strip():
             raise ValueError("actor required")
-        payload = json.dumps(audit_detail(detail or {}), ensure_ascii=False)
-        now = datetime.now(timezone.utc).isoformat()
+        cleaned = audit_detail(detail or {})
+        # 允许调用方把轨迹元信息放在顶层参数或 detail 里，统一落结构化列
+        sid = str(session_id or cleaned.get("session_id") or "")[:120]
+        t_val = self._opt_int(turn if turn is not None else cleaned.get("turn"))
+        s_val = self._opt_int(step if step is not None else cleaned.get("step"))
+        cid = str(call_id or cleaned.get("call_id") or "")[:120]
+        tname = str(tool_name or cleaned.get("tool_name") or "")[:120]
+        dur = self._opt_int(
+            duration_ms if duration_ms is not None else cleaned.get("duration_ms")
+        )
+        err_flag = 1 if (is_error or bool(cleaned.get("is_error"))) else 0
+        payload = json.dumps(cleaned, ensure_ascii=False)
+        ts_val = ""
+        if at:
+            try:
+                dt = datetime.fromisoformat(str(at).replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                ts_val = dt.astimezone(timezone.utc).isoformat()
+            except ValueError:
+                ts_val = ""
+        if not ts_val:
+            ts_val = datetime.now(timezone.utc).isoformat()
         with self.engine.begin() as conn:
             conn.execute(
                 text(
-                    "INSERT INTO action_log (at, actor, action, target, detail)"
-                    " VALUES (:at, :actor, :action, :target, :detail)"
+                    "INSERT INTO action_log"
+                    " (at, actor, action, target, detail,"
+                    "  session_id, turn, step, call_id, tool_name, duration_ms, is_error)"
+                    " VALUES (:at, :actor, :action, :target, :detail,"
+                    "  :sid, :turn, :step, :cid, :tname, :dur, :err)"
                 ),
                 {
-                    "at": now,
+                    "at": ts_val,
                     "actor": str(actor)[:200],
                     "action": action,
                     "target": str(target or "")[:500],
                     "detail": payload,
+                    "sid": sid,
+                    "turn": t_val,
+                    "step": s_val,
+                    "cid": cid,
+                    "tname": tname,
+                    "dur": dur,
+                    "err": err_flag,
                 },
             )
 
-    def list(self, limit: int = 200) -> list:
-        limit = max(1, min(int(limit), 500))
+    def list(
+        self,
+        limit: int = 200,
+        *,
+        actor: str = "",
+        actions: set | list | None = None,
+        exclude_actions: set | list | None = None,
+        session_id: str = "",
+        q: str = "",
+        order: str = "desc",
+    ) -> list:
+        """按条件在 SQL 层下推过滤（避免 LIMIT 200 截断导致按人或关键词查询漏行）。"""
+        limit = max(1, min(int(limit), 1000))
+        clauses = []
+        params: dict = {"n": limit}
+        if actor:
+            clauses.append("actor = :actor")
+            params["actor"] = actor
+        if session_id:
+            clauses.append("session_id = :sid")
+            params["sid"] = session_id
+        if q:
+            clauses.append(
+                "(target LIKE :q OR detail LIKE :q OR tool_name LIKE :q"
+                " OR actor LIKE :q OR session_id LIKE :q OR action LIKE :q)"
+            )
+            params["q"] = f"%{q}%"
+        if actions:
+            act_list = sorted(str(a) for a in actions)
+            ph = ", ".join(f":act_{i}" for i in range(len(act_list)))
+            clauses.append(f"action IN ({ph})")
+            for i, a in enumerate(act_list):
+                params[f"act_{i}"] = a
+        if exclude_actions:
+            ex_list = sorted(str(a) for a in exclude_actions)
+            ph = ", ".join(f":ex_{i}" for i in range(len(ex_list)))
+            clauses.append(f"action NOT IN ({ph})")
+            for i, a in enumerate(ex_list):
+                params[f"ex_{i}"] = a
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        order_sql = "ASC" if str(order).lower() == "asc" else "DESC"
         with self.engine.connect() as conn:
             rows = conn.execute(
                 text(
-                    "SELECT id, at, actor, action, target, detail"
-                    " FROM action_log ORDER BY id DESC LIMIT :n"
+                    "SELECT id, at, actor, action, target, detail,"
+                    " session_id, turn, step, call_id, tool_name, duration_ms, is_error"
+                    f" FROM action_log{where} ORDER BY id {order_sql} LIMIT :n"
                 ),
-                {"n": limit},
+                params,
             ).all()
         return [
             {
@@ -175,6 +313,103 @@ class AuditLog:
                 "action": r.action,
                 "target": r.target,
                 "detail": json.loads(r.detail),
+                "session_id": r.session_id or "",
+                "turn": r.turn,
+                "step": r.step,
+                "call_id": r.call_id or "",
+                "tool_name": r.tool_name or "",
+                "duration_ms": r.duration_ms,
+                "is_error": bool(r.is_error),
+            }
+            for r in rows
+        ]
+
+    def list_actors(self) -> list[str]:
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                text("SELECT DISTINCT actor FROM action_log ORDER BY actor")
+            ).all()
+        return [r.actor for r in rows if r.actor]
+
+    def list_sessions(self, actor: str = "", limit: int = 60, q: str = "") -> list:
+        """按会话聚合轨迹概要（标题、轮次、工具调用数、Token、总耗时、错误数），供运营台下钻回放。"""
+        limit = max(1, min(int(limit), 200))
+        clauses = ["session_id <> ''"]
+        params: dict = {"n": limit}
+        if actor:
+            clauses.append("actor = :actor")
+            params["actor"] = actor
+        if q:
+            clauses.append(
+                "session_id IN (SELECT DISTINCT session_id FROM action_log"
+                " WHERE session_id <> '' AND (target LIKE :q OR detail LIKE :q"
+                " OR tool_name LIKE :q OR actor LIKE :q OR session_id LIKE :q))"
+            )
+            params["q"] = f"%{q}%"
+        where = " WHERE " + " AND ".join(clauses)
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT session_id, MAX(actor) AS actor,"
+                    " MIN(at) AS started_at, MAX(at) AS last_at,"
+                    " COUNT(*) AS event_count,"
+                    " SUM(CASE WHEN is_error = 1 THEN 1 ELSE 0 END) AS error_count,"
+                    " COUNT(DISTINCT CASE WHEN action IN ('command','file_write','file_read',"
+                    "   'fetch_url','browser_url','mcp_call','ptc_call','tool_call')"
+                    "   THEN CASE WHEN call_id <> '' THEN call_id ELSE CAST(id AS TEXT) END"
+                    "   ELSE NULL END) AS tool_count,"
+                    " SUM(CASE WHEN action = 'turn_end'"
+                    "   THEN COALESCE(duration_ms, 0) ELSE 0 END) AS turn_duration_ms,"
+                    " MAX(COALESCE(turn, 0)) AS max_turn"
+                    f" FROM action_log{where}"
+                    " GROUP BY session_id"
+                    " ORDER BY MAX(id) DESC LIMIT :n"
+                ),
+                params,
+            ).all()
+            sids = [r.session_id for r in rows]
+            titles: dict[str, str] = {}
+            models: dict[str, str] = {}
+            tokens: dict[str, int] = {}
+            if sids:
+                ph = ", ".join(f":s_{i}" for i in range(len(sids)))
+                sp = {f"s_{i}": s for i, s in enumerate(sids)}
+                for mr in conn.execute(
+                    text(
+                        "SELECT session_id, action, target, tool_name, detail"
+                        f" FROM action_log WHERE session_id IN ({ph})"
+                        " AND action IN ('user_input', 'assistant_step', 'turn_end')"
+                        " ORDER BY id ASC"
+                    ),
+                    sp,
+                ):
+                    sid = mr.session_id
+                    if mr.action == "user_input" and sid not in titles and mr.target:
+                        titles[sid] = mr.target
+                    if mr.tool_name and sid not in models:
+                        models[sid] = mr.tool_name
+                    if mr.action == "turn_end":
+                        try:
+                            d = json.loads(mr.detail or "{}")
+                            tokens[sid] = tokens.get(sid, 0) + int(d.get("tokens") or 0)
+                            if d.get("model") and sid not in models:
+                                models[sid] = str(d["model"])
+                        except Exception:
+                            pass
+        return [
+            {
+                "session_id": r.session_id,
+                "actor": r.actor,
+                "title": titles.get(r.session_id, ""),
+                "model": models.get(r.session_id, ""),
+                "started_at": r.started_at,
+                "last_at": r.last_at,
+                "event_count": int(r.event_count or 0),
+                "tool_count": int(r.tool_count or 0),
+                "error_count": int(r.error_count or 0),
+                "max_turn": int(r.max_turn or 0),
+                "duration_ms": int(r.turn_duration_ms or 0),
+                "tokens": tokens.get(r.session_id, 0),
             }
             for r in rows
         ]
@@ -196,6 +431,10 @@ CONFIG_KEYS = {
     "model_pool": (
         "[]",
         "运营台加的池模型 JSON 数组（env LLM_MODELS 是基底，不可删）",
+    ),
+    "runtime_quotas": (
+        "{}",
+        "实例运行配额与回收策略 JSON（CPU/内存/PIDs/最大并发/空闲回收/浏览器闲置/启动超时/默认模型档）",
     ),
 }
 
@@ -340,11 +579,15 @@ class IscSyncStore:
     OPS = {
         "syncUser": "_sync_user",
         "syncBizOrganization": "_sync_bizorg",
-        "syncBizRole": "_sync_bizrole",
-        "syncBizRoleGroup": "_sync_bizrolegroup",
-        "syncBizOrgRole": "_sync_bizorgrole",
-        "syncBizRoleOfUser": "_sync_bizrole_of_user",
-        "syncBizOrgRoleOfUser": "_sync_bizorgrole_of_user",
+    }
+    # 以下 5 个角色同步操作为 ISC 可选托管；平台授权由 platform_user_roles 自管，
+    # 不落死表，SOAP/JSON 入口直接幂等回执成功以便真实 ISC 推送不断流。
+    IGNORED_OPS = {
+        "syncBizRole",
+        "syncBizRoleGroup",
+        "syncBizOrgRole",
+        "syncBizRoleOfUser",
+        "syncBizOrgRoleOfUser",
     }
 
     def __init__(self, engine):
@@ -381,6 +624,11 @@ class IscSyncStore:
         syncUser 里 IS_DELETED=1 的用户登录名收进 ``deleted``——
         调用方拿去踢会话；活跃用户收进 ``ensured``——调用方在 hub
         建档（ISC 是唯一账号权威，名录推了的人必须能登录）。"""
+        if op in self.IGNORED_OPS:
+            if isinstance(records, dict):
+                records = [records]
+            records = [r for r in (records or []) if isinstance(r, dict)]
+            return {op: len(records)}
         if op not in self.OPS:
             raise ValueError(f"未知同步操作: {op}")
         if isinstance(records, dict):
@@ -399,6 +647,30 @@ class IscSyncStore:
 
     # ---- 各 sync 操作：字段名照搬 WSDL ----
 
+    @staticmethod
+    def _org_ids(raw_val) -> list[str]:
+        """手册 syncUser.BIZORG_ID 为 0..n：兼容字符串、逗号分隔、或列表。"""
+        if isinstance(raw_val, list):
+            out = [str(x or "").strip()[:100] for x in raw_val if str(x or "").strip()]
+        else:
+            s = str(raw_val or "").strip()
+            out = [x.strip()[:100] for x in s.split(",") if x.strip()] if s else []
+        # 保序去重
+        seen = set()
+        uniq = []
+        for oid in out:
+            if oid not in seen:
+                seen.add(oid)
+                uniq.append(oid)
+        return uniq
+
+    @staticmethod
+    def _ext(rec: dict, key: str, n: int = 200) -> str:
+        val = rec.get(key)
+        if not val and isinstance(rec.get("EXTENDS"), dict):
+            val = rec["EXTENDS"].get(key)
+        return str(val or "").strip()[:n]
+
     def _sync_user(self, conn, records) -> int:
         n = 0
         for r in records:
@@ -408,33 +680,59 @@ class IscSyncStore:
             ud = self._s(r.get("UPDATE_DATE"), 40)
             if self._stale(conn, "isc_users", "user_id", uid, ud):
                 continue
+            # 先读旧行 login_name：真实 ISC 增量删除可能只传 USER_ID + IS_DELETED=1
+            old_row = conn.execute(
+                text("SELECT login_name FROM isc_users WHERE user_id=:u"),
+                {"u": uid},
+            ).first()
+            login = self._s(r.get("LOGIN_NAME"), 200) or (
+                (old_row.login_name or "") if old_row else ""
+            )
             conn.execute(
                 text("DELETE FROM isc_users WHERE user_id=:u"), {"u": uid}
             )
+            conn.execute(
+                text("DELETE FROM isc_user_orgs WHERE user_id=:u"), {"u": uid}
+            )
             if self._inactive(r):
-                login = self._s(r.get("LOGIN_NAME"), 200)
                 if login:
                     self._deleted_logins.append(login)
             else:
-                login = self._s(r.get("LOGIN_NAME"), 200)
                 if login:
                     self._ensured_logins.append(login)
+            org_ids = self._org_ids(r.get("BIZORG_ID"))
+            primary_org = org_ids[0] if org_ids else ""
             conn.execute(text(
                 "INSERT INTO isc_users (user_id, login_name, real_name,"
                 " user_status, bizorg_id, position_name,"
+                " position_code, duty, employ_no, base_org_id,"
+                " email, mobile, job,"
                 " is_deleted, update_date, raw)"
-                " VALUES (:a,:b,:c,:d,:e,:f,:g,:h,:i)"
+                " VALUES (:a,:b,:c,:d,:e,:f,:pc,:du,:em,:bo,:mail,:mob,:job,:g,:h,:i)"
             ), {
                 "a": uid,
-                "b": self._s(r.get("LOGIN_NAME"), 200),
+                "b": login,
                 "c": self._s(r.get("REAL_NAME"), 200),
                 "d": self._s(r.get("USER_STATUS"), 40),
-                "e": self._s(r.get("BIZORG_ID"), 100),
+                "e": primary_org,
                 "f": self._s(r.get("POSITION_NAME"), 200),
+                "pc": self._s(r.get("POSITION_CODE"), 40),
+                "du": self._s(r.get("DUTY"), 100),
+                "em": self._s(r.get("EMPLOY_NO"), 60),
+                "bo": self._ext(r, "BASE_ORG_ID", 100),
+                "mail": self._s(r.get("EMAIL"), 120),
+                "mob": self._s(r.get("MOBILE"), 60),
+                "job": self._s(r.get("JOB"), 120),
                 "g": 1 if self._deleted(r) else 0,
                 "h": ud,
                 "i": json.dumps(r, ensure_ascii=False),
             })
+            if not self._deleted(r):
+                for idx, oid in enumerate(org_ids):
+                    conn.execute(text(
+                        "INSERT INTO isc_user_orgs (user_id, bizorg_id, is_primary, update_date)"
+                        " VALUES (:u, :o, :p, :ud)"
+                    ), {"u": uid, "o": oid, "p": 1 if idx == 0 else 0, "ud": ud})
             n += 1
         return n
 
@@ -451,16 +749,32 @@ class IscSyncStore:
                 text("DELETE FROM isc_bizorgs WHERE bizorg_id=:o"),
                 {"o": oid},
             )
+            catlog = self._s(r.get("BIZORG_CATLOG"), 10)
+            if not catlog:
+                # 兜底：若对方未传 BIZORG_CATLOG，仅按无上级或单位编号推导
+                parent_id = self._s(r.get("PARENT_BIZORG_ID"), 100)
+                if self._s(r.get("BIZORG_CODE"), 60) or not parent_id:
+                    catlog = "1"
+                else:
+                    catlog = "2"
             conn.execute(text(
                 "INSERT INTO isc_bizorgs (bizorg_id, bizorg_name,"
                 " parent_bizorg_id, bizorg_type,"
+                " bizorg_code, short_name, bizorg_catlog,"
+                " sort_no, base_org_code, bizorg_desc,"
                 " is_deleted, update_date, raw)"
-                " VALUES (:a,:b,:c,:d,:e,:f,:g)"
+                " VALUES (:a,:b,:c,:d,:bc,:sn,:cat,:so,:boc,:desc,:e,:f,:g)"
             ), {
                 "a": oid,
                 "b": self._s(r.get("BIZORG_NAME"), 200),
                 "c": self._s(r.get("PARENT_BIZORG_ID"), 100),
                 "d": self._s(r.get("BIZORG_TYPE"), 80),
+                "bc": self._s(r.get("BIZORG_CODE"), 60),
+                "sn": self._s(r.get("SHORT_NAME"), 200),
+                "cat": catlog,
+                "so": self._s(r.get("SORT_NO"), 40),
+                "boc": self._s(r.get("BASE_ORG_CODE"), 120),
+                "desc": self._s(r.get("BIZORG_DESC"), 250),
                 "e": 1 if self._deleted(r) else 0,
                 "f": ud,
                 "g": json.dumps(r, ensure_ascii=False),
@@ -468,136 +782,150 @@ class IscSyncStore:
             n += 1
         return n
 
-    def _sync_bizrole(self, conn, records) -> int:
-        n = 0
-        for r in records:
-            rid = self._s(r.get("BIZROLE_ID"), 100)
-            if not rid:
-                continue
-            ud = self._s(r.get("UPDATE_DATE"), 40)
-            if self._stale(conn, "isc_bizroles", "bizrole_id", rid, ud):
-                continue
-            conn.execute(
-                text("DELETE FROM isc_bizroles WHERE bizrole_id=:r"),
-                {"r": rid},
-            )
-            conn.execute(text(
-                "INSERT INTO isc_bizroles (bizrole_id, bizrole_name,"
-                " bizrolegroup_id, is_deleted, update_date, raw)"
-                " VALUES (:a,:b,:c,:d,:e,:f)"
-            ), {
-                "a": rid,
-                "b": self._s(r.get("BIZROLE_NAME"), 200),
-                "c": self._s(r.get("BIZROLEGROUP_ID"), 100),
-                "d": 1 if self._deleted(r) else 0,
-                "e": ud,
-                "f": json.dumps(r, ensure_ascii=False),
-            })
-            n += 1
-        return n
 
-    def _sync_bizrolegroup(self, conn, records) -> int:
-        n = 0
-        for r in records:
-            gid = self._s(r.get("BIZROLEGROUP_ID"), 100)
-            if not gid:
-                continue
-            conn.execute(
-                text("DELETE FROM isc_bizrolegroups"
-                     " WHERE bizrolegroup_id=:g"),
-                {"g": gid},
-            )
-            conn.execute(text(
-                "INSERT INTO isc_bizrolegroups (bizrolegroup_id,"
-                " bizrolegroup_name, is_deleted, update_date, raw)"
-                " VALUES (:a,:b,:c,:d,:e)"
-            ), {
-                "a": gid,
-                "b": self._s(r.get("BIZROLEGROUP_NAME"), 200),
-                "c": 1 if self._deleted(r) else 0,
-                "d": self._s(r.get("UPDATE_DATE"), 40),
-                "e": json.dumps(r, ensure_ascii=False),
-            })
-            n += 1
-        return n
+def directory_snapshot(engine) -> dict:
+    """从 isc_bizorgs / isc_users / isc_user_orgs 构建标准多公司组织与人员名录投影。
 
-    def _sync_bizorgrole(self, conn, records) -> int:
-        n = 0
-        for r in records:
-            rid = self._s(r.get("BIZORGROLE_ID"), 100)
-            if not rid:
-                continue
-            ud = self._s(r.get("UPDATE_DATE"), 40)
-            if self._stale(conn, "isc_bizorgroles", "bizorgrole_id", rid, ud):
-                continue
-            conn.execute(
-                text("DELETE FROM isc_bizorgroles WHERE bizorgrole_id=:r"),
-                {"r": rid},
-            )
-            conn.execute(text(
-                "INSERT INTO isc_bizorgroles (bizorgrole_id,"
-                " bizorgrole_name, bizrole_id, bizorg_id,"
-                " is_deleted, update_date, raw)"
-                " VALUES (:a,:b,:c,:d,:e,:f,:g)"
-            ), {
-                "a": rid,
-                "b": self._s(r.get("BIZORGROLE_NAME"), 200),
-                "c": self._s(r.get("BIZROLE_ID"), 100),
-                "d": self._s(r.get("BIZORG_ID"), 100),
-                "e": 1 if self._deleted(r) else 0,
-                "f": ud,
-                "g": json.dumps(r, ensure_ascii=False),
-            })
-            n += 1
-        return n
-
-    def _sync_bizrole_of_user(self, conn, records) -> int:
-        """{USER_ID, BIZROLE_ID} 授权对。按用户全量语义：先清该用户再插。"""
-        by_user = {}
-        for r in records:
-            uid = self._s(r.get("USER_ID"), 100)
-            rid = self._s(r.get("BIZROLE_ID"), 100)
-            if uid:
-                by_user.setdefault(uid, set()).add(rid)
-        for uid, rids in by_user.items():
-            conn.execute(
-                text("DELETE FROM isc_user_bizroles WHERE user_id=:u"),
-                {"u": uid},
-            )
-            for rid in sorted(rids):
-                conn.execute(text(
-                    "INSERT INTO isc_user_bizroles (user_id, bizrole_id)"
-                    " VALUES (:u,:r)"
-                ), {"u": uid, "r": rid})
-        return sum(len(v) for v in by_user.values())
-
-    def _sync_bizorgrole_of_user(self, conn, records) -> int:
-        """{USER_ID, OrgRoleOfUserList:[{BIZORGROLE_ID,BIZORG_ID}]}。
-        按用户全量：先清该用户再插。"""
-        n = 0
-        for r in records:
-            uid = self._s(r.get("USER_ID"), 100)
-            if not uid:
-                continue
-            conn.execute(
-                text("DELETE FROM isc_user_bizorgroles WHERE user_id=:u"),
-                {"u": uid},
-            )
-            for item in r.get("OrgRoleOfUserList") or []:
-                rid = self._s(item.get("BIZORGROLE_ID"), 100)
-                if not rid:
+    - 组织按 BIZORG_CATLOG='1' 判定单位（公司边界），'2' 为部门/班组；
+    - 同一 LOGIN_NAME 若存在历史删除记录，按 update_date 取最新有效行；
+    - 返回 companies / orgs / users，供 /api/idp/directory（场景消费）与 /api/admin/users 共用。
+    """
+    orgs_map: dict[str, dict] = {}
+    user_orgs_map: dict[str, list[str]] = {}
+    latest_users: dict[str, dict] = {}
+    try:
+        with engine.connect() as conn:
+            for r in conn.execute(text(
+                "SELECT bizorg_id, bizorg_name, parent_bizorg_id, bizorg_type,"
+                " bizorg_code, short_name, bizorg_catlog, sort_no,"
+                " base_org_code, bizorg_desc, is_deleted"
+                " FROM isc_bizorgs"
+            )):
+                orgs_map[r.bizorg_id] = {
+                    "bizorg_id": r.bizorg_id,
+                    "bizorg_name": r.bizorg_name or "",
+                    "short_name": r.short_name or "",
+                    "parent_bizorg_id": r.parent_bizorg_id or "",
+                    "bizorg_catlog": r.bizorg_catlog or "",
+                    "bizorg_type": r.bizorg_type or "",
+                    "bizorg_code": r.bizorg_code or "",
+                    "sort_no": r.sort_no or "",
+                    "base_org_code": r.base_org_code or "",
+                    "bizorg_desc": r.bizorg_desc or "",
+                    "is_deleted": int(r.is_deleted or 0),
+                }
+            for r in conn.execute(text(
+                "SELECT user_id, bizorg_id, is_primary FROM isc_user_orgs"
+                " ORDER BY is_primary DESC, bizorg_id ASC"
+            )):
+                user_orgs_map.setdefault(r.user_id, []).append(r.bizorg_id)
+            for r in conn.execute(text(
+                "SELECT user_id, login_name, real_name, user_status, bizorg_id,"
+                " position_name, position_code, duty, employ_no, base_org_id,"
+                " email, mobile, job, is_deleted, update_date"
+                " FROM isc_users ORDER BY update_date ASC, is_deleted DESC"
+            )):
+                ln = (r.login_name or "").strip()
+                if not ln:
                     continue
-                conn.execute(text(
-                    "INSERT INTO isc_user_bizorgroles"
-                    " (user_id, bizorgrole_id, bizorg_id)"
-                    " VALUES (:u,:r,:o)"
-                ), {
-                    "u": uid,
-                    "r": rid,
-                    "o": self._s(item.get("BIZORG_ID"), 100),
-                })
-                n += 1
-        return n
+                st = str(r.user_status or "").strip().lower()
+                inactive = (int(r.is_deleted or 0) == 1) or st in (
+                    "0", "2", "disabled", "inactive", "停用", "冻结"
+                )
+                oids = user_orgs_map.get(r.user_id) or (
+                    [r.bizorg_id] if r.bizorg_id else []
+                )
+                latest_users[ln] = {
+                    "user_id": r.user_id,
+                    "username": ln,
+                    "real_name": r.real_name or "",
+                    "user_status": r.user_status or "1",
+                    "enabled": not inactive,
+                    "is_deleted": int(r.is_deleted or 0),
+                    "bizorg_id": r.bizorg_id or (oids[0] if oids else ""),
+                    "bizorg_ids": oids,
+                    "position_name": r.position_name or "",
+                    "position_code": r.position_code or "",
+                    "duty": r.duty or "",
+                    "employ_no": r.employ_no or "",
+                    "base_org_id": r.base_org_id or "",
+                    "email": r.email or "",
+                    "mobile": r.mobile or "",
+                    "job": r.job or "",
+                }
+    except Exception:
+        return {"companies": [], "orgs": [], "users": []}
+
+    def _company_of(oid: str) -> tuple[str, str]:
+        cur, seen = oid, set()
+        fallback = ("", "")
+        while cur and cur not in seen and cur in orgs_map:
+            seen.add(cur)
+            o = orgs_map[cur]
+            if o["is_deleted"]:
+                break
+            fallback = (o["bizorg_id"], o["bizorg_name"])
+            if o["bizorg_catlog"] == "1":
+                return (o["bizorg_id"], o["bizorg_name"])
+            cur = o["parent_bizorg_id"]
+        return fallback
+
+    def _org_path(oid: str) -> str:
+        names, seen, cur = [], set(), oid
+        while cur and cur not in seen and cur in orgs_map:
+            seen.add(cur)
+            o = orgs_map[cur]
+            if o["is_deleted"]:
+                break
+            names.append(o["bizorg_name"])
+            cur = o["parent_bizorg_id"]
+        names.reverse()
+        return "/".join(names)
+
+    def _sort_key(o: dict):
+        sn = o.get("sort_no") or ""
+        try:
+            return (0, int(sn), o.get("bizorg_name") or "")
+        except ValueError:
+            return (1, sn, o.get("bizorg_name") or "")
+
+    active_orgs = []
+    companies = []
+    for o in sorted(orgs_map.values(), key=_sort_key):
+        if o["is_deleted"]:
+            continue
+        cid, cname = _company_of(o["bizorg_id"])
+        item = {
+            **o,
+            "company_id": cid,
+            "company_name": cname,
+            "path": _org_path(o["bizorg_id"]),
+        }
+        active_orgs.append(item)
+        if o["bizorg_catlog"] == "1":
+            companies.append({
+                "company_id": o["bizorg_id"],
+                "company_code": o["bizorg_code"],
+                "company_name": o["bizorg_name"],
+                "short_name": o["short_name"],
+                "sort_no": o["sort_no"],
+            })
+
+    users_out = []
+    for ln in sorted(latest_users.keys()):
+        u = latest_users[ln]
+        if u["is_deleted"]:
+            continue
+        cid, cname = _company_of(u["bizorg_id"])
+        paths = [_org_path(x) for x in u["bizorg_ids"] if _org_path(x)]
+        users_out.append({
+            **u,
+            "company_id": cid,
+            "company_name": cname,
+            "dept_path": paths[0] if paths else "",
+            "dept_paths": paths,
+        })
+    return {"companies": companies, "orgs": active_orgs, "users": users_out}
 
 
 # ---- 服务接入注册 ----
@@ -710,164 +1038,6 @@ class ServiceStore:
         return bool(n)
 
 
-# ---- agent 任务调度：定时任务 + webhook 触发，共用跑记 ----
-# 借鉴社区多租户方案（dsh-admin）：任务落库，平台调度器按需拉实例、
-# 经 hub guardian 在实例里跑 headless dsh。webhook 是"触发即跑"的
-# 一次性任务，令牌只创建时给一次，库里存 SHA-256。
-
-
-class TaskStore:
-    def __init__(self, engine):
-        self.engine = engine
-
-    def ensure(self) -> None:
-        with self.engine.begin() as conn:
-            conn.execute(text(
-                "CREATE TABLE IF NOT EXISTS agent_tasks ("
-                " id INTEGER PRIMARY KEY,"
-                " username TEXT NOT NULL,"
-                " kind TEXT NOT NULL,"          # interval|daily|once
-                " spec TEXT NOT NULL DEFAULT '',"  # interval:分钟数 daily:HH:MM
-                " prompt TEXT NOT NULL,"
-                " enabled INTEGER NOT NULL DEFAULT 1,"
-                " next_run_at TEXT NOT NULL,"
-                " last_run_at TEXT NOT NULL DEFAULT '',"
-                " created_by TEXT NOT NULL DEFAULT '',"
-                " created_at TEXT NOT NULL DEFAULT '')"))
-            conn.execute(text(
-                "CREATE TABLE IF NOT EXISTS agent_task_runs ("
-                " id INTEGER PRIMARY KEY,"
-                " task_id INTEGER NOT NULL DEFAULT 0,"
-                " username TEXT NOT NULL,"
-                " started_at TEXT NOT NULL,"
-                " finished_at TEXT NOT NULL DEFAULT '',"
-                " status TEXT NOT NULL DEFAULT '',"
-                " output_tail TEXT NOT NULL DEFAULT '')"))
-            conn.execute(text(
-                "CREATE TABLE IF NOT EXISTS webhook_hooks ("
-                " id INTEGER PRIMARY KEY,"
-                " name TEXT NOT NULL,"
-                " username TEXT NOT NULL,"
-                " token_hash TEXT NOT NULL UNIQUE,"
-                " prompt TEXT NOT NULL,"
-                " created_by TEXT NOT NULL DEFAULT '',"
-                " created_at TEXT NOT NULL DEFAULT '')"))
-
-    @staticmethod
-    def next_run(kind: str, spec: str, now: datetime) -> str:
-        if kind == "interval":
-            mins = max(1, int(spec or 60))
-            return (now + timedelta(minutes=mins)).isoformat()
-        if kind == "daily":
-            hh, mm = (spec or "09:00").split(":")[:2]
-            nxt = now.replace(hour=int(hh), minute=int(mm),
-                              second=0, microsecond=0)
-            if nxt <= now:
-                nxt += timedelta(days=1)
-            return nxt.isoformat()
-        return now.isoformat()  # once：立即
-
-    def create(self, actor: str, username: str, kind: str, spec: str,
-               prompt: str, enabled: bool = True) -> dict:
-        if kind not in ("interval", "daily", "once"):
-            raise ValueError("bad kind")
-        if not username or not prompt:
-            raise ValueError("username/prompt required")
-        if kind != "once":
-            self.next_run(kind, spec, datetime.now(timezone.utc))  # 校验 spec
-        now = datetime.now(timezone.utc)
-        with self.engine.begin() as conn:
-            conn.execute(text(
-                "INSERT INTO agent_tasks (username, kind, spec, prompt,"
-                " enabled, next_run_at, created_by, created_at)"
-                " VALUES (:u,:k,:sp,:p,:e,:n,:by,:at)"),
-                {"u": username, "k": kind, "sp": spec, "p": prompt,
-                 "e": 1 if enabled else 0,
-                 "n": self.next_run(kind, spec, now), "by": actor,
-                 "at": now.isoformat()})
-            row = conn.execute(text(
-                "SELECT * FROM agent_tasks ORDER BY id DESC LIMIT 1")).first()
-        return dict(row._mapping)
-
-    def list(self, username: str = "") -> list:
-        q = "SELECT * FROM agent_tasks"
-        args = {}
-        if username:
-            q += " WHERE username=:u"
-            args["u"] = username
-        with self.engine.connect() as conn:
-            return [dict(r._mapping) for r in
-                    conn.execute(text(q + " ORDER BY id DESC"), args).all()]
-
-    def due(self, now_iso: str) -> list:
-        with self.engine.connect() as conn:
-            return [dict(r._mapping) for r in conn.execute(text(
-                "SELECT * FROM agent_tasks WHERE enabled=1"
-                " AND next_run_at<=:n ORDER BY next_run_at"),
-                {"n": now_iso}).all()]
-
-    def disable(self, task_id: int) -> bool:
-        with self.engine.begin() as conn:
-            return bool(conn.execute(text(
-                "UPDATE agent_tasks SET enabled=0 WHERE id=:i"),
-                {"i": task_id}).rowcount)
-
-    def after_run(self, task: dict, status: str, output: str,
-                  started: str) -> None:
-        now = datetime.now(timezone.utc)
-        nxt = (self.next_run(task["kind"], task["spec"], now)
-               if task["kind"] != "once" else "")
-        with self.engine.begin() as conn:
-            conn.execute(text(
-                "INSERT INTO agent_task_runs (task_id, username, started_at,"
-                " finished_at, status, output_tail)"
-                " VALUES (:t,:u,:s,:f,:st,:o)"),
-                {"t": task["id"], "u": task["username"], "s": started,
-                 "f": now.isoformat(), "st": status, "o": (output or "")[-2000:]})
-            if task["kind"] == "once":
-                conn.execute(text(
-                    "UPDATE agent_tasks SET enabled=0, last_run_at=:n"
-                    " WHERE id=:i"), {"n": now.isoformat(), "i": task["id"]})
-            else:
-                conn.execute(text(
-                    "UPDATE agent_tasks SET last_run_at=:n, next_run_at=:x"
-                    " WHERE id=:i"),
-                    {"n": now.isoformat(), "x": nxt, "i": task["id"]})
-
-    def recent_runs(self, limit: int = 50) -> list:
-        with self.engine.connect() as conn:
-            return [dict(r._mapping) for r in conn.execute(text(
-                "SELECT * FROM agent_task_runs ORDER BY id DESC"
-                " LIMIT :n"), {"n": limit}).all()]
-
-    # --- webhook ---
-    def create_hook(self, actor: str, name: str, username: str,
-                    prompt: str) -> dict:
-        token = "dsh-hook-" + secrets.token_hex(24)
-        now = datetime.now(timezone.utc).isoformat()
-        with self.engine.begin() as conn:
-            conn.execute(text(
-                "INSERT INTO webhook_hooks (name, username, token_hash,"
-                " prompt, created_by, created_at)"
-                " VALUES (:n,:u,:h,:p,:by,:at)"),
-                {"n": name, "u": username,
-                 "h": hashlib.sha256(token.encode()).hexdigest(),
-                 "p": prompt, "by": actor, "at": now})
-        return {"name": name, "username": username, "token": token}
-
-    def hook_by_token(self, token: str) -> dict | None:
-        with self.engine.connect() as conn:
-            r = conn.execute(text(
-                "SELECT * FROM webhook_hooks WHERE token_hash=:h"),
-                {"h": hashlib.sha256(token.encode()).hexdigest()}).first()
-        return dict(r._mapping) if r else None
-
-    def list_hooks(self) -> list:
-        with self.engine.connect() as conn:
-            return [dict(r._mapping) for r in conn.execute(text(
-                "SELECT id, name, username, created_by, created_at"
-                " FROM webhook_hooks ORDER BY id")).all()]
-
 class MarketInstallStore:
     """工具箱目录与安装声明（2026-11-23 拍板，docs/adr/0001）。
 
@@ -929,6 +1099,7 @@ class MarketInstallStore:
         if kind not in self.KINDS:
             raise ValueError("bad kind")
         now = datetime.now(timezone.utc).isoformat()
+        payload = json.dumps(spec or {}, ensure_ascii=False)
         with self.engine.begin() as conn:
             conn.execute(text(
                 "INSERT INTO market_installs (username, kind, item, spec,"
@@ -936,8 +1107,12 @@ class MarketInstallStore:
                 " ON CONFLICT(username, kind, item)"
                 " DO UPDATE SET spec=:s, created_by=:by, created_at=:at"),
                 {"u": self.CATALOG, "k": kind, "i": item,
-                 "s": json.dumps(spec or {}, ensure_ascii=False),
-                 "by": actor, "at": now})
+                 "s": payload, "by": actor, "at": now})
+            # 同步刷新已声明安装该包的用户版本规格（不新增任何未声明用户）
+            conn.execute(text(
+                "UPDATE market_installs SET spec=:s"
+                " WHERE kind=:k AND item=:i AND username<>:u"),
+                {"s": payload, "k": kind, "i": item, "u": self.CATALOG})
 
     def unpublish(self, kind: str, item: str) -> None:
         """下架=彻底回收：目录行 + 该包全体用户的声明行一起清。"""

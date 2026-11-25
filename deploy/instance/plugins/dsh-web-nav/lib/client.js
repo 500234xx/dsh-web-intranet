@@ -1,33 +1,284 @@
-// 账户与入口：原生账号体系插件在内网版禁用，这里用原生槽位补上同一位置
-// 的内容——settings.section 是设置弹窗里的「账户」页（含身份信息、重启实例、
-// 退出登录、兼任管理员进入运营台入口），settings.launcher 是左侧栏底部身份片。
+// 个人身份、品牌槽位与精简设置壳层：一对一顶替上游 ui-settings-account 与 ui-settings-general。
+// 1. 左侧栏左上角品牌位（sidebar.brand.name）与底部身份片（settings.launcher）：
+//    品牌位原生渲染产品名（零 DOM 篡改闪烁）；底部身份片响应 wide 布尔值——
+//    展开态显示「彩色首字头像 + 真实姓名」，52px 窄图标栏仅居中显示 28px 圆形头像（零文字截断）；
+// 2. 设置弹窗壳层（sidebar.settings）：去除容器内无效的「打开配置文件」按钮、
+//    去除「显示代码工作视图」与候选版本号，仅保留清晰的「账户」+「通用设置」双栏；
+// 3. 「通用设置」按 Web 网页形态精准筛选 6 项真实用户偏好（外观、字号大小、语言、
+//    工作步骤展示、繁忙时的发送行为、快捷键），剔除桌面端遗留的「网页链接默认打开方式」
+//    （自动固定为浏览器新标签页打开）及底层沙箱「权限」「性能与用量」调试项。
 window.__ModuleLoader__.load({
     id: 'dsh-web-nav',
     factory: (require) => {
         var module = { exports: {} };
         var exports = module.exports;
         const React = require('react');
-        const { jsx, jsxs } = require('react/jsx-runtime');
+        const ReactDOM = require('react-dom');
+        const { jsx, jsxs, Fragment } = require('react/jsx-runtime');
+        const P = require('@deepseek-ai/dsh-client-ui-primitives');
+        const Store = require('@deepseek-ai/dsh-client-store');
+        const Slots = require('@deepseek-ai/dsh-client-ui-slots');
 
-        const NS = 'dsh-web-nav';
+        const NS_NAV = 'dsh-web-nav';
+        const NS_SETTINGS = 'settings';
         const PBASE = '/services/platform';
 
+        const NAV_CSS = `
+.dsh-nav-launcher {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border: none;
+    border-radius: var(--dsw-radius-md, 10px);
+    background: transparent;
+    cursor: pointer;
+    padding: 0 10px;
+    height: 40px;
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    color: var(--dsw-alias-label-primary, #111B19);
+    font-family: inherit;
+    transition: background-color .14s ease;
+}
+.dsh-nav-launcher:hover {
+    background-color: var(--dsw-alias-interactive-bg-hover, rgba(0, 0, 0, 0.045));
+}
+.dsh-nav-launcher.rail {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    justify-content: center;
+    gap: 0;
+    flex: none;
+}
+.dsh-nav-avatar {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    flex: 0 0 auto;
+    color: #fff;
+    font-size: 12.5px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+    user-select: none;
+}
+.dsh-nav-launcher.rail .dsh-nav-avatar {
+    width: 28px;
+    height: 28px;
+}
+.dsh-nav-name {
+    font-size: 13.5px;
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+    flex: 1;
+    text-align: left;
+    color: var(--dsw-alias-label-primary, #182220);
+}
+.dsh-st-trigger-row {
+    position: relative;
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    margin: 4px 0;
+}
+.dsh-st-trigger-row.rail {
+    width: 36px;
+    margin: 8px auto 10px;
+    justify-content: center;
+}
+.dsh-st-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.dsh-st-mask {
+    position: absolute;
+    inset: var(--dsh-frame-chrome-top, 0px) 0 0;
+    background: var(--dsw-alias-bg-mask-1, rgba(0, 0, 0, 0.28));
+    backdrop-filter: var(--dsw-mask-blur, blur(2px));
+}
+.dsh-st-panel {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    grid-template-columns: 184px minmax(0, 1fr);
+    grid-template-rows: 56px minmax(0, 1fr);
+    grid-template-areas:
+        'title header'
+        'nav options';
+    width: 740px;
+    height: min(620px, calc(100vh - 56px));
+    max-width: calc(100vw - 40px);
+    border-radius: var(--dsw-radius-panel, 14px);
+    overflow: hidden;
+    background: var(--dsw-alias-bg-layer-2, #FFFFFF);
+    box-shadow: var(--dsw-elevation-prominent, 0 18px 48px rgba(0, 0, 0, 0.16));
+    border: 1px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.08));
+}
+.dsh-st-panel:focus { outline: none; }
+.dsh-st-nav-title {
+    grid-area: title;
+    display: flex;
+    align-items: center;
+    padding: 0 20px;
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--dsw-alias-label-primary, #111B19);
+    background: var(--dsw-alias-bg-layer-1, #F7F8FA);
+    border-right: 1px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.06));
+}
+.dsh-st-nav {
+    grid-area: nav;
+    padding: 6px 10px 16px;
+    overflow-y: auto;
+    background: var(--dsw-alias-bg-layer-1, #F7F8FA);
+    border-right: 1px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.06));
+}
+.dsh-st-nav-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.dsh-st-nav-btn {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    height: 36px;
+    padding: 0 12px;
+    border: none;
+    border-radius: var(--dsw-radius-md, 8px);
+    background: transparent;
+    color: var(--dsw-alias-label-secondary, #4E5E5B);
+    font-family: inherit;
+    font-size: 13.5px;
+    font-weight: 500;
+    cursor: pointer;
+    text-align: left;
+    transition: background-color .12s, color .12s;
+}
+.dsh-st-nav-btn:hover {
+    background: var(--dsw-alias-interactive-bg-hover, rgba(0, 0, 0, 0.04));
+    color: var(--dsw-alias-label-primary, #111B19);
+}
+.dsh-st-nav-btn.active {
+    background: var(--dsw-alias-interactive-bg-active, rgba(0, 107, 91, 0.09));
+    color: var(--sgcc-green, #006B5B);
+    font-weight: 600;
+}
+.dsh-st-header {
+    grid-area: header;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 20px 0 28px;
+    border-bottom: 0.5px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.07));
+}
+.dsh-st-sec-heading {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--dsw-alias-label-primary, #111B19);
+}
+.dsh-st-close {
+    width: 30px;
+    height: 30px;
+    border: none;
+    border-radius: var(--dsw-radius-md, 8px);
+    background: transparent;
+    color: var(--dsw-alias-label-secondary, #5A6966);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+.dsh-st-close:hover {
+    background: var(--dsw-alias-interactive-bg-hover, rgba(0, 0, 0, 0.05));
+    color: var(--dsw-alias-label-primary, #111B19);
+}
+.dsh-st-options {
+    grid-area: options;
+    overflow-y: auto;
+    padding: 18px 28px 28px;
+    min-width: 0;
+}
+.dsh-st-general {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+}
+/* 隐藏字号行右侧面向开发者的「正文字体/代码字体/终端字体」CSS 字体族展开箭头 */
+.dsh-st-item-group[data-general-item='font-size'] button[aria-controls] {
+    display: none !important;
+}
+/* 工作步骤展示仅保留第 1 行主模式选择，隐藏后续平级的「工作步骤收起时机」「收起后显示的回复」子项 */
+.dsh-st-item-group[data-general-item='transcript-view'] div:has(> [class*='_rowText']) ~ div:has(> [class*='_rowText']) {
+    display: none !important;
+}
+/* 消除最后一行底部分隔线 */
+.dsh-st-item-group:last-child > div:last-child,
+.dsh-st-item-group:last-child > div > div:last-child {
+    border-bottom: none !important;
+}
+@media (max-width: 720px) {
+    .dsh-st-panel {
+        grid-template-columns: 1fr;
+        grid-template-rows: auto auto minmax(0, 1fr);
+        grid-template-areas: 'header' 'nav' 'options';
+        width: calc(100vw - 24px);
+        height: calc(100vh - 32px);
+    }
+    .dsh-st-nav-title { display: none; }
+    .dsh-st-nav { border-right: none; border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(0,0,0,.07)); padding: 8px 14px; }
+    .dsh-st-nav-list { flex-direction: row; overflow-x: auto; }
+    .dsh-st-nav-btn { width: auto; white-space: nowrap; }
+}
+`;
+
+        function ensureNavStyle() {
+            if (typeof document === 'undefined' || document.getElementById('dsh-web-nav-css')) return;
+            const s = document.createElement('style');
+            s.id = 'dsh-web-nav-css';
+            s.textContent = NAV_CSS;
+            document.head.appendChild(s);
+        }
+
+        function expectedUrlUser() {
+            const m = location.pathname.match(/^\/user\/([^/]+)(?:\/|$)/);
+            return m ? decodeURIComponent(m[1]) : '';
+        }
+
         function warmPlatformSession() {
+            const expected = expectedUrlUser();
             if (!window.__dshPlatformWarm) {
                 window.__dshPlatformWarm = fetch(`${PBASE}/api/whoami`, {
                     credentials: 'same-origin',
                 })
-                    .then((r) => (r.ok ? true : null))
+                    .then((r) => (r.ok ? r.json() : null))
                     .catch(() => null)
-                    .then((ok) => {
-                        if (ok) return;
+                    .then((me) => {
+                        if (me && (!expected || me.username === expected)) {
+                            return me;
+                        }
+                        cachedMe = null;
                         return new Promise((resolve) => {
                             const f = document.createElement('iframe');
                             f.style.display = 'none';
                             const done = () => {
                                 setTimeout(() => {
                                     try { f.remove(); } catch {}
-                                    resolve();
+                                    resolve(null);
                                 }, 250);
                             };
                             f.onload = done;
@@ -51,18 +302,28 @@ window.__ModuleLoader__.load({
         let cachedMe = null;
 
         function useIdentity() {
-            const [state, setState] = React.useState({ me: cachedMe });
+            const expected = expectedUrlUser();
+            const validCached =
+                cachedMe && (!expected || cachedMe.username === expected)
+                    ? cachedMe
+                    : null;
+            const [state, setState] = React.useState({ me: validCached });
             React.useEffect(() => {
                 let off = false;
                 warmPlatformSession()
-                    .then(() =>
-                        fetch(`${PBASE}/api/whoami`, {
+                    .then((first) => {
+                        if (first && (!expected || first.username === expected)) {
+                            return first;
+                        }
+                        return fetch(`${PBASE}/api/whoami`, {
                             credentials: 'same-origin',
-                        }).then((r) => (r.ok ? r.json() : null)),
-                    )
+                        }).then((r) => (r.ok ? r.json() : null));
+                    })
                     .then((me) => {
-                        if (me) cachedMe = me;
-                        if (!off) setState({ me: me || cachedMe });
+                        if (me && (!expected || me.username === expected)) {
+                            cachedMe = me;
+                            if (!off) setState({ me });
+                        }
                     })
                     .catch(() => {});
                 return () => {
@@ -72,23 +333,51 @@ window.__ModuleLoader__.load({
             return state;
         }
 
+        function avatarColor(seed) {
+            const palettes = [
+                '#006B5B',
+                '#2563eb',
+                '#0d9488',
+                '#b45309',
+                '#7c3aed',
+                '#be185d',
+            ];
+            let hash = 0;
+            const s = String(seed || '');
+            for (let i = 0; i < s.length; i++) {
+                hash = (hash * 31 + s.charCodeAt(i)) | 0;
+            }
+            return palettes[Math.abs(hash) % palettes.length];
+        }
+
         function Row({ label, value }) {
             return jsxs('div', {
                 style: {
                     display: 'flex',
                     justifyContent: 'space-between',
                     alignItems: 'center',
+                    gap: 16,
                     padding: '12px 0',
                     borderBottom:
-                        '1px solid var(--dsh-border, rgba(0,0,0,.08))',
+                        '0.5px solid var(--dsw-alias-border-l2, rgba(0,0,0,.08))',
+                    fontSize: 13.5,
                 },
                 children: [
                     jsx('div', {
-                        style: { fontWeight: 500 },
+                        style: {
+                            color: 'var(--dsw-alias-label-secondary, #5A6966)',
+                            flexShrink: 0,
+                        },
                         children: label,
                     }),
                     jsx('div', {
-                        style: { opacity: 0.75 },
+                        style: {
+                            color: 'var(--dsw-alias-label-primary, #111B19)',
+                            fontWeight: 500,
+                            textAlign: 'right',
+                            minWidth: 0,
+                            overflowWrap: 'anywhere',
+                        },
                         children: value,
                     }),
                 ],
@@ -114,44 +403,137 @@ window.__ModuleLoader__.load({
                         spawnUrl = (b && b.spawn_url) || '';
                     }
                 } catch {}
-                const m = location.pathname.match(/^\/user\/([^/]+)\//);
+                const u = expectedUrlUser();
                 location.href =
-                    spawnUrl || (m ? `/hub/spawn/${m[1]}` : '/hub/home');
+                    spawnUrl || (u ? `/hub/spawn/${encodeURIComponent(u)}` : '/hub/home');
             };
 
+            const uname = (me && me.username) || expectedUrlUser() || '';
+            const dname = (me && me.display_name) || uname || '—';
+            const rawOrg = (me && (me.dept || me.company_name)) || '';
+            const orgLine = rawOrg.replace(/\s*\/\s*/g, ' / ');
+            const roleLine = Array.from(
+                new Set([me && me.position, me && me.duty].filter(Boolean)),
+            ).join(' · ');
+
             return jsxs('div', {
-                style: { maxWidth: 520 },
+                style: {
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 16,
+                },
                 children: [
-                    jsx(Row, {
-                        label: t('signedInAs'),
-                        value: me && me.username ? me.username : t('loading'),
-                    }),
-                    jsx(Row, {
-                        label: t('displayName'),
-                        value:
-                            me && me.display_name ? me.display_name : '—',
-                    }),
-                    me &&
-                        me.is_admin &&
-                        jsx(Row, {
-                            label: t('opsConsole'),
-                            value: jsx('a', {
-                                href: `${PBASE}/ops`,
-                                target: '_blank',
-                                rel: 'noopener noreferrer',
-                                style: {
-                                    color: 'var(--dsh-accent, #3c6ef0)',
-                                    textDecoration: 'none',
-                                    fontWeight: 500,
-                                },
-                                children: t('openOps'),
-                            }),
-                        }),
                     jsxs('div', {
                         style: {
-                            paddingTop: 24,
                             display: 'flex',
-                            gap: 12,
+                            alignItems: 'center',
+                            gap: 14,
+                            padding: '14px 16px',
+                            borderRadius: 10,
+                            background: 'var(--dsw-alias-bg-module-platform, #F6F8F8)',
+                            border: '1px solid var(--dsw-alias-border-l2, rgba(0,0,0,.06))',
+                        },
+                        children: [
+                            jsx('span', {
+                                className: 'dsh-nav-avatar',
+                                style: {
+                                    width: 42,
+                                    height: 42,
+                                    fontSize: 16,
+                                    background: avatarColor(uname),
+                                },
+                                children: dname ? dname[0].toUpperCase() : '?',
+                            }),
+                            jsxs('div', {
+                                style: { minWidth: 0, flex: 1 },
+                                children: [
+                                    jsxs('div', {
+                                        style: {
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: 8,
+                                            flexWrap: 'wrap',
+                                        },
+                                        children: [
+                                            jsx('span', {
+                                                style: {
+                                                    fontSize: 15,
+                                                    fontWeight: 600,
+                                                    color: 'var(--dsw-alias-label-primary, #111B19)',
+                                                },
+                                                children: dname,
+                                            }),
+                                            me &&
+                                                me.is_admin &&
+                                                jsx('span', {
+                                                    style: {
+                                                        fontSize: 11,
+                                                        fontWeight: 600,
+                                                        padding: '1px 7px',
+                                                        borderRadius: 999,
+                                                        background: 'rgba(0, 107, 91, 0.12)',
+                                                        color: 'var(--sgcc-green, #006B5B)',
+                                                    },
+                                                    children: '平台管理员',
+                                                }),
+                                        ],
+                                    }),
+                                    jsx('div', {
+                                        style: {
+                                            fontSize: 12.5,
+                                            color: 'var(--dsw-alias-label-tertiary, #64726F)',
+                                            marginTop: 2,
+                                        },
+                                        children: orgLine || uname,
+                                    }),
+                                ],
+                            }),
+                        ],
+                    }),
+                    jsxs('div', {
+                        children: [
+                            jsx(Row, {
+                                label: t('signedInAs'),
+                                value: uname || t('loading'),
+                            }),
+                            jsx(Row, {
+                                label: t('displayName'),
+                                value: dname,
+                            }),
+                            orgLine &&
+                                jsx(Row, {
+                                    label: t('orgDept'),
+                                    value: orgLine,
+                                }),
+                            roleLine &&
+                                jsx(Row, {
+                                    label: t('positionDuty'),
+                                    value: roleLine,
+                                }),
+                            me &&
+                                me.is_admin &&
+                                jsx(Row, {
+                                    label: t('opsConsole'),
+                                    value: jsx('a', {
+                                        href: `${PBASE}/ops`,
+                                        target: '_blank',
+                                        rel: 'noopener noreferrer',
+                                        style: {
+                                            color: 'var(--sgcc-green, #006B5B)',
+                                            textDecoration: 'none',
+                                            fontWeight: 600,
+                                            fontSize: 13,
+                                        },
+                                        children: t('openOps'),
+                                    }),
+                                }),
+                        ],
+                    }),
+                    jsxs('div', {
+                        style: {
+                            paddingTop: 4,
+                            display: 'flex',
+                            gap: 10,
                             flexWrap: 'wrap',
                             alignItems: 'center',
                         },
@@ -162,13 +544,16 @@ window.__ModuleLoader__.load({
                                 onClick: onRestart,
                                 'data-testid': 'restart-instance-btn',
                                 style: {
-                                    padding: '8px 18px',
+                                    height: 34,
+                                    padding: '0 15px',
                                     borderRadius: 8,
-                                    border: '1px solid var(--dsh-border, rgba(0,0,0,.18))',
-                                    background: 'transparent',
-                                    color: 'inherit',
+                                    border: '1px solid var(--dsw-alias-border-l2, #D5DFDC)',
+                                    background: 'var(--dsw-alias-bg-layer-2, #FFFFFF)',
+                                    color: 'var(--dsw-alias-label-primary, #243330)',
                                     cursor: 'pointer',
                                     fontSize: 13,
+                                    fontWeight: 500,
+                                    fontFamily: 'inherit',
                                 },
                                 children: restarting
                                     ? t('restarting')
@@ -177,14 +562,17 @@ window.__ModuleLoader__.load({
                             jsx('a', {
                                 href: '/hub/logout',
                                 style: {
-                                    display: 'inline-block',
-                                    padding: '8px 20px',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    height: 34,
+                                    padding: '0 16px',
                                     borderRadius: 8,
-                                    background:
-                                        'var(--dsh-danger-bg, rgba(220,60,60,.12))',
-                                    color: 'var(--dsh-danger, #c0392b)',
+                                    border: '1px solid rgba(220, 38, 38, 0.28)',
+                                    background: 'rgba(220, 38, 38, 0.08)',
+                                    color: '#DC2626',
                                     textDecoration: 'none',
                                     fontSize: 13,
+                                    fontWeight: 500,
                                 },
                                 children: t('logout'),
                             }),
@@ -194,82 +582,421 @@ window.__ModuleLoader__.load({
             });
         }
 
-        function AccountLauncher({ openSettings, t }) {
+        // Web 形态下保留的 6 项实用个人界面偏好（按清晰分组顺序排列）
+        const ALLOWED_GENERAL_ITEMS = [
+            'appearance',
+            'font-size',
+            'language',
+            'transcript-view',
+            'composer-enter',
+            'shortcuts',
+        ];
+
+        function GeneralSection({ renderSlot }) {
+            return jsx('div', {
+                className: 'dsh-st-general',
+                'data-testid': 'dsh-general-settings',
+                children: ALLOWED_GENERAL_ITEMS.map((id) =>
+                    jsx(
+                        'div',
+                        {
+                            className: 'dsh-st-item-group',
+                            'data-general-item': id,
+                            children: renderSlot(
+                                'settings.general.item',
+                                {},
+                                { only: id },
+                            ),
+                        },
+                        id,
+                    ),
+                ),
+            });
+        }
+
+        function AccountLauncher({ wide, settingsOpen, openSettings, t }) {
             const { me } = useIdentity();
-            const name = (me && me.username) || '';
+            const fallbackUser = expectedUrlUser();
+            const name = (me && me.username) || fallbackUser || '';
             const label = (me && me.display_name) || name || t('account');
-            const palettes = [
-                '#2563eb',
-                '#0d9488',
-                '#b45309',
-                '#7c3aed',
-                '#be185d',
-                '#374151',
-            ];
-            let hash = 0;
-            for (let i = 0; i < name.length; i++) {
-                hash = (hash * 31 + name.charCodeAt(i)) | 0;
-            }
-            const bg = palettes[Math.abs(hash) % palettes.length];
-            return jsxs('button', {
+            const bg = avatarColor(name);
+            const isWide = wide !== false;
+            const tipText =
+                me && me.dept
+                    ? `${label}（${name} · ${me.dept}）`
+                    : name && label !== name
+                      ? `${label}（${name}）`
+                      : label;
+
+            const btn = jsxs('button', {
                 type: 'button',
+                className: `dsh-nav-launcher${isWide ? '' : ' rail'}`,
+                'data-testid': 'account-launcher-btn',
                 onClick: () =>
                     openSettings ? openSettings('account') : undefined,
-                'aria-label': t('account'),
-                title: name || t('account'),
-                style: {
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 7,
-                    border: 'none',
-                    borderRadius: 10,
-                    background: 'transparent',
-                    cursor: 'pointer',
-                    padding: '4px 6px',
-                    maxWidth: 150,
-                },
+                'aria-label': label,
+                title: isWide ? tipText : undefined,
                 children: [
                     jsx('span', {
                         'aria-hidden': 'true',
+                        className: 'dsh-nav-avatar',
                         style: {
-                            width: 26,
-                            height: 26,
-                            borderRadius: '50%',
-                            flex: '0 0 auto',
                             background: name
                                 ? bg
-                                : 'var(--dsh-border, rgba(0,0,0,.15))',
-                            color: '#fff',
-                            fontSize: 13,
-                            fontWeight: 600,
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
+                                : 'var(--dsw-alias-border-l2, rgba(0,0,0,.2))',
                         },
                         children: label ? label[0].toUpperCase() : '?',
                     }),
-                    jsx('span', {
-                        style: {
-                            fontSize: 13,
-                            maxWidth: 96,
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                            opacity: 0.85,
-                        },
-                        children: label,
+                    isWide &&
+                        jsx('span', {
+                            className: 'dsh-nav-name',
+                            children: label,
+                        }),
+                ],
+            });
+
+            if (!isWide && P.Tooltip) {
+                return jsx(P.Tooltip, {
+                    disabled: Boolean(settingsOpen),
+                    label: tipText,
+                    side: 'right',
+                    children: btn,
+                });
+            }
+            return btn;
+        }
+
+        function navIcon(id) {
+            if (id === 'account' && P.IconUserOutlineMedium) {
+                return jsx(P.IconUserOutlineMedium, { size: 16 });
+            }
+            if (P.IconSettingsOutlineMedium) {
+                return jsx(P.IconSettingsOutlineMedium, { size: 16 });
+            }
+            return null;
+        }
+
+        function createSettingsShellStore() {
+            return Store.defineStore({
+                init: () => ({ open: false, activeId: undefined }),
+                actions: {
+                    open: (d) => {
+                        d.open = true;
+                    },
+                    close: (d) => {
+                        d.open = false;
+                        d.activeId = undefined;
+                    },
+                    select: (d, id) => {
+                        d.activeId = id;
+                    },
+                    openSection: (d, id) => {
+                        d.activeId = id;
+                        d.open = true;
+                    },
+                },
+            });
+        }
+
+        function SettingsPanel({ rows, renderSlot, activeId, onSelect, onClose, t }) {
+            const activeRow = rows.find((r) => r.id === activeId) || rows[0];
+            const active = activeRow ? activeRow.id : undefined;
+            const titleId = React.useId();
+            const panelRef = React.useRef(null);
+            if (P.useModalLayer) {
+                P.useModalLayer(panelRef, true, onClose);
+            }
+
+            return ReactDOM.createPortal(
+                jsxs('div', {
+                    className: 'dsh-st-overlay',
+                    role: 'presentation',
+                    children: [
+                        jsx('div', {
+                            className: 'dsh-st-mask',
+                            'aria-hidden': 'true',
+                            onClick: onClose,
+                        }),
+                        jsxs('div', {
+                            ref: panelRef,
+                            tabIndex: -1,
+                            'data-shortcut-modal': 'settings',
+                            'data-testid': 'dsh-settings-modal',
+                            className: 'dsh-st-panel',
+                            role: 'dialog',
+                            'aria-modal': 'true',
+                            'aria-labelledby': titleId,
+                            children: [
+                                jsx('div', {
+                                    className: 'dsh-st-nav-title',
+                                    id: titleId,
+                                    children: t('title'),
+                                }),
+                                jsx('nav', {
+                                    className: 'dsh-st-nav',
+                                    children: jsx('div', {
+                                        className: 'dsh-st-nav-list',
+                                        children: rows.map((row) =>
+                                            jsxs(
+                                                'button',
+                                                {
+                                                    type: 'button',
+                                                    className: `dsh-st-nav-btn${row.id === active ? ' active' : ''}`,
+                                                    'data-testid': `settings-nav-${row.id}`,
+                                                    'aria-current':
+                                                        row.id === active ? 'true' : undefined,
+                                                    onClick: () => onSelect(row.id),
+                                                    children: [
+                                                        jsx('span', {
+                                                            'aria-hidden': 'true',
+                                                            style: {
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                            },
+                                                            children: renderSlot(
+                                                                'settings.section.icon',
+                                                                {
+                                                                    size: 16,
+                                                                    active: row.id === active,
+                                                                },
+                                                                {
+                                                                    only: row.id,
+                                                                    fallback: navIcon(row.id),
+                                                                },
+                                                            ),
+                                                        }),
+                                                        jsx('span', { children: row.label }),
+                                                    ],
+                                                },
+                                                row.id,
+                                            ),
+                                        ),
+                                    }),
+                                }),
+                                jsxs('div', {
+                                    className: 'dsh-st-header',
+                                    children: [
+                                        jsx('span', {
+                                            className: 'dsh-st-sec-heading',
+                                            children: activeRow ? activeRow.label : t('title'),
+                                        }),
+                                        jsx('button', {
+                                            type: 'button',
+                                            className: 'dsh-st-close',
+                                            'aria-label': t('close'),
+                                            onClick: onClose,
+                                            children: P.IconCloseOutlineRegular
+                                                ? jsx(P.IconCloseOutlineRegular, { size: 15 })
+                                                : '×',
+                                        }),
+                                    ],
+                                }),
+                                jsx('div', {
+                                    className: 'dsh-st-options',
+                                    children:
+                                        active !== undefined &&
+                                        renderSlot(
+                                            'settings.section',
+                                            { close: onClose },
+                                            { only: active },
+                                        ),
+                                }),
+                            ],
+                        }),
+                    ],
+                }),
+                document.body,
+            );
+        }
+
+        function SettingsRoot(props) {
+            const {
+                wide,
+                renderSlot,
+                useSections,
+                useConnectionState,
+                reconnect,
+                useStore,
+                actions,
+                t,
+            } = props;
+            const open = useStore((s) => s.open);
+            const activeId = useStore((s) => s.activeId);
+            const rows = useSections((v) => v);
+            const connectionState = useConnectionState((v) => v);
+
+            let connectionIndicator;
+            if (connectionState === 'connecting') connectionIndicator = 'connecting';
+            else if (connectionState === 'disconnected') connectionIndicator = 'disconnected';
+
+            return jsxs(Fragment, {
+                children: [
+                    jsxs('div', {
+                        className: `dsh-st-trigger-row${wide ? '' : ' rail'}`,
+                        children: [
+                            renderSlot('settings.launcher', {
+                                wide,
+                                settingsOpen: open,
+                                openSettings: (sectionId) => {
+                                    if (sectionId === undefined) actions.open();
+                                    else actions.openSection(sectionId);
+                                },
+                                openOnboarding: () => {},
+                            }),
+                            wide &&
+                                connectionIndicator &&
+                                P.ConnectionIndicator &&
+                                jsx(P.ConnectionIndicator, {
+                                    state: connectionIndicator,
+                                    disconnectedLabel: t('connection.error'),
+                                    connectingLabel: t('connection.connecting'),
+                                    recoveredLabel: t('connection.connected'),
+                                    reconnectActionLabel: t('connection.reconnect'),
+                                    restartActionLabel: t('connection.restart'),
+                                    onReconnect: reconnect,
+                                }),
+                        ],
                     }),
+                    open &&
+                        jsx(SettingsPanel, {
+                            rows,
+                            renderSlot,
+                            activeId,
+                            onSelect: actions.select,
+                            onClose: actions.close,
+                            t,
+                        }),
                 ],
             });
         }
 
-        exports.inject = ['slots', 'locale'];
+        exports.inject = {
+            slots: { required: true },
+            locale: { required: true },
+            configForms: { required: false },
+            connection: { required: false },
+            shortcuts: { required: false },
+            remoteAccess: { required: false },
+            layout: { required: false },
+            uiWorkspace: { required: false },
+            workspaces: { required: false },
+        };
+
+        function BrandName() {
+            const title =
+                (typeof window !== 'undefined' && window.__DSH_PRODUCT_NAME__) ||
+                '信通千问';
+            return jsx('span', {
+                className: 'sgcc-brand-pill',
+                children: title,
+            });
+        }
+
         exports.apply = (ctx) => {
-            ctx.locale.register(NS, {
+            ensureNavStyle();
+
+            // Web 形态默认归一化：对话内网页链接直接在浏览器新标签页打开（避免误拉起隔离容器侧栏浏览器）；
+            // 同时首次初始化默认隐藏每轮底部的 tok/s 调试指标。
+            const chatForms =
+                ctx.configForms && ctx.configForms.get
+                    ? ctx.configForms.get('ui-chat')
+                    : null;
+            if (chatForms && chatForms.getSnapshot && chatForms.set) {
+                let linkSynced = false;
+                const syncChatDefaults = () => {
+                    try {
+                        const snap = chatForms.getSnapshot();
+                        const val = snap && snap.value;
+                        if (!val) return;
+                        if (!linkSynced && val.linkOpening !== 'new-tab') {
+                            linkSynced = true;
+                            chatForms.set('linkOpening', 'new-tab').catch(() => {});
+                        }
+                        if (!localStorage.getItem('dsh.web.perfCompact.v1')) {
+                            localStorage.setItem('dsh.web.perfCompact.v1', '1');
+                            if (val.performanceUsage !== 'compact') {
+                                chatForms.set('performanceUsage', 'compact').catch(() => {});
+                            }
+                        }
+                    } catch {}
+                };
+                syncChatDefaults();
+                if (chatForms.subscribe) {
+                    ctx.effect(() => chatForms.subscribe(syncChatDefaults));
+                }
+            }
+
+            // 自动绑定唯一默认工作空间（/home/dsh/工作空间）
+            if (ctx.workspaces && ctx.uiWorkspace) {
+                let autoBound = false;
+                const tryBindDefaultWorkspace = () => {
+                    if (autoBound) return;
+                    try {
+                        const activePanel =
+                            ctx.layout &&
+                            ctx.layout.panelInfo &&
+                            ctx.layout.panelInfo.getSnapshot
+                                ? ctx.layout.panelInfo.getSnapshot().activePanelId
+                                : null;
+                        if (activePanel) return;
+                        const snap = ctx.workspaces.list.getSnapshot();
+                        if (!snap || snap.phase !== 'ready' || !snap.items || !snap.items.length) return;
+                        const ws = snap.items[0];
+                        const chip = document.querySelector(
+                            'button[aria-label="选择工作区"], button[aria-label="Choose workspace"]',
+                        );
+                        if (chip && /选择工作区|Choose workspace/.test(chip.textContent || '')) {
+                            autoBound = true;
+                            ctx.uiWorkspace.openWorkspace(ws.workspaceId).catch(() => {});
+                        }
+                    } catch {}
+                };
+                ctx.effect(() => {
+                    const unsub = ctx.workspaces.list.subscribe(tryBindDefaultWorkspace);
+                    const timer = setInterval(tryBindDefaultWorkspace, 800);
+                    setTimeout(() => clearInterval(timer), 12000);
+                    return () => {
+                        if (typeof unsub === 'function') unsub();
+                        clearInterval(timer);
+                    };
+                });
+            }
+
+            // 注册 settings 壳层词典（与上游 ui-settings-general 同名契约）
+            ctx.locale.register(NS_SETTINGS, {
+                zh: {
+                    trigger: '设置',
+                    'shortcut.open': '打开设置',
+                    title: '设置',
+                    close: '关闭',
+                    'general.nav': '通用设置',
+                    'connection.error': '连接异常，刷新重试',
+                    'connection.connecting': '重新连接中',
+                    'connection.connected': '连接成功',
+                    'connection.reconnect': '连接异常，点击立即重连',
+                    'connection.restart': '连接中断，正在重试，点击立即重连',
+                },
+                en: {
+                    trigger: 'Settings',
+                    'shortcut.open': 'Open settings',
+                    title: 'Settings',
+                    close: 'Close',
+                    'general.nav': 'General',
+                    'connection.error': 'Connection error, reload to retry',
+                    'connection.connecting': 'Reconnecting',
+                    'connection.connected': 'Connected',
+                    'connection.reconnect': 'Disconnected, click to reconnect',
+                    'connection.restart': 'Disconnected, retrying',
+                },
+            });
+
+            ctx.locale.register(NS_NAV, {
                 zh: {
                     account: '账户',
-                    signedInAs: '当前登录',
-                    displayName: '姓名',
+                    signedInAs: '登录账号',
+                    displayName: '真实姓名',
+                    orgDept: '所属单位 / 部门',
+                    positionDuty: '岗位职务',
                     opsConsole: '平台管理',
                     openOps: '进入运营管理台 ↗',
                     restartInstance: '重启我的实例',
@@ -279,8 +1006,10 @@ window.__ModuleLoader__.load({
                 },
                 en: {
                     account: 'Account',
-                    signedInAs: 'Signed in as',
-                    displayName: 'Name',
+                    signedInAs: 'Username',
+                    displayName: 'Full name',
+                    orgDept: 'Organization / Dept',
+                    positionDuty: 'Position / Role',
                     opsConsole: 'Administration',
                     openOps: 'Open Ops Console ↗',
                     restartInstance: 'Restart My Instance',
@@ -289,26 +1018,177 @@ window.__ModuleLoader__.load({
                     logout: 'Sign out',
                 },
             });
-            const t = ctx.locale.bind(NS);
+
+            const tNav = ctx.locale.bind(NS_NAV);
+            const tSettings = ctx.locale.bind(NS_SETTINGS);
+            const connection = ctx.connection || (ctx.get && ctx.get('connection'));
+
+            let rowsVersion = -1;
+            let rowsRevision = -1;
+            let rows = [];
+
+            const shellInjected = () => ({
+                reconnect: () => {
+                    if (connection && connection.reconnect) connection.reconnect();
+                },
+                hooks: {
+                    connectionState:
+                        connection && connection.state
+                            ? connection.state
+                            : { getSnapshot: () => 'connected', subscribe: () => () => {} },
+                    sections: {
+                        getSnapshot: () => {
+                            const version = ctx.slots.getVersion('settings.section');
+                            const revision = ctx.locale.getSnapshot().revision;
+                            if (version !== rowsVersion || revision !== rowsRevision) {
+                                rowsVersion = version;
+                                rowsRevision = revision;
+                                rows = ctx.slots
+                                    .entries('settings.section')
+                                    .map((e) => ({
+                                        id: (e.options && e.options.id) || '',
+                                        order: (e.options && e.options.order) || 0,
+                                        label:
+                                            Slots.resolveSlotLabel(
+                                                e.options && e.options.label,
+                                            ) || '',
+                                    }))
+                                    .sort((a, b) => a.order - b.order);
+                            }
+                            return rows;
+                        },
+                        subscribe: (listener) => {
+                            const offLedger = ctx.slots.subscribe('settings.section', listener);
+                            const offLocale = ctx.locale.subscribe(listener);
+                            return () => {
+                                offLedger();
+                                offLocale();
+                            };
+                        },
+                    },
+                },
+            });
+
+            const mountSettingsShell = () =>
+                ctx.slots.inject('sidebar.settings', () => {
+                    const shellHandle = createSettingsShellStore();
+                    const shellInstance = shellHandle.create();
+                    const shellStore = {
+                        ...shellHandle,
+                        create: () => shellInstance,
+                    };
+                    let disposeCommand = () => {};
+                    if (ctx.shortcuts && ctx.shortcuts.register) {
+                        disposeCommand = ctx.shortcuts.register({
+                            id: 'settings.open',
+                            label: () => tSettings('shortcut.open'),
+                            aliases: ['settings', 'preferences'],
+                            defaults: {
+                                'desktop:macos': { code: 'Comma', modifiers: ['primary'] },
+                                'desktop:windows': { code: 'Comma', modifiers: ['primary'] },
+                                'desktop:linux': { code: 'Comma', modifiers: ['primary'] },
+                                'web:macos': { code: 'Comma', modifiers: ['primary', 'alt'] },
+                                'web:windows': { code: 'Comma', modifiers: ['primary', 'alt'] },
+                            },
+                            regions: ['page', 'editable', 'terminal'],
+                            modals: ['settings'],
+                            resolve: ({ modal }) => {
+                                if (modal !== null && modal !== 'settings') {
+                                    return { status: 'blocked', reason: 'modal' };
+                                }
+                                return {
+                                    status: 'handled',
+                                    run: () => {
+                                        if (modal === 'settings' && P.closeTopModal) {
+                                            P.closeTopModal(document);
+                                        } else {
+                                            shellInstance.actions.open();
+                                        }
+                                    },
+                                };
+                            },
+                        });
+                    }
+                    const disposeSlot = ctx.slots.register(
+                        {
+                            name: 'sidebar.settings',
+                            locale: NS_SETTINGS,
+                            store: shellStore,
+                            children: {
+                                'settings.launcher': { kind: 'single', scope: 'root' },
+                                'settings.trigger': { kind: 'single', scope: 'root' },
+                                'settings.header': { kind: 'single', scope: 'root' },
+                                'settings.action': { kind: 'list', scope: 'root' },
+                                'settings.close': { kind: 'single', scope: 'root' },
+                                'settings.section': { kind: 'list', scope: 'root' },
+                                'settings.section.icon': {
+                                    kind: 'list',
+                                    scope: 'root',
+                                    inline: true,
+                                },
+                                'settings.onboarding': { kind: 'list', scope: 'root' },
+                            },
+                            inject: shellInjected,
+                        },
+                        SettingsRoot,
+                    );
+                    return () => {
+                        disposeCommand();
+                        disposeSlot();
+                    };
+                });
+
+            if (ctx.remoteAccess && ctx.remoteAccess.whenAccess) {
+                ctx.remoteAccess.whenAccess('settings/describe', mountSettingsShell);
+            } else {
+                mountSettingsShell();
+            }
+
+            // 1. 账户页（order: -10，排第一）
             ctx.slots.inject('settings.section', () =>
                 ctx.slots.register(
                     {
                         name: 'settings.section',
                         id: 'account',
                         order: -10,
-                        locale: NS,
-                        label: () => t('account'),
-                        inject: () => ({ t }),
+                        locale: NS_NAV,
+                        label: () => tNav('account'),
+                        inject: () => ({ t: tNav }),
                     },
                     AccountSection,
+                ),
+            );
+
+            // 2. 通用设置页（order: 0，承载外观、语言、字号、发送方式、链接打开、折叠、权限、快捷键）
+            ctx.slots.inject('settings.section', () =>
+                ctx.slots.register(
+                    {
+                        name: 'settings.section',
+                        id: 'general',
+                        order: 0,
+                        locale: NS_SETTINGS,
+                        label: () => tSettings('general.nav'),
+                        children: {
+                            'settings.general.item': { kind: 'list', scope: 'root' },
+                        },
+                    },
+                    GeneralSection,
+                ),
+            );
+
+            // 3. 左侧栏底部身份片（窄栏自适应）与顶部原生品牌槽位
+            ctx.slots.inject('sidebar.brand.name', () =>
+                ctx.slots.register(
+                    { name: 'sidebar.brand.name' },
+                    BrandName,
                 ),
             );
             ctx.slots.inject('settings.launcher', () =>
                 ctx.slots.register(
                     {
                         name: 'settings.launcher',
-                        locale: NS,
-                        inject: () => ({ t }),
+                        locale: NS_NAV,
+                        inject: () => ({ t: tNav }),
                     },
                     AccountLauncher,
                 ),

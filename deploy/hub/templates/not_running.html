@@ -3,56 +3,63 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>工作区未在运行</title>
+<title>信通千问 · 实例未运行</title>
 <style>
   * { box-sizing: border-box; }
   body {
     margin: 0; min-height: 100vh; display: flex;
     align-items: center; justify-content: center;
-    font: 14px/1.6 system-ui, -apple-system, "PingFang SC", sans-serif;
-    background: #f4f5f7; color: #24292f;
+    font: 13.5px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    background: #F7F8FA; color: #182220;
   }
   .card {
     width: 420px; max-width: calc(100vw - 32px);
-    background: #fff; border: 1px solid #e4e7eb;
-    border-radius: 12px; padding: 40px 36px;
-    text-align: center; box-shadow: 0 4px 24px rgba(0,0,0,.05);
+    background: #FFFFFF; border: 1px solid #E5EBE9;
+    border-radius: 12px; padding: 36px 34px;
+    text-align: center; box-shadow: 0 2px 10px rgba(17, 27, 25, 0.04);
   }
-  .logo { font-size: 17px; font-weight: 600; margin-bottom: 28px; }
-  h1 { font-size: 16px; font-weight: 600; margin: 0 0 8px; }
-  .hint { color: #8b949e; margin: 0 0 24px; }
-  .err { color: #d1242f; margin: 0 0 16px; }
+  .logo {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-size: 16px; font-weight: 600; color: #111B19; margin-bottom: 24px;
+  }
+  .logo-dot { width: 8px; height: 8px; border-radius: 50%; background: #006B5B; }
+  h1 { font-size: 15.5px; font-weight: 600; margin: 0 0 8px; color: #111B19; }
+  .hint { color: #687673; font-size: 13px; margin: 0 0 22px; }
+  .err { color: #C43228; background: #FDF1F0; border: 1px solid #F4CECB; border-radius: 7px; padding: 8px 12px; font-size: 12.5px; margin: 0 0 18px; }
   .btn {
-    display: inline-block; padding: 8px 24px; font: inherit;
-    color: #fff; background: #2f6feb; border-radius: 6px;
-    text-decoration: none;
+    display: inline-flex; align-items: center; justify-content: center;
+    height: 34px; padding: 0 22px; font: inherit; font-size: 13px; font-weight: 500;
+    color: #fff; background: #006B5B; border-radius: 7px;
+    text-decoration: none; transition: background .12s;
   }
-  .auto { color: #57606a; font-size: 13px; margin-top: 14px; }
-
-  .pf-notice { color: #b58407; background: #fff8e6; border: 1px solid #f0e1b3;
-    border-radius: 6px; padding: 8px 12px; font-size: 13px; margin: -14px 0 18px; }
+  .btn:hover { background: #005447; }
+  .auto { color: #687673; font-size: 12.5px; margin-top: 14px; }
+  .pf-notice {
+    color: #8A5200; background: #FEF7EA; border: 1px solid #F4DFB6;
+    border-radius: 7px; padding: 8px 12px; font-size: 12.5px; margin: -10px 0 18px;
+  }
 </style>
 </head>
 <body>
 <div class="card">
-  <div class="logo" id="pf-name">内网智能体工作台</div>
+  <div class="logo"><span class="logo-dot"></span><span id="pf-name">信通千问</span></div>
   <p class="pf-notice" id="pf-notice" hidden></p>
   {% if failed %}
-    <h1>工作区启动失败</h1>
+    <h1>个人实例启动未完成</h1>
     <p class="err">
       {% if failed_html_message %}{{ failed_html_message | safe }}
       {% elif failed_message %}{{ failed_message }}
-      {% else %}最近一次启动没有成功，可以重试。{% endif %}
+      {% else %}最近一次实例拉起未成功，请点击下方按钮重试。{% endif %}
     </p>
   {% else %}
-    <h1>工作区未在运行</h1>
-    <p class="hint">您的工作区当前处于停止状态。</p>
+    <h1>个人实例当前处于休眠状态</h1>
+    <p class="hint">空闲超时自动回收后，工作空间文件与会话记录均完整保留。</p>
   {% endif %}
   <a class="btn" href="{{ spawn_url }}">
-    {% if failed %}重新启动{% else %}启动工作区{% endif %}
+    {% if failed %}重新启动实例{% else %}唤醒实例{% endif %}
   </a>
   {% if implicit_spawn_seconds %}
-  <p class="auto">即将自动启动（{{ implicit_spawn_seconds }} 秒）…</p>
+  <p class="auto">正在自动唤醒（{{ implicit_spawn_seconds }} 秒）…</p>
   <script>
     setTimeout(function() {
       window.location = "{{ spawn_url }}";
@@ -60,7 +67,6 @@
   </script>
   {% endif %}
 </div>
-
 <script>
   fetch('/services/platform/api/public/config').then(function(r) {
     return r.ok ? r.json() : null;

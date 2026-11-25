@@ -36,6 +36,12 @@ class IntranetAuthenticator(NativeAuthenticator):
 
     async def authenticate(self, handler, data):
         username = await super().authenticate(handler, data)
+        if username and handler is not None:
+            try:
+                handler.clear_cookie("dsh-platform-session", path="/")
+                handler.clear_cookie("dsh-platform-oauth", path="/")
+            except Exception:
+                pass
         if username and AUDIT_HOOK:
             actor = username if isinstance(username, str) else getattr(username, "name", "")
             if actor:

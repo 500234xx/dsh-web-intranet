@@ -49,55 +49,153 @@ window.__ModuleLoader__.load({
 
         function BrowserBody({ useStore, useTabInfo, actions }) {
             const { tab } = useTabInfo();
-            const url = useStore((s) => s.byTab[tab.id]?.url || '');
+            const storedUrl = useStore((s) => s.byTab[tab.id]?.url || '');
+            const paramUrl =
+                (tab &&
+                    tab.navigation &&
+                    tab.navigation.params &&
+                    tab.navigation.params.url) ||
+                (tab && tab.params && tab.params.url) ||
+                '';
+            const url = storedUrl || paramUrl;
+
+            React.useEffect(() => {
+                if (!storedUrl && paramUrl) {
+                    navigate(actions, tab.id, paramUrl);
+                }
+            }, [actions, tab.id, storedUrl, paramUrl]);
+
             return jsxs('div', {
-                style: { display: 'flex', flexDirection: 'column',
-                         height: '100%' },
+                style: {
+                    display: 'flex',
+                    flexDirection: 'column',
+                    height: '100%',
+                    background: 'var(--dsw-alias-bg-base, #FFFFFF)',
+                    color: 'var(--dsw-alias-label-primary, #182220)',
+                },
                 children: [
                     jsxs('form', {
-                        style: { display: 'flex', gap: 6, padding: 8,
-                                 borderBottom:
-                                     '1px solid var(--dsh-border, rgba(0,0,0,.1))' },
+                        style: {
+                            display: 'flex',
+                            gap: 6,
+                            padding: '8px 10px',
+                            background: 'var(--dsw-alias-bg-layer-1, #F7F8FA)',
+                            borderBottom:
+                                '0.5px solid var(--dsw-alias-border-l3, #E6ECEA)',
+                        },
                         onSubmit: (e) => {
                             e.preventDefault();
-                            navigate(actions, tab.id,
-                                     e.target.elements.addr.value);
+                            navigate(
+                                actions,
+                                tab.id,
+                                e.target.elements.addr.value,
+                            );
                         },
                         children: [
                             jsx('input', {
-                                name: 'addr', key: url, defaultValue: url,
-                                placeholder: 'http://…',
-                                style: { flex: 1, padding: '4px 10px',
-                                         borderRadius: 6,
-                                         border: '1px solid var(--dsh-border, rgba(0,0,0,.15))',
-                                         fontSize: 13 },
+                                name: 'addr',
+                                key: url,
+                                defaultValue: url,
+                                placeholder: '输入内网地址，如 http://…',
+                                style: {
+                                    flex: 1,
+                                    height: 30,
+                                    padding: '0 10px',
+                                    borderRadius: 7,
+                                    border: '1px solid var(--dsw-alias-border-l2, #D5DFDC)',
+                                    background:
+                                        'var(--dsw-alias-bg-layer-2, #FFFFFF)',
+                                    fontSize: 12.5,
+                                    color: 'var(--dsw-alias-label-primary, #182220)',
+                                    outline: 'none',
+                                },
                             }),
-                            jsx('button', { type: 'submit', style: {
-                                padding: '4px 14px', borderRadius: 6,
-                                border: 'none',
-                                background: 'var(--dsh-accent, #3c6ef0)',
-                                color: '#fff', cursor: 'pointer', fontSize: 13,
-                            }, children: '→' }),
+                            jsx('button', {
+                                type: 'submit',
+                                style: {
+                                    height: 30,
+                                    padding: '0 13px',
+                                    borderRadius: 7,
+                                    border: '1px solid var(--sgcc-green, #006B5B)',
+                                    background: 'var(--sgcc-green, #006B5B)',
+                                    color: '#fff',
+                                    cursor: 'pointer',
+                                    fontSize: 12.5,
+                                    fontWeight: 500,
+                                    flexShrink: 0,
+                                },
+                                children: '前往',
+                            }),
                         ],
                     }),
-                    jsx('iframe', {
-                        src: viewUrl(url),
-                        style: { flex: 1, border: 'none',
-                                 background: '#fff' },
-                        title: 'browser',
-                    }),
+                    url
+                        ? jsx('iframe', {
+                              src: viewUrl(url),
+                              style: {
+                                  flex: 1,
+                                  border: 'none',
+                                  background:
+                                      'var(--dsw-alias-bg-base, #FFFFFF)',
+                              },
+                              title: 'browser',
+                          })
+                        : jsxs('div', {
+                              style: {
+                                  flex: 1,
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  gap: 8,
+                                  padding: 28,
+                                  textAlign: 'center',
+                                  color: 'var(--dsw-alias-label-tertiary, #64726F)',
+                              },
+                              children: [
+                                  jsx('div', {
+                                      style: {
+                                          fontSize: 13.5,
+                                          fontWeight: 500,
+                                          color: 'var(--dsw-alias-label-secondary, #3F4E4B)',
+                                      },
+                                      children: '实例内共享浏览器',
+                                  }),
+                                  jsx('div', {
+                                      style: {
+                                          fontSize: 12,
+                                          lineHeight: '18px',
+                                          maxWidth: 260,
+                                      },
+                                      children:
+                                          '在上方地址栏输入内网网址前往浏览，可与智能体共享同一浏览器画面协同操作。',
+                                  }),
+                              ],
+                          }),
                 ],
             });
         }
 
         function BrowserTitle({ useStore, useTabInfo }) {
             const { tab } = useTabInfo();
-            const url = useStore((s) => s.byTab[tab.id]?.url || '');
+            const storedUrl = useStore((s) => s.byTab[tab.id]?.url || '');
+            const url =
+                storedUrl ||
+                (tab &&
+                    tab.navigation &&
+                    tab.navigation.params &&
+                    tab.navigation.params.url) ||
+                '';
             let host = '';
-            try { host = url ? new URL(url).host : ''; } catch {}
+            try {
+                host = url ? new URL(url).host : '';
+            } catch {}
             return jsx('span', {
-                style: { overflow: 'hidden', textOverflow: 'ellipsis',
-                         whiteSpace: 'nowrap', fontSize: 12 },
+                style: {
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                    fontSize: 12,
+                },
                 children: host || '浏览器',
             });
         }

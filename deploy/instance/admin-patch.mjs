@@ -85,13 +85,22 @@ const platformManaged = [
   "experimental-ralph-bundle",
   "ui-plugin-manager",           // 上游插件管理整页 → dsh-web-market「工具箱」整页顶替
   "ui-plugin-market",            // 发现页 → dsh-web-market 顶替
-  "ui-settings-shell",           // 挂在 ui-plugin-manager 内的内置配置子页，随整页替换一并停用
+  "ui-settings-general",         // 设置壳层与通用设置 → dsh-web-nav 一对一顶替（去掉打开配置文件与开发者代码视图开关，保留通用偏好）
+  "ui-settings-plugins",         // 内置插件页 → 普通用户无需查看底层 Cordis 包，扩展能力归口侧栏「工具箱」
+  "ui-settings-plugin-inventory",// 随内置插件页一并停用
+  "ui-settings-shell",           // 挂在内置插件内的底层配置子页，一并停用
   "ui-settings-agent-loop",      // 同上
   "ui-settings-subagent",        // 同上
+  "ui-agent-preset",             // Agent 预设页与预设芯片 → 全员默认运行全功能 standard 标准模式
+  "ui-permission",               // 权限模式选择器（仅可查看/工作区内修改/完全权限）→ 单一受控工作空间下固定默认工作区内修改，无需向业务用户暴露底层沙箱开关
+  "ui-settings-session-log",     // 公网 Session Log 上传开关 → 内网无用
   "ui-sidebar-browser",          // 侧栏浏览器 → dsh-web-browser-sidebar 顶替
   "entry-customization",         // 「更多」菜单 → dsh-web-entry-menu 顶替
                                  // （真实条目 id；ui-entry-customization 是包名不是条目）
   "agent-default-model",         // 默认模型服务 → dsh-web-default-model 顶替
+  "directory-picker",            // 固定单一工作空间（/home/dsh/工作空间），关闭目录选择器与添加工作区入口
+  "ui-directory-picker-browse",
+  "ui-directory-picker-native",
 ];
 
 const adminPatch = [
@@ -116,12 +125,6 @@ const adminPatch = [
   ...internetOnly.map((id) => ({ id, disabled: true })),
   ...platformManaged.map((id) => ({ id, disabled: true })),
   {
-    id: "ui-settings-general",
-    config: {
-      welcomeNoticeVersion: instanceConfig.welcome_notice_version,
-    },
-  },
-  {
     // 安装源收敛到内网：备用源名单清空（默认 npmmirror），
     // pnpm 默认源由实例 .npmrc 钉成 DSH_NPM_REGISTRY。
     id: "plugin-manager",
@@ -133,6 +136,7 @@ const adminPatch = [
       { id: "dsh-web-recover", name: "/opt/dsh-web/dsh-web-recover.mjs" },
       { id: "dsh-web-mcp", name: "/opt/dsh-web/dsh-web-mcp.mjs" },
       { id: "dsh-web-branding", name: "/opt/dsh-web/dsh-web-branding.mjs" },
+      { id: "dsh-web-workspace", name: "/opt/dsh-web/dsh-web-workspace.mjs" },
       // 默认模型服务的顶替件。web 模式经 DSH_PLUGINS 预装进用户
       // profile；headless 走空 profile + patch 组装，替补件必须显式
       // insert，漏了就是 headless-runner 等不到 agentDefaultModel。

@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>信通千问 · 访问提示</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: flex;
+    align-items: center; justify-content: center;
+    font: 13.5px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    background: #F7F8FA; color: #182220;
+  }
+  .card {
+    width: 440px; max-width: calc(100vw - 32px);
+    background: #FFFFFF; border: 1px solid #E5EBE9;
+    border-radius: 12px; padding: 34px 32px 28px;
+    text-align: center; box-shadow: 0 2px 10px rgba(17, 27, 25, 0.04);
+  }
+  .logo {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-size: 16px; font-weight: 600; color: #111B19; margin-bottom: 20px;
+  }
+  .logo-dot { width: 8px; height: 8px; border-radius: 50%; background: #006B5B; }
+  .badge {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 40px; height: 40px; border-radius: 50%;
+    background: #F2F7F6; color: #006B5B; font-size: 18px; font-weight: 700;
+    margin: 0 auto 14px;
+  }
+  .badge.warn { background: #FEF6EC; color: #B56200; }
+  h1 { font-size: 16px; font-weight: 600; margin: 0 0 8px; color: #111B19; }
+  .desc { color: #5A6966; font-size: 13px; margin: 0 0 22px; line-height: 1.65; }
+  .who {
+    display: inline-block; padding: 2px 8px; border-radius: 5px;
+    background: #F2F5F4; color: #182220; font-weight: 600; font-size: 12.5px;
+  }
+  .actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    height: 34px; padding: 0 18px; border-radius: 8px;
+    font-size: 13px; font-weight: 500; text-decoration: none; cursor: pointer;
+    border: 1px solid #D5DFDC; background: #FFFFFF; color: #243330;
+    transition: background .15s, border-color .15s;
+  }
+  .btn:hover { background: #F5F8F7; }
+  .btn.primary { background: #006B5B; border-color: #006B5B; color: #FFFFFF; }
+  .btn.primary:hover { background: #005447; border-color: #005447; }
+  .sub { margin-top: 16px; font-size: 11.5px; color: #8A9794; }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="logo"><span class="logo-dot"></span><span id="pf-name">信通千问</span></div>
+  {% set is_cross_workspace = (status_code == 404 and user and request and request.uri and ('/user/' in request.uri)) %}
+  {% if status_code == 403 or is_cross_workspace %}
+    <div class="badge warn">!</div>
+    <h1>无权访问该工作空间</h1>
+    {% if user %}
+      <p class="desc">
+        当前已登录账号 <span class="who">{{ user.name }}</span>。<br>
+        个人智能体实例与数据卷按人严格隔离，无法访问他人的工作空间。
+      </p>
+      <div class="actions">
+        <a class="btn primary" href="/user/{{ user.name }}/">进入我的工作台</a>
+        <a class="btn" href="/hub/logout">切换账号重新登录</a>
+      </div>
+    {% else %}
+      <p class="desc">当前会话未登录或已过期，请重新登录后进入个人工作台。</p>
+      <div class="actions">
+        <a class="btn primary" href="/hub/login">前往统一登录</a>
+      </div>
+    {% endif %}
+  {% elif status_code == 404 %}
+    <div class="badge" id="err-badge">?</div>
+    <h1 id="err-title">访问的页面不存在</h1>
+    <p class="desc" id="err-desc">请检查链接地址是否正确，或直接返回个人智能体工作台。</p>
+    <div class="actions" id="err-actions">
+      {% if user %}
+        <a class="btn primary" href="/user/{{ user.name }}/">返回我的工作台</a>
+        <a class="btn" id="err-switch" href="/hub/logout" style="display:none">切换账号重新登录</a>
+      {% else %}
+        <a class="btn primary" href="/hub/login">前往统一登录</a>
+      {% endif %}
+    </div>
+    {% if user %}
+    <script>
+      if (/^(\/hub)?\/user\/[^/]+/.test(location.pathname)) {
+        var b = document.getElementById('err-badge');
+        if (b) { b.textContent = '!'; b.className = 'badge warn'; }
+        document.getElementById('err-title').textContent = '无权访问该工作空间';
+        document.getElementById('err-desc').innerHTML =
+          '当前已登录账号 <span class="who">{{ user.name }}</span>。<br>个人智能体实例与数据卷按人严格隔离，无法访问他人的工作空间。';
+        var sw = document.getElementById('err-switch');
+        if (sw) sw.style.display = 'inline-flex';
+        window.__dshCrossUser403 = true;
+      }
+    </script>
+    {% endif %}
+  {% else %}
+    <div class="badge warn">!</div>
+    <h1>请求暂时未能完成（{{ status_code }}）</h1>
+    <p class="desc">{{ message or status_message or '服务正在就绪或网络短暂波动，请稍后重试。' }}</p>
+    <div class="actions">
+      {% if user %}
+        <a class="btn primary" href="/user/{{ user.name }}/">返回我的工作台</a>
+        <a class="btn" href="/hub/logout">切换账号</a>
+      {% else %}
+        <a class="btn primary" href="/hub/login">重新登录</a>
+      {% endif %}
+    </div>
+  {% endif %}
+  <div class="sub" id="err-code">状态码 {{ 403 if is_cross_workspace else status_code }}</div>
+  <script>
+    if (window.__dshCrossUser403) {
+      var c = document.getElementById('err-code');
+      if (c) c.textContent = '状态码 403';
+    }
+  </script>
+</div>
+<script>
+  fetch('/services/platform/api/public/config').then(function(r) {
+    return r.ok ? r.json() : null;
+  }).then(function(d) {
+    if (d && d.config && d.config.product_name) {
+      document.getElementById('pf-name').textContent = d.config.product_name;
+    }
+  }).catch(function() {});
+</script>
+</body>
+</html>

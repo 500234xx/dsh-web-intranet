@@ -27,8 +27,8 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
    技能/MCP 或需重启项可直接点卡片/账户页的「重启我的实例」生效）；模型只有「深思/标准/疾速」三档。
 4. **管理员日常**：运营台（`/services/platform/ops`）七组——工作台看在线与一键回收、用户管理设撤
    管理员、工具箱上下架（上架进目录供用户自选，下架彻底回收目录与全员声明）、模型运营改档位映射
-   （即时生效）与增删多上游池模型、「测试」按钮逐档验通、数据运营查单用户审计时间线与用量、
-   集成状态看服务健康；侧栏底部可直达已接入场景管理页（如督办 `/services/supervision/admin`）或退出登录。
+   （即时生效）与增删多上游池模型、「测试」按钮逐档验通、数据运营查单用户审计时间线（支持按会话下钻）与用量、
+   集成状态看服务健康；侧栏底部可返回个人工作台或退出登录。
 5. **退出与重启实例**：员工在侧栏身份片 → 账户页可点「重启我的实例」或「退出登录」；实例闲置 30 分钟自动停止，数据保留。
 6. **重来一遍**：`docker compose down -v` 清卷重来（演示数据全在
    mock-isc 种子里，正式数据别用这招）。
@@ -51,6 +51,64 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
 - 平台页面：`/hub/...`（登录、登出）
 - 用户的 DSH：`/user/<用户名>/`
 - 未登录访问任何地址都会回到登录页；用户甲的地址只有甲自己能访问（实例里的代理按 hub 会话校验用户名）。
+
+## 公网入口与迁移预案（未执行）
+
+2026-11-24 实机测量。当前公网入口只有笔记本上的 Tailscale Funnel：
+
+- `https://<笔记本>.ts.net:8443` → hub `127.0.0.1:8000`
+- `https://<笔记本>.ts.net:10000` → mock-ISC `127.0.0.1:9100`
+
+| 路径 | 实测 |
+|---|---|
+| hub 本机 `/hub/health` | 1.5 ms |
+| 同 LAN `192.168.3.64:8000` | 59 ms |
+| 公网 funnel | TLS 握手 1.3–2.7 s，TTFB 1.9–3.2 s |
+| 笔记本最近 DERP | Nuremberg 190 ms（公网 IP 在国内） |
+
+结论：实例资源不是瓶颈（限额 2 核/4 GiB，实测 CPU <1%、内存 0.44–0.85 GiB）；
+卡顿来自公网经海外入口 + 海外 DERP 绕行，每个请求多付 2–3 s。
+
+### 候选入口与实测约束
+
+| 方案 | 延迟/吞吐 | 前置条件 | 风险 |
+|---|---|---|---|
+| A. 阿里云 ECS（`39.107.241.12`，cn-beijing）直连反代 | 国内直连最好 | 磁盘清出 ≥10G；ECS 出网实测仅 **0.39 MB/s（约 3 Mbps）**，需升带宽；安全组开 80/443；Cloudflare 加 A 记录（需 API Token 或控制台） | 需改 ECS 与 DNS，属正式变更 |
+| B. 家庭公网 IP + 端口映射 | 家宽上行实测 **3.0 MB/s**，同城低延迟 | 路由器端口映射、运营商放行、DDNS | 暴露家庭地址；动态 IP |
+| C. Cloudflare Tunnel 直连笔记本 | 笔记本到 Cloudflare 落在 **LAX**，现有 ECS 隧道 TTFB 约 1.5 s | 仅需 `cert.pem` 做 `tunnel route dns` | 预计不比 funnel 明显改善 |
+| D. 维持 Funnel | 2–3 s/请求 | 无 | 已是现状 |
+
+### 切换步骤（方案 A，未执行）
+
+0. **运维前置（需确认）**
+   - 清 `mihomo` 容器日志（当前 26 G，容器已 exited），并在
+     `/etc/docker/daemon.json` 配 `log-opts`（`max-size`/`max-file`）后重启 docker；
+     `journalctl --vacuum-size=200M` 回收 864 M 日志；目标剩余 ≥10 G。
+   - 阿里云控制台：升公网带宽到 ≥10 Mbps；安全组放行 80/443（沿用双端口则加 10000）。
+   - Cloudflare 加两条 A 记录：`dsh.500234.cn`、`isc.500234.cn` → `39.107.241.12`。
+1. ECS 装 nginx + certbot（HTTP-01 需 80；若 Cloudflare 代理终止 TLS，
+   源站可只走 HTTP）。
+2. 笔记本 → ECS 建反向隧道（autossh + systemd + 专用 SSH key）：
+   本地 `8000` → ECS `127.0.0.1:18000`；本地 `9100` → ECS `127.0.0.1:18001`。
+3. ECS nginx vhost：`dsh.500234.cn` → `127.0.0.1:18000`；
+   `isc.500234.cn` → `127.0.0.1:18001`。
+4. 笔记本 `.env`：
+   `DSH_PUBLIC_ORIGIN=https://dsh.500234.cn`、
+   `DSH_ISC_PUBLIC_BASE=https://isc.500234.cn`。
+5. 重启 hub / platform / mock-isc / supervision，并重拉用户实例。
+6. 验收：外网 `/hub/login` 302 → ISC、ISC 登录页 200、TTFB <300 ms、
+   首页包下载 ≥1 MB/s；OAuth 全链、实例页、工具箱、督办面板各走一遍。
+7. 观察 24 h 再关 Funnel；回滚 = 改回 `.env` 两行 + 重启（Funnel 配置保留）。
+
+注意：Cloudflare 代理模式单文件上限 100 MB、WebSocket 可用；DNS-only 模式
+需在 ECS 配 Let's Encrypt 证书，两种模式的验收项不同。
+
+### 待确认
+
+- 阿里云带宽升到多少（≥10 Mbps 的预算）。
+- 谁能加 Cloudflare A 记录（API Token 还是控制台）。
+- 是否允许清 `mihomo` 的 26 G 日志。
+- 切换窗口（实例会重启，建议低峰）。
 
 ## 配置项（.env）
 
@@ -129,8 +187,10 @@ delete+new 热切换，审计有记录；platform 启动时按
 
 **授权是平台自己的数据**：`DSH_PLATFORM_ADMINS=<逗号分隔用户名>`
 种子首个管理员，之后谁是管理员（platform-admin，拥有全部
-管理权限）由 `/ops` 的「角色与授权」维护，其余都是普通用户。
-ISC 不替 DSH 建角色。
+管理权限）由 `/ops` 的「用户管理」维护，其余都是普通用户。
+ISC 不替 DSH 建角色。真实 ISC 姿态下这里填**本人的 ISC 登录名**
+（如维护者的 `dengjl4430`）——ISC 名录里没有 `admin`；`admin`
+只存在于 mock 联调栈。
 
 ## 运营台（/ops）
 
@@ -212,9 +272,9 @@ cd deploy
 | 2 | `.env` 四项：`DSH_IDP=isc` + `DSH_ISC_BASE`（hub 容器内可达）+ `DSH_ISC_PUBLIC_BASE`（浏览器可达）+ `DSH_ISC_CLIENT_ID/SECRET` | 重启后 `/hub/login` 直接跳 ISC 登录页 |
 | 3 | 向对方报回调：`http://<正式入口>/hub/oauth_callback` 进 redirect 白名单 | 对方确认入单；地址定了不改，改要走变更 |
 | 4 | `docker compose up -d hub platform` | hub 日志出现 IscAuthenticator；platform 健康墙全绿 |
-| 5 | 权限方推名录（或我方拉）打到 `POST /api/idp/sync`（`Authorization: token $DSH_PLATFORM_API_TOKEN`，原报文形态） | `/ops`「ISC 同步」页落地表计数 > 0、事件在列 |
+| 5 | 权限方推名录打到 `POST /api/idp/isc/soap`（SOAP XML）或 `POST /api/idp/sync`（JSON，`Authorization: token $DSH_PLATFORM_API_TOKEN`） | `/ops`「用户管理」名录状态行显示同步时间与人数，操作审计出现 `名录同步` 记录 |
 | 6 | 用 ISC 账号登录一次 | 三步跳转（authorize→accessToken→profile）回平台，直接进自己的 DSH；/ops「用户台账」出现该人及部门路径 |
-| 7 | 种子管理员 `DSH_PLATFORM_ADMINS` 重启生效 | /ops 用户台账给他人「设为管理员」可用 |
+| 7 | 种子管理员 `DSH_PLATFORM_ADMINS=dengjl4430`（本人 ISC 登录名，**不是 admin**）重启生效 | 用该账号登录后 /ops 可进，用户台账给他人「设为管理员」可用 |
 | 8 | `GET /api/idp/user_groups/<登录名>`（服务令牌） | 只吐 `platform-admin` 等角色组名（组名即角色名） |
 | 9 | ISC 侧停用一个测试账号并推送 | 该账号立即不能登录、实例停止；/ops 用户台账状态同步 |
 | 10 | 收尾：hub 库清理本地试用账号、`.env` 删 `DSH_ADMIN_*` | 旧账号登录被拒；管理员全部来自 ISC 名录 |

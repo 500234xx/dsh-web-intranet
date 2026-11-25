@@ -118,27 +118,108 @@ export HOME=/home/dsh
 export DSH_HOME="${DSH_HOME:-/home/dsh/.dsh}"
 export DSH_TELEMETRY_DISABLED=1
 mkdir -p "$DSH_HOME"
-# 首启预置默认工作区：应用没有工作区记录时会弹「选择工作区目录」
-# 拦住新用户第一屏。按应用 storages 的 v2 格式落一份（主目录即
-# 工作区 dsh）。镜像骨架自带一份空记录的 workspace.json——
-# 「文件不存在」永远不成立，所以空记录（无任何工作区）也要写；
-# 用户建过工作区后不再碰。
-_WS_STORE="$DSH_HOME/storages/workspace.json"
-if [ ! -f "$_WS_STORE" ] || grep -Eq '"workspaceIds": ?\[\]' "$_WS_STORE"; then
-    mkdir -p "$DSH_HOME/storages"
-    _WS_ID="d5a4c2b1-0000-4000-8000-00000000d5a4"
-    cat > "$_WS_STORE" <<WS
-{
-  "unit": {"name": "workspace", "version": 2},
-  "global": {"initialized": true, "workspaceIds": ["${_WS_ID}"],
-             "archivedSessionIds": [], "pinnedSessionIds": []},
-  "tables": {"workspaces": {"${_WS_ID}": {
-    "path": "$HOME", "title": "dsh", "sessionIds": [],
-    "createdAt": "2026-01-01T00:00:00.000Z",
-    "updatedAt": "2026-01-01T00:00:00.000Z"}}}
-}
-WS
+# 固定单一默认工作空间（/home/dsh/工作空间）：
+# 每位用户的实例统一按「项目总表 README.md + 协作约定 AGENTS.md + YYYY-MM/<中文项目名> + 知识收件箱」
+# 组织，不再划分多个工作区；已有文件幂等保留不覆盖。
+_WS_DIR="$HOME/工作空间"
+_CUR_YM="$(date +%Y-%m)"
+mkdir -p "$_WS_DIR/知识收件箱" "$_WS_DIR/$_CUR_YM/示例项目"
+if [ ! -f "$_WS_DIR/AGENTS.md" ]; then
+    cat > "$_WS_DIR/AGENTS.md" <<'AG'
+# 工作空间
+
+收到项目或办公任务时，先读 [项目总表](README.md) 定位项目；再进入对应项目目录阅读 `README.md` 与已有材料，沿既有脉络续办。
+
+- **一项目一目录**：新项目按启动月份归入 `YYYY-MM/<中文项目名>/`；同一交付目标跨月推进时沿用原目录，不另建碎片目录。
+- **中文语义化命名**：目录、文档与交付物均采用清晰中文命名，避免无意义缩写。
+- **双层沉淀**：目录内用 Markdown 记录摘要、决定与进展（供智能体快速定位），原始 Word/Excel/PDF 归入同目录或 `知识收件箱/`。
+- **任务收尾**：产出写回项目目录后，同步更新项目 `README.md` 与根目录项目总表。
+AG
 fi
+if [ ! -f "$_WS_DIR/README.md" ]; then
+    cat > "$_WS_DIR/README.md" <<RM
+# 工作空间
+
+这里统一存放本人的全部工作项目与材料，新项目直接在对应月份（\`YYYY-MM/<项目名>\`）下建立，待整理的原始资料先放入 [知识收件箱](知识收件箱/README.md)。
+
+| 月份 | 项目 | 内容 |
+| --- | --- | --- |
+| ${_CUR_YM} | [示例项目](${_CUR_YM}/示例项目/README.md) | 示范目录结构（可直接重命名或新建个人项目） |
+RM
+fi
+if [ ! -f "$_WS_DIR/知识收件箱/README.md" ]; then
+    cat > "$_WS_DIR/知识收件箱/README.md" <<'IB'
+# 知识收件箱
+
+临时放入待整理的会议纪要、Word/Excel 台账、PDF 资料等文件；可随时在左侧「会话区」让智能体读取整理并归档到对应月份项目目录。
+IB
+fi
+if [ ! -f "$_WS_DIR/$_CUR_YM/示例项目/README.md" ]; then
+    cat > "$_WS_DIR/$_CUR_YM/示例项目/README.md" <<'EX'
+# 示例项目
+
+- **目标**：记录该项目的背景、关键决定与交付物入口。
+- **进展**：在左侧「文件区」可直接浏览或上传项目资料，在「会话区」可直接让智能体基于本目录文件开展分析与起草。
+EX
+fi
+
+_WS_STORE="$DSH_HOME/storages/workspace.json"
+mkdir -p "$DSH_HOME/storages"
+python3 - "$_WS_STORE" "$_WS_DIR" <<'PY'
+import json, pathlib, sys
+store_path, ws_dir = pathlib.Path(sys.argv[1]), sys.argv[2]
+ws_id = "d5a4c2b1-0000-4000-8000-00000000d5a4"
+data = None
+if store_path.is_file():
+    try:
+        data = json.loads(store_path.read_text("utf-8"))
+    except Exception:
+        data = None
+if not isinstance(data, dict) or not (data.get("global") or {}).get("workspaceIds"):
+    data = {
+        "unit": {"name": "workspace", "version": 2},
+        "global": {
+            "initialized": True,
+            "workspaceIds": [ws_id],
+            "archivedSessionIds": [],
+            "pinnedSessionIds": [],
+        },
+        "tables": {
+            "workspaces": {
+                ws_id: {
+                    "path": ws_dir,
+                    "title": "工作空间",
+                    "sessionIds": [],
+                    "createdAt": "2026-01-01T00:00:00.000Z",
+                    "updatedAt": "2026-01-01T00:00:00.000Z",
+                }
+            }
+        },
+    }
+else:
+    # 将所有历史单/多工作区收敛到固定唯一工作空间，保留已有会话列表不丢失
+    tables = data.setdefault("tables", {})
+    wss = tables.setdefault("workspaces", {})
+    all_sids = []
+    for wid in list(wss.keys()):
+        for sid in (wss[wid].get("sessionIds") or []):
+            if sid not in all_sids:
+                all_sids.append(sid)
+    first_id = (data.get("global", {}).get("workspaceIds") or [ws_id])[0]
+    first = wss.get(first_id) or {}
+    tables["workspaces"] = {
+        first_id: {
+            "path": ws_dir,
+            "title": "工作空间",
+            "sessionIds": all_sids,
+            "createdAt": first.get("createdAt") or "2026-01-01T00:00:00.000Z",
+            "updatedAt": first.get("updatedAt") or "2026-01-01T00:00:00.000Z",
+        }
+    }
+    data["global"]["initialized"] = True
+    data["global"]["workspaceIds"] = [first_id]
+store_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", "utf-8")
+PY
 # DSH 的 profile 自己就是 pnpm workspace 根，插件页的 pnpm add 不带 -w。
 # 这个开关只让安装落到 profile 根上，不改变包的来源。
 touch "$HOME/.npmrc"
@@ -201,8 +282,9 @@ node /opt/dsh-web/audit-watch.mjs >/tmp/audit-watch.log 2>&1 &
 # 首个连接才跑 browser-start.sh（Chrome+Xvfb 空转约 600MiB，不常驻）。
 node /opt/dsh-web/browser-gate.mjs >/tmp/dsh-browser-gate.log 2>&1 &
 
-# 1. 起 DSH：只监听容器内 127.0.0.1
+# 1. 起 DSH：只监听容器内 127.0.0.1，默认工作目录固定为单一工作空间
 # --patch 是 dsh 启动器参数，必须放在 web 之后、app 参数之前才会被解析
+cd "$_WS_DIR"
 dsh web --patch /tmp/dsh-admin.patch.yml \
     --no-open --host 127.0.0.1 --port 3080 \
     --public-url "${PUBLIC_URL}" --trusted-host "${AUTHORITY}" \

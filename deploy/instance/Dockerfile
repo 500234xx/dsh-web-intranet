@@ -17,7 +17,7 @@ RUN npm install -g @deepseek-ai/dsh@0.2.2-rc.2
 RUN npm install -g pnpm@9.15.9 http-proxy@1.18.1 @playwright/mcp@0.0.86 \
     && npx --yes playwright install --with-deps chromium
 
-COPY start.sh preinstall-plugins.sh fulfill-plugins.sh admin-patch.mjs browser-start.sh browser-stop.sh browser-gate.mjs front-proxy.cjs playwright-mcp.json market-bundles.py market-publish.py dsh-web-activity.mjs dsh-web-recover.mjs dsh-web-branding.mjs dsh-web-mcp.mjs audit-watch.mjs /opt/dsh-web/
+COPY start.sh preinstall-plugins.sh fulfill-plugins.sh admin-patch.mjs browser-start.sh browser-stop.sh browser-gate.mjs front-proxy.cjs playwright-mcp.json market-bundles.py market-publish.py dsh-web-activity.mjs dsh-web-recover.mjs dsh-web-branding.mjs dsh-web-workspace.mjs dsh-web-mcp.mjs audit-watch.mjs /opt/dsh-web/
 
 # 统一市场货源：内网能用的官方可选 bundle 连依赖闭包打成 tgz 随镜像
 # （market-sync 服务部署时发进 verdaccio），然后把官方目录里全部

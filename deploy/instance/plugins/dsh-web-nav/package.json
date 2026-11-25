@@ -1,6 +1,6 @@
 {
   "name": "dsh-web-nav",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "main": "host.js",
   "exports": {
@@ -16,12 +16,19 @@
     "client": {
       "platform": "web",
       "inject": [
+        "@deepseek-ai/dsh-client-ui-settings",
         "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-shortcuts",
+        "@deepseek-ai/dsh-client-modules",
         "@deepseek-ai/dsh-client-ui-layout",
-        "@deepseek-ai/dsh-client-ui-sidebar"
+        "@deepseek-ai/dsh-client-ui-workspace",
+        "@deepseek-ai/dsh-api-workspace-controller"
       ]
     },
-    "title": "账户面板"
+    "title": "个人账户与设置"
   },
-  "description": "当前登录身份、管理入口与退出登录"
+  "description": "个人身份片（窄栏自适应）、账户详情与去开发者化的通用设置壳层"
 }

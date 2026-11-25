@@ -220,8 +220,11 @@ def test_audit_category_filter(admin):
     r = admin.get(f"{ADMIN_API}/audit?category=user&limit=200", timeout=15)
     assert r.status_code == 200
     assert all(a["action"] in
-               ("login", "logout", "command", "fetch_url", "file_write",
-                "browser_url", "instance_start", "ai_call",
+               ("login", "logout", "user_input", "assistant_step",
+                "command", "fetch_url", "file_write", "file_read",
+                "workspace_upload", "workspace_download", "workspace_mkdir",
+                "browser_url", "mcp_call", "ptc_call", "tool_call",
+                "turn_end", "approval", "subagent", "instance_start", "ai_call",
                 "toolbox_install", "toolbox_uninstall")
                for a in r.json()["events"])
 
@@ -273,3 +276,23 @@ def test_recycle_returns_and_audits(admin):
     audit = admin.get(f"{ADMIN_API}/audit", timeout=15).json()
     assert any(a["action"] == "ops_recycle"
                for a in audit["events"]), audit["events"][:3]
+
+
+def test_agent_tasks_and_legacy_redirects_retired(admin):
+    """平台侧定时任务、Webhook 与历史跳转入口已彻底下线（0030）。"""
+    for path in (
+        f"{ORIGIN}/services/platform/api/tasks",
+        f"{ADMIN_API}/tasks",
+        f"{ADMIN_API}/hooks",
+        f"{ORIGIN}/services/platform/admin",
+        f"{ORIGIN}/services/platform/admin/foundation",
+    ):
+        assert admin.get(path, timeout=10, allow_redirects=False).status_code == 404, path
+    tbl = docker(
+        "exec", "dsh-web-test-platform-db-1",
+        "psql", "-U", "platform", "-d", "platform", "-tAc",
+        "SELECT to_regclass('public.agent_tasks') IS NULL"
+        " AND to_regclass('public.agent_task_runs') IS NULL"
+        " AND to_regclass('public.webhook_hooks') IS NULL",
+    ).strip()
+    assert tbl == "t", f"僵尸任务表未清零: {tbl}"

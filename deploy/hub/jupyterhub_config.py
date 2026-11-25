@@ -17,7 +17,7 @@ from intranet_auth import IntranetAuthenticator
 c = get_config()  # noqa: F821
 
 PUBLIC_ORIGIN = os.environ["DSH_PUBLIC_ORIGIN"].rstrip("/")
-ADMIN_USER = os.environ["DSH_ADMIN_USER"]
+ADMIN_USER = os.environ.get("DSH_ADMIN_USER", "").strip()
 INSTANCE_IMAGE = os.environ["DSH_INSTANCE_IMAGE"]
 INTERNAL_NETWORK = os.environ["DSH_INTERNAL_NETWORK"]
 # 模型网关（平台一侧）：实例拿虚拟密钥访问，真实密钥不进实例
@@ -151,7 +151,7 @@ c.JupyterHub.load_roles = [
             # scope）。platform-admin 是最高分组，不能再拆给小管理员。
             "admin:users",
         ],
-        "users": [ADMIN_USER],
+        "users": [ADMIN_USER] if ADMIN_USER else [],
         "groups": ["platform-admin"],
     },
     # 平台后端：查用户名单/授权状态（判断停用用户）和用户角色
@@ -469,7 +469,80 @@ def _egress_gateway(spawner) -> str:
     return ""
 
 
+def _parse_mem_bytes(spec: str):
+    if not spec:
+        return None
+    units = {"k": 1 << 10, "m": 1 << 20, "g": 1 << 30}
+    val, unit = str(spec).strip().rstrip("bB"), None
+    if val and val[-1].isalpha():
+        unit = units.get(val[-1].lower())
+        val = val[:-1]
+    try:
+        return int(float(val) * (unit or 1))
+    except (TypeError, ValueError):
+        return None
+
+
+def _fetch_runtime_quotas() -> dict:
+    """向平台拉取最新实例运行配额（/ops 在线修改后对新拉起实例实时生效）。"""
+    try:
+        req = urllib.request.Request(
+            f"{PLATFORM_INTERNAL_URL}/api/runtime-quotas",
+            headers={"Authorization": f"token {PLATFORM_API_TOKEN}"},
+        )
+        with urllib.request.urlopen(req, timeout=3) as resp:
+            data = json.loads(resp.read())
+        return data.get("quotas") or {}
+    except Exception:
+        return {}
+
+
+def _running_instance_count(spawner) -> int:
+    try:
+        items = spawner.client.containers(filters={"ancestor": INSTANCE_IMAGE})
+        return sum(
+            1 for item in items
+            if not any(
+                (n or "").lstrip("/") == spawner.container_name
+                for n in (item.get("Names") or [])
+            )
+        )
+    except Exception:
+        return 0
+
+
 async def _llm_pre_spawn_hook(spawner):
+    quotas = await asyncio.to_thread(_fetch_runtime_quotas)
+    if quotas:
+        max_conc = int(quotas.get("max_concurrent_instances") or 0)
+        if max_conc > 0:
+            cur = await asyncio.to_thread(_running_instance_count, spawner)
+            if cur >= max_conc:
+                from tornado import web
+                raise web.HTTPError(
+                    503,
+                    f"当前在线实例已达平台上限（{max_conc} 个），请稍后再试或联系管理员调整配额",
+                )
+        if quotas.get("instance_cpu_limit"):
+            spawner.cpu_limit = float(quotas["instance_cpu_limit"])
+        mem_b = _parse_mem_bytes(quotas.get("instance_mem_limit"))
+        if mem_b:
+            spawner.mem_limit = mem_b
+        if quotas.get("instance_pids_limit"):
+            hc = dict(spawner.extra_host_config or {})
+            hc["pids_limit"] = int(quotas["instance_pids_limit"])
+            spawner.extra_host_config = hc
+        if quotas.get("spawn_http_timeout"):
+            spawner.http_timeout = int(quotas["spawn_http_timeout"])
+        if quotas.get("browser_idle_minutes") is not None:
+            spawner.environment["DSH_BROWSER_IDLE_MS"] = str(
+                max(0, int(quotas["browser_idle_minutes"])) * 60000
+            )
+        if quotas.get("default_model_tier") is not None:
+            spawner.environment["DSH_DEFAULT_MODEL"] = str(
+                quotas.get("default_model_tier") or ""
+            )
+
     key = await asyncio.to_thread(_issue_llm_key, spawner.user.name)
     spawner.environment["DSH_MODEL_API_KEY"] = key
     spawner.environment["DSH_EGRESS_GATEWAY"] = await asyncio.to_thread(
@@ -500,6 +573,8 @@ if _mem:
 
 # ---- 持久化与日志 ----
 c.JupyterHub.db_url = "sqlite:////srv/jupyterhub/jupyterhub.sqlite"
+# proxy pid 文件放在容器临时目录，防止容器重建后旧卷残留 pid 与新容器子进程撞号卡死启动
+c.ConfigurableHTTPProxy.pid_file = "/tmp/jupyterhub-proxy.pid"
 # 登录记录和实例启停记录写在持久卷上，hub 容器重建后仍可查
 c.JupyterHub.extra_log_file = "/srv/jupyterhub/logs/hub.log"
 c.JupyterHub.log_level = "INFO"

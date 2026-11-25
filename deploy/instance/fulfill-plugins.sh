@@ -17,6 +17,7 @@ set -e
 
 RECORD="$DSH_HOME/.market-fulfilled"
 PROFILE_PKG="$DSH_HOME/profiles/web/package.json"
+rm -rf "$DSH_HOME/profiles/web/"*.lock 2>/dev/null || true
 touch "$RECORD"
 
 # 声明清单 → "name@version" 行（kind=plugin）。清单取不到（平台
@@ -49,7 +50,7 @@ rm -f "${LIST}.raw"
 while IFS= read -r spec; do
     [ -n "$spec" ] || continue
     name="${spec%@*}"
-    ver="${spec#*@}"
+    ver="${spec##*@}"
     have_ver="$(python3 -c '
 import json, sys
 deps = json.load(open(sys.argv[1])).get("dependencies") or {}
