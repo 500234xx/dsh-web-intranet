@@ -32,6 +32,10 @@ function BrandSlot() {
   );
 }
 
+function EmptyBrandMark() {
+  return null;
+}
+
 export function apply(ctx) {
   ensureQinghengStyles();
   ensureHostCleanupStyles();
@@ -298,6 +302,14 @@ export function apply(ctx) {
       },
       GeneralSection,
     ),
+  );
+
+  ctx.slots.inject('sidebar.brand.mark', () =>
+    ctx.slots.register({ name: 'sidebar.brand.mark' }, EmptyBrandMark),
+  );
+
+  ctx.slots.inject('conversation.hero.brand.mark', () =>
+    ctx.slots.register({ name: 'conversation.hero.brand.mark' }, EmptyBrandMark),
   );
 
   ctx.slots.inject('sidebar.brand.name', () =>

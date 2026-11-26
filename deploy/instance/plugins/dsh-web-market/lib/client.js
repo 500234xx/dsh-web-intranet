@@ -2155,15 +2155,17 @@ function installSidebarEmployeeGrouping(ctx) {
       const sObj = byId[sid];
       const pid = sObj && sObj.projectionValues && sObj.projectionValues.agentPreset || "standard";
       const ts = Number(sObj && (sObj.updatedAt || sObj.createdAt) || 0);
-      return { rowEl, key, sid, pid, ts, origIdx: firstSeenOrder.get(key) || 0 };
+      const isBlank = sObj ? Boolean(sObj.blank) : !rowEl.querySelector(":scope > span:nth-child(3)");
+      return { rowEl, key, sid, pid, ts, isBlank, origIdx: firstSeenOrder.get(key) || 0 };
     });
     const collapsedSig = Object.keys(collapsedGroups).filter((k) => collapsedGroups[k]).sort().join(",");
     const rosterSig = runtimeBus.presets.map((p) => `${p.presetId}:${p.title}`).join(",");
-    const rowsSig = rowMetas.map((m) => `${m.key}@${m.pid}`).join(",");
+    const rowsSig = rowMetas.map((m) => `${m.key}@${m.pid}:${m.isBlank ? "B" : "R"}`).join(",");
+    const nonBlankCount = rowMetas.filter((m) => !m.isBlank).length;
     const sig = `${isNarrow ? "N" : "W"}|${groupMode}|${collapsedSig}|${rosterSig}|${rowsSig}`;
     const hasSwitch = Boolean(header.querySelector('[data-testid="sidebar-session-group-switch"]'));
     const existingHeaders = document.querySelectorAll(".dsh-emp-group-hd").length;
-    if (!force && sig === lastAppliedSig && (isNarrow || hasSwitch) && (groupMode !== "employee" || rows.length === 0 || existingHeaders > 0)) {
+    if (!force && sig === lastAppliedSig && (isNarrow || hasSwitch) && (groupMode !== "employee" || nonBlankCount === 0 || existingHeaders > 0)) {
       return;
     }
     isApplying = true;
@@ -2205,11 +2207,17 @@ function installSidebarEmployeeGrouping(ctx) {
           itemEl = itemEl.parentElement;
         }
         m.itemEl = itemEl;
+        m.rowEl.setAttribute("data-blank-session", m.isBlank ? "true" : "false");
+        if (m.isBlank) {
+          m.rowEl.style.display = "none";
+          if (m.itemEl) m.itemEl.style.display = "none";
+        }
       }
-      const chronoSorted = rowMetas.slice().sort((a, b) => {
+      const chronoSorted = rowMetas.filter((m) => !m.isBlank).sort((a, b) => {
         if (a.ts && b.ts && a.ts !== b.ts) return b.ts - a.ts;
         return a.origIdx - b.origIdx;
       });
+      if (chronoSorted.length === 0) return;
       if (groupMode !== "employee") {
         for (const m of chronoSorted) {
           m.rowEl.style.display = "";

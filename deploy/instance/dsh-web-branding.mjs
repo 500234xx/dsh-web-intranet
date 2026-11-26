@@ -56,8 +56,12 @@ export function apply(ctx) {
   } catch {}
   const literal = JSON.stringify(product)
   const dynamicCss = `:root { --dsh-product-text: ${literal}; }\n` + SGCC_THEME_CSS + `
-/* 欢迎页主标题：将上游「探索未至之境 + 预览版」统一替换为内网品牌名 */
-[class*="_previewBadge"] {
+/* 欢迎页主标题与全站去小鲸鱼徽标：将上游默认标题与鲸鱼图标清零，统一为内网品牌字标 */
+[class*="_previewBadge"],
+[class*="_brandMark"],
+[class*="_railMark"],
+[class*="_fishHitbox"],
+[data-home-whale] {
   display: none !important;
 }
 [class*="_headline"] > [class*="_titleGroup"] > span:first-child {
@@ -87,8 +91,22 @@ export function apply(ctx) {
         var t=${literal};
         window.__DSH_PRODUCT_NAME__=t;
         function syncTitle(){ if(document.title!==t) document.title=t; }
+        function syncIcon(){
+          var svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="%23006B5B"/><text x="16" y="22" text-anchor="middle" font-size="18" font-family="PingFang SC,Microsoft YaHei,sans-serif" font-weight="600" fill="%23FFFFFF">信</text></svg>';
+          var href='data:image/svg+xml,'+svg;
+          var links=document.querySelectorAll('link[rel*="icon"]');
+          if(!links.length){
+            var lk=document.createElement('link');
+            lk.rel='icon';
+            lk.href=href;
+            document.head.appendChild(lk);
+          } else {
+            links.forEach(function(l){ if(l.href!==href) l.href=href; });
+          }
+        }
         syncTitle();
-        window.addEventListener('load',syncTitle);
+        syncIcon();
+        window.addEventListener('load',function(){ syncTitle(); syncIcon(); });
         var titleEl=document.querySelector('title');
         if(titleEl&&typeof MutationObserver!=='undefined'){
           new MutationObserver(syncTitle).observe(titleEl,{childList:true});

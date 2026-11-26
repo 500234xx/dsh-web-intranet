@@ -106,15 +106,9 @@ button[aria-label="Choose workspace"] {
   color: var(--sgcc-green, #006B5B) !important;
   font-weight: 500;
 }
-[data-row-key^="session:"]:not(:has(> span:nth-child(3)))::after {
-  content: '草稿';
-  margin-left: auto;
-  padding-left: 8px;
-  font-size: 11px;
-  font-weight: 400;
-  color: var(--dsw-alias-label-tertiary, #7A8784);
-  opacity: 0.85;
-  flex-shrink: 0;
+[data-blank-session="true"],
+[data-row-key^="session:"]:not([data-blank-session="false"]):not(:has(> span:nth-child(3))) {
+  display: none !important;
 }
 `
 

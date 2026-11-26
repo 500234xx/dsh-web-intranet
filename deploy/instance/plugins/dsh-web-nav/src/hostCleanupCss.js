@@ -12,6 +12,14 @@ export const HOST_CLEANUP_CSS = `
   padding: 2px 4px;
 }
 
+/* 清零侧栏左上角、折叠窄栏及对话欢迎页的小鲸鱼图形徽标与残余空隙 */
+[class*="_brandMark"],
+[class*="_railMark"],
+[class*="_fishHitbox"],
+[data-home-whale] {
+  display: none !important;
+}
+
 /* 隐藏宿主多工作区选择器与欢迎页原生静态副标题，交由平台统一收口 */
 [data-sidebar-workspace-header] > span,
 [data-sidebar-workspace-header] button[aria-label*="工作区"],
@@ -39,14 +47,10 @@ button[aria-label="Choose workspace"] {
   color: var(--q-brand) !important;
   font-weight: 500;
 }
-[data-row-key^="session:"]:not(:has(> span:nth-child(3)))::after {
-  content: '草稿';
-  margin-left: auto;
-  padding-left: 8px;
-  font-size: 11.5px;
-  font-weight: 400;
-  color: var(--q-text-3);
-  flex-shrink: 0;
+/* 未发出首条消息的空白会话不在左侧列表重复展示（上方已有唯一「+ 新会话」按钮） */
+[data-blank-session="true"],
+[data-row-key^="session:"]:not([data-blank-session="false"]):not(:has(> span:nth-child(3))) {
+  display: none !important;
 }
 
 /* 底部个人身份入口 */
