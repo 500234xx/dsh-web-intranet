@@ -3,60 +3,63 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>信通千问 · 实例未运行</title>
+<title>信通千问 · 工作台已休眠</title>
+<link rel="stylesheet" href="/services/platform/ops-assets/qingheng.css">
 <style>
   * { box-sizing: border-box; }
   body {
     margin: 0; min-height: 100vh; display: flex;
     align-items: center; justify-content: center;
-    font: 13.5px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-    background: #F7F8FA; color: #182220;
+    font: 14px/1.6 var(--q-font-sans);
+    background: var(--q-canvas); color: var(--q-text-1);
   }
   .card {
     width: 420px; max-width: calc(100vw - 32px);
-    background: #FFFFFF; border: 1px solid #E5EBE9;
-    border-radius: 12px; padding: 36px 34px;
-    text-align: center; box-shadow: 0 2px 10px rgba(17, 27, 25, 0.04);
+    background: var(--q-surface-0); border: 1px solid var(--q-line);
+    border-radius: var(--q-r-lg); padding: 36px 32px;
+    text-align: center; box-shadow: var(--q-shadow-card);
   }
-  .logo {
-    display: inline-flex; align-items: center; gap: 8px;
-    font-size: 16px; font-weight: 600; color: #111B19; margin-bottom: 24px;
+  .brand {
+    font-size: 20px; line-height: 28px; font-weight: 600;
+    letter-spacing: -0.015em; color: var(--q-text-1); margin-bottom: 20px;
   }
-  .logo-dot { width: 8px; height: 8px; border-radius: 50%; background: #006B5B; }
-  h1 { font-size: 15.5px; font-weight: 600; margin: 0 0 8px; color: #111B19; }
-  .hint { color: #687673; font-size: 13px; margin: 0 0 22px; }
-  .err { color: #C43228; background: #FDF1F0; border: 1px solid #F4CECB; border-radius: 7px; padding: 8px 12px; font-size: 12.5px; margin: 0 0 18px; }
+  h1 { font-size: 16px; font-weight: 600; margin: 0 0 8px; color: var(--q-text-1); }
+  .hint { color: var(--q-text-2); font-size: 13px; margin: 0 0 22px; }
+  .err {
+    color: var(--q-danger); background: var(--q-danger-bg); border: 1px solid var(--q-line);
+    border-radius: var(--q-r-md); padding: 8px 12px; font-size: 12.5px; margin: 0 0 18px;
+  }
   .btn {
     display: inline-flex; align-items: center; justify-content: center;
-    height: 34px; padding: 0 22px; font: inherit; font-size: 13px; font-weight: 500;
-    color: #fff; background: #006B5B; border-radius: 7px;
-    text-decoration: none; transition: background .12s;
+    height: 36px; padding: 0 22px; font-size: 13px; font-weight: 500;
+    color: var(--q-brand-ink); background: var(--q-brand); border-radius: var(--q-r-md);
+    text-decoration: none;
   }
-  .btn:hover { background: #005447; }
-  .auto { color: #687673; font-size: 12.5px; margin-top: 14px; }
+  .btn:hover { background: var(--q-brand-hover); }
+  .auto { color: var(--q-text-2); font-size: 12.5px; margin-top: 14px; }
   .pf-notice {
-    color: #8A5200; background: #FEF7EA; border: 1px solid #F4DFB6;
-    border-radius: 7px; padding: 8px 12px; font-size: 12.5px; margin: -10px 0 18px;
+    color: var(--q-warn); background: var(--q-warn-bg); border: 1px solid var(--q-line);
+    border-radius: var(--q-r-md); padding: 8px 12px; font-size: 12.5px; margin: 0 0 18px;
   }
 </style>
 </head>
-<body>
+<body class="q-root" data-theme="light">
 <div class="card">
-  <div class="logo"><span class="logo-dot"></span><span id="pf-name">信通千问</span></div>
+  <div class="brand" id="pf-name">信通千问</div>
   <p class="pf-notice" id="pf-notice" hidden></p>
   {% if failed %}
-    <h1>个人实例启动未完成</h1>
+    <h1>个人工作台启动未完成</h1>
     <p class="err">
       {% if failed_html_message %}{{ failed_html_message | safe }}
       {% elif failed_message %}{{ failed_message }}
-      {% else %}最近一次实例拉起未成功，请点击下方按钮重试。{% endif %}
+      {% else %}最近一次工作台拉起未成功，请点击下方按钮重试。{% endif %}
     </p>
   {% else %}
-    <h1>个人实例当前处于休眠状态</h1>
+    <h1>个人工作台当前处于休眠状态</h1>
     <p class="hint">空闲超时自动回收后，工作空间文件与会话记录均完整保留。</p>
   {% endif %}
   <a class="btn" href="{{ spawn_url }}">
-    {% if failed %}重新启动实例{% else %}唤醒实例{% endif %}
+    {% if failed %}重新启动工作台{% else %}唤醒工作台{% endif %}
   </a>
   {% if implicit_spawn_seconds %}
   <p class="auto">正在自动唤醒（{{ implicit_spawn_seconds }} 秒）…</p>

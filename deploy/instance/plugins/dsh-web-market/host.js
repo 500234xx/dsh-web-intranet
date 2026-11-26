@@ -10,6 +10,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -30,8 +31,36 @@ export const inject = {
   systemPrompt: { required: false },
 }
 
+const HOST_TOK_SYM = Symbol.for('dsh.hostHubToken')
+function readHostHubToken() {
+  if (typeof globalThis[HOST_TOK_SYM] === 'string' && globalThis[HOST_TOK_SYM]) {
+    return globalThis[HOST_TOK_SYM]
+  }
+  let tok = ''
+  const tokFile = process.env.DSH_HOST_HUB_TOKEN_FILE || '/tmp/.dsh-host-hub.tok'
+  try {
+    if (existsSync(tokFile)) {
+      tok = readFileSync(tokFile, 'utf8').trim()
+      try { unlinkSync(tokFile) } catch {}
+    }
+  } catch {}
+  if (!tok && process.env.JUPYTERHUB_API_TOKEN) {
+    tok = String(process.env.JUPYTERHUB_API_TOKEN).trim()
+    delete process.env.JUPYTERHUB_API_TOKEN
+  }
+  if (tok) {
+    Object.defineProperty(globalThis, HOST_TOK_SYM, {
+      value: tok,
+      writable: false,
+      enumerable: false,
+      configurable: false,
+    })
+  }
+  return tok
+}
+
 const PLATFORM = (process.env.DSH_PLATFORM_URL || 'http://platform:8000').replace(/\/$/, '')
-const TOKEN = process.env.JUPYTERHUB_API_TOKEN || ''
+const TOKEN = readHostHubToken()
 const DSH_HOME = process.env.DSH_HOME || '/home/dsh/.dsh'
 const SKILLS_DIR = join(DSH_HOME, 'skills')
 const PROFILE_PKG = join(DSH_HOME, 'profiles', 'web', 'package.json')
@@ -244,11 +273,11 @@ export async function apply(ctx) {
     reconcileSkills(ctx, wantedSkills)
     availableSkills = nextSkillsMeta
 
-    // 2. MCP 对账（目录启用 MCP + 个人工坊白名单远程 HTTP MCP）
+    // 2. 连接器对账（目录启用连接器 + 个人工坊白名单远程连接器）
     const wantedMcps = new Map()
     const nextMcpsMeta = [
-      { id: 'platform', title: '企业资料库检索与母版', source: 'builtin' },
-      { id: 'browser', title: '受控网页自动化', source: 'builtin' },
+      { id: 'platform', title: '资料库检索与母版', source: 'builtin' },
+      { id: 'browser', title: '网页自动操作', source: 'builtin' },
     ]
     for (const row of marketItems) {
       if (row.kind !== 'mcp') continue
@@ -314,16 +343,17 @@ export async function apply(ctx) {
     for (const row of marketItems) {
       if (row.kind !== 'preset') continue
       const spec = typeof row.spec === 'string' ? JSON.parse(row.spec || '{}') : row.spec || {}
-      const p = spec && spec.preset && typeof spec.preset === 'object' ? spec.preset : spec
+      const p = spec && spec.preset && typeof spec.preset === 'object' ? { ...spec, ...spec.preset } : spec
       const pid = p.presetId || row.item
+      const glyph = p.avatarChar || p.avatar || (row.title || '专').slice(0, 1)
       booted.add(row.item)
       desiredPresets.push({
         presetId: pid,
         item: row.item,
         title: p.title || row.title || pid,
-        avatar: p.avatar || (row.title || '专').slice(0, 1),
-        avatarColor: p.avatarColor || '#006B5B',
-        roleTitle: p.roleTitle || '官方数字员工',
+        avatar: glyph,
+        avatarChar: glyph,
+        roleTitle: p.roleTitle || '数字员工',
         description: row.description || p.welcomePrompt || '',
         welcomePrompt: p.welcomePrompt || row.description || '',
         starterPrompts: Array.isArray(p.starterPrompts) ? p.starterPrompts : [],
@@ -332,7 +362,7 @@ export async function apply(ctx) {
         mcps: Array.isArray(p.mcps) ? p.mcps : ['platform'],
         playwright: Boolean(p.playwright),
         source: 'catalog',
-        order: orderIdx++,
+        order: p.order ?? orderIdx++,
       })
     }
 
@@ -346,13 +376,14 @@ export async function apply(ctx) {
       if (ws.category !== 'preset') continue
       const p = ws.spec || {}
       const pid = p.presetId || `custom-${ws.slug}`
+      const glyph = p.avatarChar || p.avatar || (ws.title || '员').slice(0, 1)
       const meta = {
         presetId: pid,
         slug: ws.slug,
         workshopId: ws.id,
         title: ws.title || p.title || ws.slug,
-        avatar: p.avatar || (ws.title || '员').slice(0, 1),
-        avatarColor: p.avatarColor || '#0D9488',
+        avatar: glyph,
+        avatarChar: glyph,
         roleTitle: p.roleTitle || '个人自建数字员工',
         description: ws.description || p.welcomePrompt || '',
         welcomePrompt: p.welcomePrompt || ws.description || '',

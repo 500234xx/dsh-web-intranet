@@ -4,50 +4,52 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>信通千问 · 个人工作台入口</title>
+<link rel="stylesheet" href="/services/platform/ops-assets/qingheng.css">
 <style>
   * { box-sizing: border-box; }
   body {
     margin: 0; min-height: 100vh; display: flex;
     align-items: center; justify-content: center;
-    font: 13.5px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-    background: #F7F8FA; color: #182220;
+    font: 14px/1.6 var(--q-font-sans);
+    background: var(--q-canvas); color: var(--q-text-1);
   }
   .card {
     width: 420px; max-width: calc(100vw - 32px);
-    background: #FFFFFF; border: 1px solid #E5EBE9;
-    border-radius: 12px; padding: 34px 32px 28px;
-    text-align: center; box-shadow: 0 2px 10px rgba(17, 27, 25, 0.04);
+    background: var(--q-surface-0); border: 1px solid var(--q-line);
+    border-radius: var(--q-r-lg); padding: 34px 32px 28px;
+    text-align: center; box-shadow: var(--q-shadow-card);
   }
-  .logo {
-    display: inline-flex; align-items: center; gap: 8px;
-    font-size: 16px; font-weight: 600; color: #111B19; margin-bottom: 20px;
+  .brand {
+    font-size: 20px; line-height: 28px; font-weight: 600;
+    letter-spacing: -0.015em; color: var(--q-text-1); margin-bottom: 18px;
   }
-  .logo-dot { width: 8px; height: 8px; border-radius: 50%; background: #006B5B; }
-  h1 { font-size: 16px; font-weight: 600; margin: 0 0 8px; color: #111B19; }
-  .desc { color: #5A6966; font-size: 13px; margin: 0 0 22px; }
+  h1 { font-size: 16px; font-weight: 600; margin: 0 0 8px; color: var(--q-text-1); }
+  .desc { color: var(--q-text-2); font-size: 13px; margin: 0 0 22px; }
   .actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
   .btn {
     display: inline-flex; align-items: center; justify-content: center;
-    height: 34px; padding: 0 18px; border-radius: 8px;
+    height: 36px; padding: 0 18px; border-radius: var(--q-r-md);
     font-size: 13px; font-weight: 500; text-decoration: none;
-    border: 1px solid #D5DFDC; background: #FFFFFF; color: #243330;
+    border: 1px solid var(--q-line-strong); background: var(--q-surface-0); color: var(--q-text-1);
   }
-  .btn.primary { background: #006B5B; border-color: #006B5B; color: #FFFFFF; }
+  .btn:hover { background: var(--q-surface-1); }
+  .btn.primary { background: var(--q-brand); border-color: var(--q-brand); color: var(--q-brand-ink); }
+  .btn.primary:hover { background: var(--q-brand-hover); border-color: var(--q-brand-hover); }
 </style>
 </head>
-<body>
+<body class="q-root" data-theme="light">
 <div class="card">
-  <div class="logo"><span class="logo-dot"></span><span id="pf-name">信通千问</span></div>
+  <div class="brand" id="pf-name">信通千问</div>
   {% if user %}
     <h1>欢迎回来，{{ user.name }}</h1>
-    <p class="desc">点击下方按钮进入你的专属智能体工作空间。</p>
+    <p class="desc">点击下方按钮进入您的专属智能体工作台。</p>
     <div class="actions">
       <a class="btn primary" href="/user/{{ user.name }}/">进入我的工作台</a>
       <a class="btn" href="/hub/logout">退出登录</a>
     </div>
   {% else %}
     <h1>请先登录</h1>
-    <p class="desc">使用单位统一权限（ISC）账号登录个人工作空间。</p>
+    <p class="desc">使用统一权限认证账号登录个人工作台。</p>
     <div class="actions">
       <a class="btn primary" href="/hub/login">前往统一登录</a>
     </div>

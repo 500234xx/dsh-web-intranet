@@ -4,55 +4,54 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>信通千问 · 访问提示</title>
+<link rel="stylesheet" href="/services/platform/ops-assets/qingheng.css">
 <style>
   * { box-sizing: border-box; }
   body {
     margin: 0; min-height: 100vh; display: flex;
     align-items: center; justify-content: center;
-    font: 13.5px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-    background: #F7F8FA; color: #182220;
+    font: 14px/1.6 var(--q-font-sans);
+    background: var(--q-canvas); color: var(--q-text-1);
   }
   .card {
     width: 440px; max-width: calc(100vw - 32px);
-    background: #FFFFFF; border: 1px solid #E5EBE9;
-    border-radius: 12px; padding: 34px 32px 28px;
-    text-align: center; box-shadow: 0 2px 10px rgba(17, 27, 25, 0.04);
+    background: var(--q-surface-0); border: 1px solid var(--q-line);
+    border-radius: var(--q-r-lg); padding: 34px 32px 28px;
+    text-align: center; box-shadow: var(--q-shadow-card);
   }
-  .logo {
-    display: inline-flex; align-items: center; gap: 8px;
-    font-size: 16px; font-weight: 600; color: #111B19; margin-bottom: 20px;
+  .brand {
+    font-size: 20px; line-height: 28px; font-weight: 600;
+    letter-spacing: -0.015em; color: var(--q-text-1); margin-bottom: 18px;
   }
-  .logo-dot { width: 8px; height: 8px; border-radius: 50%; background: #006B5B; }
   .badge {
     display: inline-flex; align-items: center; justify-content: center;
-    width: 40px; height: 40px; border-radius: 50%;
-    background: #F2F7F6; color: #006B5B; font-size: 18px; font-weight: 700;
-    margin: 0 auto 14px;
+    width: 36px; height: 36px; border-radius: 50%;
+    background: var(--q-brand-subtle); color: var(--q-brand);
+    font-size: 16px; font-weight: 600; margin: 0 auto 14px;
   }
-  .badge.warn { background: #FEF6EC; color: #B56200; }
-  h1 { font-size: 16px; font-weight: 600; margin: 0 0 8px; color: #111B19; }
-  .desc { color: #5A6966; font-size: 13px; margin: 0 0 22px; line-height: 1.65; }
+  .badge.warn { background: var(--q-warn-bg); color: var(--q-warn); }
+  h1 { font-size: 16px; font-weight: 600; margin: 0 0 8px; color: var(--q-text-1); }
+  .desc { color: var(--q-text-2); font-size: 13px; margin: 0 0 22px; line-height: 1.65; }
   .who {
-    display: inline-block; padding: 2px 8px; border-radius: 5px;
-    background: #F2F5F4; color: #182220; font-weight: 600; font-size: 12.5px;
+    display: inline-block; padding: 2px 8px; border-radius: var(--q-r-sm);
+    background: var(--q-surface-2); color: var(--q-text-1); font-weight: 500; font-size: 12.5px;
   }
   .actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
   .btn {
     display: inline-flex; align-items: center; justify-content: center;
-    height: 34px; padding: 0 18px; border-radius: 8px;
+    height: 36px; padding: 0 18px; border-radius: var(--q-r-md);
     font-size: 13px; font-weight: 500; text-decoration: none; cursor: pointer;
-    border: 1px solid #D5DFDC; background: #FFFFFF; color: #243330;
-    transition: background .15s, border-color .15s;
+    border: 1px solid var(--q-line-strong); background: var(--q-surface-0); color: var(--q-text-1);
   }
-  .btn:hover { background: #F5F8F7; }
-  .btn.primary { background: #006B5B; border-color: #006B5B; color: #FFFFFF; }
-  .btn.primary:hover { background: #005447; border-color: #005447; }
-  .sub { margin-top: 16px; font-size: 11.5px; color: #8A9794; }
+  .btn:hover { background: var(--q-surface-1); }
+  .btn.primary { background: var(--q-brand); border-color: var(--q-brand); color: var(--q-brand-ink); }
+  .btn.primary:hover { background: var(--q-brand-hover); border-color: var(--q-brand-hover); }
+  .sub { margin-top: 16px; font-size: 12px; color: var(--q-text-3); }
 </style>
 </head>
-<body>
+<body class="q-root" data-theme="light">
 <div class="card">
-  <div class="logo"><span class="logo-dot"></span><span id="pf-name">信通千问</span></div>
+  <div class="brand" id="pf-name">信通千问</div>
   {% set is_cross_workspace = (status_code == 404 and user and request and request.uri and ('/user/' in request.uri)) %}
   {% if status_code == 403 or is_cross_workspace %}
     <div class="badge warn">!</div>
@@ -60,7 +59,7 @@
     {% if user %}
       <p class="desc">
         当前已登录账号 <span class="who">{{ user.name }}</span>。<br>
-        个人智能体实例与数据卷按人严格隔离，无法访问他人的工作空间。
+        个人工作台与数据卷按人严格隔离，无法访问他人的工作空间。
       </p>
       <div class="actions">
         <a class="btn primary" href="/user/{{ user.name }}/">进入我的工作台</a>
@@ -75,7 +74,7 @@
   {% elif status_code == 404 %}
     <div class="badge" id="err-badge">?</div>
     <h1 id="err-title">访问的页面不存在</h1>
-    <p class="desc" id="err-desc">请检查链接地址是否正确，或直接返回个人智能体工作台。</p>
+    <p class="desc" id="err-desc">请检查链接地址是否正确，或直接返回个人工作台。</p>
     <div class="actions" id="err-actions">
       {% if user %}
         <a class="btn primary" href="/user/{{ user.name }}/">返回我的工作台</a>
@@ -91,7 +90,7 @@
         if (b) { b.textContent = '!'; b.className = 'badge warn'; }
         document.getElementById('err-title').textContent = '无权访问该工作空间';
         document.getElementById('err-desc').innerHTML =
-          '当前已登录账号 <span class="who">{{ user.name }}</span>。<br>个人智能体实例与数据卷按人严格隔离，无法访问他人的工作空间。';
+          '当前已登录账号 <span class="who">{{ user.name }}</span>。<br>个人工作台与数据卷按人严格隔离，无法访问他人的工作空间。';
         var sw = document.getElementById('err-switch');
         if (sw) sw.style.display = 'inline-flex';
         window.__dshCrossUser403 = true;
@@ -119,14 +118,5 @@
     }
   </script>
 </div>
-<script>
-  fetch('/services/platform/api/public/config').then(function(r) {
-    return r.ok ? r.json() : null;
-  }).then(function(d) {
-    if (d && d.config && d.config.product_name) {
-      document.getElementById('pf-name').textContent = d.config.product_name;
-    }
-  }).catch(function() {});
-</script>
 </body>
 </html>

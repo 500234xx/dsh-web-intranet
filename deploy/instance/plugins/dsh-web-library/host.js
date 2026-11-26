@@ -1,6 +1,7 @@
 // dsh-web-library 宿主侧：自动监听并幂等归集实例工作空间（/home/dsh/工作空间）内智能体生成的
 // .docx / .pptx / .xlsx / .html 办公交付物至平台「资料库 → 对话产物」，并提供手动即时扫描接口。
 import fs from 'node:fs'
+import http from 'node:http'
 import path from 'node:path'
 
 export const name = 'dsh-web-library'
@@ -8,8 +9,36 @@ export const inject = {
   connection: { required: false },
 }
 
+const HOST_TOK_SYM = Symbol.for('dsh.hostHubToken')
+function readHostHubToken() {
+  if (typeof globalThis[HOST_TOK_SYM] === 'string' && globalThis[HOST_TOK_SYM]) {
+    return globalThis[HOST_TOK_SYM]
+  }
+  let tok = ''
+  const tokFile = process.env.DSH_HOST_HUB_TOKEN_FILE || '/tmp/.dsh-host-hub.tok'
+  try {
+    if (fs.existsSync(tokFile)) {
+      tok = fs.readFileSync(tokFile, 'utf8').trim()
+      try { fs.unlinkSync(tokFile) } catch {}
+    }
+  } catch {}
+  if (!tok && process.env.JUPYTERHUB_API_TOKEN) {
+    tok = String(process.env.JUPYTERHUB_API_TOKEN).trim()
+    delete process.env.JUPYTERHUB_API_TOKEN
+  }
+  if (tok) {
+    Object.defineProperty(globalThis, HOST_TOK_SYM, {
+      value: tok,
+      writable: false,
+      enumerable: false,
+      configurable: false,
+    })
+  }
+  return tok
+}
+
 const PLATFORM = (process.env.DSH_PLATFORM_URL || 'http://platform:8000').replace(/\/$/, '')
-const TOKEN = process.env.JUPYTERHUB_API_TOKEN || ''
+const TOKEN = readHostHubToken()
 const DSH_HOME = process.env.DSH_HOME || '/home/dsh/.dsh'
 const WS_ROOT = path.resolve(process.env.DSH_WORKSPACE_ROOT || '/home/dsh/工作空间')
 const SYNC_STATE_FILE = path.join(DSH_HOME, '.library-artifact-sync.json')
@@ -127,11 +156,45 @@ export async function apply(ctx) {
   }
 
   ctx.effect(() => {
+    let rawServer = null
+    if (TOKEN) {
+      rawServer = http.createServer(async (req, res) => {
+        const u = new URL(req.url || '/', 'http://127.0.0.1:18932')
+        const m = u.pathname.match(/^\/library-raw\/([^/]+)$/)
+        if (req.method !== 'GET' || !m) {
+          res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
+          res.end('not found')
+          return
+        }
+        try {
+          const upstream = await fetch(
+            `${PLATFORM}/api/instance/library/docs/${encodeURIComponent(decodeURIComponent(m[1]))}/raw`,
+            {
+              headers: { Authorization: `token ${TOKEN}` },
+              signal: AbortSignal.timeout(20_000),
+            },
+          )
+          const buf = Buffer.from(await upstream.arrayBuffer())
+          res.writeHead(upstream.status, {
+            'content-type': upstream.headers.get('content-type') || 'application/octet-stream',
+          })
+          res.end(buf)
+        } catch (err) {
+          res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' })
+          res.end(String(err?.message || err))
+        }
+      })
+      rawServer.on('error', () => {})
+      rawServer.listen(18932, '127.0.0.1')
+    }
     const first = setTimeout(() => void scanAndSync(), 3000)
     const timer = setInterval(() => void scanAndSync(), 12_000)
     return () => {
       clearTimeout(first)
       clearInterval(timer)
+      try {
+        rawServer?.close()
+      } catch {}
     }
-  }, 'dsh-web-library: artifact watcher')
+  }, 'dsh-web-library: artifact watcher & local raw proxy')
 }

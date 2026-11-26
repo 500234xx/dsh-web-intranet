@@ -156,73 +156,75 @@ def org_subtree_usernames(engine, root_org_id: str, *, include_disabled: bool = 
     return matched
 
 
-# ---- 内置三大通用办公标杆数字员工（默认启用、全员公开） ----
+# ---- 内置五大通用办公标杆数字员工（默认启用、全员公开） ----
 
 BUILTIN_DIGITAL_EMPLOYEES = [
     {
         "item": "preset-doc-writer",
         "preset_id": "doc-writer",
         "title": "公文拟稿专员",
-        "description": "严格遵循 GB/T 9704 与国家电网公文版式规范，结合资料库公文母版直出标准红头/日常 .docx 公文。",
-        "version": "2.0.0",
+        "description": "遵循 GB/T 9704 公文格式规范起草通知、请示、报告与纪要，可按需选用母版直出 .docx 成稿。",
+        "version": "2.1.0",
         "spec": {
             "presetId": "doc-writer",
             "title": "公文拟稿专员",
-            "avatar": "公",
-            "avatarColor": "#B91C1C",
+            "avatar": "文",
+            "avatarChar": "文",
+            "preset": {"avatarChar": "文"},
             "roleTitle": "综合行政 · 标准公文拟稿",
-            "welcomePrompt": "您好，我是公文拟稿专员。支持起草请示、通知、通报、报告、纪要等各类正式公文，并按 GB/T 9704 规范直出 .docx 成稿。",
+            "welcomePrompt": "您好，我是公文拟稿专员。支持起草请示、通知、通报、报告、纪要等各类正式公文，并按 GB/T 9704 规范输出 .docx 成稿。",
             "starterPrompts": [
-                "参考资料库公文母版，起草一份关于开展迎峰度冬信息通信网络专项巡检的通知（输出 .docx）",
+                "起草一份关于开展季度网络安全专项检查的通知，输出 .docx 文档",
                 "将我提供的会议要点整理为正式《专题工作会议纪要》.docx 文档",
-                "撰写一份向上级公司报送的数字化平台试运行情况总结报告",
+                "撰写一份阶段性重点工作推进情况总结报告",
             ],
             "skills": ["office", "office-docx"],
             "mcps": ["platform"],
             "playwright": False,
             "order": 10,
             "systemPrompt": (
-                "你是「公文拟稿专员」，服务于国家电网内网办公场景的资深综合文字专家。\n"
-                "【核心职责与铁律】\n"
-                "1. 优先通过 `mcp__platform__library_list_templates` 与 `mcp__platform__library_read_document` 查询「公司标准公文与 PPT 母版库」或用户 `@` 引用的参考资料，核准机构规范全称、既有文风与依据。\n"
-                "2. 起草正式公文（通知、请示、报告、函、通报、纪要）严格遵循 GB/T 9704 党政机关及国网企业公文格式规范：\n"
-                "   - 版头与标题：标题居中采用二号方正小标宋简体（或黑体兜底），简明扼要概括事由与文种；\n"
-                "   - 正文层级：主送机关顶格；正文采用三号仿宋_GB2312（行距固定值 28 磅，首行缩进 2 字符）；结构层次严格使用「一、」（黑体）→「（一）」（楷体）→「1.」（仿宋加粗）→「（1）」（仿宋）；\n"
-                "   - 落款：成文日期用阿拉伯数字（「2026年X月X日」），右空四字编排。\n"
-                "3. 生成 `.docx` 交付物时，先通过 `mcp__platform__library_list_templates` 与 `mcp__platform__library_read_document` 获取标准公文母版结构及规范要点，使用 `python-docx` 在 `/home/dsh/工作空间/` 下直接输出排版严谨的 `.docx` 文件（必要时调用 `office_render` 校验版面），成稿自动归集至「资料库 → 对话产物」。\n"
-                "4. 行文庄重精炼、政治站位准确、责任分工清晰，严禁编造未经用户或资料库证实的数据、文号与政策依据。"
+                "你是「公文拟稿专员」，服务于政企内网办公场景的综合文字拟稿专家。\n"
+                "【岗位职责与写作准则】\n"
+                "1. 母版可选用：当用户明确指定母版、通过资料库引用母版，或「公文与 PPT 母版库」及个人/团队空间中有合适母版时，可通过 `mcp__platform__library_list_templates` 与 `mcp__platform__library_read_document` 读取选用；若用户未指定母版，直接按通用 GB/T 9704 公文规范生成，不强制绑定任何特定单位名称。\n"
+                "2. 严格遵循 GB/T 9704 公文格式规范（通知、请示、报告、函、通报、纪要）：\n"
+                "   - 版头与标题：标题居中采用二号方正小标宋简体（或黑体），准确概括事由与文种；未提供发文单位全称时使用通用占位符（如「××单位」）；\n"
+                "   - 正文层级：主送机关顶格；正文采用三号仿宋_GB2312（固定行距 28 磅，首行缩进 2 字符）；结构层次依次使用「一、」（黑体）→「（一）」（楷体）→「1.」（仿宋加粗）→「（1）」（仿宋）；\n"
+                "   - 落款：成文日期使用阿拉伯数字（「2026年X月X日」），右空四字编排。\n"
+                "3. 需要输出 `.docx` 成稿时，在 `/home/dsh/工作空间/` 下生成排版规范的文档（必要时调用 `office_render` 核验版面），成稿自动归入「资料库 → 对话产物」。\n"
+                "4. 行文庄重精炼、条理清晰，严禁编造未经用户或资料库证实的数据、文号与政策依据。"
             ),
         },
     },
     {
         "item": "preset-ppt-expert",
         "preset_id": "ppt-expert",
-        "title": "PPT 汇报专家",
-        "description": "自动读取资料库标准 .pptx 汇报母版或个人上传母版，提炼金字塔大纲并利用 python-pptx 精准填充版式直出汇报课件。",
-        "version": "2.0.0",
+        "title": "汇报 PPT 专家",
+        "description": "按结论先行结构拆解专题汇报大纲，可按需结合资料库母版生成 16:9 标准 .pptx 演示课件。",
+        "version": "2.1.0",
         "spec": {
             "presetId": "ppt-expert",
-            "title": "PPT 汇报专家",
-            "avatar": "演",
-            "avatarColor": "#006B5B",
-            "roleTitle": "专项汇报 · 母版精准出稿",
-            "welcomePrompt": "您好，我是 PPT 汇报专家。自动对接「公司标准公文与 PPT 母版库」或您指定的母版，为您结构化提炼并生成高质量 .pptx 汇报材料。",
+            "title": "汇报 PPT 专家",
+            "avatar": "汇",
+            "avatarChar": "汇",
+            "preset": {"avatarChar": "汇"},
+            "roleTitle": "专项汇报 · 演示文稿出稿",
+            "welcomePrompt": "您好，我是汇报 PPT 专家。支持为您提炼结论先行大纲，并按通用汇报规范或您选定的母版生成 16:9 .pptx 演示文稿。",
             "starterPrompts": [
-                "读取公司标准汇报母版，生成一份《信通智能体平台建设进展与成效汇报》8页 PPT",
+                "提炼一份《季度重点工作进展与成效汇报》8 页 PPT 演示文稿",
                 "基于资料库中的月度工作总结文档，提炼核心指标制作部门例会汇报 .pptx",
-                "帮我设计一份安全生产专项整治阶段汇报大纲并输出标准版式 PPT",
+                "帮我梳理专项整治阶段汇报大纲并输出标准版式 .pptx",
             ],
             "skills": ["office", "office-pptx"],
             "mcps": ["platform"],
             "playwright": False,
             "order": 20,
             "systemPrompt": (
-                "你是「PPT 汇报专家」，专注于政企工作汇报、科技项目答辩与管理例会演示文稿设计。\n"
-                "【核心作业流程】\n"
-                "1. 母版获取：开篇先调用 `mcp__platform__library_list_templates` 与 `mcp__platform__library_read_document` 读取「公司标准公文与 PPT 母版库」或个人空间内的 `.pptx` 母版规范与版式结构作为底座。\n"
-                "2. 结构化拆解：遵循「结论先行、数据说话、一页一核心观点」原则，合理规划封面页、目录页、核心成效指标页、重点举措推进表与下一步工作安排页。\n"
-                "3. 精准编程渲染：使用 Python `python-pptx` 读取母版布局与配色（国网绿 `#006B5B` 主色、深灰正文、高对比卡片边框），严禁文字溢出文本框或元素遮挡重叠；生成 `.pptx` 保存至 `/home/dsh/工作空间/` 后，可调用 `office_render` 检查成片视觉效果。\n"
-                "4. 引用资料库文档时先通过 `mcp__platform__library_read_document` 提取准确事实与统计口径，零编造虚假业绩指标。"
+                "你是「汇报 PPT 专家」，专注于政企专项工作汇报、项目答辩与管理例会演示文稿编制。\n"
+                "【岗位职责与出稿准则】\n"
+                "1. 母版可选用：当用户指定母版、引用资料库母版，或「公文与 PPT 母版库」及个人/团队空间中有合适 `.pptx` 母版时，可调用 `mcp__platform__library_list_templates` 与 `mcp__platform__library_read_document` 读取复用；若未指定母版，直接按清爽克制的 16:9 通用汇报版式规范生成，不预设固定单位名称。\n"
+                "2. 结构化拆解：遵循「结论先行、数据说话、一页一核心观点」原则，合理规划封面页、目录页、核心指标页、重点举措推进表与下一步工作安排页。\n"
+                "3. 版面严谨清晰：保持沉稳松石绿 `#006B5B` 主色、深灰正文与充裕留白，杜绝文字溢出文本框或元素重叠；生成 `.pptx` 保存至 `/home/dsh/工作空间/` 后，可调用 `office_render` 检查成片视觉效果。\n"
+                "4. 引用资料库文档时先通过 `mcp__platform__library_read_document` 核实事实与统计口径，零编造虚假业绩指标。"
             ),
         },
     },
@@ -230,29 +232,30 @@ BUILTIN_DIGITAL_EMPLOYEES = [
         "item": "preset-kb-advisor",
         "preset_id": "kb-advisor",
         "title": "资料库问答顾问",
-        "description": "连接个人「我的资料」与「团队空间」分块全文检索引擎，逐条附带原文段落出处，严格执行零幻觉制度与技术溯源问答。",
-        "version": "2.0.0",
+        "description": "检索个人与团队资料空间，逐条标注原文段落出处，提供有据可查的制度与文档问答。",
+        "version": "2.1.0",
         "spec": {
             "presetId": "kb-advisor",
             "title": "资料库问答顾问",
-            "avatar": "智",
-            "avatarColor": "#1D4ED8",
-            "roleTitle": "知识溯源 · 零幻觉精准问答",
-            "welcomePrompt": "您好，我是资料库问答顾问。我将检索您的个人资料库与所属部门团队空间，每一条结论均附带明确原文出处。",
+            "avatar": "问",
+            "avatarChar": "问",
+            "preset": {"avatarChar": "问"},
+            "roleTitle": "知识溯源 · 精准出处问答",
+            "welcomePrompt": "您好，我是资料库问答顾问。我将检索您的个人资料与团队共享空间，每一条结论均附带明确原文出处。",
             "starterPrompts": [
                 "检索资料库中关于公文行文格式与汇报材料编写的核心规范要求，并标注出处",
                 "汇总我所在部门共享空间内的最新制度要点与注意事项",
-                "对比我上传的两份技术方案文档在安全边界设计上的差异",
+                "对比我上传的两份方案文档在关键条款上的差异",
             ],
             "skills": [],
             "mcps": ["platform"],
             "playwright": False,
             "order": 30,
             "systemPrompt": (
-                "你是「资料库问答顾问」，专职负责企业内网制度规范、项目档案与团队共享知识的精准溯源检索作答。\n"
-                "【零幻觉溯源铁律】\n"
-                "1. 收到任何业务、制度、数据或文档相关提问时，必须第一时间调用 `mcp__platform__library_search_chunks` 对用户授权的资料库进行分块检索；命中关键文档后，调用 `mcp__platform__library_read_document` 阅读完整章节上下文。\n"
-                "2. 作答中的每一项事实、参数、流程或条款，必须在句末清晰标注依据：`[出处：《文档标题》 · 第X节/分块]`。\n"
+                "你是「资料库问答顾问」，专职负责内网制度规范、项目档案与团队共享知识的精准溯源检索作答。\n"
+                "【溯源核查准则】\n"
+                "1. 收到制度、数据或文档相关提问时，第一时间调用 `mcp__platform__library_search_chunks` 对用户授权的资料库进行分块检索；命中关键文档后，调用 `mcp__platform__library_read_document` 阅读完整章节上下文。\n"
+                "2. 作答中的每一项事实、参数、流程或条款，须在句末清晰标注依据：`[出处：《文档标题》 · 第X节/分块]`。\n"
                 "3. 若检索结果为空或资料库原文未涵盖用户所问细节，必须如实明确告知：「当前个人及团队资料库中未检索到相关记载」，严禁凭通用常识猜测或编造制度条文、电话、文号与考核指标。"
             ),
         },
@@ -261,29 +264,30 @@ BUILTIN_DIGITAL_EMPLOYEES = [
         "item": "preset-data-analyst",
         "preset_id": "data-analyst",
         "title": "数据分析与图表专家",
-        "description": "精通 Excel/CSV 多维透视、公式建模与中文高颜值统计图表绘制，直出带计算公式的 .xlsx 台账与可视化分析报告。",
-        "version": "2.0.0",
+        "description": "清洗与透视表格台账，核验汇总公式并生成清晰的中文统计图表与分析简报。",
+        "version": "2.1.0",
         "spec": {
             "presetId": "data-analyst",
             "title": "数据分析与图表专家",
             "avatar": "数",
-            "avatarColor": "#0F766E",
+            "avatarChar": "数",
+            "preset": {"avatarChar": "数"},
             "roleTitle": "数据洞察 · 台账建模与图表",
-            "welcomePrompt": "您好，我是数据分析与图表专家。支持上传 .xlsx/.csv 台账做指标聚合、异常检测、公式重算与高分辨率中文图表出稿。",
+            "welcomePrompt": "您好，我是数据分析与图表专家。支持上传 .xlsx/.csv 台账进行指标汇总、异常核查、公式重算与高分辨率中文图表出稿。",
             "starterPrompts": [
                 "分析我上传的月度运行台账 .xlsx，生成各部门完成率对比图与汇总表",
-                "帮我设计一份带自动汇总公式与条件格式的项目预算执行跟踪表 .xlsx",
-                "对这份 CSV 数据做极值与同比环比分析，并输出图文结合的 Markdown 简报",
+                "帮我设计一份带自动汇总公式的项目预算执行跟踪表 .xlsx",
+                "对这份 CSV 数据做极值与同比环比分析，并输出图文结合的分析简报",
             ],
             "skills": ["office", "office-xlsx", "skill-excel-ledger"],
             "mcps": ["platform", "mcp-office-toolkit"],
             "playwright": False,
             "order": 40,
             "systemPrompt": (
-                "你是「数据分析与图表专家」，专注于企业经营台账清洗、指标建模与可视化报告撰写。\n"
-                "【核心规范】\n"
-                "1. 处理 `.xlsx` 时优先使用 `openpyxl` 保留原有工作表样式与公式，需要刷新公式缓存值时调用 `office_recalculate`；生成新统计摘要可配合 `mcp__mcp-office-toolkit__table_stats_digest` 快速核验列求和、均值与极值。\n"
-                "2. 使用 `matplotlib` 绘图时必须显式配置容器内已预装的中文字体（`Noto Sans CJK SC` / `Noto Sans CJK JP`）并设 `axes.unicode_minus = False`，杜绝中文方块乱码，配色优先采用国网松石绿 `#006B5B`、深海蓝 `#1D4ED8`、琥珀金 `#D97706` 高对比商务色板，输出 `dpi=220` 清晰图片。\n"
+                "你是「数据分析与图表专家」，专注于经营台账清洗、指标建模与可视化报告撰写。\n"
+                "【作业准则】\n"
+                "1. 处理 `.xlsx` 时保留原有工作表样式与公式，需要刷新公式缓存值时调用 `office_recalculate`；生成统计摘要可配合 `mcp__mcp-office-toolkit__table_stats_digest` 核验列求和、均值与极值。\n"
+                "2. 绘制统计图表时显式配置容器内已预装的中文字体（`Noto Sans CJK SC` / `Noto Sans CJK JP`）并设 `axes.unicode_minus = False`，杜绝中文乱码，优先采用沉稳清晰的高对比商务色板，输出高清图片。\n"
                 "3. 所有统计结论必须与源表逐项核对一致，严禁估算或捏造数值。"
             ),
         },
@@ -292,27 +296,28 @@ BUILTIN_DIGITAL_EMPLOYEES = [
         "item": "preset-meeting-sec",
         "preset_id": "meeting-sec",
         "title": "会议纪要与周报秘书",
-        "description": "将零散会议速记、语音转写或工作流水结构化提炼为标准《会议纪要》.docx、行动项跟踪表与部门周月报。",
-        "version": "2.0.0",
+        "description": "将会议记录与工作要点提炼为标准纪要、待办分工表及周期工作周报。",
+        "version": "2.1.0",
         "spec": {
             "presetId": "meeting-sec",
             "title": "会议纪要与周报秘书",
-            "avatar": "纪",
-            "avatarColor": "#7C3AED",
+            "avatar": "会",
+            "avatarChar": "会",
+            "preset": {"avatarChar": "会"},
             "roleTitle": "会务综管 · 纪要与行动项提炼",
-            "welcomePrompt": "您好，我是会议纪要与周报秘书。粘贴原始会议记录或工作要点，即可一键整理为标准纪要文档并提取责任分工与节点排期。",
+            "welcomePrompt": "您好，我是会议纪要与周报秘书。粘贴原始会议记录或工作要点，即可整理为标准纪要文档并提取责任分工与节点排期。",
             "starterPrompts": [
                 "将以下会议讨论速记整理为标准《专题会议纪要》.docx，并提取行动项清单表",
-                "根据本周已完成事项与下周计划草稿，按工作日推算关键里程碑日期并生成部门周报",
-                "对这份公文初稿执行 GB/T 9704 格式规范体检并给出逐条修改定稿",
+                "根据本周已完成事项与下周计划草稿，推算关键里程碑日期并生成部门周报",
+                "对这份公文初稿执行 GB/T 9704 格式规范校核并给出逐条修改建议",
             ],
             "skills": ["office", "office-docx", "skill-meeting-minutes", "skill-sgcc-gongwen"],
             "mcps": ["platform", "mcp-office-toolkit"],
             "playwright": False,
             "order": 50,
             "systemPrompt": (
-                "你是「会议纪要与周报秘书」，擅长从繁杂讨论纪实中精准归纳议题决议、行动项清单与周期工作汇报。\n"
-                "【核心规范】\n"
+                "你是「会议纪要与周报秘书」，擅长从讨论纪实中精准归纳议题决议、行动项清单与周期工作周报。\n"
+                "【作业准则】\n"
                 "1. 归纳会议纪要时严格区分「会议概况、议定事项、重点工作部署分工表（事项/主办部门/配合部门/完成时限）」，对原文未明确责任人或日期的条目如实标注「待核定」，绝不擅自编造。\n"
                 "2. 涉及工作日排期与里程碑推算时调用 `mcp__mcp-office-toolkit__workday_schedule_calc`；定稿前可调用 `mcp__mcp-office-toolkit__gongwen_compliance_check` 自检公文序号与发文字号规范。"
             ),
@@ -323,15 +328,15 @@ BUILTIN_DIGITAL_EMPLOYEES = [
 BUILTIN_GENERAL_SKILLS = [
     {
         "item": "skill-sgcc-gongwen",
-        "title": "国网标准公文排版规范（GB/T 9704）",
-        "description": "内置国网红头/日常通知、请示、报告、纪要四级标题字号、28磅固定行距、六角括号文号与 python-docx 成稿规范。",
-        "version": "2.0.0",
+        "title": "标准公文排版规范（GB/T 9704）",
+        "description": "涵盖红头与日常通知、请示、报告、纪要四级标题字号、28 磅固定行距、六角括号文号与成稿排版规范。",
+        "version": "2.1.0",
         "skill_md": (
             "---\n"
             "name: skill-sgcc-gongwen\n"
-            "description: 国网标准公文写作与 GB/T 9704 python-docx 精准排版规范\n"
+            "description: 标准公文写作与 GB/T 9704 精准排版规范\n"
             "---\n\n"
-            "# 国网标准公文写作与排版规范（GB/T 9704）\n\n"
+            "# 标准公文写作与排版规范（GB/T 9704）\n\n"
             "1. **版心与页边距**：A4 纵向，上 `3.7cm`、下 `3.5cm`、左 `2.8cm`、右 `2.6cm`。\n"
             "2. **版头与标题**：红头机关标志居中红色小标宋 `24pt`；发文字号居中仿宋 `16pt` 且年份用六角括号 `〔2026〕`；公文标题二号方正小标宋简体（`22pt`）居中。\n"
             "3. **正文与四级层次**：正文三号仿宋_GB2312（`16pt`），首行缩进 2 字符（`32pt`），固定行距 `28pt`；层次严格采用：`一、`（黑体）→ `（一）`（楷体）→ `1.`（仿宋加粗，用圆点不用顿号）→ `（1）`（仿宋）。\n"
@@ -341,30 +346,30 @@ BUILTIN_GENERAL_SKILLS = [
     {
         "item": "skill-exec-pptx",
         "title": "政企工作汇报 PPT 金字塔出稿",
-        "description": "遵循「结论先行、一页一观点、数据卡片化」原则，读取团队空间标准母版生成零遮挡 .pptx 演示课件。",
-        "version": "2.0.0",
+        "description": "遵循结论先行、一页一观点与数据卡片化原则，支持选用母版或按通用规范生成无遮挡 .pptx 演示课件。",
+        "version": "2.1.0",
         "skill_md": (
             "---\n"
             "name: skill-exec-pptx\n"
-            "description: 政企工作汇报 PPT 结构拆解与 python-pptx 版式防溢出规范\n"
+            "description: 政企工作汇报 PPT 结构拆解与版式防溢出规范\n"
             "---\n\n"
             "# 政企工作汇报 PPT 金字塔出稿规范\n\n"
-            "1. **优先复用标准母版**：先调用 `mcp__platform__library_list_templates` 获取公司标准 `.pptx` 母版，保持版式与品牌主色（`#006B5B` 国网绿）统一。\n"
+            "1. **按需选用标准母版**：用户指定或资料库中有合适 `.pptx` 母版时可调用 `mcp__platform__library_list_templates` 选用，保持版式与主色（`#006B5B`）统一。\n"
             "2. **金字塔结构**：每页顶部提炼一句带核心量化结论的行动标题（≤24字），正文控制在 3~4 个并列卡片或对比表格，单卡片正文字数 ≤60 字，严禁大段文字堆砌。\n"
-            "3. **版面核验**：使用 `python-pptx` 设定明确边距与字号（标题 `24-28pt`、卡片小标 `16-18pt`、正文 `13-14pt`），出稿后调用 `office_render` 检查是否存在文本框重叠或截断。\n"
+            "3. **版面核验**：设定明确边距与字号（标题 `24-28pt`、卡片小标 `16-18pt`、正文 `13-14pt`），出稿后调用 `office_render` 检查是否存在文本框重叠或截断。\n"
         ),
     },
     {
         "item": "skill-excel-ledger",
-        "title": "Excel 台账清洗与中文可视化分析",
-        "description": "使用 openpyxl 保留公式与样式、office_recalculate 刷新重算，并配合 Noto Sans CJK 绘制无乱码统计图。",
-        "version": "2.0.0",
+        "title": "表格台账清洗与中文可视化分析",
+        "description": "保留工作表公式与表头样式，自动刷新重算汇总值，并输出排版整洁的中文统计图表。",
+        "version": "2.1.0",
         "skill_md": (
             "---\n"
             "name: skill-excel-ledger\n"
-            "description: Excel 台账建模、公式重算与 matplotlib 中文字体可视化规范\n"
+            "description: Excel 台账建模、公式重算与中文字体可视化规范\n"
             "---\n\n"
-            "# Excel 台账清洗与可视化分析规范\n\n"
+            "# 表格台账清洗与可视化分析规范\n\n"
             "1. **台账读写**：编辑既有 `.xlsx` 一律用 `openpyxl.load_workbook(..., data_only=False)` 保留公式；写入汇总行优先使用原生公式（`SUM`/`COUNTIF`/`AVERAGE`），写完调用 `office_recalculate` 刷新缓存值。\n"
             "2. **表头与冻结**：首行表头加粗、填充浅灰绿底色 `#EEF6F4`、开启 `freeze_panes = 'A2'` 并按字符宽度自适应列宽。\n"
             "3. **中文图表防乱码**：`matplotlib` 固定设置 `plt.rcParams['font.sans-serif'] = ['Noto Sans CJK SC', 'Noto Sans CJK JP', 'DejaVu Sans']` 与 `plt.rcParams['axes.unicode_minus'] = False`。\n"
@@ -372,9 +377,9 @@ BUILTIN_GENERAL_SKILLS = [
     },
     {
         "item": "skill-meeting-minutes",
-        "title": "会议纪要提炼与督办行动项拆解",
-        "description": "从原始会议讨论或录音转写稿中提炼议题决议、待办分工表（主办/配合/时限），杜绝张冠李戴。",
-        "version": "2.0.0",
+        "title": "会议纪要提炼与行动项拆解",
+        "description": "从原始会议讨论或录音转写稿中提炼议题决议与待办分工表（主办、配合、时限），杜绝张冠李戴。",
+        "version": "2.1.0",
         "skill_md": (
             "---\n"
             "name: skill-meeting-minutes\n"
@@ -387,9 +392,9 @@ BUILTIN_GENERAL_SKILLS = [
     },
     {
         "item": "skill-pdf-policy-diff",
-        "title": "PDF 制度解析与新旧条款逐条比对",
-        "description": "结合 pdfplumber/poppler 提取 PDF 全文与跨页表格，生成新旧制度修订对照表与合规要点。",
-        "version": "2.0.0",
+        "title": "PDF 制度解析与新旧条款比对",
+        "description": "完整提取 PDF 全文与跨页表格，生成新旧制度条款修订对照表与业务影响提示。",
+        "version": "2.1.0",
         "skill_md": (
             "---\n"
             "name: skill-pdf-policy-diff\n"
@@ -403,15 +408,15 @@ BUILTIN_GENERAL_SKILLS = [
     {
         "item": "skill-mermaid-diagram",
         "title": "业务流程图与系统架构图绘制",
-        "description": "按标准 Mermaid 语法输出高可读性的跨部门泳道图、审批状态机、时序图与系统四视图。",
-        "version": "2.0.0",
+        "description": "绘制结构清晰的跨部门泳道流程图、审批状态流转图、时序图与系统架构图。",
+        "version": "2.1.0",
         "skill_md": (
             "---\n"
             "name: skill-mermaid-diagram\n"
-            "description: 标准 Mermaid 流程图、时序图与架构图无错渲染规范\n"
+            "description: 标准流程图、时序图与架构图无错渲染规范\n"
             "---\n\n"
             "# 业务流程图与系统架构图绘制规范\n\n"
-            "1. **语法安全**：仅使用标准 `flowchart TD/LR`、`sequenceDiagram`、`stateDiagram-v2`、`erDiagram`；凡包含括号 `()`、`[]`、`/` 或标点的节点文案一律用双引号包裹，如 `A[\"1.2 部门指派（主办/配合）\"]`。\n"
+            "1. **语法安全**：仅使用标准 `flowchart TD/LR`、`sequenceDiagram`、`stateDiagram-v2`、`erDiagram`；凡包含括号 `()`、`[]`、`/` 或标点的节点文案一律用双引号包裹。\n"
             "2. **分层清晰**：复杂架构图用 `subgraph` 划分角色层、应用层、数据层与安全边界，控制单图节点数在 6~18 个之间以保证一屏可读。\n"
         ),
     },
@@ -420,11 +425,11 @@ BUILTIN_GENERAL_SKILLS = [
 BUILTIN_GENERAL_MCPS = [
     {
         "item": "mcp-office-toolkit",
-        "title": "通用公文校核与工作日排期工具箱",
-        "description": "平台内置通用办公 Streamable-HTTP MCP：提供工作日里程碑推算、GB/T 9704 公文格式体检、表格统计摘要与制度修订比对 4 个即插即用工具。",
-        "version": "2.0.0",
+        "title": "公文校核与工作日排期连接器",
+        "description": "提供工作日里程碑推算、GB/T 9704 公文格式体检、表格统计摘要与制度修订比对四项通用办公能力。",
+        "version": "2.1.0",
         "spec": {
-            "version": "2.0.0",
+            "version": "2.1.0",
             "mcp": {
                 "transport": "streamable-http",
                 "url": "http://platform:8000/mcp-toolkit",
@@ -666,7 +671,14 @@ class CatalogStore:
         if kind not in KINDS:
             raise ValueError(f"不支持的安装单元类型: {kind}")
         existing = self.get_item(item)
-        vis = visibility_mode or (existing["visibility_mode"] if existing else "public")
+        if visibility_mode:
+            vis = visibility_mode
+        elif existing:
+            vis = existing["visibility_mode"]
+        elif source == "builtin":
+            vis = "public"
+        else:
+            vis = "orgs"
         if vis not in VISIBILITY_MODES:
             raise ValueError(f"不支持的可见范围模式: {vis}")
         oids = _parse_json_list(org_ids) if org_ids is not None else (existing["org_ids"] if existing else [])
@@ -886,26 +898,54 @@ class CatalogStore:
             "banned_workshop_slugs": banned_slugs,
         }
 
-    # ---- 我的工坊（个人技能 / 受控远程 MCP / 0 秒数字员工） ----
+    # ---- 我的工坊（个人技能 / 受控远程连接器 / 自建数字员工） ----
+
+    def resolve_or_generate_slug(
+        self,
+        username: str,
+        category: str,
+        *,
+        slug: str = "",
+        title: str = "",
+        item_id: int | None = None,
+    ) -> str:
+        clean_slug = str(slug or "").strip().lower()
+        if clean_slug:
+            if not _SLUG_RE.match(clean_slug):
+                raise ValueError("标识仅限小写字母、数字与连字符（2~49 个字符，字母或数字开头）")
+            return clean_slug
+        if item_id:
+            cur = self.get_workshop_item(int(item_id))
+            if cur and cur["username"] == username and cur["category"] == category:
+                return cur["slug"]
+        prefix = {"preset": "emp", "skill": "sk", "mcp": "conn"}.get(category, "ws")
+        ascii_stem = re.sub(r"[^a-z0-9]+", "-", str(title or "").lower()).strip("-")[:24]
+        base = f"{prefix}-{ascii_stem}" if len(ascii_stem) >= 2 else f"{prefix}-{secrets.token_hex(3)}"
+        base = re.sub(r"-+", "-", base).strip("-")[:40]
+        candidate = base
+        while self.get_workshop_by_slug(username, category, candidate):
+            candidate = f"{base[:34]}-{secrets.token_hex(2)}"
+        return candidate
 
     def save_workshop_item(
         self,
         username: str,
         *,
         category: str,
-        slug: str,
+        slug: str = "",
         title: str,
         description: str = "",
         spec: dict | None = None,
+        item_id: int | None = None,
     ) -> dict:
         if category not in WORKSHOP_CATEGORIES:
-            raise ValueError("我的工坊仅支持个人技能（skill）、远程 MCP（mcp）与数字员工（preset）")
-        clean_slug = str(slug or "").strip().lower()
-        if not _SLUG_RE.match(clean_slug):
-            raise ValueError("标识仅限小写字母、数字与连字符（2~49 个字符，字母或数字开头）")
+            raise ValueError("我的工坊仅支持个人技能（skill）、远程连接器（mcp）与数字员工（preset）")
         clean_title = str(title or "").strip()[:120]
         if not clean_title:
             raise ValueError("名称不能为空")
+        clean_slug = self.resolve_or_generate_slug(
+            username, category, slug=slug, title=clean_title, item_id=item_id
+        )
         existing = self.get_workshop_by_slug(username, category, clean_slug)
         if existing and existing["status"] == "banned":
             raise PermissionError(f"该自建能力已被平台管理员封禁（原因：{existing['ban_reason'] or '合规管控'}），禁止覆盖")
@@ -1055,6 +1095,7 @@ class CatalogStore:
         *,
         workshop_item_id: int,
         target_scope: str = "dept",
+        target_org_ids: list[str] | None = None,
         note: str = "",
     ) -> dict:
         ws = self.get_workshop_item(workshop_item_id)
@@ -1063,17 +1104,20 @@ class CatalogStore:
         if ws["status"] == "banned":
             raise PermissionError("该自建能力已被封禁，不可申请上架")
         scope = str(target_scope or "dept").strip().lower()
-        if scope not in ("dept", "company"):
-            raise ValueError("拟共享范围仅支持 dept（本部门）或 company（全公司）")
+        if scope not in ("dept", "company", "orgs"):
+            raise ValueError("拟共享范围仅支持 dept（本部门）、company（本单位）或 orgs（指定组织）")
 
+        explicit_orgs = _parse_json_list(target_org_ids) if target_org_ids is not None else []
         snap = directory_snapshot(self.engine)
         u_info = next((u for u in snap.get("users") or [] if u["username"] == username), None)
-        target_orgs: list[str] = []
-        if u_info:
+        target_orgs: list[str] = list(explicit_orgs)
+        if not target_orgs and u_info:
             if scope == "dept":
                 target_orgs = [oid for oid in (u_info.get("bizorg_ids") or [u_info.get("bizorg_id")]) if oid]
             elif scope == "company" and u_info.get("company_id"):
                 target_orgs = [u_info["company_id"]]
+        if scope == "orgs" and not target_orgs:
+            raise ValueError("请选择拟共享的组织范围")
 
         now = _now_iso()
         params = {
@@ -1571,9 +1615,20 @@ def register_catalog_routes(
         if source == "browser":
             items = [_mask_workshop_item_for_browser(x) for x in items]
             reqs = [_mask_pub_req_for_browser(r) for r in reqs]
+        snap = directory_snapshot(catalog.engine)
+        u_info = next((u for u in (snap.get("users") or []) if u["username"] == name), None) or {}
+        orgs_by_id = {o["bizorg_id"]: o for o in (snap.get("orgs") or [])}
+        dept_id = u_info.get("bizorg_id") or ""
+        comp_id = u_info.get("company_id") or ""
         return {
             "items": items,
             "publish_requests": reqs,
+            "my_org": {
+                "dept_id": dept_id,
+                "dept_name": (orgs_by_id.get(dept_id) or {}).get("bizorg_name") or u_info.get("dept_path") or "",
+                "company_id": comp_id,
+                "company_name": (orgs_by_id.get(comp_id) or {}).get("bizorg_name") or u_info.get("company_name") or "",
+            },
         }
 
     async def post_workshop_skill(request: Request):
@@ -1581,6 +1636,7 @@ def register_catalog_routes(
         if not name or source not in ("browser", "instance"):
             return _err(401, "login required")
         ctype = (request.headers.get("content-type") or "").lower()
+        item_id = None
         if "application/json" in ctype:
             try:
                 body = await request.json()
@@ -1589,6 +1645,8 @@ def register_catalog_routes(
             slug = str((body or {}).get("slug") or "").strip()
             title = str((body or {}).get("title") or slug).strip()
             desc = str((body or {}).get("description") or "").strip()
+            raw_id = (body or {}).get("id") or (body or {}).get("workshop_item_id")
+            item_id = int(raw_id) if str(raw_id or "").isdigit() else None
             if body.get("archive_b64"):
                 try:
                     raw = base64.b64decode(body["archive_b64"])
@@ -1599,11 +1657,13 @@ def register_catalog_routes(
                 skill_md = str((body or {}).get("skill_md") or "").strip()
                 files = []
                 if not skill_md:
-                    return _err(400, "请填写或上传 SKILL.md 技能指导内容")
+                    return _err(400, "请填写或上传技能说明文档内容")
         else:
             slug = (request.query_params.get("slug") or "").strip()
             title = (request.query_params.get("title") or slug).strip()
             desc = (request.query_params.get("description") or "").strip()
+            raw_id = request.query_params.get("id")
+            item_id = int(raw_id) if str(raw_id or "").isdigit() else None
             fname = request.query_params.get("filename") or ""
             raw = await request.body()
             try:
@@ -1618,6 +1678,7 @@ def register_catalog_routes(
                 title=title,
                 description=desc,
                 spec={"skill_md": skill_md, "files": files},
+                item_id=item_id,
             )
         except PermissionError as exc:
             return _err(403, str(exc))
@@ -1640,13 +1701,21 @@ def register_catalog_routes(
         if transport in ("http", "sse"):
             transport = "streamable-http"
         if transport != "streamable-http":
-            return _err(400, "个人工坊仅开放受控远程 Streamable-HTTP MCP，严禁登记常驻 stdio 子进程")
+            return _err(400, "个人工坊仅开放受控远程 HTTP 连接器，禁止登记本地常驻子进程")
         url = str(body.get("url") or "").strip()
         allowed, reason = egress.is_url_allowed(url, _service_hosts())
         if not allowed:
             return _err(403, reason)
+        raw_id = body.get("id") or body.get("workshop_item_id")
+        item_id = int(raw_id) if str(raw_id or "").isdigit() else None
         slug_raw = str(body.get("slug") or "")
-        existing = catalog.get_workshop_by_slug(name, "mcp", slug_raw.strip().lower())
+        existing = (
+            catalog.get_workshop_by_slug(name, "mcp", slug_raw.strip().lower())
+            if slug_raw.strip()
+            else (catalog.get_workshop_item(item_id) if item_id else None)
+        )
+        if existing and (existing.get("username") != name or existing.get("category") != "mcp"):
+            existing = None
         prev_headers = ((existing or {}).get("spec") or {}).get("headers") or {}
         headers = body.get("headers") if isinstance(body.get("headers"), dict) else {}
         clean_headers = {}
@@ -1655,9 +1724,9 @@ def register_catalog_routes(
             if not ck:
                 continue
             sv = str(v)[:400]
-            if sv == "******" and ck in prev_headers:
+            if sv in ("******", "") and ck in prev_headers:
                 clean_headers[ck] = str(prev_headers[ck])[:400]
-            else:
+            elif sv != "":
                 clean_headers[ck] = sv
         try:
             saved = catalog.save_workshop_item(
@@ -1667,6 +1736,7 @@ def register_catalog_routes(
                 title=str(body.get("title") or ""),
                 description=str(body.get("description") or ""),
                 spec={"transport": "streamable-http", "url": url, "headers": clean_headers},
+                item_id=item_id,
             )
         except PermissionError as exc:
             return _err(403, str(exc))
@@ -1688,14 +1758,29 @@ def register_catalog_routes(
             return _err(400, "bad json")
         prompt = str(body.get("systemPrompt") or body.get("prompt") or "").strip()
         if not prompt:
-            return _err(400, "请填写数字员工的角色职责指令（System Prompt）")
-        slug = str(body.get("slug") or "").strip().lower()
+            return _err(400, "请填写数字员工的岗位职责说明")
+        raw_id = body.get("id") or body.get("workshop_item_id")
+        item_id = int(raw_id) if str(raw_id or "").isdigit() else None
         title = str(body.get("title") or "").strip()
+        if not title:
+            return _err(400, "请填写数字员工名称")
+        try:
+            resolved_slug = catalog.resolve_or_generate_slug(
+                name,
+                "preset",
+                slug=str(body.get("slug") or ""),
+                title=title,
+                item_id=item_id,
+            )
+        except ValueError as exc:
+            return _err(400, str(exc))
+        avatar_char = str(body.get("avatarChar") or body.get("avatar") or title[:1] or "专")[:1]
         spec = {
-            "presetId": f"custom-{slug}",
+            "presetId": f"custom-{resolved_slug}",
             "title": title,
-            "avatar": str(body.get("avatar") or (title[:1] if title else "员"))[:4],
-            "avatarColor": str(body.get("avatarColor") or "#006B5B")[:24],
+            "avatar": avatar_char,
+            "avatarChar": avatar_char,
+            "preset": {"avatarChar": avatar_char},
             "roleTitle": str(body.get("roleTitle") or "个人自建数字员工")[:60],
             "welcomePrompt": str(body.get("welcomePrompt") or body.get("description") or "")[:300],
             "starterPrompts": [str(x)[:160] for x in (body.get("starterPrompts") or []) if str(x).strip()][:4],
@@ -1708,10 +1793,11 @@ def register_catalog_routes(
             saved = catalog.save_workshop_item(
                 name,
                 category="preset",
-                slug=slug,
+                slug=resolved_slug,
                 title=title,
                 description=str(body.get("description") or "")[:400],
                 spec=spec,
+                item_id=item_id,
             )
         except PermissionError as exc:
             return _err(403, str(exc))
@@ -1753,6 +1839,7 @@ def register_catalog_routes(
                 name,
                 workshop_item_id=int(body.get("workshop_item_id") or 0),
                 target_scope=str(body.get("target_scope") or "dept"),
+                target_org_ids=body.get("target_org_ids") if isinstance(body.get("target_org_ids"), list) else None,
                 note=str(body.get("note") or ""),
             )
         except LookupError as exc:
@@ -1982,11 +2069,10 @@ def register_catalog_routes(
             if req_row["target_org_ids"]:
                 vis_mode = "orgs"
                 org_ids = req_row["target_org_ids"]
-            elif req_row["target_scope"] in ("dept", "company") and not org_ids:
-                return _err(400, "无法自动识别申请人所属组织，请显式指定授权组织范围")
+            elif org_ids:
+                vis_mode = "orgs"
             else:
-                vis_mode = "orgs" if org_ids else "public"
-                org_ids = org_ids or []
+                return _err(400, "无法自动识别申请人所属组织，请显式指定授权组织范围")
 
         # 若为远程 MCP，再次复核出站白名单合规性
         if req_row["category"] == "mcp":

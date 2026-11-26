@@ -38,6 +38,7 @@ ACTIONS = {
     "library_delete",
     "library_search",
     "library_ai_polish",
+    "library_doc_copy",
     "instance_start",
     "instance_stop",
     "preset_select",

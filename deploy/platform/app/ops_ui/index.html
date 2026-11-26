@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>信通千问 · 运营管理台</title>
+  <link rel="stylesheet" href="ops-assets/qingheng.css">
+  <link rel="stylesheet" href="ops-assets/ops.css">
+</head>
+<body class="q-root" data-theme="light">
+  <div class="ops-shell">
+    <aside class="ops-sidebar" aria-label="运营管理导航">
+      <div class="ops-brand">
+        <div class="ops-brand__name">信通千问</div>
+        <div class="ops-brand__sub">运营管理台</div>
+      </div>
+
+      <nav class="ops-nav" id="ops-nav">
+        <button type="button" class="ops-nav__item" data-panel="overview" aria-current="page">
+          <span>运行总览</span>
+        </button>
+        <button type="button" class="ops-nav__item" data-panel="users">
+          <span>账号与实例</span>
+        </button>
+        <button type="button" class="ops-nav__item" data-panel="catalog">
+          <span>能力与授权</span>
+          <span class="q-count" data-tone="warn" id="ops-pending-badge" hidden>0</span>
+        </button>
+        <button type="button" class="ops-nav__item" data-panel="security">
+          <span>网络与凭据</span>
+        </button>
+        <button type="button" class="ops-nav__item" data-panel="audit">
+          <span>行为审计</span>
+        </button>
+        <button type="button" class="ops-nav__item" data-panel="models">
+          <span>模型与网关</span>
+        </button>
+      </nav>
+
+      <div class="ops-sidebar__foot">
+        <div class="ops-who" id="ops-who">加载管理员身份…</div>
+        <a class="q-btn q-btn--secondary q-btn--sm" id="ops-back-workbench" href="/hub/home" style="width:100%;justify-content:center;">
+          返回我的工作台
+        </a>
+      </div>
+    </aside>
+
+    <main class="ops-main">
+      <header class="ops-topbar">
+        <h1 class="ops-topbar__title" id="ops-page-title">运行总览</h1>
+        <div class="ops-topbar__tools" id="ops-topbar-tools"></div>
+      </header>
+      <div class="ops-content" id="ops-view"></div>
+    </main>
+  </div>
+
+  <div class="q-portal-root" data-theme="light" id="ops-portal">
+    <div id="ops-drawer-root"></div>
+    <div id="ops-modal-root"></div>
+    <div id="ops-replay-root"></div>
+    <div class="q-toast-stack" id="ops-toast-stack" role="status" aria-live="polite"></div>
+  </div>
+
+  <script type="module" src="ops-assets/core.js"></script>
+</body>
+</html>

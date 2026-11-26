@@ -1,0 +1,91 @@
+import React from 'react';
+import { Button, Field, IconButton, Input } from '@dsh-web/ui';
+
+export function ConnectorForm({ url, onUrlChange, headers = [], onHeadersChange }) {
+  const addRow = (presetKey = '') => {
+    onHeadersChange([
+      ...headers,
+      {
+        id: `hdr-${Date.now()}-${headers.length}`,
+        key: presetKey,
+        value: '',
+        hasStoredSecret: false,
+      },
+    ]);
+  };
+
+  const updateRow = (id, patch) => {
+    onHeadersChange(headers.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+  };
+
+  const removeRow = (id) => {
+    onHeadersChange(headers.filter((r) => r.id !== id));
+  };
+
+  const hasAuthHeader = headers.some((r) => String(r.key || '').toLowerCase() === 'authorization');
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <Field
+        label="服务接口地址"
+        required
+        hint="仅允许连接管理员已在出站白名单登记的内网 HTTP/HTTPS 服务地址"
+      >
+        <Input
+          value={url}
+          onChange={(e) => onUrlChange(e.target.value)}
+          data-testid="ws-connector-url"
+          placeholder="例如 http://10.88.12.20:8080/mcp"
+        />
+      </Field>
+
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <span className="q-field__label">认证请求头（可选）</span>
+          <div style={{ display: 'flex', gap: 6 }}>
+            {!hasAuthHeader ? (
+              <Button size="sm" variant="ghost" onClick={() => addRow('Authorization')}>
+                + Authorization
+              </Button>
+            ) : null}
+            <Button size="sm" variant="secondary" icon="plus" onClick={() => addRow('')}>
+              添加请求头
+            </Button>
+          </div>
+        </div>
+
+        {headers.length === 0 ? (
+          <div className="q-subtle">无需额外鉴权头时可留空；密钥保存后仅单向写入，不会在页面回显。</div>
+        ) : (
+          headers.map((hdr) => (
+            <div
+              key={hdr.id}
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '132px minmax(0, 1fr) 32px',
+                gap: 6,
+                alignItems: 'center',
+              }}
+            >
+              <Input
+                size="sm"
+                value={hdr.key}
+                onChange={(e) => updateRow(hdr.id, { key: e.target.value })}
+                placeholder="请求头名称"
+              />
+              <Input
+                size="sm"
+                type="password"
+                autoComplete="new-password"
+                value={hdr.value}
+                onChange={(e) => updateRow(hdr.id, { value: e.target.value })}
+                placeholder={hdr.hasStoredSecret ? '已设置，留空则不修改' : '输入令牌或密钥值'}
+              />
+              <IconButton icon="trash" size="sm" label="移除该请求头" onClick={() => removeRow(hdr.id)} />
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}

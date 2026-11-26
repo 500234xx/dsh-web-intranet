@@ -144,7 +144,7 @@ def register_foundation(
         "workshop_save", "workshop_delete", "publish_request_submit",
         "vault_update", "vault_delete", "vault_autofill",
         "library_space_create", "library_member_change", "library_write", "library_read",
-        "library_delete", "library_search", "library_ai_polish",
+        "library_delete", "library_search", "library_ai_polish", "library_doc_copy",
     }
     _SYNC_ACTIONS = {
         "isc_syncUser", "isc_syncBizOrganization", "isc_syncBizRole",

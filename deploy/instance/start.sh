@@ -341,9 +341,18 @@ done
 rm -f "$_VAULT_KEY_FILE"
 
 # 1. 起 DSH：只监听容器内 127.0.0.1，默认工作目录固定为单一工作空间
+# 令牌卫生（Token Hygiene）：将 JUPYTERHUB_API_TOKEN 写入瞬态 0600 文件供宿主插件读入 Node 内存后即刻销毁，
+# 并以 env -u JUPYTERHUB_API_TOKEN 启动 dsh web，防止智能体 bash 子进程通过 env 读取实例令牌。
+_HOST_HUB_TOK_FILE="/tmp/.dsh-host-hub.tok"
+_old_umask="$(umask)"
+umask 077
+printf '%s' "${JUPYTERHUB_API_TOKEN:-}" > "$_HOST_HUB_TOK_FILE"
+chmod 0600 "$_HOST_HUB_TOK_FILE"
+umask "$_old_umask"
+
 # --patch 是 dsh 启动器参数，必须放在 web 之后、app 参数之前才会被解析
 cd "$_WS_DIR"
-dsh web --patch /tmp/dsh-admin.patch.yml \
+env -u JUPYTERHUB_API_TOKEN dsh web --patch /tmp/dsh-admin.patch.yml \
     --no-open --host 127.0.0.1 --port 3080 \
     --public-url "${PUBLIC_URL}" --trusted-host "${AUTHORITY}" \
     > /tmp/dsh.log 2>&1 &
@@ -356,12 +365,14 @@ for _ in $(seq 1 1200); do
     TOKEN_URL="${TOKEN_URL#dsh web: }"
     if [ -n "${TOKEN_URL}" ]; then break; fi
     if ! kill -0 "${DSH_PID}" 2>/dev/null; then
+        rm -f "$_HOST_HUB_TOK_FILE"
         echo "[dsh-web] dsh 启动失败：" >&2
         cat /tmp/dsh.log >&2
         exit 1
     fi
     sleep 0.5
 done
+rm -f "$_HOST_HUB_TOK_FILE"
 if [ -z "${TOKEN_URL}" ]; then
     echo "[dsh-web] 10 分钟内没有等到 dsh 启动令牌" >&2
     cat /tmp/dsh.log >&2

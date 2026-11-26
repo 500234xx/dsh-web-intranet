@@ -1,0 +1,424 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Avatar,
+  Button,
+  DropdownMenu,
+  EmptyState,
+  QinghengRoot,
+  SearchInput,
+  Segmented,
+  StatusDot,
+  Tabs,
+  Tag,
+  platformFetch,
+  useConfirm,
+  useToast,
+} from '@dsh-web/ui';
+import { PBASE, resolveEmployeeChar } from '../defaults.js';
+import { runtimeBus } from '../runtimeBus.js';
+import { WorkshopEditorPage } from '../workshop/WorkshopEditorPage.jsx';
+import { CatalogGrid } from './CatalogGrid.jsx';
+import { CatalogItemDrawer } from './CatalogItemDrawer.jsx';
+
+export function ToolboxPage({ layout, uiWorkspace }) {
+  const confirm = useConfirm();
+  const toast = useToast();
+
+  const [tab, setTab] = useState('catalog'); // 'catalog' | 'workshop'
+  const [catFilter, setCatFilter] = useState('preset'); // 'preset' | 'skill' | 'mcp'
+  const [searchQ, setSearchQ] = useState('');
+
+  const [catalogItems, setCatalogItems] = useState([]);
+  const [workshopItems, setWorkshopItems] = useState([]);
+  const [pubRequests, setPubRequests] = useState([]);
+  const [myOrg, setMyOrg] = useState({});
+  const [loading, setLoading] = useState(true);
+
+  const [drawerItemId, setDrawerItemId] = useState(null);
+  const [editorState, setEditorState] = useState(null); // { category: 'preset'|'skill'|'mcp', item: obj|null }
+
+  const loadAll = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    try {
+      const [catRes, wsRes] = await Promise.all([
+        platformFetch(PBASE, '/api/catalog').catch(() => ({ items: [] })),
+        platformFetch(PBASE, '/api/workshop/items').catch(() => ({ items: [], publish_requests: [] })),
+      ]);
+      setCatalogItems(Array.isArray(catRes.items) ? catRes.items : []);
+      setWorkshopItems(Array.isArray(wsRes.items) ? wsRes.items : []);
+      setPubRequests(Array.isArray(wsRes.publish_requests) ? wsRes.publish_requests : []);
+      if (wsRes.my_org) setMyOrg(wsRes.my_org);
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAll(false);
+  }, [loadAll]);
+
+  const handleToggleItem = useCallback(
+    async (item, nextEnabled) => {
+      if (!nextEnabled && item.default_enabled) {
+        const ok = confirm
+          ? await confirm({
+              title: `停用「${item.title}」？`,
+              body: '该能力为平台默认开启项。停用后新会话将不再默认携带它，您随时可以重新开启。',
+              confirmText: '确认停用',
+              cancelText: '取消',
+            })
+          : window.confirm(`停用「${item.title}」？`);
+        if (!ok) return;
+      }
+
+      // 乐观更新，零全页闪烁
+      const prevEnabled = Boolean(item.enabled);
+      setCatalogItems((prev) =>
+        prev.map((row) => (row.item === item.item ? { ...row, enabled: nextEnabled, mine: nextEnabled } : row)),
+      );
+
+      try {
+        await platformFetch(PBASE, '/api/catalog/toggle', {
+          method: 'POST',
+          body: { name: item.item, enabled: nextEnabled },
+        });
+        void runtimeBus.refresh(true);
+      } catch (err) {
+        setCatalogItems((prev) =>
+          prev.map((row) => (row.item === item.item ? { ...row, enabled: prevEnabled, mine: prevEnabled } : row)),
+        );
+        if (toast) toast(err.message || '切换状态失败，请重试', 'danger');
+      }
+    },
+    [confirm, toast],
+  );
+
+  const launchPresetChat = useCallback(
+    async (presetId) => {
+      await runtimeBus.refresh(false);
+      if (layout && layout.closePanel) layout.closePanel();
+      if (uiWorkspace && uiWorkspace.startSession) {
+        setTimeout(() => {
+          uiWorkspace.startSession(undefined, { clearPreviousDraft: false, agentPreset: presetId }).catch(() => {});
+        }, 60);
+      }
+    },
+    [layout, uiWorkspace],
+  );
+
+  const handleDeleteWorkshop = async (ws) => {
+    const ok = confirm
+      ? await confirm({
+          title: `删除「${ws.title}」？`,
+          body: '删除后该个人工坊能力将立即从您的会话列表中移除，且不可恢复。',
+          confirmText: '确认删除',
+          cancelText: '取消',
+          tone: 'danger',
+        })
+      : window.confirm(`确认删除「${ws.title}」？`);
+    if (!ok) return;
+
+    try {
+      await platformFetch(PBASE, `/api/workshop/items/${ws.id}`, { method: 'DELETE' });
+      await runtimeBus.refresh(true, ws.category === 'preset' ? { deleteSlug: ws.slug } : {});
+      await loadAll(true);
+      if (toast) toast(`已删除「${ws.title}」`);
+    } catch (err) {
+      if (toast) toast(err.message || '删除失败', 'danger');
+    }
+  };
+
+  const filteredCatalog = useMemo(() => {
+    const q = searchQ.trim().toLowerCase();
+    return catalogItems.filter((it) => {
+      if (it.category !== catFilter) return false;
+      if (!q) return true;
+      return `${it.title || ''} ${it.description || ''}`.toLowerCase().includes(q);
+    });
+  }, [catalogItems, catFilter, searchQ]);
+
+  const filteredWorkshop = useMemo(() => {
+    const q = searchQ.trim().toLowerCase();
+    return workshopItems.filter((w) => {
+      if (w.category !== catFilter) return false;
+      if (!q) return true;
+      return `${w.title || ''} ${w.description || ''}`.toLowerCase().includes(q);
+    });
+  }, [workshopItems, catFilter, searchQ]);
+
+  const drawerItem = useMemo(
+    () => (drawerItemId ? catalogItems.find((x) => x.item === drawerItemId) || null : null),
+    [drawerItemId, catalogItems],
+  );
+
+  const countsByCat = useMemo(() => {
+    const src = tab === 'catalog' ? catalogItems : workshopItems;
+    return {
+      preset: src.filter((x) => x.category === 'preset').length,
+      skill: src.filter((x) => x.category === 'skill').length,
+      mcp: src.filter((x) => x.category === 'mcp').length,
+    };
+  }, [tab, catalogItems, workshopItems]);
+
+  if (editorState) {
+    return (
+      <QinghengRoot style={{ height: '100%', overflowY: 'auto' }}>
+        <WorkshopEditorPage
+          category={editorState.category}
+          initialItem={editorState.item}
+          catalogItems={catalogItems}
+          workshopItems={workshopItems}
+          myOrg={myOrg}
+          onBack={() => setEditorState(null)}
+          onSaved={async () => {
+            await runtimeBus.refresh(true);
+            await loadAll(true);
+          }}
+        />
+      </QinghengRoot>
+    );
+  }
+
+  return (
+    <QinghengRoot style={{ height: '100%' }}>
+      <div className="q-tb-page" data-testid="dsh-toolbox-page">
+        <div className="q-tb-inner">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
+            <div>
+              <h1 style={{ margin: 0, fontSize: 20, lineHeight: '28px', fontWeight: 600 }}>工具箱</h1>
+            </div>
+            {tab === 'workshop' ? (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <Button
+                  variant="primary"
+                  icon="plus"
+                  data-testid="workshop-create-preset-btn"
+                  onClick={() => setEditorState({ category: 'preset', item: null })}
+                >
+                  新建数字员工
+                </Button>
+                <Button
+                  variant="secondary"
+                  icon="plus"
+                  data-testid="workshop-create-skill-btn"
+                  onClick={() => setEditorState({ category: 'skill', item: null })}
+                >
+                  新建技能
+                </Button>
+                <Button
+                  variant="secondary"
+                  icon="plus"
+                  data-testid="workshop-create-mcp-btn"
+                  onClick={() => setEditorState({ category: 'mcp', item: null })}
+                >
+                  接入连接器
+                </Button>
+              </div>
+            ) : null}
+          </div>
+
+          <Tabs
+            value={tab}
+            onChange={setTab}
+            testId="toolbox-main-tabs"
+            items={[
+              { value: 'catalog', label: '能力广场', count: catalogItems.length, testId: 'tab-catalog' },
+              { value: 'workshop', label: '我的工坊', count: workshopItems.length, testId: 'tab-workshop' },
+            ]}
+          />
+
+          <div className="q-tb-toolbar">
+            <Segmented
+              value={catFilter}
+              onChange={setCatFilter}
+              testId="toolbox-category-seg"
+              items={[
+                { value: 'preset', label: '数字员工', count: countsByCat.preset, testId: 'seg-preset' },
+                { value: 'skill', label: '技能', count: countsByCat.skill, testId: 'seg-skill' },
+                { value: 'mcp', label: '连接器', count: countsByCat.mcp, testId: 'seg-mcp' },
+              ]}
+            />
+            <SearchInput
+              value={searchQ}
+              onChange={setSearchQ}
+              placeholder="搜索名称或职责说明…"
+              style={{ width: 260 }}
+            />
+          </div>
+
+          {tab === 'catalog' ? (
+            <CatalogGrid
+              items={filteredCatalog}
+              loading={loading}
+              onSelectItem={(it) => setDrawerItemId(it.item)}
+              onToggleItem={handleToggleItem}
+            />
+          ) : (
+            <>
+              {filteredWorkshop.length === 0 ? (
+                <EmptyState
+                  icon="toolbox"
+                  title={`暂无自建${catFilter === 'preset' ? '数字员工' : catFilter === 'skill' ? '技能' : '连接器'}`}
+                  desc="点击右上角按钮创建个人专属能力，保存后在本人会话中立即可用；验证成熟后可申请上架共享给部门同事。"
+                  action={
+                    <Button
+                      variant="primary"
+                      icon="plus"
+                      onClick={() => setEditorState({ category: catFilter, item: null })}
+                    >
+                      {catFilter === 'preset'
+                        ? '新建数字员工'
+                        : catFilter === 'skill'
+                          ? '新建技能'
+                          : '接入连接器'}
+                    </Button>
+                  }
+                />
+              ) : (
+                <div className="q-tb-grid" data-testid="workshop-grid">
+                  {filteredWorkshop.map((ws) => {
+                    const banned = ws.status === 'banned';
+                    const pid = (ws.spec && ws.spec.presetId) || `custom-${ws.slug}`;
+                    const char =
+                      ws.category === 'preset'
+                        ? resolveEmployeeChar({ ...(ws.spec || {}), title: ws.title })
+                        : String(ws.title || '工').slice(0, 1);
+
+                    return (
+                      <div
+                        key={ws.id}
+                        className="q-tb-item"
+                        data-testid={`workshop-item-${ws.slug}`}
+                        onClick={() => {
+                          if (!banned) setEditorState({ category: ws.category, item: ws });
+                        }}
+                      >
+                        <Avatar
+                          kind={ws.category === 'preset' ? 'employee' : 'person'}
+                          char={char}
+                          seed={`ws-${ws.id}`}
+                        />
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <span
+                              style={{
+                                fontSize: 14.5,
+                                fontWeight: 600,
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {ws.title}
+                            </span>
+                            {banned ? (
+                              <StatusDot tone="danger" label="已停用" />
+                            ) : null}
+                          </div>
+                          <div
+                            className="q-muted"
+                            style={{
+                              fontSize: 13,
+                              marginTop: 2,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {banned ? `原因：${ws.ban_reason || '合规管控'}` : ws.description || '点击进入编辑'}
+                          </div>
+                        </div>
+                        <DropdownMenu
+                          label="工坊条目操作"
+                          items={[
+                            ws.category === 'preset' && !banned
+                              ? {
+                                  key: 'chat',
+                                  icon: 'message',
+                                  label: '发起对话',
+                                  onClick: () => launchPresetChat(pid),
+                                }
+                              : null,
+                            !banned
+                              ? {
+                                  key: 'edit',
+                                  icon: 'pencil',
+                                  label: '编辑',
+                                  onClick: () => setEditorState({ category: ws.category, item: ws }),
+                                }
+                              : null,
+                            {
+                              key: 'delete',
+                              icon: 'trash',
+                              label: '删除',
+                              tone: 'danger',
+                              onClick: () => handleDeleteWorkshop(ws),
+                            },
+                          ]}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {pubRequests.length > 0 ? (
+                <section style={{ marginTop: 12, paddingTop: 16, borderTop: '1px solid var(--q-line)' }}>
+                  <div className="q-section-title" style={{ marginBottom: 10 }}>
+                    上架审核记录
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column' }}>
+                    {pubRequests.map((r) => (
+                      <div
+                        key={r.id}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 12,
+                          padding: '10px 4px',
+                          borderBottom: '1px solid var(--q-line)',
+                          fontSize: 13,
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                          <span style={{ fontWeight: 500 }} className="q-nowrap">
+                            {r.title}
+                          </span>
+                          <Tag>{r.target_scope === 'company' ? '本单位' : '本部门'}</Tag>
+                        </div>
+                        <StatusDot
+                          tone={
+                            r.status === 'approved'
+                              ? 'ok'
+                              : r.status === 'rejected'
+                                ? 'danger'
+                                : 'warn'
+                          }
+                          label={
+                            r.status === 'approved'
+                              ? '已上架'
+                              : r.status === 'rejected'
+                                ? `已退回：${r.review_note || '请修改后重提'}`
+                                : '待审核'
+                          }
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              ) : null}
+            </>
+          )}
+        </div>
+
+        <CatalogItemDrawer
+          item={drawerItem}
+          onClose={() => setDrawerItemId(null)}
+          onToggle={handleToggleItem}
+          onStartChat={launchPresetChat}
+        />
+      </div>
+    </QinghengRoot>
+  );
+}

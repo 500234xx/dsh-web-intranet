@@ -65,7 +65,7 @@ function buildEmployeePromptPrefix(meta) {
   }
   if (Array.isArray(meta.mcps) && meta.mcps.length > 0) {
     lines.push(
-      `【已绑定受控工具通道】：${meta.mcps.join('、')}。需要检索企业资料库或读取公司标准母版时，请直接调用 platform MCP 工具（library_search_chunks / library_read_document / library_list_templates）。`,
+      `【已绑定受控连接器】：${meta.mcps.join('、')}。需要检索资料库或读取「公文与 PPT 母版库」时，请直接调用 platform 工具（library_search_chunks / library_read_document / library_list_templates）。`,
     )
   }
   if (meta.playwright) {
@@ -151,11 +151,11 @@ export class PresetHotManager {
     const stdMeta = {
       presetId: 'standard',
       title: '通用助手',
-      avatar: '智',
-      avatarColor: '#006B5B',
-      roleTitle: '全能日常办公默认身份',
-      description: '日常办公问答、材料分析、表格处理与代码脚本协作默认身份',
-      welcomePrompt: '您好！我是信通千问通用助手，可直接帮您分析文档、检索资料库或起草日常材料。',
+      avatar: '通',
+      avatarChar: '通',
+      roleTitle: '日常办公问答与综合协作',
+      description: '处理日常问答、材料整理、数据分析与综合办公协作。',
+      welcomePrompt: '您好，我是通用助手，可直接协助您分析材料、检索资料库或处理日常办公任务。',
       starterPrompts: [
         '检索资料库里的最新制度文件并整理要点摘要',
         '帮我梳理一份跨部门项目周报框架',

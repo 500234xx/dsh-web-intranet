@@ -558,55 +558,48 @@ def _render_forbidden_html(username: str, display_name: str = "") -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{prod} · 访问受限</title>
+<link rel="stylesheet" href="{SERVICE_PATH}/ops-assets/qingheng.css">
 <style>
   * {{ box-sizing: border-box; }}
   body {{
     margin: 0; min-height: 100vh; display: flex;
     align-items: center; justify-content: center;
-    font: 13.5px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
-    background: #F7F8FA; color: #182220;
+    font: 14px/1.6 var(--q-font-sans);
+    background: var(--q-canvas); color: var(--q-text-1);
   }}
   .card {{
     width: 440px; max-width: calc(100vw - 32px);
-    background: #FFFFFF; border: 1px solid #E5EBE9;
-    border-radius: 12px; padding: 34px 32px 28px;
-    text-align: center; box-shadow: 0 2px 10px rgba(17, 27, 25, 0.04);
+    background: var(--q-surface-0); border: 1px solid var(--q-line);
+    border-radius: var(--q-r-lg); padding: 32px;
+    text-align: center; box-shadow: var(--q-shadow-card);
   }}
-  .logo {{
-    display: inline-flex; align-items: center; gap: 8px;
-    font-size: 16px; font-weight: 600; color: #111B19; margin-bottom: 20px;
+  .brand {{
+    font-size: 20px; line-height: 28px; font-weight: 600;
+    color: var(--q-text-1); margin-bottom: 16px;
   }}
-  .logo-dot {{ width: 8px; height: 8px; border-radius: 50%; background: #006B5B; }}
-  .badge {{
-    display: inline-flex; align-items: center; justify-content: center;
-    width: 40px; height: 40px; border-radius: 50%;
-    background: #FEF6EC; color: #B56200; font-size: 18px; font-weight: 700;
-    margin: 0 auto 14px;
-  }}
-  h1 {{ font-size: 16px; font-weight: 600; margin: 0 0 8px; color: #111B19; }}
-  .desc {{ color: #5A6966; font-size: 13px; margin: 0 0 22px; line-height: 1.65; }}
+  h1 {{ font-size: 16px; font-weight: 600; margin: 0 0 8px; color: var(--q-text-1); }}
+  .desc {{ color: var(--q-text-2); font-size: 13px; margin: 0 0 24px; line-height: 1.65; }}
   .who {{
-    display: inline-block; padding: 2px 8px; border-radius: 5px;
-    background: #F2F5F4; color: #182220; font-weight: 600; font-size: 12.5px;
+    display: inline-block; padding: 2px 8px; border-radius: var(--q-r-sm);
+    background: var(--q-surface-2); color: var(--q-text-1); font-weight: 500; font-size: 13px;
   }}
   .actions {{ display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }}
   .btn {{
     display: inline-flex; align-items: center; justify-content: center;
-    height: 34px; padding: 0 18px; border-radius: 8px;
+    height: 36px; padding: 0 18px; border-radius: var(--q-r-md);
     font-size: 13px; font-weight: 500; text-decoration: none;
-    border: 1px solid #D5DFDC; background: #FFFFFF; color: #243330;
+    border: 1px solid var(--q-line-strong); background: var(--q-surface-0); color: var(--q-text-1);
   }}
-  .btn.primary {{ background: #006B5B; border-color: #006B5B; color: #FFFFFF; }}
+  .btn.primary {{ background: var(--q-brand); border-color: var(--q-brand); color: var(--q-brand-ink); }}
 </style>
 </head>
-<body>
+<body class="q-root" data-theme="light">
 <div class="card">
-  <div class="logo"><span class="logo-dot"></span><span>{prod}</span></div>
-  <div class="badge">!</div>
+  <div class="brand">{prod}</div>
   <h1>无权访问运营管理台</h1>
   <p class="desc">
     当前登录身份为 <span class="who">{who}</span>。<br>
-    运营管理台仅向具备平台管理员（platform-admin）权限的账号开放。
+    运营管理台仅向具备平台管理员权限的账号开放。
   </p>
   <div class="actions">
     <a class="btn primary" href="{user_href}">返回我的工作台</a>
@@ -617,8 +610,11 @@ def _render_forbidden_html(username: str, display_name: str = "") -> str:
 </html>"""
 
 
+_OPS_UI_DIR = os.path.realpath(os.path.join(os.path.dirname(__file__), "ops_ui"))
+
+
 def ops_page(request: Request):
-    """运维门户：账号体系、实例状态、工具箱、轨迹审计与模型运营。"""
+    """运营管理台：账号与实例、能力与授权、网络与凭据、行为审计、模型与网关。"""
     from fastapi.responses import HTMLResponse
 
     name, source = _identify(request)
@@ -629,22 +625,52 @@ def ops_page(request: Request):
     accept = (request.headers.get("accept") or "").lower()
     wants_json = "application/json" in accept and "text/html" not in accept
     if source != "browser":
-        return JSONResponse({"error": "forbidden"}, status_code=403)
+        return JSONResponse({"error": "forbidden", "code": "forbidden"}, status_code=403)
     roles = _roles_of(name)
     if "platform-admin" not in roles:
         if wants_json:
-            return JSONResponse({"error": "forbidden"}, status_code=403)
+            return JSONResponse({"error": "forbidden", "code": "forbidden"}, status_code=403)
         return HTMLResponse(
             _render_forbidden_html(name, _display_name(name)),
             status_code=403,
             headers={"Cache-Control": "no-store"},
         )
-    with open(
-        os.path.join(os.path.dirname(__file__), "ops.html"),
-        encoding="utf-8",
-    ) as f:
+    index_path = os.path.join(_OPS_UI_DIR, "index.html")
+    with open(index_path, encoding="utf-8") as f:
         html = f.read()
     return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+
+
+def ops_assets(asset_path: str, request: Request):
+    """托管运营管理台模块化静态资源（CSS 供受限/等待页共用，JS 模块仅向已登录管理员开放）。"""
+    from fastapi.responses import Response
+
+    rel = str(asset_path or "").strip().lstrip("/")
+    if not rel or ".." in rel.split("/"):
+        return JSONResponse({"error": "not found", "code": "not_found"}, status_code=404)
+    full = os.path.realpath(os.path.join(_OPS_UI_DIR, rel))
+    if not full.startswith(_OPS_UI_DIR + os.sep) or not os.path.isfile(full):
+        return JSONResponse({"error": "not found", "code": "not_found"}, status_code=404)
+    ext = os.path.splitext(full)[1].lower()
+    if ext == ".js":
+        _, err = _require_admin(request)
+        if err:
+            return err
+        media_type = "application/javascript; charset=utf-8"
+    elif ext == ".css":
+        media_type = "text/css; charset=utf-8"
+    else:
+        return JSONResponse({"error": "unsupported asset", "code": "bad_asset"}, status_code=404)
+    with open(full, "rb") as f:
+        content = f.read()
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 GUARDIAN_URL = os.environ.get("DSH_RUNNER_URL", "http://hub:8091")
@@ -1173,9 +1199,11 @@ async def ops_set_tier(request: Request):
     from app.foundation import ConfigStore
 
     wanted = body.get("mapping")
+    if not wanted and body.get("primary_pool"):
+        wanted = {_primary_model_id(): str(body["primary_pool"]).strip()}
     if not (isinstance(wanted, dict) and wanted):
         return JSONResponse(
-            {"error": "mapping: {tier: pool} required"}, 400)
+            {"error": "mapping: {tier: pool} required", "code": "invalid_mapping"}, 400)
     valid_tiers = {t["id"] for t in _tier_defs()}
     bad_tier = [t for t in wanted if t not in valid_tiers]
     if bad_tier:
@@ -1432,10 +1460,24 @@ async def ops_set_runtime_quotas(request: Request):
             return JSONResponse({"error": "单实例最大进程数需在 64 ~ 4096 之间"}, status_code=400)
         max_conc = int(body.get("max_concurrent_instances", cur["max_concurrent_instances"]))
         if not (0 <= max_conc <= 500):
-            return JSONResponse({"error": "最大并发实例数需在 0 ~ 500 之间（0 表示不限）"}, status_code=400)
-        idle_m = int(body.get("idle_timeout_minutes", cur["idle_timeout_minutes"]))
-        if not (6 <= idle_m <= 1440):
-            return JSONResponse({"error": "实例空闲回收时长需在 6 ~ 1440 分钟之间"}, status_code=400)
+            return JSONResponse({"error": "最大并发实例数需在 0 ~ 500 之间（0 表示不限）", "code": "invalid_quota"}, status_code=400)
+        if "idle_timeout_seconds" in body or "idle_timeout" in body:
+            raw_secs = int(body.get("idle_timeout_seconds", body.get("idle_timeout")))
+            if raw_secs < 60:
+                return JSONResponse(
+                    {"error": "实例空闲回收时长不能低于 60 秒（1 分钟）", "code": "invalid_quota"},
+                    status_code=400,
+                )
+            idle_m = max(1, raw_secs // 60)
+        else:
+            idle_m = int(body.get("idle_timeout_minutes", cur["idle_timeout_minutes"]))
+        if idle_m < 1:
+            return JSONResponse(
+                {"error": "实例空闲回收时长不能低于 60 秒（1 分钟）", "code": "invalid_quota"},
+                status_code=400,
+            )
+        if idle_m > 1440:
+            return JSONResponse({"error": "实例空闲回收时长不能超过 1440 分钟（24 小时）", "code": "invalid_quota"}, status_code=400)
         browser_m = int(body.get("browser_idle_minutes", cur["browser_idle_minutes"]))
         if not (0 <= browser_m <= 240):
             return JSONResponse({"error": "浏览器空闲回收时长需在 0 ~ 240 分钟之间（0 表示不回收）"}, status_code=400)
@@ -1702,6 +1744,9 @@ for prefix in ("", SERVICE_PATH):
         audit=audit_store,
     )
     app.add_api_route(prefix + "/ops", ops_page, methods=["GET"])
+    app.add_api_route(
+        prefix + "/ops-assets/{asset_path:path}", ops_assets, methods=["GET"]
+    )
     app.add_api_route(
         prefix + "/api/admin/instances", ops_instances, methods=["GET"]
     )

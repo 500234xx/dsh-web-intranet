@@ -1,0 +1,169 @@
+import React, { useState } from 'react';
+import { Button, Drawer, EmptyState, Field, StatusDot, Tabs, Textarea, fmtTime } from '@dsh-web/ui';
+import { formatBytes } from '../libraryStyles.js';
+
+export function CommentsDrawer({
+  open,
+  initialTab = 'comments',
+  doc,
+  selectedQuote = '',
+  onClose,
+  onAddComment,
+  onResolveComment,
+  onRollbackVersion,
+}) {
+  const [tab, setTab] = useState(initialTab || 'comments');
+  const [commentBody, setCommentBody] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  if (!doc) return null;
+  const comments = Array.isArray(doc.comments) ? doc.comments : [];
+  const versions = Array.isArray(doc.versions) ? doc.versions : [];
+
+  const handleSubmitComment = async (e) => {
+    e.preventDefault();
+    if (!commentBody.trim()) return;
+    setSubmitting(true);
+    try {
+      await onAddComment({ quote_text: selectedQuote, comment_text: commentBody.trim() });
+      setCommentBody('');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Drawer
+      open={open}
+      size="s"
+      title={tab === 'versions' ? '版本历史' : '文档批注'}
+      onClose={onClose}
+      testId="library-doc-side-drawer"
+    >
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <Tabs
+          size="sm"
+          value={tab}
+          onChange={setTab}
+          items={[
+            { value: 'comments', label: '批注', count: comments.length },
+            { value: 'versions', label: '历史版本', count: versions.length },
+          ]}
+        />
+
+        {tab === 'comments' ? (
+          <>
+            <form onSubmit={handleSubmitComment} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {selectedQuote ? (
+                <div
+                  className="q-subtle"
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: 'var(--q-r-sm)',
+                    background: 'var(--q-surface-1)',
+                    borderLeft: '2px solid var(--q-brand)',
+                  }}
+                >
+                  {`摘引：${selectedQuote.slice(0, 120)}`}
+                </div>
+              ) : null}
+              <Field label="新增批注">
+                <Textarea
+                  rows={3}
+                  value={commentBody}
+                  onChange={(e) => setCommentBody(e.target.value)}
+                  data-testid="doc-comment-input"
+                  placeholder="输入审阅意见或修订建议…"
+                />
+              </Field>
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <Button type="submit" size="sm" variant="primary" busy={submitting} data-testid="doc-comment-submit">
+                  添加批注
+                </Button>
+              </div>
+            </form>
+
+            {comments.length === 0 ? (
+              <EmptyState icon="message" title="暂无批注" desc="审阅意见与讨论记录将在此处集中展示。" />
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column' }}>
+                {comments.map((cm) => (
+                  <div
+                    key={cm.id}
+                    style={{
+                      padding: '12px 0',
+                      borderBottom: '1px solid var(--q-line)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <span style={{ fontWeight: 600, fontSize: 13 }}>{cm.author}</span>
+                      <span className="q-subtle">{fmtTime(cm.created_at)}</span>
+                    </div>
+                    {cm.quote_text ? (
+                      <div
+                        className="q-subtle"
+                        style={{
+                          padding: '4px 8px',
+                          background: 'var(--q-surface-1)',
+                          borderLeft: '2px solid var(--q-line-strong)',
+                        }}
+                      >
+                        {cm.quote_text}
+                      </div>
+                    ) : null}
+                    <div style={{ fontSize: 13.5, lineHeight: '21px', color: 'var(--q-text-1)' }}>
+                      {cm.comment_text}
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <StatusDot tone={cm.resolved ? 'idle' : 'ok'} label={cm.resolved ? '已处理' : '待处理'} />
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => onResolveComment(cm.id, !cm.resolved)}
+                      >
+                        {cm.resolved ? '重新打开' : '标记已处理'}
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column' }}>
+            {versions.map((v) => (
+              <div
+                key={v.version_no}
+                style={{
+                  padding: '12px 0',
+                  borderBottom: '1px solid var(--q-line)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13 }}>
+                    {`v${v.version_no} · ${v.note || '保存记录'}`}
+                  </div>
+                  <div className="q-subtle">
+                    {`${v.editor || 'system'} · ${fmtTime(v.created_at)} · ${formatBytes(v.size_bytes)}`}
+                  </div>
+                </div>
+                {doc.can_edit && v.version_no !== doc.version_no ? (
+                  <Button size="sm" variant="secondary" onClick={() => onRollbackVersion(v.version_no)}>
+                    恢复此版
+                  </Button>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </Drawer>
+  );
+}

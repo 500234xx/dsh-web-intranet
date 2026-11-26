@@ -3,10 +3,10 @@
 实例内的能力分三层来源，职责严格分离：
 
 1. **系统必须件（预装通道，`DSH_PLUGINS`）**：镜像 `/opt/dsh-plugins/` 下的 6 个平台骨架插件（`dsh-web-nav`、`dsh-web-library`、`dsh-web-market`、`dsh-web-browser-sidebar`、`dsh-web-entry-menu`、`dsh-web-default-model`），由 `start.sh` 调用 `preinstall-plugins.sh` 在实例启动时固定装入 `web` profile，不进入「工具箱 → 能力广场」卡片、用户不可卸载。
-2. **业务应用（`category = "app"`，跨仓挂载契约）**：独立仓库开发的重界面业务应用（如 `../dsh-supervision` 的 `dsh-web-supervision`），在 `package.json` 声明 `"dsh": { "kind": "plugin", "appKind": "business-app" }` 打包为 `.tgz`，经运营管理台 `/ops`「能力目录与组织授权」上传并配置 ISC 组织子树可见范围（默认为公开且默认启用）。`/api/instance/market` 自动将员工所属组织已授权的业务应用下发给 `fulfill-plugins.sh`，实例启动即直接平铺挂载在左侧主导航「工具箱」下方，无需员工手工安装。
+2. **业务应用（`category = "app"`，跨仓挂载契约）**：独立仓库开发的重界面业务应用（如 `../dsh-supervision` 的 `dsh-web-supervision`），在 `package.json` 声明 `"dsh": { "kind": "plugin", "appKind": "business-app" }` 打包为 `.tgz`，经运营管理台 `/ops`「能力与授权」上传（新上架应用默认可见范围为 `orgs=[]`，须显式配置 ISC 组织子树后生效）并默认启用。`/api/instance/market` 自动将员工所属组织已授权的业务应用下发给 `fulfill-plugins.sh`，实例启动即直接平铺挂载在左侧主导航「工具箱」下方，无需员工手工安装。
 3. **对话增强能力（`preset | skill | mcp`，能力广场 + 我的工坊）**：
-   - **官方与组织级能力**：3 位平台内置数字员工（「公文拟稿专员」「PPT 汇报专家」「资料库问答顾问」）及管理员上架/审核通过的 `preset`、`skill`、`mcp` 进入「工具箱 → 能力广场」，按 ISC 四级组织树继承可见；员工点击启用/停用均由 `dsh-web-market/host.js` 在运行期 0 秒热生效。
-   - **我的工坊自建能力**：员工可在「工具箱 → 我的工坊」上传个人技能（`.md`/`.zip`）、登记出站白名单内的远程 HTTP MCP、0 秒热组装个人数字员工（持久化至 `~/.dsh/custom-presets/` 并通过 `ctx.agentPresets.register()` 即刻挂载），并一键提交「申请审核上架」至本部门或全公司。
+   - **官方与组织级能力**：5 位平台内置数字员工（「公文拟稿专员」「汇报 PPT 专家」「资料库问答顾问」「数据分析与图表专家」「会议纪要与周报秘书」）及管理员上架/审核通过的 `preset`、`skill`、`mcp` 进入「工具箱 → 能力广场」，按 ISC 四级组织树继承可见；员工点击启用/停用均由 `dsh-web-market/host.js` 在运行期即时热生效。
+   - **我的工坊自建能力**：员工可在「工具箱 → 我的工坊」整页编辑器中编写/上传个人技能（`.md`/`.zip`）、登记出站白名单内的远程连接器（`mcp`）、组装个人数字员工（填写「岗位职责说明」，持久化至 `~/.dsh/custom-presets/` 并通过 `ctx.agentPresets.register()` 即刻挂载），并提交「申请上架」指定共享组织范围。
 
 ## 插件与能力包结构（以 `deploy/instance/plugins/dsh-web-sample` 脚手架为例）
 

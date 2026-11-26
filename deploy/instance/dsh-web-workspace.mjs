@@ -13,7 +13,36 @@ export const inject = {
 
 const WS_ROOT = path.resolve(process.env.DSH_WORKSPACE_ROOT || '/home/dsh/工作空间')
 const AUDIT_URL = `${(process.env.DSH_PLATFORM_URL || '').replace(/\/$/, '')}/api/audit`
-const AUDIT_TOKEN = process.env.JUPYTERHUB_API_TOKEN || ''
+const HOST_TOK_SYM = Symbol.for('dsh.hostHubToken')
+
+function readHostHubToken() {
+  if (typeof globalThis[HOST_TOK_SYM] === 'string' && globalThis[HOST_TOK_SYM]) {
+    return globalThis[HOST_TOK_SYM]
+  }
+  let tok = ''
+  const tokFile = process.env.DSH_HOST_HUB_TOKEN_FILE || '/tmp/.dsh-host-hub.tok'
+  try {
+    if (fs.existsSync(tokFile)) {
+      tok = fs.readFileSync(tokFile, 'utf8').trim()
+      try { fs.unlinkSync(tokFile) } catch {}
+    }
+  } catch {}
+  if (!tok && process.env.JUPYTERHUB_API_TOKEN) {
+    tok = String(process.env.JUPYTERHUB_API_TOKEN).trim()
+    delete process.env.JUPYTERHUB_API_TOKEN
+  }
+  if (tok) {
+    Object.defineProperty(globalThis, HOST_TOK_SYM, {
+      value: tok,
+      writable: false,
+      enumerable: false,
+      configurable: false,
+    })
+  }
+  return tok
+}
+
+const AUDIT_TOKEN = readHostHubToken()
 
 function recordWorkspaceAudit(action, target, detail = {}) {
   if (!AUDIT_TOKEN || !AUDIT_URL.startsWith('http')) return

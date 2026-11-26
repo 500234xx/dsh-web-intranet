@@ -23,7 +23,7 @@
         "@deepseek-ai/dsh-client-store"
       ]
     },
-    "title": "自动化执行实况"
+    "title": "网页操作"
   },
-  "description": "受控无头 Playwright 只读执行实况面板：实时展示步骤日志与红框高亮关键帧截图"
+  "description": "只读网页操作记录面板：实时展示步骤说明与页面关键帧画面"
 }

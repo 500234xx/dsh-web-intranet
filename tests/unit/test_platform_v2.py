@@ -421,11 +421,12 @@ def test_library_templates_coedit_preview_mcp_and_fail_loud_polish(v2_env):
     audit = v2_env["audit"]
     alice_h = {"x-test-user": "alice", "x-test-source": "browser"}
 
-    # 1. 空间自动映射：包含我的资料、公司标准公文与 PPT 母版库（只读）、智能运检班 · 部门空间（可编辑）
+    # 1. 空间自动映射：包含我的资料、公文与 PPT 母版库（只读）、智能运检班 · 部门空间（可编辑）
     spaces = client.get("/api/library/spaces", headers=alice_h).json()["spaces"]
     sp_by_kind = {s["kind"]: s for s in spaces}
     assert "personal" in sp_by_kind and sp_by_kind["personal"]["can_edit"] is True
     assert "company_templates" in sp_by_kind and sp_by_kind["company_templates"]["can_edit"] is False
+    assert sp_by_kind["company_templates"]["name"] == "公文与 PPT 母版库"
     assert "dept" in sp_by_kind and "智能运检班" in sp_by_kind["dept"]["name"]
 
     # 普通员工向只读母版库写文件必须 403
@@ -436,14 +437,15 @@ def test_library_templates_coedit_preview_mcp_and_fail_loud_polish(v2_env):
     )
     assert r_ro.status_code == 403
 
-    # 2. 母版库真实 .docx 与 .pptx 零下载 HTML 预览可读
+    # 2. 母版库去单位化真实 .docx 与 .pptx 零下载 HTML 预览可读，且零绑定特定单位全称
     for tpl_id, keyword in (
-        ("doc-tpl-gongwen", "信息通信分公司"),
+        ("doc-tpl-gongwen", "××单位文件"),
         ("doc-tpl-ppt", "幻灯片 1"),
     ):
         prev = client.get(f"/api/library/docs/{tpl_id}/preview", headers=alice_h)
         assert prev.status_code == 200
         assert keyword in prev.text
+        assert "国网" not in prev.text and "信通" not in prev.text
 
     # 3. 部门空间协同文档：创建 -> 保存 v2 -> 旧 base_version 提交触发 409 冲突保护 -> 划词评论 -> 回滚至 v1
     dept_sid = sp_by_kind["dept"]["id"]
@@ -1236,3 +1238,247 @@ def test_phase1_security_hardening_contracts(v2_env, monkeypatch):
         json={"username": "charlie", "role": "view_only"},
         headers=alice_brw,
     ).status_code == 200
+
+
+def test_phase2_k3_k4_catalog_and_copy_contracts(v2_env, monkeypatch):
+    """验证二期青衡规格：
+    1) K3：公文与 PPT 母版库去单位化迁移、外部单位员工只读可见、管理员可写、POST /api/library/docs/{id}/copy 复制到我的资料；
+    2) K4：.html / .htm 文档不返回内联 HTML 或源码预览（preview_mode=card_only），保留纯文本检索分块；
+    3) 能力目录：内置数字员工单字头像（文/汇/问/数/会）与去单位化可选用母版提示词；新上传业务应用默认 orgs=[]；工坊省去 slug 自动生成与密钥头留空保持。
+    """
+    import httpx
+
+    client = v2_env["client"]
+    engine = v2_env["engine"]
+    library = v2_env["library"]
+    catalog = v2_env["catalog"]
+    audit = v2_env["audit"]
+
+    adm_h = {"x-test-user": "admin", "x-test-source": "browser"}
+    ext_h = {"x-test-user": "chengxiao", "x-test-source": "browser"}
+
+    # 模拟旧库残留带「国网信通」字样的母版空间与 v1 母版文档，验证 seed_company_templates 幂等原地升级
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE library_spaces SET name = '公司标准公文与 PPT 母版库'"
+                " WHERE id = 'sp-company-templates'"
+            )
+        )
+        conn.execute(
+            text(
+                "UPDATE library_docs SET title = '国网信通公司标准公文母版（GB-T-9704）.docx'"
+                " WHERE id = 'doc-tpl-gongwen' AND version_no = 1"
+            )
+        )
+    library.seed_company_templates()
+
+    # 外部单位账号 chengxiao 同样可读「公文与 PPT 母版库」（can_edit=False），仅管理员 can_edit=True
+    ext_spaces = client.get("/api/library/spaces", headers=ext_h).json()["spaces"]
+    adm_spaces = client.get("/api/library/spaces", headers=adm_h).json()["spaces"]
+    ext_tpl = next(s for s in ext_spaces if s["id"] == "sp-company-templates")
+    adm_tpl = next(s for s in adm_spaces if s["id"] == "sp-company-templates")
+    assert ext_tpl["name"] == "公文与 PPT 母版库"
+    assert ext_tpl["can_edit"] is False
+    assert adm_tpl["can_edit"] is True
+
+    tpl_docs = client.get("/api/library/docs?space_id=sp-company-templates", headers=ext_h).json()["docs"]
+    titles = {d["id"]: d["title"] for d in tpl_docs}
+    assert titles["doc-tpl-gongwen"] == "标准公文母版（GB-T-9704）.docx"
+    assert titles["doc-tpl-ppt"] == "专项工作汇报母版.pptx"
+    for t in titles.values():
+        assert "国网" not in t and "信通" not in t
+
+    # POST /api/library/docs/{id}/copy：复制到个人「我的资料」生成可编辑 v1 副本并写审计日志
+    r_copy = client.post("/api/library/docs/doc-tpl-gongwen/copy", json={}, headers=ext_h)
+    assert r_copy.status_code == 200, r_copy.text
+    copied_doc = r_copy.json()["doc"]
+    assert copied_doc["space_id"] == "sp-personal-chengxiao"
+    assert copied_doc["can_edit"] is True
+    assert copied_doc["version_no"] == 1
+    assert copied_doc["size_bytes"] > 1000
+    assert any(
+        ev["action"] == "library_doc_copy" and ev["actor"] == "chengxiao"
+        for ev in audit.list(20)
+    )
+
+    # K4：上传 .html 文档，preview_mode 为 card_only 且不渲染 HTML/源码墙，但全文分块检索可命中提取文本
+    html_raw = "<html><head><script>alert(1)</script></head><body><h1>季度巡检简报</h1><p>核心路由器运行平稳无告警。</p></body></html>".encode("utf-8")
+    r_html = client.post(
+        "/api/library/docs?space_id=sp-personal-chengxiao&title=%E5%B7%A1%E6%A3%80%E7%AE%80%E6%8A%A5.html",
+        content=html_raw,
+        headers={**ext_h, "Content-Type": "text/html"},
+    )
+    assert r_html.status_code == 200, r_html.text
+    hdoc = r_html.json()["doc"]
+    assert hdoc["preview_mode"] == "card_only"
+    assert hdoc.get("preview_html", "") == ""
+    assert "<script>" not in hdoc["content_text"]
+    assert "核心路由器运行平稳无告警" in hdoc["content_text"]
+
+    r_hprev = client.get(f"/api/library/docs/{hdoc['id']}/preview", headers=ext_h)
+    assert r_hprev.status_code == 200
+    assert r_hprev.json() == {"preview_mode": "card_only", "preview_html": ""}
+
+    r_search = client.get("/api/library/search?q=核心路由器运行平稳", headers=ext_h)
+    assert r_search.status_code == 200
+    assert any(h["doc_id"] == hdoc["id"] for h in r_search.json()["hits"])
+
+    # 内置数字员工：独立单字头像（文/汇/问/数/会）、可选用母版提示词且零「国网信通」与底层库名
+    expected_glyphs = {
+        "preset-doc-writer": "文",
+        "preset-ppt-expert": "汇",
+        "preset-kb-advisor": "问",
+        "preset-data-analyst": "数",
+        "preset-meeting-sec": "会",
+    }
+    for item_key, expected_char in expected_glyphs.items():
+        row = catalog.get_item(item_key)
+        assert row is not None
+        assert row["spec"]["preset"]["avatarChar"] == expected_char
+        assert "python-pptx" not in row["description"]
+        assert "MCP" not in row["description"]
+        assert "国网信通" not in row["spec"]["systemPrompt"]
+
+    # 新上传业务应用默认 visibility_mode="orgs", org_ids=[]（未经管理员显式授权前任何员工不可见）
+    monkeypatch.setattr(httpx, "get", lambda *a, **k: type("R", (), {"status_code": 404, "json": lambda self: {}})())
+    monkeypatch.setattr(httpx, "put", lambda *a, **k: type("R", (), {"status_code": 201, "json": lambda self: {"ok": True}, "text": "{}"})())
+    new_app_tgz = _make_tgz(
+        {
+            "name": "dsh-web-knowledge",
+            "version": "0.1.0",
+            "description": "制度知识问答应用",
+            "dsh": {"kind": "plugin", "appKind": "business-app", "title": "知识门户"},
+        }
+    )
+    r_new_app = client.post("/api/admin/catalog", content=new_app_tgz, headers=adm_h)
+    assert r_new_app.status_code == 200, r_new_app.text
+    assert r_new_app.json()["item"]["visibility_mode"] == "orgs"
+    assert r_new_app.json()["item"]["org_ids"] == []
+    alice_inst_items = client.get(
+        "/api/instance/market",
+        headers={"x-test-user": "alice", "x-test-source": "instance"},
+    ).json()["items"]
+    assert all(x["item"] != "dsh-web-knowledge" for x in alice_inst_items)
+
+    # 工坊省去 slug 时后端自动生成合法 slug，且连接器密钥头留空不覆盖原密文
+    client.post(
+        "/api/admin/egress-whitelist",
+        json={"target": "10.77.0.0/16", "port": 9000, "description": "工坊自动标识测试"},
+        headers=adm_h,
+    )
+    r_auto_emp = client.post(
+        "/api/workshop/presets",
+        json={"title": "班组日报整理员", "systemPrompt": "按条整理每日巡检简报。"},
+        headers=ext_h,
+    )
+    assert r_auto_emp.status_code == 200, r_auto_emp.text
+    assert r_auto_emp.json()["item"]["slug"].startswith("emp-")
+
+    r_auto_mcp = client.post(
+        "/api/workshop/mcps",
+        json={
+            "title": "台账连接器",
+            "url": "http://10.77.1.5:9000/mcp",
+            "headers": {"Authorization": "Bearer TopSecretValue123"},
+        },
+        headers=ext_h,
+    )
+    assert r_auto_mcp.status_code == 200, r_auto_mcp.text
+    mcp_item = r_auto_mcp.json()["item"]
+    assert mcp_item["spec"]["headers"]["Authorization"] == "******"
+
+    # 编辑连接器时按 id 提交且留空 header value -> 保留已存密钥
+    r_edit_mcp = client.post(
+        "/api/workshop/mcps",
+        json={
+            "id": mcp_item["id"],
+            "title": "台账连接器（更新说明）",
+            "description": "保留原密钥",
+            "url": "http://10.77.1.5:9000/mcp",
+            "headers": {"Authorization": ""},
+        },
+        headers=ext_h,
+    )
+    assert r_edit_mcp.status_code == 200, r_edit_mcp.text
+    raw_stored = catalog.get_workshop_item(mcp_item["id"])
+    assert raw_stored["spec"]["headers"]["Authorization"] == "Bearer TopSecretValue123"
+
+
+def test_phase2_ops_ui_quotas_and_token_hygiene(tmp_path, monkeypatch):
+    """验证模块化 /ops 静态资源门禁、实例空闲回收 >=60s 校验与容器启动脚本 JUPYTERHUB_API_TOKEN 剥离。"""
+    import importlib
+    from pathlib import Path
+
+    db_file = tmp_path / "phase2_ops_test.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file}")
+    monkeypatch.setenv("JUPYTERHUB_API_URL", "http://hub:8081/hub/api")
+    monkeypatch.setenv("DSH_PUBLIC_ORIGIN", "http://127.0.0.1:8000")
+    monkeypatch.setenv("DSH_PLATFORM_API_TOKEN", "svc-tok-p2")
+    monkeypatch.setenv("DSH_PLATFORM_SECRET", "p2-secret-key-for-unit-tests-32b!")
+    monkeypatch.setenv("DSH_PLATFORM_ADMINS", "admin")
+
+    import app.main as main_mod
+
+    importlib.reload(main_mod)
+    with main_mod.engine.begin() as conn:
+        conn.execute(text("CREATE TABLE IF NOT EXISTS seen_users (username TEXT PRIMARY KEY, source TEXT, last_seen TEXT)"))
+    main_mod._seed_internal_roles()
+    monkeypatch.setattr(main_mod, "_check_enabled", lambda u: None)
+
+    admin_cookie = main_mod.signer.dumps({"u": "admin"})
+    alice_cookie = main_mod.signer.dumps({"u": "alice"})
+
+    tc = TestClient(main_mod.app)
+
+    # 1. qingheng.css 允许未登录等待页加载，但 /ops-assets/core.js 仅限管理员浏览器会话读取
+    r_css = tc.get("/services/platform/ops-assets/qingheng.css")
+    assert r_css.status_code == 200
+    assert "--q-brand" in r_css.text
+
+    assert tc.get("/services/platform/ops-assets/core.js").status_code == 401
+    tc.cookies.set("dsh-platform-session", alice_cookie)
+    assert tc.get("/services/platform/ops-assets/core.js").status_code == 403
+
+    tc.cookies.set("dsh-platform-session", admin_cookie)
+    r_ops = tc.get("/services/platform/ops")
+    assert r_ops.status_code == 200
+    assert "no-store" in (r_ops.headers.get("cache-control") or "")
+    assert "ops-assets/core.js" in r_ops.text
+    assert tc.get("/services/platform/ops-assets/core.js").status_code == 200
+    assert tc.get("/services/platform/ops-assets/panels/models.js").status_code == 200
+    assert tc.get("/services/platform/ops-assets/../main.py").status_code == 404
+
+    # 2. 空闲回收时长低于 60 秒必须返回 400 中文人话提示（error 字段保持字符串向后兼容）
+    r_bad_q = tc.post(
+        "/services/platform/api/admin/runtime-quotas",
+        json={"idle_timeout_seconds": 45},
+    )
+    assert r_bad_q.status_code == 400
+    assert isinstance(r_bad_q.json()["error"], str)
+    assert "60 秒" in r_bad_q.json()["error"]
+
+    r_ok_q = tc.post(
+        "/services/platform/api/admin/runtime-quotas",
+        json={"idle_timeout_seconds": 600},
+    )
+    assert r_ok_q.status_code == 200
+    assert r_ok_q.json()["quotas"]["idle_timeout_minutes"] == 10
+
+    # 3. 核验 start.sh 与宿主插件令牌卫生：dsh web 以 env -u JUPYTERHUB_API_TOKEN 启动，通过瞬态 0600 文件传递
+    repo_root = Path(__file__).resolve().parents[2]
+    start_sh = (repo_root / "deploy/instance/start.sh").read_text(encoding="utf-8")
+    assert "env -u JUPYTERHUB_API_TOKEN dsh web" in start_sh
+    assert "chmod 0600 \"$_HOST_HUB_TOK_FILE\"" in start_sh
+    assert "exec jupyter standaloneproxy" in start_sh
+    for rel in (
+        "deploy/instance/dsh-web-mcp.mjs",
+        "deploy/instance/dsh-web-activity.mjs",
+        "deploy/instance/dsh-web-workspace.mjs",
+        "deploy/instance/plugins/dsh-web-library/host.js",
+        "deploy/instance/plugins/dsh-web-market/host.js",
+    ):
+        src = (repo_root / rel).read_text(encoding="utf-8")
+        assert "dsh.hostHubToken" in src, f"missing hostHubToken helper in {rel}"
+        assert "unlinkSync" in src, f"missing transient token unlink in {rel}"
+

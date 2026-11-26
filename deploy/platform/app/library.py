@@ -60,7 +60,7 @@ def _mime_of(ext: str) -> str:
 # ---- 内置标准公文 .docx 与汇报 .pptx 母版生成器 ----
 
 def build_standard_gongwen_docx() -> bytes:
-    """按 GB/T 9704 规范生成真实可用的国网信通公司标准公文母版 .docx。"""
+    """按 GB/T 9704 规范生成去单位化的通用标准公文母版 .docx。"""
     from docx import Document
     from docx.enum.text import WD_ALIGN_PARAGRAPH
     from docx.oxml.ns import qn
@@ -81,11 +81,11 @@ def build_standard_gongwen_docx() -> bytes:
         if color is not None:
             run.font.color.rgb = color
 
-    # 红头发文机关标志
+    # 红头发文机关标志（通用占位，不绑定特定单位名）
     p_head = doc.add_paragraph()
     p_head.alignment = WD_ALIGN_PARAGRAPH.CENTER
     _font(
-        p_head.add_run("国网重庆市电力公司信息通信分公司文件"),
+        p_head.add_run("××单位文件"),
         "方正小标宋简体",
         24,
         bold=True,
@@ -95,7 +95,7 @@ def build_standard_gongwen_docx() -> bytes:
     # 发文字号与红线提示
     p_no = doc.add_paragraph()
     p_no.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    _font(p_no.add_run("渝电信通〔2026〕XX号"), "仿宋_GB2312", 16)
+    _font(p_no.add_run("××字〔2026〕XX号"), "仿宋_GB2312", 16)
 
     p_rule = doc.add_paragraph()
     p_rule.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -118,14 +118,14 @@ def build_standard_gongwen_docx() -> bytes:
     p_intro.paragraph_format.line_spacing = Pt(28)
     _font(
         p_intro.add_run(
-            "为深入贯彻落实上级公司数字化转型与信息通信安全保障总体部署，进一步压实各级管理责任，现就有关工作事项通知如下："
+            "为深入贯彻落实年度重点工作与安全质量管理总体部署，进一步压实各级管理责任，现就有关工作事项通知如下："
         ),
         "仿宋_GB2312",
         16,
     )
 
     for h_text, body_text in (
-        ("一、总体目标与工作原则", "（一）坚持安全第一、预防为主。围绕核心通信网与人工智能平台底座运行边界，严格落实访问授权与变更审批制度。"),
+        ("一、总体目标与工作原则", "（一）坚持统筹推进、务求实效。围绕重点业务运行边界，严格落实访问授权与变更审批制度。"),
         ("二、重点任务安排", "1. 全面开展隐患排查治理。各中心须于每月 25 日前完成台账核对并报送阶段性成效。"),
         ("三、工作要求", "各部门要高度重视，明确专责联络人，确保各项任务闭环落地、按期见效。"),
     ):
@@ -143,7 +143,7 @@ def build_standard_gongwen_docx() -> bytes:
     p_sign.alignment = WD_ALIGN_PARAGRAPH.RIGHT
     p_sign.paragraph_format.space_before = Pt(24)
     p_sign.paragraph_format.right_indent = Pt(48)
-    _font(p_sign.add_run("国网重庆市电力公司信息通信分公司\n2026年11月25日"), "仿宋_GB2312", 16)
+    _font(p_sign.add_run("××单位\n2026年11月25日"), "仿宋_GB2312", 16)
 
     buf = io.BytesIO()
     doc.save(buf)
@@ -151,7 +151,7 @@ def build_standard_gongwen_docx() -> bytes:
 
 
 def build_standard_report_pptx() -> bytes:
-    """生成真实可用的国网绿（#006B5B）16:9 专项工作汇报标准母版 .pptx。"""
+    """生成去单位化的 16:9 专项工作汇报通用母版 .pptx。"""
     from pptx import Presentation
     from pptx.dml.color import RGBColor
     from pptx.enum.shapes import MSO_SHAPE
@@ -177,7 +177,7 @@ def build_standard_report_pptx() -> bytes:
 
     tb1 = s1.shapes.add_textbox(Inches(1.0), Inches(0.85), Inches(11.3), Inches(1.2))
     p1 = tb1.text_frame.paragraphs[0]
-    p1.text = "国家电网 · 信息通信分公司专项工作汇报"
+    p1.text = "××单位 · 专项工作汇报"
     p1.font.size = Pt(18)
     p1.font.bold = True
     p1.font.color.rgb = WHITE
@@ -239,9 +239,9 @@ def build_standard_report_pptx() -> bytes:
 
     tbl_shape = s3.shapes.add_table(4, 4, Inches(0.8), Inches(1.5), Inches(11.7), Inches(4.8))
     tbl = tbl_shape.table
-    headers = ["重点任务模块", "责任中心/班组", "当前完成率", "阶段性交付成果"]
+    headers = ["重点任务模块", "责任部门/班组", "当前完成率", "阶段性交付成果"]
     rows_data = [
-        ["统一身份与组织权限接入", "数字平台架构中心", "100%", "完成四级组织树与单点登录"],
+        ["统一身份与组织权限接入", "平台架构组", "100%", "完成四级组织树与单点登录"],
         ["标准母版与协同资料库建设", "综合管理部", "100%", "沉淀公文与汇报统一母版库"],
         ["出站白名单与静态合规审计", "安全监察部", "100%", "实现容器默认拒绝与逐帧留痕"],
     ]
@@ -260,7 +260,7 @@ STANDARD_GUIDE_MD = """# 公文行文与专项汇报材料编写规范要点
 
 ## 一、公文版式规范（GB/T 9704 国家标准）
 
-1. **发文机关标志与字号**：红头采用方正小标宋简体居中排布，发文字号采用 3 号仿宋_GB2312，年份使用六角括号 `〔2026〕` 标注。
+1. **发文机关标志与字号**：红头采用方正小标宋简体居中排布（如 `××单位文件`），发文字号采用 3 号仿宋_GB2312，年份使用六角括号 `〔2026〕` 标注（如 `××字〔2026〕XX号`）。
 2. **公文标题**：采用 **2 号方正小标宋简体** 居中编排，准确概括发文机关、事由与公文文种（如通知、请示、报告、通报、函、纪要），标题除法规规章名称加书名号外一般不使用标点符号。
 3. **正文排版与层级序号**：
    - 正文统一使用 **3 号仿宋_GB2312**，每自然段左空二字（首行缩进 2 字符），行距固定值 **28 磅**；
@@ -273,16 +273,35 @@ STANDARD_GUIDE_MD = """# 公文行文与专项汇报材料编写规范要点
 ## 二、专项工作汇报 PPT 编制准则
 
 1. **金字塔结论先行**：每页幻灯片顶部标题直接给出本页核心结论与关键量化指标，不写无信息量的笼统名词。
-2. **配色与视觉秩序**：统一采用国网绿（`#006B5B`）为主品牌色，搭配浅灰白底与高对比度深灰文字，单页字号不小于 14pt，严禁大段公文原样贴满屏幕。
+2. **配色与视觉秩序**：统一采用沉稳松石绿（`#006B5B`）为主色调，搭配浅灰白底与高对比度深灰文字，单页字号不小于 14pt，严禁大段公文原样贴满屏幕。
 3. **数据口径溯源**：引用的运行率、工单闭环率、预算执行率等指标须与资料库正式报表一致，确保零虚构、可核查。
 """
 
 
 # ---- 文档解析提取全文 Markdown 与分块切片 ----
 
+def _preview_mode_of(ext: str, is_folder: bool = False) -> str:
+    if is_folder:
+        return "folder"
+    e = (ext or "").lower()
+    if e in (".html", ".htm"):
+        return "card_only"
+    if e in (".md", ".csv", ".txt"):
+        return "editor"
+    return "iframe"
+
+
 def extract_structured_markdown(ext: str, raw_bytes: bytes, text_fallback: str = "") -> str:
     """将上传或同步的各类办公文档提取为结构化 Markdown，供 PG 分块全文检索与 AI 问答溯源。"""
     ext = (ext or "").lower()
+    if ext in (".html", ".htm"):
+        txt = raw_bytes.decode("utf-8", errors="replace") if raw_bytes else text_fallback
+        txt = strip_base64_noise(txt)
+        txt = re.sub(r"(?is)<(script|style).*?>.*?</\1>", "", txt)
+        txt = re.sub(r"(?i)</(p|div|h[1-6]|li|tr)>", "\n", txt)
+        txt = _HTML_TAG_RE.sub("", txt)
+        return _html.unescape(txt).strip()
+
     if ext in (".md", ".txt") or (not raw_bytes and text_fallback):
         txt = raw_bytes.decode("utf-8", errors="replace") if raw_bytes else text_fallback
         return strip_base64_noise(txt).strip()
@@ -300,14 +319,6 @@ def extract_structured_markdown(ext: str, raw_bytes: bytes, text_fallback: str =
             padded = (row + [""] * len(hdr))[: len(hdr)]
             lines.append("| " + " | ".join(c.strip().replace("\n", " ") for c in padded) + " |")
         return "\n".join(lines)
-
-    if ext == ".html":
-        txt = raw_bytes.decode("utf-8", errors="replace") if raw_bytes else text_fallback
-        txt = strip_base64_noise(txt)
-        txt = re.sub(r"(?is)<(script|style).*?>.*?</\1>", "", txt)
-        txt = re.sub(r"(?i)</(p|div|h[1-6]|li|tr)>", "\n", txt)
-        txt = _HTML_TAG_RE.sub("", txt)
-        return _html.unescape(txt).strip()
 
     if ext == ".docx" and raw_bytes:
         from docx import Document
@@ -450,8 +461,10 @@ def split_into_chunks(markdown_text: str, max_chars: int = 560) -> list[tuple[st
 # ---- 免下载浏览器高清 HTML 预览渲染器（零重型第三方容器） ----
 
 def render_doc_preview_html(doc_row: dict, raw_path_url: str) -> str:
-    title = _html.escape(doc_row["title"])
     ext = (doc_row.get("ext") or "").lower()
+    if ext in (".html", ".htm"):
+        return ""
+    title = _html.escape(doc_row["title"])
     if doc_row.get("blob_b64"):
         try:
             raw_bytes = base64.b64decode(doc_row["blob_b64"], validate=True)
@@ -711,60 +724,118 @@ class LibraryStore:
             )
 
     def seed_company_templates(self) -> None:
-        """自动播种只读「公司标准公文与 PPT 母版库」及三份真实标准母版/指引。"""
+        """自动播种只读「公文与 PPT 母版库」及三份去单位化通用标准母版/指引（含历史 v1 母版幂等迁移）。"""
         self.ensure()
         now = _now_iso()
+        space_desc = "通用标准红头/日常公文 .docx 母版与 16:9 专项汇报 .pptx 母版（全员只读引用，管理员维护）"
         with self.engine.begin() as conn:
             conn.execute(
                 text(
                     "INSERT INTO library_spaces"
                     " (id, kind, name, description, org_id, owner, readonly_for_members, created_at, updated_at)"
-                    " VALUES (:id, 'company_templates', '公司标准公文与 PPT 母版库',"
-                    "  '全公司统一红头/日常公文 .docx 母版与 16:9 汇报 .pptx 母版（全员只读引用，管理员维护）',"
-                    "  '', 'system', 1, :at, :at)"
+                    " VALUES (:id, 'company_templates', '公文与 PPT 母版库',"
+                    "  :desc, '', 'system', 1, :at, :at)"
                     " ON CONFLICT (id) DO NOTHING"
                 ),
-                {"id": COMPANY_TEMPLATE_SPACE_ID, "at": now},
+                {"id": COMPANY_TEMPLATE_SPACE_ID, "desc": space_desc, "at": now},
             )
-            existing = {
-                r.id
+            conn.execute(
+                text(
+                    "UPDATE library_spaces"
+                    " SET name = '公文与 PPT 母版库', description = :desc, updated_at = :at"
+                    " WHERE id = :id AND name = '公司标准公文与 PPT 母版库'"
+                ),
+                {"id": COMPANY_TEMPLATE_SPACE_ID, "desc": space_desc, "at": now},
+            )
+            existing_rows = {
+                r.id: r
                 for r in conn.execute(
-                    text("SELECT id FROM library_docs WHERE space_id = :sid"),
+                    text(
+                        "SELECT id, title, content_text, version_no, is_deleted"
+                        " FROM library_docs WHERE space_id = :sid"
+                    ),
                     {"sid": COMPANY_TEMPLATE_SPACE_ID},
                 )
             }
 
-        if "doc-tpl-gongwen" not in existing:
-            docx_bytes = build_standard_gongwen_docx()
-            self._insert_seed_doc(
-                doc_id="doc-tpl-gongwen",
-                space_id=COMPANY_TEMPLATE_SPACE_ID,
-                title="国网信通公司标准公文母版（GB-T-9704）.docx",
-                ext=".docx",
-                raw_bytes=docx_bytes,
-                text_fallback="",
-            )
-        if "doc-tpl-ppt" not in existing:
-            pptx_bytes = build_standard_report_pptx()
-            self._insert_seed_doc(
-                doc_id="doc-tpl-ppt",
-                space_id=COMPANY_TEMPLATE_SPACE_ID,
-                title="国网信通公司专项工作汇报标准母版.pptx",
-                ext=".pptx",
-                raw_bytes=pptx_bytes,
-                text_fallback="",
-            )
-        if "doc-tpl-guide" not in existing:
-            md_bytes = STANDARD_GUIDE_MD.encode("utf-8")
-            self._insert_seed_doc(
-                doc_id="doc-tpl-guide",
-                space_id=COMPANY_TEMPLATE_SPACE_ID,
-                title="公文行文与专项汇报材料编写规范要点.md",
-                ext=".md",
-                raw_bytes=b"",
-                text_fallback=STANDARD_GUIDE_MD,
-                size_override=len(md_bytes),
-            )
+        seed_specs = [
+            (
+                "doc-tpl-gongwen",
+                "标准公文母版（GB-T-9704）.docx",
+                ".docx",
+                build_standard_gongwen_docx,
+                "",
+                None,
+            ),
+            (
+                "doc-tpl-ppt",
+                "专项工作汇报母版.pptx",
+                ".pptx",
+                build_standard_report_pptx,
+                "",
+                None,
+            ),
+            (
+                "doc-tpl-guide",
+                "公文行文与专项汇报材料编写规范要点.md",
+                ".md",
+                lambda: b"",
+                STANDARD_GUIDE_MD,
+                len(STANDARD_GUIDE_MD.encode("utf-8")),
+            ),
+        ]
+
+        for doc_id, title, ext, bytes_fn, text_fb, sz_override in seed_specs:
+            cur_row = existing_rows.get(doc_id)
+            if cur_row is None:
+                raw_bytes = bytes_fn()
+                self._insert_seed_doc(
+                    doc_id=doc_id,
+                    space_id=COMPANY_TEMPLATE_SPACE_ID,
+                    title=title,
+                    ext=ext,
+                    raw_bytes=raw_bytes,
+                    text_fallback=text_fb,
+                    size_override=sz_override,
+                )
+            elif (
+                int(cur_row.version_no or 1) == 1
+                and not int(cur_row.is_deleted or 0)
+                and any(
+                    kw in f"{cur_row.title or ''} {cur_row.content_text or ''}"
+                    for kw in ("国网", "信通")
+                )
+            ):
+                raw_bytes = bytes_fn()
+                extracted = extract_structured_markdown(ext, raw_bytes, text_fb)
+                b64 = base64.b64encode(raw_bytes).decode("ascii") if raw_bytes else ""
+                sz = sz_override if sz_override is not None else len(raw_bytes)
+                with self.engine.begin() as conn:
+                    conn.execute(
+                        text(
+                            "UPDATE library_docs"
+                            " SET title = :title, content_text = :txt, blob_b64 = :b64,"
+                            "     size_bytes = :sz, updated_at = :at"
+                            " WHERE id = :id AND version_no = 1"
+                        ),
+                        {
+                            "id": doc_id,
+                            "title": title,
+                            "txt": extracted,
+                            "b64": b64,
+                            "sz": sz,
+                            "at": now,
+                        },
+                    )
+                    conn.execute(
+                        text(
+                            "UPDATE library_doc_versions"
+                            " SET content_text = :txt, blob_b64 = :b64, size_bytes = :sz, created_at = :at"
+                            " WHERE doc_id = :id AND version_no = 1"
+                        ),
+                        {"id": doc_id, "txt": extracted, "b64": b64, "sz": sz, "at": now},
+                    )
+                    self._reindex_doc_conn(conn, doc_id, COMPANY_TEMPLATE_SPACE_ID, extracted)
 
     def _insert_seed_doc(
         self,
@@ -1074,7 +1145,11 @@ class LibraryStore:
             if not clean_title.lower().endswith(doc_ext):
                 clean_title = clean_title + doc_ext
             extracted = extract_structured_markdown(doc_ext, raw_bytes, content_text)
-            if doc_ext in (".md", ".csv", ".txt", ".html") and not raw_bytes:
+            if doc_ext in (".html", ".htm") and not raw_bytes and content_text:
+                raw_html_bytes = content_text.encode("utf-8")
+                sz = len(raw_html_bytes)
+                b64 = base64.b64encode(raw_html_bytes).decode("ascii")
+            elif doc_ext in (".md", ".csv", ".txt", ".html", ".htm") and not raw_bytes:
                 sz = len(extracted.encode("utf-8"))
                 b64 = ""
             else:
@@ -1176,6 +1251,92 @@ class LibraryStore:
             artifact_session_id=session_id,
         )
 
+    def copy_doc(
+        self,
+        username: str,
+        doc_id: str,
+        *,
+        title: str | None = None,
+        is_admin: bool = False,
+    ) -> dict:
+        """将任意已授权可读文档（如母版库或团队空间文档）复制为本人「我的资料」中的独立可编辑 v1 副本。"""
+        src = self.get_doc(username, doc_id, is_admin=is_admin, include_blob=True, record_view=False)
+        if not src:
+            raise LookupError("文档不存在")
+        if src["is_folder"]:
+            raise ValueError("不支持直接复制文件夹")
+
+        personal_id = self.ensure_user_spaces(username)
+        doc_ext = src["ext"] or _ext_of(src["title"]) or ".md"
+        if isinstance(title, str) and title.strip():
+            clean_title = title.strip()[:240]
+            if not clean_title.lower().endswith(doc_ext):
+                clean_title = clean_title + doc_ext
+        else:
+            base_title = src["title"]
+            stem = base_title[: -len(doc_ext)] if base_title.lower().endswith(doc_ext) else base_title
+            with self.engine.connect() as conn:
+                exists_same = conn.execute(
+                    text(
+                        "SELECT 1 FROM library_docs"
+                        " WHERE space_id = :sid AND title = :t AND is_deleted = 0"
+                    ),
+                    {"sid": personal_id, "t": base_title},
+                ).first()
+            clean_title = f"{stem}（副本）{doc_ext}" if (src["space_id"] == personal_id or exists_same) else base_title
+
+        new_id = "doc-" + secrets.token_hex(8)
+        now = _now_iso()
+        b64 = src.get("blob_b64") or ""
+        txt = src.get("content_text") or ""
+        sz = int(src.get("size_bytes") or 0)
+        index_md = (
+            extract_structured_markdown(".csv", txt.encode("utf-8"), "")
+            if doc_ext == ".csv"
+            else txt
+        )
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO library_docs"
+                    " (id, space_id, parent_id, is_folder, title, ext, mime_type, size_bytes,"
+                    "  source, artifact_path, artifact_session_id, content_text, blob_b64,"
+                    "  version_no, created_by, updated_by, created_at, updated_at, is_deleted)"
+                    " VALUES (:id, :sid, '', 0, :title, :ext, :mime, :sz,"
+                    "  'copy', '', '', :txt, :b64, 1, :u, :u, :at, :at, 0)"
+                ),
+                {
+                    "id": new_id,
+                    "sid": personal_id,
+                    "title": clean_title,
+                    "ext": doc_ext,
+                    "mime": src.get("mime_type") or _mime_of(doc_ext),
+                    "sz": sz,
+                    "txt": txt,
+                    "b64": b64,
+                    "u": username,
+                    "at": now,
+                },
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO library_doc_versions"
+                    " (doc_id, version_no, content_text, blob_b64, size_bytes, note, editor, created_at)"
+                    " VALUES (:id, 1, :txt, :b64, :sz, :note, :u, :at)"
+                ),
+                {
+                    "id": new_id,
+                    "txt": txt,
+                    "b64": b64,
+                    "sz": sz,
+                    "note": f"复制自《{src['title']}》"[:200],
+                    "u": username,
+                    "at": now,
+                },
+            )
+            self._reindex_doc_conn(conn, new_id, personal_id, index_md)
+        return self.get_doc(username, new_id, is_admin=is_admin, record_view=False)
+
     def get_doc(
         self,
         username: str,
@@ -1255,6 +1416,7 @@ class LibraryStore:
                 )
             ]
 
+        pmode = _preview_mode_of(r.ext or "", bool(r.is_folder))
         out = {
             "id": r.id,
             "space_id": r.space_id,
@@ -1266,6 +1428,7 @@ class LibraryStore:
             "title": r.title,
             "ext": r.ext or "",
             "mime_type": r.mime_type or "",
+            "preview_mode": pmode,
             "size_bytes": int(r.size_bytes or 0),
             "source": r.source or "online",
             "artifact_path": r.artifact_path or "",
@@ -1280,6 +1443,8 @@ class LibraryStore:
             "versions": versions,
             "comments": comments,
         }
+        if pmode == "card_only":
+            out["preview_html"] = ""
         if include_blob:
             out["blob_b64"] = r.blob_b64 or ""
         return out
@@ -1689,6 +1854,7 @@ class LibraryStore:
                 "is_folder": bool(r.is_folder),
                 "title": r.title,
                 "ext": r.ext or "",
+                "preview_mode": _preview_mode_of(r.ext or "", bool(r.is_folder)),
                 "size_bytes": int(r.size_bytes or 0),
                 "source": r.source or "online",
                 "artifact_session_id": r.artifact_session_id or "",
@@ -1784,7 +1950,7 @@ class LibraryStore:
 LIBRARY_MCP_TOOLS = [
     {
         "name": "library_search_chunks",
-        "description": "在当前员工已授权的「我的资料」、「部门/团队空间」及「公司标准公文与 PPT 母版库」中按关键词执行分块全文检索，返回带标准引用出处的原文段落。",
+        "description": "在当前员工已授权的「我的资料」、「部门/团队空间」及「公文与 PPT 母版库」中按关键词执行分块全文检索，返回带标准引用出处的原文段落。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1808,7 +1974,7 @@ LIBRARY_MCP_TOOLS = [
     },
     {
         "name": "library_list_templates",
-        "description": "列出当前员工可用的「公司标准公文与 PPT 母版库」及个人/团队空间内的 .docx / .pptx / .xlsx 标准母版清单与下载方式。",
+        "description": "列出当前员工可用的「公文与 PPT 母版库」及个人/团队空间内的 .docx / .pptx / .xlsx 标准母版清单与下载方式。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1829,7 +1995,7 @@ def handle_library_mcp_call(
     *,
     is_admin: bool = False,
 ) -> dict:
-    """执行资料库 MCP 工具调用，严格按实例令牌属主做权限隔离并记录静态审计。"""
+    """执行资料库工具调用，严格按实例令牌属主做权限隔离并记录静态审计。"""
     args = arguments if isinstance(arguments, dict) else {}
     try:
         if tool_name == "library_search_chunks":
@@ -1856,6 +2022,7 @@ def handle_library_mcp_call(
                 return {"content": [{"type": "text", "text": f"未找到文档: {doc_id}"}], "isError": True}
             audit.record(username, "library_read", doc["title"], {"doc_id": doc_id, "space_id": doc["space_id"]})
             raw_url = f"{platform_internal_url.rstrip('/')}/api/instance/library/docs/{urllib.parse.quote(doc['id'], safe='')}/raw"
+            local_raw_url = f"http://127.0.0.1:18932/library-raw/{urllib.parse.quote(doc['id'], safe='')}"
             safe_fname = os.path.basename(str(doc.get("title") or "").strip()) or f"{doc['id']}{doc['ext']}"
             payload = {
                 "doc_id": doc["id"],
@@ -1864,7 +2031,8 @@ def handle_library_mcp_call(
                 "ext": doc["ext"],
                 "version_no": doc["version_no"],
                 "raw_download_url": raw_url,
-                "curl_hint": f'curl -fsSL -H "Authorization: token $JUPYTERHUB_API_TOKEN" {shlex.quote(raw_url)} -o {shlex.quote("/tmp/" + safe_fname)}',
+                "local_proxy_url": local_raw_url,
+                "curl_hint": f"curl -fsSL {shlex.quote(local_raw_url)} -o {shlex.quote('/tmp/' + safe_fname)}",
                 "content_markdown": doc["content_text"],
             }
             return {
@@ -2370,6 +2538,31 @@ def register_library_routes(
             return _err(403, str(exc))
         return {"ok": True, "starred": st}
 
+    async def post_doc_copy(doc_id: str, request: Request):
+        name, is_adm, err = _auth_user(request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        custom_title = body.get("title") if isinstance(body, dict) else None
+        try:
+            copied = library.copy_doc(name, doc_id, title=custom_title, is_admin=is_adm)
+        except LookupError as exc:
+            return _err(404, str(exc))
+        except PermissionError as exc:
+            return _err(403, str(exc))
+        except ValueError as exc:
+            return _err(400, str(exc))
+        audit.record(
+            name,
+            "library_doc_copy",
+            copied["title"],
+            {"source_doc_id": doc_id, "new_doc_id": copied["id"], "space_id": copied["space_id"]},
+        )
+        return {"ok": True, "doc": copied}
+
     _SAFE_INLINE_MIMES = {
         "application/pdf",
         "image/png",
@@ -2390,6 +2583,8 @@ def register_library_routes(
             return _err(403, str(exc))
         if not doc:
             return _err(404, "文档不存在")
+        if str(doc.get("ext") or "").lower() in (".html", ".htm") or doc.get("preview_mode") == "card_only":
+            return JSONResponse({"preview_mode": "card_only", "preview_html": ""})
         raw_url = f"{prefix}/api/library/docs/{urllib.parse.quote(doc_id, safe='')}/raw"
         try:
             html_out = render_doc_preview_html(doc, raw_url)
@@ -2527,6 +2722,7 @@ def register_library_routes(
     app.add_api_route(prefix + "/api/library/docs/{doc_id}/comments", post_doc_comment, methods=["POST"])
     app.add_api_route(prefix + "/api/library/comments/{comment_id}", patch_comment, methods=["PATCH"])
     app.add_api_route(prefix + "/api/library/docs/{doc_id}/star", post_doc_star, methods=["POST"])
+    app.add_api_route(prefix + "/api/library/docs/{doc_id}/copy", post_doc_copy, methods=["POST"])
     app.add_api_route(prefix + "/api/library/docs/{doc_id}/preview", preview_doc, methods=["GET"])
     app.add_api_route(prefix + "/api/library/docs/{doc_id}/raw", download_doc_raw, methods=["GET"])
     app.add_api_route(prefix + "/api/instance/library/docs/{doc_id}/raw", download_doc_raw, methods=["GET"])

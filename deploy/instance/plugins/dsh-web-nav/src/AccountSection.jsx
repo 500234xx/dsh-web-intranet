@@ -1,0 +1,101 @@
+import React, { useState } from 'react';
+import { Avatar, Button, platformFetch, useConfirm, useToast } from '@dsh-web/ui';
+import { PBASE, expectedUrlUser, useIdentity } from './identity.js';
+
+export function AccountSection() {
+  const { me } = useIdentity();
+  const confirm = useConfirm();
+  const toast = useToast();
+  const [restarting, setRestarting] = useState(false);
+
+  const uname = (me && me.username) || expectedUrlUser() || '';
+  const dname = (me && me.display_name) || uname || '—';
+  const rawOrg = (me && (me.dept || me.company_name)) || '';
+  const orgLine = rawOrg ? rawOrg.replace(/\s*\/\s*/g, ' / ') : '—';
+  const roleLine = Array.from(new Set([me && me.position, me && me.duty].filter(Boolean))).join(' · ') || '—';
+  const isAdmin = Array.isArray(me && me.roles) && me.roles.includes('platform-admin');
+
+  const handleRestart = async () => {
+    const ok = confirm
+      ? await confirm({
+          title: '重启个人工作台？',
+          body: '正在执行的临时任务将中断，已保存的历史会话与资料库文件不受影响。',
+          confirmText: '确认重启',
+          cancelText: '取消',
+          tone: 'danger',
+        })
+      : window.confirm('确认重启个人工作台？');
+    if (!ok) return;
+
+    setRestarting(true);
+    try {
+      const res = await platformFetch(PBASE, '/api/instance/restart', {
+        method: 'POST',
+        body: {},
+      });
+      const spawnUrl = res && res.spawn_url;
+      location.href = spawnUrl || (uname ? `/hub/spawn/${encodeURIComponent(uname)}` : '/hub/home');
+    } catch (err) {
+      setRestarting(false);
+      if (toast) toast(err.message || '重启请求失败，请稍后重试', 'danger');
+    }
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }} data-testid="settings-account-section">
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <Avatar name={dname} seed={uname || dname} />
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontSize: 16, fontWeight: 600, color: 'var(--q-text-1)' }}>{dname}</div>
+          <div className="q-subtle">{uname || '已认证账号'}</div>
+        </div>
+      </div>
+
+      <div className="q-kv-list">
+        <div className="q-kv-row">
+          <span className="q-kv-label">登录账号</span>
+          <span className="q-kv-val">{uname || '—'}</span>
+        </div>
+        <div className="q-kv-row">
+          <span className="q-kv-label">所属组织</span>
+          <span className="q-kv-val">{orgLine}</span>
+        </div>
+        <div className="q-kv-row">
+          <span className="q-kv-label">岗位职务</span>
+          <span className="q-kv-val">{roleLine}</span>
+        </div>
+      </div>
+
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, paddingTop: 4 }}>
+        {isAdmin ? (
+          <Button
+            variant="primary"
+            icon="external"
+            data-testid="open-ops-console-btn"
+            onClick={() => window.open(`${PBASE}/ops`, '_blank', 'noopener')}
+          >
+            运营管理台
+          </Button>
+        ) : null}
+        <Button
+          variant="secondary"
+          icon="refresh"
+          busy={restarting}
+          data-testid="restart-instance-btn"
+          onClick={handleRestart}
+        >
+          {restarting ? '正在重启…' : '重启工作台'}
+        </Button>
+        <Button
+          variant="ghost"
+          data-testid="logout-btn"
+          onClick={() => {
+            location.href = '/hub/logout';
+          }}
+        >
+          退出登录
+        </Button>
+      </div>
+    </div>
+  );
+}

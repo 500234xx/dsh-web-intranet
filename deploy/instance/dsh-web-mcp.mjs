@@ -1,12 +1,42 @@
 // dsh-web-mcp：把平台内置 MCP 服务（身份核验 + 企业资料库检索与母版读取）注册进 mcpManager。
 // 受控无头 Playwright 浏览器 MCP（http://127.0.0.1:8931/mcp）不再全局硬塞给所有普通文字问答，
 // 仅在绑定了「受控网页自动化」的数字员工（Preset plugins）或用户在底部主动开启该工具时按需挂载。
+import fs from 'node:fs'
+
 export const name = 'dsh-web-mcp'
 export const inject = ['mcpManager']
 
+const HOST_TOK_SYM = Symbol.for('dsh.hostHubToken')
+function readHostHubToken() {
+    if (typeof globalThis[HOST_TOK_SYM] === 'string' && globalThis[HOST_TOK_SYM]) {
+        return globalThis[HOST_TOK_SYM]
+    }
+    let tok = ''
+    const tokFile = process.env.DSH_HOST_HUB_TOKEN_FILE || '/tmp/.dsh-host-hub.tok'
+    try {
+        if (fs.existsSync(tokFile)) {
+            tok = fs.readFileSync(tokFile, 'utf8').trim()
+            try { fs.unlinkSync(tokFile) } catch {}
+        }
+    } catch {}
+    if (!tok && process.env.JUPYTERHUB_API_TOKEN) {
+        tok = String(process.env.JUPYTERHUB_API_TOKEN).trim()
+        delete process.env.JUPYTERHUB_API_TOKEN
+    }
+    if (tok) {
+        Object.defineProperty(globalThis, HOST_TOK_SYM, {
+            value: tok,
+            writable: false,
+            enumerable: false,
+            configurable: false,
+        })
+    }
+    return tok
+}
+
 export async function apply(ctx) {
     const base = process.env.DSH_PLATFORM_URL || 'http://platform:8000'
-    const token = process.env.JUPYTERHUB_API_TOKEN || ''
+    const token = readHostHubToken()
     const manager = ctx.mcpManager
     manager.register('platform', {
         transport: 'streamable-http',

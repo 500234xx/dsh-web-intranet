@@ -1,0 +1,195 @@
+/* 青衡设计系统排版基线与双态布局骨架 */
+.q-root,
+.q-portal-root {
+  font-family: var(--q-font);
+  font-size: var(--q-fs-body);
+  line-height: 22px;
+  color: var(--q-text-1);
+  font-feature-settings: "tnum" 1;
+  -webkit-font-smoothing: antialiased;
+  box-sizing: border-box;
+}
+
+.q-root *,
+.q-root *::before,
+.q-root *::after,
+.q-portal-root *,
+.q-portal-root *::before,
+.q-portal-root *::after {
+  box-sizing: border-box;
+}
+
+.q-root {
+  width: 100%;
+  min-height: 100%;
+  background: var(--q-bg);
+}
+
+.q-page {
+  width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: var(--q-space-6) var(--q-space-8) var(--q-space-10);
+}
+
+@media (max-width: 1024px) {
+  .q-page {
+    padding: var(--q-space-5) var(--q-space-5) var(--q-space-8);
+  }
+}
+
+/* 阅读与创作态版心（约 40 汉字/行） */
+.q-canvas-read {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+.q-canvas-read--wide {
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+.q-prose {
+  font-size: var(--q-fs-read);
+  line-height: 26px;
+  color: var(--q-text-1);
+  text-wrap: pretty;
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+
+.q-prose--lg {
+  font-size: var(--q-fs-read-lg);
+  line-height: 28px;
+}
+
+.q-prose p + p {
+  margin-top: var(--q-space-3);
+}
+
+.q-page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--q-space-4);
+  margin-bottom: var(--q-space-5);
+  flex-wrap: wrap;
+}
+
+.q-page-title {
+  margin: 0;
+  font-size: var(--q-fs-headline);
+  line-height: 28px;
+  font-weight: 600;
+  color: var(--q-text-1);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--q-space-2);
+}
+
+.q-page-meta {
+  margin-top: 2px;
+  font-size: var(--q-fs-caption);
+  line-height: 18px;
+  color: var(--q-text-3);
+}
+
+.q-section {
+  margin-top: var(--q-space-8);
+}
+
+.q-section:first-child {
+  margin-top: 0;
+}
+
+.q-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--q-space-3);
+  margin-bottom: var(--q-space-3);
+  flex-wrap: wrap;
+}
+
+.q-section-title {
+  margin: 0;
+  font-size: var(--q-fs-title-sm);
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--q-text-1);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--q-space-2);
+}
+
+/* 无框表面面板 —— 仅靠底色明度差分区，不画边框 */
+.q-panel {
+  background: var(--q-surface-1);
+  border-radius: var(--q-radius-lg);
+  padding: var(--q-space-6);
+}
+
+.q-panel--compact {
+  padding: var(--q-space-4) var(--q-space-5);
+}
+
+.q-panel--highlight {
+  background: var(--q-brand-subtle);
+  border-radius: var(--q-radius-lg);
+  padding: var(--q-space-5);
+}
+
+.q-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--q-space-3);
+  margin-bottom: var(--q-space-4);
+  flex-wrap: wrap;
+}
+
+.q-toolbar__group {
+  display: flex;
+  align-items: center;
+  gap: var(--q-space-2);
+  flex-wrap: wrap;
+}
+
+.q-code {
+  font-family: var(--q-font-mono);
+  font-size: var(--q-fs-caption);
+  line-height: 18px;
+  color: var(--q-text-3);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.q-sep {
+  color: var(--q-text-3);
+  margin: 0 var(--q-space-1);
+  user-select: none;
+}
+
+.q-nowrap {
+  white-space: nowrap;
+}
+
+.q-muted {
+  color: var(--q-text-2);
+}
+
+.q-subtle {
+  color: var(--q-text-3);
+  font-size: var(--q-fs-caption);
+  line-height: 18px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .q-root *,
+  .q-portal-root * {
+    transition-duration: 0ms !important;
+    animation: none !important;
+  }
+}

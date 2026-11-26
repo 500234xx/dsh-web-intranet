@@ -3,86 +3,73 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>信通千问 · 正在启动实例</title>
+<title>信通千问 · 正在准备工作台</title>
+<link rel="stylesheet" href="/services/platform/ops-assets/qingheng.css">
 <style>
   * { box-sizing: border-box; }
   body {
     margin: 0; min-height: 100vh; display: flex;
     align-items: center; justify-content: center;
-    font: 13.5px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-    background: #F7F8FA; color: #182220;
+    font: 14px/1.6 var(--q-font-sans);
+    background: var(--q-canvas); color: var(--q-text-1);
   }
   .card {
     width: 420px; max-width: calc(100vw - 32px);
-    background: #FFFFFF; border: 1px solid #E5EBE9;
-    border-radius: 12px; padding: 36px 34px 28px;
-    text-align: center; box-shadow: 0 2px 10px rgba(17, 27, 25, 0.04);
+    background: var(--q-surface-0); border: 1px solid var(--q-line);
+    border-radius: var(--q-r-lg); padding: 36px 32px 28px;
+    text-align: center; box-shadow: var(--q-shadow-card);
   }
-  .logo {
-    display: inline-flex; align-items: center; gap: 8px;
-    font-size: 16px; font-weight: 600; color: #111B19; margin-bottom: 24px;
+  .brand {
+    font-size: 20px; line-height: 28px; font-weight: 600;
+    letter-spacing: -0.015em; color: var(--q-text-1); margin-bottom: 20px;
   }
-  .logo-dot {
-    width: 8px; height: 8px; border-radius: 50%; background: #006B5B;
-  }
-  .spinner {
-    width: 32px; height: 32px; margin: 0 auto 16px;
-    border: 2.5px solid #E6ECEA; border-top-color: #006B5B;
-    border-radius: 50%; animation: spin .75s linear infinite;
-  }
-  @keyframes spin { to { transform: rotate(360deg); } }
-  h1 { font-size: 15.5px; font-weight: 600; margin: 0 0 6px; color: #111B19; }
-  .hint { color: #687673; font-size: 12.5px; margin: 0 0 20px; }
+  h1 { font-size: 16px; line-height: 24px; font-weight: 600; margin: 0 0 6px; color: var(--q-text-1); }
+  .hint { color: var(--q-text-2); font-size: 13px; margin: 0 0 22px; }
   .track {
-    height: 5px; border-radius: 999px; background: #E8EEEC;
-    overflow: hidden; margin-bottom: 10px;
+    height: 2px; background: var(--q-line);
+    overflow: hidden; margin-bottom: 12px;
   }
   .bar {
-    height: 100%; width: 0; border-radius: 999px;
-    background: #006B5B; transition: width .35s ease;
+    height: 100%; width: 12%;
+    background: var(--q-brand); transition: width 0.35s ease;
   }
-  .bar.failed { background: #C43228; }
-  #progress-message { color: #5A6966; font-size: 12.5px; min-height: 20px; margin: 0; }
+  .bar.failed { background: var(--q-danger); width: 100%; }
+  #progress-message { color: var(--q-text-2); font-size: 13px; min-height: 20px; margin: 0; }
   details { margin-top: 16px; text-align: left; }
   summary {
-    color: #788783; font-size: 12px; cursor: pointer; text-align: center; user-select: none;
+    color: var(--q-text-3); font-size: 12px; cursor: pointer; text-align: center; user-select: none;
   }
   #progress-log {
     margin-top: 8px; max-height: 140px; overflow: auto;
-    font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
-    color: #52615E; background: #F8FAFA; border: 1px solid #E8EEEC; border-radius: 7px;
-    padding: 8px 10px;
+    font: 12px/1.55 var(--q-font-mono);
+    color: var(--q-text-2); background: var(--q-surface-1); border: 1px solid var(--q-line);
+    border-radius: var(--q-r-md); padding: 8px 10px;
   }
   #progress-log:empty { display: none; }
   #retry {
-    display: none; margin-top: 16px; height: 32px; padding: 0 18px;
-    font: inherit; font-size: 12.5px; font-weight: 500; color: #fff; background: #006B5B;
-    border: 0; border-radius: 7px; cursor: pointer;
+    display: none; margin-top: 16px;
   }
-  #retry:hover { background: #005447; }
   .pf-notice {
-    color: #8A5200; background: #FEF7EA; border: 1px solid #F4DFB6;
-    border-radius: 7px; padding: 8px 12px; font-size: 12.5px; margin: -10px 0 18px;
+    color: var(--q-warn); background: var(--q-warn-bg); border: 1px solid var(--q-line);
+    border-radius: var(--q-r-md); padding: 8px 12px; font-size: 12.5px; margin: 0 0 18px;
   }
 </style>
 </head>
-<body>
+<body class="q-root" data-theme="light">
 <div class="card">
-  <div class="logo"><span class="logo-dot"></span><span id="pf-name">信通千问</span></div>
+  <div class="brand" id="pf-name">信通千问</div>
   <p class="pf-notice" id="pf-notice" hidden></p>
-  <div class="spinner" id="spinner"></div>
-  <h1>正在准备个人智能体实例</h1>
-  <p class="hint">首次加载插件与工作空间稍慢，就绪后自动进入</p>
+  <h1>正在为您准备工作台…</h1>
+  <p class="hint">首次加载工作空间稍慢，就绪后将自动进入</p>
   <div class="track"><div class="bar" id="progress-bar"></div></div>
-  <p id="progress-message">&nbsp;</p>
-  <button id="retry" onclick="window.location.reload()">重新启动</button>
+  <p id="progress-message">正在分配资源…</p>
+  <button id="retry" type="button" class="q-btn q-btn--primary q-btn--md" onclick="window.location.reload()">重新启动</button>
   <details id="progress-details">
-    <summary>查看启动详情</summary>
+    <summary>查看启动日志</summary>
     <div id="progress-log"></div>
   </details>
 </div>
 <script>
-  var spinner = document.getElementById('spinner');
   var bar = document.getElementById('progress-bar');
   var msg = document.getElementById('progress-message');
   var log = document.getElementById('progress-log');
@@ -90,17 +77,18 @@
     if (!raw) return '';
     var clean = String(raw).replace(/<[^>]+>/g, '').trim();
     if (!clean) return '';
-    if (/^Spawning server\.*/i.test(clean)) return '正在为您准备工作台…';
-    if (/^Server requested\.*/i.test(clean)) return '已收到启动请求，正在分配工作台资源…';
-    if (/^Server ready/i.test(clean)) return '工作台已就绪，正在进入…';
-    if (/^Spawn failed/i.test(clean)) return clean.replace(/^Spawn failed:?/i, '工作台启动失败：');
+    var low = clean.toLowerCase();
+    if (low.indexOf('spawn') === 0 && low.indexOf('fail') === -1) return '正在为您准备工作台…';
+    if (low.indexOf('server requested') === 0) return '已收到请求，正在分配工作台资源…';
+    if (low.indexOf('server ready') === 0) return '工作台已就绪，正在进入…';
+    if (low.indexOf('spawn failed') === 0) return '工作台启动未完成：' + clean.slice(12).replace(/^:\s*/, '');
     return clean;
   }
   var evtSource = new EventSource("{{ progress_url }}");
   evtSource.onmessage = function(e) {
     var evt = JSON.parse(e.data);
     if (evt.progress !== undefined) {
-      bar.style.width = evt.progress + '%';
+      bar.style.width = Math.max(12, Number(evt.progress) || 0) + '%';
     }
     var rawText = evt.message !== undefined ? evt.message : evt.html_message;
     var text = localizeProgress(rawText);
@@ -117,8 +105,7 @@
     if (evt.failed) {
       evtSource.close();
       bar.className = 'bar failed';
-      spinner.style.display = 'none';
-      document.getElementById('retry').style.display = 'inline-block';
+      document.getElementById('retry').style.display = 'inline-flex';
       document.getElementById('progress-details').open = true;
     }
   };
