@@ -3,11 +3,28 @@ FROM node:22-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
        python3 python3-pip curl ca-certificates iptables procps \
-       tini zstd \
+       tini zstd fonts-noto-cjk poppler-utils qpdf jq zip unzip \
     && rm -rf /var/lib/apt/lists/*
 
-# jupyter-server-proxy 的 standaloneproxy：把 hub 的登录接到 DSH
-RUN pip3 install --no-cache-dir --break-system-packages "jupyter-server-proxy==4.6.1" "jupyterhub==5.4.3"
+# jupyter-server-proxy 的 standaloneproxy + 通用办公/数据分析/PDF/图表 Python 运行库（供公文/PPT/台账/制度比对技能直调）
+RUN pip3 install --no-cache-dir --break-system-packages \
+    "jupyter-server-proxy==4.6.1" \
+    "jupyterhub==5.4.3" \
+    "python-docx>=1.1.0" \
+    "python-pptx>=1.0.0" \
+    "openpyxl>=3.1.0" \
+    "XlsxWriter>=3.2.0" \
+    "pandas>=2.2.0" \
+    "matplotlib>=3.9.0" \
+    "pypdf>=4.2.0" \
+    "pdfplumber>=0.11.0" \
+    "pillow>=10.3.0" \
+    "reportlab>=4.2.0" \
+    "tabulate>=0.9.0" \
+    "markdown>=3.6" \
+    "pyyaml>=6.0.1" \
+    "beautifulsoup4>=4.12.0" \
+    "lxml>=5.2.0"
 
 # DSH 官方版本，锁定 0.2.2-rc.2，不修改
 RUN npm install -g @deepseek-ai/dsh@0.2.2-rc.2

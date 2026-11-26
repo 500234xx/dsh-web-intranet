@@ -174,8 +174,7 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
 登录页 + 启动时按原报文推组织/用户到 `/api/idp/sync`。
 `.env` 里 `DSH_IDP=isc` + `DSH_ISC_BASE=http://mock-isc:9100` +
 `DSH_ISC_PUBLIC_BASE=http://127.0.0.1:9100` + client_id/secret
-即启用。种子账号 admin（wsad8246）、示例人员 zhangwg/liuy/maj 等
-（Demo@2026，人员名单在 `deploy/mock-isc/app.py` 种子里），管理页
+即启用。模拟 ISC 预置信息通信分公司与兄弟单位共 14 个试用账号（如平台管理员 `dengjunlin`、公司领导 `heyingchun`/`hechuang`/`huangzhengjie`、业务与部门人员 `yikedeng`/`lidehui`/`liwenxin`/`liyou`/`shenzhenghua`、跨单位隔离验证账号 `chengxiao` 等，统一口令 `Cqep.1234`，名单见 `deploy/mock-isc/app.py`），管理页
 `http://127.0.0.1:9100/admin` 可增删
 用户和组织——每次改动立刻按推送模型打到 `/api/idp/sync`。
 
@@ -183,8 +182,7 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
 种子首个管理员，之后谁是管理员（platform-admin，拥有全部
 管理权限）由 `/ops` 的「用户管理」维护，其余都是普通用户。
 ISC 不替 DSH 建角色。真实 ISC 姿态下这里填**本人的 ISC 登录名**
-（如维护者的 `dengjl4430`）——ISC 名录里没有 `admin`；`admin`
-只存在于 mock 联调栈。
+（如维护者的 `dengjunlin`）——ISC 名录里没有 `admin`。
 
 ## 运营台（/ops）
 
@@ -259,7 +257,7 @@ cd deploy
 | 4 | `docker compose up -d hub platform` | hub 日志出现 IscAuthenticator；platform 健康墙全绿 |
 | 5 | 权限方推名录打到 `POST /api/idp/isc/soap`（SOAP XML）或 `POST /api/idp/sync`（JSON，`Authorization: token $DSH_PLATFORM_API_TOKEN`） | `/ops`「用户管理」名录状态行显示同步时间与人数，操作审计出现 `名录同步` 记录 |
 | 6 | 用 ISC 账号登录一次 | 三步跳转（authorize→accessToken→profile）回平台，直接进自己的 DSH；/ops「用户台账」出现该人及部门路径 |
-| 7 | 种子管理员 `DSH_PLATFORM_ADMINS=dengjl4430`（本人 ISC 登录名，**不是 admin**）重启生效 | 用该账号登录后 /ops 可进，用户台账给他人「设为管理员」可用 |
+| 7 | 种子管理员 `DSH_PLATFORM_ADMINS=dengjunlin`（本人 ISC 登录名，**不是 admin**）重启生效 | 用该账号登录后 /ops 可进，用户台账给他人「设为管理员」可用 |
 | 8 | `GET /api/idp/user_groups/<登录名>`（服务令牌） | 只吐 `platform-admin` 等角色组名（组名即角色名） |
 | 9 | ISC 侧停用一个测试账号并推送 | 该账号立即不能登录、实例停止；/ops 用户台账状态同步 |
 | 10 | 收尾：hub 库清理本地试用账号、`.env` 删 `DSH_ADMIN_*` | 旧账号登录被拒；管理员全部来自 ISC 名录 |

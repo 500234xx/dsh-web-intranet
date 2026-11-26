@@ -142,148 +142,113 @@ SEED = {
     ],
     "users": [
         {
-            # 纯管理员账号（平台管理员 + 督办场景管理员，不默认兼业务角色）
-            "USER_ID": "u-dengjl4430", "LOGIN_NAME": "dengjl4430", "REAL_NAME": "邓家林",
-            "USER_STATUS": "1", "BIZORG_ID": ["o12", "o2"], "BASE_ORG_ID": "o12",
-            "POSITION_CODE": "P1001", "POSITION_NAME": "平台系统管理员",
-            "DUTY": "管理员", "EMPLOY_NO": "SG4430", "EMAIL": "dengjl4430@cqxt.sgcc.local",
-            "password": "wsad8246",
-        },
-        {
-            # 信息通信分公司主要负责人（兼职多组织示例 0..n）
-            "USER_ID": "u-zhangwg", "LOGIN_NAME": "zhangwg", "REAL_NAME": "张伟国",
+            # 1. 信息通信分公司主要领导
+            "USER_ID": "u-heyingchun", "LOGIN_NAME": "heyingchun", "REAL_NAME": "何迎春",
             "USER_STATUS": "1", "BIZORG_ID": ["o1", "o2"], "BASE_ORG_ID": "o1",
-            "POSITION_CODE": "P1002", "POSITION_NAME": "信息通信分公司总经理",
-            "DUTY": "总经理", "EMPLOY_NO": "CQ10001", "EMAIL": "zhangwg@cqxt.sgcc.local",
-            "password": "Demo@2026",
+            "POSITION_CODE": "P1001", "POSITION_NAME": "信息通信分公司总经理",
+            "DUTY": "总经理", "EMPLOY_NO": "CQ10001", "EMAIL": "heyingchun@cqxt.sgcc.local",
+            "password": "Cqep.1234",
         },
         {
-            # 综合管理部督办专责（发起立项/AI导入/月报管控）
-            "USER_ID": "u-lim", "LOGIN_NAME": "lim", "REAL_NAME": "李明",
+            # 2. 信息通信分公司分管领导（一）
+            "USER_ID": "u-hechuang", "LOGIN_NAME": "hechuang", "REAL_NAME": "何闯",
+            "USER_STATUS": "1", "BIZORG_ID": "o1", "BASE_ORG_ID": "o1",
+            "POSITION_CODE": "P1002", "POSITION_NAME": "信息通信分公司副总经理",
+            "DUTY": "副总经理", "EMPLOY_NO": "CQ10002", "EMAIL": "hechuang@cqxt.sgcc.local",
+            "password": "Cqep.1234",
+        },
+        {
+            # 3. 信息通信分公司分管领导（二）
+            "USER_ID": "u-huangzhengjie", "LOGIN_NAME": "huangzhengjie", "REAL_NAME": "黄正杰",
+            "USER_STATUS": "1", "BIZORG_ID": "o1", "BASE_ORG_ID": "o1",
+            "POSITION_CODE": "P1003", "POSITION_NAME": "信息通信分公司副总经理",
+            "DUTY": "副总经理", "EMPLOY_NO": "CQ10003", "EMAIL": "huangzhengjie@cqxt.sgcc.local",
+            "password": "Cqep.1234",
+        },
+        {
+            # 4. 平台管理员 + 督办场景管理员
+            "USER_ID": "u-dengjunlin", "LOGIN_NAME": "dengjunlin", "REAL_NAME": "邓钧霖",
+            "USER_STATUS": "1", "BIZORG_ID": ["o9", "o2"], "BASE_ORG_ID": "o9",
+            "POSITION_CODE": "P1004", "POSITION_NAME": "智能体平台系统管理员",
+            "DUTY": "系统管理员", "EMPLOY_NO": "CQ10004", "EMAIL": "dengjunlin@cqxt.sgcc.local",
+            "password": "Cqep.1234",
+        },
+        {
+            # 5. 信通督办专责 + 督办场景管理员
+            "USER_ID": "u-yikedeng", "LOGIN_NAME": "yikedeng", "REAL_NAME": "易剋㔁",
             "USER_STATUS": "1", "BIZORG_ID": "o2", "BASE_ORG_ID": "o2",
-            "POSITION_CODE": "P1003", "POSITION_NAME": "综合管理部督办专责",
-            "DUTY": "专责", "EMPLOY_NO": "CQ10002", "EMAIL": "lim@cqxt.sgcc.local",
-            "password": "Demo@2026",
+            "POSITION_CODE": "P1005", "POSITION_NAME": "综合管理部督办专责",
+            "DUTY": "督办专责", "EMPLOY_NO": "CQ10005", "EMAIL": "yikedeng@cqxt.sgcc.local",
+            "password": "Cqep.1234",
         },
         {
-            "USER_ID": "u-daic", "LOGIN_NAME": "daic", "REAL_NAME": "戴川",
-            "USER_STATUS": "1", "BIZORG_ID": "o2", "BASE_ORG_ID": "o2",
-            "POSITION_CODE": "P1004", "POSITION_NAME": "综合管理部主任",
-            "DUTY": "主任", "EMPLOY_NO": "CQ10003", "EMAIL": "daic@cqxt.sgcc.local",
-            "password": "Demo@2026",
-        },
-        {
-            "USER_ID": "u-liuy", "LOGIN_NAME": "liuy", "REAL_NAME": "刘雅静",
+            # 6. 技术发展部负责人
+            "USER_ID": "u-lidehui", "LOGIN_NAME": "lidehui", "REAL_NAME": "李德辉",
             "USER_STATUS": "1", "BIZORG_ID": "o3", "BASE_ORG_ID": "o3",
-            "POSITION_CODE": "P1005", "POSITION_NAME": "技术发展部主任",
-            "DUTY": "主任", "EMPLOY_NO": "CQ10004", "EMAIL": "liuy@cqxt.sgcc.local",
-            "password": "Demo@2026",
+            "POSITION_CODE": "P1006", "POSITION_NAME": "技术发展部主任",
+            "DUTY": "主任", "EMPLOY_NO": "CQ10006", "EMAIL": "lidehui@cqxt.sgcc.local",
+            "password": "Cqep.1234",
         },
         {
-            "USER_ID": "u-maj", "LOGIN_NAME": "maj", "REAL_NAME": "马骏",
+            # 7. 技术发展部具体执行人（纯一线单视图视角）
+            "USER_ID": "u-liwenxin", "LOGIN_NAME": "liwenxin", "REAL_NAME": "李文鑫",
             "USER_STATUS": "1", "BIZORG_ID": "o3", "BASE_ORG_ID": "o3",
-            "POSITION_CODE": "P1006", "POSITION_NAME": "技术发展部计划专责",
-            "DUTY": "专责", "EMPLOY_NO": "CQ10005", "EMAIL": "maj@cqxt.sgcc.local",
-            "password": "Demo@2026",
+            "POSITION_CODE": "P1007", "POSITION_NAME": "技术发展部专责",
+            "DUTY": "专责", "EMPLOY_NO": "CQ10007", "EMAIL": "liwenxin@cqxt.sgcc.local",
+            "password": "Cqep.1234",
         },
         {
-            "USER_ID": "u-zhaop", "LOGIN_NAME": "zhaop", "REAL_NAME": "赵鹏",
-            "USER_STATUS": "1", "BIZORG_ID": "o4", "BASE_ORG_ID": "o4",
-            "POSITION_CODE": "P1007", "POSITION_NAME": "安全监察部主任",
-            "DUTY": "主任", "EMPLOY_NO": "CQ10006", "EMAIL": "zhaop@cqxt.sgcc.local",
-            "password": "Demo@2026",
-        },
-        {
-            "USER_ID": "u-xielj", "LOGIN_NAME": "xielj", "REAL_NAME": "谢丽君",
-            "USER_STATUS": "1", "BIZORG_ID": "o5", "BASE_ORG_ID": "o5",
-            "POSITION_CODE": "P1008", "POSITION_NAME": "党委党建部主任",
-            "DUTY": "主任", "EMPLOY_NO": "CQ10007", "EMAIL": "xielj@cqxt.sgcc.local",
-            "password": "Demo@2026",
-        },
-        {
-            "USER_ID": "u-dengll", "LOGIN_NAME": "dengll", "REAL_NAME": "邓玲玲",
-            "USER_STATUS": "1", "BIZORG_ID": "o5", "BASE_ORG_ID": "o5",
-            "POSITION_CODE": "P1009", "POSITION_NAME": "党委党建部专责",
-            "DUTY": "专责", "EMPLOY_NO": "CQ10008", "EMAIL": "dengll@cqxt.sgcc.local",
-            "password": "Demo@2026",
-        },
-        {
-            "USER_ID": "u-chenmh", "LOGIN_NAME": "chenmh", "REAL_NAME": "陈明辉",
-            "USER_STATUS": "1", "BIZORG_ID": "o6", "BASE_ORG_ID": "o6",
-            "POSITION_CODE": "P1010", "POSITION_NAME": "财务资产部主任",
-            "DUTY": "主任", "EMPLOY_NO": "CQ10009", "EMAIL": "chenmh@cqxt.sgcc.local",
-            "password": "Demo@2026",
-        },
-        {
-            "USER_ID": "u-xuf", "LOGIN_NAME": "xuf", "REAL_NAME": "徐帆",
-            "USER_STATUS": "1", "BIZORG_ID": "o6", "BASE_ORG_ID": "o6",
-            "POSITION_CODE": "P1011", "POSITION_NAME": "财务预算主管",
-            "DUTY": "主管", "EMPLOY_NO": "CQ10010", "EMAIL": "xuf@cqxt.sgcc.local",
-            "password": "Demo@2026",
-        },
-        {
-            "USER_ID": "u-zhout", "LOGIN_NAME": "zhout", "REAL_NAME": "周涛",
-            "USER_STATUS": "1", "BIZORG_ID": "o7", "BASE_ORG_ID": "o7",
-            "POSITION_CODE": "P1012", "POSITION_NAME": "调控中心主任",
-            "DUTY": "主任", "EMPLOY_NO": "CQ10011", "EMAIL": "zhout@cqxt.sgcc.local",
-            "password": "Demo@2026",
-        },
-        {
-            "USER_ID": "u-pengyz", "LOGIN_NAME": "pengyz", "REAL_NAME": "彭远志",
-            "USER_STATUS": "1", "BIZORG_ID": "o8", "BASE_ORG_ID": "o8",
-            "POSITION_CODE": "P1013", "POSITION_NAME": "数字业务服务中心主任",
-            "DUTY": "主任", "EMPLOY_NO": "CQ10012", "EMAIL": "pengyz@cqxt.sgcc.local",
-            "password": "Demo@2026",
-        },
-        {
-            "USER_ID": "u-wangss", "LOGIN_NAME": "wangss", "REAL_NAME": "王思思",
-            "USER_STATUS": "1", "BIZORG_ID": "o9", "BASE_ORG_ID": "o9",
-            "POSITION_CODE": "P1014", "POSITION_NAME": "数字平台架构中心主任",
-            "DUTY": "主任", "EMPLOY_NO": "CQ10013", "EMAIL": "wangss@cqxt.sgcc.local",
-            "password": "Demo@2026",
-        },
-        {
-            "USER_ID": "u-zhengj", "LOGIN_NAME": "zhengj", "REAL_NAME": "郑建国",
-            "USER_STATUS": "1", "BIZORG_ID": "o12", "BASE_ORG_ID": "o12",
-            "POSITION_CODE": "P1015", "POSITION_NAME": "信息运维班班长",
-            "DUTY": "班长", "EMPLOY_NO": "CQ10014", "EMAIL": "zhengj@cqxt.sgcc.local",
-            "password": "Demo@2026",
-        },
-        {
-            "USER_ID": "u-liumc", "LOGIN_NAME": "liumc", "REAL_NAME": "刘明川",
-            "USER_STATUS": "1", "BIZORG_ID": "o10", "BASE_ORG_ID": "o10",
-            "POSITION_CODE": "P1016", "POSITION_NAME": "数据资产运营中心主任",
-            "DUTY": "主任", "EMPLOY_NO": "CQ10015", "EMAIL": "liumc@cqxt.sgcc.local",
-            "password": "Demo@2026",
-        },
-        {
-            "USER_ID": "u-wux", "LOGIN_NAME": "wux", "REAL_NAME": "吴霞",
+            # 8. 通信建设运维中心负责人
+            "USER_ID": "u-liyou", "LOGIN_NAME": "liyou", "REAL_NAME": "李由",
             "USER_STATUS": "1", "BIZORG_ID": "o11", "BASE_ORG_ID": "o11",
-            "POSITION_CODE": "P1017", "POSITION_NAME": "通信建设运维中心主任",
-            "DUTY": "主任", "EMPLOY_NO": "CQ10016", "EMAIL": "wux@cqxt.sgcc.local",
-            "password": "Demo@2026",
+            "POSITION_CODE": "P1008", "POSITION_NAME": "通信建设运维中心主任",
+            "DUTY": "主任", "EMPLOY_NO": "CQ10008", "EMAIL": "liyou@cqxt.sgcc.local",
+            "password": "Cqep.1234",
         },
         {
-            "USER_ID": "u-huy", "LOGIN_NAME": "huy", "REAL_NAME": "胡晓燕",
-            "USER_STATUS": "1", "BIZORG_ID": "o13", "BASE_ORG_ID": "o13",
-            "POSITION_CODE": "P1018", "POSITION_NAME": "通信运维一班班长",
-            "DUTY": "班长", "EMPLOY_NO": "CQ10017", "EMAIL": "huy@cqxt.sgcc.local",
-            "password": "Demo@2026",
+            # 9. 数字平台架构中心负责人 & 跨部门任务监管主任
+            "USER_ID": "u-shenzhenghua", "LOGIN_NAME": "shenzhenghua", "REAL_NAME": "沈正华",
+            "USER_STATUS": "1", "BIZORG_ID": ["o9", "o3"], "BASE_ORG_ID": "o9",
+            "POSITION_CODE": "P1009", "POSITION_NAME": "数字平台架构中心主任",
+            "DUTY": "主任", "EMPLOY_NO": "CQ10009", "EMAIL": "shenzhenghua@cqxt.sgcc.local",
+            "password": "Cqep.1234",
         },
-        # --- 星河供电公司人员 ---
         {
-            "USER_ID": "u-linf", "LOGIN_NAME": "linf", "REAL_NAME": "林峰",
+            # 10. 非信通公司人员（验证 ISC 组织子树授权隔离边界）
+            "USER_ID": "u-chengxiao", "LOGIN_NAME": "chengxiao", "REAL_NAME": "程晓",
             "USER_STATUS": "1", "BIZORG_ID": "o21", "BASE_ORG_ID": "o21",
-            "POSITION_CODE": "P2001", "POSITION_NAME": "综合管理部主任",
-            "DUTY": "主任", "EMPLOY_NO": "XH20001", "EMAIL": "linf@xh.sgcc.local",
-            "password": "Demo@2026",
+            "POSITION_CODE": "P2001", "POSITION_NAME": "星河供电公司综合管理部专责",
+            "DUTY": "专责", "EMPLOY_NO": "XH20001", "EMAIL": "chengxiao@xh.sgcc.local",
+            "password": "Cqep.1234",
+        },
+        # --- 支撑跨部门多主协办、先完免催、单支线退回与 AI 质检边界测试的补充执行角色 ---
+        {
+            "USER_ID": "u-zhouhang", "LOGIN_NAME": "zhouhang", "REAL_NAME": "周航",
+            "USER_STATUS": "1", "BIZORG_ID": "o13", "BASE_ORG_ID": "o13",
+            "POSITION_CODE": "P1010", "POSITION_NAME": "通信运维一班专责",
+            "DUTY": "专责", "EMPLOY_NO": "CQ10010", "EMAIL": "zhouhang@cqxt.sgcc.local",
+            "password": "Cqep.1234",
         },
         {
-            "USER_ID": "u-zhoum", "LOGIN_NAME": "zhoum", "REAL_NAME": "周敏",
-            "USER_STATUS": "1", "BIZORG_ID": "o22", "BASE_ORG_ID": "o22",
-            "POSITION_CODE": "P2002", "POSITION_NAME": "运检主管",
-            "DUTY": "主管", "EMPLOY_NO": "XH20002", "EMAIL": "zhoum@xh.sgcc.local",
-            "password": "Demo@2026",
+            "USER_ID": "u-chenyu", "LOGIN_NAME": "chenyu", "REAL_NAME": "陈宇",
+            "USER_STATUS": "1", "BIZORG_ID": "o4", "BASE_ORG_ID": "o4",
+            "POSITION_CODE": "P1011", "POSITION_NAME": "安全监察部主任",
+            "DUTY": "主任", "EMPLOY_NO": "CQ10011", "EMAIL": "chenyu@cqxt.sgcc.local",
+            "password": "Cqep.1234",
+        },
+        {
+            "USER_ID": "u-wangrui", "LOGIN_NAME": "wangrui", "REAL_NAME": "王睿",
+            "USER_STATUS": "1", "BIZORG_ID": "o4", "BASE_ORG_ID": "o4",
+            "POSITION_CODE": "P1012", "POSITION_NAME": "安全监察部网络安全专责",
+            "DUTY": "专责", "EMPLOY_NO": "CQ10012", "EMAIL": "wangrui@cqxt.sgcc.local",
+            "password": "Cqep.1234",
+        },
+        {
+            "USER_ID": "u-linjing", "LOGIN_NAME": "linjing", "REAL_NAME": "林静",
+            "USER_STATUS": "1", "BIZORG_ID": "o12", "BASE_ORG_ID": "o12",
+            "POSITION_CODE": "P1013", "POSITION_NAME": "信息运维班云平台专责",
+            "DUTY": "专责", "EMPLOY_NO": "CQ10013", "EMAIL": "linjing@cqxt.sgcc.local",
+            "password": "Cqep.1234",
         },
     ],
 }
@@ -370,7 +335,7 @@ border-radius:5px;font-size:11px;font-weight:500;padding:1px 6px;margin-left:6px
 <input type="hidden" name="redirect_uri" value="__URI__">
 <input type="hidden" name="state" value="__STATE__">
 <label>登录账号</label>
-<input name="login_name" placeholder="例如 dengjl4430 / zhangwg / lim / huy" autofocus required>
+<input name="login_name" placeholder="请输入登录账号（姓名全拼）" autofocus required>
 <label>登录口令</label>
 <input name="password" type="password" placeholder="请输入登录口令" required>
 <div class="err">__ERR__</div>
@@ -741,7 +706,7 @@ async def admin_page(q: str = "", edit: str = "", org_edit: str = ""):
 <input name="duty" placeholder="职务" style="width:110px" value="{_esc(editing.get('DUTY', ''))}">
 <select name="bizorg_id"><option value="">主所属组织</option>{_org_options(edit_org_val)}</select>
 <select name="extra_bizorg_id"><option value="">兼职组织（可选，0..n）</option>{_org_options((editing.get("BIZORG_ID")[1] if isinstance(editing.get("BIZORG_ID"), list) and len(editing.get("BIZORG_ID")) > 1 else ""))}</select>
-<input name="password" type="text" placeholder="口令" style="width:110px" value="Demo@2026">
+<input name="password" type="text" placeholder="口令" style="width:110px" value="Cqep.1234">
 <button>保存并 SOAP 同步</button>{' <a href="/admin">取消编辑</a>' if editing else ''}</form>
 </fieldset>
 
@@ -801,7 +766,7 @@ async def admin_user_save(
         "EMPLOY_NO": employ_no,
         "POSITION_NAME": position_name,
         "DUTY": duty,
-        "password": password or "Demo@2026",
+        "password": password or "Cqep.1234",
     })
     USERS[login_name] = user
     await _push(
@@ -895,6 +860,12 @@ async def admin_org_delete(bizorg_id: str = Form("")):
             )
             break
     return RedirectResponse("/admin", status_code=303)
+
+
+@app.get("/")
+async def root_redirect():
+    target = (os.environ.get("DSH_PUBLIC_ORIGIN") or "").strip().rstrip("/")
+    return RedirectResponse(f"{target}/hub/login" if target else "/admin", status_code=302)
 
 
 @app.get("/healthz")

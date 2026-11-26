@@ -35,8 +35,8 @@ window.__ModuleLoader__.load({
     display: inline-flex;
     padding: 3px;
     border-radius: 9px;
-    background: var(--dsw-alias-bg-layer-1, #F2F5F4);
-    border: 1px solid var(--dsw-alias-border-l3, #E2E8E6);
+    background: var(--dsw-alias-bg-layer-3, rgba(0, 107, 91, 0.06));
+    border: 1px solid var(--dsw-alias-border-l2, rgba(120, 135, 131, 0.24));
 }
 .dsh-mkt-top-btn {
     height: 30px;
@@ -49,19 +49,20 @@ window.__ModuleLoader__.load({
     font-weight: 500;
     cursor: pointer;
     font-family: inherit;
+    transition: color .14s, background-color .14s;
 }
 .dsh-mkt-top-btn.on {
     background: var(--dsw-alias-bg-layer-2, #FFFFFF);
     color: #006B5B;
     font-weight: 600;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.07);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
 }
 .dsh-mkt-btn {
     height: 30px;
     padding: 0 13px;
     border-radius: 7px;
-    border: 1px solid var(--dsw-alias-border-l2, #D5DFDC);
-    background: var(--dsw-alias-bg-layer-2, #FFFFFF);
+    border: 1px solid var(--dsw-alias-border-l2, rgba(120, 135, 131, 0.28));
+    background: var(--dsw-alias-bg-layer-2, rgba(255, 255, 255, 0.04));
     color: var(--dsw-alias-label-primary, #243330);
     font-size: 12.5px;
     font-weight: 500;
@@ -70,23 +71,70 @@ window.__ModuleLoader__.load({
     display: inline-flex;
     align-items: center;
     gap: 5px;
+    transition: border-color .14s, color .14s, opacity .14s;
 }
 .dsh-mkt-btn:hover { border-color: #006B5B; color: #006B5B; }
 .dsh-mkt-btn.pri { background: #006B5B; border-color: #006B5B; color: #FFFFFF; }
 .dsh-mkt-btn.pri:hover { color: #FFFFFF; opacity: .92; }
-.dsh-mkt-btn.danger { border-color: rgba(220, 38, 38, 0.30); color: #DC2626; }
+.dsh-mkt-btn.danger { border-color: rgba(220, 38, 38, 0.34); color: #DC2626; }
+.dsh-mkt-btn.danger:hover { border-color: #DC2626; background: rgba(220, 38, 38, 0.08); }
+.dsh-mkt-inp {
+    width: 100%;
+    height: 34px;
+    padding: 0 10px;
+    border-radius: 7px;
+    border: 1px solid var(--dsw-alias-border-l2, rgba(120, 135, 131, 0.30));
+    background: var(--dsw-alias-bg-layer-1, transparent);
+    color: var(--dsw-alias-label-primary, #111B19);
+    font-size: 13px;
+    box-sizing: border-box;
+    font-family: inherit;
+}
+.dsh-mkt-inp:focus {
+    outline: none;
+    border-color: #006B5B;
+    box-shadow: 0 0 0 2px rgba(0, 107, 91, 0.14);
+}
+.dsh-mkt-subbox {
+    padding: 10px 12px;
+    border-radius: 9px;
+    border: 1px solid var(--dsw-alias-border-l3, rgba(120, 135, 131, 0.22));
+    background: var(--dsw-alias-bg-layer-3, rgba(0, 107, 91, 0.03));
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+.dsh-mkt-dropzone {
+    border: 1px dashed var(--dsw-alias-border-l2, rgba(0, 107, 91, 0.36));
+    border-radius: 9px;
+    padding: 12px 14px;
+    background: var(--dsw-alias-bg-layer-3, rgba(0, 107, 91, 0.03));
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    cursor: pointer;
+    transition: border-color .14s, background-color .14s;
+}
+.dsh-mkt-dropzone:hover {
+    border-color: #006B5B;
+    background: rgba(0, 107, 91, 0.06);
+}
 .dsh-mkt-card {
     display: flex;
     align-items: center;
     gap: 14px;
     padding: 13px 16px;
     border-radius: 12px;
-    border: 1px solid var(--dsw-alias-border-l3, #E6ECEA);
+    border: 1px solid var(--dsw-alias-border-l3, rgba(120, 135, 131, 0.22));
     background: var(--dsw-alias-bg-layer-2, #FFFFFF);
     margin-bottom: 10px;
-    transition: border-color .14s;
+    transition: border-color .14s, box-shadow .14s;
 }
-.dsh-mkt-card:hover { border-color: rgba(0, 107, 91, 0.35); }
+.dsh-mkt-card:hover {
+    border-color: rgba(0, 107, 91, 0.38);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.05);
+}
 .dsh-mkt-tag {
     display: inline-flex;
     align-items: center;
@@ -94,12 +142,12 @@ window.__ModuleLoader__.load({
     border-radius: 4px;
     font-size: 11px;
     font-weight: 600;
-    background: rgba(0, 0, 0, 0.05);
+    background: var(--dsw-alias-bg-layer-3, rgba(120, 135, 131, 0.14));
     color: var(--dsw-alias-label-secondary, #55625F);
 }
-.dsh-mkt-tag.ok { background: rgba(0, 107, 91, 0.11); color: #006B5B; }
-.dsh-mkt-tag.warn { background: rgba(217, 119, 6, 0.12); color: #9A5B00; }
-.dsh-mkt-tag.err { background: rgba(220, 38, 38, 0.11); color: #DC2626; }
+.dsh-mkt-tag.ok { background: rgba(0, 107, 91, 0.13); color: #008773; }
+.dsh-mkt-tag.warn { background: rgba(217, 119, 6, 0.14); color: #D97706; }
+.dsh-mkt-tag.err { background: rgba(220, 38, 38, 0.13); color: #EF4444; }
 
 /* 第一幕：新对话顶部数字员工横向卡片墙 */
 .dsh-hero-presets {
@@ -112,29 +160,54 @@ window.__ModuleLoader__.load({
 }
 .dsh-hero-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(182px, 1fr));
     gap: 10px;
 }
 .dsh-hero-card {
     text-align: left;
     padding: 11px 13px;
-    border-radius: 11px;
-    border: 1px solid var(--dsw-alias-border-l2, #DFE7E4);
+    border-radius: 12px;
+    border: 1px solid var(--dsw-alias-border-l2, rgba(120, 135, 131, 0.24));
     background: var(--dsw-alias-bg-layer-2, #FFFFFF);
     cursor: pointer;
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    justify-content: space-between;
+    gap: 7px;
     font-family: inherit;
-    transition: border-color .14s, background-color .14s, box-shadow .14s;
+    transition: transform .15s ease, border-color .15s ease, background-color .15s ease, box-shadow .15s ease;
 }
 .dsh-hero-card:hover {
-    border-color: rgba(0, 107, 91, 0.45);
+    border-color: rgba(0, 107, 91, 0.50);
+    transform: translateY(-1px);
+    box-shadow: 0 6px 18px rgba(0, 107, 91, 0.09);
 }
 .dsh-hero-card.selected {
     border-color: #006B5B;
-    background: rgba(0, 107, 91, 0.055);
-    box-shadow: 0 0 0 1px #006B5B;
+    background: rgba(0, 107, 91, 0.075);
+    box-shadow: 0 0 0 1px #006B5B, 0 6px 16px rgba(0, 107, 91, 0.10);
+}
+.dsh-hero-micro-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+    margin-top: 2px;
+}
+.dsh-hero-micro {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 500;
+    background: var(--dsw-alias-bg-layer-3, rgba(0, 107, 91, 0.07));
+    color: var(--dsw-alias-label-tertiary, #64726F);
+}
+.dsh-hero-card.selected .dsh-hero-micro {
+    background: rgba(0, 107, 91, 0.14);
+    color: #006B5B;
 }
 
 /* 第二幕：会话锁定顶部极简身份徽标 */
@@ -150,12 +223,13 @@ window.__ModuleLoader__.load({
     height: 28px;
     padding: 0 10px 0 6px;
     border-radius: 999px;
-    border: 1px solid rgba(0, 107, 91, 0.24);
-    background: rgba(0, 107, 91, 0.065);
+    border: 1px solid rgba(0, 107, 91, 0.28);
+    background: rgba(0, 107, 91, 0.08);
     color: var(--dsw-alias-label-primary, #111B19);
     font-size: 12.5px;
     font-weight: 600;
-    cursor: default;
+    cursor: pointer;
+    font-family: inherit;
 }
 .dsh-locked-pop {
     display: none;
@@ -168,16 +242,18 @@ window.__ModuleLoader__.load({
     padding: 12px 14px;
     border-radius: 10px;
     background: var(--dsw-alias-bg-layer-2, #FFFFFF);
-    border: 1px solid var(--dsw-alias-border-l2, #D5DFDC);
-    box-shadow: 0 10px 28px rgba(17, 27, 25, 0.14);
+    border: 1px solid var(--dsw-alias-border-l2, rgba(120, 135, 131, 0.28));
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.18);
+    color: var(--dsw-alias-label-primary, #111B19);
     font-size: 12px;
     line-height: 1.6;
 }
-.dsh-locked-badge-wrap:hover .dsh-locked-pop {
+.dsh-locked-badge-wrap:hover .dsh-locked-pop,
+.dsh-locked-badge-wrap.open .dsh-locked-pop {
     display: block;
 }
 
-/* 第三幕：输入框底栏技能 / MCP / @资料库 胶囊行 */
+/* 第三幕：输入框底栏 24px 紧凑技能 / MCP / @资料库 胶囊行 */
 .dsh-composer-bar {
     display: inline-flex;
     align-items: center;
@@ -186,18 +262,18 @@ window.__ModuleLoader__.load({
 }
 .dsh-composer-div {
     width: 1px;
-    height: 14px;
-    background: var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.14));
+    height: 13px;
+    background: var(--dsw-alias-border-l2, rgba(120, 135, 131, 0.28));
     margin: 0 2px;
 }
 .dsh-equip-pill {
-    height: 26px;
-    padding: 0 9px;
+    height: 24px;
+    padding: 0 8px;
     border-radius: 999px;
-    border: 1px solid var(--dsw-alias-border-l2, #D5DFDC);
+    border: 1px solid var(--dsw-alias-border-l2, rgba(120, 135, 131, 0.28));
     background: transparent;
     color: var(--dsw-alias-label-secondary, #4E5E5B);
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 500;
     cursor: pointer;
     display: inline-flex;
@@ -205,15 +281,16 @@ window.__ModuleLoader__.load({
     gap: 4px;
     font-family: inherit;
     white-space: nowrap;
+    transition: border-color .12s, color .12s, background-color .12s;
 }
 .dsh-equip-pill:hover {
     border-color: #006B5B;
     color: #006B5B;
 }
 .dsh-equip-pill.armed {
-    background: rgba(0, 107, 91, 0.11);
+    background: rgba(0, 107, 91, 0.12);
     border-color: #006B5B;
-    color: #006B5B;
+    color: #008773;
     font-weight: 600;
 }
 
@@ -232,7 +309,7 @@ window.__ModuleLoader__.load({
     user-select: none;
 }
 .dsh-emp-group-hd:hover {
-    background: var(--dsw-alias-interactive-bg-hover, rgba(0, 0, 0, 0.04));
+    background: var(--dsw-alias-interactive-bg-hover, rgba(0, 107, 91, 0.06));
 }
 .dsh-emp-plus {
     border: 0;
@@ -246,7 +323,7 @@ window.__ModuleLoader__.load({
     line-height: 18px;
 }
 .dsh-emp-plus:hover {
-    background: rgba(0, 107, 91, 0.12);
+    background: rgba(0, 107, 91, 0.14);
 }
 .dsh-reply-emp-badge {
     display: inline-flex;
@@ -255,8 +332,8 @@ window.__ModuleLoader__.load({
     padding: 4px 10px 4px 6px;
     margin-bottom: 6px;
     border-radius: 999px;
-    background: rgba(0, 107, 91, 0.06);
-    border: 1px solid rgba(0, 107, 91, 0.16);
+    background: rgba(0, 107, 91, 0.08);
+    border: 1px solid rgba(0, 107, 91, 0.20);
     font-size: 12px;
     color: var(--dsw-alias-label-secondary, #4A5956);
     width: fit-content;
@@ -520,6 +597,8 @@ button[aria-label*="Share"],
                         className: 'dsh-hero-grid',
                         children: presets.map((p) => {
                             const isSel = p.presetId === activePresetId;
+                            const skCount = Array.isArray(p.skills) ? p.skills.length : 0;
+                            const mcpCount = Array.isArray(p.mcps) ? p.mcps.length : 1;
                             return jsxs(
                                 'button',
                                 {
@@ -529,48 +608,75 @@ button[aria-label*="Share"],
                                     onClick: () => onPickPreset(p.presetId),
                                     children: [
                                         jsxs('div', {
-                                            style: { display: 'flex', alignItems: 'center', gap: 9 },
+                                            style: { display: 'flex', flexDirection: 'column', gap: 6 },
                                             children: [
-                                                jsx(AvatarBadge, { text: p.avatar, color: p.avatarColor, size: 30 }),
                                                 jsxs('div', {
-                                                    style: { minWidth: 0, flex: 1 },
+                                                    style: { display: 'flex', alignItems: 'center', gap: 9 },
                                                     children: [
-                                                        jsx('div', {
-                                                            style: {
-                                                                fontSize: 13.5,
-                                                                fontWeight: 600,
-                                                                color: 'var(--dsw-alias-label-primary, #111B19)',
-                                                                overflow: 'hidden',
-                                                                textOverflow: 'ellipsis',
-                                                                whiteSpace: 'nowrap',
-                                                            },
-                                                            children: p.title,
-                                                        }),
-                                                        jsx('div', {
-                                                            style: {
-                                                                fontSize: 11,
-                                                                color: isSel ? '#006B5B' : 'var(--dsw-alias-label-tertiary, #788783)',
-                                                                overflow: 'hidden',
-                                                                textOverflow: 'ellipsis',
-                                                                whiteSpace: 'nowrap',
-                                                            },
-                                                            children: p.roleTitle || '专属数字员工',
+                                                        jsx(AvatarBadge, { text: p.avatar, color: p.avatarColor, size: 30 }),
+                                                        jsxs('div', {
+                                                            style: { minWidth: 0, flex: 1 },
+                                                            children: [
+                                                                jsx('div', {
+                                                                    style: {
+                                                                        fontSize: 13.5,
+                                                                        fontWeight: 600,
+                                                                        color: 'var(--dsw-alias-label-primary, #111B19)',
+                                                                        overflow: 'hidden',
+                                                                        textOverflow: 'ellipsis',
+                                                                        whiteSpace: 'nowrap',
+                                                                    },
+                                                                    children: p.title,
+                                                                }),
+                                                                jsx('div', {
+                                                                    style: {
+                                                                        fontSize: 11,
+                                                                        color: isSel ? '#006B5B' : 'var(--dsw-alias-label-tertiary, #788783)',
+                                                                        overflow: 'hidden',
+                                                                        textOverflow: 'ellipsis',
+                                                                        whiteSpace: 'nowrap',
+                                                                    },
+                                                                    children: p.roleTitle || '专属数字员工',
+                                                                }),
+                                                            ],
                                                         }),
                                                     ],
                                                 }),
+                                                jsx('div', {
+                                                    style: {
+                                                        fontSize: 12,
+                                                        lineHeight: '17px',
+                                                        color: 'var(--dsw-alias-label-secondary, #55625F)',
+                                                        display: '-webkit-box',
+                                                        WebkitLineClamp: 2,
+                                                        WebkitBoxOrient: 'vertical',
+                                                        overflow: 'hidden',
+                                                    },
+                                                    children: p.description || p.welcomePrompt,
+                                                }),
                                             ],
                                         }),
-                                        jsx('div', {
-                                            style: {
-                                                fontSize: 12,
-                                                lineHeight: '17px',
-                                                color: 'var(--dsw-alias-label-secondary, #55625F)',
-                                                display: '-webkit-box',
-                                                WebkitLineClamp: 2,
-                                                WebkitBoxOrient: 'vertical',
-                                                overflow: 'hidden',
-                                            },
-                                            children: p.description || p.welcomePrompt,
+                                        jsxs('div', {
+                                            className: 'dsh-hero-micro-row',
+                                            children: [
+                                                skCount > 0 &&
+                                                    jsx('span', {
+                                                        className: 'dsh-hero-micro',
+                                                        children: `⚡ ${skCount} 项技能`,
+                                                    }),
+                                                jsx('span', {
+                                                    className: 'dsh-hero-micro',
+                                                    children:
+                                                        p.presetId === 'standard'
+                                                            ? '📚 资料库直连'
+                                                            : `🔌 ${mcpCount} 通道`,
+                                                }),
+                                                p.playwright &&
+                                                    jsx('span', {
+                                                        className: 'dsh-hero-micro',
+                                                        children: '🌐 网页实况',
+                                                    }),
+                                            ],
                                         }),
                                     ],
                                 },
@@ -605,6 +711,8 @@ button[aria-label*="Share"],
             ensureStyle();
             const { presets } = useRuntimeRoster();
             const [, setVer] = React.useState(0);
+            const [popOpen, setPopOpen] = React.useState(false);
+            const wrapRef = React.useRef(null);
 
             React.useEffect(() => {
                 if (!sessions || !sessions.list || !sessions.list.subscribe) return;
@@ -620,6 +728,24 @@ button[aria-label*="Share"],
                     body: JSON.stringify({ sessionId, activeOnly: true }),
                 }).catch(() => {});
             }, [sessionId]);
+
+            React.useEffect(() => {
+                if (!popOpen) return;
+                const onDocClick = (ev) => {
+                    if (wrapRef.current && !wrapRef.current.contains(ev.target)) {
+                        setPopOpen(false);
+                    }
+                };
+                const onKeyDown = (ev) => {
+                    if (ev.key === 'Escape') setPopOpen(false);
+                };
+                document.addEventListener('mousedown', onDocClick);
+                document.addEventListener('keydown', onKeyDown);
+                return () => {
+                    document.removeEventListener('mousedown', onDocClick);
+                    document.removeEventListener('keydown', onKeyDown);
+                };
+            }, [popOpen]);
 
             const sessionMap = (sessions && sessions.list && sessions.list.getSnapshot && sessions.list.getSnapshot().byId) || {};
             const s = sessionId ? sessionMap[sessionId] : null;
@@ -637,11 +763,15 @@ button[aria-label*="Share"],
             };
 
             return jsxs('div', {
-                className: 'dsh-locked-badge-wrap',
+                ref: wrapRef,
+                className: `dsh-locked-badge-wrap ${popOpen ? 'open' : ''}`,
                 'data-testid': 'locked-digital-employee-badge',
                 children: [
-                    jsxs('div', {
+                    jsxs('button', {
+                        type: 'button',
                         className: 'dsh-locked-badge',
+                        'aria-expanded': popOpen,
+                        onClick: () => setPopOpen((v) => !v),
                         children: [
                             jsx(AvatarBadge, { text: meta.avatar, color: meta.avatarColor, size: 20 }),
                             jsx('span', { children: meta.title }),
@@ -651,11 +781,11 @@ button[aria-label*="Share"],
                         className: 'dsh-locked-pop',
                         children: [
                             jsx('div', {
-                                style: { fontWeight: 600, color: '#111B19', marginBottom: 4 },
+                                style: { fontWeight: 600, color: 'var(--dsw-alias-label-primary, #111B19)', marginBottom: 4 },
                                 children: `${meta.title} · ${meta.roleTitle || '本会话锁定身份'}`,
                             }),
                             jsx('div', {
-                                style: { color: '#5A6966', marginBottom: 6 },
+                                style: { color: 'var(--dsw-alias-label-secondary, #5A6966)', marginBottom: 6 },
                                 children: '本会话首轮已锁定该数字员工身份；如需切换其他专员，请发起新对话。',
                             }),
                             jsx('div', {
@@ -669,6 +799,7 @@ button[aria-label*="Share"],
                                     className: 'dsh-mkt-btn',
                                     style: { marginTop: 8, height: 26, fontSize: 11.5 },
                                     onClick: (e) => {
+                                        setPopOpen(false);
                                         if (typeof window.__dshOpenBrowserLive === 'function') {
                                             window.__dshOpenBrowserLive(e.currentTarget);
                                         }
@@ -732,12 +863,17 @@ button[aria-label*="Share"],
             const [armedMcps, setArmedMcps] = React.useState(initial.mcps);
             const [citations, setCitations] = React.useState(initial.citations);
             const [moreOpen, setMoreOpen] = React.useState(false);
+            const citationsRef = React.useRef(citations);
+            citationsRef.current = citations;
+            const moreWrapRef = React.useRef(null);
 
             React.useEffect(() => {
                 const cur = clientSessionEquip.get(sessionKey) || { skills: [], mcps: [], citations: [] };
                 setArmedSkills(cur.skills);
                 setArmedMcps(cur.mcps);
                 setCitations(cur.citations);
+                citationsRef.current = cur.citations;
+                setMoreOpen(false);
                 if (sessionId) {
                     fetch('api/dsh-web-market/session-equip', {
                         method: 'POST',
@@ -747,6 +883,24 @@ button[aria-label*="Share"],
                     }).catch(() => {});
                 }
             }, [sessionKey, sessionId]);
+
+            React.useEffect(() => {
+                if (!moreOpen) return;
+                const onDocClick = (ev) => {
+                    if (moreWrapRef.current && !moreWrapRef.current.contains(ev.target)) {
+                        setMoreOpen(false);
+                    }
+                };
+                const onKeyDown = (ev) => {
+                    if (ev.key === 'Escape') setMoreOpen(false);
+                };
+                document.addEventListener('mousedown', onDocClick);
+                document.addEventListener('keydown', onKeyDown);
+                return () => {
+                    document.removeEventListener('mousedown', onDocClick);
+                    document.removeEventListener('keydown', onKeyDown);
+                };
+            }, [moreOpen]);
 
             const syncToHost = React.useCallback(
                 (nextSkills, nextMcps, nextCites) => {
@@ -773,12 +927,12 @@ button[aria-label*="Share"],
             React.useEffect(() => {
                 window.__dshInsertLibraryCitation = (docMeta) => {
                     if (!docMeta || !docMeta.id) return;
-                    setCitations((prev) => {
-                        if (prev.some((x) => x.id === docMeta.id)) return prev;
-                        const next = [...prev, docMeta];
-                        syncToHost(armedSkills, armedMcps, next);
-                        return next;
-                    });
+                    const cur = citationsRef.current || [];
+                    if (cur.some((x) => x.id === docMeta.id)) return;
+                    const next = [...cur, docMeta];
+                    citationsRef.current = next;
+                    setCitations(next);
+                    syncToHost(armedSkills, armedMcps, next);
                 };
             }, [armedSkills, armedMcps, syncToHost]);
 
@@ -803,6 +957,7 @@ button[aria-label*="Share"],
 
             const removeCitation = (docId) => {
                 const next = citations.filter((c) => c.id !== docId);
+                citationsRef.current = next;
                 setCitations(next);
                 syncToHost(armedSkills, armedMcps, next);
             };
@@ -870,11 +1025,13 @@ button[aria-label*="Share"],
                     }),
                     overflowCaps.length > 0 &&
                         jsxs('div', {
+                            ref: moreWrapRef,
                             style: { position: 'relative' },
                             children: [
                                 jsx('button', {
                                     type: 'button',
                                     className: 'dsh-equip-pill',
+                                    'aria-expanded': moreOpen,
                                     onClick: () => setMoreOpen(!moreOpen),
                                     children: `⊞ 更多 (${overflowCaps.length})`,
                                 }),
@@ -882,15 +1039,15 @@ button[aria-label*="Share"],
                                     jsx('div', {
                                         style: {
                                             position: 'absolute',
-                                            bottom: 32,
+                                            bottom: 30,
                                             left: 0,
                                             zIndex: 90,
-                                            minWidth: 200,
+                                            minWidth: 210,
                                             padding: 6,
                                             borderRadius: 10,
                                             background: 'var(--dsw-alias-bg-layer-2, #FFFFFF)',
-                                            border: '1px solid #D5DFDC',
-                                            boxShadow: '0 10px 28px rgba(0,0,0,0.15)',
+                                            border: '1px solid var(--dsw-alias-border-l2, rgba(120, 135, 131, 0.28))',
+                                            boxShadow: '0 10px 28px rgba(0,0,0,0.18)',
                                             display: 'flex',
                                             flexDirection: 'column',
                                             gap: 4,
@@ -1219,16 +1376,25 @@ button[aria-label*="Share"],
             };
 
             let observedRail = null;
+            let railMo = null;
             const attachObserver = () => {
+                if (observedRail && !observedRail.isConnected) {
+                    if (railMo) {
+                        railMo.disconnect();
+                        railMo = null;
+                    }
+                    observedRail = null;
+                    lastAppliedSig = '';
+                }
                 const header = document.querySelector('[data-sidebar-workspace-header]');
                 const rail = header && (header.closest('aside, nav') || header.parentElement);
                 if (rail && rail !== observedRail) {
-                    observedRail = rail;
-                    if (bootMo) {
-                        bootMo.disconnect();
-                        bootMo = null;
+                    if (railMo) {
+                        railMo.disconnect();
+                        railMo = null;
                     }
-                    const railMo = new MutationObserver((mutations) => {
+                    observedRail = rail;
+                    railMo = new MutationObserver((mutations) => {
                         if (isApplying) return;
                         // 忽略本插件自身节点的属性微调，仅响应侧栏会话条目变化
                         const externalChange = mutations.some((mu) => {
@@ -1244,8 +1410,8 @@ button[aria-label*="Share"],
                 scheduleSync();
             };
 
-            let bootMo = new MutationObserver(() => {
-                if (!observedRail && document.querySelector('[data-sidebar-workspace-header]')) {
+            const bootMo = new MutationObserver(() => {
+                if ((!observedRail || !observedRail.isConnected) && document.querySelector('[data-sidebar-workspace-header]')) {
                     attachObserver();
                 }
             });
@@ -1260,6 +1426,32 @@ button[aria-label*="Share"],
                 ctx.sessions.list.subscribe(scheduleSync);
             }
             setTimeout(attachObserver, 400);
+        }
+
+        function buildAutoWorkshopSlug(rawTitle, category, existingSlugs) {
+            const prefix = category === 'preset' ? 'emp' : category === 'skill' ? 'sk' : 'mcp';
+            const clean = String(rawTitle || '').trim();
+            if (!clean) return '';
+            const ascii = clean
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-+|-+$/g, '')
+                .slice(0, 22)
+                .replace(/-+$/g, '');
+            let h = 2166136261;
+            for (let i = 0; i < clean.length; i += 1) {
+                h ^= clean.charCodeAt(i);
+                h = Math.imul(h, 16777619) >>> 0;
+            }
+            const hashPart = h.toString(36).padStart(6, '0').slice(0, 6);
+            const base = ascii ? `${prefix}-${ascii}-${hashPart}` : `${prefix}-${hashPart}`;
+            const trimmed = base.slice(0, 44).replace(/-+$/g, '');
+            if (!existingSlugs || !existingSlugs.has(trimmed)) return trimmed;
+            let suffix = 2;
+            while (existingSlugs.has(`${trimmed}-${suffix}`)) {
+                suffix += 1;
+            }
+            return `${trimmed}-${suffix}`;
         }
 
         // ==================== 工具箱整页：能力广场 + 我的工坊 ====================
@@ -1286,6 +1478,8 @@ button[aria-label*="Share"],
                     ]);
                     if (catR.ok) {
                         setCatalogItems((await catR.json()).items || []);
+                    } else {
+                        setMsg({ kind: 'err', text: `能力目录加载失败（HTTP ${catR.status}）` });
                     }
                     if (wsR.ok) {
                         const wb = await wsR.json();
@@ -1341,6 +1535,7 @@ button[aria-label*="Share"],
             };
 
             const deleteWorkshopItem = async (ws) => {
+                if (!window.confirm(`确定删除「${ws.title}」吗？删除后将立即从当前个人实例卸载。`)) return;
                 setBusyKey(`ws-${ws.id}`);
                 try {
                     const r = await fetch(`${PBASE}/api/workshop/items/${ws.id}`, {
@@ -1356,6 +1551,10 @@ button[aria-label*="Share"],
                         });
                         await runtimeBus.refresh(false);
                         await loadAll();
+                        setMsg({ kind: 'ok', text: `已删除「${ws.title}」并同步卸载。` });
+                    } else {
+                        const b = await r.json().catch(() => ({}));
+                        setMsg({ kind: 'err', text: b.error || `删除失败（HTTP ${r.status}）` });
                     }
                 } finally {
                     setBusyKey('');
@@ -1396,7 +1595,11 @@ button[aria-label*="Share"],
                                         children: '工具箱',
                                     }),
                                     jsx('div', {
-                                        style: { fontSize: 13, color: '#64726F', marginTop: 3 },
+                                        style: {
+                                            fontSize: 13,
+                                            color: 'var(--dsw-alias-label-tertiary, #64726F)',
+                                            marginTop: 3,
+                                        },
                                         children: '按组织授权启用数字员工、技能与受控 MCP，或在我的工坊 0 秒热组装专属能力',
                                     }),
                                 ],
@@ -1424,17 +1627,36 @@ button[aria-label*="Share"],
                     }),
 
                     msg &&
-                        jsx('div', {
+                        jsxs('div', {
                             'data-testid': 'toolbox-feedback',
                             style: {
                                 padding: '9px 14px',
                                 borderRadius: 8,
                                 marginBottom: 14,
                                 fontSize: 13,
-                                background: msg.kind === 'ok' ? 'rgba(0,107,91,0.09)' : 'rgba(220,38,38,0.09)',
-                                color: msg.kind === 'ok' ? '#006B5B' : '#DC2626',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 10,
+                                background: msg.kind === 'ok' ? 'rgba(0,107,91,0.11)' : 'rgba(220,38,38,0.11)',
+                                color: msg.kind === 'ok' ? '#008773' : '#EF4444',
                             },
-                            children: msg.text,
+                            children: [
+                                jsx('span', { children: msg.text }),
+                                jsx('button', {
+                                    type: 'button',
+                                    onClick: () => setMsg(null),
+                                    style: {
+                                        border: 0,
+                                        background: 'transparent',
+                                        color: 'inherit',
+                                        cursor: 'pointer',
+                                        fontSize: 15,
+                                        lineHeight: 1,
+                                    },
+                                    children: '×',
+                                }),
+                            ],
                         }),
 
                     mainTab === 'plaza'
@@ -1475,29 +1697,38 @@ button[aria-label*="Share"],
                                               ],
                                           }),
                                           jsx('input', {
+                                              className: 'dsh-mkt-inp',
                                               value: query,
                                               onChange: (e) => setQuery(e.target.value),
                                               placeholder: '搜索数字员工、技能或工具…',
-                                              style: {
-                                                  width: 230,
-                                                  height: 32,
-                                                  padding: '0 12px',
-                                                  borderRadius: 8,
-                                                  border: '1px solid #D5DFDC',
-                                                  fontSize: 13,
-                                              },
+                                              style: { width: 230, height: 32 },
                                           }),
                                       ],
                                   }),
                                   loading
-                                      ? jsx('div', { style: { padding: 48, textAlign: 'center', color: '#788783' }, children: '加载能力目录中…' })
+                                      ? jsx('div', {
+                                            style: {
+                                                padding: 48,
+                                                textAlign: 'center',
+                                                color: 'var(--dsw-alias-label-tertiary, #788783)',
+                                            },
+                                            children: '加载能力目录中…',
+                                        })
                                       : filteredCatalog.length === 0
                                         ? jsx('div', {
-                                              style: { padding: 48, textAlign: 'center', color: '#788783' },
+                                              style: {
+                                                  padding: 48,
+                                                  textAlign: 'center',
+                                                  color: 'var(--dsw-alias-label-tertiary, #788783)',
+                                              },
                                               children: '当前分类暂无已授权给您所属组织的能力项',
                                           })
                                         : filteredCatalog.map((it) => {
-                                              const pSpec = (it.spec && it.spec.preset) || {};
+                                              const rawSpec = it.spec || {};
+                                              const pSpec =
+                                                  rawSpec && rawSpec.preset && typeof rawSpec.preset === 'object'
+                                                      ? rawSpec.preset
+                                                      : rawSpec;
                                               const pid = pSpec.presetId || it.item;
                                               return jsxs(
                                                   'div',
@@ -1537,7 +1768,11 @@ button[aria-label*="Share"],
                                                                       ],
                                                                   }),
                                                                   jsx('div', {
-                                                                      style: { fontSize: 12.5, color: '#5A6966', marginTop: 4 },
+                                                                      style: {
+                                                                          fontSize: 12.5,
+                                                                          color: 'var(--dsw-alias-label-secondary, #5A6966)',
+                                                                          marginTop: 4,
+                                                                      },
                                                                       children: it.description,
                                                                   }),
                                                               ],
@@ -1610,8 +1845,8 @@ button[aria-label*="Share"],
                                                 padding: '44px 20px',
                                                 textAlign: 'center',
                                                 borderRadius: 12,
-                                                border: '1px dashed #D5DFDC',
-                                                color: '#64726F',
+                                                border: '1px dashed var(--dsw-alias-border-l2, rgba(120, 135, 131, 0.30))',
+                                                color: 'var(--dsw-alias-label-tertiary, #64726F)',
                                             },
                                             children:
                                                 '您尚未创建个人数字员工或技能。点击上方「+ 0 秒组装数字员工」，无需重启容器即可在个人会话中立即可用，验证成熟后可申请上架共享给本部门或全公司。',
@@ -1655,7 +1890,11 @@ button[aria-label*="Share"],
                                                                     ],
                                                                 }),
                                                                 jsx('div', {
-                                                                    style: { fontSize: 12.5, color: '#5A6966', marginTop: 3 },
+                                                                    style: {
+                                                                        fontSize: 12.5,
+                                                                        color: 'var(--dsw-alias-label-secondary, #5A6966)',
+                                                                        marginTop: 3,
+                                                                    },
                                                                     children: ws.description || ws.slug,
                                                                 }),
                                                             ],
@@ -1720,7 +1959,8 @@ button[aria-label*="Share"],
                                                               alignItems: 'center',
                                                               padding: '9px 14px',
                                                               borderRadius: 8,
-                                                              background: '#F7F8FA',
+                                                              background: 'var(--dsw-alias-bg-layer-3, rgba(0, 107, 91, 0.04))',
+                                                              border: '1px solid var(--dsw-alias-border-l3, rgba(120, 135, 131, 0.18))',
                                                               marginBottom: 6,
                                                               fontSize: 12.5,
                                                           },
@@ -1775,8 +2015,15 @@ button[aria-label*="Share"],
             const editSpec = (isEdit && modal.data && modal.data.spec) || {};
             const { skills: runtimeSkills, mcps: runtimeMcps } = useRuntimeRoster();
 
-            const [slug, setSlug] = React.useState(isEdit ? modal.data.slug || '' : '');
+            const existingSlugs = React.useMemo(
+                () => new Set((workshopItems || []).map((w) => w && w.slug).filter(Boolean)),
+                [workshopItems],
+            );
+
             const [title, setTitle] = React.useState(isEdit ? modal.data.title || '' : '');
+            const [slug, setSlug] = React.useState(isEdit ? modal.data.slug || '' : '');
+            const [slugAdvOpen, setSlugAdvOpen] = React.useState(false);
+            const [slugManual, setSlugManual] = React.useState(isEdit);
             const [desc, setDesc] = React.useState(isEdit ? modal.data.description || '' : '');
             const [avatar, setAvatar] = React.useState(editSpec.avatar || '专');
             const [roleTitle, setRoleTitle] = React.useState(editSpec.roleTitle || '部门业务专员');
@@ -1792,10 +2039,30 @@ button[aria-label*="Share"],
             const [archiveB64, setArchiveB64] = React.useState('');
             const [archiveName, setArchiveName] = React.useState('');
             const [mcpUrl, setMcpUrl] = React.useState(editSpec.url || '');
+            const [mcpHeaders, setMcpHeaders] = React.useState(() => {
+                const raw = editSpec && editSpec.headers && typeof editSpec.headers === 'object' ? editSpec.headers : {};
+                return Object.entries(raw).map(([k, v], idx) => ({
+                    id: `hdr-${idx}-${k}`,
+                    key: String(k),
+                    value: String(v || ''),
+                    reveal: false,
+                }));
+            });
             const [scope, setScope] = React.useState('dept');
             const [note, setNote] = React.useState('');
             const [errText, setErrText] = React.useState('');
             const [submitting, setSubmitting] = React.useState(false);
+            const fileInputRef = React.useRef(null);
+
+            const onTitleChange = (nextTitle) => {
+                setTitle(nextTitle);
+                if (!isEdit && !slugManual) {
+                    setSlug(buildAutoWorkshopSlug(nextTitle, modal.type, existingSlugs));
+                }
+                if (!isEdit && modal.type === 'preset' && (!avatar || avatar === '专') && nextTitle.trim()) {
+                    setAvatar(nextTitle.trim().slice(0, 1));
+                }
+            };
 
             const skillChoices = React.useMemo(() => {
                 const map = new Map();
@@ -1852,8 +2119,7 @@ button[aria-label*="Share"],
                 );
             };
 
-            const handleFilePick = (e) => {
-                const f = e.target.files && e.target.files[0];
+            const loadPickedSkillFile = (f) => {
                 if (!f) return;
                 setArchiveName(f.name);
                 const reader = new FileReader();
@@ -1864,18 +2130,47 @@ button[aria-label*="Share"],
                 reader.readAsDataURL(f);
             };
 
+            const handleFilePick = (e) => {
+                const f = e.target.files && e.target.files[0];
+                loadPickedSkillFile(f);
+            };
+
+            const addHeaderRow = (presetKey = '', presetVal = '') => {
+                setMcpHeaders((prev) => [
+                    ...prev,
+                    {
+                        id: `hdr-${Date.now()}-${prev.length}`,
+                        key: presetKey,
+                        value: presetVal,
+                        reveal: Boolean(presetVal),
+                    },
+                ]);
+            };
+
+            const updateHeaderRow = (id, patch) => {
+                setMcpHeaders((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+            };
+
+            const removeHeaderRow = (id) => {
+                setMcpHeaders((prev) => prev.filter((r) => r.id !== id));
+            };
+
             const onSubmit = async (e) => {
                 e.preventDefault();
                 setSubmitting(true);
                 setErrText('');
                 try {
+                    const finalSlug =
+                        modal.type !== 'publish'
+                            ? (slug || buildAutoWorkshopSlug(title, modal.type, existingSlugs)).trim().toLowerCase()
+                            : '';
                     let url = '';
                     let body = {};
                     let okMsg = '';
                     if (modal.type === 'preset') {
                         url = `${PBASE}/api/workshop/presets`;
                         body = {
-                            slug,
+                            slug: finalSlug,
                             title,
                             description: desc,
                             avatar,
@@ -1889,7 +2184,7 @@ button[aria-label*="Share"],
                     } else if (modal.type === 'skill') {
                         url = `${PBASE}/api/workshop/skills`;
                         body = {
-                            slug,
+                            slug: finalSlug,
                             title,
                             description: desc,
                             skill_md: skillMd,
@@ -1898,7 +2193,19 @@ button[aria-label*="Share"],
                         okMsg = `个人技能「${title}」已${isEdit ? '更新并' : ''}装载至实例技能目录！`;
                     } else if (modal.type === 'mcp') {
                         url = `${PBASE}/api/workshop/mcps`;
-                        body = { slug, title, description: desc, transport: 'streamable-http', url: mcpUrl };
+                        const headersObj = {};
+                        for (const row of mcpHeaders) {
+                            const k = String(row.key || '').trim();
+                            if (k) headersObj[k] = String(row.value || '');
+                        }
+                        body = {
+                            slug: finalSlug,
+                            title,
+                            description: desc,
+                            transport: 'streamable-http',
+                            url: mcpUrl,
+                            headers: headersObj,
+                        };
                         okMsg = `白名单远程 MCP「${title}」已${isEdit ? '更新并' : ''}热注册生效！`;
                     } else if (modal.type === 'publish') {
                         url = `${PBASE}/api/workshop/publish-requests`;
@@ -1922,23 +2229,13 @@ button[aria-label*="Share"],
                 }
             };
 
-            const inpStyle = {
-                width: '100%',
-                height: 34,
-                padding: '0 10px',
-                borderRadius: 7,
-                border: '1px solid #D5DFDC',
-                fontSize: 13,
-                boxSizing: 'border-box',
-            };
-
             return jsx('div', {
                 onClick: (e) => { if (e.target === e.currentTarget) onClose(); },
                 style: {
                     position: 'fixed',
                     inset: 0,
                     zIndex: 9999,
-                    background: 'rgba(17,27,25,0.38)',
+                    background: 'rgba(17,27,25,0.45)',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
@@ -1948,17 +2245,19 @@ button[aria-label*="Share"],
                     onSubmit,
                     'data-testid': `workshop-modal-${modal.type}`,
                     style: {
-                        width: 540,
+                        width: 550,
                         maxWidth: '94vw',
                         maxHeight: '88vh',
                         overflowY: 'auto',
                         background: 'var(--dsw-alias-bg-layer-2, #FFFFFF)',
+                        color: 'var(--dsw-alias-label-primary, #111B19)',
+                        border: '1px solid var(--dsw-alias-border-l2, rgba(120, 135, 131, 0.26))',
                         borderRadius: 14,
                         padding: '22px 24px',
                         display: 'flex',
                         flexDirection: 'column',
                         gap: 12,
-                        boxShadow: '0 20px 50px rgba(0,0,0,0.22)',
+                        boxShadow: '0 20px 50px rgba(0,0,0,0.26)',
                     },
                     children: [
                         jsx('div', {
@@ -1984,30 +2283,78 @@ button[aria-label*="Share"],
                                 children: [
                                     jsx('input', {
                                         required: true,
-                                        readOnly: isEdit,
-                                        value: slug,
-                                        onChange: (e) => setSlug(e.target.value),
-                                        placeholder: '英文短标识（如 weekly-auditor）',
-                                        'data-testid': 'ws-input-slug',
-                                        style: {
-                                            ...inpStyle,
-                                            ...(isEdit ? { background: '#F4F7F6', color: '#64726F' } : {}),
-                                        },
-                                    }),
-                                    jsx('input', {
-                                        required: true,
+                                        className: 'dsh-mkt-inp',
                                         value: title,
-                                        onChange: (e) => setTitle(e.target.value),
-                                        placeholder: '中文显示名称（如 周报合规审查员）',
+                                        onChange: (e) => onTitleChange(e.target.value),
+                                        placeholder:
+                                            modal.type === 'preset'
+                                                ? '数字员工中文名称（如 周报合规审查员）'
+                                                : modal.type === 'skill'
+                                                  ? '技能中文名称（如 输变电台账格式核验）'
+                                                  : '远程工具服务名称（如 调度工单检索服务）',
                                         'data-testid': 'ws-input-title',
-                                        style: inpStyle,
                                     }),
                                     jsx('input', {
+                                        className: 'dsh-mkt-inp',
                                         value: desc,
                                         onChange: (e) => setDesc(e.target.value),
-                                        placeholder: '一句话能力说明',
-                                        style: inpStyle,
+                                        placeholder: '一句话能力定位说明（选填）',
                                     }),
+                                    isEdit
+                                        ? jsxs('div', {
+                                              style: {
+                                                  fontSize: 12,
+                                                  color: 'var(--dsw-alias-label-tertiary, #64726F)',
+                                                  display: 'flex',
+                                                  alignItems: 'center',
+                                                  gap: 6,
+                                              },
+                                              children: [
+                                                  jsx('span', { children: '系统唯一标识：' }),
+                                                  jsx('code', {
+                                                      'data-testid': 'ws-input-slug',
+                                                      style: {
+                                                          padding: '1px 6px',
+                                                          borderRadius: 4,
+                                                          background: 'var(--dsw-alias-bg-layer-3, rgba(0, 107, 91, 0.08))',
+                                                      },
+                                                      children: slug,
+                                                  }),
+                                              ],
+                                          })
+                                        : jsxs('div', {
+                                              style: { display: 'flex', flexDirection: 'column', gap: 6 },
+                                              children: [
+                                                  jsx('button', {
+                                                      type: 'button',
+                                                      'data-testid': 'ws-toggle-slug-adv',
+                                                      onClick: () => setSlugAdvOpen((v) => !v),
+                                                      style: {
+                                                          alignSelf: 'flex-start',
+                                                          border: 0,
+                                                          background: 'transparent',
+                                                          padding: 0,
+                                                          cursor: 'pointer',
+                                                          fontSize: 12,
+                                                          color: 'var(--dsw-alias-label-tertiary, #64726F)',
+                                                          fontFamily: 'inherit',
+                                                      },
+                                                      children: `${slugAdvOpen ? '▾' : '▸'} 高级选项（唯一标识已自动生成：${slug || '随名称自动生成'}）`,
+                                                  }),
+                                                  slugAdvOpen &&
+                                                      jsx('input', {
+                                                          required: true,
+                                                          className: 'dsh-mkt-inp',
+                                                          value: slug,
+                                                          onChange: (e) => {
+                                                              setSlugManual(true);
+                                                              setSlug(e.target.value);
+                                                          },
+                                                          placeholder: '自定义英文短标识（小写字母/数字/连字符）',
+                                                          'data-testid': 'ws-input-slug',
+                                                      }),
+                                              ],
+                                          }),
                                 ],
                             }),
 
@@ -2018,43 +2365,40 @@ button[aria-label*="Share"],
                                         style: { display: 'grid', gridTemplateColumns: '90px 1fr', gap: 10 },
                                         children: [
                                             jsx('input', {
+                                                className: 'dsh-mkt-inp',
                                                 value: avatar,
                                                 maxLength: 2,
                                                 onChange: (e) => setAvatar(e.target.value),
                                                 placeholder: '头像字',
-                                                style: inpStyle,
                                             }),
                                             jsx('input', {
+                                                className: 'dsh-mkt-inp',
                                                 value: roleTitle,
                                                 onChange: (e) => setRoleTitle(e.target.value),
                                                 placeholder: '岗位头衔（如 信通部周报专员）',
-                                                style: inpStyle,
                                             }),
                                         ],
                                     }),
                                     jsx('textarea', {
                                         required: true,
                                         rows: 5,
+                                        className: 'dsh-mkt-inp',
                                         value: systemPrompt,
                                         onChange: (e) => setSystemPrompt(e.target.value),
                                         'data-testid': 'ws-input-prompt',
                                         placeholder: '填写角色职责指令（System Prompt）：明确工作边界、输出文风、调用资料库母版规则…',
-                                        style: { ...inpStyle, height: 'auto', padding: 10, fontFamily: 'inherit' },
+                                        style: { height: 'auto', padding: 10 },
                                     }),
                                     jsxs('div', {
+                                        className: 'dsh-mkt-subbox',
                                         'data-testid': 'ws-preset-skills-box',
-                                        style: {
-                                            padding: '10px 12px',
-                                            borderRadius: 8,
-                                            border: '1px solid #E2E8E6',
-                                            background: '#FAFCFB',
-                                            display: 'flex',
-                                            flexDirection: 'column',
-                                            gap: 6,
-                                        },
                                         children: [
                                             jsx('div', {
-                                                style: { fontSize: 12.5, fontWeight: 600, color: '#243330' },
+                                                style: {
+                                                    fontSize: 12.5,
+                                                    fontWeight: 600,
+                                                    color: 'var(--dsw-alias-label-primary, #243330)',
+                                                },
                                                 children: '勾选绑定专属技能（Skills · 多选）：',
                                             }),
                                             jsxs('div', {
@@ -2086,19 +2430,15 @@ button[aria-label*="Share"],
                                         ],
                                     }),
                                     jsxs('div', {
+                                        className: 'dsh-mkt-subbox',
                                         'data-testid': 'ws-preset-mcps-box',
-                                        style: {
-                                            padding: '10px 12px',
-                                            borderRadius: 8,
-                                            border: '1px solid #E2E8E6',
-                                            background: '#FAFCFB',
-                                            display: 'flex',
-                                            flexDirection: 'column',
-                                            gap: 6,
-                                        },
                                         children: [
                                             jsx('div', {
-                                                style: { fontSize: 12.5, fontWeight: 600, color: '#243330' },
+                                                style: {
+                                                    fontSize: 12.5,
+                                                    fontWeight: 600,
+                                                    color: 'var(--dsw-alias-label-primary, #243330)',
+                                                },
                                                 children: '勾选绑定受控工具通道（MCP · 多选）：',
                                             }),
                                             jsxs('div', {
@@ -2146,25 +2486,52 @@ button[aria-label*="Share"],
                         modal.type === 'skill' &&
                             jsxs(Fragment, {
                                 children: [
-                                    jsxs('label', {
-                                        style: { fontSize: 12.5, color: '#4A5956' },
+                                    jsxs('div', {
+                                        className: 'dsh-mkt-dropzone',
+                                        onClick: () => fileInputRef.current && fileInputRef.current.click(),
+                                        onDragOver: (e) => e.preventDefault(),
+                                        onDrop: (e) => {
+                                            e.preventDefault();
+                                            const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+                                            loadPickedSkillFile(f);
+                                        },
                                         children: [
-                                            '上传 .md 或包含 SKILL.md 的 .zip 压缩包（可选）：',
+                                            jsxs('div', {
+                                                children: [
+                                                    jsx('div', {
+                                                        style: { fontSize: 13, fontWeight: 600 },
+                                                        children: archiveName
+                                                            ? `已选择文件：${archiveName}`
+                                                            : '点击或拖拽上传技能包（.md 或含脚本/模板的 .zip）',
+                                                    }),
+                                                    jsx('div', {
+                                                        style: {
+                                                            fontSize: 11.5,
+                                                            color: 'var(--dsw-alias-label-tertiary, #64726F)',
+                                                            marginTop: 2,
+                                                        },
+                                                        children: '支持单文件 SKILL.md，或包含 SKILL.md 与配套脚本模板的压缩包',
+                                                    }),
+                                                ],
+                                            }),
+                                            jsx('span', { className: 'dsh-mkt-btn', children: '选择文件' }),
                                             jsx('input', {
+                                                ref: fileInputRef,
                                                 type: 'file',
                                                 accept: '.md,.zip',
                                                 onChange: handleFilePick,
-                                                style: { marginTop: 6, display: 'block' },
+                                                style: { display: 'none' },
                                             }),
                                         ],
                                     }),
                                     jsx('textarea', {
                                         rows: 5,
+                                        className: 'dsh-mkt-inp',
                                         value: skillMd,
                                         onChange: (e) => setSkillMd(e.target.value),
                                         'data-testid': 'ws-input-skill-md',
                                         placeholder: '或直接在此粘贴 SKILL.md 技能指导正文…',
-                                        style: { ...inpStyle, height: 'auto', padding: 10, fontFamily: 'inherit' },
+                                        style: { height: 'auto', padding: 10 },
                                     }),
                                 ],
                             }),
@@ -2174,14 +2541,113 @@ button[aria-label*="Share"],
                                 children: [
                                     jsx('input', {
                                         required: true,
+                                        className: 'dsh-mkt-inp',
                                         value: mcpUrl,
                                         onChange: (e) => setMcpUrl(e.target.value),
                                         'data-testid': 'ws-input-mcp-url',
                                         placeholder: 'https://intranet-mcp.sgcc.local:8443/mcp（须已在 /ops 出站白名单放行）',
-                                        style: inpStyle,
+                                    }),
+                                    jsxs('div', {
+                                        className: 'dsh-mkt-subbox',
+                                        'data-testid': 'ws-mcp-headers-box',
+                                        children: [
+                                            jsxs('div', {
+                                                style: {
+                                                    display: 'flex',
+                                                    justifyContent: 'space-between',
+                                                    alignItems: 'center',
+                                                    gap: 8,
+                                                },
+                                                children: [
+                                                    jsx('span', {
+                                                        style: { fontSize: 12.5, fontWeight: 600 },
+                                                        children: '认证请求头（可选 · 如 Bearer Token / API Key）',
+                                                    }),
+                                                    jsxs('div', {
+                                                        style: { display: 'flex', gap: 6 },
+                                                        children: [
+                                                            jsx('button', {
+                                                                type: 'button',
+                                                                className: 'dsh-mkt-btn',
+                                                                style: { height: 25, padding: '0 8px', fontSize: 11.5 },
+                                                                onClick: () => addHeaderRow('Authorization', 'Bearer '),
+                                                                children: '+ Bearer Token',
+                                                            }),
+                                                            jsx('button', {
+                                                                type: 'button',
+                                                                className: 'dsh-mkt-btn',
+                                                                'data-testid': 'ws-mcp-add-header',
+                                                                style: { height: 25, padding: '0 8px', fontSize: 11.5 },
+                                                                onClick: () => addHeaderRow('', ''),
+                                                                children: '+ 添加请求头',
+                                                            }),
+                                                        ],
+                                                    }),
+                                                ],
+                                            }),
+                                            mcpHeaders.length === 0
+                                                ? jsx('div', {
+                                                      style: {
+                                                          fontSize: 11.5,
+                                                          color: 'var(--dsw-alias-label-tertiary, #64726F)',
+                                                      },
+                                                      children: '无需鉴权可留空；若目标内网 MCP 要求鉴权，请点击右上方添加请求头。',
+                                                  })
+                                                : mcpHeaders.map((hdr) =>
+                                                      jsxs(
+                                                          'div',
+                                                          {
+                                                              style: {
+                                                                  display: 'grid',
+                                                                  gridTemplateColumns: '150px 1fr auto auto',
+                                                                  gap: 6,
+                                                                  alignItems: 'center',
+                                                              },
+                                                              children: [
+                                                                  jsx('input', {
+                                                                      className: 'dsh-mkt-inp',
+                                                                      style: { height: 30, fontSize: 12 },
+                                                                      value: hdr.key,
+                                                                      onChange: (e) =>
+                                                                          updateHeaderRow(hdr.id, { key: e.target.value }),
+                                                                      placeholder: 'Header 名',
+                                                                  }),
+                                                                  jsx('input', {
+                                                                      type: hdr.reveal ? 'text' : 'password',
+                                                                      className: 'dsh-mkt-inp',
+                                                                      style: { height: 30, fontSize: 12 },
+                                                                      value: hdr.value,
+                                                                      onChange: (e) =>
+                                                                          updateHeaderRow(hdr.id, { value: e.target.value }),
+                                                                      placeholder: 'Header 值（如 Bearer eyJ...）',
+                                                                  }),
+                                                                  jsx('button', {
+                                                                      type: 'button',
+                                                                      className: 'dsh-mkt-btn',
+                                                                      style: { height: 30, padding: '0 8px', fontSize: 11.5 },
+                                                                      onClick: () =>
+                                                                          updateHeaderRow(hdr.id, { reveal: !hdr.reveal }),
+                                                                      children: hdr.reveal ? '隐' : '显',
+                                                                  }),
+                                                                  jsx('button', {
+                                                                      type: 'button',
+                                                                      className: 'dsh-mkt-btn danger',
+                                                                      style: { height: 30, padding: '0 8px', fontSize: 12 },
+                                                                      onClick: () => removeHeaderRow(hdr.id),
+                                                                      children: '×',
+                                                                  }),
+                                                              ],
+                                                          },
+                                                          hdr.id,
+                                                      ),
+                                                  ),
+                                        ],
                                     }),
                                     jsx('div', {
-                                        style: { fontSize: 12, color: '#64726F' },
+                                        style: {
+                                            fontSize: 12,
+                                            color: 'var(--dsw-alias-label-tertiary, #64726F)',
+                                        },
                                         children: '安全门禁：仅支持 Streamable-HTTP 远程服务，未在平台容器出站白名单登记的目标主机将被立即拦截。',
                                     }),
                                 ],
@@ -2191,9 +2657,9 @@ button[aria-label*="Share"],
                             jsxs(Fragment, {
                                 children: [
                                     jsxs('select', {
+                                        className: 'dsh-mkt-inp',
                                         value: scope,
                                         onChange: (e) => setScope(e.target.value),
-                                        style: inpStyle,
                                         children: [
                                             jsx('option', { value: 'dept', children: '拟共享范围：本部门可见（ISC 部门子树）' }),
                                             jsx('option', { value: 'company', children: '拟共享范围：全公司可见' }),
@@ -2201,10 +2667,11 @@ button[aria-label*="Share"],
                                     }),
                                     jsx('textarea', {
                                         rows: 3,
+                                        className: 'dsh-mkt-inp',
                                         value: note,
                                         onChange: (e) => setNote(e.target.value),
                                         placeholder: '补充业务场景说明与测试情况，便于管理员安全审查…',
-                                        style: { ...inpStyle, height: 'auto', padding: 10, fontFamily: 'inherit' },
+                                        style: { height: 'auto', padding: 10 },
                                     }),
                                 ],
                             }),
@@ -2215,8 +2682,8 @@ button[aria-label*="Share"],
                                 style: {
                                     padding: '8px 12px',
                                     borderRadius: 8,
-                                    background: 'rgba(220,38,38,0.09)',
-                                    color: '#DC2626',
+                                    background: 'rgba(220,38,38,0.11)',
+                                    color: '#EF4444',
                                     fontSize: 12.5,
                                 },
                                 children: errText,

@@ -192,7 +192,7 @@ def register_foundation(
         elif category == "default":
             exc_actions = _SYNC_ACTIONS
 
-        org_actors = org_subtree_usernames(engine, org_id) if org_id else None
+        org_actors = org_subtree_usernames(engine, org_id, include_disabled=True) if org_id else None
         events = audit.list(
             limit,
             actor=actor,
@@ -295,7 +295,7 @@ def register_foundation(
             limit = int(request.query_params.get("limit", "60"))
         except ValueError:
             limit = 60
-        org_actors = org_subtree_usernames(engine, org_id) if org_id else None
+        org_actors = org_subtree_usernames(engine, org_id, include_disabled=True) if org_id else None
         return {
             "sessions": audit.list_sessions(
                 actor=actor,

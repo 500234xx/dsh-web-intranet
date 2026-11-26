@@ -751,3 +751,262 @@ def test_main_mcp_jsonrpc_and_ops_model_endpoints(tmp_path, monkeypatch):
     assert r_swap.status_code == 200, r_swap.text
     assert r_swap.json()["primary_pool"] == "qwen-plus-bak"
     assert r_swap.json()["backup_pool"] == "doubao-seed-2-0-lite"
+
+
+def test_toolkit_mcp_endpoints_and_builtin_general_skills(tmp_path, monkeypatch):
+    """验证通用办公工具集 MCP (/services/platform/mcp-toolkit) 全部 4 个工具与新增通用技能/数字员工种子。"""
+    import importlib
+
+    db_file = tmp_path / "toolkit_mcp_test.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file}")
+    monkeypatch.setenv("JUPYTERHUB_API_URL", "http://hub:8081/hub/api")
+    monkeypatch.setenv("DSH_PUBLIC_ORIGIN", "http://127.0.0.1:8000")
+    monkeypatch.setenv("DSH_PLATFORM_API_TOKEN", "svc-tok-tk")
+    monkeypatch.setenv("DSH_PLATFORM_SECRET", "tk-secret-key-for-unit-tests-32b!")
+
+    import app.main as main_mod
+
+    importlib.reload(main_mod)
+    with main_mod.engine.begin() as conn:
+        conn.execute(text("CREATE TABLE IF NOT EXISTS seen_users (username TEXT PRIMARY KEY, source TEXT, last_seen TEXT)"))
+    main_mod._seed_internal_roles()
+    monkeypatch.setattr(main_mod, "_user_for_token", lambda tok: "alice" if tok == "inst-alice-tok" else None)
+
+    # 核验 CatalogStore 默认种子包含 5 位数字员工、6 项通用技能与 mcp-office-toolkit
+    all_items = {r["item"]: r for r in main_mod.catalog_store.list_all()}
+    for expected_item in (
+        "preset-doc-writer",
+        "preset-ppt-expert",
+        "preset-kb-advisor",
+        "preset-data-analyst",
+        "preset-meeting-sec",
+        "skill-sgcc-gongwen",
+        "skill-exec-pptx",
+        "skill-excel-ledger",
+        "skill-meeting-minutes",
+        "skill-pdf-policy-diff",
+        "skill-mermaid-diagram",
+        "mcp-office-toolkit",
+    ):
+        assert expected_item in all_items, f"missing seeded item: {expected_item}"
+        assert all_items[expected_item]["default_enabled"] is True
+
+    tc = TestClient(main_mod.app)
+    inst_h = {"Authorization": "token inst-alice-tok"}
+
+    r_health = tc.get("/services/platform/mcp-toolkit", headers=inst_h)
+    assert r_health.status_code == 200
+    assert r_health.json()["tools"] == 4
+
+    r_list = tc.post(
+        "/services/platform/mcp-toolkit",
+        headers=inst_h,
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+    )
+    assert r_list.status_code == 200
+    tool_names = {t["name"] for t in r_list.json()["result"]["tools"]}
+    assert tool_names == {
+        "workday_schedule_calc",
+        "gongwen_compliance_check",
+        "table_stats_digest",
+        "text_diff_matrix",
+    }
+
+    calls = [
+        (
+            "workday_schedule_calc",
+            {"start_date": "2026-11-26", "workdays": 10},
+            "2026-12-10",
+        ),
+        (
+            "gongwen_compliance_check",
+            {
+                "text": "关于开展迎峰度冬通信网巡检的通知\n渝电信通〔2026〕18号\n一、总体要求\n（一）压实责任\n1. 全面排查光缆隐患。\n2026年11月26日",
+            },
+            '"compliant": true',
+        ),
+        (
+            "table_stats_digest",
+            {
+                "table_text": "部门,完成率,耗时\n技发部,98,12\n通信中心,92,15\n安监部,100,9",
+            },
+            '"row_count": 3',
+        ),
+        (
+            "text_diff_matrix",
+            {
+                "old_text": "第一条 每周五17:00前报送周报。\n第二条 归档保存三年。",
+                "new_text": "第一条 每周四17:00前报送周报。\n第二条 归档保存五年。\n第三条 新增AI质检环节。",
+            },
+            '"change_blocks":',
+        ),
+    ]
+    for idx, (t_name, t_args, kw) in enumerate(calls, start=10):
+        resp = tc.post(
+            "/services/platform/mcp-toolkit",
+            headers=inst_h,
+            json={"jsonrpc": "2.0", "id": idx, "method": "tools/call", "params": {"name": t_name, "arguments": t_args}},
+        )
+        assert resp.status_code == 200, resp.text
+        res = resp.json()["result"]
+        assert res["isError"] is False, res
+        assert kw in res["content"][0]["text"]
+
+
+def test_library_recursive_folder_delete_atomic_version_and_corrupt_b64(v2_env):
+    """验证文件夹递归软删无幽灵残留、base_version 原子乐观锁防并发覆盖，以及损坏 Base64 返回 400。"""
+    client: TestClient = v2_env["client"]
+    engine = v2_env["engine"]
+    alice_h = {"x-test-user": "alice"}
+
+    spaces = client.get("/api/library/spaces", headers=alice_h).json()["spaces"]
+    personal_id = next(s["id"] for s in spaces if s["kind"] == "personal")
+
+    # 1. 创建两层嵌套目录 + 子文档并触发最近浏览与分块索引
+    f_root = client.post(
+        "/api/library/docs",
+        headers=alice_h,
+        json={"space_id": personal_id, "is_folder": True, "title": "迎峰度冬归档根目录"},
+    ).json()["doc"]
+    f_sub = client.post(
+        "/api/library/docs",
+        headers=alice_h,
+        json={"space_id": personal_id, "parent_id": f_root["id"], "is_folder": True, "title": "通信演练子目录"},
+    ).json()["doc"]
+    leaf = client.post(
+        "/api/library/docs",
+        headers=alice_h,
+        json={
+            "space_id": personal_id,
+            "parent_id": f_sub["id"],
+            "title": "骨干光缆割接应急预案",
+            "ext": ".md",
+            "content_text": "# 骨干光缆割接应急预案\n\n特种唯一检索词：QIANWEN_GHOST_CHECK_991。",
+        },
+    ).json()["doc"]
+
+    # 打开浏览一次使其进入「最近」视图，并确认检索命中
+    assert client.get(f"/api/library/docs/{leaf['id']}", headers=alice_h).status_code == 200
+    hits_before = client.get("/api/library/search?q=QIANWEN_GHOST_CHECK_991", headers=alice_h).json()["hits"]
+    assert any(h["doc_id"] == leaf["id"] for h in hits_before)
+
+    # 删除顶层文件夹 f_root -> 子文件夹与叶子文档及分块索引必须全部级联清理
+    r_del = client.delete(f"/api/library/docs/{f_root['id']}", headers=alice_h)
+    assert r_del.status_code == 200
+
+    assert client.get(f"/api/library/docs/{f_sub['id']}", headers=alice_h).status_code == 404
+    assert client.get(f"/api/library/docs/{leaf['id']}", headers=alice_h).status_code == 404
+    recent_ids = {d["id"] for d in client.get("/api/library/docs?view=recent", headers=alice_h).json()["docs"]}
+    assert leaf["id"] not in recent_ids
+    hits_after = client.get("/api/library/search?q=QIANWEN_GHOST_CHECK_991", headers=alice_h).json()["hits"]
+    assert hits_after == []
+
+    # 2. 原子乐观锁 base_version 冲突返回 409
+    co_doc = client.post(
+        "/api/library/docs",
+        headers=alice_h,
+        json={"space_id": personal_id, "title": "协同周报", "ext": ".md", "content_text": "v1 初始内容"},
+    ).json()["doc"]
+    r_ok = client.put(
+        f"/api/library/docs/{co_doc['id']}",
+        headers=alice_h,
+        json={"title": "协同周报", "content_text": "v2 新内容", "base_version": 1},
+    )
+    assert r_ok.status_code == 200
+    assert r_ok.json()["doc"]["version_no"] == 2
+
+    r_conflict = client.put(
+        f"/api/library/docs/{co_doc['id']}",
+        headers=alice_h,
+        json={"title": "协同周报", "content_text": "基于旧版 v1 的过期覆盖", "base_version": 1},
+    )
+    assert r_conflict.status_code == 409
+    assert "v2" in r_conflict.json()["error"]
+
+    # 3. 损坏 Base64 在 preview / raw 返回清晰 400 而非 500
+    bin_doc = client.post(
+        f"/api/library/docs?space_id={personal_id}&title=corrupt.pdf",
+        headers=alice_h,
+        content=b"%PDF-1.4 sample",
+    ).json()["doc"]
+    with engine.begin() as c:
+        c.execute(text("UPDATE library_docs SET blob_b64 = '!!!NOT_VALID_BASE64===' WHERE id = :id"), {"id": bin_doc["id"]})
+    r_prev = client.get(f"/api/library/docs/{bin_doc['id']}/preview", headers=alice_h)
+    assert r_prev.status_code == 400
+    r_raw = client.get(f"/api/library/docs/{bin_doc['id']}/raw", headers=alice_h)
+    assert r_raw.status_code == 400
+
+
+def test_disabled_user_audit_retention_and_oauth_callback_block(v2_env, tmp_path, monkeypatch):
+    """验证停用员工历史审计按部门子树仍可追溯，同时 ACL 排除停用账号且 oauth_callback 拦截已停用员工登录。"""
+    from app.catalog import org_subtree_usernames
+
+    client: TestClient = v2_env["client"]
+    engine = v2_env["engine"]
+    audit = v2_env["audit"]
+    isc = IscSyncStore(engine)
+    adm_h = {"x-test-user": "admin"}
+
+    # 先录入在职员工 charlie 及其审计轨迹，再将其在 ISC 中停用 (USER_STATUS="0")
+    isc.apply(
+        "syncUser",
+        [{"USER_ID": "u_charlie", "LOGIN_NAME": "charlie", "REAL_NAME": "赵工(运检班)", "USER_STATUS": "1", "BIZORG_ID": "t_yj"}],
+    )
+    audit.record(
+        "charlie",
+        "user_input",
+        "离岗前历史操作留痕",
+        {"user_text": "离岗前历史操作留痕"},
+        session_id="sess-charlie-hist",
+        preset_id="standard",
+        turn=1,
+    )
+    isc.apply(
+        "syncUser",
+        [{"USER_ID": "u_charlie", "LOGIN_NAME": "charlie", "REAL_NAME": "赵工(运检班)", "USER_STATUS": "0", "BIZORG_ID": "t_yj"}],
+    )
+
+    active_names = org_subtree_usernames(engine, "d_xt", include_disabled=False)
+    all_hist_names = org_subtree_usernames(engine, "d_xt", include_disabled=True)
+    assert "charlie" not in active_names
+    assert "charlie" in all_hist_names
+
+    # 按信通部 (d_xt) 子树筛查审计会话与原子事件，必须保留已停用员工 charlie 的历史记录
+    sess_rows = client.get("/api/admin/audit/sessions?org_id=d_xt", headers=adm_h).json()["sessions"]
+    assert any(s["session_id"] == "sess-charlie-hist" and s["actor"] == "charlie" for s in sess_rows)
+    ev_rows = client.get("/api/admin/audit?org_id=d_xt&category=default", headers=adm_h).json()["events"]
+    assert any(e["actor"] == "charlie" for e in ev_rows)
+
+    # 验证 app.main:oauth_callback 拒绝已停用账号建立平台会话
+    import importlib
+    import httpx
+
+    db_file = tmp_path / "oauth_disabled_test.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file}")
+    monkeypatch.setenv("JUPYTERHUB_API_URL", "http://hub:8081/hub/api")
+    monkeypatch.setenv("DSH_PUBLIC_ORIGIN", "http://127.0.0.1:8000")
+    monkeypatch.setenv("DSH_PLATFORM_API_TOKEN", "svc-tok-oauth")
+    monkeypatch.setenv("DSH_IDP", "local")
+    monkeypatch.setenv("DSH_PLATFORM_SECRET", "oauth-secret-key-for-unit-tests-32b!")
+
+    import app.main as main_mod
+
+    importlib.reload(main_mod)
+
+    class DummyTokenResp:
+        status_code = 200
+
+        def json(self):
+            return {"access_token": "tok-disabled-charlie"}
+
+    monkeypatch.setattr(httpx, "post", lambda *a, **kw: DummyTokenResp())
+    monkeypatch.setattr(main_mod, "_user_for_token", lambda tok: "charlie")
+    monkeypatch.setattr(main_mod, "_users_directory", lambda: {"charlie": False})
+
+    tc = TestClient(main_mod.app)
+    state_cookie = main_mod.signer.dumps({"s": "st-123", "next": "/"})
+    tc.cookies.set(main_mod.OAUTH_STATE_COOKIE, state_cookie)
+    cb_resp = tc.get("/services/platform/oauth_callback?code=c1&state=st-123", follow_redirects=False)
+    assert cb_resp.status_code == 403
+    assert cb_resp.json()["error"] == "account disabled"
+    assert main_mod.SESSION_COOKIE not in cb_resp.cookies

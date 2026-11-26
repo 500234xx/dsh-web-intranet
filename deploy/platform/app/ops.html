@@ -7,9 +7,9 @@
 <style>
 :root{
   --brand:#006B5B;--brand-dark:#005447;--brand-light:#EEF6F4;--brand-bd:#CFE4DF;
-  --bg:#F7F8FA;--sidebar:#FFFFFF;--surface:#FFFFFF;--border:#E5EBE9;--text:#182220;--muted:#687673;
+  --bg:#F4F7F6;--sidebar:#FFFFFF;--surface:#FFFFFF;--border:#E3EAE8;--text:#182220;--muted:#667572;
   --ok:#16794C;--ok-bg:#EDF8F1;--err:#C43228;--err-bg:#FDF1F0;--warn:#AC6600;--warn-bg:#FEF7EA;
-  --radius:10px;--shadow:0 1px 3px rgba(17,27,25,.04);
+  --radius:10px;--shadow:0 1px 3px rgba(17,27,25,.05),0 4px 12px rgba(17,27,25,.02);
 }
 *{box-sizing:border-box}
 body{
@@ -17,19 +17,19 @@ body{
   margin:0;color:var(--text);display:flex;min-height:100vh;background:var(--bg);
 }
 aside{
-  width:214px;flex-shrink:0;background:var(--sidebar);border-right:1px solid var(--border);
+  width:218px;flex-shrink:0;background:var(--sidebar);border-right:1px solid var(--border);
   display:flex;flex-direction:column;position:sticky;top:0;height:100vh;
 }
 .brand{
   padding:18px 18px 14px;font-size:15.5px;font-weight:600;color:#111B19;
-  border-bottom:1px solid #F0F3F2;display:flex;align-items:center;gap:8px;
+  border-bottom:1px solid #EEF2F1;display:flex;align-items:center;gap:8px;
 }
 .brand-dot{width:8px;height:8px;border-radius:50%;background:var(--brand);flex-shrink:0}
 .brand-tag{
-  font-size:11px;font-weight:500;color:var(--brand);background:var(--brand-light);
+  font-size:11px;font-weight:600;color:var(--brand);background:var(--brand-light);
   border:1px solid var(--brand-bd);border-radius:5px;padding:1px 6px;margin-left:auto;
 }
-.me{padding:12px 18px;font-size:12px;color:var(--muted);border-bottom:1px solid #F0F3F2}
+.me{padding:12px 18px;font-size:12px;color:var(--muted);border-bottom:1px solid #EEF2F1}
 .me b{color:#111B19;font-weight:600;font-size:13px}
 nav{flex:1;padding:10px;overflow-y:auto;display:flex;flex-direction:column;gap:3px}
 nav a{
@@ -37,26 +37,26 @@ nav a{
   border-radius:8px;color:#3E4D4A;text-decoration:none;font-size:13px;font-weight:500;
   transition:background .12s,color .12s;
 }
-nav a:hover{background:#F3F6F5;color:#111B19}
+nav a:hover{background:#F2F6F5;color:#111B19}
 nav a.on{background:var(--brand-light);color:var(--brand);font-weight:600}
 .nav-badge{
   background:var(--warn-bg);color:var(--warn);border:1px solid #F4DFB6;
   border-radius:999px;padding:0 6px;font-size:11px;font-weight:700;
 }
 .side-foot{
-  border-top:1px solid #F0F3F2;padding:12px 18px;font-size:12.5px;
+  border-top:1px solid #EEF2F1;padding:12px 18px;font-size:12.5px;
   display:flex;flex-direction:column;gap:7px;
 }
 .side-foot a{color:#3E4D4A;text-decoration:none;font-weight:500}
 .side-foot a:hover{color:var(--brand)}
 .side-foot a.logout{color:var(--err)}
 
-main{flex:1;min-width:0;padding:22px 24px 48px;max-width:1420px;width:100%;margin:0 auto}
+main{flex:1;min-width:0;padding:22px 26px 48px;max-width:1440px;width:100%;margin:0 auto}
 .page-hd{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:14px}
 .page-hd h2{font-size:18.5px;font-weight:600;margin:0;color:#111B19}
 .page-hd p{margin:3px 0 0;color:var(--muted);font-size:12.5px}
-#msg{font-size:12.5px;margin:0 0 12px;padding:8px 12px;border-radius:8px;font-weight:500;display:none}
-#msg.show{display:block}
+#msg{font-size:12.5px;margin:0 0 12px;padding:9px 13px;border-radius:8px;font-weight:500;display:none}
+#msg.show{display:flex;align-items:center;justify-content:space-between;gap:10px}
 #msg.ok{background:var(--ok-bg);color:var(--ok);border:1px solid #C7E8D3}
 #msg.err{background:var(--err-bg);color:var(--err);border:1px solid #F4CECB}
 
@@ -64,8 +64,14 @@ main{flex:1;min-width:0;padding:22px 24px 48px;max-width:1420px;width:100%;margi
   background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);
   padding:16px 18px;margin-bottom:16px;box-shadow:var(--shadow);overflow-x:auto;
 }
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:12px;margin-bottom:14px}
-.kpi{border:1px solid var(--border);border-radius:var(--radius);padding:14px 16px;background:#fff;box-shadow:var(--shadow)}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin-bottom:14px}
+.kpi{
+  border:1px solid var(--border);border-top:3px solid var(--brand);border-radius:var(--radius);
+  padding:14px 16px;background:#fff;box-shadow:var(--shadow);
+}
+.kpi.accent-blue{border-top-color:#0F766E}
+.kpi.accent-warn{border-top-color:#D97706}
+.kpi.accent-slate{border-top-color:#335C67}
 .kpi-label{font-size:12px;color:var(--muted);font-weight:500;margin-bottom:6px}
 .kpi-num{font-size:24px;font-weight:600;color:#111B19;line-height:1.15;font-variant-numeric:tabular-nums}
 .kpi-sub{margin-top:8px;font-size:12px;color:var(--muted);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -73,6 +79,7 @@ main{flex:1;min-width:0;padding:22px 24px 48px;max-width:1420px;width:100%;margi
 .health-strip{
   display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#fff;
   border:1px solid var(--border);border-radius:var(--radius);padding:10px 14px;margin-bottom:14px;
+  box-shadow:var(--shadow);
 }
 .health-chip{
   display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;
@@ -81,19 +88,20 @@ main{flex:1;min-width:0;padding:22px 24px 48px;max-width:1420px;width:100%;margi
 .health-chip.bad{background:var(--err-bg);border-color:#F4CECB;color:var(--err)}
 
 table{border-collapse:collapse;width:100%}
-td,th{border-bottom:1px solid #F0F4F3;padding:9px 9px;text-align:left;font-size:12.5px;vertical-align:middle}
-th{color:#586764;font-weight:600;background:#FAFCFB;font-size:12px;white-space:nowrap;border-bottom:1px solid #E8EEEC}
+td,th{border-bottom:1px solid #EEF3F1;padding:10px 9px;text-align:left;font-size:12.5px;vertical-align:middle}
+th{color:#556562;font-weight:600;background:#F9FBFA;font-size:12px;white-space:nowrap;border-bottom:1px solid #E4ECEA}
 tbody tr:last-child td{border-bottom:0}
-tbody tr:hover{background:#F8FBF9}
+tbody tr:hover{background:#F7FBF9}
+.cell-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 
 input,select,button,textarea{
   font:inherit;font-size:12.5px;height:32px;padding:4px 10px;border-radius:7px;
-  border:1px solid #D5DFDC;background:#fff;color:var(--text);
+  border:1px solid #D3DDD9;background:#fff;color:var(--text);
 }
 input[type="checkbox"],input[type="radio"]{height:auto;width:auto;padding:0}
 input[type="file"]{padding:4px 8px;height:auto}
 textarea{height:auto;padding:8px 10px}
-input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand);box-shadow:0 0 0 2.5px rgba(0,107,91,.11)}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand);box-shadow:0 0 0 2.5px rgba(0,107,91,.12)}
 button{cursor:pointer;background:#fff;color:#243330;font-weight:500;transition:all .12s;white-space:nowrap}
 button:hover{border-color:var(--brand);color:var(--brand);background:var(--brand-light)}
 button.primary{background:var(--brand);color:#fff;border-color:var(--brand)}
@@ -115,6 +123,23 @@ button.sm{height:26px;padding:0 9px;font-size:12px;border-radius:6px}
 .tag-ok{background:var(--ok-bg);color:var(--ok);border-color:#C7E8D3}
 
 .toolbar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;align-items:center}
+.audit-filter-grid{
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(160px,1fr));
+  gap:9px;
+  margin-bottom:14px;
+  align-items:end;
+  padding:12px;
+  border-radius:9px;
+  background:#F9FBFA;
+  border:1px solid #E6EEEB;
+}
+.audit-filter-grid label{display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--muted);font-weight:600}
+.audit-filter-grid label input,.audit-filter-grid label select{width:100%;font-weight:400}
+.tgz-dropbar{
+  display:inline-flex;align-items:center;gap:8px;padding:4px 6px 4px 10px;
+  border:1px dashed #B6D3CB;border-radius:8px;background:#F7FBFA;
+}
 .subtabs{display:flex;gap:4px;margin:0 0 14px;border-bottom:1px solid #E6ECEA}
 .subtabs button{
   border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;
@@ -123,12 +148,12 @@ button.sm{height:26px;padding:0 9px;font-size:12px;border-radius:6px}
 .subtabs button.on{color:var(--brand);border-bottom-color:var(--brand);font-weight:600}
 
 .drawer-mask{
-  position:fixed;inset:0;background:rgba(17,27,25,.32);z-index:900;
+  position:fixed;inset:0;background:rgba(17,27,25,.36);z-index:900;
   display:flex;justify-content:flex-end;
 }
 .drawer{
   width:min(760px,94vw);height:100vh;background:#fff;border-left:1px solid var(--border);
-  display:flex;flex-direction:column;box-shadow:-12px 0 36px rgba(0,0,0,.14);
+  display:flex;flex-direction:column;box-shadow:-12px 0 36px rgba(0,0,0,.15);
 }
 .drawer-hd{
   padding:16px 20px;border-bottom:1px solid var(--border);
@@ -142,12 +167,43 @@ button.sm{height:26px;padding:0 9px;font-size:12px;border-radius:6px}
 .traj-item.err{background:var(--err-bg);border-color:#F4CECB}
 .frame-strip{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;margin:12px 0 18px}
 .frame-card{
-  border:1px solid var(--border);border-radius:8px;overflow:hidden;background:#111B19;color:#fff;cursor:zoom-in;
+  border:1px solid var(--border);border-radius:8px;overflow:hidden;background:#111B19;color:#fff;
+  cursor:zoom-in;transition:transform .14s,box-shadow .14s,border-color .14s;
 }
+.frame-card:hover{transform:translateY(-1px);border-color:var(--brand);box-shadow:0 6px 16px rgba(0,107,91,.14)}
 .frame-card img{width:100%;height:126px;object-fit:cover;display:block}
 .frame-card .meta{padding:6px 9px;font-size:11.5px;background:#fff;color:var(--text)}
 .org-tree-box{
-  max-height:240px;overflow-y:auto;border:1px solid var(--border);border-radius:8px;padding:8px 12px;background:#FAFCFB;
+  max-height:220px;overflow-y:auto;border:1px solid var(--border);border-radius:8px;padding:8px 12px;background:#FAFCFB;
+}
+.acl-sec{border:1px solid #E6ECEA;border-radius:9px;padding:11px 13px;background:#FCFDFD}
+.acl-sec.dim{opacity:.52}
+
+.modal-mask{
+  position:fixed;inset:0;background:rgba(17,27,25,.42);z-index:1100;
+  display:flex;align-items:center;justify-content:center;padding:20px;
+}
+.modal-card{
+  width:min(460px,94vw);background:#fff;border-radius:12px;border:1px solid var(--border);
+  padding:20px 22px;box-shadow:0 20px 50px rgba(0,0,0,.22);display:flex;flex-direction:column;gap:12px;
+}
+.token-box{
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;
+  padding:10px 12px;border-radius:8px;background:#F4F7F6;border:1px solid #CFE4DF;
+  word-break:break-all;color:#0F2925;user-select:all;
+}
+.lightbox-mask{
+  position:fixed;inset:0;background:rgba(11,18,17,.84);z-index:1200;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;color:#fff;
+}
+.lightbox-img{
+  max-width:min(1180px,92vw);max-height:74vh;border-radius:8px;border:1px solid rgba(255,255,255,.18);
+  box-shadow:0 24px 64px rgba(0,0,0,.5);background:#000;object-fit:contain;
+}
+.lightbox-bar{
+  margin-top:12px;display:flex;align-items:center;justify-content:space-between;gap:16px;
+  width:min(1180px,92vw);background:rgba(24,34,32,.92);padding:10px 16px;border-radius:10px;
+  border:1px solid rgba(255,255,255,.14);flex-wrap:wrap;
 }
 </style>
 </head>
@@ -179,6 +235,8 @@ button.sm{height:26px;padding:0 9px;font-size:12px;border-radius:6px}
 </main>
 
 <div id="drawer-root"></div>
+<div id="modal-root"></div>
+<div id="lightbox-root"></div>
 
 <script>
 const BASE = location.pathname.startsWith('/services/platform') ? '/services/platform' : '';
@@ -187,23 +245,40 @@ const state = {
   orgs: [],
   companies: [],
   users: [],
+  presets: [],
   usersSub: 'ledger',
   catalogSub: 'items',
   catalogCat: '',
   securitySub: 'egress',
   auditSub: 'sessions',
+  catalogMap: new Map(),
+  reqMap: new Map(),
+  wsMap: new Map(),
+  replayFrames: [],
+  lightboxIdx: -1,
 };
 
 function esc(s) {
   return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
+
+function fmtTime(iso) {
+  const raw = String(iso || '').trim();
+  if (!raw) return '—';
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return raw.slice(0, 19).replace('T', ' ');
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
 function flash(text, ok = true) {
   const el = document.getElementById('msg');
-  el.textContent = text;
+  el.innerHTML = `<span>${esc(text)}</span><button type="button" class="sm" data-action="dismiss-msg" style="height:22px;padding:0 6px">×</button>`;
   el.className = 'show ' + (ok ? 'ok' : 'err');
   clearTimeout(window.__flashT);
-  window.__flashT = setTimeout(() => { el.className = ''; }, 5000);
+  window.__flashT = setTimeout(() => { el.className = ''; }, 6000);
 }
+
 async function api(path, opts = {}) {
   const r = await fetch(BASE + '/api' + path, {
     credentials: 'same-origin',
@@ -214,12 +289,344 @@ async function api(path, opts = {}) {
   return { ok: r.ok, status: r.status, data };
 }
 
+function closeDrawer() {
+  document.getElementById('drawer-root').innerHTML = '';
+}
+window.closeDrawer = closeDrawer;
+
+function closeModal() {
+  document.getElementById('modal-root').innerHTML = '';
+}
+
+function openConfirmModal({ title, desc, danger = false, inputLabel = '', inputDefault = '', confirmText = '确认执行', onConfirm }) {
+  const root = document.getElementById('modal-root');
+  root.innerHTML = `
+    <div class="modal-mask" data-action="modal-mask">
+      <form id="ops-confirm-form" class="modal-card">
+        <div style="font-size:15.5px;font-weight:600;color:#111B19">${esc(title)}</div>
+        ${desc ? `<div style="font-size:13px;color:var(--muted);line-height:1.6">${esc(desc)}</div>` : ''}
+        ${inputLabel ? `
+          <label style="display:flex;flex-direction:column;gap:5px;font-size:12.5px;font-weight:600">
+            <span>${esc(inputLabel)}</span>
+            <input name="modal_input" value="${esc(inputDefault)}" required autofocus>
+          </label>
+        ` : ''}
+        <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:4px">
+          <button type="button" data-action="close-modal">取消</button>
+          <button type="submit" class="${danger ? 'danger' : 'primary'}">${esc(confirmText)}</button>
+        </div>
+      </form>
+    </div>
+  `;
+  document.getElementById('ops-confirm-form').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const val = inputLabel ? String(new FormData(ev.target).get('modal_input') || '').trim() : '';
+    closeModal();
+    await onConfirm(val);
+  };
+}
+
+function openTokenModal(svc) {
+  const root = document.getElementById('modal-root');
+  root.innerHTML = `
+    <div class="modal-mask">
+      <div class="modal-card" style="width:min(510px,94vw)">
+        <div style="font-size:15.5px;font-weight:600;color:var(--brand)">业务应用后端服务注册成功 · 请保存一次性令牌</div>
+        <div style="font-size:12.5px;color:var(--muted);line-height:1.6">
+          服务 <b>${esc(svc.name)}</b>（<code>${esc(svc.url)}</code>）已完成登记。以下平台通道鉴权令牌<b>仅在本次签发时明文展示一次</b>，请立即复制并写入业务场景仓环境变量：
+        </div>
+        <div class="token-box" id="issued-svc-token">${esc(svc.token)}</div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:4px">
+          <button type="button" id="btn-copy-svc-token" class="primary">一键复制令牌</button>
+          <button type="button" data-action="close-modal">我已妥善保存，关闭</button>
+        </div>
+      </div>
+    </div>
+  `;
+  document.getElementById('btn-copy-svc-token').onclick = async (ev) => {
+    try {
+      await navigator.clipboard.writeText(svc.token || '');
+      ev.target.textContent = '✓ 已复制至剪贴板';
+    } catch {
+      flash('请手动选中上方令牌框复制', false);
+    }
+  };
+}
+
+function renderLightbox() {
+  const root = document.getElementById('lightbox-root');
+  const frames = state.replayFrames || [];
+  const idx = state.lightboxIdx;
+  if (idx < 0 || idx >= frames.length) {
+    root.innerHTML = '';
+    return;
+  }
+  const f = frames[idx];
+  const imgUrl = `${BASE}/api/admin/audit/frames/${encodeURIComponent(f.id)}.png`;
+  root.innerHTML = `
+    <div class="lightbox-mask" data-action="lightbox-mask">
+      <img class="lightbox-img" src="${esc(imgUrl)}" alt="受控无头浏览器关键帧">
+      <div class="lightbox-bar">
+        <div style="min-width:0;flex:1">
+          <div style="font-weight:600;font-size:13.5px">
+            步骤 #${esc(f.step || f.id)} · ${esc(f.action_type || '操作')}
+            <span style="font-size:12px;opacity:.75;margin-left:8px">(${idx + 1} / ${frames.length})</span>
+          </div>
+          <div style="font-size:12px;opacity:.82;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+            ${esc(f.step_summary || '')} ${f.target_url ? `· ${esc(f.target_url)}` : ''}
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px">
+          <button type="button" class="sm" data-action="lightbox-prev" ${idx <= 0 ? 'disabled' : ''}>‹ 上一帧</button>
+          <button type="button" class="sm" data-action="lightbox-next" ${idx >= frames.length - 1 ? 'disabled' : ''}>下一帧 ›</button>
+          <a href="${esc(imgUrl)}" target="_blank" rel="noopener" style="color:#8CE0D2;font-size:12px;text-decoration:none;padding:0 6px">原图 ↗</a>
+          <button type="button" class="sm primary" data-action="lightbox-close">关闭 (Esc)</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+document.addEventListener('keydown', (ev) => {
+  if (state.lightboxIdx >= 0) {
+    if (ev.key === 'Escape') { state.lightboxIdx = -1; renderLightbox(); }
+    else if (ev.key === 'ArrowLeft' && state.lightboxIdx > 0) { state.lightboxIdx -= 1; renderLightbox(); }
+    else if (ev.key === 'ArrowRight' && state.lightboxIdx < state.replayFrames.length - 1) { state.lightboxIdx += 1; renderLightbox(); }
+    return;
+  }
+  if (ev.key === 'Escape') {
+    if (document.getElementById('modal-root').innerHTML) closeModal();
+    else if (document.getElementById('drawer-root').innerHTML) closeDrawer();
+  }
+});
+
+/* 全局事件委托：彻底消除内联 onclick 字符串拼接引号注入风险 */
+document.addEventListener('click', (ev) => {
+  const maskTarget = ev.target;
+  if (maskTarget && maskTarget.dataset) {
+    if (maskTarget.dataset.action === 'drawer-mask' && maskTarget === ev.target) { closeDrawer(); return; }
+    if (maskTarget.dataset.action === 'modal-mask' && maskTarget === ev.target) { closeModal(); return; }
+    if (maskTarget.dataset.action === 'lightbox-mask' && maskTarget === ev.target) { state.lightboxIdx = -1; renderLightbox(); return; }
+  }
+  const el = ev.target.closest('[data-action]');
+  if (!el) return;
+  const act = el.dataset.action;
+
+  if (act === 'dismiss-msg') {
+    document.getElementById('msg').className = '';
+  } else if (act === 'close-drawer') {
+    closeDrawer();
+  } else if (act === 'close-modal') {
+    closeModal();
+  } else if (act === 'refresh-overview') {
+    renderOverview();
+  } else if (act === 'goto-review') {
+    state.catalogSub = 'review';
+    if (location.hash === '#catalog') renderCatalog();
+  } else if (act === 'recycle-idle') {
+    openConfirmModal({
+      title: '确认回收超时闲置实例',
+      desc: '系统将停止所有超过闲置配额阈值的员工容器（员工下次访问时自动无损唤醒，数据完全保留）。',
+      confirmText: '确认回收',
+      onConfirm: async () => {
+        const r = await api('/admin/recycle', { method: 'POST', body: '{}' });
+        if (r.ok) { flash(`已回收 ${(r.data.stopped || []).length} 个超时闲置实例`); renderOverview(); }
+        else flash(r.data.error || '回收失败', false);
+      },
+    });
+  } else if (act === 'revoke-svc') {
+    const name = el.dataset.name || '';
+    openConfirmModal({
+      title: `吊销业务服务接入 · ${name}`,
+      desc: `确定吊销服务「${name}」的平台通道令牌吗？吊销后该业务后端将无法再通过平台反向代理或写入审计。`,
+      danger: true,
+      confirmText: '确认吊销',
+      onConfirm: async () => {
+        const r = await api('/admin/services/' + encodeURIComponent(name), { method: 'DELETE' });
+        if (r.ok) { flash(`已吊销服务 ${name}`); renderOverview(); }
+        else flash(r.data.error || '吊销失败', false);
+      },
+    });
+  } else if (act === 'users-sub') {
+    state.usersSub = el.dataset.sub || 'ledger';
+    renderUsers();
+  } else if (act === 'toggle-admin') {
+    const username = el.dataset.username || '';
+    const grant = el.dataset.grant === '1';
+    openConfirmModal({
+      title: `${grant ? '授予' : '撤销'}平台管理员权限`,
+      desc: `确定${grant ? '授予' : '撤销'}账号「${username}」的运营管理台管理员权限吗？`,
+      danger: !grant,
+      confirmText: grant ? '确认授权' : '确认撤销',
+      onConfirm: async () => {
+        const r = await api('/admin/roles', {
+          method: grant ? 'POST' : 'DELETE',
+          body: JSON.stringify({ username, role: 'platform-admin' }),
+        });
+        if (r.ok) { flash(`已${grant ? '授予' : '撤销'} ${username} 平台管理员权限`); renderUsers(); }
+        else flash(r.data.error || '操作失败', false);
+      },
+    });
+  } else if (act === 'stop-inst') {
+    const username = el.dataset.username || '';
+    openConfirmModal({
+      title: `强制停止运行实例 · ${username}`,
+      desc: `确定立即停止员工「${username}」的当前容器实例吗？未完成的对话流将被中断。`,
+      danger: true,
+      confirmText: '强制停止',
+      onConfirm: async () => {
+        const r = await api(`/admin/instances/${encodeURIComponent(username)}/stop`, { method: 'POST', body: '{}' });
+        if (r.ok) { flash(`已停止 ${username} 的运行实例`); renderUsers(); }
+        else flash(r.data.error || '停止实例失败', false);
+      },
+    });
+  } else if (act === 'catalog-sub') {
+    state.catalogSub = el.dataset.sub || 'items';
+    renderCatalog();
+  } else if (act === 'catalog-cat') {
+    state.catalogCat = el.dataset.cat || '';
+    renderCatalog();
+  } else if (act === 'open-acl') {
+    const it = state.catalogMap.get(el.dataset.item || '');
+    if (it) openAclDrawer(it);
+  } else if (act === 'unpublish-item') {
+    const item = el.dataset.item || '';
+    const it = state.catalogMap.get(item);
+    openConfirmModal({
+      title: `下架目录能力 · ${(it && it.title) || item}`,
+      desc: `确定从平台能力目录中下架「${item}」吗？下架后员工实例同步时将不再加载该能力。`,
+      danger: true,
+      confirmText: '确认下架',
+      onConfirm: async () => {
+        const r = await api('/admin/catalog/' + encodeURIComponent(item), { method: 'DELETE' });
+        if (r.ok) { flash(`已下架 ${item}`); renderCatalog(); }
+        else flash(r.data.error || '下架失败', false);
+      },
+    });
+  } else if (act === 'inspect-req') {
+    const reqObj = state.reqMap.get(Number(el.dataset.id));
+    if (reqObj) inspectPayload(reqObj.title, reqObj.payload);
+  } else if (act === 'approve-req') {
+    const id = Number(el.dataset.id);
+    const reqObj = state.reqMap.get(id);
+    openConfirmModal({
+      title: `批准并打包上架 · ${(reqObj && reqObj.title) || '#' + id}`,
+      desc: '确认通过安全审查并自动打包为 .tgz 发布至内网制品源与能力目录吗？',
+      confirmText: '批准上架',
+      onConfirm: async () => {
+        const r = await api(`/admin/publish-requests/${id}/approve`, { method: 'POST', body: '{}' });
+        if (r.ok) { flash('已批准并自动构建 .tgz 发布至内网制品源与能力目录'); renderCatalog(); }
+        else flash(r.data.error || '批准失败', false);
+      },
+    });
+  } else if (act === 'reject-req') {
+    const id = Number(el.dataset.id);
+    const reqObj = state.reqMap.get(id);
+    openConfirmModal({
+      title: `驳回上架申请 · ${(reqObj && reqObj.title) || '#' + id}`,
+      desc: '请填写驳回原因，员工可在「工具箱 → 我的工坊」查看并根据意见修订：',
+      danger: true,
+      inputLabel: '驳回意见',
+      inputDefault: '安全边界或指令规范需补充完善',
+      confirmText: '确认驳回',
+      onConfirm: async (reason) => {
+        const r = await api(`/admin/publish-requests/${id}/reject`, {
+          method: 'POST',
+          body: JSON.stringify({ review_note: reason }),
+        });
+        if (r.ok) { flash('已驳回该上架申请'); renderCatalog(); }
+        else flash(r.data.error || '驳回失败', false);
+      },
+    });
+  } else if (act === 'security-sub') {
+    state.securitySub = el.dataset.sub || 'egress';
+    renderSecurity();
+  } else if (act === 'toggle-wl') {
+    const id = Number(el.dataset.id);
+    const enabled = el.dataset.enabled === '1';
+    api(`/admin/egress-whitelist/${id}`, { method: 'PATCH', body: JSON.stringify({ enabled }) }).then((r) => {
+      if (r.ok) renderSecurity();
+      else flash(r.data.error || '状态更新失败', false);
+    });
+  } else if (act === 'del-wl') {
+    const id = Number(el.dataset.id);
+    const target = el.dataset.target || '';
+    openConfirmModal({
+      title: '移除出站白名单规则',
+      desc: `确定移除放行目标「${target}」吗？移除后受控浏览器与工坊远程 MCP 在 15 秒内立即阻断对该目标的访问。`,
+      danger: true,
+      confirmText: '确认移除',
+      onConfirm: async () => {
+        const r = await api(`/admin/egress-whitelist/${id}`, { method: 'DELETE' });
+        if (r.ok) { flash('已移除白名单规则'); renderSecurity(); }
+        else flash(r.data.error || '移除失败', false);
+      },
+    });
+  } else if (act === 'inspect-ws') {
+    const ws = state.wsMap.get(Number(el.dataset.id));
+    if (ws) inspectPayload(ws.title, ws.spec);
+  } else if (act === 'ban-ws') {
+    const id = Number(el.dataset.id);
+    const ban = el.dataset.ban === '1';
+    const ws = state.wsMap.get(id);
+    if (ban) {
+      openConfirmModal({
+        title: `一键合规封禁 · ${(ws && ws.title) || '#' + id}`,
+        desc: '封禁后员工个人实例将在热同步时自动卸载该自建能力：',
+        danger: true,
+        inputLabel: '合规封禁原因',
+        inputDefault: '存在越权指令或未授权连接倾向',
+        confirmText: '立即封禁',
+        onConfirm: async (reason) => {
+          const r = await api(`/admin/workshop-items/${id}/ban`, {
+            method: 'POST',
+            body: JSON.stringify({ reason: reason || '管理员封禁' }),
+          });
+          if (r.ok) { flash('已封禁该自建能力（用户实例同步时自动卸载）'); renderSecurity(); }
+          else flash(r.data.error || '封禁失败', false);
+        },
+      });
+    } else {
+      api(`/admin/workshop-items/${id}/unban`, { method: 'POST', body: '{"reason":""}' }).then((r) => {
+        if (r.ok) { flash('已解除封禁'); renderSecurity(); }
+        else flash(r.data.error || '解封失败', false);
+      });
+    }
+  } else if (act === 'open-replay') {
+    openSessionReplay(el.dataset.sid || '', el.dataset.actor || '', el.dataset.preset || 'standard');
+  } else if (act === 'open-lightbox') {
+    state.lightboxIdx = Number(el.dataset.idx || 0);
+    renderLightbox();
+  } else if (act === 'lightbox-prev') {
+    if (state.lightboxIdx > 0) { state.lightboxIdx -= 1; renderLightbox(); }
+  } else if (act === 'lightbox-next') {
+    if (state.lightboxIdx < state.replayFrames.length - 1) { state.lightboxIdx += 1; renderLightbox(); }
+  } else if (act === 'lightbox-close') {
+    state.lightboxIdx = -1;
+    renderLightbox();
+  } else if (act === 'del-pool') {
+    const id = el.dataset.id || '';
+    openConfirmModal({
+      title: `移除模型池节点 · ${id}`,
+      desc: `确定从多上游模型池中移除「${id}」吗？`,
+      danger: true,
+      confirmText: '确认移除',
+      onConfirm: async () => {
+        const r = await api('/admin/model-pool/' + encodeURIComponent(id), { method: 'DELETE' });
+        if (r.ok) { flash(`已移除池模型 ${id}`); renderModels(); }
+        else flash(r.data.error || '移除失败', false);
+      },
+    });
+  }
+});
+
 async function boot() {
-  const [meR, pubR, uR, ovR] = await Promise.all([
+  const [meR, pubR, uR, ovR, catR] = await Promise.all([
     api('/whoami'),
     api('/public/config'),
     api('/admin/users'),
     api('/admin/overview'),
+    api('/admin/catalog?category=preset'),
   ]);
   if (pubR.ok && pubR.data.config?.product_name) {
     document.getElementById('brand-name').textContent = pubR.data.config.product_name;
@@ -235,6 +642,9 @@ async function boot() {
     state.users = uR.data.users || [];
     state.orgs = uR.data.orgs || [];
     state.companies = uR.data.companies || [];
+  }
+  if (catR.ok) {
+    state.presets = catR.data.items || [];
   }
   if (ovR.ok) updatePendingBadge(ovR.data.pending_publish_requests || 0);
   window.addEventListener('hashchange', route);
@@ -282,8 +692,8 @@ async function renderOverview() {
         <p>平台底座服务健康墙、在线容器负载、待办能力上架审批与业务应用服务注册</p>
       </div>
       <div style="display:flex;gap:8px">
-        <button id="btn-recycle">一键回收超时闲置实例</button>
-        <button class="primary" onclick="renderOverview()">刷新概览</button>
+        <button type="button" data-action="recycle-idle">一键回收超时闲置实例</button>
+        <button type="button" class="primary" data-action="refresh-overview">刷新概览</button>
       </div>
     </div>
     <div class="cards">
@@ -292,17 +702,17 @@ async function renderOverview() {
         <div class="kpi-num">${d.instances_running} <span class="muted" style="font-size:15px">/ ${d.users_total}</span></div>
         <div class="kpi-sub">今日活跃用户 ${d.users_active_today} 人 · 超时闲置 ${(d.instances_idle||[]).length} 个</div>
       </div>
-      <div class="kpi">
+      <div class="kpi accent-blue">
         <div class="kpi-label">今日智能体会话</div>
         <div class="kpi-num">${d.sessions_today}</div>
-        <div class="kpi-sub"><a href="#audit" style="color:var(--brand)">前往静态合规审计 ›</a></div>
+        <div class="kpi-sub"><a href="#audit" style="color:var(--brand);text-decoration:none;font-weight:500">前往静态合规审计 ›</a></div>
       </div>
-      <div class="kpi">
+      <div class="kpi accent-warn">
         <div class="kpi-label">待审工坊上架申请</div>
         <div class="kpi-num">${d.pending_publish_requests || 0}</div>
-        <div class="kpi-sub"><a href="#catalog" onclick="state.catalogSub='review'" style="color:var(--brand)">前往审批队列 ›</a></div>
+        <div class="kpi-sub"><a href="#catalog" data-action="goto-review" style="color:var(--brand);text-decoration:none;font-weight:500">前往审批队列 ›</a></div>
       </div>
-      <div class="kpi">
+      <div class="kpi accent-slate">
         <div class="kpi-label">能力目录 / 出站白名单</div>
         <div class="kpi-num">${d.catalog_total || 0} <span class="muted" style="font-size:15px">/ ${d.egress_rules_count || 0} 条</span></div>
         <div class="kpi-sub">双网卡出站默认拒绝（Default Deny）生效中</div>
@@ -338,7 +748,7 @@ async function renderOverview() {
               <td><code>${esc(s.url)}</code></td>
               <td><code>${esc(s.healthz)}</code></td>
               <td>${esc(s.created_by)}</td>
-              <td><button class="sm danger" onclick="revokeSvc('${esc(s.name)}')">吊销接入</button></td>
+              <td><div class="cell-actions"><button type="button" class="sm danger" data-action="revoke-svc" data-name="${esc(s.name)}">吊销接入</button></div></td>
             </tr>
           `).join('') : '<tr><td colspan="5" class="muted">当前仅运行平台内核，业务场景仓（如督办）通过 compose 播种或在此注册接入</td></tr>'}
         </tbody>
@@ -348,11 +758,11 @@ async function renderOverview() {
     <div class="panel-card">
       <b style="display:block;margin-bottom:8px">最近管理与平台审计流水</b>
       <table>
-        <thead><tr><th>时间 (UTC)</th><th>操作人</th><th>动作</th><th>目标</th></tr></thead>
+        <thead><tr><th>时间</th><th>操作人</th><th>动作</th><th>目标</th></tr></thead>
         <tbody>
           ${(d.ops_last || []).map(e => `
             <tr>
-              <td class="muted">${esc((e.at||'').slice(0,19).replace('T',' '))}</td>
+              <td class="muted">${esc(fmtTime(e.at))}</td>
               <td>${esc(e.actor)}</td>
               <td><span class="tag tag-neutral">${esc(e.action)}</span></td>
               <td>${esc(e.target)}</td>
@@ -362,11 +772,6 @@ async function renderOverview() {
       </table>
     </div>
   `;
-  document.getElementById('btn-recycle').onclick = async () => {
-    const r = await api('/admin/recycle', { method: 'POST', body: '{}' });
-    if (r.ok) { flash(`已回收 ${(r.data.stopped||[]).length} 个超时闲置实例`); renderOverview(); }
-    else flash(r.data.error || '回收失败', false);
-  };
   document.getElementById('svc-form').onsubmit = async (ev) => {
     ev.preventDefault();
     const fd = new FormData(ev.target);
@@ -375,15 +780,11 @@ async function renderOverview() {
       body: JSON.stringify({ name: fd.get('name'), url: fd.get('url') }),
     });
     if (r.ok) {
-      flash(`服务 ${r.data.service.name} 注册成功，请妥善保存一次性令牌：${r.data.service.token}`);
+      openTokenModal(r.data.service);
       renderOverview();
     } else flash(r.data.error || '注册失败', false);
   };
 }
-window.revokeSvc = async (name) => {
-  const r = await api('/admin/services/' + encodeURIComponent(name), { method: 'DELETE' });
-  if (r.ok) { flash(`已吊销服务 ${name}`); renderOverview(); }
-};
 
 /* ==================== 2. 用户与实例 ==================== */
 async function renderUsers() {
@@ -410,8 +811,8 @@ async function renderUsers() {
       </div>
     </div>
     <div class="subtabs">
-      <button class="${state.usersSub === 'ledger' ? 'on' : ''}" onclick="state.usersSub='ledger';renderUsers()">ISC 人员名录与管理员 (${state.users.length})</button>
-      <button class="${state.usersSub === 'instances' ? 'on' : ''}" onclick="state.usersSub='instances';renderUsers()">在线实例监控与资源配额 (${insts.filter(i=>i.running).length} 在线)</button>
+      <button type="button" class="${state.usersSub === 'ledger' ? 'on' : ''}" data-action="users-sub" data-sub="ledger">ISC 人员名录与管理员 (${state.users.length})</button>
+      <button type="button" class="${state.usersSub === 'instances' ? 'on' : ''}" data-action="users-sub" data-sub="instances">在线实例监控与资源配额 (${insts.filter(i=>i.running).length} 在线)</button>
     </div>
     <div id="users-sub-body"></div>
   `;
@@ -422,7 +823,7 @@ async function renderUsers() {
       <div class="panel-card">
         <div class="toolbar">
           <input id="u-filter" placeholder="搜索账号、真实姓名或部门路径…" style="width:280px">
-          <span class="muted">身份认证源：${esc(uR.data?.idp || '本地认证')} · 最近同步：${esc((uR.data?.idp_sync?.last || '—').slice(0,19))}</span>
+          <span class="muted">身份认证源：${esc(uR.data?.idp || '本地认证')} · 最近同步：${esc(uR.data?.idp_sync?.last ? fmtTime(uR.data.idp_sync.last) : '—')}</span>
         </div>
         <table>
           <thead><tr><th>登录账号</th><th>姓名</th><th>所属单位 / 部门路径</th><th>岗位职务</th><th>实例状态</th><th>平台角色</th><th>操作</th></tr></thead>
@@ -437,16 +838,18 @@ async function renderUsers() {
         const isAdm = (u.roles || []).includes('platform-admin');
         return `
           <tr>
-            <td><b>${esc(u.username)}</b></td>
+            <td><b>${esc(u.username)}</b> ${u.enabled === false ? '<span class="tag tag-err">已停用</span>' : ''}</td>
             <td>${esc(u.real_name || '—')}</td>
             <td>${esc(u.dept || u.company_name || '—')}</td>
             <td>${esc(u.position || u.duty || '—')}</td>
             <td><span class="dot ${u.running ? 'up' : 'down'}"></span>${u.running ? '运行中' : '已休眠'}</td>
             <td>${isAdm ? '<span class="tag">平台管理员</span>' : '<span class="muted">普通员工</span>'}</td>
             <td>
-              ${isAdm
-                ? `<button class="sm danger" onclick="toggleAdmin('${esc(u.username)}', false)">撤销管理员</button>`
-                : `<button class="sm" onclick="toggleAdmin('${esc(u.username)}', true)">设为管理员</button>`}
+              <div class="cell-actions">
+                ${isAdm
+                  ? `<button type="button" class="sm danger" data-action="toggle-admin" data-username="${esc(u.username)}" data-grant="0">撤销管理员</button>`
+                  : `<button type="button" class="sm" data-action="toggle-admin" data-username="${esc(u.username)}" data-grant="1">设为管理员</button>`}
+              </div>
             </td>
           </tr>
         `;
@@ -478,7 +881,7 @@ async function renderUsers() {
                 <td>${i.cpu_pct != null ? i.cpu_pct + '%' : '—'}</td>
                 <td>${i.mem_mb != null ? `${i.mem_mb} / ${i.mem_limit_mb} MB` : '—'}</td>
                 <td>${i.pids ?? '—'}</td>
-                <td>${i.running ? `<button class="sm danger" onclick="stopInst('${esc(i.username)}')">强制停止</button>` : '—'}</td>
+                <td><div class="cell-actions">${i.running ? `<button type="button" class="sm danger" data-action="stop-inst" data-username="${esc(i.username)}">强制停止</button>` : '—'}</div></td>
               </tr>
             `).join('')}
           </tbody>
@@ -503,30 +906,24 @@ async function renderUsers() {
     };
   }
 }
-window.toggleAdmin = async (username, grant) => {
-  const r = await api('/admin/roles', {
-    method: grant ? 'POST' : 'DELETE',
-    body: JSON.stringify({ username, role: 'platform-admin' }),
-  });
-  if (r.ok) { flash(`已${grant ? '授予' : '撤销'} ${username} 平台管理员权限`); renderUsers(); }
-  else flash(r.data.error || '操作失败', false);
-};
-window.stopInst = async (username) => {
-  const r = await api(`/admin/instances/${encodeURIComponent(username)}/stop`, { method: 'POST', body: '{}' });
-  if (r.ok) { flash(`已停止 ${username} 的运行实例`); renderUsers(); }
-};
 
 /* ==================== 3. 能力目录与组织授权 ==================== */
 async function renderCatalog() {
   const seq = ++routeSeq;
   const view = document.getElementById('view');
-  const [catR, reqR] = await Promise.all([
-    api('/admin/catalog' + (state.catalogCat ? `?category=${state.catalogCat}` : '')),
+  const [catR, reqR, allPresetsR] = await Promise.all([
+    api('/admin/catalog' + (state.catalogCat ? `?category=${encodeURIComponent(state.catalogCat)}` : '')),
     api('/admin/publish-requests'),
+    api('/admin/catalog?category=preset'),
   ]);
   if (seq !== routeSeq) return;
   const items = (catR.data && catR.data.items) || [];
   const reqs = (reqR.data && reqR.data.requests) || [];
+  if (allPresetsR.ok) state.presets = allPresetsR.data.items || [];
+
+  state.catalogMap = new Map(items.map(it => [it.item, it]));
+  state.reqMap = new Map(reqs.map(r => [Number(r.id), r]));
+
   const pendingCnt = reqs.filter(r => r.status === 'pending').length;
   updatePendingBadge(pendingCnt);
 
@@ -538,7 +935,7 @@ async function renderCatalog() {
         const found = state.orgs.find(o => o.bizorg_id === oid);
         return found ? found.bizorg_name : oid;
       });
-      return `<span class="tag">组织子树(${names.join('、') || '未选'})</span>`;
+      return `<span class="tag">组织子树(${esc(names.join('、') || '未选')})</span>`;
     }
     return `<span class="tag tag-neutral">指定账号(${(it.usernames||[]).length}人)</span>`;
   };
@@ -551,8 +948,8 @@ async function renderCatalog() {
       </div>
     </div>
     <div class="subtabs">
-      <button class="${state.catalogSub === 'items' ? 'on' : ''}" onclick="state.catalogSub='items';renderCatalog()">能力目录与组织树授权 (${items.length})</button>
-      <button class="${state.catalogSub === 'review' ? 'on' : ''}" onclick="state.catalogSub='review';renderCatalog()">工坊上架审核队列 (${pendingCnt} 待审)</button>
+      <button type="button" class="${state.catalogSub === 'items' ? 'on' : ''}" data-action="catalog-sub" data-sub="items">能力目录与组织树授权 (${items.length})</button>
+      <button type="button" class="${state.catalogSub === 'review' ? 'on' : ''}" data-action="catalog-sub" data-sub="review">工坊上架审核队列 (${pendingCnt} 待审)</button>
     </div>
     <div id="catalog-sub-body"></div>
   `;
@@ -564,12 +961,13 @@ async function renderCatalog() {
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
           <div style="display:flex;gap:6px;flex-wrap:wrap">
             ${[['','全部'],['app','业务应用'],['preset','数字员工'],['skill','技能'],['mcp','MCP 工具']].map(([k,l]) => `
-              <button class="sm ${state.catalogCat === k ? 'primary' : ''}" onclick="state.catalogCat='${k}';renderCatalog()">${l}</button>
+              <button type="button" class="sm ${state.catalogCat === k ? 'primary' : ''}" data-action="catalog-cat" data-cat="${esc(k)}">${esc(l)}</button>
             `).join('')}
           </div>
-          <form id="tgz-upload-form" style="display:flex;align-items:center;gap:8px">
-            <input type="file" name="tgz" accept=".tgz,.tar.gz" required>
-            <button type="submit" class="primary">上传 .tgz 制品上架 / 升级版本</button>
+          <form id="tgz-upload-form" class="tgz-dropbar">
+            <span style="font-size:12px;color:var(--brand);font-weight:600">制品包 (.tgz)：</span>
+            <input type="file" name="tgz" accept=".tgz,.tar.gz" required style="border:0;background:transparent;font-size:12px">
+            <button type="submit" class="sm primary">上传上架 / 升级版本</button>
           </form>
         </div>
         <table>
@@ -583,9 +981,11 @@ async function renderCatalog() {
                 <td>${visSummary(it)}</td>
                 <td>${it.default_enabled ? '<span class="tag tag-ok">默认启用</span>' : '<span class="muted">按需启用</span>'}</td>
                 <td>${it.installed_users || 0}</td>
-                <td style="display:flex;gap:6px">
-                  <button class="sm" onclick='openAclDrawer(${JSON.stringify(it).replace(/'/g,"&#39;")})'>组织授权配置</button>
-                  ${it.source !== 'builtin' ? `<button class="sm danger" onclick="unpublishItem('${esc(it.item)}')">下架</button>` : ''}
+                <td>
+                  <div class="cell-actions">
+                    <button type="button" class="sm" data-action="open-acl" data-item="${esc(it.item)}">组织授权配置</button>
+                    ${it.source !== 'builtin' ? `<button type="button" class="sm danger" data-action="unpublish-item" data-item="${esc(it.item)}">下架</button>` : ''}
+                  </div>
                 </td>
               </tr>
             `).join('')}
@@ -626,11 +1026,13 @@ async function renderCatalog() {
                     : `<span class="tag tag-err">已驳回：${esc(r.review_note)}</span>`}
                 </td>
                 <td>
-                  <button class="sm" onclick='inspectPayload(${JSON.stringify(r).replace(/'/g,"&#39;")})'>审阅内容</button>
-                  ${r.status === 'pending' ? `
-                    <button class="sm primary" onclick="approveReq(${r.id})">批准并打包上架</button>
-                    <button class="sm danger" onclick="rejectReq(${r.id})">驳回</button>
-                  ` : ''}
+                  <div class="cell-actions">
+                    <button type="button" class="sm" data-action="inspect-req" data-id="${r.id}">审阅内容</button>
+                    ${r.status === 'pending' ? `
+                      <button type="button" class="sm primary" data-action="approve-req" data-id="${r.id}">批准并打包上架</button>
+                      <button type="button" class="sm danger" data-action="reject-req" data-id="${r.id}">驳回</button>
+                    ` : ''}
+                  </div>
                 </td>
               </tr>
             `).join('') : '<tr><td colspan="8" class="muted">暂无员工工坊上架审核申请</td></tr>'}
@@ -641,15 +1043,22 @@ async function renderCatalog() {
   }
 }
 
-window.openAclDrawer = (it) => {
+function openAclDrawer(it) {
   const selectedOrgs = new Set(it.org_ids || []);
+  const selectedUsers = new Set(it.usernames || []);
+  const allUserChoices = state.users.slice();
+  const knownNames = new Set(allUserChoices.map(u => u.username));
+  for (const u of selectedUsers) {
+    if (!knownNames.has(u)) allUserChoices.push({ username: u, real_name: u, dept: '历史授权账号' });
+  }
+
   const root = document.getElementById('drawer-root');
   root.innerHTML = `
-    <div class="drawer-mask" onclick="if(event.target===this)closeDrawer()">
-      <div class="drawer" style="width:520px">
+    <div class="drawer-mask" data-action="drawer-mask">
+      <div class="drawer" style="width:540px">
         <div class="drawer-hd">
           <b>组织授权与默认启用配置 · ${esc(it.title)}</b>
-          <button class="sm" onclick="closeDrawer()">关闭</button>
+          <button type="button" class="sm" data-action="close-drawer">关闭</button>
         </div>
         <form id="acl-form" class="drawer-bd" style="display:flex;flex-direction:column;gap:14px">
           <label style="display:flex;flex-direction:column;gap:5px">
@@ -657,10 +1066,10 @@ window.openAclDrawer = (it) => {
             <select name="vis" id="acl-vis">
               <option value="public" ${it.visibility_mode==='public'?'selected':''}>全员公开（所有登录员工可见）</option>
               <option value="orgs" ${it.visibility_mode==='orgs'?'selected':''}>按 ISC 组织树圈选（自动向下继承全部子部门/班组）</option>
-              <option value="users" ${it.visibility_mode==='users'?'selected':''}>按指定账号白名单</option>
+              <option value="users" ${it.visibility_mode==='users'?'selected':''}>按指定人员白名单多选</option>
             </select>
           </label>
-          <div>
+          <div id="acl-orgs-sec" class="acl-sec ${it.visibility_mode === 'orgs' ? '' : 'dim'}">
             <b style="display:block;margin-bottom:6px">勾选授权的 ISC 单位 / 部门（向下继承子树）</b>
             <div class="org-tree-box">
               ${state.orgs.length ? state.orgs.map(o => `
@@ -672,27 +1081,49 @@ window.openAclDrawer = (it) => {
               `).join('') : '<div class="muted">当前尚未同步 ISC 组织树（可通过 SOAP/JSON 接口同步）</div>'}
             </div>
           </div>
-          <label style="display:flex;flex-direction:column;gap:5px">
-            <b>指定账号列表（逗号分隔，仅「指定账号白名单」模式生效）</b>
-            <input name="usernames" value="${esc((it.usernames||[]).join(', '))}" placeholder="如 zhangsan, lisi">
-          </label>
+          <div id="acl-users-sec" class="acl-sec ${it.visibility_mode === 'users' ? '' : 'dim'}">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
+              <b>勾选指定授权人员（无需手敲账号）</b>
+              <input id="acl-user-search" placeholder="搜索姓名、账号或部门…" style="width:195px;height:28px;font-size:12px">
+            </div>
+            <div class="org-tree-box" id="acl-user-list">
+              ${allUserChoices.map(u => `
+                <label class="acl-user-row" data-kw="${esc(`${u.username} ${u.real_name||''} ${u.dept||''}`.toLowerCase())}" style="display:flex;align-items:center;gap:7px;padding:4px 0;cursor:pointer">
+                  <input type="checkbox" name="acl_username" value="${esc(u.username)}" ${selectedUsers.has(u.username)?'checked':''}>
+                  <span><b>${esc(u.real_name || u.username)}</b> (${esc(u.username)})</span>
+                  <span class="muted" style="font-size:11px">${esc(u.dept || u.company_name || '')}</span>
+                </label>
+              `).join('')}
+            </div>
+          </div>
           <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
             <input type="checkbox" name="default_enabled" ${it.default_enabled?'checked':''}>
             <b>对授权范围内的员工默认启用（业务应用自动挂载左侧主栏，数字员工自动出现在新对话顶部）</b>
           </label>
           <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:8px">
-            <button type="button" onclick="closeDrawer()">取消</button>
+            <button type="button" data-action="close-drawer">取消</button>
             <button type="submit" class="primary">保存授权策略</button>
           </div>
         </form>
       </div>
     </div>
   `;
+  const visSel = document.getElementById('acl-vis');
+  visSel.onchange = () => {
+    document.getElementById('acl-orgs-sec').classList.toggle('dim', visSel.value !== 'orgs');
+    document.getElementById('acl-users-sec').classList.toggle('dim', visSel.value !== 'users');
+  };
+  document.getElementById('acl-user-search').oninput = (ev) => {
+    const q = ev.target.value.trim().toLowerCase();
+    document.querySelectorAll('#acl-user-list .acl-user-row').forEach(row => {
+      row.style.display = (!q || (row.dataset.kw || '').includes(q)) ? 'flex' : 'none';
+    });
+  };
   document.getElementById('acl-form').onsubmit = async (ev) => {
     ev.preventDefault();
     const fd = new FormData(ev.target);
     const oids = Array.from(ev.target.querySelectorAll('input[name="org_id"]:checked')).map(el => el.value);
-    const unames = String(fd.get('usernames') || '').split(',').map(s => s.trim()).filter(Boolean);
+    const unames = Array.from(ev.target.querySelectorAll('input[name="acl_username"]:checked')).map(el => el.value);
     const r = await api('/admin/catalog/' + encodeURIComponent(it.item), {
       method: 'PATCH',
       body: JSON.stringify({
@@ -705,42 +1136,23 @@ window.openAclDrawer = (it) => {
     if (r.ok) { closeDrawer(); flash('组织授权策略已实时生效'); renderCatalog(); }
     else flash(r.data.error || '保存失败', false);
   };
-};
-window.closeDrawer = () => { document.getElementById('drawer-root').innerHTML = ''; };
-window.unpublishItem = async (item) => {
-  const r = await api('/admin/catalog/' + encodeURIComponent(item), { method: 'DELETE' });
-  if (r.ok) { flash(`已下架 ${item}`); renderCatalog(); }
-  else flash(r.data.error || '下架失败', false);
-};
-window.inspectPayload = (reqObj) => {
+}
+
+function inspectPayload(title, payload) {
   document.getElementById('drawer-root').innerHTML = `
-    <div class="drawer-mask" onclick="if(event.target===this)closeDrawer()">
+    <div class="drawer-mask" data-action="drawer-mask">
       <div class="drawer">
         <div class="drawer-hd">
-          <b>审阅上架申请内容 · ${esc(reqObj.title)}</b>
-          <button class="sm" onclick="closeDrawer()">关闭</button>
+          <b>合规内容审阅 · ${esc(title)}</b>
+          <button type="button" class="sm" data-action="close-drawer">关闭</button>
         </div>
         <div class="drawer-bd">
-          <pre style="white-space:pre-wrap;word-break:break-word;background:#F7F8FA;padding:14px;border-radius:8px;font-size:12.5px">${esc(JSON.stringify(reqObj.payload, null, 2))}</pre>
+          <pre style="white-space:pre-wrap;word-break:break-word;background:#F7F8FA;border:1px solid #E5EBE9;padding:14px;border-radius:8px;font-size:12.5px">${esc(JSON.stringify(payload, null, 2))}</pre>
         </div>
       </div>
     </div>
   `;
-};
-window.approveReq = async (id) => {
-  const r = await api(`/admin/publish-requests/${id}/approve`, { method: 'POST', body: '{}' });
-  if (r.ok) { flash('已批准并自动构建 .tgz 发布至内网制品源与能力目录'); renderCatalog(); }
-  else flash(r.data.error || '批准失败', false);
-};
-window.rejectReq = async (id) => {
-  const reason = prompt('请输入驳回原因（将反馈给申请人）：', '安全边界或指令规范需补充完善');
-  if (reason === null) return;
-  const r = await api(`/admin/publish-requests/${id}/reject`, {
-    method: 'POST',
-    body: JSON.stringify({ review_note: reason }),
-  });
-  if (r.ok) { flash('已驳回该上架申请'); renderCatalog(); }
-};
+}
 
 /* ==================== 4. 安全与出站白名单 ==================== */
 async function renderSecurity() {
@@ -753,6 +1165,7 @@ async function renderSecurity() {
   if (seq !== routeSeq) return;
   const rules = (wlR.data && wlR.data.rules) || [];
   const wsItems = (wsR.data && wsR.data.items) || [];
+  state.wsMap = new Map(wsItems.map(w => [Number(w.id), w]));
 
   view.innerHTML = `
     <div class="page-hd">
@@ -762,8 +1175,8 @@ async function renderSecurity() {
       </div>
     </div>
     <div class="subtabs">
-      <button class="${state.securitySub === 'egress' ? 'on' : ''}" onclick="state.securitySub='egress';renderSecurity()">容器出站白名单 (${rules.length})</button>
-      <button class="${state.securitySub === 'workshop' ? 'on' : ''}" onclick="state.securitySub='workshop';renderSecurity()">全员自建能力巡检与封禁 (${wsItems.length})</button>
+      <button type="button" class="${state.securitySub === 'egress' ? 'on' : ''}" data-action="security-sub" data-sub="egress">容器出站白名单 (${rules.length})</button>
+      <button type="button" class="${state.securitySub === 'workshop' ? 'on' : ''}" data-action="security-sub" data-sub="workshop">全员自建能力巡检与封禁 (${wsItems.length})</button>
     </div>
     <div id="sec-sub-body"></div>
   `;
@@ -791,10 +1204,12 @@ async function renderSecurity() {
                 <td>${esc(r.protocol.toUpperCase())}</td>
                 <td>${esc(r.description || '—')}</td>
                 <td>${r.enabled ? '<span class="tag tag-ok">生效中</span>' : '<span class="tag tag-neutral">已停用</span>'}</td>
-                <td class="muted">${esc(r.created_by)} · ${esc((r.created_at||'').slice(0,16).replace('T',' '))}</td>
+                <td class="muted">${esc(r.created_by)} · ${esc(fmtTime(r.created_at))}</td>
                 <td>
-                  <button class="sm" onclick="toggleWl(${r.id}, ${!r.enabled})">${r.enabled ? '停用' : '启用'}</button>
-                  <button class="sm danger" onclick="delWl(${r.id})">移除</button>
+                  <div class="cell-actions">
+                    <button type="button" class="sm" data-action="toggle-wl" data-id="${r.id}" data-enabled="${r.enabled ? '0' : '1'}">${r.enabled ? '停用' : '启用'}</button>
+                    <button type="button" class="sm danger" data-action="del-wl" data-id="${r.id}" data-target="${esc(r.target)}">移除</button>
+                  </div>
                 </td>
               </tr>
             `).join('') : '<tr><td colspan="6" class="muted">尚未配置额外内网系统出站白名单（仅平台核心组件互通）</td></tr>'}
@@ -829,12 +1244,14 @@ async function renderSecurity() {
                 <td><span class="tag tag-neutral">${esc(w.category)}</span></td>
                 <td><b>${esc(w.title)}</b><br><code class="muted" style="font-size:11px">${esc(w.slug)}</code></td>
                 <td>${w.status==='banned' ? `<span class="tag tag-err">已封禁：${esc(w.ban_reason)}</span>` : '<span class="tag tag-ok">正常</span>'}</td>
-                <td class="muted">${esc((w.updated_at||'').slice(0,16).replace('T',' '))}</td>
+                <td class="muted">${esc(fmtTime(w.updated_at))}</td>
                 <td>
-                  <button class="sm" onclick='inspectPayload(${JSON.stringify({title:w.title,payload:w.spec}).replace(/'/g,"&#39;")})'>巡检详情</button>
-                  ${w.status === 'banned'
-                    ? `<button class="sm" onclick="banWs(${w.id}, false)">解除封禁</button>`
-                    : `<button class="sm danger" onclick="banWs(${w.id}, true)">一键封禁</button>`}
+                  <div class="cell-actions">
+                    <button type="button" class="sm" data-action="inspect-ws" data-id="${w.id}">巡检详情</button>
+                    ${w.status === 'banned'
+                      ? `<button type="button" class="sm" data-action="ban-ws" data-id="${w.id}" data-ban="0">解除封禁</button>`
+                      : `<button type="button" class="sm danger" data-action="ban-ws" data-id="${w.id}" data-ban="1">一键封禁</button>`}
+                  </div>
                 </td>
               </tr>
             `).join('') : '<tr><td colspan="6" class="muted">全平台暂无员工个人工坊自建条目</td></tr>'}
@@ -844,27 +1261,26 @@ async function renderSecurity() {
     `;
   }
 }
-window.toggleWl = async (id, enabled) => {
-  const r = await api(`/admin/egress-whitelist/${id}`, { method: 'PATCH', body: JSON.stringify({ enabled }) });
-  if (r.ok) renderSecurity();
-};
-window.delWl = async (id) => {
-  const r = await api(`/admin/egress-whitelist/${id}`, { method: 'DELETE' });
-  if (r.ok) { flash('已移除白名单规则'); renderSecurity(); }
-};
-window.banWs = async (id, ban) => {
-  const reason = ban ? (prompt('请输入合规封禁原因：', '存在越权指令或未授权连接倾向') || '管理员封禁') : '';
-  const r = await api(`/admin/workshop-items/${id}/${ban ? 'ban' : 'unban'}`, {
-    method: 'POST',
-    body: JSON.stringify({ reason }),
-  });
-  if (r.ok) { flash(ban ? '已封禁该自建能力（用户实例同步时自动卸载）' : '已解除封禁'); renderSecurity(); }
-};
 
 /* ==================== 5. 静态合规审计中心 ==================== */
 async function renderAudit() {
   const seq = ++routeSeq;
   const view = document.getElementById('view');
+  if (!state.presets.length) {
+    const pR = await api('/admin/catalog?category=preset');
+    if (pR.ok) state.presets = pR.data.items || [];
+  }
+  if (seq !== routeSeq) return;
+
+  const presetOptions = [
+    { id: 'standard', label: '通用助手 (standard)' },
+    ...state.presets.map(it => {
+      const sp = (it.spec && it.spec.preset) ? it.spec.preset : (it.spec || {});
+      const pid = sp.presetId || it.item;
+      return { id: pid, label: `${it.title} (${pid})` };
+    }),
+  ];
+
   view.innerHTML = `
     <div class="page-hd">
       <div>
@@ -872,47 +1288,87 @@ async function renderAudit() {
         <p>按 ISC 组织部门、人员、数字员工、资料库读写、受控浏览器关键帧与时间段开展事后静态合规核查（零实时盯屏）</p>
       </div>
       <div>
-        <button id="btn-export-csv">导出当前筛选 CSV</button>
+        <button type="button" id="btn-export-csv">导出当前筛选 CSV</button>
       </div>
     </div>
     <div class="panel-card">
-      <form id="audit-filter-form" class="toolbar">
-        <select name="org_id" style="width:190px">
-          <option value="">全部 ISC 单位/部门</option>
-          ${state.orgs.map(o => `<option value="${esc(o.bizorg_id)}">${esc(o.path || o.bizorg_name)}</option>`).join('')}
-        </select>
-        <input name="actor" placeholder="员工账号" style="width:120px">
-        <input name="preset_id" placeholder="数字员工ID (如 doc-writer)" style="width:175px">
-        <select name="tool_filter" style="width:155px">
-          <option value="">全部行为维度</option>
-          <option value="library">企业资料库读写</option>
-          <option value="playwright">受控网页自动化</option>
-          <option value="custom">员工自建能力</option>
-        </select>
-        <input name="since" type="date" title="起始日期">
-        <input name="until" type="date" title="截止日期">
-        <input name="q" placeholder="关键词检索…" style="width:160px">
-        <button type="submit" class="primary">静态检索</button>
+      <form id="audit-filter-form" class="audit-filter-grid">
+        <label>
+          <span>ISC 单位 / 部门子树</span>
+          <select name="org_id">
+            <option value="">全部单位与部门</option>
+            ${state.orgs.map(o => `<option value="${esc(o.bizorg_id)}">${esc(o.path || o.bizorg_name)}</option>`).join('')}
+          </select>
+        </label>
+        <label>
+          <span>员工账号</span>
+          <select name="actor">
+            <option value="">全部人员</option>
+            ${state.users.map(u => `<option value="${esc(u.username)}">${esc(u.real_name || u.username)} (${esc(u.username)})${u.enabled===false?' [已停用]':''}</option>`).join('')}
+          </select>
+        </label>
+        <label>
+          <span>绑定数字员工身份</span>
+          <select name="preset_id">
+            <option value="">全部数字员工</option>
+            ${presetOptions.map(p => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join('')}
+          </select>
+        </label>
+        <label>
+          <span>专项行为维度</span>
+          <select name="tool_filter">
+            <option value="">全部行为维度</option>
+            <option value="library">企业资料库读写</option>
+            <option value="playwright">受控网页自动化</option>
+            <option value="custom">员工自建能力</option>
+          </select>
+        </label>
+        <label>
+          <span>起始日期</span>
+          <input name="since" type="date">
+        </label>
+        <label>
+          <span>截止日期</span>
+          <input name="until" type="date">
+        </label>
+        <label>
+          <span>内容关键词</span>
+          <input name="q" placeholder="搜索提问、文档或目标…">
+        </label>
+        <div style="display:flex;gap:6px">
+          <button type="submit" class="primary" style="flex:1">静态检索</button>
+          <button type="reset" id="btn-audit-reset">重置</button>
+        </div>
       </form>
       <div class="subtabs">
-        <button type="button" id="tab-aud-sess" class="on">会话级同构轨迹与截图回放</button>
-        <button type="button" id="tab-aud-ev">原子动作审计流水</button>
+        <button type="button" id="tab-aud-sess" class="${state.auditSub === 'sessions' ? 'on' : ''}">会话级同构轨迹与截图回放</button>
+        <button type="button" id="tab-aud-ev" class="${state.auditSub === 'events' ? 'on' : ''}">原子动作审计流水</button>
       </div>
       <div id="audit-results">加载中…</div>
     </div>
   `;
 
+  /* 按浏览器本地时区精确换算起止边界为 UTC ISO 字符串，消除东八区跨日截断偏差 */
   const buildParams = () => {
     const fd = new FormData(document.getElementById('audit-filter-form'));
     const p = new URLSearchParams();
     for (const [k, v] of fd.entries()) {
       const s = String(v || '').trim();
       if (!s) continue;
-      if (k === 'until') p.set(k, s + 'T23:59:59Z');
-      else p.set(k, s);
+      if (k === 'since') {
+        const dt = new Date(s + 'T00:00:00');
+        p.set(k, Number.isNaN(dt.getTime()) ? s : dt.toISOString());
+      } else if (k === 'until') {
+        const dt = new Date(s + 'T23:59:59.999');
+        p.set(k, Number.isNaN(dt.getTime()) ? s + 'T23:59:59Z' : dt.toISOString());
+      } else {
+        p.set(k, s);
+      }
     }
     return p;
   };
+
+  const presetLabelMap = Object.fromEntries(presetOptions.map(p => [p.id, p.label.split(' (')[0]]));
 
   const runQuery = async () => {
     const p = buildParams();
@@ -923,19 +1379,22 @@ async function renderAudit() {
       const sessions = (r.data && r.data.sessions) || [];
       box.innerHTML = `
         <table>
-          <thead><tr><th>最近活跃 (UTC)</th><th>员工账号</th><th>绑定数字员工</th><th>首轮提问标题</th><th>轮次 / 工具 / 关键帧截图</th><th>Token</th><th>操作</th></tr></thead>
+          <thead><tr><th>最近活跃</th><th>员工账号</th><th>绑定数字员工</th><th>首轮提问标题</th><th>轮次 / 工具 / 关键帧截图</th><th>Token</th><th>操作</th></tr></thead>
           <tbody>
-            ${sessions.length ? sessions.map(s => `
-              <tr>
-                <td class="muted">${esc((s.last_at||'').slice(0,19).replace('T',' '))}</td>
-                <td><b>${esc(s.actor)}</b></td>
-                <td><span class="tag">${esc(s.preset_id || 'standard')}</span></td>
-                <td>${esc(s.title || s.session_id)}</td>
-                <td>${s.max_turn} 轮 · ${s.tool_count} 次工具 · <b>${s.frame_count || 0}</b> 帧截图</td>
-                <td>${s.tokens || 0}</td>
-                <td><button class="sm primary" onclick="openSessionReplay('${esc(s.session_id)}', '${esc(s.actor)}', '${esc(s.preset_id||'standard')}')">回放轨迹与截图</button></td>
-              </tr>
-            `).join('') : '<tr><td colspan="7" class="muted">当前检索条件下无会话记录</td></tr>'}
+            ${sessions.length ? sessions.map(s => {
+              const pid = s.preset_id || 'standard';
+              return `
+                <tr>
+                  <td class="muted">${esc(fmtTime(s.last_at))}</td>
+                  <td><b>${esc(s.actor)}</b></td>
+                  <td><span class="tag">${esc(presetLabelMap[pid] || pid)}</span></td>
+                  <td>${esc(s.title || s.session_id)}</td>
+                  <td>${s.max_turn} 轮 · ${s.tool_count} 次工具 · <b>${s.frame_count || 0}</b> 帧截图</td>
+                  <td>${s.tokens || 0}</td>
+                  <td><div class="cell-actions"><button type="button" class="sm primary" data-action="open-replay" data-sid="${esc(s.session_id)}" data-actor="${esc(s.actor)}" data-preset="${esc(pid)}">回放轨迹与截图</button></div></td>
+                </tr>
+              `;
+            }).join('') : '<tr><td colspan="7" class="muted">当前检索条件下无会话记录</td></tr>'}
           </tbody>
         </table>
       `;
@@ -946,13 +1405,13 @@ async function renderAudit() {
       const events = (r.data && r.data.events) || [];
       box.innerHTML = `
         <table>
-          <thead><tr><th>时间 (UTC)</th><th>账号</th><th>数字员工</th><th>动作</th><th>目标</th><th>工具</th><th>耗时</th></tr></thead>
+          <thead><tr><th>时间</th><th>账号</th><th>数字员工</th><th>动作</th><th>目标</th><th>工具</th><th>耗时</th></tr></thead>
           <tbody>
             ${events.length ? events.map(e => `
               <tr>
-                <td class="muted">${esc((e.at||'').slice(0,19).replace('T',' '))}</td>
+                <td class="muted">${esc(fmtTime(e.at))}</td>
                 <td><b>${esc(e.actor)}</b></td>
-                <td>${e.preset_id ? `<span class="tag tag-neutral">${esc(e.preset_id)}</span>` : '—'}</td>
+                <td>${e.preset_id ? `<span class="tag tag-neutral">${esc(presetLabelMap[e.preset_id] || e.preset_id)}</span>` : '—'}</td>
                 <td><span class="tag ${e.is_error?'tag-err':'tag-neutral'}">${esc(e.action)}</span></td>
                 <td>${esc((e.target||'').slice(0,90))}</td>
                 <td><code>${esc(e.tool_name || '—')}</code></td>
@@ -966,6 +1425,9 @@ async function renderAudit() {
   };
 
   document.getElementById('audit-filter-form').onsubmit = (e) => { e.preventDefault(); runQuery(); };
+  document.getElementById('btn-audit-reset').onclick = () => {
+    setTimeout(runQuery, 0);
+  };
   document.getElementById('tab-aud-sess').onclick = () => {
     state.auditSub = 'sessions';
     document.getElementById('tab-aud-sess').classList.add('on');
@@ -985,32 +1447,33 @@ async function renderAudit() {
   runQuery();
 }
 
-window.openSessionReplay = async (sid, actor, presetId) => {
+async function openSessionReplay(sid, actor, presetId) {
   const [evR, frR] = await Promise.all([
     api(`/admin/audit?session_id=${encodeURIComponent(sid)}&order=asc&limit=500`),
     api(`/admin/audit/sessions/${encodeURIComponent(sid)}/frames?include_image=0`),
   ]);
   const events = (evR.data && evR.data.events) || [];
   const frames = (frR.data && frR.data.frames) || [];
+  state.replayFrames = frames;
 
   document.getElementById('drawer-root').innerHTML = `
-    <div class="drawer-mask" onclick="if(event.target===this)closeDrawer()">
+    <div class="drawer-mask" data-action="drawer-mask">
       <div class="drawer">
         <div class="drawer-hd">
           <div>
             <b>会话合规回放 · ${esc(actor)}</b>
             <span class="tag" style="margin-left:8px">数字员工：${esc(presetId)}</span>
           </div>
-          <button class="sm" onclick="closeDrawer()">关闭</button>
+          <button type="button" class="sm" data-action="close-drawer">关闭</button>
         </div>
         <div class="drawer-bd">
           ${frames.length ? `
-            <b style="display:block;margin-bottom:6px">受控无头浏览器逐帧红框高亮截图连环画（共 ${frames.length} 帧）</b>
+            <b style="display:block;margin-bottom:6px">受控无头浏览器逐帧红框高亮截图连环画（共 ${frames.length} 帧 · 点击卡片灯箱放大检视）</b>
             <div class="frame-strip">
-              ${frames.map(f => `
-                <div class="frame-card" onclick="window.open('${BASE}/api/admin/audit/frames/${f.id}.png','_blank')">
-                  <img src="${BASE}/api/admin/audit/frames/${f.id}.png" alt="关键帧">
-                  <div class="meta"><b>#${f.step || f.id} ${esc(f.action_type)}</b><br><span class="muted">${esc(f.step_summary || f.target_url)}</span></div>
+              ${frames.map((f, idx) => `
+                <div class="frame-card" data-action="open-lightbox" data-idx="${idx}">
+                  <img src="${BASE}/api/admin/audit/frames/${encodeURIComponent(f.id)}.png" alt="关键帧">
+                  <div class="meta"><b>#${esc(f.step || f.id)} ${esc(f.action_type)}</b><br><span class="muted">${esc(f.step_summary || f.target_url)}</span></div>
                 </div>
               `).join('')}
             </div>
@@ -1023,7 +1486,7 @@ window.openSessionReplay = async (sid, actor, presetId) => {
               <div class="traj-item ${cls}">
                 <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px">
                   <b>${esc(ev.action)} ${ev.tool_name ? `· <code>${esc(ev.tool_name)}</code>` : ''}</b>
-                  <span class="muted">Turn ${ev.turn ?? '—'} · ${esc((ev.at||'').slice(11,19))}</span>
+                  <span class="muted">Turn ${ev.turn ?? '—'} · ${esc(fmtTime(ev.at))}</span>
                 </div>
                 ${d.user_text ? `<div style="white-space:pre-wrap">${esc(d.user_text)}</div>` : ''}
                 ${d.thinking ? `<details style="margin:4px 0"><summary class="muted" style="cursor:pointer">展开模型推理摘要</summary><div style="white-space:pre-wrap;font-size:12px;color:#4A5956">${esc(d.thinking)}</div></details>` : ''}
@@ -1038,7 +1501,7 @@ window.openSessionReplay = async (sid, actor, presetId) => {
       </div>
     </div>
   `;
-};
+}
 
 /* ==================== 6. 唯一模型网关配置 ==================== */
 async function renderModels() {
@@ -1106,7 +1569,7 @@ async function renderModels() {
               <td><code>${esc(p.upstream)}</code></td>
               <td class="muted">${esc(p.base_url || '默认环境变量上游')}</td>
               <td>${p.source === 'env' ? '<span class="tag tag-neutral">部署基底</span>' : '<span class="tag">运营台添加</span>'}</td>
-              <td>${p.source !== 'env' ? `<button class="sm danger" onclick="delPool('${esc(p.id)}')">移除</button>` : '—'}</td>
+              <td><div class="cell-actions">${p.source !== 'env' ? `<button type="button" class="sm danger" data-action="del-pool" data-id="${esc(p.id)}">移除</button>` : '—'}</div></td>
             </tr>
           `).join('')}
         </tbody>
@@ -1120,7 +1583,7 @@ async function renderModels() {
         <tbody>
           ${(usage.recent || []).slice().reverse().slice(0, 15).map(r => `
             <tr>
-              <td class="muted">${esc(String(r.at||'').slice(0,19))}</td>
+              <td class="muted">${esc(fmtTime(r.at))}</td>
               <td>${esc(r.user)}</td>
               <td><code>${esc(r.model)}</code></td>
               <td>${r.tokens}</td>
@@ -1170,11 +1633,6 @@ async function renderModels() {
     else flash(r.data.error || '添加失败', false);
   };
 }
-window.delPool = async (id) => {
-  const r = await api('/admin/model-pool/' + encodeURIComponent(id), { method: 'DELETE' });
-  if (r.ok) { flash(`已移除池模型 ${id}`); renderModels(); }
-  else flash(r.data.error || '移除失败', false);
-};
 
 boot();
 </script>

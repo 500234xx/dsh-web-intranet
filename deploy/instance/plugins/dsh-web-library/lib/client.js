@@ -27,8 +27,8 @@ window.__ModuleLoader__.load({
     font-size: 13.5px;
 }
 .dsh-lib-rail {
-    background: var(--dsw-alias-bg-layer-1, #F7F8FA);
-    border-right: 1px solid var(--dsw-alias-border-l3, #E6ECEA);
+    background: var(--dsw-alias-bg-layer-1, rgba(0, 107, 91, 0.025));
+    border-right: 1px solid var(--dsw-alias-border-l3, rgba(120, 135, 131, 0.20));
     padding: 16px 12px;
     display: flex;
     flex-direction: column;
@@ -61,10 +61,10 @@ window.__ModuleLoader__.load({
     right: 0;
     z-index: 40;
     background: var(--dsw-alias-bg-layer-2, #FFFFFF);
-    border: 1px solid var(--dsw-alias-border-l2, #D5DFDC);
+    border: 1px solid var(--dsw-alias-border-l2, rgba(120, 135, 131, 0.28));
     border-radius: 10px;
     padding: 5px;
-    box-shadow: 0 10px 28px rgba(17, 27, 25, 0.14);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.18);
 }
 .dsh-lib-new-item {
     width: 100%;
@@ -79,7 +79,7 @@ window.__ModuleLoader__.load({
     font-family: inherit;
 }
 .dsh-lib-new-item:hover {
-    background: rgba(0, 107, 91, 0.08);
+    background: rgba(0, 107, 91, 0.10);
     color: #006B5B;
 }
 .dsh-lib-sec-label {
@@ -112,12 +112,12 @@ window.__ModuleLoader__.load({
     margin-bottom: 2px;
 }
 .dsh-lib-nav-btn:hover {
-    background: var(--dsw-alias-interactive-bg-hover, rgba(0, 0, 0, 0.04));
+    background: var(--dsw-alias-interactive-bg-hover, rgba(0, 107, 91, 0.06));
     color: var(--dsw-alias-label-primary, #111B19);
 }
 .dsh-lib-nav-btn.on {
-    background: rgba(0, 107, 91, 0.09);
-    color: #006B5B;
+    background: rgba(0, 107, 91, 0.11);
+    color: #008773;
     font-weight: 600;
 }
 .dsh-lib-main {
@@ -133,7 +133,7 @@ window.__ModuleLoader__.load({
     justify-content: space-between;
     gap: 12px;
     padding: 14px 24px;
-    border-bottom: 1px solid var(--dsw-alias-border-l3, #E6ECEA);
+    border-bottom: 1px solid var(--dsw-alias-border-l3, rgba(120, 135, 131, 0.20));
     flex-wrap: wrap;
 }
 .dsh-lib-body {
@@ -145,8 +145,8 @@ window.__ModuleLoader__.load({
     height: 30px;
     padding: 0 12px;
     border-radius: 7px;
-    border: 1px solid var(--dsw-alias-border-l2, #D5DFDC);
-    background: var(--dsw-alias-bg-layer-2, #FFFFFF);
+    border: 1px solid var(--dsw-alias-border-l2, rgba(120, 135, 131, 0.28));
+    background: var(--dsw-alias-bg-layer-2, rgba(255, 255, 255, 0.04));
     color: var(--dsw-alias-label-primary, #243330);
     font-size: 12.5px;
     font-weight: 500;
@@ -157,23 +157,50 @@ window.__ModuleLoader__.load({
     gap: 5px;
     flex-shrink: 0;
     white-space: nowrap;
+    transition: border-color .14s, color .14s;
 }
 .dsh-lib-btn:hover { border-color: #006B5B; color: #006B5B; }
 .dsh-lib-btn.pri { background: #006B5B; border-color: #006B5B; color: #FFFFFF; }
 .dsh-lib-btn.pri:hover { color: #FFFFFF; opacity: .92; }
-.dsh-lib-btn.danger { border-color: rgba(220,38,38,.3); color: #DC2626; }
+.dsh-lib-btn.danger { border-color: rgba(220,38,38,.34); color: #DC2626; }
+.dsh-lib-btn.danger:hover { border-color: #DC2626; background: rgba(220,38,38,.08); }
+.dsh-lib-inp {
+    height: 32px;
+    padding: 0 11px;
+    border-radius: 8px;
+    border: 1px solid var(--dsw-alias-border-l2, rgba(120, 135, 131, 0.30));
+    background: var(--dsw-alias-bg-layer-1, transparent);
+    color: var(--dsw-alias-label-primary, #111B19);
+    font-size: 13px;
+    font-family: inherit;
+    box-sizing: border-box;
+}
+.dsh-lib-inp:focus {
+    outline: none;
+    border-color: #006B5B;
+    box-shadow: 0 0 0 2px rgba(0, 107, 91, 0.14);
+}
+.dsh-lib-list-head,
 .dsh-lib-row {
     display: grid;
-    grid-template-columns: minmax(220px, 2fr) 150px 80px 145px 120px;
+    grid-template-columns: minmax(180px, 1fr) minmax(100px, 140px) 84px 136px auto;
     align-items: center;
     gap: 12px;
+}
+.dsh-lib-list-head {
+    padding: 6px 12px;
+    font-size: 12px;
+    color: var(--dsw-alias-label-tertiary, #788783);
+    border-bottom: 1px solid var(--dsw-alias-border-l3, rgba(120, 135, 131, 0.22));
+}
+.dsh-lib-row {
     padding: 10px 12px;
-    border-bottom: 0.5px solid var(--dsw-alias-border-l3, #EAEFED);
+    border-bottom: 0.5px solid var(--dsw-alias-border-l3, rgba(120, 135, 131, 0.16));
     border-radius: 8px;
     cursor: pointer;
 }
 .dsh-lib-row:hover {
-    background: var(--dsw-alias-interactive-bg-hover, rgba(0, 0, 0, 0.035));
+    background: var(--dsw-alias-interactive-bg-hover, rgba(0, 107, 91, 0.05));
 }
 .dsh-lib-ext {
     display: inline-flex;
@@ -194,8 +221,25 @@ window.__ModuleLoader__.load({
     font-size: 13px;
 }
 .dsh-lib-grid-table th, .dsh-lib-grid-table td {
-    border: 1px solid var(--dsw-alias-border-l2, #D5DFDC);
+    border: 1px solid var(--dsw-alias-border-l2, rgba(120, 135, 131, 0.28));
     padding: 0;
+}
+.dsh-lib-grid-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--dsw-alias-bg-layer-2, #F4F7F6);
+    font-weight: 600;
+}
+.dsh-lib-grid-table .row-idx {
+    width: 38px;
+    min-width: 38px;
+    text-align: center;
+    font-size: 11.5px;
+    color: var(--dsw-alias-label-tertiary, #788783);
+    background: var(--dsw-alias-bg-layer-1, rgba(0, 107, 91, 0.03));
+    padding: 6px 4px;
+    user-select: none;
 }
 .dsh-lib-grid-table input {
     width: 100%;
@@ -206,9 +250,13 @@ window.__ModuleLoader__.load({
     color: inherit;
     outline: none;
     box-sizing: border-box;
+    font-family: inherit;
+}
+.dsh-lib-grid-table thead input {
+    font-weight: 600;
 }
 .dsh-lib-grid-table input:focus {
-    background: rgba(0, 107, 91, 0.06);
+    background: rgba(0, 107, 91, 0.08);
 }
 `;
 
@@ -260,19 +308,61 @@ window.__ModuleLoader__.load({
         }
 
         function extStyle(ext, isFolder) {
-            if (isFolder) return { label: '目录', bg: 'rgba(0,107,91,0.12)', fg: '#006B5B' };
+            if (isFolder) return { label: '目录', bg: 'rgba(0,107,91,0.14)', fg: '#008773' };
             const e = String(ext || '').replace(/^\./, '').toUpperCase() || 'FILE';
-            if (e === 'DOCX') return { label: 'DOCX', bg: 'rgba(37,99,235,0.12)', fg: '#1D4ED8' };
-            if (e === 'PPTX') return { label: 'PPTX', bg: 'rgba(217,119,6,0.14)', fg: '#B45309' };
-            if (e === 'XLSX' || e === 'CSV') return { label: e, bg: 'rgba(5,150,105,0.13)', fg: '#047857' };
-            if (e === 'PDF') return { label: 'PDF', bg: 'rgba(220,38,38,0.12)', fg: '#B91C1C' };
-            return { label: e, bg: 'rgba(0,0,0,0.06)', fg: '#3A4946' };
+            if (e === 'DOCX') return { label: 'DOCX', bg: 'rgba(37,99,235,0.14)', fg: '#3B82F6' };
+            if (e === 'PPTX') return { label: 'PPTX', bg: 'rgba(217,119,6,0.16)', fg: '#D97706' };
+            if (e === 'XLSX' || e === 'CSV') return { label: e, bg: 'rgba(5,150,105,0.15)', fg: '#059669' };
+            if (e === 'PDF') return { label: 'PDF', bg: 'rgba(220,38,38,0.14)', fg: '#EF4444' };
+            return { label: e, bg: 'rgba(120,135,131,0.16)', fg: 'var(--dsw-alias-label-secondary, #4A5956)' };
         }
 
+        // RFC-4180 标准 CSV 解析器（完整支持双引号内嵌逗号、转义双引号 "" 与多行单元格）
         function parseCsvGrid(raw) {
-            const lines = String(raw || '').split(/\r?\n/).filter((l, idx, arr) => l.length > 0 || idx < arr.length - 1);
-            if (!lines.length) return [['列 1', '列 2', '列 3'], ['', '', '']];
-            return lines.map((line) => line.split(',').map((c) => c.replace(/^"|"$/g, '').replace(/""/g, '"')));
+            const src = String(raw || '');
+            if (!src.trim()) return [['列 1', '列 2', '列 3'], ['', '', '']];
+            const rows = [];
+            let curRow = [];
+            let curCell = '';
+            let inQuotes = false;
+            for (let i = 0; i < src.length; i += 1) {
+                const ch = src[i];
+                if (inQuotes) {
+                    if (ch === '"') {
+                        if (src[i + 1] === '"') {
+                            curCell += '"';
+                            i += 1;
+                        } else {
+                            inQuotes = false;
+                        }
+                    } else {
+                        curCell += ch;
+                    }
+                } else if (ch === '"') {
+                    inQuotes = true;
+                } else if (ch === ',') {
+                    curRow.push(curCell);
+                    curCell = '';
+                } else if (ch === '\r') {
+                    if (src[i + 1] === '\n') i += 1;
+                    curRow.push(curCell);
+                    rows.push(curRow);
+                    curRow = [];
+                    curCell = '';
+                } else if (ch === '\n') {
+                    curRow.push(curCell);
+                    rows.push(curRow);
+                    curRow = [];
+                    curCell = '';
+                } else {
+                    curCell += ch;
+                }
+            }
+            if (curCell.length > 0 || curRow.length > 0) {
+                curRow.push(curCell);
+                rows.push(curRow);
+            }
+            return rows.length ? rows : [['列 1', '列 2', '列 3'], ['', '', '']];
         }
 
         function serializeCsvGrid(grid) {
@@ -281,7 +371,7 @@ window.__ModuleLoader__.load({
                     row
                         .map((cell) => {
                             const s = String(cell ?? '');
-                            return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+                            return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
                         })
                         .join(','),
                 )
@@ -291,6 +381,8 @@ window.__ModuleLoader__.load({
         function CsvTableEditor({ text, canEdit, onChange }) {
             const grid = React.useMemo(() => parseCsvGrid(text), [text]);
             const colCount = Math.max(1, ...grid.map((r) => r.length));
+            const headRow = grid[0] || ['列 1'];
+            const bodyRows = grid.length > 1 ? grid.slice(1) : [];
 
             const updateCell = (rIdx, cIdx, val) => {
                 const next = grid.map((r) => {
@@ -322,47 +414,76 @@ window.__ModuleLoader__.load({
                 children: [
                     canEdit &&
                         jsxs('div', {
-                            style: { display: 'flex', gap: 8 },
+                            style: { display: 'flex', gap: 8, alignItems: 'center' },
                             children: [
                                 jsx('button', { type: 'button', className: 'dsh-lib-btn', onClick: addRow, children: '+ 新增行' }),
                                 jsx('button', { type: 'button', className: 'dsh-lib-btn', onClick: addCol, children: '+ 新增列' }),
+                                jsx('span', {
+                                    style: { fontSize: 12, color: 'var(--dsw-alias-label-tertiary, #788783)' },
+                                    children: `共 ${bodyRows.length} 行数据 · ${colCount} 列`,
+                                }),
                             ],
                         }),
                     jsx('div', {
-                        style: { overflowX: 'auto', borderRadius: 8 },
-                        children: jsx('table', {
+                        style: { overflow: 'auto', maxHeight: '64vh', borderRadius: 8 },
+                        children: jsxs('table', {
                             className: 'dsh-lib-grid-table',
-                            children: jsx('tbody', {
-                                children: grid.map((row, rIdx) =>
-                                    jsx(
-                                        'tr',
-                                        {
-                                            style: rIdx === 0 ? { background: 'var(--dsw-alias-bg-layer-1, #F4F7F6)', fontWeight: 600 } : undefined,
-                                            children: Array.from({ length: colCount }).map((_, cIdx) =>
+                            children: [
+                                jsx('thead', {
+                                    children: jsxs('tr', {
+                                        children: [
+                                            jsx('th', { className: 'row-idx', children: '#' }),
+                                            Array.from({ length: colCount }).map((_, cIdx) =>
                                                 jsx(
-                                                    'td',
+                                                    'th',
                                                     {
                                                         children: jsx('input', {
-                                                            value: row[cIdx] ?? '',
+                                                            value: headRow[cIdx] ?? '',
                                                             readOnly: !canEdit,
-                                                            onChange: (e) => updateCell(rIdx, cIdx, e.target.value),
+                                                            onChange: (e) => updateCell(0, cIdx, e.target.value),
                                                         }),
                                                     },
                                                     cIdx,
                                                 ),
                                             ),
-                                        },
-                                        rIdx,
-                                    ),
-                                ),
-                            }),
+                                        ],
+                                    }),
+                                }),
+                                jsx('tbody', {
+                                    children: bodyRows.map((row, bIdx) => {
+                                        const rIdx = bIdx + 1;
+                                        return jsxs(
+                                            'tr',
+                                            {
+                                                children: [
+                                                    jsx('td', { className: 'row-idx', children: bIdx + 1 }),
+                                                    Array.from({ length: colCount }).map((_, cIdx) =>
+                                                        jsx(
+                                                            'td',
+                                                            {
+                                                                children: jsx('input', {
+                                                                    value: row[cIdx] ?? '',
+                                                                    readOnly: !canEdit,
+                                                                    onChange: (e) => updateCell(rIdx, cIdx, e.target.value),
+                                                                }),
+                                                            },
+                                                            cIdx,
+                                                        ),
+                                                    ),
+                                                ],
+                                            },
+                                            rIdx,
+                                        );
+                                    }),
+                                }),
+                            ],
                         }),
                     }),
                 ],
             });
         }
 
-        function DocumentWorkspace({ docId, onBack, onCiteInChat, onRefreshList }) {
+        function DocumentWorkspace({ docId, onBack, onCiteInChat, onRefreshList, onDirtyChange }) {
             const [doc, setDoc] = React.useState(null);
             const [draft, setDraft] = React.useState('');
             const [titleDraft, setTitleDraft] = React.useState('');
@@ -379,7 +500,8 @@ window.__ModuleLoader__.load({
                     credentials: 'same-origin',
                 });
                 if (!r.ok) {
-                    setFeedback({ kind: 'err', text: `读取文档失败（HTTP ${r.status}）` });
+                    const b = await r.json().catch(() => ({}));
+                    setFeedback({ kind: 'err', text: b.error || `读取文档失败（HTTP ${r.status}）` });
                     return;
                 }
                 const data = await r.json();
@@ -392,11 +514,37 @@ window.__ModuleLoader__.load({
                 loadDoc();
             }, [loadDoc]);
 
-            if (!doc) {
-                return jsx('div', { style: { padding: 32, color: '#64726F' }, children: '正在加载文档内容…' });
-            }
+            const isOnlineEditable = Boolean(doc && (doc.ext === '.md' || doc.ext === '.csv' || doc.ext === '.txt'));
+            const isDirty = Boolean(
+                doc &&
+                    doc.can_edit &&
+                    isOnlineEditable &&
+                    (draft !== (doc.content_text || '') || titleDraft !== (doc.title || '')),
+            );
 
-            const isOnlineEditable = doc.ext === '.md' || doc.ext === '.csv' || doc.ext === '.txt';
+            React.useEffect(() => {
+                if (onDirtyChange) onDirtyChange(isDirty);
+                return () => {
+                    if (onDirtyChange) onDirtyChange(false);
+                };
+            }, [isDirty, onDirtyChange]);
+
+            if (!doc) {
+                return jsxs('div', {
+                    style: { padding: 32, color: 'var(--dsw-alias-label-tertiary, #64726F)' },
+                    children: [
+                        feedback
+                            ? jsxs('div', {
+                                  style: { display: 'flex', alignItems: 'center', gap: 12, color: '#EF4444' },
+                                  children: [
+                                      jsx('span', { children: feedback.text }),
+                                      jsx('button', { type: 'button', className: 'dsh-lib-btn', onClick: onBack, children: '‹ 返回列表' }),
+                                  ],
+                              })
+                            : '正在加载文档内容…',
+                    ],
+                });
+            }
 
             const saveRevision = async () => {
                 setSaving(true);
@@ -419,6 +567,7 @@ window.__ModuleLoader__.load({
                     } else {
                         setDoc(b.doc);
                         setDraft(b.doc.content_text || '');
+                        setTitleDraft(b.doc.title || '');
                         setFeedback({ kind: 'ok', text: `已保存为 v${b.doc.version_no}` });
                         if (onRefreshList) onRefreshList();
                     }
@@ -480,10 +629,14 @@ window.__ModuleLoader__.load({
                     setCommentInput('');
                     setQuoteText('');
                     loadDoc();
+                } else {
+                    const b = await r.json().catch(() => ({}));
+                    setFeedback({ kind: 'err', text: b.error || `发表批注失败（HTTP ${r.status}）` });
                 }
             };
 
             const rollbackTo = async (verNo) => {
+                if (!window.confirm(`确定回滚至历史版本 v${verNo} 吗？系统将基于 v${verNo} 生成最新修订版。`)) return;
                 const r = await fetch(`${PBASE}/api/library/docs/${encodeURIComponent(doc.id)}/rollback`, {
                     method: 'POST',
                     credentials: 'same-origin',
@@ -494,7 +647,11 @@ window.__ModuleLoader__.load({
                 if (r.ok && b.doc) {
                     setDoc(b.doc);
                     setDraft(b.doc.content_text || '');
+                    setTitleDraft(b.doc.title || '');
                     setFeedback({ kind: 'ok', text: `已回滚至 v${verNo}（生成新版本 v${b.doc.version_no}）` });
+                    if (onRefreshList) onRefreshList();
+                } else {
+                    setFeedback({ kind: 'err', text: b.error || `版本回滚失败（HTTP ${r.status}）` });
                 }
             };
 
@@ -505,7 +662,11 @@ window.__ModuleLoader__.load({
                     headers: { 'content-type': 'application/json' },
                     body: JSON.stringify({ starred: !doc.starred }),
                 });
-                if (r.ok) loadDoc();
+                if (r.ok) {
+                    loadDoc();
+                } else {
+                    setFeedback({ kind: 'err', text: `收藏状态更新失败（HTTP ${r.status}）` });
+                }
             };
 
             const replaceBinaryUpload = () => {
@@ -521,6 +682,9 @@ window.__ModuleLoader__.load({
                     if (r.ok) {
                         setFeedback({ kind: 'ok', text: '已上传新版本并完成分块索引更新' });
                         loadDoc();
+                    } else {
+                        const b = await r.json().catch(() => ({}));
+                        setFeedback({ kind: 'err', text: b.error || `上传新版本失败（HTTP ${r.status}）` });
                     }
                 };
                 inp.click();
@@ -538,7 +702,7 @@ window.__ModuleLoader__.load({
                             justifyContent: 'space-between',
                             gap: 10,
                             paddingBottom: 12,
-                            borderBottom: '1px solid var(--dsw-alias-border-l3, #E6ECEA)',
+                            borderBottom: '1px solid var(--dsw-alias-border-l3, rgba(120, 135, 131, 0.22))',
                             flexWrap: 'wrap',
                         },
                         children: [
@@ -567,11 +731,16 @@ window.__ModuleLoader__.load({
                                             fontSize: 11.5,
                                             padding: '2px 8px',
                                             borderRadius: 999,
-                                            background: doc.can_edit ? 'rgba(0,107,91,0.10)' : 'rgba(0,0,0,0.06)',
-                                            color: doc.can_edit ? '#006B5B' : '#5A6966',
+                                            background: doc.can_edit ? 'rgba(0,107,91,0.12)' : 'var(--dsw-alias-bg-layer-3, rgba(120,135,131,0.14))',
+                                            color: doc.can_edit ? '#008773' : 'var(--dsw-alias-label-secondary, #5A6966)',
                                         },
                                         children: `${doc.space_name} · v${doc.version_no}${doc.can_edit ? '' : ' · 只读'}`,
                                     }),
+                                    isDirty &&
+                                        jsx('span', {
+                                            style: { fontSize: 11.5, color: '#D97706', fontWeight: 600 },
+                                            children: '● 未保存修改',
+                                        }),
                                 ],
                             }),
                             jsxs('div', {
@@ -797,23 +966,18 @@ window.__ModuleLoader__.load({
                                                                           fontSize: 11.5,
                                                                           padding: '5px 8px',
                                                                           borderLeft: '3px solid #006B5B',
-                                                                          background: 'rgba(0,107,91,0.06)',
-                                                                          color: '#4A5956',
+                                                                          background: 'rgba(0,107,91,0.08)',
+                                                                          color: 'var(--dsw-alias-label-secondary, #4A5956)',
                                                                       },
                                                                       children: `划词引用：「${quoteText}」`,
                                                                   }),
                                                               jsx('textarea', {
+                                                                  className: 'dsh-lib-inp',
                                                                   value: commentInput,
                                                                   onChange: (e) => setCommentInput(e.target.value),
                                                                   placeholder: '选中正文文字后输入批注或修订意见…',
                                                                   rows: 2,
-                                                                  style: {
-                                                                      padding: 8,
-                                                                      borderRadius: 7,
-                                                                      border: '1px solid var(--dsw-alias-border-l2, #D5DFDC)',
-                                                                      fontSize: 12.5,
-                                                                      fontFamily: 'inherit',
-                                                                  },
+                                                                  style: { height: 'auto', padding: 8, fontSize: 12.5 },
                                                               }),
                                                               jsx('button', {
                                                                   type: 'submit',
@@ -830,7 +994,8 @@ window.__ModuleLoader__.load({
                                                                   style: {
                                                                       padding: '8px 10px',
                                                                       borderRadius: 8,
-                                                                      background: 'var(--dsw-alias-bg-layer-1, #F7F8FA)',
+                                                                      background: 'var(--dsw-alias-bg-layer-1, rgba(0, 107, 91, 0.04))',
+                                                                      border: '1px solid var(--dsw-alias-border-l3, rgba(120, 135, 131, 0.18))',
                                                                       fontSize: 12.5,
                                                                   },
                                                                   children: [
@@ -838,12 +1003,18 @@ window.__ModuleLoader__.load({
                                                                           style: { display: 'flex', justifyContent: 'space-between', fontWeight: 600, marginBottom: 3 },
                                                                           children: [
                                                                               jsx('span', { children: c.author }),
-                                                                              jsx('span', { style: { fontSize: 11, color: '#788783' }, children: (c.created_at || '').slice(5, 16).replace('T', ' ') }),
+                                                                              jsx('span', {
+                                                                                  style: {
+                                                                                      fontSize: 11,
+                                                                                      color: 'var(--dsw-alias-label-tertiary, #788783)',
+                                                                                  },
+                                                                                  children: (c.created_at || '').slice(5, 16).replace('T', ' '),
+                                                                              }),
                                                                           ],
                                                                       }),
                                                                       c.quote_text &&
                                                                           jsx('div', {
-                                                                              style: { fontSize: 11.5, color: '#006B5B', marginBottom: 4 },
+                                                                              style: { fontSize: 11.5, color: '#008773', marginBottom: 4 },
                                                                               children: `“${c.quote_text}”`,
                                                                           }),
                                                                       jsx('div', { children: c.comment_text }),
@@ -861,7 +1032,8 @@ window.__ModuleLoader__.load({
                                                           style: {
                                                               padding: '8px 10px',
                                                               borderRadius: 8,
-                                                              background: 'var(--dsw-alias-bg-layer-1, #F7F8FA)',
+                                                              background: 'var(--dsw-alias-bg-layer-1, rgba(0, 107, 91, 0.04))',
+                                                              border: '1px solid var(--dsw-alias-border-l3, rgba(120, 135, 131, 0.18))',
                                                               fontSize: 12.5,
                                                               display: 'flex',
                                                               justifyContent: 'space-between',
@@ -876,7 +1048,10 @@ window.__ModuleLoader__.load({
                                                                           children: `v${v.version_no} · ${v.editor}`,
                                                                       }),
                                                                       jsx('div', {
-                                                                          style: { fontSize: 11.5, color: '#64726F' },
+                                                                          style: {
+                                                                              fontSize: 11.5,
+                                                                              color: 'var(--dsw-alias-label-tertiary, #64726F)',
+                                                                          },
                                                                           children: `${v.note || '修订'} · ${(v.created_at || '').slice(5, 16).replace('T', ' ')}`,
                                                                       }),
                                                                   ],
@@ -906,6 +1081,7 @@ window.__ModuleLoader__.load({
             const [members, setMembers] = React.useState([]);
             const [pickUser, setPickUser] = React.useState('');
             const [pickRole, setPickRole] = React.useState('can_edit');
+            const [errMsg, setErrMsg] = React.useState('');
 
             const loadMembers = React.useCallback(async () => {
                 const r = await fetch(`${PBASE}/api/library/spaces/${encodeURIComponent(space.id)}/members`, {
@@ -914,6 +1090,8 @@ window.__ModuleLoader__.load({
                 if (r.ok) {
                     const b = await r.json();
                     setMembers(b.members || []);
+                } else {
+                    setErrMsg(`加载协作者失败（HTTP ${r.status}）`);
                 }
             }, [space.id]);
 
@@ -924,6 +1102,7 @@ window.__ModuleLoader__.load({
             const addMember = async (e) => {
                 e.preventDefault();
                 if (!pickUser.trim()) return;
+                setErrMsg('');
                 const r = await fetch(`${PBASE}/api/library/spaces/${encodeURIComponent(space.id)}/members`, {
                     method: 'POST',
                     credentials: 'same-origin',
@@ -933,14 +1112,26 @@ window.__ModuleLoader__.load({
                 if (r.ok) {
                     setPickUser('');
                     loadMembers();
+                } else {
+                    const b = await r.json().catch(() => ({}));
+                    setErrMsg(b.error || `授权失败（HTTP ${r.status}）`);
                 }
             };
 
             const removeMember = async (u) => {
-                await fetch(`${PBASE}/api/library/spaces/${encodeURIComponent(space.id)}/members/${encodeURIComponent(u)}`, {
-                    method: 'DELETE',
-                    credentials: 'same-origin',
-                });
+                if (!window.confirm(`确定移除协作者「${u}」吗？`)) return;
+                setErrMsg('');
+                const r = await fetch(
+                    `${PBASE}/api/library/spaces/${encodeURIComponent(space.id)}/members/${encodeURIComponent(u)}`,
+                    {
+                        method: 'DELETE',
+                        credentials: 'same-origin',
+                    },
+                );
+                if (!r.ok) {
+                    const b = await r.json().catch(() => ({}));
+                    setErrMsg(b.error || `移除失败（HTTP ${r.status}）`);
+                }
                 loadMembers();
             };
 
@@ -950,7 +1141,7 @@ window.__ModuleLoader__.load({
                     position: 'fixed',
                     inset: 0,
                     zIndex: 9999,
-                    background: 'rgba(17,27,25,0.34)',
+                    background: 'rgba(17,27,25,0.42)',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
@@ -960,9 +1151,11 @@ window.__ModuleLoader__.load({
                         width: 480,
                         maxWidth: '92vw',
                         background: 'var(--dsw-alias-bg-layer-2, #FFFFFF)',
+                        color: 'var(--dsw-alias-label-primary, #111B19)',
+                        border: '1px solid var(--dsw-alias-border-l2, rgba(120, 135, 131, 0.26))',
                         borderRadius: 12,
                         padding: '20px 22px',
-                        boxShadow: '0 18px 44px rgba(0,0,0,0.20)',
+                        boxShadow: '0 18px 44px rgba(0,0,0,0.24)',
                     },
                     children: [
                         jsxs('div', {
@@ -972,17 +1165,30 @@ window.__ModuleLoader__.load({
                                 jsx('button', { type: 'button', className: 'dsh-lib-btn', onClick: onClose, children: '关闭' }),
                             ],
                         }),
+                        errMsg &&
+                            jsx('div', {
+                                style: {
+                                    padding: '7px 10px',
+                                    borderRadius: 7,
+                                    marginBottom: 10,
+                                    fontSize: 12.5,
+                                    background: 'rgba(220,38,38,0.11)',
+                                    color: '#EF4444',
+                                },
+                                children: errMsg,
+                            }),
                         space.can_edit &&
                             jsxs('form', {
                                 onSubmit: addMember,
                                 style: { display: 'flex', gap: 8, marginBottom: 14 },
                                 children: [
                                     jsx('input', {
+                                        className: 'dsh-lib-inp',
                                         list: 'dsh-lib-dir-users',
                                         value: pickUser,
                                         onChange: (e) => setPickUser(e.target.value),
                                         placeholder: '选择或输入同事账号',
-                                        style: { flex: 1, height: 32, padding: '0 10px', borderRadius: 7, border: '1px solid #D5DFDC', fontSize: 13 },
+                                        style: { flex: 1 },
                                     }),
                                     jsx('datalist', {
                                         id: 'dsh-lib-dir-users',
@@ -991,9 +1197,10 @@ window.__ModuleLoader__.load({
                                         ),
                                     }),
                                     jsxs('select', {
+                                        className: 'dsh-lib-inp',
                                         value: pickRole,
                                         onChange: (e) => setPickRole(e.target.value),
-                                        style: { height: 32, borderRadius: 7, border: '1px solid #D5DFDC', padding: '0 8px', fontSize: 12.5 },
+                                        style: { padding: '0 8px', fontSize: 12.5 },
                                         children: [
                                             jsx('option', { value: 'can_edit', children: '可编辑' }),
                                             jsx('option', { value: 'view_only', children: '仅查看' }),
@@ -1014,7 +1221,8 @@ window.__ModuleLoader__.load({
                                             alignItems: 'center',
                                             padding: '7px 10px',
                                             borderRadius: 7,
-                                            background: '#F7F8FA',
+                                            background: 'var(--dsw-alias-bg-layer-3, rgba(0, 107, 91, 0.04))',
+                                            border: '1px solid var(--dsw-alias-border-l3, rgba(120, 135, 131, 0.18))',
                                             fontSize: 13,
                                         },
                                         children: [
@@ -1023,7 +1231,10 @@ window.__ModuleLoader__.load({
                                                 style: { display: 'flex', alignItems: 'center', gap: 8 },
                                                 children: [
                                                     jsx('span', {
-                                                        style: { fontSize: 11.5, color: m.role === 'can_edit' ? '#006B5B' : '#64726F' },
+                                                        style: {
+                                                            fontSize: 11.5,
+                                                            color: m.role === 'can_edit' ? '#008773' : 'var(--dsw-alias-label-tertiary, #64726F)',
+                                                        },
                                                         children: m.role === 'can_edit' ? '可编辑' : '仅查看',
                                                     }),
                                                     space.can_edit &&
@@ -1061,6 +1272,36 @@ window.__ModuleLoader__.load({
             const [newMenuOpen, setNewMenuOpen] = React.useState(false);
             const [memberModalSpace, setMemberModalSpace] = React.useState(null);
             const [promptModal, setPromptModal] = React.useState(null); // {kind, title, value}
+            const [pageBanner, setPageBanner] = React.useState(null); // {kind: 'ok'|'info'|'err', text}
+            const docDirtyRef = React.useRef(false);
+            const newWrapRef = React.useRef(null);
+
+            const confirmLeaveIfDirty = () => {
+                if (docDirtyRef.current) {
+                    const ok = window.confirm('当前文档有未保存的修改，确定放弃修改并离开吗？');
+                    if (!ok) return false;
+                    docDirtyRef.current = false;
+                }
+                return true;
+            };
+
+            React.useEffect(() => {
+                if (!newMenuOpen) return;
+                const onDocClick = (ev) => {
+                    if (newWrapRef.current && !newWrapRef.current.contains(ev.target)) {
+                        setNewMenuOpen(false);
+                    }
+                };
+                const onKeyDown = (ev) => {
+                    if (ev.key === 'Escape') setNewMenuOpen(false);
+                };
+                document.addEventListener('mousedown', onDocClick);
+                document.addEventListener('keydown', onKeyDown);
+                return () => {
+                    document.removeEventListener('mousedown', onDocClick);
+                    document.removeEventListener('keydown', onKeyDown);
+                };
+            }, [newMenuOpen]);
 
             const personalSpace = spaces.find((s) => s.kind === 'personal');
             const sharedSpaces = spaces.filter((s) => s.kind !== 'personal');
@@ -1077,6 +1318,8 @@ window.__ModuleLoader__.load({
                     const b = await r.json();
                     setSpaces(b.spaces || []);
                     setDirUsers(b.directory_users || []);
+                } else {
+                    setPageBanner({ kind: 'err', text: `资料空间列表读取失败（HTTP ${r.status}）` });
                 }
             }, []);
 
@@ -1098,6 +1341,8 @@ window.__ModuleLoader__.load({
                 if (r.ok) {
                     const b = await r.json();
                     setDocs(b.docs || []);
+                } else {
+                    setPageBanner({ kind: 'err', text: `资料列表读取失败（HTTP ${r.status}）` });
                 }
             }, [navMode, currentParentId]);
 
@@ -1122,18 +1367,39 @@ window.__ModuleLoader__.load({
                 if (r.ok) {
                     const b = await r.json();
                     setChunkHits(b.hits || []);
+                } else {
+                    setPageBanner({ kind: 'err', text: `全文检索失败（HTTP ${r.status}）` });
                 }
             };
 
-            const targetWriteSpaceId = () => {
-                if (activeSpaceObj && activeSpaceObj.can_edit) return activeSpaceObj.id;
-                return personalSpace ? personalSpace.id : '';
+            const resolveWritableTarget = () => {
+                if (navMode.view === 'space' && activeSpaceObj && activeSpaceObj.can_edit) {
+                    return {
+                        spaceId: activeSpaceObj.id,
+                        parentId: currentParentId,
+                        switchedFromReadOnly: false,
+                        readOnlyName: '',
+                    };
+                }
+                const fallbackId = personalSpace ? personalSpace.id : '';
+                const wasReadOnlySpace = Boolean(navMode.view === 'space' && activeSpaceObj && !activeSpaceObj.can_edit);
+                const roName = wasReadOnlySpace ? activeSpaceObj.name : '';
+                if (fallbackId && (wasReadOnlySpace || navMode.view !== 'space')) {
+                    setFolderStack([]);
+                    setNavMode({ view: 'space', sub: '', spaceId: fallbackId });
+                }
+                return {
+                    spaceId: fallbackId,
+                    parentId: '',
+                    switchedFromReadOnly: wasReadOnlySpace,
+                    readOnlyName: roName,
+                };
             };
 
             const handleCreateOnline = async (kind, inputTitle) => {
-                const sid = targetWriteSpaceId();
                 const clean = inputTitle.trim();
                 if (!clean) return;
+                if (!confirmLeaveIfDirty()) return;
                 if (kind === 'space') {
                     const r = await fetch(`${PBASE}/api/library/spaces`, {
                         method: 'POST',
@@ -1144,26 +1410,36 @@ window.__ModuleLoader__.load({
                     const b = await r.json().catch(() => ({}));
                     if (r.ok && b.space) {
                         await loadSpaces();
-                        setNavMode({ view: 'space', spaceId: b.space.id });
+                        setNavMode({ view: 'space', sub: '', spaceId: b.space.id });
                         setFolderStack([]);
                         setOpenDocId('');
+                        setPageBanner({ kind: 'ok', text: `已创建团队协同空间「${b.space.name}」` });
+                    } else {
+                        setPageBanner({ kind: 'err', text: b.error || `创建团队空间失败（HTTP ${r.status}）` });
                     }
                     return;
                 }
+                const target = resolveWritableTarget();
+                if (target.switchedFromReadOnly) {
+                    setPageBanner({
+                        kind: 'info',
+                        text: `「${target.readOnlyName}」为只读空间，已自动切换至「我的资料」为您创建`,
+                    });
+                }
                 const payload =
                     kind === 'folder'
-                        ? { space_id: sid, parent_id: currentParentId, is_folder: true, title: clean }
+                        ? { space_id: target.spaceId, parent_id: target.parentId, is_folder: true, title: clean }
                         : kind === 'csv'
                           ? {
-                                space_id: sid,
-                                parent_id: currentParentId,
+                                space_id: target.spaceId,
+                                parent_id: target.parentId,
                                 title: clean,
                                 ext: '.csv',
                                 content_text: '序号,任务事项,责任部门,计划完成时间,当前进展\n1,示例工作项,信通部,2026-12-31,推进中',
                             }
                           : {
-                                space_id: sid,
-                                parent_id: currentParentId,
+                                space_id: target.spaceId,
+                                parent_id: target.parentId,
                                 title: clean,
                                 ext: '.md',
                                 content_text: `# ${clean}\n\n在此编写团队协同文档，支持划词评论、历史版本回滚与 AI 润色。\n`,
@@ -1178,21 +1454,30 @@ window.__ModuleLoader__.load({
                 if (r.ok && b.doc) {
                     await loadDocs();
                     if (!b.doc.is_folder) setOpenDocId(b.doc.id);
+                } else {
+                    setPageBanner({ kind: 'err', text: b.error || `新建失败（HTTP ${r.status}）` });
                 }
             };
 
             const triggerBinaryUpload = () => {
                 setNewMenuOpen(false);
-                const sid = targetWriteSpaceId();
+                if (!confirmLeaveIfDirty()) return;
                 const inp = document.createElement('input');
                 inp.type = 'file';
                 inp.accept = '.docx,.xlsx,.pptx,.pdf,.md,.csv,.txt,.html';
                 inp.onchange = async () => {
                     const f = inp.files && inp.files[0];
                     if (!f) return;
+                    const target = resolveWritableTarget();
+                    if (target.switchedFromReadOnly) {
+                        setPageBanner({
+                            kind: 'info',
+                            text: `「${target.readOnlyName}」为只读空间，已自动切换至「我的资料」为您上传「${f.name}」`,
+                        });
+                    }
                     const q = new URLSearchParams({
-                        space_id: sid,
-                        parent_id: currentParentId,
+                        space_id: target.spaceId,
+                        parent_id: target.parentId,
                         title: f.name,
                     });
                     const r = await fetch(`${PBASE}/api/library/docs?${q.toString()}`, {
@@ -1204,6 +1489,8 @@ window.__ModuleLoader__.load({
                     if (r.ok && b.doc) {
                         await loadDocs();
                         setOpenDocId(b.doc.id);
+                    } else {
+                        setPageBanner({ kind: 'err', text: b.error || `上传文档失败（HTTP ${r.status}）` });
                     }
                 };
                 inp.click();
@@ -1218,6 +1505,7 @@ window.__ModuleLoader__.load({
             };
 
             const citeDocInChat = (doc) => {
+                if (!confirmLeaveIfDirty()) return;
                 const tokenStr = `@[${doc.title}](library://${doc.id}) `;
                 if (typeof window.__dshInsertLibraryCitation === 'function') {
                     window.__dshInsertLibraryCitation({ id: doc.id, title: doc.title, ext: doc.ext });
@@ -1231,10 +1519,19 @@ window.__ModuleLoader__.load({
 
             const deleteDocItem = async (e, doc) => {
                 e.stopPropagation();
-                await fetch(`${PBASE}/api/library/docs/${encodeURIComponent(doc.id)}`, {
+                const warn = doc.is_folder
+                    ? `确定删除文件夹「${doc.title}」及其内部全部子目录与文档吗？`
+                    : `确定删除文档「${doc.title}」吗？`;
+                if (!window.confirm(warn)) return;
+                const r = await fetch(`${PBASE}/api/library/docs/${encodeURIComponent(doc.id)}`, {
                     method: 'DELETE',
                     credentials: 'same-origin',
                 });
+                if (!r.ok) {
+                    const b = await r.json().catch(() => ({}));
+                    setPageBanner({ kind: 'err', text: b.error || `删除失败（HTTP ${r.status}）` });
+                    return;
+                }
                 loadDocs();
             };
 
@@ -1247,12 +1544,14 @@ window.__ModuleLoader__.load({
                         className: 'dsh-lib-rail',
                         children: [
                             jsxs('div', {
+                                ref: newWrapRef,
                                 className: 'dsh-lib-new-wrap',
                                 children: [
                                     jsx('button', {
                                         type: 'button',
                                         className: 'dsh-lib-new-btn',
                                         'data-testid': 'library-new-btn',
+                                        'aria-expanded': newMenuOpen,
                                         onClick: () => setNewMenuOpen(!newMenuOpen),
                                         children: '+ 新建 / 上传',
                                     }),
@@ -1317,6 +1616,7 @@ window.__ModuleLoader__.load({
                                         className: `dsh-lib-nav-btn ${navMode.view === 'recent' ? 'on' : ''}`,
                                         'data-testid': 'library-nav-recent',
                                         onClick: () => {
+                                            if (!confirmLeaveIfDirty()) return;
                                             setOpenDocId('');
                                             setChunkHits(null);
                                             setNavMode({ view: 'recent', sub: 'recent', spaceId: '' });
@@ -1328,6 +1628,7 @@ window.__ModuleLoader__.load({
                                         className: `dsh-lib-nav-btn ${navMode.view === 'artifacts' ? 'on' : ''}`,
                                         'data-testid': 'library-nav-artifacts',
                                         onClick: () => {
+                                            if (!confirmLeaveIfDirty()) return;
                                             setOpenDocId('');
                                             setChunkHits(null);
                                             setNavMode({ view: 'artifacts', sub: '', spaceId: '' });
@@ -1340,6 +1641,7 @@ window.__ModuleLoader__.load({
                                             className: `dsh-lib-nav-btn ${navMode.view === 'space' && navMode.spaceId === personalSpace.id ? 'on' : ''}`,
                                             'data-testid': 'library-nav-personal',
                                             onClick: () => {
+                                                if (!confirmLeaveIfDirty()) return;
                                                 setOpenDocId('');
                                                 setChunkHits(null);
                                                 setFolderStack([]);
@@ -1373,6 +1675,7 @@ window.__ModuleLoader__.load({
                                                 className: `dsh-lib-nav-btn ${navMode.view === 'space' && navMode.spaceId === sp.id ? 'on' : ''}`,
                                                 'data-testid': `library-space-${sp.id}`,
                                                 onClick: () => {
+                                                    if (!confirmLeaveIfDirty()) return;
                                                     setOpenDocId('');
                                                     setChunkHits(null);
                                                     setFolderStack([]);
@@ -1462,22 +1765,14 @@ window.__ModuleLoader__.load({
                                         style: { display: 'flex', gap: 6 },
                                         children: [
                                             jsx('input', {
+                                                className: 'dsh-lib-inp',
                                                 value: searchQ,
                                                 onChange: (e) => {
                                                     setSearchQ(e.target.value);
                                                     if (!e.target.value.trim()) setChunkHits(null);
                                                 },
                                                 placeholder: '跨空间全文检索制度、条款或母版…',
-                                                style: {
-                                                    width: 250,
-                                                    height: 32,
-                                                    padding: '0 12px',
-                                                    borderRadius: 8,
-                                                    border: '1px solid var(--dsw-alias-border-l2, #D5DFDC)',
-                                                    background: 'var(--dsw-alias-bg-base, #FFFFFF)',
-                                                    color: 'inherit',
-                                                    fontSize: 13,
-                                                },
+                                                style: { width: 250 },
                                             }),
                                             jsx('button', { type: 'submit', className: 'dsh-lib-btn', children: '检索' }),
                                         ],
@@ -1485,204 +1780,260 @@ window.__ModuleLoader__.load({
                                 ],
                             }),
 
-                            jsx('div', {
+                            jsxs('div', {
                                 className: 'dsh-lib-body',
-                                children: openDocId
-                                    ? jsx(DocumentWorkspace, {
-                                          docId: openDocId,
-                                          onBack: () => setOpenDocId(''),
-                                          onCiteInChat: citeDocInChat,
-                                          onRefreshList: loadDocs,
-                                      })
-                                    : chunkHits !== null
-                                      ? jsxs('div', {
+                                children: [
+                                    pageBanner &&
+                                        jsxs('div', {
+                                            'data-testid': 'library-page-banner',
+                                            style: {
+                                                marginBottom: 12,
+                                                padding: '8px 13px',
+                                                borderRadius: 8,
+                                                fontSize: 12.5,
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'space-between',
+                                                gap: 10,
+                                                background:
+                                                    pageBanner.kind === 'err'
+                                                        ? 'rgba(220,38,38,0.11)'
+                                                        : pageBanner.kind === 'info'
+                                                          ? 'rgba(217,119,6,0.12)'
+                                                          : 'rgba(0,107,91,0.11)',
+                                                color:
+                                                    pageBanner.kind === 'err'
+                                                        ? '#EF4444'
+                                                        : pageBanner.kind === 'info'
+                                                          ? '#D97706'
+                                                          : '#008773',
+                                            },
                                             children: [
-                                                jsxs('div', {
-                                                    style: { display: 'flex', justifyContent: 'space-between', marginBottom: 12 },
-                                                    children: [
-                                                        jsx('span', {
-                                                            style: { fontWeight: 600 },
-                                                            children: `全文分块检索命中（${chunkHits.length} 条）`,
-                                                        }),
-                                                        jsx('button', {
-                                                            type: 'button',
-                                                            className: 'dsh-lib-btn',
-                                                            onClick: () => setChunkHits(null),
-                                                            children: '清除检索',
-                                                        }),
-                                                    ],
+                                                jsx('span', { children: pageBanner.text }),
+                                                jsx('button', {
+                                                    type: 'button',
+                                                    onClick: () => setPageBanner(null),
+                                                    style: {
+                                                        border: 0,
+                                                        background: 'transparent',
+                                                        color: 'inherit',
+                                                        cursor: 'pointer',
+                                                        fontSize: 15,
+                                                    },
+                                                    children: '×',
                                                 }),
-                                                chunkHits.map((h, idx) =>
-                                                    jsxs(
-                                                        'div',
-                                                        {
-                                                            onClick: () => setOpenDocId(h.doc_id),
-                                                            style: {
-                                                                padding: '12px 14px',
-                                                                marginBottom: 8,
-                                                                borderRadius: 10,
-                                                                border: '1px solid #E2E8E6',
-                                                                cursor: 'pointer',
-                                                            },
-                                                            children: [
-                                                                jsx('div', {
-                                                                    style: { fontWeight: 600, color: '#006B5B', marginBottom: 4 },
-                                                                    children: `${h.doc_title} · ${h.space_name}${h.heading ? ` › ${h.heading}` : ''}`,
-                                                                }),
-                                                                jsx('div', {
-                                                                    style: { fontSize: 12.5, color: '#4A5956', lineHeight: 1.6 },
-                                                                    children: h.snippet || h.content || '',
-                                                                }),
-                                                            ],
-                                                        },
-                                                        idx,
-                                                    ),
-                                                ),
                                             ],
-                                        })
-                                      : jsxs(Fragment, {
-                                            children: [
-                                                // 文件夹面包屑
-                                                navMode.view === 'space' &&
-                                                    folderStack.length > 0 &&
+                                        }),
+                                    openDocId
+                                        ? jsx(DocumentWorkspace, {
+                                              docId: openDocId,
+                                              onBack: () => {
+                                                  if (!confirmLeaveIfDirty()) return;
+                                                  setOpenDocId('');
+                                              },
+                                              onCiteInChat: citeDocInChat,
+                                              onRefreshList: loadDocs,
+                                              onDirtyChange: (d) => {
+                                                  docDirtyRef.current = d;
+                                              },
+                                          })
+                                        : chunkHits !== null
+                                          ? jsxs('div', {
+                                                children: [
                                                     jsxs('div', {
-                                                        style: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 12, fontSize: 12.5 },
+                                                        style: { display: 'flex', justifyContent: 'space-between', marginBottom: 12 },
                                                         children: [
+                                                            jsx('span', {
+                                                                style: { fontWeight: 600 },
+                                                                children: `全文分块检索命中（${chunkHits.length} 条）`,
+                                                            }),
                                                             jsx('button', {
                                                                 type: 'button',
                                                                 className: 'dsh-lib-btn',
-                                                                onClick: () => setFolderStack([]),
-                                                                children: '根目录',
+                                                                onClick: () => setChunkHits(null),
+                                                                children: '清除检索',
                                                             }),
-                                                            folderStack.map((f, idx) =>
-                                                                jsxs(
-                                                                    Fragment,
-                                                                    {
-                                                                        children: [
-                                                                            jsx('span', { children: '/' }),
-                                                                            jsx('button', {
-                                                                                type: 'button',
-                                                                                className: 'dsh-lib-btn',
-                                                                                onClick: () => setFolderStack(folderStack.slice(0, idx + 1)),
-                                                                                children: f.title,
-                                                                            }),
-                                                                        ],
-                                                                    },
-                                                                    f.id,
-                                                                ),
-                                                            ),
                                                         ],
                                                     }),
+                                                    chunkHits.map((h, idx) =>
+                                                        jsxs(
+                                                            'div',
+                                                            {
+                                                                onClick: () => setOpenDocId(h.doc_id),
+                                                                style: {
+                                                                    padding: '12px 14px',
+                                                                    marginBottom: 8,
+                                                                    borderRadius: 10,
+                                                                    border: '1px solid var(--dsw-alias-border-l3, rgba(120, 135, 131, 0.22))',
+                                                                    background: 'var(--dsw-alias-bg-layer-2, transparent)',
+                                                                    cursor: 'pointer',
+                                                                },
+                                                                children: [
+                                                                    jsx('div', {
+                                                                        style: { fontWeight: 600, color: '#008773', marginBottom: 4 },
+                                                                        children: `${h.doc_title} · ${h.space_name}${h.heading ? ` › ${h.heading}` : ''}`,
+                                                                    }),
+                                                                    jsx('div', {
+                                                                        style: {
+                                                                            fontSize: 12.5,
+                                                                            color: 'var(--dsw-alias-label-secondary, #4A5956)',
+                                                                            lineHeight: 1.6,
+                                                                        },
+                                                                        children: h.snippet || h.content || '',
+                                                                    }),
+                                                                ],
+                                                            },
+                                                            idx,
+                                                        ),
+                                                    ),
+                                                ],
+                                            })
+                                          : jsxs(Fragment, {
+                                                children: [
+                                                    // 文件夹面包屑
+                                                    navMode.view === 'space' &&
+                                                        folderStack.length > 0 &&
+                                                        jsxs('div', {
+                                                            style: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 12, fontSize: 12.5 },
+                                                            children: [
+                                                                jsx('button', {
+                                                                    type: 'button',
+                                                                    className: 'dsh-lib-btn',
+                                                                    onClick: () => setFolderStack([]),
+                                                                    children: '根目录',
+                                                                }),
+                                                                folderStack.map((f, idx) =>
+                                                                    jsxs(
+                                                                        Fragment,
+                                                                        {
+                                                                            children: [
+                                                                                jsx('span', { children: '/' }),
+                                                                                jsx('button', {
+                                                                                    type: 'button',
+                                                                                    className: 'dsh-lib-btn',
+                                                                                    onClick: () => setFolderStack(folderStack.slice(0, idx + 1)),
+                                                                                    children: f.title,
+                                                                                }),
+                                                                            ],
+                                                                        },
+                                                                        f.id,
+                                                                    ),
+                                                                ),
+                                                            ],
+                                                        }),
 
-                                                docs.length === 0
-                                                    ? jsx('div', {
-                                                          style: { textAlign: 'center', padding: '64px 0', color: '#788783' },
-                                                          children: '当前空间暂无文档，可点击左上角「+ 新建 / 上传」创建在线协同文档或上传办公文件',
-                                                      })
-                                                    : jsxs('div', {
-                                                          children: [
-                                                              jsxs('div', {
-                                                                  style: {
-                                                                      display: 'grid',
-                                                                      gridTemplateColumns: 'minmax(220px, 2fr) 150px 80px 145px 120px',
-                                                                      gap: 12,
-                                                                      padding: '6px 12px',
-                                                                      fontSize: 12,
-                                                                      color: '#788783',
-                                                                      borderBottom: '1px solid #E6ECEA',
-                                                                  },
-                                                                  children: [
-                                                                      jsx('span', { children: '名称' }),
-                                                                      jsx('span', { children: '所属空间' }),
-                                                                      jsx('span', { children: '大小 / 版本' }),
-                                                                      jsx('span', { children: '最近更新' }),
-                                                                      jsx('span', { style: { textAlign: 'right' }, children: '操作' }),
-                                                                  ],
-                                                              }),
-                                                              docs.map((d) => {
-                                                                  const badge = extStyle(d.ext, d.is_folder);
-                                                                  return jsxs(
-                                                                      'div',
-                                                                      {
-                                                                          className: 'dsh-lib-row',
-                                                                          'data-testid': `library-row-${d.id}`,
-                                                                          onClick: () => {
-                                                                              if (d.is_folder) {
-                                                                                  setFolderStack([...folderStack, { id: d.id, title: d.title }]);
-                                                                              } else {
-                                                                                  setOpenDocId(d.id);
-                                                                              }
+                                                    docs.length === 0
+                                                        ? jsx('div', {
+                                                              style: {
+                                                                  textAlign: 'center',
+                                                                  padding: '64px 0',
+                                                                  color: 'var(--dsw-alias-label-tertiary, #788783)',
+                                                              },
+                                                              children: '当前空间暂无文档，可点击左上角「+ 新建 / 上传」创建在线协同文档或上传办公文件',
+                                                          })
+                                                        : jsxs('div', {
+                                                              children: [
+                                                                  jsxs('div', {
+                                                                      className: 'dsh-lib-list-head',
+                                                                      children: [
+                                                                          jsx('span', { children: '名称' }),
+                                                                          jsx('span', { children: '所属空间' }),
+                                                                          jsx('span', { children: '大小 / 版本' }),
+                                                                          jsx('span', { children: '最近更新' }),
+                                                                          jsx('span', { style: { textAlign: 'right' }, children: '操作' }),
+                                                                      ],
+                                                                  }),
+                                                                  docs.map((d) => {
+                                                                      const badge = extStyle(d.ext, d.is_folder);
+                                                                      return jsxs(
+                                                                          'div',
+                                                                          {
+                                                                              className: 'dsh-lib-row',
+                                                                              'data-testid': `library-row-${d.id}`,
+                                                                              onClick: () => {
+                                                                                  if (d.is_folder) {
+                                                                                      setFolderStack([...folderStack, { id: d.id, title: d.title }]);
+                                                                                  } else {
+                                                                                      setOpenDocId(d.id);
+                                                                                  }
+                                                                              },
+                                                                              children: [
+                                                                                  jsxs('div', {
+                                                                                      style: { display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 },
+                                                                                      children: [
+                                                                                          jsx('span', {
+                                                                                              className: 'dsh-lib-ext',
+                                                                                              style: { background: badge.bg, color: badge.fg },
+                                                                                              children: badge.label,
+                                                                                          }),
+                                                                                          jsx('span', {
+                                                                                              style: {
+                                                                                                  fontWeight: 500,
+                                                                                                  overflow: 'hidden',
+                                                                                                  textOverflow: 'ellipsis',
+                                                                                                  whiteSpace: 'nowrap',
+                                                                                              },
+                                                                                              children: d.title,
+                                                                                          }),
+                                                                                          d.starred && jsx('span', { style: { color: '#D97706' }, children: '★' }),
+                                                                                      ],
+                                                                                  }),
+                                                                                  jsx('span', {
+                                                                                      style: {
+                                                                                          fontSize: 12,
+                                                                                          color: 'var(--dsw-alias-label-tertiary, #64726F)',
+                                                                                          overflow: 'hidden',
+                                                                                          textOverflow: 'ellipsis',
+                                                                                          whiteSpace: 'nowrap',
+                                                                                      },
+                                                                                      children: d.space_name,
+                                                                                  }),
+                                                                                  jsx('span', {
+                                                                                      style: {
+                                                                                          fontSize: 12,
+                                                                                          color: 'var(--dsw-alias-label-tertiary, #64726F)',
+                                                                                      },
+                                                                                      children: d.is_folder ? '—' : `${fmtBytes(d.size_bytes)} · v${d.version_no}`,
+                                                                                  }),
+                                                                                  jsx('span', {
+                                                                                      style: {
+                                                                                          fontSize: 12,
+                                                                                          color: 'var(--dsw-alias-label-tertiary, #788783)',
+                                                                                      },
+                                                                                      children: (d.updated_at || '').slice(0, 16).replace('T', ' '),
+                                                                                  }),
+                                                                                  jsxs('div', {
+                                                                                      style: { display: 'flex', justifyContent: 'flex-end', gap: 6 },
+                                                                                      onClick: (e) => e.stopPropagation(),
+                                                                                      children: [
+                                                                                          !d.is_folder &&
+                                                                                              jsx('button', {
+                                                                                                  type: 'button',
+                                                                                                  className: 'dsh-lib-btn',
+                                                                                                  style: { height: 26, padding: '0 8px', fontSize: 11.5 },
+                                                                                                  onClick: () => citeDocInChat(d),
+                                                                                                  children: '引用',
+                                                                                              }),
+                                                                                          d.can_edit &&
+                                                                                              jsx('button', {
+                                                                                                  type: 'button',
+                                                                                                  className: 'dsh-lib-btn danger',
+                                                                                                  style: { height: 26, padding: '0 8px', fontSize: 11.5 },
+                                                                                                  onClick: (e) => deleteDocItem(e, d),
+                                                                                                  children: '删除',
+                                                                                              }),
+                                                                                      ],
+                                                                                  }),
+                                                                              ],
                                                                           },
-                                                                          children: [
-                                                                              jsxs('div', {
-                                                                                  style: { display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 },
-                                                                                  children: [
-                                                                                      jsx('span', {
-                                                                                          className: 'dsh-lib-ext',
-                                                                                          style: { background: badge.bg, color: badge.fg },
-                                                                                          children: badge.label,
-                                                                                      }),
-                                                                                      jsx('span', {
-                                                                                          style: {
-                                                                                              fontWeight: 500,
-                                                                                              overflow: 'hidden',
-                                                                                              textOverflow: 'ellipsis',
-                                                                                              whiteSpace: 'nowrap',
-                                                                                          },
-                                                                                          children: d.title,
-                                                                                      }),
-                                                                                      d.starred && jsx('span', { style: { color: '#D97706' }, children: '★' }),
-                                                                                  ],
-                                                                              }),
-                                                                              jsx('span', {
-                                                                                  style: {
-                                                                                      fontSize: 12,
-                                                                                      color: '#64726F',
-                                                                                      overflow: 'hidden',
-                                                                                      textOverflow: 'ellipsis',
-                                                                                      whiteSpace: 'nowrap',
-                                                                                  },
-                                                                                  children: d.space_name,
-                                                                              }),
-                                                                              jsx('span', {
-                                                                                  style: { fontSize: 12, color: '#64726F' },
-                                                                                  children: d.is_folder ? '—' : `${fmtBytes(d.size_bytes)} · v${d.version_no}`,
-                                                                              }),
-                                                                              jsx('span', {
-                                                                                  style: { fontSize: 12, color: '#788783' },
-                                                                                  children: (d.updated_at || '').slice(0, 16).replace('T', ' '),
-                                                                              }),
-                                                                              jsxs('div', {
-                                                                                  style: { display: 'flex', justifyContent: 'flex-end', gap: 6 },
-                                                                                  onClick: (e) => e.stopPropagation(),
-                                                                                  children: [
-                                                                                      !d.is_folder &&
-                                                                                          jsx('button', {
-                                                                                              type: 'button',
-                                                                                              className: 'dsh-lib-btn',
-                                                                                              style: { height: 26, padding: '0 8px', fontSize: 11.5 },
-                                                                                              onClick: () => citeDocInChat(d),
-                                                                                              children: '引用',
-                                                                                          }),
-                                                                                      d.can_edit &&
-                                                                                          jsx('button', {
-                                                                                              type: 'button',
-                                                                                              className: 'dsh-lib-btn danger',
-                                                                                              style: { height: 26, padding: '0 8px', fontSize: 11.5 },
-                                                                                              onClick: (e) => deleteDocItem(e, d),
-                                                                                              children: '删除',
-                                                                                          }),
-                                                                                  ],
-                                                                              }),
-                                                                          ],
-                                                                      },
-                                                                      d.id,
-                                                                  );
-                                                              }),
-                                                          ],
-                                                      }),
-                                            ],
-                                        }),
+                                                                          d.id,
+                                                                      );
+                                                                  }),
+                                                              ],
+                                                          }),
+                                                ],
+                                            }),
+                                ],
                             }),
                         ],
                     }),
@@ -1701,7 +2052,7 @@ window.__ModuleLoader__.load({
                                 position: 'fixed',
                                 inset: 0,
                                 zIndex: 9999,
-                                background: 'rgba(17,27,25,0.34)',
+                                background: 'rgba(17,27,25,0.42)',
                                 display: 'flex',
                                 alignItems: 'center',
                                 justifyContent: 'center',
@@ -1718,25 +2069,24 @@ window.__ModuleLoader__.load({
                                     width: 400,
                                     maxWidth: '90vw',
                                     background: 'var(--dsw-alias-bg-layer-2, #FFFFFF)',
+                                    color: 'var(--dsw-alias-label-primary, #111B19)',
+                                    border: '1px solid var(--dsw-alias-border-l2, rgba(120, 135, 131, 0.26))',
                                     borderRadius: 12,
                                     padding: '20px 22px',
-                                    boxShadow: '0 18px 44px rgba(0,0,0,0.20)',
+                                    boxShadow: '0 18px 44px rgba(0,0,0,0.24)',
                                 },
                                 children: [
                                     jsx('div', { style: { fontSize: 15, fontWeight: 600, marginBottom: 12 }, children: promptModal.title }),
                                     jsx('input', {
                                         autoFocus: true,
+                                        className: 'dsh-lib-inp',
                                         value: promptModal.value,
                                         onChange: (e) => setPromptModal({ ...promptModal, value: e.target.value }),
                                         placeholder: '请输入名称',
                                         style: {
                                             width: '100%',
                                             height: 36,
-                                            padding: '0 12px',
-                                            borderRadius: 8,
-                                            border: '1px solid #D5DFDC',
                                             fontSize: 13.5,
-                                            boxSizing: 'border-box',
                                             marginBottom: 14,
                                         },
                                     }),
@@ -1788,9 +2138,9 @@ window.__ModuleLoader__.load({
                 const r = await fetch(`${PBASE}/api/library/docs?view=recent`, { credentials: 'same-origin' }).catch(() => null);
                 const docs = r && r.ok ? ((await r.json()).docs || []) : [];
                 const mask = document.createElement('div');
-                mask.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(17,27,25,0.34);display:flex;align-items:center;justify-content:center;';
+                mask.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(17,27,25,0.42);display:flex;align-items:center;justify-content:center;';
                 const card = document.createElement('div');
-                card.style.cssText = 'width:520px;max-width:92vw;max-height:76vh;background:var(--dsw-alias-bg-layer-2,#fff);border-radius:12px;padding:18px 20px;display:flex;flex-direction:column;gap:10px;box-shadow:0 18px 48px rgba(0,0,0,0.22);';
+                card.style.cssText = 'width:520px;max-width:92vw;max-height:76vh;background:var(--dsw-alias-bg-layer-2,#fff);color:var(--dsw-alias-label-primary,#111B19);border:1px solid var(--dsw-alias-border-l2,rgba(120,135,131,0.26));border-radius:12px;padding:18px 20px;display:flex;flex-direction:column;gap:10px;box-shadow:0 18px 48px rgba(0,0,0,0.26);';
 
                 const topRow = document.createElement('div');
                 topRow.style.cssText = 'display:flex;justify-content:space-between;align-items:center';
@@ -1799,7 +2149,7 @@ window.__ModuleLoader__.load({
                 heading.textContent = '选择要引用的资料库文档或标准母版';
                 const closeBtn = document.createElement('button');
                 closeBtn.type = 'button';
-                closeBtn.style.cssText = 'border:0;background:transparent;font-size:18px;cursor:pointer';
+                closeBtn.style.cssText = 'border:0;background:transparent;color:inherit;font-size:18px;cursor:pointer';
                 closeBtn.textContent = '×';
                 closeBtn.onclick = () => mask.remove();
                 topRow.appendChild(heading);
@@ -1808,7 +2158,8 @@ window.__ModuleLoader__.load({
                 const searchInp = document.createElement('input');
                 searchInp.type = 'text';
                 searchInp.placeholder = '输入名称过滤（如：公文母版、汇报母版、规程）…';
-                searchInp.style.cssText = 'height:34px;padding:0 12px;border-radius:8px;border:1px solid #D5DFDC;font-size:13px';
+                searchInp.className = 'dsh-lib-inp';
+                searchInp.style.cssText = 'width:100%;height:34px;padding:0 12px;font-size:13px';
 
                 const listEl = document.createElement('div');
                 listEl.style.cssText = 'overflow-y:auto;max-height:46vh;display:flex;flex-direction:column;gap:4px';
@@ -1823,7 +2174,7 @@ window.__ModuleLoader__.load({
                     while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
                     if (!filtered.length) {
                         const empty = document.createElement('div');
-                        empty.style.cssText = 'padding:24px;text-align:center;color:#788783;font-size:13px';
+                        empty.style.cssText = 'padding:24px;text-align:center;color:var(--dsw-alias-label-tertiary,#788783);font-size:13px';
                         empty.textContent = '没有匹配的资料文档';
                         listEl.appendChild(empty);
                         return;
@@ -1831,16 +2182,16 @@ window.__ModuleLoader__.load({
                     filtered.forEach((d) => {
                         const btn = document.createElement('button');
                         btn.type = 'button';
-                        btn.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 10px;border:0;border-radius:8px;background:transparent;cursor:pointer;text-align:left;font-size:13px;';
-                        btn.onmouseenter = () => { btn.style.background = 'rgba(0,107,91,0.08)'; };
+                        btn.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 10px;border:0;border-radius:8px;background:transparent;color:inherit;cursor:pointer;text-align:left;font-size:13px;';
+                        btn.onmouseenter = () => { btn.style.background = 'rgba(0,107,91,0.10)'; };
                         btn.onmouseleave = () => { btn.style.background = 'transparent'; };
 
                         const titleSpan = document.createElement('span');
-                        titleSpan.style.cssText = 'font-weight:500;color:#111B19;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+                        titleSpan.style.cssText = 'font-weight:500;color:var(--dsw-alias-label-primary,#111B19);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
                         titleSpan.textContent = String(d.title || '');
 
                         const spaceSpan = document.createElement('span');
-                        spaceSpan.style.cssText = 'font-size:11.5px;color:#006B5B;flex-shrink:0;';
+                        spaceSpan.style.cssText = 'font-size:11.5px;color:#008773;flex-shrink:0;';
                         spaceSpan.textContent = String(d.space_name || '');
 
                         btn.appendChild(titleSpan);

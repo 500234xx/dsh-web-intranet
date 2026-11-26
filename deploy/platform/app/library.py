@@ -311,7 +311,10 @@ def extract_structured_markdown(ext: str, raw_bytes: bytes, text_fallback: str =
     if ext == ".docx" and raw_bytes:
         from docx import Document
 
-        doc = Document(io.BytesIO(raw_bytes))
+        try:
+            doc = Document(io.BytesIO(raw_bytes))
+        except Exception as exc:
+            raise ValueError(f"无法解析 .docx 文档，请确认文件未损坏：{exc}") from exc
         parts: list[str] = []
         for p in doc.paragraphs:
             t = p.text.strip()
@@ -338,7 +341,10 @@ def extract_structured_markdown(ext: str, raw_bytes: bytes, text_fallback: str =
     if ext == ".xlsx" and raw_bytes:
         import openpyxl
 
-        wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), data_only=True, read_only=True)
+        try:
+            wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), data_only=True, read_only=True)
+        except Exception as exc:
+            raise ValueError(f"无法解析 .xlsx 表格，请确认文件未损坏：{exc}") from exc
         parts = []
         for sheet_name in wb.sheetnames:
             ws = wb[sheet_name]
@@ -362,7 +368,10 @@ def extract_structured_markdown(ext: str, raw_bytes: bytes, text_fallback: str =
     if ext == ".pptx" and raw_bytes:
         from pptx import Presentation
 
-        prs = Presentation(io.BytesIO(raw_bytes))
+        try:
+            prs = Presentation(io.BytesIO(raw_bytes))
+        except Exception as exc:
+            raise ValueError(f"无法解析 .pptx 演示文稿，请确认文件未损坏：{exc}") from exc
         parts = []
         for idx, slide in enumerate(prs.slides, start=1):
             slide_lines = [f"## 第 {idx} 页幻灯片"]
@@ -387,13 +396,17 @@ def extract_structured_markdown(ext: str, raw_bytes: bytes, text_fallback: str =
     if ext == ".pdf" and raw_bytes:
         from pypdf import PdfReader
 
-        reader = PdfReader(io.BytesIO(raw_bytes))
-        parts = []
-        for idx, page in enumerate(reader.pages, start=1):
-            t = (page.extract_text() or "").strip()
-            if t:
-                parts.append(f"## 第 {idx} 页\n{t}")
-        return "\n\n".join(parts).strip()
+        try:
+            reader = PdfReader(io.BytesIO(raw_bytes))
+            parts = []
+            for idx, page in enumerate(reader.pages, start=1):
+                t = (page.extract_text() or "").strip()
+                if t:
+                    parts.append(f"## 第 {idx} 页\n{t}")
+            return "\n\n".join(parts).strip()
+        except Exception:
+            # 扫描件或非标准流 PDF 保留原始字节以支持浏览器原生嵌入预览
+            return strip_base64_noise(text_fallback).strip()
 
     return strip_base64_noise(text_fallback).strip()
 
@@ -438,7 +451,13 @@ def split_into_chunks(markdown_text: str, max_chars: int = 560) -> list[tuple[st
 def render_doc_preview_html(doc_row: dict, raw_path_url: str) -> str:
     title = _html.escape(doc_row["title"])
     ext = (doc_row.get("ext") or "").lower()
-    raw_bytes = base64.b64decode(doc_row["blob_b64"]) if doc_row.get("blob_b64") else b""
+    if doc_row.get("blob_b64"):
+        try:
+            raw_bytes = base64.b64decode(doc_row["blob_b64"], validate=True)
+        except Exception as exc:
+            raise ValueError("文档二进制内容损坏（无效的 Base64 数据）") from exc
+    else:
+        raw_bytes = b""
     content_text = doc_row.get("content_text") or ""
 
     base_css = """
@@ -1302,7 +1321,6 @@ class LibraryStore:
             next_b64 = cur["blob_b64"]
             next_size = cur["size_bytes"]
 
-        next_ver = cur["version_no"] + 1
         now = _now_iso()
         index_md = (
             extract_structured_markdown(".csv", next_text.encode("utf-8"), "")
@@ -1310,23 +1328,63 @@ class LibraryStore:
             else next_text
         )
         with self.engine.begin() as conn:
-            conn.execute(
-                text(
-                    "UPDATE library_docs SET title = :title, content_text = :txt,"
-                    " blob_b64 = :b64, size_bytes = :sz, version_no = :ver,"
-                    " updated_by = :u, updated_at = :at WHERE id = :id"
-                ),
-                {
-                    "title": next_title,
-                    "txt": next_text,
-                    "b64": next_b64,
-                    "sz": next_size,
-                    "ver": next_ver,
-                    "u": username,
-                    "at": now,
-                    "id": doc_id,
-                },
-            )
+            if base_version is not None:
+                expected_ver = int(base_version)
+                next_ver = expected_ver + 1
+                upd = conn.execute(
+                    text(
+                        "UPDATE library_docs SET title = :title, content_text = :txt,"
+                        " blob_b64 = :b64, size_bytes = :sz, version_no = :ver,"
+                        " updated_by = :u, updated_at = :at"
+                        " WHERE id = :id AND is_deleted = 0 AND version_no = :base"
+                    ),
+                    {
+                        "title": next_title,
+                        "txt": next_text,
+                        "b64": next_b64,
+                        "sz": next_size,
+                        "ver": next_ver,
+                        "u": username,
+                        "at": now,
+                        "id": doc_id,
+                        "base": expected_ver,
+                    },
+                )
+                if upd.rowcount == 0:
+                    latest_row = conn.execute(
+                        text("SELECT version_no, is_deleted FROM library_docs WHERE id = :id"),
+                        {"id": doc_id},
+                    ).first()
+                    if not latest_row or int(latest_row.is_deleted or 0):
+                        raise LookupError("文档不存在")
+                    raise ValueError(
+                        f"检测到团队成员刚刚保存了新版本（v{int(latest_row.version_no or 1)}），请先刷新合并最新内容后再提交"
+                    )
+            else:
+                cur_row = conn.execute(
+                    text("SELECT version_no, is_deleted FROM library_docs WHERE id = :id"),
+                    {"id": doc_id},
+                ).first()
+                if not cur_row or int(cur_row.is_deleted or 0):
+                    raise LookupError("文档不存在")
+                next_ver = int(cur_row.version_no or 1) + 1
+                conn.execute(
+                    text(
+                        "UPDATE library_docs SET title = :title, content_text = :txt,"
+                        " blob_b64 = :b64, size_bytes = :sz, version_no = :ver,"
+                        " updated_by = :u, updated_at = :at WHERE id = :id AND is_deleted = 0"
+                    ),
+                    {
+                        "title": next_title,
+                        "txt": next_text,
+                        "b64": next_b64,
+                        "sz": next_size,
+                        "ver": next_ver,
+                        "u": username,
+                        "at": now,
+                        "id": doc_id,
+                    },
+                )
             if not cur["is_folder"]:
                 conn.execute(
                     text(
@@ -1409,13 +1467,41 @@ class LibraryStore:
             raise LookupError("文档不存在")
         if not cur["can_edit"]:
             raise PermissionError("无删除权限")
+        now = _now_iso()
         with self.engine.begin() as conn:
+            to_delete = [doc_id]
+            if cur["is_folder"]:
+                children_map: dict[str, list[str]] = {}
+                for r in conn.execute(
+                    text(
+                        "SELECT id, parent_id FROM library_docs"
+                        " WHERE space_id = :sid AND is_deleted = 0"
+                    ),
+                    {"sid": cur["space_id"]},
+                ):
+                    pid = str(r.parent_id or "")
+                    children_map.setdefault(pid, []).append(str(r.id))
+                queue = list(children_map.get(doc_id, []))
+                seen_ids = set(to_delete)
+                while queue:
+                    cid = queue.pop(0)
+                    if cid in seen_ids:
+                        continue
+                    seen_ids.add(cid)
+                    to_delete.append(cid)
+                    queue.extend(children_map.get(cid, []))
+
+            ph = ", ".join(f":d_{i}" for i in range(len(to_delete)))
+            d_params = {f"d_{i}": did for i, did in enumerate(to_delete)}
             conn.execute(
-                text("UPDATE library_docs SET is_deleted = 1, updated_at = :at WHERE id = :id"),
-                {"at": _now_iso(), "id": doc_id},
+                text(f"UPDATE library_docs SET is_deleted = 1, updated_at = :at WHERE id IN ({ph})"),
+                {"at": now, **d_params},
             )
-            conn.execute(text("DELETE FROM library_doc_chunks WHERE doc_id = :id"), {"id": doc_id})
-        return cur
+            conn.execute(
+                text(f"DELETE FROM library_doc_chunks WHERE doc_id IN ({ph})"),
+                d_params,
+            )
+        return {**cur, "deleted_count": len(to_delete)}
 
     def add_comment(
         self, username: str, doc_id: str, *, quote_text: str = "", comment_text: str, is_admin: bool = False
@@ -2208,7 +2294,10 @@ def register_library_routes(
         if not doc:
             return _err(404, "文档不存在")
         raw_url = f"{prefix}/api/library/docs/{urllib.parse.quote(doc_id, safe='')}/raw"
-        html_out = render_doc_preview_html(doc, raw_url)
+        try:
+            html_out = render_doc_preview_html(doc, raw_url)
+        except Exception as exc:
+            return _err(400, f"文档内容损坏或无法解析预览：{exc}")
         return HTMLResponse(html_out)
 
     async def download_doc_raw(doc_id: str, request: Request):
@@ -2221,7 +2310,13 @@ def register_library_routes(
             return _err(403, str(exc))
         if not doc:
             return _err(404, "文档不存在")
-        raw = base64.b64decode(doc["blob_b64"]) if doc.get("blob_b64") else (doc.get("content_text") or "").encode("utf-8")
+        if doc.get("blob_b64"):
+            try:
+                raw = base64.b64decode(doc["blob_b64"], validate=True)
+            except Exception:
+                return _err(400, "文档二进制内容损坏（无效的 Base64 数据）")
+        else:
+            raw = (doc.get("content_text") or "").encode("utf-8")
         inline = request.query_params.get("inline") == "1"
         disp = "inline" if inline else "attachment"
         audit.record(name, "library_read", doc["title"], {"doc_id": doc_id, "bytes": len(raw)})

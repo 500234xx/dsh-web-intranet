@@ -27,12 +27,23 @@ const ACTIVE_SESSION_FILE = path.join(STATE_DIR, "active-session.json");
 
 fs.mkdirSync(FRAMES_DIR, { recursive: true });
 
+function loadSteps() {
+  try {
+    if (fs.existsSync(STEPS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(STEPS_FILE, "utf8"));
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {}
+  return [];
+}
+
 let booting = null;
 let activeCdp = 0;
 let activeMcpCalls = 0;
 let lastUse = Date.now();
-let stepCounter = 0;
+let stepCounter = loadSteps().reduce((mx, s) => Math.max(mx, Number(s?.step) || 0), 0);
 let whitelistCache = { fetchedAt: 0, rules: [] };
+let toolCallQueue = Promise.resolve();
 
 function portOpen(port) {
   return new Promise((resolve) => {
@@ -129,16 +140,6 @@ function readActiveSessionId() {
     }
   } catch {}
   return "";
-}
-
-function loadSteps() {
-  try {
-    if (fs.existsSync(STEPS_FILE)) {
-      const parsed = JSON.parse(fs.readFileSync(STEPS_FILE, "utf8"));
-      if (Array.isArray(parsed)) return parsed;
-    }
-  } catch {}
-  return [];
 }
 
 function appendStep(stepItem) {
@@ -584,46 +585,62 @@ http.createServer(async (req, res) => {
     return;
   }
 
-  if (isToolCall) {
-    activeMcpCalls += 1;
-    lastUse = Date.now();
-  }
-
-  const fwdHeaders = { ...req.headers, host: "127.0.0.1:8932" };
-  const proxyReq = http.request(
-    {
-      hostname: "127.0.0.1",
-      port: 8932,
-      path: req.url || "/mcp",
-      method: req.method,
-      headers: fwdHeaders,
-    },
-    (proxyRes) => {
-      res.writeHead(proxyRes.statusCode || 200, proxyRes.headers);
-      proxyRes.pipe(res);
-      proxyRes.on("end", () => {
+  const forwardOnce = () =>
+    new Promise((resolveDone) => {
+      if (isToolCall) {
+        activeMcpCalls += 1;
+        lastUse = Date.now();
+      }
+      const fwdHeaders = { ...req.headers, host: "127.0.0.1:8932" };
+      const proxyReq = http.request(
+        {
+          hostname: "127.0.0.1",
+          port: 8932,
+          path: req.url || "/mcp",
+          method: req.method,
+          headers: fwdHeaders,
+        },
+        (proxyRes) => {
+          res.writeHead(proxyRes.statusCode || 200, proxyRes.headers);
+          proxyRes.pipe(res);
+          proxyRes.on("end", async () => {
+            try {
+              if (isToolCall && !/close/i.test(toolName)) {
+                await captureHighlightedStep(toolName, toolArgs);
+              }
+            } catch {} finally {
+              if (isToolCall) {
+                activeMcpCalls = Math.max(0, activeMcpCalls - 1);
+                lastUse = Date.now();
+              }
+              resolveDone();
+            }
+          });
+        }
+      );
+      proxyReq.on("error", (err) => {
         if (isToolCall) {
           activeMcpCalls = Math.max(0, activeMcpCalls - 1);
           lastUse = Date.now();
-          if (!/close/i.test(toolName)) {
-            void captureHighlightedStep(toolName, toolArgs);
-          }
         }
+        if (!res.headersSent) {
+          res.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
+        }
+        res.end(`playwright mcp error: ${err.message}`);
+        resolveDone();
       });
-    }
-  );
-  proxyReq.on("error", (err) => {
-    if (isToolCall) {
-      activeMcpCalls = Math.max(0, activeMcpCalls - 1);
-      lastUse = Date.now();
-    }
-    if (!res.headersSent) {
-      res.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
-    }
-    res.end(`playwright mcp error: ${err.message}`);
-  });
-  if (rawBody.length > 0) proxyReq.write(rawBody);
-  proxyReq.end();
+      if (rawBody.length > 0) proxyReq.write(rawBody);
+      proxyReq.end();
+    });
+
+  if (isToolCall) {
+    // 串行化每次浏览器 tools/call 及其 CDP 代填/红框抓图，杜绝下一步导航或点击抢占当前截图帧
+    const nextSlot = toolCallQueue.then(forwardOnce, forwardOnce);
+    toolCallQueue = nextSlot.catch(() => {});
+    await nextSlot;
+  } else {
+    await forwardOnce();
+  }
 }).listen(8931, "127.0.0.1");
 
 // 3. 无任务闲置自动回收无头 Chromium（默认 2 分钟）

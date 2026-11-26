@@ -59,16 +59,16 @@ async function fetchInstanceFulfillment() {
 }
 
 async function fetchMyWorkshop() {
-  if (!TOKEN) return []
+  if (!TOKEN) return { ok: false, items: [] }
   try {
     const r = await fetch(`${PLATFORM}/api/workshop/items`, {
       headers: { authorization: `token ${TOKEN}` },
       signal: AbortSignal.timeout(10_000),
     })
-    if (!r.ok) return []
-    return (await r.json()).items || []
+    if (!r.ok) return { ok: false, items: [] }
+    return { ok: true, items: (await r.json()).items || [] }
   } catch {
-    return []
+    return { ok: false, items: [] }
   }
 }
 
@@ -81,40 +81,44 @@ const skillDir = (item) =>
   )
 
 function installCatalogSkill(ctx, item, spec) {
+  const registry = String((spec && spec.registry) || '').replace(/\/$/, '')
+  const version = spec && spec.version
+  if (registry && version) {
+    const meta = spawnSync(
+      'npm',
+      ['view', `${item}@${version}`, 'dist.tarball', '--registry', registry],
+      { encoding: 'utf8', timeout: 30_000 },
+    )
+    const url = (meta.stdout || '').trim().split('\n').pop()
+    if (meta.status === 0 && url && url.startsWith('http')) {
+      const dir = mkdtempSync(join(tmpdir(), 'dsh-skill-'))
+      try {
+        const tgz = join(dir, 'pkg.tgz')
+        const got = spawnSync('curl', ['-fsSL', '-o', tgz, url], { timeout: 60_000 })
+        if (got.status === 0) {
+          const un = spawnSync('tar', ['-xzf', tgz, '-C', dir], { timeout: 30_000 })
+          if (un.status === 0) {
+            const dest = skillDir(item)
+            mkdirSync(SKILLS_DIR, { recursive: true })
+            rmSync(dest, { recursive: true, force: true })
+            spawnSync('cp', ['-Rf', join(dir, 'package'), dest])
+            if (existsSync(join(dest, 'SKILL.md'))) return true
+          }
+        }
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    } else {
+      ctx.logger.warn(`dsh-web-market: ${item} tarball 地址取不到，尝试回退内联 SKILL.md`)
+    }
+  }
   if (spec && typeof spec.skill_md === 'string' && spec.skill_md.trim()) {
     const dest = skillDir(item)
     mkdirSync(dest, { recursive: true })
     writeFileSync(join(dest, 'SKILL.md'), spec.skill_md, 'utf8')
     return true
   }
-  const registry = String((spec && spec.registry) || '').replace(/\/$/, '')
-  const version = spec && spec.version
-  if (!registry || !version) return false
-  const meta = spawnSync(
-    'npm',
-    ['view', `${item}@${version}`, 'dist.tarball', '--registry', registry],
-    { encoding: 'utf8', timeout: 30_000 },
-  )
-  const url = (meta.stdout || '').trim().split('\n').pop()
-  if (meta.status !== 0 || !url || !url.startsWith('http')) {
-    ctx.logger.warn(`dsh-web-market: ${item} tarball 地址取不到`)
-    return false
-  }
-  const dir = mkdtempSync(join(tmpdir(), 'dsh-skill-'))
-  try {
-    const tgz = join(dir, 'pkg.tgz')
-    const got = spawnSync('curl', ['-fsSL', '-o', tgz, url], { timeout: 60_000 })
-    if (got.status !== 0) return false
-    const un = spawnSync('tar', ['-xzf', tgz, '-C', dir], { timeout: 30_000 })
-    if (un.status !== 0) return false
-    const dest = skillDir(item)
-    mkdirSync(SKILLS_DIR, { recursive: true })
-    rmSync(dest, { recursive: true, force: true })
-    spawnSync('cp', ['-Rf', join(dir, 'package'), dest])
-    return existsSync(join(dest, 'SKILL.md'))
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
+  return false
 }
 
 function installPersonalWorkshopSkill(wsRow) {
@@ -168,7 +172,7 @@ function profileDeps() {
 
 export async function apply(ctx) {
   const booted = new Set()
-  const mcpHandles = new Map() // name -> dispose()
+  const mcpHandles = new Map() // name -> { dispose, sig }
   const presetManager = new PresetHotManager(ctx, DSH_HOME)
   const sessionEquipment = new Map() // sessionId -> { skills: [], mcps: [], citations: [], browserArmed: false }
   let availableSkills = []
@@ -186,22 +190,23 @@ export async function apply(ctx) {
           transport: 'streamable-http',
           url: 'http://127.0.0.1:8931/mcp',
         })
-        mcpHandles.set('browser', dispose)
+        mcpHandles.set('browser', { dispose, sig: 'browser' })
       } catch {}
     } else if (!wantBrowser && mcpHandles.has('browser') && process.env.DSH_GLOBAL_BROWSER_MCP !== '1') {
-      const dispose = mcpHandles.get('browser')
+      const entry = mcpHandles.get('browser')
       mcpHandles.delete('browser')
       try {
-        dispose()
+        entry?.dispose?.()
       } catch {}
     }
   }
 
   const hotSyncAll = async () => {
-    const [marketItems, workshopItems] = await Promise.all([
+    const [marketItems, wsResp] = await Promise.all([
       fetchInstanceFulfillment(),
       fetchMyWorkshop(),
     ])
+    const workshopItems = wsResp.items || []
     const activeWorkshop = workshopItems.filter((w) => w.status !== 'banned')
     const bannedSlugs = new Set(
       workshopItems.filter((w) => w.status === 'banned' && w.category === 'preset').map((w) => w.slug),
@@ -270,24 +275,32 @@ export async function apply(ctx) {
       }
     }
 
-    for (const [mName, dispose] of [...mcpHandles.entries()]) {
+    for (const [mName, entry] of [...mcpHandles.entries()]) {
       if (mName === 'browser') continue
       if (!wantedMcps.has(mName)) {
         mcpHandles.delete(mName)
         booted.delete(mName)
         try {
-          dispose()
+          entry?.dispose?.()
         } catch {}
       }
     }
     for (const [mName, conf] of wantedMcps.entries()) {
-      if (mcpHandles.has(mName)) {
+      const nextSig = JSON.stringify(conf)
+      const prev = mcpHandles.get(mName)
+      if (prev && prev.sig === nextSig) {
         booted.add(mName)
         continue
       }
+      if (prev) {
+        mcpHandles.delete(mName)
+        try {
+          prev.dispose?.()
+        } catch {}
+      }
       try {
         const dispose = ctx.mcpManager.register(mName, conf)
-        mcpHandles.set(mName, dispose)
+        mcpHandles.set(mName, { dispose, sig: nextSig })
         booted.add(mName)
       } catch (e) {
         ctx.logger.warn(`dsh-web-market: MCP ${mName} 注册失败: ${e}`)
@@ -323,10 +336,11 @@ export async function apply(ctx) {
       })
     }
 
-    // 将平台工坊中未封禁的自建数字员工落盘至 ~/.dsh/custom-presets/，并清理被封禁文件
+    // 将平台工坊中未封禁的自建数字员工落盘至 ~/.dsh/custom-presets/，并清理已删除或被封禁的残留文件
     for (const bSlug of bannedSlugs) {
       removeCustomPresetFile(DSH_HOME, bSlug)
     }
+    const activePresetSlugs = new Set()
     const wsPresetIds = new Set()
     for (const ws of activeWorkshop) {
       if (ws.category !== 'preset') continue
@@ -351,13 +365,24 @@ export async function apply(ctx) {
         order: 50 + orderIdx++,
       }
       writeCustomPresetFile(DSH_HOME, ws.slug, meta)
+      activePresetSlugs.add(ws.slug)
       wsPresetIds.add(pid)
       desiredPresets.push(meta)
     }
 
-    // 兼容离线恢复 ~/.dsh/custom-presets/*.json（未被封禁时）
+    // 对账本地 ~/.dsh/custom-presets/*.json：若平台可达，立即清理已删除或不在存活名录中的本地残留文件；仅离线失联时兜底恢复
     for (const diskMeta of loadCustomPresetFiles(DSH_HOME)) {
-      if (diskMeta.slug && bannedSlugs.has(diskMeta.slug)) continue
+      const dSlug = diskMeta.slug || String(diskMeta.presetId || '').replace(/^custom-/, '')
+      if (dSlug && bannedSlugs.has(dSlug)) {
+        removeCustomPresetFile(DSH_HOME, dSlug)
+        continue
+      }
+      if (wsResp.ok) {
+        if (dSlug && !activePresetSlugs.has(dSlug)) {
+          removeCustomPresetFile(DSH_HOME, dSlug)
+        }
+        continue
+      }
       if (!wsPresetIds.has(diskMeta.presetId)) {
         desiredPresets.push({ ...diskMeta, source: 'workshop', order: 90 + orderIdx++ })
       }
@@ -375,8 +400,8 @@ export async function apply(ctx) {
   function persistActiveBrowserSession(sid) {
     if (!sid || sid === 'draft') return
     try {
-      fs.mkdirSync('/tmp/dsh-browser', { recursive: true })
-      fs.writeFileSync(
+      mkdirSync('/tmp/dsh-browser', { recursive: true })
+      writeFileSync(
         '/tmp/dsh-browser/active-session.json',
         JSON.stringify({ sessionId: String(sid), updatedAt: Date.now() }),
         'utf8',

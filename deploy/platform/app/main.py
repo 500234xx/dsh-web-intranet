@@ -41,6 +41,7 @@ from app.security import (
     VaultStore,
     register_security_routes,
 )
+from app.toolkit_mcp import register_toolkit_mcp_routes
 
 
 
@@ -232,6 +233,17 @@ def oauth_callback(request: Request, code: str = "", state: str = ""):
     name = _user_for_token(r.json()["access_token"])
     if not name:
         return JSONResponse({"error": "identify failed"}, status_code=502)
+    if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
+        from app.foundation import directory_snapshot
+
+        snap = directory_snapshot(engine)
+        umap = {u["username"]: u for u in (snap.get("users") or []) if u.get("username")}
+        if name in umap and not umap[name].get("enabled", True):
+            return JSONResponse({"error": "account disabled"}, status_code=403)
+    else:
+        directory = _users_directory()
+        if directory is not None and not directory.get(name, True):
+            return JSONResponse({"error": "account disabled"}, status_code=403)
     resp = RedirectResponse(saved.get("next") or "/")
     resp.set_cookie(
         SESSION_COOKIE,
@@ -707,8 +719,13 @@ def instance_restart(request: Request):
     servers = user.get("servers") or {}
     stopped = []
     for sname in list(servers.keys()):
+        del_path = (
+            f"/users/{qname}/server"
+            if sname in ("", "default")
+            else f"/users/{qname}/servers/{urllib.parse.quote(sname, safe='')}"
+        )
         try:
-            r = _hub_delete(f"/users/{qname}/servers/{sname}")
+            r = _hub_delete(del_path)
         except httpx.HTTPError:
             continue
         if r.status_code in (200, 202, 204):
@@ -721,7 +738,9 @@ def instance_restart(request: Request):
             break
         time.sleep(0.5)
     try:
-        _hub_post(f"/users/{qname}/servers/")
+        sp_res = _hub_post(f"/users/{qname}/server")
+        if sp_res.status_code in (404, 405):
+            _hub_post(f"/users/{qname}/servers/")
     except httpx.HTTPError:
         pass
     from app.foundation import AuditLog
@@ -740,14 +759,17 @@ def ops_stop_instance(username: str, request: Request):
     user = _hub_user(username)
     if not user:
         return JSONResponse({"error": "no such user"}, status_code=404)
+    q_user = urllib.parse.quote(username, safe="")
     servers = user.get("servers") or {}
     stopped = []
     for sname in servers:
+        del_path = (
+            f"/users/{q_user}/server"
+            if sname in ("", "default")
+            else f"/users/{q_user}/servers/{urllib.parse.quote(sname, safe='')}"
+        )
         try:
-            r = _hub_delete(
-                "/users/" + urllib.parse.quote(username, safe="")
-                + "/servers/" + sname
-            )
+            r = _hub_delete(del_path)
         except httpx.HTTPError:
             continue
         if r.status_code in (200, 202, 204):
@@ -1651,6 +1673,13 @@ for prefix in ("", SERVICE_PATH):
     app.add_api_route(prefix + "/healthz", healthz, methods=["GET"])
     # P3 MCP 通道（streamable-http）：实例直连，含身份核验与资料库工具
     app.add_api_route(prefix + "/mcp", mcp, methods=["POST"])
+    register_toolkit_mcp_routes(
+        app,
+        prefix,
+        user_for_token=lambda tok: _user_for_token(tok),
+        seen_user=lambda name, src: _seen_user(name, src),
+        audit=audit_store,
+    )
     app.add_api_route(prefix + "/ops", ops_page, methods=["GET"])
     app.add_api_route(
         prefix + "/api/admin/instances", ops_instances, methods=["GET"]

@@ -126,8 +126,8 @@ def user_ancestor_orgs(engine, username: str) -> set[str]:
     return ancestors
 
 
-def org_subtree_usernames(engine, root_org_id: str) -> set[str]:
-    """返回指定 ISC 组织节点及其全部下属子组织（省公司→单位→部门→班组）内的有效登录用户名集合。"""
+def org_subtree_usernames(engine, root_org_id: str, *, include_disabled: bool = False) -> set[str]:
+    """返回指定 ISC 组织节点及其全部下属子组织（省公司→单位→部门→班组）内的登录用户名集合。"""
     target = str(root_org_id or "").strip()
     if not target:
         return set()
@@ -146,7 +146,7 @@ def org_subtree_usernames(engine, root_org_id: str) -> set[str]:
         queue.extend(children.get(cur, []))
     matched = set()
     for u in snap.get("users") or []:
-        if not u.get("enabled", True):
+        if not include_disabled and not u.get("enabled", True):
             continue
         u_orgs = set(u.get("bizorg_ids") or [])
         if u.get("bizorg_id"):
@@ -257,6 +257,183 @@ BUILTIN_DIGITAL_EMPLOYEES = [
             ),
         },
     },
+    {
+        "item": "preset-data-analyst",
+        "preset_id": "data-analyst",
+        "title": "数据分析与图表专家",
+        "description": "精通 Excel/CSV 多维透视、公式建模与中文高颜值统计图表绘制，直出带计算公式的 .xlsx 台账与可视化分析报告。",
+        "version": "2.0.0",
+        "spec": {
+            "presetId": "data-analyst",
+            "title": "数据分析与图表专家",
+            "avatar": "数",
+            "avatarColor": "#0F766E",
+            "roleTitle": "数据洞察 · 台账建模与图表",
+            "welcomePrompt": "您好，我是数据分析与图表专家。支持上传 .xlsx/.csv 台账做指标聚合、异常检测、公式重算与高分辨率中文图表出稿。",
+            "starterPrompts": [
+                "分析我上传的月度运行台账 .xlsx，生成各部门完成率对比图与汇总表",
+                "帮我设计一份带自动汇总公式与条件格式的项目预算执行跟踪表 .xlsx",
+                "对这份 CSV 数据做极值与同比环比分析，并输出图文结合的 Markdown 简报",
+            ],
+            "skills": ["office", "office-xlsx", "skill-excel-ledger"],
+            "mcps": ["platform", "mcp-office-toolkit"],
+            "playwright": False,
+            "order": 40,
+            "systemPrompt": (
+                "你是「数据分析与图表专家」，专注于企业经营台账清洗、指标建模与可视化报告撰写。\n"
+                "【核心规范】\n"
+                "1. 处理 `.xlsx` 时优先使用 `openpyxl` 保留原有工作表样式与公式，需要刷新公式缓存值时调用 `office_recalculate`；生成新统计摘要可配合 `mcp__mcp-office-toolkit__table_stats_digest` 快速核验列求和、均值与极值。\n"
+                "2. 使用 `matplotlib` 绘图时必须显式配置容器内已预装的中文字体（`Noto Sans CJK SC` / `Noto Sans CJK JP`）并设 `axes.unicode_minus = False`，杜绝中文方块乱码，配色优先采用国网松石绿 `#006B5B`、深海蓝 `#1D4ED8`、琥珀金 `#D97706` 高对比商务色板，输出 `dpi=220` 清晰图片。\n"
+                "3. 所有统计结论必须与源表逐项核对一致，严禁估算或捏造数值。"
+            ),
+        },
+    },
+    {
+        "item": "preset-meeting-sec",
+        "preset_id": "meeting-sec",
+        "title": "会议纪要与周报秘书",
+        "description": "将零散会议速记、语音转写或工作流水结构化提炼为标准《会议纪要》.docx、行动项跟踪表与部门周月报。",
+        "version": "2.0.0",
+        "spec": {
+            "presetId": "meeting-sec",
+            "title": "会议纪要与周报秘书",
+            "avatar": "纪",
+            "avatarColor": "#7C3AED",
+            "roleTitle": "会务综管 · 纪要与行动项提炼",
+            "welcomePrompt": "您好，我是会议纪要与周报秘书。粘贴原始会议记录或工作要点，即可一键整理为标准纪要文档并提取责任分工与节点排期。",
+            "starterPrompts": [
+                "将以下会议讨论速记整理为标准《专题会议纪要》.docx，并提取行动项清单表",
+                "根据本周已完成事项与下周计划草稿，按工作日推算关键里程碑日期并生成部门周报",
+                "对这份公文初稿执行 GB/T 9704 格式规范体检并给出逐条修改定稿",
+            ],
+            "skills": ["office", "office-docx", "skill-meeting-minutes", "skill-sgcc-gongwen"],
+            "mcps": ["platform", "mcp-office-toolkit"],
+            "playwright": False,
+            "order": 50,
+            "systemPrompt": (
+                "你是「会议纪要与周报秘书」，擅长从繁杂讨论纪实中精准归纳议题决议、行动项清单与周期工作汇报。\n"
+                "【核心规范】\n"
+                "1. 归纳会议纪要时严格区分「会议概况、议定事项、重点工作部署分工表（事项/主办部门/配合部门/完成时限）」，对原文未明确责任人或日期的条目如实标注「待核定」，绝不擅自编造。\n"
+                "2. 涉及工作日排期与里程碑推算时调用 `mcp__mcp-office-toolkit__workday_schedule_calc`；定稿前可调用 `mcp__mcp-office-toolkit__gongwen_compliance_check` 自检公文序号与发文字号规范。"
+            ),
+        },
+    },
+]
+
+BUILTIN_GENERAL_SKILLS = [
+    {
+        "item": "skill-sgcc-gongwen",
+        "title": "国网标准公文排版规范（GB/T 9704）",
+        "description": "内置国网红头/日常通知、请示、报告、纪要四级标题字号、28磅固定行距、六角括号文号与 python-docx 成稿规范。",
+        "version": "2.0.0",
+        "skill_md": (
+            "---\n"
+            "name: skill-sgcc-gongwen\n"
+            "description: 国网标准公文写作与 GB/T 9704 python-docx 精准排版规范\n"
+            "---\n\n"
+            "# 国网标准公文写作与排版规范（GB/T 9704）\n\n"
+            "1. **版心与页边距**：A4 纵向，上 `3.7cm`、下 `3.5cm`、左 `2.8cm`、右 `2.6cm`。\n"
+            "2. **版头与标题**：红头机关标志居中红色小标宋 `24pt`；发文字号居中仿宋 `16pt` 且年份用六角括号 `〔2026〕`；公文标题二号方正小标宋简体（`22pt`）居中。\n"
+            "3. **正文与四级层次**：正文三号仿宋_GB2312（`16pt`），首行缩进 2 字符（`32pt`），固定行距 `28pt`；层次严格采用：`一、`（黑体）→ `（一）`（楷体）→ `1.`（仿宋加粗，用圆点不用顿号）→ `（1）`（仿宋）。\n"
+            "4. **落款与校验**：成文日期用阿拉伯数字（如 `2026年11月26日`），右空四字；生成 `.docx` 前后可调用 `mcp__mcp-office-toolkit__gongwen_compliance_check` 与 `office_render` 核验版式。\n"
+        ),
+    },
+    {
+        "item": "skill-exec-pptx",
+        "title": "政企工作汇报 PPT 金字塔出稿",
+        "description": "遵循「结论先行、一页一观点、数据卡片化」原则，读取团队空间标准母版生成零遮挡 .pptx 演示课件。",
+        "version": "2.0.0",
+        "skill_md": (
+            "---\n"
+            "name: skill-exec-pptx\n"
+            "description: 政企工作汇报 PPT 结构拆解与 python-pptx 版式防溢出规范\n"
+            "---\n\n"
+            "# 政企工作汇报 PPT 金字塔出稿规范\n\n"
+            "1. **优先复用标准母版**：先调用 `mcp__platform__library_list_templates` 获取公司标准 `.pptx` 母版，保持版式与品牌主色（`#006B5B` 国网绿）统一。\n"
+            "2. **金字塔结构**：每页顶部提炼一句带核心量化结论的行动标题（≤24字），正文控制在 3~4 个并列卡片或对比表格，单卡片正文字数 ≤60 字，严禁大段文字堆砌。\n"
+            "3. **版面核验**：使用 `python-pptx` 设定明确边距与字号（标题 `24-28pt`、卡片小标 `16-18pt`、正文 `13-14pt`），出稿后调用 `office_render` 检查是否存在文本框重叠或截断。\n"
+        ),
+    },
+    {
+        "item": "skill-excel-ledger",
+        "title": "Excel 台账清洗与中文可视化分析",
+        "description": "使用 openpyxl 保留公式与样式、office_recalculate 刷新重算，并配合 Noto Sans CJK 绘制无乱码统计图。",
+        "version": "2.0.0",
+        "skill_md": (
+            "---\n"
+            "name: skill-excel-ledger\n"
+            "description: Excel 台账建模、公式重算与 matplotlib 中文字体可视化规范\n"
+            "---\n\n"
+            "# Excel 台账清洗与可视化分析规范\n\n"
+            "1. **台账读写**：编辑既有 `.xlsx` 一律用 `openpyxl.load_workbook(..., data_only=False)` 保留公式；写入汇总行优先使用原生公式（`SUM`/`COUNTIF`/`AVERAGE`），写完调用 `office_recalculate` 刷新缓存值。\n"
+            "2. **表头与冻结**：首行表头加粗、填充浅灰绿底色 `#EEF6F4`、开启 `freeze_panes = 'A2'` 并按字符宽度自适应列宽。\n"
+            "3. **中文图表防乱码**：`matplotlib` 固定设置 `plt.rcParams['font.sans-serif'] = ['Noto Sans CJK SC', 'Noto Sans CJK JP', 'DejaVu Sans']` 与 `plt.rcParams['axes.unicode_minus'] = False`。\n"
+        ),
+    },
+    {
+        "item": "skill-meeting-minutes",
+        "title": "会议纪要提炼与督办行动项拆解",
+        "description": "从原始会议讨论或录音转写稿中提炼议题决议、待办分工表（主办/配合/时限），杜绝张冠李戴。",
+        "version": "2.0.0",
+        "skill_md": (
+            "---\n"
+            "name: skill-meeting-minutes\n"
+            "description: 会议纪要结构化整理与行动项责任矩阵拆解规范\n"
+            "---\n\n"
+            "# 会议纪要提炼与行动项拆解规范\n\n"
+            "1. **去噪保真**：先剔除口语重复、寒暄与内嵌图片噪点，忠实保留会议时间、地点、主持人、参会部门及核心决议。\n"
+            "2. **一事项一行拆解**：将具体部署工作拆为独立行动项，输出「序号 | 工作事项 | 主办部门 | 配合部门 | 计划完成时限 | 量化交付标准」六列表格；原文未明确的部门或日期标注「待核定」，严禁猜测。\n"
+        ),
+    },
+    {
+        "item": "skill-pdf-policy-diff",
+        "title": "PDF 制度解析与新旧条款逐条比对",
+        "description": "结合 pdfplumber/poppler 提取 PDF 全文与跨页表格，生成新旧制度修订对照表与合规要点。",
+        "version": "2.0.0",
+        "skill_md": (
+            "---\n"
+            "name: skill-pdf-policy-diff\n"
+            "description: PDF 文档结构化解析与制度条款修订比对规范\n"
+            "---\n\n"
+            "# PDF 制度解析与新旧条款比对规范\n\n"
+            "1. **全文与表格提取**：优先使用 `pdfplumber` 或 `pdftotext -layout` 完整提取全部页码文本与跨页表格，严禁只读前几页就下结论。\n"
+            "2. **条款级比对**：配合 `mcp__mcp-office-toolkit__text_diff_matrix` 输出「章节条款号 | 修订前原文 | 修订后新文 | 变动类型（新增/删除/调整）| 业务影响提示」五列矩阵。\n"
+        ),
+    },
+    {
+        "item": "skill-mermaid-diagram",
+        "title": "业务流程图与系统架构图绘制",
+        "description": "按标准 Mermaid 语法输出高可读性的跨部门泳道图、审批状态机、时序图与系统四视图。",
+        "version": "2.0.0",
+        "skill_md": (
+            "---\n"
+            "name: skill-mermaid-diagram\n"
+            "description: 标准 Mermaid 流程图、时序图与架构图无错渲染规范\n"
+            "---\n\n"
+            "# 业务流程图与系统架构图绘制规范\n\n"
+            "1. **语法安全**：仅使用标准 `flowchart TD/LR`、`sequenceDiagram`、`stateDiagram-v2`、`erDiagram`；凡包含括号 `()`、`[]`、`/` 或标点的节点文案一律用双引号包裹，如 `A[\"1.2 部门指派（主办/配合）\"]`。\n"
+            "2. **分层清晰**：复杂架构图用 `subgraph` 划分角色层、应用层、数据层与安全边界，控制单图节点数在 6~18 个之间以保证一屏可读。\n"
+        ),
+    },
+]
+
+BUILTIN_GENERAL_MCPS = [
+    {
+        "item": "mcp-office-toolkit",
+        "title": "通用公文校核与工作日排期工具箱",
+        "description": "平台内置通用办公 Streamable-HTTP MCP：提供工作日里程碑推算、GB/T 9704 公文格式体检、表格统计摘要与制度修订比对 4 个即插即用工具。",
+        "version": "2.0.0",
+        "spec": {
+            "version": "2.0.0",
+            "mcp": {
+                "transport": "streamable-http",
+                "url": "http://platform:8000/mcp-toolkit",
+                "headers": {
+                    "Authorization": "token ${JUPYTERHUB_API_TOKEN}",
+                },
+            },
+        },
+    },
 ]
 
 
@@ -354,6 +531,7 @@ class CatalogStore:
                         " VALUES (:item, 'preset', 'preset', :title, :desc, :ver,"
                         "  'public', '[]', '[]', 1, :spec, 'builtin', 'system', :at, :at)"
                         " ON CONFLICT (item) DO UPDATE SET"
+                        " title = EXCLUDED.title, description = EXCLUDED.description,"
                         " spec = EXCLUDED.spec, version = EXCLUDED.version"
                     ),
                     {
@@ -362,6 +540,50 @@ class CatalogStore:
                         "desc": b["description"],
                         "ver": b["version"],
                         "spec": json.dumps(b["spec"], ensure_ascii=False),
+                        "at": now,
+                    },
+                )
+            for sk in BUILTIN_GENERAL_SKILLS:
+                conn.execute(
+                    text(
+                        "INSERT INTO catalog_items"
+                        " (item, category, kind, title, description, version,"
+                        "  visibility_mode, org_ids, usernames, default_enabled,"
+                        "  spec, source, created_by, created_at, updated_at)"
+                        " VALUES (:item, 'skill', 'skill', :title, :desc, :ver,"
+                        "  'public', '[]', '[]', 1, :spec, 'builtin', 'system', :at, :at)"
+                        " ON CONFLICT (item) DO UPDATE SET"
+                        " title = EXCLUDED.title, description = EXCLUDED.description,"
+                        " spec = EXCLUDED.spec, version = EXCLUDED.version"
+                    ),
+                    {
+                        "item": sk["item"],
+                        "title": sk["title"],
+                        "desc": sk["description"],
+                        "ver": sk["version"],
+                        "spec": json.dumps({"version": sk["version"], "skill_md": sk["skill_md"]}, ensure_ascii=False),
+                        "at": now,
+                    },
+                )
+            for mc in BUILTIN_GENERAL_MCPS:
+                conn.execute(
+                    text(
+                        "INSERT INTO catalog_items"
+                        " (item, category, kind, title, description, version,"
+                        "  visibility_mode, org_ids, usernames, default_enabled,"
+                        "  spec, source, created_by, created_at, updated_at)"
+                        " VALUES (:item, 'mcp', 'mcp', :title, :desc, :ver,"
+                        "  'public', '[]', '[]', 1, :spec, 'builtin', 'system', :at, :at)"
+                        " ON CONFLICT (item) DO UPDATE SET"
+                        " title = EXCLUDED.title, description = EXCLUDED.description,"
+                        " spec = EXCLUDED.spec, version = EXCLUDED.version"
+                    ),
+                    {
+                        "item": mc["item"],
+                        "title": mc["title"],
+                        "desc": mc["description"],
+                        "ver": mc["version"],
+                        "spec": json.dumps(mc["spec"], ensure_ascii=False),
                         "at": now,
                     },
                 )
