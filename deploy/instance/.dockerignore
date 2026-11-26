@@ -6,6 +6,7 @@ plugins/*/build.mjs
 plugins/*/src
 plugins/*/skills
 !plugins/dsh-web-nav/**
+!plugins/dsh-web-library/**
 !plugins/dsh-web-market/**
 !plugins/dsh-web-browser-sidebar/**
 !plugins/dsh-web-entry-menu/**

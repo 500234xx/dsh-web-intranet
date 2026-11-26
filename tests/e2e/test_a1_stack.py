@@ -86,9 +86,14 @@ def login(username, password, expect_ok=True):
     m = re.search(r'name="_xsrf"[^>]*value="([^"]+)"', r.text) or \
         re.search(r'value="([^"]+)"[^>]*name="_xsrf"', r.text)
     assert m, "登录页没有 _xsrf"
-    r = s.post(f"{ORIGIN}/hub/login",
-               data={"_xsrf": m.group(1), "username": username, "password": password},
-               timeout=30, allow_redirects=True)
+    try:
+        r = s.post(f"{ORIGIN}/hub/login",
+                   data={"_xsrf": m.group(1), "username": username, "password": password},
+                   timeout=30, allow_redirects=True)
+    except requests.RequestException:
+        # 若用户实例正在重启，登录成功 302 到 /user/<name>/ 可能暂回 502；
+        # 此时 hub 登录 cookie 已入袋，改取 /hub/home 刷新会话与 _xsrf
+        r = s.get(f"{ORIGIN}/hub/home", timeout=30)
     if expect_ok:
         assert "Invalid username or password" not in r.text and \
                "login_error" not in r.url, f"登录失败: {r.url}"
@@ -224,11 +229,9 @@ def stack():
             "LLM_UPSTREAM_API_KEY=fake-upstream-key-for-tests\n"
             'LLM_MODELS=[{"id":"intranet-chat","name":"内网对话模型",'
             '"upstream":"fake-chat","contextWindow":200000}]\n'
-            'DSH_MODEL_TIERS=[{"id":"dsh-deep","name":"深思",'
-            '"default":"intranet-chat","contextWindow":200000},'
-            '{"id":"dsh-std","name":"标准","default":"intranet-chat",'
-            '"contextWindow":200000},{"id":"dsh-fast","name":"疾速",'
+            'DSH_MODEL_TIERS=[{"id":"dsh-default","name":"信通千问",'
             '"default":"intranet-chat","contextWindow":200000}]\n'
+            "DSH_DEFAULT_MODEL=dsh-default\n"
         )
         # --profile dev-mock：mock-llm 挂在 dev-mock profile 上（up 指名
         # 启动会自动激活，但 build 不带名不构建 profile 服务——曾因此

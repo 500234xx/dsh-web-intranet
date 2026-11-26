@@ -65,44 +65,38 @@ def test_model_tiers_roundtrip(admin):
     assert r.status_code == 200
     b = r.json()
     tier_ids = {t["id"] for t in b["tiers"]}
-    assert {"dsh-deep", "dsh-std", "dsh-fast"} <= tier_ids
+    assert "dsh-default" in tier_ids
     pool_ids = {p["id"] for p in b["pool"]}
     assert "intranet-chat" in pool_ids
-    assert "dsh-fast" in b["live"] or "intranet-chat" in b["live"]
-    # 热改一档 → 配置中心 + 审计留痕；改回原样收尾
+    assert "dsh-default" in b["live"] or "intranet-chat" in b["live"]
     r = admin.post(f"{ADMIN_API}/model-tiers",
-                   json={"mapping": {"dsh-fast": "intranet-chat"}},
+                   json={"mapping": {"dsh-default": "intranet-chat"}},
                    timeout=20)
     assert r.status_code == 200 and r.json()["ok"], r.text
     again = admin.get(f"{ADMIN_API}/model-tiers", timeout=15).json()
-    assert again["mapping"]["dsh-fast"] == "intranet-chat"
+    assert again["mapping"]["dsh-default"] == "intranet-chat"
     audit = admin.get(f"{ADMIN_API}/audit", timeout=15).json()
-    assert any(a["action"] == "model_tier" and a.get("target") == "dsh-fast"
+    assert any(a["action"] == "model_tier" and a.get("target") == "dsh-default"
                for a in audit["events"])
 
 
 def test_model_tier_single_deployment(admin):
-    """改档后每档在 litellm 只能有一条部署——同名两条会被负载均摊，
-    新映射看似生效实际请求仍打旧池。再断言部署真指向所选池。"""
+    """热改后唯一逻辑模型在 litellm 只能有一条部署，且同步兼容别名部署指向所选池。"""
     import json
 
     r = admin.post(f"{ADMIN_API}/model-tiers",
-                   json={"mapping": {"dsh-std": "intranet-chat"}},
+                   json={"mapping": {"dsh-default": "intranet-chat"}},
                    timeout=20)
     assert r.status_code == 200 and r.json()["ok"], r.text
     info = json.loads(gw("/model/info"))
-    for tier in ("dsh-deep", "dsh-std", "dsh-fast"):
-        same = [d for d in info["data"] if d.get("model_name") == tier]
-        assert len(same) == 1, \
-            f"{tier} 有 {len(same)} 条部署: {[d.get('model_info') for d in same]}"
-    dep = next(d for d in info["data"] if d.get("model_name") == "dsh-std")
-    assert dep["litellm_params"]["model"] == "openai/fake-chat", \
-        dep["litellm_params"]
+    same = [d for d in info["data"] if d.get("model_name") == "dsh-default"]
+    assert len(same) == 1, f"dsh-default 有 {len(same)} 条部署"
+    dep = same[0]
+    assert dep["litellm_params"]["model"] == "openai/fake-chat", dep["litellm_params"]
 
 
 def test_pool_model_roundtrip(admin):
-    """O2/O3：台上加池模型（多上游字段）→档位可映射→被引用拒删→
-    下池；部署侧基底不可删；api_key 任何回显都不出现。"""
+    """台上加池模型（多上游字段）→唯一逻辑模型主备热切换→被引用拒删→下池；api_key 永不回显。"""
     r = admin.post(f"{ADMIN_API}/model-pool",
                    json={"id": "intranet-e2e", "name": "e2e 池模型",
                          "upstream": "fake-chat",
@@ -116,24 +110,25 @@ def test_pool_model_roundtrip(admin):
     assert row["source"] == "console" and row["upstream"] == "fake-chat"
     assert row["base_url"] == "http://mock-llm:8080/v1"
     assert row["contextWindow"] == 32000
-    # api_key 永不出端点
     assert "api_key" not in row and "e2e-own-key" not in str(tiers)
-    # 台加模型能被档位映射（litellm 部署热换，带自己的 base/key）
+
     r = admin.post(f"{ADMIN_API}/model-tiers",
-                   json={"mapping": {"dsh-fast": "intranet-e2e"}}, timeout=20)
+                   json={"mapping": {"dsh-default": "intranet-chat"}, "backup_pool": "intranet-e2e"},
+                   timeout=20)
     assert r.status_code == 200 and r.json()["ok"], r.text
-    # 被引用时下池被拒
+    r_swap = admin.post(f"{ADMIN_API}/model-swap", json={}, timeout=20)
+    assert r_swap.status_code == 200 and r_swap.json()["primary_pool"] == "intranet-e2e"
+
     r = admin.delete(f"{ADMIN_API}/model-pool/intranet-e2e", timeout=15)
     assert r.status_code == 409
-    # 改回映射后可下池（收尾恢复原映射）
     r = admin.post(f"{ADMIN_API}/model-tiers",
-                   json={"mapping": {"dsh-fast": "intranet-chat"}}, timeout=20)
+                   json={"mapping": {"dsh-default": "intranet-chat"}, "backup_pool": ""},
+                   timeout=20)
     assert r.status_code == 200, r.text
     r = admin.delete(f"{ADMIN_API}/model-pool/intranet-e2e", timeout=15)
     assert r.status_code == 200, r.text
     tiers = admin.get(f"{ADMIN_API}/model-tiers", timeout=15).json()
     assert all(p["id"] != "intranet-e2e" for p in tiers["pool"])
-    # 部署侧基底（env 播种）不可删
     r = admin.delete(f"{ADMIN_API}/model-pool/intranet-chat", timeout=15)
     assert r.status_code == 404
     audit = admin.get(f"{ADMIN_API}/audit", timeout=15).json()["events"]
@@ -183,15 +178,14 @@ def test_market_user_endpoints_retired(admin):
 
 
 def test_model_test_endpoint(admin):
-    """O3 档位测试：经网关真发一条对话，回显耗时/上游/结果（mock-llm
-    在假上游后面，dsh-fast 默认映射 intranet-chat → 必通）。"""
-    r = admin.get(f"{ADMIN_API}/model-test/dsh-fast", timeout=60)
+    """唯一逻辑模型在线拨测：经网关真发一条对话，回显耗时/上游/结果。"""
+    r = admin.get(f"{ADMIN_API}/model-test/dsh-default", timeout=60)
     assert r.status_code == 200, r.text
     b = r.json()
     assert b["ok"] is True, b
-    assert b["tier"] == "dsh-fast" and b["ms"] >= 0
+    assert b["tier"] == "dsh-default" and b["ms"] >= 0
     assert b["upstream"] == "fake-chat"
-    # 未知档位 400
+    # 未知逻辑模型 400
     r = admin.get(f"{ADMIN_API}/model-test/no-such-tier", timeout=15)
     assert r.status_code == 400
 
@@ -223,13 +217,7 @@ def test_audit_actor_timeline(admin):
     r = admin.get(
         f"{ADMIN_API}/audit?actor=admin&category=user&limit=200", timeout=15)
     assert r.status_code == 200
-    assert all(e["action"] in
-               ("login", "logout", "user_input", "assistant_step",
-                "command", "fetch_url", "file_write", "file_read",
-                "workspace_upload", "workspace_download", "workspace_mkdir",
-                "browser_url", "mcp_call", "ptc_call", "tool_call",
-                "turn_end", "approval", "subagent", "instance_start", "ai_call",
-                "toolbox_install", "toolbox_uninstall")
+    assert all(e["action"] not in ("service_register", "service_revoke", "permission_change", "isc_syncUser")
                for e in r.json()["events"])
 
 

@@ -1,0 +1,753 @@
+"""DSH Platform 2.0 核心架构契约全覆盖单测（不依赖外部 Docker，纯内存 SQLite + FastAPI TestClient）。"""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import tarfile
+import zipfile
+
+import pytest
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, text
+from sqlalchemy.pool import StaticPool
+
+from app.catalog import CatalogStore, register_catalog_routes
+from app.foundation import AuditLog, IscSyncStore, ServiceStore
+from app.foundation_http import register_foundation
+from app.library import (
+    LIBRARY_MCP_TOOLS,
+    LibraryStore,
+    ai_polish_document_text,
+    handle_library_mcp_call,
+    register_library_routes,
+    strip_base64_noise,
+)
+from app.security import (
+    BrowserFrameStore,
+    EgressWhitelistStore,
+    VaultStore,
+    register_security_routes,
+)
+
+
+def _make_tgz(manifest: dict, extra: list[tuple[str, bytes]] | None = None) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        raw_m = json.dumps(manifest, ensure_ascii=False).encode("utf-8")
+        ti = tarfile.TarInfo("package/package.json")
+        ti.size = len(raw_m)
+        tf.addfile(ti, io.BytesIO(raw_m))
+        for arcname, content in extra or []:
+            ei = tarfile.TarInfo(arcname)
+            ei.size = len(content)
+            tf.addfile(ei, io.BytesIO(content))
+    return buf.getvalue()
+
+
+@pytest.fixture()
+def v2_env(monkeypatch):
+    monkeypatch.setenv("DSH_IDP", "isc")
+    monkeypatch.setenv("DSH_ISC_BASE", "http://mock-isc:9100")
+    monkeypatch.setenv("DSH_ISC_PUBLIC_BASE", "http://127.0.0.1:9100")
+
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    with engine.begin() as c:
+        c.execute(
+            text(
+                "CREATE TABLE isc_users (user_id TEXT PRIMARY KEY,"
+                " login_name TEXT, real_name TEXT, user_status TEXT,"
+                " bizorg_id TEXT, position_name TEXT,"
+                " position_code TEXT DEFAULT '', duty TEXT DEFAULT '',"
+                " employ_no TEXT DEFAULT '', base_org_id TEXT DEFAULT '',"
+                " email TEXT DEFAULT '', mobile TEXT DEFAULT '', job TEXT DEFAULT '',"
+                " is_deleted INTEGER DEFAULT 0, update_date TEXT DEFAULT '', raw TEXT)"
+            )
+        )
+        c.execute(
+            text(
+                "CREATE TABLE isc_bizorgs (bizorg_id TEXT PRIMARY KEY,"
+                " bizorg_name TEXT, parent_bizorg_id TEXT, bizorg_type TEXT,"
+                " bizorg_code TEXT DEFAULT '', short_name TEXT DEFAULT '',"
+                " bizorg_catlog TEXT DEFAULT '', sort_no TEXT DEFAULT '',"
+                " base_org_code TEXT DEFAULT '', bizorg_desc TEXT DEFAULT '',"
+                " is_deleted INTEGER DEFAULT 0, update_date TEXT DEFAULT '', raw TEXT)"
+            )
+        )
+        c.execute(
+            text(
+                "CREATE TABLE isc_user_orgs (user_id TEXT, bizorg_id TEXT,"
+                " is_primary INTEGER DEFAULT 0, update_date TEXT DEFAULT '',"
+                " PRIMARY KEY (user_id, bizorg_id))"
+            )
+        )
+
+    # 灌入真实 4 级 ISC 组织树：省公司(c1) -> 市供电公司(c1_city) -> 信通部(d_xt) -> 运检班(t_yj)，以及另一部门 营销部(d_yx)
+    isc = IscSyncStore(engine)
+    isc.apply(
+        "syncBizOrganization",
+        [
+            {"BIZORG_ID": "c1", "BIZORG_CODE": "SG01", "BIZORG_NAME": "省电力公司", "BIZORG_CATLOG": "1", "PARENT_BIZORG_ID": ""},
+            {"BIZORG_ID": "c1_city", "BIZORG_NAME": "市供电分公司", "BIZORG_CATLOG": "2", "PARENT_BIZORG_ID": "c1"},
+            {"BIZORG_ID": "d_xt", "BIZORG_NAME": "信通部", "BIZORG_CATLOG": "2", "PARENT_BIZORG_ID": "c1_city"},
+            {"BIZORG_ID": "t_yj", "BIZORG_NAME": "智能运检班", "BIZORG_CATLOG": "2", "PARENT_BIZORG_ID": "d_xt"},
+            {"BIZORG_ID": "d_yx", "BIZORG_NAME": "营销部", "BIZORG_CATLOG": "2", "PARENT_BIZORG_ID": "c1_city"},
+        ],
+    )
+    isc.apply(
+        "syncUser",
+        [
+            {"USER_ID": "u_admin", "LOGIN_NAME": "admin", "REAL_NAME": "系统管理员", "USER_STATUS": "1", "BIZORG_ID": "d_xt"},
+            {"USER_ID": "u_alice", "LOGIN_NAME": "alice", "REAL_NAME": "张工(运检班)", "USER_STATUS": "1", "BIZORG_ID": "t_yj"},
+            {"USER_ID": "u_bob", "LOGIN_NAME": "bob", "REAL_NAME": "李工(营销部)", "USER_STATUS": "1", "BIZORG_ID": "d_yx"},
+        ],
+    )
+
+    audit = AuditLog(engine)
+    audit.ensure()
+    services = ServiceStore(engine)
+    services.ensure()
+    egress = EgressWhitelistStore(engine)
+    egress.ensure()
+    vault = VaultStore(engine, "unit-test-platform-secret-32bytes!!")
+    vault.ensure()
+    frames = BrowserFrameStore(engine)
+    frames.ensure()
+    catalog = CatalogStore(engine)
+    catalog.ensure()
+    catalog.seed_builtins()
+    library = LibraryStore(engine)
+    library.ensure()
+    library.seed_company_templates()
+
+    def identify(request: Request):
+        u = request.headers.get("x-test-user", "")
+        src = request.headers.get("x-test-source", "browser")
+        return (u, src) if u else (None, None)
+
+    def roles_of(username: str):
+        return {"platform-admin"} if username == "admin" else set()
+
+    app = FastAPI()
+    register_foundation(app, "", engine, identify, roles_of, "svc-secret")
+    register_catalog_routes(
+        app, "", catalog=catalog, egress=egress, services=services, audit=audit, identify=identify, roles_of=roles_of
+    )
+    register_library_routes(
+        app,
+        "",
+        library=library,
+        audit=audit,
+        identify=identify,
+        roles_of=roles_of,
+        gateway_url_fn=lambda: "http://127.0.0.1:1",
+        master_key="sk-test",
+        default_model_fn=lambda: "dsh-default",
+    )
+    register_security_routes(
+        app,
+        "",
+        egress=egress,
+        vault=vault,
+        frames=frames,
+        audit=audit,
+        identify=identify,
+        roles_of=roles_of,
+        service_token="svc-secret",
+    )
+
+    return {
+        "client": TestClient(app),
+        "engine": engine,
+        "catalog": catalog,
+        "library": library,
+        "egress": egress,
+        "vault": vault,
+        "frames": frames,
+        "audit": audit,
+    }
+
+
+def test_isc_four_level_subtree_acl_and_business_app_upgrade(v2_env, monkeypatch):
+    """验证跨仓业务应用 .tgz 发布/多版本升级与 ISC 4 级组织子树向下继承 ACL。"""
+    client = v2_env["client"]
+    adm_h = {"x-test-user": "admin", "x-test-source": "browser"}
+
+    # Mock Verdaccio HTTP 交互以验证 v0.1.0 -> v0.2.0 多版本合并升级
+    registry_docs: dict[str, dict] = {}
+
+    class FakeResp:
+        def __init__(self, status_code: int, body: dict | None = None):
+            self.status_code = status_code
+            self._body = body or {}
+            self.text = json.dumps(self._body)
+
+        def json(self):
+            return self._body
+
+    def fake_put(url, json=None, timeout=30):
+        pkg = json["name"]
+        if pkg in registry_docs and "_rev" not in json:
+            return FakeResp(409, {"error": "conflict"})
+        registry_docs[pkg] = {**json, "_rev": "2-rev"}
+        return FakeResp(201, {"ok": True})
+
+    def fake_get(url, timeout=10):
+        for pkg, doc in registry_docs.items():
+            if url.endswith("/" + pkg):
+                return FakeResp(200, doc)
+        return FakeResp(404)
+
+    import httpx
+
+    monkeypatch.setattr(httpx, "put", fake_put)
+    monkeypatch.setattr(httpx, "get", fake_get)
+
+    # 0. 验证历史兼容路由 /api/toolbox/* 与 /api/admin/toolbox 已彻底清零（返回 404/405）
+    assert client.post("/api/toolbox/install", json={"name": "preset-doc-writer"}, headers=adm_h).status_code == 404
+    assert client.post("/api/toolbox/uninstall", json={"name": "preset-doc-writer"}, headers=adm_h).status_code == 404
+    assert client.get("/api/admin/toolbox", headers=adm_h).status_code == 404
+
+    # 1. 上传督办业务应用 v0.1.0（走跨仓标准契约 POST /api/admin/catalog）
+    sup_v1 = _make_tgz(
+        {
+            "name": "dsh-web-supervision",
+            "version": "0.1.0",
+            "description": "重点督办工作台",
+            "dsh": {"kind": "plugin", "appKind": "business-app", "title": "督办工作台"},
+        }
+    )
+    r1 = client.post("/api/admin/catalog", content=sup_v1, headers=adm_h)
+    assert r1.status_code == 200, r1.text
+    assert r1.json()["category"] == "app"
+    assert r1.json()["item"]["default_enabled"] is True
+
+    # 2. 管理员将督办工作台授权给第 3 级部门「信通部(d_xt)」
+    r_acl = client.patch(
+        "/api/admin/catalog/dsh-web-supervision",
+        json={"visibility_mode": "orgs", "org_ids": ["d_xt"], "default_enabled": True},
+        headers=adm_h,
+    )
+    assert r_acl.status_code == 200
+
+    # 3. 平滑发布升级 v0.2.0：验证 Verdaccio 合并两个版本且保留管理员配好的信通部 ACL
+    sup_v2 = _make_tgz(
+        {
+            "name": "dsh-web-supervision",
+            "version": "0.2.0",
+            "description": "重点督办工作台 v2",
+            "dsh": {"kind": "plugin", "appKind": "business-app", "title": "督办工作台"},
+        }
+    )
+    r2 = client.post("/api/admin/catalog", content=sup_v2, headers=adm_h)
+    assert r2.status_code == 200, r2.text
+    assert set(registry_docs["dsh-web-supervision"]["versions"].keys()) == {"0.1.0", "0.2.0"}
+    assert r2.json()["item"]["org_ids"] == ["d_xt"]
+
+    # 4. 第 4 级子班组「智能运检班(t_yj)」的 alice 实例启动拉取 /api/instance/market：
+    #    因 t_yj 隶属 d_xt 子树，无需手工安装即自动挂载 v0.2.0 业务应用；而营销部 bob 不可见！
+    alice_mkt = client.get(
+        "/api/instance/market",
+        headers={"x-test-user": "alice", "x-test-source": "instance"},
+    ).json()["items"]
+    bob_mkt = client.get(
+        "/api/instance/market",
+        headers={"x-test-user": "bob", "x-test-source": "instance"},
+    ).json()["items"]
+    alice_sup = next((x for x in alice_mkt if x["item"] == "dsh-web-supervision"), None)
+    assert alice_sup and alice_sup["spec"]["version"] == "0.2.0"
+    assert all(x["item"] != "dsh-web-supervision" for x in bob_mkt)
+
+
+def test_workshop_egress_guard_publish_review_and_ban(v2_env, monkeypatch):
+    """验证个人工坊：ZIP 技能解析、未加白远程 MCP 拦截、0秒数字员工申请上架审批闭环与一键封禁。"""
+    import httpx
+
+    reg_store: dict[str, dict] = {}
+
+    class FakeRegResp:
+        def __init__(self, status_code: int, payload: dict | None = None):
+            self.status_code = status_code
+            self._payload = payload or {}
+            self.text = json.dumps(self._payload)
+
+        def json(self):
+            return self._payload
+
+    monkeypatch.setattr(httpx, "get", lambda url, **kw: FakeRegResp(200, reg_store[url]) if url in reg_store else FakeRegResp(404))
+    monkeypatch.setattr(httpx, "put", lambda url, json=None, **kw: (reg_store.__setitem__(url, json or {}), FakeRegResp(201, {"ok": True}))[1])
+
+    client = v2_env["client"]
+    alice_h = {"x-test-user": "alice", "x-test-source": "browser"}
+    adm_h = {"x-test-user": "admin", "x-test-source": "browser"}
+
+    # 1. 未加入出站白名单的远程 MCP 立即 403 拦截（Fail-Loud）
+    r_bad_mcp = client.post(
+        "/api/workshop/mcps",
+        json={"slug": "ext-api", "title": "未授权系统", "url": "http://10.88.99.10:8080/mcp"},
+        headers=alice_h,
+    )
+    assert r_bad_mcp.status_code == 403
+    assert "白名单" in r_bad_mcp.json()["error"]
+
+    # 通配符域名 *.example.com 必须返回 400 拒绝
+    r_wc = client.post(
+        "/api/admin/egress-whitelist",
+        json={"target": "*.sgcc.local", "port": 8443, "description": "通配符测试"},
+        headers=adm_h,
+    )
+    assert r_wc.status_code == 400
+    assert "通配符" in r_wc.json()["error"]
+
+    # 管理员在 /ops 添加 10.88.99.0/24:8080 白名单后，alice 注册成功
+    r_wl = client.post(
+        "/api/admin/egress-whitelist",
+        json={"target": "10.88.99.0/24", "port": 8080, "description": "内网设备台账接口"},
+        headers=adm_h,
+    )
+    assert r_wl.status_code == 200
+    r_ok_mcp = client.post(
+        "/api/workshop/mcps",
+        json={"slug": "ext-api", "title": "设备台账 MCP", "url": "http://10.88.99.10:8080/mcp"},
+        headers=alice_h,
+    )
+    assert r_ok_mcp.status_code == 200
+
+    # 2. 上传 ZIP 格式个人技能包
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w") as zf:
+        zf.writestr("my-skill/SKILL.md", "---\nname: grid-check\n---\n# 巡检规范技能\n严格核对设备编号。")
+        zf.writestr("my-skill/rules.txt", "规则明细")
+    r_sk = client.post(
+        "/api/workshop/skills",
+        json={
+            "slug": "grid-check",
+            "title": "设备巡检核对技能",
+            "archive_b64": base64.b64encode(zbuf.getvalue()).decode("ascii"),
+            "filename": "grid-check.zip",
+        },
+        headers=alice_h,
+    )
+    assert r_sk.status_code == 200
+
+    # 3. alice 组装个人数字员工（同时绑定多选 Skills 与 MCPs），支持原位编辑更新，并提交「本部门共享」审核申请
+    r_pr = client.post(
+        "/api/workshop/presets",
+        json={
+            "slug": "yj-helper",
+            "title": "运检班缺陷分析员",
+            "description": "辅助整理运检班周度缺陷台账",
+            "systemPrompt": "你是运检班缺陷分析专员，严格依据规程输出缺陷分类表。",
+            "skills": ["my-grid-check"],
+            "mcps": ["platform", "custom-ext-api"],
+            "playwright": False,
+        },
+        headers=alice_h,
+    )
+    assert r_pr.status_code == 200
+    ws_id = r_pr.json()["item"]["id"]
+    assert r_pr.json()["item"]["spec"]["skills"] == ["my-grid-check"]
+    assert r_pr.json()["item"]["spec"]["mcps"] == ["platform", "custom-ext-api"]
+
+    # 原位编辑更新同一个 (owner, category, slug) 不产生重复行
+    r_pr_edit = client.post(
+        "/api/workshop/presets",
+        json={
+            "slug": "yj-helper",
+            "title": "运检班缺陷分析员（升级版）",
+            "description": "升级绑定公文技能",
+            "systemPrompt": "你是升级版运检班缺陷分析专员。",
+            "skills": ["my-grid-check", "office-docx"],
+            "mcps": ["platform", "custom-ext-api"],
+            "playwright": True,
+        },
+        headers=alice_h,
+    )
+    assert r_pr_edit.status_code == 200
+    assert r_pr_edit.json()["item"]["id"] == ws_id
+    assert r_pr_edit.json()["item"]["spec"]["skills"] == ["my-grid-check", "office-docx"]
+    assert r_pr_edit.json()["item"]["spec"]["playwright"] is True
+
+    r_sub = client.post(
+        "/api/workshop/publish-requests",
+        json={"workshop_item_id": ws_id, "target_scope": "dept", "note": "运检班内部试用成熟"},
+        headers=alice_h,
+    )
+    assert r_sub.status_code == 200
+    req_id = r_sub.json()["request"]["id"]
+
+    # 4. 管理员审批通过：自动生成 .tgz 并按运检班组织范围上架至能力目录
+    r_app = client.post(f"/api/admin/publish-requests/{req_id}/approve", json={}, headers=adm_h)
+    assert r_app.status_code == 200, r_app.text
+    pub_pkg = r_app.json()["catalog_item"]["item"]
+    assert pub_pkg == "@workshop/preset-alice-yj-helper"
+    assert r_app.json()["catalog_item"]["org_ids"] == ["t_yj"]
+
+    # 5. 管理员巡检一键封禁后，alice 无法再更新被封禁工坊条目
+    r_ban = client.post(
+        f"/api/admin/workshop-items/{ws_id}/ban",
+        json={"reason": "提示词需补充脱敏条款"},
+        headers=adm_h,
+    )
+    assert r_ban.status_code == 200
+    assert r_ban.json()["item"]["status"] == "banned"
+    r_re = client.post(
+        "/api/workshop/presets",
+        json={"slug": "yj-helper", "title": "运检班缺陷分析员", "systemPrompt": "尝试绕过封禁"},
+        headers=alice_h,
+    )
+    assert r_re.status_code == 403
+
+
+def test_library_templates_coedit_preview_mcp_and_fail_loud_polish(v2_env):
+    """验证资料库：标准公文/PPT母版种子、在线协同版本冲突锁、划词评论、回滚、零下载高清预览、MCP 检索与 Fail-Loud 润色。"""
+    client = v2_env["client"]
+    library = v2_env["library"]
+    audit = v2_env["audit"]
+    alice_h = {"x-test-user": "alice", "x-test-source": "browser"}
+
+    # 1. 空间自动映射：包含我的资料、公司标准公文与 PPT 母版库（只读）、智能运检班 · 部门空间（可编辑）
+    spaces = client.get("/api/library/spaces", headers=alice_h).json()["spaces"]
+    sp_by_kind = {s["kind"]: s for s in spaces}
+    assert "personal" in sp_by_kind and sp_by_kind["personal"]["can_edit"] is True
+    assert "company_templates" in sp_by_kind and sp_by_kind["company_templates"]["can_edit"] is False
+    assert "dept" in sp_by_kind and "智能运检班" in sp_by_kind["dept"]["name"]
+
+    # 普通员工向只读母版库写文件必须 403
+    r_ro = client.post(
+        "/api/library/docs",
+        json={"space_id": "sp-company-templates", "title": "私改母版.md", "content_text": "nope"},
+        headers=alice_h,
+    )
+    assert r_ro.status_code == 403
+
+    # 2. 母版库真实 .docx 与 .pptx 零下载 HTML 预览可读
+    for tpl_id, keyword in (
+        ("doc-tpl-gongwen", "信息通信分公司"),
+        ("doc-tpl-ppt", "幻灯片 1"),
+    ):
+        prev = client.get(f"/api/library/docs/{tpl_id}/preview", headers=alice_h)
+        assert prev.status_code == 200
+        assert keyword in prev.text
+
+    # 3. 部门空间协同文档：创建 -> 保存 v2 -> 旧 base_version 提交触发 409 冲突保护 -> 划词评论 -> 回滚至 v1
+    dept_sid = sp_by_kind["dept"]["id"]
+    r_doc = client.post(
+        "/api/library/docs",
+        json={
+            "space_id": dept_sid,
+            "title": "迎峰度冬通信保障方案.md",
+            "ext": ".md",
+            "content_text": "# 迎峰度冬通信保障\n\n光缆双路由巡检要求：核心站点每日双巡。",
+        },
+        headers=alice_h,
+    )
+    assert r_doc.status_code == 200
+    doc_id = r_doc.json()["doc"]["id"]
+
+    r_v2 = client.put(
+        f"/api/library/docs/{doc_id}",
+        json={"content_text": "# 迎峰度冬通信保障\n\n光缆双路由巡检要求：核心站点每 6 小时巡检一次。", "base_version": 1},
+        headers=alice_h,
+    )
+    assert r_v2.status_code == 200 and r_v2.json()["doc"]["version_no"] == 2
+
+    # 并发旧版本号提交返回 409
+    r_conflict = client.put(
+        f"/api/library/docs/{doc_id}",
+        json={"content_text": "过期覆盖", "base_version": 1},
+        headers=alice_h,
+    )
+    assert r_conflict.status_code == 409
+
+    # 划词评论 + 回滚至 v1（生成 v3）
+    r_cm = client.post(
+        f"/api/library/docs/{doc_id}/comments",
+        json={"quote_text": "每 6 小时巡检一次", "comment_text": "建议恢复为每日双巡"},
+        headers=alice_h,
+    )
+    assert r_cm.status_code == 200
+    r_rb = client.post(f"/api/library/docs/{doc_id}/rollback", json={"version_no": 1}, headers=alice_h)
+    assert r_rb.status_code == 200
+    assert r_rb.json()["doc"]["version_no"] == 3
+    assert "每日双巡" in r_rb.json()["doc"]["content_text"]
+
+    # 4. 平台内置资料库 MCP 工具验证（分块检索、全文读取、母版枚举）与权限隔离（营销部 bob 搜不到运检班文档）
+    assert {t["name"] for t in LIBRARY_MCP_TOOLS} == {
+        "library_search_chunks",
+        "library_read_document",
+        "library_list_templates",
+    }
+    alice_search = handle_library_mcp_call(
+        library, audit, "alice", "library_search_chunks", {"query": "双路由"}, is_admin=False
+    )
+    assert alice_search["isError"] is False
+    parsed_hits = json.loads(alice_search["content"][0]["text"])["hits"]
+    assert len(parsed_hits) >= 1
+    assert "双路由" in parsed_hits[0]["snippet"]
+    assert parsed_hits[0]["snippet"] == parsed_hits[0]["content"]
+    assert "迎峰度冬通信保障方案" in alice_search["content"][0]["text"]
+
+    bob_search = handle_library_mcp_call(
+        library, audit, "bob", "library_search_chunks", {"query": "双路由"}
+    )
+    assert "迎峰度冬通信保障方案" not in bob_search["content"][0]["text"]
+
+    tpl_list = handle_library_mcp_call(library, audit, "alice", "library_list_templates", {})
+    assert "doc-tpl-gongwen" in tpl_list["content"][0]["text"]
+    assert "doc-tpl-ppt" in tpl_list["content"][0]["text"]
+
+    # 5. 对话产物同步与 Base64 噪音剥离 + AI 润色 Fail-Loud 铁律验证
+    cleaned = strip_base64_noise("正常正文\n![img](data:image/png;base64," + "A" * 500 + ")\n尾部结论")
+    assert "正常正文" in cleaned and "尾部结论" in cleaned and "AAAA" not in cleaned
+
+    r_polish = client.post(
+        "/api/library/ai-polish",
+        json={"doc_id": doc_id, "text": "测试段落", "instruction": "精炼"},
+        headers=alice_h,
+    )
+    # 网关指向不可达端口 127.0.0.1:1，必须明确返回 502 错误而非伪造模板文本
+    assert r_polish.status_code == 502
+    assert "模型网关" in r_polish.json()["error"]
+    with pytest.raises(RuntimeError):
+        ai_polish_document_text(
+            gateway_url="http://127.0.0.1:1",
+            master_key="sk-x",
+            model_id="dsh-default",
+            text_input="正文",
+            instruction="润色",
+        )
+
+
+def test_vault_aes256gcm_isolation_and_browser_frame_audit(v2_env):
+    """验证个人凭据保险箱（AES-256-GCM 只写不回显 + 唯一官方 ISC_SSO 源校验）与受控浏览器关键帧留痕。"""
+    client = v2_env["client"]
+    alice_brw = {"x-test-user": "alice", "x-test-source": "browser"}
+    alice_inst = {"x-test-user": "alice", "x-test-source": "instance"}
+    adm_h = {"x-test-user": "admin", "x-test-source": "browser"}
+
+    # 1. 保存托管凭据后，GET 状态绝不返回明文密码或密文
+    r_put = client.put(
+        "/api/me/vault/isc",
+        json={"isc_username": "alice_isc", "password": "SuperSecret#2026"},
+        headers=alice_brw,
+    )
+    assert r_put.status_code == 200
+    r_get = client.get("/api/me/vault/isc", headers=alice_brw)
+    assert r_get.status_code == 200
+    assert r_get.json()["configured"] is True
+    assert "SuperSecret#2026" not in r_get.text
+    assert "ciphertext" not in r_get.text
+
+    # 2. 缺少受控 Playwright Runner 头，或目标页面为钓鱼非官方源，一律 403 拒绝并记审计异常
+    r_no_hdr = client.post(
+        "/api/instance/vault/isc-autofill",
+        json={"page_url": "http://mock-isc:9100/isc_sso/oauth2.0/authorize"},
+        headers=alice_inst,
+    )
+    assert r_no_hdr.status_code == 403
+
+    runner_h = {**alice_inst, "X-DSH-Playwright-Runner": "1"}
+    r_phish = client.post(
+        "/api/instance/vault/isc-autofill",
+        json={"page_url": "http://evil-phish.local:9100/isc_sso/login"},
+        headers=runner_h,
+    )
+    assert r_phish.status_code == 403
+
+    # 3. 唯一官方 ISC_SSO 源 + 受控 Runner 头，成功解密下发供内核隔离填表
+    r_ok = client.post(
+        "/api/instance/vault/isc-autofill",
+        json={"page_url": "http://mock-isc:9100/isc_sso/oauth2.0/authorize", "session_id": "sess-pw-1"},
+        headers=runner_h,
+    )
+    assert r_ok.status_code == 200
+    assert r_ok.json()["isc_username"] == "alice_isc"
+    assert r_ok.json()["password"] == "SuperSecret#2026"
+
+    # 4. 上报受控无头浏览器红框高亮 PNG 关键帧，并在管理端静态合规审计中心按会话回放
+    tiny_png_b64 = (
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+    r_fr = client.post(
+        "/api/audit/browser-frame",
+        json={
+            "session_id": "sess-pw-1",
+            "step": 1,
+            "action_type": "browser_click",
+            "target_url": "http://10.88.99.10:8080/report",
+            "target_selector": "导出月报按钮",
+            "step_summary": "点击导出月报按钮",
+            "bbox": {"x": 120, "y": 80, "w": 96, "h": 32},
+            "image_b64": tiny_png_b64,
+        },
+        headers=alice_inst,
+    )
+    assert r_fr.status_code == 200
+    fid = r_fr.json()["frame_id"]
+
+    adm_frames = client.get("/api/admin/audit/sessions/sess-pw-1/frames", headers=adm_h).json()["frames"]
+    assert len(adm_frames) == 1
+    assert adm_frames[0]["step_summary"] == "点击导出月报按钮"
+
+    png_resp = client.get(f"/api/admin/audit/frames/{fid}.png", headers=adm_h)
+    assert png_resp.status_code == 200
+    assert png_resp.headers["content-type"] == "image/png"
+
+    # 验证按 ISC 组织子树静态审计导出 CSV 与会话级 tool_filter 下推过滤
+    audit = v2_env["audit"]
+    audit.record("alice", "user_input", "自动登录门户导出月报", {"user_text": "自动登录门户导出月报"}, session_id="sess-pw-1", preset_id="doc-writer", turn=1)
+    audit.record("alice", "library_search", "通信保障", {"hits": 1}, session_id="sess-lib-1", preset_id="kb-advisor", turn=1)
+
+    pw_sessions = client.get("/api/admin/audit/sessions?tool_filter=playwright", headers=adm_h).json()["sessions"]
+    assert [s["session_id"] for s in pw_sessions] == ["sess-pw-1"]
+    assert pw_sessions[0]["frame_count"] == 1
+
+    lib_sessions = client.get("/api/admin/audit/sessions?tool_filter=library", headers=adm_h).json()["sessions"]
+    assert [s["session_id"] for s in lib_sessions] == ["sess-lib-1"]
+
+    csv_resp = client.get("/api/admin/audit/export.csv?org_id=d_xt", headers=adm_h)
+    assert csv_resp.status_code == 200
+    assert "alice" in csv_resp.text
+
+
+def test_main_mcp_jsonrpc_and_ops_model_endpoints(tmp_path, monkeypatch):
+    """直接对 app.main:app 验证 /services/platform/mcp JSON-RPC 调用与唯一模型网关管理接口（ops_model_test / ops_set_tier / ops_swap_backup）。"""
+    import importlib
+
+    db_file = tmp_path / "main_v2_test.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file}")
+    monkeypatch.setenv("JUPYTERHUB_API_URL", "http://hub:8081/hub/api")
+    monkeypatch.setenv("DSH_PUBLIC_ORIGIN", "http://127.0.0.1:8000")
+    monkeypatch.setenv("DSH_PLATFORM_API_TOKEN", "svc-tok-main")
+    monkeypatch.setenv("DSH_PLATFORM_SECRET", "main-secret-key-for-unit-tests-32b!")
+    monkeypatch.setenv("LITELLM_MASTER_KEY", "sk-litellm-master")
+    monkeypatch.setenv(
+        "LLM_MODELS",
+        json.dumps(
+            [
+                {"id": "doubao-seed-2-0-lite", "name": "豆包主力池", "upstream": "doubao-seed-2-0-lite-260215", "contextWindow": 128000},
+                {"id": "qwen-plus-bak", "name": "千问热备池", "upstream": "qwen-plus", "contextWindow": 128000},
+            ]
+        ),
+    )
+    monkeypatch.setenv(
+        "DSH_MODEL_TIERS",
+        json.dumps([{"id": "dsh-default", "name": "信通千问", "default": "doubao-seed-2-0-lite", "contextWindow": 128000}]),
+    )
+
+    import app.main as main_mod
+
+    importlib.reload(main_mod)
+    with main_mod.engine.begin() as conn:
+        conn.execute(text("CREATE TABLE IF NOT EXISTS seen_users (username TEXT PRIMARY KEY, source TEXT, last_seen TEXT)"))
+        conn.execute(text("CREATE TABLE IF NOT EXISTS isc_bizorgs (bizorg_id TEXT PRIMARY KEY, bizorg_name TEXT, parent_id TEXT, bizorg_catlog TEXT DEFAULT '2', sort_no INTEGER DEFAULT 0, is_deleted INTEGER DEFAULT 0, update_date TEXT DEFAULT '', raw TEXT)"))
+        conn.execute(text("CREATE TABLE IF NOT EXISTS isc_users (user_id TEXT PRIMARY KEY, username TEXT, real_name TEXT, user_status TEXT DEFAULT '1', base_org_id TEXT DEFAULT '', position_name TEXT DEFAULT '', duty TEXT DEFAULT '', employ_no TEXT DEFAULT '', email TEXT DEFAULT '', is_deleted INTEGER DEFAULT 0, update_date TEXT DEFAULT '', raw TEXT)"))
+        conn.execute(text("CREATE TABLE IF NOT EXISTS isc_user_orgs (user_id TEXT, bizorg_id TEXT, is_primary INTEGER DEFAULT 0, update_date TEXT DEFAULT '', PRIMARY KEY (user_id, bizorg_id))"))
+
+    main_mod._seed_internal_roles()
+    from app.foundation import RoleStore
+
+    rs = RoleStore(main_mod.engine)
+    rs.ensure()
+    rs.seed(["dengjl4430"])
+
+    monkeypatch.setattr(main_mod, "_user_for_token", lambda tok: "alice" if tok == "inst-alice-tok" else None)
+    monkeypatch.setattr(main_mod, "_is_admin", lambda u: u == "dengjl4430")
+    monkeypatch.setattr(main_mod, "_check_enabled", lambda u: None)
+
+    admin_cookie = main_mod.signer.dumps({"u": "dengjl4430"})
+
+    chat_calls = []
+    litellm_deployments = []
+
+    class DummyResp:
+        def __init__(self, status_code: int, body: dict | str):
+            self.status_code = status_code
+            self._body = body
+            self.text = json.dumps(body, ensure_ascii=False) if isinstance(body, dict) else str(body)
+
+        def json(self):
+            return self._body if isinstance(self._body, dict) else json.loads(self.text)
+
+    def fake_request(method, url, headers=None, json=None, timeout=15):
+        if url.endswith("/model/info"):
+            return DummyResp(200, {"data": litellm_deployments})
+        if url.endswith("/model/new"):
+            litellm_deployments.append({"model_name": json["model_name"], "model_info": {"id": "m-1"}})
+            return DummyResp(200, {"status": "success"})
+        if url.endswith("/model/delete"):
+            return DummyResp(200, {"status": "deleted"})
+        return DummyResp(200, {})
+
+    reject_reasoning_once = {"flag": False}
+
+    def fake_post(url, headers=None, json=None, timeout=30):
+        chat_calls.append(json)
+        if reject_reasoning_once["flag"] and "reasoning_effort" in (json or {}):
+            return DummyResp(400, {"error": "Unsupported param: reasoning_effort"})
+        return DummyResp(200, {"choices": [{"message": {"content": "ok"}}]})
+
+    import httpx
+
+    monkeypatch.setattr(httpx, "request", fake_request)
+    monkeypatch.setattr(httpx, "post", fake_post)
+
+    tc = TestClient(main_mod.app)
+    inst_headers = {"Authorization": "token inst-alice-tok"}
+
+    # 1. JSON-RPC POST /services/platform/mcp 完整走通 3 个资料库 MCP 工具（验证无 is_admin TypeError）
+    for idx, (tool_name, tool_args, expected_kw) in enumerate(
+        [
+            ("library_list_templates", {}, "doc-tpl-gongwen"),
+            ("library_search_chunks", {"query": "行文"}, "GB/T 9704"),
+            ("library_read_document", {"doc_id": "doc-tpl-guide"}, "公文版式规范"),
+        ],
+        start=1,
+    ):
+        mcp_r = tc.post(
+            "/services/platform/mcp",
+            headers=inst_headers,
+            json={
+                "jsonrpc": "2.0",
+                "id": idx,
+                "method": "tools/call",
+                "params": {"name": tool_name, "arguments": tool_args},
+            },
+        )
+        assert mcp_r.status_code == 200, mcp_r.text
+        res_obj = mcp_r.json()["result"]
+        assert res_obj["isError"] is False, res_obj
+        assert expected_kw in res_obj["content"][0]["text"]
+
+    # 2. 验证唯一模型网关 ops_set_tier -> ops_model_test（默认携带 reasoning_effort=minimal + 400 自动回退） -> ops_swap_backup
+    tc.cookies.set("dsh-platform-session", admin_cookie)
+    r_set = tc.post(
+        "/services/platform/api/admin/model-tiers",
+        json={"mapping": {"dsh-default": "doubao-seed-2-0-lite"}, "backup_pool": "qwen-plus-bak"},
+    )
+    assert r_set.status_code == 200, r_set.text
+    assert r_set.json()["backup_pool"] == "qwen-plus-bak"
+
+    r_probe = tc.get("/services/platform/api/admin/model-test/dsh-default")
+    assert r_probe.status_code == 200
+    assert r_probe.json()["ok"] is True
+    assert chat_calls[-1]["reasoning_effort"] == "minimal"
+
+    # 若上游模型不支持 reasoning_effort 返回 400，自动去掉该参数重试成功
+    reject_reasoning_once["flag"] = True
+    r_probe_fallback = tc.get("/services/platform/api/admin/model-test/dsh-default")
+    assert r_probe_fallback.status_code == 200
+    assert r_probe_fallback.json()["ok"] is True
+    assert "reasoning_effort" not in chat_calls[-1]
+
+    r_swap = tc.post("/services/platform/api/admin/model-swap", json={})
+    assert r_swap.status_code == 200, r_swap.text
+    assert r_swap.json()["primary_pool"] == "qwen-plus-bak"
+    assert r_swap.json()["backup_pool"] == "doubao-seed-2-0-lite"

@@ -91,7 +91,12 @@ const platformManaged = [
   "ui-settings-shell",           // 挂在内置插件内的底层配置子页，一并停用
   "ui-settings-agent-loop",      // 同上
   "ui-settings-subagent",        // 同上
-  "ui-agent-preset",             // Agent 预设页与预设芯片 → 全员默认运行全功能 standard 标准模式
+  "ui-agent-preset",             // 原生开发者预设页与芯片 → dsh-web-market 三幕式「数字员工」顶替
+  "preset-ptc",                  // 隐藏上游开发者向 PTC/Minimal/Cordis 技术预设，收敛为标准「通用助手」+ 数字员工
+  "preset-minimal",
+  "preset-cordis",
+  "ui-schedule",                 // 侧栏「自动化任务」入口 → 严守左侧一级导航仅保留「对话 / 资料库 / 工具箱 / 已授权业务应用」
+  "ui-model-selection",          // 员工端收敛为唯一逻辑模型（信通千问），对用户隐藏模型切换菜单与深度思考开关
   "ui-permission",               // 权限模式选择器（仅可查看/工作区内修改/完全权限）→ 单一受控工作空间下固定默认工作区内修改，无需向业务用户暴露底层沙箱开关
   "ui-settings-session-log",     // 公网 Session Log 上传开关 → 内网无用
   "ui-sidebar-browser",          // 侧栏浏览器 → dsh-web-browser-sidebar 顶替
@@ -124,6 +129,10 @@ const adminPatch = [
   },
   ...internetOnly.map((id) => ({ id, disabled: true })),
   ...platformManaged.map((id) => ({ id, disabled: true })),
+  // 注意：严禁在此处用 { id: "preset-standard", config: {...} } 覆盖 preset-standard！
+  // Cordis 补丁会整块替换目标条目的 config，若只写 name/description 会抹掉上游
+  // standard.patch.yml 必需的 id: "standard" 与完整 plugins 工具树。
+  // 「通用助手」的中文展示文案统一由 dsh-web-market 在前端与名录层本地化。
   {
     // 安装源收敛到内网：备用源名单清空（默认 npmmirror），
     // pnpm 默认源由实例 .npmrc 钉成 DSH_NPM_REGISTRY。

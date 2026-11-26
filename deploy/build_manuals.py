@@ -1,6 +1,5 @@
-"""生成两本操作手册 docx（带截图）：
-- 底座手册：docs/DSH平台操作手册.docx（与 docs/manual.md 同源）
-- 督办手册：../dsh-supervision/docs/督办操作手册.docx（存在时同步生成）
+"""生成平台底座操作手册 docx（带实机截图，严格 Fail-Loud 校验截图完整性）：
+- 底座手册：docs/DSH平台操作手册.docx（与 docs/manual.md 同源；不含任何业务场景手册逻辑）
 """
 import os
 from pathlib import Path
@@ -11,11 +10,10 @@ from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 
 REPO = Path(__file__).resolve().parents[1]
-SUP_DOCX = REPO.parent / "dsh-supervision" / "docs" / "督办操作手册.docx"
 BASE_DOCX = REPO / "docs" / "DSH平台操作手册.docx"
 
-W1 = "/tmp/sup_walk"
-W2 = "/tmp/sup_walk2"
+W1 = os.environ.get("DSH_MANUAL_SHOTS_DIR", "/tmp/sup_walk")
+W2 = os.environ.get("DSH_MANUAL_SHOTS_DIR2", os.environ.get("DSH_MANUAL_SHOTS_DIR", "/tmp/sup_walk2"))
 GREY = RGBColor(0x76, 0x76, 0x76)
 
 
@@ -81,11 +79,24 @@ def table(doc, header, rows):
 missing = []
 
 
+def _resolve_shot(path: str) -> str | None:
+    candidates = [
+        path,
+        str(Path(W1) / Path(path).name),
+        str(Path(W2) / Path(path).name),
+    ]
+    for c in candidates:
+        if os.path.exists(c):
+            return c
+    return None
+
+
 def fig(doc, path, caption, width=15.2):
-    if not os.path.exists(path):
+    resolved = _resolve_shot(path)
+    if not resolved:
         missing.append(path)
         return
-    doc.add_picture(path, width=Cm(width))
+    doc.add_picture(resolved, width=Cm(width))
     doc.paragraphs[-1].alignment = WD_ALIGN_PARAGRAPH.CENTER
     p = doc.add_paragraph()
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -94,68 +105,86 @@ def fig(doc, path, caption, width=15.2):
     r.font.color.rgb = GREY
 
 
-# ============ DSH 平台操作手册 ============
+# ============ DSH 平台操作手册（Platform 2.0） ============
 doc = new_doc(
-    "DSH 平台操作手册",
-    "内网多用户智能体平台 · 用户面+运营管理台功能点 · 2026-11",
+    "DSH 平台操作手册（信通千问 2.0）",
+    "内网多用户智能体平台 · 数字员工 / 企业资料库 / 个人工坊 / 运营管理台 · 2026-11",
 )
 doc.add_paragraph(
     "DSH（信通千问）：内网多用户智能体平台底座——员工用统一权限（ISC）账号登录，"
-    "获得隔离的个人智能体实例（默认工作区、三档模型、工具箱整页、右侧栏人机共用浏览器）；"
-    "平台统一负责身份同步、模型网关分档、工具箱货源目录与平台通道审计。督办等业务场景"
-    "以独立仓库服务+工具箱包形式长在底座之上（配套《督办场景操作手册》）。"
+    "获得隔离的个人智能体工作台（左侧四大固定入口：对话 / 资料库 / 工具箱 / 个人设置，"
+    "加上按 ISC 组织树自动挂载的业务应用）；内置三幕式数字员工体验、企业资料库在线协同与标准母版库、"
+    "我的工坊 0 秒热组装及受控无头浏览器只读实况留痕；平台统一收敛唯一逻辑模型「信通千问」、"
+    "出站白名单默认拒绝、加密凭据托管与静态合规审计。督办等业务应用以独立仓库 + 能力目录包形式挂载在底座之上。"
 )
 table(doc, ["账号", "口令", "角色与说明"], [
-    ["admin", "wsad8246", "平台管理员：运营管理台 /services/platform/ops 及场景组织管理"],
-    ["zhangwg、sunl、zhout、wux 等", "Demo@2026", "业务员工账号：登录直达个人 DSH 实例"],
+    ["dengjl4430", "wsad8246", "平台管理员：运营管理台 /services/platform/ops 六大治理板块"],
+    ["zhangwg、lim、liuy、maj、zhout 等", "Demo@2026", "业务员工账号：登录直达个人 DSH 智能体工作台"],
 ])
 
 h1(doc, "一、业务同事（个人 DSH 实例 /user/<账号>/）")
-point(doc, 1, "统一登录",
-      "打开平台入口 → 自动跳统一权限（ISC）登录页 → 输入账号口令 → 直接进入本人 DSH 实例。")
+point(doc, 1, "统一登录与 ISC 名录即账号",
+      "打开平台入口 → 自动跳统一权限（ISC）登录页 → 输入账号口令 → 直接进入本人 DSH 实例；"
+      "ISC 新增活跃人员同步即自动可登，停用或标删立即吊销会话并停止容器。")
 fig(doc, f"{W1}/00_isc_login.png", "图1 统一权限平台登录页")
-point(doc, 2, "默认工作区",
-      "首启自动挂载个人主目录为默认工作区，不再弹「选择工作区目录」拦住首屏；支持多会话、文件上传与终端。")
-fig(doc, f"{W1}/01_dsh_home.png", "图2 个人 DSH 工作区首页")
-point(doc, 3, "侧栏身份片",
-      "左侧栏底部常驻彩色头像与 ISC 真实姓名，悬停显示登录账号。")
-fig(doc, f"{W2}/15_identity_chip.png", "图3 侧栏底部真实姓名身份片")
-point(doc, 4, "账户设置卡与重启实例",
-      "点击身份片打开「账户」页：查看当前登录账号与姓名，提供「重启我的实例」（停旧容器并自动重拉恢复）"
-      "与红字「退出登录」（兼任平台管理员的员工额外可见新标签页进入运营管理台入口）。")
-fig(doc, f"{W2}/16_account_card.png", "图4 账户设置卡（含重启我的实例与退出登录）")
-point(doc, 5, "退出登录与会话清理",
-      "点击「退出登录」返回统一登录页，平台与已挂载业务场景的共用会话 Cookie 一并清除。")
-point(doc, 6, "ISC 名录即账号",
-      "统一权限新增活跃用户同步入库即自动在 Hub 建档可登；停用或标删立即吊销会话并停实例。")
-point(doc, 7, "三档模型切换",
-      "会话输入区切换「深思 / 标准 / 疾速」三档，真实上游与密钥由模型网关托管，个人免配。")
-point(doc, 8, "工具箱整页（筛选、安装、卸载与一键重启生效）",
-      "点击左侧栏「工具箱」打开单一目录页面（无双页签、不暴露系统内置插件）：顶部按「全部 / 插件 / 技能 / MCP 服务」"
-      "筛选或搜索；卡片直接呈现「未安装 / 已安装 / 待重启生效」三态；装卸技能、MCP 或需重启插件时，"
-      "页面顶部与卡片均给出「立即重启实例」一键完成生效闭环。")
-fig(doc, f"{W2}/22_toolbox.png", "图5 工具箱整页：类型筛选与卡片已安装/未安装状态")
-fig(doc, f"{W2}/22b_toolbox_pending.png", "图6 工具箱变更待重启提示与一键重启实例闭环")
-point(doc, 9, "人机共用浏览器",
-      "打开右侧栏「浏览器」页签，人与 Playwright 智能体共享同一实例 Chromium 实时画面。")
-point(doc, 10, "空闲自动回收与自恢复",
-      "关闭页面且无运行中任务满 30 分钟自动停容器，数据持久保留，再访问或点重启时自动恢复。")
+
+point(doc, 2, "左侧四大固定入口与组织业务应用自动挂载",
+      "首屏自动进入个人默认工作区，左侧主导航自上而下固定为「对话（新对话）→ 资料库 → 工具箱」，"
+      "底部常驻「个人设置（真实姓名身份片）」；所属 ISC 组织已获授权的业务应用无需手动安装，启动即自动挂载于左侧栏。")
+fig(doc, f"{W1}/01_dsh_home.png", "图2 个人 DSH 工作台首页")
+
+point(doc, 3, "数字员工三幕式对话体验与会话按员工分组",
+      "第一幕（选人）：新对话顶部展示已启用的数字员工卡片（公文拟稿专员 / PPT 汇报专家 / 资料库问答顾问），不选默认通用助手；\n"
+      "第二幕（在岗）：首轮发出后顶部卡片收起，收敛为会话头极简「专属头像 + 数字员工名」（悬停查看绑定技能与 MCP），助手回复附带数字员工专属头像与岗位头衔铭牌；\n"
+      "第三幕（极简装备栏）：隐藏模型与思考开关（统一使用唯一逻辑模型「信通千问」），底栏提供 @资料库 引用与可单轮点亮/移除的技能、网页自动化绿色胶囊；左侧会话列表支持「按员工 / 按时间」聚簇分组。")
+
+point(doc, 4, "企业资料库（在线协同、标准母版库与零下载高清预览）",
+      "点击左侧栏「资料库」进入双栏工作台：涵盖最近、对话产物、我的资料及团队空间（含只读「公司标准公文与 PPT 母版库」与本部门空间）；"
+      "支持 .md 富文本与 .csv 表格多人乐观锁协同编辑、划词评论、历史版本回滚、Fail-Loud AI 润色，以及 .docx/.xlsx/.pptx/.pdf/.html 零下载高清预览。")
+
+point(doc, 5, "工具箱（能力广场 + 我的工坊 0 秒热组装与申请上架）",
+      "「能力广场」按数字员工 / 技能 / MCP 展示组织授权能力并支持 0 秒热启停；\n"
+      "「我的工坊」支持上传个人技能、登记出站白名单内的远程 HTTP MCP、多选绑定技能与 MCP 0 秒热组装/编辑个人数字员工，并一键提交「申请审核上架」至本部门或全公司。")
+fig(doc, f"{W2}/22_toolbox.png", "图3 工具箱：能力广场与我的工坊")
+
+point(doc, 6, "个人设置与自动化凭据托管（加密保险箱）",
+      "点击左下角身份片打开个人设置：含「账户」（ISC 组织岗位信息、重启我的实例、退出登录）、「自动化凭据托管」（AES-256-GCM 单向只写保存 ISC 密码，"
+      "供受控浏览器在官方 ISC_SSO 登录页隔离代填，明文永不回显且对大模型不可见）与「通用设置」（精选 6 项）。")
+fig(doc, f"{W2}/16_account_card.png", "图4 个人设置弹窗")
+
+point(doc, 7, "受控无头浏览器与只读「自动化执行实况」",
+      "网页自动化按需唤醒受控无头 Chromium（闲置 2 分钟自动销毁回收）；右侧栏「自动化执行实况」只读展示每步操作摘要与红框高亮关键帧截图。")
+
+point(doc, 8, "容器空闲自动回收与自恢复",
+      "关闭页面且无运行中任务满 30 分钟自动停容器省资源，数据持久保留，再访问时自动拉起恢复。")
 
 h1(doc, "二、平台管理员（运营管理台 /services/platform/ops）")
-point(doc, 11, "工作台总览与一键回收",
-      "一屏查看在线实例、闲置实例（配「一键回收」）、注册与今日活跃用户、异常服务数及最近管理操作；"
-      "左侧栏底部常驻各服务健康状态、已接入场景管理入口（如 supervision）与「退出登录」。")
-fig(doc, f"{W1}/08_ops_home.png", "图7 运营管理台工作台首屏与侧栏场景管理/退出入口")
-point(doc, 12, "用户管理与管理员授权",
-      "顶部状态行显示名录来源、最近同步时间与总人数；汇总部门路径、岗位、角色与活跃状态，支持设/撤平台管理员。")
-point(doc, 13, "工具箱目录管理",
-      "上传插件/技能/MCP 的 .tgz 包进入工具箱目录（供用户按需安装，不强制全员装载）；下架彻底移除源包并清空全体安装声明。")
-fig(doc, f"{W2}/26_ops_toolbox.png", "图8 运营管理台工具箱目录上下架页")
-point(doc, 14, "模型运营",
-      "维护多上游模型池（接口地址/密钥/上下文/最大输出，密钥永不回显），热切换三档映射并支持真发对话「测试」。")
-point(doc, 15, "操作审计与 AI 调用日志",
-      "按操作人查看单用户全量时间线（实时合并平台通道动作与模型网关调用），支持管理/用户分类筛选与 CSV 导出。")
+point(doc, 9, "运行概览",
+      "首屏查看在线/闲置实例（配「一键回收」）、活跃用户、待审上架单及核心服务与已注册业务场景实时健康墙。")
+fig(doc, f"{W1}/08_ops_home.png", "图5 运营管理台首屏")
+
+point(doc, 10, "用户与实例",
+      "汇总 ISC 四级组织路径、岗位、角色与实例运行状态，支持设/撤平台管理员与强制下线异常实例。")
+
+point(doc, 11, "能力目录与组织授权（含审核队列与工坊治理）",
+      "上传业务应用/数字员工/技能/MCP 的 .tgz 包并配置全员、指定 ISC 组织子树（自动向下继承）或指定账号可见与默认启用；"
+      "审批员工工坊上架申请单（自动打包进内网源并挂载目录），支持巡检并一键封禁违规自建条目。")
+fig(doc, f"{W2}/26_ops_toolbox.png", "图6 能力目录与组织授权")
+
+point(doc, 12, "安全与出站白名单",
+      "维护双网默认拒绝（Default Deny）策略下的出站白名单（IPv4 / CIDR / 精确域名:端口，禁止通配符域名），联动约束容器 iptables、受控浏览器与自定义 MCP。")
+
+point(doc, 13, "静态合规审计中心",
+      "按 ISC 组织子树、人员、数字员工、工具类型与时间区间检索会话轨迹，抽屉内联动回看完整工具入参出参与 Playwright 红框关键帧胶片，支持导出 CSV。")
+
+point(doc, 14, "唯一模型网关配置",
+      "维护多上游模型池（密钥永不回显），为员工侧唯一逻辑模型「信通千问」配置主备映射，支持一键主备热切与真发连通性探测。")
+
+if missing:
+    raise SystemExit(
+        f"Fail-Loud: 缺少实机浏览器截图文件，拒绝生成残缺操作手册（可通过 DSH_MANUAL_SHOTS_DIR / DSH_MANUAL_SHOTS_DIR2 指定目录）: {missing}"
+    )
 
 BASE_DOCX.parent.mkdir(parents=True, exist_ok=True)
 doc.save(str(BASE_DOCX))
-print("Saved:", BASE_DOCX, "| 缺图:", missing if missing else "无")
+print("Saved:", BASE_DOCX)

@@ -25,13 +25,14 @@ def _installable(versions: dict) -> bool:
 def _display(document: dict, versions: dict) -> tuple:
     """包上的 dsh.title 作为卡片标题，description 作为简介。
 
-    一并读出工具箱的 `dsh.kind`（plugin/skill/mcp，缺省 plugin）、
-    mcp 包的 `dsh.mcp` 连接规格，以及打包期注入的 `dsh.market`
-    详情展示元数据（本地化标题、组件清单、icon、preview）。"""
+    一并读出 `dsh.kind`（plugin/preset/skill/mcp，缺省 plugin）、
+    mcp 包的 `dsh.mcp` 连接规格、数字员工的 `dsh.preset` 规格，以及打包期注入的
+    `dsh.market` 详情展示元数据（本地化标题、组件清单、icon、preview）。"""
     title = ""
     description = document.get("description") if isinstance(document.get("description"), str) else ""
     kind = "plugin"
     mcp = None
+    preset = None
     detail = None
     for meta in versions.values():
         if not isinstance(meta, dict):
@@ -44,11 +45,14 @@ def _display(document: dict, versions: dict) -> tuple:
         if isinstance(described, str) and described.strip():
             description = described.strip()
         k = dsh.get("kind")
-        if isinstance(k, str) and k in ("plugin", "skill", "mcp"):
+        if isinstance(k, str) and k in ("plugin", "preset", "skill", "mcp"):
             kind = k
         spec = dsh.get("mcp")
         if isinstance(spec, dict) and spec:
             mcp = spec
+        pspec = dsh.get("preset")
+        if isinstance(pspec, dict) and pspec:
+            preset = pspec
         market = dsh.get("market")
         if isinstance(market, dict) and market:
             detail = market
@@ -59,7 +63,7 @@ def _display(document: dict, versions: dict) -> tuple:
                     and market["description"].strip():
                 description = market["description"].strip()
     return (title, description.strip() if isinstance(description, str) else "",
-            kind, mcp, detail)
+            kind, mcp, preset, detail)
 
 
 def _timestamp(value) -> int:
@@ -105,11 +109,7 @@ def build_market_index(documents: list, registry: str) -> dict:
             entries.append(entry)
         if not entries:
             continue
-        title, description, kind, mcp, detail = _display(document, versions)
-        # 工具箱只放可选安装单元：dsh.kind（插件/技能/MCP）或
-        # dsh.bundle.patch（bundle 标记）至少要有一个；
-        # 两个都没有的是闭包依赖库（zod、dsh-util-values 这类
-        # 基础件），随安装自带来，不进工具箱列表
+        title, description, kind, mcp, preset, detail = _display(document, versions)
         if not _installable(versions):
             continue
         item = {
@@ -121,6 +121,8 @@ def build_market_index(documents: list, registry: str) -> dict:
         }
         if mcp:
             item["mcp"] = mcp
+        if preset:
+            item["preset"] = preset
         if detail:
             item["detail"] = detail
         plugins.append(item)
@@ -128,7 +130,7 @@ def build_market_index(documents: list, registry: str) -> dict:
     return {
         "format": 1,
         "title": "内网工具箱",
-        "description": "内网工具箱可选安装的插件、技能与 MCP 服务",
-        "kinds": ["plugin", "skill", "mcp"],
+        "description": "内网能力广场可选启用的数字员工、技能与 MCP 服务",
+        "kinds": ["preset", "skill", "mcp", "plugin"],
         "plugins": plugins,
     }

@@ -160,8 +160,9 @@ def test_workspace_write_boundary():
 
 
 def test_network_boundary():
-    """egress 出站全放开（mock-llm 等内网站点可达）；internal 网分段
-    保留：网关/hub/平台可达，平台库、其他用户容器、宿主网桥不可达。"""
+    """Platform 2.0 双网出站默认拒绝（Default Deny）：
+    网关/hub/平台核心组件可达；未加白名单的 egress 服务（mock-llm）、平台库、其他用户容器、宿主网桥一律不可达；
+    管理员在 /ops 添加出站白名单并重拉实例后，白名单目标精准放行。"""
     create_native_user(USER_B, USER_B_PW)
     sa, _ = login(ADMIN, ADMIN_PW)
     wait_spawned(sa, ADMIN)
@@ -172,8 +173,8 @@ def test_network_boundary():
     assert _can_reach(ADMIN, "model-gateway", 4000), "网关不可达"
     assert _can_reach(ADMIN, "hub", 8081), "hub 不可达"
     assert _can_reach(ADMIN, "platform", 8000), "平台不可达"
-    # egress 全放开：mock-llm 只挂 egress 网，可达即出站放开生效
-    assert _can_reach(ADMIN, "mock-llm", 8080), "egress 不可达（出站没放开）"
+    # Default Deny：mock-llm 挂在 egress 网但未进出站白名单，实例容器不可直连（网关可连）
+    assert not _can_reach(ADMIN, "mock-llm", 8080), "未加白名单的 egress 目标居然可达（违背 Default Deny）"
     # internal 分段仍在：平台库不在放行服务里
     assert not _can_reach(ADMIN, "platform-db", 5432), "平台库可达（不该）"
 

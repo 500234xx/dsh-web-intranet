@@ -8,6 +8,7 @@ from test_a1_stack import ADMIN, ADMIN_PW, ORIGIN
 
 CHROME_CHANNEL = "chrome"
 SAMPLE_ENTRY = "text=/示例插件|Sample/"
+READY_ENTRY = "text=/工具箱|资料库|示例插件|Toolbox|Sample/"
 # 侧栏入口文案渲染在可点击行内部，点击要落在容器上（span 自身 inert）
 SAMPLE_CLICK = (
     'button:has-text("示例插件"), [role="button"]:has-text("示例插件"),'
@@ -19,10 +20,15 @@ class DshPage:
     """登录 → 拉起实例 → 打开面板的最小封装（P1/A8 浏览器断言共用）。"""
 
     def __init__(self, pw):
-        self.browser = pw.chromium.launch(
-            channel=CHROME_CHANNEL, headless=True
+        try:
+            self.browser = pw.chromium.launch(
+                channel=CHROME_CHANNEL, headless=True
+            )
+        except Exception:
+            self.browser = pw.chromium.launch(headless=True)
+        self.ctx = self.browser.new_context(
+            viewport={"width": 1280, "height": 800}, locale="zh-CN"
         )
-        self.ctx = self.browser.new_context(viewport={"width": 1280, "height": 800})
         self.page = self.ctx.new_page()
 
     def close(self):
@@ -53,7 +59,7 @@ class DshPage:
                 raise
         deadline = time.time() + timeout / 1000
         while time.time() < deadline:
-            if page.locator(SAMPLE_ENTRY).count() > 0:
+            if page.locator(READY_ENTRY).count() > 0:
                 self.dismiss_first_run_dialogs()
                 return
             page.wait_for_timeout(3000)

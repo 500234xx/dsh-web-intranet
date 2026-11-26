@@ -97,16 +97,13 @@ def test_patch_carries_first_run_suppression(stack):
     out = docker("exec", f"dsh-web-{ADMIN}", "cat",
                  "/tmp/dsh-admin.patch.yml")
     patch = json.loads(out)
-    gen = next(e for e in patch if e.get("id") == "ui-settings-general")
-    # 抑制值必须等于包内当前 WELCOME_NOTICE_VERSION，不等于会照弹
-    assert gen["config"]["welcomeNoticeVersion"] == "2026-09-28.1"
+    conf_raw = docker("exec", f"dsh-web-{ADMIN}", "cat", "/tmp/dsh-platform-config.json")
+    assert json.loads(conf_raw)["welcome_notice_version"] == "2026-09-28.1"
     disabled = {e["id"] for e in patch if e.get("disabled") is True}
     for must in ("deepseek-account", "web-search-deepseek", "otel",
-                 "session-log-deepseek"):
+                 "session-log-deepseek", "ui-model-selection"):
         assert must in disabled, f"{must} 未在补丁里禁用"
     for restored in ("schedule", "message-feedback"):
         assert restored not in disabled, f"{restored} 仍被禁用"
-    # a9008b0 整页替换：插件管理/发现页由 dsh-web-market「工具箱」顶替，
-    # 这两个必须禁用
-    for taken_over in ("ui-plugin-manager", "ui-plugin-market"):
-        assert taken_over in disabled, f"{taken_over} 未禁用（应由工具箱整页顶替）"
+    for taken_over in ("ui-plugin-manager", "ui-plugin-market", "ui-settings-general"):
+        assert taken_over in disabled, f"{taken_over} 未禁用"

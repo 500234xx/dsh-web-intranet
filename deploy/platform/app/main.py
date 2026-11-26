@@ -26,8 +26,21 @@ from fastapi.responses import (
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from sqlalchemy import create_engine, text
 
+from app.catalog import CatalogStore, register_catalog_routes
+from app.foundation import AuditLog, ServiceStore
 from app.foundation_http import register_foundation
-from app.market_index import build_market_index
+from app.library import (
+    LIBRARY_MCP_TOOLS,
+    LibraryStore,
+    handle_library_mcp_call,
+    register_library_routes,
+)
+from app.security import (
+    BrowserFrameStore,
+    EgressWhitelistStore,
+    VaultStore,
+    register_security_routes,
+)
 
 
 
@@ -51,13 +64,25 @@ signer = URLSafeTimedSerializer(
 engine = create_engine(
     DATABASE_URL,
     pool_pre_ping=True,
-    connect_args={
-        "options": "-c lock_timeout=10s"
-                   " -c idle_in_transaction_session_timeout=30s"
-    },
+    connect_args=(
+        {
+            "options": "-c lock_timeout=10s"
+                       " -c idle_in_transaction_session_timeout=30s"
+        }
+        if DATABASE_URL.startswith("postgresql")
+        else {}
+    ),
 )
 
 app = FastAPI(title="dsh-web platform")
+
+audit_store = AuditLog(engine)
+service_store = ServiceStore(engine)
+catalog_store = CatalogStore(engine)
+library_store = LibraryStore(engine)
+egress_store = EgressWhitelistStore(engine)
+vault_store = VaultStore(engine, os.environ["DSH_PLATFORM_SECRET"])
+frame_store = BrowserFrameStore(engine)
 
 
 def _seen_user(username: str, source: str) -> None:
@@ -67,7 +92,7 @@ def _seen_user(username: str, source: str) -> None:
             text(
                 "INSERT INTO seen_users (username, source) VALUES (:u, :s)"
                 " ON CONFLICT (username) DO UPDATE SET"
-                " source = :s, last_seen = now()"
+                " source = :s, last_seen = CURRENT_TIMESTAMP"
             ),
             {"u": username, "s": source},
         )
@@ -225,7 +250,7 @@ async def healthz():
 
 
 
-# ---------- P3：智能体工具的 MCP 通道 ----------
+# ---------- P3：智能体工具与企业资料库的内置 MCP 通道 ----------
 
 _MCP_TOOLS = [
     {
@@ -234,11 +259,13 @@ _MCP_TOOLS = [
         "实例不能冒充别的用户）",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    *LIBRARY_MCP_TOOLS,
 ]
+_LIBRARY_TOOL_NAMES = {t["name"] for t in LIBRARY_MCP_TOOLS}
 
 
 async def mcp(request: Request):
-    """平台 MCP 服务（streamable-http）：所有实例的工具都加在这里。
+    """平台内置 MCP 服务（streamable-http）：身份核验 + 资料库分块检索与母版读取。
 
     身份 = Authorization: token <实例的 JUPYTERHUB_API_TOKEN>，
     回查 hub 得到令牌属主——谁调用就是谁，报不出别人的名字。
@@ -281,7 +308,7 @@ async def mcp(request: Request):
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {
                     "name": "dsh-web-platform",
-                    "version": "0.1.0",
+                    "version": "2.0.0",
                 },
             }
         )
@@ -302,6 +329,20 @@ async def mcp(request: Request):
                     "content": [{"type": "text", "text": name}],
                     "isError": False,
                 }
+            )
+        if tool in _LIBRARY_TOOL_NAMES:
+            args = params.get("arguments")
+            if not isinstance(args, dict):
+                args = {}
+            return _result(
+                handle_library_mcp_call(
+                    library_store,
+                    audit_store,
+                    name,
+                    tool,
+                    args,
+                    is_admin=_is_admin(name),
+                )
             )
         return _error(-32601, f"unknown tool: {tool}")
     return _error(-32601, f"method not found: {method}")
@@ -406,41 +447,6 @@ def _roles_of(username: str) -> set:
     if not user:
         return set()
     return set(user.get("roles") or [])
-
-
-def plugin_index(request: Request):
-    """发现页读的索引 = 目录（market_installs 目录行）——管理员上
-    架什么，发现页就有什么；没上架的不出现（完整目录聚合是用户自装
-    时代的设计，已废，见 docs/adr/0001）。带请求方视角：已声明的项
-    打 mine 标，安装/卸载按钮据此出。逐包 GET 也从全目录收敛到目录
-    行内的几包。"""
-    registry = os.environ.get("DSH_NPM_REGISTRY", "http://verdaccio:4873").rstrip("/")
-    from app.foundation import MarketInstallStore
-    store = MarketInstallStore(engine)
-    rows = []
-    mine = set()
-    try:
-        rows = store.list_catalog()
-        username, _source = _identify(request)
-        if username:
-            mine = store.declared_by(username)
-    except Exception:
-        rows = []
-    documents = []
-    for row in rows:
-        name = row.get("item") if isinstance(row, dict) else None
-        if not isinstance(name, str) or not name:
-            continue
-        try:
-            detail = httpx.get(f"{registry}/{name}", timeout=5)
-            if detail.status_code == 200:
-                documents.append(detail.json())
-        except httpx.HTTPError:
-            continue
-    index = build_market_index(documents, registry)
-    for item in index.get("plugins") or []:
-        item["mine"] = item.get("name") in mine
-    return index
 
 
 def _is_admin(username: str) -> bool:
@@ -835,9 +841,7 @@ def ops_health(request: Request):
     return {"services": services}
 
 
-# ---- 模型分档运营：档位↔池映射存配置中心，经网关管理 API 热更新 ----
-# 实例只见档位名（dsh-deep/std/fast）；LLM_MODELS 是模型池（真实上游），
-# 池只给运营后台做下拉，不下发实例。
+# ---- 唯一模型网关运营：员工端收敛为唯一逻辑模型（dsh-default / 信通千问），后台维护主备池与热切换 ----
 
 _LITELLM = os.environ.get(
     "DSH_MODEL_GATEWAY_URL", "http://model-gateway:4000").rstrip("/")
@@ -848,13 +852,31 @@ def _tier_defs() -> list:
     try:
         tiers = json.loads(os.environ.get("DSH_MODEL_TIERS") or "[]")
     except ValueError:
-        return []
-    return [t for t in tiers if isinstance(t, dict) and t.get("id")]
+        tiers = []
+    valid = [t for t in tiers if isinstance(t, dict) and t.get("id")]
+    if not valid:
+        return [
+            {
+                "id": "dsh-default",
+                "name": "信通千问",
+                "default": "intranet-chat",
+                "contextWindow": 200000,
+            }
+        ]
+    return valid
+
+
+def _primary_model_id() -> str:
+    defs = _tier_defs()
+    for t in defs:
+        if t["id"] == "dsh-default":
+            return "dsh-default"
+    return defs[0]["id"]
 
 
 def _pool() -> dict:
     """池 = 部署侧 LLM_MODELS 播种 + 运营台加的模型（存平台库）。
-    env 是基底不可删；台加的可删（档位引用时拒删）。"""
+    env 是基底不可删；台加的可删（主用/热备引用时拒删）。"""
     pool = {}
     try:
         models = json.loads(os.environ.get("LLM_MODELS") or "[]")
@@ -886,6 +908,13 @@ def _tier_map() -> dict:
             for t in _tier_defs()}
 
 
+def _backup_pool_id() -> str:
+    from app.foundation import ConfigStore
+
+    val = (ConfigStore(engine).get_all().get("model_backup") or "").strip()
+    return val if val in _pool() else ""
+
+
 def _litellm(method: str, path: str, body=None) -> httpx.Response:
     return httpx.request(
         method, f"{_LITELLM}{path}",
@@ -894,12 +923,8 @@ def _litellm(method: str, path: str, body=None) -> httpx.Response:
 
 
 def _apply_tier(tier_id: str, pool_id: str) -> str | None:
-    """档位部署重指向池模型：先撤该 model_name 的旧部署再新建，
-    避免同名多部署被负载均摊。返回错误串或 None。
-
-    池模型可带自己的接口地址/密钥（多上游，台上表单填写）；
-    没填的回落部署 env 的上游（os.environ 引用形态，密钥不落
-    litellm 库）。"""
+    """逻辑模型重指向池模型：先撤该 model_name 的旧部署再新建，
+    避免同名多部署被负载均摊。返回错误串或 None。"""
     m = _pool().get(pool_id)
     if not m:
         return f"模型池里没有 {pool_id}"
@@ -927,11 +952,16 @@ def _apply_tier(tier_id: str, pool_id: str) -> str | None:
 
 
 def _apply_tiers() -> None:
-    for tier_id, pool_id in _tier_map().items():
+    tmap = _tier_map()
+    primary_id = _primary_model_id()
+    primary_pool = tmap.get(primary_id) or next(iter(_pool()), "")
+    for tier_id, pool_id in tmap.items():
         err = _apply_tier(tier_id, pool_id)
         if err:
-            print(f"[tiers] {tier_id}→{pool_id} 应用失败: {err}",
+            print(f"[model-gateway] {tier_id}→{pool_id} 应用失败: {err}",
                   flush=True)
+    if primary_pool and "dsh-default" not in tmap:
+        _apply_tier("dsh-default", primary_pool)
 
 
 def _apply_tiers_with_retry(attempts: int = 12) -> None:
@@ -965,7 +995,11 @@ def ops_model_tiers(request: Request):
             if isinstance(m, dict) and m.get("id")}
     except ValueError:
         env_ids = set()
+    tmap = _tier_map()
+    primary_id = _primary_model_id()
     return {
+        "primary_id": primary_id,
+        "backup_pool": _backup_pool_id(),
         "tiers": [{"id": t["id"], "name": t.get("name", t["id"]),
                    "contextWindow": t.get("contextWindow")}
                   for t in _tier_defs()],
@@ -976,7 +1010,7 @@ def ops_model_tiers(request: Request):
              "base_url": m.get("base_url", ""),
              "contextWindow": m.get("contextWindow", "")}
             for k, m in _pool().items()],
-        "mapping": _tier_map(),
+        "mapping": tmap,
         "live": live,
     }
 
@@ -993,8 +1027,7 @@ def _pool_stored() -> list:
 
 
 async def ops_add_pool_model(request: Request):
-    """加池模型（多上游）：接口地址/密钥留空回落部署 env 的上游。
-    上台即出现在档位映射下拉里；档位指过来时才在网关建部署。"""
+    """加池模型（多上游）：接口地址/密钥留空回落部署 env 的上游。"""
     name, err = _require_admin(request)
     if err:
         return err
@@ -1022,60 +1055,73 @@ async def ops_add_pool_model(request: Request):
         entry["contextWindow"] = body["contextWindow"]
     if body.get("maxOutput"):
         entry["maxOutput"] = body["maxOutput"]
-    from app.foundation import AuditLog, ConfigStore
+    from app.foundation import ConfigStore
 
     stored = _pool_stored()
     stored.append(entry)
     ConfigStore(engine).set(name, "model_pool", json.dumps(stored))
-    AuditLog(engine).record(name, "model_pool_add", mid,
-                            {"upstream": upstream,
-                             "own_upstream": bool(base_url)})
+    audit_store.record(name, "model_pool_add", mid,
+                       {"upstream": upstream, "own_upstream": bool(base_url)})
     return {"ok": True, "model": entry}
 
 
 async def ops_remove_pool_model(model_id: str, request: Request):
-    """下池：先认是不是台加模型（部署侧 LLM_MODELS 播种的 404 不可删），
-    再看档位引用（被引用的 409 先改映射）。"""
     name, err = _require_admin(request)
     if err:
         return err
-    from app.foundation import AuditLog, ConfigStore
+    from app.foundation import ConfigStore
 
     stored = _pool_stored()
     rest = [x for x in stored if x["id"] != model_id]
     if len(rest) == len(stored):
         return JSONResponse({"error": "没有这个台加模型（部署侧基底不可删）"},
                             404)
-    if model_id in _tier_map().values():
+    if model_id in _tier_map().values() or model_id == _backup_pool_id():
         return JSONResponse(
-            {"error": f"{model_id} 正被档位引用，先改档位映射"}, 409)
+            {"error": f"{model_id} 正被主用或热备映射引用，请先调整映射后再移除"}, 409)
     ConfigStore(engine).set(name, "model_pool", json.dumps(rest))
-    AuditLog(engine).record(name, "model_pool_remove", model_id, {})
+    audit_store.record(name, "model_pool_remove", model_id, {})
     return {"ok": True}
 
 
 async def ops_model_test(tier_id: str, request: Request):
-    """档位测试：经网关以该档位真发一条对话，回显耗时/上游/结果。
-    网关按部署名路由（model=档位 id），一验全链：映射→部署→上游。"""
+    """在线拨测：支持按逻辑模型 ID 或池模型 ID 真发一条对话，回显耗时/上游/结果。"""
     name, err = _require_admin(request)
     if err:
         return err
-    if tier_id not in {t["id"] for t in _tier_defs()}:
-        return JSONResponse({"error": f"未知档位: {tier_id}"}, 400)
-    pool_id = _tier_map().get(tier_id)
+    tmap = _tier_map()
+    valid_tiers = {t["id"] for t in _tier_defs()}
+    if tier_id in valid_tiers:
+        pool_id = tmap.get(tier_id) or tmap.get(_primary_model_id())
+        target_model = tier_id
+    elif tier_id in _pool():
+        pool_id = tier_id
+        target_model = _primary_model_id()
+    else:
+        return JSONResponse({"error": f"未知逻辑模型: {tier_id}"}, 400)
     m = _pool().get(pool_id) or {}
     out = {"tier": tier_id, "pool": pool_id,
            "upstream": m.get("upstream", "")}
     started = time.time()
+    base_payload = {
+        "model": target_model,
+        "max_tokens": 16,
+        "messages": [{"role": "user", "content": "回复一个字：ok"}],
+    }
     try:
         r = httpx.post(
             f"{_LITELLM}/chat/completions",
             headers={"Authorization": f"Bearer {_LITELLM_KEY}"},
-            json={"model": tier_id, "max_tokens": 16,
-                  "messages": [{"role": "user",
-                                "content": "回复一个字：ok"}]},
+            json={**base_payload, "reasoning_effort": "minimal"},
             timeout=30,
         )
+        if r.status_code == 400 and "reasoning_effort" in (r.text or ""):
+            r = httpx.post(
+                f"{_LITELLM}/chat/completions",
+                headers={"Authorization": f"Bearer {_LITELLM_KEY}"},
+                json=base_payload,
+                timeout=30,
+            )
     except httpx.HTTPError as exc:
         out.update(ok=False, error=str(exc)[:200])
         return out
@@ -1101,9 +1147,8 @@ async def ops_set_tier(request: Request):
         body = await request.json()
     except Exception:
         return JSONResponse({"error": "bad json"}, 400)
-    from app.foundation import AuditLog, ConfigStore
+    from app.foundation import ConfigStore
 
-    # 保存只有一种形态：{mapping: {档位: 池}}（运营台保存按钮）
     wanted = body.get("mapping")
     if not (isinstance(wanted, dict) and wanted):
         return JSONResponse(
@@ -1112,18 +1157,25 @@ async def ops_set_tier(request: Request):
     bad_tier = [t for t in wanted if t not in valid_tiers]
     if bad_tier:
         return JSONResponse(
-            {"error": f"未知档位: {', '.join(bad_tier)}"}, 400)
+            {"error": f"未知逻辑模型: {', '.join(bad_tier)}"}, 400)
     bad_pool = [p for p in wanted.values() if p not in _pool()]
     if bad_pool:
         return JSONResponse(
             {"error": f"池里没有: {', '.join(bad_pool)}"}, 400)
+    if "backup_pool" in body:
+        bp = str(body.get("backup_pool") or "").strip()
+        if bp and bp not in _pool():
+            return JSONResponse({"error": f"模型池里没有热备模型: {bp}"}, 400)
+        ConfigStore(engine).set(name, "model_backup", bp)
+        audit_store.record(name, "model_backup", _primary_model_id(), {"backup": bp})
+
     mapping = _tier_map()
     mapping.update(wanted)
     ConfigStore(engine).set(name, "model_tiers", json.dumps(mapping))
     errors = {}
     for tier, pool in wanted.items():
         err = _apply_tier(tier, pool)
-        AuditLog(engine).record(
+        audit_store.record(
             name, "model_tier", tier, {"pool": pool, "err": err or ""})
         if err:
             errors[tier] = err
@@ -1131,7 +1183,38 @@ async def ops_set_tier(request: Request):
         return JSONResponse(
             {"ok": False, "error": f"已存映射但网关应用失败: {errors}"},
             502)
-    return {"ok": True, "applied": wanted}
+    return {"ok": True, "applied": wanted, "backup_pool": _backup_pool_id()}
+
+
+async def ops_swap_backup(request: Request):
+    """一键主备热切换：将唯一逻辑模型的主用池与热备池对调并即时热更新 LiteLLM，员工侧零感知。"""
+    name, err = _require_admin(request)
+    if err:
+        return err
+    from app.foundation import ConfigStore
+
+    primary_id = _primary_model_id()
+    mapping = _tier_map()
+    cur_primary = mapping.get(primary_id) or ""
+    cur_backup = _backup_pool_id()
+    if not cur_backup:
+        return JSONResponse({"error": "尚未配置热备模型，请先在下拉框选择热备池模型并保存"}, 400)
+    if cur_backup == cur_primary:
+        return JSONResponse({"error": "当前热备模型与主用模型相同，无需切换"}, 400)
+
+    mapping[primary_id] = cur_backup
+    ConfigStore(engine).set(name, "model_tiers", json.dumps(mapping))
+    ConfigStore(engine).set(name, "model_backup", cur_primary)
+    err_msg = _apply_tier(primary_id, cur_backup)
+    audit_store.record(
+        name,
+        "model_backup",
+        primary_id,
+        {"swapped_from": cur_primary, "swapped_to": cur_backup, "err": err_msg or ""},
+    )
+    if err_msg:
+        return JSONResponse({"ok": False, "error": f"主备对调已保存但网关热更新失败: {err_msg}"}, 502)
+    return {"ok": True, "primary_pool": cur_backup, "backup_pool": cur_primary}
 
 
 # ---- 工作台：/ops 首屏一屏看全 ----
@@ -1180,14 +1263,20 @@ def ops_overview(request: Request):
         "isc_syncBizRoleGroup", "isc_syncBizOrgRole",
         "isc_syncBizRoleOfUser", "isc_syncBizOrgRoleOfUser",
     }
+    pending_reqs = len(catalog_store.list_publish_requests(status="pending"))
+    catalog_total = len(catalog_store.list_all())
+    egress_count = len(egress_store.list_rules(only_enabled=True))
     return {
         "users_total": total, "users_active_today": active_today,
         "instances_running": running,
         "instances_idle": idle_names,
         "sessions_today": int(sessions_today),
+        "pending_publish_requests": pending_reqs,
+        "catalog_total": catalog_total,
+        "egress_rules_count": egress_count,
         "health": health,
         "unhealthy": unhealthy,
-        "ops_last": AuditLog(engine).list(12, exclude_actions=_sync_noise),
+        "ops_last": audit_store.list(12, exclude_actions=_sync_noise),
     }
 
 
@@ -1217,9 +1306,9 @@ def _default_runtime_quotas() -> dict:
         idle_m = 30
     try:
         browser_ms = os.environ.get("DSH_BROWSER_IDLE_MS", "")
-        browser_m = int(browser_ms) // 60000 if browser_ms.strip() != "" else 15
+        browser_m = int(browser_ms) // 60000 if browser_ms.strip() != "" else 2
     except ValueError:
-        browser_m = 15
+        browser_m = 2
     try:
         spawn_t = int(os.environ.get("DSH_SPAWN_HTTP_TIMEOUT", "180") or 180)
     except ValueError:
@@ -1232,34 +1321,42 @@ def _default_runtime_quotas() -> dict:
         "idle_timeout_minutes": idle_m,
         "browser_idle_minutes": max(0, browser_m),
         "spawn_http_timeout": spawn_t,
-        "default_model_tier": os.environ.get("DSH_DEFAULT_MODEL", "").strip(),
+        "default_model_tier": os.environ.get("DSH_DEFAULT_MODEL", "dsh-default").strip() or "dsh-default",
     }
 
 
-def _runtime_quotas() -> dict:
+def _explicit_runtime_quotas() -> dict:
     from app.foundation import ConfigStore
 
-    base = _default_runtime_quotas()
     try:
-        raw = ConfigStore(engine).get_all().get("runtime_quotas") or "{}"
+        raw = ConfigStore(engine).get_all().get("runtime_quotas") or ""
+        if not raw.strip():
+            return {}
         ov = json.loads(raw)
         if isinstance(ov, dict):
-            for k in base:
-                if k in ov and ov[k] is not None and ov[k] != "":
-                    base[k] = ov[k]
+            return {k: v for k, v in ov.items() if v is not None and v != ""}
     except Exception:
         pass
+    return {}
+
+
+def _runtime_quotas() -> dict:
+    base = _default_runtime_quotas()
+    ov = _explicit_runtime_quotas()
+    for k in base:
+        if k in ov:
+            base[k] = ov[k]
     return base
 
 
 def api_runtime_quotas(request: Request):
-    """Hub pre_spawn_hook 内部拉取实时实例配额（需平台服务令牌）。"""
+    """Hub pre_spawn_hook 内部拉取管理员在 /ops 显式设定的配额覆盖（未设时回空字典，保留部署 env 默认值）。"""
     auth = request.headers.get("authorization", "")
     if not auth.lower().startswith("token ") or not secrets.compare_digest(
         auth.split(None, 1)[1].strip(), SERVICE_TOKEN
     ):
         return JSONResponse({"error": "forbidden"}, status_code=403)
-    return {"quotas": _runtime_quotas()}
+    return {"quotas": _explicit_runtime_quotas()}
 
 
 def ops_get_runtime_quotas(request: Request):
@@ -1492,229 +1589,10 @@ def ops_users(request: Request):
     return {
         "users": out,
         "companies": snap["companies"],
+        "orgs": snap["orgs"],
         "idp": os.environ.get("DSH_IDP", ""),
         "idp_sync": {"last": sync_last, "count": len(users) or len(out)},
     }
-
-
-_TGZ_MAX = 50 * 1024 * 1024
-_TBX_KINDS = ("plugin", "skill", "mcp")
-# npm 包名全形：可选 @scope/ 前缀 + 原名（scoped 包此前进不来）
-_TBX_NAME = re.compile(
-    r"^(@[a-z0-9-][a-z0-9.-]*/)?[a-z0-9][a-z0-9@/.-]{0,200}$")
-
-
-def _tbx_manifest(data: bytes) -> dict:
-    """tgz 里只读 package/package.json，不解包落盘——没有路径风险。"""
-    import io
-    import tarfile
-
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
-        member = tf.getmember("package/package.json")
-        if member.size > 1_000_000:
-            raise ValueError("package.json too large")
-        return json.loads(tf.extractfile(member).read())
-
-
-def _tbx_registry() -> str:
-    return os.environ.get(
-        "DSH_NPM_REGISTRY", "http://verdaccio:4873").rstrip("/")
-
-
-def ops_toolbox(request: Request):
-    """工具箱目录：管理员上架的可安装三类包（插件/技能/MCP）+ 每项当前已安装人数。"""
-    name, err = _require_admin(request)
-    if err:
-        return err
-    items = plugin_index(request).get("plugins") or []
-    counts: dict[str, int] = {}
-    try:
-        with engine.connect() as conn:
-            for r in conn.execute(
-                text(
-                    "SELECT item, COUNT(DISTINCT username) AS cnt"
-                    " FROM market_installs WHERE username <> '*'"
-                    " GROUP BY item"
-                )
-            ):
-                counts[str(r.item)] = int(r.cnt or 0)
-    except Exception:
-        pass
-    for it in items:
-        pkg = it.get("name") or ""
-        it["installed_users"] = counts.get(pkg, 0)
-    return {"items": items}
-
-
-async def ops_toolbox_publish(request: Request):
-    """上架：tgz 原文进体 → 验 manifest → 直发内网源（npm publish
-    的 HTTP 形态，不需要 npm CLI）。三类安装单元都走这一条路。"""
-    name, err = _require_admin(request)
-    if err:
-        return err
-    data = await request.body()
-    if not data or len(data) > _TGZ_MAX:
-        return JSONResponse({"error": "bad size"}, status_code=400)
-    try:
-        manifest = _tbx_manifest(data)
-        pkg = manifest["name"]
-        version = manifest["version"]
-    except Exception:
-        return JSONResponse({"error": "bad tarball"}, status_code=400)
-    if not isinstance(pkg, str) or not _TBX_NAME.match(pkg):
-        return JSONResponse({"error": "bad name"}, status_code=400)
-    dsh = manifest.get("dsh") if isinstance(manifest.get("dsh"), dict) else {}
-    kind = (dsh or {}).get("kind", "plugin")
-    if kind not in _TBX_KINDS:
-        return JSONResponse({"error": "dsh.kind must be one of "
-                            + "/".join(_TBX_KINDS)}, status_code=400)
-
-    reg = _tbx_registry()
-    manifest["_id"] = f"{pkg}@{version}"
-    # npm 客户端发布会把 dist 写进版本文档；手拼载荷少了它，verdaccio
-    # 原样落库 → pnpm 解析 integrity 失败、技能取不到 tarball 地址。
-    # 从手里的 tgz 字节直接补齐。
-    quoted = urllib.parse.quote(pkg, safe="@/")
-    _base = quoted.rsplit("/", 1)[-1]
-    manifest["dist"] = {
-        "tarball": f"{reg}/{quoted}/-/{_base}-{version}.tgz",
-        "integrity": "sha512-" + base64.b64encode(
-            hashlib.sha512(data).digest()).decode(),
-        "shasum": hashlib.sha1(data).hexdigest(),
-    }
-    payload = {
-        "_id": pkg,
-        "name": pkg,
-        "description": manifest.get("description", ""),
-        "dist-tags": {"latest": version},
-        "versions": {version: manifest},
-        "_attachments": {
-            f"{_base}-{version}.tgz": {
-                "content_type": "application/octet-stream",
-                "data": base64.b64encode(data).decode(),
-                "length": len(data),
-            }},
-    }
-    # MCP 上架即校验+探测：transport 是 dsh-mcp-manager ServerEntrySchema
-    # 的必填字段——缺了它用户侧（dsh-web-market 履约）注册会静默失败
-    # （注册 throw 被履约 catch 吞掉，sup-mcp 0.1.1 实测栽过）；
-    # 连接清单里声明的服务地址要真可达，连不通拒收
-    if kind == "mcp":
-        entry = dsh.get("mcp") or {}
-        if entry.get("transport") not in ("stdio", "streamable-http"):
-            return JSONResponse(
-                {"error": "dsh.mcp.transport 必填且只能是 "
-                 "stdio / streamable-http（缺失则用户侧注册必失败）"},
-                status_code=400)
-        urls = [v for v in _mcp_urls(entry)
-                if v.startswith(("http://", "https://"))]
-        dead = []
-        for u in urls[:5]:
-            try:
-                probe = httpx.get(u, timeout=6)
-            except httpx.HTTPError:
-                dead.append(u)
-                continue
-            # 404/405 也算服务在——探的是"地址活着"，不是业务语义
-            if probe.status_code >= 500:
-                dead.append(u)
-        if dead:
-            return JSONResponse(
-                {"error": "MCP 服务地址不可达: " + "、".join(dead)},
-                status_code=400)
-
-    put = httpx.put(f"{reg}/{quoted}", json=payload, timeout=30)
-    catalog_only = False
-    if put.status_code == 409:
-        # 已有同名包：带上服务端的 _rev 重放一次（新版本合入）；
-        # 同版本重传按 npm 语义拒绝，报人话而不是把 409 包成 502
-        doc = httpx.get(f"{reg}/{quoted}", timeout=10)
-        if doc.status_code != 200:
-            return JSONResponse(
-                {"error": "conflict, doc unreadable"}, status_code=502)
-        if version in (doc.json().get("versions") or {}):
-            # 幂等路径：源里已有同版本且字节一致（market-sync 等通道
-            # 先发过），只落目录行、不重写源——「内网化的原生可选件
-            # 上架」就靠这条（重传不同内容仍拒绝）。
-            existing = (doc.json().get("versions") or {}).get(version) or {}
-            same = (existing.get("dist") or {}).get("integrity") \
-                == manifest.get("dist", {}).get("integrity")
-            if not same:
-                return JSONResponse(
-                    {"error": f"{pkg}@{version} 已在源上且内容不同："
-                              "同版本不可覆盖，请升版本号或先卸载重发"},
-                    status_code=409)
-            catalog_only = True
-        else:
-            payload["_rev"] = doc.json().get("_rev")
-            put = httpx.put(f"{reg}/{quoted}", json=payload, timeout=30)
-    if not catalog_only and put.status_code not in (200, 201):
-        return JSONResponse({"error": f"registry {put.status_code}"},
-                            status_code=502)
-
-    # 上架=目录行（docs/adr/0001）：发现页内容即这些行，不装载任何
-    # 人——装载由用户「安装」声明驱动
-    from app.foundation import AuditLog, MarketInstallStore
-    MarketInstallStore(engine).publish(
-        name, kind, pkg,
-        {"version": version, "registry": reg, **(
-            {"mcp": dsh.get("mcp")} if kind == "mcp" and dsh.get("mcp")
-            else {})})
-    AuditLog(engine).record(name, "plugin_publish", f"{pkg}@{version}",
-                            {"kind": kind, "bytes": len(data)})
-    return {"ok": True, "name": pkg, "version": version, "kind": kind}
-
-
-def _mcp_urls(spec, found=None) -> list:
-    """递归捞 dsh.mcp 连接规格里的 http(s) 地址。"""
-    import re as _re
-
-    if found is None:
-        found = []
-    if isinstance(spec, dict):
-        for v in spec.values():
-            _mcp_urls(v, found)
-    elif isinstance(spec, list):
-        for v in spec:
-            _mcp_urls(v, found)
-    elif isinstance(spec, str) and _re.match(r"^https?://", spec.strip()):
-        found.append(spec.strip())
-    return found
-
-
-async def ops_toolbox_unpublish(name_arg: str, request: Request):
-    """下架=彻底回收（docs/adr/0001）：整包从内网源移除 + 目录行与
-    全体用户的安装声明行一起清——实例下次启动按新声明重放，不在声明
-    里的一并卸掉（技能删目录、插件 removeBundle、MCP 不再注册）。"""
-    actor, err = _require_admin(request)
-    if err:
-        return err
-    if not _TBX_NAME.match(name_arg):
-        return JSONResponse({"error": "bad name"}, status_code=400)
-    reg = _tbx_registry()
-    quoted = urllib.parse.quote(name_arg, safe="@/")
-    doc = httpx.get(f"{reg}/{quoted}", timeout=10)
-    if doc.status_code != 200:
-        return JSONResponse({"error": "not found"}, status_code=404)
-    versions = doc.json().get("versions") or {}
-    kind = "plugin"
-    for meta in versions.values():
-        dsh = meta.get("dsh") if isinstance(meta, dict) \
-            and isinstance(meta.get("dsh"), dict) else {}
-        if dsh.get("kind") in _TBX_KINDS:
-            kind = dsh["kind"]
-            break
-    rev = doc.json().get("_rev")
-    gone = httpx.request("DELETE", f"{reg}/{quoted}/-rev/{rev}",
-                         timeout=30)
-    if gone.status_code not in (200, 201):
-        return JSONResponse({"error": f"registry {gone.status_code}"},
-                            status_code=502)
-    from app.foundation import AuditLog, MarketInstallStore
-    MarketInstallStore(engine).unpublish(kind, name_arg)
-    AuditLog(engine).record(actor, "plugin_unpublish", name_arg,
-                            {"kind": kind})
-    return {"ok": True}
 
 
 # 同一套路由挂两份：浏览器经 hub 代理走 /services/platform 前缀，
@@ -1729,6 +1607,38 @@ for prefix in ("", SERVICE_PATH):
         SERVICE_TOKEN,
         ai_calls=_ai_call_events,
     )
+    register_catalog_routes(
+        app,
+        prefix,
+        catalog=catalog_store,
+        egress=egress_store,
+        services=service_store,
+        audit=audit_store,
+        identify=_identify,
+        roles_of=_roles_of,
+    )
+    register_library_routes(
+        app,
+        prefix,
+        library=library_store,
+        audit=audit_store,
+        identify=_identify,
+        roles_of=_roles_of,
+        gateway_url_fn=lambda: _LITELLM,
+        master_key=_LITELLM_KEY,
+        default_model_fn=_primary_model_id,
+    )
+    register_security_routes(
+        app,
+        prefix,
+        egress=egress_store,
+        vault=vault_store,
+        frames=frame_store,
+        audit=audit_store,
+        identify=_identify,
+        roles_of=_roles_of,
+        service_token=SERVICE_TOKEN,
+    )
     app.add_api_route(prefix + "/", root_page, methods=["GET"])
     app.add_api_route(prefix + "/api/whoami", whoami, methods=["GET"])
     app.add_api_route(
@@ -1739,8 +1649,7 @@ for prefix in ("", SERVICE_PATH):
         prefix + "/oauth_callback", oauth_callback, methods=["GET"]
     )
     app.add_api_route(prefix + "/healthz", healthz, methods=["GET"])
-    app.add_api_route(prefix + "/plugin-index.json", plugin_index, methods=["GET"])
-    # P3 MCP 通道（streamable-http）：实例直连，浏览器用不上
+    # P3 MCP 通道（streamable-http）：实例直连，含身份核验与资料库工具
     app.add_api_route(prefix + "/mcp", mcp, methods=["POST"])
     app.add_api_route(prefix + "/ops", ops_page, methods=["GET"])
     app.add_api_route(
@@ -1778,6 +1687,10 @@ for prefix in ("", SERVICE_PATH):
         methods=["POST"],
     )
     app.add_api_route(
+        prefix + "/api/admin/model-swap", ops_swap_backup,
+        methods=["POST"],
+    )
+    app.add_api_route(
         prefix + "/api/admin/model-pool", ops_add_pool_model,
         methods=["POST"],
     )
@@ -1801,30 +1714,27 @@ for prefix in ("", SERVICE_PATH):
     app.add_api_route(
         prefix + "/api/admin/users", ops_users, methods=["GET"]
     )
-    app.add_api_route(
-        prefix + "/api/admin/toolbox", ops_toolbox, methods=["GET"]
-    )
-    app.add_api_route(
-        prefix + "/api/admin/toolbox", ops_toolbox_publish, methods=["POST"]
-    )
-    app.add_api_route(
-        prefix + "/api/admin/toolbox/{name_arg:path}",
-        ops_toolbox_unpublish, methods=["DELETE"]
-    )
 
 
 @app.on_event("startup")
 def _seed_internal_roles():
-    """种子管理员：DSH_PLATFORM_ADMINS（逗号分隔用户名）挂上
-    platform-admin，保证至少一个人能进 /ops 分配角色。"""
-    from app.foundation import RoleStore
+    """种子管理员、配置中心、服务接入、内置数字员工与企业标准母版库幂等初始化。"""
+    from app.foundation import ConfigStore, RoleStore
+
+    audit_store.ensure()
+    egress_store.ensure()
+    vault_store.ensure()
+    frame_store.ensure()
+    catalog_store.ensure()
+    catalog_store.seed_builtins()
+    library_store.ensure()
+    library_store.seed_company_templates()
 
     names = [
         n.strip()
         for n in os.environ.get("DSH_PLATFORM_ADMINS", "").split(",")
         if n.strip()
     ]
-    # 本地认证模式下兼容 DSH_ADMIN_USER 种子管理员
     if not names and os.environ.get("DSH_IDP", "").strip().lower() != "isc":
         adm = os.environ.get("DSH_ADMIN_USER", "").strip()
         if adm:
@@ -1833,22 +1743,14 @@ def _seed_internal_roles():
         store = RoleStore(engine)
         store.ensure()
         store.seed(names)
-    # 配置中心：建表 + 补默认值（幂等，管理员改过的值不动）
-    from app.foundation import ConfigStore, ServiceStore
-
     conf = ConfigStore(engine)
     conf.ensure()
-    # 服务接入表播种（通用）：底座不认识任何场景名——场景仓库的
-    # compose 片段经 DSH_SEED_SERVICES（JSON：name/url/token）登记自己
-    svc = ServiceStore(engine)
-    svc.ensure()
+    service_store.ensure()
     for seed in json.loads(os.environ.get("DSH_SEED_SERVICES") or "[]"):
         if seed.get("name") and seed.get("url"):
-            svc.seed(seed["name"], seed["url"], seed.get("token") or "",
-                     title=seed.get("title") or "")
-    # 档位映射重放：网关重启会丢 API 加的部署，按配置中心兜底
+            service_store.seed(
+                seed["name"], seed["url"], seed.get("token") or "",
+                title=seed.get("title") or "",
+            )
     threading.Thread(
         target=_apply_tiers_with_retry, daemon=True).start()
-
-
-from app.foundation import AuditLog

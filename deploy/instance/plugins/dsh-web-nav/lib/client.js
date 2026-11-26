@@ -582,6 +582,289 @@ window.__ModuleLoader__.load({
             });
         }
 
+        function VaultSection({ t }) {
+            const { me } = useIdentity();
+            const defaultAccount = (me && me.username) || expectedUrlUser() || '';
+            const [vaultState, setVaultState] = React.useState({
+                loading: true,
+                configured: false,
+                isc_username: defaultAccount,
+                updated_at: '',
+            });
+            const [iscUser, setIscUser] = React.useState(defaultAccount);
+            const [password, setPassword] = React.useState('');
+            const [saving, setSaving] = React.useState(false);
+            const [msg, setMsg] = React.useState(null);
+
+            const loadStatus = React.useCallback(async () => {
+                try {
+                    await warmPlatformSession();
+                    const r = await fetch(`${PBASE}/api/me/vault/isc`, {
+                        credentials: 'same-origin',
+                    });
+                    if (r.ok) {
+                        const data = await r.json();
+                        setVaultState({
+                            loading: false,
+                            configured: !!data.configured,
+                            isc_username: data.isc_username || defaultAccount,
+                            updated_at: data.updated_at || '',
+                        });
+                        setIscUser(data.isc_username || defaultAccount);
+                        return;
+                    }
+                } catch {}
+                setVaultState((prev) => ({ ...prev, loading: false }));
+            }, [defaultAccount]);
+
+            React.useEffect(() => {
+                loadStatus();
+            }, [loadStatus]);
+
+            const onSave = async (e) => {
+                e.preventDefault();
+                if (!password.trim()) {
+                    setMsg({ kind: 'err', text: '请输入需要加密托管的 ISC 口令' });
+                    return;
+                }
+                setSaving(true);
+                setMsg(null);
+                try {
+                    const r = await fetch(`${PBASE}/api/me/vault/isc`, {
+                        method: 'PUT',
+                        credentials: 'same-origin',
+                        headers: { 'content-type': 'application/json' },
+                        body: JSON.stringify({
+                            isc_username: iscUser.trim() || defaultAccount,
+                            password,
+                        }),
+                    });
+                    const body = await r.json().catch(() => ({}));
+                    if (!r.ok) {
+                        setMsg({ kind: 'err', text: body.error || `保存失败（HTTP ${r.status}）` });
+                    } else {
+                        setPassword('');
+                        setMsg({ kind: 'ok', text: '托管凭据已采用 AES-256-GCM 加密入库，明文已销毁' });
+                        await loadStatus();
+                    }
+                } catch {
+                    setMsg({ kind: 'err', text: '网络请求失败，请稍后重试' });
+                } finally {
+                    setSaving(false);
+                }
+            };
+
+            const onClear = async () => {
+                setSaving(true);
+                setMsg(null);
+                try {
+                    const r = await fetch(`${PBASE}/api/me/vault/isc`, {
+                        method: 'DELETE',
+                        credentials: 'same-origin',
+                    });
+                    if (r.ok) {
+                        setPassword('');
+                        setMsg({ kind: 'ok', text: '已彻底清除个人托管凭据' });
+                        await loadStatus();
+                    }
+                } finally {
+                    setSaving(false);
+                }
+            };
+
+            return jsxs('div', {
+                'data-testid': 'dsh-vault-settings',
+                style: { display: 'flex', flexDirection: 'column', gap: 16 },
+                children: [
+                    jsxs('div', {
+                        style: {
+                            padding: '14px 16px',
+                            borderRadius: 10,
+                            background: 'var(--dsw-alias-bg-module-platform, #F6F8F8)',
+                            border: '1px solid var(--dsw-alias-border-l2, rgba(0,0,0,.07))',
+                            fontSize: 13,
+                            lineHeight: 1.65,
+                            color: 'var(--dsw-alias-label-secondary, #4A5956)',
+                        },
+                        children: [
+                            jsxs('div', {
+                                style: {
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    gap: 10,
+                                    marginBottom: 6,
+                                },
+                                children: [
+                                    jsx('span', {
+                                        style: {
+                                            fontWeight: 600,
+                                            fontSize: 14,
+                                            color: 'var(--dsw-alias-label-primary, #111B19)',
+                                        },
+                                        children: 'ISC 统一认证自动化凭据保险箱',
+                                    }),
+                                    jsx('span', {
+                                        'data-testid': 'vault-status-badge',
+                                        style: {
+                                            fontSize: 11.5,
+                                            fontWeight: 600,
+                                            padding: '2px 9px',
+                                            borderRadius: 999,
+                                            background: vaultState.configured
+                                                ? 'rgba(0, 107, 91, 0.12)'
+                                                : 'rgba(0, 0, 0, 0.06)',
+                                            color: vaultState.configured
+                                                ? 'var(--sgcc-green, #006B5B)'
+                                                : 'var(--dsw-alias-label-tertiary, #64726F)',
+                                        },
+                                        children: vaultState.loading
+                                            ? '读取中…'
+                                            : vaultState.configured
+                                              ? '已加密托管'
+                                              : '未配置',
+                                    }),
+                                ],
+                            }),
+                            jsx('div', {
+                                children:
+                                    '保存后采用 AES-256-GCM 独立密钥加密存储，只写不回显；仅在您授权的受控自动化数字员工访问官方 ISC_SSO 登录页时由浏览器内核隔离代填，明文密码永不进入大模型上下文或截图。',
+                            }),
+                            vaultState.configured &&
+                                vaultState.updated_at &&
+                                jsx('div', {
+                                    style: {
+                                        marginTop: 6,
+                                        fontSize: 12,
+                                        color: 'var(--dsw-alias-label-tertiary, #64726F)',
+                                    },
+                                    children: `最近更新时间：${vaultState.updated_at.slice(0, 19).replace('T', ' ')} UTC`,
+                                }),
+                        ],
+                    }),
+                    jsxs('form', {
+                        onSubmit: onSave,
+                        style: { display: 'flex', flexDirection: 'column', gap: 12 },
+                        children: [
+                            jsxs('label', {
+                                style: { display: 'flex', flexDirection: 'column', gap: 5, fontSize: 13 },
+                                children: [
+                                    jsx('span', {
+                                        style: { fontWeight: 500, color: 'var(--dsw-alias-label-primary, #111B19)' },
+                                        children: 'ISC 登录账号',
+                                    }),
+                                    jsx('input', {
+                                        type: 'text',
+                                        value: iscUser,
+                                        onChange: (e) => setIscUser(e.target.value),
+                                        'data-testid': 'vault-isc-username',
+                                        placeholder: defaultAccount || '请输入本人 ISC 账号',
+                                        style: {
+                                            height: 36,
+                                            padding: '0 12px',
+                                            borderRadius: 8,
+                                            border: '1px solid var(--dsw-alias-border-l2, #D5DFDC)',
+                                            background: 'var(--dsw-alias-bg-base, #FFFFFF)',
+                                            color: 'var(--dsw-alias-label-primary, #111B19)',
+                                            fontSize: 13.5,
+                                            outline: 'none',
+                                        },
+                                    }),
+                                ],
+                            }),
+                            jsxs('label', {
+                                style: { display: 'flex', flexDirection: 'column', gap: 5, fontSize: 13 },
+                                children: [
+                                    jsx('span', {
+                                        style: { fontWeight: 500, color: 'var(--dsw-alias-label-primary, #111B19)' },
+                                        children: vaultState.configured ? '轮换 ISC 登录密码（只写不回显）' : 'ISC 登录密码（只写不回显）',
+                                    }),
+                                    jsx('input', {
+                                        type: 'password',
+                                        autoComplete: 'new-password',
+                                        value: password,
+                                        onChange: (e) => setPassword(e.target.value),
+                                        'data-testid': 'vault-isc-password',
+                                        placeholder: vaultState.configured
+                                            ? '••••••••••••（已加密保存，输入新口令可覆盖轮换）'
+                                            : '请输入本人 ISC 单点登录密码',
+                                        style: {
+                                            height: 36,
+                                            padding: '0 12px',
+                                            borderRadius: 8,
+                                            border: '1px solid var(--dsw-alias-border-l2, #D5DFDC)',
+                                            background: 'var(--dsw-alias-bg-base, #FFFFFF)',
+                                            color: 'var(--dsw-alias-label-primary, #111B19)',
+                                            fontSize: 13.5,
+                                            outline: 'none',
+                                        },
+                                    }),
+                                ],
+                            }),
+                            msg &&
+                                jsx('div', {
+                                    'data-testid': 'vault-feedback',
+                                    style: {
+                                        fontSize: 12.5,
+                                        padding: '8px 12px',
+                                        borderRadius: 8,
+                                        background:
+                                            msg.kind === 'ok'
+                                                ? 'rgba(0, 107, 91, 0.09)'
+                                                : 'rgba(220, 38, 38, 0.08)',
+                                        color: msg.kind === 'ok' ? '#006B5B' : '#DC2626',
+                                    },
+                                    children: msg.text,
+                                }),
+                            jsxs('div', {
+                                style: { display: 'flex', gap: 10, alignItems: 'center', paddingTop: 4 },
+                                children: [
+                                    jsx('button', {
+                                        type: 'submit',
+                                        disabled: saving,
+                                        'data-testid': 'vault-save-btn',
+                                        style: {
+                                            height: 34,
+                                            padding: '0 16px',
+                                            borderRadius: 8,
+                                            border: '1px solid #006B5B',
+                                            background: '#006B5B',
+                                            color: '#FFFFFF',
+                                            cursor: 'pointer',
+                                            fontSize: 13,
+                                            fontWeight: 500,
+                                            fontFamily: 'inherit',
+                                        },
+                                        children: saving ? '加密保存中…' : '加密保存凭据',
+                                    }),
+                                    vaultState.configured &&
+                                        jsx('button', {
+                                            type: 'button',
+                                            disabled: saving,
+                                            onClick: onClear,
+                                            'data-testid': 'vault-clear-btn',
+                                            style: {
+                                                height: 34,
+                                                padding: '0 14px',
+                                                borderRadius: 8,
+                                                border: '1px solid rgba(220, 38, 38, 0.30)',
+                                                background: 'rgba(220, 38, 38, 0.06)',
+                                                color: '#DC2626',
+                                                cursor: 'pointer',
+                                                fontSize: 13,
+                                                fontWeight: 500,
+                                                fontFamily: 'inherit',
+                                            },
+                                            children: '清除托管凭据',
+                                        }),
+                                ],
+                            }),
+                        ],
+                    }),
+                ],
+            });
+        }
+
         // Web 形态下保留的 6 项实用个人界面偏好（按清晰分组顺序排列）
         const ALLOWED_GENERAL_ITEMS = [
             'appearance',
@@ -622,11 +905,11 @@ window.__ModuleLoader__.load({
             const bg = avatarColor(name);
             const isWide = wide !== false;
             const tipText =
-                me && me.dept
-                    ? `${label}（${name} · ${me.dept}）`
+                me && me.dept && name
+                    ? `${label} · ${me.dept} · ${name}`
                     : name && label !== name
-                      ? `${label}（${name}）`
-                      : label;
+                      ? `${label} · ${name}`
+                      : name || label;
 
             const btn = jsxs('button', {
                 type: 'button',
@@ -634,7 +917,7 @@ window.__ModuleLoader__.load({
                 'data-testid': 'account-launcher-btn',
                 onClick: () =>
                     openSettings ? openSettings('account') : undefined,
-                'aria-label': label,
+                'aria-label': t('account'),
                 title: isWide ? tipText : undefined,
                 children: [
                     jsx('span', {
@@ -669,6 +952,30 @@ window.__ModuleLoader__.load({
         function navIcon(id) {
             if (id === 'account' && P.IconUserOutlineMedium) {
                 return jsx(P.IconUserOutlineMedium, { size: 16 });
+            }
+            if (id === 'vault') {
+                return jsxs('svg', {
+                    width: 16,
+                    height: 16,
+                    viewBox: '0 0 16 16',
+                    fill: 'none',
+                    children: [
+                        jsx('rect', {
+                            x: 3,
+                            y: 7,
+                            width: 10,
+                            height: 7,
+                            rx: 1.5,
+                            stroke: 'currentColor',
+                            strokeWidth: 1.3,
+                        }),
+                        jsx('path', {
+                            d: 'M5.5 7V5a2.5 2.5 0 0 1 5 0v2',
+                            stroke: 'currentColor',
+                            strokeWidth: 1.3,
+                        }),
+                    ],
+                });
             }
             if (P.IconSettingsOutlineMedium) {
                 return jsx(P.IconSettingsOutlineMedium, { size: 16 });
@@ -903,6 +1210,7 @@ window.__ModuleLoader__.load({
                     : null;
             if (chatForms && chatForms.getSnapshot && chatForms.set) {
                 let linkSynced = false;
+                let perfSynced = false;
                 const syncChatDefaults = () => {
                     try {
                         const snap = chatForms.getSnapshot();
@@ -912,11 +1220,9 @@ window.__ModuleLoader__.load({
                             linkSynced = true;
                             chatForms.set('linkOpening', 'new-tab').catch(() => {});
                         }
-                        if (!localStorage.getItem('dsh.web.perfCompact.v1')) {
-                            localStorage.setItem('dsh.web.perfCompact.v1', '1');
-                            if (val.performanceUsage !== 'compact') {
-                                chatForms.set('performanceUsage', 'compact').catch(() => {});
-                            }
+                        if (!perfSynced && val.performanceUsage !== 'compact') {
+                            perfSynced = true;
+                            chatForms.set('performanceUsage', 'compact').catch(() => {});
                         }
                     } catch {}
                 };
@@ -993,7 +1299,8 @@ window.__ModuleLoader__.load({
             ctx.locale.register(NS_NAV, {
                 zh: {
                     account: '账户',
-                    signedInAs: '登录账号',
+                    vault: '自动化凭据托管',
+                    signedInAs: '当前登录',
                     displayName: '真实姓名',
                     orgDept: '所属单位 / 部门',
                     positionDuty: '岗位职务',
@@ -1006,6 +1313,7 @@ window.__ModuleLoader__.load({
                 },
                 en: {
                     account: 'Account',
+                    vault: 'Automation Vault',
                     signedInAs: 'Username',
                     displayName: 'Full name',
                     orgDept: 'Organization / Dept',
@@ -1159,7 +1467,22 @@ window.__ModuleLoader__.load({
                 ),
             );
 
-            // 2. 通用设置页（order: 0，承载外观、语言、字号、发送方式、链接打开、折叠、权限、快捷键）
+            // 1.5 自动化凭据托管页（order: -5，排第二：AES-256-GCM 只写不回显）
+            ctx.slots.inject('settings.section', () =>
+                ctx.slots.register(
+                    {
+                        name: 'settings.section',
+                        id: 'vault',
+                        order: -5,
+                        locale: NS_NAV,
+                        label: () => tNav('vault'),
+                        inject: () => ({ t: tNav }),
+                    },
+                    VaultSection,
+                ),
+            );
+
+            // 2. 通用设置页（order: 0，承载外观、语言、字号、发送方式、折叠、快捷键）
             ctx.slots.inject('settings.section', () =>
                 ctx.slots.register(
                     {

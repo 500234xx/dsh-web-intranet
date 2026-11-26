@@ -9,7 +9,7 @@
   --brand:#006B5B;--brand-dark:#005447;--brand-light:#EEF6F4;--brand-bd:#CFE4DF;
   --bg:#F7F8FA;--sidebar:#FFFFFF;--surface:#FFFFFF;--border:#E5EBE9;--text:#182220;--muted:#687673;
   --ok:#16794C;--ok-bg:#EDF8F1;--err:#C43228;--err-bg:#FDF1F0;--warn:#AC6600;--warn-bg:#FEF7EA;
-  --radius:10px;--shadow:0 1px 3px rgba(17,27,25,.03);
+  --radius:10px;--shadow:0 1px 3px rgba(17,27,25,.04);
 }
 *{box-sizing:border-box}
 body{
@@ -17,7 +17,7 @@ body{
   margin:0;color:var(--text);display:flex;min-height:100vh;background:var(--bg);
 }
 aside{
-  width:196px;flex-shrink:0;background:var(--sidebar);border-right:1px solid var(--border);
+  width:214px;flex-shrink:0;background:var(--sidebar);border-right:1px solid var(--border);
   display:flex;flex-direction:column;position:sticky;top:0;height:100vh;
 }
 .brand{
@@ -33,11 +33,16 @@ aside{
 .me b{color:#111B19;font-weight:600;font-size:13px}
 nav{flex:1;padding:10px;overflow-y:auto;display:flex;flex-direction:column;gap:3px}
 nav a{
-  display:flex;align-items:center;gap:9px;padding:8.5px 12px;border-radius:8px;color:#3E4D4A;
-  text-decoration:none;font-size:13.5px;font-weight:500;transition:background .12s,color .12s;
+  display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8.5px 12px;
+  border-radius:8px;color:#3E4D4A;text-decoration:none;font-size:13px;font-weight:500;
+  transition:background .12s,color .12s;
 }
 nav a:hover{background:#F3F6F5;color:#111B19}
 nav a.on{background:var(--brand-light);color:var(--brand);font-weight:600}
+.nav-badge{
+  background:var(--warn-bg);color:var(--warn);border:1px solid #F4DFB6;
+  border-radius:999px;padding:0 6px;font-size:11px;font-weight:700;
+}
 .side-foot{
   border-top:1px solid #F0F3F2;padding:12px 18px;font-size:12.5px;
   display:flex;flex-direction:column;gap:7px;
@@ -46,14 +51,11 @@ nav a.on{background:var(--brand-light);color:var(--brand);font-weight:600}
 .side-foot a:hover{color:var(--brand)}
 .side-foot a.logout{color:var(--err)}
 
-main{flex:1;min-width:0;padding:20px 20px 40px;max-width:1400px;width:100%;margin:0 auto}
+main{flex:1;min-width:0;padding:22px 24px 48px;max-width:1420px;width:100%;margin:0 auto}
 .page-hd{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:14px}
 .page-hd h2{font-size:18.5px;font-weight:600;margin:0;color:#111B19}
 .page-hd p{margin:3px 0 0;color:var(--muted);font-size:12.5px}
-#msg{
-  min-height:0;font-size:12.5px;margin:0 0 12px;padding:8px 12px;border-radius:8px;
-  font-weight:500;display:none;
-}
+#msg{font-size:12.5px;margin:0 0 12px;padding:8px 12px;border-radius:8px;font-weight:500;display:none}
 #msg.show{display:block}
 #msg.ok{background:var(--ok-bg);color:var(--ok);border:1px solid #C7E8D3}
 #msg.err{background:var(--err-bg);color:var(--err);border:1px solid #F4CECB}
@@ -62,19 +64,15 @@ main{flex:1;min-width:0;padding:20px 20px 40px;max-width:1400px;width:100%;margi
   background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);
   padding:16px 18px;margin-bottom:16px;box-shadow:var(--shadow);overflow-x:auto;
 }
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:14px}
-.kpi{
-  border:1px solid var(--border);border-radius:var(--radius);padding:14px 16px;
-  background:#FFFFFF;box-shadow:var(--shadow);
-}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:12px;margin-bottom:14px}
+.kpi{border:1px solid var(--border);border-radius:var(--radius);padding:14px 16px;background:#fff;box-shadow:var(--shadow)}
 .kpi-label{font-size:12px;color:var(--muted);font-weight:500;margin-bottom:6px}
-.kpi-num{font-size:25px;font-weight:600;color:#111B19;line-height:1.15;font-variant-numeric:tabular-nums}
+.kpi-num{font-size:24px;font-weight:600;color:#111B19;line-height:1.15;font-variant-numeric:tabular-nums}
 .kpi-sub{margin-top:8px;font-size:12px;color:var(--muted);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 
 .health-strip{
-  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
-  background:#FFFFFF;border:1px solid var(--border);border-radius:var(--radius);
-  padding:10px 14px;margin-bottom:14px;box-shadow:var(--shadow);
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#fff;
+  border:1px solid var(--border);border-radius:var(--radius);padding:10px 14px;margin-bottom:14px;
 }
 .health-chip{
   display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;
@@ -85,8 +83,6 @@ main{flex:1;min-width:0;padding:20px 20px 40px;max-width:1400px;width:100%;margi
 table{border-collapse:collapse;width:100%}
 td,th{border-bottom:1px solid #F0F4F3;padding:9px 9px;text-align:left;font-size:12.5px;vertical-align:middle}
 th{color:#586764;font-weight:600;background:#FAFCFB;font-size:12px;white-space:nowrap;border-bottom:1px solid #E8EEEC}
-td.nw,th.nw{white-space:nowrap}
-td.clip{max-width:0;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 tbody tr:last-child td{border-bottom:0}
 tbody tr:hover{background:#F8FBF9}
 
@@ -94,7 +90,9 @@ input,select,button,textarea{
   font:inherit;font-size:12.5px;height:32px;padding:4px 10px;border-radius:7px;
   border:1px solid #D5DFDC;background:#fff;color:var(--text);
 }
+input[type="checkbox"],input[type="radio"]{height:auto;width:auto;padding:0}
 input[type="file"]{padding:4px 8px;height:auto}
+textarea{height:auto;padding:8px 10px}
 input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand);box-shadow:0 0 0 2.5px rgba(0,107,91,.11)}
 button{cursor:pointer;background:#fff;color:#243330;font-weight:500;transition:all .12s;white-space:nowrap}
 button:hover{border-color:var(--brand);color:var(--brand);background:var(--brand-light)}
@@ -119,1310 +117,1066 @@ button.sm{height:26px;padding:0 9px;font-size:12px;border-radius:6px}
 .toolbar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;align-items:center}
 .subtabs{display:flex;gap:4px;margin:0 0 14px;border-bottom:1px solid #E6ECEA}
 .subtabs button{
-  height:auto;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;border-radius:0;
-  background:transparent;padding:8px 14px;color:#5E6D6A;font-weight:500;font-size:13.5px;
+  border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;
+  color:var(--muted);padding:6px 12px 9px;height:auto;font-weight:500;margin-bottom:-1px;
 }
-.subtabs button:hover{color:#111B19;background:transparent}
-.subtabs button.on{background:transparent;color:var(--brand);border-bottom-color:var(--brand);font-weight:600}
+.subtabs button.on{color:var(--brand);border-bottom-color:var(--brand);font-weight:600}
 
-.pbar{height:5px;border-radius:999px;background:#E8EEEC;overflow:hidden;width:68px;display:inline-block;vertical-align:middle;margin-right:6px}
-.pbar-fill{height:100%;border-radius:999px;background:var(--brand)}
-.pbar-fill.warn{background:#B56A00}.pbar-fill.err{background:var(--err)}
-
-/* 通用侧滑抽屉与 DSH 原生同构「会话轨迹回放」抽屉 */
 .drawer-mask{
-  position:fixed;inset:0;background:rgba(17,27,25,.28);backdrop-filter:blur(1.5px);
-  z-index:1000;display:flex;justify-content:flex-end;
+  position:fixed;inset:0;background:rgba(17,27,25,.32);z-index:900;
+  display:flex;justify-content:flex-end;
 }
 .drawer{
-  width:540px;max-width:94vw;height:100vh;background:#fff;border-left:1px solid #DCE4E1;
-  box-shadow:-12px 0 36px rgba(17,27,25,.12);display:flex;flex-direction:column;
+  width:min(760px,94vw);height:100vh;background:#fff;border-left:1px solid var(--border);
+  display:flex;flex-direction:column;box-shadow:-12px 0 36px rgba(0,0,0,.14);
 }
-.drawer.wide{width:940px}
 .drawer-hd{
-  padding:16px 22px;border-bottom:1px solid #E8EEEC;
-  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:16px 20px;border-bottom:1px solid var(--border);
+  display:flex;justify-content:space-between;align-items:center;gap:10px;
 }
-.drawer-bd{padding:18px 22px;overflow-y:auto;flex:1}
-.drawer pre{
-  background:#F8FAFA;border:1px solid #E6ECEA;border-radius:7px;padding:10px 12px;
-  font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-x:auto;
-  white-space:pre-wrap;word-break:break-word;margin:6px 0 0;color:#1F2D2A;
+.drawer-bd{flex:1;overflow-y:auto;padding:18px 20px}
+.traj-item{
+  border:1px solid #E7EEEC;border-radius:9px;padding:11px 13px;margin-bottom:10px;background:#FCFEFD;
 }
-.kv-grid{display:grid;grid-template-columns:96px 1fr;gap:7px 12px;font-size:12.5px;margin-bottom:14px}
-.kv-grid .k{color:var(--muted)}
-
-/* DSH 轨迹回放同构视图样式（对齐会话内「轨迹」页） */
-.trj-bar{
-  display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
-  padding:10px 22px;background:#FAFCFB;border-bottom:1px solid #ECEFEF;
+.traj-item.user{background:var(--brand-light);border-color:var(--brand-bd)}
+.traj-item.err{background:var(--err-bg);border-color:#F4CECB}
+.frame-strip{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;margin:12px 0 18px}
+.frame-card{
+  border:1px solid var(--border);border-radius:8px;overflow:hidden;background:#111B19;color:#fff;cursor:zoom-in;
 }
-.trj-stats{display:flex;align-items:center;gap:16px;flex-wrap:wrap;font-size:12.5px;color:#4E5E5B}
-.trj-stats b{color:#111B19;font-weight:600;font-variant-numeric:tabular-nums}
-.trj-lanes{
-  padding:12px 22px;border-bottom:1px solid #ECEFEF;background:#FFFFFF;
-  display:grid;grid-template-columns:42px 1fr;gap:5px 10px;align-items:center;
+.frame-card img{width:100%;height:126px;object-fit:cover;display:block}
+.frame-card .meta{padding:6px 9px;font-size:11.5px;background:#fff;color:var(--text)}
+.org-tree-box{
+  max-height:240px;overflow-y:auto;border:1px solid var(--border);border-radius:8px;padding:8px 12px;background:#FAFCFB;
 }
-.trj-lane-lbl{font-size:11.5px;color:#84928E;text-align:right}
-.trj-lane-track{display:flex;gap:2px;height:10px;background:#F4F6F6;border-radius:3px;overflow:hidden;padding:1px}
-.trj-seg{height:100%;border-radius:2px;min-width:4px;opacity:.22}
-.trj-seg.on.input{background:#3B82F6;opacity:.88}
-.trj-seg.on.model{background:#8B5CF6;opacity:.85}
-.trj-seg.on.tool{background:#D97706;opacity:.88}
-.trj-seg.on.err{background:#DC2626;opacity:.92}
-
-.trj-list{padding:8px 0 28px}
-.trj-turn-hd{
-  padding:10px 22px 4px;font-size:11.5px;font-weight:600;color:#788783;
-  display:flex;align-items:center;gap:8px;
-}
-.trj-turn-hd:after{content:'';flex:1;height:1px;background:#EFF3F2}
-.trj-row{
-  padding:7px 22px;border-bottom:1px solid #F5F7F7;cursor:pointer;transition:background .1s;
-}
-.trj-row:hover{background:#F7FAF9}
-.trj-line{display:flex;align-items:baseline;gap:9px;min-width:0}
-.trj-pill{
-  flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;
-  min-width:42px;height:20px;padding:0 6px;border-radius:4px;font-size:11.5px;font-weight:600;
-}
-.trj-pill.user{background:#EBF3FF;color:#1D4ED8}
-.trj-pill.think{background:#F3EEFF;color:#6D28D9}
-.trj-pill.assist{background:#EAF7F1;color:#006B5B}
-.trj-pill.tool{background:#FEF3E2;color:#B45309}
-.trj-pill.err{background:#FDECEC;color:#C43228}
-.trj-pill.sys{background:#F1F4F3;color:#5A6966}
-.trj-main{
-  flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-  font-size:12.5px;color:#182220;
-}
-.trj-main code{
-  font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;color:#111B19;font-weight:600;margin-right:6px;
-}
-.trj-arrow{color:#8A9895;margin:0 5px}
-.trj-out{color:#64726F;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
-.trj-meta{flex:0 0 auto;font-size:11.5px;color:#84928E;font-variant-numeric:tabular-nums}
-.trj-detail{
-  margin:8px 0 4px 51px;padding:10px 12px;background:#F8FAFA;border:1px solid #E5ECEA;
-  border-radius:8px;font-size:12px;cursor:default;
-}
-.trj-detail-lbl{font-size:11px;font-weight:600;color:#687673;margin:6px 0 3px}
-.trj-detail-lbl:first-child{margin-top:0}
-[hidden]{display:none!important}
 </style>
 </head>
 <body>
 <aside>
   <div class="brand">
     <span class="brand-dot"></span>
-    <span>信通千问</span>
+    <span id="brand-name">信通千问</span>
     <span class="brand-tag">运营台</span>
   </div>
-  <div class="me"><b id="who">读取中…</b><div style="margin-top:2px">平台管理员</div></div>
-  <nav id="nav">
-    <a href="#overview" class="on" data-sec="sec-overview">运行概览</a>
-    <a href="#users" data-sec="sec-users">用户与实例</a>
-    <a href="#audit" data-sec="sec-audit">会话轨迹与审计</a>
-    <a href="#toolbox" data-sec="sec-toolbox">工具箱管理</a>
-    <a href="#models" data-sec="sec-models">模型运营</a>
+  <div class="me" id="me-box">加载身份…</div>
+  <nav id="side-nav">
+    <a href="#overview" data-sec="overview"><span>1. 运行概览</span></a>
+    <a href="#users" data-sec="users"><span>2. 用户与实例</span></a>
+    <a href="#catalog" data-sec="catalog"><span>3. 能力目录与组织授权</span><span id="pending-badge" class="nav-badge" style="display:none">0</span></a>
+    <a href="#security" data-sec="security"><span>4. 安全与出站白名单</span></a>
+    <a href="#audit" data-sec="audit"><span>5. 静态合规审计中心</span></a>
+    <a href="#models" data-sec="models"><span>6. 唯一模型网关配置</span></a>
   </nav>
   <div class="side-foot">
-    <a href="/hub/home" id="ops-back">← 返回个人工作台</a>
-    <a href="/hub/logout" class="logout" id="ops-logout">退出登录</a>
+    <a id="my-ws-link" href="/hub/home">← 返回我的工作台</a>
+    <a class="logout" href="/hub/logout">退出登录</a>
   </div>
 </aside>
 
 <main>
   <div id="msg"></div>
+  <div id="view"></div>
+</main>
 
-  <!-- 1. 运行概览 -->
-  <section id="sec-overview">
+<div id="drawer-root"></div>
+
+<script>
+const BASE = location.pathname.startsWith('/services/platform') ? '/services/platform' : '';
+const state = {
+  me: null,
+  orgs: [],
+  companies: [],
+  users: [],
+  usersSub: 'ledger',
+  catalogSub: 'items',
+  catalogCat: '',
+  securitySub: 'egress',
+  auditSub: 'sessions',
+};
+
+function esc(s) {
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function flash(text, ok = true) {
+  const el = document.getElementById('msg');
+  el.textContent = text;
+  el.className = 'show ' + (ok ? 'ok' : 'err');
+  clearTimeout(window.__flashT);
+  window.__flashT = setTimeout(() => { el.className = ''; }, 5000);
+}
+async function api(path, opts = {}) {
+  const r = await fetch(BASE + '/api' + path, {
+    credentials: 'same-origin',
+    headers: opts.rawBody ? (opts.headers || {}) : { 'content-type': 'application/json', ...(opts.headers || {}) },
+    ...opts,
+  });
+  const data = await r.json().catch(() => ({}));
+  return { ok: r.ok, status: r.status, data };
+}
+
+async function boot() {
+  const [meR, pubR, uR, ovR] = await Promise.all([
+    api('/whoami'),
+    api('/public/config'),
+    api('/admin/users'),
+    api('/admin/overview'),
+  ]);
+  if (pubR.ok && pubR.data.config?.product_name) {
+    document.getElementById('brand-name').textContent = pubR.data.config.product_name;
+    document.title = pubR.data.config.product_name + ' · 运营管理台';
+  }
+  if (meR.ok) {
+    state.me = meR.data;
+    const label = meR.data.display_name ? `${meR.data.display_name}（${meR.data.username}）` : meR.data.username;
+    document.getElementById('me-box').innerHTML = `当前管理员<br><b>${esc(label)}</b>`;
+    document.getElementById('my-ws-link').href = `/user/${encodeURIComponent(meR.data.username)}/`;
+  }
+  if (uR.ok) {
+    state.users = uR.data.users || [];
+    state.orgs = uR.data.orgs || [];
+    state.companies = uR.data.companies || [];
+  }
+  if (ovR.ok) updatePendingBadge(ovR.data.pending_publish_requests || 0);
+  window.addEventListener('hashchange', route);
+  route();
+}
+
+function updatePendingBadge(cnt) {
+  const b = document.getElementById('pending-badge');
+  if (!b) return;
+  if (cnt > 0) { b.style.display = ''; b.textContent = cnt; }
+  else { b.style.display = 'none'; }
+}
+
+let routeSeq = 0;
+
+function route() {
+  const sec = (location.hash || '#overview').slice(1) || 'overview';
+  document.querySelectorAll('#side-nav a').forEach(a => {
+    a.classList.toggle('on', a.dataset.sec === sec);
+  });
+  if (sec === 'users') renderUsers();
+  else if (sec === 'catalog') renderCatalog();
+  else if (sec === 'security') renderSecurity();
+  else if (sec === 'audit') renderAudit();
+  else if (sec === 'models') renderModels();
+  else renderOverview();
+}
+
+/* ==================== 1. 运行概览 ==================== */
+async function renderOverview() {
+  const seq = ++routeSeq;
+  const view = document.getElementById('view');
+  view.innerHTML = '<div class="muted">加载运行概览…</div>';
+  const [ovR, svcR] = await Promise.all([api('/admin/overview'), api('/admin/services')]);
+  if (seq !== routeSeq) return;
+  if (!ovR.ok) { view.innerHTML = `<div class="err">加载失败</div>`; return; }
+  const d = ovR.data;
+  updatePendingBadge(d.pending_publish_requests || 0);
+  const svcs = (svcR.data && svcR.data.services) || [];
+
+  view.innerHTML = `
     <div class="page-hd">
       <div>
         <h2>运行概览</h2>
-        <p>全平台容器实例、活跃员工、今日会话轨迹与核心服务实时状态一屏掌握。</p>
+        <p>平台底座服务健康墙、在线容器负载、待办能力上架审批与业务应用服务注册</p>
       </div>
-      <button type="button" id="b-ov-refresh">刷新概览</button>
+      <div style="display:flex;gap:8px">
+        <button id="btn-recycle">一键回收超时闲置实例</button>
+        <button class="primary" onclick="renderOverview()">刷新概览</button>
+      </div>
     </div>
     <div class="cards">
       <div class="kpi">
-        <div class="kpi-label">在线个人实例</div>
-        <div class="kpi-num" id="ov-inst">-</div>
-        <div class="kpi-sub">
-          <span>闲置超时 <b id="ov-idle">0</b> 个</span>
-          <button type="button" id="b-recycle" class="sm">一键回收</button>
-        </div>
+        <div class="kpi-label">在线实例 / 平台总人数</div>
+        <div class="kpi-num">${d.instances_running} <span class="muted" style="font-size:15px">/ ${d.users_total}</span></div>
+        <div class="kpi-sub">今日活跃用户 ${d.users_active_today} 人 · 超时闲置 ${(d.instances_idle||[]).length} 个</div>
       </div>
       <div class="kpi">
-        <div class="kpi-label">注册员工总数</div>
-        <div class="kpi-num" id="ov-users">-</div>
-        <div class="kpi-sub">今日活跃 <b id="ov-active">0</b> 人</div>
+        <div class="kpi-label">今日智能体会话</div>
+        <div class="kpi-num">${d.sessions_today}</div>
+        <div class="kpi-sub"><a href="#audit" style="color:var(--brand)">前往静态合规审计 ›</a></div>
       </div>
       <div class="kpi">
-        <div class="kpi-label">今日活跃会话</div>
-        <div class="kpi-num" id="ov-sessions">0</div>
-        <div class="kpi-sub"><a href="#audit" id="ov-go-audit" style="color:var(--brand);text-decoration:none;font-weight:500">查看会话轨迹 →</a></div>
+        <div class="kpi-label">待审工坊上架申请</div>
+        <div class="kpi-num">${d.pending_publish_requests || 0}</div>
+        <div class="kpi-sub"><a href="#catalog" onclick="state.catalogSub='review'" style="color:var(--brand)">前往审批队列 ›</a></div>
       </div>
       <div class="kpi">
-        <div class="kpi-label">底座与场景服务</div>
-        <div class="kpi-num" id="ov-health">-</div>
-        <div class="kpi-sub" id="ov-health-sub">实时连通性探测</div>
+        <div class="kpi-label">能力目录 / 出站白名单</div>
+        <div class="kpi-num">${d.catalog_total || 0} <span class="muted" style="font-size:15px">/ ${d.egress_rules_count || 0} 条</span></div>
+        <div class="kpi-sub">双网卡出站默认拒绝（Default Deny）生效中</div>
       </div>
     </div>
 
-    <div class="health-strip" id="health-strip">
-      <span class="muted" style="font-size:12px;font-weight:600">服务健康：</span>
-      <span class="muted">正在探测…</span>
+    <div class="health-strip">
+      <b style="font-size:12.5px;margin-right:4px">组件健康墙：</b>
+      ${(d.health || []).map(h => `
+        <span class="health-chip ${h.ok ? '' : 'bad'}">
+          <span class="dot ${h.ok ? 'up' : 'down'}"></span>
+          <span>${esc(h.title || h.name)}</span>
+          <span class="muted">${h.ms}ms</span>
+        </span>
+      `).join('')}
     </div>
 
     <div class="panel-card">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-        <b style="font-size:14px">全站最新动态（用户会话 · 文件 · 工具箱 · 管理操作）</b>
-        <button type="button" class="sm" id="ov-more-audit">进入完整审计台 →</button>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">
+        <b>跨仓业务应用后端服务接线表（platform_services）</b>
+        <form id="svc-form" style="display:flex;gap:6px;flex-wrap:wrap">
+          <input name="name" placeholder="服务英文代号（如 supervision）" required style="width:185px">
+          <input name="url" placeholder="内网地址（如 http://supervision:8000）" required style="width:240px">
+          <button type="submit" class="primary">注册并签发服务令牌</button>
+        </form>
       </div>
-      <table id="ov-ops">
-        <thead><tr><th>时间</th><th>员工</th><th>来源</th><th>动作</th><th>内容摘要</th><th>操作</th></tr></thead>
-        <tbody></tbody>
+      <table>
+        <thead><tr><th>服务代号</th><th>内网端点</th><th>探活路径</th><th>登记来源</th><th>操作</th></tr></thead>
+        <tbody>
+          ${svcs.length ? svcs.map(s => `
+            <tr>
+              <td><b>${esc(s.name)}</b> ${s.title ? `<span class="tag">${esc(s.title)}</span>` : ''}</td>
+              <td><code>${esc(s.url)}</code></td>
+              <td><code>${esc(s.healthz)}</code></td>
+              <td>${esc(s.created_by)}</td>
+              <td><button class="sm danger" onclick="revokeSvc('${esc(s.name)}')">吊销接入</button></td>
+            </tr>
+          `).join('') : '<tr><td colspan="5" class="muted">当前仅运行平台内核，业务场景仓（如督办）通过 compose 播种或在此注册接入</td></tr>'}
+        </tbody>
       </table>
     </div>
-  </section>
 
-  <!-- 2. 用户与实例 -->
-  <section id="sec-users" hidden>
+    <div class="panel-card">
+      <b style="display:block;margin-bottom:8px">最近管理与平台审计流水</b>
+      <table>
+        <thead><tr><th>时间 (UTC)</th><th>操作人</th><th>动作</th><th>目标</th></tr></thead>
+        <tbody>
+          ${(d.ops_last || []).map(e => `
+            <tr>
+              <td class="muted">${esc((e.at||'').slice(0,19).replace('T',' '))}</td>
+              <td>${esc(e.actor)}</td>
+              <td><span class="tag tag-neutral">${esc(e.action)}</span></td>
+              <td>${esc(e.target)}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+  document.getElementById('btn-recycle').onclick = async () => {
+    const r = await api('/admin/recycle', { method: 'POST', body: '{}' });
+    if (r.ok) { flash(`已回收 ${(r.data.stopped||[]).length} 个超时闲置实例`); renderOverview(); }
+    else flash(r.data.error || '回收失败', false);
+  };
+  document.getElementById('svc-form').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.target);
+    const r = await api('/admin/services', {
+      method: 'POST',
+      body: JSON.stringify({ name: fd.get('name'), url: fd.get('url') }),
+    });
+    if (r.ok) {
+      flash(`服务 ${r.data.service.name} 注册成功，请妥善保存一次性令牌：${r.data.service.token}`);
+      renderOverview();
+    } else flash(r.data.error || '注册失败', false);
+  };
+}
+window.revokeSvc = async (name) => {
+  const r = await api('/admin/services/' + encodeURIComponent(name), { method: 'DELETE' });
+  if (r.ok) { flash(`已吊销服务 ${name}`); renderOverview(); }
+};
+
+/* ==================== 2. 用户与实例 ==================== */
+async function renderUsers() {
+  const seq = ++routeSeq;
+  const view = document.getElementById('view');
+  const [uR, instR, qR] = await Promise.all([
+    api('/admin/users'),
+    api('/admin/instances'),
+    api('/admin/runtime-quotas'),
+  ]);
+  if (seq !== routeSeq) return;
+  if (uR.ok) {
+    state.users = uR.data.users || [];
+    state.orgs = uR.data.orgs || [];
+  }
+  const insts = (instR.data && instR.data.instances) || [];
+  const quotas = (qR.data && qR.data.quotas) || {};
+
+  view.innerHTML = `
     <div class="page-hd">
       <div>
         <h2>用户与实例</h2>
-        <p id="users-source">统一权限（ISC）实名组织名录、个人容器实时 CPU/内存监控与管理员授权合一管理。</p>
-      </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button type="button" id="b-inst-refresh">刷新实时监控</button>
-        <button type="button" id="b-open-quota" class="primary">实例运行配额</button>
+        <p>ISC 四级组织人员名录、平台管理员角色授权、在线容器监控与无头浏览器自动回收配额</p>
       </div>
     </div>
-    <div class="panel-card">
-      <div class="toolbar">
-        <input id="users-search" placeholder="搜索姓名 / 登录账号 / 部门 / 岗位 / 工号" style="width:280px">
-        <select id="users-company"><option value="">全部单位</option></select>
-        <select id="users-run-filter">
-          <option value="">全部状态</option>
-          <option value="running">仅看运行中实例</option>
-          <option value="admin">仅看平台管理员</option>
-        </select>
+    <div class="subtabs">
+      <button class="${state.usersSub === 'ledger' ? 'on' : ''}" onclick="state.usersSub='ledger';renderUsers()">ISC 人员名录与管理员 (${state.users.length})</button>
+      <button class="${state.usersSub === 'instances' ? 'on' : ''}" onclick="state.usersSub='instances';renderUsers()">在线实例监控与资源配额 (${insts.filter(i=>i.running).length} 在线)</button>
+    </div>
+    <div id="users-sub-body"></div>
+  `;
+
+  const sub = document.getElementById('users-sub-body');
+  if (state.usersSub === 'ledger') {
+    sub.innerHTML = `
+      <div class="panel-card">
+        <div class="toolbar">
+          <input id="u-filter" placeholder="搜索账号、真实姓名或部门路径…" style="width:280px">
+          <span class="muted">身份认证源：${esc(uR.data?.idp || '本地认证')} · 最近同步：${esc((uR.data?.idp_sync?.last || '—').slice(0,19))}</span>
+        </div>
+        <table>
+          <thead><tr><th>登录账号</th><th>姓名</th><th>所属单位 / 部门路径</th><th>岗位职务</th><th>实例状态</th><th>平台角色</th><th>操作</th></tr></thead>
+          <tbody id="u-tbody"></tbody>
+        </table>
       </div>
-      <table id="users">
-        <thead>
+    `;
+    const drawRows = (kw = '') => {
+      const q = kw.trim().toLowerCase();
+      const rows = state.users.filter(u => !q || u.username.toLowerCase().includes(q) || (u.real_name||'').toLowerCase().includes(q) || (u.dept||'').toLowerCase().includes(q));
+      document.getElementById('u-tbody').innerHTML = rows.map(u => {
+        const isAdm = (u.roles || []).includes('platform-admin');
+        return `
           <tr>
-            <th>员工</th>
-            <th>单位部门 / 岗位</th>
-            <th>容器状态与实时资源</th>
-            <th>最近活跃</th>
-            <th>操作</th>
+            <td><b>${esc(u.username)}</b></td>
+            <td>${esc(u.real_name || '—')}</td>
+            <td>${esc(u.dept || u.company_name || '—')}</td>
+            <td>${esc(u.position || u.duty || '—')}</td>
+            <td><span class="dot ${u.running ? 'up' : 'down'}"></span>${u.running ? '运行中' : '已休眠'}</td>
+            <td>${isAdm ? '<span class="tag">平台管理员</span>' : '<span class="muted">普通员工</span>'}</td>
+            <td>
+              ${isAdm
+                ? `<button class="sm danger" onclick="toggleAdmin('${esc(u.username)}', false)">撤销管理员</button>`
+                : `<button class="sm" onclick="toggleAdmin('${esc(u.username)}', true)">设为管理员</button>`}
+            </td>
           </tr>
-        </thead>
-        <tbody></tbody>
-      </table>
-      <div class="toolbar" style="margin-top:12px;margin-bottom:0">
-        <button type="button" id="users-prev" class="sm">上一页</button>
-        <span id="users-page" class="muted"></span>
-        <button type="button" id="users-next" class="sm">下一页</button>
+        `;
+      }).join('');
+    };
+    drawRows('');
+    document.getElementById('u-filter').oninput = (e) => drawRows(e.target.value);
+  } else {
+    sub.innerHTML = `
+      <div class="panel-card">
+        <b style="display:block;margin-bottom:10px">单实例运行配额与受控无头浏览器闲置回收策略</b>
+        <form id="quota-form" class="toolbar">
+          <label>CPU(核) <input name="cpu" type="number" step="0.5" value="${quotas.instance_cpu_limit ?? 2}" style="width:74px"></label>
+          <label>内存 <input name="mem" value="${esc(quotas.instance_mem_limit || '4g')}" style="width:78px"></label>
+          <label>进程数上限 <input name="pids" type="number" value="${quotas.instance_pids_limit ?? 512}" style="width:82px"></label>
+          <label>实例闲置回收(分) <input name="idle" type="number" value="${quotas.idle_timeout_minutes ?? 30}" style="width:74px"></label>
+          <label>无头浏览器闲置回收(分) <input name="browser_idle" type="number" value="${quotas.browser_idle_minutes ?? 2}" style="width:68px"></label>
+          <button type="submit" class="primary">保存配额</button>
+        </form>
       </div>
-    </div>
-  </section>
+      <div class="panel-card">
+        <table>
+          <thead><tr><th>账号</th><th>运行状态</th><th>CPU</th><th>内存占用</th><th>进程数(PIDs)</th><th>操作</th></tr></thead>
+          <tbody>
+            ${insts.map(i => `
+              <tr>
+                <td><b>${esc(i.username)}</b></td>
+                <td><span class="dot ${i.running ? 'up' : 'down'}"></span>${i.running ? '运行中' : '未启动'}</td>
+                <td>${i.cpu_pct != null ? i.cpu_pct + '%' : '—'}</td>
+                <td>${i.mem_mb != null ? `${i.mem_mb} / ${i.mem_limit_mb} MB` : '—'}</td>
+                <td>${i.pids ?? '—'}</td>
+                <td>${i.running ? `<button class="sm danger" onclick="stopInst('${esc(i.username)}')">强制停止</button>` : '—'}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+    document.getElementById('quota-form').onsubmit = async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(ev.target);
+      const r = await api('/admin/runtime-quotas', {
+        method: 'POST',
+        body: JSON.stringify({
+          instance_cpu_limit: Number(fd.get('cpu')),
+          instance_mem_limit: fd.get('mem'),
+          instance_pids_limit: Number(fd.get('pids')),
+          idle_timeout_minutes: Number(fd.get('idle')),
+          browser_idle_minutes: Number(fd.get('browser_idle')),
+        }),
+      });
+      if (r.ok) flash('实例与无头浏览器回收配额已更新');
+      else flash(r.data.error || '保存失败', false);
+    };
+  }
+}
+window.toggleAdmin = async (username, grant) => {
+  const r = await api('/admin/roles', {
+    method: grant ? 'POST' : 'DELETE',
+    body: JSON.stringify({ username, role: 'platform-admin' }),
+  });
+  if (r.ok) { flash(`已${grant ? '授予' : '撤销'} ${username} 平台管理员权限`); renderUsers(); }
+  else flash(r.data.error || '操作失败', false);
+};
+window.stopInst = async (username) => {
+  const r = await api(`/admin/instances/${encodeURIComponent(username)}/stop`, { method: 'POST', body: '{}' });
+  if (r.ok) { flash(`已停止 ${username} 的运行实例`); renderUsers(); }
+};
 
-  <!-- 3. 会话轨迹与审计 -->
-  <section id="sec-audit" hidden>
+/* ==================== 3. 能力目录与组织授权 ==================== */
+async function renderCatalog() {
+  const seq = ++routeSeq;
+  const view = document.getElementById('view');
+  const [catR, reqR] = await Promise.all([
+    api('/admin/catalog' + (state.catalogCat ? `?category=${state.catalogCat}` : '')),
+    api('/admin/publish-requests'),
+  ]);
+  if (seq !== routeSeq) return;
+  const items = (catR.data && catR.data.items) || [];
+  const reqs = (reqR.data && reqR.data.requests) || [];
+  const pendingCnt = reqs.filter(r => r.status === 'pending').length;
+  updatePendingBadge(pendingCnt);
+
+  const catLabels = { app: '业务应用', preset: '数字员工', skill: '技能', mcp: 'MCP 工具' };
+  const visSummary = (it) => {
+    if (it.visibility_mode === 'public') return '<span class="tag tag-ok">全员公开</span>';
+    if (it.visibility_mode === 'orgs') {
+      const names = (it.org_ids || []).map(oid => {
+        const found = state.orgs.find(o => o.bizorg_id === oid);
+        return found ? found.bizorg_name : oid;
+      });
+      return `<span class="tag">组织子树(${names.join('、') || '未选'})</span>`;
+    }
+    return `<span class="tag tag-neutral">指定账号(${(it.usernames||[]).length}人)</span>`;
+  };
+
+  view.innerHTML = `
     <div class="page-hd">
       <div>
-        <h2>会话轨迹与全量操作审计</h2>
-        <p>100% 对齐 DSH 会话内「轨迹」颗粒度：用户提问、思考回复、命令/读写/MCP 调用入参与输出，及登录、文件区上传下载、工具箱装卸全留痕。</p>
-      </div>
-      <div style="display:flex;gap:8px">
-        <button type="button" id="b-audit-csv">导出当前明细 CSV</button>
-        <button type="button" id="b-audit-refresh" class="primary">刷新数据</button>
+        <h2>能力目录与组织授权</h2>
+        <p>统一治理业务应用、数字员工、技能与受控 MCP 的 ISC 四级组织子树可见范围、默认启用及工坊上架审批</p>
       </div>
     </div>
+    <div class="subtabs">
+      <button class="${state.catalogSub === 'items' ? 'on' : ''}" onclick="state.catalogSub='items';renderCatalog()">能力目录与组织树授权 (${items.length})</button>
+      <button class="${state.catalogSub === 'review' ? 'on' : ''}" onclick="state.catalogSub='review';renderCatalog()">工坊上架审核队列 (${pendingCnt} 待审)</button>
+    </div>
+    <div id="catalog-sub-body"></div>
+  `;
 
-    <div class="panel-card">
-      <div class="subtabs">
-        <button type="button" id="tab-audit-sessions" class="on" data-pane="sessions">会话轨迹回放</button>
-        <button type="button" id="tab-audit-events" data-pane="events">全量操作留痕</button>
-        <button type="button" id="tab-audit-ai" data-pane="ai">AI 模型用量统计</button>
+  const sub = document.getElementById('catalog-sub-body');
+  if (state.catalogSub === 'items') {
+    sub.innerHTML = `
+      <div class="panel-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            ${[['','全部'],['app','业务应用'],['preset','数字员工'],['skill','技能'],['mcp','MCP 工具']].map(([k,l]) => `
+              <button class="sm ${state.catalogCat === k ? 'primary' : ''}" onclick="state.catalogCat='${k}';renderCatalog()">${l}</button>
+            `).join('')}
+          </div>
+          <form id="tgz-upload-form" style="display:flex;align-items:center;gap:8px">
+            <input type="file" name="tgz" accept=".tgz,.tar.gz" required>
+            <button type="submit" class="primary">上传 .tgz 制品上架 / 升级版本</button>
+          </form>
+        </div>
+        <table>
+          <thead><tr><th>能力名称 / 包标识</th><th>分类</th><th>版本</th><th>可见组织范围 (ISC 子树继承)</th><th>默认启用</th><th>启用人数</th><th>操作</th></tr></thead>
+          <tbody>
+            ${items.map(it => `
+              <tr>
+                <td><b>${esc(it.title)}</b><br><code class="muted" style="font-size:11px">${esc(it.item)}</code></td>
+                <td><span class="tag tag-neutral">${esc(catLabels[it.category] || it.category)}</span></td>
+                <td>v${esc(it.version)}</td>
+                <td>${visSummary(it)}</td>
+                <td>${it.default_enabled ? '<span class="tag tag-ok">默认启用</span>' : '<span class="muted">按需启用</span>'}</td>
+                <td>${it.installed_users || 0}</td>
+                <td style="display:flex;gap:6px">
+                  <button class="sm" onclick='openAclDrawer(${JSON.stringify(it).replace(/'/g,"&#39;")})'>组织授权配置</button>
+                  ${it.source !== 'builtin' ? `<button class="sm danger" onclick="unpublishItem('${esc(it.item)}')">下架</button>` : ''}
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
       </div>
+    `;
+    document.getElementById('tgz-upload-form').onsubmit = async (ev) => {
+      ev.preventDefault();
+      const f = ev.target.elements.tgz.files[0];
+      if (!f) return;
+      const r = await api('/admin/catalog', {
+        method: 'POST',
+        rawBody: true,
+        headers: { 'content-type': 'application/octet-stream' },
+        body: f,
+      });
+      if (r.ok) { flash(`制品 ${r.data.name}@${r.data.version} 已发布至目录（分类：${catLabels[r.data.category]||r.data.category}）`); renderCatalog(); }
+      else flash(r.data.error || '上传上架失败', false);
+    };
+  } else {
+    sub.innerHTML = `
+      <div class="panel-card">
+        <table>
+          <thead><tr><th>单号</th><th>申请人 / 部门</th><th>类型</th><th>能力名称</th><th>拟共享范围</th><th>申请备注</th><th>状态</th><th>审批操作</th></tr></thead>
+          <tbody>
+            ${reqs.length ? reqs.map(r => `
+              <tr>
+                <td>#${r.id}</td>
+                <td><b>${esc(r.real_name)}</b> (${esc(r.username)})<br><span class="muted" style="font-size:11.5px">${esc(r.dept_path || '—')}</span></td>
+                <td><span class="tag tag-neutral">${esc(catLabels[r.category] || r.category)}</span></td>
+                <td><b>${esc(r.title)}</b><br><code class="muted" style="font-size:11px">${esc(r.slug)}</code></td>
+                <td>${r.target_scope === 'company' ? '<span class="tag">全公司</span>' : '<span class="tag tag-neutral">本部门子树</span>'}</td>
+                <td>${esc(r.note || '—')}</td>
+                <td>
+                  ${r.status === 'pending' ? '<span class="tag tag-warn">待审核</span>'
+                    : r.status === 'approved' ? `<span class="tag tag-ok">已上架 (${esc(r.published_item)})</span>`
+                    : `<span class="tag tag-err">已驳回：${esc(r.review_note)}</span>`}
+                </td>
+                <td>
+                  <button class="sm" onclick='inspectPayload(${JSON.stringify(r).replace(/'/g,"&#39;")})'>审阅内容</button>
+                  ${r.status === 'pending' ? `
+                    <button class="sm primary" onclick="approveReq(${r.id})">批准并打包上架</button>
+                    <button class="sm danger" onclick="rejectReq(${r.id})">驳回</button>
+                  ` : ''}
+                </td>
+              </tr>
+            `).join('') : '<tr><td colspan="8" class="muted">暂无员工工坊上架审核申请</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+}
 
-      <div class="toolbar" id="audit-filter-bar">
-        <label style="display:inline-flex;align-items:center;gap:6px">
-          <span class="muted">员工</span>
-          <select id="f-actor" style="min-width:190px"><option value="">全部人员</option></select>
-        </label>
-        <input id="f-query" placeholder="搜索提问词 / bash 命令 / 文件名 / 工具名 / 会话 ID…" style="width:310px">
-        <select id="f-category">
-          <option value="default">全部业务与管理操作（隐藏定时同步）</option>
-          <option value="user">仅看用户与智能体行为</option>
-          <option value="admin">仅看管理员治理动作</option>
-          <option value="sync">ISC 名录同步日志</option>
+window.openAclDrawer = (it) => {
+  const selectedOrgs = new Set(it.org_ids || []);
+  const root = document.getElementById('drawer-root');
+  root.innerHTML = `
+    <div class="drawer-mask" onclick="if(event.target===this)closeDrawer()">
+      <div class="drawer" style="width:520px">
+        <div class="drawer-hd">
+          <b>组织授权与默认启用配置 · ${esc(it.title)}</b>
+          <button class="sm" onclick="closeDrawer()">关闭</button>
+        </div>
+        <form id="acl-form" class="drawer-bd" style="display:flex;flex-direction:column;gap:14px">
+          <label style="display:flex;flex-direction:column;gap:5px">
+            <b>可见范围模式</b>
+            <select name="vis" id="acl-vis">
+              <option value="public" ${it.visibility_mode==='public'?'selected':''}>全员公开（所有登录员工可见）</option>
+              <option value="orgs" ${it.visibility_mode==='orgs'?'selected':''}>按 ISC 组织树圈选（自动向下继承全部子部门/班组）</option>
+              <option value="users" ${it.visibility_mode==='users'?'selected':''}>按指定账号白名单</option>
+            </select>
+          </label>
+          <div>
+            <b style="display:block;margin-bottom:6px">勾选授权的 ISC 单位 / 部门（向下继承子树）</b>
+            <div class="org-tree-box">
+              ${state.orgs.length ? state.orgs.map(o => `
+                <label style="display:flex;align-items:center;gap:7px;padding:4px 0;cursor:pointer">
+                  <input type="checkbox" name="org_id" value="${esc(o.bizorg_id)}" ${selectedOrgs.has(o.bizorg_id)?'checked':''}>
+                  <span>${esc(o.path || o.bizorg_name)}</span>
+                  <span class="muted" style="font-size:11px">(${o.bizorg_catlog==='1'?'单位':'部门'})</span>
+                </label>
+              `).join('') : '<div class="muted">当前尚未同步 ISC 组织树（可通过 SOAP/JSON 接口同步）</div>'}
+            </div>
+          </div>
+          <label style="display:flex;flex-direction:column;gap:5px">
+            <b>指定账号列表（逗号分隔，仅「指定账号白名单」模式生效）</b>
+            <input name="usernames" value="${esc((it.usernames||[]).join(', '))}" placeholder="如 zhangsan, lisi">
+          </label>
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+            <input type="checkbox" name="default_enabled" ${it.default_enabled?'checked':''}>
+            <b>对授权范围内的员工默认启用（业务应用自动挂载左侧主栏，数字员工自动出现在新对话顶部）</b>
+          </label>
+          <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:8px">
+            <button type="button" onclick="closeDrawer()">取消</button>
+            <button type="submit" class="primary">保存授权策略</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  `;
+  document.getElementById('acl-form').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.target);
+    const oids = Array.from(ev.target.querySelectorAll('input[name="org_id"]:checked')).map(el => el.value);
+    const unames = String(fd.get('usernames') || '').split(',').map(s => s.trim()).filter(Boolean);
+    const r = await api('/admin/catalog/' + encodeURIComponent(it.item), {
+      method: 'PATCH',
+      body: JSON.stringify({
+        visibility_mode: fd.get('vis'),
+        org_ids: oids,
+        usernames: unames,
+        default_enabled: ev.target.elements.default_enabled.checked,
+      }),
+    });
+    if (r.ok) { closeDrawer(); flash('组织授权策略已实时生效'); renderCatalog(); }
+    else flash(r.data.error || '保存失败', false);
+  };
+};
+window.closeDrawer = () => { document.getElementById('drawer-root').innerHTML = ''; };
+window.unpublishItem = async (item) => {
+  const r = await api('/admin/catalog/' + encodeURIComponent(item), { method: 'DELETE' });
+  if (r.ok) { flash(`已下架 ${item}`); renderCatalog(); }
+  else flash(r.data.error || '下架失败', false);
+};
+window.inspectPayload = (reqObj) => {
+  document.getElementById('drawer-root').innerHTML = `
+    <div class="drawer-mask" onclick="if(event.target===this)closeDrawer()">
+      <div class="drawer">
+        <div class="drawer-hd">
+          <b>审阅上架申请内容 · ${esc(reqObj.title)}</b>
+          <button class="sm" onclick="closeDrawer()">关闭</button>
+        </div>
+        <div class="drawer-bd">
+          <pre style="white-space:pre-wrap;word-break:break-word;background:#F7F8FA;padding:14px;border-radius:8px;font-size:12.5px">${esc(JSON.stringify(reqObj.payload, null, 2))}</pre>
+        </div>
+      </div>
+    </div>
+  `;
+};
+window.approveReq = async (id) => {
+  const r = await api(`/admin/publish-requests/${id}/approve`, { method: 'POST', body: '{}' });
+  if (r.ok) { flash('已批准并自动构建 .tgz 发布至内网制品源与能力目录'); renderCatalog(); }
+  else flash(r.data.error || '批准失败', false);
+};
+window.rejectReq = async (id) => {
+  const reason = prompt('请输入驳回原因（将反馈给申请人）：', '安全边界或指令规范需补充完善');
+  if (reason === null) return;
+  const r = await api(`/admin/publish-requests/${id}/reject`, {
+    method: 'POST',
+    body: JSON.stringify({ review_note: reason }),
+  });
+  if (r.ok) { flash('已驳回该上架申请'); renderCatalog(); }
+};
+
+/* ==================== 4. 安全与出站白名单 ==================== */
+async function renderSecurity() {
+  const seq = ++routeSeq;
+  const view = document.getElementById('view');
+  const [wlR, wsR] = await Promise.all([
+    api('/admin/egress-whitelist'),
+    api('/admin/workshop-items'),
+  ]);
+  if (seq !== routeSeq) return;
+  const rules = (wlR.data && wlR.data.rules) || [];
+  const wsItems = (wsR.data && wsR.data.items) || [];
+
+  view.innerHTML = `
+    <div class="page-hd">
+      <div>
+        <h2>安全与出站白名单</h2>
+        <p>双网卡默认拒绝（Default Deny）下的容器出站白名单管理，以及全员个人工坊自建能力合规巡检与一键封禁</p>
+      </div>
+    </div>
+    <div class="subtabs">
+      <button class="${state.securitySub === 'egress' ? 'on' : ''}" onclick="state.securitySub='egress';renderSecurity()">容器出站白名单 (${rules.length})</button>
+      <button class="${state.securitySub === 'workshop' ? 'on' : ''}" onclick="state.securitySub='workshop';renderSecurity()">全员自建能力巡检与封禁 (${wsItems.length})</button>
+    </div>
+    <div id="sec-sub-body"></div>
+  `;
+
+  const sub = document.getElementById('sec-sub-body');
+  if (state.securitySub === 'egress') {
+    sub.innerHTML = `
+      <div class="panel-card">
+        <div style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:var(--brand-light);border:1px solid var(--brand-bd);color:#183630;line-height:1.65">
+          <b>默认安全策略：DROP / REJECT（出站默认拒绝）</b> —— 仅允许填写具体 IPv4、CIDR 网段或精确域名:端口（<b>不支持 <code>*.example.com</code> 通配符域名</b>）。<br>
+          生效时效：新增或变更规则后，<b>受控无头浏览器与工坊远程 MCP 在 15 秒内自动同步生效</b>；已运行用户容器的内核级 <code>iptables</code> 出站链在<b>重启该实例后</b>加载最新规则。
+        </div>
+        <form id="wl-form" class="toolbar">
+          <input name="target" placeholder="IP / CIDR / 域名:端口（如 10.128.10.0/24 或 erp.sgcc.local:8443）" required style="width:340px">
+          <input name="port" type="number" placeholder="端口(可选)" style="width:105px">
+          <input name="description" placeholder="业务系统用途说明（如 营销2.0报表接口）" required style="width:260px">
+          <button type="submit" class="primary">+ 添加放行白名单</button>
+        </form>
+        <table>
+          <thead><tr><th>放行目标</th><th>协议</th><th>业务系统说明</th><th>状态</th><th>创建人 / 时间</th><th>操作</th></tr></thead>
+          <tbody>
+            ${rules.length ? rules.map(r => `
+              <tr>
+                <td><code><b>${esc(r.target)}</b></code></td>
+                <td>${esc(r.protocol.toUpperCase())}</td>
+                <td>${esc(r.description || '—')}</td>
+                <td>${r.enabled ? '<span class="tag tag-ok">生效中</span>' : '<span class="tag tag-neutral">已停用</span>'}</td>
+                <td class="muted">${esc(r.created_by)} · ${esc((r.created_at||'').slice(0,16).replace('T',' '))}</td>
+                <td>
+                  <button class="sm" onclick="toggleWl(${r.id}, ${!r.enabled})">${r.enabled ? '停用' : '启用'}</button>
+                  <button class="sm danger" onclick="delWl(${r.id})">移除</button>
+                </td>
+              </tr>
+            `).join('') : '<tr><td colspan="6" class="muted">尚未配置额外内网系统出站白名单（仅平台核心组件互通）</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+    `;
+    document.getElementById('wl-form').onsubmit = async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(ev.target);
+      const portVal = fd.get('port') ? Number(fd.get('port')) : null;
+      const r = await api('/admin/egress-whitelist', {
+        method: 'POST',
+        body: JSON.stringify({
+          target: fd.get('target'),
+          port: portVal,
+          description: fd.get('description'),
+        }),
+      });
+      if (r.ok) { flash(`已添加出站白名单规则 ${r.data.rule.target}`); renderSecurity(); }
+      else flash(r.data.error || '添加失败', false);
+    };
+  } else {
+    sub.innerHTML = `
+      <div class="panel-card">
+        <table>
+          <thead><tr><th>员工账号 / 部门</th><th>类型</th><th>自建能力名称</th><th>当前状态</th><th>更新时间</th><th>操作</th></tr></thead>
+          <tbody>
+            ${wsItems.length ? wsItems.map(w => `
+              <tr>
+                <td><b>${esc(w.real_name)}</b> (${esc(w.username)})<br><span class="muted" style="font-size:11.5px">${esc(w.dept_path||'—')}</span></td>
+                <td><span class="tag tag-neutral">${esc(w.category)}</span></td>
+                <td><b>${esc(w.title)}</b><br><code class="muted" style="font-size:11px">${esc(w.slug)}</code></td>
+                <td>${w.status==='banned' ? `<span class="tag tag-err">已封禁：${esc(w.ban_reason)}</span>` : '<span class="tag tag-ok">正常</span>'}</td>
+                <td class="muted">${esc((w.updated_at||'').slice(0,16).replace('T',' '))}</td>
+                <td>
+                  <button class="sm" onclick='inspectPayload(${JSON.stringify({title:w.title,payload:w.spec}).replace(/'/g,"&#39;")})'>巡检详情</button>
+                  ${w.status === 'banned'
+                    ? `<button class="sm" onclick="banWs(${w.id}, false)">解除封禁</button>`
+                    : `<button class="sm danger" onclick="banWs(${w.id}, true)">一键封禁</button>`}
+                </td>
+              </tr>
+            `).join('') : '<tr><td colspan="6" class="muted">全平台暂无员工个人工坊自建条目</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+}
+window.toggleWl = async (id, enabled) => {
+  const r = await api(`/admin/egress-whitelist/${id}`, { method: 'PATCH', body: JSON.stringify({ enabled }) });
+  if (r.ok) renderSecurity();
+};
+window.delWl = async (id) => {
+  const r = await api(`/admin/egress-whitelist/${id}`, { method: 'DELETE' });
+  if (r.ok) { flash('已移除白名单规则'); renderSecurity(); }
+};
+window.banWs = async (id, ban) => {
+  const reason = ban ? (prompt('请输入合规封禁原因：', '存在越权指令或未授权连接倾向') || '管理员封禁') : '';
+  const r = await api(`/admin/workshop-items/${id}/${ban ? 'ban' : 'unban'}`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
+  if (r.ok) { flash(ban ? '已封禁该自建能力（用户实例同步时自动卸载）' : '已解除封禁'); renderSecurity(); }
+};
+
+/* ==================== 5. 静态合规审计中心 ==================== */
+async function renderAudit() {
+  const seq = ++routeSeq;
+  const view = document.getElementById('view');
+  view.innerHTML = `
+    <div class="page-hd">
+      <div>
+        <h2>静态合规审计中心</h2>
+        <p>按 ISC 组织部门、人员、数字员工、资料库读写、受控浏览器关键帧与时间段开展事后静态合规核查（零实时盯屏）</p>
+      </div>
+      <div>
+        <button id="btn-export-csv">导出当前筛选 CSV</button>
+      </div>
+    </div>
+    <div class="panel-card">
+      <form id="audit-filter-form" class="toolbar">
+        <select name="org_id" style="width:190px">
+          <option value="">全部 ISC 单位/部门</option>
+          ${state.orgs.map(o => `<option value="${esc(o.bizorg_id)}">${esc(o.path || o.bizorg_name)}</option>`).join('')}
         </select>
-        <button type="button" id="b-audit-search" class="primary">筛选</button>
-        <button type="button" id="b-audit-reset">重置</button>
+        <input name="actor" placeholder="员工账号" style="width:120px">
+        <input name="preset_id" placeholder="数字员工ID (如 doc-writer)" style="width:175px">
+        <select name="tool_filter" style="width:155px">
+          <option value="">全部行为维度</option>
+          <option value="library">企业资料库读写</option>
+          <option value="playwright">受控网页自动化</option>
+          <option value="custom">员工自建能力</option>
+        </select>
+        <input name="since" type="date" title="起始日期">
+        <input name="until" type="date" title="截止日期">
+        <input name="q" placeholder="关键词检索…" style="width:160px">
+        <button type="submit" class="primary">静态检索</button>
+      </form>
+      <div class="subtabs">
+        <button type="button" id="tab-aud-sess" class="on">会话级同构轨迹与截图回放</button>
+        <button type="button" id="tab-aud-ev">原子动作审计流水</button>
       </div>
+      <div id="audit-results">加载中…</div>
+    </div>
+  `;
 
-      <!-- 子视图 A：按会话轨迹 -->
-      <div id="audit-sessions-pane">
-        <table id="audit-sessions">
-          <thead>
-            <tr>
-              <th>会话标题（首条指令）</th>
-              <th>使用员工</th>
-              <th>轨迹规模与用量</th>
-              <th>最后活动</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody></tbody>
+  const buildParams = () => {
+    const fd = new FormData(document.getElementById('audit-filter-form'));
+    const p = new URLSearchParams();
+    for (const [k, v] of fd.entries()) {
+      const s = String(v || '').trim();
+      if (!s) continue;
+      if (k === 'until') p.set(k, s + 'T23:59:59Z');
+      else p.set(k, s);
+    }
+    return p;
+  };
+
+  const runQuery = async () => {
+    const p = buildParams();
+    const box = document.getElementById('audit-results');
+    if (state.auditSub === 'sessions') {
+      const r = await api('/admin/audit/sessions?' + p.toString());
+      if (seq !== routeSeq || !document.getElementById('audit-results')) return;
+      const sessions = (r.data && r.data.sessions) || [];
+      box.innerHTML = `
+        <table>
+          <thead><tr><th>最近活跃 (UTC)</th><th>员工账号</th><th>绑定数字员工</th><th>首轮提问标题</th><th>轮次 / 工具 / 关键帧截图</th><th>Token</th><th>操作</th></tr></thead>
+          <tbody>
+            ${sessions.length ? sessions.map(s => `
+              <tr>
+                <td class="muted">${esc((s.last_at||'').slice(0,19).replace('T',' '))}</td>
+                <td><b>${esc(s.actor)}</b></td>
+                <td><span class="tag">${esc(s.preset_id || 'standard')}</span></td>
+                <td>${esc(s.title || s.session_id)}</td>
+                <td>${s.max_turn} 轮 · ${s.tool_count} 次工具 · <b>${s.frame_count || 0}</b> 帧截图</td>
+                <td>${s.tokens || 0}</td>
+                <td><button class="sm primary" onclick="openSessionReplay('${esc(s.session_id)}', '${esc(s.actor)}', '${esc(s.preset_id||'standard')}')">回放轨迹与截图</button></td>
+              </tr>
+            `).join('') : '<tr><td colspan="7" class="muted">当前检索条件下无会话记录</td></tr>'}
+          </tbody>
         </table>
-      </div>
-
-      <!-- 子视图 B：全量操作明细 -->
-      <div id="audit-events-pane" hidden>
-        <table id="audit">
-          <thead>
-            <tr>
-              <th>时间</th>
-              <th>员工</th>
-              <th>来源</th>
-              <th>动作类型</th>
-              <th>目标 / 内容摘要</th>
-              <th>所属会话与步骤</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody></tbody>
+      `;
+    } else {
+      p.set('category', 'default');
+      const r = await api('/admin/audit?' + p.toString());
+      if (seq !== routeSeq || !document.getElementById('audit-results')) return;
+      const events = (r.data && r.data.events) || [];
+      box.innerHTML = `
+        <table>
+          <thead><tr><th>时间 (UTC)</th><th>账号</th><th>数字员工</th><th>动作</th><th>目标</th><th>工具</th><th>耗时</th></tr></thead>
+          <tbody>
+            ${events.length ? events.map(e => `
+              <tr>
+                <td class="muted">${esc((e.at||'').slice(0,19).replace('T',' '))}</td>
+                <td><b>${esc(e.actor)}</b></td>
+                <td>${e.preset_id ? `<span class="tag tag-neutral">${esc(e.preset_id)}</span>` : '—'}</td>
+                <td><span class="tag ${e.is_error?'tag-err':'tag-neutral'}">${esc(e.action)}</span></td>
+                <td>${esc((e.target||'').slice(0,90))}</td>
+                <td><code>${esc(e.tool_name || '—')}</code></td>
+                <td>${e.duration_ms != null ? e.duration_ms + 'ms' : '—'}</td>
+              </tr>
+            `).join('') : '<tr><td colspan="7" class="muted">当前检索条件下无动作流水</td></tr>'}
+          </tbody>
         </table>
-        <div class="toolbar" style="margin-top:12px;margin-bottom:0">
-          <button type="button" id="audit-prev" class="sm">上一页</button>
-          <span id="audit-page" class="muted"></span>
-          <button type="button" id="audit-next" class="sm">下一页</button>
-        </div>
-      </div>
+      `;
+    }
+  };
 
-      <!-- 子视图 C：AI 模型用量 -->
-      <div id="audit-ai-pane" hidden>
-        <div class="cards" style="margin-top:4px">
-          <div class="kpi">
-            <div class="kpi-label" style="margin-bottom:8px">按员工累计 Token 用量</div>
-            <table id="ai-user"><tbody></tbody></table>
+  document.getElementById('audit-filter-form').onsubmit = (e) => { e.preventDefault(); runQuery(); };
+  document.getElementById('tab-aud-sess').onclick = () => {
+    state.auditSub = 'sessions';
+    document.getElementById('tab-aud-sess').classList.add('on');
+    document.getElementById('tab-aud-ev').classList.remove('on');
+    runQuery();
+  };
+  document.getElementById('tab-aud-ev').onclick = () => {
+    state.auditSub = 'events';
+    document.getElementById('tab-aud-ev').classList.add('on');
+    document.getElementById('tab-aud-sess').classList.remove('on');
+    runQuery();
+  };
+  document.getElementById('btn-export-csv').onclick = () => {
+    const p = buildParams();
+    window.open(`${BASE}/api/admin/audit/export.csv?${p.toString()}`, '_blank');
+  };
+  runQuery();
+}
+
+window.openSessionReplay = async (sid, actor, presetId) => {
+  const [evR, frR] = await Promise.all([
+    api(`/admin/audit?session_id=${encodeURIComponent(sid)}&order=asc&limit=500`),
+    api(`/admin/audit/sessions/${encodeURIComponent(sid)}/frames?include_image=0`),
+  ]);
+  const events = (evR.data && evR.data.events) || [];
+  const frames = (frR.data && frR.data.frames) || [];
+
+  document.getElementById('drawer-root').innerHTML = `
+    <div class="drawer-mask" onclick="if(event.target===this)closeDrawer()">
+      <div class="drawer">
+        <div class="drawer-hd">
+          <div>
+            <b>会话合规回放 · ${esc(actor)}</b>
+            <span class="tag" style="margin-left:8px">数字员工：${esc(presetId)}</span>
           </div>
-          <div class="kpi">
-            <div class="kpi-label" style="margin-bottom:8px">按模型档位 Token 用量</div>
-            <table id="ai-model"><tbody></tbody></table>
-          </div>
+          <button class="sm" onclick="closeDrawer()">关闭</button>
         </div>
-        <div style="display:flex;justify-content:space-between;align-items:center;margin:14px 0 8px">
-          <b style="font-size:13.5px">最近网关调用流水</b>
-          <button type="button" id="b-ai-csv" class="sm">导出调用 CSV</button>
+        <div class="drawer-bd">
+          ${frames.length ? `
+            <b style="display:block;margin-bottom:6px">受控无头浏览器逐帧红框高亮截图连环画（共 ${frames.length} 帧）</b>
+            <div class="frame-strip">
+              ${frames.map(f => `
+                <div class="frame-card" onclick="window.open('${BASE}/api/admin/audit/frames/${f.id}.png','_blank')">
+                  <img src="${BASE}/api/admin/audit/frames/${f.id}.png" alt="关键帧">
+                  <div class="meta"><b>#${f.step || f.id} ${esc(f.action_type)}</b><br><span class="muted">${esc(f.step_summary || f.target_url)}</span></div>
+                </div>
+              `).join('')}
+            </div>
+          ` : ''}
+          <b style="display:block;margin-bottom:8px">同构对话与工具调用轨迹（${events.length} 步）</b>
+          ${events.map(ev => {
+            const d = ev.detail || {};
+            const cls = ev.action === 'user_input' ? 'user' : ev.is_error ? 'err' : '';
+            return `
+              <div class="traj-item ${cls}">
+                <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px">
+                  <b>${esc(ev.action)} ${ev.tool_name ? `· <code>${esc(ev.tool_name)}</code>` : ''}</b>
+                  <span class="muted">Turn ${ev.turn ?? '—'} · ${esc((ev.at||'').slice(11,19))}</span>
+                </div>
+                ${d.user_text ? `<div style="white-space:pre-wrap">${esc(d.user_text)}</div>` : ''}
+                ${d.thinking ? `<details style="margin:4px 0"><summary class="muted" style="cursor:pointer">展开模型推理摘要</summary><div style="white-space:pre-wrap;font-size:12px;color:#4A5956">${esc(d.thinking)}</div></details>` : ''}
+                ${d.reply ? `<div style="white-space:pre-wrap">${esc(d.reply)}</div>` : ''}
+                ${d.args_json ? `<pre style="margin:4px 0;font-size:11.5px;background:#F4F7F6;padding:6px;border-radius:6px;white-space:pre-wrap">${esc(d.args_json)}</pre>` : ''}
+                ${d.output_text ? `<pre style="margin:4px 0;font-size:11.5px;background:#F9FAFA;padding:6px;border-radius:6px;white-space:pre-wrap">${esc(d.output_text)}</pre>` : ''}
+                ${!d.user_text && !d.reply && !d.args_json ? `<div>${esc(ev.target)}</div>` : ''}
+              </div>
+            `;
+          }).join('')}
         </div>
-        <table id="ai-recent">
-          <thead><tr><th>员工</th><th>模型档位</th><th>Token 数</th><th>调用时间</th></tr></thead>
-          <tbody></tbody>
-        </table>
       </div>
     </div>
-  </section>
+  `;
+};
 
-  <!-- 4. 工具箱管理 -->
-  <section id="sec-toolbox" hidden>
+/* ==================== 6. 唯一模型网关配置 ==================== */
+async function renderModels() {
+  const seq = ++routeSeq;
+  const view = document.getElementById('view');
+  const [mR, uR] = await Promise.all([api('/admin/model-tiers'), api('/admin/ai-usage')]);
+  if (seq !== routeSeq) return;
+  if (!mR.ok) { view.innerHTML = '<div class="err">加载模型网关失败</div>'; return; }
+  const m = mR.data;
+  const primaryId = m.primary_id || 'dsh-default';
+  const curPrimaryPool = (m.mapping && m.mapping[primaryId]) || '';
+  const curBackupPool = m.backup_pool || '';
+  const pool = m.pool || [];
+  const usage = uR.data || { by_user: {}, recent: [] };
+
+  view.innerHTML = `
     <div class="page-hd">
       <div>
-        <h2>工具箱管理</h2>
-        <p>上传 .tgz 上架至内网工具箱目录（插件 / 技能 / MCP 服务），员工按需自助安装；下架将同步清空目录与全员安装声明。</p>
+        <h2>唯一模型网关配置</h2>
+        <p>员工端收敛为单一逻辑模型「信通千问（${esc(primaryId)}）」，对普通用户隐藏模型与思考切换；在此配置主备热切与多上游模型池</p>
       </div>
     </div>
+
     <div class="panel-card">
-      <div class="toolbar">
-        <input type="file" id="tbx-file" accept=".tgz,.tar.gz" style="max-width:280px">
-        <button type="button" id="b-tbx-upload" class="primary">上传并上架</button>
-        <span id="tbx-msg" class="muted"></span>
-        <span style="flex:1"></span>
-        <div id="tbx-chips" style="display:flex;gap:6px;flex-wrap:wrap"></div>
-      </div>
-      <table id="toolbox">
-        <thead><tr><th>包标识</th><th>类型</th><th>显示名称</th><th>最新版本</th><th>已安装人数</th><th>操作</th></tr></thead>
-        <tbody></tbody>
-      </table>
-      <div class="toolbar" style="margin-top:12px;margin-bottom:0">
-        <button type="button" id="toolbox-prev" class="sm">上一页</button>
-        <span id="toolbox-page" class="muted"></span>
-        <button type="button" id="toolbox-next" class="sm">下一页</button>
-      </div>
+      <b style="display:block;margin-bottom:10px">唯一逻辑模型主备映射与热切换</b>
+      <form id="primary-model-form" class="toolbar">
+        <label>对外逻辑模型：<b>信通千问 (<code>${esc(primaryId)}</code>)</b></label>
+        <label>主用上游池模型：
+          <select name="primary_pool">
+            ${pool.map(p => `<option value="${esc(p.id)}" ${p.id===curPrimaryPool?'selected':''}>${esc(p.name)} (${esc(p.upstream)})</option>`).join('')}
+          </select>
+        </label>
+        <label>热备上游池模型：
+          <select name="backup_pool">
+            <option value="">-- 未设置热备 --</option>
+            ${pool.map(p => `<option value="${esc(p.id)}" ${p.id===curBackupPool?'selected':''}>${esc(p.name)} (${esc(p.upstream)})</option>`).join('')}
+          </select>
+        </label>
+        <button type="submit" class="primary">保存主备映射</button>
+        <button type="button" id="btn-swap-model">⇄ 一键主备对调热切</button>
+        <button type="button" id="btn-probe-model">⚡ 在线拨测</button>
+      </form>
+      <div id="probe-box" class="muted" style="font-size:12.5px;margin-top:6px">网关活跃部署：${esc((m.live||[]).join('、') || '初始化中')}</div>
     </div>
-  </section>
 
-  <!-- 5. 模型运营 -->
-  <section id="sec-models" hidden>
-    <div class="page-hd">
-      <div>
-        <h2>模型运营</h2>
-        <p>员工实例仅展示「深思 / 标准 / 疾速」三档名称；下方映射保存后经网关热更新生效，支持在线拨测与多上游模型池扩展。</p>
-      </div>
-      <button type="button" id="b-tiers-save" class="primary">保存三档映射</button>
-    </div>
-    <div class="cards" id="tier-cards"></div>
     <div class="panel-card">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">
-        <b style="font-size:14px">上游模型池</b>
-        <span class="muted" style="font-size:12px">网关已生效模型：<span id="tiers-live">-</span></span>
+        <b>多上游模型池（API 密钥只写不回显）</b>
+        <form id="pool-add-form" style="display:flex;gap:6px;flex-wrap:wrap">
+          <input name="id" placeholder="池模型ID (如 qwen-72b-bak)" required style="width:155px">
+          <input name="name" placeholder="显示名称" required style="width:130px">
+          <input name="upstream" placeholder="真实上游模型名" required style="width:145px">
+          <input name="base_url" placeholder="独立上游地址(留空用默认)" style="width:205px">
+          <input name="api_key" type="password" placeholder="独立密钥(留空用默认)" style="width:150px">
+          <button type="submit" class="primary">+ 加入模型池</button>
+        </form>
       </div>
-      <table id="pool">
-        <thead><tr><th>模型 ID</th><th>显示名称</th><th>真实上游模型</th><th>接口地址</th><th>上下文窗口</th><th>来源</th><th>当前引用档位</th><th>操作</th></tr></thead>
-        <tbody></tbody>
+      <table>
+        <thead><tr><th>池模型 ID</th><th>名称</th><th>真实上游模型</th><th>接口地址</th><th>来源</th><th>操作</th></tr></thead>
+        <tbody>
+          ${pool.map(p => `
+            <tr>
+              <td><code><b>${esc(p.id)}</b></code></td>
+              <td>${esc(p.name)}</td>
+              <td><code>${esc(p.upstream)}</code></td>
+              <td class="muted">${esc(p.base_url || '默认环境变量上游')}</td>
+              <td>${p.source === 'env' ? '<span class="tag tag-neutral">部署基底</span>' : '<span class="tag">运营台添加</span>'}</td>
+              <td>${p.source !== 'env' ? `<button class="sm danger" onclick="delPool('${esc(p.id)}')">移除</button>` : '—'}</td>
+            </tr>
+          `).join('')}
+        </tbody>
       </table>
-      <form id="f-pool" class="toolbar" style="margin-top:14px;margin-bottom:0">
-        <input name="id" placeholder="模型 ID（如 qwen-max）" required style="width:150px">
-        <input name="name" placeholder="显示名称" style="width:120px">
-        <input name="upstream" placeholder="真实上游模型名" required style="width:160px">
-        <input name="base_url" placeholder="接口地址（留空用默认上游）" style="width:200px">
-        <input name="api_key" type="password" placeholder="API 密钥（留空用默认）" style="width:150px">
-        <input name="contextWindow" placeholder="上下文窗口" style="width:96px">
-        <button class="primary">加入模型池</button>
-      </form>
     </div>
-  </section>
-</main>
 
-<!-- 抽屉 1：DSH 同构「会话轨迹回放」宽屏抽屉 -->
-<div id="trajectory-drawer" class="drawer-mask" hidden data-testid="trajectory-drawer">
-  <div class="drawer wide">
-    <div class="drawer-hd">
-      <div style="min-width:0;flex:1">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <b id="trj-title" style="font-size:15.5px;color:#111B19">会话轨迹</b>
-          <span id="trj-model" class="tag tag-neutral">标准模式</span>
-          <span id="trj-actor" class="tag"></span>
-        </div>
-        <div id="trj-sid" class="muted" style="font-size:11.5px;margin-top:2px;font-family:ui-monospace,Menlo,monospace"></div>
-      </div>
-      <button type="button" id="trj-close">关闭</button>
+    <div class="panel-card">
+      <b style="display:block;margin-bottom:8px">最近模型调用 Token 消耗流水</b>
+      <table>
+        <thead><tr><th>时间</th><th>员工账号</th><th>逻辑模型</th><th>总 Token</th></tr></thead>
+        <tbody>
+          ${(usage.recent || []).slice().reverse().slice(0, 15).map(r => `
+            <tr>
+              <td class="muted">${esc(String(r.at||'').slice(0,19))}</td>
+              <td>${esc(r.user)}</td>
+              <td><code>${esc(r.model)}</code></td>
+              <td>${r.tokens}</td>
+            </tr>
+          `).join('') || '<tr><td colspan="4" class="muted">暂无模型调用记录</td></tr>'}
+        </tbody>
+      </table>
     </div>
-    <div class="trj-bar">
-      <div class="trj-stats" id="trj-stats"></div>
-      <input id="trj-search" placeholder="搜索本会话内的提问、思考、命令或文件内容…" style="width:280px;height:28px;font-size:12px">
-    </div>
-    <div class="trj-lanes" id="trj-lanes"></div>
-    <div class="drawer-bd" style="padding:0">
-      <div class="trj-list" id="trj-list"></div>
-    </div>
-  </div>
-</div>
+  `;
 
-<!-- 抽屉 2：单条操作记录详情 -->
-<div id="audit-drawer" class="drawer-mask" hidden>
-  <div class="drawer">
-    <div class="drawer-hd">
-      <b id="ad-title" style="font-size:15px;color:#111B19">操作留痕详情</b>
-      <button type="button" id="ad-close">关闭</button>
-    </div>
-    <div class="drawer-bd">
-      <div id="ad-kv" class="kv-grid"></div>
-      <div style="font-size:12px;color:var(--muted);font-weight:600">结构化载荷</div>
-      <pre id="ad-json"></pre>
-    </div>
-  </div>
-</div>
-
-<!-- 抽屉 3：实例运行配额配置（按需呼出，不再占半屏） -->
-<div id="quota-drawer" class="drawer-mask" hidden>
-  <div class="drawer">
-    <div class="drawer-hd">
-      <b style="font-size:15px;color:#111B19">实例运行配额与回收策略</b>
-      <button type="button" id="quota-close">关闭</button>
-    </div>
-    <div class="drawer-bd">
-      <p class="muted" style="margin-top:0">修改保存后对后续新拉起或重启的个人实例实时生效。</p>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px">
-        <button type="button" class="quota-preset sm" data-cpu="2" data-mem="4g" data-pids="512" data-idle="30" data-br="15">推荐：标准办公（2核 / 4G）</button>
-        <button type="button" class="quota-preset sm" data-cpu="1.5" data-mem="2.5g" data-pids="384" data-idle="20" data-br="10">高密省资源（1.5核 / 2.5G）</button>
-        <button type="button" class="quota-preset sm" data-cpu="4" data-mem="8g" data-pids="1024" data-idle="45" data-br="20">重度研发分析（4核 / 8G）</button>
-      </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
-        <label style="display:flex;flex-direction:column;gap:4px"><span>单实例 CPU 上限（核）</span><input id="q-cpu" type="number" step="0.5" min="0.5" max="32"></label>
-        <label style="display:flex;flex-direction:column;gap:4px"><span>单实例内存上限</span><input id="q-mem" placeholder="如 4g / 2.5g"></label>
-        <label style="display:flex;flex-direction:column;gap:4px"><span>最大进程数（PIDs）</span><input id="q-pids" type="number" min="64" max="4096"></label>
-        <label style="display:flex;flex-direction:column;gap:4px"><span>全站最大并发实例（0=不限）</span><input id="q-maxc" type="number" min="0" max="500"></label>
-        <label style="display:flex;flex-direction:column;gap:4px"><span>实例空闲自动回收（分钟）</span><input id="q-idle" type="number" min="6" max="1440"></label>
-        <label style="display:flex;flex-direction:column;gap:4px"><span>内置浏览器闲置回收（分钟）</span><input id="q-br" type="number" min="0" max="240"></label>
-        <label style="display:flex;flex-direction:column;gap:4px"><span>实例启动超时（秒）</span><input id="q-spawn" type="number" min="30" max="600"></label>
-        <label style="display:flex;flex-direction:column;gap:4px"><span>新会话默认模型档位</span><select id="q-tier"><option value="">遵循部署默认</option></select></label>
-      </div>
-      <div style="margin-top:18px;display:flex;align-items:center;gap:10px">
-        <button type="button" id="b-quota-save" class="primary">保存配额策略</button>
-        <span id="quota-msg" class="muted" style="font-size:12px"></span>
-      </div>
-    </div>
-  </div>
-</div>
-
-<script>
-const BASE = location.pathname.replace(/\/ops$/, '');
-const api = (p, opts) => fetch(`${BASE}/api${p}`, {
-  credentials: 'same-origin',
-  headers: { 'content-type': 'application/json' },
-  ...opts,
-}).then(r => r.json().then(b => ({ status: r.status, body: b })));
-const $ = (s) => document.querySelector(s);
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g,
-  c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-
-function fmt(s) {
-  if (!s) return '';
-  const d = new Date(s);
-  if (!isNaN(d.getTime())) {
-    const pad = (n) => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-  }
-  return String(s).replace('T', ' ').slice(0, 19);
-}
-
-function fmtDur(ms) {
-  if (ms == null || ms <= 0) return '—';
-  if (ms < 1000) return `${ms}ms`;
-  const s = ms / 1000;
-  return s < 60 ? `${s.toFixed(1)}s` : `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`;
-}
-
-let msgTimer = null;
-function note(ok, text) {
-  const el = $('#msg');
-  el.className = `show ${ok ? 'ok' : 'err'}`;
-  el.textContent = text;
-  clearTimeout(msgTimer);
-  msgTimer = setTimeout(() => { el.className = ''; }, 5000);
-}
-
-function showSec(id) {
-  document.querySelectorAll('main > section').forEach(s => { s.hidden = s.id !== id; });
-  document.querySelectorAll('#nav a').forEach(a => a.classList.toggle('on', a.dataset.sec === id));
-}
-
-document.querySelectorAll('#nav a').forEach(a => {
-  a.onclick = (e) => {
-    e.preventDefault();
-    showSec(a.dataset.sec);
-  };
-});
-
-function makePager(base, rowOf, emptyHtml, size = 20) {
-  let page = 0, rows = [];
-  const draw = () => {
-    const pages = Math.max(1, Math.ceil(rows.length / size));
-    page = Math.min(page, pages - 1);
-    const slice = rows.slice(page * size, (page + 1) * size);
-    $(`#${base} tbody`).innerHTML = slice.length ? slice.map(rowOf).join('') : emptyHtml;
-    const pg = $(`#${base}-page`);
-    if (pg) pg.textContent = rows.length ? `第 ${page + 1} / ${pages} 页 · 共 ${rows.length} 条` : '';
-  };
-  const prev = $(`#${base}-prev`), next = $(`#${base}-next`);
-  if (prev) prev.onclick = () => { if (page > 0) { page--; draw(); } };
-  if (next) next.onclick = () => { if ((page + 1) * size < rows.length) { page++; draw(); } };
-  return { set(nextRows) { rows = nextRows || []; page = 0; draw(); } };
-}
-
-function fmtShort(s) {
-  const full = fmt(s);
-  return full ? full.slice(5) : '';
-}
-
-function compactDept(pathStr) {
-  if (!pathStr) return '—';
-  const parts = String(pathStr).split('/').filter(Boolean);
-  if (parts.length <= 2) return parts.join(' / ');
-  return parts.slice(-2).join(' / ');
-}
-
-// 用户实名与部门字典（供审计页、轨迹抽屉、动态流统一展示真实姓名+部门）
-const userMap = new Map();
-function userLabel(uname) {
-  const u = userMap.get(uname);
-  if (!u) return `<b>${esc(uname || '—')}</b>`;
-  const deptShort = (u.dept || '').split('/').slice(-1)[0] || '';
-  return `<div style="white-space:nowrap"><b>${esc(u.real_name || uname)}</b></div>`
-    + `<div class="muted" style="font-size:11px;white-space:nowrap">${esc(uname)}${deptShort ? ' · ' + esc(deptShort) : ''}</div>`;
-}
-function userPlain(uname) {
-  const u = userMap.get(uname);
-  if (!u) return uname || '—';
-  const deptShort = (u.dept || '').split('/').slice(-1)[0] || '';
-  return `${u.real_name || uname}（${uname}${deptShort ? ' · ' + deptShort : ''}）`;
-}
-
-// ==================== 1. 用户与实例合一管理 ====================
-let usersAll = [];
-let instMap = new Map();
-
-const usersPager = makePager('users', u => {
-  const inst = instMap.get(u.username) || {};
-  const running = Boolean(inst.running ?? u.running);
-  let resHtml = `<span class="dot ${running ? 'up' : 'down'}"></span><span class="muted">未运行</span>`;
-  if (running) {
-    const cpu = inst.cpu_pct != null ? `${inst.cpu_pct}%` : '0%';
-    if (inst.mem_mb != null) {
-      const pct = Math.min(100, Math.max(0, Number(inst.mem_pct || 0)));
-      const cls = pct >= 85 ? 'err' : pct >= 65 ? 'warn' : '';
-      resHtml = `<div style="white-space:nowrap"><span class="dot up"></span><b>运行中</b> <span class="muted">CPU ${cpu}</span></div>`
-        + `<div style="margin-top:2px;white-space:nowrap"><span class="pbar"><span class="pbar-fill ${cls}" style="width:${pct}%"></span></span>`
-        + `<span class="muted" style="font-size:11px">${inst.mem_mb}M/${Math.round(inst.mem_limit_mb || 0)}M</span></div>`;
-    } else {
-      resHtml = `<span class="dot up"></span><b>运行中</b>`;
-    }
-  }
-  const posText = Array.from(new Set([u.position, u.duty].filter(Boolean))).join(' · ') || '—';
-  const isAdmin = (u.roles || []).includes('platform-admin');
-  const fullDept = (u.dept || u.company_name || '—').replace(/\//g, ' / ');
-  const roleBadge = isAdmin ? ' <span class="tag" style="padding:0 5px;font-size:10.5px">管理员</span>' : '';
-  const stateBadge = u.enabled === false ? ' <span class="tag tag-err" style="padding:0 5px;font-size:10.5px">停用</span>' : '';
-  return `<tr>
-    <td class="nw"><div><b>${esc(u.real_name || u.username)}</b>${roleBadge}${stateBadge}</div><div class="muted" style="font-size:11px">${esc(u.username)}</div></td>
-    <td class="clip" title="${esc(fullDept + ' · ' + posText)}">
-      <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(compactDept(u.dept || u.company_name))}</div>
-      <div class="muted" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(posText)}</div>
-    </td>
-    <td class="nw">${resHtml}</td>
-    <td class="muted nw" title="${esc(fmt(u.last_activity))}">${fmtShort(u.last_activity) || '—'}</td>
-    <td class="nw">
-      <div style="display:flex;gap:4px">
-        <button type="button" class="sm user-audit-jump" data-u="${esc(u.username)}">轨迹</button>
-        ${running ? `<button type="button" class="sm danger inst-stop" data-u="${esc(u.username)}">停止</button>` : ''}
-        ${isAdmin
-          ? `<button type="button" class="sm danger admin-revoke" data-u="${esc(u.username)}">撤管理</button>`
-          : `<button type="button" class="sm admin-grant" data-u="${esc(u.username)}">设管理</button>`}
-      </div>
-    </td>
-  </tr>`;
-}, '<tr><td colspan="5" class="muted">暂无用户数据</td></tr>', 18);
-
-function filterUsers() {
-  const q = ($('#users-search')?.value || '').trim().toLowerCase();
-  const comp = $('#users-company')?.value || '';
-  const rf = $('#users-run-filter')?.value || '';
-  const list = usersAll.filter(u => {
-    const inst = instMap.get(u.username) || {};
-    const running = Boolean(inst.running ?? u.running);
-    if (comp && u.company_id !== comp) return false;
-    if (rf === 'running' && !running) return false;
-    if (rf === 'admin' && !(u.roles || []).includes('platform-admin')) return false;
-    if (!q) return true;
-    return `${u.username} ${u.real_name} ${u.dept} ${u.position} ${u.duty} ${u.employ_no}`.toLowerCase().includes(q);
-  });
-  list.sort((a, b) => {
-    const ra = Boolean((instMap.get(a.username) || {}).running ?? a.running);
-    const rb = Boolean((instMap.get(b.username) || {}).running ?? b.running);
-    if (ra !== rb) return ra ? -1 : 1;
-    return a.username.localeCompare(b.username);
-  });
-  usersPager.set(list);
-}
-$('#users-search').oninput = filterUsers;
-$('#users-company').onchange = filterUsers;
-$('#users-run-filter').onchange = filterUsers;
-
-const actorPool = new Set();
-function refreshActorSelect(extraNames = []) {
-  for (const n of extraNames) if (n && n !== 'isc') actorPool.add(n);
-  const sel = $('#f-actor');
-  const keep = sel.value;
-  const sorted = Array.from(actorPool).sort();
-  sel.innerHTML = '<option value="">全部人员</option>' + sorted.map(u => {
-    const info = userMap.get(u);
-    const lbl = info && info.real_name ? `${info.real_name}（${u}）` : u;
-    return `<option value="${esc(u)}">${esc(lbl)}</option>`;
-  }).join('');
-  if (keep) sel.value = keep;
-}
-
-async function loadUsersAndInstances() {
-  const [ur, ir] = await Promise.all([api('/admin/users'), api('/admin/instances')]);
-  if (ir.status === 200) {
-    instMap = new Map((ir.body.instances || []).map(i => [i.username, i]));
-  }
-  if (ur.status === 200) {
-    usersAll = ur.body.users || [];
-    for (const u of usersAll) userMap.set(u.username, u);
-    const sync = ur.body.idp_sync || {};
-    const comps = ur.body.companies || [];
-    $('#users-source').textContent = sync.last
-      ? `名录来源：统一权限（ISC）同步 · 共 ${comps.length || 1} 家单位 ${usersAll.length} 人 · 最近同步 ${fmt(sync.last)}`
-      : `当前共 ${usersAll.length} 名注册账号`;
-    const csel = $('#users-company');
-    const keepC = csel.value;
-    csel.innerHTML = '<option value="">全部单位</option>'
-      + comps.map(c => `<option value="${esc(c.company_id)}">${esc(c.company_name)}</option>`).join('');
-    if (keepC) csel.value = keepC;
-    refreshActorSelect(usersAll.map(u => u.username));
-    filterUsers();
-  }
-}
-
-$('#b-inst-refresh').onclick = () => { loadUsersAndInstances(); note(true, '实例实时资源已刷新'); };
-$('#b-open-quota').onclick = () => { $('#quota-drawer').hidden = false; };
-$('#quota-close').onclick = () => { $('#quota-drawer').hidden = true; };
-$('#quota-drawer').onclick = (ev) => { if (ev.target === $('#quota-drawer')) $('#quota-drawer').hidden = true; };
-
-async function loadQuotas() {
-  const r = await api('/admin/runtime-quotas');
-  if (r.status !== 200) return;
-  const q = r.body.quotas || {};
-  const tiers = r.body.tiers || [];
-  $('#q-cpu').value = q.instance_cpu_limit ?? 2;
-  $('#q-mem').value = q.instance_mem_limit ?? '4g';
-  $('#q-pids').value = q.instance_pids_limit ?? 512;
-  $('#q-maxc').value = q.max_concurrent_instances ?? 0;
-  $('#q-idle').value = q.idle_timeout_minutes ?? 30;
-  $('#q-br').value = q.browser_idle_minutes ?? 15;
-  $('#q-spawn').value = q.spawn_http_timeout ?? 180;
-  const sel = $('#q-tier');
-  sel.innerHTML = '<option value="">遵循部署默认</option>' + tiers.map(t =>
-    `<option value="${esc(t.id)}">${esc(t.name)}（${esc(t.id)}）</option>`).join('');
-  sel.value = q.default_model_tier || '';
-}
-
-document.querySelectorAll('.quota-preset').forEach(btn => {
-  btn.onclick = () => {
-    $('#q-cpu').value = btn.dataset.cpu;
-    $('#q-mem').value = btn.dataset.mem;
-    $('#q-pids').value = btn.dataset.pids;
-    $('#q-idle').value = btn.dataset.idle;
-    $('#q-br').value = btn.dataset.br;
-    $('#quota-msg').textContent = '已填入预设参数，点击「保存配额策略」生效';
-  };
-});
-
-$('#b-quota-save').onclick = async () => {
-  const payload = {
-    instance_cpu_limit: parseFloat($('#q-cpu').value),
-    instance_mem_limit: $('#q-mem').value.trim(),
-    instance_pids_limit: parseInt($('#q-pids').value, 10),
-    max_concurrent_instances: parseInt($('#q-maxc').value, 10),
-    idle_timeout_minutes: parseInt($('#q-idle').value, 10),
-    browser_idle_minutes: parseInt($('#q-br').value, 10),
-    spawn_http_timeout: parseInt($('#q-spawn').value, 10),
-    default_model_tier: $('#q-tier').value,
-  };
-  const r = await api('/admin/runtime-quotas', { method: 'POST', body: JSON.stringify(payload) });
-  const msg = r.status === 200 ? '配额已保存（新拉起实例实时生效）' : (r.body?.error || JSON.stringify(r.body));
-  $('#quota-msg').textContent = msg;
-  note(r.status === 200, msg);
-};
-
-// ==================== 2. 审计与 DSH 同构会话轨迹回放 ====================
-const ACTION_NAMES = {
-  login: '统一身份登录', logout: '退出登录', account_update: '账号变更',
-  permission_change: '管理员授权变更', plugin_publish: '上架能力包',
-  plugin_unpublish: '下架能力包',
-  toolbox_install: '安装工具箱能力', toolbox_uninstall: '卸载工具箱能力',
-  instance_start: '拉起个人实例', instance_stop: '停止个人实例',
-  user_input: '发送会话提问', assistant_step: '模型思考与回复',
-  command: '执行终端命令', file_write: 'AI 写入文件', file_read: 'AI 读取文件',
-  workspace_upload: '工作空间上传文件', workspace_download: '工作空间下载文件', workspace_mkdir: '工作空间新建目录',
-  fetch_url: '抓取网页', browser_url: '内置浏览器访问',
-  mcp_add: '登记 MCP', mcp_call: '调用业务 MCP', ptc_call: 'PTC 批量调用',
-  tool_call: '调用工具', turn_end: '完成对话轮次',
-  approval: '人工安全审批', subagent: '派生子智能体',
-  ai_call: '模型网关计费',
-  service_register: '场景服务注册', service_revoke: '场景服务吊销',
-  model_tier: '调整模型档位映射', model_pool_add: '新增模型池条目',
-  model_pool_remove: '移除模型池条目', ops_recycle: '一键回收闲置实例',
-  runtime_quota: '调整实例运行配额',
-};
-
-const TIER_LABELS = { 'dsh-deep': '深思模式', 'dsh-std': '标准模式', 'dsh-fast': '疾速模式' };
-const INSTANCE_ACTIONS = new Set([
-  'user_input', 'assistant_step', 'command', 'file_write', 'file_read',
-  'workspace_upload', 'workspace_download', 'workspace_mkdir',
-  'fetch_url', 'browser_url', 'mcp_add', 'mcp_call', 'ptc_call',
-  'tool_call', 'turn_end', 'approval', 'subagent',
-]);
-
-function actionName(a) {
-  if (!a) return '—';
-  if (a.startsWith('isc_')) return 'ISC同步 · ' + a.slice(4);
-  return ACTION_NAMES[a] || a;
-}
-function sourceOf(a) {
-  if (!a) return '平台';
-  if (a.startsWith('isc_')) return 'ISC同步';
-  if (a === 'ai_call') return '模型网关';
-  return INSTANCE_ACTIONS.has(a) ? '个人实例' : '平台底座';
-}
-
-function summarizeEvent(e) {
-  const d = e.detail || {};
-  if (e.action === 'user_input') return d.user_text || e.target || '';
-  if (e.action === 'assistant_step') return d.reply || d.thinking || e.target || '';
-  if (e.action === 'command') return d.command || e.target || '';
-  if (e.action === 'file_read' || e.action === 'file_write') return d.path || e.target || '';
-  if (e.action === 'workspace_upload' || e.action === 'workspace_download' || e.action === 'workspace_mkdir') {
-    return `${d.path || e.target}${d.bytes != null ? ' (' + d.bytes + ' B)' : ''}`;
-  }
-  if (e.action === 'ai_call') {
-    return `${TIER_LABELS[e.target] || e.target} · ${d.tokens || 0} tokens`;
-  }
-  if (e.action === 'turn_end') {
-    return `${TIER_LABELS[d.model] || d.model || ''} ${d.tokens ? '· ' + d.tokens + ' tokens' : ''}`.trim() || e.target;
-  }
-  return e.target || JSON.stringify(d).slice(0, 80);
-}
-
-let auditRows = [];
-let sessionRows = [];
-
-const auditPager = makePager('audit', e => {
-  const idx = auditRows.indexOf(e);
-  const sum = summarizeEvent(e);
-  const sessBtn = e.session_id
-    ? `<button type="button" class="sm sess-jump" data-sid="${esc(e.session_id)}" data-actor="${esc(e.actor)}">轨迹·${esc(e.session_id.slice(-6))}</button>`
-    : '<span class="muted">—</span>';
-  return `<tr>
-    <td class="muted nw" title="${esc(fmt(e.at))}">${fmtShort(e.at)}</td>
-    <td class="nw">${userLabel(e.actor)}</td>
-    <td class="nw"><span class="tag tag-neutral">${esc(sourceOf(e.action))}</span></td>
-    <td class="nw"><b>${esc(actionName(e.action))}</b>${e.is_error ? ' <span class="tag tag-err">错</span>' : ''}</td>
-    <td class="clip" title="${esc(sum)}">${esc(sum)}</td>
-    <td class="nw">${sessBtn}</td>
-    <td class="nw"><button type="button" class="sm audit-detail" data-idx="${idx}">详情</button></td>
-  </tr>`;
-}, '<tr><td colspan="7" class="muted">暂无匹配的审计记录</td></tr>', 20);
-
-function renderSessionsTable() {
-  const tb = $('#audit-sessions tbody');
-  if (!sessionRows.length) {
-    tb.innerHTML = '<tr><td colspan="5" class="muted">暂无匹配的会话轨迹记录（员工在个人实例发起对话后自动实时同步至此）</td></tr>';
-    return;
-  }
-  tb.innerHTML = sessionRows.map(s => {
-    const title = s.title || s.session_id;
-    const mdl = TIER_LABELS[s.model] || s.model || '标准';
-    const errBadge = s.error_count ? ` <span class="tag tag-err">${s.error_count}异常</span>` : '';
-    const subUsage = [s.tokens ? `${s.tokens.toLocaleString()} tok` : '', s.duration_ms ? fmtDur(s.duration_ms) : ''].filter(Boolean).join(' · ') || '—';
-    return `<tr>
-      <td class="clip">
-        <div style="font-weight:600;color:#111B19;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(title)}">${esc(title)}</div>
-        <div class="muted" style="font-size:11px;display:flex;align-items:center;gap:6px;overflow:hidden">
-          <span class="tag tag-neutral" style="padding:0 5px;font-size:10.5px">${esc(mdl)}</span>
-          <span style="font-family:ui-monospace,Menlo,monospace;overflow:hidden;text-overflow:ellipsis">${esc(s.session_id)}</span>
-        </div>
-      </td>
-      <td class="nw">${userLabel(s.actor)}</td>
-      <td class="nw">
-        <div><b>${s.max_turn || 1}</b> 轮 · <b>${s.tool_count || 0}</b> 调用${errBadge}</div>
-        <div class="muted" style="font-size:11px">${esc(subUsage)}</div>
-      </td>
-      <td class="muted nw" title="${esc(fmt(s.last_at))}">${fmtShort(s.last_at)}</td>
-      <td class="nw"><button type="button" class="sm primary sess-jump" data-sid="${esc(s.session_id)}" data-actor="${esc(s.actor)}">回放轨迹</button></td>
-    </tr>`;
-  }).join('');
-}
-
-async function loadAuditAll() {
-  const actor = $('#f-actor').value.trim();
-  const q = $('#f-query').value.trim();
-  const cat = $('#f-category').value;
-  const qs = (actor ? `&actor=${encodeURIComponent(actor)}` : '')
-    + (q ? `&q=${encodeURIComponent(q)}` : '');
-  const [er, sr] = await Promise.all([
-    api(`/admin/audit?limit=300${qs}&category=${encodeURIComponent(cat)}`),
-    api(`/admin/audit/sessions?limit=80${qs}`),
-  ]);
-  if (er.status === 200) {
-    auditRows = er.body.events || [];
-    refreshActorSelect(er.body.actors || []);
-    auditPager.set(auditRows);
-  }
-  if (sr.status === 200) {
-    sessionRows = sr.body.sessions || [];
-    renderSessionsTable();
-  }
-}
-
-// 切换审计子标签
-document.querySelectorAll('#sec-audit .subtabs button').forEach(btn => {
-  btn.onclick = () => {
-    document.querySelectorAll('#sec-audit .subtabs button').forEach(b => b.classList.toggle('on', b === btn));
-    const p = btn.dataset.pane;
-    $('#audit-sessions-pane').hidden = p !== 'sessions';
-    $('#audit-events-pane').hidden = p !== 'events';
-    $('#audit-ai-pane').hidden = p !== 'ai';
-    $('#audit-filter-bar').hidden = p === 'ai';
-  };
-});
-
-$('#b-audit-search').onclick = loadAuditAll;
-$('#b-audit-refresh').onclick = () => { loadAuditAll(); loadAi(); note(true, '审计与会话轨迹已刷新'); };
-$('#f-query').onkeydown = (ev) => { if (ev.key === 'Enter') loadAuditAll(); };
-$('#f-actor').onchange = loadAuditAll;
-$('#f-category').onchange = loadAuditAll;
-$('#b-audit-reset').onclick = () => {
-  $('#f-actor').value = '';
-  $('#f-query').value = '';
-  $('#f-category').value = 'default';
-  loadAuditAll();
-};
-
-// ==================== DSH 同构「会话轨迹回放」抽屉渲染 ====================
-let currentTrjEvents = [];
-let expandedTrjIds = new Set();
-
-function renderTrajectoryTimeline() {
-  const kw = ($('#trj-search').value || '').trim().toLowerCase();
-  const steps = currentTrjEvents.filter(e => e.action !== 'turn_end');
-  const filtered = kw
-    ? steps.filter(e => JSON.stringify(e).toLowerCase().includes(kw))
-    : steps;
-
-  // 渲染顶部三行阶段时序色带（输入 / 模型 / 工具）
-  const segSlice = steps.slice(0, 48);
-  const laneOf = (lane) => segSlice.map(e => {
-    let active = '';
-    if (lane === 'input' && e.action === 'user_input') active = 'on input';
-    else if (lane === 'model' && e.action === 'assistant_step') active = 'on model';
-    else if (lane === 'tool' && e.action !== 'user_input' && e.action !== 'assistant_step') {
-      active = e.is_error ? 'on err' : 'on tool';
-    }
-    const w = Math.max(1, Math.min(8, Math.round((e.duration_ms || 300) / 500)));
-    return `<span class="trj-seg ${active}" style="flex:${w}"></span>`;
-  }).join('');
-  $('#trj-lanes').innerHTML = segSlice.length
-    ? `<span class="trj-lane-lbl">输入</span><div class="trj-lane-track">${laneOf('input')}</div>`
-      + `<span class="trj-lane-lbl">模型</span><div class="trj-lane-track">${laneOf('model')}</div>`
-      + `<span class="trj-lane-lbl">工具</span><div class="trj-lane-track">${laneOf('tool')}</div>`
-    : '';
-
-  if (!filtered.length) {
-    $('#trj-list').innerHTML = '<div style="padding:36px;text-align:center" class="muted">没有匹配的轨迹步骤</div>';
-    return;
-  }
-
-  let html = '';
-  let lastTurn = null;
-  for (const e of filtered) {
-    const tno = e.turn || 1;
-    if (tno !== lastTurn) {
-      lastTurn = tno;
-      html += `<div class="trj-turn-hd">第 ${tno} 轮</div>`;
-    }
-    const d = e.detail || {};
-    const open = expandedTrjIds.has(e.id);
-    let pillCls = 'tool', pillTxt = '工具', mainHtml = '', detailHtml = '';
-
-    if (e.action === 'user_input') {
-      pillCls = 'user'; pillTxt = '用户';
-      const txt = d.user_text || e.target || '';
-      mainHtml = esc(txt);
-      detailHtml = `<div class="trj-detail-lbl">用户发送指令（${fmt(e.at)}）</div><pre>${esc(txt)}</pre>`;
-    } else if (e.action === 'assistant_step') {
-      const hasReply = Boolean(d.reply);
-      pillCls = hasReply ? 'assist' : 'think';
-      pillTxt = hasReply ? '助手' : '思考';
-      const preview = (d.reply || d.thinking || e.target || '').replace(/\s+/g, ' ');
-      mainHtml = esc(preview);
-      detailHtml = (d.thinking ? `<div class="trj-detail-lbl">推理思考过程</div><pre>${esc(d.thinking)}</pre>` : '')
-        + (d.reply ? `<div class="trj-detail-lbl">助手回复内容</div><pre>${esc(d.reply)}</pre>` : '')
-        + (d.tokens ? `<div class="muted" style="margin-top:6px">模型：${esc(d.model || e.tool_name || '')} · 输入 ${d.prompt_tokens || 0} / 输出 ${d.completion_tokens || 0}（共 ${d.tokens} tokens）</div>` : '');
-    } else if (e.action === 'approval') {
-      pillCls = 'sys'; pillTxt = '审批';
-      mainHtml = `人工授权决策：<b>${esc(d.decision || e.target)}</b>`;
-      detailHtml = `<pre>${esc(JSON.stringify(d, null, 2))}</pre>`;
-    } else {
-      if (e.is_error) pillCls = 'err';
-      const tname = e.tool_name || e.action;
-      const argsPreview = d.args_json || d.command || d.path || d.url || e.target || '';
-      const outPreview = (d.output_text || '').replace(/\s+/g, ' ').slice(0, 110);
-      mainHtml = `<code>${esc(tname)}</code><span class="trj-out">${esc(argsPreview.slice(0, 95))}</span>`
-        + (outPreview ? `<span class="trj-arrow">→</span><span class="trj-out">${esc(outPreview)}</span>` : '');
-      detailHtml = `<div class="trj-detail-lbl">调用工具：${esc(tname)}（${esc(actionName(e.action))} · ${fmt(e.at)}）</div>`
-        + `<div class="trj-detail-lbl">调用入参</div><pre>${esc(d.args_json || JSON.stringify(d, null, 2))}</pre>`
-        + (d.output_text ? `<div class="trj-detail-lbl">返回结果输出</div><pre>${esc(d.output_text)}</pre>` : '');
-    }
-
-    const metaParts = [];
-    if (e.duration_ms != null) metaParts.push(fmtDur(e.duration_ms));
-    if (e.is_error) metaParts.push('<span class="err">失败</span>');
-    html += `<div class="trj-row" data-trj-id="${e.id}">
-      <div class="trj-line">
-        <span class="trj-pill ${pillCls}">${pillTxt}</span>
-        <div class="trj-main">${mainHtml}</div>
-        <div class="trj-meta">${metaParts.join(' · ')}</div>
-      </div>
-      ${open ? `<div class="trj-detail">${detailHtml}</div>` : ''}
-    </div>`;
-  }
-  $('#trj-list').innerHTML = html;
-}
-
-$('#trj-search').oninput = renderTrajectoryTimeline;
-$('#trj-list').addEventListener('click', (ev) => {
-  if (ev.target.closest('.trj-detail')) return;
-  const row = ev.target.closest('.trj-row');
-  if (!row) return;
-  const id = Number(row.dataset.trjId);
-  if (expandedTrjIds.has(id)) expandedTrjIds.delete(id);
-  else expandedTrjIds.add(id);
-  renderTrajectoryTimeline();
-});
-
-async function openSessionTrajectory(sid, fallbackActor = '') {
-  const r = await api(`/admin/audit?limit=600&order=asc&session_id=${encodeURIComponent(sid)}`);
-  if (r.status !== 200) return note(false, '会话轨迹读取失败');
-  const rawEvents = r.body.events || [];
-  // 按 call_id 去重（保留最新最完整的一条记录）并严格按「轮次 -> 用户提问 -> 思考 -> 工具 -> 结束」时序排列
-  const latestByCall = new Map();
-  for (const e of rawEvents) {
-    if (e.call_id) latestByCall.set(e.call_id, e);
-  }
-  const deduped = rawEvents.filter(e => !e.call_id || latestByCall.get(e.call_id) === e);
-  const stepRank = (e) => {
-    if (e.action === 'user_input') return -1;
-    if (e.action === 'turn_end') return 999999;
-    return e.step != null ? Number(e.step) : 999998;
-  };
-  const kindRank = (e) => (e.action === 'assistant_step' ? 0 : 1);
-  deduped.sort((a, b) =>
-    ((a.turn || 1) - (b.turn || 1))
-    || (stepRank(a) - stepRank(b))
-    || (kindRank(a) - kindRank(b))
-    || ((a.id || 0) - (b.id || 0))
-  );
-  currentTrjEvents = deduped;
-  expandedTrjIds = new Set();
-  $('#trj-search').value = '';
-
-  const actor = (currentTrjEvents[0] && currentTrjEvents[0].actor) || fallbackActor || '';
-  const firstInput = currentTrjEvents.find(e => e.action === 'user_input');
-  const firstModelEv = currentTrjEvents.find(e => e.tool_name && (e.action === 'assistant_step' || e.action === 'turn_end'));
-  const modelId = firstModelEv ? firstModelEv.tool_name : '';
-  const maxTurn = currentTrjEvents.reduce((m, e) => Math.max(m, e.turn || 0), 0) || 1;
-  const toolCalls = currentTrjEvents.filter(e =>
-    !['user_input', 'assistant_step', 'turn_end', 'approval', 'subagent'].includes(e.action)).length;
-  const subCalls = currentTrjEvents.filter(e => e.action === 'ptc_call' || e.action === 'subagent').length;
-  const turnEnds = currentTrjEvents.filter(e => e.action === 'turn_end');
-  const totalDur = turnEnds.length
-    ? turnEnds.reduce((s, e) => s + (e.duration_ms || 0), 0)
-    : currentTrjEvents.reduce((s, e) => s + (e.duration_ms || 0), 0);
-  const totalTok = turnEnds.length
-    ? turnEnds.reduce((s, e) => s + Number((e.detail || {}).tokens || 0), 0)
-    : currentTrjEvents.reduce((s, e) => s + Number((e.detail || {}).tokens || 0), 0);
-
-  $('#trj-title').textContent = (firstInput && (firstInput.detail?.user_text || firstInput.target)) || '会话轨迹回放';
-  $('#trj-model').textContent = TIER_LABELS[modelId] || modelId || '标准模式';
-  $('#trj-actor').textContent = userPlain(actor);
-  $('#trj-sid').textContent = `${sid} · 开始于 ${fmt(currentTrjEvents[0]?.at || '')}（点击任意步骤展开完整入参与返回）`;
-  $('#trj-stats').innerHTML =
-    `<span>时长 <b>${fmtDur(totalDur)}</b></span>`
-    + `<span>轮次 <b>${maxTurn}</b></span>`
-    + `<span>工具调用 <b>${toolCalls}</b></span>`
-    + `<span>子调用 <b>${subCalls}</b></span>`
-    + `<span>总 Token <b>${totalTok ? totalTok.toLocaleString() : '—'}</b></span>`;
-
-  renderTrajectoryTimeline();
-  $('#trajectory-drawer').hidden = false;
-}
-
-$('#trj-close').onclick = () => { $('#trajectory-drawer').hidden = true; };
-$('#trajectory-drawer').onclick = (ev) => { if (ev.target === $('#trajectory-drawer')) $('#trajectory-drawer').hidden = true; };
-
-function openAuditDetail(e) {
-  if (!e) return;
-  $('#ad-title').textContent = `${actionName(e.action)} · ${userPlain(e.actor)}`;
-  const kvs = [
-    ['发生时间', fmt(e.at)],
-    ['操作员工', userPlain(e.actor)],
-    ['通道来源', sourceOf(e.action)],
-    ['动作类型', `${actionName(e.action)} (${e.action})`],
-    ['操作目标', e.target || '—'],
-    ['工具名称', e.tool_name || '—'],
-    ['所属会话', e.session_id || '—'],
-    ['轮次 / 步骤', e.turn != null ? `第 ${e.turn} 轮${e.step != null ? ' · 步骤 ' + e.step : ''}` : '—'],
-    ['执行耗时', fmtDur(e.duration_ms)],
-    ['执行状态', e.is_error ? '异常 / 报错' : '正常'],
-  ];
-  $('#ad-kv').innerHTML = kvs.map(([k, v]) => `<div class="k">${esc(k)}</div><div>${esc(v)}</div>`).join('');
-  $('#ad-json').textContent = JSON.stringify(e.detail || {}, null, 2);
-  $('#audit-drawer').hidden = false;
-}
-$('#ad-close').onclick = () => { $('#audit-drawer').hidden = true; };
-$('#audit-drawer').onclick = (ev) => { if (ev.target === $('#audit-drawer')) $('#audit-drawer').hidden = true; };
-
-// ==================== 3. 运行概览 ====================
-let ovRecentRows = [];
-async function loadOverview() {
-  const r = await api('/admin/overview');
-  if (r.status !== 200) return;
-  const o = r.body;
-  $('#ov-inst').textContent = o.instances_running ?? 0;
-  $('#ov-idle').textContent = Array.isArray(o.instances_idle) ? o.instances_idle.length : 0;
-  $('#ov-users').textContent = o.users_total ?? 0;
-  $('#ov-active').textContent = o.users_active_today ?? 0;
-  $('#ov-sessions').textContent = o.sessions_today ?? 0;
-
-  const svcs = o.health || [];
-  const okCnt = svcs.filter(s => s.ok).length;
-  $('#ov-health').textContent = svcs.length ? `${okCnt} / ${svcs.length}` : '-';
-  $('#ov-health-sub').textContent = okCnt === svcs.length ? '全部核心与场景服务正常' : `${svcs.length - okCnt} 项服务异常`;
-
-  $('#health-strip').innerHTML = '<span class="muted" style="font-size:12px;font-weight:600">服务健康：</span>'
-    + svcs.map(s => `<span class="health-chip ${s.ok ? '' : 'bad'}">`
-      + `<span class="dot ${s.ok ? 'up' : 'down'}" style="margin-right:2px"></span>`
-      + `<b>${esc(s.title || s.name)}</b>`
-      + `<span class="muted">${s.ms}ms</span></span>`).join('');
-
-  ovRecentRows = o.ops_last || [];
-  $('#ov-ops tbody').innerHTML = ovRecentRows.map((e, idx) => {
-    const sum = summarizeEvent(e);
-    return `<tr>
-      <td class="muted nw" title="${esc(fmt(e.at))}">${fmtShort(e.at)}</td>
-      <td class="nw">${userLabel(e.actor)}</td>
-      <td class="nw"><span class="tag tag-neutral">${esc(sourceOf(e.action))}</span></td>
-      <td class="nw"><b>${esc(actionName(e.action))}</b></td>
-      <td class="clip" title="${esc(sum)}">${esc(sum)}</td>
-      <td class="nw">${e.session_id
-        ? `<button type="button" class="sm sess-jump" data-sid="${esc(e.session_id)}" data-actor="${esc(e.actor)}">回放轨迹</button>`
-        : `<button type="button" class="sm ov-detail" data-idx="${idx}">详情</button>`}</td>
-    </tr>`;
-  }).join('') || '<tr><td colspan="6" class="muted">暂无操作动态</td></tr>';
-}
-
-$('#b-ov-refresh').onclick = () => { loadOverview(); loadUsersAndInstances(); note(true, '运行概览已刷新'); };
-$('#ov-go-audit').onclick = (e) => { e.preventDefault(); showSec('sec-audit'); };
-$('#ov-more-audit').onclick = () => { showSec('sec-audit'); $('#tab-audit-events').click(); };
-
-$('#b-recycle').onclick = async () => {
-  const r = await api('/admin/recycle', { method: 'POST' });
-  const n = r.status === 200 ? (Array.isArray(r.body.stopped) ? r.body.stopped.length : 0) : 0;
-  note(r.status === 200, r.status === 200 ? `已回收 ${n} 个闲置实例` : JSON.stringify(r.body));
-  loadOverview(); loadUsersAndInstances();
-};
-
-// ==================== 4. 工具箱管理 ====================
-let toolboxAll = [], tbxKind = '';
-const KIND_NAMES = { plugin: '插件', skill: '技能', mcp: 'MCP 服务' };
-const toolboxPager = makePager('toolbox', x => `<tr>
-  <td><b>${esc(x.name)}</b></td>
-  <td><span class="tag">${esc(KIND_NAMES[x.kind] || x.kind)}</span></td>
-  <td>${esc(x.title || x.name)}</td>
-  <td class="muted">${esc((x.versions || []).slice(-1)[0]?.version || '—')}</td>
-  <td><b>${x.installed_users ?? 0}</b> 人已安装</td>
-  <td><button type="button" class="sm danger tbx-del" data-n="${esc(x.name)}">下架回收</button></td>
-</tr>`, '<tr><td colspan="6" class="muted">当前分类暂无上架能力包</td></tr>');
-
-function renderToolbox() {
-  const kinds = ['plugin', 'skill', 'mcp'];
-  $('#tbx-chips').innerHTML = ['', ...kinds].map(k => {
-    const label = k ? KIND_NAMES[k] : '全部';
-    const n = k ? toolboxAll.filter(x => x.kind === k).length : toolboxAll.length;
-    return `<button type="button" class="sm ${tbxKind === k ? 'primary' : ''}" data-kind="${k}">${label} (${n})</button>`;
-  }).join('');
-  $('#tbx-chips').querySelectorAll('button').forEach(b => {
-    b.onclick = () => { tbxKind = b.dataset.kind; renderToolbox(); };
-  });
-  toolboxPager.set(tbxKind ? toolboxAll.filter(x => x.kind === tbxKind) : toolboxAll);
-}
-
-async function loadToolbox() {
-  const r = await api('/admin/toolbox');
-  if (r.status !== 200) return;
-  toolboxAll = r.body.items || [];
-  renderToolbox();
-}
-
-$('#b-tbx-upload').onclick = async () => {
-  const f = $('#tbx-file').files[0];
-  if (!f) return note(false, '请先选择一个 .tgz 能力包文件');
-  const buf = await f.arrayBuffer();
-  const r = await api('/admin/toolbox', {
-    method: 'POST', body: buf, headers: { 'content-type': 'application/octet-stream' },
-  });
-  const msg = r.status === 200
-    ? `已上架 ${r.body.name}@${r.body.version}（${KIND_NAMES[r.body.kind] || r.body.kind}）`
-    : (r.body?.error || JSON.stringify(r.body));
-  note(r.status === 200, msg);
-  $('#tbx-msg').textContent = msg;
-  if (r.status === 200) { $('#tbx-file').value = ''; loadToolbox(); }
-};
-
-// ==================== 5. 模型运营 & AI 用量 ====================
-async function loadTiers() {
-  const r = await api('/admin/model-tiers');
-  if (r.status !== 200) return;
-  const t = r.body;
-  const mapping = t.mapping || {};
-  $('#tier-cards').innerHTML = (t.tiers || []).map(x => `<div class="kpi">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-      <b style="font-size:15px">${esc(x.name)}</b>
-      <span class="muted" style="font-size:12px">${esc(x.id)}</span>
-    </div>
-    <div style="display:flex;gap:8px;align-items:center">
-      <select class="tier-sel" data-tier="${esc(x.id)}" style="flex:1">
-        ${(t.pool || []).map(p => `<option value="${esc(p.id)}" ${p.id === mapping[x.id] ? 'selected' : ''}>${esc(p.name)}（${esc(p.upstream)}）</option>`).join('')}
-      </select>
-      <button type="button" class="tier-test" data-tier="${esc(x.id)}">拨测</button>
-    </div>
-    <div class="muted" id="test-${esc(x.id)}" style="margin-top:8px;font-size:12px;min-height:18px"></div>
-  </div>`).join('');
-
-  const refs = {};
-  for (const [tier, pool] of Object.entries(mapping)) (refs[pool] = refs[pool] || []).push(TIER_LABELS[tier] || tier);
-  $('#pool tbody').innerHTML = (t.pool || []).map(p => `<tr>
-    <td class="nw"><b>${esc(p.id)}</b></td>
-    <td class="nw">${esc(p.name)}</td>
-    <td class="muted clip" title="${esc(p.upstream)}">${esc(p.upstream)}</td>
-    <td class="muted clip" title="${esc(p.base_url || '部署默认上游')}">${p.base_url ? esc(p.base_url) : '部署默认'}</td>
-    <td class="muted nw">${esc(String(p.contextWindow ?? '')) || '—'}</td>
-    <td class="nw"><span class="tag tag-neutral">${p.source === 'console' ? '台上新增' : '部署基底'}</span></td>
-    <td class="nw">${(refs[p.id] || []).map(n => `<span class="tag">${esc(n)}</span>`).join(' ') || '<span class="muted">未引用</span>'}</td>
-    <td class="nw">${p.source === 'console' ? `<button type="button" class="sm danger pool-del" data-id="${esc(p.id)}">移除</button>` : '<span class="muted">—</span>'}</td>
-  </tr>`).join('');
-  $('#tiers-live').textContent = (t.live || []).join('、') || '—';
-}
-
-$('#b-tiers-save').onclick = async () => {
-  const map = {};
-  document.querySelectorAll('.tier-sel').forEach(s => { map[s.dataset.tier] = s.value; });
-  const r = await api('/admin/model-tiers', { method: 'POST', body: JSON.stringify({ mapping: map }) });
-  note(r.status === 200, r.status === 200 ? '三档模型映射已热更新生效' : (r.body?.error || JSON.stringify(r.body)));
-  if (r.status === 200) loadTiers();
-};
-
-$('#f-pool').onsubmit = async (e) => {
-  e.preventDefault();
-  const f = e.target;
-  const r = await api('/admin/model-pool', {
-    method: 'POST',
-    body: JSON.stringify({
-      id: f.id.value, name: f.name.value, upstream: f.upstream.value,
-      base_url: f.base_url.value, api_key: f.api_key.value, contextWindow: f.contextWindow.value,
-    }),
-  });
-  note(r.status === 200, r.status === 200 ? `已加入模型池：${r.body.model.id}` : (r.body?.error || JSON.stringify(r.body)));
-  if (r.status === 200) { f.reset(); loadTiers(); }
-};
-
-let aiRecent = [];
-async function loadAi() {
-  const r = await api('/admin/ai-usage');
-  if (r.status !== 200) return;
-  const renderRank = (obj, isUser) => Object.entries(obj || {})
-    .sort((a, b) => b[1] - a[1])
-    .map(([k, v]) => `<tr><td>${isUser ? userLabel(k) : `<b>${esc(TIER_LABELS[k] || k)}</b>`}</td><td style="text-align:right"><b>${Number(v).toLocaleString()}</b></td></tr>`)
-    .join('') || '<tr><td class="muted">暂无记录</td></tr>';
-  $('#ai-user tbody').innerHTML = renderRank(r.body.by_user, true);
-  $('#ai-model tbody').innerHTML = renderRank(r.body.by_model, false);
-  aiRecent = (r.body.recent || []).slice().reverse();
-  $('#ai-recent tbody').innerHTML = aiRecent.map(x => `<tr>
-    <td>${userLabel(x.user)}</td>
-    <td><span class="tag tag-neutral">${esc(TIER_LABELS[x.model] || x.model)}</span></td>
-    <td><b>${Number(x.tokens || 0).toLocaleString()}</b></td>
-    <td class="muted">${fmt(x.at)}</td>
-  </tr>`).join('') || '<tr><td colspan="4" class="muted">暂无网关调用流水</td></tr>';
-}
-
-function csvOf(rows) {
-  return rows.map(r => r.map(c => {
-    const s = String(c ?? '');
-    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
-  }).join(',')).join('\n');
-}
-function downloadCsv(name, rows) {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob(['\ufeff' + csvOf(rows)], { type: 'text/csv' }));
-  a.download = name; a.click(); URL.revokeObjectURL(a.href);
-}
-
-$('#b-audit-csv').onclick = () => {
-  if (!auditRows.length) return note(false, '当前列表没有可导出的记录');
-  downloadCsv('信通千问_操作与会话轨迹审计.csv', [
-    ['时间', '员工', '来源', '动作', '摘要', '会话ID', '轮次', '步骤', '耗时ms', '是否异常', '明细JSON'],
-    ...auditRows.map(e => [
-      fmt(e.at), userPlain(e.actor), sourceOf(e.action), actionName(e.action), summarizeEvent(e),
-      e.session_id || '', e.turn ?? '', e.step ?? '', e.duration_ms ?? '',
-      e.is_error ? '是' : '否', JSON.stringify(e.detail || {}),
-    ]),
-  ]);
-};
-
-$('#b-ai-csv').onclick = () => {
-  if (!aiRecent.length) return note(false, '暂无调用流水可导出');
-  downloadCsv('信通千问_AI模型调用流水.csv', [
-    ['员工', '模型档位', 'Token', '时间'],
-    ...aiRecent.map(x => [userPlain(x.user), TIER_LABELS[x.model] || x.model, x.tokens, fmt(x.at)]),
-  ]);
-};
-
-// 全局委托点击事件
-document.addEventListener('click', async (ev) => {
-  const b = ev.target.closest('button, a');
-  if (!b) return;
-  if (b.classList.contains('sess-jump')) {
+  document.getElementById('primary-model-form').onsubmit = async (ev) => {
     ev.preventDefault();
-    openSessionTrajectory(b.dataset.sid, b.dataset.actor || '');
-  } else if (b.classList.contains('user-audit-jump')) {
-    showSec('sec-audit');
-    $('#f-actor').value = b.dataset.u;
-    $('#tab-audit-sessions').click();
-    await loadAuditAll();
-    if (!sessionRows.length) $('#tab-audit-events').click();
-  } else if (b.classList.contains('audit-detail')) {
-    openAuditDetail(auditRows[Number(b.dataset.idx)]);
-  } else if (b.classList.contains('ov-detail')) {
-    openAuditDetail(ovRecentRows[Number(b.dataset.idx)]);
-  } else if (b.classList.contains('admin-grant') || b.classList.contains('admin-revoke')) {
-    const grant = b.classList.contains('admin-grant');
-    const r = await api('/admin/roles', {
-      method: grant ? 'POST' : 'DELETE',
-      body: JSON.stringify({ username: b.dataset.u, role: 'platform-admin' }),
+    const fd = new FormData(ev.target);
+    const r = await api('/admin/model-tiers', {
+      method: 'POST',
+      body: JSON.stringify({
+        mapping: { [primaryId]: fd.get('primary_pool') },
+        backup_pool: fd.get('backup_pool'),
+      }),
     });
-    note(r.status === 200, r.status === 200 ? (grant ? '已授予平台管理员权限' : '已撤销平台管理员权限') : JSON.stringify(r.body));
-    loadUsersAndInstances();
-  } else if (b.classList.contains('inst-stop')) {
-    if (!confirm(`确定强制停止 ${b.dataset.u} 的运行中实例？个人工作空间文件不会丢失。`)) return;
-    const r = await api(`/admin/instances/${encodeURIComponent(b.dataset.u)}/stop`, { method: 'POST' });
-    note(r.status === 200, r.status === 200 ? `已停止 ${b.dataset.u} 的实例` : JSON.stringify(r.body));
-    loadUsersAndInstances(); loadOverview();
-  } else if (b.classList.contains('tbx-del')) {
-    if (!confirm(`确定下架 ${b.dataset.n}？将同步移除内网源制品并清空全体员工的安装声明。`)) return;
-    const r = await api(`/admin/toolbox/${encodeURIComponent(b.dataset.n)}`, { method: 'DELETE' });
-    note(r.status === 200, r.status === 200 ? `已下架 ${b.dataset.n}` : JSON.stringify(r.body));
-    if (r.status === 200) loadToolbox();
-  } else if (b.classList.contains('pool-del')) {
-    if (!confirm(`确认从模型池移除 ${b.dataset.id}？`)) return;
-    const r = await api(`/admin/model-pool/${encodeURIComponent(b.dataset.id)}`, { method: 'DELETE' });
-    note(r.status === 200, r.status === 200 ? '已移除模型' : (r.body?.error || JSON.stringify(r.body)));
-    if (r.status === 200) loadTiers();
-  } else if (b.classList.contains('tier-test')) {
-    const tier = b.dataset.tier;
-    const line = $(`#test-${CSS.escape(tier)}`);
-    line.textContent = '正在向网关发起真实对话拨测…';
-    const r = await api(`/admin/model-test/${encodeURIComponent(tier)}`);
-    if (r.status !== 200) {
-      line.textContent = '拨测失败：' + JSON.stringify(r.body);
-      return;
+    if (r.ok) { flash('主备模型映射已保存并热更新至网关'); renderModels(); }
+    else flash(r.data.error || '保存失败', false);
+  };
+  document.getElementById('btn-swap-model').onclick = async () => {
+    const r = await api('/admin/model-swap', { method: 'POST', body: '{}' });
+    if (r.ok) { flash(`主备热切换完成：当前主用已切至 ${r.data.primary_pool}`); renderModels(); }
+    else flash(r.data.error || '切换失败', false);
+  };
+  document.getElementById('btn-probe-model').onclick = async () => {
+    const pb = document.getElementById('probe-box');
+    pb.textContent = '正在经模型网关向真实上游发起拨测请求…';
+    const r = await api('/admin/model-test/' + encodeURIComponent(primaryId));
+    if (r.ok && r.data.ok) {
+      pb.innerHTML = `<span class="ok">✓ 拨测通过</span> · 耗时 <b>${r.data.ms}ms</b> · 池模型 <code>${esc(r.data.pool)}</code> → 上游 <code>${esc(r.data.upstream)}</code> · 回复：${esc(r.data.snippet)}`;
+    } else {
+      pb.innerHTML = `<span class="err">✗ 拨测失败：${esc(r.data.error || '未知错误')}</span>`;
     }
-    const t = r.body;
-    line.textContent = t.ok
-      ? `✓ 连通正常（${t.ms}ms · 上游 ${t.upstream}${t.snippet ? ' · 回复「' + t.snippet + '」' : ''}）`
-      : `✗ 异常：${t.error || '失败'}`;
-  }
-});
-
-async function bootstrap() {
-  const me = await api('/whoami');
-  if (me.status === 200) {
-    $('#who').textContent = me.body.display_name
-      ? `${me.body.display_name}（${me.body.username}）`
-      : me.body.username;
-    $('#ops-back').href = '/user/' + encodeURIComponent(me.body.username) + '/';
-  }
-  await loadUsersAndInstances();
-  await Promise.all([loadOverview(), loadAuditAll(), loadQuotas(), loadToolbox(), loadTiers(), loadAi()]);
+  };
+  document.getElementById('pool-add-form').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.target);
+    const r = await api('/admin/model-pool', {
+      method: 'POST',
+      body: JSON.stringify(Object.fromEntries(fd.entries())),
+    });
+    if (r.ok) { flash(`池模型 ${r.data.model.id} 已添加`); renderModels(); }
+    else flash(r.data.error || '添加失败', false);
+  };
 }
+window.delPool = async (id) => {
+  const r = await api('/admin/model-pool/' + encodeURIComponent(id), { method: 'DELETE' });
+  if (r.ok) { flash(`已移除池模型 ${id}`); renderModels(); }
+  else flash(r.data.error || '移除失败', false);
+};
 
-bootstrap();
+boot();
 </script>
 </body>
 </html>

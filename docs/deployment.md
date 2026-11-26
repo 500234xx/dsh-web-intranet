@@ -22,13 +22,18 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
 2. **第一个管理员**：`.env` 里 `DSH_ADMIN_USER/DSH_ADMIN_PASSWORD`
    是种子账号；他登录后进 `DSH_PUBLIC_ORIGIN/services/platform/ops`
    （运营台），在「用户管理」里把其他人「设为管理员」。
-3. **试用者路径**：登录 → 直接进自己的 DSH（首次拉起约几十秒，自带默认工作区）→
-   侧栏「工具箱」整页按需安装/卸载管理员上架的插件/技能/MCP（插件热装优先，
-   技能/MCP 或需重启项可直接点卡片/账户页的「重启我的实例」生效）；模型只有「深思/标准/疾速」三档。
-4. **管理员日常**：运营台（`/services/platform/ops`）七组——工作台看在线与一键回收、用户管理设撤
-   管理员、工具箱上下架（上架进目录供用户自选，下架彻底回收目录与全员声明）、模型运营改档位映射
-   （即时生效）与增删多上游池模型、「测试」按钮逐档验通、数据运营查单用户审计时间线（支持按会话下钻）与用量、
-   集成状态看服务健康；侧栏底部可返回个人工作台或退出登录。
+3. **试用者路径**：登录 → 直接进自己的 DSH（首次拉起约几十秒，自带默认工作区与左侧四大固定入口：**对话 / 资料库 / 工具箱 / 个人设置**，加上所属组织已授权的业务应用）→
+   新对话首屏可点选「公文拟稿专员」「PPT 汇报专家」「资料库问答顾问」等**数字员工**（不选则默认「通用助手」）；
+   在「资料库」在线协同编辑文档、查阅公司标准公文/PPT 母版或零下载预览办公附件；
+   在「工具箱」逛「能力广场」或进「我的工坊」0 秒热组装个人数字员工并一键申请审核上架；
+   全平台统一收敛为唯一逻辑模型「信通千问」（`dsh-default`），员工免选模型与思考开关。
+4. **管理员日常**：运营台（`/services/platform/ops`）六大治理板块——
+   **1. 运行概览**（在线/闲置实例与一键回收、核心组件与场景健康墙）、
+   **2. 用户与实例**（ISC 四级组织路径、管理员授权、强制停实例）、
+   **3. 能力目录与组织授权**（业务应用/数字员工/技能/MCP 四类包上架、ISC 组织子树授权、工坊上架审核队列与一键封禁）、
+   **4. 安全与出站白名单**（默认拒绝下的出站 `IP / CIDR / 域名:端口` 白名单动态维护）、
+   **5. 静态合规审计中心**（按组织子树/数字员工/工具过滤会话轨迹、查看受控无头浏览器红框关键帧胶片与导出 CSV）、
+   **6. 唯一模型网关配置**（多上游池维护、主备一键热切与真发探测）；侧栏底部可返回个人工作台或退出登录。
 5. **退出与重启实例**：员工在侧栏身份片 → 账户页可点「重启我的实例」或「退出登录」；实例闲置 30 分钟自动停止，数据保留。
 6. **重来一遍**：`docker compose down -v` 清卷重来（演示数据全在
    mock-isc 种子里，正式数据别用这招）。
@@ -44,7 +49,7 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
 | 数据 | docker 卷 | `hub-data`（hub 的用户库和日志）+ `litellm-db-data`（虚拟密钥表）+ 每用户 `dsh-web-<用户名>`（DSH 数据和文件） |
 | 工具箱货源 | `market-sync` 服务 | 一次性容器：把实例镜像里预打的可选 bundle tgz（含依赖闭包）发布进 verdaccio，幂等，跑完即退 |
 
-浏览器只访问 hub 的端口；实例挂 `dsh-web-internal` + `egress` 两张网——internal 没有对外路由且只放行平台基础服务，egress 给出站路由、全放开（内网站点浏览走这里）。model-gateway 同样挂 egress，真实上游必须经它到达。
+浏览器只访问 hub 的端口；实例挂 `dsh-web-internal` + `egress` 两张网——两张网的出站流量均实施 **默认拒绝（Default Deny）**，仅放行环回、DNS、平台核心服务（`hub`、`platform`、`verdaccio`、`model-gateway`）、`DSH_SEED_SERVICES` 已注册业务服务以及 `/ops`「安全与出站白名单」显式登记的内网目标。model-gateway 同样挂 egress，真实上游必须经它到达。
 
 ## 地址形状
 
@@ -124,29 +129,22 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
 | `LITELLM_DB_PASSWORD` | 虚拟密钥落库的 postgres 密码；改成随机长串。特殊字符由网关入口转义，直接填原始密码即可 |
 | `LLM_UPSTREAM_BASE_URL` / `LLM_UPSTREAM_API_KEY` | 真实模型的 OpenAI 兼容地址和密钥，只进网关容器 |
 | `LLM_MODELS` | 模型池列表（JSON：`id`/`name`/`upstream`/`contextWindow`）。改动后 `docker compose up -d` 重启，**已在运行的实例需重新拉起**（用户再进时自动重拉）才看到新列表 |
-| `DSH_MODEL_TIERS` | 用户可见的模型档位（JSON：`id`/`name`/`default`/`contextWindow`），`default` 指向 `LLM_MODELS` 的池 id。实例只看到档位名，档位→池的映射在 `/ops` 模型页热改（存平台库 + litellm DB 部署，不重启网关） |
-| `DSH_SEED_SERVICES` | 场景服务接入注册表（JSON：name/url/token）：hub 据此生成代理、iptables 放行与实例内 `DSH_SERVICE_URLS`。内网服务（如内部 git）要进实例放行，就自登记成一条（或用场景 compose 片段） |
+| `DSH_MODEL_TIERS` | 员工侧唯一逻辑模型定义（JSON，默认收敛为单条 `dsh-default`「信通千问」），`default` 指向 `LLM_MODELS` 的主模型 id；主备模型映射在 `/ops`「唯一模型网关配置」页一键热切（存平台库 + litellm DB 部署，不重启网关） |
+| `DSH_BROWSER_IDLE_MS` | 受控无头 Chromium 闲置自动回收毫秒数（默认 `120000` 即 2 分钟） |
+| `DSH_SEED_SERVICES` | 场景服务接入注册表（JSON：name/url/token）：hub 据此生成代理、iptables 放行与实例内 `DSH_SERVICE_URLS`。内网服务（如内部 git）要进实例放行，也可在 `/ops`「安全与出站白名单」动态登记 |
 
 ## 模型链路
 
 用户实例里的 DSH 通过管理员补丁（实例启动时生成 `/tmp/dsh-admin.patch.yml`，
 经 `dsh web --patch` 叠加；不碰用户自己的 `$DSH_HOME/cordis.patch.yml`，
-主题/字号等设置跨重启保留）把 `intranet` 提供方指向模型网关并设为默认模型。密钥流向：
+主题/字号等设置跨重启保留）把 `intranet` 提供方指向模型网关，固定绑定唯一逻辑模型 `dsh-default`（「信通千问」），并对员工隐藏模型与思考开关。密钥流向：
 
 - hub 在拉起实例时向网关 `/key/generate` 签发一把该用户的虚拟密钥
   （存 `hub-data` 卷的 `llm-keys.json` 复用），注入实例环境 `DSH_MODEL_API_KEY`；
 - 实例拿虚拟密钥调网关；网关用部署配置里的真实密钥转发到上游；
 - 实例环境、补丁文件、智能体输出里都找不到真实密钥。
 
-用户没有填写密钥的入口；改模型列表改 `.env` 的 `LLM_MODELS` 后
-`docker compose up -d` 重启，运行中的实例在用户下次进入时自动重新拉起、看到新列表。
-
-**模型分档**：实例模型选择器里出现的是 `DSH_MODEL_TIERS` 定义的档位
-（如深思/标准/疾速），不是池模型原名。档位部署由 platform 经 litellm
-管理 API 落 DB（`STORE_MODEL_IN_DB`），不进网关 config 文件——每个
-档位始终只有一条部署，运营在 `/ops` 模型页改「档位→池」映射后
-delete+new 热切换，审计有记录；platform 启动时按
-平台库重放一次兜底。默认档位用部署 env `DSH_DEFAULT_MODEL` 指定。
+用户没有填写密钥的入口；运营管理员可在 `/ops`「唯一模型网关配置」页动态增删多上游池模型、配置主用与热备模型并执行一键主备热切换（同时由 platform 在 LiteLLM DB 自动同步兼容内部调用别名，保证平台与业务场景无感平滑切换）。
 
 ## 实例安全边界（A3）
 
@@ -163,11 +161,7 @@ delete+new 热切换，审计有记录；platform 启动时按
   - ABI 较旧（部分支持）：打出告警，工作区写限制仍然生效，其余
     能力按内核版本降级。Docker Desktop 的 VM 内核一般较新；
     部署到旧内核 Linux 前请确认 `landlock` ABI（实例日志有输出）。
-- **网络分段**：实例同时挂 internal 和 egress。egress 提供默认路由，
-  **出站全放开**——内网站点浏览和智能体联网工具都走这张网。internal
-  没有对外路由，iptables 只放行平台基础服务（hub/verdaccio/网关/
-  platform）+ 服务接入注册表里的场景服务，保住实例间隔离：平台库、其他用户的容器、
-  宿主网桥地址仍不可达。
+- **双网出站默认拒绝（Default Deny）**：实例同时挂 `internal` 和 `egress`，`start.sh` 在容器网络命名空间内通过 `iptables` 对双网出站默认 `REJECT`，仅放行环回、DNS、平台基础服务（`hub` / `verdaccio` / `model-gateway` / `platform`）、`DSH_SEED_SERVICES` 登记的场景服务以及 `/api/instance/egress-whitelist` 下发的白名单条目；平台数据库、其他用户的容器、宿主网桥与未登记外网/内网主机一律不可达。
 
 ## 日志
 
@@ -195,25 +189,16 @@ ISC 不替 DSH 建角色。真实 ISC 姿态下这里填**本人的 ISC 登录�
 ## 运营台（/ops）
 
 `/services/platform/ops`（浏览器经 hub 代理到达，实例直连时
-`/ops`），仅 platform-admin 可进。分区块：
+`/ops`），仅 `platform-admin` 可进，收敛为六大治理板块：
 
-- **集成状态**：platform-db / hub / model-gateway /
-  verdaccio / ISC 的可达性探测（+ 已接入场景服务动态出现），异常项查对应容器日志；
-- **实例监控**：在线实例列表 + 「停止实例」强制下线该用户
-  （走 hub `DELETE /users/{name}/servers/`，记 `instance_stop`）；
-- **用户管理**：台账 + 「设为管理员 / 撤销管理员」（platform-admin，
-  记 `permission_change`；撤销立即失去 /ops）；
-- **服务接入**：`platform_services` 表是场景服务的接入登记处。
-  场景在 `DSH_SEED_SERVICES` 自登记（底座不写死场景名）。注册发一次性令牌给服务容器 env；
-  hub 启动时拉注册表完成代理路由/访问 scope/服务角色接线，实例
-  启动时经 `DSH_SERVICE_URLS` 自动放行 internal 网——接新服务：
-  改表 → 服务容器带上令牌 → 重启 hub（记 `service_register/revoke`）；
-- **操作审计**：`action_log` 追加日志查询，管理员操作和用户操作
-  都在同一张表里（操作人即 actor）。
+1. **运行概览**：在线/闲置实例统计与「一键回收」，`platform-db` / `hub` / `model-gateway` / `verdaccio` / `ISC` 及已接入业务场景服务的实时健康墙；
+2. **用户与实例**：ISC 四级组织路径、岗位、角色与实例状态台账，支持「设为管理员 / 撤销管理员」（记 `permission_change`）与「停止实例」强制下线（记 `instance_stop`）；
+3. **能力目录与组织授权**：管理 `业务应用 / 数字员工 / 技能 / MCP` 四类能力包（支持 ISC 组织子树向下继承授权与版本平滑升级）、审批「我的工坊」上架申请单（通过后自动打包进 Verdaccio 并挂载目录）、巡检并一键封禁违规自建条目；
+4. **安全与出站白名单**：维护 `egress_whitelist`（`IP / CIDR / 域名:端口` + 说明），联动容器 `iptables`、受控无头浏览器与工坊远程 MCP 校验；
+5. **静态合规审计中心**：支持按 ISC 组织子树、人员、数字员工（`preset_id`）、工具类型与时间区间查询 `action_log` 会话轨迹，抽屉内对照回看受控无头浏览器红框高亮关键帧胶片（`audit_browser_frames`）并导出合规 CSV；
+6. **唯一模型网关配置**：维护多上游模型池，配置「信通千问」（`dsh-default`）主备映射、一键主备热切换与真发探测。
 
-预装只剩 `DSH_PLUGINS` 系统必须件五件套（`nav / market / browser-sidebar / entry-menu / default-model`，镜像层，见 [plugins.md](plugins.md)）；
-业务与可选能力一律走工具箱「目录 + 用户安装声明」（ADR 0001）；圈选式组织预装规则已随 F7 下线。命令和网址
-记在平台的追加日志里，不记对话原文、密码和表单内容。
+此外，`platform_services` 表继续承担业务场景后端（如督办）的服务注册职责（`DSH_SEED_SERVICES` 自登记 → Hub 代理路由与实例 `iptables` 自动放行）。预装系统必须件为 `DSH_PLUGINS` 六件套（`nav / library / market / browser-sidebar / entry-menu / default-model`，镜像层，见 [plugins.md](plugins.md)）。
 
 ## 离线部署与备份
 
@@ -285,31 +270,11 @@ OAuth2 三步 + 启动推种子 + 管理台增删（推送原报文），与真 
 `docs/specs/platform.md` 账号系统节），组织树为固定种子，正式名录
 以真 ISC 推送覆盖。
 
-## 管理员管账号
+## 管理员角色与实例数据隔离
 
-管理员登录后进 `/hub/authorize`（在 NativeAuthenticator 自带授权页上加了
-"新建用户"表单）。页面上能做的事：
+在标准 `DSH_IDP=isc` 形态下，人员开户、组织归属与停用全部以统一权限（ISC）名录推送为准：活跃人员推送入库即自动具备登录资格，ISC 侧停用或标删则立即吊销浏览器会话、轮换 `cookie_id` 并停止其运行容器（个人数据卷保留，恢复启用后原样可用）。
 
-- **新建账号**：填用户名和初始密码，账号立刻可用（系统不开放自助注册，
-  `/hub/signup` 返回 404，没建过号的人不能登录）。
-- **停用/启用**（Authorize/Unauthorize）：停用一个账号会**立刻**停掉它的
-  实例、让已登录的浏览器失效（轮换 cookie_id 并删掉全部 api_tokens）、
-  拒绝再登录；数据卷原样保留，重新启用后登录看到原来的数据。管理员的
-  授权不可翻转，防止把自己锁在门外。
-- **重置密码**（Change password）：改后旧密码失效。注意重置密码天然
-  等于能以该用户身份登录——这是密码重置的固有能力（管理员本来就
-  控制宿主机、数据卷和 hub 数据库，物理上总能看到全部数据）；
-  "看不到别人对话和文件"指的是**页面接口层面**（服务端 403/404），
-  不承诺挡住有主机权限的管理员。hub 访问日志记录每次改密请求（URI/用户名/IP，非独立审计条目）。
-
-管理员同时有自己的 DSH；管理账号用的是自建 `platform-admin` 角色而不是
-JupyterHub 内置 `admin` 角色——后者含 `access:servers`，能进任何人的
-实例。管理员看不到、也打不开其他用户的对话和文件（服务端返回 403/404）。
-启动时会撤销历史遗留的 admin 角色授予和 `users.admin` 标志位。
-
-注意：JupyterHub 自带的 `/hub/admin` 页面对 platform-admin 不可见
-（需要 `admin-ui` scope，刻意没给）；即使可见，那里 "Add Users"
-建的账号没有密码、登不进系统。建号请走 `/hub/authorize` 的表单。
+管理员同时拥有自己的个人 DSH 实例；平台管理权限采用自建 `platform-admin` 角色（在 `/ops`「用户与实例」中授予或撤销），**绝不使用** JupyterHub 内置 `admin` 角色（后者含 `access:servers`，会越权进入他人实例）。管理员在页面与接口层面看不到、也打不开其他员工的对话与个人文件（服务端返回 `403`/`404`）；Hub 启动时会自动清理任何历史遗留的内置 `admin` 标志位，JupyterHub 原生 `/hub/admin` 页面亦不对外开放。
 
 ## 平台后端（P1）
 
@@ -332,27 +297,17 @@ token 回查，不另存名单）。部门/角色这类**业务组织**归各场
 ## 平台工具通道（P3）
 
 平台在 `/mcp` 暴露一个 streamable-http JSON-RPC 端点，向智能体下发
-工具（当前一个：`whoami`，回实例令牌属主的用户名）。每个实例启动
+4 个平台原生工具：`whoami`（回实例令牌属主的用户名）、`library_search_chunks`（检索本人有权访问的企业资料库分块）、`library_read_document`（读取资料库文档全文与元数据）、`library_list_templates`（列出公司标准公文与 PPT 母版库）。每个实例启动
 时 `dsh-web-mcp` 插件（管理补丁挂载）用 `mcpManager.register()`
 登记该服务，鉴权头是实例自己的 `JUPYTERHUB_API_TOKEN`——平台回查
-hub 认定调用者，因此 `whoami` 在谁的实例里就答谁。工具在智能体侧
+hub 认定调用者，严格按该用户的资料库空间权限隔离检索范围。工具在智能体侧
 名为 `mcp__platform__<工具名>`；插件的 apply 会等 `mcpManager`
 报 `connected` 再放行启动（MCP 探测是异步的，不等的话 headless
-一发即跑时工具还没注册）。headless profile 不内置 `mcp-manager`，
-`start.sh` 给它单独生成 `/tmp/dsh-headless.patch.yml` 补挂（web
-profile 自带，再 insert 会报重复 id）。注册走 `register()` 而非
-`Config.servers`；用户写进任何更低层的 `servers` 条目
-都在解析时被 admin `--patch` 的 `servers: {}` 整体遮蔽，
-进不了生效配置——通道归部署管。
+一发即跑时工具还没注册）。headless profile 不内置 `mcp-manager`，`start.sh` 给它单独生成 `/tmp/dsh-headless.patch.yml` 补挂（web profile 自带，再 insert 会报重复 id）并在 headless 补丁中固定 `servers: {}`。在 web 实例中，平台与能力目录/个人工坊的 MCP 服务统一通过 `mcpManager.register()` 动态受控挂载（员工在「我的工坊」登记的自定义远程 Streamable-HTTP MCP 须先通过平台出站白名单校验，再由 `dsh-web-market/host.js` 秒级热注册）。
 
-往通道里加平台工具：在 `deploy/platform/app/main.py` 的
+往平台通道里新增工具：在 `deploy/platform/app/main.py`（或 `library.py`）的
 `_MCP_TOOLS` 里加工具声明（名字/描述/参数 JSON Schema），并在
-`mcp()` 的 `tools/call` 分支里加实现。注意 MCP 客户端只在连接时
-`tools/list`（服务端声明 `tools.listChanged: false`），所以新
-工具要实例重连/重启后才会出现在工具列表里；用户侧的
-`mcp-manager.config.servers` 被 admin `--patch` 在最高配置层钉成
-`{}`（Settings 拒写被更高层覆盖的键、用户层 patch 条目解析时
-被遮蔽），用户自己加不了 MCP 服务。
+`mcp()` 的 `tools/call` 分支里加实现。
 
 ## 空闲回收
 
@@ -372,11 +327,7 @@ profile 自带，再 insert 会报重复 id）。注册走 `register()` 而非
 - `DSH_IDLE_TIMEOUT` 必须大于 `DSH_ACTIVITY_INTERVAL`（活动采样
   间隔，默认 300s），否则 hub 启动直接报错——回收判断用的是采样
   到的 last_activity，不比间隔大会误收活跃实例。
-- **浏览器画面栈另有一层回收**：Chrome+Xvfb+noVNC 按需拉起后，
-  所有连接（noVNC 画面、CDP）断开超过 `DSH_BROWSER_IDLE_MS`
-  （默认 900000=15min，0=不回收）由 `browser-gate` 停掉；playwright-mcp
-  常驻不在此列，下次浏览器调用经 gate 自动重拉。这层回收在实例内部，
-  与实例级 `DSH_IDLE_TIMEOUT` 独立。
+- **受控无头浏览器独立 2 分钟回收**：`--headless=new` Chromium 仅在智能体调用网页自动化工具时按需拉起（历史 `Xvfb` / `noVNC` 桌面栈已退役），闲置超过 `DSH_BROWSER_IDLE_MS`（默认 `120000` 即 2 分钟，`0` = 不回收）由 `browser-gate` 自动销毁回收内存；下次调用自动毫秒级重拉。这层回收在实例内部，与实例级 `DSH_IDLE_TIMEOUT` 独立。
 
 ## 实例停了页面自己恢复
 
@@ -401,9 +352,9 @@ profile 自带，再 insert 会报重复 id）。注册走 `register()` 而非
 ## 预装系统必须件
 
 预装集合由 `.env` 的 `DSH_PLUGINS` 名单决定（空格分隔的目录名，
-默认是平台骨架 5 件系统必须件，显式置空表示不预装）；名单里的
+默认是平台骨架 6 件系统必须件：`dsh-web-nav`、`dsh-web-library`、`dsh-web-market`、`dsh-web-browser-sidebar`、`dsh-web-entry-menu`、`dsh-web-default-model`，显式置空表示不预装）；名单里的
 每项是镜像 `/opt/dsh-plugins/` 下的插件目录，由 `start.sh` 在每个
 用户实例启动时 `dsh plugin add` 进该实例的 profile（安装记录与
-卸载逻辑见 [plugins.md](plugins.md)）。底座镜像**不含任何业务场景预装件**（`dsh-web-sample` 仅作仓库内开发模板不预装）。场景（如督办）自带插件与后端服务，
-部署时服务经场景 `compose.yml` 挂起并在 `DSH_SEED_SERVICES` 自登记，插件/技能/MCP 经运营台工具箱上架进目录后由用户声明装载（headless MCP 补位文件放入构建上下文）——
+业务应用自动挂载逻辑见 [plugins.md](plugins.md)）。底座镜像**不含任何业务场景预装件**（`dsh-web-sample` 仅作仓库内开发模板不预装）。业务应用（如督办）自带插件与后端服务，
+部署时服务经场景 `compose.yml` 挂起并在 `DSH_SEED_SERVICES` 自登记，`.tgz` 包经 `/ops`「能力目录与组织授权」上架并绑定 ISC 组织树后，由 `fulfill-plugins.sh` 为授权员工自动装入左侧栏——
 见各场景仓库 README（督办：`dsh-supervision`）。

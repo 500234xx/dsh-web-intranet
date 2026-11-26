@@ -13,6 +13,7 @@ deploy/instance/plugins/*
 !deploy/instance/plugins/dsh-web-browser-sidebar/
 !deploy/instance/plugins/dsh-web-default-model/
 !deploy/instance/plugins/dsh-web-entry-menu/
+!deploy/instance/plugins/dsh-web-library/
 !deploy/instance/plugins/dsh-web-market/
 !deploy/instance/plugins/dsh-web-nav/
 !deploy/instance/plugins/dsh-web-sample/

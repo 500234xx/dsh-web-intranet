@@ -29,10 +29,34 @@ def test_empty_registry_is_a_valid_empty_index():
     assert index == {
         "format": 1,
         "title": "内网工具箱",
-        "description": "内网工具箱可选安装的插件、技能与 MCP 服务",
-        "kinds": ["plugin", "skill", "mcp"],
+        "description": "内网能力广场可选启用的数字员工、技能与 MCP 服务",
+        "kinds": ["preset", "skill", "mcp", "plugin"],
         "plugins": [],
     }
+
+
+def test_preset_manifest_rides_through():
+    index = build_market_index(
+        [{
+            "name": "@workshop/preset-alice-weekly",
+            "versions": {
+                "1.0.0": {
+                    "description": "周报合规专员",
+                    "dsh": {
+                        "kind": "preset",
+                        "title": "周报专员",
+                        "preset": {"presetId": "shared-weekly", "playwright": False},
+                    },
+                },
+            },
+            "time": {"1.0.0": "2026-11-26T00:00:00Z"},
+        }],
+        "http://verdaccio:4873",
+    )
+    assert len(index["plugins"]) == 1
+    p = index["plugins"][0]
+    assert p["kind"] == "preset"
+    assert p["preset"]["presetId"] == "shared-weekly"
 
 
 def test_package_display_title_comes_from_the_plugin():

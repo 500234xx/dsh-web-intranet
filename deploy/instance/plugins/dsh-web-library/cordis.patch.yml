@@ -1,0 +1,4 @@
+# 插件自身的挂载补丁：将 dsh-web-library 宿主侧插入插件树根部
+- insert:
+    - id: dsh-web-library
+      name: ./host.js

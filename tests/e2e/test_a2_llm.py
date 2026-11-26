@@ -124,10 +124,9 @@ def test_models_listed_in_dsh_settings():
     resp = dsh_api(s, ADMIN)
     assert resp.status_code == 200
     text = resp.text
-    # 分档模型列表（O3 起）：实例展示三档，档位默认模型由网关侧
-    # 映射到真实上游（intranet-chat 是 e2e 栈的档位默认值）
-    for tier in ("dsh-deep", "dsh-std", "dsh-fast"):
-        assert tier in text, f"模型列表里没有档位 {tier}: {text[:500]}"
+    # 唯一逻辑模型收敛（Platform 2.0）：员工实例仅下发单一逻辑模型 dsh-default（信通千问），
+    # 底层模型映射与主备切换由运营后台在网关侧统一管控
+    assert "dsh-default" in text, f"模型列表里没有唯一逻辑模型 dsh-default: {text[:500]}"
 
 
 def test_two_users_different_keys_at_upstream():

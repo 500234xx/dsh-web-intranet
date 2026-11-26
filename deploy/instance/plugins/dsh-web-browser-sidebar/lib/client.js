@@ -1,143 +1,358 @@
-// 右侧栏浏览器页签：一对一顶替上游 ui-sidebar-browser。
-// fork 自 @deepseek-ai/dsh-client-ui-sidebar-browser（随 dsh 0.2.2-rc.2
-// 发行版内的实现），上游升级时对照该包再同步。
-// 行为差异（即原 patch-sidebar-browser.py 的改动）：地址栏的目标网址
-// 不直接进 iframe，统一包进实例内 Chromium 的 browser/view.html —
-// 用户看到的是「实例里那个浏览器」的画面，不是另开一个内嵌站点。
+// 右侧栏只读「自动化执行实况」面板：一对一顶替上游 ui-sidebar-browser。
+// 严守 docs/specs/platform.md 与 ADR 0003：
+// - 彻底移除自由地址栏与远程桌面交互 iframe（noVNC 已退役），杜绝人机抢占焦点与绕过审计；
+// - 实时轮询受控无头 Playwright 的执行步骤与红框高亮关键帧截图，支持按步回看与大图检视。
 window.__ModuleLoader__.load({
     id: 'dsh-web-browser-sidebar',
     factory: (require) => {
         var module = { exports: {} };
         var exports = module.exports;
         const React = require('react');
-        const { jsx, jsxs } = require('react/jsx-runtime');
+        const { jsx, jsxs, Fragment } = require('react/jsx-runtime');
         const P = require('@deepseek-ai/dsh-client-ui-primitives');
         const { defineStore } = require('@deepseek-ai/dsh-client-store');
 
         const NS = 'dsh-web-browser-sidebar';
         const BROWSER_ID = 'dsh-web-browser-sidebar';
+        const PBASE = '/services/platform';
 
-        // 每个页签一条地址状态（session 作用域 + persist，槽位框架经
-        // store.create(scopeKey) 实例化——形状必须是 EngineStoreHandle，
-        // 不是一个已实例化的 store，否则 resolveStore 直接抛错）
         const store = defineStore({
-            init: () => ({ byTab: {} }),
-            persist: 'dsh.web-browser-sidebar.v1',
+            init: () => ({ selectedStep: null }),
             actions: {
-                navigate: (draft, tabId, url) => {
-                    draft.byTab[tabId] = { url };
+                selectStep: (draft, stepNo) => {
+                    draft.selectedStep = stepNo;
                 },
             },
         });
 
-        const userPrefix = () => {
-            const m = location.pathname.match(/^(\/user\/[^/]+\/)/);
-            return m ? m[1] : '/';
-        };
-        // 目标网址 → 实例 Chromium 画面页；空/非 http(s) 原样放行
-        const viewUrl = (u) => {
-            if (!u || !/^https?:\/\//i.test(u)) return 'about:blank';
-            return location.origin + userPrefix() +
-                'browser/view.html?url=' + encodeURIComponent(u);
-        };
-        const navigate = (actions, tabId, raw) => {
-            let u = String(raw || '').trim();
-            if (!u) return;
-            if (!/^[a-z]+:\/\//i.test(u)) u = 'http://' + u;
-            actions.navigate(tabId, u);
-        };
+        function frameSrc(step) {
+            if (!step) return '';
+            if (step.local_file) {
+                return `api/dsh-web-browser/frame?file=${encodeURIComponent(step.local_file)}`;
+            }
+            if (step.frame_id) {
+                return `${PBASE}/api/me/browser-frames/${step.frame_id}.png`;
+            }
+            return '';
+        }
 
-        function BrowserBody({ useStore, useTabInfo, actions }) {
-            const { tab } = useTabInfo();
-            const storedUrl = useStore((s) => s.byTab[tab.id]?.url || '');
-            const paramUrl =
-                (tab &&
-                    tab.navigation &&
-                    tab.navigation.params &&
-                    tab.navigation.params.url) ||
-                (tab && tab.params && tab.params.url) ||
-                '';
-            const url = storedUrl || paramUrl;
+        function LiveExecutionBody({ sessionId, useStore, actions }) {
+            const selectedStep = useStore((s) => s.selectedStep);
+            const [live, setLive] = React.useState({
+                chromiumRunning: false,
+                steps: [],
+                loading: true,
+            });
+            const [zoomSrc, setZoomSrc] = React.useState('');
+
+            const fetchLive = React.useCallback(async () => {
+                try {
+                    const q = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
+                    const r = await fetch(`api/dsh-web-browser/live${q}`, {
+                        credentials: 'same-origin',
+                    });
+                    if (r.ok) {
+                        const data = await r.json();
+                        setLive({
+                            chromiumRunning: !!data.chromiumRunning,
+                            steps: Array.isArray(data.steps) ? data.steps : [],
+                            loading: false,
+                        });
+                        return;
+                    }
+                } catch {}
+                setLive((prev) => ({ ...prev, loading: false }));
+            }, [sessionId]);
 
             React.useEffect(() => {
-                if (!storedUrl && paramUrl) {
-                    navigate(actions, tab.id, paramUrl);
+                if (sessionId) {
+                    fetch('api/dsh-web-browser/active-session', {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: { 'content-type': 'application/json' },
+                        body: JSON.stringify({ sessionId }),
+                    }).catch(() => {});
                 }
-            }, [actions, tab.id, storedUrl, paramUrl]);
+                fetchLive();
+                const timer = setInterval(fetchLive, 2500);
+                return () => clearInterval(timer);
+            }, [sessionId, fetchLive]);
+
+            const steps = live.steps;
+            const current =
+                (selectedStep != null && steps.find((s) => s.step === selectedStep)) ||
+                (steps.length ? steps[steps.length - 1] : null);
+            const curImg = frameSrc(current);
 
             return jsxs('div', {
+                'data-testid': 'controlled-browser-live-panel',
                 style: {
                     display: 'flex',
                     flexDirection: 'column',
                     height: '100%',
                     background: 'var(--dsw-alias-bg-base, #FFFFFF)',
                     color: 'var(--dsw-alias-label-primary, #182220)',
+                    fontSize: 13,
                 },
                 children: [
-                    jsxs('form', {
+                    // 顶部只读状态栏（零自由地址栏）
+                    jsxs('div', {
                         style: {
                             display: 'flex',
-                            gap: 6,
-                            padding: '8px 10px',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 8,
+                            padding: '9px 12px',
                             background: 'var(--dsw-alias-bg-layer-1, #F7F8FA)',
-                            borderBottom:
-                                '0.5px solid var(--dsw-alias-border-l3, #E6ECEA)',
-                        },
-                        onSubmit: (e) => {
-                            e.preventDefault();
-                            navigate(
-                                actions,
-                                tab.id,
-                                e.target.elements.addr.value,
-                            );
+                            borderBottom: '1px solid var(--dsw-alias-border-l3, #E6ECEA)',
                         },
                         children: [
-                            jsx('input', {
-                                name: 'addr',
-                                key: url,
-                                defaultValue: url,
-                                placeholder: '输入内网地址，如 http://…',
-                                style: {
-                                    flex: 1,
-                                    height: 30,
-                                    padding: '0 10px',
-                                    borderRadius: 7,
-                                    border: '1px solid var(--dsw-alias-border-l2, #D5DFDC)',
-                                    background:
-                                        'var(--dsw-alias-bg-layer-2, #FFFFFF)',
-                                    fontSize: 12.5,
-                                    color: 'var(--dsw-alias-label-primary, #182220)',
-                                    outline: 'none',
-                                },
+                            jsxs('div', {
+                                style: { display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 },
+                                children: [
+                                    jsx('span', {
+                                        style: {
+                                            width: 8,
+                                            height: 8,
+                                            borderRadius: '50%',
+                                            background: live.chromiumRunning ? '#006B5B' : '#94A3A0',
+                                            flexShrink: 0,
+                                        },
+                                    }),
+                                    jsx('span', {
+                                        style: { fontWeight: 600, fontSize: 12.5 },
+                                        children: live.chromiumRunning
+                                            ? '受控无头引擎运行中'
+                                            : '无头引擎已休眠（按需唤醒 · 闲置 2 分钟回收）',
+                                    }),
+                                ],
                             }),
                             jsx('button', {
-                                type: 'submit',
+                                type: 'button',
+                                onClick: fetchLive,
                                 style: {
-                                    height: 30,
-                                    padding: '0 13px',
-                                    borderRadius: 7,
-                                    border: '1px solid var(--sgcc-green, #006B5B)',
-                                    background: 'var(--sgcc-green, #006B5B)',
-                                    color: '#fff',
+                                    height: 26,
+                                    padding: '0 10px',
+                                    borderRadius: 6,
+                                    border: '1px solid var(--dsw-alias-border-l2, #D5DFDC)',
+                                    background: 'var(--dsw-alias-bg-layer-2, #FFFFFF)',
+                                    color: 'var(--dsw-alias-label-secondary, #4A5956)',
+                                    fontSize: 12,
                                     cursor: 'pointer',
-                                    fontSize: 12.5,
-                                    fontWeight: 500,
                                     flexShrink: 0,
                                 },
-                                children: '前往',
+                                children: '刷新',
                             }),
                         ],
                     }),
-                    url
-                        ? jsx('iframe', {
-                              src: viewUrl(url),
-                              style: {
-                                  flex: 1,
-                                  border: 'none',
-                                  background:
-                                      'var(--dsw-alias-bg-base, #FFFFFF)',
-                              },
-                              title: 'browser',
+
+                    // 主视窗：当前步骤红框高亮截图或空态说明
+                    current
+                        ? jsxs(Fragment, {
+                              children: [
+                                  jsxs('div', {
+                                      style: {
+                                          padding: '10px 12px',
+                                          borderBottom: '1px solid var(--dsw-alias-border-l3, #E6ECEA)',
+                                          background: 'var(--dsw-alias-bg-layer-2, #FFFFFF)',
+                                      },
+                                      children: [
+                                          jsxs('div', {
+                                              style: {
+                                                  display: 'flex',
+                                                  alignItems: 'center',
+                                                  gap: 6,
+                                                  flexWrap: 'wrap',
+                                                  marginBottom: 4,
+                                              },
+                                              children: [
+                                                  jsx('span', {
+                                                      style: {
+                                                          fontSize: 11,
+                                                          fontWeight: 700,
+                                                          padding: '1px 7px',
+                                                          borderRadius: 4,
+                                                          background: current.blocked
+                                                              ? 'rgba(220,38,38,0.12)'
+                                                              : 'rgba(0,107,91,0.10)',
+                                                          color: current.blocked ? '#DC2626' : '#006B5B',
+                                                      },
+                                                      children: `步骤 #${current.step}`,
+                                                  }),
+                                                  current.autofilled &&
+                                                      jsx('span', {
+                                                          style: {
+                                                              fontSize: 11,
+                                                              fontWeight: 600,
+                                                              padding: '1px 7px',
+                                                              borderRadius: 4,
+                                                              background: 'rgba(0,107,91,0.14)',
+                                                              color: '#006B5B',
+                                                          },
+                                                          children: 'ISC 保险箱隔离代填',
+                                                      }),
+                                                  current.blocked &&
+                                                      jsx('span', {
+                                                          style: {
+                                                              fontSize: 11,
+                                                              fontWeight: 600,
+                                                              padding: '1px 7px',
+                                                              borderRadius: 4,
+                                                              background: 'rgba(220,38,38,0.12)',
+                                                              color: '#DC2626',
+                                                          },
+                                                          children: '白名单拦截',
+                                                      }),
+                                                  jsx('span', {
+                                                      style: {
+                                                          fontSize: 12.5,
+                                                          fontWeight: 600,
+                                                          color: 'var(--dsw-alias-label-primary, #111B19)',
+                                                      },
+                                                      children: current.step_summary || current.action_type,
+                                                  }),
+                                              ],
+                                          }),
+                                          current.target_url &&
+                                              jsx('div', {
+                                                  style: {
+                                                      fontSize: 11.5,
+                                                      fontFamily: 'ui-monospace, SFMono-Regular, monospace',
+                                                      color: 'var(--dsw-alias-label-tertiary, #64726F)',
+                                                      overflow: 'hidden',
+                                                      textOverflow: 'ellipsis',
+                                                      whiteSpace: 'nowrap',
+                                                  },
+                                                  title: current.target_url,
+                                                  children: current.target_url,
+                                              }),
+                                      ],
+                                  }),
+                                  jsx('div', {
+                                      style: {
+                                          padding: 12,
+                                          background: '#111B19',
+                                          display: 'flex',
+                                          alignItems: 'center',
+                                          justifyContent: 'center',
+                                          minHeight: 200,
+                                          maxHeight: '52%',
+                                          overflow: 'hidden',
+                                      },
+                                      children: curImg
+                                          ? jsx('img', {
+                                                src: curImg,
+                                                alt: current.step_summary || '执行关键帧',
+                                                onClick: () => setZoomSrc(curImg),
+                                                style: {
+                                                    maxWidth: '100%',
+                                                    maxHeight: '100%',
+                                                    objectFit: 'contain',
+                                                    borderRadius: 6,
+                                                    border: '1px solid rgba(255,255,255,0.14)',
+                                                    cursor: 'zoom-in',
+                                                },
+                                            })
+                                          : jsx('div', {
+                                                style: {
+                                                    color: '#CBD5D2',
+                                                    fontSize: 12.5,
+                                                    textAlign: 'center',
+                                                    padding: 20,
+                                                },
+                                                children: current.blocked
+                                                    ? current.step_summary
+                                                    : '该步骤无截图画面',
+                                            }),
+                                  }),
+                                  // 步骤时间轴列表
+                                  jsxs('div', {
+                                      style: {
+                                          flex: 1,
+                                          overflowY: 'auto',
+                                          padding: '8px 10px 14px',
+                                      },
+                                      children: [
+                                          jsx('div', {
+                                              style: {
+                                                  fontSize: 11.5,
+                                                  fontWeight: 600,
+                                                  color: 'var(--dsw-alias-label-tertiary, #64726F)',
+                                                  padding: '2px 4px 6px',
+                                              },
+                                              children: `执行关键帧时间轴（共 ${steps.length} 步 · 只读审计留痕）`,
+                                          }),
+                                          steps
+                                              .slice()
+                                              .reverse()
+                                              .map((st) => {
+                                                  const isSel = current && current.step === st.step;
+                                                  return jsxs(
+                                                      'div',
+                                                      {
+                                                          onClick: () => actions.selectStep(st.step),
+                                                          style: {
+                                                              display: 'flex',
+                                                              alignItems: 'center',
+                                                              justifyContent: 'space-between',
+                                                              gap: 8,
+                                                              padding: '7px 9px',
+                                                              marginBottom: 4,
+                                                              borderRadius: 7,
+                                                              cursor: 'pointer',
+                                                              background: isSel
+                                                                  ? 'rgba(0, 107, 91, 0.09)'
+                                                                  : 'transparent',
+                                                              border: isSel
+                                                                  ? '1px solid rgba(0, 107, 91, 0.28)'
+                                                                  : '1px solid transparent',
+                                                          },
+                                                          children: [
+                                                              jsxs('div', {
+                                                                  style: { minWidth: 0, flex: 1 },
+                                                                  children: [
+                                                                      jsx('div', {
+                                                                          style: {
+                                                                              fontSize: 12.5,
+                                                                              fontWeight: isSel ? 600 : 500,
+                                                                              color: st.blocked
+                                                                                  ? '#DC2626'
+                                                                                  : 'var(--dsw-alias-label-primary, #182220)',
+                                                                              overflow: 'hidden',
+                                                                              textOverflow: 'ellipsis',
+                                                                              whiteSpace: 'nowrap',
+                                                                          },
+                                                                          children: `#${st.step} ${st.step_summary || st.action_type}`,
+                                                                      }),
+                                                                      st.target_url &&
+                                                                          jsx('div', {
+                                                                              style: {
+                                                                                  fontSize: 11,
+                                                                                  color: 'var(--dsw-alias-label-tertiary, #788783)',
+                                                                                  overflow: 'hidden',
+                                                                                  textOverflow: 'ellipsis',
+                                                                                  whiteSpace: 'nowrap',
+                                                                              },
+                                                                              children: st.target_url,
+                                                                          }),
+                                                                  ],
+                                                              }),
+                                                              jsx('span', {
+                                                                  style: {
+                                                                      fontSize: 11,
+                                                                      color: 'var(--dsw-alias-label-tertiary, #788783)',
+                                                                      flexShrink: 0,
+                                                                  },
+                                                                  children: (st.created_at || '').slice(11, 19),
+                                                              }),
+                                                          ],
+                                                      },
+                                                      st.step,
+                                                  );
+                                              }),
+                                      ],
+                                  }),
+                              ],
                           })
                         : jsxs('div', {
                               style: {
@@ -154,41 +369,50 @@ window.__ModuleLoader__.load({
                               children: [
                                   jsx('div', {
                                       style: {
-                                          fontSize: 13.5,
-                                          fontWeight: 500,
+                                          fontSize: 14,
+                                          fontWeight: 600,
                                           color: 'var(--dsw-alias-label-secondary, #3F4E4B)',
                                       },
-                                      children: '实例内共享浏览器',
+                                      children: '只读自动化执行实况',
                                   }),
                                   jsx('div', {
-                                      style: {
-                                          fontSize: 12,
-                                          lineHeight: '18px',
-                                          maxWidth: 260,
-                                      },
+                                      style: { fontSize: 12.5, lineHeight: '19px', maxWidth: 280 },
                                       children:
-                                          '在上方地址栏输入内网网址前往浏览，可与智能体共享同一浏览器画面协同操作。',
+                                          '当数字员工调用受控网页自动化工具访问白名单内网系统时，此处实时展示每一步动作说明与红框高亮关键帧截图，并同步归档合规审计库。',
                                   }),
                               ],
                           }),
+
+                    zoomSrc &&
+                        jsx('div', {
+                            onClick: () => setZoomSrc(''),
+                            style: {
+                                position: 'fixed',
+                                inset: 0,
+                                zIndex: 99999,
+                                background: 'rgba(0,0,0,0.76)',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                padding: 24,
+                                cursor: 'zoom-out',
+                            },
+                            children: jsx('img', {
+                                src: zoomSrc,
+                                alt: '高清执行关键帧',
+                                style: {
+                                    maxWidth: '94vw',
+                                    maxHeight: '90vh',
+                                    borderRadius: 8,
+                                    boxShadow: '0 16px 48px rgba(0,0,0,0.45)',
+                                },
+                            }),
+                        }),
                 ],
             });
         }
 
-        function BrowserTitle({ useStore, useTabInfo }) {
-            const { tab } = useTabInfo();
-            const storedUrl = useStore((s) => s.byTab[tab.id]?.url || '');
-            const url =
-                storedUrl ||
-                (tab &&
-                    tab.navigation &&
-                    tab.navigation.params &&
-                    tab.navigation.params.url) ||
-                '';
-            let host = '';
-            try {
-                host = url ? new URL(url).host : '';
-            } catch {}
+        function LiveTitle() {
             return jsx('span', {
                 style: {
                     overflow: 'hidden',
@@ -196,68 +420,59 @@ window.__ModuleLoader__.load({
                     whiteSpace: 'nowrap',
                     fontSize: 12,
                 },
-                children: host || '浏览器',
+                children: '自动化执行实况',
             });
         }
 
-        exports.inject =
-            ['slots', 'locale', 'sidebarRight', 'sidebarRightTabs'];
+        exports.inject = ['slots', 'locale', 'sidebarRight', 'sidebarRightTabs'];
         exports.apply = (ctx) => {
             const t = ctx.locale.bind(NS);
             ctx.locale.register(NS, {
                 zh: {
-                    'type.label': '浏览器',
-                    'guide.title': '新建浏览器页签',
-                    'guide.description': '在实例浏览器里打开一个网址',
-                    'shortcut.noSession': '当前没有可放置页签的区域',
+                    'type.label': '自动化执行实况',
+                    'guide.title': '打开自动化执行实况',
+                    'guide.description': '查看受控无头浏览器逐帧红框高亮截图与步骤留痕',
+                    'shortcut.noSession': '当前没有可打开实况面板的会话区',
                 },
                 en: {
-                    'type.label': 'Browser',
-                    'guide.title': 'New browser tab',
-                    'guide.description': 'Open a URL in the instance browser',
-                    'shortcut.noSession': 'No pane available for a tab',
+                    'type.label': 'Automation Live',
+                    'guide.title': 'Open Automation Live',
+                    'guide.description': 'Inspect controlled headless browser step keyframes',
+                    'shortcut.noSession': 'No session pane available',
                 },
             });
-            ctx.inject(['shortcuts'], (scope) => {
-                scope.effect(() => scope.shortcuts.register({
-                    id: 'browser.new',
-                    label: () => t('guide.title'),
-                    aliases: ['browser', 'new browser tab'],
-                    defaults: {
-                        'web:macos': { code: 'KeyT',
-                                       modifiers: ['primary', 'alt'] },
-                        'web:windows': { code: 'KeyT',
-                                         modifiers: ['primary', 'alt'] },
-                    },
-                    regions: ['page', 'editable', 'terminal'], modals: [],
-                    resolve: ({ target: element }) => {
-                        const target =
-                            ctx.sidebarRight.commandTarget(element);
-                        if (target === undefined) return {
-                            status: 'blocked',
-                            reason: t('shortcut.noSession'),
-                        };
-                        return {
-                            status: 'handled',
-                            run: () => ctx.sidebarRight
-                                .openTabFromTarget('browser', target),
-                        };
-                    },
-                }), 'dsh-web-browser-sidebar: shortcut');
-            });
-            ctx.effect(() => ctx.sidebarRightTabs.register({
-                id: BROWSER_ID,
-                kind: 'browser',
-                multiple: true,
-                priority: 'builtin',
-                title: () => t('type.label'),
-                guide: [{
-                    id: 'new', commandId: 'browser.new', order: 30,
-                    title: () => t('guide.title'),
-                    description: () => t('guide.description'),
-                    icon: P.GuideArtworkBrowser,
-                }],
-            }), 'dsh-web-browser-sidebar: type');
+
+            if (typeof window !== 'undefined') {
+                window.__dshOpenBrowserLive = (el) => {
+                    try {
+                        const target = ctx.sidebarRight.commandTarget(el || document.body);
+                        if (target !== undefined) {
+                            ctx.sidebarRight.openTabFromTarget('browser', target);
+                        }
+                    } catch {}
+                };
+            }
+
+            ctx.effect(
+                () =>
+                    ctx.sidebarRightTabs.register({
+                        id: BROWSER_ID,
+                        kind: 'browser',
+                        multiple: false,
+                        priority: 'builtin',
+                        title: () => t('type.label'),
+                        guide: [
+                            {
+                                id: 'new',
+                                order: 30,
+                                title: () => t('guide.title'),
+                                description: () => t('guide.description'),
+                                icon: P.GuideArtworkBrowser,
+                            },
+                        ],
+                    }),
+                'dsh-web-browser-sidebar: type',
+            );
             ctx.slots.inject('sidebar.right.pane.tab', () =>
                 ctx.slots.register(
                     {
@@ -267,14 +482,20 @@ window.__ModuleLoader__.load({
                         store,
                         inject: (sessionId) => ({ sessionId }),
                     },
-                    BrowserBody,
-                ));
+                    LiveExecutionBody,
+                ),
+            );
             ctx.slots.inject('sidebar.right.pane.tab.title', () =>
                 ctx.slots.register(
-                    { name: 'sidebar.right.pane.tab.title',
-                      key: BROWSER_ID, locale: NS, store },
-                    BrowserTitle,
-                ));
+                    {
+                        name: 'sidebar.right.pane.tab.title',
+                        key: BROWSER_ID,
+                        locale: NS,
+                        store,
+                    },
+                    LiveTitle,
+                ),
+            );
         };
         return module.exports;
     },

@@ -57,7 +57,6 @@ def test_patch_keeps_local_capabilities_and_drops_branding(tmp_path):
         assert kept_off in disabled
     for restored in (
         "schedule",
-        "ui-schedule",
         "message-feedback",
         "web-fetch-http",
         # remote.* 服务桥：禁了 web 客户端整条起不来，必须保留
@@ -79,6 +78,11 @@ def test_patch_keeps_local_capabilities_and_drops_branding(tmp_path):
         "ui-settings-plugins",
         "ui-settings-plugin-inventory",
         "ui-agent-preset",
+        "preset-ptc",
+        "preset-minimal",
+        "preset-cordis",
+        "ui-schedule",
+        "ui-model-selection",
         "ui-permission",
         "ui-settings-session-log",
         "ui-sidebar-browser",
@@ -88,6 +92,8 @@ def test_patch_keeps_local_capabilities_and_drops_branding(tmp_path):
         "ui-brand-official",
     ):
         assert replaced in disabled, replaced
+    # 严禁在 admin-patch 中覆盖 preset-standard 的 config（否则会抹掉上游 id: "standard" 与完整 plugins 工具树）
+    assert all(item.get("id") != "preset-standard" for item in patch)
     # 配置镜像服务 ui-settings 保持开启，供通用设置内外观/语言/字号/快捷键读写
     assert "ui-settings" not in disabled
     # 产品名插件在配置中心化后回归：读平台下发的 product_name

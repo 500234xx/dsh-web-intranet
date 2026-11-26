@@ -18,6 +18,7 @@ const token = process.env.JUPYTERHUB_API_TOKEN || ''
 
 const seen = new Map()
 const sessionIds = new Map()
+const sessionPresets = new Map()
 // 跨轮询切片缓存尚未收到 tool/result 的调用，保证入参与输出合并成同一条完整轨迹记录
 const pendingCalls = new Map()
 const sessionCtx = new Map()
@@ -33,6 +34,9 @@ function loadCursor() {
             for (const [k, v] of Object.entries(raw.sessions || {})) {
                 if (typeof v === 'string' && v) sessionIds.set(k, v)
             }
+            for (const [k, v] of Object.entries(raw.presets || {})) {
+                if (typeof v === 'string' && v) sessionPresets.set(k, v)
+            }
         }
     } catch {}
 }
@@ -43,10 +47,12 @@ function saveCursor() {
         for (const [k, v] of seen.entries()) files[k] = v
         const sessions = {}
         for (const [k, v] of sessionIds.entries()) sessions[k] = v
+        const presets = {}
+        for (const [k, v] of sessionPresets.entries()) presets[k] = v
         const dir = path.dirname(cursorFile)
         if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
         const tmp = `${cursorFile}.tmp`
-        fs.writeFileSync(tmp, JSON.stringify({ version: 2, files, sessions }), 'utf8')
+        fs.writeFileSync(tmp, JSON.stringify({ version: 3, files, sessions, presets }), 'utf8')
         fs.renameSync(tmp, cursorFile)
     } catch {}
 }
@@ -232,6 +238,7 @@ function getSessionState(sid) {
         st = {
             currentTurn: 1,
             latestModel: '',
+            presetId: sessionPresets.get(sid) || 'standard',
             turnStartTs: new Map(),
             stepStartTs: new Map(),
             turnModel: new Map(),
@@ -271,6 +278,10 @@ export function collectBatch(lines, file) {
             sid = obj.id
             sessionIds.set(file, sid)
             st = getSessionState(sid)
+            if (typeof obj.agentPreset === 'string' && obj.agentPreset.trim()) {
+                st.presetId = obj.agentPreset.trim()
+                sessionPresets.set(sid, st.presetId)
+            }
             continue
         }
 
@@ -278,6 +289,21 @@ export function collectBatch(lines, file) {
             const data = obj.data || {}
             const ts = typeof obj.time === 'number' ? obj.time : 0
             const atStr = isoAt(ts)
+
+            if (obj.type === 'agent-preset/selected') {
+                const pid = String(data.agentPreset || data.presetId || data.id || data.preset || 'standard').trim() || 'standard'
+                st.presetId = pid
+                sessionPresets.set(sid, pid)
+                out.push({
+                    action: 'preset_select',
+                    target: pid,
+                    session_id: sid,
+                    preset_id: pid,
+                    at: atStr,
+                    detail: { preset_id: pid },
+                })
+                continue
+            }
 
             if (obj.type === 'agent/inbox/spliced' && Array.isArray(data.inserted) && data.inserted.length > 0) {
                 for (const item of data.inserted) {
@@ -520,7 +546,10 @@ export function collectBatch(lines, file) {
         }
     }
 
-    return out.map(({ _ts, ...rest }) => rest)
+    return out.map(({ _ts, ...rest }) => ({
+        ...rest,
+        preset_id: rest.preset_id || (rest.session_id ? (sessionCtx.get(rest.session_id)?.presetId || sessionPresets.get(rest.session_id) || 'standard') : ''),
+    }))
 }
 
 function filesUnder(dir, out, depth, visited) {

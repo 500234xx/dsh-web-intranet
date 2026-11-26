@@ -169,24 +169,44 @@ def test_isc_user_status_disabled_triggers_kick():
     assert "stopped_user" not in res.get("ensured", [])
 
 
-def test_market_install_catalog_and_user_declaration():
-    """ADR 0001：上架只写目录行（*），安装写个人声明行，下架清目录+全员声明。"""
-    from app.foundation import MarketInstallStore
+def test_catalog_store_business_app_auto_fulfill_and_user_enables():
+    """Platform 2.0：业务应用按组织授权自动进实例履约清单，可选能力按默认启用与个人开关计算。"""
+    from app.catalog import CatalogStore
 
-    engine = create_engine("sqlite://")
-    store = MarketInstallStore(engine)
+    engine = _isc_engine()
+    store = CatalogStore(engine)
     store.ensure()
-    store.publish("admin", "plugin", "dsh-web-supervision", {"version": "0.1.3"})
-    assert [r["item"] for r in store.list_catalog()] == ["dsh-web-supervision"]
-    assert store.list_for("wux") == []
+    store.seed_builtins()
 
-    store.declare("wux", "plugin", "dsh-web-supervision", {"version": "0.1.3"})
-    assert store.declared_by("wux") == {"dsh-web-supervision"}
-    assert store.declared_by("zhout") == set()
+    # 上架跨仓业务应用（kind='plugin' -> category='app'，默认启用）
+    store.upsert_item(
+        "admin",
+        item="dsh-web-supervision",
+        category="app",
+        kind="plugin",
+        title="督办工作台",
+        version="0.2.0",
+        visibility_mode="public",
+        default_enabled=True,
+        spec={"version": "0.2.0", "appKind": "business-app"},
+    )
+    # 无需个人手工点安装，实例启动履约清单已自动包含该业务应用与内置数字员工
+    fulfilled = {r["item"]: r for r in store.list_instance_fulfillment("wux")["items"]}
+    assert "dsh-web-supervision" in fulfilled
+    assert fulfilled["dsh-web-supervision"]["category"] == "app"
+    assert "preset-doc-writer" in fulfilled
+    assert "preset-ppt-expert" in fulfilled
+    assert "preset-kb-advisor" in fulfilled
 
-    store.unpublish("plugin", "dsh-web-supervision")
-    assert store.list_catalog() == []
-    assert store.declared_by("wux") == set()
+    # 用户可显式停用某个默认启用数字员工
+    store.set_user_enable("wux", "preset-ppt-expert", False)
+    after = {r["item"] for r in store.list_instance_fulfillment("wux")["items"]}
+    assert "preset-ppt-expert" not in after
+    assert "preset-doc-writer" in after
+
+    # 下架彻底清除目录与全员启用记录
+    store.remove_item("dsh-web-supervision")
+    assert store.get_item("dsh-web-supervision") is None
 
 
 def test_isc_soap_multi_company_multi_org_and_delta_delete():
@@ -324,7 +344,8 @@ def test_full_trajectory_and_audit_watch_v4_parser():
 
     watch_script = Path(__file__).resolve().parents[2] / "deploy" / "instance" / "audit-watch.mjs"
     sample_lines = [
-        json.dumps({"type": "session", "version": 4, "id": "session-demo-1", "createdAt": 1795519465225}),
+        json.dumps({"type": "session", "version": 4, "id": "session-demo-1", "agentPreset": "standard", "createdAt": 1795519465225}),
+        json.dumps({"type": "agent-preset/selected", "time": 1795519650000, "data": {"agentPreset": "doc-writer"}}),
         json.dumps({
             "type": "agent/inbox/spliced",
             "time": 1795519652944,
@@ -346,7 +367,7 @@ def test_full_trajectory_and_audit_watch_v4_parser():
                 "step": 1,
                 "message": {
                     "role": "assistant",
-                    "source": {"model": "dsh-fast"},
+                    "source": {"model": "dsh-default"},
                     "content": [
                         {"type": "reasoning", "text": "先读取工作空间下的 README.md"},
                         {"type": "text", "text": "好的，正在为你读取目录说明。"},
@@ -384,13 +405,14 @@ def test_full_trajectory_and_audit_watch_v4_parser():
     )
     proc = subprocess.run(["node", "--input-type=module", "-e", code], capture_output=True, text=True, check=True)
     evs = json.loads(proc.stdout)
-    assert [e["action"] for e in evs] == ["user_input", "assistant_step", "file_read", "turn_end"]
-    assert evs[0]["detail"]["user_text"] == "帮我查看工作空间目录结构"
-    assert evs[1]["detail"]["thinking"] == "先读取工作空间下的 README.md"
-    assert evs[1]["detail"]["reply"] == "好的，正在为你读取目录说明。"
-    assert "README.md" in evs[2]["detail"]["args_json"]
-    assert "示例项目" in evs[2]["detail"]["output_text"]
-    assert evs[2]["duration_ms"] == 50
+    assert [e["action"] for e in evs] == ["preset_select", "user_input", "assistant_step", "file_read", "turn_end"]
+    assert all(e["preset_id"] == "doc-writer" for e in evs)
+    assert evs[1]["detail"]["user_text"] == "帮我查看工作空间目录结构"
+    assert evs[2]["detail"]["thinking"] == "先读取工作空间下的 README.md"
+    assert evs[2]["detail"]["reply"] == "好的，正在为你读取目录说明。"
+    assert "README.md" in evs[3]["detail"]["args_json"]
+    assert "示例项目" in evs[3]["detail"]["output_text"]
+    assert evs[3]["duration_ms"] == 50
 
     eng = create_engine("sqlite:///:memory:")
     log = AuditLog(eng)
@@ -399,14 +421,16 @@ def test_full_trajectory_and_audit_watch_v4_parser():
         log.record(
             "daic", e["action"], e["target"], e["detail"],
             at=e.get("at", ""), session_id=e["session_id"],
+            preset_id=e.get("preset_id", ""),
             turn=e.get("turn"), step=e.get("step"),
             call_id=e.get("call_id", ""), tool_name=e.get("tool_name", ""),
             duration_ms=e.get("duration_ms"), is_error=bool(e.get("is_error")),
         )
-    slist = log.list_sessions(actor="daic", q="示例项目")
+    slist = log.list_sessions(actor="daic", preset_id="doc-writer", q="示例项目")
     assert len(slist) == 1
+    assert slist[0]["preset_id"] == "doc-writer"
     assert slist[0]["title"] == "帮我查看工作空间目录结构"
     assert slist[0]["tool_count"] == 1
     assert slist[0]["tokens"] == 1280
     ordered = log.list(20, session_id="session-demo-1", order="asc")
-    assert [x["action"] for x in ordered] == ["user_input", "assistant_step", "file_read", "turn_end"]
+    assert [x["action"] for x in ordered] == ["preset_select", "user_input", "assistant_step", "file_read", "turn_end"]

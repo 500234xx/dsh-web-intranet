@@ -175,13 +175,14 @@ def test_plugin_content_change_reinstalls(stack):
         r = s.get(url, timeout=15)
         assert marker in r.text, "镜像侧插件内容变化没有触发重装"
     finally:
-        # 恢复镜像层一致状态（顺手清掉标记）
+        # 恢复镜像层一致状态（顺手清掉标记）并等重启完成再交棒后续用例
         docker(
             "exec", f"dsh-web-{ADMIN}", "sh", "-c",
             "sed -i '/REINSTALL-MARKER-A8/d'"
             " /opt/dsh-plugins/dsh-web-sample/lib/client.js",
         )
         docker("restart", f"dsh-web-{ADMIN}")
+        _open_dsh(s, ADMIN)
 
 
 def _keepalive(s, username, stop):
@@ -221,13 +222,15 @@ def test_empty_plugin_list_uninstalls(stack):
                      "cat", "/home/dsh/.dsh/.deploy-plugins")
         assert "dsh-web-sample" not in out, "安装记录没清掉"
     finally:
-        # 恢复：按默认名单重装，避免影响同栈其他用例
+        # 恢复：按默认名单重装并重启实例使 dsh web 重新装载全部预装件，避免影响同栈后续用例
         try:
             docker("exec", "-u", "dsh", f"dsh-web-{ADMIN}", "env",
-                   "DSH_PLUGINS=dsh-web-sample dsh-web-nav dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model",
+                   "DSH_PLUGINS=dsh-web-sample dsh-web-nav dsh-web-library dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model",
                    "DSH_HOME=/home/dsh/.dsh",
                    "HOME=/home/dsh",
                    "sh", "/opt/dsh-web/preinstall-plugins.sh")
+            docker("restart", f"dsh-web-{ADMIN}")
+            _open_dsh(s, ADMIN)
         finally:
             stop.set()
             ka.join(timeout=5)

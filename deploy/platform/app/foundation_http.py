@@ -1,6 +1,8 @@
 """平台基座的 HTTP 入口。身份由调用方传入，这里不自己认人。"""
 
+import csv
 from datetime import datetime, timezone
+import io
 import json
 import os
 import secrets
@@ -12,6 +14,7 @@ from fastapi import Request
 from fastapi.responses import JSONResponse, Response
 
 from app import identity
+from app.catalog import org_subtree_usernames
 from app.foundation import (
     CONFIG_KEYS,
     INSTANCE_ACTIONS,
@@ -20,7 +23,6 @@ from app.foundation import (
     AuditLog,
     ConfigStore,
     IscSyncStore,
-    MarketInstallStore,
     RoleStore,
     ServiceStore,
     access,
@@ -43,8 +45,6 @@ def register_foundation(
     roles = RoleStore(engine)
     config = ConfigStore(engine)
     services = ServiceStore(engine)
-    market = MarketInstallStore(engine)
-    market.ensure()
 
     def _json_error(status, message):
         return JSONResponse({"error": message}, status_code=status)
@@ -120,6 +120,7 @@ def register_foundation(
                 detail,
                 at=str(body.get("at") or ""),
                 session_id=str(body.get("session_id") or ""),
+                preset_id=str(body.get("preset_id") or ""),
                 turn=body.get("turn"),
                 step=body.get("step"),
                 call_id=str(body.get("call_id") or ""),
@@ -134,12 +135,16 @@ def register_foundation(
 
     # 审计分类：管理动作 vs 用户动作 vs 同步日志分开看。
     _USER_ACTIONS = {
-        "login", "logout", "user_input", "assistant_step",
+        "login", "logout", "preset_select", "user_input", "assistant_step",
         "command", "file_write", "file_read",
         "workspace_upload", "workspace_download", "workspace_mkdir",
-        "fetch_url", "browser_url", "mcp_call", "ptc_call", "tool_call",
+        "fetch_url", "browser_url", "mcp_add", "mcp_call", "ptc_call", "tool_call",
         "turn_end", "approval", "subagent", "instance_start", "ai_call",
         "toolbox_install", "toolbox_uninstall",
+        "workshop_save", "workshop_delete", "publish_request_submit",
+        "vault_update", "vault_delete", "vault_autofill",
+        "library_space_create", "library_write", "library_read",
+        "library_delete", "library_search", "library_ai_polish",
     }
     _SYNC_ACTIONS = {
         "isc_syncUser", "isc_syncBizOrganization", "isc_syncBizRole",
@@ -159,22 +164,22 @@ def register_foundation(
         except ValueError:
             return 0.0
 
-    async def get_audit(request: Request):
-        name, source = identify(request)
-        if not name:
-            return _json_error(401, "login required")
-        if "platform-admin" not in roles_of(name):
-            return _json_error(403, "forbidden")
+    def _query_audit_events(request: Request, default_limit: int = 200) -> list[dict]:
         actor = (request.query_params.get("actor") or "").strip()
+        org_id = (request.query_params.get("org_id") or "").strip()
+        preset_id = (request.query_params.get("preset_id") or "").strip()
+        since = (request.query_params.get("since") or "").strip()
+        until = (request.query_params.get("until") or "").strip()
+        tool_filter = (request.query_params.get("tool_filter") or "").strip()
         session_id = (request.query_params.get("session_id") or "").strip()
         q = (request.query_params.get("q") or "").strip()
         order = (request.query_params.get("order") or "").strip()
         if not order:
             order = "asc" if session_id else "desc"
         try:
-            limit = int(request.query_params.get("limit", "500" if session_id else "200"))
+            limit = int(request.query_params.get("limit", "500" if session_id else str(default_limit)))
         except ValueError:
-            limit = 200
+            limit = default_limit
         category = request.query_params.get("category", "")
         inc_actions = None
         exc_actions = None
@@ -185,21 +190,38 @@ def register_foundation(
         elif category == "sync":
             inc_actions = _SYNC_ACTIONS
         elif category == "default":
-            # 默认隐藏定时 ISC 名录同步噪音，聚焦人与智能体行为
             exc_actions = _SYNC_ACTIONS
+
+        org_actors = org_subtree_usernames(engine, org_id) if org_id else None
         events = audit.list(
             limit,
             actor=actor,
+            actors=org_actors,
             session_id=session_id,
+            preset_id=preset_id,
+            since=since,
+            until=until,
+            tool_filter=tool_filter,
             q=q,
             order=order,
             actions=inc_actions,
             exclude_actions=exc_actions,
         )
-        # 每用户「调用记录」（P6）：模型调用记录在网关 spend 日志里，按需合并进时间线。
-        if ai_calls is not None and category not in ("admin", "sync") and not session_id:
+        if (
+            ai_calls is not None
+            and category not in ("admin", "sync")
+            and not session_id
+            and not preset_id
+            and not tool_filter
+        ):
             for ev in ai_calls(actor, limit):
                 if actor and ev.get("actor") != actor:
+                    continue
+                if org_actors is not None and ev.get("actor") not in org_actors:
+                    continue
+                if since and str(ev.get("at") or "") < since:
+                    continue
+                if until and str(ev.get("at") or "") > until:
                     continue
                 if q and q.lower() not in json.dumps(ev, ensure_ascii=False).lower():
                     continue
@@ -209,7 +231,52 @@ def register_foundation(
                 reverse=(order.lower() != "asc"),
             )
             events = events[:limit]
+        return events
+
+    async def get_audit(request: Request):
+        name, source = identify(request)
+        if not name:
+            return _json_error(401, "login required")
+        if "platform-admin" not in roles_of(name):
+            return _json_error(403, "forbidden")
+        events = _query_audit_events(request, default_limit=200)
         return {"events": events, "actors": audit.list_actors()}
+
+    async def export_audit_csv(request: Request):
+        name, source = identify(request)
+        if not name:
+            return _json_error(401, "login required")
+        if "platform-admin" not in roles_of(name):
+            return _json_error(403, "forbidden")
+        events = _query_audit_events(request, default_limit=1000)
+        buf = io.StringIO()
+        buf.write("\ufeff")
+        writer = csv.writer(buf)
+        writer.writerow(
+            ["时间(UTC)", "账号", "会话ID", "数字员工ID", "动作", "目标", "工具", "轮次", "步序", "耗时(ms)", "异常", "详情JSON"]
+        )
+        for ev in events:
+            writer.writerow(
+                [
+                    ev.get("at", ""),
+                    ev.get("actor", ""),
+                    ev.get("session_id", ""),
+                    ev.get("preset_id", ""),
+                    ev.get("action", ""),
+                    ev.get("target", ""),
+                    ev.get("tool_name", ""),
+                    ev.get("turn", "") if ev.get("turn") is not None else "",
+                    ev.get("step", "") if ev.get("step") is not None else "",
+                    ev.get("duration_ms", "") if ev.get("duration_ms") is not None else "",
+                    "是" if ev.get("is_error") else "否",
+                    json.dumps(ev.get("detail") or {}, ensure_ascii=False),
+                ]
+            )
+        return Response(
+            content=buf.getvalue().encode("utf-8"),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": "attachment; filename=dsh-compliance-audit.csv"},
+        )
 
     async def get_audit_sessions(request: Request):
         name, source = identify(request)
@@ -218,12 +285,29 @@ def register_foundation(
         if "platform-admin" not in roles_of(name):
             return _json_error(403, "forbidden")
         actor = (request.query_params.get("actor") or "").strip()
+        org_id = (request.query_params.get("org_id") or "").strip()
+        preset_id = (request.query_params.get("preset_id") or "").strip()
+        since = (request.query_params.get("since") or "").strip()
+        until = (request.query_params.get("until") or "").strip()
+        tool_filter = (request.query_params.get("tool_filter") or "").strip()
         q = (request.query_params.get("q") or "").strip()
         try:
             limit = int(request.query_params.get("limit", "60"))
         except ValueError:
             limit = 60
-        return {"sessions": audit.list_sessions(actor=actor, limit=limit, q=q)}
+        org_actors = org_subtree_usernames(engine, org_id) if org_id else None
+        return {
+            "sessions": audit.list_sessions(
+                actor=actor,
+                actors=org_actors,
+                preset_id=preset_id,
+                since=since,
+                until=until,
+                tool_filter=tool_filter,
+                limit=limit,
+                q=q,
+            )
+        }
 
     async def post_idp_soap(request: Request):
         """国网 ISC WebServices 原生 SOAP 同步端点（isc_services_v1.0.wsdl）。"""
@@ -290,6 +374,49 @@ def register_foundation(
             if not name:
                 return _json_error(401, "login required")
         snap = directory_snapshot(engine)
+        idp_mode = os.environ.get("DSH_IDP", "").strip().lower()
+        if idp_mode != "isc":
+            hub = os.environ.get("JUPYTERHUB_API_URL", "").rstrip("/")
+            if hub and service_token:
+                hub_base = hub.removesuffix("/api")
+                try:
+                    r = httpx.get(
+                        f"{hub_base}/api-ext/users",
+                        headers={"Authorization": f"token {service_token}"},
+                        timeout=5,
+                    )
+                    if r.status_code == 200:
+                        existing = {
+                            u["username"]: u
+                            for u in snap["users"]
+                            if u.get("username")
+                        }
+                        for hu in r.json().get("users") or []:
+                            un = (hu.get("username") or "").strip()
+                            if not un:
+                                continue
+                            auth_ok = bool(hu.get("authorized", True))
+                            if un in existing:
+                                existing[un]["enabled"] = auth_ok
+                            else:
+                                existing[un] = {
+                                    "username": un,
+                                    "user_id": un,
+                                    "real_name": un,
+                                    "company_id": "",
+                                    "company_name": "",
+                                    "bizorg_id": "",
+                                    "bizorg_ids": [],
+                                    "dept_path": "",
+                                    "dept_paths": [],
+                                    "position_name": "",
+                                    "duty": "",
+                                    "employ_no": "",
+                                    "enabled": auth_ok,
+                                }
+                        snap["users"] = list(existing.values())
+                except httpx.HTTPError:
+                    pass
         sync_last = ""
         try:
             rows = audit.list(1, actor="isc")
@@ -405,10 +532,13 @@ def register_foundation(
         except Exception:
             return _json_error(400, "bad json")
         try:
+            was_empty = not roles.list()
             roles.grant(
                 str((body or {}).get("username") or ""),
                 str((body or {}).get("role") or ""),
             )
+            if was_empty and name:
+                roles.grant(name, "platform-admin")
         except ValueError as exc:
             return _json_error(400, str(exc))
         audit.record(name, "permission_change",
@@ -495,79 +625,15 @@ def register_foundation(
                      {"revoke": str((body or {}).get("role") or "")})
         return {"ok": True}
 
-    async def instance_market(request: Request):
-        """实例启动取**本人**的安装声明清单（docs/adr/0001：目录+
-        用户声明；上架只进目录不装载，装载由每个用户自己的声明行
-        驱动）。"""
-        name, source = identify(request)
-        if not name or source != "instance":
-            return _json_error(403, "instance token required")
-        items = []
-        for row in market.list_for(name):
-            try:
-                row["spec"] = json.loads(row["spec"] or "{}")
-            except ValueError:
-                row["spec"] = {}
-            items.append(row)
-        return {"items": items}
-
-    async def toolbox_install(request: Request):
-        """安装 = 用户声明（docs/adr/0001）：发现页点「安装」落本人
-        声明行；装载按声明在实例启动（或插件热装）发生。浏览器会话
-        自证身份；item 必须已在目录。"""
-        name, source = identify(request)
-        if not name or source != "browser":
-            return _json_error(403, "login required")
-        try:
-            body = await request.json()
-        except Exception:
-            return _json_error(400, "bad json")
-        item = str(body.get("name") or "").strip()
-        catalog = {row["item"]: row for row in market.list_catalog()}
-        row = catalog.get(item)
-        if not row:
-            return _json_error(404, "not in catalog")
-        try:
-            spec = json.loads(row["spec"] or "{}")
-        except ValueError:
-            spec = {}
-        market.declare(name, row["kind"], item, spec)
-        audit.record(name, "toolbox_install", item,
-                     {"kind": row["kind"]})
-        return {"ok": True, "kind": row["kind"], "name": item}
-
-    async def toolbox_uninstall(request: Request):
-        """卸载 = 取消本人声明（docs/adr/0001）：下次启动不再加载；
-        页面另行提示生效方式。"""
-        name, source = identify(request)
-        if not name or source != "browser":
-            return _json_error(403, "login required")
-        try:
-            body = await request.json()
-        except Exception:
-            return _json_error(400, "bad json")
-        item = str(body.get("name") or "").strip()
-        catalog = {row["item"]: row for row in market.list_catalog()}
-        row = catalog.get(item)
-        if not row:
-            return _json_error(404, "not in catalog")
-        market.undeclare(name, row["kind"], item)
-        audit.record(name, "toolbox_uninstall", item,
-                     {"kind": row["kind"]})
-        return {"ok": True, "kind": row["kind"], "name": item}
-
     app.add_api_route(prefix + "/api/foundation/me", foundation_me, methods=["GET"])
     app.add_api_route(prefix + "/api/audit", post_audit, methods=["POST"])
     app.add_api_route(prefix + "/api/admin/audit", get_audit, methods=["GET"])
+    app.add_api_route(prefix + "/api/admin/audit/export.csv", export_audit_csv, methods=["GET"])
     app.add_api_route(
         prefix + "/api/admin/audit/sessions", get_audit_sessions, methods=["GET"]
     )
     app.add_api_route(prefix + "/api/idp/isc/soap", post_idp_soap, methods=["POST"])
     app.add_api_route(prefix + "/api/idp/directory", get_idp_directory, methods=["GET"])
-    app.add_api_route(prefix + "/api/instance/market", instance_market, methods=["GET"])
-    # 安装/卸载 = 用户级声明（docs/adr/0001）：浏览器会话自证身份
-    app.add_api_route(prefix + "/api/toolbox/install", toolbox_install, methods=["POST"])
-    app.add_api_route(prefix + "/api/toolbox/uninstall", toolbox_uninstall, methods=["POST"])
     app.add_api_route(
         prefix + "/api/admin/roles", list_roles, methods=["GET"]
     )

@@ -1,6 +1,6 @@
 {
   "name": "dsh-web-market",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "main": "host.js",
   "exports": {
@@ -20,11 +20,17 @@
         "@deepseek-ai/dsh-client-ui-layout",
         "@deepseek-ai/dsh-client-ui-sidebar",
         "@deepseek-ai/dsh-client-ui-primitives",
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-chat",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-workspace",
+        "@deepseek-ai/dsh-api-session-controller",
         "@deepseek-ai/dsh-api-remotes"
       ]
     },
     "title": "工具箱",
     "kind": "plugin"
   },
-  "description": "内网工具箱：按需安装插件、技能与 MCP 服务"
+  "description": "能力广场、我的工坊与数字员工三幕式交互引擎"
 }

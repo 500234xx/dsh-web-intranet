@@ -8,7 +8,7 @@ import re
 import secrets
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 
 ACTIONS = {
     "login",
@@ -17,8 +17,29 @@ ACTIONS = {
     "permission_change",
     "plugin_publish",
     "plugin_unpublish",
+    "catalog_acl_update",
+    "workshop_save",
+    "workshop_delete",
+    "workshop_ban",
+    "workshop_unban",
+    "publish_request_submit",
+    "publish_request_approve",
+    "publish_request_reject",
+    "egress_whitelist_add",
+    "egress_whitelist_toggle",
+    "egress_whitelist_remove",
+    "vault_update",
+    "vault_delete",
+    "vault_autofill",
+    "library_space_create",
+    "library_write",
+    "library_read",
+    "library_delete",
+    "library_search",
+    "library_ai_polish",
     "instance_start",
     "instance_stop",
+    "preset_select",
     "user_input",
     "assistant_step",
     "command",
@@ -41,6 +62,7 @@ ACTIONS = {
     "service_register",
     "service_revoke",
     "model_tier",
+    "model_backup",
     "model_pool_add",
     "model_pool_remove",
     "ops_recycle",
@@ -56,6 +78,7 @@ ACTIONS = {
 
 # 实例令牌只能记自己的动作。账号、权限、上下架由 hub 的服务令牌记。
 INSTANCE_ACTIONS = {
+    "preset_select",
     "user_input",
     "assistant_step",
     "command",
@@ -169,6 +192,7 @@ class AuditLog:
                     " target TEXT NOT NULL,"
                     " detail TEXT NOT NULL,"
                     " session_id TEXT NOT NULL DEFAULT '',"
+                    " preset_id TEXT NOT NULL DEFAULT '',"
                     " turn INTEGER,"
                     " step INTEGER,"
                     " call_id TEXT NOT NULL DEFAULT '',"
@@ -177,6 +201,13 @@ class AuditLog:
                     " is_error INTEGER NOT NULL DEFAULT 0)"
                 )
             )
+        try:
+            with self.engine.begin() as conn:
+                conn.execute(
+                    text("ALTER TABLE action_log ADD COLUMN preset_id TEXT NOT NULL DEFAULT ''")
+                )
+        except Exception:
+            pass
 
     @staticmethod
     def _opt_int(val):
@@ -196,6 +227,7 @@ class AuditLog:
         *,
         at: str = "",
         session_id: str = "",
+        preset_id: str = "",
         turn=None,
         step=None,
         call_id: str = "",
@@ -210,6 +242,7 @@ class AuditLog:
         cleaned = audit_detail(detail or {})
         # 允许调用方把轨迹元信息放在顶层参数或 detail 里，统一落结构化列
         sid = str(session_id or cleaned.get("session_id") or "")[:120]
+        pid = str(preset_id or cleaned.get("preset_id") or "")[:120]
         t_val = self._opt_int(turn if turn is not None else cleaned.get("turn"))
         s_val = self._opt_int(step if step is not None else cleaned.get("step"))
         cid = str(call_id or cleaned.get("call_id") or "")[:120]
@@ -235,9 +268,9 @@ class AuditLog:
                 text(
                     "INSERT INTO action_log"
                     " (at, actor, action, target, detail,"
-                    "  session_id, turn, step, call_id, tool_name, duration_ms, is_error)"
+                    "  session_id, preset_id, turn, step, call_id, tool_name, duration_ms, is_error)"
                     " VALUES (:at, :actor, :action, :target, :detail,"
-                    "  :sid, :turn, :step, :cid, :tname, :dur, :err)"
+                    "  :sid, :pid, :turn, :step, :cid, :tname, :dur, :err)"
                 ),
                 {
                     "at": ts_val,
@@ -246,6 +279,7 @@ class AuditLog:
                     "target": str(target or "")[:500],
                     "detail": payload,
                     "sid": sid,
+                    "pid": pid,
                     "turn": t_val,
                     "step": s_val,
                     "cid": cid,
@@ -260,9 +294,14 @@ class AuditLog:
         limit: int = 200,
         *,
         actor: str = "",
+        actors: set | list | None = None,
         actions: set | list | None = None,
         exclude_actions: set | list | None = None,
         session_id: str = "",
+        preset_id: str = "",
+        since: str = "",
+        until: str = "",
+        tool_filter: str = "",
         q: str = "",
         order: str = "desc",
     ) -> list:
@@ -273,13 +312,44 @@ class AuditLog:
         if actor:
             clauses.append("actor = :actor")
             params["actor"] = actor
+        if actors is not None:
+            actor_list = sorted(str(a) for a in actors if str(a).strip())
+            if not actor_list:
+                return []
+            ph = ", ".join(f":ua_{i}" for i in range(len(actor_list)))
+            clauses.append(f"actor IN ({ph})")
+            for i, a in enumerate(actor_list):
+                params[f"ua_{i}"] = a
         if session_id:
             clauses.append("session_id = :sid")
             params["sid"] = session_id
+        if preset_id:
+            clauses.append("preset_id = :pid")
+            params["pid"] = preset_id
+        if since:
+            clauses.append("at >= :since")
+            params["since"] = since
+        if until:
+            clauses.append("at <= :until")
+            params["until"] = until
+        if tool_filter == "library":
+            clauses.append(
+                "(action LIKE 'library_%' OR tool_name LIKE '%library_%')"
+            )
+        elif tool_filter == "playwright":
+            clauses.append(
+                "(action = 'browser_url' OR action = 'vault_autofill' OR tool_name LIKE '%browser%' OR tool_name = 'controlled_playwright')"
+            )
+        elif tool_filter == "custom":
+            clauses.append(
+                "(action IN ('workshop_save','workshop_delete','workshop_ban','mcp_add','publish_request_submit')"
+                " OR preset_id LIKE 'custom-%' OR preset_id LIKE 'shared-%'"
+                " OR tool_name LIKE '%custom%' OR target LIKE '@workshop/%')"
+            )
         if q:
             clauses.append(
                 "(target LIKE :q OR detail LIKE :q OR tool_name LIKE :q"
-                " OR actor LIKE :q OR session_id LIKE :q OR action LIKE :q)"
+                " OR actor LIKE :q OR session_id LIKE :q OR preset_id LIKE :q OR action LIKE :q)"
             )
             params["q"] = f"%{q}%"
         if actions:
@@ -300,7 +370,7 @@ class AuditLog:
             rows = conn.execute(
                 text(
                     "SELECT id, at, actor, action, target, detail,"
-                    " session_id, turn, step, call_id, tool_name, duration_ms, is_error"
+                    " session_id, preset_id, turn, step, call_id, tool_name, duration_ms, is_error"
                     f" FROM action_log{where} ORDER BY id {order_sql} LIMIT :n"
                 ),
                 params,
@@ -314,6 +384,7 @@ class AuditLog:
                 "target": r.target,
                 "detail": json.loads(r.detail),
                 "session_id": r.session_id or "",
+                "preset_id": r.preset_id or "",
                 "turn": r.turn,
                 "step": r.step,
                 "call_id": r.call_id or "",
@@ -331,19 +402,83 @@ class AuditLog:
             ).all()
         return [r.actor for r in rows if r.actor]
 
-    def list_sessions(self, actor: str = "", limit: int = 60, q: str = "") -> list:
-        """按会话聚合轨迹概要（标题、轮次、工具调用数、Token、总耗时、错误数），供运营台下钻回放。"""
+    def list_sessions(
+        self,
+        actor: str = "",
+        *,
+        actors: set | list | None = None,
+        preset_id: str = "",
+        since: str = "",
+        until: str = "",
+        tool_filter: str = "",
+        limit: int = 60,
+        q: str = "",
+    ) -> list:
+        """按会话聚合轨迹概要（标题、数字员工、轮次、工具调用数、Token、总耗时、错误数），供运营台下钻回放。"""
         limit = max(1, min(int(limit), 200))
         clauses = ["session_id <> ''"]
         params: dict = {"n": limit}
         if actor:
             clauses.append("actor = :actor")
             params["actor"] = actor
+        if actors is not None:
+            actor_list = sorted(str(a) for a in actors if str(a).strip())
+            if not actor_list:
+                return []
+            ph = ", ".join(f":ua_{i}" for i in range(len(actor_list)))
+            clauses.append(f"actor IN ({ph})")
+            for i, a in enumerate(actor_list):
+                params[f"ua_{i}"] = a
+        if preset_id:
+            clauses.append(
+                "session_id IN (SELECT DISTINCT session_id FROM action_log"
+                " WHERE session_id <> '' AND preset_id = :pid)"
+            )
+            params["pid"] = preset_id
+        if since:
+            clauses.append("at >= :since")
+            params["since"] = since
+        if until:
+            clauses.append("at <= :until")
+            params["until"] = until
+        if tool_filter:
+            has_frames_tbl = inspect(self.engine).has_table("audit_browser_frames")
+            if tool_filter == "library":
+                clauses.append(
+                    "session_id IN (SELECT DISTINCT session_id FROM action_log"
+                    " WHERE session_id <> '' AND (action LIKE 'library_%' OR tool_name LIKE '%library_%'))"
+                )
+            elif tool_filter == "playwright":
+                frame_union = (
+                    " UNION SELECT DISTINCT session_id FROM audit_browser_frames WHERE session_id <> ''"
+                    if has_frames_tbl
+                    else ""
+                )
+                clauses.append(
+                    "session_id IN (SELECT DISTINCT session_id FROM action_log"
+                    " WHERE session_id <> '' AND (action = 'browser_url' OR action = 'vault_autofill'"
+                    " OR tool_name LIKE '%browser%' OR tool_name = 'controlled_playwright')"
+                    f"{frame_union})"
+                )
+            elif tool_filter == "custom":
+                clauses.append(
+                    "session_id IN (SELECT DISTINCT session_id FROM action_log"
+                    " WHERE session_id <> '' AND (action IN ('workshop_save','workshop_delete','workshop_ban','mcp_add','publish_request_submit')"
+                    " OR preset_id LIKE 'custom-%' OR preset_id LIKE 'shared-%'"
+                    " OR tool_name LIKE '%custom%' OR target LIKE '@workshop/%'))"
+                )
+            else:
+                clauses.append(
+                    "session_id IN (SELECT DISTINCT session_id FROM action_log"
+                    " WHERE session_id <> '' AND (tool_name LIKE :tf_like OR action = :tf_exact))"
+                )
+                params["tf_like"] = f"%{tool_filter}%"
+                params["tf_exact"] = tool_filter
         if q:
             clauses.append(
                 "session_id IN (SELECT DISTINCT session_id FROM action_log"
                 " WHERE session_id <> '' AND (target LIKE :q OR detail LIKE :q"
-                " OR tool_name LIKE :q OR actor LIKE :q OR session_id LIKE :q))"
+                " OR tool_name LIKE :q OR actor LIKE :q OR session_id LIKE :q OR preset_id LIKE :q))"
             )
             params["q"] = f"%{q}%"
         where = " WHERE " + " AND ".join(clauses)
@@ -351,6 +486,7 @@ class AuditLog:
             rows = conn.execute(
                 text(
                     "SELECT session_id, MAX(actor) AS actor,"
+                    " MAX(CASE WHEN preset_id <> '' THEN preset_id ELSE '' END) AS preset_id,"
                     " MIN(at) AS started_at, MAX(at) AS last_at,"
                     " COUNT(*) AS event_count,"
                     " SUM(CASE WHEN is_error = 1 THEN 1 ELSE 0 END) AS error_count,"
@@ -371,6 +507,7 @@ class AuditLog:
             titles: dict[str, str] = {}
             models: dict[str, str] = {}
             tokens: dict[str, int] = {}
+            frame_counts: dict[str, int] = {}
             if sids:
                 ph = ", ".join(f":s_{i}" for i in range(len(sids)))
                 sp = {f"s_{i}": s for i, s in enumerate(sids)}
@@ -396,16 +533,29 @@ class AuditLog:
                                 models[sid] = str(d["model"])
                         except Exception:
                             pass
+                try:
+                    for fr in conn.execute(
+                        text(
+                            "SELECT session_id, COUNT(*) AS cnt FROM audit_browser_frames"
+                            f" WHERE session_id IN ({ph}) GROUP BY session_id"
+                        ),
+                        sp,
+                    ):
+                        frame_counts[fr.session_id] = int(fr.cnt or 0)
+                except Exception:
+                    pass
         return [
             {
                 "session_id": r.session_id,
                 "actor": r.actor,
+                "preset_id": r.preset_id or "standard",
                 "title": titles.get(r.session_id, ""),
                 "model": models.get(r.session_id, ""),
                 "started_at": r.started_at,
                 "last_at": r.last_at,
                 "event_count": int(r.event_count or 0),
                 "tool_count": int(r.tool_count or 0),
+                "frame_count": frame_counts.get(r.session_id, 0),
                 "error_count": int(r.error_count or 0),
                 "max_turn": int(r.max_turn or 0),
                 "duration_ms": int(r.turn_duration_ms or 0),
@@ -426,7 +576,11 @@ INTERNAL_ROLES = ("platform-admin",)
 CONFIG_KEYS = {
     "model_tiers": (
         "{}",
-        "模型档位映射 JSON：{档位id: 池模型id}，运营后台改完经网关热更新",
+        "唯一逻辑模型映射 JSON：{模型逻辑ID: 池模型id}，运营后台改完经网关热更新",
+    ),
+    "model_backup": (
+        "",
+        "唯一逻辑模型的热备池模型 ID（主用故障时可一键热切）",
     ),
     "model_pool": (
         "[]",
@@ -434,7 +588,7 @@ CONFIG_KEYS = {
     ),
     "runtime_quotas": (
         "{}",
-        "实例运行配额与回收策略 JSON（CPU/内存/PIDs/最大并发/空闲回收/浏览器闲置/启动超时/默认模型档）",
+        "实例运行配额与回收策略 JSON（CPU/内存/PIDs/最大并发/空闲回收/浏览器闲置/启动超时/默认模型）",
     ),
 }
 
@@ -1037,110 +1191,3 @@ class ServiceStore:
             ), {"n": name}).rowcount
         return bool(n)
 
-
-class MarketInstallStore:
-    """工具箱目录与安装声明（2026-11-23 拍板，docs/adr/0001）。
-
-    一张表两种行：username='*' 是**目录行**——管理员上架写入，发现页
-    内容即这些行，本身不装载任何人；username=用户名 是**安装声明行**
-    ——用户在发现页点「安装」写入，实例启动履约只读本人声明行
-    （dsh-web-market：插件 installBundle、技能解包到 $DSH_HOME/skills、
-    MCP 注册进 mcpManager）。下架 = 目录行 + 该包全体声明行一起清。"""
-
-    KINDS = ("plugin", "skill", "mcp")
-    CATALOG = "*"
-
-    def __init__(self, engine):
-        self.engine = engine
-
-    def ensure(self) -> None:
-        with self.engine.begin() as conn:
-            conn.execute(text(
-                "CREATE TABLE IF NOT EXISTS market_installs ("
-                " id INTEGER PRIMARY KEY,"
-                " username TEXT NOT NULL,"
-                " kind TEXT NOT NULL,"            # plugin|skill|mcp
-                " item TEXT NOT NULL,"            # 索引里的包名
-                " spec TEXT NOT NULL DEFAULT '',"  # 安装规格 json
-                " created_by TEXT NOT NULL DEFAULT '',"
-                " created_at TEXT NOT NULL DEFAULT '',"
-                " UNIQUE(username, kind, item))"))
-
-    def list_catalog(self) -> list:
-        """目录行：发现页/索引的全部内容。"""
-        with self.engine.connect() as conn:
-            return [dict(r._mapping) for r in conn.execute(text(
-                "SELECT kind, item, spec, created_by, created_at"
-                " FROM market_installs WHERE username=:u ORDER BY id"),
-                {"u": self.CATALOG}).all()]
-
-    def list_for(self, username: str) -> list:
-        """某用户的安装声明行：实例启动履约读这张。"""
-        with self.engine.connect() as conn:
-            return [dict(r._mapping) for r in conn.execute(text(
-                "SELECT kind, item, spec, created_by, created_at"
-                " FROM market_installs WHERE username=:u ORDER BY id"),
-                {"u": username}).all()]
-
-    def declared_by(self, username: str) -> set:
-        """用户已声明的包名集合（索引打 mine 标用）。目录行 username
-        是 '*'，按用户名筛天然只剩声明行。"""
-        with self.engine.connect() as conn:
-            return {
-                r.item for r in conn.execute(text(
-                    "SELECT DISTINCT item FROM market_installs"
-                    " WHERE username=:u"),
-                {"u": username}).all()
-            }
-
-    def publish(self, actor: str, kind: str,
-                item: str, spec: dict) -> None:
-        """上架：写目录行（不装载任何人）。"""
-        if kind not in self.KINDS:
-            raise ValueError("bad kind")
-        now = datetime.now(timezone.utc).isoformat()
-        payload = json.dumps(spec or {}, ensure_ascii=False)
-        with self.engine.begin() as conn:
-            conn.execute(text(
-                "INSERT INTO market_installs (username, kind, item, spec,"
-                " created_by, created_at) VALUES (:u,:k,:i,:s,:by,:at)"
-                " ON CONFLICT(username, kind, item)"
-                " DO UPDATE SET spec=:s, created_by=:by, created_at=:at"),
-                {"u": self.CATALOG, "k": kind, "i": item,
-                 "s": payload, "by": actor, "at": now})
-            # 同步刷新已声明安装该包的用户版本规格（不新增任何未声明用户）
-            conn.execute(text(
-                "UPDATE market_installs SET spec=:s"
-                " WHERE kind=:k AND item=:i AND username<>:u"),
-                {"s": payload, "k": kind, "i": item, "u": self.CATALOG})
-
-    def unpublish(self, kind: str, item: str) -> None:
-        """下架=彻底回收：目录行 + 该包全体用户的声明行一起清。"""
-        with self.engine.begin() as conn:
-            conn.execute(text(
-                "DELETE FROM market_installs WHERE kind=:k AND item=:i"),
-                {"k": kind, "i": item})
-
-    def declare(self, username: str, kind: str,
-                item: str, spec: dict) -> None:
-        """安装=声明：写本人行（item 必须已在目录，调用方校验）。"""
-        if kind not in self.KINDS:
-            raise ValueError("bad kind")
-        now = datetime.now(timezone.utc).isoformat()
-        with self.engine.begin() as conn:
-            conn.execute(text(
-                "INSERT INTO market_installs (username, kind, item, spec,"
-                " created_by, created_at) VALUES (:u,:k,:i,:s,:by,:at)"
-                " ON CONFLICT(username, kind, item)"
-                " DO UPDATE SET spec=:s, created_by=:by, created_at=:at"),
-                {"u": username, "k": kind, "i": item,
-                 "s": json.dumps(spec or {}, ensure_ascii=False),
-                 "by": username, "at": now})
-
-    def undeclare(self, username: str, kind: str, item: str) -> None:
-        """卸载=取消声明：删本人行。"""
-        with self.engine.begin() as conn:
-            conn.execute(text(
-                "DELETE FROM market_installs WHERE username=:u"
-                " AND kind=:k AND item=:i"),
-                {"u": username, "k": kind, "i": item})

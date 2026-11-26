@@ -1,15 +1,18 @@
-# 预装插件与工具箱插件包结构
+# 预装系统必须件、业务应用与能力包结构
 
-实例内的插件分两层来源，职责严格分离：
+实例内的能力分三层来源，职责严格分离：
 
-1. **系统必须件（预装通道，`DSH_PLUGINS`）**：镜像 `/opt/dsh-plugins/` 下的 5 个平台骨架插件（`dsh-web-nav`、`dsh-web-market`、`dsh-web-browser-sidebar`、`dsh-web-entry-menu`、`dsh-web-default-model`），由 `start.sh` 调用 `preinstall-plugins.sh` 在实例启动时固定装入 `web` profile，不出现在工具箱目录、用户不可卸载。
-2. **可选与业务插件（工具箱通道，ADR 0001）**：业务场景插件（如督办 `dsh-web-supervision`）与内网化官方可选件一律打包为 `.tgz` 经运营管理台上架进目录；用户在「工具箱」整页点击安装/卸载改写个人声明，插件类优先即时热装并同步写入 `$DSH_HOME/.market-fulfilled`，实例下次启动时由 `fulfill-plugins.sh` 在 `dsh web` 启动前完成幂等安装与撤声明卸载（技能与 MCP 则在 `dsh-web-market/host.js` 启动时秒级履约）。
+1. **系统必须件（预装通道，`DSH_PLUGINS`）**：镜像 `/opt/dsh-plugins/` 下的 6 个平台骨架插件（`dsh-web-nav`、`dsh-web-library`、`dsh-web-market`、`dsh-web-browser-sidebar`、`dsh-web-entry-menu`、`dsh-web-default-model`），由 `start.sh` 调用 `preinstall-plugins.sh` 在实例启动时固定装入 `web` profile，不进入「工具箱 → 能力广场」卡片、用户不可卸载。
+2. **业务应用（`category = "app"`，跨仓挂载契约）**：独立仓库开发的重界面业务应用（如 `../dsh-supervision` 的 `dsh-web-supervision`），在 `package.json` 声明 `"dsh": { "kind": "plugin", "appKind": "business-app" }` 打包为 `.tgz`，经运营管理台 `/ops`「能力目录与组织授权」上传并配置 ISC 组织子树可见范围（默认为公开且默认启用）。`/api/instance/market` 自动将员工所属组织已授权的业务应用下发给 `fulfill-plugins.sh`，实例启动即直接平铺挂载在左侧主导航「工具箱」下方，无需员工手工安装。
+3. **对话增强能力（`preset | skill | mcp`，能力广场 + 我的工坊）**：
+   - **官方与组织级能力**：3 位平台内置数字员工（「公文拟稿专员」「PPT 汇报专家」「资料库问答顾问」）及管理员上架/审核通过的 `preset`、`skill`、`mcp` 进入「工具箱 → 能力广场」，按 ISC 四级组织树继承可见；员工点击启用/停用均由 `dsh-web-market/host.js` 在运行期 0 秒热生效。
+   - **我的工坊自建能力**：员工可在「工具箱 → 我的工坊」上传个人技能（`.md`/`.zip`）、登记出站白名单内的远程 HTTP MCP、0 秒热组装个人数字员工（持久化至 `~/.dsh/custom-presets/` 并通过 `ctx.agentPresets.register()` 即刻挂载），并一键提交「申请审核上架」至本部门或全公司。
 
-## 插件包结构（以 `deploy/instance/plugins/dsh-web-sample` 脚手架为例）
+## 插件与能力包结构（以 `deploy/instance/plugins/dsh-web-sample` 脚手架为例）
 
 ```
 dsh-web-sample/
-  package.json        # dsh.bundle.patch + dsh.client + dsh.kind 清单
+  package.json        # dsh.bundle.patch + dsh.client + dsh.kind (+ dsh.appKind / dsh.preset / dsh.mcp)
   cordis.patch.yml    # bundle 补丁：把 host.js insert 进插件树
   host.js             # 宿主侧：name / inject / apply(ctx)
   lib/client.js       # 浏览器侧（可选）：window.__ModuleLoader__.load 工厂包裹
@@ -19,6 +22,10 @@ dsh-web-sample/
 开发要点：
 
 - `cordis.patch.yml` 挂自身宿主模块用 `- insert: [{id: <插件id>, name: ./host.js}]`。
-- `host.js` 必须显式在 `inject` 中声明依赖的服务（如 `connection`、`mcpManager`），需登录的后端接口统一通过 `ctx.connection.fetch.register` 注册在 `/api/` 下。
-- 浏览器端 `lib/client.js` 必须采用 `window.__ModuleLoader__.load({ id: '<包名>', factory: (require) => { ... return module.exports; } })` 包装（combo 服务原样拼接字节，裸 CJS 在浏览器会抛 `require is not defined`）。
-- 工具箱三类包通过 `package.json` 的 `dsh.kind` 标识（`"plugin"` / `"skill"` / `"mcp"`，缺省按 `"plugin"` 处理）：技能包根含 `SKILL.md`，MCP 包声明 `dsh.mcp` 连接规格（可用 `${JUPYTERHUB_API_TOKEN}` 占位实例令牌）。
+- `host.js` 必须显式在 `inject` 中声明依赖的服务（如 `connection`、`mcpManager`、`agentPresets`），需登录的后端接口统一通过 `ctx.connection.fetch.register` 注册在 `/api/` 下。
+- 浏览器端 `lib/client.js` 必须采用 `window.__ModuleLoader__.load({ id: '<包名>', factory: (require) => { ... return module.exports; } })` 包装，且所有外部前端依赖必须在 `package.json` 的 `dsh.client.inject` 中声明（combo 服务原样拼接字节，裸 CJS 在浏览器会抛 `require is not defined`）。
+- 四类目录包通过 `package.json` 的 `dsh` 字段区分：
+  - **业务应用（`app`）**：`dsh.kind: "plugin"`（推荐显式标注 `dsh.appKind: "business-app"`）；
+  - **数字员工（`preset`）**：`dsh.kind: "preset"`，携带 `dsh.preset`（`id`、`name`、`avatar`、`description`、`systemPrompt`、`skillNames`、`mcpServers`、`starters`）；
+  - **技能（`skill`）**：`dsh.kind: "skill"`，包根含 `SKILL.md`；
+  - **MCP 服务（`mcp`）**：`dsh.kind: "mcp"`，声明 `dsh.mcp` 远程 HTTP 连接规格（目标地址须在平台出站白名单内，可用 `${JUPYTERHUB_API_TOKEN}` 占位实例令牌）。

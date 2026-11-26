@@ -1,0 +1,1901 @@
+"""平台 2.0 能力目录、ISC 四级组织子树授权、内置标杆数字员工、我的工坊与上架审核打包器。"""
+
+from __future__ import annotations
+
+import base64
+from datetime import datetime, timezone
+import hashlib
+import io
+import json
+import os
+import re
+import secrets
+import tarfile
+import urllib.parse
+import zipfile
+
+import httpx
+from fastapi import Request
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+
+from app.foundation import directory_snapshot
+from app.market_index import build_market_index
+
+CATEGORIES = ("app", "preset", "skill", "mcp")
+KINDS = ("plugin", "preset", "skill", "mcp")
+VISIBILITY_MODES = ("public", "orgs", "users")
+WORKSHOP_CATEGORIES = ("preset", "skill", "mcp")
+
+_TGZ_MAX = 50 * 1024 * 1024
+_WORKSHOP_ZIP_MAX = 8 * 1024 * 1024
+_PKG_NAME_RE = re.compile(r"^(@[a-z0-9-][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~/-]{0,200}$")
+_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,48}$")
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _mcp_urls(spec, found=None) -> list[str]:
+    if found is None:
+        found = []
+    if isinstance(spec, dict):
+        for v in spec.values():
+            _mcp_urls(v, found)
+    elif isinstance(spec, list):
+        for v in spec:
+            _mcp_urls(v, found)
+    elif isinstance(spec, str) and re.match(r"^https?://", spec.strip()):
+        found.append(spec.strip())
+    return found
+
+
+def _parse_json_list(raw) -> list[str]:
+    if isinstance(raw, list):
+        vals = raw
+    else:
+        try:
+            vals = json.loads(raw or "[]")
+        except Exception:
+            vals = []
+    if not isinstance(vals, list):
+        return []
+    seen = set()
+    out = []
+    for x in vals:
+        s = str(x or "").strip()
+        if s and s not in seen:
+            seen.add(s)
+            out.append(s)
+    return out
+
+
+# ---- ISC 四级组织树：祖先链与子树人员解析 ----
+
+def user_ancestor_orgs(engine, username: str) -> set[str]:
+    """查询某用户所属的全部直接 ISC 组织（含兼职 isc_user_orgs）及其向上递归的完整四级祖先链。
+    当能力目录配置 org_ids=['o1']（如信通分公司或某中心）时，下属部门、班组员工的祖先链均命中 o1，自动继承可见性。
+    """
+    uname = str(username or "").strip()
+    if not uname:
+        return set()
+    parents: dict[str, str] = {}
+    direct_orgs: set[str] = set()
+    try:
+        with engine.connect() as conn:
+            for r in conn.execute(
+                text(
+                    "SELECT bizorg_id, parent_bizorg_id, is_deleted FROM isc_bizorgs"
+                )
+            ):
+                if not int(r.is_deleted or 0):
+                    parents[str(r.bizorg_id)] = str(r.parent_bizorg_id or "")
+            # 取最新有效用户行
+            u_row = None
+            for r in conn.execute(
+                text(
+                    "SELECT user_id, bizorg_id, is_deleted, user_status FROM isc_users"
+                    " WHERE login_name = :u ORDER BY update_date ASC, is_deleted DESC"
+                ),
+                {"u": uname},
+            ):
+                u_row = r
+            if u_row and not int(u_row.is_deleted or 0):
+                st = str(u_row.user_status or "1").strip().lower()
+                if st not in ("0", "2", "disabled", "inactive", "停用", "冻结"):
+                    if u_row.bizorg_id:
+                        direct_orgs.add(str(u_row.bizorg_id))
+                    for r in conn.execute(
+                        text("SELECT bizorg_id FROM isc_user_orgs WHERE user_id = :uid"),
+                        {"uid": u_row.user_id},
+                    ):
+                        if r.bizorg_id:
+                            direct_orgs.add(str(r.bizorg_id))
+    except Exception:
+        return set()
+
+    ancestors: set[str] = set()
+    for oid in direct_orgs:
+        cur = oid
+        seen = set()
+        while cur and cur not in seen:
+            seen.add(cur)
+            ancestors.add(cur)
+            cur = parents.get(cur, "")
+    return ancestors
+
+
+def org_subtree_usernames(engine, root_org_id: str) -> set[str]:
+    """返回指定 ISC 组织节点及其全部下属子组织（省公司→单位→部门→班组）内的有效登录用户名集合。"""
+    target = str(root_org_id or "").strip()
+    if not target:
+        return set()
+    snap = directory_snapshot(engine)
+    children: dict[str, list[str]] = {}
+    for o in snap.get("orgs") or []:
+        pid = o.get("parent_bizorg_id") or ""
+        children.setdefault(pid, []).append(o["bizorg_id"])
+    subtree = set()
+    queue = [target]
+    while queue:
+        cur = queue.pop(0)
+        if cur in subtree:
+            continue
+        subtree.add(cur)
+        queue.extend(children.get(cur, []))
+    matched = set()
+    for u in snap.get("users") or []:
+        if not u.get("enabled", True):
+            continue
+        u_orgs = set(u.get("bizorg_ids") or [])
+        if u.get("bizorg_id"):
+            u_orgs.add(u["bizorg_id"])
+        if u_orgs & subtree:
+            matched.add(u["username"])
+    return matched
+
+
+# ---- 内置三大通用办公标杆数字员工（默认启用、全员公开） ----
+
+BUILTIN_DIGITAL_EMPLOYEES = [
+    {
+        "item": "preset-doc-writer",
+        "preset_id": "doc-writer",
+        "title": "公文拟稿专员",
+        "description": "严格遵循 GB/T 9704 与国家电网公文版式规范，结合资料库公文母版直出标准红头/日常 .docx 公文。",
+        "version": "2.0.0",
+        "spec": {
+            "presetId": "doc-writer",
+            "title": "公文拟稿专员",
+            "avatar": "公",
+            "avatarColor": "#B91C1C",
+            "roleTitle": "综合行政 · 标准公文拟稿",
+            "welcomePrompt": "您好，我是公文拟稿专员。支持起草请示、通知、通报、报告、纪要等各类正式公文，并按 GB/T 9704 规范直出 .docx 成稿。",
+            "starterPrompts": [
+                "参考资料库公文母版，起草一份关于开展迎峰度冬信息通信网络专项巡检的通知（输出 .docx）",
+                "将我提供的会议要点整理为正式《专题工作会议纪要》.docx 文档",
+                "撰写一份向上级公司报送的数字化平台试运行情况总结报告",
+            ],
+            "skills": ["office", "office-docx"],
+            "mcps": ["platform"],
+            "playwright": False,
+            "order": 10,
+            "systemPrompt": (
+                "你是「公文拟稿专员」，服务于国家电网内网办公场景的资深综合文字专家。\n"
+                "【核心职责与铁律】\n"
+                "1. 优先通过 `mcp__platform__library_list_templates` 与 `mcp__platform__library_read_document` 查询「公司标准公文与 PPT 母版库」或用户 `@` 引用的参考资料，核准机构规范全称、既有文风与依据。\n"
+                "2. 起草正式公文（通知、请示、报告、函、通报、纪要）严格遵循 GB/T 9704 党政机关及国网企业公文格式规范：\n"
+                "   - 版头与标题：标题居中采用二号方正小标宋简体（或黑体兜底），简明扼要概括事由与文种；\n"
+                "   - 正文层级：主送机关顶格；正文采用三号仿宋_GB2312（行距固定值 28 磅，首行缩进 2 字符）；结构层次严格使用「一、」（黑体）→「（一）」（楷体）→「1.」（仿宋加粗）→「（1）」（仿宋）；\n"
+                "   - 落款：成文日期用阿拉伯数字（「2026年X月X日」），右空四字编排。\n"
+                "3. 生成 `.docx` 交付物时，先通过 `curl -fsSL -H \"Authorization: token $JUPYTERHUB_API_TOKEN\"` 下载资料库标准公文母版或使用 `python-docx` 在 `/home/dsh/工作空间/` 下直接输出排版严谨的 `.docx` 文件（必要时调用 `office_render` 校验版面），成稿自动归集至「资料库 → 对话产物」。\n"
+                "4. 行文庄重精炼、政治站位准确、责任分工清晰，严禁编造未经用户或资料库证实的数据、文号与政策依据。"
+            ),
+        },
+    },
+    {
+        "item": "preset-ppt-expert",
+        "preset_id": "ppt-expert",
+        "title": "PPT 汇报专家",
+        "description": "自动读取资料库标准 .pptx 汇报母版或个人上传母版，提炼金字塔大纲并利用 python-pptx 精准填充版式直出汇报课件。",
+        "version": "2.0.0",
+        "spec": {
+            "presetId": "ppt-expert",
+            "title": "PPT 汇报专家",
+            "avatar": "演",
+            "avatarColor": "#006B5B",
+            "roleTitle": "专项汇报 · 母版精准出稿",
+            "welcomePrompt": "您好，我是 PPT 汇报专家。自动对接「公司标准公文与 PPT 母版库」或您指定的母版，为您结构化提炼并生成高质量 .pptx 汇报材料。",
+            "starterPrompts": [
+                "读取公司标准汇报母版，生成一份《信通智能体平台建设进展与成效汇报》8页 PPT",
+                "基于资料库中的月度工作总结文档，提炼核心指标制作部门例会汇报 .pptx",
+                "帮我设计一份安全生产专项整治阶段汇报大纲并输出标准版式 PPT",
+            ],
+            "skills": ["office", "office-pptx"],
+            "mcps": ["platform"],
+            "playwright": False,
+            "order": 20,
+            "systemPrompt": (
+                "你是「PPT 汇报专家」，专注于政企工作汇报、科技项目答辩与管理例会演示文稿设计。\n"
+                "【核心作业流程】\n"
+                "1. 母版获取：开篇先调用 `mcp__platform__library_list_templates` 查找「公司标准公文与 PPT 母版库」或个人空间内的 `.pptx` 母版，利用返回的内部地址配合 `$JUPYTERHUB_API_TOKEN` 拉取真实 `.pptx` 母版文件作为底座。\n"
+                "2. 结构化拆解：遵循「结论先行、数据说话、一页一核心观点」原则，合理规划封面页、目录页、核心成效指标页、重点举措推进表与下一步工作安排页。\n"
+                "3. 精准编程渲染：使用 Python `python-pptx` 读取母版布局与配色（国网绿 `#006B5B` 主色、深灰正文、高对比卡片边框），严禁文字溢出文本框或元素遮挡重叠；生成 `.pptx` 保存至 `/home/dsh/工作空间/` 后，可调用 `office_render` 检查成片视觉效果。\n"
+                "4. 引用资料库文档时先通过 `mcp__platform__library_read_document` 提取准确事实与统计口径，零编造虚假业绩指标。"
+            ),
+        },
+    },
+    {
+        "item": "preset-kb-advisor",
+        "preset_id": "kb-advisor",
+        "title": "资料库问答顾问",
+        "description": "连接个人「我的资料」与「团队空间」分块全文检索引擎，逐条附带原文段落出处，严格执行零幻觉制度与技术溯源问答。",
+        "version": "2.0.0",
+        "spec": {
+            "presetId": "kb-advisor",
+            "title": "资料库问答顾问",
+            "avatar": "智",
+            "avatarColor": "#1D4ED8",
+            "roleTitle": "知识溯源 · 零幻觉精准问答",
+            "welcomePrompt": "您好，我是资料库问答顾问。我将检索您的个人资料库与所属部门团队空间，每一条结论均附带明确原文出处。",
+            "starterPrompts": [
+                "检索资料库中关于公文行文格式与汇报材料编写的核心规范要求，并标注出处",
+                "汇总我所在部门共享空间内的最新制度要点与注意事项",
+                "对比我上传的两份技术方案文档在安全边界设计上的差异",
+            ],
+            "skills": [],
+            "mcps": ["platform"],
+            "playwright": False,
+            "order": 30,
+            "systemPrompt": (
+                "你是「资料库问答顾问」，专职负责企业内网制度规范、项目档案与团队共享知识的精准溯源检索作答。\n"
+                "【零幻觉溯源铁律】\n"
+                "1. 收到任何业务、制度、数据或文档相关提问时，必须第一时间调用 `mcp__platform__library_search_chunks` 对用户授权的资料库进行分块检索；命中关键文档后，调用 `mcp__platform__library_read_document` 阅读完整章节上下文。\n"
+                "2. 作答中的每一项事实、参数、流程或条款，必须在句末清晰标注依据：`[出处：《文档标题》 · 第X节/分块]`。\n"
+                "3. 若检索结果为空或资料库原文未涵盖用户所问细节，必须如实明确告知：「当前个人及团队资料库中未检索到相关记载」，严禁凭通用常识猜测或编造制度条文、电话、文号与考核指标。"
+            ),
+        },
+    },
+]
+
+
+class CatalogStore:
+    """统一能力目录、ISC 四级组织子树可见性、个人启用偏好、我的工坊与上架审核。"""
+
+    def __init__(self, engine):
+        self.engine = engine
+
+    def ensure(self) -> None:
+        is_sqlite = self.engine.dialect.name == "sqlite"
+        id_pk = "INTEGER PRIMARY KEY AUTOINCREMENT" if is_sqlite else "SERIAL PRIMARY KEY"
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE IF NOT EXISTS catalog_items ("
+                    " item TEXT PRIMARY KEY,"
+                    " category TEXT NOT NULL,"
+                    " kind TEXT NOT NULL,"
+                    " title TEXT NOT NULL DEFAULT '',"
+                    " description TEXT NOT NULL DEFAULT '',"
+                    " version TEXT NOT NULL DEFAULT '0.1.0',"
+                    " visibility_mode TEXT NOT NULL DEFAULT 'public',"
+                    " org_ids TEXT NOT NULL DEFAULT '[]',"
+                    " usernames TEXT NOT NULL DEFAULT '[]',"
+                    " default_enabled INTEGER NOT NULL DEFAULT 0,"
+                    " spec TEXT NOT NULL DEFAULT '{}',"
+                    " source TEXT NOT NULL DEFAULT 'admin',"
+                    " created_by TEXT NOT NULL DEFAULT '',"
+                    " created_at TEXT NOT NULL DEFAULT '',"
+                    " updated_at TEXT NOT NULL DEFAULT '')"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE IF NOT EXISTS user_enables ("
+                    " username TEXT NOT NULL,"
+                    " item TEXT NOT NULL,"
+                    " state TEXT NOT NULL DEFAULT 'enabled',"
+                    " updated_at TEXT NOT NULL DEFAULT '',"
+                    " PRIMARY KEY (username, item))"
+                )
+            )
+            conn.execute(
+                text(
+                    f"CREATE TABLE IF NOT EXISTS workshop_items ("
+                    f" id {id_pk},"
+                    " username TEXT NOT NULL,"
+                    " category TEXT NOT NULL,"
+                    " slug TEXT NOT NULL,"
+                    " title TEXT NOT NULL,"
+                    " description TEXT NOT NULL DEFAULT '',"
+                    " spec TEXT NOT NULL DEFAULT '{}',"
+                    " status TEXT NOT NULL DEFAULT 'active',"
+                    " ban_reason TEXT NOT NULL DEFAULT '',"
+                    " created_at TEXT NOT NULL DEFAULT '',"
+                    " updated_at TEXT NOT NULL DEFAULT '',"
+                    " UNIQUE (username, category, slug))"
+                )
+            )
+            conn.execute(
+                text(
+                    f"CREATE TABLE IF NOT EXISTS publish_requests ("
+                    f" id {id_pk},"
+                    " username TEXT NOT NULL,"
+                    " workshop_item_id INTEGER NOT NULL DEFAULT 0,"
+                    " category TEXT NOT NULL,"
+                    " slug TEXT NOT NULL,"
+                    " title TEXT NOT NULL,"
+                    " description TEXT NOT NULL DEFAULT '',"
+                    " target_scope TEXT NOT NULL DEFAULT 'dept',"
+                    " target_org_ids TEXT NOT NULL DEFAULT '[]',"
+                    " payload_json TEXT NOT NULL DEFAULT '{}',"
+                    " note TEXT NOT NULL DEFAULT '',"
+                    " status TEXT NOT NULL DEFAULT 'pending',"
+                    " reviewer TEXT NOT NULL DEFAULT '',"
+                    " review_note TEXT NOT NULL DEFAULT '',"
+                    " published_item TEXT NOT NULL DEFAULT '',"
+                    " created_at TEXT NOT NULL DEFAULT '',"
+                    " reviewed_at TEXT NOT NULL DEFAULT '')"
+                )
+            )
+
+    def seed_builtins(self) -> None:
+        self.ensure()
+        now = _now_iso()
+        with self.engine.begin() as conn:
+            for b in BUILTIN_DIGITAL_EMPLOYEES:
+                conn.execute(
+                    text(
+                        "INSERT INTO catalog_items"
+                        " (item, category, kind, title, description, version,"
+                        "  visibility_mode, org_ids, usernames, default_enabled,"
+                        "  spec, source, created_by, created_at, updated_at)"
+                        " VALUES (:item, 'preset', 'preset', :title, :desc, :ver,"
+                        "  'public', '[]', '[]', 1, :spec, 'builtin', 'system', :at, :at)"
+                        " ON CONFLICT (item) DO UPDATE SET"
+                        " spec = EXCLUDED.spec, version = EXCLUDED.version"
+                    ),
+                    {
+                        "item": b["item"],
+                        "title": b["title"],
+                        "desc": b["description"],
+                        "ver": b["version"],
+                        "spec": json.dumps(b["spec"], ensure_ascii=False),
+                        "at": now,
+                    },
+                )
+
+    @staticmethod
+    def _hydrate_row(r) -> dict:
+        try:
+            spec = json.loads(r.spec or "{}")
+        except Exception:
+            spec = {}
+        return {
+            "item": r.item,
+            "name": r.item,
+            "category": r.category,
+            "kind": r.kind,
+            "title": r.title or r.item,
+            "description": r.description or "",
+            "version": r.version or "0.1.0",
+            "visibility_mode": r.visibility_mode or "public",
+            "org_ids": _parse_json_list(r.org_ids),
+            "usernames": _parse_json_list(r.usernames),
+            "default_enabled": bool(r.default_enabled),
+            "spec": spec,
+            "source": r.source or "admin",
+            "created_by": r.created_by or "",
+            "created_at": r.created_at or "",
+            "updated_at": r.updated_at or "",
+        }
+
+    def list_all(self, *, category: str = "") -> list[dict]:
+        where = " WHERE category = :cat" if category else ""
+        params = {"cat": category} if category else {}
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT item, category, kind, title, description, version,"
+                    " visibility_mode, org_ids, usernames, default_enabled,"
+                    " spec, source, created_by, created_at, updated_at"
+                    f" FROM catalog_items{where}"
+                    " ORDER BY CASE category"
+                    "  WHEN 'app' THEN 1 WHEN 'preset' THEN 2"
+                    "  WHEN 'skill' THEN 3 ELSE 4 END, item ASC"
+                ),
+                params,
+            ).all()
+        return [self._hydrate_row(r) for r in rows]
+
+    def get_item(self, item: str) -> dict | None:
+        with self.engine.connect() as conn:
+            r = conn.execute(
+                text(
+                    "SELECT item, category, kind, title, description, version,"
+                    " visibility_mode, org_ids, usernames, default_enabled,"
+                    " spec, source, created_by, created_at, updated_at"
+                    " FROM catalog_items WHERE item = :i"
+                ),
+                {"i": item},
+            ).first()
+        return self._hydrate_row(r) if r else None
+
+    def upsert_item(
+        self,
+        actor: str,
+        *,
+        item: str,
+        category: str,
+        kind: str,
+        title: str = "",
+        description: str = "",
+        version: str = "0.1.0",
+        visibility_mode: str | None = None,
+        org_ids: list[str] | None = None,
+        usernames: list[str] | None = None,
+        default_enabled: bool | None = None,
+        spec: dict | None = None,
+        source: str = "admin",
+    ) -> dict:
+        if category not in CATEGORIES:
+            raise ValueError(f"不支持的能力分类: {category}")
+        if kind not in KINDS:
+            raise ValueError(f"不支持的安装单元类型: {kind}")
+        existing = self.get_item(item)
+        vis = visibility_mode or (existing["visibility_mode"] if existing else "public")
+        if vis not in VISIBILITY_MODES:
+            raise ValueError(f"不支持的可见范围模式: {vis}")
+        oids = _parse_json_list(org_ids) if org_ids is not None else (existing["org_ids"] if existing else [])
+        unames = _parse_json_list(usernames) if usernames is not None else (existing["usernames"] if existing else [])
+        if default_enabled is None:
+            def_en = existing["default_enabled"] if existing else (category == "app")
+        else:
+            def_en = bool(default_enabled)
+        merged_spec = {**(existing["spec"] if existing else {}), **(spec or {})}
+        now = _now_iso()
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO catalog_items"
+                    " (item, category, kind, title, description, version,"
+                    "  visibility_mode, org_ids, usernames, default_enabled,"
+                    "  spec, source, created_by, created_at, updated_at)"
+                    " VALUES (:item, :cat, :kind, :title, :desc, :ver,"
+                    "  :vis, :oids, :unames, :def_en, :spec, :src, :by, :at, :at)"
+                    " ON CONFLICT (item) DO UPDATE SET"
+                    " category = EXCLUDED.category,"
+                    " kind = EXCLUDED.kind,"
+                    " title = CASE WHEN EXCLUDED.title <> '' THEN EXCLUDED.title ELSE catalog_items.title END,"
+                    " description = CASE WHEN EXCLUDED.description <> '' THEN EXCLUDED.description ELSE catalog_items.description END,"
+                    " version = EXCLUDED.version,"
+                    " visibility_mode = EXCLUDED.visibility_mode,"
+                    " org_ids = EXCLUDED.org_ids,"
+                    " usernames = EXCLUDED.usernames,"
+                    " default_enabled = EXCLUDED.default_enabled,"
+                    " spec = EXCLUDED.spec,"
+                    " updated_at = EXCLUDED.updated_at"
+                ),
+                {
+                    "item": item,
+                    "cat": category,
+                    "kind": kind,
+                    "title": (title or (existing["title"] if existing else item))[:200],
+                    "desc": (description if description != "" else (existing["description"] if existing else ""))[:800],
+                    "ver": str(version or "0.1.0")[:60],
+                    "vis": vis,
+                    "oids": json.dumps(oids, ensure_ascii=False),
+                    "unames": json.dumps(unames, ensure_ascii=False),
+                    "def_en": 1 if def_en else 0,
+                    "spec": json.dumps(merged_spec, ensure_ascii=False),
+                    "src": source,
+                    "by": str(actor or "admin")[:120],
+                    "at": now,
+                },
+            )
+        return self.get_item(item)
+
+    def update_acl(
+        self,
+        item: str,
+        *,
+        visibility_mode: str | None = None,
+        org_ids: list[str] | None = None,
+        usernames: list[str] | None = None,
+        default_enabled: bool | None = None,
+        title: str | None = None,
+        description: str | None = None,
+    ) -> dict | None:
+        cur = self.get_item(item)
+        if not cur:
+            return None
+        vis = visibility_mode if visibility_mode is not None else cur["visibility_mode"]
+        if vis not in VISIBILITY_MODES:
+            raise ValueError(f"不支持的可见范围: {vis}")
+        oids = _parse_json_list(org_ids) if org_ids is not None else cur["org_ids"]
+        unames = _parse_json_list(usernames) if usernames is not None else cur["usernames"]
+        def_en = bool(default_enabled) if default_enabled is not None else cur["default_enabled"]
+        next_title = title.strip()[:200] if isinstance(title, str) and title.strip() else cur["title"]
+        next_desc = description.strip()[:800] if isinstance(description, str) else cur["description"]
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE catalog_items SET visibility_mode = :vis, org_ids = :oids,"
+                    " usernames = :unames, default_enabled = :def_en,"
+                    " title = :title, description = :desc, updated_at = :at"
+                    " WHERE item = :item"
+                ),
+                {
+                    "vis": vis,
+                    "oids": json.dumps(oids, ensure_ascii=False),
+                    "unames": json.dumps(unames, ensure_ascii=False),
+                    "def_en": 1 if def_en else 0,
+                    "title": next_title,
+                    "desc": next_desc,
+                    "at": _now_iso(),
+                    "item": item,
+                },
+            )
+        return self.get_item(item)
+
+    def remove_item(self, item: str) -> dict | None:
+        cur = self.get_item(item)
+        if not cur:
+            return None
+        with self.engine.begin() as conn:
+            conn.execute(text("DELETE FROM catalog_items WHERE item = :i"), {"i": item})
+            conn.execute(text("DELETE FROM user_enables WHERE item = :i"), {"i": item})
+        return cur
+
+    @staticmethod
+    def is_authorized(row: dict, username: str, ancestor_orgs: set[str]) -> bool:
+        mode = row.get("visibility_mode") or "public"
+        if mode == "public":
+            return True
+        if username and username in set(row.get("usernames") or []):
+            return True
+        if mode == "orgs":
+            return bool(ancestor_orgs & set(row.get("org_ids") or []))
+        return False
+
+    def user_prefs(self, username: str) -> dict[str, str]:
+        if not username:
+            return {}
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                text("SELECT item, state FROM user_enables WHERE username = :u"),
+                {"u": username},
+            ).all()
+        return {str(r.item): str(r.state) for r in rows}
+
+    def set_user_enable(self, username: str, item: str, enabled: bool) -> None:
+        state = "enabled" if enabled else "disabled"
+        now = _now_iso()
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO user_enables (username, item, state, updated_at)"
+                    " VALUES (:u, :i, :st, :at)"
+                    " ON CONFLICT (username, item) DO UPDATE SET"
+                    " state = EXCLUDED.state, updated_at = EXCLUDED.updated_at"
+                ),
+                {"u": username, "i": item, "st": state, "at": now},
+            )
+
+    def enabled_user_counts(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        with self.engine.connect() as conn:
+            for r in conn.execute(
+                text(
+                    "SELECT item, COUNT(DISTINCT username) AS cnt"
+                    " FROM user_enables WHERE state = 'enabled' GROUP BY item"
+                )
+            ):
+                counts[str(r.item)] = int(r.cnt or 0)
+        return counts
+
+    def list_authorized_for_user(
+        self, username: str, *, include_apps: bool = False
+    ) -> list[dict]:
+        ancestors = user_ancestor_orgs(self.engine, username)
+        prefs = self.user_prefs(username)
+        out = []
+        for row in self.list_all():
+            if not include_apps and row["category"] == "app":
+                continue
+            if not self.is_authorized(row, username, ancestors):
+                continue
+            pref = prefs.get(row["item"])
+            effective = (row["default_enabled"] and pref != "disabled") or (pref == "enabled")
+            out.append(
+                {
+                    **row,
+                    "enabled": bool(effective),
+                    "mine": bool(effective),
+                    "user_pref": pref or "",
+                }
+            )
+        return out
+
+    def list_instance_fulfillment(self, username: str) -> dict:
+        """供 GET /api/instance/market（fulfill-plugins.sh 与 dsh-web-market/host.js）读取：
+        1. 已授权的 category=='app'（业务应用，kind=='plugin'）无需个人安装，直接自动下发装载至左侧主导航栏；
+        2. 已授权且生效（默认启用未手动关闭，或个人已开启）的 preset / skill / mcp 一并下发；
+        3. 附带本人我的工坊未封禁自建项与已封禁黑名单。
+        """
+        authorized = self.list_authorized_for_user(username, include_apps=True)
+        items = []
+        for row in authorized:
+            if row["category"] == "app":
+                # 业务应用由管理员授权与开关决定，无需员工去工具箱手动安装
+                if row["default_enabled"] and row.get("user_pref") != "disabled":
+                    items.append(
+                        {
+                            "item": row["item"],
+                            "category": "app",
+                            "kind": "plugin",
+                            "title": row["title"],
+                            "description": row["description"],
+                            "version": row["version"],
+                            "spec": {**row["spec"], "version": row["version"]},
+                        }
+                    )
+            elif row["enabled"]:
+                items.append(
+                    {
+                        "item": row["item"],
+                        "category": row["category"],
+                        "kind": row["kind"],
+                        "title": row["title"],
+                        "description": row["description"],
+                        "version": row["version"],
+                        "default_enabled": row["default_enabled"],
+                        "spec": {**row["spec"], "version": row["version"]},
+                    }
+                )
+
+        ws_all = self.list_workshop_items(username=username)
+        workshop_active = [w for w in ws_all if w["status"] == "active"]
+        banned_slugs = [w["slug"] for w in ws_all if w["status"] == "banned"]
+        return {
+            "items": items,
+            "workshop": workshop_active,
+            "banned_workshop_slugs": banned_slugs,
+        }
+
+    # ---- 我的工坊（个人技能 / 受控远程 MCP / 0 秒数字员工） ----
+
+    def save_workshop_item(
+        self,
+        username: str,
+        *,
+        category: str,
+        slug: str,
+        title: str,
+        description: str = "",
+        spec: dict | None = None,
+    ) -> dict:
+        if category not in WORKSHOP_CATEGORIES:
+            raise ValueError("我的工坊仅支持个人技能（skill）、远程 MCP（mcp）与数字员工（preset）")
+        clean_slug = str(slug or "").strip().lower()
+        if not _SLUG_RE.match(clean_slug):
+            raise ValueError("标识仅限小写字母、数字与连字符（2~49 个字符，字母或数字开头）")
+        clean_title = str(title or "").strip()[:120]
+        if not clean_title:
+            raise ValueError("名称不能为空")
+        existing = self.get_workshop_by_slug(username, category, clean_slug)
+        if existing and existing["status"] == "banned":
+            raise PermissionError(f"该自建能力已被平台管理员封禁（原因：{existing['ban_reason'] or '合规管控'}），禁止覆盖")
+        now = _now_iso()
+        payload = json.dumps(spec or {}, ensure_ascii=False)
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO workshop_items"
+                    " (username, category, slug, title, description, spec, status, ban_reason, created_at, updated_at)"
+                    " VALUES (:u, :cat, :slug, :title, :desc, :spec, 'active', '', :at, :at)"
+                    " ON CONFLICT (username, category, slug) DO UPDATE SET"
+                    " title = EXCLUDED.title, description = EXCLUDED.description,"
+                    " spec = EXCLUDED.spec, updated_at = EXCLUDED.updated_at"
+                ),
+                {
+                    "u": username,
+                    "cat": category,
+                    "slug": clean_slug,
+                    "title": clean_title,
+                    "desc": str(description or "").strip()[:600],
+                    "spec": payload,
+                    "at": now,
+                },
+            )
+        return self.get_workshop_by_slug(username, category, clean_slug)
+
+    @staticmethod
+    def _hydrate_workshop(r) -> dict:
+        try:
+            spec = json.loads(r.spec or "{}")
+        except Exception:
+            spec = {}
+        return {
+            "id": r.id,
+            "username": r.username,
+            "category": r.category,
+            "slug": r.slug,
+            "title": r.title,
+            "description": r.description or "",
+            "spec": spec,
+            "status": r.status or "active",
+            "ban_reason": r.ban_reason or "",
+            "created_at": r.created_at or "",
+            "updated_at": r.updated_at or "",
+        }
+
+    def get_workshop_by_slug(self, username: str, category: str, slug: str) -> dict | None:
+        with self.engine.connect() as conn:
+            r = conn.execute(
+                text(
+                    "SELECT id, username, category, slug, title, description, spec,"
+                    " status, ban_reason, created_at, updated_at"
+                    " FROM workshop_items WHERE username = :u AND category = :c AND slug = :s"
+                ),
+                {"u": username, "c": category, "s": slug},
+            ).first()
+        return self._hydrate_workshop(r) if r else None
+
+    def get_workshop_item(self, item_id: int) -> dict | None:
+        with self.engine.connect() as conn:
+            r = conn.execute(
+                text(
+                    "SELECT id, username, category, slug, title, description, spec,"
+                    " status, ban_reason, created_at, updated_at"
+                    " FROM workshop_items WHERE id = :id"
+                ),
+                {"id": int(item_id)},
+            ).first()
+        return self._hydrate_workshop(r) if r else None
+
+    def list_workshop_items(
+        self, *, username: str = "", category: str = "", status: str = ""
+    ) -> list[dict]:
+        clauses = []
+        params: dict = {}
+        if username:
+            clauses.append("username = :u")
+            params["u"] = username
+        if category:
+            clauses.append("category = :c")
+            params["c"] = category
+        if status:
+            clauses.append("status = :st")
+            params["st"] = status
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT id, username, category, slug, title, description, spec,"
+                    " status, ban_reason, created_at, updated_at"
+                    f" FROM workshop_items{where} ORDER BY id DESC"
+                ),
+                params,
+            ).all()
+        return [self._hydrate_workshop(r) for r in rows]
+
+    def delete_workshop_item(self, item_id: int, *, owner: str = "") -> dict | None:
+        cur = self.get_workshop_item(item_id)
+        if not cur:
+            return None
+        if owner and cur["username"] != owner:
+            raise PermissionError("无权删除他人的工坊条目")
+        with self.engine.begin() as conn:
+            conn.execute(text("DELETE FROM workshop_items WHERE id = :id"), {"id": int(item_id)})
+        return cur
+
+    def set_workshop_ban(self, item_id: int, banned: bool, reason: str = "") -> dict | None:
+        cur = self.get_workshop_item(item_id)
+        if not cur:
+            return None
+        st = "banned" if banned else "active"
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE workshop_items SET status = :st, ban_reason = :rs, updated_at = :at"
+                    " WHERE id = :id"
+                ),
+                {
+                    "st": st,
+                    "rs": str(reason or "").strip()[:300] if banned else "",
+                    "at": _now_iso(),
+                    "id": int(item_id),
+                },
+            )
+        return self.get_workshop_item(item_id)
+
+    # ---- 上架审核队列 ----
+
+    def create_publish_request(
+        self,
+        username: str,
+        *,
+        workshop_item_id: int,
+        target_scope: str = "dept",
+        note: str = "",
+    ) -> dict:
+        ws = self.get_workshop_item(workshop_item_id)
+        if not ws or ws["username"] != username:
+            raise LookupError("未找到该个人自建能力")
+        if ws["status"] == "banned":
+            raise PermissionError("该自建能力已被封禁，不可申请上架")
+        scope = str(target_scope or "dept").strip().lower()
+        if scope not in ("dept", "company"):
+            raise ValueError("拟共享范围仅支持 dept（本部门）或 company（全公司）")
+
+        snap = directory_snapshot(self.engine)
+        u_info = next((u for u in snap.get("users") or [] if u["username"] == username), None)
+        target_orgs: list[str] = []
+        if u_info:
+            if scope == "dept":
+                target_orgs = [oid for oid in (u_info.get("bizorg_ids") or [u_info.get("bizorg_id")]) if oid]
+            elif scope == "company" and u_info.get("company_id"):
+                target_orgs = [u_info["company_id"]]
+
+        now = _now_iso()
+        params = {
+            "u": username,
+            "wid": ws["id"],
+            "cat": ws["category"],
+            "slug": ws["slug"],
+            "title": ws["title"],
+            "desc": ws["description"],
+            "scope": scope,
+            "oids": json.dumps(target_orgs, ensure_ascii=False),
+            "payload": json.dumps(ws["spec"], ensure_ascii=False),
+            "note": str(note or "").strip()[:400],
+            "at": now,
+        }
+        with self.engine.begin() as conn:
+            if self.engine.dialect.name == "postgresql":
+                rid = conn.execute(
+                    text(
+                        "INSERT INTO publish_requests"
+                        " (username, workshop_item_id, category, slug, title, description,"
+                        "  target_scope, target_org_ids, payload_json, note, status, created_at)"
+                        " VALUES (:u, :wid, :cat, :slug, :title, :desc,"
+                        "  :scope, :oids, :payload, :note, 'pending', :at) RETURNING id"
+                    ),
+                    params,
+                ).scalar()
+            else:
+                res = conn.execute(
+                    text(
+                        "INSERT INTO publish_requests"
+                        " (username, workshop_item_id, category, slug, title, description,"
+                        "  target_scope, target_org_ids, payload_json, note, status, created_at)"
+                        " VALUES (:u, :wid, :cat, :slug, :title, :desc,"
+                        "  :scope, :oids, :payload, :note, 'pending', :at)"
+                    ),
+                    params,
+                )
+                rid = res.lastrowid
+        return self.get_publish_request(int(rid or 0))
+
+    @staticmethod
+    def _hydrate_pub_req(r) -> dict:
+        try:
+            payload = json.loads(r.payload_json or "{}")
+        except Exception:
+            payload = {}
+        return {
+            "id": r.id,
+            "username": r.username,
+            "workshop_item_id": r.workshop_item_id,
+            "category": r.category,
+            "slug": r.slug,
+            "title": r.title,
+            "description": r.description or "",
+            "target_scope": r.target_scope or "dept",
+            "target_org_ids": _parse_json_list(r.target_org_ids),
+            "payload": payload,
+            "note": r.note or "",
+            "status": r.status or "pending",
+            "reviewer": r.reviewer or "",
+            "review_note": r.review_note or "",
+            "published_item": r.published_item or "",
+            "created_at": r.created_at or "",
+            "reviewed_at": r.reviewed_at or "",
+        }
+
+    def get_publish_request(self, req_id: int) -> dict | None:
+        with self.engine.connect() as conn:
+            r = conn.execute(
+                text(
+                    "SELECT id, username, workshop_item_id, category, slug, title, description,"
+                    " target_scope, target_org_ids, payload_json, note, status,"
+                    " reviewer, review_note, published_item, created_at, reviewed_at"
+                    " FROM publish_requests WHERE id = :id"
+                ),
+                {"id": int(req_id)},
+            ).first()
+        return self._hydrate_pub_req(r) if r else None
+
+    def list_publish_requests(self, *, username: str = "", status: str = "") -> list[dict]:
+        clauses = []
+        params: dict = {}
+        if username:
+            clauses.append("username = :u")
+            params["u"] = username
+        if status:
+            clauses.append("status = :st")
+            params["st"] = status
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT id, username, workshop_item_id, category, slug, title, description,"
+                    " target_scope, target_org_ids, payload_json, note, status,"
+                    " reviewer, review_note, published_item, created_at, reviewed_at"
+                    f" FROM publish_requests{where} ORDER BY id DESC"
+                ),
+                params,
+            ).all()
+        return [self._hydrate_pub_req(r) for r in rows]
+
+    def mark_publish_request(
+        self,
+        req_id: int,
+        *,
+        status: str,
+        reviewer: str,
+        review_note: str = "",
+        published_item: str = "",
+    ) -> dict | None:
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE publish_requests SET status = :st, reviewer = :rev,"
+                    " review_note = :note, published_item = :pub, reviewed_at = :at"
+                    " WHERE id = :id"
+                ),
+                {
+                    "st": status,
+                    "rev": reviewer,
+                    "note": str(review_note or "")[:400],
+                    "pub": str(published_item or "")[:200],
+                    "at": _now_iso(),
+                    "id": int(req_id),
+                },
+            )
+        return self.get_publish_request(req_id)
+
+
+# ---- 标准 .tgz 内存打包与 Verdaccio 发布（支持多版本平滑升级） ----
+
+def build_workshop_tgz(pkg_name: str, version: str, req_row: dict) -> bytes:
+    """将审核通过的工坊数字员工 / 技能 / 远程 MCP 打包为标准 npm .tgz 制品。"""
+    cat = req_row["category"]
+    payload = req_row.get("payload") or {}
+    title = req_row["title"]
+    desc = req_row.get("description") or title
+
+    dsh_meta: dict = {
+        "kind": cat,
+        "category": cat,
+        "title": title,
+        "market": {
+            "title": title,
+            "description": desc,
+            "author": req_row["username"],
+        },
+    }
+    extra_files: list[tuple[str, bytes]] = []
+
+    if cat == "skill":
+        skill_md = str(payload.get("skill_md") or "").strip()
+        if not skill_md.startswith("---"):
+            skill_md = f"---\nname: {req_row['slug']}\ndescription: {desc}\n---\n\n{skill_md}\n"
+        extra_files.append(("package/SKILL.md", skill_md.encode("utf-8")))
+        for f in payload.get("files") or []:
+            rel = str(f.get("path") or "").strip().lstrip("/")
+            if not rel or ".." in rel or rel == "SKILL.md" or rel == "package.json":
+                continue
+            try:
+                extra_files.append((f"package/{rel}", base64.b64decode(f.get("content_b64") or "")))
+            except Exception:
+                continue
+    elif cat == "mcp":
+        mcp_spec = {
+            "transport": "streamable-http",
+            "url": str(payload.get("url") or ""),
+            "headers": payload.get("headers") if isinstance(payload.get("headers"), dict) else {},
+        }
+        dsh_meta["mcp"] = mcp_spec
+    elif cat == "preset":
+        preset_spec = {
+            "presetId": f"shared-{req_row['slug']}",
+            "title": title,
+            "avatar": str(payload.get("avatar") or title[:1]),
+            "avatarColor": str(payload.get("avatarColor") or "#006B5B"),
+            "roleTitle": str(payload.get("roleTitle") or "团队共享数字员工"),
+            "welcomePrompt": str(payload.get("welcomePrompt") or desc),
+            "starterPrompts": payload.get("starterPrompts") if isinstance(payload.get("starterPrompts"), list) else [],
+            "systemPrompt": str(payload.get("systemPrompt") or payload.get("prompt") or ""),
+            "skills": _parse_json_list(payload.get("skills")),
+            "mcps": _parse_json_list(payload.get("mcps")),
+            "playwright": bool(payload.get("playwright")),
+        }
+        dsh_meta["preset"] = preset_spec
+        dsh_meta["bundle"] = {"patch": "./cordis.patch.yml"}
+        patch_yml = (
+            f"# Auto-packaged Digital Employee Preset: {pkg_name}\n"
+            f"- insert:\n"
+            f"    - id: preset-shared-{req_row['slug']}\n"
+            f"      name: '@deepseek-ai/dsh-agent-preset'\n"
+            f"      config:\n"
+            f"        id: shared-{req_row['slug']}\n"
+            f"        name: {json.dumps(title, ensure_ascii=False)}\n"
+            f"        description: {json.dumps(desc, ensure_ascii=False)}\n"
+            f"        plugins:\n"
+            f"          - id: persona\n"
+            f"            name: '@deepseek-ai/dsh-persona'\n"
+            f"            config:\n"
+            f"              prefix: {json.dumps(preset_spec['systemPrompt'], ensure_ascii=False)}\n"
+        )
+        extra_files.append(("package/cordis.patch.yml", patch_yml.encode("utf-8")))
+
+    manifest = {
+        "name": pkg_name,
+        "version": version,
+        "description": desc,
+        "type": "module",
+        "dsh": dsh_meta,
+    }
+    manifest_bytes = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for arcname, content in [("package/package.json", manifest_bytes), *extra_files]:
+            ti = tarfile.TarInfo(arcname)
+            ti.size = len(content)
+            tf.addfile(ti, io.BytesIO(content))
+    return buf.getvalue()
+
+
+def extract_tgz_manifest(data: bytes) -> dict:
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
+        member = tf.getmember("package/package.json")
+        if member.size > 1_000_000:
+            raise ValueError("package.json 体积超过上限")
+        return json.loads(tf.extractfile(member).read())
+
+
+def publish_tgz_to_registry(data: bytes, manifest: dict, registry_url: str) -> tuple[bool, str]:
+    """将 .tgz 推送至 Verdaccio，完整支持首个版本发布与多版本平滑升级。"""
+    pkg = manifest["name"]
+    version = manifest["version"]
+    reg = registry_url.rstrip("/")
+    quoted = urllib.parse.quote(pkg, safe="@/")
+    base = quoted.rsplit("/", 1)[-1]
+
+    manifest = dict(manifest)
+    manifest["_id"] = f"{pkg}@{version}"
+    manifest["dist"] = {
+        "tarball": f"{reg}/{quoted}/-/{base}-{version}.tgz",
+        "integrity": "sha512-" + base64.b64encode(hashlib.sha512(data).digest()).decode(),
+        "shasum": hashlib.sha1(data).hexdigest(),
+    }
+    attachment = {
+        f"{base}-{version}.tgz": {
+            "content_type": "application/octet-stream",
+            "data": base64.b64encode(data).decode(),
+            "length": len(data),
+        }
+    }
+    payload = {
+        "_id": pkg,
+        "name": pkg,
+        "description": manifest.get("description", ""),
+        "dist-tags": {"latest": version},
+        "versions": {version: manifest},
+        "_attachments": attachment,
+    }
+    try:
+        put = httpx.put(f"{reg}/{quoted}", json=payload, timeout=30)
+    except httpx.HTTPError as exc:
+        return False, f"制品源连接失败: {exc}"
+
+    if put.status_code == 409:
+        try:
+            doc_resp = httpx.get(f"{reg}/{quoted}", timeout=10)
+        except httpx.HTTPError as exc:
+            return False, f"读取已存在制品元数据失败: {exc}"
+        if doc_resp.status_code != 200:
+            return False, f"conflict, doc unreadable ({doc_resp.status_code})"
+        doc_json = doc_resp.json()
+        existing_versions = doc_json.get("versions") or {}
+        if version in existing_versions:
+            existing_v = existing_versions.get(version) or {}
+            same = (existing_v.get("dist") or {}).get("integrity") == manifest["dist"]["integrity"]
+            if not same:
+                return (
+                    False,
+                    f"{pkg}@{version} 已在源上且内容不同：同版本不可覆盖，请升级版本号后重传",
+                )
+            return True, "idempotent"
+        merged_payload = {
+            "_id": pkg,
+            "_rev": doc_json.get("_rev"),
+            "name": pkg,
+            "description": manifest.get("description") or doc_json.get("description", ""),
+            "dist-tags": {**(doc_json.get("dist-tags") or {}), "latest": version},
+            "versions": {**existing_versions, version: manifest},
+            "_attachments": attachment,
+        }
+        try:
+            put = httpx.put(f"{reg}/{quoted}", json=merged_payload, timeout=30)
+        except httpx.HTTPError as exc:
+            return False, f"制品源升级写入失败: {exc}"
+
+    if put.status_code not in (200, 201):
+        return False, f"registry {put.status_code}: {put.text[:160]}"
+    return True, "published"
+
+
+def parse_uploaded_skill_archive(raw_bytes: bytes, filename: str = "") -> tuple[str, list[dict]]:
+    """解析员工上传的个人技能文件（支持单个 .md 或包含 SKILL.md 与受控脚本的 .zip）。"""
+    if not raw_bytes:
+        raise ValueError("技能文件内容为空")
+    if len(raw_bytes) > _WORKSHOP_ZIP_MAX:
+        raise ValueError("个人技能包大小不能超过 8MB")
+
+    fname = str(filename or "").lower()
+    if fname.endswith(".zip") or raw_bytes[:4] == b"PK\x03\x04":
+        try:
+            zf = zipfile.ZipFile(io.BytesIO(raw_bytes))
+        except Exception as exc:
+            raise ValueError("ZIP 压缩包损坏或格式非法") from exc
+        skill_md = ""
+        files = []
+        names = [n for n in zf.namelist() if not n.endswith("/") and not n.startswith("__MACOSX")]
+        # 剥离可能存在的单层顶层目录
+        common_prefix = ""
+        top_dirs = {n.split("/", 1)[0] for n in names if "/" in n}
+        if len(top_dirs) == 1 and all("/" in n for n in names):
+            only = next(iter(top_dirs)) + "/"
+            common_prefix = only
+        for name in names[:40]:
+            rel = name[len(common_prefix):] if common_prefix and name.startswith(common_prefix) else name
+            rel = rel.strip().lstrip("/")
+            if not rel or ".." in rel.split("/"):
+                raise ValueError(f"压缩包内存在非法路径: {name}")
+            info = zf.getinfo(name)
+            if info.file_size > 2 * 1024 * 1024:
+                raise ValueError(f"单文件体积超限: {rel}")
+            data = zf.read(name)
+            if rel.lower() == "skill.md":
+                skill_md = data.decode("utf-8", errors="replace")
+            else:
+                files.append({"path": rel, "content_b64": base64.b64encode(data).decode("ascii")})
+        if not skill_md.strip():
+            raise ValueError("ZIP 技能包根目录必须包含 SKILL.md 说明文件")
+        return skill_md, files
+
+    text_md = raw_bytes.decode("utf-8")
+    if not text_md.strip():
+        raise ValueError("SKILL.md 内容不能为空")
+    return text_md, []
+
+
+def register_catalog_routes(
+    app,
+    prefix: str,
+    *,
+    catalog: CatalogStore,
+    egress,
+    services,
+    audit,
+    identify,
+    roles_of,
+):
+    def _err(status: int, msg: str):
+        return JSONResponse({"error": msg}, status_code=status)
+
+    def _admin(request: Request):
+        name, source = identify(request)
+        if not name:
+            return None, _err(401, "login required")
+        if source != "browser" or "platform-admin" not in roles_of(name):
+            return None, _err(403, "forbidden")
+        return name, None
+
+    def _registry() -> str:
+        return os.environ.get("DSH_NPM_REGISTRY", "http://verdaccio:4873").rstrip("/")
+
+    def _service_hosts() -> set[str]:
+        out = set()
+        for s in services.list():
+            h = urllib.parse.urlparse(s.get("url") or "").hostname
+            if h:
+                out.add(h.lower())
+        return out
+
+    # ---- 实例启动履约入口 ----
+    async def instance_market(request: Request):
+        name, source = identify(request)
+        if not name or source != "instance":
+            return _err(403, "instance token required")
+        return catalog.list_instance_fulfillment(name)
+
+    # ---- 员工端：能力广场（数字员工 / 技能 / MCP） ----
+    async def user_catalog(request: Request):
+        name, source = identify(request)
+        if not name or source not in ("browser", "instance"):
+            return _err(401, "login required")
+        items = catalog.list_authorized_for_user(name, include_apps=False)
+        return {"items": items}
+
+    async def toggle_catalog_item(request: Request, forced_enable: bool | None = None):
+        name, source = identify(request)
+        if not name or source != "browser":
+            return _err(403, "login required")
+        try:
+            body = await request.json()
+        except Exception:
+            return _err(400, "bad json")
+        if not isinstance(body, dict):
+            return _err(400, "bad json")
+        item_name = str(body.get("item") or body.get("name") or "").strip()
+        row = catalog.get_item(item_name)
+        if not row:
+            return _err(404, "not in catalog")
+        ancestors = user_ancestor_orgs(catalog.engine, name)
+        if not catalog.is_authorized(row, name, ancestors):
+            return _err(403, "当前账号所属组织无权启用该能力")
+        enable_val = bool(body.get("enabled", True)) if forced_enable is None else forced_enable
+        catalog.set_user_enable(name, item_name, enable_val)
+        audit.record(
+            name,
+            "toolbox_install" if enable_val else "toolbox_uninstall",
+            item_name,
+            {"kind": row["kind"], "category": row["category"]},
+        )
+        return {"ok": True, "kind": row["kind"], "category": row["category"], "name": item_name, "enabled": enable_val}
+
+    # ---- 员工端：我的工坊（传 Skill / 接白名单远程 MCP / 0秒数字员工 / 申请上架） ----
+    async def get_my_workshop(request: Request):
+        name, source = identify(request)
+        if not name or source not in ("browser", "instance"):
+            return _err(401, "login required")
+        return {
+            "items": catalog.list_workshop_items(username=name),
+            "publish_requests": catalog.list_publish_requests(username=name),
+        }
+
+    async def post_workshop_skill(request: Request):
+        name, source = identify(request)
+        if not name or source not in ("browser", "instance"):
+            return _err(401, "login required")
+        ctype = (request.headers.get("content-type") or "").lower()
+        if "application/json" in ctype:
+            try:
+                body = await request.json()
+            except Exception:
+                return _err(400, "bad json")
+            slug = str((body or {}).get("slug") or "").strip()
+            title = str((body or {}).get("title") or slug).strip()
+            desc = str((body or {}).get("description") or "").strip()
+            if body.get("archive_b64"):
+                try:
+                    raw = base64.b64decode(body["archive_b64"])
+                    skill_md, files = parse_uploaded_skill_archive(raw, str(body.get("filename") or ""))
+                except ValueError as exc:
+                    return _err(400, str(exc))
+            else:
+                skill_md = str((body or {}).get("skill_md") or "").strip()
+                files = []
+                if not skill_md:
+                    return _err(400, "请填写或上传 SKILL.md 技能指导内容")
+        else:
+            slug = (request.query_params.get("slug") or "").strip()
+            title = (request.query_params.get("title") or slug).strip()
+            desc = (request.query_params.get("description") or "").strip()
+            fname = request.query_params.get("filename") or ""
+            raw = await request.body()
+            try:
+                skill_md, files = parse_uploaded_skill_archive(raw, fname)
+            except ValueError as exc:
+                return _err(400, str(exc))
+        try:
+            saved = catalog.save_workshop_item(
+                name,
+                category="skill",
+                slug=slug,
+                title=title,
+                description=desc,
+                spec={"skill_md": skill_md, "files": files},
+            )
+        except PermissionError as exc:
+            return _err(403, str(exc))
+        except ValueError as exc:
+            return _err(400, str(exc))
+        audit.record(name, "workshop_save", f"skill:{saved['slug']}", {"title": saved["title"]})
+        return {"ok": True, "item": saved}
+
+    async def post_workshop_mcp(request: Request):
+        name, source = identify(request)
+        if not name or source not in ("browser", "instance"):
+            return _err(401, "login required")
+        try:
+            body = await request.json()
+        except Exception:
+            return _err(400, "bad json")
+        if not isinstance(body, dict):
+            return _err(400, "bad json")
+        transport = str(body.get("transport") or "streamable-http").strip().lower()
+        if transport in ("http", "sse"):
+            transport = "streamable-http"
+        if transport != "streamable-http":
+            return _err(400, "个人工坊仅开放受控远程 Streamable-HTTP MCP，严禁登记常驻 stdio 子进程")
+        url = str(body.get("url") or "").strip()
+        allowed, reason = egress.is_url_allowed(url, _service_hosts())
+        if not allowed:
+            return _err(403, reason)
+        headers = body.get("headers") if isinstance(body.get("headers"), dict) else {}
+        clean_headers = {str(k)[:80]: str(v)[:400] for k, v in headers.items() if str(k).strip()}
+        try:
+            saved = catalog.save_workshop_item(
+                name,
+                category="mcp",
+                slug=str(body.get("slug") or ""),
+                title=str(body.get("title") or ""),
+                description=str(body.get("description") or ""),
+                spec={"transport": "streamable-http", "url": url, "headers": clean_headers},
+            )
+        except PermissionError as exc:
+            return _err(403, str(exc))
+        except ValueError as exc:
+            return _err(400, str(exc))
+        audit.record(name, "mcp_add", url, {"slug": saved["slug"], "title": saved["title"]})
+        return {"ok": True, "item": saved}
+
+    async def post_workshop_preset(request: Request):
+        name, source = identify(request)
+        if not name or source not in ("browser", "instance"):
+            return _err(401, "login required")
+        try:
+            body = await request.json()
+        except Exception:
+            return _err(400, "bad json")
+        if not isinstance(body, dict):
+            return _err(400, "bad json")
+        prompt = str(body.get("systemPrompt") or body.get("prompt") or "").strip()
+        if not prompt:
+            return _err(400, "请填写数字员工的角色职责指令（System Prompt）")
+        slug = str(body.get("slug") or "").strip().lower()
+        title = str(body.get("title") or "").strip()
+        spec = {
+            "presetId": f"custom-{slug}",
+            "title": title,
+            "avatar": str(body.get("avatar") or (title[:1] if title else "员"))[:4],
+            "avatarColor": str(body.get("avatarColor") or "#006B5B")[:24],
+            "roleTitle": str(body.get("roleTitle") or "个人自建数字员工")[:60],
+            "welcomePrompt": str(body.get("welcomePrompt") or body.get("description") or "")[:300],
+            "starterPrompts": [str(x)[:160] for x in (body.get("starterPrompts") or []) if str(x).strip()][:4],
+            "systemPrompt": prompt[:12000],
+            "skills": _parse_json_list(body.get("skills")),
+            "mcps": _parse_json_list(body.get("mcps")),
+            "playwright": bool(body.get("playwright")),
+        }
+        try:
+            saved = catalog.save_workshop_item(
+                name,
+                category="preset",
+                slug=slug,
+                title=title,
+                description=str(body.get("description") or "")[:400],
+                spec=spec,
+            )
+        except PermissionError as exc:
+            return _err(403, str(exc))
+        except ValueError as exc:
+            return _err(400, str(exc))
+        audit.record(
+            name,
+            "workshop_save",
+            f"preset:{saved['slug']}",
+            {"title": saved["title"], "playwright": spec["playwright"]},
+        )
+        return {"ok": True, "item": saved}
+
+    async def delete_my_workshop_item(item_id: int, request: Request):
+        name, source = identify(request)
+        if not name or source not in ("browser", "instance"):
+            return _err(401, "login required")
+        try:
+            removed = catalog.delete_workshop_item(item_id, owner=name)
+        except PermissionError as exc:
+            return _err(403, str(exc))
+        if not removed:
+            return _err(404, "not found")
+        audit.record(name, "workshop_delete", f"{removed['category']}:{removed['slug']}", {})
+        return {"ok": True, "removed": removed}
+
+    async def post_publish_request(request: Request):
+        name, source = identify(request)
+        if not name or source != "browser":
+            return _err(401, "login required")
+        try:
+            body = await request.json()
+        except Exception:
+            return _err(400, "bad json")
+        if not isinstance(body, dict):
+            return _err(400, "bad json")
+        try:
+            req_row = catalog.create_publish_request(
+                name,
+                workshop_item_id=int(body.get("workshop_item_id") or 0),
+                target_scope=str(body.get("target_scope") or "dept"),
+                note=str(body.get("note") or ""),
+            )
+        except LookupError as exc:
+            return _err(404, str(exc))
+        except PermissionError as exc:
+            return _err(403, str(exc))
+        except ValueError as exc:
+            return _err(400, str(exc))
+        audit.record(
+            name,
+            "publish_request_submit",
+            f"{req_row['category']}:{req_row['slug']}",
+            {"scope": req_row["target_scope"], "request_id": req_row["id"]},
+        )
+        return {"ok": True, "request": req_row}
+
+    # ---- 管理面：能力目录与组织授权 + .tgz 上下架（POST/GET/DELETE /api/admin/catalog） ----
+
+    async def admin_list_catalog(request: Request):
+        _, err = _admin(request)
+        if err:
+            return err
+        cat = (request.query_params.get("category") or "").strip()
+        rows = catalog.list_all(category=cat)
+        counts = catalog.enabled_user_counts()
+        for r in rows:
+            r["installed_users"] = counts.get(r["item"], 0)
+            r["versions"] = [{"version": r["version"], "source": {"type": "npm", "registry": _registry()}}]
+            r["mine"] = False
+        return {"items": rows}
+
+    async def admin_publish_tgz(request: Request):
+        """上传 .tgz 上架至能力目录（跨仓标准接线 POST /api/admin/catalog）：
+        - 若 package.json 含 dsh.appKind == 'business-app' 或 kind == 'plugin'，自动归入 category='app'（业务应用），
+          默认 default_enabled=True, visibility_mode='public'（升级版本时保留管理员已配置的组织 ACL）；
+        - 支持平滑版本升级（自动合并 Verdaccio versions + 更新 latest 标签）。
+        """
+        actor, err = _admin(request)
+        if err:
+            return err
+        data = await request.body()
+        if not data or len(data) > _TGZ_MAX:
+            return _err(400, "bad size")
+        try:
+            manifest = extract_tgz_manifest(data)
+            pkg = manifest["name"]
+            version = manifest["version"]
+        except Exception:
+            return _err(400, "bad tarball")
+        if not isinstance(pkg, str) or not _PKG_NAME_RE.match(pkg):
+            return _err(400, "bad name")
+        dsh = manifest.get("dsh") if isinstance(manifest.get("dsh"), dict) else {}
+        kind = str(dsh.get("kind") or "plugin")
+        if kind not in KINDS:
+            return _err(400, "dsh.kind must be one of " + "/".join(KINDS))
+
+        if dsh.get("appKind") == "business-app" or kind == "plugin":
+            category = "app"
+        else:
+            category = kind
+
+        if kind == "mcp":
+            entry = dsh.get("mcp") or {}
+            if entry.get("transport") not in ("stdio", "streamable-http"):
+                return _err(
+                    400,
+                    "dsh.mcp.transport 必填且只能是 stdio / streamable-http",
+                )
+            urls = [u for u in _mcp_urls(entry) if u.startswith(("http://", "https://"))]
+            dead = []
+            for u in urls[:5]:
+                try:
+                    probe = httpx.get(u, timeout=6)
+                    if probe.status_code >= 500:
+                        dead.append(u)
+                except httpx.HTTPError:
+                    dead.append(u)
+            if dead:
+                return _err(400, "MCP 服务地址不可达: " + "、".join(dead))
+
+        reg = _registry()
+        ok, status_msg = publish_tgz_to_registry(data, manifest, reg)
+        if not ok:
+            code = 409 if "已在源上且内容不同" in status_msg else 502
+            return _err(code, status_msg)
+
+        mkt = dsh.get("market") if isinstance(dsh.get("market"), dict) else {}
+        title = str(mkt.get("title") or dsh.get("title") or pkg).strip()
+        desc = str(mkt.get("description") or manifest.get("description") or "").strip()
+
+        q_vis = request.query_params.get("visibility_mode")
+        q_orgs = request.query_params.get("org_ids")
+        q_def = request.query_params.get("default_enabled")
+        spec_payload = {
+            "version": version,
+            "registry": reg,
+            **({"mcp": dsh.get("mcp")} if kind == "mcp" and dsh.get("mcp") else {}),
+            **({"preset": dsh.get("preset")} if kind == "preset" and dsh.get("preset") else {}),
+            **({"appKind": dsh.get("appKind")} if dsh.get("appKind") else {}),
+            **({"market": mkt} if mkt else {}),
+        }
+        saved = catalog.upsert_item(
+            actor,
+            item=pkg,
+            category=category,
+            kind=kind,
+            title=title,
+            description=desc,
+            version=version,
+            visibility_mode=q_vis if q_vis in VISIBILITY_MODES else None,
+            org_ids=q_orgs.split(",") if q_orgs is not None else None,
+            default_enabled=(q_def.lower() in ("1", "true", "yes")) if q_def is not None else None,
+            spec=spec_payload,
+            source="admin",
+        )
+        audit.record(
+            actor,
+            "plugin_publish",
+            f"{pkg}@{version}",
+            {"kind": kind, "category": category, "bytes": len(data)},
+        )
+        return {
+            "ok": True,
+            "name": pkg,
+            "version": version,
+            "kind": kind,
+            "category": category,
+            "item": saved,
+        }
+
+    async def admin_patch_catalog(item: str, request: Request):
+        actor, err = _admin(request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            return _err(400, "bad json")
+        if not isinstance(body, dict):
+            return _err(400, "bad json")
+        try:
+            updated = catalog.update_acl(
+                item,
+                visibility_mode=body.get("visibility_mode"),
+                org_ids=body.get("org_ids") if "org_ids" in body else None,
+                usernames=body.get("usernames") if "usernames" in body else None,
+                default_enabled=body.get("default_enabled") if "default_enabled" in body else None,
+                title=body.get("title"),
+                description=body.get("description"),
+            )
+        except ValueError as exc:
+            return _err(400, str(exc))
+        if not updated:
+            return _err(404, "not found")
+        audit.record(
+            actor,
+            "catalog_acl_update",
+            item,
+            {
+                "visibility_mode": updated["visibility_mode"],
+                "default_enabled": updated["default_enabled"],
+                "org_count": len(updated["org_ids"]),
+            },
+        )
+        return {"ok": True, "item": updated}
+
+    async def admin_unpublish_catalog(name_arg: str, request: Request):
+        actor, err = _admin(request)
+        if err:
+            return err
+        if not _PKG_NAME_RE.match(name_arg):
+            return _err(400, "bad name")
+        cur = catalog.get_item(name_arg)
+        if cur and cur["source"] == "builtin":
+            return _err(400, "平台内置标杆数字员工不可物理删除，可通过取消「默认启用」或调整组织范围管控")
+        reg = _registry()
+        quoted = urllib.parse.quote(name_arg, safe="@/")
+        try:
+            doc = httpx.get(f"{reg}/{quoted}", timeout=10)
+            if doc.status_code == 200:
+                rev = doc.json().get("_rev")
+                httpx.request("DELETE", f"{reg}/{quoted}/-rev/{rev}", timeout=30)
+        except httpx.HTTPError:
+            pass
+        if not cur and (not locals().get("doc") or doc.status_code != 200):
+            return _err(404, "not found")
+        removed = catalog.remove_item(name_arg)
+        kind = removed["kind"] if removed else "plugin"
+        audit.record(actor, "plugin_unpublish", name_arg, {"kind": kind})
+        return {"ok": True}
+
+    # ---- 管理面：上架审核队列与全员自建能力巡检封禁 ----
+
+    async def admin_list_publish_requests(request: Request):
+        _, err = _admin(request)
+        if err:
+            return err
+        st = (request.query_params.get("status") or "").strip()
+        reqs = catalog.list_publish_requests(status=st)
+        snap = directory_snapshot(catalog.engine)
+        umap = {u["username"]: u for u in snap.get("users") or []}
+        for r in reqs:
+            u = umap.get(r["username"]) or {}
+            r["real_name"] = u.get("real_name") or r["username"]
+            r["dept_path"] = u.get("dept_path") or ""
+        return {"requests": reqs}
+
+    async def admin_approve_publish_request(req_id: int, request: Request):
+        actor, err = _admin(request)
+        if err:
+            return err
+        req_row = catalog.get_publish_request(req_id)
+        if not req_row:
+            return _err(404, "审核单不存在")
+        if req_row["status"] != "pending":
+            return _err(409, f"该审核单已处理（{req_row['status']}）")
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+
+        # 若为远程 MCP，再次复核出站白名单合规性
+        if req_row["category"] == "mcp":
+            url = str((req_row.get("payload") or {}).get("url") or "")
+            allowed, reason = egress.is_url_allowed(url, _service_hosts())
+            if not allowed:
+                return _err(400, f"出站合规拦截：{reason}")
+
+        pkg_name = f"@workshop/{req_row['category']}-{req_row['username']}-{req_row['slug']}".lower()
+        existing = catalog.get_item(pkg_name)
+        if existing:
+            parts = [int(x) if x.isdigit() else 0 for x in existing["version"].split(".")[:3]]
+            while len(parts) < 3:
+                parts.append(0)
+            version = f"{parts[0]}.{parts[1]}.{parts[2] + 1}"
+        else:
+            version = "1.0.0"
+
+        tgz_bytes = build_workshop_tgz(pkg_name, version, req_row)
+        manifest = extract_tgz_manifest(tgz_bytes)
+        reg = _registry()
+        ok, pub_msg = publish_tgz_to_registry(tgz_bytes, manifest, reg)
+        # 在无 Verdaccio 的纯内存单测环境下允许继续写入目录，生产环境下 Verdaccio 必在线
+        if not ok and "制品源连接失败" not in pub_msg:
+            return _err(502, pub_msg)
+
+        vis_mode = body.get("visibility_mode")
+        org_ids = body.get("org_ids")
+        if not vis_mode:
+            if req_row["target_org_ids"]:
+                vis_mode = "orgs"
+                org_ids = req_row["target_org_ids"]
+            else:
+                vis_mode = "public"
+                org_ids = []
+
+        dsh = manifest.get("dsh") or {}
+        saved_cat = catalog.upsert_item(
+            actor,
+            item=pkg_name,
+            category=req_row["category"],
+            kind=req_row["category"],
+            title=req_row["title"],
+            description=req_row["description"],
+            version=version,
+            visibility_mode=vis_mode,
+            org_ids=org_ids,
+            default_enabled=bool(body.get("default_enabled", False)),
+            spec={
+                "version": version,
+                "registry": reg,
+                "author": req_row["username"],
+                **({"mcp": dsh.get("mcp")} if dsh.get("mcp") else {}),
+                **({"preset": dsh.get("preset")} if dsh.get("preset") else {}),
+                **({"skill_md": (req_row.get("payload") or {}).get("skill_md")} if req_row["category"] == "skill" else {}),
+            },
+            source="workshop",
+        )
+        updated_req = catalog.mark_publish_request(
+            req_id,
+            status="approved",
+            reviewer=actor,
+            review_note=str(body.get("review_note") or "审核通过"),
+            published_item=pkg_name,
+        )
+        audit.record(
+            actor,
+            "publish_request_approve",
+            pkg_name,
+            {"request_id": req_id, "submitter": req_row["username"], "visibility": vis_mode},
+        )
+        return {"ok": True, "request": updated_req, "catalog_item": saved_cat}
+
+    async def admin_reject_publish_request(req_id: int, request: Request):
+        actor, err = _admin(request)
+        if err:
+            return err
+        req_row = catalog.get_publish_request(req_id)
+        if not req_row:
+            return _err(404, "审核单不存在")
+        if req_row["status"] != "pending":
+            return _err(409, f"该审核单已处理（{req_row['status']}）")
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        note = str((body or {}).get("review_note") or (body or {}).get("reason") or "未通过安全与规范审查")
+        updated = catalog.mark_publish_request(
+            req_id, status="rejected", reviewer=actor, review_note=note
+        )
+        audit.record(
+            actor,
+            "publish_request_reject",
+            f"{req_row['category']}:{req_row['slug']}",
+            {"request_id": req_id, "submitter": req_row["username"], "reason": note[:120]},
+        )
+        return {"ok": True, "request": updated}
+
+    async def admin_list_workshop_items(request: Request):
+        _, err = _admin(request)
+        if err:
+            return err
+        u = (request.query_params.get("username") or "").strip()
+        cat = (request.query_params.get("category") or "").strip()
+        st = (request.query_params.get("status") or "").strip()
+        items = catalog.list_workshop_items(username=u, category=cat, status=st)
+        snap = directory_snapshot(catalog.engine)
+        umap = {usr["username"]: usr for usr in snap.get("users") or []}
+        for it in items:
+            usr = umap.get(it["username"]) or {}
+            it["real_name"] = usr.get("real_name") or it["username"]
+            it["dept_path"] = usr.get("dept_path") or ""
+        return {"items": items}
+
+    async def admin_ban_workshop_item(item_id: int, request: Request):
+        actor, err = _admin(request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        reason = str((body or {}).get("reason") or "管理员合规巡检封禁")
+        updated = catalog.set_workshop_ban(item_id, True, reason)
+        if not updated:
+            return _err(404, "not found")
+        audit.record(
+            actor,
+            "workshop_ban",
+            f"{updated['username']}:{updated['category']}:{updated['slug']}",
+            {"reason": reason[:160]},
+        )
+        return {"ok": True, "item": updated}
+
+    async def admin_unban_workshop_item(item_id: int, request: Request):
+        actor, err = _admin(request)
+        if err:
+            return err
+        updated = catalog.set_workshop_ban(item_id, False, "")
+        if not updated:
+            return _err(404, "not found")
+        audit.record(
+            actor,
+            "workshop_unban",
+            f"{updated['username']}:{updated['category']}:{updated['slug']}",
+            {},
+        )
+        return {"ok": True, "item": updated}
+
+    # ---- plugin-index.json（供 DSH plugin-market 索引协议读取已授权项） ----
+    async def plugin_index_v2(request: Request):
+        reg = _registry()
+        name, _src = identify(request)
+        if name:
+            rows = catalog.list_authorized_for_user(name, include_apps=False)
+        else:
+            rows = [r for r in catalog.list_all() if r["visibility_mode"] == "public" and r["category"] != "app"]
+        enabled_set = {r["item"] for r in rows if r.get("enabled")}
+        documents = []
+        synthetic = []
+        for r in rows:
+            if r["source"] == "builtin" or r["kind"] == "preset":
+                synthetic.append(
+                    {
+                        "name": r["item"],
+                        "title": r["title"],
+                        "description": r["description"],
+                        "kind": r["kind"],
+                        "category": r["category"],
+                        "default_enabled": r["default_enabled"],
+                        "mine": r["item"] in enabled_set,
+                        "spec": r["spec"],
+                        "versions": [
+                            {
+                                "version": r["version"],
+                                "publishTimestamp": 0,
+                                "source": {"type": "builtin", "registry": reg},
+                            }
+                        ],
+                    }
+                )
+                continue
+            try:
+                detail = httpx.get(f"{reg}/{urllib.parse.quote(r['item'], safe='@/')}", timeout=5)
+                if detail.status_code == 200:
+                    documents.append(detail.json())
+                    continue
+            except httpx.HTTPError:
+                pass
+            synthetic.append(
+                {
+                    "name": r["item"],
+                    "title": r["title"],
+                    "description": r["description"],
+                    "kind": r["kind"],
+                    "category": r["category"],
+                    "default_enabled": r["default_enabled"],
+                    "mine": r["item"] in enabled_set,
+                    "spec": r["spec"],
+                    "versions": [
+                        {
+                            "version": r["version"],
+                            "publishTimestamp": 0,
+                            "source": {"type": "npm", "registry": reg},
+                        }
+                    ],
+                }
+            )
+        index = build_market_index(documents, reg)
+        row_map = {r["item"]: r for r in rows}
+        for p in index.get("plugins") or []:
+            meta = row_map.get(p.get("name") or "") or {}
+            p["mine"] = p.get("name") in enabled_set
+            p["category"] = meta.get("category") or p.get("kind")
+            p["default_enabled"] = bool(meta.get("default_enabled"))
+        index["plugins"] = synthetic + (index.get("plugins") or [])
+        return index
+
+    app.add_api_route(prefix + "/plugin-index.json", plugin_index_v2, methods=["GET"])
+    app.add_api_route(prefix + "/api/instance/market", instance_market, methods=["GET"])
+
+    app.add_api_route(prefix + "/api/catalog", user_catalog, methods=["GET"])
+    app.add_api_route(prefix + "/api/catalog/toggle", toggle_catalog_item, methods=["POST"])
+
+    app.add_api_route(prefix + "/api/workshop/items", get_my_workshop, methods=["GET"])
+    app.add_api_route(prefix + "/api/workshop/skills", post_workshop_skill, methods=["POST"])
+    app.add_api_route(prefix + "/api/workshop/mcps", post_workshop_mcp, methods=["POST"])
+    app.add_api_route(prefix + "/api/workshop/presets", post_workshop_preset, methods=["POST"])
+    app.add_api_route(prefix + "/api/workshop/items/{item_id}", delete_my_workshop_item, methods=["DELETE"])
+    app.add_api_route(prefix + "/api/workshop/publish-requests", post_publish_request, methods=["POST"])
+
+    app.add_api_route(prefix + "/api/admin/catalog", admin_list_catalog, methods=["GET"])
+    app.add_api_route(prefix + "/api/admin/catalog", admin_publish_tgz, methods=["POST"])
+    app.add_api_route(prefix + "/api/admin/catalog/{item:path}", admin_patch_catalog, methods=["PATCH"])
+    app.add_api_route(prefix + "/api/admin/catalog/{name_arg:path}", admin_unpublish_catalog, methods=["DELETE"])
+
+    app.add_api_route(prefix + "/api/admin/publish-requests", admin_list_publish_requests, methods=["GET"])
+    app.add_api_route(prefix + "/api/admin/publish-requests/{req_id}/approve", admin_approve_publish_request, methods=["POST"])
+    app.add_api_route(prefix + "/api/admin/publish-requests/{req_id}/reject", admin_reject_publish_request, methods=["POST"])
+
+    app.add_api_route(prefix + "/api/admin/workshop-items", admin_list_workshop_items, methods=["GET"])
+    app.add_api_route(prefix + "/api/admin/workshop-items/{item_id}/ban", admin_ban_workshop_item, methods=["POST"])
+    app.add_api_route(prefix + "/api/admin/workshop-items/{item_id}/unban", admin_unban_workshop_item, methods=["POST"])

@@ -44,34 +44,28 @@ PY
             || echo "[dsh-web] 默认路由没加上" >&2
     fi
 
-    # 出网策略：egress 网卡全放开（内网站点浏览、智能体工具都要出网）；
-    # internal 网卡默认丢，只放行平台基础服务——保住实例间隔离（平台库、
-    # 其他用户实例、宿主网桥都不可达），这是分段不是白名单。
+    # 出网策略（Default Deny）：internal 与 egress 双网卡统一默认拒绝，
+    # 仅放行回环、内置 DNS、平台核心基础设施、已注册业务应用服务，以及
+    # 管理员在 /ops「容器出站白名单」显式登记的 IP/CIDR/域名:端口。
     iptables -P OUTPUT DROP
     iptables -A OUTPUT -o lo -j ACCEPT
     iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
     iptables -A OUTPUT -d 127.0.0.11 -j ACCEPT  # docker 内置 DNS（先放行才能解析名字）
 
     _allow_host() {  # 解析主机名/IP 并放行；解析不了告警但不拦启动
-        # set -e 下 getent 未知名退出码是 2，会撕毁「不拦启动」的约定——
-        # || true 让空结果走 else 分支，单个名字解析不了只降权不杀启动
         local host="$1" ip
         ip="$(getent ahostsv4 "$host" 2>/dev/null | awk '{print $1}' | awk '!seen[$0]++' || true)"
         if [ -n "$ip" ]; then
             for _ip in $ip; do
                 iptables -A OUTPUT -d "$_ip" -j ACCEPT
             done
-            echo "[dsh-web] internal 放行 $host ($ip)"
+            echo "[dsh-web] 核心服务放行 $host ($ip)"
         else
-            echo "[dsh-web] internal 解析失败: $host（跳过）" >&2
+            echo "[dsh-web] 核心服务解析失败: $host（跳过）" >&2
         fi
     }
     _gw_host="$(printf '%s' "${DSH_MODEL_BASE_URL:-}" | sed -E 's#^[a-z]+://([^/:]+).*#\1#')"
     _pf_host="$(printf '%s' "${DSH_PLATFORM_URL:-}" | sed -E 's#^[a-z]+://([^/:]+).*#\1#')"
-    # 已注册服务（平台接入表经 hub 注入）：名字解析出来逐个放行，
-    # 接入新场景服务不用再改实例脚本
-    # 注意默认值不能写 {}：花括号默认值会与参数展开的 } 混淆，
-    # 值尾多拼一个 } 让 JSON 解析静默失败（实测注册服务全被跳过）
     _svc_hosts="$(printf '%s' "${DSH_SERVICE_URLS:-}" | python3 -c \
         'import json,sys,urllib.parse
 try:
@@ -82,25 +76,61 @@ for u in urls.values():
     h = urllib.parse.urlparse(u).hostname
     if h:
         print(h)' 2>/dev/null)"
-    # mock-isc 只在 ISC 联调模式存在（本地开发 DSH_IDP=isc 走模拟登录）
     _mock=""
     [ "${DSH_IDP:-}" = "isc" ] && _mock="mock-isc"
     for _h in hub verdaccio ${_mock} "${_gw_host}" "${_pf_host}" ${_svc_hosts}; do
         [ -n "$_h" ] && _allow_host "$_h"
     done
+
+    # 动态拉取平台容器出站白名单（/api/instance/egress-whitelist）并逐条写入 iptables
+    if [ -n "${DSH_PLATFORM_URL:-}" ] && [ -n "${JUPYTERHUB_API_TOKEN:-}" ]; then
+        _wl_raw="$(curl -sS -m 10 -H "Authorization: token ${JUPYTERHUB_API_TOKEN}" \
+            "${DSH_PLATFORM_URL%/}/api/instance/egress-whitelist" 2>/dev/null || true)"
+        if [ -n "$_wl_raw" ]; then
+            printf '%s' "$_wl_raw" | python3 -c '
+import json, sys
+try:
+    rules = json.load(sys.stdin).get("rules") or []
+except Exception:
+    rules = []
+for r in rules:
+    h = str(r.get("host") or "").strip()
+    p = r.get("port")
+    proto = str(r.get("protocol") or "tcp").strip().lower()
+    if not h or h.startswith("*."):
+        continue
+    print(f"{h}\t{p if p else 0}\t{proto}")
+' | while IFS=$'\t' read -r _wh _wp _wproto; do
+                [ -n "$_wh" ] || continue
+                case "$_wh" in
+                    */*)
+                        if [ "$_wp" != "0" ] && [ "$_wproto" != "any" ]; then
+                            iptables -A OUTPUT -d "$_wh" -p "$_wproto" --dport "$_wp" -j ACCEPT 2>/dev/null || true
+                        else
+                            iptables -A OUTPUT -d "$_wh" -j ACCEPT 2>/dev/null || true
+                        fi
+                        echo "[dsh-web] 出站白名单放行网段 $_wh:${_wp}"
+                        ;;
+                    *)
+                        _wips="$(getent ahostsv4 "$_wh" 2>/dev/null | awk '{print $1}' | awk '!seen[$0]++' || true)"
+                        for _wip in $_wips; do
+                            if [ "$_wp" != "0" ] && [ "$_wproto" != "any" ]; then
+                                iptables -A OUTPUT -d "$_wip" -p "$_wproto" --dport "$_wp" -j ACCEPT 2>/dev/null || true
+                            else
+                                iptables -A OUTPUT -d "$_wip" -j ACCEPT 2>/dev/null || true
+                            fi
+                        done
+                        [ -n "$_wips" ] && echo "[dsh-web] 出站白名单放行 $_wh ($_wips):${_wp}"
+                        ;;
+                esac
+            done
+        fi
+    fi
     unset -f _allow_host
 
-    # egress 网卡（默认路由所在的那张）出站全放开
-    _egress_if="$(route -n 2>/dev/null | awk '$1=="0.0.0.0"{print $8; exit}')"
-    if [ -n "$_egress_if" ]; then
-        iptables -A OUTPUT -o "$_egress_if" -j ACCEPT
-        echo "[dsh-web] egress ($_egress_if) 出站全放开"
-    else
-        echo "[dsh-web] 没找到 egress 网卡，出站仍会受限" >&2
-    fi
-    # internal 侧没放行的地址立刻拒绝。用 DROP 的话，安装插件时连注册表
-    # 会一直等到超时，实例就过不了 hub 的就绪时限。
+    # 未命中白名单的 internal 与 egress 出站流量一律立即拒绝（Default Deny）
     iptables -A OUTPUT -j REJECT --reject-with icmp-port-unreachable
+    echo "[dsh-web] 双网出站默认拒绝策略（Default Deny + 白名单）已生效"
 
     if [ -d /root/.cache/ms-playwright ]; then
         chmod o+x /root /root/.cache /root/.cache/ms-playwright 2>/dev/null || true
@@ -151,7 +181,7 @@ if [ ! -f "$_WS_DIR/知识收件箱/README.md" ]; then
     cat > "$_WS_DIR/知识收件箱/README.md" <<'IB'
 # 知识收件箱
 
-临时放入待整理的会议纪要、Word/Excel 台账、PDF 资料等文件；可随时在左侧「会话区」让智能体读取整理并归档到对应月份项目目录。
+临时放入待整理的会议纪要、Word/Excel 台账、PDF 资料等文件；可在「对话」中让智能体读取整理，或归集至左侧一级导航「资料库」。
 IB
 fi
 if [ ! -f "$_WS_DIR/$_CUR_YM/示例项目/README.md" ]; then
@@ -159,7 +189,7 @@ if [ ! -f "$_WS_DIR/$_CUR_YM/示例项目/README.md" ]; then
 # 示例项目
 
 - **目标**：记录该项目的背景、关键决定与交付物入口。
-- **进展**：在左侧「文件区」可直接浏览或上传项目资料，在「会话区」可直接让智能体基于本目录文件开展分析与起草。
+- **进展**：在左侧「资料库」可直接在线协同编辑、浏览标准母版或零下载预览办公文档，在「对话」中可直接让数字员工基于资料库与本目录开展分析与拟稿。
 EX
 fi
 
@@ -244,9 +274,8 @@ echo "[dsh-web] public-url: ${PUBLIC_URL} (authority: ${AUTHORITY})"
 # 裁剪规则在 admin-patch.mjs：只关闭必须使用互联网的能力。
 node /opt/dsh-web/admin-patch.mjs
 
-# 侧栏右栏「浏览器」页签由 dsh-web-browser-sidebar 提供（顶替上游
-# ui-sidebar-browser）：iframe 固定指向实例里那一个 Chromium 的
-# view.html 画面，地址栏网址经它呈现，会话里直接可用。
+# 侧栏右栏只读「自动化执行实况」面板由 dsh-web-browser-sidebar 提供（顶替上游
+# ui-sidebar-browser）：实时展示受控无头 Playwright 的步骤日志与红框关键帧截图。
 
 # 0.5 预装插件。首启（还没有安装记录）必须同步装完再起 web：
 # web 进程启动时读取已装插件清单，后台才装上的要下次拉起才可见；
@@ -278,8 +307,8 @@ sh /opt/dsh-web/fulfill-plugins.sh >/tmp/fulfill.log 2>&1
 # 只记新出现的命令和网址，不回放旧会话，也不上传对话原文。
 node /opt/dsh-web/audit-watch.mjs >/tmp/audit-watch.log 2>&1 &
 
-# 社区浏览器按需拉起：gate 占住 6080/9222/8931 门面端口，
-# 首个连接才跑 browser-start.sh（Chrome+Xvfb 空转约 600MiB，不常驻）。
+# 受控无头浏览器按需唤醒：browser-gate 监听 8931 MCP 端口，
+# 首次网页自动化调用时按需拉起 --headless=new Chromium（闲置 2 分钟自动销毁回收）。
 node /opt/dsh-web/browser-gate.mjs >/tmp/dsh-browser-gate.log 2>&1 &
 
 # 1. 起 DSH：只监听容器内 127.0.0.1，默认工作目录固定为单一工作空间

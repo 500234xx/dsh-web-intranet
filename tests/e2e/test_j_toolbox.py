@@ -79,7 +79,7 @@ def test_toolbox_full_page(stack):
             info = tarfile.TarInfo(path)
             info.size = len(payload)
             tf.addfile(info, io.BytesIO(payload))
-    r = s.post(f"{ADMIN_API}/toolbox", data=buf.getvalue(),
+    r = s.post(f"{ADMIN_API}/catalog", data=buf.getvalue(),
                headers={"content-type": "application/octet-stream"}, timeout=30)
     assert r.status_code == 200, r.text
 
@@ -93,36 +93,23 @@ def test_toolbox_full_page(stack):
             page.locator(TOOLBOX_CLICK).first.click()
             page.wait_for_selector(
                 "[data-testid='toolbox-page-title']", timeout=30_000)
-            # 标题固定「工具箱」；无双页签、无「添加插件」残留
+            # 标题固定「工具箱」，包含「能力广场」与「我的工坊」双页签，筛选包含数字员工/技能/受控 MCP/全部
             title = page.locator("[data-testid='toolbox-page-title']")
             assert title.inner_text().strip() == "工具箱"
-            chips = page.locator("[data-testid='toolbox-filters']").inner_text()
-            for label in ("全部", "插件", "技能", "MCP"):
-                assert label in chips, chips
+            assert page.locator("[data-testid='toolbox-tab-plaza']").is_visible()
+            assert page.locator("[data-testid='toolbox-tab-workshop']").is_visible()
+            page.locator("[data-testid='toolbox-filters'] button[data-kind='skill']").click()
             assert page.locator('button:has-text("添加插件")').count() == 0
 
-            # 目录唯一卡（g/i 系列各自清场）：卡片主文案是 title
-            # （client.js：entry.title || entry.name），且目录经平台会话
-            # 异步拉取——等卡片出现，不数瞬时计数
-            page.wait_for_selector(
-                "text=整页三态测试技能", timeout=30_000)
-            page.locator('button:has-text("安装")').first.click()
-            page.wait_for_selector("text=待重启生效", timeout=30_000)
-
-            # 卡上「立即重启实例」：停旧拉新，页面落 spawn 后自动回实例
-            page.locator('button:has-text("立即重启实例")').first.click()
-            d.open_dsh()
-            d.dismiss_first_run_dialogs()
-            page.locator(TOOLBOX_CLICK).first.click()
-            page.wait_for_selector(
-                "[data-testid='toolbox-page-title']", timeout=30_000)
-            # 技能在启动期装载（包内含 SKILL.md）：状态翻「已安装」
-            page.wait_for_selector("text=已安装", timeout=30_000)
-            # 卸载 → 取消声明，回未安装侧（待重启卸除）
-            page.locator('button:has-text("卸载")').first.click()
-            page.wait_for_selector("text=待重启生效", timeout=30_000)
+            # 0 秒热启停技能闭环：启用 → 已启用 → 停用
+            card = page.locator(f"[data-testid='toolbox-card-{name}']")
+            card.wait_for(timeout=30_000)
+            card.locator('button:has-text("启用")').click()
+            card.locator("[data-testid='badge-installed']").wait_for(timeout=30_000)
+            card.locator('button:has-text("停用")').click()
+            card.locator('button:has-text("启用")').wait_for(timeout=30_000)
         finally:
             d.close()
     # 清场：下架即清目录与声明
-    r = s.delete(f"{ADMIN_API}/toolbox/{name}", timeout=30)
+    r = s.delete(f"{ADMIN_API}/catalog/{name}", timeout=30)
     assert r.status_code == 200, r.text

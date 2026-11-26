@@ -137,7 +137,7 @@ flowchart LR
 flowchart TB
     subgraph 身份与授权域["platform-db · 身份与目录授权"]
         ISC[("isc_users / isc_bizorgs / isc_user_orgs<br/>四级组织树与多组织兼职关系")]
-        CAT[("catalog_items / catalog_acl / publish_requests / user_enables<br/>业务应用·数字员工·技能·MCP 目录、ISC 组织子树授权、默认启用与上架审核单")]
+        CAT[("catalog_items / workshop_items / publish_requests / user_enables<br/>业务应用·数字员工·技能·MCP 目录、ISC 组织子树授权、个人工坊与上架审核单")]
         CRED[("user_vault_credentials<br/>AES-256-GCM 个人托管 ISC 凭据密文")]
     end
 

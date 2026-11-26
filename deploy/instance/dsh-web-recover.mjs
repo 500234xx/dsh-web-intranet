@@ -17,9 +17,10 @@ const WATCHDOG = `(function () {
     overlay.style.cssText = 'position:fixed;inset:0;background:rgba(247,248,250,.82);backdrop-filter:blur(2px);' +
       'color:#182220;display:flex;align-items:center;justify-content:center;' +
       'z-index:2147483647;font:13.5px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;';
+    overlay.textContent = '实例已停止，正在重新启动…';
     overlay.innerHTML = '<div style="background:#fff;border:1px solid #E5EBE9;border-radius:10px;padding:18px 26px;box-shadow:0 4px 18px rgba(17,27,25,.08);display:flex;align-items:center;gap:10px;font-weight:500">' +
       '<span style="width:8px;height:8px;border-radius:50%;background:#006B5B;display:inline-block"></span>' +
-      '<span>实例连接中断或正在重启，正在自动恢复…</span></div>';
+      '<span>实例已停止，正在重新启动…</span></div>';
     document.body.appendChild(overlay);
   }
   function hide() {
@@ -49,11 +50,12 @@ const WATCHDOG = `(function () {
     }
     try {
       var r = await req;
-      if (r.type === 'opaqueredirect' || (r.status >= 300 && r.status < 400)) {
-        // 实例已停止或登录态失效（CHP 落回 hub 发出 302），交由当前可见页签跳转接管，绝不静默跟进 /hub/oauth_login
+      var toHub = r && r.url && r.url.indexOf('/hub/') !== -1;
+      if (r.type === 'opaqueredirect' || (r.status >= 300 && r.status < 400) || toHub) {
+        // 实例已停止或登录态失效（CHP 落回 hub），交由当前可见页签跳转接管
         stopped = true;
         show();
-        location.href = RECOVER_URL;
+        location.href = toHub ? r.url : RECOVER_URL;
         return;
       }
       if (r.ok) hide(); else show();
@@ -67,7 +69,7 @@ const WATCHDOG = `(function () {
     if (stopped) return;
     poll().finally(function () { if (!stopped) setTimeout(loop, 4000); });
   }
-  if (typeof document !== 'undefined') {
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState === 'visible' && !stopped) poll();
     });

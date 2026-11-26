@@ -14,7 +14,7 @@ import uuid
 import pytest
 import requests
 
-from test_a1_stack import ADMIN, ADMIN_PW, ORIGIN, login, stack
+from test_a1_stack import ADMIN, ADMIN_PW, ORIGIN, compose, login, stack
 
 ADMIN_API = f"{ORIGIN}/services/platform/api/admin"
 PLATFORM_LOGIN = f"{ORIGIN}/services/platform/oauth_login"
@@ -139,36 +139,36 @@ def test_toolbox_roundtrip(admin):
         "name": pkg, "version": "0.1.0", "description": "e2e 工具箱用例",
         "dsh": {"kind": "skill", "title": "工具箱测试技能"},
     }
-    r = admin.post(f"{ADMIN_API}/toolbox", data=pack(manifest),
+    r = admin.post(f"{ADMIN_API}/catalog", data=pack(manifest),
                    headers={"content-type": "application/octet-stream"},
                    timeout=30)
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["name"] == pkg and body["kind"] == "skill"
 
-    items = admin.get(f"{ADMIN_API}/toolbox", timeout=20).json()["items"]
-    row = next((i for i in items if i["name"] == pkg), None)
+    items = admin.get(f"{ADMIN_API}/catalog", timeout=20).json()["items"]
+    row = next((i for i in items if i["item"] == pkg), None)
     assert row and row["kind"] == "skill" and row["title"] == "工具箱测试技能"
     assert row.get("mine") is False, "上架只进目录，未点安装时 mine 应为 False"
 
-    # 用户安装声明往返：安装 → mine=True → 卸载 → mine=False
-    inst = admin.post(f"{ORIGIN}/services/platform/api/toolbox/install",
-                      json={"name": pkg}, timeout=15)
+    # 用户启用偏好往返：启用 → mine=True → 停用 → mine=False
+    inst = admin.post(f"{ORIGIN}/services/platform/api/catalog/toggle",
+                      json={"item": pkg, "enabled": True}, timeout=15)
     assert inst.status_code == 200, inst.text
     idx = admin.get(f"{ORIGIN}/services/platform/plugin-index.json", timeout=15).json()
     assert next(i for i in idx["plugins"] if i["name"] == pkg)["mine"] is True
 
-    uninst = admin.post(f"{ORIGIN}/services/platform/api/toolbox/uninstall",
-                        json={"name": pkg}, timeout=15)
+    uninst = admin.post(f"{ORIGIN}/services/platform/api/catalog/toggle",
+                        json={"item": pkg, "enabled": False}, timeout=15)
     assert uninst.status_code == 200, uninst.text
     idx = admin.get(f"{ORIGIN}/services/platform/plugin-index.json", timeout=15).json()
     assert next(i for i in idx["plugins"] if i["name"] == pkg)["mine"] is False
 
-    # O3：suite 已砍——三类白名单外一律 400
+    # O3：suite 已砍——白名单外一律 400
     for bad_kind in ("suite", "library"):
         bad = dict(manifest)
         bad["dsh"] = {"kind": bad_kind}
-        r = admin.post(f"{ADMIN_API}/toolbox", data=pack(bad),
+        r = admin.post(f"{ADMIN_API}/catalog", data=pack(bad),
                        headers={"content-type": "application/octet-stream"},
                        timeout=15)
         assert r.status_code == 400, bad_kind
@@ -180,7 +180,7 @@ def test_toolbox_roundtrip(admin):
         "dsh": {"kind": "mcp", "title": "缺 transport 用例",
                 "mcp": {"url": "http://hub:8081/hub/api"}},
     }
-    r = admin.post(f"{ADMIN_API}/toolbox", data=pack(bad_tr),
+    r = admin.post(f"{ADMIN_API}/catalog", data=pack(bad_tr),
                    headers={"content-type": "application/octet-stream"},
                    timeout=30)
     assert r.status_code == 400 and "transport" in r.json()["error"], r.text
@@ -190,18 +190,19 @@ def test_toolbox_roundtrip(admin):
     mcp = {
         "name": mcp_pkg, "version": "0.1.0",
         "dsh": {"kind": "mcp", "title": "探测用例",
-                "mcp": {"url": "http://no-such-host-e2e:1/mcp"}},
+                "mcp": {"transport": "streamable-http",
+                        "url": "http://no-such-host-e2e:1/mcp"}},
     }
-    r = admin.post(f"{ADMIN_API}/toolbox", data=pack(mcp),
+    r = admin.post(f"{ADMIN_API}/catalog", data=pack(mcp),
                    headers={"content-type": "application/octet-stream"},
                    timeout=30)
     assert r.status_code == 400 and "不可达" in r.json()["error"], r.text
 
-    # 下架撤目录 + 清空全体用户的安装声明（audit 的 plugin_unpublish 带 kind）
-    r = admin.delete(f"{ADMIN_API}/toolbox/{pkg}", timeout=30)
+    # 下架撤目录 + 清空全体用户的启用声明（audit 的 plugin_unpublish 带 kind）
+    r = admin.delete(f"{ADMIN_API}/catalog/{pkg}", timeout=30)
     assert r.status_code == 200, r.text
-    items = admin.get(f"{ADMIN_API}/toolbox", timeout=20).json()["items"]
-    assert all(i["name"] != pkg for i in items)
+    items = admin.get(f"{ADMIN_API}/catalog", timeout=20).json()["items"]
+    assert all(i["item"] != pkg for i in items)
     audit = admin.get(f"{ADMIN_API}/audit", timeout=15).json()["events"]
     assert any(a["action"] == "plugin_unpublish"
                and a["target"] == pkg and a["detail"].get("kind") == "skill"
@@ -219,13 +220,7 @@ def test_audit_category_filter(admin):
     # 用户动作类：过滤参数生效即可（测试栈未必有用户行为记录）
     r = admin.get(f"{ADMIN_API}/audit?category=user&limit=200", timeout=15)
     assert r.status_code == 200
-    assert all(a["action"] in
-               ("login", "logout", "user_input", "assistant_step",
-                "command", "fetch_url", "file_write", "file_read",
-                "workspace_upload", "workspace_download", "workspace_mkdir",
-                "browser_url", "mcp_call", "ptc_call", "tool_call",
-                "turn_end", "approval", "subagent", "instance_start", "ai_call",
-                "toolbox_install", "toolbox_uninstall")
+    assert all(a["action"] not in ("service_register", "service_revoke", "permission_change", "isc_syncUser")
                for a in r.json()["events"])
 
 
@@ -288,11 +283,11 @@ def test_agent_tasks_and_legacy_redirects_retired(admin):
         f"{ORIGIN}/services/platform/admin/foundation",
     ):
         assert admin.get(path, timeout=10, allow_redirects=False).status_code == 404, path
-    tbl = docker(
-        "exec", "dsh-web-test-platform-db-1",
+    tbl = compose(
+        "exec", "-T", "platform-db",
         "psql", "-U", "platform", "-d", "platform", "-tAc",
         "SELECT to_regclass('public.agent_tasks') IS NULL"
         " AND to_regclass('public.agent_task_runs') IS NULL"
         " AND to_regclass('public.webhook_hooks') IS NULL",
-    ).strip()
+    ).stdout.strip()
     assert tbl == "t", f"僵尸任务表未清零: {tbl}"

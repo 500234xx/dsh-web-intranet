@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "浏览器面板",
-    "description": "右侧栏浏览器页签（实例内 Chromium 呈现）"
+    "title": "自动化执行实况",
+    "description": "受控无头 Playwright 只读执行实况与逐帧红框高亮留痕面板"
   }
 }

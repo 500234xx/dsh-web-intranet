@@ -23,7 +23,7 @@ services:
       # 实例就绪等待预算（冷环境放大；测试两侧与 hub 同源）
       DSH_SPAWN_HTTP_TIMEOUT: ${DSH_SPAWN_HTTP_TIMEOUT:-180}
       DSH_LLM_GATEWAY_URL: ${DSH_LLM_GATEWAY_URL}
-      DSH_PLUGINS: ${DSH_PLUGINS-dsh-web-nav dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model}
+      DSH_PLUGINS: ${DSH_PLUGINS-dsh-web-nav dsh-web-library dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model}
       DSH_PLATFORM_API_TOKEN: ${DSH_PLATFORM_API_TOKEN}
       # auth_state（refresh_user 重认证用）加密密钥
       JUPYTERHUB_CRYPT_KEY: ${JUPYTERHUB_CRYPT_KEY}
@@ -129,10 +129,19 @@ services:
       # ISC 统一权限：identity 分发 + 同步落地表的角色映射
       DSH_IDP: ${DSH_IDP:-}
       DSH_ISC_BASE: ${DSH_ISC_BASE:-}
+      DSH_ISC_PUBLIC_BASE: ${DSH_ISC_PUBLIC_BASE:-}
       DSH_ISC_ADMIN_URL: ${DSH_ISC_ADMIN_URL:-}
       DSH_ISC_RECORDS_URL: ${DSH_ISC_RECORDS_URL:-}
-      # 平台内部角色的种子管理员（逗号分隔）
+      # 平台内部角色的种子管理员（逗号分隔；本地模式无此项时回退 DSH_ADMIN_USER）
+      DSH_ADMIN_USER: ${DSH_ADMIN_USER:-}
       DSH_PLATFORM_ADMINS: ${DSH_PLATFORM_ADMINS:-}
+      # 实例部署默认配额（供 /ops 配额面板展示与校准基线）
+      DSH_INSTANCE_CPU_LIMIT: ${DSH_INSTANCE_CPU_LIMIT:-}
+      DSH_INSTANCE_MEM_LIMIT: ${DSH_INSTANCE_MEM_LIMIT:-}
+      DSH_IDLE_TIMEOUT: ${DSH_IDLE_TIMEOUT:-1800}
+      DSH_BROWSER_IDLE_MS: ${DSH_BROWSER_IDLE_MS:-120000}
+      DSH_SPAWN_HTTP_TIMEOUT: ${DSH_SPAWN_HTTP_TIMEOUT:-180}
+      DSH_DEFAULT_MODEL: ${DSH_DEFAULT_MODEL:-dsh-default}
       # 模型分档运营：池清单（LLM_MODELS）+ 档位元数据 + 网关管理入口
       LLM_MODELS: ${LLM_MODELS}
       DSH_MODEL_TIERS: ${DSH_MODEL_TIERS:-}

@@ -342,20 +342,22 @@ c.DockerSpawner.environment = {
     "DSH_SERVICE_URLS": json.dumps(DSH_SERVICE_URLS, ensure_ascii=False),
     # 场景插件等 headless 补位插入表（通用机制，底座不写死任何场景名）
     "DSH_HEADLESS_INSERTS": os.environ.get("DSH_HEADLESS_INSERTS", ""),
-    # 系统必须件预装名单（docs/adr/0001：平台骨架，非货架商品；
-    # 业务/场景插件一律走 目录+用户安装声明，不进这里）
-    "DSH_PLUGINS": os.environ.get("DSH_PLUGINS", "dsh-web-nav dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model"),
+    # 系统必须件预装名单（平台骨架：对话/资料库/工具箱/受控浏览器实况/个人设置/默认模型）
+    "DSH_PLUGINS": os.environ.get("DSH_PLUGINS", "dsh-web-nav dsh-web-library dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model"),
     "DSH_PLUGIN_INDEX_URL": os.environ.get("DSH_PLUGIN_INDEX_URL", ""),
     # pnpm 默认源：实例 .npmrc 的 registry，指内网源而非公网
     "DSH_NPM_REGISTRY": os.environ.get("DSH_NPM_REGISTRY", "http://verdaccio:4873"),
-    # 运行配置随部署 .env 定死（配置中心机制退役）：实例经
-    # admin-patch 读这三个值，登录页文案走平台公开配置端点
+    # 官方 ISC_SSO 源地址（供受控无头 Playwright 核验托管凭据代填源，不含任何凭据）
+    "DSH_IDP": os.environ.get("DSH_IDP", ""),
+    "DSH_ISC_BASE": os.environ.get("DSH_ISC_BASE", ""),
+    "DSH_ISC_PUBLIC_BASE": os.environ.get("DSH_ISC_PUBLIC_BASE", ""),
+    # 运行配置随部署 .env 定死
     "DSH_PRODUCT_NAME": os.environ.get("DSH_PRODUCT_NAME", "DSH"),
     "DSH_WELCOME_NOTICE_VERSION": os.environ.get(
         "DSH_WELCOME_NOTICE_VERSION", "2026-09-28.1"),
-    "DSH_DEFAULT_MODEL": os.environ.get("DSH_DEFAULT_MODEL", ""),
-    # 浏览器画面栈无连接闲置多久自动停（ms），空串=gate 内默认 15min，0=不回收
-    "DSH_BROWSER_IDLE_MS": os.environ.get("DSH_BROWSER_IDLE_MS", ""),
+    "DSH_DEFAULT_MODEL": os.environ.get("DSH_DEFAULT_MODEL", "dsh-default"),
+    # 受控无头浏览器无任务闲置多久自动停（ms），默认 120000（2 分钟），0=不回收
+    "DSH_BROWSER_IDLE_MS": os.environ.get("DSH_BROWSER_IDLE_MS", "120000"),
 }
 
 # 每个用户一把虚拟密钥：首次启动实例时向网关签发，存持久卷复用。

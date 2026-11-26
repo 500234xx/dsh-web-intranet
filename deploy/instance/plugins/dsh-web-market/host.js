@@ -1,154 +1,528 @@
-// dsh-web-market 宿主侧：按本人安装声明履约技能与 MCP，并向前端工具箱整页报告
-// 本次容器启动已实际装载的技能/MCP 集合（用于精确计算「已安装 vs 待重启生效」）。
-// 插件类由 start.sh 的 fulfill-plugins.sh 在应用启动前装齐与对账卸载。
+// dsh-web-market 宿主侧（Platform 2.0）：
+// 1. 履约平台已授权且启用的官方/组织共享数字员工（Preset）、技能（Skill）与受控 MCP；
+// 2. 同步员工「我的工坊」个人自建技能（落 ~/.dsh/skills/custom-*）、白名单远程 HTTP MCP 与个人自建数字员工（落 ~/.dsh/custom-presets/），
+//    严格过滤被管理员封禁（status === 'banned'）的条目，支持 0 秒热组装与即时生效；
+// 3. 通过 ctx.systemPrompt.context 动态注入会话单轮临时挂载的「技能 / MCP / @资料库母版」上下文。
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
-         writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import {
+  PresetHotManager,
+  loadCustomPresetFiles,
+  removeCustomPresetFile,
+  writeCustomPresetFile,
+} from './presets.mjs'
 
 export const name = 'dsh-web-market'
-export const inject = ['mcpManager', 'pluginManager', 'connection']
+export const inject = {
+  mcpManager: { required: true },
+  pluginManager: { required: true },
+  connection: { required: true },
+  agentPresets: { required: false },
+  systemPrompt: { required: false },
+}
 
-const PLATFORM = process.env.DSH_PLATFORM_URL || 'http://platform:8000'
+const PLATFORM = (process.env.DSH_PLATFORM_URL || 'http://platform:8000').replace(/\/$/, '')
 const TOKEN = process.env.JUPYTERHUB_API_TOKEN || ''
 const DSH_HOME = process.env.DSH_HOME || '/home/dsh/.dsh'
 const SKILLS_DIR = join(DSH_HOME, 'skills')
 const PROFILE_PKG = join(DSH_HOME, 'profiles', 'web', 'package.json')
-
-async function installedItems() {
-    if (!TOKEN) return []
-    try {
-        const r = await fetch(`${PLATFORM}/api/instance/market`, {
-            headers: { authorization: `token ${TOKEN}` },
-            signal: AbortSignal.timeout(10_000),
-        })
-        if (!r.ok) return []
-        return (await r.json()).items || []
-    } catch {
-        return []
-    }
-}
-
-// 技能包 = npm tarball 内含 SKILL.md；解到 user-dsh 技能根即生效。
-function installSkill(ctx, item, spec) {
-    const registry = (spec.registry || '').replace(/\/$/, '')
-    const version = spec.version
-    if (!registry || !version) return false
-    const meta = spawnSync(
-        'npm', ['view', `${item}@${version}`, 'dist.tarball',
-                '--registry', registry],
-        { encoding: 'utf8', timeout: 30_000 })
-    const url = (meta.stdout || '').trim().split('\n').pop()
-    if (meta.status !== 0 || !url || !url.startsWith('http')) {
-        ctx.logger.warn(`dsh-web-market: ${item} tarball 地址取不到`)
-        return false
-    }
-    const dir = mkdtempSync(join(tmpdir(), 'dsh-skill-'))
-    try {
-        const tgz = join(dir, 'pkg.tgz')
-        const got = spawnSync('curl', ['-fsSL', '-o', tgz, url],
-            { timeout: 60_000 })
-        if (got.status !== 0) {
-            ctx.logger.warn(`dsh-web-market: ${item} 下载失败`)
-            return false
-        }
-        const un = spawnSync('tar', ['-xzf', tgz, '-C', dir],
-            { timeout: 30_000 })
-        if (un.status !== 0) {
-            ctx.logger.warn(`dsh-web-market: ${item} 解包失败`)
-            return false
-        }
-        const dest = skillDir(item)
-        mkdirSync(SKILLS_DIR, { recursive: true })
-        rmSync(dest, { recursive: true, force: true })
-        spawnSync('cp', ['-Rf', join(dir, 'package'), dest])
-        if (existsSync(join(dest, 'SKILL.md'))) {
-            ctx.logger.info(`dsh-web-market: 技能 ${item} 已装到 ${dest}`)
-            return true
-        }
-        ctx.logger.warn(`dsh-web-market: ${item} 里没有 SKILL.md`)
-        return false
-    } finally {
-        rmSync(dir, { recursive: true, force: true })
-    }
-}
-
-const skillDir = (item) => join(SKILLS_DIR, item.replace(/^@[^/]+\//, ''))
 const STATE_FILE = join(SKILLS_DIR, '.dsh-web-market.json')
 
-function reconcileSkills(ctx, wanted) {
-    let prev = []
-    try { prev = JSON.parse(readFileSync(STATE_FILE, 'utf8')) }
-    catch { /* 第一次跑没有状态文件 */ }
-    for (const item of prev) {
-        if (wanted.has(item)) continue
-        const dest = skillDir(item)
-        if (!dest.startsWith(SKILLS_DIR)) continue
-        rmSync(dest, { recursive: true, force: true })
-        ctx.logger.info(`dsh-web-market: 技能 ${item} 已清理`)
+function jsonResp(obj, status = 200) {
+  return new Response(JSON.stringify(obj), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8' },
+  })
+}
+
+async function fetchInstanceFulfillment() {
+  if (!TOKEN) return []
+  try {
+    const r = await fetch(`${PLATFORM}/api/instance/market`, {
+      headers: { authorization: `token ${TOKEN}` },
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (!r.ok) return []
+    return (await r.json()).items || []
+  } catch {
+    return []
+  }
+}
+
+async function fetchMyWorkshop() {
+  if (!TOKEN) return []
+  try {
+    const r = await fetch(`${PLATFORM}/api/workshop/items`, {
+      headers: { authorization: `token ${TOKEN}` },
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (!r.ok) return []
+    return (await r.json()).items || []
+  } catch {
+    return []
+  }
+}
+
+const skillDir = (item) =>
+  join(
+    SKILLS_DIR,
+    String(item || '')
+      .replace(/^@[^/]+\//, '')
+      .replace(/[^a-zA-Z0-9._-]/g, '-'),
+  )
+
+function installCatalogSkill(ctx, item, spec) {
+  if (spec && typeof spec.skill_md === 'string' && spec.skill_md.trim()) {
+    const dest = skillDir(item)
+    mkdirSync(dest, { recursive: true })
+    writeFileSync(join(dest, 'SKILL.md'), spec.skill_md, 'utf8')
+    return true
+  }
+  const registry = String((spec && spec.registry) || '').replace(/\/$/, '')
+  const version = spec && spec.version
+  if (!registry || !version) return false
+  const meta = spawnSync(
+    'npm',
+    ['view', `${item}@${version}`, 'dist.tarball', '--registry', registry],
+    { encoding: 'utf8', timeout: 30_000 },
+  )
+  const url = (meta.stdout || '').trim().split('\n').pop()
+  if (meta.status !== 0 || !url || !url.startsWith('http')) {
+    ctx.logger.warn(`dsh-web-market: ${item} tarball 地址取不到`)
+    return false
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-skill-'))
+  try {
+    const tgz = join(dir, 'pkg.tgz')
+    const got = spawnSync('curl', ['-fsSL', '-o', tgz, url], { timeout: 60_000 })
+    if (got.status !== 0) return false
+    const un = spawnSync('tar', ['-xzf', tgz, '-C', dir], { timeout: 30_000 })
+    if (un.status !== 0) return false
+    const dest = skillDir(item)
+    mkdirSync(SKILLS_DIR, { recursive: true })
+    rmSync(dest, { recursive: true, force: true })
+    spawnSync('cp', ['-Rf', join(dir, 'package'), dest])
+    return existsSync(join(dest, 'SKILL.md'))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+function installPersonalWorkshopSkill(wsRow) {
+  const dest = skillDir(`custom-${wsRow.slug}`)
+  mkdirSync(dest, { recursive: true })
+  const spec = wsRow.spec || {}
+  let md = String(spec.skill_md || '').trim()
+  if (!md) return false
+  if (!md.startsWith('---')) {
+    md = `---\nname: custom-${wsRow.slug}\ndescription: ${wsRow.description || wsRow.title}\n---\n\n${md}\n`
+  }
+  writeFileSync(join(dest, 'SKILL.md'), md, 'utf8')
+  for (const f of spec.files || []) {
+    const rel = String(f.path || '').replace(/^\/+/, '')
+    if (!rel || rel.includes('..') || rel.toLowerCase() === 'skill.md') continue
+    const target = join(dest, rel)
+    if (!target.startsWith(dest)) continue
+    mkdirSync(dirname(target), { recursive: true })
+    writeFileSync(target, Buffer.from(String(f.content_b64 || ''), 'base64'))
+  }
+  return true
+}
+
+function reconcileSkills(ctx, wantedKeys) {
+  let prev = []
+  try {
+    prev = JSON.parse(readFileSync(STATE_FILE, 'utf8'))
+  } catch {}
+  for (const key of prev) {
+    if (wantedKeys.has(key)) continue
+    const dest = skillDir(key)
+    if (dest.startsWith(SKILLS_DIR)) {
+      rmSync(dest, { recursive: true, force: true })
     }
-    try {
-        mkdirSync(SKILLS_DIR, { recursive: true })
-        writeFileSync(STATE_FILE, JSON.stringify([...wanted]) + '\n')
-    } catch (e) {
-        ctx.logger.warn(`dsh-web-market: 状态文件写失败: ${e}`)
-    }
+  }
+  try {
+    mkdirSync(SKILLS_DIR, { recursive: true })
+    writeFileSync(STATE_FILE, JSON.stringify([...wantedKeys]) + '\n')
+  } catch (e) {
+    ctx.logger.warn(`dsh-web-market: 状态文件写失败: ${e}`)
+  }
 }
 
 function profileDeps() {
-    try {
-        return JSON.parse(readFileSync(PROFILE_PKG, 'utf8')).dependencies || {}
-    } catch {
-        return {}
-    }
+  try {
+    return JSON.parse(readFileSync(PROFILE_PKG, 'utf8')).dependencies || {}
+  } catch {
+    return {}
+  }
 }
 
 export async function apply(ctx) {
-    const booted = new Set()
-    ctx.effect(() =>
-        ctx.connection.fetch.register({
-            path: '/api/dsh-web-market/runtime-state',
-            methods: ['GET'],
-            requestBody: 'buffered',
-            fetch: async () =>
-                new Response(
-                    JSON.stringify({
-                        booted: [...booted],
-                        profilePlugins: Object.keys(profileDeps()).filter(
-                            (k) => !String(profileDeps()[k]).startsWith('file:'),
-                        ),
-                    }),
-                    {
-                        status: 200,
-                        headers: { 'content-type': 'application/json' },
-                    },
-                ),
-        }),
-        'dsh-web-market: GET /api/dsh-web-market/runtime-state',
+  const booted = new Set()
+  const mcpHandles = new Map() // name -> dispose()
+  const presetManager = new PresetHotManager(ctx, DSH_HOME)
+  const sessionEquipment = new Map() // sessionId -> { skills: [], mcps: [], citations: [], browserArmed: false }
+  let availableSkills = []
+  let availableMcps = []
+  let browserArmedByComposer = false
+
+  const syncBrowserMcp = () => {
+    const wantBrowser =
+      process.env.DSH_GLOBAL_BROWSER_MCP === '1' ||
+      presetManager.hasPlaywrightPresetEnabled() ||
+      browserArmedByComposer
+    if (wantBrowser && !mcpHandles.has('browser')) {
+      try {
+        const dispose = ctx.mcpManager.register('browser', {
+          transport: 'streamable-http',
+          url: 'http://127.0.0.1:8931/mcp',
+        })
+        mcpHandles.set('browser', dispose)
+      } catch {}
+    } else if (!wantBrowser && mcpHandles.has('browser') && process.env.DSH_GLOBAL_BROWSER_MCP !== '1') {
+      const dispose = mcpHandles.get('browser')
+      mcpHandles.delete('browser')
+      try {
+        dispose()
+      } catch {}
+    }
+  }
+
+  const hotSyncAll = async () => {
+    const [marketItems, workshopItems] = await Promise.all([
+      fetchInstanceFulfillment(),
+      fetchMyWorkshop(),
+    ])
+    const activeWorkshop = workshopItems.filter((w) => w.status !== 'banned')
+    const bannedSlugs = new Set(
+      workshopItems.filter((w) => w.status === 'banned' && w.category === 'preset').map((w) => w.slug),
     )
 
-    const items = await installedItems()
-    const wantedSkills = new Set(
-        items.filter((r) => r.kind === 'skill').map((r) => r.item))
-    reconcileSkills(ctx, wantedSkills)
-
-    for (const row of items) {
-        const spec = typeof row.spec === 'string'
-            ? JSON.parse(row.spec || '{}') : (row.spec || {})
-        if (row.kind === 'mcp' && spec.mcp) {
-            try {
-                const conf = JSON.parse(JSON.stringify(spec.mcp)
-                    .replaceAll('${JUPYTERHUB_API_TOKEN}', TOKEN))
-                ctx.mcpManager.register(row.item, conf)
-                booted.add(row.item)
-                ctx.logger.info(`dsh-web-market: MCP ${row.item} 已注册`)
-            } catch (e) {
-                ctx.logger.warn(`dsh-web-market: MCP ${row.item} 注册失败: ${e}`)
-            }
-        }
-        if (row.kind === 'skill') {
-            if (installSkill(ctx, row.item, spec)) booted.add(row.item)
-        }
+    // 1. 技能对账（目录启用技能 + 个人工坊未封禁技能）
+    const wantedSkills = new Set()
+    const nextSkillsMeta = []
+    for (const row of marketItems) {
+      if (row.kind !== 'skill') continue
+      const spec = typeof row.spec === 'string' ? JSON.parse(row.spec || '{}') : row.spec || {}
+      if (installCatalogSkill(ctx, row.item, spec)) {
+        wantedSkills.add(row.item)
+        booted.add(row.item)
+        nextSkillsMeta.push({
+          id: row.item,
+          title: row.title || row.item,
+          source: 'catalog',
+        })
+      }
     }
+    for (const ws of activeWorkshop) {
+      if (ws.category !== 'skill') continue
+      const key = `custom-${ws.slug}`
+      if (installPersonalWorkshopSkill(ws)) {
+        wantedSkills.add(key)
+        booted.add(key)
+        nextSkillsMeta.push({
+          id: key,
+          title: ws.title,
+          source: 'workshop',
+        })
+      }
+    }
+    reconcileSkills(ctx, wantedSkills)
+    availableSkills = nextSkillsMeta
+
+    // 2. MCP 对账（目录启用 MCP + 个人工坊白名单远程 HTTP MCP）
+    const wantedMcps = new Map()
+    const nextMcpsMeta = [
+      { id: 'platform', title: '企业资料库检索与母版', source: 'builtin' },
+      { id: 'browser', title: '受控网页自动化', source: 'builtin' },
+    ]
+    for (const row of marketItems) {
+      if (row.kind !== 'mcp') continue
+      const spec = typeof row.spec === 'string' ? JSON.parse(row.spec || '{}') : row.spec || {}
+      if (spec.mcp) {
+        const conf = JSON.parse(
+          JSON.stringify(spec.mcp).replaceAll('${JUPYTERHUB_API_TOKEN}', TOKEN),
+        )
+        wantedMcps.set(row.item, conf)
+        nextMcpsMeta.push({ id: row.item, title: row.title || row.item, source: 'catalog' })
+      }
+    }
+    for (const ws of activeWorkshop) {
+      if (ws.category !== 'mcp') continue
+      const key = `custom-${ws.slug}`
+      const spec = ws.spec || {}
+      if (spec.url) {
+        wantedMcps.set(key, {
+          transport: 'streamable-http',
+          url: spec.url,
+          ...(spec.headers && Object.keys(spec.headers).length ? { headers: spec.headers } : {}),
+        })
+        nextMcpsMeta.push({ id: key, title: ws.title, source: 'workshop' })
+      }
+    }
+
+    for (const [mName, dispose] of [...mcpHandles.entries()]) {
+      if (mName === 'browser') continue
+      if (!wantedMcps.has(mName)) {
+        mcpHandles.delete(mName)
+        booted.delete(mName)
+        try {
+          dispose()
+        } catch {}
+      }
+    }
+    for (const [mName, conf] of wantedMcps.entries()) {
+      if (mcpHandles.has(mName)) {
+        booted.add(mName)
+        continue
+      }
+      try {
+        const dispose = ctx.mcpManager.register(mName, conf)
+        mcpHandles.set(mName, dispose)
+        booted.add(mName)
+      } catch (e) {
+        ctx.logger.warn(`dsh-web-market: MCP ${mName} 注册失败: ${e}`)
+      }
+    }
+    availableMcps = nextMcpsMeta
+
+    // 3. 数字员工（Preset）对账：目录已启用预设 + 个人工坊自建预设（同步写入 ~/.dsh/custom-presets/）
+    const desiredPresets = []
+    let orderIdx = 10
+    for (const row of marketItems) {
+      if (row.kind !== 'preset') continue
+      const spec = typeof row.spec === 'string' ? JSON.parse(row.spec || '{}') : row.spec || {}
+      const p = spec && spec.preset && typeof spec.preset === 'object' ? spec.preset : spec
+      const pid = p.presetId || row.item
+      booted.add(row.item)
+      desiredPresets.push({
+        presetId: pid,
+        item: row.item,
+        title: p.title || row.title || pid,
+        avatar: p.avatar || (row.title || '专').slice(0, 1),
+        avatarColor: p.avatarColor || '#006B5B',
+        roleTitle: p.roleTitle || '官方数字员工',
+        description: row.description || p.welcomePrompt || '',
+        welcomePrompt: p.welcomePrompt || row.description || '',
+        starterPrompts: Array.isArray(p.starterPrompts) ? p.starterPrompts : [],
+        systemPrompt: p.systemPrompt || '',
+        skills: Array.isArray(p.skills) ? p.skills : [],
+        mcps: Array.isArray(p.mcps) ? p.mcps : ['platform'],
+        playwright: Boolean(p.playwright),
+        source: 'catalog',
+        order: orderIdx++,
+      })
+    }
+
+    // 将平台工坊中未封禁的自建数字员工落盘至 ~/.dsh/custom-presets/，并清理被封禁文件
+    for (const bSlug of bannedSlugs) {
+      removeCustomPresetFile(DSH_HOME, bSlug)
+    }
+    const wsPresetIds = new Set()
+    for (const ws of activeWorkshop) {
+      if (ws.category !== 'preset') continue
+      const p = ws.spec || {}
+      const pid = p.presetId || `custom-${ws.slug}`
+      const meta = {
+        presetId: pid,
+        slug: ws.slug,
+        workshopId: ws.id,
+        title: ws.title || p.title || ws.slug,
+        avatar: p.avatar || (ws.title || '员').slice(0, 1),
+        avatarColor: p.avatarColor || '#0D9488',
+        roleTitle: p.roleTitle || '个人自建数字员工',
+        description: ws.description || p.welcomePrompt || '',
+        welcomePrompt: p.welcomePrompt || ws.description || '',
+        starterPrompts: Array.isArray(p.starterPrompts) ? p.starterPrompts : [],
+        systemPrompt: p.systemPrompt || '',
+        skills: Array.isArray(p.skills) ? p.skills : [],
+        mcps: Array.isArray(p.mcps) ? p.mcps : ['platform'],
+        playwright: Boolean(p.playwright),
+        source: 'workshop',
+        order: 50 + orderIdx++,
+      }
+      writeCustomPresetFile(DSH_HOME, ws.slug, meta)
+      wsPresetIds.add(pid)
+      desiredPresets.push(meta)
+    }
+
+    // 兼容离线恢复 ~/.dsh/custom-presets/*.json（未被封禁时）
+    for (const diskMeta of loadCustomPresetFiles(DSH_HOME)) {
+      if (diskMeta.slug && bannedSlugs.has(diskMeta.slug)) continue
+      if (!wsPresetIds.has(diskMeta.presetId)) {
+        desiredPresets.push({ ...diskMeta, source: 'workshop', order: 90 + orderIdx++ })
+      }
+    }
+
+    await presetManager.sync(desiredPresets)
+    syncBrowserMcp()
+    return {
+      roster: presetManager.getRoster(),
+      skills: availableSkills,
+      mcps: availableMcps,
+    }
+  }
+
+  function persistActiveBrowserSession(sid) {
+    if (!sid || sid === 'draft') return
+    try {
+      fs.mkdirSync('/tmp/dsh-browser', { recursive: true })
+      fs.writeFileSync(
+        '/tmp/dsh-browser/active-session.json',
+        JSON.stringify({ sessionId: String(sid), updatedAt: Date.now() }),
+        'utf8',
+      )
+    } catch {}
+  }
+
+  // 单轮装备与 @资料库 引用动态注入系统提示词（严格按会话 ID 隔离，杜绝跨会话串装备）
+  const seenAgentSessions = new Set()
+  if (ctx.systemPrompt && typeof ctx.systemPrompt.context === 'function') {
+    ctx.effect(
+      () =>
+        ctx.systemPrompt.context({
+          name: 'dsh-turn-equipment',
+          order: 85,
+          required: false,
+          text: (assemblyCtx) => {
+            const sid = String(
+              assemblyCtx?.agent?.session?.id ||
+                assemblyCtx?.session?.id ||
+                assemblyCtx?.sessionId ||
+                assemblyCtx?.agent?.id ||
+                '',
+            )
+            let eq = sid ? sessionEquipment.get(sid) : null
+            if (!eq && sid && !seenAgentSessions.has(sid)) {
+              // 空白新会话首轮发出瞬间：把草稿态（draft）预挂的胶囊迁移至该新建会话并清空草稿态
+              const draftEq = sessionEquipment.get('draft')
+              if (
+                draftEq &&
+                ((draftEq.skills && draftEq.skills.length) ||
+                  (draftEq.mcps && draftEq.mcps.length) ||
+                  (draftEq.citations && draftEq.citations.length))
+              ) {
+                eq = draftEq
+                sessionEquipment.set(sid, draftEq)
+                sessionEquipment.delete('draft')
+              }
+            }
+            if (sid) {
+              seenAgentSessions.add(sid)
+              persistActiveBrowserSession(sid)
+            }
+            if (!eq) return ''
+            const activeLines = []
+            if (Array.isArray(eq.skills) && eq.skills.length) {
+              activeLines.push(
+                `[本轮用户显式点亮的技能]：${eq.skills.join('、')}。请立即按该技能规范执行本轮任务。`,
+              )
+            }
+            if (Array.isArray(eq.mcps) && eq.mcps.length) {
+              activeLines.push(
+                `[本轮用户显式启用的工具通道]：${eq.mcps.join('、')}。`,
+              )
+            }
+            if (Array.isArray(eq.citations) && eq.citations.length) {
+              const refs = eq.citations
+                .map((c) => `${c.title} (doc_id=${c.id})`)
+                .join('；')
+              activeLines.push(
+                `[本轮引用的企业资料库文档/标准母版]：${refs}。请务必调用 platform MCP 的 library_read_document(doc_id=...) 读取其完整正文或通过 /api/instance/library/docs/<doc_id>/raw 下载母版原件后再作答或生成交付物。`,
+              )
+            }
+            return activeLines.join('\n')
+          },
+        }),
+      'dsh-web-market: per-turn equipment prompt context',
+    )
+  }
+
+  // 注册宿主 HTTP 接口供前端工具箱与对话三幕式组件调用
+  ctx.effect(
+    () =>
+      ctx.connection.fetch.register({
+        path: '/api/dsh-web-market/runtime-state',
+        methods: ['GET'],
+        requestBody: 'buffered',
+        fetch: async () =>
+          jsonResp({
+            booted: [...booted],
+            profilePlugins: Object.keys(profileDeps()).filter(
+              (k) => !String(profileDeps()[k]).startsWith('file:'),
+            ),
+            presets: presetManager.getRoster(),
+            skills: availableSkills,
+            mcps: availableMcps,
+          }),
+      }),
+    'dsh-web-market: GET /api/dsh-web-market/runtime-state',
+  )
+
+  ctx.effect(
+    () =>
+      ctx.connection.fetch.register({
+        path: '/api/dsh-web-market/hot-sync',
+        methods: ['POST'],
+        requestBody: 'buffered',
+        fetch: async (req) => {
+          let body = {}
+          try {
+            body = await req.json()
+          } catch {}
+          if (body && typeof body.deleteSlug === 'string' && body.deleteSlug) {
+            removeCustomPresetFile(DSH_HOME, body.deleteSlug)
+          }
+          const state = await hotSyncAll()
+          return jsonResp({ ok: true, ...state })
+        },
+      }),
+    'dsh-web-market: POST /api/dsh-web-market/hot-sync',
+  )
+
+  ctx.effect(
+    () =>
+      ctx.connection.fetch.register({
+        path: '/api/dsh-web-market/session-equip',
+        methods: ['POST'],
+        requestBody: 'buffered',
+        fetch: async (req) => {
+          let body = {}
+          try {
+            body = await req.json()
+          } catch {}
+          const key = String(body.sessionId || 'draft')
+          if (key !== 'draft') {
+            persistActiveBrowserSession(key)
+          }
+          if (body.activeOnly === true) {
+            return jsonResp({ ok: true })
+          }
+          const skills = Array.isArray(body.skills) ? body.skills.map(String) : []
+          const mcps = Array.isArray(body.mcps) ? body.mcps.map(String) : []
+          const citations = Array.isArray(body.citations) ? body.citations : []
+          sessionEquipment.set(key, { skills, mcps, citations })
+          browserArmedByComposer = [...sessionEquipment.values()].some(
+            (v) => Array.isArray(v.mcps) && v.mcps.includes('browser'),
+          )
+          syncBrowserMcp()
+          return jsonResp({ ok: true })
+        },
+      }),
+    'dsh-web-market: POST /api/dsh-web-market/session-equip',
+  )
+
+  // 延迟一拍执行首次同步，避开 Host Loader 启动阶段的树收敛窗口
+  setImmediate(() => {
+    void hotSyncAll()
+  })
 }
