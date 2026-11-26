@@ -625,7 +625,7 @@ function AccountSection() {
   const rawOrg = me && (me.dept || me.company_name) || "";
   const orgLine = rawOrg ? rawOrg.replace(/\s*\/\s*/g, " / ") : "—";
   const roleLine = Array.from(new Set([me && me.position, me && me.duty].filter(Boolean))).join(" · ") || "—";
-  const isAdmin = Array.isArray(me && me.roles) && me.roles.includes("platform-admin");
+  const isAdmin = Boolean(me && me.is_admin);
   const handleRestart = async () => {
     const ok = confirm ? await confirm({
       title: "重启个人工作台？",
