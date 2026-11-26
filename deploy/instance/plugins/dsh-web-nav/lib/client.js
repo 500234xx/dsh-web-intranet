@@ -259,6 +259,26 @@ window.__ModuleLoader__.load({
             return m ? decodeURIComponent(m[1]) : '';
         }
 
+        function fmtShanghaiTime(iso) {
+            const raw = String(iso || '').trim();
+            if (!raw) return '';
+            const norm = raw.includes('T') || raw.endsWith('Z') ? raw : raw.replace(' ', 'T') + 'Z';
+            const d = new Date(norm);
+            if (Number.isNaN(d.getTime())) return raw.slice(0, 19).replace('T', ' ');
+            const parts = new Intl.DateTimeFormat('zh-CN', {
+                timeZone: 'Asia/Shanghai',
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+                hour12: false,
+            }).formatToParts(d);
+            const get = (t) => (parts.find((p) => p.type === t) || {}).value || '00';
+            return `${get('year')}-${get('month')}-${get('day')} ${get('hour')}:${get('minute')}:${get('second')}`;
+        }
+
         function warmPlatformSession() {
             const expected = expectedUrlUser();
             if (!window.__dshPlatformWarm) {
@@ -273,12 +293,18 @@ window.__ModuleLoader__.load({
                         }
                         cachedMe = null;
                         return new Promise((resolve) => {
+                            let settled = false;
                             const f = document.createElement('iframe');
                             f.style.display = 'none';
                             const done = () => {
+                                if (settled) return;
+                                settled = true;
                                 setTimeout(() => {
                                     try { f.remove(); } catch {}
-                                    resolve(null);
+                                    fetch(`${PBASE}/api/whoami`, { credentials: 'same-origin' })
+                                        .then((r) => (r.ok ? r.json() : null))
+                                        .catch(() => null)
+                                        .then(resolve);
                                 }, 250);
                             };
                             f.onload = done;
@@ -738,7 +764,7 @@ window.__ModuleLoader__.load({
                                         fontSize: 12,
                                         color: 'var(--dsw-alias-label-tertiary, #64726F)',
                                     },
-                                    children: `最近更新时间：${vaultState.updated_at.slice(0, 19).replace('T', ' ')} UTC`,
+                                    children: `最近更新时间：${fmtShanghaiTime(vaultState.updated_at)}`,
                                 }),
                         ],
                     }),

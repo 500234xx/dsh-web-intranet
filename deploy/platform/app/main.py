@@ -635,14 +635,16 @@ def ops_page(request: Request):
         if wants_json:
             return JSONResponse({"error": "forbidden"}, status_code=403)
         return HTMLResponse(
-            _render_forbidden_html(name, _display_name(name)), status_code=403
+            _render_forbidden_html(name, _display_name(name)),
+            status_code=403,
+            headers={"Cache-Control": "no-store"},
         )
     with open(
         os.path.join(os.path.dirname(__file__), "ops.html"),
         encoding="utf-8",
     ) as f:
         html = f.read()
-    return HTMLResponse(html)
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
 
 GUARDIAN_URL = os.environ.get("DSH_RUNNER_URL", "http://hub:8091")
@@ -1131,19 +1133,18 @@ async def ops_model_test(tier_id: str, request: Request):
         "messages": [{"role": "user", "content": "回复一个字：ok"}],
     }
     try:
-        r = httpx.post(
-            f"{_LITELLM}/chat/completions",
-            headers={"Authorization": f"Bearer {_LITELLM_KEY}"},
-            json={**base_payload, "reasoning_effort": "minimal"},
-            timeout=30,
-        )
-        if r.status_code == 400 and "reasoning_effort" in (r.text or ""):
-            r = httpx.post(
+        async with httpx.AsyncClient(timeout=30) as client:
+            r = await client.post(
                 f"{_LITELLM}/chat/completions",
                 headers={"Authorization": f"Bearer {_LITELLM_KEY}"},
-                json=base_payload,
-                timeout=30,
+                json={**base_payload, "reasoning_effort": "minimal"},
             )
+            if r.status_code == 400 and "reasoning_effort" in (r.text or ""):
+                r = await client.post(
+                    f"{_LITELLM}/chat/completions",
+                    headers={"Authorization": f"Bearer {_LITELLM_KEY}"},
+                    json=base_payload,
+                )
     except httpx.HTTPError as exc:
         out.update(ok=False, error=str(exc)[:200])
         return out
@@ -1268,15 +1269,34 @@ def ops_overview(request: Request):
                 idle_names.append(u.get("name") or "")
     from app.foundation import AuditLog
 
-    today = datetime.date.today().isoformat()
+    from zoneinfo import ZoneInfo
+
+    sh_tz = ZoneInfo("Asia/Shanghai")
+    sh_now = datetime.datetime.now(sh_tz)
+    sh_day_start = sh_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    sh_day_end = sh_day_start + datetime.timedelta(days=1)
+    utc_start_dt = sh_day_start.astimezone(datetime.timezone.utc)
+    utc_end_dt = sh_day_end.astimezone(datetime.timezone.utc)
+    seen_start = (
+        utc_start_dt
+        if engine.dialect.name == "postgresql"
+        else utc_start_dt.strftime("%Y-%m-%d %H:%M:%S")
+    )
+    seen_end = (
+        utc_end_dt
+        if engine.dialect.name == "postgresql"
+        else utc_end_dt.strftime("%Y-%m-%d %H:%M:%S")
+    )
     with engine.connect() as conn:
         active_today = conn.execute(
             text("SELECT COUNT(*) FROM seen_users"
-                 " WHERE last_seen::date = CURRENT_DATE")).scalar() or 0
+                 " WHERE last_seen >= :s AND last_seen < :e"),
+            {"s": seen_start, "e": seen_end},
+        ).scalar() or 0
         sessions_today = conn.execute(
             text("SELECT COUNT(DISTINCT session_id) FROM action_log"
-                 " WHERE session_id <> '' AND at LIKE :d"),
-            {"d": f"{today}%"},
+                 " WHERE session_id <> '' AND at >= :s AND at < :e"),
+            {"s": utc_start_dt.isoformat(), "e": utc_end_dt.isoformat()},
         ).scalar() or 0
     health = ops_health(request)["services"]
     unhealthy = [s["name"] for s in health if not s.get("ok")]
@@ -1638,6 +1658,7 @@ for prefix in ("", SERVICE_PATH):
         audit=audit_store,
         identify=_identify,
         roles_of=_roles_of,
+        service_token=SERVICE_TOKEN,
     )
     register_library_routes(
         app,
@@ -1768,10 +1789,10 @@ def _seed_internal_roles():
         adm = os.environ.get("DSH_ADMIN_USER", "").strip()
         if adm:
             names = [adm]
+    role_store = RoleStore(engine)
+    role_store.ensure()
     if names:
-        store = RoleStore(engine)
-        store.ensure()
-        store.seed(names)
+        role_store.seed(names)
     conf = ConfigStore(engine)
     conf.ensure()
     service_store.ensure()

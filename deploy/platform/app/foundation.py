@@ -32,6 +32,7 @@ ACTIONS = {
     "vault_delete",
     "vault_autofill",
     "library_space_create",
+    "library_member_change",
     "library_write",
     "library_read",
     "library_delete",
@@ -201,13 +202,12 @@ class AuditLog:
                     " is_error INTEGER NOT NULL DEFAULT 0)"
                 )
             )
-        try:
+        existing_cols = {c["name"] for c in inspect(self.engine).get_columns("action_log")}
+        if "preset_id" not in existing_cols:
             with self.engine.begin() as conn:
                 conn.execute(
                     text("ALTER TABLE action_log ADD COLUMN preset_id TEXT NOT NULL DEFAULT ''")
                 )
-        except Exception:
-            pass
 
     @staticmethod
     def _opt_int(val):
@@ -1010,17 +1010,17 @@ def directory_snapshot(engine) -> dict:
     except Exception:
         return {"companies": [], "orgs": [], "users": []}
 
-    def _company_of(oid: str) -> tuple[str, str]:
+    def _company_of(oid: str) -> tuple[str, str, str]:
         cur, seen = oid, set()
-        fallback = ("", "")
+        fallback = ("", "", "")
         while cur and cur not in seen and cur in orgs_map:
             seen.add(cur)
             o = orgs_map[cur]
             if o["is_deleted"]:
                 break
-            fallback = (o["bizorg_id"], o["bizorg_name"])
+            fallback = (o["bizorg_id"], o["bizorg_name"], o.get("short_name") or "")
             if o["bizorg_catlog"] == "1":
-                return (o["bizorg_id"], o["bizorg_name"])
+                return (o["bizorg_id"], o["bizorg_name"], o.get("short_name") or "")
             cur = o["parent_bizorg_id"]
         return fallback
 
@@ -1048,11 +1048,12 @@ def directory_snapshot(engine) -> dict:
     for o in sorted(orgs_map.values(), key=_sort_key):
         if o["is_deleted"]:
             continue
-        cid, cname = _company_of(o["bizorg_id"])
+        cid, cname, cshort = _company_of(o["bizorg_id"])
         item = {
             **o,
             "company_id": cid,
             "company_name": cname,
+            "company_short_name": cshort or cname,
             "path": _org_path(o["bizorg_id"]),
         }
         active_orgs.append(item)
@@ -1070,12 +1071,13 @@ def directory_snapshot(engine) -> dict:
         u = latest_users[ln]
         if u["is_deleted"]:
             continue
-        cid, cname = _company_of(u["bizorg_id"])
+        cid, cname, cshort = _company_of(u["bizorg_id"])
         paths = [_org_path(x) for x in u["bizorg_ids"] if _org_path(x)]
         users_out.append({
             **u,
             "company_id": cid,
             "company_name": cname,
+            "company_short_name": cshort or cname,
             "dept_path": paths[0] if paths else "",
             "dept_paths": paths,
         })

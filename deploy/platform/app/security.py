@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 from datetime import datetime, timezone
+import hashlib
+import hmac
 import ipaddress
 import json
 import os
@@ -129,13 +131,15 @@ class EgressWhitelistStore:
         out = []
         for r in rows:
             _, host_or_cidr, parsed_port = parse_egress_target(r.target, r.port)
+            raw_proto = (r.protocol or "tcp").strip().lower()
+            norm_proto = "all" if raw_proto in ("any", "*", "") else raw_proto
             out.append(
                 {
                     "id": r.id,
                     "target": r.target,
                     "host": host_or_cidr,
                     "port": parsed_port,
-                    "protocol": r.protocol or "tcp",
+                    "protocol": norm_proto,
                     "description": r.description or "",
                     "enabled": bool(r.enabled),
                     "created_by": r.created_by or "",
@@ -155,6 +159,8 @@ class EgressWhitelistStore:
         enabled: bool = True,
     ) -> dict:
         proto = (protocol or "tcp").strip().lower()
+        if proto in ("any", "*", ""):
+            proto = "all"
         if proto not in ("tcp", "udp", "all"):
             raise ValueError("协议仅支持 tcp / udp / all")
         norm, _, parsed_port = parse_egress_target(raw_target, port)
@@ -272,6 +278,7 @@ class VaultStore:
         self.engine = engine
         if not secret_key:
             raise ValueError("DSH_PLATFORM_SECRET is required for VaultStore")
+        self._secret_raw = secret_key
         hkdf = HKDF(
             algorithm=hashes.SHA256(),
             length=32,
@@ -279,6 +286,19 @@ class VaultStore:
             info=b"dsh-user-isc-vault-aes256gcm",
         )
         self._key = hkdf.derive(secret_key.encode("utf-8"))
+
+    def compute_gate_key(self, username: str) -> str:
+        return hmac.new(
+            self._secret_raw.encode("utf-8"),
+            f"vault:{username}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+
+    def verify_gate_key(self, username: str, provided_key: str) -> bool:
+        cand = str(provided_key or "").strip()
+        if not cand or not self._secret_raw:
+            return False
+        return hmac.compare_digest(cand, self.compute_gate_key(username))
 
     def ensure(self) -> None:
         with self.engine.begin() as conn:
@@ -619,7 +639,7 @@ def register_security_routes(
         return name, None
 
     # ---- 出站白名单 ----
-    async def admin_list_egress(request: Request):
+    def admin_list_egress(request: Request):
         _, err = _admin(request)
         if err:
             return err
@@ -663,7 +683,7 @@ def register_security_routes(
         audit.record(actor, "egress_whitelist_toggle", str(rule_id), {"enabled": enabled})
         return {"ok": True}
 
-    async def admin_del_egress(rule_id: int, request: Request):
+    def admin_del_egress(rule_id: int, request: Request):
         actor, err = _admin(request)
         if err:
             return err
@@ -673,7 +693,7 @@ def register_security_routes(
         audit.record(actor, "egress_whitelist_remove", removed["target"], {})
         return {"ok": True}
 
-    async def instance_list_egress(request: Request):
+    def instance_list_egress(request: Request):
         if not _is_service(request):
             name, source = identify(request)
             if not name or source not in ("instance", "browser"):
@@ -681,7 +701,7 @@ def register_security_routes(
         return {"rules": egress.list_rules(only_enabled=True), "default_policy": "DROP"}
 
     # ---- 个人凭据保险箱（AES-256-GCM） ----
-    async def get_my_vault(request: Request):
+    def get_my_vault(request: Request):
         name, source = identify(request)
         if not name or source != "browser":
             return _err(401, "login required")
@@ -708,7 +728,7 @@ def register_security_routes(
         audit.record(name, "vault_update", "isc_sso", {"isc_username": st["isc_username"]})
         return {"ok": True, **st}
 
-    async def delete_my_vault(request: Request):
+    def delete_my_vault(request: Request):
         name, source = identify(request)
         if not name or source != "browser":
             return _err(401, "login required")
@@ -717,12 +737,22 @@ def register_security_routes(
         return {"ok": True, "configured": False}
 
     async def instance_vault_autofill(request: Request):
-        """仅限实例内受控无头 Playwright 执行器调用，且严格校验目标 URL 为官方 ISC_SSO 认证源。"""
+        """仅限实例内受控无头 Playwright 执行器调用，双重校验独立 HMAC 签名密钥与唯一官方 ISC_SSO 认证源。"""
         name, source = identify(request)
         if not name or source != "instance":
             return _err(403, "instance token required")
         if request.headers.get("x-dsh-playwright-runner") != "1":
             return _err(403, "controlled playwright runner header required")
+        gate_key = request.headers.get("x-dsh-vault-gate-key", "")
+        if not vault.verify_gate_key(name, gate_key):
+            audit.record(
+                name,
+                "vault_autofill",
+                "isc_sso",
+                {"blocked": True, "reason": "missing_or_invalid_vault_gate_key"},
+                is_error=True,
+            )
+            return _err(403, "vault gate key verification failed")
         try:
             body = await request.json()
         except Exception:
@@ -798,7 +828,7 @@ def register_security_routes(
         )
         return {"ok": True, "frame_id": fid}
 
-    async def get_my_browser_frames(request: Request):
+    def get_my_browser_frames(request: Request):
         name, source = identify(request)
         if not name or source not in ("browser", "instance"):
             return _err(401, "login required")
@@ -811,7 +841,7 @@ def register_security_routes(
             )
         }
 
-    async def get_my_browser_frame_png(frame_id: int, request: Request):
+    def get_my_browser_frame_png(frame_id: int, request: Request):
         name, source = identify(request)
         if not name:
             return _err(401, "login required")
@@ -828,7 +858,7 @@ def register_security_routes(
             headers={"Cache-Control": "private, max-age=3600"},
         )
 
-    async def admin_session_frames(session_id: str, request: Request):
+    def admin_session_frames(session_id: str, request: Request):
         _, err = _admin(request)
         if err:
             return err
@@ -839,7 +869,7 @@ def register_security_routes(
             )
         }
 
-    async def admin_list_frames(request: Request):
+    def admin_list_frames(request: Request):
         _, err = _admin(request)
         if err:
             return err

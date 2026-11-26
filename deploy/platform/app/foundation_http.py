@@ -74,7 +74,7 @@ def register_foundation(
                 return True
         return False
 
-    async def foundation_me(request: Request):
+    def foundation_me(request: Request):
         name, source = identify(request)
         if not name or source != "browser":
             return _json_error(401, "login required")
@@ -143,7 +143,7 @@ def register_foundation(
         "toolbox_install", "toolbox_uninstall",
         "workshop_save", "workshop_delete", "publish_request_submit",
         "vault_update", "vault_delete", "vault_autofill",
-        "library_space_create", "library_write", "library_read",
+        "library_space_create", "library_member_change", "library_write", "library_read",
         "library_delete", "library_search", "library_ai_polish",
     }
     _SYNC_ACTIONS = {
@@ -233,32 +233,45 @@ def register_foundation(
             events = events[:limit]
         return events
 
-    async def get_audit(request: Request):
+    def get_audit(request: Request):
         name, source = identify(request)
         if not name:
             return _json_error(401, "login required")
-        if "platform-admin" not in roles_of(name):
+        if source != "browser" or "platform-admin" not in roles_of(name):
             return _json_error(403, "forbidden")
         events = _query_audit_events(request, default_limit=200)
         return {"events": events, "actors": audit.list_actors()}
 
-    async def export_audit_csv(request: Request):
+    def export_audit_csv(request: Request):
         name, source = identify(request)
         if not name:
             return _json_error(401, "login required")
-        if "platform-admin" not in roles_of(name):
+        if source != "browser" or "platform-admin" not in roles_of(name):
             return _json_error(403, "forbidden")
+        from zoneinfo import ZoneInfo
+
+        sh_tz = ZoneInfo("Asia/Shanghai")
         events = _query_audit_events(request, default_limit=1000)
         buf = io.StringIO()
         buf.write("\ufeff")
         writer = csv.writer(buf)
         writer.writerow(
-            ["时间(UTC)", "账号", "会话ID", "数字员工ID", "动作", "目标", "工具", "轮次", "步序", "耗时(ms)", "异常", "详情JSON"]
+            ["时间", "账号", "会话ID", "数字员工ID", "动作", "目标", "工具", "轮次", "步序", "耗时(ms)", "异常", "详情JSON"]
         )
         for ev in events:
+            raw_at = str(ev.get("at", "") or "").strip()
+            fmt_at = raw_at
+            if raw_at:
+                try:
+                    dt = datetime.fromisoformat(raw_at.replace("Z", "+00:00").replace(" ", "T"))
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                    fmt_at = dt.astimezone(sh_tz).strftime("%Y-%m-%d %H:%M:%S")
+                except ValueError:
+                    fmt_at = raw_at
             writer.writerow(
                 [
-                    ev.get("at", ""),
+                    fmt_at,
                     ev.get("actor", ""),
                     ev.get("session_id", ""),
                     ev.get("preset_id", ""),
@@ -278,11 +291,11 @@ def register_foundation(
             headers={"Content-Disposition": "attachment; filename=dsh-compliance-audit.csv"},
         )
 
-    async def get_audit_sessions(request: Request):
+    def get_audit_sessions(request: Request):
         name, source = identify(request)
         if not name:
             return _json_error(401, "login required")
-        if "platform-admin" not in roles_of(name):
+        if source != "browser" or "platform-admin" not in roles_of(name):
             return _json_error(403, "forbidden")
         actor = (request.query_params.get("actor") or "").strip()
         org_id = (request.query_params.get("org_id") or "").strip()
@@ -322,7 +335,7 @@ def register_foundation(
             )
         if not auth_ok:
             name, _src = identify(request)
-            if name and "platform-admin" in roles_of(name):
+            if name and _src == "browser" and "platform-admin" in roles_of(name):
                 auth_ok = True
         if not auth_ok:
             return Response(
@@ -367,7 +380,7 @@ def register_foundation(
             status_code=200,
         )
 
-    async def get_idp_directory(request: Request):
+    def get_idp_directory(request: Request):
         """底座标准多公司组织与人员名录接口：供已注册场景服务（如督办）消费。"""
         if not _any_service(request):
             name, _src = identify(request)
@@ -441,7 +454,7 @@ def register_foundation(
             name, source = identify(request)
             if not name:
                 return _json_error(401, "login required")
-            if "platform-admin" not in roles_of(name):
+            if source != "browser" or "platform-admin" not in roles_of(name):
                 return _json_error(403, "forbidden")
         try:
             body = await request.json()
@@ -465,7 +478,7 @@ def register_foundation(
                      "", {k: v for k, v in counts.items()})
         return {"ok": True, **counts}
 
-    async def get_idp_user_groups(username: str, request: Request):
+    def get_idp_user_groups(username: str, request: Request):
         """hub 登录及已注册场景服务查询用户的内部角色组名（组名即角色名，
         如 platform-admin）。直读 RoleStore（platform_user_roles）唯一事实源。"""
         if not _any_service(request):
@@ -513,11 +526,11 @@ def register_foundation(
         name, source = identify(request)
         if not name:
             return None, _json_error(401, "login required")
-        if "platform-admin" not in roles_of(name):
+        if source != "browser" or "platform-admin" not in roles_of(name):
             return None, _json_error(403, "forbidden")
         return name, None
 
-    async def list_roles(request: Request):
+    def list_roles(request: Request):
         name, err = _guard_admin(request)
         if err:
             return err
@@ -546,7 +559,7 @@ def register_foundation(
                      {"grant": str((body or {}).get("role") or "")})
         return {"ok": True}
 
-    async def get_public_config(request: Request):
+    def get_public_config(request: Request):
         """免登公开配置：hub 登录/等待页渲染用。配置中心机制退役
         （O1），产品名/登录页文案随部署 .env 定死，这里直接读 env。"""
         return {"config": {
@@ -554,7 +567,7 @@ def register_foundation(
             "login_notice": os.environ.get("DSH_LOGIN_NOTICE", ""),
         }}
 
-    async def list_services(request: Request):
+    def list_services(request: Request):
         """服务接入名单：实例拿它放行 internal（不含令牌）。"""
         if _service(request):
             return {"services": services.list()}
@@ -563,13 +576,13 @@ def register_foundation(
             return _json_error(403, "forbidden")
         return {"services": services.list()}
 
-    async def get_service_registry(request: Request):
+    def get_service_registry(request: Request):
         """hub 启动时拉取的服务接线表（含 api_token）。服务令牌专用。"""
         if not _service(request):
             return _json_error(403, "service token required")
         return {"services": services.list(with_token=True)}
 
-    async def admin_list_services(request: Request):
+    def admin_list_services(request: Request):
         name, err = _guard_admin(request)
         if err:
             return err
@@ -598,7 +611,7 @@ def register_foundation(
         # hub 自己从注册表读，不需要管理员再手抄。
         return {"ok": True, "service": svc}
 
-    async def admin_revoke_service(svc_name: str, request: Request):
+    def admin_revoke_service(svc_name: str, request: Request):
         name, err = _guard_admin(request)
         if err:
             return err

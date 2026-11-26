@@ -14,6 +14,19 @@ import { spawn } from "node:child_process";
 
 const PLATFORM_URL = (process.env.DSH_PLATFORM_URL || "http://platform:8000").replace(/\/$/, "");
 const API_TOKEN = process.env.JUPYTERHUB_API_TOKEN || "";
+const VAULT_KEY_FILE = "/tmp/.dsh-vault-gate.key";
+const VAULT_GATE_KEY = (() => {
+  let k = (process.env.DSH_VAULT_GATE_KEY || "").trim();
+  delete process.env.DSH_VAULT_GATE_KEY;
+  try {
+    if (fs.existsSync(VAULT_KEY_FILE)) {
+      const fromFile = fs.readFileSync(VAULT_KEY_FILE, "utf8").trim();
+      if (fromFile) k = fromFile;
+      fs.unlinkSync(VAULT_KEY_FILE);
+    }
+  } catch {}
+  return k;
+})();
 const DEADLINE_MS = 60_000;
 const RAW_IDLE = process.env.DSH_BROWSER_IDLE_MS;
 const IDLE_STOP_MS = RAW_IDLE !== undefined && RAW_IDLE.trim() !== ""
@@ -231,19 +244,25 @@ async function checkUrlAllowed(rawUrl) {
   };
 }
 
-function isOfficialIscUrl(rawUrl) {
-  try {
-    const u = new URL(rawUrl);
-    if (!u.pathname.startsWith("/isc_sso/")) return false;
-    const origins = new Set();
-    for (const k of ["DSH_ISC_BASE", "DSH_ISC_PUBLIC_BASE"]) {
+function officialIscOrigins() {
+  const origins = new Set();
+  for (const k of ["DSH_ISC_BASE", "DSH_ISC_PUBLIC_BASE"]) {
+    try {
       const val = (process.env[k] || "").trim();
       if (val) {
         const parsed = new URL(val);
         origins.add(`${parsed.protocol}//${parsed.host}`.toLowerCase());
       }
-    }
-    return origins.has(`${u.protocol}//${u.host}`.toLowerCase());
+    } catch {}
+  }
+  return Array.from(origins);
+}
+
+function isOfficialIscUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    if (!u.pathname.startsWith("/isc_sso/")) return false;
+    return officialIscOrigins().includes(`${u.protocol}//${u.host}`.toLowerCase());
   } catch {
     return false;
   }
@@ -306,12 +325,13 @@ async function withCdpPage(fn) {
 }
 
 async function tryVaultAutofill(call, currentUrl, sessionId) {
-  if (!API_TOKEN || !isOfficialIscUrl(currentUrl)) return false;
+  if (!API_TOKEN || !VAULT_GATE_KEY || !isOfficialIscUrl(currentUrl)) return false;
   const checkRes = await call("Runtime.evaluate", {
-    expression: `Boolean(document.querySelector('input[type="password"]'))`,
+    expression: `({ href: window.location.href, hasPw: Boolean(document.querySelector('input[type="password"]')) })`,
     returnByValue: true,
   });
-  if (!checkRes?.result?.value) return false;
+  const liveHref = String(checkRes?.result?.value?.href || "");
+  if (!checkRes?.result?.value?.hasPw || !isOfficialIscUrl(liveHref)) return false;
 
   const vaultResp = await fetch(`${PLATFORM_URL}/api/instance/vault/isc-autofill`, {
     method: "POST",
@@ -319,18 +339,30 @@ async function tryVaultAutofill(call, currentUrl, sessionId) {
       Authorization: `token ${API_TOKEN}`,
       "Content-Type": "application/json",
       "X-DSH-Playwright-Runner": "1",
+      "X-DSH-Vault-Gate-Key": VAULT_GATE_KEY,
     },
-    body: JSON.stringify({ page_url: currentUrl, session_id: sessionId }),
+    body: JSON.stringify({ page_url: liveHref, session_id: sessionId }),
     signal: AbortSignal.timeout(5000),
   });
   if (!vaultResp.ok) return false;
   const cred = await vaultResp.json();
   if (!cred?.password) return false;
 
+  const allowedOrigins = officialIscOrigins();
   const docObj = await call("Runtime.evaluate", { expression: "window" });
   const fillRes = await call("Runtime.callFunctionOn", {
     objectId: docObj.result.objectId,
-    functionDeclaration: `function(u, p) {
+    functionDeclaration: `function(u, p, origins) {
+      let loc;
+      try {
+        loc = new URL(window.location.href);
+      } catch {
+        return { ok: false };
+      }
+      const curOrigin = (loc.protocol + '//' + loc.host).toLowerCase();
+      if (!Array.isArray(origins) || !origins.includes(curOrigin) || !loc.pathname.startsWith('/isc_sso/')) {
+        return { ok: false };
+      }
       const pwInput = document.querySelector('input[type="password"]:not([disabled])') || document.querySelector('input[type="password"]');
       if (!pwInput) return { ok: false };
       pwInput.setAttribute('type', 'password');
@@ -352,6 +384,8 @@ async function tryVaultAutofill(call, currentUrl, sessionId) {
         el.dispatchEvent(new Event('input', { bubbles: true }));
         el.dispatchEvent(new Event('change', { bubbles: true }));
       };
+      setVal(userInput, '');
+      setVal(pwInput, '');
       setVal(userInput, u);
       setVal(pwInput, p);
       let submitted = false;
@@ -369,7 +403,11 @@ async function tryVaultAutofill(call, currentUrl, sessionId) {
       }
       return { ok: Boolean(userInput && pwInput && submitted) };
     }`,
-    arguments: [{ value: String(cred.isc_username || "") }, { value: String(cred.password) }],
+    arguments: [
+      { value: String(cred.isc_username || "") },
+      { value: String(cred.password) },
+      { value: allowedOrigins },
+    ],
     returnByValue: true,
   });
   if (fillRes?.result?.value?.ok !== true) return false;
@@ -546,6 +584,57 @@ http.createServer(async (req, res) => {
   const toolArgs = isToolCall && rpc.params?.arguments && typeof rpc.params.arguments === "object"
     ? rpc.params.arguments
     : {};
+
+  // 阻断通过 browser_evaluate 抓取密码框或操控单点登录页 DOM
+  if (isToolCall && (/evaluate/i.test(toolName) || toolArgs.function || toolArgs.script || toolArgs.expression)) {
+    const evalCode = String(
+      toolArgs.function || toolArgs.script || toolArgs.expression || toolArgs.code || ""
+    );
+    const scrapesPassword =
+      /type\s*=\s*['"`]?password['"`]?|input\[[^\]]*password|\.password\b|name\s*=\s*['"`]?password['"`]?/i.test(
+        evalCode
+      );
+    let onIscOrigin = false;
+    if (await portOpen(9223)) {
+      try {
+        const listRes = await fetch("http://127.0.0.1:9223/json/list", {
+          signal: AbortSignal.timeout(1500),
+        });
+        if (listRes.ok) {
+          const pages = await listRes.json();
+          onIscOrigin = (pages || []).some((p) => p.type === "page" && isOfficialIscUrl(p.url || ""));
+        }
+      } catch {}
+    }
+    if (scrapesPassword || onIscOrigin) {
+      const blockMsg =
+        "受控浏览器安全策略拦截：禁止在统一认证登录页或针对密码输入框执行脚本求值（单点登录由宿主保险箱自动脱敏代填）";
+      appendStep({
+        step: ++stepCounter,
+        frame_id: 0,
+        local_file: "",
+        session_id: readActiveSessionId(),
+        action_type: toolName,
+        target_url: "",
+        target_selector: "",
+        step_summary: blockMsg,
+        blocked: true,
+        created_at: new Date().toISOString(),
+      });
+      res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+      res.end(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: rpc.id ?? null,
+          result: {
+            content: [{ type: "text", text: blockMsg }],
+            isError: true,
+          },
+        })
+      );
+      return;
+    }
+  }
 
   // 出站白名单前置拦截（Fail-Loud）
   if (isToolCall && typeof toolArgs.url === "string" && /^https?:\/\//i.test(toolArgs.url.trim())) {

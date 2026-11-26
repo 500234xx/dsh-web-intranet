@@ -369,12 +369,18 @@ button[aria-label*="Share"],
                     .then((me) => {
                         if (me && (!expected || me.username === expected)) return me;
                         return new Promise((resolve) => {
+                            let settled = false;
                             const f = document.createElement('iframe');
                             f.style.display = 'none';
                             const done = () => {
+                                if (settled) return;
+                                settled = true;
                                 setTimeout(() => {
                                     try { f.remove(); } catch {}
-                                    resolve(null);
+                                    fetch(`${PBASE}/api/whoami`, { credentials: 'same-origin' })
+                                        .then((r) => (r.ok ? r.json() : null))
+                                        .catch(() => null)
+                                        .then(resolve);
                                 }, 250);
                             };
                             f.onload = done;
@@ -854,6 +860,17 @@ button[aria-label*="Share"],
 
         // ==================== 第三幕：输入框底栏（@资料库 │ 技能与MCP胶囊，严格按会话隔离） ====================
         const clientSessionEquip = new Map();
+        const citationHandlersBySession = new Map();
+        let activeCitationSessionKey = 'draft';
+        if (typeof window !== 'undefined') {
+            window.__dshInsertLibraryCitation = (docMeta) => {
+                const fn =
+                    citationHandlersBySession.get(activeCitationSessionKey) ||
+                    Array.from(citationHandlersBySession.values()).pop();
+                return typeof fn === 'function' ? Boolean(fn(docMeta)) : false;
+            };
+        }
+
         function ComposerEquipmentBar({ sessionId }) {
             ensureStyle();
             const { skills, mcps } = useRuntimeRoster();
@@ -865,14 +882,58 @@ button[aria-label*="Share"],
             const [moreOpen, setMoreOpen] = React.useState(false);
             const citationsRef = React.useRef(citations);
             citationsRef.current = citations;
+            const prevSessionKeyRef = React.useRef(sessionKey);
             const moreWrapRef = React.useRef(null);
 
+            const syncToHost = React.useCallback(
+                (nextSkills, nextMcps, nextCites, explicitSessionKey) => {
+                    const targetKey = explicitSessionKey || sessionKey;
+                    clientSessionEquip.set(targetKey, {
+                        skills: nextSkills,
+                        mcps: nextMcps,
+                        citations: nextCites,
+                    });
+                    fetch('api/dsh-web-market/session-equip', {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: { 'content-type': 'application/json' },
+                        body: JSON.stringify({
+                            sessionId: targetKey,
+                            skills: nextSkills,
+                            mcps: nextMcps,
+                            citations: nextCites,
+                        }),
+                    }).catch(() => {});
+                },
+                [sessionKey],
+            );
+
             React.useEffect(() => {
-                const cur = clientSessionEquip.get(sessionKey) || { skills: [], mcps: [], citations: [] };
-                setArmedSkills(cur.skills);
-                setArmedMcps(cur.mcps);
-                setCitations(cur.citations);
-                citationsRef.current = cur.citations;
+                activeCitationSessionKey = sessionKey;
+                let cur = clientSessionEquip.get(sessionKey);
+                if (
+                    prevSessionKeyRef.current === 'draft' &&
+                    sessionKey !== 'draft' &&
+                    !cur &&
+                    clientSessionEquip.has('draft')
+                ) {
+                    const draftEquip = clientSessionEquip.get('draft');
+                    clientSessionEquip.delete('draft');
+                    const hasDraftItems =
+                        (draftEquip.skills && draftEquip.skills.length > 0) ||
+                        (draftEquip.mcps && draftEquip.mcps.length > 0) ||
+                        (draftEquip.citations && draftEquip.citations.length > 0);
+                    if (hasDraftItems) {
+                        cur = draftEquip;
+                        syncToHost(draftEquip.skills || [], draftEquip.mcps || [], draftEquip.citations || [], sessionKey);
+                    }
+                }
+                prevSessionKeyRef.current = sessionKey;
+                const resolved = cur || { skills: [], mcps: [], citations: [] };
+                setArmedSkills(resolved.skills);
+                setArmedMcps(resolved.mcps);
+                setCitations(resolved.citations);
+                citationsRef.current = resolved.citations;
                 setMoreOpen(false);
                 if (sessionId) {
                     fetch('api/dsh-web-market/session-equip', {
@@ -882,7 +943,7 @@ button[aria-label*="Share"],
                         body: JSON.stringify({ sessionId, activeOnly: true }),
                     }).catch(() => {});
                 }
-            }, [sessionKey, sessionId]);
+            }, [sessionKey, sessionId, syncToHost]);
 
             React.useEffect(() => {
                 if (!moreOpen) return;
@@ -902,39 +963,25 @@ button[aria-label*="Share"],
                 };
             }, [moreOpen]);
 
-            const syncToHost = React.useCallback(
-                (nextSkills, nextMcps, nextCites) => {
-                    clientSessionEquip.set(sessionKey, {
-                        skills: nextSkills,
-                        mcps: nextMcps,
-                        citations: nextCites,
-                    });
-                    fetch('api/dsh-web-market/session-equip', {
-                        method: 'POST',
-                        credentials: 'same-origin',
-                        headers: { 'content-type': 'application/json' },
-                        body: JSON.stringify({
-                            sessionId: sessionKey,
-                            skills: nextSkills,
-                            mcps: nextMcps,
-                            citations: nextCites,
-                        }),
-                    }).catch(() => {});
-                },
-                [sessionKey],
-            );
-
             React.useEffect(() => {
-                window.__dshInsertLibraryCitation = (docMeta) => {
-                    if (!docMeta || !docMeta.id) return;
+                activeCitationSessionKey = sessionKey;
+                const handler = (docMeta) => {
+                    if (!docMeta || !docMeta.id) return false;
                     const cur = citationsRef.current || [];
-                    if (cur.some((x) => x.id === docMeta.id)) return;
+                    if (cur.some((x) => x.id === docMeta.id)) return true;
                     const next = [...cur, docMeta];
                     citationsRef.current = next;
                     setCitations(next);
-                    syncToHost(armedSkills, armedMcps, next);
+                    syncToHost(armedSkills, armedMcps, next, sessionKey);
+                    return true;
                 };
-            }, [armedSkills, armedMcps, syncToHost]);
+                citationHandlersBySession.set(sessionKey, handler);
+                return () => {
+                    if (citationHandlersBySession.get(sessionKey) === handler) {
+                        citationHandlersBySession.delete(sessionKey);
+                    }
+                };
+            }, [sessionKey, armedSkills, armedMcps, syncToHost]);
 
             const toggleSkill = (id) => {
                 const next = armedSkills.includes(id)
@@ -2619,7 +2666,10 @@ button[aria-label*="Share"],
                                                                       value: hdr.value,
                                                                       onChange: (e) =>
                                                                           updateHeaderRow(hdr.id, { value: e.target.value }),
-                                                                      placeholder: 'Header 值（如 Bearer eyJ...）',
+                                                                      placeholder:
+                                                                          hdr.value === '******'
+                                                                              ? '已加密保存（保持 ****** 不修改）'
+                                                                              : 'Header 值（如 Bearer eyJ...）',
                                                                   }),
                                                                   jsx('button', {
                                                                       type: 'button',

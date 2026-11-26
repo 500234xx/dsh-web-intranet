@@ -15,7 +15,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.pool import StaticPool
 
 from app.catalog import CatalogStore, register_catalog_routes
-from app.foundation import AuditLog, IscSyncStore, ServiceStore
+from app.foundation import AuditLog, IscSyncStore, RoleStore, ServiceStore
 from app.foundation_http import register_foundation
 from app.library import (
     LIBRARY_MCP_TOOLS,
@@ -111,6 +111,7 @@ def v2_env(monkeypatch):
 
     audit = AuditLog(engine)
     audit.ensure()
+    RoleStore(engine).ensure()
     services = ServiceStore(engine)
     services.ensure()
     egress = EgressWhitelistStore(engine)
@@ -137,7 +138,15 @@ def v2_env(monkeypatch):
     app = FastAPI()
     register_foundation(app, "", engine, identify, roles_of, "svc-secret")
     register_catalog_routes(
-        app, "", catalog=catalog, egress=egress, services=services, audit=audit, identify=identify, roles_of=roles_of
+        app,
+        "",
+        catalog=catalog,
+        egress=egress,
+        services=services,
+        audit=audit,
+        identify=identify,
+        roles_of=roles_of,
+        service_token="svc-secret",
     )
     register_library_routes(
         app,
@@ -545,7 +554,7 @@ def test_vault_aes256gcm_isolation_and_browser_frame_audit(v2_env):
     assert "SuperSecret#2026" not in r_get.text
     assert "ciphertext" not in r_get.text
 
-    # 2. 缺少受控 Playwright Runner 头，或目标页面为钓鱼非官方源，一律 403 拒绝并记审计异常
+    # 2. 缺少受控 Playwright Runner 头、缺少/伪造独立 HMAC Gate Key、或目标页面为钓鱼非官方源，一律 403 拒绝并记审计异常
     r_no_hdr = client.post(
         "/api/instance/vault/isc-autofill",
         json={"page_url": "http://mock-isc:9100/isc_sso/oauth2.0/authorize"},
@@ -553,7 +562,26 @@ def test_vault_aes256gcm_isolation_and_browser_frame_audit(v2_env):
     )
     assert r_no_hdr.status_code == 403
 
-    runner_h = {**alice_inst, "X-DSH-Playwright-Runner": "1"}
+    r_no_gate_key = client.post(
+        "/api/instance/vault/isc-autofill",
+        json={"page_url": "http://mock-isc:9100/isc_sso/oauth2.0/authorize"},
+        headers={**alice_inst, "X-DSH-Playwright-Runner": "1"},
+    )
+    assert r_no_gate_key.status_code == 403
+
+    r_bad_gate_key = client.post(
+        "/api/instance/vault/isc-autofill",
+        json={"page_url": "http://mock-isc:9100/isc_sso/oauth2.0/authorize"},
+        headers={**alice_inst, "X-DSH-Playwright-Runner": "1", "X-DSH-Vault-Gate-Key": "forged-key"},
+    )
+    assert r_bad_gate_key.status_code == 403
+
+    alice_gate_key = v2_env["vault"].compute_gate_key("alice")
+    runner_h = {
+        **alice_inst,
+        "X-DSH-Playwright-Runner": "1",
+        "X-DSH-Vault-Gate-Key": alice_gate_key,
+    }
     r_phish = client.post(
         "/api/instance/vault/isc-autofill",
         json={"page_url": "http://evil-phish.local:9100/isc_sso/login"},
@@ -561,7 +589,7 @@ def test_vault_aes256gcm_isolation_and_browser_frame_audit(v2_env):
     )
     assert r_phish.status_code == 403
 
-    # 3. 唯一官方 ISC_SSO 源 + 受控 Runner 头，成功解密下发供内核隔离填表
+    # 3. 唯一官方 ISC_SSO 源 + 受控 Runner 头 + 用户级 HMAC Gate Key，成功解密下发供内核隔离填表
     r_ok = client.post(
         "/api/instance/vault/isc-autofill",
         json={"page_url": "http://mock-isc:9100/isc_sso/oauth2.0/authorize", "session_id": "sess-pw-1"},
@@ -694,10 +722,14 @@ def test_main_mcp_jsonrpc_and_ops_model_endpoints(tmp_path, monkeypatch):
             return DummyResp(400, {"error": "Unsupported param: reasoning_effort"})
         return DummyResp(200, {"choices": [{"message": {"content": "ok"}}]})
 
+    async def fake_async_post(self, url, headers=None, json=None, timeout=None):
+        return fake_post(url, headers=headers, json=json, timeout=timeout or 30)
+
     import httpx
 
     monkeypatch.setattr(httpx, "request", fake_request)
     monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_async_post)
 
     tc = TestClient(main_mod.app)
     inst_headers = {"Authorization": "token inst-alice-tok"}
@@ -1010,3 +1042,197 @@ def test_disabled_user_audit_retention_and_oauth_callback_block(v2_env, tmp_path
     assert cb_resp.status_code == 403
     assert cb_resp.json()["error"] == "account disabled"
     assert main_mod.SESSION_COOKIE not in cb_resp.cookies
+
+
+def test_phase1_security_hardening_contracts(v2_env, monkeypatch):
+    """验证 Phase-1 安全加固契约：
+    1) /plugin-index.json 未登录返回 401，浏览器/服务令牌认证返回 200；
+    2) 管理端点（含 /api/admin/roles、/api/admin/audit*、/api/admin/catalog、/api/admin/egress-whitelist）严禁管理员实例令牌（source=instance）调用；
+    3) 资料库 /raw 下载强制携带 nosniff + CSP，且 .html/.svg 即使带 ?inline=1 也强制转为 attachment 下载；
+    4) 工坊远程 MCP headers 在浏览器通道与 /ops 巡检脱敏为 ******、回写保留原密钥、实例履约通道下发真实值、打包发布剥离明文密钥；
+    5) 审核流去重、无组织归属申请 400 拦截、Verdaccio 不可达严格 502 Fail-Loud、封禁同步下架已发布能力；
+    6) 团队空间协作者管理仅限创建者或平台管理员，且部门空间自动前缀公司简称。
+    """
+    import httpx
+
+    client: TestClient = v2_env["client"]
+    alice_brw = {"x-test-user": "alice", "x-test-source": "browser"}
+    alice_inst = {"x-test-user": "alice", "x-test-source": "instance"}
+    bob_brw = {"x-test-user": "bob", "x-test-source": "browser"}
+    adm_brw = {"x-test-user": "admin", "x-test-source": "browser"}
+    adm_inst = {"x-test-user": "admin", "x-test-source": "instance"}
+
+    # 1. /plugin-index.json 未认证必须 401，浏览器/服务令牌认证 200
+    assert client.get("/plugin-index.json").status_code == 401
+    assert client.get("/plugin-index.json", headers={"Authorization": "token wrong-tok"}).status_code == 401
+    assert client.get("/plugin-index.json", headers=alice_brw).status_code == 200
+    assert client.get("/plugin-index.json", headers={"Authorization": "token svc-secret"}).status_code == 200
+
+    # 2. 管理员的实例令牌（source=instance）严禁调用任何 /api/admin/* 治理接口
+    for adm_path in (
+        "/api/admin/roles",
+        "/api/admin/services",
+        "/api/admin/audit",
+        "/api/admin/audit/sessions",
+        "/api/admin/catalog",
+        "/api/admin/egress-whitelist",
+    ):
+        assert client.get(adm_path, headers=adm_inst).status_code == 403, f"instance token must be blocked on {adm_path}"
+    assert client.get("/api/admin/roles", headers=adm_brw).status_code == 200
+
+    # 3. 资料库 /raw 下载防反射型/存储型 XSS：.html/.svg 强制 attachment + nosniff + CSP，.pdf 允许 inline
+    r_html_doc = client.post(
+        "/api/library/docs",
+        json={
+            "space_id": "sp-personal-alice",
+            "title": "xss-poc.html",
+            "ext": ".html",
+            "content_text": "<script>alert(document.cookie)</script>",
+        },
+        headers=alice_brw,
+    )
+    assert r_html_doc.status_code == 200
+    html_doc_id = r_html_doc.json()["doc"]["id"]
+    raw_html = client.get(f"/api/library/docs/{html_doc_id}/raw?inline=1", headers=alice_brw)
+    assert raw_html.status_code == 200
+    assert raw_html.headers.get("x-content-type-options") == "nosniff"
+    assert "sandbox" in (raw_html.headers.get("content-security-policy") or "")
+    assert raw_html.headers.get("content-disposition", "").startswith("attachment;")
+    assert raw_html.headers.get("content-type", "").startswith("text/plain")
+
+    r_pdf_doc = client.post(
+        "/api/library/docs?space_id=sp-personal-alice&title=spec.pdf&ext=.pdf",
+        content=b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF",
+        headers={**alice_brw, "content-type": "application/pdf"},
+    )
+    assert r_pdf_doc.status_code == 200
+    pdf_doc_id = r_pdf_doc.json()["doc"]["id"]
+    raw_pdf = client.get(f"/api/library/docs/{pdf_doc_id}/raw?inline=1", headers=alice_brw)
+    assert raw_pdf.status_code == 200
+    assert raw_pdf.headers.get("content-disposition", "").startswith("inline;")
+    assert raw_pdf.headers.get("x-content-type-options") == "nosniff"
+
+    # 4. 工坊远程 MCP headers 掩码、保留原密钥、实例通道真实值与发布剥离密钥
+    client.post(
+        "/api/admin/egress-whitelist",
+        json={"target": "10.66.77.88", "port": 9000, "protocol": "any", "description": "MCP 鉴权测试"},
+        headers=adm_brw,
+    )
+    rules = client.get("/api/admin/egress-whitelist", headers=adm_brw).json()["rules"]
+    assert any(r["host"] == "10.66.77.88" and r["protocol"] == "all" for r in rules)
+
+    r_mcp = client.post(
+        "/api/workshop/mcps",
+        json={
+            "slug": "sec-mcp",
+            "title": "加密头测试 MCP",
+            "url": "http://10.66.77.88:9000/mcp",
+            "headers": {"Authorization": "Bearer RealSecretToken#999"},
+        },
+        headers=alice_brw,
+    )
+    assert r_mcp.status_code == 200
+    mcp_ws_id = r_mcp.json()["item"]["id"]
+    assert r_mcp.json()["item"]["spec"]["headers"]["Authorization"] == "******"
+
+    # 浏览器端与管理员巡检端均只见掩码 ******
+    brw_ws = client.get("/api/workshop/items", headers=alice_brw).json()["items"]
+    assert next(x for x in brw_ws if x["id"] == mcp_ws_id)["spec"]["headers"]["Authorization"] == "******"
+    adm_ws = client.get("/api/admin/workshop-items", headers=adm_brw).json()["items"]
+    assert next(x for x in adm_ws if x["id"] == mcp_ws_id)["spec"]["headers"]["Authorization"] == "******"
+
+    # 前端编辑保存时回传 ****** 自动保留原真实密钥
+    r_mcp_upd = client.post(
+        "/api/workshop/mcps",
+        json={
+            "slug": "sec-mcp",
+            "title": "加密头测试 MCP（改名）",
+            "url": "http://10.66.77.88:9000/mcp",
+            "headers": {"Authorization": "******"},
+        },
+        headers=alice_brw,
+    )
+    assert r_mcp_upd.status_code == 200
+    inst_ws = client.get("/api/workshop/items", headers=alice_inst).json()["items"]
+    assert next(x for x in inst_ws if x["id"] == mcp_ws_id)["spec"]["headers"]["Authorization"] == "Bearer RealSecretToken#999"
+
+    # 5. 同一工坊项重复提交上架审核自动合并单号；Verdaccio 不可达时严格返回 502（零假放行）；封禁同步下架
+    p1 = client.post("/api/workshop/publish-requests", json={"workshop_item_id": mcp_ws_id, "target_scope": "dept"}, headers=alice_brw)
+    p2 = client.post("/api/workshop/publish-requests", json={"workshop_item_id": mcp_ws_id, "target_scope": "company", "note": "更新范围"}, headers=alice_brw)
+    assert p1.status_code == 200 and p2.status_code == 200
+    assert p1.json()["request"]["id"] == p2.json()["request"]["id"]
+    req_id = p2.json()["request"]["id"]
+
+    # 模拟 Verdaccio 连接失败 -> 严格 502 Fail-Loud
+    def fail_put(*a, **kw):
+        raise httpx.ConnectError("connection refused")
+
+    monkeypatch.setattr(httpx, "put", fail_put)
+    r_fail_pub = client.post(f"/api/admin/publish-requests/{req_id}/approve", json={}, headers=adm_brw)
+    assert r_fail_pub.status_code == 502
+
+    # Mock Verdaccio 成功后审批通过，验证打包 .tgz 内 MCP headers 已剥离明文密钥，且封禁后目录同步下架
+    published_blobs: dict[str, dict] = {}
+
+    class OkResp:
+        def __init__(self, code: int, data: dict | None = None):
+            self.status_code = code
+            self._d = data or {}
+            self.text = json.dumps(self._d)
+
+        def json(self):
+            return self._d
+
+    monkeypatch.setattr(httpx, "get", lambda url, **kw: OkResp(404))
+    monkeypatch.setattr(httpx, "put", lambda url, json=None, **kw: (published_blobs.__setitem__(url, json or {}), OkResp(201, {"ok": True}))[1])
+    r_ok_pub = client.post(f"/api/admin/publish-requests/{req_id}/approve", json={}, headers=adm_brw)
+    assert r_ok_pub.status_code == 200, r_ok_pub.text
+    cat_pkg = r_ok_pub.json()["catalog_item"]["item"]
+    assert "RealSecretToken#999" not in json.dumps(r_ok_pub.json())
+    assert r_ok_pub.json()["catalog_item"]["spec"]["mcp"]["headers"]["Authorization"] == "${MCP_AUTH_TOKEN}"
+
+    # 封禁源工坊项后，已上架到共享目录的条目同步移除
+    assert v2_env["catalog"].get_item(cat_pkg) is not None
+    client.post(f"/api/admin/workshop-items/{mcp_ws_id}/ban", json={"reason": "合规下线"}, headers=adm_brw)
+    assert v2_env["catalog"].get_item(cat_pkg) is None
+
+    # 无组织归属账号申请本部门上架且管理员未指定 org_ids 时返回 400（绝不回退为 public 全员公开）
+    orphan_h = {"x-test-user": "orphan_u", "x-test-source": "browser"}
+    r_orphan_sk = client.post(
+        "/api/workshop/skills",
+        json={"slug": "orphan-sk", "title": "无组织技能", "skill_md": "# test"},
+        headers=orphan_h,
+    )
+    orphan_req = client.post(
+        "/api/workshop/publish-requests",
+        json={"workshop_item_id": r_orphan_sk.json()["item"]["id"], "target_scope": "dept"},
+        headers=orphan_h,
+    ).json()["request"]["id"]
+    r_orphan_app = client.post(f"/api/admin/publish-requests/{orphan_req}/approve", json={}, headers=adm_brw)
+    assert r_orphan_app.status_code == 400
+    assert "组织" in r_orphan_app.json()["error"]
+
+    # 6. 团队空间协作者仅限创建者或管理员变更（普通可编辑成员 bob 尝试拉人返回 403），且部门空间前缀公司名
+    alice_spaces = client.get("/api/library/spaces", headers=alice_brw).json()["spaces"]
+    dept_sp = next(s for s in alice_spaces if s["kind"] == "dept")
+    assert dept_sp["name"] == "省电力公司 · 智能运检班"
+
+    team_sp = client.post(
+        "/api/library/spaces",
+        json={"name": "跨部门联合攻关组", "members": [{"username": "bob", "role": "can_edit"}]},
+        headers=alice_brw,
+    ).json()["space"]
+    assert client.post(
+        f"/api/library/spaces/{team_sp['id']}/members",
+        json={"username": "admin", "role": "view_only"},
+        headers=bob_brw,
+    ).status_code == 403
+    assert client.delete(
+        f"/api/library/spaces/{team_sp['id']}/members/alice",
+        headers=bob_brw,
+    ).status_code == 403
+    assert client.post(
+        f"/api/library/spaces/{team_sp['id']}/members",
+        json={"username": "charlie", "role": "view_only"},
+        headers=alice_brw,
+    ).status_code == 200

@@ -83,6 +83,23 @@ for u in urls.values():
     done
 
     # 动态拉取平台容器出站白名单（/api/instance/egress-whitelist）并逐条写入 iptables
+    _apply_egress_rule() {
+        local _dst="$1" _port="$2" _proto="$3"
+        if [ "$_port" != "0" ]; then
+            if [ "$_proto" = "tcp" ] || [ "$_proto" = "udp" ]; then
+                iptables -A OUTPUT -d "$_dst" -p "$_proto" --dport "$_port" -j ACCEPT 2>/dev/null || true
+            else
+                iptables -A OUTPUT -d "$_dst" -p tcp --dport "$_port" -j ACCEPT 2>/dev/null || true
+                iptables -A OUTPUT -d "$_dst" -p udp --dport "$_port" -j ACCEPT 2>/dev/null || true
+            fi
+        else
+            if [ "$_proto" = "tcp" ] || [ "$_proto" = "udp" ]; then
+                iptables -A OUTPUT -d "$_dst" -p "$_proto" -j ACCEPT 2>/dev/null || true
+            else
+                iptables -A OUTPUT -d "$_dst" -j ACCEPT 2>/dev/null || true
+            fi
+        fi
+    }
     if [ -n "${DSH_PLATFORM_URL:-}" ] && [ -n "${JUPYTERHUB_API_TOKEN:-}" ]; then
         _wl_raw="$(curl -sS -m 10 -H "Authorization: token ${JUPYTERHUB_API_TOKEN}" \
             "${DSH_PLATFORM_URL%/}/api/instance/egress-whitelist" 2>/dev/null || true)"
@@ -97,6 +114,10 @@ for r in rules:
     h = str(r.get("host") or "").strip()
     p = r.get("port")
     proto = str(r.get("protocol") or "tcp").strip().lower()
+    if proto in ("any", "*", ""):
+        proto = "all"
+    elif proto not in ("tcp", "udp", "all"):
+        proto = "tcp"
     if not h or h.startswith("*."):
         continue
     print(f"{h}\t{p if p else 0}\t{proto}")
@@ -104,28 +125,21 @@ for r in rules:
                 [ -n "$_wh" ] || continue
                 case "$_wh" in
                     */*)
-                        if [ "$_wp" != "0" ] && [ "$_wproto" != "any" ]; then
-                            iptables -A OUTPUT -d "$_wh" -p "$_wproto" --dport "$_wp" -j ACCEPT 2>/dev/null || true
-                        else
-                            iptables -A OUTPUT -d "$_wh" -j ACCEPT 2>/dev/null || true
-                        fi
-                        echo "[dsh-web] 出站白名单放行网段 $_wh:${_wp}"
+                        _apply_egress_rule "$_wh" "$_wp" "$_wproto"
+                        echo "[dsh-web] 出站白名单放行网段 $_wh:${_wp} (${_wproto})"
                         ;;
                     *)
                         _wips="$(getent ahostsv4 "$_wh" 2>/dev/null | awk '{print $1}' | awk '!seen[$0]++' || true)"
                         for _wip in $_wips; do
-                            if [ "$_wp" != "0" ] && [ "$_wproto" != "any" ]; then
-                                iptables -A OUTPUT -d "$_wip" -p "$_wproto" --dport "$_wp" -j ACCEPT 2>/dev/null || true
-                            else
-                                iptables -A OUTPUT -d "$_wip" -j ACCEPT 2>/dev/null || true
-                            fi
+                            _apply_egress_rule "$_wip" "$_wp" "$_wproto"
                         done
-                        [ -n "$_wips" ] && echo "[dsh-web] 出站白名单放行 $_wh ($_wips):${_wp}"
+                        [ -n "$_wips" ] && echo "[dsh-web] 出站白名单放行 $_wh ($_wips):${_wp} (${_wproto})"
                         ;;
                 esac
             done
         fi
     fi
+    unset -f _apply_egress_rule
     unset -f _allow_host
 
     # 未命中白名单的 internal 与 egress 出站流量一律立即拒绝（Default Deny）
@@ -148,6 +162,16 @@ export HOME=/home/dsh
 export DSH_HOME="${DSH_HOME:-/home/dsh/.dsh}"
 export DSH_TELEMETRY_DISABLED=1
 mkdir -p "$DSH_HOME"
+
+# 隔离凭据保险箱网关签名密钥：仅写入瞬态 0600 文件供 browser-gate 启动即读即焚，
+# 随即从环境变量抹除，确保 dsh web 及智能体 bash 子进程均无法读取该密钥。
+_VAULT_KEY_FILE="/tmp/.dsh-vault-gate.key"
+rm -f "$_VAULT_KEY_FILE"
+if [ -n "${DSH_VAULT_GATE_KEY:-}" ]; then
+    (umask 077 && printf '%s' "${DSH_VAULT_GATE_KEY}" > "$_VAULT_KEY_FILE")
+    chmod 600 "$_VAULT_KEY_FILE"
+fi
+unset DSH_VAULT_GATE_KEY
 # 固定单一默认工作空间（/home/dsh/工作空间）：
 # 每位用户的实例统一按「项目总表 README.md + 协作约定 AGENTS.md + YYYY-MM/<中文项目名> + 知识收件箱」
 # 组织，不再划分多个工作区；已有文件幂等保留不覆盖。
@@ -310,6 +334,11 @@ node /opt/dsh-web/audit-watch.mjs >/tmp/audit-watch.log 2>&1 &
 # 受控无头浏览器按需唤醒：browser-gate 监听 8931 MCP 端口，
 # 首次网页自动化调用时按需拉起 --headless=new Chromium（闲置 2 分钟自动销毁回收）。
 node /opt/dsh-web/browser-gate.mjs >/tmp/dsh-browser-gate.log 2>&1 &
+for _ in $(seq 1 20); do
+    [ ! -f "$_VAULT_KEY_FILE" ] && break
+    sleep 0.1
+done
+rm -f "$_VAULT_KEY_FILE"
 
 # 1. 起 DSH：只监听容器内 127.0.0.1，默认工作目录固定为单一工作空间
 # --patch 是 dsh 启动器参数，必须放在 web 之后、app 参数之前才会被解析

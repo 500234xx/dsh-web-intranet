@@ -4,6 +4,8 @@
 要换成门户登录：把 authenticator_class 换掉即可，见 docs/deployment.md。
 """
 
+import hashlib
+import hmac
 import json
 import os
 import sys
@@ -547,6 +549,13 @@ async def _llm_pre_spawn_hook(spawner):
 
     key = await asyncio.to_thread(_issue_llm_key, spawner.user.name)
     spawner.environment["DSH_MODEL_API_KEY"] = key
+    _pf_secret = os.environ.get("DSH_PLATFORM_SECRET", "")
+    if _pf_secret:
+        spawner.environment["DSH_VAULT_GATE_KEY"] = hmac.new(
+            _pf_secret.encode("utf-8"),
+            f"vault:{spawner.user.name}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
     spawner.environment["DSH_EGRESS_GATEWAY"] = await asyncio.to_thread(
         _egress_gateway, spawner
     )

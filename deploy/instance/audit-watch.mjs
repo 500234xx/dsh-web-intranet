@@ -648,7 +648,11 @@ async function tick() {
             } finally {
                 fs.closeSync(fd)
             }
-            const lines = buf.toString('utf8').split('\n')
+            const lastNl = buf.lastIndexOf(0x0a)
+            if (lastNl === -1) {
+                continue
+            }
+            const lines = buf.subarray(0, lastNl + 1).toString('utf8').split('\n')
             const events = collectBatch(lines, file)
             let ok = true
             for (const ev of events) {
@@ -658,7 +662,7 @@ async function tick() {
                 }
             }
             if (ok) {
-                seen.set(file, stat.size)
+                seen.set(file, offset + lastNl + 1)
                 dirty = true
             }
         }

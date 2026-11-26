@@ -325,11 +325,9 @@ button{width:100%;height:36px;margin-top:16px;background:#006B5B;color:#fff;font
 border:0;border-radius:7px;font:inherit;font-size:13.5px;cursor:pointer;transition:background .12s}
 button:hover{background:#005447}
 .err{color:#C43228;font-size:12.5px;min-height:18px;margin-top:8px}
-.tag{display:inline-block;background:#EEF6F4;color:#006B5B;border:1px solid #CFE4DF;
-border-radius:5px;font-size:11px;font-weight:500;padding:1px 6px;margin-left:6px;vertical-align:middle}
 </style></head><body><div class="card">
-<div class="logo"><div class="mark">ISC</div><h1>统一权限认证<span class="tag">联调环境</span></h1></div>
-<p>信通千问 · ISC_SSO OAuth2.0 单点身份登录</p>
+<div class="logo"><div class="mark">ISC</div><h1>统一权限认证</h1></div>
+<p>信通千问 · 统一身份认证登录</p>
 <form method="post" action="/isc_sso/oauth2.0/authorize">
 <input type="hidden" name="client_id" value="__CID__">
 <input type="hidden" name="redirect_uri" value="__URI__">

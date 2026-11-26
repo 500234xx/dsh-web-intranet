@@ -265,10 +265,21 @@ function esc(s) {
 function fmtTime(iso) {
   const raw = String(iso || '').trim();
   if (!raw) return '—';
-  const d = new Date(raw);
+  const norm = raw.includes('T') || raw.endsWith('Z') ? raw : raw.replace(' ', 'T') + 'Z';
+  const d = new Date(norm);
   if (Number.isNaN(d.getTime())) return raw.slice(0, 19).replace('T', ' ');
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  const parts = new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).formatToParts(d);
+  const get = (t) => (parts.find((p) => p.type === t) || {}).value || '00';
+  return `${get('year')}-${get('month')}-${get('day')} ${get('hour')}:${get('minute')}:${get('second')}`;
 }
 
 function flash(text, ok = true) {
@@ -338,7 +349,7 @@ function openTokenModal(svc) {
         <div class="token-box" id="issued-svc-token">${esc(svc.token)}</div>
         <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:4px">
           <button type="button" id="btn-copy-svc-token" class="primary">一键复制令牌</button>
-          <button type="button" data-action="close-modal">我已妥善保存，关闭</button>
+          <button type="button" data-action="close-modal">我已复制并关闭</button>
         </div>
       </div>
     </div>
@@ -395,6 +406,7 @@ document.addEventListener('keydown', (ev) => {
     return;
   }
   if (ev.key === 'Escape') {
+    if (document.getElementById('issued-svc-token')) return;
     if (document.getElementById('modal-root').innerHTML) closeModal();
     else if (document.getElementById('drawer-root').innerHTML) closeDrawer();
   }
@@ -1607,10 +1619,28 @@ async function renderModels() {
     if (r.ok) { flash('主备模型映射已保存并热更新至网关'); renderModels(); }
     else flash(r.data.error || '保存失败', false);
   };
-  document.getElementById('btn-swap-model').onclick = async () => {
-    const r = await api('/admin/model-swap', { method: 'POST', body: '{}' });
-    if (r.ok) { flash(`主备热切换完成：当前主用已切至 ${r.data.primary_pool}`); renderModels(); }
-    else flash(r.data.error || '切换失败', false);
+  document.getElementById('btn-swap-model').onclick = () => {
+    const fd = new FormData(document.getElementById('primary-model-form'));
+    const pri = String(fd.get('primary_pool') || curPrimaryPool || '').trim();
+    const bak = String(fd.get('backup_pool') || curBackupPool || '').trim();
+    if (!bak) {
+      flash('请先配置并保存热备上游池模型，再执行主备对调', false);
+      return;
+    }
+    if (pri === bak) {
+      flash('主用模型与热备模型相同，无需对调', false);
+      return;
+    }
+    openConfirmModal({
+      title: '确认执行主备模型热切换',
+      desc: `即将把唯一逻辑模型「${primaryId}」由主用池「${pri}」实时热切换至热备池「${bak}」（原主用将退为热备），在线会话立即无感生效。`,
+      confirmText: '确认热切换',
+      onConfirm: async () => {
+        const r = await api('/admin/model-swap', { method: 'POST', body: '{}' });
+        if (r.ok) { flash(`主备热切换完成：当前主用已切至 ${r.data.primary_pool}`); renderModels(); }
+        else flash(r.data.error || '切换失败', false);
+      },
+    });
   };
   document.getElementById('btn-probe-model').onclick = async () => {
     const pb = document.getElementById('probe-box');

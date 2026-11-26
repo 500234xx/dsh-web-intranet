@@ -11,6 +11,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import urllib.parse
 
 import httpx
@@ -851,18 +852,25 @@ class LibraryStore:
                 if not org:
                     continue
                 dept_space_id = f"sp-dept-{oid}"
-                dept_title = f"{org['bizorg_name']} · 部门空间"
+                comp_short = str(org.get("company_short_name") or org.get("company_name") or "").strip()
+                org_nm = str(org["bizorg_name"] or "").strip()
+                if comp_short and oid != org.get("company_id") and not org_nm.startswith(comp_short):
+                    dept_title = f"{comp_short} · {org_nm}"
+                else:
+                    dept_title = f"{org_nm} · 部门空间"
                 conn.execute(
                     text(
                         "INSERT INTO library_spaces"
                         " (id, kind, name, description, org_id, owner, readonly_for_members, created_at, updated_at)"
                         " VALUES (:id, 'dept', :nm, :desc, :oid, 'isc', 0, :at, :at)"
-                        " ON CONFLICT (id) DO NOTHING"
+                        " ON CONFLICT (id) DO UPDATE SET"
+                        " name = EXCLUDED.name, description = EXCLUDED.description"
+                        " WHERE library_spaces.owner = 'isc'"
                     ),
                     {
                         "id": dept_space_id,
                         "nm": dept_title,
-                        "desc": f"ISC 部门（{org.get('path') or org['bizorg_name']}）全员协同知识空间",
+                        "desc": f"ISC 部门（{org.get('path') or org_nm}）全员协同知识空间",
                         "oid": oid,
                         "at": now,
                     },
@@ -929,6 +937,7 @@ class LibraryStore:
                         "readonly_for_members": bool(s.readonly_for_members),
                         "my_role": role,
                         "can_edit": role == "can_edit",
+                        "can_manage_members": bool(is_admin or s.owner == username),
                         "created_at": s.created_at or "",
                     }
                 )
@@ -1846,14 +1855,16 @@ def handle_library_mcp_call(
             if not doc:
                 return {"content": [{"type": "text", "text": f"未找到文档: {doc_id}"}], "isError": True}
             audit.record(username, "library_read", doc["title"], {"doc_id": doc_id, "space_id": doc["space_id"]})
+            raw_url = f"{platform_internal_url.rstrip('/')}/api/instance/library/docs/{urllib.parse.quote(doc['id'], safe='')}/raw"
+            safe_fname = os.path.basename(str(doc.get("title") or "").strip()) or f"{doc['id']}{doc['ext']}"
             payload = {
                 "doc_id": doc["id"],
                 "title": doc["title"],
                 "space_name": doc["space_name"],
                 "ext": doc["ext"],
                 "version_no": doc["version_no"],
-                "raw_download_url": f"{platform_internal_url.rstrip('/')}/api/instance/library/docs/{doc['id']}/raw",
-                "curl_hint": f'curl -fsSL -H "Authorization: token $JUPYTERHUB_API_TOKEN" "{platform_internal_url.rstrip("/")}/api/instance/library/docs/{doc["id"]}/raw" -o "/tmp/{doc["title"]}"',
+                "raw_download_url": raw_url,
+                "curl_hint": f'curl -fsSL -H "Authorization: token $JUPYTERHUB_API_TOKEN" {shlex.quote(raw_url)} -o {shlex.quote("/tmp/" + safe_fname)}',
                 "content_markdown": doc["content_text"],
             }
             return {
@@ -1949,6 +1960,67 @@ def ai_polish_document_text(
     return out
 
 
+async def async_ai_polish_document_text(
+    *,
+    gateway_url: str,
+    master_key: str,
+    model_id: str,
+    text_input: str,
+    instruction: str,
+) -> str:
+    cleaned = strip_base64_noise(text_input).strip()
+    if not cleaned:
+        raise ValueError("待改稿正文不能为空")
+    inst = str(instruction or "请按规范公文与专业企业书面语润色优化，保持原意准确、条理清晰").strip()
+    sys_msg = (
+        "你是企业级文档协同编辑助手。请严格按照用户的改稿指令处理给定正文，"
+        "直接输出修改后的正文内容（Markdown 或纯文本），不要添加多余寒暄或解释。"
+        "严禁编造原文未提及的机构、日期、金额或事实数据。"
+    )
+    endpoint = (
+        f"{gateway_url.rstrip('/')}/v1/chat/completions"
+        if not gateway_url.rstrip("/").endswith("/v1")
+        else f"{gateway_url.rstrip('/')}/chat/completions"
+    )
+    base_payload = {
+        "model": model_id or "dsh-default",
+        "messages": [
+            {"role": "system", "content": sys_msg},
+            {"role": "user", "content": f"【改稿要求】\n{inst}\n\n【原文内容】\n{cleaned}"},
+        ],
+        "temperature": 0.2,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=60) as client:
+            resp = await client.post(
+                endpoint,
+                headers={"Authorization": f"Bearer {master_key}"},
+                json={**base_payload, "reasoning_effort": "minimal"},
+            )
+            if resp.status_code == 400 and "reasoning_effort" in (resp.text or ""):
+                resp = await client.post(
+                    endpoint,
+                    headers={"Authorization": f"Bearer {master_key}"},
+                    json=base_payload,
+                )
+    except httpx.HTTPError as exc:
+        raise RuntimeError(f"模型网关请求异常（Fail-Loud）：{exc}") from exc
+
+    if resp.status_code != 200:
+        raise RuntimeError(f"模型网关返回错误 HTTP {resp.status_code}：{resp.text[:240]}")
+
+    try:
+        data = resp.json()
+        out = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+    except Exception as exc:
+        raise RuntimeError(f"模型响应格式解析失败：{exc}") from exc
+
+    out = str(out).strip()
+    if not out:
+        raise RuntimeError("模型返回内容为空，未执行任何修改")
+    return out
+
+
 # ---- HTTP 路由挂载 ----
 
 def register_library_routes(
@@ -1973,7 +2045,7 @@ def register_library_routes(
         is_adm = "platform-admin" in roles_of(name)
         return name, is_adm, None
 
-    async def get_spaces(request: Request):
+    def get_spaces(request: Request):
         name, is_adm, err = _auth_user(request)
         if err:
             return err
@@ -2010,7 +2082,7 @@ def register_library_routes(
         audit.record(name, "library_space_create", sp["name"], {"space_id": sp["id"]})
         return {"ok": True, "space": sp}
 
-    async def get_space_members(space_id: str, request: Request):
+    def get_space_members(space_id: str, request: Request):
         name, is_adm, err = _auth_user(request)
         if err:
             return err
@@ -2023,33 +2095,48 @@ def register_library_routes(
         if err:
             return err
         perm = library.space_permission(name, space_id, is_admin=is_adm)
-        if not perm or not perm["can_edit"]:
-            return _err(403, "仅空间可编辑成员或管理员可管理协作者")
+        if not perm or (perm.get("owner") != name and not is_adm):
+            return _err(403, "仅空间创建者或平台管理员可管理协作者")
         try:
             body = await request.json()
         except Exception:
             return _err(400, "bad json")
+        member_u = str((body or {}).get("username") or "").strip()
+        member_role = str((body or {}).get("role") or "can_edit")
         try:
             library.upsert_space_member(
                 space_id,
-                str((body or {}).get("username") or ""),
-                str((body or {}).get("role") or "can_edit"),
+                member_u,
+                member_role,
             )
         except ValueError as exc:
             return _err(400, str(exc))
+        audit.record(
+            name,
+            "library_member_change",
+            space_id,
+            {"member": member_u, "role": member_role, "op": "upsert"},
+        )
         return {"ok": True, "members": library.list_space_members(space_id)}
 
-    async def delete_space_member(space_id: str, member_username: str, request: Request):
+    def delete_space_member(space_id: str, member_username: str, request: Request):
         name, is_adm, err = _auth_user(request)
         if err:
             return err
         perm = library.space_permission(name, space_id, is_admin=is_adm)
-        if not perm or not perm["can_edit"]:
-            return _err(403, "forbidden")
-        library.remove_space_member(space_id, member_username)
+        if not perm or (perm.get("owner") != name and not is_adm):
+            return _err(403, "仅空间创建者或平台管理员可管理协作者")
+        removed = library.remove_space_member(space_id, member_username)
+        if removed:
+            audit.record(
+                name,
+                "library_member_change",
+                space_id,
+                {"member": member_username, "op": "remove"},
+            )
         return {"ok": True}
 
-    async def list_docs(request: Request):
+    def list_docs(request: Request):
         name, is_adm, err = _auth_user(request)
         if err:
             return err
@@ -2283,7 +2370,17 @@ def register_library_routes(
             return _err(403, str(exc))
         return {"ok": True, "starred": st}
 
-    async def preview_doc(doc_id: str, request: Request):
+    _SAFE_INLINE_MIMES = {
+        "application/pdf",
+        "image/png",
+        "image/jpeg",
+        "image/gif",
+        "image/webp",
+        "text/plain",
+    }
+    _UNSAFE_INLINE_EXTS = {".html", ".htm", ".svg", ".xml", ".xhtml", ".js", ".mjs"}
+
+    def preview_doc(doc_id: str, request: Request):
         name, is_adm, err = _auth_user(request)
         if err:
             return err
@@ -2300,7 +2397,7 @@ def register_library_routes(
             return _err(400, f"文档内容损坏或无法解析预览：{exc}")
         return HTMLResponse(html_out)
 
-    async def download_doc_raw(doc_id: str, request: Request):
+    def download_doc_raw(doc_id: str, request: Request):
         name, is_adm, err = _auth_user(request)
         if err:
             return err
@@ -2318,17 +2415,27 @@ def register_library_routes(
         else:
             raw = (doc.get("content_text") or "").encode("utf-8")
         inline = request.query_params.get("inline") == "1"
-        disp = "inline" if inline else "attachment"
+        ext_low = str(doc.get("ext") or _ext_of(doc.get("title") or "")).lower()
+        base_mime = str(doc.get("mime_type") or "application/octet-stream").split(";")[0].strip().lower()
+        allow_inline = (ext_low not in _UNSAFE_INLINE_EXTS) and (base_mime in _SAFE_INLINE_MIMES)
+        if inline and not allow_inline:
+            disp = "attachment"
+            media_type = "text/plain; charset=utf-8" if ext_low in _UNSAFE_INLINE_EXTS else "application/octet-stream"
+        else:
+            disp = "inline" if (inline and allow_inline) else "attachment"
+            media_type = doc.get("mime_type") or "application/octet-stream"
         audit.record(name, "library_read", doc["title"], {"doc_id": doc_id, "bytes": len(raw)})
         return Response(
             content=raw,
-            media_type=doc["mime_type"] or "application/octet-stream",
+            media_type=media_type,
             headers={
-                "Content-Disposition": f"{disp}; filename*=UTF-8''{urllib.parse.quote(doc['title'])}"
+                "Content-Disposition": f"{disp}; filename*=UTF-8''{urllib.parse.quote(doc['title'])}",
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox",
             },
         )
 
-    async def search_library(request: Request):
+    def search_library(request: Request):
         name, is_adm, err = _auth_user(request)
         if err:
             return err
@@ -2351,7 +2458,7 @@ def register_library_routes(
         if not isinstance(body, dict):
             return _err(400, "bad json")
         try:
-            polished = ai_polish_document_text(
+            polished = await async_ai_polish_document_text(
                 gateway_url=gateway_url_fn(),
                 master_key=master_key,
                 model_id=default_model_fn(),

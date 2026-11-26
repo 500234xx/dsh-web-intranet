@@ -278,12 +278,18 @@ window.__ModuleLoader__.load({
                     .then((me) => {
                         if (me && (!expected || me.username === expected)) return me;
                         return new Promise((resolve) => {
+                            let settled = false;
                             const f = document.createElement('iframe');
                             f.style.display = 'none';
                             const done = () => {
+                                if (settled) return;
+                                settled = true;
                                 setTimeout(() => {
                                     try { f.remove(); } catch {}
-                                    resolve(null);
+                                    fetch(`${PBASE}/api/whoami`, { credentials: 'same-origin' })
+                                        .then((r) => (r.ok ? r.json() : null))
+                                        .catch(() => null)
+                                        .then(resolve);
                                 }, 250);
                             };
                             f.onload = done;
@@ -491,11 +497,12 @@ window.__ModuleLoader__.load({
             const [feedback, setFeedback] = React.useState(null);
             const [aiInstruction, setAiInstruction] = React.useState('');
             const [polishing, setPolishing] = React.useState(false);
-            const [drawerTab, setDrawerTab] = React.useState('comments'); // comments | versions | closed
+            const [drawerTab, setDrawerTab] = React.useState('closed'); // comments | versions | closed
             const [quoteText, setQuoteText] = React.useState('');
             const [commentInput, setCommentInput] = React.useState('');
 
             const loadDoc = React.useCallback(async () => {
+                await warmPlatformSession();
                 const r = await fetch(`${PBASE}/api/library/docs/${encodeURIComponent(docId)}`, {
                     credentials: 'same-origin',
                 });
@@ -505,9 +512,13 @@ window.__ModuleLoader__.load({
                     return;
                 }
                 const data = await r.json();
+                const editable = Boolean(
+                    data.doc && (data.doc.ext === '.md' || data.doc.ext === '.csv' || data.doc.ext === '.txt'),
+                );
                 setDoc(data.doc);
                 setDraft(data.doc.content_text || '');
                 setTitleDraft(data.doc.title || '');
+                setDrawerTab(editable ? 'comments' : 'closed');
             }, [docId]);
 
             React.useEffect(() => {
@@ -700,16 +711,29 @@ window.__ModuleLoader__.load({
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'space-between',
-                            gap: 10,
+                            gap: '8px 12px',
                             paddingBottom: 12,
                             borderBottom: '1px solid var(--dsw-alias-border-l3, rgba(120, 135, 131, 0.22))',
                             flexWrap: 'wrap',
                         },
                         children: [
                             jsxs('div', {
-                                style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 },
+                                style: {
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 8,
+                                    minWidth: 0,
+                                    flex: '1 1 320px',
+                                    flexWrap: 'wrap',
+                                },
                                 children: [
-                                    jsx('button', { type: 'button', className: 'dsh-lib-btn', onClick: onBack, children: '‹ 返回列表' }),
+                                    jsx('button', {
+                                        type: 'button',
+                                        className: 'dsh-lib-btn',
+                                        style: { flexShrink: 0, whiteSpace: 'nowrap' },
+                                        onClick: onBack,
+                                        children: '‹ 返回列表',
+                                    }),
                                     doc.can_edit && isOnlineEditable
                                         ? jsx('input', {
                                               value: titleDraft,
@@ -722,15 +746,26 @@ window.__ModuleLoader__.load({
                                                   padding: '3px 8px',
                                                   background: 'transparent',
                                                   color: 'inherit',
-                                                  minWidth: 220,
+                                                  minWidth: 200,
+                                                  flex: '1 1 200px',
                                               },
                                           })
-                                        : jsx('span', { style: { fontSize: 16, fontWeight: 600 }, children: doc.title }),
+                                        : jsx('span', {
+                                              style: {
+                                                  fontSize: 15.5,
+                                                  fontWeight: 600,
+                                                  minWidth: 0,
+                                                  wordBreak: 'break-word',
+                                              },
+                                              children: doc.title,
+                                          }),
                                     jsx('span', {
                                         style: {
                                             fontSize: 11.5,
                                             padding: '2px 8px',
                                             borderRadius: 999,
+                                            whiteSpace: 'nowrap',
+                                            flexShrink: 0,
                                             background: doc.can_edit ? 'rgba(0,107,91,0.12)' : 'var(--dsw-alias-bg-layer-3, rgba(120,135,131,0.14))',
                                             color: doc.can_edit ? '#008773' : 'var(--dsw-alias-label-secondary, #5A6966)',
                                         },
@@ -738,7 +773,7 @@ window.__ModuleLoader__.load({
                                     }),
                                     isDirty &&
                                         jsx('span', {
-                                            style: { fontSize: 11.5, color: '#D97706', fontWeight: 600 },
+                                            style: { fontSize: 11.5, color: '#D97706', fontWeight: 600, whiteSpace: 'nowrap', flexShrink: 0 },
                                             children: '● 未保存修改',
                                         }),
                                 ],
@@ -1177,7 +1212,7 @@ window.__ModuleLoader__.load({
                                 },
                                 children: errMsg,
                             }),
-                        space.can_edit &&
+                        Boolean(space.can_manage_members) &&
                             jsxs('form', {
                                 onSubmit: addMember,
                                 style: { display: 'flex', gap: 8, marginBottom: 14 },
@@ -1237,7 +1272,7 @@ window.__ModuleLoader__.load({
                                                         },
                                                         children: m.role === 'can_edit' ? '可编辑' : '仅查看',
                                                     }),
-                                                    space.can_edit &&
+                                                    Boolean(space.can_manage_members) &&
                                                         m.username !== space.owner &&
                                                         jsx('button', {
                                                             type: 'button',
@@ -2284,12 +2319,15 @@ window.__ModuleLoader__.load({
                             },
                             onPick({ candidate }) {
                                 const d = candidate.data;
-                                if (typeof window.__dshInsertLibraryCitation === 'function') {
+                                if (
+                                    typeof window.__dshInsertLibraryCitation === 'function' &&
                                     window.__dshInsertLibraryCitation({
                                         id: d.id,
                                         title: d.title,
                                         ext: d.ext,
-                                    });
+                                    })
+                                ) {
+                                    return { text: '' };
                                 }
                                 return { text: `@[${d.title}](library://${d.id}) ` };
                             },

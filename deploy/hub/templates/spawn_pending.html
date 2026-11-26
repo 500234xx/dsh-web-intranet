@@ -86,23 +86,28 @@
   var bar = document.getElementById('progress-bar');
   var msg = document.getElementById('progress-message');
   var log = document.getElementById('progress-log');
+  function localizeProgress(raw) {
+    if (!raw) return '';
+    var clean = String(raw).replace(/<[^>]+>/g, '').trim();
+    if (!clean) return '';
+    if (/^Spawning server\.*/i.test(clean)) return '正在为您准备工作台…';
+    if (/^Server requested\.*/i.test(clean)) return '已收到启动请求，正在分配工作台资源…';
+    if (/^Server ready/i.test(clean)) return '工作台已就绪，正在进入…';
+    if (/^Spawn failed/i.test(clean)) return clean.replace(/^Spawn failed:?/i, '工作台启动失败：');
+    return clean;
+  }
   var evtSource = new EventSource("{{ progress_url }}");
   evtSource.onmessage = function(e) {
     var evt = JSON.parse(e.data);
     if (evt.progress !== undefined) {
       bar.style.width = evt.progress + '%';
     }
-    var text;
-    if (evt.html_message !== undefined) {
-      msg.innerHTML = evt.html_message;
-      text = evt.html_message;
-    } else if (evt.message !== undefined) {
-      msg.textContent = evt.message;
-      text = evt.message;
-    }
+    var rawText = evt.message !== undefined ? evt.message : evt.html_message;
+    var text = localizeProgress(rawText);
     if (text) {
+      msg.textContent = text;
       var line = document.createElement('div');
-      line.innerHTML = text;
+      line.textContent = text;
       log.appendChild(line);
     }
     if (evt.ready) {

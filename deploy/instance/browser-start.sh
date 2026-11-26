@@ -4,6 +4,7 @@
 #   ./browser-start.sh mcp  仅拉起 playwright-mcp（127.0.0.1:8932）
 #   ./browser-start.sh all  按需拉起无头 Chromium（CDP 127.0.0.1:9223）+ playwright-mcp（8932）
 set -u
+unset DSH_VAULT_GATE_KEY
 UNIT="${1:-all}"
 export HOME="${HOME:-/home/dsh}"
 export DSH_HOME="${DSH_HOME:-$HOME/.dsh}"
