@@ -185,6 +185,9 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
     let selectedOrgs = new Set((editItem && editItem.org_ids) || []);
     let defEnabled = editItem ? Boolean(editItem.default_enabled) : true;
     let pwEnabled = Boolean(p.playwright);
+    let skillArchiveB64 = '';
+    let skillArchiveName = '';
+    const existingFiles = Array.isArray(spec.files) ? spec.files : [];
 
     const starterLines = Array.isArray(p.starterPrompts) ? p.starterPrompts.join('\n') : '';
     const rawSkillMd =
@@ -280,9 +283,26 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             </label>
           `
               : `
+            <div class="ops-card ops-card--subtle" style="padding:12px 14px;gap:8px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+                <div>
+                  <div style="font-size:13px;font-weight:600;">上传带脚本或模板的复合技能包（.zip，可选）</div>
+                  <div class="q-subtle">支持包含 SKILL.md、scripts/*.py（数据/文档/Playwright 脚本）与 resources/* 模板的 .zip 包，自动下发至各员工隔离容器沙箱</div>
+                </div>
+                <label class="q-btn q-btn--secondary q-btn--sm" style="cursor:pointer;">
+                  <span id="vis-skill-zip-label">选择 .zip 技能包</span>
+                  <input type="file" accept=".zip,.md" id="vis-skill-zip-inp" style="display:none;" />
+                </label>
+              </div>
+              ${
+                existingFiles.length
+                  ? `<div class="q-subtle">当前已内置附属脚本/资源（${existingFiles.length} 个）：${existingFiles.map((f) => `<code>${esc(f.path)}</code>`).join('、')}</div>`
+                  : ''
+              }
+            </div>
             <div class="q-field">
-              <label class="q-field__label">技能作业规范正文（支持标题与编号列表）</label>
-              <textarea class="q-textarea" name="skill_md" style="min-height:220px;" placeholder="编写具体的步骤要求、版式标准与核查要点…" required>${esc(rawSkillMd)}</textarea>
+              <label class="q-field__label">技能作业规范正文（SKILL.md，若已选择 .zip 包可留空自动读取包内说明）</label>
+              <textarea class="q-textarea" name="skill_md" style="min-height:200px;" placeholder="编写具体的步骤要求、脚本调用命令（如 python3 ~/.dsh/skills/.../scripts/xxx.py）与输出标准…">${esc(rawSkillMd)}</textarea>
             </div>
           `
           }
@@ -340,6 +360,23 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
         });
         root.querySelector('#vis-def-enabled')?.addEventListener('change', (e) => {
           defEnabled = e.target.checked;
+        });
+
+        root.querySelector('#vis-skill-zip-inp')?.addEventListener('change', (e) => {
+          const f = e.target.files && e.target.files[0];
+          if (!f) return;
+          skillArchiveName = f.name;
+          const lbl = root.querySelector('#vis-skill-zip-label');
+          if (lbl) lbl.textContent = `已选择：${f.name}`;
+          const titleInp = form.querySelector('[name="title"]');
+          if (titleInp && !titleInp.value.trim()) {
+            titleInp.value = f.name.replace(/\.(zip|md)$/i, '');
+          }
+          const reader = new FileReader();
+          reader.onload = () => {
+            skillArchiveB64 = String(reader.result || '').split(',')[1] || '';
+          };
+          reader.readAsDataURL(f);
         });
 
         root.querySelectorAll('[data-vmode]').forEach((btn) => {
@@ -436,11 +473,15 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             payload.playwright = pwEnabled;
           } else {
             const skillMd = String(fd.get('skill_md') || '').trim();
-            if (!skillMd) {
-              toast('请填写技能规范正文', 'warn');
+            if (!skillMd && !skillArchiveB64) {
+              toast('请填写技能规范正文或选择 .zip 技能包', 'warn');
               return;
             }
             payload.skill_md = skillMd;
+            if (skillArchiveB64) {
+              payload.archive_b64 = skillArchiveB64;
+              payload.filename = skillArchiveName;
+            }
           }
 
           const r = await api('/admin/catalog/visual', { method: 'POST', body: payload });

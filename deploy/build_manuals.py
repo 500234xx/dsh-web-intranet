@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import zipfile
 from pathlib import Path
@@ -21,6 +22,7 @@ REPO = Path(__file__).resolve().parents[1]
 MANUAL_DOCX = REPO / "docs" / "DSH平台操作手册.docx"
 ONBOARD_DOCX = REPO / "docs" / "DSH平台场景接入手册.docx"
 TRIAL_ZIP = REPO / "docs" / "信通千问平台试用资料包.zip"
+EXT_KIT_ZIP = REPO / "docs" / "信通千问底座扩展开发手册与脚手架包.zip"
 
 DEFAULT_SHOTS = "/Users/D/.gemini/antigravity/brain/f98ec4e4-2496-49ce-8fbf-16fbc5bd5991/phase2_qingheng_shots"
 W1 = os.environ.get("DSH_MANUAL_SHOTS_DIR", DEFAULT_SHOTS if os.path.isdir(DEFAULT_SHOTS) else "/tmp/sup_walk")
@@ -207,6 +209,7 @@ def build_platform_trial_manual():
     add_h2(doc, "3.2 我的工坊：「一句话智能生成配置」与上传技能共享")
     add_para(doc, "进入「我的工坊 → + 新建数字员工」，在顶部「一句话智能生成配置」输入框粘贴一句需求（如：「帮我做一个每周检查机房巡检表并汇总安全隐患通报的专员」），点「智能生成」即可自动填好名称、单字头像、头衔、简介、岗位职责说明与推荐技能，点保存 0 秒生效！也可上传第3章包里的《01_周报三段式提炼规范.md》新建个人技能，并点击「申请上架」共享给本部门或本单位。")
     add_fig(doc, "22b_workshop_fullpage_editor.png", "图 3-2 我的工坊整页编辑器（含一句话智能生成配置）")
+    add_fig(doc, "22c_workshop_script_sandbox_run.png", "图 3-3 我的工坊技能脚本工作台（在线编写 Python/Playwright 脚本并在隔离沙箱试运行）")
 
     # 第四章
     add_h1(doc, "第四章：运营管理后台 —— 五大直观治理模块（供试用人 D / 管理员）")
@@ -229,43 +232,119 @@ def build_platform_trial_manual():
 def build_scenario_onboarding_manual():
     doc = new_doc(
         "信通千问（DSH 平台）业务场景与扩展能力接入手册",
-        "覆盖前端业务应用 / 独立后端 / Skill 技能 / MCP 连接器 / 数字员工 / 受控 Playwright / OnlyOffice 协同全规范 · 2026-11",
+        "底座两层脚本沙箱 · 复合脚本 Skill · Playwright 网页自动化 · MCP 连接器 · 独立业务场景全栈指南 · 2026-11",
     )
     add_para(
         doc,
-        "本手册面向基于「信通千问」底座扩展垂直业务场景（如智能督办、知识问答、运检助手、合同审校等）的研发与实施团队。"
-        "平台底座保持纯粹通用边界，一切业务应用与增强能力均通过以下六类标准接口规范开发、配置联网策略并按 ISC 组织架构树授权开放。",
+        "「信通千问」定位为纯粹、稳固的多用户智能体平台底座（统一单点登录、四级组织权限树、每用户独立隔离容器、双模联网代理、受控网页环境、OnlyOffice 协同知识库与统一模型网关）。"
+        "外部团队或业务部门在底座之上加脚本技能、加 Playwright 网页自动化、接业务数据库接口或像「智能督办」一样挂载整套独立前后端应用，均通过以下 6 类标准接口完成，无需修改底座仓库任何一行代码。",
     )
 
-    add_h1(doc, "一、六类标准接入形态选型表")
-    add_table(doc, ["接入类型", "适用业务诉求", "员工端入口位置", "权限与安全机制"], [
-        ["1. 前端业务应用 (App Plugin)", "专属多页签界面、台账表单、统计驾驶舱", "左侧一级主导航栏自动平铺显示", "管理后台按 ISC 组织树授权 + 共享 @dsh-web/ui 设计系统"],
-        ["2. 独立场景后端 (Service)", "独立业务表、多人审批流、定时任务与导出", "同源挂载于 /services/<服务名>/*", "复用 dsh-platform-session 登录态 + 只读调底座组织名录 API"],
-        ["3. 专业技能包 (Skill)", "专业制度规则、公文体例、Python/Office 脚本", "对话左下角「技能与工具」或绑入数字员工", "支持后台网页直建或上传含 scripts/ 的 .zip/.tgz 包"],
-        ["4. 工具连接器 (MCP)", "实时查业务库、精确公式计算、调内网微服务", "对话左下角「技能与工具」或绑入数字员工", "JSON-RPC 2.0 streamable-http + egress-proxy 实时放行 + 掩码密钥"],
-        ["5. 数字员工预设 (Preset)", "按岗位打包角色指令、引导词、技能与工具", "新会话首屏九宫格 + 左栏按员工分组", "后台网页可视化新建或 .tgz 导入，0 秒热生效"],
-        ["6. 受控网页操作 (Playwright)", "对接暂无接口的老旧 Web 系统巡检、填报与搜索", "对话左下角「网页操作」开关 + 右侧截图栏", "8931 门面 + 双模联网代理 + ISC 密码免明文代填 + 逐帧红框审计"],
+    add_h1(doc, "一、底座扩展全景与两层脚本运行环境（脚本跑在哪里？）")
+    add_para(
+        doc,
+        "平台已内置两层现成的脚本与服务运行环境，二开团队无需额外寻找脚本执行机器：\n"
+        "1. 第一层：每用户独立隔离容器沙箱（自动运行 Skill 脚本与 Playwright 网页脚本）—— 每位员工登录后拥有独立的 Linux 容器（Landlock 文件沙箱 + egress-proxy 受控出网），容器内已预装 Python 3 全套办公与数据分析库、Node 22 及受控浏览器环境（本地 8931 MCP 端口与 9222 CDP 端口）。员工或开发者不仅可在「工具箱 → 我的工坊 → 新建技能」网页内直接编写 Python / Playwright 脚本并点击「在沙箱中试运行」查看实时输出，保存后数字员工在对话中也会通过内置命令行工具自动在该容器沙箱内调用执行。\n"
+        "2. 第二层：平台内网微服务网络（dsh-web-internal，运行共享 MCP 连接器与独立业务场景后端）—— 若脚本需要连接核心生产数据库（数据库密码不宜下发至个人容器）或需 7×24 小时常驻运行，则封装为独立 Docker 容器接入 dsh-web-internal 网络。",
+    )
+    add_table(doc, ["扩展路径（从轻到重）", "典型业务诉求", "运行位置", "上传与挂载入口"], [
+        ["1. 复合脚本技能包 (Skill)", "用 Python 自动核对 Excel 预算表、解析 PDF、套红头 Word 母版", "每用户独立容器沙箱 (~/.dsh/skills/)", "工坊或管理后台「+ 新建技能」直接传 .zip 或在线写脚本试运行（0秒生效）"],
+        ["2. 受控网页自动化 (Playwright)", "自动打开暂无 API 的老旧内网系统巡检、免密单点登录查表、百度检索", "每用户容器本地 8931(MCP) / 9222(CDP) 受控环境", "数字员工开启「网页操作能力」+ 绑定步骤或脚本 Skill + 后台配联网策略"],
+        ["3. 工具连接器 (MCP)", "实时查询业务数据库、调用现有 ERP/工单微服务接口", "独立微服务容器或外部内网服务器", "工坊「+ 接入连接器」填 URL 直连，或后台传 .tgz 按组织树授权"],
+        ["4. 岗位数字员工 (Preset)", "打包角色准则、3条引导词、脚本技能、MCP 与网页操作开关", "同构注册于会话工作台首屏九宫格", "工坊「一句话智能生成配置」或管理后台网页直接新建"],
+        ["5. 独立业务场景 (App + Service)", "像「智能督办」一样新增左侧一级菜单、多页签界面与独立业务表", "前端挂载主导航 + 后端挂 /services/<名>/*", "compose.yml 叠加启动并登记后端路由 + 前端打 .tgz 上传后台授权部门"],
+        ["6. 模板与知识库 (OnlyOffice)", "沉淀标准公文/合同/PPT 母版与部门规章库供检索及多人协同", "平台 PostgreSQL 全文分块库 + OnlyOffice", "资料库或管理后台「知识与模板治理」直接上传与在线编辑"],
     ])
 
-    add_h1(doc, "二、前端业务应用与独立后端接入要点")
-    add_para(doc, "1. 前端插件结构：包含 package.json（声明 dsh.kind='plugin'、dsh.appKind='business-app'，发版递增版本号）、cordis.patch.yml、host.js 与经 esbuild 编译包裹 window.__ModuleLoader__.load 的 lib/client.js；前端统一通过 @dsh-web/ui 的 platformFetch 请求后端，host.js 通过 globalThis[Symbol.for('dsh.hostHubToken')] 读取代理凭据。\n"
-             "2. 后端服务契约：独立 compose.yml 接入 dsh-web-internal 网络并提供 /healthz，通过 DSH_SEED_SERVICES 或管理后台「应用与能力中心 → 后端服务路由配置」注册；严禁直连底座表 SQL，统一调 GET /api/idp/directory 消费组织架构与人员；AI 统一调 DSH_LLM_GATEWAY_URL（dsh-default）。")
+    add_h1(doc, "二、带脚本与模板的复合 Skill 技能包开发规范")
+    add_h2(doc, "2.1 在线编写试运行 vs 打包 .zip 上传")
+    add_para(
+        doc,
+        "· 方式一（网页内直接写脚本并试运行）：进入「工具箱 → 我的工坊 → + 新建技能」，点击右上角「+ 添加 Python 脚本」或「+ 添加 Playwright 网页脚本」，即可在网页编辑器中直接编写代码，点击「在沙箱中试运行」立即在当前隔离容器中执行并查看控制台输出。\n"
+        "· 方式二（打包 .zip 一键上传，适合带多个脚本与 Word/Excel 模板）：按下方标准目录打成普通 .zip 包（≤8MB），在个人工坊或「管理后台 → 应用与能力中心 → + 新建技能」直接选择 .zip 上传，平台自动解压至 ~/.dsh/skills/<技能ID>/ 并自动为 scripts/* 赋予可执行权限，0 秒热生效。",
+    )
+    add_code_block(doc, """excel-budget-checker.zip
+├── SKILL.md                      # [必填] 写明何时触发、如何调用 scripts/ 脚本及输出要求
+├── scripts/                      # [可选] Python / Node / Shell 脚本（自动赋 chmod 755）
+│   └── check_table.py
+└── resources/                    # [可选] 随包下发的标准母版或规则字典
+    └── 核查通报标准模板.docx""")
+    add_fig(doc, "22c_workshop_script_sandbox_run.png", "图 2-1 工坊内置脚本沙箱工作台：一键添加 Python / Playwright 脚本并实时试运行")
 
-    add_h1(doc, "三、Skills 技能包与 MCP 连接器开发规范")
-    add_para(doc, "1. 技能包：简单规则可直接在管理后台或个人工坊网页新建；含 Python 脚本与模板的复合技能将 SKILL.md、scripts/、resources/ 打包为 .zip 或 .tgz 上传（容器已预装 python-docx、python-pptx、openpyxl、pandas、matplotlib、pdfplumber 及 LibreOffice 渲染工具）。\n"
-             "2. MCP 连接器：暴露 HTTP POST JSON-RPC 2.0 端点（initialize / notifications/initialized / tools/list / tools/call）；严格白名单模式下在管理后台添加目标域名或网段即可 0 秒实时放行。")
+    add_h2(doc, "2.2 容器沙箱已预装的 Python / Node 运行库清单（免安装直接 import）")
+    add_para(
+        doc,
+        "· 表格与数据分析：pandas、openpyxl、XlsxWriter、tabulate\n"
+        "· 公文与演示生成：python-docx、python-pptx、reportlab、markdown、pyyaml\n"
+        "· PDF 与网页解析：pdfplumber、pypdf、beautifulsoup4、lxml\n"
+        "· 统计绘图与图像：matplotlib（已预装思源黑体/Noto CJK 中文字体，画中文图表不乱码）、Pillow\n"
+        "· 系统与脚本工具：python3、node (v22)、curl、jq、qpdf、pdftoppm、zip/unzip",
+    )
+
+    add_h2(doc, "2.3 SKILL.md 调用包内脚本完整示例")
+    add_code_block(doc, """---
+name: budget-table-checker
+description: 自动核对 Excel 预算费用明细表并生成核查通报 Word 文档
+---
+# 费用预算表自动核查步骤
+1. 在终端定位并执行本技能自带的 Python 核查脚本：
+   SKILL_SCRIPT=$(find ~/.dsh/skills -path "*/scripts/check_table.py" | head -n 1)
+   python3 "$SKILL_SCRIPT" --input "<用户上传的Excel路径>" --output "./预算核查结果通报.docx"
+2. 严格依据脚本打印的 JSON 统计结果回答，严禁口算编造数字；生成的 .docx 会自动同步至用户「资料库 → 我的空间」。""")
+
+    add_h1(doc, "三、Playwright 网页自动操作扩展规范（对接无 API 的内外网系统）")
+    add_h2(doc, "3.1 受控网页环境双端口架构与三大安全能力")
+    add_para(
+        doc,
+        "每个用户容器内部均预置 browser-gate 安全门面，按需拉起已挂载双模出网代理（egress-proxy:3128）的受控网页环境（闲置 2 分钟自动回收内存）：\n"
+        "· 端口 1（http://127.0.0.1:8931/mcp）：标准 MCP 网页工具门面，自动执行联网规则校验、遇到官方 ISC_SSO 单点登录页自动在内核免明文代填员工预存口令、每步自动绘制红框截图推送至右侧「网页操作」面板并归档至后台审计库。\n"
+        "· 端口 2（http://127.0.0.1:9222）：标准 CDP 浏览器协议端口，供复杂 Node/Playwright 脚本通过 chromium.connectOverCDP('http://127.0.0.1:9222') 直接连接操控同一受控浏览器。\n"
+        "· 联网策略配置：试用期「默认放行模式」直接可访问百度及各类门户；正式内网切换「严格白名单模式」后，管理员在后台填入目标系统根域名（如 oa.cqxt.sgcc.local）即可 0 秒免重启放行全部子域与页面静态资源，并可一键测试连通性。",
+    )
+
+    add_h2(doc, "3.2 两种落地方案选型")
+    add_para(
+        doc,
+        "· 方案 A（零代码提示词驱动 · 推荐常规巡检与检索）：编写写明目标网址、菜单路径与提取字段的 SKILL.md，绑定到开启了「网页操作能力」的数字员工即可直接使用。\n"
+        "· 方案 B（确定性脚本驱动 · 适合固定流程多页抓取或批量填报）：在 Skill 的 scripts/ 中放置调用 127.0.0.1:8931/mcp 或 9222 CDP 的脚本（见配套脚手架包《示例2_Playwright网页自动操作扩展模板》或在工坊点「+ 添加 Playwright 网页脚本」一键生成试运行）。",
+    )
+
+    add_h1(doc, "四、MCP 工具连接器开发与挂载规范")
+    add_para(
+        doc,
+        "使用任意后端语言暴露单个 HTTP POST /mcp 接口（实现 JSON-RPC 2.0 的 initialize、notifications/initialized、tools/list、tools/call 四个方法）：\n"
+        "1. 快速直连：在「工具箱 → 我的工坊 → + 接入连接器」填入服务 URL 与鉴权 Header（平台单向掩码加密保存，前端不回显明文），点「连接测试」即可使用。\n"
+        "2. 正式上架：使用配套脚手架包《示例3》中的 pack_mcp_tgz.py 一键生成 .tgz 包，在「管理后台 → 应用与能力中心 → 上传能力包 (.tgz)」上传并按组织树勾选授权部门。",
+    )
     add_code_block(doc, """{
   "jsonrpc": "2.0",
   "id": 1,
   "result": {
-    "content": [{"type": "text", "text": "{\\"status\\": \\"ok\\", \\"data\\": [...]}"}],
+    "content": [{"type": "text", "text": "[{\\"asset_no\\": \\"EQ-01\\", \\"status\\": \\"正常\\"}]"}],
     "isError": false
   }
 }""")
 
-    add_h1(doc, "四、数字员工、受控 Playwright 网页自动化与 OnlyOffice 协同")
-    add_para(doc, "1. 受控网页自动化四步落地：① 在管理后台「联网访问控制」确认策略（试用期默认放行直接可达；封闭内网切严格白名单后登记目标系统根域名，0 秒生效免重启并可一键测试连通性）；② 员工在个人设置「自动登录凭据」加密预存本人认证口令，命中官方 ISC_SSO 登录页时底层自动代填；③ 编写页面操作 Skill 绑定数字员工；④ 右侧栏实时查看红框截图，后台审计中心随时全屏回放。\n"
-             "2. 知识库与 OnlyOffice 协同：数字员工通过内置 platform 工具检索授权个人空间与团队知识库，产出的 .docx/.xlsx/.pptx 自动归入用户「我的空间」并支持浏览器内 OnlyOffice 多人实时协同修订。")
+    add_h1(doc, "五、独立业务场景全栈接入规范（对标「智能督办」一场景一仓模式）")
+    add_para(
+        doc,
+        "需要独立左侧一级导航菜单、复杂多页签界面与自管业务数据库表的大型场景（如智能督办、合同管理、运检工作台），独立建仓并按以下四条标准契约挂载：\n"
+        "1. 容器叠加与路由登记：通过 docker compose -f ../dsh-web-intranet/deploy/docker-compose.yml -f compose.yml up -d 接入 dsh-web-internal 网络，提供 GET /healthz；通过环境变量 DSH_SEED_SERVICES 或管理后台「后端服务路由配置」注册为同源路径 /services/<场景名>/*。\n"
+        "2. 统一单点登录态校验：直接校验同源 Cookie dsh-platform-session 获取当前登录实名用户；所有修改业务数据的写接口（POST/PUT/PATCH/DELETE）必须限制仅浏览器端会话可调（实例代理 Token 调用返回 403）。\n"
+        "3. 只读同步四级组织树与人员：严禁直连底座表 SQL，统一携带场景服务令牌请求 GET http://platform:8000/api/idp/directory 获取省公司-单位-部门-班组四级树与人员岗位列表。\n"
+        "4. 前端插件开发与部门授权：package.json 声明 dsh.kind='plugin'、dsh.appKind='business-app'（每次发版递增版本号），前端复用 @dsh-web/ui 组件库与 platformFetch，host.js 通过 globalThis[Symbol.for('dsh.hostHubToken')] 读取代理凭据轮询角标；打成 .tgz 上传管理后台后按四级组织树勾选开放单位/部门。",
+    )
+
+    add_h1(doc, "六、配套扩展开发脚手架包说明与上线前 8 项自检清单")
+    add_para(
+        doc,
+        "配套压缩包《信通千问底座扩展开发手册与脚手架包.zip》已备好 4 套可直接运行与改写的工程模板：\n"
+        "· 示例1_带Python脚本与模板的复合Skill包（含可直接拖入后台或工坊上传的 budget-table-checker.zip 成品包及源码）\n"
+        "· 示例2_Playwright网页自动操作扩展模板（含零代码巡检模板 + 调本地 8931/9222 的 portal-inspector.zip 成品包及源码）\n"
+        "· 示例3_标准MCP工具连接器服务端模板（含 FastAPI server.py、Dockerfile 与免 npm 一键打 .tgz 脚本 pack_mcp_tgz.py）\n"
+        "· 示例4_独立业务场景前后端整仓脚手架（含叠加 compose.yml、后端登录态与组织树对接 app.py、前端一级菜单插件模板）\n\n"
+        "【上线前 8 项自检】：① 底座仓零业务代码污染；② 复合 Skill 根目录含 SKILL.md 且脚本不写死个人路径；③ 前端插件通过 ui-lint.mjs 检查；④ 后端写接口拦截非浏览器调用；⑤ 外单位账号验证组织权限隔离；⑥ 接口异常直报中文原因不造假数据；⑦ 严格白名单模式下后台测试连通性通过；⑧ /healthz 健康检查绿灯。",
+    )
 
     ONBOARD_DOCX.parent.mkdir(parents=True, exist_ok=True)
     doc.save(str(ONBOARD_DOCX))
@@ -452,6 +531,241 @@ def build_platform_trial_zip():
     print("Saved:", TRIAL_ZIP, f"({TRIAL_ZIP.stat().st_size / 1024:.1f} KB)")
 
 
+def build_extension_starter_kit_zip():
+    if EXT_KIT_ZIP.exists():
+        EXT_KIT_ZIP.unlink()
+
+    # 示例 1：带 Python 脚本与 Word 模板的复合 Skill 包
+    ex1_skill_md = (
+        "---\n"
+        "name: budget-table-checker\n"
+        "description: 自动核对 Excel 费用预算明细表的科目汇总、超支项并生成核查通报 Word 文档\n"
+        "---\n\n"
+        "# 部门费用预算明细表自动核查技能\n\n"
+        "当用户上传 `.xlsx` 费用表或要求核对预算异常并出通报时，在容器沙箱运行本技能内置脚本：\n\n"
+        "```bash\n"
+        "SKILL_SCRIPT=$(find ~/.dsh/skills -path '*/scripts/check_table.py' | head -n 1)\n"
+        "python3 \"$SKILL_SCRIPT\" --input \"<用户上传的Excel路径>\" --output \"./预算核查结果通报.docx\"\n"
+        "```\n\n"
+        "严格依据脚本标准输出打印的 JSON 统计数字汇报，生成的 `.docx` 会自动同步至用户的「资料库 → 我的空间」。\n"
+    )
+    ex1_py = (
+        '"""费用预算明细表自动核查与 Word 通报生成脚本（运行于隔离容器沙箱）"""\n'
+        "import argparse, json, os\n"
+        "import openpyxl\n"
+        "from docx import Document\n\n"
+        "def main():\n"
+        "    ap = argparse.ArgumentParser()\n"
+        "    ap.add_argument('--input', default='')\n"
+        "    ap.add_argument('--output', default='预算核查结果通报.docx')\n"
+        "    args = ap.parse_args()\n"
+        "    total = 0.0\n"
+        "    rows_checked = 0\n"
+        "    if args.input and os.path.isfile(args.input):\n"
+        "        wb = openpyxl.load_workbook(args.input, data_only=True)\n"
+        "        ws = wb.active\n"
+        "        for row in list(ws.iter_rows(values_only=True))[1:]:\n"
+        "            nums = [float(x) for x in row if isinstance(x, (int, float))]\n"
+        "            if nums:\n"
+        "                total += sum(nums)\n"
+        "                rows_checked += 1\n"
+        "    doc = Document()\n"
+        "    doc.add_heading('部门费用与预算自动核查结果通报', level=1)\n"
+        "    doc.add_paragraph(f'核查数据行数：{rows_checked} 行；累计核算金额：{total:.2f} 元。')\n"
+        "    doc.save(args.output)\n"
+        "    print(json.dumps({'ok': True, 'rows_checked': rows_checked, 'total_amount': round(total, 2), 'output_docx': os.path.abspath(args.output)}, ensure_ascii=False))\n\n"
+        "if __name__ == '__main__':\n"
+        "    main()\n"
+    )
+    ex1_tpl = _make_docx_bytes("部门预算执行核查通报（随包参考母版）", ["一、核查概况", "二、存在异常明细", "三、整改要求"])
+    ex1_zip_buf = io.BytesIO()
+    with zipfile.ZipFile(ex1_zip_buf, "w", compression=zipfile.ZIP_DEFLATED) as szf:
+        szf.writestr("SKILL.md", ex1_skill_md.encode("utf-8"))
+        szf.writestr("scripts/check_table.py", ex1_py.encode("utf-8"))
+        szf.writestr("resources/核查通报参考母版.docx", ex1_tpl)
+
+    # 示例 2：Playwright 网页自动操作扩展模板（8931 MCP + 9222 CDP）
+    ex2_skill_md = (
+        "---\n"
+        "name: portal-web-inspector\n"
+        "description: 调用容器内置受控浏览器自动打开指定门户或搜索引擎巡检页面内容并留存红框截图\n"
+        "---\n\n"
+        "# 门户网页自动巡检技能\n\n"
+        "需要按固定流程巡检目标网址时，运行包内确定性巡检脚本（自动走双模出网代理、SSO免密代填与右侧红框实况）：\n\n"
+        "```bash\n"
+        "PW_SCRIPT=$(find ~/.dsh/skills -path '*/scripts/portal_inspector.py' | head -n 1)\n"
+        "python3 \"$PW_SCRIPT\" \"https://www.baidu.com\"\n"
+        "```\n"
+    )
+    ex2_py = (
+        '"""通过容器本地 127.0.0.1:8931/mcp 驱动受控 Playwright 浏览器巡检网页"""\n'
+        "import json, sys, urllib.request\n\n"
+        "URL = 'http://127.0.0.1:8931/mcp'\n"
+        "def rpc(payload, sid=None):\n"
+        "    h = {'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream'}\n"
+        "    if sid: h['Mcp-Session-Id'] = sid\n"
+        "    req = urllib.request.Request(URL, data=json.dumps(payload).encode(), headers=h, method='POST')\n"
+        "    with urllib.request.urlopen(req, timeout=40) as r:\n"
+        "        return r.read().decode('utf-8', errors='replace'), (r.headers.get('Mcp-Session-Id') or sid)\n\n"
+        "target = sys.argv[1] if len(sys.argv) > 1 else 'https://www.baidu.com'\n"
+        "_, sid = rpc({'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2024-11-05', 'capabilities': {}, 'clientInfo': {'name': 'inspector', 'version': '1.0'}}})\n"
+        "try: rpc({'jsonrpc': '2.0', 'method': 'notifications/initialized', 'params': {}}, sid)\n"
+        "except Exception: pass\n"
+        "out, _ = rpc({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {'name': 'browser_navigate', 'arguments': {'url': target}}}, sid)\n"
+        "print('巡检目标:', target)\n"
+        "print(out[:800])\n"
+    )
+    ex2_cdp_mjs = (
+        "// 进阶：通过本地 127.0.0.1:9222 CDP 端口直接挂载 Playwright 控制多分页抓取\n"
+        "import { createRequire } from 'node:module';\n"
+        "const require = createRequire('/usr/local/lib/node_modules/@playwright/mcp/package.json');\n"
+        "const { chromium } = require('playwright-core');\n"
+        "const browser = await chromium.connectOverCDP('http://127.0.0.1:9222');\n"
+        "const ctx = browser.contexts()[0] || await browser.newContext();\n"
+        "const page = await ctx.newPage();\n"
+        "await page.goto(process.argv[2] || 'https://www.baidu.com', { waitUntil: 'domcontentloaded' });\n"
+        "console.log(JSON.stringify({ ok: true, title: await page.title(), url: page.url() }));\n"
+        "await page.close();\n"
+        "await browser.close();\n"
+    )
+    ex2_zip_buf = io.BytesIO()
+    with zipfile.ZipFile(ex2_zip_buf, "w", compression=zipfile.ZIP_DEFLATED) as szf:
+        szf.writestr("SKILL.md", ex2_skill_md.encode("utf-8"))
+        szf.writestr("scripts/portal_inspector.py", ex2_py.encode("utf-8"))
+        szf.writestr("scripts/batch_cdp.mjs", ex2_cdp_mjs.encode("utf-8"))
+
+    # 示例 3：标准 MCP 工具连接器服务端模板 + 免 npm 打包脚本
+    ex3_server_py = (
+        '"""标准 streamable-http MCP 工具连接器最小可运行模板（FastAPI）"""\n'
+        "from fastapi import FastAPI, Request\n\n"
+        "app = FastAPI()\n"
+        "TOOLS = [{\n"
+        "    'name': 'query_device_ledger',\n"
+        "    'description': '按关键词查询设备维保台账状态',\n"
+        "    'inputSchema': {'type': 'object', 'properties': {'keyword': {'type': 'string'}}, 'required': ['keyword']},\n"
+        "}]\n\n"
+        "@app.get('/healthz')\n"
+        "def healthz(): return {'ok': True}\n\n"
+        "@app.post('/mcp')\n"
+        "async def mcp_endpoint(request: Request):\n"
+        "    body = await request.json()\n"
+        "    m, rid = body.get('method'), body.get('id')\n"
+        "    if m == 'initialize':\n"
+        "        return {'jsonrpc': '2.0', 'id': rid, 'result': {'protocolVersion': '2024-11-05', 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'demo-mcp', 'version': '1.0.0'}}}\n"
+        "    if m == 'notifications/initialized':\n"
+        "        return {'jsonrpc': '2.0', 'result': {}}\n"
+        "    if m == 'tools/list':\n"
+        "        return {'jsonrpc': '2.0', 'id': rid, 'result': {'tools': TOOLS}}\n"
+        "    if m == 'tools/call':\n"
+        "        kw = ((body.get('params') or {}).get('arguments') or {}).get('keyword', '')\n"
+        "        return {'jsonrpc': '2.0', 'id': rid, 'result': {'content': [{'type': 'text', 'text': f'设备[{kw}]在运正常，下次维保日期 2026-12-30'}], 'isError': False}}\n"
+        "    return {'jsonrpc': '2.0', 'id': rid, 'error': {'code': -32601, 'message': 'Method not found'}}\n"
+    )
+    ex3_pack_py = (
+        '"""免安装 npm，用纯 Python 一键生成可上传管理后台的 MCP .tgz 能力包"""\n'
+        "import io, json, tarfile\n"
+        "manifest = {\n"
+        "    'name': 'mcp-device-ledger',\n"
+        "    'version': '1.0.0',\n"
+        "    'description': '实时查询机房设备与固定资产维保台账接口',\n"
+        "    'dsh': {\n"
+        "        'kind': 'mcp',\n"
+        "        'title': '设备维保台账查询',\n"
+        "        'mcp': {'transport': 'streamable-http', 'url': 'http://device-mcp:8200/mcp'},\n"
+        "    },\n"
+        "}\n"
+        "raw = (json.dumps(manifest, ensure_ascii=False, indent=2) + '\\n').encode('utf-8')\n"
+        "with tarfile.open('mcp-device-ledger-1.0.0.tgz', 'w:gz') as tf:\n"
+        "    ti = tarfile.TarInfo('package/package.json'); ti.size = len(raw)\n"
+        "    tf.addfile(ti, io.BytesIO(raw))\n"
+        "print('已生成 mcp-device-ledger-1.0.0.tgz，可直接前往管理后台上传！')\n"
+    )
+
+    # 示例 4：独立业务场景全栈脚手架（对标 dsh-supervision）
+    ex4_compose = (
+        "# 独立业务场景叠加编排：docker compose -f ../dsh-web-intranet/deploy/docker-compose.yml -f compose.yml up -d --build\n"
+        "services:\n"
+        "  demo-scenario:\n"
+        "    build: ./service\n"
+        "    environment:\n"
+        "      DSH_PLATFORM_SECRET: ${DSH_PLATFORM_SECRET}\n"
+        "      DSH_DEMO_API_TOKEN: ${DSH_DEMO_API_TOKEN:-demo-svc-tok}\n"
+        "      DSH_LLM_GATEWAY_URL: ${DSH_LLM_GATEWAY_URL}\n"
+        "      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}\n"
+        "    networks:\n"
+        "      - internal\n"
+        "  platform:\n"
+        "    environment:\n"
+        "      DSH_SEED_SERVICES: '[{\"name\":\"demo-scenario\",\"url\":\"http://demo-scenario:8000\",\"token\":\"${DSH_DEMO_API_TOKEN:-demo-svc-tok}\",\"title\":\"示例应用\"}]'\n"
+    )
+    ex4_service_py = (
+        '"""独立业务场景后端最小模板：复用底座单点登录 Cookie + 只读拉取 ISC 四级组织树"""\n'
+        "import os, httpx\n"
+        "from fastapi import FastAPI, HTTPException, Request\n"
+        "from itsdangerous import URLSafeTimedSerializer\n\n"
+        "app = FastAPI()\n"
+        "SECRET = os.environ.get('DSH_PLATFORM_SECRET', '')\n"
+        "SVC_TOK = os.environ.get('DSH_DEMO_API_TOKEN', '')\n"
+        "signer = URLSafeTimedSerializer(SECRET, salt='dsh-platform-session')\n\n"
+        "def current_browser_user(req: Request) -> str:\n"
+        "    raw = req.cookies.get('dsh-platform-session', '')\n"
+        "    if not raw:\n"
+        "        raise HTTPException(401, '请先通过平台统一入口登录')\n"
+        "    data = signer.loads(raw, max_age=86400 * 7)\n"
+        "    return data['u']\n\n"
+        "@app.get('/healthz')\n"
+        "def healthz(): return {'ok': True}\n\n"
+        "@app.get('/services/demo-scenario/api/me-and-orgs')\n"
+        "async def me_and_orgs(req: Request):\n"
+        "    user = current_browser_user(req)\n"
+        "    async with httpx.AsyncClient(timeout=10) as cli:\n"
+        "        r = await cli.get('http://platform:8000/api/idp/directory', headers={'Authorization': f'token {SVC_TOK}'})\n"
+        "    return {'user': user, 'directory': r.json()}\n"
+    )
+    ex4_pkg_json = json.dumps({
+        "name": "dsh-web-demo-scenario",
+        "version": "1.0.0",
+        "description": "独立业务场景一级菜单插件脚手架",
+        "dsh": {
+            "kind": "plugin",
+            "appKind": "business-app",
+            "title": "示例业务",
+            "bundle": {"patch": "./cordis.patch.yml"},
+            "client": {"platform": "web", "entry": "./lib/client.js", "inject": ["slots", "routes", "locale"]},
+        },
+    }, ensure_ascii=False, indent=2) + "\n"
+
+    with zipfile.ZipFile(EXT_KIT_ZIP, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.write(ONBOARD_DOCX, arcname="信通千问底座扩展开发手册与脚手架包/00_先看我_DSH平台场景与扩展能力接入手册.docx")
+
+        p1 = "信通千问底座扩展开发手册与脚手架包/示例1_带Python脚本与模板的复合Skill包"
+        zf.writestr(f"{p1}/budget-table-checker(可直接上传工坊或管理后台).zip", ex1_zip_buf.getvalue())
+        zf.writestr(f"{p1}/源码参考/SKILL.md", ex1_skill_md.encode("utf-8"))
+        zf.writestr(f"{p1}/源码参考/scripts/check_table.py", ex1_py.encode("utf-8"))
+        zf.writestr(f"{p1}/源码参考/resources/核查通报参考母版.docx", ex1_tpl)
+
+        p2 = "信通千问底座扩展开发手册与脚手架包/示例2_Playwright网页自动操作扩展模板"
+        zf.writestr(f"{p2}/portal-inspector(可直接上传工坊或管理后台).zip", ex2_zip_buf.getvalue())
+        zf.writestr(f"{p2}/源码参考/SKILL.md", ex2_skill_md.encode("utf-8"))
+        zf.writestr(f"{p2}/源码参考/scripts/portal_inspector.py", ex2_py.encode("utf-8"))
+        zf.writestr(f"{p2}/源码参考/scripts/batch_cdp.mjs", ex2_cdp_mjs.encode("utf-8"))
+
+        p3 = "信通千问底座扩展开发手册与脚手架包/示例3_标准MCP工具连接器服务端模板"
+        zf.writestr(f"{p3}/server.py", ex3_server_py.encode("utf-8"))
+        zf.writestr(f"{p3}/pack_mcp_tgz.py", ex3_pack_py.encode("utf-8"))
+
+        p4 = "信通千问底座扩展开发手册与脚手架包/示例4_独立业务场景前后端整仓脚手架"
+        zf.writestr(f"{p4}/compose.yml", ex4_compose.encode("utf-8"))
+        zf.writestr(f"{p4}/service/app.py", ex4_service_py.encode("utf-8"))
+        zf.writestr(f"{p4}/plugin/dsh-web-demo-scenario/package.json", ex4_pkg_json.encode("utf-8"))
+        zf.writestr(
+            f"{p4}/plugin/dsh-web-demo-scenario/cordis.patch.yml",
+            "- insert:\n    - id: dsh-web-demo-scenario\n      name: ./host.js\n".encode("utf-8"),
+        )
+
+    print("Saved:", EXT_KIT_ZIP, f"({EXT_KIT_ZIP.stat().st_size / 1024:.1f} KB)")
+
+
 if __name__ == "__main__":
     build_platform_trial_manual()
     build_scenario_onboarding_manual()
@@ -460,3 +774,4 @@ if __name__ == "__main__":
             f"Fail-Loud: 缺少实机浏览器截图文件，拒绝生成残缺操作手册（可通过 DSH_MANUAL_SHOTS_DIR 指定目录）: {missing}"
         )
     build_platform_trial_zip()
+    build_extension_starter_kit_zip()

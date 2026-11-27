@@ -1669,6 +1669,27 @@ def publish_tgz_to_registry(data: bytes, manifest: dict, registry_url: str) -> t
     return True, "published"
 
 
+def _normalize_inline_skill_files(raw_files) -> list[dict]:
+    if not isinstance(raw_files, list):
+        return []
+    cleaned: list[dict] = []
+    for item in raw_files[:40]:
+        if not isinstance(item, dict):
+            continue
+        rel = str(item.get("path") or "").strip().replace("\\", "/").lstrip("/")
+        if not rel or ".." in rel.split("/") or rel.lower() in ("skill.md", "package.json"):
+            continue
+        b64 = str(item.get("content_b64") or "").strip()
+        try:
+            raw = base64.b64decode(b64) if b64 else b""
+        except Exception as exc:
+            raise ValueError(f"脚本或资源文件编码非法: {rel}") from exc
+        if len(raw) > 2 * 1024 * 1024:
+            raise ValueError(f"单文件体积超限: {rel}")
+        cleaned.append({"path": rel, "content_b64": base64.b64encode(raw).decode("ascii")})
+    return cleaned
+
+
 def parse_uploaded_skill_archive(raw_bytes: bytes, filename: str = "") -> tuple[str, list[dict]]:
     """解析员工上传的个人技能文件（支持单个 .md 或包含 SKILL.md 与受控脚本的 .zip）。"""
     if not raw_bytes:
@@ -1854,7 +1875,9 @@ def register_catalog_routes(
             if body.get("archive_b64"):
                 try:
                     raw = base64.b64decode(body["archive_b64"])
-                    skill_md, files = parse_uploaded_skill_archive(raw, str(body.get("filename") or ""))
+                    parsed_md, files = parse_uploaded_skill_archive(raw, str(body.get("filename") or ""))
+                    override_md = str((body or {}).get("skill_md") or "").strip()
+                    skill_md = override_md or parsed_md
                 except ValueError as exc:
                     return _err(400, str(exc))
             else:
@@ -1868,7 +1891,13 @@ def register_catalog_routes(
                     existing_sk.get("username") != name or existing_sk.get("category") != "skill"
                 ):
                     existing_sk = None
-                files = list(((existing_sk or {}).get("spec") or {}).get("files") or [])
+                if "files" in (body or {}):
+                    try:
+                        files = _normalize_inline_skill_files((body or {}).get("files"))
+                    except ValueError as exc:
+                        return _err(400, str(exc))
+                else:
+                    files = list(((existing_sk or {}).get("spec") or {}).get("files") or [])
                 if not skill_md:
                     return _err(400, "请填写或上传技能说明文档内容")
         else:
@@ -2276,14 +2305,31 @@ def register_catalog_routes(
                 "playwright": bool(body["playwright"]) if "playwright" in body else bool(prev_spec.get("playwright", False)),
             }
         else:
-            skill_md = str(body.get("skill_md") or "").strip()
+            files: list[dict] = []
+            if body.get("archive_b64"):
+                try:
+                    raw = base64.b64decode(body["archive_b64"])
+                    parsed_md, files = parse_uploaded_skill_archive(raw, str(body.get("filename") or ""))
+                    skill_md = str(body.get("skill_md") or "").strip() or parsed_md
+                except ValueError as exc:
+                    return _err(400, str(exc))
+            else:
+                skill_md = str(body.get("skill_md") or "").strip()
+                if "files" in body:
+                    try:
+                        files = _normalize_inline_skill_files(body.get("files"))
+                    except ValueError as exc:
+                        return _err(400, str(exc))
+                else:
+                    files = list(prev_spec.get("files") or [])
             if not skill_md:
-                return _err(400, "请填写技能规范正文")
+                return _err(400, "请填写技能规范正文或上传包含 SKILL.md 的 .zip 技能包")
             if not skill_md.startswith("---"):
                 skill_md = f"---\nname: {item_id}\ndescription: {desc or title}\n---\n\n{skill_md}\n"
             spec_payload = {
                 "version": version,
                 "skill_md": skill_md,
+                **({"files": files} if files else {}),
             }
 
         saved = catalog.upsert_item(

@@ -1668,5 +1668,51 @@ def test_adr_0005_onlyoffice_dual_egress_and_visual_ops(v2_env):
     assert r_vis.status_code == 200
     assert r_vis.json()["item"]["category"] == "preset"
 
+    # 4. 在线多文件脚本技能保存（/api/workshop/skills inline files）与管理后台 .zip 复合技能包上传
+    import base64 as _b64
+    import io as _io
+    import zipfile as _zf
+
+    inline_py = _b64.b64encode(b"print('hello sandbox')\n").decode("ascii")
+    r_inline_sk = client.post(
+        "/api/workshop/skills",
+        headers=alice_brw,
+        json={
+            "title": "在线编写脚本技能",
+            "description": "自带 Python 数据核查脚本",
+            "skill_md": "# 步骤\n1. 执行 scripts/check.py",
+            "files": [{"path": "scripts/check.py", "content_b64": inline_py}],
+        },
+    )
+    assert r_inline_sk.status_code == 200
+    assert r_inline_sk.json()["item"]["spec"]["files"] == [
+        {"path": "scripts/check.py", "content_b64": inline_py}
+    ]
+
+    adm_zbuf = _io.BytesIO()
+    with _zf.ZipFile(adm_zbuf, "w") as az:
+        az.writestr("SKILL.md", "---\nname: adm-zip-sk\ndescription: 官方脚本技能\n---\n# 官方巡检步骤")
+        az.writestr("scripts/inspect_portal.py", "print('portal ok')\n")
+    adm_zb64 = _b64.b64encode(adm_zbuf.getvalue()).decode("ascii")
+    r_adm_sk = client.post(
+        "/api/admin/catalog/visual",
+        headers=adm_brw,
+        json={
+            "category": "skill",
+            "title": "门户网页自动巡检技能",
+            "description": "官方复合脚本技能包",
+            "archive_b64": adm_zb64,
+            "filename": "portal-inspector.zip",
+            "visibility_mode": "public",
+            "default_enabled": True,
+        },
+    )
+    assert r_adm_sk.status_code == 200, r_adm_sk.text
+    adm_saved_sk = r_adm_sk.json()["item"]
+    assert adm_saved_sk["category"] == "skill"
+    assert len(adm_saved_sk["spec"]["files"]) == 1
+    assert adm_saved_sk["spec"]["files"][0]["path"] == "scripts/inspect_portal.py"
+
+
 
 

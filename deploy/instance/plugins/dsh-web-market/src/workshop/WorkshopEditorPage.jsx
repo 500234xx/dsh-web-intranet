@@ -39,6 +39,108 @@ function categoryTitle(cat) {
   return '扩展工具';
 }
 
+function textToB64(str) {
+  try {
+    const bytes = new TextEncoder().encode(String(str || ''));
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  } catch {
+    return '';
+  }
+}
+
+function b64ToText(b64) {
+  try {
+    const bin = atob(String(b64 || ''));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder('utf-8').decode(bytes);
+  } catch {
+    return '';
+  }
+}
+
+function isEditableTextFile(p) {
+  return /\.(py|mjs|js|cjs|sh|json|txt|csv|md|yml|yaml)$/i.test(String(p || ''));
+}
+
+function isRunnableScriptFile(p) {
+  return /\.(py|mjs|js|cjs|sh)$/i.test(String(p || ''));
+}
+
+const PYTHON_STARTER_CODE = `"""技能内置数据处理与文档生成脚本（运行于当前工作台隔离容器沙箱）
+已预装库：pandas, openpyxl, python-docx, python-pptx, matplotlib, pdfplumber
+"""
+import json
+import os
+import sys
+import openpyxl
+
+def main():
+    args = sys.argv[1:]
+    ws_dir = os.environ.get("WORKSPACE_DIR", "/home/dsh/工作空间")
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "自动核查摘要"
+    ws.append(["检查项", "核对结果", "备注"])
+    ws.append(["容器隔离沙箱环境", "正常就绪", f"工作目录: {ws_dir}"])
+    ws.append(["传入参数", " ".join(args) if args else "默认自检模式", "可直接读写 Excel/Word/PDF"])
+    out_path = os.path.join(ws_dir, "技能脚本试运行样例表.xlsx")
+    wb.save(out_path)
+    print(json.dumps({
+        "ok": True,
+        "message": "Python 脚本已在隔离沙箱执行完成",
+        "generated_file": out_path,
+        "args": args,
+    }, ensure_ascii=False, indent=2))
+
+if __name__ == "__main__":
+    main()
+`;
+
+const PLAYWRIGHT_STARTER_CODE = `"""受控 Playwright 网页自动巡检脚本（调用容器内置 127.0.0.1:8931 受控浏览器门面）
+自动走双模联网代理、自动享受统一认证免明文代填、自动同步右侧红框画面与审计记录
+"""
+import json
+import sys
+import urllib.request
+
+MCP_URL = "http://127.0.0.1:8931/mcp"
+
+def call_browser_mcp(payload, session_id=None):
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+    }
+    if session_id:
+        headers["Mcp-Session-Id"] = session_id
+    req = urllib.request.Request(MCP_URL, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=40) as resp:
+        sid = resp.headers.get("Mcp-Session-Id") or session_id
+        return resp.read().decode("utf-8", errors="replace"), sid
+
+def main():
+    target_url = sys.argv[1] if len(sys.argv) > 1 else "https://www.baidu.com"
+    _, sid = call_browser_mcp({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "skill-script", "version": "1.0"}},
+    })
+    try:
+        call_browser_mcp({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}, sid)
+    except Exception:
+        pass
+    nav_raw, _ = call_browser_mcp({
+        "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": {"name": "browser_navigate", "arguments": {"url": target_url}},
+    }, sid)
+    print(f"已完成受控网页访问: {target_url}")
+    print(nav_raw[:600])
+
+if __name__ == "__main__":
+    main()
+`;
+
 export function WorkshopEditorPage({
   category,
   initialItem = null,
@@ -113,6 +215,17 @@ export function WorkshopEditorPage({
   const [skillMd, setSkillMd] = useState(
     () => (savedDraft && savedDraft.skillMd) ?? (editSpec.skill_md || ''),
   );
+  const [skillFiles, setSkillFiles] = useState(() =>
+    Array.isArray(savedDraft && savedDraft.skillFiles)
+      ? savedDraft.skillFiles
+      : Array.isArray(editSpec.files)
+        ? editSpec.files
+        : [],
+  );
+  const [activeFileTab, setActiveFileTab] = useState('SKILL.md');
+  const [runArgs, setRunArgs] = useState('');
+  const [runningScript, setRunningScript] = useState(false);
+  const [runResult, setRunResult] = useState(null);
   const [archiveB64, setArchiveB64] = useState('');
   const [archiveName, setArchiveName] = useState('');
   const [mcpUrl, setMcpUrl] = useState(
@@ -170,6 +283,7 @@ export function WorkshopEditorPage({
             selectedMcps,
             playwright,
             skillMd,
+            skillFiles,
             mcpUrl,
           }),
         );
@@ -190,6 +304,7 @@ export function WorkshopEditorPage({
     selectedMcps,
     playwright,
     skillMd,
+    skillFiles,
     mcpUrl,
     draftKey,
   ]);
@@ -311,6 +426,75 @@ export function WorkshopEditorPage({
     }
   };
 
+  const handleAddStarterScript = (kind) => {
+    const baseRel = kind === 'playwright' ? 'scripts/browser_inspect.py' : 'scripts/process_data.py';
+    let rel = baseRel;
+    let idx = 2;
+    const existingPaths = new Set(skillFiles.map((f) => f.path));
+    while (existingPaths.has(rel)) {
+      rel = baseRel.replace(/\.py$/, `_${idx}.py`);
+      idx += 1;
+    }
+    const starterCode = kind === 'playwright' ? PLAYWRIGHT_STARTER_CODE : PYTHON_STARTER_CODE;
+    const nextFiles = [...skillFiles, { path: rel, content_b64: textToB64(starterCode) }];
+    setSkillFiles(nextFiles);
+    setActiveFileTab(rel);
+    setRunResult(null);
+    if (!skillMd.trim()) {
+      setSkillMd(
+        `# 技能执行步骤说明\n\n1. 在终端定位并运行本技能内置脚本：\n   \`\`\`bash\n   SCRIPT_PATH=$(find ~/.dsh/skills -path "*/${rel}" | head -n 1)\n   python3 "$SCRIPT_PATH"\n   \`\`\`\n2. 根据脚本输出的真实计算或网页采集结果向用户汇报，严禁编造数据。\n`,
+      );
+    }
+    setDirty(true);
+  };
+
+  const handleUpdateScriptText = (relPath, newText) => {
+    setSkillFiles((prev) =>
+      prev.map((f) => (f.path === relPath ? { ...f, content_b64: textToB64(newText) } : f)),
+    );
+    setDirty(true);
+  };
+
+  const handleDeleteScriptFile = (relPath) => {
+    setSkillFiles((prev) => prev.filter((f) => f.path !== relPath));
+    if (activeFileTab === relPath) setActiveFileTab('SKILL.md');
+    setRunResult(null);
+    setDirty(true);
+  };
+
+  const handleRunScript = async () => {
+    const curFile = skillFiles.find((f) => f.path === activeFileTab);
+    if (!curFile || !isRunnableScriptFile(curFile.path)) return;
+    setRunningScript(true);
+    setRunResult(null);
+    try {
+      const resp = await fetch('api/dsh-web-market/run-skill-script', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          targetFile: curFile.path,
+          content: b64ToText(curFile.content_b64),
+          args: runArgs,
+          skillMd,
+          files: skillFiles,
+        }),
+      });
+      const data = await resp.json();
+      setRunResult(data);
+    } catch (err) {
+      setRunResult({
+        ok: false,
+        exitCode: 1,
+        stdout: '',
+        stderr: err.message || '连接容器运行沙箱失败',
+        durationMs: 0,
+      });
+    } finally {
+      setRunningScript(false);
+    }
+  };
+
   const handleFiles = (files) => {
     const f = files && files[0];
     if (!f) return;
@@ -358,6 +542,7 @@ export function WorkshopEditorPage({
           title: title.trim(),
           description: desc.trim(),
           skill_md: skillMd,
+          files: skillFiles,
           ...(archiveB64 ? { archive_b64: archiveB64, filename: archiveName } : {}),
         };
       } else {
@@ -387,6 +572,7 @@ export function WorkshopEditorPage({
       setSavedItem(item);
       if (category === 'skill' && item && item.spec) {
         if (item.spec.skill_md) setSkillMd(item.spec.skill_md);
+        if (Array.isArray(item.spec.files)) setSkillFiles(item.spec.files);
         setArchiveB64('');
         setArchiveName('');
       }
@@ -666,19 +852,236 @@ export function WorkshopEditorPage({
                 />
               </Field>
             ) : category === 'skill' ? (
-              <Field
-                label="技能说明文档"
-                required={!archiveB64}
-                hint="编写标准作业步骤、核查清单与输出规范（支持标题与编号列表）"
-              >
-                <Textarea
-                  mode="doc"
-                  value={skillMd}
-                  onChange={(e) => setSkillMd(e.target.value)}
-                  data-testid="ws-skill-md"
-                  placeholder={'# 作业步骤规范\n\n1. 先核查输入表格字段完整性；\n2. 按既定口径输出核对结果与异常清单。'}
-                />
-              </Field>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid="ws-skill-workbench">
+                <div
+                  style={{
+                    padding: '10px 14px',
+                    borderRadius: 'var(--q-r-md)',
+                    background: 'var(--q-surface-1)',
+                    border: '1px solid var(--q-line)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 12,
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div style={{ fontSize: 12.5, color: 'var(--q-text-2)' }}>
+                    内置隔离沙箱运行环境：Python 3（Pandas / Word·Excel·PPT / PDF / 图表） · Node 22 · 受控网页环境（127.0.0.1:8931）
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => handleAddStarterScript('python')}
+                      data-testid="ws-add-py-script-btn"
+                    >
+                      + 添加 Python 脚本
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => handleAddStarterScript('playwright')}
+                      data-testid="ws-add-pw-script-btn"
+                    >
+                      + 添加 Playwright 网页脚本
+                    </Button>
+                  </div>
+                </div>
+
+                <div
+                  role="tablist"
+                  aria-label="技能包文件切换"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    flexWrap: 'wrap',
+                    borderBottom: '1px solid var(--q-line)',
+                    paddingBottom: 8,
+                  }}
+                >
+                  <Button
+                    size="sm"
+                    variant={activeFileTab === 'SKILL.md' ? 'primary' : 'ghost'}
+                    onClick={() => {
+                      setActiveFileTab('SKILL.md');
+                      setRunResult(null);
+                    }}
+                    data-testid="ws-tab-skill-md"
+                  >
+                    SKILL.md（技能说明）
+                  </Button>
+                  {skillFiles.map((f) => (
+                    <Button
+                      key={f.path}
+                      size="sm"
+                      variant={activeFileTab === f.path ? 'primary' : 'ghost'}
+                      onClick={() => {
+                        setActiveFileTab(f.path);
+                        setRunResult(null);
+                      }}
+                      data-testid={`ws-tab-file-${f.path}`}
+                    >
+                      {f.path}
+                    </Button>
+                  ))}
+                </div>
+
+                {activeFileTab === 'SKILL.md' ? (
+                  <Field
+                    label="技能说明文档（SKILL.md）"
+                    required={!archiveB64}
+                    hint="编写标准作业步骤、何时调用 scripts/ 目录下的脚本以及输出规范"
+                  >
+                    <Textarea
+                      mode="doc"
+                      value={skillMd}
+                      onChange={(e) => setSkillMd(e.target.value)}
+                      data-testid="ws-skill-md"
+                      placeholder={'# 作业步骤规范\n\n1. 先核查输入表格字段完整性；\n2. 调用包内 scripts/ 脚本执行精确计算或网页巡检并输出结果。'}
+                    />
+                  </Field>
+                ) : (
+                  (() => {
+                    const activeFile = skillFiles.find((f) => f.path === activeFileTab);
+                    if (!activeFile) return null;
+                    const editable = isEditableTextFile(activeFile.path);
+                    const runnable = isRunnableScriptFile(activeFile.path);
+                    return (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 10,
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 220 }}>
+                            <Tag>{activeFile.path}</Tag>
+                            {runnable ? (
+                              <div style={{ flex: 1, maxWidth: 320 }}>
+                                <Input
+                                  size="sm"
+                                  value={runArgs}
+                                  onChange={(e) => setRunArgs(e.target.value)}
+                                  placeholder="可选试运行参数（如网址或测试文件名）"
+                                  data-testid="ws-script-args-input"
+                                />
+                              </div>
+                            ) : null}
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            {runnable ? (
+                              <Button
+                                size="sm"
+                                variant="primary"
+                                busy={runningScript}
+                                onClick={handleRunScript}
+                                data-testid="ws-run-script-btn"
+                              >
+                                在沙箱中试运行
+                              </Button>
+                            ) : null}
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => handleDeleteScriptFile(activeFile.path)}
+                              data-testid="ws-delete-script-btn"
+                            >
+                              移除文件
+                            </Button>
+                          </div>
+                        </div>
+
+                        {editable ? (
+                          <Textarea
+                            rows={16}
+                            value={b64ToText(activeFile.content_b64)}
+                            onChange={(e) => handleUpdateScriptText(activeFile.path, e.target.value)}
+                            style={{ fontFamily: 'var(--q-font-mono)', fontSize: 13, lineHeight: 1.6 }}
+                            data-testid="ws-script-code-editor"
+                          />
+                        ) : (
+                          <InlineNotice tone="info">
+                            {`二进制资源文件「${activeFile.path}」已随技能打包保存，对话执行时脚本可通过相对路径直接读取。`}
+                          </InlineNotice>
+                        )}
+
+                        {runResult ? (
+                          <div
+                            data-testid="ws-script-run-output"
+                            style={{
+                              borderRadius: 'var(--q-r-md)',
+                              border: '1px solid var(--q-line)',
+                              background: 'var(--q-surface-1)',
+                              padding: '12px 14px',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 8,
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                              <span
+                                style={{
+                                  fontWeight: 600,
+                                  fontSize: 13,
+                                  color: runResult.ok ? 'var(--q-brand)' : 'var(--q-danger)',
+                                }}
+                              >
+                                {runResult.ok
+                                  ? `沙箱试运行成功（退出码 0 · 耗时 ${runResult.durationMs} ms）`
+                                  : `沙箱试运行返回异常（退出码 ${runResult.exitCode} · 耗时 ${runResult.durationMs} ms）`}
+                              </span>
+                            </div>
+                            {runResult.stdout ? (
+                              <pre
+                                style={{
+                                  margin: 0,
+                                  padding: 10,
+                                  borderRadius: 'var(--q-r-sm)',
+                                  background: 'var(--q-surface-0)',
+                                  border: '1px solid var(--q-line)',
+                                  fontFamily: 'var(--q-font-mono)',
+                                  fontSize: 12.5,
+                                  whiteSpace: 'pre-wrap',
+                                  wordBreak: 'break-word',
+                                  maxHeight: 240,
+                                  overflowY: 'auto',
+                                }}
+                              >
+                                {runResult.stdout}
+                              </pre>
+                            ) : null}
+                            {runResult.stderr ? (
+                              <pre
+                                style={{
+                                  margin: 0,
+                                  padding: 10,
+                                  borderRadius: 'var(--q-r-sm)',
+                                  background: 'var(--q-surface-0)',
+                                  border: '1px solid var(--q-line)',
+                                  color: 'var(--q-danger)',
+                                  fontFamily: 'var(--q-font-mono)',
+                                  fontSize: 12.5,
+                                  whiteSpace: 'pre-wrap',
+                                  wordBreak: 'break-word',
+                                  maxHeight: 200,
+                                  overflowY: 'auto',
+                                }}
+                              >
+                                {runResult.stderr}
+                              </pre>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })()
+                )}
+              </div>
             ) : (
               <div className="q-prose">
                 <h3 style={{ margin: '0 0 8px', fontSize: 16, fontWeight: 600 }}>业务扩展工具接入说明</h3>

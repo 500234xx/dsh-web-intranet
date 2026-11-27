@@ -3,8 +3,9 @@
 // 2. 同步员工「我的工坊」个人自建技能（落 ~/.dsh/skills/custom-*）、白名单远程 HTTP MCP 与个人自建数字员工（落 ~/.dsh/custom-presets/），
 //    严格过滤被管理员封禁（status === 'banned'）的条目，支持 0 秒热组装与即时生效；
 // 3. 通过 ctx.systemPrompt.context 动态注入会话单轮临时挂载的「技能 / MCP / @资料库母版」上下文。
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -109,6 +110,151 @@ const skillDir = (item) =>
       .replace(/[^a-zA-Z0-9._-]/g, '-'),
   )
 
+function writeSkillExtraFiles(dest, files) {
+  for (const f of files || []) {
+    const rel = String(f.path || '').replace(/\\/g, '/').replace(/^\/+/, '')
+    if (!rel || rel.split('/').includes('..') || rel.toLowerCase() === 'skill.md') continue
+    const target = join(dest, rel)
+    if (!target.startsWith(dest)) continue
+    mkdirSync(dirname(target), { recursive: true })
+    writeFileSync(target, Buffer.from(String(f.content_b64 || ''), 'base64'))
+    if (rel.startsWith('scripts/') || /\.(py|sh|mjs|js|cjs)$/i.test(rel)) {
+      try {
+        chmodSync(target, 0o755)
+      } catch {}
+    }
+  }
+}
+
+function parseCliArgs(rawArgs) {
+  const s = String(rawArgs || '').trim()
+  if (!s) return []
+  const out = []
+  let cur = ''
+  let quote = ''
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i]
+    if (quote) {
+      if (ch === quote) quote = ''
+      else cur += ch
+    } else if (ch === '"' || ch === "'") {
+      quote = ch
+    } else if (/\s/.test(ch)) {
+      if (cur) {
+        out.push(cur)
+        cur = ''
+      }
+    } else {
+      cur += ch
+    }
+  }
+  if (cur) out.push(cur)
+  return out.slice(0, 20)
+}
+
+function runSkillScriptInSandbox({ targetFile, content, args, skillMd, files }) {
+  return new Promise((resolve) => {
+    const rel = String(targetFile || '').replace(/\\/g, '/').replace(/^\/+/, '')
+    if (!rel || rel.split('/').includes('..') || !/\.(py|mjs|js|cjs|sh)$/i.test(rel)) {
+      resolve({
+        ok: false,
+        exitCode: 1,
+        stdout: '',
+        stderr: '仅支持试运行 .py / .mjs / .js / .sh 脚本文件',
+        durationMs: 0,
+      })
+      return
+    }
+    const runDir = mkdtempSync(join(tmpdir(), 'dsh-skill-sandbox-'))
+    const wsDir = process.env.DSH_WORKSPACE_ROOT || '/home/dsh/工作空间'
+    try {
+      mkdirSync(wsDir, { recursive: true })
+      if (skillMd) {
+        writeFileSync(join(runDir, 'SKILL.md'), String(skillMd), 'utf8')
+      }
+      writeSkillExtraFiles(runDir, files)
+      const scriptPath = join(runDir, rel)
+      mkdirSync(dirname(scriptPath), { recursive: true })
+      if (typeof content === 'string') {
+        writeFileSync(scriptPath, content, 'utf8')
+      }
+      try {
+        chmodSync(scriptPath, 0o755)
+      } catch {}
+
+      const cmd = /\.py$/i.test(rel)
+        ? 'python3'
+        : /\.sh$/i.test(rel)
+          ? 'bash'
+          : 'node'
+      const cliArgs = [scriptPath, ...parseCliArgs(args)]
+      const started = Date.now()
+      let stdout = ''
+      let stderr = ''
+      let killedByTimeout = false
+
+      const child = spawn(cmd, cliArgs, {
+        cwd: wsDir,
+        env: {
+          ...process.env,
+          SKILL_DIR: runDir,
+          WORKSPACE_DIR: wsDir,
+          PYTHONIOENCODING: 'utf-8',
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+
+      const timer = setTimeout(() => {
+        killedByTimeout = true
+        try {
+          child.kill('SIGKILL')
+        } catch {}
+      }, 35_000)
+
+      child.stdout.on('data', (chunk) => {
+        if (stdout.length < 256_000) stdout += chunk.toString('utf8')
+      })
+      child.stderr.on('data', (chunk) => {
+        if (stderr.length < 256_000) stderr += chunk.toString('utf8')
+      })
+      child.on('error', (err) => {
+        clearTimeout(timer)
+        rmSync(runDir, { recursive: true, force: true })
+        resolve({
+          ok: false,
+          exitCode: 1,
+          stdout,
+          stderr: `${stderr}\n${err.message}`.trim(),
+          durationMs: Date.now() - started,
+        })
+      })
+      child.on('close', (code) => {
+        clearTimeout(timer)
+        rmSync(runDir, { recursive: true, force: true })
+        const finalErr = killedByTimeout
+          ? `${stderr}\n[沙箱保护] 脚本执行超过 35 秒已自动终止`.trim()
+          : stderr
+        resolve({
+          ok: !killedByTimeout && code === 0,
+          exitCode: killedByTimeout ? 124 : (code ?? 1),
+          stdout,
+          stderr: finalErr,
+          durationMs: Date.now() - started,
+        })
+      })
+    } catch (err) {
+      rmSync(runDir, { recursive: true, force: true })
+      resolve({
+        ok: false,
+        exitCode: 1,
+        stdout: '',
+        stderr: String(err?.message || err),
+        durationMs: 0,
+      })
+    }
+  })
+}
+
 function installCatalogSkill(ctx, item, spec) {
   const registry = String((spec && spec.registry) || '').replace(/\/$/, '')
   const version = spec && spec.version
@@ -131,6 +277,7 @@ function installCatalogSkill(ctx, item, spec) {
             mkdirSync(SKILLS_DIR, { recursive: true })
             rmSync(dest, { recursive: true, force: true })
             spawnSync('cp', ['-Rf', join(dir, 'package'), dest])
+            writeSkillExtraFiles(dest, [])
             if (existsSync(join(dest, 'SKILL.md'))) return true
           }
         }
@@ -143,8 +290,10 @@ function installCatalogSkill(ctx, item, spec) {
   }
   if (spec && typeof spec.skill_md === 'string' && spec.skill_md.trim()) {
     const dest = skillDir(item)
+    rmSync(dest, { recursive: true, force: true })
     mkdirSync(dest, { recursive: true })
     writeFileSync(join(dest, 'SKILL.md'), spec.skill_md, 'utf8')
+    writeSkillExtraFiles(dest, spec.files)
     return true
   }
   return false
@@ -152,6 +301,7 @@ function installCatalogSkill(ctx, item, spec) {
 
 function installPersonalWorkshopSkill(wsRow) {
   const dest = skillDir(`custom-${wsRow.slug}`)
+  rmSync(dest, { recursive: true, force: true })
   mkdirSync(dest, { recursive: true })
   const spec = wsRow.spec || {}
   let md = String(spec.skill_md || '').trim()
@@ -160,14 +310,7 @@ function installPersonalWorkshopSkill(wsRow) {
     md = `---\nname: custom-${wsRow.slug}\ndescription: ${wsRow.description || wsRow.title}\n---\n\n${md}\n`
   }
   writeFileSync(join(dest, 'SKILL.md'), md, 'utf8')
-  for (const f of spec.files || []) {
-    const rel = String(f.path || '').replace(/^\/+/, '')
-    if (!rel || rel.includes('..') || rel.toLowerCase() === 'skill.md') continue
-    const target = join(dest, rel)
-    if (!target.startsWith(dest)) continue
-    mkdirSync(dirname(target), { recursive: true })
-    writeFileSync(target, Buffer.from(String(f.content_b64 || ''), 'base64'))
-  }
+  writeSkillExtraFiles(dest, spec.files)
   return true
 }
 
@@ -583,6 +726,30 @@ export async function apply(ctx) {
         },
       }),
     'dsh-web-market: POST /api/dsh-web-market/session-equip',
+  )
+
+  ctx.effect(
+    () =>
+      ctx.connection.fetch.register({
+        path: '/api/dsh-web-market/run-skill-script',
+        methods: ['POST'],
+        requestBody: 'buffered',
+        fetch: async (req) => {
+          let body = {}
+          try {
+            body = await req.json()
+          } catch {}
+          const result = await runSkillScriptInSandbox({
+            targetFile: body.targetFile,
+            content: body.content,
+            args: body.args,
+            skillMd: body.skillMd,
+            files: Array.isArray(body.files) ? body.files : [],
+          })
+          return jsonResp(result)
+        },
+      }),
+    'dsh-web-market: POST /api/dsh-web-market/run-skill-script',
   )
 
   // 延迟一拍执行首次同步，避开 Host Loader 启动阶段的树收敛窗口
