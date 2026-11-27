@@ -35,8 +35,8 @@ function nowHHmm() {
 
 function categoryTitle(cat) {
   if (cat === 'preset') return '数字员工';
-  if (cat === 'skill') return '技能';
-  return '连接器';
+  if (cat === 'skill') return '办公技能';
+  return '扩展工具';
 }
 
 export function WorkshopEditorPage({
@@ -52,34 +52,44 @@ export function WorkshopEditorPage({
   const toast = useToast();
   const { skills: runtimeSkills, mcps: runtimeMcps } = useRuntimeRoster();
 
-  const [savedItem, setSavedItem] = useState(initialItem);
-  const editSpec = (savedItem && savedItem.spec) || {};
+  const isCloneSeed = Boolean(initialItem && (!initialItem.id || initialItem.isCloneSeed));
+  const [savedItem, setSavedItem] = useState(() => (initialItem && initialItem.id ? initialItem : null));
+  const editSpec = (initialItem && initialItem.spec) || {};
   const draftKey = `dsh.ws.draft.${category}.${(savedItem && savedItem.id) || 'new'}`;
 
   const savedDraft = useMemo(() => {
-    if (typeof localStorage === 'undefined') return null;
+    if (isCloneSeed || typeof localStorage === 'undefined') return null;
     try {
       const raw = localStorage.getItem(draftKey);
       return raw ? JSON.parse(raw) : null;
     } catch {
       return null;
     }
-  }, [draftKey]);
+  }, [draftKey, isCloneSeed]);
 
-  const [title, setTitle] = useState(() => (savedDraft && savedDraft.title) ?? ((savedItem && savedItem.title) || ''));
+  const [title, setTitle] = useState(
+    () => (savedDraft && savedDraft.title) ?? ((initialItem && initialItem.title) || ''),
+  );
   const [desc, setDesc] = useState(
-    () => (savedDraft && savedDraft.desc) ?? ((savedItem && savedItem.description) || ''),
+    () => (savedDraft && savedDraft.desc) ?? ((initialItem && initialItem.description) || ''),
   );
   const [avatarChar, setAvatarChar] = useState(
     () =>
       (savedDraft && savedDraft.avatarChar) ??
-      (editSpec.avatarChar || editSpec.avatar || (savedItem && savedItem.title && savedItem.title[0]) || '专'),
+      (editSpec.avatarChar || editSpec.avatar || (initialItem && initialItem.title && initialItem.title[0]) || '专'),
   );
   const [roleTitle, setRoleTitle] = useState(
     () => (savedDraft && savedDraft.roleTitle) ?? (editSpec.roleTitle || '业务专员'),
   );
   const [jobPrompt, setJobPrompt] = useState(
     () => (savedDraft && savedDraft.jobPrompt) ?? (editSpec.systemPrompt || ''),
+  );
+  const [starterPrompts, setStarterPrompts] = useState(() =>
+    Array.isArray(savedDraft && savedDraft.starterPrompts)
+      ? savedDraft.starterPrompts
+      : Array.isArray(editSpec.starterPrompts)
+        ? editSpec.starterPrompts
+        : [],
   );
   const [selectedSkills, setSelectedSkills] = useState(() =>
     Array.isArray(savedDraft && savedDraft.selectedSkills)
@@ -118,7 +128,10 @@ export function WorkshopEditorPage({
     }));
   });
 
-  const [dirty, setDirty] = useState(Boolean(savedDraft));
+  const [aiIdea, setAiIdea] = useState('');
+  const [aiDrafting, setAiDrafting] = useState(false);
+
+  const [dirty, setDirty] = useState(Boolean(savedDraft || isCloneSeed));
   const [autoSaveAt, setAutoSaveAt] = useState('');
   const [saving, setSaving] = useState(false);
   const [errText, setErrText] = useState('');
@@ -152,6 +165,7 @@ export function WorkshopEditorPage({
             avatarChar,
             roleTitle,
             jobPrompt,
+            starterPrompts,
             selectedSkills,
             selectedMcps,
             playwright,
@@ -165,7 +179,20 @@ export function WorkshopEditorPage({
       }
     }, 1500);
     return () => clearTimeout(timer);
-  }, [title, desc, avatarChar, roleTitle, jobPrompt, selectedSkills, selectedMcps, playwright, skillMd, mcpUrl, draftKey]);
+  }, [
+    title,
+    desc,
+    avatarChar,
+    roleTitle,
+    jobPrompt,
+    starterPrompts,
+    selectedSkills,
+    selectedMcps,
+    playwright,
+    skillMd,
+    mcpUrl,
+    draftKey,
+  ]);
 
   const skillOptions = useMemo(() => {
     const map = new Map();
@@ -191,15 +218,15 @@ export function WorkshopEditorPage({
 
   const connectorOptions = useMemo(() => {
     const map = new Map();
-    map.set('platform', { value: 'platform', label: '资料库检索与母版' });
+    map.set('platform', { value: 'platform', label: '知识库检索与标准模板' });
     for (const m of runtimeMcps || []) {
       if (m && m.id && m.id !== 'browser') {
-        map.set(m.id, { value: m.id, label: String(m.title || m.id).replace(/\bMCP\b/gi, '连接器') });
+        map.set(m.id, { value: m.id, label: String(m.title || m.id).replace(/连接器/g, '工具') });
       }
     }
     for (const c of catalogItems || []) {
       if (c && c.category === 'mcp' && c.enabled) {
-        map.set(c.item, { value: c.item, label: c.title || c.item });
+        map.set(c.item, { value: c.item, label: String(c.title || c.item).replace(/连接器/g, '工具') });
       }
     }
     for (const w of workshopItems || []) {
@@ -252,6 +279,38 @@ export function WorkshopEditorPage({
     }
   };
 
+  const handleAiDraft = async (e) => {
+    if (e && e.preventDefault) e.preventDefault();
+    const idea = aiIdea.trim();
+    if (!idea) {
+      setErrText('请先输入一句话办公需求描述，例如：帮我做一个每周核对机房巡检表并生成隐患通报的助手');
+      return;
+    }
+    setErrText('');
+    setAiDrafting(true);
+    try {
+      const res = await platformFetch(PBASE, '/api/workshop/ai-draft', {
+        method: 'POST',
+        body: { idea },
+      });
+      const d = (res && res.draft) || res || {};
+      if (d.title) setTitle(d.title);
+      if (d.avatarChar) setAvatarChar(String(d.avatarChar).slice(0, 1));
+      if (d.roleTitle) setRoleTitle(d.roleTitle);
+      if (d.description) setDesc(d.description);
+      if (d.systemPrompt) setJobPrompt(d.systemPrompt);
+      if (Array.isArray(d.skills)) setSelectedSkills(d.skills);
+      if (typeof d.playwright === 'boolean') setPlaywright(d.playwright);
+      if (Array.isArray(d.starterPrompts)) setStarterPrompts(d.starterPrompts);
+      setDirty(true);
+      if (toast) toast('已智能生成全套数字员工配置，确认后点击右上角「保存」即可启用');
+    } catch (err) {
+      setErrText(err.message || '智能生成失败，请稍后重试或直接手工填写');
+    } finally {
+      setAiDrafting(false);
+    }
+  };
+
   const handleFiles = (files) => {
     const f = files && files[0];
     if (!f) return;
@@ -287,6 +346,7 @@ export function WorkshopEditorPage({
           avatarChar: (avatarChar || title.trim().slice(0, 1) || '专').slice(0, 1),
           roleTitle: roleTitle.trim(),
           systemPrompt: jobPrompt,
+          starterPrompts,
           skills: selectedSkills,
           mcps: selectedMcps,
           playwright,
@@ -312,7 +372,6 @@ export function WorkshopEditorPage({
           ...(savedItem && savedItem.id ? { id: savedItem.id, slug: savedItem.slug } : {}),
           title: title.trim(),
           description: desc.trim(),
-          transport: 'streamable-http',
           url: mcpUrl.trim(),
           headers: headersObj,
         };
@@ -348,7 +407,7 @@ export function WorkshopEditorPage({
           })),
         );
       }
-      if (toast) toast(`${categoryTitle(category)}「${item.title}」已保存并就绪`);
+      if (toast) toast(`${categoryTitle(category)}「${item.title}」已保存并立即可用`);
       if (onSaved) await onSaved(item);
       return item;
     } catch (err) {
@@ -427,6 +486,31 @@ export function WorkshopEditorPage({
         </div>
       </header>
 
+      {category === 'preset' ? (
+        <form className="q-ws-ai-bar" onSubmit={handleAiDraft} data-testid="ws-ai-draft-bar">
+          <div className="q-ws-ai-bar__inner">
+            <span className="q-ws-ai-bar__label">一句话智能生成配置</span>
+            <div style={{ flex: 1, minWidth: 240 }}>
+              <Input
+                value={aiIdea}
+                onChange={(e) => setAiIdea(e.target.value)}
+                data-testid="ws-ai-draft-input"
+                placeholder="例如：帮我做一个每周核对机房巡检表并生成隐患通报的助手"
+              />
+            </div>
+            <Button
+              type="submit"
+              variant="primary"
+              size="md"
+              busy={aiDrafting}
+              data-testid="ws-ai-draft-btn"
+            >
+              智能生成
+            </Button>
+          </div>
+        </form>
+      ) : null}
+
       {errText ? (
         <div style={{ padding: '12px 24px 0' }}>
           <InlineNotice tone="danger" testId="workshop-editor-error">
@@ -464,7 +548,7 @@ export function WorkshopEditorPage({
                   ? '例如：运检周报审核专员'
                   : category === 'skill'
                     ? '例如：巡检缺陷核对规范'
-                    : '例如：设备台账查询连接器'
+                    : '例如：设备台账查询工具'
               }
             />
           </Field>
@@ -485,31 +569,31 @@ export function WorkshopEditorPage({
               value={desc}
               onChange={(e) => setDesc(e.target.value)}
               data-testid="ws-desc-input"
-              placeholder="简明说明适用场景与交付结果，显示在能力卡片摘要处"
+              placeholder="用日常话语简要说明能帮大家处理什么工作，显示在卡片摘要处"
             />
           </Field>
 
           {category === 'preset' ? (
             <>
-              <Field label="配备技能">
+              <Field label="配备办公技能">
                 <Combobox
                   multiple
                   searchable
                   value={selectedSkills}
                   onChange={setSelectedSkills}
                   options={skillOptions}
-                  placeholder="按需勾选配套技能"
+                  placeholder="按需勾选配套办公技能"
                 />
               </Field>
 
-              <Field label="配备连接器">
+              <Field label="配备扩展工具">
                 <Combobox
                   multiple
                   searchable
                   value={selectedMcps}
                   onChange={setSelectedMcps}
                   options={connectorOptions}
-                  placeholder="按需勾选配套连接器"
+                  placeholder="按需勾选配套扩展工具"
                 />
               </Field>
 
@@ -524,12 +608,12 @@ export function WorkshopEditorPage({
                 }}
               >
                 <div>
-                  <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--q-text-1)' }}>网页自动操作</div>
-                  <div className="q-subtle">允许访问白名单内网网页并记录步骤画面</div>
+                  <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--q-text-1)' }}>网页操作能力</div>
+                  <div className="q-subtle">开启后可打开网页查资料或巡检门户并留存画面</div>
                 </div>
                 <Switch
                   checked={playwright}
-                  label="启用网页自动操作"
+                  label="启用网页操作能力"
                   testId="ws-playwright-switch"
                   onChange={setPlaywright}
                 />
@@ -569,7 +653,7 @@ export function WorkshopEditorPage({
               <Field
                 label="岗位职责说明"
                 required
-                hint="用清晰自然的条款写明工作目标、参考依据、输出版式要求与不可逾越的边界"
+                hint="用清晰自然的日常语言写明工作目标、参考依据、输出格式要求与数据核对要求"
               >
                 <Textarea
                   mode="doc"
@@ -577,7 +661,7 @@ export function WorkshopEditorPage({
                   onChange={(e) => setJobPrompt(e.target.value)}
                   data-testid="ws-job-prompt"
                   placeholder={
-                    '示例：\n1. 你负责协助整理每周运行分析简报，优先检索资料库中的周度台账；\n2. 涉及具体指标数值必须标注来源文档名称，未查证的数据标注「待核实」；\n3. 输出结构固定为：本周概况、重点指标对比表、风险提示与下周计划。'
+                    '示例：\n1. 你负责协助整理每周运行分析简报，优先检索知识库中的周度台账；\n2. 涉及具体指标数值必须标注来源文档名称，未查证的数据标注「待核实」；\n3. 输出结构固定为：本周概况、重点指标对比表、风险提示与下周计划。'
                   }
                 />
               </Field>
@@ -585,7 +669,7 @@ export function WorkshopEditorPage({
               <Field
                 label="技能说明文档"
                 required={!archiveB64}
-                hint="编写标准作业步骤、校验清单与输出规范（支持 Markdown 标题与列表）"
+                hint="编写标准作业步骤、核查清单与输出规范（支持标题与编号列表）"
               >
                 <Textarea
                   mode="doc"
@@ -597,14 +681,14 @@ export function WorkshopEditorPage({
               </Field>
             ) : (
               <div className="q-prose">
-                <h3 style={{ margin: '0 0 8px', fontSize: 16, fontWeight: 600 }}>远程连接器接入说明</h3>
+                <h3 style={{ margin: '0 0 8px', fontSize: 16, fontWeight: 600 }}>业务扩展工具接入说明</h3>
                 <p className="q-muted">
-                  连接器用于让数字员工按需访问您所在部门已获批的内网业务服务接口。为保障内网边界与数据安全，请确认以下事项：
+                  扩展工具用于让数字员工按需查询您所在部门已开通的业务服务接口。为保障网络安全，请确认以下事项：
                 </p>
                 <ul className="q-muted" style={{ paddingLeft: 20 }}>
-                  <li>目标主机地址与端口须由平台管理员在「网络与凭据 → 出站白名单」中预先登记；</li>
+                  <li>目标服务地址须符合平台管理员配置的联网访问策略；</li>
                   <li>认证请求头保存后仅在服务端单向加密存储，浏览器端不会回显明文；</li>
-                  <li>个人保存后即可在本人会话装备栏或数字员工中选用；如需团队共享，请点击右上角「申请上架」。</li>
+                  <li>个人保存后即可在对话「技能与工具」或数字员工中选用；如需团队共享，请点击右上角「申请上架」。</li>
                 </ul>
               </div>
             )}
@@ -635,7 +719,7 @@ export function WorkshopEditorPage({
         }
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <Field label="拟共享组织范围" required hint="管理员审批通过后，将按所选组织范围向对应成员开放">
+          <Field label="拟共享组织范围" required hint="管理员审批通过后，将按所选组织范围向对应同事开放">
             <Combobox
               value={publishScope}
               onChange={(v) => setPublishScope(v || 'dept')}
@@ -644,12 +728,12 @@ export function WorkshopEditorPage({
               testId="ws-publish-scope"
             />
           </Field>
-          <Field label="场景与测试说明">
+          <Field label="场景与自测说明">
             <Textarea
               rows={3}
               value={publishNote}
               onChange={(e) => setPublishNote(e.target.value)}
-              placeholder="简述适用业务场景与自测验证情况，便于管理员审核"
+              placeholder="简述适用工作场景与试用情况，便于管理员审核"
             />
           </Field>
         </div>

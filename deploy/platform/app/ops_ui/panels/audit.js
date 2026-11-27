@@ -1,4 +1,13 @@
-import { BASE, api, closeModal, esc, fmtTime, openModal } from '../core.js';
+import {
+  ACTION_FILTER_OPTIONS,
+  BASE,
+  actionLabel,
+  api,
+  closeModal,
+  esc,
+  fmtTime,
+  openModal,
+} from '../core.js';
 
 let subTab = 'sessions'; // 'sessions' | 'events'
 
@@ -8,8 +17,9 @@ function openFrameZoomModal(frames, startIdx) {
     const f = frames[idx];
     if (!f) return;
     const imgUrl = `${BASE}/api/admin/audit/frames/${encodeURIComponent(f.id)}.png`;
+    const stepNo = f.step || f.id;
     openModal({
-      title: `关键帧 #${f.step || f.id} · ${f.step_summary || f.action_type || ''}`,
+      title: `第 ${stepNo} 帧画面 · ${f.step_summary || actionLabel(f.action_type)}`,
       size: 'l',
       dismissible: true,
       html: `
@@ -47,7 +57,7 @@ function openFrameZoomModal(frames, startIdx) {
   renderIdx();
 }
 
-async function openSessionReplayReader(sid, actor, presetLabel) {
+async function openSessionReplayReader(sid, actorLabel, presetLabel) {
   const replayRoot = document.getElementById('ops-replay-root');
   if (!replayRoot) return;
 
@@ -64,7 +74,7 @@ async function openSessionReplayReader(sid, actor, presetLabel) {
         <div style="display:flex;align-items:center;gap:10px;min-width:0;">
           <button type="button" class="q-btn q-btn--ghost q-btn--sm" id="ops-replay-back">‹ 返回审计列表</button>
           <span class="q-sep">·</span>
-          <span style="font-weight:600;" class="q-nowrap">会话回放 · ${esc(actor)}</span>
+          <span style="font-weight:600;" class="q-nowrap">会话回放 · ${esc(actorLabel)}</span>
           <span class="q-tag">${esc(presetLabel)}</span>
           <span class="q-subtle">共 ${events.length} 条记录 / ${frames.length} 帧网页画面</span>
         </div>
@@ -73,7 +83,7 @@ async function openSessionReplayReader(sid, actor, presetLabel) {
       <div class="ops-replay-body">
         <div class="ops-replay-grid">
           <div style="display:flex;flex-direction:column;gap:10px;">
-            <div class="q-section-title">会话动作与消息时间线</div>
+            <div class="q-section-title">对话过程与操作时间线</div>
             ${
               events.length
                 ? `<ol class="q-tl">
@@ -98,7 +108,7 @@ async function openSessionReplayReader(sid, actor, presetLabel) {
                         <li class="q-tl__item" data-tone="${ev.is_error ? 'danger' : 'done'}">
                           <time class="q-tl__time">${esc(fmtTime(ev.at))}</time>
                           <div class="q-tl__main">
-                            <b>${esc(ev.action)}</b>
+                            <b>${esc(actionLabel(ev.action))}</b>
                             <span class="q-muted"> ${esc(ev.target || '')}</span>
                             ${ev.tool_name ? `<span class="q-tag" style="margin-left:6px;">${esc(ev.tool_name)}</span>` : ''}
                           </div>
@@ -108,12 +118,12 @@ async function openSessionReplayReader(sid, actor, presetLabel) {
                       })
                       .join('')}
                   </ol>`
-                : `<div class="q-subtle">该会话暂无详细动作记录</div>`
+                : `<div class="q-subtle">该会话暂无详细记录</div>`
             }
           </div>
 
           <aside style="display:flex;flex-direction:column;gap:12px;">
-            <div class="q-section-title">网页自动操作画面留痕 (${frames.length})</div>
+            <div class="q-section-title">网页操作红框关键帧 (${frames.length})</div>
             ${
               frames.length
                 ? frames
@@ -122,14 +132,14 @@ async function openSessionReplayReader(sid, actor, presetLabel) {
                   <div class="ops-frame-card" data-frame-idx="${idx}">
                     ${f.has_image !== false ? `<img src="${BASE}/api/admin/audit/frames/${encodeURIComponent(f.id)}.png" alt="关键帧" />` : ''}
                     <div class="ops-frame-card__meta">
-                      <div style="font-weight:600;color:var(--q-text-1);">#${esc(f.step || f.id)} ${esc(f.step_summary || f.summary || f.action_type)}</div>
+                      <div style="font-weight:600;color:var(--q-text-1);">步骤 ${esc(f.step || f.id)} · ${esc(f.step_summary || f.summary || actionLabel(f.action_type))}</div>
                       <div class="q-subtle q-nowrap" style="overflow:hidden;text-overflow:ellipsis;">${esc(f.target_url || '')}</div>
                     </div>
                   </div>
                 `,
                     )
                     .join('')
-                : `<div class="q-subtle" style="padding:18px;border:1px solid var(--q-line);border-radius:var(--q-r-md);background:var(--q-surface-1);">本会话未触发网页自动操作</div>`
+                : `<div class="q-subtle" style="padding:18px;border:1px solid var(--q-line);border-radius:var(--q-r-md);background:var(--q-surface-1);">本会话未涉及网页操作画面</div>`
             }
           </aside>
         </div>
@@ -146,28 +156,42 @@ async function openSessionReplayReader(sid, actor, presetLabel) {
 }
 
 export async function renderAudit(view, toolsEl) {
-  const catRes = await api('/admin/catalog?category=preset');
+  const [catRes, uRes] = await Promise.all([
+    api('/admin/catalog?category=preset'),
+    api('/admin/users'),
+  ]);
   const presetMap = { standard: '通用助手' };
   for (const p of (catRes.data && catRes.data.items) || []) {
     const pid = (p.spec && p.spec.presetId) || p.item;
     presetMap[pid] = p.title;
   }
+  const users = (uRes.data && uRes.data.users) || [];
+  const orgs = (uRes.data && uRes.data.orgs) || [];
+  const userNameMap = new Map(users.map((u) => [u.username, u.real_name ? `${u.real_name} (${u.username})` : u.username]));
 
   view.innerHTML = `
-    <div class="q-tabs" role="tablist">
-      <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'sessions'}" id="aud-tab-sess">按会话聚合回放</button>
-      <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'events'}" id="aud-tab-ev">原子动作流水</button>
+    <div class="ops-toolbar">
+      <div class="q-seg" role="group">
+        <button type="button" class="q-seg__item" aria-pressed="${subTab === 'sessions'}" id="aud-tab-sess">对话会话与画面回放</button>
+        <button type="button" class="q-seg__item" aria-pressed="${subTab === 'events'}" id="aud-tab-ev">平台与安全事件流水</button>
+      </div>
+      <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="aud-export-csv">导出审计 CSV</button>
     </div>
 
     <form id="aud-filter-form" class="ops-toolbar">
       <div class="ops-filters">
-        <input class="q-input" name="actor" placeholder="按登录账号过滤…" style="width:170px;" />
-        <input class="q-input" name="action" placeholder="按动作类型过滤…" style="width:170px;" />
-        <input class="q-input" name="q" placeholder="搜索提问、命令或目标地址…" style="width:240px;" />
+        <select class="q-input" name="org_id" style="width:176px;">
+          <option value="">全部部门组织</option>
+          ${orgs.map((o) => `<option value="${esc(o.bizorg_id)}">${esc(o.bizorg_name)}</option>`).join('')}
+        </select>
+        <select class="q-input" name="action" style="width:186px;">
+          ${ACTION_FILTER_OPTIONS.map((opt) => `<option value="${esc(opt.value)}">${esc(opt.label)}</option>`).join('')}
+        </select>
+        <input class="q-input" name="actor" placeholder="按成员账号筛选…" style="width:156px;" />
+        <input class="q-input" name="q" placeholder="搜索提问内容、网址或会话标识…" style="width:236px;" />
         <button type="submit" class="q-btn q-btn--primary q-btn--md">查询</button>
         <button type="reset" class="q-btn q-btn--ghost q-btn--md" id="aud-reset-btn">重置</button>
       </div>
-      <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="aud-export-csv">导出 CSV</button>
     </form>
 
     <div id="aud-results-box"></div>
@@ -202,11 +226,11 @@ export async function renderAudit(view, toolsEl) {
           <table class="q-table">
             <thead>
               <tr>
-                <th style="width:136px;">最近活跃</th>
-                <th style="width:130px;">账号</th>
-                <th style="width:140px;">数字员工</th>
-                <th>会话标题摘要</th>
-                <th style="width:200px;">轮次 / 工具 / 画面</th>
+                <th style="width:132px;">最近活跃</th>
+                <th style="width:160px;">成员</th>
+                <th style="width:148px;">选用数字员工</th>
+                <th>会话摘要</th>
+                <th style="width:210px;">交互规模</th>
                 <th class="q-col-actions" style="width:120px;">操作</th>
               </tr>
             </thead>
@@ -216,22 +240,23 @@ export async function renderAudit(view, toolsEl) {
                   ? sessions
                       .map((s) => {
                         const pid = s.preset_id || 'standard';
-                        const pLabel = presetMap[pid] || pid;
+                        const pLabel = presetMap[pid] || '通用助手';
+                        const actorDisp = userNameMap.get(s.actor) || s.actor;
                         return `
                     <tr class="q-row">
                       <td class="q-subtle q-nowrap">${esc(fmtTime(s.last_at))}</td>
-                      <td class="q-nowrap" style="font-weight:500;">${esc(s.actor)}</td>
+                      <td class="q-nowrap" style="font-weight:500;">${esc(actorDisp)}</td>
                       <td><span class="q-tag">${esc(pLabel)}</span></td>
-                      <td>${esc(s.title || s.session_id)}</td>
-                      <td class="q-muted q-nowrap">${Number(s.max_turn || 0)} 轮 · ${Number(s.tool_count || 0)} 次工具 · ${Number(s.frame_count || 0)} 帧</td>
+                      <td>${esc(s.title || '日常对话会话')}</td>
+                      <td class="q-muted q-nowrap">${Number(s.max_turn || 0)} 轮 · ${Number(s.tool_count || 0)} 次工具 · ${Number(s.frame_count || 0)} 帧画面</td>
                       <td class="q-col-actions">
-                        <button type="button" class="q-btn q-btn--primary q-btn--sm" data-open-replay="${esc(s.session_id)}" data-actor="${esc(s.actor)}" data-preset="${esc(pLabel)}">回放会话</button>
+                        <button type="button" class="q-btn q-btn--primary q-btn--sm" data-open-replay="${esc(s.session_id)}" data-actor="${esc(actorDisp)}" data-preset="${esc(pLabel)}">回放会话</button>
                       </td>
                     </tr>
                   `;
                       })
                       .join('')
-                  : `<tr><td colspan="6" class="q-subtle" style="padding:28px;text-align:center;">当前筛选条件下无会话记录</td></tr>`
+                  : `<tr><td colspan="6" class="q-subtle" style="padding:28px;text-align:center;">当前筛选条件下无对话会话记录</td></tr>`
               }
             </tbody>
           </table>
@@ -255,32 +280,31 @@ export async function renderAudit(view, toolsEl) {
           <table class="q-table q-table--compact">
             <thead>
               <tr>
-                <th style="width:136px;">时间</th>
-                <th style="width:120px;">账号</th>
-                <th style="width:160px;">动作</th>
-                <th>目标</th>
-                <th style="width:140px;">工具</th>
-                <th style="width:90px;">耗时</th>
+                <th style="width:132px;">时间</th>
+                <th style="width:160px;">操作成员</th>
+                <th style="width:168px;">事件类型</th>
+                <th>关联目标或说明</th>
+                <th style="width:96px;">耗时</th>
               </tr>
             </thead>
             <tbody>
               ${
                 events.length
                   ? events
-                      .map(
-                        (e) => `
+                      .map((e) => {
+                        const actorDisp = userNameMap.get(e.actor) || e.actor || '系统';
+                        return `
                   <tr class="q-row">
                     <td class="q-subtle q-nowrap">${esc(fmtTime(e.at))}</td>
-                    <td class="q-nowrap" style="font-weight:500;">${esc(e.actor)}</td>
-                    <td><span class="q-tag">${esc(e.action)}</span></td>
-                    <td class="q-muted">${esc(String(e.target || '').slice(0, 120))}</td>
-                    <td class="q-subtle">${esc(e.tool_name || '—')}</td>
+                    <td class="q-nowrap" style="font-weight:500;">${esc(actorDisp)}</td>
+                    <td><span class="q-tag">${esc(actionLabel(e.action))}</span></td>
+                    <td class="q-muted">${esc(String(e.target || '—').slice(0, 140))}</td>
                     <td class="q-subtle">${e.duration_ms != null ? `${e.duration_ms} ms` : '—'}</td>
                   </tr>
-                `,
-                      )
+                `;
+                      })
                       .join('')
-                  : `<tr><td colspan="6" class="q-subtle" style="padding:28px;text-align:center;">当前筛选条件下无动作流水</td></tr>`
+                  : `<tr><td colspan="5" class="q-subtle" style="padding:28px;text-align:center;">当前筛选条件下无事件记录</td></tr>`
               }
             </tbody>
           </table>
@@ -291,14 +315,14 @@ export async function renderAudit(view, toolsEl) {
 
   view.querySelector('#aud-tab-sess').onclick = () => {
     subTab = 'sessions';
-    view.querySelector('#aud-tab-sess').setAttribute('aria-selected', 'true');
-    view.querySelector('#aud-tab-ev').setAttribute('aria-selected', 'false');
+    view.querySelector('#aud-tab-sess').setAttribute('aria-pressed', 'true');
+    view.querySelector('#aud-tab-ev').setAttribute('aria-pressed', 'false');
     void runQuery();
   };
   view.querySelector('#aud-tab-ev').onclick = () => {
     subTab = 'events';
-    view.querySelector('#aud-tab-ev').setAttribute('aria-selected', 'true');
-    view.querySelector('#aud-tab-sess').setAttribute('aria-selected', 'false');
+    view.querySelector('#aud-tab-ev').setAttribute('aria-pressed', 'true');
+    view.querySelector('#aud-tab-sess').setAttribute('aria-pressed', 'false');
     void runQuery();
   };
   form.onsubmit = (e) => {

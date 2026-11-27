@@ -1,25 +1,101 @@
 import {
+  actionLabel,
   api,
+  closeDrawer,
   confirmModal,
   esc,
   fmtTime,
-  openOneTimeTokenModal,
+  openDrawer,
   switchPanel,
   toast,
   updatePendingBadge,
 } from '../core.js';
 
+function openHealthDrawer(health, unhealthy) {
+  openDrawer({
+    eyebrow: '底层服务健康巡检',
+    title: unhealthy.length > 0 ? `${unhealthy.length} 项基础设施待关注` : '平台服务运行正常',
+    size: 'm',
+    html: `
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        <div class="q-subtle">以下为平台核心组件与可选扩展服务的实时连通探测状态：</div>
+        <div class="q-table-wrap">
+          <table class="q-table q-table--compact">
+            <thead>
+              <tr>
+                <th>服务名称</th>
+                <th style="width:120px;">状态</th>
+                <th style="width:110px;">响应延迟</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${(health || [])
+                .map((h) => {
+                  const label = h.title || h.name || '服务节点';
+                  const tone = h.ok ? 'ok' : h.optional ? 'idle' : 'danger';
+                  const stText = h.ok ? '运行正常' : h.optional ? '未启用（可选）' : '连接异常';
+                  const msText = h.ok && h.ms != null ? `${h.ms} ms` : '—';
+                  return `
+                  <tr class="q-row">
+                    <td style="font-weight:500;">${esc(label)}</td>
+                    <td>
+                      <span class="q-status" data-tone="${tone}">
+                        <i class="q-status__dot"></i>
+                        <span>${stText}</span>
+                      </span>
+                    </td>
+                    <td class="q-subtle">${esc(msText)}</td>
+                  </tr>
+                `;
+                })
+                .join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `,
+    footerHtml: `<button type="button" class="q-btn q-btn--primary q-btn--md" id="health-drawer-close">关闭</button>`,
+    onMount: (root) => {
+      root.querySelector('#health-drawer-close').onclick = closeDrawer;
+    },
+  });
+}
+
 export async function renderOverview(view, toolsEl) {
+  const [ovRes, usageRes, uRes] = await Promise.all([
+    api('/admin/overview'),
+    api('/admin/ai-usage'),
+    api('/admin/users'),
+  ]);
+  const d = ovRes.data || {};
+  const usage = usageRes.data || {};
+  const users = (uRes.data && uRes.data.users) || [];
+  const userNameMap = new Map(users.map((u) => [u.username, u.real_name || u.username]));
+
+  updatePendingBadge(d.pending_publish_requests || 0);
+
+  const health = Array.isArray(d.health) ? d.health : [];
+  const unhealthy = Array.isArray(d.unhealthy) ? d.unhealthy : [];
+  const pendingCount = Number(d.pending_publish_requests || 0);
+  const idleCount = Array.isArray(d.instances_idle) ? d.instances_idle.length : 0;
+
   if (toolsEl) {
+    const pillTone = unhealthy.length > 0 ? 'warn' : 'ok';
+    const pillText = unhealthy.length > 0 ? `${unhealthy.length} 项服务待关注` : '系统服务正常';
     toolsEl.innerHTML = `
+      <button type="button" class="ops-health-pill" data-tone="${pillTone}" id="btn-ov-health-pill" title="点击查看底层组件探测详情">
+        <i class="q-status__dot"></i>
+        <span>${esc(pillText)}</span>
+      </button>
       <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-ov-recycle">回收闲置实例</button>
       <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-ov-refresh">刷新</button>
     `;
+    toolsEl.querySelector('#btn-ov-health-pill').onclick = () => openHealthDrawer(health, unhealthy);
     toolsEl.querySelector('#btn-ov-refresh').onclick = () => renderOverview(view, toolsEl);
     toolsEl.querySelector('#btn-ov-recycle').onclick = async () => {
       const ok = await confirmModal({
         title: '回收超时闲置实例？',
-        body: '将停止所有已超过空闲回收时限的运行中实例，用户会话与资料库数据均完整保留。',
+        body: '将停止所有已超过空闲回收时限的运行中实例，用户历史会话与知识库文档均完整保留。',
         confirmText: '执行回收',
       });
       if (!ok) return;
@@ -34,231 +110,200 @@ export async function renderOverview(view, toolsEl) {
     };
   }
 
-  const [ovRes, svcRes] = await Promise.all([api('/admin/overview'), api('/admin/services')]);
-  const d = ovRes.data || {};
-  const services = (svcRes.data && svcRes.data.services) || [];
-  updatePendingBadge(d.pending_publish_requests || 0);
+  const topPresets = Array.isArray(d.top_presets) ? d.top_presets : [];
+  const maxPresetCount = Math.max(1, ...topPresets.map((p) => Number(p.count || 0)));
 
-  const unhealthy = Array.isArray(d.unhealthy) ? d.unhealthy : [];
-  const pendingCount = Number(d.pending_publish_requests || 0);
-  const idleCount = Array.isArray(d.instances_idle) ? d.instances_idle.length : 0;
+  const userTokenRank = Object.entries(usage.by_user || {})
+    .filter(([u]) => u && u !== '?')
+    .sort((a, b) => Number(b[1] || 0) - Number(a[1] || 0))
+    .slice(0, 6);
+  const maxUserTok = Math.max(1, ...userTokenRank.map(([, tok]) => Number(tok || 0)));
+
+  const egressModeText = d.egress_mode === 'whitelist' ? '严格白名单模式' : '默认放行模式';
 
   view.innerHTML = `
     ${
-      unhealthy.length > 0 || pendingCount > 0
+      pendingCount > 0
         ? `<button type="button" class="q-strip" id="ov-attention-strip">
-            ${
-              unhealthy.length > 0
-                ? `<span class="q-status" data-tone="danger"><i class="q-status__dot"></i><span>异常服务：${esc(unhealthy.join('、'))}</span></span>`
-                : ''
-            }
-            ${unhealthy.length > 0 && pendingCount > 0 ? '<span class="q-sep">·</span>' : ''}
-            ${
-              pendingCount > 0
-                ? `<span class="q-status" data-tone="warn"><i class="q-status__dot"></i><span>${pendingCount} 条工坊能力待审核上架</span></span>`
-                : ''
-            }
-            <span class="q-strip__go">前往处理 ›</span>
+            <span class="q-status" data-tone="warn"><i class="q-status__dot"></i><span>有 ${pendingCount} 项员工自建数字员工或技能正在等待上架审核</span></span>
+            <span class="q-strip__go">前往审核 ›</span>
           </button>`
         : ''
     }
 
     <div class="q-metrics">
-      <div class="q-metric q-metric--static">
-        <span class="q-metric__label">运行中实例</span>
-        <span class="q-metric__value">${Number(d.instances_running || 0)}</span>
-        <span class="q-metric__sub">${idleCount > 0 ? `含超时闲置 ${idleCount} 个` : `登记账号 ${Number(d.users_total || 0)} 人`}</span>
-      </div>
-      <div class="q-metric q-metric--static">
-        <span class="q-metric__label">今日活跃人数</span>
-        <span class="q-metric__value">${Number(d.users_active_today || 0)}</span>
-        <span class="q-metric__sub">东八区自然日口径</span>
-      </div>
-      <div class="q-metric q-metric--static">
-        <span class="q-metric__label">今日活跃会话</span>
-        <span class="q-metric__value">${Number(d.sessions_today || 0)}</span>
-        <span class="q-metric__sub">产生审计动作的会话</span>
-      </div>
-      <button type="button" class="q-metric" data-tone="${pendingCount > 0 ? 'warn' : ''}" id="metric-pending-reqs">
-        <span class="q-metric__label">待审上架申请</span>
-        <span class="q-metric__value">${pendingCount}</span>
-        <span class="q-metric__sub">目录共 ${Number(d.catalog_total || 0)} 项能力</span>
+      <button type="button" class="q-metric" id="metric-users">
+        <span class="q-metric__label">活跃成员 / 总人数</span>
+        <span class="q-metric__value">${Number(d.users_active_today || 0)} / ${Number(d.users_total || 0)}</span>
+        <span class="q-metric__sub">在线工作台 ${Number(d.instances_running || 0)} 个${idleCount > 0 ? ` · 闲置 ${idleCount} 个` : ''}</span>
       </button>
-      <button type="button" class="q-metric" id="metric-egress-rules">
-        <span class="q-metric__label">出站白名单规则</span>
-        <span class="q-metric__value">${Number(d.egress_rules_count || 0)}</span>
-        <span class="q-metric__sub">默认拒绝未登记目标</span>
+      <button type="button" class="q-metric" id="metric-sessions">
+        <span class="q-metric__label">今日对话会话</span>
+        <span class="q-metric__value">${Number(d.sessions_today || 0)}</span>
+        <span class="q-metric__sub">东八区自然日已开展协作会话</span>
+      </button>
+      <button type="button" class="q-metric" data-tone="${pendingCount > 0 ? 'warn' : ''}" id="metric-catalog">
+        <span class="q-metric__label">已启用应用与数字员工</span>
+        <span class="q-metric__value">${Number(d.catalog_total || 0)}</span>
+        <span class="q-metric__sub">${pendingCount > 0 ? `${pendingCount} 项申请待审批` : '全员与部门按需分发就绪'}</span>
+      </button>
+      <button type="button" class="q-metric" id="metric-library">
+        <span class="q-metric__label">知识库沉淀文档</span>
+        <span class="q-metric__value">${Number(d.library_docs_total || 0)}</span>
+        <span class="q-metric__sub">含标准公文母版与部门协同文档</span>
       </button>
     </div>
 
-    <section class="ops-section">
-      <div class="q-section-head">
-        <span class="q-section-title">核心基础设施健康状态</span>
-      </div>
-      <div class="q-table-wrap">
-        <table class="q-table q-table--compact">
-          <thead>
-            <tr>
-              <th>组件名称</th>
-              <th>状态</th>
-              <th>探测详情</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${(d.health || [])
-              .map(
-                (h) => `
-              <tr class="q-row">
-                <td class="q-nowrap" style="font-weight:500;">${esc(h.title ? `${h.title} (${h.name})` : h.name)}</td>
-                <td>
-                  <span class="q-status" data-tone="${h.ok ? 'ok' : 'danger'}">
-                    <i class="q-status__dot"></i>
-                    <span>${h.ok ? '正常' : '异常'}</span>
-                  </span>
-                </td>
-                <td class="q-subtle">${esc(h.detail || h.url || '—')}</td>
-              </tr>
-            `,
-              )
-              .join('')}
-          </tbody>
-        </table>
-      </div>
-    </section>
+    <div class="ops-overview-grid">
+      <div class="ops-col-stack">
+        <section class="ops-card">
+          <div class="q-section-head" style="margin-bottom:0;">
+            <span class="q-section-title">热门数字员工使用排行</span>
+            <button type="button" class="q-btn q-btn--ghost q-btn--sm" id="ov-go-presets">管理数字员工 ›</button>
+          </div>
+          ${
+            topPresets.length
+              ? `<div class="ops-rank-list">
+                  ${topPresets
+                    .map((p, idx) => {
+                      const title = p.title || '通用助手';
+                      const char = String(title).trim().slice(0, 1) || '专';
+                      const pct = Math.max(8, Math.round((Number(p.count || 0) / maxPresetCount) * 100));
+                      return `
+                      <div class="ops-rank-row">
+                        <span class="ops-rank-num">${idx + 1}</span>
+                        <span class="ops-emp-avatar">${esc(char)}</span>
+                        <div style="min-width:0;">
+                          <div style="font-size:13.5px;font-weight:500;" class="q-nowrap">${esc(title)}</div>
+                          <div class="ops-rank-bar-track"><div class="ops-rank-bar-fill" style="width:${pct}%;"></div></div>
+                        </div>
+                        <div class="q-subtle q-nowrap">${Number(p.sessions || 0)} 会话 · ${Number(p.count || 0)} 次交互</div>
+                      </div>
+                    `;
+                    })
+                    .join('')}
+                </div>`
+              : `<div class="q-subtle" style="padding:18px 0;text-align:center;">今日暂无对话调用记录，员工在首页选择数字员工提问后将自动汇总排行</div>`
+          }
+        </section>
 
-    <section class="ops-section">
-      <div class="q-section-head">
-        <span class="q-section-title">业务应用后端服务接入</span>
+        <section class="ops-card">
+          <div class="q-section-head" style="margin-bottom:0;">
+            <span class="q-section-title">成员算力消耗 Top 榜</span>
+            <button type="button" class="q-btn q-btn--ghost q-btn--sm" id="ov-go-models">模型网关 ›</button>
+          </div>
+          ${
+            userTokenRank.length
+              ? `<div class="ops-rank-list">
+                  ${userTokenRank
+                    .map(([uname, tok], idx) => {
+                      const dname = userNameMap.get(uname) || uname;
+                      const pct = Math.max(8, Math.round((Number(tok || 0) / maxUserTok) * 100));
+                      return `
+                      <div class="ops-rank-row">
+                        <span class="ops-rank-num">${idx + 1}</span>
+                        <span class="ops-emp-avatar">${esc(String(dname).slice(0, 1))}</span>
+                        <div style="min-width:0;">
+                          <div style="font-size:13.5px;font-weight:500;" class="q-nowrap">${esc(dname)}</div>
+                          <div class="ops-rank-bar-track"><div class="ops-rank-bar-fill" style="width:${pct}%;"></div></div>
+                        </div>
+                        <div class="q-subtle q-nowrap">${Number(tok || 0).toLocaleString()} Tokens</div>
+                      </div>
+                    `;
+                    })
+                    .join('')}
+                </div>`
+              : `<div class="q-subtle" style="padding:18px 0;text-align:center;">暂无网关算力消耗流水</div>`
+          }
+        </section>
       </div>
-      <form id="svc-register-form" class="ops-card ops-card--subtle">
-        <div class="ops-form-grid">
-          <div class="q-field">
-            <label class="q-field__label">服务标识</label>
-            <input class="q-input" name="name" placeholder="例如 supervision" required />
-          </div>
-          <div class="q-field">
-            <label class="q-field__label">内网服务地址</label>
-            <input class="q-input" name="url" placeholder="例如 http://supervision-svc:8100" required />
-          </div>
-          <div>
-            <button type="submit" class="q-btn q-btn--primary q-btn--md">登记并签发令牌</button>
-          </div>
-        </div>
-      </form>
 
-      <div class="q-table-wrap">
-        <table class="q-table q-table--compact">
-          <thead>
-            <tr>
-              <th>服务标识</th>
-              <th>内网地址</th>
-              <th>登记人</th>
-              <th class="q-col-actions">操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${
-              services.length
-                ? services
-                    .map(
-                      (s) => `
-                <tr class="q-row">
-                  <td class="q-nowrap" style="font-weight:500;">${esc(s.name)}</td>
-                  <td><code>${esc(s.url)}</code></td>
-                  <td class="q-muted">${esc(s.created_by || 'system')}</td>
-                  <td class="q-col-actions">
-                    <button type="button" class="q-btn q-btn--danger q-btn--sm" data-revoke-svc="${esc(s.name)}">吊销</button>
-                  </td>
+      <div class="ops-col-stack">
+        <section class="ops-card">
+          <div class="q-section-head" style="margin-bottom:0;">
+            <span class="q-section-title">管理员常用操作向导</span>
+          </div>
+          <div class="ops-guide-grid">
+            <button type="button" class="ops-guide-card" data-guide="new-preset">
+              <span class="ops-guide-card__title">新建或管理数字员工</span>
+              <span class="ops-guide-card__desc">可视化编写或智能生成官方数字员工，免打包即刻发布</span>
+            </button>
+            <button type="button" class="ops-guide-card" data-guide="org-acl">
+              <span class="ops-guide-card__title">按部门配置应用权限</span>
+              <span class="ops-guide-card__desc">按四级组织树精准指定业务应用与工具的可见范围</span>
+            </button>
+            <button type="button" class="ops-guide-card" data-guide="templates">
+              <span class="ops-guide-card__title">维护公司公文与PPT模板</span>
+              <span class="ops-guide-card__desc">上传标准公文、汇报课件模板或直接在线协同编辑</span>
+            </button>
+            <button type="button" class="ops-guide-card" data-guide="egress">
+              <span class="ops-guide-card__title">配置联网访问策略</span>
+              <span class="ops-guide-card__desc">当前：${esc(egressModeText)}（共有 ${Number(d.egress_rules_count || 0)} 条规则）</span>
+            </button>
+          </div>
+        </section>
+
+        <section class="ops-card">
+          <div class="q-section-head" style="margin-bottom:0;">
+            <span class="q-section-title">最近管理与安全动态</span>
+            <button type="button" class="q-btn q-btn--ghost q-btn--sm" id="ov-go-audit">查看全部 ›</button>
+          </div>
+          <div class="q-table-wrap">
+            <table class="q-table q-table--compact">
+              <thead>
+                <tr>
+                  <th style="width:112px;">时间</th>
+                  <th style="width:108px;">操作人</th>
+                  <th style="width:148px;">事件类型</th>
+                  <th>关联对象</th>
                 </tr>
-              `,
-                    )
-                    .join('')
-                : `<tr><td colspan="4" class="q-subtle" style="padding:20px;text-align:center;">暂无已登记的外部业务服务</td></tr>`
-            }
-          </tbody>
-        </table>
+              </thead>
+              <tbody>
+                ${
+                  (d.ops_last || []).length
+                    ? (d.ops_last || [])
+                        .slice(0, 8)
+                        .map((e) => {
+                          const actorName = userNameMap.get(e.actor) || e.actor || '系统';
+                          return `
+                      <tr class="q-row">
+                        <td class="q-subtle q-nowrap">${esc(fmtTime(e.at))}</td>
+                        <td class="q-nowrap">${esc(actorName)}</td>
+                        <td><span class="q-tag">${esc(actionLabel(e.action))}</span></td>
+                        <td class="q-muted" style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(e.target || '—')}</td>
+                      </tr>
+                    `;
+                        })
+                        .join('')
+                    : `<tr><td colspan="4" class="q-subtle" style="padding:18px;text-align:center;">暂无最新动态记录</td></tr>`
+                }
+              </tbody>
+            </table>
+          </div>
+        </section>
       </div>
-    </section>
-
-    <section class="ops-section">
-      <div class="q-section-head">
-        <span class="q-section-title">最近管理与审计动态</span>
-      </div>
-      <div class="q-table-wrap">
-        <table class="q-table q-table--compact">
-          <thead>
-            <tr>
-              <th style="width:140px;">时间</th>
-              <th style="width:140px;">操作人</th>
-              <th style="width:180px;">动作类型</th>
-              <th>目标对象</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${(d.ops_last || [])
-              .map(
-                (e) => `
-              <tr class="q-row">
-                <td class="q-subtle q-nowrap">${esc(fmtTime(e.at))}</td>
-                <td class="q-nowrap">${esc(e.actor)}</td>
-                <td><span class="q-tag">${esc(e.action)}</span></td>
-                <td class="q-muted">${esc(e.target)}</td>
-              </tr>
-            `,
-              )
-              .join('')}
-          </tbody>
-        </table>
-      </div>
-    </section>
+    </div>
   `;
 
   view.querySelector('#ov-attention-strip')?.addEventListener('click', () => {
-    if (pendingCount > 0) void switchPanel('catalog', { tab: 'reviews' });
-    else view.querySelector('.ops-section')?.scrollIntoView({ behavior: 'smooth' });
-  });
-  view.querySelector('#metric-pending-reqs')?.addEventListener('click', () => {
     void switchPanel('catalog', { tab: 'reviews' });
   });
-  view.querySelector('#metric-egress-rules')?.addEventListener('click', () => {
-    void switchPanel('security');
-  });
+  view.querySelector('#metric-users')?.addEventListener('click', () => void switchPanel('users'));
+  view.querySelector('#metric-sessions')?.addEventListener('click', () => void switchPanel('governance', { tab: 'audit' }));
+  view.querySelector('#metric-catalog')?.addEventListener('click', () => void switchPanel('catalog'));
+  view.querySelector('#metric-library')?.addEventListener('click', () => void switchPanel('knowledge'));
 
-  view.querySelector('#svc-register-form')?.addEventListener('submit', async (ev) => {
-    ev.preventDefault();
-    const fd = new FormData(ev.target);
-    const r = await api('/admin/services', {
-      method: 'POST',
-      body: {
-        name: String(fd.get('name') || '').trim(),
-        url: String(fd.get('url') || '').trim(),
-      },
-    });
-    if (r.ok && r.data.service) {
-      openOneTimeTokenModal(r.data.service);
-      void renderOverview(view, toolsEl);
-    } else {
-      toast(r.error || '登记服务失败', 'danger');
-    }
-  });
+  view.querySelector('#ov-go-presets')?.addEventListener('click', () => void switchPanel('catalog', { tab: 'presets' }));
+  view.querySelector('#ov-go-models')?.addEventListener('click', () => void switchPanel('governance', { tab: 'models' }));
+  view.querySelector('#ov-go-audit')?.addEventListener('click', () => void switchPanel('governance', { tab: 'audit' }));
 
-  view.querySelectorAll('[data-revoke-svc]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const name = btn.getAttribute('data-revoke-svc');
-      const ok = await confirmModal({
-        title: `吊销业务服务「${name}」？`,
-        body: '吊销后，该服务的接入令牌将立即失效。',
-        confirmText: '确认吊销',
-        tone: 'danger',
-      });
-      if (!ok) return;
-      const r = await api(`/admin/services/${encodeURIComponent(name)}`, { method: 'DELETE' });
-      if (r.ok) {
-        toast(`已吊销服务 ${name}`);
-        void renderOverview(view, toolsEl);
-      } else {
-        toast(r.error || '吊销失败', 'danger');
-      }
+  view.querySelectorAll('[data-guide]').forEach((card) => {
+    card.addEventListener('click', () => {
+      const g = card.getAttribute('data-guide');
+      if (g === 'new-preset') void switchPanel('catalog', { tab: 'presets', openNewPreset: true });
+      else if (g === 'org-acl') void switchPanel('catalog', { tab: 'apps' });
+      else if (g === 'templates') void switchPanel('knowledge', { tab: 'templates' });
+      else if (g === 'egress') void switchPanel('governance', { tab: 'security' });
     });
   });
 }

@@ -305,14 +305,21 @@ def test_workshop_egress_guard_publish_review_and_ban(v2_env, monkeypatch):
     assert r_bad_mcp.status_code == 403
     assert "白名单" in r_bad_mcp.json()["error"]
 
-    # 通配符域名 *.example.com 必须返回 400 拒绝
-    r_wc = client.post(
+    # 非法多重通配符 *.*.example.com 返回 400 拒绝，标准子域通配 *.sgcc.local 按 ADR 0005 正常支持
+    r_bad_wc = client.post(
         "/api/admin/egress-whitelist",
-        json={"target": "*.sgcc.local", "port": 8443, "description": "通配符测试"},
+        json={"target": "*.*.sgcc.local", "port": 8443, "description": "非法通配符测试"},
         headers=adm_h,
     )
-    assert r_wc.status_code == 400
-    assert "通配符" in r_wc.json()["error"]
+    assert r_bad_wc.status_code == 400
+    assert "通配符" in r_bad_wc.json()["error"]
+
+    r_wc = client.post(
+        "/api/admin/egress-whitelist",
+        json={"target": "*.sgcc.local", "port": 8443, "description": "内网子域通配放行"},
+        headers=adm_h,
+    )
+    assert r_wc.status_code == 200
 
     # 管理员在 /ops 添加 10.88.99.0/24:8080 白名单后，alice 注册成功
     r_wl = client.post(
@@ -1578,5 +1585,88 @@ def test_contract_audit_regressions(v2_env):
     acct_jsx = (repo_root / "deploy/instance/plugins/dsh-web-nav/src/AccountSection.jsx").read_text(encoding="utf-8")
     assert "method: 'PUT'" in vault_jsx
     assert "me.is_admin" in acct_jsx
+
+
+def test_adr_0005_onlyoffice_dual_egress_and_visual_ops(v2_env):
+    """验证 ADR 0005 核心能力：
+    1) 联网访问控制双模切换（默认 open 放行外部网页、拦截 deny 黑名单；切换 whitelist 仅放行已登记根域/子域）；
+    2) 资料库新建空白 .docx/.xlsx/.pptx 及 OnlyOffice JWT 配置签名、空间汇总接口；
+    3) 管理后台网页可视化新建官方数字员工与技能（POST /api/admin/catalog/visual）。
+    """
+    client: TestClient = v2_env["client"]
+    egress = v2_env["egress"]
+    alice_brw = {"x-test-user": "alice", "x-test-source": "browser"}
+    adm_brw = {"x-test-user": "admin", "x-test-source": "browser"}
+
+    # 1. 默认 open 模式：百度直接允许，云元数据 169.254.169.254 永远阻断，黑名单规则实时拦截
+    assert egress.get_mode() == "open"
+    ok_bd, _ = egress.is_url_allowed("https://www.baidu.com/s?wd=google")
+    assert ok_bd is True
+    ok_meta, _ = egress.is_url_allowed("http://169.254.169.254/latest/meta-data/")
+    assert ok_meta is False
+
+    r_deny = client.post(
+        "/api/admin/egress-whitelist",
+        headers=adm_brw,
+        json={"target": "bad.example.com", "rule_type": "deny", "description": "测试黑名单"},
+    )
+    assert r_deny.status_code == 200
+    ok_denied, _ = egress.is_url_allowed("https://sub.bad.example.com/path")
+    assert ok_denied is False
+
+    # 切换为严格白名单模式后，未登记域名拦截，登记根域 baidu.com 后自动放行 www.baidu.com
+    r_mode = client.put("/api/admin/egress-mode", headers=adm_brw, json={"mode": "whitelist"})
+    assert r_mode.status_code == 200
+    assert egress.get_mode() == "whitelist"
+    assert egress.is_url_allowed("https://www.baidu.com")[0] is False
+    client.post(
+        "/api/admin/egress-whitelist",
+        headers=adm_brw,
+        json={"target": "baidu.com", "rule_type": "allow", "description": "百度搜索"},
+    )
+    assert egress.is_url_allowed("https://www.baidu.com/s?wd=test")[0] is True
+    client.put("/api/admin/egress-mode", headers=adm_brw, json={"mode": "open"})
+
+    # 2. 资料库新建空白 .docx 并签发 OnlyOffice 配置令牌 + 空间治理汇总
+    spaces = client.get("/api/library/spaces", headers=alice_brw).json()["spaces"]
+    personal_sp = next(s for s in spaces if s["kind"] == "personal")
+    r_docx = client.post(
+        "/api/library/docs",
+        headers=alice_brw,
+        json={"space_id": personal_sp["id"], "title": "在线协同公文测试", "ext": ".docx"},
+    )
+    assert r_docx.status_code in (200, 201)
+    doc_id = r_docx.json()["doc"]["id"]
+
+    r_oo = client.get(f"/api/library/docs/{doc_id}/onlyoffice-config", headers=alice_brw)
+    assert r_oo.status_code == 200
+    oo_data = r_oo.json()
+    assert oo_data["config"]["documentType"] == "word"
+    assert oo_data["config"]["editorConfig"]["mode"] == "edit"
+    assert oo_data["config"].get("token")
+
+    r_sum = client.get("/api/admin/library/spaces-summary", headers=adm_brw)
+    assert r_sum.status_code == 200
+    assert len(r_sum.json()["spaces"]) >= 1
+
+    # 3. 管理员可视化新建官方数字员工
+    r_vis = client.post(
+        "/api/admin/catalog/visual",
+        headers=adm_brw,
+        json={
+            "category": "preset",
+            "title": "安全通报核查专员",
+            "avatarChar": "安",
+            "roleTitle": "安全监察 · 隐患汇总",
+            "description": "汇总各部门安全检查隐患并生成整改通知",
+            "systemPrompt": "你是安全通报核查专员，按标准列出问题、责任部门与整改期限。",
+            "skills": ["office-docx"],
+            "visibility_mode": "public",
+            "default_enabled": True,
+        },
+    )
+    assert r_vis.status_code == 200
+    assert r_vis.json()["item"]["category"] == "preset"
+
 
 

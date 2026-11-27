@@ -55,7 +55,7 @@ let activeCdp = 0;
 let activeMcpCalls = 0;
 let lastUse = Date.now();
 let stepCounter = loadSteps().reduce((mx, s) => Math.max(mx, Number(s?.step) || 0), 0);
-let whitelistCache = { fetchedAt: 0, rules: [] };
+let whitelistCache = { fetchedAt: 0, mode: "open", rules: [] };
 let toolCallQueue = Promise.resolve();
 
 function portOpen(port) {
@@ -201,6 +201,14 @@ function ipv4InCidr(ip, cidr) {
   return (ipNum & mask) === (netNum & mask);
 }
 
+function domainMatches(host, pattern) {
+  const h = String(host || "").toLowerCase().replace(/^\.+|\.+$/g, "");
+  let p = String(pattern || "").toLowerCase().trim();
+  if (p.startsWith("*.")) p = p.slice(2);
+  p = p.replace(/^\.+|\.+$/g, "");
+  return Boolean(p) && (h === p || h.endsWith("." + p));
+}
+
 async function checkUrlAllowed(rawUrl) {
   let u;
   try {
@@ -213,34 +221,60 @@ async function checkUrlAllowed(rawUrl) {
   }
   const host = u.hostname.toLowerCase();
   const port = u.port ? Number(u.port) : (u.protocol === "https:" ? 443 : 80);
+  if (host === "169.254.169.254") {
+    return { allowed: false, reason: "安全策略拦截：禁止访问云主机元数据地址" };
+  }
   if (serviceHosts().has(host)) return { allowed: true };
 
-  if (Date.now() - whitelistCache.fetchedAt > 15_000 && API_TOKEN) {
+  if (Date.now() - whitelistCache.fetchedAt > 2_000 && API_TOKEN) {
     try {
       const resp = await fetch(`${PLATFORM_URL}/api/instance/egress-whitelist`, {
         headers: { Authorization: `token ${API_TOKEN}` },
-        signal: AbortSignal.timeout(5000),
+        signal: AbortSignal.timeout(4000),
       });
       if (resp.ok) {
         const data = await resp.json();
-        whitelistCache = { fetchedAt: Date.now(), rules: data.rules || [] };
+        whitelistCache = {
+          fetchedAt: Date.now(),
+          mode: String(data.mode || "open").toLowerCase(),
+          rules: data.rules || [],
+        };
       }
     } catch {}
   }
 
   for (const r of whitelistCache.rules) {
+    if (String(r.rule_type || "allow") !== "deny") continue;
+    const rh = String(r.host || "").toLowerCase();
+    const rp = r.port != null ? Number(r.port) : null;
+    if (rp !== null && rp !== port) continue;
+    if (rh.includes("/") ? ipv4InCidr(host, rh) : domainMatches(host, rh)) {
+      return {
+        allowed: false,
+        reason: `受控浏览器拦截：目标 ${host}:${port} 命中平台禁止访问黑名单 (${r.target || rh})`,
+      };
+    }
+  }
+
+  for (const r of whitelistCache.rules) {
+    if (String(r.rule_type || "allow") === "deny") continue;
     const rh = String(r.host || "").toLowerCase();
     const rp = r.port != null ? Number(r.port) : null;
     if (rp !== null && rp !== port) continue;
     if (rh.includes("/")) {
       if (ipv4InCidr(host, rh)) return { allowed: true };
-    } else if (rh === host || (rh.startsWith("*.") && host.endsWith(rh.slice(1)))) {
+    } else if (domainMatches(host, rh)) {
       return { allowed: true };
     }
   }
+
+  if (whitelistCache.mode === "open") {
+    return { allowed: true };
+  }
+
   return {
     allowed: false,
-    reason: `受控浏览器出站拦截：目标地址 ${host}:${port} 未在平台「容器出站白名单」登记，请联系管理员在 /ops 添加放行`,
+    reason: `受控浏览器拦截：当前处于「严格白名单模式」，目标地址 ${host}:${port} 未在白名单登记（管理员可在管理后台添加域名或切换为默认放行模式，立即生效无需重启）`,
   };
 }
 

@@ -8,7 +8,6 @@ import {
   PolishDiffView,
   Skeleton,
   Tag,
-  Textarea,
   fmtTime,
   platformFetch,
   useConfirm,
@@ -18,6 +17,8 @@ import {
 import { PBASE, extBadgeText, formatBytes } from '../libraryStyles.js';
 import { CommentsDrawer } from './CommentsDrawer.jsx';
 import { CsvEditor } from './CsvEditor.jsx';
+import { OnlyOfficeEditor } from './OnlyOfficeEditor.jsx';
+import { RichMarkdownEditor } from './RichMarkdownEditor.jsx';
 
 function nowHHmm() {
   const parts = {};
@@ -56,7 +57,7 @@ export function DocumentPage({
 
   const [polishPrompt, setPolishPrompt] = useState('');
   const [polishing, setPolishing] = useState(false);
-  const [polishDiff, setPolishDiff] = useState(null); // { originalText, suggestedText }
+  const [polishDiff, setPolishDiff] = useState(null);
   const [polishErr, setPolishErr] = useState('');
 
   const [drawerState, setDrawerState] = useState({ open: false, tab: 'comments' });
@@ -65,6 +66,17 @@ export function DocumentPage({
   useDirtyGuard(dirty);
 
   const draftKey = `dsh.lib.draft.${docId}`;
+
+  const refreshMetadataSilently = useCallback(async () => {
+    try {
+      const res = await platformFetch(PBASE, `/api/library/docs/${encodeURIComponent(docId)}`);
+      if (res && res.doc) {
+        setDoc(res.doc);
+      }
+    } catch {
+      // ignore
+    }
+  }, [docId]);
 
   const loadDetail = useCallback(async () => {
     setLoading(true);
@@ -76,7 +88,9 @@ export function DocumentPage({
       setDoc(d);
       setTitle(d.title || '');
       let restored = false;
-      if (d.can_edit && typeof localStorage !== 'undefined') {
+      const extLow = String(d.ext || '').toLowerCase();
+      const isLocalDraftDoc = extLow === '.md' || extLow === '.txt' || extLow === '.csv';
+      if (d.can_edit && isLocalDraftDoc && typeof localStorage !== 'undefined') {
         try {
           const raw = localStorage.getItem(draftKey);
           if (raw) {
@@ -133,6 +147,18 @@ export function DocumentPage({
     return () => clearTimeout(timer);
   }, [doc, dirty, title, content, draftKey]);
 
+  const handleOoStateChange = useCallback(
+    (hasUnsavedChanges) => {
+      if (hasUnsavedChanges === false) {
+        setTimeout(() => {
+          void refreshMetadataSilently();
+          if (onRefreshList) onRefreshList();
+        }, 800);
+      }
+    },
+    [refreshMetadataSilently, onRefreshList],
+  );
+
   const handleBackClick = async () => {
     if (dirty) {
       const ok = confirm
@@ -146,6 +172,7 @@ export function DocumentPage({
         : window.confirm('确认返回列表？');
       if (!ok) return;
     }
+    if (onRefreshList) onRefreshList();
     onBack();
   };
 
@@ -176,7 +203,7 @@ export function DocumentPage({
       if (onRefreshList) onRefreshList();
     } catch (err) {
       if (err.status === 409) {
-        setConflictVer(err.message || '检测到他人刚保存了新版本，请刷新核对后再提交');
+        setConflictVer(err.message || '检测到团队成员刚保存了新版本，请刷新核对后再提交');
       } else if (toast) {
         toast(err.message || '保存失败', 'danger');
       }
@@ -299,12 +326,14 @@ export function DocumentPage({
 
   const ext = String(doc.ext || '').toLowerCase();
   const isHtmlCard = ext === '.html' || ext === '.htm' || doc.preview_mode === 'card_only';
+  const isOfficeDoc = ext === '.docx' || ext === '.xlsx' || ext === '.pptx';
   const isTextDoc = ext === '.md' || ext === '.txt';
   const isCsvDoc = ext === '.csv';
   const isEditableSurface = doc.can_edit && (isTextDoc || isCsvDoc);
   const rawDownloadHref = `${PBASE}/api/library/docs/${encodeURIComponent(doc.id)}/raw`;
   const previewHref = `${PBASE}/api/library/docs/${encodeURIComponent(doc.id)}/preview?v=${encodeURIComponent(doc.version_no || 1)}`;
   const commentCount = Array.isArray(doc.comments) ? doc.comments.filter((c) => !c.resolved).length : 0;
+  const badge = extBadgeText(doc);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100%' }} data-testid="library-document-page">
@@ -313,7 +342,9 @@ export function DocumentPage({
           <Button variant="ghost" size="sm" icon="chevronLeft" onClick={handleBackClick} data-testid="doc-back-btn">
             返回
           </Button>
-          <span className="q-ext-badge">{extBadgeText(doc)}</span>
+          <span className="q-ext-badge" data-ext={badge}>
+            {badge}
+          </span>
           {isEditableSurface ? (
             <Input
               size="sm"
@@ -338,12 +369,18 @@ export function DocumentPage({
               {doc.title}
             </span>
           )}
-          {!doc.can_edit ? <Tag>只读</Tag> : null}
+          {isOfficeDoc ? (
+            <Tag tone={doc.can_edit ? 'brand' : undefined}>
+              {doc.can_edit ? '多人实时协同 · 自动保存' : '只读预览'}
+            </Tag>
+          ) : !doc.can_edit ? (
+            <Tag>只读</Tag>
+          ) : null}
           <Tag>{`v${doc.version_no}`}</Tag>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-          {autoSaveAt && dirty ? <span className="q-subtle">{`已自动保存 ${autoSaveAt}`}</span> : null}
+          {autoSaveAt && dirty ? <span className="q-subtle">{`草稿已暂存 ${autoSaveAt}`}</span> : null}
 
           <Button
             size="sm"
@@ -363,7 +400,7 @@ export function DocumentPage({
               data-testid="doc-toolbar-copy-btn"
               onClick={() => onCopyToPersonal(doc)}
             >
-              复制到我的资料
+              复制并编辑
             </Button>
           ) : null}
 
@@ -372,7 +409,10 @@ export function DocumentPage({
             variant="ghost"
             icon="message"
             data-testid="doc-comments-btn"
-            onClick={() => setDrawerState({ open: true, tab: 'comments' })}
+            onClick={() => {
+              void refreshMetadataSilently();
+              setDrawerState({ open: true, tab: 'comments' });
+            }}
           >
             {commentCount > 0 ? `批注 (${commentCount})` : '批注'}
           </Button>
@@ -390,7 +430,7 @@ export function DocumentPage({
                 ? {
                     key: 'copy',
                     icon: 'copy',
-                    label: '复制副本到我的资料',
+                    label: '复制副本到我的空间',
                     onClick: () => onCopyToPersonal(doc),
                   }
                 : null,
@@ -398,7 +438,10 @@ export function DocumentPage({
                 key: 'versions',
                 icon: 'history',
                 label: '历史版本',
-                onClick: () => setDrawerState({ open: true, tab: 'versions' }),
+                onClick: () => {
+                  void refreshMetadataSilently();
+                  setDrawerState({ open: true, tab: 'versions' });
+                },
               },
               {
                 key: 'download',
@@ -423,7 +466,7 @@ export function DocumentPage({
         </div>
       </header>
 
-      <div className="q-doc-stage">
+      <div className={`q-doc-stage ${isOfficeDoc ? 'q-doc-stage--flush' : ''}`.trim()}>
         {conflictVer ? (
           <div className="q-doc-canvas" style={{ marginBottom: 16 }}>
             <InlineNotice
@@ -463,7 +506,7 @@ export function DocumentPage({
                 </div>
               </div>
               <div className="q-muted" style={{ fontSize: 13.5, lineHeight: '22px' }}>
-                为保障工作台安全与阅读体验，网页格式文件不在页内直接渲染或展开源码。您可以下载原件在本地打开，或直接在对话中引用其提取正文。
+                为保障工作台安全与阅读体验，网页格式文件不在页内直接展开代码。您可以下载原件在本地浏览器查看，或直接在对话中引用其提取正文。
               </div>
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                 <Button
@@ -485,6 +528,8 @@ export function DocumentPage({
               </div>
             </div>
           </div>
+        ) : isOfficeDoc ? (
+          <OnlyOfficeEditor key={`${doc.id}-${doc.version_no}`} doc={doc} onSavedStateChange={handleOoStateChange} />
         ) : isTextDoc ? (
           <div className="q-doc-canvas">
             {doc.can_edit ? (
@@ -502,7 +547,7 @@ export function DocumentPage({
                     value={polishPrompt}
                     onChange={(e) => setPolishPrompt(e.target.value)}
                     data-testid="doc-polish-instruction"
-                    placeholder="输入改稿要求（如：改为通知文风、精简冗余表述）…"
+                    placeholder="输入改稿要求（如：改为正式通知文风、精简冗余表述、补充条理序号）…"
                     style={{ flex: 1, minWidth: 220 }}
                   />
                   <Button
@@ -512,7 +557,7 @@ export function DocumentPage({
                     onClick={handleRunPolish}
                     data-testid="doc-polish-run-btn"
                   >
-                    智能润色预览
+                    智能润色对比
                   </Button>
                 </div>
 
@@ -539,37 +584,33 @@ export function DocumentPage({
                         setContent(nextText);
                         setDirty(true);
                         setPolishDiff(null);
-                        if (toast) toast('已采纳润色建议，请点击右上角「保存」提交版本');
+                        if (toast) toast('已采纳润色内容，请点击右上角「保存」提交版本');
                       }}
                       onDiscard={() => setPolishDiff(null)}
                     />
                   </div>
                 ) : null}
 
-                <Textarea
-                  mode="doc"
+                <RichMarkdownEditor
                   value={content}
-                  onChange={(e) => {
-                    setContent(e.target.value);
+                  readOnly={false}
+                  onChange={(nextMd) => {
+                    setContent(nextMd);
                     setDirty(true);
                   }}
-                  onSelect={(e) => {
-                    const el = e.currentTarget;
-                    const sub = el.value.slice(el.selectionStart || 0, el.selectionEnd || 0).trim();
-                    if (sub.length >= 2) setSelectedQuote(sub.slice(0, 160));
-                  }}
-                  data-testid="doc-markdown-editor"
-                  placeholder="在此输入文档正文…"
+                  onSelectQuote={setSelectedQuote}
+                  testId="doc-markdown-editor"
                 />
               </>
             ) : (
-              <article
-                className="q-prose q-prose--doc"
-                style={{ whiteSpace: 'pre-wrap' }}
-                data-testid="doc-readonly-prose"
-              >
-                {doc.content_text || '（空白文档）'}
-              </article>
+              <div data-testid="doc-readonly-prose">
+                <RichMarkdownEditor
+                  value={doc.content_text || '（空白文档）'}
+                  readOnly
+                  onSelectQuote={setSelectedQuote}
+                  testId="doc-markdown-readonly"
+                />
+              </div>
             )}
           </div>
         ) : isCsvDoc ? (
@@ -585,11 +626,7 @@ export function DocumentPage({
           </div>
         ) : (
           <div className="q-doc-preview-scroll" data-testid="doc-office-preview-wrap">
-            <iframe
-              title={`${doc.title} 预览`}
-              src={previewHref}
-              className="q-doc-preview-iframe"
-            />
+            <iframe title={`${doc.title} 预览`} src={previewHref} className="q-doc-preview-iframe" />
           </div>
         )}
       </div>

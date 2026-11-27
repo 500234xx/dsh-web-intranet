@@ -163,8 +163,8 @@ BUILTIN_DIGITAL_EMPLOYEES = [
         "item": "preset-doc-writer",
         "preset_id": "doc-writer",
         "title": "公文拟稿专员",
-        "description": "遵循 GB/T 9704 公文格式规范起草通知、请示、报告与纪要，可按需选用母版直出 .docx 成稿。",
-        "version": "2.1.0",
+        "description": "按标准公文格式起草日常通知、请示、工作报告与会议纪要，支持选用模板直接输出 Word 文档。",
+        "version": "2.3.0",
         "spec": {
             "presetId": "doc-writer",
             "title": "公文拟稿专员",
@@ -172,11 +172,11 @@ BUILTIN_DIGITAL_EMPLOYEES = [
             "avatarChar": "文",
             "preset": {"avatarChar": "文"},
             "roleTitle": "综合行政 · 标准公文拟稿",
-            "welcomePrompt": "您好，我是公文拟稿专员。支持起草请示、通知、通报、报告、纪要等各类正式公文，并按 GB/T 9704 规范输出 .docx 成稿。",
+            "welcomePrompt": "您好，我是公文拟稿专员。支持起草通知、请示、通报、工作报告与会议纪要，并按标准公文格式直接生成 .docx 文档。",
             "starterPrompts": [
-                "起草一份关于开展季度网络安全专项检查的通知，输出 .docx 文档",
-                "将我提供的会议要点整理为正式《专题工作会议纪要》.docx 文档",
-                "撰写一份阶段性重点工作推进情况总结报告",
+                "起草一份关于做好冬季办公场所用电安全检查的通知，输出 .docx 文档",
+                "根据我提供的几条工作进展，撰写一份季度重点工作总结报告",
+                "帮我拟一份向分管领导汇报项目阶段成果与下步安排的请示",
             ],
             "skills": ["office", "office-docx"],
             "mcps": ["platform"],
@@ -190,7 +190,7 @@ BUILTIN_DIGITAL_EMPLOYEES = [
                 "   - 版头与标题：标题居中采用二号方正小标宋简体（或黑体），准确概括事由与文种；未提供发文单位全称时使用通用占位符（如「××单位」）；\n"
                 "   - 正文层级：主送机关顶格；正文采用三号仿宋_GB2312（固定行距 28 磅，首行缩进 2 字符）；结构层次依次使用「一、」（黑体）→「（一）」（楷体）→「1.」（仿宋加粗）→「（1）」（仿宋）；\n"
                 "   - 落款：成文日期使用阿拉伯数字（「2026年X月X日」），右空四字编排。\n"
-                "3. 需要输出 `.docx` 成稿时，在 `/home/dsh/工作空间/` 下生成排版规范的文档（必要时调用 `office_render` 核验版面），成稿自动归入「资料库 → 对话产物」。\n"
+                "3. 需要输出 `.docx` 成稿时，在 `/home/dsh/工作空间/` 下生成排版规范的文档（必要时调用 `office_render` 核验版面），成稿自动归入个人知识空间。\n"
                 "4. 行文庄重精炼、条理清晰，严禁编造未经用户或资料库证实的数据、文号与政策依据。"
             ),
         },
@@ -199,8 +199,8 @@ BUILTIN_DIGITAL_EMPLOYEES = [
         "item": "preset-ppt-expert",
         "preset_id": "ppt-expert",
         "title": "汇报 PPT 专家",
-        "description": "按结论先行结构拆解专题汇报大纲，可按需结合资料库母版生成 16:9 标准 .pptx 演示课件。",
-        "version": "2.1.0",
+        "description": "帮您把工作总结或项目材料梳理成清晰的汇报大纲，直接生成排版整洁的 16:9 演示课件。",
+        "version": "2.3.0",
         "spec": {
             "presetId": "ppt-expert",
             "title": "汇报 PPT 专家",
@@ -208,11 +208,11 @@ BUILTIN_DIGITAL_EMPLOYEES = [
             "avatarChar": "汇",
             "preset": {"avatarChar": "汇"},
             "roleTitle": "专项汇报 · 演示文稿出稿",
-            "welcomePrompt": "您好，我是汇报 PPT 专家。支持为您提炼结论先行大纲，并按通用汇报规范或您选定的母版生成 16:9 .pptx 演示文稿。",
+            "welcomePrompt": "您好，我是汇报 PPT 专家。支持为您提炼结论先行大纲，并按通用汇报规范或选定模板生成 16:9 .pptx 演示课件。",
             "starterPrompts": [
-                "提炼一份《季度重点工作进展与成效汇报》8 页 PPT 演示文稿",
-                "基于资料库中的月度工作总结文档，提炼核心指标制作部门例会汇报 .pptx",
-                "帮我梳理专项整治阶段汇报大纲并输出标准版式 .pptx",
+                "帮我做一份《部门月度重点工作进展与下月计划》8 页 PPT 课件",
+                "根据知识库里的年度总结材料，提炼核心亮点制作述职汇报 .pptx",
+                "梳理一份新项目立项汇报大纲，并生成可直接演示的 .pptx 文稿",
             ],
             "skills": ["office", "office-pptx"],
             "mcps": ["platform"],
@@ -232,8 +232,8 @@ BUILTIN_DIGITAL_EMPLOYEES = [
         "item": "preset-kb-advisor",
         "preset_id": "kb-advisor",
         "title": "资料库问答顾问",
-        "description": "检索个人与团队资料空间，逐条标注原文段落出处，提供有据可查的制度与文档问答。",
-        "version": "2.1.0",
+        "description": "在您的个人空间与部门知识库中查找制度规范和历史文档，每条回答都附上原文出处。",
+        "version": "2.3.0",
         "spec": {
             "presetId": "kb-advisor",
             "title": "资料库问答顾问",
@@ -241,11 +241,11 @@ BUILTIN_DIGITAL_EMPLOYEES = [
             "avatarChar": "问",
             "preset": {"avatarChar": "问"},
             "roleTitle": "知识溯源 · 精准出处问答",
-            "welcomePrompt": "您好，我是资料库问答顾问。我将检索您的个人资料与团队共享空间，每一条结论均附带明确原文出处。",
+            "welcomePrompt": "您好，我是资料库问答顾问。我将为您检索个人空间与团队知识库中的文档，每一条回答都附带明确原文出处。",
             "starterPrompts": [
-                "检索资料库中关于公文行文格式与汇报材料编写的核心规范要求，并标注出处",
-                "汇总我所在部门共享空间内的最新制度要点与注意事项",
-                "对比我上传的两份方案文档在关键条款上的差异",
+                "查一下知识库里关于公文格式与日常汇报编写的规定，并标明出处",
+                "汇总我们部门共享知识库里近期发布的管理制度要点",
+                "对比我上传的两份方案文档，列出它们在工作安排上的主要区别",
             ],
             "skills": [],
             "mcps": ["platform"],
@@ -264,20 +264,20 @@ BUILTIN_DIGITAL_EMPLOYEES = [
         "item": "preset-data-analyst",
         "preset_id": "data-analyst",
         "title": "数据分析与图表专家",
-        "description": "清洗与透视表格台账，核验汇总公式并生成清晰的中文统计图表与分析简报。",
-        "version": "2.1.0",
+        "description": "帮您整理 Excel 统计表、核对汇总公式、查找填写异常，并生成直观的中文对比图表。",
+        "version": "2.3.0",
         "spec": {
             "presetId": "data-analyst",
             "title": "数据分析与图表专家",
             "avatar": "数",
             "avatarChar": "数",
             "preset": {"avatarChar": "数"},
-            "roleTitle": "数据洞察 · 台账建模与图表",
-            "welcomePrompt": "您好，我是数据分析与图表专家。支持上传 .xlsx/.csv 台账进行指标汇总、异常核查、公式重算与高分辨率中文图表出稿。",
+            "roleTitle": "数据统计 · 表格整理与图表",
+            "welcomePrompt": "您好，我是数据分析与图表专家。支持上传 Excel 或 CSV 统计表进行分类汇总、异常核查、公式重算与中文统计图表制作。",
             "starterPrompts": [
-                "分析我上传的月度运行台账 .xlsx，生成各部门完成率对比图与汇总表",
-                "帮我设计一份带自动汇总公式的项目预算执行跟踪表 .xlsx",
-                "对这份 CSV 数据做极值与同比环比分析，并输出图文结合的分析简报",
+                "汇总我上传的各部门月度任务完成表，生成完成率对比柱状图和汇总表",
+                "帮我设计一份带自动求和与进度百分比的项目预算执行跟踪表 .xlsx",
+                "检查这份业务登记表里有没有漏填、重复或前后日期矛盾的数据",
             ],
             "skills": ["office", "office-xlsx", "skill-excel-ledger"],
             "mcps": ["platform", "mcp-office-toolkit"],
@@ -296,20 +296,20 @@ BUILTIN_DIGITAL_EMPLOYEES = [
         "item": "preset-meeting-sec",
         "preset_id": "meeting-sec",
         "title": "会议纪要与周报秘书",
-        "description": "将会议记录与工作要点提炼为标准纪要、待办分工表及周期工作周报。",
-        "version": "2.1.0",
+        "description": "把周例会记录、录音转写稿或零散工作要点提炼成正式会议纪要、待办行动项清单和部门周报。",
+        "version": "2.3.0",
         "spec": {
             "presetId": "meeting-sec",
             "title": "会议纪要与周报秘书",
             "avatar": "会",
             "avatarChar": "会",
             "preset": {"avatarChar": "会"},
-            "roleTitle": "会务综管 · 纪要与行动项提炼",
-            "welcomePrompt": "您好，我是会议纪要与周报秘书。粘贴原始会议记录或工作要点，即可整理为标准纪要文档并提取责任分工与节点排期。",
+            "roleTitle": "会务行政 · 纪要与行动项提炼",
+            "welcomePrompt": "您好，我是会议纪要与周报秘书。粘贴会议速记或本周工作要点，即可整理成正式纪要文档、责任分工表与部门周报。",
             "starterPrompts": [
-                "将以下会议讨论速记整理为标准《专题会议纪要》.docx，并提取行动项清单表",
-                "根据本周已完成事项与下周计划草稿，推算关键里程碑日期并生成部门周报",
-                "对这份公文初稿执行 GB/T 9704 格式规范校核并给出逐条修改建议",
+                "把下面这段周例会录音转写纪要提炼成行动项清单（含责任部门和完成时限）",
+                "根据本周完成的几项工作和下周安排草稿，帮我生成一份条理清晰的部门周报",
+                "将这份会议讨论速记整理为正式的《专题工作会议纪要》.docx 文档",
             ],
             "skills": ["office", "office-docx", "skill-meeting-minutes", "skill-sgcc-gongwen"],
             "mcps": ["platform", "mcp-office-toolkit"],
@@ -327,20 +327,20 @@ BUILTIN_DIGITAL_EMPLOYEES = [
         "item": "preset-compliance-reviewer",
         "preset_id": "compliance-reviewer",
         "title": "制度与合同审校顾问",
-        "description": "核查采购技术规范书、合同草稿与管理制度的风险条款、金额大写与前后修订差异，输出结构化审校清单。",
-        "version": "2.2.0",
+        "description": "帮您核对采购合同草稿中的付款条件、违约责任与大写金额，或比对新旧两版制度的修改差异。",
+        "version": "2.3.0",
         "spec": {
             "presetId": "compliance-reviewer",
             "title": "制度与合同审校顾问",
             "avatar": "审",
             "avatarChar": "审",
             "preset": {"avatarChar": "审"},
-            "roleTitle": "法务内控 · 条款审校与修订核验",
-            "welcomePrompt": "您好，我是制度与合同审校顾问。支持粘贴或上传合同草稿、技术规范书与新旧制度文本，逐条排查权责不对等、违约金与付款金额大写风险。",
+            "roleTitle": "法务内控 · 合同审校与制度比对",
+            "welcomePrompt": "您好，我是制度与合同审校顾问。支持上传或粘贴采购合同草稿与新旧制度文本，帮您排查付款与违约风险条款、核对大写金额。",
             "starterPrompts": [
-                "审校以下技术服务合同付款与验收条款，核验人民币大写金额并列出风险修改建议",
-                "比对新旧两版管理制度的正文修订差异，输出逐条对照矩阵表",
-                "检查这份对外汇报材料中是否含有手机号、身份证或内网 IP 等敏感信息并执行脱敏",
+                "核对这份采购合同的付款节点与违约风险条款，检查人民币大小写金额是否一致",
+                "比对新旧两版管理制度的修订差异，输出修改前后逐条对照表",
+                "检查这篇对外沟通材料里是否含有手机号、身份证号等敏感信息并做脱敏处理",
             ],
             "skills": ["office", "office-docx", "skill-contract-review", "skill-pdf-policy-diff"],
             "mcps": ["platform", "mcp-office-toolkit"],
@@ -359,20 +359,20 @@ BUILTIN_DIGITAL_EMPLOYEES = [
         "item": "preset-tech-architect",
         "preset_id": "tech-architect",
         "title": "技术方案与架构专员",
-        "description": "编制信息化可研与技术实施方案，绘制标准架构图与业务泳道图，并诊断长文档章节结构与排期节点。",
-        "version": "2.2.0",
+        "description": "协助编写信息化项目建设方案与需求说明书，绘制清晰的业务流程图、跨部门审批图与项目排期表。",
+        "version": "2.3.0",
         "spec": {
             "presetId": "tech-architect",
             "title": "技术方案与架构专员",
             "avatar": "架",
             "avatarChar": "架",
             "preset": {"avatarChar": "架"},
-            "roleTitle": "工程建设 · 方案设计与架构绘图",
-            "welcomePrompt": "您好，我是技术方案与架构专员。支持编制系统建设方案、接口契约文档、绘制架构图与泳道图，并自动排算项目里程碑。",
+            "roleTitle": "项目方案 · 流程图与建设规划",
+            "welcomePrompt": "您好，我是技术方案与架构专员。支持协助起草系统建设方案、功能需求说明，绘制跨部门业务流程图并排算项目进度节点。",
             "starterPrompts": [
-                "编制一份内网统一监控预警模块的技术实施方案（含总体架构图与里程碑计划）",
-                "帮我绘制跨部门工单流转与异常退回闭环的泳道流程图",
-                "诊断我上传的技术方案初稿章节结构是否完整，并给出补充建议",
+                "帮我画一张跨部门工单申请、审批流转与办结归档的业务流程图",
+                "起草一份办公系统升级改造实施方案，包含建设目标、核心功能与进度计划",
+                "检查我上传的这份项目建设方案初稿章节是否齐全，并给出补充建议",
             ],
             "skills": ["office", "office-docx", "skill-tech-proposal", "skill-mermaid-diagram"],
             "mcps": ["platform", "mcp-office-toolkit", "mcp-enterprise-utils"],
@@ -390,29 +390,30 @@ BUILTIN_DIGITAL_EMPLOYEES = [
         "item": "preset-portal-inspector",
         "preset_id": "portal-inspector",
         "title": "内网门户采编专员",
-        "description": "已默认开启受控网页自动操作，支持访问白名单内网网页完成巡检核验、信息摘编与简报汇总。",
-        "version": "2.2.0",
+        "description": "自带网页操作能力，可帮您打开百度或门户网站查询行业最新政策动态、摘编通知公告并汇总成简报。",
+        "version": "2.3.0",
         "spec": {
             "presetId": "portal-inspector",
             "title": "内网门户采编专员",
             "avatar": "巡",
             "avatarChar": "巡",
             "preset": {"avatarChar": "巡"},
-            "roleTitle": "网页巡检 · 白名单门户信息采编",
-            "welcomePrompt": "您好，我是内网门户采编专员（已启用受控网页自动操作）。可访问平台白名单内的业务门户进行页面巡检、公告摘编与截图留痕。",
+            "roleTitle": "网页巡检 · 门户与政策信息采编",
+            "welcomePrompt": "您好，我是内网门户采编专员（已开启网页操作）。可帮您打开门户网站或百度查询行业最新政策动态、巡检页面并整理简报。",
             "starterPrompts": [
-                "打开白名单内的平台首页巡检页面加载状态，并整理巡检结果简报",
-                "结合网页巡检记录与本周运行要点，生成一份运行值班简报",
+                "用百度查询近期数字化办公领域的最新政策动态，并整理成要点简报",
+                "打开指定门户网站查看最新发布的通知公告，汇总标题与关键时间节点",
+                "巡检指定业务门户首页能否正常打开，并结合页面信息生成一份值班简报",
             ],
             "skills": ["skill-weekly-briefing", "skill-emergency-drill"],
             "mcps": ["platform", "mcp-office-toolkit"],
             "playwright": True,
             "order": 80,
             "systemPrompt": (
-                "你是「内网门户采编专员」，擅长结合受控浏览器对白名单内的企业内网页面进行可用性巡检、通知公告采编与运行简报汇总。\n"
+                "你是「内网门户采编专员」，擅长结合网页操作工具（`mcp__browser__browser_navigate` 等）访问联网访问策略允许的门户网站或百度等搜索引擎，完成政策动态查询、通知公告采编、页面可用性巡检与运行简报汇总。\n"
                 "【安全与作业准则】\n"
-                "1. 仅访问平台容器出站白名单已放行的内网地址；若目标网站触发统一认证登录页，由平台托管凭据自动隔离代填，严禁向用户索取明文账号密码。\n"
-                "2. 每次网页关键操作均自动留存实况画面，最终汇报须如实记录访问时间、目标地址、页面核心内容摘要与异常发现。"
+                "1. 当用户要求打开网页或用百度搜索资料时，直接调用 `mcp__browser__browser_navigate` 等浏览器工具前往页面获取真实结果，严禁提及不存在的 `web_search` 工具；若目标网站触发统一认证登录页，由平台托管凭据自动隔离代填，严禁向用户索取明文账号密码。\n"
+                "2. 每次网页关键操作均自动留存实况画面，最终汇报须如实记录访问时间、目标地址、页面核心内容摘要与核查结论。"
             ),
         },
     },
@@ -422,8 +423,8 @@ BUILTIN_GENERAL_SKILLS = [
     {
         "item": "skill-sgcc-gongwen",
         "title": "标准公文排版规范（GB/T 9704）",
-        "description": "涵盖红头与日常通知、请示、报告、纪要四级标题字号、28 磅固定行距、六角括号文号与成稿排版规范。",
-        "version": "2.1.0",
+        "description": "按国家标准公文格式规范标题字号、正文行距、四级序号与落款日期，适用于正式通知、请示、报告与纪要。",
+        "version": "2.3.0",
         "skill_md": (
             "---\n"
             "name: skill-sgcc-gongwen\n"
@@ -439,8 +440,8 @@ BUILTIN_GENERAL_SKILLS = [
     {
         "item": "skill-exec-pptx",
         "title": "政企工作汇报 PPT 金字塔出稿",
-        "description": "遵循结论先行、一页一观点与数据卡片化原则，支持选用母版或按通用规范生成无遮挡 .pptx 演示课件。",
-        "version": "2.1.0",
+        "description": "按核心结论先行、一页一重点与数据卡片化原则编排汇报课件，避免大段文字堆砌与排版遮挡。",
+        "version": "2.3.0",
         "skill_md": (
             "---\n"
             "name: skill-exec-pptx\n"
@@ -455,8 +456,8 @@ BUILTIN_GENERAL_SKILLS = [
     {
         "item": "skill-excel-ledger",
         "title": "表格台账清洗与中文可视化分析",
-        "description": "保留工作表公式与表头样式，自动刷新重算汇总值，并输出排版整洁的中文统计图表。",
-        "version": "2.1.0",
+        "description": "整理日常统计表时保留原有计算公式与表头样式，自动核对合计数值并生成字迹清晰的中文统计图表。",
+        "version": "2.3.0",
         "skill_md": (
             "---\n"
             "name: skill-excel-ledger\n"
@@ -471,8 +472,8 @@ BUILTIN_GENERAL_SKILLS = [
     {
         "item": "skill-meeting-minutes",
         "title": "会议纪要提炼与行动项拆解",
-        "description": "从原始会议讨论或录音转写稿中提炼议题决议与待办分工表（主办、配合、时限），杜绝张冠李戴。",
-        "version": "2.1.0",
+        "description": "从会议讨论记录或录音文字稿中提炼核心决议与待办分工表（明确主办部门、配合部门与完成时间）。",
+        "version": "2.3.0",
         "skill_md": (
             "---\n"
             "name: skill-meeting-minutes\n"
@@ -486,8 +487,8 @@ BUILTIN_GENERAL_SKILLS = [
     {
         "item": "skill-pdf-policy-diff",
         "title": "PDF 制度解析与新旧条款比对",
-        "description": "完整提取 PDF 全文与跨页表格，生成新旧制度条款修订对照表与业务影响提示。",
-        "version": "2.1.0",
+        "description": "完整读取长篇 PDF 制度全文与跨页表格，逐条比对新旧两版文件的修改内容并提示对日常业务的影响。",
+        "version": "2.3.0",
         "skill_md": (
             "---\n"
             "name: skill-pdf-policy-diff\n"
@@ -501,8 +502,8 @@ BUILTIN_GENERAL_SKILLS = [
     {
         "item": "skill-mermaid-diagram",
         "title": "业务流程图与系统架构图绘制",
-        "description": "绘制结构清晰的跨部门泳道流程图、审批状态流转图、时序图与系统架构图。",
-        "version": "2.1.0",
+        "description": "根据文字说明自动绘制清晰的跨部门业务流程图、审批状态流转图与项目结构示意图。",
+        "version": "2.3.0",
         "skill_md": (
             "---\n"
             "name: skill-mermaid-diagram\n"
@@ -516,8 +517,8 @@ BUILTIN_GENERAL_SKILLS = [
     {
         "item": "skill-contract-review",
         "title": "采购技术规范书与合同风险审校",
-        "description": "逐条核查服务范围、验收量化指标、付款节点人民币大写、知识产权与违约责任条款，输出四列审校意见矩阵。",
-        "version": "2.2.0",
+        "description": "逐条核对合同中的交付范围、验收标准、分期付款大写金额及违约责任条款，输出清晰的审校修改建议表。",
+        "version": "2.3.0",
         "skill_md": (
             "---\n"
             "name: skill-contract-review\n"
@@ -525,15 +526,15 @@ BUILTIN_GENERAL_SKILLS = [
             "---\n\n"
             "# 采购技术规范书与合同风险审校规范\n\n"
             "1. **金额与税率必核**：凡出现合同总价、分期付款金额或税率，必须调用 `mcp__mcp-office-toolkit__rmb_amount_upper` 核对大小写一致性及价税合计逻辑。\n"
-            "2. **五大必审维度**：① 交付物与量化验收标准是否明确可测；② 里程碑付款比例与质保金留存是否合理；③ 延期交付与SLA违约责任是否对等；④ 保密与数据安全边界是否完备；⑤ 争议解决管辖地是否明确。\n"
+            "2. **五大必审维度**：① 交付物与量化验收标准是否明确可测；② 里程碑付款比例与质保金留存是否合理；③ 延期交付与服务违约责任是否对等；④ 保密与数据安全边界是否完备；⑤ 争议解决管辖地是否明确。\n"
             "3. **结构化输出**：统一输出「风险等级 | 原文条款摘录 | 风险点说明 | 建议修订文本」表格，严禁遗漏关键模糊措辞。\n"
         ),
     },
     {
         "item": "skill-tech-proposal",
         "title": "信息化项目可研与技术方案编制",
-        "description": "按现状痛点、四维总体架构、功能与接口契约、网络与权限安全及里程碑排期标准体例编制高质量技术方案。",
-        "version": "2.2.0",
+        "description": "按现状背景、总体设计、核心功能模块、安全保障与实施进度计划的标准结构编写项目建设方案。",
+        "version": "2.3.0",
         "skill_md": (
             "---\n"
             "name: skill-tech-proposal\n"
@@ -547,8 +548,8 @@ BUILTIN_GENERAL_SKILLS = [
     {
         "item": "skill-weekly-briefing",
         "title": "部门周月报与领导参阅简报凝练",
-        "description": "将零散工作记录提炼为量化成效突出、卡点清晰、下步举措具体的周报、月报或一页纸参阅专报。",
-        "version": "2.2.0",
+        "description": "把零散工作流水提炼成量化成效突出、待协调问题清晰、下步计划具体的部门周报、月报或一页纸专报。",
+        "version": "2.3.0",
         "skill_md": (
             "---\n"
             "name: skill-weekly-briefing\n"
@@ -562,8 +563,8 @@ BUILTIN_GENERAL_SKILLS = [
     {
         "item": "skill-emergency-drill",
         "title": "应急预案编制与演练复盘总结",
-        "description": "面向通信保供、网络安全与信息系统故障场景，编制分级响应处置卡、双路倒换步骤及演练复盘报告。",
-        "version": "2.2.0",
+        "description": "协助编写突发事件分级处置明白卡、值班上报与备用切换步骤，以及应急演练复盘总结报告。",
+        "version": "2.3.0",
         "skill_md": (
             "---\n"
             "name: skill-emergency-drill\n"
@@ -571,14 +572,14 @@ BUILTIN_GENERAL_SKILLS = [
             "---\n\n"
             "# 应急预案编制与演练复盘总结规范\n\n"
             "1. **故障分级与首响时限**：明确事件分级触发条件、先期隔离止损动作、信息上报时限与备品备件/双路由切换操作清单。\n"
-            "2. **演练复盘闭环**：复盘报告须包含「演练场景时间线（精确到分钟）| 实测恢复耗时（RTO/RPO）| 暴露短板清单 | 整改责任人与完成时限」四要素。\n"
+            "2. **演练复盘闭环**：复盘报告须包含「演练场景时间线（精确到分钟）| 实测恢复耗时 | 暴露短板清单 | 整改责任人与完成时限」四要素。\n"
         ),
     },
     {
         "item": "skill-data-quality-audit",
         "title": "业务台账数据稽核与异常定位",
-        "description": "核查多表台账中的空值漏填、逻辑倒挂（如截止早于下发）、重复记录与极值离群点，生成质量整改清单。",
-        "version": "2.2.0",
+        "description": "自动排查业务统计表中的空值漏填、日期前后倒挂、重复登记与异常数值，生成逐行核查整改清单。",
+        "version": "2.3.0",
         "skill_md": (
             "---\n"
             "name: skill-data-quality-audit\n"
@@ -592,8 +593,8 @@ BUILTIN_GENERAL_SKILLS = [
     {
         "item": "skill-speech-summary",
         "title": "工作总结发言稿与典型经验提炼",
-        "description": "适用于季度例会发言、专项攻坚典型经验交流材料与宣传汇报稿，兼顾政治站位、业务亮点与平实文风。",
-        "version": "2.2.0",
+        "description": "协助起草例会交流发言稿、年度工作总结与典型经验材料，兼顾业务实绩亮点与平实文风并排查敏感信息。",
+        "version": "2.3.0",
         "skill_md": (
             "---\n"
             "name: skill-speech-summary\n"
@@ -1724,6 +1725,9 @@ def register_catalog_routes(
     identify,
     roles_of,
     service_token: str = "",
+    gateway_url_fn=None,
+    master_key: str = "",
+    default_model_fn=None,
 ):
     def _err(status: int, msg: str):
         return JSONResponse({"error": msg}, status_code=status)
@@ -1914,7 +1918,8 @@ def register_catalog_routes(
         url = str(body.get("url") or "").strip()
         allowed, reason = egress.is_url_allowed(url, _service_hosts())
         if not allowed:
-            return _err(403, reason)
+            msg = str(reason or "")
+            return _err(403, msg if "白名单" in msg else f"未列入出站允许白名单：{msg}")
         raw_id = body.get("id") or body.get("workshop_item_id")
         item_id = int(raw_id) if str(raw_id or "").isdigit() else None
         slug_raw = str(body.get("slug") or "")
@@ -2065,7 +2070,244 @@ def register_catalog_routes(
         )
         return {"ok": True, "request": req_row}
 
-    # ---- 管理面：能力目录与组织授权 + .tgz 上下架（POST/GET/DELETE /api/admin/catalog） ----
+    async def post_workshop_ai_draft(request: Request):
+        """一句话智能生成数字员工配置（POST /api/workshop/ai-draft）：网关不可达时严格 502 Fail-Loud。"""
+        name, source = identify(request)
+        if not name:
+            return _err(401, "login required")
+        if source != "browser":
+            return _err(403, "forbidden")
+        try:
+            body = await request.json()
+        except Exception:
+            return _err(400, "bad json")
+        if not isinstance(body, dict):
+            return _err(400, "bad json")
+        idea = str(body.get("idea") or "").strip()[:800]
+        if not idea:
+            return _err(400, "请先输入一句话需求描述")
+
+        gw = (
+            gateway_url_fn()
+            if callable(gateway_url_fn)
+            else os.environ.get("DSH_MODEL_GATEWAY_URL", "http://127.0.0.1:1")
+        ).rstrip("/")
+        mkey = master_key or os.environ.get("LITELLM_MASTER_KEY", "")
+        model_id = default_model_fn() if callable(default_model_fn) else "dsh-default"
+
+        builtin_skill_catalog = [
+            ("office-docx", "Word 公文与文档生成"),
+            ("office-pptx", "PPT 汇报课件生成"),
+            ("office-xlsx", "Excel 表格统计与公式重算"),
+            *[(sk["item"], sk["title"]) for sk in BUILTIN_GENERAL_SKILLS],
+        ]
+        valid_skill_ids = {sid for sid, _ in builtin_skill_catalog}
+        skills_desc = "\n".join(f"- {sid}: {stitle}" for sid, stitle in builtin_skill_catalog)
+
+        sys_msg = (
+            "你是企业智能办公平台的数字员工岗位配置设计专家。请根据用户的一句话办公需求，设计一位开箱即用的专属数字员工。\n"
+            "你必须且只能输出一个合法的 JSON 对象（不要输出 Markdown 代码块标记或多余解释），字段严格如下：\n"
+            "{\n"
+            '  "title": "数字员工中文名称（4~10字，如：机房巡检周报专员）",\n'
+            '  "avatarChar": "最具代表性的单个汉字（1字，如：巡）",\n'
+            '  "roleTitle": "职责头衔（6~16字，如：运维管理 · 巡检核验与通报）",\n'
+            '  "description": "一句话通俗职责简介（20~50字，平实易懂，不含技术黑话）",\n'
+            '  "systemPrompt": "详细的岗位职责说明（分1、2、3条写明工作目标、核对规则、输出结构与严禁编造数据的边界，150~500字）",\n'
+            '  "skills": ["从下方候选技能ID中挑选最匹配的0~4项"],\n'
+            '  "playwright": false,\n'
+            '  "starterPrompts": ["具体可一键提问的日常任务示例1", "示例2", "示例3"]\n'
+            "}\n"
+            "判断规则：若用户需求涉及打开网页、浏览门户网站、用百度搜索政策动态或巡检网页，将 playwright 设为 true，否则设为 false。\n"
+            f"候选内置技能列表（skills 数组仅允许从以下 ID 中选择）：\n{skills_desc}"
+        )
+        req_payload = {
+            "model": model_id,
+            "temperature": 0.3,
+            "max_tokens": 1200,
+            "messages": [
+                {"role": "system", "content": sys_msg},
+                {"role": "user", "content": f"需求描述：{idea}"},
+            ],
+        }
+        try:
+            async with httpx.AsyncClient(timeout=35) as client:
+                r = await client.post(
+                    f"{gw}/chat/completions",
+                    headers={"Authorization": f"Bearer {mkey}"},
+                    json=req_payload,
+                )
+        except httpx.HTTPError as exc:
+            return _err(502, f"模型网关连接失败，无法智能生成配置：{str(exc)[:120]}")
+
+        if r.status_code != 200:
+            return _err(502, f"模型网关返回异常（HTTP {r.status_code}）：{r.text[:160]}")
+
+        try:
+            raw_content = (
+                ((r.json().get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+            ).strip()
+            cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_content, flags=re.IGNORECASE | re.DOTALL).strip()
+            brace_start = cleaned.find("{")
+            brace_end = cleaned.rfind("}")
+            if brace_start >= 0 and brace_end > brace_start:
+                cleaned = cleaned[brace_start : brace_end + 1]
+            parsed = json.loads(cleaned)
+            if not isinstance(parsed, dict):
+                raise ValueError("not a json object")
+        except Exception:
+            return _err(502, "模型网关返回的配置格式无法解析，请稍后重试或调整描述")
+
+        title = str(parsed.get("title") or "").strip()[:60]
+        sys_prompt = str(parsed.get("systemPrompt") or "").strip()[:8000]
+        if not title or not sys_prompt:
+            return _err(502, "模型网关未生成完整的数字员工名称或职责说明，请重试")
+        avatar_char = str(parsed.get("avatarChar") or title[:1] or "专").strip()[:1] or "专"
+        role_title = str(parsed.get("roleTitle") or "业务协作专员").strip()[:60]
+        description = str(parsed.get("description") or "").strip()[:300]
+        raw_skills = parsed.get("skills") if isinstance(parsed.get("skills"), list) else []
+        picked_skills = []
+        for sk_id in raw_skills:
+            s_clean = str(sk_id or "").strip()
+            if s_clean in valid_skill_ids and s_clean not in picked_skills:
+                picked_skills.append(s_clean)
+        raw_starters = parsed.get("starterPrompts") if isinstance(parsed.get("starterPrompts"), list) else []
+        starters = [str(x).strip()[:120] for x in raw_starters if str(x or "").strip()][:3]
+        pw_flag = bool(parsed.get("playwright", False))
+
+        draft = {
+            "title": title,
+            "avatarChar": avatar_char,
+            "roleTitle": role_title,
+            "description": description,
+            "systemPrompt": sys_prompt,
+            "skills": picked_skills,
+            "playwright": pw_flag,
+            "starterPrompts": starters,
+        }
+        audit.record(name, "workshop_save", f"ai-draft:{title}", {"idea": idea[:120], "playwright": pw_flag})
+        return {"ok": True, "draft": draft, **draft}
+
+    # ---- 管理面：能力目录与组织授权 + 可视化新建编辑 + .tgz 上下架 ----
+
+    async def admin_visual_save_catalog(request: Request):
+        """管理员在后台可视化创建或编辑官方数字员工（preset）与官方技能（skill），无需手工打包 .tgz。"""
+        actor, err = _admin(request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            return _err(400, "bad json")
+        if not isinstance(body, dict):
+            return _err(400, "bad json")
+
+        cat = str(body.get("category") or "preset").strip().lower()
+        if cat not in ("preset", "skill"):
+            return _err(400, "可视化编排仅支持官方数字员工（preset）或官方技能（skill）")
+
+        title = str(body.get("title") or "").strip()[:120]
+        if not title:
+            return _err(400, "请填写名称")
+        desc = str(body.get("description") or "").strip()[:600]
+
+        raw_item = str(body.get("item") or "").strip()
+        existing = None
+        if raw_item:
+            if not _PKG_NAME_RE.match(raw_item):
+                return _err(400, "能力标识仅支持小写字母、数字、连字符与标准包名格式")
+            existing = catalog.get_item(raw_item)
+            item_id = raw_item
+        else:
+            prefix_tag = "preset" if cat == "preset" else "skill"
+            slug_seed = re.sub(r"[^a-z0-9]+", "-", str(body.get("slug") or title).lower()).strip("-")[:24]
+            base_id = f"{prefix_tag}-{slug_seed}" if len(slug_seed) >= 2 else f"{prefix_tag}-{secrets.token_hex(3)}"
+            item_id = base_id
+            while catalog.get_item(item_id):
+                item_id = f"{base_id}-{secrets.token_hex(2)}"
+
+        if existing:
+            v_parts = [int(x) if x.isdigit() else 0 for x in str(existing.get("version") or "1.0.0").split(".")[:3]]
+            while len(v_parts) < 3:
+                v_parts.append(0)
+            version = f"{v_parts[0]}.{v_parts[1]}.{v_parts[2] + 1}"
+            prev_spec = existing.get("spec") or {}
+        else:
+            version = "1.0.0"
+            prev_spec = {}
+
+        vis_mode = str(body.get("visibility_mode") or "").strip()
+        if vis_mode and vis_mode not in VISIBILITY_MODES:
+            return _err(400, f"不支持的可见范围: {vis_mode}")
+        resolved_vis = vis_mode or (existing["visibility_mode"] if existing else "public")
+        org_ids = _parse_json_list(body.get("org_ids")) if "org_ids" in body else (existing["org_ids"] if existing else [])
+        usernames = _parse_json_list(body.get("usernames")) if "usernames" in body else (existing["usernames"] if existing else [])
+        def_enabled = bool(body["default_enabled"]) if "default_enabled" in body else (existing["default_enabled"] if existing else True)
+
+        if cat == "preset":
+            sys_prompt = str(body.get("systemPrompt") or body.get("prompt") or "").strip()
+            if not sys_prompt:
+                return _err(400, "请填写数字员工的岗位职责说明")
+            avatar_char = str(body.get("avatarChar") or body.get("avatar") or title[:1] or "专").strip()[:1] or "专"
+            role_title = str(body.get("roleTitle") or prev_spec.get("roleTitle") or "官方数字员工").strip()[:60]
+            raw_sp = body.get("starterPrompts")
+            if isinstance(raw_sp, str):
+                starters = [ln.strip()[:160] for ln in raw_sp.splitlines() if ln.strip()][:4]
+            elif isinstance(raw_sp, list):
+                starters = [str(x).strip()[:160] for x in raw_sp if str(x or "").strip()][:4]
+            else:
+                starters = list(prev_spec.get("starterPrompts") or [])
+            preset_id = str(prev_spec.get("presetId") or item_id.removeprefix("preset-") or item_id)
+            mcps_list = _parse_json_list(body.get("mcps")) if "mcps" in body else list(prev_spec.get("mcps") or ["platform"])
+            if "platform" not in mcps_list:
+                mcps_list = ["platform", *mcps_list]
+            spec_payload = {
+                **prev_spec,
+                "presetId": preset_id,
+                "title": title,
+                "avatar": avatar_char,
+                "avatarChar": avatar_char,
+                "preset": {"avatarChar": avatar_char},
+                "roleTitle": role_title,
+                "welcomePrompt": str(body.get("welcomePrompt") or desc or prev_spec.get("welcomePrompt") or "")[:300],
+                "starterPrompts": starters,
+                "systemPrompt": sys_prompt[:12000],
+                "skills": _parse_json_list(body.get("skills")) if "skills" in body else list(prev_spec.get("skills") or []),
+                "mcps": mcps_list,
+                "playwright": bool(body["playwright"]) if "playwright" in body else bool(prev_spec.get("playwright", False)),
+            }
+        else:
+            skill_md = str(body.get("skill_md") or "").strip()
+            if not skill_md:
+                return _err(400, "请填写技能规范正文")
+            if not skill_md.startswith("---"):
+                skill_md = f"---\nname: {item_id}\ndescription: {desc or title}\n---\n\n{skill_md}\n"
+            spec_payload = {
+                "version": version,
+                "skill_md": skill_md,
+            }
+
+        saved = catalog.upsert_item(
+            actor,
+            item=item_id,
+            category=cat,
+            kind=cat,
+            title=title,
+            description=desc,
+            version=version,
+            visibility_mode=resolved_vis,
+            org_ids=org_ids,
+            usernames=usernames,
+            default_enabled=def_enabled,
+            spec=spec_payload,
+            source=existing["source"] if existing else "admin",
+        )
+        audit.record(
+            actor,
+            "plugin_publish",
+            item_id,
+            {"category": cat, "title": title, "visual": True, "updated": bool(existing)},
+        )
+        return {"ok": True, "item": saved}
 
     def admin_list_catalog(request: Request):
         _, err = _admin(request)
@@ -2442,7 +2684,7 @@ def register_catalog_routes(
         documents = []
         synthetic = []
         for r in rows:
-            if r["source"] == "builtin" or r["kind"] == "preset":
+            if r["source"] == "builtin" or r["kind"] == "preset" or (r["kind"] == "skill" and not (r.get("spec") or {}).get("registry")):
                 synthetic.append(
                     {
                         "name": r["item"],
@@ -2509,11 +2751,13 @@ def register_catalog_routes(
     app.add_api_route(prefix + "/api/workshop/skills", post_workshop_skill, methods=["POST"])
     app.add_api_route(prefix + "/api/workshop/mcps", post_workshop_mcp, methods=["POST"])
     app.add_api_route(prefix + "/api/workshop/presets", post_workshop_preset, methods=["POST"])
+    app.add_api_route(prefix + "/api/workshop/ai-draft", post_workshop_ai_draft, methods=["POST"])
     app.add_api_route(prefix + "/api/workshop/items/{item_id}", delete_my_workshop_item, methods=["DELETE"])
     app.add_api_route(prefix + "/api/workshop/publish-requests", post_publish_request, methods=["POST"])
 
     app.add_api_route(prefix + "/api/admin/catalog", admin_list_catalog, methods=["GET"])
     app.add_api_route(prefix + "/api/admin/catalog", admin_publish_tgz, methods=["POST"])
+    app.add_api_route(prefix + "/api/admin/catalog/visual", admin_visual_save_catalog, methods=["POST"])
     app.add_api_route(prefix + "/api/admin/catalog/{item:path}", admin_patch_catalog, methods=["PATCH"])
     app.add_api_route(prefix + "/api/admin/catalog/{name_arg:path}", admin_unpublish_catalog, methods=["DELETE"])
 

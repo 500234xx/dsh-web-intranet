@@ -788,6 +788,9 @@ function AccountLauncher({ wide, settingsOpen, openSettings, t }) {
   const name = me && me.username || fallbackUser || "";
   const label = me && me.display_name || name || (t ? t("account") : "账户");
   const isWide = wide !== false;
+  const isAdmin = Boolean(
+    me && (me.is_admin || Array.isArray(me.roles) && me.roles.includes("platform-admin"))
+  );
   const tipText = me && me.dept && name ? `${label} · ${me.dept} · ${name}` : name && label !== name ? `${label} · ${name}` : name || label;
   const btn = /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
     "button",
@@ -806,6 +809,26 @@ function AccountLauncher({ wide, settingsOpen, openSettings, t }) {
   );
   if (!isWide && P && P.Tooltip) {
     return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(P.Tooltip, { disabled: Boolean(settingsOpen), label: tipText, side: "right", children: btn });
+  }
+  if (isWide && isAdmin) {
+    return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
+      btn,
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+        "a",
+        {
+          className: "dsh-nav-ops-link",
+          "data-testid": "sidebar-ops-admin-btn",
+          href: "/services/platform/ops",
+          target: "_blank",
+          rel: "noopener noreferrer",
+          title: "打开平台运营管理台",
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Icon, { name: "sliders", size: 13 }),
+            /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { children: "管理后台" })
+          ]
+        }
+      )
+    ] });
   }
   return btn;
 }
@@ -1182,7 +1205,7 @@ button[aria-label="Choose workspace"] {
   cursor: pointer;
   padding: 0 10px;
   height: 40px;
-  width: 100%;
+  flex: 1;
   min-width: 0;
   color: var(--q-text-1);
   font-family: var(--q-font-sans);
@@ -1192,11 +1215,34 @@ button[aria-label="Choose workspace"] {
   background: var(--q-surface-2);
 }
 .dsh-nav-launcher.rail {
+  flex: none;
   width: 36px;
   height: 36px;
   padding: 0;
   justify-content: center;
   gap: 0;
+}
+.dsh-nav-ops-link {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: var(--q-r-sm);
+  border: 1px solid var(--q-line-strong);
+  background: var(--q-surface-1);
+  color: var(--q-brand);
+  font-family: var(--q-font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.dsh-nav-ops-link:hover {
+  background: var(--q-brand-subtle);
+  border-color: var(--q-brand);
 }
 .dsh-nav-name {
   font-size: 13.5px;

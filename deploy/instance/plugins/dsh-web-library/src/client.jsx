@@ -1,3 +1,4 @@
+import './reactShim.js';
 import React from 'react';
 import { Icon, ensureQinghengStyles, platformFetch } from '@dsh-web/ui';
 import { LibraryPage } from './LibraryPage.jsx';

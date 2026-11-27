@@ -1,0 +1,53 @@
+import { renderAudit } from './audit.js';
+import { renderModels } from './models.js';
+import { renderSecurity } from './security.js';
+
+let activeSubTab = 'models'; // 'models' | 'security' | 'audit'
+
+export async function renderGovernance(view, toolsEl, opts = {}) {
+  if (opts.tab && ['models', 'security', 'audit'].includes(opts.tab)) {
+    activeSubTab = opts.tab;
+  }
+
+  view.innerHTML = `
+    <div class="q-tabs" role="tablist" id="gov-main-tabs">
+      <button type="button" class="q-tab" role="tab" aria-selected="${activeSubTab === 'models'}" data-gtab="models">
+        <span>大模型网关</span>
+      </button>
+      <button type="button" class="q-tab" role="tab" aria-selected="${activeSubTab === 'security'}" data-gtab="security">
+        <span>联网访问控制</span>
+      </button>
+      <button type="button" class="q-tab" role="tab" aria-selected="${activeSubTab === 'audit'}" data-gtab="audit">
+        <span>安全审计回放</span>
+      </button>
+    </div>
+    <div id="gov-subview" style="display:flex;flex-direction:column;gap:20px;"></div>
+  `;
+
+  const subView = view.querySelector('#gov-subview');
+
+  const mountActive = async () => {
+    view.querySelectorAll('[data-gtab]').forEach((b) => {
+      b.setAttribute('aria-selected', b.getAttribute('data-gtab') === activeSubTab ? 'true' : 'false');
+    });
+    if (toolsEl) toolsEl.replaceChildren();
+    if (!subView) return;
+    subView.replaceChildren();
+    if (activeSubTab === 'models') {
+      await renderModels(subView, toolsEl);
+    } else if (activeSubTab === 'security') {
+      await renderSecurity(subView, toolsEl);
+    } else {
+      await renderAudit(subView, toolsEl);
+    }
+  };
+
+  view.querySelectorAll('[data-gtab]').forEach((b) => {
+    b.onclick = () => {
+      activeSubTab = b.getAttribute('data-gtab') || 'models';
+      void mountActive();
+    };
+  });
+
+  await mountActive();
+}

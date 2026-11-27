@@ -5,6 +5,8 @@ from __future__ import annotations
 import base64
 import csv
 from datetime import datetime, timezone
+import hashlib
+import hmac
 import html as _html
 import io
 import json
@@ -354,6 +356,230 @@ def build_standard_project_xlsx() -> bytes:
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+def build_blank_docx(title: str, content_text: str = "") -> bytes:
+    """生成干净规范的初始空白 Word 文档（.docx），供在线新建后直接进入 OnlyOffice 协同编辑。"""
+    from docx import Document
+    from docx.oxml.ns import qn
+    from docx.shared import Cm, Pt
+
+    doc = Document()
+    sec = doc.sections[0]
+    sec.top_margin = Cm(2.8)
+    sec.bottom_margin = Cm(2.6)
+    sec.left_margin = Cm(2.8)
+    sec.right_margin = Cm(2.6)
+
+    clean_stem = str(title or "新建文档").strip()
+    if clean_stem.lower().endswith(".docx"):
+        clean_stem = clean_stem[:-5]
+
+    if content_text and content_text.strip():
+        for line in content_text.strip().splitlines():
+            s = line.strip()
+            if s.startswith("# "):
+                h = doc.add_heading(s[2:].strip(), level=1)
+                for r in h.runs:
+                    r.font.name = "微软雅黑"
+                    r._element.rPr.rFonts.set(qn("w:eastAsia"), "微软雅黑")
+            elif s.startswith("## "):
+                h = doc.add_heading(s[3:].strip(), level=2)
+                for r in h.runs:
+                    r.font.name = "微软雅黑"
+                    r._element.rPr.rFonts.set(qn("w:eastAsia"), "微软雅黑")
+            else:
+                p = doc.add_paragraph(s)
+                for r in p.runs:
+                    r.font.name = "仿宋_GB2312"
+                    r._element.rPr.rFonts.set(qn("w:eastAsia"), "仿宋_GB2312")
+                    r.font.size = Pt(14)
+    else:
+        h = doc.add_heading(clean_stem or "新建文档", level=1)
+        for r in h.runs:
+            r.font.name = "微软雅黑"
+            r._element.rPr.rFonts.set(qn("w:eastAsia"), "微软雅黑")
+        doc.add_paragraph("")
+
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def build_blank_xlsx(title: str) -> bytes:
+    """生成带规范表头样式的初始空白 Excel 工作簿（.xlsx），供在线新建后直接进入 OnlyOffice 协同编辑。"""
+    import openpyxl
+    from openpyxl.styles import Alignment, Font, PatternFill
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    clean_stem = re.sub(r"[:\\/?*\[\]]", " ", str(title or "工作表1")).strip()
+    if clean_stem.lower().endswith(".xlsx"):
+        clean_stem = clean_stem[:-5].strip()
+    ws.title = (clean_stem[:28] or "工作表1")
+
+    headers = ["序号", "事项名称", "责任人", "当前进展", "备注"]
+    ws.append(headers)
+    head_fill = PatternFill("solid", fgColor="EDF6F4")
+    for col_idx in range(1, len(headers) + 1):
+        c = ws.cell(1, col_idx)
+        c.font = Font(bold=True, color="141A19")
+        c.fill = head_fill
+        c.alignment = Alignment(horizontal="center")
+    ws.append([1, "", "", "", ""])
+    ws.freeze_panes = "A2"
+    for col_letter, width in [("A", 10), ("B", 30), ("C", 16), ("D", 18), ("E", 24)]:
+        ws.column_dimensions[col_letter].width = width
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def build_blank_pptx(title: str) -> bytes:
+    """生成 16:9 宽屏初始空白演示文稿（.pptx），供在线新建后直接进入 OnlyOffice 协同编辑。"""
+    from pptx import Presentation
+    from pptx.dml.color import RGBColor
+    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.util import Inches, Pt
+
+    prs = Presentation()
+    prs.slide_width = Inches(13.333)
+    prs.slide_height = Inches(7.5)
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+
+    clean_stem = str(title or "新建演示文稿").strip()
+    if clean_stem.lower().endswith(".pptx"):
+        clean_stem = clean_stem[:-5]
+
+    band = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0), Inches(0), Inches(13.333), Inches(0.28))
+    band.fill.solid()
+    band.fill.fore_color.rgb = RGBColor(0x00, 0x6B, 0x5B)
+    band.line.fill.background()
+
+    tb = slide.shapes.add_textbox(Inches(1.1), Inches(2.5), Inches(11.1), Inches(2.2))
+    tf = tb.text_frame
+    p1 = tf.paragraphs[0]
+    p1.text = clean_stem or "新建演示文稿"
+    p1.font.size = Pt(34)
+    p1.font.bold = True
+    p1.font.color.rgb = RGBColor(0x14, 0x1A, 0x19)
+
+    p2 = tf.add_paragraph()
+    p2.text = "点击页面可直接在线编辑幻灯片内容与图表版式"
+    p2.font.size = Pt(16)
+    p2.font.color.rgb = RGBColor(0x56, 0x61, 0x60)
+
+    buf = io.BytesIO()
+    prs.save(buf)
+    return buf.getvalue()
+
+
+_BUILTIN_TEMPLATE_META: dict[str, tuple[str, str]] = {
+    "doc-tpl-gongwen": (
+        "红头通知与请示标准公文模板",
+        "预设红头标题、发文字号、三级标题字号与标准落款行距，日常发通知、写请示、拟通报可直接套用。",
+    ),
+    "doc-tpl-ppt": (
+        "专项工作汇报宽屏演示模板",
+        "16:9 清晰商务版式，内置封面、目录逻辑页与关键指标进展对比表，适合周月度例会与专题汇报。",
+    ),
+    "doc-tpl-minutes": (
+        "会议纪要与待办分工模板",
+        "包含会议概况、议定结论与责任部门完成时限表，开完会即可快速整理待办事项下发跟进。",
+    ),
+    "doc-tpl-milestone-xlsx": (
+        "项目进度与预算跟踪表模板",
+        "自带里程碑节点、责任部门、预算执行进度与自动求和均值公式，适合日常台账与项目督办。",
+    ),
+    "doc-tpl-guide": (
+        "公文排版与汇报写作速查指南",
+        "一页查清公文字号行距、标题层级序号与汇报提炼规范，也可在对话中引用让助手照此标准改稿。",
+    ),
+}
+
+
+def _template_meta_for(doc_id: str, title: str, ext: str, space_id: str) -> tuple[str, str]:
+    if doc_id in _BUILTIN_TEMPLATE_META:
+        return _BUILTIN_TEMPLATE_META[doc_id]
+    e = str(ext or _ext_of(title)).lower()
+    stem = title[:-len(e)] if (e and str(title or "").lower().endswith(e)) else str(title or "")
+    if space_id == COMPANY_TEMPLATE_SPACE_ID:
+        hint_by_ext = {
+            ".docx": "公共 Word 文档模板，可一键让助手按此格式起草初稿，或复制到我的空间在线编辑。",
+            ".xlsx": "公共 Excel 表格模板，可复制到我的空间在线填写数据与公式，或在对话中引用分析。",
+            ".pptx": "公共 PPT 演示模板，可基于此版式生成汇报幻灯片，或复制到我的空间在线调整排版。",
+            ".md": "公共写作规范与参考模板，可在对话中引用作为起草依据，或复制为个人云文档编辑。",
+        }
+        return stem or title, hint_by_ext.get(e, "公共标准模板，支持一键用于对话起草或复制到个人空间编辑。")
+    return stem or title, ""
+
+
+def _b64url_encode(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _jwt_hs256_encode(payload: dict, secret: str) -> str:
+    """纯 Python 标准库实现 HS256 JWT 签名，供 OnlyOffice Document Server 校验编辑器配置与回调请求。"""
+    header_b64 = _b64url_encode(
+        json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode("utf-8")
+    )
+    payload_b64 = _b64url_encode(
+        json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    )
+    signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
+    sig = hmac.new(str(secret or "").encode("utf-8"), signing_input, hashlib.sha256).digest()
+    return f"{header_b64}.{payload_b64}.{_b64url_encode(sig)}"
+
+
+def _oo_secret() -> str:
+    return os.environ.get("DSH_PLATFORM_SECRET") or "dsh-onlyoffice-dev-secret"
+
+
+def _sign_oo_access(doc_id: str, extra: str = "") -> str:
+    """使用 DSH_PLATFORM_SECRET 为 OnlyOffice 容器内部拉取原件与保存回调生成 HMAC 访问签名。"""
+    secret = _oo_secret()
+    msg = f"oo:{doc_id}:{extra}".encode("utf-8")
+    return hmac.new(secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()
+
+
+def _verify_oo_access(doc_id: str, sig: str, allowed_extras: tuple[str, ...] = ("",)) -> bool:
+    clean_sig = str(sig or "").strip()
+    if not clean_sig:
+        return False
+    return any(hmac.compare_digest(clean_sig, _sign_oo_access(doc_id, ex)) for ex in allowed_extras)
+
+
+def _rewrite_onlyoffice_download_url(raw_url: str) -> str:
+    """将 OnlyOffice 回调返回的外部子路径缓存 URL 归一化为容器内网直连 http://onlyoffice:80/... 地址。"""
+    url = str(raw_url or "").strip()
+    if not url:
+        return url
+    oo_prefix = (os.environ.get("DSH_ONLYOFFICE_PUBLIC_PREFIX") or "/services/onlyoffice").rstrip("/")
+    pub_origin = (os.environ.get("DSH_PUBLIC_ORIGIN") or "").rstrip("/")
+    if pub_origin and oo_prefix and url.startswith(pub_origin + oo_prefix + "/"):
+        return "http://onlyoffice:80" + url[len(pub_origin) + len(oo_prefix) :]
+    try:
+        u = urllib.parse.urlparse(url)
+        if oo_prefix and u.path.startswith(oo_prefix + "/") and (
+            u.hostname in ("127.0.0.1", "localhost", "hub", "onlyoffice")
+        ):
+            stripped_path = u.path[len(oo_prefix) :]
+            return urllib.parse.urlunparse(("http", "onlyoffice:80", stripped_path, u.params, u.query, u.fragment))
+    except Exception:
+        pass
+    return url
+
+
+def _download_oo_bytes(raw_url: str) -> bytes:
+    fetch_url = _rewrite_onlyoffice_download_url(raw_url)
+    resp = httpx.get(fetch_url, timeout=30)
+    if resp.status_code != 200:
+        raise RuntimeError(f"OnlyOffice 文件拉取返回 HTTP {resp.status_code}")
+    data = getattr(resp, "content", b"")
+    if not isinstance(data, (bytes, bytearray)) or len(data) == 0:
+        raise RuntimeError("OnlyOffice 返回空文件内容")
+    return bytes(data)
 
 
 STANDARD_GUIDE_MD = """# 公文行文与专项汇报材料编写规范要点
@@ -824,10 +1050,10 @@ class LibraryStore:
             )
 
     def seed_company_templates(self) -> None:
-        """自动播种只读「公文与 PPT 母版库」及三份去单位化通用标准母版/指引（含历史 v1 母版幂等迁移）。"""
+        """自动播种只读「公文与 PPT 母版库」及常用办公模板/写作指南（含历史 v1 母版原地升级）。"""
         self.ensure()
         now = _now_iso()
-        space_desc = "通用标准红头/日常公文 .docx 母版与 16:9 专项汇报 .pptx 母版（全员只读引用，管理员维护）"
+        space_desc = "常用红头通知公文、专项汇报 PPT、会议纪要与项目进度表模板，全员可一键套用起草或复制到个人空间在线编辑"
         with self.engine.begin() as conn:
             conn.execute(
                 text(
@@ -843,7 +1069,7 @@ class LibraryStore:
                 text(
                     "UPDATE library_spaces"
                     " SET name = '公文与 PPT 母版库', description = :desc, updated_at = :at"
-                    " WHERE id = :id AND name = '公司标准公文与 PPT 母版库'"
+                    " WHERE id = :id AND (name = '公司标准公文与 PPT 母版库' OR description <> :desc)"
                 ),
                 {"id": COMPANY_TEMPLATE_SPACE_ID, "desc": space_desc, "at": now},
             )
@@ -877,7 +1103,7 @@ class LibraryStore:
             ),
             (
                 "doc-tpl-minutes",
-                "专题工作会议纪要标准母版.docx",
+                "会议纪要与待办分工模板.docx",
                 ".docx",
                 build_standard_minutes_docx,
                 "",
@@ -885,7 +1111,7 @@ class LibraryStore:
             ),
             (
                 "doc-tpl-milestone-xlsx",
-                "重点项目里程碑与预算执行跟踪母版.xlsx",
+                "项目进度与预算跟踪表模板.xlsx",
                 ".xlsx",
                 build_standard_project_xlsx,
                 "",
@@ -893,13 +1119,19 @@ class LibraryStore:
             ),
             (
                 "doc-tpl-guide",
-                "公文行文与专项汇报材料编写规范要点.md",
+                "公文行文与汇报写作速查指南.md",
                 ".md",
                 lambda: b"",
                 STANDARD_GUIDE_MD,
                 len(STANDARD_GUIDE_MD.encode("utf-8")),
             ),
         ]
+
+        legacy_titles = {
+            "专题工作会议纪要标准母版.docx",
+            "重点项目里程碑与预算执行跟踪母版.xlsx",
+            "公文行文与专项汇报材料编写规范要点.md",
+        }
 
         for doc_id, title, ext, bytes_fn, text_fb, sz_override in seed_specs:
             cur_row = existing_rows.get(doc_id)
@@ -917,9 +1149,9 @@ class LibraryStore:
             elif (
                 int(cur_row.version_no or 1) == 1
                 and not int(cur_row.is_deleted or 0)
-                and any(
-                    kw in f"{cur_row.title or ''} {cur_row.content_text or ''}"
-                    for kw in ("国网", "信通")
+                and (
+                    any(kw in f"{cur_row.title or ''} {cur_row.content_text or ''}" for kw in ("国网", "信通"))
+                    or (cur_row.title in legacy_titles and cur_row.title != title)
                 )
             ):
                 raw_bytes = bytes_fn()
@@ -1257,14 +1489,28 @@ class LibraryStore:
             b64 = ""
             sz = 0
         else:
-            doc_ext = ext or _ext_of(clean_title) or ".md"
+            doc_ext = (ext or _ext_of(clean_title) or ".md").lower()
             if not clean_title.lower().endswith(doc_ext):
                 clean_title = clean_title + doc_ext
+            if doc_ext in (".docx", ".xlsx", ".pptx") and not raw_bytes:
+                stem = clean_title[: -len(doc_ext)]
+                if doc_ext == ".docx":
+                    raw_bytes = build_blank_docx(stem, content_text)
+                elif doc_ext == ".xlsx":
+                    raw_bytes = build_blank_xlsx(stem)
+                else:
+                    raw_bytes = build_blank_pptx(stem)
             extracted = extract_structured_markdown(doc_ext, raw_bytes, content_text)
             if doc_ext in (".html", ".htm") and not raw_bytes and content_text:
                 raw_html_bytes = content_text.encode("utf-8")
                 sz = len(raw_html_bytes)
                 b64 = base64.b64encode(raw_html_bytes).decode("ascii")
+            elif doc_ext == ".csv" and not raw_bytes and content_text:
+                raw_csv = strip_base64_noise(content_text).strip()
+                extracted = raw_csv
+                raw_csv_bytes = raw_csv.encode("utf-8")
+                sz = len(raw_csv_bytes)
+                b64 = base64.b64encode(raw_csv_bytes).decode("ascii")
             elif doc_ext in (".md", ".csv", ".txt", ".html", ".htm") and not raw_bytes:
                 sz = len(extracted.encode("utf-8"))
                 b64 = ""
@@ -1319,7 +1565,12 @@ class LibraryStore:
                         "at": now,
                     },
                 )
-                self._reindex_doc_conn(conn, doc_id, space_id, extracted)
+                index_md = (
+                    extract_structured_markdown(".csv", extracted.encode("utf-8"), "")
+                    if doc_ext == ".csv"
+                    else extracted
+                )
+                self._reindex_doc_conn(conn, doc_id, space_id, index_md)
         return self.get_doc(username, doc_id, is_admin=is_admin, record_view=False)
 
     def sync_chat_artifact(
@@ -1533,6 +1784,7 @@ class LibraryStore:
             ]
 
         pmode = _preview_mode_of(r.ext or "", bool(r.is_folder))
+        disp_title, tpl_desc = _template_meta_for(r.id, r.title, r.ext or "", r.space_id)
         out = {
             "id": r.id,
             "space_id": r.space_id,
@@ -1542,12 +1794,15 @@ class LibraryStore:
             "parent_id": r.parent_id or "",
             "is_folder": bool(r.is_folder),
             "title": r.title,
+            "display_title": disp_title,
+            "description": tpl_desc,
             "ext": r.ext or "",
             "mime_type": r.mime_type or "",
             "preview_mode": pmode,
             "size_bytes": int(r.size_bytes or 0),
             "source": r.source or "online",
             "artifact_path": r.artifact_path or "",
+            "is_artifact": bool(r.artifact_path),
             "artifact_session_id": r.artifact_session_id or "",
             "content_text": r.content_text or "",
             "version_no": int(r.version_no or 1),
@@ -1884,6 +2139,7 @@ class LibraryStore:
         view: str = "space",
         space_id: str = "",
         parent_id: str | None = None,
+        source_filter: str = "all",
         q: str = "",
         ext_filter: str = "",
         is_admin: bool = False,
@@ -1909,11 +2165,26 @@ class LibraryStore:
                 raise PermissionError("无权访问该空间")
             clauses.append("d.space_id = :target_sid")
             params["target_sid"] = target_sid
-            if parent_id is not None and not q:
-                clauses.append("d.parent_id = :pid")
-                params["pid"] = parent_id
+            is_personal = space_map[target_sid]["kind"] == "personal"
+            sf = (source_filter or "all").strip().lower()
+            if is_personal and sf == "artifacts":
+                clauses.append("d.artifact_path <> ''")
+                clauses.append("d.is_folder = 0")
+                order_by = "d.updated_at DESC"
+            elif is_personal and sf == "mine":
+                clauses.append("(d.artifact_path IS NULL OR d.artifact_path = '')")
+                if parent_id is not None and not q:
+                    clauses.append("d.parent_id = :pid")
+                    params["pid"] = parent_id
+            else:
+                if parent_id is not None and not q:
+                    if is_personal and parent_id == "":
+                        clauses.append("(d.parent_id = '' OR d.artifact_path <> '')")
+                    else:
+                        clauses.append("d.parent_id = :pid")
+                        params["pid"] = parent_id
         elif view == "artifacts":
-            clauses.append("d.source = 'chat_artifact'")
+            clauses.append("(d.source = 'chat_artifact' OR d.artifact_path <> '')")
             clauses.append("d.is_folder = 0")
             order_by = "d.updated_at DESC"
         elif view == "starred":
@@ -1952,34 +2223,178 @@ class LibraryStore:
             rows = conn.execute(
                 text(
                     "SELECT d.id, d.space_id, d.parent_id, d.is_folder, d.title, d.ext,"
-                    " d.size_bytes, d.source, d.artifact_session_id, d.version_no,"
+                    " d.size_bytes, d.source, d.artifact_path, d.artifact_session_id, d.version_no,"
                     " d.created_by, d.updated_by, d.created_at, d.updated_at"
                     f" FROM library_docs d{where_sql} ORDER BY {order_by} LIMIT :n"
                 ),
                 params,
             ).all()
 
+        out = []
+        for r in rows:
+            disp_title, tpl_desc = _template_meta_for(r.id, r.title, r.ext or "", r.space_id)
+            out.append(
+                {
+                    "id": r.id,
+                    "space_id": r.space_id,
+                    "space_name": space_map[r.space_id]["name"],
+                    "space_kind": space_map[r.space_id]["kind"],
+                    "can_edit": space_map[r.space_id]["can_edit"],
+                    "parent_id": r.parent_id or "",
+                    "is_folder": bool(r.is_folder),
+                    "title": r.title,
+                    "display_title": disp_title,
+                    "description": tpl_desc,
+                    "ext": r.ext or "",
+                    "preview_mode": _preview_mode_of(r.ext or "", bool(r.is_folder)),
+                    "size_bytes": int(r.size_bytes or 0),
+                    "source": r.source or "online",
+                    "artifact_path": r.artifact_path or "",
+                    "is_artifact": bool(r.artifact_path),
+                    "artifact_session_id": r.artifact_session_id or "",
+                    "version_no": int(r.version_no or 1),
+                    "created_by": r.created_by or "",
+                    "updated_by": r.updated_by or "",
+                    "created_at": r.created_at or "",
+                    "updated_at": r.updated_at or "",
+                    "starred": r.id in starred_ids,
+                }
+            )
+        return out
+
+    def get_raw_doc_for_onlyoffice(self, doc_id: str) -> dict | None:
+        with self.engine.connect() as conn:
+            r = conn.execute(
+                text(
+                    "SELECT id, space_id, is_folder, title, ext, mime_type,"
+                    " size_bytes, content_text, blob_b64, version_no"
+                    " FROM library_docs WHERE id = :id AND is_deleted = 0"
+                ),
+                {"id": doc_id},
+            ).first()
+        if not r or bool(r.is_folder):
+            return None
+        return {
+            "id": r.id,
+            "space_id": r.space_id,
+            "title": r.title,
+            "ext": (r.ext or _ext_of(r.title) or "").lower(),
+            "mime_type": r.mime_type or _mime_of(r.ext or ""),
+            "size_bytes": int(r.size_bytes or 0),
+            "content_text": r.content_text or "",
+            "blob_b64": r.blob_b64 or "",
+            "version_no": int(r.version_no or 1),
+        }
+
+    def apply_onlyoffice_save(
+        self,
+        doc_id: str,
+        *,
+        raw_bytes: bytes,
+        editor: str = "onlyoffice",
+        is_forcesave: bool = False,
+    ) -> dict:
+        if len(raw_bytes) > _MAX_DOC_BYTES:
+            raise ValueError("OnlyOffice 保存文件超过 25MB 上限")
+        cur = self.get_raw_doc_for_onlyoffice(doc_id)
+        if not cur:
+            raise LookupError("文档不存在")
+        ext = cur["ext"]
+        next_b64 = base64.b64encode(raw_bytes).decode("ascii")
+        next_size = len(raw_bytes)
+        if ext == ".csv":
+            raw_csv = strip_base64_noise(raw_bytes.decode("utf-8-sig", errors="replace")).strip()
+            next_text = raw_csv
+            index_md = extract_structured_markdown(".csv", raw_csv.encode("utf-8"), "")
+        else:
+            next_text = extract_structured_markdown(ext, raw_bytes, "")
+            index_md = next_text
+
+        now = _now_iso()
+        editor_name = str(editor or "onlyoffice").strip()[:120] or "onlyoffice"
+        note = "在线协同自动保存" if is_forcesave else "在线协同编辑保存"
+        with self.engine.begin() as conn:
+            row = conn.execute(
+                text("SELECT version_no, is_deleted FROM library_docs WHERE id = :id"),
+                {"id": doc_id},
+            ).first()
+            if not row or int(row.is_deleted or 0):
+                raise LookupError("文档不存在")
+            next_ver = int(row.version_no or 1) + 1
+            conn.execute(
+                text(
+                    "UPDATE library_docs SET content_text = :txt, blob_b64 = :b64,"
+                    " size_bytes = :sz, version_no = :ver, updated_by = :u, updated_at = :at"
+                    " WHERE id = :id AND is_deleted = 0"
+                ),
+                {
+                    "txt": next_text,
+                    "b64": next_b64,
+                    "sz": next_size,
+                    "ver": next_ver,
+                    "u": editor_name,
+                    "at": now,
+                    "id": doc_id,
+                },
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO library_doc_versions"
+                    " (doc_id, version_no, content_text, blob_b64, size_bytes, note, editor, created_at)"
+                    " VALUES (:id, :ver, :txt, :b64, :sz, :note, :u, :at)"
+                ),
+                {
+                    "id": doc_id,
+                    "ver": next_ver,
+                    "txt": next_text,
+                    "b64": next_b64,
+                    "sz": next_size,
+                    "note": note,
+                    "u": editor_name,
+                    "at": now,
+                },
+            )
+            self._reindex_doc_conn(conn, doc_id, cur["space_id"], index_md)
+        return {
+            "id": doc_id,
+            "title": cur["title"],
+            "space_id": cur["space_id"],
+            "version_no": next_ver,
+            "size_bytes": next_size,
+        }
+
+    def admin_spaces_summary(self) -> list[dict]:
+        """返回公共模板库与全部部门/项目团队知识库的文档统计摘要，供运营管理台知识治理面板展示。"""
+        self.ensure()
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT s.id, s.name, s.kind, s.description, s.org_id, s.owner, s.created_at,"
+                    " COALESCE(SUM(CASE WHEN d.id IS NOT NULL THEN 1 ELSE 0 END), 0) AS doc_count,"
+                    " COALESCE(SUM(CASE WHEN d.id IS NOT NULL THEN d.size_bytes ELSE 0 END), 0) AS total_bytes"
+                    " FROM library_spaces s"
+                    " LEFT JOIN library_docs d"
+                    "   ON d.space_id = s.id AND d.is_deleted = 0 AND d.is_folder = 0"
+                    " WHERE s.kind IN ('company_templates', 'dept', 'team')"
+                    " GROUP BY s.id, s.name, s.kind, s.description, s.org_id, s.owner, s.created_at"
+                    " ORDER BY CASE s.kind"
+                    "   WHEN 'company_templates' THEN 0"
+                    "   WHEN 'dept' THEN 1"
+                    "   ELSE 2"
+                    " END, s.created_at DESC, s.name ASC"
+                )
+            ).all()
         return [
             {
                 "id": r.id,
-                "space_id": r.space_id,
-                "space_name": space_map[r.space_id]["name"],
-                "space_kind": space_map[r.space_id]["kind"],
-                "can_edit": space_map[r.space_id]["can_edit"],
-                "parent_id": r.parent_id or "",
-                "is_folder": bool(r.is_folder),
-                "title": r.title,
-                "ext": r.ext or "",
-                "preview_mode": _preview_mode_of(r.ext or "", bool(r.is_folder)),
-                "size_bytes": int(r.size_bytes or 0),
-                "source": r.source or "online",
-                "artifact_session_id": r.artifact_session_id or "",
-                "version_no": int(r.version_no or 1),
-                "created_by": r.created_by or "",
-                "updated_by": r.updated_by or "",
+                "name": r.name,
+                "kind": r.kind,
+                "description": r.description or "",
+                "org_id": r.org_id or "",
+                "owner": r.owner or "",
+                "doc_count": int(r.doc_count or 0),
+                "total_bytes": int(r.total_bytes or 0),
                 "created_at": r.created_at or "",
-                "updated_at": r.updated_at or "",
-                "starred": r.id in starred_ids,
             }
             for r in rows
         ]
@@ -2133,6 +2548,34 @@ def handle_library_mcp_call(
 
         if tool_name == "library_read_document":
             doc_id = str(args.get("doc_id") or "").strip()
+            if doc_id.startswith("sp-"):
+                sp_perm = library.space_permission(username, doc_id, is_admin=is_admin)
+                if not sp_perm:
+                    return {"content": [{"type": "text", "text": f"无权访问或未找到资料空间: {doc_id}"}], "isError": True}
+                sp_docs = [
+                    {"doc_id": d["id"], "title": d["title"], "ext": d["ext"], "updated_at": d["updated_at"]}
+                    for d in library.list_docs(username, view="space", space_id=doc_id, limit=60, is_admin=is_admin)
+                    if not d["is_folder"]
+                ]
+                audit.record(username, "library_read", sp_perm["name"], {"space_id": doc_id, "docs": len(sp_docs)})
+                return {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": json.dumps(
+                                {
+                                    "space_id": doc_id,
+                                    "space_name": sp_perm["name"],
+                                    "hint": f"请使用 library_search_chunks(query=..., space_id='{doc_id}') 检索段落，或用 library_read_document 读取下方具体 doc_id。",
+                                    "docs": sp_docs,
+                                },
+                                ensure_ascii=False,
+                                indent=2,
+                            ),
+                        }
+                    ],
+                    "isError": False,
+                }
             doc = library.get_doc(username, doc_id, is_admin=is_admin, record_view=True)
             if not doc:
                 return {"content": [{"type": "text", "text": f"未找到文档: {doc_id}"}], "isError": True}
@@ -2427,6 +2870,7 @@ def register_library_routes(
         view = (request.query_params.get("view") or "space").strip()
         space_id = (request.query_params.get("space_id") or "").strip()
         parent_id = request.query_params.get("parent_id")
+        source_filter = (request.query_params.get("source_filter") or "all").strip()
         q = (request.query_params.get("q") or "").strip()
         ext_f = (request.query_params.get("ext") or "").strip()
         try:
@@ -2435,6 +2879,7 @@ def register_library_routes(
                 view=view,
                 space_id=space_id,
                 parent_id=parent_id,
+                source_filter=source_filter,
                 q=q,
                 ext_filter=ext_f,
                 is_admin=is_adm,
@@ -2819,6 +3264,150 @@ def register_library_routes(
         )
         return {"ok": True, "doc": doc}
 
+    def get_onlyoffice_config(doc_id: str, request: Request):
+        name, is_adm, err = _auth_user(request)
+        if err:
+            return err
+        try:
+            doc = library.get_doc(name, doc_id, is_admin=is_adm, record_view=True)
+        except PermissionError as exc:
+            return _err(403, str(exc))
+        if not doc:
+            return _err(404, "文档不存在")
+        ext = str(doc.get("ext") or _ext_of(doc.get("title") or "")).lower()
+        if doc.get("is_folder") or ext not in (".docx", ".xlsx", ".pptx", ".csv"):
+            return _err(400, "当前文件格式暂不支持在线 Office 编辑器")
+
+        snap = directory_snapshot(library.engine)
+        u_row = next((u for u in (snap.get("users") or []) if u.get("username") == name), None)
+        display_name = (u_row.get("real_name") if u_row else None) or name
+
+        can_edit = bool(doc.get("can_edit"))
+        doc_type = "word" if ext == ".docx" else ("cell" if ext in (".xlsx", ".csv") else "slide")
+        raw_sig = _sign_oo_access(doc_id, "raw")
+        cb_sig = _sign_oo_access(doc_id, f"cb:{name}")
+        oo_prefix = (os.environ.get("DSH_ONLYOFFICE_PUBLIC_PREFIX") or "/services/onlyoffice").rstrip("/")
+        q_doc_id = urllib.parse.quote(doc_id, safe="")
+
+        config: dict = {
+            "documentType": doc_type,
+            "document": {
+                "fileType": ext.lstrip("."),
+                "key": f"{doc_id}-v{doc['version_no']}",
+                "title": doc["title"],
+                "url": f"http://platform:8000/api/onlyoffice/raw/{q_doc_id}?sig={raw_sig}",
+                "permissions": {
+                    "edit": bool(can_edit),
+                    "comment": True,
+                    "download": True,
+                    "print": True,
+                },
+            },
+            "editorConfig": {
+                "mode": "edit" if can_edit else "view",
+                "lang": "zh-CN",
+                "callbackUrl": (
+                    f"http://platform:8000/api/onlyoffice/callback/{q_doc_id}"
+                    f"?actor={urllib.parse.quote(name, safe='')}&sig={cb_sig}"
+                ),
+                "user": {
+                    "id": name,
+                    "name": display_name,
+                },
+                "customization": {
+                    "forcesave": True,
+                    "autosave": True,
+                    "compactHeader": True,
+                },
+            },
+        }
+        config["token"] = _jwt_hs256_encode(config, _oo_secret())
+        return {
+            "api_js": f"{oo_prefix}/web-apps/apps/api/documents/api.js",
+            "config": config,
+            "can_edit": bool(can_edit),
+        }
+
+    def onlyoffice_raw(doc_id: str, request: Request):
+        sig = (request.query_params.get("sig") or "").strip()
+        if not _verify_oo_access(doc_id, sig, allowed_extras=("raw", "")):
+            return _err(403, "invalid signature")
+        row = library.get_raw_doc_for_onlyoffice(doc_id)
+        if not row:
+            return _err(404, "文档不存在")
+        if row.get("blob_b64"):
+            try:
+                raw = base64.b64decode(row["blob_b64"], validate=True)
+            except Exception:
+                return _err(400, "文档二进制内容损坏")
+        else:
+            raw = (row.get("content_text") or "").encode("utf-8")
+        return Response(
+            content=raw,
+            media_type=row.get("mime_type") or "application/octet-stream",
+            headers={
+                "Content-Disposition": f"attachment; filename*=UTF-8''{urllib.parse.quote(row['title'])}",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    async def onlyoffice_callback(doc_id: str, request: Request):
+        import asyncio
+
+        sig = (request.query_params.get("sig") or "").strip()
+        actor = (request.query_params.get("actor") or "").strip()
+        if not _verify_oo_access(doc_id, sig, allowed_extras=(f"cb:{actor}", "cb", "")):
+            return JSONResponse({"error": 1, "message": "invalid signature"}, status_code=403)
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"error": 1, "message": "bad json"}, status_code=400)
+        if not isinstance(body, dict):
+            return JSONResponse({"error": 1, "message": "bad json"}, status_code=400)
+
+        status = int(body.get("status") or 0)
+        dl_url = str(body.get("url") or "").strip()
+        if status in (2, 6) and dl_url:
+            try:
+                updated_bytes = await asyncio.to_thread(_download_oo_bytes, dl_url)
+                users_list = body.get("users") if isinstance(body.get("users"), list) else []
+                editor_name = str((users_list[0] if users_list else "") or actor or "onlyoffice")
+                saved = library.apply_onlyoffice_save(
+                    doc_id,
+                    raw_bytes=updated_bytes,
+                    editor=editor_name,
+                    is_forcesave=(status == 6),
+                )
+            except LookupError:
+                return JSONResponse({"error": 1, "message": "not found"}, status_code=404)
+            except Exception as exc:
+                return JSONResponse({"error": 1, "message": str(exc)}, status_code=502)
+            audit.record(
+                editor_name,
+                "library_write",
+                saved["title"],
+                {"doc_id": doc_id, "version_no": saved["version_no"], "via": "onlyoffice", "status": status},
+            )
+            return {"error": 0}
+        return {"error": 0}
+
+    def get_admin_spaces_summary(request: Request):
+        name, source = identify(request)
+        if not name:
+            return _err(401, "login required")
+        if source != "browser" or "platform-admin" not in roles_of(name):
+            return _err(403, "platform-admin browser session required")
+        return {"spaces": library.admin_spaces_summary()}
+
+    def _add_route_once(route_path: str, endpoint, methods: list[str]):
+        method_set = set(methods)
+        for existing in app.routes:
+            if getattr(existing, "path", None) == route_path and (
+                getattr(existing, "methods", set()) & method_set
+            ):
+                return
+        app.add_api_route(route_path, endpoint, methods=methods)
+
     app.add_api_route(prefix + "/api/library/spaces", get_spaces, methods=["GET"])
     app.add_api_route(prefix + "/api/library/spaces", post_space, methods=["POST"])
     app.add_api_route(prefix + "/api/library/spaces/{space_id}/members", get_space_members, methods=["GET"])
@@ -2840,8 +3429,13 @@ def register_library_routes(
     app.add_api_route(prefix + "/api/library/docs/{doc_id}/star", post_doc_star, methods=["POST"])
     app.add_api_route(prefix + "/api/library/docs/{doc_id}/copy", post_doc_copy, methods=["POST"])
     app.add_api_route(prefix + "/api/library/docs/{doc_id}/preview", preview_doc, methods=["GET"])
+    app.add_api_route(prefix + "/api/library/docs/{doc_id}/onlyoffice-config", get_onlyoffice_config, methods=["GET"])
     app.add_api_route(prefix + "/api/library/docs/{doc_id}/raw", download_doc_raw, methods=["GET"])
     app.add_api_route(prefix + "/api/instance/library/docs/{doc_id}/raw", download_doc_raw, methods=["GET"])
     app.add_api_route(prefix + "/api/instance/library/sync-artifact", instance_sync_artifact, methods=["POST"])
     app.add_api_route(prefix + "/api/library/search", search_library, methods=["GET"])
     app.add_api_route(prefix + "/api/library/ai-polish", post_ai_polish, methods=["POST"])
+    _add_route_once(prefix + "/api/admin/library/spaces-summary", get_admin_spaces_summary, ["GET"])
+    for oo_pfx in ({""} | ({prefix} if prefix else set())):
+        _add_route_once(oo_pfx + "/api/onlyoffice/raw/{doc_id}", onlyoffice_raw, ["GET"])
+        _add_route_once(oo_pfx + "/api/onlyoffice/callback/{doc_id}", onlyoffice_callback, ["POST"])

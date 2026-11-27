@@ -1,4 +1,4 @@
-/* 运营管理台模块化布局样式（100% 复用青衡设计系统 var(--q-*) 语义令牌） */
+/* 运营管理台五大业务模块布局样式（100% 复用青衡设计系统 var(--q-*) 语义令牌） */
 * {
   box-sizing: border-box;
 }
@@ -12,7 +12,7 @@ html, body {
 
 .ops-shell {
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
+  grid-template-columns: 224px minmax(0, 1fr);
   min-height: 100vh;
 }
 
@@ -106,12 +106,13 @@ html, body {
   position: sticky;
   top: 0;
   z-index: 20;
-  height: 52px;
-  padding: 0 28px;
+  min-height: 52px;
+  padding: 8px 28px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  flex-wrap: wrap;
   background: var(--q-surface-0);
   border-bottom: 1px solid var(--q-line);
 }
@@ -126,11 +127,45 @@ html, body {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* 顶栏系统健康状态胶囊按钮 */
+.ops-health-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--q-line);
+  border-radius: var(--q-r-pill);
+  background: var(--q-surface-1);
+  color: var(--q-text-1);
+  font-family: var(--q-font-sans);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.ops-health-pill:hover {
+  background: var(--q-surface-2);
+  border-color: var(--q-line-strong);
+}
+.ops-health-pill[data-tone="ok"] .q-status__dot {
+  background: var(--q-dot-active);
+}
+.ops-health-pill[data-tone="warn"] {
+  background: var(--q-warn-bg);
+  color: var(--q-warn);
+  border-color: var(--q-warn);
+}
+.ops-health-pill[data-tone="warn"] .q-status__dot {
+  background: var(--q-dot-warn);
 }
 
 .ops-content {
   padding: 24px 28px 56px;
-  max-width: 1320px;
+  max-width: 1360px;
   width: 100%;
   display: flex;
   flex-direction: column;
@@ -174,6 +209,224 @@ html, body {
   background: var(--q-surface-1);
 }
 
+/* 运营概览双栏栅格与快捷向导卡片 */
+.ops-overview-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.ops-col-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+.ops-guide-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.ops-guide-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 14px 16px;
+  border: 1px solid var(--q-line);
+  border-radius: var(--q-r-md);
+  background: var(--q-surface-1);
+  color: var(--q-text-1);
+  font-family: var(--q-font-sans);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.ops-guide-card:hover {
+  background: var(--q-brand-subtle);
+  border-color: var(--q-brand);
+}
+.ops-guide-card__title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--q-text-1);
+}
+.ops-guide-card:hover .ops-guide-card__title {
+  color: var(--q-brand);
+}
+.ops-guide-card__desc {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--q-text-2);
+}
+
+/* 排行榜与单字头像徽标 */
+.ops-emp-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--q-r-sm);
+  background: var(--q-av-bg-0);
+  color: var(--q-av-fg-0);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.ops-rank-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ops-rank-row {
+  display: grid;
+  grid-template-columns: 22px 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--q-r-md);
+  background: var(--q-surface-1);
+}
+.ops-rank-num {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--q-text-3);
+  text-align: center;
+}
+.ops-rank-bar-track {
+  height: 5px;
+  border-radius: var(--q-r-pill);
+  background: var(--q-surface-3);
+  overflow: hidden;
+  margin-top: 4px;
+}
+.ops-rank-bar-fill {
+  height: 100%;
+  border-radius: var(--q-r-pill);
+  background: var(--q-brand);
+}
+
+/* 组织与成员：飞书风格左树右表分栏 */
+.ops-split-layout {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.ops-tree-panel {
+  border: 1px solid var(--q-line);
+  border-radius: var(--q-r-lg);
+  background: var(--q-surface-1);
+  padding: 12px 8px;
+  max-height: calc(100vh - 180px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ops-tree-head {
+  padding: 2px 8px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--q-text-3);
+  border-bottom: 1px solid var(--q-line);
+  margin-bottom: 6px;
+}
+.ops-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding-right: 8px;
+  border-radius: var(--q-r-sm);
+  cursor: pointer;
+  color: var(--q-text-2);
+  font-size: 13px;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.ops-tree-row:hover {
+  background: var(--q-surface-2);
+  color: var(--q-text-1);
+}
+.ops-tree-row[data-selected="true"] {
+  background: var(--q-brand-subtle);
+  color: var(--q-brand);
+  font-weight: 600;
+}
+.ops-tree-toggle {
+  width: 20px;
+  height: 20px;
+  border: 0;
+  background: transparent;
+  color: var(--q-text-3);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  padding: 0;
+  flex-shrink: 0;
+}
+.ops-tree-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ops-tree-count {
+  font-size: 11.5px;
+  color: var(--q-text-3);
+  flex-shrink: 0;
+}
+
+/* 联网双模切换卡片 */
+.ops-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.ops-mode-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 18px 20px;
+  border: 1.5px solid var(--q-line-strong);
+  border-radius: var(--q-r-lg);
+  background: var(--q-surface-0);
+  text-align: left;
+  font-family: var(--q-font-sans);
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+}
+.ops-mode-card:hover {
+  background: var(--q-surface-1);
+}
+.ops-mode-card[aria-pressed="true"] {
+  border-color: var(--q-brand);
+  background: var(--q-brand-subtle);
+}
+.ops-mode-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ops-mode-card__title {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--q-text-1);
+}
+.ops-mode-card[aria-pressed="true"] .ops-mode-card__title {
+  color: var(--q-brand);
+}
+.ops-mode-card__desc {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--q-text-2);
+}
+
 .ops-form-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
@@ -193,7 +446,7 @@ html, body {
 }
 
 .ops-org-list {
-  max-height: 320px;
+  max-height: 280px;
   overflow-y: auto;
   border: 1px solid var(--q-line);
   border-radius: var(--q-r-md);
@@ -215,7 +468,7 @@ html, body {
   background: var(--q-surface-1);
 }
 
-/* 全屏会话审计回放阅读器（低于弹窗层 1099/1100，保证关键帧放大弹窗正常浮于回放层之上） */
+/* 全屏会话审计回放阅读器与 OnlyOffice 在线编辑器浮层 */
 .ops-replay-screen {
   position: fixed;
   inset: 0;
@@ -267,7 +520,7 @@ html, body {
   color: var(--q-text-2);
 }
 
-@media (max-width: 920px) {
+@media (max-width: 980px) {
   .ops-shell {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -286,6 +539,10 @@ html, body {
     white-space: nowrap;
   }
   .ops-card-pair,
+  .ops-overview-grid,
+  .ops-split-layout,
+  .ops-mode-grid,
+  .ops-guide-grid,
   .ops-replay-grid {
     grid-template-columns: minmax(0, 1fr);
   }

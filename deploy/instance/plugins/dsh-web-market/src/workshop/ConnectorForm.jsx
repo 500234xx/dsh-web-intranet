@@ -29,13 +29,13 @@ export function ConnectorForm({ url, onUrlChange, headers = [], onHeadersChange 
       <Field
         label="服务接口地址"
         required
-        hint="仅允许连接管理员已在出站白名单登记的内网 HTTP/HTTPS 服务地址"
+        hint="请填写符合平台联网访问策略的业务服务 HTTP/HTTPS 地址"
       >
         <Input
           value={url}
           onChange={(e) => onUrlChange(e.target.value)}
           data-testid="ws-connector-url"
-          placeholder="例如 http://10.88.12.20:8080/mcp"
+          placeholder="例如 http://10.88.12.20:8080/service"
         />
       </Field>
 

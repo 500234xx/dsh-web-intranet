@@ -151,6 +151,8 @@ services:
       DSH_MODEL_GATEWAY_URL: http://model-gateway:4000
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
       LLM_UPSTREAM_EXTRA_HEADERS: ${LLM_UPSTREAM_EXTRA_HEADERS:-}
+      DSH_EGRESS_PROXY_URL: http://egress-proxy:3128
+      DSH_ONLYOFFICE_PUBLIC_PREFIX: /services/onlyoffice
     networks:
       - internal
     depends_on:
@@ -161,6 +163,53 @@ services:
       interval: 2s
       timeout: 5s
       retries: 30
+    restart: unless-stopped
+
+  # 受控双模出站代理网关：统一承接实例容器与受控浏览器的外部网络访问，支持双模实时热切换
+  egress-proxy:
+    build: ./egress-proxy
+    image: dsh-web-egress-proxy:local
+    environment:
+      TZ: Asia/Shanghai
+      DSH_PLATFORM_URL: http://platform:8000
+      DSH_PLATFORM_API_TOKEN: ${DSH_PLATFORM_API_TOKEN}
+      DSH_DEFAULT_EGRESS_MODE: ${DSH_DEFAULT_EGRESS_MODE:-open}
+      DSH_PUBLIC_ORIGIN: ${DSH_PUBLIC_ORIGIN}
+      DSH_ISC_BASE: ${DSH_ISC_BASE:-}
+      DSH_ISC_PUBLIC_BASE: ${DSH_ISC_PUBLIC_BASE:-}
+    networks:
+      - internal
+      - egress
+    depends_on:
+      platform:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request;urllib.request.urlopen('http://127.0.0.1:3128/healthz',timeout=5)\""]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  # 在线协同 Office 服务：经 Hub /services/onlyoffice 同源反向代理提供 Word / Excel / PPT 实时协同编辑
+  onlyoffice:
+    image: onlyoffice/documentserver:8.2
+    environment:
+      TZ: Asia/Shanghai
+      JWT_ENABLED: "true"
+      JWT_SECRET: ${DSH_PLATFORM_SECRET}
+      JWT_HEADER: Authorization
+      ALLOW_PRIVATE_IP_ADDRESS: "true"
+      WOPI_ENABLED: "false"
+    volumes:
+      - onlyoffice-data:/var/www/onlyoffice/Data
+      - ./onlyoffice/onlyoffice-subpath.conf:/etc/nginx/conf.d/onlyoffice-subpath.conf:ro
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:80/healthcheck | grep -q true"]
+      interval: 5s
+      timeout: 5s
+      retries: 36
     restart: unless-stopped
 
 
@@ -275,3 +324,4 @@ volumes:
   # 平台后端库
   platform-db-data:
   verdaccio-data:
+  onlyoffice-data:

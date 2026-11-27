@@ -137,7 +137,11 @@ c.JupyterHub.load_roles = [
     # 逐个发放访问 scope，名单来自服务接入注册表。
     {
         "name": "user",
-        "scopes": ["self", "access:services!service=platform"]
+        "scopes": [
+            "self",
+            "access:services!service=platform",
+            "access:services!service=onlyoffice",
+        ]
         + [
             f"access:services!service={s['name']}"
             for s in _SERVICE_REGISTRY
@@ -247,6 +251,11 @@ c.JupyterHub.services = [
         # 一方内部服务，免"授权此应用"确认页
         "oauth_no_confirm": True,
     },
+    # 在线协同 Office 引擎：经 /services/onlyoffice/* 同源代理 HTTP 与 WebSocket
+    {
+        "name": "onlyoffice",
+        "url": "http://onlyoffice:8080",
+    },
     # 已注册场景服务：会话复用平台签发的 cookie，不需要自己的
     # OAuth client；api_token 只用来查 hub 用户/账号状态。
     # 名单来自服务接入注册表（改表后重启 hub 生效）。
@@ -340,6 +349,8 @@ c.DockerSpawner.environment = {
     "DSH_MODEL_LIST": DSH_MODEL_LIST,
     # 平台后端内网地址（实例直连并用自身令牌自证身份）
     "DSH_PLATFORM_URL": PLATFORM_INTERNAL_URL,
+    # 受控双模出站代理网关地址（供容器与受控浏览器统一走代理出站）
+    "DSH_EGRESS_PROXY_URL": os.environ.get("DSH_EGRESS_PROXY_URL", "http://egress-proxy:3128"),
     # 已注册服务的地址表：实例用它放行 internal + 插件发现端点
     "DSH_SERVICE_URLS": json.dumps(DSH_SERVICE_URLS, ensure_ascii=False),
     # 场景插件等 headless 补位插入表（通用机制，底座不写死任何场景名）

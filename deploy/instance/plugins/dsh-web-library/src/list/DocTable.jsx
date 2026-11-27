@@ -6,6 +6,7 @@ export function DocTable({
   docs = [],
   loading = false,
   error = null,
+  hideSpaceColumn = false,
   onRetry,
   onOpenDoc,
   onDraftWithDoc,
@@ -19,32 +20,48 @@ export function DocTable({
     {
       key: 'title',
       title: '名称',
-      render: (row) => (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-          <span className="q-ext-badge">{extBadgeText(row)}</span>
-          <span
-            style={{
-              fontWeight: 500,
-              color: 'var(--q-text-1)',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-            }}
-            title={row.title}
-          >
-            {row.title}
-          </span>
-          {row.starred ? <Icon name="star" size={13} filled style={{ color: 'var(--q-warn)', flexShrink: 0 }} /> : null}
-        </div>
-      ),
+      render: (row) => {
+        const badge = extBadgeText(row);
+        return (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+            <span className="q-ext-badge" data-ext={badge}>
+              {badge}
+            </span>
+            <span
+              style={{
+                fontWeight: 500,
+                color: 'var(--q-text-1)',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+              title={row.title}
+            >
+              {row.title}
+            </span>
+            {row.is_artifact ? <Tag tone="brand">AI 对话产出</Tag> : null}
+            {row.starred ? <Icon name="star" size={13} filled style={{ color: 'var(--q-warn)', flexShrink: 0 }} /> : null}
+          </div>
+        );
+      },
     },
-    {
-      key: 'space_name',
-      title: '所属空间',
-      priority: '2',
-      width: '180px',
-      render: (row) => <span className="q-muted q-nowrap">{row.space_name || '—'}</span>,
-    },
+    !hideSpaceColumn
+      ? {
+          key: 'space_name',
+          title: '所属位置',
+          priority: '2',
+          width: '176px',
+          render: (row) => (
+            <span className="q-muted q-nowrap">
+              {row.space_kind === 'personal'
+                ? '我的空间'
+                : row.space_kind === 'company_templates'
+                  ? '模板中心'
+                  : row.space_name || '—'}
+            </span>
+          ),
+        }
+      : null,
     {
       key: 'size_bytes',
       title: '大小',
@@ -63,7 +80,7 @@ export function DocTable({
       key: 'actions',
       title: '',
       isActions: true,
-      width: '148px',
+      width: '156px',
       render: (row) => {
         if (row.is_folder) {
           return row.can_edit ? (
@@ -82,7 +99,8 @@ export function DocTable({
           ) : null;
         }
         const ext = String(row.ext || '').toLowerCase();
-        const isTemplateCandidate = ext === '.docx' || ext === '.pptx' || row.space_kind === 'company_templates';
+        const isTemplateCandidate =
+          ext === '.docx' || ext === '.pptx' || ext === '.xlsx' || row.space_kind === 'company_templates';
         return (
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
             {isTemplateCandidate ? (
@@ -114,7 +132,7 @@ export function DocTable({
                 {
                   key: 'copy',
                   icon: 'copy',
-                  label: '复制到我的资料',
+                  label: '复制并编辑',
                   onClick: () => onCopyToPersonal(row),
                 },
                 {
@@ -147,7 +165,7 @@ export function DocTable({
         );
       },
     },
-  ];
+  ].filter(Boolean);
 
   return (
     <DataTable
@@ -157,8 +175,8 @@ export function DocTable({
       loading={loading}
       error={error}
       onRetry={onRetry}
-      emptyTitle="当前空间暂无资料"
-      emptyDesc="支持新建在线文档、在线表格或上传 .docx / .pptx / .xlsx / .pdf 等常用办公文件。"
+      emptyTitle="当前列表暂无资料"
+      emptyDesc="可点击左上角新建 Word / Excel / PPT / 在线云文档，或直接拖拽上传本地办公文件。"
       emptyAction={emptyAction}
       onRowClick={onOpenDoc}
       ariaLabel="资料文档列表"

@@ -55,7 +55,7 @@ export function apply(ctx) {
           } catch {}
           if (sid) {
             const matched = steps.filter((s) => s && s.session_id === sid)
-            steps = matched
+            steps = matched.length > 0 ? matched : steps.filter((s) => s && !s.session_id)
           }
           const chromiumRunning = await portOpen(9223)
           return jsonResp({ chromiumRunning, steps })

@@ -181,6 +181,31 @@ export const MARKET_CSS = `
   background: var(--q-surface-2);
   color: var(--q-text-1);
 }
+.q-equip-btn[aria-pressed="true"],
+.q-equip-btn--active {
+  background: var(--q-brand-subtle);
+  color: var(--q-brand);
+  font-weight: 600;
+}
+.q-equip-btn[aria-pressed="true"]:hover,
+.q-equip-btn--active:hover {
+  background: var(--q-brand-subtle);
+  color: var(--q-brand-hover);
+}
+.q-equip-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--q-r-pill);
+  background: var(--q-brand);
+  color: var(--q-text-on-brand);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
 .q-equip-sep {
   width: 1px;
   height: 14px;
@@ -239,7 +264,26 @@ export const MARKET_CSS = `
   background: var(--q-surface-1);
 }
 
-/* 工坊整页编辑器 */
+/* 工坊整页编辑器与一句话智能生成栏 */
+.q-ws-ai-bar {
+  padding: 14px 24px;
+  background: var(--q-brand-subtle);
+  border-bottom: 1px solid var(--q-line);
+}
+.q-ws-ai-bar__inner {
+  max-width: 1080px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.q-ws-ai-bar__label {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--q-brand);
+  white-space: nowrap;
+}
 .q-ws-editor {
   min-height: 100%;
   display: flex;

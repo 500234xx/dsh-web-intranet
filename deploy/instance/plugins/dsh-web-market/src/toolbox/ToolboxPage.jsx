@@ -106,6 +106,30 @@ export function ToolboxPage({ layout, uiWorkspace }) {
     [layout, uiWorkspace],
   );
 
+  const handleClonePreset = useCallback((catItem) => {
+    if (!catItem) return;
+    const rawSpec = catItem.spec || {};
+    const p = rawSpec.preset && typeof rawSpec.preset === 'object' ? { ...rawSpec, ...rawSpec.preset } : rawSpec;
+    const char = resolveEmployeeChar({ ...p, presetId: p.presetId || catItem.item, title: catItem.title });
+    const clonedSeed = {
+      isCloneSeed: true,
+      title: `${catItem.title}（副本）`,
+      description: catItem.description || p.welcomePrompt || '',
+      spec: {
+        avatarChar: char,
+        roleTitle: p.roleTitle || '业务协作专员',
+        systemPrompt: p.systemPrompt || '',
+        skills: Array.isArray(p.skills) ? p.skills : [],
+        mcps: Array.isArray(p.mcps) && p.mcps.length > 0 ? p.mcps : ['platform'],
+        playwright: Boolean(p.playwright),
+        starterPrompts: Array.isArray(p.starterPrompts) ? p.starterPrompts : [],
+      },
+    };
+    setTab('workshop');
+    setCatFilter('preset');
+    setEditorState({ category: 'preset', item: clonedSeed });
+  }, []);
+
   const handleDeleteWorkshop = async (ws) => {
     const ok = confirm
       ? await confirm({
@@ -211,7 +235,7 @@ export function ToolboxPage({ layout, uiWorkspace }) {
                   data-testid="workshop-create-mcp-btn"
                   onClick={() => setEditorState({ category: 'mcp', item: null })}
                 >
-                  接入连接器
+                  接入扩展工具
                 </Button>
               </div>
             ) : null}
@@ -234,8 +258,8 @@ export function ToolboxPage({ layout, uiWorkspace }) {
               testId="toolbox-category-seg"
               items={[
                 { value: 'preset', label: '数字员工', count: countsByCat.preset, testId: 'seg-preset' },
-                { value: 'skill', label: '技能', count: countsByCat.skill, testId: 'seg-skill' },
-                { value: 'mcp', label: '连接器', count: countsByCat.mcp, testId: 'seg-mcp' },
+                { value: 'skill', label: '办公技能', count: countsByCat.skill, testId: 'seg-skill' },
+                { value: 'mcp', label: '扩展工具', count: countsByCat.mcp, testId: 'seg-mcp' },
               ]}
             />
             <SearchInput
@@ -258,8 +282,8 @@ export function ToolboxPage({ layout, uiWorkspace }) {
               {filteredWorkshop.length === 0 ? (
                 <EmptyState
                   icon="toolbox"
-                  title={`暂无自建${catFilter === 'preset' ? '数字员工' : catFilter === 'skill' ? '技能' : '连接器'}`}
-                  desc="点击右上角按钮创建个人专属能力，保存后在本人会话中立即可用；验证成熟后可申请上架共享给部门同事。"
+                  title={`暂无自建${catFilter === 'preset' ? '数字员工' : catFilter === 'skill' ? '办公技能' : '扩展工具'}`}
+                  desc="点击右上角按钮创建个人专属数字员工或技能，保存后在本人对话中立即可用；试用成熟后可申请上架共享给部门同事。"
                   action={
                     <Button
                       variant="primary"
@@ -270,7 +294,7 @@ export function ToolboxPage({ layout, uiWorkspace }) {
                         ? '新建数字员工'
                         : catFilter === 'skill'
                           ? '新建技能'
-                          : '接入连接器'}
+                          : '接入扩展工具'}
                     </Button>
                   }
                 />
@@ -417,6 +441,7 @@ export function ToolboxPage({ layout, uiWorkspace }) {
           onClose={() => setDrawerItemId(null)}
           onToggle={handleToggleItem}
           onStartChat={launchPresetChat}
+          onClonePreset={handleClonePreset}
         />
       </div>
     </QinghengRoot>

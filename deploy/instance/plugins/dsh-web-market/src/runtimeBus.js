@@ -3,11 +3,20 @@ import { DEFAULT_PRESETS, resolveEmployeeChar } from './defaults.js';
 
 function normalizePresets(list) {
   if (!Array.isArray(list) || list.length === 0) return DEFAULT_PRESETS;
-  return list.map((p) => ({
-    ...p,
-    avatarChar: resolveEmployeeChar(p),
-    avatar: resolveEmployeeChar(p),
-  }));
+  const fallbackMap = new Map(DEFAULT_PRESETS.map((d) => [d.presetId, d]));
+  return list.map((p) => {
+    const fb = fallbackMap.get(p.presetId);
+    const starters =
+      Array.isArray(p.starterPrompts) && p.starterPrompts.length > 0
+        ? p.starterPrompts
+        : (fb && fb.starterPrompts) || [];
+    return {
+      ...p,
+      starterPrompts: starters,
+      avatarChar: resolveEmployeeChar(p),
+      avatar: resolveEmployeeChar(p),
+    };
+  });
 }
 
 export const runtimeBus = {

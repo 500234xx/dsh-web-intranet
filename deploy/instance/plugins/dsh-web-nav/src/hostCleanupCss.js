@@ -78,7 +78,7 @@ button[aria-label="Choose workspace"] {
   cursor: pointer;
   padding: 0 10px;
   height: 40px;
-  width: 100%;
+  flex: 1;
   min-width: 0;
   color: var(--q-text-1);
   font-family: var(--q-font-sans);
@@ -88,11 +88,34 @@ button[aria-label="Choose workspace"] {
   background: var(--q-surface-2);
 }
 .dsh-nav-launcher.rail {
+  flex: none;
   width: 36px;
   height: 36px;
   padding: 0;
   justify-content: center;
   gap: 0;
+}
+.dsh-nav-ops-link {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: var(--q-r-sm);
+  border: 1px solid var(--q-line-strong);
+  background: var(--q-surface-1);
+  color: var(--q-brand);
+  font-family: var(--q-font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.dsh-nav-ops-link:hover {
+  background: var(--q-brand-subtle);
+  border-color: var(--q-brand);
 }
 .dsh-nav-name {
   font-size: 13.5px;

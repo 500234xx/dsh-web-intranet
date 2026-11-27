@@ -28,14 +28,18 @@ def _now_iso() -> str:
 
 
 def parse_egress_target(raw_target: str, explicit_port=None) -> tuple[str, str, int | None]:
-    """解析出站白名单目标：支持 IP / CIDR / 域名 / host:port。
+    """解析联网访问控制目标：支持 IP / CIDR / 根域名(baidu.com) / 通配域名(*.baidu.com) / host:port。
     返回 (normalized_key, host_or_cidr, port)。
     """
     s = str(raw_target or "").strip()
     if not s:
-        raise ValueError("白名单目标地址不能为空")
+        raise ValueError("目标地址不能为空")
+    wildcard_prefix = False
+    if s.startswith("*."):
+        wildcard_prefix = True
+        s = s[2:].strip()
     if "*" in s:
-        raise ValueError("出站白名单不支持通配符域名（如 *.example.com），请填写具体域名、IPv4 地址或 CIDR 网段")
+        raise ValueError("通配符仅支持形如 *.example.com 的子域前缀写法，或直接填写根域名 example.com")
     if "://" in s:
         parsed = urllib.parse.urlparse(s)
         if not parsed.hostname:
@@ -54,6 +58,8 @@ def parse_egress_target(raw_target: str, explicit_port=None) -> tuple[str, str, 
             host_part = s.lower()
             port_part = None
         if "/" in host_part:
+            if wildcard_prefix:
+                raise ValueError("CIDR 网段不能使用 *. 前缀")
             try:
                 net = ipaddress.ip_network(host_part, strict=False)
             except ValueError as exc:
@@ -72,21 +78,39 @@ def parse_egress_target(raw_target: str, explicit_port=None) -> tuple[str, str, 
         raise ValueError("端口号须在 1 ~ 65535 之间")
 
     if "/" not in host_part:
+        ip_obj = None
         try:
             ip_obj = ipaddress.ip_address(host_part)
+        except ValueError:
+            ip_obj = None
+        if ip_obj is not None:
+            if wildcard_prefix:
+                raise ValueError("IP 地址不能使用 *. 通配符前缀")
             if ip_obj.version != 4:
                 raise ValueError("当前仅支持 IPv4 地址")
             host_part = str(ip_obj)
-        except ValueError:
+        else:
             if not _HOST_RE.match(host_part):
                 raise ValueError(f"无效的域名或 IP: {host_part}")
+            if wildcard_prefix:
+                host_part = f"*.{host_part}"
 
     norm = f"{host_part}:{port_part}" if port_part else host_part
     return norm, host_part, port_part
 
 
+def _domain_match_with_subdomains(host: str, rule_host: str) -> bool:
+    h = host.lower().strip(".")
+    rh = rule_host.lower().strip()
+    if rh.startswith("*."):
+        root = rh[2:].strip(".")
+        return bool(root) and (h == root or h.endswith("." + root))
+    rh = rh.strip(".")
+    return bool(rh) and (h == rh or h.endswith("." + rh))
+
+
 class EgressWhitelistStore:
-    """容器网络出站白名单（Default Deny 下显式放行的 IP/CIDR/域名:端口）。"""
+    """联网访问控制存储（支持 mode='open' 默认放行与 mode='whitelist' 严格白名单双模 0 秒切换，及 allow/deny 规则）。"""
 
     def __init__(self, engine):
         self.engine = engine
@@ -100,6 +124,7 @@ class EgressWhitelistStore:
                     " target TEXT NOT NULL UNIQUE,"
                     " port INTEGER,"
                     " protocol TEXT NOT NULL DEFAULT 'tcp',"
+                    " rule_type TEXT NOT NULL DEFAULT 'allow',"
                     " description TEXT NOT NULL DEFAULT '',"
                     " enabled INTEGER NOT NULL DEFAULT 1,"
                     " created_by TEXT NOT NULL DEFAULT '',"
@@ -112,19 +137,69 @@ class EgressWhitelistStore:
                     " target TEXT NOT NULL UNIQUE,"
                     " port INTEGER,"
                     " protocol TEXT NOT NULL DEFAULT 'tcp',"
+                    " rule_type TEXT NOT NULL DEFAULT 'allow',"
                     " description TEXT NOT NULL DEFAULT '',"
                     " enabled INTEGER NOT NULL DEFAULT 1,"
                     " created_by TEXT NOT NULL DEFAULT '',"
                     " created_at TEXT NOT NULL DEFAULT '')"
                 )
             )
+            conn.execute(
+                text(
+                    "CREATE TABLE IF NOT EXISTS egress_settings ("
+                    " key TEXT PRIMARY KEY,"
+                    " value TEXT NOT NULL DEFAULT '',"
+                    " updated_by TEXT NOT NULL DEFAULT '',"
+                    " updated_at TEXT NOT NULL DEFAULT '')"
+                )
+            )
+        # 幂等补列 rule_type（兼容既有库）
+        try:
+            with self.engine.begin() as conn:
+                conn.execute(
+                    text("ALTER TABLE egress_whitelist ADD COLUMN rule_type TEXT NOT NULL DEFAULT 'allow'")
+                )
+        except Exception:
+            pass
+
+    def get_mode(self) -> str:
+        default_m = (os.environ.get("DSH_DEFAULT_EGRESS_MODE") or "open").strip().lower()
+        if default_m not in ("open", "whitelist"):
+            default_m = "open"
+        try:
+            with self.engine.connect() as conn:
+                row = conn.execute(
+                    text("SELECT value FROM egress_settings WHERE key = 'egress_mode'")
+                ).first()
+            if row and str(row.value or "").strip().lower() in ("open", "whitelist"):
+                return str(row.value).strip().lower()
+        except Exception:
+            pass
+        return default_m
+
+    def set_mode(self, mode: str, actor: str = "") -> str:
+        m = str(mode or "").strip().lower()
+        if m not in ("open", "whitelist"):
+            raise ValueError("联网模式仅支持 open（默认放行）或 whitelist（严格白名单）")
+        now = _now_iso()
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO egress_settings (key, value, updated_by, updated_at)"
+                    " VALUES ('egress_mode', :v, :by, :at)"
+                    " ON CONFLICT (key) DO UPDATE SET"
+                    " value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at"
+                ),
+                {"v": m, "by": str(actor or "")[:120], "at": now},
+            )
+        return m
 
     def list_rules(self, *, only_enabled: bool = False) -> list[dict]:
         where = " WHERE enabled = 1" if only_enabled else ""
         with self.engine.connect() as conn:
             rows = conn.execute(
                 text(
-                    "SELECT id, target, port, protocol, description, enabled,"
+                    "SELECT id, target, port, protocol, rule_type, description, enabled,"
                     f" created_by, created_at FROM egress_whitelist{where} ORDER BY id ASC"
                 )
             ).all()
@@ -133,6 +208,9 @@ class EgressWhitelistStore:
             _, host_or_cidr, parsed_port = parse_egress_target(r.target, r.port)
             raw_proto = (r.protocol or "tcp").strip().lower()
             norm_proto = "all" if raw_proto in ("any", "*", "") else raw_proto
+            rtype = str(getattr(r, "rule_type", None) or "allow").strip().lower()
+            if rtype not in ("allow", "deny"):
+                rtype = "allow"
             out.append(
                 {
                     "id": r.id,
@@ -140,6 +218,7 @@ class EgressWhitelistStore:
                     "host": host_or_cidr,
                     "port": parsed_port,
                     "protocol": norm_proto,
+                    "rule_type": rtype,
                     "description": r.description or "",
                     "enabled": bool(r.enabled),
                     "created_by": r.created_by or "",
@@ -155,6 +234,7 @@ class EgressWhitelistStore:
         *,
         port=None,
         protocol: str = "tcp",
+        rule_type: str = "allow",
         description: str = "",
         enabled: bool = True,
     ) -> dict:
@@ -163,22 +243,26 @@ class EgressWhitelistStore:
             proto = "all"
         if proto not in ("tcp", "udp", "all"):
             raise ValueError("协议仅支持 tcp / udp / all")
+        rtype = (rule_type or "allow").strip().lower()
+        if rtype not in ("allow", "deny"):
+            raise ValueError("规则类型仅支持 allow（允许）或 deny（禁止）")
         norm, _, parsed_port = parse_egress_target(raw_target, port)
         now = _now_iso()
         with self.engine.begin() as conn:
             conn.execute(
                 text(
                     "INSERT INTO egress_whitelist"
-                    " (target, port, protocol, description, enabled, created_by, created_at)"
-                    " VALUES (:t, :p, :proto, :desc, :en, :by, :at)"
+                    " (target, port, protocol, rule_type, description, enabled, created_by, created_at)"
+                    " VALUES (:t, :p, :proto, :rtype, :desc, :en, :by, :at)"
                     " ON CONFLICT (target) DO UPDATE SET"
-                    " port = EXCLUDED.port, protocol = EXCLUDED.protocol,"
+                    " port = EXCLUDED.port, protocol = EXCLUDED.protocol, rule_type = EXCLUDED.rule_type,"
                     " description = EXCLUDED.description, enabled = EXCLUDED.enabled"
                 ),
                 {
                     "t": norm,
                     "p": parsed_port,
                     "proto": proto,
+                    "rtype": rtype,
                     "desc": str(description or "").strip()[:300],
                     "en": 1 if enabled else 0,
                     "by": str(actor or "")[:120],
@@ -187,7 +271,7 @@ class EgressWhitelistStore:
             )
             row = conn.execute(
                 text(
-                    "SELECT id, target, port, protocol, description, enabled, created_by, created_at"
+                    "SELECT id, target, port, protocol, rule_type, description, enabled, created_by, created_at"
                     " FROM egress_whitelist WHERE target = :t"
                 ),
                 {"t": norm},
@@ -199,6 +283,7 @@ class EgressWhitelistStore:
             "host": host_or_cidr,
             "port": p_out,
             "protocol": row.protocol,
+            "rule_type": getattr(row, "rule_type", "allow") or "allow",
             "description": row.description,
             "enabled": bool(row.enabled),
             "created_by": row.created_by,
@@ -228,14 +313,14 @@ class EgressWhitelistStore:
         return {"id": row.id, "target": row.target}
 
     def is_url_allowed(self, url: str, extra_allowed_hosts: set[str] | None = None) -> tuple[bool, str]:
-        """校验 HTTP(S) URL 的主机与端口是否命中出站白名单或平台内置放行核心主机。"""
+        """校验 HTTP(S) URL 的主机与端口是否符合当前联网策略（open 默认放行 / whitelist 严格白名单）。"""
         parsed = urllib.parse.urlparse(str(url or "").strip())
         if parsed.scheme not in ("http", "https") or not parsed.hostname:
             return False, "仅支持合法的 http:// 或 https:// 远程服务地址"
         host = parsed.hostname.lower()
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
 
-        core = {"platform", "hub", "verdaccio", "model-gateway"}
+        core = {"platform", "hub", "verdaccio", "model-gateway", "onlyoffice"}
         if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
             core.add("mock-isc")
         if extra_allowed_hosts:
@@ -248,7 +333,27 @@ class EgressWhitelistStore:
         except ValueError:
             host_ip = None
 
-        for rule in self.list_rules(only_enabled=True):
+        if host_ip is not None and (host_ip.is_loopback or host_ip.is_link_local or host_ip.is_multicast):
+            return False, f"安全策略禁止访问本地回环或元数据地址 {host}"
+
+        rules = self.list_rules(only_enabled=True)
+        for rule in rules:
+            if rule.get("rule_type") != "deny":
+                continue
+            r_host = rule["host"]
+            r_port = rule["port"]
+            if r_port is not None and r_port != port:
+                continue
+            if "/" in r_host:
+                if host_ip is not None and host_ip in ipaddress.ip_network(r_host, strict=False):
+                    return False, f"目标地址 {host}:{port} 命中平台禁止访问黑名单 ({rule['target']})"
+            elif _domain_match_with_subdomains(host, r_host):
+                return False, f"目标地址 {host}:{port} 命中平台禁止访问黑名单 ({rule['target']})"
+
+        matched_allow = None
+        for rule in rules:
+            if rule.get("rule_type") == "deny":
+                continue
             r_host = rule["host"]
             r_port = rule["port"]
             if r_port is not None and r_port != port:
@@ -257,15 +362,26 @@ class EgressWhitelistStore:
                 if host_ip is not None:
                     try:
                         if host_ip in ipaddress.ip_network(r_host, strict=False):
-                            return True, rule["target"]
+                            matched_allow = rule["target"]
+                            break
                     except ValueError:
                         continue
-            elif r_host == host or (r_host.startswith("*.") and host.endswith(r_host[1:])):
-                return True, rule["target"]
+            elif _domain_match_with_subdomains(host, r_host):
+                matched_allow = rule["target"]
+                break
+
+        if matched_allow:
+            return True, matched_allow
+
+        if host_ip is not None and host_ip.is_private:
+            return False, f"内网私有地址 {host}:{port} 须在「管理后台 → 联网访问控制」显式添加允许规则后方可接入"
+
+        if self.get_mode() == "open":
+            return True, "open_mode"
 
         return (
             False,
-            f"目标地址 {host}:{port} 未在平台「容器出站白名单」中登记放行，请联系管理员在运营管理台（/ops → 安全与出站白名单）添加后再接入",
+            f"目标地址 {host}:{port} 未在平台「允许访问白名单」中登记，请联系管理员在管理后台添加域名（或切换为默认放行模式）",
         )
 
 
@@ -638,12 +754,78 @@ def register_security_routes(
             return None, _err(403, "forbidden")
         return name, None
 
-    # ---- 出站白名单 ----
+    # ---- 联网访问控制（双模：open 默认放行 / whitelist 严格白名单） ----
     def admin_list_egress(request: Request):
         _, err = _admin(request)
         if err:
             return err
-        return {"rules": egress.list_rules(only_enabled=False), "default_policy": "DROP"}
+        mode = egress.get_mode()
+        return {
+            "mode": mode,
+            "default_policy": "ALLOW" if mode == "open" else "DROP",
+            "rules": egress.list_rules(only_enabled=False),
+        }
+
+    async def admin_set_egress_mode(request: Request):
+        actor, err = _admin(request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            return _err(400, "请求体必须是合法 JSON")
+        try:
+            next_mode = egress.set_mode(str((body or {}).get("mode") or ""), actor=actor)
+        except ValueError as exc:
+            return _err(400, str(exc))
+        audit.record(actor, "egress_mode_change", next_mode, {"mode": next_mode})
+        return {"ok": True, "mode": next_mode}
+
+    async def admin_test_egress(request: Request):
+        _, err = _admin(request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            return _err(400, "请求体必须是合法 JSON")
+        test_url = str((body or {}).get("url") or "").strip()
+        if not test_url:
+            return _err(400, "请输入要测试的目标网址")
+        if "://" not in test_url:
+            test_url = "https://" + test_url
+        allowed, detail = egress.is_url_allowed(test_url)
+        mode = egress.get_mode()
+        if not allowed:
+            return {"ok": True, "allowed": False, "mode": mode, "reason": detail}
+        proxy_url = (os.environ.get("DSH_EGRESS_PROXY_URL") or "http://egress-proxy:3128").strip()
+        import time as _time
+        import httpx as _httpx
+        t0 = _time.monotonic()
+        try:
+            async with _httpx.AsyncClient(proxy=proxy_url, verify=False, timeout=6.0, follow_redirects=True) as cli:
+                resp = await cli.get(test_url)
+            ms = int((_time.monotonic() - t0) * 1000)
+            return {
+                "ok": True,
+                "allowed": True,
+                "reachable": True,
+                "mode": mode,
+                "matched": detail,
+                "status_code": resp.status_code,
+                "ms": ms,
+            }
+        except Exception as exc:
+            ms = int((_time.monotonic() - t0) * 1000)
+            return {
+                "ok": True,
+                "allowed": True,
+                "reachable": False,
+                "mode": mode,
+                "matched": detail,
+                "ms": ms,
+                "reason": f"策略已放行，但网络探测异常：{exc}",
+            }
 
     async def admin_add_egress(request: Request):
         actor, err = _admin(request)
@@ -661,12 +843,13 @@ def register_security_routes(
                 str(body.get("target") or ""),
                 port=body.get("port"),
                 protocol=str(body.get("protocol") or "tcp"),
+                rule_type=str(body.get("rule_type") or "allow"),
                 description=str(body.get("description") or ""),
                 enabled=bool(body.get("enabled", True)),
             )
         except ValueError as exc:
             return _err(400, str(exc))
-        audit.record(actor, "egress_whitelist_add", rule["target"], {"port": rule["port"] or 0})
+        audit.record(actor, "egress_whitelist_add", rule["target"], {"port": rule["port"] or 0, "rule_type": rule["rule_type"]})
         return {"ok": True, "rule": rule}
 
     async def admin_patch_egress(rule_id: int, request: Request):
@@ -698,7 +881,12 @@ def register_security_routes(
             name, source = identify(request)
             if not name or source not in ("instance", "browser"):
                 return _err(403, "instance or service token required")
-        return {"rules": egress.list_rules(only_enabled=True), "default_policy": "DROP"}
+        mode = egress.get_mode()
+        return {
+            "mode": mode,
+            "default_policy": "ALLOW" if mode == "open" else "DROP",
+            "rules": egress.list_rules(only_enabled=True),
+        }
 
     # ---- 个人凭据保险箱（AES-256-GCM） ----
     def get_my_vault(request: Request):
@@ -883,9 +1071,12 @@ def register_security_routes(
 
     app.add_api_route(prefix + "/api/admin/egress-whitelist", admin_list_egress, methods=["GET"])
     app.add_api_route(prefix + "/api/admin/egress-whitelist", admin_add_egress, methods=["POST"])
+    app.add_api_route(prefix + "/api/admin/egress-mode", admin_set_egress_mode, methods=["PUT"])
+    app.add_api_route(prefix + "/api/admin/egress-test", admin_test_egress, methods=["POST"])
     app.add_api_route(prefix + "/api/admin/egress-whitelist/{rule_id}", admin_patch_egress, methods=["PATCH"])
     app.add_api_route(prefix + "/api/admin/egress-whitelist/{rule_id}", admin_del_egress, methods=["DELETE"])
     app.add_api_route(prefix + "/api/instance/egress-whitelist", instance_list_egress, methods=["GET"])
+    app.add_api_route(prefix + "/api/internal/egress-policy", instance_list_egress, methods=["GET"])
 
     app.add_api_route(prefix + "/api/me/vault/isc", get_my_vault, methods=["GET"])
     app.add_api_route(prefix + "/api/me/vault/isc", put_my_vault, methods=["PUT"])

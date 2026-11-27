@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Avatar, Icon, QinghengRoot, Skeleton, greetingNow, platformFetch, useDelayedLoading } from '@dsh-web/ui';
-import { PBASE, resolveEmployeeChar } from '../defaults.js';
+import { DEFAULT_PRESETS, PBASE, resolveEmployeeChar } from '../defaults.js';
 import { useRuntimeRoster } from '../runtimeBus.js';
 
 let cachedDisplayName = '';
@@ -86,7 +86,12 @@ export function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
     Object.values(sessionMap).find((s) => s.blank && ((s.retainedBy && s.retainedBy.mainView) || 0) > 0);
   const activePresetId =
     (curSession && curSession.projectionValues && curSession.projectionValues.agentPreset) || 'standard';
-  const activeMeta = presets.find((p) => p.presetId === activePresetId) || presets[0];
+  const activeMeta = presets.find((p) => p.presetId === activePresetId) || presets[0] || DEFAULT_PRESETS[0];
+  const fallbackPreset = DEFAULT_PRESETS.find((p) => p.presetId === activePresetId) || DEFAULT_PRESETS[0];
+  const activeStarters =
+    activeMeta && Array.isArray(activeMeta.starterPrompts) && activeMeta.starterPrompts.length > 0
+      ? activeMeta.starterPrompts
+      : fallbackPreset.starterPrompts || [];
 
   const onPickPreset = async (targetId) => {
     const nextId = targetId === activePresetId && targetId !== 'standard' ? 'standard' : targetId;
@@ -159,16 +164,14 @@ export function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
           </div>
         )}
 
-        {activeMeta &&
-        activePresetId !== 'standard' &&
-        Array.isArray(activeMeta.starterPrompts) &&
-        activeMeta.starterPrompts.length > 0 ? (
-          <div className="q-hero-starters">
-            {activeMeta.starterPrompts.slice(0, 3).map((sp, i) => (
+        {activeStarters.length > 0 ? (
+          <div className="q-hero-starters" data-testid="hero-starter-prompts">
+            {activeStarters.slice(0, 3).map((sp, i) => (
               <button
                 key={i}
                 type="button"
                 className="q-hero-starter"
+                data-testid={`hero-starter-chip-${i}`}
                 onClick={() => fillComposerStarter(sp)}
               >
                 <span className="q-nowrap" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>

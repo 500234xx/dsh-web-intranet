@@ -1,6 +1,6 @@
 # 架构视图与页面联动全图（2.0 目标态）
 
-内网多用户智能体与数字员工平台底座（`dsh-web-intranet`，「信通千问」）的五维架构图及全平台页面功能联动表。行为契约以 [`docs/specs/platform.md`](specs/platform.md) 与 [`GLOSSARY.md`](../GLOSSARY.md) 为准，架构取舍见 [`docs/adr/0003-digital-employees-library-and-egress-guard.md`](adr/0003-digital-employees-library-and-egress-guard.md)，上游插件定制边界见 [`docs/agents/customization.md`](agents/customization.md)。
+内网多用户智能体与数字员工平台底座（`dsh-web-intranet`，「信通千问」）的五维架构图及全平台页面功能联动表。行为契约以 [`docs/specs/platform.md`](specs/platform.md) 与 [`GLOSSARY.md`](../GLOSSARY.md) 为准，架构取舍见 [`docs/adr/0003-digital-employees-library-and-egress-guard.md`](adr/0003-digital-employees-library-and-egress-guard.md) 与 [`docs/adr/0005-onlyoffice-collaborative-kb-egress-proxy-and-ops-ia.md`](adr/0005-onlyoffice-collaborative-kb-egress-proxy-and-ops-ia.md)，上游插件定制边界见 [`docs/agents/customization.md`](agents/customization.md)。
 
 ## 〇、访问面分层（单一来源，分层不分权）
 

@@ -78,7 +78,11 @@ for u in urls.values():
         print(h)' 2>/dev/null)"
     _mock=""
     [ "${DSH_IDP:-}" = "isc" ] && _mock="mock-isc"
-    for _h in hub verdaccio ${_mock} "${_gw_host}" "${_pf_host}" ${_svc_hosts}; do
+    _proxy_host=""
+    if [ -n "${DSH_EGRESS_PROXY_URL:-}" ]; then
+        _proxy_host="$(printf '%s' "${DSH_EGRESS_PROXY_URL}" | sed -E 's#^[a-z]+://([^/:]+).*#\1#')"
+    fi
+    for _h in hub verdaccio egress-proxy onlyoffice ${_proxy_host} ${_mock} "${_gw_host}" "${_pf_host}" ${_svc_hosts}; do
         [ -n "$_h" ] && _allow_host "$_h"
     done
 
@@ -161,6 +165,13 @@ fi
 export HOME=/home/dsh
 export DSH_HOME="${DSH_HOME:-/home/dsh/.dsh}"
 export DSH_TELEMETRY_DISABLED=1
+export DSH_EGRESS_PROXY_URL="${DSH_EGRESS_PROXY_URL:-http://egress-proxy:3128}"
+export HTTP_PROXY="${DSH_EGRESS_PROXY_URL}"
+export HTTPS_PROXY="${DSH_EGRESS_PROXY_URL}"
+export http_proxy="${DSH_EGRESS_PROXY_URL}"
+export https_proxy="${DSH_EGRESS_PROXY_URL}"
+export NO_PROXY="127.0.0.1,localhost,platform,hub,verdaccio,model-gateway,mock-isc,onlyoffice,egress-proxy,supervision"
+export no_proxy="${NO_PROXY}"
 mkdir -p "$DSH_HOME"
 
 # 隔离凭据保险箱网关签名密钥：仅写入瞬态 0600 文件供 browser-gate 启动即读即焚，

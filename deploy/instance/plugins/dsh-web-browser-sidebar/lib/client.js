@@ -555,7 +555,7 @@ function LivePanel({ sessionId, useStore, actions }) {
                 StatusDot,
                 {
                   tone: live.chromiumRunning ? "ok" : "idle",
-                  label: live.chromiumRunning ? "正在执行网页操作" : "未在运行"
+                  label: live.chromiumRunning ? steps.length > 0 ? "网页操作就绪 · 实时同步" : "网页操作环境已就绪" : "网页操作待命中"
                 }
               ),
               /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Button, { size: "sm", variant: "secondary", icon: "refresh", onClick: fetchLive, children: "刷新" })
@@ -696,8 +696,8 @@ function LivePanel({ sessionId, useStore, actions }) {
           EmptyState,
           {
             icon: "globe",
-            title: "未在运行",
-            desc: "当对话中涉及内网网页自动操作时，此处将实时记录每一步页面画面与操作说明。"
+            title: "等待网页操作指令",
+            desc: "在左侧对话框输入如“打开百度帮我搜索……”后，此处将实时展示每一步网页画面与操作标记。"
           }
         ) }),
         /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(

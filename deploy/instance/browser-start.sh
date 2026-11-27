@@ -30,12 +30,16 @@ if [ "$UNIT" != "mcp" ]; then
     fi
   done
   if [ -n "$CHROME" ] && ! _alive "remote-debugging-port=9223"; then
+    _PROXY_URL="${DSH_EGRESS_PROXY_URL:-http://egress-proxy:3128}"
     "$CHROME" \
       --headless=new \
       --no-sandbox --disable-dev-shm-usage --no-first-run \
       --no-default-browser-check --hide-crash-restore-bubble \
       --disable-session-crashed-bubble --disable-infobars --test-type \
       --disable-gpu \
+      --proxy-server="${_PROXY_URL}" \
+      --proxy-bypass-list="127.0.0.1;localhost;platform;hub;verdaccio;model-gateway;mock-isc;onlyoffice;supervision" \
+      --lang=zh-CN \
       --user-data-dir="$DSH_HOME/browser-profile" \
       --remote-debugging-port=9223 \
       --window-size=1280,800 \

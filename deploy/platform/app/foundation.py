@@ -69,6 +69,7 @@ ACTIONS = {
     "model_pool_remove",
     "ops_recycle",
     "runtime_quota",
+    "egress_mode_change",
     "isc_syncUser",
     "isc_syncBizOrganization",
     "isc_syncBizRole",

@@ -1,23 +1,35 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
+  EmptyState,
   Field,
+  FileDropzone,
   Input,
   Modal,
   QinghengRoot,
   SearchInput,
   Segmented,
+  Tag,
   Textarea,
   platformFetch,
   useConfirm,
   useToast,
 } from '@dsh-web/ui';
 import { DocumentPage } from './doc/DocumentPage.jsx';
-import { PBASE } from './libraryStyles.js';
+import { PBASE, extBadgeText, formatKindLabel } from './libraryStyles.js';
 import { DocTable } from './list/DocTable.jsx';
 import { SpaceMembersDrawer } from './members/SpaceMembersDrawer.jsx';
 import { SpaceNav } from './nav/SpaceNav.jsx';
 import { SearchResults } from './search/SearchResults.jsx';
+
+const CREATE_DEFAULTS = {
+  docx: { modalTitle: '新建 Word 文档', defaultName: '未命名文档', ext: '.docx' },
+  xlsx: { modalTitle: '新建 Excel 表格', defaultName: '未命名表格', ext: '.xlsx' },
+  pptx: { modalTitle: '新建 PPT 演示', defaultName: '未命名演示文稿', ext: '.pptx' },
+  md: { modalTitle: '新建在线云文档', defaultName: '未命名云文档', ext: '.md' },
+  folder: { modalTitle: '新建文件夹', defaultName: '新建文件夹', ext: '' },
+  team: { modalTitle: '新建项目知识库', defaultName: '', ext: '' },
+};
 
 export function LibraryPage({ layout }) {
   const confirm = useConfirm();
@@ -26,8 +38,9 @@ export function LibraryPage({ layout }) {
   const [spaces, setSpaces] = useState([]);
   const [directoryUsers, setDirectoryUsers] = useState([]);
   const [navMode, setNavMode] = useState({ view: 'recent', sub: 'recent', spaceId: '' });
+  const [personalSourceFilter, setPersonalSourceFilter] = useState('all'); // 'all' | 'mine' | 'artifacts'
   const [parentId, setParentId] = useState('');
-  const [folderStack, setFolderStack] = useState([]); // [{ id, title }]
+  const [folderStack, setFolderStack] = useState([]);
 
   const [docs, setDocs] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -38,7 +51,7 @@ export function LibraryPage({ layout }) {
   const [openDocId, setOpenDocId] = useState('');
 
   const [memberDrawerSpace, setMemberDrawerSpace] = useState(null);
-  const [createModal, setCreateModal] = useState(null); // { kind: 'md'|'csv'|'folder'|'team' }
+  const [createModal, setCreateModal] = useState(null); // { kind: 'docx'|'xlsx'|'pptx'|'md'|'folder'|'team' }
   const [modalTitle, setModalTitle] = useState('');
   const [modalDesc, setModalDesc] = useState('');
   const [creating, setCreating] = useState(false);
@@ -57,6 +70,23 @@ export function LibraryPage({ layout }) {
     }
   }, []);
 
+  const personalSpace = useMemo(() => spaces.find((s) => s.kind === 'personal') || null, [spaces]);
+  const activeSpaceObj = useMemo(
+    () => (navMode.view === 'space' ? spaces.find((s) => s.id === navMode.spaceId) || null : null),
+    [navMode, spaces],
+  );
+
+  const isPersonalSpaceView = Boolean(activeSpaceObj && activeSpaceObj.kind === 'personal');
+  const isTemplateCenterView = Boolean(activeSpaceObj && activeSpaceObj.kind === 'company_templates');
+  const isTeamSpaceView = Boolean(
+    activeSpaceObj && (activeSpaceObj.kind === 'dept' || activeSpaceObj.kind === 'team'),
+  );
+
+  const writableTargetSpaceId = useMemo(() => {
+    if (activeSpaceObj && activeSpaceObj.can_edit) return activeSpaceObj.id;
+    return personalSpace ? personalSpace.id : '';
+  }, [activeSpaceObj, personalSpace]);
+
   const loadDocs = useCallback(async () => {
     setLoading(true);
     setLoadErr(null);
@@ -66,6 +96,9 @@ export function LibraryPage({ layout }) {
       if (navMode.view === 'space' && navMode.spaceId) {
         qs.set('space_id', navMode.spaceId);
         qs.set('parent_id', parentId || '');
+        if (personalSpace && navMode.spaceId === personalSpace.id) {
+          qs.set('source_filter', personalSourceFilter || 'all');
+        }
       }
       const res = await platformFetch(PBASE, `/api/library/docs?${qs.toString()}`);
       setDocs(Array.isArray(res.docs) ? res.docs : []);
@@ -74,7 +107,7 @@ export function LibraryPage({ layout }) {
     } finally {
       setLoading(false);
     }
-  }, [navMode, parentId]);
+  }, [navMode, parentId, personalSpace, personalSourceFilter]);
 
   useEffect(() => {
     void loadSpaces();
@@ -84,16 +117,32 @@ export function LibraryPage({ layout }) {
     void loadDocs();
   }, [loadDocs]);
 
-  const personalSpace = useMemo(() => spaces.find((s) => s.kind === 'personal') || null, [spaces]);
-  const activeSpaceObj = useMemo(
-    () => (navMode.view === 'space' ? spaces.find((s) => s.id === navMode.spaceId) || null : null),
-    [navMode, spaces],
-  );
+  const silentScanArtifacts = useCallback(async () => {
+    try {
+      const resp = await fetch('api/dsh-web-library/scan-artifacts', {
+        method: 'POST',
+        credentials: 'same-origin',
+      });
+      if (resp.ok) {
+        const data = await resp.json().catch(() => null);
+        if (data && Number(data.synced) > 0) {
+          await loadDocs();
+        }
+      }
+    } catch {
+      // ignore offline or mock test env
+    }
+  }, [loadDocs]);
 
-  const writableTargetSpaceId = useMemo(() => {
-    if (activeSpaceObj && activeSpaceObj.can_edit) return activeSpaceObj.id;
-    return personalSpace ? personalSpace.id : '';
-  }, [activeSpaceObj, personalSpace]);
+  useEffect(() => {
+    void silentScanArtifacts();
+  }, [silentScanArtifacts]);
+
+  useEffect(() => {
+    if (isPersonalSpaceView) {
+      void silentScanArtifacts();
+    }
+  }, [isPersonalSpaceView, silentScanArtifacts]);
 
   const handleSelectNav = (nextMode) => {
     setOpenDocId('');
@@ -101,6 +150,7 @@ export function LibraryPage({ layout }) {
     setFolderStack([]);
     setChunkHits(null);
     setSearchQ('');
+    setPersonalSourceFilter('all');
     setNavMode(nextMode);
   };
 
@@ -166,7 +216,44 @@ export function LibraryPage({ layout }) {
     if (layout && typeof layout.closePanel === 'function') {
       layout.closePanel();
     }
-    if (toast) toast(`已将《${doc.title}》附着到当前对话`);
+    if (toast) toast(`已将《${doc.title}》带入当前对话`);
+  };
+
+  const handleAskWithSpace = (space) => {
+    if (!space) return;
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('dsh:ask-with-space', {
+          detail: {
+            space: { id: space.id, name: space.name, kind: space.kind },
+          },
+        }),
+      );
+      window.dispatchEvent(
+        new CustomEvent('dsh:draft-with-doc', {
+          detail: {
+            doc: {
+              id: space.id,
+              title: `知识库：${space.name}`,
+              ext: '.kb',
+              space_id: space.id,
+            },
+            space: { id: space.id, name: space.name },
+          },
+        }),
+      );
+      if (typeof window.__dshInsertLibraryCitation === 'function') {
+        window.__dshInsertLibraryCitation({
+          id: space.id,
+          title: `知识库：${space.name}`,
+          ext: 'KB',
+        });
+      }
+    }
+    if (layout && typeof layout.closePanel === 'function') {
+      layout.closePanel();
+    }
+    if (toast) toast(`已连接「${space.name}」，可直接在对话中围绕整库资料提问`);
   };
 
   const handleCopyToPersonal = async (doc) => {
@@ -176,7 +263,7 @@ export function LibraryPage({ layout }) {
         body: {},
       });
       await loadDocs();
-      if (toast) toast(`已复制到「我的资料」：${res.doc.title}`);
+      if (toast) toast(`已复制到「我的空间」并打开：${res.doc.title}`);
       if (res.doc && res.doc.id) {
         setOpenDocId(res.doc.id);
       }
@@ -223,12 +310,12 @@ export function LibraryPage({ layout }) {
     }
   };
 
-  const handleUploadFiles = async (e) => {
-    const files = Array.from((e.target && e.target.files) || []);
-    e.target.value = '';
-    if (!files.length || !writableTargetSpaceId) return;
+  const handleUploadFileList = async (files) => {
+    const arr = Array.from(files || []);
+    if (!arr.length || !writableTargetSpaceId) return;
 
-    for (const f of files) {
+    let lastDocId = '';
+    for (const f of arr) {
       try {
         const buf = await f.arrayBuffer();
         const qs = new URLSearchParams({
@@ -236,42 +323,32 @@ export function LibraryPage({ layout }) {
           parent_id: activeSpaceObj && activeSpaceObj.can_edit ? parentId : '',
           title: f.name,
         });
-        await platformFetch(PBASE, `/api/library/docs?${qs.toString()}`, {
+        const res = await platformFetch(PBASE, `/api/library/docs?${qs.toString()}`, {
           method: 'POST',
           headers: { 'Content-Type': f.type || 'application/octet-stream' },
           body: buf,
         });
+        if (res && res.doc && res.doc.id) lastDocId = res.doc.id;
         if (toast) toast(`已上传：${f.name}`);
       } catch (err) {
         if (toast) toast(err.message || `上传 ${f.name} 失败`, 'danger');
       }
     }
     await loadDocs();
-  };
-
-  const handleSyncArtifacts = async () => {
-    try {
-      await fetch('api/dsh-web-library/scan-artifacts', {
-        method: 'POST',
-        credentials: 'same-origin',
-      });
-      await loadDocs();
-      if (toast) toast('已同步工作空间最新产物');
-    } catch {
-      // ignore
+    if (arr.length === 1 && lastDocId && (!activeSpaceObj || !activeSpaceObj.can_edit)) {
+      setOpenDocId(lastDocId);
     }
   };
 
+  const handleUploadInput = async (e) => {
+    const files = Array.from((e.target && e.target.files) || []);
+    e.target.value = '';
+    await handleUploadFileList(files);
+  };
+
   const openCreateModal = (kind) => {
-    setModalTitle(
-      kind === 'md'
-        ? '新建在线文档'
-        : kind === 'csv'
-          ? '新建数据台账'
-          : kind === 'folder'
-            ? '新建文件夹'
-            : '',
-    );
+    const spec = CREATE_DEFAULTS[kind] || CREATE_DEFAULTS.md;
+    setModalTitle(spec.defaultName);
     setModalDesc('');
     setCreateModal({ kind });
   };
@@ -291,24 +368,20 @@ export function LibraryPage({ layout }) {
         if (res.space && res.space.id) {
           handleSelectNav({ view: 'space', sub: '', spaceId: res.space.id });
         }
-        if (toast) toast(`已创建团队空间「${modalTitle.trim()}」`);
+        if (toast) toast(`已创建项目知识库「${modalTitle.trim()}」`);
       } else {
         const isFolder = createModal.kind === 'folder';
-        const ext = createModal.kind === 'csv' ? '.csv' : createModal.kind === 'md' ? '.md' : '';
+        const spec = CREATE_DEFAULTS[createModal.kind] || CREATE_DEFAULTS.md;
+        const cleanTitle = modalTitle.trim();
         const res = await platformFetch(PBASE, '/api/library/docs', {
           method: 'POST',
           body: {
             space_id: writableTargetSpaceId,
             parent_id: activeSpaceObj && activeSpaceObj.can_edit ? parentId : '',
             is_folder: isFolder,
-            title: modalTitle.trim(),
-            ext,
-            content_text:
-              createModal.kind === 'csv'
-                ? '事项名称,责任部门,当前进展,计划节点\n'
-                : createModal.kind === 'md'
-                  ? `# ${modalTitle.trim()}\n\n`
-                  : '',
+            title: cleanTitle,
+            ext: spec.ext,
+            content_text: createModal.kind === 'md' ? `# ${cleanTitle}\n\n` : '',
           },
         });
         setCreateModal(null);
@@ -327,9 +400,13 @@ export function LibraryPage({ layout }) {
   const headingTitle =
     navMode.view === 'recent'
       ? '最近与收藏'
-      : navMode.view === 'artifacts'
-        ? '对话产物'
-        : (activeSpaceObj && activeSpaceObj.name) || '资料库';
+      : isPersonalSpaceView
+        ? '我的空间'
+        : isTemplateCenterView
+          ? '模板中心'
+          : (activeSpaceObj && activeSpaceObj.name) || '资料库';
+
+  const modalSpec = createModal ? CREATE_DEFAULTS[createModal.kind] || CREATE_DEFAULTS.md : null;
 
   return (
     <QinghengRoot style={{ height: '100%' }}>
@@ -338,9 +415,11 @@ export function LibraryPage({ layout }) {
           spaces={spaces}
           navMode={navMode}
           onSelectMode={handleSelectNav}
-          canCreateInCurrent={Boolean(activeSpaceObj && activeSpaceObj.can_edit)}
+          canCreateFolder={Boolean(writableTargetSpaceId)}
+          onNewDocx={() => openCreateModal('docx')}
+          onNewXlsx={() => openCreateModal('xlsx')}
+          onNewPptx={() => openCreateModal('pptx')}
           onNewMarkdown={() => openCreateModal('md')}
-          onNewCsv={() => openCreateModal('csv')}
           onUploadClick={() => uploadInputRef.current && uploadInputRef.current.click()}
           onNewFolder={() => openCreateModal('folder')}
           onNewTeamSpace={() => openCreateModal('team')}
@@ -352,7 +431,7 @@ export function LibraryPage({ layout }) {
           multiple
           accept=".docx,.pptx,.xlsx,.pdf,.md,.csv,.txt,.html,.htm"
           style={{ display: 'none' }}
-          onChange={handleUploadFiles}
+          onChange={handleUploadInput}
         />
 
         <section className="q-lib-main">
@@ -385,21 +464,68 @@ export function LibraryPage({ layout }) {
                     />
                   ) : null}
 
-                  {navMode.view === 'artifacts' ? (
-                    <Button size="sm" variant="secondary" icon="refresh" onClick={handleSyncArtifacts}>
-                      同步最新产物
-                    </Button>
+                  {isPersonalSpaceView ? (
+                    <Segmented
+                      value={personalSourceFilter}
+                      onChange={(next) => {
+                        setParentId('');
+                        setFolderStack([]);
+                        setPersonalSourceFilter(next);
+                      }}
+                      testId="personal-source-filter"
+                      items={[
+                        { value: 'all', label: '全部' },
+                        { value: 'mine', label: '我创建的' },
+                        { value: 'artifacts', label: 'AI 对话产出' },
+                      ]}
+                    />
                   ) : null}
 
-                  {activeSpaceObj && activeSpaceObj.kind === 'team' ? (
+                  {isTeamSpaceView ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        icon="message"
+                        data-testid="space-ask-ai-btn"
+                        onClick={() => handleAskWithSpace(activeSpaceObj)}
+                      >
+                        基于此库对话问答
+                      </Button>
+                      {activeSpaceObj.kind === 'team' ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          icon="users"
+                          data-testid="space-members-btn"
+                          onClick={() => setMemberDrawerSpace(activeSpaceObj)}
+                        >
+                          成员权限
+                        </Button>
+                      ) : null}
+                      {activeSpaceObj.can_edit ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          icon="upload"
+                          data-testid="space-upload-btn"
+                          onClick={() => uploadInputRef.current && uploadInputRef.current.click()}
+                        >
+                          上传资料
+                        </Button>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  {isTemplateCenterView && activeSpaceObj && activeSpaceObj.can_edit ? (
                     <Button
                       size="sm"
                       variant="secondary"
-                      icon="users"
-                      data-testid="space-members-btn"
-                      onClick={() => setMemberDrawerSpace(activeSpaceObj)}
+                      icon="upload"
+                      data-testid="template-upload-btn"
+                      onClick={() => uploadInputRef.current && uploadInputRef.current.click()}
                     >
-                      成员权限
+                      上传公共模板
                     </Button>
                   ) : null}
                 </div>
@@ -408,7 +534,7 @@ export function LibraryPage({ layout }) {
                   <SearchInput
                     value={searchQ}
                     onChange={handleSearchChange}
-                    placeholder="检索文档标题或正文内容…"
+                    placeholder="搜索标题或文档正文关键词…"
                     style={{ width: 256 }}
                     data-testid="library-search-input"
                   />
@@ -464,36 +590,129 @@ export function LibraryPage({ layout }) {
                     onOpenDocId={(did) => setOpenDocId(did)}
                     onClear={handleClearSearch}
                   />
+                ) : isTemplateCenterView ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }} data-testid="library-template-gallery">
+                    <div className="q-muted" style={{ fontSize: 13.5, lineHeight: '21px' }}>
+                      选择常用公文、汇报演示或台账模板：点击「用它起草」直接让对话助手按此格式生成初稿，点击「复制并编辑」即可保存到我的空间在线协同修改。
+                    </div>
+
+                    {docs.filter((d) => !d.is_folder).length === 0 && !loading ? (
+                      <EmptyState icon="layers" title="暂无可用模板" desc="管理员上传标准模板后将在此处展示。" />
+                    ) : (
+                      <div className="q-tpl-grid">
+                        {docs
+                          .filter((d) => !d.is_folder)
+                          .map((tpl) => {
+                            const badge = extBadgeText(tpl);
+                            const displayName = tpl.display_title || tpl.title;
+                            const usageHint =
+                              tpl.description ||
+                              '点击用它起草可带入对话按此版式生成内容，或复制到个人空间直接在线编辑。';
+                            return (
+                              <article
+                                key={tpl.id}
+                                className="q-tpl-card"
+                                data-testid={`template-card-${tpl.id}`}
+                              >
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                                  <div className="q-tpl-card__head">
+                                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                      <span className="q-ext-badge" data-ext={badge}>
+                                        {badge}
+                                      </span>
+                                      <Tag>{formatKindLabel(tpl)}</Tag>
+                                    </div>
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => handleOpenRow(tpl)}
+                                    >
+                                      {tpl.can_edit ? '在线编辑模板' : '预览版式'}
+                                    </Button>
+                                  </div>
+                                  <h3
+                                    className="q-tpl-card__title"
+                                    onClick={() => handleOpenRow(tpl)}
+                                    title={tpl.title}
+                                  >
+                                    {displayName}
+                                  </h3>
+                                  <p className="q-tpl-card__desc">{usageHint}</p>
+                                </div>
+
+                                <div className="q-tpl-card__actions">
+                                  <Button
+                                    size="sm"
+                                    variant="primary"
+                                    icon="penLine"
+                                    data-testid={`doc-draft-btn-${tpl.id}`}
+                                    onClick={() => handleDraftWithDoc(tpl)}
+                                  >
+                                    用它起草
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    icon="copy"
+                                    data-testid={`tpl-copy-btn-${tpl.id}`}
+                                    onClick={() => handleCopyToPersonal(tpl)}
+                                  >
+                                    复制并编辑
+                                  </Button>
+                                </div>
+                              </article>
+                            );
+                          })}
+                      </div>
+                    )}
+                  </div>
                 ) : (
-                  <DocTable
-                    docs={docs}
-                    loading={loading}
-                    error={loadErr}
-                    onRetry={loadDocs}
-                    onOpenDoc={handleOpenRow}
-                    onDraftWithDoc={handleDraftWithDoc}
-                    onCiteDoc={handleCiteDoc}
-                    onCopyToPersonal={handleCopyToPersonal}
-                    onToggleStar={handleToggleStar}
-                    onDeleteDoc={handleDeleteDoc}
-                    emptyAction={
-                      writableTargetSpaceId ? (
-                        <div style={{ display: 'flex', gap: 8 }}>
-                          <Button size="sm" variant="primary" icon="plus" onClick={() => openCreateModal('md')}>
-                            新建文档
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            icon="upload"
-                            onClick={() => uploadInputRef.current && uploadInputRef.current.click()}
-                          >
-                            上传文件
-                          </Button>
-                        </div>
-                      ) : null
-                    }
-                  />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                    {isPersonalSpaceView && personalSourceFilter !== 'artifacts' ? (
+                      <FileDropzone
+                        label="拖拽办公文件到此处，或点击上传至我的空间"
+                        hint="支持 Word (.docx)、Excel (.xlsx)、PPT (.pptx)、PDF 与云文档 (.md)，AI 对话生成的交付文件也会自动归集到这里"
+                        accept=".docx,.pptx,.xlsx,.pdf,.md,.csv,.txt,.html,.htm"
+                        multiple
+                        onFiles={handleUploadFileList}
+                        testId="personal-upload-dropzone"
+                      />
+                    ) : null}
+
+                    <DocTable
+                      docs={docs}
+                      loading={loading}
+                      error={loadErr}
+                      hideSpaceColumn={isPersonalSpaceView || isTeamSpaceView}
+                      onRetry={loadDocs}
+                      onOpenDoc={handleOpenRow}
+                      onDraftWithDoc={handleDraftWithDoc}
+                      onCiteDoc={handleCiteDoc}
+                      onCopyToPersonal={handleCopyToPersonal}
+                      onToggleStar={handleToggleStar}
+                      onDeleteDoc={handleDeleteDoc}
+                      emptyAction={
+                        writableTargetSpaceId ? (
+                          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+                            <Button size="sm" variant="primary" icon="plus" onClick={() => openCreateModal('docx')}>
+                              新建 Word 文档
+                            </Button>
+                            <Button size="sm" variant="secondary" icon="penLine" onClick={() => openCreateModal('md')}>
+                              新建在线云文档
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              icon="upload"
+                              onClick={() => uploadInputRef.current && uploadInputRef.current.click()}
+                            >
+                              上传本地文件
+                            </Button>
+                          </div>
+                        ) : null
+                      }
+                    />
+                  </div>
                 )}
               </div>
             </>
@@ -509,17 +728,7 @@ export function LibraryPage({ layout }) {
         <Modal
           open={Boolean(createModal)}
           size="s"
-          title={
-            !createModal
-              ? ''
-              : createModal.kind === 'team'
-                ? '新建团队空间'
-                : createModal.kind === 'folder'
-                  ? '新建文件夹'
-                  : createModal.kind === 'csv'
-                    ? '新建在线表格'
-                    : '新建在线文档'
-          }
+          title={modalSpec ? modalSpec.modalTitle : ''}
           onClose={() => setCreateModal(null)}
           testId="library-create-modal"
           footer={
@@ -545,16 +754,18 @@ export function LibraryPage({ layout }) {
                 value={modalTitle}
                 onChange={(e) => setModalTitle(e.target.value)}
                 data-testid="library-create-title-input"
-                placeholder={createModal && createModal.kind === 'team' ? '例如：季度专项推进组' : '请输入名称'}
+                placeholder={
+                  createModal && createModal.kind === 'team' ? '例如：迎峰度冬专项知识库' : '请输入名称'
+                }
               />
             </Field>
             {createModal && createModal.kind === 'team' ? (
-              <Field label="空间说明">
+              <Field label="知识库简介">
                 <Textarea
                   rows={2}
                   value={modalDesc}
                   onChange={(e) => setModalDesc(e.target.value)}
-                  placeholder="可选：简要说明协作目标与归档范围"
+                  placeholder="可选：简要说明项目协作背景与资料范围"
                 />
               </Field>
             ) : null}

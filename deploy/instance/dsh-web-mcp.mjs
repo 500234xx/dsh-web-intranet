@@ -44,8 +44,8 @@ export async function apply(ctx) {
         headers: { authorization: `token ${token}` },
     })
 
-    // 若环境变量显式声明全局挂载受控浏览器（如自动化测试或管理诊断），则一并注册
-    if (process.env.DSH_GLOBAL_BROWSER_MCP === '1') {
+    // 默认按需就绪受控浏览器（无头 Chromium 仅在实际调用 browser_* 工具时懒启动，闲置 2 分钟自动销毁；可通过 DSH_GLOBAL_BROWSER_MCP=0 显式关闭）
+    if (process.env.DSH_GLOBAL_BROWSER_MCP !== '0') {
         manager.register('browser', {
             transport: 'streamable-http',
             url: 'http://127.0.0.1:8931/mcp',

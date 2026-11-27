@@ -1,9 +1,8 @@
 import { renderOverview } from './panels/overview.js';
 import { renderUsers } from './panels/users.js';
 import { renderCatalog } from './panels/catalog.js';
-import { renderSecurity } from './panels/security.js';
-import { renderAudit } from './panels/audit.js';
-import { renderModels } from './panels/models.js';
+import { renderKnowledge } from './panels/knowledge.js';
+import { renderGovernance } from './panels/governance.js';
 
 export const BASE = location.pathname.startsWith('/services/platform') ? '/services/platform' : '';
 
@@ -38,6 +37,161 @@ export function fmtTime(val) {
   const hh = parts.hour === '24' ? '00' : parts.hour;
   return parts.year === curYear ? `${parts.month}-${parts.day} ${hh}:${parts.minute}` : `${parts.year}-${parts.month}-${parts.day}`;
 }
+
+export function fmtBytes(bytes) {
+  const n = Number(bytes || 0);
+  if (!n || n <= 0) return '0 B';
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+const ACTION_MAP = {
+  oauth_login: '统一认证登录',
+  oauth_callback: '完成登录认证',
+  login: '账号登录',
+  logout: '退出登录',
+  account_update: '更新个人账户设置',
+  permission_change: '变更成员管理员角色',
+  role_grant: '授予管理员权限',
+  role_revoke: '撤除管理员权限',
+  role_add: '授予角色权限',
+  role_remove: '撤除角色权限',
+  service_register: '登记业务后端服务',
+  service_revoke: '吊销业务后端服务',
+  service_add: '登记业务后端服务',
+  service_delete: '移除业务后端服务',
+  instance_start: '启动个人工作台',
+  instance_stop: '停止个人工作台',
+  instance_spawn: '唤醒个人工作台',
+  instance_restart: '重启个人工作台',
+  ops_recycle: '回收闲置实例',
+  runtime_quota: '调整实例资源配额',
+  preset_select: '切换数字员工',
+  user_input: '发起对话提问',
+  assistant_step: '执行智能体步骤',
+  subagent: '协同子任务处理',
+  approval: '人工确认授权',
+  turn_start: '开始对话任务',
+  turn_end: '完成对话回复',
+  assistant_reply: '输出对话回复',
+  ai_call: '调用大模型推理',
+  tool_call: '调用工作台工具',
+  mcp_call: '调用平台扩展工具',
+  ptc_call: '执行批量编排调用',
+  tool_result: '返回工具结果',
+  command: '执行工作区命令',
+  file_write: '生成或写入文件',
+  file_read: '读取工作区文件',
+  workspace_mkdir: '创建工作区目录',
+  workspace_upload: '上传工作区文件',
+  workspace_download: '下载工作区文件',
+  fetch_url: '请求外部网络资源',
+  browser_url: '访问目标网页',
+  browser_navigate: '打开目标网页',
+  browser_click: '点击网页元素',
+  browser_type: '输入网页文本',
+  browser_fill: '填写网页表单',
+  browser_snapshot: '采集页面结构',
+  browser_frame: '留存网页操作画面',
+  egress_mode_change: '切换联网管控模式',
+  egress_mode: '切换联网管控模式',
+  egress_whitelist_add: '新增联网访问规则',
+  egress_whitelist_update: '更新联网访问规则',
+  egress_whitelist_delete: '移除联网访问规则',
+  egress_whitelist_remove: '移除联网访问规则',
+  egress_whitelist_toggle: '启停联网访问规则',
+  egress_rule_add: '新增联网访问规则',
+  egress_rule_update: '更新联网访问规则',
+  egress_rule_delete: '移除联网访问规则',
+  egress_test: '执行网址连通测试',
+  egress_blocked: '拦截受限网络访问',
+  vault_update: '更新托管登录凭据',
+  vault_save: '保存托管登录凭据',
+  vault_delete: '清除托管登录凭据',
+  vault_clear: '清除托管登录凭据',
+  vault_autofill: '自动代填登录凭据',
+  vault_autofill_denied: '拦截异常凭据代填',
+  plugin_publish: '发布或编辑官方能力',
+  plugin_unpublish: '下架目录能力',
+  catalog_visual_save: '保存官方数字员工或技能',
+  catalog_acl_update: '更新能力组织授权',
+  catalog_grant: '调整能力授权范围',
+  toolbox_install: '启用工具箱能力',
+  toolbox_uninstall: '停用工具箱能力',
+  workshop_save: '保存个人工坊能力',
+  workshop_delete: '删除个人工坊能力',
+  workshop_ai_draft: '智能生成数字员工配置',
+  mcp_add: '接入外部扩展工具',
+  publish_request_submit: '提交能力上架申请',
+  publish_request_approve: '批准能力上架申请',
+  publish_request_reject: '退回能力上架申请',
+  workshop_ban: '巡检封禁自建能力',
+  workshop_unban: '解除自建能力封禁',
+  library_write: '新建或保存知识库文档',
+  library_create: '新建知识库文档',
+  library_doc_create: '新建知识库文档',
+  library_update: '更新知识库文档',
+  library_doc_update: '保存知识库文档',
+  library_delete: '删除知识库文档',
+  library_doc_delete: '删除知识库文档',
+  library_doc_copy: '复制标准模板副本',
+  library_doc_rollback: '回滚文档历史版本',
+  library_comment_create: '发表文档批注评论',
+  library_space_create: '创建团队知识库',
+  library_member_change: '变更知识库协作者',
+  library_space_member: '变更知识库协作者',
+  library_search: '检索知识库内容',
+  library_read: '读取知识库文档',
+  library_list_templates: '读取公共标准模板',
+  library_ai_polish: '调用文档智能润色',
+  onlyoffice_open: '打开在线协同编辑',
+  onlyoffice_save: '保存协同编辑文档',
+  onlyoffice_callback: '同步协同文档存档',
+  workspace_sync: '自动归集对话成果',
+  model_tier: '切换主用推理模型',
+  model_backup: '配置或热切热备模型',
+  model_pool_add: '新增候选推理模型',
+  model_pool_remove: '移除候选推理模型',
+  toolkit_call: '调用办公精算工具',
+  enterprise_utils_call: '调用文档诊断工具',
+};
+
+export function actionLabel(code) {
+  const key = String(code || '').trim();
+  if (!key) return '系统记录';
+  if (ACTION_MAP[key]) return ACTION_MAP[key];
+  if (key.startsWith('library_') || key.startsWith('onlyoffice_')) return '知识库与协同编辑';
+  if (key.startsWith('egress_')) return '联网访问策略变更';
+  if (key.startsWith('vault_')) return '托管凭据安全事件';
+  if (key.startsWith('browser_')) return '网页自动操作';
+  if (key.startsWith('catalog_') || key.startsWith('plugin_') || key.startsWith('publish_')) return '能力目录与上架治理';
+  if (key.startsWith('workshop_') || key.startsWith('toolbox_') || key.startsWith('mcp_')) return '工具箱与工坊操作';
+  if (key.startsWith('model_')) return '大模型网关治理';
+  if (key.startsWith('instance_') || key.startsWith('ops_')) return '工作台实例调度';
+  if (key.startsWith('role_')) return '角色与权限变更';
+  if (key.startsWith('isc_')) return '组织名录同步';
+  if (/[\u4e00-\u9fa5]/.test(key)) return key;
+  return '平台治理动作';
+}
+
+export const ACTION_FILTER_OPTIONS = [
+  { value: '', label: '全部事件类型' },
+  { value: 'user_input', label: '发起对话提问' },
+  { value: 'command', label: '执行工作区命令' },
+  { value: 'browser_url', label: '访问目标网页' },
+  { value: 'library_search', label: '检索知识库内容' },
+  { value: 'library_write', label: '新建或保存知识库文档' },
+  { value: 'plugin_publish', label: '发布或编辑官方能力' },
+  { value: 'catalog_acl_update', label: '更新能力组织授权' },
+  { value: 'publish_request_approve', label: '批准能力上架申请' },
+  { value: 'workshop_ban', label: '巡检封禁自建能力' },
+  { value: 'egress_whitelist_add', label: '新增联网访问规则' },
+  { value: 'vault_autofill', label: '自动代填登录凭据' },
+  { value: 'model_tier', label: '切换主用推理模型' },
+  { value: 'instance_start', label: '启动个人工作台' },
+  { value: 'instance_stop', label: '停止个人工作台' },
+];
 
 export async function api(path, options = {}) {
   const headers = new Headers(options.headers || {});
@@ -235,18 +389,37 @@ export function updatePendingBadge(count) {
 }
 
 const PANELS = {
-  overview: { title: '运行总览', render: renderOverview },
-  users: { title: '账号与实例', render: renderUsers },
-  catalog: { title: '能力与授权', render: renderCatalog },
-  security: { title: '网络与凭据', render: renderSecurity },
-  audit: { title: '行为审计', render: renderAudit },
-  models: { title: '模型与网关', render: renderModels },
+  overview: { title: '运营概览', render: renderOverview },
+  users: { title: '组织与成员', render: renderUsers },
+  catalog: { title: '应用与能力中心', render: renderCatalog },
+  knowledge: { title: '知识与模板治理', render: renderKnowledge },
+  governance: { title: '模型、联网与审计', render: renderGovernance },
 };
+
+const LEGACY_PANEL_MAP = {
+  models: { panel: 'governance', opts: { tab: 'models' } },
+  security: { panel: 'governance', opts: { tab: 'security' } },
+  audit: { panel: 'governance', opts: { tab: 'audit' } },
+};
+
+function resolvePanelTarget(panelKey, opts = {}) {
+  const cleanKey = String(panelKey || '').trim().replace(/^[^a-zA-Z]+/, '');
+  if (LEGACY_PANEL_MAP[cleanKey]) {
+    return {
+      key: LEGACY_PANEL_MAP[cleanKey].panel,
+      mergedOpts: { ...LEGACY_PANEL_MAP[cleanKey].opts, ...opts },
+    };
+  }
+  return {
+    key: PANELS[cleanKey] ? cleanKey : 'overview',
+    mergedOpts: opts,
+  };
+}
 
 let currentPanel = 'overview';
 
 export async function switchPanel(panelKey, opts = {}) {
-  const key = PANELS[panelKey] ? panelKey : 'overview';
+  const { key, mergedOpts } = resolvePanelTarget(panelKey, opts);
   currentPanel = key;
 
   document.querySelectorAll('.ops-nav__item').forEach((btn) => {
@@ -261,7 +434,7 @@ export async function switchPanel(panelKey, opts = {}) {
 
   const view = document.getElementById('ops-view');
   if (!view) return;
-  await PANELS[key].render(view, toolsEl, opts);
+  await PANELS[key].render(view, toolsEl, mergedOpts);
 }
 
 document.addEventListener('keydown', (e) => {
@@ -289,9 +462,14 @@ async function boot() {
     if (!btn) return;
     const panel = btn.dataset.panel;
     if (panel) {
-      history.replaceState(null, '', `#${panel}`);
+      location.hash = panel;
       void switchPanel(panel);
     }
+  });
+
+  window.addEventListener('hashchange', () => {
+    const raw = (location.hash || '').slice(1);
+    if (raw) void switchPanel(raw);
   });
 
   const whoRes = await api('/whoami');
@@ -303,8 +481,8 @@ async function boot() {
     if (backEl && u.username) backEl.href = `/user/${encodeURIComponent(u.username)}/`;
   }
 
-  const initialHash = (location.hash || '').replace(/^#/, '');
-  await switchPanel(PANELS[initialHash] ? initialHash : currentPanel);
+  const initialHash = (location.hash || '').slice(1);
+  await switchPanel(initialHash || currentPanel);
 }
 
 void boot();

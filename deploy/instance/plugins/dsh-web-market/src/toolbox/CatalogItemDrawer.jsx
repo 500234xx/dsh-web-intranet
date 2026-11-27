@@ -4,12 +4,19 @@ import { resolveEmployeeChar } from '../defaults.js';
 
 function categoryLabel(cat) {
   if (cat === 'preset') return '数字员工';
-  if (cat === 'skill') return '技能';
-  if (cat === 'mcp') return '连接器';
+  if (cat === 'skill') return '办公技能';
+  if (cat === 'mcp') return '扩展工具';
   return '能力';
 }
 
-export function CatalogItemDrawer({ item, onClose, onToggle, onStartChat }) {
+function friendlyToolName(id) {
+  if (id === 'platform') return '知识库检索与标准模板';
+  if (id === 'mcp-office-toolkit') return '公文校核与办公精算工具';
+  if (id === 'mcp-enterprise-utils') return '文档结构诊断与格式转换工具';
+  return String(id || '').replace(/连接器/g, '工具');
+}
+
+export function CatalogItemDrawer({ item, onClose, onToggle, onStartChat, onClonePreset }) {
   if (!item) return null;
   const spec = item.spec || {};
   const p = spec.preset && typeof spec.preset === 'object' ? { ...spec, ...spec.preset } : spec;
@@ -44,7 +51,20 @@ export function CatalogItemDrawer({ item, onClose, onToggle, onStartChat }) {
               发起对话
             </Button>
           ) : null}
-          <Button variant="secondary" onClick={onClose}>
+          {item.category === 'preset' && onClonePreset ? (
+            <Button
+              variant="secondary"
+              icon="plus"
+              data-testid="catalog-clone-preset-btn"
+              onClick={() => {
+                onClose();
+                onClonePreset(item);
+              }}
+            >
+              复制为我的数字员工
+            </Button>
+          ) : null}
+          <Button variant="ghost" onClick={onClose}>
             关闭
           </Button>
         </>
@@ -117,10 +137,34 @@ export function CatalogItemDrawer({ item, onClose, onToggle, onStartChat }) {
           ) : null}
         </div>
 
+        {Array.isArray(p.starterPrompts) && p.starterPrompts.length > 0 ? (
+          <div>
+            <div className="q-section-title" style={{ marginBottom: 8 }}>
+              常见任务示例
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {p.starterPrompts.map((sp, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    padding: '8px 12px',
+                    borderRadius: 'var(--q-r-sm)',
+                    background: 'var(--q-surface-1)',
+                    fontSize: 13,
+                    color: 'var(--q-text-2)',
+                  }}
+                >
+                  {sp}
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
         {skills.length > 0 ? (
           <div>
             <div className="q-section-title" style={{ marginBottom: 8 }}>
-              已含技能
+              已配办公技能
             </div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               {skills.map((s) => (
@@ -135,44 +179,33 @@ export function CatalogItemDrawer({ item, onClose, onToggle, onStartChat }) {
         {mcps.length > 0 ? (
           <div>
             <div className="q-section-title" style={{ marginBottom: 8 }}>
-              已含连接器
+              已配扩展工具
             </div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               {mcps.map((m) => (
                 <Tag key={m} icon="plug">
-                  {m === 'platform' ? '资料库检索与母版' : m}
+                  {friendlyToolName(m)}
                 </Tag>
               ))}
             </div>
           </div>
         ) : null}
 
-        <details style={{ borderTop: '1px solid var(--q-line)', paddingTop: 12 }}>
-          <summary
-            style={{
-              cursor: 'pointer',
-              fontSize: 13,
-              fontWeight: 500,
-              color: 'var(--q-text-2)',
-              userSelect: 'none',
-            }}
-          >
-            高级信息
-          </summary>
-          <div style={{ marginTop: 10, display: 'grid', gap: 6 }} className="q-subtle">
-            <div>{`内部标识：${item.item}`}</div>
-            <div>{`当前版本：v${item.version || '1.0.0'}`}</div>
-            <div>
-              {`可见范围：${
-                item.visibility_mode === 'public'
-                  ? '全员可用'
-                  : item.visibility_mode === 'orgs'
-                    ? '指定组织可用'
-                    : '指定人员可用'
-              }`}
-            </div>
-          </div>
-        </details>
+        <div
+          style={{ borderTop: '1px solid var(--q-line)', paddingTop: 12, display: 'flex', gap: 16 }}
+          className="q-subtle"
+        >
+          <span>{`当前版本：v${item.version || '1.0.0'}`}</span>
+          <span>
+            {`开放范围：${
+              item.visibility_mode === 'public'
+                ? '全员可用'
+                : item.visibility_mode === 'orgs'
+                  ? '本部门可用'
+                  : '指定成员可用'
+            }`}
+          </span>
+        </div>
       </div>
     </Drawer>
   );

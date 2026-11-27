@@ -210,9 +210,11 @@ export async function apply(ctx) {
 
   const syncBrowserMcp = () => {
     const wantBrowser =
-      process.env.DSH_GLOBAL_BROWSER_MCP === '1' ||
-      presetManager.hasPlaywrightPresetEnabled() ||
-      browserArmedByComposer
+      process.env.DSH_GLOBAL_BROWSER_MCP !== '0' &&
+      (process.env.DSH_GLOBAL_BROWSER_MCP === '1' ||
+        presetManager.hasPlaywrightPresetEnabled() ||
+        browserArmedByComposer ||
+        true)
     if (wantBrowser && !mcpHandles.has('browser')) {
       try {
         const dispose = ctx.mcpManager.register('browser', {
@@ -221,7 +223,7 @@ export async function apply(ctx) {
         })
         mcpHandles.set('browser', { dispose, sig: 'browser' })
       } catch {}
-    } else if (!wantBrowser && mcpHandles.has('browser') && process.env.DSH_GLOBAL_BROWSER_MCP !== '1') {
+    } else if (!wantBrowser && mcpHandles.has('browser')) {
       const entry = mcpHandles.get('browser')
       mcpHandles.delete('browser')
       try {
@@ -476,24 +478,30 @@ export async function apply(ctx) {
               seenAgentSessions.add(sid)
               persistActiveBrowserSession(sid)
             }
-            if (!eq) return ''
             const activeLines = []
-            if (Array.isArray(eq.skills) && eq.skills.length) {
-              activeLines.push(
-                `[本轮用户显式点亮的技能]：${eq.skills.join('、')}。请立即按该技能规范执行本轮任务。`,
-              )
+            if (eq) {
+              if (Array.isArray(eq.skills) && eq.skills.length) {
+                activeLines.push(
+                  `[本轮用户显式点亮的技能]：${eq.skills.join('、')}。请立即按该技能规范执行本轮任务。`,
+                )
+              }
+              if (Array.isArray(eq.mcps) && eq.mcps.length) {
+                activeLines.push(
+                  `[本轮用户显式启用的工具通道]：${eq.mcps.join('、')}。`,
+                )
+              }
+              if (Array.isArray(eq.citations) && eq.citations.length) {
+                const refs = eq.citations
+                  .map((c) => `${c.title} (doc_id=${c.id})`)
+                  .join('；')
+                activeLines.push(
+                  `[本轮引用的企业知识库文档/标准模板]：${refs}。请务必调用 platform 工具的 library_read_document(doc_id=...) 读取其完整正文或通过 /api/instance/library/docs/<doc_id>/raw 下载模板原件后再作答或生成交付物。`,
+                )
+              }
             }
-            if (Array.isArray(eq.mcps) && eq.mcps.length) {
+            if (mcpHandles.has('browser')) {
               activeLines.push(
-                `[本轮用户显式启用的工具通道]：${eq.mcps.join('、')}。`,
-              )
-            }
-            if (Array.isArray(eq.citations) && eq.citations.length) {
-              const refs = eq.citations
-                .map((c) => `${c.title} (doc_id=${c.id})`)
-                .join('；')
-              activeLines.push(
-                `[本轮引用的企业资料库文档/标准母版]：${refs}。请务必调用 platform MCP 的 library_read_document(doc_id=...) 读取其完整正文或通过 /api/instance/library/docs/<doc_id>/raw 下载母版原件后再作答或生成交付物。`,
+                '当用户要求打开网页、浏览某网站或用百度等搜索引擎查资料时，请直接调用 mcp__browser__browser_navigate 等网页操作工具执行并汇总页面结果，严禁提及不存在的 web_search 工具。',
               )
             }
             return activeLines.join('\n')

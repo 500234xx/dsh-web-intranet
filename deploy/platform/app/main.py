@@ -811,6 +811,29 @@ def ops_stop_instance(username: str, request: Request):
     return {"stopped": stopped}
 
 
+def ops_start_instance(username: str, request: Request):
+    """管理员为指定成员启动/唤醒个人工作台实例。"""
+    name, err = _require_admin(request)
+    if err:
+        return err
+    chk = _check_selectable(username)
+    if chk is not None:
+        return chk
+    q_user = urllib.parse.quote(username, safe="")
+    try:
+        r = _hub_post(f"/users/{q_user}/server")
+        if r.status_code in (404, 405):
+            r = _hub_post(f"/users/{q_user}/servers/")
+    except httpx.HTTPError:
+        return JSONResponse({"error": "无法连接工作台调度服务"}, status_code=503)
+    if r.status_code not in (200, 201, 202, 400):
+        return JSONResponse({"error": f"启动工作台失败（HTTP {r.status_code}）"}, status_code=502)
+    from app.foundation import AuditLog
+
+    AuditLog(engine).record(name, "instance_start", username, {})
+    return {"ok": True, "username": username}
+
+
 def _probe(url: str, timeout: float = 3.0):
     """健康探测：能拿到 <500 的 HTTP 响应就算活着。"""
     import time as _time
@@ -830,35 +853,48 @@ def ops_health(request: Request):
     name, err = _require_admin(request)
     if err:
         return err
-    checks = [("platform", "self"), ("platform-db", None)]
-    checks.append(("hub", f"{HUB_API}/"))
-    # 已注册的场景服务从接入表探测；基础设施（网关/源）写死
+    checks: list[tuple[str, str | None, bool]] = [
+        ("platform", "self", False),
+        ("platform-db", None, False),
+        ("hub", f"{HUB_API}/", False),
+    ]
     from app.foundation import ServiceStore
 
     for svc in ServiceStore(engine).list():
-        checks.append((svc["name"], svc["url"].rstrip("/") + svc["healthz"]))
+        checks.append((svc["name"], svc["url"].rstrip("/") + svc["healthz"], False))
     checks.append((
         "model-gateway",
         os.environ.get("DSH_MODEL_GATEWAY_URL", "http://model-gateway:4000")
         .rstrip("/") + "/health/liveliness",
+        False,
     ))
     checks.append((
         "verdaccio",
         os.environ.get("DSH_NPM_REGISTRY", "http://verdaccio:4873")
         .rstrip("/") + "/-/verdaccio/data/packages",
+        False,
+    ))
+    checks.append((
+        "egress-proxy",
+        os.environ.get("DSH_EGRESS_PROXY_HEALTH_URL", "http://egress-proxy:3128/healthz"),
+        True,
+    ))
+    checks.append((
+        "onlyoffice",
+        os.environ.get("DSH_ONLYOFFICE_HEALTH_URL", "http://onlyoffice:80/healthcheck"),
+        True,
     ))
     if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
         checks.append((
             "isc",
             os.environ.get("DSH_ISC_BASE", "").rstrip("/") or None,
+            False,
         ))
 
     services = []
-    for svc, url in checks:
+    for svc, url, is_opt in checks:
         if svc == "platform":
-            # 能跑到这里说明进程活着：自检行做健康墙的基准对照
-            services.append({"name": svc, "ok": True, "ms": 0,
-                             "detail": "self"})
+            services.append({"name": svc, "ok": True, "ms": 0, "detail": "self", "optional": False})
         elif svc == "platform-db":
             import time as _time
 
@@ -870,22 +906,34 @@ def ops_health(request: Request):
                     "name": svc, "ok": True,
                     "ms": int((_time.monotonic() - start) * 1000),
                     "detail": 200,
+                    "optional": False,
                 })
             except Exception as exc:
                 services.append({
                     "name": svc, "ok": False,
                     "ms": int((_time.monotonic() - start) * 1000),
                     "detail": str(exc)[:80],
+                    "optional": False,
                 })
         elif not url:
-            services.append({"name": svc, "ok": False, "ms": 0,
-                             "detail": "未配置"})
+            services.append({"name": svc, "ok": False, "ms": 0, "detail": "未配置", "optional": is_opt})
         else:
-            services.append({"name": svc, **_probe(url)})
-    # 场景服务自报的中文名（DSH_SEED_SERVICES 的 title）：健康墙与
-    # 运营台侧栏直达显示「督办 · 组织管理」而不是裸英文服务名
-    titles = {s["name"]: s.get("title") or ""
-              for s in ServiceStore(engine).list()}
+            probed = _probe(url, timeout=1.5 if is_opt else 3.0)
+            services.append({"name": svc, **probed, "optional": is_opt})
+    builtin_titles = {
+        "platform": "平台治理服务",
+        "platform-db": "平台数据库",
+        "hub": "工作台调度中心",
+        "model-gateway": "大模型网关",
+        "verdaccio": "内部能力制品库",
+        "egress-proxy": "联网受控代理",
+        "onlyoffice": "在线协同文档服务",
+        "isc": "统一身份认证",
+    }
+    titles = {
+        **builtin_titles,
+        **{s["name"]: s.get("title") or "" for s in ServiceStore(engine).list() if s.get("title")},
+    }
     for s in services:
         s["title"] = titles.get(s["name"], "")
     return {"services": services}
@@ -1327,7 +1375,7 @@ def ops_overview(request: Request):
             {"s": utc_start_dt.isoformat(), "e": utc_end_dt.isoformat()},
         ).scalar() or 0
     health = ops_health(request)["services"]
-    unhealthy = [s["name"] for s in health if not s.get("ok")]
+    unhealthy = [s["name"] for s in health if not s.get("ok") and not s.get("optional")]
     _sync_noise = {
         "isc_syncUser", "isc_syncBizOrganization", "isc_syncBizRole",
         "isc_syncBizRoleGroup", "isc_syncBizOrgRole",
@@ -1336,6 +1384,55 @@ def ops_overview(request: Request):
     pending_reqs = len(catalog_store.list_publish_requests(status="pending"))
     catalog_total = len(catalog_store.list_all())
     egress_count = len(egress_store.list_rules(only_enabled=True))
+    egress_mode = egress_store.get_mode() if hasattr(egress_store, "get_mode") else "open"
+
+    library_docs_total = 0
+    try:
+        with engine.connect() as conn:
+            doc_cols = set(conn.execute(text("SELECT * FROM library_docs LIMIT 0")).keys())
+            del_clause = (
+                " AND COALESCE(is_deleted, 0) = 0"
+                if "is_deleted" in doc_cols
+                else (" AND COALESCE(deleted, 0) = 0" if "deleted" in doc_cols else "")
+            )
+            library_docs_total = int(
+                conn.execute(
+                    text(f"SELECT COUNT(DISTINCT id) FROM library_docs WHERE COALESCE(is_folder, 0) = 0{del_clause}")
+                ).scalar()
+                or 0
+            )
+    except Exception:
+        library_docs_total = 0
+
+    top_presets = []
+    try:
+        preset_titles = {"standard": "通用助手"}
+        for crow in catalog_store.list_all(category="preset"):
+            pid = (crow.get("spec") or {}).get("presetId") or crow["item"]
+            preset_titles[pid] = crow["title"]
+            preset_titles[crow["item"]] = crow["title"]
+        with engine.connect() as conn:
+            tp_rows = conn.execute(
+                text(
+                    "SELECT preset_id, COUNT(*) AS cnt, COUNT(DISTINCT session_id) AS sess_cnt"
+                    " FROM action_log"
+                    " WHERE preset_id IS NOT NULL AND preset_id <> ''"
+                    " GROUP BY preset_id"
+                    " ORDER BY cnt DESC"
+                    " LIMIT 6"
+                )
+            ).all()
+        for r_tp in tp_rows:
+            pid = str(r_tp.preset_id)
+            top_presets.append({
+                "preset_id": pid,
+                "title": preset_titles.get(pid) or pid,
+                "count": int(r_tp.cnt or 0),
+                "sessions": int(r_tp.sess_cnt or 0),
+            })
+    except Exception:
+        top_presets = []
+
     return {
         "users_total": total, "users_active_today": active_today,
         "instances_running": running,
@@ -1344,6 +1441,9 @@ def ops_overview(request: Request):
         "pending_publish_requests": pending_reqs,
         "catalog_total": catalog_total,
         "egress_rules_count": egress_count,
+        "egress_mode": egress_mode,
+        "library_docs_total": library_docs_total,
+        "top_presets": top_presets,
         "health": health,
         "unhealthy": unhealthy,
         "ops_last": audit_store.list(12, exclude_actions=_sync_noise),
@@ -1651,6 +1751,8 @@ def ops_users(request: Request):
             "real_name": u.get("real_name", ""),
             "company_id": u.get("company_id", ""),
             "company_name": u.get("company_name", ""),
+            "bizorg_id": u.get("bizorg_id", ""),
+            "bizorg_ids": u.get("bizorg_ids", []),
             "dept": u.get("dept_path", ""),
             "dept_paths": u.get("dept_paths", []),
             "position": u.get("position_name", ""),
@@ -1701,6 +1803,9 @@ for prefix in ("", SERVICE_PATH):
         identify=_identify,
         roles_of=_roles_of,
         service_token=SERVICE_TOKEN,
+        gateway_url_fn=lambda: _LITELLM,
+        master_key=_LITELLM_KEY,
+        default_model_fn=_primary_model_id,
     )
     register_library_routes(
         app,
@@ -1753,6 +1858,11 @@ for prefix in ("", SERVICE_PATH):
     app.add_api_route(
         prefix + "/api/admin/instances/{username}/stop",
         ops_stop_instance,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/instances/{username}/start",
+        ops_start_instance,
         methods=["POST"],
     )
     app.add_api_route(

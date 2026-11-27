@@ -1,5 +1,5 @@
 import React from 'react';
-import { Avatar } from '@dsh-web/ui';
+import { Avatar, Icon } from '@dsh-web/ui';
 import * as P from '@deepseek-ai/dsh-client-ui-primitives';
 import { expectedUrlUser, useIdentity } from './identity.js';
 
@@ -25,6 +25,9 @@ export function AccountLauncher({ wide, settingsOpen, openSettings, t }) {
   const name = (me && me.username) || fallbackUser || '';
   const label = (me && me.display_name) || name || (t ? t('account') : '账户');
   const isWide = wide !== false;
+  const isAdmin = Boolean(
+    me && (me.is_admin || (Array.isArray(me.roles) && me.roles.includes('platform-admin'))),
+  );
   const tipText =
     me && me.dept && name
       ? `${label} · ${me.dept} · ${name}`
@@ -53,5 +56,25 @@ export function AccountLauncher({ wide, settingsOpen, openSettings, t }) {
       </P.Tooltip>
     );
   }
+
+  if (isWide && isAdmin) {
+    return (
+      <>
+        {btn}
+        <a
+          className="dsh-nav-ops-link"
+          data-testid="sidebar-ops-admin-btn"
+          href="/services/platform/ops"
+          target="_blank"
+          rel="noopener noreferrer"
+          title="打开平台运营管理台"
+        >
+          <Icon name="sliders" size={13} />
+          <span>管理后台</span>
+        </a>
+      </>
+    );
+  }
+
   return btn;
 }

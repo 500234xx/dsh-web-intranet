@@ -1,84 +1,156 @@
 import { api, confirmModal, esc, fmtTime, toast } from '../core.js';
 
-let subTab = 'egress'; // 'egress' | 'workshop'
-
 export async function renderSecurity(view, toolsEl) {
   if (toolsEl) {
     toolsEl.innerHTML = `<button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-sec-refresh">刷新</button>`;
     toolsEl.querySelector('#btn-sec-refresh').onclick = () => renderSecurity(view, toolsEl);
   }
 
-  const [wlRes, wsRes] = await Promise.all([
+  const [wlRes, modeRes] = await Promise.all([
     api('/admin/egress-whitelist'),
-    api('/admin/workshop-items'),
+    api('/admin/egress-mode').catch(() => ({ ok: false, data: {} })),
   ]);
-  const rules = (wlRes.data && wlRes.data.rules) || [];
-  const wsItems = (wsRes.data && wsRes.data.items) || [];
 
-  const paint = () => {
-    view.innerHTML = `
-      <div class="q-tabs" role="tablist">
-        <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'egress'}" data-stab="egress">
-          <span>容器出站白名单</span>
-          <span class="q-count">${rules.length}</span>
+  const rules = (wlRes.data && wlRes.data.rules) || [];
+  let curMode =
+    (wlRes.data && wlRes.data.mode) ||
+    (modeRes.ok && modeRes.data && modeRes.data.mode) ||
+    'open';
+
+  const switchEgressMode = async (nextMode) => {
+    if (nextMode === curMode) return;
+    let r = await api('/admin/egress-mode', { method: 'POST', body: { mode: nextMode } });
+    if (r.status === 405) {
+      r = await api('/admin/egress-mode', { method: 'PUT', body: { mode: nextMode } });
+    }
+    if (r.ok) {
+      curMode = nextMode;
+      toast(
+        nextMode === 'open'
+          ? '已切换为「默认放行模式」，所有在线工作台立即生效'
+          : '已切换为「严格白名单模式」，所有在线工作台立即生效',
+      );
+      void renderSecurity(view, toolsEl);
+    } else {
+      toast(r.error || '切换联网管控模式失败', 'danger');
+    }
+  };
+
+  view.innerHTML = `
+    <section class="ops-section">
+      <div class="q-section-head">
+        <span class="q-section-title">全局联网管控模式（实时切换生效 · 无需重启任何用户工作台）</span>
+      </div>
+      <div class="ops-mode-grid">
+        <button type="button" class="ops-mode-card" aria-pressed="${curMode === 'open'}" data-pick-mode="open">
+          <div class="ops-mode-card__head">
+            <span class="ops-mode-card__title">默认放行模式（推荐试用 · 零配置直接访问网页）</span>
+            <span class="q-status" data-tone="${curMode === 'open' ? 'ok' : 'idle'}">
+              <i class="q-status__dot"></i>
+              <span>${curMode === 'open' ? '当前生效' : '点击切换'}</span>
+            </span>
+          </div>
+          <div class="ops-mode-card__desc">
+            数字员工与「网页操作」可直接打开百度、行业门户等外部网站检索公开动态，仅自动拦截下方登记的「禁止访问黑名单」及敏感内网管理网段。
+          </div>
         </button>
-        <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'workshop'}" data-stab="workshop">
-          <span>个人工坊合规巡检</span>
-          <span class="q-count">${wsItems.length}</span>
+
+        <button type="button" class="ops-mode-card" aria-pressed="${curMode === 'whitelist'}" data-pick-mode="whitelist">
+          <div class="ops-mode-card__head">
+            <span class="ops-mode-card__title">严格白名单模式（正式内网 · 默认全拦）</span>
+            <span class="q-status" data-tone="${curMode === 'whitelist' ? 'ok' : 'idle'}">
+              <i class="q-status__dot"></i>
+              <span>${curMode === 'whitelist' ? '当前生效' : '点击切换'}</span>
+            </span>
+          </div>
+          <div class="ops-mode-card__desc">
+            默认拦截全部外部连接，仅允许访问下方「白名单」登记的域名或网段（填写根域名如 baidu.com 自动放行 www.baidu.com 等全部子域名及页面静态资源）。
+          </div>
         </button>
       </div>
+    </section>
 
-      ${
-        subTab === 'egress'
-          ? `
-        <div class="q-notice">
+    <section class="ops-section">
+      <div class="q-section-head">
+        <span class="q-section-title">网址连通性一键测试</span>
+      </div>
+      <form id="egress-test-form" class="ops-card ops-card--subtle" style="padding:16px;">
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+          <input
+            class="q-input"
+            name="url"
+            value="https://www.baidu.com"
+            placeholder="https://www.baidu.com"
+            style="flex:1;min-width:260px;"
+            required
+          />
+          <button type="submit" class="q-btn q-btn--primary q-btn--md" id="btn-egress-test">测试连通性</button>
+        </div>
+        <div id="egress-test-result" class="q-subtle">输入任意目标网址，一键验证当前联网策略命中结果、HTTP 状态码与访问延迟。</div>
+      </form>
+    </section>
+
+    <section class="ops-section">
+      <div class="q-section-head">
+        <span class="q-section-title">联网访问规则表 (${rules.length})</span>
+      </div>
+
+      <form id="egress-add-form" class="ops-card ops-card--subtle">
+        <div class="ops-form-grid">
+          <div class="q-field" style="max-width:190px;">
+            <label class="q-field__label">规则类型</label>
+            <select class="q-input" name="rule_type">
+              <option value="allow" ${curMode === 'whitelist' ? 'selected' : ''}>允许访问 (白名单)</option>
+              <option value="deny" ${curMode === 'open' ? 'selected' : ''}>禁止访问 (黑名单)</option>
+            </select>
+          </div>
+          <div class="q-field">
+            <label class="q-field__label">目标域名或网段（根域名自动包含子域）</label>
+            <input class="q-input" name="target" placeholder="例如 baidu.com 或 10.88.99.0/24" required />
+          </div>
+          <div class="q-field" style="max-width:130px;">
+            <label class="q-field__label">端口（可选）</label>
+            <input class="q-input" type="number" min="1" max="65535" name="port" placeholder="默认全部" />
+          </div>
+          <div class="q-field">
+            <label class="q-field__label">业务用途或管控说明</label>
+            <input class="q-input" name="description" placeholder="例如 行业政策检索门户 / 敏感测试网段" required />
+          </div>
           <div>
-            <div class="q-notice__title">出站默认拒绝策略（Default Deny）</div>
-            <div class="q-notice__body">仅放行具体 IPv4、CIDR 网段或精确域名（不支持通配符域名）。变更后网页操作与工坊远程连接器自动同步，运行中容器在下次重启后加载最新防火墙链。</div>
+            <button type="submit" class="q-btn q-btn--primary q-btn--md">添加规则</button>
           </div>
         </div>
+      </form>
 
-        <form id="egress-add-form" class="ops-card ops-card--subtle">
-          <div class="ops-form-grid">
-            <div class="q-field">
-              <label class="q-field__label">放行目标（IP / CIDR / 精确域名）</label>
-              <input class="q-input" name="target" placeholder="例如 10.88.99.0/24 或 oa.internal.local" required />
-            </div>
-            <div class="q-field" style="max-width:160px;">
-              <label class="q-field__label">端口（可选）</label>
-              <input class="q-input" type="number" min="1" max="65535" name="port" placeholder="如 8080" />
-            </div>
-            <div class="q-field">
-              <label class="q-field__label">业务系统用途说明</label>
-              <input class="q-input" name="description" placeholder="例如 设备台账查询服务" required />
-            </div>
-            <div>
-              <button type="submit" class="q-btn q-btn--primary q-btn--md">添加放行规则</button>
-            </div>
-          </div>
-        </form>
-
-        <div class="q-table-wrap">
-          <table class="q-table">
-            <thead>
-              <tr>
-                <th>放行目标</th>
-                <th style="width:90px;">协议</th>
-                <th>用途说明</th>
-                <th style="width:110px;">状态</th>
-                <th style="width:180px;">创建人 / 时间</th>
-                <th class="q-col-actions" style="width:140px;">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${
-                rules.length
-                  ? rules
-                      .map(
-                        (r) => `
+      <div class="q-table-wrap">
+        <table class="q-table">
+          <thead>
+            <tr>
+              <th style="width:150px;">策略动作</th>
+              <th>目标域名 / 网段</th>
+              <th style="width:96px;">端口</th>
+              <th>说明</th>
+              <th style="width:104px;">状态</th>
+              <th style="width:170px;">创建人 / 时间</th>
+              <th class="q-col-actions" style="width:140px;">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${
+              rules.length
+                ? rules
+                    .map((r) => {
+                      const isDeny = String(r.rule_type || 'allow').toLowerCase() === 'deny';
+                      return `
                   <tr class="q-row">
-                    <td><code>${esc(r.target)}</code></td>
-                    <td class="q-subtle">${esc(String(r.protocol || 'tcp').toUpperCase())}</td>
+                    <td>
+                      <span class="q-status" data-tone="${isDeny ? 'danger' : 'ok'}">
+                        <i class="q-status__dot"></i>
+                        <span>${isDeny ? '禁止访问 (黑名单)' : '允许访问 (白名单)'}</span>
+                      </span>
+                    </td>
+                    <td><code>${esc(r.target || r.host || '')}</code></td>
+                    <td class="q-subtle">${r.port ? esc(r.port) : '全部端口'}</td>
                     <td class="q-muted">${esc(r.description || '—')}</td>
                     <td>
                       <span class="q-status" data-tone="${r.enabled ? 'ok' : 'idle'}">
@@ -92,187 +164,120 @@ export async function renderSecurity(view, toolsEl) {
                         <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-toggle-wl="${r.id}" data-next="${r.enabled ? '0' : '1'}">
                           ${r.enabled ? '停用' : '启用'}
                         </button>
-                        <button type="button" class="q-btn q-btn--danger q-btn--sm" data-del-wl="${r.id}" data-target="${esc(r.target)}">移除</button>
+                        <button type="button" class="q-btn q-btn--danger q-btn--sm" data-del-wl="${r.id}" data-target="${esc(r.target || r.host || '')}">移除</button>
                       </div>
                     </td>
                   </tr>
-                `,
-                      )
-                      .join('')
-                  : `<tr><td colspan="6" class="q-subtle" style="padding:28px;text-align:center;">暂未登记额外出站白名单规则</td></tr>`
-              }
-            </tbody>
-          </table>
+                `;
+                    })
+                    .join('')
+                : `<tr><td colspan="7" class="q-subtle" style="padding:28px;text-align:center;">暂无自定义访问规则，当前按上方全局管控模式执行</td></tr>`
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
+  `;
+
+  view.querySelectorAll('[data-pick-mode]').forEach((card) => {
+    card.onclick = () => {
+      const m = card.getAttribute('data-pick-mode');
+      if (m) void switchEgressMode(m);
+    };
+  });
+
+  view.querySelector('#egress-test-form')?.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.target);
+    const url = String(fd.get('url') || '').trim();
+    if (!url) return;
+    const btn = view.querySelector('#btn-egress-test');
+    const outBox = view.querySelector('#egress-test-result');
+    btn.disabled = true;
+    btn.textContent = '正在测试…';
+    outBox.innerHTML = `<span class="q-subtle">正在经受控出站代理探测 ${esc(url)} …</span>`;
+    const r = await api('/admin/egress-test', { method: 'POST', body: { url } });
+    btn.disabled = false;
+    btn.textContent = '测试连通性';
+    const d = r.data || {};
+    const policyAllowed = d.allowed ?? d.policy_allowed ?? r.ok;
+    const statusCode = d.status_code ?? d.http_status ?? (r.ok ? 200 : r.status);
+    const latency = d.ms ?? d.latency_ms ?? d.duration_ms;
+    const reason = d.reason || d.policy_reason || d.matched_rule || d.detail || d.error || r.error || '';
+    const reachable = Boolean(r.ok && d.ok !== false && policyAllowed !== false);
+
+    outBox.innerHTML = `
+      <div class="q-notice" data-tone="${reachable ? '' : 'danger'}" style="margin-top:4px;">
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+          <span class="q-status" data-tone="${policyAllowed ? 'ok' : 'danger'}">
+            <i class="q-status__dot"></i>
+            <span>${policyAllowed ? '策略允许访问' : '策略已拦截'}</span>
+          </span>
+          ${statusCode ? `<span class="q-tag">HTTP ${esc(statusCode)}</span>` : ''}
+          ${latency != null ? `<span class="q-tag">耗时 ${esc(latency)} ms</span>` : ''}
+          ${reason ? `<span class="q-muted">${esc(reason)}</span>` : ''}
         </div>
-      `
-          : `
-        <div class="q-table-wrap">
-          <table class="q-table">
-            <thead>
-              <tr>
-                <th>能力名称</th>
-                <th style="width:100px;">分类</th>
-                <th>创建人 / 部门</th>
-                <th>简介或连接地址</th>
-                <th style="width:120px;">状态</th>
-                <th style="width:136px;">更新时间</th>
-                <th class="q-col-actions" style="width:120px;">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${
-                wsItems.length
-                  ? wsItems
-                      .map((w) => {
-                        const banned = w.status === 'banned';
-                        const catText =
-                          w.category === 'preset' ? '数字员工' : w.category === 'skill' ? '技能' : '连接器';
-                        const summary =
-                          w.category === 'mcp' && w.spec && w.spec.url
-                            ? w.spec.url
-                            : w.description || w.slug;
-                        return `
-                    <tr class="q-row">
-                      <td style="font-weight:500;">${esc(w.title)}</td>
-                      <td><span class="q-tag">${esc(catText)}</span></td>
-                      <td class="q-nowrap" title="${esc(w.username)}">
-                        <span>${esc(w.real_name || w.username)}</span>
-                        ${w.dept_path ? `<div class="q-subtle">${esc(w.dept_path)}</div>` : ''}
-                      </td>
-                      <td class="q-muted">${esc(summary)}</td>
-                      <td>
-                        <span class="q-status" data-tone="${banned ? 'danger' : 'ok'}">
-                          <i class="q-status__dot"></i>
-                          <span>${banned ? '已封禁' : '正常'}</span>
-                        </span>
-                      </td>
-                      <td class="q-subtle q-nowrap">${esc(fmtTime(w.updated_at))}</td>
-                      <td class="q-col-actions">
-                        ${
-                          banned
-                            ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-unban-ws="${w.id}">解封</button>`
-                            : `<button type="button" class="q-btn q-btn--danger q-btn--sm" data-ban-ws="${w.id}">封禁</button>`
-                        }
-                      </td>
-                    </tr>
-                  `;
-                      })
-                      .join('')
-                  : `<tr><td colspan="7" class="q-subtle" style="padding:28px;text-align:center;">暂无个人工坊自建条目</td></tr>`
-              }
-            </tbody>
-          </table>
-        </div>
-      `
-      }
+      </div>
     `;
+  });
 
-    view.querySelectorAll('[data-stab]').forEach((b) => {
-      b.onclick = () => {
-        subTab = b.dataset.stab;
-        paint();
-      };
+  view.querySelector('#egress-add-form')?.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.target);
+    const portRaw = String(fd.get('port') || '').trim();
+    const ruleType = String(fd.get('rule_type') || 'allow');
+    const r = await api('/admin/egress-whitelist', {
+      method: 'POST',
+      body: {
+        rule_type: ruleType,
+        target: String(fd.get('target') || '').trim(),
+        port: portRaw ? Number(portRaw) : null,
+        description: String(fd.get('description') || '').trim(),
+      },
     });
+    if (r.ok) {
+      toast(`已添加${ruleType === 'deny' ? '黑名单' : '白名单'}规则：${r.data.rule?.target || ''}`);
+      void renderSecurity(view, toolsEl);
+    } else {
+      toast(r.error || '添加访问规则失败', 'danger');
+    }
+  });
 
-    view.querySelector('#egress-add-form')?.addEventListener('submit', async (ev) => {
-      ev.preventDefault();
-      const fd = new FormData(ev.target);
-      const portRaw = String(fd.get('port') || '').trim();
-      const r = await api('/admin/egress-whitelist', {
-        method: 'POST',
-        body: {
-          target: String(fd.get('target') || '').trim(),
-          port: portRaw ? Number(portRaw) : null,
-          description: String(fd.get('description') || '').trim(),
-        },
+  view.querySelectorAll('[data-toggle-wl]').forEach((btn) => {
+    btn.onclick = async () => {
+      const id = btn.getAttribute('data-toggle-wl');
+      const enabled = btn.getAttribute('data-next') === '1';
+      const r = await api(`/admin/egress-whitelist/${id}`, {
+        method: 'PATCH',
+        body: { enabled },
       });
       if (r.ok) {
-        toast(`已添加白名单规则：${r.data.rule.target}`);
+        toast(enabled ? '规则已启用并实时生效' : '规则已停用并实时生效');
         void renderSecurity(view, toolsEl);
       } else {
-        toast(r.error || '添加白名单失败', 'danger');
+        toast(r.error || '更新规则失败', 'danger');
       }
-    });
+    };
+  });
 
-    view.querySelectorAll('[data-toggle-wl]').forEach((btn) => {
-      btn.onclick = async () => {
-        const id = btn.getAttribute('data-toggle-wl');
-        const enabled = btn.getAttribute('data-next') === '1';
-        const r = await api(`/admin/egress-whitelist/${id}`, {
-          method: 'PATCH',
-          body: { enabled },
-        });
-        if (r.ok) {
-          toast(enabled ? '规则已启用' : '规则已停用');
-          void renderSecurity(view, toolsEl);
-        } else {
-          toast(r.error || '更新失败', 'danger');
-        }
-      };
-    });
-
-    view.querySelectorAll('[data-del-wl]').forEach((btn) => {
-      btn.onclick = async () => {
-        const id = btn.getAttribute('data-del-wl');
-        const target = btn.getAttribute('data-target');
-        const ok = await confirmModal({
-          title: `移除出站白名单「${target}」？`,
-          body: '移除后，容器与网页自动操作将不再允许连接该地址。',
-          confirmText: '确认移除',
-          tone: 'danger',
-        });
-        if (!ok) return;
-        const r = await api(`/admin/egress-whitelist/${id}`, { method: 'DELETE' });
-        if (r.ok) {
-          toast(`已移除规则 ${target}`);
-          void renderSecurity(view, toolsEl);
-        } else {
-          toast(r.error || '移除失败', 'danger');
-        }
-      };
-    });
-
-    view.querySelectorAll('[data-ban-ws]').forEach((btn) => {
-      btn.onclick = async () => {
-        const id = btn.getAttribute('data-ban-ws');
-        const reason = await confirmModal({
-          title: '封禁该个人工坊能力',
-          body: '封禁后该条目将从用户实例卸载，若已上架也会同步撤下。',
-          confirmText: '确认封禁',
-          tone: 'danger',
-          inputLabel: '合规封禁原因',
-          inputPlaceholder: '请输入封禁说明…',
-        });
-        if (!reason) return;
-        const r = await api(`/admin/workshop-items/${id}/ban`, {
-          method: 'POST',
-          body: { reason },
-        });
-        if (r.ok) {
-          toast('已执行合规封禁');
-          void renderSecurity(view, toolsEl);
-        } else {
-          toast(r.error || '封禁失败', 'danger');
-        }
-      };
-    });
-
-    view.querySelectorAll('[data-unban-ws]').forEach((btn) => {
-      btn.onclick = async () => {
-        const id = btn.getAttribute('data-unban-ws');
-        const r = await api(`/admin/workshop-items/${id}/unban`, {
-          method: 'POST',
-          body: {},
-        });
-        if (r.ok) {
-          toast('已解除封禁');
-          void renderSecurity(view, toolsEl);
-        } else {
-          toast(r.error || '解封失败', 'danger');
-        }
-      };
-    });
-  };
-
-  paint();
+  view.querySelectorAll('[data-del-wl]').forEach((btn) => {
+    btn.onclick = async () => {
+      const id = btn.getAttribute('data-del-wl');
+      const target = btn.getAttribute('data-target');
+      const ok = await confirmModal({
+        title: `移除访问规则「${target}」？`,
+        body: '移除后将立即按最新规则表对所有工作台生效。',
+        confirmText: '确认移除',
+        tone: 'danger',
+      });
+      if (!ok) return;
+      const r = await api(`/admin/egress-whitelist/${id}`, { method: 'DELETE' });
+      if (r.ok) {
+        toast(`已移除规则 ${target}`);
+        void renderSecurity(view, toolsEl);
+      } else {
+        toast(r.error || '移除失败', 'danger');
+      }
+    };
+  });
 }
