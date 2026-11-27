@@ -197,10 +197,10 @@ class IscAuthenticator(OAuthenticator):
     async def authenticate(self, handler, data):
         result = await super().authenticate(handler, data)
         if result and handler is not None:
-            # 换账号直接重登时清理上一位用户的平台共用会话 Cookie，彻底杜绝跨账号串身份
+            # 换账号直接重登时清理上一位用户的平台共用会话 Cookie，彻底杜绝跨账号串身份；
+            # 注意绝不能清除 dsh-platform-oauth（直连 /services/platform/ops 未登录跳 Hub 时正处于该 OAuth state 周期内）
             try:
                 handler.clear_cookie("dsh-platform-session", path="/")
-                handler.clear_cookie("dsh-platform-oauth", path="/")
             except Exception:
                 pass
         if AUDIT_HOOK:
@@ -243,12 +243,24 @@ class IscAuthenticator(OAuthenticator):
     async def token_to_user(self, token_info):
         user_info = await super().token_to_user(token_info)
         name = self.user_info_to_username(user_info)
-        # ISC profile 不带分组：问平台的同步落地表 + 自有授权表
-        # （/api/idp/user_groups 已翻译成组名契约）
-        user_info["groups"] = await self._platform_groups(name)
+        # ISC profile 不带分组：问平台的同步落地表 + 自有授权表与启停熔断表
+        groups, enabled = await self._platform_user_auth(name)
+        if not enabled:
+            raise web.HTTPError(403, "当前账号已被平台管理员停用，请联系管理员恢复")
+        user_info["groups"] = groups
         return user_info
 
+    async def refresh_user(self, user, handler=None):
+        _groups, enabled = await self._platform_user_auth(user.name)
+        if not enabled:
+            return False
+        return await super().refresh_user(user, handler=handler)
+
     async def _platform_groups(self, username: str) -> list:
+        groups, _enabled = await self._platform_user_auth(username)
+        return groups
+
+    async def _platform_user_auth(self, username: str) -> tuple[list, bool]:
         import os
         import urllib.parse
 
@@ -259,7 +271,7 @@ class IscAuthenticator(OAuthenticator):
         ).rstrip("/")
         token = os.environ.get("DSH_PLATFORM_API_TOKEN", "")
         if not token:
-            return []
+            return [], True
         try:
             resp = await AsyncHTTPClient().fetch(HTTPRequest(
                 f"{base}/api/idp/user_groups/"
@@ -269,8 +281,10 @@ class IscAuthenticator(OAuthenticator):
             ))
             import json as _json
 
-            return list(
-                _json.loads(resp.body.decode()).get("groups") or []
+            payload = _json.loads(resp.body.decode())
+            return (
+                list(payload.get("groups") or []),
+                bool(payload.get("enabled", True)),
             )
         except Exception:
-            return []
+            return [], True

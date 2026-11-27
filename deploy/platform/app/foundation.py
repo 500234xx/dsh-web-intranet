@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import os
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -28,6 +29,7 @@ ACTIONS = {
     "egress_whitelist_add",
     "egress_whitelist_toggle",
     "egress_whitelist_remove",
+    "egress_blocked",
     "vault_update",
     "vault_delete",
     "vault_autofill",
@@ -92,6 +94,7 @@ INSTANCE_ACTIONS = {
     "workspace_mkdir",
     "fetch_url",
     "browser_url",
+    "egress_blocked",
     "mcp_add",
     "mcp_call",
     "ptc_call",
@@ -111,6 +114,7 @@ SERVICE_ACTIONS = {
     "plugin_unpublish",
     "instance_start",
     "instance_stop",
+    "egress_blocked",
 }
 
 _DENY = {
@@ -118,6 +122,15 @@ _DENY = {
     "passwd",
     "secret",
     "token",
+    "api_key",
+    "master_key",
+    "service_token",
+    "access_token",
+    "authorization",
+    "client_secret",
+    "vault_gate_key",
+    "ciphertext",
+    "ciphertext_b64",
     "cookie",
     "prompt",
     "messages",
@@ -136,9 +149,19 @@ _TRAJECTORY_TEXT_KEYS = {
 }
 _TRAJECTORY_MAX = 2400
 _SECRET_VAL_RE = re.compile(
-    r"(?i)(bearer\s+[A-Za-z0-9._\-]{12,}|sk-[A-Za-z0-9_\-]{12,})"
+    r"(?i)(bearer\s+[A-Za-z0-9._\-]{8,}|token\s+[A-Za-z0-9._\-]{16,}|sk-[A-Za-z0-9_\-]{10,}|dsh-svc-[A-Za-z0-9_\-]{12,})"
 )
 _PLUGIN_OK = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@./-")
+
+
+def scrub_secrets(raw_str: str) -> str:
+    """单向脱敏字符串中的鉴权口令、服务令牌、模型密钥与环境变量主密钥。"""
+    s = _SECRET_VAL_RE.sub("***", str(raw_str or ""))
+    for env_k in ("LITELLM_MASTER_KEY", "DSH_PLATFORM_API_TOKEN", "DSH_PLATFORM_SECRET", "LLM_UPSTREAM_API_KEY"):
+        ev = os.environ.get(env_k, "").strip()
+        if len(ev) >= 6 and ev in s:
+            s = s.replace(ev, "***")
+    return s
 
 
 def audit_detail(detail) -> dict:
@@ -154,7 +177,7 @@ def audit_detail(detail) -> dict:
             continue
         if isinstance(value, str):
             limit = _TRAJECTORY_MAX if k_str in _TRAJECTORY_TEXT_KEYS else _DETAIL_MAX
-            value = _SECRET_VAL_RE.sub("***", value)[:limit]
+            value = scrub_secrets(value)[:limit]
         out[k_str] = value
     return out
 
@@ -946,16 +969,88 @@ class IscSyncStore:
         return n
 
 
+class UserStatusStore:
+    """平台级账号停用熔断表：管理员在 /ops 禁用账号后即时生效，覆盖 IdP 状态并防全量同步冲刷。"""
+
+    def __init__(self, engine):
+        self.engine = engine
+
+    def ensure(self) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE IF NOT EXISTS platform_disabled_users ("
+                    " username TEXT PRIMARY KEY,"
+                    " reason TEXT NOT NULL DEFAULT '',"
+                    " disabled_by TEXT NOT NULL DEFAULT '',"
+                    " disabled_at TEXT NOT NULL DEFAULT '')"
+                )
+            )
+
+    def disabled_usernames(self) -> set[str]:
+        try:
+            with self.engine.connect() as conn:
+                return {
+                    str(r.username).strip()
+                    for r in conn.execute(text("SELECT username FROM platform_disabled_users"))
+                    if str(r.username or "").strip()
+                }
+        except Exception:
+            return set()
+
+    def is_disabled(self, username: str) -> bool:
+        uname = str(username or "").strip()
+        if not uname:
+            return False
+        return uname in self.disabled_usernames()
+
+    def set_disabled(self, username: str, disabled: bool, *, actor: str = "", reason: str = "") -> None:
+        uname = str(username or "").strip()
+        if not uname:
+            raise ValueError("empty username")
+        self.ensure()
+        now = datetime.now(timezone.utc).isoformat()
+        with self.engine.begin() as conn:
+            if disabled:
+                conn.execute(
+                    text(
+                        "INSERT INTO platform_disabled_users (username, reason, disabled_by, disabled_at)"
+                        " VALUES (:u, :r, :by, :at)"
+                        " ON CONFLICT (username) DO UPDATE SET"
+                        " reason = EXCLUDED.reason, disabled_by = EXCLUDED.disabled_by, disabled_at = EXCLUDED.disabled_at"
+                    ),
+                    {"u": uname, "r": str(reason or "")[:200], "by": str(actor or "")[:120], "at": now},
+                )
+            else:
+                conn.execute(
+                    text("DELETE FROM platform_disabled_users WHERE username = :u"),
+                    {"u": uname},
+                )
+                try:
+                    conn.execute(
+                        text(
+                            "UPDATE isc_users SET user_status = '1'"
+                            " WHERE login_name = :u AND COALESCE(is_deleted, 0) = 0"
+                            " AND LOWER(COALESCE(user_status, '')) IN ('0', '2', 'disabled', 'inactive', '停用', '冻结')"
+                        ),
+                        {"u": uname},
+                    )
+                except Exception:
+                    pass
+
+
 def directory_snapshot(engine) -> dict:
     """从 isc_bizorgs / isc_users / isc_user_orgs 构建标准多公司组织与人员名录投影。
 
     - 组织按 BIZORG_CATLOG='1' 判定单位（公司边界），'2' 为部门/班组；
     - 同一 LOGIN_NAME 若存在历史删除记录，按 update_date 取最新有效行；
+    - 叠加 platform_disabled_users 平台熔断状态；
     - 返回 companies / orgs / users，供 /api/idp/directory（场景消费）与 /api/admin/users 共用。
     """
     orgs_map: dict[str, dict] = {}
     user_orgs_map: dict[str, list[str]] = {}
     latest_users: dict[str, dict] = {}
+    pf_disabled = UserStatusStore(engine).disabled_usernames()
     try:
         with engine.connect() as conn:
             for r in conn.execute(text(
@@ -992,8 +1087,10 @@ def directory_snapshot(engine) -> dict:
                 if not ln:
                     continue
                 st = str(r.user_status or "").strip().lower()
-                inactive = (int(r.is_deleted or 0) == 1) or st in (
-                    "0", "2", "disabled", "inactive", "停用", "冻结"
+                inactive = (
+                    (ln in pf_disabled)
+                    or (int(r.is_deleted or 0) == 1)
+                    or st in ("0", "2", "disabled", "inactive", "停用", "冻结")
                 )
                 oids = user_orgs_map.get(r.user_id) or (
                     [r.bizorg_id] if r.bizorg_id else []

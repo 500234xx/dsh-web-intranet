@@ -51,3 +51,7 @@ def test_isc_auth_multitab_state_helpers():
     assert norm("/user/huy/lab", "dengjl4430") == "/user/dengjl4430/"
     assert norm("/user/dengjl4430/", "dengjl4430") == "/user/dengjl4430/"
     assert norm("/services/platform/ops", "dengjl4430") == "/services/platform/ops"
+
+    # 4. 直连 /services/platform/ops 未登录跳 Hub 完成 ISC 回调时，仅清旧会话 dsh-platform-session，严禁误删进行中的 dsh-platform-oauth
+    assert 'clear_cookie("dsh-platform-session"' in src
+    assert 'clear_cookie("dsh-platform-oauth"' not in src

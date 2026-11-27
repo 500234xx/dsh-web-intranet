@@ -6,8 +6,12 @@ export async function renderSecurity(view, toolsEl) {
     toolsEl.querySelector('#btn-sec-refresh').onclick = () => renderSecurity(view, toolsEl);
   }
 
-  const wlRes = await api('/admin/egress-whitelist');
+  const [wlRes, blkRes] = await Promise.all([
+    api('/admin/egress-whitelist'),
+    api('/admin/audit?action=egress_blocked&limit=20'),
+  ]);
   const rules = (wlRes.data && wlRes.data.rules) || [];
+  const blockedEvents = (blkRes.data && blkRes.data.events) || [];
   let curMode = (wlRes.data && wlRes.data.mode) || 'open';
   let switchingMode = false;
 
@@ -176,6 +180,64 @@ export async function renderSecurity(view, toolsEl) {
         </table>
       </div>
     </section>
+
+    <section class="ops-section">
+      <div class="q-section-head">
+        <span class="q-section-title">最近受控联网拦截记录 (${blockedEvents.length})</span>
+      </div>
+      <div class="q-table-wrap">
+        <table class="q-table q-table--compact">
+          <thead>
+            <tr>
+              <th style="width:136px;">拦截时间</th>
+              <th style="width:140px;">触发账号 / 来源</th>
+              <th style="width:220px;">受阻目标地址</th>
+              <th>拦截原因</th>
+              <th class="q-col-actions" style="width:124px;">快捷处置</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${
+              blockedEvents.length
+                ? blockedEvents
+                    .map((ev) => {
+                      const det = ev.detail || {};
+                      const rawTarget = String(ev.target || '');
+                      let hostOnly = rawTarget;
+                      try {
+                        hostOnly = rawTarget.includes('://')
+                          ? new URL(rawTarget).hostname
+                          : rawTarget.replace(/:\d+$/, '');
+                      } catch {
+                        hostOnly = rawTarget.replace(/:\d+$/, '');
+                      }
+                      const canQuickAllow =
+                        Boolean(hostOnly) &&
+                        !hostOnly.startsWith('127.') &&
+                        hostOnly !== '169.254.169.254';
+                      return `
+                  <tr class="q-row">
+                    <td class="q-subtle q-nowrap">${esc(fmtTime(ev.at))}</td>
+                    <td class="q-nowrap" style="font-weight:500;">${esc(ev.actor || '受控代理')}</td>
+                    <td><code>${esc(rawTarget || '—')}</code></td>
+                    <td class="q-muted">${esc(det.reason || '未在白名单登记或命中安全黑名单')}</td>
+                    <td class="q-col-actions">
+                      ${
+                        canQuickAllow
+                          ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-quick-allow="${esc(hostOnly)}">加入白名单</button>`
+                          : `<span class="q-subtle">系统禁段</span>`
+                      }
+                    </td>
+                  </tr>
+                `;
+                    })
+                    .join('')
+                : `<tr><td colspan="5" class="q-subtle" style="padding:22px;text-align:center;">近期暂无被拦截的外部网络请求记录</td></tr>`
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
   `;
 
   view.querySelectorAll('[data-pick-mode]').forEach((card) => {
@@ -277,6 +339,26 @@ export async function renderSecurity(view, toolsEl) {
       } else {
         toast(r.error || '移除失败', 'danger');
       }
+    };
+  });
+
+  view.querySelectorAll('[data-quick-allow]').forEach((btn) => {
+    btn.onclick = () => {
+      const host = btn.getAttribute('data-quick-allow') || '';
+      const addForm = view.querySelector('#egress-add-form');
+      if (!addForm || !host) return;
+      const rtypeSel = addForm.querySelector('[name="rule_type"]');
+      const targetInp = addForm.querySelector('[name="target"]');
+      const descInp = addForm.querySelector('[name="description"]');
+      if (rtypeSel) rtypeSel.value = 'allow';
+      if (targetInp) {
+        targetInp.value = host;
+        targetInp.focus();
+      }
+      if (descInp && !descInp.value.trim()) {
+        descInp.value = '按拦截审计记录放行访问';
+      }
+      toast(`已预填域名 ${host}，确认说明后点击「添加规则」即可放行`);
     };
   });
 }

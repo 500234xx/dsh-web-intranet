@@ -27,7 +27,7 @@ from itsdangerous import BadSignature, URLSafeTimedSerializer
 from sqlalchemy import create_engine, text
 
 from app.catalog import CatalogStore, register_catalog_routes
-from app.foundation import AuditLog, ServiceStore
+from app.foundation import AuditLog, ServiceStore, UserStatusStore
 from app.foundation_http import register_foundation
 from app.library import (
     LIBRARY_MCP_TOOLS,
@@ -79,6 +79,7 @@ app = FastAPI(title="dsh-web platform")
 
 audit_store = AuditLog(engine)
 service_store = ServiceStore(engine)
+user_status_store = UserStatusStore(engine)
 catalog_store = CatalogStore(engine)
 library_store = LibraryStore(engine)
 egress_store = EgressWhitelistStore(engine)
@@ -154,6 +155,23 @@ def _display_name(username: str) -> str:
     return _user_profile(username).get("display_name") or ""
 
 
+def _is_instance_account_disabled(username: str) -> bool:
+    if not username:
+        return True
+    if user_status_store.is_disabled(username):
+        return True
+    try:
+        from app.foundation import directory_snapshot
+
+        snap = directory_snapshot(engine)
+        for u in snap.get("users") or []:
+            if u.get("username") == username:
+                return not bool(u.get("enabled", True))
+    except Exception:
+        pass
+    return False
+
+
 def whoami(request: Request):
     auth = request.headers.get("authorization", "")
     if auth.lower().startswith("token "):
@@ -161,6 +179,8 @@ def whoami(request: Request):
         name = _user_for_token(auth.split(None, 1)[1])
         if not name:
             return JSONResponse({"error": "invalid token"}, status_code=401)
+        if _is_instance_account_disabled(name):
+            return JSONResponse({"error": "account disabled"}, status_code=401)
         _seen_user(name, "instance")
         prof = _user_profile(name)
         return {"username": name, "source": "instance", **prof}
@@ -235,6 +255,8 @@ def oauth_callback(request: Request, code: str = "", state: str = ""):
     name = _user_for_token(r.json()["access_token"])
     if not name:
         return JSONResponse({"error": "identify failed"}, status_code=502)
+    if user_status_store.is_disabled(name):
+        return JSONResponse({"error": "account disabled"}, status_code=403)
     if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
         from app.foundation import directory_snapshot
 
@@ -291,7 +313,7 @@ async def mcp(request: Request):
     if len(parts) != 2 or not parts[1].strip():
         return JSONResponse({"error": "invalid token"}, status_code=401)
     name = _user_for_token(parts[1].strip())
-    if not name:
+    if not name or _is_instance_account_disabled(name):
         return JSONResponse({"error": "invalid token"}, status_code=401)
     _seen_user(name, "instance")
     try:
@@ -355,7 +377,7 @@ async def mcp(request: Request):
                     name,
                     tool,
                     args,
-                    is_admin=_is_admin(name),
+                    is_admin=False,
                 )
             )
         return _error(-32601, f"unknown tool: {tool}")
@@ -396,12 +418,14 @@ def _check_enabled(username: str):
 def _identify(request: Request):
     """返回 (username, source)；未认出时 (None, None)。
 
-    browser 来源会被停用检查（_check_enabled 抛 _AuthDenied）。
+    browser 来源会被停用检查（_check_enabled 抛 _AuthDenied）；instance 来源若已被停用同样拒绝。
     """
     auth = request.headers.get("authorization", "")
     if auth.lower().startswith("token "):
         name = _user_for_token(auth.split(None, 1)[1])
-        return (name, "instance") if name else (None, None)
+        if not name or _is_instance_account_disabled(name):
+            return (None, None)
+        return (name, "instance")
     name = _browser_user(request)
     if name:
         _check_enabled(name)
@@ -471,7 +495,8 @@ def _is_admin(username: str) -> bool:
 def _users_directory() -> dict | None:
     """账号是否还能用。本地认证模式查授权表；ISC 模式直接以 Hub 与 isc_users 为准（避免无效请求 /api-ext/users 刷 404）。"""
     native = {}
-    if os.environ.get("DSH_IDP", "").strip().lower() != "isc":
+    is_isc = os.environ.get("DSH_IDP", "").strip().lower() == "isc"
+    if not is_isc:
         r = None
         try:
             r = httpx.get(
@@ -487,16 +512,19 @@ def _users_directory() -> dict | None:
             }
         elif r is not None and r.status_code != 404:
             return None
+    listed = None
     try:
         listed = _hub_get("/users")
     except httpx.HTTPError:
+        if not is_isc:
+            return native or None
+    if listed is not None and listed.status_code == 200:
+        for user in listed.json():
+            name = user.get("name")
+            if name and name not in native:
+                native[name] = True
+    elif not is_isc:
         return native or None
-    if listed.status_code != 200:
-        return native or None
-    for user in listed.json():
-        name = user.get("name")
-        if name and name not in native:
-            native[name] = True
     try:
         with engine.connect() as conn:
             # 按 update_date 升序覆盖：同 LOGIN_NAME 重建新 USER_ID 时以最新行定启停，
@@ -514,8 +542,11 @@ def _users_directory() -> dict | None:
                 )
                 native[ln] = not inactive
     except Exception:
-        pass
-    return native
+        if is_isc and not native:
+            return None
+    for disabled_u in user_status_store.disabled_usernames():
+        native[disabled_u] = False
+    return native or None
 
 
 def _require_admin(request: Request):
@@ -1180,7 +1211,9 @@ async def ops_add_pool_model(request: Request):
     ConfigStore(engine).set(name, "model_pool", json.dumps(stored))
     audit_store.record(name, "model_pool_add", mid,
                        {"upstream": upstream, "own_upstream": bool(base_url)})
-    return {"ok": True, "model": entry}
+    safe_model = {k: v for k, v in entry.items() if k != "api_key"}
+    safe_model["has_api_key"] = bool(entry.get("api_key"))
+    return {"ok": True, "model": safe_model}
 
 
 async def ops_remove_pool_model(model_id: str, request: Request):
@@ -1801,6 +1834,69 @@ def ops_users(request: Request):
     }
 
 
+async def ops_set_user_status(username: str, request: Request):
+    """管理员在 /ops 即时停用或恢复成员账号：停用后立即阻断浏览器会话、停止运行实例并吊销 Hub 会话与令牌。"""
+    actor, err = _require_admin(request)
+    if err:
+        return err
+    target = str(username or "").strip()
+    if not target:
+        return JSONResponse({"error": "用户名不能为空"}, status_code=400)
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "bad json"}, status_code=400)
+    if not isinstance(body, dict) or "enabled" not in body:
+        return JSONResponse({"error": "enabled (bool) required"}, status_code=400)
+    enabled = bool(body.get("enabled"))
+    reason = str(body.get("reason") or "").strip()[:200]
+    if not enabled and (target == actor or _is_admin(target)):
+        return JSONResponse({"error": "不能停用平台管理员账号，请先移除其管理员角色"}, status_code=400)
+
+    directory = _users_directory()
+    from app.foundation import directory_snapshot
+
+    snap_users = {u["username"] for u in (directory_snapshot(engine).get("users") or []) if u.get("username")}
+    if (directory is not None and target not in directory) and target not in snap_users:
+        return JSONResponse({"error": f"未找到成员账号: {target}"}, status_code=404)
+
+    user_status_store.set_disabled(target, not enabled, actor=actor, reason=reason)
+    q_user = urllib.parse.quote(target, safe="")
+    stopped_servers = []
+    if not enabled:
+        h_user = _hub_user(target)
+        if h_user:
+            for sname in list((h_user.get("servers") or {}).keys()):
+                del_path = (
+                    f"/users/{q_user}/server"
+                    if sname in ("", "default")
+                    else f"/users/{q_user}/servers/{urllib.parse.quote(sname, safe='')}"
+                )
+                try:
+                    sr = _hub_delete(del_path)
+                    if sr.status_code in (200, 202, 204):
+                        stopped_servers.append(sname or "default")
+                except httpx.HTTPError:
+                    pass
+        try:
+            _hub_delete(f"/users/{q_user}")
+        except httpx.HTTPError:
+            pass
+    else:
+        try:
+            _hub_post(f"/users/{q_user}")
+        except httpx.HTTPError:
+            pass
+
+    audit_store.record(
+        actor,
+        "account_update",
+        target,
+        {"enabled": enabled, "stopped": len(stopped_servers), **({"reason": reason} if reason else {})},
+    )
+    return {"ok": True, "username": target, "enabled": enabled, "stopped": stopped_servers}
+
+
 # 同一套路由挂两份：浏览器经 hub 代理走 /services/platform 前缀，
 # 实例直接打容器 http://platform:8000 不带前缀
 for prefix in ("", SERVICE_PATH):
@@ -1864,7 +1960,11 @@ for prefix in ("", SERVICE_PATH):
     register_toolkit_mcp_routes(
         app,
         prefix,
-        user_for_token=lambda tok: _user_for_token(tok),
+        user_for_token=lambda tok: (
+            None
+            if not (u := _user_for_token(tok)) or _is_instance_account_disabled(u)
+            else u
+        ),
         seen_user=lambda name, src: _seen_user(name, src),
         audit=audit_store,
     )
@@ -1939,6 +2039,11 @@ for prefix in ("", SERVICE_PATH):
     app.add_api_route(
         prefix + "/api/admin/users", ops_users, methods=["GET"]
     )
+    app.add_api_route(
+        prefix + "/api/admin/users/{username}/status",
+        ops_set_user_status,
+        methods=["POST"],
+    )
 
 
 @app.on_event("startup")
@@ -1947,6 +2052,7 @@ def _seed_internal_roles():
     from app.foundation import ConfigStore, RoleStore
 
     audit_store.ensure()
+    user_status_store.ensure()
     egress_store.ensure()
     vault_store.ensure()
     frame_store.ensure()

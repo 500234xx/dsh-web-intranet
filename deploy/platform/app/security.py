@@ -891,14 +891,18 @@ def register_security_routes(
     # ---- 个人凭据保险箱（AES-256-GCM） ----
     def get_my_vault(request: Request):
         name, source = identify(request)
-        if not name or source != "browser":
+        if not name:
             return _err(401, "login required")
+        if source != "browser":
+            return _err(403, "browser session required")
         return vault.status(name)
 
     async def put_my_vault(request: Request):
         name, source = identify(request)
-        if not name or source != "browser":
+        if not name:
             return _err(401, "login required")
+        if source != "browser":
+            return _err(403, "browser session required")
         try:
             body = await request.json()
         except Exception:
@@ -918,8 +922,10 @@ def register_security_routes(
 
     def delete_my_vault(request: Request):
         name, source = identify(request)
-        if not name or source != "browser":
+        if not name:
             return _err(401, "login required")
+        if source != "browser":
+            return _err(403, "browser session required")
         vault.delete(name)
         audit.record(name, "vault_delete", "isc_sso", {})
         return {"ok": True, "configured": False}
@@ -1031,19 +1037,33 @@ def register_security_routes(
 
     def get_my_browser_frame_png(frame_id: int, request: Request):
         name, source = identify(request)
-        if not name:
+        if not name or source not in ("browser", "instance"):
             return _err(401, "login required")
         f = frames.get_frame(frame_id)
         if not f:
             return _err(404, "not found")
-        if f["actor"] != name and "platform-admin" not in roles_of(name):
+        is_admin_browser = source == "browser" and "platform-admin" in roles_of(name)
+        if f["actor"] != name and not is_admin_browser:
             return _err(403, "forbidden")
         if not f["image_b64"]:
             return _err(404, "no image")
         return Response(
             content=base64.b64decode(f["image_b64"]),
             media_type="image/png",
-            headers={"Cache-Control": "private, max-age=3600"},
+            headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"},
+        )
+
+    def admin_get_frame_png(frame_id: int, request: Request):
+        _, err = _admin(request)
+        if err:
+            return err
+        f = frames.get_frame(frame_id)
+        if not f or not f["image_b64"]:
+            return _err(404, "not found")
+        return Response(
+            content=base64.b64decode(f["image_b64"]),
+            media_type="image/png",
+            headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"},
         )
 
     def admin_session_frames(session_id: str, request: Request):
@@ -1088,4 +1108,4 @@ def register_security_routes(
     app.add_api_route(prefix + "/api/me/browser-frames/{frame_id}.png", get_my_browser_frame_png, methods=["GET"])
     app.add_api_route(prefix + "/api/admin/audit/frames", admin_list_frames, methods=["GET"])
     app.add_api_route(prefix + "/api/admin/audit/sessions/{session_id}/frames", admin_session_frames, methods=["GET"])
-    app.add_api_route(prefix + "/api/admin/audit/frames/{frame_id}.png", get_my_browser_frame_png, methods=["GET"])
+    app.add_api_route(prefix + "/api/admin/audit/frames/{frame_id}.png", admin_get_frame_png, methods=["GET"])

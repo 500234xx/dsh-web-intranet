@@ -52,7 +52,7 @@ const ACTION_MAP = {
   oauth_callback: '完成登录认证',
   login: '账号登录',
   logout: '退出登录',
-  account_update: '更新个人账户设置',
+  account_update: '变更成员账号状态',
   permission_change: '变更成员管理员角色',
   role_grant: '授予管理员权限',
   role_revoke: '撤除管理员权限',
@@ -178,6 +178,8 @@ export function actionLabel(code) {
 
 export const ACTION_FILTER_OPTIONS = [
   { value: '', label: '全部事件类型' },
+  { value: 'egress_blocked', label: '拦截受限网络访问' },
+  { value: 'account_update', label: '变更成员账号状态' },
   { value: 'user_input', label: '发起对话提问' },
   { value: 'command', label: '执行工作区命令' },
   { value: 'browser_url', label: '访问目标网页' },

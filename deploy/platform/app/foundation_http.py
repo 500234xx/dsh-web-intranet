@@ -25,6 +25,7 @@ from app.foundation import (
     IscSyncStore,
     RoleStore,
     ServiceStore,
+    UserStatusStore,
     access,
     directory_snapshot,
 )
@@ -76,8 +77,10 @@ def register_foundation(
 
     def foundation_me(request: Request):
         name, source = identify(request)
-        if not name or source != "browser":
+        if not name:
             return _json_error(401, "login required")
+        if source != "browser":
+            return _json_error(403, "browser session required")
         roles = set(roles_of(name))
         return {
             "username": name,
@@ -138,7 +141,7 @@ def register_foundation(
         "login", "logout", "preset_select", "user_input", "assistant_step",
         "command", "file_write", "file_read",
         "workspace_upload", "workspace_download", "workspace_mkdir",
-        "fetch_url", "browser_url", "mcp_add", "mcp_call", "ptc_call", "tool_call",
+        "fetch_url", "browser_url", "egress_blocked", "mcp_add", "mcp_call", "ptc_call", "tool_call",
         "turn_end", "approval", "subagent", "instance_start", "ai_call",
         "toolbox_install", "toolbox_uninstall",
         "workshop_save", "workshop_delete", "publish_request_submit",
@@ -388,13 +391,17 @@ def register_foundation(
 
     def get_idp_directory(request: Request):
         """底座标准多公司组织与人员名录接口：供已注册场景服务（如督办）消费。"""
-        if not _any_service(request):
+        is_svc_caller = _any_service(request)
+        is_admin_browser = False
+        if not is_svc_caller:
             name, _src = identify(request)
             if not name:
                 return _json_error(401, "login required")
+            is_admin_browser = (_src == "browser") and ("platform-admin" in roles_of(name))
         snap = directory_snapshot(engine)
         idp_mode = os.environ.get("DSH_IDP", "").strip().lower()
         if idp_mode != "isc":
+            pf_disabled = UserStatusStore(engine).disabled_usernames()
             hub = os.environ.get("JUPYTERHUB_API_URL", "").rstrip("/")
             if hub and service_token:
                 hub_base = hub.removesuffix("/api")
@@ -414,9 +421,9 @@ def register_foundation(
                             un = (hu.get("username") or "").strip()
                             if not un:
                                 continue
-                            auth_ok = bool(hu.get("authorized", True))
+                            auth_ok = bool(hu.get("authorized", True)) and (un not in pf_disabled)
                             if un in existing:
-                                existing[un]["enabled"] = auth_ok
+                                existing[un]["enabled"] = auth_ok and bool(existing[un].get("enabled", True))
                             else:
                                 existing[un] = {
                                     "username": un,
@@ -436,6 +443,11 @@ def register_foundation(
                         snap["users"] = list(existing.values())
                 except httpx.HTTPError:
                     pass
+        if not is_svc_caller and not is_admin_browser:
+            snap["users"] = [
+                {k: v for k, v in u.items() if k not in ("mobile", "email", "employ_no")}
+                for u in (snap.get("users") or [])
+            ]
         sync_last = ""
         try:
             rows = audit.list(1, actor="isc")
@@ -485,11 +497,18 @@ def register_foundation(
         return {"ok": True, **counts}
 
     def get_idp_user_groups(username: str, request: Request):
-        """hub 登录及已注册场景服务查询用户的内部角色组名（组名即角色名，
-        如 platform-admin）。直读 RoleStore（platform_user_roles）唯一事实源。"""
+        """hub 登录及已注册场景服务查询用户的内部角色组名与账号启停状态。
+        直读 RoleStore 与 UserStatusStore / isc_users 唯一事实源。"""
         if not _any_service(request):
             return _json_error(403, "service token required")
-        return {"groups": list(roles.roles_of(username) or [])}
+        uname = str(username or "").strip()
+        is_enabled = not UserStatusStore(engine).is_disabled(uname)
+        if is_enabled:
+            snap = directory_snapshot(engine)
+            u_row = next((u for u in (snap.get("users") or []) if u.get("username") == uname), None)
+            if u_row is not None and not u_row.get("enabled", True):
+                is_enabled = False
+        return {"groups": list(roles.roles_of(uname) or []), "enabled": is_enabled}
 
     def _kick_deleted(names):
         """ISC 删掉的人当场失效：删 hub 用户实体——实例停、令牌

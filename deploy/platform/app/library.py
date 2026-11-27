@@ -573,6 +573,11 @@ def _rewrite_onlyoffice_download_url(raw_url: str) -> str:
 
 def _download_oo_bytes(raw_url: str) -> bytes:
     fetch_url = _rewrite_onlyoffice_download_url(raw_url)
+    parsed = urllib.parse.urlparse(fetch_url)
+    oo_internal = (os.environ.get("DSH_ONLYOFFICE_INTERNAL_URL") or "http://onlyoffice:80").strip()
+    allowed_oo_host = (urllib.parse.urlparse(oo_internal).hostname or "onlyoffice").lower()
+    if parsed.scheme not in ("http", "https") or (parsed.hostname or "").lower() != allowed_oo_host:
+        raise PermissionError("非法的协同文档回调下载源，已阻断内网探测请求")
     resp = httpx.get(fetch_url, timeout=30)
     if resp.status_code != 200:
         raise RuntimeError(f"OnlyOffice 文件拉取返回 HTTP {resp.status_code}")
@@ -2769,6 +2774,15 @@ def register_library_routes(
         name, source = identify(request)
         if not name or source not in ("browser", "instance"):
             return None, False, _err(401, "login required")
+        is_adm = (source == "browser") and ("platform-admin" in roles_of(name))
+        return name, is_adm, None
+
+    def _auth_browser_user(request: Request):
+        name, source = identify(request)
+        if not name:
+            return None, False, _err(401, "login required")
+        if source != "browser":
+            return None, False, _err(403, "写操作仅允许浏览器登录会话发起")
         is_adm = "platform-admin" in roles_of(name)
         return name, is_adm, None
 
@@ -2788,7 +2802,7 @@ def register_library_routes(
         }
 
     async def post_space(request: Request):
-        name, _is_adm, err = _auth_user(request)
+        name, _is_adm, err = _auth_browser_user(request)
         if err:
             return err
         try:
@@ -2818,7 +2832,7 @@ def register_library_routes(
         return {"members": library.list_space_members(space_id)}
 
     async def post_space_member(space_id: str, request: Request):
-        name, is_adm, err = _auth_user(request)
+        name, is_adm, err = _auth_browser_user(request)
         if err:
             return err
         perm = library.space_permission(name, space_id, is_admin=is_adm)
@@ -2847,7 +2861,7 @@ def register_library_routes(
         return {"ok": True, "members": library.list_space_members(space_id)}
 
     def delete_space_member(space_id: str, member_username: str, request: Request):
-        name, is_adm, err = _auth_user(request)
+        name, is_adm, err = _auth_browser_user(request)
         if err:
             return err
         perm = library.space_permission(name, space_id, is_admin=is_adm)
@@ -2889,7 +2903,7 @@ def register_library_routes(
         return {"docs": docs}
 
     async def post_doc(request: Request):
-        name, is_adm, err = _auth_user(request)
+        name, is_adm, err = _auth_browser_user(request)
         if err:
             return err
         ctype = (request.headers.get("content-type") or "").lower()
@@ -2956,7 +2970,7 @@ def register_library_routes(
         return {"doc": doc}
 
     async def put_doc_detail(doc_id: str, request: Request):
-        name, is_adm, err = _auth_user(request)
+        name, is_adm, err = _auth_browser_user(request)
         if err:
             return err
         ctype = (request.headers.get("content-type") or "").lower()
@@ -3005,7 +3019,7 @@ def register_library_routes(
         return {"ok": True, "doc": doc}
 
     async def delete_doc_route(doc_id: str, request: Request):
-        name, is_adm, err = _auth_user(request)
+        name, is_adm, err = _auth_browser_user(request)
         if err:
             return err
         try:
@@ -3018,7 +3032,7 @@ def register_library_routes(
         return {"ok": True}
 
     async def post_doc_rollback(doc_id: str, request: Request):
-        name, is_adm, err = _auth_user(request)
+        name, is_adm, err = _auth_browser_user(request)
         if err:
             return err
         try:
@@ -3042,7 +3056,7 @@ def register_library_routes(
         return {"ok": True, "doc": doc}
 
     async def post_doc_comment(doc_id: str, request: Request):
-        name, is_adm, err = _auth_user(request)
+        name, is_adm, err = _auth_browser_user(request)
         if err:
             return err
         try:
@@ -3066,7 +3080,7 @@ def register_library_routes(
         return {"ok": True, "comment": cm}
 
     async def patch_comment(comment_id: int, request: Request):
-        name, is_adm, err = _auth_user(request)
+        name, is_adm, err = _auth_browser_user(request)
         if err:
             return err
         try:
@@ -3084,7 +3098,7 @@ def register_library_routes(
         return {"ok": True}
 
     async def post_doc_star(doc_id: str, request: Request):
-        name, is_adm, err = _auth_user(request)
+        name, is_adm, err = _auth_browser_user(request)
         if err:
             return err
         try:
@@ -3100,7 +3114,7 @@ def register_library_routes(
         return {"ok": True, "starred": st}
 
     async def post_doc_copy(doc_id: str, request: Request):
-        name, is_adm, err = _auth_user(request)
+        name, is_adm, err = _auth_browser_user(request)
         if err:
             return err
         try:
@@ -3204,7 +3218,7 @@ def register_library_routes(
         return {"hits": hits}
 
     async def post_ai_polish(request: Request):
-        name, _is_adm, err = _auth_user(request)
+        name, _is_adm, err = _auth_browser_user(request)
         if err:
             return err
         try:
@@ -3378,6 +3392,8 @@ def register_library_routes(
                     editor=editor_name,
                     is_forcesave=(status == 6),
                 )
+            except PermissionError as exc:
+                return JSONResponse({"error": 1, "message": str(exc)}, status_code=403)
             except LookupError:
                 return JSONResponse({"error": 1, "message": "not found"}, status_code=404)
             except Exception as exc:

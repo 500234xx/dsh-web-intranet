@@ -744,6 +744,150 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
   const presetItems = items.filter((x) => x.category === 'preset');
   const toolItems = items.filter((x) => x.category === 'skill' || x.category === 'mcp');
 
+  const openManagedAppLogsDrawer = async (svcName, appTitle) => {
+    const loadAndRender = async (innerEl) => {
+      innerEl.innerHTML = `<div class="q-subtle" style="padding:18px 0;">正在读取托管容器 <code>dsh-app-${esc(svcName)}</code> 实时状态与日志…</div>`;
+      const r = await api(`/admin/apps/${encodeURIComponent(svcName)}/logs?tail=150`);
+      if (!r.ok) {
+        innerEl.innerHTML = `
+          <div class="q-notice" data-tone="danger">
+            无法读取容器运行状态：${esc(r.error || '容器可能已停止或尚未拉起')}
+          </div>
+        `;
+        return;
+      }
+      const d = r.data || {};
+      const running = Boolean(d.running);
+      const healthOk = d.health_ok !== false;
+      const tone = running && healthOk ? 'ok' : running ? 'warn' : 'danger';
+      const stLabel = running && healthOk ? '运行正常' : running ? '进程在线 · 健康检查异常' : `容器未运行 (${d.status || 'stopped'})`;
+      const healthText =
+        d.health_ok == null
+          ? '未配置'
+          : d.health_ok
+            ? `HTTP ${d.health_status || 200} (${d.health_ms ?? 0} ms)`
+            : '探测未就绪';
+      innerEl.innerHTML = `
+        <div style="display:flex;flex-direction:column;gap:14px;">
+          <div class="ops-card ops-card--subtle" style="padding:14px 16px;gap:10px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span class="q-status" data-tone="${tone}">
+                  <i class="q-status__dot"></i>
+                  <span>${esc(stLabel)}</span>
+                </span>
+                <span class="q-tag"><code>${esc(d.container || `dsh-app-${svcName}`)}</code></span>
+                <span class="q-tag">内存上限 ${esc(d.mem_limit_mb || 512)} MB</span>
+              </div>
+              <span class="q-subtle">健康探活：${esc(healthText)}</span>
+            </div>
+            <div class="q-subtle" style="display:flex;gap:16px;flex-wrap:wrap;">
+              <span>同源安全网关：<code>${esc(d.gateway_prefix || `/services/platform/apps/${svcName}`)}</code></span>
+              ${d.started_at ? `<span>启动时间：${esc(fmtTime(d.started_at))}</span>` : ''}
+              <span>异常重启次数：${Number(d.restart_count || 0)}</span>
+            </div>
+          </div>
+          <div class="q-field">
+            <label class="q-field__label">最近标准输出与错误日志（最新 150 行 · 敏感凭据自动脱敏）</label>
+            <pre style="margin:0;padding:14px;border:1px solid var(--q-line);border-radius:var(--q-r-md);background:var(--q-surface-1);color:var(--q-text-1);font:12px/1.55 var(--q-font-mono);max-height:56vh;overflow:auto;white-space:pre-wrap;word-break:break-word;">${esc(d.logs && d.logs.trim() ? d.logs : '（当前容器暂无日志输出）')}</pre>
+          </div>
+        </div>
+      `;
+    };
+
+    openDrawer({
+      eyebrow: '全栈业务应用容器监控',
+      title: `${appTitle || svcName} · 运行状态与日志`,
+      size: 'm',
+      html: `<div id="app-logs-drawer-body"></div>`,
+      footerHtml: `
+        <button type="button" class="q-btn q-btn--secondary q-btn--md" id="app-logs-refresh">刷新日志</button>
+        <button type="button" class="q-btn q-btn--primary q-btn--md" id="app-logs-close">关闭</button>
+      `,
+      onMount: (root) => {
+        const bodyEl = root.querySelector('#app-logs-drawer-body');
+        root.querySelector('#app-logs-close').onclick = closeDrawer;
+        root.querySelector('#app-logs-refresh').onclick = () => {
+          if (bodyEl) void loadAndRender(bodyEl);
+        };
+        if (bodyEl) void loadAndRender(bodyEl);
+      },
+    });
+  };
+
+  const openWorkshopDetailDrawer = (entry, isPublishReq = false) => {
+    const spec = (isPublishReq ? entry.payload : entry.spec) || {};
+    const cat = entry.category || 'preset';
+    const files = Array.isArray(spec.files) ? spec.files : [];
+    const headersObj = spec.headers && typeof spec.headers === 'object' ? spec.headers : {};
+    const headerEntries = Object.entries(headersObj);
+    const detailContent =
+      cat === 'preset'
+        ? spec.systemPrompt || spec.prompt || '（未填写职责说明）'
+        : cat === 'skill'
+          ? spec.skill_md || '（未填写技能规范正文）'
+          : spec.url || '（未配置连接地址）';
+
+    openDrawer({
+      eyebrow: isPublishReq ? '能力上架审批详情' : '员工工坊自建能力巡检详情',
+      title: `${entry.title || entry.slug} · 内容核查`,
+      size: 'm',
+      html: `
+        <div style="display:flex;flex-direction:column;gap:14px;">
+          <div class="ops-card ops-card--subtle" style="padding:14px 16px;gap:8px;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="q-tag">${esc(catLabel(cat))}</span>
+              <span style="font-weight:600;">创建人：${esc(entry.real_name || entry.username)} (${esc(entry.username)})</span>
+              ${entry.dept_path ? `<span class="q-subtle">${esc(entry.dept_path)}</span>` : ''}
+            </div>
+            <div class="q-muted">${esc(entry.description || entry.note || '无补充说明')}</div>
+          </div>
+          ${
+            cat === 'mcp'
+              ? `
+            <div class="q-field">
+              <label class="q-field__label">远程连接地址</label>
+              <div class="ops-card ops-card--subtle" style="padding:10px 12px;"><code>${esc(spec.url || '')}</code></div>
+            </div>
+            <div class="q-field">
+              <label class="q-field__label">鉴权请求头（单向掩码保护，不回显明文密钥）</label>
+              <div class="ops-card ops-card--subtle" style="padding:10px 12px;">
+                ${
+                  headerEntries.length
+                    ? headerEntries.map(([hk, hv]) => `<div><code>${esc(hk)}: ${esc(hv)}</code></div>`).join('')
+                    : '<span class="q-subtle">未配置额外鉴权请求头</span>'
+                }
+              </div>
+            </div>
+          `
+              : `
+            <div class="q-field">
+              <label class="q-field__label">${cat === 'preset' ? '岗位职责指令全文' : 'SKILL.md 技能规范全文'}</label>
+              <pre style="margin:0;padding:14px;border:1px solid var(--q-line);border-radius:var(--q-r-md);background:var(--q-surface-1);color:var(--q-text-1);font:12.5px/1.6 var(--q-font-mono);max-height:46vh;overflow:auto;white-space:pre-wrap;word-break:break-word;">${esc(detailContent)}</pre>
+            </div>
+            ${
+              files.length
+                ? `
+              <div class="q-field">
+                <label class="q-field__label">附属受控脚本与资源文件 (${files.length})</label>
+                <div class="ops-card ops-card--subtle" style="padding:10px 12px;gap:6px;">
+                  ${files.map((f) => `<div><code>${esc(f.path)}</code></div>`).join('')}
+                </div>
+              </div>
+            `
+                : ''
+            }
+          `
+          }
+        </div>
+      `,
+      footerHtml: `<button type="button" class="q-btn q-btn--primary q-btn--md" id="ws-detail-close">关闭</button>`,
+      onMount: (root) => {
+        root.querySelector('#ws-detail-close').onclick = closeDrawer;
+      },
+    });
+  };
+
   const renderCatalogTable = (rows, emptyText) => {
     if (!rows.length) {
       return `<div class="ops-card ops-card--subtle" style="text-align:center;padding:32px;"><span class="q-subtle">${esc(emptyText)}</span></div>`;
@@ -757,7 +901,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
               <th style="width:104px;">分类</th>
               <th style="width:200px;">可见组织范围</th>
               <th style="width:110px;">默认状态</th>
-              <th class="q-col-actions" style="width:220px;">操作</th>
+              <th class="q-col-actions" style="width:276px;">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -770,7 +914,12 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                   it.category === 'preset' && pr.roleTitle
                     ? `${pr.roleTitle} · ${it.description || ''}`
                     : it.description || '已上架就绪';
-                const hasManagedBackend = Boolean(sp.managedService);
+                const managedSvc = sp.managedService || '';
+                const hasManagedBackend = Boolean(managedSvc);
+                const rt = it.managed_runtime || {};
+                const rtKnown = Object.prototype.hasOwnProperty.call(rt, 'running');
+                const rtOk = !rtKnown || Boolean(rt.running);
+                const managedBadgeText = rtOk ? '全栈一体包 · 后端运行正常' : `全栈一体包 · 容器异常 (${rt.status || '未运行'})`;
                 const canVisualEdit = it.category === 'preset' || it.category === 'skill';
                 return `
               <tr class="q-row">
@@ -778,9 +927,13 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                   <div style="display:flex;align-items:center;gap:10px;">
                     ${it.category === 'preset' ? `<span class="ops-emp-avatar">${esc(char)}</span>` : ''}
                     <div style="min-width:0;">
-                      <div style="display:flex;align-items:center;gap:6px;">
+                      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                         <span style="font-weight:600;color:var(--q-text-1);">${esc(it.title)}</span>
-                        ${hasManagedBackend ? `<span class="q-tag">全栈一体包 · 后端运行中</span>` : ''}
+                        ${
+                          hasManagedBackend
+                            ? `<span class="q-status" data-tone="${rtOk ? 'ok' : 'danger'}"><i class="q-status__dot"></i><span>${esc(managedBadgeText)}</span></span>`
+                            : ''
+                        }
                       </div>
                       <div class="q-subtle" style="max-width:440px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(subSummary)}</div>
                     </div>
@@ -795,7 +948,12 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                   </span>
                 </td>
                 <td class="q-col-actions">
-                  <div style="display:inline-flex;gap:6px;">
+                  <div style="display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+                    ${
+                      hasManagedBackend
+                        ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-logs-svc="${esc(managedSvc)}" data-logs-title="${esc(it.title)}">运行日志</button>`
+                        : ''
+                    }
                     ${
                       canVisualEdit
                         ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-edit-visual="${esc(it.item)}">编辑</button>`
@@ -879,7 +1037,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                     <th>拟共享范围</th>
                     <th style="width:110px;">状态</th>
                     <th style="width:128px;">提交时间</th>
-                    <th class="q-col-actions" style="width:156px;">操作</th>
+                    <th class="q-col-actions" style="width:208px;">操作</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -911,14 +1069,15 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                           </td>
                           <td class="q-subtle q-nowrap">${esc(fmtTime(r.created_at))}</td>
                           <td class="q-col-actions">
-                            ${
-                              r.status === 'pending'
-                                ? `<div style="display:inline-flex;gap:6px;">
-                                    <button type="button" class="q-btn q-btn--primary q-btn--sm" data-approve-req="${r.id}">批准</button>
-                                    <button type="button" class="q-btn q-btn--danger q-btn--sm" data-reject-req="${r.id}">退回</button>
-                                  </div>`
-                                : `<span class="q-subtle">${esc(r.reviewer || '已归档')}</span>`
-                            }
+                            <div style="display:inline-flex;gap:6px;align-items:center;">
+                              <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-view-req="${r.id}">详情</button>
+                              ${
+                                r.status === 'pending'
+                                  ? `<button type="button" class="q-btn q-btn--primary q-btn--sm" data-approve-req="${r.id}">批准</button>
+                                     <button type="button" class="q-btn q-btn--danger q-btn--sm" data-reject-req="${r.id}">退回</button>`
+                                  : `<span class="q-subtle">${esc(r.reviewer || '已归档')}</span>`
+                              }
+                            </div>
                           </td>
                         </tr>
                       `;
@@ -951,7 +1110,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                     <th>职责或接口摘要</th>
                     <th style="width:110px;">合规状态</th>
                     <th style="width:128px;">更新时间</th>
-                    <th class="q-col-actions" style="width:110px;">操作</th>
+                    <th class="q-col-actions" style="width:156px;">操作</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -981,11 +1140,14 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                           </td>
                           <td class="q-subtle q-nowrap">${esc(fmtTime(w.updated_at))}</td>
                           <td class="q-col-actions">
-                            ${
-                              banned
-                                ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-unban-ws="${w.id}">解封</button>`
-                                : `<button type="button" class="q-btn q-btn--danger q-btn--sm" data-ban-ws="${w.id}">封禁</button>`
-                            }
+                            <div style="display:inline-flex;gap:6px;">
+                              <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-view-ws="${w.id}">详情</button>
+                              ${
+                                banned
+                                  ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-unban-ws="${w.id}">解封</button>`
+                                  : `<button type="button" class="q-btn q-btn--danger q-btn--sm" data-ban-ws="${w.id}">封禁</button>`
+                              }
+                            </div>
                           </td>
                         </tr>
                       `;
@@ -1020,6 +1182,30 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
 
     view.querySelector('#btn-open-svc-drawer')?.addEventListener('click', () => {
       void openServicesDrawer();
+    });
+
+    view.querySelectorAll('[data-logs-svc]').forEach((btn) => {
+      btn.onclick = () => {
+        const svc = btn.getAttribute('data-logs-svc');
+        const title = btn.getAttribute('data-logs-title') || svc;
+        if (svc) void openManagedAppLogsDrawer(svc, title);
+      };
+    });
+
+    view.querySelectorAll('[data-view-req]').forEach((btn) => {
+      btn.onclick = () => {
+        const id = Number(btn.getAttribute('data-view-req') || 0);
+        const found = requests.find((x) => Number(x.id) === id);
+        if (found) openWorkshopDetailDrawer(found, true);
+      };
+    });
+
+    view.querySelectorAll('[data-view-ws]').forEach((btn) => {
+      btn.onclick = () => {
+        const id = Number(btn.getAttribute('data-view-ws') || 0);
+        const found = wsItems.find((x) => Number(x.id) === id);
+        if (found) openWorkshopDetailDrawer(found, false);
+      };
     });
 
     view.querySelectorAll('[data-edit-visual]').forEach((btn) => {

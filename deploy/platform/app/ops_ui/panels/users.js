@@ -62,14 +62,16 @@ export async function renderUsers(view, toolsEl, opts = {}) {
     toolsEl.querySelector('#btn-users-refresh').onclick = () => renderUsers(view, toolsEl);
   }
 
-  const [uRes, qRes] = await Promise.all([
+  const [uRes, qRes, instRes] = await Promise.all([
     api('/admin/users'),
     api('/admin/runtime-quotas'),
+    api('/admin/instances'),
   ]);
   const users = (uRes.data && uRes.data.users) || [];
   const orgs = (uRes.data && uRes.data.orgs) || [];
   const quotas = (qRes.data && qRes.data.quotas) || {};
   const syncMeta = (uRes.data && uRes.data.idp_sync) || {};
+  const instMap = new Map(((instRes.data && instRes.data.instances) || []).map((it) => [it.username, it]));
 
   const { byId, childrenMap, countByOrg, userMatchesOrg } = buildOrgTree(orgs, users);
   if (selectedOrgId && !byId.has(selectedOrgId)) selectedOrgId = '';
@@ -106,6 +108,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
       if (selectedOrgId && !userMatchesOrg(u, selectedOrgId)) return false;
       if (statusFilter === 'running' && !u.running) return false;
       if (statusFilter === 'admin' && !(u.roles || []).includes('platform-admin')) return false;
+      if (statusFilter === 'disabled' && u.enabled !== false) return false;
       if (!kw) return true;
       return `${u.real_name || ''} ${u.username || ''} ${u.company_name || ''} ${u.dept || ''} ${u.position || ''} ${u.duty || ''}`
         .toLowerCase()
@@ -121,6 +124,11 @@ export async function renderUsers(view, toolsEl, opts = {}) {
         const display = u.real_name || u.username;
         const deptText = [u.company_name, u.dept].filter(Boolean).join(' · ') || '未分配部门';
         const postText = [u.position, u.duty].filter(Boolean).join(' / ');
+        const inst = instMap.get(u.username) || {};
+        const resHint =
+          u.running && inst.mem_mb != null
+            ? `${inst.mem_mb} MB${inst.cpu_pct != null ? ` · CPU ${inst.cpu_pct}%` : ''}`
+            : '';
         return `
           <tr class="q-row">
             <td class="q-nowrap" title="${esc(`${display} (${u.username})`)}">
@@ -139,10 +147,10 @@ export async function renderUsers(view, toolsEl, opts = {}) {
                 <i class="q-status__dot"></i>
                 <span>${!u.enabled ? '账号已停用' : u.running ? '运行中' : '休眠待唤醒'}</span>
               </span>
-              ${u.last_activity ? `<div class="q-subtle">${esc(fmtTime(u.last_activity))}</div>` : ''}
+              ${resHint ? `<div class="q-subtle">${esc(resHint)}</div>` : u.last_activity ? `<div class="q-subtle">${esc(fmtTime(u.last_activity))}</div>` : ''}
             </td>
             <td class="q-col-actions">
-              <div style="display:inline-flex;gap:6px;">
+              <div style="display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
                 ${
                   u.running
                     ? `<button type="button" class="q-btn q-btn--danger q-btn--sm" data-stop-inst="${esc(u.username)}">停止实例</button>`
@@ -154,6 +162,13 @@ export async function renderUsers(view, toolsEl, opts = {}) {
                   isSelfAdm
                     ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" disabled title="不可取消当前登录账号自身的管理员权限">当前管理员</button>`
                     : `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-toggle-admin="${esc(u.username)}" data-is-admin="${isAdm ? '1' : '0'}">${isAdm ? '取消管理员' : '设为管理员'}</button>`
+                }
+                ${
+                  !isAdm
+                    ? u.enabled
+                      ? `<button type="button" class="q-btn q-btn--danger q-btn--sm" data-toggle-user-enabled="${esc(u.username)}" data-next-enabled="0">停用账号</button>`
+                      : `<button type="button" class="q-btn q-btn--primary q-btn--sm" data-toggle-user-enabled="${esc(u.username)}" data-next-enabled="1">恢复启用</button>`
+                    : ''
                 }
               </div>
             </td>
@@ -234,6 +249,34 @@ export async function renderUsers(view, toolsEl, opts = {}) {
         }
       };
     });
+
+    scopeEl.querySelectorAll('[data-toggle-user-enabled]').forEach((btn) => {
+      btn.onclick = async () => {
+        const uname = btn.getAttribute('data-toggle-user-enabled');
+        const nextEnabled = btn.getAttribute('data-next-enabled') === '1';
+        const ok = await confirmModal({
+          title: nextEnabled ? `恢复启用账号「${uname}」？` : `立即停用账号「${uname}」？`,
+          body: nextEnabled
+            ? '恢复后该成员可正常通过统一认证登录并启动个人工作台。'
+            : '停用后该账号当前在线会话与工作台容器将立即熔断下线，且禁止再次单点登录（历史会话与资料库数据完整保留）。',
+          confirmText: nextEnabled ? '确认恢复' : '确认停用',
+          tone: nextEnabled ? 'primary' : 'danger',
+        });
+        if (!ok) return;
+        btn.disabled = true;
+        const r = await api(`/admin/users/${encodeURIComponent(uname)}/status`, {
+          method: 'POST',
+          body: { enabled: nextEnabled },
+        });
+        btn.disabled = false;
+        if (r.ok) {
+          toast(nextEnabled ? `已恢复账号 ${uname} 的登录权限` : `已停用账号 ${uname} 并熔断在线会话`);
+          void renderUsers(view, toolsEl);
+        } else {
+          toast(r.error || '更新账号状态失败', 'danger');
+        }
+      };
+    });
   };
 
   const paint = () => {
@@ -281,6 +324,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
                   <button type="button" class="q-seg__item" aria-pressed="${statusFilter === 'all'}" data-ufilter="all">全部</button>
                   <button type="button" class="q-seg__item" aria-pressed="${statusFilter === 'running'}" data-ufilter="running">运行中</button>
                   <button type="button" class="q-seg__item" aria-pressed="${statusFilter === 'admin'}" data-ufilter="admin">管理员</button>
+                  <button type="button" class="q-seg__item" aria-pressed="${statusFilter === 'disabled'}" data-ufilter="disabled">已停用</button>
                 </div>
                 <input type="search" class="q-input" id="users-search-inp" value="${esc(searchKw)}" placeholder="搜索姓名、账号、部门或岗位…" style="width:240px;" />
               </div>
@@ -294,8 +338,8 @@ export async function renderUsers(view, toolsEl, opts = {}) {
                     <th>姓名</th>
                     <th>部门与岗位</th>
                     <th style="width:116px;">角色</th>
-                    <th style="width:148px;">工作台状态</th>
-                    <th class="q-col-actions" style="width:196px;">操作</th>
+                    <th style="width:152px;">工作台状态</th>
+                    <th class="q-col-actions" style="width:276px;">操作</th>
                   </tr>
                 </thead>
                 <tbody id="users-tbody">${buildFilteredRowsHtml()}</tbody>

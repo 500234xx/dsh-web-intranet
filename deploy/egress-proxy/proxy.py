@@ -40,6 +40,81 @@ _policy_cache = {
     "public_hosts": set(),
     "last_allow_hit_at": 0.0,
 }
+_peer_actor_cache: dict[str, tuple[float, str]] = {}
+_recent_blocked_dedup: dict[tuple[str, str], float] = {}
+
+
+def _resolve_peer_actor_sync(peer_ip: str) -> str:
+    if not peer_ip:
+        return "egress-proxy"
+    now = time.monotonic()
+    cached = _peer_actor_cache.get(peer_ip)
+    if cached and now - cached[0] < 30.0:
+        return cached[1]
+    actor = "egress-proxy"
+    try:
+        cname, _, _ = socket.gethostbyaddr(peer_ip)
+        short = cname.split(".", 1)[0].strip()
+        if short.startswith("dsh-web-") and not short.endswith("-1"):
+            actor = short.removeprefix("dsh-web-") or "egress-proxy"
+        elif short:
+            actor = short
+    except Exception:
+        pass
+    _peer_actor_cache[peer_ip] = (now, actor)
+    return actor
+
+
+def _post_blocked_audit_sync(peer_ip: str, target_dest: str, method: str, reason: str) -> None:
+    if not PLATFORM_URL or not PLATFORM_TOKEN:
+        return
+    actor = _resolve_peer_actor_sync(peer_ip)
+    now = time.monotonic()
+    dedup_key = (actor, target_dest.lower())
+    if now - _recent_blocked_dedup.get(dedup_key, 0.0) < 3.0:
+        return
+    _recent_blocked_dedup[dedup_key] = now
+    if len(_recent_blocked_dedup) > 500:
+        cutoff = now - 30.0
+        for k in [k for k, ts in _recent_blocked_dedup.items() if ts < cutoff]:
+            _recent_blocked_dedup.pop(k, None)
+    payload = json.dumps(
+        {
+            "action": "egress_blocked",
+            "actor": actor,
+            "target": target_dest[:400],
+            "is_error": True,
+            "detail": {
+                "method": method,
+                "mode": _policy_cache["mode"],
+                "reason": str(reason or "")[:300],
+                "client_ip": peer_ip,
+            },
+        },
+        ensure_ascii=False,
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        f"{PLATFORM_URL}/api/audit",
+        data=payload,
+        headers={
+            "Authorization": f"token {PLATFORM_TOKEN}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        urllib.request.urlopen(req, timeout=3).read()
+    except Exception:
+        pass
+
+
+async def _report_blocked_async(writer: asyncio.StreamWriter, target_dest: str, method: str, reason: str) -> None:
+    peer = writer.get_extra_info("peername")
+    peer_ip = str(peer[0]) if isinstance(peer, (tuple, list)) and peer else ""
+    try:
+        await asyncio.to_thread(_post_blocked_audit_sync, peer_ip, target_dest, method, reason)
+    except Exception:
+        pass
 
 
 def _init_public_hosts() -> set[str]:
@@ -285,6 +360,7 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
                 h, port = target, 443
             allowed, reason, ips = await check_destination(h, port)
             if not allowed:
+                asyncio.create_task(_report_blocked_async(writer, f"{h}:{port}", method, reason))
                 _write_http_error(writer, 403, "Forbidden", reason)
                 await writer.drain()
                 writer.close()
@@ -319,6 +395,7 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
 
         allowed, reason, ips = await check_destination(h, port)
         if not allowed:
+            asyncio.create_task(_report_blocked_async(writer, f"{h}:{port}", method, reason))
             _write_http_error(writer, 403, "Forbidden", reason)
             await writer.drain()
             writer.close()

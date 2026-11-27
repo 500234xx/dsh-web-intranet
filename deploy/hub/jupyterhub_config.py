@@ -61,7 +61,9 @@ def _fetch_service_registry() -> list:
                 data = json.loads(resp.read())
             return [
                 s for s in (data.get("services") or [])
-                if s.get("url") and s.get("token")
+                if s.get("url")
+                and s.get("token")
+                and "://dsh-app-" not in str(s.get("url") or "")
             ]
         except Exception:
             if attempt == 4:

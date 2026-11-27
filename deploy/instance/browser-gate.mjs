@@ -670,22 +670,42 @@ http.createServer(async (req, res) => {
     }
   }
 
-  // 出站白名单前置拦截（Fail-Loud）
+  // 出站白名单前置拦截（Fail-Loud）并同步上报平台合规审计事件
   if (isToolCall && typeof toolArgs.url === "string" && /^https?:\/\//i.test(toolArgs.url.trim())) {
-    const check = await checkUrlAllowed(toolArgs.url.trim());
+    const targetUrl = toolArgs.url.trim();
+    const check = await checkUrlAllowed(targetUrl);
     if (!check.allowed) {
+      const sid = readActiveSessionId();
       appendStep({
         step: ++stepCounter,
         frame_id: 0,
         local_file: "",
-        session_id: readActiveSessionId(),
+        session_id: sid,
         action_type: toolName,
-        target_url: toolArgs.url.trim(),
+        target_url: targetUrl,
         target_selector: "",
         step_summary: check.reason,
         blocked: true,
         created_at: new Date().toISOString(),
       });
+      if (API_TOKEN) {
+        fetch(`${PLATFORM_URL}/api/audit`, {
+          method: "POST",
+          headers: {
+            Authorization: `token ${API_TOKEN}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            action: "egress_blocked",
+            target: targetUrl.slice(0, 400),
+            session_id: sid,
+            tool_name: toolName,
+            is_error: true,
+            detail: { reason: String(check.reason || "").slice(0, 300), mode: whitelistCache.mode },
+          }),
+          signal: AbortSignal.timeout(4000),
+        }).catch(() => {});
+      }
       res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
       res.end(
         JSON.stringify({

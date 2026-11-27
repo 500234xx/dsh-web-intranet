@@ -31,7 +31,14 @@ _APP_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,28}$")
 _RESERVED_APPS = {
     "platform", "hub", "onlyoffice", "verdaccio", "model-gateway",
     "egress-proxy", "mock-isc", "litellm-db", "platform-db", "supervision",
+    "mock-llm", "market-sync", "instance-image",
 }
+_FORBIDDEN_ENV_KEYS = {
+    "LD_PRELOAD", "LD_LIBRARY_PATH", "PYTHONPATH", "PYTHONSTARTUP",
+    "NODE_OPTIONS", "BASH_ENV", "ENV", "DOCKER_HOST", "PATH",
+}
+_MAX_SINGLE_FILE_BYTES = 20 * 1024 * 1024
+_MAX_TOTAL_TAR_BYTES = 64 * 1024 * 1024
 BIND = ("0.0.0.0", 8091)
 WINDOW = 600          # 熔断窗口（秒）
 MAX_RESPAWN = 5       # 窗口内最多重拉次数
@@ -127,17 +134,43 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/stats":
             self._json(200, self._stats())
             return
+        if parsed.path == "/apps/status":
+            self._json(200, self._apps_status())
+            return
         if parsed.path == "/apps/logs":
             qs = urllib.parse.parse_qs(parsed.query)
-            svc = (qs.get("service_name") or [""])[0].strip()
-            if not _APP_NAME_RE.match(svc):
+            svc = (qs.get("service_name") or [""])[0].strip().lower()
+            if not _APP_NAME_RE.match(svc) or svc in _RESERVED_APPS:
                 self._json(400, {"error": "invalid service_name"})
                 return
+            try:
+                tail = max(10, min(int((qs.get("tail") or ["120"])[0]), 500))
+            except ValueError:
+                tail = 120
             cli = docker.from_env()
             try:
                 c = cli.containers.get(f"dsh-app-{svc}")
-                logs = c.logs(tail=50).decode("utf-8", errors="replace")
-                self._json(200, {"ok": True, "logs": logs})
+                attrs = c.attrs or {}
+                st = attrs.get("State") or {}
+                hc = attrs.get("HostConfig") or {}
+                cfg = attrs.get("Config") or {}
+                logs = c.logs(tail=tail).decode("utf-8", errors="replace")
+                mem_lim = int(hc.get("Memory") or 0)
+                self._json(
+                    200,
+                    {
+                        "ok": True,
+                        "service_name": svc,
+                        "container": c.name,
+                        "status": str(st.get("Status") or "unknown"),
+                        "running": bool(st.get("Running")),
+                        "started_at": str(st.get("StartedAt") or "")[:19],
+                        "restart_count": int(attrs.get("RestartCount") or 0),
+                        "image": str(cfg.get("Image") or ""),
+                        "mem_limit_mb": round(mem_lim / (1024 * 1024), 1) if mem_lim > 0 else 512.0,
+                        "logs": logs,
+                    },
+                )
             except Exception as exc:
                 self._json(404, {"error": str(exc)})
             return
@@ -180,16 +213,30 @@ class Handler(BaseHTTPRequestHandler):
         if not tar_b64:
             return 400, {"error": "missing service_tar_b64"}
         raw_env = body.get("env") if isinstance(body.get("env"), dict) else {}
-        safe_env = {str(k): str(v) for k, v in raw_env.items() if re.match(r"^[A-Z_][A-Z0-9_]*$", str(k))}
+        safe_env = {
+            str(k): str(v)
+            for k, v in raw_env.items()
+            if re.match(r"^[A-Z_][A-Z0-9_]*$", str(k)) and str(k) not in _FORBIDDEN_ENV_KEYS
+        }
 
         tmpdir = tempfile.mkdtemp(prefix=f"dsh-app-build-{svc}-")
         tmpdir_real = os.path.realpath(tmpdir)
         try:
             tar_bytes = base64.b64decode(tar_b64)
+            total_extracted = 0
             with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:gz") as tf:
                 for m in tf.getmembers():
                     rel = m.name.strip().replace("\\", "/").lstrip("/")
-                    if not rel or ".." in rel.split("/") or m.issym() or m.islnk():
+                    if (
+                        not rel
+                        or "\x00" in rel
+                        or ":" in rel.split("/")[0]
+                        or ".." in rel.split("/")
+                        or m.issym()
+                        or m.islnk()
+                        or m.isdev()
+                        or m.isfifo()
+                    ):
                         return 400, {"error": f"后端目录存在非法路径或符号链接: {m.name}"}
                     dest = os.path.realpath(os.path.join(tmpdir_real, rel))
                     if dest != tmpdir_real and not dest.startswith(tmpdir_real + os.sep):
@@ -197,11 +244,18 @@ class Handler(BaseHTTPRequestHandler):
                     if m.isdir():
                         os.makedirs(dest, exist_ok=True)
                     elif m.isfile():
-                        if m.size > 20 * 1024 * 1024:
+                        if m.size > _MAX_SINGLE_FILE_BYTES:
                             return 400, {"error": f"单文件超出 20MB 限制: {rel}"}
+                        fp = tf.extractfile(m)
+                        chunk = fp.read(_MAX_SINGLE_FILE_BYTES + 1) if fp is not None else b""
+                        if len(chunk) > _MAX_SINGLE_FILE_BYTES:
+                            return 400, {"error": f"单文件解压体积超出 20MB 限制: {rel}"}
+                        total_extracted += len(chunk)
+                        if total_extracted > _MAX_TOTAL_TAR_BYTES:
+                            return 400, {"error": "后端构建包解压总体积超出 64MB 安全上限"}
                         os.makedirs(os.path.dirname(dest), exist_ok=True)
                         with open(dest, "wb") as f_out:
-                            f_out.write(tf.extractfile(m).read())
+                            f_out.write(chunk)
                         if m.mode & 0o111:
                             os.chmod(dest, 0o755)
 
@@ -246,7 +300,15 @@ class Handler(BaseHTTPRequestHandler):
                     "DSH_APP_DATA_DIR": "/data",
                     **safe_env,
                 },
+                privileged=False,
+                security_opt=["no-new-privileges:true"],
+                cap_drop=[
+                    "SYS_ADMIN", "SYS_MODULE", "SYS_RAWIO", "SYS_PTRACE",
+                    "SYS_BOOT", "MAC_ADMIN", "MAC_OVERRIDE", "MKNOD",
+                    "AUDIT_CONTROL", "NET_ADMIN",
+                ],
                 mem_limit="512m",
+                pids_limit=256,
                 labels={
                     "dsh.managed_app": svc,
                     "dsh.version": ver,
@@ -276,6 +338,28 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             pass
         return 200, {"ok": True}
+
+    def _apps_status(self) -> dict:
+        """汇总全部全栈托管业务应用容器（dsh.managed_app）运行态，供 /ops 应用与能力中心一眼观测。"""
+        cli = docker.from_env()
+        apps = {}
+        try:
+            for c in cli.containers.list(all=True, filters={"label": "dsh.managed_app"}):
+                labels = c.labels or {}
+                svc = str(labels.get("dsh.managed_app") or "").strip()
+                if not svc:
+                    continue
+                st = (c.attrs or {}).get("State") or {}
+                apps[svc] = {
+                    "container": c.name,
+                    "status": str(st.get("Status") or "unknown"),
+                    "running": bool(st.get("Running")),
+                    "started_at": str(st.get("StartedAt") or "")[:19],
+                    "version": str(labels.get("dsh.version") or ""),
+                }
+        except Exception:
+            pass
+        return {"apps": apps}
 
     def _stats(self):
         """并发采集运行中用户实例容器的实时 CPU/内存/PIDs（/ops 监测用）。"""

@@ -20,7 +20,7 @@ from fastapi import Request
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import text
 
-from app.foundation import directory_snapshot
+from app.foundation import UserStatusStore, directory_snapshot, scrub_secrets
 from app.market_index import build_market_index
 
 CATEGORIES = ("app", "preset", "skill", "mcp")
@@ -79,7 +79,7 @@ def user_ancestor_orgs(engine, username: str) -> set[str]:
     当能力目录配置 org_ids=['o1']（如信通分公司或某中心）时，下属部门、班组员工的祖先链均命中 o1，自动继承可见性。
     """
     uname = str(username or "").strip()
-    if not uname:
+    if not uname or UserStatusStore(engine).is_disabled(uname):
         return set()
     parents: dict[str, str] = {}
     direct_orgs: set[str] = set()
@@ -1478,6 +1478,40 @@ def _mask_mcp_headers(headers_obj, placeholder: str = "******") -> dict:
     return {str(k): (placeholder if str(v).strip() else "") for k, v in headers_obj.items()}
 
 
+_ENV_TEMPLATE_ONLY_RE = re.compile(r"^(?:[A-Za-z]+\s+)?\$\{[A-Z0-9_]+\}$")
+
+
+def _mask_catalog_mcp_headers(headers_obj) -> dict:
+    """目录项对浏览器回显时：保留 ${VAR} 环境变量占位符，单向掩码任何字面量鉴权密钥。"""
+    if not isinstance(headers_obj, dict):
+        return {}
+    out = {}
+    for k, v in headers_obj.items():
+        sv = str(v or "").strip()
+        if not sv:
+            out[str(k)] = ""
+        elif _ENV_TEMPLATE_ONLY_RE.match(sv):
+            out[str(k)] = sv
+        else:
+            out[str(k)] = "******"
+    return out
+
+
+def _mask_catalog_item_for_browser(row: dict) -> dict:
+    if not isinstance(row, dict):
+        return row
+    out = dict(row)
+    sp = out.get("spec")
+    if isinstance(sp, dict) and isinstance(sp.get("mcp"), dict):
+        sp_copy = dict(sp)
+        mcp_copy = dict(sp_copy["mcp"])
+        if isinstance(mcp_copy.get("headers"), dict):
+            mcp_copy["headers"] = _mask_catalog_mcp_headers(mcp_copy["headers"])
+        sp_copy["mcp"] = mcp_copy
+        out["spec"] = sp_copy
+    return out
+
+
 def _mask_workshop_item_for_browser(it: dict) -> dict:
     out = dict(it)
     if out.get("category") == "mcp" and isinstance(out.get("spec"), dict):
@@ -1593,39 +1627,73 @@ def build_workshop_tgz(pkg_name: str, version: str, req_row: dict) -> bytes:
 
 def extract_tgz_manifest(data: bytes) -> dict:
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
+        for m in tf.getmembers():
+            raw_name = m.name.replace("\\", "/")
+            if "\x00" in raw_name or raw_name.startswith("/"):
+                raise ValueError(f"能力包存在非法绝对路径或特殊字符: {m.name}")
+            parts = raw_name.lstrip("./").split("/")
+            if ".." in parts or (parts and ":" in parts[0]):
+                raise ValueError(f"能力包存在非法越界路径: {m.name}")
+            if m.issym() or m.islnk() or m.isdev() or m.isfifo():
+                raise ValueError(f"能力包存在非法符号链接或特殊设备文件: {m.name}")
         member = tf.getmember("package/package.json")
+        if not member.isfile():
+            raise ValueError("package.json 不能为符号链接或特殊文件")
         if member.size > 1_000_000:
             raise ValueError("package.json 体积超过上限")
-        return json.loads(tf.extractfile(member).read())
+        fp = tf.extractfile(member)
+        raw = fp.read(1_000_001) if fp is not None else b""
+        if len(raw) > 1_000_000:
+            raise ValueError("package.json 解压体积超过上限")
+        return json.loads(raw)
 
 
 _MANAGED_SVC_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,28}$")
 _RESERVED_MANAGED_SVCS = {
     "platform", "hub", "onlyoffice", "verdaccio", "model-gateway",
     "egress-proxy", "mock-isc", "litellm-db", "platform-db", "supervision",
+    "mock-llm", "market-sync", "instance-image",
 }
+_TGZ_SINGLE_FILE_MAX = 20 * 1024 * 1024
+_TGZ_UNCOMPRESSED_MAX = 80 * 1024 * 1024
+_ZIP_SINGLE_FILE_MAX = 2 * 1024 * 1024
+_ZIP_UNCOMPRESSED_MAX = 12 * 1024 * 1024
 
 
 def split_tgz_frontend_and_service(data: bytes, pkg: str, dsh: dict) -> tuple[bytes, bytes | None, dict]:
-    """若 .tgz 包含 package/service/ 目录，自动剥离出纯净前端插件包与独立后端构建包。"""
+    """校验整个 .tgz 归档安全性，若包含 package/service/ 目录则自动剥离出纯净前端插件包与独立后端构建包。"""
     fe_files: list[tuple[str, bytes, int]] = []
     be_files: list[tuple[str, bytes, int]] = []
+    total_bytes = 0
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
         for m in tf.getmembers():
-            norm = m.name.replace("\\", "/").lstrip("./")
-            if ".." in norm.split("/"):
+            raw_name = m.name.replace("\\", "/")
+            if "\x00" in raw_name or raw_name.startswith("/"):
+                raise ValueError(f"能力包存在非法绝对路径或特殊字符: {m.name}")
+            norm = raw_name.lstrip("./")
+            parts = norm.split("/")
+            if ".." in parts or (parts and ":" in parts[0]):
                 raise ValueError(f"能力包存在非法越界路径: {m.name}")
-            if norm.startswith("package/service/") and (m.issym() or m.islnk()):
-                raise ValueError(f"一体包 service 目录存在非法符号链接: {m.name}")
+            if m.issym() or m.islnk() or m.isdev() or m.isfifo():
+                raise ValueError(f"能力包存在非法符号链接或特殊设备文件: {m.name}")
             if not m.isfile():
                 continue
+            if m.size > _TGZ_SINGLE_FILE_MAX:
+                raise ValueError(f"能力包单文件体积超出 20MB 限制: {m.name}")
+            fp = tf.extractfile(m)
+            content = fp.read(_TGZ_SINGLE_FILE_MAX + 1) if fp is not None else b""
+            if len(content) > _TGZ_SINGLE_FILE_MAX:
+                raise ValueError(f"能力包单文件解压体积超出 20MB 限制: {m.name}")
+            total_bytes += len(content)
+            if total_bytes > _TGZ_UNCOMPRESSED_MAX:
+                raise ValueError("能力包解压后总大小超出 80MB 安全上限")
             if norm.startswith("package/service/"):
                 rel = norm[len("package/service/") :].strip("/")
                 if not rel:
                     raise ValueError(f"一体包 service 目录存在非法路径: {m.name}")
-                be_files.append((rel, tf.extractfile(m).read(), m.mode or 0o644))
+                be_files.append((rel, content, m.mode or 0o644))
             elif norm.startswith("package/"):
-                fe_files.append((norm, tf.extractfile(m).read(), m.mode or 0o644))
+                fe_files.append((norm, content, m.mode or 0o644))
 
     if not be_files:
         return data, None, {}
@@ -1745,19 +1813,29 @@ def _normalize_inline_skill_files(raw_files) -> list[dict]:
     if not isinstance(raw_files, list):
         return []
     cleaned: list[dict] = []
+    total_bytes = 0
     for item in raw_files[:40]:
         if not isinstance(item, dict):
             continue
         rel = str(item.get("path") or "").strip().replace("\\", "/").lstrip("/")
-        if not rel or ".." in rel.split("/") or rel.lower() in ("skill.md", "package.json"):
-            continue
+        if (
+            not rel
+            or "\x00" in rel
+            or ":" in rel.split("/")[0]
+            or ".." in rel.split("/")
+            or rel.lower() in ("skill.md", "package.json")
+        ):
+            raise ValueError(f"脚本或资源文件路径非法: {item.get('path')}")
         b64 = str(item.get("content_b64") or "").strip()
         try:
             raw = base64.b64decode(b64) if b64 else b""
         except Exception as exc:
             raise ValueError(f"脚本或资源文件编码非法: {rel}") from exc
-        if len(raw) > 2 * 1024 * 1024:
+        if len(raw) > _ZIP_SINGLE_FILE_MAX:
             raise ValueError(f"单文件体积超限: {rel}")
+        total_bytes += len(raw)
+        if total_bytes > _ZIP_UNCOMPRESSED_MAX:
+            raise ValueError("技能附属文件总大小不能超过 12MB")
         cleaned.append({"path": rel, "content_b64": base64.b64encode(raw).decode("ascii")})
     return cleaned
 
@@ -1777,25 +1855,51 @@ def parse_uploaded_skill_archive(raw_bytes: bytes, filename: str = "") -> tuple[
             raise ValueError("ZIP 压缩包损坏或格式非法") from exc
         skill_md = ""
         files = []
-        names = [n for n in zf.namelist() if not n.endswith("/") and not n.startswith("__MACOSX")]
+        all_infos = zf.infolist()
+        if len(all_infos) > 60:
+            raise ValueError("技能压缩包内文件数量超过上限（最多 60 个条目）")
+        valid_entries: list[tuple[str, zipfile.ZipInfo]] = []
+        for info in all_infos:
+            norm_name = info.filename.replace("\\", "/")
+            if "\x00" in norm_name or norm_name.startswith("/"):
+                raise ValueError(f"压缩包内存在非法绝对路径: {info.filename}")
+            parts = [p for p in norm_name.split("/") if p]
+            if ".." in parts or (parts and ":" in parts[0]):
+                raise ValueError(f"压缩包内存在非法越界路径: {info.filename}")
+            # 拦截 ZIP 内 UNIX 符号链接（S_IFLNK = 0o120000）与特殊设备文件
+            unix_ftype = (info.external_attr >> 16) & 0o170000
+            if unix_ftype == 0o120000 or unix_ftype in (0o020000, 0o060000, 0o010000):
+                raise ValueError(f"压缩包内禁止包含符号链接或特殊设备文件: {info.filename}")
+            if norm_name.endswith("/") or norm_name.startswith("__MACOSX"):
+                continue
+            valid_entries.append((norm_name, info))
+
+        names = [n for n, _ in valid_entries]
         # 剥离可能存在的单层顶层目录
         common_prefix = ""
         top_dirs = {n.split("/", 1)[0] for n in names if "/" in n}
         if len(top_dirs) == 1 and all("/" in n for n in names):
             only = next(iter(top_dirs)) + "/"
             common_prefix = only
-        for name in names[:40]:
-            rel = name[len(common_prefix):] if common_prefix and name.startswith(common_prefix) else name
+
+        total_uncompressed = 0
+        for norm_name, info in valid_entries[:40]:
+            rel = norm_name[len(common_prefix):] if common_prefix and norm_name.startswith(common_prefix) else norm_name
             rel = rel.strip().lstrip("/")
             if not rel or ".." in rel.split("/"):
-                raise ValueError(f"压缩包内存在非法路径: {name}")
-            info = zf.getinfo(name)
-            if info.file_size > 2 * 1024 * 1024:
+                raise ValueError(f"压缩包内存在非法路径: {info.filename}")
+            if info.file_size > _ZIP_SINGLE_FILE_MAX:
                 raise ValueError(f"单文件体积超限: {rel}")
-            data = zf.read(name)
+            with zf.open(info, "r") as fp:
+                data = fp.read(_ZIP_SINGLE_FILE_MAX + 1)
+            if len(data) > _ZIP_SINGLE_FILE_MAX:
+                raise ValueError(f"单文件解压体积超限（防压缩炸弹）: {rel}")
+            total_uncompressed += len(data)
+            if total_uncompressed > _ZIP_UNCOMPRESSED_MAX:
+                raise ValueError("技能压缩包解压后总体积超过 12MB 安全上限")
             if rel.lower() == "skill.md":
                 skill_md = data.decode("utf-8", errors="replace")
-            else:
+            elif rel.lower() != "package.json":
                 files.append({"path": rel, "content_b64": base64.b64encode(data).decode("ascii")})
         if not skill_md.strip():
             raise ValueError("ZIP 技能包根目录必须包含 SKILL.md 说明文件")
@@ -1873,12 +1977,16 @@ def register_catalog_routes(
         if not name or source not in ("browser", "instance"):
             return _err(401, "login required")
         items = catalog.list_authorized_for_user(name, include_apps=False)
+        if source == "browser":
+            items = [_mask_catalog_item_for_browser(x) for x in items]
         return {"items": items}
 
     async def toggle_catalog_item(request: Request, forced_enable: bool | None = None):
         name, source = identify(request)
-        if not name or source != "browser":
-            return _err(403, "login required")
+        if not name:
+            return _err(401, "login required")
+        if source != "browser":
+            return _err(403, "browser session required")
         try:
             body = await request.json()
         except Exception:
@@ -1930,8 +2038,10 @@ def register_catalog_routes(
 
     async def post_workshop_skill(request: Request):
         name, source = identify(request)
-        if not name or source not in ("browser", "instance"):
+        if not name:
             return _err(401, "login required")
+        if source != "browser":
+            return _err(403, "写操作仅允许浏览器登录会话发起")
         ctype = (request.headers.get("content-type") or "").lower()
         item_id = None
         if "application/json" in ctype:
@@ -2003,8 +2113,10 @@ def register_catalog_routes(
 
     async def post_workshop_mcp(request: Request):
         name, source = identify(request)
-        if not name or source not in ("browser", "instance"):
+        if not name:
             return _err(401, "login required")
+        if source != "browser":
+            return _err(403, "写操作仅允许浏览器登录会话发起")
         try:
             body = await request.json()
         except Exception:
@@ -2063,8 +2175,10 @@ def register_catalog_routes(
 
     async def post_workshop_preset(request: Request):
         name, source = identify(request)
-        if not name or source not in ("browser", "instance"):
+        if not name:
             return _err(401, "login required")
+        if source != "browser":
+            return _err(403, "写操作仅允许浏览器登录会话发起")
         try:
             body = await request.json()
         except Exception:
@@ -2128,8 +2242,10 @@ def register_catalog_routes(
 
     async def delete_my_workshop_item(item_id: int, request: Request):
         name, source = identify(request)
-        if not name or source not in ("browser", "instance"):
+        if not name:
             return _err(401, "login required")
+        if source != "browser":
+            return _err(403, "写操作仅允许浏览器登录会话发起")
         try:
             removed = catalog.delete_workshop_item(item_id, owner=name)
         except PermissionError as exc:
@@ -2137,12 +2253,14 @@ def register_catalog_routes(
         if not removed:
             return _err(404, "not found")
         audit.record(name, "workshop_delete", f"{removed['category']}:{removed['slug']}", {})
-        return {"ok": True, "removed": removed}
+        return {"ok": True, "removed": _mask_workshop_item_for_browser(removed)}
 
     async def post_publish_request(request: Request):
         name, source = identify(request)
-        if not name or source != "browser":
+        if not name:
             return _err(401, "login required")
+        if source != "browser":
+            return _err(403, "写操作仅允许浏览器登录会话发起")
         try:
             body = await request.json()
         except Exception:
@@ -2169,7 +2287,7 @@ def register_catalog_routes(
             f"{req_row['category']}:{req_row['slug']}",
             {"scope": req_row["target_scope"], "request_id": req_row["id"]},
         )
-        return {"ok": True, "request": req_row}
+        return {"ok": True, "request": _mask_pub_req_for_browser(req_row)}
 
     async def post_workshop_ai_draft(request: Request):
         """一句话智能生成数字员工配置（POST /api/workshop/ai-draft）：网关不可达时严格 502 Fail-Loud。"""
@@ -2434,19 +2552,6 @@ def register_catalog_routes(
         )
         return {"ok": True, "item": saved}
 
-    def admin_list_catalog(request: Request):
-        _, err = _admin(request)
-        if err:
-            return err
-        cat = (request.query_params.get("category") or "").strip()
-        rows = catalog.list_all(category=cat)
-        counts = catalog.enabled_user_counts()
-        for r in rows:
-            r["installed_users"] = counts.get(r["item"], 0)
-            r["versions"] = [{"version": r["version"], "source": {"type": "npm", "registry": _registry()}}]
-            r["mine"] = False
-        return {"items": rows}
-
     def _guardian_ctx() -> tuple[str, str]:
         g_url = (
             os.environ.get("DSH_GUARDIAN_URL")
@@ -2455,6 +2560,110 @@ def register_catalog_routes(
         ).rstrip("/")
         pf_tok = service_token or os.environ.get("DSH_PLATFORM_API_TOKEN", "")
         return g_url, pf_tok
+
+    def _fetch_managed_apps_status() -> dict[str, dict]:
+        g_url, pf_tok = _guardian_ctx()
+        if not g_url or not pf_tok:
+            return {}
+        try:
+            r = httpx.get(
+                f"{g_url}/apps/status",
+                headers={"Authorization": f"Bearer {pf_tok}"},
+                timeout=2.0,
+            )
+            if r.status_code == 200:
+                data = r.json()
+                if isinstance(data, dict) and isinstance(data.get("apps"), dict):
+                    return data["apps"]
+        except Exception:
+            pass
+        return {}
+
+    def admin_list_catalog(request: Request):
+        _, err = _admin(request)
+        if err:
+            return err
+        cat = (request.query_params.get("category") or "").strip()
+        rows = [_mask_catalog_item_for_browser(r) for r in catalog.list_all(category=cat)]
+        counts = catalog.enabled_user_counts()
+        has_managed = any((r.get("spec") or {}).get("managedService") for r in rows)
+        rt_map = _fetch_managed_apps_status() if has_managed else {}
+        for r in rows:
+            r["installed_users"] = counts.get(r["item"], 0)
+            r["versions"] = [{"version": r["version"], "source": {"type": "npm", "registry": _registry()}}]
+            r["mine"] = False
+            msvc = (r.get("spec") or {}).get("managedService")
+            if msvc:
+                r["managed_runtime"] = rt_map.get(msvc) or {}
+        return {"items": rows}
+
+    async def admin_managed_app_logs(service_name: str, request: Request):
+        """管理员在 /ops「应用与能力中心」实时查看全栈一体包后端容器运行状态、探活延迟与最近日志。"""
+        _, err = _admin(request)
+        if err:
+            return err
+        svc = str(service_name or "").strip().lower()
+        if not _MANAGED_SVC_RE.match(svc) or svc in _RESERVED_MANAGED_SVCS:
+            return _err(400, f"非法或受保护的托管服务标识: {svc}")
+        try:
+            tail = max(20, min(int(request.query_params.get("tail", "150") or 150), 500))
+        except ValueError:
+            tail = 150
+
+        g_url, pf_tok = _guardian_ctx()
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as gcli:
+                gr = await gcli.get(
+                    f"{g_url}/apps/logs",
+                    params={"service_name": svc, "tail": str(tail)},
+                    headers={"Authorization": f"Bearer {pf_tok}"},
+                )
+        except httpx.HTTPError as exc:
+            return _err(502, f"连接容器守护服务失败: {exc}")
+
+        if gr.status_code == 404:
+            return _err(404, f"托管容器 dsh-app-{svc} 当前不存在或已下架清理")
+        if gr.status_code != 200:
+            detail = gr.json().get("error") if gr.headers.get("content-type", "").startswith("application/json") else gr.text[:200]
+            return _err(502, f"获取容器运行日志失败: {detail}")
+
+        gdata = gr.json() if isinstance(gr.json(), dict) else {}
+        raw_logs = scrub_secrets(str(gdata.get("logs") or ""))
+        svc_row = services.get(svc)
+        health_ok = None
+        health_ms = None
+        health_status = None
+        if svc_row and svc_row.get("url"):
+            import time as _time
+
+            probe_url = svc_row["url"].rstrip("/") + (svc_row.get("healthz") or "/healthz")
+            t0 = _time.monotonic()
+            try:
+                async with httpx.AsyncClient(timeout=3.0) as hcli:
+                    hr = await hcli.get(probe_url)
+                health_ms = int((_time.monotonic() - t0) * 1000)
+                health_status = hr.status_code
+                health_ok = hr.status_code < 500
+            except httpx.HTTPError:
+                health_ms = int((_time.monotonic() - t0) * 1000)
+                health_ok = False
+
+        return {
+            "ok": True,
+            "service_name": svc,
+            "container": gdata.get("container") or f"dsh-app-{svc}",
+            "status": gdata.get("status") or "running",
+            "running": bool(gdata.get("running", True)),
+            "started_at": gdata.get("started_at") or "",
+            "restart_count": int(gdata.get("restart_count") or 0),
+            "image": gdata.get("image") or "",
+            "mem_limit_mb": gdata.get("mem_limit_mb") or 512,
+            "gateway_prefix": f"/services/platform/apps/{svc}",
+            "health_ok": health_ok,
+            "health_ms": health_ms,
+            "health_status": health_status,
+            "logs": raw_logs,
+        }
 
     async def _cleanup_managed_service(svc_name: str) -> None:
         if not svc_name:
@@ -2691,7 +2900,7 @@ def register_catalog_routes(
             "version": version,
             "kind": kind,
             "category": category,
-            "item": saved,
+            "item": _mask_catalog_item_for_browser(saved),
         }
 
     async def admin_patch_catalog(item: str, request: Request):
@@ -2728,7 +2937,7 @@ def register_catalog_routes(
                 "org_count": len(updated["org_ids"]),
             },
         )
-        return {"ok": True, "item": updated}
+        return {"ok": True, "item": _mask_catalog_item_for_browser(updated)}
 
     async def admin_unpublish_catalog(name_arg: str, request: Request):
         actor, err = _admin(request)
@@ -2789,7 +2998,11 @@ def register_catalog_routes(
         qs = request.url.query
         target_url = f"{upstream_base}/{rel_path}" + (f"?{qs}" if qs else "")
 
-        _hop_headers = {"host", "cookie", "authorization", "content-length", "connection", "keep-alive", "transfer-encoding", "upgrade"}
+        _hop_headers = {
+            "host", "cookie", "authorization", "content-length", "connection",
+            "keep-alive", "transfer-encoding", "upgrade",
+            "x-forwarded-user", "x-remote-user", "x-authenticated-user",
+        }
         fwd_headers = {}
         for k, v in request.headers.items():
             kl = k.lower()
@@ -2798,7 +3011,7 @@ def register_catalog_routes(
             fwd_headers[k] = v
         fwd_headers["X-DSH-User"] = uname
         fwd_headers["X-DSH-Source"] = source
-        fwd_headers["X-DSH-Is-Admin"] = "1" if "platform-admin" in roles_of(uname) else "0"
+        fwd_headers["X-DSH-Is-Admin"] = "1" if (source == "browser" and "platform-admin" in roles_of(uname)) else "0"
 
         req_body = await request.body()
         try:
@@ -2992,7 +3205,7 @@ def register_catalog_routes(
             f"{updated['username']}:{updated['category']}:{updated['slug']}",
             {"reason": reason[:160]},
         )
-        return {"ok": True, "item": updated}
+        return {"ok": True, "item": _mask_workshop_item_for_browser(updated)}
 
     async def admin_unban_workshop_item(item_id: int, request: Request):
         actor, err = _admin(request)
@@ -3007,7 +3220,7 @@ def register_catalog_routes(
             f"{updated['username']}:{updated['category']}:{updated['slug']}",
             {},
         )
-        return {"ok": True, "item": updated}
+        return {"ok": True, "item": _mask_workshop_item_for_browser(updated)}
 
     # ---- plugin-index.json（供已认证会话或服务令牌读取已授权项） ----
     def plugin_index_v2(request: Request):
@@ -3018,6 +3231,8 @@ def register_catalog_routes(
             return _err(401, "authentication required")
         if name:
             rows = catalog.list_authorized_for_user(name, include_apps=False)
+            if _src == "browser":
+                rows = [_mask_catalog_item_for_browser(r) for r in rows]
         else:
             rows = [r for r in catalog.list_all() if r["visibility_mode"] == "public" and r["category"] != "app"]
         enabled_set = {r["item"] for r in rows if r.get("enabled")}
@@ -3098,6 +3313,7 @@ def register_catalog_routes(
     app.add_api_route(prefix + "/api/admin/catalog", admin_list_catalog, methods=["GET"])
     app.add_api_route(prefix + "/api/admin/catalog", admin_publish_tgz, methods=["POST"])
     app.add_api_route(prefix + "/api/admin/catalog/visual", admin_visual_save_catalog, methods=["POST"])
+    app.add_api_route(prefix + "/api/admin/apps/{service_name}/logs", admin_managed_app_logs, methods=["GET"])
     app.add_api_route(prefix + "/api/admin/catalog/{item:path}", admin_patch_catalog, methods=["PATCH"])
     app.add_api_route(prefix + "/api/admin/catalog/{name_arg:path}", admin_unpublish_catalog, methods=["DELETE"])
 
@@ -3109,6 +3325,6 @@ def register_catalog_routes(
     app.add_api_route(prefix + "/api/admin/workshop-items/{item_id}/ban", admin_ban_workshop_item, methods=["POST"])
     app.add_api_route(prefix + "/api/admin/workshop-items/{item_id}/unban", admin_unban_workshop_item, methods=["POST"])
 
-    _PROXY_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+    _PROXY_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
     app.add_api_route(prefix + "/apps/{service_name}", proxy_managed_app_root, methods=_PROXY_METHODS)
     app.add_api_route(prefix + "/apps/{service_name}/{subpath:path}", proxy_managed_app, methods=_PROXY_METHODS)
