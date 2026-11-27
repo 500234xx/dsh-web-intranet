@@ -3,6 +3,7 @@ __pycache__/
 *.pyc
 node_modules
 docs/*.zip
+docs/*.xlsx
 .venv/
 .pytest_cache/
 .DS_Store
