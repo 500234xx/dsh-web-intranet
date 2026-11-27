@@ -3,6 +3,38 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { QINGHENG_CSS } from './generatedStyles.js';
 
 const STYLE_EL_ID = 'qingheng-ds-styles';
+let hostThemeObserverInstalled = false;
+
+function installGlobalThemeSync() {
+  if (hostThemeObserverInstalled || typeof document === 'undefined') return;
+  hostThemeObserverInstalled = true;
+  const applyRootTheme = () => {
+    const next = detectHostTheme();
+    if (document.documentElement.getAttribute('data-q-theme') !== next) {
+      document.documentElement.setAttribute('data-q-theme', next);
+    }
+    const portal = document.getElementById('q-portal-host');
+    if (portal && portal.getAttribute('data-theme') !== next) {
+      portal.setAttribute('data-theme', next);
+    }
+  };
+  applyRootTheme();
+  if (typeof MutationObserver !== 'undefined') {
+    const obs = new MutationObserver(applyRootTheme);
+    obs.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class', 'style', 'data-theme', 'data-color-mode'],
+    });
+    if (document.body) {
+      obs.observe(document.body, {
+        attributes: true,
+        attributeFilter: ['class', 'style', 'data-theme'],
+      });
+    }
+  }
+  const mq = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  if (mq?.addEventListener) mq.addEventListener('change', applyRootTheme);
+}
 
 export function ensureQinghengStyles() {
   if (typeof document === 'undefined') return;
@@ -13,6 +45,7 @@ export function ensureQinghengStyles() {
     el.textContent = QINGHENG_CSS;
     document.head.appendChild(el);
   }
+  installGlobalThemeSync();
 }
 
 export function detectHostTheme() {

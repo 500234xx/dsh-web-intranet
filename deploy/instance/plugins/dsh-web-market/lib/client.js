@@ -127,10 +127,41 @@ function Icon({ name, size = 16, filled = false, className = "", title, style })
 var import_react2 = require("react");
 
 // deploy/instance/ui-kit/src/generatedStyles.js
-var QINGHENG_CSS = '/* 青衡设计系统（Qingheng DS）语义令牌 —— 唯一允许定义色值的文件 */\n:root,\n.q-root,\n[data-theme="light"] {\n  --q-gray-0: #FFFFFF;\n  --q-gray-25: #FAFBFB;\n  --q-gray-50: #F5F7F7;\n  --q-gray-100: #EEF1F1;\n  --q-gray-150: #E6EAEA;\n  --q-gray-200: #D9DFDE;\n  --q-gray-300: #C2CAC9;\n  --q-gray-400: #97A2A0;\n  --q-gray-500: #727D7B;\n  --q-gray-600: #566160;\n  --q-gray-700: #3D4746;\n  --q-gray-800: #262E2D;\n  --q-gray-900: #141A19;\n\n  --q-teal-50: #EDF6F4;\n  --q-teal-100: #D3EAE5;\n  --q-teal-300: #7FBFB2;\n  --q-teal-500: #14806E;\n  --q-teal-600: #006B5B;\n  --q-teal-700: #005A4C;\n  --q-teal-800: #00473C;\n\n  --q-red-50: #FDF3F2;\n  --q-red-600: #C8372D;\n  --q-amber-50: #FDF6EA;\n  --q-amber-600: #A8650A;\n\n  /* 三层表面 */\n  --q-bg: var(--dsw-alias-bg-base, #FFFFFF);\n  --q-surface-1: var(--dsw-alias-bg-layer-1, #FAFBFB);\n  --q-surface-2: var(--dsw-alias-bg-layer-2, #F5F7F7);\n  --q-surface-3: var(--dsw-alias-bg-layer-3, #EEF1F1);\n  --q-overlay: #FFFFFF;\n  --q-scrim: rgba(20, 26, 25, 0.32);\n\n  /* 文字灰阶 */\n  --q-text-1: var(--dsw-alias-label-primary, #141A19);\n  --q-text-2: var(--dsw-alias-label-secondary, #566160);\n  --q-text-3: var(--dsw-alias-label-tertiary, #727D7B);\n  --q-text-disabled: #A9B2B0;\n  --q-text-on-brand: #FFFFFF;\n\n  /* 线条 */\n  --q-line: var(--dsw-alias-border-l3, rgba(20, 26, 25, 0.08));\n  --q-line-strong: var(--dsw-alias-border-l2, rgba(20, 26, 25, 0.14));\n\n  /* 品牌与语义 */\n  --q-brand: #006B5B;\n  --q-brand-hover: #005A4C;\n  --q-brand-press: #00473C;\n  --q-brand-subtle: #EDF6F4;\n  --q-brand-text: #006B5B;\n  --q-focus: 0 0 0 3px rgba(0, 107, 91, 0.20);\n\n  --q-danger: #C8372D;\n  --q-danger-subtle: #FDF3F2;\n  --q-warning: #A8650A;\n  --q-warning-subtle: #FDF6EA;\n\n  /* 状态点 */\n  --q-dot-idle: #97A2A0;\n  --q-dot-active: #006B5B;\n  --q-dot-done: #566160;\n  --q-dot-warn: #C98A1A;\n  --q-dot-danger: #C8372D;\n\n  /* 浮层阴影 */\n  --q-shadow-seg: 0 1px 2px rgba(20, 26, 25, 0.08);\n  --q-shadow-pop: 0 0 0 1px rgba(20, 26, 25, 0.06), 0 8px 24px rgba(20, 26, 25, 0.08);\n  --q-shadow-drawer: 0 0 0 1px rgba(20, 26, 25, 0.06), -16px 0 40px rgba(20, 26, 25, 0.10);\n  --q-shadow-modal: 0 0 0 1px rgba(20, 26, 25, 0.06), 0 24px 64px rgba(20, 26, 25, 0.16);\n\n  /* 低饱和头像 6 色板 */\n  --q-av-bg-0: #E6F0EE; --q-av-fg-0: #0F5247;\n  --q-av-bg-1: #E8EDF2; --q-av-fg-1: #2C4863;\n  --q-av-bg-2: #F1ECE4; --q-av-fg-2: #634A26;\n  --q-av-bg-3: #EEEAF1; --q-av-fg-3: #4E3B63;\n  --q-av-bg-4: #ECEFE6; --q-av-fg-4: #3F5228;\n  --q-av-bg-5: #EEF0F0; --q-av-fg-5: #3D4746;\n\n  /* 图表色板 */\n  --q-chart-1: #006B5B;\n  --q-chart-2: #4F7A8A;\n  --q-chart-3: #A88A52;\n  --q-chart-4: #7D6A8C;\n  --q-chart-5: #7F8C5A;\n  --q-chart-6: #9DB0AD;\n  --q-chart-grid: rgba(20, 26, 25, 0.06);\n\n  /* 字体与字阶 */\n  --q-font: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;\n  --q-font-mono: "JetBrains Mono", "SF Mono", Consolas, "Liberation Mono", ui-monospace, monospace;\n\n  --q-fs-caption: 12px;\n  --q-fs-body-sm: 13px;\n  --q-fs-body: 14px;\n  --q-fs-title-sm: 15px;\n  --q-fs-title: 17px;\n  --q-fs-headline: 20px;\n  --q-fs-display: 28px;\n  --q-fs-read: 15px;\n  --q-fs-read-lg: 16px;\n\n  /* 间距与尺寸 */\n  --q-space-1: 4px;\n  --q-space-2: 8px;\n  --q-space-3: 12px;\n  --q-space-4: 16px;\n  --q-space-5: 20px;\n  --q-space-6: 24px;\n  --q-space-8: 32px;\n  --q-space-10: 40px;\n  --q-space-12: 48px;\n  --q-space-16: 64px;\n\n  --q-drawer-s: 480px;\n  --q-drawer-m: 720px;\n  --q-drawer-l: 960px;\n\n  --q-radius-xs: 4px;\n  --q-radius-sm: 6px;\n  --q-radius-md: 8px;\n  --q-radius-lg: 12px;\n\n  --q-ease: cubic-bezier(0.2, 0, 0, 1);\n  --q-dur-1: 120ms;\n  --q-dur-2: 180ms;\n  --q-dur-3: 240ms;\n\n  /* 组件层常用同源语义映射（跟随当前主题自动派发） */\n  --q-canvas: var(--q-bg);\n  --q-surface-0: var(--q-overlay);\n  --q-font-sans: var(--q-font);\n  --q-r-sm: var(--q-radius-sm);\n  --q-r-md: var(--q-radius-md);\n  --q-r-lg: var(--q-radius-lg);\n  --q-r-pill: 999px;\n  --q-warn: var(--q-warning);\n  --q-warn-bg: var(--q-warning-subtle);\n  --q-danger-bg: var(--q-danger-subtle);\n  --q-brand-ink: var(--q-text-on-brand);\n  --q-shadow-card: var(--q-shadow-pop);\n  --q-fs-title-lg: var(--q-fs-headline);\n  --q-lh-title-lg: 28px;\n  --q-lh-title-sm: 22px;\n  --q-dur-fast: var(--q-dur-1);\n  color-scheme: light;\n}\n\n[data-theme="dark"] {\n  --q-bg: #111515;\n  --q-surface-1: #161B1B;\n  --q-surface-2: #1C2221;\n  --q-surface-3: #232A29;\n  --q-overlay: #1A1F1F;\n  --q-scrim: rgba(0, 0, 0, 0.56);\n\n  --q-text-1: #E7EBEA;\n  --q-text-2: #A6AFAD;\n  --q-text-3: #7D8785;\n  --q-text-disabled: #566060;\n  --q-text-on-brand: #06201B;\n\n  --q-line: rgba(255, 255, 255, 0.08);\n  --q-line-strong: rgba(255, 255, 255, 0.15);\n\n  --q-brand: #3FB29E;\n  --q-brand-hover: #5CC2B0;\n  --q-brand-press: #2E9886;\n  --q-brand-subtle: rgba(63, 178, 158, 0.14);\n  --q-brand-text: #6CCAB8;\n  --q-focus: 0 0 0 3px rgba(63, 178, 158, 0.32);\n\n  --q-danger: #F0796F;\n  --q-danger-subtle: rgba(240, 121, 111, 0.14);\n  --q-warning: #E2A54A;\n  --q-warning-subtle: rgba(226, 165, 74, 0.14);\n\n  --q-dot-idle: #6B7573;\n  --q-dot-active: #3FB29E;\n  --q-dot-done: #A6AFAD;\n  --q-dot-warn: #E2A54A;\n  --q-dot-danger: #F0796F;\n\n  --q-shadow-seg: 0 1px 2px rgba(0, 0, 0, 0.36);\n  --q-shadow-pop: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 8px 24px rgba(0, 0, 0, 0.44);\n  --q-shadow-drawer: 0 0 0 1px rgba(255, 255, 255, 0.08), -16px 0 40px rgba(0, 0, 0, 0.48);\n  --q-shadow-modal: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 24px 64px rgba(0, 0, 0, 0.56);\n\n  --q-av-bg-0: rgba(63, 178, 158, 0.18); --q-av-fg-0: #7AD6C5;\n  --q-av-bg-1: rgba(111, 155, 171, 0.20); --q-av-fg-1: #B4D2DE;\n  --q-av-bg-2: rgba(201, 168, 104, 0.18); --q-av-fg-2: #E2C995;\n  --q-av-bg-3: rgba(156, 136, 174, 0.20); --q-av-fg-3: #D0C2DE;\n  --q-av-bg-4: rgba(157, 170, 116, 0.18); --q-av-fg-4: #C7D4A3;\n  --q-av-bg-5: rgba(166, 175, 173, 0.16); --q-av-fg-5: #CFD6D5;\n\n  --q-chart-1: #4CC3AE;\n  --q-chart-2: #6F9BAB;\n  --q-chart-3: #C9A868;\n  --q-chart-4: #9C88AE;\n  --q-chart-5: #9DAA74;\n  --q-chart-6: #5C7470;\n  --q-chart-grid: rgba(255, 255, 255, 0.07);\n  color-scheme: dark;\n}\n\n/* 青衡设计系统排版基线与双态布局骨架 */\n.q-root,\n.q-portal-root {\n  font-family: var(--q-font);\n  font-size: var(--q-fs-body);\n  line-height: 22px;\n  color: var(--q-text-1);\n  font-feature-settings: "tnum" 1;\n  -webkit-font-smoothing: antialiased;\n  box-sizing: border-box;\n}\n\n.q-root *,\n.q-root *::before,\n.q-root *::after,\n.q-portal-root *,\n.q-portal-root *::before,\n.q-portal-root *::after {\n  box-sizing: border-box;\n}\n\n.q-root {\n  width: 100%;\n  min-height: 100%;\n  background: var(--q-bg);\n}\n\n.q-page {\n  width: 100%;\n  max-width: 1440px;\n  margin: 0 auto;\n  padding: var(--q-space-6) var(--q-space-8) var(--q-space-10);\n}\n\n@media (max-width: 1024px) {\n  .q-page {\n    padding: var(--q-space-5) var(--q-space-5) var(--q-space-8);\n  }\n}\n\n/* 阅读与创作态版心（约 40 汉字/行） */\n.q-canvas-read {\n  width: 100%;\n  max-width: 720px;\n  margin: 0 auto;\n}\n\n.q-canvas-read--wide {\n  width: 100%;\n  max-width: 760px;\n  margin: 0 auto;\n}\n\n.q-prose {\n  font-size: var(--q-fs-read);\n  line-height: 26px;\n  color: var(--q-text-1);\n  text-wrap: pretty;\n  word-break: break-word;\n  white-space: pre-wrap;\n}\n\n.q-prose--lg {\n  font-size: var(--q-fs-read-lg);\n  line-height: 28px;\n}\n\n.q-prose p + p {\n  margin-top: var(--q-space-3);\n}\n\n.q-page-head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-4);\n  margin-bottom: var(--q-space-5);\n  flex-wrap: wrap;\n}\n\n.q-page-title {\n  margin: 0;\n  font-size: var(--q-fs-headline);\n  line-height: 28px;\n  font-weight: 600;\n  color: var(--q-text-1);\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-2);\n}\n\n.q-page-meta {\n  margin-top: 2px;\n  font-size: var(--q-fs-caption);\n  line-height: 18px;\n  color: var(--q-text-3);\n}\n\n.q-section {\n  margin-top: var(--q-space-8);\n}\n\n.q-section:first-child {\n  margin-top: 0;\n}\n\n.q-section-head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  margin-bottom: var(--q-space-3);\n  flex-wrap: wrap;\n}\n\n.q-section-title {\n  margin: 0;\n  font-size: var(--q-fs-title-sm);\n  line-height: 22px;\n  font-weight: 600;\n  color: var(--q-text-1);\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-2);\n}\n\n/* 无框表面面板 —— 仅靠底色明度差分区，不画边框 */\n.q-panel {\n  background: var(--q-surface-1);\n  border-radius: var(--q-radius-lg);\n  padding: var(--q-space-6);\n}\n\n.q-panel--compact {\n  padding: var(--q-space-4) var(--q-space-5);\n}\n\n.q-panel--highlight {\n  background: var(--q-brand-subtle);\n  border-radius: var(--q-radius-lg);\n  padding: var(--q-space-5);\n}\n\n.q-toolbar {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  margin-bottom: var(--q-space-4);\n  flex-wrap: wrap;\n}\n\n.q-toolbar__group {\n  display: flex;\n  align-items: center;\n  gap: var(--q-space-2);\n  flex-wrap: wrap;\n}\n\n.q-code {\n  font-family: var(--q-font-mono);\n  font-size: var(--q-fs-caption);\n  line-height: 18px;\n  color: var(--q-text-3);\n  font-weight: 400;\n  white-space: nowrap;\n}\n\n.q-mono {\n  font-family: var(--q-font-mono);\n  font-variant-numeric: tabular-nums;\n}\n\n.q-sep {\n  color: var(--q-text-3);\n  margin: 0 var(--q-space-1);\n  user-select: none;\n}\n\n.q-nowrap {\n  white-space: nowrap;\n}\n\n.q-muted {\n  color: var(--q-text-2);\n}\n\n.q-subtle {\n  color: var(--q-text-3);\n  font-size: var(--q-fs-caption);\n  line-height: 18px;\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .q-root *,\n  .q-portal-root * {\n    transition-duration: 0ms !important;\n    animation: none !important;\n  }\n}\n\n/* 青衡设计系统核心组件样式（q-* 命名空间，100% 令牌驱动） */\n\n/* 1. Button & IconButton */\n.q-btn {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  gap: 6px;\n  font: 500 var(--q-fs-body)/22px var(--q-font);\n  border: 0;\n  border-radius: var(--q-radius-md);\n  cursor: pointer;\n  white-space: nowrap;\n  text-decoration: none;\n  flex-shrink: 0;\n  transition: background var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease);\n}\n.q-btn--sm { height: 28px; padding: 0 10px; font-size: var(--q-fs-body-sm); line-height: 20px; border-radius: var(--q-radius-sm); }\n.q-btn--md { height: 32px; padding: 0 12px; }\n.q-btn--lg { height: 36px; padding: 0 16px; }\n\n.q-btn--primary { background: var(--q-brand); color: var(--q-text-on-brand); }\n.q-btn--primary:hover { background: var(--q-brand-hover); }\n.q-btn--primary:active { background: var(--q-brand-press); }\n\n.q-btn--secondary { background: var(--q-surface-2); color: var(--q-text-1); }\n.q-btn--secondary:hover { background: var(--q-surface-3); }\n\n.q-btn--ghost { background: transparent; color: var(--q-text-2); }\n.q-btn--ghost:hover { background: var(--q-surface-2); color: var(--q-text-1); }\n\n.q-btn--danger { background: transparent; color: var(--q-danger); }\n.q-btn--danger:hover { background: var(--q-danger-subtle); }\n\n.q-btn--danger-solid { background: var(--q-danger); color: var(--q-gray-0); }\n.q-btn--danger-solid:hover { opacity: 0.92; }\n\n.q-btn:focus-visible,\n.q-icon-btn:focus-visible {\n  outline: none;\n  box-shadow: var(--q-focus);\n}\n\n.q-btn[disabled],\n.q-btn[aria-busy="true"],\n.q-icon-btn[disabled] {\n  opacity: 0.48;\n  pointer-events: none;\n}\n\n.q-icon {\n  display: inline-block;\n  vertical-align: middle;\n  flex-shrink: 0;\n}\n\n.q-spin {\n  width: 14px;\n  height: 14px;\n  border: 1.75px solid currentColor;\n  border-right-color: transparent;\n  border-radius: 999px;\n  animation: q-spin 0.65s linear infinite;\n  flex-shrink: 0;\n}\n\n@keyframes q-spin {\n  to { transform: rotate(360deg); }\n}\n\n.q-icon-btn {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 32px;\n  height: 32px;\n  padding: 0;\n  border: 0;\n  border-radius: var(--q-radius-md);\n  background: transparent;\n  color: var(--q-text-3);\n  cursor: pointer;\n  flex-shrink: 0;\n  transition: background var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease);\n}\n.q-icon-btn--sm { width: 28px; height: 28px; border-radius: var(--q-radius-sm); }\n.q-icon-btn:hover { background: var(--q-surface-2); color: var(--q-text-1); }\n\n/* 2. Input / Search / Textarea / Field */\n.q-input {\n  height: 32px;\n  width: 100%;\n  padding: 0 12px;\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  background: var(--q-bg);\n  border: 1px solid var(--q-line-strong);\n  border-radius: var(--q-radius-md);\n  transition: border-color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease), width var(--q-dur-2) var(--q-ease);\n}\n.q-input--sm { height: 28px; padding: 0 10px; font-size: var(--q-fs-body-sm); border-radius: var(--q-radius-sm); }\n.q-input::placeholder,\n.q-textarea::placeholder { color: var(--q-text-3); }\n.q-input:hover,\n.q-textarea:hover { border-color: color-mix(in srgb, var(--q-text-1) 24%, transparent); }\n.q-input:focus,\n.q-textarea:focus { outline: none; border-color: var(--q-brand); box-shadow: var(--q-focus); }\n.q-input[aria-invalid="true"],\n.q-textarea[aria-invalid="true"] { border-color: var(--q-danger); }\n.q-input[readonly],\n.q-input[disabled],\n.q-textarea[readonly],\n.q-textarea[disabled] {\n  background: var(--q-surface-1);\n  color: var(--q-text-2);\n}\n\n.q-search-wrap {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  width: 240px;\n  max-width: 100%;\n  transition: width var(--q-dur-2) var(--q-ease);\n}\n.q-search-wrap:focus-within { width: 300px; }\n.q-search-wrap__icon {\n  position: absolute;\n  left: 10px;\n  color: var(--q-text-3);\n  pointer-events: none;\n}\n.q-search-wrap .q-input { padding-left: 32px; padding-right: 28px; }\n.q-search-wrap__clear {\n  position: absolute;\n  right: 4px;\n  width: 22px;\n  height: 22px;\n  border: 0;\n  border-radius: var(--q-radius-xs);\n  background: transparent;\n  color: var(--q-text-3);\n  cursor: pointer;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n}\n.q-search-wrap__clear:hover { color: var(--q-text-1); background: var(--q-surface-2); }\n\n.q-textarea {\n  width: 100%;\n  min-height: 88px;\n  padding: 8px 12px;\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  background: var(--q-bg);\n  border: 1px solid var(--q-line-strong);\n  border-radius: var(--q-radius-md);\n  resize: vertical;\n  transition: border-color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease);\n}\n.q-textarea--read {\n  font-size: var(--q-fs-read);\n  line-height: 26px;\n  padding: 12px 16px;\n  min-height: 160px;\n}\n.q-textarea--doc {\n  font-size: var(--q-fs-read-lg);\n  line-height: 28px;\n  padding: 16px 20px;\n  min-height: 360px;\n}\n\n.q-field { display: grid; gap: 6px; margin-bottom: var(--q-space-5); }\n.q-field:last-child { margin-bottom: 0; }\n.q-field__label {\n  font: 500 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n}\n.q-field__hint { font: 400 var(--q-fs-caption)/18px var(--q-font); color: var(--q-text-3); }\n.q-field__error { font: 400 var(--q-fs-caption)/18px var(--q-font); color: var(--q-danger); }\n\n/* 3. Popover / Combobox / DropdownMenu */\n.q-combo { position: relative; display: inline-block; width: 100%; min-width: 140px; }\n.q-combo--inline { width: auto; min-width: 148px; }\n.q-combo__trigger {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 8px;\n  text-align: left;\n  cursor: pointer;\n}\n.q-combo__value {\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  flex: 1;\n  min-width: 0;\n}\n.q-combo__placeholder { color: var(--q-text-3); }\n.q-combo__meta { color: var(--q-text-3); font-size: var(--q-fs-caption); }\n\n.q-pop {\n  background: var(--q-overlay);\n  color: var(--q-text-1);\n  border-radius: var(--q-radius-md);\n  box-shadow: var(--q-shadow-pop);\n  padding: 4px;\n  max-height: 320px;\n  overflow-y: auto;\n  z-index: 1200;\n}\n.q-combo__search-box { padding: 4px 4px 6px; position: sticky; top: 0; background: var(--q-overlay); z-index: 1; }\n.q-combo__group {\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  padding: 8px 8px 4px;\n}\n.q-combo__option {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 12px;\n  min-height: 32px;\n  padding: 4px 8px;\n  border-radius: var(--q-radius-sm);\n  font-size: var(--q-fs-body);\n  line-height: 20px;\n  color: var(--q-text-1);\n  cursor: pointer;\n  border: 0;\n  width: 100%;\n  background: transparent;\n  text-align: left;\n}\n.q-combo__option:hover,\n.q-combo__option[data-active="true"] { background: var(--q-surface-2); }\n.q-combo__option[aria-selected="true"] { color: var(--q-brand-text); font-weight: 500; background: var(--q-brand-subtle); }\n.q-combo__option-sub { font-size: var(--q-fs-caption); color: var(--q-text-3); white-space: nowrap; }\n\n.q-menu-item {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  width: 100%;\n  height: 32px;\n  padding: 0 10px;\n  border: 0;\n  border-radius: var(--q-radius-sm);\n  background: transparent;\n  color: var(--q-text-1);\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  cursor: pointer;\n  text-align: left;\n  white-space: nowrap;\n}\n.q-menu-item:hover { background: var(--q-surface-2); }\n.q-menu-item[data-tone="danger"] { color: var(--q-danger); }\n.q-menu-item[data-tone="danger"]:hover { background: var(--q-danger-subtle); }\n.q-menu-sep { height: 1px; background: var(--q-line); margin: 4px 0; }\n\n/* 4. Tabs & Segmented */\n.q-tabs {\n  display: flex;\n  align-items: center;\n  gap: var(--q-space-6);\n  border-bottom: 1px solid var(--q-line);\n  margin-bottom: var(--q-space-5);\n  overflow-x: auto;\n}\n.q-tabs--sm { gap: var(--q-space-4); margin-bottom: var(--q-space-3); }\n.q-tab {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  padding: 10px 0;\n  border: 0;\n  background: transparent;\n  font: 500 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-2);\n  cursor: pointer;\n  white-space: nowrap;\n  transition: color var(--q-dur-1) var(--q-ease);\n}\n.q-tabs--sm .q-tab { font-size: var(--q-fs-body-sm); padding: 8px 0; }\n.q-tab:hover { color: var(--q-text-1); }\n.q-tab[aria-selected="true"] { color: var(--q-text-1); font-weight: 600; }\n.q-tab[aria-selected="true"]::after {\n  content: "";\n  position: absolute;\n  left: 0;\n  right: 0;\n  bottom: -1px;\n  height: 2px;\n  background: var(--q-brand);\n  border-radius: 2px;\n}\n\n.q-seg {\n  display: inline-flex;\n  align-items: center;\n  gap: 2px;\n  padding: 2px;\n  background: var(--q-surface-2);\n  border-radius: var(--q-radius-md);\n}\n.q-seg__item {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  height: 28px;\n  padding: 0 12px;\n  border: 0;\n  border-radius: var(--q-radius-sm);\n  background: transparent;\n  color: var(--q-text-2);\n  font: 500 var(--q-fs-body-sm)/20px var(--q-font);\n  cursor: pointer;\n  white-space: nowrap;\n  transition: background var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease);\n}\n.q-seg__item:hover { color: var(--q-text-1); }\n.q-seg__item[aria-pressed="true"],\n.q-seg__item[aria-selected="true"] {\n  background: var(--q-bg);\n  color: var(--q-text-1);\n  box-shadow: var(--q-shadow-seg);\n}\n\n/* 5. StatusDot / Tag / CountBadge */\n.q-status {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  white-space: nowrap;\n}\n.q-status__dot {\n  width: 6px;\n  height: 6px;\n  border-radius: 999px;\n  background: var(--q-dot-idle);\n  flex-shrink: 0;\n}\n.q-status[data-tone="active"],\n.q-status[data-tone="ok"] { color: var(--q-text-1); }\n.q-status[data-tone="active"] .q-status__dot,\n.q-status[data-tone="ok"] .q-status__dot { background: var(--q-dot-active); }\n.q-status[data-tone="done"] { color: var(--q-text-2); }\n.q-status[data-tone="done"] .q-status__dot { background: var(--q-dot-done); }\n.q-status[data-tone="warn"] { color: var(--q-warning); }\n.q-status[data-tone="warn"] .q-status__dot { background: var(--q-dot-warn); }\n.q-status[data-tone="danger"] { color: var(--q-danger); font-weight: 500; }\n.q-status[data-tone="danger"] .q-status__dot { background: var(--q-dot-danger); }\n\n.q-tag {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  height: 22px;\n  padding: 0 8px;\n  border-radius: var(--q-radius-xs);\n  background: var(--q-surface-2);\n  color: var(--q-text-2);\n  font: 400 var(--q-fs-caption)/22px var(--q-font);\n  white-space: nowrap;\n}\n.q-tag__rm {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 16px;\n  height: 16px;\n  padding: 0;\n  margin-right: -4px;\n  border: 0;\n  border-radius: var(--q-radius-xs);\n  background: transparent;\n  color: var(--q-text-3);\n  cursor: pointer;\n}\n.q-tag__rm:hover { color: var(--q-text-1); background: var(--q-surface-3); }\n\n.q-count {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  min-width: 18px;\n  height: 18px;\n  padding: 0 5px;\n  border-radius: 999px;\n  background: var(--q-surface-3);\n  color: var(--q-text-2);\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  font-variant-numeric: tabular-nums;\n}\n.q-count[data-tone="danger"] { background: var(--q-danger); color: var(--q-gray-0); }\n.q-count[data-tone="warn"] { background: var(--q-warning-subtle); color: var(--q-warning); }\n.q-count[data-tone="brand"] { background: var(--q-brand-subtle); color: var(--q-brand-text); }\n\n/* 6. DataTable（无外框，固定右侧操作列 + 响应式列优先级） */\n.q-table-wrap {\n  width: 100%;\n  overflow-x: auto;\n  scrollbar-gutter: stable;\n}\n.q-table {\n  width: 100%;\n  border-collapse: separate;\n  border-spacing: 0;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-1);\n}\n.q-table th {\n  position: sticky;\n  top: 0;\n  z-index: 2;\n  background: var(--q-bg);\n  height: 36px;\n  padding: 0 12px;\n  text-align: left;\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  border-bottom: 1px solid var(--q-line);\n  white-space: nowrap;\n}\n.q-table td {\n  padding: 12px;\n  border-bottom: 1px solid var(--q-line);\n  vertical-align: top;\n}\n.q-table--compact td { padding: 8px 12px; }\n.q-row { transition: background var(--q-dur-1) var(--q-ease); }\n.q-row--clickable { cursor: pointer; }\n.q-row:hover td { background: var(--q-surface-1); }\n.q-row[aria-selected="true"] td { background: var(--q-brand-subtle); }\n\n.q-cell-title {\n  font: 500 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  display: -webkit-box;\n  -webkit-line-clamp: 2;\n  -webkit-box-orient: vertical;\n  overflow: hidden;\n}\n.q-cell-meta {\n  margin-top: 2px;\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  flex-wrap: wrap;\n}\n.q-col-main { min-width: 280px; }\n.q-col-person { min-width: 76px; white-space: nowrap; }\n.q-col-status { min-width: 160px; white-space: nowrap; }\n.q-col-actions {\n  position: sticky;\n  right: 0;\n  width: 1%;\n  white-space: nowrap;\n  background: var(--q-bg);\n  text-align: right;\n  vertical-align: middle !important;\n}\n.q-row:hover .q-col-actions { background: var(--q-surface-1); }\n.q-col-actions--hover .q-btn,\n.q-col-actions--hover .q-icon-btn { opacity: 0; transition: opacity var(--q-dur-1) var(--q-ease); }\n.q-row:hover .q-col-actions--hover .q-btn,\n.q-row:hover .q-col-actions--hover .q-icon-btn,\n.q-row:focus-within .q-col-actions--hover .q-btn,\n.q-row:focus-within .q-col-actions--hover .q-icon-btn,\n.q-col-actions[data-always="true"] .q-btn { opacity: 1; }\n@media (hover: none) {\n  .q-col-actions--hover .q-btn,\n  .q-col-actions--hover .q-icon-btn { opacity: 1; }\n}\n@media (max-width: 1100px) {\n  .q-table [data-pri="3"] { display: none; }\n}\n@media (max-width: 900px) {\n  .q-table [data-pri="2"] { display: none; }\n}\n\n/* 行内计数筛选器（台账工具栏） */\n.q-count-filters {\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-3);\n  flex-wrap: wrap;\n}\n.q-count-filter {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  padding: 4px 2px;\n  border: 0;\n  background: transparent;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  cursor: pointer;\n  border-bottom: 2px solid transparent;\n}\n.q-count-filter b { font-weight: 600; color: var(--q-text-1); font-variant-numeric: tabular-nums; }\n.q-count-filter[data-tone="danger"] b { color: var(--q-danger); }\n.q-count-filter[data-tone="warn"] b { color: var(--q-warning); }\n.q-count-filter[aria-pressed="true"] {\n  color: var(--q-brand-text);\n  border-bottom-color: var(--q-brand);\n}\n\n/* 7. Drawer & Modal */\n.q-scrim {\n  position: fixed;\n  inset: 0;\n  background: var(--q-scrim);\n  z-index: 1000;\n  animation: q-fade var(--q-dur-2) var(--q-ease);\n}\n.q-scrim--modal {\n  z-index: 1099;\n}\n.q-drawer {\n  position: fixed;\n  top: 8px;\n  right: 8px;\n  bottom: 8px;\n  width: var(--q-drawer-m);\n  max-width: calc(100vw - 24px);\n  background: var(--q-overlay);\n  color: var(--q-text-1);\n  border-radius: var(--q-radius-lg);\n  box-shadow: var(--q-shadow-drawer);\n  display: flex;\n  flex-direction: column;\n  z-index: 1001;\n  animation: q-slide-in var(--q-dur-3) var(--q-ease);\n}\n.q-drawer--s { width: var(--q-drawer-s); }\n.q-drawer--m { width: var(--q-drawer-m); }\n.q-drawer--l { width: var(--q-drawer-l); }\n\n.q-drawer__head {\n  position: relative;\n  padding: 20px 24px 16px;\n  border-bottom: 1px solid var(--q-line);\n}\n.q-drawer__eyebrow {\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  margin-bottom: 4px;\n  display: flex;\n  align-items: center;\n  gap: 6px;\n}\n.q-drawer__title {\n  margin: 0;\n  font: 600 var(--q-fs-title)/24px var(--q-font);\n  color: var(--q-text-1);\n  padding-right: 72px;\n}\n.q-drawer__hold {\n  margin-top: 8px;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  flex-wrap: wrap;\n}\n.q-drawer__hold b { font-weight: 500; color: var(--q-text-1); }\n.q-drawer__tools {\n  position: absolute;\n  top: 16px;\n  right: 16px;\n  display: flex;\n  align-items: center;\n  gap: 4px;\n}\n.q-drawer__body {\n  flex: 1;\n  overflow-y: auto;\n  padding: 24px;\n}\n.q-drawer__foot {\n  display: flex;\n  align-items: center;\n  justify-content: flex-end;\n  gap: 8px;\n  padding: 12px 24px;\n  border-top: 1px solid var(--q-line);\n  background: var(--q-overlay);\n  border-bottom-left-radius: var(--q-radius-lg);\n  border-bottom-right-radius: var(--q-radius-lg);\n}\n\n.q-modal-wrap {\n  position: fixed;\n  inset: 0;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  padding: 24px;\n  z-index: 1100;\n}\n.q-modal {\n  position: relative;\n  width: 400px;\n  max-width: calc(100vw - 32px);\n  max-height: calc(100vh - 48px);\n  background: var(--q-overlay);\n  color: var(--q-text-1);\n  border-radius: var(--q-radius-lg);\n  box-shadow: var(--q-shadow-modal);\n  display: flex;\n  flex-direction: column;\n  z-index: 1101;\n  animation: q-zoom-in var(--q-dur-2) var(--q-ease);\n}\n.q-modal--m { width: 560px; }\n.q-modal--l { width: 720px; }\n.q-modal__head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 12px;\n  padding: 20px 24px 12px;\n}\n.q-modal__title { margin: 0; font: 600 var(--q-fs-title)/24px var(--q-font); color: var(--q-text-1); }\n.q-modal__body { padding: 4px 24px 20px; overflow-y: auto; font: 400 var(--q-fs-read)/26px var(--q-font); color: var(--q-text-2); white-space: pre-wrap; }\n.q-modal__foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 24px 20px; }\n\n@keyframes q-fade { from { opacity: 0; } to { opacity: 1; } }\n@keyframes q-slide-in { from { transform: translateX(20px); opacity: 0; } to { transform: none; opacity: 1; } }\n@keyframes q-zoom-in { from { transform: scale(0.97); opacity: 0; } to { transform: none; opacity: 1; } }\n\n/* 8. AttentionStrip / InlineNotice / Toast */\n.q-strip {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  width: 100%;\n  min-height: 40px;\n  padding: 8px 16px;\n  margin-bottom: var(--q-space-4);\n  border: 0;\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  color: var(--q-text-2);\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  cursor: pointer;\n  text-align: left;\n  transition: background var(--q-dur-1) var(--q-ease);\n}\n.q-strip:hover { background: var(--q-surface-2); }\n.q-strip__go {\n  margin-left: auto;\n  color: var(--q-text-3);\n  display: inline-flex;\n  align-items: center;\n  gap: 2px;\n}\n\n.q-notice {\n  display: grid;\n  grid-template-columns: 1fr auto;\n  align-items: start;\n  gap: 12px;\n  padding: 12px 16px;\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  color: var(--q-text-1);\n  margin-bottom: var(--q-space-4);\n}\n.q-notice:has(> svg),\n.q-notice:has(> .q-notice__icon) {\n  grid-template-columns: 16px 1fr auto;\n}\n.q-notice__icon { margin-top: 3px; color: var(--q-text-2); }\n.q-notice[data-tone="danger"] { background: var(--q-danger-subtle); }\n.q-notice[data-tone="danger"] .q-notice__icon,\n.q-notice[data-tone="danger"] .q-notice__title { color: var(--q-danger); }\n.q-notice[data-tone="warn"] { background: var(--q-warning-subtle); }\n.q-notice[data-tone="warn"] .q-notice__icon,\n.q-notice[data-tone="warn"] .q-notice__title { color: var(--q-warning); }\n.q-notice[data-tone="brand"] { background: var(--q-brand-subtle); }\n.q-notice[data-tone="brand"] .q-notice__icon,\n.q-notice[data-tone="brand"] .q-notice__title { color: var(--q-brand-text); }\n.q-notice__title { font: 500 var(--q-fs-body)/22px var(--q-font); color: var(--q-text-1); }\n.q-notice__body { margin-top: 4px; font: 400 var(--q-fs-read)/26px var(--q-font); color: var(--q-text-1); white-space: pre-wrap; }\n\n.q-toast-stack {\n  position: fixed;\n  bottom: 24px;\n  left: 50%;\n  transform: translateX(-50%);\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  z-index: 1300;\n  pointer-events: none;\n}\n.q-toast {\n  pointer-events: auto;\n  min-width: 240px;\n  max-width: 480px;\n  padding: 10px 16px;\n  border-radius: var(--q-radius-md);\n  background: var(--q-text-1);\n  color: var(--q-bg);\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  box-shadow: var(--q-shadow-pop);\n  display: flex;\n  align-items: center;\n  gap: 8px;\n}\n.q-toast[data-tone="danger"] { background: var(--q-danger); color: var(--q-gray-0); }\n\n/* 9. MetricStrip（取代七彩顶线 KPI 卡） */\n.q-metrics {\n  display: grid;\n  grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));\n  gap: 12px 0;\n  padding: 4px 0 var(--q-space-5);\n}\n.q-metric {\n  display: flex;\n  flex-direction: column;\n  align-items: flex-start;\n  gap: 4px;\n  padding: 6px 24px;\n  border: 0;\n  border-left: 1px solid var(--q-line);\n  background: transparent;\n  cursor: pointer;\n  text-align: left;\n  font: inherit;\n  border-radius: 0;\n}\n.q-metric--static { cursor: default; }\n.q-metric:first-child { border-left: 0; padding-left: 0; }\n.q-metric__label { font: 400 var(--q-fs-body-sm)/20px var(--q-font); color: var(--q-text-2); }\n.q-metric__value {\n  font: 600 var(--q-fs-display)/36px var(--q-font);\n  color: var(--q-text-1);\n  font-variant-numeric: tabular-nums;\n}\n.q-metric[data-zero="true"] .q-metric__value { color: var(--q-text-3); }\n.q-metric[data-tone="danger"]:not([data-zero="true"]) .q-metric__value { color: var(--q-danger); }\n.q-metric[data-tone="warn"]:not([data-zero="true"]) .q-metric__value { color: var(--q-warning); }\n.q-metric:not(.q-metric--static):hover .q-metric__label { color: var(--q-text-1); }\n.q-metric[aria-pressed="true"] .q-metric__label { color: var(--q-brand-text); font-weight: 500; }\n.q-metric[aria-pressed="true"] .q-metric__value {\n  text-decoration: underline 2px var(--q-brand);\n  text-underline-offset: 6px;\n}\n.q-metric__sub { font: 400 var(--q-fs-caption)/18px var(--q-font); color: var(--q-text-3); }\n\n/* 10. EmptyState & Skeleton */\n.q-empty {\n  display: grid;\n  justify-items: center;\n  gap: 8px;\n  padding: 56px 24px;\n  text-align: center;\n  color: var(--q-text-3);\n}\n.q-empty__title { font: 500 var(--q-fs-body)/22px var(--q-font); color: var(--q-text-1); }\n.q-empty__desc { font: 400 var(--q-fs-body-sm)/20px var(--q-font); color: var(--q-text-2); max-width: 420px; }\n.q-empty__actions { margin-top: 8px; display: flex; gap: 8px; }\n\n.q-skel {\n  background: linear-gradient(90deg, var(--q-surface-2) 0%, var(--q-surface-3) 40%, var(--q-surface-2) 80%);\n  background-size: 200% 100%;\n  animation: q-shimmer 1.4s linear infinite;\n  border-radius: var(--q-radius-xs);\n}\n@keyframes q-shimmer { to { background-position: -200% 0; } }\n\n/* 11. Timeline（收折流转历史，完整显示意见全文） */\n.q-history { margin-top: var(--q-space-6); }\n.q-history__toggle {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  padding: 4px 0;\n  border: 0;\n  background: transparent;\n  font: 500 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  cursor: pointer;\n}\n.q-history__toggle:hover { color: var(--q-text-1); }\n.q-tl { list-style: none; margin: 12px 0 0; padding: 0; }\n.q-tl__item {\n  position: relative;\n  display: grid;\n  grid-template-columns: 96px 1fr;\n  gap: 12px;\n  padding: 0 0 16px 16px;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n}\n.q-tl__item::before {\n  content: "";\n  position: absolute;\n  left: 0;\n  top: 7px;\n  width: 6px;\n  height: 6px;\n  border-radius: 999px;\n  background: var(--q-dot-done);\n}\n.q-tl__item::after {\n  content: "";\n  position: absolute;\n  left: 2.5px;\n  top: 17px;\n  bottom: 0;\n  width: 1px;\n  background: var(--q-line);\n}\n.q-tl__item:last-child::after { display: none; }\n.q-tl__item[data-tone="active"]::before { background: var(--q-dot-active); }\n.q-tl__item[data-tone="danger"]::before { background: var(--q-dot-danger); }\n.q-tl__item[data-tone="idle"]::before { background: var(--q-dot-idle); }\n.q-tl__time { color: var(--q-text-3); font-variant-numeric: tabular-nums; font-size: var(--q-fs-caption); }\n.q-tl__main b { font-weight: 500; color: var(--q-text-1); }\n.q-tl__comment {\n  grid-column: 2;\n  margin-top: 4px;\n  font: 400 var(--q-fs-read)/26px var(--q-font);\n  color: var(--q-text-1);\n  white-space: pre-wrap;\n}\n\n/* 12. Avatar / Switch / Dropzone（无虚线） / HelpTip / Diff */\n.q-avatar {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 32px;\n  height: 32px;\n  border-radius: 999px;\n  font: 600 var(--q-fs-body)/1 var(--q-font);\n  flex-shrink: 0;\n  user-select: none;\n}\n.q-avatar--employee { width: 40px; height: 40px; border-radius: 10px; font-size: var(--q-fs-title-sm); }\n.q-avatar--sm { width: 24px; height: 24px; border-radius: 6px; font-size: var(--q-fs-caption); }\n.q-avatar[data-slot="0"] { background: var(--q-av-bg-0); color: var(--q-av-fg-0); }\n.q-avatar[data-slot="1"] { background: var(--q-av-bg-1); color: var(--q-av-fg-1); }\n.q-avatar[data-slot="2"] { background: var(--q-av-bg-2); color: var(--q-av-fg-2); }\n.q-avatar[data-slot="3"] { background: var(--q-av-bg-3); color: var(--q-av-fg-3); }\n.q-avatar[data-slot="4"] { background: var(--q-av-bg-4); color: var(--q-av-fg-4); }\n.q-avatar[data-slot="5"] { background: var(--q-av-bg-5); color: var(--q-av-fg-5); }\n\n.q-switch {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  width: 28px;\n  height: 16px;\n  padding: 2px;\n  border: 0;\n  border-radius: 999px;\n  background: var(--q-gray-300);\n  cursor: pointer;\n  flex-shrink: 0;\n  transition: background var(--q-dur-1) var(--q-ease);\n}\n.q-switch[aria-checked="true"] { background: var(--q-brand); }\n.q-switch__thumb {\n  width: 12px;\n  height: 12px;\n  border-radius: 999px;\n  background: var(--q-gray-0);\n  transition: transform var(--q-dur-1) var(--q-ease);\n}\n.q-switch[aria-checked="true"] .q-switch__thumb { transform: translateX(12px); }\n.q-switch[disabled] { opacity: 0.45; pointer-events: none; }\n\n.q-check {\n  display: inline-flex;\n  align-items: center;\n  gap: 8px;\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  cursor: pointer;\n}\n.q-check input[type="checkbox"],\n.q-check input[type="radio"] {\n  width: 16px;\n  height: 16px;\n  margin: 0;\n  accent-color: var(--q-brand);\n}\n\n/* 零虚线拖拽上传区 */\n.q-dropzone {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  padding: var(--q-space-4) var(--q-space-5);\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  border: 1px solid transparent;\n  cursor: pointer;\n  transition: background var(--q-dur-1) var(--q-ease), border-color var(--q-dur-1) var(--q-ease);\n}\n.q-dropzone:hover,\n.q-dropzone[data-drag="true"] {\n  background: var(--q-surface-2);\n  border-color: var(--q-brand);\n}\n\n.q-helptip {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  color: var(--q-text-3);\n  cursor: help;\n}\n.q-helptip__pop {\n  position: absolute;\n  left: 50%;\n  bottom: calc(100% + 8px);\n  transform: translateX(-50%);\n  width: max-content;\n  max-width: 280px;\n  padding: 8px 12px;\n  border-radius: var(--q-radius-md);\n  background: var(--q-overlay);\n  color: var(--q-text-2);\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  box-shadow: var(--q-shadow-pop);\n  z-index: 1250;\n  pointer-events: none;\n  white-space: normal;\n}\n\n/* 智能润色 / 智能汇编 前后对比面板 */\n.q-diff {\n  display: grid;\n  grid-template-columns: 1fr 1fr;\n  gap: var(--q-space-4);\n  padding: var(--q-space-4);\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  margin: var(--q-space-3) 0;\n}\n@media (max-width: 760px) {\n  .q-diff { grid-template-columns: 1fr; }\n}\n.q-diff__col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }\n.q-diff__head { font: 500 var(--q-fs-caption)/18px var(--q-font); color: var(--q-text-3); }\n.q-diff__box {\n  padding: 12px;\n  border-radius: var(--q-radius-sm);\n  background: var(--q-bg);\n  font: 400 var(--q-fs-read)/26px var(--q-font);\n  color: var(--q-text-1);\n  white-space: pre-wrap;\n  max-height: 280px;\n  overflow-y: auto;\n}\n.q-diff__box--new { background: var(--q-brand-subtle); }\n';
+var QINGHENG_CSS = '/* 青衡设计系统（Qingheng DS）语义令牌 —— 唯一允许定义色值的文件 */\n:root,\n.q-root,\n[data-theme="light"] {\n  --q-gray-0: #FFFFFF;\n  --q-gray-25: #FAFBFB;\n  --q-gray-50: #F5F7F7;\n  --q-gray-100: #EEF1F1;\n  --q-gray-150: #E6EAEA;\n  --q-gray-200: #D9DFDE;\n  --q-gray-300: #C2CAC9;\n  --q-gray-400: #97A2A0;\n  --q-gray-500: #727D7B;\n  --q-gray-600: #566160;\n  --q-gray-700: #3D4746;\n  --q-gray-800: #262E2D;\n  --q-gray-900: #141A19;\n\n  --q-teal-50: #EDF6F4;\n  --q-teal-100: #D3EAE5;\n  --q-teal-300: #7FBFB2;\n  --q-teal-500: #14806E;\n  --q-teal-600: #006B5B;\n  --q-teal-700: #005A4C;\n  --q-teal-800: #00473C;\n\n  --q-red-50: #FDF3F2;\n  --q-red-600: #C8372D;\n  --q-amber-50: #FDF6EA;\n  --q-amber-600: #A8650A;\n\n  /* 三层表面 */\n  --q-bg: var(--dsw-alias-bg-base, #FFFFFF);\n  --q-surface-1: var(--dsw-alias-bg-layer-1, #FAFBFB);\n  --q-surface-2: var(--dsw-alias-bg-layer-2, #F5F7F7);\n  --q-surface-3: var(--dsw-alias-bg-layer-3, #EEF1F1);\n  --q-overlay: #FFFFFF;\n  --q-scrim: rgba(20, 26, 25, 0.32);\n\n  /* 文字灰阶 */\n  --q-text-1: var(--dsw-alias-label-primary, #141A19);\n  --q-text-2: var(--dsw-alias-label-secondary, #566160);\n  --q-text-3: var(--dsw-alias-label-tertiary, #727D7B);\n  --q-text-disabled: #A9B2B0;\n  --q-text-on-brand: #FFFFFF;\n\n  /* 线条 */\n  --q-line: var(--dsw-alias-border-l3, rgba(20, 26, 25, 0.08));\n  --q-line-strong: var(--dsw-alias-border-l2, rgba(20, 26, 25, 0.14));\n\n  /* 品牌与语义 */\n  --q-brand: #006B5B;\n  --q-brand-hover: #005A4C;\n  --q-brand-press: #00473C;\n  --q-brand-subtle: #EDF6F4;\n  --q-brand-text: #006B5B;\n  --q-focus: 0 0 0 3px rgba(0, 107, 91, 0.20);\n\n  --q-danger: #C8372D;\n  --q-danger-subtle: #FDF3F2;\n  --q-warning: #A8650A;\n  --q-warning-subtle: #FDF6EA;\n\n  /* 状态点 */\n  --q-dot-idle: #97A2A0;\n  --q-dot-active: #006B5B;\n  --q-dot-done: #566160;\n  --q-dot-warn: #C98A1A;\n  --q-dot-danger: #C8372D;\n\n  /* 浮层阴影 */\n  --q-shadow-seg: 0 1px 2px rgba(20, 26, 25, 0.08);\n  --q-shadow-pop: 0 0 0 1px rgba(20, 26, 25, 0.06), 0 8px 24px rgba(20, 26, 25, 0.08);\n  --q-shadow-drawer: 0 0 0 1px rgba(20, 26, 25, 0.06), -16px 0 40px rgba(20, 26, 25, 0.10);\n  --q-shadow-modal: 0 0 0 1px rgba(20, 26, 25, 0.06), 0 24px 64px rgba(20, 26, 25, 0.16);\n\n  /* 低饱和头像 6 色板 */\n  --q-av-bg-0: #E6F0EE; --q-av-fg-0: #0F5247;\n  --q-av-bg-1: #E8EDF2; --q-av-fg-1: #2C4863;\n  --q-av-bg-2: #F1ECE4; --q-av-fg-2: #634A26;\n  --q-av-bg-3: #EEEAF1; --q-av-fg-3: #4E3B63;\n  --q-av-bg-4: #ECEFE6; --q-av-fg-4: #3F5228;\n  --q-av-bg-5: #EEF0F0; --q-av-fg-5: #3D4746;\n\n  /* 图表色板 */\n  --q-chart-1: #006B5B;\n  --q-chart-2: #4F7A8A;\n  --q-chart-3: #A88A52;\n  --q-chart-4: #7D6A8C;\n  --q-chart-5: #7F8C5A;\n  --q-chart-6: #9DB0AD;\n  --q-chart-grid: rgba(20, 26, 25, 0.06);\n\n  /* 字体与字阶 */\n  --q-font: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;\n  --q-font-mono: "JetBrains Mono", "SF Mono", Consolas, "Liberation Mono", ui-monospace, monospace;\n\n  --q-fs-caption: 12px;\n  --q-fs-body-sm: 13px;\n  --q-fs-body: 14px;\n  --q-fs-title-sm: 15px;\n  --q-fs-title: 17px;\n  --q-fs-headline: 20px;\n  --q-fs-display: 28px;\n  --q-fs-read: 15px;\n  --q-fs-read-lg: 16px;\n\n  /* 间距与尺寸 */\n  --q-space-1: 4px;\n  --q-space-2: 8px;\n  --q-space-3: 12px;\n  --q-space-4: 16px;\n  --q-space-5: 20px;\n  --q-space-6: 24px;\n  --q-space-8: 32px;\n  --q-space-10: 40px;\n  --q-space-12: 48px;\n  --q-space-16: 64px;\n\n  --q-drawer-s: 480px;\n  --q-drawer-m: 720px;\n  --q-drawer-l: 960px;\n\n  --q-radius-xs: 4px;\n  --q-radius-sm: 6px;\n  --q-radius-md: 8px;\n  --q-radius-lg: 12px;\n\n  --q-ease: cubic-bezier(0.2, 0, 0, 1);\n  --q-dur-1: 120ms;\n  --q-dur-2: 180ms;\n  --q-dur-3: 240ms;\n\n  /* 组件层常用同源语义映射（跟随当前主题自动派发） */\n  --q-canvas: var(--q-bg);\n  --q-surface-0: var(--q-overlay);\n  --q-font-sans: var(--q-font);\n  --q-r-sm: var(--q-radius-sm);\n  --q-r-md: var(--q-radius-md);\n  --q-r-lg: var(--q-radius-lg);\n  --q-r-pill: 999px;\n  --q-warn: var(--q-warning);\n  --q-warn-bg: var(--q-warning-subtle);\n  --q-danger-bg: var(--q-danger-subtle);\n  --q-brand-ink: var(--q-text-on-brand);\n  --q-shadow-card: var(--q-shadow-pop);\n  --q-fs-title-lg: var(--q-fs-headline);\n  --q-lh-title-lg: 28px;\n  --q-lh-title-sm: 22px;\n  --q-dur-fast: var(--q-dur-1);\n  color-scheme: light;\n}\n\n[data-theme="dark"],\n:root[data-q-theme="dark"] {\n  --q-bg: #111515;\n  --q-surface-1: #161B1B;\n  --q-surface-2: #1C2221;\n  --q-surface-3: #232A29;\n  --q-overlay: #1A1F1F;\n  --q-scrim: rgba(0, 0, 0, 0.56);\n\n  --q-text-1: #E7EBEA;\n  --q-text-2: #A6AFAD;\n  --q-text-3: #7D8785;\n  --q-text-disabled: #566060;\n  --q-text-on-brand: #06201B;\n\n  --q-line: rgba(255, 255, 255, 0.08);\n  --q-line-strong: rgba(255, 255, 255, 0.15);\n\n  --q-brand: #3FB29E;\n  --q-brand-hover: #5CC2B0;\n  --q-brand-press: #2E9886;\n  --q-brand-subtle: rgba(63, 178, 158, 0.14);\n  --q-brand-text: #6CCAB8;\n  --q-focus: 0 0 0 3px rgba(63, 178, 158, 0.32);\n\n  --q-danger: #F0796F;\n  --q-danger-subtle: rgba(240, 121, 111, 0.14);\n  --q-warning: #E2A54A;\n  --q-warning-subtle: rgba(226, 165, 74, 0.14);\n\n  --q-dot-idle: #6B7573;\n  --q-dot-active: #3FB29E;\n  --q-dot-done: #A6AFAD;\n  --q-dot-warn: #E2A54A;\n  --q-dot-danger: #F0796F;\n\n  --q-shadow-seg: 0 1px 2px rgba(0, 0, 0, 0.36);\n  --q-shadow-pop: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 8px 24px rgba(0, 0, 0, 0.44);\n  --q-shadow-drawer: 0 0 0 1px rgba(255, 255, 255, 0.08), -16px 0 40px rgba(0, 0, 0, 0.48);\n  --q-shadow-modal: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 24px 64px rgba(0, 0, 0, 0.56);\n\n  --q-av-bg-0: rgba(63, 178, 158, 0.18); --q-av-fg-0: #7AD6C5;\n  --q-av-bg-1: rgba(111, 155, 171, 0.20); --q-av-fg-1: #B4D2DE;\n  --q-av-bg-2: rgba(201, 168, 104, 0.18); --q-av-fg-2: #E2C995;\n  --q-av-bg-3: rgba(156, 136, 174, 0.20); --q-av-fg-3: #D0C2DE;\n  --q-av-bg-4: rgba(157, 170, 116, 0.18); --q-av-fg-4: #C7D4A3;\n  --q-av-bg-5: rgba(166, 175, 173, 0.16); --q-av-fg-5: #CFD6D5;\n\n  --q-chart-1: #4CC3AE;\n  --q-chart-2: #6F9BAB;\n  --q-chart-3: #C9A868;\n  --q-chart-4: #9C88AE;\n  --q-chart-5: #9DAA74;\n  --q-chart-6: #5C7470;\n  --q-chart-grid: rgba(255, 255, 255, 0.07);\n  color-scheme: dark;\n}\n\n/* 青衡设计系统排版基线与双态布局骨架 */\n.q-root,\n.q-portal-root {\n  font-family: var(--q-font);\n  font-size: var(--q-fs-body);\n  line-height: 22px;\n  color: var(--q-text-1);\n  font-feature-settings: "tnum" 1;\n  -webkit-font-smoothing: antialiased;\n  box-sizing: border-box;\n}\n\n.q-root *,\n.q-root *::before,\n.q-root *::after,\n.q-portal-root *,\n.q-portal-root *::before,\n.q-portal-root *::after {\n  box-sizing: border-box;\n}\n\n.q-root {\n  width: 100%;\n  min-height: 100%;\n  background: var(--q-bg);\n}\n\n.q-page {\n  width: 100%;\n  max-width: 1440px;\n  margin: 0 auto;\n  padding: var(--q-space-6) var(--q-space-8) var(--q-space-10);\n}\n\n@media (max-width: 1024px) {\n  .q-page {\n    padding: var(--q-space-5) var(--q-space-5) var(--q-space-8);\n  }\n}\n\n/* 阅读与创作态版心（约 40 汉字/行） */\n.q-canvas-read {\n  width: 100%;\n  max-width: 720px;\n  margin: 0 auto;\n}\n\n.q-canvas-read--wide {\n  width: 100%;\n  max-width: 760px;\n  margin: 0 auto;\n}\n\n.q-prose {\n  font-size: var(--q-fs-read);\n  line-height: 26px;\n  color: var(--q-text-1);\n  text-wrap: pretty;\n  word-break: break-word;\n  white-space: pre-wrap;\n}\n\n.q-prose--lg {\n  font-size: var(--q-fs-read-lg);\n  line-height: 28px;\n}\n\n.q-prose p + p {\n  margin-top: var(--q-space-3);\n}\n\n.q-page-head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-4);\n  margin-bottom: var(--q-space-5);\n  flex-wrap: wrap;\n}\n\n.q-page-title {\n  margin: 0;\n  font-size: var(--q-fs-headline);\n  line-height: 28px;\n  font-weight: 600;\n  color: var(--q-text-1);\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-2);\n}\n\n.q-page-meta {\n  margin-top: 2px;\n  font-size: var(--q-fs-caption);\n  line-height: 18px;\n  color: var(--q-text-3);\n}\n\n.q-section {\n  margin-top: var(--q-space-8);\n}\n\n.q-section:first-child {\n  margin-top: 0;\n}\n\n.q-section-head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  margin-bottom: var(--q-space-3);\n  flex-wrap: wrap;\n}\n\n.q-section-title {\n  margin: 0;\n  font-size: var(--q-fs-title-sm);\n  line-height: 22px;\n  font-weight: 600;\n  color: var(--q-text-1);\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-2);\n}\n\n/* 无框表面面板 —— 仅靠底色明度差分区，不画边框 */\n.q-panel {\n  background: var(--q-surface-1);\n  border-radius: var(--q-radius-lg);\n  padding: var(--q-space-6);\n}\n\n.q-panel--compact {\n  padding: var(--q-space-4) var(--q-space-5);\n}\n\n.q-panel--highlight {\n  background: var(--q-brand-subtle);\n  border-radius: var(--q-radius-lg);\n  padding: var(--q-space-5);\n}\n\n.q-toolbar {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  margin-bottom: var(--q-space-4);\n  flex-wrap: wrap;\n}\n\n.q-toolbar__group {\n  display: flex;\n  align-items: center;\n  gap: var(--q-space-2);\n  flex-wrap: wrap;\n}\n\n.q-code {\n  font-family: var(--q-font-mono);\n  font-size: var(--q-fs-caption);\n  line-height: 18px;\n  color: var(--q-text-3);\n  font-weight: 400;\n  white-space: nowrap;\n}\n\n.q-mono {\n  font-family: var(--q-font-mono);\n  font-variant-numeric: tabular-nums;\n}\n\n.q-sep {\n  color: var(--q-text-3);\n  margin: 0 var(--q-space-1);\n  user-select: none;\n}\n\n.q-nowrap {\n  white-space: nowrap;\n}\n\n.q-muted {\n  color: var(--q-text-2);\n}\n\n.q-subtle {\n  color: var(--q-text-3);\n  font-size: var(--q-fs-caption);\n  line-height: 18px;\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .q-root *,\n  .q-portal-root * {\n    transition-duration: 0ms !important;\n    animation: none !important;\n  }\n}\n\n/* 青衡设计系统核心组件样式（q-* 命名空间，100% 令牌驱动） */\n\n/* 1. Button & IconButton */\n.q-btn {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  gap: 6px;\n  font: 500 var(--q-fs-body)/22px var(--q-font);\n  border: 0;\n  border-radius: var(--q-radius-md);\n  cursor: pointer;\n  white-space: nowrap;\n  text-decoration: none;\n  flex-shrink: 0;\n  transition: background var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease);\n}\n.q-btn--sm { height: 28px; padding: 0 10px; font-size: var(--q-fs-body-sm); line-height: 20px; border-radius: var(--q-radius-sm); }\n.q-btn--md { height: 32px; padding: 0 12px; }\n.q-btn--lg { height: 36px; padding: 0 16px; }\n\n.q-btn--primary { background: var(--q-brand); color: var(--q-text-on-brand); }\n.q-btn--primary:hover { background: var(--q-brand-hover); }\n.q-btn--primary:active { background: var(--q-brand-press); }\n\n.q-btn--secondary { background: var(--q-surface-2); color: var(--q-text-1); }\n.q-btn--secondary:hover { background: var(--q-surface-3); }\n\n.q-btn--ghost { background: transparent; color: var(--q-text-2); }\n.q-btn--ghost:hover { background: var(--q-surface-2); color: var(--q-text-1); }\n\n.q-btn--danger { background: transparent; color: var(--q-danger); }\n.q-btn--danger:hover { background: var(--q-danger-subtle); }\n\n.q-btn--danger-solid { background: var(--q-danger); color: var(--q-gray-0); }\n.q-btn--danger-solid:hover { opacity: 0.92; }\n\n.q-btn:focus-visible,\n.q-icon-btn:focus-visible {\n  outline: none;\n  box-shadow: var(--q-focus);\n}\n\n.q-btn[disabled],\n.q-btn[aria-busy="true"],\n.q-icon-btn[disabled] {\n  opacity: 0.48;\n  pointer-events: none;\n}\n\n.q-icon {\n  display: inline-block;\n  vertical-align: middle;\n  flex-shrink: 0;\n}\n\n.q-spin {\n  width: 14px;\n  height: 14px;\n  border: 1.75px solid currentColor;\n  border-right-color: transparent;\n  border-radius: 999px;\n  animation: q-spin 0.65s linear infinite;\n  flex-shrink: 0;\n}\n\n@keyframes q-spin {\n  to { transform: rotate(360deg); }\n}\n\n.q-icon-btn {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 32px;\n  height: 32px;\n  padding: 0;\n  border: 0;\n  border-radius: var(--q-radius-md);\n  background: transparent;\n  color: var(--q-text-3);\n  cursor: pointer;\n  flex-shrink: 0;\n  transition: background var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease);\n}\n.q-icon-btn--sm { width: 28px; height: 28px; border-radius: var(--q-radius-sm); }\n.q-icon-btn:hover { background: var(--q-surface-2); color: var(--q-text-1); }\n\n/* 2. Input / Search / Textarea / Field */\n.q-input {\n  height: 32px;\n  width: 100%;\n  padding: 0 12px;\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  background: var(--q-bg);\n  border: 1px solid var(--q-line-strong);\n  border-radius: var(--q-radius-md);\n  transition: border-color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease), width var(--q-dur-2) var(--q-ease);\n}\n.q-input--sm { height: 28px; padding: 0 10px; font-size: var(--q-fs-body-sm); border-radius: var(--q-radius-sm); }\n.q-input::placeholder,\n.q-textarea::placeholder { color: var(--q-text-3); }\n.q-input:hover,\n.q-textarea:hover { border-color: color-mix(in srgb, var(--q-text-1) 24%, transparent); }\n.q-input:focus,\n.q-textarea:focus { outline: none; border-color: var(--q-brand); box-shadow: var(--q-focus); }\n.q-input[aria-invalid="true"],\n.q-textarea[aria-invalid="true"] { border-color: var(--q-danger); }\n.q-input[readonly],\n.q-input[disabled],\n.q-textarea[readonly],\n.q-textarea[disabled] {\n  background: var(--q-surface-1);\n  color: var(--q-text-2);\n}\n\n.q-search-wrap {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  width: 240px;\n  max-width: 100%;\n  transition: width var(--q-dur-2) var(--q-ease);\n}\n.q-search-wrap:focus-within { width: 300px; }\n.q-search-wrap__icon {\n  position: absolute;\n  left: 10px;\n  color: var(--q-text-3);\n  pointer-events: none;\n}\n.q-search-wrap .q-input { padding-left: 32px; padding-right: 28px; }\n.q-search-wrap__clear {\n  position: absolute;\n  right: 4px;\n  width: 22px;\n  height: 22px;\n  border: 0;\n  border-radius: var(--q-radius-xs);\n  background: transparent;\n  color: var(--q-text-3);\n  cursor: pointer;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n}\n.q-search-wrap__clear:hover { color: var(--q-text-1); background: var(--q-surface-2); }\n\n.q-textarea {\n  width: 100%;\n  min-height: 88px;\n  padding: 8px 12px;\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  background: var(--q-bg);\n  border: 1px solid var(--q-line-strong);\n  border-radius: var(--q-radius-md);\n  resize: vertical;\n  transition: border-color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease);\n}\n.q-textarea--read {\n  font-size: var(--q-fs-read);\n  line-height: 26px;\n  padding: 12px 16px;\n  min-height: 160px;\n}\n.q-textarea--doc {\n  font-size: var(--q-fs-read-lg);\n  line-height: 28px;\n  padding: 16px 20px;\n  min-height: 360px;\n}\n\n.q-field { display: grid; gap: 6px; margin-bottom: var(--q-space-5); }\n.q-field:last-child { margin-bottom: 0; }\n.q-field__label {\n  font: 500 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n}\n.q-field__hint { font: 400 var(--q-fs-caption)/18px var(--q-font); color: var(--q-text-3); }\n.q-field__error { font: 400 var(--q-fs-caption)/18px var(--q-font); color: var(--q-danger); }\n\n/* 3. Popover / Combobox / DropdownMenu */\n.q-combo { position: relative; display: inline-block; width: 100%; min-width: 140px; }\n.q-combo--inline { width: auto; min-width: 148px; }\n.q-combo__trigger {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 8px;\n  text-align: left;\n  cursor: pointer;\n}\n.q-combo__value {\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  flex: 1;\n  min-width: 0;\n}\n.q-combo__placeholder { color: var(--q-text-3); }\n.q-combo__meta { color: var(--q-text-3); font-size: var(--q-fs-caption); }\n\n.q-pop {\n  background: var(--q-overlay);\n  color: var(--q-text-1);\n  border-radius: var(--q-radius-md);\n  box-shadow: var(--q-shadow-pop);\n  padding: 4px;\n  max-height: 320px;\n  overflow-y: auto;\n  z-index: 1200;\n}\n.q-combo__search-box { padding: 4px 4px 6px; position: sticky; top: 0; background: var(--q-overlay); z-index: 1; }\n.q-combo__group {\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  padding: 8px 8px 4px;\n}\n.q-combo__option {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 12px;\n  min-height: 32px;\n  padding: 4px 8px;\n  border-radius: var(--q-radius-sm);\n  font-size: var(--q-fs-body);\n  line-height: 20px;\n  color: var(--q-text-1);\n  cursor: pointer;\n  border: 0;\n  width: 100%;\n  background: transparent;\n  text-align: left;\n}\n.q-combo__option:hover,\n.q-combo__option[data-active="true"] { background: var(--q-surface-2); }\n.q-combo__option[aria-selected="true"] { color: var(--q-brand-text); font-weight: 500; background: var(--q-brand-subtle); }\n.q-combo__option-sub { font-size: var(--q-fs-caption); color: var(--q-text-3); white-space: nowrap; }\n\n.q-menu-item {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  width: 100%;\n  height: 32px;\n  padding: 0 10px;\n  border: 0;\n  border-radius: var(--q-radius-sm);\n  background: transparent;\n  color: var(--q-text-1);\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  cursor: pointer;\n  text-align: left;\n  white-space: nowrap;\n}\n.q-menu-item:hover { background: var(--q-surface-2); }\n.q-menu-item[data-tone="danger"] { color: var(--q-danger); }\n.q-menu-item[data-tone="danger"]:hover { background: var(--q-danger-subtle); }\n.q-menu-sep { height: 1px; background: var(--q-line); margin: 4px 0; }\n\n/* 4. Tabs & Segmented */\n.q-tabs {\n  display: flex;\n  align-items: center;\n  gap: var(--q-space-6);\n  border-bottom: 1px solid var(--q-line);\n  margin-bottom: var(--q-space-5);\n  overflow-x: auto;\n}\n.q-tabs--sm { gap: var(--q-space-4); margin-bottom: var(--q-space-3); }\n.q-tab {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  padding: 10px 0;\n  border: 0;\n  background: transparent;\n  font: 500 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-2);\n  cursor: pointer;\n  white-space: nowrap;\n  transition: color var(--q-dur-1) var(--q-ease);\n}\n.q-tabs--sm .q-tab { font-size: var(--q-fs-body-sm); padding: 8px 0; }\n.q-tab:hover { color: var(--q-text-1); }\n.q-tab[aria-selected="true"] { color: var(--q-text-1); font-weight: 600; }\n.q-tab[aria-selected="true"]::after {\n  content: "";\n  position: absolute;\n  left: 0;\n  right: 0;\n  bottom: -1px;\n  height: 2px;\n  background: var(--q-brand);\n  border-radius: 2px;\n}\n\n.q-seg {\n  display: inline-flex;\n  align-items: center;\n  gap: 2px;\n  padding: 2px;\n  background: var(--q-surface-2);\n  border-radius: var(--q-radius-md);\n}\n.q-seg__item {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  height: 28px;\n  padding: 0 12px;\n  border: 0;\n  border-radius: var(--q-radius-sm);\n  background: transparent;\n  color: var(--q-text-2);\n  font: 500 var(--q-fs-body-sm)/20px var(--q-font);\n  cursor: pointer;\n  white-space: nowrap;\n  transition: background var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease);\n}\n.q-seg__item:hover { color: var(--q-text-1); }\n.q-seg__item[aria-pressed="true"],\n.q-seg__item[aria-selected="true"] {\n  background: var(--q-bg);\n  color: var(--q-text-1);\n  box-shadow: var(--q-shadow-seg);\n}\n\n/* 5. StatusDot / Tag / CountBadge */\n.q-status {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  white-space: nowrap;\n}\n.q-status__dot {\n  width: 6px;\n  height: 6px;\n  border-radius: 999px;\n  background: var(--q-dot-idle);\n  flex-shrink: 0;\n}\n.q-status[data-tone="active"],\n.q-status[data-tone="ok"] { color: var(--q-text-1); }\n.q-status[data-tone="active"] .q-status__dot,\n.q-status[data-tone="ok"] .q-status__dot { background: var(--q-dot-active); }\n.q-status[data-tone="done"] { color: var(--q-text-2); }\n.q-status[data-tone="done"] .q-status__dot { background: var(--q-dot-done); }\n.q-status[data-tone="warn"] { color: var(--q-warning); }\n.q-status[data-tone="warn"] .q-status__dot { background: var(--q-dot-warn); }\n.q-status[data-tone="danger"] { color: var(--q-danger); font-weight: 500; }\n.q-status[data-tone="danger"] .q-status__dot { background: var(--q-dot-danger); }\n\n.q-tag {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  height: 22px;\n  padding: 0 8px;\n  border-radius: var(--q-radius-xs);\n  background: var(--q-surface-2);\n  color: var(--q-text-2);\n  font: 400 var(--q-fs-caption)/22px var(--q-font);\n  white-space: nowrap;\n}\n.q-tag__rm {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 16px;\n  height: 16px;\n  padding: 0;\n  margin-right: -4px;\n  border: 0;\n  border-radius: var(--q-radius-xs);\n  background: transparent;\n  color: var(--q-text-3);\n  cursor: pointer;\n}\n.q-tag__rm:hover { color: var(--q-text-1); background: var(--q-surface-3); }\n\n.q-count {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  min-width: 18px;\n  height: 18px;\n  padding: 0 5px;\n  border-radius: 999px;\n  background: var(--q-surface-3);\n  color: var(--q-text-2);\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  font-variant-numeric: tabular-nums;\n}\n.q-count[data-tone="danger"] { background: var(--q-danger); color: var(--q-gray-0); }\n.q-count[data-tone="warn"] { background: var(--q-warning-subtle); color: var(--q-warning); }\n.q-count[data-tone="brand"] { background: var(--q-brand-subtle); color: var(--q-brand-text); }\n\n/* 6. DataTable（无外框，固定右侧操作列 + 响应式列优先级） */\n.q-table-wrap {\n  width: 100%;\n  overflow-x: auto;\n  scrollbar-gutter: stable;\n}\n.q-table {\n  width: 100%;\n  border-collapse: separate;\n  border-spacing: 0;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-1);\n}\n.q-table th {\n  position: sticky;\n  top: 0;\n  z-index: 2;\n  background: var(--q-bg);\n  height: 36px;\n  padding: 0 12px;\n  text-align: left;\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  border-bottom: 1px solid var(--q-line);\n  white-space: nowrap;\n}\n.q-table td {\n  padding: 12px;\n  border-bottom: 1px solid var(--q-line);\n  vertical-align: top;\n}\n.q-table--compact td { padding: 8px 12px; }\n.q-row { transition: background var(--q-dur-1) var(--q-ease); }\n.q-row--clickable { cursor: pointer; }\n.q-row:hover td { background: var(--q-surface-1); }\n.q-row[aria-selected="true"] td { background: var(--q-brand-subtle); }\n\n.q-cell-title {\n  font: 500 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  display: -webkit-box;\n  -webkit-line-clamp: 2;\n  -webkit-box-orient: vertical;\n  overflow: hidden;\n}\n.q-cell-meta {\n  margin-top: 2px;\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  flex-wrap: wrap;\n}\n.q-col-main { min-width: 280px; }\n.q-col-person { min-width: 76px; white-space: nowrap; }\n.q-col-status { min-width: 160px; white-space: nowrap; }\n.q-col-actions {\n  position: sticky;\n  right: 0;\n  width: 1%;\n  white-space: nowrap;\n  background: var(--q-bg);\n  text-align: right;\n  vertical-align: middle !important;\n}\n.q-row:hover .q-col-actions { background: var(--q-surface-1); }\n.q-col-actions--hover .q-btn,\n.q-col-actions--hover .q-icon-btn { opacity: 0; transition: opacity var(--q-dur-1) var(--q-ease); }\n.q-row:hover .q-col-actions--hover .q-btn,\n.q-row:hover .q-col-actions--hover .q-icon-btn,\n.q-row:focus-within .q-col-actions--hover .q-btn,\n.q-row:focus-within .q-col-actions--hover .q-icon-btn,\n.q-col-actions[data-always="true"] .q-btn { opacity: 1; }\n@media (hover: none) {\n  .q-col-actions--hover .q-btn,\n  .q-col-actions--hover .q-icon-btn { opacity: 1; }\n}\n@media (max-width: 1100px) {\n  .q-table [data-pri="3"] { display: none; }\n}\n@media (max-width: 900px) {\n  .q-table [data-pri="2"] { display: none; }\n}\n\n/* 行内计数筛选器（台账工具栏） */\n.q-count-filters {\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-3);\n  flex-wrap: wrap;\n}\n.q-count-filter {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  padding: 4px 2px;\n  border: 0;\n  background: transparent;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  cursor: pointer;\n  border-bottom: 2px solid transparent;\n}\n.q-count-filter b { font-weight: 600; color: var(--q-text-1); font-variant-numeric: tabular-nums; }\n.q-count-filter[data-tone="danger"] b { color: var(--q-danger); }\n.q-count-filter[data-tone="warn"] b { color: var(--q-warning); }\n.q-count-filter[aria-pressed="true"] {\n  color: var(--q-brand-text);\n  border-bottom-color: var(--q-brand);\n}\n\n/* 7. Drawer & Modal */\n.q-scrim {\n  position: fixed;\n  inset: 0;\n  background: var(--q-scrim);\n  z-index: 1000;\n  animation: q-fade var(--q-dur-2) var(--q-ease);\n}\n.q-scrim--modal {\n  z-index: 1099;\n}\n.q-drawer {\n  position: fixed;\n  top: 8px;\n  right: 8px;\n  bottom: 8px;\n  width: var(--q-drawer-m);\n  max-width: calc(100vw - 24px);\n  background: var(--q-overlay);\n  color: var(--q-text-1);\n  border-radius: var(--q-radius-lg);\n  box-shadow: var(--q-shadow-drawer);\n  display: flex;\n  flex-direction: column;\n  z-index: 1001;\n  animation: q-slide-in var(--q-dur-3) var(--q-ease);\n}\n.q-drawer--s { width: var(--q-drawer-s); }\n.q-drawer--m { width: var(--q-drawer-m); }\n.q-drawer--l { width: var(--q-drawer-l); }\n\n.q-drawer__head {\n  position: relative;\n  padding: 20px 24px 16px;\n  border-bottom: 1px solid var(--q-line);\n}\n.q-drawer__eyebrow {\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  margin-bottom: 4px;\n  display: flex;\n  align-items: center;\n  gap: 6px;\n}\n.q-drawer__title {\n  margin: 0;\n  font: 600 var(--q-fs-title)/24px var(--q-font);\n  color: var(--q-text-1);\n  padding-right: 72px;\n}\n.q-drawer__hold {\n  margin-top: 8px;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  flex-wrap: wrap;\n}\n.q-drawer__hold b { font-weight: 500; color: var(--q-text-1); }\n.q-drawer__tools {\n  position: absolute;\n  top: 16px;\n  right: 16px;\n  display: flex;\n  align-items: center;\n  gap: 4px;\n}\n.q-drawer__body {\n  flex: 1;\n  overflow-y: auto;\n  padding: 24px;\n}\n.q-drawer__foot {\n  display: flex;\n  align-items: center;\n  justify-content: flex-end;\n  gap: 8px;\n  padding: 12px 24px;\n  border-top: 1px solid var(--q-line);\n  background: var(--q-overlay);\n  border-bottom-left-radius: var(--q-radius-lg);\n  border-bottom-right-radius: var(--q-radius-lg);\n}\n\n.q-modal-wrap {\n  position: fixed;\n  inset: 0;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  padding: 24px;\n  z-index: 1100;\n}\n.q-modal {\n  position: relative;\n  width: 400px;\n  max-width: calc(100vw - 32px);\n  max-height: calc(100vh - 48px);\n  background: var(--q-overlay);\n  color: var(--q-text-1);\n  border-radius: var(--q-radius-lg);\n  box-shadow: var(--q-shadow-modal);\n  display: flex;\n  flex-direction: column;\n  z-index: 1101;\n  animation: q-zoom-in var(--q-dur-2) var(--q-ease);\n}\n.q-modal--m { width: 560px; }\n.q-modal--l { width: 720px; }\n.q-modal__head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 12px;\n  padding: 20px 24px 12px;\n}\n.q-modal__title { margin: 0; font: 600 var(--q-fs-title)/24px var(--q-font); color: var(--q-text-1); }\n.q-modal__body { padding: 4px 24px 20px; overflow-y: auto; font: 400 var(--q-fs-read)/26px var(--q-font); color: var(--q-text-2); white-space: pre-wrap; }\n.q-modal__foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 24px 20px; }\n\n@keyframes q-fade { from { opacity: 0; } to { opacity: 1; } }\n@keyframes q-slide-in { from { transform: translateX(20px); opacity: 0; } to { transform: none; opacity: 1; } }\n@keyframes q-zoom-in { from { transform: scale(0.97); opacity: 0; } to { transform: none; opacity: 1; } }\n\n/* 8. AttentionStrip / InlineNotice / Toast */\n.q-strip {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  width: 100%;\n  min-height: 40px;\n  padding: 8px 16px;\n  margin-bottom: var(--q-space-4);\n  border: 0;\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  color: var(--q-text-2);\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  cursor: pointer;\n  text-align: left;\n  transition: background var(--q-dur-1) var(--q-ease);\n}\n.q-strip:hover { background: var(--q-surface-2); }\n.q-strip__go {\n  margin-left: auto;\n  color: var(--q-text-3);\n  display: inline-flex;\n  align-items: center;\n  gap: 2px;\n}\n\n.q-notice {\n  display: grid;\n  grid-template-columns: 1fr auto;\n  align-items: start;\n  gap: 12px;\n  padding: 12px 16px;\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  color: var(--q-text-1);\n  margin-bottom: var(--q-space-4);\n}\n.q-notice:has(> svg),\n.q-notice:has(> .q-notice__icon) {\n  grid-template-columns: 16px 1fr auto;\n}\n.q-notice__icon { margin-top: 3px; color: var(--q-text-2); }\n.q-notice[data-tone="danger"] { background: var(--q-danger-subtle); }\n.q-notice[data-tone="danger"] .q-notice__icon,\n.q-notice[data-tone="danger"] .q-notice__title { color: var(--q-danger); }\n.q-notice[data-tone="warn"] { background: var(--q-warning-subtle); }\n.q-notice[data-tone="warn"] .q-notice__icon,\n.q-notice[data-tone="warn"] .q-notice__title { color: var(--q-warning); }\n.q-notice[data-tone="brand"] { background: var(--q-brand-subtle); }\n.q-notice[data-tone="brand"] .q-notice__icon,\n.q-notice[data-tone="brand"] .q-notice__title { color: var(--q-brand-text); }\n.q-notice__title { font: 500 var(--q-fs-body)/22px var(--q-font); color: var(--q-text-1); }\n.q-notice__body { margin-top: 4px; font: 400 var(--q-fs-read)/26px var(--q-font); color: var(--q-text-1); white-space: pre-wrap; }\n\n.q-toast-stack {\n  position: fixed;\n  bottom: 24px;\n  left: 50%;\n  transform: translateX(-50%);\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  z-index: 1300;\n  pointer-events: none;\n}\n.q-toast {\n  pointer-events: auto;\n  min-width: 240px;\n  max-width: 480px;\n  padding: 10px 16px;\n  border-radius: var(--q-radius-md);\n  background: var(--q-text-1);\n  color: var(--q-bg);\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  box-shadow: var(--q-shadow-pop);\n  display: flex;\n  align-items: center;\n  gap: 8px;\n}\n.q-toast[data-tone="danger"] { background: var(--q-danger); color: var(--q-gray-0); }\n\n/* 9. MetricStrip（取代七彩顶线 KPI 卡） */\n.q-metrics {\n  display: grid;\n  grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));\n  gap: 12px 0;\n  padding: 4px 0 var(--q-space-5);\n}\n.q-metric {\n  display: flex;\n  flex-direction: column;\n  align-items: flex-start;\n  gap: 4px;\n  padding: 6px 24px;\n  border: 0;\n  border-left: 1px solid var(--q-line);\n  background: transparent;\n  cursor: pointer;\n  text-align: left;\n  font: inherit;\n  border-radius: 0;\n}\n.q-metric--static { cursor: default; }\n.q-metric:first-child { border-left: 0; padding-left: 0; }\n.q-metric__label { font: 400 var(--q-fs-body-sm)/20px var(--q-font); color: var(--q-text-2); }\n.q-metric__value {\n  font: 600 var(--q-fs-display)/36px var(--q-font);\n  color: var(--q-text-1);\n  font-variant-numeric: tabular-nums;\n}\n.q-metric[data-zero="true"] .q-metric__value { color: var(--q-text-3); }\n.q-metric[data-tone="danger"]:not([data-zero="true"]) .q-metric__value { color: var(--q-danger); }\n.q-metric[data-tone="warn"]:not([data-zero="true"]) .q-metric__value { color: var(--q-warning); }\n.q-metric:not(.q-metric--static):hover .q-metric__label { color: var(--q-text-1); }\n.q-metric[aria-pressed="true"] .q-metric__label { color: var(--q-brand-text); font-weight: 500; }\n.q-metric[aria-pressed="true"] .q-metric__value {\n  text-decoration: underline 2px var(--q-brand);\n  text-underline-offset: 6px;\n}\n.q-metric__sub { font: 400 var(--q-fs-caption)/18px var(--q-font); color: var(--q-text-3); }\n\n/* 10. EmptyState & Skeleton */\n.q-empty {\n  display: grid;\n  justify-items: center;\n  gap: 8px;\n  padding: 56px 24px;\n  text-align: center;\n  color: var(--q-text-3);\n}\n.q-empty__title { font: 500 var(--q-fs-body)/22px var(--q-font); color: var(--q-text-1); }\n.q-empty__desc { font: 400 var(--q-fs-body-sm)/20px var(--q-font); color: var(--q-text-2); max-width: 420px; }\n.q-empty__actions { margin-top: 8px; display: flex; gap: 8px; }\n\n.q-skel {\n  background: linear-gradient(90deg, var(--q-surface-2) 0%, var(--q-surface-3) 40%, var(--q-surface-2) 80%);\n  background-size: 200% 100%;\n  animation: q-shimmer 1.4s linear infinite;\n  border-radius: var(--q-radius-xs);\n}\n@keyframes q-shimmer { to { background-position: -200% 0; } }\n\n/* 11. Timeline（收折流转历史，完整显示意见全文） */\n.q-history { margin-top: var(--q-space-6); }\n.q-history__toggle {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  padding: 4px 0;\n  border: 0;\n  background: transparent;\n  font: 500 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  cursor: pointer;\n}\n.q-history__toggle:hover { color: var(--q-text-1); }\n.q-tl { list-style: none; margin: 12px 0 0; padding: 0; }\n.q-tl__item {\n  position: relative;\n  display: grid;\n  grid-template-columns: 96px 1fr;\n  gap: 12px;\n  padding: 0 0 16px 16px;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n}\n.q-tl__item::before {\n  content: "";\n  position: absolute;\n  left: 0;\n  top: 7px;\n  width: 6px;\n  height: 6px;\n  border-radius: 999px;\n  background: var(--q-dot-done);\n}\n.q-tl__item::after {\n  content: "";\n  position: absolute;\n  left: 2.5px;\n  top: 17px;\n  bottom: 0;\n  width: 1px;\n  background: var(--q-line);\n}\n.q-tl__item:last-child::after { display: none; }\n.q-tl__item[data-tone="active"]::before { background: var(--q-dot-active); }\n.q-tl__item[data-tone="danger"]::before { background: var(--q-dot-danger); }\n.q-tl__item[data-tone="idle"]::before { background: var(--q-dot-idle); }\n.q-tl__time { color: var(--q-text-3); font-variant-numeric: tabular-nums; font-size: var(--q-fs-caption); }\n.q-tl__main b { font-weight: 500; color: var(--q-text-1); }\n.q-tl__comment {\n  grid-column: 2;\n  margin-top: 4px;\n  font: 400 var(--q-fs-read)/26px var(--q-font);\n  color: var(--q-text-1);\n  white-space: pre-wrap;\n}\n\n/* 12. Avatar / Switch / Dropzone（无虚线） / HelpTip / Diff */\n.q-avatar {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 32px;\n  height: 32px;\n  border-radius: 999px;\n  font: 600 var(--q-fs-body)/1 var(--q-font);\n  flex-shrink: 0;\n  user-select: none;\n}\n.q-avatar--employee { width: 40px; height: 40px; border-radius: 10px; font-size: var(--q-fs-title-sm); }\n.q-avatar--sm { width: 24px; height: 24px; border-radius: 6px; font-size: var(--q-fs-caption); }\n.q-avatar--employee.q-avatar--sm { width: 24px; height: 24px; border-radius: 6px; font-size: var(--q-fs-caption); }\n.q-avatar[data-slot="0"] { background: var(--q-av-bg-0); color: var(--q-av-fg-0); }\n.q-avatar[data-slot="1"] { background: var(--q-av-bg-1); color: var(--q-av-fg-1); }\n.q-avatar[data-slot="2"] { background: var(--q-av-bg-2); color: var(--q-av-fg-2); }\n.q-avatar[data-slot="3"] { background: var(--q-av-bg-3); color: var(--q-av-fg-3); }\n.q-avatar[data-slot="4"] { background: var(--q-av-bg-4); color: var(--q-av-fg-4); }\n.q-avatar[data-slot="5"] { background: var(--q-av-bg-5); color: var(--q-av-fg-5); }\n\n.q-switch {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  width: 28px;\n  height: 16px;\n  padding: 2px;\n  border: 0;\n  border-radius: 999px;\n  background: var(--q-gray-300);\n  cursor: pointer;\n  flex-shrink: 0;\n  transition: background var(--q-dur-1) var(--q-ease);\n}\n.q-switch[aria-checked="true"] { background: var(--q-brand); }\n.q-switch__thumb {\n  width: 12px;\n  height: 12px;\n  border-radius: 999px;\n  background: var(--q-gray-0);\n  transition: transform var(--q-dur-1) var(--q-ease);\n}\n.q-switch[aria-checked="true"] .q-switch__thumb { transform: translateX(12px); }\n.q-switch[disabled] { opacity: 0.45; pointer-events: none; }\n\n.q-check {\n  display: inline-flex;\n  align-items: center;\n  gap: 8px;\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  cursor: pointer;\n}\n.q-check input[type="checkbox"],\n.q-check input[type="radio"] {\n  width: 16px;\n  height: 16px;\n  margin: 0;\n  accent-color: var(--q-brand);\n}\n\n/* 零虚线拖拽上传区 */\n.q-dropzone {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  padding: var(--q-space-4) var(--q-space-5);\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  border: 1px solid transparent;\n  cursor: pointer;\n  transition: background var(--q-dur-1) var(--q-ease), border-color var(--q-dur-1) var(--q-ease);\n}\n.q-dropzone:hover,\n.q-dropzone[data-drag="true"] {\n  background: var(--q-surface-2);\n  border-color: var(--q-brand);\n}\n\n.q-helptip {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  color: var(--q-text-3);\n  cursor: help;\n}\n.q-helptip__pop {\n  position: absolute;\n  left: 50%;\n  bottom: calc(100% + 8px);\n  transform: translateX(-50%);\n  width: max-content;\n  max-width: 280px;\n  padding: 8px 12px;\n  border-radius: var(--q-radius-md);\n  background: var(--q-overlay);\n  color: var(--q-text-2);\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  box-shadow: var(--q-shadow-pop);\n  z-index: 1250;\n  pointer-events: none;\n  white-space: normal;\n}\n\n/* 智能润色 / 智能汇编 前后对比面板 */\n.q-diff {\n  display: grid;\n  grid-template-columns: 1fr 1fr;\n  gap: var(--q-space-4);\n  padding: var(--q-space-4);\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  margin: var(--q-space-3) 0;\n}\n@media (max-width: 760px) {\n  .q-diff { grid-template-columns: 1fr; }\n}\n.q-diff__col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }\n.q-diff__head { font: 500 var(--q-fs-caption)/18px var(--q-font); color: var(--q-text-3); }\n.q-diff__box {\n  padding: 12px;\n  border-radius: var(--q-radius-sm);\n  background: var(--q-bg);\n  font: 400 var(--q-fs-read)/26px var(--q-font);\n  color: var(--q-text-1);\n  white-space: pre-wrap;\n  max-height: 280px;\n  overflow-y: auto;\n}\n.q-diff__box--new { background: var(--q-brand-subtle); }\n';
 
 // deploy/instance/ui-kit/src/utils.js
 var STYLE_EL_ID = "qingheng-ds-styles";
+var hostThemeObserverInstalled = false;
+function installGlobalThemeSync() {
+  if (hostThemeObserverInstalled || typeof document === "undefined") return;
+  hostThemeObserverInstalled = true;
+  const applyRootTheme = () => {
+    const next = detectHostTheme();
+    if (document.documentElement.getAttribute("data-q-theme") !== next) {
+      document.documentElement.setAttribute("data-q-theme", next);
+    }
+    const portal = document.getElementById("q-portal-host");
+    if (portal && portal.getAttribute("data-theme") !== next) {
+      portal.setAttribute("data-theme", next);
+    }
+  };
+  applyRootTheme();
+  if (typeof MutationObserver !== "undefined") {
+    const obs = new MutationObserver(applyRootTheme);
+    obs.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "style", "data-theme", "data-color-mode"]
+    });
+    if (document.body) {
+      obs.observe(document.body, {
+        attributes: true,
+        attributeFilter: ["class", "style", "data-theme"]
+      });
+    }
+  }
+  const mq = typeof window !== "undefined" && window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  if (mq?.addEventListener) mq.addEventListener("change", applyRootTheme);
+}
 function ensureQinghengStyles() {
   if (typeof document === "undefined") return;
   let el = document.getElementById(STYLE_EL_ID);
@@ -140,6 +171,7 @@ function ensureQinghengStyles() {
     el.textContent = QINGHENG_CSS;
     document.head.appendChild(el);
   }
+  installGlobalThemeSync();
 }
 function detectHostTheme() {
   if (typeof document === "undefined") return "light";
@@ -1035,8 +1067,13 @@ function Skeleton({ width = "100%", height = 14, style }) {
 function Avatar({ name = "", char, seed, kind = "person", size, className = "" }) {
   const glyph = char || String(name).trim().slice(0, 1) || "员";
   const slot = avatarSlot(seed || name || glyph);
-  const kindCls = kind === "employee" ? "q-avatar--employee" : size === "sm" ? "q-avatar--sm" : "";
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `q-avatar ${kindCls} ${className}`.trim(), "data-slot": slot, "aria-hidden": "true", children: glyph });
+  const cls = [
+    "q-avatar",
+    kind === "employee" ? "q-avatar--employee" : "",
+    size === "sm" ? "q-avatar--sm" : "",
+    className
+  ].filter(Boolean).join(" ");
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: cls, "data-slot": slot, "aria-hidden": "true", children: glyph });
 }
 function Switch({ checked = false, onChange, disabled = false, label, testId }) {
   return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
@@ -1411,9 +1448,6 @@ function notifySession(sessionKey) {
 function setActiveEquipmentSession(sessionKey) {
   activeSessionKey = sessionKey || "draft";
 }
-function getActiveEquipmentSession() {
-  return activeSessionKey || "draft";
-}
 function getSessionEquipment(sessionKey) {
   const key = sessionKey || "draft";
   const cur = equipmentBySession.get(key);
@@ -1465,7 +1499,8 @@ function attachCitationToSession(docMeta, explicitSessionKey) {
     cur.citations.push({
       id: docMeta.id,
       title: docMeta.title || docMeta.id,
-      ext: docMeta.ext || ""
+      ext: docMeta.ext || "",
+      ...docMeta.space_id ? { space_id: docMeta.space_id } : {}
     });
     syncEquipmentToHost(key, cur);
   }
@@ -1495,7 +1530,7 @@ var import_jsx_runtime2 = require("react/jsx-runtime");
 function cleanToolTitle(m) {
   if (!m) return "扩展工具";
   if (m.id === "browser") return "网页操作";
-  if (m.id === "platform") return "知识库检索与模板";
+  if (m.id === "platform") return "资料库检索与模板";
   return String(m.title || m.id).replace(/连接器/g, "工具").trim();
 }
 function EquipmentBar({ sessionId }) {
@@ -1565,12 +1600,7 @@ function EquipmentBar({ sessionId }) {
     }
   };
   const handleToggleBrowser = () => {
-    const cur = getSessionEquipment(sessionKey);
-    const wasArmed = cur.mcps.includes("browser");
     toggleConnector("browser");
-    if (wasArmed && typeof window.__dshCloseBrowserLive === "function") {
-      window.__dshCloseBrowserLive();
-    }
   };
   const removeCitation = (docId) => {
     const cur = getSessionEquipment(sessionKey);
@@ -1619,7 +1649,7 @@ function EquipmentBar({ sessionId }) {
   const activeToolsCount = equip.skills.length + activeNonBrowserMcps.length;
   const hasToolsDropdown = skills && skills.length > 0 || nonBrowserTools.length > 0;
   const hasChips = equip.citations.length > 0 || equip.skills.length > 0 || activeNonBrowserMcps.length > 0;
-  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(QinghengRoot, { children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
     /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { ref: barRef, className: "q-equip-bar", "data-testid": "composer-equipment-bar", children: [
       /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
         "button",
@@ -1627,11 +1657,11 @@ function EquipmentBar({ sessionId }) {
           type: "button",
           className: "q-equip-btn",
           "data-testid": "composer-cite-library-btn",
-          title: "从知识库选择参考文档、制度或标准模板",
+          title: "从资料库选择参考文档、制度或标准模板",
           onClick: openLibraryPicker,
           children: [
             /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Icon, { name: "book", size: 15 }),
-            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { children: "知识库" })
+            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { children: "资料库" })
           ]
         }
       ),
@@ -1673,14 +1703,14 @@ function EquipmentBar({ sessionId }) {
       activeNonBrowserMcps.map((mid) => /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Tag, { icon: "plug", onRemove: () => toggleConnector(mid), children: toolTitleMap.get(mid) || mid }, `tool-${mid}`))
     ] }),
     menuOpen && typeof document !== "undefined" ? (0, import_react_dom2.createPortal)(
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(QinghengRoot, { className: "q-portal-root", children: /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
         "div",
         {
           ref: menuRef,
           role: "menu",
           "aria-label": "选择技能与工具",
           "data-testid": "composer-tools-menu",
-          className: "q-pop",
+          className: "q-pop q-portal-root",
           style: {
             position: "fixed",
             left: menuPos.left,
@@ -1735,20 +1765,135 @@ function EquipmentBar({ sessionId }) {
             ] }) : null
           ]
         }
-      ) }),
-      document.body
+      ),
+      document.getElementById("q-portal-host") || document.body
     ) : null
   ] });
 }
 
 // deploy/instance/plugins/dsh-web-market/src/hero/HeroPresetGrid.jsx
 var import_react6 = __toESM(require("react"), 1);
+
+// deploy/instance/plugins/dsh-web-market/src/session/startPresetSession.js
+function findMainViewBlankSession(sessions) {
+  if (!sessions || !sessions.list || typeof sessions.list.getSnapshot !== "function") {
+    return null;
+  }
+  const byId = sessions.list.getSnapshot().byId || {};
+  for (const s of Object.values(byId)) {
+    if (!s || !s.blank) continue;
+    const retainedMain = s.retainedBy && s.retainedBy.mainView || typeof sessions.retainInfo === "function" && sessions.retainInfo(s.id) && sessions.retainInfo(s.id).getSnapshot && sessions.retainInfo(s.id).getSnapshot().retainedBy && sessions.retainInfo(s.id).getSnapshot().retainedBy.mainView || 0;
+    if (retainedMain > 0) return s;
+  }
+  return null;
+}
+function getAgentPresetsRemote(remote) {
+  try {
+    const svc = remote && remote.agentPresets;
+    return svc && typeof svc.select === "function" ? svc : null;
+  } catch {
+    return null;
+  }
+}
+function waitForMainViewBlankSession(sessions, timeoutMs = 4e3) {
+  return new Promise((resolve) => {
+    const immediate = findMainViewBlankSession(sessions);
+    if (immediate) {
+      resolve(immediate);
+      return;
+    }
+    if (!sessions || !sessions.list) {
+      resolve(null);
+      return;
+    }
+    let settled = false;
+    let unsub = null;
+    let poll = null;
+    let timer = null;
+    const finish = (val) => {
+      if (settled) return;
+      settled = true;
+      if (typeof unsub === "function") unsub();
+      if (poll !== null) clearInterval(poll);
+      if (timer !== null) clearTimeout(timer);
+      resolve(val);
+    };
+    const check = () => {
+      const found = findMainViewBlankSession(sessions);
+      if (found) finish(found);
+    };
+    if (typeof sessions.list.subscribe === "function") {
+      unsub = sessions.list.subscribe(check);
+    }
+    poll = setInterval(check, 40);
+    timer = setTimeout(() => finish(findMainViewBlankSession(sessions)), timeoutMs);
+  });
+}
+async function ensureBlankSessionWithPreset({ sessions, uiWorkspace, remote, layout }, targetPreset = "standard", { timeoutMs = 4e3 } = {}) {
+  const preset = targetPreset || "standard";
+  const agentPresets = getAgentPresetsRemote(remote);
+  const activePanel = layout && layout.panelInfo && typeof layout.panelInfo.getSnapshot === "function" ? layout.panelInfo.getSnapshot().activePanelId : void 0;
+  if (activePanel !== null) {
+    if (layout && typeof layout.closePanel === "function") {
+      layout.closePanel();
+    } else if (layout && typeof layout.selectPanel === "function") {
+      layout.selectPanel(null);
+    }
+  }
+  let blank = findMainViewBlankSession(sessions);
+  if (blank && agentPresets) {
+    try {
+      const res = await agentPresets.select(blank.id, preset);
+      if (res && res.ok !== false) {
+        setActiveEquipmentSession(blank.id);
+        return blank.id;
+      }
+      blank = null;
+    } catch {
+      blank = null;
+    }
+  }
+  if (!blank && uiWorkspace && typeof uiWorkspace.startSession === "function") {
+    try {
+      uiWorkspace.startSession(void 0, {
+        clearPreviousDraft: false,
+        agentPreset: preset
+      });
+    } catch {
+    }
+    blank = await waitForMainViewBlankSession(sessions, timeoutMs);
+  }
+  if (blank && blank.id) {
+    if (agentPresets) {
+      try {
+        await agentPresets.select(blank.id, preset);
+      } catch {
+      }
+    }
+    setActiveEquipmentSession(blank.id);
+    return blank.id;
+  }
+  return null;
+}
+
+// deploy/instance/plugins/dsh-web-market/src/hero/HeroPresetGrid.jsx
 var import_jsx_runtime3 = require("react/jsx-runtime");
 var cachedDisplayName = "";
+function readSharedCachedName() {
+  if (cachedDisplayName) return cachedDisplayName;
+  const sharedMe = globalThis.__dshNavIdentityState && globalThis.__dshNavIdentityState.cachedMe;
+  const dn = sharedMe && (sharedMe.display_name || sharedMe.username) || "";
+  if (dn) cachedDisplayName = dn;
+  return cachedDisplayName;
+}
 function useDisplayName() {
-  const [name, setName] = (0, import_react6.useState)(cachedDisplayName);
+  const [name, setName] = (0, import_react6.useState)(readSharedCachedName);
   (0, import_react6.useEffect)(() => {
-    if (cachedDisplayName) return void 0;
+    const existing = readSharedCachedName();
+    if (existing) {
+      if (existing !== name) setName(existing);
+      return void 0;
+    }
     let cancelled = false;
     platformFetch(PBASE, "/api/whoami").then((me) => {
       const dn = me && (me.display_name || me.username) || "";
@@ -1798,46 +1943,50 @@ function fillComposerStarter(promptText) {
   ta.dispatchEvent(new Event("input", { bubbles: true }));
   ta.focus();
 }
+function resolveHeroSessionTarget(sessions, sessionId) {
+  const sessionMap = sessions && sessions.list && sessions.list.getSnapshot && sessions.list.getSnapshot().byId || {};
+  const curSession = sessionId && sessionMap[sessionId] || Object.values(sessionMap).find((s) => s && s.blank && (s.retainedBy && s.retainedBy.mainView || 0) > 0);
+  return {
+    targetSessionId: curSession && curSession.id || sessionId || "",
+    activePresetId: curSession && curSession.projectionValues && curSession.projectionValues.agentPreset || "standard"
+  };
+}
 function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
   const { presets, loading } = useRuntimeRoster();
   const showSkel = useDelayedLoading(loading, 300);
   const displayName = useDisplayName();
-  const [, setSnapVer] = (0, import_react6.useState)(0);
+  const [heroTarget, setHeroTarget] = (0, import_react6.useState)(() => resolveHeroSessionTarget(sessions, sessionId));
   (0, import_react6.useEffect)(() => {
+    setHeroTarget(resolveHeroSessionTarget(sessions, sessionId));
     if (!sessions || !sessions.list || !sessions.list.subscribe) return void 0;
-    return sessions.list.subscribe(() => setSnapVer((v) => v + 1));
-  }, [sessions]);
-  const sessionMap = sessions && sessions.list && sessions.list.getSnapshot && sessions.list.getSnapshot().byId || {};
-  const curSession = sessionId && sessionMap[sessionId] || Object.values(sessionMap).find((s) => s.blank && (s.retainedBy && s.retainedBy.mainView || 0) > 0);
-  const activePresetId = curSession && curSession.projectionValues && curSession.projectionValues.agentPreset || "standard";
+    return sessions.list.subscribe(() => {
+      const next = resolveHeroSessionTarget(sessions, sessionId);
+      setHeroTarget(
+        (prev) => prev.targetSessionId === next.targetSessionId && prev.activePresetId === next.activePresetId ? prev : next
+      );
+    });
+  }, [sessions, sessionId]);
+  const activePresetId = heroTarget.activePresetId;
   const activeMeta = presets.find((p) => p.presetId === activePresetId) || presets[0] || DEFAULT_PRESETS[0];
   const fallbackPreset = DEFAULT_PRESETS.find((p) => p.presetId === activePresetId) || DEFAULT_PRESETS[0];
   const activeStarters = activeMeta && Array.isArray(activeMeta.starterPrompts) && activeMeta.starterPrompts.length > 0 ? activeMeta.starterPrompts : fallbackPreset.starterPrompts || [];
   const onPickPreset = async (targetId) => {
     const nextId = targetId === activePresetId && targetId !== "standard" ? "standard" : targetId;
     try {
-      const sid = curSession && curSession.id || sessionId;
-      if (sid && remote && remote.agentPresets && remote.agentPresets.select) {
-        await remote.agentPresets.select(sid, nextId);
-      } else if (uiWorkspace && uiWorkspace.startSession) {
-        await uiWorkspace.startSession(void 0, {
-          clearPreviousDraft: false,
-          agentPreset: nextId
-        });
+      const sid = heroTarget.targetSessionId || sessionId;
+      const agentPresets = remote && remote.agentPresets;
+      if (sid && agentPresets && typeof agentPresets.select === "function") {
+        const res = await agentPresets.select(sid, nextId);
+        if (res && res.ok !== false) return;
       }
+      await ensureBlankSessionWithPreset({ sessions, uiWorkspace, remote }, nextId);
     } catch {
-      if (uiWorkspace && uiWorkspace.startSession) {
-        await uiWorkspace.startSession(void 0, {
-          clearPreviousDraft: false,
-          agentPreset: nextId
-        }).catch(() => {
-        });
-      }
+      await ensureBlankSessionWithPreset({ sessions, uiWorkspace, remote }, nextId);
     }
   };
   const greetingText = displayName ? `${greetingNow()}，${displayName}` : greetingNow();
   const visiblePresets = presets.slice(0, 9);
-  return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(QinghengRoot, { children: /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "q-hero-wrap", "data-testid": "digital-employee-hero-cards", children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "q-hero-wrap", "data-testid": "digital-employee-hero-cards", children: [
     /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "q-hero-greeting", "data-testid": "hero-greeting", children: greetingText }),
     showSkel && (!visiblePresets || visiblePresets.length === 0) ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "q-hero-grid", children: Array.from({ length: 6 }).map((_, idx) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { padding: "12px 14px", display: "grid", gap: 8 }, children: [
       /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Skeleton, { width: "64%", height: 15 }),
@@ -1881,7 +2030,7 @@ function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
       },
       i
     )) }) : null
-  ] }) });
+  ] });
 }
 
 // deploy/instance/plugins/dsh-web-market/src/marketStyles.js
@@ -1993,52 +2142,97 @@ var MARKET_CSS = `
   border-color: var(--q-line-strong);
 }
 
-/* 会话顶栏与回复身份徽标 */
-.q-emp-badge-wrap {
-  position: relative;
+/* 会话顶栏 22px 极轻量只读专员小签（对齐上游 AgentPresetLabel，窄屏自动让位） */
+.q-header-preset {
   display: inline-flex;
   align-items: center;
-}
-.q-emp-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 10px 0 6px;
-  border: 1px solid var(--q-line);
-  border-radius: var(--q-r-md);
-  background: var(--q-surface-0);
-  color: var(--q-text-1);
-  font-size: 12.5px;
-  font-weight: 500;
-  font-family: var(--q-font-sans);
-  cursor: pointer;
-}
-.q-emp-badge:hover {
-  background: var(--q-surface-1);
-}
-.q-emp-pop {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 95;
-  width: 280px;
-  padding: 12px 14px;
-  border-radius: var(--q-r-lg);
-  background: var(--q-surface-0);
-  border: 1px solid var(--q-line);
-  box-shadow: var(--q-shadow-pop);
-  font-size: 12.5px;
-  line-height: 1.55;
-  color: var(--q-text-2);
-}
-.q-reply-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
+  gap: 5px;
+  max-width: 180px;
+  height: 22px;
+  padding: 0 6px 0 3px;
+  border: 0;
+  border-radius: var(--q-radius-xs);
+  background: var(--dsw-alias-fill-tsp-secondary, var(--q-surface-2));
   color: var(--q-text-3);
-  padding: 2px 0;
+  font-family: var(--q-font-sans);
+  font-size: var(--q-fs-caption);
+  line-height: 22px;
+  font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: none;
+}
+.q-header-preset__dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--q-radius-xs);
+  font-size: 10.5px;
+  line-height: 1;
+  font-weight: 600;
+}
+.q-header-preset__dot[data-slot="0"] { background: var(--q-av-bg-0); color: var(--q-av-fg-0); }
+.q-header-preset__dot[data-slot="1"] { background: var(--q-av-bg-1); color: var(--q-av-fg-1); }
+.q-header-preset__dot[data-slot="2"] { background: var(--q-av-bg-2); color: var(--q-av-fg-2); }
+.q-header-preset__dot[data-slot="3"] { background: var(--q-av-bg-3); color: var(--q-av-fg-3); }
+.q-header-preset__dot[data-slot="4"] { background: var(--q-av-bg-4); color: var(--q-av-fg-4); }
+.q-header-preset__dot[data-slot="5"] { background: var(--q-av-bg-5); color: var(--q-av-fg-5); }
+.q-header-preset__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@container (max-width: 540px) {
+  .q-header-preset {
+    display: none;
+  }
+}
+
+/* 对话流每轮 AI 回复正上方的数字员工说话人抬头（样式一：24px 头像 + 名称 + 浅灰职责短签） */
+[data-chat-flow-kind="dsh-turn-speaker"] {
+  --dsh-chat-flow-gap: 16px;
+}
+[data-chat-flow-kind="dsh-turn-speaker"] + [data-chat-flow-kind="turn-process"] {
+  --dsh-chat-flow-gap: 4px !important;
+}
+[data-chat-flow-kind="dsh-turn-speaker"] + [data-chat-flow-kind="turn-process"]:is(:empty, :has(> [data-slot="conversation.chat.node"]:empty)) + * {
+  --dsh-chat-flow-gap: 8px !important;
+}
+[data-chat-flow-kind="dsh-turn-speaker"] + [data-chat-group-part="response"] {
+  --dsh-chat-flow-gap: 8px !important;
+}
+.q-turn-speaker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  max-width: 100%;
+  font-family: var(--q-font-sans);
+  user-select: none;
+}
+.q-turn-speaker__name {
+  font-size: 13.5px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--q-text-1);
+  white-space: nowrap;
+}
+.q-turn-speaker__role {
+  font-size: var(--q-fs-caption);
+  line-height: 18px;
+  color: var(--q-text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 560px) {
+  .q-turn-speaker__role {
+    display: none;
+  }
 }
 
 /* 输入框底部装备栏 */
@@ -2273,117 +2467,224 @@ function ensureMarketStyles() {
 // deploy/instance/plugins/dsh-web-market/src/session/HeaderBadge.jsx
 var import_react7 = __toESM(require("react"), 1);
 var import_jsx_runtime4 = require("react/jsx-runtime");
-function HeaderBadge({ sessionId, sessions }) {
-  const { presets } = useRuntimeRoster();
-  const [, setVer] = (0, import_react7.useState)(0);
-  const [popOpen, setPopOpen] = (0, import_react7.useState)(false);
-  const wrapRef = (0, import_react7.useRef)(null);
-  (0, import_react7.useEffect)(() => {
-    if (!sessions || !sessions.list || !sessions.list.subscribe) return void 0;
-    return sessions.list.subscribe(() => setVer((v) => v + 1));
-  }, [sessions]);
-  (0, import_react7.useEffect)(() => {
-    if (!sessionId) return;
-    fetch("api/dsh-web-market/session-equip", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ sessionId, activeOnly: true })
-    }).catch(() => {
-    });
-  }, [sessionId]);
-  (0, import_react7.useEffect)(() => {
-    if (!popOpen || typeof document === "undefined") return void 0;
-    const onDoc = (ev) => {
-      if (wrapRef.current && !wrapRef.current.contains(ev.target)) setPopOpen(false);
-    };
-    const onKey = (ev) => {
-      if (ev.key === "Escape") setPopOpen(false);
-    };
-    document.addEventListener("mousedown", onDoc);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDoc);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [popOpen]);
-  const sessionMap = sessions && sessions.list && sessions.list.getSnapshot && sessions.list.getSnapshot().byId || {};
-  const s = sessionId ? sessionMap[sessionId] : null;
-  if (!s || s.blank) return null;
-  const pid = s.projectionValues && s.projectionValues.agentPreset || "standard";
-  const meta = presets.find((p) => p.presetId === pid) || {
-    presetId: pid,
-    title: pid === "standard" ? "通用助手" : pid,
-    roleTitle: "当前会话身份",
-    skills: [],
-    mcps: ["platform"],
-    playwright: false
+function readHeaderSessionState(sessions, sessionId) {
+  if (!sessionId || !sessions || !sessions.list || !sessions.list.getSnapshot) {
+    return { visible: false, presetId: "standard" };
+  }
+  const s = (sessions.list.getSnapshot().byId || {})[sessionId];
+  if (!s || s.blank) return { visible: false, presetId: "standard" };
+  return {
+    visible: true,
+    presetId: s.projectionValues && s.projectionValues.agentPreset || "standard"
   };
-  const char = resolveEmployeeChar(meta);
-  return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(QinghengRoot, { children: /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { ref: wrapRef, className: "q-emp-badge-wrap", "data-testid": "locked-digital-employee-badge", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
-      "button",
-      {
-        type: "button",
-        className: "q-emp-badge",
-        "aria-expanded": popOpen ? "true" : "false",
-        onClick: () => setPopOpen((v) => !v),
-        children: [
-          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Avatar, { kind: "employee", char, seed: meta.presetId, size: "sm" }),
-          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { children: meta.title })
-        ]
-      }
-    ),
-    popOpen ? /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "q-emp-pop", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { fontWeight: 600, color: "var(--q-text-1)", marginBottom: 4 }, children: [
-        meta.title,
-        meta.roleTitle ? ` · ${meta.roleTitle}` : ""
-      ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { style: { marginBottom: 6 }, children: "当前会话已固定该数字员工身份；如需切换其他专员，请新建对话。" }),
-      Array.isArray(meta.skills) && meta.skills.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { children: `已含技能：${meta.skills.join("、")}` }) : null,
-      meta.playwright ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { style: { marginTop: 8 }, children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
-        Button,
-        {
-          size: "sm",
-          variant: "secondary",
-          icon: "globe",
-          onClick: (e) => {
-            setPopOpen(false);
-            if (typeof window.__dshOpenBrowserLive === "function") {
-              window.__dshOpenBrowserLive(e.currentTarget);
-            }
-          },
-          children: "打开网页操作面板"
-        }
-      ) }) : null
-    ] }) : null
-  ] }) });
 }
-
-// deploy/instance/plugins/dsh-web-market/src/session/ReplyBadge.jsx
-var import_react8 = __toESM(require("react"), 1);
-var import_jsx_runtime5 = require("react/jsx-runtime");
-function ReplyBadge({ sessionId, sessions }) {
+var HeaderBadge = (0, import_react7.memo)(function HeaderBadge2({ sessionId, sessions }) {
   const { presets } = useRuntimeRoster();
-  const [, setVer] = (0, import_react8.useState)(0);
-  (0, import_react8.useEffect)(() => {
+  const [snap, setSnap] = (0, import_react7.useState)(() => readHeaderSessionState(sessions, sessionId));
+  (0, import_react7.useEffect)(() => {
+    setSnap(readHeaderSessionState(sessions, sessionId));
     if (!sessions || !sessions.list || !sessions.list.subscribe) return void 0;
-    return sessions.list.subscribe(() => setVer((v) => v + 1));
-  }, [sessions]);
-  const sessionMap = sessions && sessions.list && sessions.list.getSnapshot && sessions.list.getSnapshot().byId || {};
-  const s = sessionId ? sessionMap[sessionId] : null;
-  const pid = s && s.projectionValues && s.projectionValues.agentPreset || "standard";
+    return sessions.list.subscribe(() => {
+      const next = readHeaderSessionState(sessions, sessionId);
+      setSnap(
+        (prev) => prev.visible === next.visible && prev.presetId === next.presetId ? prev : next
+      );
+    });
+  }, [sessions, sessionId]);
+  if (!snap.visible) return null;
+  const pid = snap.presetId;
   const meta = presets.find((p) => p.presetId === pid) || {
     presetId: pid,
     title: pid === "standard" ? "通用助手" : pid,
     roleTitle: ""
   };
   const char = resolveEmployeeChar(meta);
-  return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(QinghengRoot, { children: /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-reply-badge", "data-testid": "assistant-employee-badge", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Avatar, { kind: "employee", char, seed: meta.presetId, size: "sm" }),
-    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { style: { fontWeight: 600, color: "var(--q-text-1)" }, children: meta.title }),
-    meta.roleTitle ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { children: `· ${meta.roleTitle}` }) : null
-  ] }) });
+  const slot = avatarSlot(meta.presetId || meta.title || char);
+  const tip = [meta.title, meta.roleTitle].filter(Boolean).join(" · ");
+  return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
+    "span",
+    {
+      className: "q-header-preset",
+      "data-testid": "locked-digital-employee-badge",
+      "data-preset-id": meta.presetId,
+      title: tip || void 0,
+      children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-header-preset__dot", "data-slot": slot, "aria-hidden": "true", children: char }),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-header-preset__name", children: meta.title })
+      ]
+    }
+  );
+});
+
+// deploy/instance/plugins/dsh-web-market/src/session/TurnSpeaker.jsx
+var import_react8 = __toESM(require("react"), 1);
+var import_jsx_runtime5 = require("react/jsx-runtime");
+function readSessionPresetId(sessions, sessionId) {
+  if (!sessionId || !sessions || !sessions.list || !sessions.list.getSnapshot) {
+    return "standard";
+  }
+  const s = (sessions.list.getSnapshot().byId || {})[sessionId];
+  return s && s.projectionValues && s.projectionValues.agentPreset || "standard";
+}
+var TurnSpeaker = (0, import_react8.memo)(function TurnSpeaker2({ sessionId, sessions }) {
+  const { presets } = useRuntimeRoster();
+  const [presetId, setPresetId] = (0, import_react8.useState)(() => readSessionPresetId(sessions, sessionId));
+  (0, import_react8.useEffect)(() => {
+    setPresetId(readSessionPresetId(sessions, sessionId));
+    if (!sessions || !sessions.list || !sessions.list.subscribe) return void 0;
+    return sessions.list.subscribe(() => {
+      const next = readSessionPresetId(sessions, sessionId);
+      setPresetId((prev) => prev === next ? prev : next);
+    });
+  }, [sessions, sessionId]);
+  const meta = presets.find((p) => p.presetId === presetId) || {
+    presetId,
+    title: presetId === "standard" ? "通用助手" : presetId,
+    roleTitle: ""
+  };
+  const char = resolveEmployeeChar(meta);
+  return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
+    "div",
+    {
+      className: "q-turn-speaker",
+      "data-testid": "dsh-turn-speaker",
+      "data-preset-id": meta.presetId,
+      children: [
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Avatar, { kind: "employee", char, seed: meta.presetId, size: "sm" }),
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-turn-speaker__name", children: meta.title }),
+        meta.roleTitle ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-turn-speaker__role", children: meta.roleTitle }) : null
+      ]
+    }
+  );
+});
+function resolveTurnLocation(context) {
+  const loc = context.start && context.start.location || context.matches[0] && context.matches[0].location;
+  return loc && (loc.kind === "turn" || loc.kind === "step") ? loc.turn : void 0;
+}
+function eventTurnNumber(event) {
+  const t = event && event.data && event.data.turn;
+  return typeof t === "number" && Number.isSafeInteger(t) && t >= 0 ? t : void 0;
+}
+function registerTurnSpeakerConversationNodes(scope) {
+  const uiConv = scope && scope.uiConversation;
+  if (!uiConv || !uiConv.events || typeof uiConv.events.register !== "function") return;
+  uiConv.events.register({
+    kind: "dsh-opening-human",
+    match: {
+      "user/message": (event) => {
+        if (!event || event.surfaceOp !== "append") return null;
+        const srcKind = event.data && event.data.source && event.data.source.kind;
+        const isEmptyRetry = srcKind === "retry" && Array.isArray(event.data && event.data.content) && event.data.content.length === 0;
+        if (srcKind !== "user" && !isEmptyRetry) return null;
+        return { id: String(event.data.id), role: "start" };
+      }
+    },
+    start: (_ctx, match) => {
+      const loc = match.location;
+      const turn = loc && (loc.kind === "turn" || loc.kind === "step") ? loc.turn.turn : void 0;
+      const step = loc && loc.kind === "step" ? loc.step.step : void 0;
+      return { seq: match.event.seq, turn, step };
+    },
+    update: (context) => context.state,
+    publication: () => "none"
+  });
+  uiConv.events.register({
+    kind: "dsh-turn-opening",
+    match: {
+      "request/header": (event) => ({ id: String(event.seq), role: "start" })
+    },
+    start: (_ctx, match, reader) => {
+      const loc = match.location;
+      const turn = loc && (loc.kind === "turn" || loc.kind === "step") ? loc.turn.turn : void 0;
+      const prevSelf = reader.previous("dsh-turn-opening");
+      const isFirstInTurn = turn !== void 0 && (!prevSelf || !prevSelf.state || prevSelf.state.turn !== turn);
+      const prevHuman = isFirstInTurn ? reader.previous("dsh-opening-human") : void 0;
+      const openingSeq = prevHuman && prevHuman.state && prevHuman.state.turn === turn && prevHuman.state.step === 1 ? prevHuman.state.seq : void 0;
+      return { turn, isFirstInTurn, openingSeq };
+    },
+    update: (context) => context.state,
+    publication: () => "none",
+    buildLocationData: (context, dataScope, previous) => {
+      if (dataScope !== "turn") return null;
+      const st = context.state;
+      if (!st || !st.isFirstInTurn || typeof st.turn !== "number") return null;
+      if (previous && previous.kind === "turn" && previous.turn === st.turn && previous.key === "dsh-turn-opening" && previous.value && previous.value.openingSeq === st.openingSeq) {
+        return previous;
+      }
+      return {
+        kind: "turn",
+        turn: st.turn,
+        key: "dsh-turn-opening",
+        value: { openingSeq: st.openingSeq }
+      };
+    }
+  });
+  const matchSpeaker = (event) => {
+    if (event.type === "turn/start") {
+      return { id: String(event.data.turn), role: "start" };
+    }
+    const turn = eventTurnNumber(event);
+    return turn === void 0 ? null : { id: String(turn), role: "update" };
+  };
+  uiConv.events.register({
+    kind: "dsh-turn-speaker",
+    target: "chat",
+    match: {
+      "turn/start": matchSpeaker,
+      "step/start": matchSpeaker,
+      "assistant/live-chunk": matchSpeaker,
+      "assistant/message": matchSpeaker,
+      "tool/call": matchSpeaker,
+      "turn/end": matchSpeaker
+    },
+    start: (_ctx, match) => ({
+      turn: match.event.data.turn,
+      turnStartSeq: match.event.seq,
+      settled: false
+    }),
+    update: (context, match) => {
+      if (context.state.settled) return context.state;
+      if (match.event.type !== "turn/start" && match.event.type !== "step/start") {
+        return { ...context.state, settled: true };
+      }
+      return context.state;
+    },
+    publication: (match) => {
+      if (match.event.type === "turn/start" || match.event.type === "step/start" || match.event.type === "turn/end") {
+        return "immediate";
+      }
+      if (match.event.type === "assistant/live-chunk") {
+        const chunkType = match.event.data && match.event.data.chunk && match.event.data.chunk.type;
+        return chunkType === "usage" || chunkType === "finish" ? "none" : "animation-frame";
+      }
+      return "immediate";
+    },
+    buildViewNode: (context) => {
+      const state = context.state;
+      if (!state) return null;
+      const turnLoc = resolveTurnLocation(context);
+      const location2 = context.start && context.start.location || context.matches[0] && context.matches[0].location || { kind: "unresolved" };
+      const openingData = turnLoc && turnLoc.data ? turnLoc.data.get("dsh-turn-opening") : void 0;
+      const openingSeq = openingData && typeof openingData.openingSeq === "number" ? openingData.openingSeq : void 0;
+      const anchorSeq = openingSeq !== void 0 ? openingSeq : state.turnStartSeq - 0.2;
+      const groupTree = openingSeq !== void 0 ? "turn" : "process";
+      const prevNode = context.current.get("chat");
+      if (prevNode && prevNode.anchorSeq === anchorSeq && prevNode.groupTree === groupTree && prevNode.location === location2 && prevNode.visibility === "visible") {
+        return prevNode;
+      }
+      return {
+        key: context.key,
+        kind: "dsh-turn-speaker",
+        id: context.id,
+        target: "chat",
+        anchorSeq,
+        location: location2,
+        visibility: "visible",
+        groupTree,
+        data: { turn: state.turn }
+      };
+    }
+  });
 }
 
 // deploy/instance/plugins/dsh-web-market/src/sidebar/GroupedSessions.jsx
@@ -2403,18 +2704,15 @@ function installSidebarEmployeeGrouping(ctx) {
   let lastAppliedSig = "";
   let isApplying = false;
   const startForEmployee = (presetId) => {
-    if (ctx.layout && typeof ctx.layout.selectPanel === "function") {
-      ctx.layout.selectPanel(null);
-    } else if (ctx.layout && typeof ctx.layout.closePanel === "function") {
-      ctx.layout.closePanel();
-    }
-    if (ctx.uiWorkspace && typeof ctx.uiWorkspace.startSession === "function") {
-      ctx.uiWorkspace.startSession(void 0, {
-        clearPreviousDraft: false,
-        agentPreset: presetId
-      }).catch(() => {
-      });
-    }
+    void ensureBlankSessionWithPreset(
+      {
+        sessions: ctx.sessions,
+        uiWorkspace: ctx.uiWorkspace,
+        remote: ctx.remote,
+        layout: ctx.layout
+      },
+      presetId
+    );
   };
   const buildModeSwitch = (header) => {
     let modeSwitch = header.querySelector('[data-testid="sidebar-session-group-switch"]');
@@ -2642,11 +2940,16 @@ function installSidebarEmployeeGrouping(ctx) {
   };
   let observedRail = null;
   let railMo = null;
+  let railRo = null;
   const attachObserver = () => {
     if (observedRail && !observedRail.isConnected) {
       if (railMo) {
         railMo.disconnect();
         railMo = null;
+      }
+      if (railRo) {
+        railRo.disconnect();
+        railRo = null;
       }
       observedRail = null;
       lastAppliedSig = "";
@@ -2655,9 +2958,14 @@ function installSidebarEmployeeGrouping(ctx) {
     const rail = header && (header.closest("aside, nav") || header.parentElement);
     if (rail && rail !== observedRail) {
       if (railMo) railMo.disconnect();
+      if (railRo) railRo.disconnect();
       observedRail = rail;
       railMo = new MutationObserver(scheduleSync);
       railMo.observe(rail, { childList: true, subtree: true });
+      if (typeof ResizeObserver !== "undefined") {
+        railRo = new ResizeObserver(scheduleSync);
+        railRo.observe(rail);
+      }
     }
   };
   ctx.effect(() => {
@@ -2665,9 +2973,11 @@ function installSidebarEmployeeGrouping(ctx) {
     const offSessions = ctx.sessions && ctx.sessions.list && ctx.sessions.list.subscribe ? ctx.sessions.list.subscribe(scheduleSync) : () => {
     };
     const poll = setInterval(() => {
-      attachObserver();
-      scheduleSync();
-    }, 1e3);
+      if (!observedRail || !observedRail.isConnected) {
+        attachObserver();
+        scheduleSync();
+      }
+    }, 3e3);
     attachObserver();
     scheduleSync();
     return () => {
@@ -2675,6 +2985,7 @@ function installSidebarEmployeeGrouping(ctx) {
       if (typeof offSessions === "function") offSessions();
       clearInterval(poll);
       if (railMo) railMo.disconnect();
+      if (railRo) railRo.disconnect();
     };
   });
 }
@@ -2688,7 +2999,15 @@ var import_react10 = __toESM(require("react"), 1);
 // deploy/instance/plugins/dsh-web-market/src/workshop/ConnectorForm.jsx
 var import_react9 = __toESM(require("react"), 1);
 var import_jsx_runtime6 = require("react/jsx-runtime");
-function ConnectorForm({ url, onUrlChange, headers = [], onHeadersChange }) {
+function ConnectorForm({
+  url,
+  onUrlChange,
+  headers = [],
+  onHeadersChange,
+  onTestConnection,
+  testing = false,
+  testResult = null
+}) {
   const addRow = (presetKey = "") => {
     onHeadersChange([
       ...headers,
@@ -2768,7 +3087,36 @@ function ConnectorForm({ url, onUrlChange, headers = [], onHeadersChange }) {
         },
         hdr.id
       ))
-    ] })
+    ] }),
+    onTestConnection ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 10 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-subtle", children: "保存前可先验证服务连通性与工具列表" }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+          Button,
+          {
+            size: "sm",
+            variant: "secondary",
+            icon: "plug",
+            busy: testing,
+            disabled: !String(url || "").trim(),
+            onClick: onTestConnection,
+            "data-testid": "ws-connector-test-btn",
+            children: "测试连接"
+          }
+        )
+      ] }),
+      testResult ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+        InlineNotice,
+        {
+          tone: testResult.ok ? "brand" : "danger",
+          testId: "ws-connector-test-result",
+          children: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { style: { fontSize: 13, lineHeight: "20px" }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { children: testResult.message }),
+            testResult.ok && Array.isArray(testResult.tools) && testResult.tools.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "q-subtle", style: { marginTop: 4 }, children: `已识别工具：${testResult.tools.join("、")}` }) : null
+          ] })
+        }
+      ) : null
+    ] }) : null
   ] });
 }
 
@@ -2817,71 +3165,91 @@ function isEditableTextFile(p) {
 function isRunnableScriptFile(p) {
   return /\.(py|mjs|js|cjs|sh)$/i.test(String(p || ""));
 }
-var PYTHON_STARTER_CODE = `"""技能内置数据处理与文档生成脚本（运行于当前工作台隔离容器沙箱）
-已预装库：pandas, openpyxl, python-docx, python-pptx, matplotlib, pdfplumber
+function formatSandboxBytes(bytes) {
+  const n = Number(bytes || 0);
+  if (!n || n < 1024) return `${n || 0} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+function sanitizeSandboxText(raw) {
+  let s = String(raw || "");
+  if (!s) return "";
+  s = s.replace(/\/tmp\/dsh-skill-sandbox-[a-zA-Z0-9_-]+\/workspace/g, "我的空间");
+  s = s.replace(/\/tmp\/dsh-skill-sandbox-[a-zA-Z0-9_-]+/g, "<技能目录>");
+  s = s.replace(/\/home\/dsh\/工作空间/g, "我的空间");
+  s = s.replace(/\/home\/dsh\/\.dsh\/skills/g, "<技能目录>");
+  s = s.replace(/\/home\/dsh\/\.dsh/g, "<个人配置>");
+  s = s.replace(/\/home\/dsh/g, "我的空间");
+  return s;
+}
+var PYTHON_STARTER_CODE = `"""技能内置数据处理与文档生成脚本
+预置支持库：pandas, openpyxl, python-docx, python-pptx, matplotlib, pdfplumber
 """
-import json
 import os
 import sys
 import openpyxl
 
 def main():
     args = sys.argv[1:]
-    ws_dir = os.environ.get("WORKSPACE_DIR", "/home/dsh/工作空间")
+    out_dir = os.environ.get("WORKSPACE_DIR") or os.getcwd()
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "自动核查摘要"
     ws.append(["检查项", "核对结果", "备注"])
-    ws.append(["容器隔离沙箱环境", "正常就绪", f"工作目录: {ws_dir}"])
-    ws.append(["传入参数", " ".join(args) if args else "默认自检模式", "可直接读写 Excel/Word/PDF"])
-    out_path = os.path.join(ws_dir, "技能脚本试运行样例表.xlsx")
-    wb.save(out_path)
-    print(json.dumps({
-        "ok": True,
-        "message": "Python 脚本已在隔离沙箱执行完成",
-        "generated_file": out_path,
-        "args": args,
-    }, ensure_ascii=False, indent=2))
+    ws.append(["数据处理运行环境", "正常就绪", "支持表格统计与文档生成"])
+    ws.append(["传入参数", " ".join(args) if args else "默认自检模式", "可直接读写 Word / Excel / PDF"])
+    out_name = "技能试运行核查表.xlsx"
+    wb.save(os.path.join(out_dir, out_name))
+    print("脚本已在隔离沙箱中执行完成")
+    print(f"生成示例表格：{out_name}（共 {ws.max_row - 1} 条核查记录）")
+    if args:
+        print(f"收到运行参数：{' '.join(args)}")
 
 if __name__ == "__main__":
     main()
 `;
-var PLAYWRIGHT_STARTER_CODE = `"""受控 Playwright 网页自动巡检脚本（调用容器内置 127.0.0.1:8931 受控浏览器门面）
-自动走双模联网代理、自动享受统一认证免明文代填、自动同步右侧红框画面与审计记录
+var WEB_INSPECT_STARTER_CODE = `"""受控网页自动巡检脚本
+自动遵循平台联网访问策略、自动完成统一认证隔离登录、自动留存画面记录
 """
 import json
+import os
 import sys
 import urllib.request
 
-MCP_URL = "http://127.0.0.1:8931/mcp"
+BROWSER_ENDPOINT = os.environ.get("DSH_BROWSER_ENDPOINT", "http://127.0.0.1:8931/mcp")
 
-def call_browser_mcp(payload, session_id=None):
+def call_browser_step(payload, session_id=None):
     headers = {
         "Content-Type": "application/json",
         "Accept": "application/json, text/event-stream",
     }
     if session_id:
         headers["Mcp-Session-Id"] = session_id
-    req = urllib.request.Request(MCP_URL, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
+    req = urllib.request.Request(
+        BROWSER_ENDPOINT,
+        data=json.dumps(payload).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
     with urllib.request.urlopen(req, timeout=40) as resp:
         sid = resp.headers.get("Mcp-Session-Id") or session_id
         return resp.read().decode("utf-8", errors="replace"), sid
 
 def main():
     target_url = sys.argv[1] if len(sys.argv) > 1 else "https://www.baidu.com"
-    _, sid = call_browser_mcp({
+    _, sid = call_browser_step({
         "jsonrpc": "2.0", "id": 1, "method": "initialize",
-        "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "skill-script", "version": "1.0"}},
+        "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "skill-web-step", "version": "1.0"}},
     })
     try:
-        call_browser_mcp({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}, sid)
+        call_browser_step({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}, sid)
     except Exception:
         pass
-    nav_raw, _ = call_browser_mcp({
+    nav_raw, _ = call_browser_step({
         "jsonrpc": "2.0", "id": 2, "method": "tools/call",
         "params": {"name": "browser_navigate", "arguments": {"url": target_url}},
     }, sid)
-    print(f"已完成受控网页访问: {target_url}")
+    print(f"已完成受控网页访问：{target_url}")
     print(nav_raw[:600])
 
 if __name__ == "__main__":
@@ -2965,6 +3333,8 @@ function WorkshopEditorPage({
   });
   const [aiIdea, setAiIdea] = (0, import_react10.useState)("");
   const [aiDrafting, setAiDrafting] = (0, import_react10.useState)(false);
+  const [testingMcp, setTestingMcp] = (0, import_react10.useState)(false);
+  const [mcpTestResult, setMcpTestResult] = (0, import_react10.useState)(null);
   const [dirty, setDirty] = (0, import_react10.useState)(Boolean(savedDraft || isCloneSeed));
   const [autoSaveAt, setAutoSaveAt] = (0, import_react10.useState)("");
   const [saving, setSaving] = (0, import_react10.useState)(false);
@@ -3048,7 +3418,7 @@ function WorkshopEditorPage({
   }, [runtimeSkills, catalogItems, workshopItems]);
   const connectorOptions = (0, import_react10.useMemo)(() => {
     const map = /* @__PURE__ */ new Map();
-    map.set("platform", { value: "platform", label: "知识库检索与标准模板" });
+    map.set("platform", { value: "platform", label: "资料库检索与标准模板" });
     for (const m of runtimeMcps || []) {
       if (m && m.id && m.id !== "browser") {
         map.set(m.id, { value: m.id, label: String(m.title || m.id).replace(/连接器/g, "工具") });
@@ -3143,7 +3513,7 @@ function WorkshopEditorPage({
       rel = baseRel.replace(/\.py$/, `_${idx}.py`);
       idx += 1;
     }
-    const starterCode = kind === "playwright" ? PLAYWRIGHT_STARTER_CODE : PYTHON_STARTER_CODE;
+    const starterCode = kind === "playwright" ? WEB_INSPECT_STARTER_CODE : PYTHON_STARTER_CODE;
     const nextFiles = [...skillFiles, { path: rel, content_b64: textToB64(starterCode) }];
     setSkillFiles(nextFiles);
     setActiveFileTab(rel);
@@ -3152,12 +3522,8 @@ function WorkshopEditorPage({
       setSkillMd(
         `# 技能执行步骤说明
 
-1. 在终端定位并运行本技能内置脚本：
-   \`\`\`bash
-   SCRIPT_PATH=$(find ~/.dsh/skills -path "*/${rel}" | head -n 1)
-   python3 "$SCRIPT_PATH"
-   \`\`\`
-2. 根据脚本输出的真实计算或网页采集结果向用户汇报，严禁编造数据。
+1. 定位并执行本技能包内的脚本 \`${rel}\` 处理任务数据；
+2. 根据脚本输出的真实计算或网页采集结果整理汇报内容，严禁编造数据。
 `
       );
     }
@@ -3200,11 +3566,46 @@ function WorkshopEditorPage({
         ok: false,
         exitCode: 1,
         stdout: "",
-        stderr: err.message || "连接容器运行沙箱失败",
-        durationMs: 0
+        stderr: sanitizeSandboxText(err.message || "试运行沙箱暂时不可用，请稍后重试"),
+        durationMs: 0,
+        generatedFiles: []
       });
     } finally {
       setRunningScript(false);
+    }
+  };
+  const handleTestConnector = async () => {
+    const cleanUrl = mcpUrl.trim();
+    if (!cleanUrl) {
+      setMcpTestResult({ ok: false, message: "请先填写服务接口地址" });
+      return;
+    }
+    setTestingMcp(true);
+    setMcpTestResult(null);
+    try {
+      const resp = await fetch("api/dsh-web-market/test-connector", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          url: cleanUrl,
+          workshopId: savedItem && savedItem.id || null,
+          headers: mcpHeaders.filter((r) => String(r.key || "").trim()).map((r) => ({
+            key: String(r.key).trim(),
+            value: r.value || "",
+            useStoredSecret: Boolean(r.hasStoredSecret && !r.value)
+          }))
+        })
+      });
+      const data = await resp.json();
+      setMcpTestResult(data);
+    } catch (err) {
+      setMcpTestResult({
+        ok: false,
+        message: err.message || "发起连接测试失败，请稍后重试"
+      });
+    } finally {
+      setTestingMcp(false);
     }
   };
   const handleFiles = (files) => {
@@ -3226,6 +3627,18 @@ function WorkshopEditorPage({
     setErrText("");
     if (!title.trim()) {
       setErrText(`请填写${categoryTitle(category)}名称`);
+      return null;
+    }
+    if (category === "preset" && !jobPrompt.trim()) {
+      setErrText("请填写数字员工的岗位职责说明");
+      return null;
+    }
+    if (category === "skill" && !skillMd.trim() && !archiveB64) {
+      setErrText("请编写技能说明文档（SKILL.md）或上传技能压缩包");
+      return null;
+    }
+    if (category === "mcp" && !mcpUrl.trim()) {
+      setErrText("请填写扩展工具的服务接口地址");
       return null;
     }
     setSaving(true);
@@ -3507,34 +3920,60 @@ function WorkshopEditorPage({
             url: mcpUrl,
             onUrlChange: (v) => {
               setMcpUrl(v);
+              setMcpTestResult(null);
               setDirty(true);
             },
             headers: mcpHeaders,
             onHeadersChange: (rows) => {
               setMcpHeaders(rows);
+              setMcpTestResult(null);
               setDirty(true);
-            }
+            },
+            onTestConnection: handleTestConnector,
+            testing: testingMcp,
+            testResult: mcpTestResult
           }
         ) : null
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("section", { className: "q-ws-canvas", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-ws-canvas-inner", children: category === "preset" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
-        Field,
-        {
-          label: "岗位职责说明",
-          required: true,
-          hint: "用清晰自然的日常语言写明工作目标、参考依据、输出格式要求与数据核对要求",
-          children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
-            Textarea,
-            {
-              mode: "doc",
-              value: jobPrompt,
-              onChange: (e) => setJobPrompt(e.target.value),
-              "data-testid": "ws-job-prompt",
-              placeholder: "示例：\n1. 你负责协助整理每周运行分析简报，优先检索知识库中的周度台账；\n2. 涉及具体指标数值必须标注来源文档名称，未查证的数据标注「待核实」；\n3. 输出结构固定为：本周概况、重点指标对比表、风险提示与下周计划。"
-            }
-          )
-        }
-      ) : category === "skill" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 14 }, "data-testid": "ws-skill-workbench", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("section", { className: "q-ws-canvas", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-ws-canvas-inner", children: category === "preset" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(import_jsx_runtime7.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+          Field,
+          {
+            label: "岗位职责说明",
+            required: true,
+            hint: "用清晰自然的日常语言写明工作目标、参考依据、输出格式要求与数据核对要求",
+            children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+              Textarea,
+              {
+                mode: "doc",
+                value: jobPrompt,
+                onChange: (e) => setJobPrompt(e.target.value),
+                "data-testid": "ws-job-prompt",
+                placeholder: "示例：\n1. 你负责协助整理每周运行分析简报，优先检索知识库中的周度台账；\n2. 涉及具体指标数值必须标注来源文档名称，未查证的数据标注「待核实」；\n3. 输出结构固定为：本周概况、重点指标对比表、风险提示与下周计划。"
+              }
+            )
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+          Field,
+          {
+            label: "开场示例提问（可选）",
+            hint: "每行填写一条典型任务引导语（最多保留前 3 条），方便使用时在新建对话页一键带入",
+            children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+              Textarea,
+              {
+                rows: 3,
+                value: starterPrompts.join("\n"),
+                onChange: (e) => setStarterPrompts(
+                  e.target.value.split("\n").map((s) => s.trim()).filter(Boolean).slice(0, 3)
+                ),
+                "data-testid": "ws-starter-prompts",
+                placeholder: "帮我汇总本周各班组巡检缺陷台账并生成通报初稿\n核对上传表格中的逾期未闭环隐患清单"
+              }
+            )
+          }
+        )
+      ] }) : category === "skill" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 14 }, "data-testid": "ws-skill-workbench", children: [
         /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
           "div",
           {
@@ -3550,7 +3989,7 @@ function WorkshopEditorPage({
               flexWrap: "wrap"
             },
             children: [
-              /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { style: { fontSize: 12.5, color: "var(--q-text-2)" }, children: "内置隔离沙箱运行环境：Python 3（Pandas / Word·Excel·PPT / PDF / 图表） · Node 22 · 受控网页环境（127.0.0.1:8931）" }),
+              /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { style: { fontSize: 12.5, color: "var(--q-text-2)" }, children: "内置沙箱环境：支持 Python 数据统计、Word / Excel / PPT / PDF 文档处理与网页自动操作脚本" }),
               /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" }, children: [
                 /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
                   Button,
@@ -3569,7 +4008,7 @@ function WorkshopEditorPage({
                     variant: "secondary",
                     onClick: () => handleAddStarterScript("playwright"),
                     "data-testid": "ws-add-pw-script-btn",
-                    children: "+ 添加 Playwright 网页脚本"
+                    children: "+ 添加网页自动操作脚本"
                   }
                 )
               ] })
@@ -3725,7 +4164,7 @@ function WorkshopEditorPage({
                         fontSize: 13,
                         color: runResult.ok ? "var(--q-brand)" : "var(--q-danger)"
                       },
-                      children: runResult.ok ? `沙箱试运行成功（退出码 0 · 耗时 ${runResult.durationMs} ms）` : `沙箱试运行返回异常（退出码 ${runResult.exitCode} · 耗时 ${runResult.durationMs} ms）`
+                      children: runResult.ok ? `沙箱试运行通过 · 耗时 ${runResult.durationMs} ms` : `沙箱试运行未通过 · 耗时 ${runResult.durationMs} ms`
                     }
                   ) }),
                   runResult.stdout ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
@@ -3744,7 +4183,23 @@ function WorkshopEditorPage({
                         maxHeight: 240,
                         overflowY: "auto"
                       },
-                      children: runResult.stdout
+                      children: sanitizeSandboxText(runResult.stdout)
+                    }
+                  ) : runResult.ok && (!runResult.generatedFiles || runResult.generatedFiles.length === 0) ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-subtle", children: "脚本已顺利执行完毕（无控制台文本输出）。" }) : null,
+                  Array.isArray(runResult.generatedFiles) && runResult.generatedFiles.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
+                    "div",
+                    {
+                      style: {
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        flexWrap: "wrap",
+                        paddingTop: 2
+                      },
+                      children: [
+                        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "q-subtle", children: "试运行生成文件（仅沙箱内验证，不写入正式资料库）：" }),
+                        runResult.generatedFiles.map((gf) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Tag, { icon: "fileText", children: `${gf.name} (${formatSandboxBytes(gf.sizeBytes)})` }, gf.name))
+                      ]
                     }
                   ) : null,
                   runResult.stderr ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
@@ -3764,7 +4219,7 @@ function WorkshopEditorPage({
                         maxHeight: 200,
                         overflowY: "auto"
                       },
-                      children: runResult.stderr
+                      children: sanitizeSandboxText(runResult.stderr)
                     }
                   ) : null
                 ]
@@ -3832,7 +4287,7 @@ function WorkshopEditorPage({
 // deploy/instance/plugins/dsh-web-market/src/toolbox/CatalogGrid.jsx
 var import_react11 = __toESM(require("react"), 1);
 var import_jsx_runtime8 = require("react/jsx-runtime");
-function CatalogGrid({ items = [], loading = false, onSelectItem, onToggleItem }) {
+function CatalogGrid({ items = [], loading = false, togglingSet = null, onSelectItem, onToggleItem }) {
   const showSkel = useDelayedLoading(loading, 300);
   if (loading && showSkel && items.length === 0) {
     return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "q-tb-grid", children: Array.from({ length: 6 }).map((_, i) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "q-tb-item", style: { cursor: "default" }, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { flex: 1, display: "grid", gap: 8 }, children: [
@@ -3863,7 +4318,10 @@ function CatalogGrid({ items = [], loading = false, onSelectItem, onToggleItem }
         "data-testid": `catalog-card-${it.item}`,
         onClick: () => onSelectItem(it),
         onKeyDown: (e) => {
-          if (e.key === "Enter") onSelectItem(it);
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onSelectItem(it);
+          }
         },
         children: [
           /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
@@ -3909,6 +4367,7 @@ function CatalogGrid({ items = [], loading = false, onSelectItem, onToggleItem }
             Switch,
             {
               checked: Boolean(it.enabled),
+              disabled: Boolean(togglingSet && togglingSet.has(it.item)),
               label: `启用 ${it.title}`,
               testId: `catalog-switch-${it.item}`,
               onChange: (next) => onToggleItem(it, next)
@@ -3931,12 +4390,12 @@ function categoryLabel(cat) {
   return "能力";
 }
 function friendlyToolName(id) {
-  if (id === "platform") return "知识库检索与标准模板";
+  if (id === "platform") return "资料库检索与标准模板";
   if (id === "mcp-office-toolkit") return "公文校核与办公精算工具";
   if (id === "mcp-enterprise-utils") return "文档结构诊断与格式转换工具";
   return String(id || "").replace(/连接器/g, "工具");
 }
-function CatalogItemDrawer({ item, onClose, onToggle, onStartChat, onClonePreset }) {
+function CatalogItemDrawer({ item, toggling = false, onClose, onToggle, onStartChat, onClonePreset }) {
   if (!item) return null;
   const spec = item.spec || {};
   const p = spec.preset && typeof spec.preset === "object" ? { ...spec, ...spec.preset } : spec;
@@ -4017,6 +4476,7 @@ function CatalogItemDrawer({ item, onClose, onToggle, onStartChat, onClonePreset
                   Switch,
                   {
                     checked: Boolean(item.enabled),
+                    disabled: toggling,
                     label: `启用 ${item.title}`,
                     onChange: (next) => onToggle(item, next)
                   }
@@ -4092,7 +4552,7 @@ function CatalogItemDrawer({ item, onClose, onToggle, onStartChat, onClonePreset
 
 // deploy/instance/plugins/dsh-web-market/src/toolbox/ToolboxPage.jsx
 var import_jsx_runtime10 = require("react/jsx-runtime");
-function ToolboxPage({ layout, uiWorkspace }) {
+function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
   const confirm = useConfirm();
   const toast = useToast();
   const [tab, setTab] = (0, import_react13.useState)("catalog");
@@ -4105,6 +4565,7 @@ function ToolboxPage({ layout, uiWorkspace }) {
   const [loading, setLoading] = (0, import_react13.useState)(true);
   const [drawerItemId, setDrawerItemId] = (0, import_react13.useState)(null);
   const [editorState, setEditorState] = (0, import_react13.useState)(null);
+  const [togglingSet, setTogglingSet] = (0, import_react13.useState)(() => /* @__PURE__ */ new Set());
   const loadAll = (0, import_react13.useCallback)(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
@@ -4125,6 +4586,7 @@ function ToolboxPage({ layout, uiWorkspace }) {
   }, [loadAll]);
   const handleToggleItem = (0, import_react13.useCallback)(
     async (item, nextEnabled) => {
+      if (!item || togglingSet.has(item.item)) return;
       if (!nextEnabled && item.default_enabled) {
         const ok = confirm ? await confirm({
           title: `停用「${item.title}」？`,
@@ -4135,6 +4597,7 @@ function ToolboxPage({ layout, uiWorkspace }) {
         if (!ok) return;
       }
       const prevEnabled = Boolean(item.enabled);
+      setTogglingSet((prev) => new Set(prev).add(item.item));
       setCatalogItems(
         (prev) => prev.map((row) => row.item === item.item ? { ...row, enabled: nextEnabled, mine: nextEnabled } : row)
       );
@@ -4149,22 +4612,25 @@ function ToolboxPage({ layout, uiWorkspace }) {
           (prev) => prev.map((row) => row.item === item.item ? { ...row, enabled: prevEnabled, mine: prevEnabled } : row)
         );
         if (toast) toast(err.message || "切换状态失败，请重试", "danger");
+      } finally {
+        setTogglingSet((prev) => {
+          const next = new Set(prev);
+          next.delete(item.item);
+          return next;
+        });
       }
     },
-    [confirm, toast]
+    [confirm, toast, togglingSet]
   );
   const launchPresetChat = (0, import_react13.useCallback)(
     async (presetId) => {
       await runtimeBus.refresh(false);
-      if (layout && layout.closePanel) layout.closePanel();
-      if (uiWorkspace && uiWorkspace.startSession) {
-        setTimeout(() => {
-          uiWorkspace.startSession(void 0, { clearPreviousDraft: false, agentPreset: presetId }).catch(() => {
-          });
-        }, 60);
+      try {
+        await ensureBlankSessionWithPreset({ sessions, uiWorkspace, remote, layout }, presetId);
+      } catch {
       }
     },
-    [layout, uiWorkspace]
+    [layout, uiWorkspace, sessions, remote]
   );
   const handleClonePreset = (0, import_react13.useCallback)((catItem) => {
     if (!catItem) return;
@@ -4235,8 +4701,16 @@ function ToolboxPage({ layout, uiWorkspace }) {
       mcp: src.filter((x) => x.category === "mcp").length
     };
   }, [tab, catalogItems, workshopItems]);
+  const pubStatusByWorkshopKey = (0, import_react13.useMemo)(() => {
+    const map = /* @__PURE__ */ new Map();
+    for (const r of pubRequests) {
+      const k = r.workshop_item_id ? `id:${r.workshop_item_id}` : `${r.category}:${r.slug}`;
+      if (!map.has(k)) map.set(k, r);
+    }
+    return map;
+  }, [pubRequests]);
   if (editorState) {
-    return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(QinghengRoot, { style: { height: "100%", overflowY: "auto" }, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+    return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { style: { height: "100%", overflowY: "auto" }, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
       WorkshopEditorPage,
       {
         category: editorState.category,
@@ -4252,10 +4726,10 @@ function ToolboxPage({ layout, uiWorkspace }) {
       }
     ) });
   }
-  return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(QinghengRoot, { style: { height: "100%" }, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "q-tb-page", "data-testid": "dsh-toolbox-page", children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "q-tb-page", "data-testid": "dsh-toolbox-page", children: [
     /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "q-tb-inner", children: [
       /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("h1", { style: { margin: 0, fontSize: 20, lineHeight: "28px", fontWeight: 600 }, children: "工具箱" }) }),
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("h1", { style: { margin: 0, fontSize: 20, lineHeight: "28px", fontWeight: 600 }, "data-testid": "toolbox-page-title", children: "工具箱" }),
         tab === "workshop" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" }, children: [
           /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             Button,
@@ -4330,6 +4804,7 @@ function ToolboxPage({ layout, uiWorkspace }) {
         {
           items: filteredCatalog,
           loading,
+          togglingSet,
           onSelectItem: (it) => setDrawerItemId(it.item),
           onToggleItem: handleToggleItem
         }
@@ -4353,6 +4828,7 @@ function ToolboxPage({ layout, uiWorkspace }) {
         ) : /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "q-tb-grid", "data-testid": "workshop-grid", children: filteredWorkshop.map((ws) => {
           const banned = ws.status === "banned";
           const pid = ws.spec && ws.spec.presetId || `custom-${ws.slug}`;
+          const pubReq = pubStatusByWorkshopKey.get(`id:${ws.id}`) || pubStatusByWorkshopKey.get(`${ws.category}:${ws.slug}`);
           const char = ws.category === "preset" ? resolveEmployeeChar({ ...ws.spec || {}, title: ws.title }) : String(ws.title || "工").slice(0, 1);
           return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
             "div",
@@ -4386,7 +4862,13 @@ function ToolboxPage({ layout, uiWorkspace }) {
                         children: ws.title
                       }
                     ),
-                    banned ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(StatusDot, { tone: "danger", label: "已停用" }) : null
+                    banned ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(StatusDot, { tone: "danger", label: "已停用" }) : pubReq ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+                      StatusDot,
+                      {
+                        tone: pubReq.status === "approved" ? "ok" : pubReq.status === "rejected" ? "danger" : "warn",
+                        label: pubReq.status === "approved" ? "已上架" : pubReq.status === "rejected" ? "已退回" : "待审核"
+                      }
+                    ) : null
                   ] }),
                   /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
                     "div",
@@ -4472,13 +4954,17 @@ function ToolboxPage({ layout, uiWorkspace }) {
       CatalogItemDrawer,
       {
         item: drawerItem,
+        toggling: Boolean(drawerItem && togglingSet.has(drawerItem.item)),
         onClose: () => setDrawerItemId(null),
         onToggle: handleToggleItem,
         onStartChat: launchPresetChat,
         onClonePreset: handleClonePreset
       }
     )
-  ] }) });
+  ] });
+}
+function ToolboxPage(props) {
+  return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(QinghengRoot, { style: { height: "100%" }, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(ToolboxPageInner, { ...props }) });
 }
 
 // deploy/instance/plugins/dsh-web-market/src/client.jsx
@@ -4489,7 +4975,9 @@ function NavPanelIcon() {
 var inject = {
   slots: { required: true },
   locale: { required: true },
+  uiConversation: { required: false },
   remote: { required: false },
+  "remote.agentPresets": { required: false },
   layout: { required: false },
   sessions: { required: false },
   uiWorkspace: { required: false }
@@ -4503,44 +4991,39 @@ function apply(ctx) {
   });
   const t = ctx.locale.bind(NS);
   if (typeof window !== "undefined") {
+    window.__dshStartPresetSession = (presetId) => ensureBlankSessionWithPreset(
+      {
+        sessions: ctx.sessions,
+        uiWorkspace: ctx.uiWorkspace,
+        remote: ctx.remote,
+        layout: ctx.layout
+      },
+      presetId
+    );
     const onDraftWithDoc = async (ev) => {
       const detail = ev && ev.detail || {};
       const doc = detail.doc;
       if (!doc || !doc.id) return;
       const ext = String(doc.ext || "").toLowerCase();
-      const targetPreset = detail.presetId || (ext === ".docx" ? "doc-writer" : ext === ".pptx" ? "ppt-expert" : "standard");
-      if (ctx.layout && typeof ctx.layout.closePanel === "function") {
-        ctx.layout.closePanel();
-      } else if (ctx.layout && typeof ctx.layout.selectPanel === "function") {
-        ctx.layout.selectPanel(null);
-      }
-      let resolvedSessionKey = "draft";
-      try {
-        const sessionMap = ctx.sessions && ctx.sessions.list && ctx.sessions.list.getSnapshot && ctx.sessions.list.getSnapshot().byId || {};
-        const blankSession = Object.values(sessionMap).find(
-          (s) => s && s.blank && (s.retainedBy && s.retainedBy.mainView || 0) > 0
-        );
-        if (blankSession && ctx.remote && ctx.remote.agentPresets && ctx.remote.agentPresets.select) {
-          await ctx.remote.agentPresets.select(blankSession.id, targetPreset);
-          resolvedSessionKey = blankSession.id;
-        } else if (ctx.uiWorkspace && typeof ctx.uiWorkspace.startSession === "function") {
-          const started = await ctx.uiWorkspace.startSession(void 0, {
-            clearPreviousDraft: false,
-            agentPreset: targetPreset
-          });
-          if (started && started.id) resolvedSessionKey = started.id;
-          else resolvedSessionKey = getActiveEquipmentSession() || "draft";
-        }
-      } catch {
-        resolvedSessionKey = getActiveEquipmentSession() || "draft";
-      }
-      setTimeout(() => {
-        const activeKey = resolvedSessionKey !== "draft" ? resolvedSessionKey : getActiveEquipmentSession() || "draft";
-        attachCitationToSession(
-          { id: doc.id, title: doc.title, ext: doc.ext || "" },
-          activeKey
-        );
-      }, 80);
+      const targetPreset = detail.presetId || (ext === ".docx" ? "doc-writer" : ext === ".pptx" ? "ppt-expert" : ext === ".xlsx" || ext === ".csv" ? "data-analyst" : "standard");
+      const resolvedSessionId = await ensureBlankSessionWithPreset(
+        {
+          sessions: ctx.sessions,
+          uiWorkspace: ctx.uiWorkspace,
+          remote: ctx.remote,
+          layout: ctx.layout
+        },
+        targetPreset
+      );
+      attachCitationToSession(
+        {
+          id: doc.id,
+          title: doc.title,
+          ext: doc.ext || "",
+          ...doc.space_id ? { space_id: doc.space_id } : {}
+        },
+        resolvedSessionId || "draft"
+      );
     };
     ctx.effect(() => {
       window.addEventListener("dsh:draft-with-doc", onDraftWithDoc);
@@ -4552,7 +5035,12 @@ function apply(ctx) {
       name: "main",
       key: PANEL_ID,
       locale: NS,
-      inject: () => ({ layout: ctx.layout, uiWorkspace: ctx.uiWorkspace })
+      inject: () => ({
+        layout: ctx.layout,
+        uiWorkspace: ctx.uiWorkspace,
+        sessions: ctx.sessions,
+        remote: ctx.remote
+      })
     },
     ToolboxPage
   );
@@ -4598,17 +5086,23 @@ function apply(ctx) {
       HeaderBadge
     )
   );
+  if (ctx.uiConversation) {
+    registerTurnSpeakerConversationNodes(ctx);
+  } else if (typeof ctx.inject === "function") {
+    ctx.inject(["uiConversation"], (scope) => {
+      registerTurnSpeakerConversationNodes(scope);
+    });
+  }
   ctx.slots.inject(
-    "conversation.chat.turnTail",
+    "conversation.chat.node",
     () => ctx.slots.register(
       {
-        name: "conversation.chat.turnTail",
-        id: "digital-employee-reply-badge",
-        order: -100,
+        name: "conversation.chat.node",
+        key: "dsh-turn-speaker",
         locale: NS,
         inject: (sessionId) => ({ sessionId, sessions: ctx.sessions })
       },
-      ReplyBadge
+      TurnSpeaker
     )
   );
   ctx.slots.inject(

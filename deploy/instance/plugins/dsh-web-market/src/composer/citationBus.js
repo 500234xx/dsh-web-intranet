@@ -84,6 +84,7 @@ export function attachCitationToSession(docMeta, explicitSessionKey) {
       id: docMeta.id,
       title: docMeta.title || docMeta.id,
       ext: docMeta.ext || '',
+      ...(docMeta.space_id ? { space_id: docMeta.space_id } : {}),
     });
     syncEquipmentToHost(key, cur);
   }

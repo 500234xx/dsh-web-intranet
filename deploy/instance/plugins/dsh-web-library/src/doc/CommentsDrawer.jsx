@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Button, Drawer, EmptyState, Field, StatusDot, Tabs, Textarea, fmtTime } from '@dsh-web/ui';
-import { formatBytes } from '../libraryStyles.js';
+import { formatBytes, formatEditorLabel } from '../libraryStyles.js';
 
 export function CommentsDrawer({
   open,
@@ -136,6 +136,8 @@ export function CommentsDrawer({
               </div>
             )}
           </>
+        ) : versions.length === 0 ? (
+          <EmptyState icon="history" title="暂无历史版本" desc="保存或在线协同修订后将自动生成版本快照。" />
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column' }}>
             {versions.map((v) => (
@@ -155,7 +157,7 @@ export function CommentsDrawer({
                     {`v${v.version_no} · ${v.note || '保存记录'}`}
                   </div>
                   <div className="q-subtle">
-                    {`${v.editor || 'system'} · ${fmtTime(v.created_at)} · ${formatBytes(v.size_bytes)}`}
+                    {`${formatEditorLabel(v.editor)} · ${fmtTime(v.created_at)} · ${formatBytes(v.size_bytes)}`}
                   </div>
                 </div>
                 {doc.can_edit && v.version_no !== doc.version_no ? (

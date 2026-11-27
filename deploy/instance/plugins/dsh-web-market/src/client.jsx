@@ -1,13 +1,14 @@
 import React from 'react';
 import { Icon, ensureQinghengStyles } from '@dsh-web/ui';
 import { EquipmentBar } from './composer/EquipmentBar.jsx';
-import { attachCitationToSession, getActiveEquipmentSession } from './composer/citationBus.js';
+import { attachCitationToSession } from './composer/citationBus.js';
 import { NS, PANEL_ID } from './defaults.js';
 import { HeroPresetGrid } from './hero/HeroPresetGrid.jsx';
 import { ensureMarketStyles } from './marketStyles.js';
 import { runtimeBus } from './runtimeBus.js';
 import { HeaderBadge } from './session/HeaderBadge.jsx';
-import { ReplyBadge } from './session/ReplyBadge.jsx';
+import { TurnSpeaker, registerTurnSpeakerConversationNodes } from './session/TurnSpeaker.jsx';
+import { ensureBlankSessionWithPreset } from './session/startPresetSession.js';
 import { installSidebarEmployeeGrouping } from './sidebar/GroupedSessions.jsx';
 import { ToolboxPage } from './toolbox/ToolboxPage.jsx';
 
@@ -22,7 +23,9 @@ function NavPanelIcon() {
 export const inject = {
   slots: { required: true },
   locale: { required: true },
+  uiConversation: { required: false },
   remote: { required: false },
+  'remote.agentPresets': { required: false },
   layout: { required: false },
   sessions: { required: false },
   uiWorkspace: { required: false },
@@ -40,6 +43,17 @@ export function apply(ctx) {
 
   // 监听来自资料库「用它起草」的自定义跨插件事件：切换回对话、选定对应数字员工并自动附着母版引用
   if (typeof window !== 'undefined') {
+    window.__dshStartPresetSession = (presetId) =>
+      ensureBlankSessionWithPreset(
+        {
+          sessions: ctx.sessions,
+          uiWorkspace: ctx.uiWorkspace,
+          remote: ctx.remote,
+          layout: ctx.layout,
+        },
+        presetId,
+      );
+
     const onDraftWithDoc = async (ev) => {
       const detail = (ev && ev.detail) || {};
       const doc = detail.doc;
@@ -48,49 +62,33 @@ export function apply(ctx) {
       const ext = String(doc.ext || '').toLowerCase();
       const targetPreset =
         detail.presetId ||
-        (ext === '.docx' ? 'doc-writer' : ext === '.pptx' ? 'ppt-expert' : 'standard');
+        (ext === '.docx'
+          ? 'doc-writer'
+          : ext === '.pptx'
+            ? 'ppt-expert'
+            : ext === '.xlsx' || ext === '.csv'
+              ? 'data-analyst'
+              : 'standard');
 
-      if (ctx.layout && typeof ctx.layout.closePanel === 'function') {
-        ctx.layout.closePanel();
-      } else if (ctx.layout && typeof ctx.layout.selectPanel === 'function') {
-        ctx.layout.selectPanel(null);
-      }
+      const resolvedSessionId = await ensureBlankSessionWithPreset(
+        {
+          sessions: ctx.sessions,
+          uiWorkspace: ctx.uiWorkspace,
+          remote: ctx.remote,
+          layout: ctx.layout,
+        },
+        targetPreset,
+      );
 
-      let resolvedSessionKey = 'draft';
-      try {
-        const sessionMap =
-          (ctx.sessions &&
-            ctx.sessions.list &&
-            ctx.sessions.list.getSnapshot &&
-            ctx.sessions.list.getSnapshot().byId) ||
-          {};
-        const blankSession = Object.values(sessionMap).find(
-          (s) => s && s.blank && ((s.retainedBy && s.retainedBy.mainView) || 0) > 0,
-        );
-
-        if (blankSession && ctx.remote && ctx.remote.agentPresets && ctx.remote.agentPresets.select) {
-          await ctx.remote.agentPresets.select(blankSession.id, targetPreset);
-          resolvedSessionKey = blankSession.id;
-        } else if (ctx.uiWorkspace && typeof ctx.uiWorkspace.startSession === 'function') {
-          const started = await ctx.uiWorkspace.startSession(undefined, {
-            clearPreviousDraft: false,
-            agentPreset: targetPreset,
-          });
-          if (started && started.id) resolvedSessionKey = started.id;
-          else resolvedSessionKey = getActiveEquipmentSession() || 'draft';
-        }
-      } catch {
-        resolvedSessionKey = getActiveEquipmentSession() || 'draft';
-      }
-
-      setTimeout(() => {
-        const activeKey =
-          resolvedSessionKey !== 'draft' ? resolvedSessionKey : getActiveEquipmentSession() || 'draft';
-        attachCitationToSession(
-          { id: doc.id, title: doc.title, ext: doc.ext || '' },
-          activeKey,
-        );
-      }, 80);
+      attachCitationToSession(
+        {
+          id: doc.id,
+          title: doc.title,
+          ext: doc.ext || '',
+          ...(doc.space_id ? { space_id: doc.space_id } : {}),
+        },
+        resolvedSessionId || 'draft',
+      );
     };
 
     ctx.effect(() => {
@@ -104,7 +102,12 @@ export function apply(ctx) {
       name: 'main',
       key: PANEL_ID,
       locale: NS,
-      inject: () => ({ layout: ctx.layout, uiWorkspace: ctx.uiWorkspace }),
+      inject: () => ({
+        layout: ctx.layout,
+        uiWorkspace: ctx.uiWorkspace,
+        sessions: ctx.sessions,
+        remote: ctx.remote,
+      }),
     },
     ToolboxPage,
   );
@@ -151,16 +154,23 @@ export function apply(ctx) {
     ),
   );
 
-  ctx.slots.inject('conversation.chat.turnTail', () =>
+  if (ctx.uiConversation) {
+    registerTurnSpeakerConversationNodes(ctx);
+  } else if (typeof ctx.inject === 'function') {
+    ctx.inject(['uiConversation'], (scope) => {
+      registerTurnSpeakerConversationNodes(scope);
+    });
+  }
+
+  ctx.slots.inject('conversation.chat.node', () =>
     ctx.slots.register(
       {
-        name: 'conversation.chat.turnTail',
-        id: 'digital-employee-reply-badge',
-        order: -100,
+        name: 'conversation.chat.node',
+        key: 'dsh-turn-speaker',
         locale: NS,
         inject: (sessionId) => ({ sessionId, sessions: ctx.sessions }),
       },
-      ReplyBadge,
+      TurnSpeaker,
     ),
   );
 

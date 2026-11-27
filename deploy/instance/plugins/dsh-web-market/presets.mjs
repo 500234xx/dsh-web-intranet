@@ -58,14 +58,17 @@ function buildEmployeePromptPrefix(meta) {
   if (meta.systemPrompt) {
     lines.push(String(meta.systemPrompt).trim())
   }
+  lines.push(
+    `【响应与空间纪律】：面对日常提问、单次拟稿、咨询分析或寒暄测试，请直接切入业务主题高效作答，严禁无故预先读取工作区 README.md、扫描目录或查看「示例项目」；仅在生成落盘文件（如 .docx/.xlsx/.pptx/.md）或用户明确要求整理项目材料时，才按月度项目目录静默归档。向用户说明文档保存位置时统一表述为「资料库 → 我的空间」，严禁在回复中输出 /home/dsh 等底层容器路径。`,
+  )
   if (Array.isArray(meta.skills) && meta.skills.length > 0) {
     lines.push(
-      `【已挂载专属技能】：${meta.skills.join('、')}。执行任务时请优先读取并严格遵循对应技能（SKILL.md）的步骤规范。`,
+      `【已挂载专属技能】：${meta.skills.join('、')}。当任务确需调用对应专业文件产出能力时，按需读取并遵循对应技能（SKILL.md）规范；普通纯文本问答无需预先读取技能脚本。`,
     )
   }
   if (Array.isArray(meta.mcps) && meta.mcps.length > 0) {
     lines.push(
-      `【已绑定受控连接器】：${meta.mcps.join('、')}。需要检索资料库或读取「公文与 PPT 母版库」时，请直接调用 platform 工具（library_search_chunks / library_read_document / library_list_templates）。`,
+      `【已绑定受控连接器】：${meta.mcps.join('、')}。当用户要求检索资料库或选用「模板中心」标准模板时，直接调用 platform 工具（library_search_chunks / library_read_document / library_list_templates）。`,
     )
   }
   if (meta.playwright) {

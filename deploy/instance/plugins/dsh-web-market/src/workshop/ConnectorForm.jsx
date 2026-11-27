@@ -1,7 +1,15 @@
 import React from 'react';
-import { Button, Field, IconButton, Input } from '@dsh-web/ui';
+import { Button, Field, IconButton, InlineNotice, Input } from '@dsh-web/ui';
 
-export function ConnectorForm({ url, onUrlChange, headers = [], onHeadersChange }) {
+export function ConnectorForm({
+  url,
+  onUrlChange,
+  headers = [],
+  onHeadersChange,
+  onTestConnection,
+  testing = false,
+  testResult = null,
+}) {
   const addRow = (presetKey = '') => {
     onHeadersChange([
       ...headers,
@@ -86,6 +94,40 @@ export function ConnectorForm({ url, onUrlChange, headers = [], onHeadersChange 
           ))
         )}
       </div>
+
+      {onTestConnection ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <span className="q-subtle">保存前可先验证服务连通性与工具列表</span>
+            <Button
+              size="sm"
+              variant="secondary"
+              icon="plug"
+              busy={testing}
+              disabled={!String(url || '').trim()}
+              onClick={onTestConnection}
+              data-testid="ws-connector-test-btn"
+            >
+              测试连接
+            </Button>
+          </div>
+          {testResult ? (
+            <InlineNotice
+              tone={testResult.ok ? 'brand' : 'danger'}
+              testId="ws-connector-test-result"
+            >
+              <div style={{ fontSize: 13, lineHeight: '20px' }}>
+                <div>{testResult.message}</div>
+                {testResult.ok && Array.isArray(testResult.tools) && testResult.tools.length > 0 ? (
+                  <div className="q-subtle" style={{ marginTop: 4 }}>
+                    {`已识别工具：${testResult.tools.join('、')}`}
+                  </div>
+                ) : null}
+              </div>
+            </InlineNotice>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }

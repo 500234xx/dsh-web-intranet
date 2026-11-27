@@ -5,6 +5,7 @@ import { renderKnowledge } from './panels/knowledge.js';
 import { renderGovernance } from './panels/governance.js';
 
 export const BASE = location.pathname.startsWith('/services/platform') ? '/services/platform' : '';
+export const currentUser = { username: '', display_name: '' };
 
 export function esc(val) {
   return String(val ?? '')
@@ -128,21 +129,21 @@ const ACTION_MAP = {
   publish_request_reject: '退回能力上架申请',
   workshop_ban: '巡检封禁自建能力',
   workshop_unban: '解除自建能力封禁',
-  library_write: '新建或保存知识库文档',
-  library_create: '新建知识库文档',
-  library_doc_create: '新建知识库文档',
-  library_update: '更新知识库文档',
-  library_doc_update: '保存知识库文档',
-  library_delete: '删除知识库文档',
-  library_doc_delete: '删除知识库文档',
+  library_write: '新建或保存资料库文档',
+  library_create: '新建资料库文档',
+  library_doc_create: '新建资料库文档',
+  library_update: '更新资料库文档',
+  library_doc_update: '保存资料库文档',
+  library_delete: '删除资料库文档',
+  library_doc_delete: '删除资料库文档',
   library_doc_copy: '复制标准模板副本',
   library_doc_rollback: '回滚文档历史版本',
   library_comment_create: '发表文档批注评论',
   library_space_create: '创建团队知识库',
-  library_member_change: '变更知识库协作者',
-  library_space_member: '变更知识库协作者',
-  library_search: '检索知识库内容',
-  library_read: '读取知识库文档',
+  library_member_change: '变更资料库协作者',
+  library_space_member: '变更资料库协作者',
+  library_search: '检索资料库内容',
+  library_read: '读取资料库文档',
   library_list_templates: '读取公共标准模板',
   library_ai_polish: '调用文档智能润色',
   onlyoffice_open: '打开在线协同编辑',
@@ -161,7 +162,7 @@ export function actionLabel(code) {
   const key = String(code || '').trim();
   if (!key) return '系统记录';
   if (ACTION_MAP[key]) return ACTION_MAP[key];
-  if (key.startsWith('library_') || key.startsWith('onlyoffice_')) return '知识库与协同编辑';
+  if (key.startsWith('library_') || key.startsWith('onlyoffice_')) return '资料库与协同编辑';
   if (key.startsWith('egress_')) return '联网访问策略变更';
   if (key.startsWith('vault_')) return '托管凭据安全事件';
   if (key.startsWith('browser_')) return '网页自动操作';
@@ -180,8 +181,8 @@ export const ACTION_FILTER_OPTIONS = [
   { value: 'user_input', label: '发起对话提问' },
   { value: 'command', label: '执行工作区命令' },
   { value: 'browser_url', label: '访问目标网页' },
-  { value: 'library_search', label: '检索知识库内容' },
-  { value: 'library_write', label: '新建或保存知识库文档' },
+  { value: 'library_search', label: '检索资料库内容' },
+  { value: 'library_write', label: '新建或保存资料库文档' },
   { value: 'plugin_publish', label: '发布或编辑官方能力' },
   { value: 'catalog_acl_update', label: '更新能力组织授权' },
   { value: 'publish_request_approve', label: '批准能力上架申请' },
@@ -202,12 +203,23 @@ export async function api(path, options = {}) {
   } else if (typeof body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  const res = await fetch(`${BASE}/api${path}`, {
-    credentials: 'same-origin',
-    ...options,
-    headers,
-    body,
-  });
+  let res;
+  try {
+    res = await fetch(`${BASE}/api${path}`, {
+      credentials: 'same-origin',
+      ...options,
+      headers,
+      body,
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      networkError: true,
+      data: {},
+      error: (err && err.message) || '网络连接中断，请稍后重试',
+    };
+  }
   const ct = res.headers.get('content-type') || '';
   const data = ct.includes('application/json') ? await res.json().catch(() => ({})) : {};
   const errMsg =
@@ -215,7 +227,7 @@ export async function api(path, options = {}) {
     data.detail ||
     data.message ||
     (res.ok ? '' : `请求失败（HTTP ${res.status}）`);
-  return { ok: res.ok, status: res.status, data, error: errMsg };
+  return { ok: res.ok, status: res.status, networkError: false, data, error: errMsg };
 }
 
 export function toast(message, tone = 'default') {
@@ -243,7 +255,7 @@ export function openModal({ title, size = 's', dismissible = true, html = '', on
   activeModalDismissible = dismissible !== false;
   const sizeCls = size === 'm' ? 'q-modal--m' : size === 'l' ? 'q-modal--l' : '';
   root.innerHTML = `
-    <div class="q-scrim" id="ops-modal-scrim"></div>
+    <div class="q-scrim q-scrim--modal" id="ops-modal-scrim"></div>
     <div class="q-modal-wrap" id="ops-modal-wrap">
       <div class="q-modal ${sizeCls}" role="dialog" aria-modal="true">
         <div class="q-modal__head">
@@ -417,10 +429,16 @@ function resolvePanelTarget(panelKey, opts = {}) {
 }
 
 let currentPanel = 'overview';
+let switchSeq = 0;
 
 export async function switchPanel(panelKey, opts = {}) {
   const { key, mergedOpts } = resolvePanelTarget(panelKey, opts);
   currentPanel = key;
+  ++switchSeq;
+
+  if (location.hash !== `#${key}`) {
+    history.replaceState(null, '', `#${key}`);
+  }
 
   document.querySelectorAll('.ops-nav__item').forEach((btn) => {
     if (btn.dataset.panel === key) btn.setAttribute('aria-current', 'page');
@@ -430,23 +448,34 @@ export async function switchPanel(panelKey, opts = {}) {
   const titleEl = document.getElementById('ops-page-title');
   if (titleEl) titleEl.textContent = PANELS[key].title;
   const toolsEl = document.getElementById('ops-topbar-tools');
-  if (toolsEl) toolsEl.replaceChildren();
-
   const view = document.getElementById('ops-view');
   if (!view) return;
-  await PANELS[key].render(view, toolsEl, mergedOpts);
+
+  const panelView = document.createElement('div');
+  panelView.style.display = 'contents';
+  const panelTools = document.createElement('div');
+  panelTools.style.display = 'contents';
+  view.replaceChildren(panelView);
+  if (toolsEl) toolsEl.replaceChildren(panelTools);
+
+  await PANELS[key].render(panelView, panelTools, mergedOpts);
 }
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    const replay = document.getElementById('ops-replay-root');
-    if (replay && replay.children.length > 0 && !document.getElementById('ops-modal-root')?.children.length) {
-      replay.replaceChildren();
-      return;
-    }
     const modalRoot = document.getElementById('ops-modal-root');
     if (modalRoot && modalRoot.children.length > 0) {
       if (activeModalDismissible) closeModal();
+      return;
+    }
+    const replay = document.getElementById('ops-replay-root');
+    if (replay && replay.children.length > 0) {
+      const closeBtn =
+        replay.querySelector('#ops-replay-close') ||
+        replay.querySelector('#oo-ed-close') ||
+        replay.querySelector('#tpl-ed-close');
+      if (closeBtn) closeBtn.click();
+      else replay.replaceChildren();
       return;
     }
     const drawerRoot = document.getElementById('ops-drawer-root');
@@ -462,21 +491,26 @@ async function boot() {
     if (!btn) return;
     const panel = btn.dataset.panel;
     if (panel) {
-      location.hash = panel;
       void switchPanel(panel);
     }
   });
 
   window.addEventListener('hashchange', () => {
     const raw = (location.hash || '').slice(1);
-    if (raw) void switchPanel(raw);
+    if (!raw) return;
+    const { key, mergedOpts } = resolvePanelTarget(raw);
+    if (key !== currentPanel || Object.keys(mergedOpts).length > 0) {
+      void switchPanel(raw);
+    }
   });
 
   const whoRes = await api('/whoami');
   if (whoRes.ok && whoRes.data) {
     const u = whoRes.data;
+    currentUser.username = u.username || '';
+    currentUser.display_name = u.display_name || u.username || '';
     const whoEl = document.getElementById('ops-who');
-    if (whoEl) whoEl.textContent = `${u.display_name || u.username} · 管理员`;
+    if (whoEl) whoEl.textContent = `${currentUser.display_name} · 管理员`;
     const backEl = document.getElementById('ops-back-workbench');
     if (backEl && u.username) backEl.href = `/user/${encodeURIComponent(u.username)}/`;
   }

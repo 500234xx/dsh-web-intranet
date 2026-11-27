@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "自动化执行实况",
-    "description": "受控无头 Playwright 只读执行实况与逐帧红框高亮留痕面板"
+    "title": "网页操作",
+    "description": "实时展示网页自动操作的执行步骤与关键画面"
   }
 }

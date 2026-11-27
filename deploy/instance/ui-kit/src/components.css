@@ -856,6 +856,7 @@
 }
 .q-avatar--employee { width: 40px; height: 40px; border-radius: 10px; font-size: var(--q-fs-title-sm); }
 .q-avatar--sm { width: 24px; height: 24px; border-radius: 6px; font-size: var(--q-fs-caption); }
+.q-avatar--employee.q-avatar--sm { width: 24px; height: 24px; border-radius: 6px; font-size: var(--q-fs-caption); }
 .q-avatar[data-slot="0"] { background: var(--q-av-bg-0); color: var(--q-av-fg-0); }
 .q-avatar[data-slot="1"] { background: var(--q-av-bg-1); color: var(--q-av-fg-1); }
 .q-avatar[data-slot="2"] { background: var(--q-av-bg-2); color: var(--q-av-fg-2); }

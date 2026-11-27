@@ -1,5 +1,5 @@
 import React from 'react';
-import { QinghengRoot, ensureQinghengStyles } from '@dsh-web/ui';
+import { ensureQinghengStyles } from '@dsh-web/ui';
 import * as P from '@deepseek-ai/dsh-client-ui-primitives';
 import * as Slots from '@deepseek-ai/dsh-client-ui-slots';
 import { AccountSection } from './AccountSection.jsx';
@@ -23,14 +23,6 @@ export const inject = {
   uiWorkspace: { required: false },
   workspaces: { required: false },
 };
-
-function BrandSlot() {
-  return (
-    <QinghengRoot>
-      <BrandName />
-    </QinghengRoot>
-  );
-}
 
 function EmptyBrandMark() {
   return null;
@@ -68,11 +60,21 @@ export function apply(ctx) {
     }
   }
 
-  // 自动绑定唯一默认工作空间
+  // 自动绑定唯一默认工作空间（绑定成功后立即释放定时器）
   if (ctx.workspaces && ctx.uiWorkspace) {
     let autoBound = false;
+    let timer = null;
+    const stopTimer = () => {
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
     const tryBindDefaultWorkspace = () => {
-      if (autoBound) return;
+      if (autoBound) {
+        stopTimer();
+        return;
+      }
       try {
         const activePanel =
           ctx.layout && ctx.layout.panelInfo && ctx.layout.panelInfo.getSnapshot
@@ -87,6 +89,7 @@ export function apply(ctx) {
         );
         if (chip && /选择工作区|Choose workspace/.test(chip.textContent || '')) {
           autoBound = true;
+          stopTimer();
           ctx.uiWorkspace.openWorkspace(ws.workspaceId).catch(() => {});
         }
       } catch {
@@ -95,11 +98,12 @@ export function apply(ctx) {
     };
     ctx.effect(() => {
       const unsub = ctx.workspaces.list.subscribe(tryBindDefaultWorkspace);
-      const timer = setInterval(tryBindDefaultWorkspace, 800);
-      setTimeout(() => clearInterval(timer), 12000);
+      timer = setInterval(tryBindDefaultWorkspace, 800);
+      const stopTimeout = setTimeout(stopTimer, 12000);
       return () => {
         if (typeof unsub === 'function') unsub();
-        clearInterval(timer);
+        stopTimer();
+        clearTimeout(stopTimeout);
       };
     });
   }
@@ -313,7 +317,7 @@ export function apply(ctx) {
   );
 
   ctx.slots.inject('sidebar.brand.name', () =>
-    ctx.slots.register({ name: 'sidebar.brand.name' }, BrandSlot),
+    ctx.slots.register({ name: 'sidebar.brand.name' }, BrandName),
   );
 
   ctx.slots.inject('settings.launcher', () =>

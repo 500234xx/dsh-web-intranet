@@ -6,23 +6,19 @@ export async function renderSecurity(view, toolsEl) {
     toolsEl.querySelector('#btn-sec-refresh').onclick = () => renderSecurity(view, toolsEl);
   }
 
-  const [wlRes, modeRes] = await Promise.all([
-    api('/admin/egress-whitelist'),
-    api('/admin/egress-mode').catch(() => ({ ok: false, data: {} })),
-  ]);
-
+  const wlRes = await api('/admin/egress-whitelist');
   const rules = (wlRes.data && wlRes.data.rules) || [];
-  let curMode =
-    (wlRes.data && wlRes.data.mode) ||
-    (modeRes.ok && modeRes.data && modeRes.data.mode) ||
-    'open';
+  let curMode = (wlRes.data && wlRes.data.mode) || 'open';
+  let switchingMode = false;
 
   const switchEgressMode = async (nextMode) => {
-    if (nextMode === curMode) return;
-    let r = await api('/admin/egress-mode', { method: 'POST', body: { mode: nextMode } });
-    if (r.status === 405) {
-      r = await api('/admin/egress-mode', { method: 'PUT', body: { mode: nextMode } });
-    }
+    if (nextMode === curMode || switchingMode) return;
+    switchingMode = true;
+    view.querySelectorAll('[data-pick-mode]').forEach((c) => {
+      c.disabled = true;
+    });
+    const r = await api('/admin/egress-mode', { method: 'PUT', body: { mode: nextMode } });
+    switchingMode = false;
     if (r.ok) {
       curMode = nextMode;
       toast(
@@ -32,6 +28,9 @@ export async function renderSecurity(view, toolsEl) {
       );
       void renderSecurity(view, toolsEl);
     } else {
+      view.querySelectorAll('[data-pick-mode]').forEach((c) => {
+        c.disabled = false;
+      });
       toast(r.error || '切换联网管控模式失败', 'danger');
     }
   };
@@ -201,10 +200,10 @@ export async function renderSecurity(view, toolsEl) {
     btn.textContent = '测试连通性';
     const d = r.data || {};
     const policyAllowed = d.allowed ?? d.policy_allowed ?? r.ok;
-    const statusCode = d.status_code ?? d.http_status ?? (r.ok ? 200 : r.status);
+    const statusCode = d.status_code ?? d.http_status ?? null;
     const latency = d.ms ?? d.latency_ms ?? d.duration_ms;
     const reason = d.reason || d.policy_reason || d.matched_rule || d.detail || d.error || r.error || '';
-    const reachable = Boolean(r.ok && d.ok !== false && policyAllowed !== false);
+    const reachable = Boolean(r.ok && d.ok !== false && policyAllowed !== false && d.reachable !== false);
 
     outBox.innerHTML = `
       <div class="q-notice" data-tone="${reachable ? '' : 'danger'}" style="margin-top:4px;">

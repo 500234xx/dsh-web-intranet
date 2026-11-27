@@ -15,7 +15,7 @@
 | **2. 受控网页自动操作 (`Playwright`)** | **自动打开暂无 API 的老旧内网 Web 系统巡检、登录查表、跨页抓取或公开网页检索** | 常规巡检零代码（写步骤说明）；复杂批处理可附 Python/Node 脚本 | 开启数字员工「网页操作能力」+ 绑定步骤 `Skill` + 后台配置联网域名 | 走容器本地 `8931(MCP)` / `9222(CDP)` 受控网关 + `egress-proxy` 实时放行 + `ISC_SSO` 免明文代填 + 逐帧红框审计 |
 | **3. 工具连接器 (`MCP`)** | 让大模型实时查询部门现有 MySQL/达梦业务库、调用工单/ERP 微服务接口 | 任意语言写 1 个 `POST /mcp` HTTP 接口（约 60 行） | 个人「我的工坊 → + 接入连接器」填 URL 直连，或后台传 `.tgz` 正式上架 | 标准 `streamable-http` JSON-RPC 2.0；请求头密钥单向掩码加密；后台按组织树授权 |
 | **4. 岗位数字员工 (`Preset`)** | 把角色指令 + 开场引导词 + 多个脚本技能 + 连接器 + 网页操作打包成专属岗位专员 | 零代码（支持「一句话智能生成配置」） | 员工工坊新建/申请上架，或管理后台「+ 新建数字员工」直接发布 | 0 秒出现在授权部门员工的新会话首屏九宫格 |
-| **5. 独立业务场景应用 (`App Plugin + Service`)** | **像「智能督办」一样，在左侧主导航增加一级菜单、拥有多页签专属界面、独立后端服务与业务表** | 独立前后端仓库（React 插件 + FastAPI/Java/Go 后端） | 后端 `compose.yml` 叠加启动并在后台登记路由；前端打 `.tgz` 上传后台勾选开放部门 | 同源挂载于 `/services/<服务名>/*`，直接复用底座登录态 Cookie、四级组织架构树与大模型网关 |
+| **5. 独立业务场景应用 (`App Plugin + Service`)** | **像「智能督办」一样，在左侧主导航增加一级菜单、拥有多页签专属界面、独立后端服务与业务表** | 独立前后端代码（React 插件 + Python/Go/Java 后端） | **推荐：前后端打成 1 个全栈 `.tgz` 直接在管理后台点击「上传能力包 (.tgz)」一键上线（零命令行）**；超大型多容器系统也可用 `compose.yml` 叠加 | 自动拉起隔离后端容器 `dsh-app-<名>`（自带 `/data` 持久卷），经 `/services/platform/apps/<名>/*` 免重启同源网关自动注入登录身份与组织权限拦截 |
 | **6. 模板与团队知识库扩展 (`OnlyOffice + RAG`)** | 沉淀各部门标准合同/公文/PPT 母版与规章制度库供 AI 检索和多人在线修订 | 零代码 | 「资料库」或「管理后台 → 知识与模板治理」直接上传 | 自动切片建全文索引，`.docx/.xlsx/.pptx` 原生唤起 OnlyOffice 多人实时协同编辑 |
 
 ---
@@ -225,67 +225,58 @@ async def mcp_endpoint(request: Request, authorization: str = Header(default="")
 
 ---
 
-## 五、独立业务场景全栈接入详解（像「智能督办」一样加一整套业务系统）
+## 五、独立业务场景全栈接入详解（直接传 1 个 `.tgz` 一键上线前后端！）
 
-如果团队要开发一套像 **「智能督办（`dsh-supervision`）」** 那样拥有**左侧独立主菜单入口、多页签复杂交互界面、独立业务数据库表、多人流转审批与后台定时任务**的完整业务应用，严格采用 **「一场景一独立仓库，前后端标准契约挂载」** 模式：
+如果团队要开发一套拥有**左侧独立一级主菜单、多页签专属界面、独立业务数据库表与后端接口**的完整业务系统，平台支持 **「全栈一体包 `.tgz` 一键上传上线（零 SSH、零 `docker compose` 命令行）」**（超大型多组件系统仍兼容 `compose.yml` 叠加模式）。
 
-### 5.1 独立业务场景仓库标准目录结构
+### 5.1 全栈一体包（All-in-One `.tgz`）标准目录结构
+
+只需把前端插件与 `service/` 后端目录放在同一个 `package/` 下打成 1 个 `.tgz`：
 
 ```text
-dsh-<业务场景名>/                 # 与 dsh-web-intranet 平级的独立 Git 仓库
-├── compose.yml                   # 叠加编排文件：把场景后端容器挂入底座 internal 网络并自动注册路由
-├── service/                      # 独立场景后端（FastAPI / Go / Java 均可）
-│   ├── Dockerfile
-│   └── app.py                    # 校验底座同源会话 Cookie + 调底座组织人员树 + 调统一模型网关
-└── plugin/
-    └── dsh-web-<场景名>/         # 前端业务应用插件（打包为 .tgz 上传至管理后台）
-        ├── package.json          # dsh.kind="plugin", dsh.appKind="business-app"
-        ├── cordis.patch.yml      # 注册宿主侧 host.js
-        ├── host.js               # 宿主侧代理路由与左侧导航待办数字角标轮询
-        ├── src/client.jsx        # React 前端界面（直接 import '@dsh-web/ui' 保持视觉完全统一）
-        └── lib/client.js         # esbuild 构建产物
+package/
+├── package.json                  # 声明 dsh.kind="plugin", dsh.appKind="business-app"
+├── cordis.patch.yml              # 挂载宿主侧 host.js
+├── host.js                       # 宿主侧（可选轮询待办角标）
+├── lib/client.js                 # 前端界面（直接请求 /services/platform/apps/<服务名>/api/...）
+└── service/                      # 【独立业务后端源码 —— 随同一个 .tgz 上传自动构建并启动容器！】
+    ├── app.py                    # FastAPI 后端（自动挂载持久卷 /data，免写 Dockerfile 离线 0.3s 极速起容器）
+    └── Dockerfile                # 【可选】如需 Go / Java / 自定义依赖可自备 Dockerfile
 ```
 
-### 5.2 后端服务与底座的四大标准对接契约（零侵入底座）
+### 5.2 上传单个 `.tgz` 后底座自动完成的 5 件事
 
-1. **容器叠加与路由注册（同源暴露在 `/services/<场景名>/*`）**：
-   - 启动命令：`docker compose -f ../dsh-web-intranet/deploy/docker-compose.yml -f compose.yml up -d --build`
-   - 既可在 `compose.yml` 中通过 `DSH_SEED_SERVICES` 自动注册，也可在 **「管理后台 → 应用与能力中心 → 后端服务路由配置」** 填入 `name` 与 `http://<容器名>:8000` 一键签发接入令牌，JupyterHub 会自动将 `https://<域名>/services/<场景名>/*` 同源反向代理至你的场景容器。
-2. **直接复用底座单点登录会话（免二次登录）**：
-   - 浏览器访问 `/services/<场景名>/api/*` 时会自动携带 `dsh-platform-session` 签名 Cookie（使用共享 `DSH_PLATFORM_SECRET` 验签即可直接拿到当前登录账号 `username`，或回调 Hub API 校验）；
-   - **安全红线**：凡修改业务数据的 `POST / PUT / PATCH / DELETE` 写接口，必须校验请求来自真实浏览器会话（拒绝实例代理 Token 写操作，返回 `403`）。
-3. **只读获取四级组织架构与人员实名档案（严禁直连底座表）**：
-   - 场景后端携带本身的服务令牌请求 `GET http://platform:8000/api/idp/directory`（Header: `Authorization: token <场景服务令牌>`），即可实时拿到完整的国网 ISC 四级组织树（省公司 → 单位 → 部门 → 班组）及人员姓名、工号、岗位、兼职部门列表。
-4. **统一通过底座模型网关调用大模型**：
-   - 场景后端直接请求 `POST ${DSH_LLM_GATEWAY_URL}/v1/chat/completions`（模型名固定传 `dsh-default`，Header 带 `Authorization: Bearer ${LITELLM_MASTER_KEY}`），享受底座统一的主备模型热切与算力统计。
+管理员在 **「管理后台 → 应用与能力中心 → 上传能力包 (.tgz)」** 选择该 `.tgz` 上传后，底座自动完成全链路装配：
 
-### 5.3 前端插件挂载左侧一级导航与组织树授权
+1. **前后端自动剥离发布**：前端插件部分推入内网制品源 `verdaccio`（员工容器仅拉取轻量前端包，绝不下发后端源码）；
+2. **自动构建并启动隔离后端容器**：`guardian` 自动在内网 `dsh-web-internal` 构建并启动容器 `dsh-app-<服务名>`，自动挂载持久化数据卷 `dsh-app-data-<服务名>:/data`（升级 `1.0.0 → 1.0.1` 数据不丢失），自动轮询 `/healthz` 健康检查并在顶栏实时监控；
+3. **自动签发组织名录与大模型网关凭据**：容器环境变量自动注入只读令牌 `DSH_SERVICE_TOKEN`（直接调 `GET http://platform:8000/api/idp/directory` 读取 ISC 四级组织树与人员）及模型网关虚拟密钥 `DSH_LLM_API_KEY`（直调 `http://model-gateway:4000/v1` `dsh-default`）；
+4. **免重启同源安全网关（`/services/platform/apps/<服务名>/*`）**：无需重启 Hub，同源网关即刻生效，**自动在网关层完成单点登录 Cookie 验签、非浏览器写请求拦截（403）与 ISC 部门可见范围权限拦截（403）**，向后端注入可信请求头 `X-DSH-User: <登录账号>` —— 业务后端只需 1 行 `request.headers["x-dsh-user"]` 即可拿到当前实名用户，零鉴权样板代码！
+5. **一键下架自动回收**：管理员点击「下架」时，底座自动停止并清理 `dsh-app-<服务名>` 容器与服务路由。
+   > *注：对于自带独立多数据库集群的超大型场景（如 `dsh-supervision` 智能督办），同样继续支持 `docker compose -f ../dsh-web-intranet/deploy/docker-compose.yml -f compose.yml up -d` 编排叠加模式。*
 
-1. **`package.json` 关键声明**：
-   ```json
-   {
-     "name": "dsh-web-contract",
-     "version": "1.0.0",
-     "dsh": {
-       "kind": "plugin",
-       "appKind": "business-app",
-       "title": "合同审查",
-       "bundle": { "patch": "./cordis.patch.yml" },
-       "client": {
-         "platform": "web",
-         "entry": "./lib/client.js",
-         "inject": ["slots", "routes", "locale"]
-       }
-     }
-   }
-   ```
-   > **升级铁律**：每次修改前端插件重新打包上传时，务必递增 `version`（如 `1.0.0 → 1.0.1`），用户容器下次拉起时 `fulfill-plugins.sh` 会自动识别版本号差异完成平滑无感升级。
-2. **复用 `@dsh-web/ui` 组件库与 `platformFetch`**：
-   - 前端直接引入 `@dsh-web/ui` 的 `Button`、`Drawer`、`Modal`、`Tabs`、`EmptyState`、`platformFetch`，天然与底座「清衡」松石绿视觉体系 100% 融为一体，无需重复造 UI 轮子；
-   - `platformFetch('/services/contract', '/api/list')` 已内置全局单飞 OAuth 会话预热，不会出现并发请求鉴权跳页问题。
-3. **按 ISC 组织树精准授权可见范围**：
-   - 将打好的 `.tgz` 在 **「管理后台 → 应用与能力中心 → 上传能力包 (.tgz)」** 上传后，该应用自动归入「业务应用」页签；
-   - 点击 **「授权范围」** 即可按四级组织树勾选开放给哪些单位/部门（默认注册时不向未授权部门暴露，外单位登录完全不可见）。
+### 5.3 前端插件 `package.json` 与一键打包脚本
+
+```json
+{
+  "name": "dsh-web-equip-ledger",
+  "version": "1.0.0",
+  "dsh": {
+    "kind": "plugin",
+    "appKind": "business-app",
+    "title": "设备借用",
+    "backend": { "serviceName": "equip-ledger", "port": 8000 },
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "entry": "./lib/client.js",
+      "inject": ["slots", "routes", "locale"]
+    }
+  }
+}
+```
+- 前端请求自身后端统一使用 `@dsh-web/ui` 的 `platformFetch('/services/platform', '/apps/equip-ledger/api/records')`；
+- 配套脚手架包 `示例4_全栈独立业务系统一键tgz包/` 已提供纯 Python 打包脚本 `pack_fullstack_app.py` 及**打好可直接上传管理后台体验的成品包 `dsh-web-equip-ledger-1.0.0.tgz`**！
 
 ---
 

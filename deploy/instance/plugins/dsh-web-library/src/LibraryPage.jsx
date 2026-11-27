@@ -16,7 +16,7 @@ import {
   useToast,
 } from '@dsh-web/ui';
 import { DocumentPage } from './doc/DocumentPage.jsx';
-import { PBASE, extBadgeText, formatKindLabel } from './libraryStyles.js';
+import { PBASE, extBadgeText, formatKindLabel, normalizeRenamedTitle } from './libraryStyles.js';
 import { DocTable } from './list/DocTable.jsx';
 import { SpaceMembersDrawer } from './members/SpaceMembersDrawer.jsx';
 import { SpaceNav } from './nav/SpaceNav.jsx';
@@ -31,7 +31,7 @@ const CREATE_DEFAULTS = {
   team: { modalTitle: '新建项目知识库', defaultName: '', ext: '' },
 };
 
-export function LibraryPage({ layout }) {
+function LibraryPageInner({ layout }) {
   const confirm = useConfirm();
   const toast = useToast();
 
@@ -56,7 +56,16 @@ export function LibraryPage({ layout }) {
   const [modalDesc, setModalDesc] = useState('');
   const [creating, setCreating] = useState(false);
 
+  const [renameTarget, setRenameTarget] = useState(null);
+  const [renameTitle, setRenameTitle] = useState('');
+  const [renaming, setRenaming] = useState(false);
+
   const uploadInputRef = useRef(null);
+  const docsReqSeqRef = useRef(0);
+  const searchReqSeqRef = useRef(0);
+  const searchTimerRef = useRef(null);
+  const scanningRef = useRef(false);
+  const loadDocsRef = useRef(null);
 
   const loadSpaces = useCallback(async () => {
     try {
@@ -88,6 +97,7 @@ export function LibraryPage({ layout }) {
   }, [activeSpaceObj, personalSpace]);
 
   const loadDocs = useCallback(async () => {
+    const seq = ++docsReqSeqRef.current;
     setLoading(true);
     setLoadErr(null);
     try {
@@ -101,13 +111,19 @@ export function LibraryPage({ layout }) {
         }
       }
       const res = await platformFetch(PBASE, `/api/library/docs?${qs.toString()}`);
+      if (seq !== docsReqSeqRef.current) return;
       setDocs(Array.isArray(res.docs) ? res.docs : []);
     } catch (err) {
+      if (seq !== docsReqSeqRef.current) return;
       setLoadErr(err.message || '加载资料列表失败');
     } finally {
-      setLoading(false);
+      if (seq === docsReqSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [navMode, parentId, personalSpace, personalSourceFilter]);
+
+  loadDocsRef.current = loadDocs;
 
   useEffect(() => {
     void loadSpaces();
@@ -117,7 +133,15 @@ export function LibraryPage({ layout }) {
     void loadDocs();
   }, [loadDocs]);
 
+  useEffect(() => {
+    return () => {
+      if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    };
+  }, []);
+
   const silentScanArtifacts = useCallback(async () => {
+    if (scanningRef.current) return;
+    scanningRef.current = true;
     try {
       const resp = await fetch('api/dsh-web-library/scan-artifacts', {
         method: 'POST',
@@ -125,14 +149,16 @@ export function LibraryPage({ layout }) {
       });
       if (resp.ok) {
         const data = await resp.json().catch(() => null);
-        if (data && Number(data.synced) > 0) {
-          await loadDocs();
+        if (data && Number(data.synced) > 0 && loadDocsRef.current) {
+          await loadDocsRef.current();
         }
       }
     } catch {
       // ignore offline or mock test env
+    } finally {
+      scanningRef.current = false;
     }
-  }, [loadDocs]);
+  }, []);
 
   useEffect(() => {
     void silentScanArtifacts();
@@ -144,7 +170,33 @@ export function LibraryPage({ layout }) {
     }
   }, [isPersonalSpaceView, silentScanArtifacts]);
 
+  const executeSearch = useCallback(
+    async (rawQuery) => {
+      const q = String(rawQuery || '').trim();
+      const seq = ++searchReqSeqRef.current;
+      if (!q) {
+        setChunkHits(null);
+        return;
+      }
+      try {
+        const sidParam =
+          navMode.view === 'space' && navMode.spaceId
+            ? `&space_id=${encodeURIComponent(navMode.spaceId)}`
+            : '';
+        const res = await platformFetch(PBASE, `/api/library/search?q=${encodeURIComponent(q)}${sidParam}`);
+        if (seq !== searchReqSeqRef.current) return;
+        setChunkHits(Array.isArray(res.hits) ? res.hits : []);
+      } catch (err) {
+        if (seq !== searchReqSeqRef.current) return;
+        if (toast) toast(err.message || '全文检索失败', 'danger');
+      }
+    },
+    [navMode, toast],
+  );
+
   const handleSelectNav = (nextMode) => {
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    searchReqSeqRef.current += 1;
     setOpenDocId('');
     setParentId('');
     setFolderStack([]);
@@ -156,31 +208,27 @@ export function LibraryPage({ layout }) {
 
   const handleSearchChange = (val) => {
     setSearchQ(val);
-    if (!val.trim()) {
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    const trimmed = val.trim();
+    if (!trimmed) {
+      searchReqSeqRef.current += 1;
       setChunkHits(null);
+      return;
     }
+    searchTimerRef.current = setTimeout(() => {
+      void executeSearch(trimmed);
+    }, 300);
   };
 
   const handleRunSearch = async (e) => {
     if (e) e.preventDefault();
-    const q = searchQ.trim();
-    if (!q) {
-      setChunkHits(null);
-      return;
-    }
-    try {
-      const sidParam =
-        navMode.view === 'space' && navMode.spaceId
-          ? `&space_id=${encodeURIComponent(navMode.spaceId)}`
-          : '';
-      const res = await platformFetch(PBASE, `/api/library/search?q=${encodeURIComponent(q)}${sidParam}`);
-      setChunkHits(Array.isArray(res.hits) ? res.hits : []);
-    } catch (err) {
-      if (toast) toast(err.message || '全文检索失败', 'danger');
-    }
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    await executeSearch(searchQ);
   };
 
   const handleClearSearch = () => {
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    searchReqSeqRef.current += 1;
     setSearchQ('');
     setChunkHits(null);
   };
@@ -195,43 +243,53 @@ export function LibraryPage({ layout }) {
   };
 
   const handleDraftWithDoc = (doc) => {
+    const ext = String(doc.ext || '').toLowerCase();
+    const presetId =
+      ext === '.docx'
+        ? 'doc-writer'
+        : ext === '.pptx'
+          ? 'ppt-expert'
+          : ext === '.xlsx' || ext === '.csv'
+            ? 'data-analyst'
+            : undefined;
+    const displayName = doc.display_title || doc.title;
+    if (layout && typeof layout.closePanel === 'function') {
+      layout.closePanel();
+    }
     if (typeof window !== 'undefined') {
       window.dispatchEvent(
         new CustomEvent('dsh:draft-with-doc', {
           detail: {
-            doc: { id: doc.id, title: doc.title, ext: doc.ext || '' },
+            presetId,
+            doc: { id: doc.id, title: displayName, ext: doc.ext || '' },
           },
         }),
       );
     }
-    if (layout && typeof layout.closePanel === 'function') {
-      layout.closePanel();
-    }
+    if (toast) toast(`已带入《${displayName}》，可直接输入起草要求`);
   };
 
   const handleCiteDoc = (doc) => {
-    if (typeof window !== 'undefined' && typeof window.__dshInsertLibraryCitation === 'function') {
-      window.__dshInsertLibraryCitation({ id: doc.id, title: doc.title, ext: doc.ext || '' });
-    }
+    const displayName = doc.display_title || doc.title;
     if (layout && typeof layout.closePanel === 'function') {
       layout.closePanel();
     }
-    if (toast) toast(`已将《${doc.title}》带入当前对话`);
+    if (typeof window !== 'undefined' && typeof window.__dshInsertLibraryCitation === 'function') {
+      window.__dshInsertLibraryCitation({ id: doc.id, title: displayName, ext: doc.ext || '' });
+    }
+    if (toast) toast(`已将《${displayName}》带入当前对话`);
   };
 
   const handleAskWithSpace = (space) => {
     if (!space) return;
+    if (layout && typeof layout.closePanel === 'function') {
+      layout.closePanel();
+    }
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('dsh:ask-with-space', {
-          detail: {
-            space: { id: space.id, name: space.name, kind: space.kind },
-          },
-        }),
-      );
       window.dispatchEvent(
         new CustomEvent('dsh:draft-with-doc', {
           detail: {
+            presetId: 'kb-advisor',
             doc: {
               id: space.id,
               title: `知识库：${space.name}`,
@@ -242,16 +300,6 @@ export function LibraryPage({ layout }) {
           },
         }),
       );
-      if (typeof window.__dshInsertLibraryCitation === 'function') {
-        window.__dshInsertLibraryCitation({
-          id: space.id,
-          title: `知识库：${space.name}`,
-          ext: 'KB',
-        });
-      }
-    }
-    if (layout && typeof layout.closePanel === 'function') {
-      layout.closePanel();
     }
     if (toast) toast(`已连接「${space.name}」，可直接在对话中围绕整库资料提问`);
   };
@@ -282,6 +330,37 @@ export function LibraryPage({ layout }) {
       });
     } catch {
       void loadDocs();
+    }
+  };
+
+  const openRenameModal = (doc) => {
+    if (!doc) return;
+    setRenameTitle(doc.title || '');
+    setRenameTarget(doc);
+  };
+
+  const handleConfirmRename = async (e) => {
+    if (e) e.preventDefault();
+    if (!renameTarget || !renameTitle.trim()) return;
+    const nextTitle = normalizeRenamedTitle(renameTitle, renameTarget.title, Boolean(renameTarget.is_folder));
+    if (!nextTitle || nextTitle === renameTarget.title) {
+      setRenameTarget(null);
+      return;
+    }
+    setRenaming(true);
+    try {
+      await platformFetch(PBASE, `/api/library/docs/${encodeURIComponent(renameTarget.id)}`, {
+        method: 'PUT',
+        body: { title: nextTitle, note: '重命名' },
+      });
+      setFolderStack((prev) => prev.map((f) => (f.id === renameTarget.id ? { ...f, title: nextTitle } : f)));
+      setRenameTarget(null);
+      await loadDocs();
+      if (toast) toast(`已重命名为「${nextTitle}」`);
+    } catch (err) {
+      if (toast) toast(err.message || '重命名失败', 'danger');
+    } finally {
+      setRenaming(false);
     }
   };
 
@@ -409,8 +488,7 @@ export function LibraryPage({ layout }) {
   const modalSpec = createModal ? CREATE_DEFAULTS[createModal.kind] || CREATE_DEFAULTS.md : null;
 
   return (
-    <QinghengRoot style={{ height: '100%' }}>
-      <div className="q-lib-shell" data-testid="dsh-library-page">
+    <div className="q-lib-shell" data-testid="dsh-library-page">
         <SpaceNav
           spaces={spaces}
           navMode={navMode}
@@ -659,6 +737,21 @@ export function LibraryPage({ layout }) {
                                   >
                                     复制并编辑
                                   </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    icon="download"
+                                    data-testid={`tpl-download-btn-${tpl.id}`}
+                                    onClick={() =>
+                                      window.open(
+                                        `${PBASE}/api/library/docs/${encodeURIComponent(tpl.id)}/raw`,
+                                        '_blank',
+                                        'noopener',
+                                      )
+                                    }
+                                  >
+                                    下载
+                                  </Button>
                                 </div>
                               </article>
                             );
@@ -690,6 +783,7 @@ export function LibraryPage({ layout }) {
                       onCiteDoc={handleCiteDoc}
                       onCopyToPersonal={handleCopyToPersonal}
                       onToggleStar={handleToggleStar}
+                      onRenameDoc={openRenameModal}
                       onDeleteDoc={handleDeleteDoc}
                       emptyAction={
                         writableTargetSpaceId ? (
@@ -771,7 +865,53 @@ export function LibraryPage({ layout }) {
             ) : null}
           </form>
         </Modal>
-      </div>
+
+        <Modal
+          open={Boolean(renameTarget)}
+          size="s"
+          title={renameTarget && renameTarget.is_folder ? '重命名文件夹' : '重命名文档'}
+          onClose={() => setRenameTarget(null)}
+          testId="library-rename-modal"
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => setRenameTarget(null)}>
+                取消
+              </Button>
+              <Button
+                variant="primary"
+                busy={renaming}
+                onClick={handleConfirmRename}
+                data-testid="library-rename-confirm-btn"
+              >
+                确认修改
+              </Button>
+            </>
+          }
+        >
+          <form onSubmit={handleConfirmRename}>
+            <Field
+              label="新名称"
+              required
+              hint={renameTarget && !renameTarget.is_folder ? '若省略文件后缀，将自动保留原文件扩展名' : undefined}
+            >
+              <Input
+                autoFocus
+                value={renameTitle}
+                onChange={(e) => setRenameTitle(e.target.value)}
+                data-testid="library-rename-input"
+                placeholder="请输入新名称"
+              />
+            </Field>
+          </form>
+        </Modal>
+    </div>
+  );
+}
+
+export function LibraryPage(props) {
+  return (
+    <QinghengRoot style={{ height: '100%' }}>
+      <LibraryPageInner {...props} />
     </QinghengRoot>
   );
 }

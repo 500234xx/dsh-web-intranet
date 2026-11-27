@@ -1,5 +1,6 @@
 import { resolveEmployeeChar } from '../defaults.js';
 import { runtimeBus } from '../runtimeBus.js';
+import { ensureBlankSessionWithPreset } from '../session/startPresetSession.js';
 
 export function installSidebarEmployeeGrouping(ctx) {
   if (typeof document === 'undefined' || window.__dshEmpGroupInstalled) return;
@@ -21,19 +22,15 @@ export function installSidebarEmployeeGrouping(ctx) {
   let isApplying = false;
 
   const startForEmployee = (presetId) => {
-    if (ctx.layout && typeof ctx.layout.selectPanel === 'function') {
-      ctx.layout.selectPanel(null);
-    } else if (ctx.layout && typeof ctx.layout.closePanel === 'function') {
-      ctx.layout.closePanel();
-    }
-    if (ctx.uiWorkspace && typeof ctx.uiWorkspace.startSession === 'function') {
-      ctx.uiWorkspace
-        .startSession(undefined, {
-          clearPreviousDraft: false,
-          agentPreset: presetId,
-        })
-        .catch(() => {});
-    }
+    void ensureBlankSessionWithPreset(
+      {
+        sessions: ctx.sessions,
+        uiWorkspace: ctx.uiWorkspace,
+        remote: ctx.remote,
+        layout: ctx.layout,
+      },
+      presetId,
+    );
   };
 
   const buildModeSwitch = (header) => {
@@ -310,11 +307,16 @@ export function installSidebarEmployeeGrouping(ctx) {
 
   let observedRail = null;
   let railMo = null;
+  let railRo = null;
   const attachObserver = () => {
     if (observedRail && !observedRail.isConnected) {
       if (railMo) {
         railMo.disconnect();
         railMo = null;
+      }
+      if (railRo) {
+        railRo.disconnect();
+        railRo = null;
       }
       observedRail = null;
       lastAppliedSig = '';
@@ -323,9 +325,14 @@ export function installSidebarEmployeeGrouping(ctx) {
     const rail = header && (header.closest('aside, nav') || header.parentElement);
     if (rail && rail !== observedRail) {
       if (railMo) railMo.disconnect();
+      if (railRo) railRo.disconnect();
       observedRail = rail;
       railMo = new MutationObserver(scheduleSync);
       railMo.observe(rail, { childList: true, subtree: true });
+      if (typeof ResizeObserver !== 'undefined') {
+        railRo = new ResizeObserver(scheduleSync);
+        railRo.observe(rail);
+      }
     }
   };
 
@@ -336,9 +343,11 @@ export function installSidebarEmployeeGrouping(ctx) {
         ? ctx.sessions.list.subscribe(scheduleSync)
         : () => {};
     const poll = setInterval(() => {
-      attachObserver();
-      scheduleSync();
-    }, 1000);
+      if (!observedRail || !observedRail.isConnected) {
+        attachObserver();
+        scheduleSync();
+      }
+    }, 3000);
     attachObserver();
     scheduleSync();
     return () => {
@@ -346,6 +355,7 @@ export function installSidebarEmployeeGrouping(ctx) {
       if (typeof offSessions === 'function') offSessions();
       clearInterval(poll);
       if (railMo) railMo.disconnect();
+      if (railRo) railRo.disconnect();
     };
   });
 }

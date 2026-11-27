@@ -27,6 +27,32 @@ export function formatKindLabel(doc) {
   return '办公资料';
 }
 
+export function formatSpaceLabel(item) {
+  if (!item) return '—';
+  const kind = item.space_kind || item.kind || '';
+  const raw = String(item.space_name || item.name || '').trim();
+  if (kind === 'personal' || raw === '我的资料') return '我的空间';
+  if (kind === 'company_templates' || raw === '公文与 PPT 母版库') return '模板中心';
+  return raw || '—';
+}
+
+export function formatEditorLabel(editor) {
+  const s = String(editor || '').trim();
+  if (!s || s === 'system') return '系统预置';
+  if (s === 'onlyoffice') return '在线协同';
+  return s;
+}
+
+export function normalizeRenamedTitle(rawInput, prevTitle, isFolder = false) {
+  const clean = String(rawInput || '').trim();
+  if (!clean || isFolder) return clean;
+  const m = String(prevTitle || '').match(/(\.[a-z0-9]{1,8})$/i);
+  if (!m) return clean;
+  const ext = m[1];
+  if (clean.toLowerCase().endsWith(ext.toLowerCase())) return clean;
+  return `${clean}${ext}`;
+}
+
 export const LIBRARY_CSS = `
 .q-lib-shell {
   display: grid;

@@ -7,12 +7,21 @@ import {
   esc,
   fmtTime,
   openModal,
+  toast,
 } from '../core.js';
 
 let subTab = 'sessions'; // 'sessions' | 'events'
 
 function openFrameZoomModal(frames, startIdx) {
   let idx = startIdx;
+  let keyHandler = null;
+  const cleanupModal = () => {
+    if (keyHandler) {
+      document.removeEventListener('keydown', keyHandler);
+      keyHandler = null;
+    }
+    closeModal();
+  };
   const renderIdx = () => {
     const f = frames[idx];
     if (!f) return;
@@ -50,7 +59,24 @@ function openFrameZoomModal(frames, startIdx) {
             renderIdx();
           }
         };
-        el.querySelector('#aud-frame-close').onclick = closeModal;
+        el.querySelector('#aud-frame-close').onclick = cleanupModal;
+        if (!keyHandler) {
+          keyHandler = (ev) => {
+            if (!document.getElementById('aud-frame-close')) {
+              document.removeEventListener('keydown', keyHandler);
+              keyHandler = null;
+              return;
+            }
+            if (ev.key === 'ArrowLeft' && idx > 0) {
+              idx -= 1;
+              renderIdx();
+            } else if (ev.key === 'ArrowRight' && idx < frames.length - 1) {
+              idx += 1;
+              renderIdx();
+            }
+          };
+          document.addEventListener('keydown', keyHandler);
+        }
       },
     });
   };
@@ -65,6 +91,10 @@ async function openSessionReplayReader(sid, actorLabel, presetLabel) {
     api(`/admin/audit?session_id=${encodeURIComponent(sid)}&order=asc&limit=500`),
     api(`/admin/audit/sessions/${encodeURIComponent(sid)}/frames?include_image=0`),
   ]);
+  if (!evRes.ok) {
+    toast(evRes.error || '加载会话轨迹记录失败', 'danger');
+    return;
+  }
   const events = (evRes.data && evRes.data.events) || [];
   const frames = (frRes.data && frRes.data.frames) || [];
 

@@ -72,6 +72,7 @@ export async function renderOverview(view, toolsEl) {
   const users = (uRes.data && uRes.data.users) || [];
   const userNameMap = new Map(users.map((u) => [u.username, u.real_name || u.username]));
 
+  if (!view.isConnected) return;
   updatePendingBadge(d.pending_publish_requests || 0);
 
   const health = Array.isArray(d.health) ? d.health : [];
@@ -95,7 +96,7 @@ export async function renderOverview(view, toolsEl) {
     toolsEl.querySelector('#btn-ov-recycle').onclick = async () => {
       const ok = await confirmModal({
         title: '回收超时闲置实例？',
-        body: '将停止所有已超过空闲回收时限的运行中实例，用户历史会话与知识库文档均完整保留。',
+        body: '将停止所有已超过空闲回收时限的运行中实例，用户历史会话与资料库文档均完整保留。',
         confirmText: '执行回收',
       });
       if (!ok) return;
@@ -123,6 +124,11 @@ export async function renderOverview(view, toolsEl) {
 
   view.innerHTML = `
     ${
+      !ovRes.ok
+        ? `<div class="q-notice" data-tone="danger">加载运营概览数据失败：${esc(ovRes.error || '请点击右上角「刷新」重试')}</div>`
+        : ''
+    }
+    ${
       pendingCount > 0
         ? `<button type="button" class="q-strip" id="ov-attention-strip">
             <span class="q-status" data-tone="warn"><i class="q-status__dot"></i><span>有 ${pendingCount} 项员工自建数字员工或技能正在等待上架审核</span></span>
@@ -148,9 +154,9 @@ export async function renderOverview(view, toolsEl) {
         <span class="q-metric__sub">${pendingCount > 0 ? `${pendingCount} 项申请待审批` : '全员与部门按需分发就绪'}</span>
       </button>
       <button type="button" class="q-metric" id="metric-library">
-        <span class="q-metric__label">知识库沉淀文档</span>
+        <span class="q-metric__label">资料库沉淀文档</span>
         <span class="q-metric__value">${Number(d.library_docs_total || 0)}</span>
-        <span class="q-metric__sub">含标准公文母版与部门协同文档</span>
+        <span class="q-metric__sub">含公共标准模板与部门协同文档</span>
       </button>
     </div>
 

@@ -30,15 +30,19 @@ export async function renderGovernance(view, toolsEl, opts = {}) {
     view.querySelectorAll('[data-gtab]').forEach((b) => {
       b.setAttribute('aria-selected', b.getAttribute('data-gtab') === activeSubTab ? 'true' : 'false');
     });
-    if (toolsEl) toolsEl.replaceChildren();
     if (!subView) return;
-    subView.replaceChildren();
+    const subPanel = document.createElement('div');
+    subPanel.style.display = 'contents';
+    const subTools = document.createElement('div');
+    subTools.style.display = 'contents';
+    subView.replaceChildren(subPanel);
+    if (toolsEl) toolsEl.replaceChildren(subTools);
     if (activeSubTab === 'models') {
-      await renderModels(subView, toolsEl);
+      await renderModels(subPanel, subTools);
     } else if (activeSubTab === 'security') {
-      await renderSecurity(subView, toolsEl);
+      await renderSecurity(subPanel, subTools);
     } else {
-      await renderAudit(subView, toolsEl);
+      await renderAudit(subPanel, subTools);
     }
   };
 

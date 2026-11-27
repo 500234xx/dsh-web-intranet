@@ -845,9 +845,9 @@ def test_toolkit_mcp_endpoints_and_builtin_general_skills(tmp_path, monkeypatch)
     tc = TestClient(main_mod.app)
     inst_h = {"Authorization": "token inst-alice-tok"}
 
-    r_health = tc.get("/services/platform/mcp-toolkit", headers=inst_h)
-    assert r_health.status_code == 200
-    assert r_health.json()["tools"] == 6
+    # Streamable-HTTP MCP 端点仅注册 POST，GET 必须返回 405 以防 MCP SDK 将其误判为 SSE 流无限重连
+    assert tc.get("/services/platform/mcp-toolkit", headers=inst_h).status_code == 405
+    assert tc.get("/services/platform/mcp-enterprise-utils", headers=inst_h).status_code == 405
 
     r_list = tc.post(
         "/services/platform/mcp-toolkit",
@@ -1073,6 +1073,11 @@ def test_disabled_user_audit_retention_and_oauth_callback_block(v2_env, tmp_path
     monkeypatch.setattr(main_mod, "_users_directory", lambda: {"charlie": False})
 
     tc = TestClient(main_mod.app)
+    # 缺失 OAUTH_STATE_COOKIE 直接访问 oauth_callback 必须返回 400 而非 500 TypeError
+    cb_missing_cookie = tc.get("/services/platform/oauth_callback?code=c1&state=st-123", follow_redirects=False)
+    assert cb_missing_cookie.status_code == 400
+    assert cb_missing_cookie.json()["error"] == "bad oauth state"
+
     state_cookie = main_mod.signer.dumps({"s": "st-123", "next": "/"})
     tc.cookies.set(main_mod.OAUTH_STATE_COOKIE, state_cookie)
     cb_resp = tc.get("/services/platform/oauth_callback?code=c1&state=st-123", follow_redirects=False)
@@ -1712,6 +1717,277 @@ def test_adr_0005_onlyoffice_dual_egress_and_visual_ops(v2_env):
     assert adm_saved_sk["category"] == "skill"
     assert len(adm_saved_sk["spec"]["files"]) == 1
     assert adm_saved_sk["spec"]["files"][0]["path"] == "scripts/inspect_portal.py"
+
+
+def test_fullstack_all_in_one_tgz_deploy_gateway_acl_and_cleanup(v2_env, monkeypatch):
+    """验证单个 .tgz 全栈独立业务系统一键上线闭环：
+    1) 自动剥离 package/service/* 后端源码（Verdaccio 前端包不含后端代码）；
+    2) 自动调用 guardian /apps/deploy、签发平台服务令牌、探活 /healthz 并写入 managedService；
+    3) /apps/<service_name>/* 动态网关自动验签、拦截实例写操作(403)、拦截未授权部门(403)、防伪造 X-DSH-User 头并转发；
+    4) DELETE /api/admin/catalog/{item} 自动吊销服务注册并调用 guardian /apps/remove 回收容器。
+    """
+    import base64
+    import io
+    import tarfile
+    import httpx
+
+    client: TestClient = v2_env["client"]
+    adm_brw = {"x-test-user": "admin", "x-test-source": "browser"}
+    alice_brw = {"x-test-user": "alice", "x-test-source": "browser"}
+    alice_inst = {"x-test-user": "alice", "x-test-source": "instance"}
+    ext_brw = {"x-test-user": "chengxiao", "x-test-source": "browser"}
+
+    tgz_buf = io.BytesIO()
+    with tarfile.open(fileobj=tgz_buf, mode="w:gz") as tf:
+        pkg_b = json.dumps({
+            "name": "dsh-web-equip-ledger",
+            "version": "1.0.0",
+            "dsh": {
+                "kind": "plugin",
+                "appKind": "business-app",
+                "title": "设备借用",
+                "backend": {"serviceName": "equip-ledger", "port": 8000},
+            },
+        }).encode("utf-8")
+        for arc, raw in [
+            ("package/package.json", pkg_b),
+            ("package/lib/client.js", b"window.__ModuleLoader__ = 1;"),
+            ("package/service/app.py", b"from fastapi import FastAPI\napp = FastAPI()\n"),
+        ]:
+            ti = tarfile.TarInfo(arc)
+            ti.size = len(raw)
+            tf.addfile(ti, io.BytesIO(raw))
+
+    guardian_calls: list[tuple[str, dict]] = []
+    verdaccio_payloads: list[dict] = []
+    forwarded_reqs: list[dict] = []
+
+    class FakeResp:
+        def __init__(self, status_code: int, data=None, content: bytes | None = None):
+            self.status_code = status_code
+            self._data = data if data is not None else {}
+            self.content = content if content is not None else json.dumps(self._data).encode("utf-8")
+            self.text = self.content.decode("utf-8", errors="replace")
+            self.headers = {"content-type": "application/json"}
+
+        def json(self):
+            return self._data
+
+    class FakeAsyncClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, headers=None, json=None, **kw):
+            if "/apps/deploy" in url or "/apps/remove" in url:
+                guardian_calls.append((url, json or {}))
+                return FakeResp(200, {"ok": True})
+            return FakeResp(200, {"key": "sk-vkey-equip"})
+
+        async def get(self, url, **kw):
+            if url.endswith("/healthz"):
+                return FakeResp(200, {"ok": True})
+            return FakeResp(200, {})
+
+        async def request(self, method, url, headers=None, content=b"", **kw):
+            forwarded_reqs.append({"method": method, "url": url, "headers": dict(headers or {})})
+            return FakeResp(200, {"echo_user": (headers or {}).get("X-DSH-User"), "method": method})
+
+    monkeypatch.setattr(httpx, "AsyncClient", FakeAsyncClient)
+    monkeypatch.setattr(httpx, "get", lambda url, **kw: FakeResp(404))
+    monkeypatch.setattr(httpx, "put", lambda url, json=None, **kw: (verdaccio_payloads.append(json or {}), FakeResp(201, {"ok": True}))[1])
+
+    r_pub = client.post("/api/admin/catalog", content=tgz_buf.getvalue(), headers=adm_brw)
+    assert r_pub.status_code == 200, r_pub.text
+    pub_item = r_pub.json()["item"]
+    assert pub_item["spec"]["managedService"] == "equip-ledger"
+    svc_names = {s["name"] for s in client.get("/api/admin/services", headers=adm_brw).json()["services"]}
+    assert "equip-ledger" in svc_names
+    assert any("/apps/deploy" in u and b["service_name"] == "equip-ledger" for u, b in guardian_calls)
+
+    # 验证推入 Verdaccio 的前端 tarball 已彻底剥离 package/service/app.py
+    att_b64 = next(iter(verdaccio_payloads[-1]["_attachments"].values()))["data"]
+    with tarfile.open(fileobj=io.BytesIO(base64.b64decode(att_b64)), mode="r:gz") as fe_tf:
+        fe_names = fe_tf.getnames()
+    assert "package/lib/client.js" in fe_names
+    assert all(not n.startswith("package/service") for n in fe_names)
+
+    # 默认 org_ids=[] 未授权时任何员工访问网关均返回 403；授权 alice 所在部门 d_xt 后仅 alice 可访问，外单位 chengxiao 仍 403
+    assert client.get("/apps/equip-ledger/api/records").status_code == 401
+    assert client.get("/apps/equip-ledger/api/records", headers=alice_brw).status_code == 403
+
+    client.patch(
+        "/api/admin/catalog/dsh-web-equip-ledger",
+        headers=adm_brw,
+        json={"visibility_mode": "orgs", "org_ids": ["d_xt"]},
+    )
+    assert client.get("/apps/equip-ledger/api/records", headers=ext_brw).status_code == 403
+    # 实例通道禁止写操作
+    assert client.post("/apps/equip-ledger/api/records", headers=alice_inst, json={"x": 1}).status_code == 403
+
+    # 伪造 X-DSH-User: admin 请求头必须被网关剥离并重写为真实登录用户 alice
+    r_gw = client.post(
+        "/apps/equip-ledger/api/records",
+        headers={**alice_brw, "X-DSH-User": "admin"},
+        json={"device_name": "红外测温仪"},
+    )
+    assert r_gw.status_code == 200
+    assert r_gw.json()["echo_user"] == "alice"
+
+    # 下架应用自动吊销服务注册并通知 guardian 清理容器
+    r_del = client.delete("/api/admin/catalog/dsh-web-equip-ledger", headers=adm_brw)
+    assert r_del.status_code == 200
+    svc_names_after = {s["name"] for s in client.get("/api/admin/services", headers=adm_brw).json()["services"]}
+    assert "equip-ledger" not in svc_names_after
+    assert any("/apps/remove" in u and b["service_name"] == "equip-ledger" for u, b in guardian_calls)
+
+
+def test_builtin_presets_hygiene_and_tgz_ops_hardening(v2_env, monkeypatch):
+    """验证内置数字员工零底层路径泄漏、proxy_managed_app 未上架服务默认拒绝、一体包越界拦截与 /ops 前端防重契约。"""
+    import io
+    from pathlib import Path
+    import sys
+    import tarfile
+    import httpx
+    from app.catalog import BUILTIN_DIGITAL_EMPLOYEES, split_tgz_frontend_and_service
+
+    # 1. 全部 8 位内置数字员工严禁出现 /home/dsh 等底层容器路径或生硬黑话
+    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 8
+    for emp in BUILTIN_DIGITAL_EMPLOYEES:
+        sp = emp["spec"]
+        combined = "\n".join([
+            emp.get("title", ""),
+            emp.get("description", ""),
+            sp.get("welcomePrompt", ""),
+            sp.get("systemPrompt", ""),
+            *sp.get("starterPrompts", []),
+        ])
+        assert "/home/dsh" not in combined, f"container path leaked in {emp['item']}"
+        assert "System Prompt" not in combined
+
+    # 2. split_tgz_frontend_and_service 拦截路径穿越、符号链接与非法端口
+    bad_port_tgz = _make_tgz(
+        {
+            "name": "dsh-web-bad-port",
+            "version": "1.0.0",
+            "dsh": {"kind": "plugin", "appKind": "business-app", "backend": {"port": "not-a-port"}},
+        },
+        extra=[("package/service/app.py", b"x=1\n")],
+    )
+    with pytest.raises(ValueError, match="端口"):
+        split_tgz_frontend_and_service(bad_port_tgz, "dsh-web-bad-port", {"backend": {"port": "not-a-port"}})
+
+    sym_buf = io.BytesIO()
+    with tarfile.open(fileobj=sym_buf, mode="w:gz") as tf:
+        si = tarfile.TarInfo("package/service/evil_link")
+        si.type = tarfile.SYMTYPE
+        si.linkname = "/etc/passwd"
+        tf.addfile(si)
+    with pytest.raises(ValueError, match="符号链接"):
+        split_tgz_frontend_and_service(sym_buf.getvalue(), "dsh-web-sym", {})
+
+    # 3. guardian._deploy_app 端口容错与非法路径 400 校验
+    import types
+
+    repo_root = Path(__file__).resolve().parents[2]
+    monkeypatch.setenv("JUPYTERHUB_API_URL", "http://hub:8081/hub/api")
+    monkeypatch.setenv("JUPYTERHUB_API_TOKEN", "hub-tok")
+    monkeypatch.setitem(sys.modules, "docker", types.SimpleNamespace(from_env=lambda: None))
+    sys.path.insert(0, str(repo_root / "deploy/hub"))
+    try:
+        import guardian as guardian_mod
+
+        dummy_handler = guardian_mod.Handler.__new__(guardian_mod.Handler)
+        code_port, obj_port = dummy_handler._deploy_app({"service_name": "demo-svc", "port": "bad"})
+        assert code_port == 400 and "port" in obj_port["error"]
+
+        evil_tar_b64 = base64.b64encode(sym_buf.getvalue()).decode("ascii")
+        code_sym, obj_sym = dummy_handler._deploy_app(
+            {"service_name": "demo-svc", "port": 8000, "service_tar_b64": evil_tar_b64}
+        )
+        assert code_sym == 400 and "非法" in obj_sym["error"]
+    finally:
+        sys.path.pop(0)
+
+    # 4. proxy_managed_app 对仅在 platform_services 登记但未在 catalog(category='app') 上架的服务执行默认拒绝（404）
+    client: TestClient = v2_env["client"]
+    adm_brw = {"x-test-user": "admin", "x-test-source": "browser"}
+    alice_brw = {"x-test-user": "alice", "x-test-source": "browser"}
+    r_svc = client.post(
+        "/api/admin/services",
+        headers=adm_brw,
+        json={"name": "internal-only-svc", "url": "http://internal-only:8100"},
+    )
+    assert r_svc.status_code == 200
+    assert client.get("/apps/internal-only-svc/api/ping", headers=alice_brw).status_code == 404
+
+    # 5. /ops 前端关键加固契约静态核验 + 一句话智能生成配置 reasoning_effort=minimal / 400 回退 / ReadTimeout 类名兜底单测
+    ops_dir = repo_root / "deploy/platform/app/ops_ui"
+    core_js = (ops_dir / "core.js").read_text(encoding="utf-8")
+    sec_js = (ops_dir / "panels/security.js").read_text(encoding="utf-8")
+    know_js = (ops_dir / "panels/knowledge.js").read_text(encoding="utf-8")
+    users_js = (ops_dir / "panels/users.js").read_text(encoding="utf-8")
+    cat_js = (ops_dir / "panels/catalog.js").read_text(encoding="utf-8")
+    assert "q-scrim--modal" in core_js
+    assert "switchSeq" in core_js
+    assert "networkError: true" in core_js
+    assert "stillExists" in cat_js
+    assert "api('/admin/egress-mode')" not in sec_js
+    assert "method: 'PUT'" in sec_js
+    assert "rawData.api_js" in know_js
+    assert "/services/onlyoffice/web-apps/apps/api/documents/api.js" in know_js
+    assert "/idp/directory" not in users_js
+
+    draft_payloads: list[dict] = []
+    draft_mode = {"state": "reject_once"}
+
+    class FakeDraftClient:
+        def __init__(self, *a, **kw):
+            self.timeout = kw.get("timeout")
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, headers=None, json=None, **kw):
+            draft_payloads.append(dict(json or {}))
+            if draft_mode["state"] == "timeout":
+                raise httpx.ReadTimeout("")
+            if draft_mode["state"] == "reject_once" and "reasoning_effort" in (json or {}):
+                return type("R", (), {"status_code": 400, "text": "Unsupported parameter: reasoning_effort", "json": lambda self: {}})()
+            content_json = '{"title":"设备台账核查员","avatarChar":"核","roleTitle":"运维管理 · 台账核验","description":"核查每日设备借还台账","systemPrompt":"1. 核对借还记录；2. 严禁编造数据。","skills":["office-xlsx"],"playwright":false,"starterPrompts":["核对本周台账"]}'
+            return type(
+                "R",
+                (),
+                {
+                    "status_code": 200,
+                    "text": content_json,
+                    "json": lambda self: {"choices": [{"message": {"content": content_json}}]},
+                },
+            )()
+
+    monkeypatch.setattr(httpx, "AsyncClient", FakeDraftClient)
+    r_draft = client.post("/api/workshop/ai-draft", headers=alice_brw, json={"idea": "每周核对设备借还台账"})
+    assert r_draft.status_code == 200, r_draft.text
+    assert draft_payloads[0].get("reasoning_effort") == "minimal"
+    assert draft_payloads[0].get("max_tokens") == 2400
+    assert "reasoning_effort" not in draft_payloads[1]
+    assert r_draft.json()["draft"]["title"] == "设备台账核查员"
+
+    draft_mode["state"] = "timeout"
+    r_draft_to = client.post("/api/workshop/ai-draft", headers=alice_brw, json={"idea": "测试空异常消息超时"})
+    assert r_draft_to.status_code == 502
+    assert "ReadTimeout" in r_draft_to.json()["error"]
+
+
+
 
 
 

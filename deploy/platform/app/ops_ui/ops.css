@@ -520,6 +520,11 @@ html, body {
   color: var(--q-text-2);
 }
 
+.q-toast[data-tone="warn"] {
+  background: var(--q-warning);
+  color: var(--q-gray-0);
+}
+
 @media (max-width: 980px) {
   .ops-shell {
     grid-template-columns: minmax(0, 1fr);

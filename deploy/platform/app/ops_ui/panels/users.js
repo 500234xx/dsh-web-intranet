@@ -1,4 +1,4 @@
-import { api, confirmModal, esc, fmtTime, toast } from '../core.js';
+import { api, confirmModal, currentUser, esc, fmtTime, toast } from '../core.js';
 
 let subTab = 'list'; // 'list' | 'quotas'
 let searchKw = '';
@@ -62,16 +62,12 @@ export async function renderUsers(view, toolsEl, opts = {}) {
     toolsEl.querySelector('#btn-users-refresh').onclick = () => renderUsers(view, toolsEl);
   }
 
-  const [uRes, dirRes, qRes] = await Promise.all([
+  const [uRes, qRes] = await Promise.all([
     api('/admin/users'),
-    api('/idp/directory').catch(() => ({ ok: false, data: {} })),
     api('/admin/runtime-quotas'),
   ]);
   const users = (uRes.data && uRes.data.users) || [];
-  const orgs =
-    (dirRes.ok && Array.isArray(dirRes.data?.orgs) && dirRes.data.orgs.length
-      ? dirRes.data.orgs
-      : uRes.data?.orgs) || [];
+  const orgs = (uRes.data && uRes.data.orgs) || [];
   const quotas = (qRes.data && qRes.data.quotas) || {};
   const syncMeta = (uRes.data && uRes.data.idp_sync) || {};
 
@@ -104,7 +100,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
       .join('');
   };
 
-  const paint = () => {
+  const buildFilteredRowsHtml = () => {
     const kw = searchKw.trim().toLowerCase();
     const filtered = users.filter((u) => {
       if (selectedOrgId && !userMatchesOrg(u, selectedOrgId)) return false;
@@ -115,10 +111,140 @@ export async function renderUsers(view, toolsEl, opts = {}) {
         .toLowerCase()
         .includes(kw);
     });
+    if (!filtered.length) {
+      return `<tr><td colspan="5" class="q-subtle" style="padding:28px;text-align:center;">当前组织与筛选条件下无匹配的成员</td></tr>`;
+    }
+    return filtered
+      .map((u) => {
+        const isAdm = (u.roles || []).includes('platform-admin');
+        const isSelfAdm = isAdm && currentUser.username && u.username === currentUser.username;
+        const display = u.real_name || u.username;
+        const deptText = [u.company_name, u.dept].filter(Boolean).join(' · ') || '未分配部门';
+        const postText = [u.position, u.duty].filter(Boolean).join(' / ');
+        return `
+          <tr class="q-row">
+            <td class="q-nowrap" title="${esc(`${display} (${u.username})`)}">
+              <div style="font-weight:500;">${esc(display)}</div>
+              <div class="q-subtle">${esc(u.username)}</div>
+            </td>
+            <td>
+              <div class="q-muted">${esc(deptText)}</div>
+              ${postText ? `<div class="q-subtle">${esc(postText)}</div>` : ''}
+            </td>
+            <td>
+              ${isAdm ? '<span class="q-tag">平台管理员</span>' : '<span class="q-subtle">普通成员</span>'}
+            </td>
+            <td>
+              <span class="q-status" data-tone="${!u.enabled ? 'danger' : u.running ? 'ok' : 'idle'}">
+                <i class="q-status__dot"></i>
+                <span>${!u.enabled ? '账号已停用' : u.running ? '运行中' : '休眠待唤醒'}</span>
+              </span>
+              ${u.last_activity ? `<div class="q-subtle">${esc(fmtTime(u.last_activity))}</div>` : ''}
+            </td>
+            <td class="q-col-actions">
+              <div style="display:inline-flex;gap:6px;">
+                ${
+                  u.running
+                    ? `<button type="button" class="q-btn q-btn--danger q-btn--sm" data-stop-inst="${esc(u.username)}">停止实例</button>`
+                    : u.enabled
+                      ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-start-inst="${esc(u.username)}">启动实例</button>`
+                      : ''
+                }
+                ${
+                  isSelfAdm
+                    ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" disabled title="不可取消当前登录账号自身的管理员权限">当前管理员</button>`
+                    : `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-toggle-admin="${esc(u.username)}" data-is-admin="${isAdm ? '1' : '0'}">${isAdm ? '取消管理员' : '设为管理员'}</button>`
+                }
+              </div>
+            </td>
+          </tr>
+        `;
+      })
+      .join('');
+  };
 
+  const bindRowActions = (scopeEl) => {
+    scopeEl.querySelectorAll('[data-toggle-admin]').forEach((btn) => {
+      btn.onclick = async () => {
+        const uname = btn.getAttribute('data-toggle-admin');
+        const curAdmin = btn.getAttribute('data-is-admin') === '1';
+        const ok = await confirmModal({
+          title: curAdmin ? `取消「${uname}」的管理员权限？` : `授予「${uname}」平台管理员权限？`,
+          body: curAdmin
+            ? '取消后该账号将立即无法进入运营管理台。'
+            : '授予后该账号可进入运营管理台管理组织、能力、模板与安全策略。',
+          confirmText: curAdmin ? '确认取消' : '确认授予',
+          tone: curAdmin ? 'danger' : 'primary',
+        });
+        if (!ok) return;
+        btn.disabled = true;
+        const r = await api('/admin/roles', {
+          method: curAdmin ? 'DELETE' : 'POST',
+          body: { username: uname, role: 'platform-admin' },
+        });
+        btn.disabled = false;
+        if (r.ok) {
+          toast('成员角色变更已生效');
+          void renderUsers(view, toolsEl);
+        } else {
+          toast(r.error || '变更失败', 'danger');
+        }
+      };
+    });
+
+    scopeEl.querySelectorAll('[data-start-inst]').forEach((btn) => {
+      btn.onclick = async () => {
+        const uname = btn.getAttribute('data-start-inst');
+        btn.disabled = true;
+        const r = await api(`/admin/instances/${encodeURIComponent(uname)}/start`, {
+          method: 'POST',
+          body: {},
+        });
+        btn.disabled = false;
+        if (r.ok) {
+          toast(`已向 ${uname} 发送工作台唤醒指令`);
+          void renderUsers(view, toolsEl);
+        } else {
+          toast(r.error || '启动实例失败', 'danger');
+        }
+      };
+    });
+
+    scopeEl.querySelectorAll('[data-stop-inst]').forEach((btn) => {
+      btn.onclick = async () => {
+        const uname = btn.getAttribute('data-stop-inst');
+        const ok = await confirmModal({
+          title: `停止「${uname}」当前运行的工作台？`,
+          body: '正在执行的临时任务将中断，已保存的对话与资料库文档不受影响。',
+          confirmText: '停止实例',
+          tone: 'danger',
+        });
+        if (!ok) return;
+        btn.disabled = true;
+        const r = await api(`/admin/instances/${encodeURIComponent(uname)}/stop`, {
+          method: 'POST',
+          body: {},
+        });
+        btn.disabled = false;
+        if (r.ok) {
+          toast(`已停止 ${uname} 的工作台实例`);
+          void renderUsers(view, toolsEl);
+        } else {
+          toast(r.error || '停止实例失败', 'danger');
+        }
+      };
+    });
+  };
+
+  const paint = () => {
     const selectedOrgName = selectedOrgId ? byId.get(selectedOrgId)?.bizorg_name || '所选组织' : '全部组织';
 
     view.innerHTML = `
+      ${
+        !uRes.ok
+          ? `<div class="q-notice" data-tone="danger">加载组织与成员名录失败：${esc(uRes.error || '请点击右上角「刷新」重试')}</div>`
+          : ''
+      }
       <div class="q-tabs" role="tablist">
         <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'list'}" data-utab="list">
           <span>组织架构与成员</span>
@@ -172,56 +298,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
                     <th class="q-col-actions" style="width:196px;">操作</th>
                   </tr>
                 </thead>
-                <tbody>
-                  ${
-                    filtered.length
-                      ? filtered
-                          .map((u) => {
-                            const isAdm = (u.roles || []).includes('platform-admin');
-                            const display = u.real_name || u.username;
-                            const deptText = [u.company_name, u.dept].filter(Boolean).join(' · ') || '未分配部门';
-                            const postText = [u.position, u.duty].filter(Boolean).join(' / ');
-                            return `
-                        <tr class="q-row">
-                          <td class="q-nowrap" title="${esc(`${display} (${u.username})`)}">
-                            <div style="font-weight:500;">${esc(display)}</div>
-                            <div class="q-subtle">${esc(u.username)}</div>
-                          </td>
-                          <td>
-                            <div class="q-muted">${esc(deptText)}</div>
-                            ${postText ? `<div class="q-subtle">${esc(postText)}</div>` : ''}
-                          </td>
-                          <td>
-                            ${isAdm ? '<span class="q-tag">平台管理员</span>' : '<span class="q-subtle">普通成员</span>'}
-                          </td>
-                          <td>
-                            <span class="q-status" data-tone="${!u.enabled ? 'danger' : u.running ? 'ok' : 'idle'}">
-                              <i class="q-status__dot"></i>
-                              <span>${!u.enabled ? '账号已停用' : u.running ? '运行中' : '休眠待唤醒'}</span>
-                            </span>
-                            ${u.last_activity ? `<div class="q-subtle">${esc(fmtTime(u.last_activity))}</div>` : ''}
-                          </td>
-                          <td class="q-col-actions">
-                            <div style="display:inline-flex;gap:6px;">
-                              ${
-                                u.running
-                                  ? `<button type="button" class="q-btn q-btn--danger q-btn--sm" data-stop-inst="${esc(u.username)}">停止实例</button>`
-                                  : u.enabled
-                                    ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-start-inst="${esc(u.username)}">启动实例</button>`
-                                    : ''
-                              }
-                              <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-toggle-admin="${esc(u.username)}" data-is-admin="${isAdm ? '1' : '0'}">
-                                ${isAdm ? '取消管理员' : '设为管理员'}
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      `;
-                          })
-                          .join('')
-                      : `<tr><td colspan="5" class="q-subtle" style="padding:28px;text-align:center;">当前组织与筛选条件下无匹配的成员</td></tr>`
-                  }
-                </tbody>
+                <tbody id="users-tbody">${buildFilteredRowsHtml()}</tbody>
               </table>
             </div>
           </div>
@@ -261,7 +338,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
             </div>
           </div>
           <div style="display:flex;justify-content:flex-end;padding-top:8px;">
-            <button type="submit" class="q-btn q-btn--primary q-btn--md">保存配额策略</button>
+            <button type="submit" class="q-btn q-btn--primary q-btn--md" id="quotas-submit-btn">保存配额策略</button>
           </div>
         </form>
       `
@@ -300,88 +377,20 @@ export async function renderUsers(view, toolsEl, opts = {}) {
     });
 
     const sInp = view.querySelector('#users-search-inp');
-    if (sInp) {
-      sInp.oninput = (e) => {
+    const tbody = view.querySelector('#users-tbody');
+    if (sInp && tbody) {
+      sInp.addEventListener('input', (e) => {
         searchKw = e.target.value;
-        const pos = sInp.selectionStart;
-        paint();
-        const nextInp = view.querySelector('#users-search-inp');
-        if (nextInp) {
-          nextInp.focus();
-          nextInp.setSelectionRange(pos, pos);
-        }
-      };
+        tbody.innerHTML = buildFilteredRowsHtml();
+        bindRowActions(tbody);
+      });
     }
-
-    view.querySelectorAll('[data-toggle-admin]').forEach((btn) => {
-      btn.onclick = async () => {
-        const uname = btn.getAttribute('data-toggle-admin');
-        const curAdmin = btn.getAttribute('data-is-admin') === '1';
-        const ok = await confirmModal({
-          title: curAdmin ? `取消「${uname}」的管理员权限？` : `授予「${uname}」平台管理员权限？`,
-          body: curAdmin
-            ? '取消后该账号将立即无法进入运营管理台。'
-            : '授予后该账号可进入运营管理台管理组织、能力、模板与安全策略。',
-          confirmText: curAdmin ? '确认取消' : '确认授予',
-          tone: curAdmin ? 'danger' : 'primary',
-        });
-        if (!ok) return;
-        const r = await api('/admin/roles', {
-          method: curAdmin ? 'DELETE' : 'POST',
-          body: { username: uname, role: 'platform-admin' },
-        });
-        if (r.ok) {
-          toast('成员角色变更已生效');
-          void renderUsers(view, toolsEl);
-        } else {
-          toast(r.error || '变更失败', 'danger');
-        }
-      };
-    });
-
-    view.querySelectorAll('[data-start-inst]').forEach((btn) => {
-      btn.onclick = async () => {
-        const uname = btn.getAttribute('data-start-inst');
-        btn.disabled = true;
-        const r = await api(`/admin/instances/${encodeURIComponent(uname)}/start`, {
-          method: 'POST',
-          body: {},
-        });
-        btn.disabled = false;
-        if (r.ok) {
-          toast(`已向 ${uname} 发送工作台唤醒指令`);
-          void renderUsers(view, toolsEl);
-        } else {
-          toast(r.error || '启动实例失败', 'danger');
-        }
-      };
-    });
-
-    view.querySelectorAll('[data-stop-inst]').forEach((btn) => {
-      btn.onclick = async () => {
-        const uname = btn.getAttribute('data-stop-inst');
-        const ok = await confirmModal({
-          title: `停止「${uname}」当前运行的工作台？`,
-          body: '正在执行的临时任务将中断，已保存的对话与知识库文档不受影响。',
-          confirmText: '停止实例',
-          tone: 'danger',
-        });
-        if (!ok) return;
-        const r = await api(`/admin/instances/${encodeURIComponent(uname)}/stop`, {
-          method: 'POST',
-          body: {},
-        });
-        if (r.ok) {
-          toast(`已停止 ${uname} 的工作台实例`);
-          void renderUsers(view, toolsEl);
-        } else {
-          toast(r.error || '停止实例失败', 'danger');
-        }
-      };
-    });
+    if (tbody) bindRowActions(tbody);
 
     view.querySelector('#quotas-form')?.addEventListener('submit', async (ev) => {
       ev.preventDefault();
+      const subBtn = view.querySelector('#quotas-submit-btn');
+      if (subBtn) subBtn.disabled = true;
       const fd = new FormData(ev.target);
       const idleMin = Number(fd.get('idle_timeout_minutes'));
       const payload = {
@@ -395,6 +404,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
         spawn_http_timeout: Number(fd.get('spawn_http_timeout')),
       };
       const r = await api('/admin/runtime-quotas', { method: 'POST', body: payload });
+      if (subBtn) subBtn.disabled = false;
       if (r.ok) {
         toast('实例资源与回收配额已保存');
         void renderUsers(view, toolsEl);

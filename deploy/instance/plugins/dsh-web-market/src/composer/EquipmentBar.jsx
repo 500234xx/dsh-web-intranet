@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Icon, QinghengRoot, Tag } from '@dsh-web/ui';
+import { Icon, Tag } from '@dsh-web/ui';
 import { useRuntimeRoster } from '../runtimeBus.js';
 import {
   attachCitationToSession,
@@ -14,7 +14,7 @@ import {
 function cleanToolTitle(m) {
   if (!m) return '扩展工具';
   if (m.id === 'browser') return '网页操作';
-  if (m.id === 'platform') return '知识库检索与模板';
+  if (m.id === 'platform') return '资料库检索与模板';
   return String(m.title || m.id).replace(/连接器/g, '工具').trim();
 }
 
@@ -98,12 +98,7 @@ export function EquipmentBar({ sessionId }) {
   };
 
   const handleToggleBrowser = () => {
-    const cur = getSessionEquipment(sessionKey);
-    const wasArmed = cur.mcps.includes('browser');
     toggleConnector('browser');
-    if (wasArmed && typeof window.__dshCloseBrowserLive === 'function') {
-      window.__dshCloseBrowserLive();
-    }
   };
 
   const removeCitation = (docId) => {
@@ -162,17 +157,17 @@ export function EquipmentBar({ sessionId }) {
     equip.citations.length > 0 || equip.skills.length > 0 || activeNonBrowserMcps.length > 0;
 
   return (
-    <QinghengRoot>
+    <>
       <div ref={barRef} className="q-equip-bar" data-testid="composer-equipment-bar">
         <button
           type="button"
           className="q-equip-btn"
           data-testid="composer-cite-library-btn"
-          title="从知识库选择参考文档、制度或标准模板"
+          title="从资料库选择参考文档、制度或标准模板"
           onClick={openLibraryPicker}
         >
           <Icon name="book" size={15} />
-          <span>知识库</span>
+          <span>资料库</span>
         </button>
 
         <button
@@ -226,78 +221,76 @@ export function EquipmentBar({ sessionId }) {
 
       {menuOpen && typeof document !== 'undefined'
         ? createPortal(
-            <QinghengRoot className="q-portal-root">
-              <div
-                ref={menuRef}
-                role="menu"
-                aria-label="选择技能与工具"
-                data-testid="composer-tools-menu"
-                className="q-pop"
-                style={{
-                  position: 'fixed',
-                  left: menuPos.left,
-                  top: menuPos.openUp ? 'auto' : menuPos.top,
-                  bottom: menuPos.openUp ? window.innerHeight - menuPos.top : 'auto',
-                  minWidth: 256,
-                  maxWidth: 320,
-                }}
-              >
-                {skills && skills.length > 0 ? (
-                  <>
-                    <div className="q-combo__group">办公专业技能</div>
-                    {skills.map((s) => {
-                      const armed = equip.skills.includes(s.id);
-                      return (
-                        <button
-                          key={s.id}
-                          type="button"
-                          role="menuitemcheckbox"
-                          aria-checked={armed ? 'true' : 'false'}
-                          className="q-menu-item"
-                          onClick={() => toggleSkill(s.id)}
-                        >
-                          <Icon name={armed ? 'check' : 'layers'} size={14} />
-                          <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                            {s.title || s.id}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </>
-                ) : null}
+            <div
+              ref={menuRef}
+              role="menu"
+              aria-label="选择技能与工具"
+              data-testid="composer-tools-menu"
+              className="q-pop q-portal-root"
+              style={{
+                position: 'fixed',
+                left: menuPos.left,
+                top: menuPos.openUp ? 'auto' : menuPos.top,
+                bottom: menuPos.openUp ? window.innerHeight - menuPos.top : 'auto',
+                minWidth: 256,
+                maxWidth: 320,
+              }}
+            >
+              {skills && skills.length > 0 ? (
+                <>
+                  <div className="q-combo__group">办公专业技能</div>
+                  {skills.map((s) => {
+                    const armed = equip.skills.includes(s.id);
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={armed ? 'true' : 'false'}
+                        className="q-menu-item"
+                        onClick={() => toggleSkill(s.id)}
+                      >
+                        <Icon name={armed ? 'check' : 'layers'} size={14} />
+                        <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {s.title || s.id}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </>
+              ) : null}
 
-                {skills && skills.length > 0 && nonBrowserTools.length > 0 ? (
-                  <div className="q-menu-sep" />
-                ) : null}
+              {skills && skills.length > 0 && nonBrowserTools.length > 0 ? (
+                <div className="q-menu-sep" />
+              ) : null}
 
-                {nonBrowserTools.length > 0 ? (
-                  <>
-                    <div className="q-combo__group">业务扩展工具</div>
-                    {nonBrowserTools.map((m) => {
-                      const armed = equip.mcps.includes(m.id);
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          role="menuitemcheckbox"
-                          aria-checked={armed ? 'true' : 'false'}
-                          className="q-menu-item"
-                          onClick={() => toggleConnector(m.id)}
-                        >
-                          <Icon name={armed ? 'check' : 'plug'} size={14} />
-                          <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                            {cleanToolTitle(m)}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </>
-                ) : null}
-              </div>
-            </QinghengRoot>,
-            document.body,
+              {nonBrowserTools.length > 0 ? (
+                <>
+                  <div className="q-combo__group">业务扩展工具</div>
+                  {nonBrowserTools.map((m) => {
+                    const armed = equip.mcps.includes(m.id);
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={armed ? 'true' : 'false'}
+                        className="q-menu-item"
+                        onClick={() => toggleConnector(m.id)}
+                      >
+                        <Icon name={armed ? 'check' : 'plug'} size={14} />
+                        <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {cleanToolTitle(m)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </>
+              ) : null}
+            </div>,
+            document.getElementById('q-portal-host') || document.body,
           )
         : null}
-    </QinghengRoot>
+    </>
   );
 }

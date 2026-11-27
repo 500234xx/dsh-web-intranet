@@ -10,13 +10,13 @@ function categoryLabel(cat) {
 }
 
 function friendlyToolName(id) {
-  if (id === 'platform') return '知识库检索与标准模板';
+  if (id === 'platform') return '资料库检索与标准模板';
   if (id === 'mcp-office-toolkit') return '公文校核与办公精算工具';
   if (id === 'mcp-enterprise-utils') return '文档结构诊断与格式转换工具';
   return String(id || '').replace(/连接器/g, '工具');
 }
 
-export function CatalogItemDrawer({ item, onClose, onToggle, onStartChat, onClonePreset }) {
+export function CatalogItemDrawer({ item, toggling = false, onClose, onToggle, onStartChat, onClonePreset }) {
   if (!item) return null;
   const spec = item.spec || {};
   const p = spec.preset && typeof spec.preset === 'object' ? { ...spec, ...spec.preset } : spec;
@@ -104,6 +104,7 @@ export function CatalogItemDrawer({ item, onClose, onToggle, onStartChat, onClon
             <span className="q-subtle">{item.enabled ? '已开启' : '已关闭'}</span>
             <Switch
               checked={Boolean(item.enabled)}
+              disabled={toggling}
               label={`启用 ${item.title}`}
               onChange={(next) => onToggle(item, next)}
             />

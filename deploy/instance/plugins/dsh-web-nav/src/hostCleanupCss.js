@@ -12,7 +12,8 @@ export const HOST_CLEANUP_CSS = `
   padding: 2px 4px;
 }
 
-/* 清零侧栏左上角、折叠窄栏及对话欢迎页的小鲸鱼图形徽标与残余空隙 */
+/* 单一事实源清零开发态角标、侧栏左上角、折叠窄栏及欢迎页的小鲸鱼徽标（严禁触碰 .widthHandle 与「对话 | 轨迹」栏） */
+[class*="_previewBadge"],
 [class*="_brandMark"],
 [class*="_railMark"],
 [class*="_fishHitbox"],

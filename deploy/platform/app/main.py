@@ -211,9 +211,11 @@ async def oauth_login(request: Request):
 
 def oauth_callback(request: Request, code: str = "", state: str = ""):
     raw = request.cookies.get(OAUTH_STATE_COOKIE)
+    if not raw:
+        return JSONResponse({"error": "bad oauth state"}, status_code=400)
     try:
         saved = signer.loads(raw, max_age=600)
-    except BadSignature:
+    except (BadSignature, TypeError, ValueError):
         saved = None
     if not code or not saved or saved.get("s") != state:
         return JSONResponse({"error": "bad oauth state"}, status_code=400)
@@ -673,7 +675,11 @@ def ops_assets(asset_path: str, request: Request):
     )
 
 
-GUARDIAN_URL = os.environ.get("DSH_RUNNER_URL", "http://hub:8091")
+GUARDIAN_URL = (
+    os.environ.get("DSH_GUARDIAN_URL")
+    or os.environ.get("DSH_RUNNER_URL")
+    or "http://hub:8091"
+).rstrip("/")
 
 
 def _instance_live_stats() -> dict:
@@ -891,10 +897,13 @@ def ops_health(request: Request):
             False,
         ))
 
-    services = []
-    for svc, url, is_opt in checks:
+    from concurrent.futures import ThreadPoolExecutor
+
+    services: list[dict | None] = [None] * len(checks)
+    http_tasks: list[tuple[int, str, str, bool]] = []
+    for idx, (svc, url, is_opt) in enumerate(checks):
         if svc == "platform":
-            services.append({"name": svc, "ok": True, "ms": 0, "detail": "self", "optional": False})
+            services[idx] = {"name": svc, "ok": True, "ms": 0, "detail": "self", "optional": False}
         elif svc == "platform-db":
             import time as _time
 
@@ -902,24 +911,35 @@ def ops_health(request: Request):
             try:
                 with engine.connect() as conn:
                     conn.execute(text("SELECT 1"))
-                services.append({
+                services[idx] = {
                     "name": svc, "ok": True,
                     "ms": int((_time.monotonic() - start) * 1000),
                     "detail": 200,
                     "optional": False,
-                })
+                }
             except Exception as exc:
-                services.append({
+                services[idx] = {
                     "name": svc, "ok": False,
                     "ms": int((_time.monotonic() - start) * 1000),
                     "detail": str(exc)[:80],
                     "optional": False,
-                })
+                }
         elif not url:
-            services.append({"name": svc, "ok": False, "ms": 0, "detail": "未配置", "optional": is_opt})
+            services[idx] = {"name": svc, "ok": False, "ms": 0, "detail": "未配置", "optional": is_opt}
         else:
-            probed = _probe(url, timeout=1.5 if is_opt else 3.0)
-            services.append({"name": svc, **probed, "optional": is_opt})
+            http_tasks.append((idx, svc, url, is_opt))
+
+    if http_tasks:
+        def _run_probe(item: tuple[int, str, str, bool]):
+            i, s_name, u_str, opt_flag = item
+            probed = _probe(u_str, timeout=1.5 if opt_flag else 3.0)
+            return i, {"name": s_name, **probed, "optional": opt_flag}
+
+        with ThreadPoolExecutor(max_workers=min(8, len(http_tasks))) as pool:
+            for i, res_item in pool.map(_run_probe, http_tasks):
+                services[i] = res_item
+
+    out_services = [s for s in services if s is not None]
     builtin_titles = {
         "platform": "平台治理服务",
         "platform-db": "平台数据库",
@@ -934,9 +954,9 @@ def ops_health(request: Request):
         **builtin_titles,
         **{s["name"]: s.get("title") or "" for s in ServiceStore(engine).list() if s.get("title")},
     }
-    for s in services:
+    for s in out_services:
         s["title"] = titles.get(s["name"], "")
-    return {"services": services}
+    return {"services": out_services}
 
 
 # ---- 唯一模型网关运营：员工端收敛为唯一逻辑模型（dsh-default / 信通千问），后台维护主备池与热切换 ----

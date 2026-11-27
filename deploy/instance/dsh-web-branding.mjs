@@ -1,7 +1,7 @@
 // dsh-web-branding: 内网版产品名与国网绿（#006B5B）工作台主题注入。
 // 严守 docs/agents/customization.md（零侵入上游 node_modules）：经
-// webserver/index-inject 注入国网绿样式变量并替换标题与开发态徽标。
-// 产品名来自 /tmp/dsh-platform-config.json（admin-patch.mjs 按部署 env 落盘）。
+// webserver/index-inject 注入国网绿主题变量并同步页面标题与标签页图标；
+// 宿主侧冗余元素隐藏统一归口 dsh-web-nav/src/hostCleanupCss.js 单一事实源。
 import fs from 'node:fs'
 
 export const name = 'dsh-web-branding'
@@ -34,36 +34,10 @@ button[data-variant="primary"], [data-slot="button"][data-variant="primary"] {
 button[data-variant="primary"]:hover, [data-slot="button"][data-variant="primary"]:hover {
   background-color: var(--sgcc-green-hover) !important;
 }
-.sgcc-brand-pill {
-  display: inline-flex;
-  align-items: center;
-  font-weight: 600;
-  font-size: 14.5px;
-  color: var(--dsw-alias-label-primary, #111B19);
-  letter-spacing: 0.2px;
-}
 ::-webkit-scrollbar { width: 7px; height: 7px; }
 ::-webkit-scrollbar-thumb { background: rgba(0, 107, 91, 0.22); border-radius: 999px; }
 ::-webkit-scrollbar-thumb:hover { background: rgba(0, 107, 91, 0.42); }
-`
-
-export function apply(ctx) {
-  let product = '信通千问'
-  try {
-    product =
-      JSON.parse(fs.readFileSync('/tmp/dsh-platform-config.json', 'utf8'))
-        .product_name || product
-  } catch {}
-  const literal = JSON.stringify(product)
-  const dynamicCss = `:root { --dsh-product-text: ${literal}; }\n` + SGCC_THEME_CSS + `
-/* 欢迎页主标题与全站去小鲸鱼徽标：将上游默认标题与鲸鱼图标清零，统一为内网品牌字标 */
-[class*="_previewBadge"],
-[class*="_brandMark"],
-[class*="_railMark"],
-[class*="_fishHitbox"],
-[data-home-whale] {
-  display: none !important;
-}
+/* 欢迎页主标题文案收敛为内网产品名 */
 [class*="_headline"] > [class*="_titleGroup"] > span:first-child {
   font-size: 0 !important;
   line-height: 0 !important;
@@ -77,6 +51,17 @@ export function apply(ctx) {
   color: var(--dsw-alias-label-primary, #111B19);
 }
 `
+
+export function apply(ctx) {
+  let product = '信通千问'
+  try {
+    product =
+      JSON.parse(fs.readFileSync('/tmp/dsh-platform-config.json', 'utf8'))
+        .product_name || product
+  } catch {}
+  const literal = JSON.stringify(product)
+  const dynamicCss = `:root { --dsh-product-text: ${literal}; }\n` + SGCC_THEME_CSS
+
   ctx.on('webserver/index-inject', (table) => {
     table.push({
       kind: 'style',

@@ -647,9 +647,6 @@ def register_toolkit_mcp_routes(
         seen_user(name, "instance")
         return name, None
 
-    async def toolkit_health():
-        return {"ok": True, "service": "mcp-office-toolkit", "tools": len(TOOLKIT_MCP_TOOLS)}
-
     async def toolkit_mcp(request: Request):
         name, err = _auth_instance(request)
         if err:
@@ -676,9 +673,6 @@ def register_toolkit_mcp_routes(
             audit=audit,
         )
 
-    async def enterprise_utils_health():
-        return {"ok": True, "service": "mcp-enterprise-utils", "tools": len(ENTERPRISE_UTILS_TOOLS)}
-
     async def enterprise_utils_mcp(request: Request):
         name, err = _auth_instance(request)
         if err:
@@ -703,7 +697,5 @@ def register_toolkit_mcp_routes(
             audit=audit,
         )
 
-    app.add_api_route(prefix + "/mcp-toolkit", toolkit_health, methods=["GET"])
     app.add_api_route(prefix + "/mcp-toolkit", toolkit_mcp, methods=["POST"])
-    app.add_api_route(prefix + "/mcp-enterprise-utils", enterprise_utils_health, methods=["GET"])
     app.add_api_route(prefix + "/mcp-enterprise-utils", enterprise_utils_mcp, methods=["POST"])

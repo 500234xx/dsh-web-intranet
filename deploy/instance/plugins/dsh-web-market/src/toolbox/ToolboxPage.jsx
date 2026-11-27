@@ -16,11 +16,12 @@ import {
 } from '@dsh-web/ui';
 import { PBASE, resolveEmployeeChar } from '../defaults.js';
 import { runtimeBus } from '../runtimeBus.js';
+import { ensureBlankSessionWithPreset } from '../session/startPresetSession.js';
 import { WorkshopEditorPage } from '../workshop/WorkshopEditorPage.jsx';
 import { CatalogGrid } from './CatalogGrid.jsx';
 import { CatalogItemDrawer } from './CatalogItemDrawer.jsx';
 
-export function ToolboxPage({ layout, uiWorkspace }) {
+function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
   const confirm = useConfirm();
   const toast = useToast();
 
@@ -36,6 +37,7 @@ export function ToolboxPage({ layout, uiWorkspace }) {
 
   const [drawerItemId, setDrawerItemId] = useState(null);
   const [editorState, setEditorState] = useState(null); // { category: 'preset'|'skill'|'mcp', item: obj|null }
+  const [togglingSet, setTogglingSet] = useState(() => new Set());
 
   const loadAll = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -59,6 +61,7 @@ export function ToolboxPage({ layout, uiWorkspace }) {
 
   const handleToggleItem = useCallback(
     async (item, nextEnabled) => {
+      if (!item || togglingSet.has(item.item)) return;
       if (!nextEnabled && item.default_enabled) {
         const ok = confirm
           ? await confirm({
@@ -73,6 +76,7 @@ export function ToolboxPage({ layout, uiWorkspace }) {
 
       // 乐观更新，零全页闪烁
       const prevEnabled = Boolean(item.enabled);
+      setTogglingSet((prev) => new Set(prev).add(item.item));
       setCatalogItems((prev) =>
         prev.map((row) => (row.item === item.item ? { ...row, enabled: nextEnabled, mine: nextEnabled } : row)),
       );
@@ -88,22 +92,27 @@ export function ToolboxPage({ layout, uiWorkspace }) {
           prev.map((row) => (row.item === item.item ? { ...row, enabled: prevEnabled, mine: prevEnabled } : row)),
         );
         if (toast) toast(err.message || '切换状态失败，请重试', 'danger');
+      } finally {
+        setTogglingSet((prev) => {
+          const next = new Set(prev);
+          next.delete(item.item);
+          return next;
+        });
       }
     },
-    [confirm, toast],
+    [confirm, toast, togglingSet],
   );
 
   const launchPresetChat = useCallback(
     async (presetId) => {
       await runtimeBus.refresh(false);
-      if (layout && layout.closePanel) layout.closePanel();
-      if (uiWorkspace && uiWorkspace.startSession) {
-        setTimeout(() => {
-          uiWorkspace.startSession(undefined, { clearPreviousDraft: false, agentPreset: presetId }).catch(() => {});
-        }, 60);
+      try {
+        await ensureBlankSessionWithPreset({ sessions, uiWorkspace, remote, layout }, presetId);
+      } catch {
+        // ignore
       }
     },
-    [layout, uiWorkspace],
+    [layout, uiWorkspace, sessions, remote],
   );
 
   const handleClonePreset = useCallback((catItem) => {
@@ -184,9 +193,18 @@ export function ToolboxPage({ layout, uiWorkspace }) {
     };
   }, [tab, catalogItems, workshopItems]);
 
+  const pubStatusByWorkshopKey = useMemo(() => {
+    const map = new Map();
+    for (const r of pubRequests) {
+      const k = r.workshop_item_id ? `id:${r.workshop_item_id}` : `${r.category}:${r.slug}`;
+      if (!map.has(k)) map.set(k, r);
+    }
+    return map;
+  }, [pubRequests]);
+
   if (editorState) {
     return (
-      <QinghengRoot style={{ height: '100%', overflowY: 'auto' }}>
+      <div style={{ height: '100%', overflowY: 'auto' }}>
         <WorkshopEditorPage
           category={editorState.category}
           initialItem={editorState.item}
@@ -199,18 +217,17 @@ export function ToolboxPage({ layout, uiWorkspace }) {
             await loadAll(true);
           }}
         />
-      </QinghengRoot>
+      </div>
     );
   }
 
   return (
-    <QinghengRoot style={{ height: '100%' }}>
-      <div className="q-tb-page" data-testid="dsh-toolbox-page">
+    <div className="q-tb-page" data-testid="dsh-toolbox-page">
         <div className="q-tb-inner">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
-            <div>
-              <h1 style={{ margin: 0, fontSize: 20, lineHeight: '28px', fontWeight: 600 }}>工具箱</h1>
-            </div>
+            <h1 style={{ margin: 0, fontSize: 20, lineHeight: '28px', fontWeight: 600 }} data-testid="toolbox-page-title">
+              工具箱
+            </h1>
             {tab === 'workshop' ? (
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <Button
@@ -274,6 +291,7 @@ export function ToolboxPage({ layout, uiWorkspace }) {
             <CatalogGrid
               items={filteredCatalog}
               loading={loading}
+              togglingSet={togglingSet}
               onSelectItem={(it) => setDrawerItemId(it.item)}
               onToggleItem={handleToggleItem}
             />
@@ -303,6 +321,9 @@ export function ToolboxPage({ layout, uiWorkspace }) {
                   {filteredWorkshop.map((ws) => {
                     const banned = ws.status === 'banned';
                     const pid = (ws.spec && ws.spec.presetId) || `custom-${ws.slug}`;
+                    const pubReq =
+                      pubStatusByWorkshopKey.get(`id:${ws.id}`) ||
+                      pubStatusByWorkshopKey.get(`${ws.category}:${ws.slug}`);
                     const char =
                       ws.category === 'preset'
                         ? resolveEmployeeChar({ ...(ws.spec || {}), title: ws.title })
@@ -337,6 +358,23 @@ export function ToolboxPage({ layout, uiWorkspace }) {
                             </span>
                             {banned ? (
                               <StatusDot tone="danger" label="已停用" />
+                            ) : pubReq ? (
+                              <StatusDot
+                                tone={
+                                  pubReq.status === 'approved'
+                                    ? 'ok'
+                                    : pubReq.status === 'rejected'
+                                      ? 'danger'
+                                      : 'warn'
+                                }
+                                label={
+                                  pubReq.status === 'approved'
+                                    ? '已上架'
+                                    : pubReq.status === 'rejected'
+                                      ? '已退回'
+                                      : '待审核'
+                                }
+                              />
                             ) : null}
                           </div>
                           <div
@@ -438,12 +476,20 @@ export function ToolboxPage({ layout, uiWorkspace }) {
 
         <CatalogItemDrawer
           item={drawerItem}
+          toggling={Boolean(drawerItem && togglingSet.has(drawerItem.item))}
           onClose={() => setDrawerItemId(null)}
           onToggle={handleToggleItem}
           onStartChat={launchPresetChat}
           onClonePreset={handleClonePreset}
         />
-      </div>
+    </div>
+  );
+}
+
+export function ToolboxPage(props) {
+  return (
+    <QinghengRoot style={{ height: '100%' }}>
+      <ToolboxPageInner {...props} />
     </QinghengRoot>
   );
 }

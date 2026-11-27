@@ -2,7 +2,7 @@ import React from 'react';
 import { Avatar, EmptyState, Skeleton, Switch, useDelayedLoading } from '@dsh-web/ui';
 import { resolveEmployeeChar } from '../defaults.js';
 
-export function CatalogGrid({ items = [], loading = false, onSelectItem, onToggleItem }) {
+export function CatalogGrid({ items = [], loading = false, togglingSet = null, onSelectItem, onToggleItem }) {
   const showSkel = useDelayedLoading(loading, 300);
 
   if (loading && showSkel && items.length === 0) {
@@ -49,7 +49,10 @@ export function CatalogGrid({ items = [], loading = false, onSelectItem, onToggl
             data-testid={`catalog-card-${it.item}`}
             onClick={() => onSelectItem(it)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') onSelectItem(it);
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onSelectItem(it);
+              }
             }}
           >
             <Avatar
@@ -86,6 +89,7 @@ export function CatalogGrid({ items = [], loading = false, onSelectItem, onToggl
             </div>
             <Switch
               checked={Boolean(it.enabled)}
+              disabled={Boolean(togglingSet && togglingSet.has(it.item))}
               label={`启用 ${it.title}`}
               testId={`catalog-switch-${it.item}`}
               onChange={(next) => onToggleItem(it, next)}

@@ -58,7 +58,7 @@ export function LivePanel({ sessionId, useStore, actions }) {
   }, [sessionId, fetchLive]);
 
   useEffect(() => {
-    const intervalMs = live.chromiumRunning ? 2500 : 10000;
+    const intervalMs = live.chromiumRunning ? 1500 : 8000;
     const timer = setInterval(() => {
       if (typeof document === 'undefined' || !document.hidden) {
         void fetchLive();

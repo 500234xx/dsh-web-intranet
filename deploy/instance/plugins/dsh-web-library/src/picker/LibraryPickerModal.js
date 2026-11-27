@@ -1,5 +1,5 @@
 import { detectHostTheme, ensureQinghengStyles, platformFetch } from '@dsh-web/ui';
-import { PBASE, extBadgeText } from '../libraryStyles.js';
+import { PBASE, extBadgeText, formatSpaceLabel } from '../libraryStyles.js';
 
 export function installGlobalPickerModal() {
   if (typeof window === 'undefined' || window.__dshLibraryPickModal) return;
@@ -43,12 +43,13 @@ export function installGlobalPickerModal() {
     head.className = 'q-modal__head';
     const title = document.createElement('h3');
     title.className = 'q-modal__title';
-    title.textContent = '选择资料库文档或母版';
+    title.textContent = '选择资料库文档或模板';
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'q-icon-btn q-icon-btn--sm';
     closeBtn.setAttribute('aria-label', '关闭');
-    closeBtn.textContent = '×';
+    closeBtn.innerHTML =
+      '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
     closeBtn.onclick = close;
     head.appendChild(title);
     head.appendChild(closeBtn);
@@ -60,7 +61,7 @@ export function installGlobalPickerModal() {
     const searchInput = document.createElement('input');
     searchInput.type = 'search';
     searchInput.className = 'q-input';
-    searchInput.placeholder = '搜索文档标题或母版名称…';
+    searchInput.placeholder = '搜索文档标题或模板名称…';
 
     const listEl = document.createElement('div');
     listEl.style.cssText = 'max-height:340px;overflow-y:auto;display:flex;flex-direction:column;';
@@ -85,13 +86,15 @@ export function installGlobalPickerModal() {
         const left = document.createElement('span');
         left.style.cssText = 'display:inline-flex;align-items:center;gap:8px;min-width:0;flex:1;';
 
+        const badge = extBadgeText(d);
         const ext = document.createElement('span');
         ext.className = 'q-ext-badge';
-        ext.textContent = extBadgeText(d);
+        ext.setAttribute('data-ext', badge);
+        ext.textContent = badge;
 
         const nm = document.createElement('span');
         nm.style.cssText = 'font-size:13.5px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
-        nm.textContent = d.title;
+        nm.textContent = d.display_title || d.title;
 
         left.appendChild(ext);
         left.appendChild(nm);
@@ -99,7 +102,7 @@ export function installGlobalPickerModal() {
         const sp = document.createElement('span');
         sp.className = 'q-subtle';
         sp.style.flexShrink = '0';
-        sp.textContent = d.space_name || '';
+        sp.textContent = formatSpaceLabel(d);
 
         btn.appendChild(left);
         btn.appendChild(sp);

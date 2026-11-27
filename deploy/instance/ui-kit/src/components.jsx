@@ -1062,9 +1062,16 @@ export function Timeline({ items = [], title = '流转记录', defaultCount = 3,
 export function Avatar({ name = '', char, seed, kind = 'person', size, className = '' }) {
   const glyph = char || String(name).trim().slice(0, 1) || '员';
   const slot = avatarSlot(seed || name || glyph);
-  const kindCls = kind === 'employee' ? 'q-avatar--employee' : size === 'sm' ? 'q-avatar--sm' : '';
+  const cls = [
+    'q-avatar',
+    kind === 'employee' ? 'q-avatar--employee' : '',
+    size === 'sm' ? 'q-avatar--sm' : '',
+    className,
+  ]
+    .filter(Boolean)
+    .join(' ');
   return (
-    <span className={`q-avatar ${kindCls} ${className}`.trim()} data-slot={slot} aria-hidden="true">
+    <span className={cls} data-slot={slot} aria-hidden="true">
       {glyph}
     </span>
   );

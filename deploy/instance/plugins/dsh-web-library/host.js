@@ -1,5 +1,5 @@
-// dsh-web-library 宿主侧：自动监听并幂等归集实例工作空间（/home/dsh/工作空间）内智能体生成的
-// .docx / .pptx / .xlsx / .html 办公交付物至平台「资料库 → 对话产物」，并提供手动即时扫描接口。
+// dsh-web-library 宿主侧：自动监听并同步归集实例工作空间内智能体生成的
+// .docx / .pptx / .xlsx / .html 办公交付物至平台「资料库 → 我的空间」，并提供手动即时扫描接口。
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
@@ -73,7 +73,14 @@ function walkWorkspace(dir, out, depth = 0) {
     return
   }
   for (const ent of entries) {
-    if (ent.name.startsWith('.') || ent.name === 'node_modules') continue
+    if (
+      ent.name.startsWith('.') ||
+      ent.name.startsWith('~$') ||
+      ent.name.endsWith('.tmp') ||
+      ent.name === 'node_modules'
+    ) {
+      continue
+    }
     const full = path.join(dir, ent.name)
     if (ent.isDirectory()) {
       walkWorkspace(full, out, depth + 1)

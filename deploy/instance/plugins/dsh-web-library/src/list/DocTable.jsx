@@ -1,6 +1,6 @@
 import React from 'react';
 import { Button, DataTable, DropdownMenu, Icon, Tag, fmtTime } from '@dsh-web/ui';
-import { PBASE, extBadgeText, formatBytes } from '../libraryStyles.js';
+import { PBASE, extBadgeText, formatBytes, formatSpaceLabel } from '../libraryStyles.js';
 
 export function DocTable({
   docs = [],
@@ -13,6 +13,7 @@ export function DocTable({
   onCiteDoc,
   onCopyToPersonal,
   onToggleStar,
+  onRenameDoc,
   onDeleteDoc,
   emptyAction,
 }) {
@@ -39,7 +40,7 @@ export function DocTable({
             >
               {row.title}
             </span>
-            {row.is_artifact ? <Tag tone="brand">AI 对话产出</Tag> : null}
+            {row.is_artifact ? <Tag>AI 对话产出</Tag> : null}
             {row.starred ? <Icon name="star" size={13} filled style={{ color: 'var(--q-warn)', flexShrink: 0 }} /> : null}
           </div>
         );
@@ -51,15 +52,7 @@ export function DocTable({
           title: '所属位置',
           priority: '2',
           width: '176px',
-          render: (row) => (
-            <span className="q-muted q-nowrap">
-              {row.space_kind === 'personal'
-                ? '我的空间'
-                : row.space_kind === 'company_templates'
-                  ? '模板中心'
-                  : row.space_name || '—'}
-            </span>
-          ),
+          render: (row) => <span className="q-muted q-nowrap">{formatSpaceLabel(row)}</span>,
         }
       : null,
     {
@@ -86,7 +79,16 @@ export function DocTable({
           return row.can_edit ? (
             <DropdownMenu
               label="文件夹操作"
+              testId={`doc-more-${row.id}`}
               items={[
+                onRenameDoc
+                  ? {
+                      key: 'rename',
+                      icon: 'pencil',
+                      label: '重命名',
+                      onClick: () => onRenameDoc(row),
+                    }
+                  : null,
                 {
                   key: 'del',
                   icon: 'trash',
@@ -150,6 +152,14 @@ export function DocTable({
                   },
                 },
                 row.can_edit ? { divider: true } : null,
+                row.can_edit && onRenameDoc
+                  ? {
+                      key: 'rename',
+                      icon: 'pencil',
+                      label: '重命名',
+                      onClick: () => onRenameDoc(row),
+                    }
+                  : null,
                 row.can_edit
                   ? {
                       key: 'delete',

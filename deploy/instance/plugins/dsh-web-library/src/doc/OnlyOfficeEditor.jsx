@@ -62,6 +62,8 @@ function loadOnlyOfficeScript(apiJsUrl) {
 export function OnlyOfficeEditor({ doc, onSavedStateChange }) {
   const hostRef = useRef(null);
   const editorRef = useRef(null);
+  const savedCbRef = useRef(onSavedStateChange);
+  savedCbRef.current = onSavedStateChange;
   const [phase, setPhase] = useState('loading'); // 'loading' | 'ready' | 'fallback'
 
   const docId = doc ? doc.id : '';
@@ -72,6 +74,7 @@ export function OnlyOfficeEditor({ doc, onSavedStateChange }) {
   useEffect(() => {
     if (!docId) return undefined;
     let cancelled = false;
+    let readyReached = false;
     setPhase('loading');
 
     const cleanupEditor = () => {
@@ -112,11 +115,18 @@ export function OnlyOfficeEditor({ doc, onSavedStateChange }) {
           height: '100%',
           events: {
             onAppReady() {
+              readyReached = true;
               if (!cancelled) setPhase('ready');
             },
             onDocumentStateChange(ev) {
-              if (onSavedStateChange && ev && typeof ev.data === 'boolean') {
-                onSavedStateChange(ev.data);
+              if (savedCbRef.current && ev && typeof ev.data === 'boolean') {
+                savedCbRef.current(ev.data);
+              }
+            },
+            onError() {
+              if (!cancelled && !readyReached) {
+                cleanupEditor();
+                setPhase('fallback');
               }
             },
           },
@@ -136,7 +146,7 @@ export function OnlyOfficeEditor({ doc, onSavedStateChange }) {
       cancelled = true;
       cleanupEditor();
     };
-  }, [docId, onSavedStateChange]);
+  }, [docId]);
 
   if (phase === 'fallback') {
     return (

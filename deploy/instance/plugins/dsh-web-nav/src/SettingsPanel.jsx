@@ -108,7 +108,7 @@ export function SettingsRoot(props) {
   else if (connectionState === 'disconnected') connectionIndicator = 'disconnected';
 
   return (
-    <QinghengRoot>
+    <>
       <div className={`dsh-st-trigger-row${wide ? '' : ' rail'}`}>
         {renderSlot('settings.launcher', {
           wide,
@@ -141,6 +141,6 @@ export function SettingsRoot(props) {
           t={t}
         />
       ) : null}
-    </QinghengRoot>
+    </>
   );
 }

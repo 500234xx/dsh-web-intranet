@@ -1,5 +1,6 @@
 import React from 'react';
 import { Button, EmptyState, Tag } from '@dsh-web/ui';
+import { formatSpaceLabel } from '../libraryStyles.js';
 
 function renderHighlighted(text, query) {
   const raw = String(text || '');
@@ -70,7 +71,7 @@ export function SearchResults({ query, hits = [], onOpenDocId, onClear }) {
                   {renderHighlighted(h.doc_title, query)}
                 </span>
                 {h.heading ? <Tag>{h.heading}</Tag> : null}
-                <span className="q-subtle">{h.space_name}</span>
+                <span className="q-subtle">{formatSpaceLabel(h)}</span>
               </div>
               <div style={{ fontSize: 13.5, lineHeight: '22px', color: 'var(--q-text-2)' }}>
                 {renderHighlighted((h.snippet || h.content || '').slice(0, 260), query)}

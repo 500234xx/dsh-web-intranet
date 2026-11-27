@@ -2,7 +2,7 @@ import './reactShim.js';
 import React from 'react';
 import { Icon, ensureQinghengStyles, platformFetch } from '@dsh-web/ui';
 import { LibraryPage } from './LibraryPage.jsx';
-import { NS, PANEL_ID, PBASE, ensureLibraryStyles } from './libraryStyles.js';
+import { NS, PANEL_ID, PBASE, ensureLibraryStyles, formatSpaceLabel } from './libraryStyles.js';
 import { installGlobalPickerModal } from './picker/LibraryPickerModal.js';
 
 function LibraryNavIcon() {
@@ -73,7 +73,7 @@ export function apply(ctx) {
                 .map((d) => ({
                   key: `library:${d.id}`,
                   label: d.title,
-                  detail: d.space_name,
+                  detail: formatSpaceLabel(d),
                   data: d,
                 }));
             } catch {

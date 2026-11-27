@@ -2,9 +2,11 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Button,
   DropdownMenu,
+  Field,
   Icon,
   InlineNotice,
   Input,
+  Modal,
   PolishDiffView,
   Skeleton,
   Tag,
@@ -14,7 +16,7 @@ import {
   useDirtyGuard,
   useToast,
 } from '@dsh-web/ui';
-import { PBASE, extBadgeText, formatBytes } from '../libraryStyles.js';
+import { PBASE, extBadgeText, formatBytes, normalizeRenamedTitle } from '../libraryStyles.js';
 import { CommentsDrawer } from './CommentsDrawer.jsx';
 import { CsvEditor } from './CsvEditor.jsx';
 import { OnlyOfficeEditor } from './OnlyOfficeEditor.jsx';
@@ -62,8 +64,19 @@ export function DocumentPage({
 
   const [drawerState, setDrawerState] = useState({ open: false, tab: 'comments' });
   const [selectedQuote, setSelectedQuote] = useState('');
+  const [ooReloadSeq, setOoReloadSeq] = useState(0);
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameVal, setRenameVal] = useState('');
+  const [renaming, setRenaming] = useState(false);
+  const ooSyncTimerRef = useRef(null);
 
   useDirtyGuard(dirty);
+
+  useEffect(() => {
+    return () => {
+      if (ooSyncTimerRef.current) clearTimeout(ooSyncTimerRef.current);
+    };
+  }, []);
 
   const draftKey = `dsh.lib.draft.${docId}`;
 
@@ -150,7 +163,8 @@ export function DocumentPage({
   const handleOoStateChange = useCallback(
     (hasUnsavedChanges) => {
       if (hasUnsavedChanges === false) {
-        setTimeout(() => {
+        if (ooSyncTimerRef.current) clearTimeout(ooSyncTimerRef.current);
+        ooSyncTimerRef.current = setTimeout(() => {
           void refreshMetadataSilently();
           if (onRefreshList) onRefreshList();
         }, 800);
@@ -158,6 +172,34 @@ export function DocumentPage({
     },
     [refreshMetadataSilently, onRefreshList],
   );
+
+  const handleRenameBinaryDoc = async (e) => {
+    if (e) e.preventDefault();
+    if (!doc || !doc.can_edit || !renameVal.trim()) return;
+    const nextTitle = normalizeRenamedTitle(renameVal, doc.title, false);
+    if (!nextTitle || nextTitle === doc.title) {
+      setRenameOpen(false);
+      return;
+    }
+    setRenaming(true);
+    try {
+      const res = await platformFetch(PBASE, `/api/library/docs/${encodeURIComponent(doc.id)}`, {
+        method: 'PUT',
+        body: { title: nextTitle, note: '重命名文档' },
+      });
+      if (res && res.doc) {
+        setDoc(res.doc);
+        setTitle(res.doc.title || nextTitle);
+      }
+      setRenameOpen(false);
+      if (toast) toast(`已重命名为「${nextTitle}」`);
+      if (onRefreshList) onRefreshList();
+    } catch (err) {
+      if (toast) toast(err.message || '重命名失败', 'danger');
+    } finally {
+      setRenaming(false);
+    }
+  };
 
   const handleBackClick = async () => {
     if (dirty) {
@@ -285,10 +327,18 @@ export function DocumentPage({
         body: { version_no: verNo },
       });
       setDoc(res.doc);
+      setTitle(res.doc.title || '');
       setContent(res.doc.content_text || '');
       setDirty(false);
+      setOoReloadSeq((n) => n + 1);
+      try {
+        localStorage.removeItem(draftKey);
+      } catch {
+        // ignore
+      }
       setDrawerState({ open: false, tab: 'versions' });
       if (toast) toast(`已恢复至 v${verNo}`);
+      if (onRefreshList) onRefreshList();
     } catch (err) {
       if (toast) toast(err.message || '恢复失败', 'danger');
     }
@@ -426,6 +476,17 @@ export function DocumentPage({
                 label: '在对话中引用',
                 onClick: () => onCiteDoc(doc),
               },
+              doc.can_edit && !isEditableSurface
+                ? {
+                    key: 'rename',
+                    icon: 'pencil',
+                    label: '重命名',
+                    onClick: () => {
+                      setRenameVal(doc.title || '');
+                      setRenameOpen(true);
+                    },
+                  }
+                : null,
               doc.can_edit
                 ? {
                     key: 'copy',
@@ -529,7 +590,7 @@ export function DocumentPage({
             </div>
           </div>
         ) : isOfficeDoc ? (
-          <OnlyOfficeEditor key={`${doc.id}-${doc.version_no}`} doc={doc} onSavedStateChange={handleOoStateChange} />
+          <OnlyOfficeEditor key={`${doc.id}-r${ooReloadSeq}`} doc={doc} onSavedStateChange={handleOoStateChange} />
         ) : isTextDoc ? (
           <div className="q-doc-canvas">
             {doc.can_edit ? (
@@ -568,15 +629,7 @@ export function DocumentPage({
                 ) : null}
 
                 {polishDiff ? (
-                  <div
-                    style={{
-                      padding: 16,
-                      borderRadius: 'var(--q-r-lg)',
-                      border: '1px solid var(--q-line)',
-                      background: 'var(--q-surface-1)',
-                    }}
-                    data-testid="doc-polish-diff"
-                  >
+                  <div data-testid="doc-polish-diff">
                     <PolishDiffView
                       originalText={polishDiff.originalText}
                       suggestedText={polishDiff.suggestedText}
@@ -641,6 +694,36 @@ export function DocumentPage({
         onResolveComment={handleResolveComment}
         onRollbackVersion={handleRollback}
       />
+
+      <Modal
+        open={renameOpen}
+        size="s"
+        title="重命名文档"
+        onClose={() => setRenameOpen(false)}
+        testId="doc-rename-modal"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setRenameOpen(false)}>
+              取消
+            </Button>
+            <Button variant="primary" busy={renaming} onClick={handleRenameBinaryDoc} data-testid="doc-rename-confirm">
+              确认修改
+            </Button>
+          </>
+        }
+      >
+        <form onSubmit={handleRenameBinaryDoc}>
+          <Field label="文档名称" required hint="若省略文件后缀，将自动保留原文件扩展名">
+            <Input
+              autoFocus
+              value={renameVal}
+              onChange={(e) => setRenameVal(e.target.value)}
+              data-testid="doc-rename-input"
+              placeholder="请输入文档名称"
+            />
+          </Field>
+        </form>
+      </Modal>
     </div>
   );
 }

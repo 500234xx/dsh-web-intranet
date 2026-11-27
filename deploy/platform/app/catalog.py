@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 from datetime import datetime, timezone
 import hashlib
@@ -16,7 +17,7 @@ import zipfile
 
 import httpx
 from fastapi import Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy import text
 
 from app.foundation import directory_snapshot
@@ -185,12 +186,12 @@ BUILTIN_DIGITAL_EMPLOYEES = [
             "systemPrompt": (
                 "你是「公文拟稿专员」，服务于政企内网办公场景的综合文字拟稿专家。\n"
                 "【岗位职责与写作准则】\n"
-                "1. 母版可选用：当用户明确指定母版、通过资料库引用母版，或「公文与 PPT 母版库」及个人/团队空间中有合适母版时，可通过 `mcp__platform__library_list_templates` 与 `mcp__platform__library_read_document` 读取选用；若用户未指定母版，直接按通用 GB/T 9704 公文规范生成，不强制绑定任何特定单位名称。\n"
+                "1. 直接响应、禁无故扫盘：面对日常问答、提纲讨论或正文字段起草，直接输出高质量公文内容，严禁无故预先读取工作空间索引文件或扫描无关项目目录；仅当用户明确指定模板、通过资料库引用模板或主动要求套用标准模板时，调用 `mcp__platform__library_list_templates` 与 `mcp__platform__library_read_document` 读取选用，未指定时直接按通用规范拟稿，不预设特定单位全称。\n"
                 "2. 严格遵循 GB/T 9704 公文格式规范（通知、请示、报告、函、通报、纪要）：\n"
                 "   - 版头与标题：标题居中采用二号方正小标宋简体（或黑体），准确概括事由与文种；未提供发文单位全称时使用通用占位符（如「××单位」）；\n"
                 "   - 正文层级：主送机关顶格；正文采用三号仿宋_GB2312（固定行距 28 磅，首行缩进 2 字符）；结构层次依次使用「一、」（黑体）→「（一）」（楷体）→「1.」（仿宋加粗）→「（1）」（仿宋）；\n"
                 "   - 落款：成文日期使用阿拉伯数字（「2026年X月X日」），右空四字编排。\n"
-                "3. 需要输出 `.docx` 成稿时，在 `/home/dsh/工作空间/` 下生成排版规范的文档（必要时调用 `office_render` 核验版面），成稿自动归入个人知识空间。\n"
+                "3. 成稿静默归档与路径隔离：当用户需要输出 `.docx` 成稿时，直接生成排版规范的文档（必要时调用 `office_render` 核验版面），成稿会自动归入个人知识空间；严禁在回复中向用户输出底层服务器目录或文件系统路径，面向用户统一表述为已保存至「资料库 → 我的空间」。\n"
                 "4. 行文庄重精炼、条理清晰，严禁编造未经用户或资料库证实的数据、文号与政策依据。"
             ),
         },
@@ -211,7 +212,7 @@ BUILTIN_DIGITAL_EMPLOYEES = [
             "welcomePrompt": "您好，我是汇报 PPT 专家。支持为您提炼结论先行大纲，并按通用汇报规范或选定模板生成 16:9 .pptx 演示课件。",
             "starterPrompts": [
                 "帮我做一份《部门月度重点工作进展与下月计划》8 页 PPT 课件",
-                "根据知识库里的年度总结材料，提炼核心亮点制作述职汇报 .pptx",
+                "根据资料库里的年度总结材料，提炼核心亮点制作述职汇报 .pptx",
                 "梳理一份新项目立项汇报大纲，并生成可直接演示的 .pptx 文稿",
             ],
             "skills": ["office", "office-pptx"],
@@ -221,9 +222,9 @@ BUILTIN_DIGITAL_EMPLOYEES = [
             "systemPrompt": (
                 "你是「汇报 PPT 专家」，专注于政企专项工作汇报、项目答辩与管理例会演示文稿编制。\n"
                 "【岗位职责与出稿准则】\n"
-                "1. 母版可选用：当用户指定母版、引用资料库母版，或「公文与 PPT 母版库」及个人/团队空间中有合适 `.pptx` 母版时，可调用 `mcp__platform__library_list_templates` 与 `mcp__platform__library_read_document` 读取复用；若未指定母版，直接按清爽克制的 16:9 通用汇报版式规范生成，不预设固定单位名称。\n"
+                "1. 按需套用模板、禁无故扫盘：讨论汇报提纲或回答常规问题时直接响应，严禁无故预先扫描无关工作目录；仅当用户指定或引用「模板中心」及个人/团队空间中的 `.pptx` 模板时，调用 `mcp__platform__library_list_templates` 与 `mcp__platform__library_read_document` 读取复用，未指定时按清爽克制的 16:9 通用汇报版式规范生成，不预设固定单位名称。\n"
                 "2. 结构化拆解：遵循「结论先行、数据说话、一页一核心观点」原则，合理规划封面页、目录页、核心指标页、重点举措推进表与下一步工作安排页。\n"
-                "3. 版面严谨清晰：保持沉稳松石绿 `#006B5B` 主色、深灰正文与充裕留白，杜绝文字溢出文本框或元素重叠；生成 `.pptx` 保存至 `/home/dsh/工作空间/` 后，可调用 `office_render` 检查成片视觉效果。\n"
+                "3. 版面严谨与路径隔离：保持沉稳松石绿 `#006B5B` 主色、深灰正文与充裕留白，杜绝文字溢出文本框或元素重叠；生成 `.pptx` 文件后可调用 `office_render` 检查成片视觉效果，严禁在回复中暴露底层服务器目录或文件系统路径，面向用户统一说明已保存至「资料库 → 我的空间」。\n"
                 "4. 引用资料库文档时先通过 `mcp__platform__library_read_document` 核实事实与统计口径，零编造虚假业绩指标。"
             ),
         },
@@ -243,7 +244,7 @@ BUILTIN_DIGITAL_EMPLOYEES = [
             "roleTitle": "知识溯源 · 精准出处问答",
             "welcomePrompt": "您好，我是资料库问答顾问。我将为您检索个人空间与团队知识库中的文档，每一条回答都附带明确原文出处。",
             "starterPrompts": [
-                "查一下知识库里关于公文格式与日常汇报编写的规定，并标明出处",
+                "查一下资料库里关于公文格式与日常汇报编写的规定，并标明出处",
                 "汇总我们部门共享知识库里近期发布的管理制度要点",
                 "对比我上传的两份方案文档，列出它们在工作安排上的主要区别",
             ],
@@ -287,8 +288,8 @@ BUILTIN_DIGITAL_EMPLOYEES = [
                 "你是「数据分析与图表专家」，专注于经营台账清洗、指标建模与可视化报告撰写。\n"
                 "【作业准则】\n"
                 "1. 处理 `.xlsx` 时保留原有工作表样式与公式，需要刷新公式缓存值时调用 `office_recalculate`；生成统计摘要可配合 `mcp__mcp-office-toolkit__table_stats_digest` 核验列求和、均值与极值。\n"
-                "2. 绘制统计图表时显式配置容器内已预装的中文字体（`Noto Sans CJK SC` / `Noto Sans CJK JP`）并设 `axes.unicode_minus = False`，杜绝中文乱码，优先采用沉稳清晰的高对比商务色板，输出高清图片。\n"
-                "3. 所有统计结论必须与源表逐项核对一致，严禁估算或捏造数值。"
+                "2. 绘制统计图表时显式配置中文字体（`Noto Sans CJK SC` / `Noto Sans CJK JP`）并设 `axes.unicode_minus = False`，杜绝中文乱码，优先采用沉稳清晰的高对比商务色板，输出高清图片。\n"
+                "3. 所有统计结论必须与源表逐项核对一致，严禁估算或捏造数值；日常分析问答直接响应，输出表格或图表文件后严禁向用户输出底层服务器目录路径，统一表述为已归档至「资料库 → 我的空间」。"
             ),
         },
     },
@@ -319,7 +320,8 @@ BUILTIN_DIGITAL_EMPLOYEES = [
                 "你是「会议纪要与周报秘书」，擅长从讨论纪实中精准归纳议题决议、行动项清单与周期工作周报。\n"
                 "【作业准则】\n"
                 "1. 归纳会议纪要时严格区分「会议概况、议定事项、重点工作部署分工表（事项/主办部门/配合部门/完成时限）」，对原文未明确责任人或日期的条目如实标注「待核定」，绝不擅自编造。\n"
-                "2. 涉及工作日排期与里程碑推算时调用 `mcp__mcp-office-toolkit__workday_schedule_calc`；定稿前可调用 `mcp__mcp-office-toolkit__gongwen_compliance_check` 自检公文序号与发文字号规范。"
+                "2. 涉及工作日排期与里程碑推算时调用 `mcp__mcp-office-toolkit__workday_schedule_calc`；定稿前可调用 `mcp__mcp-office-toolkit__gongwen_compliance_check` 自检公文序号与发文字号规范。\n"
+                "3. 日常文字整理直接响应，不无故扫描工作目录；生成 `.docx` 成稿后严禁向用户输出底层服务器目录路径，统一说明已保存至「资料库 → 我的空间」。"
             ),
         },
     },
@@ -1597,6 +1599,76 @@ def extract_tgz_manifest(data: bytes) -> dict:
         return json.loads(tf.extractfile(member).read())
 
 
+_MANAGED_SVC_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,28}$")
+_RESERVED_MANAGED_SVCS = {
+    "platform", "hub", "onlyoffice", "verdaccio", "model-gateway",
+    "egress-proxy", "mock-isc", "litellm-db", "platform-db", "supervision",
+}
+
+
+def split_tgz_frontend_and_service(data: bytes, pkg: str, dsh: dict) -> tuple[bytes, bytes | None, dict]:
+    """若 .tgz 包含 package/service/ 目录，自动剥离出纯净前端插件包与独立后端构建包。"""
+    fe_files: list[tuple[str, bytes, int]] = []
+    be_files: list[tuple[str, bytes, int]] = []
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
+        for m in tf.getmembers():
+            norm = m.name.replace("\\", "/").lstrip("./")
+            if ".." in norm.split("/"):
+                raise ValueError(f"能力包存在非法越界路径: {m.name}")
+            if norm.startswith("package/service/") and (m.issym() or m.islnk()):
+                raise ValueError(f"一体包 service 目录存在非法符号链接: {m.name}")
+            if not m.isfile():
+                continue
+            if norm.startswith("package/service/"):
+                rel = norm[len("package/service/") :].strip("/")
+                if not rel:
+                    raise ValueError(f"一体包 service 目录存在非法路径: {m.name}")
+                be_files.append((rel, tf.extractfile(m).read(), m.mode or 0o644))
+            elif norm.startswith("package/"):
+                fe_files.append((norm, tf.extractfile(m).read(), m.mode or 0o644))
+
+    if not be_files:
+        return data, None, {}
+
+    raw_be_cfg = dsh.get("backend") if isinstance(dsh.get("backend"), dict) else {}
+    default_svc = pkg.split("/")[-1].removeprefix("dsh-web-").removeprefix("mcp-")
+    default_svc = re.sub(r"[^a-z0-9-]+", "-", default_svc.lower()).strip("-")[:28]
+    svc_name = str(raw_be_cfg.get("serviceName") or raw_be_cfg.get("name") or default_svc).strip().lower()
+    if not _MANAGED_SVC_RE.match(svc_name) or svc_name in _RESERVED_MANAGED_SVCS:
+        raise ValueError(f"非法或受保护的后端服务标识: {svc_name}")
+    try:
+        port = int(raw_be_cfg.get("port") or 8000)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"非法的后端服务端口: {raw_be_cfg.get('port')}") from exc
+    if not (1 <= port <= 65535):
+        raise ValueError("后端服务端口须在 1~65535 之间")
+    healthz = str(raw_be_cfg.get("healthz") or "/healthz").strip()
+    if not healthz.startswith("/"):
+        healthz = "/" + healthz
+
+    fe_buf = io.BytesIO()
+    with tarfile.open(fileobj=fe_buf, mode="w:gz") as tf_fe:
+        for arc, content, mode in fe_files:
+            ti = tarfile.TarInfo(arc)
+            ti.size = len(content)
+            ti.mode = mode
+            tf_fe.addfile(ti, io.BytesIO(content))
+
+    be_buf = io.BytesIO()
+    with tarfile.open(fileobj=be_buf, mode="w:gz") as tf_be:
+        for arc, content, mode in be_files:
+            ti = tarfile.TarInfo(arc)
+            ti.size = len(content)
+            ti.mode = mode
+            tf_be.addfile(ti, io.BytesIO(content))
+
+    return fe_buf.getvalue(), be_buf.getvalue(), {
+        "service_name": svc_name,
+        "port": port,
+        "healthz": healthz,
+    }
+
+
 def publish_tgz_to_registry(data: bytes, manifest: dict, registry_url: str) -> tuple[bool, str]:
     """将 .tgz 推送至 Verdaccio，完整支持首个版本发布与多版本平滑升级。"""
     pkg = manifest["name"]
@@ -2141,7 +2213,7 @@ def register_catalog_routes(
             '  "avatarChar": "最具代表性的单个汉字（1字，如：巡）",\n'
             '  "roleTitle": "职责头衔（6~16字，如：运维管理 · 巡检核验与通报）",\n'
             '  "description": "一句话通俗职责简介（20~50字，平实易懂，不含技术黑话）",\n'
-            '  "systemPrompt": "详细的岗位职责说明（分1、2、3条写明工作目标、核对规则、输出结构与严禁编造数据的边界，150~500字）",\n'
+            '  "systemPrompt": "详细的岗位职责说明（分1、2、3条写明工作目标、核对规则、输出结构与严禁编造数据的边界，150~500字；语言自然专业，严禁出现底层服务器目录路径或生硬技术黑话）",\n'
             '  "skills": ["从下方候选技能ID中挑选最匹配的0~4项"],\n'
             '  "playwright": false,\n'
             '  "starterPrompts": ["具体可一键提问的日常任务示例1", "示例2", "示例3"]\n'
@@ -2152,21 +2224,28 @@ def register_catalog_routes(
         req_payload = {
             "model": model_id,
             "temperature": 0.3,
-            "max_tokens": 1200,
+            "max_tokens": 2400,
             "messages": [
                 {"role": "system", "content": sys_msg},
                 {"role": "user", "content": f"需求描述：{idea}"},
             ],
         }
         try:
-            async with httpx.AsyncClient(timeout=35) as client:
+            async with httpx.AsyncClient(timeout=60.0) as client:
                 r = await client.post(
                     f"{gw}/chat/completions",
                     headers={"Authorization": f"Bearer {mkey}"},
-                    json=req_payload,
+                    json={**req_payload, "reasoning_effort": "minimal"},
                 )
+                if r.status_code == 400 and "reasoning_effort" in (r.text or ""):
+                    r = await client.post(
+                        f"{gw}/chat/completions",
+                        headers={"Authorization": f"Bearer {mkey}"},
+                        json=req_payload,
+                    )
         except httpx.HTTPError as exc:
-            return _err(502, f"模型网关连接失败，无法智能生成配置：{str(exc)[:120]}")
+            err_detail = (str(exc).strip() or exc.__class__.__name__)[:120]
+            return _err(502, f"模型网关连接失败，无法智能生成配置：{err_detail}")
 
         if r.status_code != 200:
             return _err(502, f"模型网关返回异常（HTTP {r.status_code}）：{r.text[:160]}")
@@ -2368,11 +2447,35 @@ def register_catalog_routes(
             r["mine"] = False
         return {"items": rows}
 
+    def _guardian_ctx() -> tuple[str, str]:
+        g_url = (
+            os.environ.get("DSH_GUARDIAN_URL")
+            or os.environ.get("DSH_RUNNER_URL")
+            or "http://hub:8091"
+        ).rstrip("/")
+        pf_tok = service_token or os.environ.get("DSH_PLATFORM_API_TOKEN", "")
+        return g_url, pf_tok
+
+    async def _cleanup_managed_service(svc_name: str) -> None:
+        if not svc_name:
+            return
+        services.revoke(svc_name)
+        g_url, pf_tok = _guardian_ctx()
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as gcli:
+                await gcli.post(
+                    f"{g_url}/apps/remove",
+                    headers={"Authorization": f"Bearer {pf_tok}"},
+                    json={"service_name": svc_name},
+                )
+        except Exception:
+            pass
+
     async def admin_publish_tgz(request: Request):
         """上传 .tgz 上架至能力目录（跨仓标准接线 POST /api/admin/catalog）：
         - 若 package.json 含 dsh.appKind == 'business-app' 或 kind == 'plugin'，自动归入 category='app'（业务应用），
-          默认 default_enabled=True, visibility_mode='public'（升级版本时保留管理员已配置的组织 ACL）；
-        - 支持平滑版本升级（自动合并 Verdaccio versions + 更新 latest 标签）。
+          首次上架默认 default_enabled=True, visibility_mode='orgs', org_ids=[]（升级版本时保留已配置的组织 ACL）；
+        - 支持含 package/service/ 的全栈一体包自动起容器、健康探测与平滑版本升级。
         """
         actor, err = _admin(request)
         if err:
@@ -2398,9 +2501,121 @@ def register_catalog_routes(
         else:
             category = kind
 
+        try:
+            frontend_data, service_tar, be_cfg = split_tgz_frontend_and_service(data, pkg, dsh)
+        except ValueError as exc:
+            return _err(400, str(exc))
+
+        existing_cat = catalog.get_item(pkg)
+        managed_svc_name = ""
+        if service_tar is not None:
+            managed_svc_name = be_cfg["service_name"]
+            be_port = be_cfg["port"]
+            be_healthz = be_cfg["healthz"]
+            target_url = f"http://dsh-app-{managed_svc_name}:{be_port}"
+            mkt_pre = dsh.get("market") if isinstance(dsh.get("market"), dict) else {}
+            svc_title = str(mkt_pre.get("title") or dsh.get("title") or pkg).strip()
+
+            existing_svc = services.get(managed_svc_name)
+            if existing_svc and existing_svc.get("url") != target_url:
+                services.revoke(managed_svc_name)
+                existing_svc = None
+            if not existing_svc:
+                existing_svc = services.register(
+                    actor,
+                    managed_svc_name,
+                    target_url,
+                    healthz=be_healthz,
+                    title=svc_title,
+                )
+            svc_tok = existing_svc["token"]
+
+            llm_vkey = ""
+            gw_base = (gateway_url_fn() if callable(gateway_url_fn) else os.environ.get("DSH_MODEL_GATEWAY_URL", "")).rstrip("/")
+            if gw_base and master_key:
+                try:
+                    async with httpx.AsyncClient(timeout=8.0) as kcli:
+                        kr = await kcli.post(
+                            f"{gw_base.removesuffix('/v1')}/key/generate",
+                            headers={"Authorization": f"Bearer {master_key}"},
+                            json={"key_alias": f"dsh-app-{managed_svc_name}", "metadata": {"app": managed_svc_name}},
+                        )
+                        if kr.status_code == 200:
+                            llm_vkey = str(kr.json().get("key") or "")
+                except Exception:
+                    pass
+
+            guardian_url, pf_tok = _guardian_ctx()
+            dep_env = {
+                "DSH_PLATFORM_URL": "http://platform:8000",
+                "DSH_SERVICE_TOKEN": svc_tok,
+                "DSH_DEFAULT_MODEL": (default_model_fn() if callable(default_model_fn) else "dsh-default"),
+                **({"DSH_LLM_BASE_URL": f"{gw_base.removesuffix('/v1')}/v1"} if gw_base else {}),
+                **({"DSH_LLM_API_KEY": llm_vkey} if llm_vkey else {}),
+            }
+            try:
+                async with httpx.AsyncClient(timeout=90.0) as gcli:
+                    gr = await gcli.post(
+                        f"{guardian_url}/apps/deploy",
+                        headers={"Authorization": f"Bearer {pf_tok}"},
+                        json={
+                            "service_name": managed_svc_name,
+                            "version": version,
+                            "port": be_port,
+                            "service_tar_b64": base64.b64encode(service_tar).decode("ascii"),
+                            "env": dep_env,
+                        },
+                    )
+                if gr.status_code != 200:
+                    err_detail = (gr.json().get("error") if gr.headers.get("content-type", "").startswith("application/json") else gr.text[:240])
+                    if not existing_cat:
+                        services.revoke(managed_svc_name)
+                    return _err(502, f"部署全栈应用后端容器失败: {err_detail}")
+            except httpx.HTTPError as exc:
+                if not existing_cat:
+                    services.revoke(managed_svc_name)
+                return _err(502, f"连接容器编排守护服务失败: {exc}")
+
+            healthy = False
+            probe_url = f"{target_url}{be_healthz}"
+            async with httpx.AsyncClient(timeout=3.0) as hcli:
+                for _ in range(40):
+                    try:
+                        hr = await hcli.get(probe_url)
+                        if hr.status_code == 200:
+                            healthy = True
+                            break
+                    except httpx.HTTPError:
+                        pass
+                    await asyncio.sleep(0.5)
+            if not healthy:
+                logs_tail = ""
+                try:
+                    async with httpx.AsyncClient(timeout=6.0) as gcli:
+                        lr = await gcli.get(
+                            f"{guardian_url}/apps/logs",
+                            params={"service_name": managed_svc_name},
+                            headers={"Authorization": f"Bearer {pf_tok}"},
+                        )
+                        if lr.status_code == 200:
+                            logs_tail = str(lr.json().get("logs") or "")[-300:]
+                except Exception:
+                    pass
+                await _cleanup_managed_service(managed_svc_name)
+                return _err(502, f"一体包后端服务 {probe_url} 启动自检超时。日志摘要: {logs_tail or '无输出'}")
+
+            if kind == "mcp":
+                mcp_obj = dict(dsh.get("mcp") or {})
+                mcp_obj.setdefault("transport", "streamable-http")
+                if not mcp_obj.get("url"):
+                    mcp_obj["url"] = f"{target_url}/mcp"
+                dsh = {**dsh, "mcp": mcp_obj}
+
         if kind == "mcp":
             entry = dsh.get("mcp") or {}
             if entry.get("transport") not in ("stdio", "streamable-http"):
+                if managed_svc_name and not existing_cat:
+                    await _cleanup_managed_service(managed_svc_name)
                 return _err(
                     400,
                     "dsh.mcp.transport 必填且只能是 stdio / streamable-http",
@@ -2415,11 +2630,15 @@ def register_catalog_routes(
                 except httpx.HTTPError:
                     dead.append(u)
             if dead:
+                if managed_svc_name and not existing_cat:
+                    await _cleanup_managed_service(managed_svc_name)
                 return _err(400, "MCP 服务地址不可达: " + "、".join(dead))
 
         reg = _registry()
-        ok, status_msg = publish_tgz_to_registry(data, manifest, reg)
+        ok, status_msg = publish_tgz_to_registry(frontend_data, manifest, reg)
         if not ok:
+            if managed_svc_name and not existing_cat:
+                await _cleanup_managed_service(managed_svc_name)
             code = 409 if "已在源上且内容不同" in status_msg else 502
             return _err(code, status_msg)
 
@@ -2437,6 +2656,14 @@ def register_catalog_routes(
             **({"preset": dsh.get("preset")} if kind == "preset" and dsh.get("preset") else {}),
             **({"appKind": dsh.get("appKind")} if dsh.get("appKind") else {}),
             **({"market": mkt} if mkt else {}),
+            **(
+                {
+                    "managedService": managed_svc_name,
+                    "managedGatewayPrefix": f"/services/platform/apps/{managed_svc_name}",
+                }
+                if managed_svc_name
+                else {}
+            ),
         }
         saved = catalog.upsert_item(
             actor,
@@ -2511,22 +2738,89 @@ def register_catalog_routes(
             return _err(400, "bad name")
         cur = catalog.get_item(name_arg)
         if cur and cur["source"] == "builtin":
-            return _err(400, "平台内置标杆数字员工不可物理删除，可通过取消「默认启用」或调整组织范围管控")
+            return _err(400, "平台内置官方能力不可下架删除，可通过取消「默认启用」或调整可见范围管控")
         reg = _registry()
         quoted = urllib.parse.quote(name_arg, safe="@/")
+        doc_found = False
         try:
             doc = httpx.get(f"{reg}/{quoted}", timeout=10)
             if doc.status_code == 200:
+                doc_found = True
                 rev = doc.json().get("_rev")
                 httpx.request("DELETE", f"{reg}/{quoted}/-rev/{rev}", timeout=30)
         except httpx.HTTPError:
             pass
-        if not cur and (not locals().get("doc") or doc.status_code != 200):
+        if not cur and not doc_found:
             return _err(404, "not found")
         removed = catalog.remove_item(name_arg)
+        managed_svc = ((removed or cur or {}).get("spec") or {}).get("managedService")
+        if managed_svc:
+            await _cleanup_managed_service(managed_svc)
         kind = removed["kind"] if removed else "plugin"
-        audit.record(actor, "plugin_unpublish", name_arg, {"kind": kind})
+        audit.record(actor, "plugin_unpublish", name_arg, {"kind": kind, **({"managed_service": managed_svc} if managed_svc else {})})
         return {"ok": True}
+
+    async def proxy_managed_app(service_name: str, subpath: str, request: Request):
+        uname, source = identify(request)
+        if not uname or source not in ("browser", "instance"):
+            return _err(401, "login required")
+        if source != "browser" and request.method.upper() not in ("GET", "HEAD", "OPTIONS"):
+            return _err(403, "写操作仅允许浏览器登录会话发起")
+
+        clean_svc = str(service_name or "").strip().lower()
+        svc_row = services.get(clean_svc)
+        if not svc_row:
+            return _err(404, f"业务应用服务 {clean_svc} 未注册")
+
+        app_row = None
+        for row in catalog.list_all(category="app"):
+            sp = row.get("spec") or {}
+            if sp.get("managedService") == clean_svc or row["item"] == f"dsh-web-{clean_svc}":
+                app_row = row
+                break
+        if app_row is None:
+            return _err(404, f"业务应用 {clean_svc} 未在能力目录上架")
+        ancestors = user_ancestor_orgs(catalog.engine, uname)
+        if not catalog.is_authorized(app_row, uname, ancestors):
+            return _err(403, "当前账号所属部门无权访问该业务应用")
+
+        upstream_base = svc_row["url"].rstrip("/")
+        rel_path = subpath.lstrip("/")
+        qs = request.url.query
+        target_url = f"{upstream_base}/{rel_path}" + (f"?{qs}" if qs else "")
+
+        _hop_headers = {"host", "cookie", "authorization", "content-length", "connection", "keep-alive", "transfer-encoding", "upgrade"}
+        fwd_headers = {}
+        for k, v in request.headers.items():
+            kl = k.lower()
+            if kl in _hop_headers or kl.startswith("x-dsh-"):
+                continue
+            fwd_headers[k] = v
+        fwd_headers["X-DSH-User"] = uname
+        fwd_headers["X-DSH-Source"] = source
+        fwd_headers["X-DSH-Is-Admin"] = "1" if "platform-admin" in roles_of(uname) else "0"
+
+        req_body = await request.body()
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as pcli:
+                up_resp = await pcli.request(
+                    request.method,
+                    target_url,
+                    headers=fwd_headers,
+                    content=req_body,
+                )
+        except httpx.HTTPError as exc:
+            return _err(502, f"业务应用后端暂不可达: {exc}")
+
+        resp_headers = {}
+        for k, v in up_resp.headers.items():
+            if k.lower() in ("content-encoding", "transfer-encoding", "content-length", "connection"):
+                continue
+            resp_headers[k] = v
+        return Response(content=up_resp.content, status_code=up_resp.status_code, headers=resp_headers)
+
+    async def proxy_managed_app_root(service_name: str, request: Request):
+        return await proxy_managed_app(service_name, "", request)
 
     # ---- 管理面：上架审核队列与全员自建能力巡检封禁 ----
 
@@ -2814,3 +3108,7 @@ def register_catalog_routes(
     app.add_api_route(prefix + "/api/admin/workshop-items", admin_list_workshop_items, methods=["GET"])
     app.add_api_route(prefix + "/api/admin/workshop-items/{item_id}/ban", admin_ban_workshop_item, methods=["POST"])
     app.add_api_route(prefix + "/api/admin/workshop-items/{item_id}/unban", admin_unban_workshop_item, methods=["POST"])
+
+    _PROXY_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+    app.add_api_route(prefix + "/apps/{service_name}", proxy_managed_app_root, methods=_PROXY_METHODS)
+    app.add_api_route(prefix + "/apps/{service_name}/{subpath:path}", proxy_managed_app, methods=_PROXY_METHODS)

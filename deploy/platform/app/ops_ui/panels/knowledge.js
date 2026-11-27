@@ -81,7 +81,9 @@ async function openTemplateEditorOverlay(doc, onRefresh) {
     const closeEd = () => replayRoot.replaceChildren();
     replayRoot.querySelector('#tpl-ed-back').onclick = closeEd;
     replayRoot.querySelector('#tpl-ed-close').onclick = closeEd;
-    replayRoot.querySelector('#tpl-ed-save').onclick = async () => {
+    replayRoot.querySelector('#tpl-ed-save').onclick = async (ev) => {
+      const saveBtn = ev.currentTarget;
+      saveBtn.disabled = true;
       const nextTitle = String(replayRoot.querySelector('#tpl-ed-title').value || '').trim() || fullDoc.title;
       const nextContent = replayRoot.querySelector('#tpl-ed-content').value;
       const r = await api(`/library/docs/${encodeURIComponent(fullDoc.id)}`, {
@@ -92,6 +94,7 @@ async function openTemplateEditorOverlay(doc, onRefresh) {
           base_version: fullDoc.version_no,
         },
       });
+      saveBtn.disabled = false;
       if (r.ok) {
         toast('模板内容已保存并生成新版本');
         closeEd();
@@ -163,9 +166,10 @@ async function openTemplateEditorOverlay(doc, onRefresh) {
   const rawData = cfgRes.data || {};
   const editorConfig = rawData.config || rawData;
   const scriptSrc =
+    rawData.api_js ||
     rawData.script_url ||
     rawData.api_js_url ||
-    '/onlyoffice/web-apps/apps/api/documents/api.js';
+    '/services/onlyoffice/web-apps/apps/api/documents/api.js';
 
   try {
     const DocsAPI = await loadOnlyOfficeScript(scriptSrc);
@@ -268,18 +272,11 @@ export async function renderKnowledge(view, toolsEl, opts = {}) {
 
   const [tplRes, spSummaryRes] = await Promise.all([
     api('/library/docs?view=space&space_id=sp-company-templates'),
-    api('/admin/library/spaces-summary').catch(() => ({ ok: false, status: 404, data: {} })),
+    api('/admin/library/spaces-summary'),
   ]);
 
   const templates = ((tplRes.data && tplRes.data.docs) || []).filter((d) => !d.is_folder);
-
-  let spacesList = [];
-  if (spSummaryRes.ok && spSummaryRes.data) {
-    spacesList = spSummaryRes.data.spaces || spSummaryRes.data.items || [];
-  } else if (spSummaryRes.status === 404) {
-    const fallbackSp = await api('/library/spaces').catch(() => ({ ok: false, data: {} }));
-    spacesList = ((fallbackSp.data && fallbackSp.data.spaces) || []).filter((s) => s.kind !== 'personal');
-  }
+  const spacesList = (spSummaryRes.data && spSummaryRes.data.spaces) || [];
 
   const paint = () => {
     view.innerHTML = `
@@ -298,7 +295,7 @@ export async function renderKnowledge(view, toolsEl, opts = {}) {
         subTab === 'templates'
           ? `
         <div class="q-subtle">
-          公共标准模板面向全员只读开放，员工可在「知识库 → 模板中心」一键选用或让数字员工直接套用红头公文、汇报 PPT 规范格式。
+          公共标准模板面向全员只读开放，员工可在「资料库 → 模板中心」一键选用或让数字员工直接套用标准公文、汇报 PPT 规范格式。
         </div>
 
         <div class="q-table-wrap">

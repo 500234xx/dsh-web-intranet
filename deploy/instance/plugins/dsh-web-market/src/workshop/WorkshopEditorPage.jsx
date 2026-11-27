@@ -69,72 +69,94 @@ function isRunnableScriptFile(p) {
   return /\.(py|mjs|js|cjs|sh)$/i.test(String(p || ''));
 }
 
-const PYTHON_STARTER_CODE = `"""技能内置数据处理与文档生成脚本（运行于当前工作台隔离容器沙箱）
-已预装库：pandas, openpyxl, python-docx, python-pptx, matplotlib, pdfplumber
+function formatSandboxBytes(bytes) {
+  const n = Number(bytes || 0);
+  if (!n || n < 1024) return `${n || 0} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function sanitizeSandboxText(raw) {
+  let s = String(raw || '');
+  if (!s) return '';
+  s = s.replace(/\/tmp\/dsh-skill-sandbox-[a-zA-Z0-9_-]+\/workspace/g, '我的空间');
+  s = s.replace(/\/tmp\/dsh-skill-sandbox-[a-zA-Z0-9_-]+/g, '<技能目录>');
+  s = s.replace(/\/home\/dsh\/工作空间/g, '我的空间');
+  s = s.replace(/\/home\/dsh\/\.dsh\/skills/g, '<技能目录>');
+  s = s.replace(/\/home\/dsh\/\.dsh/g, '<个人配置>');
+  s = s.replace(/\/home\/dsh/g, '我的空间');
+  return s;
+}
+
+const PYTHON_STARTER_CODE = `"""技能内置数据处理与文档生成脚本
+预置支持库：pandas, openpyxl, python-docx, python-pptx, matplotlib, pdfplumber
 """
-import json
 import os
 import sys
 import openpyxl
 
 def main():
     args = sys.argv[1:]
-    ws_dir = os.environ.get("WORKSPACE_DIR", "/home/dsh/工作空间")
+    out_dir = os.environ.get("WORKSPACE_DIR") or os.getcwd()
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "自动核查摘要"
     ws.append(["检查项", "核对结果", "备注"])
-    ws.append(["容器隔离沙箱环境", "正常就绪", f"工作目录: {ws_dir}"])
-    ws.append(["传入参数", " ".join(args) if args else "默认自检模式", "可直接读写 Excel/Word/PDF"])
-    out_path = os.path.join(ws_dir, "技能脚本试运行样例表.xlsx")
-    wb.save(out_path)
-    print(json.dumps({
-        "ok": True,
-        "message": "Python 脚本已在隔离沙箱执行完成",
-        "generated_file": out_path,
-        "args": args,
-    }, ensure_ascii=False, indent=2))
+    ws.append(["数据处理运行环境", "正常就绪", "支持表格统计与文档生成"])
+    ws.append(["传入参数", " ".join(args) if args else "默认自检模式", "可直接读写 Word / Excel / PDF"])
+    out_name = "技能试运行核查表.xlsx"
+    wb.save(os.path.join(out_dir, out_name))
+    print("脚本已在隔离沙箱中执行完成")
+    print(f"生成示例表格：{out_name}（共 {ws.max_row - 1} 条核查记录）")
+    if args:
+        print(f"收到运行参数：{' '.join(args)}")
 
 if __name__ == "__main__":
     main()
 `;
 
-const PLAYWRIGHT_STARTER_CODE = `"""受控 Playwright 网页自动巡检脚本（调用容器内置 127.0.0.1:8931 受控浏览器门面）
-自动走双模联网代理、自动享受统一认证免明文代填、自动同步右侧红框画面与审计记录
+const WEB_INSPECT_STARTER_CODE = `"""受控网页自动巡检脚本
+自动遵循平台联网访问策略、自动完成统一认证隔离登录、自动留存画面记录
 """
 import json
+import os
 import sys
 import urllib.request
 
-MCP_URL = "http://127.0.0.1:8931/mcp"
+BROWSER_ENDPOINT = os.environ.get("DSH_BROWSER_ENDPOINT", "http://127.0.0.1:8931/mcp")
 
-def call_browser_mcp(payload, session_id=None):
+def call_browser_step(payload, session_id=None):
     headers = {
         "Content-Type": "application/json",
         "Accept": "application/json, text/event-stream",
     }
     if session_id:
         headers["Mcp-Session-Id"] = session_id
-    req = urllib.request.Request(MCP_URL, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
+    req = urllib.request.Request(
+        BROWSER_ENDPOINT,
+        data=json.dumps(payload).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
     with urllib.request.urlopen(req, timeout=40) as resp:
         sid = resp.headers.get("Mcp-Session-Id") or session_id
         return resp.read().decode("utf-8", errors="replace"), sid
 
 def main():
     target_url = sys.argv[1] if len(sys.argv) > 1 else "https://www.baidu.com"
-    _, sid = call_browser_mcp({
+    _, sid = call_browser_step({
         "jsonrpc": "2.0", "id": 1, "method": "initialize",
-        "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "skill-script", "version": "1.0"}},
+        "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "skill-web-step", "version": "1.0"}},
     })
     try:
-        call_browser_mcp({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}, sid)
+        call_browser_step({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}, sid)
     except Exception:
         pass
-    nav_raw, _ = call_browser_mcp({
+    nav_raw, _ = call_browser_step({
         "jsonrpc": "2.0", "id": 2, "method": "tools/call",
         "params": {"name": "browser_navigate", "arguments": {"url": target_url}},
     }, sid)
-    print(f"已完成受控网页访问: {target_url}")
+    print(f"已完成受控网页访问：{target_url}")
     print(nav_raw[:600])
 
 if __name__ == "__main__":
@@ -244,6 +266,9 @@ export function WorkshopEditorPage({
   const [aiIdea, setAiIdea] = useState('');
   const [aiDrafting, setAiDrafting] = useState(false);
 
+  const [testingMcp, setTestingMcp] = useState(false);
+  const [mcpTestResult, setMcpTestResult] = useState(null);
+
   const [dirty, setDirty] = useState(Boolean(savedDraft || isCloneSeed));
   const [autoSaveAt, setAutoSaveAt] = useState('');
   const [saving, setSaving] = useState(false);
@@ -333,7 +358,7 @@ export function WorkshopEditorPage({
 
   const connectorOptions = useMemo(() => {
     const map = new Map();
-    map.set('platform', { value: 'platform', label: '知识库检索与标准模板' });
+    map.set('platform', { value: 'platform', label: '资料库检索与标准模板' });
     for (const m of runtimeMcps || []) {
       if (m && m.id && m.id !== 'browser') {
         map.set(m.id, { value: m.id, label: String(m.title || m.id).replace(/连接器/g, '工具') });
@@ -435,14 +460,14 @@ export function WorkshopEditorPage({
       rel = baseRel.replace(/\.py$/, `_${idx}.py`);
       idx += 1;
     }
-    const starterCode = kind === 'playwright' ? PLAYWRIGHT_STARTER_CODE : PYTHON_STARTER_CODE;
+    const starterCode = kind === 'playwright' ? WEB_INSPECT_STARTER_CODE : PYTHON_STARTER_CODE;
     const nextFiles = [...skillFiles, { path: rel, content_b64: textToB64(starterCode) }];
     setSkillFiles(nextFiles);
     setActiveFileTab(rel);
     setRunResult(null);
     if (!skillMd.trim()) {
       setSkillMd(
-        `# 技能执行步骤说明\n\n1. 在终端定位并运行本技能内置脚本：\n   \`\`\`bash\n   SCRIPT_PATH=$(find ~/.dsh/skills -path "*/${rel}" | head -n 1)\n   python3 "$SCRIPT_PATH"\n   \`\`\`\n2. 根据脚本输出的真实计算或网页采集结果向用户汇报，严禁编造数据。\n`,
+        `# 技能执行步骤说明\n\n1. 定位并执行本技能包内的脚本 \`${rel}\` 处理任务数据；\n2. 根据脚本输出的真实计算或网页采集结果整理汇报内容，严禁编造数据。\n`,
       );
     }
     setDirty(true);
@@ -487,11 +512,49 @@ export function WorkshopEditorPage({
         ok: false,
         exitCode: 1,
         stdout: '',
-        stderr: err.message || '连接容器运行沙箱失败',
+        stderr: sanitizeSandboxText(err.message || '试运行沙箱暂时不可用，请稍后重试'),
         durationMs: 0,
+        generatedFiles: [],
       });
     } finally {
       setRunningScript(false);
+    }
+  };
+
+  const handleTestConnector = async () => {
+    const cleanUrl = mcpUrl.trim();
+    if (!cleanUrl) {
+      setMcpTestResult({ ok: false, message: '请先填写服务接口地址' });
+      return;
+    }
+    setTestingMcp(true);
+    setMcpTestResult(null);
+    try {
+      const resp = await fetch('api/dsh-web-market/test-connector', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          url: cleanUrl,
+          workshopId: (savedItem && savedItem.id) || null,
+          headers: mcpHeaders
+            .filter((r) => String(r.key || '').trim())
+            .map((r) => ({
+              key: String(r.key).trim(),
+              value: r.value || '',
+              useStoredSecret: Boolean(r.hasStoredSecret && !r.value),
+            })),
+        }),
+      });
+      const data = await resp.json();
+      setMcpTestResult(data);
+    } catch (err) {
+      setMcpTestResult({
+        ok: false,
+        message: err.message || '发起连接测试失败，请稍后重试',
+      });
+    } finally {
+      setTestingMcp(false);
     }
   };
 
@@ -515,6 +578,18 @@ export function WorkshopEditorPage({
     setErrText('');
     if (!title.trim()) {
       setErrText(`请填写${categoryTitle(category)}名称`);
+      return null;
+    }
+    if (category === 'preset' && !jobPrompt.trim()) {
+      setErrText('请填写数字员工的岗位职责说明');
+      return null;
+    }
+    if (category === 'skill' && !skillMd.trim() && !archiveB64) {
+      setErrText('请编写技能说明文档（SKILL.md）或上传技能压缩包');
+      return null;
+    }
+    if (category === 'mcp' && !mcpUrl.trim()) {
+      setErrText('请填写扩展工具的服务接口地址');
       return null;
     }
     setSaving(true);
@@ -822,13 +897,18 @@ export function WorkshopEditorPage({
               url={mcpUrl}
               onUrlChange={(v) => {
                 setMcpUrl(v);
+                setMcpTestResult(null);
                 setDirty(true);
               }}
               headers={mcpHeaders}
               onHeadersChange={(rows) => {
                 setMcpHeaders(rows);
+                setMcpTestResult(null);
                 setDirty(true);
               }}
+              onTestConnection={handleTestConnector}
+              testing={testingMcp}
+              testResult={mcpTestResult}
             />
           ) : null}
         </aside>
@@ -836,21 +916,46 @@ export function WorkshopEditorPage({
         <section className="q-ws-canvas">
           <div className="q-ws-canvas-inner">
             {category === 'preset' ? (
-              <Field
-                label="岗位职责说明"
-                required
-                hint="用清晰自然的日常语言写明工作目标、参考依据、输出格式要求与数据核对要求"
-              >
-                <Textarea
-                  mode="doc"
-                  value={jobPrompt}
-                  onChange={(e) => setJobPrompt(e.target.value)}
-                  data-testid="ws-job-prompt"
-                  placeholder={
-                    '示例：\n1. 你负责协助整理每周运行分析简报，优先检索知识库中的周度台账；\n2. 涉及具体指标数值必须标注来源文档名称，未查证的数据标注「待核实」；\n3. 输出结构固定为：本周概况、重点指标对比表、风险提示与下周计划。'
-                  }
-                />
-              </Field>
+              <>
+                <Field
+                  label="岗位职责说明"
+                  required
+                  hint="用清晰自然的日常语言写明工作目标、参考依据、输出格式要求与数据核对要求"
+                >
+                  <Textarea
+                    mode="doc"
+                    value={jobPrompt}
+                    onChange={(e) => setJobPrompt(e.target.value)}
+                    data-testid="ws-job-prompt"
+                    placeholder={
+                      '示例：\n1. 你负责协助整理每周运行分析简报，优先检索知识库中的周度台账；\n2. 涉及具体指标数值必须标注来源文档名称，未查证的数据标注「待核实」；\n3. 输出结构固定为：本周概况、重点指标对比表、风险提示与下周计划。'
+                    }
+                  />
+                </Field>
+
+                <Field
+                  label="开场示例提问（可选）"
+                  hint="每行填写一条典型任务引导语（最多保留前 3 条），方便使用时在新建对话页一键带入"
+                >
+                  <Textarea
+                    rows={3}
+                    value={starterPrompts.join('\n')}
+                    onChange={(e) =>
+                      setStarterPrompts(
+                        e.target.value
+                          .split('\n')
+                          .map((s) => s.trim())
+                          .filter(Boolean)
+                          .slice(0, 3),
+                      )
+                    }
+                    data-testid="ws-starter-prompts"
+                    placeholder={
+                      '帮我汇总本周各班组巡检缺陷台账并生成通报初稿\n核对上传表格中的逾期未闭环隐患清单'
+                    }
+                  />
+                </Field>
+              </>
             ) : category === 'skill' ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid="ws-skill-workbench">
                 <div
@@ -867,7 +972,7 @@ export function WorkshopEditorPage({
                   }}
                 >
                   <div style={{ fontSize: 12.5, color: 'var(--q-text-2)' }}>
-                    内置隔离沙箱运行环境：Python 3（Pandas / Word·Excel·PPT / PDF / 图表） · Node 22 · 受控网页环境（127.0.0.1:8931）
+                    内置沙箱环境：支持 Python 数据统计、Word / Excel / PPT / PDF 文档处理与网页自动操作脚本
                   </div>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     <Button
@@ -884,7 +989,7 @@ export function WorkshopEditorPage({
                       onClick={() => handleAddStarterScript('playwright')}
                       data-testid="ws-add-pw-script-btn"
                     >
-                      + 添加 Playwright 网页脚本
+                      + 添加网页自动操作脚本
                     </Button>
                   </div>
                 </div>
@@ -1032,8 +1137,8 @@ export function WorkshopEditorPage({
                                 }}
                               >
                                 {runResult.ok
-                                  ? `沙箱试运行成功（退出码 0 · 耗时 ${runResult.durationMs} ms）`
-                                  : `沙箱试运行返回异常（退出码 ${runResult.exitCode} · 耗时 ${runResult.durationMs} ms）`}
+                                  ? `沙箱试运行通过 · 耗时 ${runResult.durationMs} ms`
+                                  : `沙箱试运行未通过 · 耗时 ${runResult.durationMs} ms`}
                               </span>
                             </div>
                             {runResult.stdout ? (
@@ -1052,8 +1157,28 @@ export function WorkshopEditorPage({
                                   overflowY: 'auto',
                                 }}
                               >
-                                {runResult.stdout}
+                                {sanitizeSandboxText(runResult.stdout)}
                               </pre>
+                            ) : runResult.ok && (!runResult.generatedFiles || runResult.generatedFiles.length === 0) ? (
+                              <div className="q-subtle">脚本已顺利执行完毕（无控制台文本输出）。</div>
+                            ) : null}
+                            {Array.isArray(runResult.generatedFiles) && runResult.generatedFiles.length > 0 ? (
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: 8,
+                                  flexWrap: 'wrap',
+                                  paddingTop: 2,
+                                }}
+                              >
+                                <span className="q-subtle">试运行生成文件（仅沙箱内验证，不写入正式资料库）：</span>
+                                {runResult.generatedFiles.map((gf) => (
+                                  <Tag key={gf.name} icon="fileText">
+                                    {`${gf.name} (${formatSandboxBytes(gf.sizeBytes)})`}
+                                  </Tag>
+                                ))}
+                              </div>
                             ) : null}
                             {runResult.stderr ? (
                               <pre
@@ -1072,7 +1197,7 @@ export function WorkshopEditorPage({
                                   overflowY: 'auto',
                                 }}
                               >
-                                {runResult.stderr}
+                                {sanitizeSandboxText(runResult.stderr)}
                               </pre>
                             ) : null}
                           </div>

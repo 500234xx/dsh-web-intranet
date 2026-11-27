@@ -252,7 +252,7 @@ def build_scenario_onboarding_manual():
         ["2. 受控网页自动化 (Playwright)", "自动打开暂无 API 的老旧内网系统巡检、免密单点登录查表、百度检索", "每用户容器本地 8931(MCP) / 9222(CDP) 受控环境", "数字员工开启「网页操作能力」+ 绑定步骤或脚本 Skill + 后台配联网策略"],
         ["3. 工具连接器 (MCP)", "实时查询业务数据库、调用现有 ERP/工单微服务接口", "独立微服务容器或外部内网服务器", "工坊「+ 接入连接器」填 URL 直连，或后台传 .tgz 按组织树授权"],
         ["4. 岗位数字员工 (Preset)", "打包角色准则、3条引导词、脚本技能、MCP 与网页操作开关", "同构注册于会话工作台首屏九宫格", "工坊「一句话智能生成配置」或管理后台网页直接新建"],
-        ["5. 独立业务场景 (App + Service)", "像「智能督办」一样新增左侧一级菜单、多页签界面与独立业务表", "前端挂载主导航 + 后端挂 /services/<名>/*", "compose.yml 叠加启动并登记后端路由 + 前端打 .tgz 上传后台授权部门"],
+        ["5. 独立业务场景 (全栈一体包)", "像「智能督办」「设备借用」一样新增左侧一级菜单、专属页面与独立数据库", "前端挂载主导航 + 独立容器 dsh-app-<名>", "后台直接传 1 个全栈 .tgz 自动起后端容器与同源网关（兼容 compose 叠加）"],
         ["6. 模板与知识库 (OnlyOffice)", "沉淀标准公文/合同/PPT 母版与部门规章库供检索及多人协同", "平台 PostgreSQL 全文分块库 + OnlyOffice", "资料库或管理后台「知识与模板治理」直接上传与在线编辑"],
     ])
 
@@ -325,24 +325,26 @@ description: 自动核对 Excel 预算费用明细表并生成核查通报 Word 
   }
 }""")
 
-    add_h1(doc, "五、独立业务场景全栈接入规范（对标「智能督办」一场景一仓模式）")
+    add_h1(doc, "五、独立业务系统一键全栈接入规范（直接传 1 个 .tgz 同时上线前后端！）")
     add_para(
         doc,
-        "需要独立左侧一级导航菜单、复杂多页签界面与自管业务数据库表的大型场景（如智能督办、合同管理、运检工作台），独立建仓并按以下四条标准契约挂载：\n"
-        "1. 容器叠加与路由登记：通过 docker compose -f ../dsh-web-intranet/deploy/docker-compose.yml -f compose.yml up -d 接入 dsh-web-internal 网络，提供 GET /healthz；通过环境变量 DSH_SEED_SERVICES 或管理后台「后端服务路由配置」注册为同源路径 /services/<场景名>/*。\n"
-        "2. 统一单点登录态校验：直接校验同源 Cookie dsh-platform-session 获取当前登录实名用户；所有修改业务数据的写接口（POST/PUT/PATCH/DELETE）必须限制仅浏览器端会话可调（实例代理 Token 调用返回 403）。\n"
-        "3. 只读同步四级组织树与人员：严禁直连底座表 SQL，统一携带场景服务令牌请求 GET http://platform:8000/api/idp/directory 获取省公司-单位-部门-班组四级树与人员岗位列表。\n"
-        "4. 前端插件开发与部门授权：package.json 声明 dsh.kind='plugin'、dsh.appKind='business-app'（每次发版递增版本号），前端复用 @dsh-web/ui 组件库与 platformFetch，host.js 通过 globalThis[Symbol.for('dsh.hostHubToken')] 读取代理凭据轮询角标；打成 .tgz 上传管理后台后按四级组织树勾选开放单位/部门。",
+        "针对拥有独立左侧一级导航菜单、专属业务界面与自管业务数据库表的完整业务系统（如设备借用、合同管理、资产盘点），平台内置全栈一体包部署引擎，无需登录服务器敲 docker 命令，直接上传 1 个 .tgz 即可全自动上线前后端：\n"
+        "1. 全栈一体包结构：在同一个 .tgz 的 package/ 目录下同时放入前端插件（package.json、cordis.patch.yml、host.js、lib/client.js）与后端源码目录 package/service/（放 app.py 即可，免写 Dockerfile 自动基于平台本地 Python+FastAPI 镜像 0.3 秒离线构建；如需 Go/Java 也可自备 Dockerfile）。\n"
+        "2. 一键上传自动起容器：管理员在「管理后台 → 应用与能力中心 → 上传能力包 (.tgz)」上传该文件后，底座自动将前端推入内网源，并自动在 dsh-web-internal 内网构建拉起后端容器 dsh-app-<服务名>（自动挂载持久化数据卷 /data，升级版本数据不丢失，自动探活 /healthz）。\n"
+        "3. 免重启同源网关与零样板鉴权：前端直接请求 /services/platform/apps/<服务名>/api/...；底座网关自动完成单点登录 Cookie 验签、非浏览器写请求拦截（403）与 ISC 组织可见范围拦截（403），并向后端注入可信头 X-DSH-User（后端 1 行代码即可读取当前实名账号，通过环境变量 DSH_SERVICE_TOKEN 直调 /api/idp/directory 获取四级组织树）。\n"
+        "4. 一键下架回收与大型系统兼容：在后台点击「下架」会自动停止清理对应后端容器；对于多数据库集群的超大型系统（如智能督办），同样继续兼容 compose.yml 编排叠加模式。",
     )
+    add_fig(doc, "27a_ops_fullstack_tgz_uploaded.png", "图 5-1 管理后台上传单个全栈 .tgz 后自动拉起后端容器并标记「全栈一体包 · 后端运行中」")
+    add_fig(doc, "27b_fullstack_tgz_app_live.png", "图 5-2 员工工作台左侧自动挂载「设备借用」一级导航并读写独立后端 SQLite 持久化数据库")
 
     add_h1(doc, "六、配套扩展开发脚手架包说明与上线前 8 项自检清单")
     add_para(
         doc,
-        "配套压缩包《信通千问底座扩展开发手册与脚手架包.zip》已备好 4 套可直接运行与改写的工程模板：\n"
+        "配套压缩包《信通千问底座扩展开发手册与脚手架包.zip》已备好 4 套可直接运行与改写的成品包及源码：\n"
         "· 示例1_带Python脚本与模板的复合Skill包（含可直接拖入后台或工坊上传的 budget-table-checker.zip 成品包及源码）\n"
         "· 示例2_Playwright网页自动操作扩展模板（含零代码巡检模板 + 调本地 8931/9222 的 portal-inspector.zip 成品包及源码）\n"
-        "· 示例3_标准MCP工具连接器服务端模板（含 FastAPI server.py、Dockerfile 与免 npm 一键打 .tgz 脚本 pack_mcp_tgz.py）\n"
-        "· 示例4_独立业务场景前后端整仓脚手架（含叠加 compose.yml、后端登录态与组织树对接 app.py、前端一级菜单插件模板）\n\n"
+        "· 示例3_标准MCP工具连接器服务端模板（含支持带 service/ 一键起容器的 MCP 服务端模板与免 npm 打包脚本）\n"
+        "· 示例4_全栈独立业务系统一键tgz包（含打好可直接传管理后台一键上线前后端的成品包 dsh-web-equip-ledger-1.0.0.tgz「设备借用台账系统」、完整前后端源码及纯 Python 打包器 pack_fullstack_app.py）\n\n"
         "【上线前 8 项自检】：① 底座仓零业务代码污染；② 复合 Skill 根目录含 SKILL.md 且脚本不写死个人路径；③ 前端插件通过 ui-lint.mjs 检查；④ 后端写接口拦截非浏览器调用；⑤ 外单位账号验证组织权限隔离；⑥ 接口异常直报中文原因不造假数据；⑦ 严格白名单模式下后台测试连通性通过；⑧ /healthz 健康检查绿灯。",
     )
 
@@ -681,59 +683,326 @@ def build_extension_starter_kit_zip():
         "print('已生成 mcp-device-ledger-1.0.0.tgz，可直接前往管理后台上传！')\n"
     )
 
-    # 示例 4：独立业务场景全栈脚手架（对标 dsh-supervision）
-    ex4_compose = (
-        "# 独立业务场景叠加编排：docker compose -f ../dsh-web-intranet/deploy/docker-compose.yml -f compose.yml up -d --build\n"
-        "services:\n"
-        "  demo-scenario:\n"
-        "    build: ./service\n"
-        "    environment:\n"
-        "      DSH_PLATFORM_SECRET: ${DSH_PLATFORM_SECRET}\n"
-        "      DSH_DEMO_API_TOKEN: ${DSH_DEMO_API_TOKEN:-demo-svc-tok}\n"
-        "      DSH_LLM_GATEWAY_URL: ${DSH_LLM_GATEWAY_URL}\n"
-        "      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}\n"
-        "    networks:\n"
-        "      - internal\n"
-        "  platform:\n"
-        "    environment:\n"
-        "      DSH_SEED_SERVICES: '[{\"name\":\"demo-scenario\",\"url\":\"http://demo-scenario:8000\",\"token\":\"${DSH_DEMO_API_TOKEN:-demo-svc-tok}\",\"title\":\"示例应用\"}]'\n"
-    )
-    ex4_service_py = (
-        '"""独立业务场景后端最小模板：复用底座单点登录 Cookie + 只读拉取 ISC 四级组织树"""\n'
-        "import os, httpx\n"
-        "from fastapi import FastAPI, HTTPException, Request\n"
-        "from itsdangerous import URLSafeTimedSerializer\n\n"
-        "app = FastAPI()\n"
-        "SECRET = os.environ.get('DSH_PLATFORM_SECRET', '')\n"
-        "SVC_TOK = os.environ.get('DSH_DEMO_API_TOKEN', '')\n"
-        "signer = URLSafeTimedSerializer(SECRET, salt='dsh-platform-session')\n\n"
-        "def current_browser_user(req: Request) -> str:\n"
-        "    raw = req.cookies.get('dsh-platform-session', '')\n"
-        "    if not raw:\n"
-        "        raise HTTPException(401, '请先通过平台统一入口登录')\n"
-        "    data = signer.loads(raw, max_age=86400 * 7)\n"
-        "    return data['u']\n\n"
-        "@app.get('/healthz')\n"
-        "def healthz(): return {'ok': True}\n\n"
-        "@app.get('/services/demo-scenario/api/me-and-orgs')\n"
-        "async def me_and_orgs(req: Request):\n"
-        "    user = current_browser_user(req)\n"
-        "    async with httpx.AsyncClient(timeout=10) as cli:\n"
-        "        r = await cli.get('http://platform:8000/api/idp/directory', headers={'Authorization': f'token {SVC_TOK}'})\n"
-        "    return {'user': user, 'directory': r.json()}\n"
-    )
+    # 示例 4：全栈独立业务系统一键 .tgz 包（「设备借用」—— 前端左侧一级菜单 + SQLite 持久化后端 + ISC 部门名录）
+    import tarfile as _tf
+
     ex4_pkg_json = json.dumps({
-        "name": "dsh-web-demo-scenario",
+        "name": "dsh-web-equip-ledger",
         "version": "1.0.0",
-        "description": "独立业务场景一级菜单插件脚手架",
+        "type": "module",
+        "main": "host.js",
+        "exports": {
+            ".": "./host.js",
+            "./client": "./lib/client.js",
+            "./package.json": "./package.json",
+        },
+        "description": "办公与巡检仪器借用登记台账（全栈一体包示例：上传单个 .tgz 自动部署后端容器与左侧菜单）",
         "dsh": {
             "kind": "plugin",
             "appKind": "business-app",
-            "title": "示例业务",
+            "title": "设备借用",
+            "backend": {"serviceName": "equip-ledger", "port": 8000},
             "bundle": {"patch": "./cordis.patch.yml"},
-            "client": {"platform": "web", "entry": "./lib/client.js", "inject": ["slots", "routes", "locale"]},
+            "client": {
+                "platform": "web",
+                "inject": [
+                    "@deepseek-ai/dsh-client-locale",
+                    "@deepseek-ai/dsh-client-ui-layout",
+                    "@deepseek-ai/dsh-client-ui-sidebar",
+                    "@deepseek-ai/dsh-client-ui-workspace",
+                    "@deepseek-ai/dsh-client-ui-primitives",
+                ],
+            },
         },
     }, ensure_ascii=False, indent=2) + "\n"
+
+    ex4_patch_yml = "- insert:\n    - id: dsh-web-equip-ledger\n      name: ./host.js\n"
+    ex4_host_js = "export const name = 'dsh-web-equip-ledger';\nexport function apply() {}\n"
+    ex4_client_js = """window.__ModuleLoader__.load({
+  id: 'dsh-web-equip-ledger',
+  factory: (require) => {
+    var module = { exports: {} };
+    var exports = module.exports;
+    const React = require('react');
+    const { jsx, jsxs } = require('react/jsx-runtime');
+    const NS = 'dsh-web-equip-ledger';
+    const PANEL_ID = 'dsh-web-equip-ledger';
+    const API_BASE = '/services/platform/apps/equip-ledger/api';
+
+    function PanelIcon() {
+      return jsx('svg', {
+        width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none',
+        stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round',
+        children: [
+          jsx('rect', { x: 3, y: 4, width: 18, height: 16, rx: 2 }, 'r'),
+          jsx('path', { d: 'M7 8h10M7 12h6M7 16h8' }, 'p'),
+        ],
+      });
+    }
+
+    function AppPanel() {
+      const [data, setData] = React.useState(null);
+      const [itemName, setItemName] = React.useState('');
+      const [purpose, setPurpose] = React.useState('');
+      const [busy, setBusy] = React.useState(false);
+
+      const load = React.useCallback(async () => {
+        const r = await fetch(API_BASE + '/records', { credentials: 'same-origin' });
+        if (r.status === 401) {
+          window.location.href = '/services/platform/oauth_login?next=' + encodeURIComponent(location.pathname + location.search);
+          return;
+        }
+        const j = await r.json();
+        setData(j);
+      }, []);
+
+      React.useEffect(() => { void load(); }, [load]);
+
+      const submit = async (e) => {
+        e.preventDefault();
+        if (!itemName.trim()) return;
+        setBusy(true);
+        await fetch(API_BASE + '/records', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ device_name: itemName.trim(), purpose: purpose.trim() || '日常巡检作业' }),
+        });
+        setItemName('');
+        setPurpose('');
+        setBusy(false);
+        await load();
+      };
+
+      const markReturn = async (id) => {
+        await fetch(API_BASE + '/records/' + id + '/return', { method: 'POST', credentials: 'same-origin' });
+        await load();
+      };
+
+      const me = (data && data.me) || {};
+      const rows = (data && data.records) || [];
+
+      return jsxs('div', {
+        'data-testid': 'equip-ledger-fullstack-app',
+        style: { padding: '28px 36px', maxWidth: 1080, margin: '0 auto', fontFamily: 'var(--q-font-sans, sans-serif)', color: 'var(--q-text-1, #182220)' },
+        children: [
+          jsxs('div', {
+            style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
+            children: [
+              jsxs('div', {
+                children: [
+                  jsx('h2', { style: { margin: 0, fontSize: 20, fontWeight: 600 }, children: '巡检仪器与办公设备借用台账' }),
+                  jsx('div', { style: { fontSize: 13, color: 'var(--q-text-3, #64726F)', marginTop: 4 }, children: me.real_name ? ('当前登录：' + me.real_name + '（' + (me.dept_path || me.username) + '） · 独立后端容器 SQLite 持久化运行中') : '正在连接独立业务后端…' }),
+                ],
+              }),
+            ],
+          }),
+          jsxs('form', {
+            onSubmit: submit,
+            style: { display: 'flex', gap: 10, padding: 16, borderRadius: 10, border: '1px solid var(--q-line, #DCE5E2)', background: 'var(--q-surface-1, #F7FAF9)', marginBottom: 20 },
+            children: [
+              jsx('input', {
+                'data-testid': 'equip-name-input',
+                value: itemName,
+                onChange: (e) => setItemName(e.target.value),
+                placeholder: '输入借用仪器名称（如：红外热成像仪 FLIR-02）',
+                style: { flex: 1, height: 36, padding: '0 12px', borderRadius: 8, border: '1px solid var(--q-line, #D5DFDC)' },
+              }),
+              jsx('input', {
+                'data-testid': 'equip-purpose-input',
+                value: purpose,
+                onChange: (e) => setPurpose(e.target.value),
+                placeholder: '用途说明（如：机房迎峰度冬测温巡检）',
+                style: { flex: 1, height: 36, padding: '0 12px', borderRadius: 8, border: '1px solid var(--q-line, #D5DFDC)' },
+              }),
+              jsx('button', {
+                'data-testid': 'equip-submit-btn',
+                type: 'submit',
+                disabled: busy,
+                style: { height: 36, padding: '0 18px', borderRadius: 8, border: 0, background: 'var(--q-brand, #006B5B)', color: '#fff', fontWeight: 500, cursor: 'pointer' },
+                children: busy ? '提交中…' : '+ 登记借用',
+              }),
+            ],
+          }),
+          jsxs('table', {
+            style: { width: '100%', borderCollapse: 'collapse', fontSize: 13.5 },
+            children: [
+              jsx('thead', {
+                children: jsxs('tr', {
+                  style: { borderBottom: '1px solid var(--q-line, #DCE5E2)', textAlign: 'left' },
+                  children: [
+                    jsx('th', { style: { padding: '10px 8px' }, children: '仪器名称' }),
+                    jsx('th', { style: { padding: '10px 8px' }, children: '借用用途' }),
+                    jsx('th', { style: { padding: '10px 8px' }, children: '借用人 / 所属部门' }),
+                    jsx('th', { style: { padding: '10px 8px' }, children: '状态' }),
+                    jsx('th', { style: { padding: '10px 8px', textAlign: 'right' }, children: '操作' }),
+                  ],
+                }),
+              }),
+              jsx('tbody', {
+                children: rows.map((r) =>
+                  jsxs('tr', {
+                    key: r.id,
+                    style: { borderBottom: '1px solid var(--q-line, #EEF3F1)' },
+                    children: [
+                      jsx('td', { style: { padding: '10px 8px', fontWeight: 500 }, children: r.device_name }),
+                      jsx('td', { style: { padding: '10px 8px' }, children: r.purpose }),
+                      jsx('td', { style: { padding: '10px 8px' }, children: r.borrower_name + ' · ' + (r.dept_name || '-') }),
+                      jsx('td', { style: { padding: '10px 8px' }, children: r.returned ? '已归还' : '借出使用中' }),
+                      jsx('td', {
+                        style: { padding: '10px 8px', textAlign: 'right' },
+                        children: !r.returned ? jsx('button', {
+                          type: 'button',
+                          onClick: () => markReturn(r.id),
+                          style: { padding: '4px 10px', borderRadius: 6, border: '1px solid var(--q-line, #D5DFDC)', background: '#fff', cursor: 'pointer' },
+                          children: '确认归还',
+                        }) : '—',
+                      }),
+                    ],
+                  })
+                ),
+              }),
+            ],
+          }),
+        ],
+      });
+    }
+
+    exports.inject = ['slots', 'locale'];
+    exports.apply = (ctx) => {
+      ctx.locale.register(NS, { zh: { panel: '设备借用' }, en: { panel: 'Equipment' } });
+      const t = ctx.locale.bind(NS);
+      ctx.slots.register({ name: 'main', key: PANEL_ID, locale: NS }, AppPanel);
+      ctx.slots.inject('sidebar.panellist', () =>
+        ctx.slots.register({ name: 'sidebar.panellist', id: PANEL_ID, order: 88, locale: NS, label: () => t('panel') }, PanelIcon)
+      );
+    };
+    return module.exports;
+  },
+});
+"""
+
+    ex4_service_py = '''"""全栈一体包后端示例（自动挂载 /data 持久卷 + 自动接收网关注入的 X-DSH-User 实名身份 + 读取 ISC 四级组织树）"""
+from datetime import datetime
+import os
+import sqlite3
+import httpx
+from fastapi import FastAPI, HTTPException, Request
+
+app = FastAPI()
+DATA_DIR = os.environ.get("DSH_APP_DATA_DIR", "/data")
+os.makedirs(DATA_DIR, exist_ok=True)
+DB_PATH = os.path.join(DATA_DIR, "equip_ledger.db")
+PLATFORM_URL = os.environ.get("DSH_PLATFORM_URL", "http://platform:8000").rstrip("/")
+SVC_TOKEN = os.environ.get("DSH_SERVICE_TOKEN", "")
+
+def init_db():
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS borrow_records (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                device_name TEXT NOT NULL,
+                purpose TEXT NOT NULL,
+                username TEXT NOT NULL,
+                borrower_name TEXT NOT NULL,
+                dept_name TEXT NOT NULL,
+                returned INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            )
+        """)
+        cnt = conn.execute("SELECT COUNT(*) FROM borrow_records").fetchone()[0]
+        if cnt == 0:
+            conn.execute(
+                "INSERT INTO borrow_records (device_name, purpose, username, borrower_name, dept_name, returned, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)",
+                ("光时域反射仪 OTDR-01", "骨干光缆例行巡检测试", "system", "通信运维班样例", "通信建设运维中心", datetime.now().strftime("%Y-%m-%d %H:%M")),
+            )
+
+init_db()
+
+async def resolve_user_org(username: str) -> dict:
+    if SVC_TOKEN:
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as cli:
+                r = await cli.get(f"{PLATFORM_URL}/api/idp/directory", headers={"Authorization": f"token {SVC_TOKEN}"})
+                if r.status_code == 200:
+                    for u in r.json().get("users") or []:
+                        if u.get("username") == username:
+                            return u
+        except Exception:
+            pass
+    return {"username": username, "real_name": username, "dept_path": ""}
+
+@app.get("/healthz")
+def healthz():
+    return {"ok": True}
+
+@app.get("/api/records")
+async def list_records(request: Request):
+    user = request.headers.get("x-dsh-user") or ""
+    if not user:
+        raise HTTPException(401, "missing gateway user header")
+    me = await resolve_user_org(user)
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = [dict(r) for r in conn.execute("SELECT * FROM borrow_records ORDER BY id DESC").fetchall()]
+    return {"me": me, "records": rows}
+
+@app.post("/api/records")
+async def add_record(request: Request):
+    user = request.headers.get("x-dsh-user") or ""
+    if not user:
+        raise HTTPException(401, "missing gateway user header")
+    body = await request.json()
+    me = await resolve_user_org(user)
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.execute(
+            "INSERT INTO borrow_records (device_name, purpose, username, borrower_name, dept_name, returned, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)",
+            (
+                str(body.get("device_name") or "未命名仪器")[:80],
+                str(body.get("purpose") or "日常巡检")[:160],
+                user,
+                me.get("real_name") or user,
+                me.get("dept_path") or "",
+                datetime.now().strftime("%Y-%m-%d %H:%M"),
+            ),
+        )
+    return {"ok": True}
+
+@app.post("/api/records/{rec_id}/return")
+async def return_record(rec_id: int, request: Request):
+    if not request.headers.get("x-dsh-user"):
+        raise HTTPException(401, "missing gateway user header")
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.execute("UPDATE borrow_records SET returned = 1 WHERE id = ?", (rec_id,))
+    return {"ok": True}
+'''
+
+    ex4_pack_py = (
+        '"""纯 Python 一键打包全栈独立业务系统 .tgz（免装 npm / 免装 Docker，打好直接传管理后台上线前后端！）"""\n'
+        "from pathlib import Path\n"
+        "import tarfile\n\n"
+        "HERE = Path(__file__).resolve().parent\n"
+        "OUT = HERE / 'dsh-web-equip-ledger-1.0.0.tgz'\n"
+        "FILES = ['package.json', 'cordis.patch.yml', 'host.js', 'lib/client.js', 'service/app.py']\n"
+        "with tarfile.open(OUT, 'w:gz') as tf:\n"
+        "    for rel in FILES:\n"
+        "        tf.add(HERE / rel, arcname=f'package/{rel}')\n"
+        "print('已生成全栈一体包:', OUT)\n"
+    )
+
+    ex4_tgz_buf = io.BytesIO()
+    with _tf.open(fileobj=ex4_tgz_buf, mode="w:gz") as tf_app:
+        for arc, content_str in [
+            ("package/package.json", ex4_pkg_json),
+            ("package/cordis.patch.yml", ex4_patch_yml),
+            ("package/host.js", ex4_host_js),
+            ("package/lib/client.js", ex4_client_js),
+            ("package/service/app.py", ex4_service_py),
+        ]:
+            raw_b = content_str.encode("utf-8")
+            ti = _tf.TarInfo(arc)
+            ti.size = len(raw_b)
+            tf_app.addfile(ti, io.BytesIO(raw_b))
 
     with zipfile.ZipFile(EXT_KIT_ZIP, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.write(ONBOARD_DOCX, arcname="信通千问底座扩展开发手册与脚手架包/00_先看我_DSH平台场景与扩展能力接入手册.docx")
@@ -754,14 +1023,14 @@ def build_extension_starter_kit_zip():
         zf.writestr(f"{p3}/server.py", ex3_server_py.encode("utf-8"))
         zf.writestr(f"{p3}/pack_mcp_tgz.py", ex3_pack_py.encode("utf-8"))
 
-        p4 = "信通千问底座扩展开发手册与脚手架包/示例4_独立业务场景前后端整仓脚手架"
-        zf.writestr(f"{p4}/compose.yml", ex4_compose.encode("utf-8"))
-        zf.writestr(f"{p4}/service/app.py", ex4_service_py.encode("utf-8"))
-        zf.writestr(f"{p4}/plugin/dsh-web-demo-scenario/package.json", ex4_pkg_json.encode("utf-8"))
-        zf.writestr(
-            f"{p4}/plugin/dsh-web-demo-scenario/cordis.patch.yml",
-            "- insert:\n    - id: dsh-web-demo-scenario\n      name: ./host.js\n".encode("utf-8"),
-        )
+        p4 = "信通千问底座扩展开发手册与脚手架包/示例4_全栈独立业务系统一键tgz包"
+        zf.writestr(f"{p4}/dsh-web-equip-ledger-1.0.0(可直接传管理后台一键上线前后端).tgz", ex4_tgz_buf.getvalue())
+        zf.writestr(f"{p4}/源码与打包器/pack_fullstack_app.py", ex4_pack_py.encode("utf-8"))
+        zf.writestr(f"{p4}/源码与打包器/package.json", ex4_pkg_json.encode("utf-8"))
+        zf.writestr(f"{p4}/源码与打包器/cordis.patch.yml", ex4_patch_yml.encode("utf-8"))
+        zf.writestr(f"{p4}/源码与打包器/host.js", ex4_host_js.encode("utf-8"))
+        zf.writestr(f"{p4}/源码与打包器/lib/client.js", ex4_client_js.encode("utf-8"))
+        zf.writestr(f"{p4}/源码与打包器/service/app.py", ex4_service_py.encode("utf-8"))
 
     print("Saved:", EXT_KIT_ZIP, f"({EXT_KIT_ZIP.stat().st_size / 1024:.1f} KB)")
 

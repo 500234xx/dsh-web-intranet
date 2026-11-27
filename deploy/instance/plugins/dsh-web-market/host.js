@@ -9,13 +9,15 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import {
   PresetHotManager,
   loadCustomPresetFiles,
@@ -152,6 +154,59 @@ function parseCliArgs(rawArgs) {
   return out.slice(0, 20)
 }
 
+function escapeRegExp(s) {
+  return String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function sanitizeSandboxOutput(rawText, { runDir, sandboxWorkspace, wsDir }) {
+  let out = String(rawText || '')
+  if (!out) return ''
+  if (sandboxWorkspace) {
+    out = out.replace(new RegExp(escapeRegExp(sandboxWorkspace), 'g'), '我的空间')
+  }
+  if (runDir) {
+    out = out.replace(new RegExp(escapeRegExp(runDir), 'g'), '<技能目录>')
+  }
+  out = out.replace(/\/tmp\/dsh-skill-sandbox-[a-zA-Z0-9_-]+\/workspace/g, '我的空间')
+  out = out.replace(/\/tmp\/dsh-skill-sandbox-[a-zA-Z0-9_-]+/g, '<技能目录>')
+  if (wsDir) {
+    out = out.replace(new RegExp(escapeRegExp(wsDir), 'g'), '我的空间')
+  }
+  out = out.replace(/\/home\/dsh\/工作空间/g, '我的空间')
+  out = out.replace(/\/home\/dsh\/\.dsh\/skills/g, '<技能目录>')
+  out = out.replace(/\/home\/dsh\/\.dsh/g, '<个人配置>')
+  out = out.replace(/\/home\/dsh/g, '我的空间')
+  return out
+}
+
+function collectSandboxGeneratedFiles(rootDir, curDir = rootDir, depth = 0, out = []) {
+  if (depth > 2 || out.length >= 12) return out
+  let entries = []
+  try {
+    entries = readdirSync(curDir, { withFileTypes: true })
+  } catch {
+    return out
+  }
+  for (const ent of entries) {
+    if (ent.name.startsWith('.')) continue
+    const full = join(curDir, ent.name)
+    if (ent.isDirectory()) {
+      collectSandboxGeneratedFiles(rootDir, full, depth + 1, out)
+    } else if (ent.isFile()) {
+      try {
+        const st = statSync(full)
+        if (st.size > 0) {
+          out.push({
+            name: relative(rootDir, full).replace(/\\/g, '/'),
+            sizeBytes: st.size,
+          })
+        }
+      } catch {}
+    }
+  }
+  return out
+}
+
 function runSkillScriptInSandbox({ targetFile, content, args, skillMd, files }) {
   return new Promise((resolve) => {
     const rel = String(targetFile || '').replace(/\\/g, '/').replace(/^\/+/, '')
@@ -162,13 +217,15 @@ function runSkillScriptInSandbox({ targetFile, content, args, skillMd, files }) 
         stdout: '',
         stderr: '仅支持试运行 .py / .mjs / .js / .sh 脚本文件',
         durationMs: 0,
+        generatedFiles: [],
       })
       return
     }
     const runDir = mkdtempSync(join(tmpdir(), 'dsh-skill-sandbox-'))
+    const sandboxWorkspace = join(runDir, 'workspace')
     const wsDir = process.env.DSH_WORKSPACE_ROOT || '/home/dsh/工作空间'
     try {
-      mkdirSync(wsDir, { recursive: true })
+      mkdirSync(sandboxWorkspace, { recursive: true })
       if (skillMd) {
         writeFileSync(join(runDir, 'SKILL.md'), String(skillMd), 'utf8')
       }
@@ -194,11 +251,11 @@ function runSkillScriptInSandbox({ targetFile, content, args, skillMd, files }) 
       let killedByTimeout = false
 
       const child = spawn(cmd, cliArgs, {
-        cwd: wsDir,
+        cwd: sandboxWorkspace,
         env: {
           ...process.env,
           SKILL_DIR: runDir,
-          WORKSPACE_DIR: wsDir,
+          WORKSPACE_DIR: sandboxWorkspace,
           PYTHONIOENCODING: 'utf-8',
         },
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -223,23 +280,30 @@ function runSkillScriptInSandbox({ targetFile, content, args, skillMd, files }) 
         resolve({
           ok: false,
           exitCode: 1,
-          stdout,
-          stderr: `${stderr}\n${err.message}`.trim(),
+          stdout: sanitizeSandboxOutput(stdout, { runDir, sandboxWorkspace, wsDir }),
+          stderr: sanitizeSandboxOutput(`${stderr}\n${err.message}`.trim(), {
+            runDir,
+            sandboxWorkspace,
+            wsDir,
+          }),
           durationMs: Date.now() - started,
+          generatedFiles: [],
         })
       })
       child.on('close', (code) => {
         clearTimeout(timer)
+        const generatedFiles = collectSandboxGeneratedFiles(sandboxWorkspace)
         rmSync(runDir, { recursive: true, force: true })
-        const finalErr = killedByTimeout
+        const rawErr = killedByTimeout
           ? `${stderr}\n[沙箱保护] 脚本执行超过 35 秒已自动终止`.trim()
           : stderr
         resolve({
           ok: !killedByTimeout && code === 0,
           exitCode: killedByTimeout ? 124 : (code ?? 1),
-          stdout,
-          stderr: finalErr,
+          stdout: sanitizeSandboxOutput(stdout, { runDir, sandboxWorkspace, wsDir }),
+          stderr: sanitizeSandboxOutput(rawErr, { runDir, sandboxWorkspace, wsDir }),
           durationMs: Date.now() - started,
+          generatedFiles,
         })
       })
     } catch (err) {
@@ -248,9 +312,193 @@ function runSkillScriptInSandbox({ targetFile, content, args, skillMd, files }) 
         ok: false,
         exitCode: 1,
         stdout: '',
-        stderr: String(err?.message || err),
+        stderr: sanitizeSandboxOutput(String(err?.message || err), {
+          runDir,
+          sandboxWorkspace,
+          wsDir,
+        }),
         durationMs: 0,
+        generatedFiles: [],
       })
+    }
+  })
+}
+
+const CONNECTOR_PROBE_PY = `
+import json, sys, time, urllib.error, urllib.request
+
+def parse_mcp_body(raw):
+    text = raw.strip()
+    if not text:
+        return None
+    try:
+        return json.loads(text)
+    except Exception:
+        pass
+    last_obj = None
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("data:"):
+            payload = s[5:].strip()
+            if not payload:
+                continue
+            try:
+                last_obj = json.loads(payload)
+            except Exception:
+                pass
+    return last_obj
+
+def main():
+    cfg = json.loads(sys.stdin.read() or "{}")
+    url = str(cfg.get("url") or "").strip()
+    extra_headers = cfg.get("headers") or {}
+    base_headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+    }
+    for k, v in extra_headers.items():
+        if k and v:
+            base_headers[str(k)] = str(v)
+    init_body = json.dumps({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2024-11-05",
+            "capabilities": {},
+            "clientInfo": {"name": "dsh-connector-probe", "version": "1.0.0"},
+        },
+    }).encode("utf-8")
+    t0 = time.monotonic()
+    try:
+        req = urllib.request.Request(url, data=init_body, headers=base_headers, method="POST")
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            status = resp.status
+            sid = resp.headers.get("Mcp-Session-Id") or resp.headers.get("mcp-session-id") or ""
+            raw = resp.read(131072).decode("utf-8", errors="replace")
+        ms = int((time.monotonic() - t0) * 1000)
+        parsed = parse_mcp_body(raw)
+        tools = []
+        if isinstance(parsed, dict) and ("result" in parsed or "jsonrpc" in parsed):
+            h2 = dict(base_headers)
+            if sid:
+                h2["Mcp-Session-Id"] = sid
+            try:
+                notif = json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}).encode("utf-8")
+                urllib.request.urlopen(urllib.request.Request(url, data=notif, headers=h2, method="POST"), timeout=4).read(4096)
+            except Exception:
+                pass
+            try:
+                t_body = json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}).encode("utf-8")
+                with urllib.request.urlopen(urllib.request.Request(url, data=t_body, headers=h2, method="POST"), timeout=6) as r2:
+                    p2 = parse_mcp_body(r2.read(131072).decode("utf-8", errors="replace"))
+                if isinstance(p2, dict):
+                    raw_tools = (p2.get("result") or {}).get("tools") or []
+                    tools = [str(t.get("name")) for t in raw_tools if isinstance(t, dict) and t.get("name")][:12]
+            except Exception:
+                pass
+            print(json.dumps({
+                "ok": True,
+                "status": status,
+                "latencyMs": ms,
+                "tools": tools,
+                "message": f"连接成功（耗时 {ms} ms" + (f"，发现 {len(tools)} 项可用工具）" if tools else "，握手响应正常）"),
+            }, ensure_ascii=False))
+            return
+        print(json.dumps({
+            "ok": False,
+            "status": status,
+            "latencyMs": ms,
+            "message": f"目标地址已连通（HTTP {status}），但未返回标准工具服务握手响应，请核对接口路径",
+        }, ensure_ascii=False))
+    except urllib.error.HTTPError as e:
+        ms = int((time.monotonic() - t0) * 1000)
+        code = int(getattr(e, "code", 0) or 0)
+        err_txt = ""
+        try:
+            err_txt = e.read(2048).decode("utf-8", errors="replace")
+        except Exception:
+            pass
+        if code in (401, 403) and ("egress" in err_txt.lower() or "白名单" in err_txt or "forbidden" in err_txt.lower() and not extra_headers):
+            msg = "该地址未在平台联网访问允许范围内，请联系管理员核对联网访问策略"
+        elif code in (401, 403):
+            msg = f"目标服务拒绝访问（HTTP {code}），请检查认证请求头或联网访问白名单"
+        else:
+            msg = f"目标服务返回异常状态（HTTP {code}），请检查接口地址是否正确"
+        print(json.dumps({"ok": False, "status": code, "latencyMs": ms, "message": msg}, ensure_ascii=False))
+    except Exception as e:
+        ms = int((time.monotonic() - t0) * 1000)
+        reason = str(e)
+        if "403" in reason or "Tunnel connection failed" in reason:
+            msg = "连接被平台联网访问策略拦截，请联系管理员将该地址加入允许名单"
+        elif "timed out" in reason.lower():
+            msg = "连接目标服务超时（超过 8 秒），请检查地址与端口是否可达"
+        else:
+            msg = "无法连接目标服务地址，请检查网络连通性、端口号或联网访问策略"
+        print(json.dumps({"ok": False, "status": 0, "latencyMs": ms, "message": msg}, ensure_ascii=False))
+
+main()
+`
+
+async function probeRemoteConnector({ url, headers, workshopId }) {
+  const cleanUrl = String(url || '').trim()
+  if (!/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(cleanUrl)) {
+    return { ok: false, status: 0, latencyMs: 0, message: '请输入以 http:// 或 https:// 开头的完整服务地址' }
+  }
+  const mergedHeaders = {}
+  let storedHeaders = {}
+  const rows = Array.isArray(headers) ? headers : []
+  if (workshopId && rows.some((r) => r && r.useStoredSecret && !r.value)) {
+    const wsData = await fetchMyWorkshop()
+    const found = (wsData.items || []).find(
+      (w) => String(w.id) === String(workshopId) && w.category === 'mcp',
+    )
+    if (found && found.spec && typeof found.spec.headers === 'object') {
+      storedHeaders = found.spec.headers
+    }
+  }
+  for (const r of rows) {
+    const k = String((r && r.key) || '').trim()
+    if (!k) continue
+    if (r.value) {
+      mergedHeaders[k] = String(r.value)
+    } else if (r.useStoredSecret && storedHeaders[k]) {
+      mergedHeaders[k] = String(storedHeaders[k])
+    }
+  }
+  return new Promise((resolve) => {
+    let stdout = ''
+    const child = spawn('python3', ['-c', CONNECTOR_PROBE_PY], {
+      env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    const timer = setTimeout(() => {
+      try {
+        child.kill('SIGKILL')
+      } catch {}
+    }, 10_000)
+    child.stdout.on('data', (chunk) => {
+      if (stdout.length < 65536) stdout += chunk.toString('utf8')
+    })
+    child.on('error', () => {
+      clearTimeout(timer)
+      resolve({ ok: false, status: 0, latencyMs: 0, message: '连接测试组件暂时不可用' })
+    })
+    child.on('close', () => {
+      clearTimeout(timer)
+      try {
+        const parsed = JSON.parse(stdout.trim())
+        resolve(parsed)
+      } catch {
+        resolve({ ok: false, status: 0, latencyMs: 0, message: '连接测试未收到有效响应，请核对目标地址' })
+      }
+    })
+    try {
+      child.stdin.write(JSON.stringify({ url: cleanUrl, headers: mergedHeaders }))
+      child.stdin.end()
+    } catch {
+      clearTimeout(timer)
+      resolve({ ok: false, status: 0, latencyMs: 0, message: '发送连接测试请求失败' })
     }
   })
 }
@@ -346,18 +594,12 @@ export async function apply(ctx) {
   const booted = new Set()
   const mcpHandles = new Map() // name -> { dispose, sig }
   const presetManager = new PresetHotManager(ctx, DSH_HOME)
-  const sessionEquipment = new Map() // sessionId -> { skills: [], mcps: [], citations: [], browserArmed: false }
+  const sessionEquipment = new Map() // sessionId -> { skills: [], mcps: [], citations: [] }
   let availableSkills = []
   let availableMcps = []
-  let browserArmedByComposer = false
 
   const syncBrowserMcp = () => {
-    const wantBrowser =
-      process.env.DSH_GLOBAL_BROWSER_MCP !== '0' &&
-      (process.env.DSH_GLOBAL_BROWSER_MCP === '1' ||
-        presetManager.hasPlaywrightPresetEnabled() ||
-        browserArmedByComposer ||
-        true)
+    const wantBrowser = process.env.DSH_GLOBAL_BROWSER_MCP !== '0'
     if (wantBrowser && !mcpHandles.has('browser')) {
       try {
         const dispose = ctx.mcpManager.register('browser', {
@@ -421,7 +663,7 @@ export async function apply(ctx) {
     // 2. 连接器对账（目录启用连接器 + 个人工坊白名单远程连接器）
     const wantedMcps = new Map()
     const nextMcpsMeta = [
-      { id: 'platform', title: '资料库检索与母版', source: 'builtin' },
+      { id: 'platform', title: '资料库检索与标准模板', source: 'builtin' },
       { id: 'browser', title: '网页自动操作', source: 'builtin' },
     ]
     for (const row of marketItems) {
@@ -634,12 +876,30 @@ export async function apply(ctx) {
                 )
               }
               if (Array.isArray(eq.citations) && eq.citations.length) {
-                const refs = eq.citations
-                  .map((c) => `${c.title} (doc_id=${c.id})`)
-                  .join('；')
-                activeLines.push(
-                  `[本轮引用的企业知识库文档/标准模板]：${refs}。请务必调用 platform 工具的 library_read_document(doc_id=...) 读取其完整正文或通过 /api/instance/library/docs/<doc_id>/raw 下载模板原件后再作答或生成交付物。`,
+                const spaceCites = eq.citations.filter(
+                  (c) =>
+                    c &&
+                    (c.ext === '.kb' ||
+                      c.ext === 'KB' ||
+                      String(c.id || '').startsWith('sp-')),
                 )
+                const docCites = eq.citations.filter((c) => c && !spaceCites.includes(c))
+                if (spaceCites.length) {
+                  const spRefs = spaceCites
+                    .map((c) => `${c.title} (space_id=${c.id})`)
+                    .join('；')
+                  activeLines.push(
+                    `[本轮限定的团队知识库范围]：${spRefs}。请优先调用 platform 工具的 library_search_chunks(space_id=..., query=...) 在该知识库内检索依据并标注来源文档名称。`,
+                  )
+                }
+                if (docCites.length) {
+                  const refs = docCites
+                    .map((c) => `${c.title} (doc_id=${c.id})`)
+                    .join('；')
+                  activeLines.push(
+                    `[本轮引用的知识库文档/标准模板]：${refs}。请务必调用 platform 工具的 library_read_document(doc_id=...) 读取其完整正文（如需基于标准模板原件生成同版式文档，可通过 http://127.0.0.1:18932/library-raw/<doc_id> 获取模板原件）；严禁向用户输出内部接口地址或 /home/dsh/... 等底层容器路径，生成落盘文档统一表述为「资料库 → 我的空间」。`,
+                  )
+                }
               }
             }
             if (mcpHandles.has('browser')) {
@@ -718,9 +978,6 @@ export async function apply(ctx) {
           const mcps = Array.isArray(body.mcps) ? body.mcps.map(String) : []
           const citations = Array.isArray(body.citations) ? body.citations : []
           sessionEquipment.set(key, { skills, mcps, citations })
-          browserArmedByComposer = [...sessionEquipment.values()].some(
-            (v) => Array.isArray(v.mcps) && v.mcps.includes('browser'),
-          )
           syncBrowserMcp()
           return jsonResp({ ok: true })
         },
@@ -750,6 +1007,28 @@ export async function apply(ctx) {
         },
       }),
     'dsh-web-market: POST /api/dsh-web-market/run-skill-script',
+  )
+
+  ctx.effect(
+    () =>
+      ctx.connection.fetch.register({
+        path: '/api/dsh-web-market/test-connector',
+        methods: ['POST'],
+        requestBody: 'buffered',
+        fetch: async (req) => {
+          let body = {}
+          try {
+            body = await req.json()
+          } catch {}
+          const result = await probeRemoteConnector({
+            url: body.url,
+            headers: Array.isArray(body.headers) ? body.headers : [],
+            workshopId: body.workshopId || null,
+          })
+          return jsonResp(result)
+        },
+      }),
+    'dsh-web-market: POST /api/dsh-web-market/test-connector',
   )
 
   // 延迟一拍执行首次同步，避开 Host Loader 启动阶段的树收敛窗口

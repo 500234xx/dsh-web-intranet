@@ -57,6 +57,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
   const users = (uRes.data && uRes.data.users) || [];
   const orgMap = new Map(orgs.map((o) => [o.bizorg_id, o]));
 
+  if (!view.isConnected) return items;
   const pendingReqs = requests.filter((r) => r.status === 'pending');
   updatePendingBadge(pendingReqs.length);
 
@@ -187,6 +188,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
     let pwEnabled = Boolean(p.playwright);
     let skillArchiveB64 = '';
     let skillArchiveName = '';
+    let readingArchive = false;
     const existingFiles = Array.isArray(spec.files) ? spec.files : [];
 
     const starterLines = Array.isArray(p.starterPrompts) ? p.starterPrompts.join('\n') : '';
@@ -302,7 +304,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             </div>
             <div class="q-field">
               <label class="q-field__label">技能作业规范正文（SKILL.md，若已选择 .zip 包可留空自动读取包内说明）</label>
-              <textarea class="q-textarea" name="skill_md" style="min-height:200px;" placeholder="编写具体的步骤要求、脚本调用命令（如 python3 ~/.dsh/skills/.../scripts/xxx.py）与输出标准…">${esc(rawSkillMd)}</textarea>
+              <textarea class="q-textarea" name="skill_md" style="min-height:200px;" placeholder="编写具体的作业步骤要求、附属脚本调用方式（如 python3 scripts/check.py）与输出标准…">${esc(rawSkillMd)}</textarea>
             </div>
           `
           }
@@ -366,6 +368,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           const f = e.target.files && e.target.files[0];
           if (!f) return;
           skillArchiveName = f.name;
+          readingArchive = true;
           const lbl = root.querySelector('#vis-skill-zip-label');
           if (lbl) lbl.textContent = `已选择：${f.name}`;
           const titleInp = form.querySelector('[name="title"]');
@@ -375,6 +378,11 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           const reader = new FileReader();
           reader.onload = () => {
             skillArchiveB64 = String(reader.result || '').split(',')[1] || '';
+            readingArchive = false;
+          };
+          reader.onerror = () => {
+            readingArchive = false;
+            toast('读取技能压缩包失败，请重新选择文件', 'danger');
           };
           reader.readAsDataURL(f);
         });
@@ -439,12 +447,20 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           toast('已自动填充岗位配置，确认后点击「保存并发布」即可生效');
         });
 
-        root.querySelector('#vis-submit').onclick = async () => {
+        root.querySelector('#vis-submit').onclick = async (ev) => {
+          if (readingArchive) {
+            toast('正在读取技能包文件，请稍候再点保存', 'warn');
+            return;
+          }
           const fd = new FormData(form);
           const title = String(fd.get('title') || '').trim();
           const description = String(fd.get('description') || '').trim();
           if (!title) {
             toast('请填写名称', 'warn');
+            return;
+          }
+          if (visMode === 'orgs' && selectedOrgs.size === 0) {
+            toast('请至少勾选一个授权开放的部门', 'warn');
             return;
           }
           const payload = {
@@ -484,11 +500,16 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             }
           }
 
+          const subBtn = ev.currentTarget;
+          subBtn.disabled = true;
+          subBtn.textContent = '保存中…';
           const r = await api('/admin/catalog/visual', { method: 'POST', body: payload });
+          subBtn.disabled = false;
+          subBtn.textContent = '保存并发布';
           if (r.ok) {
             closeDrawer();
             toast(`已保存并发布「${r.data.item.title}」`);
-            void renderCatalog(view, toolsEl);
+            void renderCatalog(view, toolsEl, { tab: isPreset ? 'presets' : 'tools' });
           } else {
             toast(r.error || '保存失败', 'danger');
           }
@@ -501,28 +522,65 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
     toolsEl.innerHTML = `
       <button type="button" class="q-btn q-btn--primary q-btn--sm" id="btn-cat-new-preset">+ 新建数字员工</button>
       <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-cat-new-skill">+ 新建技能</button>
-      <label class="q-btn q-btn--secondary q-btn--sm" style="cursor:pointer;">
-        <span>上传能力包 (.tgz)</span>
+      <label class="q-btn q-btn--secondary q-btn--sm" id="ops-tgz-upload-btn" style="cursor:pointer;">
+        <span id="ops-tgz-upload-label">上传能力包 (.tgz)</span>
         <input type="file" accept=".tgz,.tar.gz" id="ops-tgz-upload" style="display:none;" />
       </label>
       <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-cat-refresh">刷新</button>
     `;
     toolsEl.querySelector('#btn-cat-new-preset').onclick = () => openVisualDrawer('preset', null);
     toolsEl.querySelector('#btn-cat-new-skill').onclick = () => openVisualDrawer('skill', null);
-    toolsEl.querySelector('#btn-cat-refresh').onclick = () => renderCatalog(view, toolsEl);
+    toolsEl.querySelector('#btn-cat-refresh').onclick = () => renderCatalog(view, toolsEl, { tab: subTab });
     toolsEl.querySelector('#ops-tgz-upload').onchange = async (ev) => {
-      const f = ev.target.files && ev.target.files[0];
-      ev.target.value = '';
-      if (!f) return;
-      const buf = await f.arrayBuffer();
-      const r = await api('/admin/catalog', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/gzip' },
-        body: buf,
-      });
+      const inp = ev.target;
+      const f = inp.files && inp.files[0];
+      inp.value = '';
+      if (!f || inp.disabled) return;
+      const btnWrap = toolsEl.querySelector('#ops-tgz-upload-btn');
+      const lbl = toolsEl.querySelector('#ops-tgz-upload-label');
+      inp.disabled = true;
+      if (btnWrap) btnWrap.setAttribute('aria-busy', 'true');
+      if (lbl) lbl.innerHTML = `<span class="q-spin"></span><span>正在部署…</span>`;
+      toast(`正在上传并部署「${f.name}」，如含后端服务将自动构建并探活容器…`);
+      const prevKeys = new Set(items.map((x) => `${x.item}@${x.version}`));
+      let r;
+      try {
+        const buf = await f.arrayBuffer();
+        r = await api('/admin/catalog', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/gzip' },
+          body: buf,
+        });
+      } finally {
+        inp.disabled = false;
+        if (btnWrap) btnWrap.removeAttribute('aria-busy');
+        if (lbl) lbl.textContent = '上传能力包 (.tgz)';
+      }
+      if (!r.ok && r.networkError) {
+        await new Promise((res) => setTimeout(res, 500));
+        const latest = await renderCatalog(view, toolsEl, { tab: subTab });
+        const added = (latest || []).find((x) => !prevKeys.has(`${x.item}@${x.version}`));
+        if (added) {
+          toast(`全栈应用「${added.title}」v${added.version} 已部署就绪，请勾选授权开放的部门`);
+          if (added.category === 'app') {
+            await renderCatalog(view, toolsEl, { tab: 'apps', openAclItem: added.item });
+          }
+          return;
+        }
+      }
       if (r.ok) {
-        toast(`已上传 ${r.data.item?.title || r.data.name} v${r.data.version}`);
-        void renderCatalog(view, toolsEl);
+        const upItem = r.data.item;
+        const hasManagedSvc = upItem && upItem.spec && upItem.spec.managedService;
+        toast(
+          hasManagedSvc
+            ? `全栈应用「${upItem.title || r.data.name}」v${r.data.version} 前后端已启动就绪，请勾选授权开放的部门`
+            : `已上传 ${upItem?.title || r.data.name} v${r.data.version}`,
+        );
+        if (upItem && upItem.category === 'app') {
+          await renderCatalog(view, toolsEl, { tab: 'apps', openAclItem: upItem.item });
+        } else {
+          void renderCatalog(view, toolsEl, { tab: subTab });
+        }
       } else {
         toast(r.error || '上传能力包失败', 'danger');
       }
@@ -547,12 +605,40 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
       `,
       onMount: (root) => {
         const inner = root.querySelector('#acl-drawer-inner');
-        const renderInner = () => {
+        const buildOrgListHtml = () => {
           const kw = orgKw.trim().toLowerCase();
           const filteredOrgs = orgs.filter((o) =>
             !kw ? true : `${o.bizorg_name || ''} ${o.path || ''} ${o.bizorg_id}`.toLowerCase().includes(kw),
           );
+          if (!filteredOrgs.length) {
+            return `<div class="q-subtle" style="padding:16px;text-align:center;">未匹配到对应的组织或部门</div>`;
+          }
+          return filteredOrgs
+            .map((o) => {
+              const depth = Math.max(0, (String(o.path || '').split('/').length || 1) - 1);
+              const checked = selectedOrgs.has(o.bizorg_id);
+              return `
+                <label class="ops-org-item" style="padding-left:${12 + depth * 16}px;">
+                  <input type="checkbox" data-oid="${esc(o.bizorg_id)}" ${checked ? 'checked' : ''} />
+                  <span>${esc(o.bizorg_name)}</span>
+                </label>
+              `;
+            })
+            .join('');
+        };
 
+        const bindOrgCheckboxes = (listEl, countEl) => {
+          listEl.querySelectorAll('[data-oid]').forEach((cb) => {
+            cb.onchange = () => {
+              const oid = cb.getAttribute('data-oid');
+              if (cb.checked) selectedOrgs.add(oid);
+              else selectedOrgs.delete(oid);
+              if (countEl) countEl.textContent = String(selectedOrgs.size);
+            };
+          });
+        };
+
+        const renderInner = () => {
           inner.innerHTML = `
             <div style="display:flex;flex-direction:column;gap:16px;">
               <div class="q-field">
@@ -568,22 +654,9 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                 visMode === 'orgs'
                   ? `
                 <div class="q-field">
-                  <label class="q-field__label">勾选授权部门（自动覆盖下属处室与班组 · 已选 ${selectedOrgs.size} 项）</label>
+                  <label class="q-field__label">勾选授权部门（自动覆盖下属处室与班组 · 已选 <span id="acl-org-count">${selectedOrgs.size}</span> 项）</label>
                   <input type="search" class="q-input q-input--sm" id="acl-org-search" value="${esc(orgKw)}" placeholder="搜索单位、部门或班组名称…" />
-                  <div class="ops-org-list">
-                    ${filteredOrgs
-                      .map((o) => {
-                        const depth = Math.max(0, (String(o.path || '').split('/').length || 1) - 1);
-                        const checked = selectedOrgs.has(o.bizorg_id);
-                        return `
-                        <label class="ops-org-item" style="padding-left:${12 + depth * 16}px;">
-                          <input type="checkbox" data-oid="${esc(o.bizorg_id)}" ${checked ? 'checked' : ''} />
-                          <span>${esc(o.bizorg_name)}</span>
-                        </label>
-                      `;
-                      })
-                      .join('')}
-                  </div>
+                  <div class="ops-org-list" id="acl-org-list">${buildOrgListHtml()}</div>
                 </div>
               `
                   : visMode === 'users'
@@ -615,26 +688,16 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           });
 
           const orgSearch = inner.querySelector('#acl-org-search');
-          if (orgSearch) {
-            orgSearch.oninput = (e) => {
+          const orgList = inner.querySelector('#acl-org-list');
+          const orgCount = inner.querySelector('#acl-org-count');
+          if (orgList) bindOrgCheckboxes(orgList, orgCount);
+          if (orgSearch && orgList) {
+            orgSearch.addEventListener('input', (e) => {
               orgKw = e.target.value;
-              const pos = orgSearch.selectionStart;
-              renderInner();
-              const next = inner.querySelector('#acl-org-search');
-              if (next) {
-                next.focus();
-                next.setSelectionRange(pos, pos);
-              }
-            };
+              orgList.innerHTML = buildOrgListHtml();
+              bindOrgCheckboxes(orgList, orgCount);
+            });
           }
-
-          inner.querySelectorAll('[data-oid]').forEach((cb) => {
-            cb.onchange = () => {
-              const oid = cb.getAttribute('data-oid');
-              if (cb.checked) selectedOrgs.add(oid);
-              else selectedOrgs.delete(oid);
-            };
-          });
 
           inner.querySelector('#acl-users-inp')?.addEventListener('input', (e) => {
             selectedUsers = e.target.value;
@@ -648,11 +711,13 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
         renderInner();
 
         root.querySelector('#acl-cancel').onclick = closeDrawer;
-        root.querySelector('#acl-save').onclick = async () => {
+        root.querySelector('#acl-save').onclick = async (ev) => {
           const unameArr = selectedUsers
             .split(/[,\s，]+/)
             .map((s) => s.trim())
             .filter(Boolean);
+          const saveBtn = ev.currentTarget;
+          saveBtn.disabled = true;
           const r = await api(`/admin/catalog/${encodeURIComponent(item.item)}`, {
             method: 'PATCH',
             body: {
@@ -662,10 +727,11 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
               default_enabled: defEnabled,
             },
           });
+          saveBtn.disabled = false;
           if (r.ok) {
             closeDrawer();
             toast(`已更新「${item.title}」的授权范围`);
-            void renderCatalog(view, toolsEl);
+            void renderCatalog(view, toolsEl, { tab: subTab });
           } else {
             toast(r.error || '保存授权失败', 'danger');
           }
@@ -704,6 +770,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                   it.category === 'preset' && pr.roleTitle
                     ? `${pr.roleTitle} · ${it.description || ''}`
                     : it.description || '已上架就绪';
+                const hasManagedBackend = Boolean(sp.managedService);
                 const canVisualEdit = it.category === 'preset' || it.category === 'skill';
                 return `
               <tr class="q-row">
@@ -711,7 +778,10 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                   <div style="display:flex;align-items:center;gap:10px;">
                     ${it.category === 'preset' ? `<span class="ops-emp-avatar">${esc(char)}</span>` : ''}
                     <div style="min-width:0;">
-                      <div style="font-weight:600;color:var(--q-text-1);">${esc(it.title)}</div>
+                      <div style="display:flex;align-items:center;gap:6px;">
+                        <span style="font-weight:600;color:var(--q-text-1);">${esc(it.title)}</span>
+                        ${hasManagedBackend ? `<span class="q-tag">全栈一体包 · 后端运行中</span>` : ''}
+                      </div>
                       <div class="q-subtle" style="max-width:440px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(subSummary)}</div>
                     </div>
                   </div>
@@ -734,7 +804,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                     <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-acl-item="${esc(it.item)}">授权范围</button>
                     ${
                       it.source !== 'builtin'
-                        ? `<button type="button" class="q-btn q-btn--danger q-btn--sm" data-del-item="${esc(it.item)}" data-del-title="${esc(it.title)}">下架</button>`
+                        ? `<button type="button" class="q-btn q-btn--danger q-btn--sm" data-del-item="${esc(it.item)}" data-del-title="${esc(it.title)}" data-has-svc="${hasManagedBackend ? '1' : '0'}">下架</button>`
                         : ''
                     }
                   </div>
@@ -972,17 +1042,26 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
       btn.onclick = async () => {
         const key = btn.getAttribute('data-del-item');
         const title = btn.getAttribute('data-del-title') || key;
+        const hasSvc = btn.getAttribute('data-has-svc') === '1';
+        const curTab = subTab;
         const ok = await confirmModal({
           title: `下架「${title}」？`,
-          body: '下架后该能力将从平台目录及成员工作台中移除。',
+          body: hasSvc
+            ? '下架后该应用将从平台目录及成员工作台中移除，并自动停止清理关联的托管后端容器（历史业务数据卷保留）。'
+            : '下架后该能力将从平台目录及成员工作台中移除。',
           confirmText: '确认下架',
           tone: 'danger',
         });
         if (!ok) return;
+        btn.disabled = true;
         const r = await api(`/admin/catalog/${encodeURIComponent(key)}`, { method: 'DELETE' });
-        if (r.ok) {
+        if (!r.ok && r.networkError) {
+          await new Promise((res) => setTimeout(res, 400));
+        }
+        const latestItems = await renderCatalog(view, toolsEl, { tab: curTab });
+        const stillExists = Array.isArray(latestItems) && latestItems.some((x) => x.item === key);
+        if (r.ok || !stillExists) {
           toast(`已下架「${title}」`);
-          void renderCatalog(view, toolsEl);
         } else {
           toast(r.error || '下架失败', 'danger');
         }
@@ -1001,7 +1080,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
         const r = await api(`/admin/publish-requests/${id}/approve`, { method: 'POST', body: {} });
         if (r.ok) {
           toast('已批准并发布至能力目录');
-          void renderCatalog(view, toolsEl);
+          void renderCatalog(view, toolsEl, { tab: subTab });
         } else {
           toast(r.error || '审批失败', 'danger');
         }
@@ -1025,7 +1104,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
         });
         if (r.ok) {
           toast('已退回该上架申请');
-          void renderCatalog(view, toolsEl);
+          void renderCatalog(view, toolsEl, { tab: subTab });
         } else {
           toast(r.error || '操作失败', 'danger');
         }
@@ -1050,7 +1129,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
         });
         if (r.ok) {
           toast('已执行合规封禁');
-          void renderCatalog(view, toolsEl);
+          void renderCatalog(view, toolsEl, { tab: subTab });
         } else {
           toast(r.error || '封禁失败', 'danger');
         }
@@ -1063,7 +1142,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
         const r = await api(`/admin/workshop-items/${id}/unban`, { method: 'POST', body: {} });
         if (r.ok) {
           toast('已解除封禁');
-          void renderCatalog(view, toolsEl);
+          void renderCatalog(view, toolsEl, { tab: subTab });
         } else {
           toast(r.error || '解封失败', 'danger');
         }
@@ -1075,5 +1154,9 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
 
   if (opts.openNewPreset) {
     openVisualDrawer('preset', null);
+  } else if (opts.openAclItem) {
+    const aclTarget = items.find((x) => x.item === opts.openAclItem);
+    if (aclTarget) openAclDrawer(aclTarget);
   }
+  return items;
 }

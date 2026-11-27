@@ -185,8 +185,14 @@ export async function renderModels(view, toolsEl) {
     </section>
   `;
 
+  const poolMap = new Map(pool.map((p) => [p.id, p]));
+  const primaryDisplay = poolMap.get(curPrimaryPool)?.name || curPrimaryPool;
+  const backupDisplay = poolMap.get(curBackupPool)?.name || curBackupPool;
+
   view.querySelector('#model-map-form')?.addEventListener('submit', async (ev) => {
     ev.preventDefault();
+    const subBtn = ev.target.querySelector('button[type="submit"]');
+    if (subBtn) subBtn.disabled = true;
     const fd = new FormData(ev.target);
     const nextPrimary = String(fd.get('primary_pool') || '').trim();
     const nextBackup = String(fd.get('backup_pool') || '').trim();
@@ -198,6 +204,7 @@ export async function renderModels(view, toolsEl) {
         backup_pool: nextBackup,
       },
     });
+    if (subBtn) subBtn.disabled = false;
     if (r.ok) {
       toast('主备模型配置已保存并即时同步至网关');
       void renderModels(view, toolsEl);
@@ -209,13 +216,14 @@ export async function renderModels(view, toolsEl) {
   view.querySelector('#btn-swap-backup')?.addEventListener('click', async () => {
     const ok = await confirmModal({
       title: '执行一键主备热切换？',
-      body: `将立即把全员对话流量从「${curPrimaryPool}」切换至热备模型「${curBackupPool}」，在线员工无感知无缝衔接。`,
+      body: `将立即把全员对话流量从「${primaryDisplay}」切换至热备模型「${backupDisplay}」，在线员工无感知无缝衔接。`,
       confirmText: '确认热切换',
     });
     if (!ok) return;
     const r = await api('/admin/model-swap', { method: 'POST', body: {} });
     if (r.ok) {
-      toast(`已完成热切换：当前主用为 ${r.data.primary_pool}`);
+      const nextName = poolMap.get(r.data.primary_pool)?.name || r.data.primary_pool;
+      toast(`已完成热切换：当前主用为「${nextName}」`);
       void renderModels(view, toolsEl);
     } else {
       toast(r.error || '主备热切换失败', 'danger');

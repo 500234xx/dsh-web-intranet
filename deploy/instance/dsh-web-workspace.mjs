@@ -1,7 +1,7 @@
-// dsh-web-workspace: 固定单一工作空间（/home/dsh/工作空间）与平铺会话列表样式。
+// dsh-web-workspace: 固定单一工作空间（/home/dsh/工作空间）文件接口与扁平会话视图初始化。
 // 严守 docs/agents/customization.md（零侵入上游 node_modules）：
 //   1. 宿主侧经 ctx.connection.fetch.register 暴露受限于 /home/dsh/工作空间 的目录浏览、预览、新建目录与上传接口；
-//   2. 客户端经 webserver/index-inject 清理多余的「工作区」嵌套标题，原窄栏文件树已由独立一级页「资料库」替代。
+//   2. 客户端经 webserver/index-inject 在挂载前预设扁平会话列表（宿主侧清理样式统一归口 dsh-web-nav/src/hostCleanupCss.js）。
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -75,42 +75,6 @@ function jsonResp(obj, status = 200) {
     headers: { 'content-type': 'application/json; charset=utf-8' },
   })
 }
-
-const WORKSPACE_CSS = `
-/* 隐藏原生多工作区文字标题与「添加工作区」按钮，保留清爽会话区头部供数字员工分组切换使用 */
-[data-sidebar-workspace-header] > span {
-  display: none !important;
-}
-[data-sidebar-workspace-header] button[aria-label*="工作区"],
-[data-sidebar-workspace-header] button[aria-label*="workspace" i],
-button[aria-label="选择工作区"],
-button[aria-label="Choose workspace"] {
-  display: none !important;
-}
-/* 扁平会话列表行视觉优化：收起空闲态左侧多余的文件夹缩进留白，与上方侧栏入口整齐对齐 */
-[data-row-key^="session:"] {
-  height: 34px !important;
-  padding-inline: 10px !important;
-  border-radius: 8px !important;
-  font-size: 13.5px !important;
-  transition: background-color .12s ease, color .12s ease;
-}
-[data-row-key^="session:"] > span:first-child:empty {
-  display: none !important;
-}
-[data-row-key^="session:"] > span:first-child:empty + span {
-  margin-left: 0 !important;
-}
-[data-row-key^="session:"][aria-selected="true"] {
-  background-color: var(--sgcc-green-soft, rgba(0, 107, 91, 0.085)) !important;
-  color: var(--sgcc-green, #006B5B) !important;
-  font-weight: 500;
-}
-[data-blank-session="true"],
-[data-row-key^="session:"]:not([data-blank-session="false"]):not(:has(> span:nth-child(3))) {
-  display: none !important;
-}
-`
 
 const WORKSPACE_CLIENT_JS = `(function(){
   // 在 React 挂载前把原生会话列表视图固定为扁平单列表（groupBy: 'flat'），
@@ -277,7 +241,6 @@ export function apply(ctx) {
 
   if (ctx.webServer) {
     ctx.on('webserver/index-inject', (table) => {
-      table.push({ kind: 'style', placement: 'head', text: WORKSPACE_CSS })
       table.push({ kind: 'script', placement: 'head', text: WORKSPACE_CLIENT_JS })
     })
   }

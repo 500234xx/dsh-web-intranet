@@ -151,7 +151,8 @@
   color-scheme: light;
 }
 
-[data-theme="dark"] {
+[data-theme="dark"],
+:root[data-q-theme="dark"] {
   --q-bg: #111515;
   --q-surface-1: #161B1B;
   --q-surface-2: #1C2221;

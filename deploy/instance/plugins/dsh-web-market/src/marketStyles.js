@@ -106,52 +106,97 @@ export const MARKET_CSS = `
   border-color: var(--q-line-strong);
 }
 
-/* 会话顶栏与回复身份徽标 */
-.q-emp-badge-wrap {
-  position: relative;
+/* 会话顶栏 22px 极轻量只读专员小签（对齐上游 AgentPresetLabel，窄屏自动让位） */
+.q-header-preset {
   display: inline-flex;
   align-items: center;
-}
-.q-emp-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 10px 0 6px;
-  border: 1px solid var(--q-line);
-  border-radius: var(--q-r-md);
-  background: var(--q-surface-0);
-  color: var(--q-text-1);
-  font-size: 12.5px;
-  font-weight: 500;
-  font-family: var(--q-font-sans);
-  cursor: pointer;
-}
-.q-emp-badge:hover {
-  background: var(--q-surface-1);
-}
-.q-emp-pop {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 95;
-  width: 280px;
-  padding: 12px 14px;
-  border-radius: var(--q-r-lg);
-  background: var(--q-surface-0);
-  border: 1px solid var(--q-line);
-  box-shadow: var(--q-shadow-pop);
-  font-size: 12.5px;
-  line-height: 1.55;
-  color: var(--q-text-2);
-}
-.q-reply-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
+  gap: 5px;
+  max-width: 180px;
+  height: 22px;
+  padding: 0 6px 0 3px;
+  border: 0;
+  border-radius: var(--q-radius-xs);
+  background: var(--dsw-alias-fill-tsp-secondary, var(--q-surface-2));
   color: var(--q-text-3);
-  padding: 2px 0;
+  font-family: var(--q-font-sans);
+  font-size: var(--q-fs-caption);
+  line-height: 22px;
+  font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: none;
+}
+.q-header-preset__dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--q-radius-xs);
+  font-size: 10.5px;
+  line-height: 1;
+  font-weight: 600;
+}
+.q-header-preset__dot[data-slot="0"] { background: var(--q-av-bg-0); color: var(--q-av-fg-0); }
+.q-header-preset__dot[data-slot="1"] { background: var(--q-av-bg-1); color: var(--q-av-fg-1); }
+.q-header-preset__dot[data-slot="2"] { background: var(--q-av-bg-2); color: var(--q-av-fg-2); }
+.q-header-preset__dot[data-slot="3"] { background: var(--q-av-bg-3); color: var(--q-av-fg-3); }
+.q-header-preset__dot[data-slot="4"] { background: var(--q-av-bg-4); color: var(--q-av-fg-4); }
+.q-header-preset__dot[data-slot="5"] { background: var(--q-av-bg-5); color: var(--q-av-fg-5); }
+.q-header-preset__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@container (max-width: 540px) {
+  .q-header-preset {
+    display: none;
+  }
+}
+
+/* 对话流每轮 AI 回复正上方的数字员工说话人抬头（样式一：24px 头像 + 名称 + 浅灰职责短签） */
+[data-chat-flow-kind="dsh-turn-speaker"] {
+  --dsh-chat-flow-gap: 16px;
+}
+[data-chat-flow-kind="dsh-turn-speaker"] + [data-chat-flow-kind="turn-process"] {
+  --dsh-chat-flow-gap: 4px !important;
+}
+[data-chat-flow-kind="dsh-turn-speaker"] + [data-chat-flow-kind="turn-process"]:is(:empty, :has(> [data-slot="conversation.chat.node"]:empty)) + * {
+  --dsh-chat-flow-gap: 8px !important;
+}
+[data-chat-flow-kind="dsh-turn-speaker"] + [data-chat-group-part="response"] {
+  --dsh-chat-flow-gap: 8px !important;
+}
+.q-turn-speaker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  max-width: 100%;
+  font-family: var(--q-font-sans);
+  user-select: none;
+}
+.q-turn-speaker__name {
+  font-size: 13.5px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--q-text-1);
+  white-space: nowrap;
+}
+.q-turn-speaker__role {
+  font-size: var(--q-fs-caption);
+  line-height: 18px;
+  color: var(--q-text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 560px) {
+  .q-turn-speaker__role {
+    display: none;
+  }
 }
 
 /* 输入框底部装备栏 */

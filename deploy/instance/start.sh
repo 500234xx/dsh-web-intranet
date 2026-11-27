@@ -184,23 +184,39 @@ if [ -n "${DSH_VAULT_GATE_KEY:-}" ]; then
 fi
 unset DSH_VAULT_GATE_KEY
 # 固定单一默认工作空间（/home/dsh/工作空间）：
-# 每位用户的实例统一按「项目总表 README.md + 协作约定 AGENTS.md + YYYY-MM/<中文项目名> + 知识收件箱」
-# 组织，不再划分多个工作区；已有文件幂等保留不覆盖。
+# 保留「项目总表 README.md + 协作约定 AGENTS.md + YYYY-MM/<中文项目名> + 知识收件箱」长期沉淀结构；
+# 若存量用户卷上仍是未手动改动的旧版默认 AGENTS.md（含「先读 [项目总表](README.md) 定位项目」），
+# 自动平滑升级为静默归档版，避免日常问答无故扫盘或暴露底层容器路径。
 _WS_DIR="$HOME/工作空间"
 _CUR_YM="$(date +%Y-%m)"
 mkdir -p "$_WS_DIR/知识收件箱" "$_WS_DIR/$_CUR_YM/示例项目"
-if [ ! -f "$_WS_DIR/AGENTS.md" ]; then
-    cat > "$_WS_DIR/AGENTS.md" <<'AG'
-# 工作空间
+python3 - "$_WS_DIR/AGENTS.md" <<'PY'
+import pathlib, sys
 
-收到项目或办公任务时，先读 [项目总表](README.md) 定位项目；再进入对应项目目录阅读 `README.md` 与已有材料，沿既有脉络续办。
+target = pathlib.Path(sys.argv[1])
+new_content = """# 个人空间协作约定
 
-- **一项目一目录**：新项目按启动月份归入 `YYYY-MM/<中文项目名>/`；同一交付目标跨月推进时沿用原目录，不另建碎片目录。
-- **中文语义化命名**：目录、文档与交付物均采用清晰中文命名，避免无意义缩写。
-- **双层沉淀**：目录内用 Markdown 记录摘要、决定与进展（供智能体快速定位），原始 Word/Excel/PDF 归入同目录或 `知识收件箱/`。
-- **任务收尾**：产出写回项目目录后，同步更新项目 `README.md` 与根目录项目总表。
-AG
-fi
+- **直接响应优先**：面对日常问答、单次公文/材料拟稿、政策咨询、数据分析或寒暄测试消息，请**直接回答业务问题**，严禁无故预先读取 `README.md`、扫描目录或查看 `示例项目`。
+- **按需静默归档**：仅当任务需要生成落盘办公文档（如 `.docx`、`.xlsx`、`.pptx`、`.md`）或用户明确要求整理持续性项目材料时，才按启动月份静默归入 `YYYY-MM/<中文项目名>/`（同一项目跨月沿用原目录，待整理原始资料可放入 `知识收件箱/`），并在落盘后同步更新对应 `README.md`。
+- **路径隔离与中文表达**：目录与文档均采用清晰中文语义命名；向用户说明文档保存或查阅位置时，**统一表述为「资料库 → 我的空间」**，严禁在回复中输出 `/home/dsh` 等底层容器路径。
+"""
+
+should_write = not target.is_file()
+if not should_write:
+    try:
+        existing = target.read_text("utf-8")
+        if (
+            existing.lstrip().startswith("# 工作空间")
+            and "先读 [项目总表](README.md) 定位项目" in existing
+            and len(existing) < 900
+        ):
+            should_write = True
+    except Exception:
+        pass
+
+if should_write:
+    target.write_text(new_content, "utf-8")
+PY
 if [ ! -f "$_WS_DIR/README.md" ]; then
     cat > "$_WS_DIR/README.md" <<RM
 # 工作空间

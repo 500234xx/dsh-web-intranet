@@ -1,17 +1,23 @@
-"""实例守护与实时容器资源采集器（hub 内托管 service）。
+"""实例守护、实时容器指标采集与全栈一体包应用编排器（hub 内托管 service）。
 
-两件事：
+职责：
 1. 盯 docker die 事件：用户实例容器异常退出（非 0/143）时按指数退避
    重新 spawn；10 分钟内超过 5 次熔断，30 分钟后自动复位。
-   正常停止（idle 回收、/ops 停实例、用户停）走 docker stop，
-   退出码 0/143，不触发。
 2. /stats HTTP 端点：并发采集运行中用户实例容器的实时 CPU / 内存 / PIDs 指标供 /ops 监测。
+3. /apps/deploy | /apps/remove | /apps/logs：全栈一体包（.tgz）隔离后端容器构建、启动、日志查看与下架清理。
 """
 
+import base64
+import io
 import json
 import os
+import re
+import shutil
+import tarfile
+import tempfile
 import threading
 import time
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -20,6 +26,12 @@ import docker
 API = os.environ["JUPYTERHUB_API_URL"].rstrip("/")
 TOKEN = os.environ["JUPYTERHUB_API_TOKEN"]
 RUNNER_TOKEN = os.environ.get("DSH_PLATFORM_API_TOKEN", "")
+INTERNAL_NET = os.environ.get("DSH_INTERNAL_NETWORK", "dsh-web-internal")
+_APP_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,28}$")
+_RESERVED_APPS = {
+    "platform", "hub", "onlyoffice", "verdaccio", "model-gateway",
+    "egress-proxy", "mock-isc", "litellm-db", "platform-db", "supervision",
+}
 BIND = ("0.0.0.0", 8091)
 WINDOW = 600          # 熔断窗口（秒）
 MAX_RESPAWN = 5       # 窗口内最多重拉次数
@@ -100,17 +112,170 @@ class Handler(BaseHTTPRequestHandler):
         return self.headers.get("Authorization") == f"Bearer {RUNNER_TOKEN}" \
             and RUNNER_TOKEN
 
-    def do_GET(self):
-        if self.path != "/stats":
-            self.send_response(404); self.end_headers(); return
-        if not self._auth():
-            self.send_response(403); self.end_headers(); return
-        data = json.dumps(self._stats()).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
+    def _json(self, status: int, obj: dict):
+        data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+
+    def do_GET(self):
+        parsed = urllib.parse.urlparse(self.path)
+        if not self._auth():
+            self.send_response(403); self.end_headers(); return
+        if parsed.path == "/stats":
+            self._json(200, self._stats())
+            return
+        if parsed.path == "/apps/logs":
+            qs = urllib.parse.parse_qs(parsed.query)
+            svc = (qs.get("service_name") or [""])[0].strip()
+            if not _APP_NAME_RE.match(svc):
+                self._json(400, {"error": "invalid service_name"})
+                return
+            cli = docker.from_env()
+            try:
+                c = cli.containers.get(f"dsh-app-{svc}")
+                logs = c.logs(tail=50).decode("utf-8", errors="replace")
+                self._json(200, {"ok": True, "logs": logs})
+            except Exception as exc:
+                self._json(404, {"error": str(exc)})
+            return
+        self.send_response(404); self.end_headers()
+
+    def do_POST(self):
+        parsed = urllib.parse.urlparse(self.path)
+        if not self._auth():
+            self.send_response(403); self.end_headers(); return
+        length = int(self.headers.get("Content-Length") or "0")
+        raw = self.rfile.read(length) if length > 0 else b"{}"
+        try:
+            body = json.loads(raw.decode("utf-8"))
+        except Exception:
+            self._json(400, {"error": "bad json"})
+            return
+
+        if parsed.path == "/apps/deploy":
+            res_code, res_obj = self._deploy_app(body)
+            self._json(res_code, res_obj)
+            return
+        if parsed.path == "/apps/remove":
+            res_code, res_obj = self._remove_app(body)
+            self._json(res_code, res_obj)
+            return
+        self.send_response(404); self.end_headers()
+
+    def _deploy_app(self, body: dict) -> tuple[int, dict]:
+        svc = str(body.get("service_name") or "").strip().lower()
+        if not _APP_NAME_RE.match(svc) or svc in _RESERVED_APPS:
+            return 400, {"error": f"非法或受保护的服务标识: {svc}"}
+        ver = re.sub(r"[^a-zA-Z0-9._-]+", "-", str(body.get("version") or "1.0.0"))[:32] or "1.0.0"
+        try:
+            port = int(body.get("port") or 8000)
+        except (TypeError, ValueError):
+            return 400, {"error": "invalid port"}
+        if port < 1 or port > 65535:
+            return 400, {"error": "invalid port"}
+        tar_b64 = str(body.get("service_tar_b64") or "").strip()
+        if not tar_b64:
+            return 400, {"error": "missing service_tar_b64"}
+        raw_env = body.get("env") if isinstance(body.get("env"), dict) else {}
+        safe_env = {str(k): str(v) for k, v in raw_env.items() if re.match(r"^[A-Z_][A-Z0-9_]*$", str(k))}
+
+        tmpdir = tempfile.mkdtemp(prefix=f"dsh-app-build-{svc}-")
+        tmpdir_real = os.path.realpath(tmpdir)
+        try:
+            tar_bytes = base64.b64decode(tar_b64)
+            with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:gz") as tf:
+                for m in tf.getmembers():
+                    rel = m.name.strip().replace("\\", "/").lstrip("/")
+                    if not rel or ".." in rel.split("/") or m.issym() or m.islnk():
+                        return 400, {"error": f"后端目录存在非法路径或符号链接: {m.name}"}
+                    dest = os.path.realpath(os.path.join(tmpdir_real, rel))
+                    if dest != tmpdir_real and not dest.startswith(tmpdir_real + os.sep):
+                        return 400, {"error": f"后端目录路径越界: {m.name}"}
+                    if m.isdir():
+                        os.makedirs(dest, exist_ok=True)
+                    elif m.isfile():
+                        if m.size > 20 * 1024 * 1024:
+                            return 400, {"error": f"单文件超出 20MB 限制: {rel}"}
+                        os.makedirs(os.path.dirname(dest), exist_ok=True)
+                        with open(dest, "wb") as f_out:
+                            f_out.write(tf.extractfile(m).read())
+                        if m.mode & 0o111:
+                            os.chmod(dest, 0o755)
+
+            dockerfile_path = os.path.join(tmpdir_real, "Dockerfile")
+            if not os.path.isfile(dockerfile_path):
+                base_img = os.environ.get("DSH_APP_BASE_IMAGE", "dsh-web-platform:local").strip() or "dsh-web-platform:local"
+                entry_mod = "app:app" if os.path.isfile(os.path.join(tmpdir_real, "app.py")) else "server:app"
+                has_req = os.path.isfile(os.path.join(tmpdir_real, "requirements.txt"))
+                pip_line = "RUN pip install --no-cache-dir -r requirements.txt\n" if has_req else ""
+                with open(dockerfile_path, "w", encoding="utf-8") as df:
+                    df.write(
+                        f"FROM {base_img}\n"
+                        "WORKDIR /srv/app\n"
+                        "COPY . /srv/app\n"
+                        f"{pip_line}"
+                        f"EXPOSE {port}\n"
+                        "ENTRYPOINT []\n"
+                        f'CMD ["uvicorn", "{entry_mod}", "--host", "0.0.0.0", "--port", "{port}"]\n'
+                    )
+
+            cli = docker.from_env()
+            img_tag = f"dsh-app-{svc}:{ver}"
+            cli.images.build(path=tmpdir_real, tag=img_tag, rm=True)
+
+            cname = f"dsh-app-{svc}"
+            try:
+                old = cli.containers.get(cname)
+                old.remove(force=True)
+            except Exception:
+                pass
+
+            vol_name = f"dsh-app-data-{svc}"
+            cli.containers.run(
+                img_tag,
+                name=cname,
+                detach=True,
+                network=INTERNAL_NET,
+                volumes={vol_name: {"bind": "/data", "mode": "rw"}},
+                environment={
+                    "TZ": "Asia/Shanghai",
+                    "DSH_APP_NAME": svc,
+                    "DSH_APP_DATA_DIR": "/data",
+                    **safe_env,
+                },
+                mem_limit="512m",
+                labels={
+                    "dsh.managed_app": svc,
+                    "dsh.version": ver,
+                    "com.docker.compose.project": "",
+                    "com.docker.compose.service": "",
+                },
+                restart_policy={"Name": "unless-stopped"},
+            )
+            print(f"[guardian] 全栈应用后端已启动: {cname} ({img_tag})", flush=True)
+            return 200, {"ok": True, "container": cname, "url": f"http://{cname}:{port}"}
+        except Exception as exc:
+            return 500, {"error": f"构建或启动应用后端容器失败: {exc}"}
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
+    def _remove_app(self, body: dict) -> tuple[int, dict]:
+        svc = str(body.get("service_name") or "").strip().lower()
+        if not _APP_NAME_RE.match(svc) or svc in _RESERVED_APPS:
+            return 400, {"error": "invalid service_name"}
+        cli = docker.from_env()
+        cname = f"dsh-app-{svc}"
+        try:
+            c = cli.containers.get(cname)
+            if (c.labels or {}).get("dsh.managed_app") == svc:
+                c.remove(force=True)
+                print(f"[guardian] 已下架清理应用容器: {cname}", flush=True)
+        except Exception:
+            pass
+        return 200, {"ok": True}
 
     def _stats(self):
         """并发采集运行中用户实例容器的实时 CPU/内存/PIDs（/ops 监测用）。"""
