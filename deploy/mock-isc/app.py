@@ -214,11 +214,27 @@ SEED = {
             "password": "Cqep.1234",
         },
         {
-            # 10. 非信通公司人员（验证 ISC 组织子树授权隔离边界）
+            # 10. 数字平台架构中心专责（平台测试正式成员）
             "USER_ID": "u-chengxiao", "LOGIN_NAME": "chengxiao", "REAL_NAME": "程晓",
+            "USER_STATUS": "1", "BIZORG_ID": "o9", "BASE_ORG_ID": "o9",
+            "POSITION_CODE": "P1014", "POSITION_NAME": "数字平台架构中心专责",
+            "DUTY": "专责", "EMPLOY_NO": "CQ10014", "EMAIL": "chengxiao@cqxt.sgcc.local",
+            "password": "Cqep.1234",
+        },
+        {
+            # 11. 数字平台架构中心专责（平台测试正式成员）
+            "USER_ID": "u-wangzhaohui", "LOGIN_NAME": "wangzhaohui", "REAL_NAME": "王昭辉",
+            "USER_STATUS": "1", "BIZORG_ID": "o9", "BASE_ORG_ID": "o9",
+            "POSITION_CODE": "P1015", "POSITION_NAME": "数字平台架构中心专责",
+            "DUTY": "专责", "EMPLOY_NO": "CQ10015", "EMAIL": "wangzhaohui@cqxt.sgcc.local",
+            "password": "Cqep.1234",
+        },
+        {
+            # 12. 非信通公司人员（外单位隔离测试小号，验证 ISC 组织子树授权 403 边界）
+            "USER_ID": "u-waibuce", "LOGIN_NAME": "waibuce", "REAL_NAME": "张外",
             "USER_STATUS": "1", "BIZORG_ID": "o21", "BASE_ORG_ID": "o21",
             "POSITION_CODE": "P2001", "POSITION_NAME": "星河供电公司综合管理部专责",
-            "DUTY": "专责", "EMPLOY_NO": "XH20001", "EMAIL": "chengxiao@xh.sgcc.local",
+            "DUTY": "专责", "EMPLOY_NO": "XH20001", "EMAIL": "waibuce@xh.sgcc.local",
             "password": "Cqep.1234",
         },
         # --- 支撑跨部门多主协办、先完免催、单支线退回与 AI 质检边界测试的补充执行角色 ---
