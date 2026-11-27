@@ -29,3 +29,4 @@ dsh-web-sample/
   - **数字员工（`preset`）**：`dsh.kind: "preset"`，携带 `dsh.preset`（`id`、`name`、`avatar`、`description`、`systemPrompt`、`skillNames`、`mcpServers`、`starters`）；
   - **技能（`skill`）**：`dsh.kind: "skill"`，包根含 `SKILL.md`；
   - **MCP 服务（`mcp`）**：`dsh.kind: "mcp"`，声明 `dsh.mcp` 远程 HTTP 连接规格（目标地址须在平台出站白名单内，可用 `${JUPYTERHUB_API_TOKEN}` 占位实例令牌）。
+- **全形态开发与挂载完整指南**：独立前端业务应用、后端服务、多文件技能包、`streamable-http` MCP、数字员工组装与受控 Playwright 网页自动化的端到端接入步骤，详见 [docs/scenario-onboarding.md](scenario-onboarding.md) 及 `docs/DSH平台场景接入手册.docx`。

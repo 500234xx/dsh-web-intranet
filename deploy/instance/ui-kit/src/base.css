@@ -166,6 +166,11 @@
   white-space: nowrap;
 }
 
+.q-mono {
+  font-family: var(--q-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
 .q-sep {
   color: var(--q-text-3);
   margin: 0 var(--q-space-1);

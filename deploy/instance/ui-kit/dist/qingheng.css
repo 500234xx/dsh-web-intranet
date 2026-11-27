@@ -376,6 +376,11 @@
   white-space: nowrap;
 }
 
+.q-mono {
+  font-family: var(--q-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
 .q-sep {
   color: var(--q-text-3);
   margin: 0 var(--q-space-1);
@@ -930,6 +935,9 @@
   background: var(--q-scrim);
   z-index: 1000;
   animation: q-fade var(--q-dur-2) var(--q-ease);
+}
+.q-scrim--modal {
+  z-index: 1099;
 }
 .q-drawer {
   position: fixed;

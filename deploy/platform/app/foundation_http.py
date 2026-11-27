@@ -634,14 +634,13 @@ def register_foundation(
             body = await request.json()
         except Exception:
             return _json_error(400, "bad json")
-        if not roles.revoke(
-            str((body or {}).get("username") or ""),
-            str((body or {}).get("role") or ""),
-        ):
+        target_user = str((body or {}).get("username") or "").strip()
+        target_role = str((body or {}).get("role") or "").strip()
+        if target_user == name and target_role == "platform-admin":
+            return _json_error(400, "不能撤销本人当前的平台管理员权限")
+        if not roles.revoke(target_user, target_role):
             return _json_error(404, "not found")
-        audit.record(name, "permission_change",
-                     str((body or {}).get("username") or ""),
-                     {"revoke": str((body or {}).get("role") or "")})
+        audit.record(name, "permission_change", target_user, {"revoke": target_role})
         return {"ok": True}
 
     app.add_api_route(prefix + "/api/foundation/me", foundation_me, methods=["GET"])

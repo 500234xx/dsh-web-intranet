@@ -113,7 +113,7 @@ export function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
   };
 
   const greetingText = displayName ? `${greetingNow()}，${displayName}` : greetingNow();
-  const visiblePresets = presets.slice(0, 6);
+  const visiblePresets = presets.slice(0, 9);
 
   return (
     <QinghengRoot>

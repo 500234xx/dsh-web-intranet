@@ -26,5 +26,5 @@
 - **架构与页面联动图谱**：`docs/architecture.md`（业务/应用/数据/技术四视图 + 页面功能联动表，结构变动同改）
 - **上游 DSH 定制与升级维护账本**：`docs/agents/customization.md` + `docs/plugins.md`
 - **部署与 ISC 切换运维**：`docs/deployment.md`
-- **功能试用手册**：`docs/manual.md` 及同源生成的 `docs/DSH平台操作手册.docx`
+- **功能试用与场景接入手册**：`docs/manual.md`（`docs/DSH平台操作手册.docx`）、`docs/scenario-onboarding.md`（`docs/DSH平台场景接入手册.docx`）
 - **审查、票据与分诊**：`docs/agents/review.md`、`docs/agents/issue-tracker.md`、`docs/agents/triage-labels.md`

@@ -806,7 +806,7 @@ def test_toolkit_mcp_endpoints_and_builtin_general_skills(tmp_path, monkeypatch)
     main_mod._seed_internal_roles()
     monkeypatch.setattr(main_mod, "_user_for_token", lambda tok: "alice" if tok == "inst-alice-tok" else None)
 
-    # 核验 CatalogStore 默认种子包含 5 位数字员工、6 项通用技能与 mcp-office-toolkit
+    # 核验 CatalogStore 默认种子包含 8 位数字员工、12 项通用技能与 2 个内置连接器
     all_items = {r["item"]: r for r in main_mod.catalog_store.list_all()}
     for expected_item in (
         "preset-doc-writer",
@@ -814,13 +814,23 @@ def test_toolkit_mcp_endpoints_and_builtin_general_skills(tmp_path, monkeypatch)
         "preset-kb-advisor",
         "preset-data-analyst",
         "preset-meeting-sec",
+        "preset-compliance-reviewer",
+        "preset-tech-architect",
+        "preset-portal-inspector",
         "skill-sgcc-gongwen",
         "skill-exec-pptx",
         "skill-excel-ledger",
         "skill-meeting-minutes",
         "skill-pdf-policy-diff",
         "skill-mermaid-diagram",
+        "skill-contract-review",
+        "skill-tech-proposal",
+        "skill-weekly-briefing",
+        "skill-emergency-drill",
+        "skill-data-quality-audit",
+        "skill-speech-summary",
         "mcp-office-toolkit",
+        "mcp-enterprise-utils",
     ):
         assert expected_item in all_items, f"missing seeded item: {expected_item}"
         assert all_items[expected_item]["default_enabled"] is True
@@ -830,7 +840,7 @@ def test_toolkit_mcp_endpoints_and_builtin_general_skills(tmp_path, monkeypatch)
 
     r_health = tc.get("/services/platform/mcp-toolkit", headers=inst_h)
     assert r_health.status_code == 200
-    assert r_health.json()["tools"] == 4
+    assert r_health.json()["tools"] == 6
 
     r_list = tc.post(
         "/services/platform/mcp-toolkit",
@@ -844,7 +854,25 @@ def test_toolkit_mcp_endpoints_and_builtin_general_skills(tmp_path, monkeypatch)
         "gongwen_compliance_check",
         "table_stats_digest",
         "text_diff_matrix",
+        "rmb_amount_upper",
+        "privacy_desensitize",
     }
+
+    r_rmb = tc.post(
+        "/services/platform/mcp-toolkit",
+        headers=inst_h,
+        json={"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {"name": "rmb_amount_upper", "arguments": {"amount": 123456.78, "tax_rate": 0.06}}},
+    )
+    assert r_rmb.status_code == 200 and not r_rmb.json()["result"]["isError"]
+    assert "壹拾贰万叁仟肆佰伍拾陆元柒角捌分" in r_rmb.json()["result"]["content"][0]["text"]
+
+    r_utils = tc.post(
+        "/services/platform/mcp-enterprise-utils",
+        headers=inst_h,
+        json={"jsonrpc": "2.0", "id": 12, "method": "tools/call", "params": {"name": "work_item_code_gen", "arguments": {"prefix": "XT", "count": 3}}},
+    )
+    assert r_utils.status_code == 200 and not r_utils.json()["result"]["isError"]
+    assert "XT-" in r_utils.json()["result"]["content"][0]["text"]
 
     calls = [
         (

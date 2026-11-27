@@ -22,6 +22,7 @@ export function EquipmentBar({ sessionId }) {
   const sessionKey = sessionId || 'draft';
   const [equip, setEquip] = useState(() => getSessionEquipment(sessionKey));
   const prevKeyRef = useRef(sessionKey);
+  const barRef = useRef(null);
 
   useEffect(() => {
     setActiveEquipmentSession(sessionKey);
@@ -57,7 +58,7 @@ export function EquipmentBar({ sessionId }) {
     const nextMcps = wasArmed ? cur.mcps.filter((x) => x !== id) : [...cur.mcps, id];
     syncEquipmentToHost(sessionKey, { ...cur, mcps: nextMcps });
     if (id === 'browser' && !wasArmed && typeof window.__dshOpenBrowserLive === 'function') {
-      window.__dshOpenBrowserLive();
+      window.__dshOpenBrowserLive(barRef.current || undefined);
     }
   };
 
@@ -125,7 +126,7 @@ export function EquipmentBar({ sessionId }) {
 
   return (
     <QinghengRoot>
-      <div className="q-equip-bar" data-testid="composer-equipment-bar">
+      <div ref={barRef} className="q-equip-bar" data-testid="composer-equipment-bar">
         <button
           type="button"
           className="q-equip-btn"

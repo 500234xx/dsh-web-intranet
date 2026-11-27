@@ -256,6 +256,106 @@ def build_standard_report_pptx() -> bytes:
     return buf.getvalue()
 
 
+def build_standard_minutes_docx() -> bytes:
+    """生成通用《专题工作会议纪要》标准母版 .docx（含议定事项与行动项责任矩阵表）。"""
+    from docx import Document
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.oxml.ns import qn
+    from docx.shared import Cm, Pt, RGBColor
+
+    doc = Document()
+    sec = doc.sections[0]
+    sec.top_margin = Cm(3.7)
+    sec.bottom_margin = Cm(3.5)
+    sec.left_margin = Cm(2.8)
+    sec.right_margin = Cm(2.6)
+
+    def _font(run, font_zh: str, size_pt: float, *, bold: bool = False, color: RGBColor | None = None):
+        run.font.name = font_zh
+        run._element.rPr.rFonts.set(qn("w:eastAsia"), font_zh)
+        run.font.size = Pt(size_pt)
+        run.font.bold = bold
+        if color is not None:
+            run.font.color.rgb = color
+
+    p_head = doc.add_paragraph()
+    p_head.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    _font(p_head.add_run("专题工作会议纪要"), "方正小标宋简体", 24, bold=True, color=RGBColor(0xC4, 0x1E, 0x1E))
+
+    p_no = doc.add_paragraph()
+    p_no.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    _font(p_no.add_run("第〔XX〕期"), "仿宋_GB2312", 16)
+
+    p_meta = doc.add_paragraph()
+    p_meta.paragraph_format.line_spacing = Pt(28)
+    _font(
+        p_meta.add_run("会议时间：2026年XX月XX日    会议地点：XX会议室    主持人：【姓名】\n参会部门：综合管理部、技术发展部、各业务中心"),
+        "仿宋_GB2312",
+        15,
+    )
+
+    for h_txt, b_txt in (
+        ("一、会议概况", "会议听取了近期重点项目推进与安全运行保障情况汇报，研究部署了下一阶段跨部门协同攻坚举措。"),
+        ("二、议定事项", "（一）强化核心业务系统运行监测与双路容灾演练，确保问题隐患闭环清零。\n（二）规范公文与专题汇报材料母版应用，压减重复材料报送负担。"),
+    ):
+        ph = doc.add_paragraph()
+        ph.paragraph_format.first_line_indent = Pt(32)
+        ph.paragraph_format.line_spacing = Pt(28)
+        _font(ph.add_run(h_txt), "黑体", 16, bold=True)
+        pb = doc.add_paragraph()
+        pb.paragraph_format.first_line_indent = Pt(32)
+        pb.paragraph_format.line_spacing = Pt(28)
+        _font(pb.add_run(b_txt), "仿宋_GB2312", 16)
+
+    tbl = doc.add_table(rows=3, cols=5)
+    tbl.style = "Table Grid"
+    for j, h in enumerate(["序号", "重点部署事项", "主办部门", "配合部门", "计划完成时限"]):
+        tbl.cell(0, j).text = h
+    for i, row in enumerate([
+        ["1", "【示例】完成核心系统双路容灾切换演练与复盘归档", "技术发展部", "安全监察部", "2026-12-20"],
+        ["2", "【示例】建立月度台账自动核验与通报机制", "综合管理部", "各业务中心", "2026-12-25"],
+    ], start=1):
+        for j, v in enumerate(row):
+            tbl.cell(i, j).text = v
+
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def build_standard_project_xlsx() -> bytes:
+    """生成带原生汇总公式的《重点项目里程碑与预算执行跟踪母版.xlsx》。"""
+    import openpyxl
+    from openpyxl.styles import Alignment, Font, PatternFill
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "项目里程碑与预算跟踪"
+    headers = ["项目编码", "工作模块", "责任部门", "年度预算(万元)", "已执行(万元)", "完成进度(%)", "计划节点", "当前状态"]
+    ws.append(headers)
+    head_fill = PatternFill("solid", fgColor="EDF6F4")
+    for col_idx in range(1, len(headers) + 1):
+        c = ws.cell(1, col_idx)
+        c.font = Font(bold=True, color="141A19")
+        c.fill = head_fill
+        c.alignment = Alignment(horizontal="center")
+
+    sample_rows = [
+        ["XM-2026-01", "统一身份与单点登录底座改造", "平台架构组", 48.0, 48.0, 100, "2026-10-30", "已完成"],
+        ["XM-2026-02", "企业协同资料库与母版检索服务", "技术发展部", 65.0, 52.0, 80, "2026-12-15", "推进中"],
+        ["XM-2026-03", "受控网页自动化与合规审计留痕", "安全监察部", 42.0, 35.7, 85, "2026-12-20", "推进中"],
+    ]
+    for r in sample_rows:
+        ws.append(r)
+    ws.append(["合计/均值", "汇总行（含原生公式）", "—", "=SUM(D2:D4)", "=SUM(E2:E4)", "=ROUND(AVERAGE(F2:F4),1)", "—", "正常"])
+    ws.freeze_panes = "A2"
+    for col_letter, width in [("A", 16), ("B", 30), ("C", 16), ("D", 16), ("E", 16), ("F", 15), ("G", 15), ("H", 12)]:
+        ws.column_dimensions[col_letter].width = width
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
 STANDARD_GUIDE_MD = """# 公文行文与专项汇报材料编写规范要点
 
 ## 一、公文版式规范（GB/T 9704 国家标准）
@@ -772,6 +872,22 @@ class LibraryStore:
                 "专项工作汇报母版.pptx",
                 ".pptx",
                 build_standard_report_pptx,
+                "",
+                None,
+            ),
+            (
+                "doc-tpl-minutes",
+                "专题工作会议纪要标准母版.docx",
+                ".docx",
+                build_standard_minutes_docx,
+                "",
+                None,
+            ),
+            (
+                "doc-tpl-milestone-xlsx",
+                "重点项目里程碑与预算执行跟踪母版.xlsx",
+                ".xlsx",
+                build_standard_project_xlsx,
                 "",
                 None,
             ),

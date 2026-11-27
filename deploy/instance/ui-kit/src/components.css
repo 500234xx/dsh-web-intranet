@@ -525,6 +525,9 @@
   z-index: 1000;
   animation: q-fade var(--q-dur-2) var(--q-ease);
 }
+.q-scrim--modal {
+  z-index: 1099;
+}
 .q-drawer {
   position: fixed;
   top: 8px;

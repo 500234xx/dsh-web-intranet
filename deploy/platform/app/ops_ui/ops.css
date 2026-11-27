@@ -215,11 +215,11 @@ html, body {
   background: var(--q-surface-1);
 }
 
-/* 全屏会话审计回放阅读器 */
+/* 全屏会话审计回放阅读器（低于弹窗层 1099/1100，保证关键帧放大弹窗正常浮于回放层之上） */
 .ops-replay-screen {
   position: fixed;
   inset: 0;
-  z-index: 1200;
+  z-index: 1060;
   background: var(--q-surface-0);
   display: flex;
   flex-direction: column;

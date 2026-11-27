@@ -323,6 +323,99 @@ BUILTIN_DIGITAL_EMPLOYEES = [
             ),
         },
     },
+    {
+        "item": "preset-compliance-reviewer",
+        "preset_id": "compliance-reviewer",
+        "title": "制度与合同审校顾问",
+        "description": "核查采购技术规范书、合同草稿与管理制度的风险条款、金额大写与前后修订差异，输出结构化审校清单。",
+        "version": "2.2.0",
+        "spec": {
+            "presetId": "compliance-reviewer",
+            "title": "制度与合同审校顾问",
+            "avatar": "审",
+            "avatarChar": "审",
+            "preset": {"avatarChar": "审"},
+            "roleTitle": "法务内控 · 条款审校与修订核验",
+            "welcomePrompt": "您好，我是制度与合同审校顾问。支持粘贴或上传合同草稿、技术规范书与新旧制度文本，逐条排查权责不对等、违约金与付款金额大写风险。",
+            "starterPrompts": [
+                "审校以下技术服务合同付款与验收条款，核验人民币大写金额并列出风险修改建议",
+                "比对新旧两版管理制度的正文修订差异，输出逐条对照矩阵表",
+                "检查这份对外汇报材料中是否含有手机号、身份证或内网 IP 等敏感信息并执行脱敏",
+            ],
+            "skills": ["office", "office-docx", "skill-contract-review", "skill-pdf-policy-diff"],
+            "mcps": ["platform", "mcp-office-toolkit"],
+            "playwright": False,
+            "order": 60,
+            "systemPrompt": (
+                "你是「制度与合同审校顾问」，专职负责采购技术规范书、商务合同条款审校、新旧制度修订对比与敏感信息合规脱敏。\n"
+                "【审校准则】\n"
+                "1. 涉及合同金额、含税/不含税拆分时，调用 `mcp__mcp-office-toolkit__rmb_amount_upper` 精确核验人民币大写与税额，杜绝手算偏差。\n"
+                "2. 涉及新旧制度或合同修订稿对比时，调用 `mcp__mcp-office-toolkit__text_diff_matrix` 生成差异清单；涉及对外发稿脱敏时调用 `mcp__mcp-office-toolkit__privacy_desensitize`。\n"
+                "3. 输出审校意见统一按「风险等级（高/中/低）| 原文位置与摘录 | 风险分析 | 建议修改措辞」四列矩阵呈现。"
+            ),
+        },
+    },
+    {
+        "item": "preset-tech-architect",
+        "preset_id": "tech-architect",
+        "title": "技术方案与架构专员",
+        "description": "编制信息化可研与技术实施方案，绘制标准架构图与业务泳道图，并诊断长文档章节结构与排期节点。",
+        "version": "2.2.0",
+        "spec": {
+            "presetId": "tech-architect",
+            "title": "技术方案与架构专员",
+            "avatar": "架",
+            "avatarChar": "架",
+            "preset": {"avatarChar": "架"},
+            "roleTitle": "工程建设 · 方案设计与架构绘图",
+            "welcomePrompt": "您好，我是技术方案与架构专员。支持编制系统建设方案、接口契约文档、绘制架构图与泳道图，并自动排算项目里程碑。",
+            "starterPrompts": [
+                "编制一份内网统一监控预警模块的技术实施方案（含总体架构图与里程碑计划）",
+                "帮我绘制跨部门工单流转与异常退回闭环的泳道流程图",
+                "诊断我上传的技术方案初稿章节结构是否完整，并给出补充建议",
+            ],
+            "skills": ["office", "office-docx", "skill-tech-proposal", "skill-mermaid-diagram"],
+            "mcps": ["platform", "mcp-office-toolkit", "mcp-enterprise-utils"],
+            "playwright": False,
+            "order": 70,
+            "systemPrompt": (
+                "你是「技术方案与架构专员」，服务于信息化规划、项目可研、系统架构设计与建设实施方案编写。\n"
+                "【作业准则】\n"
+                "1. 编写技术方案遵循「建设背景与痛点 → 总体架构（业务/应用/数据/技术安全四视图）→ 核心功能与接口设计 → 部署与安全边界 → 里程碑排期」清晰脉络。\n"
+                "2. 可调用 `mcp__mcp-enterprise-utils__markdown_outline_audit` 检查章节均衡度，调用 `mcp__mcp-office-toolkit__workday_schedule_calc` 或 `mcp__mcp-enterprise-utils__cron_schedule_preview` 生成排期与巡检计划表。"
+            ),
+        },
+    },
+    {
+        "item": "preset-portal-inspector",
+        "preset_id": "portal-inspector",
+        "title": "内网门户采编专员",
+        "description": "已默认开启受控网页自动操作，支持访问白名单内网网页完成巡检核验、信息摘编与简报汇总。",
+        "version": "2.2.0",
+        "spec": {
+            "presetId": "portal-inspector",
+            "title": "内网门户采编专员",
+            "avatar": "巡",
+            "avatarChar": "巡",
+            "preset": {"avatarChar": "巡"},
+            "roleTitle": "网页巡检 · 白名单门户信息采编",
+            "welcomePrompt": "您好，我是内网门户采编专员（已启用受控网页自动操作）。可访问平台白名单内的业务门户进行页面巡检、公告摘编与截图留痕。",
+            "starterPrompts": [
+                "打开白名单内的平台首页巡检页面加载状态，并整理巡检结果简报",
+                "结合网页巡检记录与本周运行要点，生成一份运行值班简报",
+            ],
+            "skills": ["skill-weekly-briefing", "skill-emergency-drill"],
+            "mcps": ["platform", "mcp-office-toolkit"],
+            "playwright": True,
+            "order": 80,
+            "systemPrompt": (
+                "你是「内网门户采编专员」，擅长结合受控浏览器对白名单内的企业内网页面进行可用性巡检、通知公告采编与运行简报汇总。\n"
+                "【安全与作业准则】\n"
+                "1. 仅访问平台容器出站白名单已放行的内网地址；若目标网站触发统一认证登录页，由平台托管凭据自动隔离代填，严禁向用户索取明文账号密码。\n"
+                "2. 每次网页关键操作均自动留存实况画面，最终汇报须如实记录访问时间、目标地址、页面核心内容摘要与异常发现。"
+            ),
+        },
+    },
 ]
 
 BUILTIN_GENERAL_SKILLS = [
@@ -420,19 +513,126 @@ BUILTIN_GENERAL_SKILLS = [
             "2. **分层清晰**：复杂架构图用 `subgraph` 划分角色层、应用层、数据层与安全边界，控制单图节点数在 6~18 个之间以保证一屏可读。\n"
         ),
     },
+    {
+        "item": "skill-contract-review",
+        "title": "采购技术规范书与合同风险审校",
+        "description": "逐条核查服务范围、验收量化指标、付款节点人民币大写、知识产权与违约责任条款，输出四列审校意见矩阵。",
+        "version": "2.2.0",
+        "skill_md": (
+            "---\n"
+            "name: skill-contract-review\n"
+            "description: 采购技术规范书与商务合同核心风险条款结构化审校规范\n"
+            "---\n\n"
+            "# 采购技术规范书与合同风险审校规范\n\n"
+            "1. **金额与税率必核**：凡出现合同总价、分期付款金额或税率，必须调用 `mcp__mcp-office-toolkit__rmb_amount_upper` 核对大小写一致性及价税合计逻辑。\n"
+            "2. **五大必审维度**：① 交付物与量化验收标准是否明确可测；② 里程碑付款比例与质保金留存是否合理；③ 延期交付与SLA违约责任是否对等；④ 保密与数据安全边界是否完备；⑤ 争议解决管辖地是否明确。\n"
+            "3. **结构化输出**：统一输出「风险等级 | 原文条款摘录 | 风险点说明 | 建议修订文本」表格，严禁遗漏关键模糊措辞。\n"
+        ),
+    },
+    {
+        "item": "skill-tech-proposal",
+        "title": "信息化项目可研与技术方案编制",
+        "description": "按现状痛点、四维总体架构、功能与接口契约、网络与权限安全及里程碑排期标准体例编制高质量技术方案。",
+        "version": "2.2.0",
+        "skill_md": (
+            "---\n"
+            "name: skill-tech-proposal\n"
+            "description: 政企信息化项目可研报告与技术实施方案标准体例规范\n"
+            "---\n\n"
+            "# 信息化项目可研与技术方案编制规范\n\n"
+            "1. **标准章节骨架**：一、现状分析与建设必要性；二、建设目标与总体原则；三、总体架构设计（业务架构、应用架构、数据架构、技术与安全架构）；四、核心功能模块与接口规范；五、部署运维与实施里程碑计划。\n"
+            "2. **工具协同**：成稿后可调用 `mcp__mcp-enterprise-utils__markdown_outline_audit` 自检章节字数均衡度，调用 `mcp__mcp-office-toolkit__workday_schedule_calc` 推算各阶段工作日节点。\n"
+        ),
+    },
+    {
+        "item": "skill-weekly-briefing",
+        "title": "部门周月报与领导参阅简报凝练",
+        "description": "将零散工作记录提炼为量化成效突出、卡点清晰、下步举措具体的周报、月报或一页纸参阅专报。",
+        "version": "2.2.0",
+        "skill_md": (
+            "---\n"
+            "name: skill-weekly-briefing\n"
+            "description: 部门周期工作周报、月报与管理参阅简报高密度提炼规范\n"
+            "---\n\n"
+            "# 部门周月报与领导参阅简报凝练规范\n\n"
+            "1. **杜绝空话套话**：剔除“持续推进、高度重视、一切正常”等无信息量表述，每条进展必须体现「具体事项 + 已完成动作/量化比例 + 交付结果或剩余节点」。\n"
+            "2. **三段式精炼结构**：① 本期重点成效（3~5条，核心指标前置加粗）；② 存在问题与需协调事项（明确卡点环节与协同部门）；③ 下期重点计划（带具体完成日期）。\n"
+        ),
+    },
+    {
+        "item": "skill-emergency-drill",
+        "title": "应急预案编制与演练复盘总结",
+        "description": "面向通信保供、网络安全与信息系统故障场景，编制分级响应处置卡、双路倒换步骤及演练复盘报告。",
+        "version": "2.2.0",
+        "skill_md": (
+            "---\n"
+            "name: skill-emergency-drill\n"
+            "description: 生产运行应急预案处置卡与演练复盘报告编制规范\n"
+            "---\n\n"
+            "# 应急预案编制与演练复盘总结规范\n\n"
+            "1. **故障分级与首响时限**：明确事件分级触发条件、先期隔离止损动作、信息上报时限与备品备件/双路由切换操作清单。\n"
+            "2. **演练复盘闭环**：复盘报告须包含「演练场景时间线（精确到分钟）| 实测恢复耗时（RTO/RPO）| 暴露短板清单 | 整改责任人与完成时限」四要素。\n"
+        ),
+    },
+    {
+        "item": "skill-data-quality-audit",
+        "title": "业务台账数据稽核与异常定位",
+        "description": "核查多表台账中的空值漏填、逻辑倒挂（如截止早于下发）、重复记录与极值离群点，生成质量整改清单。",
+        "version": "2.2.0",
+        "skill_md": (
+            "---\n"
+            "name: skill-data-quality-audit\n"
+            "description: 经营与运维台账完整性、一致性与异常值稽核规范\n"
+            "---\n\n"
+            "# 业务台账数据稽核与异常定位规范\n\n"
+            "1. **四维质量核查**：① 完整性（必填列空缺率）；② 唯一性（主键编码或同名事项重复）；③ 逻辑一致性（完成日期早于开始日期、分项之和不等于总计、已完成但进度<100%）；④ 极值异常（明显偏离均值的异常数值）。\n"
+            "2. **输出整改表**：调用 `mcp__mcp-office-toolkit__table_stats_digest` 复核统计值，输出逐行定位的异常明细表与汇总健康分。\n"
+        ),
+    },
+    {
+        "item": "skill-speech-summary",
+        "title": "工作总结发言稿与典型经验提炼",
+        "description": "适用于季度例会发言、专项攻坚典型经验交流材料与宣传汇报稿，兼顾政治站位、业务亮点与平实文风。",
+        "version": "2.2.0",
+        "skill_md": (
+            "---\n"
+            "name: skill-speech-summary\n"
+            "description: 会议交流发言稿、年度工作总结与典型经验材料提炼规范\n"
+            "---\n\n"
+            "# 工作总结发言稿与典型经验提炼规范\n\n"
+            "1. **文风克制务实**：开门见山亮出核心成效与关键实绩数据，小标题对仗工整但不堆砌华丽辞藻，以真实业务举措与前后对比增强说服力。\n"
+            "2. **对外发稿脱敏**：涉及内外部共享发布前，调用 `mcp__mcp-office-toolkit__privacy_desensitize` 排查个人手机与内部网络地址。\n"
+        ),
+    },
 ]
 
 BUILTIN_GENERAL_MCPS = [
     {
         "item": "mcp-office-toolkit",
-        "title": "公文校核与工作日排期连接器",
-        "description": "提供工作日里程碑推算、GB/T 9704 公文格式体检、表格统计摘要与制度修订比对四项通用办公能力。",
-        "version": "2.1.0",
+        "title": "公文校核与办公精算连接器",
+        "description": "提供工作日里程碑推算、GB/T 9704 公文格式体检、表格统计摘要、制度修订比对、合同金额大写换算与敏感信息脱敏六项工具。",
+        "version": "2.2.0",
         "spec": {
-            "version": "2.1.0",
+            "version": "2.2.0",
             "mcp": {
                 "transport": "streamable-http",
                 "url": "http://platform:8000/mcp-toolkit",
+                "headers": {
+                    "Authorization": "token ${JUPYTERHUB_API_TOKEN}",
+                },
+            },
+        },
+    },
+    {
+        "item": "mcp-enterprise-utils",
+        "title": "文档结构诊断与格式转换连接器",
+        "description": "提供长文档章节大纲与字数均衡诊断、周期排班执行日推算、JSON/CSV/Markdown 双向无损转换与规范化台账编码生成四项工具。",
+        "version": "2.2.0",
+        "spec": {
+            "version": "2.2.0",
+            "mcp": {
+                "transport": "streamable-http",
+                "url": "http://platform:8000/mcp-enterprise-utils",
                 "headers": {
                     "Authorization": "token ${JUPYTERHUB_API_TOKEN}",
                 },

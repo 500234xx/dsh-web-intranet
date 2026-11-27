@@ -105,6 +105,57 @@ export const DEFAULT_PRESETS = [
     source: 'catalog',
     order: 50,
   },
+  {
+    presetId: 'compliance-reviewer',
+    title: '制度与合同审校顾问',
+    avatar: '审',
+    avatarChar: '审',
+    roleTitle: '法务内控 · 条款审校与修订核验',
+    description: '核查采购技术规范书、合同草稿与管理制度的风险条款、金额大写与前后修订差异，输出结构化审校清单。',
+    starterPrompts: [
+      '审校以下技术服务合同付款与验收条款，核验人民币大写金额并列出风险修改建议',
+      '比对新旧两版管理制度的正文修订差异，输出逐条对照矩阵表',
+    ],
+    skills: ['office', 'office-docx', 'skill-contract-review', 'skill-pdf-policy-diff'],
+    mcps: ['platform', 'mcp-office-toolkit'],
+    playwright: false,
+    source: 'catalog',
+    order: 60,
+  },
+  {
+    presetId: 'tech-architect',
+    title: '技术方案与架构专员',
+    avatar: '架',
+    avatarChar: '架',
+    roleTitle: '工程建设 · 方案设计与架构绘图',
+    description: '编制信息化可研与技术实施方案，绘制标准架构图与业务泳道图，并诊断长文档章节结构与排期节点。',
+    starterPrompts: [
+      '编制一份内网统一监控预警模块的技术实施方案（含总体架构图与里程碑计划）',
+      '帮我绘制跨部门工单流转与异常退回闭环的泳道流程图',
+    ],
+    skills: ['office', 'office-docx', 'skill-tech-proposal', 'skill-mermaid-diagram'],
+    mcps: ['platform', 'mcp-office-toolkit', 'mcp-enterprise-utils'],
+    playwright: false,
+    source: 'catalog',
+    order: 70,
+  },
+  {
+    presetId: 'portal-inspector',
+    title: '内网门户采编专员',
+    avatar: '巡',
+    avatarChar: '巡',
+    roleTitle: '网页巡检 · 白名单门户信息采编',
+    description: '已默认开启受控网页自动操作，支持访问白名单内网网页完成巡检核验、信息摘编与简报汇总。',
+    starterPrompts: [
+      '打开白名单内的平台首页巡检页面加载状态，并整理巡检结果简报',
+      '结合网页巡检记录与本周运行要点，生成一份运行值班简报',
+    ],
+    skills: ['skill-weekly-briefing', 'skill-emergency-drill'],
+    mcps: ['platform', 'mcp-office-toolkit'],
+    playwright: true,
+    source: 'catalog',
+    order: 80,
+  },
 ];
 
 export function resolveEmployeeChar(meta) {
@@ -116,6 +167,9 @@ export function resolveEmployeeChar(meta) {
     'kb-advisor': '问',
     'data-analyst': '数',
     'meeting-sec': '会',
+    'compliance-reviewer': '审',
+    'tech-architect': '架',
+    'portal-inspector': '巡',
   };
   if (meta.presetId && presetMap[meta.presetId]) return presetMap[meta.presetId];
   const explicit = meta.avatarChar || (meta.preset && meta.preset.avatarChar) || meta.avatar;

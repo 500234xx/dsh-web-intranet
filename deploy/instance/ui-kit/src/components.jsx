@@ -751,7 +751,9 @@ export function Drawer({
   useEffect(() => {
     if (!open || typeof document === 'undefined') return undefined;
     const onKey = (e) => {
-      if (e.key === 'Escape') requestClose(false);
+      if (e.key !== 'Escape') return;
+      if (document.querySelector('.q-pop, .q-modal-wrap')) return;
+      requestClose(false);
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -795,10 +797,18 @@ export function Modal({
   children,
   testId,
 }) {
+  const modalRef = useRef(null);
+
   useEffect(() => {
     if (!open || !dismissible || typeof document === 'undefined') return undefined;
     const onKey = (e) => {
-      if (e.key === 'Escape' && onClose) onClose();
+      if (e.key !== 'Escape' || !onClose) return;
+      if (document.querySelector('.q-pop')) return;
+      const allModals = document.querySelectorAll('.q-modal');
+      if (allModals.length > 1 && modalRef.current && allModals[allModals.length - 1] !== modalRef.current) {
+        return;
+      }
+      onClose();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -808,9 +818,10 @@ export function Modal({
 
   return (
     <Portal>
-      <div className="q-scrim" onClick={() => (dismissible && onClose ? onClose() : undefined)} />
+      <div className="q-scrim q-scrim--modal" onClick={() => (dismissible && onClose ? onClose() : undefined)} />
       <div className="q-modal-wrap" onClick={() => (dismissible && onClose ? onClose() : undefined)}>
         <div
+          ref={modalRef}
           className={`q-modal ${size === 'm' ? 'q-modal--m' : size === 'l' ? 'q-modal--l' : ''}`.trim()}
           role="dialog"
           aria-modal="true"

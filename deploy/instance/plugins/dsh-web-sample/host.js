@@ -1,8 +1,38 @@
 // 示例插件宿主侧：注册一条需要登录的后端路由。
 // connection.fetch 路由挂在共享 API 通道上，未认证的请求在到达 handler
 // 之前就被拒（401），只有已登录用户的会话能进来。
+import fs from 'node:fs';
+
 export const name = 'dsh-web-sample';
 export const inject = ['connection'];
+
+const HOST_TOK_SYM = Symbol.for('dsh.hostHubToken');
+function readHostHubToken() {
+    if (typeof globalThis[HOST_TOK_SYM] === 'string' && globalThis[HOST_TOK_SYM]) {
+        return globalThis[HOST_TOK_SYM];
+    }
+    let tok = '';
+    const tokFile = process.env.DSH_HOST_HUB_TOKEN_FILE || '/tmp/.dsh-host-hub.tok';
+    try {
+        if (fs.existsSync(tokFile)) {
+            tok = fs.readFileSync(tokFile, 'utf8').trim();
+            try { fs.unlinkSync(tokFile); } catch {}
+        }
+    } catch {}
+    if (!tok && process.env.JUPYTERHUB_API_TOKEN) {
+        tok = String(process.env.JUPYTERHUB_API_TOKEN).trim();
+        delete process.env.JUPYTERHUB_API_TOKEN;
+    }
+    if (tok) {
+        Object.defineProperty(globalThis, HOST_TOK_SYM, {
+            value: tok,
+            writable: false,
+            enumerable: false,
+            configurable: false,
+        });
+    }
+    return tok;
+}
 
 export function apply(ctx) {
     ctx.effect(
@@ -36,7 +66,7 @@ export function apply(ctx) {
                     const base =
                         process.env.DSH_PLATFORM_URL ||
                         'http://platform:8000';
-                    const token = process.env.JUPYTERHUB_API_TOKEN || '';
+                    const token = readHostHubToken();
                     try {
                         const r = await fetch(`${base}/api/whoami`, {
                             headers: { authorization: `token ${token}` },
