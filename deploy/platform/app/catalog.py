@@ -1655,7 +1655,16 @@ def register_catalog_routes(
                     return _err(400, str(exc))
             else:
                 skill_md = str((body or {}).get("skill_md") or "").strip()
-                files = []
+                existing_sk = (
+                    catalog.get_workshop_by_slug(name, "skill", slug.lower())
+                    if slug
+                    else (catalog.get_workshop_item(item_id) if item_id else None)
+                )
+                if existing_sk and (
+                    existing_sk.get("username") != name or existing_sk.get("category") != "skill"
+                ):
+                    existing_sk = None
+                files = list(((existing_sk or {}).get("spec") or {}).get("files") or [])
                 if not skill_md:
                     return _err(400, "请填写或上传技能说明文档内容")
         else:

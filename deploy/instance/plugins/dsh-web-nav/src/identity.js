@@ -9,28 +9,33 @@ export function expectedUrlUser() {
   return m ? decodeURIComponent(m[1]) : '';
 }
 
-let cachedMe = null;
-let inflightMe = null;
+function getIdentityState() {
+  if (!globalThis.__dshNavIdentityState) {
+    globalThis.__dshNavIdentityState = { cachedMe: null, inflightMe: null };
+  }
+  return globalThis.__dshNavIdentityState;
+}
 
 export async function loadIdentity(force = false) {
+  const st = getIdentityState();
   const expected = expectedUrlUser();
-  if (!force && cachedMe && (!expected || cachedMe.username === expected)) {
-    return cachedMe;
+  if (!force && st.cachedMe && (!expected || st.cachedMe.username === expected)) {
+    return st.cachedMe;
   }
-  if (!force && inflightMe) return inflightMe;
+  if (st.inflightMe) return st.inflightMe;
 
-  inflightMe = (async () => {
+  st.inflightMe = (async () => {
     try {
       await warmSession(PBASE, force);
       const me = await platformFetch(PBASE, '/api/whoami');
       if (me && (!expected || me.username === expected)) {
-        cachedMe = me;
+        st.cachedMe = me;
         return me;
       }
       await warmSession(PBASE, true);
       const retry = await platformFetch(PBASE, '/api/whoami');
       if (retry && (!expected || retry.username === expected)) {
-        cachedMe = retry;
+        st.cachedMe = retry;
         return retry;
       }
     } catch {
@@ -38,22 +43,21 @@ export async function loadIdentity(force = false) {
     }
     return null;
   })().finally(() => {
-    setTimeout(() => {
-      inflightMe = null;
-    }, 5000);
+    st.inflightMe = null;
   });
 
-  return inflightMe;
+  return st.inflightMe;
 }
 
 export function useIdentity() {
+  const st = getIdentityState();
   const expected = expectedUrlUser();
-  const initial = cachedMe && (!expected || cachedMe.username === expected) ? cachedMe : null;
+  const initial = st.cachedMe && (!expected || st.cachedMe.username === expected) ? st.cachedMe : null;
   const [me, setMe] = useState(initial);
 
   useEffect(() => {
     let cancelled = false;
-    loadIdentity(false).then((res) => {
+    loadIdentity(!initial).then((res) => {
       if (!cancelled && res) setMe(res);
     });
     return () => {

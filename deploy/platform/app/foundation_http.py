@@ -181,6 +181,7 @@ def register_foundation(
         except ValueError:
             limit = default_limit
         category = request.query_params.get("category", "")
+        action_param = (request.query_params.get("action") or "").strip()
         inc_actions = None
         exc_actions = None
         if category == "user":
@@ -191,6 +192,8 @@ def register_foundation(
             inc_actions = _SYNC_ACTIONS
         elif category == "default":
             exc_actions = _SYNC_ACTIONS
+        if action_param:
+            inc_actions = {action_param} if inc_actions is None else (set(inc_actions) & {action_param})
 
         org_actors = org_subtree_usernames(engine, org_id, include_disabled=True) if org_id else None
         events = audit.list(
@@ -213,6 +216,7 @@ def register_foundation(
             and not session_id
             and not preset_id
             and not tool_filter
+            and (not action_param or action_param == "ai_call")
         ):
             for ev in ai_calls(actor, limit):
                 if actor and ev.get("actor") != actor:
@@ -303,6 +307,7 @@ def register_foundation(
         since = (request.query_params.get("since") or "").strip()
         until = (request.query_params.get("until") or "").strip()
         tool_filter = (request.query_params.get("tool_filter") or "").strip()
+        action_param = (request.query_params.get("action") or "").strip()
         q = (request.query_params.get("q") or "").strip()
         try:
             limit = int(request.query_params.get("limit", "60"))
@@ -317,6 +322,7 @@ def register_foundation(
                 since=since,
                 until=until,
                 tool_filter=tool_filter,
+                action=action_param,
                 limit=limit,
                 q=q,
             )

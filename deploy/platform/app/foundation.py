@@ -412,6 +412,7 @@ class AuditLog:
         since: str = "",
         until: str = "",
         tool_filter: str = "",
+        action: str = "",
         limit: int = 60,
         q: str = "",
     ) -> list:
@@ -419,6 +420,12 @@ class AuditLog:
         limit = max(1, min(int(limit), 200))
         clauses = ["session_id <> ''"]
         params: dict = {"n": limit}
+        if action:
+            clauses.append(
+                "session_id IN (SELECT DISTINCT session_id FROM action_log"
+                " WHERE session_id <> '' AND action = :act_exact)"
+            )
+            params["act_exact"] = action
         if actor:
             clauses.append("actor = :actor")
             params["actor"] = actor

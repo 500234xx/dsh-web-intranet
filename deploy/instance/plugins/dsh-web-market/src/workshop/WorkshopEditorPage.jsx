@@ -131,9 +131,14 @@ export function WorkshopEditorPage({
   useDirtyGuard(dirty);
 
   const mountedRef = useRef(false);
+  const skipNextDirtyRef = useRef(false);
   useEffect(() => {
     if (!mountedRef.current) {
       mountedRef.current = true;
+      return undefined;
+    }
+    if (skipNextDirtyRef.current) {
+      skipNextDirtyRef.current = false;
       return undefined;
     }
     setDirty(true);
@@ -318,10 +323,18 @@ export function WorkshopEditorPage({
         body: payload,
       });
       const item = res.item;
+      const oldDraftKey = draftKey;
+      skipNextDirtyRef.current = true;
       setSavedItem(item);
+      if (category === 'skill' && item && item.spec) {
+        if (item.spec.skill_md) setSkillMd(item.spec.skill_md);
+        setArchiveB64('');
+        setArchiveName('');
+      }
       setDirty(false);
       try {
-        localStorage.removeItem(draftKey);
+        localStorage.removeItem(oldDraftKey);
+        if (item && item.id) localStorage.removeItem(`dsh.ws.draft.${category}.${item.id}`);
       } catch {
         // ignore
       }

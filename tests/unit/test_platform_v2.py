@@ -1482,3 +1482,73 @@ def test_phase2_ops_ui_quotas_and_token_hygiene(tmp_path, monkeypatch):
         assert "dsh.hostHubToken" in src, f"missing hostHubToken helper in {rel}"
         assert "unlinkSync" in src, f"missing transient token unlink in {rel}"
 
+
+def test_contract_audit_regressions(v2_env):
+    """回归验证全量契约审计修复项：
+    1) /api/admin/audit 与 /api/admin/audit/sessions 支持 ?action= 精确筛选；
+    2) 工坊 .zip 技能上传后再编辑 skill_md 时，保留原压缩包内的附属脚本文件；
+    3) 前端 VaultSection.jsx 使用 PUT /api/me/vault/isc，AccountSection.jsx 读取 me.is_admin。
+    """
+    import base64
+    import io
+    import zipfile
+    from pathlib import Path
+
+    client: TestClient = v2_env["client"]
+    audit = v2_env["audit"]
+    alice_brw = {"x-test-user": "alice", "x-test-source": "browser"}
+    adm_brw = {"x-test-user": "admin", "x-test-source": "browser"}
+
+    # 1. 行为审计 ?action= 过滤
+    audit.record("alice", "user_input", "sess-act-1", {"user_text": "帮我查台账"}, session_id="sess-act-1")
+    audit.record("alice", "command", "ls -la", {"command": "ls -la"}, session_id="sess-act-2")
+
+    evs_cmd = client.get("/api/admin/audit?action=command", headers=adm_brw).json()["events"]
+    assert len(evs_cmd) >= 1
+    assert all(e["action"] == "command" for e in evs_cmd)
+
+    sess_cmd = client.get("/api/admin/audit/sessions?action=command", headers=adm_brw).json()["sessions"]
+    sess_ids = {s["session_id"] for s in sess_cmd}
+    assert "sess-act-2" in sess_ids
+    assert "sess-act-1" not in sess_ids
+
+    # 2. 工坊 .zip 技能二次编辑正文不丢失附属脚本文件
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w") as zf:
+        zf.writestr("SKILL.md", "---\nname: zip-demo\ndescription: demo\n---\n# 初始版本")
+        zf.writestr("scripts/helper.py", "print('ok')\n")
+    b64 = base64.b64encode(zbuf.getvalue()).decode("ascii")
+
+    r_up = client.post(
+        "/api/workshop/skills",
+        headers=alice_brw,
+        json={"title": "压缩技能包", "archive_b64": b64, "filename": "zip-demo.zip"},
+    )
+    assert r_up.status_code == 200
+    saved1 = r_up.json()["item"]
+    assert len(saved1["spec"]["files"]) == 1
+
+    r_edit = client.post(
+        "/api/workshop/skills",
+        headers=alice_brw,
+        json={
+            "id": saved1["id"],
+            "slug": saved1["slug"],
+            "title": "压缩技能包",
+            "skill_md": "---\nname: zip-demo\ndescription: demo\n---\n# 二次编辑版本",
+        },
+    )
+    assert r_edit.status_code == 200
+    saved2 = r_edit.json()["item"]
+    assert "二次编辑版本" in saved2["spec"]["skill_md"]
+    assert len(saved2["spec"]["files"]) == 1
+    assert saved2["spec"]["files"][0]["path"] == "scripts/helper.py"
+
+    # 3. 静态核对前端关键契约
+    repo_root = Path(__file__).resolve().parents[2]
+    vault_jsx = (repo_root / "deploy/instance/plugins/dsh-web-nav/src/VaultSection.jsx").read_text(encoding="utf-8")
+    acct_jsx = (repo_root / "deploy/instance/plugins/dsh-web-nav/src/AccountSection.jsx").read_text(encoding="utf-8")
+    assert "method: 'PUT'" in vault_jsx
+    assert "me.is_admin" in acct_jsx
+
+

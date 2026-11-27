@@ -210,26 +210,35 @@ export function DocumentPage({
   };
 
   const handleAddComment = async ({ quote_text, comment_text }) => {
-    const res = await platformFetch(PBASE, `/api/library/docs/${encodeURIComponent(doc.id)}/comments`, {
-      method: 'POST',
-      body: { quote_text, comment_text },
-    });
-    setDoc((prev) => ({
-      ...prev,
-      comments: [...(prev.comments || []), res.comment],
-    }));
-    setSelectedQuote('');
+    try {
+      const res = await platformFetch(PBASE, `/api/library/docs/${encodeURIComponent(doc.id)}/comments`, {
+        method: 'POST',
+        body: { quote_text, comment_text },
+      });
+      setDoc((prev) => ({
+        ...prev,
+        comments: [...(prev.comments || []), res.comment],
+      }));
+      setSelectedQuote('');
+    } catch (err) {
+      if (toast) toast(err.message || '发表批注失败', 'danger');
+      throw err;
+    }
   };
 
   const handleResolveComment = async (commentId, resolved) => {
-    await platformFetch(PBASE, `/api/library/comments/${commentId}`, {
-      method: 'PATCH',
-      body: { resolved },
-    });
-    setDoc((prev) => ({
-      ...prev,
-      comments: (prev.comments || []).map((c) => (c.id === commentId ? { ...c, resolved } : c)),
-    }));
+    try {
+      await platformFetch(PBASE, `/api/library/comments/${commentId}`, {
+        method: 'PATCH',
+        body: { resolved },
+      });
+      setDoc((prev) => ({
+        ...prev,
+        comments: (prev.comments || []).map((c) => (c.id === commentId ? { ...c, resolved } : c)),
+      }));
+    } catch (err) {
+      if (toast) toast(err.message || '更新批注状态失败', 'danger');
+    }
   };
 
   const handleRollback = async (verNo) => {
@@ -294,7 +303,7 @@ export function DocumentPage({
   const isCsvDoc = ext === '.csv';
   const isEditableSurface = doc.can_edit && (isTextDoc || isCsvDoc);
   const rawDownloadHref = `${PBASE}/api/library/docs/${encodeURIComponent(doc.id)}/raw`;
-  const previewHref = `${PBASE}/api/library/docs/${encodeURIComponent(doc.id)}/preview`;
+  const previewHref = `${PBASE}/api/library/docs/${encodeURIComponent(doc.id)}/preview?v=${encodeURIComponent(doc.version_no || 1)}`;
   const commentCount = Array.isArray(doc.comments) ? doc.comments.filter((c) => !c.resolved).length : 0;
 
   return (

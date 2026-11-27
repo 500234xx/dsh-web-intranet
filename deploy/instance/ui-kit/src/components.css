@@ -349,8 +349,10 @@
   background: var(--q-dot-idle);
   flex-shrink: 0;
 }
-.q-status[data-tone="active"] { color: var(--q-text-1); }
-.q-status[data-tone="active"] .q-status__dot { background: var(--q-dot-active); }
+.q-status[data-tone="active"],
+.q-status[data-tone="ok"] { color: var(--q-text-1); }
+.q-status[data-tone="active"] .q-status__dot,
+.q-status[data-tone="ok"] .q-status__dot { background: var(--q-dot-active); }
 .q-status[data-tone="done"] { color: var(--q-text-2); }
 .q-status[data-tone="done"] .q-status__dot { background: var(--q-dot-done); }
 .q-status[data-tone="warn"] { color: var(--q-warning); }
@@ -400,6 +402,7 @@
   font-variant-numeric: tabular-nums;
 }
 .q-count[data-tone="danger"] { background: var(--q-danger); color: var(--q-gray-0); }
+.q-count[data-tone="warn"] { background: var(--q-warning-subtle); color: var(--q-warning); }
 .q-count[data-tone="brand"] { background: var(--q-brand-subtle); color: var(--q-brand-text); }
 
 /* 6. DataTable（无外框，固定右侧操作列 + 响应式列优先级） */
@@ -665,7 +668,7 @@
 
 .q-notice {
   display: grid;
-  grid-template-columns: 16px 1fr auto;
+  grid-template-columns: 1fr auto;
   align-items: start;
   gap: 12px;
   padding: 12px 16px;
@@ -673,6 +676,10 @@
   background: var(--q-surface-1);
   color: var(--q-text-1);
   margin-bottom: var(--q-space-4);
+}
+.q-notice:has(> svg),
+.q-notice:has(> .q-notice__icon) {
+  grid-template-columns: 16px 1fr auto;
 }
 .q-notice__icon { margin-top: 3px; color: var(--q-text-2); }
 .q-notice[data-tone="danger"] { background: var(--q-danger-subtle); }
@@ -743,7 +750,6 @@
   color: var(--q-text-1);
   font-variant-numeric: tabular-nums;
 }
-[data-theme="command"] .q-metric__value { font-size: 40px; line-height: 48px; }
 .q-metric[data-zero="true"] .q-metric__value { color: var(--q-text-3); }
 .q-metric[data-tone="danger"]:not([data-zero="true"]) .q-metric__value { color: var(--q-danger); }
 .q-metric[data-tone="warn"]:not([data-zero="true"]) .q-metric__value { color: var(--q-warning); }

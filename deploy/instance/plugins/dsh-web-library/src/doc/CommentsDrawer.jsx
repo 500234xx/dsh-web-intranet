@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Button, Drawer, EmptyState, Field, StatusDot, Tabs, Textarea, fmtTime } from '@dsh-web/ui';
 import { formatBytes } from '../libraryStyles.js';
 
@@ -15,6 +15,10 @@ export function CommentsDrawer({
   const [tab, setTab] = useState(initialTab || 'comments');
   const [commentBody, setCommentBody] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (open) setTab(initialTab || 'comments');
+  }, [open, initialTab]);
 
   if (!doc) return null;
   const comments = Array.isArray(doc.comments) ? doc.comments : [];
@@ -118,7 +122,7 @@ export function CommentsDrawer({
                       {cm.comment_text}
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <StatusDot tone={cm.resolved ? 'idle' : 'ok'} label={cm.resolved ? '已处理' : '待处理'} />
+                      <StatusDot tone={cm.resolved ? 'idle' : 'warn'} label={cm.resolved ? '已处理' : '待处理'} />
                       <Button
                         size="sm"
                         variant="ghost"

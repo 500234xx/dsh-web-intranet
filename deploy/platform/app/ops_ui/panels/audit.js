@@ -80,8 +80,20 @@ async function openSessionReplayReader(sid, actor, presetLabel) {
                     ${events
                       .map((ev) => {
                         const det = ev.detail || {};
-                        const bodyText =
-                          det.content || det.command || det.output_preview || det.step_summary || '';
+                        const bodyParts = [
+                          det.user_text,
+                          det.thinking ? `【思考】${det.thinking}` : '',
+                          det.reply,
+                          det.command ? `$ ${det.command}` : '',
+                          !det.command && det.args_json ? det.args_json : '',
+                          det.output_text,
+                          det.summary,
+                          det.content,
+                          det.output_preview,
+                          det.step_summary,
+                          det.reason && ev.action !== 'turn_end' ? det.reason : '',
+                        ].filter(Boolean);
+                        const bodyText = bodyParts.join('\n');
                         return `
                         <li class="q-tl__item" data-tone="${ev.is_error ? 'danger' : 'done'}">
                           <time class="q-tl__time">${esc(fmtTime(ev.at))}</time>
@@ -108,9 +120,9 @@ async function openSessionReplayReader(sid, actor, presetLabel) {
                     .map(
                       (f, idx) => `
                   <div class="ops-frame-card" data-frame-idx="${idx}">
-                    <img src="${BASE}/api/admin/audit/frames/${encodeURIComponent(f.id)}.png" alt="关键帧" />
+                    ${f.has_image !== false ? `<img src="${BASE}/api/admin/audit/frames/${encodeURIComponent(f.id)}.png" alt="关键帧" />` : ''}
                     <div class="ops-frame-card__meta">
-                      <div style="font-weight:600;color:var(--q-text-1);">#${esc(f.step || f.id)} ${esc(f.step_summary || f.action_type)}</div>
+                      <div style="font-weight:600;color:var(--q-text-1);">#${esc(f.step || f.id)} ${esc(f.step_summary || f.summary || f.action_type)}</div>
                       <div class="q-subtle q-nowrap" style="overflow:hidden;text-overflow:ellipsis;">${esc(f.target_url || '')}</div>
                     </div>
                   </div>

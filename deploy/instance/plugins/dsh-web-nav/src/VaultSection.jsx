@@ -49,7 +49,7 @@ export function VaultSection() {
     setFeedback(null);
     try {
       const data = await platformFetch(PBASE, '/api/me/vault/isc', {
-        method: 'POST',
+        method: 'PUT',
         body: {
           isc_username: (iscUser || defaultLogin).trim(),
           password,

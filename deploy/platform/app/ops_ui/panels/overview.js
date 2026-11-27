@@ -109,7 +109,7 @@ export async function renderOverview(view, toolsEl) {
               .map(
                 (h) => `
               <tr class="q-row">
-                <td class="q-nowrap" style="font-weight:500;">${esc(h.name)}</td>
+                <td class="q-nowrap" style="font-weight:500;">${esc(h.title ? `${h.title} (${h.name})` : h.name)}</td>
                 <td>
                   <span class="q-status" data-tone="${h.ok ? 'ok' : 'danger'}">
                     <i class="q-status__dot"></i>
@@ -215,6 +215,7 @@ export async function renderOverview(view, toolsEl) {
 
   view.querySelector('#ov-attention-strip')?.addEventListener('click', () => {
     if (pendingCount > 0) void switchPanel('catalog', { tab: 'reviews' });
+    else view.querySelector('.ops-section')?.scrollIntoView({ behavior: 'smooth' });
   });
   view.querySelector('#metric-pending-reqs')?.addEventListener('click', () => {
     void switchPanel('catalog', { tab: 'reviews' });

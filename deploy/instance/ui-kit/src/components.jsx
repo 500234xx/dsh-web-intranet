@@ -172,6 +172,39 @@ export function HelpTip({ text }) {
   );
 }
 
+function useFloatingAnchor(open, wrapRef) {
+  const [rect, setRect] = useState(null);
+  useEffect(() => {
+    if (!open || typeof window === 'undefined') return undefined;
+    const sync = () => {
+      const el = wrapRef.current;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      const vh = window.innerHeight || 800;
+      const spaceBelow = vh - r.bottom;
+      const openUp = spaceBelow < 240 && r.top > spaceBelow;
+      setRect({
+        top: r.top,
+        bottom: r.bottom,
+        left: r.left,
+        right: r.right,
+        width: r.width,
+        vh,
+        vw: window.innerWidth || 1280,
+        openUp,
+      });
+    };
+    sync();
+    window.addEventListener('scroll', sync, true);
+    window.addEventListener('resize', sync);
+    return () => {
+      window.removeEventListener('scroll', sync, true);
+      window.removeEventListener('resize', sync);
+    };
+  }, [open, wrapRef]);
+  return rect;
+}
+
 export function Combobox({
   value,
   onChange,
@@ -186,14 +219,19 @@ export function Combobox({
   className = '',
   testId,
 }) {
+  const { portalNode } = useContext(ThemeRootContext);
   const [open, setOpen] = useState(false);
   const [kw, setKw] = useState('');
   const wrapRef = useRef(null);
+  const popRef = useRef(null);
+  const anchorRect = useFloatingAnchor(open, wrapRef);
 
   useEffect(() => {
     if (!open || typeof document === 'undefined') return undefined;
     const onDoc = (e) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false);
+      const inWrap = wrapRef.current && wrapRef.current.contains(e.target);
+      const inPop = popRef.current && popRef.current.contains(e.target);
+      if (!inWrap && !inPop) setOpen(false);
     };
     const onKey = (e) => {
       if (e.key === 'Escape') setOpen(false);
@@ -277,53 +315,69 @@ export function Combobox({
         </span>
         <Icon name="chevronDown" size={14} />
       </button>
-      {open ? (
-        <div className="q-pop" role="listbox" style={{ position: 'absolute', left: 0, right: 0, minWidth: 200, top: 'calc(100% + 4px)' }}>
-          {searchable || options.length > 7 ? (
-            <div className="q-combo__search-box">
-              <input
-                type="search"
-                className="q-input q-input--sm"
-                placeholder={searchPlaceholder}
-                value={kw}
-                onChange={(e) => setKw(e.target.value)}
-                autoFocus
-              />
-            </div>
-          ) : null}
-          {allowClear && !multiple && value !== '' && value != null ? (
-            <button type="button" className="q-combo__option" onClick={() => pick('')}>
-              <span className="q-muted">不限 / 清空</span>
-            </button>
-          ) : null}
-          {grouped.length === 0 ? (
-            <div className="q-subtle" style={{ padding: '12px 8px', textAlign: 'center' }}>无匹配项</div>
-          ) : (
-            grouped.map(([grp, rows]) => (
-              <React.Fragment key={grp || '_default'}>
-                {grp ? <div className="q-combo__group">{grp}</div> : null}
-                {rows.map((o) => {
-                  const sel = selectedSet.has(String(o.value));
-                  return (
-                    <button
-                      key={String(o.value)}
-                      type="button"
-                      role="option"
-                      aria-selected={sel ? 'true' : 'false'}
-                      title={o.title || undefined}
-                      className="q-combo__option"
-                      onClick={() => pick(o.value)}
-                    >
-                      <span className="q-nowrap">{o.label}</span>
-                      {o.sub ? <span className="q-combo__option-sub">{o.sub}</span> : null}
-                    </button>
-                  );
-                })}
-              </React.Fragment>
-            ))
-          )}
-        </div>
-      ) : null}
+      {open && anchorRect && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              ref={popRef}
+              className="q-pop"
+              role="listbox"
+              style={{
+                position: 'fixed',
+                left: Math.max(8, Math.min(anchorRect.left, anchorRect.vw - Math.max(anchorRect.width, 220) - 8)),
+                minWidth: Math.max(anchorRect.width, 220),
+                maxWidth: Math.min(420, anchorRect.vw - 16),
+                ...(anchorRect.openUp
+                  ? { bottom: anchorRect.vh - anchorRect.top + 4 }
+                  : { top: anchorRect.bottom + 4 }),
+              }}
+            >
+              {searchable || options.length > 7 ? (
+                <div className="q-combo__search-box">
+                  <input
+                    type="search"
+                    className="q-input q-input--sm"
+                    placeholder={searchPlaceholder}
+                    value={kw}
+                    onChange={(e) => setKw(e.target.value)}
+                    autoFocus
+                  />
+                </div>
+              ) : null}
+              {allowClear && !multiple && value !== '' && value != null ? (
+                <button type="button" className="q-combo__option" onClick={() => pick('')}>
+                  <span className="q-muted">不限 / 清空</span>
+                </button>
+              ) : null}
+              {grouped.length === 0 ? (
+                <div className="q-subtle" style={{ padding: '12px 8px', textAlign: 'center' }}>无匹配项</div>
+              ) : (
+                grouped.map(([grp, rows]) => (
+                  <React.Fragment key={grp || '_default'}>
+                    {grp ? <div className="q-combo__group">{grp}</div> : null}
+                    {rows.map((o) => {
+                      const sel = selectedSet.has(String(o.value));
+                      return (
+                        <button
+                          key={String(o.value)}
+                          type="button"
+                          role="option"
+                          aria-selected={sel ? 'true' : 'false'}
+                          title={o.title || undefined}
+                          className="q-combo__option"
+                          onClick={() => pick(o.value)}
+                        >
+                          <span className="q-nowrap">{o.label}</span>
+                          {o.sub ? <span className="q-combo__option-sub">{o.sub}</span> : null}
+                        </button>
+                      );
+                    })}
+                  </React.Fragment>
+                ))
+              )}
+            </div>,
+            portalNode || document.body,
+          )
+        : null}
     </div>
   );
 }
@@ -388,13 +442,18 @@ export function PersonPicker({
 }
 
 export function DropdownMenu({ items = [], trigger, align = 'right', label = '更多操作', testId }) {
+  const { portalNode } = useContext(ThemeRootContext);
   const [open, setOpen] = useState(false);
   const wrapRef = useRef(null);
+  const popRef = useRef(null);
+  const anchorRect = useFloatingAnchor(open, wrapRef);
 
   useEffect(() => {
     if (!open || typeof document === 'undefined') return undefined;
     const onDoc = (e) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false);
+      const inWrap = wrapRef.current && wrapRef.current.contains(e.target);
+      const inPop = popRef.current && popRef.current.contains(e.target);
+      if (!inWrap && !inPop) setOpen(false);
     };
     const onKey = (e) => {
       if (e.key === 'Escape') setOpen(false);
@@ -425,41 +484,49 @@ export function DropdownMenu({ items = [], trigger, align = 'right', label = '�
           }}
         />
       )}
-      {open ? (
-        <div
-          className="q-pop"
-          role="menu"
-          style={{
-            position: 'absolute',
-            top: 'calc(100% + 4px)',
-            [align === 'right' ? 'right' : 'left']: 0,
-            minWidth: 156,
-          }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          {visible.map((it, idx) =>
-            it.divider ? (
-              <div key={`sep-${idx}`} className="q-menu-sep" />
-            ) : (
-              <button
-                key={it.key || idx}
-                type="button"
-                role="menuitem"
-                data-tone={it.tone || undefined}
-                disabled={it.disabled}
-                className="q-menu-item"
-                onClick={() => {
-                  setOpen(false);
-                  if (it.onClick) it.onClick();
-                }}
-              >
-                {it.icon ? <Icon name={it.icon} size={15} /> : null}
-                <span>{it.label}</span>
-              </button>
-            ),
-          )}
-        </div>
-      ) : null}
+      {open && anchorRect && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              ref={popRef}
+              className="q-pop"
+              role="menu"
+              style={{
+                position: 'fixed',
+                minWidth: 156,
+                ...(align === 'right'
+                  ? { right: Math.max(8, anchorRect.vw - anchorRect.right) }
+                  : { left: Math.max(8, anchorRect.left) }),
+                ...(anchorRect.openUp
+                  ? { bottom: anchorRect.vh - anchorRect.top + 4 }
+                  : { top: anchorRect.bottom + 4 }),
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {visible.map((it, idx) =>
+                it.divider ? (
+                  <div key={`sep-${idx}`} className="q-menu-sep" />
+                ) : (
+                  <button
+                    key={it.key || idx}
+                    type="button"
+                    role="menuitem"
+                    data-tone={it.tone || undefined}
+                    disabled={it.disabled}
+                    className="q-menu-item"
+                    onClick={() => {
+                      setOpen(false);
+                      if (it.onClick) it.onClick();
+                    }}
+                  >
+                    {it.icon ? <Icon name={it.icon} size={15} /> : null}
+                    <span>{it.label}</span>
+                  </button>
+                ),
+              )}
+            </div>,
+            portalNode || document.body,
+          )
+        : null}
     </div>
   );
 }

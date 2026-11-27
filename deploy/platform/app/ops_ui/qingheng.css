@@ -208,52 +208,6 @@
   color-scheme: dark;
 }
 
-/* 驾驶舱大屏纯深底令牌 —— 零渐变、零发光、零毛玻璃 */
-[data-theme="command"] {
-  --q-bg: #0D1214;
-  --q-surface-1: #121A1D;
-  --q-surface-2: #172125;
-  --q-surface-3: #1E2A2F;
-  --q-overlay: #141D20;
-  --q-scrim: rgba(0, 0, 0, 0.62);
-
-  --q-text-1: #EAF2F3;
-  --q-text-2: #9FB2B6;
-  --q-text-3: #728A8F;
-  --q-text-disabled: #4D6266;
-  --q-text-on-brand: #051C18;
-
-  --q-line: rgba(255, 255, 255, 0.07);
-  --q-line-strong: rgba(255, 255, 255, 0.14);
-
-  --q-brand: #4CC3AE;
-  --q-brand-hover: #64CEBB;
-  --q-brand-press: #36A894;
-  --q-brand-subtle: rgba(76, 195, 174, 0.14);
-  --q-brand-text: #7AD6C5;
-  --q-focus: 0 0 0 3px rgba(76, 195, 174, 0.32);
-
-  --q-danger: #FF8A80;
-  --q-danger-subtle: rgba(255, 138, 128, 0.14);
-  --q-warning: #F0B45A;
-  --q-warning-subtle: rgba(240, 180, 90, 0.14);
-
-  --q-dot-idle: #677D82;
-  --q-dot-active: #4CC3AE;
-  --q-dot-done: #9FB2B6;
-  --q-dot-warn: #F0B45A;
-  --q-dot-danger: #FF8A80;
-
-  --q-chart-1: #4CC3AE;
-  --q-chart-2: #6F9BAB;
-  --q-chart-3: #C9A868;
-  --q-chart-4: #9C88AE;
-  --q-chart-5: #9DAA74;
-  --q-chart-6: #5C7470;
-  --q-chart-grid: rgba(255, 255, 255, 0.07);
-  color-scheme: dark;
-}
-
 /* 青衡设计系统排版基线与双态布局骨架 */
 .q-root,
 .q-portal-root {
@@ -801,8 +755,10 @@
   background: var(--q-dot-idle);
   flex-shrink: 0;
 }
-.q-status[data-tone="active"] { color: var(--q-text-1); }
-.q-status[data-tone="active"] .q-status__dot { background: var(--q-dot-active); }
+.q-status[data-tone="active"],
+.q-status[data-tone="ok"] { color: var(--q-text-1); }
+.q-status[data-tone="active"] .q-status__dot,
+.q-status[data-tone="ok"] .q-status__dot { background: var(--q-dot-active); }
 .q-status[data-tone="done"] { color: var(--q-text-2); }
 .q-status[data-tone="done"] .q-status__dot { background: var(--q-dot-done); }
 .q-status[data-tone="warn"] { color: var(--q-warning); }
@@ -852,6 +808,7 @@
   font-variant-numeric: tabular-nums;
 }
 .q-count[data-tone="danger"] { background: var(--q-danger); color: var(--q-gray-0); }
+.q-count[data-tone="warn"] { background: var(--q-warning-subtle); color: var(--q-warning); }
 .q-count[data-tone="brand"] { background: var(--q-brand-subtle); color: var(--q-brand-text); }
 
 /* 6. DataTable（无外框，固定右侧操作列 + 响应式列优先级） */
@@ -1117,7 +1074,7 @@
 
 .q-notice {
   display: grid;
-  grid-template-columns: 16px 1fr auto;
+  grid-template-columns: 1fr auto;
   align-items: start;
   gap: 12px;
   padding: 12px 16px;
@@ -1125,6 +1082,10 @@
   background: var(--q-surface-1);
   color: var(--q-text-1);
   margin-bottom: var(--q-space-4);
+}
+.q-notice:has(> svg),
+.q-notice:has(> .q-notice__icon) {
+  grid-template-columns: 16px 1fr auto;
 }
 .q-notice__icon { margin-top: 3px; color: var(--q-text-2); }
 .q-notice[data-tone="danger"] { background: var(--q-danger-subtle); }
@@ -1195,7 +1156,6 @@
   color: var(--q-text-1);
   font-variant-numeric: tabular-nums;
 }
-[data-theme="command"] .q-metric__value { font-size: 40px; line-height: 48px; }
 .q-metric[data-zero="true"] .q-metric__value { color: var(--q-text-3); }
 .q-metric[data-tone="danger"]:not([data-zero="true"]) .q-metric__value { color: var(--q-danger); }
 .q-metric[data-tone="warn"]:not([data-zero="true"]) .q-metric__value { color: var(--q-warning); }

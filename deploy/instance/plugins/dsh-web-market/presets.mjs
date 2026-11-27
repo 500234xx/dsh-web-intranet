@@ -70,7 +70,7 @@ function buildEmployeePromptPrefix(meta) {
   }
   if (meta.playwright) {
     lines.push(
-      `【受控无头网页自动化】：当前身份已授权使用受控无头浏览器（browser MCP）。仅允许访问企业出站白名单内的系统；遇到官方 ISC_SSO 登录页将由平台保险箱自动隔离代填，严禁向用户索取明文密码。`,
+      `【受控网页自动化】：当前身份已授权使用受控浏览器（browser MCP）。仅允许访问企业出站白名单内的系统；遇到官方 ISC_SSO 登录页将由平台保险箱自动隔离代填，严禁向用户索取明文密码。`,
     )
   } else {
     lines.push(

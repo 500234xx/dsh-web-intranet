@@ -61,7 +61,7 @@ export function useHostTheme() {
 }
 
 export function getChartTokens(theme = 'light') {
-  const dark = theme === 'dark' || theme === 'command';
+  const dark = theme === 'dark';
   return {
     dark,
     brand: dark ? '#4CC3AE' : '#006B5B',
@@ -72,24 +72,68 @@ export function getChartTokens(theme = 'light') {
     text2: dark ? '#9FB2B6' : '#566160',
     text3: dark ? '#728A8F' : '#727D7B',
     grid: dark ? 'rgba(255,255,255,0.07)' : 'rgba(20,26,25,0.06)',
-    bg: theme === 'command' ? '#121A1D' : dark ? '#161B1B' : '#FAFBFB',
-    tooltipBg: theme === 'command' ? '#141D20' : dark ? '#1A1F1F' : '#FFFFFF',
+    bg: dark ? '#161B1B' : '#FAFBFB',
+    tooltipBg: dark ? '#1A1F1F' : '#FFFFFF',
     series: dark
       ? ['#4CC3AE', '#6F9BAB', '#C9A868', '#9C88AE', '#9DAA74', '#5C6766']
       : ['#006B5B', '#4F7A8A', '#A88A52', '#7D6A8C', '#7F8C5A', '#A9B2B0'],
   };
 }
 
-// 并发去重的同源 OAuth 会话预热
-const _warmMap = new Map();
-export function warmSession(serviceBase = '/services/platform', force = false) {
-  const key = serviceBase.replace(/\/+$/, '');
-  if (!force && _warmMap.has(key)) return _warmMap.get(key);
-  const p = fetch(`${key}/oauth_login`, { credentials: 'include', redirect: 'follow' })
-    .then((r) => r.ok)
-    .catch(() => false);
-  _warmMap.set(key, p);
-  return p;
+// 跨插件全局共享的同源 OAuth 会话预热状态机（挂在 globalThis，彻底消除多插件并发写 OAUTH_STATE_COOKIE 竞争）
+function expectedHostUser() {
+  if (typeof location === 'undefined') return '';
+  const m = location.pathname.match(/^\/user\/([^/]+)(?:\/|$)/);
+  return m ? decodeURIComponent(m[1]) : '';
+}
+
+function getGlobalWarmState() {
+  if (!globalThis.__dshWarmSessionState) {
+    globalThis.__dshWarmSessionState = { inflight: null, ready: false, verifiedUser: '' };
+  }
+  return globalThis.__dshWarmSessionState;
+}
+
+export function warmSession(_serviceBase = '/services/platform', force = false) {
+  const state = getGlobalWarmState();
+  if (state.inflight) return state.inflight;
+  const expected = expectedHostUser();
+  if (!force && state.ready && (!expected || !state.verifiedUser || state.verifiedUser === expected)) {
+    return Promise.resolve(true);
+  }
+  state.inflight = (async () => {
+    try {
+      if (!force) {
+        const probe = await fetch('/services/platform/api/whoami', { credentials: 'include' });
+        if (probe.ok) {
+          const me = await probe.json().catch(() => null);
+          if (me && me.username && (!expected || me.username === expected)) {
+            state.ready = true;
+            state.verifiedUser = me.username;
+            return true;
+          }
+        }
+      }
+      const nextPath = encodeURIComponent('/services/platform/healthz');
+      const r = await fetch(`/services/platform/oauth_login?next=${nextPath}`, {
+        credentials: 'include',
+        redirect: 'follow',
+      });
+      if (!r.ok) {
+        state.ready = false;
+        return false;
+      }
+      state.ready = true;
+      state.verifiedUser = expected || state.verifiedUser;
+      return true;
+    } catch {
+      state.ready = false;
+      return false;
+    } finally {
+      state.inflight = null;
+    }
+  })();
+  return state.inflight;
 }
 
 export function mapApiError(status, payload) {
