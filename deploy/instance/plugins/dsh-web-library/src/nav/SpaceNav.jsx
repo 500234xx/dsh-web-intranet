@@ -93,9 +93,12 @@ export function SpaceNav({
         ) : null}
       </div>
 
-      <div className="q-lib-nav-group">
+      <div className="q-lib-nav-group q-lib-nav-group--shared">
         <div className="q-lib-nav-head">
-          <span>团队知识库</span>
+          <span className="q-lib-nav-head__title">
+            <Icon name="users" size={15} />
+            <span>团队知识库</span>
+          </span>
           <IconButton
             icon="plus"
             size="sm"
@@ -105,7 +108,7 @@ export function SpaceNav({
           />
         </div>
         {sharedSpaces.length === 0 ? (
-          <div className="q-subtle" style={{ padding: '4px 8px' }}>
+          <div className="q-subtle" style={{ padding: '4px 10px 4px 18px' }}>
             点击右上角加号创建项目知识库
           </div>
         ) : (
@@ -113,13 +116,13 @@ export function SpaceNav({
             <button
               key={sp.id}
               type="button"
-              className={`q-lib-nav-btn ${navMode.view === 'space' && navMode.spaceId === sp.id ? 'active' : ''}`}
+              className={`q-lib-nav-btn q-lib-nav-btn--sub ${navMode.view === 'space' && navMode.spaceId === sp.id ? 'active' : ''}`}
               data-testid={`lib-nav-space-${sp.id}`}
               title={sp.name}
               onClick={() => onSelectMode({ view: 'space', sub: '', spaceId: sp.id })}
             >
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                <Icon name={sp.kind === 'dept' ? 'building' : 'users'} size={15} />
+                <Icon name={sp.kind === 'dept' ? 'building' : 'folder'} size={15} />
                 <span className="q-nowrap" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   {sp.name}
                 </span>

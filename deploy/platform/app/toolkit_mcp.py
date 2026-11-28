@@ -13,7 +13,9 @@ import datetime
 import difflib
 import io
 import json
+import os
 import re
+import secrets
 import statistics
 from typing import Callable
 
@@ -158,6 +160,79 @@ ENTERPRISE_UTILS_TOOLS = [
         },
     },
 ]
+
+DEMO_MCP_BEARER_TOKEN = "demo-secret-2026"
+
+DEMO_MCP_TOOLS = [
+    {
+        "name": "query_meeting_rooms",
+        "description": "查询内网办公楼会议室指定日期与时段的空闲预约状态、容纳人数及音视频投屏设备配置。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "date": {"type": "string", "description": "查询日期（YYYY-MM-DD），默认当天"},
+                "time_slot": {"type": "string", "description": "期望时段（如 上午 / 下午 / 14:00-16:00），默认全天"},
+                "min_capacity": {"type": "integer", "description": "最少参会人数（可选）"},
+            },
+        },
+    },
+    {
+        "name": "query_duty_schedule",
+        "description": "查询各部门及业务中心当日或指定日期的值班排班表（带班负责人、主值/副值专责与值班内线）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "date": {"type": "string", "description": "查询日期（YYYY-MM-DD），默认当天"},
+                "dept": {"type": "string", "description": "部门或中心名称（如 调控中心 / 数字平台架构中心 / 安全监察部）"},
+            },
+        },
+    },
+]
+
+
+def _tool_demo_meeting_rooms(args: dict) -> str:
+    q_date = str(args.get("date") or datetime.date.today().isoformat()).strip()[:10]
+    slot = str(args.get("time_slot") or "全天").strip()[:40]
+    min_cap = int(args.get("min_capacity") or 0)
+    rooms = [
+        {"room": "综合楼 302 第一会议室", "capacity": 24, "equipment": "双屏无线投屏、高清视频终端", "status": "空闲可约", "available_slots": ["09:00-12:00", "14:00-18:00"]},
+        {"room": "综合楼 508 专题研讨室", "capacity": 12, "equipment": "电子白板、无线投屏", "status": "下午空闲", "available_slots": ["14:00-17:30"]},
+        {"room": "通信楼 201 应急会商室", "capacity": 36, "equipment": "多路视频会商系统、录音归档", "status": "空闲可约", "available_slots": ["08:30-12:00", "14:00-18:00"]},
+    ]
+    if min_cap > 0:
+        rooms = [r for r in rooms if r["capacity"] >= min_cap]
+    return json.dumps(
+        {
+            "date": q_date,
+            "requested_slot": slot,
+            "available_count": len(rooms),
+            "rooms": rooms,
+        },
+        ensure_ascii=False,
+        indent=2,
+    )
+
+
+def _tool_demo_duty_schedule(args: dict) -> str:
+    q_date = str(args.get("date") or datetime.date.today().isoformat()).strip()[:10]
+    dept_kw = str(args.get("dept") or "").strip()
+    schedules = [
+        {"dept": "调控中心", "leader": "陈值长", "primary_duty": "周工", "backup_duty": "林工", "ext_phone": "8201", "shift": "24小时双岗值守"},
+        {"dept": "数字平台架构中心", "leader": "沈主任", "primary_duty": "邓工", "backup_duty": "王工", "ext_phone": "8308", "shift": "08:30-20:30 平台巡检"},
+        {"dept": "安全监察部", "leader": "陈主任", "primary_duty": "王专责", "backup_duty": "张专责", "ext_phone": "8110", "shift": "全天应急联络"},
+    ]
+    if dept_kw:
+        matched = [s for s in schedules if dept_kw in s["dept"]]
+        if matched:
+            schedules = matched
+    return json.dumps(
+        {
+            "date": q_date,
+            "schedules": schedules,
+        },
+        ensure_ascii=False,
+        indent=2,
+    )
 
 
 def _add_workdays(start: datetime.date, days: int) -> datetime.date:
@@ -697,5 +772,39 @@ def register_toolkit_mcp_routes(
             audit=audit,
         )
 
+    async def demo_connector_mcp(request: Request):
+        """内置标准扩展工具连接器演示端点（供员工在个人工坊实测 Bearer 鉴权与 MCP 握手探活）。"""
+        expected = (os.environ.get("DSH_DEMO_MCP_TOKEN") or DEMO_MCP_BEARER_TOKEN).strip()
+        auth = request.headers.get("authorization", "").strip()
+        if not auth.lower().startswith("bearer "):
+            return JSONResponse(
+                {"error": f"缺少鉴权请求头，请填写 Authorization: Bearer {DEMO_MCP_BEARER_TOKEN}"},
+                status_code=401,
+            )
+        provided = auth.split(None, 1)[1].strip() if len(auth.split(None, 1)) == 2 else ""
+        if not provided or not secrets.compare_digest(provided, expected):
+            return JSONResponse(
+                {"error": "连接器鉴权口令不正确，请核对 Bearer 令牌"},
+                status_code=401,
+            )
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"error": "invalid JSON body"}, status_code=400)
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "invalid JSON body"}, status_code=400)
+        return _dispatch_mcp_rpc(
+            "mcp-intranet-demo",
+            DEMO_MCP_TOOLS,
+            {
+                "query_meeting_rooms": _tool_demo_meeting_rooms,
+                "query_duty_schedule": _tool_demo_duty_schedule,
+            },
+            body,
+            actor="mcp-demo",
+            audit=audit,
+        )
+
     app.add_api_route(prefix + "/mcp-toolkit", toolkit_mcp, methods=["POST"])
     app.add_api_route(prefix + "/mcp-enterprise-utils", enterprise_utils_mcp, methods=["POST"])
+    app.add_api_route(prefix + "/mcp-demo", demo_connector_mcp, methods=["POST"])

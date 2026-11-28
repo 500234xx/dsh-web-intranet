@@ -26,6 +26,8 @@ export const runtimeBus = {
     { id: 'platform', title: '资料库检索与母版', source: 'builtin' },
     { id: 'browser', title: '网页自动操作', source: 'builtin' },
   ],
+  apps: [],
+  appsSynced: false,
   loaded: false,
   loading: false,
   listeners: new Set(),
@@ -68,6 +70,10 @@ export const runtimeBus = {
         }
         if (Array.isArray(data.skills)) this.skills = data.skills;
         if (Array.isArray(data.mcps) && data.mcps.length > 0) this.mcps = data.mcps;
+        if (Array.isArray(data.apps)) {
+          this.apps = data.apps;
+          this.appsSynced = true;
+        }
         this.loaded = true;
       }
     } catch {

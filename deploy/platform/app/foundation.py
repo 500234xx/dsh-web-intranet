@@ -15,6 +15,7 @@ ACTIONS = {
     "login",
     "logout",
     "account_update",
+    "access_policy_update",
     "permission_change",
     "plugin_publish",
     "plugin_unpublish",
@@ -1149,11 +1150,35 @@ def directory_snapshot(engine) -> dict:
         except ValueError:
             return (1, sn, o.get("bizorg_name") or "")
 
+    valid_orgs_by_id = {
+        oid: o for oid, o in orgs_map.items() if not o["is_deleted"]
+    }
+    children_by_parent: dict[str, list[dict]] = {}
+    for o in sorted(valid_orgs_by_id.values(), key=_sort_key):
+        pid = o["parent_bizorg_id"] if o["parent_bizorg_id"] in valid_orgs_by_id else ""
+        children_by_parent.setdefault(pid, []).append(o)
+
+    ordered_orgs: list[dict] = []
+    visited_oids: set[str] = set()
+
+    def _dfs_orgs(parent_id: str) -> None:
+        for child in children_by_parent.get(parent_id, []):
+            oid = child["bizorg_id"]
+            if oid in visited_oids:
+                continue
+            visited_oids.add(oid)
+            ordered_orgs.append(child)
+            _dfs_orgs(oid)
+
+    _dfs_orgs("")
+    for leftover in sorted(valid_orgs_by_id.values(), key=_sort_key):
+        if leftover["bizorg_id"] not in visited_oids:
+            visited_oids.add(leftover["bizorg_id"])
+            ordered_orgs.append(leftover)
+
     active_orgs = []
     companies = []
-    for o in sorted(orgs_map.values(), key=_sort_key):
-        if o["is_deleted"]:
-            continue
+    for o in ordered_orgs:
         cid, cname, cshort = _company_of(o["bizorg_id"])
         item = {
             **o,
@@ -1163,6 +1188,7 @@ def directory_snapshot(engine) -> dict:
             "path": _org_path(o["bizorg_id"]),
         }
         active_orgs.append(item)
+    for o in sorted(valid_orgs_by_id.values(), key=_sort_key):
         if o["bizorg_catlog"] == "1":
             companies.append({
                 "company_id": o["bizorg_id"],
@@ -1188,6 +1214,340 @@ def directory_snapshot(engine) -> dict:
             "dept_paths": paths,
         })
     return {"companies": companies, "orgs": active_orgs, "users": users_out}
+
+
+def user_ancestor_orgs(engine, username: str) -> set[str]:
+    """查询某用户所属的全部直接 ISC 组织（含兼职 isc_user_orgs）及其向上递归的完整四级祖先链。"""
+    uname = str(username or "").strip()
+    if not uname or UserStatusStore(engine).is_disabled(uname):
+        return set()
+    parents: dict[str, str] = {}
+    direct_orgs: set[str] = set()
+    try:
+        with engine.connect() as conn:
+            for r in conn.execute(
+                text("SELECT bizorg_id, parent_bizorg_id, is_deleted FROM isc_bizorgs")
+            ):
+                if not int(r.is_deleted or 0):
+                    parents[str(r.bizorg_id)] = str(r.parent_bizorg_id or "")
+            u_row = None
+            for r in conn.execute(
+                text(
+                    "SELECT user_id, bizorg_id, is_deleted, user_status FROM isc_users"
+                    " WHERE login_name = :u ORDER BY update_date ASC, is_deleted DESC"
+                ),
+                {"u": uname},
+            ):
+                u_row = r
+            if u_row and not int(u_row.is_deleted or 0):
+                st = str(u_row.user_status or "1").strip().lower()
+                if st not in ("0", "2", "disabled", "inactive", "停用", "冻结"):
+                    if u_row.bizorg_id:
+                        direct_orgs.add(str(u_row.bizorg_id))
+                    for r in conn.execute(
+                        text("SELECT bizorg_id FROM isc_user_orgs WHERE user_id = :uid"),
+                        {"uid": u_row.user_id},
+                    ):
+                        if r.bizorg_id:
+                            direct_orgs.add(str(r.bizorg_id))
+    except Exception:
+        return set()
+
+    ancestors: set[str] = set()
+    for oid in direct_orgs:
+        cur = oid
+        seen = set()
+        while cur and cur not in seen:
+            seen.add(cur)
+            ancestors.add(cur)
+            cur = parents.get(cur, "")
+    return ancestors
+
+
+class PlatformAccessStore:
+    """平台使用准入控制（持久化于 platform_config key='platform_access_policy'）：
+    支持 mode='scoped'（按勾选 ISC 组织子树 org_ids + 跨单位特批个人白名单 usernames）
+    与 mode='all'（全员开放）；platform-admin 始终自动保底放行防误锁死。
+    """
+
+    POLICY_KEY = "platform_access_policy"
+
+    def __init__(self, engine, *, is_admin_fn=None):
+        self.engine = engine
+        self._is_admin_fn = is_admin_fn
+
+    def ensure(self) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE IF NOT EXISTS platform_config ("
+                    " key TEXT PRIMARY KEY,"
+                    " value TEXT NOT NULL,"
+                    " updated_by TEXT NOT NULL DEFAULT '',"
+                    " updated_at TEXT NOT NULL DEFAULT '')"
+                )
+            )
+
+    @staticmethod
+    def _clean_str_list(vals) -> list[str]:
+        if isinstance(vals, str):
+            raw_list = [x.strip() for x in vals.split(",")]
+        elif isinstance(vals, (list, tuple, set)):
+            raw_list = [str(x or "").strip() for x in vals]
+        else:
+            raw_list = []
+        seen = set()
+        out = []
+        for s in raw_list:
+            if s and s not in seen:
+                seen.add(s)
+                out.append(s[:160])
+        return out
+
+    def _has_org_o1(self) -> bool:
+        try:
+            with self.engine.connect() as conn:
+                row = conn.execute(
+                    text(
+                        "SELECT 1 FROM isc_bizorgs"
+                        " WHERE bizorg_id = 'o1' AND COALESCE(is_deleted, 0) = 0"
+                        " LIMIT 1"
+                    )
+                ).first()
+                return row is not None
+        except Exception:
+            return False
+
+    def _persist_initial_scoped(self, org_ids: list[str], usernames: list[str]) -> dict:
+        payload_obj = {
+            "mode": "scoped",
+            "org_ids": self._clean_str_list(org_ids),
+            "usernames": self._clean_str_list(usernames),
+        }
+        now = datetime.now(timezone.utc).isoformat()
+        raw_val = json.dumps(payload_obj, ensure_ascii=False)
+        try:
+            self.ensure()
+            with self.engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO platform_config (key, value, updated_by, updated_at)"
+                        " SELECT :k, :v, 'system', :at"
+                        " WHERE NOT EXISTS (SELECT 1 FROM platform_config WHERE key = :k)"
+                    ),
+                    {"k": self.POLICY_KEY, "v": raw_val, "at": now},
+                )
+        except Exception:
+            pass
+        return {**payload_obj, "updated_by": "system", "updated_at": now}
+
+    def get_policy(self) -> dict:
+        self.ensure()
+        try:
+            with self.engine.connect() as conn:
+                row = conn.execute(
+                    text(
+                        "SELECT value, updated_by, updated_at FROM platform_config"
+                        " WHERE key = :k"
+                    ),
+                    {"k": self.POLICY_KEY},
+                ).first()
+            if row and row.value:
+                parsed = json.loads(row.value)
+                if isinstance(parsed, dict) and parsed.get("mode") in ("scoped", "all"):
+                    return {
+                        "mode": parsed["mode"],
+                        "org_ids": self._clean_str_list(parsed.get("org_ids")),
+                        "usernames": self._clean_str_list(parsed.get("usernames")),
+                        "updated_by": row.updated_by or "",
+                        "updated_at": row.updated_at or "",
+                    }
+        except Exception:
+            pass
+
+        env_mode = (os.environ.get("DSH_DEFAULT_ACCESS_MODE") or "").strip().lower()
+        if env_mode == "all":
+            return {"mode": "all", "org_ids": [], "usernames": [], "updated_by": "", "updated_at": ""}
+        if env_mode == "scoped":
+            def_orgs = self._clean_str_list(os.environ.get("DSH_DEFAULT_ACCESS_ORGS", "o1"))
+            def_users = self._clean_str_list(os.environ.get("DSH_DEFAULT_ACCESS_USERS", "waibuce"))
+            return self._persist_initial_scoped(def_orgs, def_users)
+
+        if self._has_org_o1():
+            return self._persist_initial_scoped(["o1"], ["waibuce"])
+
+        return {"mode": "all", "org_ids": [], "usernames": [], "updated_by": "", "updated_at": ""}
+
+    def set_policy(
+        self,
+        actor: str,
+        *,
+        mode: str,
+        org_ids=None,
+        usernames=None,
+    ) -> dict:
+        clean_mode = str(mode or "").strip().lower()
+        if clean_mode not in ("scoped", "all"):
+            raise ValueError("准入模式仅支持 scoped（按授权范围准入）或 all（全员开放）")
+        cur = self.get_policy()
+        next_orgs = self._clean_str_list(org_ids) if org_ids is not None else cur["org_ids"]
+        next_users = self._clean_str_list(usernames) if usernames is not None else cur["usernames"]
+        payload_obj = {
+            "mode": clean_mode,
+            "org_ids": next_orgs,
+            "usernames": next_users,
+        }
+        raw_val = json.dumps(payload_obj, ensure_ascii=False)
+        if len(raw_val) > 65536:
+            raise ValueError("准入范围配置超出长度上限")
+        now = datetime.now(timezone.utc).isoformat()
+        by = str(actor or "admin").strip()[:120]
+        self.ensure()
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO platform_config (key, value, updated_by, updated_at)"
+                    " VALUES (:k, :v, :by, :at)"
+                    " ON CONFLICT (key) DO UPDATE SET"
+                    " value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at"
+                ),
+                {"k": self.POLICY_KEY, "v": raw_val, "by": by, "at": now},
+            )
+        return {**payload_obj, "updated_by": by, "updated_at": now}
+
+    def _is_admin(self, username: str) -> bool:
+        uname = str(username or "").strip()
+        if not uname:
+            return False
+        if callable(self._is_admin_fn):
+            try:
+                if self._is_admin_fn(uname):
+                    return True
+            except Exception:
+                pass
+        try:
+            rstore = RoleStore(self.engine)
+            if "platform-admin" in rstore.roles_of(uname):
+                return True
+            if not rstore.list():
+                env_admins = {
+                    x.strip()
+                    for x in os.environ.get("DSH_PLATFORM_ADMINS", "").split(",")
+                    if x.strip()
+                }
+                if uname in env_admins:
+                    return True
+                if os.environ.get("DSH_IDP", "").strip().lower() != "isc":
+                    adm = os.environ.get("DSH_ADMIN_USER", "").strip()
+                    if adm and uname == adm:
+                        return True
+        except Exception:
+            pass
+        return False
+
+    def _is_isc_user_disabled(self, username: str) -> bool:
+        try:
+            with self.engine.connect() as conn:
+                u_row = None
+                for r in conn.execute(
+                    text(
+                        "SELECT is_deleted, user_status FROM isc_users"
+                        " WHERE login_name = :u ORDER BY update_date ASC, is_deleted DESC"
+                    ),
+                    {"u": username},
+                ):
+                    u_row = r
+                if u_row is not None:
+                    if int(u_row.is_deleted or 0) == 1:
+                        return True
+                    st = str(u_row.user_status or "1").strip().lower()
+                    if st in ("0", "2", "disabled", "inactive", "停用", "冻结"):
+                        return True
+        except Exception:
+            pass
+        return False
+
+    def check_access(self, username: str) -> tuple[bool, str]:
+        uname = str(username or "").strip()
+        if not uname:
+            return False, "not_authorized"
+        if self._is_admin(uname):
+            return True, ""
+        if UserStatusStore(self.engine).is_disabled(uname) or self._is_isc_user_disabled(uname):
+            return False, "disabled"
+        policy = self.get_policy()
+        if policy["mode"] == "all":
+            return True, ""
+        if uname in set(policy["usernames"]):
+            return True, ""
+        if bool(set(user_ancestor_orgs(self.engine, uname)) & set(policy["org_ids"])):
+            return True, ""
+        return False, "not_authorized"
+
+    def is_platform_access_allowed(self, username: str) -> bool:
+        return self.check_access(username)[0]
+
+    def evaluate_directory_users(self, snap: dict | None = None) -> tuple[dict, dict[str, tuple[bool, str]]]:
+        """批量计算通讯录全量人员的平台准入状态，避免管理台列表 N+1 查询。"""
+        snap_data = snap if isinstance(snap, dict) else directory_snapshot(self.engine)
+        policy = self.get_policy()
+        mode = policy["mode"]
+        allowed_orgs = set(policy["org_ids"])
+        allowed_users = set(policy["usernames"])
+        pf_disabled = UserStatusStore(self.engine).disabled_usernames()
+
+        admin_users: set[str] = set()
+        try:
+            admin_users = {
+                r["username"]
+                for r in RoleStore(self.engine).list()
+                if r.get("role") == "platform-admin" and r.get("username")
+            }
+        except Exception:
+            pass
+
+        parents = {
+            str(o["bizorg_id"]): str(o.get("parent_bizorg_id") or "")
+            for o in (snap_data.get("orgs") or [])
+            if o.get("bizorg_id")
+        }
+
+        def _ancestors_of(oids: list[str]) -> set[str]:
+            res: set[str] = set()
+            for oid in oids:
+                cur = str(oid or "").strip()
+                seen = set()
+                while cur and cur not in seen:
+                    seen.add(cur)
+                    res.add(cur)
+                    cur = parents.get(cur, "")
+            return res
+
+        verdicts: dict[str, tuple[bool, str]] = {}
+        for u in snap_data.get("users") or []:
+            uname = str(u.get("username") or "").strip()
+            if not uname:
+                continue
+            if uname in admin_users or self._is_admin(uname):
+                verdicts[uname] = (True, "")
+                continue
+            if (uname in pf_disabled) or not bool(u.get("enabled", True)):
+                verdicts[uname] = (False, "disabled")
+                continue
+            if mode == "all":
+                verdicts[uname] = (True, "")
+                continue
+            if uname in allowed_users:
+                verdicts[uname] = (True, "")
+                continue
+            u_oids = list(u.get("bizorg_ids") or [])
+            if u.get("bizorg_id") and u["bizorg_id"] not in u_oids:
+                u_oids.append(u["bizorg_id"])
+            if bool(_ancestors_of(u_oids) & allowed_orgs):
+                verdicts[uname] = (True, "")
+            else:
+                verdicts[uname] = (False, "not_authorized")
+        return policy, verdicts
 
 
 # ---- 服务接入注册 ----

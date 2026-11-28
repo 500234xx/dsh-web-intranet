@@ -5,15 +5,15 @@ import { resolveEmployeeChar } from '../defaults.js';
 function categoryLabel(cat) {
   if (cat === 'preset') return '数字员工';
   if (cat === 'skill') return '办公技能';
-  if (cat === 'mcp') return '扩展工具';
+  if (cat === 'mcp') return '扩展工具连接器';
   return '能力';
 }
 
 function friendlyToolName(id) {
   if (id === 'platform') return '资料库检索与标准模板';
-  if (id === 'mcp-office-toolkit') return '公文校核与办公精算工具';
-  if (id === 'mcp-enterprise-utils') return '文档结构诊断与格式转换工具';
-  return String(id || '').replace(/连接器/g, '工具');
+  if (id === 'mcp-office-toolkit') return '公文校核与办公精算连接器';
+  if (id === 'mcp-enterprise-utils') return '文档结构诊断与格式转换连接器';
+  return String(id || '');
 }
 
 export function CatalogItemDrawer({ item, toggling = false, onClose, onToggle, onStartChat, onClonePreset }) {
@@ -180,7 +180,7 @@ export function CatalogItemDrawer({ item, toggling = false, onClose, onToggle, o
         {mcps.length > 0 ? (
           <div>
             <div className="q-section-title" style={{ marginBottom: 8 }}>
-              已配扩展工具
+              已配扩展工具连接器
             </div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               {mcps.map((m) => (

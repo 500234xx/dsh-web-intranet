@@ -36,7 +36,7 @@ function nowHHmm() {
 function categoryTitle(cat) {
   if (cat === 'preset') return '数字员工';
   if (cat === 'skill') return '办公技能';
-  return '扩展工具';
+  return '扩展工具连接器';
 }
 
 function textToB64(str) {
@@ -361,12 +361,12 @@ export function WorkshopEditorPage({
     map.set('platform', { value: 'platform', label: '资料库检索与标准模板' });
     for (const m of runtimeMcps || []) {
       if (m && m.id && m.id !== 'browser') {
-        map.set(m.id, { value: m.id, label: String(m.title || m.id).replace(/连接器/g, '工具') });
+        map.set(m.id, { value: m.id, label: String(m.title || m.id) });
       }
     }
     for (const c of catalogItems || []) {
       if (c && c.category === 'mcp' && c.enabled) {
-        map.set(c.item, { value: c.item, label: String(c.title || c.item).replace(/连接器/g, '工具') });
+        map.set(c.item, { value: c.item, label: String(c.title || c.item) });
       }
     }
     for (const w of workshopItems || []) {
@@ -589,7 +589,7 @@ export function WorkshopEditorPage({
       return null;
     }
     if (category === 'mcp' && !mcpUrl.trim()) {
-      setErrText('请填写扩展工具的服务接口地址');
+      setErrText('请填写扩展工具连接器的服务接口地址');
       return null;
     }
     setSaving(true);
@@ -809,7 +809,7 @@ export function WorkshopEditorPage({
                   ? '例如：运检周报审核专员'
                   : category === 'skill'
                     ? '例如：巡检缺陷核对规范'
-                    : '例如：设备台账查询工具'
+                    : '例如：会议室与值班查询连接器'
               }
             />
           </Field>
@@ -847,14 +847,14 @@ export function WorkshopEditorPage({
                 />
               </Field>
 
-              <Field label="配备扩展工具">
+              <Field label="配备扩展工具连接器">
                 <Combobox
                   multiple
                   searchable
                   value={selectedMcps}
                   onChange={setSelectedMcps}
                   options={connectorOptions}
-                  placeholder="按需勾选配套扩展工具"
+                  placeholder="按需勾选配套扩展工具连接器"
                 />
               </Field>
 
@@ -1209,9 +1209,11 @@ export function WorkshopEditorPage({
               </div>
             ) : (
               <div className="q-prose">
-                <h3 style={{ margin: '0 0 8px', fontSize: 16, fontWeight: 600 }}>业务扩展工具接入说明</h3>
+                <h3 style={{ margin: '0 0 8px', fontSize: 16, fontWeight: 600 }}>扩展工具连接器接入说明</h3>
                 <p className="q-muted">
-                  扩展工具用于让数字员工按需查询您所在部门已开通的业务服务接口。为保障网络安全，请确认以下事项：
+                  扩展工具连接器用于让数字员工按需查询您所在部门已开通的业务服务接口（可填入内置演示地址
+                  <code> http://platform:8000/mcp-demo </code>
+                  并添加认证头 <code>Authorization: Bearer demo-secret-2026</code> 点击「测试连接」验证）。为保障网络安全，请确认以下事项：
                 </p>
                 <ul className="q-muted" style={{ paddingLeft: 20 }}>
                   <li>目标服务地址须符合平台管理员配置的联网访问策略；</li>

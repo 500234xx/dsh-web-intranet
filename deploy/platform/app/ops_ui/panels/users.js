@@ -1,57 +1,44 @@
-import { api, confirmModal, currentUser, esc, fmtTime, toast } from '../core.js';
+import { api, confirmModal, currentUser, esc, flattenOrgTree, fmtTime, toast } from '../core.js';
 
-let subTab = 'list'; // 'list' | 'quotas'
+let subTab = 'list'; // 'list' | 'access' | 'quotas'
 let searchKw = '';
-let statusFilter = 'all'; // 'all' | 'running' | 'admin'
+let statusFilter = 'all'; // 'all' | 'authorized' | 'unauthorized' | 'running' | 'admin' | 'disabled'
 let selectedOrgId = ''; // '' means 全部组织
 const collapsedOrgIds = new Set();
 
 function buildOrgTree(orgs, users) {
-  const byId = new Map();
-  const childrenMap = new Map();
-  for (const o of orgs || []) {
-    if (!o || !o.bizorg_id) continue;
-    byId.set(o.bizorg_id, o);
-    const pid = o.parent_bizorg_id && orgs.some((x) => x.bizorg_id === o.parent_bizorg_id) ? o.parent_bizorg_id : '';
-    if (!childrenMap.has(pid)) childrenMap.set(pid, []);
-    childrenMap.get(pid).push(o);
-  }
+  const { byId, childrenMap, subtreeMap } = flattenOrgTree(orgs);
 
-  const subtreeMap = new Map();
-  const collectSubtree = (oid) => {
-    if (subtreeMap.has(oid)) return subtreeMap.get(oid);
-    const set = new Set([oid]);
-    for (const ch of childrenMap.get(oid) || []) {
-      for (const subId of collectSubtree(ch.bizorg_id)) set.add(subId);
-    }
-    subtreeMap.set(oid, set);
-    return set;
+  const userDirectOrgs = (u) => {
+    const s = new Set(Array.isArray(u.bizorg_ids) ? u.bizorg_ids.filter(Boolean) : []);
+    if (u.bizorg_id) s.add(u.bizorg_id);
+    if (s.size === 0 && u.company_id) s.add(u.company_id);
+    return s;
   };
-  for (const oid of byId.keys()) collectSubtree(oid);
 
+  // 严格按 bizorg_id 子树集合匹配并按 username 去重计数（绝不做组织名称字符串模糊匹配）
   const userMatchesOrg = (u, oid) => {
     if (!oid) return true;
-    const subSet = subtreeMap.get(oid) || new Set([oid]);
-    const uOrgs = new Set(Array.isArray(u.bizorg_ids) ? u.bizorg_ids : []);
-    if (u.bizorg_id) uOrgs.add(u.bizorg_id);
-    if (u.company_id) uOrgs.add(u.company_id);
-    for (const id of uOrgs) {
+    const subSet = subtreeMap.get(oid);
+    if (!subSet) return false;
+    for (const id of userDirectOrgs(u)) {
       if (subSet.has(id)) return true;
-    }
-    const node = byId.get(oid);
-    if (node && node.bizorg_name) {
-      const orgPath = `${u.company_name || ''}/${u.dept || ''}`;
-      if (orgPath.includes(node.bizorg_name)) return true;
     }
     return false;
   };
 
   const countByOrg = new Map();
   for (const oid of byId.keys()) {
-    countByOrg.set(oid, users.filter((u) => userMatchesOrg(u, oid)).length);
+    const uniqUsers = new Set();
+    for (const u of users) {
+      if (u && u.username && userMatchesOrg(u, oid)) {
+        uniqUsers.add(u.username);
+      }
+    }
+    countByOrg.set(oid, uniqUsers.size);
   }
 
-  return { byId, childrenMap, countByOrg, userMatchesOrg };
+  return { byId, childrenMap, subtreeMap, countByOrg, userMatchesOrg, userDirectOrgs };
 }
 
 export async function renderUsers(view, toolsEl, opts = {}) {
@@ -62,19 +49,61 @@ export async function renderUsers(view, toolsEl, opts = {}) {
     toolsEl.querySelector('#btn-users-refresh').onclick = () => renderUsers(view, toolsEl);
   }
 
-  const [uRes, qRes, instRes] = await Promise.all([
+  const [uRes, pRes, qRes, instRes] = await Promise.all([
     api('/admin/users'),
+    api('/admin/access-policy'),
     api('/admin/runtime-quotas'),
     api('/admin/instances'),
   ]);
   const users = (uRes.data && uRes.data.users) || [];
   const orgs = (uRes.data && uRes.data.orgs) || [];
+  const savedPolicy = (pRes.data && pRes.data.policy) || (uRes.data && uRes.data.access_policy) || {
+    mode: 'all',
+    org_ids: [],
+    usernames: [],
+  };
   const quotas = (qRes.data && qRes.data.quotas) || {};
   const syncMeta = (uRes.data && uRes.data.idp_sync) || {};
   const instMap = new Map(((instRes.data && instRes.data.instances) || []).map((it) => [it.username, it]));
 
-  const { byId, childrenMap, countByOrg, userMatchesOrg } = buildOrgTree(orgs, users);
+  const { byId, childrenMap, subtreeMap, countByOrg, userMatchesOrg, userDirectOrgs } = buildOrgTree(orgs, users);
   if (selectedOrgId && !byId.has(selectedOrgId)) selectedOrgId = '';
+
+  // 平台准入范围草稿状态（支持实时预览授权人数，点击「保存准入策略」正式落库生效）
+  let draftMode = savedPolicy.mode === 'scoped' ? 'scoped' : 'all';
+  let draftOrgIds = new Set(Array.isArray(savedPolicy.org_ids) ? savedPolicy.org_ids : []);
+  let draftUsernames = new Set(Array.isArray(savedPolicy.usernames) ? savedPolicy.usernames : []);
+  let accessOrgKw = '';
+  let whitelistSearchKw = '';
+
+  const computeDraftAllowed = (u) => {
+    const isAdm = (u.roles || []).includes('platform-admin');
+    if (isAdm) return true;
+    if (u.enabled === false) return false;
+    if (draftMode === 'all') return true;
+    if (draftUsernames.has(u.username)) return true;
+    for (const checkedOid of draftOrgIds) {
+      const sub = subtreeMap.get(checkedOid);
+      if (!sub) continue;
+      for (const uidOrg of userDirectOrgs(u)) {
+        if (sub.has(uidOrg)) return true;
+      }
+    }
+    return false;
+  };
+
+  const countDraftAuthorized = () => users.filter((u) => computeDraftAllowed(u)).length;
+
+  const isDraftDirty = () => {
+    if (draftMode !== (savedPolicy.mode || 'all')) return true;
+    const origOrgs = new Set(savedPolicy.org_ids || []);
+    if (origOrgs.size !== draftOrgIds.size) return true;
+    for (const id of draftOrgIds) if (!origOrgs.has(id)) return true;
+    const origUsers = new Set(savedPolicy.usernames || []);
+    if (origUsers.size !== draftUsernames.size) return true;
+    for (const un of draftUsernames) if (!origUsers.has(un)) return true;
+    return false;
+  };
 
   const renderTreeRows = (parentId = '', depth = 0) => {
     const list = childrenMap.get(parentId) || [];
@@ -106,6 +135,9 @@ export async function renderUsers(view, toolsEl, opts = {}) {
     const kw = searchKw.trim().toLowerCase();
     const filtered = users.filter((u) => {
       if (selectedOrgId && !userMatchesOrg(u, selectedOrgId)) return false;
+      const pfAllowed = u.platform_allowed !== false;
+      if (statusFilter === 'authorized' && (!u.enabled || !pfAllowed)) return false;
+      if (statusFilter === 'unauthorized' && (!u.enabled || pfAllowed)) return false;
       if (statusFilter === 'running' && !u.running) return false;
       if (statusFilter === 'admin' && !(u.roles || []).includes('platform-admin')) return false;
       if (statusFilter === 'disabled' && u.enabled !== false) return false;
@@ -121,6 +153,8 @@ export async function renderUsers(view, toolsEl, opts = {}) {
       .map((u) => {
         const isAdm = (u.roles || []).includes('platform-admin');
         const isSelfAdm = isAdm && currentUser.username && u.username === currentUser.username;
+        const pfAllowed = isAdm || u.platform_allowed !== false;
+        const inWhitelist = Boolean(u.in_access_whitelist) && savedPolicy.mode === 'scoped';
         const display = u.real_name || u.username;
         const deptText = [u.company_name, u.dept].filter(Boolean).join(' · ') || '未分配部门';
         const postText = [u.position, u.duty].filter(Boolean).join(' / ');
@@ -129,10 +163,27 @@ export async function renderUsers(view, toolsEl, opts = {}) {
           u.running && inst.mem_mb != null
             ? `${inst.mem_mb} MB${inst.cpu_pct != null ? ` · CPU ${inst.cpu_pct}%` : ''}`
             : '';
+
+        let statusTone = 'idle';
+        let statusText = '休眠待唤醒';
+        if (!u.enabled) {
+          statusTone = 'danger';
+          statusText = '账号已停用';
+        } else if (!pfAllowed) {
+          statusTone = 'idle';
+          statusText = '未开通准入';
+        } else if (u.running) {
+          statusTone = 'ok';
+          statusText = '运行中';
+        }
+
         return `
           <tr class="q-row">
             <td class="q-nowrap" title="${esc(`${display} (${u.username})`)}">
-              <div style="font-weight:500;">${esc(display)}</div>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <span style="font-weight:500;">${esc(display)}</span>
+                ${inWhitelist ? '<span class="q-tag">特批白名单</span>' : ''}
+              </div>
               <div class="q-subtle">${esc(u.username)}</div>
             </td>
             <td>
@@ -143,20 +194,22 @@ export async function renderUsers(view, toolsEl, opts = {}) {
               ${isAdm ? '<span class="q-tag">平台管理员</span>' : '<span class="q-subtle">普通成员</span>'}
             </td>
             <td>
-              <span class="q-status" data-tone="${!u.enabled ? 'danger' : u.running ? 'ok' : 'idle'}">
+              <span class="q-status" data-tone="${statusTone}">
                 <i class="q-status__dot"></i>
-                <span>${!u.enabled ? '账号已停用' : u.running ? '运行中' : '休眠待唤醒'}</span>
+                <span>${statusText}</span>
               </span>
               ${resHint ? `<div class="q-subtle">${esc(resHint)}</div>` : u.last_activity ? `<div class="q-subtle">${esc(fmtTime(u.last_activity))}</div>` : ''}
             </td>
             <td class="q-col-actions">
               <div style="display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
                 ${
-                  u.running
-                    ? `<button type="button" class="q-btn q-btn--danger q-btn--sm" data-stop-inst="${esc(u.username)}">停止实例</button>`
-                    : u.enabled
-                      ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-start-inst="${esc(u.username)}">启动实例</button>`
-                      : ''
+                  u.enabled && !pfAllowed
+                    ? `<button type="button" class="q-btn q-btn--primary q-btn--sm" data-quick-whitelist="${esc(u.username)}" data-realname="${esc(display)}">加入白名单</button>`
+                    : u.running
+                      ? `<button type="button" class="q-btn q-btn--danger q-btn--sm" data-stop-inst="${esc(u.username)}">停止实例</button>`
+                      : u.enabled
+                        ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-start-inst="${esc(u.username)}">启动实例</button>`
+                        : ''
                 }
                 ${
                   isSelfAdm
@@ -179,6 +232,31 @@ export async function renderUsers(view, toolsEl, opts = {}) {
   };
 
   const bindRowActions = (scopeEl) => {
+    scopeEl.querySelectorAll('[data-quick-whitelist]').forEach((btn) => {
+      btn.onclick = async () => {
+        const uname = btn.getAttribute('data-quick-whitelist');
+        const rname = btn.getAttribute('data-realname') || uname;
+        if (!uname) return;
+        btn.disabled = true;
+        const nextUsers = Array.from(new Set([...(savedPolicy.usernames || []), uname]));
+        const r = await api('/admin/access-policy', {
+          method: 'PUT',
+          body: {
+            mode: savedPolicy.mode || 'scoped',
+            org_ids: savedPolicy.org_ids || [],
+            usernames: nextUsers,
+          },
+        });
+        btn.disabled = false;
+        if (r.ok) {
+          toast(`已将「${rname} (${uname})」加入平台个人准入白名单，现在即可登录`);
+          void renderUsers(view, toolsEl);
+        } else {
+          toast(r.error || '加入白名单失败', 'danger');
+        }
+      };
+    });
+
     scopeEl.querySelectorAll('[data-toggle-admin]').forEach((btn) => {
       btn.onclick = async () => {
         const uname = btn.getAttribute('data-toggle-admin');
@@ -187,7 +265,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
           title: curAdmin ? `取消「${uname}」的管理员权限？` : `授予「${uname}」平台管理员权限？`,
           body: curAdmin
             ? '取消后该账号将立即无法进入运营管理台。'
-            : '授予后该账号可进入运营管理台管理组织、能力、模板与安全策略。',
+            : '授予后该账号可进入运营管理台管理组织、准入范围、能力、模板与安全策略。',
           confirmText: curAdmin ? '确认取消' : '确认授予',
           tone: curAdmin ? 'danger' : 'primary',
         });
@@ -257,7 +335,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
         const ok = await confirmModal({
           title: nextEnabled ? `恢复启用账号「${uname}」？` : `立即停用账号「${uname}」？`,
           body: nextEnabled
-            ? '恢复后该成员可正常通过统一认证登录并启动个人工作台。'
+            ? '恢复后该成员在满足平台准入范围时可正常通过统一认证登录。'
             : '停用后该账号当前在线会话与工作台容器将立即熔断下线，且禁止再次单点登录（历史会话与资料库数据完整保留）。',
           confirmText: nextEnabled ? '确认恢复' : '确认停用',
           tone: nextEnabled ? 'primary' : 'danger',
@@ -270,7 +348,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
         });
         btn.disabled = false;
         if (r.ok) {
-          toast(nextEnabled ? `已恢复账号 ${uname} 的登录权限` : `已停用账号 ${uname} 并熔断在线会话`);
+          toast(nextEnabled ? `已恢复账号 ${uname} 的启用状态` : `已停用账号 ${uname} 并熔断在线会话`);
           void renderUsers(view, toolsEl);
         } else {
           toast(r.error || '更新账号状态失败', 'danger');
@@ -279,8 +357,100 @@ export async function renderUsers(view, toolsEl, opts = {}) {
     });
   };
 
+  const buildAccessOrgTreeHtml = () => {
+    const { rows } = flattenOrgTree(orgs, accessOrgKw);
+    if (!rows.length) {
+      return `<div class="q-subtle" style="padding:18px;text-align:center;">未匹配到对应的单位、部门或班组</div>`;
+    }
+    return rows
+      .map(({ org, depth, ancestorIds }) => {
+        const oid = org.bizorg_id;
+        const checked = draftOrgIds.has(oid);
+        const coveredByParent = !checked && ancestorIds.some((aid) => draftOrgIds.has(aid));
+        const cnt = countByOrg.get(oid) ?? 0;
+        return `
+          <label class="ops-org-item" style="padding-left:${12 + depth * 18}px;justify-content:space-between;">
+            <span style="display:flex;align-items:center;gap:8px;min-width:0;">
+              <input type="checkbox" data-acc-org="${esc(oid)}" ${checked ? 'checked' : ''} />
+              <span style="font-weight:${depth <= 1 ? '600' : '400'};" class="q-nowrap">${esc(org.bizorg_name)}</span>
+              ${coveredByParent ? '<span class="q-subtle q-nowrap">（已随上级覆盖）</span>' : ''}
+            </span>
+            <span class="ops-tree-count">${cnt} 人</span>
+          </label>
+        `;
+      })
+      .join('');
+  };
+
+  const buildWhitelistCandidatesHtml = () => {
+    const kw = whitelistSearchKw.trim().toLowerCase();
+    const candidates = users
+      .filter((u) => {
+        if (draftUsernames.has(u.username)) return false;
+        if (!kw) return false;
+        return `${u.real_name || ''} ${u.username || ''} ${u.company_name || ''} ${u.dept || ''}`
+          .toLowerCase()
+          .includes(kw);
+      })
+      .slice(0, 8);
+    if (!kw) {
+      return `<div class="q-subtle" style="font-size:12px;">输入跨单位成员姓名、登录账号或单位名称即可搜索并一键加入特批白名单（如 张外 / waibuce）。</div>`;
+    }
+    if (!candidates.length) {
+      return `<div class="q-subtle" style="font-size:12px;">未在通讯录中找到匹配的未添加成员</div>`;
+    }
+    return `
+      <div class="ops-org-list" style="max-height:176px;">
+        ${candidates
+          .map((u) => {
+            const deptLabel = [u.company_name, u.dept].filter(Boolean).join(' · ') || '未分配部门';
+            return `
+              <div class="ops-org-item" style="justify-content:space-between;cursor:default;">
+                <div style="min-width:0;">
+                  <div style="font-weight:500;">${esc(u.real_name || u.username)} <span class="q-subtle">(${esc(u.username)})</span></div>
+                  <div class="q-subtle q-nowrap">${esc(deptLabel)}</div>
+                </div>
+                <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-add-wl-user="${esc(u.username)}">添加</button>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+    `;
+  };
+
+  const buildWhitelistMembersHtml = () => {
+    const userByLogin = new Map(users.map((u) => [u.username, u]));
+    const list = Array.from(draftUsernames);
+    if (!list.length) {
+      return `<div class="q-subtle" style="padding:20px;text-align:center;border:1px solid var(--q-line);border-radius:var(--q-r-md);background:var(--q-surface-1);">当前暂未配置跨单位特批个人白名单账号</div>`;
+    }
+    return `
+      <div class="ops-org-list" style="max-height:240px;">
+        ${list
+          .map((uname) => {
+            const u = userByLogin.get(uname) || { username: uname, real_name: uname };
+            const deptLabel = [u.company_name, u.dept].filter(Boolean).join(' · ') || '跨单位 / 外部特批账号';
+            return `
+              <div class="ops-org-item" style="justify-content:space-between;cursor:default;">
+                <div style="min-width:0;">
+                  <div style="font-weight:500;">${esc(u.real_name || uname)} <span class="q-subtle">(${esc(uname)})</span></div>
+                  <div class="q-subtle q-nowrap">${esc(deptLabel)}</div>
+                </div>
+                <button type="button" class="q-btn q-btn--danger q-btn--sm" data-rm-wl-user="${esc(uname)}">移除</button>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+    `;
+  };
+
   const paint = () => {
     const selectedOrgName = selectedOrgId ? byId.get(selectedOrgId)?.bizorg_name || '所选组织' : '全部组织';
+    const curSavedAuthCount = users.filter((u) => u.platform_allowed !== false).length;
+    const liveAuthCount = countDraftAuthorized();
+    const dirtyPolicy = isDraftDirty();
 
     view.innerHTML = `
       ${
@@ -290,11 +460,15 @@ export async function renderUsers(view, toolsEl, opts = {}) {
       }
       <div class="q-tabs" role="tablist">
         <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'list'}" data-utab="list">
-          <span>组织架构与成员</span>
+          <span>成员与实例</span>
           <span class="q-count">${users.length}</span>
         </button>
+        <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'access'}" data-utab="access">
+          <span>平台准入范围</span>
+          <span class="q-count">${curSavedAuthCount}/${users.length}</span>
+        </button>
         <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'quotas'}" data-utab="quotas">
-          <span>实例资源与回收配额</span>
+          <span>运行配额</span>
         </button>
       </div>
 
@@ -303,7 +477,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
           ? `
         <div class="ops-split-layout">
           <aside class="ops-tree-panel" aria-label="四级组织架构树">
-            <div class="ops-tree-head">组织架构（四级联动筛选）</div>
+            <div class="ops-tree-head">组织架构 · 含下属及兼职（自动去重）</div>
             <div class="ops-tree-row" data-org-node="" data-selected="${selectedOrgId === '' ? 'true' : 'false'}" style="padding-left:10px;">
               <span class="ops-tree-toggle" aria-hidden="true"></span>
               <span class="ops-tree-label">全部组织</span>
@@ -322,11 +496,13 @@ export async function renderUsers(view, toolsEl, opts = {}) {
                 <span style="font-weight:600;font-size:14px;margin-right:4px;">${esc(selectedOrgName)}</span>
                 <div class="q-seg" role="group">
                   <button type="button" class="q-seg__item" aria-pressed="${statusFilter === 'all'}" data-ufilter="all">全部</button>
+                  <button type="button" class="q-seg__item" aria-pressed="${statusFilter === 'authorized'}" data-ufilter="authorized">已准入</button>
+                  <button type="button" class="q-seg__item" aria-pressed="${statusFilter === 'unauthorized'}" data-ufilter="unauthorized">未开通</button>
                   <button type="button" class="q-seg__item" aria-pressed="${statusFilter === 'running'}" data-ufilter="running">运行中</button>
                   <button type="button" class="q-seg__item" aria-pressed="${statusFilter === 'admin'}" data-ufilter="admin">管理员</button>
                   <button type="button" class="q-seg__item" aria-pressed="${statusFilter === 'disabled'}" data-ufilter="disabled">已停用</button>
                 </div>
-                <input type="search" class="q-input" id="users-search-inp" value="${esc(searchKw)}" placeholder="搜索姓名、账号、部门或岗位…" style="width:240px;" />
+                <input type="search" class="q-input" id="users-search-inp" value="${esc(searchKw)}" placeholder="搜索姓名、账号、部门或岗位…" style="width:220px;" />
               </div>
               <span class="q-subtle">统一认证同步：${esc(syncMeta.last ? fmtTime(syncMeta.last) : '实时就绪')}</span>
             </div>
@@ -339,7 +515,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
                     <th>部门与岗位</th>
                     <th style="width:116px;">角色</th>
                     <th style="width:152px;">工作台状态</th>
-                    <th class="q-col-actions" style="width:276px;">操作</th>
+                    <th class="q-col-actions" style="width:288px;">操作</th>
                   </tr>
                 </thead>
                 <tbody id="users-tbody">${buildFilteredRowsHtml()}</tbody>
@@ -348,7 +524,95 @@ export async function renderUsers(view, toolsEl, opts = {}) {
           </div>
         </div>
       `
-          : `
+          : subTab === 'access'
+            ? `
+        <section class="ops-section">
+          <div class="ops-card ops-card--subtle" style="padding:16px 20px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;">
+              <div style="display:flex;flex-direction:column;gap:4px;">
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                  <span style="font-size:15px;font-weight:600;" id="access-live-counter">
+                    当前已授权可登录人数：${liveAuthCount} / ISC 同步总人数：${users.length}
+                  </span>
+                  <span class="q-tag" id="access-mode-badge">
+                    ${draftMode === 'scoped' ? '按授权部门与人员准入' : '全员开放'}
+                  </span>
+                  ${dirtyPolicy ? '<span class="q-status" data-tone="warn" id="access-dirty-flag"><i class="q-status__dot"></i><span>有未保存的变更</span></span>' : ''}
+                </div>
+                <div class="q-subtle">
+                  未纳入准入范围的统一认证账号登录时将友好提示「暂未开通平台使用权限」，不分配实例容器；缩窄范围保存时将自动停止被移出人员的在线实例。平台管理员始终保底放行。
+                </div>
+              </div>
+              <button type="button" class="q-btn q-btn--primary q-btn--md" id="btn-save-access-policy">保存准入策略</button>
+            </div>
+          </div>
+
+          <div class="ops-mode-grid">
+            <button type="button" class="ops-mode-card" aria-pressed="${draftMode === 'scoped'}" data-access-mode="scoped">
+              <div class="ops-mode-card__head">
+                <span class="ops-mode-card__title">按授权部门与人员准入（推荐）</span>
+                <span class="q-status" data-tone="${draftMode === 'scoped' ? 'ok' : 'idle'}">
+                  <i class="q-status__dot"></i>
+                  <span>${draftMode === 'scoped' ? '当前选中' : '点击切换'}</span>
+                </span>
+              </div>
+              <div class="ops-mode-card__desc">
+                仅向下方勾选单位/部门（自动向下覆盖全部下属处室与班组）的员工及右侧「跨单位特批个人白名单」开放平台登录权限。
+              </div>
+            </button>
+
+            <button type="button" class="ops-mode-card" aria-pressed="${draftMode === 'all'}" data-access-mode="all">
+              <div class="ops-mode-card__head">
+                <span class="ops-mode-card__title">全员开放</span>
+                <span class="q-status" data-tone="${draftMode === 'all' ? 'ok' : 'idle'}">
+                  <i class="q-status__dot"></i>
+                  <span>${draftMode === 'all' ? '当前选中' : '点击切换'}</span>
+                </span>
+              </div>
+              <div class="ops-mode-card__desc">
+                向 ISC 统一认证名录同步的全部在职员工开放平台使用权限（已被管理员停用的熔断账号除外）。
+              </div>
+            </button>
+          </div>
+
+          ${
+            draftMode === 'scoped'
+              ? `
+            <div class="ops-card-pair" style="align-items:start;">
+              <div class="ops-card">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                  <span style="font-weight:600;font-size:14.5px;">授权部门组织树（已勾选 <span id="acc-org-checked-cnt">${draftOrgIds.size}</span> 个节点）</span>
+                  <span class="q-subtle">勾选父级单位自动覆盖全部下属部门与班组</span>
+                </div>
+                <input type="search" class="q-input q-input--sm" id="acc-org-search" value="${esc(accessOrgKw)}" placeholder="搜索单位、部门或班组名称…" />
+                <div class="ops-org-list" style="max-height:360px;" id="acc-org-tree-box">${buildAccessOrgTreeHtml()}</div>
+              </div>
+
+              <div class="ops-card">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                  <span style="font-weight:600;font-size:14.5px;">跨单位特批个人白名单（已加 <span id="acc-wl-cnt">${draftUsernames.size}</span> 人）</span>
+                  <span class="q-subtle">适用于外部兄弟单位联合测试或专项协作人员</span>
+                </div>
+                <div class="q-field">
+                  <input type="search" class="q-input q-input--sm" id="acc-wl-search" value="${esc(whitelistSearchKw)}" placeholder="从全量 ISC 通讯录搜索姓名、账号或单位添加…" />
+                  <div id="acc-wl-candidates" style="margin-top:6px;">${buildWhitelistCandidatesHtml()}</div>
+                </div>
+                <div class="q-field">
+                  <label class="q-field__label">已加入个人准入白名单的账号</label>
+                  <div id="acc-wl-list">${buildWhitelistMembersHtml()}</div>
+                </div>
+              </div>
+            </div>
+          `
+              : `
+            <div class="q-notice">
+              当前处于「全员开放」模式，ISC 通讯录内的全部在用员工均可登录平台。如需按单位或部门精准控制试点开放范围，请点击上方「按授权部门与人员准入（推荐）」。
+            </div>
+          `
+          }
+        </section>
+      `
+            : `
         <form id="quotas-form" class="ops-card" style="max-width:780px;">
           <div class="q-section-title">单成员工作台资源配额与闲置回收策略（对新启动或重启的工作台立即生效）</div>
           <div class="ops-form-grid">
@@ -430,6 +694,121 @@ export async function renderUsers(view, toolsEl, opts = {}) {
       });
     }
     if (tbody) bindRowActions(tbody);
+
+    // ---- 平台准入范围交互绑定 ----
+    const refreshAccessStatsInDom = () => {
+      const counterEl = view.querySelector('#access-live-counter');
+      if (counterEl) {
+        counterEl.textContent = `当前已授权可登录人数：${countDraftAuthorized()} / ISC 同步总人数：${users.length}`;
+      }
+      const orgCntEl = view.querySelector('#acc-org-checked-cnt');
+      if (orgCntEl) orgCntEl.textContent = String(draftOrgIds.size);
+      const wlCntEl = view.querySelector('#acc-wl-cnt');
+      if (wlCntEl) wlCntEl.textContent = String(draftUsernames.size);
+    };
+
+    const bindAccessOrgCheckboxes = () => {
+      const box = view.querySelector('#acc-org-tree-box');
+      if (!box) return;
+      box.querySelectorAll('[data-acc-org]').forEach((cb) => {
+        cb.onchange = () => {
+          const oid = cb.getAttribute('data-acc-org');
+          if (cb.checked) draftOrgIds.add(oid);
+          else draftOrgIds.delete(oid);
+          box.innerHTML = buildAccessOrgTreeHtml();
+          bindAccessOrgCheckboxes();
+          refreshAccessStatsInDom();
+        };
+      });
+    };
+
+    const bindWhitelistButtons = () => {
+      view.querySelectorAll('[data-add-wl-user]').forEach((btn) => {
+        btn.onclick = () => {
+          const uname = btn.getAttribute('data-add-wl-user');
+          if (!uname) return;
+          draftUsernames.add(uname);
+          const candBox = view.querySelector('#acc-wl-candidates');
+          const listBox = view.querySelector('#acc-wl-list');
+          if (candBox) candBox.innerHTML = buildWhitelistCandidatesHtml();
+          if (listBox) listBox.innerHTML = buildWhitelistMembersHtml();
+          bindWhitelistButtons();
+          refreshAccessStatsInDom();
+        };
+      });
+      view.querySelectorAll('[data-rm-wl-user]').forEach((btn) => {
+        btn.onclick = () => {
+          const uname = btn.getAttribute('data-rm-wl-user');
+          if (!uname) return;
+          draftUsernames.delete(uname);
+          const candBox = view.querySelector('#acc-wl-candidates');
+          const listBox = view.querySelector('#acc-wl-list');
+          if (candBox) candBox.innerHTML = buildWhitelistCandidatesHtml();
+          if (listBox) listBox.innerHTML = buildWhitelistMembersHtml();
+          bindWhitelistButtons();
+          refreshAccessStatsInDom();
+        };
+      });
+    };
+
+    view.querySelectorAll('[data-access-mode]').forEach((card) => {
+      card.onclick = () => {
+        const m = card.getAttribute('data-access-mode');
+        if (m && m !== draftMode) {
+          draftMode = m;
+          paint();
+        }
+      };
+    });
+
+    bindAccessOrgCheckboxes();
+    bindWhitelistButtons();
+
+    view.querySelector('#acc-org-search')?.addEventListener('input', (e) => {
+      accessOrgKw = e.target.value;
+      const box = view.querySelector('#acc-org-tree-box');
+      if (box) {
+        box.innerHTML = buildAccessOrgTreeHtml();
+        bindAccessOrgCheckboxes();
+      }
+    });
+
+    view.querySelector('#acc-wl-search')?.addEventListener('input', (e) => {
+      whitelistSearchKw = e.target.value;
+      const candBox = view.querySelector('#acc-wl-candidates');
+      if (candBox) {
+        candBox.innerHTML = buildWhitelistCandidatesHtml();
+        bindWhitelistButtons();
+      }
+    });
+
+    view.querySelector('#btn-save-access-policy')?.addEventListener('click', async (ev) => {
+      const saveBtn = ev.currentTarget;
+      saveBtn.disabled = true;
+      saveBtn.textContent = '保存中…';
+      const r = await api('/admin/access-policy', {
+        method: 'PUT',
+        body: {
+          mode: draftMode,
+          org_ids: Array.from(draftOrgIds),
+          usernames: Array.from(draftUsernames),
+        },
+      });
+      saveBtn.disabled = false;
+      saveBtn.textContent = '保存准入策略';
+      if (r.ok) {
+        const stopped = Array.isArray(r.data.stopped) ? r.data.stopped : [];
+        const authCnt = r.data.stats ? r.data.stats.authorized_count : countDraftAuthorized();
+        toast(
+          stopped.length > 0
+            ? `平台准入策略已生效（当前已授权 ${authCnt} 人，已自动回收 ${stopped.length} 个移出范围的在线实例）`
+            : `平台准入策略已生效（当前已授权可登录 ${authCnt} 人）`,
+        );
+        void renderUsers(view, toolsEl, { tab: 'access' });
+      } else {
+        toast(r.error || '保存平台准入策略失败', 'danger');
+      }
+    });
 
     view.querySelector('#quotas-form')?.addEventListener('submit', async (ev) => {
       ev.preventDefault();

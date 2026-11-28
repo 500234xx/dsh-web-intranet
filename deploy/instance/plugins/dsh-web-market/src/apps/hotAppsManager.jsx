@@ -1,0 +1,500 @@
+import * as ReactModule from 'react';
+import * as ReactDOMModule from 'react-dom';
+import * as JsxRuntimeModule from 'react/jsx-runtime';
+import * as PrimitivesModule from '@deepseek-ai/dsh-client-ui-primitives';
+import * as SlotsModule from '@deepseek-ai/dsh-client-ui-slots';
+import * as UiKitModule from '@dsh-web/ui';
+import { Icon } from '@dsh-web/ui';
+import { runtimeBus } from '../runtimeBus.js';
+
+const BUILTIN_PANEL_IDS = new Set([
+  'library',
+  'dsh-web-library',
+  'dsh-web-market',
+  'dsh-web-nav',
+  'dsh-web-browser-sidebar',
+  'dsh-web-entry-menu',
+  'dsh-web-default-model',
+  'dsh-web-sample',
+]);
+
+function normalizeAppRecord(raw) {
+  if (!raw || typeof raw !== 'object' || !raw.item) return null;
+  const spec = raw.spec && typeof raw.spec === 'object' ? raw.spec : {};
+  const managedService =
+    raw.managedService ||
+    raw.managed_service ||
+    spec.managedService ||
+    spec.managed_service ||
+    '';
+  const managedGatewayPrefix =
+    raw.managedGatewayPrefix ||
+    raw.managed_gateway_prefix ||
+    spec.managedGatewayPrefix ||
+    spec.managed_gateway_prefix ||
+    (managedService ? `/services/platform/apps/${managedService}` : '');
+  return {
+    item: String(raw.item),
+    title: String(raw.title || spec.title || raw.item),
+    description: String(raw.description || ''),
+    version: String(raw.version || spec.version || ''),
+    managedService: String(managedService),
+    managedGatewayPrefix: String(managedGatewayPrefix),
+  };
+}
+
+function createBundleRequire(item) {
+  return (modId) => {
+    if (modId === 'react') return ReactModule.default || ReactModule;
+    if (modId === 'react-dom') return ReactDOMModule.default || ReactDOMModule;
+    if (modId === 'react/jsx-runtime' || modId === 'react/jsx-dev-runtime') {
+      return JsxRuntimeModule;
+    }
+    if (modId === '@deepseek-ai/dsh-client-ui-primitives') return PrimitivesModule;
+    if (modId === '@deepseek-ai/dsh-client-ui-slots') return SlotsModule;
+    if (modId === '@dsh-web/ui') return UiKitModule;
+    throw new Error(`Unsupported dynamic app dependency "${modId}" in ${item}`);
+  };
+}
+
+function evaluateClientBundle(item, code) {
+  let captured = null;
+  const shimWindow = new Proxy(typeof window !== 'undefined' ? window : globalThis, {
+    get(target, prop) {
+      if (prop === '__ModuleLoader__') {
+        return {
+          load(spec) {
+            captured = spec;
+          },
+        };
+      }
+      const val = target[prop];
+      return typeof val === 'function' ? val.bind(target) : val;
+    },
+  });
+
+  // eslint-disable-next-line no-new-func
+  const runner = new Function('window', 'globalThis', 'self', code);
+  runner(shimWindow, shimWindow, shimWindow);
+
+  if (!captured || typeof captured.factory !== 'function') {
+    throw new Error(`Dynamic app bundle ${item} did not register via __ModuleLoader__.load`);
+  }
+  const modExports = captured.factory(createBundleRequire(item));
+  if (!modExports || typeof modExports.apply !== 'function') {
+    throw new Error(`Dynamic app bundle ${item} missing apply(ctx)`);
+  }
+  return modExports;
+}
+
+function createScopedDynamicCtx(ctx, record) {
+  const disposers = [];
+  const panelIds = new Set([record.item]);
+
+  const registerSlotTracked = (options, Component) => {
+    if (options && (options.id || options.key)) {
+      panelIds.add(String(options.id || options.key));
+    }
+    const dispose = ctx.slots.register(options, Component);
+    if (typeof dispose === 'function') disposers.push(dispose);
+    return dispose;
+  };
+
+  const scopedSlots = Object.create(ctx.slots);
+  scopedSlots.register = registerSlotTracked;
+  scopedSlots.inject = (slotName, callback) => {
+    const dispose = ctx.slots.inject(slotName, () => {
+      const inner = callback();
+      if (typeof inner === 'function') {
+        disposers.push(inner);
+      } else if (inner && typeof inner[Symbol.iterator] === 'function') {
+        const collected = [...inner];
+        for (const fn of collected) {
+          if (typeof fn === 'function') disposers.push(fn);
+        }
+        return collected;
+      }
+      return inner;
+    });
+    if (typeof dispose === 'function') disposers.push(dispose);
+    return dispose;
+  };
+
+  const scopedLocale = Object.create(ctx.locale);
+  scopedLocale.register = (ns, localeOrDicts, singleDict) => {
+    try {
+      const dispose =
+        singleDict !== undefined
+          ? ctx.locale.register(ns, localeOrDicts, singleDict)
+          : ctx.locale.register(ns, localeOrDicts);
+      if (typeof dispose === 'function') disposers.push(dispose);
+      return dispose;
+    } catch {
+      // 若同名命名空间已存在（例如同页面重复热重载），安全合并字典键值而不抛异常
+      try {
+        const nsMap = ctx.locale && ctx.locale.dicts && ctx.locale.dicts.get(ns);
+        if (nsMap) {
+          const pairs =
+            typeof localeOrDicts === 'string'
+              ? [[localeOrDicts, singleDict || {}]]
+              : Object.entries(localeOrDicts || {});
+          for (const [lang, entries] of pairs) {
+            const target = nsMap.get(String(lang).toLowerCase());
+            if (target && entries && typeof entries === 'object') {
+              Object.assign(target, entries);
+            }
+          }
+        }
+      } catch {
+        // ignore
+      }
+      return () => {};
+    }
+  };
+
+  const scopedCtx = Object.create(ctx);
+  Object.defineProperty(scopedCtx, 'slots', { value: scopedSlots, enumerable: true });
+  Object.defineProperty(scopedCtx, 'locale', { value: scopedLocale, enumerable: true });
+  scopedCtx.effect = (fn) => {
+    try {
+      const cleanup = fn();
+      if (typeof cleanup === 'function') disposers.push(cleanup);
+    } catch {
+      // ignore effect error inside dynamic app
+    }
+  };
+
+  const disposeAll = () => {
+    for (let i = disposers.length - 1; i >= 0; i -= 1) {
+      try {
+        disposers[i]();
+      } catch {
+        // ignore
+      }
+    }
+    disposers.length = 0;
+  };
+
+  return { scopedCtx, panelIds, disposeAll };
+}
+
+function mountGatewayIframeFallback(ctx, appMeta) {
+  const { scopedCtx, panelIds, disposeAll } = createScopedDynamicCtx(ctx, appMeta);
+  const ns = `dyn-app-${appMeta.item}`;
+  const panelId = appMeta.item;
+  const gatewayHref = `${appMeta.managedGatewayPrefix.replace(/\/$/, '')}/`;
+
+  scopedCtx.locale.register(ns, {
+    zh: { panel: appMeta.title },
+    en: { panel: appMeta.title },
+  });
+  const t = scopedCtx.locale.bind(ns);
+
+  function FallbackIcon() {
+    return (
+      <span style={{ display: 'inline-flex' }}>
+        <Icon name="layers" size={16} />
+      </span>
+    );
+  }
+
+  function FallbackPanel() {
+    return (
+      <div className="q-app-iframe-panel" data-testid={`dynamic-app-panel-${panelId}`}>
+        <iframe
+          title={appMeta.title}
+          src={gatewayHref}
+          className="q-app-iframe-panel__frame"
+        />
+      </div>
+    );
+  }
+
+  scopedCtx.slots.register({ name: 'main', key: panelId, locale: ns }, FallbackPanel);
+  scopedCtx.slots.inject('sidebar.panellist', () =>
+    scopedCtx.slots.register(
+      {
+        name: 'sidebar.panellist',
+        id: panelId,
+        order: 88,
+        locale: ns,
+        label: () => t('panel'),
+      },
+      FallbackIcon,
+    ),
+  );
+
+  return { panelIds, dispose: disposeAll, version: appMeta.version };
+}
+
+async function fetchAppClientCode(item) {
+  const r = await fetch(`api/dsh-web-market/app-client?item=${encodeURIComponent(item)}`, {
+    credentials: 'same-origin',
+  });
+  if (!r.ok) return null;
+  const ctype = String(r.headers.get('content-type') || '').toLowerCase();
+  if (ctype.includes('application/json')) {
+    const data = await r.json();
+    if (data && data.ok !== false && typeof data.code === 'string' && data.code.trim()) {
+      return data.code;
+    }
+    return null;
+  }
+  const text = await r.text();
+  return text && text.trim() ? text : null;
+}
+
+function readSlotPanelEntries(ctx) {
+  try {
+    if (ctx.slots && typeof ctx.slots.entriesOfSlot === 'function') {
+      return ctx.slots.entriesOfSlot('sidebar.panellist') || [];
+    }
+    if (ctx.slots && typeof ctx.slots.entries === 'function') {
+      return ctx.slots.entries('sidebar.panellist') || [];
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+function closePanelIfActive(ctx, panelIds) {
+  try {
+    const activeId =
+      ctx.layout &&
+      ctx.layout.panelInfo &&
+      typeof ctx.layout.panelInfo.getSnapshot === 'function'
+        ? ctx.layout.panelInfo.getSnapshot().activePanelId
+        : null;
+    if (activeId && panelIds.has(activeId) && typeof ctx.layout.selectPanel === 'function') {
+      ctx.layout.selectPanel(null);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function syncSidebarDataPanelAttributes(ctx, revokedStaticIds) {
+  if (typeof document === 'undefined') return;
+  const entries = readSlotPanelEntries(ctx);
+  const labelToId = new Map();
+  for (const ent of entries) {
+    const opts = (ent && ent.options) || {};
+    const pid = opts.id ? String(opts.id) : '';
+    if (!pid) continue;
+    const label = String(
+      (SlotsModule && SlotsModule.resolveSlotLabel
+        ? SlotsModule.resolveSlotLabel(opts.label)
+        : typeof opts.label === 'function'
+          ? opts.label()
+          : opts.label) || pid,
+    );
+    labelToId.set(label, pid);
+  }
+
+  document.querySelectorAll('aside button[aria-label], nav button[aria-label]').forEach((btn) => {
+    const aria = btn.getAttribute('aria-label') || '';
+    const pid = labelToId.get(aria);
+    if (!pid) return;
+    const rowWrap = btn.parentElement;
+    if (rowWrap && rowWrap.tagName === 'DIV') {
+      rowWrap.setAttribute('data-panel-id', pid);
+    }
+  });
+
+  let styleEl = document.getElementById('dsh-revoked-apps-css');
+  if (revokedStaticIds.size === 0) {
+    if (styleEl) styleEl.textContent = '';
+    return;
+  }
+  if (!styleEl) {
+    styleEl = document.createElement('style');
+    styleEl.id = 'dsh-revoked-apps-css';
+    document.head.appendChild(styleEl);
+  }
+
+  const rules = [];
+  for (const pid of revokedStaticIds) {
+    const safePid = pid.replace(/["\\]/g, '\\$&');
+    rules.push(`[data-panel-id="${safePid}"] { display: none !important; }`);
+    for (const [label, mappedPid] of labelToId.entries()) {
+      if (mappedPid === pid) {
+        const safeLabel = label.replace(/["\\]/g, '\\$&');
+        rules.push(
+          `aside div:has(> button[aria-label="${safeLabel}"]), nav div:has(> button[aria-label="${safeLabel}"]) { display: none !important; }`,
+        );
+      }
+    }
+  }
+  styleEl.textContent = rules.join('\n');
+}
+
+export function installHotAppsManager(ctx) {
+  if (typeof window === 'undefined' || window.__dshHotAppsInstalled) return;
+  window.__dshHotAppsInstalled = true;
+
+  const mountedDynamic = new Map(); // item -> { panelIds: Set<string>, dispose: () => void, version: string }
+  const revokedStaticIds = new Set();
+  let syncing = false;
+  let queued = false;
+
+  const getStaticBootAppIds = () => {
+    const dynamicPanelIds = new Set();
+    for (const rec of mountedDynamic.values()) {
+      for (const pid of rec.panelIds) dynamicPanelIds.add(pid);
+    }
+    const staticIds = new Set();
+    for (const ent of readSlotPanelEntries(ctx)) {
+      const pid = ent && ent.options && ent.options.id ? String(ent.options.id) : '';
+      if (!pid || BUILTIN_PANEL_IDS.has(pid) || dynamicPanelIds.has(pid)) continue;
+      staticIds.add(pid);
+    }
+    return staticIds;
+  };
+
+  const reconcileAuthorizedApps = async (rawApps) => {
+    if (!Array.isArray(rawApps)) return;
+    const desiredMap = new Map();
+    for (const row of rawApps) {
+      const norm = normalizeAppRecord(row);
+      if (norm) desiredMap.set(norm.item, norm);
+    }
+
+    // 1. 卸载已被下架或撤销授权的动态挂载应用（1 秒内立即从左侧栏消失）
+    for (const [item, handle] of [...mountedDynamic.entries()]) {
+      const nextMeta = desiredMap.get(item);
+      const versionChanged =
+        nextMeta && nextMeta.version && handle.version && nextMeta.version !== handle.version;
+      if (!nextMeta || versionChanged) {
+        mountedDynamic.delete(item);
+        closePanelIfActive(ctx, handle.panelIds);
+        handle.dispose();
+      }
+    }
+
+    // 2. 处理容器启动时静态预装但运行期被管理员下架/撤权（或重新授权）的应用
+    const staticIds = getStaticBootAppIds();
+    revokedStaticIds.clear();
+    for (const sid of staticIds) {
+      if (!desiredMap.has(sid)) {
+        revokedStaticIds.add(sid);
+      }
+    }
+    if (revokedStaticIds.size > 0) {
+      closePanelIfActive(ctx, revokedStaticIds);
+    }
+    syncSidebarDataPanelAttributes(ctx, revokedStaticIds);
+
+    // 3. 免重启热挂载新上架授权的全栈应用（拉取并执行其原生 lib/client.js）
+    for (const [item, appMeta] of desiredMap.entries()) {
+      if (staticIds.has(item) || mountedDynamic.has(item)) continue;
+      try {
+        const code = await fetchAppClientCode(item);
+        if (code) {
+          const pluginExports = evaluateClientBundle(item, code);
+          const { scopedCtx, panelIds, disposeAll } = createScopedDynamicCtx(ctx, appMeta);
+          pluginExports.apply(scopedCtx);
+          mountedDynamic.set(item, {
+            panelIds,
+            dispose: disposeAll,
+            version: appMeta.version,
+          });
+        } else if (appMeta.managedGatewayPrefix) {
+          const fallbackHandle = mountGatewayIframeFallback(ctx, appMeta);
+          mountedDynamic.set(item, fallbackHandle);
+        }
+      } catch {
+        if (appMeta.managedGatewayPrefix && !mountedDynamic.has(item)) {
+          const fallbackHandle = mountGatewayIframeFallback(ctx, appMeta);
+          mountedDynamic.set(item, fallbackHandle);
+        }
+      }
+    }
+
+    syncSidebarDataPanelAttributes(ctx, revokedStaticIds);
+  };
+
+  const pollCatalogApps = async () => {
+    if (syncing) {
+      queued = true;
+      return;
+    }
+    syncing = true;
+    try {
+      const r = await fetch('api/dsh-web-market/catalog', { credentials: 'same-origin' });
+      if (r.ok) {
+        const data = await r.json();
+        const appsList = Array.isArray(data && data.apps)
+          ? data.apps
+          : Array.isArray(data && data.items)
+            ? data.items.filter((x) => x && x.category === 'app')
+            : null;
+        if (appsList !== null) {
+          runtimeBus.apps = appsList;
+          await reconcileAuthorizedApps(appsList);
+        }
+      } else {
+        const fb = await fetch('api/dsh-web-market/runtime-state', { credentials: 'same-origin' });
+        if (fb.ok) {
+          const fbData = await fb.json();
+          if (Array.isArray(fbData && fbData.apps)) {
+            runtimeBus.apps = fbData.apps;
+            await reconcileAuthorizedApps(fbData.apps);
+          }
+        }
+      }
+    } catch {
+      // keep existing mounted apps on transient network error
+    } finally {
+      syncing = false;
+      if (queued) {
+        queued = false;
+        void pollCatalogApps();
+      }
+    }
+  };
+
+  ctx.effect(() => {
+    const onFocus = () => {
+      void pollCatalogApps();
+    };
+    const onVis = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        void pollCatalogApps();
+      }
+    };
+    const offBus = runtimeBus.subscribe(() => {
+      if (Array.isArray(runtimeBus.apps) && runtimeBus.appsSynced) {
+        void reconcileAuthorizedApps(runtimeBus.apps);
+      }
+    });
+    const offSlots = ctx.slots.subscribe('sidebar.panellist', () => {
+      requestAnimationFrame(() => syncSidebarDataPanelAttributes(ctx, revokedStaticIds));
+    });
+
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('dsh:apps-updated', onFocus);
+    document.addEventListener('visibilitychange', onVis);
+
+    const timer = setInterval(() => {
+      if (typeof document === 'undefined' || !document.hidden) {
+        void pollCatalogApps();
+      }
+    }, 15000);
+
+    void pollCatalogApps();
+
+    return () => {
+      clearInterval(timer);
+      offBus();
+      if (typeof offSlots === 'function') offSlots();
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('dsh:apps-updated', onFocus);
+      document.removeEventListener('visibilitychange', onVis);
+      for (const handle of mountedDynamic.values()) {
+        handle.dispose();
+      }
+      mountedDynamic.clear();
+    };
+  }, 'dsh-web-market: hot fullstack apps manager');
+}

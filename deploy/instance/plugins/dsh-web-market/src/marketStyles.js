@@ -258,6 +258,129 @@ export const MARKET_CSS = `
   margin: 0 2px;
 }
 
+/* 输入框正上方显著引用与能力条带 */
+.q-cite-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 8px;
+  padding: 7px 12px;
+  border-radius: var(--q-r-md);
+  border: 1px solid var(--q-line-strong);
+  background: var(--q-brand-subtle);
+  font-family: var(--q-font-sans);
+}
+.q-cite-strip__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--q-brand-text);
+  white-space: nowrap;
+  user-select: none;
+}
+.q-cite-strip__items {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+.q-cite-chip {
+  background: var(--q-surface-0);
+  border-color: var(--q-line-strong);
+  color: var(--q-text-1);
+  font-weight: 500;
+}
+.q-cite-chip--tpl {
+  color: var(--q-brand-text);
+}
+.q-cite-strip__clear {
+  border: 0;
+  background: transparent;
+  padding: 2px 6px;
+  border-radius: var(--q-r-sm);
+  font-family: var(--q-font-sans);
+  font-size: 12px;
+  color: var(--q-text-2);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.q-cite-strip__clear:hover {
+  background: var(--q-surface-0);
+  color: var(--q-danger);
+}
+
+/* 左侧会话菜单与悬停「删除会话」按钮 */
+.q-session-menu-del {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 30px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: var(--q-r-sm);
+  background: transparent;
+  color: var(--q-danger);
+  font-family: var(--q-font-sans);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.q-session-menu-del:hover,
+.q-session-menu-del:focus-visible {
+  background: var(--q-danger-subtle);
+  outline: none;
+}
+.q-session-row-del {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: -4px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--q-radius-xs);
+  background: transparent;
+  color: var(--q-text-3);
+  cursor: pointer;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+.q-session-row-del:hover,
+.q-session-row-del:focus-visible {
+  color: var(--q-danger);
+  background: var(--q-danger-subtle);
+  outline: none;
+}
+
+/* 动态热挂载全栈应用网关同源容器兜底样式 */
+.q-app-iframe-panel {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--q-canvas);
+}
+.q-app-iframe-panel__frame {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--q-canvas);
+}
+
 /* 工具箱 3 列无框分割线网格 */
 .q-tb-page {
   height: 100%;

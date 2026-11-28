@@ -54,6 +54,7 @@ export function DocumentPage({
   const [content, setContent] = useState('');
   const [dirty, setDirty] = useState(false);
   const [autoSaveAt, setAutoSaveAt] = useState('');
+  const [lastSavedVer, setLastSavedVer] = useState(null);
   const [saving, setSaving] = useState(false);
   const [conflictVer, setConflictVer] = useState(null);
 
@@ -218,8 +219,10 @@ export function DocumentPage({
     onBack();
   };
 
-  const handleSave = async () => {
+  const handleSave = async (overrideContent, customNote) => {
     if (!doc || !doc.can_edit) return;
+    const nextContent = typeof overrideContent === 'string' ? overrideContent : content;
+    const saveNote = typeof customNote === 'string' && customNote ? customNote : '在线编辑保存';
     setSaving(true);
     setConflictVer(null);
     try {
@@ -227,21 +230,24 @@ export function DocumentPage({
         method: 'PUT',
         body: {
           title: title.trim() || doc.title,
-          content_text: content,
+          content_text: nextContent,
           base_version: doc.version_no,
-          note: '在线编辑保存',
+          note: saveNote,
         },
       });
       setDoc(res.doc);
       setTitle(res.doc.title);
       setContent(res.doc.content_text || '');
       setDirty(false);
+      setLastSavedVer(res.doc.version_no);
       try {
         localStorage.removeItem(draftKey);
       } catch {
         // ignore
       }
-      if (toast) toast(`已保存（v${res.doc.version_no}）`);
+      if (toast) {
+        toast(`已保存版本 v${res.doc.version_no}，可在「历史版本」随时恢复回滚`);
+      }
       if (onRefreshList) onRefreshList();
     } catch (err) {
       if (err.status === 409) {
@@ -430,7 +436,13 @@ export function DocumentPage({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-          {autoSaveAt && dirty ? <span className="q-subtle">{`草稿已暂存 ${autoSaveAt}`}</span> : null}
+          {autoSaveAt && dirty ? (
+            <span className="q-subtle">{`草稿已暂存 ${autoSaveAt}`}</span>
+          ) : !dirty && lastSavedVer ? (
+            <Tag className="q-ver-current-tag" data-testid="doc-saved-version-feedback">
+              {`已保存 v${lastSavedVer}`}
+            </Tag>
+          ) : null}
 
           <Button
             size="sm"
@@ -454,21 +466,46 @@ export function DocumentPage({
             </Button>
           ) : null}
 
+          {!isOfficeDoc ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              icon="message"
+              data-testid="doc-comments-btn"
+              onClick={() => {
+                void refreshMetadataSilently();
+                setDrawerState({ open: true, tab: 'comments' });
+              }}
+            >
+              {commentCount > 0 ? `批注 (${commentCount})` : '批注'}
+            </Button>
+          ) : null}
+
           <Button
             size="sm"
             variant="ghost"
-            icon="message"
-            data-testid="doc-comments-btn"
+            icon="history"
+            data-testid="doc-versions-btn"
             onClick={() => {
               void refreshMetadataSilently();
-              setDrawerState({ open: true, tab: 'comments' });
+              setDrawerState({ open: true, tab: 'versions' });
             }}
           >
-            {commentCount > 0 ? `批注 (${commentCount})` : '批注'}
+            历史版本
           </Button>
 
           <DropdownMenu
             label="更多文档操作"
+            trigger={
+              <button
+                type="button"
+                className="q-lib-more-btn"
+                aria-label="更多文档操作"
+                title="更多文档操作"
+              >
+                ⋯
+              </button>
+            }
             items={[
               {
                 key: 'cite',
@@ -496,15 +533,6 @@ export function DocumentPage({
                   }
                 : null,
               {
-                key: 'versions',
-                icon: 'history',
-                label: '历史版本',
-                onClick: () => {
-                  void refreshMetadataSilently();
-                  setDrawerState({ open: true, tab: 'versions' });
-                },
-              },
-              {
                 key: 'download',
                 icon: 'download',
                 label: '下载原件',
@@ -518,10 +546,10 @@ export function DocumentPage({
               size="sm"
               variant="primary"
               busy={saving}
-              onClick={handleSave}
+              onClick={() => handleSave()}
               data-testid="doc-save-btn"
             >
-              保存
+              保存版本
             </Button>
           ) : null}
         </div>
@@ -635,9 +663,8 @@ export function DocumentPage({
                       suggestedText={polishDiff.suggestedText}
                       onAdopt={(nextText) => {
                         setContent(nextText);
-                        setDirty(true);
                         setPolishDiff(null);
-                        if (toast) toast('已采纳润色内容，请点击右上角「保存」提交版本');
+                        void handleSave(nextText, '采纳智能润色');
                       }}
                       onDiscard={() => setPolishDiff(null)}
                     />
@@ -687,6 +714,7 @@ export function DocumentPage({
       <CommentsDrawer
         open={drawerState.open}
         initialTab={drawerState.tab}
+        isOfficeDoc={isOfficeDoc}
         doc={doc}
         selectedQuote={selectedQuote}
         onClose={() => setDrawerState((prev) => ({ ...prev, open: false }))}

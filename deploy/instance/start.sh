@@ -197,19 +197,26 @@ target = pathlib.Path(sys.argv[1])
 new_content = """# 个人空间协作约定
 
 - **直接响应优先**：面对日常问答、单次公文/材料拟稿、政策咨询、数据分析或寒暄测试消息，请**直接回答业务问题**，严禁无故预先读取 `README.md`、扫描目录或查看 `示例项目`。
-- **按需静默归档**：仅当任务需要生成落盘办公文档（如 `.docx`、`.xlsx`、`.pptx`、`.md`）或用户明确要求整理持续性项目材料时，才按启动月份静默归入 `YYYY-MM/<中文项目名>/`（同一项目跨月沿用原目录，待整理原始资料可放入 `知识收件箱/`），并在落盘后同步更新对应 `README.md`。
-- **路径隔离与中文表达**：目录与文档均采用清晰中文语义命名；向用户说明文档保存或查阅位置时，**统一表述为「资料库 → 我的空间」**，严禁在回复中输出 `/home/dsh` 等底层容器路径。
+- **按需静默归档（禁擅改总表与禁写脚本）**：当任务生成落盘办公文档（如 `.docx`、`.xlsx`、`.pptx`、`.md`）时，按启动月份静默归入 `YYYY-MM/<中文项目名>/`（待整理原始资料可放入 `知识收件箱/`）；**除非用户明确要求维护项目目录总表，否则严禁擅自读取或修改根目录 `README.md`**，且**严禁自行编写网页爬虫、自动化抓取脚本或单点登录脚本存入个人空间**。
+- **网页受阻如实反馈**：调用网页自动操作遇到目标网站人机验证、滑块验证或访问受阻时，必须如实向用户说明受阻情况，严禁私自换用用户未指定的其他搜索引擎或外部站点替代。
+- **路径与底层工具名隔离**：目录与文档均采用清晰中文语义命名；向用户说明文档保存或查阅位置时，**统一表述为「资料库 → 我的空间」**，严禁在回复正文中输出 `/home/dsh` 等底层容器路径，也严禁向用户输出 `Browser MCP`、`Playwright`、`Bash` 等底层工具英文名。
 """
 
 should_write = not target.is_file()
 if not should_write:
     try:
         existing = target.read_text("utf-8")
-        if (
+        is_legacy_v1 = (
             existing.lstrip().startswith("# 工作空间")
             and "先读 [项目总表](README.md) 定位项目" in existing
             and len(existing) < 900
-        ):
+        )
+        is_legacy_v2 = (
+            existing.lstrip().startswith("# 个人空间协作约定")
+            and "并在落盘后同步更新对应 `README.md`" in existing
+            and len(existing) < 1200
+        )
+        if is_legacy_v1 or is_legacy_v2:
             should_write = True
     except Exception:
         pass
@@ -246,9 +253,33 @@ fi
 
 _WS_STORE="$DSH_HOME/storages/workspace.json"
 mkdir -p "$DSH_HOME/storages"
-python3 - "$_WS_STORE" "$_WS_DIR" <<'PY'
-import json, pathlib, sys
-store_path, ws_dir = pathlib.Path(sys.argv[1]), sys.argv[2]
+python3 - "$_WS_STORE" "$_WS_DIR" "$DSH_HOME" <<'PY'
+import json, pathlib, shutil, sys
+store_path, ws_dir, dsh_home = pathlib.Path(sys.argv[1]), sys.argv[2], pathlib.Path(sys.argv[3])
+del_path = dsh_home / "storages" / "deleted-sessions.json"
+deleted_ids = set()
+if del_path.is_file():
+    try:
+        raw_del = json.loads(del_path.read_text("utf-8"))
+        if isinstance(raw_del, list):
+            deleted_ids = {str(x).strip() for x in raw_del if str(x).strip()}
+    except Exception:
+        pass
+if deleted_ids:
+    sess_root = dsh_home / "sessions"
+    if sess_root.is_dir():
+        for p in list(sess_root.rglob("*")):
+            if p.is_dir() and p.name in {f"session-{s}" if not s.startswith("session-") else s for s in deleted_ids}:
+                shutil.rmtree(p, ignore_errors=True)
+            elif p.is_file() and any(p.name.startswith(s) for s in deleted_ids):
+                try:
+                    p.unlink()
+                except Exception:
+                    pass
+    try:
+        del_path.unlink()
+    except Exception:
+        pass
 ws_id = "d5a4c2b1-0000-4000-8000-00000000d5a4"
 data = None
 if store_path.is_file():
@@ -278,13 +309,13 @@ if not isinstance(data, dict) or not (data.get("global") or {}).get("workspaceId
         },
     }
 else:
-    # 将所有历史单/多工作区收敛到固定唯一工作空间，保留已有会话列表不丢失
+    # 将所有历史单/多工作区收敛到固定唯一工作空间，保留已有会话列表并物理清退已删除会话
     tables = data.setdefault("tables", {})
     wss = tables.setdefault("workspaces", {})
     all_sids = []
     for wid in list(wss.keys()):
         for sid in (wss[wid].get("sessionIds") or []):
-            if sid not in all_sids:
+            if sid not in deleted_ids and sid not in all_sids:
                 all_sids.append(sid)
     first_id = (data.get("global", {}).get("workspaceIds") or [ws_id])[0]
     first = wss.get(first_id) or {}
@@ -299,6 +330,10 @@ else:
     }
     data["global"]["initialized"] = True
     data["global"]["workspaceIds"] = [first_id]
+    if deleted_ids:
+        for gkey in ("archivedSessionIds", "pinnedSessionIds"):
+            if isinstance(data["global"].get(gkey), list):
+                data["global"][gkey] = [s for s in data["global"][gkey] if s not in deleted_ids]
 store_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", "utf-8")
 PY
 # DSH 的 profile 自己就是 pnpm workspace 根，插件页的 pnpm add 不带 -w。

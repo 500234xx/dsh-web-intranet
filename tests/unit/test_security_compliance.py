@@ -37,6 +37,7 @@ def _make_tgz(manifest: dict, extra: list[tuple[str, bytes]] | None = None) -> b
 def sec_platform(tmp_path, monkeypatch):
     db_file = tmp_path / "sec_compliance.db"
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file}")
+    monkeypatch.setenv("DSH_DEFAULT_ACCESS_MODE", "all")
     monkeypatch.setenv("DSH_IDP", "isc")
     monkeypatch.setenv("DSH_ISC_BASE", "http://mock-isc:9100")
     monkeypatch.setenv("DSH_ISC_PUBLIC_BASE", "http://127.0.0.1:9100")
@@ -193,6 +194,8 @@ def test_1_unauthenticated_and_2_employee_privilege_escalation(sec_platform):
         ("GET", "/services/platform/ops", None),
         ("GET", "/services/platform/api/admin/overview", None),
         ("GET", "/services/platform/api/admin/users", None),
+        ("GET", "/services/platform/api/admin/access-policy", None),
+        ("PUT", "/services/platform/api/admin/access-policy", {"mode": "all"}),
         ("POST", "/services/platform/api/admin/users/chengxiao/status", {"enabled": False}),
         ("POST", "/services/platform/api/admin/runtime-quotas", {"username": "wangrui", "mem_limit": "8G", "cpu_limit": 4.0}),
         ("POST", "/services/platform/api/admin/catalog", None),
@@ -778,3 +781,201 @@ def test_8_disabled_account_circuit_breaker_and_9_egress_blocked_audit(sec_platf
     targets = {e["target"] for e in evs}
     assert "https://untrusted-site.example:443" in targets
     assert "https://blocked-nav.example/login" in targets
+
+    # 9b. 管理员在联网访问控制页执行「测试连通性」被白名单拦截时，自动同步写入 egress_blocked 拦截审计记录
+    assert tc.put("/services/platform/api/admin/egress-mode", headers=adm_h, json={"mode": "whitelist"}).status_code == 200
+    r_test_blk = tc.post(
+        "/services/platform/api/admin/egress-test",
+        headers=adm_h,
+        json={"url": "https://blocked-test-portal.example/news"},
+    )
+    assert r_test_blk.status_code == 200
+    assert r_test_blk.json()["allowed"] is False
+    assert r_test_blk.json()["host"] == "blocked-test-portal.example"
+    evs_after = tc.get("/services/platform/api/admin/audit?action=egress_blocked&limit=10", headers=adm_h).json()["events"]
+    assert any(e["target"] == "blocked-test-portal.example" for e in evs_after)
+
+
+def test_10_platform_access_policy_dual_gate_mcp_demo_and_shanghai_time(sec_platform, monkeypatch):
+    """验证平台使用准入控制（自动默认 scoped:o1+waibuce、管理员永不锁死、双层 403 拦截、缩窄范围停在线实例）、
+    /mcp-demo Bearer 鉴权与演示工具调用，以及容器 StartedAt 北京时间转换与 /ops 前端修复。"""
+    from sqlalchemy import create_engine
+
+    from app.catalog import _fmt_shanghai_time
+    from app.foundation import IscSyncStore, PlatformAccessStore
+
+    tc: TestClient = sec_platform["client"]
+    main_mod = sec_platform["main"]
+    adm_h = _brw_cookie(sec_platform["cookies"]["dengjunlin"])
+    wr_h = _brw_cookie(sec_platform["cookies"]["wangrui"])
+    cx_h = _brw_cookie(sec_platform["cookies"]["chengxiao"])
+    cx_inst_h = {"Authorization": "token tok-inst-chengxiao"}
+    svc_h = {"Authorization": "token svc-super-secret-token-999"}
+
+    # 1. 空单测库无 o1 时默认返回 mode="all"（不误锁既有单测）
+    monkeypatch.delenv("DSH_DEFAULT_ACCESS_MODE", raising=False)
+    empty_eng = create_engine("sqlite://")
+    empty_store = PlatformAccessStore(empty_eng)
+    assert empty_store.get_policy()["mode"] == "all"
+    assert empty_store.is_platform_access_allowed("anyone") is True
+
+    # 2. 存在 o1（信息通信分公司）且未显式配库行时，自动初始化并持久化 scoped: o1 + waibuce
+    with main_mod.engine.begin() as conn:
+        conn.execute(text("DELETE FROM platform_config WHERE key = 'platform_access_policy'"))
+    IscSyncStore(main_mod.engine).apply(
+        "syncUser",
+        [
+            {
+                "USER_ID": "u_wbc",
+                "LOGIN_NAME": "waibuce",
+                "REAL_NAME": "张外",
+                "USER_STATUS": "1",
+                "BIZORG_ID": "o21",
+            }
+        ],
+    )
+    wbc_h = _brw_cookie(main_mod.signer.dumps({"u": "waibuce"}))
+
+    r_pol = tc.get("/services/platform/api/admin/access-policy", headers=adm_h)
+    assert r_pol.status_code == 200
+    pol = r_pol.json()["policy"]
+    assert pol["mode"] == "scoped"
+    assert pol["org_ids"] == ["o1"]
+    assert pol["usernames"] == ["waibuce"]
+    # 4 人中：dengjunlin(管理员+o9)、wangrui(o4<=o1)、waibuce(白名单) 共 3 人获准，星河公司 chengxiao(o21) 未获准
+    assert r_pol.json()["stats"] == {"authorized_count": 3, "total_count": 4}
+
+    # 3. 验证 /api/idp/user_groups/{u} 与平台浏览器/实例双层硬拦截
+    ug_wr = tc.get("/services/platform/api/idp/user_groups/wangrui", headers=svc_h).json()
+    assert ug_wr["enabled"] is True and ug_wr["platform_allowed"] is True and ug_wr["deny_reason"] == ""
+
+    ug_wbc = tc.get("/services/platform/api/idp/user_groups/waibuce", headers=svc_h).json()
+    assert ug_wbc["enabled"] is True and ug_wbc["platform_allowed"] is True and ug_wbc["deny_reason"] == ""
+
+    ug_cx = tc.get("/services/platform/api/idp/user_groups/chengxiao", headers=svc_h).json()
+    assert ug_cx["enabled"] is True and ug_cx["platform_allowed"] is False and ug_cx["deny_reason"] == "not_authorized"
+
+    # 未获准入的星河公司账号 chengxiao 访问平台 API / 页面均返回 403（HTML 请求返回友好中文页与 /hub/logout 换号入口）
+    assert tc.get("/services/platform/api/whoami", headers=cx_h).status_code == 403
+    assert tc.get("/services/platform/api/catalog", headers=cx_h).status_code == 403
+    assert tc.get("/services/platform/api/whoami", headers=cx_inst_h).status_code == 403
+    r_cx_html = tc.get("/services/platform/ops", headers={**cx_h, "Accept": "text/html"})
+    assert r_cx_html.status_code == 403
+    assert "暂未开通" in r_cx_html.text and "/hub/logout" in r_cx_html.text
+
+    # 白名单账号 waibuce 与信通子部门账号 wangrui 正常放行
+    assert tc.get("/services/platform/api/whoami", headers=wbc_h).status_code == 200
+    assert tc.get("/services/platform/api/whoami", headers=wr_h).status_code == 200
+
+    # /api/admin/users 返回全量 ISC 用户并准确标注 platform_allowed，且禁止为未获准入账号启动实例
+    adm_users = {u["username"]: u for u in tc.get("/services/platform/api/admin/users", headers=adm_h).json()["users"]}
+    assert set(adm_users.keys()) >= {"dengjunlin", "wangrui", "chengxiao", "waibuce"}
+    assert adm_users["chengxiao"]["platform_allowed"] is False
+    assert adm_users["waibuce"]["platform_allowed"] is True and adm_users["waibuce"]["in_access_whitelist"] is True
+    assert tc.post("/services/platform/api/admin/instances/chengxiao/start", headers=adm_h).status_code == 403
+
+    # 4. 铁律验证：即便将准入范围设为空列表，平台管理员本人永远返回 True 绝不被锁在门外；
+    #    同时被移出准入范围的在线用户（如 waibuce、wangrui）自动停止 Hub server 容器并吊销会话！
+    hub_deletes: list[str] = []
+    monkeypatch.setattr(
+        main_mod,
+        "_hub_get",
+        lambda path: types.SimpleNamespace(
+            status_code=200,
+            json=lambda: [
+                {"name": "dengjunlin", "servers": {"": {"ready": True}}},
+                {"name": "waibuce", "servers": {"": {"ready": True}}},
+                {"name": "wangrui", "servers": {}},
+            ]
+            if path == "/users"
+            else [],
+        ),
+    )
+    monkeypatch.setattr(
+        main_mod,
+        "_hub_delete",
+        lambda path: (hub_deletes.append(path), types.SimpleNamespace(status_code=204, text=""))[1],
+    )
+
+    r_narrow = tc.put(
+        "/services/platform/api/admin/access-policy",
+        headers=adm_h,
+        json={"mode": "scoped", "org_ids": ["o1"], "usernames": []},
+    )
+    assert r_narrow.status_code == 200
+    assert "waibuce" in r_narrow.json()["stopped"]
+    assert "/users/waibuce/server" in hub_deletes
+    assert "/users/waibuce" in hub_deletes
+    assert "/users/dengjunlin/server" not in hub_deletes
+    assert "/users/wangrui/server" not in hub_deletes
+
+    # 即使极端清空 org_ids=[] 且 usernames=[]，管理员 dengjunlin 依旧保底放行
+    r_empty_scope = tc.put(
+        "/services/platform/api/admin/access-policy",
+        headers=adm_h,
+        json={"mode": "scoped", "org_ids": [], "usernames": []},
+    )
+    assert r_empty_scope.status_code == 200
+    assert tc.get("/services/platform/api/whoami", headers=adm_h).status_code == 200
+    assert tc.get("/services/platform/api/idp/user_groups/dengjunlin", headers=svc_h).json()["platform_allowed"] is True
+    aud_pol = tc.get("/services/platform/api/admin/audit?action=access_policy_update&limit=5", headers=adm_h).json()["events"]
+    assert len(aud_pol) >= 2
+
+    # 5. 内置演示连接器 POST /mcp-demo 鉴权与 JSON-RPC 2.0 全链路验证
+    assert tc.post("/mcp-demo", json={"jsonrpc": "2.0", "id": 1, "method": "initialize"}).status_code == 401
+    assert (
+        tc.post(
+            "/mcp-demo",
+            headers={"Authorization": "Bearer wrong-token"},
+            json={"jsonrpc": "2.0", "id": 1, "method": "initialize"},
+        ).status_code
+        == 401
+    )
+    demo_h = {"Authorization": "Bearer demo-secret-2026"}
+    r_init = tc.post("/mcp-demo", headers=demo_h, json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+    assert r_init.status_code == 200 and r_init.json()["result"]["serverInfo"]["name"] == "mcp-intranet-demo"
+    assert (
+        tc.post("/mcp-demo", headers=demo_h, json={"jsonrpc": "2.0", "method": "notifications/initialized"}).status_code
+        == 202
+    )
+    r_tools = tc.post("/mcp-demo", headers=demo_h, json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    tool_names = [t["name"] for t in r_tools.json()["result"]["tools"]]
+    assert tool_names == ["query_meeting_rooms", "query_duty_schedule"]
+    r_call = tc.post(
+        "/mcp-demo",
+        headers=demo_h,
+        json={
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "query_meeting_rooms", "arguments": {"min_capacity": 20}},
+        },
+    )
+    assert r_call.status_code == 200 and r_call.json()["result"]["isError"] is False
+    assert "综合楼 302 第一会议室" in r_call.json()["result"]["content"][0]["text"]
+    assert main_mod.egress_store.is_url_allowed("http://platform:8000/mcp-demo")[0] is True
+
+    # 6. 容器 StartedAt UTC -> Asia/Shanghai 北京时间转换（guardian -> catalog -> ops_ui 链路幂等不重加 +8h）
+    assert _fmt_shanghai_time("2026-11-28T13:03:42.123456789Z") == "2026-11-28T21:03:42+08:00"
+    assert _fmt_shanghai_time("2026-11-28T21:03:42+08:00") == "2026-11-28T21:03:42+08:00"
+    repo_root = Path(__file__).resolve().parents[2]
+    monkeypatch.setitem(sys.modules, "docker", types.SimpleNamespace(from_env=lambda: None))
+    sys.path.insert(0, str(repo_root / "deploy/hub"))
+    try:
+        import guardian as g_mod
+
+        importlib.reload(g_mod)
+        g_ts = g_mod._fmt_started_at("2026-11-28T13:03:42.987654321Z")
+        assert g_ts == "2026-11-28T21:03:42+08:00"
+        assert _fmt_shanghai_time(g_ts) == "2026-11-28T21:03:42+08:00"
+        assert g_mod._fmt_started_at("0001-01-01T00:00:00Z") == ""
+    finally:
+        sys.path.pop(0)
+
+    users_js = (repo_root / "deploy/platform/app/ops_ui/panels/users.js").read_text(encoding="utf-8")
+    index_html = (repo_root / "deploy/platform/app/ops_ui/index.html").read_text(encoding="utf-8")
+    cat_js = (repo_root / "deploy/platform/app/ops_ui/panels/catalog.js").read_text(encoding="utf-8")
+    assert "orgPath.includes" not in users_js
+    assert "平台准入范围" in users_js
+    assert "ops-global-health-pill" in index_html
+    assert "flattenOrgTree" in cat_js

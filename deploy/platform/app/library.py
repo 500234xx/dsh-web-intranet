@@ -40,7 +40,7 @@ def strip_base64_noise(raw_text: str) -> str:
 
 def _ext_of(title_or_name: str) -> str:
     lower = str(title_or_name or "").strip().lower()
-    for ext in (".docx", ".pptx", ".xlsx", ".pdf", ".html", ".htm", ".csv", ".md", ".txt"):
+    for ext in (".docx", ".pptx", ".xlsx", ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".html", ".htm", ".csv", ".md", ".txt"):
         if lower.endswith(ext):
             return ".html" if ext == ".htm" else ext
     return ""
@@ -52,6 +52,11 @@ def _mime_of(ext: str) -> str:
         ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
         ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         ".pdf": "application/pdf",
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".gif": "image/gif",
+        ".webp": "image/webp",
         ".html": "text/html; charset=utf-8",
         ".csv": "text/csv; charset=utf-8",
         ".md": "text/markdown; charset=utf-8",
@@ -934,6 +939,14 @@ def render_doc_preview_html(doc_row: dict, raw_path_url: str) -> str:
             f'<div style="font-size:12.5px;color:#64726F;font-weight:600;margin-bottom:8px">文本提取视图（供检索引擎与无插件环境阅读）</div>'
             f'<pre>{_html.escape(content_text or "（扫描件或无文本层）")}</pre></div></div>'
         )
+    elif ext in (".png", ".jpg", ".jpeg", ".gif", ".webp") and raw_bytes:
+        body_html = (
+            f'<div class="paper" style="text-align:center;max-width:960px">'
+            f'<h3 style="margin-top:0;font-size:15px;color:#182220">{title}</h3>'
+            f'<img src="{_html.escape(raw_path_url)}?inline=1" alt="{title}" '
+            f'style="max-width:100%;max-height:74vh;border-radius:8px;border:1px solid #DCE5E2" />'
+            f'</div>'
+        )
     else:
         body_html = f'<div class="paper"><h2 style="margin-top:0">{title}</h2><pre>{_html.escape(content_text)}</pre></div>'
 
@@ -1510,8 +1523,10 @@ class LibraryStore:
                 raw_html_bytes = content_text.encode("utf-8")
                 sz = len(raw_html_bytes)
                 b64 = base64.b64encode(raw_html_bytes).decode("ascii")
-            elif doc_ext == ".csv" and not raw_bytes and content_text:
-                raw_csv = strip_base64_noise(content_text).strip()
+            elif doc_ext == ".csv" and (raw_bytes or content_text):
+                raw_csv = strip_base64_noise(
+                    raw_bytes.decode("utf-8-sig", errors="replace") if raw_bytes else content_text
+                ).strip()
                 extracted = raw_csv
                 raw_csv_bytes = raw_csv.encode("utf-8")
                 sz = len(raw_csv_bytes)
@@ -1835,6 +1850,7 @@ class LibraryStore:
         raw_bytes: bytes | None = None,
         base_version: int | None = None,
         note: str = "",
+        auto_save: bool = False,
         is_admin: bool = False,
     ) -> dict:
         cur = self.get_doc(username, doc_id, is_admin=is_admin, include_blob=True, record_view=False)
@@ -1852,9 +1868,16 @@ class LibraryStore:
         if raw_bytes is not None:
             if len(raw_bytes) > _MAX_DOC_BYTES:
                 raise ValueError("替换文件大小超过 25MB")
-            next_b64 = base64.b64encode(raw_bytes).decode("ascii")
-            next_text = extract_structured_markdown(ext, raw_bytes, "")
-            next_size = len(raw_bytes)
+            if ext == ".csv":
+                raw_csv = strip_base64_noise(raw_bytes.decode("utf-8-sig", errors="replace")).strip()
+                raw_csv_bytes = raw_csv.encode("utf-8")
+                next_b64 = base64.b64encode(raw_csv_bytes).decode("ascii")
+                next_text = raw_csv
+                next_size = len(raw_csv_bytes)
+            else:
+                next_b64 = base64.b64encode(raw_bytes).decode("ascii")
+                next_text = extract_structured_markdown(ext, raw_bytes, "")
+                next_size = len(raw_bytes)
         elif content_text is not None:
             next_text = extract_structured_markdown(ext, b"", content_text)
             if ext == ".csv":
@@ -1871,16 +1894,88 @@ class LibraryStore:
             next_b64 = cur["blob_b64"]
             next_size = cur["size_bytes"]
 
-        now = _now_iso()
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        clean_note = str(note or ("自动保存" if auto_save else "在线协同保存"))[:200]
+        is_continuous_auto = bool(auto_save or clean_note.startswith(("自动保存", "自动暂存")))
         index_md = (
             extract_structured_markdown(".csv", next_text.encode("utf-8"), "")
             if ext == ".csv"
             else next_text
         )
         with self.engine.begin() as conn:
+            latest_ver = None
+            if not cur["is_folder"]:
+                latest_ver = conn.execute(
+                    text(
+                        "SELECT version_no, content_text, blob_b64, editor, created_at"
+                        " FROM library_doc_versions WHERE doc_id = :id"
+                        " ORDER BY version_no DESC LIMIT 1"
+                    ),
+                    {"id": doc_id},
+                ).first()
+                if latest_ver is None:
+                    init_ver = max(1, int(cur["version_no"] or 1))
+                    conn.execute(
+                        text(
+                            "INSERT INTO library_doc_versions"
+                            " (doc_id, version_no, content_text, blob_b64, size_bytes, note, editor, created_at)"
+                            " VALUES (:id, :ver, :txt, :b64, :sz, '初始创建', :u, :at)"
+                        ),
+                        {
+                            "id": doc_id,
+                            "ver": init_ver,
+                            "txt": cur["content_text"] or "",
+                            "b64": cur["blob_b64"] or "",
+                            "sz": int(cur["size_bytes"] or 0),
+                            "u": cur["created_by"] or username,
+                            "at": cur["created_at"] or now,
+                        },
+                    )
+                    latest_ver = conn.execute(
+                        text(
+                            "SELECT version_no, content_text, blob_b64, editor, created_at"
+                            " FROM library_doc_versions WHERE doc_id = :id"
+                            " ORDER BY version_no DESC LIMIT 1"
+                        ),
+                        {"id": doc_id},
+                    ).first()
+
+            # 若云文档正文、二进制内容与标题均未发生任何变化，直接幂等返回当前版本（不刷冗余空版本）
+            if (
+                not cur["is_folder"]
+                and latest_ver is not None
+                and raw_bytes is None
+                and content_text is not None
+                and next_text == (latest_ver.content_text or "")
+                and next_title == cur["title"]
+            ):
+                return self.get_doc(username, doc_id, is_admin=is_admin, record_view=False)
+
+            # 连续自动保存合并（<15 秒且最新已产生 >=v2，永不覆盖 v1 初始版本以保可回滚）
+            merge_into_latest = False
+            if (
+                not cur["is_folder"]
+                and is_continuous_auto
+                and raw_bytes is None
+                and content_text is not None
+                and latest_ver is not None
+                and int(latest_ver.version_no or 1) >= 2
+                and (latest_ver.editor or "") == username
+                and latest_ver.created_at
+            ):
+                try:
+                    prev_dt = datetime.fromisoformat(str(latest_ver.created_at).replace("Z", "+00:00"))
+                    if prev_dt.tzinfo is None:
+                        prev_dt = prev_dt.replace(tzinfo=timezone.utc)
+                    if 0 <= (now_dt - prev_dt).total_seconds() < 15.0:
+                        merge_into_latest = True
+                except ValueError:
+                    merge_into_latest = False
+
             if base_version is not None:
                 expected_ver = int(base_version)
-                next_ver = expected_ver + 1
+                next_ver = expected_ver if merge_into_latest else (expected_ver + 1)
                 upd = conn.execute(
                     text(
                         "UPDATE library_docs SET title = :title, content_text = :txt,"
@@ -1917,7 +2012,8 @@ class LibraryStore:
                 ).first()
                 if not cur_row or int(cur_row.is_deleted or 0):
                     raise LookupError("文档不存在")
-                next_ver = int(cur_row.version_no or 1) + 1
+                cur_ver_no = int(cur_row.version_no or 1)
+                next_ver = cur_ver_no if merge_into_latest else (cur_ver_no + 1)
                 conn.execute(
                     text(
                         "UPDATE library_docs SET title = :title, content_text = :txt,"
@@ -1936,23 +2032,43 @@ class LibraryStore:
                     },
                 )
             if not cur["is_folder"]:
-                conn.execute(
-                    text(
-                        "INSERT INTO library_doc_versions"
-                        " (doc_id, version_no, content_text, blob_b64, size_bytes, note, editor, created_at)"
-                        " VALUES (:id, :ver, :txt, :b64, :sz, :note, :u, :at)"
-                    ),
-                    {
-                        "id": doc_id,
-                        "ver": next_ver,
-                        "txt": next_text,
-                        "b64": next_b64,
-                        "sz": next_size,
-                        "note": str(note or "在线协同保存")[:200],
-                        "u": username,
-                        "at": now,
-                    },
-                )
+                if merge_into_latest:
+                    conn.execute(
+                        text(
+                            "UPDATE library_doc_versions"
+                            " SET content_text = :txt, blob_b64 = :b64, size_bytes = :sz,"
+                            "     note = :note, editor = :u, created_at = :at"
+                            " WHERE doc_id = :id AND version_no = :ver"
+                        ),
+                        {
+                            "id": doc_id,
+                            "ver": next_ver,
+                            "txt": next_text,
+                            "b64": next_b64,
+                            "sz": next_size,
+                            "note": clean_note,
+                            "u": username,
+                            "at": now,
+                        },
+                    )
+                else:
+                    conn.execute(
+                        text(
+                            "INSERT INTO library_doc_versions"
+                            " (doc_id, version_no, content_text, blob_b64, size_bytes, note, editor, created_at)"
+                            " VALUES (:id, :ver, :txt, :b64, :sz, :note, :u, :at)"
+                        ),
+                        {
+                            "id": doc_id,
+                            "ver": next_ver,
+                            "txt": next_text,
+                            "b64": next_b64,
+                            "sz": next_size,
+                            "note": clean_note,
+                            "u": username,
+                            "at": now,
+                        },
+                    )
                 self._reindex_doc_conn(conn, doc_id, cur["space_id"], index_md)
         return self.get_doc(username, doc_id, is_admin=is_admin, record_view=False)
 
@@ -2982,15 +3098,21 @@ def register_library_routes(
             if not isinstance(body, dict):
                 return _err(400, "bad json")
             raw_bytes = base64.b64decode(body["blob_b64"]) if body.get("blob_b64") else None
-            content_text = body.get("content_text") if "content_text" in body else None
+            content_text = (
+                body.get("content_text")
+                if "content_text" in body
+                else (body.get("content") if "content" in body else None)
+            )
             title = body.get("title")
             base_version = body.get("base_version")
-            note = str(body.get("note") or "在线协同保存")
+            auto_save = bool(body.get("auto_save", False))
+            note = str(body.get("note") or ("自动保存" if auto_save else "在线协同保存"))
         else:
             raw_bytes = await request.body()
             content_text = None
             title = request.query_params.get("title")
             base_version = None
+            auto_save = False
             note = request.query_params.get("note") or "上传替换新版本"
         try:
             doc = library.update_doc(
@@ -3001,6 +3123,7 @@ def register_library_routes(
                 raw_bytes=raw_bytes,
                 base_version=base_version,
                 note=note,
+                auto_save=auto_save,
                 is_admin=is_adm,
             )
         except LookupError as exc:
@@ -3438,6 +3561,7 @@ def register_library_routes(
     app.add_api_route(prefix + "/api/library/docs", post_doc, methods=["POST"])
     app.add_api_route(prefix + "/api/library/docs/{doc_id}", get_doc_detail, methods=["GET"])
     app.add_api_route(prefix + "/api/library/docs/{doc_id}", put_doc_detail, methods=["PUT"])
+    app.add_api_route(prefix + "/api/library/docs/{doc_id}/content", put_doc_detail, methods=["PUT"])
     app.add_api_route(prefix + "/api/library/docs/{doc_id}", delete_doc_route, methods=["DELETE"])
     app.add_api_route(prefix + "/api/library/docs/{doc_id}/rollback", post_doc_rollback, methods=["POST"])
     app.add_api_route(prefix + "/api/library/docs/{doc_id}/comments", post_doc_comment, methods=["POST"])

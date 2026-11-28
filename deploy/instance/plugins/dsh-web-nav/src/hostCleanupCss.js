@@ -54,6 +54,13 @@ button[aria-label="Choose workspace"] {
   display: none !important;
 }
 
+/* 生成文件卡片辅助说明排版微调（配合 deliverables 中文词条覆盖） */
+span[class*="_hostStatus"]:has(+ [data-presented-files-row]) {
+  color: var(--q-text-3) !important;
+  font-size: var(--q-fs-caption) !important;
+  line-height: 18px !important;
+}
+
 /* 底部个人身份入口 */
 .dsh-st-trigger-row {
   position: relative;

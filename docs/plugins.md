@@ -3,10 +3,10 @@
 实例内的能力分三层来源，职责严格分离：
 
 1. **系统必须件（预装通道，`DSH_PLUGINS`）**：镜像 `/opt/dsh-plugins/` 下的 6 个平台骨架插件（`dsh-web-nav`、`dsh-web-library`、`dsh-web-market`、`dsh-web-browser-sidebar`、`dsh-web-entry-menu`、`dsh-web-default-model`），由 `start.sh` 调用 `preinstall-plugins.sh` 在实例启动时固定装入 `web` profile，不进入「工具箱 → 能力广场」卡片、用户不可卸载。
-2. **业务应用（`category = "app"`，跨仓挂载契约）**：独立仓库开发的重界面业务应用（如 `../dsh-supervision` 的 `dsh-web-supervision`），在 `package.json` 声明 `"dsh": { "kind": "plugin", "appKind": "business-app" }` 打包为 `.tgz`，经运营管理台 `/ops`「能力与授权」上传（新上架应用默认可见范围为 `orgs=[]`，须显式配置 ISC 组织子树后生效）并默认启用。`/api/instance/market` 自动将员工所属组织已授权的业务应用下发给 `fulfill-plugins.sh`，实例启动即直接平铺挂载在左侧主导航「工具箱」下方，无需员工手工安装。
+2. **业务应用（`category = "app"`，跨仓挂载与免重启热同步契约）**：独立仓库开发的重界面业务应用（如 `../dsh-supervision` 的 `dsh-web-supervision` 或全栈一体包应用），在 `package.json` 声明 `"dsh": { "kind": "plugin", "appKind": "business-app" }`（全栈一体包可同时包含 `package/service/` 后端源码）打包为 `.tgz`，经运营管理台 `/ops`「应用与能力中心」上传（新上架应用默认可见范围为 `orgs=[]`，须显式勾选 ISC 组织子树后生效）。除实例启动期由 `fulfill-plugins.sh` 静态装入外，员工端前端通过轮询与窗口焦点事件同步本人已授权业务应用，支持新上架授权或刚下架应用免重启工作台动态挂载/移除左侧主导航入口与页内同源视图。
 3. **对话增强能力（`preset | skill | mcp`，能力广场 + 我的工坊）**：
-   - **官方与组织级能力**：8 名平台内置数字员工（「公文拟稿专员」「汇报 PPT 专家」「资料库问答顾问」「数据分析与图表专家」「会议纪要与周报秘书」「制度与合同审校顾问」「技术方案与架构专员」「内网门户采编专员」）及管理员上架/审核通过的 `preset`、`skill`、`mcp` 进入「工具箱 → 能力广场」，按 ISC 四级组织树继承可见；员工点击启用/停用均由 `dsh-web-market/host.js` 在运行期即时热生效。
-   - **我的工坊自建能力**：员工可在「工具箱 → 我的工坊」整页编辑器中编写/上传个人技能（`.md`/`.zip`）、登记出站白名单内的远程连接器（`mcp`）、组装个人数字员工（填写「岗位职责说明」，持久化至 `~/.dsh/custom-presets/` 并通过 `ctx.agentPresets.register()` 即刻挂载），并提交「申请上架」指定共享组织范围。
+   - **官方与组织级能力**：8 名平台内置数字员工（「公文拟稿专员」「汇报 PPT 专家」「资料库问答顾问」「数据分析与图表专家」「会议纪要与周报秘书」「制度与合同审校顾问」「技术方案与架构专员」「内网门户采编专员」）及管理员上架/审核通过的数字员工（`preset`）、技能（`skill`）、扩展工具连接器（`mcp`）进入「工具箱 → 能力广场」，按 ISC 四级组织树继承可见；员工点击启用/停用均由 `dsh-web-market/host.js` 在运行期即时热生效。
+   - **我的工坊自建能力**：员工可在「工具箱 → 我的工坊」整页编辑器中编写/上传个人技能（`.md`/`.zip`）、登记受控出站范围内的扩展工具连接器（`mcp`，可直接填入平台内置演示端点 `http://platform:8000/mcp-demo` + `Bearer demo-secret-2026` 一键测通）、组装个人数字员工（填写「岗位职责说明」，持久化至 `~/.dsh/custom-presets/` 并通过 `ctx.agentPresets.register()` 即刻挂载），并提交「申请上架」指定共享组织范围。
 
 ## 插件与能力包结构（以 `deploy/instance/plugins/dsh-web-sample` 脚手架为例）
 
@@ -28,5 +28,5 @@ dsh-web-sample/
   - **业务应用（`app`）**：`dsh.kind: "plugin"`（推荐显式标注 `dsh.appKind: "business-app"`）；
   - **数字员工（`preset`）**：`dsh.kind: "preset"`，携带 `dsh.preset`（`id`、`name`、`avatar`、`description`、`systemPrompt`、`skillNames`、`mcpServers`、`starters`）；
   - **技能（`skill`）**：`dsh.kind: "skill"`，包根含 `SKILL.md`；
-  - **MCP 服务（`mcp`）**：`dsh.kind: "mcp"`，声明 `dsh.mcp` 远程 HTTP 连接规格（目标地址须在平台出站白名单内，可用 `${JUPYTERHUB_API_TOKEN}` 占位实例令牌）。
-- **全形态开发与挂载完整指南**：独立前端业务应用、后端服务、多文件技能包、`streamable-http` MCP、数字员工组装与受控 Playwright 网页自动化的端到端接入步骤，详见 [docs/scenario-onboarding.md](scenario-onboarding.md) 及 `docs/DSH平台场景接入手册.docx`。
+  - **扩展工具连接器（`mcp`）**：`dsh.kind: "mcp"`，声明 `dsh.mcp` 远程 Streamable-HTTP 连接规格（目标地址须在平台受控出站允许范围内，内置 `http://platform:8000/mcp-demo` 演示端点，可用 `${JUPYTERHUB_API_TOKEN}` 占位实例令牌）。
+- **全形态开发与挂载完整指南**：独立前端或全栈一体包业务应用、后端服务、多文件技能包、`streamable-http` 扩展工具连接器、数字员工组装与受控浏览器网页自动化的端到端接入步骤，详见 [docs/scenario-onboarding.md](scenario-onboarding.md) 及 `docs/DSH平台场景接入手册.docx`。

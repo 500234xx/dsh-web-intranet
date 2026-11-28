@@ -3,6 +3,8 @@ import {
   closeDrawer,
   confirmModal,
   esc,
+  flattenOrgTree,
+  fmtDateTime,
   fmtTime,
   openDrawer,
   openOneTimeTokenModal,
@@ -17,7 +19,7 @@ function catLabel(cat) {
   if (cat === 'app') return '业务应用';
   if (cat === 'preset') return '数字员工';
   if (cat === 'skill') return '办公技能';
-  if (cat === 'mcp') return '连接器';
+  if (cat === 'mcp') return '扩展工具连接器';
   return '能力';
 }
 
@@ -318,17 +320,20 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           </div>
 
           <div id="vis-orgs-box" ${visMode === 'orgs' ? '' : 'hidden'}>
-            <div class="ops-org-list" style="max-height:150px;">
-              ${orgs
-                .map(
-                  (o) => `
-                <label class="ops-org-item">
-                  <input type="checkbox" data-vis-org="${esc(o.bizorg_id)}" ${selectedOrgs.has(o.bizorg_id) ? 'checked' : ''} />
-                  <span>${esc(o.bizorg_name)}</span>
-                </label>
-              `,
-                )
-                .join('')}
+            <div style="display:flex;flex-direction:column;gap:8px;">
+              <input type="search" class="q-input q-input--sm" id="vis-org-search" placeholder="搜索单位、部门或班组名称…" />
+              <div class="ops-org-list" style="max-height:180px;" id="vis-org-list">
+                ${flattenOrgTree(orgs)
+                  .rows.map(
+                    ({ org: o, depth }) => `
+                  <label class="ops-org-item" style="padding-left:${12 + depth * 18}px;">
+                    <input type="checkbox" data-vis-org="${esc(o.bizorg_id)}" ${selectedOrgs.has(o.bizorg_id) ? 'checked' : ''} />
+                    <span style="font-weight:${depth <= 1 ? '600' : '400'};">${esc(o.bizorg_name)}</span>
+                  </label>
+                `,
+                  )
+                  .join('')}
+              </div>
             </div>
           </div>
 
@@ -398,12 +403,35 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           };
         });
 
-        root.querySelectorAll('[data-vis-org]').forEach((cb) => {
-          cb.onchange = () => {
-            const oid = cb.getAttribute('data-vis-org');
-            if (cb.checked) selectedOrgs.add(oid);
-            else selectedOrgs.delete(oid);
-          };
+        const bindVisOrgCheckboxes = () => {
+          root.querySelectorAll('[data-vis-org]').forEach((cb) => {
+            cb.onchange = () => {
+              const oid = cb.getAttribute('data-vis-org');
+              if (cb.checked) selectedOrgs.add(oid);
+              else selectedOrgs.delete(oid);
+            };
+          });
+        };
+        bindVisOrgCheckboxes();
+
+        root.querySelector('#vis-org-search')?.addEventListener('input', (e) => {
+          const kw = e.target.value;
+          const listEl = root.querySelector('#vis-org-list');
+          if (!listEl) return;
+          const { rows } = flattenOrgTree(orgs, kw);
+          listEl.innerHTML = rows.length
+            ? rows
+                .map(
+                  ({ org: o, depth }) => `
+                <label class="ops-org-item" style="padding-left:${12 + depth * 18}px;">
+                  <input type="checkbox" data-vis-org="${esc(o.bizorg_id)}" ${selectedOrgs.has(o.bizorg_id) ? 'checked' : ''} />
+                  <span style="font-weight:${depth <= 1 ? '600' : '400'};">${esc(o.bizorg_name)}</span>
+                </label>
+              `,
+                )
+                .join('')
+            : `<div class="q-subtle" style="padding:14px;text-align:center;">未匹配到对应的组织或部门</div>`;
+          bindVisOrgCheckboxes();
         });
 
         root.querySelector('#vis-ai-draft-btn')?.addEventListener('click', async (ev) => {
@@ -606,21 +634,19 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
       onMount: (root) => {
         const inner = root.querySelector('#acl-drawer-inner');
         const buildOrgListHtml = () => {
-          const kw = orgKw.trim().toLowerCase();
-          const filteredOrgs = orgs.filter((o) =>
-            !kw ? true : `${o.bizorg_name || ''} ${o.path || ''} ${o.bizorg_id}`.toLowerCase().includes(kw),
-          );
-          if (!filteredOrgs.length) {
+          const { rows } = flattenOrgTree(orgs, orgKw);
+          if (!rows.length) {
             return `<div class="q-subtle" style="padding:16px;text-align:center;">未匹配到对应的组织或部门</div>`;
           }
-          return filteredOrgs
-            .map((o) => {
-              const depth = Math.max(0, (String(o.path || '').split('/').length || 1) - 1);
+          return rows
+            .map(({ org: o, depth, ancestorIds }) => {
               const checked = selectedOrgs.has(o.bizorg_id);
+              const coveredByParent = !checked && ancestorIds.some((aid) => selectedOrgs.has(aid));
               return `
-                <label class="ops-org-item" style="padding-left:${12 + depth * 16}px;">
+                <label class="ops-org-item" style="padding-left:${12 + depth * 18}px;">
                   <input type="checkbox" data-oid="${esc(o.bizorg_id)}" ${checked ? 'checked' : ''} />
-                  <span>${esc(o.bizorg_name)}</span>
+                  <span style="font-weight:${depth <= 1 ? '600' : '400'};">${esc(o.bizorg_name)}</span>
+                  ${coveredByParent ? '<span class="q-subtle">（已随上级部门覆盖）</span>' : ''}
                 </label>
               `;
             })
@@ -634,6 +660,8 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
               if (cb.checked) selectedOrgs.add(oid);
               else selectedOrgs.delete(oid);
               if (countEl) countEl.textContent = String(selectedOrgs.size);
+              listEl.innerHTML = buildOrgListHtml();
+              bindOrgCheckboxes(listEl, countEl);
             };
           });
         };
@@ -783,7 +811,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             </div>
             <div class="q-subtle" style="display:flex;gap:16px;flex-wrap:wrap;">
               <span>同源安全网关：<code>${esc(d.gateway_prefix || `/services/platform/apps/${svcName}`)}</code></span>
-              ${d.started_at ? `<span>启动时间：${esc(fmtTime(d.started_at))}</span>` : ''}
+              ${d.started_at ? `<span>启动时间：${esc(fmtDateTime(d.started_at))}（北京时间）</span>` : ''}
               <span>异常重启次数：${Number(d.restart_count || 0)}</span>
             </div>
           </div>
@@ -989,7 +1017,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           <span class="q-count">${presetItems.length}</span>
         </button>
         <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'tools'}" data-ctab="tools">
-          <span>技能与连接器</span>
+          <span>技能与扩展工具连接器</span>
           <span class="q-count">${toolItems.length}</span>
         </button>
         <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'reviews'}" data-ctab="reviews">

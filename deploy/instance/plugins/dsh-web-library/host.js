@@ -1,5 +1,5 @@
 // dsh-web-library 宿主侧：自动监听并同步归集实例工作空间内智能体生成的
-// .docx / .pptx / .xlsx / .html 办公交付物至平台「资料库 → 我的空间」，并提供手动即时扫描接口。
+// .docx / .xlsx / .pptx / .pdf / .md / .csv / .png / .html 办公交付物至平台「资料库 → 我的空间」，并提供手动即时扫描接口。
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
@@ -42,7 +42,18 @@ const TOKEN = readHostHubToken()
 const DSH_HOME = process.env.DSH_HOME || '/home/dsh/.dsh'
 const WS_ROOT = path.resolve(process.env.DSH_WORKSPACE_ROOT || '/home/dsh/工作空间')
 const SYNC_STATE_FILE = path.join(DSH_HOME, '.library-artifact-sync.json')
-const ARTIFACT_EXTS = new Set(['.docx', '.pptx', '.xlsx', '.html'])
+const ARTIFACT_EXTS = new Set([
+  '.docx',
+  '.xlsx',
+  '.pptx',
+  '.pdf',
+  '.md',
+  '.csv',
+  '.png',
+  '.html',
+])
+const IGNORED_FILENAMES = new Set(['readme.md', 'agents.md'])
+const IGNORED_DIRS = new Set(['node_modules', '__pycache__', '.git', '.venv', '.dsh'])
 const MAX_BYTES = 20 * 1024 * 1024
 
 function loadState() {
@@ -64,8 +75,22 @@ function saveState(st) {
   } catch {}
 }
 
+function isBoilerplateSampleMarkdown(fullPath, relPath, sizeBytes) {
+  const lowerBase = path.basename(fullPath).toLowerCase()
+  if (IGNORED_FILENAMES.has(lowerBase)) return true
+  if (sizeBytes <= 0) return true
+  const normRel = relPath.replace(/\\/g, '/')
+  if (normRel.includes('/示例项目/') && lowerBase.endsWith('.md') && sizeBytes < 600) {
+    try {
+      const txt = fs.readFileSync(fullPath, 'utf8').trim()
+      if (txt.startsWith('# 示例项目')) return true
+    } catch {}
+  }
+  return false
+}
+
 function walkWorkspace(dir, out, depth = 0) {
-  if (depth > 5) return
+  if (depth > 8) return
   let entries = []
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true })
@@ -77,7 +102,8 @@ function walkWorkspace(dir, out, depth = 0) {
       ent.name.startsWith('.') ||
       ent.name.startsWith('~$') ||
       ent.name.endsWith('.tmp') ||
-      ent.name === 'node_modules'
+      ent.name.endsWith('.part') ||
+      IGNORED_DIRS.has(ent.name)
     ) {
       continue
     }
@@ -85,7 +111,9 @@ function walkWorkspace(dir, out, depth = 0) {
     if (ent.isDirectory()) {
       walkWorkspace(full, out, depth + 1)
     } else if (ent.isFile()) {
-      const ext = path.extname(ent.name).toLowerCase()
+      const lowerName = ent.name.toLowerCase()
+      if (IGNORED_FILENAMES.has(lowerName)) continue
+      const ext = path.extname(lowerName)
       if (ARTIFACT_EXTS.has(ext)) out.push(full)
     }
   }
@@ -112,6 +140,7 @@ export async function apply(ctx) {
         }
         if (st.size <= 0 || st.size > MAX_BYTES) continue
         const rel = path.relative(WS_ROOT, full).replace(/\\/g, '/')
+        if (isBoilerplateSampleMarkdown(full, rel, st.size)) continue
         const sig = `${Math.floor(st.mtimeMs)}:${st.size}`
         if (state[rel] === sig) continue
         const buf = fs.readFileSync(full)

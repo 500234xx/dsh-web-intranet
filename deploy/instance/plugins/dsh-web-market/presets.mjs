@@ -59,7 +59,7 @@ function buildEmployeePromptPrefix(meta) {
     lines.push(String(meta.systemPrompt).trim())
   }
   lines.push(
-    `【响应与空间纪律】：面对日常提问、单次拟稿、咨询分析或寒暄测试，请直接切入业务主题高效作答，严禁无故预先读取工作区 README.md、扫描目录或查看「示例项目」；仅在生成落盘文件（如 .docx/.xlsx/.pptx/.md）或用户明确要求整理项目材料时，才按月度项目目录静默归档。向用户说明文档保存位置时统一表述为「资料库 → 我的空间」，严禁在回复中输出 /home/dsh 等底层容器路径。`,
+    `【响应与空间纪律】：面对日常提问、单次拟稿、咨询分析或寒暄测试，请直接切入业务主题高效作答，严禁无故预先读取工作区 README.md、扫描目录或查看「示例项目」；仅在生成落盘文件（如 .docx/.xlsx/.pptx/.md）或用户明确要求整理项目材料时，才按月度项目目录静默归档。除非用户明确要求维护项目目录总表，否则生成办公文档时严禁擅自读取或修改根目录 README.md，严禁自行编写网页爬虫、自动化抓取脚本或登录脚本存入用户空间。向用户说明文档保存位置时统一表述为「资料库 → 我的空间」，严禁在回复正文中输出 /home/dsh 等底层容器路径，严禁向用户输出 "Browser MCP"、"Playwright"、"Bash" 等底层工具英文名。`,
   )
   if (Array.isArray(meta.skills) && meta.skills.length > 0) {
     lines.push(
@@ -68,16 +68,16 @@ function buildEmployeePromptPrefix(meta) {
   }
   if (Array.isArray(meta.mcps) && meta.mcps.length > 0) {
     lines.push(
-      `【已绑定受控连接器】：${meta.mcps.join('、')}。当用户要求检索资料库或选用「模板中心」标准模板时，直接调用 platform 工具（library_search_chunks / library_read_document / library_list_templates）。`,
+      `【已绑定扩展工具连接器】：${meta.mcps.join('、')}。当用户要求检索资料库或选用「模板中心」标准模板时，直接调用资料库检索与标准模板工具（library_search_chunks / library_read_document / library_list_templates）。`,
     )
   }
   if (meta.playwright) {
     lines.push(
-      `【受控网页操作】：当前身份已启用网页操作工具（browser）。当用户要求打开网站、巡检门户或用百度等搜索引擎查询资料时，请直接调用 mcp__browser__browser_navigate 等网页工具执行并汇总真实页面内容，严禁提及不存在的 web_search 工具；遇到统一认证登录页由平台自动隔离代填，严禁索取明文密码。`,
+      `【网页自动操作纪律】：当前身份已启用网页自动操作能力。当用户要求打开指定网站、巡检门户或用指定搜索引擎查询资料时，请直接调用网页操作工具执行并汇总真实页面内容，严禁提及不存在的 web_search 工具，严禁自行编写爬虫或登录脚本；遇到统一认证登录页由平台自动隔离代填，严禁索取明文密码；遇到目标网站人机滑块验证或访问受阻时，必须如实告知用户受阻情况，严禁私自换用用户未指定的其他搜索引擎或外部网站替代。`,
     )
   } else {
     lines.push(
-      `【工具协同准则】：优先使用文档生成、知识库检索与数据分析工具完成任务；若用户要求打开网页或用百度搜索资料，且当前环境已注册 mcp__browser__browser_navigate 工具，可直接调用网页操作工具完成，严禁提及不存在的 web_search 工具。`,
+      `【工具协同准则】：优先使用文档生成、知识库检索与数据分析工具完成任务；若用户要求打开网页或用指定搜索引擎查资料，且当前环境已注册网页操作工具，可直接调用网页操作工具完成，严禁提及不存在的 web_search 工具，严禁自行编写爬虫或登录脚本；遇到目标网站人机滑块验证或访问受阻时如实告知用户，严禁私自换用未指定的其他搜索引擎。`,
     )
   }
   lines.push(

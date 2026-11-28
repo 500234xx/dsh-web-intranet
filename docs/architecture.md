@@ -8,9 +8,9 @@
 
 | 层 | 访问面 | 管什么 |
 | --- | --- | --- |
-| L0 身份 | 统一登录（ISC OAuth2；联调期模拟 ISC `:9100/admin`） | 谁能进：四级组织树与实名账号源 |
-| L1 平台 | 个人工作台 `/user/<名>/`（对话 / 资料库 / 工具箱）+ 运营管理台 `/services/platform/ops` | 平台怎么跑：隔离容器、唯一模型池、资料库、数字员工与工具箱、受控 Playwright、出站白名单、静态合规审计 |
-| L2 业务 | 已授权业务应用（如「督办」，按 ISC 组织授权直挂侧栏） | 业务怎么转：场景自管组织锚点、业务角色、业务流转与场景自管表 |
+| L0 身份与准入 | 统一登录（ISC OAuth2；联调期模拟 ISC `:9100/admin`）+ 平台准入范围门禁 | 谁能进：四级组织树与实名账号源 + 双模准入拦截（`scoped` 组织子树+特批个人白名单 / `all` 全员开放，未获准入返回 `403` 中文受限页且绝不唤醒实例） |
+| L1 平台 | 个人工作台 `/user/<名>/`（对话 / 资料库 / 工具箱）+ 运营管理台 `/services/platform/ops` | 平台怎么跑：隔离容器、唯一模型池、OnlyOffice/Tiptap 资料库、数字员工与工具箱、受控浏览器防反控与留痕、双模出站代理、静态合规审计 |
+| L2 业务 | 已授权业务应用（如「督办」「设备借用」，按 ISC 组织授权直挂侧栏并免重启热同步） | 业务怎么转：场景自管组织锚点、业务角色、业务流转与场景自管表 |
 
 ---
 
@@ -18,37 +18,37 @@
 
 ```mermaid
 flowchart LR
-    subgraph ADMIN["管理面 —— 运营管理台 /services/platform/ops（6 大治理板块）"]
-        O1["1. 运行概览<br/>核心指标 / 回收闲置实例 / 服务健康墙"]
-        O2["2. 用户与实例<br/>ISC 四级组织实名总表 + 容器 CPU/内存 / 配额"]
-        O3["3. 能力目录与组织授权<br/>业务应用·数字员工·技能·MCP 组织子树授权 / 默认启用 / 上架审核队列"]
-        O4["4. 安全与出站白名单<br/>容器 egress IP·域名白名单 / 全员自建能力巡检封禁"]
-        O5["5. 静态合规审计中心<br/>多维静态检索 + 同构会话轨迹与 Playwright 高亮截图连环画回放"]
-        O6["6. 唯一模型网关配置<br/>唯一对外逻辑模型 → 多上游模型池热切换与拨测"]
+    subgraph ADMIN["管理面 —— 运营管理台 /services/platform/ops（五大治理模块）"]
+        O1["1. 运营概览<br/>核心指标 / 活跃排行 / 顶栏常驻健康胶囊"]
+        O2["2. 组织与成员<br/>ISC 四级组织树 / 平台准入范围(scoped·all) / 实例配额"]
+        O3["3. 应用与能力中心<br/>全栈 .tgz 一键部署 / 数字员工·技能·扩展工具连接器 / 审核巡检"]
+        O4["4. 知识与模板治理<br/>公共标准母版 OnlyOffice 在线维护 / 团队知识库全局治理"]
+        O5["5. 模型、联网与审计<br/>主备模型热切 / 双模出站代理与拨测加白 / 静态图文审计回放"]
     end
     subgraph USER["员工面 —— 个人 DSH 工作台 /user/&lt;账号&gt;/（四大一级导航）"]
-        W1["1. 对话（数字员工定场 + 单轮挂装备）<br/>空白中央选数字员工 → 首轮上浮吸顶锁定 · 左栏会话按员工分组<br/>底栏 + 资料/附件 │ 技能/MCP 原地高亮胶囊 │ 发送 + 右侧自动化只读实况"]
-        W2["2. 资料库（双栏知识与协同空间）<br/>最近 / 对话产物 / 我的资料 / 团队空间(.md 共编 + Office 免下载预览 + 母版库)"]
-        W3["3. 工具箱<br/>能力广场（按 ISC 组织可见）+ 我的工坊（传 Skill / 接远程 MCP / 0秒热组装数字员工 / 申请上架）"]
-        W4["4. 已授权业务应用（如：督办）<br/>按 ISC 组织授权启动履约，平铺直挂左侧主导航栏"]
-        W5["个人设置弹窗（dsh-web-nav）<br/>ISC 实名档案 / 自动化凭据托管(AES-256-GCM) / 6 项通用外观设置"]
+        W1["1. 对话（数字员工 + 顶部引用条带 + @检索 + 删除会话）<br/>3x3 席位与引导词 → dsh-turn-speaker 专员抬头<br/>上方显著引用条带 · 底栏 资料库/网页操作/技能与工具 + 右侧只读网页实况"]
+        W2["2. 资料库（我的空间 + 团队知识库 + 模板中心）<br/>OnlyOffice 原版协同(隐藏外层重复批注) / Tiptap 云文档显式恢复历史版本"]
+        W3["3. 工具箱<br/>能力广场 + 我的工坊（AI 生成岗位配置 / 扩展工具连接器对接 /mcp-demo / 申请上架）"]
+        W4["4. 已授权业务应用（如：督办、设备借用）<br/>启动履约 + 前端轮询与焦点事件免重启热挂载/下架移除"]
+        W5["个人设置弹窗与管理快捷入口（dsh-web-nav）<br/>ISC 实名档案 / 自动登录凭据(AES-256-GCM) / 6 项偏好 / 管理员直达后台"]
     end
-    O3 -.->|"组织授权 / 默认启用 / 审核批准"| W1 & W3 & W4
-    O4 -.->|"iptables 出站白名单下发"| USER
-    O6 -.->|"唯一逻辑模型热切换"| W1
-    W1 & W2 & W3 -.->|"全轨迹 + 资料库操作 + Playwright 逐帧高亮截图"| O5
+    O2 -.->|"双模准入拦截 / 缩窄自动停容器"| USER
+    O3 -.->|"组织授权 / 免重启热挂载 / 审核发布"| W1 & W3 & W4
+    O4 -.->|"标准母版与团队空间治理"| W2
+    O5 -.->|"双模 egress 0秒切换 / 唯一逻辑模型热切"| USER & W1
+    W1 & W2 & W3 -.->|"全轨迹 + 资料库操作 + 受控浏览器高亮截图"| O5
 ```
 
 ### 页面功能点与跨页关联明细
 
 | 归属面 | 页面 / 入口 | 核心功能点 | 关联的上下游页面与数据联动 |
 | --- | --- | --- | --- |
-| **认证与过渡面** | **统一登录页、实例拉起页 & 中文拦截引导页**<br>`:8000/hub/login` → ISC | 多标签并发 OAuth `state` 池；换号自动清理跨端 Cookie；停用/标删账号拒登并停实例。 | 账号与四级组织树来自 ISC（`POST /api/idp/isc/soap` & `/sync`）；登录记静态审计。 |
-| **个人工作台** | **对话（新建对话 + 按数字员工分组会话）**<br>左栏一级「对话」 | 新建空白态展示 `3×3` 无框「数字员工席位」与 3 条开场引导词；锁定后会话顶栏收敛为 `22px` 无框浅灰只读标注，每轮 AI 回复正上方展示 `dsh-turn-speaker`（`24×24px` 专员头像 + 专员名/职责短签，移除末尾 `turnTail` 徽标），保留原生 `.widthHandle` 列宽拖拽与「对话 \| 轨迹」页签；底栏按 `sessionKey` 隔离装备胶囊（`资料库 / 网页操作 / 技能与工具 ▾`）；右栏展示只读「网页操作」实况。 | 数字员工列表由 **能力广场默认启用/已启用** 与 **我的工坊自建** 合成；落盘交付物静默归入 **资料库「我的空间」**（禁露 `/home/dsh/...` 路径）；统一调 **唯一模型网关**；全轨迹与截图同步归档 **静态合规审计**。 |
-| **个人工作台** | **资料库（扫视列表 + 720px 版心阅读空间）**<br>左栏一级「资料库」 | 含 `+ 新建`、`最近/收藏/共享`、`对话产物`、`我的资料`、`团队空间`（部门空间、全员公共去单位化的「公文与 PPT 母版库」、项目空间）；原生 `.md`/表格多人共编与前后对比式智能润色，默认收起右侧浮动批注栏；母版支持「用它起草 / 复制到我的资料」；`.docx/.xlsx/.pptx/.pdf` 免下载高清预览，`.html` 展示下载/引用文件卡片。 | 对话中输入 `@` 或点「用它起草」直接将母版/文档带入会话；文档入库自动分块索引支撑溯源问答。 |
-| **个人工作台** | **工具箱（能力广场 + 整页工坊）**<br>左栏一级「工具箱」 | **能力广场**按 ISC 组织权限展示 `数字员工 / 技能 / 连接器`（乐观更新启停）；**我的工坊**采用独立整页双栏编辑器（防遮罩误触丢稿，隐藏 `slug`，口令式连接器请求头不回显），支持必选组织可见范围提交「申请上架」。 | 业务应用默认不公开且不混入工具箱；「申请上架」直推 `/ops` 审核队列，批准后推入内网源并发布至对应组织范围。 |
-| **个人工作台** | **已授权业务应用 & 个人设置弹窗**<br>左栏业务入口 / 左下角头像 | 按组织授权直挂「督办」等独立业务应用；设置弹窗含「账户」、「自动登录凭据」（加密保存统一认证口令永不回显，清除前二次确认）与 6 项偏好设置。 | 业务应用通过 `GET /api/idp/directory` 消费组织名录；托管凭据由门禁密钥隔离保护。 |
-| **运营管理台** | **6 大青衡治理面板（`ops_ui/`）**<br>`/services/platform/ops` | 概览、人员与实例、能力与授权（可搜索组织树抽屉 + 待审分段）、安全、审计（流式导出 + 全屏轨迹阅读页回放）、模型（主用/热备卡片与确认切换）。 | 容器启动时拉取 **出站白名单** 写入 `iptables`；全站共用 `@dsh-web/ui` 青衡设计系统令牌。 |
+| **认证与准入面** | **统一登录页、平台准入拦截页 & 实例拉起页**<br>`:8000/hub/login` → ISC | 多标签并发 OAuth `state` 池；换号自动清理跨端 Cookie；**双层平台准入拦截**（Hub `IscAuthenticator` + 平台 `identify`/`user_groups`）：未纳入准入范围或已停用账号返回 `403` 中文友好受限页（附换号重登链接），绝不创建或唤醒实例容器。 | 准入策略由 `/ops`「组织与成员 → 平台准入范围」管控（线上默认 `scoped`: `o1` 全员 + 特批 `waibuce`，`platform-admin` 保底放行）；缩窄范围即时停止被移出者容器。 |
+| **个人工作台** | **对话（新建对话 + 分组会话 + 顶部引用条带）**<br>左栏一级「对话」 | 新建空白态展示 `3×3` 无框数字员工席位与 3 条引导词；锁定后会话顶栏为 `22px` 无框浅灰只读标注，每轮回复正上方展示 `dsh-turn-speaker`（`24×24px` 专员头像 + 名称/职责短签），保留原生 `.widthHandle` 拖拽与「对话 \| 轨迹」；**已选引用胶囊上移至输入框顶部显著条带**，输入 `@` 触发资料库文档检索，「用它起草」自动替换未发草稿中的旧模板引用；左栏会话支持二次确认 **「删除会话」**；清理文件卡片无桌面英文提示；右栏展示只读「网页操作」实况。 | 数字员工由能力广场与工坊合成；工作空间保持静默（禁擅改 `README.md` 与自写登录脚本），办公产物递归归入 **资料库「我的空间 → AI 对话产出」**；全轨迹与截图归档 **静态合规审计**。 |
+| **个人工作台** | **资料库（我的空间 + 团队知识库 + 模板中心）**<br>左栏一级「资料库」 | 左栏同级图标对齐（`最近与收藏 / 模板中心 / 我的空间 / 团队知识库`）；`.docx/.xlsx/.pptx` 经 OnlyOffice 原版多人实时协同（**隐藏外层重复留言式批注，仅留「历史版本」**）；`.md` 云文档经 Tiptap 编辑与对比润色，**每次实质保存/润色自动递增版本并显式提供「恢复此版本」按钮**；模板「复制并编辑」同步切左栏至「我的空间」；`.html` 仅展示下载/引用卡片。 | 对话输入 `@` 或点模板「用它起草」直接挂载至输入框顶部引用条带；文档保存与 OnlyOffice 回调自动重算 PostgreSQL 分块全文索引。 |
+| **个人工作台** | **工具箱（能力广场 + 整页智能工坊）**<br>左栏一级「工具箱」 | **能力广场**按 ISC 组织权限展示 `数字员工 / 技能 / 扩展工具连接器`（乐观更新启停，支持复制官方数字员工）；**我的工坊**整页双栏防丢稿编辑器支持一句话 AI 生成岗位配置、上传复合技能、配置 **扩展工具连接器**（默认示例指向内置 `http://platform:8000/mcp-demo` 演示端点，口令请求头不回显）及必选组织范围提交「申请上架」。 | 业务应用不混入工具箱；工坊可直接连接平台内置 `/mcp-demo`（`Bearer demo-secret-2026`）完成零外部依赖实机联调；上架单直推 `/ops` 审核。 |
+| **个人工作台** | **已授权业务应用 & 个人设置弹窗**<br>左栏业务入口 / 左下角头像 | 按组织授权平铺挂载业务应用，**前端通过轮询与窗口焦点事件免重启热挂载新授权全栈应用、即时移除下架应用**；设置弹窗含「账户」、「自动登录凭据」（AES-256-GCM 单向保存）与 6 项偏好设置，管理员左下角配「管理后台」快捷入口。 | 全栈应用经 `/services/platform/apps/<名>/*` 免重启同源网关完成登录与组织 ACL 校验；消费 `GET /api/idp/directory` 只读名录。 |
+| **运营管理台** | **五大企业级治理模块（`ops_ui/`）**<br>`/services/platform/ops` | 全局顶栏常驻健康状态胶囊、容器日志统一展示北京时间；含 `运营概览`、`组织与成员`（去重组织树 + 全量成员表 + **平台准入范围**双模配置 + 配额）、`应用与能力中心`（先序缩进授权树 + 全栈 `.tgz` 一键起容器 + 审核巡检）、`知识与模板治理`、`模型、联网与审计`（双模出站 0 秒切换 + 拨测被拦联动加白 + 轨迹回放）。 | 准入策略持久化于 `platform_config` 并实时联动 Hub 拦截与容器关停；双模出站策略实时驱动 `egress-proxy:3128`。 |
 
 ---
 
@@ -56,28 +56,28 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-    subgraph 使用侧["内网各部门员工"]
-        U["员工 / 团队协作者 / 业务角色（ISC 实名组织归属）"]
+    subgraph 使用侧["内网获准入部门员工与特批人员"]
+        U["员工 / 团队协作者 / 业务角色（ISC 实名组织归属 + 平台准入放行）"]
     end
     subgraph 治理侧["平台治理侧"]
-        PA["平台管理员（platform-admin）"]
+        PA["平台管理员（platform-admin，准入保底放行）"]
     end
     subgraph 底座核心["信通千问平台底座（dsh-web-intranet）"]
-        ACC["统一身份与四级组织同步（ISC_SSO）"]
-        DE["同构数字员工与自由装备组合（DSH Preset + Skill + MCP）"]
-        LIB["个人与团队协同资料库（母版沉淀 / .md 共编 / PG 分块检索）"]
-        WRK["工具箱（组织级能力广场 + 我的工坊自建与上架审核）"]
-        PW["受控无头 Playwright + 个人加密 ISC 凭据代填 + 双端截图留痕"]
-        SEC["唯一模型池网关 + 容器出站默认拒绝白名单 + 静态合规审计"]
+        ACC["统一身份、四级组织同步与双模平台准入控制（ISC_SSO + scoped/all）"]
+        DE["同构数字员工、顶部引用条带与自由装备组合（Preset + Skill + 扩展工具连接器）"]
+        LIB["个人与团队协同资料库（模板中心 / OnlyOffice 协同 / Tiptap 多版本回滚 / PG 检索）"]
+        WRK["工具箱（组织级能力广场 + 智能工坊 + 内置 /mcp-demo 演示端点）"]
+        PW["受控浏览器自动化（防反控管理后台 + 断连无感重拉 + 官方 ISC 代填 + 截图留痕）"]
+        SEC["唯一模型池网关 + 双模受控出站代理（egress-proxy）+ 静态合规审计"]
     end
     subgraph 业务应用侧["独立业务应用仓（一场景一独立仓）"]
-        APP["重型 GUI 业务应用（如 dsh-supervision「督办」）<br/>按 ISC 组织授权直挂侧栏，自管业务流转与数据"]
+        APP["重型 GUI 业务应用（如 dsh-supervision「督办」、全栈一体包应用）<br/>按组织授权直挂侧栏，支持运行期免重启热挂载与移除"]
     end
 
-    U -->|单点登录| ACC --> DE & LIB & WRK & APP
+    U -->|单点登录 + 准入校验| ACC --> DE & LIB & WRK & APP
     DE --> LIB & PW
     WRK -->|热组装/共享| DE
-    PA -->|授权/审上架/配白名单/查静态审计/切模型池| ACC & WRK & SEC
+    PA -->|配准入范围/授权应用/审上架/切出站模式/查审计/切模型池| ACC & WRK & LIB & SEC
 ```
 
 ---
@@ -90,41 +90,46 @@ flowchart LR
 
     subgraph Hub["hub（对外唯一入口 :8000）"]
         CHP["configurable-http-proxy :8000"]
-        AUTH["IscAuthenticator（多标签 state 池）"]
-        SPAWN["IntranetSpawner + guardian :8091"]
+        AUTH["IscAuthenticator（多标签 state 池 + 平台准入拦截 403 中文页）"]
+        SPAWN["IntranetSpawner + guardian :8091（含 dsh-app-* 全栈应用容器编排）"]
     end
 
     subgraph Plat["platform :8000（internal）"]
-        OPS["运营管理台 /ops（六大治理板块）"]
-        AUTHAPI["共用会话 + /api/idp/directory + 加密凭据保险箱 API"]
-        CATAPI["能力目录（ISC 组织子树可见性 / 默认启用）+ 上架审核打包器"]
-        LIBAPI["团队资料库协同服务 + PG 分块全文检索 MCP"]
-        SECAPI["出站白名单下发 + 唯一模型池映射 + 静态审计归并"]
+        OPS["运营管理台 /ops（五大治理模块）"]
+        AUTHAPI["共用会话 + 平台准入策略 API + /api/idp/directory + 凭据保险箱"]
+        CATAPI["能力目录（先序组织子树 ACL / 全栈应用同源网关）+ 上架审核打包器"]
+        LIBAPI["OnlyOffice/Tiptap 协同资料库 + PG 分块检索 + /mcp-demo 演示连接器"]
+        SECAPI["双模出站策略 + 唯一模型池映射 + 静态审计归并"]
+    end
+
+    subgraph Egress["egress-proxy :3128 + onlyoffice"]
+        EGP["egress-proxy :3128（默认放行 / 严格白名单 0 秒热切换）"]
+        OO["onlyoffice/documentserver（JWT 同源协同）"]
     end
 
     subgraph Scn["已注册业务应用服务（compose 独立服务或 .tgz 自动拉起的 dsh-app-* 容器）"]
-        SCNAPI["独立业务 API（经 /services/* 或 /services/platform/apps/* 同源网关 + 只读消费 /api/idp/directory）"]
+        SCNAPI["独立业务 API（经 /services/* 或 /services/platform/apps/* 同源网关）"]
     end
 
     subgraph Reg["verdaccio :4873（internal）"]
-        NPM["内网 npm 制品源（业务应用/数字员工/技能/MCP tgz）"]
+        NPM["内网 npm 制品源（业务应用/数字员工/技能/扩展工具连接器 tgz）"]
     end
 
     subgraph Inst["每用户隔离实例容器 dsh-web-&lt;user&gt;"]
-        IPT["start.sh 内核级 netns iptables<br/>internal 与 egress 默认拒绝 + 仅放行平台与出站白名单"]
-        FUL["fulfill-plugins.sh（按组织授权装载业务应用插件）<br/>+ dsh-web-market（履约数字员工/技能/MCP 与我的工坊热注册）"]
-        DSH["dsh web :3080（对话三幕 Preset 交互 + 资料库插件 + 精简 nav）"]
-        PWG["受控无头 Playwright 执行器<br/>闲置自动回收 · 官方 ISC_SSO 底层凭据代填 · 每步红框高亮截图双推"]
+        IPT["start.sh 内核级 netns iptables<br/>默认拒绝直连外网 · 强制经 egress-proxy:3128 受控出站"]
+        FUL["fulfill-plugins.sh（启动期静态履约）<br/>+ dsh-web-market（运行期免重启热挂载全栈应用 / 履约数字员工·技能·连接器）"]
+        DSH["dsh web :3080（样式一专员抬头 + 顶部引用条带 + @资料检索 + 删除会话）"]
+        PWG["browser-gate.mjs 受控浏览器门禁<br/>禁反登平台管理后台 · 断连自动重拉 · 官方 ISC 隔离代填 · 红框截图双推"]
         AW["audit-watch.mjs（采集会话全轨迹与自动化关键帧归档）"]
     end
 
-    GW["model-gateway :4000（唯一对外模型入口 → 多上游池）"]
+    GW["model-gateway :4000（唯一对外模型入口 → 主备上游池）"]
 
     Browser --> CHP --> AUTH
-    CHP --> OPS & SCNAPI & DSH
-    SPAWN --> Inst
+    CHP --> OPS & SCNAPI & DSH & OO
+    SPAWN --> Inst & Scn
     FUL --> CATAPI & NPM
-    IPT --> SECAPI
+    IPT --> EGP --> SECAPI
     DSH --> GW & LIBAPI & PWG & SCNAPI
     AW & PWG --> SECAPI
 ```
@@ -135,24 +140,24 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-    subgraph 身份与授权域["platform-db · 身份与目录授权"]
+    subgraph 身份与授权域["platform-db · 身份、准入与目录授权"]
         ISC[("isc_users / isc_bizorgs / isc_user_orgs<br/>四级组织树与多组织兼职关系")]
-        CAT[("catalog_items / workshop_items / publish_requests / user_enables<br/>业务应用·数字员工·技能·MCP 目录、ISC 组织子树授权、个人工坊与上架审核单")]
+        CAT[("catalog_items / workshop_items / publish_requests / user_enables<br/>业务应用·数字员工·技能·扩展工具连接器目录、组织子树授权与审核单")]
         CRED[("user_vault_credentials<br/>AES-256-GCM 个人托管 ISC 凭据密文")]
     end
 
-    subgraph 资料库与安全审计域["platform-db · 资料库、安全与审计"]
-        LIBD[("library_spaces / library_docs / library_doc_chunks<br/>团队空间权限、协同文档版本与 PostgreSQL 分块全文索引")]
-        EGR[("egress_whitelist / platform_config<br/>容器出站白名单规则与唯一模型池映射")]
-        AUD[("action_log / audit_browser_frames<br/>静态合规审计流水、会话全轨迹与 Playwright 高亮关键帧索引")]
+    subgraph 资料库与安全审计域["platform-db · 资料库、准入出站配置与审计"]
+        LIBD[("library_spaces / library_docs / library_doc_versions / library_doc_chunks<br/>团队空间权限、OnlyOffice/Tiptap 递增历史版本与 PG 分块全文索引")]
+        EGR[("egress_whitelist / platform_config<br/>双模出站规则、平台准入策略 platform_access_policy 与唯一模型池映射")]
+        AUD[("action_log / audit_browser_frames<br/>静态合规审计流水、拨测拦截记录、会话全轨迹与受控浏览器关键帧")]
     end
 
-    subgraph 场景独立域["platform-db · 外部业务应用自管"]
-        SUP[("&lt;scenario&gt;_* + &lt;scenario&gt;_alembic_version<br/>业务应用自有表与迁移链，底座零触碰")]
+    subgraph 场景独立域["platform-db 或 dsh-app-* 持久卷 · 外部业务应用自管"]
+        SUP[("&lt;scenario&gt;_* 表或独立容器 /data 持久卷<br/>业务应用自有数据与迁移链，底座零触碰")]
     end
 
     subgraph 个人实例持久卷["每用户独立卷 dsh-web-&lt;user&gt;"]
-        UD[("/home/dsh/.dsh<br/>我的资料 / 对话产物 / custom-presets/ 个人自建数字员工与技能 / 会话 .jsonl.zstd")]
+        UD[("/home/dsh/.dsh + /home/dsh/工作空间<br/>静默月度归档产出 / custom-presets/ 个人数字员工与技能 / 会话 .jsonl.zstd")]
     end
 
     CAT --> UD
@@ -164,6 +169,6 @@ flowchart TB
 
 ## 五、技术架构与安全边界
 
-1. **网络双层默认拒绝（Zero-Trust Egress）**：实例容器启动阶段由 `NET_ADMIN` 写入 `iptables`——`dsh-web-internal` 仅放行平台核心端点与已注册业务应用且实例间互不可达；`dsh-web-egress` 默认 `DROP`，仅放行 `/ops`「安全与出站白名单」显式登记的受信内网/外部目标地址，彻底封堵个人脚本或自定义 MCP 横向扫描内网。
-2. **无头自动化与凭据零泄露**：移除常驻 `Xvfb + x11vnc + websockify` 远程桌面栈；无头 Chromium 按需拉起、闲置 2 分钟自动销毁；仅在精确匹配官方 `ISC_SSO` 认证源域名时由宿主执行器解密填充托管口令，对 Prompt、返回文本与截图全程脱敏。
-3. **真 ISC 切换四处固定接缝**：认证 `deploy/hub/isc_auth.py`、名录同步 `/api/idp/isc/soap` & `/sync`、平台管理员表 `platform_user_roles`、共用会话 `dsh-platform-session`，切真 ISC 时业务与底座代码零改动（见 [`docs/deployment.md`](deployment.md)）。
+1. **双层平台准入硬拦截与受控出站代理（Zero-Trust Access & Egress）**：未纳入 `platform_access_policy` 准入范围的账号在 Hub 与平台 API 双层 `403` 拦截，绝不分配或唤醒容器，缩窄范围时自动停止被移出者容器；实例容器启动阶段由 `NET_ADMIN` 写入 `iptables` 默认拒绝直连外网且实例间互不可达，受控浏览器与远程工具统一经 `egress-proxy:3128` 动态执行双模出站控制（默认放行 / 严格白名单 0 秒热切）。
+2. **受控浏览器防反控后台、断连自愈与凭据零泄露**：移除常驻 `Xvfb + x11vnc + websockify` 远程桌面栈；无头 Chromium 按需拉起、闲置 2 分钟自动销毁，上游 `@playwright/mcp` 异常断开时自动重拉重试；**`browser-gate.mjs` 强制阻断访问 `/services/platform/ops`、`/api/admin/*`、`/hub/admin` 防智能体借管理员会话反向操作后台**，仅在精确匹配官方 `ISC_SSO` 认证源时底层解密代填托管口令，对上下文、返回文本与截图全程脱敏。
+3. **真 ISC 切换四处固定接缝**：认证 `deploy/hub/isc_auth.py`、名录同步 `/api/idp/isc/soap` & `/sync`、平台管理员与准入策略表 `platform_user_roles` / `platform_config`、共用会话 `dsh-platform-session`，切真 ISC 时业务与底座代码零改动（见 [`docs/deployment.md`](deployment.md)）。

@@ -782,7 +782,7 @@ def register_security_routes(
         return {"ok": True, "mode": next_mode}
 
     async def admin_test_egress(request: Request):
-        _, err = _admin(request)
+        actor, err = _admin(request)
         if err:
             return err
         try:
@@ -797,7 +797,25 @@ def register_security_routes(
         allowed, detail = egress.is_url_allowed(test_url)
         mode = egress.get_mode()
         if not allowed:
-            return {"ok": True, "allowed": False, "mode": mode, "reason": detail}
+            parsed_u = urllib.parse.urlparse(test_url)
+            host_only = (parsed_u.hostname or "").lower()
+            port_num = parsed_u.port or (443 if parsed_u.scheme == "https" else 80)
+            blocked_target = host_only or test_url[:300]
+            audit.record(
+                actor,
+                "egress_blocked",
+                blocked_target,
+                {
+                    "host": host_only,
+                    "port": port_num,
+                    "url": test_url[:300],
+                    "mode": mode,
+                    "source": "admin_egress_test",
+                    "reason": str(detail or "")[:300],
+                },
+                is_error=True,
+            )
+            return {"ok": True, "allowed": False, "mode": mode, "host": host_only, "reason": detail}
         proxy_url = (os.environ.get("DSH_EGRESS_PROXY_URL") or "http://egress-proxy:3128").strip()
         import time as _time
         import httpx as _httpx

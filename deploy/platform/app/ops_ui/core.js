@@ -16,12 +16,29 @@ export function esc(val) {
     .replace(/'/g, '&#39;');
 }
 
+function parseShanghaiDate(val) {
+  if (!val) return null;
+  const raw = String(val).trim();
+  if (!raw || raw.startsWith('0001-')) return null;
+  let norm = raw;
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2}(?:\.\d+)?)?$/.test(raw)) {
+    norm = raw.replace(' ', 'T') + 'Z';
+  } else if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(raw) && /(?:Z|[+-]\d{2}(?::?\d{2})?)$/.test(raw)) {
+    norm = raw.replace(' ', 'T').replace(/([+-]\d{2})$/, '$1:00');
+  } else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(raw) && !/(?:Z|[+-]\d{2}(?::?\d{2})?)$/.test(raw)) {
+    norm = raw + 'Z';
+  } else if (/([+-]\d{2})$/.test(raw)) {
+    norm = raw.replace(/([+-]\d{2})$/, '$1:00');
+  }
+  const d = new Date(norm);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
 export function fmtTime(val) {
   if (!val) return '—';
   const raw = String(val).trim();
-  const norm = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(raw) && !/[Z+-]\d{2}/.test(raw) ? raw.replace(' ', 'T') + '+08:00' : raw;
-  const d = new Date(norm);
-  if (Number.isNaN(d.getTime())) return raw.slice(0, 16);
+  const d = parseShanghaiDate(raw);
+  if (!d) return raw.slice(0, 16);
   const parts = {};
   for (const p of new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Shanghai',
@@ -39,6 +56,111 @@ export function fmtTime(val) {
   return parts.year === curYear ? `${parts.month}-${parts.day} ${hh}:${parts.minute}` : `${parts.year}-${parts.month}-${parts.day}`;
 }
 
+export function fmtDateTime(val) {
+  if (!val) return '—';
+  const raw = String(val).trim();
+  const d = parseShanghaiDate(raw);
+  if (!d) return raw.slice(0, 19);
+  const parts = {};
+  for (const p of new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).formatToParts(d)) {
+    parts[p.type] = p.value;
+  }
+  const hh = parts.hour === '24' ? '00' : parts.hour;
+  return `${parts.year}-${parts.month}-${parts.day} ${hh}:${parts.minute}:${parts.second}`;
+}
+
+export function flattenOrgTree(orgs, keyword = '') {
+  const byId = new Map();
+  for (const o of orgs || []) {
+    if (o && o.bizorg_id) byId.set(o.bizorg_id, o);
+  }
+  const sortOrgs = (a, b) => {
+    const sa = Number.parseInt(String(a.sort_no ?? ''), 10);
+    const sb = Number.parseInt(String(b.sort_no ?? ''), 10);
+    const na = Number.isFinite(sa);
+    const nb = Number.isFinite(sb);
+    if (na && nb && sa !== sb) return sa - sb;
+    if (na !== nb) return na ? -1 : 1;
+    return String(a.bizorg_name || '').localeCompare(String(b.bizorg_name || ''), 'zh-CN');
+  };
+  const childrenMap = new Map();
+  for (const o of byId.values()) {
+    const pid = o.parent_bizorg_id && byId.has(o.parent_bizorg_id) ? o.parent_bizorg_id : '';
+    if (!childrenMap.has(pid)) childrenMap.set(pid, []);
+    childrenMap.get(pid).push(o);
+  }
+  for (const arr of childrenMap.values()) arr.sort(sortOrgs);
+
+  const subtreeMap = new Map();
+  const collectSubtree = (oid, visiting = new Set()) => {
+    if (subtreeMap.has(oid)) return subtreeMap.get(oid);
+    const set = new Set([oid]);
+    if (visiting.has(oid)) return set;
+    visiting.add(oid);
+    for (const ch of childrenMap.get(oid) || []) {
+      for (const subId of collectSubtree(ch.bizorg_id, visiting)) set.add(subId);
+    }
+    subtreeMap.set(oid, set);
+    return set;
+  };
+  for (const oid of byId.keys()) collectSubtree(oid);
+
+  const kw = String(keyword || '').trim().toLowerCase();
+  const keepSet = new Set();
+  if (kw) {
+    for (const o of byId.values()) {
+      const hay = `${o.bizorg_name || ''} ${o.short_name || ''} ${o.path || ''} ${o.bizorg_id}`.toLowerCase();
+      if (hay.includes(kw)) {
+        let cur = o.bizorg_id;
+        const seen = new Set();
+        while (cur && !seen.has(cur) && byId.has(cur)) {
+          seen.add(cur);
+          keepSet.add(cur);
+          const p = byId.get(cur).parent_bizorg_id || '';
+          cur = byId.has(p) ? p : '';
+        }
+      }
+    }
+  }
+
+  const rows = [];
+  const visited = new Set();
+  const walk = (parentId, depth, ancestorIds) => {
+    for (const node of childrenMap.get(parentId) || []) {
+      const oid = node.bizorg_id;
+      if (visited.has(oid)) continue;
+      if (kw && !keepSet.has(oid)) continue;
+      visited.add(oid);
+      rows.push({
+        org: node,
+        depth,
+        ancestorIds,
+      });
+      walk(oid, depth + 1, [...ancestorIds, oid]);
+    }
+  };
+  walk('', 0, []);
+
+  for (const node of [...byId.values()].sort(sortOrgs)) {
+    const oid = node.bizorg_id;
+    if (!visited.has(oid) && (!kw || keepSet.has(oid))) {
+      visited.add(oid);
+      rows.push({ org: node, depth: 0, ancestorIds: [] });
+    }
+  }
+
+  return { byId, childrenMap, subtreeMap, rows };
+}
+
 export function fmtBytes(bytes) {
   const n = Number(bytes || 0);
   if (!n || n <= 0) return '0 B';
@@ -53,6 +175,7 @@ const ACTION_MAP = {
   login: '账号登录',
   logout: '退出登录',
   account_update: '变更成员账号状态',
+  access_policy_update: '更新平台准入范围',
   permission_change: '变更成员管理员角色',
   role_grant: '授予管理员权限',
   role_revoke: '撤除管理员权限',
@@ -178,6 +301,7 @@ export function actionLabel(code) {
 
 export const ACTION_FILTER_OPTIONS = [
   { value: '', label: '全部事件类型' },
+  { value: 'access_policy_update', label: '更新平台准入范围' },
   { value: 'egress_blocked', label: '拦截受限网络访问' },
   { value: 'account_update', label: '变更成员账号状态' },
   { value: 'user_input', label: '发起对话提问' },
@@ -402,6 +526,98 @@ export function updatePendingBadge(count) {
   }
 }
 
+let cachedHealthServices = [];
+
+export function updateGlobalHealth(services) {
+  if (!Array.isArray(services)) return;
+  cachedHealthServices = services;
+  const pill = document.getElementById('ops-global-health-pill');
+  const txt = document.getElementById('ops-global-health-text');
+  if (!pill || !txt) return;
+  const unhealthy = services.filter((s) => !s.ok && !s.optional);
+  pill.dataset.tone = unhealthy.length > 0 ? 'warn' : 'ok';
+  txt.textContent = unhealthy.length > 0 ? `${unhealthy.length} 项服务待关注` : '系统服务正常';
+}
+
+export async function refreshGlobalHealth() {
+  const r = await api('/admin/health');
+  if (r.ok && r.data && Array.isArray(r.data.services)) {
+    updateGlobalHealth(r.data.services);
+  }
+  return cachedHealthServices;
+}
+
+export function openGlobalHealthDrawer() {
+  const renderRows = (list) =>
+    (list || [])
+      .map((h) => {
+        const label = h.title || h.name || '服务节点';
+        const tone = h.ok ? 'ok' : h.optional ? 'idle' : 'danger';
+        const stText = h.ok ? '运行正常' : h.optional ? '未启用（可选）' : '连接异常';
+        const msText = h.ok && h.ms != null ? `${h.ms} ms` : '—';
+        return `
+          <tr class="q-row">
+            <td style="font-weight:500;">${esc(label)}</td>
+            <td>
+              <span class="q-status" data-tone="${tone}">
+                <i class="q-status__dot"></i>
+                <span>${stText}</span>
+              </span>
+            </td>
+            <td class="q-subtle">${esc(msText)}</td>
+          </tr>
+        `;
+      })
+      .join('');
+
+  const unhealthy = cachedHealthServices.filter((s) => !s.ok && !s.optional);
+  openDrawer({
+    eyebrow: '底层服务健康巡检',
+    title: unhealthy.length > 0 ? `${unhealthy.length} 项基础设施待关注` : '平台服务运行正常',
+    size: 'm',
+    html: `
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        <div class="q-subtle">以下为平台核心组件与可选扩展服务的实时连通探测状态：</div>
+        <div class="q-table-wrap">
+          <table class="q-table q-table--compact">
+            <thead>
+              <tr>
+                <th>服务名称</th>
+                <th style="width:132px;">状态</th>
+                <th style="width:110px;">响应延迟</th>
+              </tr>
+            </thead>
+            <tbody id="global-health-tbody">
+              ${
+                cachedHealthServices.length
+                  ? renderRows(cachedHealthServices)
+                  : `<tr><td colspan="3" class="q-subtle" style="padding:18px;text-align:center;">正在探测各组件连接状态…</td></tr>`
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `,
+    footerHtml: `
+      <button type="button" class="q-btn q-btn--secondary q-btn--md" id="health-drawer-probe">重新探测</button>
+      <button type="button" class="q-btn q-btn--primary q-btn--md" id="health-drawer-close">关闭</button>
+    `,
+    onMount: (root) => {
+      root.querySelector('#health-drawer-close').onclick = closeDrawer;
+      const runProbe = async () => {
+        const probeBtn = root.querySelector('#health-drawer-probe');
+        if (probeBtn) probeBtn.disabled = true;
+        const latest = await refreshGlobalHealth();
+        if (probeBtn) probeBtn.disabled = false;
+        const tbody = root.querySelector('#global-health-tbody');
+        if (tbody) tbody.innerHTML = renderRows(latest);
+      };
+      root.querySelector('#health-drawer-probe').onclick = () => void runProbe();
+      if (!cachedHealthServices.length) void runProbe();
+    },
+  });
+}
+
 const PANELS = {
   overview: { title: '运营概览', render: renderOverview },
   users: { title: '组织与成员', render: renderUsers },
@@ -488,6 +704,10 @@ document.addEventListener('keydown', (e) => {
 });
 
 async function boot() {
+  document.getElementById('ops-global-health-pill')?.addEventListener('click', () => {
+    openGlobalHealthDrawer();
+  });
+
   document.getElementById('ops-nav')?.addEventListener('click', (e) => {
     const btn = e.target.closest('.ops-nav__item');
     if (!btn) return;
@@ -517,6 +737,7 @@ async function boot() {
     if (backEl && u.username) backEl.href = `/user/${encodeURIComponent(u.username)}/`;
   }
 
+  void refreshGlobalHealth();
   const initialHash = (location.hash || '').slice(1);
   await switchPanel(initialHash || currentPanel);
 }

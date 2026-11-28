@@ -1,10 +1,22 @@
 import React, { useEffect, useState } from 'react';
-import { Button, Drawer, EmptyState, Field, StatusDot, Tabs, Textarea, fmtTime } from '@dsh-web/ui';
+import {
+  Button,
+  Drawer,
+  EmptyState,
+  Field,
+  InlineNotice,
+  StatusDot,
+  Tabs,
+  Tag,
+  Textarea,
+  fmtTime,
+} from '@dsh-web/ui';
 import { formatBytes, formatEditorLabel } from '../libraryStyles.js';
 
 export function CommentsDrawer({
   open,
   initialTab = 'comments',
+  isOfficeDoc = false,
   doc,
   selectedQuote = '',
   onClose,
@@ -17,12 +29,13 @@ export function CommentsDrawer({
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    if (open) setTab(initialTab || 'comments');
-  }, [open, initialTab]);
+    if (open) setTab(isOfficeDoc ? 'versions' : initialTab || 'comments');
+  }, [open, initialTab, isOfficeDoc]);
 
   if (!doc) return null;
   const comments = Array.isArray(doc.comments) ? doc.comments : [];
   const versions = Array.isArray(doc.versions) ? doc.versions : [];
+  const activeTab = isOfficeDoc ? 'versions' : tab;
 
   const handleSubmitComment = async (e) => {
     e.preventDefault();
@@ -40,22 +53,24 @@ export function CommentsDrawer({
     <Drawer
       open={open}
       size="s"
-      title={tab === 'versions' ? '版本历史' : '文档批注'}
+      title={activeTab === 'versions' ? '历史版本' : '文档批注'}
       onClose={onClose}
       testId="library-doc-side-drawer"
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-        <Tabs
-          size="sm"
-          value={tab}
-          onChange={setTab}
-          items={[
-            { value: 'comments', label: '批注', count: comments.length },
-            { value: 'versions', label: '历史版本', count: versions.length },
-          ]}
-        />
+        {!isOfficeDoc ? (
+          <Tabs
+            size="sm"
+            value={activeTab}
+            onChange={setTab}
+            items={[
+              { value: 'comments', label: '批注', count: comments.length },
+              { value: 'versions', label: '历史版本', count: versions.length },
+            ]}
+          />
+        ) : null}
 
-        {tab === 'comments' ? (
+        {activeTab === 'comments' ? (
           <>
             <form onSubmit={handleSubmitComment} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {selectedQuote ? (
@@ -136,37 +151,81 @@ export function CommentsDrawer({
               </div>
             )}
           </>
-        ) : versions.length === 0 ? (
-          <EmptyState icon="history" title="暂无历史版本" desc="保存或在线协同修订后将自动生成版本快照。" />
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column' }}>
-            {versions.map((v) => (
-              <div
-                key={v.version_no}
-                style={{
-                  padding: '12px 0',
-                  borderBottom: '1px solid var(--q-line)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 10,
-                }}
-              >
-                <div>
-                  <div style={{ fontWeight: 600, fontSize: 13 }}>
-                    {`v${v.version_no} · ${v.note || '保存记录'}`}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {isOfficeDoc ? (
+              <InlineNotice tone="info" testId="oo-native-comment-hint">
+                正文划词批注请直接使用编辑器上方『协作 → 批注』工具栏，自动随新版本保存
+              </InlineNotice>
+            ) : null}
+
+            {versions.length === 0 ? (
+              <EmptyState icon="history" title="暂无历史版本" desc="保存或在线协同修订后将自动生成版本快照。" />
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column' }}>
+                {versions.map((v) => {
+                  const isCurrent = v.version_no === doc.version_no;
+                  return (
+                    <div
+                      key={v.version_no}
+                      data-testid={`doc-version-row-${v.version_no}`}
+                      style={{
+                        padding: '12px 0',
+                        borderBottom: '1px solid var(--q-line)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                      }}
+                    >
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <span style={{ fontWeight: 600, fontSize: 13 }}>
+                            {`v${v.version_no} · ${v.note || '保存记录'}`}
+                          </span>
+                          {isCurrent ? (
+                            <Tag className="q-ver-current-tag" data-testid="doc-version-current-badge">
+                              当前版本
+                            </Tag>
+                          ) : null}
+                        </div>
+                        <div className="q-subtle" style={{ marginTop: 2 }}>
+                          {`${formatEditorLabel(v.editor)} · ${fmtTime(v.created_at)} · ${formatBytes(v.size_bytes)}`}
+                        </div>
+                      </div>
+                      {doc.can_edit && !isCurrent ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          icon="history"
+                          data-testid={`doc-rollback-btn-${v.version_no}`}
+                          onClick={() => onRollbackVersion(v.version_no)}
+                        >
+                          恢复此版本
+                        </Button>
+                      ) : null}
+                    </div>
+                  );
+                })}
+
+                {!isOfficeDoc && versions.length <= 1 ? (
+                  <div
+                    className="q-subtle"
+                    data-testid="doc-version-single-hint"
+                    style={{
+                      marginTop: 12,
+                      padding: '10px 12px',
+                      borderRadius: 'var(--q-r-md)',
+                      background: 'var(--q-surface-1)',
+                      border: '1px solid var(--q-line)',
+                      lineHeight: '20px',
+                    }}
+                  >
+                    编辑保存正文或采纳智能润色后，系统将自动生成新版本供随时恢复回滚
                   </div>
-                  <div className="q-subtle">
-                    {`${formatEditorLabel(v.editor)} · ${fmtTime(v.created_at)} · ${formatBytes(v.size_bytes)}`}
-                  </div>
-                </div>
-                {doc.can_edit && v.version_no !== doc.version_no ? (
-                  <Button size="sm" variant="secondary" onClick={() => onRollbackVersion(v.version_no)}>
-                    恢复此版
-                  </Button>
                 ) : null}
               </div>
-            ))}
+            )}
           </div>
         )}
       </div>

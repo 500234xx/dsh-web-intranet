@@ -1987,6 +1987,81 @@ def test_builtin_presets_hygiene_and_tgz_ops_hardening(v2_env, monkeypatch):
     assert "ReadTimeout" in r_draft_to.json()["error"]
 
 
+def test_cloud_doc_content_versions_autosave_merge_rollback_and_png_artifact(v2_env):
+    """验证云文档（.md）PUT /api/library/docs/{id}/content 多版本快照、15秒内连续自动保存合并（永不覆盖 v1）、
+    无改动幂等、回滚恢复，以及对话产出 .png 图片归集支持。"""
+    client: TestClient = v2_env["client"]
+    alice_h = {"x-test-user": "alice", "x-test-source": "browser"}
+    alice_inst = {"x-test-user": "alice", "x-test-source": "instance"}
+
+    spaces = client.get("/api/library/spaces", headers=alice_h).json()["spaces"]
+    personal_id = next(s["id"] for s in spaces if s["kind"] == "personal")
+
+    # 1. 新建云文档 v1
+    created = client.post(
+        "/api/library/docs",
+        headers=alice_h,
+        json={"space_id": personal_id, "title": "月度运维总结草稿", "ext": ".md", "content_text": "# 初稿 v1\n\n初始段落。"},
+    ).json()["doc"]
+    doc_id = created["id"]
+    assert created["version_no"] == 1
+    assert [v["version_no"] for v in created["versions"]] == [1]
+
+    # 2. 内容未变时重复保存不产生冗余空版本
+    same = client.put(
+        f"/api/library/docs/{doc_id}/content",
+        headers=alice_h,
+        json={"content": "# 初稿 v1\n\n初始段落。"},
+    ).json()["doc"]
+    assert same["version_no"] == 1
+
+    # 3. 首次实质修改（即便是自动保存）也绝不覆盖 v1，必须生成 v2 以便用户随时回滚回初始版本
+    v2 = client.put(
+        f"/api/library/docs/{doc_id}/content",
+        headers=alice_h,
+        json={"content": "# 修订稿 v2\n\n第一次补充数据。", "auto_save": True},
+    ).json()["doc"]
+    assert v2["version_no"] == 2
+    assert [v["version_no"] for v in v2["versions"]] == [2, 1]
+
+    # 4. 距 v2 不足 15 秒的连续自动保存自动合并进 v2（不暴涨版本号），而手动保存/采纳润色立即递增为 v3
+    v2_merged = client.put(
+        f"/api/library/docs/{doc_id}/content",
+        headers=alice_h,
+        json={"content": "# 修订稿 v2\n\n第一次补充数据（自动保存追加）。", "auto_save": True},
+    ).json()["doc"]
+    assert v2_merged["version_no"] == 2
+    assert "自动保存追加" in v2_merged["content_text"]
+
+    v3_manual = client.put(
+        f"/api/library/docs/{doc_id}/content",
+        headers=alice_h,
+        json={"content": "# 定稿 v3\n\n采纳智能润色后的正式正文。", "note": "采纳智能润色"},
+    ).json()["doc"]
+    assert v3_manual["version_no"] == 3
+    assert [v["version_no"] for v in v3_manual["versions"]] == [3, 2, 1]
+
+    # 5. 回滚至 v1 初始版本 -> 生成 v4 且恢复初始正文
+    rb = client.post(f"/api/library/docs/{doc_id}/rollback", headers=alice_h, json={"version_no": 1}).json()["doc"]
+    assert rb["version_no"] == 4
+    assert rb["content_text"] == "# 初稿 v1\n\n初始段落。"
+
+    # 6. 验证对话生成的 .png 统计图表可经 /api/instance/library/sync-artifact 正常同步入库并预览
+    tiny_png = base64.b64encode(
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
+    ).decode("ascii")
+    r_png = client.post(
+        "/api/instance/library/sync-artifact",
+        headers=alice_inst,
+        json={"artifact_path": "2026-11/月度报表/完成率对比图.png", "title": "完成率对比图.png", "blob_b64": tiny_png},
+    )
+    assert r_png.status_code == 200, r_png.text
+    png_doc = r_png.json()["doc"]
+    assert png_doc["ext"] == ".png" and png_doc["mime_type"] == "image/png"
+    prev_png = client.get(f"/api/library/docs/{png_doc['id']}/preview", headers=alice_h)
+    assert prev_png.status_code == 200 and "<img " in prev_png.text
+
+
 
 
 

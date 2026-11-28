@@ -1596,6 +1596,7 @@ function formatKindLabel(doc3) {
   if (ext === ".md") return "在线云文档";
   if (ext === ".csv") return "数据表格";
   if (ext === ".pdf") return "PDF 文档";
+  if (ext === ".png") return "图表图片";
   return "办公资料";
 }
 function formatSpaceLabel(item) {
@@ -1643,14 +1644,26 @@ var LIBRARY_CSS = `
   flex-direction: column;
   gap: 2px;
 }
+.q-lib-nav-group--shared {
+  padding-top: 10px;
+  border-top: 1px solid var(--q-line);
+}
 .q-lib-nav-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 4px 8px;
-  font-size: 12px;
+  min-height: 36px;
+  padding: 0 4px 0 10px;
+  font-size: 13.5px;
   font-weight: 600;
-  color: var(--q-text-3);
+  color: var(--q-text-1);
+}
+.q-lib-nav-head__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--q-text-1);
 }
 .q-lib-nav-btn {
   display: flex;
@@ -1671,6 +1684,9 @@ var LIBRARY_CSS = `
   text-align: left;
   transition: background-color 120ms ease, color 120ms ease;
 }
+.q-lib-nav-btn--sub {
+  padding-left: 18px;
+}
 .q-lib-nav-btn:hover {
   background: var(--q-surface-2);
   color: var(--q-text-1);
@@ -1678,6 +1694,70 @@ var LIBRARY_CSS = `
 .q-lib-nav-btn.active {
   background: var(--q-brand-subtle);
   color: var(--q-brand);
+  font-weight: 600;
+}
+.q-lib-seg-prominent {
+  padding: 3px;
+  border: 1px solid var(--q-line-strong);
+  background: var(--q-surface-2);
+}
+.q-lib-seg-prominent .q-seg__item {
+  font-weight: 500;
+  color: var(--q-text-2);
+}
+.q-lib-seg-prominent .q-seg__item[aria-pressed="true"],
+.q-lib-seg-prominent .q-seg__item[aria-selected="true"] {
+  background: var(--q-brand);
+  color: var(--q-text-on-brand);
+  font-weight: 600;
+  box-shadow: var(--q-shadow-seg);
+}
+.q-lib-more-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--q-line);
+  border-radius: var(--q-r-sm);
+  background: var(--q-surface-1);
+  color: var(--q-text-1);
+  font-family: var(--q-font-sans);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 1px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.q-lib-more-btn:hover {
+  background: var(--q-surface-2);
+  border-color: var(--q-line-strong);
+  color: var(--q-brand);
+}
+.q-lib-more-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--q-focus);
+}
+.q-lib-artifact-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  border-radius: var(--q-r-md);
+  border: 1px solid var(--q-line);
+  background: var(--q-surface-1);
+  color: var(--q-text-2);
+  font-size: 13.5px;
+  line-height: 21px;
+}
+.q-ver-current-tag {
+  background: var(--q-brand-subtle);
+  color: var(--q-brand-text);
   font-weight: 600;
 }
 .q-lib-main {
@@ -2060,6 +2140,7 @@ var import_jsx_runtime2 = require("react/jsx-runtime");
 function CommentsDrawer({
   open,
   initialTab = "comments",
+  isOfficeDoc = false,
   doc: doc3,
   selectedQuote = "",
   onClose,
@@ -2071,11 +2152,12 @@ function CommentsDrawer({
   const [commentBody, setCommentBody] = (0, import_react5.useState)("");
   const [submitting, setSubmitting] = (0, import_react5.useState)(false);
   (0, import_react5.useEffect)(() => {
-    if (open) setTab(initialTab || "comments");
-  }, [open, initialTab]);
+    if (open) setTab(isOfficeDoc ? "versions" : initialTab || "comments");
+  }, [open, initialTab, isOfficeDoc]);
   if (!doc3) return null;
   const comments = Array.isArray(doc3.comments) ? doc3.comments : [];
   const versions = Array.isArray(doc3.versions) ? doc3.versions : [];
+  const activeTab = isOfficeDoc ? "versions" : tab;
   const handleSubmitComment = async (e) => {
     e.preventDefault();
     if (!commentBody.trim()) return;
@@ -2092,23 +2174,23 @@ function CommentsDrawer({
     {
       open,
       size: "s",
-      title: tab === "versions" ? "版本历史" : "文档批注",
+      title: activeTab === "versions" ? "历史版本" : "文档批注",
       onClose,
       testId: "library-doc-side-drawer",
       children: /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 16 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+        !isOfficeDoc ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
           Tabs,
           {
             size: "sm",
-            value: tab,
+            value: activeTab,
             onChange: setTab,
             items: [
               { value: "comments", label: "批注", count: comments.length },
               { value: "versions", label: "历史版本", count: versions.length }
             ]
           }
-        ),
-        tab === "comments" ? /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
+        ) : null,
+        activeTab === "comments" ? /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
           /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("form", { onSubmit: handleSubmitComment, style: { display: "flex", flexDirection: "column", gap: 10 }, children: [
             selectedQuote ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
               "div",
@@ -2179,27 +2261,65 @@ function CommentsDrawer({
             },
             cm.id
           )) })
-        ] }) : versions.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(EmptyState, { icon: "history", title: "暂无历史版本", desc: "保存或在线协同修订后将自动生成版本快照。" }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { style: { display: "flex", flexDirection: "column" }, children: versions.map((v) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
-          "div",
-          {
-            style: {
-              padding: "12px 0",
-              borderBottom: "1px solid var(--q-line)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 10
-            },
-            children: [
-              /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { children: [
-                /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { style: { fontWeight: 600, fontSize: 13 }, children: `v${v.version_no} · ${v.note || "保存记录"}` }),
-                /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "q-subtle", children: `${formatEditorLabel(v.editor)} · ${fmtTime(v.created_at)} · ${formatBytes(v.size_bytes)}` })
-              ] }),
-              doc3.can_edit && v.version_no !== doc3.version_no ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Button, { size: "sm", variant: "secondary", onClick: () => onRollbackVersion(v.version_no), children: "恢复此版" }) : null
-            ]
-          },
-          v.version_no
-        )) })
+        ] }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 12 }, children: [
+          isOfficeDoc ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(InlineNotice, { tone: "info", testId: "oo-native-comment-hint", children: "正文划词批注请直接使用编辑器上方『协作 → 批注』工具栏，自动随新版本保存" }) : null,
+          versions.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(EmptyState, { icon: "history", title: "暂无历史版本", desc: "保存或在线协同修订后将自动生成版本快照。" }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { style: { display: "flex", flexDirection: "column" }, children: [
+            versions.map((v) => {
+              const isCurrent = v.version_no === doc3.version_no;
+              return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
+                "div",
+                {
+                  "data-testid": `doc-version-row-${v.version_no}`,
+                  style: {
+                    padding: "12px 0",
+                    borderBottom: "1px solid var(--q-line)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 10
+                  },
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { style: { minWidth: 0, flex: 1 }, children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
+                        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { style: { fontWeight: 600, fontSize: 13 }, children: `v${v.version_no} · ${v.note || "保存记录"}` }),
+                        isCurrent ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Tag, { className: "q-ver-current-tag", "data-testid": "doc-version-current-badge", children: "当前版本" }) : null
+                      ] }),
+                      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "q-subtle", style: { marginTop: 2 }, children: `${formatEditorLabel(v.editor)} · ${fmtTime(v.created_at)} · ${formatBytes(v.size_bytes)}` })
+                    ] }),
+                    doc3.can_edit && !isCurrent ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+                      Button,
+                      {
+                        size: "sm",
+                        variant: "secondary",
+                        icon: "history",
+                        "data-testid": `doc-rollback-btn-${v.version_no}`,
+                        onClick: () => onRollbackVersion(v.version_no),
+                        children: "恢复此版本"
+                      }
+                    ) : null
+                  ]
+                },
+                v.version_no
+              );
+            }),
+            !isOfficeDoc && versions.length <= 1 ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+              "div",
+              {
+                className: "q-subtle",
+                "data-testid": "doc-version-single-hint",
+                style: {
+                  marginTop: 12,
+                  padding: "10px 12px",
+                  borderRadius: "var(--q-r-md)",
+                  background: "var(--q-surface-1)",
+                  border: "1px solid var(--q-line)",
+                  lineHeight: "20px"
+                },
+                children: "编辑保存正文或采纳智能润色后，系统将自动生成新版本供随时恢复回滚"
+              }
+            ) : null
+          ] })
+        ] })
       ] })
     }
   );
@@ -36734,6 +36854,7 @@ function DocumentPage({
   const [content, setContent2] = (0, import_react11.useState)("");
   const [dirty, setDirty] = (0, import_react11.useState)(false);
   const [autoSaveAt, setAutoSaveAt] = (0, import_react11.useState)("");
+  const [lastSavedVer, setLastSavedVer] = (0, import_react11.useState)(null);
   const [saving, setSaving] = (0, import_react11.useState)(false);
   const [conflictVer, setConflictVer] = (0, import_react11.useState)(null);
   const [polishPrompt, setPolishPrompt] = (0, import_react11.useState)("");
@@ -36880,8 +37001,10 @@ function DocumentPage({
     if (onRefreshList) onRefreshList();
     onBack();
   };
-  const handleSave = async () => {
+  const handleSave = async (overrideContent, customNote) => {
     if (!doc3 || !doc3.can_edit) return;
+    const nextContent = typeof overrideContent === "string" ? overrideContent : content;
+    const saveNote = typeof customNote === "string" && customNote ? customNote : "在线编辑保存";
     setSaving(true);
     setConflictVer(null);
     try {
@@ -36889,20 +37012,23 @@ function DocumentPage({
         method: "PUT",
         body: {
           title: title.trim() || doc3.title,
-          content_text: content,
+          content_text: nextContent,
           base_version: doc3.version_no,
-          note: "在线编辑保存"
+          note: saveNote
         }
       });
       setDoc(res.doc);
       setTitle(res.doc.title);
       setContent2(res.doc.content_text || "");
       setDirty(false);
+      setLastSavedVer(res.doc.version_no);
       try {
         localStorage.removeItem(draftKey);
       } catch {
       }
-      if (toast) toast(`已保存（v${res.doc.version_no}）`);
+      if (toast) {
+        toast(`已保存版本 v${res.doc.version_no}，可在「历史版本」随时恢复回滚`);
+      }
       if (onRefreshList) onRefreshList();
     } catch (err) {
       if (err.status === 409) {
@@ -37056,7 +37182,7 @@ function DocumentPage({
         /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Tag, { children: `v${doc3.version_no}` })
       ] }),
       /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }, children: [
-        autoSaveAt && dirty ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-subtle", children: `草稿已暂存 ${autoSaveAt}` }) : null,
+        autoSaveAt && dirty ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-subtle", children: `草稿已暂存 ${autoSaveAt}` }) : !dirty && lastSavedVer ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Tag, { className: "q-ver-current-tag", "data-testid": "doc-saved-version-feedback", children: `已保存 v${lastSavedVer}` }) : null,
         /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
           Button,
           {
@@ -37079,7 +37205,7 @@ function DocumentPage({
             children: "复制并编辑"
           }
         ) : null,
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+        !isOfficeDoc ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
           Button,
           {
             size: "sm",
@@ -37092,11 +37218,35 @@ function DocumentPage({
             },
             children: commentCount > 0 ? `批注 (${commentCount})` : "批注"
           }
+        ) : null,
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+          Button,
+          {
+            size: "sm",
+            variant: "ghost",
+            icon: "history",
+            "data-testid": "doc-versions-btn",
+            onClick: () => {
+              void refreshMetadataSilently();
+              setDrawerState({ open: true, tab: "versions" });
+            },
+            children: "历史版本"
+          }
         ),
         /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
           DropdownMenu,
           {
             label: "更多文档操作",
+            trigger: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+              "button",
+              {
+                type: "button",
+                className: "q-lib-more-btn",
+                "aria-label": "更多文档操作",
+                title: "更多文档操作",
+                children: "⋯"
+              }
+            ),
             items: [
               {
                 key: "cite",
@@ -37120,15 +37270,6 @@ function DocumentPage({
                 onClick: () => onCopyToPersonal(doc3)
               } : null,
               {
-                key: "versions",
-                icon: "history",
-                label: "历史版本",
-                onClick: () => {
-                  void refreshMetadataSilently();
-                  setDrawerState({ open: true, tab: "versions" });
-                }
-              },
-              {
                 key: "download",
                 icon: "download",
                 label: "下载原件",
@@ -37143,9 +37284,9 @@ function DocumentPage({
             size: "sm",
             variant: "primary",
             busy: saving,
-            onClick: handleSave,
+            onClick: () => handleSave(),
             "data-testid": "doc-save-btn",
-            children: "保存"
+            children: "保存版本"
           }
         ) : null
       ] })
@@ -37249,9 +37390,8 @@ function DocumentPage({
             suggestedText: polishDiff.suggestedText,
             onAdopt: (nextText) => {
               setContent2(nextText);
-              setDirty(true);
               setPolishDiff(null);
-              if (toast) toast("已采纳润色内容，请点击右上角「保存」提交版本");
+              void handleSave(nextText, "采纳智能润色");
             },
             onDiscard: () => setPolishDiff(null)
           }
@@ -37294,6 +37434,7 @@ function DocumentPage({
       {
         open: drawerState.open,
         initialTab: drawerState.tab,
+        isOfficeDoc,
         doc: doc3,
         selectedQuote,
         onClose: () => setDrawerState((prev) => ({ ...prev, open: false })),
@@ -37345,6 +37486,8 @@ function DocTable({
   onToggleStar,
   onRenameDoc,
   onDeleteDoc,
+  emptyTitle = "当前列表暂无资料",
+  emptyDesc = "可点击左上角新建 Word / Excel / PPT / 在线云文档，或直接拖拽上传本地办公文件。",
   emptyAction
 }) {
   const columns = [
@@ -37397,9 +37540,10 @@ function DocTable({
     },
     {
       key: "actions",
-      title: "",
+      title: "操作",
       isActions: true,
-      width: "156px",
+      alwaysShowActions: true,
+      width: "164px",
       render: (row) => {
         if (row.is_folder) {
           return row.can_edit ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
@@ -37407,6 +37551,16 @@ function DocTable({
             {
               label: "文件夹操作",
               testId: `doc-more-${row.id}`,
+              trigger: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: "q-lib-more-btn",
+                  "aria-label": `操作 ${row.title}`,
+                  title: "更多操作",
+                  children: "⋯"
+                }
+              ),
               items: [
                 onRenameDoc ? {
                   key: "rename",
@@ -37427,7 +37581,7 @@ function DocTable({
         }
         const ext = String(row.ext || "").toLowerCase();
         const isTemplateCandidate = ext === ".docx" || ext === ".pptx" || ext === ".xlsx" || row.space_kind === "company_templates";
-        return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "inline-flex", alignItems: "center", gap: 4 }, children: [
+        return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "inline-flex", alignItems: "center", gap: 6 }, children: [
           isTemplateCandidate ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             Button,
             {
@@ -37443,6 +37597,16 @@ function DocTable({
             {
               label: `操作 ${row.title}`,
               testId: `doc-more-${row.id}`,
+              trigger: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: "q-lib-more-btn",
+                  "aria-label": `操作 ${row.title}`,
+                  title: "更多操作",
+                  children: "⋯"
+                }
+              ),
               items: [
                 {
                   key: "draft",
@@ -37506,8 +37670,8 @@ function DocTable({
       loading,
       error: error2,
       onRetry,
-      emptyTitle: "当前列表暂无资料",
-      emptyDesc: "可点击左上角新建 Word / Excel / PPT / 在线云文档，或直接拖拽上传本地办公文件。",
+      emptyTitle,
+      emptyDesc,
       emptyAction,
       onRowClick: onOpenDoc,
       ariaLabel: "资料文档列表",
@@ -37737,9 +37901,12 @@ function SpaceNav({
         }
       ) : null
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "q-lib-nav-group", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "q-lib-nav-group q-lib-nav-group--shared", children: [
       /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "q-lib-nav-head", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { children: "团队知识库" }),
+        /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("span", { className: "q-lib-nav-head__title", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Icon, { name: "users", size: 15 }),
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { children: "团队知识库" })
+        ] }),
         /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
           IconButton,
           {
@@ -37751,17 +37918,17 @@ function SpaceNav({
           }
         )
       ] }),
-      sharedSpaces.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "q-subtle", style: { padding: "4px 8px" }, children: "点击右上角加号创建项目知识库" }) : sharedSpaces.map((sp) => /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
+      sharedSpaces.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "q-subtle", style: { padding: "4px 10px 4px 18px" }, children: "点击右上角加号创建项目知识库" }) : sharedSpaces.map((sp) => /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
         "button",
         {
           type: "button",
-          className: `q-lib-nav-btn ${navMode.view === "space" && navMode.spaceId === sp.id ? "active" : ""}`,
+          className: `q-lib-nav-btn q-lib-nav-btn--sub ${navMode.view === "space" && navMode.spaceId === sp.id ? "active" : ""}`,
           "data-testid": `lib-nav-space-${sp.id}`,
           title: sp.name,
           onClick: () => onSelectMode({ view: "space", sub: "", spaceId: sp.id }),
           children: [
             /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("span", { style: { display: "inline-flex", alignItems: "center", gap: 8, minWidth: 0 }, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Icon, { name: sp.kind === "dept" ? "building" : "users", size: 15 }),
+              /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Icon, { name: sp.kind === "dept" ? "building" : "folder", size: 15 }),
               /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "q-nowrap", style: { overflow: "hidden", textOverflow: "ellipsis" }, children: sp.name })
             ] }),
             !sp.can_edit ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Tag, { children: "只读" }) : null
@@ -38025,10 +38192,23 @@ function LibraryPageInner({ layout }) {
     }
     setOpenDocId(row.id);
   };
+  const handleGoToChatForArtifact = () => {
+    if (layout && typeof layout.closePanel === "function") {
+      layout.closePanel();
+    } else if (layout && typeof layout.selectPanel === "function") {
+      layout.selectPanel(null);
+    }
+    if (typeof window !== "undefined" && typeof window.__dshStartPresetSession === "function") {
+      void window.__dshStartPresetSession("standard");
+    }
+  };
   const handleDraftWithDoc = (doc3) => {
     const ext = String(doc3.ext || "").toLowerCase();
     const presetId = ext === ".docx" ? "doc-writer" : ext === ".pptx" ? "ppt-expert" : ext === ".xlsx" || ext === ".csv" ? "data-analyst" : void 0;
     const displayName = doc3.display_title || doc3.title;
+    const fromTemplate = Boolean(
+      isTemplateCenterView || doc3.space_kind === "company_templates" || String(doc3.space_id || "") === "sp-company-templates"
+    );
     if (layout && typeof layout.closePanel === "function") {
       layout.closePanel();
     }
@@ -38037,7 +38217,14 @@ function LibraryPageInner({ layout }) {
         new CustomEvent("dsh:draft-with-doc", {
           detail: {
             presetId,
-            doc: { id: doc3.id, title: displayName, ext: doc3.ext || "" }
+            fromTemplate,
+            replaceTemplate: fromTemplate,
+            doc: {
+              id: doc3.id,
+              title: displayName,
+              ext: doc3.ext || "",
+              ...fromTemplate ? { fromTemplate: true } : {}
+            }
           }
         })
       );
@@ -38083,7 +38270,36 @@ function LibraryPageInner({ layout }) {
         method: "POST",
         body: {}
       });
-      await loadDocs();
+      let targetPersonalId = res.doc && res.doc.space_id || personalSpace && personalSpace.id || "";
+      if (!targetPersonalId) {
+        const spList = await loadSpaces();
+        const foundPersonal = spList.find((s) => s.kind === "personal");
+        targetPersonalId = foundPersonal ? foundPersonal.id : "";
+      }
+      if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+      searchReqSeqRef.current += 1;
+      setParentId("");
+      setFolderStack([]);
+      setChunkHits(null);
+      setSearchQ("");
+      setPersonalSourceFilter("all");
+      if (targetPersonalId) {
+        setNavMode({ view: "space", sub: "", spaceId: targetPersonalId });
+        try {
+          const qs = new URLSearchParams({
+            view: "space",
+            space_id: targetPersonalId,
+            parent_id: "",
+            source_filter: "all"
+          });
+          const listRes = await platformFetch(PBASE, `/api/library/docs?${qs.toString()}`);
+          setDocs(Array.isArray(listRes.docs) ? listRes.docs : []);
+        } catch {
+          await loadDocs();
+        }
+      } else {
+        await loadDocs();
+      }
       if (toast) toast(`已复制到「我的空间」并打开：${res.doc.title}`);
       if (res.doc && res.doc.id) {
         setOpenDocId(res.doc.id);
@@ -38283,6 +38499,7 @@ function LibraryPageInner({ layout }) {
           navMode.view === "recent" ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
             Segmented,
             {
+              className: "q-lib-seg-prominent",
               value: navMode.sub || "recent",
               onChange: (sub) => setNavMode({ view: "recent", sub, spaceId: "" }),
               items: [
@@ -38295,17 +38512,21 @@ function LibraryPageInner({ layout }) {
           isPersonalSpaceView ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
             Segmented,
             {
+              className: "q-lib-seg-prominent",
               value: personalSourceFilter,
               onChange: (next) => {
                 setParentId("");
                 setFolderStack([]);
                 setPersonalSourceFilter(next);
+                if (next === "artifacts") {
+                  void silentScanArtifacts();
+                }
               },
               testId: "personal-source-filter",
               items: [
-                { value: "all", label: "全部" },
-                { value: "mine", label: "我创建的" },
-                { value: "artifacts", label: "AI 对话产出" }
+                { value: "all", label: "全部", testId: "personal-filter-all" },
+                { value: "mine", label: "我创建的", testId: "personal-filter-mine" },
+                { value: "artifacts", label: "AI 对话产出", testId: "personal-filter-artifacts" }
               ]
             }
           ) : null,
@@ -38504,12 +38725,25 @@ function LibraryPageInner({ layout }) {
             );
           }) })
         ] }) : /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 16 }, children: [
-          isPersonalSpaceView && personalSourceFilter !== "artifacts" ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+          isPersonalSpaceView && personalSourceFilter === "artifacts" && docs.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "q-lib-artifact-strip", "data-testid": "personal-artifacts-guide", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { children: "在对话工作台让公文专员、PPT 专家或数据分析专家生成的文档会自动归集到这里" }),
+            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+              Button,
+              {
+                size: "sm",
+                variant: "secondary",
+                icon: "message",
+                "data-testid": "goto-chat-generate-strip-btn",
+                onClick: handleGoToChatForArtifact,
+                children: "去对话让 AI 生成文档"
+              }
+            )
+          ] }) : isPersonalSpaceView && personalSourceFilter !== "artifacts" ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
             FileDropzone,
             {
               label: "拖拽办公文件到此处，或点击上传至我的空间",
-              hint: "支持 Word (.docx)、Excel (.xlsx)、PPT (.pptx)、PDF 与云文档 (.md)，AI 对话生成的交付文件也会自动归集到这里",
-              accept: ".docx,.pptx,.xlsx,.pdf,.md,.csv,.txt,.html,.htm",
+              hint: "支持 Word (.docx)、Excel (.xlsx)、PPT (.pptx)、PDF、表格与云文档 (.md)，AI 对话生成的交付文件也会自动归集到这里",
+              accept: ".docx,.pptx,.xlsx,.pdf,.md,.csv,.png,.txt,.html,.htm",
               multiple: true,
               onFiles: handleUploadFileList,
               testId: "personal-upload-dropzone"
@@ -38530,7 +38764,19 @@ function LibraryPageInner({ layout }) {
               onToggleStar: handleToggleStar,
               onRenameDoc: openRenameModal,
               onDeleteDoc: handleDeleteDoc,
-              emptyAction: writableTargetSpaceId ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }, children: [
+              emptyTitle: isPersonalSpaceView && personalSourceFilter === "artifacts" ? "暂无 AI 对话产出文档" : "当前列表暂无资料",
+              emptyDesc: isPersonalSpaceView && personalSourceFilter === "artifacts" ? "在对话工作台让公文专员、PPT 专家或数据分析专家生成的文档会自动归集到这里" : "可点击左上角新建 Word / Excel / PPT / 在线云文档，或直接拖拽上传本地办公文件。",
+              emptyAction: isPersonalSpaceView && personalSourceFilter === "artifacts" ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+                Button,
+                {
+                  size: "sm",
+                  variant: "primary",
+                  icon: "message",
+                  "data-testid": "goto-chat-generate-btn",
+                  onClick: handleGoToChatForArtifact,
+                  children: "去对话让 AI 生成文档"
+                }
+              ) : writableTargetSpaceId ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }, children: [
                 /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Button, { size: "sm", variant: "primary", icon: "plus", onClick: () => openCreateModal("docx"), children: "新建 Word 文档" }),
                 /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Button, { size: "sm", variant: "secondary", icon: "penLine", onClick: () => openCreateModal("md"), children: "新建在线云文档" }),
                 /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
@@ -38737,7 +38983,15 @@ function installGlobalPickerModal() {
         btn.appendChild(sp);
         btn.onclick = () => {
           close2();
-          if (onPicked) onPicked({ id: d.id, title: d.title, ext: d.ext || "" });
+          const fromTemplate = d.space_kind === "company_templates" || d.space_id === "sp-company-templates";
+          if (onPicked) {
+            onPicked({
+              id: d.id,
+              title: d.display_title || d.title,
+              ext: d.ext || "",
+              ...fromTemplate ? { fromTemplate: true } : {}
+            });
+          }
         };
         listEl.appendChild(btn);
       }
@@ -38813,42 +39067,87 @@ function apply2(ctx) {
       LibraryNavIcon
     )
   );
-  if (ctx.inputTriggers && typeof ctx.inputTriggers.registerSource === "function") {
-    ctx.effect(
-      () => ctx.inputTriggers.registerSource({
-        trigger: "@",
-        name: "library",
-        async candidates(_session, { query, signal }) {
-          try {
-            const data = await platformFetch(
-              PBASE,
-              `/api/library/docs?view=recent&q=${encodeURIComponent(query || "")}`,
-              { signal }
-            );
-            return (data.docs || []).filter((d) => !d.is_folder).slice(0, 12).map((d) => ({
-              key: `library:${d.id}`,
-              label: d.title,
-              detail: formatSpaceLabel(d),
-              data: d
-            }));
-          } catch {
-            return [];
-          }
+  const libraryTriggerSource = {
+    trigger: "@",
+    name: "library",
+    order: -10,
+    showGroupTitle: false,
+    async candidates(_session, { query, signal }) {
+      try {
+        const data = await platformFetch(
+          PBASE,
+          `/api/library/docs?view=recent&q=${encodeURIComponent(query || "")}`,
+          { signal }
+        );
+        return (data.docs || []).filter((d) => !d.is_folder).slice(0, 12).map((d) => {
+          const displayTitle = d.display_title || d.title || d.id;
+          const fromTemplate = d.space_kind === "company_templates" || d.space_id === "sp-company-templates";
+          return {
+            name: displayTitle,
+            description: `${extBadgeText(d)} · ${formatSpaceLabel(d)}`,
+            icon: "file",
+            section: "资料库文档与模板",
+            value: JSON.stringify({
+              id: d.id,
+              title: displayTitle,
+              ext: d.ext || "",
+              ...fromTemplate ? { fromTemplate: true } : {}
+            })
+          };
+        });
+      } catch {
+        return [];
+      }
+    },
+    onPick({ candidate, session }) {
+      let d = null;
+      try {
+        d = candidate && candidate.value ? JSON.parse(candidate.value) : null;
+      } catch {
+        d = null;
+      }
+      if (!d || !d.id) return void 0;
+      const explicitSessionId = session && session.sessionId ? String(session.sessionId) : void 0;
+      if (typeof window !== "undefined" && typeof window.__dshInsertLibraryCitation === "function" && window.__dshInsertLibraryCitation(
+        {
+          id: d.id,
+          title: d.title || candidate.name,
+          ext: d.ext || "",
+          ...d.fromTemplate ? { fromTemplate: true } : {}
         },
-        onPick({ candidate }) {
-          const d = candidate.data;
-          if (typeof window.__dshInsertLibraryCitation === "function" && window.__dshInsertLibraryCitation({
-            id: d.id,
-            title: d.title,
-            ext: d.ext || ""
-          })) {
-            return { text: "" };
-          }
-          return { text: `@[${d.title}](library://${d.id}) ` };
-        }
-      }),
-      "dsh-web-library: @library input trigger"
-    );
+        explicitSessionId
+      )) {
+        return { text: "" };
+      }
+      return { text: `@${d.title || candidate.name} ` };
+    }
+  };
+  const mountLibraryTrigger = (scope) => {
+    if (!scope.inputTriggers || typeof scope.inputTriggers.registerSource !== "function") return;
+    try {
+      const localeSvc = scope.locale || ctx.locale;
+      const nsMap = localeSvc && localeSvc.dicts && localeSvc.dicts.get("slash.menu");
+      if (nsMap && typeof nsMap.get === "function") {
+        const zhDict = nsMap.get("zh");
+        if (zhDict && typeof zhDict === "object") zhDict.library = "资料库文档与模板";
+        const enDict = nsMap.get("en");
+        if (enDict && typeof enDict === "object") enDict.library = "Library Documents";
+      }
+    } catch {
+    }
+    scope.effect(() => {
+      try {
+        return scope.inputTriggers.registerSource(libraryTriggerSource);
+      } catch {
+        return () => {
+        };
+      }
+    }, "dsh-web-library: @library input trigger");
+  };
+  if (typeof ctx.inject === "function") {
+    ctx.inject(["inputTriggers"], mountLibraryTrigger);
+  } else if (ctx.inputTriggers) {
+    mountLibraryTrigger(ctx);
   }
 }
 /*! Bundled license information:

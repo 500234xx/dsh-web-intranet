@@ -1,5 +1,7 @@
 import React from 'react';
 import { Icon, ensureQinghengStyles } from '@dsh-web/ui';
+import { installHotAppsManager } from './apps/hotAppsManager.jsx';
+import { ComposerCitationStrip } from './composer/ComposerCitationStrip.jsx';
 import { EquipmentBar } from './composer/EquipmentBar.jsx';
 import { attachCitationToSession } from './composer/citationBus.js';
 import { NS, PANEL_ID } from './defaults.js';
@@ -10,6 +12,7 @@ import { HeaderBadge } from './session/HeaderBadge.jsx';
 import { TurnSpeaker, registerTurnSpeakerConversationNodes } from './session/TurnSpeaker.jsx';
 import { ensureBlankSessionWithPreset } from './session/startPresetSession.js';
 import { installSidebarEmployeeGrouping } from './sidebar/GroupedSessions.jsx';
+import { installSessionDeleteActions } from './sidebar/SessionDeleteAction.jsx';
 import { ToolboxPage } from './toolbox/ToolboxPage.jsx';
 
 function NavPanelIcon() {
@@ -80,14 +83,36 @@ export function apply(ctx) {
         targetPreset,
       );
 
+      const blankIds = new Set();
+      try {
+        const byId =
+          ctx.sessions && ctx.sessions.list && ctx.sessions.list.getSnapshot
+            ? ctx.sessions.list.getSnapshot().byId || {}
+            : {};
+        for (const [sid, sObj] of Object.entries(byId)) {
+          if (sObj && sObj.blank) blankIds.add(sid);
+        }
+      } catch {
+        // ignore
+      }
+
+      const isFromTemplate = Boolean(
+        detail.fromTemplate ?? detail.replaceTemplate ?? doc.fromTemplate ?? doc.is_template ?? true,
+      );
       attachCitationToSession(
         {
           id: doc.id,
           title: doc.title,
           ext: doc.ext || '',
+          ...(isFromTemplate ? { fromTemplate: true } : {}),
           ...(doc.space_id ? { space_id: doc.space_id } : {}),
         },
         resolvedSessionId || 'draft',
+        {
+          fromTemplate: isFromTemplate,
+          replaceTemplate: Boolean(detail.replaceTemplate ?? isFromTemplate),
+          blankSessionIds: blankIds,
+        },
       );
     };
 
@@ -174,6 +199,19 @@ export function apply(ctx) {
     ),
   );
 
+  ctx.slots.inject('conversation.input.dock', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.input.dock',
+        id: 'dsh-composer-citation-strip',
+        order: -10,
+        locale: NS,
+        inject: (sessionId) => ({ sessionId }),
+      },
+      ComposerCitationStrip,
+    ),
+  );
+
   ctx.slots.inject('conversation.input.left', () =>
     ctx.slots.register(
       {
@@ -188,5 +226,7 @@ export function apply(ctx) {
   );
 
   installSidebarEmployeeGrouping(ctx);
+  installSessionDeleteActions(ctx);
+  installHotAppsManager(ctx);
   void runtimeBus.refresh(false);
 }

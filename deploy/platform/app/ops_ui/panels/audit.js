@@ -5,6 +5,7 @@ import {
   api,
   closeModal,
   esc,
+  flattenOrgTree,
   fmtTime,
   openModal,
   toast,
@@ -210,9 +211,14 @@ export async function renderAudit(view, toolsEl) {
 
     <form id="aud-filter-form" class="ops-toolbar">
       <div class="ops-filters">
-        <select class="q-input" name="org_id" style="width:176px;">
+        <select class="q-input" name="org_id" style="width:196px;">
           <option value="">全部部门组织</option>
-          ${orgs.map((o) => `<option value="${esc(o.bizorg_id)}">${esc(o.bizorg_name)}</option>`).join('')}
+          ${flattenOrgTree(orgs)
+            .rows.map(
+              ({ org: o, depth }) =>
+                `<option value="${esc(o.bizorg_id)}">${'\u00A0\u00A0'.repeat(depth)}${esc(o.bizorg_name)}</option>`,
+            )
+            .join('')}
         </select>
         <select class="q-input" name="action" style="width:186px;">
           ${ACTION_FILTER_OPTIONS.map((opt) => `<option value="${esc(opt.value)}">${esc(opt.label)}</option>`).join('')}

@@ -108,7 +108,16 @@ export function installGlobalPickerModal() {
         btn.appendChild(sp);
         btn.onclick = () => {
           close();
-          if (onPicked) onPicked({ id: d.id, title: d.title, ext: d.ext || '' });
+          const fromTemplate =
+            d.space_kind === 'company_templates' || d.space_id === 'sp-company-templates';
+          if (onPicked) {
+            onPicked({
+              id: d.id,
+              title: d.display_title || d.title,
+              ext: d.ext || '',
+              ...(fromTemplate ? { fromTemplate: true } : {}),
+            });
+          }
         };
         listEl.appendChild(btn);
       }

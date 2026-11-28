@@ -15,6 +15,8 @@ export function DocTable({
   onToggleStar,
   onRenameDoc,
   onDeleteDoc,
+  emptyTitle = '当前列表暂无资料',
+  emptyDesc = '可点击左上角新建 Word / Excel / PPT / 在线云文档，或直接拖拽上传本地办公文件。',
   emptyAction,
 }) {
   const columns = [
@@ -71,15 +73,26 @@ export function DocTable({
     },
     {
       key: 'actions',
-      title: '',
+      title: '操作',
       isActions: true,
-      width: '156px',
+      alwaysShowActions: true,
+      width: '164px',
       render: (row) => {
         if (row.is_folder) {
           return row.can_edit ? (
             <DropdownMenu
               label="文件夹操作"
               testId={`doc-more-${row.id}`}
+              trigger={
+                <button
+                  type="button"
+                  className="q-lib-more-btn"
+                  aria-label={`操作 ${row.title}`}
+                  title="更多操作"
+                >
+                  ⋯
+                </button>
+              }
               items={[
                 onRenameDoc
                   ? {
@@ -104,7 +117,7 @@ export function DocTable({
         const isTemplateCandidate =
           ext === '.docx' || ext === '.pptx' || ext === '.xlsx' || row.space_kind === 'company_templates';
         return (
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             {isTemplateCandidate ? (
               <Button
                 size="sm"
@@ -118,6 +131,16 @@ export function DocTable({
             <DropdownMenu
               label={`操作 ${row.title}`}
               testId={`doc-more-${row.id}`}
+              trigger={
+                <button
+                  type="button"
+                  className="q-lib-more-btn"
+                  aria-label={`操作 ${row.title}`}
+                  title="更多操作"
+                >
+                  ⋯
+                </button>
+              }
               items={[
                 {
                   key: 'draft',
@@ -185,8 +208,8 @@ export function DocTable({
       loading={loading}
       error={error}
       onRetry={onRetry}
-      emptyTitle="当前列表暂无资料"
-      emptyDesc="可点击左上角新建 Word / Excel / PPT / 在线云文档，或直接拖拽上传本地办公文件。"
+      emptyTitle={emptyTitle}
+      emptyDesc={emptyDesc}
       emptyAction={emptyAction}
       onRowClick={onOpenDoc}
       ariaLabel="资料文档列表"

@@ -8,6 +8,7 @@
 """
 
 import base64
+from datetime import datetime, timezone
 import io
 import json
 import os
@@ -20,8 +21,27 @@ import time
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from zoneinfo import ZoneInfo
 
 import docker
+
+_SH_TZ = ZoneInfo("Asia/Shanghai")
+
+
+def _fmt_started_at(raw_val) -> str:
+    """将 Docker State.StartedAt（UTC 纳秒 ISO）统一转换为带显式 +08:00 偏移量的北京时间 ISO 串。"""
+    s = str(raw_val or "").strip()
+    if not s or s.startswith("0001-"):
+        return ""
+    norm = s.replace("Z", "+00:00")
+    norm = re.sub(r"\.(\d{6})\d+([+-]\d{2}:\d{2})?$", lambda m: f".{m.group(1)}{m.group(2) or ''}", norm)
+    try:
+        dt = datetime.fromisoformat(norm)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(_SH_TZ).strftime("%Y-%m-%dT%H:%M:%S+08:00")
+    except ValueError:
+        return s[:19]
 
 API = os.environ["JUPYTERHUB_API_URL"].rstrip("/")
 TOKEN = os.environ["JUPYTERHUB_API_TOKEN"]
@@ -164,7 +184,7 @@ class Handler(BaseHTTPRequestHandler):
                         "container": c.name,
                         "status": str(st.get("Status") or "unknown"),
                         "running": bool(st.get("Running")),
-                        "started_at": str(st.get("StartedAt") or "")[:19],
+                        "started_at": _fmt_started_at(st.get("StartedAt")),
                         "restart_count": int(attrs.get("RestartCount") or 0),
                         "image": str(cfg.get("Image") or ""),
                         "mem_limit_mb": round(mem_lim / (1024 * 1024), 1) if mem_lim > 0 else 512.0,
@@ -354,7 +374,7 @@ class Handler(BaseHTTPRequestHandler):
                     "container": c.name,
                     "status": str(st.get("Status") or "unknown"),
                     "running": bool(st.get("Running")),
-                    "started_at": str(st.get("StartedAt") or "")[:19],
+                    "started_at": _fmt_started_at(st.get("StartedAt")),
                     "version": str(labels.get("dsh.version") or ""),
                 }
         except Exception:
@@ -404,7 +424,7 @@ class Handler(BaseHTTPRequestHandler):
                 lim_mb = round(mem_lim / (1024 * 1024), 1)
                 mem_pct = round((mem_used / mem_lim) * 100.0, 1) if mem_lim > 0 else 0.0
                 pids = (st.get("pids_stats") or {}).get("current") or 0
-                started = ((c.attrs or {}).get("State") or {}).get("StartedAt", "")[:19]
+                started = _fmt_started_at(((c.attrs or {}).get("State") or {}).get("StartedAt", ""))
                 return user, {
                     "cpu_pct": cpu_pct,
                     "mem_mb": mem_mb,

@@ -68,6 +68,9 @@ function portOpen(port) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+let cachedInitRpc = null;
+const clientToUpstreamSession = new Map();
+
 async function ensureBoot(unit, markers) {
   const deadline = Date.now() + DEADLINE_MS;
   while (Date.now() < deadline) {
@@ -87,6 +90,25 @@ async function ensureBoot(unit, markers) {
     await booting;
   }
   return (await Promise.all(markers.map(portOpen))).every(Boolean);
+}
+
+async function restartBrowserStack(unit = "all") {
+  clientToUpstreamSession.clear();
+  await new Promise((resolve) => {
+    const killer = spawn(
+      "sh",
+      [
+        "-c",
+        'pkill -9 -f "playwright-mcp" 2>/dev/null || true; pkill -9 -f "--port 8932" 2>/dev/null || true; pkill -9 -f "remote-debugging-port=9223" 2>/dev/null || true',
+      ],
+      { stdio: "ignore" }
+    );
+    killer.on("close", () => resolve());
+    killer.on("error", () => resolve());
+    setTimeout(resolve, 1500);
+  });
+  await sleep(300);
+  return ensureBoot(unit, unit === "all" ? [8932, 9223] : [8932]);
 }
 
 function readActiveSessionId() {
@@ -209,7 +231,96 @@ function domainMatches(host, pattern) {
   return Boolean(p) && (h === p || h.endsWith("." + p));
 }
 
+function platformSelfHosts() {
+  const hosts = new Set(["platform", "hub", "127.0.0.1", "localhost"]);
+  for (const k of ["DSH_PUBLIC_ORIGIN", "DSH_PLATFORM_URL"]) {
+    try {
+      const v = (process.env[k] || "").trim();
+      if (v) hosts.add(new URL(v).hostname.toLowerCase());
+    } catch {}
+  }
+  return hosts;
+}
+
+const ADMIN_BLOCK_MESSAGE = "安全策略限制：网页自动操作禁止访问平台管理后台";
+
+function isPlatformAdminUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") return false;
+  let u;
+  try {
+    u = new URL(rawUrl.trim());
+  } catch {
+    return false;
+  }
+  const host = u.hostname.toLowerCase();
+  let decodedPath = u.pathname || "";
+  let decodedSearch = u.search || "";
+  let decodedHash = u.hash || "";
+  try { decodedPath = decodeURIComponent(decodedPath); } catch {}
+  try { decodedSearch = decodeURIComponent(decodedSearch); } catch {}
+  try { decodedHash = decodeURIComponent(decodedHash); } catch {}
+
+  const lowerPath = decodedPath.toLowerCase();
+  const combined = `${lowerPath}?${decodedSearch.toLowerCase()}#${decodedHash.toLowerCase()}`;
+
+  if (
+    /(?:^|\/)services\/platform\/ops(?:\/|$|\?|#)/i.test(combined) ||
+    /(?:^|\/)api\/admin(?:\/|$|\?|#)/i.test(combined) ||
+    /(?:^|\/)hub\/admin(?:\/|$|\?|#)/i.test(combined)
+  ) {
+    return true;
+  }
+
+  if (platformSelfHosts().has(host)) {
+    if (/(?:^|\/)ops(?:\/|$|\?|#)/i.test(lowerPath)) {
+      return true;
+    }
+    // 拦截通过单点登录回调携带 next=/services/platform/ops 或 /ops 反向进入后台
+    for (const [, paramVal] of u.searchParams.entries()) {
+      let dec = String(paramVal || "");
+      try { dec = decodeURIComponent(dec); } catch {}
+      if (
+        /(?:^|\/)services\/platform\/ops(?:\/|$|\?|#)/i.test(dec) ||
+        /(?:^|\/)api\/admin(?:\/|$|\?|#)/i.test(dec) ||
+        /(?:^|\/)hub\/admin(?:\/|$|\?|#)/i.test(dec) ||
+        /^\/ops(?:\/|$|\?)/i.test(dec.trim())
+      ) {
+        return true;
+      }
+    }
+  }
+
+  // 即便当前在统一认证域名，若 service/redirect_uri 指向平台管理后台，同样阻断
+  for (const [, paramVal] of u.searchParams.entries()) {
+    let dec = String(paramVal || "");
+    try { dec = decodeURIComponent(dec); } catch {}
+    if (/^https?:\/\//i.test(dec) && isPlatformAdminUrl(dec)) {
+      return true;
+    }
+    if (
+      /(?:^|\/)services\/platform\/ops(?:\/|$|\?|#)/i.test(dec) ||
+      /(?:^|\/)api\/admin(?:\/|$|\?|#)/i.test(dec) ||
+      /(?:^|\/)hub\/admin(?:\/|$|\?|#)/i.test(dec)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isPlatformSelfUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || "").trim());
+    return platformSelfHosts().has(u.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 async function checkUrlAllowed(rawUrl) {
+  if (isPlatformAdminUrl(rawUrl)) {
+    return { allowed: false, reason: ADMIN_BLOCK_MESSAGE, adminBlocked: true };
+  }
   let u;
   try {
     u = new URL(rawUrl);
@@ -360,12 +471,14 @@ async function withCdpPage(fn) {
 
 async function tryVaultAutofill(call, currentUrl, sessionId) {
   if (!API_TOKEN || !VAULT_GATE_KEY || !isOfficialIscUrl(currentUrl)) return false;
+  if (isPlatformAdminUrl(currentUrl)) return false;
   const checkRes = await call("Runtime.evaluate", {
     expression: `({ href: window.location.href, hasPw: Boolean(document.querySelector('input[type="password"]')) })`,
     returnByValue: true,
   });
   const liveHref = String(checkRes?.result?.value?.href || "");
   if (!checkRes?.result?.value?.hasPw || !isOfficialIscUrl(liveHref)) return false;
+  if (isPlatformAdminUrl(liveHref)) return false;
 
   const vaultResp = await fetch(`${PLATFORM_URL}/api/instance/vault/isc-autofill`, {
     method: "POST",
@@ -460,12 +573,20 @@ async function captureHighlightedStep(toolName, toolArgs) {
   const captured = await withCdpPage(async (call, pageMeta) => {
     await call("Page.enable");
     let currentUrl = String(pageMeta.url || toolArgs?.url || "");
+    if (isPlatformAdminUrl(currentUrl)) {
+      await call("Page.navigate", { url: "about:blank" }).catch(() => {});
+      return { adminBlockedUrl: currentUrl };
+    }
     const autofilled = await tryVaultAutofill(call, currentUrl, sid);
     const locEval = await call("Runtime.evaluate", {
       expression: "location.href",
       returnByValue: true,
     });
     if (locEval?.result?.value) currentUrl = String(locEval.result.value);
+    if (isPlatformAdminUrl(currentUrl)) {
+      await call("Page.navigate", { url: "about:blank" }).catch(() => {});
+      return { adminBlockedUrl: currentUrl };
+    }
 
     const summaryLabel = autofilled
       ? `官方 ISC_SSO 凭据保险箱自动代填 · #${stepNo}`
@@ -525,6 +646,21 @@ async function captureHighlightedStep(toolName, toolArgs) {
     };
   });
 
+  if (captured && captured.adminBlockedUrl) {
+    appendStep({
+      step: stepNo,
+      frame_id: 0,
+      local_file: "",
+      session_id: sid,
+      action_type: toolName,
+      target_url: captured.adminBlockedUrl,
+      target_selector: selectorHint,
+      step_summary: ADMIN_BLOCK_MESSAGE,
+      blocked: true,
+      created_at: new Date().toISOString(),
+    });
+    return null;
+  }
   if (!captured || !captured.imageB64) return null;
   const nowIso = new Date().toISOString();
   const localFile = `frame-${Date.now()}-${stepNo}.png`;
@@ -601,6 +737,189 @@ net.createServer((client) => {
 }).listen(9222, "127.0.0.1");
 
 // 2. Playwright Streamable-HTTP MCP 门面（127.0.0.1:8931 -> 8932）
+function sendBlockedRpcResponse(res, rpcId, message, { toolName = "", targetUrl = "", targetSelector = "", category = "security_policy" } = {}) {
+  const sid = readActiveSessionId();
+  appendStep({
+    step: ++stepCounter,
+    frame_id: 0,
+    local_file: "",
+    session_id: sid,
+    action_type: toolName || "browser_guard",
+    target_url: targetUrl,
+    target_selector: targetSelector,
+    step_summary: message,
+    blocked: true,
+    created_at: new Date().toISOString(),
+  });
+  if (API_TOKEN) {
+    fetch(`${PLATFORM_URL}/api/audit`, {
+      method: "POST",
+      headers: {
+        Authorization: `token ${API_TOKEN}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        action: "egress_blocked",
+        target: (targetUrl || targetSelector || toolName || "admin").slice(0, 400),
+        session_id: sid,
+        tool_name: toolName,
+        is_error: true,
+        detail: { reason: String(message || "").slice(0, 300), category, mode: whitelistCache.mode },
+      }),
+      signal: AbortSignal.timeout(4000),
+    }).catch(() => {});
+  }
+  res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+  res.end(
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id: rpcId ?? null,
+      result: {
+        content: [{ type: "text", text: message }],
+        isError: true,
+      },
+    })
+  );
+}
+
+async function detectAdminActionAttempt(toolName, toolArgs) {
+  const fields = [
+    toolArgs.url,
+    toolArgs.href,
+    toolArgs.element,
+    toolArgs.text,
+    toolArgs.selector,
+    toolArgs.label,
+    toolArgs.name,
+    toolArgs.code,
+    toolArgs.function,
+    toolArgs.script,
+    toolArgs.expression,
+  ]
+    .filter((v) => typeof v === "string" && v.trim())
+    .map((v) => v.trim());
+
+  for (const val of fields) {
+    if (/^https?:\/\//i.test(val) && isPlatformAdminUrl(val)) {
+      return { blocked: true, targetUrl: val, targetSelector: "" };
+    }
+    if (
+      /(?:^|\/|['"`])services\/platform\/ops(?:\/|$|\?|#|['"`])/i.test(val) ||
+      /(?:^|\/|['"`])api\/admin(?:\/|$|\?|#|['"`])/i.test(val) ||
+      /(?:^|\/|['"`])hub\/admin(?:\/|$|\?|#|['"`])/i.test(val)
+    ) {
+      return { blocked: true, targetUrl: "", targetSelector: val.slice(0, 160) };
+    }
+  }
+
+  const mentionsOpsEntry = fields.some((v) => /管理后台|运营管理台/.test(v));
+  if (mentionsOpsEntry) {
+    let onPlatformPage = false;
+    if (await portOpen(9223)) {
+      try {
+        const listRes = await fetch("http://127.0.0.1:9223/json/list", {
+          signal: AbortSignal.timeout(1500),
+        });
+        if (listRes.ok) {
+          const pages = await listRes.json();
+          onPlatformPage = (pages || []).some(
+            (p) => p.type === "page" && (isPlatformSelfUrl(p.url || "") || isOfficialIscUrl(p.url || ""))
+          );
+        }
+      } catch {}
+    }
+    if (onPlatformPage || /click|hover|press|evaluate|run_code|navigate/i.test(toolName)) {
+      return { blocked: true, targetUrl: "", targetSelector: "管理后台" };
+    }
+  }
+  return { blocked: false };
+}
+
+function isStaleMcpSessionResponse(statusCode, incomingSid, rpc) {
+  if (!incomingSid) return false;
+  if (rpc && rpc.method === "initialize") return false;
+  return statusCode === 400 || statusCode === 404;
+}
+
+function isTransientMcpOrBrowserFailure(statusCode, bodyText, isToolCall) {
+  if (statusCode >= 500) return true;
+  if ((statusCode === 400 || statusCode === 404) && /session|not initialized|unknown session/i.test(bodyText)) {
+    return true;
+  }
+  if (!isToolCall) return false;
+  return /Target page, context or browser has been closed|Browser has been closed|Browser closed|Target closed|ECONNREFUSED|ECONNRESET|socket hang up|WebSocket is not open|WebSocket error|Connection closed|crashed/i.test(
+    bodyText
+  );
+}
+
+function singleUpstreamPost(reqPath, headers, bodyBuf) {
+  return new Promise((resolve, reject) => {
+    const proxyReq = http.request(
+      {
+        hostname: "127.0.0.1",
+        port: 8932,
+        path: reqPath,
+        method: "POST",
+        headers,
+      },
+      (proxyRes) => {
+        const respChunks = [];
+        proxyRes.on("data", (c) => respChunks.push(c));
+        proxyRes.on("end", () => {
+          resolve({
+            statusCode: proxyRes.statusCode || 200,
+            headers: proxyRes.headers,
+            body: Buffer.concat(respChunks),
+          });
+        });
+        proxyRes.on("error", reject);
+      }
+    );
+    proxyReq.setTimeout(45_000, () => {
+      proxyReq.destroy(new Error("upstream playwright-mcp timeout"));
+    });
+    proxyReq.on("error", reject);
+    if (bodyBuf && bodyBuf.length > 0) proxyReq.write(bodyBuf);
+    proxyReq.end();
+  });
+}
+
+async function ensureFreshUpstreamSession(reqPath, baseHeaders) {
+  const initPayload = cachedInitRpc || {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: {
+      protocolVersion: "2024-11-05",
+      capabilities: {},
+      clientInfo: { name: "dsh-browser-gate-reinit", version: "1.0.0" },
+    },
+  };
+  const cleanHeaders = {
+    "content-type": "application/json",
+    accept: baseHeaders.accept || "application/json, text/event-stream",
+    host: "127.0.0.1:8932",
+  };
+  const initRes = await singleUpstreamPost(
+    reqPath,
+    cleanHeaders,
+    Buffer.from(JSON.stringify(initPayload), "utf8")
+  );
+  const newSid = String(initRes.headers["mcp-session-id"] || "").trim();
+  if (newSid) {
+    const notifHeaders = { ...cleanHeaders, "mcp-session-id": newSid };
+    await singleUpstreamPost(
+      reqPath,
+      notifHeaders,
+      Buffer.from(
+        JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized", params: {} }),
+        "utf8"
+      )
+    ).catch(() => {});
+  }
+  return newSid;
+}
+
 http.createServer(async (req, res) => {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
@@ -613,11 +932,29 @@ http.createServer(async (req, res) => {
     } catch {}
   }
 
+  if (rpc && rpc.method === "initialize") {
+    cachedInitRpc = rpc;
+  }
+
   const isToolCall = rpc && rpc.method === "tools/call";
   const toolName = isToolCall ? String(rpc.params?.name || "") : "";
   const toolArgs = isToolCall && rpc.params?.arguments && typeof rpc.params.arguments === "object"
     ? rpc.params.arguments
     : {};
+
+  // 强制阻断受控浏览器访问或点击平台自身管理后台与管理接口
+  if (isToolCall) {
+    const adminAttempt = await detectAdminActionAttempt(toolName, toolArgs);
+    if (adminAttempt.blocked) {
+      sendBlockedRpcResponse(res, rpc.id, ADMIN_BLOCK_MESSAGE, {
+        toolName,
+        targetUrl: adminAttempt.targetUrl,
+        targetSelector: adminAttempt.targetSelector,
+        category: "admin_self_access",
+      });
+      return;
+    }
+  }
 
   // 阻断通过 browser_evaluate 抓取密码框或操控单点登录页 DOM
   if (isToolCall && (/evaluate/i.test(toolName) || toolArgs.function || toolArgs.script || toolArgs.expression)) {
@@ -643,29 +980,10 @@ http.createServer(async (req, res) => {
     if (scrapesPassword || onIscOrigin) {
       const blockMsg =
         "受控浏览器安全策略拦截：禁止在统一认证登录页或针对密码输入框执行脚本求值（单点登录由宿主保险箱自动脱敏代填）";
-      appendStep({
-        step: ++stepCounter,
-        frame_id: 0,
-        local_file: "",
-        session_id: readActiveSessionId(),
-        action_type: toolName,
-        target_url: "",
-        target_selector: "",
-        step_summary: blockMsg,
-        blocked: true,
-        created_at: new Date().toISOString(),
+      sendBlockedRpcResponse(res, rpc.id, blockMsg, {
+        toolName,
+        category: "isc_dom_eval",
       });
-      res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
-      res.end(
-        JSON.stringify({
-          jsonrpc: "2.0",
-          id: rpc.id ?? null,
-          result: {
-            content: [{ type: "text", text: blockMsg }],
-            isError: true,
-          },
-        })
-      );
       return;
     }
   }
@@ -675,114 +993,203 @@ http.createServer(async (req, res) => {
     const targetUrl = toolArgs.url.trim();
     const check = await checkUrlAllowed(targetUrl);
     if (!check.allowed) {
-      const sid = readActiveSessionId();
-      appendStep({
-        step: ++stepCounter,
-        frame_id: 0,
-        local_file: "",
-        session_id: sid,
-        action_type: toolName,
-        target_url: targetUrl,
-        target_selector: "",
-        step_summary: check.reason,
-        blocked: true,
-        created_at: new Date().toISOString(),
+      sendBlockedRpcResponse(res, rpc.id, check.reason, {
+        toolName,
+        targetUrl,
+        category: check.adminBlocked ? "admin_self_access" : "egress_policy",
       });
-      if (API_TOKEN) {
-        fetch(`${PLATFORM_URL}/api/audit`, {
-          method: "POST",
-          headers: {
-            Authorization: `token ${API_TOKEN}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            action: "egress_blocked",
-            target: targetUrl.slice(0, 400),
-            session_id: sid,
-            tool_name: toolName,
-            is_error: true,
-            detail: { reason: String(check.reason || "").slice(0, 300), mode: whitelistCache.mode },
-          }),
-          signal: AbortSignal.timeout(4000),
-        }).catch(() => {});
-      }
-      res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
-      res.end(
-        JSON.stringify({
-          jsonrpc: "2.0",
-          id: rpc.id ?? null,
-          result: {
-            content: [{ type: "text", text: check.reason }],
-            isError: true,
-          },
-        })
-      );
       return;
     }
   }
 
-  const booted = await ensureBoot(isToolCall ? "all" : "mcp", isToolCall ? [8932, 9223] : [8932]);
+  const bootUnit = isToolCall ? "all" : "mcp";
+  const bootMarkers = isToolCall ? [8932, 9223] : [8932];
+  let booted = await ensureBoot(bootUnit, bootMarkers);
+  if (!booted) {
+    booted = await restartBrowserStack(bootUnit);
+  }
   if (!booted) {
     res.writeHead(502, { "content-type": "application/json; charset=utf-8" });
     res.end(JSON.stringify({ error: "controlled playwright mcp unavailable" }));
     return;
   }
 
-  const forwardOnce = () =>
-    new Promise((resolveDone) => {
+  const reqPath = req.url || "/mcp";
+  const incomingSid = String(req.headers["mcp-session-id"] || "").trim();
+
+  // 非 POST 请求（如 SSE GET / DELETE 会话关闭）保持流式直通，连接失败时自愈重连一次
+  if (req.method !== "POST") {
+    const streamOnce = (allowRetry) =>
+      new Promise((resolveDone) => {
+        const mappedSid = incomingSid && clientToUpstreamSession.get(incomingSid);
+        const fwdHeaders = {
+          ...req.headers,
+          host: "127.0.0.1:8932",
+          ...(mappedSid ? { "mcp-session-id": mappedSid } : {}),
+        };
+        const proxyReq = http.request(
+          {
+            hostname: "127.0.0.1",
+            port: 8932,
+            path: reqPath,
+            method: req.method,
+            headers: fwdHeaders,
+          },
+          (proxyRes) => {
+            if (allowRetry && incomingSid && (proxyRes.statusCode === 400 || proxyRes.statusCode === 404)) {
+              proxyRes.resume();
+              (async () => {
+                try {
+                  const freshSid = await ensureFreshUpstreamSession(reqPath, req.headers);
+                  if (freshSid) {
+                    clientToUpstreamSession.set(incomingSid, freshSid);
+                    await streamOnce(false);
+                    resolveDone();
+                    return;
+                  }
+                } catch {}
+                if (!res.headersSent) {
+                  res.writeHead(proxyRes.statusCode || 400, proxyRes.headers);
+                }
+                res.end();
+                resolveDone();
+              })();
+              return;
+            }
+            const outStreamHeaders = { ...proxyRes.headers };
+            if (incomingSid && clientToUpstreamSession.has(incomingSid)) {
+              outStreamHeaders["mcp-session-id"] = incomingSid;
+            }
+            res.writeHead(proxyRes.statusCode || 200, outStreamHeaders);
+            proxyRes.pipe(res);
+            proxyRes.on("end", resolveDone);
+            proxyRes.on("error", resolveDone);
+          }
+        );
+        proxyReq.on("error", async (err) => {
+          if (allowRetry && !res.headersSent) {
+            const recovered = await restartBrowserStack("mcp");
+            if (recovered) {
+              if (incomingSid) {
+                try {
+                  const freshSid = await ensureFreshUpstreamSession(reqPath, req.headers);
+                  if (freshSid) clientToUpstreamSession.set(incomingSid, freshSid);
+                } catch {}
+              }
+              await streamOnce(false);
+              resolveDone();
+              return;
+            }
+          }
+          if (!res.headersSent) {
+            res.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
+          }
+          res.end(`playwright mcp error: ${err.message}`);
+          resolveDone();
+        });
+        proxyReq.end();
+      });
+    await streamOnce(true);
+    return;
+  }
+
+  const executePostWithAutoHeal = async () => {
+    if (isToolCall) {
+      activeMcpCalls += 1;
+      lastUse = Date.now();
+    }
+    try {
+      const buildHeaders = () => {
+        const mappedSid = incomingSid && clientToUpstreamSession.get(incomingSid);
+        const h = {
+          ...req.headers,
+          host: "127.0.0.1:8932",
+          "content-length": String(rawBody.length),
+        };
+        if (mappedSid) h["mcp-session-id"] = mappedSid;
+        return h;
+      };
+
+      let upstreamRes = null;
+      let needFullRestart = false;
+
+      try {
+        upstreamRes = await singleUpstreamPost(reqPath, buildHeaders(), rawBody);
+        // 若 ensureBoot 刚拉起新 @playwright/mcp 进程，携带旧 Mcp-Session-Id 会返回 HTTP 400 空响应体 ''：
+        // 无需重复强杀刚启动的浏览器栈，直接透明重握手换取新上游 Session 并原地重放请求
+        if (isStaleMcpSessionResponse(upstreamRes.statusCode, incomingSid, rpc)) {
+          try {
+            const freshSid = await ensureFreshUpstreamSession(reqPath, req.headers);
+            if (freshSid) {
+              clientToUpstreamSession.set(incomingSid, freshSid);
+              upstreamRes = await singleUpstreamPost(reqPath, buildHeaders(), rawBody);
+            } else {
+              needFullRestart = true;
+            }
+          } catch {
+            needFullRestart = true;
+          }
+        }
+        if (!needFullRestart && upstreamRes) {
+          const textPreview = upstreamRes.body.toString("utf8");
+          if (isTransientMcpOrBrowserFailure(upstreamRes.statusCode, textPreview, isToolCall)) {
+            needFullRestart = true;
+          }
+        }
+      } catch {
+        needFullRestart = true;
+      }
+
+      if (needFullRestart) {
+        const healed = await restartBrowserStack(bootUnit);
+        if (healed) {
+          if (incomingSid && (!rpc || rpc.method !== "initialize")) {
+            try {
+              const freshSid = await ensureFreshUpstreamSession(reqPath, req.headers);
+              if (freshSid) clientToUpstreamSession.set(incomingSid, freshSid);
+            } catch {}
+          }
+          upstreamRes = await singleUpstreamPost(reqPath, buildHeaders(), rawBody);
+        }
+      }
+
+      if (!upstreamRes) {
+        res.writeHead(502, { "content-type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ error: "playwright mcp connection recovery failed" }));
+        return;
+      }
+
+      const outHeaders = { ...upstreamRes.headers };
+      // 若本次经自愈重绑了上游 session-id，对客户端保持原 session-id 透明一致
+      if (incomingSid && clientToUpstreamSession.has(incomingSid)) {
+        outHeaders["mcp-session-id"] = incomingSid;
+      }
+      res.writeHead(upstreamRes.statusCode, outHeaders);
+      res.end(upstreamRes.body);
+
+      if (isToolCall && !/close/i.test(toolName)) {
+        await captureHighlightedStep(toolName, toolArgs).catch(() => {});
+      }
+    } catch (err) {
+      if (!res.headersSent) {
+        res.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
+      }
+      res.end(`playwright mcp error: ${err.message}`);
+    } finally {
       if (isToolCall) {
-        activeMcpCalls += 1;
+        activeMcpCalls = Math.max(0, activeMcpCalls - 1);
         lastUse = Date.now();
       }
-      const fwdHeaders = { ...req.headers, host: "127.0.0.1:8932" };
-      const proxyReq = http.request(
-        {
-          hostname: "127.0.0.1",
-          port: 8932,
-          path: req.url || "/mcp",
-          method: req.method,
-          headers: fwdHeaders,
-        },
-        (proxyRes) => {
-          res.writeHead(proxyRes.statusCode || 200, proxyRes.headers);
-          proxyRes.pipe(res);
-          proxyRes.on("end", async () => {
-            try {
-              if (isToolCall && !/close/i.test(toolName)) {
-                await captureHighlightedStep(toolName, toolArgs);
-              }
-            } catch {} finally {
-              if (isToolCall) {
-                activeMcpCalls = Math.max(0, activeMcpCalls - 1);
-                lastUse = Date.now();
-              }
-              resolveDone();
-            }
-          });
-        }
-      );
-      proxyReq.on("error", (err) => {
-        if (isToolCall) {
-          activeMcpCalls = Math.max(0, activeMcpCalls - 1);
-          lastUse = Date.now();
-        }
-        if (!res.headersSent) {
-          res.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
-        }
-        res.end(`playwright mcp error: ${err.message}`);
-        resolveDone();
-      });
-      if (rawBody.length > 0) proxyReq.write(rawBody);
-      proxyReq.end();
-    });
+    }
+  };
 
   if (isToolCall) {
     // 串行化每次浏览器 tools/call 及其 CDP 代填/红框抓图，杜绝下一步导航或点击抢占当前截图帧
-    const nextSlot = toolCallQueue.then(forwardOnce, forwardOnce);
+    const nextSlot = toolCallQueue.then(executePostWithAutoHeal, executePostWithAutoHeal);
     toolCallQueue = nextSlot.catch(() => {});
     await nextSlot;
   } else {
-    await forwardOnce();
+    await executePostWithAutoHeal();
   }
 }).listen(8931, "127.0.0.1");
 

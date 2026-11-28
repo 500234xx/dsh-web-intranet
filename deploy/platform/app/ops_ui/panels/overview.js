@@ -1,65 +1,14 @@
 import {
   actionLabel,
   api,
-  closeDrawer,
   confirmModal,
   esc,
   fmtTime,
-  openDrawer,
   switchPanel,
   toast,
+  updateGlobalHealth,
   updatePendingBadge,
 } from '../core.js';
-
-function openHealthDrawer(health, unhealthy) {
-  openDrawer({
-    eyebrow: '底层服务健康巡检',
-    title: unhealthy.length > 0 ? `${unhealthy.length} 项基础设施待关注` : '平台服务运行正常',
-    size: 'm',
-    html: `
-      <div style="display:flex;flex-direction:column;gap:14px;">
-        <div class="q-subtle">以下为平台核心组件与可选扩展服务的实时连通探测状态：</div>
-        <div class="q-table-wrap">
-          <table class="q-table q-table--compact">
-            <thead>
-              <tr>
-                <th>服务名称</th>
-                <th style="width:120px;">状态</th>
-                <th style="width:110px;">响应延迟</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${(health || [])
-                .map((h) => {
-                  const label = h.title || h.name || '服务节点';
-                  const tone = h.ok ? 'ok' : h.optional ? 'idle' : 'danger';
-                  const stText = h.ok ? '运行正常' : h.optional ? '未启用（可选）' : '连接异常';
-                  const msText = h.ok && h.ms != null ? `${h.ms} ms` : '—';
-                  return `
-                  <tr class="q-row">
-                    <td style="font-weight:500;">${esc(label)}</td>
-                    <td>
-                      <span class="q-status" data-tone="${tone}">
-                        <i class="q-status__dot"></i>
-                        <span>${stText}</span>
-                      </span>
-                    </td>
-                    <td class="q-subtle">${esc(msText)}</td>
-                  </tr>
-                `;
-                })
-                .join('')}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    `,
-    footerHtml: `<button type="button" class="q-btn q-btn--primary q-btn--md" id="health-drawer-close">关闭</button>`,
-    onMount: (root) => {
-      root.querySelector('#health-drawer-close').onclick = closeDrawer;
-    },
-  });
-}
 
 export async function renderOverview(view, toolsEl) {
   const [ovRes, usageRes, uRes] = await Promise.all([
@@ -76,22 +25,15 @@ export async function renderOverview(view, toolsEl) {
   updatePendingBadge(d.pending_publish_requests || 0);
 
   const health = Array.isArray(d.health) ? d.health : [];
-  const unhealthy = Array.isArray(d.unhealthy) ? d.unhealthy : [];
+  if (health.length) updateGlobalHealth(health);
   const pendingCount = Number(d.pending_publish_requests || 0);
   const idleCount = Array.isArray(d.instances_idle) ? d.instances_idle.length : 0;
 
   if (toolsEl) {
-    const pillTone = unhealthy.length > 0 ? 'warn' : 'ok';
-    const pillText = unhealthy.length > 0 ? `${unhealthy.length} 项服务待关注` : '系统服务正常';
     toolsEl.innerHTML = `
-      <button type="button" class="ops-health-pill" data-tone="${pillTone}" id="btn-ov-health-pill" title="点击查看底层组件探测详情">
-        <i class="q-status__dot"></i>
-        <span>${esc(pillText)}</span>
-      </button>
       <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-ov-recycle">回收闲置实例</button>
       <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-ov-refresh">刷新</button>
     `;
-    toolsEl.querySelector('#btn-ov-health-pill').onclick = () => openHealthDrawer(health, unhealthy);
     toolsEl.querySelector('#btn-ov-refresh').onclick = () => renderOverview(view, toolsEl);
     toolsEl.querySelector('#btn-ov-recycle').onclick = async () => {
       const ok = await confirmModal({

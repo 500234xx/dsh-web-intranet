@@ -43,7 +43,7 @@ export function ConnectorForm({
           value={url}
           onChange={(e) => onUrlChange(e.target.value)}
           data-testid="ws-connector-url"
-          placeholder="例如 http://10.88.12.20:8080/service"
+          placeholder="例如：http://platform:8000/mcp-demo"
         />
       </Field>
 

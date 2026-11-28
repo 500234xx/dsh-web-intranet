@@ -252,7 +252,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
                   data-testid="workshop-create-mcp-btn"
                   onClick={() => setEditorState({ category: 'mcp', item: null })}
                 >
-                  接入扩展工具
+                  接入扩展工具连接器
                 </Button>
               </div>
             ) : null}
@@ -276,7 +276,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
               items={[
                 { value: 'preset', label: '数字员工', count: countsByCat.preset, testId: 'seg-preset' },
                 { value: 'skill', label: '办公技能', count: countsByCat.skill, testId: 'seg-skill' },
-                { value: 'mcp', label: '扩展工具', count: countsByCat.mcp, testId: 'seg-mcp' },
+                { value: 'mcp', label: '扩展工具连接器', count: countsByCat.mcp, testId: 'seg-mcp' },
               ]}
             />
             <SearchInput
@@ -300,8 +300,8 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
               {filteredWorkshop.length === 0 ? (
                 <EmptyState
                   icon="toolbox"
-                  title={`暂无自建${catFilter === 'preset' ? '数字员工' : catFilter === 'skill' ? '办公技能' : '扩展工具'}`}
-                  desc="点击右上角按钮创建个人专属数字员工或技能，保存后在本人对话中立即可用；试用成熟后可申请上架共享给部门同事。"
+                  title={`暂无自建${catFilter === 'preset' ? '数字员工' : catFilter === 'skill' ? '办公技能' : '扩展工具连接器'}`}
+                  desc="点击右上角按钮创建个人专属数字员工、技能或扩展工具连接器，保存后在本人对话中立即可用；试用成熟后可申请上架共享给部门同事。"
                   action={
                     <Button
                       variant="primary"
@@ -312,7 +312,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
                         ? '新建数字员工'
                         : catFilter === 'skill'
                           ? '新建技能'
-                          : '接入扩展工具'}
+                          : '接入扩展工具连接器'}
                     </Button>
                   }
                 />

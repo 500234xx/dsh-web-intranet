@@ -1,7 +1,7 @@
 // dsh-web-market 宿主侧（Platform 2.0）：
 // 1. 履约平台已授权且启用的官方/组织共享数字员工（Preset）、技能（Skill）与受控 MCP；
 // 2. 同步员工「我的工坊」个人自建技能（落 ~/.dsh/skills/custom-*）、白名单远程 HTTP MCP 与个人自建数字员工（落 ~/.dsh/custom-presets/），
-//    严格过滤被管理员封禁（status === 'banned'）的条目，支持 0 秒热组装与即时生效；
+//    严格过滤被管理员封禁（status === 'banned'）的条目，支持免重启即时组装生效；
 // 3. 通过 ctx.systemPrompt.context 动态注入会话单轮临时挂载的「技能 / MCP / @资料库母版」上下文。
 import { spawn, spawnSync } from 'node:child_process'
 import {
@@ -590,6 +590,142 @@ function profileDeps() {
   }
 }
 
+const SAFE_PKG_RE = /^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/i
+const appClientBundleCache = new Map() // key: `${pkg}@${version}:${shasum}` -> { code, manifest }
+
+function normalizeAppEntry(row) {
+  const spec = typeof row.spec === 'string' ? JSON.parse(row.spec || '{}') : row.spec || {}
+  const version = String(row.version || spec.version || '1.0.0')
+  const managedService = String(
+    row.managedService || spec.managedService || spec.managed_service || '',
+  ).trim()
+  const managedGatewayPrefix = String(
+    row.managedGatewayPrefix ||
+      spec.managedGatewayPrefix ||
+      (managedService ? `/services/platform/apps/${managedService}` : ''),
+  ).trim()
+  return {
+    item: row.item,
+    category: 'app',
+    kind: row.kind || 'plugin',
+    title: row.title || (spec.market && spec.market.title) || row.item,
+    description: row.description || (spec.market && spec.market.description) || '',
+    version,
+    managedService,
+    managedGatewayPrefix,
+    spec: {
+      ...spec,
+      version,
+      ...(managedService ? { managedService, managedGatewayPrefix } : {}),
+    },
+  }
+}
+
+function encodeNpmPackagePath(pkg) {
+  return String(pkg || '')
+    .split('/')
+    .map((seg, idx) =>
+      idx === 0 && seg.startsWith('@') ? `@${encodeURIComponent(seg.slice(1))}` : encodeURIComponent(seg),
+    )
+    .join('/')
+}
+
+async function fetchAppClientFromRegistry(appMeta) {
+  const pkg = appMeta.item
+  const version = appMeta.version || '1.0.0'
+  const registry = String(
+    (appMeta.spec && appMeta.spec.registry) || process.env.DSH_NPM_REGISTRY || 'http://verdaccio:4873',
+  ).replace(/\/$/, '')
+  const quotedPkg = encodeNpmPackagePath(pkg)
+
+  let tarballUrl = ''
+  let shasum = ''
+  try {
+    const metaResp = await fetch(`${registry}/${quotedPkg}`, {
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (metaResp.ok) {
+      const metaJson = await metaResp.json()
+      const versions = (metaJson && metaJson.versions) || {}
+      const latestTag = metaJson && metaJson['dist-tags'] && metaJson['dist-tags'].latest
+      const verObj = versions[version] || (latestTag ? versions[latestTag] : null)
+      if (verObj && verObj.dist) {
+        tarballUrl = String(verObj.dist.tarball || '').trim()
+        shasum = String(verObj.dist.shasum || verObj.dist.integrity || '').trim()
+      }
+    }
+  } catch {}
+
+  if (tarballUrl) {
+    try {
+      const regOrigin = new URL(registry).origin
+      const tb = new URL(tarballUrl)
+      if (tb.origin !== regOrigin) {
+        tarballUrl = `${regOrigin}${tb.pathname}${tb.search}`
+      }
+    } catch {}
+  } else {
+    const unscoped = pkg.split('/').pop()
+    tarballUrl = `${registry}/${quotedPkg}/-/${unscoped}-${version}.tgz`
+  }
+
+  const cacheKey = `${pkg}@${version}:${shasum || tarballUrl}`
+  if (appClientBundleCache.has(cacheKey)) {
+    return { ok: true, ...appClientBundleCache.get(cacheKey) }
+  }
+
+  let tgzBytes
+  try {
+    const tbResp = await fetch(tarballUrl, { signal: AbortSignal.timeout(20_000) })
+    if (!tbResp.ok) {
+      return { ok: false, status: 502, error: `从制品库拉取应用包失败（HTTP ${tbResp.status}）` }
+    }
+    tgzBytes = Buffer.from(await tbResp.arrayBuffer())
+  } catch (err) {
+    return { ok: false, status: 502, error: `连接内部制品库失败：${String(err?.message || err)}` }
+  }
+
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-app-client-'))
+  try {
+    const tgzPath = join(dir, 'pkg.tgz')
+    writeFileSync(tgzPath, tgzBytes)
+    const un = spawnSync('tar', ['-xzf', tgzPath, '-C', dir], { timeout: 15_000 })
+    if (un.status !== 0) {
+      return { ok: false, status: 502, error: '解包应用制品失败' }
+    }
+    const pkgRoot = join(dir, 'package')
+    let manifest = {}
+    const pkgJsonPath = join(pkgRoot, 'package.json')
+    if (existsSync(pkgJsonPath)) {
+      try {
+        manifest = JSON.parse(readFileSync(pkgJsonPath, 'utf8'))
+      } catch {}
+    }
+    const expClient = manifest && manifest.exports && manifest.exports['./client']
+    const rawRel =
+      (typeof expClient === 'string' ? expClient : expClient && expClient.default) ||
+      './lib/client.js'
+    const cleanRel = String(rawRel).replace(/^\.\//, '').replace(/^\/+/, '')
+    if (!cleanRel || cleanRel.split('/').includes('..')) {
+      return { ok: false, status: 400, error: '应用客户端入口声明非法' }
+    }
+    const clientPath = join(pkgRoot, cleanRel)
+    if (!clientPath.startsWith(pkgRoot) || !existsSync(clientPath)) {
+      return { ok: false, status: 404, error: '该应用包不含前端客户端模块（package/lib/client.js）' }
+    }
+    const code = readFileSync(clientPath, 'utf8')
+    const cached = { code, manifest }
+    if (appClientBundleCache.size > 32) {
+      const oldest = appClientBundleCache.keys().next().value
+      if (oldest) appClientBundleCache.delete(oldest)
+    }
+    appClientBundleCache.set(cacheKey, cached)
+    return { ok: true, ...cached }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 export async function apply(ctx) {
   const booted = new Set()
   const mcpHandles = new Map() // name -> { dispose, sig }
@@ -597,6 +733,7 @@ export async function apply(ctx) {
   const sessionEquipment = new Map() // sessionId -> { skills: [], mcps: [], citations: [] }
   let availableSkills = []
   let availableMcps = []
+  let availableApps = []
 
   const syncBrowserMcp = () => {
     const wantBrowser = process.env.DSH_GLOBAL_BROWSER_MCP !== '0'
@@ -806,12 +943,17 @@ export async function apply(ctx) {
       }
     }
 
+    availableApps = marketItems
+      .filter((r) => r && (r.category === 'app' || r.kind === 'plugin'))
+      .map(normalizeAppEntry)
+
     await presetManager.sync(desiredPresets)
     syncBrowserMcp()
     return {
       roster: presetManager.getRoster(),
       skills: availableSkills,
       mcps: availableMcps,
+      apps: availableApps,
     }
   }
 
@@ -914,7 +1056,7 @@ export async function apply(ctx) {
     )
   }
 
-  // 注册宿主 HTTP 接口供前端工具箱与对话三幕式组件调用
+  // 注册宿主 HTTP 接口供前端工具箱、动态全栈应用挂载与对话三幕式组件调用
   ctx.effect(
     () =>
       ctx.connection.fetch.register({
@@ -930,9 +1072,93 @@ export async function apply(ctx) {
             presets: presetManager.getRoster(),
             skills: availableSkills,
             mcps: availableMcps,
+            apps: availableApps,
           }),
       }),
     'dsh-web-market: GET /api/dsh-web-market/runtime-state',
+  )
+
+  ctx.effect(
+    () =>
+      ctx.connection.fetch.register({
+        path: '/api/dsh-web-market/catalog',
+        methods: ['GET'],
+        requestBody: 'buffered',
+        fetch: async () => {
+          const marketItems = await fetchInstanceFulfillment()
+          const liveApps = marketItems
+            .filter((r) => r && (r.category === 'app' || r.kind === 'plugin'))
+            .map(normalizeAppEntry)
+          availableApps = liveApps
+          return jsonResp({
+            ok: true,
+            apps: liveApps,
+            profilePlugins: Object.keys(profileDeps()).filter(
+              (k) => !String(profileDeps()[k]).startsWith('file:'),
+            ),
+            presets: presetManager.getRoster(),
+            skills: availableSkills,
+            mcps: availableMcps,
+          })
+        },
+      }),
+    'dsh-web-market: GET /api/dsh-web-market/catalog',
+  )
+
+  ctx.effect(
+    () =>
+      ctx.connection.fetch.register({
+        path: '/api/dsh-web-market/app-client',
+        methods: ['GET'],
+        requestBody: 'buffered',
+        fetch: async (req) => {
+          const u = new URL(req.url || '/', 'http://127.0.0.1')
+          const pkg = String(u.searchParams.get('item') || u.searchParams.get('name') || '').trim()
+          if (!pkg || !SAFE_PKG_RE.test(pkg)) {
+            return jsonResp({ ok: false, error: '无效的应用标识' }, 400)
+          }
+          const marketItems = await fetchInstanceFulfillment()
+          const found = marketItems.find(
+            (r) => r && r.item === pkg && (r.category === 'app' || r.kind === 'plugin'),
+          )
+          if (!found) {
+            return jsonResp({ ok: false, error: '当前账号未获该应用授权或应用已下架' }, 403)
+          }
+          const appMeta = normalizeAppEntry(found)
+          const loaded = await fetchAppClientFromRegistry(appMeta)
+          if (!loaded.ok) {
+            return jsonResp({ ok: false, error: loaded.error || '加载应用客户端失败' }, loaded.status || 502)
+          }
+          const dshMeta = (loaded.manifest && loaded.manifest.dsh) || {}
+          const resolvedTitle =
+            appMeta.title ||
+            (dshMeta.market && dshMeta.market.title) ||
+            dshMeta.title ||
+            pkg
+          const accept = String((req.headers && req.headers.get && req.headers.get('accept')) || '')
+          if (u.searchParams.get('format') === 'js' || accept.includes('application/javascript')) {
+            return new Response(loaded.code, {
+              status: 200,
+              headers: {
+                'content-type': 'application/javascript; charset=utf-8',
+                'cache-control': 'no-store',
+              },
+            })
+          }
+          return jsonResp({
+            ok: true,
+            item: pkg,
+            version: appMeta.version,
+            title: resolvedTitle,
+            description: appMeta.description,
+            managedService: appMeta.managedService,
+            managedGatewayPrefix: appMeta.managedGatewayPrefix,
+            spec: appMeta.spec,
+            code: loaded.code,
+          })
+        },
+      }),
+    'dsh-web-market: GET /api/dsh-web-market/app-client',
   )
 
   ctx.effect(

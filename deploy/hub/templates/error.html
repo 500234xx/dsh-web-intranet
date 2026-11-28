@@ -53,22 +53,33 @@
 <div class="card">
   <div class="brand" id="pf-name">信通千问</div>
   {% set is_cross_workspace = (status_code == 404 and user and request and request.uri and ('/user/' in request.uri)) %}
-  {% if status_code == 403 or is_cross_workspace %}
+  {% set is_platform_gate = (status_code == 403 and (access_denied is defined and access_denied or (message and ('未开通' in message or '使用权限' in message or '停用' in message)))) %}
+  {% if is_platform_gate %}
     <div class="badge warn">!</div>
-    <h1>无权访问该工作空间</h1>
+    <h1>{{ '账号已被停用' if (message and '停用' in message) else '暂未开通平台使用权限' }}</h1>
+    <p class="desc">{{ message or '当前账号暂未开通『信通千问』平台使用权限，请联系管理员在运营管理台开通授权' }}</p>
+    <div class="actions">
+      <a class="btn primary" href="/hub/logout">切换其他账号重新登录</a>
+      <a class="btn" href="/hub/oauth_login">重新发起认证</a>
+    </div>
+  {% elif status_code == 403 or is_cross_workspace %}
+    <div class="badge warn">!</div>
     {% if user %}
+      <h1>无权访问该工作空间</h1>
       <p class="desc">
         当前已登录账号 <span class="who">{{ user.name }}</span>。<br>
         个人工作台与数据卷按人严格隔离，无法访问他人的工作空间。
       </p>
       <div class="actions">
         <a class="btn primary" href="/user/{{ user.name }}/">进入我的工作台</a>
-        <a class="btn" href="/hub/logout">切换账号重新登录</a>
+        <a class="btn" href="/hub/logout">切换其他账号重新登录</a>
       </div>
     {% else %}
-      <p class="desc">当前会话未登录或已过期，请重新登录后进入个人工作台。</p>
+      <h1>暂未开通平台使用权限</h1>
+      <p class="desc">{{ message or '当前账号暂未开通『信通千问』平台使用权限，请联系管理员在运营管理台开通授权' }}</p>
       <div class="actions">
-        <a class="btn primary" href="/hub/login">前往统一登录</a>
+        <a class="btn primary" href="/hub/logout">切换其他账号重新登录</a>
+        <a class="btn" href="/hub/oauth_login">前往统一登录</a>
       </div>
     {% endif %}
   {% elif status_code == 404 %}

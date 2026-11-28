@@ -1,5 +1,6 @@
 """平台基座的 HTTP 入口。身份由调用方传入，这里不自己认人。"""
 
+import asyncio
 import csv
 from datetime import datetime, timezone
 import io
@@ -23,6 +24,7 @@ from app.foundation import (
     AuditLog,
     ConfigStore,
     IscSyncStore,
+    PlatformAccessStore,
     RoleStore,
     ServiceStore,
     UserStatusStore,
@@ -40,12 +42,16 @@ def register_foundation(
     roles_of,
     service_token,
     ai_calls=None,
+    on_access_policy_change=None,
 ):
     audit = AuditLog(engine)
     idp_sync = IscSyncStore(engine)
     roles = RoleStore(engine)
     config = ConfigStore(engine)
     services = ServiceStore(engine)
+    access_policy = PlatformAccessStore(
+        engine, is_admin_fn=lambda u: "platform-admin" in set(roles_of(u) or ())
+    )
 
     def _json_error(status, message):
         return JSONResponse({"error": message}, status_code=status)
@@ -497,18 +503,111 @@ def register_foundation(
         return {"ok": True, **counts}
 
     def get_idp_user_groups(username: str, request: Request):
-        """hub 登录及已注册场景服务查询用户的内部角色组名与账号启停状态。
-        直读 RoleStore 与 UserStatusStore / isc_users 唯一事实源。"""
+        """hub 登录及已注册场景服务查询用户的内部角色组名、账号启停与平台准入状态。
+        直读 RoleStore、UserStatusStore / isc_users 与 PlatformAccessStore 唯一事实源。"""
         if not _any_service(request):
             return _json_error(403, "service token required")
         uname = str(username or "").strip()
+        user_roles = list(roles.roles_of(uname) or [])
+        is_adm = "platform-admin" in user_roles or "platform-admin" in set(roles_of(uname) or ())
+        if is_adm:
+            if "platform-admin" not in user_roles:
+                user_roles.append("platform-admin")
+            return {
+                "groups": user_roles,
+                "enabled": True,
+                "platform_allowed": True,
+                "deny_reason": "",
+            }
         is_enabled = not UserStatusStore(engine).is_disabled(uname)
         if is_enabled:
             snap = directory_snapshot(engine)
             u_row = next((u for u in (snap.get("users") or []) if u.get("username") == uname), None)
             if u_row is not None and not u_row.get("enabled", True):
                 is_enabled = False
-        return {"groups": list(roles.roles_of(uname) or []), "enabled": is_enabled}
+        if not is_enabled:
+            return {
+                "groups": [],
+                "enabled": False,
+                "platform_allowed": False,
+                "deny_reason": "disabled",
+            }
+        allowed, deny_reason = access_policy.check_access(uname)
+        return {
+            "groups": user_roles,
+            "enabled": True,
+            "platform_allowed": bool(allowed),
+            "deny_reason": "" if allowed else (deny_reason or "not_authorized"),
+        }
+
+    def get_admin_access_policy(request: Request):
+        _, err = _guard_admin(request)
+        if err:
+            return err
+        snap = directory_snapshot(engine)
+        policy, verdicts = access_policy.evaluate_directory_users(snap)
+        total_cnt = len(snap.get("users") or [])
+        auth_cnt = sum(1 for ok, _ in verdicts.values() if ok)
+        return {
+            "ok": True,
+            "policy": policy,
+            "stats": {
+                "authorized_count": auth_cnt,
+                "total_count": total_cnt,
+            },
+        }
+
+    async def put_admin_access_policy(request: Request):
+        actor, err = _guard_admin(request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            return _json_error(400, "请求体必须是合法 JSON")
+        if not isinstance(body, dict):
+            return _json_error(400, "请求体必须是 JSON 对象")
+        try:
+            updated = access_policy.set_policy(
+                actor,
+                mode=str(body.get("mode") or ""),
+                org_ids=body.get("org_ids") if "org_ids" in body else None,
+                usernames=body.get("usernames") if "usernames" in body else None,
+            )
+        except ValueError as exc:
+            return _json_error(400, str(exc))
+
+        stopped_users: list[str] = []
+        if callable(on_access_policy_change):
+            try:
+                res = await asyncio.to_thread(on_access_policy_change)
+                if isinstance(res, list):
+                    stopped_users = res
+            except Exception:
+                stopped_users = []
+
+        audit.record(
+            actor,
+            "access_policy_update",
+            updated["mode"],
+            {
+                "mode": updated["mode"],
+                "org_count": len(updated["org_ids"]),
+                "user_count": len(updated["usernames"]),
+                "stopped_count": len(stopped_users),
+            },
+        )
+        snap = directory_snapshot(engine)
+        _, verdicts = access_policy.evaluate_directory_users(snap)
+        return {
+            "ok": True,
+            "policy": updated,
+            "stopped": stopped_users,
+            "stats": {
+                "authorized_count": sum(1 for ok, _ in verdicts.values() if ok),
+                "total_count": len(snap.get("users") or []),
+            },
+        }
 
     def _kick_deleted(names):
         """ISC 删掉的人当场失效：删 hub 用户实体——实例停、令牌
@@ -709,4 +808,14 @@ def register_foundation(
         prefix + "/api/idp/user_groups/{username}",
         get_idp_user_groups,
         methods=["GET"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/access-policy",
+        get_admin_access_policy,
+        methods=["GET"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/access-policy",
+        put_admin_access_policy,
+        methods=["PUT"],
     )

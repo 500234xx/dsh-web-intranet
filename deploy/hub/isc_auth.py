@@ -181,6 +181,22 @@ class IscCallbackHandler(OAuthCallbackHandler):
                 else:
                     self.redirect("/hub/oauth_login")
                 return
+            if exc.status_code == 403:
+                try:
+                    self.clear_cookie("dsh-platform-session", path="/")
+                except Exception:
+                    pass
+                self.set_status(403)
+                html = await self.render_template(
+                    "error.html",
+                    status_code=403,
+                    status_message="Forbidden",
+                    message=exc.log_message
+                    or "当前账号暂未开通『信通千问』平台使用权限，请联系管理员在运营管理台开通授权",
+                    access_denied=True,
+                )
+                self.finish(html)
+                return
             raise
         if user is None:
             raise web.HTTPError(403, self.authenticator.custom_403_message)
@@ -243,24 +259,29 @@ class IscAuthenticator(OAuthenticator):
     async def token_to_user(self, token_info):
         user_info = await super().token_to_user(token_info)
         name = self.user_info_to_username(user_info)
-        # ISC profile 不带分组：问平台的同步落地表 + 自有授权表与启停熔断表
-        groups, enabled = await self._platform_user_auth(name)
+        # ISC profile 不带分组：问平台的同步落地表 + 自有授权表、启停熔断表与平台准入范围
+        groups, enabled, platform_allowed, _deny_reason = await self._platform_user_auth(name)
         if not enabled:
             raise web.HTTPError(403, "当前账号已被平台管理员停用，请联系管理员恢复")
+        if not platform_allowed:
+            raise web.HTTPError(
+                403,
+                "当前账号暂未开通『信通千问』平台使用权限，请联系管理员在运营管理台开通授权",
+            )
         user_info["groups"] = groups
         return user_info
 
     async def refresh_user(self, user, handler=None):
-        _groups, enabled = await self._platform_user_auth(user.name)
-        if not enabled:
+        _groups, enabled, platform_allowed, _deny_reason = await self._platform_user_auth(user.name)
+        if not enabled or not platform_allowed:
             return False
         return await super().refresh_user(user, handler=handler)
 
     async def _platform_groups(self, username: str) -> list:
-        groups, _enabled = await self._platform_user_auth(username)
+        groups, _enabled, _allowed, _reason = await self._platform_user_auth(username)
         return groups
 
-    async def _platform_user_auth(self, username: str) -> tuple[list, bool]:
+    async def _platform_user_auth(self, username: str) -> tuple[list, bool, bool, str]:
         import os
         import urllib.parse
 
@@ -271,7 +292,7 @@ class IscAuthenticator(OAuthenticator):
         ).rstrip("/")
         token = os.environ.get("DSH_PLATFORM_API_TOKEN", "")
         if not token:
-            return [], True
+            return [], True, True, ""
         try:
             resp = await AsyncHTTPClient().fetch(HTTPRequest(
                 f"{base}/api/idp/user_groups/"
@@ -282,9 +303,14 @@ class IscAuthenticator(OAuthenticator):
             import json as _json
 
             payload = _json.loads(resp.body.decode())
+            enabled = bool(payload.get("enabled", True))
+            platform_allowed = bool(payload.get("platform_allowed", True))
+            deny_reason = str(payload.get("deny_reason") or "")
             return (
                 list(payload.get("groups") or []),
-                bool(payload.get("enabled", True)),
+                enabled,
+                platform_allowed,
+                deny_reason,
             )
         except Exception:
-            return [], True
+            return [], True, True, ""

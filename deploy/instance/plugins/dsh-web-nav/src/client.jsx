@@ -146,6 +146,47 @@ export function apply(ctx) {
     },
   });
 
+  // 在上游 ui-deliverables 完成词典注册后原地覆写无桌面容器英文警告（绝不抢调 register 占用命名空间）
+  const DELIVERABLES_OVERRIDE_TEXT = {
+    'presented.unavailable':
+      '文件已生成，可直接点击卡片预览，或在「资料库 → 我的空间」在线查看编辑与下载',
+    'presented.nativeUnavailable':
+      '文件已生成，可直接点击卡片预览，或在「资料库 → 我的空间」查看与下载',
+  };
+  ctx.effect(() => {
+    const patchDeliverablesDicts = (bumpRevisionIfChanged = false) => {
+      try {
+        const dicts = ctx.locale && ctx.locale.dicts;
+        const nsMap = dicts && typeof dicts.get === 'function' ? dicts.get('deliverables') : null;
+        if (!nsMap || typeof nsMap.entries !== 'function' || !nsMap.has('zh')) return;
+        let changed = false;
+        for (const [, dict] of nsMap.entries()) {
+          if (!dict || typeof dict !== 'object') continue;
+          for (const [k, v] of Object.entries(DELIVERABLES_OVERRIDE_TEXT)) {
+            if (dict[k] !== v) {
+              dict[k] = v;
+              changed = true;
+            }
+          }
+        }
+        if (changed && bumpRevisionIfChanged && typeof ctx.locale.register === 'function') {
+          const dropBump = ctx.locale.register('dsh-deliverables-rev-bump', { zh: {}, en: {} });
+          if (typeof dropBump === 'function') dropBump();
+        }
+      } catch {
+        // ignore
+      }
+    };
+    patchDeliverablesDicts(true);
+    const unsub =
+      ctx.locale && typeof ctx.locale.subscribe === 'function'
+        ? ctx.locale.subscribe(() => patchDeliverablesDicts(false))
+        : null;
+    return () => {
+      if (typeof unsub === 'function') unsub();
+    };
+  }, 'dsh-web-nav: deliverables locale in-place patch');
+
   const tNav = ctx.locale.bind(NS_NAV);
   const tSettings = ctx.locale.bind(NS_SETTINGS);
   const connection = ctx.connection || (ctx.get && ctx.get('connection'));

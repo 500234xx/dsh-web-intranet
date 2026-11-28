@@ -27,7 +27,7 @@ from itsdangerous import BadSignature, URLSafeTimedSerializer
 from sqlalchemy import create_engine, text
 
 from app.catalog import CatalogStore, register_catalog_routes
-from app.foundation import AuditLog, ServiceStore, UserStatusStore
+from app.foundation import AuditLog, PlatformAccessStore, ServiceStore, UserStatusStore
 from app.foundation_http import register_foundation
 from app.library import (
     LIBRARY_MCP_TOOLS,
@@ -80,6 +80,7 @@ app = FastAPI(title="dsh-web platform")
 audit_store = AuditLog(engine)
 service_store = ServiceStore(engine)
 user_status_store = UserStatusStore(engine)
+access_store = PlatformAccessStore(engine, is_admin_fn=lambda u: _is_admin(u))
 catalog_store = CatalogStore(engine)
 library_store = LibraryStore(engine)
 egress_store = EgressWhitelistStore(engine)
@@ -181,12 +182,21 @@ def whoami(request: Request):
             return JSONResponse({"error": "invalid token"}, status_code=401)
         if _is_instance_account_disabled(name):
             return JSONResponse({"error": "account disabled"}, status_code=401)
+        if not access_store.is_platform_access_allowed(name):
+            return JSONResponse(
+                {
+                    "error": "当前账号暂未开通「信通千问」平台使用权限，请联系管理员在运营管理台开通授权",
+                    "code": "not_authorized",
+                },
+                status_code=403,
+            )
         _seen_user(name, "instance")
         prof = _user_profile(name)
         return {"username": name, "source": "instance", **prof}
     name = _browser_user(request)
     if name:
         _check_enabled(name)
+        _check_platform_access(name)
         _seen_user(name, "browser")
         prof = _user_profile(name)
         return {
@@ -268,6 +278,18 @@ def oauth_callback(request: Request, code: str = "", state: str = ""):
         directory = _users_directory()
         if directory is not None and not directory.get(name, True):
             return JSONResponse({"error": "account disabled"}, status_code=403)
+    if not access_store.is_platform_access_allowed(name):
+        accept = (request.headers.get("accept") or "").lower()
+        msg = "当前账号暂未开通「信通千问」平台使用权限，请联系管理员在运营管理台开通授权"
+        if "text/html" in accept and "application/json" not in accept:
+            from fastapi.responses import HTMLResponse
+
+            return HTMLResponse(
+                _render_access_denied_html(name, _display_name(name), msg),
+                status_code=403,
+                headers={"Cache-Control": "no-store"},
+            )
+        return JSONResponse({"error": msg, "code": "not_authorized"}, status_code=403)
     resp = RedirectResponse(saved.get("next") or "/")
     resp.set_cookie(
         SESSION_COOKIE,
@@ -315,6 +337,8 @@ async def mcp(request: Request):
     name = _user_for_token(parts[1].strip())
     if not name or _is_instance_account_disabled(name):
         return JSONResponse({"error": "invalid token"}, status_code=401)
+    if not access_store.is_platform_access_allowed(name):
+        return JSONResponse({"error": "platform access not authorized"}, status_code=403)
     _seen_user(name, "instance")
     try:
         body = await request.json()
@@ -402,6 +426,18 @@ class _AuthDenied(Exception):
 
 @app.exception_handler(_AuthDenied)
 async def _auth_denied(request: Request, exc: _AuthDenied):
+    if exc.status == 403:
+        accept = (request.headers.get("accept") or "").lower()
+        if "text/html" in accept and "application/json" not in accept:
+            from fastapi.responses import HTMLResponse
+
+            uname = _browser_user(request) or ""
+            return HTMLResponse(
+                _render_access_denied_html(uname, _display_name(uname) if uname else "", exc.message),
+                status_code=403,
+                headers={"Cache-Control": "no-store"},
+            )
+        return JSONResponse({"error": exc.message, "code": "not_authorized"}, status_code=403)
     return JSONResponse({"error": exc.message}, status_code=exc.status)
 
 
@@ -415,20 +451,34 @@ def _check_enabled(username: str):
         raise _AuthDenied("account disabled", 401)
 
 
+def _check_platform_access(username: str):
+    """平台准入范围硬拦截：未纳入准入范围的账号拒绝访问任何平台页面与 API（403）。"""
+    if not access_store.is_platform_access_allowed(username):
+        raise _AuthDenied(
+            "当前账号暂未开通「信通千问」平台使用权限，请联系管理员在运营管理台开通授权",
+            403,
+        )
+
+
 def _identify(request: Request):
     """返回 (username, source)；未认出时 (None, None)。
 
-    browser 来源会被停用检查（_check_enabled 抛 _AuthDenied）；instance 来源若已被停用同样拒绝。
+    browser 来源会被停用与平台准入检查（抛 _AuthDenied）；instance 来源若已被停用或未获准入同样拒绝。
     """
     auth = request.headers.get("authorization", "")
     if auth.lower().startswith("token "):
         name = _user_for_token(auth.split(None, 1)[1])
-        if not name or _is_instance_account_disabled(name):
+        if (
+            not name
+            or _is_instance_account_disabled(name)
+            or not access_store.is_platform_access_allowed(name)
+        ):
             return (None, None)
         return (name, "instance")
     name = _browser_user(request)
     if name:
         _check_enabled(name)
+        _check_platform_access(name)
         return (name, "browser")
     return (None, None)
 
@@ -577,6 +627,70 @@ def _check_selectable(username: str):
             {"error": f"user disabled: {username}"}, status_code=409
         )
     return None
+
+
+def _render_access_denied_html(username: str, display_name: str = "", message: str = "") -> str:
+    import html as _html
+
+    who = _html.escape(f"{display_name}（{username}）" if display_name else username)
+    prod = _html.escape(os.environ.get("DSH_PRODUCT_NAME", "信通千问"))
+    msg = _html.escape(
+        message or f"当前账号暂未开通「{os.environ.get('DSH_PRODUCT_NAME', '信通千问')}」平台使用权限，请联系管理员在运营管理台开通授权"
+    )
+    who_line = f'当前登录账号为 <span class="who">{who}</span>。<br>' if who else ""
+    return f"""<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{prod} · 暂未开通访问权限</title>
+<link rel="stylesheet" href="{SERVICE_PATH}/ops-assets/qingheng.css">
+<style>
+  * {{ box-sizing: border-box; }}
+  body {{
+    margin: 0; min-height: 100vh; display: flex;
+    align-items: center; justify-content: center;
+    font: 14px/1.6 var(--q-font-sans);
+    background: var(--q-canvas); color: var(--q-text-1);
+  }}
+  .card {{
+    width: 460px; max-width: calc(100vw - 32px);
+    background: var(--q-surface-0); border: 1px solid var(--q-line);
+    border-radius: var(--q-r-lg); padding: 32px;
+    text-align: center; box-shadow: var(--q-shadow-card);
+  }}
+  .brand {{
+    font-size: 20px; line-height: 28px; font-weight: 600;
+    color: var(--q-text-1); margin-bottom: 16px;
+  }}
+  h1 {{ font-size: 16px; font-weight: 600; margin: 0 0 8px; color: var(--q-text-1); }}
+  .desc {{ color: var(--q-text-2); font-size: 13px; margin: 0 0 24px; line-height: 1.65; }}
+  .who {{
+    display: inline-block; padding: 2px 8px; border-radius: var(--q-r-sm);
+    background: var(--q-surface-2); color: var(--q-text-1); font-weight: 500; font-size: 13px;
+  }}
+  .actions {{ display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }}
+  .btn {{
+    display: inline-flex; align-items: center; justify-content: center;
+    height: 36px; padding: 0 18px; border-radius: var(--q-r-md);
+    font-size: 13px; font-weight: 500; text-decoration: none;
+    border: 1px solid var(--q-line-strong); background: var(--q-surface-0); color: var(--q-text-1);
+  }}
+  .btn.primary {{ background: var(--q-brand); border-color: var(--q-brand); color: var(--q-brand-ink); }}
+</style>
+</head>
+<body class="q-root" data-theme="light">
+<div class="card">
+  <div class="brand">{prod}</div>
+  <h1>暂未开通平台使用权限</h1>
+  <p class="desc">{who_line}{msg}</p>
+  <div class="actions">
+    <a class="btn primary" href="/hub/logout">切换其他账号重新登录</a>
+    <a class="btn" href="/hub/oauth_login">重新发起认证</a>
+  </div>
+</div>
+</body>
+</html>"""
 
 
 def _render_forbidden_html(username: str, display_name: str = "") -> str:
@@ -856,6 +970,11 @@ def ops_start_instance(username: str, request: Request):
     chk = _check_selectable(username)
     if chk is not None:
         return chk
+    if not access_store.is_platform_access_allowed(username):
+        return JSONResponse(
+            {"error": f"账号 {username} 当前未开通平台准入权限，请先加入准入范围或个人白名单"},
+            status_code=403,
+        )
     q_user = urllib.parse.quote(username, safe="")
     try:
         r = _hub_post(f"/users/{q_user}/server")
@@ -1766,14 +1885,59 @@ def _ai_call_events(actor, limit):
     return out[-limit:]
 
 
+def _revoke_unauthorized_hub_instances() -> list[str]:
+    """当管理员缩窄平台准入范围时，扫描当前 Hub 在线用户：
+    凡不再满足 is_platform_access_allowed(u) 的用户，立即停止其运行容器并吊销 Hub 会话。"""
+    stopped_users: list[str] = []
+    try:
+        r = _hub_get("/users")
+        if r.status_code != 200:
+            return []
+        hub_users = r.json() or []
+    except Exception:
+        return []
+
+    for hu in hub_users:
+        if not isinstance(hu, dict):
+            continue
+        uname = str(hu.get("name") or "").strip()
+        if not uname or access_store.is_platform_access_allowed(uname):
+            continue
+        q_user = urllib.parse.quote(uname, safe="")
+        servers = hu.get("servers") or {}
+        had_server = False
+        for sname in list(servers.keys()):
+            del_path = (
+                f"/users/{q_user}/server"
+                if sname in ("", "default")
+                else f"/users/{q_user}/servers/{urllib.parse.quote(sname, safe='')}"
+            )
+            try:
+                sr = _hub_delete(del_path)
+                if sr.status_code in (200, 202, 204):
+                    had_server = True
+            except httpx.HTTPError:
+                pass
+        try:
+            dr = _hub_delete(f"/users/{q_user}")
+            if had_server or dr.status_code in (200, 202, 204):
+                stopped_users.append(uname)
+        except httpx.HTTPError:
+            if had_server:
+                stopped_users.append(uname)
+    return stopped_users
+
+
 def ops_users(request: Request):
-    """用户台账：ISC 多公司名录 + 平台角色 + 实例状态 + 最近活跃。"""
+    """用户台账：ISC 全量多公司名录 + 平台准入状态 + 平台角色 + 实例状态 + 最近活跃。"""
     name, err = _require_admin(request)
     if err:
         return err
     from app.foundation import directory_snapshot
 
     snap = directory_snapshot(engine)
+    policy, access_verdicts = access_store.evaluate_directory_users(snap)
+    whitelist_set = set(policy.get("usernames") or [])
     users = {u["username"]: u for u in snap["users"]}
     roles = {}
     with engine.connect() as conn:
@@ -1799,6 +1963,10 @@ def ops_users(request: Request):
     for n in sorted(set(users) | set(activity)):
         u = users.get(n, {})
         a = activity.get(n, {})
+        if n in access_verdicts:
+            pf_allowed, deny_reason = access_verdicts[n]
+        else:
+            pf_allowed, deny_reason = access_store.check_access(n)
         out.append({
             "username": n,
             "real_name": u.get("real_name", ""),
@@ -1812,6 +1980,9 @@ def ops_users(request: Request):
             "duty": u.get("duty", ""),
             "employ_no": u.get("employ_no", ""),
             "enabled": u.get("enabled", True),
+            "platform_allowed": bool(pf_allowed),
+            "deny_reason": deny_reason,
+            "in_access_whitelist": n in whitelist_set,
             "roles": roles.get(n, []),
             "running": bool(a.get("running")),
             "last_activity": a.get("last_activity", ""),
@@ -1829,6 +2000,7 @@ def ops_users(request: Request):
         "users": out,
         "companies": snap["companies"],
         "orgs": snap["orgs"],
+        "access_policy": policy,
         "idp": os.environ.get("DSH_IDP", ""),
         "idp_sync": {"last": sync_last, "count": len(users) or len(out)},
     }
@@ -1908,6 +2080,7 @@ for prefix in ("", SERVICE_PATH):
         _roles_of,
         SERVICE_TOKEN,
         ai_calls=_ai_call_events,
+        on_access_policy_change=_revoke_unauthorized_hub_instances,
     )
     register_catalog_routes(
         app,
@@ -1962,7 +2135,9 @@ for prefix in ("", SERVICE_PATH):
         prefix,
         user_for_token=lambda tok: (
             None
-            if not (u := _user_for_token(tok)) or _is_instance_account_disabled(u)
+            if not (u := _user_for_token(tok))
+            or _is_instance_account_disabled(u)
+            or not access_store.is_platform_access_allowed(u)
             else u
         ),
         seen_user=lambda name, src: _seen_user(name, src),
@@ -2076,6 +2251,7 @@ def _seed_internal_roles():
         role_store.seed(names)
     conf = ConfigStore(engine)
     conf.ensure()
+    access_store.ensure()
     service_store.ensure()
     for seed in json.loads(os.environ.get("DSH_SEED_SERVICES") or "[]"):
         if seed.get("name") and seed.get("url"):

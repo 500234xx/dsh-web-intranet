@@ -242,6 +242,17 @@ function LibraryPageInner({ layout }) {
     setOpenDocId(row.id);
   };
 
+  const handleGoToChatForArtifact = () => {
+    if (layout && typeof layout.closePanel === 'function') {
+      layout.closePanel();
+    } else if (layout && typeof layout.selectPanel === 'function') {
+      layout.selectPanel(null);
+    }
+    if (typeof window !== 'undefined' && typeof window.__dshStartPresetSession === 'function') {
+      void window.__dshStartPresetSession('standard');
+    }
+  };
+
   const handleDraftWithDoc = (doc) => {
     const ext = String(doc.ext || '').toLowerCase();
     const presetId =
@@ -253,6 +264,11 @@ function LibraryPageInner({ layout }) {
             ? 'data-analyst'
             : undefined;
     const displayName = doc.display_title || doc.title;
+    const fromTemplate = Boolean(
+      isTemplateCenterView ||
+        doc.space_kind === 'company_templates' ||
+        String(doc.space_id || '') === 'sp-company-templates',
+    );
     if (layout && typeof layout.closePanel === 'function') {
       layout.closePanel();
     }
@@ -261,7 +277,14 @@ function LibraryPageInner({ layout }) {
         new CustomEvent('dsh:draft-with-doc', {
           detail: {
             presetId,
-            doc: { id: doc.id, title: displayName, ext: doc.ext || '' },
+            fromTemplate,
+            replaceTemplate: fromTemplate,
+            doc: {
+              id: doc.id,
+              title: displayName,
+              ext: doc.ext || '',
+              ...(fromTemplate ? { fromTemplate: true } : {}),
+            },
           },
         }),
       );
@@ -310,7 +333,36 @@ function LibraryPageInner({ layout }) {
         method: 'POST',
         body: {},
       });
-      await loadDocs();
+      let targetPersonalId = (res.doc && res.doc.space_id) || (personalSpace && personalSpace.id) || '';
+      if (!targetPersonalId) {
+        const spList = await loadSpaces();
+        const foundPersonal = spList.find((s) => s.kind === 'personal');
+        targetPersonalId = foundPersonal ? foundPersonal.id : '';
+      }
+      if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+      searchReqSeqRef.current += 1;
+      setParentId('');
+      setFolderStack([]);
+      setChunkHits(null);
+      setSearchQ('');
+      setPersonalSourceFilter('all');
+      if (targetPersonalId) {
+        setNavMode({ view: 'space', sub: '', spaceId: targetPersonalId });
+        try {
+          const qs = new URLSearchParams({
+            view: 'space',
+            space_id: targetPersonalId,
+            parent_id: '',
+            source_filter: 'all',
+          });
+          const listRes = await platformFetch(PBASE, `/api/library/docs?${qs.toString()}`);
+          setDocs(Array.isArray(listRes.docs) ? listRes.docs : []);
+        } catch {
+          await loadDocs();
+        }
+      } else {
+        await loadDocs();
+      }
       if (toast) toast(`已复制到「我的空间」并打开：${res.doc.title}`);
       if (res.doc && res.doc.id) {
         setOpenDocId(res.doc.id);
@@ -532,6 +584,7 @@ function LibraryPageInner({ layout }) {
 
                   {navMode.view === 'recent' ? (
                     <Segmented
+                      className="q-lib-seg-prominent"
                       value={navMode.sub || 'recent'}
                       onChange={(sub) => setNavMode({ view: 'recent', sub, spaceId: '' })}
                       items={[
@@ -544,17 +597,21 @@ function LibraryPageInner({ layout }) {
 
                   {isPersonalSpaceView ? (
                     <Segmented
+                      className="q-lib-seg-prominent"
                       value={personalSourceFilter}
                       onChange={(next) => {
                         setParentId('');
                         setFolderStack([]);
                         setPersonalSourceFilter(next);
+                        if (next === 'artifacts') {
+                          void silentScanArtifacts();
+                        }
                       }}
                       testId="personal-source-filter"
                       items={[
-                        { value: 'all', label: '全部' },
-                        { value: 'mine', label: '我创建的' },
-                        { value: 'artifacts', label: 'AI 对话产出' },
+                        { value: 'all', label: '全部', testId: 'personal-filter-all' },
+                        { value: 'mine', label: '我创建的', testId: 'personal-filter-mine' },
+                        { value: 'artifacts', label: 'AI 对话产出', testId: 'personal-filter-artifacts' },
                       ]}
                     />
                   ) : null}
@@ -761,11 +818,26 @@ function LibraryPageInner({ layout }) {
                   </div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                    {isPersonalSpaceView && personalSourceFilter !== 'artifacts' ? (
+                    {isPersonalSpaceView && personalSourceFilter === 'artifacts' && docs.length > 0 ? (
+                      <div className="q-lib-artifact-strip" data-testid="personal-artifacts-guide">
+                        <span>
+                          在对话工作台让公文专员、PPT 专家或数据分析专家生成的文档会自动归集到这里
+                        </span>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          icon="message"
+                          data-testid="goto-chat-generate-strip-btn"
+                          onClick={handleGoToChatForArtifact}
+                        >
+                          去对话让 AI 生成文档
+                        </Button>
+                      </div>
+                    ) : isPersonalSpaceView && personalSourceFilter !== 'artifacts' ? (
                       <FileDropzone
                         label="拖拽办公文件到此处，或点击上传至我的空间"
-                        hint="支持 Word (.docx)、Excel (.xlsx)、PPT (.pptx)、PDF 与云文档 (.md)，AI 对话生成的交付文件也会自动归集到这里"
-                        accept=".docx,.pptx,.xlsx,.pdf,.md,.csv,.txt,.html,.htm"
+                        hint="支持 Word (.docx)、Excel (.xlsx)、PPT (.pptx)、PDF、表格与云文档 (.md)，AI 对话生成的交付文件也会自动归集到这里"
+                        accept=".docx,.pptx,.xlsx,.pdf,.md,.csv,.png,.txt,.html,.htm"
                         multiple
                         onFiles={handleUploadFileList}
                         testId="personal-upload-dropzone"
@@ -785,8 +857,28 @@ function LibraryPageInner({ layout }) {
                       onToggleStar={handleToggleStar}
                       onRenameDoc={openRenameModal}
                       onDeleteDoc={handleDeleteDoc}
+                      emptyTitle={
+                        isPersonalSpaceView && personalSourceFilter === 'artifacts'
+                          ? '暂无 AI 对话产出文档'
+                          : '当前列表暂无资料'
+                      }
+                      emptyDesc={
+                        isPersonalSpaceView && personalSourceFilter === 'artifacts'
+                          ? '在对话工作台让公文专员、PPT 专家或数据分析专家生成的文档会自动归集到这里'
+                          : '可点击左上角新建 Word / Excel / PPT / 在线云文档，或直接拖拽上传本地办公文件。'
+                      }
                       emptyAction={
-                        writableTargetSpaceId ? (
+                        isPersonalSpaceView && personalSourceFilter === 'artifacts' ? (
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            icon="message"
+                            data-testid="goto-chat-generate-btn"
+                            onClick={handleGoToChatForArtifact}
+                          >
+                            去对话让 AI 生成文档
+                          </Button>
+                        ) : writableTargetSpaceId ? (
                           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
                             <Button size="sm" variant="primary" icon="plus" onClick={() => openCreateModal('docx')}>
                               新建 Word 文档

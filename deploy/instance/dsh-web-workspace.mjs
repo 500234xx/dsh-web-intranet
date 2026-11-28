@@ -1,6 +1,6 @@
 // dsh-web-workspace: 固定单一工作空间（/home/dsh/工作空间）文件接口与扁平会话视图初始化。
 // 严守 docs/agents/customization.md（零侵入上游 node_modules）：
-//   1. 宿主侧经 ctx.connection.fetch.register 暴露受限于 /home/dsh/工作空间 的目录浏览、预览、新建目录与上传接口；
+//   1. 宿主侧经 ctx.connection.fetch.register 暴露受限于 /home/dsh/工作空间 的目录浏览、预览、新建目录、上传与会话删除登记接口；
 //   2. 客户端经 webserver/index-inject 在挂载前预设扁平会话列表（宿主侧清理样式统一归口 dsh-web-nav/src/hostCleanupCss.js）。
 import fs from 'node:fs'
 import path from 'node:path'
@@ -56,6 +56,7 @@ function recordWorkspaceAudit(action, target, detail = {}) {
     signal: AbortSignal.timeout(5000),
   }).catch(() => {})
 }
+
 const TEXT_EXTS = new Set([
   '.md', '.txt', '.json', '.yml', '.yaml', '.csv', '.tsv', '.xml',
   '.html', '.css', '.js', '.mjs', '.cjs', '.ts', '.jsx', '.tsx',
@@ -236,6 +237,41 @@ export function apply(ctx) {
         },
       }),
       'dsh-web-workspace: POST /api/dsh-web-workspace/upload',
+    )
+
+    ctx.effect(() =>
+      ctx.connection.fetch.register({
+        path: '/api/dsh-web-workspace/delete-session',
+        methods: ['POST'],
+        requestBody: 'buffered',
+        fetch: async (req) => {
+          let body = {}
+          try { body = await req.json() } catch {}
+          const sid = String(body.sessionId || '').trim()
+          const title = String(body.title || '').trim()
+          if (!sid || !/^[a-zA-Z0-9._-]+$/.test(sid)) {
+            return jsonResp({ error: 'invalid sessionId' }, 400)
+          }
+          const dshHome = process.env.DSH_HOME || '/home/dsh/.dsh'
+          const delFile = path.join(dshHome, 'storages', 'deleted-sessions.json')
+          try {
+            fs.mkdirSync(path.dirname(delFile), { recursive: true })
+            let cur = []
+            if (fs.existsSync(delFile)) {
+              const parsed = JSON.parse(fs.readFileSync(delFile, 'utf8'))
+              if (Array.isArray(parsed)) cur = parsed
+            }
+            if (!cur.includes(sid)) cur.push(sid)
+            fs.writeFileSync(delFile, JSON.stringify(cur.slice(-500), null, 2) + '\n', 'utf8')
+          } catch {}
+          recordWorkspaceAudit('session_delete', sid, {
+            session_id: sid,
+            title: title.slice(0, 120),
+          })
+          return jsonResp({ ok: true, sessionId: sid })
+        },
+      }),
+      'dsh-web-workspace: POST /api/dsh-web-workspace/delete-session',
     )
   }
 

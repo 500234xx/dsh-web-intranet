@@ -64,6 +64,24 @@ export function syncEquipmentToHost(sessionKey, nextEquip) {
   return normalized;
 }
 
+export function clearSessionEquipment(sessionKey) {
+  const key = sessionKey || 'draft';
+  if (!equipmentBySession.has(key)) return;
+  equipmentBySession.delete(key);
+  notifySession(key);
+  fetch('api/dsh-web-market/session-equip', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      sessionId: key,
+      skills: [],
+      mcps: [],
+      citations: [],
+    }),
+  }).catch(() => {});
+}
+
 export function migrateDraftEquipmentIfNeeded(prevKey, nextKey) {
   if (prevKey !== 'draft' || !nextKey || nextKey === 'draft') return null;
   if (equipmentBySession.has(nextKey) || !equipmentBySession.has('draft')) return null;
@@ -75,19 +93,47 @@ export function migrateDraftEquipmentIfNeeded(prevKey, nextKey) {
   return syncEquipmentToHost(nextKey, draft);
 }
 
-export function attachCitationToSession(docMeta, explicitSessionKey) {
+export function attachCitationToSession(docMeta, explicitSessionKey, options = {}) {
   if (!docMeta || !docMeta.id) return false;
   const key = explicitSessionKey || activeSessionKey || 'draft';
-  const cur = getSessionEquipment(key);
-  if (!cur.citations.some((c) => c.id === docMeta.id)) {
-    cur.citations.push({
-      id: docMeta.id,
-      title: docMeta.title || docMeta.id,
-      ext: docMeta.ext || '',
-      ...(docMeta.space_id ? { space_id: docMeta.space_id } : {}),
-    });
-    syncEquipmentToHost(key, cur);
+  const isTemplate = Boolean(
+    options.fromTemplate ||
+      options.replaceTemplate ||
+      docMeta.fromTemplate ||
+      docMeta.is_template ||
+      docMeta.category === 'template',
+  );
+  const shouldReplaceTemplate = Boolean(options.replaceTemplate || isTemplate);
+
+  // 从模板中心点击「用它起草」挂载新模板时，清理草稿态与其他空白会话中尚未发出的旧模板引用，防止叠加
+  if (shouldReplaceTemplate) {
+    const blankSet =
+      options.blankSessionIds instanceof Set ? options.blankSessionIds : null;
+    for (const [k, existing] of equipmentBySession.entries()) {
+      if (k !== 'draft' && k !== key && (!blankSet || !blankSet.has(k))) continue;
+      if (Array.isArray(existing.citations) && existing.citations.some((c) => c.fromTemplate)) {
+        const filtered = existing.citations.filter((c) => !c.fromTemplate);
+        if (filtered.length !== existing.citations.length) {
+          syncEquipmentToHost(k, { ...existing, citations: filtered });
+        }
+      }
+    }
   }
+
+  const cur = getSessionEquipment(key);
+  const nextCitations = shouldReplaceTemplate
+    ? cur.citations.filter((c) => !c.fromTemplate && c.id !== docMeta.id)
+    : cur.citations.filter((c) => c.id !== docMeta.id);
+
+  nextCitations.push({
+    id: docMeta.id,
+    title: docMeta.title || docMeta.id,
+    ext: docMeta.ext || '',
+    ...(isTemplate ? { fromTemplate: true } : {}),
+    ...(docMeta.space_id ? { space_id: docMeta.space_id } : {}),
+  });
+
+  syncEquipmentToHost(key, { ...cur, citations: nextCitations });
   return true;
 }
 
@@ -108,6 +154,6 @@ export function subscribeSessionEquipment(sessionKey, listener) {
 }
 
 if (typeof window !== 'undefined') {
-  window.__dshInsertLibraryCitation = (docMeta, explicitSessionKey) =>
-    attachCitationToSession(docMeta, explicitSessionKey);
+  window.__dshInsertLibraryCitation = (docMeta, explicitSessionKey, options) =>
+    attachCitationToSession(docMeta, explicitSessionKey, options);
 }

@@ -20,8 +20,32 @@ from fastapi import Request
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import text
 
-from app.foundation import UserStatusStore, directory_snapshot, scrub_secrets
+from zoneinfo import ZoneInfo
+
+from app.foundation import UserStatusStore, directory_snapshot, scrub_secrets, user_ancestor_orgs
 from app.market_index import build_market_index
+
+_SH_TZ = ZoneInfo("Asia/Shanghai")
+
+
+def _fmt_shanghai_time(raw_val) -> str:
+    """将容器 StartedAt（UTC 或已带 +08:00 偏移量的 ISO 串）幂等归一化为北京时间 YYYY-MM-DDTHH:MM:SS+08:00。"""
+    s = str(raw_val or "").strip()
+    if not s or s.startswith("0001-"):
+        return ""
+    if re.match(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$", s):
+        return s.replace(" ", "T") + "+08:00"
+    if re.match(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$", s):
+        return s.replace(" ", "T") + ":00+08:00"
+    norm = s.replace("Z", "+00:00")
+    norm = re.sub(r"\.(\d{6})\d+([+-]\d{2}:\d{2})?$", lambda m: f".{m.group(1)}{m.group(2) or ''}", norm)
+    try:
+        dt = datetime.fromisoformat(norm)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(_SH_TZ).strftime("%Y-%m-%dT%H:%M:%S+08:00")
+    except ValueError:
+        return s[:19]
 
 CATEGORIES = ("app", "preset", "skill", "mcp")
 KINDS = ("plugin", "preset", "skill", "mcp")
@@ -72,59 +96,7 @@ def _parse_json_list(raw) -> list[str]:
     return out
 
 
-# ---- ISC 四级组织树：祖先链与子树人员解析 ----
-
-def user_ancestor_orgs(engine, username: str) -> set[str]:
-    """查询某用户所属的全部直接 ISC 组织（含兼职 isc_user_orgs）及其向上递归的完整四级祖先链。
-    当能力目录配置 org_ids=['o1']（如信通分公司或某中心）时，下属部门、班组员工的祖先链均命中 o1，自动继承可见性。
-    """
-    uname = str(username or "").strip()
-    if not uname or UserStatusStore(engine).is_disabled(uname):
-        return set()
-    parents: dict[str, str] = {}
-    direct_orgs: set[str] = set()
-    try:
-        with engine.connect() as conn:
-            for r in conn.execute(
-                text(
-                    "SELECT bizorg_id, parent_bizorg_id, is_deleted FROM isc_bizorgs"
-                )
-            ):
-                if not int(r.is_deleted or 0):
-                    parents[str(r.bizorg_id)] = str(r.parent_bizorg_id or "")
-            # 取最新有效用户行
-            u_row = None
-            for r in conn.execute(
-                text(
-                    "SELECT user_id, bizorg_id, is_deleted, user_status FROM isc_users"
-                    " WHERE login_name = :u ORDER BY update_date ASC, is_deleted DESC"
-                ),
-                {"u": uname},
-            ):
-                u_row = r
-            if u_row and not int(u_row.is_deleted or 0):
-                st = str(u_row.user_status or "1").strip().lower()
-                if st not in ("0", "2", "disabled", "inactive", "停用", "冻结"):
-                    if u_row.bizorg_id:
-                        direct_orgs.add(str(u_row.bizorg_id))
-                    for r in conn.execute(
-                        text("SELECT bizorg_id FROM isc_user_orgs WHERE user_id = :uid"),
-                        {"uid": u_row.user_id},
-                    ):
-                        if r.bizorg_id:
-                            direct_orgs.add(str(r.bizorg_id))
-    except Exception:
-        return set()
-
-    ancestors: set[str] = set()
-    for oid in direct_orgs:
-        cur = oid
-        seen = set()
-        while cur and cur not in seen:
-            seen.add(cur)
-            ancestors.add(cur)
-            cur = parents.get(cur, "")
-    return ancestors
+# ---- ISC 四级组织树：祖先链（由 foundation.user_ancestor_orgs 统一提供）与子树人员解析 ----
 
 
 def org_subtree_usernames(engine, root_org_id: str, *, include_disabled: bool = False) -> set[str]:
@@ -2574,7 +2546,14 @@ def register_catalog_routes(
             if r.status_code == 200:
                 data = r.json()
                 if isinstance(data, dict) and isinstance(data.get("apps"), dict):
-                    return data["apps"]
+                    apps_out = {}
+                    for k, v in data["apps"].items():
+                        if isinstance(v, dict):
+                            apps_out[k] = {
+                                **v,
+                                **({"started_at": _fmt_shanghai_time(v.get("started_at"))} if v.get("started_at") else {}),
+                            }
+                    return apps_out
         except Exception:
             pass
         return {}
@@ -2654,7 +2633,7 @@ def register_catalog_routes(
             "container": gdata.get("container") or f"dsh-app-{svc}",
             "status": gdata.get("status") or "running",
             "running": bool(gdata.get("running", True)),
-            "started_at": gdata.get("started_at") or "",
+            "started_at": _fmt_shanghai_time(gdata.get("started_at")),
             "restart_count": int(gdata.get("restart_count") or 0),
             "image": gdata.get("image") or "",
             "mem_limit_mb": gdata.get("mem_limit_mb") or 512,

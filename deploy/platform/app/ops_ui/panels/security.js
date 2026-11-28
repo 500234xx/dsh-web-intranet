@@ -11,9 +11,73 @@ export async function renderSecurity(view, toolsEl) {
     api('/admin/audit?action=egress_blocked&limit=20'),
   ]);
   const rules = (wlRes.data && wlRes.data.rules) || [];
-  const blockedEvents = (blkRes.data && blkRes.data.events) || [];
+  let blockedEvents = (blkRes.data && blkRes.data.events) || [];
   let curMode = (wlRes.data && wlRes.data.mode) || 'open';
   let switchingMode = false;
+
+  const extractHostOnly = (rawTarget) => {
+    const s = String(rawTarget || '').trim();
+    if (!s) return '';
+    try {
+      return s.includes('://') ? new URL(s).hostname : s.replace(/:\d+$/, '');
+    } catch {
+      return s.replace(/:\d+$/, '');
+    }
+  };
+
+  const renderBlockedRowsHtml = (eventsList) => {
+    if (!eventsList || !eventsList.length) {
+      return `<tr><td colspan="5" class="q-subtle" style="padding:22px;text-align:center;">近期暂无被拦截的外部网络请求记录</td></tr>`;
+    }
+    return eventsList
+      .map((ev) => {
+        const det = ev.detail || {};
+        const rawTarget = String(ev.target || '');
+        const hostOnly = det.host || extractHostOnly(rawTarget);
+        const canQuickAllow =
+          Boolean(hostOnly) &&
+          !hostOnly.startsWith('127.') &&
+          hostOnly !== 'localhost' &&
+          hostOnly !== '169.254.169.254';
+        return `
+          <tr class="q-row">
+            <td class="q-subtle q-nowrap">${esc(fmtTime(ev.at))}</td>
+            <td class="q-nowrap" style="font-weight:500;">${esc(ev.actor || '受控代理')}</td>
+            <td><code>${esc(rawTarget || '—')}</code></td>
+            <td class="q-muted">${esc(det.reason || '未在白名单登记或命中安全黑名单')}</td>
+            <td class="q-col-actions">
+              ${
+                canQuickAllow
+                  ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-quick-allow="${esc(hostOnly)}">加入白名单</button>`
+                  : `<span class="q-subtle">系统禁段</span>`
+              }
+            </td>
+          </tr>
+        `;
+      })
+      .join('');
+  };
+
+  const quickAddAllowHost = async (host, triggerBtn = null) => {
+    if (!host) return;
+    if (triggerBtn) triggerBtn.disabled = true;
+    const r = await api('/admin/egress-whitelist', {
+      method: 'POST',
+      body: {
+        rule_type: 'allow',
+        target: host,
+        port: null,
+        description: '从受控联网拦截记录一键加入白名单',
+      },
+    });
+    if (triggerBtn) triggerBtn.disabled = false;
+    if (r.ok) {
+      toast(`已将 ${r.data.rule?.target || host} 加入允许访问白名单并实时生效`);
+      void renderSecurity(view, toolsEl);
+    } else {
+      toast(r.error || '加入白名单失败', 'danger');
+    }
+  };
 
   const switchEgressMode = async (nextMode) => {
     if (nextMode === curMode || switchingMode) return;
@@ -183,7 +247,7 @@ export async function renderSecurity(view, toolsEl) {
 
     <section class="ops-section">
       <div class="q-section-head">
-        <span class="q-section-title">最近受控联网拦截记录 (${blockedEvents.length})</span>
+        <span class="q-section-title" id="egress-blocked-title">最近受控联网拦截记录 (${blockedEvents.length})</span>
       </div>
       <div class="q-table-wrap">
         <table class="q-table q-table--compact">
@@ -196,45 +260,7 @@ export async function renderSecurity(view, toolsEl) {
               <th class="q-col-actions" style="width:124px;">快捷处置</th>
             </tr>
           </thead>
-          <tbody>
-            ${
-              blockedEvents.length
-                ? blockedEvents
-                    .map((ev) => {
-                      const det = ev.detail || {};
-                      const rawTarget = String(ev.target || '');
-                      let hostOnly = rawTarget;
-                      try {
-                        hostOnly = rawTarget.includes('://')
-                          ? new URL(rawTarget).hostname
-                          : rawTarget.replace(/:\d+$/, '');
-                      } catch {
-                        hostOnly = rawTarget.replace(/:\d+$/, '');
-                      }
-                      const canQuickAllow =
-                        Boolean(hostOnly) &&
-                        !hostOnly.startsWith('127.') &&
-                        hostOnly !== '169.254.169.254';
-                      return `
-                  <tr class="q-row">
-                    <td class="q-subtle q-nowrap">${esc(fmtTime(ev.at))}</td>
-                    <td class="q-nowrap" style="font-weight:500;">${esc(ev.actor || '受控代理')}</td>
-                    <td><code>${esc(rawTarget || '—')}</code></td>
-                    <td class="q-muted">${esc(det.reason || '未在白名单登记或命中安全黑名单')}</td>
-                    <td class="q-col-actions">
-                      ${
-                        canQuickAllow
-                          ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-quick-allow="${esc(hostOnly)}">加入白名单</button>`
-                          : `<span class="q-subtle">系统禁段</span>`
-                      }
-                    </td>
-                  </tr>
-                `;
-                    })
-                    .join('')
-                : `<tr><td colspan="5" class="q-subtle" style="padding:22px;text-align:center;">近期暂无被拦截的外部网络请求记录</td></tr>`
-            }
-          </tbody>
+          <tbody id="egress-blocked-tbody">${renderBlockedRowsHtml(blockedEvents)}</tbody>
         </table>
       </div>
     </section>
@@ -246,6 +272,15 @@ export async function renderSecurity(view, toolsEl) {
       if (m) void switchEgressMode(m);
     };
   });
+
+  const bindQuickAllowButtons = (scopeEl) => {
+    scopeEl.querySelectorAll('[data-quick-allow]').forEach((btn) => {
+      btn.onclick = () => {
+        const host = btn.getAttribute('data-quick-allow') || '';
+        void quickAddAllowHost(host, btn);
+      };
+    });
+  };
 
   view.querySelector('#egress-test-form')?.addEventListener('submit', async (ev) => {
     ev.preventDefault();
@@ -266,20 +301,48 @@ export async function renderSecurity(view, toolsEl) {
     const latency = d.ms ?? d.latency_ms ?? d.duration_ms;
     const reason = d.reason || d.policy_reason || d.matched_rule || d.detail || d.error || r.error || '';
     const reachable = Boolean(r.ok && d.ok !== false && policyAllowed !== false && d.reachable !== false);
+    const blockedHost = !policyAllowed ? d.host || extractHostOnly(url) : '';
+    const canAllowBlocked =
+      Boolean(blockedHost) &&
+      !blockedHost.startsWith('127.') &&
+      blockedHost !== 'localhost' &&
+      blockedHost !== '169.254.169.254';
 
     outBox.innerHTML = `
       <div class="q-notice" data-tone="${reachable ? '' : 'danger'}" style="margin-top:4px;">
-        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-          <span class="q-status" data-tone="${policyAllowed ? 'ok' : 'danger'}">
-            <i class="q-status__dot"></i>
-            <span>${policyAllowed ? '策略允许访问' : '策略已拦截'}</span>
-          </span>
-          ${statusCode ? `<span class="q-tag">HTTP ${esc(statusCode)}</span>` : ''}
-          ${latency != null ? `<span class="q-tag">耗时 ${esc(latency)} ms</span>` : ''}
-          ${reason ? `<span class="q-muted">${esc(reason)}</span>` : ''}
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+            <span class="q-status" data-tone="${policyAllowed ? 'ok' : 'danger'}">
+              <i class="q-status__dot"></i>
+              <span>${policyAllowed ? '策略允许访问' : '策略已拦截'}</span>
+            </span>
+            ${statusCode ? `<span class="q-tag">HTTP ${esc(statusCode)}</span>` : ''}
+            ${latency != null ? `<span class="q-tag">耗时 ${esc(latency)} ms</span>` : ''}
+            ${reason ? `<span class="q-muted">${esc(reason)}</span>` : ''}
+          </div>
+          ${
+            canAllowBlocked
+              ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-quick-allow="${esc(blockedHost)}">加入白名单</button>`
+              : ''
+          }
         </div>
       </div>
     `;
+    bindQuickAllowButtons(outBox);
+
+    if (!policyAllowed) {
+      const latestBlk = await api('/admin/audit?action=egress_blocked&limit=20');
+      if (latestBlk.ok && latestBlk.data) {
+        blockedEvents = latestBlk.data.events || [];
+        const blkTitle = view.querySelector('#egress-blocked-title');
+        const blkTbody = view.querySelector('#egress-blocked-tbody');
+        if (blkTitle) blkTitle.textContent = `最近受控联网拦截记录 (${blockedEvents.length})`;
+        if (blkTbody) {
+          blkTbody.innerHTML = renderBlockedRowsHtml(blockedEvents);
+          bindQuickAllowButtons(blkTbody);
+        }
+      }
+    }
   });
 
   view.querySelector('#egress-add-form')?.addEventListener('submit', async (ev) => {
@@ -342,23 +405,6 @@ export async function renderSecurity(view, toolsEl) {
     };
   });
 
-  view.querySelectorAll('[data-quick-allow]').forEach((btn) => {
-    btn.onclick = () => {
-      const host = btn.getAttribute('data-quick-allow') || '';
-      const addForm = view.querySelector('#egress-add-form');
-      if (!addForm || !host) return;
-      const rtypeSel = addForm.querySelector('[name="rule_type"]');
-      const targetInp = addForm.querySelector('[name="target"]');
-      const descInp = addForm.querySelector('[name="description"]');
-      if (rtypeSel) rtypeSel.value = 'allow';
-      if (targetInp) {
-        targetInp.value = host;
-        targetInp.focus();
-      }
-      if (descInp && !descInp.value.trim()) {
-        descInp.value = '按拦截审计记录放行访问';
-      }
-      toast(`已预填域名 ${host}，确认说明后点击「添加规则」即可放行`);
-    };
-  });
+  const blkTbodyInit = view.querySelector('#egress-blocked-tbody');
+  if (blkTbodyInit) bindQuickAllowButtons(blkTbodyInit);
 }

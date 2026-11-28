@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Icon, Tag } from '@dsh-web/ui';
+import { Icon } from '@dsh-web/ui';
 import { useRuntimeRoster } from '../runtimeBus.js';
 import {
   attachCitationToSession,
@@ -12,10 +12,10 @@ import {
 } from './citationBus.js';
 
 function cleanToolTitle(m) {
-  if (!m) return '扩展工具';
+  if (!m) return '扩展工具连接器';
   if (m.id === 'browser') return '网页操作';
   if (m.id === 'platform') return '资料库检索与模板';
-  return String(m.title || m.id).replace(/连接器/g, '工具').trim();
+  return String(m.title || m.id).trim();
 }
 
 export function EquipmentBar({ sessionId }) {
@@ -101,12 +101,6 @@ export function EquipmentBar({ sessionId }) {
     toggleConnector('browser');
   };
 
-  const removeCitation = (docId) => {
-    const cur = getSessionEquipment(sessionKey);
-    const nextCites = cur.citations.filter((c) => c.id !== docId);
-    syncEquipmentToHost(sessionKey, { ...cur, citations: nextCites });
-  };
-
   const openLibraryPicker = () => {
     if (typeof window.__dshLibraryPickModal === 'function') {
       window.__dshLibraryPickModal((picked) => {
@@ -137,37 +131,25 @@ export function EquipmentBar({ sessionId }) {
     [mcps],
   );
 
-  const skillTitleMap = useMemo(() => {
-    const map = new Map();
-    for (const s of skills || []) map.set(s.id, s.title || s.id);
-    return map;
-  }, [skills]);
-
-  const toolTitleMap = useMemo(() => {
-    const map = new Map();
-    for (const m of nonBrowserTools) map.set(m.id, cleanToolTitle(m));
-    return map;
-  }, [nonBrowserTools]);
-
   const browserArmed = equip.mcps.includes('browser');
   const activeNonBrowserMcps = equip.mcps.filter((id) => id !== 'browser');
   const activeToolsCount = equip.skills.length + activeNonBrowserMcps.length;
+  const citeCount = equip.citations.length;
   const hasToolsDropdown = (skills && skills.length > 0) || nonBrowserTools.length > 0;
-  const hasChips =
-    equip.citations.length > 0 || equip.skills.length > 0 || activeNonBrowserMcps.length > 0;
 
   return (
     <>
       <div ref={barRef} className="q-equip-bar" data-testid="composer-equipment-bar">
         <button
           type="button"
-          className="q-equip-btn"
+          className={`q-equip-btn${citeCount > 0 ? ' q-equip-btn--active' : ''}`}
           data-testid="composer-cite-library-btn"
           title="从资料库选择参考文档、制度或标准模板"
           onClick={openLibraryPicker}
         >
           <Icon name="book" size={15} />
           <span>资料库</span>
+          {citeCount > 0 ? <span className="q-equip-count">{citeCount}</span> : null}
         </button>
 
         <button
@@ -189,7 +171,7 @@ export function EquipmentBar({ sessionId }) {
             className={`q-equip-btn${activeToolsCount > 0 ? ' q-equip-btn--active' : ''}`}
             aria-expanded={menuOpen ? 'true' : 'false'}
             data-testid="composer-tools-btn"
-            title="按需勾选专业办公技能与扩展工具"
+            title="按需勾选专业办公技能与扩展工具连接器"
             onClick={openToolsMenu}
           >
             <Icon name="layers" size={15} />
@@ -197,26 +179,6 @@ export function EquipmentBar({ sessionId }) {
             {activeToolsCount > 0 ? <span className="q-equip-count">{activeToolsCount}</span> : null}
           </button>
         ) : null}
-
-        {hasChips ? <span className="q-equip-sep" aria-hidden="true" /> : null}
-
-        {equip.citations.map((c) => (
-          <Tag key={`cite-${c.id}`} icon="book" onRemove={() => removeCitation(c.id)}>
-            {c.title}
-          </Tag>
-        ))}
-
-        {equip.skills.map((sid) => (
-          <Tag key={`skill-${sid}`} icon="layers" onRemove={() => toggleSkill(sid)}>
-            {skillTitleMap.get(sid) || sid}
-          </Tag>
-        ))}
-
-        {activeNonBrowserMcps.map((mid) => (
-          <Tag key={`tool-${mid}`} icon="plug" onRemove={() => toggleConnector(mid)}>
-            {toolTitleMap.get(mid) || mid}
-          </Tag>
-        ))}
       </div>
 
       {menuOpen && typeof document !== 'undefined'
@@ -266,7 +228,7 @@ export function EquipmentBar({ sessionId }) {
 
               {nonBrowserTools.length > 0 ? (
                 <>
-                  <div className="q-combo__group">业务扩展工具</div>
+                  <div className="q-combo__group">扩展工具连接器</div>
                   {nonBrowserTools.map((m) => {
                     const armed = equip.mcps.includes(m.id);
                     return (
