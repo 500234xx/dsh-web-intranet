@@ -1,12 +1,12 @@
-// 数字员工（Agent Preset）动态组装与 0 秒热注册模块（presets.mjs）：
+// 数字员工（Agent Preset）动态组装与热注册模块（presets.mjs）：
 // 1. 基于 DSH 原生 standard 预设插件树（含 shell、filesystem、office、skill 等隔离组）构建数字员工 PresetDefinition，
 //    确保 100% 满足 AgentPresetRegistry 的 isolate 作用域校验且零侵入 node_modules；
-// 2. 将员工个人自建数字员工 JSON 配置持久化保存于 ~/.dsh/custom-presets/<slug>.json，
-//    并维护 unregister 句柄表，实现新建/修改/删除/封禁的毫秒级热生效。
+// 2. 对「通用助手（standard）」与全部数字员工统一收口内置 tool-web（{ fetch: true, search: false }）并剥离上游开发者 dsh-doc 技能目录；
+// 3. 将员工个人自建数字员工 JSON 配置持久化保存于 ~/.dsh/custom-presets/<slug>.json，并维护 unregister 句柄表实现即时热生效。
 import fs from 'node:fs'
 import path from 'node:path'
 
-export function ensureCustomPresetsDir(dshHome) {
+function ensureCustomPresetsDir(dshHome) {
   const dir = path.join(dshHome, 'custom-presets')
   fs.mkdirSync(dir, { recursive: true })
   return dir
@@ -51,6 +51,30 @@ export function loadCustomPresetFiles(dshHome) {
   return out
 }
 
+function buildStandardMeta() {
+  return {
+    presetId: 'standard',
+    title: '通用助手',
+    avatar: '通',
+    avatarChar: '通',
+    roleTitle: '日常办公问答与综合协作',
+    description: '协助处理日常问答、通知起草、材料整理、表格汇总与网页资料查询。',
+    welcomePrompt: '您好，我是通用助手，可直接协助您起草文档、检索知识库、整理表格或打开网页查询资料。',
+    systemPrompt:
+      '负责协助员工处理日常办公问答、公文与通知起草、会议记录提炼、表格数据整理、资料库知识检索及受控网页信息查询；回答准确务实、条理清晰，默认使用规范简体中文。',
+    starterPrompts: [
+      '起草一份关于做好冬季办公场所用电安全检查的日常通知',
+      '把下面这段会议讨论记录提炼成待办行动项清单和责任分工表',
+      '用百度搜索近期数字化办公领域的最新政策动态并汇总要点',
+    ],
+    skills: [],
+    mcps: ['platform'],
+    playwright: false,
+    source: 'system',
+    order: 1,
+  }
+}
+
 function buildEmployeePromptPrefix(meta) {
   const lines = []
   const roleName = meta.title || meta.name || '数字员工'
@@ -73,15 +97,15 @@ function buildEmployeePromptPrefix(meta) {
   }
   if (meta.playwright) {
     lines.push(
-      `【网页自动操作纪律】：当前身份已启用网页自动操作能力。当用户要求打开指定网站、巡检门户或用指定搜索引擎查询资料时，请直接调用网页操作工具执行并汇总真实页面内容，严禁提及不存在的 web_search 工具，严禁自行编写爬虫或登录脚本；遇到统一认证登录页由平台自动隔离代填，严禁索取明文密码；遇到目标网站人机滑块验证或访问受阻时，必须如实告知用户受阻情况，严禁私自换用用户未指定的其他搜索引擎或外部网站替代。`,
+      `【网页自动操作纪律】：当前身份已启用网页自动操作能力。当用户要求打开指定网站、巡检门户或查询公开资料时，请直接调用网页操作工具执行并汇总真实页面内容，严禁提及不存在的 web_search 工具，严禁自行编写爬虫或登录脚本；遇到统一认证或已登记具体业务系统登录页由平台自动隔离代填，严禁索取明文密码；若目标网站触发人机验证或连接超时，立即停止重复重试（最多核实 1 次），向用户如实说明原因；如需改用其他权威网站获取公开信息，须在回复开头明确提示用户已切换信源并标注实际来源网址。`,
     )
   } else {
     lines.push(
-      `【工具协同准则】：优先使用文档生成、知识库检索与数据分析工具完成任务；若用户要求打开网页或用指定搜索引擎查资料，且当前环境已注册网页操作工具，可直接调用网页操作工具完成，严禁提及不存在的 web_search 工具，严禁自行编写爬虫或登录脚本；遇到目标网站人机滑块验证或访问受阻时如实告知用户，严禁私自换用未指定的其他搜索引擎。`,
+      `【工具协同准则】：优先使用文档生成、知识库检索与数据分析工具完成任务；若用户要求打开网页或用指定搜索引擎查资料，且当前环境已注册网页操作工具，可直接调用网页操作工具完成，严禁提及不存在的 web_search 工具，严禁自行编写爬虫或登录脚本；遇到统一认证或已登记具体业务系统登录页由平台自动隔离代填；若目标网站触发人机验证或连接超时，立即停止重复重试（最多核实 1 次），向用户如实说明原因；如需改用其他权威网站获取公开信息，须在回复开头明确提示用户已切换信源并标注实际来源网址。`,
     )
   }
   lines.push(
-    `【铁律】：严禁在外部工具或模型调用失败时静默编造虚假内容兜底（Fail-Loud）；引用资料库内容须标注明确来源。`,
+    `【铁律】：严禁在外部工具或模型调用失败时静默编造虚假内容兜底（Fail-Loud）；引用资料库或外部公开信息均须标注明确来源。`,
   )
   return lines.join('\n\n')
 }
@@ -94,7 +118,8 @@ const FALLBACK_STANDARD_PLUGINS = [
   { id: 'tool-fs', name: '@deepseek-ai/dsh-tool-fs', config: { applyPatch: false } },
   { id: 'tool-fs-search', name: '@deepseek-ai/dsh-tool-fs-search', config: { sampleOverCapGlobResults: false } },
   { id: 'tool-jobs', name: '@deepseek-ai/dsh-tool-jobs' },
-  { id: 'skill-filesystem', name: '@deepseek-ai/dsh-skill-filesystem' },
+  { id: 'tool-web', name: '@deepseek-ai/dsh-tool-web', config: { fetch: true, search: false } },
+  { id: 'skill-filesystem', name: '@deepseek-ai/dsh-skill-filesystem', config: { customSkillDirs: [] } },
   { id: 'tool-skill', name: '@deepseek-ai/dsh-tool-skill' },
   {
     id: 'compaction',
@@ -117,20 +142,69 @@ const FALLBACK_STANDARD_PLUGINS = [
   { id: 'tool-office', name: '@deepseek-ai/dsh-tool-office' },
 ]
 
+function sanitizeSkillFilesystemConfig(rawConfig) {
+  const base = rawConfig && typeof rawConfig === 'object' ? { ...rawConfig } : {}
+  const dirs = base.customSkillDirs
+  if (!Array.isArray(dirs)) {
+    // 清空上游 standard.patch.yml 中指向 @deepseek-ai/dsh-agent-preset/skills（dsh-doc）的表达式或默认开发者目录
+    return { ...base, customSkillDirs: [] }
+  }
+  const kept = dirs.filter((entry) => {
+    if (typeof entry !== 'string') return false
+    const norm = entry.replace(/\\/g, '/').trim()
+    if (!norm) return false
+    if (
+      norm.includes('dsh-agent-preset') ||
+      norm.includes('dsh-doc') ||
+      norm === './skills' ||
+      norm === '../skills'
+    ) {
+      return false
+    }
+    return true
+  })
+  return { ...base, customSkillDirs: kept }
+}
+
 function clonePluginsWithPersona(basePlugins, promptPrefix) {
   // 必须保持浅克隆以保留上游 standard.patch.yml 中的 Cordis !!js Expr 对象与 Symbol 元数据
   const src = Array.isArray(basePlugins) && basePlugins.length > 0 ? basePlugins : FALLBACK_STANDARD_PLUGINS
   let foundPersona = false
-  const cloned = src.map((row) => {
-    if (row && (row.id === 'persona' || row.name === '@deepseek-ai/dsh-persona')) {
+
+  const mapRow = (row) => {
+    if (!row || typeof row !== 'object') return row
+    if (row.id === 'persona' || row.name === '@deepseek-ai/dsh-persona') {
       foundPersona = true
       return {
         ...row,
         config: { ...(row.config || {}), prefix: promptPrefix },
       }
     }
+    if (row.id === 'tool-web' || row.name === '@deepseek-ai/dsh-tool-web') {
+      return {
+        ...row,
+        config: { ...(row.config || {}), fetch: true, search: false },
+      }
+    }
+    if (row.id === 'skill-filesystem' || row.name === '@deepseek-ai/dsh-skill-filesystem') {
+      return {
+        ...row,
+        config: sanitizeSkillFilesystemConfig(row.config),
+      }
+    }
+    if (row.group && Array.isArray(row.config)) {
+      let childChanged = false
+      const nextChildren = row.config.map((child) => {
+        const mapped = mapRow(child)
+        if (mapped !== child) childChanged = true
+        return mapped
+      })
+      return childChanged ? { ...row, config: nextChildren } : row
+    }
     return row
-  })
+  }
+
+  const cloned = src.map(mapRow)
   if (!foundPersona) {
     cloned.unshift({
       id: 'persona',
@@ -147,41 +221,20 @@ export class PresetHotManager {
     this.dshHome = dshHome
     this.handles = new Map() // presetId -> unregister()
     this.rosterMeta = new Map() // presetId -> UI metadata
+    this._rawStandardPlugins = null
+    this._standardBaseUrl = ''
+    this._standardUnreg = null
+    this._standardSyncedKey = ''
     this._syncChain = Promise.resolve()
   }
 
   getRoster() {
-    const stdMeta = {
-      presetId: 'standard',
-      title: '通用助手',
-      avatar: '通',
-      avatarChar: '通',
-      roleTitle: '日常办公问答与综合协作',
-      description: '协助处理日常问答、通知起草、材料整理、表格汇总与网页资料查询。',
-      welcomePrompt: '您好，我是通用助手，可直接协助您起草文档、检索知识库、整理表格或打开网页查询资料。',
-      starterPrompts: [
-        '起草一份关于做好冬季办公场所用电安全检查的日常通知',
-        '把下面这段会议讨论记录提炼成待办行动项清单和责任分工表',
-        '用百度搜索近期数字化办公领域的最新政策动态并汇总要点',
-      ],
-      skills: [],
-      mcps: ['platform'],
-      playwright: false,
-      source: 'system',
-      order: 1,
-    }
+    const stdMeta = buildStandardMeta()
     const items = [stdMeta]
     for (const m of this.rosterMeta.values()) {
       if (m.presetId !== 'standard') items.push(m)
     }
     return items.sort((a, b) => (a.order ?? 100) - (b.order ?? 100) || a.title.localeCompare(b.title, 'zh-CN'))
-  }
-
-  hasPlaywrightPresetEnabled() {
-    for (const m of this.rosterMeta.values()) {
-      if (m.playwright) return true
-    }
-    return false
   }
 
   sync(desiredMetas) {
@@ -220,7 +273,7 @@ export class PresetHotManager {
     }
 
     let stdRecord = registry.definitions?.get?.('standard')
-    if (!stdRecord && nextMap.size > 0) {
+    if (!stdRecord && !this._rawStandardPlugins) {
       // 等待上游 preset-standard 完成异步 Service.init 注册，确保拿到完整 standard 插件树与 baseUrl
       for (let attempt = 0; attempt < 40; attempt += 1) {
         await new Promise((r) => setTimeout(r, 50))
@@ -228,13 +281,73 @@ export class PresetHotManager {
         if (stdRecord) break
       }
     }
-    const basePlugins = stdRecord?.config?.plugins || FALLBACK_STANDARD_PLUGINS
-    const regCtx = stdRecord?.context?.baseUrl
-      ? this.ctx.extend({ baseUrl: stdRecord.context.baseUrl })
+    if (stdRecord && !this._rawStandardPlugins && Array.isArray(stdRecord.config?.plugins)) {
+      this._rawStandardPlugins = stdRecord.config.plugins
+    }
+    if (stdRecord?.context?.baseUrl && !this._standardBaseUrl) {
+      this._standardBaseUrl = stdRecord.context.baseUrl
+    }
+
+    const basePlugins = this._rawStandardPlugins || stdRecord?.config?.plugins || FALLBACK_STANDARD_PLUGINS
+    const regCtx = this._standardBaseUrl
+      ? this.ctx.extend({ baseUrl: this._standardBaseUrl })
       : this.ctx
     const targetRegistry = regCtx.agentPresets || registry
 
-    // 2. 注册或热更新新增/变更的数字员工
+    // 2. 将默认「通用助手（standard）」同步覆写为中文办公提示词，剥离未配置 web_search 与开发者 dsh-doc 技能
+    const stdSyncKey = this._rawStandardPlugins ? 'upstream' : 'fallback'
+    if (this._standardSyncedKey !== stdSyncKey) {
+      const stdMeta = buildStandardMeta()
+      const stdDef = {
+        id: 'standard',
+        name: stdMeta.title,
+        description: stdMeta.description,
+        order: 1,
+        plugins: clonePluginsWithPersona(basePlugins, buildEmployeePromptPrefix(stdMeta)),
+      }
+      if (this._standardUnreg) {
+        const prevUnreg = this._standardUnreg
+        this._standardUnreg = null
+        try {
+          await prevUnreg()
+        } catch {}
+      }
+      const backupStd = registry.definitions?.get?.('standard')
+      try {
+        const unregStd = await targetRegistry.register(stdDef)
+        this._standardUnreg = unregStd
+        this._standardSyncedKey = stdSyncKey
+      } catch (firstErr) {
+        if (registry.definitions && typeof registry.definitions.delete === 'function') {
+          registry.definitions.delete('standard')
+          try {
+            const unregStd = await targetRegistry.register(stdDef)
+            this._standardUnreg = unregStd
+            this._standardSyncedKey = stdSyncKey
+          } catch (secondErr) {
+            if (backupStd && typeof registry.definitions.set === 'function') {
+              if (backupStd.config && typeof backupStd.config === 'object') {
+                backupStd.config.name = stdDef.name
+                backupStd.config.description = stdDef.description
+                backupStd.config.order = 1
+                backupStd.config.plugins = stdDef.plugins
+              }
+              registry.definitions.set('standard', backupStd)
+              this._standardSyncedKey = stdSyncKey
+            }
+            this.ctx.logger?.warn?.(`dsh-web-market localize standard preset fallback: ${secondErr || firstErr}`)
+          }
+        } else if (backupStd?.config && typeof backupStd.config === 'object') {
+          backupStd.config.name = stdDef.name
+          backupStd.config.description = stdDef.description
+          backupStd.config.order = 1
+          backupStd.config.plugins = stdDef.plugins
+          this._standardSyncedKey = stdSyncKey
+        }
+      }
+    }
+
+    // 3. 注册或热更新新增/变更的数字员工
     let idx = 10
     for (const [pid, meta] of nextMap.entries()) {
       idx += 1

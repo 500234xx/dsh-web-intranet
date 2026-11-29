@@ -1,6 +1,7 @@
 import {
   actionLabel,
   api,
+  auditTargetLabel,
   confirmModal,
   esc,
   fmtTime,
@@ -218,7 +219,7 @@ export async function renderOverview(view, toolsEl) {
                         <td class="q-subtle q-nowrap">${esc(fmtTime(e.at))}</td>
                         <td class="q-nowrap">${esc(actorName)}</td>
                         <td><span class="q-tag">${esc(actionLabel(e.action))}</span></td>
-                        <td class="q-muted" style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(e.target || '—')}</td>
+                        <td class="q-muted" style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(auditTargetLabel(e) || '—')}</td>
                       </tr>
                     `;
                         })

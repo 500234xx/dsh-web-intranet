@@ -386,9 +386,16 @@ class EgressWhitelistStore:
 
 
 class VaultStore:
-    """员工个人托管凭据保险箱（AES-256-GCM + HKDF-SHA256 独立密钥派生 + 用户级 AAD）。
-    明文口令永不向前端回显，仅允许受控无头 Playwright 在唯一官方 ISC_SSO 登录源代填。
+    """员工个人托管凭据保险箱（AES-256-GCM + HKDF-SHA256 独立密钥派生 + 用户与域名级 AAD）。
+    支持默认「统一认证（ISC_SSO）」凭据与多套「具体业务系统登录凭据」双层隔离存储；
+    明文或密文口令永不向前端回显，仅允许受控无头 Playwright 在已登记认证源精确代填，且严禁代填平台管理后台。
     """
+
+    _ADMIN_PATH_RE = re.compile(
+        r"(?:^|/)(?:services/platform/ops|api/admin|hub/admin)(?:/|$|\?|#)",
+        re.IGNORECASE,
+    )
+    _OPS_SELF_RE = re.compile(r"(?:^|/)ops(?:/|$|\?|#)", re.IGNORECASE)
 
     def __init__(self, engine, secret_key: str):
         self.engine = engine
@@ -417,6 +424,7 @@ class VaultStore:
         return hmac.compare_digest(cand, self.compute_gate_key(username))
 
     def ensure(self) -> None:
+        is_sqlite = self.engine.dialect.name == "sqlite"
         with self.engine.begin() as conn:
             conn.execute(
                 text(
@@ -427,20 +435,111 @@ class VaultStore:
                     " updated_at TEXT NOT NULL DEFAULT '')"
                 )
             )
+            conn.execute(
+                text(
+                    "CREATE TABLE IF NOT EXISTS user_vault_system_credentials ("
+                    f" id {'INTEGER PRIMARY KEY AUTOINCREMENT' if is_sqlite else 'SERIAL PRIMARY KEY'},"
+                    " username TEXT NOT NULL,"
+                    " system_name TEXT NOT NULL DEFAULT '',"
+                    " login_url TEXT NOT NULL,"
+                    " origin TEXT NOT NULL,"
+                    " path_prefix TEXT NOT NULL DEFAULT '/',"
+                    " login_username TEXT NOT NULL DEFAULT '',"
+                    " ciphertext_b64 TEXT NOT NULL,"
+                    " updated_at TEXT NOT NULL DEFAULT '')"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS idx_vault_sys_user_origin"
+                    " ON user_vault_system_credentials (username, origin)"
+                )
+            )
 
-    def _encrypt(self, username: str, plaintext: str) -> str:
+    def _encrypt_with_aad(self, aad: str, plaintext: str) -> str:
         nonce = os.urandom(12)
         aes = AESGCM(self._key)
-        ct = aes.encrypt(nonce, plaintext.encode("utf-8"), username.encode("utf-8"))
+        ct = aes.encrypt(nonce, plaintext.encode("utf-8"), aad.encode("utf-8"))
         return base64.b64encode(nonce + ct).decode("ascii")
 
-    def _decrypt(self, username: str, ciphertext_b64: str) -> str:
+    def _decrypt_with_aad(self, aad: str, ciphertext_b64: str) -> str:
         raw = base64.b64decode(ciphertext_b64.encode("ascii"))
         if len(raw) < 28:
             raise ValueError("corrupted vault ciphertext")
         nonce, ct = raw[:12], raw[12:]
         aes = AESGCM(self._key)
-        return aes.decrypt(nonce, ct, username.encode("utf-8")).decode("utf-8")
+        return aes.decrypt(nonce, ct, aad.encode("utf-8")).decode("utf-8")
+
+    def _encrypt(self, username: str, plaintext: str) -> str:
+        return self._encrypt_with_aad(username, plaintext)
+
+    def _decrypt(self, username: str, ciphertext_b64: str) -> str:
+        return self._decrypt_with_aad(username, ciphertext_b64)
+
+    @staticmethod
+    def _platform_self_hosts() -> set[str]:
+        hosts = {"platform", "hub", "127.0.0.1", "localhost"}
+        for env_key in ("DSH_PUBLIC_ORIGIN", "DSH_PLATFORM_URL"):
+            val = os.environ.get(env_key, "").strip()
+            if val:
+                p = urllib.parse.urlparse(val)
+                if p.hostname:
+                    hosts.add(p.hostname.lower())
+        return hosts
+
+    @classmethod
+    def is_platform_admin_url(cls, raw_url: str, _depth: int = 0) -> bool:
+        if _depth > 3:
+            return False
+        s = str(raw_url or "").strip()
+        if not s:
+            return False
+        parsed = urllib.parse.urlparse(s)
+        if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
+            return False
+        host = parsed.hostname.lower()
+        dec_path = urllib.parse.unquote(parsed.path or "")
+        dec_query = urllib.parse.unquote(parsed.query or "")
+        dec_frag = urllib.parse.unquote(parsed.fragment or "")
+        combined = f"{dec_path}?{dec_query}#{dec_frag}"
+        if cls._ADMIN_PATH_RE.search(combined):
+            return True
+        self_hosts = cls._platform_self_hosts()
+        if host in self_hosts and cls._OPS_SELF_RE.search(dec_path):
+            return True
+        for _, v in urllib.parse.parse_qsl(parsed.query or "", keep_blank_values=True):
+            dec_v = urllib.parse.unquote(str(v or "")).strip()
+            if not dec_v:
+                continue
+            if dec_v.lower().startswith(("http://", "https://")) and cls.is_platform_admin_url(dec_v, _depth + 1):
+                return True
+            if cls._ADMIN_PATH_RE.search(dec_v):
+                return True
+            if host in self_hosts and re.match(r"^/ops(?:/|$|\?)", dec_v, re.IGNORECASE):
+                return True
+        return False
+
+    @classmethod
+    def parse_and_validate_login_url(cls, raw_url: str) -> tuple[str, str, str]:
+        s = str(raw_url or "").strip()
+        if not s:
+            raise ValueError("请填写业务系统登录页网址")
+        parsed = urllib.parse.urlparse(s)
+        scheme = parsed.scheme.lower()
+        if scheme not in ("http", "https") or not parsed.netloc or not parsed.hostname:
+            raise ValueError("业务系统登录页网址必须为合法的 http:// 或 https:// 地址")
+        if cls.is_platform_admin_url(s):
+            raise ValueError("安全策略限制：严禁将平台管理后台登记为自动登录目标")
+        netloc = parsed.netloc.lower()
+        origin = f"{scheme}://{netloc}"
+        raw_path = parsed.path or "/"
+        if not raw_path.startswith("/"):
+            raw_path = "/" + raw_path
+        path_prefix = raw_path.rstrip("/") or "/"
+        norm_url = urllib.parse.urlunsplit((scheme, netloc, raw_path, parsed.query, ""))
+        if len(norm_url) > 500:
+            raise ValueError("业务系统登录页网址长度超出上限")
+        return norm_url, origin, path_prefix
 
     def status(self, username: str) -> dict:
         with self.engine.connect() as conn:
@@ -491,40 +590,281 @@ class VaultStore:
         return bool(n)
 
     @staticmethod
-    def is_official_isc_login_url(page_url: str) -> bool:
-        """严格校验当前页面是否为唯一官方 ISC_SSO 单点登录源。"""
-        parsed = urllib.parse.urlparse(str(page_url or "").strip())
-        if parsed.scheme not in ("http", "https") or not parsed.netloc:
-            return False
-        allowed_origins: set[str] = set()
+    def _serialize_system_row(row) -> dict:
+        return {
+            "id": int(row.id),
+            "system_name": row.system_name or "",
+            "login_url": row.login_url or "",
+            "origin": row.origin or "",
+            "login_username": row.login_username or "",
+            "updated_at": row.updated_at or "",
+        }
+
+    def list_systems(self, username: str) -> list[dict]:
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT id, system_name, login_url, origin, login_username, updated_at"
+                    " FROM user_vault_system_credentials"
+                    " WHERE username = :u ORDER BY id ASC"
+                ),
+                {"u": username},
+            ).all()
+        return [self._serialize_system_row(r) for r in rows]
+
+    def save_system(
+        self,
+        username: str,
+        *,
+        item_id: int | None = None,
+        system_name: str,
+        login_url: str,
+        login_username: str,
+        password: str = "",
+    ) -> dict:
+        sys_name = str(system_name or "").strip()[:120]
+        if not sys_name:
+            raise ValueError("请填写业务系统名称")
+        norm_url, origin, path_prefix = self.parse_and_validate_login_url(login_url)
+        login_u = str(login_username or "").strip()[:120]
+        if not login_u:
+            raise ValueError("请填写业务系统登录账号")
+        pw = str(password or "")
+        if len(pw) > 256:
+            raise ValueError("登录密码长度超出上限")
+        now = _now_iso()
+        aad = f"{username}:{origin}"
+
+        with self.engine.begin() as conn:
+            existing = None
+            if item_id is not None:
+                existing = conn.execute(
+                    text(
+                        "SELECT id, origin, ciphertext_b64 FROM user_vault_system_credentials"
+                        " WHERE id = :id AND username = :u"
+                    ),
+                    {"id": int(item_id), "u": username},
+                ).first()
+                if not existing:
+                    raise LookupError("未找到对应的业务系统凭据记录")
+            else:
+                existing = conn.execute(
+                    text(
+                        "SELECT id, origin, ciphertext_b64 FROM user_vault_system_credentials"
+                        " WHERE username = :u AND login_url = :url ORDER BY id ASC LIMIT 1"
+                    ),
+                    {"u": username, "url": norm_url},
+                ).first()
+
+            if existing is not None:
+                target_id = int(existing.id)
+                if pw:
+                    ct_b64 = self._encrypt_with_aad(aad, pw)
+                elif existing.origin == origin:
+                    ct_b64 = existing.ciphertext_b64
+                else:
+                    plain_old = self._decrypt_with_aad(f"{username}:{existing.origin}", existing.ciphertext_b64)
+                    ct_b64 = self._encrypt_with_aad(aad, plain_old)
+                conn.execute(
+                    text(
+                        "DELETE FROM user_vault_system_credentials"
+                        " WHERE username = :u AND login_url = :url AND id <> :id"
+                    ),
+                    {"u": username, "url": norm_url, "id": target_id},
+                )
+                conn.execute(
+                    text(
+                        "UPDATE user_vault_system_credentials"
+                        " SET system_name = :sn, login_url = :url, origin = :orig,"
+                        "     path_prefix = :pfx, login_username = :lu,"
+                        "     ciphertext_b64 = :ct, updated_at = :at"
+                        " WHERE id = :id AND username = :u"
+                    ),
+                    {
+                        "sn": sys_name,
+                        "url": norm_url,
+                        "orig": origin,
+                        "pfx": path_prefix,
+                        "lu": login_u,
+                        "ct": ct_b64,
+                        "at": now,
+                        "id": target_id,
+                        "u": username,
+                    },
+                )
+            else:
+                if not pw:
+                    raise ValueError("首次保存业务系统凭据时登录密码不能为空")
+                ct_b64 = self._encrypt_with_aad(aad, pw)
+                params = {
+                    "u": username,
+                    "sn": sys_name,
+                    "url": norm_url,
+                    "orig": origin,
+                    "pfx": path_prefix,
+                    "lu": login_u,
+                    "ct": ct_b64,
+                    "at": now,
+                }
+                if self.engine.dialect.name == "postgresql":
+                    target_id = int(
+                        conn.execute(
+                            text(
+                                "INSERT INTO user_vault_system_credentials"
+                                " (username, system_name, login_url, origin, path_prefix,"
+                                "  login_username, ciphertext_b64, updated_at)"
+                                " VALUES (:u, :sn, :url, :orig, :pfx, :lu, :ct, :at) RETURNING id"
+                            ),
+                            params,
+                        ).scalar()
+                        or 0
+                    )
+                else:
+                    res = conn.execute(
+                        text(
+                            "INSERT INTO user_vault_system_credentials"
+                            " (username, system_name, login_url, origin, path_prefix,"
+                            "  login_username, ciphertext_b64, updated_at)"
+                            " VALUES (:u, :sn, :url, :orig, :pfx, :lu, :ct, :at)"
+                        ),
+                        params,
+                    )
+                    target_id = int(res.lastrowid or 0)
+
+            saved_row = conn.execute(
+                text(
+                    "SELECT id, system_name, login_url, origin, login_username, updated_at"
+                    " FROM user_vault_system_credentials WHERE id = :id AND username = :u"
+                ),
+                {"id": target_id, "u": username},
+            ).first()
+        return self._serialize_system_row(saved_row)
+
+    def delete_system(self, username: str, item_id: int) -> bool:
+        with self.engine.begin() as conn:
+            n = conn.execute(
+                text("DELETE FROM user_vault_system_credentials WHERE id = :id AND username = :u"),
+                {"id": int(item_id), "u": username},
+            ).rowcount
+        return bool(n)
+
+    @staticmethod
+    def official_isc_origins() -> set[str]:
+        origins: set[str] = set()
         for env_key in ("DSH_ISC_BASE", "DSH_ISC_PUBLIC_BASE"):
             val = os.environ.get(env_key, "").strip()
             if val:
                 p = urllib.parse.urlparse(val)
                 if p.scheme and p.netloc:
-                    allowed_origins.add(f"{p.scheme.lower()}://{p.netloc.lower()}")
+                    origins.add(f"{p.scheme.lower()}://{p.netloc.lower()}")
+        return origins
+
+    @classmethod
+    def is_official_isc_login_url(cls, page_url: str) -> bool:
+        """严格校验当前页面是否为唯一官方 ISC_SSO 单点登录源。"""
+        parsed = urllib.parse.urlparse(str(page_url or "").strip())
+        if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+            return False
+        allowed_origins = cls.official_isc_origins()
         if not allowed_origins:
             return False
         cur_origin = f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
         if cur_origin not in allowed_origins:
             return False
-        return parsed.path.startswith("/isc_sso/")
+        return (parsed.path or "").startswith("/isc_sso/")
+
+    def protected_origins(self, username: str) -> dict:
+        isc_origins = sorted(self.official_isc_origins())
+        sys_origins = sorted({r["origin"] for r in self.list_systems(username) if r.get("origin")})
+        isc_conf = bool(self.status(username).get("configured"))
+        return {
+            "isc_configured": isc_conf,
+            "isc_origins": isc_origins,
+            "system_origins": sys_origins,
+            "origins": sorted(set(isc_origins) | set(sys_origins)),
+        }
 
     def autofill_for_playwright(self, username: str, page_url: str) -> dict:
-        if not self.is_official_isc_login_url(page_url):
-            raise PermissionError("当前页面非官方 ISC_SSO 认证源，拒绝下发托管凭据")
+        raw_url = str(page_url or "").strip()
+        parsed = urllib.parse.urlparse(raw_url)
+        if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+            raise PermissionError("当前页面地址无效，拒绝下发托管凭据")
+        if self.is_platform_admin_url(raw_url):
+            raise PermissionError("安全策略限制：严禁向平台管理后台代填任何凭据")
+
+        cur_origin = f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+        cur_path = parsed.path or "/"
+
+        if self.is_official_isc_login_url(raw_url):
+            with self.engine.connect() as conn:
+                row = conn.execute(
+                    text(
+                        "SELECT isc_username, ciphertext_b64 FROM user_vault_credentials"
+                        " WHERE username = :u"
+                    ),
+                    {"u": username},
+                ).first()
+            if not row:
+                raise LookupError("尚未在个人设置中配置统一认证（ISC_SSO）自动登录凭据")
+            pw = self._decrypt(username, row.ciphertext_b64)
+            isc_u = row.isc_username or username
+            return {
+                "matched": True,
+                "kind": "isc_sso",
+                "system_name": "统一认证（ISC_SSO）",
+                "login_username": isc_u,
+                "isc_username": isc_u,
+                "origin": cur_origin,
+                "password": pw,
+            }
+
         with self.engine.connect() as conn:
-            row = conn.execute(
+            sys_rows = conn.execute(
                 text(
-                    "SELECT isc_username, ciphertext_b64 FROM user_vault_credentials"
-                    " WHERE username = :u"
+                    "SELECT id, system_name, login_url, origin, path_prefix,"
+                    " login_username, ciphertext_b64, updated_at"
+                    " FROM user_vault_system_credentials"
+                    " WHERE username = :u AND origin = :orig"
                 ),
-                {"u": username},
-            ).first()
-        if not row:
-            raise LookupError("尚未在个人设置中配置自动化托管凭据")
-        pw = self._decrypt(username, row.ciphertext_b64)
-        return {"isc_username": row.isc_username or username, "password": pw}
+                {"u": username, "orig": cur_origin},
+            ).all()
+
+        if not sys_rows:
+            raise PermissionError("当前页面非官方 ISC_SSO 认证源且未登记该业务系统登录凭据，拒绝下发托管凭据")
+
+        norm_cur_path = cur_path.rstrip("/") or "/"
+
+        def _rank_key(r):
+            pfx = (r.path_prefix or "/").rstrip("/") or "/"
+            exact = norm_cur_path == pfx
+            seg_match = pfx == "/" or norm_cur_path == pfx or norm_cur_path.startswith(pfx + "/")
+            parent_dir = (pfx.rsplit("/", 1)[0] or "/") if "/" in pfx.lstrip("/") else "/"
+            dir_match = parent_dir != "/" and (
+                norm_cur_path == parent_dir or norm_cur_path.startswith(parent_dir + "/")
+            )
+            return (
+                1 if seg_match else 0,
+                len(pfx) if seg_match else 0,
+                1 if exact else 0,
+                1 if dir_match else 0,
+                len(parent_dir) if dir_match else 0,
+                r.updated_at or "",
+                int(r.id),
+            )
+
+        best = max(sys_rows, key=_rank_key)
+        pw = self._decrypt_with_aad(f"{username}:{best.origin}", best.ciphertext_b64)
+        login_u = best.login_username or username
+        return {
+            "matched": True,
+            "kind": "business_system",
+            "system_id": int(best.id),
+            "system_name": best.system_name or best.origin,
+            "login_username": login_u,
+            "isc_username": login_u,
+            "origin": best.origin,
+            "password": pw,
+        }
 
 
 class BrowserFrameStore:
@@ -799,22 +1139,6 @@ def register_security_routes(
         if not allowed:
             parsed_u = urllib.parse.urlparse(test_url)
             host_only = (parsed_u.hostname or "").lower()
-            port_num = parsed_u.port or (443 if parsed_u.scheme == "https" else 80)
-            blocked_target = host_only or test_url[:300]
-            audit.record(
-                actor,
-                "egress_blocked",
-                blocked_target,
-                {
-                    "host": host_only,
-                    "port": port_num,
-                    "url": test_url[:300],
-                    "mode": mode,
-                    "source": "admin_egress_test",
-                    "reason": str(detail or "")[:300],
-                },
-                is_error=True,
-            )
             return {"ok": True, "allowed": False, "mode": mode, "host": host_only, "reason": detail}
         proxy_url = (os.environ.get("DSH_EGRESS_PROXY_URL") or "http://egress-proxy:3128").strip()
         import time as _time
@@ -906,21 +1230,25 @@ def register_security_routes(
             "rules": egress.list_rules(only_enabled=True),
         }
 
-    # ---- 个人凭据保险箱（AES-256-GCM） ----
-    def get_my_vault(request: Request):
+    # ---- 个人凭据保险箱（AES-256-GCM：统一认证 ISC_SSO + 多套具体业务系统） ----
+    def _browser_actor(request: Request):
         name, source = identify(request)
         if not name:
-            return _err(401, "login required")
+            return None, _err(401, "login required")
         if source != "browser":
-            return _err(403, "browser session required")
+            return None, _err(403, "browser session required")
+        return name, None
+
+    def get_my_vault(request: Request):
+        name, err = _browser_actor(request)
+        if err:
+            return err
         return vault.status(name)
 
     async def put_my_vault(request: Request):
-        name, source = identify(request)
-        if not name:
-            return _err(401, "login required")
-        if source != "browser":
-            return _err(403, "browser session required")
+        name, err = _browser_actor(request)
+        if err:
+            return err
         try:
             body = await request.json()
         except Exception:
@@ -939,17 +1267,84 @@ def register_security_routes(
         return {"ok": True, **st}
 
     def delete_my_vault(request: Request):
-        name, source = identify(request)
-        if not name:
-            return _err(401, "login required")
-        if source != "browser":
-            return _err(403, "browser session required")
+        name, err = _browser_actor(request)
+        if err:
+            return err
         vault.delete(name)
         audit.record(name, "vault_delete", "isc_sso", {})
         return {"ok": True, "configured": False}
 
+    def get_my_vault_systems(request: Request):
+        name, err = _browser_actor(request)
+        if err:
+            return err
+        return {"items": vault.list_systems(name)}
+
+    async def _save_my_vault_system(request: Request, explicit_id: int | None = None):
+        name, err = _browser_actor(request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            return _err(400, "请求体必须是合法 JSON")
+        if not isinstance(body, dict):
+            return _err(400, "请求体必须是 JSON 对象")
+        raw_id = explicit_id if explicit_id is not None else body.get("id")
+        parsed_id: int | None = None
+        if raw_id not in (None, ""):
+            try:
+                parsed_id = int(raw_id)
+            except (TypeError, ValueError):
+                return _err(400, "无效的业务系统凭据 ID")
+        try:
+            item = vault.save_system(
+                name,
+                item_id=parsed_id,
+                system_name=str(body.get("system_name") or ""),
+                login_url=str(body.get("login_url") or ""),
+                login_username=str(body.get("login_username") or ""),
+                password=str(body.get("password") or ""),
+            )
+        except ValueError as exc:
+            return _err(400, str(exc))
+        except LookupError as exc:
+            return _err(404, str(exc))
+        audit.record(
+            name,
+            "vault_update",
+            f"system:{item['origin']}",
+            {
+                "system_id": item["id"],
+                "system_name": item["system_name"],
+                "origin": item["origin"],
+                "login_username": item["login_username"],
+            },
+        )
+        return {"ok": True, "item": item}
+
+    async def post_my_vault_system(request: Request):
+        return await _save_my_vault_system(request, explicit_id=None)
+
+    async def put_my_vault_system(item_id: int, request: Request):
+        return await _save_my_vault_system(request, explicit_id=item_id)
+
+    def delete_my_vault_system(item_id: int, request: Request):
+        name, err = _browser_actor(request)
+        if err:
+            return err
+        deleted = vault.delete_system(name, item_id)
+        audit.record(name, "vault_delete", f"system:{item_id}", {"deleted": deleted})
+        return {"ok": True, "deleted": deleted}
+
+    def instance_vault_protected_origins(request: Request):
+        name, source = identify(request)
+        if not name or source != "instance":
+            return _err(403, "instance token required")
+        return {"ok": True, **vault.protected_origins(name)}
+
     async def instance_vault_autofill(request: Request):
-        """仅限实例内受控无头 Playwright 执行器调用，双重校验独立 HMAC 签名密钥与唯一官方 ISC_SSO 认证源。"""
+        """仅限实例内受控无头 Playwright 执行器调用，校验独立 HMAC 签名密钥与精确 origin（禁平台管理后台）。"""
         name, source = identify(request)
         if not name or source != "instance":
             return _err(403, "instance token required")
@@ -960,7 +1355,7 @@ def register_security_routes(
             audit.record(
                 name,
                 "vault_autofill",
-                "isc_sso",
+                "vault_gate",
                 {"blocked": True, "reason": "missing_or_invalid_vault_gate_key"},
                 is_error=True,
             )
@@ -970,6 +1365,7 @@ def register_security_routes(
         except Exception:
             return _err(400, "bad json")
         page_url = str((body or {}).get("page_url") or "")
+        sid = str((body or {}).get("session_id") or "")
         try:
             cred = vault.autofill_for_playwright(name, page_url)
         except PermissionError as exc:
@@ -978,19 +1374,31 @@ def register_security_routes(
                 "vault_autofill",
                 page_url[:300],
                 {"blocked": True, "reason": str(exc)},
+                session_id=sid,
                 is_error=True,
             )
             return _err(403, str(exc))
         except LookupError as exc:
+            audit.record(
+                name,
+                "vault_autofill",
+                page_url[:300],
+                {"blocked": True, "reason": str(exc)},
+                session_id=sid,
+                is_error=True,
+            )
             return _err(404, str(exc))
         except Exception:
             return _err(500, "凭据解密失败")
         audit.record(
             name,
             "vault_autofill",
-            "isc_sso",
-            {"page_origin": urllib.parse.urlparse(page_url).netloc},
-            session_id=str((body or {}).get("session_id") or ""),
+            cred.get("kind") or "isc_sso",
+            {
+                "system_name": str(cred.get("system_name") or ""),
+                "page_origin": urllib.parse.urlparse(page_url).netloc,
+            },
+            session_id=sid,
         )
         return {"ok": True, **cred}
 
@@ -1116,9 +1524,22 @@ def register_security_routes(
     app.add_api_route(prefix + "/api/instance/egress-whitelist", instance_list_egress, methods=["GET"])
     app.add_api_route(prefix + "/api/internal/egress-policy", instance_list_egress, methods=["GET"])
 
+    app.add_api_route(prefix + "/api/me/vault", get_my_vault, methods=["GET"])
+    app.add_api_route(prefix + "/api/me/vault", put_my_vault, methods=["PUT"])
+    app.add_api_route(prefix + "/api/me/vault", delete_my_vault, methods=["DELETE"])
     app.add_api_route(prefix + "/api/me/vault/isc", get_my_vault, methods=["GET"])
     app.add_api_route(prefix + "/api/me/vault/isc", put_my_vault, methods=["PUT"])
     app.add_api_route(prefix + "/api/me/vault/isc", delete_my_vault, methods=["DELETE"])
+    app.add_api_route(prefix + "/api/me/vault/systems", get_my_vault_systems, methods=["GET"])
+    app.add_api_route(prefix + "/api/me/vault/systems", post_my_vault_system, methods=["POST"])
+    app.add_api_route(prefix + "/api/me/vault/systems/{item_id}", put_my_vault_system, methods=["PUT"])
+    app.add_api_route(prefix + "/api/me/vault/systems/{item_id}", delete_my_vault_system, methods=["DELETE"])
+    app.add_api_route(
+        prefix + "/api/instance/vault/protected-origins",
+        instance_vault_protected_origins,
+        methods=["GET"],
+    )
+    app.add_api_route(prefix + "/api/instance/vault/autofill", instance_vault_autofill, methods=["POST"])
     app.add_api_route(prefix + "/api/instance/vault/isc-autofill", instance_vault_autofill, methods=["POST"])
 
     app.add_api_route(prefix + "/api/audit/browser-frame", post_browser_frame, methods=["POST"])

@@ -1,9 +1,29 @@
 // 青衡设计系统运行时工具：样式幂等注入、宿主主题监听、会话预热、错误映射、北京时间与图表色板
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { QINGHENG_CSS } from './generatedStyles.js';
 
 const STYLE_EL_ID = 'qingheng-ds-styles';
 let hostThemeObserverInstalled = false;
+
+function parseBgLuminance(rawBg) {
+  const s = String(rawBg || '').trim();
+  if (!s || s === 'transparent') return null;
+  const m = s.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*[,/]\s*([0-9.]+))?/i);
+  if (m) {
+    const alpha = m[4] !== undefined ? Number(m[4]) : 1;
+    if (alpha <= 0.15) return null;
+    return 0.299 * Number(m[1]) + 0.587 * Number(m[2]) + 0.114 * Number(m[3]);
+  }
+  const hex = s.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+  if (hex) {
+    const h = hex[1];
+    const r = h.length === 3 ? parseInt(h[0] + h[0], 16) : parseInt(h.slice(0, 2), 16);
+    const g = h.length === 3 ? parseInt(h[1] + h[1], 16) : parseInt(h.slice(2, 4), 16);
+    const b = h.length === 3 ? parseInt(h[2] + h[2], 16) : parseInt(h.slice(4, 6), 16);
+    return 0.299 * r + 0.587 * g + 0.114 * b;
+  }
+  return null;
+}
 
 function installGlobalThemeSync() {
   if (hostThemeObserverInstalled || typeof document === 'undefined') return;
@@ -13,6 +33,9 @@ function installGlobalThemeSync() {
     if (document.documentElement.getAttribute('data-q-theme') !== next) {
       document.documentElement.setAttribute('data-q-theme', next);
     }
+    if (document.body && document.body.getAttribute('data-q-theme') !== next) {
+      document.body.setAttribute('data-q-theme', next);
+    }
     const portal = document.getElementById('q-portal-host');
     if (portal && portal.getAttribute('data-theme') !== next) {
       portal.setAttribute('data-theme', next);
@@ -21,17 +44,24 @@ function installGlobalThemeSync() {
   applyRootTheme();
   if (typeof MutationObserver !== 'undefined') {
     const obs = new MutationObserver(applyRootTheme);
-    obs.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['class', 'style', 'data-theme', 'data-color-mode'],
-    });
+    obs.observe(document.documentElement, { attributes: true });
     if (document.body) {
-      obs.observe(document.body, {
-        attributes: true,
-        attributeFilter: ['class', 'style', 'data-theme'],
-      });
+      obs.observe(document.body, { attributes: true });
+      const appRoot = document.getElementById('root') || document.body.firstElementChild;
+      if (appRoot) obs.observe(appRoot, { attributes: true });
     }
   }
+  const onUiAction = () => {
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        applyRootTheme();
+        setTimeout(applyRootTheme, 60);
+      });
+    } else {
+      setTimeout(applyRootTheme, 30);
+    }
+  };
+  document.addEventListener('click', onUiAction, true);
   const mq = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
   if (mq?.addEventListener) mq.addEventListener('change', applyRootTheme);
 }
@@ -52,19 +82,40 @@ export function detectHostTheme() {
   if (typeof document === 'undefined') return 'light';
   const html = document.documentElement;
   const body = document.body;
-  const attr = html.getAttribute('data-theme') || html.getAttribute('data-color-mode') || body?.getAttribute('data-theme') || '';
-  if (attr.toLowerCase().includes('dark')) return 'dark';
-  if (attr.toLowerCase().includes('light')) return 'light';
-  if (html.classList.contains('dark') || body?.classList.contains('dark')) return 'dark';
-  if (html.classList.contains('light') || body?.classList.contains('light')) return 'light';
+  const appRoot = document.getElementById('root') || body?.firstElementChild || null;
+  const side = document.querySelector('aside, nav');
+
+  for (const el of [html, body, appRoot]) {
+    if (!el) continue;
+    const attr = (
+      el.getAttribute('data-theme') ||
+      el.getAttribute('data-color-scheme') ||
+      el.getAttribute('data-color-mode') ||
+      ''
+    ).toLowerCase();
+    if (attr.includes('dark')) return 'dark';
+    if (attr.includes('light')) return 'light';
+    const cls = typeof el.className === 'string' ? el.className : '';
+    if (el.classList?.contains('dark') || /(^|[\s_-])dark($|[\s_-])/i.test(cls)) return 'dark';
+    if (el.classList?.contains('light') || /(^|[\s_-])light($|[\s_-])/i.test(cls)) return 'light';
+  }
+
   try {
-    const cs = getComputedStyle(html).colorScheme || getComputedStyle(body || html).colorScheme || '';
-    if (cs.includes('dark') && !cs.includes('light')) return 'dark';
-    const bg = getComputedStyle(body || html).backgroundColor || '';
-    const m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
-    if (m) {
-      const lum = 0.299 * Number(m[1]) + 0.587 * Number(m[2]) + 0.114 * Number(m[3]);
-      if (lum > 0 && lum < 110) return 'dark';
+    for (const el of [body, appRoot, side, html]) {
+      if (!el) continue;
+      const cs = getComputedStyle(el);
+      const scheme = (cs.colorScheme || '').toLowerCase();
+      if (scheme.includes('dark') && !scheme.includes('light')) return 'dark';
+      const aliasLum = parseBgLuminance(cs.getPropertyValue('--dsw-alias-bg-base'));
+      if (aliasLum !== null) {
+        if (aliasLum < 110) return 'dark';
+        if (aliasLum > 180) return 'light';
+      }
+      const bgLum = parseBgLuminance(cs.backgroundColor);
+      if (bgLum !== null) {
+        if (bgLum < 110) return 'dark';
+        if (bgLum > 180 && el !== side) return 'light';
+      }
     }
   } catch {
     // ignore
@@ -79,14 +130,24 @@ export function useHostTheme() {
     const sync = () => setTheme(detectHostTheme());
     sync();
     const obs = new MutationObserver(sync);
-    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-color-mode'] });
+    obs.observe(document.documentElement, { attributes: true });
     if (document.body) {
-      obs.observe(document.body, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
+      obs.observe(document.body, { attributes: true });
+      const appRoot = document.getElementById('root') || document.body.firstElementChild;
+      if (appRoot) obs.observe(appRoot, { attributes: true });
     }
+    const onUiAction = () => {
+      requestAnimationFrame(() => {
+        sync();
+        setTimeout(sync, 60);
+      });
+    };
+    document.addEventListener('click', onUiAction, true);
     const mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
     if (mq?.addEventListener) mq.addEventListener('change', sync);
     return () => {
       obs.disconnect();
+      document.removeEventListener('click', onUiAction, true);
       if (mq?.removeEventListener) mq.removeEventListener('change', sync);
     };
   }, []);
@@ -169,7 +230,7 @@ export function warmSession(_serviceBase = '/services/platform', force = false) 
   return state.inflight;
 }
 
-export function mapApiError(status, payload) {
+function mapApiError(status, payload) {
   const rawErr = payload?.error;
   const code = (typeof rawErr === 'object' && rawErr?.code) || payload?.code || '';
   const serverMsg = (typeof rawErr === 'object' ? rawErr?.message : rawErr) || payload?.detail || payload?.message || '';
@@ -266,10 +327,6 @@ export function fmtTime(val, { dateOnly = false } = {}) {
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
-export function fmtDate(val) {
-  return fmtTime(val, { dateOnly: true });
-}
-
 export function greetingNow() {
   const h = Number(
     new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', hour: '2-digit', hour12: false }).format(new Date()),
@@ -286,26 +343,6 @@ export function avatarSlot(seed = '') {
     h = (h * 31 + s.charCodeAt(i)) >>> 0;
   }
   return h % 6;
-}
-
-export function useAsyncAction(fn) {
-  const [busy, setBusy] = useState(false);
-  const busyRef = useRef(false);
-  const run = useCallback(
-    async (...args) => {
-      if (busyRef.current) return undefined;
-      busyRef.current = true;
-      setBusy(true);
-      try {
-        return await fn(...args);
-      } finally {
-        busyRef.current = false;
-        setBusy(false);
-      }
-    },
-    [fn],
-  );
-  return [run, busy];
 }
 
 export function useDirtyGuard(dirty) {

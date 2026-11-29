@@ -2,6 +2,17 @@ import React, { useState } from 'react';
 import { Avatar, Button, platformFetch, useConfirm, useToast } from '@dsh-web/ui';
 import { PBASE, expectedUrlUser, useIdentity } from './identity.js';
 
+function formatRoleLine(position, duty) {
+  const pos = String(position || '').trim();
+  const dt = String(duty || '').trim();
+  if (pos && dt) {
+    if (pos.endsWith(dt) || pos.includes(dt)) return pos;
+    if (dt.includes(pos)) return dt;
+    return `${pos} · ${dt}`;
+  }
+  return pos || dt || '—';
+}
+
 export function AccountSection() {
   const { me } = useIdentity();
   const confirm = useConfirm();
@@ -10,9 +21,10 @@ export function AccountSection() {
 
   const uname = (me && me.username) || expectedUrlUser() || '';
   const dname = (me && me.display_name) || uname || '—';
+  const employNo = (me && String(me.employ_no || '').trim()) || '未配置';
   const rawOrg = (me && (me.dept || me.company_name)) || '';
   const orgLine = rawOrg ? rawOrg.replace(/\s*\/\s*/g, ' / ') : '—';
-  const roleLine = Array.from(new Set([me && me.position, me && me.duty].filter(Boolean))).join(' · ') || '—';
+  const roleLine = formatRoleLine(me && me.position, me && me.duty);
   const isAdmin = Boolean(me && me.is_admin);
 
   const handleRestart = async () => {
@@ -55,6 +67,12 @@ export function AccountSection() {
         <div className="q-kv-row">
           <span className="q-kv-label">登录账号</span>
           <span className="q-kv-val">{uname || '—'}</span>
+        </div>
+        <div className="q-kv-row">
+          <span className="q-kv-label">员工工号</span>
+          <span className="q-kv-val" data-testid="account-employ-no">
+            {employNo}
+          </span>
         </div>
         <div className="q-kv-row">
           <span className="q-kv-label">所属组织</span>

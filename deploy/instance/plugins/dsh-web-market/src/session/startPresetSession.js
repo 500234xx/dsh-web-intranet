@@ -1,6 +1,6 @@
 import { setActiveEquipmentSession } from '../composer/citationBus.js';
 
-export function findMainViewBlankSession(sessions) {
+function findMainViewBlankSession(sessions) {
   if (!sessions || !sessions.list || typeof sessions.list.getSnapshot !== 'function') {
     return null;
   }

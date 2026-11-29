@@ -24,10 +24,6 @@ export function setActiveEquipmentSession(sessionKey) {
   activeSessionKey = sessionKey || 'draft';
 }
 
-export function getActiveEquipmentSession() {
-  return activeSessionKey || 'draft';
-}
-
 export function getSessionEquipment(sessionKey) {
   const key = sessionKey || 'draft';
   const cur = equipmentBySession.get(key);

@@ -6,12 +6,9 @@
   该令牌回查 hub /api/user 得到令牌属主——伪造不了别人的名字。
 """
 
-import base64
-import calendar as _cal
+from contextlib import asynccontextmanager
 import datetime
-import hashlib
 import json
-import math
 import os
 import re
 import secrets
@@ -75,7 +72,13 @@ engine = create_engine(
     ),
 )
 
-app = FastAPI(title="dsh-web platform")
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    _seed_internal_roles()
+    yield
+
+
+app = FastAPI(title="dsh-web platform", lifespan=_lifespan)
 
 audit_store = AuditLog(engine)
 service_store = ServiceStore(engine)
@@ -127,7 +130,7 @@ def _browser_user(request: Request) -> str | None:
 
 
 def _user_profile(username: str) -> dict:
-    """读取本人 ISC 名录资料（姓名、单位、部门路径、岗位、职务），供身份卡与设置页展示。"""
+    """读取本人 ISC 名录资料（姓名、工号、单位、部门路径、岗位、职务），供身份卡与设置页展示。"""
     from app.foundation import directory_snapshot
 
     try:
@@ -136,6 +139,7 @@ def _user_profile(username: str) -> dict:
             if u.get("username") == username:
                 return {
                     "display_name": u.get("real_name") or "",
+                    "employ_no": u.get("employ_no") or "",
                     "company_name": u.get("company_name") or "",
                     "dept": u.get("dept_path") or "",
                     "position": u.get("position_name") or "",
@@ -145,6 +149,7 @@ def _user_profile(username: str) -> dict:
         pass
     return {
         "display_name": "",
+        "employ_no": "",
         "company_name": "",
         "dept": "",
         "position": "",
@@ -922,9 +927,7 @@ def instance_restart(request: Request):
             _hub_post(f"/users/{qname}/servers/")
     except httpx.HTTPError:
         pass
-    from app.foundation import AuditLog
-
-    AuditLog(engine).record(
+    audit_store.record(
         name, "instance_stop", "self-restart", {"count": len(stopped)}
     )
     return {"ok": True, "stopped": stopped, "spawn_url": f"/hub/spawn/{qname}"}
@@ -954,9 +957,7 @@ def ops_stop_instance(username: str, request: Request):
         if r.status_code in (200, 202, 204):
             stopped.append(sname)
     if stopped:
-        from app.foundation import AuditLog
-
-        AuditLog(engine).record(
+        audit_store.record(
             name, "instance_stop", username, {"count": len(stopped)}
         )
     return {"stopped": stopped}
@@ -984,9 +985,7 @@ def ops_start_instance(username: str, request: Request):
         return JSONResponse({"error": "无法连接工作台调度服务"}, status_code=503)
     if r.status_code not in (200, 201, 202, 400):
         return JSONResponse({"error": f"启动工作台失败（HTTP {r.status_code}）"}, status_code=502)
-    from app.foundation import AuditLog
-
-    AuditLog(engine).record(name, "instance_start", username, {})
+    audit_store.record(name, "instance_start", username, {})
     return {"ok": True, "username": username}
 
 
@@ -1515,8 +1514,6 @@ def ops_overview(request: Request):
                 continue
             if seen < idle_after:
                 idle_names.append(u.get("name") or "")
-    from app.foundation import AuditLog
-
     from zoneinfo import ZoneInfo
 
     sh_tz = ZoneInfo("Asia/Shanghai")
@@ -1622,7 +1619,6 @@ def ops_overview(request: Request):
     }
 
 
-_IDLE_TIMEOUT = int(os.environ.get("DSH_IDLE_TIMEOUT", "1800"))
 _MEM_SPEC_RE = re.compile(r"^\d+(?:\.\d+)?[mMgG]$")
 
 
@@ -2221,7 +2217,6 @@ for prefix in ("", SERVICE_PATH):
     )
 
 
-@app.on_event("startup")
 def _seed_internal_roles():
     """种子管理员、配置中心、服务接入、内置数字员工与企业标准母版库幂等初始化。"""
     from app.foundation import ConfigStore, RoleStore

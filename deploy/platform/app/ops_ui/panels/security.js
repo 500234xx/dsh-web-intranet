@@ -11,7 +11,7 @@ export async function renderSecurity(view, toolsEl) {
     api('/admin/audit?action=egress_blocked&limit=20'),
   ]);
   const rules = (wlRes.data && wlRes.data.rules) || [];
-  let blockedEvents = (blkRes.data && blkRes.data.events) || [];
+  const blockedEvents = (blkRes.data && blkRes.data.events) || [];
   let curMode = (wlRes.data && wlRes.data.mode) || 'open';
   let switchingMode = false;
 
@@ -153,7 +153,9 @@ export async function renderSecurity(view, toolsEl) {
           />
           <button type="submit" class="q-btn q-btn--primary q-btn--md" id="btn-egress-test">测试连通性</button>
         </div>
-        <div id="egress-test-result" class="q-subtle">输入任意目标网址，一键验证当前联网策略命中结果、HTTP 状态码与访问延迟。</div>
+        <div id="sec-probe-res" data-testid="sec-probe-res">
+          <div id="egress-test-result" class="q-subtle">输入任意目标网址，一键验证当前联网策略命中结果、HTTP 状态码与访问延迟。</div>
+        </div>
       </form>
     </section>
 
@@ -322,27 +324,32 @@ export async function renderSecurity(view, toolsEl) {
           </div>
           ${
             canAllowBlocked
-              ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-quick-allow="${esc(blockedHost)}">加入白名单</button>`
+              ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-prefill-allow="${esc(blockedHost)}">加入白名单</button>`
               : ''
           }
         </div>
       </div>
     `;
-    bindQuickAllowButtons(outBox);
-
-    if (!policyAllowed) {
-      const latestBlk = await api('/admin/audit?action=egress_blocked&limit=20');
-      if (latestBlk.ok && latestBlk.data) {
-        blockedEvents = latestBlk.data.events || [];
-        const blkTitle = view.querySelector('#egress-blocked-title');
-        const blkTbody = view.querySelector('#egress-blocked-tbody');
-        if (blkTitle) blkTitle.textContent = `最近受控联网拦截记录 (${blockedEvents.length})`;
-        if (blkTbody) {
-          blkTbody.innerHTML = renderBlockedRowsHtml(blockedEvents);
-          bindQuickAllowButtons(blkTbody);
+    outBox.querySelectorAll('[data-prefill-allow]').forEach((prefillBtn) => {
+      prefillBtn.onclick = () => {
+        const targetHost = prefillBtn.getAttribute('data-prefill-allow') || '';
+        const addForm = view.querySelector('#egress-add-form');
+        if (!addForm || !targetHost) return;
+        const typeSelect = addForm.querySelector('select[name="rule_type"]');
+        const targetInput = addForm.querySelector('input[name="target"]');
+        const descInput = addForm.querySelector('input[name="description"]');
+        if (typeSelect) typeSelect.value = 'allow';
+        if (targetInput) targetInput.value = targetHost;
+        if (descInput && !descInput.value.trim()) {
+          descInput.value = '连通性测试放行域名';
         }
-      }
-    }
+        addForm.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (targetInput) {
+          targetInput.focus();
+          targetInput.select();
+        }
+      };
+    });
   });
 
   view.querySelector('#egress-add-form')?.addEventListener('submit', async (ev) => {

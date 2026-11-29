@@ -54,7 +54,7 @@ export function normalizeRenamedTitle(rawInput, prevTitle, isFolder = false) {
   return `${clean}${ext}`;
 }
 
-export const LIBRARY_CSS = `
+const LIBRARY_CSS = `
 .q-lib-shell {
   display: grid;
   grid-template-columns: 232px minmax(0, 1fr);

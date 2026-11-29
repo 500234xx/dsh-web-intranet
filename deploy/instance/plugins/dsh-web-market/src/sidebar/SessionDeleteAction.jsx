@@ -17,7 +17,7 @@ function setPendingDeleteTarget(target) {
   }
 }
 
-export function requestSessionDelete(sessionId, displayTitle) {
+function requestSessionDelete(sessionId, displayTitle) {
   if (!sessionId) return;
   setPendingDeleteTarget({
     sessionId: String(sessionId),
@@ -51,7 +51,7 @@ function isSessionCurrentlyOpen(ctx, sessionId) {
   return false;
 }
 
-export function SessionMenuDeleteItem({ sessionId, displayTitle, useMenuOpenState }) {
+function SessionMenuDeleteItem({ sessionId, displayTitle, useMenuOpenState }) {
   const menuState = typeof useMenuOpenState === 'function' ? useMenuOpenState() : null;
   const setMenuOpen = Array.isArray(menuState) ? menuState[1] : null;
   if (!sessionId) return null;
@@ -74,7 +74,7 @@ export function SessionMenuDeleteItem({ sessionId, displayTitle, useMenuOpenStat
   );
 }
 
-export function SessionRowDeleteButton({ sessionId, displayTitle }) {
+function SessionRowDeleteButton({ sessionId, displayTitle }) {
   if (!sessionId) return null;
   return (
     <button

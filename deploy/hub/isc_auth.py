@@ -277,10 +277,6 @@ class IscAuthenticator(OAuthenticator):
             return False
         return await super().refresh_user(user, handler=handler)
 
-    async def _platform_groups(self, username: str) -> list:
-        groups, _enabled, _allowed, _reason = await self._platform_user_auth(username)
-        return groups
-
     async def _platform_user_auth(self, username: str) -> tuple[list, bool, bool, str]:
         import os
         import urllib.parse

@@ -1,5 +1,12 @@
 {
   "browser": {
     "cdpEndpoint": "http://127.0.0.1:9222"
+  },
+  "timeouts": {
+    "action": 8000,
+    "navigation": 15000
+  },
+  "snapshot": {
+    "boxes": true
   }
 }

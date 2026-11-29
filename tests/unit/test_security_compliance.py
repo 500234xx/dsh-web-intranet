@@ -782,7 +782,7 @@ def test_8_disabled_account_circuit_breaker_and_9_egress_blocked_audit(sec_platf
     assert "https://untrusted-site.example:443" in targets
     assert "https://blocked-nav.example/login" in targets
 
-    # 9b. 管理员在联网访问控制页执行「测试连通性」被白名单拦截时，自动同步写入 egress_blocked 拦截审计记录
+    # 9b. 管理员在联网访问控制页执行「测试连通性」被白名单拦截时，仅返回拦截提示供前端内联预填加白，绝不污染员工 egress_blocked 安全审计表
     assert tc.put("/services/platform/api/admin/egress-mode", headers=adm_h, json={"mode": "whitelist"}).status_code == 200
     r_test_blk = tc.post(
         "/services/platform/api/admin/egress-test",
@@ -792,8 +792,8 @@ def test_8_disabled_account_circuit_breaker_and_9_egress_blocked_audit(sec_platf
     assert r_test_blk.status_code == 200
     assert r_test_blk.json()["allowed"] is False
     assert r_test_blk.json()["host"] == "blocked-test-portal.example"
-    evs_after = tc.get("/services/platform/api/admin/audit?action=egress_blocked&limit=10", headers=adm_h).json()["events"]
-    assert any(e["target"] == "blocked-test-portal.example" for e in evs_after)
+    evs_after = tc.get("/services/platform/api/admin/audit?action=egress_blocked&limit=20", headers=adm_h).json()["events"]
+    assert not any(e["target"] == "blocked-test-portal.example" for e in evs_after)
 
 
 def test_10_platform_access_policy_dual_gate_mcp_demo_and_shanghai_time(sec_platform, monkeypatch):
@@ -921,39 +921,10 @@ def test_10_platform_access_policy_dual_gate_mcp_demo_and_shanghai_time(sec_plat
     aud_pol = tc.get("/services/platform/api/admin/audit?action=access_policy_update&limit=5", headers=adm_h).json()["events"]
     assert len(aud_pol) >= 2
 
-    # 5. 内置演示连接器 POST /mcp-demo 鉴权与 JSON-RPC 2.0 全链路验证
-    assert tc.post("/mcp-demo", json={"jsonrpc": "2.0", "id": 1, "method": "initialize"}).status_code == 401
-    assert (
-        tc.post(
-            "/mcp-demo",
-            headers={"Authorization": "Bearer wrong-token"},
-            json={"jsonrpc": "2.0", "id": 1, "method": "initialize"},
-        ).status_code
-        == 401
-    )
-    demo_h = {"Authorization": "Bearer demo-secret-2026"}
-    r_init = tc.post("/mcp-demo", headers=demo_h, json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
-    assert r_init.status_code == 200 and r_init.json()["result"]["serverInfo"]["name"] == "mcp-intranet-demo"
-    assert (
-        tc.post("/mcp-demo", headers=demo_h, json={"jsonrpc": "2.0", "method": "notifications/initialized"}).status_code
-        == 202
-    )
-    r_tools = tc.post("/mcp-demo", headers=demo_h, json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-    tool_names = [t["name"] for t in r_tools.json()["result"]["tools"]]
-    assert tool_names == ["query_meeting_rooms", "query_duty_schedule"]
-    r_call = tc.post(
-        "/mcp-demo",
-        headers=demo_h,
-        json={
-            "jsonrpc": "2.0",
-            "id": 3,
-            "method": "tools/call",
-            "params": {"name": "query_meeting_rooms", "arguments": {"min_capacity": 20}},
-        },
-    )
-    assert r_call.status_code == 200 and r_call.json()["result"]["isError"] is False
-    assert "综合楼 302 第一会议室" in r_call.json()["result"]["content"][0]["text"]
-    assert main_mod.egress_store.is_url_allowed("http://platform:8000/mcp-demo")[0] is True
+    # 5. 生产 platform 服务严守底座边界不含 /mcp-demo 演示端点（已剥离迁入联调模拟容器 mock-isc）
+    assert tc.post("/mcp-demo", json={"jsonrpc": "2.0", "id": 1, "method": "initialize"}).status_code == 404
+    assert tc.post("/services/platform/mcp-demo", json={"jsonrpc": "2.0", "id": 1, "method": "initialize"}).status_code == 404
+    assert main_mod.egress_store.is_url_allowed("http://mock-isc:9100/mcp-demo")[0] is True
 
     # 6. 容器 StartedAt UTC -> Asia/Shanghai 北京时间转换（guardian -> catalog -> ops_ui 链路幂等不重加 +8h）
     assert _fmt_shanghai_time("2026-11-28T13:03:42.123456789Z") == "2026-11-28T21:03:42+08:00"
@@ -979,3 +950,369 @@ def test_10_platform_access_policy_dual_gate_mcp_demo_and_shanghai_time(sec_plat
     assert "平台准入范围" in users_js
     assert "ops-global-health-pill" in index_html
     assert "flattenOrgTree" in cat_js
+
+
+def test_11_whoami_employ_no_dual_vault_systems_and_mock_isc_biz_demo(sec_platform, monkeypatch):
+    """验证 /api/whoami 返回 employ_no、双层凭据保险箱（ISC_SSO + 多套具体业务系统加密存储/零回显/保留原密文更新/删除/禁登后台/最长前缀匹配）及 mock-isc 双模式业务门户。"""
+    import app.identity as identity_mod
+    from app.catalog import BUILTIN_DIGITAL_EMPLOYEES
+
+    assert not hasattr(identity_mod, "mirror_audit")
+
+    portal_emp = next(e for e in BUILTIN_DIGITAL_EMPLOYEES if e["item"] == "preset-portal-inspector")
+    portal_prompt = portal_emp["spec"]["systemPrompt"]
+    assert "最多核实确认 1 次" in portal_prompt or "最多确认 1 次" in portal_prompt
+    assert "实际访问来源 URL" in portal_prompt
+
+    tc: TestClient = sec_platform["client"]
+    main_mod = sec_platform["main"]
+    cx_h = _brw_cookie(sec_platform["cookies"]["chengxiao"])
+    wr_h = _brw_cookie(sec_platform["cookies"]["wangrui"])
+    cx_inst_h = {"Authorization": "token tok-inst-chengxiao"}
+    wr_inst_h = {"Authorization": "token tok-inst-wangrui"}
+
+    # 1. /api/whoami 对浏览器会话与实例令牌统一返回 employ_no（未登记账号返回空串 ""）
+    who_brw = tc.get("/services/platform/api/whoami", headers=cx_h).json()
+    who_inst = tc.get("/services/platform/api/whoami", headers=cx_inst_h).json()
+    assert who_brw["employ_no"] == "E003"
+    assert who_inst["employ_no"] == "E003"
+    assert main_mod._user_profile("nonexistent_user")["employ_no"] == ""
+
+    # 2. 同构路由 /api/me/vault 与 /api/me/vault/isc 支持
+    assert (
+        tc.put(
+            "/services/platform/api/me/vault",
+            headers=cx_h,
+            json={"isc_username": "chengxiao", "password": "Isc#Password2026"},
+        ).status_code
+        == 200
+    )
+    v_st = tc.get("/services/platform/api/me/vault", headers=cx_h)
+    assert v_st.status_code == 200 and v_st.json()["configured"] is True
+    assert "Isc#Password2026" not in v_st.text
+
+    # 3. 具体业务系统凭据严禁登记平台管理后台路由，实例令牌严禁调用浏览器 CRUD
+    for bad_admin_url in (
+        "https://dsh.500234.cn/services/platform/ops",
+        "http://platform:8000/ops",
+        "https://dsh.500234.cn/services/platform/api/admin/users",
+        "https://dsh.500234.cn/hub/admin",
+        "http://mock-isc:9100/isc_sso/oauth2.0/authorize?redirect_uri=https://dsh.500234.cn/services/platform/ops",
+        "ftp://internal.corp/login",
+    ):
+        r_forb = tc.post(
+            "/services/platform/api/me/vault/systems",
+            headers=cx_h,
+            json={
+                "system_name": "非法后台",
+                "login_url": bad_admin_url,
+                "login_username": "chengxiao",
+                "password": "pw",
+            },
+        )
+        assert r_forb.status_code == 400, f"expected 400 for {bad_admin_url}, got {r_forb.status_code}"
+
+    assert tc.get("/services/platform/api/me/vault/systems", headers=cx_inst_h).status_code == 403
+    assert (
+        tc.post(
+            "/services/platform/api/me/vault/systems",
+            headers=cx_inst_h,
+            json={
+                "system_name": "门户",
+                "login_url": "http://biz.internal:8080/login",
+                "login_username": "cx",
+                "password": "pw",
+            },
+        ).status_code
+        == 403
+    )
+
+    # 新建时密码必填
+    assert (
+        tc.post(
+            "/services/platform/api/me/vault/systems",
+            headers=cx_h,
+            json={
+                "system_name": "信通设备运行巡检门户",
+                "login_url": "http://mock-isc:9100/biz-demo/login",
+                "login_username": "chengxiao",
+                "password": "",
+            },
+        ).status_code
+        == 400
+    )
+
+    # 4. 新建两条同 origin 不同 path_prefix 的业务系统凭据，核验零明文/零密文回显
+    r_s1 = tc.post(
+        "/services/platform/api/me/vault/systems",
+        headers=cx_h,
+        json={
+            "system_name": "信通设备运行巡检门户",
+            "login_url": "http://mock-isc:9100/biz-demo/login",
+            "login_username": "chengxiao_biz1",
+            "password": "Biz1Secret!Password",
+        },
+    )
+    assert r_s1.status_code == 200
+    assert "Biz1Secret!Password" not in r_s1.text and "ciphertext" not in r_s1.text
+    sys1_id = r_s1.json()["item"]["id"]
+    assert r_s1.json()["item"]["origin"] == "http://mock-isc:9100"
+
+    r_s2 = tc.post(
+        "/services/platform/api/me/vault/systems",
+        headers=cx_h,
+        json={
+            "system_name": "光缆资产子系统",
+            "login_url": "http://mock-isc:9100/biz-demo/cable/login",
+            "login_username": "chengxiao_cable",
+            "password": "CableSecret!Password",
+        },
+    )
+    assert r_s2.status_code == 200
+    sys2_id = r_s2.json()["item"]["id"]
+
+    r_list = tc.get("/services/platform/api/me/vault/systems", headers=cx_h)
+    assert r_list.status_code == 200
+    assert len(r_list.json()["items"]) == 2
+    assert "Biz1Secret!Password" not in r_list.text
+    assert "CableSecret!Password" not in r_list.text
+    assert "ciphertext" not in r_list.text
+
+    # 跨用户隔离：wangrui 看不到也不能修改/删除 chengxiao 的凭据
+    assert tc.get("/services/platform/api/me/vault/systems", headers=wr_h).json()["items"] == []
+    assert (
+        tc.put(
+            f"/services/platform/api/me/vault/systems/{sys1_id}",
+            headers=wr_h,
+            json={
+                "system_name": "篡改",
+                "login_url": "http://mock-isc:9100/biz-demo/login",
+                "login_username": "wr",
+            },
+        ).status_code
+        == 404
+    )
+    assert tc.delete(f"/services/platform/api/me/vault/systems/{sys1_id}", headers=wr_h).json()["deleted"] is False
+
+    # 5. 编辑更新时留空 password 保持原密文不变，仍能正常解密代填
+    r_upd = tc.put(
+        f"/services/platform/api/me/vault/systems/{sys1_id}",
+        headers=cx_h,
+        json={
+            "system_name": "信通设备巡检门户（正式）",
+            "login_url": "http://mock-isc:9100/biz-demo/login",
+            "login_username": "chengxiao",
+            "password": "",
+        },
+    )
+    assert r_upd.status_code == 200
+    assert r_upd.json()["item"]["system_name"] == "信通设备巡检门户（正式）"
+    assert r_upd.json()["item"]["login_username"] == "chengxiao"
+
+    # 6. 实例受控代填路由 /api/instance/vault/autofill 与 protected-origins 校验
+    r_prot = tc.get("/services/platform/api/instance/vault/protected-origins", headers=cx_inst_h)
+    assert r_prot.status_code == 200
+    assert "http://mock-isc:9100" in r_prot.json()["system_origins"]
+    assert "http://mock-isc:9100" in r_prot.json()["isc_origins"]
+    assert "Biz1Secret!Password" not in r_prot.text
+
+    cx_gate_key = main_mod.vault_store.compute_gate_key("chengxiao")
+    runner_h = {
+        **cx_inst_h,
+        "X-DSH-Playwright-Runner": "1",
+        "X-DSH-Vault-Gate-Key": cx_gate_key,
+    }
+    # 命中平台管理后台直接 403
+    assert (
+        tc.post(
+            "/services/platform/api/instance/vault/autofill",
+            headers=runner_h,
+            json={"page_url": "https://dsh.500234.cn/services/platform/ops"},
+        ).status_code
+        == 403
+    )
+    # 命中官方 ISC_SSO 登录源 -> 返回 isc_sso 凭据
+    r_af_isc = tc.post(
+        "/services/platform/api/instance/vault/autofill",
+        headers=runner_h,
+        json={"page_url": "http://mock-isc:9100/isc_sso/oauth2.0/authorize?client_id=dsh-web"},
+    )
+    assert r_af_isc.status_code == 200
+    assert r_af_isc.json()["kind"] == "isc_sso"
+    assert r_af_isc.json()["password"] == "Isc#Password2026"
+
+    # 同一 origin 按最长 path_prefix 精确优先匹配
+    r_af_biz1 = tc.post(
+        "/services/platform/api/instance/vault/autofill",
+        headers=runner_h,
+        json={"page_url": "http://mock-isc:9100/biz-demo/login?from=portal"},
+    )
+    assert r_af_biz1.status_code == 200
+    assert r_af_biz1.json()["kind"] == "business_system"
+    assert r_af_biz1.json()["system_name"] == "信通设备巡检门户（正式）"
+    assert r_af_biz1.json()["login_username"] == "chengxiao"
+    assert r_af_biz1.json()["password"] == "Biz1Secret!Password"
+
+    r_af_cable = tc.post(
+        "/services/platform/api/instance/vault/autofill",
+        headers=runner_h,
+        json={"page_url": "http://mock-isc:9100/biz-demo/cable/login"},
+    )
+    assert r_af_cable.status_code == 200
+    assert r_af_cable.json()["system_name"] == "光缆资产子系统"
+    assert r_af_cable.json()["login_username"] == "chengxiao_cable"
+    assert r_af_cable.json()["password"] == "CableSecret!Password"
+
+    # 未登记的陌生域名 403 拒绝
+    assert (
+        tc.post(
+            "/services/platform/api/instance/vault/autofill",
+            headers=runner_h,
+            json={"page_url": "http://unregistered.internal:8080/login"},
+        ).status_code
+        == 403
+    )
+    # wangrui 未登记该业务系统，请求同一 URL 也必须 403 拒绝
+    wr_gate_key = main_mod.vault_store.compute_gate_key("wangrui")
+    assert (
+        tc.post(
+            "/services/platform/api/instance/vault/autofill",
+            headers={**wr_inst_h, "X-DSH-Playwright-Runner": "1", "X-DSH-Vault-Gate-Key": wr_gate_key},
+            json={"page_url": "http://mock-isc:9100/biz-demo/login"},
+        ).status_code
+        == 403
+    )
+
+    # 删除业务系统凭据后再次查询列表已移除
+    r_del = tc.delete(f"/services/platform/api/me/vault/systems/{sys2_id}", headers=cx_h)
+    assert r_del.status_code == 200 and r_del.json()["deleted"] is True
+    assert len(tc.get("/services/platform/api/me/vault/systems", headers=cx_h).json()["items"]) == 1
+
+    # 7. 验证 mock-isc 双模式业务系统测试页（/biz-demo/login 独立登录 + /biz-demo/sso 单点登录跳转）
+    repo_root = Path(__file__).resolve().parents[2]
+    monkeypatch.setenv("DSH_PLATFORM_API_TOKEN", "")
+    sys.path.insert(0, str(repo_root / "deploy/mock-isc"))
+    try:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "mock_isc_app_test", repo_root / "deploy/mock-isc/app.py"
+        )
+        assert spec and spec.loader
+        mock_isc_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mock_isc_mod)
+
+        isc_tc = TestClient(mock_isc_mod.app)
+        # 核验星河供电公司运行检修部（o22）普通员工 zhoumin（周敏 / CQ20002 / Cqep.1234）已预置
+        zm = mock_isc_mod.USERS.get("zhoumin")
+        assert zm is not None
+        assert zm["REAL_NAME"] == "周敏"
+        assert zm["BIZORG_ID"] == "o22" and zm["EMPLOY_NO"] == "CQ20002"
+        assert zm["password"] == "Cqep.1234"
+        r_zm_auth = isc_tc.post(
+            "/isc_sso/oauth2.0/authorize",
+            data={
+                "login_name": "zhoumin",
+                "password": "Cqep.1234",
+                "client_id": mock_isc_mod.CLIENT_ID,
+                "redirect_uri": "http://localhost/hub/oauth_callback",
+                "state": "st1",
+            },
+            follow_redirects=False,
+        )
+        assert r_zm_auth.status_code == 302 and "ticket=ST-" in r_zm_auth.headers["location"]
+
+        # 核验 ops_ui/panels/audit.js 已将 ev.tool_name 映射为中文 toolNameLabel，不再直接裸露英文工具名
+        audit_js = (repo_root / "deploy/platform/app/ops_ui/panels/audit.js").read_text(encoding="utf-8")
+        core_js = (repo_root / "deploy/platform/app/ops_ui/core.js").read_text(encoding="utf-8")
+        assert "toolNameLabel(ev.tool_name)" in audit_js
+        assert "${esc(ev.tool_name)}" not in audit_js
+        assert "controlled_playwright: '网页操作'" in core_js
+
+        # 独立登录模式
+        r_lg_page = isc_tc.get("/biz-demo/login")
+        assert r_lg_page.status_code == 200 and "信通设备运行巡检门户" in r_lg_page.text
+        r_lg_post = isc_tc.post(
+            "/biz-demo/login",
+            data={"username": "chengxiao", "password": "Cqep.1234"},
+            follow_redirects=False,
+        )
+        assert r_lg_post.status_code == 302 and r_lg_post.headers["location"] == "/biz-demo/home"
+        isc_tc.cookies.update(r_lg_post.cookies)
+        r_home_pw = isc_tc.get("/biz-demo/home")
+        assert r_home_pw.status_code == 200
+        assert "独立登录成功 · 信通设备运行巡检门户" in r_home_pw.text
+        assert "程晓" in r_home_pw.text and "迎峰度冬通信光缆巡检运行通报" in r_home_pw.text
+
+        # 退出后走 SSO 单点登录跳转模式
+        isc_tc.cookies.clear()
+        r_sso_1 = isc_tc.get("/biz-demo/sso", follow_redirects=False)
+        assert r_sso_1.status_code == 302
+        auth_loc = r_sso_1.headers["location"]
+        assert auth_loc.startswith("/isc_sso/oauth2.0/authorize?")
+        import urllib.parse as _up
+
+        qs = dict(_up.parse_qsl(_up.urlparse(auth_loc).query))
+        r_sso_2 = isc_tc.post(
+            "/isc_sso/oauth2.0/authorize",
+            data={
+                "login_name": "chengxiao",
+                "password": "Cqep.1234",
+                "client_id": qs["client_id"],
+                "redirect_uri": qs["redirect_uri"],
+                "state": qs["state"],
+            },
+            follow_redirects=False,
+        )
+        assert r_sso_2.status_code == 302 and "/biz-demo/sso/callback?ticket=ST-" in r_sso_2.headers["location"]
+        cb_path = _up.urlparse(r_sso_2.headers["location"]).path + "?" + _up.urlparse(r_sso_2.headers["location"]).query
+        r_sso_3 = isc_tc.get(cb_path, follow_redirects=False)
+        assert r_sso_3.status_code == 302 and r_sso_3.headers["location"] == "/biz-demo/home"
+        isc_tc.cookies.update(r_sso_3.cookies)
+        r_home_sso = isc_tc.get("/biz-demo/home")
+        assert r_home_sso.status_code == 200
+        assert "单点登录成功 · 信通设备运行巡检门户" in r_home_sso.text
+        assert "程晓" in r_home_sso.text and "CQ10014" in r_home_sso.text
+
+        # 验证联调模拟容器 mock-isc 承载 POST /mcp-demo 标准 Bearer 鉴权与 JSON-RPC 2.0 演示工具
+        assert isc_tc.post("/mcp-demo", json={"jsonrpc": "2.0", "id": 1, "method": "initialize"}).status_code == 401
+        assert (
+            isc_tc.post(
+                "/mcp-demo",
+                headers={"Authorization": "Bearer wrong-token"},
+                json={"jsonrpc": "2.0", "id": 1, "method": "initialize"},
+            ).status_code
+            == 401
+        )
+        demo_h = {"Authorization": "Bearer demo-secret-2026"}
+        r_m_init = isc_tc.post(
+            "/mcp-demo",
+            headers=demo_h,
+            json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        )
+        assert r_m_init.status_code == 200 and r_m_init.json()["result"]["serverInfo"]["name"] == "mcp-intranet-demo"
+        assert isc_tc.post("/mcp-demo", headers=demo_h, json={"jsonrpc": "2.0", "method": "ping", "id": 9}).status_code == 200
+        assert (
+            isc_tc.post("/mcp-demo", headers=demo_h, json={"jsonrpc": "2.0", "method": "notifications/initialized"}).status_code
+            == 202
+        )
+        r_m_tools = isc_tc.post("/mcp-demo", headers=demo_h, json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+        assert [t["name"] for t in r_m_tools.json()["result"]["tools"]] == ["query_meeting_rooms", "query_duty_schedule"]
+        r_m_call = isc_tc.post(
+            "/mcp-demo",
+            headers=demo_h,
+            json={
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {"name": "query_meeting_rooms", "arguments": {"min_capacity": 20}},
+            },
+        )
+        assert r_m_call.status_code == 200 and r_m_call.json()["result"]["isError"] is False
+        assert "综合楼 302 第一会议室" in r_m_call.json()["result"]["content"][0]["text"]
+
+        sec_js = (repo_root / "deploy/platform/app/ops_ui/panels/security.js").read_text(encoding="utf-8")
+        assert "data-prefill-allow" in sec_js
+        assert "sec-probe-res" in sec_js
+    finally:
+        sys.path.pop(0)

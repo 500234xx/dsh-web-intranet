@@ -1505,22 +1505,32 @@ def test_phase2_ops_ui_quotas_and_token_hygiene(tmp_path, monkeypatch):
     assert r_ok_q.status_code == 200
     assert r_ok_q.json()["quotas"]["idle_timeout_minutes"] == 10
 
-    # 3. 核验 start.sh 与宿主插件令牌卫生：dsh web 以 env -u JUPYTERHUB_API_TOKEN 启动，通过瞬态 0600 文件传递
+    # 3. 核验 start.sh 与宿主单点令牌模块 host-token.mjs 卫生：dsh web 以 env -u JUPYTERHUB_API_TOKEN 启动
     repo_root = Path(__file__).resolve().parents[2]
     start_sh = (repo_root / "deploy/instance/start.sh").read_text(encoding="utf-8")
     assert "env -u JUPYTERHUB_API_TOKEN dsh web" in start_sh
     assert "chmod 0600 \"$_HOST_HUB_TOK_FILE\"" in start_sh
     assert "exec jupyter standaloneproxy" in start_sh
+
+    host_tok_src = (repo_root / "deploy/instance/host-token.mjs").read_text(encoding="utf-8")
+    assert "dsh.hostHubToken" in host_tok_src
+    assert "unlinkSync" in host_tok_src
+
+    act_src = (repo_root / "deploy/instance/dsh-web-activity.mjs").read_text(encoding="utf-8")
+    assert "dsh.hostHubToken" in act_src
+    assert "unlinkSync" in act_src
+
     for rel in (
         "deploy/instance/dsh-web-mcp.mjs",
-        "deploy/instance/dsh-web-activity.mjs",
         "deploy/instance/dsh-web-workspace.mjs",
+        "deploy/instance/audit-watch.mjs",
         "deploy/instance/plugins/dsh-web-library/host.js",
         "deploy/instance/plugins/dsh-web-market/host.js",
+        "deploy/instance/plugins/dsh-web-sample/host.js",
     ):
         src = (repo_root / rel).read_text(encoding="utf-8")
-        assert "dsh.hostHubToken" in src, f"missing hostHubToken helper in {rel}"
-        assert "unlinkSync" in src, f"missing transient token unlink in {rel}"
+        assert "host-token.mjs" in src, f"missing host-token.mjs import in {rel}"
+        assert "readHostHubToken" in src, f"missing readHostHubToken call in {rel}"
 
 
 def test_contract_audit_regressions(v2_env):

@@ -16,7 +16,7 @@ function getIdentityState() {
   return globalThis.__dshNavIdentityState;
 }
 
-export async function loadIdentity(force = false) {
+async function loadIdentity(force = false) {
   const st = getIdentityState();
   const expected = expectedUrlUser();
   if (!force && st.cachedMe && (!expected || st.cachedMe.username === expected)) {

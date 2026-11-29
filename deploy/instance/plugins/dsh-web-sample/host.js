@@ -6,33 +6,11 @@ import fs from 'node:fs';
 export const name = 'dsh-web-sample';
 export const inject = ['connection'];
 
-const HOST_TOK_SYM = Symbol.for('dsh.hostHubToken');
-function readHostHubToken() {
-    if (typeof globalThis[HOST_TOK_SYM] === 'string' && globalThis[HOST_TOK_SYM]) {
-        return globalThis[HOST_TOK_SYM];
-    }
-    let tok = '';
-    const tokFile = process.env.DSH_HOST_HUB_TOKEN_FILE || '/tmp/.dsh-host-hub.tok';
-    try {
-        if (fs.existsSync(tokFile)) {
-            tok = fs.readFileSync(tokFile, 'utf8').trim();
-            try { fs.unlinkSync(tokFile); } catch {}
-        }
-    } catch {}
-    if (!tok && process.env.JUPYTERHUB_API_TOKEN) {
-        tok = String(process.env.JUPYTERHUB_API_TOKEN).trim();
-        delete process.env.JUPYTERHUB_API_TOKEN;
-    }
-    if (tok) {
-        Object.defineProperty(globalThis, HOST_TOK_SYM, {
-            value: tok,
-            writable: false,
-            enumerable: false,
-            configurable: false,
-        });
-    }
-    return tok;
-}
+const { readHostHubToken } = await import(
+    fs.existsSync('/opt/dsh-web/host-token.mjs')
+        ? '/opt/dsh-web/host-token.mjs'
+        : new URL('../../host-token.mjs', import.meta.url).href
+);
 
 export function apply(ctx) {
     ctx.effect(

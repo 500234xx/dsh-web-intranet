@@ -39,7 +39,7 @@ function useDisplayName() {
   return name;
 }
 
-export function fillComposerStarter(promptText) {
+function fillComposerStarter(promptText) {
   if (typeof document === 'undefined') return;
   const ce =
     document.querySelector('[data-composer-seat] [contenteditable="true"]') ||

@@ -1,4 +1,4 @@
-export const MARKET_CSS = `
+const MARKET_CSS = `
 /* 欢迎页数字员工 3x2 无框轻网格 */
 .q-hero-wrap {
   display: flex;
@@ -250,12 +250,6 @@ export const MARKET_CSS = `
   font-size: 11px;
   font-weight: 600;
   line-height: 1;
-}
-.q-equip-sep {
-  width: 1px;
-  height: 14px;
-  background: var(--q-line);
-  margin: 0 2px;
 }
 
 /* 输入框正上方显著引用与能力条带 */

@@ -1,7 +1,7 @@
 // 青衡设计系统单色线性图标集（24x24 网格，1.5px 线宽，零 Emoji 装饰符）
 import React from 'react';
 
-export const ICONS = {
+const ICONS = {
   x: ['M18 6 6 18', 'm6 6 12 12'],
   check: ['M20 6 9 17l-5-5'],
   checkCircle: ['M22 11.08V12a10 10 0 1 1-5.93-9.14', 'm9 11 3 3L22 4'],

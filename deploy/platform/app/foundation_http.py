@@ -17,7 +17,6 @@ from fastapi.responses import JSONResponse, Response
 from app import identity
 from app.catalog import org_subtree_usernames
 from app.foundation import (
-    CONFIG_KEYS,
     INSTANCE_ACTIONS,
     INTERNAL_ROLES,
     SERVICE_ACTIONS,
@@ -139,7 +138,6 @@ def register_foundation(
             )
         except ValueError as exc:
             return _json_error(400, str(exc))
-        identity.mirror_audit(actor, action, target, detail)
         return {"ok": True}
 
     # 审计分类：管理动作 vs 用户动作 vs 同步日志分开看。

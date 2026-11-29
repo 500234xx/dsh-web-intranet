@@ -42,13 +42,11 @@ export function apply(ctx) {
       'type.label': '网页操作',
       'guide.title': '网页操作',
       'guide.description': '查看网页自动操作步骤记录与关键画面',
-      'shortcut.noSession': '当前没有可打开面板的会话区',
     },
     en: {
       'type.label': 'Web Activity',
       'guide.title': 'Web Activity',
       'guide.description': 'Inspect automated web step frames',
-      'shortcut.noSession': 'No session pane available',
     },
   });
 

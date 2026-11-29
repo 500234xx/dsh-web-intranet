@@ -1211,9 +1211,7 @@ export function WorkshopEditorPage({
               <div className="q-prose">
                 <h3 style={{ margin: '0 0 8px', fontSize: 16, fontWeight: 600 }}>扩展工具连接器接入说明</h3>
                 <p className="q-muted">
-                  扩展工具连接器用于让数字员工按需查询您所在部门已开通的业务服务接口（可填入内置演示地址
-                  <code> http://platform:8000/mcp-demo </code>
-                  并添加认证头 <code>Authorization: Bearer demo-secret-2026</code> 点击「测试连接」验证）。为保障网络安全，请确认以下事项：
+                  扩展工具连接器用于让数字员工按需查询您所在部门已开通的内部业务服务接口（填好服务接口地址与认证请求头后，可点击「测试连接」验证连通性与可用工具列表）。为保障网络安全，请确认以下事项：
                 </p>
                 <ul className="q-muted" style={{ paddingLeft: 20 }}>
                   <li>目标服务地址须符合平台管理员配置的联网访问策略；</li>

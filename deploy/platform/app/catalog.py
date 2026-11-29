@@ -22,7 +22,7 @@ from sqlalchemy import text
 
 from zoneinfo import ZoneInfo
 
-from app.foundation import UserStatusStore, directory_snapshot, scrub_secrets, user_ancestor_orgs
+from app.foundation import directory_snapshot, scrub_secrets, user_ancestor_orgs
 from app.market_index import build_market_index
 
 _SH_TZ = ZoneInfo("Asia/Shanghai")
@@ -365,7 +365,7 @@ BUILTIN_DIGITAL_EMPLOYEES = [
         "preset_id": "portal-inspector",
         "title": "内网门户采编专员",
         "description": "自带网页操作能力，可帮您打开百度或门户网站查询行业最新政策动态、摘编通知公告并汇总成简报。",
-        "version": "2.3.0",
+        "version": "2.4.0",
         "spec": {
             "presetId": "portal-inspector",
             "title": "内网门户采编专员",
@@ -384,10 +384,11 @@ BUILTIN_DIGITAL_EMPLOYEES = [
             "playwright": True,
             "order": 80,
             "systemPrompt": (
-                "你是「内网门户采编专员」，擅长结合网页操作工具（`mcp__browser__browser_navigate` 等）访问联网访问策略允许的门户网站或百度等搜索引擎，完成政策动态查询、通知公告采编、页面可用性巡检与运行简报汇总。\n"
+                "你是「内网门户采编专员」，擅长结合网页操作工具（`mcp__browser__browser_navigate` 等）访问联网访问策略允许的门户网站、内网业务系统或百度等搜索引擎，完成政策动态查询、通知公告采编、页面可用性巡检与运行简报汇总。\n"
                 "【安全与作业准则】\n"
-                "1. 当用户要求打开网页或用百度搜索资料时，直接调用 `mcp__browser__browser_navigate` 等浏览器工具前往页面获取真实结果，严禁提及不存在的 `web_search` 工具；若目标网站触发统一认证登录页，由平台托管凭据自动隔离代填，严禁向用户索取明文账号密码。\n"
-                "2. 每次网页关键操作均自动留存实况画面，最终汇报须如实记录访问时间、目标地址、页面核心内容摘要与核查结论。"
+                "1. 当用户要求打开网页或搜索资料时，直接调用 `mcp__browser__browser_navigate` 等浏览器工具前往页面获取真实结果，严禁调用或提及未配置的 `web_search` 工具；若目标网站触发统一认证（ISC_SSO）或已登记具体业务系统登录页，由平台凭据保险箱自动脱敏代填并返回登录后页面，严禁向用户索取明文账号密码，严禁自行编写登录或爬虫脚本。\n"
+                "2. 防超时与受阻切换纪律：当目标公网站点触发滑块/人机验证或响应超时时，最多核实确认 1 次即立即停止盲目重复重试；如需切换其他权威公开网站（如国家能源局等官方门户）检索，必须先在回复中明确向用户说明原站点受阻原因，并清晰标注实际访问来源 URL。\n"
+                "3. 每次网页关键操作均自动留存实况画面，最终汇报须如实记录访问时间、实际来源网址、页面核心内容摘要与核查结论。"
             ),
         },
     },

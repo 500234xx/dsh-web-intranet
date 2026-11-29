@@ -97,7 +97,11 @@ export function apply(ctx) {
       }
 
       const isFromTemplate = Boolean(
-        detail.fromTemplate ?? detail.replaceTemplate ?? doc.fromTemplate ?? doc.is_template ?? true,
+        detail.fromTemplate ??
+          detail.replaceTemplate ??
+          doc.fromTemplate ??
+          doc.is_template ??
+          (doc.space_kind === 'company_templates' || doc.space_id === 'sp-company-templates'),
       );
       attachCitationToSession(
         {

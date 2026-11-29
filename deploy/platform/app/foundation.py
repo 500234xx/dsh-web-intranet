@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import json
-import hashlib
 import os
 import re
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from sqlalchemy import inspect, text
 
@@ -152,7 +151,6 @@ _TRAJECTORY_MAX = 2400
 _SECRET_VAL_RE = re.compile(
     r"(?i)(bearer\s+[A-Za-z0-9._\-]{8,}|token\s+[A-Za-z0-9._\-]{16,}|sk-[A-Za-z0-9_\-]{10,}|dsh-svc-[A-Za-z0-9_\-]{12,})"
 )
-_PLUGIN_OK = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@./-")
 
 
 def scrub_secrets(raw_str: str) -> str:
@@ -192,15 +190,6 @@ def access(kind: str, source: str, roles) -> int | None:
     if kind == "record_service":
         return None if source == "service" else 403
     return 403
-
-
-def check_plugin_name(name: str) -> str:
-    plugin = (name or "").strip()
-    if not plugin or len(plugin) > 200 or ".." in plugin:
-        raise ValueError("bad plugin")
-    if any(ch not in _PLUGIN_OK for ch in plugin):
-        raise ValueError("bad plugin")
-    return plugin
 
 
 class AuditLog:

@@ -1,5 +1,6 @@
 /* 青衡设计系统（Qingheng DS）语义令牌 —— 唯一允许定义色值的文件 */
 :root,
+body,
 .q-root,
 [data-theme="light"] {
   --q-gray-0: #FFFFFF;
@@ -151,22 +152,34 @@
   color-scheme: light;
 }
 
-[data-theme="dark"] {
-  --q-bg: #111515;
-  --q-surface-1: #161B1B;
-  --q-surface-2: #1C2221;
-  --q-surface-3: #232A29;
+.dark,
+html.dark,
+html.dark body,
+body.dark,
+.q-root[data-theme="dark"],
+[data-theme="dark"],
+[data-theme="dark"] body,
+[data-color-scheme="dark"],
+[data-color-scheme="dark"] body,
+[data-color-mode="dark"],
+[data-color-mode="dark"] body,
+:root[data-q-theme="dark"],
+:root[data-q-theme="dark"] body {
+  --q-bg: var(--dsw-alias-bg-base, #111515);
+  --q-surface-1: var(--dsw-alias-bg-layer-1, #161B1B);
+  --q-surface-2: var(--dsw-alias-bg-layer-2, #1C2221);
+  --q-surface-3: var(--dsw-alias-bg-layer-3, #232A29);
   --q-overlay: #1A1F1F;
   --q-scrim: rgba(0, 0, 0, 0.56);
 
-  --q-text-1: #E7EBEA;
-  --q-text-2: #A6AFAD;
-  --q-text-3: #7D8785;
+  --q-text-1: var(--dsw-alias-label-primary, #E7EBEA);
+  --q-text-2: var(--dsw-alias-label-secondary, #A6AFAD);
+  --q-text-3: var(--dsw-alias-label-tertiary, #7D8785);
   --q-text-disabled: #566060;
   --q-text-on-brand: #06201B;
 
-  --q-line: rgba(255, 255, 255, 0.08);
-  --q-line-strong: rgba(255, 255, 255, 0.15);
+  --q-line: var(--dsw-alias-border-l3, rgba(255, 255, 255, 0.08));
+  --q-line-strong: var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.15));
 
   --q-brand: #3FB29E;
   --q-brand-hover: #5CC2B0;
@@ -1266,7 +1279,7 @@
   user-select: none;
 }
 .q-avatar--employee { width: 40px; height: 40px; border-radius: 10px; font-size: var(--q-fs-title-sm); }
-.q-avatar--sm,
+.q-avatar--sm { width: 24px; height: 24px; border-radius: 6px; font-size: var(--q-fs-caption); }
 .q-avatar--employee.q-avatar--sm { width: 24px; height: 24px; border-radius: 6px; font-size: var(--q-fs-caption); }
 .q-avatar[data-slot="0"] { background: var(--q-av-bg-0); color: var(--q-av-fg-0); }
 .q-avatar[data-slot="1"] { background: var(--q-av-bg-1); color: var(--q-av-fg-1); }

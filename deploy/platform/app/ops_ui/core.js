@@ -299,6 +299,129 @@ export function actionLabel(code) {
   return '平台治理动作';
 }
 
+const TOOL_NAME_MAP = {
+  'dsh-default': '信通千问模型',
+  controlled_playwright: '网页操作',
+  browser_navigate: '网页访问',
+  browser_navigate_back: '返回上一页',
+  browser_navigate_forward: '前进下一页',
+  browser_reload: '刷新页面',
+  browser_snapshot: '读取页面',
+  browser_click: '点击元素',
+  browser_dblclick: '双击元素',
+  browser_hover: '悬停元素',
+  browser_type: '输入内容',
+  browser_fill: '填写表单',
+  browser_fill_form: '填写表单',
+  browser_select_option: '选择选项',
+  browser_press_key: '按键操作',
+  browser_evaluate: '提取页面数据',
+  browser_run_code: '提取页面数据',
+  browser_wait_for: '等待页面响应',
+  browser_take_screenshot: '截取画面',
+  browser_tabs: '切换标签页',
+  browser_handle_dialog: '处理弹窗',
+  browser_file_upload: '上传页面文件',
+  browser_drag: '拖拽元素',
+  browser_close: '关闭网页',
+  bash: '命令执行',
+  shell: '命令执行',
+  exec: '命令执行',
+  command: '命令执行',
+  pwsh: '命令执行',
+  terminal_open: '终端会话',
+  terminal_send: '命令执行',
+  write: '文件写入',
+  create_file: '文件新建',
+  edit: '文件编辑',
+  str_replace: '文件编辑',
+  apply_patch: '文件修改',
+  replace_file: '文件替换',
+  delete_file: '文件删除',
+  office_convert: '文档格式转换',
+  office_render: '版式渲染校验',
+  office_recalculate: '表格公式重算',
+  read: '文件读取',
+  view_file: '文件读取',
+  ls: '目录浏览',
+  list_dir: '目录浏览',
+  glob: '文件检索',
+  grep: '内容检索',
+  find: '文件查找',
+  fetch: '网页请求',
+  web_fetch: '网页请求',
+  fetch_url: '网页请求',
+  web_search: '网页检索',
+  run_code: '编排脚本执行',
+  whoami: '身份核验',
+  library_search_chunks: '资料库检索',
+  library_read_document: '资料库文档读取',
+  library_list_templates: '标准模板读取',
+  workday_schedule_calc: '工作日排期推算',
+  gongwen_compliance_check: '公文规范核查',
+  table_stats_digest: '表格统计摘要',
+  text_diff_matrix: '文本差异比对',
+  rmb_amount_upper: '大写金额核验',
+  privacy_desensitize: '敏感信息脱敏',
+  markdown_outline_audit: '章节大纲诊断',
+  cron_schedule_preview: '周期计划推算',
+  json_csv_convert: '数据格式转换',
+  work_item_code_gen: '事项编码生成',
+  query_meeting_rooms: '会议室空闲查询',
+  query_duty_schedule: '值班排班查询',
+};
+
+export function toolNameLabel(rawTool) {
+  const raw = String(rawTool || '').trim();
+  if (!raw) return '';
+  if (TOOL_NAME_MAP[raw]) return TOOL_NAME_MAP[raw];
+  const stripped = raw.replace(/^mcp__[^_]+__/, '');
+  if (TOOL_NAME_MAP[stripped]) return TOOL_NAME_MAP[stripped];
+  if (/^mcp__browser__|browser_/i.test(raw)) return '网页操作';
+  if (/^mcp__platform__library_|^library_/i.test(raw)) return '资料库工具';
+  if (/^mcp__mcp-office-toolkit__/i.test(raw)) return '办公精算工具';
+  if (/^mcp__mcp-enterprise-utils__/i.test(raw)) return '文档诊断工具';
+  if (/^mcp__sup|^sup_/i.test(raw)) return '督办业务工具';
+  if (/^mcp__/i.test(raw)) return '扩展连接器工具';
+  if (/^(?:bash|sh|zsh|cmd|shell)/i.test(stripped)) return '命令执行';
+  if (/write|edit|patch/i.test(stripped)) return '文件写入';
+  if (/read|grep|glob|list/i.test(stripped)) return '文件读取';
+  if (/fetch|http/i.test(stripped)) return '网络请求';
+  if (/[\u4e00-\u9fa5]/.test(raw)) return raw;
+  return '工作台工具';
+}
+
+export function auditTargetLabel(ev) {
+  const t = String((ev && ev.target) || '').trim();
+  const act = String((ev && ev.action) || '').trim();
+  const det = (ev && ev.detail) || {};
+  if (!t) return det.summary || det.url || '';
+  if (t === 'isc_sso') return '统一认证（ISC_SSO）';
+  if (t === 'business_system') return det.system_name || '具体业务系统';
+  if (t.startsWith('system:')) {
+    const rest = t.slice(7);
+    return det.system_name ? `${det.system_name} (${rest})` : rest;
+  }
+  if (t === 'self-restart') return '员工自助重启工作台';
+  if (t === 'instances') return '工作台实例池';
+  if (act === 'access_policy_update') {
+    if (t === 'scoped') return '按授权范围准入';
+    if (t === 'all') return '全员开放准入';
+  }
+  if (act === 'egress_mode_change') {
+    if (t === 'open') return '默认放行模式';
+    if (t === 'whitelist') return '严格白名单模式';
+  }
+  if (/^mcp__|^browser_|^controlled_playwright$/i.test(t)) {
+    return det.summary || det.url || toolNameLabel(t);
+  }
+  const slashMcp = t.match(/^(?:platform|mcp-office-toolkit|mcp-enterprise-utils|mcp-demo)\/([a-z0-9_]+)$/i);
+  if (slashMcp) {
+    return toolNameLabel(slashMcp[1]);
+  }
+  return t;
+}
+
 export const ACTION_FILTER_OPTIONS = [
   { value: '', label: '全部事件类型' },
   { value: 'access_policy_update', label: '更新平台准入范围' },

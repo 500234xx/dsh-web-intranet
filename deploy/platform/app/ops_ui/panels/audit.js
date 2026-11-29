@@ -3,15 +3,29 @@ import {
   BASE,
   actionLabel,
   api,
+  auditTargetLabel,
   closeModal,
   esc,
   flattenOrgTree,
   fmtTime,
   openModal,
   toast,
+  toolNameLabel,
 } from '../core.js';
 
 let subTab = 'sessions'; // 'sessions' | 'events'
+
+function frameSummaryLabel(f) {
+  const raw = String((f && (f.step_summary || f.summary)) || '').trim();
+  if (!raw) return actionLabel(f && f.action_type);
+  const m = raw.match(/^(?:mcp__[^_]+__)?(browser_[a-z_]+)(?:\s*·\s*(.*))?$/i);
+  if (m) {
+    const base = toolNameLabel(m[1]);
+    const rest = String(m[2] || '').replace(/\[ref=[^\]]*\]/g, '').trim();
+    return rest ? `${base} · ${rest}` : base;
+  }
+  return raw;
+}
 
 function openFrameZoomModal(frames, startIdx) {
   let idx = startIdx;
@@ -29,7 +43,7 @@ function openFrameZoomModal(frames, startIdx) {
     const imgUrl = `${BASE}/api/admin/audit/frames/${encodeURIComponent(f.id)}.png`;
     const stepNo = f.step || f.id;
     openModal({
-      title: `第 ${stepNo} 帧画面 · ${f.step_summary || actionLabel(f.action_type)}`,
+      title: `第 ${stepNo} 帧画面 · ${frameSummaryLabel(f)}`,
       size: 'l',
       dismissible: true,
       html: `
@@ -135,13 +149,15 @@ async function openSessionReplayReader(sid, actorLabel, presetLabel) {
                           det.reason && ev.action !== 'turn_end' ? det.reason : '',
                         ].filter(Boolean);
                         const bodyText = bodyParts.join('\n');
+                        const targetDisp = auditTargetLabel(ev);
+                        const toolBadge = ev.tool_name ? toolNameLabel(ev.tool_name) : '';
                         return `
                         <li class="q-tl__item" data-tone="${ev.is_error ? 'danger' : 'done'}">
                           <time class="q-tl__time">${esc(fmtTime(ev.at))}</time>
                           <div class="q-tl__main">
                             <b>${esc(actionLabel(ev.action))}</b>
-                            <span class="q-muted"> ${esc(ev.target || '')}</span>
-                            ${ev.tool_name ? `<span class="q-tag" style="margin-left:6px;">${esc(ev.tool_name)}</span>` : ''}
+                            ${targetDisp ? `<span class="q-muted"> ${esc(targetDisp)}</span>` : ''}
+                            ${toolBadge ? `<span class="q-tag" style="margin-left:6px;">${esc(toolBadge)}</span>` : ''}
                           </div>
                           ${bodyText ? `<div class="q-tl__comment" style="white-space:pre-wrap;word-break:break-word;">${esc(String(bodyText).slice(0, 1200))}</div>` : ''}
                         </li>
@@ -163,7 +179,7 @@ async function openSessionReplayReader(sid, actorLabel, presetLabel) {
                   <div class="ops-frame-card" data-frame-idx="${idx}">
                     ${f.has_image !== false ? `<img src="${BASE}/api/admin/audit/frames/${encodeURIComponent(f.id)}.png" alt="关键帧" />` : ''}
                     <div class="ops-frame-card__meta">
-                      <div style="font-weight:600;color:var(--q-text-1);">步骤 ${esc(f.step || f.id)} · ${esc(f.step_summary || f.summary || actionLabel(f.action_type))}</div>
+                      <div style="font-weight:600;color:var(--q-text-1);">步骤 ${esc(f.step || f.id)} · ${esc(frameSummaryLabel(f))}</div>
                       <div class="q-subtle q-nowrap" style="overflow:hidden;text-overflow:ellipsis;">${esc(f.target_url || '')}</div>
                     </div>
                   </div>
@@ -334,7 +350,7 @@ export async function renderAudit(view, toolsEl) {
                     <td class="q-subtle q-nowrap">${esc(fmtTime(e.at))}</td>
                     <td class="q-nowrap" style="font-weight:500;">${esc(actorDisp)}</td>
                     <td><span class="q-tag">${esc(actionLabel(e.action))}</span></td>
-                    <td class="q-muted">${esc(String(e.target || '—').slice(0, 140))}</td>
+                    <td class="q-muted">${esc(String(auditTargetLabel(e) || '—').slice(0, 140))}</td>
                     <td class="q-subtle">${e.duration_ms != null ? `${e.duration_ms} ms` : '—'}</td>
                   </tr>
                 `;

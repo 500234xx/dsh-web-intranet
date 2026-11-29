@@ -43,7 +43,7 @@ export function QinghengRoot({ children, className = '', style, themeOverride })
   );
 }
 
-export function Portal({ children }) {
+function Portal({ children }) {
   const { portalNode } = useContext(ThemeRootContext);
   if (typeof document === 'undefined') return children;
   let target = portalNode || document.getElementById('q-portal-host');
@@ -153,7 +153,7 @@ export function Field({ label, helpTip, hint, error, required = false, className
   );
 }
 
-export function HelpTip({ text }) {
+function HelpTip({ text }) {
   const [open, setOpen] = useState(false);
   if (!text) return null;
   return (
@@ -234,13 +234,18 @@ export function Combobox({
       if (!inWrap && !inPop) setOpen(false);
     };
     const onKey = (e) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation?.();
+        setOpen(false);
+      }
     };
     document.addEventListener('mousedown', onDoc);
-    document.addEventListener('keydown', onKey);
+    document.addEventListener('keydown', onKey, true);
     return () => {
       document.removeEventListener('mousedown', onDoc);
-      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('keydown', onKey, true);
     };
   }, [open]);
 
@@ -456,13 +461,18 @@ export function DropdownMenu({ items = [], trigger, align = 'right', label = 'æ›
       if (!inWrap && !inPop) setOpen(false);
     };
     const onKey = (e) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation?.();
+        setOpen(false);
+      }
     };
     document.addEventListener('mousedown', onDoc);
-    document.addEventListener('keydown', onKey);
+    document.addEventListener('keydown', onKey, true);
     return () => {
       document.removeEventListener('mousedown', onDoc);
-      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('keydown', onKey, true);
     };
   }, [open]);
 
@@ -752,7 +762,7 @@ export function Drawer({
     if (!open || typeof document === 'undefined') return undefined;
     const onKey = (e) => {
       if (e.key !== 'Escape') return;
-      if (document.querySelector('.q-pop, .q-modal-wrap')) return;
+      if (e.defaultPrevented || document.querySelector('.q-pop, .q-modal-wrap')) return;
       requestClose(false);
     };
     document.addEventListener('keydown', onKey);
@@ -803,7 +813,7 @@ export function Modal({
     if (!open || !dismissible || typeof document === 'undefined') return undefined;
     const onKey = (e) => {
       if (e.key !== 'Escape' || !onClose) return;
-      if (document.querySelector('.q-pop')) return;
+      if (e.defaultPrevented || document.querySelector('.q-pop')) return;
       const allModals = document.querySelectorAll('.q-modal');
       if (allModals.length > 1 && modalRef.current && allModals[allModals.length - 1] !== modalRef.current) {
         return;
@@ -840,7 +850,7 @@ export function Modal({
   );
 }
 
-export function ConfirmProvider({ children }) {
+function ConfirmProvider({ children }) {
   const [state, setState] = useState(null);
 
   const confirm = useCallback((opts) => {
@@ -899,7 +909,7 @@ export function useConfirm() {
   return useContext(ConfirmContext);
 }
 
-export function ToastProvider({ children, portalNode }) {
+function ToastProvider({ children, portalNode }) {
   const [items, setItems] = useState([]);
 
   const toast = useCallback((message, tone = 'default') => {

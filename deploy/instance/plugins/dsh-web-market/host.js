@@ -13,7 +13,6 @@ import {
   readFileSync,
   rmSync,
   statSync,
-  unlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -34,33 +33,11 @@ export const inject = {
   systemPrompt: { required: false },
 }
 
-const HOST_TOK_SYM = Symbol.for('dsh.hostHubToken')
-function readHostHubToken() {
-  if (typeof globalThis[HOST_TOK_SYM] === 'string' && globalThis[HOST_TOK_SYM]) {
-    return globalThis[HOST_TOK_SYM]
-  }
-  let tok = ''
-  const tokFile = process.env.DSH_HOST_HUB_TOKEN_FILE || '/tmp/.dsh-host-hub.tok'
-  try {
-    if (existsSync(tokFile)) {
-      tok = readFileSync(tokFile, 'utf8').trim()
-      try { unlinkSync(tokFile) } catch {}
-    }
-  } catch {}
-  if (!tok && process.env.JUPYTERHUB_API_TOKEN) {
-    tok = String(process.env.JUPYTERHUB_API_TOKEN).trim()
-    delete process.env.JUPYTERHUB_API_TOKEN
-  }
-  if (tok) {
-    Object.defineProperty(globalThis, HOST_TOK_SYM, {
-      value: tok,
-      writable: false,
-      enumerable: false,
-      configurable: false,
-    })
-  }
-  return tok
-}
+const { readHostHubToken } = await import(
+  existsSync('/opt/dsh-web/host-token.mjs')
+    ? '/opt/dsh-web/host-token.mjs'
+    : new URL('../../host-token.mjs', import.meta.url).href
+)
 
 const PLATFORM = (process.env.DSH_PLATFORM_URL || 'http://platform:8000').replace(/\/$/, '')
 const TOKEN = readHostHubToken()
@@ -1046,7 +1023,7 @@ export async function apply(ctx) {
             }
             if (mcpHandles.has('browser')) {
               activeLines.push(
-                '当用户要求打开网页、浏览某网站或用百度等搜索引擎查资料时，请直接调用 mcp__browser__browser_navigate 等网页操作工具执行并汇总页面结果，严禁提及不存在的 web_search 工具。',
+                '当用户要求打开网页、浏览某网站或用百度等搜索引擎查资料时，请直接调用 mcp__browser__browser_navigate 等网页操作工具执行并汇总页面结果，严禁提及不存在的 web_search 工具；若目标网站触发人机验证或连接超时，最多核实 1 次即停止重试并如实说明原因，如需改用其他权威网站获取公开信息，须在回复开头明确提示用户已切换信源并标注实际来源网址。',
               )
             }
             return activeLines.join('\n')

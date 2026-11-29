@@ -1,12 +1,12 @@
 // 宿主界面统一修饰与设置弹窗布局样式（全量复用青衡设计系统 var(--q-*) 语义令牌）
-export const HOST_CLEANUP_CSS = `
+const HOST_CLEANUP_CSS = `
 /* 侧栏顶部静态品牌标识：纯排版锚点，不与「新对话」按钮重复竞争 */
 .q-nav-brand {
   font-size: 16px;
   line-height: 24px;
   font-weight: 600;
   letter-spacing: -0.01em;
-  color: var(--q-text-1);
+  color: var(--dsw-alias-label-primary, var(--q-text-1));
   cursor: default;
   user-select: none;
   padding: 2px 4px;
@@ -21,12 +21,16 @@ export const HOST_CLEANUP_CSS = `
   display: none !important;
 }
 
-/* 隐藏宿主多工作区选择器与欢迎页原生静态副标题，交由平台统一收口 */
+/* 隐藏宿主多工作区选择器与欢迎页原生静态副标题，以及「搜索会话」结果裸露的底层目录名「工作空间」 */
 [data-sidebar-workspace-header] > span,
 [data-sidebar-workspace-header] button[aria-label*="工作区"],
 [data-sidebar-workspace-header] button[aria-label*="workspace" i],
 button[aria-label="选择工作区"],
-button[aria-label="Choose workspace"] {
+button[aria-label="Choose workspace"],
+[data-raw-ws-sub="1"],
+aside [class*="_workspaceName"],
+nav [class*="_workspaceName"],
+[role="dialog"]:not(.q-drawer):not(.q-modal) [class*="_workspaceName"] {
   display: none !important;
 }
 
@@ -88,7 +92,7 @@ span[class*="_hostStatus"]:has(+ [data-presented-files-row]) {
   height: 40px;
   flex: 1;
   min-width: 0;
-  color: var(--q-text-1);
+  color: var(--dsw-alias-label-primary, var(--q-text-1));
   font-family: var(--q-font-sans);
   transition: background-color 120ms ease;
 }
@@ -113,7 +117,7 @@ span[class*="_hostStatus"]:has(+ [data-presented-files-row]) {
   border-radius: var(--q-r-sm);
   border: 1px solid var(--q-line-strong);
   background: var(--q-surface-1);
-  color: var(--q-brand);
+  color: var(--q-brand-text, var(--q-brand));
   font-family: var(--q-font-sans);
   font-size: 12px;
   font-weight: 600;
@@ -134,7 +138,7 @@ span[class*="_hostStatus"]:has(+ [data-presented-files-row]) {
   min-width: 0;
   flex: 1;
   text-align: left;
-  color: var(--q-text-1);
+  color: var(--dsw-alias-label-primary, var(--q-text-1));
 }
 
 /* 设置弹窗两栏骨架 */
@@ -313,8 +317,62 @@ span[class*="_hostStatus"]:has(+ [data-presented-files-row]) {
 }
 `;
 
+function installWorkspaceSubtitleScrubber() {
+  if (typeof document === 'undefined' || window.__dshWsSubScrubberInstalled) return;
+  window.__dshWsSubScrubberInstalled = true;
+
+  let rafId = 0;
+  const scrub = () => {
+    rafId = 0;
+    const scopes = document.querySelectorAll(
+      'aside, nav, [role="dialog"]:not(.q-drawer):not(.q-modal), [role="listbox"]:not(.q-pop)',
+    );
+    for (const scope of scopes) {
+      if (scope.closest('main, .dsh-st-overlay')) continue;
+      const leaves = scope.querySelectorAll('span, div, small');
+      for (const el of leaves) {
+        if (el.childElementCount !== 0 || el.getAttribute('data-raw-ws-sub') === '1') continue;
+        const txt = (el.textContent || '').trim();
+        if (txt !== '工作空间' && txt !== '· 工作空间' && txt !== '/home/dsh/工作空间') continue;
+        const row = el.closest('button, a, [role="option"], [data-row-key]');
+        if (!row) continue;
+        const rowTxt = (row.textContent || '').trim();
+        if (
+          rowTxt !== txt ||
+          el.previousElementSibling !== null ||
+          /(workspace|subtitle|sub|meta|path|desc)/i.test(String(el.className || ''))
+        ) {
+          el.setAttribute('data-raw-ws-sub', '1');
+          const prev = el.previousElementSibling;
+          if (prev && prev.childElementCount === 0 && /^[·•|/-]$/.test((prev.textContent || '').trim())) {
+            prev.setAttribute('data-raw-ws-sub', '1');
+          }
+        }
+      }
+    }
+  };
+
+  const schedule = () => {
+    if (rafId) return;
+    rafId = requestAnimationFrame(scrub);
+  };
+
+  const attach = () => {
+    if (!document.body) return;
+    scrub();
+    if (typeof MutationObserver !== 'undefined') {
+      const mo = new MutationObserver(schedule);
+      mo.observe(document.body, { childList: true, subtree: true });
+    }
+  };
+
+  if (document.body) attach();
+  else document.addEventListener('DOMContentLoaded', attach, { once: true });
+}
+
 export function ensureHostCleanupStyles() {
   if (typeof document === 'undefined') return;
+  installWorkspaceSubtitleScrubber();
   if (document.getElementById('dsh-web-nav-cleanup-css')) return;
   const style = document.createElement('style');
   style.id = 'dsh-web-nav-cleanup-css';

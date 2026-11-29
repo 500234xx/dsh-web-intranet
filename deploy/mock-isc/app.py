@@ -10,6 +10,7 @@
 """
 
 import asyncio
+from contextlib import asynccontextmanager
 import html
 import json
 import os
@@ -19,7 +20,7 @@ import urllib.parse
 
 import httpx
 from fastapi import FastAPI, Form, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 CLIENT_ID = os.environ.get("ISC_MOCK_CLIENT_ID", "dsh-web")
 CLIENT_SECRET = os.environ.get("ISC_MOCK_CLIENT_SECRET", "dsh-web-secret")
@@ -230,11 +231,19 @@ SEED = {
             "password": "Cqep.1234",
         },
         {
-            # 12. 非信通公司人员（外单位隔离测试小号，验证 ISC 组织子树授权 403 边界）
+            # 12. 非信通公司人员（外单位特批白名单测试小号）
             "USER_ID": "u-waibuce", "LOGIN_NAME": "waibuce", "REAL_NAME": "张外",
             "USER_STATUS": "1", "BIZORG_ID": "o21", "BASE_ORG_ID": "o21",
             "POSITION_CODE": "P2001", "POSITION_NAME": "星河供电公司综合管理部专责",
             "DUTY": "专责", "EMPLOY_NO": "XH20001", "EMAIL": "waibuce@xh.sgcc.local",
+            "password": "Cqep.1234",
+        },
+        {
+            # 13. 星河供电公司运行检修部普通员工（未纳入 o1 与特批白名单，验证 ISC 登录成功但 Hub 403 中文受限拦截）
+            "USER_ID": "u-zhoumin", "LOGIN_NAME": "zhoumin", "REAL_NAME": "周敏",
+            "USER_STATUS": "1", "BIZORG_ID": "o22", "BASE_ORG_ID": "o22",
+            "POSITION_CODE": "P2002", "POSITION_NAME": "星河供电公司运行检修部专责",
+            "DUTY": "专责", "EMPLOY_NO": "CQ20002", "EMAIL": "zhoumin@xh.sgcc.local",
             "password": "Cqep.1234",
         },
         # --- 支撑跨部门多主协办、先完免催、单支线退回与 AI 质检边界测试的补充执行角色 ---
@@ -276,7 +285,13 @@ ORGS = _data["orgs"]
 TICKETS = {}
 TOKENS = {}  # token -> {"user": login, "at": ts, "ip": ip}
 
-app = FastAPI()
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    await _startup()
+    yield
+
+
+app = FastAPI(lifespan=_lifespan)
 
 
 def _esc(val) -> str:
@@ -583,7 +598,6 @@ async def _push_sync():
             await asyncio.sleep(3)
 
 
-@app.on_event("startup")
 async def _startup():
     asyncio.create_task(_push_sync())
 
@@ -874,6 +888,351 @@ async def admin_org_delete(bizorg_id: str = Form("")):
             )
             break
     return RedirectResponse("/admin", status_code=303)
+
+
+BIZ_SESSIONS = {}  # sid -> {"user": login_name, "mode": "password"|"sso", "at": ts}
+BIZ_COOKIE_NAME = "biz_demo_session"
+
+
+def _biz_current_session(request: Request) -> tuple[dict | None, str]:
+    sid = request.cookies.get(BIZ_COOKIE_NAME, "")
+    info = BIZ_SESSIONS.get(sid)
+    if not info or time.time() - info.get("at", 0) > 7200:
+        if sid:
+            BIZ_SESSIONS.pop(sid, None)
+        return None, ""
+    u = USERS.get(info.get("user", ""))
+    if not u or _is_inactive(u):
+        BIZ_SESSIONS.pop(sid, None)
+        return None, ""
+    return u, str(info.get("mode") or "password")
+
+
+def _render_biz_login_page(err: str = "") -> str:
+    err_block = f'<div class="err" role="alert">{_esc(err)}</div>' if err else '<div class="err"></div>'
+    return f"""<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8">
+<title>信通设备运行巡检门户 · 业务系统登录</title><style>
+*{{box-sizing:border-box}}
+body{{font:13.5px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+display:flex;justify-content:center;align-items:center;min-height:100vh;margin:0;
+background:#F4F6F8;color:#182220}}
+.card{{background:#FFFFFF;border:1px solid #DDE5E2;border-radius:12px;
+box-shadow:0 2px 10px rgba(17,27,25,.05);padding:32px 36px;width:400px;max-width:calc(100vw - 32px)}}
+.badge{{display:inline-block;padding:2px 8px;border-radius:6px;background:#EEF6F4;color:#006B5B;
+font-size:12px;font-weight:600;margin-bottom:8px}}
+h1{{font-size:18px;font-weight:600;margin:0;color:#111B19}}
+p{{color:#687673;font-size:12.5px;margin:4px 0 18px}}
+label{{display:block;font-size:12.5px;color:#485754;margin:12px 0 5px;font-weight:500}}
+input{{width:100%;height:36px;padding:6px 11px;border:1px solid #CFD9D6;border-radius:7px;font:inherit;font-size:13px;background:#fff;color:#182220}}
+input:focus{{outline:none;border-color:#006B5B;box-shadow:0 0 0 2px rgba(0,107,91,.12)}}
+button{{width:100%;height:36px;margin-top:16px;background:#006B5B;color:#fff;font-weight:500;
+border:0;border-radius:7px;font:inherit;font-size:13.5px;cursor:pointer}}
+.err{{color:#C43228;font-size:12.5px;min-height:18px;margin-top:8px}}
+</style></head><body><main class="card">
+<div class="badge">内网业务系统独立认证</div>
+<h1>信通设备运行巡检门户</h1>
+<p>请输入业务系统专属账号与口令登录查看巡检运行通报</p>
+<form method="post" action="/biz-demo/login">
+<label for="biz-username">登录账号</label>
+<input id="biz-username" name="username" type="text" placeholder="请输入业务系统账号" autocomplete="username" required>
+<label for="biz-password">登录密码</label>
+<input id="biz-password" name="password" type="password" placeholder="请输入业务系统密码" autocomplete="current-password" required>
+{err_block}
+<button type="submit">登录系统</button>
+</form></main></body></html>"""
+
+
+@app.get("/biz-demo/login", response_class=HTMLResponse)
+async def biz_demo_login_get():
+    return _render_biz_login_page()
+
+
+@app.post("/biz-demo/login", response_class=HTMLResponse)
+async def biz_demo_login_post(
+    username: str = Form(""),
+    login_name: str = Form(""),
+    password: str = Form(""),
+):
+    acct = (username or login_name or "").strip()
+    user = USERS.get(acct)
+    if not user or user.get("password") != password:
+        return _render_biz_login_page("账号或密码错误")
+    if _is_inactive(user):
+        return _render_biz_login_page("当前业务账号已停用")
+    sid = secrets.token_hex(16)
+    BIZ_SESSIONS[sid] = {"user": acct, "mode": "password", "at": time.time()}
+    resp = RedirectResponse("/biz-demo/home", status_code=302)
+    resp.set_cookie(BIZ_COOKIE_NAME, sid, httponly=True, samesite="lax", path="/biz-demo")
+    return resp
+
+
+@app.get("/biz-demo/sso")
+async def biz_demo_sso_entry(request: Request):
+    user, mode = _biz_current_session(request)
+    if user and mode == "sso" and request.query_params.get("reauth") != "1":
+        return RedirectResponse("/biz-demo/home", status_code=302)
+    origin = f"{request.url.scheme}://{request.url.netloc}"
+    cb_url = f"{origin}/biz-demo/sso/callback"
+    qs = urllib.parse.urlencode(
+        {
+            "response_type": "code",
+            "client_id": CLIENT_ID,
+            "redirect_uri": cb_url,
+            "state": "biz",
+        }
+    )
+    return RedirectResponse(f"/isc_sso/oauth2.0/authorize?{qs}", status_code=302)
+
+
+@app.get("/biz-demo/sso/callback")
+async def biz_demo_sso_callback(ticket: str = "", code: str = "", state: str = ""):
+    tk = (ticket or code or "").strip()
+    info = TICKETS.pop(tk, None)
+    if not info or time.time() - info.get("at", 0) > 600:
+        return RedirectResponse("/biz-demo/sso?reauth=1", status_code=302)
+    login = info.get("user", "")
+    user = USERS.get(login)
+    if not user or _is_inactive(user):
+        return HTMLResponse("<h3>账号无效或已停用</h3>", status_code=403)
+    sid = secrets.token_hex(16)
+    BIZ_SESSIONS[sid] = {"user": login, "mode": "sso", "at": time.time()}
+    resp = RedirectResponse("/biz-demo/home", status_code=302)
+    resp.set_cookie(BIZ_COOKIE_NAME, sid, httponly=True, samesite="lax", path="/biz-demo")
+    return resp
+
+
+@app.get("/biz-demo/home", response_class=HTMLResponse)
+async def biz_demo_home(request: Request):
+    user, mode = _biz_current_session(request)
+    if not user:
+        return RedirectResponse("/biz-demo/login", status_code=302)
+    heading = (
+        "单点登录成功 · 信通设备运行巡检门户"
+        if mode == "sso"
+        else "独立登录成功 · 信通设备运行巡检门户"
+    )
+    mode_label = "统一认证（ISC_SSO）单点登录" if mode == "sso" else "业务系统独立账号认证"
+    real_name = _esc(user.get("REAL_NAME") or user["LOGIN_NAME"])
+    login_name = _esc(user["LOGIN_NAME"])
+    employ_no = _esc(user.get("EMPLOY_NO") or "未配置")
+    pos_name = _esc(user.get("POSITION_NAME") or "专责")
+    return f"""<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8">
+<title>{heading}</title><style>
+*{{box-sizing:border-box}}
+body{{font:14px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+max-width:920px;margin:28px auto;padding:0 24px 40px;background:#F7F9F8;color:#182220}}
+header{{background:#FFFFFF;border:1px solid #DCE5E2;border-radius:12px;padding:20px 24px;margin-bottom:16px;
+display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}}
+h1{{font-size:19px;font-weight:600;margin:0 0 4px;color:#0E4E44}}
+h2{{font-size:15.5px;font-weight:600;margin:0 0 10px;color:#111B19}}
+.meta{{font-size:13px;color:#52615E}}
+.panel{{background:#FFFFFF;border:1px solid #DCE5E2;border-radius:12px;padding:20px 24px;margin-bottom:16px}}
+ul{{margin:8px 0 0;padding-left:20px}}
+li{{margin-bottom:8px}}
+a.logout{{color:#006B5B;text-decoration:none;font-size:13px;font-weight:500}}
+</style></head><body>
+<header>
+  <div>
+    <h1>{heading}</h1>
+    <div class="meta">当前实名员工：{real_name}（账号：{login_name} · 工号：{employ_no} · 岗位：{pos_name}） · 认证方式：{mode_label}</div>
+  </div>
+  <a class="logout" href="/biz-demo/logout">退出业务门户</a>
+</header>
+<main>
+  <section class="panel" aria-label="迎峰度冬通信光缆巡检运行通报">
+    <h2>迎峰度冬通信光缆巡检运行通报</h2>
+    <p>信通调度中心已完成本期骨干传输网、核心机房电源与应急通信通道例行巡检，整体运行平稳。</p>
+    <ul>
+      <li>【骨干光缆】500kV 渝北—长寿 OPGW 通信光缆双路由纤芯衰耗正常，通道可用率保持 99.98%。</li>
+      <li>【核心机房】凤凰座数据中心 A/B 双路高频开关电源与蓄电池组切换试验合格，室温 22.4℃。</li>
+      <li>【缺陷闭环】本周发现配网汇聚节点光模块轻微告警 2 处，已由通信运维一班现场更换消缺完毕。</li>
+      <li>【值班保障】迎峰度冬二级保电时段实行 7×24 小时双岗联合值守，每日 16:00 前报送日巡检简报。</li>
+    </ul>
+  </section>
+</main></body></html>"""
+
+
+@app.get("/biz-demo/logout")
+async def biz_demo_logout(request: Request):
+    sid = request.cookies.get(BIZ_COOKIE_NAME, "")
+    if sid:
+        BIZ_SESSIONS.pop(sid, None)
+    resp = RedirectResponse("/biz-demo/login", status_code=302)
+    resp.delete_cookie(BIZ_COOKIE_NAME, path="/biz-demo")
+    return resp
+
+
+DEMO_MCP_BEARER_TOKEN = "demo-secret-2026"
+
+DEMO_MCP_TOOLS = [
+    {
+        "name": "query_meeting_rooms",
+        "description": "查询内网办公楼会议室指定日期与时段的空闲预约状态、容纳人数及音视频投屏设备配置。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "date": {"type": "string", "description": "查询日期（YYYY-MM-DD），默认当天"},
+                "time_slot": {"type": "string", "description": "期望时段（如 上午 / 下午 / 14:00-16:00），默认全天"},
+                "min_capacity": {"type": "integer", "description": "最少参会人数（可选）"},
+            },
+        },
+    },
+    {
+        "name": "query_duty_schedule",
+        "description": "查询各部门及业务中心当日或指定日期的值班排班表（带班负责人、主值/副值专责与值班内线）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "date": {"type": "string", "description": "查询日期（YYYY-MM-DD），默认当天"},
+                "dept": {"type": "string", "description": "部门或中心名称（如 调控中心 / 数字平台架构中心 / 安全监察部）"},
+            },
+        },
+    },
+]
+
+
+def _tool_demo_meeting_rooms(args: dict) -> str:
+    q_date = str(args.get("date") or time.strftime("%Y-%m-%d")).strip()[:10]
+    slot = str(args.get("time_slot") or "全天").strip()[:40]
+    min_cap = int(args.get("min_capacity") or 0)
+    rooms = [
+        {
+            "room": "综合楼 302 第一会议室",
+            "capacity": 24,
+            "equipment": "双屏无线投屏、高清视频终端",
+            "status": "空闲可约",
+            "available_slots": ["09:00-12:00", "14:00-18:00"],
+        },
+        {
+            "room": "综合楼 508 专题研讨室",
+            "capacity": 12,
+            "equipment": "电子白板、无线投屏",
+            "status": "下午空闲",
+            "available_slots": ["14:00-17:30"],
+        },
+        {
+            "room": "通信楼 201 应急会商室",
+            "capacity": 36,
+            "equipment": "多路视频会商系统、录音归档",
+            "status": "空闲可约",
+            "available_slots": ["08:30-12:00", "14:00-18:00"],
+        },
+    ]
+    if min_cap > 0:
+        rooms = [r for r in rooms if r["capacity"] >= min_cap]
+    return json.dumps(
+        {
+            "date": q_date,
+            "requested_slot": slot,
+            "available_count": len(rooms),
+            "rooms": rooms,
+        },
+        ensure_ascii=False,
+        indent=2,
+    )
+
+
+def _tool_demo_duty_schedule(args: dict) -> str:
+    q_date = str(args.get("date") or time.strftime("%Y-%m-%d")).strip()[:10]
+    dept_kw = str(args.get("dept") or "").strip()
+    schedules = [
+        {
+            "dept": "调控中心",
+            "leader": "陈值长",
+            "primary_duty": "周工",
+            "backup_duty": "林工",
+            "ext_phone": "8201",
+            "shift": "24小时双岗值守",
+        },
+        {
+            "dept": "数字平台架构中心",
+            "leader": "沈主任",
+            "primary_duty": "邓工",
+            "backup_duty": "王工",
+            "ext_phone": "8308",
+            "shift": "08:30-20:30 平台巡检",
+        },
+        {
+            "dept": "安全监察部",
+            "leader": "陈主任",
+            "primary_duty": "王专责",
+            "backup_duty": "张专责",
+            "ext_phone": "8110",
+            "shift": "全天应急联络",
+        },
+    ]
+    if dept_kw:
+        matched = [s for s in schedules if dept_kw in s["dept"]]
+        if matched:
+            schedules = matched
+    return json.dumps({"date": q_date, "schedules": schedules}, ensure_ascii=False, indent=2)
+
+
+@app.post("/mcp-demo")
+async def mock_demo_connector_mcp(request: Request):
+    """联调模拟容器提供的标准 Streamable-HTTP 扩展工具连接器演示端点（正式投产切真 ISC 时天然不带入生产）。"""
+    expected = (os.environ.get("DSH_DEMO_MCP_TOKEN") or DEMO_MCP_BEARER_TOKEN).strip()
+    auth = request.headers.get("authorization", "").strip()
+    if not auth.lower().startswith("bearer "):
+        return JSONResponse(
+            {"error": f"缺少鉴权请求头，请填写 Authorization: Bearer {DEMO_MCP_BEARER_TOKEN}"},
+            status_code=401,
+        )
+    parts = auth.split(None, 1)
+    provided = parts[1].strip() if len(parts) == 2 else ""
+    if not provided or not secrets.compare_digest(provided, expected):
+        return JSONResponse({"error": "连接器鉴权口令不正确，请核对 Bearer 令牌"}, status_code=401)
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "invalid JSON body"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "invalid JSON body"}, status_code=400)
+
+    method = str(body.get("method") or "")
+    mid = body.get("id")
+    if method == "initialize":
+        proto = (body.get("params") or {}).get("protocolVersion") if isinstance(body.get("params"), dict) else None
+        return {
+            "jsonrpc": "2.0",
+            "id": mid,
+            "result": {
+                "protocolVersion": proto or "2024-11-05",
+                "capabilities": {"tools": {"listChanged": False}},
+                "serverInfo": {"name": "mcp-intranet-demo", "version": "2.1.0"},
+            },
+        }
+    if method == "ping":
+        return {"jsonrpc": "2.0", "id": mid, "result": {}}
+    if method.startswith("notifications/"):
+        return Response(status_code=202)
+    if method == "tools/list":
+        return {"jsonrpc": "2.0", "id": mid, "result": {"tools": DEMO_MCP_TOOLS}}
+    if method == "tools/call":
+        params = body.get("params") if isinstance(body.get("params"), dict) else {}
+        tname = str(params.get("name") or "")
+        targs = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+        handlers = {
+            "query_meeting_rooms": _tool_demo_meeting_rooms,
+            "query_duty_schedule": _tool_demo_duty_schedule,
+        }
+        fn = handlers.get(tname)
+        if not fn:
+            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"unknown tool: {tname}"}}
+        try:
+            out_text = fn(targs)
+        except Exception as exc:
+            return {
+                "jsonrpc": "2.0",
+                "id": mid,
+                "result": {"content": [{"type": "text", "text": f"工具执行失败：{exc}"}], "isError": True},
+            }
+        return {
+            "jsonrpc": "2.0",
+            "id": mid,
+            "result": {"content": [{"type": "text", "text": out_text}], "isError": False},
+        }
+    return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}}
 
 
 @app.get("/")
