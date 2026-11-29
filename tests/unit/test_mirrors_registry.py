@@ -902,3 +902,150 @@ def test_guardian_pypi_build_injection_hub_extra_routes_and_cli_importer(tmp_pat
     upload_req = next(r for r in captured_cli_reqs if r.full_url.endswith("/api/admin/pypi/packages"))
     assert upload_req.get_header("Origin") == "https://dsh.intranet.local"
     assert w_fn.encode("utf-8") in upload_req.data
+
+
+def test_market_plugin_cold_restart_zero_verdaccio_repull(tmp_path):
+    """验证用户容器销毁冷重启后，已落入持久卷的静态插件、动态客户端缓存与目录技能均零请求 verdaccio。"""
+    import os
+    import subprocess
+
+    repo_root = Path(__file__).resolve().parents[2]
+    host_js = repo_root / "deploy/instance/plugins/dsh-web-market/host.js"
+    hot_mgr = repo_root / "deploy/instance/plugins/dsh-web-market/src/apps/hotAppsManager.jsx"
+    bus_js = repo_root / "deploy/instance/plugins/dsh-web-market/src/runtimeBus.js"
+
+    hot_src = hot_mgr.read_text(encoding="utf-8")
+    bus_src = bus_js.read_text(encoding="utf-8")
+    assert "profilePluginVersions" in hot_src
+    assert "staticBootVersion" in hot_src
+    assert "matchesPkgOrPrefix" in hot_src
+    assert "isAuthorizedStaticSlot" in hot_src
+    assert "profilePluginVersions" in bus_src
+
+    uikit_utils = (repo_root / "deploy/instance/ui-kit/src/utils.js").read_text(encoding="utf-8")
+    uikit_tokens = (repo_root / "deploy/instance/ui-kit/src/tokens.css").read_text(encoding="utf-8")
+    assert "QINGHENG_STYLE_VERSION" in uikit_utils
+    assert "el.dataset.qVer" in uikit_utils
+    assert '[data-ds-theme-source="dark"]' in uikit_tokens
+
+    dsh_home = tmp_path / ".dsh"
+    profile_web = dsh_home / "profiles" / "web"
+    sup_nm = profile_web / "node_modules" / "dsh-web-supervision"
+    (sup_nm / "lib").mkdir(parents=True)
+    (profile_web / "package.json").write_text(
+        json.dumps(
+            {
+                "name": "dsh-profile-web",
+                "dependencies": {
+                    "dsh-web-market": "file:/opt/dsh-plugins/dsh-web-market/",
+                    "dsh-web-supervision": "1.0.4",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    (sup_nm / "package.json").write_text(
+        json.dumps({"name": "dsh-web-supervision", "version": "1.0.4", "exports": {"./client": "./lib/client.js"}}),
+        encoding="utf-8",
+    )
+    (sup_nm / "lib" / "client.js").write_text("window.__ModuleLoader__.load({factory:()=>({apply(){}})});", encoding="utf-8")
+
+    # 预置目录 .tgz 技能于持久卷 ~/.dsh/skills/demo-skill
+    sk_dir = dsh_home / "skills" / "demo-skill"
+    sk_dir.mkdir(parents=True)
+    (sk_dir / "package.json").write_text(json.dumps({"name": "demo-skill", "version": "2.1.0"}), encoding="utf-8")
+    (sk_dir / "SKILL.md").write_text("---\nname: demo-skill\ndescription: demo\n---\nbody\n", encoding="utf-8")
+
+    # 预置动态热挂载应用落盘缓存 ~/.dsh/.cache/app-clients/
+    cache_dir = dsh_home / ".cache" / "app-clients"
+    cache_dir.mkdir(parents=True)
+    (cache_dir / "dsh-web-equip-ledger@1.0.0.json").write_text(
+        json.dumps(
+            {
+                "version": "1.0.0",
+                "code": "/* cached equip client */",
+                "manifest": {"name": "dsh-web-equip-ledger", "version": "1.0.0"},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    node_probe = f"""
+import {{ pathToFileURL }} from 'node:url';
+
+const verdaccioHits = [];
+const origFetch = globalThis.fetch;
+globalThis.fetch = async (url, init) => {{
+  const u = String(url);
+  if (u.includes('verdaccio-forbidden')) {{
+    verdaccioHits.push(u);
+    throw new Error('Unexpected verdaccio request: ' + u);
+  }}
+  if (u.endsWith('/api/instance/market')) {{
+    return new Response(JSON.stringify({{
+      items: [
+        {{ item: 'dsh-web-supervision', kind: 'plugin', category: 'app', title: '督办', version: '1.0.4', spec: {{ registry: 'http://verdaccio-forbidden:4873', version: '1.0.4' }} }},
+        {{ item: 'dsh-web-equip-ledger', kind: 'plugin', category: 'app', title: '台账', version: '1.0.0', spec: {{ registry: 'http://verdaccio-forbidden:4873', version: '1.0.0' }} }},
+        {{ item: 'demo-skill', kind: 'skill', category: 'skill', title: '示例技能', spec: {{ registry: 'http://verdaccio-forbidden:4873', version: '2.1.0' }} }},
+      ]
+    }}), {{ status: 200, headers: {{ 'content-type': 'application/json' }} }});
+  }}
+  if (u.endsWith('/api/workshop/items')) {{
+    return new Response(JSON.stringify({{ items: [] }}), {{ status: 200, headers: {{ 'content-type': 'application/json' }} }});
+  }}
+  return origFetch(url, init);
+}};
+
+const routes = new Map();
+const ctx = {{
+  logger: {{ warn() {{}}, info() {{}} }},
+  mcpManager: {{ register: () => () => {{}} }},
+  pluginManager: {{}},
+  effect: (fn) => {{ fn(); }},
+  connection: {{
+    fetch: {{
+      register: (spec) => {{ routes.set(spec.path, spec.fetch); return () => {{}}; }},
+    }},
+  }},
+}};
+
+const mod = await import(pathToFileURL({json.dumps(str(host_js))}).href);
+await mod.apply(ctx);
+await new Promise((r) => setTimeout(r, 30));
+
+const catRes = await routes.get('/api/dsh-web-market/catalog')(new Request('http://127.0.0.1/api/dsh-web-market/catalog'));
+const catJson = await catRes.json();
+const supClientRes = await routes.get('/api/dsh-web-market/app-client')(new Request('http://127.0.0.1/api/dsh-web-market/app-client?item=dsh-web-supervision'));
+const supClientJson = await supClientRes.json();
+const eqClientRes = await routes.get('/api/dsh-web-market/app-client')(new Request('http://127.0.0.1/api/dsh-web-market/app-client?item=dsh-web-equip-ledger'));
+const eqClientJson = await eqClientRes.json();
+
+console.log(JSON.stringify({{
+  verdaccioHits,
+  profilePluginVersions: catJson.profilePluginVersions,
+  supStaticVer: catJson.apps.find((a) => a.item === 'dsh-web-supervision')?.staticBootVersion,
+  eqStaticVer: catJson.apps.find((a) => a.item === 'dsh-web-equip-ledger')?.staticBootVersion,
+  supOk: supClientJson.ok,
+  eqCode: eqClientJson.code,
+  skillsCount: catJson.skills.length,
+}}));
+"""
+    env = os.environ.copy()
+    env.update(
+        {
+            "DSH_HOME": str(dsh_home),
+            "DSH_PLATFORM_URL": "http://platform-mock:8000",
+            "DSH_NPM_REGISTRY": "http://verdaccio-forbidden:4873",
+            "JUPYTERHUB_API_TOKEN": "unit-test-token",
+        }
+    )
+    proc = subprocess.run(["node", "--input-type=module", "-e", node_probe], env=env, capture_output=True, text=True, check=True)
+    out = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert out["verdaccioHits"] == []
+    assert out["profilePluginVersions"] == {"dsh-web-supervision": "1.0.4"}
+    assert out["supStaticVer"] == "1.0.4"
+    assert out["eqStaticVer"] == ""
+    assert out["supOk"] is True
+    assert out["eqCode"] == "/* cached equip client */"
+    assert out["skillsCount"] == 1
+

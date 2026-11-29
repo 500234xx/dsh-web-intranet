@@ -163,6 +163,10 @@ body.dark,
 [data-color-scheme="dark"] body,
 [data-color-mode="dark"],
 [data-color-mode="dark"] body,
+[data-ds-theme-source="dark"],
+[data-ds-theme-source="dark"] body,
+[data-ds-dark-theme],
+[data-ds-dark-theme] body,
 :root[data-q-theme="dark"],
 :root[data-q-theme="dark"] body {
   --q-bg: var(--dsw-alias-bg-base, #111515);

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { QINGHENG_CSS } from './generatedStyles.js';
 
 const STYLE_EL_ID = 'qingheng-ds-styles';
+const QINGHENG_STYLE_VERSION = '2';
 let hostThemeObserverInstalled = false;
 
 function parseBgLuminance(rawBg) {
@@ -72,8 +73,15 @@ export function ensureQinghengStyles() {
   if (!el) {
     el = document.createElement('style');
     el.id = STYLE_EL_ID;
+    el.dataset.qVer = QINGHENG_STYLE_VERSION;
     el.textContent = QINGHENG_CSS;
     document.head.appendChild(el);
+  } else if (
+    Number(el.dataset.qVer || 0) < Number(QINGHENG_STYLE_VERSION) ||
+    !el.textContent.includes('data-q-theme')
+  ) {
+    el.dataset.qVer = QINGHENG_STYLE_VERSION;
+    el.textContent = QINGHENG_CSS;
   }
   installGlobalThemeSync();
 }
@@ -87,8 +95,10 @@ export function detectHostTheme() {
 
   for (const el of [html, body, appRoot]) {
     if (!el) continue;
+    if (el.hasAttribute?.('data-ds-dark-theme')) return 'dark';
     const attr = (
       el.getAttribute('data-theme') ||
+      el.getAttribute('data-ds-theme-source') ||
       el.getAttribute('data-color-scheme') ||
       el.getAttribute('data-color-mode') ||
       ''

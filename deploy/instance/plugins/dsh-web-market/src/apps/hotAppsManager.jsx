@@ -18,6 +18,28 @@ const BUILTIN_PANEL_IDS = new Set([
   'dsh-web-sample',
 ]);
 
+function matchesPkgOrPrefix(slotId, pkgId) {
+  if (!slotId || !pkgId) return false;
+  return slotId === pkgId || slotId.startsWith(`${pkgId}/`) || slotId.startsWith(`${pkgId}:`);
+}
+
+function isBuiltinPanelId(slotId) {
+  if (!slotId) return false;
+  for (const b of BUILTIN_PANEL_IDS) {
+    if (matchesPkgOrPrefix(slotId, b)) return true;
+  }
+  return false;
+}
+
+function isAuthorizedStaticSlot(slotId, desiredMap) {
+  if (!slotId || !desiredMap) return false;
+  if (desiredMap.has(slotId)) return true;
+  for (const pkgKey of desiredMap.keys()) {
+    if (matchesPkgOrPrefix(slotId, pkgKey)) return true;
+  }
+  return false;
+}
+
 function normalizeAppRecord(raw) {
   if (!raw || typeof raw !== 'object' || !raw.item) return null;
   const spec = raw.spec && typeof raw.spec === 'object' ? raw.spec : {};
@@ -38,6 +60,7 @@ function normalizeAppRecord(raw) {
     title: String(raw.title || spec.title || raw.item),
     description: String(raw.description || ''),
     version: String(raw.version || spec.version || ''),
+    staticBootVersion: String(raw.staticBootVersion || ''),
     managedService: String(managedService),
     managedGatewayPrefix: String(managedGatewayPrefix),
   };
@@ -274,10 +297,15 @@ function closePanelIfActive(ctx, panelIds) {
   }
 }
 
-function syncSidebarDataPanelAttributes(ctx, revokedStaticIds) {
+function syncSidebarDataPanelAttributes(ctx, revokedStaticIds, knownStaticTitles) {
   if (typeof document === 'undefined') return;
   const entries = readSlotPanelEntries(ctx);
   const labelToId = new Map();
+  if (knownStaticTitles) {
+    for (const [sid, title] of knownStaticTitles.entries()) {
+      if (sid && title) labelToId.set(title, sid);
+    }
+  }
   for (const ent of entries) {
     const opts = (ent && ent.options) || {};
     const pid = opts.id ? String(opts.id) : '';
@@ -335,18 +363,37 @@ export function installHotAppsManager(ctx) {
 
   const mountedDynamic = new Map(); // item -> { panelIds: Set<string>, dispose: () => void, version: string }
   const revokedStaticIds = new Set();
+  const knownStaticTitles = new Map(); // item -> title
   let syncing = false;
   let queued = false;
 
-  const getStaticBootAppIds = () => {
+  const getStaticBootAppIds = (desiredMap) => {
     const dynamicPanelIds = new Set();
     for (const rec of mountedDynamic.values()) {
       for (const pid of rec.panelIds) dynamicPanelIds.add(pid);
     }
     const staticIds = new Set();
+    const profileMap =
+      runtimeBus.profilePluginVersions && typeof runtimeBus.profilePluginVersions === 'object'
+        ? runtimeBus.profilePluginVersions
+        : {};
+    for (const pid of Object.keys(profileMap)) {
+      if (!pid || isBuiltinPanelId(pid) || dynamicPanelIds.has(pid)) continue;
+      staticIds.add(pid);
+    }
+    if (desiredMap) {
+      for (const [item, appMeta] of desiredMap.entries()) {
+        if (appMeta.staticBootVersion && !isBuiltinPanelId(item) && !dynamicPanelIds.has(item)) {
+          staticIds.add(item);
+        }
+        if (staticIds.has(item) && appMeta.title) {
+          knownStaticTitles.set(item, appMeta.title);
+        }
+      }
+    }
     for (const ent of readSlotPanelEntries(ctx)) {
       const pid = ent && ent.options && ent.options.id ? String(ent.options.id) : '';
-      if (!pid || BUILTIN_PANEL_IDS.has(pid) || dynamicPanelIds.has(pid)) continue;
+      if (!pid || isBuiltinPanelId(pid) || dynamicPanelIds.has(pid)) continue;
       staticIds.add(pid);
     }
     return staticIds;
@@ -373,17 +420,17 @@ export function installHotAppsManager(ctx) {
     }
 
     // 2. 处理容器启动时静态预装但运行期被管理员下架/撤权（或重新授权）的应用
-    const staticIds = getStaticBootAppIds();
+    const staticIds = getStaticBootAppIds(desiredMap);
     revokedStaticIds.clear();
     for (const sid of staticIds) {
-      if (!desiredMap.has(sid)) {
+      if (!isAuthorizedStaticSlot(sid, desiredMap)) {
         revokedStaticIds.add(sid);
       }
     }
     if (revokedStaticIds.size > 0) {
       closePanelIfActive(ctx, revokedStaticIds);
     }
-    syncSidebarDataPanelAttributes(ctx, revokedStaticIds);
+    syncSidebarDataPanelAttributes(ctx, revokedStaticIds, knownStaticTitles);
 
     // 3. 免重启热挂载新上架授权的全栈应用（拉取并执行其原生 lib/client.js）
     for (const [item, appMeta] of desiredMap.entries()) {
@@ -411,7 +458,7 @@ export function installHotAppsManager(ctx) {
       }
     }
 
-    syncSidebarDataPanelAttributes(ctx, revokedStaticIds);
+    syncSidebarDataPanelAttributes(ctx, revokedStaticIds, knownStaticTitles);
   };
 
   const pollCatalogApps = async () => {
@@ -424,6 +471,9 @@ export function installHotAppsManager(ctx) {
       const r = await fetch('api/dsh-web-market/catalog', { credentials: 'same-origin' });
       if (r.ok) {
         const data = await r.json();
+        if (data && data.profilePluginVersions && typeof data.profilePluginVersions === 'object') {
+          runtimeBus.profilePluginVersions = data.profilePluginVersions;
+        }
         const appsList = Array.isArray(data && data.apps)
           ? data.apps
           : Array.isArray(data && data.items)
@@ -437,6 +487,13 @@ export function installHotAppsManager(ctx) {
         const fb = await fetch('api/dsh-web-market/runtime-state', { credentials: 'same-origin' });
         if (fb.ok) {
           const fbData = await fb.json();
+          if (
+            fbData &&
+            fbData.profilePluginVersions &&
+            typeof fbData.profilePluginVersions === 'object'
+          ) {
+            runtimeBus.profilePluginVersions = fbData.profilePluginVersions;
+          }
           if (Array.isArray(fbData && fbData.apps)) {
             runtimeBus.apps = fbData.apps;
             await reconcileAuthorizedApps(fbData.apps);
@@ -469,7 +526,9 @@ export function installHotAppsManager(ctx) {
       }
     });
     const offSlots = ctx.slots.subscribe('sidebar.panellist', () => {
-      requestAnimationFrame(() => syncSidebarDataPanelAttributes(ctx, revokedStaticIds));
+      requestAnimationFrame(() =>
+        syncSidebarDataPanelAttributes(ctx, revokedStaticIds, knownStaticTitles),
+      );
     });
 
     window.addEventListener('focus', onFocus);

@@ -1,5 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { Avatar, Icon, Skeleton, greetingNow, platformFetch, useDelayedLoading } from '@dsh-web/ui';
+import {
+  Avatar,
+  Icon,
+  Skeleton,
+  greetingNow,
+  platformFetch,
+  useDelayedLoading,
+  useHostTheme,
+} from '@dsh-web/ui';
 import { DEFAULT_PRESETS, PBASE, resolveEmployeeChar } from '../defaults.js';
 import { useRuntimeRoster } from '../runtimeBus.js';
 import { ensureBlankSessionWithPreset } from '../session/startPresetSession.js';
@@ -96,6 +104,7 @@ function resolveHeroSessionTarget(sessions, sessionId) {
 
 export function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
   const { presets, loading } = useRuntimeRoster();
+  const hostTheme = useHostTheme();
   const showSkel = useDelayedLoading(loading, 300);
   const displayName = useDisplayName();
   const [heroTarget, setHeroTarget] = useState(() => resolveHeroSessionTarget(sessions, sessionId));
@@ -140,7 +149,7 @@ export function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
   const visiblePresets = presets.slice(0, 9);
 
   return (
-    <div className="q-hero-wrap" data-testid="digital-employee-hero-cards">
+    <div className="q-hero-wrap" data-theme={hostTheme} data-testid="digital-employee-hero-cards">
       <div className="q-hero-greeting" data-testid="hero-greeting">
         {greetingText}
       </div>

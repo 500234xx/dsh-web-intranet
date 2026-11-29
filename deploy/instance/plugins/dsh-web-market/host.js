@@ -480,10 +480,47 @@ async function probeRemoteConnector({ url, headers, workshopId }) {
   })
 }
 
+function resolveClientBundleFromDir(pkgRoot) {
+  if (!existsSync(pkgRoot)) return null
+  let manifest = {}
+  const pkgJsonPath = join(pkgRoot, 'package.json')
+  if (existsSync(pkgJsonPath)) {
+    try {
+      manifest = JSON.parse(readFileSync(pkgJsonPath, 'utf8'))
+    } catch {}
+  }
+  const expClient = manifest && manifest.exports && manifest.exports['./client']
+  const rawRel =
+    (typeof expClient === 'string' ? expClient : expClient && expClient.default) ||
+    './lib/client.js'
+  const cleanRel = String(rawRel).replace(/^\.\//, '').replace(/^\/+/, '')
+  if (!cleanRel || cleanRel.split('/').includes('..')) {
+    return { error: '应用客户端入口声明非法', status: 400 }
+  }
+  const clientPath = join(pkgRoot, cleanRel)
+  if (!clientPath.startsWith(pkgRoot) || !existsSync(clientPath)) {
+    return { error: '该应用包不含前端客户端模块（package/lib/client.js）', status: 404 }
+  }
+  return { code: readFileSync(clientPath, 'utf8'), manifest }
+}
+
 function installCatalogSkill(ctx, item, spec) {
   const registry = String((spec && spec.registry) || '').replace(/\/$/, '')
   const version = spec && spec.version
   if (registry && version) {
+    const dest = skillDir(item)
+    const installedPkgPath = join(dest, 'package.json')
+    if (existsSync(join(dest, 'SKILL.md')) && existsSync(installedPkgPath)) {
+      try {
+        const installedPkg = JSON.parse(readFileSync(installedPkgPath, 'utf8'))
+        if (
+          installedPkg &&
+          String(installedPkg.version || '').trim() === String(version).trim()
+        ) {
+          return true
+        }
+      } catch {}
+    }
     const meta = spawnSync(
       'npm',
       ['view', `${item}@${version}`, 'dist.tarball', '--registry', registry],
@@ -498,7 +535,6 @@ function installCatalogSkill(ctx, item, spec) {
         if (got.status === 0) {
           const un = spawnSync('tar', ['-xzf', tgz, '-C', dir], { timeout: 30_000 })
           if (un.status === 0) {
-            const dest = skillDir(item)
             mkdirSync(SKILLS_DIR, { recursive: true })
             rmSync(dest, { recursive: true, force: true })
             spawnSync('cp', ['-Rf', join(dir, 'package'), dest])
@@ -567,10 +603,45 @@ function profileDeps() {
   }
 }
 
-const SAFE_PKG_RE = /^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/i
-const appClientBundleCache = new Map() // key: `${pkg}@${version}:${shasum}` -> { code, manifest }
+function profilePluginVersions() {
+  const deps = profileDeps()
+  const out = {}
+  for (const [k, rawV] of Object.entries(deps)) {
+    const vStr = String(rawV || '').trim()
+    if (!vStr || vStr.startsWith('file:')) continue
+    let resolved = vStr.replace(/^[\^~]/, '')
+    try {
+      const nmPkgJson = join(
+        DSH_HOME,
+        'profiles',
+        'web',
+        'node_modules',
+        ...k.split('/'),
+        'package.json',
+      )
+      if (existsSync(nmPkgJson)) {
+        const parsed = JSON.parse(readFileSync(nmPkgJson, 'utf8'))
+        if (parsed && parsed.version) resolved = String(parsed.version).trim()
+      }
+    } catch {}
+    out[k] = resolved
+  }
+  return out
+}
 
-function normalizeAppEntry(row) {
+const SAFE_PKG_RE = /^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/i
+const APP_CLIENT_CACHE_DIR = join(DSH_HOME, '.cache', 'app-clients')
+const appClientBundleCache = new Map() // key: `${pkg}@${version}` -> { code, manifest }
+
+function cacheBundleInMemory(cacheKey, cached) {
+  if (appClientBundleCache.size > 32 && !appClientBundleCache.has(cacheKey)) {
+    const oldest = appClientBundleCache.keys().next().value
+    if (oldest) appClientBundleCache.delete(oldest)
+  }
+  appClientBundleCache.set(cacheKey, cached)
+}
+
+function normalizeAppEntry(row, staticVersions = {}) {
   const spec = typeof row.spec === 'string' ? JSON.parse(row.spec || '{}') : row.spec || {}
   const version = String(row.version || spec.version || '1.0.0')
   const managedService = String(
@@ -581,6 +652,7 @@ function normalizeAppEntry(row) {
       spec.managedGatewayPrefix ||
       (managedService ? `/services/platform/apps/${managedService}` : ''),
   ).trim()
+  const staticBootVersion = String(staticVersions[row.item] || '')
   return {
     item: row.item,
     category: 'app',
@@ -588,6 +660,7 @@ function normalizeAppEntry(row) {
     title: row.title || (spec.market && spec.market.title) || row.item,
     description: row.description || (spec.market && spec.market.description) || '',
     version,
+    staticBootVersion,
     managedService,
     managedGatewayPrefix,
     spec: {
@@ -610,13 +683,51 @@ function encodeNpmPackagePath(pkg) {
 async function fetchAppClientFromRegistry(appMeta) {
   const pkg = appMeta.item
   const version = appMeta.version || '1.0.0'
+  const exactKey = `${pkg}@${version}`
+
+  // 1. 进程内存缓存直接命中（零网络请求）
+  if (appClientBundleCache.has(exactKey)) {
+    return { ok: true, ...appClientBundleCache.get(exactKey) }
+  }
+
+  // 2. 持久卷已安装的 web profile node_modules 直接命中（零网络请求）
+  const profilePkgRoot = join(DSH_HOME, 'profiles', 'web', 'node_modules', ...pkg.split('/'))
+  const localProfileBundle = resolveClientBundleFromDir(profilePkgRoot)
+  if (
+    localProfileBundle &&
+    !localProfileBundle.error &&
+    localProfileBundle.manifest &&
+    String(localProfileBundle.manifest.version || '').trim() === String(version).trim()
+  ) {
+    cacheBundleInMemory(exactKey, localProfileBundle)
+    return { ok: true, ...localProfileBundle }
+  }
+
+  // 3. 持久卷动态客户端落盘缓存命中（跨容器销毁冷重启同样零网络请求）
+  const safeDiskKey = exactKey.replace(/[^a-zA-Z0-9._@-]/g, '_')
+  const diskCacheFile = join(APP_CLIENT_CACHE_DIR, `${safeDiskKey}.json`)
+  if (existsSync(diskCacheFile)) {
+    try {
+      const diskCached = JSON.parse(readFileSync(diskCacheFile, 'utf8'))
+      if (
+        diskCached &&
+        diskCached.version === version &&
+        typeof diskCached.code === 'string' &&
+        diskCached.code.trim()
+      ) {
+        const cached = { code: diskCached.code, manifest: diskCached.manifest || {} }
+        cacheBundleInMemory(exactKey, cached)
+        return { ok: true, ...cached }
+      }
+    } catch {}
+  }
+
   const registry = String(
     (appMeta.spec && appMeta.spec.registry) || process.env.DSH_NPM_REGISTRY || 'http://verdaccio:4873',
   ).replace(/\/$/, '')
   const quotedPkg = encodeNpmPackagePath(pkg)
 
   let tarballUrl = ''
-  let shasum = ''
   try {
     const metaResp = await fetch(`${registry}/${quotedPkg}`, {
       signal: AbortSignal.timeout(10_000),
@@ -628,7 +739,6 @@ async function fetchAppClientFromRegistry(appMeta) {
       const verObj = versions[version] || (latestTag ? versions[latestTag] : null)
       if (verObj && verObj.dist) {
         tarballUrl = String(verObj.dist.tarball || '').trim()
-        shasum = String(verObj.dist.shasum || verObj.dist.integrity || '').trim()
       }
     }
   } catch {}
@@ -644,11 +754,6 @@ async function fetchAppClientFromRegistry(appMeta) {
   } else {
     const unscoped = pkg.split('/').pop()
     tarballUrl = `${registry}/${quotedPkg}/-/${unscoped}-${version}.tgz`
-  }
-
-  const cacheKey = `${pkg}@${version}:${shasum || tarballUrl}`
-  if (appClientBundleCache.has(cacheKey)) {
-    return { ok: true, ...appClientBundleCache.get(cacheKey) }
   }
 
   let tgzBytes
@@ -670,33 +775,24 @@ async function fetchAppClientFromRegistry(appMeta) {
     if (un.status !== 0) {
       return { ok: false, status: 502, error: '解包应用制品失败' }
     }
-    const pkgRoot = join(dir, 'package')
-    let manifest = {}
-    const pkgJsonPath = join(pkgRoot, 'package.json')
-    if (existsSync(pkgJsonPath)) {
-      try {
-        manifest = JSON.parse(readFileSync(pkgJsonPath, 'utf8'))
-      } catch {}
+    const resolved = resolveClientBundleFromDir(join(dir, 'package'))
+    if (!resolved || resolved.error) {
+      return {
+        ok: false,
+        status: (resolved && resolved.status) || 404,
+        error: (resolved && resolved.error) || '该应用包不含前端客户端模块（package/lib/client.js）',
+      }
     }
-    const expClient = manifest && manifest.exports && manifest.exports['./client']
-    const rawRel =
-      (typeof expClient === 'string' ? expClient : expClient && expClient.default) ||
-      './lib/client.js'
-    const cleanRel = String(rawRel).replace(/^\.\//, '').replace(/^\/+/, '')
-    if (!cleanRel || cleanRel.split('/').includes('..')) {
-      return { ok: false, status: 400, error: '应用客户端入口声明非法' }
-    }
-    const clientPath = join(pkgRoot, cleanRel)
-    if (!clientPath.startsWith(pkgRoot) || !existsSync(clientPath)) {
-      return { ok: false, status: 404, error: '该应用包不含前端客户端模块（package/lib/client.js）' }
-    }
-    const code = readFileSync(clientPath, 'utf8')
-    const cached = { code, manifest }
-    if (appClientBundleCache.size > 32) {
-      const oldest = appClientBundleCache.keys().next().value
-      if (oldest) appClientBundleCache.delete(oldest)
-    }
-    appClientBundleCache.set(cacheKey, cached)
+    const cached = { code: resolved.code, manifest: resolved.manifest }
+    cacheBundleInMemory(exactKey, cached)
+    try {
+      mkdirSync(APP_CLIENT_CACHE_DIR, { recursive: true })
+      writeFileSync(
+        diskCacheFile,
+        JSON.stringify({ version, code: cached.code, manifest: cached.manifest }),
+        'utf8',
+      )
+    } catch {}
     return { ok: true, ...cached }
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -704,6 +800,7 @@ async function fetchAppClientFromRegistry(appMeta) {
 }
 
 export async function apply(ctx) {
+  const bootProfilePluginVersions = profilePluginVersions()
   const booted = new Set()
   const mcpHandles = new Map() // name -> { dispose, sig }
   const presetManager = new PresetHotManager(ctx, DSH_HOME)
@@ -922,12 +1019,14 @@ export async function apply(ctx) {
 
     availableApps = marketItems
       .filter((r) => r && (r.category === 'app' || r.kind === 'plugin'))
-      .map(normalizeAppEntry)
+      .map((r) => normalizeAppEntry(r, bootProfilePluginVersions))
 
     await presetManager.sync(desiredPresets)
     syncBrowserMcp()
     return {
       roster: presetManager.getRoster(),
+      profilePlugins: Object.keys(bootProfilePluginVersions),
+      profilePluginVersions: bootProfilePluginVersions,
       skills: availableSkills,
       mcps: availableMcps,
       apps: availableApps,
@@ -1043,9 +1142,8 @@ export async function apply(ctx) {
         fetch: async () =>
           jsonResp({
             booted: [...booted],
-            profilePlugins: Object.keys(profileDeps()).filter(
-              (k) => !String(profileDeps()[k]).startsWith('file:'),
-            ),
+            profilePlugins: Object.keys(bootProfilePluginVersions),
+            profilePluginVersions: bootProfilePluginVersions,
             presets: presetManager.getRoster(),
             skills: availableSkills,
             mcps: availableMcps,
@@ -1065,14 +1163,13 @@ export async function apply(ctx) {
           const marketItems = await fetchInstanceFulfillment()
           const liveApps = marketItems
             .filter((r) => r && (r.category === 'app' || r.kind === 'plugin'))
-            .map(normalizeAppEntry)
+            .map((r) => normalizeAppEntry(r, bootProfilePluginVersions))
           availableApps = liveApps
           return jsonResp({
             ok: true,
             apps: liveApps,
-            profilePlugins: Object.keys(profileDeps()).filter(
-              (k) => !String(profileDeps()[k]).startsWith('file:'),
-            ),
+            profilePlugins: Object.keys(bootProfilePluginVersions),
+            profilePluginVersions: bootProfilePluginVersions,
             presets: presetManager.getRoster(),
             skills: availableSkills,
             mcps: availableMcps,
@@ -1101,7 +1198,7 @@ export async function apply(ctx) {
           if (!found) {
             return jsonResp({ ok: false, error: '当前账号未获该应用授权或应用已下架' }, 403)
           }
-          const appMeta = normalizeAppEntry(found)
+          const appMeta = normalizeAppEntry(found, bootProfilePluginVersions)
           const loaded = await fetchAppClientFromRegistry(appMeta)
           if (!loaded.ok) {
             return jsonResp({ ok: false, error: loaded.error || '加载应用客户端失败' }, loaded.status || 502)
