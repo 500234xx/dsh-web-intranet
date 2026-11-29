@@ -238,6 +238,12 @@ const ACTION_MAP = {
   vault_autofill_denied: '拦截异常凭据代填',
   plugin_publish: '发布或编辑官方能力',
   plugin_unpublish: '下架目录能力',
+  pypi_upload: '上传 Python 离线依赖包',
+  pypi_delete: '移除 Python 离线依赖包',
+  npm_upload: '上传 Node 前端依赖包',
+  npm_delete: '移除 Node 前端依赖包',
+  artifact_upload: '上传驱动或离线工具包',
+  artifact_delete: '移除驱动或离线工具包',
   catalog_visual_save: '保存官方数字员工或技能',
   catalog_acl_update: '更新能力组织授权',
   catalog_grant: '调整能力授权范围',
@@ -289,6 +295,7 @@ export function actionLabel(code) {
   if (key.startsWith('egress_')) return '联网访问策略变更';
   if (key.startsWith('vault_')) return '托管凭据安全事件';
   if (key.startsWith('browser_')) return '网页自动操作';
+  if (key.startsWith('pypi_') || key.startsWith('npm_') || key.startsWith('artifact_')) return '内网软件源治理';
   if (key.startsWith('catalog_') || key.startsWith('plugin_') || key.startsWith('publish_')) return '能力目录与上架治理';
   if (key.startsWith('workshop_') || key.startsWith('toolbox_') || key.startsWith('mcp_')) return '工具箱与工坊操作';
   if (key.startsWith('model_')) return '大模型网关治理';
@@ -433,6 +440,9 @@ export const ACTION_FILTER_OPTIONS = [
   { value: 'library_search', label: '检索资料库内容' },
   { value: 'library_write', label: '新建或保存资料库文档' },
   { value: 'plugin_publish', label: '发布或编辑官方能力' },
+  { value: 'pypi_upload', label: '上传 Python 离线依赖包' },
+  { value: 'npm_upload', label: '上传 Node 前端依赖包' },
+  { value: 'artifact_upload', label: '上传驱动或离线工具包' },
   { value: 'catalog_acl_update', label: '更新能力组织授权' },
   { value: 'publish_request_approve', label: '批准能力上架申请' },
   { value: 'workshop_ban', label: '巡检封禁自建能力' },

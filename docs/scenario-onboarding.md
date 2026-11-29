@@ -1,7 +1,7 @@
 # 信通千问（DSH 平台）场景接入与扩展开发规范手册
 
 > **正式交付件**：同目录 [DSH平台场景接入手册.docx](DSH平台场景接入手册.docx) 与工程脚手架压缩包 `docs/信通千问底座扩展开发手册与脚手架包.zip`（内含《`01_扩展能力与业务场景准入安全评审表.xlsx`》、界面合规自检脚本 `工具与检查脚本/ui-lint.mjs` 及 4 套可直接运行改写的工程模板，均由 [build_manuals.py](../deploy/build_manuals.py) 同源生成）。
-> **核心边界铁律**：「信通千问」严守内网多用户智能体平台底座边界（统一单点登录、四级组织权限树、每用户独立隔离容器、受控联网出口、受控网页自动操作、OnlyOffice 在线协同知识库与统一模型网关），**底座仓库不含任何业务场景代码与测试**。各部门及外部承建团队新增知识模板、算表脚本技能、网页自动操作、扩展工具连接器或独立全栈业务应用，一律按本手册的标准接口打包挂载，**无需改动平台底座一行源码**。
+> **核心边界铁律**：「信通千问」严守内网多用户智能体平台底座边界（统一单点登录、四级组织权限树、每用户独立隔离容器、三合一内网软件与依赖源中心、受控联网出口、受控网页自动操作、OnlyOffice 在线协同知识库与统一模型网关），**底座仓库不含任何业务场景代码与测试**。各部门及外部承建团队新增知识模板、算表脚本技能、网页自动操作、扩展工具连接器或独立全栈业务应用，一律按本手册的标准接口打包挂载，**无需改动平台底座一行源码**。
 
 ---
 
@@ -9,11 +9,11 @@
 
 - **统一访问地址**：员工工作台 `https://dsh.500234.cn` ｜ 运营管理后台 `https://dsh.500234.cn/services/platform/ops`（登录后点击左下角姓名旁的 **「管理后台」** 按钮即可直达）
 - **统一登录密码**：`Cqep.1234`
-- **实操权限说明**：场景接入测试与准入准备负责人 **黄正杰（`huangzhengjie`）**、**何闯（`hechuang`）** 均已开通平台管理员（`/ops`）权限，可在工作台「工具箱 → 我的工坊」与「运营管理后台」完整实操配套脚手架包中的 `.zip` 脚本技能、**扩展工具连接器**（联调模拟环境可直连测试地址 `http://mock-isc:9100/mcp-demo`）、`.tgz` 全栈业务应用一键部署、容器「运行日志」实名审计查看、组织权限配置与联网白名单管理（体验完 `dsh-web-equip-ledger-1.0.0.tgz` 演示包后，请点击「下架」自动回收容器以保持环境整洁）。
+- **实操权限说明**：场景接入测试与准入准备负责人 **黄正杰（`huangzhengjie`）**、**何闯（`hechuang`）** 均已开通平台管理员（`/ops`）权限，可在工作台「工具箱 → 我的工坊」与「运营管理后台」完整实操配套脚手架包中的 `.zip` 脚本技能、**扩展工具连接器**（联调模拟环境可直连测试地址 `http://mock-isc:9100/mcp-demo`）、`.tgz` 全栈业务应用一键部署、**「内网软件源」**（`Python (pip) | Node (npm) | 驱动与工具包`）批量上传与检索、容器「运行日志」实名审计查看、组织权限配置与联网白名单管理（体验完 `dsh-web-equip-ledger-1.0.0.tgz` 演示包后，请点击「下架」自动回收容器以保持环境整洁）。
 
 | 角色定位 | 负责人 / 姓名 | 登录账号（密码 `Cqep.1234`） | 所属组织与权限等级 | 可实操验证范围 |
 |---|---|---|---|---|
-| **场景接入测试与准入准备负责人** | **黄正杰** | `huangzhengjie` | 信息通信分公司 · 已开通平台管理员（`/ops`）权限 | 工坊沙箱试运行、`.zip` 脚本技能上传、扩展工具连接器探活、`/ops` 全栈 `.tgz` 业务应用一键部署、容器运行日志查看、部门授权与联网白名单配置 |
+| **场景接入测试与准入准备负责人** | **黄正杰** | `huangzhengjie` | 信息通信分公司 · 已开通平台管理员（`/ops`）权限 | 工坊沙箱试运行、`.zip` 脚本技能上传、扩展工具连接器探活、`/ops` 全栈 `.tgz` 业务应用一键部署、「内网软件源」管理、容器运行日志查看、部门授权与联网白名单配置 |
 | **场景接入测试与准入准备负责人** | **何闯** | `hechuang` | 信息通信分公司 · 已开通平台管理员（`/ops`）权限 | 同上，具备工坊与 `/ops` 运营管理后台完整实操、准入安全审查、试点部门灰度授权及能力包上下架权限 |
 | **跨单位 403 权限隔离验证小号** | **张外**（对照小号） | `waibuce` | 星河供电公司 · 综合管理部（已加入平台特批体验白名单的外单位普通账号） | 专用于验证红线 04「跨单位 403 权限隔离」：可登录平台工作台，但看不到信通公司专属业务应用与内部团队知识库，直连 `/ops` 或未授权业务接口均严格返回 `403` |
 
@@ -137,7 +137,9 @@ budget-table-checker.zip          # 标准 .zip 压缩包（个人工坊与管�
 - **Word 公文与 PPT 课件生成**：`python-docx`、`python-pptx`、`reportlab`、`markdown`、`pyyaml`
 - **PDF 提取与网页内容解析**：`pdfplumber`、`pypdf`、`beautifulsoup4`、`lxml`
 - **中文统计图表与图像处理**：`matplotlib`（已内置思源黑体 `Noto Sans CJK SC`，柱状图/折线图中文标题与坐标轴不乱码）、`Pillow`
+- **数据库驱动与底层 C 运行库**：预装 `libpq5`、`unixodbc`、`libmariadb3` 系统底层动态库及 `psycopg2-binary`（PostgreSQL / 瀚高 / 人大金仓）、`pymysql`（MySQL / MariaDB）
 - **常用命令行工具**：`python3`、`node`（v22）、`curl`、`jq`、`qpdf`、`pdftoppm`、`pdftotext`、`zip / unzip`
+- **三合一「内网软件源」（Python `pip` + Node `npm` + 驱动与工具包，免密只读共用）**：平台内置纯手动托管离线软件源（绝对不回源公网；不内置 `apt` 源与容器镜像仓库——容器镜像归口信通云现有 Harbor 或离线 `.tar` 导入）。员工个人工作台与工坊沙箱已预配好默认源，智能体执行 `pip install <包名>` 即可免参数秒装至用户持久目录；研发同事可在「工具箱 → 能力广场 → 内网软件源」切换 **`Python (pip) | Node (npm) | 驱动与工具包`** 检索并一键复制命令，本机终端可直接执行 `pip install <包名> -i https://<平台域名>/pypi/simple/`、`npm install <包名> --registry https://<平台域名>/npm/`（含底座青衡组件库 `@dsh-web/ui`）或通过 `/artifacts/<分类>/<文件名>` 直链下载达梦 DM8/Oracle 驱动、运行时与 `.vsix` 工具包；如需补充新包，提交平台管理员在「管理后台 → 应用与能力中心 → 内网软件源」上传入库即可全员复用。
 
 ### 2.3 `SKILL.md` 与脚本调用模板
 
@@ -343,7 +345,7 @@ package/
     └── Dockerfile                # 【可选】如需 Go / Java 或离线 whl 驱动包可自定义（禁特权指令）
 ```
 
-> **服务命名红线**：`package.json` 中的 `dsh.backend.serviceName` 只能用小写字母、数字和短横线（如 `equip-ledger`），严禁占用平台系统保留名（`platform`、`hub`、`supervision`、`onlyoffice`、`verdaccio`、`egress-proxy`、`model-gateway`、`platform-db`、`litellm-db`），否则上传时会被安全拦截。
+> **服务命名红线**：`package.json` 中的 `dsh.backend.serviceName` 只能用小写字母、数字和短横线（如 `equip-ledger`），严禁占用平台系统保留名（`platform`、`hub`、`supervision`、`onlyoffice`、`verdaccio`、`pypi`、`egress-proxy`、`model-gateway`、`platform-db`、`litellm-db`），否则上传时会被安全拦截。
 
 **前端深色模式与浅色模式双主题自适应铁律（防“黑底黑字”必看）**：
 员工可以在「设置 → 偏好设置」随时切换浅色外观与深色外观。前端写界面样式时，**严禁写死 `#111B19` 深色字、`#ffffff` 白底或未定义的变量名**，请统一使用以下平台自适应主题变量（同时给原生 `<input>` 和 `<button>` 显式声明背景色与文字色，防止浏览器默认黑字覆盖）：
@@ -406,32 +408,32 @@ async def get_current_employee(request: Request) -> dict:
 
 ### 6.4 全栈应用后端预装 Python 库清单与外部业务数据库（PostgreSQL / MySQL / 达梦 DM8）连接指南
 
-#### （1）全栈应用后端容器开箱预装 Python 库清单
+#### （1）全栈应用后端容器开箱预装 Python 库与数据库底层 C 运行库清单
 
-当 `package/service/` 目录未自定义 `Dockerfile` 时，平台基于内置 Python 3.12 服务端基础镜像（`0.3 秒`离线极速构建）启动容器，**以下库已预装好，无需联网安装直接 `import`**：
+当 `package/service/` 目录未自定义 `Dockerfile` 时，平台基于内置 Python 3.12 服务端基础镜像（`0.3 秒`离线极速构建）启动容器，**已预装常用数据库底层 C 动态库与核心驱动，无需联网安装直接 `import`**：
 
-| 分类 | 已预装可直接 `import` 的库 | 如需更多库（如 `pandas`）怎么加？ |
+| 分类 | 已预装可直接 `import` 的库与底层 C 库 | 如需更多库（如达梦驱动、`pandas`）怎么加？ |
 |---|---|---|
-| **Web 接口与网络客户端** | `fastapi`（`0.115`）、`uvicorn`、`python-multipart`、`httpx` | 在 `package/service/` 下放一个 `requirements.txt`（写上如 `pandas>=2.2.0`），上传 `.tgz` 时平台会自动执行 `pip install`；纯离线内网可将 `.whl` 离线轮子放在 `package/service/wheels/` 并在 `requirements.txt` 首行写 `--no-index --find-links=./wheels` |
-| **数据库 ORM 与内置驱动** | `sqlalchemy`（`2.0`）、`alembic`、`psycopg2-binary`（PostgreSQL 驱动）、Python 标准库 `sqlite3` | 连接 MySQL 加 `pymysql`（纯 Python 免编译 `.whl` 仅几十 KB）；连接国产达梦 DM8 加 `dmPython` 与 `sqlalchemy-dm` 离线包（见下方示例） |
+| **Web 接口与网络客户端** | `fastapi`（`0.115`）、`uvicorn`、`python-multipart`、`httpx` | 直接在 `package/service/` 下放一个 `requirements.txt`（写上如 `pandas>=2.2.0`），上传 `.tgz` 构建镜像时平台 `guardian` 会**自动注入平台内置离线 Python 源**（`--index-url http://pypi:8080/simple/ --trusted-host pypi`）全离线极速安装；若源中尚未收录某专有包，交管理员上传至「管理后台 → 应用与能力中心 → 内网软件源」即可统一复用 |
+| **数据库 ORM、驱动与底层 C 库** | `sqlalchemy`（`2.0`）、`alembic`、`psycopg2-binary`（PostgreSQL / 瀚高 / 金仓驱动）、`pymysql`（MySQL 驱动）、Python 标准库 `sqlite3`；系统层预装 `libpq5`、`unixodbc`、`libmariadb3` | PostgreSQL / 瀚高 / 金仓与 MySQL **开箱零额外依赖直连**；连接国产达梦 DM8 或 Oracle 时，将驱动 `.whl`（如 `dmPython`、`sqlalchemy-dm`）与客户端动态库上传至后台「内网软件源」（`Python (pip)` 与 `驱动与工具包 → db-drivers`），在 `service/requirements.txt` 声明或自定义 `Dockerfile` `curl -fsSLO` 拉取动态库即可开箱即通 |
 | **Office 文档与加解密** | `openpyxl`（Excel）、`python-docx`（Word）、`python-pptx`（PPT）、`pypdf`、`cryptography`、`itsdangerous` | 如只需在对话里做复杂 `pandas` 数据分析与画图，优先选第 2 级（L2）复合脚本技能（员工工作台容器已预装全套 `pandas` + `matplotlib`） |
 
 #### （2）连接外部 PostgreSQL / MySQL / 达梦（DM8）业务数据库标准方法
 
 - **轻量新建业务台账**：直接用内置 `sqlite3` 或 `SQLAlchemy` 读写 `/data/业务库名.db`（零外部依赖，升级容器自动保留数据）。
-- **对接企业现有外部数据库（PostgreSQL / MySQL / 达梦 DM8）**：使用预装的 `SQLAlchemy 2.0` 连接池即可统一操作，推荐通过环境变量或服务端配置文件管理连接串（严禁硬编码生产库密码提交公开代码仓）：
+- **对接企业现有外部数据库（PostgreSQL / 瀚高 / 金仓 / MySQL / 达梦 DM8）**：使用预装的 `SQLAlchemy 2.0` 连接池即可统一操作，推荐通过环境变量或服务端配置文件管理连接串（严禁硬编码生产库密码提交公开代码仓）：
 
 ```python
 import os
 from sqlalchemy import create_engine, text
 
-# 方式 A：连接 PostgreSQL（基础镜像已内置 psycopg2-binary，零额外依赖开箱即连）
+# 方式 A：连接 PostgreSQL / 瀚高 / 人大金仓（基础镜像已内置 libpq5 + psycopg2-binary，零额外依赖开箱即连）
 # DB_URL = "postgresql+psycopg2://readonly_user:密码@10.x.x.x:5432/prod_db"
 
-# 方式 B：连接 MySQL / MariaDB（在 service/requirements.txt 加入 pymysql>=1.1.0）
+# 方式 B：连接 MySQL / MariaDB（基础镜像已内置 libmariadb3 + pymysql，零额外依赖开箱即连）
 # DB_URL = "mysql+pymysql://readonly_user:密码@10.x.x.x:3306/prod_db?charset=utf8mb4"
 
-# 方式 C：连接国产达梦数据库 DM8（在 service/wheels/ 放入对应架构 dmPython 与 sqlalchemy_dm 离线包并在 Dockerfile 安装）
+# 方式 C：连接国产达梦数据库 DM8（管理员将 dmPython/sqlalchemy-dm 轮子与客户端库上传至「内网软件源」后，在 service/requirements.txt 声明即可自动离线安装）
 # DB_URL = "dm+dmPython://SYSDBA:密码@10.x.x.x:5236"
 
 DB_URL = os.environ.get("BIZ_DATABASE_URL", "sqlite:////data/equip_ledger.db")
@@ -484,8 +486,9 @@ with engine.connect() as conn:
 | 底层技术名词 | 大白话对照解释 |
 |---|---|
 | **Streamable-HTTP / JSON-RPC 2.0（MCP 协议）** | 「扩展工具连接器」底层采用的通用通信格式：本质就是往一个固定的 `POST /mcp` 网址发一段标准 JSON 请求（询问有哪些工具、传参调用某个工具），任何开发语言几十行代码就能实现。 |
-| **Verdaccio（内网制品源）** | 平台内部自带的一个私有安装包仓库容器。管理员在网页上传 `.tgz` 能力包时，平台自动把前端包存进这里供员工工作台拉取，开发和管理员全程无感知、不用敲 `npm publish` 命令。 |
-| **Guardian（容器守护与编排服务）** | 平台内部负责看管容器的后台管家服务：管理员上传全栈 `.tgz` 时由它自动打包启动 `dsh-app-<服务名>` 容器、查看容器实时 CPU/内存与北京时间日志，下架时由它自动停止并清理容器。 |
+| **Verdaccio 6（内网 npm 制品源）** | 平台内部自带的私有前端与能力包仓库（写操作收紧为受控账号 `market-bot`，自动同步 `@dsh-web/ui` 组件库，普通 npm 包不混入能力广场）。对外经 `pypi:8080` 暴露严格只读 `/npm/` 镜像地址供研发本机 `npm install`，员工容器内部直连 `verdaccio:4873`。 |
+| **三合一内网软件源门面（`pypi`）** | 平台内部自带的纯手动托管离线软件源容器（严禁回源公网）：`:8080` 只读门面统一提供 `/pypi/simple/`（PEP 503 Python 源）、`/npm/`（只读反代 Verdaccio 并重写同源 tarball）及 `/artifacts/`（`db-drivers` / `runtimes` / `cli-tools` / `fonts-docs` 离线文件直链下载）；`:8081` 内网管理口仅允许平台管理员在后台网页审核上传或移除包。 |
+| **Guardian（容器守护与编排服务）** | 平台内部负责看管容器的后台管家服务：管理员上传全栈 `.tgz` 时由它自动注入内网离线 Python 源打包启动 `dsh-app-<服务名>` 容器、查看容器实时 CPU/内存与北京时间日志，下架时由它自动停止并清理容器。 |
 | **Landlock / 非特权沙箱** | Linux 系统自带的文件与权限隔离锁：确保员工在工坊试运行 Python 脚本或运行全栈应用容器时，只能读写规定目录，不能越权触碰宿主机或其他同事的数据。 |
 | **CDP（Chrome DevTools Protocol）** | Chromium 浏览器的本地控制通道（端口 `9222`）：供进阶自动化脚本在同一受控浏览器里执行复杂的多页表格抓取，常规网页操作直接用默认通道即可，无需关心该词。 |
 | **Cordis 槽位（`sidebar.panellist` / `main`）** | 工作台前端的菜单插槽机制：全栈业务应用通过声明菜单名称和页面组件，即可在不改动底座代码、不重启工作台的前提下把自己的图标挂到工作台最左侧导航栏。 |

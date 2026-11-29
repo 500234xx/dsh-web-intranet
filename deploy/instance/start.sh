@@ -82,9 +82,19 @@ for u in urls.values():
     if [ -n "${DSH_EGRESS_PROXY_URL:-}" ]; then
         _proxy_host="$(printf '%s' "${DSH_EGRESS_PROXY_URL}" | sed -E 's#^[a-z]+://([^/:]+).*#\1#')"
     fi
-    for _h in hub verdaccio egress-proxy onlyoffice ${_proxy_host} ${_mock} "${_gw_host}" "${_pf_host}" ${_svc_hosts}; do
+    for _h in hub verdaccio pypi egress-proxy onlyoffice ${_proxy_host} ${_mock} "${_gw_host}" "${_pf_host}" ${_svc_hosts}; do
         [ -n "$_h" ] && _allow_host "$_h"
     done
+
+    # 全局 pip 源指向内网离线 pypi 服务（严禁穿透外网公网源）
+    cat > /etc/pip.conf <<'PIPCONF'
+[global]
+index-url = http://pypi:8080/simple/
+trusted-host = pypi
+no-cache-dir = true
+disable-pip-version-check = true
+break-system-packages = true
+PIPCONF
 
     # 动态拉取平台容器出站白名单（/api/instance/egress-whitelist）并逐条写入 iptables
     _apply_egress_rule() {
@@ -170,9 +180,21 @@ export HTTP_PROXY="${DSH_EGRESS_PROXY_URL}"
 export HTTPS_PROXY="${DSH_EGRESS_PROXY_URL}"
 export http_proxy="${DSH_EGRESS_PROXY_URL}"
 export https_proxy="${DSH_EGRESS_PROXY_URL}"
-export NO_PROXY="127.0.0.1,localhost,platform,hub,verdaccio,model-gateway,mock-isc,onlyoffice,egress-proxy,supervision"
+export NO_PROXY="127.0.0.1,localhost,platform,hub,verdaccio,pypi,model-gateway,mock-isc,onlyoffice,egress-proxy,supervision"
 export no_proxy="${NO_PROXY}"
-mkdir -p "$DSH_HOME"
+export PATH="/home/dsh/.local/bin:$PATH"
+mkdir -p "$DSH_HOME" "$HOME/.config/pip" "$HOME/.local/bin" "$(python3 -m site --user-site)"
+cat > "$HOME/.config/pip/pip.conf" <<'PIPCONF'
+[global]
+index-url = http://pypi:8080/simple/
+trusted-host = pypi
+no-cache-dir = true
+disable-pip-version-check = true
+break-system-packages = true
+
+[install]
+user = true
+PIPCONF
 
 # 隔离凭据保险箱网关签名密钥：仅写入瞬态 0600 文件供 browser-gate 启动即读即焚，
 # 随即从环境变量抹除，确保 dsh web 及智能体 bash 子进程均无法读取该密钥。
@@ -198,6 +220,7 @@ new_content = """# 个人空间协作约定
 
 - **直接响应优先**：面对日常问答、单次公文/材料拟稿、政策咨询、数据分析或寒暄测试消息，请**直接回答业务问题**，严禁无故预先读取 `README.md`、扫描目录或查看 `示例项目`。
 - **按需静默归档（禁擅改总表与禁写脚本）**：当任务生成落盘办公文档（如 `.docx`、`.xlsx`、`.pptx`、`.md`）时，按启动月份静默归入 `YYYY-MM/<中文项目名>/`（待整理原始资料可放入 `知识收件箱/`）；**除非用户明确要求维护项目目录总表，否则严禁擅自读取或修改根目录 `README.md`**，且**严禁自行编写网页爬虫、自动化抓取脚本或单点登录脚本存入个人空间**。
+- **内网离线软件源直连**：运行环境 `pip` 与 `npm` 已默认绑定平台内网离线软件源，如需安装已收录扩展库可直接执行 `pip install <包名>`（自动装入个人空间持久目录），禁止携带公网源地址。
 - **网页受阻止损与信源透明说明**：调用网页自动操作遇到目标网站触发人机验证、滑块验证或连接超时时，立即停止重复重试（最多核实 1 次），向用户如实说明原因；如需改用其他权威网站获取公开信息，须在回复开头明确提示用户已切换信源并标注实际来源网址。
 - **路径与底层工具名隔离**：目录与文档均采用清晰中文语义命名；向用户说明文档保存或查阅位置时，**统一表述为「资料库 → 我的空间」**，严禁在回复正文中输出 `/home/dsh` 等底层容器路径，也严禁向用户输出 `Browser MCP`、`Playwright`、`Bash` 等底层工具英文名。
 """
@@ -221,7 +244,13 @@ if not should_write:
             and "严禁私自换用用户未指定的其他搜索引擎或外部站点替代" in existing
             and len(existing) < 1600
         )
-        if is_legacy_v1 or is_legacy_v2 or is_legacy_v3:
+        is_legacy_v4 = (
+            existing.lstrip().startswith("# 个人空间协作约定")
+            and "严禁向用户输出 `Browser MCP`、`Playwright`、`Bash` 等底层工具英文名" in existing
+            and "内网离线软件源" not in existing
+            and len(existing) < 1800
+        )
+        if is_legacy_v1 or is_legacy_v2 or is_legacy_v3 or is_legacy_v4:
             should_write = True
     except Exception:
         pass

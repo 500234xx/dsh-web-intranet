@@ -4,7 +4,7 @@
 
 ## 定位
 
-内网自持的企业级多用户智能体与数字员工平台「信通千问」：内网员工持统一权限（ISC）实名账号单点登录，获得隔离的个人工作台，围绕 **「对话（数字员工坐镇 + 技能/MCP 自由组合）、资料库（个人与团队协同知识库 + 公文/PPT 母版沉淀）、工具箱（能力广场 + 个人自建工坊）、已授权业务应用」** 四大一级工作面开展日常办公；平台底座统一收口组织级授权、唯一模型池网关、容器网络出口白名单、受控无头浏览器逐帧留痕与静态合规审计。
+内网自持的企业级多用户智能体与数字员工平台「信通千问」：内网员工持统一权限（ISC）实名账号单点登录，获得隔离的个人工作台，围绕 **「对话（数字员工坐镇 + 技能/MCP 自由组合）、资料库（个人与团队协同知识库 + 公文/PPT 母版沉淀）、工具箱（能力广场 + 个人自建工坊）、已授权业务应用」** 四大一级工作面开展日常办公；平台底座统一收口组织级授权、唯一模型池网关、三合一内网软件与依赖源中心、容器网络出口白名单、受控无头浏览器逐帧留痕与静态合规审计。
 
 ## 核心行为契约
 
@@ -41,10 +41,10 @@
   - **日常对话秒回、受阻信源透明说明、禁擅改 `README.md` 与禁自写登录脚本**：面对日常问答、单次拟稿或寒暄测试消息，直接响应业务问题，**严禁无故预先读取 `README.md` 或扫描 `示例项目` 目录**；除非用户明确要求维护项目总表，生成办公文档时**严禁擅自修改工作区 `README.md`**，**严禁智能体自行编写爬虫或登录脚本存入用户空间**；遇到目标站点访问受阻、超时或人机验证时如实告知用户受阻，**若需切换其他权威信源检索，必须先向用户说明受阻原因并在回复中明确标注实际来源网址**；
   - **底层路径与上游无桌面英文警告清零**：严禁在对话回复、工坊脚本沙箱试运行输出或资料库界面中向用户暴露 `/home/dsh/...` 路径及 `Browser MCP`、`Bash` 等底层工具英文名；彻底清理生成文件卡片下方的上游容器无桌面英文提示（`This host has no desktop available...`，替换为自然中文下载/查看提示或隐藏），面向用户统一表述为 **「资料库 → 我的空间」**。
 
-### 3. 工具箱（能力广场 + 智能生成工坊 + 扩展工具连接器与演示端点）
+### 3. 工具箱（能力广场 + 智能生成工坊 + 扩展工具连接器与内网软件源）
 
-- **能力广场（按 ISC 组织权限可见）**：
-  - 统一通过分段控件管理三类能力：**`数字员工` | `技能` | `扩展工具连接器`**（内置预装 **8 名数字员工、12 项通用办公技能、2 套内置连接器共 10 项工具**，登录即用）；三列无框网格展示，右侧开关采用乐观更新，点击条目滑出详情抽屉查阅完整职责说明，官方数字员工支持一键 **「复制为我的数字员工」** 克隆至个人工坊微调。
+- **能力广场（按 ISC 组织权限可见 + 内网软件源只读目录）**：
+  - 统一通过分段控件管理三类组织级能力与一类全员研发底座资源：**`数字员工` | `技能` | `扩展工具连接器` | `内网软件源`**（内置预装 **8 名数字员工、12 项通用办公技能、2 套内置连接器共 10 项工具** 及内置基础 Python 轮子与 `@dsh-web/ui` 前端组件包，登录即用）；前三类采用三列无框网格展示，右侧开关乐观更新，点击条目滑出详情抽屉查阅完整职责说明，官方数字员工支持一键 **「复制为我的数字员工」** 克隆至个人工坊微调；**`内网软件源`** 视图内含 **`Python (pip)` | `Node (npm)` | `驱动与工具包`** 三个子切换（分别对接只读接口 `GET /api/pypi/packages`、`GET /api/mirrors/npm`、`GET /api/mirrors/artifacts`），向全体员工只读展示本机 `pip`/`npm` 一键配置命令、智能体免配置直连说明，以及已收录离线包/工具搜索列表与一键复制安装或下载命令（不含 `dsh.kind` 的普通 npm 包天然不混入能力广场能力卡片，专供 `npm/pnpm` 安装）。
   - 业务应用（`category=app`）注册时默认无人可见（`visibility_mode=orgs, org_ids=[]`），须由管理员显式勾选授权组织子树后生效。
 - **我的工坊（整页创作态 + 一句话 AI 生成配置 + 标准连接器鉴权拨测）**：
   - **整页双栏防丢稿与智能辅助**：顶部支持输入一句自然语言需求 **「AI 自动生成岗位配置」**（自动填充名称、头像字、头衔、简介、结构化岗位职责说明与推荐技能）；左侧基本信息与**扩展工具连接器**口令式请求头配置（编辑不回显原值），右侧 `720px` 版心 `16/28`「岗位职责说明」编辑器，自动生成后台标识并支持草稿自动保存与离开拦截。
@@ -64,7 +64,7 @@
 ### 5. 唯一模型网关、双模受控出站代理与受控浏览器防反控边界
 
 - **唯一模型主备池**：员工端彻底隐藏模型选择器，后台收敛为唯一逻辑模型 `dsh-default` 到主用/热备上游模型的映射与一键确认切换；实例空闲回收时间设置下限保护（`≥ 60s`）。
-- **受控双模出站代理网关（`egress-proxy`）**：实例容器 `iptables` 默认拒绝直连外部网络并阻断云元数据与敏感内部地址，受控 Chromium 与容器 `HTTP(S)_PROXY` 统一经 `egress-proxy:3128` 动态鉴权出站，支持管理员在 `/ops` **0 秒免重启实时切换两种模式**：
+- **受控双模出站代理网关（`egress-proxy`）**：实例容器 `iptables` 默认拒绝直连外部网络并阻断云元数据与敏感内部地址（显式放行 `platform`、`model-gateway`、`verdaccio`、`pypi` 等底座内部服务并将 `pypi` 纳入 `NO_PROXY`），受控 Chromium 与容器 `HTTP(S)_PROXY` 统一经 `egress-proxy:3128` 动态鉴权出站，支持管理员在 `/ops` **0 秒免重启实时切换两种模式**：
   - **默认放行模式（试用期默认）**：放行常规网页与搜索引擎访问，仅拦截黑名单目标与敏感内网管理段；
   - **严格白名单模式（正式封闭内网）**：仅放行白名单登记的 IP/CIDR 与域名（登记根域如 `baidu.com` 自动覆盖根域、子域 `*.baidu.com` 及受控浏览器已放行页面的静态资源）。
 - **网页自动操作、防级联超时、双层同步前置代填与防反控管理后台**：
@@ -77,12 +77,33 @@
 
 ### 6. 运营管理台（`/services/platform/ops`）五大企业级治理模块
 
-- 仅 `platform-admin`（且限浏览器会话来源）可访问，禁止吊销当前登录管理员自身的 `platform-admin` 权限，全局顶栏右侧常驻系统服务健康状态胶囊（容器日志与启动时间统一按 `Asia/Shanghai` 北京时间展示）；收敛为五大直观中文模块：
+- 仅 `platform-admin`（且限浏览器会话来源）可访问，禁止吊销当前登录管理员自身的 `platform-admin` 权限，全局顶栏右侧常驻系统服务健康状态胶囊（纳入 `pypi` / `verdaccio` 内网软件源健康探针，容器日志与启动时间统一按 `Asia/Shanghai` 北京时间展示）；收敛为五大直观中文模块：
   1. **运营概览**：采用率核心指标、热门数字员工与部门活跃排行、管理员快捷向导与全中文语义管理动态；
   2. **组织与成员**：含 **`成员与实例` | `平台准入范围` | `运行配额`** 三子页签——左侧 ISC 四级组织架构树严格按 `bizorg_id` 子树去重统计人数并联动筛选，右侧全量成员表清晰区分 `未开通准入`、`账号已停用` 与实例状态（支持一键加入个人白名单）；「平台准入范围」提供 `scoped`（递归勾选组织子树 + 搜索增删跨单位特批白名单）与 `all` 双模切换并实时展示已授权可登录人数；
-  3. **应用与能力中心**：组织可见范围抽屉严格按 `parent_bizorg_id` 先序深度优先缩进排列；分栏治理 `业务应用`（含服务路由配置抽屉与 **全栈一体包 `.tgz` 一键部署引擎**：上传含 `package/service/` 的单个 `.tgz` 即由 `guardian` 在 `dsh-web-internal` 自动构建启动后端容器 `dsh-app-<服务名>`、签发专用只读名录令牌与模型虚拟密钥、探活 `/healthz` 并经免重启同源网关 `/services/platform/apps/<服务名>/*` 鉴权转发，配合员工端前端动态热挂载与下架即时清理；同时支持含 `package/service/` 的自托管连接器 `.tgz` 一键起容器）、`官方数字员工`与`技能与扩展工具连接器`（支持可视化新建/编辑官方数字员工与上传 `.zip`/`.tgz` 复合技能包 0 秒下发）、`审核与合规巡检`；
+  3. **应用与能力中心**：组织可见范围抽屉严格按 `parent_bizorg_id` 先序深度优先缩进排列；分栏治理 `业务应用`（含服务路由配置抽屉与 **全栈一体包 `.tgz` 一键部署引擎**：上传含 `package/service/` 的单个 `.tgz` 即由 `guardian` 在 `dsh-web-internal` 自动注入 `--index-url http://pypi:8080/simple/ --trusted-host pypi` 构建启动后端容器 `dsh-app-<服务名>`、签发专用只读名录令牌与模型虚拟密钥、探活 `/healthz` 并经免重启同源网关 `/services/platform/apps/<服务名>/*` 鉴权转发，配合员工端前端动态热挂载与下架即时清理；同时支持含 `package/service/` 的自托管连接器 `.tgz` 一键起容器）、`官方数字员工`与`技能与扩展工具连接器`（支持可视化新建/编辑官方数字员工与上传 `.zip`/`.tgz` 复合技能包 0 秒下发）、**`内网软件源`**（内含 **`Python (pip)` | `Node (npm)` | `驱动与工具包`** 三个子视图，提供本机一键配置命令复制、多文件批量上传、版本/SHA256/体积检索及二次确认移除）、`审核与合规巡检`；
   4. **知识与模板治理**：后台直接上传/用 OnlyOffice 在线编辑全员公共标准模板、全局查看与治理各部门团队知识库空间；
   5. **模型、联网与审计**：主备模型在线拨测与热切、双模联网访问策略切换与一键连通性拨测（管理员手动拨测不写入 `egress_blocked` 安全审计流水，受阻结果框内联提供「加入白名单」一键预填规则表单入口，保持员工受控外联拦截账本纯净）、全中文静态合规审计与会话图文轨迹回放（工具标签全量映射中文语义）。
+
+### 7. 三合一「内网软件与依赖源中心」与数据库底层运行库预装契约
+
+- **纯手动托管边界与底座镜像数据库底层 C 库预装（不内置 `apt` 源与 Docker Registry）**：
+  - 全链路严禁穿透或回源任何外部公网源；**底座明确不内置系统级 `apt` 软件源与容器镜像仓库（Docker Registry）**，容器镜像统一归口信通云现有 Harbor 仓库或 `deploy/offline-export.sh` 离线 `.tar` 导入；
+  - `deploy/instance/Dockerfile` 与 `deploy/platform/Dockerfile`（含全栈 `.tgz` 默认基座镜像）预先安装 `libpq5`、`unixodbc`、`libmariadb3` 等数据库客户端底层 C 动态库及 `pymysql`、`psycopg2-binary`，配合离线源上传的数据库驱动轮子（如达梦 `dmPython`）与客户端动态库，开箱直连 PostgreSQL / 瀚高 / 金仓、MySQL、达梦 DM8 等内网数据库。
+- **三合一离线源「读免密、写严控」物理双面架构**：
+  1. **① Python 依赖源（`/pypi/simple/`）**：
+     - 底座基础服务 `pypi`（`deploy/pypi/`，基于 `python:3.12-slim`，挂载持久卷 `pypi-data` 下 `/data/packages/`，随 `deploy/backup.sh` 自动纳入全量卷备份），容器启动期自动播种镜像内置常用纯离线基础轮子包，运行期仅经 `/ops` 批量上传或运维导入脚本 `tools/pypi-import.py` 审核入库；
+     - `pypi:8080` **仅挂载只读 PEP 503 Simple Repository 接口**（`GET/HEAD /simple/`、`/simple/{project}/`、`/packages/{filename}` 及 `/healthz`，采用相对路径链接 `#sha256=...`），经 Hub `ConfigurableHTTPProxy.extra_routes` 同源免密暴露于 **`https://<平台域名>/pypi/simple/`**（及 `/services/pypi/simple/`，可选宿主机端口映射 `DSH_PYPI_PORT`）；`pypi:8081` **仅对 `dsh-web-internal` 内网暴露受控管理接口**（`GET/POST/DELETE /internal/packages`，强制校验 `Authorization: Bearer ${DSH_PLATFORM_API_TOKEN}`），由 `platform` 校验 `platform-admin` + 浏览器同源 `Origin` 后执行 `POST /api/admin/pypi/packages`（多文件 `.whl`/`.tar.gz` `METADATA`/`PKG-INFO` 与防路径穿越校验）与 `DELETE /api/admin/pypi/packages/{filename}`（二次确认移除并记 `action_log`），`GET /api/pypi/packages` 提供只读清单；
+     - **三端闭环**：同事本机终端直跑 `pip install <包名> -i https://<平台域名>/pypi/simple/`（或 `pip config set global.index-url ...`）；`deploy/instance/start.sh` 在 `iptables` 放行 `pypi` 并加入 `NO_PROXY`、自动写入 `/etc/pip.conf` 与 `/home/dsh/.config/pip/pip.conf`（指向 `http://pypi:8080/simple/`、`trusted-host = pypi`、`break-system-packages = true`、`user = true`，`/home/dsh/.local/bin` 纳入 `PATH`）免参秒装至 `/home/dsh/.local`；`deploy/hub/guardian.py` 在 `dsh-web-internal` 构建扩展后端镜像时自动注入 `--index-url http://pypi:8080/simple/ --trusted-host pypi`。
+  2. **② Node / 前端包源（`/npm/`，复用离线 `Verdaccio 6` 并收紧写权限）**：
+     - `deploy/verdaccio/config.yaml` 收紧为 `publish: $authenticated`、`unpublish: $authenticated`（保持 `uplinks: {}` 零外网穿透与 `access: $all`），`platform` 与 `market-sync` 统一凭受控账号 `market-bot`（`MARKET_BOT_PASSWORD`）发包/删包；同时将底座青衡组件库 `@dsh-web/ui` 自动打包同步进 `verdaccio`（不含 `dsh.kind` 的普通 npm 包不混入能力广场，专供本机与容器 `npm/pnpm` 安装）；
+     - 对外经 Hub `ConfigurableHTTPProxy.extra_routes`（`"/npm": "http://pypi:8080"`）由 `pypi:8080` 提供**严格只读**（仅放行 `GET/HEAD`，拦截一切外部 `PUT/POST/DELETE` 注册或发包请求）反向代理至 `verdaccio:4873`，并动态将包元数据中的 tarball 地址重写为同源 `${PUBLIC_ORIGIN}/npm/...`，使研发本机可直接执行 `npm install <pkg> --registry https://<平台域名>/npm/`（实例容器内继续直连 `http://verdaccio:4873`）；
+     - 管理与查询通过 `platform` 提供 `GET /api/mirrors/npm`（包列表）与管理员专属 `POST /api/admin/mirrors/npm`（上传通用 `.tgz` npm 包）、`DELETE /api/admin/mirrors/npm/{pkg_spec}`（删除非系统预置包并记 `action_log`）。
+  3. **③ 通用驱动与离线工具库（`/artifacts/`，与 `pypi` 同容器共享 `pypi-data` 卷 `/data/artifacts/`）**：
+     - 托管非 `pip`/`npm` 的内网刚需离线二进制文件，固定四分类：`db-drivers`（国产数据库如达梦 DM8 / Oracle 客户端动态库）、`runtimes`（Python / Node 安装包）、`cli-tools`（命令行工具与 VS Code `.vsix` 插件）、`fonts-docs`（字体与办公组件）；
+     - `pypi:8080` 暴露只读直链下载 `GET/HEAD /artifacts/{category}/{filename}`（经 Hub `extra_routes` 同源映射为 `https://<平台域名>/artifacts/{category}/{filename}`，网页点击即下，容器或 `Dockerfile` 可直接 `curl -fsSLO`）；`pypi:8081` 受控管理口与 `platform` 暴露只读列表 `GET /api/mirrors/artifacts` 及管理员专属 `POST /api/admin/mirrors/artifacts`、`DELETE /api/admin/mirrors/artifacts/{category}/{filename}`（防路径穿越并记 `action_log`）。
+- **统一双端界面呈现**：
+  - 运营管理台 `/ops → 应用与能力中心` 新增 **`内网软件源`** 主页签（含 `Python (pip) | Node (npm) | 驱动与工具包` 三个子视图，支持本机一键配置命令复制、多文件批量上传、检索与二次确认移除）；
+  - 员工工作台 `工具箱 → 能力广场` 新增 **`内网软件源`** 视图（同构 `Python (pip) | Node (npm) | 驱动与工具包` 三个子切换，只读展示本机 `pip`/`npm` 一键配置命令、智能体免配置直连说明、已收录包搜索及一键复制安装/下载命令）。
 
 ## 修订记录
 
@@ -97,3 +118,4 @@
 | 2026-11-27（全栈一体包与对话打磨） | **全栈 `.tgz` 一键部署引擎、对话流「样式一」专员抬头与工作空间静默归档契约**：① `/ops` 应用与能力中心新增含 `package/service/` 的全栈一体包 `.tgz` 自动起容器、免重启同源网关鉴权转发与下架自动清理；② 对话流改为每轮 AI 回复正上方 `dsh-turn-speaker`（`24×24px` 专员头像 + 名称 + 职责副标题），彻底移除末尾 `turnTail` 重复 `ReplyBadge`，会话顶栏收敛为 `22px` 无框浅灰只读标注（窄屏自动让位），保持上游 `.widthHandle` 列宽拖拽与「对话 \| 轨迹」切换原生不干预；③ 修复 `@dsh-web/ui` 的 `Avatar` 在 `kind="employee"` + `size="sm"` 下严格正交渲染 `24×24px`（圆角 `6px`）；④ 工作空间保留月度项目归档结构但日常问答禁止无故预读 `README.md`/`示例项目`，全链路禁向用户裸露 `/home/dsh/...` 路径（统一表述为「资料库 → 我的空间」） | 本文件 / docs/agents/customization.md / GLOSSARY.md |
 | 2026-11-28（平台准入控制与全链路体验收口） | **双模平台准入门禁、全栈业务应用免重启热挂载、受控浏览器防反控后台与资料库/连接器体验打磨**：① `/ops`「组织与成员 → 平台准入范围」新增 `scoped`（ISC 组织子树 `org_ids` + 特批白名单 `usernames`，线上默认开放 `o1` + `waibuce`）与 `all` 双模准入（`platform-admin` 保底放行），Hub 与平台双层 `403` 中文受限拦截绝不唤醒实例，缩窄范围自动停运行中容器；② 前端轮询与窗口焦点同步动态热挂载/移除已授权全栈业务应用（免重启工作台）；③ `browser-gate.mjs` 硬阻断受控浏览器反登 `/ops`、`/api/admin/*`、`/hub/admin` 并支持断连无感重拉，工作空间禁擅改 `README.md` 与自写登录脚本，清零文件卡片无桌面英文提示；④ Office 文档隐藏外层重复批注、云文档实质保存/润色自动递增版本并显式提供「恢复此版本」，输入框顶部显著引用条带 + `@` 资料库检索 + 草稿模板替换不叠加 + 左栏「删除会话」，统一术语「扩展工具连接器」 | 本文件 / GLOSSARY.md / docs/architecture.md / docs/agents/customization.md / docs/plugins.md |
 | 2026-11-29（试用反馈收口、业务系统双层自动登录与防级联超时加固） | **个人账户工号与岗位去重、双层业务系统同步自动登录代填、网页自动操作防级联超时与僵尸胶水清零**：① `/api/whoami` 补齐 `employ_no`，「设置 → 账户」展示「员工工号」（未登记显示 `未配置`）并在 `position` 已含 `duty` 后缀时自动去重；② 「设置 → 自动登录凭据」扩展为「统一认证（ISC_SSO）凭据」+ 多套「具体业务系统登录凭据」（`/api/me/vault/systems`：系统名称、登录页地址/域名、账号、AES-256-GCM 密文口令），`browser-gate.mjs` 经 `/api/instance/vault/autofill`（`X-DSH-Vault-Gate-Key` + 精确 `origin` 校验，禁平台后台）在导航后、返回模型前于 CDP 内核同步完成脱敏填表提交、抓拍掩码态「自动登录已代填」关键帧并返回登录后业务页面快照，阻断登录页/密码框 `browser_evaluate` 读取，`mock-isc` 新增 `/biz-demo/sso` 与 `/biz-demo/login` 双演示入口；③ `presets.mjs` 对 `standard`（中文办公化并剥离 `dsh-doc`）及全部数字员工统一收口 `tool-web` 为 `{ fetch: true, search: false }` 清零 `web_search` 报错，`playwright-mcp.json`（`action: 8000ms, navigation: 15000ms, snapshot.boxes: true`）与 `browser-gate.mjs` 单次 `~22s` 超时且进程存活不强杀不重放，缓存 `[box=...]` 抓拍交互前精准红框关键帧并全量映射中文步骤标题，提示词要求受阻切换信源须先说明原因并标注来源网址；④ **产品边界提纯与僵尸胶水清零**：将 `/mcp-demo` 联调演示端点从生产 `platform` 彻底剥离迁入 `mock-isc`，移除管理员手动连通性拨测写入 `egress_blocked` 安全审计表的逻辑（改为拨测结果框内联一键预填加白），清理 `dsh-web-workspace.mjs` 退役 `/files`/`/file`/`/mkdir`/`/upload` 路由、抽取 `/opt/dsh-web/host-token.mjs` 单点宿主令牌模块、移除 `identity.py` 空壳 `mirror_audit` | 本文件 / GLOSSARY.md / docs/agents/customization.md / docs/architecture.md / docs/manual.md |
+| 2026-11-29（三合一内网软件与依赖源中心与数据库底层库预装） | **建立三合一「内网软件与依赖源中心」（Python `pip` + Node `npm` + 通用驱动与离线工具库）并预装常用数据库底层 C 库**：① **Python 源（`/pypi/simple/`）**：新增 `deploy/pypi/`（`python:3.12-slim`，持久卷 `pypi-data` 随 `backup.sh` 备份，启动播种基础轮子，支持 `tools/pypi-import.py` 导入，零外网穿透），`:8080` 只读 PEP 503 Simple `#sha256` 经 Hub `extra_routes` 免密暴露、`:8081` 仅内网 `Bearer ${DSH_PLATFORM_API_TOKEN}` 受控管理（经 `platform` `/api/pypi/packages` 与 `/api/admin/pypi/packages`），打通本机、`start.sh` 沙箱 `~/.local` 与 `guardian.py` 全栈 `.tgz` 构建三端闭环；② **Node 源（`/npm/`）**：收紧 `verdaccio` 为 `publish/unpublish: $authenticated`（受控账号 `market-bot` / `MARKET_BOT_PASSWORD`）并自动同步 `@dsh-web/ui`（普通包不混入能力广场），经 Hub `extra_routes` → `pypi:8080` 提供严格只读（仅 `GET/HEAD`，重写 tarball 为同源 `${PUBLIC_ORIGIN}/npm/...`）反向代理与 `/api/mirrors/npm`、`/api/admin/mirrors/npm` 管理接口；③ **驱动与工具库（`/artifacts/`）**：共享 `pypi-data` 卷 `/data/artifacts/` 托管 `db-drivers` / `runtimes` / `cli-tools` / `fonts-docs` 四类离线二进制，经 `pypi:8080` 暴露同源直链 `/artifacts/{category}/{filename}` 与 `/api/mirrors/artifacts`、`/api/admin/mirrors/artifacts` 管理接口；④ **双端界面与数据库底层库预装**：`/ops → 应用与能力中心` 与员工 `工具箱 → 能力广场` 统一新增 **`内网软件源`**（`Python (pip) | Node (npm) | 驱动与工具包`）；明确不内置 `apt` 源与 Docker Registry（归口信通云 Harbor 或 `offline-export.sh`），`instance` 与 `platform`（含全栈基座）镜像预装 `libpq5`、`unixodbc`、`libmariadb3` 及 `pymysql`、`psycopg2-binary` | 本文件 / GLOSSARY.md / docs/architecture.md / docs/deployment.md / docs/scenario-onboarding.md / docs/manual.md |

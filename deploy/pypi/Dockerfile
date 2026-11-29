@@ -1,0 +1,86 @@
+FROM python:3.12-slim
+
+WORKDIR /app
+
+RUN pip install --no-cache-dir \
+    "fastapi==0.115.6" \
+    "uvicorn[standard]==0.32.1" \
+    "httpx==0.28.1" \
+    "python-multipart==0.0.20" \
+    "packaging>=24.0"
+
+# 预置常用纯离线 Python 标准轮子种子包与通用离线配置辅助包（容器首次挂载空卷自动播种，运行期零外网穿透）
+RUN mkdir -p /opt/pypi-seed /opt/artifacts-seed/cli-tools \
+    && pip download --only-binary=:all: -d /opt/pypi-seed \
+       "pymysql>=1.1.1" \
+       "tabulate>=0.9.0" \
+       "markdown>=3.6" \
+       "et_xmlfile>=1.1.0" \
+       "six>=1.16.0" \
+       "typing_extensions>=4.10.0" \
+       "iniconfig>=2.0.0" \
+       "packaging>=24.0" \
+    && python3 - <<'PY'
+import io
+import tarfile
+import time
+
+now = int(time.time())
+files = {
+    "dsh-offline-helper-1.0.0/README.md": (
+        "# 信通千问 · 内网软件源本机配置助手 (v1.0.0)\n\n"
+        "本工具包用于在内网办公终端或研发环境一键配置平台内置的 Python (pip) 与 Node (npm) 离线软件源。\n\n"
+        "## Linux / macOS 快速配置\n\n"
+        "```bash\n"
+        "bash setup-mirrors.sh https://<平台域名>\n"
+        "```\n\n"
+        "## Windows PowerShell 快速配置\n\n"
+        "```powershell\n"
+        ".\\setup-mirrors.ps1 -Origin https://<平台域名>\n"
+        "```\n"
+    ),
+    "dsh-offline-helper-1.0.0/setup-mirrors.sh": (
+        "#!/usr/bin/env bash\n"
+        "set -euo pipefail\n"
+        "ORIGIN=\"${1:-http://127.0.0.1:8000}\"\n"
+        "ORIGIN=\"${ORIGIN%/}\"\n"
+        "HOST=\"$(echo \"$ORIGIN\" | sed -E 's#^https?://([^/:]+).*#\\1#')\"\n"
+        "pip config set global.index-url \"${ORIGIN}/pypi/simple/\"\n"
+        "if [[ \"$ORIGIN\" == http://* ]]; then\n"
+        "  pip config set global.trusted-host \"$HOST\"\n"
+        "fi\n"
+        "if command -v npm >/dev/null 2>&1; then\n"
+        "  npm config set registry \"${ORIGIN}/npm/\"\n"
+        "fi\n"
+        "echo \"已绑定内网软件源: ${ORIGIN}\"\n"
+    ),
+    "dsh-offline-helper-1.0.0/setup-mirrors.ps1": (
+        "param([string]$Origin = \"http://127.0.0.1:8000\")\n"
+        "$Origin = $Origin.TrimEnd('/')\n"
+        "$Uri = [System.Uri]$Origin\n"
+        "pip config set global.index-url \"$Origin/pypi/simple/\"\n"
+        "if ($Uri.Scheme -eq 'http') {\n"
+        "  pip config set global.trusted-host $Uri.Host\n"
+        "}\n"
+        "if (Get-Command npm -ErrorAction SilentlyContinue) {\n"
+        "  npm config set registry \"$Origin/npm/\"\n"
+        "}\n"
+        "Write-Host \"已绑定内网软件源: $Origin\"\n"
+    ),
+}
+
+with tarfile.open("/opt/artifacts-seed/cli-tools/dsh-offline-helper-1.0.0.tar.gz", "w:gz") as tf:
+    for name, text in files.items():
+        raw = text.encode("utf-8")
+        ti = tarfile.TarInfo(name)
+        ti.size = len(raw)
+        ti.mtime = now
+        ti.mode = 0o755 if name.endswith(".sh") else 0o644
+        tf.addfile(ti, io.BytesIO(raw))
+PY
+
+COPY app.py /app/app.py
+
+EXPOSE 8080 8081
+
+CMD ["python3", "/app/app.py"]

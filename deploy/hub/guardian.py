@@ -52,6 +52,7 @@ _RESERVED_APPS = {
     "platform", "hub", "onlyoffice", "verdaccio", "model-gateway",
     "egress-proxy", "mock-isc", "litellm-db", "platform-db", "supervision",
     "mock-llm", "market-sync", "instance-image",
+    "pypi", "npm", "artifacts",
 }
 _FORBIDDEN_ENV_KEYS = {
     "LD_PRELOAD", "LD_LIBRARY_PATH", "PYTHONPATH", "PYTHONSTARTUP",
@@ -284,7 +285,11 @@ class Handler(BaseHTTPRequestHandler):
                 base_img = os.environ.get("DSH_APP_BASE_IMAGE", "dsh-web-platform:local").strip() or "dsh-web-platform:local"
                 entry_mod = "app:app" if os.path.isfile(os.path.join(tmpdir_real, "app.py")) else "server:app"
                 has_req = os.path.isfile(os.path.join(tmpdir_real, "requirements.txt"))
-                pip_line = "RUN pip install --no-cache-dir -r requirements.txt\n" if has_req else ""
+                pip_line = (
+                    "RUN pip install --no-cache-dir -i http://pypi:8080/simple/ --trusted-host pypi -r requirements.txt\n"
+                    if has_req
+                    else ""
+                )
                 with open(dockerfile_path, "w", encoding="utf-8") as df:
                     df.write(
                         f"FROM {base_img}\n"
@@ -298,7 +303,16 @@ class Handler(BaseHTTPRequestHandler):
 
             cli = docker.from_env()
             img_tag = f"dsh-app-{svc}:{ver}"
-            cli.images.build(path=tmpdir_real, tag=img_tag, rm=True)
+            cli.images.build(
+                path=tmpdir_real,
+                tag=img_tag,
+                rm=True,
+                network_mode=INTERNAL_NET,
+                buildargs={
+                    "PIP_INDEX_URL": "http://pypi:8080/simple/",
+                    "PIP_TRUSTED_HOST": "pypi",
+                },
+            )
 
             cname = f"dsh-app-{svc}"
             try:

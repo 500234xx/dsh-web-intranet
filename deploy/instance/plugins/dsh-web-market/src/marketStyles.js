@@ -426,6 +426,179 @@ const MARKET_CSS = `
   background: var(--q-surface-1);
 }
 
+/* 能力广场 → 内网软件源只读视图 */
+.q-mirror-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.q-mirror-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.q-mirror-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 20px;
+  border-radius: var(--q-r-lg);
+  border: 1px solid var(--q-line);
+  background: var(--q-surface-1);
+}
+.q-mirror-guide__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.q-mirror-guide__title {
+  font-size: var(--q-fs-title-sm);
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--q-text-1);
+}
+.q-mirror-guide__status {
+  white-space: normal;
+}
+.q-mirror-cmds {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+@media (max-width: 860px) {
+  .q-mirror-cmds {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.q-mirror-cmd-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--q-r-md);
+  border: 1px solid var(--q-line-strong);
+  background: var(--q-bg);
+  min-width: 0;
+}
+.q-mirror-cmd-box__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.q-mirror-cmd-box__label {
+  font-size: var(--q-fs-caption);
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--q-text-2);
+}
+.q-mirror-cmd-box__code {
+  margin: 0;
+  font-family: var(--q-font-mono);
+  font-size: 12.5px;
+  line-height: 19px;
+  color: var(--q-text-1);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.q-mirror-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+  font-size: var(--q-fs-body-sm);
+  color: var(--q-text-2);
+}
+.q-mirror-note__code {
+  font-family: var(--q-font-mono);
+  font-size: 12.5px;
+  padding: 2px 6px;
+  border-radius: var(--q-radius-xs);
+  background: var(--q-surface-2);
+  color: var(--q-text-1);
+}
+.q-mirror-catbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.q-mirror-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--q-line);
+}
+.q-mirror-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 12px;
+  border-bottom: 1px solid var(--q-line);
+  transition: background-color var(--q-dur-1) var(--q-ease);
+}
+.q-mirror-row:hover {
+  background: var(--q-surface-1);
+}
+.q-mirror-row__main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.q-mirror-row__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.q-mirror-row__name {
+  font-family: var(--q-font-mono);
+  font-size: 14.5px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--q-text-1);
+  word-break: break-all;
+}
+.q-mirror-row__desc {
+  font-size: var(--q-fs-body-sm);
+  line-height: 20px;
+  color: var(--q-text-2);
+}
+.q-mirror-row__meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: var(--q-fs-caption);
+  line-height: 18px;
+  color: var(--q-text-3);
+}
+.q-mirror-row__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+@media (max-width: 680px) {
+  .q-mirror-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .q-mirror-row__actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
 /* 工坊整页编辑器与一句话智能生成栏 */
 .q-ws-ai-bar {
   padding: 14px 24px;

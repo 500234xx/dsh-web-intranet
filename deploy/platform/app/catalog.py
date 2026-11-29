@@ -1626,6 +1626,7 @@ _RESERVED_MANAGED_SVCS = {
     "platform", "hub", "onlyoffice", "verdaccio", "model-gateway",
     "egress-proxy", "mock-isc", "litellm-db", "platform-db", "supervision",
     "mock-llm", "market-sync", "instance-image",
+    "pypi", "npm", "artifacts",
 }
 _TGZ_SINGLE_FILE_MAX = 20 * 1024 * 1024
 _TGZ_UNCOMPRESSED_MAX = 80 * 1024 * 1024
@@ -1710,8 +1711,107 @@ def split_tgz_frontend_and_service(data: bytes, pkg: str, dsh: dict) -> tuple[by
     }
 
 
+_VERDACCIO_TOKEN_CACHE: dict[tuple[str, str, str], str] = {}
+
+
+def _httpx_put_compat(url: str, *, json_body: dict, headers: dict[str, str] | None = None, timeout: float = 30):
+    if headers:
+        try:
+            return httpx.put(url, json=json_body, headers=headers, timeout=timeout)
+        except TypeError:
+            return httpx.put(url, json=json_body, timeout=timeout)
+    return httpx.put(url, json=json_body, timeout=timeout)
+
+
+def _httpx_request_compat(method: str, url: str, *, headers: dict[str, str] | None = None, json_body: dict | None = None, timeout: float = 30):
+    kw: dict = {"timeout": timeout}
+    if headers:
+        kw["headers"] = headers
+    if json_body is not None:
+        kw["json"] = json_body
+    try:
+        return httpx.request(method, url, **kw)
+    except TypeError:
+        kw.pop("headers", None)
+        return httpx.request(method, url, **kw)
+
+
+def verdaccio_auth_headers(registry_url: str, *, force_refresh: bool = False) -> dict[str, str]:
+    """获取或刷新受控账号 market-bot 的 Verdaccio 6 Bearer/Basic 鉴权请求头。
+
+    Verdaccio 6 在 publish/unpublish: $authenticated 模式下：
+    - 首次调用 PUT /-/user/org.couchdb.user:market-bot 创建用户并返回 201 {"token": "..."}；
+    - 老账号已存在时，同名同口令调用 PUT /-/user/org.couchdb.user:market-bot 直接验证口令并返回 201 {"token": "..."}；
+    - 兼容严格 CouchDB 返回 409 的场景（回退 POST /_session 或 Basic 凭据）。
+    """
+    reg = registry_url.rstrip("/")
+    bot_user = (os.environ.get("MARKET_BOT_USER") or "market-bot").strip() or "market-bot"
+    bot_pw = os.environ.get("MARKET_BOT_PASSWORD", "market-bot-pw")
+    cache_key = (reg, bot_user, bot_pw)
+    if force_refresh:
+        _VERDACCIO_TOKEN_CACHE.pop(cache_key, None)
+    elif cache_key in _VERDACCIO_TOKEN_CACHE:
+        return {"Authorization": _VERDACCIO_TOKEN_CACHE[cache_key]}
+
+    basic_val = "Basic " + base64.b64encode(f"{bot_user}:{bot_pw}".encode("utf-8")).decode("ascii")
+    login_payload = {"name": bot_user, "password": bot_pw, "type": "user"}
+    try:
+        r = _httpx_put_compat(
+            f"{reg}/-/user/org.couchdb.user:{urllib.parse.quote(bot_user, safe='')}",
+            json_body=login_payload,
+            timeout=10,
+        )
+        if r.status_code in (200, 201):
+            data = r.json() if hasattr(r, "json") else {}
+            tok = str((data or {}).get("token") or "").strip()
+            if tok:
+                auth_val = f"Bearer {tok}"
+                _VERDACCIO_TOKEN_CACHE[cache_key] = auth_val
+                return {"Authorization": auth_val}
+            return {"Authorization": basic_val}
+        if r.status_code == 409:
+            # Verdaccio 6 中老用户已存在时 PUT /-/user/org.couchdb.user:<name> 返回 409，
+            # 携带 Basic 凭据调用 /-rev/undefined 即返回 201 {"token": "..."} 完成二次登录
+            try:
+                rr = _httpx_put_compat(
+                    f"{reg}/-/user/org.couchdb.user:{urllib.parse.quote(bot_user, safe='')}/-rev/undefined",
+                    json_body=login_payload,
+                    headers={"Authorization": basic_val},
+                    timeout=10,
+                )
+                if rr.status_code in (200, 201):
+                    rdata = rr.json() if hasattr(rr, "json") else {}
+                    rtok = str((rdata or {}).get("token") or "").strip()
+                    if rtok:
+                        auth_val = f"Bearer {rtok}"
+                        _VERDACCIO_TOKEN_CACHE[cache_key] = auth_val
+                        return {"Authorization": auth_val}
+            except Exception:
+                pass
+            try:
+                sr = httpx.post(
+                    f"{reg}/_session",
+                    json={"name": bot_user, "password": bot_pw},
+                    timeout=8,
+                )
+                if sr.status_code in (200, 201):
+                    sdata = sr.json() if hasattr(sr, "json") else {}
+                    stok = str((sdata or {}).get("token") or "").strip()
+                    if stok:
+                        auth_val = f"Bearer {stok}"
+                        _VERDACCIO_TOKEN_CACHE[cache_key] = auth_val
+                        return {"Authorization": auth_val}
+            except Exception:
+                pass
+            _VERDACCIO_TOKEN_CACHE[cache_key] = basic_val
+            return {"Authorization": basic_val}
+    except Exception:
+        pass
+    return {"Authorization": basic_val}
+
+
 def publish_tgz_to_registry(data: bytes, manifest: dict, registry_url: str) -> tuple[bool, str]:
-    """将 .tgz 推送至 Verdaccio，完整支持首个版本发布与多版本平滑升级。"""
+    """将 .tgz 推送至 Verdaccio（自动携带 market-bot 鉴权令牌），完整支持首个版本发布与多版本平滑升级。"""
     pkg = manifest["name"]
     version = manifest["version"]
     reg = registry_url.rstrip("/")
@@ -1740,8 +1840,12 @@ def publish_tgz_to_registry(data: bytes, manifest: dict, registry_url: str) -> t
         "versions": {version: manifest},
         "_attachments": attachment,
     }
+    auth_hdrs = verdaccio_auth_headers(reg)
     try:
-        put = httpx.put(f"{reg}/{quoted}", json=payload, timeout=30)
+        put = _httpx_put_compat(f"{reg}/{quoted}", json_body=payload, headers=auth_hdrs, timeout=30)
+        if put.status_code in (401, 403):
+            auth_hdrs = verdaccio_auth_headers(reg, force_refresh=True)
+            put = _httpx_put_compat(f"{reg}/{quoted}", json_body=payload, headers=auth_hdrs, timeout=30)
     except httpx.HTTPError as exc:
         return False, f"制品源连接失败: {exc}"
 
@@ -1773,13 +1877,110 @@ def publish_tgz_to_registry(data: bytes, manifest: dict, registry_url: str) -> t
             "_attachments": attachment,
         }
         try:
-            put = httpx.put(f"{reg}/{quoted}", json=merged_payload, timeout=30)
+            put = _httpx_put_compat(f"{reg}/{quoted}", json_body=merged_payload, headers=auth_hdrs, timeout=30)
+            if put.status_code in (401, 403):
+                auth_hdrs = verdaccio_auth_headers(reg, force_refresh=True)
+                put = _httpx_put_compat(f"{reg}/{quoted}", json_body=merged_payload, headers=auth_hdrs, timeout=30)
         except httpx.HTTPError as exc:
             return False, f"制品源升级写入失败: {exc}"
 
     if put.status_code not in (200, 201):
         return False, f"registry {put.status_code}: {put.text[:160]}"
     return True, "published"
+
+
+def unpublish_from_registry(pkg_name: str, registry_url: str, *, version: str = "") -> tuple[bool, int, str]:
+    """从 Verdaccio 移除整个包或指定版本（自动携带 market-bot 鉴权头）。"""
+    reg = registry_url.rstrip("/")
+    quoted_slash = urllib.parse.quote(pkg_name, safe="@/")
+    quoted_encoded = urllib.parse.quote(pkg_name, safe="@")
+    doc_resp = None
+    used_quoted = quoted_slash
+    for cand in (quoted_encoded, quoted_slash):
+        try:
+            r = httpx.get(f"{reg}/{cand}", timeout=10)
+        except httpx.HTTPError as exc:
+            return False, 502, f"连接前端制品源失败: {exc}"
+        if r.status_code == 200:
+            doc_resp = r
+            used_quoted = cand
+            break
+    if doc_resp is None:
+        return False, 404, f"未在 npm 源中找到包: {pkg_name}"
+
+    doc = doc_resp.json() if hasattr(doc_resp, "json") else {}
+    rev = str(doc.get("_rev") or "1-0")
+    versions = dict(doc.get("versions") or {})
+    auth_hdrs = verdaccio_auth_headers(reg)
+
+    if version:
+        if version not in versions:
+            return False, 404, f"包 {pkg_name} 不存在版本 {version}"
+        if len(versions) > 1:
+            ver_meta = versions.pop(version, {}) or {}
+            dist_tags = dict(doc.get("dist-tags") or {})
+            remaining_vers = list(versions.keys())
+            for tk, tv in list(dist_tags.items()):
+                if tv == version:
+                    dist_tags[tk] = remaining_vers[-1]
+            dist_tags.setdefault("latest", remaining_vers[-1])
+            updated_doc = {**doc, "versions": versions, "dist-tags": dist_tags}
+            try:
+                ur = _httpx_put_compat(
+                    f"{reg}/{used_quoted}/-rev/{urllib.parse.quote(rev, safe='')}",
+                    json_body=updated_doc,
+                    headers=auth_hdrs,
+                    timeout=20,
+                )
+                if ur.status_code in (401, 403):
+                    auth_hdrs = verdaccio_auth_headers(reg, force_refresh=True)
+                    ur = _httpx_put_compat(
+                        f"{reg}/{used_quoted}/-rev/{urllib.parse.quote(rev, safe='')}",
+                        json_body=updated_doc,
+                        headers=auth_hdrs,
+                        timeout=20,
+                    )
+                if ur.status_code not in (200, 201):
+                    return False, 502, f"更新包版本元数据失败（HTTP {ur.status_code}）"
+                tar_url = str((ver_meta.get("dist") or {}).get("tarball") or "")
+                tar_fn = tar_url.rsplit("/", 1)[-1] if tar_url else f"{pkg_name.rsplit('/', 1)[-1]}-{version}.tgz"
+                new_rev = rev
+                try:
+                    refreshed = httpx.get(f"{reg}/{used_quoted}", timeout=10)
+                    if refreshed.status_code == 200:
+                        new_rev = str(refreshed.json().get("_rev") or rev)
+                except Exception:
+                    pass
+                _httpx_request_compat(
+                    "DELETE",
+                    f"{reg}/{quoted_slash}/-/{urllib.parse.quote(tar_fn, safe='')}/-rev/{urllib.parse.quote(new_rev, safe='')}",
+                    headers=auth_hdrs,
+                    timeout=20,
+                )
+                return True, 200, "version_removed"
+            except httpx.HTTPError as exc:
+                return False, 502, f"移除指定版本失败: {exc}"
+
+    try:
+        dr = _httpx_request_compat(
+            "DELETE",
+            f"{reg}/{used_quoted}/-rev/{urllib.parse.quote(rev, safe='')}",
+            headers=auth_hdrs,
+            timeout=30,
+        )
+        if dr.status_code in (401, 403):
+            auth_hdrs = verdaccio_auth_headers(reg, force_refresh=True)
+            dr = _httpx_request_compat(
+                "DELETE",
+                f"{reg}/{used_quoted}/-rev/{urllib.parse.quote(rev, safe='')}",
+                headers=auth_hdrs,
+                timeout=30,
+            )
+        if dr.status_code not in (200, 201, 204, 404):
+            return False, 502, f"从制品源删除包失败（HTTP {dr.status_code}）"
+    except httpx.HTTPError as exc:
+        return False, 502, f"从制品源删除包失败: {exc}"
+    return True, 200, "package_removed"
 
 
 def _normalize_inline_skill_files(raw_files) -> list[dict]:
@@ -2936,7 +3137,11 @@ def register_catalog_routes(
             if doc.status_code == 200:
                 doc_found = True
                 rev = doc.json().get("_rev")
-                httpx.request("DELETE", f"{reg}/{quoted}/-rev/{rev}", timeout=30)
+                auth_hdrs = verdaccio_auth_headers(reg)
+                dr = _httpx_request_compat("DELETE", f"{reg}/{quoted}/-rev/{rev}", headers=auth_hdrs, timeout=30)
+                if dr.status_code in (401, 403):
+                    auth_hdrs = verdaccio_auth_headers(reg, force_refresh=True)
+                    _httpx_request_compat("DELETE", f"{reg}/{quoted}/-rev/{rev}", headers=auth_hdrs, timeout=30)
         except httpx.HTTPError:
             pass
         if not cur and not doc_found:

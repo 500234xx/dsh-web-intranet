@@ -18,6 +18,12 @@ ACTIONS = {
     "permission_change",
     "plugin_publish",
     "plugin_unpublish",
+    "pypi_upload",
+    "pypi_delete",
+    "npm_upload",
+    "npm_delete",
+    "artifact_upload",
+    "artifact_delete",
     "catalog_acl_update",
     "workshop_save",
     "workshop_delete",
@@ -156,7 +162,13 @@ _SECRET_VAL_RE = re.compile(
 def scrub_secrets(raw_str: str) -> str:
     """单向脱敏字符串中的鉴权口令、服务令牌、模型密钥与环境变量主密钥。"""
     s = _SECRET_VAL_RE.sub("***", str(raw_str or ""))
-    for env_k in ("LITELLM_MASTER_KEY", "DSH_PLATFORM_API_TOKEN", "DSH_PLATFORM_SECRET", "LLM_UPSTREAM_API_KEY"):
+    for env_k in (
+        "LITELLM_MASTER_KEY",
+        "DSH_PLATFORM_API_TOKEN",
+        "DSH_PLATFORM_SECRET",
+        "LLM_UPSTREAM_API_KEY",
+        "MARKET_BOT_PASSWORD",
+    ):
         ev = os.environ.get(env_k, "").strip()
         if len(ev) >= 6 and ev in s:
             s = s.replace(ev, "***")

@@ -26,6 +26,7 @@ from sqlalchemy import create_engine, text
 from app.catalog import CatalogStore, register_catalog_routes
 from app.foundation import AuditLog, PlatformAccessStore, ServiceStore, UserStatusStore
 from app.foundation_http import register_foundation
+from app.mirrors import register_mirrors_routes
 from app.library import (
     LIBRARY_MCP_TOOLS,
     LibraryStore,
@@ -1030,6 +1031,12 @@ def ops_health(request: Request):
         False,
     ))
     checks.append((
+        "pypi",
+        os.environ.get("DSH_PYPI_PUBLIC_URL", "http://pypi:8080")
+        .rstrip("/") + "/healthz",
+        False,
+    ))
+    checks.append((
         "egress-proxy",
         os.environ.get("DSH_EGRESS_PROXY_HEALTH_URL", "http://egress-proxy:3128/healthz"),
         True,
@@ -1095,6 +1102,7 @@ def ops_health(request: Request):
         "hub": "工作台调度中心",
         "model-gateway": "大模型网关",
         "verdaccio": "内部能力制品库",
+        "pypi": "内网软件源",
         "egress-proxy": "联网受控代理",
         "onlyoffice": "在线协同文档服务",
         "isc": "统一身份认证",
@@ -2091,6 +2099,17 @@ for prefix in ("", SERVICE_PATH):
         gateway_url_fn=lambda: _LITELLM,
         master_key=_LITELLM_KEY,
         default_model_fn=_primary_model_id,
+    )
+    register_mirrors_routes(
+        app,
+        prefix,
+        catalog=catalog_store,
+        services=service_store,
+        audit=audit_store,
+        identify=_identify,
+        roles_of=_roles_of,
+        service_token=SERVICE_TOKEN,
+        public_origin=PUBLIC_ORIGIN,
     )
     register_library_routes(
         app,

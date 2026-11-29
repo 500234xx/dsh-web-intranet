@@ -320,7 +320,7 @@ class EgressWhitelistStore:
         host = parsed.hostname.lower()
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
 
-        core = {"platform", "hub", "verdaccio", "model-gateway", "onlyoffice"}
+        core = {"platform", "hub", "verdaccio", "pypi", "model-gateway", "onlyoffice"}
         if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
             core.add("mock-isc")
         if extra_allowed_hosts:

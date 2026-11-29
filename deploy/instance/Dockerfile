@@ -4,9 +4,10 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
        python3 python3-pip curl ca-certificates iptables procps \
        tini zstd fonts-noto-cjk poppler-utils qpdf jq zip unzip \
+       libpq5 unixodbc libmariadb3 \
     && rm -rf /var/lib/apt/lists/*
 
-# jupyter-server-proxy 的 standaloneproxy + 通用办公/数据分析/PDF/图表 Python 运行库（供公文/PPT/台账/制度比对技能直调）
+# jupyter-server-proxy 的 standaloneproxy + 通用办公/数据分析/PDF/图表/常用数据库 Python 运行库（供公文/PPT/台账/制度比对技能及内网库直连调用）
 RUN pip3 install --no-cache-dir --break-system-packages \
     "jupyter-server-proxy==4.6.1" \
     "jupyterhub==5.4.3" \
@@ -24,7 +25,9 @@ RUN pip3 install --no-cache-dir --break-system-packages \
     "markdown>=3.6" \
     "pyyaml>=6.0.1" \
     "beautifulsoup4>=4.12.0" \
-    "lxml>=5.2.0"
+    "lxml>=5.2.0" \
+    "pymysql>=1.1.1" \
+    "psycopg2-binary>=2.9.9"
 
 # DSH 官方版本，锁定 0.2.2-rc.2，不修改
 RUN npm install -g @deepseek-ai/dsh@0.2.2-rc.2
@@ -35,6 +38,7 @@ RUN npm install -g pnpm@9.15.9 http-proxy@1.18.1 @playwright/mcp@0.0.86 \
     && npx --yes playwright install --with-deps chromium
 
 COPY start.sh preinstall-plugins.sh fulfill-plugins.sh admin-patch.mjs host-token.mjs browser-start.sh browser-stop.sh browser-gate.mjs front-proxy.cjs playwright-mcp.json market-bundles.py market-publish.py dsh-web-activity.mjs dsh-web-recover.mjs dsh-web-branding.mjs dsh-web-workspace.mjs dsh-web-mcp.mjs audit-watch.mjs /opt/dsh-web/
+COPY ui-kit /opt/dsh-ui-kit/
 
 # 统一市场货源：内网能用的官方可选 bundle 连依赖闭包打成 tgz 随镜像
 # （market-sync 服务部署时发进 verdaccio），然后把官方目录里全部

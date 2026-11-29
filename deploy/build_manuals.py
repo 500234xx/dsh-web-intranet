@@ -215,7 +215,7 @@ def build_platform_trial_manual():
                 "王昭辉",
                 "wangzhaohui（王昭辉 · 数字平台架构中心）",
                 "第4章_工具箱与我的工坊_测试数据/",
-                "能力广场筛选与开关启停、复制官方数字员工微调、一句话智能生成数字员工、上传 .md/.zip 新建技能、在线添加脚本并「在沙箱中试运行」、扩展工具连接器（http://mock-isc:9100/mcp-demo）「测试连接」与密钥掩码、申请上架",
+                "能力广场筛选与开关启停、「内网软件源」（Python (pip) / Node (npm) / 驱动与工具包）只读检索与一键复制本机配置/安装/下载命令、复制官方数字员工微调、一句话智能生成数字员工、上传 .md/.zip 新建技能、在线添加脚本并「在沙箱中试运行」、扩展工具连接器（http://mock-isc:9100/mcp-demo）「测试连接」与密钥掩码、申请上架",
             ],
             [
                 "第 5 章",
@@ -223,7 +223,7 @@ def build_platform_trial_manual():
                 "沈正华",
                 "shenzhenghua（沈正华 · 已开通管理员）\n越权验证小号：waibuce（张外 · 星河供电公司）",
                 "第5章_运营管理后台_测试数据/",
-                "全局顶栏健康胶囊与运营概览、四级组织树去重计数、平台准入范围控制（配置允许哪些部门与人员使用平台）、成员实例与配额管理、应用与能力中心新建能力/缩进组织授权/上架审批/全栈 .tgz 免重启上下架与北京时间实名运行日志、知识与模板治理、模型拨测热切、联网双模切换与拦截加白、安全审计回放、越权拦截",
+                "全局顶栏健康胶囊（含内网软件源探针）与运营概览、四级组织树去重计数、平台准入范围控制（配置允许哪些部门与人员使用平台）、成员实例与配额管理、应用与能力中心新建能力/缩进组织授权/上架审批/「内网软件源」（Python (pip) / Node (npm) / 驱动与工具包）批量上传、检索与移除/全栈 .tgz 免重启上下架与北京时间实名运行日志、知识与模板治理、模型拨测热切、联网双模切换与拦截加白、安全审计回放、越权拦截",
             ],
         ],
     )
@@ -352,11 +352,12 @@ def build_platform_trial_manual():
         "王昭辉登录账号 wangzhaohui / Cqep.1234 ，打开压缩包「第4章_工具箱与我的工坊_测试数据/」目录，同步填写反馈表《第4章_工具箱与我的工坊》工作表。",
         bold_prefix="【测试准备】",
     )
-    add_h2(doc, "4.1 能力广场筛选、启停开关与复制官方数字员工微调")
+    add_h2(doc, "4.1 能力广场筛选、「内网软件源」查阅与复制官方数字员工微调")
     add_para(
         doc,
-        "1. 分类检索与开关启停：进入左侧「工具箱 → 能力广场」，切换「数字员工 | 技能 | 扩展工具连接器」分类并测试搜索框过滤；拨动某一位数字员工右侧开关停用，切回新会话核对其从九宫格隐藏，再重新启用恢复。\n"
-        "2. 详情抽屉与一键复制：点击「公文拟稿专员」打开右侧详情抽屉查阅职责说明，点击底部「复制为我的数字员工」，验证自动进入「我的工坊」生成个人副本，微调简介后点击「保存」。",
+        "1. 分类检索与开关启停：进入左侧「工具箱 → 能力广场」，切换「数字员工 | 办公技能 | 扩展工具连接器 | 内网软件源」四个一级分类并测试搜索框过滤；拨动某一位数字员工右侧开关停用，切回新会话核对其从九宫格隐藏，再重新启用恢复。\n"
+        "2. 详情抽屉与一键复制：点击「公文拟稿专员」打开右侧详情抽屉查阅职责说明，点击底部「复制为我的数字员工」，验证自动进入「我的工坊」生成个人副本，微调简介后点击「保存」。\n"
+        "3. 「内网软件源」三合一只读检索与一键复制配置/安装/下载命令：在能力广场切换到「内网软件源」，依次切换「Python (pip) | Node (npm) | 驱动与工具包」三个子视图：核对顶部「本机与智能体接入指南」清晰展示本机 pip（pip config set global.index-url https://dsh.500234.cn/pypi/simple/）与 npm/pnpm（npm config set registry https://dsh.500234.cn/npm/）永久配置命令，并用绿点注明「智能体对话与工坊沙箱已自动绑定本内网源，直接运行 pip install <包名> 即可使用」，平台青衡 UI 组件库 @dsh-web/ui 归口在 Node (npm) 列表而不混入能力广场卡片；测试关键词即时过滤与驱动包四分类（数据库客户端与驱动 / 开发运行时与安装包 / 命令行与编辑器插件 / 字体与办公组件）筛选，点击右侧「复制安装命令」（或驱动包的「下载」+「复制链接」）核验弹出「已复制安装命令」提示，且员工端界面纯只读无上传或删除入口。",
     )
     add_fig(doc, "22_toolbox.png", "图 4-1 工具箱能力广场：数字员工、技能与扩展工具连接器分类浏览与启停开关")
 
@@ -382,19 +383,20 @@ def build_platform_trial_manual():
     add_h2(doc, "5.1 运营概览、四级组织树去重计数与「平台准入范围控制」测试")
     add_para(
         doc,
-        "1. 运营概览与全局常驻系统服务状态胶囊：核对活跃人数、会话统计、热门数字员工排行与全中文最新管理动态；依次切换后台 5 个模块，核对右上角绿灯「系统服务正常」状态胶囊全局常驻，点击可展开各核心服务健康检查详情。\n"
+        "1. 运营概览与全局常驻系统服务状态胶囊：核对活跃人数、会话统计、热门数字员工排行与全中文最新管理动态；依次切换后台 5 个模块，核对右上角绿灯「系统服务正常」状态胶囊全局常驻，点击可展开包含 pypi / verdaccio 内网软件源探针在内的各核心服务健康检查详情。\n"
         "2. 四级组织树精准去重计数、CPU/内存监控、「停用账号 / 恢复启用」与配额管理：进入「组织与成员 → 成员与实例」，点击左侧四级组织树不同单位/部门（对比信息通信分公司与星河供电公司下属同名部门人数无串算），查看成员状态（区分运行中/休眠/未开通准入/账号已停用）与实例 CPU/内存；对闲置账号 chenyu（切勿停用第 1~4 章在测同事账号）测试「停用账号」验证即时熔断后点「恢复启用」还原；尝试取消当前登录管理员 shenzhenghua 自身管理员权限验证防自删保护；切到「运行配额」核对容器 CPU/内存与空闲回收时长（≥60 秒下限保护）。\n"
         "3. 「平台准入范围控制（配置允许哪些部门与人员使用平台）」测试：切换到「组织与成员 → 平台准入范围」子页签，核对默认启用「按授权部门与人员准入」，左侧递归组织树已勾选「信息通信分公司」（覆盖全部下属处室与班组），右侧跨单位特批个人白名单已含外单位测试号 waibuce（张外 · 星河供电公司），顶部实时统计已授权可登录人数；可搜索或使用未加入准入范围的外单位账号 zhoumin（周敏 · 星河供电公司运行检修部）尝试登录，验证直接返回 403 中文友好受限页且绝不拉起容器（注意保持「信息通信分公司 + waibuce」准入配置不变，确保各章测试顺畅）。",
     )
     add_fig(doc, "08_ops_home.png", "图 5-1 运营管理台：运营概览核心指标、管理动态与全局顶栏健康状态胶囊")
     add_fig(doc, "08b_ops_org_tree.png", "图 5-2 组织与成员：四级组织架构树精准计数、成员实例与平台准入范围管理")
 
-    add_h2(doc, "5.2 「应用与能力中心」缩进授权、「详情」审阅与全栈 .tgz 免重启上下架测试")
+    add_h2(doc, "5.2 「应用与能力中心」缩进授权、「内网软件源」与全栈 .tgz 免重启上下架测试")
     add_para(
         doc,
         "1. 可视化新建官方能力与父子缩进组织树授权：在「应用与能力中心」点击「+ 新建数字员工」或「+ 新建技能」（可上传 03 号 .zip 包）创建测试官方能力；点击「授权范围」，核对抽屉内四级组织树严格按父子层级缩进排列（信通分公司下属 10 个部门紧跟其下方缩进，不与星河供电公司混排），勾选部门保存。\n"
         "2. 上架单「详情」审阅审批与自建巡检封禁：在「审核与合规巡检」点击条目的「详情」按钮，在抽屉中逐字审阅岗位职责说明、技能 SKILL.md、附属脚本与脱敏连接器配置（核对密钥掩码），随后执行「批准/退回」与「封禁/解封」测试。\n"
-        "3. 全栈业务能力包（.tgz）一键上架、免重启出菜单、深浅色核验、「运行日志」实名审计与一键下架：在「业务应用」页签点击「上传能力包 (.tgz)」上传《02_设备借用全栈能力包_dsh-web-equip-ledger-1.0.0.tgz》，将可见范围授权给「信息通信分公司」；点击左下角「返回我的工作台」（无需手动重启工作台），核对左侧主导航自动出现「设备借用」菜单，登记一条仪器借用记录并点击确认归还，切换浅色与深色模式验证文字表单均高对比清晰；返回后台点开「设备借用」的「运行日志」抽屉，核对显示北京时间启动时间、/healthz 探活耗时及「[设备借用审计] 操作人=shenzhenghua ...」实名业务日志；最后点击「下架」，核对后台容器自动清理且工作台左侧「设备借用」菜单免重启自动消失（必做还原）。",
+        "3. 全栈业务能力包（.tgz）一键上架、免重启出菜单、深浅色核验、「运行日志」实名审计与一键下架：在「业务应用」页签点击「上传能力包 (.tgz)」上传《02_设备借用全栈能力包_dsh-web-equip-ledger-1.0.0.tgz》，将可见范围授权给「信息通信分公司」；点击左下角「返回我的工作台」（无需手动重启工作台），核对左侧主导航自动出现「设备借用」菜单，登记一条仪器借用记录并点击确认归还，切换浅色与深色模式验证文字表单均高对比清晰；返回后台点开「设备借用」的「运行日志」抽屉，核对显示北京时间启动时间、/healthz 探活耗时及「[设备借用审计] 操作人=shenzhenghua ...」实名业务日志；最后点击「下架」，核对后台容器自动清理且工作台左侧「设备借用」菜单免重启自动消失（必做还原）。\n"
+        "4. 「内网软件源」主页签（Python (pip) | Node (npm) | 驱动与工具包）批量上传、检索校验与二次确认移除：在「应用与能力中心」切换到「内网软件源」主页签，依次切换「Python (pip)」「Node (npm)」「驱动与工具包」三个子视图，核对顶部展示本机一键配置命令复制、下方列表展示内置播种轮子包与 @dsh-web/ui 组件包等已收录项（含版本号、体积或 SHA256 校验摘要）并支持搜索过滤；分别测试在三个子视图上传合法的 Python .whl/.tar.gz 包、通用 npm .tgz 包及指定分类（db-drivers / runtimes / cli-tools / fonts-docs）的离线工具包，验证入库后员工端「工具箱 → 能力广场 → 内网软件源」及同源只读地址（/pypi/simple/、/npm/、/artifacts/）同步可见可用，且外部终端直接向 /npm/ 执行 npm publish 被只读代理严格拦截；对刚上传的测试包点击「移除」，核对弹出二次确认提示，确认后移除并记入安全审计流水。",
     )
     add_fig(doc, "26_ops_toolbox.png", "图 5-3 应用与能力中心：新建能力、层级缩进组织授权与审核巡检")
     add_fig(doc, "27a_ops_fullstack_tgz_uploaded.png", "图 5-4 上传单个全栈 .tgz 能力包自动拉起独立后端容器")
@@ -427,7 +429,7 @@ def build_scenario_onboarding_manual():
     )
     add_para(
         doc,
-        "「信通千问」严守内网多用户智能体平台底座边界（统一单点登录、四级组织权限树、每用户独立隔离容器、受控联网出口、受控网页自动操作、OnlyOffice 在线协同知识库与统一模型网关），底座仓库不含任何业务场景代码与测试。"
+        "「信通千问」严守内网多用户智能体平台底座边界（统一单点登录、四级组织权限树、每用户独立隔离容器、三合一内网软件与依赖源中心、受控联网出口、受控网页自动操作、OnlyOffice 在线协同知识库与统一模型网关），底座仓库不含任何业务场景代码与测试。"
         "各部门及外部承建团队新增知识模板、算表脚本技能、网页自动操作、扩展工具连接器或独立全栈业务应用，一律按本手册的标准接口打包挂载，无需修改底座仓库任何一行源码。",
         bold_prefix="【总则与边界铁律】",
     )
@@ -435,7 +437,7 @@ def build_scenario_onboarding_manual():
     add_para(
         doc,
         "统一访问地址：员工工作台 https://dsh.500234.cn ｜ 运营管理后台 https://dsh.500234.cn/services/platform/ops（登录后点左下角姓名旁「管理后台」按钮直达），统一登录密码：Cqep.1234 。"
-        "场景接入测试与准入准备负责人黄正杰（huangzhengjie）、何闯（hechuang）均已开通平台管理员（/ops）权限，可在工作台工坊与运营管理后台完整实操 .zip 脚本技能、扩展工具连接器（联调环境直连演示地址 http://mock-isc:9100/mcp-demo）、.tgz 全栈业务应用一键部署、容器运行日志实名审计查看、部门授权与联网白名单配置（体验完 dsh-web-equip-ledger-1.0.0.tgz 后请点「下架」保持环境整洁）。",
+        "场景接入测试与准入准备负责人黄正杰（huangzhengjie）、何闯（hechuang）均已开通平台管理员（/ops）权限，可在工作台工坊与运营管理后台完整实操 .zip 脚本技能、扩展工具连接器（联调环境直连演示地址 http://mock-isc:9100/mcp-demo）、.tgz 全栈业务应用一键部署、「内网软件源」（Python (pip) | Node (npm) | 驱动与工具包）批量上传与检索、容器运行日志实名审计查看、部门授权与联网白名单配置（体验完 dsh-web-equip-ledger-1.0.0.tgz 后请点「下架」保持环境整洁）。",
     )
     add_table(
         doc,
@@ -621,10 +623,25 @@ def build_scenario_onboarding_manual():
 └── resources/                    # [可选] 随包附带的 Word/Excel/PPT 参考母版或编码字典
     └── 核查通报参考母版.docx""",
     )
-    add_h2(doc, "2.2 员工工作台容器预装 Python 与命令行环境清单")
+    add_h2(doc, "2.2 员工工作台容器预装 Python/数据库底层库与三合一「内网软件源」使用指南")
     add_para(
         doc,
-        "员工个人隔离容器已预装开箱即用库（无需联网装包直接 import）：pandas、openpyxl、XlsxWriter、tabulate、python-docx、python-pptx、reportlab、pdfplumber、pypdf、beautifulsoup4、lxml、matplotlib（内置思源黑体 Noto Sans CJK SC，画统计图中文零乱码）、Pillow，以及 node(v22)、curl、jq、qpdf、pdftotext。",
+        "1. 员工隔离容器开箱预装环境（无需装包直接 import）：已内置 pandas、openpyxl、XlsxWriter、tabulate、python-docx、python-pptx、reportlab、pdfplumber、pypdf、beautifulsoup4、lxml、matplotlib（内置思源黑体 Noto Sans CJK SC，画统计图中文零乱码）、Pillow；系统层预装 libpq5、unixodbc、libmariadb3 数据库客户端底层动态库及 psycopg2-binary（PostgreSQL / 瀚高 / 金仓）、pymysql（MySQL / MariaDB），以及 node(v22)、curl、jq、qpdf、pdftotext。\n"
+        "2. 三合一「内网软件源」（Python pip + Node npm + 驱动与工具包，读免密、写严控）：平台内置纯手动托管离线软件源，全链路严禁穿透公网源（不内置系统级 apt 源与 Docker 镜像仓库——容器镜像统一归口信通云 Harbor 或离线 .tar 导入）。员工容器与工坊沙箱已预配默认源（/etc/pip.conf 与 ~/.config/pip/pip.conf 开启 user=true，~/.local/bin 已入 PATH），智能体或脚本执行 pip install <包名> 免参数秒装至用户持久目录；研发同事可在「工具箱 → 能力广场 → 内网软件源」检索并一键复制以下本机配置与安装命令（如需补充新包，提交平台管理员在「运营管理台 → 应用与能力中心 → 内网软件源」上传即可全员共享）：",
+    )
+    add_code_block(
+        doc,
+        """# 1. 本机终端永久绑定平台内网 Python (pip) 离线源（HTTP 环境额外加 pip config set global.trusted-host <主机名>）
+pip config set global.index-url https://<平台域名>/pypi/simple/
+pip install openpyxl -i https://<平台域名>/pypi/simple/
+
+# 2. 本机终端永久绑定平台内网 Node (npm / pnpm) 只读源（含平台青衡 UI 组件库 @dsh-web/ui，普通包不混入能力广场）
+npm config set registry https://<平台域名>/npm/
+pnpm config set registry https://<平台域名>/npm/
+npm install @dsh-web/ui --registry https://<平台域名>/npm/
+
+# 3. 直链拉取国产数据库驱动、运行时安装包与编辑器 .vsix 插件（四分类：db-drivers / runtimes / cli-tools / fonts-docs）
+curl -fsSLO https://<平台域名>/artifacts/db-drivers/<驱动文件名>""",
     )
     add_h2(doc, "2.3 SKILL.md 与脚本调用模板")
     add_code_block(
@@ -742,6 +759,11 @@ async def mcp_endpoint(request: Request, authorization: str = Header(default="")
             ["岗位职责说明 (systemPrompt)", "string", "日常提问秒回、不擅自修改工作空间 README.md、严禁向员工输出 /home/dsh/... 底层路径"],
         ],
     )
+    add_h2(doc, "5.2 数字员工运行环境默认内网软件源约定")
+    add_para(
+        doc,
+        "所有官方与个人工坊数字员工均运行在预绑定平台内网离线软件源的隔离容器中（工作空间 AGENTS.md 与预设系统提示词均已内置约束）：当任务需安装平台已收录的扩展 Python 库时，智能体可直接执行 pip install <包名>（自动安装至用户个人持久目录，零权限与 PEP-668 报错），严禁携带任何外部公网源地址；向员工介绍离线包查阅入口时，统一指引前往「工具箱 → 能力广场 → 内网软件源」。",
+    )
     add_fig(doc, "r3_01_chat_doc_writer.png", "图 5-1 岗位数字员工对话流契约：每轮回复正上方 24×24 紧凑专员说话抬头与顶栏轻量标识")
 
     # ---------------- 第六章：L5 独立全栈业务应用 ----------------
@@ -782,9 +804,9 @@ async def mcp_endpoint(request: Request, authorization: str = Header(default="")
 ├── cordis.patch.yml     # 挂载宿主入口 ./host.js（照抄示例 4）
 ├── host.js              # 宿主侧入口（照抄示例 4）
 ├── lib/client.js        # 前端界面（全部使用自适应主题变量，通过 ui-lint.mjs 检查 0 违规）
-└── service/             # 独立后端目录（serviceName 禁占 platform/hub/supervision/onlyoffice 等系统保留名）
+└── service/             # 独立后端目录（serviceName 禁占 platform/hub/supervision/onlyoffice/verdaccio/pypi 等系统保留名）
     ├── app.py           # FastAPI 后端（自动挂载 /data 持久卷，免写 Dockerfile 0.3s 极速起容器）
-    └── requirements.txt # [可选] 需增补安装的 Python 库清单""",
+    └── requirements.txt # [可选] 需增补安装的 Python 库清单（构建期自动从内网 pypi 离线源拉取）""",
     )
     add_para(
         doc,
@@ -809,27 +831,48 @@ async def mcp_endpoint(request: Request, authorization: str = Header(default="")
         ],
     )
 
-    add_h2(doc, "6.4 全栈应用后端预装 Python 库清单与外部业务数据库（PostgreSQL / MySQL / 达梦 DM8）连接指南")
+    add_h2(doc, "6.4 全栈应用后端预装库、离线依赖获取与外部数据库（PostgreSQL / MySQL / 达梦 DM8）连接指南")
+    add_para(
+        doc,
+        "全栈一体包默认服务端基础镜像与员工实例镜像均已预装 libpq5、unixodbc、libmariadb3 数据库客户端底层 C 动态库及 psycopg2-binary、pymysql 驱动；上传含 service/requirements.txt 的全栈 .tgz 时，平台 guardian 会自动注入内网离线 Python 源（--index-url http://pypi:8080/simple/ --trusted-host pypi）完成纯离线极速构建，前端工程也可直接通过内网 npm 源安装 @dsh-web/ui 青衡组件库：",
+    )
     add_table(
         doc,
-        ["依赖类别", "托管后端容器开箱预装库（直接 import）", "连接外部库或增补 pandas 等依赖的标准方法"],
+        ["依赖类别", "托管后端容器开箱预装库与底层 C 库（直接可用）", "离线依赖获取与外部数据库连接标准方法"],
         [
             [
                 "Web 与网络调用",
                 "fastapi (0.115)、uvicorn、python-multipart、httpx",
-                "如需 pandas 等额外包，在 package/service/ 放 requirements.txt（纯离线环境将 .whl 放入 service/wheels/ 并配 --find-links=./wheels）",
+                "如需 pandas 等额外包，直接在 package/service/requirements.txt 声明，构建期自动从平台内网源 http://pypi:8080/simple/ 离线拉取（缺包可交管理员上传至「应用与能力中心 → 内网软件源」）",
             ],
             [
-                "数据库与 ORM",
-                "sqlalchemy (2.0)、alembic、psycopg2-binary (PostgreSQL 驱动)、内置 sqlite3",
-                "PostgreSQL 直接用 postgresql+psycopg2://... 开箱即连；MySQL 在 requirements.txt 加 pymysql 用 mysql+pymysql://... ；达梦 DM8 放入 dmPython/sqlalchemy-dm 离线包用 dm+dmPython://...",
+                "数据库 ORM、驱动与底层 C 库",
+                "sqlalchemy (2.0)、alembic、psycopg2-binary (PostgreSQL/瀚高/金仓)、pymysql (MySQL)、内置 sqlite3；系统层预装 libpq5、unixodbc、libmariadb3",
+                "PostgreSQL/瀚高/金仓（postgresql+psycopg2://...）与 MySQL（mysql+pymysql://...）零额外依赖开箱即连；国产达梦 DM8 由管理员将 dmPython/sqlalchemy-dm 轮子与客户端库上传至「内网软件源」（Python (pip) 与 驱动与工具包 → db-drivers），在 requirements.txt 声明或自定义 Dockerfile curl -fsSLO http://pypi:8080/artifacts/db-drivers/... 拉取即可直连",
             ],
             [
                 "Office 文档与安全",
                 "openpyxl、python-docx、python-pptx、pypdf、cryptography、itsdangerous",
-                "跨网段生产数据库推荐优先采用第 4 级「扩展工具连接器」部署在业务网段主机，或由运维放通宿主机到数据库 IP:端口路由",
+                "跨网段生产数据库推荐优先采用第 4 级「扩展工具连接器」部署在业务网段主机，或由运维放通宿主机到目标数据库 IP:端口路由",
             ],
         ],
+    )
+    add_code_block(
+        doc,
+        """import os
+from sqlalchemy import create_engine, text
+
+# 方式 A：PostgreSQL / 瀚高 / 人大金仓（镜像已内置 libpq5 + psycopg2-binary，开箱直连）
+# DB_URL = "postgresql+psycopg2://readonly_user:密码@10.x.x.x:5432/prod_db"
+# 方式 B：MySQL / MariaDB（镜像已内置 libmariadb3 + pymysql，开箱直连）
+# DB_URL = "mysql+pymysql://readonly_user:密码@10.x.x.x:3306/prod_db?charset=utf8mb4"
+# 方式 C：国产达梦 DM8（将 dmPython 上传至平台「内网软件源」并在 service/requirements.txt 声明后离线安装）
+# DB_URL = "dm+dmPython://SYSDBA:密码@10.x.x.x:5236"
+
+DB_URL = os.environ.get("BIZ_DATABASE_URL", "sqlite:////data/equip_ledger.db")
+engine = create_engine(DB_URL, pool_pre_ping=True, pool_recycle=1800)
+with engine.connect() as conn:
+    rows = conn.execute(text("SELECT * FROM equip_table LIMIT 20")).mappings().all()""",
     )
     add_fig(doc, "27a_ops_fullstack_tgz_uploaded.png", "图 6-1 管理后台上传单个全栈 .tgz 后自动拉起后端容器并完成组织授权")
     add_fig(doc, "27b_fullstack_tgz_app_live.png", "图 6-2 员工工作台左侧主导航免重启自动挂载「设备借用」并读写独立持久化库")
@@ -869,8 +912,9 @@ async def mcp_endpoint(request: Request, authorization: str = Header(default="")
         ["底层技术名词", "大白话对照说明"],
         [
             ["Streamable-HTTP / JSON-RPC 2.0 (MCP)", "「扩展工具连接器」底层的通用通信格式，本质就是向 POST /mcp 发一段标准 JSON 查询工具列表或执行工具调用"],
-            ["Verdaccio（内网制品源）", "平台内部自带的私有前端包存储服务，管理员网页上传 .tgz 时自动存入，全程无需手工敲 npm 命令"],
-            ["Guardian（容器编排守护服务）", "平台内部看管容器的管家，自动构建拉起 dsh-app-<名> 容器、采集北京时间日志并在下架时清理容器"],
+            ["Verdaccio 6（内网 npm 制品源）", "平台内部自带的私有前端与能力包仓库（写权限收紧为受控账号 market-bot，自动同步 @dsh-web/ui 青衡组件库，普通 npm 包不混入能力广场）；对外经 pypi:8080 暴露严格只读 /npm/ 镜像供本机 npm/pnpm 安装"],
+            ["三合一内网软件源门面 (pypi)", "平台内置纯手动托管离线软件源容器（严禁穿透公网）：:8080 只读门面统一提供 /pypi/simple/（PEP 503 Python 源）、/npm/（只读反代 Verdaccio 并重写同源 tarball）及 /artifacts/（四类驱动与工具包直链下载）；:8081 内网管理口仅限管理员后台上传或移除"],
+            ["Guardian（容器编排守护服务）", "平台内部看管容器的管家，自动注入内网离线 Python 源构建拉起 dsh-app-<名> 容器、采集北京时间日志并在下架时清理容器"],
             ["Landlock / 非特权沙箱", "Linux 系统文件与权限隔离锁，确保脚本与扩展容器只能读写授权目录，无法触碰宿主机或他人数据"],
             ["Cordis 槽位 (sidebar.panellist)", "工作台前端菜单插槽机制，支持全栈应用在不改底座源码、不重启工作台的前提下动态挂载左侧菜单"],
         ],
@@ -1738,6 +1782,11 @@ TRIAL_CHAPTER_SPECS = [
                 "详情抽屉完整显示职责说明与配套技能；点击复制自动克隆全套配置至「我的工坊」，修改保存顺畅。",
             ),
             (
+                "「内网软件源」三合一只读检索与一键复制安装/下载命令",
+                "在能力广场切换到「内网软件源」，依次查看「Python (pip) | Node (npm) | 驱动与工具包」三个子视图，测试关键词过滤与驱动四分类筛选，点击右侧「复制安装命令」（或驱动包的「下载」+「复制链接」）。",
+                "顶部清晰展示本机 pip/npm/pnpm 永久配置命令与智能体免配置直连说明，@dsh-web/ui 组件包归口在 Node (npm) 列表不混入能力卡片；点击复制弹出「已复制安装命令」提示，普通员工界面纯只读无上传或移除入口。",
+            ),
+            (
                 "我的工坊「一句话智能生成配置」",
                 "进入「我的工坊 → + 新建数字员工」，将《04_工坊智能生成与连接器测试素材清单.txt》中的需求句填入顶部框点击「智能生成」，随后点击「保存」。",
                 "自动填齐单字头像、名称、职责头衔、一句话简介、结构化岗位职责说明与推荐技能；保存后回到新建对话页 0 秒可点选开聊。",
@@ -1811,6 +1860,11 @@ TRIAL_CHAPTER_SPECS = [
                 "全栈业务能力包 (.tgz) 免重启上下架、深浅色核验与「运行日志」实名审计",
                 "在「业务应用」点「上传能力包 (.tgz)」上传《02_设备借用全栈能力包_dsh-web-equip-ledger-1.0.0.tgz》并授权「信息通信分公司」；回工作台（免重启）点左侧自动出现的「设备借用」登记并归还、切换深浅色主题检查；回后台点「运行日志」核对北京时间与实名日志；最后点「下架」（必做）。",
                 "工作台无需重启左侧自动挂出「设备借用」，浅色与深色模式下文字表单均清晰可见；「运行日志」展示北京时间与「[设备借用审计] 操作人=...」实名记录；点「下架」后菜单与容器自动清理。",
+            ),
+            (
+                "「内网软件源」（Python / Node / 驱动与工具包）批量上传、检索与二次确认移除",
+                "在「应用与能力中心 → 内网软件源」依次查看「Python (pip) | Node (npm) | 驱动与工具包」三子视图，核对预置轮子与 @dsh-web/ui 组件包并测试上传离线包、在员工端能力广场同步查看及点击「移除」二次确认清理。",
+                "三子视图检索与配置命令复制正常，上传后员工端与同源只读地址同步可见（外部直连 /npm/ 发包被只读拦截），移除时弹出二次确认提示并记入审计日志。",
             ),
             (
                 "公共标准模板上传与 OnlyOffice 在线修订",
@@ -2458,7 +2512,9 @@ def build_platform_trial_zip(shared_artifacts: dict):
         "连接器名称：行政值班与会议室查询演示\n"
         "服务接口地址：http://mock-isc:9100/mcp-demo\n"
         "点击「+ Authorization」填入认证密钥：Bearer demo-secret-2026\n"
-        "操作：先点「测试连接」验证绿灯连通并返回会议室空闲查询、值班排班查询等中文演示工具列表，再点右上角「保存」；退出后重新点开该连接器，核验密钥框完全空白不回显明文。\n"
+        "操作：先点「测试连接」验证绿灯连通并返回会议室空闲查询、值班排班查询等中文演示工具列表，再点右上角「保存」；退出后重新点开该连接器，核验密钥框完全空白不回显明文。\n\n"
+        "5.【工具箱 → 能力广场 → 内网软件源（Python / Node / 驱动与工具包）只读检索与复制测试】\n"
+        "切换到「内网软件源」，依次查看「Python (pip) | Node (npm) | 驱动与工具包」三个子视图，核对本机 pip/npm/pnpm 永久配置命令与智能体免配置说明，搜索已收录包（如 openpyxl、@dsh-web/ui）并点击右侧「复制安装命令」核验提示「已复制安装命令」。\n"
     )
 
     # 第 5 章测试数据
@@ -2489,7 +2545,9 @@ def build_platform_trial_zip(shared_artifacts: dict):
         "· 必做还原：验证完毕后请务必切回「默认放行模式」，以免影响第 2 章程晓同事测试网页搜索！\n\n"
         "4.【外单位对照小号跨单位越权拦截测试】\n"
         "· 换登已加入特批白名单的外单位普通小号：waibuce / Cqep.1234（张外 · 星河供电公司）\n"
-        "· 直接访问管理台地址：https://dsh.500234.cn/services/platform/ops （验证返回 403 权限拦截，且左侧不显示仅授权给信通公司的「督办」应用）。\n"
+        "· 直接访问管理台地址：https://dsh.500234.cn/services/platform/ops （验证返回 403 权限拦截，且左侧不显示仅授权给信通公司的「督办」应用）。\n\n"
+        "5.【应用与能力中心 → 内网软件源（Python / Node / 驱动与工具包）管理核验】\n"
+        "· 进入「应用与能力中心 → 内网软件源」，依次查看「Python (pip) | Node (npm) | 驱动与工具包」三个子视图，核对预置轮子与 @dsh-web/ui 组件包，测试上传离线包并在员工端能力广场同步查看，随后对测试包点击「移除」验证二次确认清理。\n"
     )
 
     feedback_xlsx_bytes = _make_trial_feedback_workbook_bytes()

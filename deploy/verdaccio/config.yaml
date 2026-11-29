@@ -7,8 +7,8 @@ uplinks: {}
 packages:
   "**":
     access: $all
-    publish: $all
-    unpublish: $all
+    publish: $authenticated
+    unpublish: $authenticated
 security:
   api:
     legacy: true

@@ -143,6 +143,7 @@ c.JupyterHub.load_roles = [
             "self",
             "access:services!service=platform",
             "access:services!service=onlyoffice",
+            "access:services!service=pypi",
         ]
         + [
             f"access:services!service={s['name']}"
@@ -260,6 +261,11 @@ c.JupyterHub.services = [
     {
         "name": "onlyoffice",
         "url": "http://onlyoffice:8080",
+    },
+    # 三合一内网软件与依赖源只读门面（/services/pypi/* 及 extra_routes 同源免密直连）
+    {
+        "name": "pypi",
+        "url": "http://pypi:8080",
     },
     # 已注册场景服务：会话复用平台签发的 cookie，不需要自己的
     # OAuth client；api_token 只用来查 hub 用户/账号状态。
@@ -602,6 +608,12 @@ if _mem:
 c.JupyterHub.db_url = "sqlite:////srv/jupyterhub/jupyterhub.sqlite"
 # proxy pid 文件放在容器临时目录，防止容器重建后旧卷残留 pid 与新容器子进程撞号卡死启动
 c.ConfigurableHTTPProxy.pid_file = "/tmp/jupyterhub-proxy.pid"
+# 同源免密只读软件源路由：CHP 层直接零跳转转发至物理只读端口 pypi:8080
+c.ConfigurableHTTPProxy.extra_routes = {
+    "/pypi/": "http://pypi:8080",
+    "/npm/": "http://pypi:8080",
+    "/artifacts/": "http://pypi:8080",
+}
 # 登录记录和实例启停记录写在持久卷上，hub 容器重建后仍可查
 c.JupyterHub.extra_log_file = "/srv/jupyterhub/logs/hub.log"
 c.JupyterHub.log_level = "INFO"

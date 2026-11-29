@@ -4,6 +4,7 @@ import {
   confirmModal,
   esc,
   flattenOrgTree,
+  fmtBytes,
   fmtDateTime,
   fmtTime,
   openDrawer,
@@ -12,8 +13,39 @@ import {
   updatePendingBadge,
 } from '../core.js';
 
-let subTab = 'presets'; // 'apps' | 'presets' | 'tools' | 'reviews'
+let subTab = 'presets'; // 'apps' | 'presets' | 'tools' | 'mirrors' | 'reviews'
 let reviewFilter = 'all'; // 'all' | 'requests' | 'workshop'
+let mirrorKind = 'pypi'; // 'pypi' | 'npm' | 'artifacts'
+let mirrorKeyword = '';
+let mirrorArtifactCat = 'all';
+
+async function copyText(text, msg = '已复制命令至剪贴板') {
+  const val = String(text || '');
+  if (!val) return;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(val);
+      toast(msg);
+      return;
+    }
+  } catch {
+    // fallback for HTTP intranet origins
+  }
+  const ta = document.createElement('textarea');
+  ta.value = val;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  try {
+    document.execCommand('copy');
+    toast(msg);
+  } catch {
+    toast('浏览器不支持自动复制，请手动选中文本复制', 'warn');
+  } finally {
+    ta.remove();
+  }
+}
 
 function catLabel(cat) {
   if (cat === 'app') return '业务应用';
@@ -45,12 +77,18 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
       subTab = opts.tab;
     }
   }
+  if (opts.mirrorKind) {
+    mirrorKind = opts.mirrorKind;
+  }
 
-  const [catRes, reqRes, wsRes, uRes] = await Promise.all([
+  const [catRes, reqRes, wsRes, uRes, pypiRes, npmRes, artRes] = await Promise.all([
     api('/admin/catalog'),
     api('/admin/publish-requests'),
     api('/admin/workshop-items'),
     api('/admin/users'),
+    api('/pypi/packages'),
+    api('/mirrors/npm'),
+    api('/mirrors/artifacts'),
   ]);
   const items = (catRes.data && catRes.data.items) || [];
   const requests = (reqRes.data && reqRes.data.requests) || [];
@@ -58,6 +96,22 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
   const orgs = (uRes.data && uRes.data.orgs) || [];
   const users = (uRes.data && uRes.data.users) || [];
   const orgMap = new Map(orgs.map((o) => [o.bizorg_id, o]));
+
+  const pypiData = pypiRes.data || {};
+  const npmData = npmRes.data || {};
+  const artData = artRes.data || {};
+  const pypiProjects = Array.isArray(pypiData.projects) ? pypiData.projects : [];
+  const npmPackages = Array.isArray(npmData.packages) ? npmData.packages : [];
+  const artifactItems = Array.isArray(artData.items) ? artData.items : [];
+  const artifactCategories = Array.isArray(artData.categories) && artData.categories.length
+    ? artData.categories
+    : [
+        { id: 'db-drivers', label: '数据库客户端与驱动' },
+        { id: 'runtimes', label: '开发运行时与安装包' },
+        { id: 'cli-tools', label: '命令行与编辑器插件' },
+        { id: 'fonts-docs', label: '字体与办公组件' },
+      ];
+  const mirrorsTotalCount = pypiProjects.length + npmPackages.length + artifactItems.length;
 
   if (!view.isConnected) return items;
   const pendingReqs = requests.filter((r) => r.status === 'pending');
@@ -1005,22 +1059,492 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
     `;
   };
 
+  const browserOrigin = location.origin.replace(/\/+$/, '');
+  const pypiIndexUrl = pypiData.public_index_url || `${browserOrigin}/pypi/simple/`;
+  const pypiTrustedHost = pypiData.trusted_host || location.hostname || '127.0.0.1';
+  const npmRegistryUrl = npmData.public_registry_url || `${browserOrigin}/npm/`;
+  const artifactsBaseUrl = artData.public_base_url || `${browserOrigin}/artifacts`;
+  const isHttpOrigin = pypiIndexUrl.startsWith('http://');
+  const pipTrustArg = isHttpOrigin ? ` --trusted-host ${pypiTrustedHost}` : '';
+
+  const openArtifactUploadDrawer = () => {
+    openDrawer({
+      eyebrow: '内网软件源 · 驱动与离线工具库',
+      title: '上传通用驱动或离线工具包',
+      size: 's',
+      html: `
+        <form id="ops-artifact-upload-form" style="display:flex;flex-direction:column;gap:14px;">
+          <div class="q-subtle">
+            上传后的驱动动态库、安装包或插件将通过同源直链面向全员只读提供下载，容器与脚本可直接拉取。
+          </div>
+          <div class="q-field">
+            <label class="q-field__label">所属分类</label>
+            <select class="q-select" name="category" required>
+              ${artifactCategories
+                .map(
+                  (c) =>
+                    `<option value="${esc(c.id)}" ${mirrorArtifactCat !== 'all' && mirrorArtifactCat === c.id ? 'selected' : ''}>${esc(c.label)}</option>`,
+                )
+                .join('')}
+            </select>
+          </div>
+          <div class="q-field">
+            <label class="q-field__label">版本号（可选）</label>
+            <input class="q-input" name="version" placeholder="例如：8.1.3 或 1.0.0" />
+          </div>
+          <div class="q-field">
+            <label class="q-field__label">用途与适用系统说明</label>
+            <input class="q-input" name="description" placeholder="例如：达梦 DM8 Linux x86_64 ODBC 与 Python 客户端动态库" />
+          </div>
+          <div class="q-field">
+            <label class="q-field__label">选择文件（支持多选，单文件上限 300 MB）</label>
+            <input class="q-input" type="file" name="files" id="ops-art-drawer-files" multiple required style="padding-top:6px;" />
+          </div>
+        </form>
+      `,
+      footerHtml: `
+        <button type="button" class="q-btn q-btn--ghost q-btn--md" id="ops-art-up-cancel">取消</button>
+        <button type="button" class="q-btn q-btn--primary q-btn--md" id="ops-art-up-submit">开始上传</button>
+      `,
+      onMount: (root) => {
+        root.querySelector('#ops-art-up-cancel').onclick = closeDrawer;
+        root.querySelector('#ops-art-up-submit').onclick = async (ev) => {
+          const form = root.querySelector('#ops-artifact-upload-form');
+          const fileInp = root.querySelector('#ops-art-drawer-files');
+          const selected = fileInp && fileInp.files ? Array.from(fileInp.files) : [];
+          if (!selected.length) {
+            toast('请先选择要上传的文件', 'warn');
+            return;
+          }
+          const fd = new FormData();
+          fd.set('category', String(form.querySelector('[name="category"]').value || 'db-drivers'));
+          fd.set('version', String(form.querySelector('[name="version"]').value || '').trim());
+          fd.set('description', String(form.querySelector('[name="description"]').value || '').trim());
+          for (const f of selected) fd.append('files', f, f.name);
+
+          const btn = ev.currentTarget;
+          btn.disabled = true;
+          btn.textContent = '正在上传…';
+          const r = await api('/admin/mirrors/artifacts', { method: 'POST', body: fd });
+          btn.disabled = false;
+          btn.textContent = '开始上传';
+          if (r.ok) {
+            closeDrawer();
+            toast(`已上传 ${r.data.count || selected.length} 个离线工具文件`);
+            void renderCatalog(view, toolsEl, { tab: 'mirrors', mirrorKind: 'artifacts' });
+          } else {
+            toast(r.error || '上传驱动或工具包失败', 'danger');
+          }
+        };
+      },
+    });
+  };
+
+  const renderMirrorsTableHtml = () => {
+    const kw = String(mirrorKeyword || '').trim().toLowerCase();
+
+    if (mirrorKind === 'pypi') {
+      if (!pypiRes.ok && !pypiProjects.length) {
+        return `<div class="q-notice" data-tone="warn">暂无法读取 Python 离线软件源：${esc(pypiRes.error || '服务尚未就绪')}</div>`;
+      }
+      const flatFiles = [];
+      for (const proj of pypiProjects) {
+        const pFiles = Array.isArray(proj.files) && proj.files.length
+          ? proj.files
+          : [
+              {
+                filename: `${proj.normalized_name || proj.name}-${proj.latest_version || '0'}.whl`,
+                version: proj.latest_version || '',
+                summary: proj.summary || '',
+                requires_python: proj.requires_python || '',
+                size: proj.total_bytes || 0,
+                sha256: '',
+                download_url: '',
+              },
+            ];
+        for (const f of pFiles) {
+          const hay = `${proj.name || ''} ${proj.normalized_name || ''} ${f.filename || ''} ${f.version || ''} ${f.summary || proj.summary || ''}`.toLowerCase();
+          if (kw && !hay.includes(kw)) continue;
+          flatFiles.push({ proj, file: f });
+        }
+      }
+      if (!flatFiles.length) {
+        return `<div class="ops-card ops-card--subtle" style="text-align:center;padding:32px;"><span class="q-subtle">${kw ? '未检索到匹配的 Python 离线包' : '当前尚未收录 Python 离线包，可点击右上角批量上传 .whl 或 .tar.gz'}</span></div>`;
+      }
+      return `
+        <div class="q-table-wrap">
+          <table class="q-table">
+            <thead>
+              <tr>
+                <th>包名与制品文件</th>
+                <th style="width:128px;">版本</th>
+                <th>功能说明</th>
+                <th style="width:96px;">体积</th>
+                <th style="width:128px;">SHA256 前缀</th>
+                <th class="q-col-actions" style="width:248px;">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${flatFiles
+                .map(({ proj, file }) => {
+                  const installCmd = `pip install ${proj.name}${file.version ? `==${file.version}` : ''} -i ${pypiIndexUrl}${pipTrustArg}`;
+                  const dlHref = file.download_url || `${browserOrigin}/pypi/packages/${encodeURIComponent(file.filename)}`;
+                  const shaShort = file.sha256 ? String(file.sha256).slice(0, 12) : '—';
+                  return `
+                <tr class="q-row">
+                  <td>
+                    <div style="font-weight:600;color:var(--q-text-1);">${esc(proj.name)}</div>
+                    <div class="q-subtle"><code>${esc(file.filename)}</code></div>
+                  </td>
+                  <td>
+                    <code>${esc(file.version || proj.latest_version || '—')}</code>
+                    ${file.requires_python ? `<div class="q-subtle">Python ${esc(file.requires_python)}</div>` : ''}
+                  </td>
+                  <td class="q-muted">${esc(file.summary || proj.summary || 'Python 标准离线依赖包')}</td>
+                  <td class="q-subtle q-nowrap">${esc(fmtBytes(file.size))}</td>
+                  <td><code>${esc(shaShort)}</code></td>
+                  <td class="q-col-actions">
+                    <div style="display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+                      <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-copy-cmd="${esc(installCmd)}">复制命令</button>
+                      <a class="q-btn q-btn--secondary q-btn--sm" href="${esc(dlHref)}" download="${esc(file.filename)}" style="text-decoration:none;">下载</a>
+                      <button type="button" class="q-btn q-btn--danger q-btn--sm" data-del-pypi="${esc(file.filename)}" data-del-pypi-pkg="${esc(proj.name)}">移除</button>
+                    </div>
+                  </td>
+                </tr>
+              `;
+                })
+                .join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    if (mirrorKind === 'npm') {
+      if (!npmRes.ok && !npmPackages.length) {
+        return `<div class="q-notice" data-tone="warn">暂无法读取 Node (npm) 离线源：${esc(npmRes.error || '服务尚未就绪')}</div>`;
+      }
+      const filteredNpm = npmPackages.filter((pkg) => {
+        if (!kw) return true;
+        const hay = `${pkg.name || ''} ${pkg.latest_version || ''} ${pkg.description || ''}`.toLowerCase();
+        return hay.includes(kw);
+      });
+      if (!filteredNpm.length) {
+        return `<div class="ops-card ops-card--subtle" style="text-align:center;padding:32px;"><span class="q-subtle">${kw ? '未检索到匹配的 npm 包' : '当前尚未收录 npm 包'}</span></div>`;
+      }
+      return `
+        <div class="q-table-wrap">
+          <table class="q-table">
+            <thead>
+              <tr>
+                <th>包名</th>
+                <th style="width:136px;">最新版本</th>
+                <th>功能说明</th>
+                <th style="width:132px;">更新时间</th>
+                <th class="q-col-actions" style="width:210px;">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${filteredNpm
+                .map((pkg) => {
+                  const installCmd = `npm install ${pkg.name} --registry ${npmRegistryUrl}`;
+                  const verCount = Array.isArray(pkg.versions) ? pkg.versions.length : 1;
+                  return `
+                <tr class="q-row">
+                  <td>
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                      <span style="font-weight:600;color:var(--q-text-1);"><code>${esc(pkg.name)}</code></span>
+                      ${pkg.is_system ? '<span class="q-tag">系统内置</span>' : ''}
+                    </div>
+                  </td>
+                  <td>
+                    <code>${esc(pkg.latest_version || '—')}</code>
+                    ${verCount > 1 ? `<div class="q-subtle">共 ${verCount} 个版本</div>` : ''}
+                  </td>
+                  <td class="q-muted">${esc(pkg.description || 'Node / 前端离线依赖组件')}</td>
+                  <td class="q-subtle q-nowrap">${esc(pkg.updated_at ? fmtTime(pkg.updated_at) : '内置同步')}</td>
+                  <td class="q-col-actions">
+                    <div style="display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+                      <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-copy-cmd="${esc(installCmd)}">复制命令</button>
+                      ${
+                        !pkg.is_system
+                          ? `<button type="button" class="q-btn q-btn--danger q-btn--sm" data-del-npm="${esc(pkg.name)}">移除</button>`
+                          : ''
+                      }
+                    </div>
+                  </td>
+                </tr>
+              `;
+                })
+                .join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    if (!artRes.ok && !artifactItems.length) {
+      return `<div class="q-notice" data-tone="warn">暂无法读取驱动与离线工具库：${esc(artRes.error || '服务尚未就绪')}</div>`;
+    }
+    const filteredArts = artifactItems.filter((it) => {
+      if (mirrorArtifactCat !== 'all' && it.category !== mirrorArtifactCat) return false;
+      if (!kw) return true;
+      const hay = `${it.filename || ''} ${it.category_label || ''} ${it.version || ''} ${it.description || ''}`.toLowerCase();
+      return hay.includes(kw);
+    });
+    if (!filteredArts.length) {
+      return `<div class="ops-card ops-card--subtle" style="text-align:center;padding:32px;"><span class="q-subtle">${kw || mirrorArtifactCat !== 'all' ? '未检索到匹配的驱动或离线工具包' : '当前分类暂无文件，可点击右上角上传驱动或工具包'}</span></div>`;
+    }
+    return `
+      <div class="q-table-wrap">
+        <table class="q-table">
+          <thead>
+            <tr>
+              <th>文件名与分类</th>
+              <th style="width:110px;">版本</th>
+              <th>说明</th>
+              <th style="width:96px;">体积</th>
+              <th style="width:128px;">SHA256 前缀</th>
+              <th class="q-col-actions" style="width:248px;">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${filteredArts
+              .map((it) => {
+                const dlUrl = it.download_url || `${artifactsBaseUrl}/${encodeURIComponent(it.category)}/${encodeURIComponent(it.filename)}`;
+                const curlCmd = `curl -LO "${dlUrl}"`;
+                const shaShort = it.sha256 ? String(it.sha256).slice(0, 12) : '—';
+                return `
+              <tr class="q-row">
+                <td>
+                  <div style="font-weight:600;color:var(--q-text-1);"><code>${esc(it.filename)}</code></div>
+                  <div style="margin-top:4px;"><span class="q-tag">${esc(it.category_label || it.category)}</span></div>
+                </td>
+                <td><code>${esc(it.version || '—')}</code></td>
+                <td class="q-muted">${esc(it.description || '离线驱动与辅助工具包')}</td>
+                <td class="q-subtle q-nowrap">${esc(fmtBytes(it.size))}</td>
+                <td><code>${esc(shaShort)}</code></td>
+                <td class="q-col-actions">
+                  <div style="display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+                    <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-copy-cmd="${esc(curlCmd)}">复制命令</button>
+                    <a class="q-btn q-btn--secondary q-btn--sm" href="${esc(dlUrl)}" download="${esc(it.filename)}" style="text-decoration:none;">下载</a>
+                    <button type="button" class="q-btn q-btn--danger q-btn--sm" data-del-art-cat="${esc(it.category)}" data-del-art-fn="${esc(it.filename)}">移除</button>
+                  </div>
+                </td>
+              </tr>
+            `;
+              })
+              .join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  };
+
+  const bindMirrorsTableActions = (hostEl) => {
+    if (!hostEl) return;
+    hostEl.querySelectorAll('[data-copy-cmd]').forEach((btn) => {
+      btn.onclick = () => {
+        void copyText(btn.getAttribute('data-copy-cmd') || '', '已复制安装命令');
+      };
+    });
+
+    hostEl.querySelectorAll('[data-del-pypi]').forEach((btn) => {
+      btn.onclick = async () => {
+        const fn = btn.getAttribute('data-del-pypi') || '';
+        const pkgName = btn.getAttribute('data-del-pypi-pkg') || fn;
+        const ok = await confirmModal({
+          title: `移除 Python 包「${pkgName}」？`,
+          body: `将从内网软件源永久移除制品文件 ${fn}。`,
+          confirmText: '确认移除',
+          tone: 'danger',
+        });
+        if (!ok) return;
+        btn.disabled = true;
+        const r = await api(`/admin/pypi/packages/${encodeURIComponent(fn)}`, { method: 'DELETE' });
+        btn.disabled = false;
+        if (r.ok) {
+          toast(`已移除 ${fn}`);
+          void renderCatalog(view, toolsEl, { tab: 'mirrors', mirrorKind: 'pypi' });
+        } else {
+          toast(r.error || '移除失败', 'danger');
+        }
+      };
+    });
+
+    hostEl.querySelectorAll('[data-del-npm]').forEach((btn) => {
+      btn.onclick = async () => {
+        const pkgName = btn.getAttribute('data-del-npm') || '';
+        const ok = await confirmModal({
+          title: `移除 npm 包「${pkgName}」？`,
+          body: '移除后本机与容器将无法再从内网 npm 源安装该包。',
+          confirmText: '确认移除',
+          tone: 'danger',
+        });
+        if (!ok) return;
+        btn.disabled = true;
+        const r = await api(`/admin/mirrors/npm?name=${encodeURIComponent(pkgName)}`, { method: 'DELETE' });
+        btn.disabled = false;
+        if (r.ok) {
+          toast(`已移除 ${pkgName}`);
+          void renderCatalog(view, toolsEl, { tab: 'mirrors', mirrorKind: 'npm' });
+        } else {
+          toast(r.error || '移除失败', 'danger');
+        }
+      };
+    });
+
+    hostEl.querySelectorAll('[data-del-art-fn]').forEach((btn) => {
+      btn.onclick = async () => {
+        const cat = btn.getAttribute('data-del-art-cat') || '';
+        const fn = btn.getAttribute('data-del-art-fn') || '';
+        const ok = await confirmModal({
+          title: `移除离线工具包「${fn}」？`,
+          body: '移除后该直链下载地址将立即失效。',
+          confirmText: '确认移除',
+          tone: 'danger',
+        });
+        if (!ok) return;
+        btn.disabled = true;
+        const r = await api(`/admin/mirrors/artifacts/${encodeURIComponent(cat)}/${encodeURIComponent(fn)}`, {
+          method: 'DELETE',
+        });
+        btn.disabled = false;
+        if (r.ok) {
+          toast(`已移除 ${fn}`);
+          void renderCatalog(view, toolsEl, { tab: 'mirrors', mirrorKind: 'artifacts' });
+        } else {
+          toast(r.error || '移除失败', 'danger');
+        }
+      };
+    });
+  };
+
+  const renderMirrorsSectionHtml = () => {
+    const setupCmd =
+      mirrorKind === 'pypi'
+        ? isHttpOrigin
+          ? `pip config set global.index-url ${pypiIndexUrl} && pip config set global.trusted-host ${pypiTrustedHost}`
+          : `pip config set global.index-url ${pypiIndexUrl}`
+        : mirrorKind === 'npm'
+          ? `npm config set registry ${npmRegistryUrl}`
+          : `curl -LO "${artifactsBaseUrl}/db-drivers/<文件名>"`;
+
+    const setupLabel =
+      mirrorKind === 'pypi'
+        ? '本机终端一键绑定内网 pip 源'
+        : mirrorKind === 'npm'
+          ? '本机终端一键绑定内网 npm 源（含 @dsh-web/ui 青衡组件库）'
+          : '本机或容器终端直链拉取驱动与离线工具包示例';
+
+    const uploadControlHtml =
+      mirrorKind === 'pypi'
+        ? `
+          <label class="q-btn q-btn--primary q-btn--sm" id="ops-pypi-upload-wrap" style="cursor:pointer;">
+            <span id="ops-pypi-upload-lbl">批量上传 Python 包 (.whl / .tar.gz)</span>
+            <input type="file" accept=".whl,.tar.gz" multiple id="ops-pypi-upload-inp" style="display:none;" />
+          </label>
+        `
+        : mirrorKind === 'npm'
+          ? `
+          <label class="q-btn q-btn--primary q-btn--sm" id="ops-npm-upload-wrap" style="cursor:pointer;">
+            <span id="ops-npm-upload-lbl">上传 npm 包 (.tgz)</span>
+            <input type="file" accept=".tgz,.tar.gz" multiple id="ops-npm-upload-inp" style="display:none;" />
+          </label>
+        `
+          : `
+          <button type="button" class="q-btn q-btn--primary q-btn--sm" id="ops-artifact-upload-btn">+ 上传驱动或工具包</button>
+        `;
+
+    return `
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        <div class="ops-toolbar" style="justify-content:space-between;flex-wrap:wrap;gap:10px;">
+          <div class="q-seg" role="group" aria-label="内网软件源类型">
+            <button type="button" class="q-seg__item" aria-pressed="${mirrorKind === 'pypi'}" data-mirror-tab="pypi">
+              Python (pip) (${pypiProjects.length})
+            </button>
+            <button type="button" class="q-seg__item" aria-pressed="${mirrorKind === 'npm'}" data-mirror-tab="npm">
+              Node (npm) (${npmPackages.length})
+            </button>
+            <button type="button" class="q-seg__item" aria-pressed="${mirrorKind === 'artifacts'}" data-mirror-tab="artifacts">
+              驱动与工具包 (${artifactItems.length})
+            </button>
+          </div>
+          <div>${uploadControlHtml}</div>
+        </div>
+
+        <div class="ops-card ops-card--subtle" style="padding:14px 16px;display:flex;flex-direction:column;gap:10px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+            <span style="font-weight:600;color:var(--q-text-1);">${esc(setupLabel)}</span>
+            <span class="q-status" data-tone="ok">
+              <i class="q-status__dot"></i>
+              <span>智能体对话沙箱、个人工坊与全栈应用构建已自动绑定内网源，免配置直连</span>
+            </span>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;border:1px solid var(--q-line);border-radius:var(--q-r-md);background:var(--q-surface-0);flex-wrap:wrap;">
+            <code style="font:12.5px/1.5 var(--q-font-mono);word-break:break-all;color:var(--q-text-1);">${esc(setupCmd)}</code>
+            <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="ops-mirror-copy-setup" data-setup-cmd="${esc(setupCmd)}">复制命令</button>
+          </div>
+        </div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          ${
+            mirrorKind === 'artifacts'
+              ? `
+            <div class="q-seg" role="group">
+              <button type="button" class="q-seg__item" aria-pressed="${mirrorArtifactCat === 'all'}" data-art-cat="all">全部 (${artifactItems.length})</button>
+              ${artifactCategories
+                .map(
+                  (c) => `
+                <button type="button" class="q-seg__item" aria-pressed="${mirrorArtifactCat === c.id}" data-art-cat="${esc(c.id)}">${esc(c.label)}</button>
+              `,
+                )
+                .join('')}
+            </div>
+          `
+              : `<div class="q-subtle">${
+                  mirrorKind === 'pypi'
+                    ? `共收录 ${pypiProjects.length} 个项目、${(pypiData.stats && pypiData.stats.file_count) || 0} 个轮子制品（总计 ${fmtBytes(pypiData.stats && pypiData.stats.total_bytes)}）`
+                    : `共收录 ${npmPackages.length} 个前端与 Node 软件包（外部拉取只读，写入仅限管理员受控发布）`
+                }</div>`
+          }
+          <input
+            type="search"
+            class="q-input q-input--sm"
+            id="ops-mirror-search"
+            value="${esc(mirrorKeyword)}"
+            placeholder="实时检索包名、版本号或功能说明…"
+            style="width:280px;max-width:100%;"
+          />
+        </div>
+
+        <div id="ops-mirror-table-host">
+          ${renderMirrorsTableHtml()}
+        </div>
+      </div>
+    `;
+  };
+
   const paint = () => {
     view.innerHTML = `
       <div class="q-tabs" role="tablist">
-        <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'apps'}" data-ctab="apps">
+        <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'apps'}" data-ctab="apps" data-cat-tab="apps">
           <span>业务应用</span>
           <span class="q-count">${appItems.length}</span>
         </button>
-        <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'presets'}" data-ctab="presets">
+        <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'presets'}" data-ctab="presets" data-cat-tab="presets">
           <span>官方数字员工</span>
           <span class="q-count">${presetItems.length}</span>
         </button>
-        <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'tools'}" data-ctab="tools">
+        <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'tools'}" data-ctab="tools" data-cat-tab="tools">
           <span>技能与扩展工具连接器</span>
           <span class="q-count">${toolItems.length}</span>
         </button>
-        <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'reviews'}" data-ctab="reviews">
+        <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'mirrors'}" data-ctab="mirrors" data-cat-tab="mirrors">
+          <span>内网软件源</span>
+          <span class="q-count">${mirrorsTotalCount}</span>
+        </button>
+        <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'reviews'}" data-ctab="reviews" data-cat-tab="reviews">
           <span>审核与合规巡检</span>
           <span class="q-count" data-tone="${pendingReqs.length ? 'warn' : ''}">${pendingReqs.length || wsItems.length}</span>
         </button>
@@ -1039,7 +1563,9 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             ? renderCatalogTable(presetItems, '暂无官方数字员工')
             : subTab === 'tools'
               ? renderCatalogTable(toolItems, '暂无技能或连接器')
-              : `
+              : subTab === 'mirrors'
+                ? renderMirrorsSectionHtml()
+                : `
         <div class="ops-toolbar">
           <div class="q-seg" role="group">
             <button type="button" class="q-seg__item" aria-pressed="${reviewFilter === 'all'}" data-rfilter="all">全部治理视图</button>
@@ -1200,6 +1726,95 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
         paint();
       };
     });
+
+    view.querySelectorAll('[data-mirror-tab]').forEach((b) => {
+      b.onclick = () => {
+        mirrorKind = b.getAttribute('data-mirror-tab') || 'pypi';
+        paint();
+      };
+    });
+
+    view.querySelectorAll('[data-art-cat]').forEach((b) => {
+      b.onclick = () => {
+        mirrorArtifactCat = b.getAttribute('data-art-cat') || 'all';
+        paint();
+      };
+    });
+
+    view.querySelector('#ops-mirror-copy-setup')?.addEventListener('click', (ev) => {
+      void copyText(ev.currentTarget.getAttribute('data-setup-cmd') || '', '已复制本机源配置命令');
+    });
+
+    view.querySelector('#ops-mirror-search')?.addEventListener('input', (ev) => {
+      mirrorKeyword = ev.target.value;
+      const hostEl = view.querySelector('#ops-mirror-table-host');
+      if (hostEl) {
+        hostEl.innerHTML = renderMirrorsTableHtml();
+        bindMirrorsTableActions(hostEl);
+      }
+    });
+
+    view.querySelector('#ops-artifact-upload-btn')?.addEventListener('click', () => {
+      openArtifactUploadDrawer();
+    });
+
+    view.querySelector('#ops-pypi-upload-inp')?.addEventListener('change', async (ev) => {
+      const inp = ev.target;
+      const chosen = inp.files ? Array.from(inp.files) : [];
+      inp.value = '';
+      if (!chosen.length || inp.disabled) return;
+      const wrap = view.querySelector('#ops-pypi-upload-wrap');
+      const lbl = view.querySelector('#ops-pypi-upload-lbl');
+      inp.disabled = true;
+      if (wrap) wrap.setAttribute('aria-busy', 'true');
+      if (lbl) lbl.innerHTML = `<span class="q-spin"></span><span>正在上传 (${chosen.length})…</span>`;
+      const fd = new FormData();
+      for (const f of chosen) fd.append('files', f, f.name);
+      let r;
+      try {
+        r = await api('/admin/pypi/packages', { method: 'POST', body: fd });
+      } finally {
+        inp.disabled = false;
+        if (wrap) wrap.removeAttribute('aria-busy');
+        if (lbl) lbl.textContent = '批量上传 Python 包 (.whl / .tar.gz)';
+      }
+      if (r.ok) {
+        toast(`成功导入 ${r.data.count || chosen.length} 个 Python 离线包`);
+        void renderCatalog(view, toolsEl, { tab: 'mirrors', mirrorKind: 'pypi' });
+      } else {
+        toast(r.error || '上传 Python 包失败', 'danger');
+      }
+    });
+
+    view.querySelector('#ops-npm-upload-inp')?.addEventListener('change', async (ev) => {
+      const inp = ev.target;
+      const chosen = inp.files ? Array.from(inp.files) : [];
+      inp.value = '';
+      if (!chosen.length || inp.disabled) return;
+      const wrap = view.querySelector('#ops-npm-upload-wrap');
+      const lbl = view.querySelector('#ops-npm-upload-lbl');
+      inp.disabled = true;
+      if (wrap) wrap.setAttribute('aria-busy', 'true');
+      if (lbl) lbl.innerHTML = `<span class="q-spin"></span><span>正在发布 (${chosen.length})…</span>`;
+      const fd = new FormData();
+      for (const f of chosen) fd.append('files', f, f.name);
+      let r;
+      try {
+        r = await api('/admin/mirrors/npm', { method: 'POST', body: fd });
+      } finally {
+        inp.disabled = false;
+        if (wrap) wrap.removeAttribute('aria-busy');
+        if (lbl) lbl.textContent = '上传 npm 包 (.tgz)';
+      }
+      if (r.ok) {
+        toast(`成功入库 ${r.data.count || chosen.length} 个 npm 离线包`);
+        void renderCatalog(view, toolsEl, { tab: 'mirrors', mirrorKind: 'npm' });
+      } else {
+        toast(r.error || '上传 npm 包失败', 'danger');
+      }
+    });
+
+    bindMirrorsTableActions(view.querySelector('#ops-mirror-table-host'));
 
     view.querySelectorAll('[data-rfilter]').forEach((b) => {
       b.onclick = () => {

@@ -24,16 +24,15 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
    （运营台），在「用户管理」里把其他人「设为管理员」。
 3. **试用者路径**：登录 → 直接进自己的 DSH（首次拉起约几十秒，自带默认工作区与左侧四大固定入口：**对话 / 资料库 / 工具箱 / 个人设置**，加上所属组织已授权的业务应用）→
    新对话首屏可点选「公文拟稿专员」「汇报 PPT 专家」「资料库问答顾问」等**数字员工**（不选则默认「通用助手」）；
-   在「资料库」在线协同编辑文档、查阅「公文与 PPT 母版库」（支持一键「用它起草」或「复制到我的资料」）或预览办公附件；
-   在「工具箱」逛「能力广场」或进「我的工坊」0 秒热组装个人数字员工并一键申请审核上架；
+   在「资料库」在线协同编辑文档、查阅「模板中心」（支持一键「用它起草」或「复制并编辑」）或预览办公附件；
+   在「工具箱」逛「能力广场」（含「内网软件源」视图按 `Python (pip) | Node (npm) | 驱动与工具包` 查阅离线包并一键复制本机配置/安装命令）或进「我的工坊」0 秒热组装个人数字员工并一键申请审核上架；
    全平台统一收敛为唯一逻辑模型「信通千问」（`dsh-default`），员工免选模型与思考开关。
-4. **管理员日常**：运营台（`/services/platform/ops`）六大治理板块——
-   **1. 运行概览**（在线/闲置实例与一键回收、核心组件与场景健康墙）、
-   **2. 用户与实例**（ISC 四级组织路径、管理员授权、强制停实例）、
-   **3. 能力目录与组织授权**（业务应用/数字员工/技能/MCP 四类包上架、ISC 组织子树授权、工坊上架审核队列与一键封禁）、
-   **4. 安全与出站白名单**（默认拒绝下的出站 `IP / CIDR / 域名:端口` 白名单动态维护）、
-   **5. 静态合规审计中心**（按组织子树/数字员工/工具过滤会话轨迹、查看受控无头浏览器红框关键帧胶片与导出 CSV）、
-   **6. 唯一模型网关配置**（多上游池维护、主备一键热切与真发探测）；侧栏底部可返回个人工作台或退出登录。
+4. **管理员日常**：运营台（`/services/platform/ops`）五大治理模块——
+   **1. 运营概览**（采用率与活跃排行、全局顶栏常驻健康状态胶囊［含内网软件源等核心组件探针］）、
+   **2. 组织与成员**（ISC 四级组织树、平台准入范围双模管控、管理员授权、停用与强制停实例、运行配额）、
+   **3. 应用与能力中心**（全栈 `.tgz` 一键部署［自动从内网 `pypi` 拉取离线依赖］、数字员工/技能/扩展工具连接器上架与组织子树授权、**`内网软件源`**［`Python (pip) | Node (npm) | 驱动与工具包`］批量上传与治理、工坊上架审核巡检）、
+   **4. 知识与模板治理**（公共标准模板 OnlyOffice 在线维护与团队知识库全局治理）、
+   **5. 模型、联网与审计**（唯一逻辑模型主备热切与拨测、双模受控出站代理 0 秒切换与连通性拨测、静态合规审计图文回放）；侧栏底部可返回个人工作台或退出登录。
 5. **退出与重启实例**：员工在侧栏身份片 → 账户页可点「重启我的实例」或「退出登录」；实例闲置 30 分钟自动停止，数据保留。
 6. **重来一遍**：`docker compose down -v` 清卷重来（演示数据全在
    mock-isc 种子里，正式数据别用这招）。
@@ -42,20 +41,26 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
 
 | 部分 | 位置 | 作用 |
 |---|---|---|
-| hub 容器 | `deploy/hub/` | JupyterHub：登录、会话、把 `/user/<用户名>/` 的请求（含 WebSocket）转给该用户的实例 |
-| 实例容器 | `deploy/instance/` | 每用户一个容器，跑 DSH `0.2.2-rc.2`，由 DockerSpawner 创建 |
-| 部署配置 | `deploy/.env` | 对外地址、管理员账号、实例资源上限、模型网关配置 |
+| hub 容器 | `deploy/hub/` | JupyterHub：登录、会话、把 `/user/<用户名>/` 的请求（含 WebSocket）转给该用户的实例，并通过 `extra_routes` 同源暴露只读软件源 |
+| 实例容器 | `deploy/instance/` | 每用户一个容器，跑 DSH `0.2.2-rc.2`（预装 `libpq5`、`unixodbc`、`libmariadb3`、`pymysql`、`psycopg2-binary`），由 DockerSpawner 创建 |
+| 平台容器 | `deploy/platform/` | 共用身份/目录/资料库/审计/运营台内核（同样预装数据库客户端底层 C 库与全栈 `.tgz` 构建基座） |
+| 部署配置 | `deploy/.env` | 对外地址、管理员账号、实例资源上限、模型网关与软件源配置 |
 | 模型网关 | `deploy/model-gateway/` | LiteLLM Proxy：唯一握着真实上游密钥的服务，给每个用户签发虚拟密钥 |
-| 数据 | docker 卷 | `hub-data`（hub 的用户库和日志）+ `litellm-db-data`（虚拟密钥表）+ 每用户 `dsh-web-<用户名>`（DSH 数据和文件） |
-| 工具箱货源 | `market-sync` 服务 | 一次性容器：把实例镜像里预打的可选 bundle tgz（含依赖闭包）发布进 verdaccio，幂等，跑完即退 |
+| 内网软件源门面与离线库 | `deploy/pypi/` + `deploy/verdaccio/` | 三合一纯离线软件源（严禁外网穿透）：`pypi:8080` 提供只读 PEP 503 `/simple/`、`/artifacts/` 直链下载及对 `verdaccio:4873` 的严格只读 `/npm/` 反代（重写 tarball 为同源地址）；`pypi:8081` 与收紧认证的 `verdaccio`（`market-bot`）仅对内网开放受控写接口 |
+| 数据 | docker 卷 | `hub-data`（hub 的用户库和日志）+ `litellm-db-data`（虚拟密钥表）+ `pypi-data`（`/data/packages` Python 轮子与 `/data/artifacts` 四类驱动工具包）+ `verdaccio-data`（能力包、`@dsh-web/ui` 与通用 npm 包）+ 每用户 `dsh-web-<用户名>`（DSH 数据和文件） |
+| 工具箱货源 | `market-sync` 服务 | 一次性容器：凭 `market-bot` 账号把实例镜像预打的能力包与底座青衡组件库 `@dsh-web/ui` 发布进 `verdaccio`，跑完即退 |
 
-浏览器只访问 hub 的端口；实例挂 `dsh-web-internal` + `egress` 两张网——两张网的出站流量均实施 **默认拒绝（Default Deny）**，仅放行环回、DNS、平台核心服务（`hub`、`platform`、`verdaccio`、`model-gateway`）、`DSH_SEED_SERVICES` 已注册业务服务以及 `/ops`「安全与出站白名单」显式登记的内网目标。model-gateway 同样挂 egress，真实上游必须经它到达。
+浏览器只访问 hub 的端口；实例挂 `dsh-web-internal` + `egress` 两张网——两张网的出站流量均实施 **默认拒绝（Default Deny）**，仅放行环回、DNS、平台核心服务（`hub`、`platform`、`verdaccio`、`pypi`、`model-gateway`、`egress-proxy`）、`DSH_SEED_SERVICES` 已注册业务服务以及受控出站策略放行的目标。model-gateway 同样挂 egress，真实上游必须经它到达。
 
 ## 地址形状
 
 - 平台页面：`/hub/...`（登录、登出）
 - 用户的 DSH：`/user/<用户名>/`
-- 未登录访问任何地址都会回到登录页；用户甲的地址只有甲自己能访问（实例里的代理按 hub 会话校验用户名）。
+- 三合一内网软件源（同源免密只读接口，经 Hub `ConfigurableHTTPProxy.extra_routes` 统一转发至 `pypi:8080`，物理隔离写接口）：
+  - Python 依赖源：`/pypi/simple/`（及 `/services/pypi/simple/`）
+  - Node / 前端包源：`/npm/`（只读反代 `verdaccio:4873`，拦截外部 `PUT/POST/DELETE`）
+  - 通用驱动与离线工具库：`/artifacts/<分类>/<文件名>`（`db-drivers` / `runtimes` / `cli-tools` / `fonts-docs`）
+- 未登录访问受保护页面都会回到登录页；用户甲的地址只有甲自己能访问（实例里的代理按 hub 会话校验用户名）。
 
 ## 公网入口与迁移预案（未执行）
 
@@ -131,7 +136,10 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
 | `LLM_MODELS` | 模型池列表（JSON：`id`/`name`/`upstream`/`contextWindow`）。改动后 `docker compose up -d` 重启，**已在运行的实例需重新拉起**（用户再进时自动重拉）才看到新列表 |
 | `DSH_MODEL_TIERS` | 员工侧唯一逻辑模型定义（JSON，默认收敛为单条 `dsh-default`「信通千问」），`default` 指向 `LLM_MODELS` 的主模型 id；主备模型映射在 `/ops`「唯一模型网关配置」页一键热切（存平台库 + litellm DB 部署，不重启网关） |
 | `DSH_BROWSER_IDLE_MS` | 受控无头 Chromium 闲置自动回收毫秒数（默认 `120000` 即 2 分钟） |
-| `DSH_SEED_SERVICES` | 场景服务接入注册表（JSON：name/url/token）：hub 据此生成代理、iptables 放行与实例内 `DSH_SERVICE_URLS`。内网服务（如内部 git）要进实例放行，也可在 `/ops`「安全与出站白名单」动态登记 |
+| `DSH_PYPI_PORT` | 可选：将 `pypi:8080` 只读门面端口额外映射到宿主机指定端口；默认留空免开新端口，内网同事本机终端直接走同源 `/pypi/simple/`、`/npm/`、`/artifacts/` |
+| `DSH_PLATFORM_API_TOKEN` | 平台内部服务间共享令牌，用于名录同步鉴权及 `platform` 调用 `pypi:8081` 受控管理口时的 `Authorization: Bearer` 校验 |
+| `MARKET_BOT_PASSWORD` | 内网 `verdaccio` 受控发包/删包账号 `market-bot` 的口令（仅 `platform` 与 `market-sync` 持有，`verdaccio` 收紧 `publish/unpublish: $authenticated`） |
+| `DSH_SEED_SERVICES` | 场景服务接入注册表（JSON：name/url/token）：hub 据此生成代理、iptables 放行与实例内 `DSH_SERVICE_URLS`。内网服务（如内部 git）要进实例放行，也可在 `/ops`「联网访问控制」动态登记 |
 
 ## 模型链路
 
@@ -161,7 +169,7 @@ docker compose up -d --build   # 构建镜像并启动 hub（唯一对外服务�
   - ABI 较旧（部分支持）：打出告警，工作区写限制仍然生效，其余
     能力按内核版本降级。Docker Desktop 的 VM 内核一般较新；
     部署到旧内核 Linux 前请确认 `landlock` ABI（实例日志有输出）。
-- **双网出站默认拒绝（Default Deny）**：实例同时挂 `internal` 和 `egress`，`start.sh` 在容器网络命名空间内通过 `iptables` 对双网出站默认 `REJECT`，仅放行环回、DNS、平台基础服务（`hub` / `verdaccio` / `model-gateway` / `platform`）、`DSH_SEED_SERVICES` 登记的场景服务以及 `/api/instance/egress-whitelist` 下发的白名单条目；平台数据库、其他用户的容器、宿主网桥与未登记外网/内网主机一律不可达。
+- **双网出站默认拒绝（Default Deny）与内网 `pip` 免参直连**：实例同时挂 `internal` 和 `egress`，`deploy/instance/start.sh` 在容器网络命名空间内通过 `iptables` 对双网出站默认 `REJECT`，仅放行环回、DNS、平台基础服务（`hub` / `verdaccio` / `pypi` / `model-gateway` / `platform` / `egress-proxy`）及 `DSH_SEED_SERVICES` 登记的场景服务；同时 `start.sh` 将 `pypi` 加入 `NO_PROXY`，自动写入 `/etc/pip.conf` 与 `/home/dsh/.config/pip/pip.conf`（配置 `index-url = http://pypi:8080/simple/`、`trusted-host = pypi`、`break-system-packages = true`、`user = true`，并将 `/home/dsh/.local/bin` 纳入 `PATH`），智能体在对话或工坊沙箱执行 `pip install <包名>` 时免参数直连内网源秒级安装至用户持久卷 `/home/dsh/.local`；平台数据库、其他用户的容器、宿主网桥与未授权主机一律不可达。
 
 ## 日志
 
@@ -186,21 +194,48 @@ ISC 不替 DSH 建角色。真实 ISC 姿态下这里填**本人的 ISC 登录�
 
 ## 运营台（/ops）
 
-`/services/platform/ops`（浏览器经 hub 代理到达，实例直连时
-`/ops`），仅 `platform-admin` 可进，收敛为六大治理板块：
+`/services/platform/ops`（浏览器经 hub 代理到达，仅限浏览器同源会话且具备 `platform-admin` 角色访问），全局顶栏右侧常驻系统服务健康状态胶囊（实时探测 `platform-db` / `hub` / `model-gateway` / `verdaccio` / `pypi` 内网软件源 / `ISC` 及已接入业务场景服务），收敛为五大企业级治理模块：
 
-1. **运行概览**：在线/闲置实例统计与「一键回收」，`platform-db` / `hub` / `model-gateway` / `verdaccio` / `ISC` 及已接入业务场景服务的实时健康墙；
-2. **用户与实例**：ISC 四级组织路径、岗位、角色与实例状态台账，支持「设为管理员 / 撤销管理员」（记 `permission_change`）与「停止实例」强制下线（记 `instance_stop`）；
-3. **能力目录与组织授权**：管理 `业务应用 / 数字员工 / 技能 / MCP` 四类能力包（支持 ISC 组织子树向下继承授权与版本平滑升级）、审批「我的工坊」上架申请单（通过后自动打包进 Verdaccio 并挂载目录）、巡检并一键封禁违规自建条目；
-4. **安全与出站白名单**：维护 `egress_whitelist`（`IP / CIDR / 域名:端口` + 说明），联动容器 `iptables`、受控无头浏览器与工坊远程 MCP 校验；
-5. **静态合规审计中心**：支持按 ISC 组织子树、人员、数字员工（`preset_id`）、工具类型与时间区间查询 `action_log` 会话轨迹，抽屉内对照回看受控无头浏览器红框高亮关键帧胶片（`audit_browser_frames`）并导出合规 CSV；
-6. **唯一模型网关配置**：维护多上游模型池，配置「信通千问」（`dsh-default`）主备映射、一键主备热切换与真发探测。
+1. **运营概览**：采用率与活跃排行指标、管理员快捷向导及全中文管理动态；
+2. **组织与成员**：含 `成员与实例`（ISC 四级组织路径去重统计、设为/撤销管理员、停用/恢复账号、停止实例）、`平台准入范围`（`scoped` 组织子树+个人白名单 / `all` 双模准入）与 `运行配额`；
+3. **应用与能力中心**：管理 `业务应用`（含全栈 `.tgz` 一键起容器——`deploy/hub/guardian.py` 在 `dsh-web-internal` 构建扩展后端镜像时自动注入 `--index-url http://pypi:8080/simple/ --trusted-host pypi` 离线安装 `service/requirements.txt`）、`官方数字员工`与`技能与扩展工具连接器`（ISC 组织子树授权与 0 秒下发）、**`内网软件源`**（含 **`Python (pip)` | `Node (npm)` | `驱动与工具包`** 三个子视图，支持本机一键配置命令复制、多文件批量上传、版本/SHA256/体积检索及二次确认移除）与 `审核与合规巡检`；
+4. **知识与模板治理**：公共标准模板上传与 OnlyOffice 在线编辑、各部门团队知识库全局治理；
+5. **模型、联网与审计**：多上游候选池与「信通千问」（`dsh-default`）主备热切换、双模受控出站策略（`egress-proxy` 0 秒切换与连通性拨测内联加白）、全中文静态合规审计与受控浏览器红框关键帧回放。
 
 此外，`platform_services` 表继续承担业务场景后端（如督办）的服务注册职责（`DSH_SEED_SERVICES` 自登记 → Hub 代理路由与实例 `iptables` 自动放行）。预装系统必须件为 `DSH_PLUGINS` 六件套（`nav / library / market / browser-sidebar / entry-menu / default-model`，镜像层，见 [plugins.md](plugins.md)）。
 
+## 三合一「内网软件与依赖源中心」运维与数据库底层库约定
+
+平台坚持**纯手动托管离线源、零外网穿透、读免密写严控**原则，且**不内置系统级 `apt` 源与容器镜像仓库（Docker Registry）**（容器镜像统一归口信通云现有 Harbor 或下方 `offline-export.sh` 离线 `.tar` 导入；`deploy/instance/Dockerfile` 与 `deploy/platform/Dockerfile` 已预装 `libpq5`、`unixodbc`、`libmariadb3` 等常用数据库底层 C 动态库及 `pymysql`、`psycopg2-binary`）：
+
+1. **① Python 依赖源（`/pypi/simple/`）**：
+   - `deploy/pypi/`（`python:3.12-slim`）挂载 `pypi-data` 卷 `/data/packages/`，启动期自动播种镜像内置常用基础轮子包；`pypi:8080` 暴露只读 PEP 503 Simple `#sha256` 接口（经 Hub `extra_routes` 同源映射 `/pypi/simple/` 与 `/services/pypi/simple/`），`pypi:8081` 仅对内网开放 `Bearer ${DSH_PLATFORM_API_TOKEN}` 受控管理口（经 `platform` `/api/pypi/packages` 与管理员 `/api/admin/pypi/packages` 操作并记 `action_log`）；
+   - 批量入库除网页上传外，支持宿主机执行运维导入脚本：`python3 tools/pypi-import.py /path/to/offline-wheels/`。
+2. **② Node / 前端包源（`/npm/`）**：
+   - `deploy/verdaccio/config.yaml` 维持 `uplinks: {}` 零外网穿透并收紧 `publish: $authenticated`、`unpublish: $authenticated`（`access: $all`），仅 `platform` 与 `market-sync` 凭 `market-bot`（`MARKET_BOT_PASSWORD`）发包/删包，启动期自动同步 `@dsh-web/ui` 组件库（普通 npm 包不含 `dsh.kind`，不混入能力广场）；
+   - 对外经 Hub `extra_routes`（`"/npm": "http://pypi:8080"`）由 `pypi:8080` 提供**严格只读**（仅放行 `GET/HEAD`，拦截外部 `PUT/POST/DELETE`）反代至 `verdaccio:4873` 并动态重写 tarball 地址为 `${PUBLIC_ORIGIN}/npm/...`（实例容器内继续直连 `http://verdaccio:4873`）；经 `platform` `/api/mirrors/npm` 与 `/api/admin/mirrors/npm` 查询、上传通用 `.tgz` 包或删除非系统预置包。
+3. **③ 通用驱动与离线工具库（`/artifacts/`）**：
+   - 与 `pypi` 同容器共享 `pypi-data` 卷 `/data/artifacts/`，按 `db-drivers`（达梦 DM8 / Oracle 客户端动态库等）、`runtimes`（Python / Node 安装包）、`cli-tools`（命令行工具与 `.vsix` 插件）、`fonts-docs`（字体与办公组件）四分类托管；
+   - `pypi:8080` 暴露同源免密只读直链 `/artifacts/{category}/{filename}`，管理接口走 `/api/mirrors/artifacts` 与 `/api/admin/mirrors/artifacts`。
+
+**研发本机与容器消费命令速查**：
+
+```bash
+# 1. 同事本机终端使用内网 Python (pip) 源与 Node (npm) 源
+pip install <包名> -i https://<平台域名>/pypi/simple/
+pip config set global.index-url https://<平台域名>/pypi/simple/
+npm install <包名> --registry https://<平台域名>/npm/
+
+# 2. 容器或 Dockerfile 拉取通用驱动与离线工具包
+curl -fsSLO https://<平台域名>/artifacts/db-drivers/<文件名>
+
+# 3. 员工实例沙箱（已预配 pip.conf）与全栈 .tgz 构建（guardian 自动注入内网源）
+pip install <包名>
+```
+
 ## 离线部署与备份
 
-**离线部署**（目标机没公网、没内网 registry）：
+**离线部署**（目标机没公网；容器镜像走信通云现有 Harbor 或离线 tar 导出）：
 
 ```bash
 cd deploy
@@ -211,8 +246,8 @@ cp .env.example .env           # 按目标机改 DSH_PUBLIC_ORIGIN 等
 docker compose up -d
 ```
 
-注意两件 tar 之外的东西：插件包在 `verdaccio-data` 卷里
-（离线机要用 `backup.sh` 产物恢复，或逐包重新 publish）；
+注意 tar 之外的持久卷制品：能力包与通用 npm 包在 `verdaccio-data` 卷里、手动上传/导入的 Python 轮子与四类离线驱动工具包在 `pypi-data` 卷里
+（离线机均可用 `backup.sh` 产物恢复，或在 `/ops → 应用与能力中心 → 内网软件源` 重新上传 / 运行 `tools/pypi-import.py` 导入；启动期会自动播种内置基础 Python 轮子与 `@dsh-web/ui`）；
 实例镜像标签以 `.env` 的 `DSH_INSTANCE_IMAGE` 为准，
 换标签要 hub 重建配置同步改。
 
@@ -224,7 +259,7 @@ cd deploy
 ```
 
 产物：两个 PG 库的逻辑导出（`platform-db.sql`、`litellm-db.sql`）
-+ 全部 docker 卷的 tar（`dsh-web_*` 编排卷和 `dsh-web-<用户名>`
++ 全部 docker 卷的 tar（含 `pypi-data`、`verdaccio-data` 等 `dsh-web_*` 编排卷和 `dsh-web-<用户名>`
 用户数据卷）。恢复：sql 用 `psql` 灌回对应库；卷 tar 建同名空卷后
 `docker run --rm -v <vol>:/data -v <备份目录>:/b alpine tar -C /data -xzf /b/vol-<vol>.tar.gz`。
 试运行期建议加到 cron 每日跑。

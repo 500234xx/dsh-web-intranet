@@ -13,11 +13,13 @@ tgz 形式随镜像——插件页目录区天然为空，要装只能走市场�
 import json
 import os
 import re
+import subprocess
 import tarfile
 from pathlib import Path
 
 NM = Path(
     "/usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules")
+UI_KIT = Path("/opt/dsh-ui-kit")
 OUT = Path("/opt/dsh-web/market-bundles")
 
 # 进内网市场的官方可选 bundle：都是纯 LLM/本地能力，
@@ -192,6 +194,41 @@ def pack(pkg_dir: Path, name: str) -> str:
     return tgz.name
 
 
+def pack_ui_kit() -> tuple[str, str] | None:
+    """将底座青衡 UI 组件库 @dsh-web/ui 打包为标准 npm tgz 放入 market-bundles。
+
+    注意：剥离构建态 private:true 使 market-publish.py 可正常 npm publish 到 verdaccio，
+    且不注入任何 dsh.kind 字段，确保普通前端组件包不会混入 DSH 能力广场卡片。
+    """
+    pkg_file = UI_KIT / "package.json"
+    if not pkg_file.exists():
+        return None
+    meta = json.loads(pkg_file.read_text("utf-8"))
+    meta.pop("private", None)
+    meta.setdefault(
+        "description",
+        "信通千问青衡设计系统共享前端组件库（React 组件、单色图标与亮暗双模语义令牌）",
+    )
+    peer_deps = meta.get("peerDependencies") or {}
+    if isinstance(peer_deps, dict) and peer_deps:
+        peer_meta = dict(meta.get("peerDependenciesMeta") or {})
+        for peer_name in peer_deps:
+            peer_meta[peer_name] = {"optional": True}
+        meta["peerDependenciesMeta"] = peer_meta
+    pkg_file.write_text(
+        json.dumps(meta, ensure_ascii=False, indent=2) + "\n", "utf-8"
+    )
+    res = subprocess.run(
+        ["npm", "pack", str(UI_KIT), "--pack-destination", str(OUT)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    lines = [ln.strip() for ln in res.stdout.splitlines() if ln.strip().endswith(".tgz")]
+    tgz_name = Path(lines[-1]).name if lines else f"dsh-web-ui-{meta.get('version', '1.0.0')}.tgz"
+    return meta.get("name", "@dsh-web/ui"), tgz_name
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     # 种子包先富化展示元数据再打包（目录随后会被 Dockerfile
@@ -205,6 +242,11 @@ def main() -> None:
     for d, name in dirs.items():
         manifest[name] = pack(d, name)
         print(f"[market-bundles] pack {name} -> {manifest[name]}")
+    ui_packed = pack_ui_kit()
+    if ui_packed:
+        ui_name, ui_tgz = ui_packed
+        manifest[ui_name] = ui_tgz
+        print(f"[market-bundles] npm pack {ui_name} -> {ui_tgz}")
     seeds_manifest = {}
     for s in SEEDS:
         d = resolve(f"@deepseek-ai/{s}", NM)

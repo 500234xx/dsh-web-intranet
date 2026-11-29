@@ -20,14 +20,22 @@ import { ensureBlankSessionWithPreset } from '../session/startPresetSession.js';
 import { WorkshopEditorPage } from '../workshop/WorkshopEditorPage.jsx';
 import { CatalogGrid } from './CatalogGrid.jsx';
 import { CatalogItemDrawer } from './CatalogItemDrawer.jsx';
+import { IntranetMirrorsPanel } from './IntranetMirrorsPanel.jsx';
 
 function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
   const confirm = useConfirm();
   const toast = useToast();
 
   const [tab, setTab] = useState('catalog'); // 'catalog' | 'workshop'
-  const [catFilter, setCatFilter] = useState('preset'); // 'preset' | 'skill' | 'mcp'
+  const [catFilter, setCatFilter] = useState('preset'); // 'preset' | 'skill' | 'mcp' | 'mirrors'
   const [searchQ, setSearchQ] = useState('');
+
+  const handleMainTabChange = useCallback((nextTab) => {
+    setTab(nextTab);
+    if (nextTab === 'workshop') {
+      setCatFilter((prev) => (prev === 'mirrors' ? 'preset' : prev));
+    }
+  }, []);
 
   const [catalogItems, setCatalogItems] = useState([]);
   const [workshopItems, setWorkshopItems] = useState([]);
@@ -260,7 +268,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
 
           <Tabs
             value={tab}
-            onChange={setTab}
+            onChange={handleMainTabChange}
             testId="toolbox-main-tabs"
             items={[
               { value: 'catalog', label: '能力广场', count: catalogItems.length, testId: 'tab-catalog' },
@@ -273,28 +281,43 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
               value={catFilter}
               onChange={setCatFilter}
               testId="toolbox-category-seg"
-              items={[
-                { value: 'preset', label: '数字员工', count: countsByCat.preset, testId: 'seg-preset' },
-                { value: 'skill', label: '办公技能', count: countsByCat.skill, testId: 'seg-skill' },
-                { value: 'mcp', label: '扩展工具连接器', count: countsByCat.mcp, testId: 'seg-mcp' },
-              ]}
+              items={
+                tab === 'catalog'
+                  ? [
+                      { value: 'preset', label: '数字员工', count: countsByCat.preset, testId: 'seg-preset' },
+                      { value: 'skill', label: '办公技能', count: countsByCat.skill, testId: 'seg-skill' },
+                      { value: 'mcp', label: '扩展工具连接器', count: countsByCat.mcp, testId: 'seg-mcp' },
+                      { value: 'mirrors', label: '内网软件源', testId: 'toolbox-tab-mirrors' },
+                    ]
+                  : [
+                      { value: 'preset', label: '数字员工', count: countsByCat.preset, testId: 'seg-preset' },
+                      { value: 'skill', label: '办公技能', count: countsByCat.skill, testId: 'seg-skill' },
+                      { value: 'mcp', label: '扩展工具连接器', count: countsByCat.mcp, testId: 'seg-mcp' },
+                    ]
+              }
             />
-            <SearchInput
-              value={searchQ}
-              onChange={setSearchQ}
-              placeholder="搜索名称或职责说明…"
-              style={{ width: 260 }}
-            />
+            {tab === 'catalog' && catFilter === 'mirrors' ? null : (
+              <SearchInput
+                value={searchQ}
+                onChange={setSearchQ}
+                placeholder="搜索名称或职责说明…"
+                style={{ width: 260 }}
+              />
+            )}
           </div>
 
           {tab === 'catalog' ? (
-            <CatalogGrid
-              items={filteredCatalog}
-              loading={loading}
-              togglingSet={togglingSet}
-              onSelectItem={(it) => setDrawerItemId(it.item)}
-              onToggleItem={handleToggleItem}
-            />
+            catFilter === 'mirrors' ? (
+              <IntranetMirrorsPanel />
+            ) : (
+              <CatalogGrid
+                items={filteredCatalog}
+                loading={loading}
+                togglingSet={togglingSet}
+                onSelectItem={(it) => setDrawerItemId(it.item)}
+                onToggleItem={handleToggleItem}
+              />
+            )
           ) : (
             <>
               {filteredWorkshop.length === 0 ? (

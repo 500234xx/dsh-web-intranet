@@ -57,6 +57,8 @@ services:
         condition: service_healthy
       platform:
         condition: service_healthy
+      pypi:
+        condition: service_healthy
     restart: unless-stopped
 
   # 模型网关：唯一握着真实上游密钥的服务。
@@ -153,6 +155,9 @@ services:
       LLM_UPSTREAM_EXTRA_HEADERS: ${LLM_UPSTREAM_EXTRA_HEADERS:-}
       DSH_EGRESS_PROXY_URL: http://egress-proxy:3128
       DSH_ONLYOFFICE_PUBLIC_PREFIX: /services/onlyoffice
+      DSH_PYPI_ADMIN_URL: http://pypi:8081
+      DSH_PYPI_PUBLIC_URL: http://pypi:8080
+      MARKET_BOT_PASSWORD: ${MARKET_BOT_PASSWORD:-market-bot-pw}
     networks:
       - internal
     depends_on:
@@ -236,7 +241,7 @@ services:
       - front  # 浏览器要开 9100 登录页；internal 网无外网关不能发布端口
     restart: unless-stopped
 
-  # 内网 npm 源：上架的 DSH 插件包放这里。不对宿主机发布。
+  # 内网 npm 源：上架的 DSH 插件包与前端组件库放这里（写操作仅限受控 market-bot）。不对宿主机发布。
   verdaccio:
     image: verdaccio/verdaccio:6
     # market-sync 首发依赖「可写」而非「进程在」：started 状态下端口
@@ -251,6 +256,32 @@ services:
     volumes:
       - verdaccio-data:/verdaccio/storage
       - ./verdaccio/config.yaml:/verdaccio/conf/config.yaml:ro
+    restart: unless-stopped
+
+  # 三合一内网软件与依赖源中心：:8080 物理只读门面（/pypi/simple · /npm 只读反代 · /artifacts 直链），:8081 内网受控管理口
+  pypi:
+    build: ./pypi
+    image: dsh-web-pypi:local
+    environment:
+      TZ: Asia/Shanghai
+      DSH_PLATFORM_API_TOKEN: ${DSH_PLATFORM_API_TOKEN}
+      DSH_PUBLIC_ORIGIN: ${DSH_PUBLIC_ORIGIN}
+      DSH_NPM_REGISTRY: http://verdaccio:4873
+    ports:
+      - "${DSH_PYPI_BIND:-127.0.0.1}:${DSH_PYPI_PORT:-8082}:8080"
+    volumes:
+      - pypi-data:/data
+    networks:
+      - internal
+      - front
+    depends_on:
+      verdaccio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request;urllib.request.urlopen('http://127.0.0.1:8080/healthz',timeout=5)\""]
+      interval: 3s
+      timeout: 5s
+      retries: 20
     restart: unless-stopped
 
   # 平台库：只在 internal 网，数据在持久卷
@@ -324,4 +355,5 @@ volumes:
   # 平台后端库
   platform-db-data:
   verdaccio-data:
+  pypi-data:
   onlyoffice-data:

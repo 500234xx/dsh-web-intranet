@@ -39,7 +39,7 @@ __export(client_exports, {
   inject: () => inject
 });
 module.exports = __toCommonJS(client_exports);
-var import_react16 = __toESM(require("react"), 1);
+var import_react17 = __toESM(require("react"), 1);
 
 // deploy/instance/ui-kit/src/index.js
 var src_exports = {};
@@ -3437,6 +3437,179 @@ var MARKET_CSS = `
   background: var(--q-surface-1);
 }
 
+/* 能力广场 → 内网软件源只读视图 */
+.q-mirror-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.q-mirror-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.q-mirror-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 20px;
+  border-radius: var(--q-r-lg);
+  border: 1px solid var(--q-line);
+  background: var(--q-surface-1);
+}
+.q-mirror-guide__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.q-mirror-guide__title {
+  font-size: var(--q-fs-title-sm);
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--q-text-1);
+}
+.q-mirror-guide__status {
+  white-space: normal;
+}
+.q-mirror-cmds {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+@media (max-width: 860px) {
+  .q-mirror-cmds {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.q-mirror-cmd-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--q-r-md);
+  border: 1px solid var(--q-line-strong);
+  background: var(--q-bg);
+  min-width: 0;
+}
+.q-mirror-cmd-box__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.q-mirror-cmd-box__label {
+  font-size: var(--q-fs-caption);
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--q-text-2);
+}
+.q-mirror-cmd-box__code {
+  margin: 0;
+  font-family: var(--q-font-mono);
+  font-size: 12.5px;
+  line-height: 19px;
+  color: var(--q-text-1);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.q-mirror-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+  font-size: var(--q-fs-body-sm);
+  color: var(--q-text-2);
+}
+.q-mirror-note__code {
+  font-family: var(--q-font-mono);
+  font-size: 12.5px;
+  padding: 2px 6px;
+  border-radius: var(--q-radius-xs);
+  background: var(--q-surface-2);
+  color: var(--q-text-1);
+}
+.q-mirror-catbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.q-mirror-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--q-line);
+}
+.q-mirror-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 12px;
+  border-bottom: 1px solid var(--q-line);
+  transition: background-color var(--q-dur-1) var(--q-ease);
+}
+.q-mirror-row:hover {
+  background: var(--q-surface-1);
+}
+.q-mirror-row__main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.q-mirror-row__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.q-mirror-row__name {
+  font-family: var(--q-font-mono);
+  font-size: 14.5px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--q-text-1);
+  word-break: break-all;
+}
+.q-mirror-row__desc {
+  font-size: var(--q-fs-body-sm);
+  line-height: 20px;
+  color: var(--q-text-2);
+}
+.q-mirror-row__meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: var(--q-fs-caption);
+  line-height: 18px;
+  color: var(--q-text-3);
+}
+.q-mirror-row__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+@media (max-width: 680px) {
+  .q-mirror-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .q-mirror-row__actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
 /* 工坊整页编辑器与一句话智能生成栏 */
 .q-ws-ai-bar {
   padding: 14px 24px;
@@ -4316,7 +4489,7 @@ function installSessionDeleteActions(ctx) {
 }
 
 // deploy/instance/plugins/dsh-web-market/src/toolbox/ToolboxPage.jsx
-var import_react15 = __toESM(require("react"), 1);
+var import_react16 = __toESM(require("react"), 1);
 
 // deploy/instance/plugins/dsh-web-market/src/workshop/WorkshopEditorPage.jsx
 var import_react12 = __toESM(require("react"), 1);
@@ -5875,23 +6048,630 @@ function CatalogItemDrawer({ item, toggling = false, onClose, onToggle, onStartC
   );
 }
 
-// deploy/instance/plugins/dsh-web-market/src/toolbox/ToolboxPage.jsx
+// deploy/instance/plugins/dsh-web-market/src/toolbox/IntranetMirrorsPanel.jsx
+var import_react15 = __toESM(require("react"), 1);
 var import_jsx_runtime13 = require("react/jsx-runtime");
+var ARTIFACT_CATEGORIES = [
+  { value: "all", label: "全部" },
+  { value: "db-drivers", label: "数据库客户端与驱动" },
+  { value: "runtimes", label: "开发运行时与安装包" },
+  { value: "cli-tools", label: "命令行与编辑器插件" },
+  { value: "fonts-docs", label: "字体与办公组件" }
+];
+var CATEGORY_LABEL_MAP = {
+  "db-drivers": "数据库客户端与驱动",
+  runtimes: "开发运行时与安装包",
+  "cli-tools": "命令行与编辑器插件",
+  "fonts-docs": "字体与办公组件"
+};
+function formatBytes(bytes) {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+async function copyTextToClipboard(text) {
+  const value = String(text || "");
+  if (!value) return false;
+  if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    try {
+      await navigator.clipboard.writeText(value);
+      return true;
+    } catch {
+    }
+  }
+  if (typeof document === "undefined") return false;
+  const area = document.createElement("textarea");
+  area.value = value;
+  area.setAttribute("readonly", "readonly");
+  area.style.position = "fixed";
+  area.style.top = "-9999px";
+  area.style.opacity = "0";
+  document.body.appendChild(area);
+  area.select();
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  document.body.removeChild(area);
+  return ok;
+}
+function getBrowserLocationInfo() {
+  const loc = typeof window !== "undefined" && window.location ? window.location : null;
+  const origin = loc && loc.origin && loc.origin !== "null" ? String(loc.origin).replace(/\/+$/, "") : "";
+  const hostname = loc && loc.hostname || "localhost";
+  const isHttp = Boolean(loc && loc.protocol === "http:");
+  return { origin, hostname, isHttp };
+}
+function resolveArtifactUrls(item, origin) {
+  const raw = String(item && item.download_url || "").trim();
+  const fallbackPath = `/artifacts/${encodeURIComponent(item?.category || "")}/${encodeURIComponent(item?.filename || "")}`;
+  if (/^https?:\/\//i.test(raw)) {
+    return { href: raw, fullUrl: raw };
+  }
+  const relPath = raw.startsWith("/") ? raw : fallbackPath;
+  return {
+    href: relPath,
+    fullUrl: origin ? `${origin}${relPath}` : relPath
+  };
+}
+function IntranetMirrorsPanel() {
+  const toast = useToast();
+  const [subTab, setSubTab] = (0, import_react15.useState)("pypi");
+  const [artifactCat, setArtifactCat] = (0, import_react15.useState)("all");
+  const [keyword, setKeyword] = (0, import_react15.useState)("");
+  const [pypiData, setPypiData] = (0, import_react15.useState)({ public_index_url: "", stats: {}, projects: [] });
+  const [npmData, setNpmData] = (0, import_react15.useState)({ public_registry_url: "", stats: {}, packages: [] });
+  const [artData, setArtData] = (0, import_react15.useState)({ public_base_url: "", categories: [], stats: {}, items: [] });
+  const [loading, setLoading] = (0, import_react15.useState)(true);
+  const [errors, setErrors] = (0, import_react15.useState)({ pypi: "", npm: "", artifacts: "" });
+  const showSkel = useDelayedLoading(loading, 240);
+  const loadMirrors = (0, import_react15.useCallback)(async (silent = false) => {
+    if (!silent) setLoading(true);
+    const nextErr = { pypi: "", npm: "", artifacts: "" };
+    const [pypiRes, npmRes, artRes] = await Promise.all([
+      platformFetch(PBASE, "/api/pypi/packages").catch((err) => {
+        nextErr.pypi = err?.message || "读取 Python 离线源列表失败";
+        return null;
+      }),
+      platformFetch(PBASE, "/api/mirrors/npm").catch((err) => {
+        nextErr.npm = err?.message || "读取 Node (npm) 离线源列表失败";
+        return null;
+      }),
+      platformFetch(PBASE, "/api/mirrors/artifacts").catch((err) => {
+        nextErr.artifacts = err?.message || "读取驱动与离线工具包列表失败";
+        return null;
+      })
+    ]);
+    if (pypiRes && typeof pypiRes === "object") {
+      setPypiData({
+        public_index_url: pypiRes.public_index_url || "",
+        stats: pypiRes.stats || {},
+        projects: Array.isArray(pypiRes.projects) ? pypiRes.projects : []
+      });
+    }
+    if (npmRes && typeof npmRes === "object") {
+      setNpmData({
+        public_registry_url: npmRes.public_registry_url || "",
+        stats: npmRes.stats || {},
+        packages: Array.isArray(npmRes.packages) ? npmRes.packages : []
+      });
+    }
+    if (artRes && typeof artRes === "object") {
+      setArtData({
+        public_base_url: artRes.public_base_url || "",
+        categories: Array.isArray(artRes.categories) ? artRes.categories : [],
+        stats: artRes.stats || {},
+        items: Array.isArray(artRes.items) ? artRes.items : []
+      });
+    }
+    setErrors(nextErr);
+    if (!silent) setLoading(false);
+  }, []);
+  (0, import_react15.useEffect)(() => {
+    void loadMirrors(false);
+  }, [loadMirrors]);
+  const handleCopy = (0, import_react15.useCallback)(
+    async (cmdText) => {
+      const ok = await copyTextToClipboard(cmdText);
+      if (toast) {
+        if (ok) toast("已复制安装命令");
+        else toast("浏览器剪贴板受限，请手动选中命令复制", "danger");
+      }
+    },
+    [toast]
+  );
+  const { origin, hostname, isHttp } = (0, import_react15.useMemo)(() => getBrowserLocationInfo(), []);
+  const pypiIndexUrl = origin ? `${origin}/pypi/simple/` : pypiData.public_index_url || "/pypi/simple/";
+  const npmRegistryUrl = origin ? `${origin}/npm/` : npmData.public_registry_url || "/npm/";
+  const artifactsBaseUrl = origin ? `${origin}/artifacts/` : artData.public_base_url || "/artifacts/";
+  const pypiPersistCmd = (0, import_react15.useMemo)(() => {
+    if (isHttp) {
+      return `pip config set global.index-url ${pypiIndexUrl}
+pip config set global.trusted-host ${hostname}`;
+    }
+    return `pip config set global.index-url ${pypiIndexUrl}`;
+  }, [isHttp, pypiIndexUrl, hostname]);
+  const samplePypiPkg = pypiData.projects[0]?.name || "<包名>";
+  const pypiSingleCmd = (0, import_react15.useMemo)(() => {
+    const trustArg = isHttp ? ` --trusted-host ${hostname}` : "";
+    return `pip install ${samplePypiPkg} -i ${pypiIndexUrl}${trustArg}`;
+  }, [isHttp, hostname, pypiIndexUrl, samplePypiPkg]);
+  const npmConfigCmd = `npm config set registry ${npmRegistryUrl}`;
+  const pnpmConfigCmd = `pnpm config set registry ${npmRegistryUrl}`;
+  const uiKitInstallCmd = `npm install @dsh-web/ui --registry ${npmRegistryUrl}`;
+  const artifactCurlExample = (0, import_react15.useMemo)(() => {
+    if (artData.items.length > 0) {
+      const { fullUrl } = resolveArtifactUrls(artData.items[0], origin);
+      return `curl -fsSLO ${fullUrl}`;
+    }
+    return `curl -fsSLO ${artifactsBaseUrl}db-drivers/<驱动或工具包文件名>`;
+  }, [artData.items, origin, artifactsBaseUrl]);
+  const filteredPypi = (0, import_react15.useMemo)(() => {
+    const q = keyword.trim().toLowerCase();
+    if (!q) return pypiData.projects;
+    return pypiData.projects.filter(
+      (p) => `${p.name || ""} ${p.summary || ""} ${p.latest_version || ""} ${p.requires_python || ""}`.toLowerCase().includes(q)
+    );
+  }, [pypiData.projects, keyword]);
+  const filteredNpm = (0, import_react15.useMemo)(() => {
+    const q = keyword.trim().toLowerCase();
+    if (!q) return npmData.packages;
+    return npmData.packages.filter(
+      (p) => `${p.name || ""} ${p.description || ""} ${p.latest_version || ""}`.toLowerCase().includes(q)
+    );
+  }, [npmData.packages, keyword]);
+  const artifactCountsByCat = (0, import_react15.useMemo)(() => {
+    const counts = { all: artData.items.length };
+    for (const c of ARTIFACT_CATEGORIES) {
+      if (c.value !== "all") counts[c.value] = 0;
+    }
+    for (const it of artData.items) {
+      const cat = it.category || "";
+      counts[cat] = (counts[cat] || 0) + 1;
+    }
+    return counts;
+  }, [artData.items]);
+  const filteredArtifacts = (0, import_react15.useMemo)(() => {
+    const q = keyword.trim().toLowerCase();
+    return artData.items.filter((it) => {
+      if (artifactCat !== "all" && it.category !== artifactCat) return false;
+      if (!q) return true;
+      const catLabel = it.category_label || CATEGORY_LABEL_MAP[it.category] || "";
+      return `${it.filename || ""} ${it.description || ""} ${it.version || ""} ${catLabel}`.toLowerCase().includes(q);
+    });
+  }, [artData.items, artifactCat, keyword]);
+  const activeError = errors[subTab];
+  return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-panel", "data-testid": "intranet-mirrors-panel", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-subbar", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+        Segmented,
+        {
+          value: subTab,
+          onChange: setSubTab,
+          testId: "mirrors-kind-seg",
+          items: [
+            { value: "pypi", label: "Python (pip)", count: pypiData.projects.length, testId: "mirrors-tab-pypi" },
+            { value: "npm", label: "Node (npm)", count: npmData.packages.length, testId: "mirrors-tab-npm" },
+            { value: "artifacts", label: "驱动与工具包", count: artData.items.length, testId: "mirrors-tab-artifacts" }
+          ]
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+          SearchInput,
+          {
+            value: keyword,
+            onChange: setKeyword,
+            "data-testid": "mirrors-search-input",
+            placeholder: subTab === "pypi" ? "搜索 Python 包名或功能说明…" : subTab === "npm" ? "搜索 npm 包名或功能说明…" : "搜索文件名、版本或用途说明…",
+            style: { width: 260 }
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+          Button,
+          {
+            size: "sm",
+            variant: "ghost",
+            icon: "refresh",
+            "data-testid": "mirrors-refresh-btn",
+            onClick: () => loadMirrors(false),
+            children: "刷新"
+          }
+        )
+      ] })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("section", { className: "q-mirror-guide", "data-testid": "mirrors-guide-card", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-guide__head", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-mirror-guide__title", children: "本机与智能体接入指南" }),
+        subTab === "pypi" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+          StatusDot,
+          {
+            tone: "ok",
+            className: "q-mirror-guide__status",
+            label: "智能体对话与工坊沙箱已自动绑定本内网源，直接运行 pip install <包名> 即可使用"
+          }
+        ) : subTab === "npm" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+          StatusDot,
+          {
+            tone: "ok",
+            className: "q-mirror-guide__status",
+            label: "含平台青衡 UI 组件库 @dsh-web/ui，可直接安装开发场景插件"
+          }
+        ) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+          StatusDot,
+          {
+            tone: "ok",
+            className: "q-mirror-guide__status",
+            label: "纯内网托管只读软件库，支持网页一键直链下载与终端 curl -fsSLO 拉取"
+          }
+        )
+      ] }),
+      subTab === "pypi" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmds", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmd-box", "data-testid": "mirrors-pypi-config-box", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmd-box__top", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-mirror-cmd-box__label", children: "本机永久配置命令" }),
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+              Button,
+              {
+                size: "sm",
+                variant: "secondary",
+                icon: "copy",
+                "data-testid": "mirrors-copy-pypi-config",
+                onClick: () => handleCopy(pypiPersistCmd),
+                children: "复制配置命令"
+              }
+            )
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("pre", { className: "q-mirror-cmd-box__code", children: pypiPersistCmd })
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmd-box", "data-testid": "mirrors-pypi-once-box", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmd-box__top", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-mirror-cmd-box__label", children: "单次安装示例" }),
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+              Button,
+              {
+                size: "sm",
+                variant: "secondary",
+                icon: "copy",
+                "data-testid": "mirrors-copy-pypi-once",
+                onClick: () => handleCopy(pypiSingleCmd),
+                children: "复制安装命令"
+              }
+            )
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("pre", { className: "q-mirror-cmd-box__code", children: pypiSingleCmd })
+        ] })
+      ] }) : subTab === "npm" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmds", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmd-box", "data-testid": "mirrors-npm-config-box", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmd-box__top", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-mirror-cmd-box__label", children: "npm 本机永久配置命令" }),
+              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+                Button,
+                {
+                  size: "sm",
+                  variant: "secondary",
+                  icon: "copy",
+                  "data-testid": "mirrors-copy-npm-config",
+                  onClick: () => handleCopy(npmConfigCmd),
+                  children: "复制配置命令"
+                }
+              )
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("pre", { className: "q-mirror-cmd-box__code", children: npmConfigCmd })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmd-box", "data-testid": "mirrors-pnpm-config-box", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmd-box__top", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-mirror-cmd-box__label", children: "pnpm 本机永久配置命令" }),
+              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+                Button,
+                {
+                  size: "sm",
+                  variant: "secondary",
+                  icon: "copy",
+                  "data-testid": "mirrors-copy-pnpm-config",
+                  onClick: () => handleCopy(pnpmConfigCmd),
+                  children: "复制配置命令"
+                }
+              )
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("pre", { className: "q-mirror-cmd-box__code", children: pnpmConfigCmd })
+          ] })
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-note", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { children: [
+            "已同步收录平台青衡设计系统组件包 ",
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("code", { className: "q-mirror-note__code", children: "@dsh-web/ui" }),
+            "，开发独立业务应用或场景插件时可直接安装复用："
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+            Button,
+            {
+              size: "sm",
+              variant: "secondary",
+              icon: "copy",
+              "data-testid": "mirrors-copy-uikit-install",
+              onClick: () => handleCopy(uiKitInstallCmd),
+              children: "复制 @dsh-web/ui 安装命令"
+            }
+          )
+        ] })
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmd-box", "data-testid": "mirrors-artifacts-curl-box", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmd-box__top", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-mirror-cmd-box__label", children: "终端与 Dockerfile 免密拉取示例" }),
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+            Button,
+            {
+              size: "sm",
+              variant: "secondary",
+              icon: "copy",
+              "data-testid": "mirrors-copy-artifacts-curl",
+              onClick: () => handleCopy(artifactCurlExample),
+              children: "复制安装命令"
+            }
+          )
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("pre", { className: "q-mirror-cmd-box__code", children: artifactCurlExample })
+      ] })
+    ] }),
+    subTab === "artifacts" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-mirror-catbar", children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+      Segmented,
+      {
+        value: artifactCat,
+        onChange: setArtifactCat,
+        testId: "mirrors-artifact-cat-seg",
+        items: ARTIFACT_CATEGORIES.map((c) => ({
+          value: c.value,
+          label: c.label,
+          count: artifactCountsByCat[c.value] ?? 0,
+          testId: `mirrors-cat-${c.value}`
+        }))
+      }
+    ) }) : null,
+    activeError ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+      EmptyState,
+      {
+        icon: "alert",
+        title: "加载内网软件源清单失败",
+        desc: activeError,
+        action: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Button, { size: "sm", onClick: () => loadMirrors(false), children: "重试" })
+      }
+    ) : loading && showSkel ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-mirror-list", "aria-hidden": "true", children: Array.from({ length: 5 }).map((_, idx) => /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-row", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { flex: 1, display: "grid", gap: 8 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Skeleton, { width: "32%", height: 15 }),
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Skeleton, { width: "68%", height: 12 })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Skeleton, { width: 116, height: 30 })
+    ] }, idx)) }) : subTab === "pypi" ? filteredPypi.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+      EmptyState,
+      {
+        icon: "inbox",
+        title: keyword.trim() ? "未找到匹配的 Python 软件包" : "暂无已收录的 Python 软件包",
+        desc: keyword.trim() ? "请尝试更换包名或关键词，或联系平台管理员在运营管理台上传所需离线轮子包。" : "管理员可在「运营管理台 → 应用与能力中心 → 内网软件源」上传 .whl 或 .tar.gz 离线包供全员复用。"
+      }
+    ) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-mirror-list", "data-testid": "mirrors-pypi-list", children: filteredPypi.map((proj) => {
+      const ver = proj.latest_version || proj.version || "";
+      const sizeStr = formatBytes(proj.total_bytes ?? proj.size);
+      const fileCount = proj.file_count ?? (Array.isArray(proj.files) ? proj.files.length : 0);
+      const trustFlag = isHttp ? ` --trusted-host ${hostname}` : "";
+      const installCmd = `pip install ${proj.name} -i ${pypiIndexUrl}${trustFlag}`;
+      return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+        "div",
+        {
+          className: "q-mirror-row",
+          "data-testid": `mirror-pypi-row-${proj.name}`,
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-row__main", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-row__head", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-mirror-row__name", children: proj.name }),
+                ver ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Tag, { children: [
+                  "v",
+                  ver
+                ] }) : null,
+                proj.requires_python ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Tag, { children: [
+                  "Python ",
+                  proj.requires_python
+                ] }) : null
+              ] }),
+              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-mirror-row__desc", children: proj.summary || proj.description || "平台托管离线 Python 依赖库" }),
+              /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-row__meta", children: [
+                sizeStr ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { children: [
+                  "体积：",
+                  sizeStr
+                ] }) : null,
+                fileCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { children: [
+                  "发行文件：",
+                  fileCount,
+                  " 个"
+                ] }) : null,
+                proj.updated_at ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { children: [
+                  "更新于 ",
+                  fmtTime(proj.updated_at)
+                ] }) : null
+              ] })
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-mirror-row__actions", children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+              Button,
+              {
+                size: "sm",
+                variant: "secondary",
+                icon: "copy",
+                "data-testid": `mirror-copy-pypi-${proj.name}`,
+                onClick: () => handleCopy(installCmd),
+                children: "复制安装命令"
+              }
+            ) })
+          ]
+        },
+        proj.name
+      );
+    }) }) : subTab === "npm" ? filteredNpm.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+      EmptyState,
+      {
+        icon: "inbox",
+        title: keyword.trim() ? "未找到匹配的 Node (npm) 包" : "暂无已收录的 Node (npm) 包",
+        desc: keyword.trim() ? "请尝试更换包名或关键词，或联系平台管理员在运营管理台上传所需 .tgz 包。" : "管理员可在「运营管理台 → 应用与能力中心 → 内网软件源」上传标准 npm .tgz 包供全员安装。"
+      }
+    ) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-mirror-list", "data-testid": "mirrors-npm-list", children: filteredNpm.map((pkg) => {
+      const ver = pkg.latest_version || pkg.version || (Array.isArray(pkg.versions) && pkg.versions.length > 0 ? pkg.versions[pkg.versions.length - 1] : "");
+      const verCount = Array.isArray(pkg.versions) ? pkg.versions.length : 0;
+      const sizeStr = formatBytes(pkg.total_bytes ?? pkg.size);
+      const installCmd = `npm install ${pkg.name} --registry ${npmRegistryUrl}`;
+      return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+        "div",
+        {
+          className: "q-mirror-row",
+          "data-testid": `mirror-npm-row-${pkg.name}`,
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-row__main", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-row__head", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-mirror-row__name", children: pkg.name }),
+                ver ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Tag, { children: [
+                  "v",
+                  ver
+                ] }) : null,
+                pkg.name === "@dsh-web/ui" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Tag, { children: "青衡 UI 组件库" }) : pkg.is_system ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Tag, { children: "平台预置" }) : null
+              ] }),
+              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-mirror-row__desc", children: pkg.description || "平台内网托管前端与 Node 依赖包" }),
+              /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-row__meta", children: [
+                verCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { children: [
+                  "共 ",
+                  verCount,
+                  " 个版本"
+                ] }) : null,
+                sizeStr ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { children: [
+                  "体积：",
+                  sizeStr
+                ] }) : null,
+                pkg.updated_at ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { children: [
+                  "更新于 ",
+                  fmtTime(pkg.updated_at)
+                ] }) : null
+              ] })
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-mirror-row__actions", children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+              Button,
+              {
+                size: "sm",
+                variant: "secondary",
+                icon: "copy",
+                "data-testid": `mirror-copy-npm-${pkg.name}`,
+                onClick: () => handleCopy(installCmd),
+                children: "复制安装命令"
+              }
+            ) })
+          ]
+        },
+        pkg.name
+      );
+    }) }) : filteredArtifacts.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+      EmptyState,
+      {
+        icon: "inbox",
+        title: keyword.trim() || artifactCat !== "all" ? "当前筛选条件下暂无匹配工具包" : "暂未收录离线驱动与工具包",
+        desc: "管理员可在「运营管理台 → 应用与能力中心 → 内网软件源」上传数据库客户端驱动（如达梦 DM8）、开发运行时、编辑器插件与办公字体供全员直链下载。"
+      }
+    ) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-mirror-list", "data-testid": "mirrors-artifacts-list", children: filteredArtifacts.map((item) => {
+      const catLabel = item.category_label || CATEGORY_LABEL_MAP[item.category] || item.category || "通用工具";
+      const sizeStr = formatBytes(item.size ?? item.total_bytes);
+      const { href, fullUrl } = resolveArtifactUrls(item, origin);
+      const curlCmd = `curl -fsSLO ${fullUrl}`;
+      const rowKey = `${item.category}-${item.filename}`;
+      return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+        "div",
+        {
+          className: "q-mirror-row",
+          "data-testid": `mirror-artifact-row-${rowKey}`,
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-row__main", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-row__head", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-mirror-row__name", children: item.filename }),
+                /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Tag, { children: catLabel }),
+                item.version ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Tag, { children: [
+                  "v",
+                  item.version
+                ] }) : null
+              ] }),
+              item.description ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-mirror-row__desc", children: item.description }) : null,
+              /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-row__meta", children: [
+                sizeStr ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { children: [
+                  "体积：",
+                  sizeStr
+                ] }) : null,
+                item.sha256 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { title: `SHA256: ${item.sha256}`, style: { fontFamily: "var(--q-font-mono)" }, children: [
+                  "SHA256: ",
+                  String(item.sha256).slice(0, 12),
+                  "…"
+                ] }) : null,
+                item.updated_at ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { children: [
+                  "更新于 ",
+                  fmtTime(item.updated_at)
+                ] }) : null
+              ] })
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-row__actions", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+                "a",
+                {
+                  href,
+                  download: item.filename,
+                  className: "q-btn q-btn--secondary q-btn--sm",
+                  "data-testid": `mirror-download-${rowKey}`,
+                  style: { textDecoration: "none" },
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Icon, { name: "download", size: 14 }),
+                    /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { children: "下载" })
+                  ]
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+                Button,
+                {
+                  size: "sm",
+                  variant: "secondary",
+                  icon: "copy",
+                  "data-testid": `mirror-copy-artifact-${rowKey}`,
+                  onClick: () => handleCopy(curlCmd),
+                  children: "复制链接"
+                }
+              )
+            ] })
+          ]
+        },
+        rowKey
+      );
+    }) })
+  ] });
+}
+
+// deploy/instance/plugins/dsh-web-market/src/toolbox/ToolboxPage.jsx
+var import_jsx_runtime14 = require("react/jsx-runtime");
 function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
   const confirm = useConfirm();
   const toast = useToast();
-  const [tab, setTab] = (0, import_react15.useState)("catalog");
-  const [catFilter, setCatFilter] = (0, import_react15.useState)("preset");
-  const [searchQ, setSearchQ] = (0, import_react15.useState)("");
-  const [catalogItems, setCatalogItems] = (0, import_react15.useState)([]);
-  const [workshopItems, setWorkshopItems] = (0, import_react15.useState)([]);
-  const [pubRequests, setPubRequests] = (0, import_react15.useState)([]);
-  const [myOrg, setMyOrg] = (0, import_react15.useState)({});
-  const [loading, setLoading] = (0, import_react15.useState)(true);
-  const [drawerItemId, setDrawerItemId] = (0, import_react15.useState)(null);
-  const [editorState, setEditorState] = (0, import_react15.useState)(null);
-  const [togglingSet, setTogglingSet] = (0, import_react15.useState)(() => /* @__PURE__ */ new Set());
-  const loadAll = (0, import_react15.useCallback)(async (silent = false) => {
+  const [tab, setTab] = (0, import_react16.useState)("catalog");
+  const [catFilter, setCatFilter] = (0, import_react16.useState)("preset");
+  const [searchQ, setSearchQ] = (0, import_react16.useState)("");
+  const handleMainTabChange = (0, import_react16.useCallback)((nextTab) => {
+    setTab(nextTab);
+    if (nextTab === "workshop") {
+      setCatFilter((prev) => prev === "mirrors" ? "preset" : prev);
+    }
+  }, []);
+  const [catalogItems, setCatalogItems] = (0, import_react16.useState)([]);
+  const [workshopItems, setWorkshopItems] = (0, import_react16.useState)([]);
+  const [pubRequests, setPubRequests] = (0, import_react16.useState)([]);
+  const [myOrg, setMyOrg] = (0, import_react16.useState)({});
+  const [loading, setLoading] = (0, import_react16.useState)(true);
+  const [drawerItemId, setDrawerItemId] = (0, import_react16.useState)(null);
+  const [editorState, setEditorState] = (0, import_react16.useState)(null);
+  const [togglingSet, setTogglingSet] = (0, import_react16.useState)(() => /* @__PURE__ */ new Set());
+  const loadAll = (0, import_react16.useCallback)(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
       const [catRes, wsRes] = await Promise.all([
@@ -5906,10 +6686,10 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
       if (!silent) setLoading(false);
     }
   }, []);
-  (0, import_react15.useEffect)(() => {
+  (0, import_react16.useEffect)(() => {
     void loadAll(false);
   }, [loadAll]);
-  const handleToggleItem = (0, import_react15.useCallback)(
+  const handleToggleItem = (0, import_react16.useCallback)(
     async (item, nextEnabled) => {
       if (!item || togglingSet.has(item.item)) return;
       if (!nextEnabled && item.default_enabled) {
@@ -5947,7 +6727,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
     },
     [confirm, toast, togglingSet]
   );
-  const launchPresetChat = (0, import_react15.useCallback)(
+  const launchPresetChat = (0, import_react16.useCallback)(
     async (presetId) => {
       await runtimeBus.refresh(false);
       try {
@@ -5957,7 +6737,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
     },
     [layout, uiWorkspace, sessions, remote]
   );
-  const handleClonePreset = (0, import_react15.useCallback)((catItem) => {
+  const handleClonePreset = (0, import_react16.useCallback)((catItem) => {
     if (!catItem) return;
     const rawSpec = catItem.spec || {};
     const p = rawSpec.preset && typeof rawSpec.preset === "object" ? { ...rawSpec, ...rawSpec.preset } : rawSpec;
@@ -5998,7 +6778,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
       if (toast) toast(err.message || "删除失败", "danger");
     }
   };
-  const filteredCatalog = (0, import_react15.useMemo)(() => {
+  const filteredCatalog = (0, import_react16.useMemo)(() => {
     const q = searchQ.trim().toLowerCase();
     return catalogItems.filter((it) => {
       if (it.category !== catFilter) return false;
@@ -6006,7 +6786,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
       return `${it.title || ""} ${it.description || ""}`.toLowerCase().includes(q);
     });
   }, [catalogItems, catFilter, searchQ]);
-  const filteredWorkshop = (0, import_react15.useMemo)(() => {
+  const filteredWorkshop = (0, import_react16.useMemo)(() => {
     const q = searchQ.trim().toLowerCase();
     return workshopItems.filter((w) => {
       if (w.category !== catFilter) return false;
@@ -6014,11 +6794,11 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
       return `${w.title || ""} ${w.description || ""}`.toLowerCase().includes(q);
     });
   }, [workshopItems, catFilter, searchQ]);
-  const drawerItem = (0, import_react15.useMemo)(
+  const drawerItem = (0, import_react16.useMemo)(
     () => drawerItemId ? catalogItems.find((x) => x.item === drawerItemId) || null : null,
     [drawerItemId, catalogItems]
   );
-  const countsByCat = (0, import_react15.useMemo)(() => {
+  const countsByCat = (0, import_react16.useMemo)(() => {
     const src = tab === "catalog" ? catalogItems : workshopItems;
     return {
       preset: src.filter((x) => x.category === "preset").length,
@@ -6026,7 +6806,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
       mcp: src.filter((x) => x.category === "mcp").length
     };
   }, [tab, catalogItems, workshopItems]);
-  const pubStatusByWorkshopKey = (0, import_react15.useMemo)(() => {
+  const pubStatusByWorkshopKey = (0, import_react16.useMemo)(() => {
     const map = /* @__PURE__ */ new Map();
     for (const r of pubRequests) {
       const k = r.workshop_item_id ? `id:${r.workshop_item_id}` : `${r.category}:${r.slug}`;
@@ -6035,7 +6815,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
     return map;
   }, [pubRequests]);
   if (editorState) {
-    return /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { style: { height: "100%", overflowY: "auto" }, children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+    return /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { style: { height: "100%", overflowY: "auto" }, children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
       WorkshopEditorPage,
       {
         category: editorState.category,
@@ -6051,12 +6831,12 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
       }
     ) });
   }
-  return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-tb-page", "data-testid": "dsh-toolbox-page", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-tb-inner", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("h1", { style: { margin: 0, fontSize: 20, lineHeight: "28px", fontWeight: 600 }, "data-testid": "toolbox-page-title", children: "工具箱" }),
-        tab === "workshop" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "q-tb-page", "data-testid": "dsh-toolbox-page", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "q-tb-inner", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("h1", { style: { margin: 0, fontSize: 20, lineHeight: "28px", fontWeight: 600 }, "data-testid": "toolbox-page-title", children: "工具箱" }),
+        tab === "workshop" ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
             Button,
             {
               variant: "primary",
@@ -6066,7 +6846,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
               children: "新建数字员工"
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
             Button,
             {
               variant: "secondary",
@@ -6076,7 +6856,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
               children: "新建技能"
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
             Button,
             {
               variant: "secondary",
@@ -6088,11 +6868,11 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
           )
         ] }) : null
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
         Tabs,
         {
           value: tab,
-          onChange: setTab,
+          onChange: handleMainTabChange,
           testId: "toolbox-main-tabs",
           items: [
             { value: "catalog", label: "能力广场", count: catalogItems.length, testId: "tab-catalog" },
@@ -6100,21 +6880,26 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
           ]
         }
       ),
-      /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-tb-toolbar", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "q-tb-toolbar", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
           Segmented,
           {
             value: catFilter,
             onChange: setCatFilter,
             testId: "toolbox-category-seg",
-            items: [
+            items: tab === "catalog" ? [
+              { value: "preset", label: "数字员工", count: countsByCat.preset, testId: "seg-preset" },
+              { value: "skill", label: "办公技能", count: countsByCat.skill, testId: "seg-skill" },
+              { value: "mcp", label: "扩展工具连接器", count: countsByCat.mcp, testId: "seg-mcp" },
+              { value: "mirrors", label: "内网软件源", testId: "toolbox-tab-mirrors" }
+            ] : [
               { value: "preset", label: "数字员工", count: countsByCat.preset, testId: "seg-preset" },
               { value: "skill", label: "办公技能", count: countsByCat.skill, testId: "seg-skill" },
               { value: "mcp", label: "扩展工具连接器", count: countsByCat.mcp, testId: "seg-mcp" }
             ]
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+        tab === "catalog" && catFilter === "mirrors" ? null : /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
           SearchInput,
           {
             value: searchQ,
@@ -6124,7 +6909,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
           }
         )
       ] }),
-      tab === "catalog" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+      tab === "catalog" ? catFilter === "mirrors" ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(IntranetMirrorsPanel, {}) : /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
         CatalogGrid,
         {
           items: filteredCatalog,
@@ -6133,14 +6918,14 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
           onSelectItem: (it) => setDrawerItemId(it.item),
           onToggleItem: handleToggleItem
         }
-      ) : /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
-        filteredWorkshop.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+      ) : /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(import_jsx_runtime14.Fragment, { children: [
+        filteredWorkshop.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
           EmptyState,
           {
             icon: "toolbox",
             title: `暂无自建${catFilter === "preset" ? "数字员工" : catFilter === "skill" ? "办公技能" : "扩展工具连接器"}`,
             desc: "点击右上角按钮创建个人专属数字员工、技能或扩展工具连接器，保存后在本人对话中立即可用；试用成熟后可申请上架共享给部门同事。",
-            action: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+            action: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
               Button,
               {
                 variant: "primary",
@@ -6150,12 +6935,12 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
               }
             )
           }
-        ) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-tb-grid", "data-testid": "workshop-grid", children: filteredWorkshop.map((ws) => {
+        ) : /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "q-tb-grid", "data-testid": "workshop-grid", children: filteredWorkshop.map((ws) => {
           const banned = ws.status === "banned";
           const pid = ws.spec && ws.spec.presetId || `custom-${ws.slug}`;
           const pubReq = pubStatusByWorkshopKey.get(`id:${ws.id}`) || pubStatusByWorkshopKey.get(`${ws.category}:${ws.slug}`);
           const char = ws.category === "preset" ? resolveEmployeeChar({ ...ws.spec || {}, title: ws.title }) : String(ws.title || "工").slice(0, 1);
-          return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+          return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
             "div",
             {
               className: "q-tb-item",
@@ -6164,7 +6949,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
                 if (!banned) setEditorState({ category: ws.category, item: ws });
               },
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+                /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
                   Avatar,
                   {
                     kind: ws.category === "preset" ? "employee" : "person",
@@ -6172,9 +6957,9 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
                     seed: `ws-${ws.id}`
                   }
                 ),
-                /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { minWidth: 0, flex: 1 }, children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6 }, children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+                /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { minWidth: 0, flex: 1 }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6 }, children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
                       "span",
                       {
                         style: {
@@ -6187,7 +6972,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
                         children: ws.title
                       }
                     ),
-                    banned ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(StatusDot, { tone: "danger", label: "已停用" }) : pubReq ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+                    banned ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(StatusDot, { tone: "danger", label: "已停用" }) : pubReq ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
                       StatusDot,
                       {
                         tone: pubReq.status === "approved" ? "ok" : pubReq.status === "rejected" ? "danger" : "warn",
@@ -6195,7 +6980,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
                       }
                     ) : null
                   ] }),
-                  /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+                  /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
                     "div",
                     {
                       className: "q-muted",
@@ -6210,7 +6995,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
                     }
                   )
                 ] }),
-                /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+                /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
                   DropdownMenu,
                   {
                     label: "工坊条目操作",
@@ -6242,9 +7027,9 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
             ws.id
           );
         }) }),
-        pubRequests.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("section", { style: { marginTop: 12, paddingTop: 16, borderTop: "1px solid var(--q-line)" }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-section-title", style: { marginBottom: 10 }, children: "上架审核记录" }),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { style: { display: "flex", flexDirection: "column" }, children: pubRequests.map((r) => /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+        pubRequests.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("section", { style: { marginTop: 12, paddingTop: 16, borderTop: "1px solid var(--q-line)" }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "q-section-title", style: { marginBottom: 10 }, children: "上架审核记录" }),
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { style: { display: "flex", flexDirection: "column" }, children: pubRequests.map((r) => /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
             "div",
             {
               style: {
@@ -6257,11 +7042,11 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
                 fontSize: 13
               },
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, minWidth: 0 }, children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { style: { fontWeight: 500 }, className: "q-nowrap", children: r.title }),
-                  /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Tag, { children: r.target_scope === "company" ? "本单位" : "本部门" })
+                /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, minWidth: 0 }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { style: { fontWeight: 500 }, className: "q-nowrap", children: r.title }),
+                  /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Tag, { children: r.target_scope === "company" ? "本单位" : "本部门" })
                 ] }),
-                /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+                /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
                   StatusDot,
                   {
                     tone: r.status === "approved" ? "ok" : r.status === "rejected" ? "danger" : "warn",
@@ -6275,7 +7060,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
         ] }) : null
       ] })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
       CatalogItemDrawer,
       {
         item: drawerItem,
@@ -6289,13 +7074,13 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
   ] });
 }
 function ToolboxPage(props) {
-  return /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(QinghengRoot, { style: { height: "100%" }, children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(ToolboxPageInner, { ...props }) });
+  return /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(QinghengRoot, { style: { height: "100%" }, children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(ToolboxPageInner, { ...props }) });
 }
 
 // deploy/instance/plugins/dsh-web-market/src/client.jsx
-var import_jsx_runtime14 = require("react/jsx-runtime");
+var import_jsx_runtime15 = require("react/jsx-runtime");
 function NavPanelIcon() {
-  return /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { style: { display: "inline-flex" }, children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Icon, { name: "toolbox", size: 16 }) });
+  return /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { style: { display: "inline-flex" }, children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Icon, { name: "toolbox", size: 16 }) });
 }
 var inject = {
   slots: { required: true },
