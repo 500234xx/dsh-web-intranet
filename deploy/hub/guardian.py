@@ -1,14 +1,16 @@
-"""实例守护、实时容器指标采集与全栈一体包应用编排器（hub 内托管 service）。
+"""实例守护、实时容器指标采集、全栈应用编排器与受控自动化任务执行器（hub 内托管 service）。
 
 职责：
 1. 盯 docker die 事件：用户实例容器异常退出（非 0/143）时按指数退避
    重新 spawn；10 分钟内超过 5 次熔断，30 分钟后自动复位。
 2. /stats HTTP 端点：并发采集运行中用户实例容器的实时 CPU / 内存 / PIDs 指标供 /ops 监测。
-3. /apps/deploy | /apps/remove | /apps/logs：全栈一体包（.tgz）隔离后端容器构建、启动、日志查看与下架清理。
+3. /apps/deploy | /apps/remove | /apps/logs | /apps/status：全栈一体包（.tgz）隔离后端容器构建、启动、日志查看与下架清理。
+4. /instances/run-task：在指定用户运行中实例容器内以非 root（user="dsh"）参数列表安全调用 `dsh headless`。
 """
 
 import base64
 from datetime import datetime, timezone
+import hmac
 import io
 import json
 import os
@@ -43,14 +45,24 @@ def _fmt_started_at(raw_val) -> str:
     except ValueError:
         return s[:19]
 
+
+def _docker_client():
+    """支持可选 DSH_DOCKER_HOST 连接远程计算节点 Docker Engine，未配置时保持 docker.from_env()。"""
+    docker_host = os.environ.get("DSH_DOCKER_HOST", "").strip()
+    if docker_host:
+        return docker.DockerClient(base_url=docker_host)
+    return docker.from_env()
+
+
 API = os.environ["JUPYTERHUB_API_URL"].rstrip("/")
 TOKEN = os.environ["JUPYTERHUB_API_TOKEN"]
 RUNNER_TOKEN = os.environ.get("DSH_PLATFORM_API_TOKEN", "")
 INTERNAL_NET = os.environ.get("DSH_INTERNAL_NETWORK", "dsh-web-internal")
 _APP_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,28}$")
+_USERNAME_RE = re.compile(r"^[a-zA-Z0-9._-]{1,64}$")
 _RESERVED_APPS = {
-    "platform", "hub", "onlyoffice", "verdaccio", "model-gateway",
-    "egress-proxy", "mock-isc", "litellm-db", "platform-db", "supervision",
+    "platform", "hub", "verdaccio", "model-gateway",
+    "egress-proxy", "mock-isc", "litellm-db", "platform-db",
     "mock-llm", "market-sync", "instance-image",
     "pypi", "npm", "artifacts",
 }
@@ -103,11 +115,11 @@ def _respawn(user):
 
 
 def _watch_events():
-    cli = docker.from_env()
     while True:
         try:
+            cli = _docker_client()
             for ev in cli.events(decode=True,
-                               filters={"type": "container", "event": "die"}):
+                                 filters={"type": "container", "event": "die"}):
                 attrs = (ev.get("Actor") or {}).get("Attributes", {})
                 name = attrs.get("name", "")
                 if not name.startswith("dsh-web-"):
@@ -136,9 +148,15 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def _auth(self):
-        return self.headers.get("Authorization") == f"Bearer {RUNNER_TOKEN}" \
-            and RUNNER_TOKEN
+    def _auth(self) -> bool:
+        expected = str(os.environ.get("DSH_PLATFORM_API_TOKEN", RUNNER_TOKEN) or "").strip()
+        if not expected:
+            return False
+        auth_hdr = str(self.headers.get("Authorization") or "")
+        if not auth_hdr.startswith("Bearer "):
+            return False
+        provided = auth_hdr[7:].strip()
+        return bool(provided) and hmac.compare_digest(provided, expected)
 
     def _json(self, status: int, obj: dict):
         data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -168,7 +186,7 @@ class Handler(BaseHTTPRequestHandler):
                 tail = max(10, min(int((qs.get("tail") or ["120"])[0]), 500))
             except ValueError:
                 tail = 120
-            cli = docker.from_env()
+            cli = _docker_client()
             try:
                 c = cli.containers.get(f"dsh-app-{svc}")
                 attrs = c.attrs or {}
@@ -208,6 +226,9 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             self._json(400, {"error": "bad json"})
             return
+        if not isinstance(body, dict):
+            self._json(400, {"error": "bad json"})
+            return
 
         if parsed.path == "/apps/deploy":
             res_code, res_obj = self._deploy_app(body)
@@ -217,7 +238,138 @@ class Handler(BaseHTTPRequestHandler):
             res_code, res_obj = self._remove_app(body)
             self._json(res_code, res_obj)
             return
+        if parsed.path == "/instances/run-task":
+            res_code, res_obj = self._run_instance_task(body)
+            self._json(res_code, res_obj)
+            return
         self.send_response(404); self.end_headers()
+
+    def _run_instance_task(self, body: dict) -> tuple[int, dict]:
+        """在指定用户的运行中实例容器内以 user="dsh"、参数列表 cmd=[...] 安全执行 dsh headless 任务。"""
+        username = str(body.get("username") or "").strip()
+        if not _USERNAME_RE.fullmatch(username):
+            return 400, {"error": "非法用户名格式"}
+        prompt = str(body.get("prompt") or "").strip()
+        if not prompt:
+            return 400, {"error": "prompt 不能为空"}
+        if len(prompt) > 32000:
+            return 400, {"error": "prompt 长度超出上限"}
+
+        raw_preset = body.get("preset_id")
+        preset_id: str | None = None
+        if raw_preset is not None and str(raw_preset).strip():
+            preset_id = str(raw_preset).strip()
+            if not _USERNAME_RE.fullmatch(preset_id):
+                return 400, {"error": "非法 preset_id 格式"}
+
+        wait = bool(body.get("wait", False))
+        try:
+            timeout_sec = max(5, min(int(body.get("timeout_sec") or 120), 3600))
+        except (TypeError, ValueError):
+            return 400, {"error": "invalid timeout_sec"}
+
+        cname = f"dsh-web-{username}"
+        cli = _docker_client()
+        try:
+            container = cli.containers.get(cname)
+        except Exception:
+            return 404, {"error": f"实例容器不存在: {cname}", "status": "no_instance"}
+
+        st = ((getattr(container, "attrs", None) or {}).get("State") or {})
+        is_running = bool(st.get("Running")) or getattr(container, "status", "") == "running"
+        if not is_running:
+            return 409, {"error": f"实例容器未处于运行态: {cname}", "status": "not_running"}
+
+        safe_prompt = (" " + prompt) if prompt.startswith("-") else prompt
+        cmd = ["dsh", "headless", "--patch", "/tmp/dsh-headless.patch.yml", safe_prompt]
+
+        egress_proxy = os.environ.get("DSH_EGRESS_PROXY_URL", "http://egress-proxy:3128").strip()
+        no_proxy = "127.0.0.1,localhost,platform,hub,verdaccio,pypi,model-gateway,mock-isc,egress-proxy"
+        exec_env = {
+            "HOME": "/home/dsh",
+            "DSH_HOME": "/home/dsh/.dsh",
+            "DSH_TELEMETRY_DISABLED": "1",
+            "PATH": "/home/dsh/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "HTTP_PROXY": egress_proxy,
+            "HTTPS_PROXY": egress_proxy,
+            "http_proxy": egress_proxy,
+            "https_proxy": egress_proxy,
+            "NO_PROXY": no_proxy,
+            "no_proxy": no_proxy,
+        }
+        if preset_id:
+            exec_env["DSH_PRESET_ID"] = preset_id
+
+        if not wait:
+            try:
+                container.exec_run(
+                    cmd,
+                    user="dsh",
+                    workdir="/home/dsh/工作空间",
+                    environment=exec_env,
+                    detach=True,
+                )
+            except Exception as exc:
+                return 500, {"error": f"投递后台任务失败: {exc}", "status": "exec_error"}
+            return 200, {
+                "ok": True,
+                "username": username,
+                "preset_id": preset_id,
+                "wait": False,
+                "status": "dispatched",
+            }
+
+        box: dict = {}
+
+        def _exec_sync():
+            try:
+                res = container.exec_run(
+                    cmd,
+                    user="dsh",
+                    workdir="/home/dsh/工作空间",
+                    environment=exec_env,
+                    detach=False,
+                    demux=False,
+                )
+                rc = res.exit_code if hasattr(res, "exit_code") else res[0]
+                out = res.output if hasattr(res, "output") else res[1]
+                box["rc"] = int(rc if rc is not None else 0)
+                if isinstance(out, (bytes, bytearray)):
+                    box["text"] = out.decode("utf-8", errors="replace")
+                else:
+                    box["text"] = str(out or "")
+            except Exception as exc:
+                box["error"] = str(exc)
+
+        worker = threading.Thread(target=_exec_sync, daemon=True)
+        worker.start()
+        worker.join(timeout_sec)
+        if worker.is_alive():
+            return 200, {
+                "ok": False,
+                "username": username,
+                "preset_id": preset_id,
+                "wait": True,
+                "status": "timeout",
+                "exit_code": None,
+                "output": str(box.get("text") or "")[-8000:],
+            }
+        if "error" in box:
+            return 500, {
+                "ok": False,
+                "error": box["error"],
+                "status": "exec_error",
+            }
+        rc = box.get("rc", 1)
+        return 200, {
+            "ok": rc == 0,
+            "username": username,
+            "preset_id": preset_id,
+            "wait": True,
+            "status": "completed" if rc == 0 else "failed",
+            "exit_code": rc,
+            "output": str(box.get("text") or "")[-8000:],
+        }
 
     def _deploy_app(self, body: dict) -> tuple[int, dict]:
         svc = str(body.get("service_name") or "").strip().lower()
@@ -301,7 +453,7 @@ class Handler(BaseHTTPRequestHandler):
                         f'CMD ["uvicorn", "{entry_mod}", "--host", "0.0.0.0", "--port", "{port}"]\n'
                     )
 
-            cli = docker.from_env()
+            cli = _docker_client()
             img_tag = f"dsh-app-{svc}:{ver}"
             cli.images.build(
                 path=tmpdir_real,
@@ -362,7 +514,7 @@ class Handler(BaseHTTPRequestHandler):
         svc = str(body.get("service_name") or "").strip().lower()
         if not _APP_NAME_RE.match(svc) or svc in _RESERVED_APPS:
             return 400, {"error": "invalid service_name"}
-        cli = docker.from_env()
+        cli = _docker_client()
         cname = f"dsh-app-{svc}"
         try:
             c = cli.containers.get(cname)
@@ -375,7 +527,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _apps_status(self) -> dict:
         """汇总全部全栈托管业务应用容器（dsh.managed_app）运行态，供 /ops 应用与能力中心一眼观测。"""
-        cli = docker.from_env()
+        cli = _docker_client()
         apps = {}
         try:
             for c in cli.containers.list(all=True, filters={"label": "dsh.managed_app"}):
@@ -399,7 +551,7 @@ class Handler(BaseHTTPRequestHandler):
         """并发采集运行中用户实例容器的实时 CPU/内存/PIDs（/ops 监测用）。"""
         from concurrent.futures import ThreadPoolExecutor
 
-        cli = docker.from_env()
+        cli = _docker_client()
         targets = []
         try:
             for c in cli.containers.list():
@@ -461,7 +613,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     threading.Thread(target=_watch_events, daemon=True).start()
-    print(f"[guardian] 启动：docker events + /stats :{BIND[1]}", flush=True)
+    print(f"[guardian] 启动：docker events + /stats + /instances/run-task :{BIND[1]}", flush=True)
     ThreadingHTTPServer(BIND, Handler).serve_forever()
 
 

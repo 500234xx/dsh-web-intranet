@@ -7,6 +7,8 @@ import * as UiKitModule from '@dsh-web/ui';
 import { Icon } from '@dsh-web/ui';
 import { runtimeBus } from '../runtimeBus.js';
 
+import pluginsManifest from '../../../../../plugins-manifest.json';
+
 const BUILTIN_PANEL_IDS = new Set([
   'library',
   'dsh-web-library',
@@ -19,22 +21,8 @@ const BUILTIN_PANEL_IDS = new Set([
 ]);
 
 const BUILTIN_WORKBENCH_PLUGIN_IDS = new Set([
-  '@deepseek-ai/dsh-experimental-session-titles-bundle',
-  '@deepseek-ai/dsh-experimental-session-search',
-  'dsh-genui',
-  'dsh-message-rewind',
-  '@showin2333/dsh-plugin-share-image',
-  'dsh-office-tools',
-  'gongwen-skill',
-  'dsh-excel-chat',
-  'dsh-drawai',
-  '@tt-a1i/archify-dsh',
-  'dsh-deepread',
-  'dsh-notify-me',
-  'dsh-agent-compare',
-  'meow-memory',
-  'dsh-context',
-  'dsh-mask',
+  ...(Array.isArray(pluginsManifest?.plugins) ? pluginsManifest.plugins.map((p) => p.id) : []),
+  ...(Array.isArray(pluginsManifest?.retired_builtin_ids) ? pluginsManifest.retired_builtin_ids : []),
 ]);
 
 function matchesPkgOrPrefix(slotId, pkgId) {

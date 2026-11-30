@@ -77,7 +77,9 @@ __export(src_exports, {
   avatarSlot: () => avatarSlot,
   detectHostTheme: () => detectHostTheme,
   ensureQinghengStyles: () => ensureQinghengStyles,
+  fillComposerInput: () => fillComposerInput,
   fmtTime: () => fmtTime,
+  formatBytes: () => formatBytes,
   getChartTokens: () => getChartTokens,
   greetingNow: () => greetingNow,
   platformFetch: () => platformFetch,
@@ -485,6 +487,14 @@ function fmtTime(val, { dateOnly = false } = {}) {
   }
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
+function formatBytes(bytes, { emptyOnZero = false } = {}) {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n <= 0) return emptyOnZero ? "" : "0 B";
+  if (n < 1024) return `${Math.round(n)} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
 function greetingNow() {
   const h = Number(
     new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Shanghai", hour: "2-digit", hour12: false }).format(/* @__PURE__ */ new Date())
@@ -536,6 +546,43 @@ function useResizeObserver(ref, onResize) {
     ro.observe(el);
     return () => ro.disconnect();
   }, [ref]);
+}
+function fillComposerInput(promptText, { onlyIfEmpty = false } = {}) {
+  if (typeof document === "undefined" || !promptText) return false;
+  const ce = document.querySelector('[data-composer-seat] [contenteditable="true"]') || document.querySelector('[data-composer-input="true"]') || document.querySelector('[contenteditable="true"][role="textbox"]') || document.querySelector('[contenteditable="true"]');
+  if (ce) {
+    if (onlyIfEmpty && String(ce.textContent || "").trim().length > 0) return false;
+    ce.focus();
+    try {
+      const sel = window.getSelection && window.getSelection();
+      if (sel && document.createRange) {
+        const range = document.createRange();
+        range.selectNodeContents(ce);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+      const ok = typeof document.execCommand === "function" && document.execCommand("insertText", false, promptText);
+      if (!ok) {
+        ce.textContent = promptText;
+        ce.dispatchEvent(
+          typeof InputEvent === "function" ? new InputEvent("input", { bubbles: true, inputType: "insertText", data: promptText }) : new Event("input", { bubbles: true })
+        );
+      }
+    } catch {
+      ce.textContent = promptText;
+      ce.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    return true;
+  }
+  const ta = document.querySelector("textarea");
+  if (!ta) return false;
+  if (onlyIfEmpty && String(ta.value || "").trim().length > 0) return false;
+  const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
+  if (setter) setter.call(ta, promptText);
+  else ta.value = promptText;
+  ta.dispatchEvent(new Event("input", { bubbles: true }));
+  ta.focus();
+  return true;
 }
 
 // deploy/instance/ui-kit/src/components.jsx
@@ -1581,13 +1628,13 @@ var DEFAULT_PRESETS = [
     avatar: "通",
     avatarChar: "通",
     roleTitle: "日常办公问答与综合协作",
-    description: "协助处理日常问答、通知起草、材料整理、表格汇总与网页资料查询。",
+    description: "协助处理日常问答、通知起草、材料整理、表格汇总、平台使用答疑与网页资料查询。",
     starterPrompts: [
       "起草一份关于做好冬季办公场所用电安全检查的日常通知",
       "把下面这段会议讨论记录提炼成待办行动项清单和责任分工表",
       "用百度搜索近期数字化办公领域的最新政策动态并汇总要点"
     ],
-    skills: [],
+    skills: ["skill-platform-help"],
     mcps: ["platform"],
     playwright: false,
     source: "system",
@@ -1599,7 +1646,7 @@ var DEFAULT_PRESETS = [
     avatar: "文",
     avatarChar: "文",
     roleTitle: "综合行政 · 标准公文拟稿",
-    description: "按标准公文格式起草日常通知、请示、工作报告与会议纪要，支持选用模板直接输出 Word 文档。",
+    description: "按企业标准公文版式起草日常通知、请示、工作报告与会议纪要，直接输出排版规范的 Word 文档并存入资料库。",
     starterPrompts: [
       "起草一份关于做好冬季办公场所用电安全检查的通知，输出 .docx 文档",
       "根据我提供的几条工作进展，撰写一份季度重点工作总结报告",
@@ -1617,10 +1664,10 @@ var DEFAULT_PRESETS = [
     avatar: "汇",
     avatarChar: "汇",
     roleTitle: "专项汇报 · 演示文稿出稿",
-    description: "帮您把工作总结或项目材料梳理成清晰的汇报大纲，直接生成排版整洁的 16:9 演示课件。",
+    description: "把工作总结或项目材料梳理成清晰的汇报大纲，直接生成排版整洁的 16:9 演示课件并存入资料库。",
     starterPrompts: [
       "帮我做一份《部门月度重点工作进展与下月计划》8 页 PPT 课件",
-      "根据知识库里的年度总结材料，提炼核心亮点制作述职汇报 .pptx",
+      "根据资料库里的年度总结材料，提炼核心亮点制作述职汇报 .pptx",
       "梳理一份新项目立项汇报大纲，并生成可直接演示的 .pptx 文稿"
     ],
     skills: ["office", "office-pptx"],
@@ -1635,10 +1682,10 @@ var DEFAULT_PRESETS = [
     avatar: "问",
     avatarChar: "问",
     roleTitle: "知识溯源 · 精准出处问答",
-    description: "在您的个人空间与部门知识库中查找制度规范和历史文档，每条回答都附上原文出处。",
+    description: "在您的个人多级资料库中检索制度规范、项目材料与历史文档，每条回答都附上准确原文出处。",
     starterPrompts: [
-      "查一下知识库里关于公文格式与日常汇报编写的规定，并标明出处",
-      "汇总我们部门共享知识库里近期发布的管理制度要点",
+      "查一下我资料库里关于公文格式与日常汇报编写的资料，并标明出处",
+      "汇总我资料库近期归档的管理制度与工作方案核心要点",
       "对比我上传的两份方案文档，列出它们在工作安排上的主要区别"
     ],
     skills: [],
@@ -1659,8 +1706,8 @@ var DEFAULT_PRESETS = [
       "帮我设计一份带自动求和与进度百分比的项目预算执行跟踪表 .xlsx",
       "检查这份业务登记表里有没有漏填、重复或前后日期矛盾的数据"
     ],
-    skills: ["office", "office-xlsx", "skill-excel-ledger"],
-    mcps: ["platform", "mcp-office-toolkit"],
+    skills: ["office", "office-xlsx"],
+    mcps: ["platform"],
     playwright: false,
     source: "catalog",
     order: 40
@@ -1677,8 +1724,8 @@ var DEFAULT_PRESETS = [
       "根据本周完成的几项工作和下周安排草稿，帮我生成一份条理清晰的部门周报",
       "将这份会议讨论速记整理为正式的《专题工作会议纪要》.docx 文档"
     ],
-    skills: ["office", "office-docx", "skill-meeting-minutes", "skill-sgcc-gongwen"],
-    mcps: ["platform", "mcp-office-toolkit"],
+    skills: ["office", "office-docx"],
+    mcps: ["platform"],
     playwright: false,
     source: "catalog",
     order: 50
@@ -1695,8 +1742,8 @@ var DEFAULT_PRESETS = [
       "比对新旧两版管理制度的修订差异，输出修改前后逐条对照表",
       "检查这篇对外沟通材料里是否含有手机号、身份证号等敏感信息并做脱敏处理"
     ],
-    skills: ["office", "office-docx", "skill-contract-review", "skill-pdf-policy-diff"],
-    mcps: ["platform", "mcp-office-toolkit"],
+    skills: ["office", "office-docx", "office-pdf"],
+    mcps: ["platform"],
     playwright: false,
     source: "catalog",
     order: 60
@@ -1713,8 +1760,8 @@ var DEFAULT_PRESETS = [
       "起草一份办公系统升级改造实施方案，包含建设目标、核心功能与进度计划",
       "检查我上传的这份项目建设方案初稿章节是否齐全，并给出补充建议"
     ],
-    skills: ["office", "office-docx", "skill-tech-proposal", "skill-mermaid-diagram"],
-    mcps: ["platform", "mcp-office-toolkit", "mcp-enterprise-utils"],
+    skills: ["office", "office-docx"],
+    mcps: ["platform"],
     playwright: false,
     source: "catalog",
     order: 70
@@ -1731,8 +1778,8 @@ var DEFAULT_PRESETS = [
       "打开指定门户网站查看最新发布的通知公告，汇总标题与关键时间节点",
       "巡检指定业务门户首页能否正常打开，并结合页面信息生成一份值班简报"
     ],
-    skills: ["skill-weekly-briefing", "skill-emergency-drill"],
-    mcps: ["platform", "mcp-office-toolkit"],
+    skills: ["office", "office-docx"],
+    mcps: ["platform"],
     playwright: true,
     source: "catalog",
     order: 80
@@ -1855,6 +1902,259 @@ function useRuntimeRoster() {
   };
 }
 
+// deploy/plugins-manifest.json
+var plugins_manifest_default = {
+  schema_version: "1.0.0",
+  description: "信通千问（dsh-web-intranet）工作台通用插件与内网黄金前端包唯一事实清单。镜像构建脚本（market-bundles.py / community-bundles.py）与平台能力目录（catalog.py）共用本清单，后期升级或增删插件仅需维护此文件。",
+  dsh_version: "0.2.2-rc.2",
+  plugins: [
+    {
+      id: "@deepseek-ai/dsh-experimental-session-titles-bundle",
+      npm_name: "@deepseek-ai/dsh-experimental-session-titles-bundle",
+      bundle_seed: "dsh-experimental-session-titles-bundle",
+      version: "0.2.2-rc.2",
+      source: "official",
+      default_enabled: true,
+      title: "动态刷新会话标题",
+      description: "随多轮对话主旨演进自动提炼并更新左侧会话标题，便于按议题快速回溯历史办公对话。"
+    },
+    {
+      id: "@deepseek-ai/dsh-experimental-session-search",
+      npm_name: "@deepseek-ai/dsh-experimental-session-search",
+      bundle_seed: "dsh-experimental-session-search",
+      version: "0.2.2-rc.2",
+      source: "official",
+      default_enabled: true,
+      title: "跨历史会话检索",
+      description: "支持按关键词跨个人全部历史会话全文检索问答记录与结论，快速定位过往讨论脉络。"
+    },
+    {
+      id: "dsh-univer-office",
+      npm_name: "dsh-univer-office",
+      version: "0.6.2",
+      source: "community",
+      license: "Apache-2.0",
+      default_enabled: true,
+      title: "Office 表格与文档可视化编辑 (Univer)",
+      description: "在工作台内直接对 Excel、Word、PPT 进行可视化预览、工具栏排版编辑、公式实时重算、草稿差异审阅及导入导出。",
+      sanitize: {
+        strip_client_inject: [
+          "@deepseek-ai/dsh-client-ui-plugin-manager",
+          "@deepseek-ai/dsh-client-ui-settings-plugins"
+        ],
+        strip_engines: true
+      }
+    },
+    {
+      id: "dsh-markdown-editor-typora",
+      npm_name: "dsh-markdown-editor-typora",
+      version: "2.1.11",
+      source: "community",
+      license: "MIT",
+      default_enabled: true,
+      title: "Markdown 所见即所得编辑 (MarkPilot)",
+      description: "提供所见即所得的 Markdown 笔记与报告编辑体验，实时渲染章节标题、表格、任务清单与大纲结构。",
+      sanitize: {
+        strip_client_inject: [
+          "@deepseek-ai/dsh-client-ui-plugin-manager",
+          "@deepseek-ai/dsh-client-ui-settings-plugins"
+        ],
+        strip_engines: true
+      }
+    },
+    {
+      id: "dsh-file-review",
+      npm_name: "dsh-file-review",
+      version: "0.9.1",
+      source: "community",
+      license: "MIT",
+      default_enabled: true,
+      title: "文本与代码差异审阅编辑",
+      description: "支持常见纯文本、配置文件、脚本与方案草稿的页内直接编辑及逐行红绿差异对比审阅。",
+      sanitize: {
+        strip_client_inject: [
+          "@deepseek-ai/dsh-client-ui-plugin-manager",
+          "@deepseek-ai/dsh-client-ui-settings-plugins"
+        ],
+        strip_engines: true
+      }
+    },
+    {
+      id: "dsh-genui",
+      npm_name: "dsh-genui",
+      version: "0.3.4",
+      source: "community",
+      license: "MIT",
+      default_enabled: true,
+      title: "对话内联交互图表看板",
+      description: "在对话回复中直接渲染可交互的数据统计图表、指标看板、结构化对比卡与测算视图。",
+      sanitize: {
+        strip_engines: true
+      }
+    },
+    {
+      id: "dsh-message-rewind",
+      npm_name: "dsh-message-rewind",
+      version: "1.4.1",
+      source: "community",
+      license: "MIT",
+      default_enabled: true,
+      title: "历史消息编辑与回滚",
+      description: "支持对已发送的历史提问重新编辑并将对话上下文回滚至指定节点，方便调整提问方向重新推演。",
+      sanitize: {
+        strip_engines: true
+      }
+    },
+    {
+      id: "@showin2333/dsh-plugin-share-image",
+      npm_name: "@showin2333/dsh-plugin-share-image",
+      version: "1.1.3",
+      source: "community",
+      license: "MIT",
+      default_enabled: true,
+      title: "对话勾选导出分享长图",
+      description: "按需勾选多轮关键问答一键拼接导出高清 PNG 分享长图，便于内网沟通与汇报留存。",
+      sanitize: {
+        strip_engines: true
+      }
+    },
+    {
+      id: "gongwen-skill",
+      npm_name: "gongwen-skill",
+      version: "2.17.0",
+      source: "community",
+      license: "MIT",
+      default_enabled: false,
+      title: "国标公文格式修复与修订留痕（GB/T 9704）",
+      description: "按 GB/T 9704 国标检查修复 24 类公文版式要素并生成红字修订留痕文档，定稿直接沉淀至个人资料库。",
+      sanitize: {
+        drop_client: true,
+        strip_engines: true
+      }
+    },
+    {
+      id: "dsh-drawai",
+      npm_name: "dsh-drawai",
+      version: "0.4.10",
+      source: "community",
+      license: "MIT",
+      default_enabled: false,
+      title: "右侧栏 .drawio 可编辑流程图画布",
+      description: "在对话右侧栏提供可视化拖拽编辑的 .drawio 业务流程图与系统架构图画布，作品自动沉淀至个人资料库。",
+      sanitize: {
+        drop_dependencies: ["npm"],
+        strip_engines: true
+      }
+    },
+    {
+      id: "dsh-mask",
+      npm_name: "dsh-mask",
+      version: "0.2.29",
+      source: "community",
+      license: "MIT",
+      default_enabled: false,
+      title: "敏感个人信息前置脱敏护栏",
+      description: "在文本发送处理前自动识别手机号、身份证号、银行卡号等个人敏感信息并完成前置掩码脱敏，守护内网数据合规底线。",
+      sanitize: {
+        strip_engines: true
+      }
+    },
+    {
+      id: "dsh-notify-me",
+      npm_name: "dsh-notify-me",
+      version: "1.28.5",
+      source: "community",
+      license: "MIT",
+      default_enabled: false,
+      title: "长任务后台完成浏览器提醒",
+      description: "当长篇报告编制、大表数据稽核或网页巡检在后台执行完毕时，自动通过浏览器页签闪烁与桌面通知提醒查看结果。",
+      sanitize: {
+        strip_engines: true
+      }
+    },
+    {
+      id: "dsh-deepread",
+      npm_name: "dsh-deepread",
+      version: "1.0.1",
+      source: "community",
+      license: "MIT",
+      default_enabled: false,
+      title: "长篇制度报告精读与思维导图提取",
+      description: "针对长篇管理制度、可研报告与技术规范书进行章节拆解精读，支持导出 XMind (.mm) 与 Mermaid 思维导图至个人资料库。",
+      sanitize: {
+        strip_engines: true
+      }
+    },
+    {
+      id: "dsh-agent-compare",
+      npm_name: "dsh-agent-compare",
+      version: "3.4.1",
+      source: "community",
+      license: "MIT",
+      default_enabled: false,
+      title: "多方案并排盲选比稿",
+      description: "对同一公文起草、汇报提纲或技术方案任务并行生成 2 至 4 套候选初稿并排对照比选，择优定稿。",
+      sanitize: {
+        strip_engines: true
+      }
+    },
+    {
+      id: "meow-memory",
+      npm_name: "meow-memory",
+      version: "0.33.4",
+      source: "community",
+      license: "MIT",
+      default_enabled: false,
+      title: "跨会话个人长期记忆",
+      description: "在个人隔离空间内记录常用写作偏好、统计口径与高频专业术语，跨新开会话自动延续个人办公习惯。",
+      sanitize: {
+        strip_engines: true
+      }
+    }
+  ],
+  retired_builtin_ids: [
+    "dsh-office-tools",
+    "dsh-excel-chat",
+    "@tt-a1i/archify-dsh",
+    "dsh-context",
+    "@deepseek-ai/dsh-experimental-auto-review",
+    "@deepseek-ai/dsh-experimental-voice-input-bundle",
+    "@deepseek-ai/dsh-experimental-cot-translation-bundle",
+    "@deepseek-ai/dsh-experimental-badge-skill-bundle",
+    "@deepseek-ai/dsh-experimental-ralph-bundle",
+    "@deepseek-ai/dsh-experimental-inspector-profile",
+    "@deepseek-ai/dsh-personalized-recommendations",
+    "mcp-office-toolkit",
+    "mcp-enterprise-utils",
+    "preset-platform-guide",
+    "skill-sgcc-gongwen",
+    "skill-exec-pptx",
+    "skill-excel-ledger",
+    "skill-meeting-minutes",
+    "skill-pdf-policy-diff",
+    "skill-mermaid-diagram",
+    "skill-contract-review",
+    "skill-tech-proposal",
+    "skill-weekly-briefing",
+    "skill-emergency-drill",
+    "skill-data-quality-audit",
+    "skill-speech-summary"
+  ],
+  golden_npm_packages: [
+    { name: "axios", version: "1.7.9" },
+    { name: "dayjs", version: "1.11.13" },
+    { name: "lodash-es", version: "4.17.21" },
+    { name: "echarts", version: "5.6.0" },
+    { name: "lucide-react", version: "0.468.0" },
+    { name: "zustand", version: "5.0.2" },
+    { name: "clsx", version: "2.1.1" },
+    { name: "xlsx", version: "0.18.5" },
+    { name: "marked", version: "15.0.3" },
+    { name: "dompurify", version: "3.2.3" },
+    { name: "zod", version: "3.24.1" }
+  ]
+};
+
 // deploy/instance/plugins/dsh-web-market/src/apps/hotAppsManager.jsx
 var import_jsx_runtime2 = require("react/jsx-runtime");
 var BUILTIN_PANEL_IDS = /* @__PURE__ */ new Set([
@@ -1868,22 +2168,8 @@ var BUILTIN_PANEL_IDS = /* @__PURE__ */ new Set([
   "dsh-web-sample"
 ]);
 var BUILTIN_WORKBENCH_PLUGIN_IDS = /* @__PURE__ */ new Set([
-  "@deepseek-ai/dsh-experimental-session-titles-bundle",
-  "@deepseek-ai/dsh-experimental-session-search",
-  "dsh-genui",
-  "dsh-message-rewind",
-  "@showin2333/dsh-plugin-share-image",
-  "dsh-office-tools",
-  "gongwen-skill",
-  "dsh-excel-chat",
-  "dsh-drawai",
-  "@tt-a1i/archify-dsh",
-  "dsh-deepread",
-  "dsh-notify-me",
-  "dsh-agent-compare",
-  "meow-memory",
-  "dsh-context",
-  "dsh-mask"
+  ...Array.isArray(plugins_manifest_default?.plugins) ? plugins_manifest_default.plugins.map((p) => p.id) : [],
+  ...Array.isArray(plugins_manifest_default?.retired_builtin_ids) ? plugins_manifest_default.retired_builtin_ids : []
 ]);
 function matchesPkgOrPrefix(slotId, pkgId) {
   if (!slotId || !pkgId) return false;
@@ -2462,33 +2748,18 @@ function migrateDraftEquipmentIfNeeded(prevKey, nextKey) {
   if (!hasAny) return null;
   return syncEquipmentToHost(nextKey, draft);
 }
-function attachCitationToSession(docMeta, explicitSessionKey, options = {}) {
-  if (!docMeta || !docMeta.id) return false;
+function attachCitationToSession(docMeta, explicitSessionKey) {
+  if (!docMeta || !docMeta.id && !docMeta.relPath) return false;
   const key = explicitSessionKey || activeSessionKey || "draft";
-  const isTemplate = Boolean(
-    options.fromTemplate || options.replaceTemplate || docMeta.fromTemplate || docMeta.is_template || docMeta.category === "template"
-  );
-  const shouldReplaceTemplate = Boolean(options.replaceTemplate || isTemplate);
-  if (shouldReplaceTemplate) {
-    const blankSet = options.blankSessionIds instanceof Set ? options.blankSessionIds : null;
-    for (const [k, existing] of equipmentBySession.entries()) {
-      if (k !== "draft" && k !== key && (!blankSet || !blankSet.has(k))) continue;
-      if (Array.isArray(existing.citations) && existing.citations.some((c) => c.fromTemplate)) {
-        const filtered = existing.citations.filter((c) => !c.fromTemplate);
-        if (filtered.length !== existing.citations.length) {
-          syncEquipmentToHost(k, { ...existing, citations: filtered });
-        }
-      }
-    }
-  }
+  const resolvedId = String(docMeta.id || docMeta.relPath).trim();
+  if (!resolvedId) return false;
   const cur = getSessionEquipment(key);
-  const nextCitations = shouldReplaceTemplate ? cur.citations.filter((c) => !c.fromTemplate && c.id !== docMeta.id) : cur.citations.filter((c) => c.id !== docMeta.id);
+  const nextCitations = cur.citations.filter((c) => c.id !== resolvedId);
   nextCitations.push({
-    id: docMeta.id,
-    title: docMeta.title || docMeta.id,
+    id: resolvedId,
+    title: docMeta.title || resolvedId.split("/").pop() || resolvedId,
     ext: docMeta.ext || "",
-    ...isTemplate ? { fromTemplate: true } : {},
-    ...docMeta.space_id ? { space_id: docMeta.space_id } : {}
+    ...docMeta.relPath ? { relPath: String(docMeta.relPath) } : {}
   });
   syncEquipmentToHost(key, { ...cur, citations: nextCitations });
   return true;
@@ -2517,7 +2788,7 @@ var import_jsx_runtime3 = require("react/jsx-runtime");
 function cleanConnectorTitle(m) {
   if (!m) return "扩展工具";
   if (m.id === "browser") return "网页操作";
-  if (m.id === "platform") return "资料库检索与模板";
+  if (m.id === "platform") return "个人资料库检索";
   return String(m.title || m.id).trim();
 }
 function ComposerCitationStrip({ sessionId }) {
@@ -2581,7 +2852,7 @@ function ComposerCitationStrip({ sessionId }) {
       mcps: cur.mcps.filter((x) => x === "browser")
     });
   };
-  const labelText = equip.citations.length > 0 ? equip.citations.some((c) => c.fromTemplate) && equip.citations.length === 1 ? "当前起草模板：" : "当前引用：" : "当前已启用：";
+  const labelText = equip.citations.length > 0 ? "当前引用：" : "当前已启用：";
   return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
     "div",
     {
@@ -2598,8 +2869,8 @@ function ComposerCitationStrip({ sessionId }) {
           equip.citations.map((c) => /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
             Tag,
             {
-              icon: c.fromTemplate ? "fileText" : "book",
-              className: c.fromTemplate ? "q-cite-chip q-cite-chip--tpl" : "q-cite-chip",
+              icon: "book",
+              className: "q-cite-chip",
               onRemove: () => removeCitation(c.id),
               children: c.title
             },
@@ -2648,7 +2919,7 @@ var import_jsx_runtime4 = require("react/jsx-runtime");
 function cleanToolTitle(m) {
   if (!m) return "扩展工具连接器";
   if (m.id === "browser") return "网页操作";
-  if (m.id === "platform") return "资料库检索与模板";
+  if (m.id === "platform") return "个人资料库检索";
   return String(m.title || m.id).trim();
 }
 function EquipmentBar({ sessionId }) {
@@ -2760,7 +3031,7 @@ function EquipmentBar({ sessionId }) {
           type: "button",
           className: `q-equip-btn${citeCount > 0 ? " q-equip-btn--active" : ""}`,
           "data-testid": "composer-cite-library-btn",
-          title: "从资料库选择参考文档、制度或标准模板",
+          title: "从个人资料库选择参考文档、表格或笔记",
           onClick: openLibraryPicker,
           children: [
             /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Icon, { name: "book", size: 15 }),
@@ -3010,38 +3281,7 @@ function useDisplayName() {
   return name;
 }
 function fillComposerStarter(promptText) {
-  if (typeof document === "undefined") return;
-  const ce = document.querySelector('[data-composer-seat] [contenteditable="true"]') || document.querySelector('[contenteditable="true"][role="textbox"]') || document.querySelector('[contenteditable="true"]');
-  if (ce) {
-    ce.focus();
-    try {
-      const sel = window.getSelection && window.getSelection();
-      if (sel && document.createRange) {
-        const range = document.createRange();
-        range.selectNodeContents(ce);
-        sel.removeAllRanges();
-        sel.addRange(range);
-      }
-      const ok = typeof document.execCommand === "function" && document.execCommand("insertText", false, promptText);
-      if (!ok) {
-        ce.textContent = promptText;
-        ce.dispatchEvent(
-          typeof InputEvent === "function" ? new InputEvent("input", { bubbles: true, inputType: "insertText", data: promptText }) : new Event("input", { bubbles: true })
-        );
-      }
-    } catch {
-      ce.textContent = promptText;
-      ce.dispatchEvent(new Event("input", { bubbles: true }));
-    }
-    return;
-  }
-  const ta = document.querySelector("textarea");
-  if (!ta) return;
-  const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
-  if (setter) setter.call(ta, promptText);
-  else ta.value = promptText;
-  ta.dispatchEvent(new Event("input", { bubbles: true }));
-  ta.focus();
+  fillComposerInput(promptText);
 }
 function resolveHeroSessionTarget(sessions, sessionId) {
   const sessionMap = sessions && sessions.list && sessions.list.getSnapshot && sessions.list.getSnapshot().byId || {};
@@ -3086,7 +3326,8 @@ function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
     }
   };
   const greetingText = displayName ? `${greetingNow()}，${displayName}` : greetingNow();
-  const visiblePresets = presets.slice(0, 9);
+  const baseSlice = presets.slice(0, 9);
+  const visiblePresets = baseSlice.some((p) => p.presetId === activePresetId) || !activeMeta ? baseSlice : [...baseSlice.slice(0, 8), activeMeta];
   return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-hero-wrap", "data-theme": hostTheme, "data-testid": "digital-employee-hero-cards", children: [
     /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "q-hero-greeting", "data-testid": "hero-greeting", children: greetingText }),
     showSkel && (!visiblePresets || visiblePresets.length === 0) ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "q-hero-grid", children: Array.from({ length: 6 }).map((_, idx) => /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { style: { padding: "12px 14px", display: "grid", gap: 8 }, children: [
@@ -3429,9 +3670,6 @@ var MARKET_CSS = `
   color: var(--q-text-1);
   font-weight: 500;
 }
-.q-cite-chip--tpl {
-  color: var(--q-brand-text);
-}
 .q-cite-strip__clear {
   border: 0;
   background: transparent;
@@ -3598,9 +3836,6 @@ var MARKET_CSS = `
   font-weight: 600;
   color: var(--q-text-1);
 }
-.q-mirror-guide__status {
-  white-space: normal;
-}
 .q-mirror-cmds {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3641,24 +3876,6 @@ var MARKET_CSS = `
   color: var(--q-text-1);
   white-space: pre-wrap;
   word-break: break-all;
-}
-.q-mirror-note {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding-top: 4px;
-  font-size: var(--q-fs-body-sm);
-  color: var(--q-text-2);
-}
-.q-mirror-note__code {
-  font-family: var(--q-font-mono);
-  font-size: 12.5px;
-  padding: 2px 6px;
-  border-radius: var(--q-radius-xs);
-  background: var(--q-surface-2);
-  color: var(--q-text-1);
 }
 .q-mirror-catbar {
   display: flex;
@@ -4557,7 +4774,7 @@ function SessionDeleteConfirmOverlay({ ctx }) {
         /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { fontSize: "var(--q-fs-body)", color: "var(--q-text-2)", lineHeight: "22px" }, children: [
           "确定要删除会话「",
           /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("strong", { style: { color: "var(--q-text-1)" }, children: target.displayTitle }),
-          "」吗？删除后该对话记录将从左侧列表移除，对话中已保存至「资料库 → 我的空间」的文档不受影响。"
+          "」吗？删除后该对话记录将从左侧列表移除，对话中已保存至个人「资料库」的文件不受影响。"
         ] }),
         errMsg ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
           "div",
@@ -4789,21 +5006,15 @@ function isEditableTextFile(p) {
 function isRunnableScriptFile(p) {
   return /\.(py|mjs|js|cjs|sh)$/i.test(String(p || ""));
 }
-function formatSandboxBytes(bytes) {
-  const n = Number(bytes || 0);
-  if (!n || n < 1024) return `${n || 0} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
-}
 function sanitizeSandboxText(raw) {
   let s = String(raw || "");
   if (!s) return "";
-  s = s.replace(/\/tmp\/dsh-skill-sandbox-[a-zA-Z0-9_-]+\/workspace/g, "我的空间");
+  s = s.replace(/\/tmp\/dsh-skill-sandbox-[a-zA-Z0-9_-]+\/workspace/g, "个人资料库");
   s = s.replace(/\/tmp\/dsh-skill-sandbox-[a-zA-Z0-9_-]+/g, "<技能目录>");
-  s = s.replace(/\/home\/dsh\/工作空间/g, "我的空间");
+  s = s.replace(/\/home\/dsh\/工作空间/g, "个人资料库");
   s = s.replace(/\/home\/dsh\/\.dsh\/skills/g, "<技能目录>");
   s = s.replace(/\/home\/dsh\/\.dsh/g, "<个人配置>");
-  s = s.replace(/\/home\/dsh/g, "我的空间");
+  s = s.replace(/\/home\/dsh/g, "个人资料库");
   return s;
 }
 var PYTHON_STARTER_CODE = `"""技能内置数据处理与文档生成脚本
@@ -4833,7 +5044,7 @@ if __name__ == "__main__":
     main()
 `;
 var WEB_INSPECT_STARTER_CODE = `"""受控网页自动巡检脚本
-自动遵循平台联网访问策略、自动完成统一认证隔离登录、自动留存画面记录
+自动遵循平台联网访问策略、遇到登录页自动暂停人工接管、自动留存关键帧审计记录
 """
 import json
 import os
@@ -5042,7 +5253,7 @@ function WorkshopEditorPage({
   }, [runtimeSkills, catalogItems, workshopItems]);
   const connectorOptions = (0, import_react12.useMemo)(() => {
     const map = /* @__PURE__ */ new Map();
-    map.set("platform", { value: "platform", label: "资料库检索与标准模板" });
+    map.set("platform", { value: "platform", label: "个人资料库检索" });
     for (const m of runtimeMcps || []) {
       if (m && m.id && m.id !== "browser") {
         map.set(m.id, { value: m.id, label: String(m.title || m.id) });
@@ -5822,7 +6033,7 @@ function WorkshopEditorPage({
                       },
                       children: [
                         /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "q-subtle", children: "试运行生成文件（仅沙箱内验证，不写入正式资料库）：" }),
-                        runResult.generatedFiles.map((gf) => /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Tag, { icon: "fileText", children: `${gf.name} (${formatSandboxBytes(gf.sizeBytes)})` }, gf.name))
+                        runResult.generatedFiles.map((gf) => /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Tag, { icon: "fileText", children: `${gf.name} (${formatBytes(gf.sizeBytes)})` }, gf.name))
                       ]
                     }
                   ) : null,
@@ -6015,9 +6226,7 @@ function categoryLabel(cat) {
   return "能力";
 }
 function friendlyToolName(id) {
-  if (id === "platform") return "资料库检索与标准模板";
-  if (id === "mcp-office-toolkit") return "公文校核与办公精算连接器";
-  if (id === "mcp-enterprise-utils") return "文档结构诊断与格式转换连接器";
+  if (id === "platform") return "个人资料库检索";
   return String(id || "");
 }
 function CatalogItemDrawer({
@@ -6135,7 +6344,7 @@ function CatalogItemDrawer({
           /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { children: item.description || p.welcomePrompt || "暂无详细说明。" }),
           item.category === "plugin" ? /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { marginTop: 12 }, className: "q-subtle", children: [
             /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { children: `离线软件包标识：${item.item}` }),
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { style: { marginTop: 4 }, children: "切换工作台插件开关后，点击顶部「立即重启工作台生效」即可完成个人工作台底层加载或卸载；涉及文档与流程图生成的插件统一与「资料库 → 我的空间」（OnlyOffice）协同衔接。" })
+            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { style: { marginTop: 4 }, children: "切换工作台插件开关后，点击顶部「立即重启工作台生效」即可完成个人工作台底层加载或卸载；涉及办公预览、文档编辑与流程图生成的插件统一与个人「资料库」无缝衔接。" })
           ] }) : null,
           item.category === "skill" && typeof spec.skill_md === "string" && spec.skill_md.trim() ? /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { marginTop: 14 }, children: [
             /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "q-section-title", style: { marginBottom: 8 }, children: "技能要点摘录" }),
@@ -6254,14 +6463,6 @@ var ECOSYSTEM_LABEL = {
   npm: "Node (npm)",
   artifacts: "驱动与工具包"
 };
-function formatBytes(bytes) {
-  const n = Number(bytes);
-  if (!Number.isFinite(n) || n <= 0) return "";
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-}
 async function copyTextToClipboard(text) {
   const value = String(text || "");
   if (!value) return false;
@@ -6897,7 +7098,21 @@ pnpm config set registry ${npmRegistryUrl}`;
           children: [
             /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { children: [
               "当前只读软件源同源地址：",
-              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("code", { className: "q-mirror-note__code", style: { marginLeft: 6 }, children: subTab === "pypi" ? pypiIndexUrl : subTab === "npm" ? npmRegistryUrl : artifactsBaseUrl }),
+              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+                "code",
+                {
+                  style: {
+                    marginLeft: 6,
+                    fontFamily: "var(--q-font-mono)",
+                    fontSize: "12.5px",
+                    padding: "2px 6px",
+                    borderRadius: "var(--q-radius-xs)",
+                    background: "var(--q-surface-2)",
+                    color: "var(--q-text-1)"
+                  },
+                  children: subTab === "pypi" ? pypiIndexUrl : subTab === "npm" ? npmRegistryUrl : artifactsBaseUrl
+                }
+              ),
               "（下方每款包均支持直接点击「离线包」下载标准归档文件，导入隔离环境离线安装）"
             ] }),
             /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
@@ -7161,7 +7376,7 @@ pnpm config set registry ${npmRegistryUrl}`;
       }
     ) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-mirror-list", "data-testid": "mirrors-pypi-list", children: filteredPypi.map((proj) => {
       const ver = proj.latest_version || proj.version || "";
-      const sizeStr = formatBytes(proj.total_bytes ?? proj.size);
+      const sizeStr = formatBytes(proj.total_bytes ?? proj.size, { emptyOnZero: true });
       const fileCount = proj.file_count ?? (Array.isArray(proj.files) ? proj.files.length : 0);
       const trustFlag = isHttp ? ` --trusted-host ${hostname}` : "";
       const installCmd = `pip install ${proj.name} -i ${pypiIndexUrl}${trustFlag}`;
@@ -7286,7 +7501,7 @@ pnpm config set registry ${npmRegistryUrl}`;
     ) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-mirror-list", "data-testid": "mirrors-npm-list", children: filteredNpm.map((pkg) => {
       const ver = pkg.latest_version || pkg.version || (Array.isArray(pkg.versions) && pkg.versions.length > 0 ? pkg.versions[pkg.versions.length - 1] : "");
       const verCount = Array.isArray(pkg.versions) ? pkg.versions.length : 0;
-      const sizeStr = formatBytes(pkg.total_bytes ?? pkg.size);
+      const sizeStr = formatBytes(pkg.total_bytes ?? pkg.size, { emptyOnZero: true });
       const installCmd = `npm install ${pkg.name} --registry ${npmRegistryUrl}`;
       const catLabel = pkg.category_label || NPM_CATEGORY_LABEL[pkg.category] || "底层依赖库";
       const isChecked = selectedNpmSet.has(pkg.name);
@@ -7394,7 +7609,7 @@ pnpm config set registry ${npmRegistryUrl}`;
       }
     ) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-mirror-list", "data-testid": "mirrors-artifacts-list", children: filteredArtifacts.map((item) => {
       const catLabel = item.category_label || ARTIFACT_CATEGORY_LABEL[item.category] || item.category || "通用工具";
-      const sizeStr = formatBytes(item.size ?? item.total_bytes);
+      const sizeStr = formatBytes(item.size ?? item.total_bytes, { emptyOnZero: true });
       const { href, fullUrl } = resolveArtifactUrls(item, origin);
       const curlCmd = `curl -fsSLO ${fullUrl}`;
       const rowKey = `${item.category}-${item.filename}`;
@@ -8145,9 +8360,9 @@ function apply(ctx) {
     const onDraftWithDoc = async (ev) => {
       const detail = ev && ev.detail || {};
       const doc = detail.doc;
-      if (!doc || !doc.id) return;
+      if (!doc || !doc.id && !doc.relPath) return;
       const ext = String(doc.ext || "").toLowerCase();
-      const targetPreset = detail.presetId || (ext === ".docx" ? "doc-writer" : ext === ".pptx" ? "ppt-expert" : ext === ".xlsx" || ext === ".csv" ? "data-analyst" : "standard");
+      const targetPreset = detail.presetId || (ext === ".docx" ? "doc-writer" : ext === ".pptx" ? "ppt-expert" : ext === ".xlsx" || ext === ".xls" || ext === ".csv" ? "data-analyst" : "standard");
       const resolvedSessionId = await ensureBlankSessionWithPreset(
         {
           sessions: ctx.sessions,
@@ -8157,31 +8372,14 @@ function apply(ctx) {
         },
         targetPreset
       );
-      const blankIds = /* @__PURE__ */ new Set();
-      try {
-        const byId = ctx.sessions && ctx.sessions.list && ctx.sessions.list.getSnapshot ? ctx.sessions.list.getSnapshot().byId || {} : {};
-        for (const [sid, sObj] of Object.entries(byId)) {
-          if (sObj && sObj.blank) blankIds.add(sid);
-        }
-      } catch {
-      }
-      const isFromTemplate = Boolean(
-        detail.fromTemplate ?? detail.replaceTemplate ?? doc.fromTemplate ?? doc.is_template ?? (doc.space_kind === "company_templates" || doc.space_id === "sp-company-templates")
-      );
       attachCitationToSession(
         {
-          id: doc.id,
+          id: doc.id || doc.relPath,
           title: doc.title,
           ext: doc.ext || "",
-          ...isFromTemplate ? { fromTemplate: true } : {},
-          ...doc.space_id ? { space_id: doc.space_id } : {}
+          ...doc.relPath ? { relPath: doc.relPath } : {}
         },
-        resolvedSessionId || "draft",
-        {
-          fromTemplate: isFromTemplate,
-          replaceTemplate: Boolean(detail.replaceTemplate ?? isFromTemplate),
-          blankSessionIds: blankIds
-        }
+        resolvedSessionId || "draft"
       );
     };
     ctx.effect(() => {

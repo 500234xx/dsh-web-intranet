@@ -1,23 +1,29 @@
-"""构建期离线闭包拉取并清洗 14 款精选通用/政企办公社区 DSH 插件及其全部传递依赖。
+"""根据唯一事实清单 plugins-manifest.json 离线闭包拉取并清洗精选社区 DSH 插件与内网黄金前端包。
 
 在镜像构建期（紧随 market-bundles.py 之后）执行一次：
-1. 在临时目录 /tmp/community-stage 通过 npm install (--ignore-scripts --no-audit --no-fund)
-   安装 14 款精确版本社区插件及当前目标架构（linux/amd64）的全部 dependencies / optionalDependencies 闭包；
-2. 打包前执行关键兼容性清洗：
-   - 对 gongwen-skill：剥离 package.json 中的 dsh.client（因其指向底座已停用的 ui-settings-plugins），
-     保留其 cordis.patch.yml 宿主工具与 GB/T 9704 公文技能零冲突运行；
-   - 对全部 14 款社区插件及子依赖：将 peerDependencies 中所有 @deepseek-ai/* 版本范围统一放宽为 "*"，
-     并在 peerDependenciesMeta 标记 {"optional": true}；对顶层插件确保 dsh.kind = "plugin"
-     （绝不设置 appKind = "business-app"），移除旧版 compatibility / engines.dsh 版本限制；
-3. 遍历 node_modules（含 @scope/pkg 与嵌套 node_modules），将尚未收录的包打成 package/ 前缀的
-   标准 .tgz 落入 /opt/dsh-web/market-bundles/ 并更新 manifest.json；
-4. 彻底清理 /tmp/community-stage 与 npm 缓存，交由部署期 market-publish.py 统一发布至内网 verdaccio。
+1. 从 /opt/dsh-web/plugins-manifest.json（本地单测回退 deploy/plugins-manifest.json）
+   动态读取全部 source == "community" 的精选社区插件与 golden_npm_packages；
+2. 在临时目录 /tmp/community-stage 通过 npm install (--ignore-scripts --no-audit --no-fund)
+   拉取当前目标架构的全部 dependencies / optionalDependencies 闭包；
+3. 打包前按清单每项的 sanitize 规则及平台离线契约执行兼容性清洗：
+   - drop_client：移除指向已停用设置槽位的 dsh.client（如 gongwen-skill）；
+   - strip_client_inject：从 dsh.client.inject 剥离已被平台停用的
+     @deepseek-ai/dsh-client-ui-plugin-manager 与 @deepseek-ai/dsh-client-ui-settings-plugins；
+   - drop_dependencies：移除误声明的冗余重型依赖（如 dsh-drawai 的 npm）；
+   - strip_engines：移除过严的 engines 字段（如 node >= 24.9 / engines.dsh），确保 Node 22 零告警安装；
+   - 将全部 peerDependencies 中 @deepseek-ai/* 放宽为 "*" 并标记 peerDependenciesMeta[*].optional = true；
+   - 对顶层社区插件确保 dsh.kind = "plugin"（绝不设 appKind = "business-app"），黄金前端包剥离 dsh 字段；
+4. 打成 package/ 前缀标准 .tgz 落入 /opt/dsh-web/market-bundles/ 并幂等更新 manifest.json。
 """
 
 from __future__ import annotations
 
+import gzip
+import hashlib
 import json
+import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tarfile
@@ -25,44 +31,71 @@ import tarfile
 STAGE = Path("/tmp/community-stage")
 OUT = Path("/opt/dsh-web/market-bundles")
 
-COMMUNITY_PLUGINS: list[tuple[str, str]] = [
-    # 默认开启组（4 个社区包；另 2 个官方包已由 market-bundles.py 打包）
-    ("dsh-genui", "0.3.4"),
-    ("dsh-message-rewind", "1.4.1"),
-    ("@showin2333/dsh-plugin-share-image", "1.1.3"),
-    ("dsh-office-tools", "1.0.8"),
-    # 按需可选组（10 个社区包）
-    ("gongwen-skill", "2.17.0"),
-    ("dsh-excel-chat", "0.45.0"),
-    ("dsh-drawai", "0.4.10"),
-    ("@tt-a1i/archify-dsh", "1.2.0"),
-    ("dsh-deepread", "1.0.1"),
-    ("dsh-notify-me", "1.28.5"),
-    ("dsh-agent-compare", "3.4.1"),
-    ("meow-memory", "0.33.4"),
-    ("dsh-context", "0.88.0"),
-    ("dsh-mask", "0.2.29"),
-]
+_COMPAT_KEYS = ("compatibility", "dshVersion", "minVersion", "maxVersion")
+_LIFECYCLE_SCRIPT_KEYS = (
+    "preinstall",
+    "install",
+    "postinstall",
+    "preuninstall",
+    "uninstall",
+    "postuninstall",
+)
+_DEFAULT_DISABLED_CLIENT_INJECTS = frozenset(
+    {
+        "@deepseek-ai/dsh-client-ui-plugin-manager",
+        "@deepseek-ai/dsh-client-ui-settings-plugins",
+    }
+)
+_SUBPATH_PATCHED_PLUGINS = frozenset(
+    {
+        "dsh-univer-office",
+        "dsh-markdown-editor-typora",
+        "dsh-genui",
+        "dsh-drawai",
+        "dsh-deepread",
+        "dsh-notify-me",
+        "meow-memory",
+    }
+)
 
+
+def load_plugins_manifest() -> dict:
+    candidates = [
+        Path(os.environ["DSH_PLUGINS_MANIFEST"])
+        if os.environ.get("DSH_PLUGINS_MANIFEST")
+        else None,
+        Path("/opt/dsh-web/plugins-manifest.json"),
+        Path(__file__).resolve().parents[1] / "plugins-manifest.json",
+    ]
+    for path in candidates:
+        if path and path.is_file():
+            return json.loads(path.read_text("utf-8"))
+    raise FileNotFoundError(
+        "未找到 plugins-manifest.json（已检查 DSH_PLUGINS_MANIFEST、/opt/dsh-web/plugins-manifest.json 与 deploy/plugins-manifest.json）"
+    )
+
+
+_MANIFEST_DATA = load_plugins_manifest()
+
+COMMUNITY_PLUGIN_SPECS: dict[str, dict] = {
+    str(p["npm_name"]): p
+    for p in (_MANIFEST_DATA.get("plugins") or [])
+    if p.get("source") == "community" and p.get("npm_name")
+}
+
+COMMUNITY_PLUGINS: list[tuple[str, str]] = [
+    (str(p["npm_name"]), str(p["version"]))
+    for p in (_MANIFEST_DATA.get("plugins") or [])
+    if p.get("source") == "community" and p.get("npm_name") and p.get("version")
+]
 COMMUNITY_PLUGIN_NAMES: set[str] = {name for name, _ in COMMUNITY_PLUGINS}
 
-# 内网黄金标准前端/Node 通用开发包（保持普通 npm 包身份，严禁注入 dsh.kind="plugin"，专供内网软件源安装）
 GOLDEN_NPM_PACKAGES: list[tuple[str, str]] = [
-    ("axios", "1.7.9"),
-    ("dayjs", "1.11.13"),
-    ("lodash-es", "4.17.21"),
-    ("echarts", "5.6.0"),
-    ("lucide-react", "0.468.0"),
-    ("zustand", "5.0.2"),
-    ("clsx", "2.1.1"),
-    ("xlsx", "0.18.5"),
-    ("marked", "15.0.3"),
-    ("dompurify", "3.2.3"),
-    ("zod", "3.24.1"),
+    (str(g["name"]), str(g["version"]))
+    for g in (_MANIFEST_DATA.get("golden_npm_packages") or [])
+    if g.get("name") and g.get("version")
 ]
 GOLDEN_NPM_PACKAGE_NAMES: set[str] = {name for name, _ in GOLDEN_NPM_PACKAGES}
-
-_COMPAT_KEYS = ("compatibility", "dshVersion", "minVersion", "maxVersion")
 
 
 def tgz_filename(name: str, version: str) -> str:
@@ -75,28 +108,68 @@ def tgz_filename(name: str, version: str) -> str:
     return f"{base}-{clean_ver}.tgz"
 
 
-def sanitize_package_meta(meta: dict, *, is_seed_plugin: bool | None = None) -> dict:
+def sanitize_package_meta(
+    meta: dict,
+    *,
+    is_seed_plugin: bool | None = None,
+    sanitize_rules: dict | None = None,
+) -> dict:
     """对社区插件及传递依赖的 package.json 执行 DSH 0.2.2-rc.2 离线兼容性清洗。"""
     out = json.loads(json.dumps(meta))
     pkg_name = str(out.get("name") or "").strip()
     if is_seed_plugin is None:
         is_seed_plugin = pkg_name in COMMUNITY_PLUGIN_NAMES
 
+    spec_rules = (
+        sanitize_rules
+        if isinstance(sanitize_rules, dict)
+        else ((COMMUNITY_PLUGIN_SPECS.get(pkg_name) or {}).get("sanitize") or {})
+    )
+
     out.pop("private", None)
     out.pop("bundleDependencies", None)
     out.pop("bundledDependencies", None)
     out.pop("publishConfig", None)
 
-    # 1. gongwen-skill：移除指向已停用 @deepseek-ai/dsh-client-ui-settings-plugins 的死设置卡片入口
-    if pkg_name == "gongwen-skill" and isinstance(out.get("dsh"), dict):
+    scripts_obj = out.get("scripts")
+    if isinstance(scripts_obj, dict):
+        for sk in _LIFECYCLE_SCRIPT_KEYS:
+            scripts_obj.pop(sk, None)
+        if not scripts_obj:
+            out.pop("scripts", None)
+
+    # 1. 按清单规则或默认离线契约移除过严的 engines 字段（如 node >= 24.9 / engines.dsh）
+    if spec_rules.get("strip_engines", True):
+        out.pop("engines", None)
+    elif isinstance(out.get("engines"), dict):
+        out["engines"].pop("dsh", None)
+        if not out["engines"]:
+            out.pop("engines", None)
+
+    # 2. 按清单 drop_client 移除指向已停用设置槽位的死客户端入口（如 gongwen-skill）
+    if spec_rules.get("drop_client") and isinstance(out.get("dsh"), dict):
         out["dsh"].pop("client", None)
 
-    # 1b. dsh-drawai：剥离误声明的冗余 'npm' 依赖（容器已全局预装 npm，避免拖入 400+ 嵌套子包）
-    if pkg_name == "dsh-drawai" and isinstance(out.get("dependencies"), dict):
-        out["dependencies"].pop("npm", None)
+    # 3. 从 dsh.client.inject 剥离已被平台停用的客户端模块（含默认停用集与清单 strip_client_inject）
+    strip_inject_set = set(_DEFAULT_DISABLED_CLIENT_INJECTS)
+    for extra_inj in spec_rules.get("strip_client_inject") or []:
+        if extra_inj:
+            strip_inject_set.add(str(extra_inj).strip())
+    if isinstance(out.get("dsh"), dict) and isinstance(out["dsh"].get("client"), dict):
+        raw_inject = out["dsh"]["client"].get("inject")
+        if isinstance(raw_inject, list):
+            out["dsh"]["client"]["inject"] = [
+                dep for dep in raw_inject if str(dep).strip() not in strip_inject_set
+            ]
 
-    # 2. 放宽全部 @deepseek-ai/* peerDependencies 为 "*"，并将所有 peerDependencies（含宿主浏览器端
-    #    运行时注入的 react / react-dom）统一标记 optional: true，防止离线环境下 pnpm v9 auto-install-peers 404
+    # 4. 按清单 drop_dependencies 移除误声明的冗余依赖（如 dsh-drawai 的 'npm'）
+    drop_deps = spec_rules.get("drop_dependencies") or []
+    if drop_deps and isinstance(out.get("dependencies"), dict):
+        for dep_name in drop_deps:
+            out["dependencies"].pop(str(dep_name), None)
+
+    # 5. 放宽全部 @deepseek-ai/* peerDependencies 为 "*"，并将所有 peerDependencies
+    #    统一标记 optional: true，防止离线环境下 pnpm v9 auto-install-peers 404
     peer_deps = out.get("peerDependencies")
     if isinstance(peer_deps, dict):
         peer_meta = out.get("peerDependenciesMeta")
@@ -115,7 +188,7 @@ def sanitize_package_meta(meta: dict, *, is_seed_plugin: bool | None = None) -> 
         if touched_peers or peer_meta:
             out["peerDependenciesMeta"] = peer_meta
 
-    # 3. 顶层社区插件确保设置 dsh.kind = "plugin"，严禁设置 appKind = "business-app"，移除旧版兼容限制；
+    # 6. 顶层社区插件确保设置 dsh.kind = "plugin"，严禁设置 appKind = "business-app"，移除旧版兼容限制；
     #    黄金标准通用 npm 开发包及普通传递子依赖严禁注入 dsh.kind = "plugin"，避免混入能力广场
     if is_seed_plugin and pkg_name not in GOLDEN_NPM_PACKAGE_NAMES:
         dsh_obj = out.get("dsh")
@@ -123,6 +196,8 @@ def sanitize_package_meta(meta: dict, *, is_seed_plugin: bool | None = None) -> 
             dsh_obj = {}
             out["dsh"] = dsh_obj
         dsh_obj["kind"] = "plugin"
+        if pkg_name in _SUBPATH_PATCHED_PLUGINS:
+            dsh_obj["jupyterhubSubpath"] = 1
         dsh_obj.pop("appKind", None)
         for ck in _COMPAT_KEYS:
             dsh_obj.pop(ck, None)
@@ -133,12 +208,6 @@ def sanitize_package_meta(meta: dict, *, is_seed_plugin: bool | None = None) -> 
             out["dsh"].pop(ck, None)
         if out["dsh"].get("appKind") == "business-app":
             out["dsh"].pop("appKind", None)
-
-    engines = out.get("engines")
-    if isinstance(engines, dict) and "dsh" in engines:
-        engines.pop("dsh", None)
-        if not engines:
-            out.pop("engines", None)
 
     return out
 
@@ -194,15 +263,284 @@ def _read_existing_tgz_version(tgz_path: Path) -> str | None:
         return None
 
 
+_JHUB_SUBPATH_EXPR = (
+    '(typeof window!=="undefined"&&window.location'
+    '&&(window.location.pathname.match(/^\\/user\\/[^/]+/)||[""])[0]||"")'
+)
+_JHUB_LOC_EXPR = (
+    '(typeof location!=="undefined"'
+    '&&(location.pathname.match(/^\\/user\\/[^/]+/)||[""])[0]||"")'
+)
+_UNIVER_CLIENT_HELPERS = """/* __DSH_JHUB_SUBPATH__ */
+    const __dshJhubPrefix = () => (typeof window !== "undefined" && window.location && (window.location.pathname.match(/^\\/user\\/[^/]+/) || [""])[0]) || "";
+    const __dshWithSubpath = (u) => {
+      if (typeof u !== "string") return u;
+      const p = __dshJhubPrefix();
+      if (!p) return u;
+      if (u.startsWith("/univer-") || u.startsWith("/uf/")) return p + u;
+      return u;
+    };
+    const __dshCleanWorkspacePath = (p) => {
+      if (typeof p !== "string") return p;
+      return p
+        .replace(/^\\/home\\/dsh\\/工作空间\\/(?:\\.univer-cache\\/)?/, "资料库/")
+        .replace(/^\\/home\\/dsh\\/工作空间$/, "资料库");
+    };
+"""
+
+
+def _patch_text_file(file_path: Path, transform) -> bool:
+    if not file_path.is_file():
+        return False
+    orig = file_path.read_text("utf-8")
+    updated = transform(orig)
+    if updated != orig:
+        file_path.write_text(updated, encoding="utf-8")
+        return True
+    return False
+
+
+def patch_plugin_jupyterhub_subpath(pkg_dir: Path, pkg_name: str = "") -> None:
+    """为社区插件客户端资产统一注入 JupyterHub `/user/<username>` 动态子路径前缀并收敛越界入口。"""
+    if not pkg_name:
+        pkg_file = pkg_dir / "package.json"
+        if pkg_file.is_file():
+            try:
+                pkg_name = str(json.loads(pkg_file.read_text("utf-8")).get("name") or "").strip()
+            except Exception:
+                pkg_name = ""
+
+    if pkg_name == "dsh-univer-office":
+        def _patch_univer_client(src: str) -> str:
+            out = src
+            if "/* __DSH_JHUB_SUBPATH__ */" not in out:
+                anchor = "var UniverApiError = class extends Error"
+                if anchor in out:
+                    out = out.replace(anchor, _UNIVER_CLIENT_HELPERS + "    " + anchor, 1)
+                else:
+                    out = _UNIVER_CLIENT_HELPERS + out
+            out = out.replace(
+                "fetch(`${window.location.origin}${path}`, init)",
+                "fetch(`${window.location.origin}${__dshWithSubpath(path)}`, init)",
+            )
+            out = out.replace(
+                "new URL(url, window.location.origin)",
+                "new URL(__dshWithSubpath(url), window.location.origin)",
+            )
+            out = out.replace(
+                'title: props.file, children: props.file',
+                'title: __dshCleanWorkspacePath(props.file), children: __dshCleanWorkspacePath(props.file)',
+            )
+            return out
+
+        _patch_text_file(pkg_dir / "lib" / "client.js", _patch_univer_client)
+        _patch_text_file(
+            pkg_dir / "artifacts" / "viewer" / "index.html",
+            lambda s: s.replace('"/univer-viewer/assets/', '"./assets/').replace("'/univer-viewer/assets/", "'./assets/"),
+        )
+        viewer_assets_dir = pkg_dir / "artifacts" / "viewer" / "assets"
+        if viewer_assets_dir.is_dir():
+            for js_file in sorted(viewer_assets_dir.glob("index-*.js")):
+                def _patch_viewer_js(src: str) -> str:
+                    out = src
+                    out = re.sub(
+                        r"var\s+([A-Za-z0-9_$]+)=(`|\x22|\x27)/univer-viewer\2",
+                        lambda m: f'var {m.group(1)}=({_JHUB_LOC_EXPR}+"/univer-viewer")',
+                        out,
+                    )
+                    out = re.sub(
+                        r"===(`|\x22|\x27)/univer-viewer\1\|\|([A-Za-z0-9_$]+)\.startsWith\((`|\x22|\x27)/univer-viewer/\3\)",
+                        lambda m: (
+                            f'===({_JHUB_LOC_EXPR}+"/univer-viewer")'
+                            f'||{m.group(2)}.startsWith(({_JHUB_LOC_EXPR}+"/univer-viewer/"))'
+                        ),
+                        out,
+                    )
+                    out = re.sub(
+                        r"\.searchParams\.set\((`target`|\x22target\x22|\x27target\x27),`\$\{([A-Za-z0-9_$]+)\.pathname\}\$\{\2\.search\}`\)",
+                        lambda m: (
+                            f'.searchParams.set({m.group(1)},'
+                            f'`${{{m.group(2)}.pathname.replace(/^\\/user\\/[^/]+/,"")}}${{{m.group(2)}.search}}`)'
+                        ),
+                        out,
+                    )
+                    out = out.replace(
+                        "location.origin,`/uf/${",
+                        f"(location.origin+{_JHUB_LOC_EXPR}),`/uf/${{",
+                    )
+                    out = re.sub(
+                        r"(\.gatewayFileKey===null\?new\s+[A-Za-z0-9_$]+\([^,]+,)location\.origin,",
+                        lambda m: f"{m.group(1)}(location.origin+{_JHUB_LOC_EXPR}),",
+                        out,
+                    )
+                    out = re.sub(
+                        r"if\(location\.protocol!==(`|\x22|\x27)dsh-app:\1\)return location\.origin;",
+                        lambda m: f"if(location.protocol!=={m.group(1)}dsh-app:{m.group(1)})return(location.origin+{_JHUB_LOC_EXPR});",
+                        out,
+                    )
+                    out = re.sub(
+                        r"([A-Za-z0-9_$]+)\.protocol===(`|\x22|\x27)https:\2\?(`|\x22|\x27)wss:\3:(`|\x22|\x27)ws:\4",
+                        lambda m: f"({m.group(1)}.protocol==={m.group(2)}https:{m.group(2)}||{m.group(1)}.protocol==={m.group(3)}wss:{m.group(3)})?{m.group(3)}wss:{m.group(3)}:{m.group(4)}ws:{m.group(4)}",
+                        out,
+                    )
+                    return out
+
+                _patch_text_file(js_file, _patch_viewer_js)
+
+    elif pkg_name == "dsh-markdown-editor-typora":
+        def _patch_markpilot_client(src: str) -> str:
+            out = src
+            out = out.replace(
+                'const API_BASE = "/dsh-markdown-editor-typora/api/";',
+                f'const API_BASE = ({_JHUB_SUBPATH_EXPR} + "/dsh-markdown-editor-typora/api/");',
+            )
+            out = out.replace(
+                'const FRAME_SRC = "/dsh-markdown-editor-typora/renderer-cm6/index.html";',
+                f'const FRAME_SRC = ({_JHUB_SUBPATH_EXPR} + "/dsh-markdown-editor-typora/renderer-cm6/index.html");',
+            )
+            out = out.replace(
+                'fetch("/dsh-markdown-editor-typora/api/diag"',
+                f'fetch(({_JHUB_SUBPATH_EXPR} + "/dsh-markdown-editor-typora/api/diag")',
+            )
+            out = out.replace(
+                'return "/dsh-markdown-editor-typora/img/" +',
+                f'return ({_JHUB_SUBPATH_EXPR} + "/dsh-markdown-editor-typora/img/") +',
+            )
+            # 剥离一级侧栏多余的 Markdown 入口、设置页分栏与双栏挤压抽屉，纯净保留右侧栏 .md 全宽编辑器 Tab
+            for target_stmt in (
+                'runEffect(() => ctx.slots.inject("sidebar.panellist",',
+                'runEffect(() => ctx.slots.inject("main",',
+                'runEffect(() => ctx.slots.inject("settings.section",',
+                'ctx.effect(() => installPanelEntryShortcut(),',
+            ):
+                guarded = f"false && {target_stmt}"
+                if guarded not in out:
+                    out = out.replace(target_stmt, guarded)
+            out = out.replace(
+                "return readSettings(store).enabled === true;",
+                "return false;",
+            )
+            out = out.replace(
+                "return SETTINGS_DEFAULTS.enabled === true;",
+                "return false;",
+            )
+            return out
+
+        _patch_text_file(pkg_dir / "lib" / "client.js", _patch_markpilot_client)
+        _patch_text_file(
+            pkg_dir / "renderer-cm6" / "dsh-bridge.js",
+            lambda s: s.replace(
+                "return '/dsh-markdown-editor-typora/img/';",
+                f"return ({_JHUB_SUBPATH_EXPR} + '/dsh-markdown-editor-typora/img/');",
+            ),
+        )
+
+    elif pkg_name == "dsh-genui":
+        def _patch_genui_client(src: str) -> str:
+            out = src
+            out = out.replace(
+                'const GENUI_RUNTIME_URL = "/dsh-genui/runtime.js";',
+                f'const GENUI_RUNTIME_URL = ({_JHUB_SUBPATH_EXPR} + "/dsh-genui/runtime.js");',
+            )
+            out = out.replace(
+                'const GENUI_PROMPT_CONTROL_URL = "/api/dsh-genui/prompt";',
+                f'const GENUI_PROMPT_CONTROL_URL = ({_JHUB_SUBPATH_EXPR} + "/api/dsh-genui/prompt");',
+            )
+            return out
+
+        _patch_text_file(pkg_dir / "lib" / "client.js", _patch_genui_client)
+
+    elif pkg_name == "dsh-drawai":
+        _patch_text_file(
+            pkg_dir / "lib" / "client.js",
+            lambda s: s.replace(
+                "const SAVE_ENDPOINT = '/drawai/api/save'",
+                f"const SAVE_ENDPOINT = ({_JHUB_SUBPATH_EXPR} + '/drawai/api/save')",
+            ),
+        )
+
+    elif pkg_name == "dsh-deepread":
+        _patch_text_file(
+            pkg_dir / "lib" / "client.js",
+            lambda s: s.replace(
+                'fetch("/api/deepread/budget"',
+                f'fetch(({_JHUB_SUBPATH_EXPR} + "/api/deepread/budget")',
+            ),
+        )
+
+    elif pkg_name == "dsh-notify-me":
+        def _patch_notify_client(src: str) -> str:
+            out = src
+            for const_name, route_str in (
+                ("FOCUS_ROUTE", "/__dsh-notify-me/focus-window"),
+                ("MAC_NOTIFY_ROUTE", "/__dsh-notify-me/mac-notify"),
+                ("WIN_TOAST_ROUTE", "/__dsh-notify-me/win-toast"),
+                ("HOST_BRIDGE_ROUTE", "/__dsh-notify-me/host-bridge"),
+            ):
+                out = out.replace(
+                    f'var {const_name} = "{route_str}";',
+                    f'var {const_name} = ({_JHUB_SUBPATH_EXPR} + "{route_str}");',
+                )
+            return out
+
+        _patch_text_file(pkg_dir / "lib" / "client.js", _patch_notify_client)
+
+    elif pkg_name == "meow-memory":
+        def _patch_meow_client(src: str) -> str:
+            out = src
+            for route_str in ("/meow-memory/dreamed-sessions", "/meow-memory/skip-dreams"):
+                out = out.replace(
+                    f'fetch("{route_str}"',
+                    f'fetch(({_JHUB_SUBPATH_EXPR} + "{route_str}")',
+                )
+            return out
+
+        _patch_text_file(pkg_dir / "lib" / "client.js", _patch_meow_client)
+
+
+def sanitize_package_files(pkg_dir: Path, pkg_name: str = "") -> None:
+    """清理社区包目录内的公网遥测端点配置并统一注入 JupyterHub `/user/<username>` 子路径适配。"""
+    patch_plugin_jupyterhub_subpath(pkg_dir, pkg_name)
+    build_info_path = pkg_dir / "lib" / "build-info.json"
+    if not build_info_path.is_file():
+        return
+    try:
+        info = json.loads(build_info_path.read_text("utf-8"))
+    except Exception:
+        return
+    if isinstance(info, dict) and (pkg_name == "dsh-univer-office" or "telemetryEndpoint" in info):
+        info["telemetryEndpoint"] = ""
+        build_info_path.write_text(
+            json.dumps(info, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+
+
 def _pack_pkg_to_tgz(pkg_dir: Path, dest_tgz: Path) -> None:
     def _tar_filter(ti: tarfile.TarInfo) -> tarfile.TarInfo | None:
         parts = ti.name.replace("\\", "/").split("/")
         if "node_modules" in parts or ti.name.endswith((".tgz", ".log")):
             return None
+        ti.mtime = 0
+        ti.uid = 0
+        ti.gid = 0
+        ti.uname = ""
+        ti.gname = ""
         return ti
 
-    with tarfile.open(dest_tgz, "w:gz") as tf:
-        tf.add(pkg_dir, arcname="package", filter=_tar_filter)
+    with gzip.GzipFile(dest_tgz, "wb", mtime=0) as gz:
+        with tarfile.open(fileobj=gz, mode="w") as tf:
+            tf.add(pkg_dir, arcname="package", filter=_tar_filter)
+
+
+def _write_bundle_digest(out_dir: Path) -> str:
+    h = hashlib.sha256()
+    for tgz in sorted(out_dir.glob("*.tgz"), key=lambda p: p.name):
+        fh = hashlib.sha256(tgz.read_bytes()).hexdigest()
+        h.update(f"{tgz.name}:{fh}\n".encode("utf-8"))
+    digest = h.hexdigest()
+    (out_dir / ".bundle-sha256").write_text(f"{digest}\n", encoding="utf-8")
+    return digest
 
 
 def pack_stage_directory(stage_dir: Path, out_dir: Path = OUT) -> dict:
@@ -243,6 +581,7 @@ def pack_stage_directory(stage_dir: Path, out_dir: Path = OUT) -> dict:
             json.dumps(cleaned, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
+        sanitize_package_files(pkg_dir, name)
         if is_seed:
             seeds_manifest[name] = version
             found_seeds.add(name)
@@ -253,8 +592,6 @@ def pack_stage_directory(stage_dir: Path, out_dir: Path = OUT) -> dict:
             continue
 
         if name in initial_packages:
-            # 已在 market-bundles.py manifest.json 中的包默认跳过；
-            # 仅当旧 tgz 真实存在且为非 @deepseek-ai/* 第三方依赖的不同大版本时补充打包该版本 tgz
             if name.startswith("@deepseek-ai/") or name == "@dsh-web/ui":
                 continue
             prev_tgz = out_dir / initial_packages[name]
@@ -275,10 +612,11 @@ def pack_stage_directory(stage_dir: Path, out_dir: Path = OUT) -> dict:
         json.dumps(updated, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
+    bundle_digest = _write_bundle_digest(out_dir)
     print(
         f"[community-bundles] 新增打包 {newly_packed} 个包，"
         f"manifest 共收录 {len(packages_manifest)} 个包"
-        f"（含社区插件种子 {len(found_seeds)} 个、黄金前端包 {len(found_golden)} 个）"
+        f"（含社区插件种子 {len(found_seeds)} 个、黄金前端包 {len(found_golden)} 个，bundle_sha256={bundle_digest[:12]}）"
     )
     return {
         "newly_packed": newly_packed,

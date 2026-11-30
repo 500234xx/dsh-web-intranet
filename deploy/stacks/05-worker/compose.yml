@@ -1,0 +1,32 @@
+name: dsh-web
+
+services:
+  # 用户个人工作台实例镜像构建目标（构建完成后即退出）
+  instance-image:
+    build:
+      context: ../../instance
+      additional_contexts:
+        deploy_root: ../..
+    image: ${DSH_INSTANCE_IMAGE:-dsh-web-instance:0.2.2-rc.2}
+    pull_policy: build
+    entrypoint: ["true"]
+    restart: "no"
+
+  # 离线能力与共享 UI 包同步器：凭 market-bot 将镜像内置预打包插件与 @dsh-web/ui 幂等发布至 verdaccio
+  market-sync:
+    image: ${DSH_INSTANCE_IMAGE:-dsh-web-instance:0.2.2-rc.2}
+    depends_on:
+      instance-image:
+        condition: service_completed_successfully
+    entrypoint: ["python3", "/opt/dsh-web/market-publish.py"]
+    environment:
+      DSH_NPM_REGISTRY: ${DSH_VERDACCIO_URL:-http://verdaccio:4873}
+      MARKET_BOT_PASSWORD: ${MARKET_BOT_PASSWORD:-}
+    networks:
+      - internal
+    restart: "no"
+
+networks:
+  internal:
+    name: dsh-web-internal
+    internal: true

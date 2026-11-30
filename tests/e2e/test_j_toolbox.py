@@ -1,12 +1,11 @@
-"""J 工具箱整页与自助重启实例（整页替换 + 重启闭环）。
+"""J 工具箱整页与自助重启实例（整页替换 + 启停闭环）。
 
 逐项验收：
 - /api/instance/restart：浏览器会话先停后拉本人实例并返回 spawn_url，
   未登录一律 403；审计记 instance_stop / self-restart
 - 工具箱整页（dsh-web-market 顶替 ui-plugin-manager）：标题固定
-  「工具箱」、无双页签、顶部 全部/插件/技能/MCP 筛选胶囊、无「添加插件」
-- 三态卡片闭环（技能类）：未安装 → 安装 →「待重启生效」→ 卡上
-  「立即重启实例」→ 重拉后「已安装」→ 卸载 → 回未安装侧（待重启卸除）
+  「工具箱」、青衡「能力广场 / 我的工坊」双页签、分类筛选含「技能」、无「添加插件」
+- 技能卡片热启停闭环（catalog-card-* / catalog-switch-*）：未启用 → 开启 → 已开启 → 关闭
 """
 import io
 import json
@@ -93,21 +92,29 @@ def test_toolbox_full_page(stack):
             page.locator(TOOLBOX_CLICK).first.click()
             page.wait_for_selector(
                 "[data-testid='toolbox-page-title']", timeout=30_000)
-            # 标题固定「工具箱」，包含「能力广场」与「我的工坊」双页签，筛选包含数字员工/技能/受控 MCP/全部
+            # 标题固定「工具箱」，包含青衡「能力广场」与「我的工坊」双页签，分段筛选切换至「技能」
             title = page.locator("[data-testid='toolbox-page-title']")
             assert title.inner_text().strip() == "工具箱"
-            assert page.locator("[data-testid='toolbox-tab-plaza']").is_visible()
-            assert page.locator("[data-testid='toolbox-tab-workshop']").is_visible()
-            page.locator("[data-testid='toolbox-filters'] button[data-kind='skill']").click()
+            assert page.locator("[data-testid='tab-catalog']").is_visible()
+            assert page.locator("[data-testid='tab-workshop']").is_visible()
+            page.locator("[data-testid='seg-skill']").click()
             assert page.locator('button:has-text("添加插件")').count() == 0
 
-            # 0 秒热启停技能闭环：启用 → 已启用 → 停用
-            card = page.locator(f"[data-testid='toolbox-card-{name}']")
+            # 技能卡片热启停闭环：catalog-card-* / catalog-switch-* 开关切换
+            card = page.locator(f"[data-testid='catalog-card-{name}']")
             card.wait_for(timeout=30_000)
-            card.locator('button:has-text("启用")').click()
-            card.locator("[data-testid='badge-installed']").wait_for(timeout=30_000)
-            card.locator('button:has-text("停用")').click()
-            card.locator('button:has-text("启用")').wait_for(timeout=30_000)
+            sw = page.locator(f"[data-testid='catalog-switch-{name}']")
+            assert sw.get_attribute("aria-checked") == "false"
+            sw.click()
+            page.wait_for_selector(
+                f"[data-testid='catalog-switch-{name}'][aria-checked='true']:not([disabled])",
+                timeout=30_000,
+            )
+            sw.click()
+            page.wait_for_selector(
+                f"[data-testid='catalog-switch-{name}'][aria-checked='false']:not([disabled])",
+                timeout=30_000,
+            )
         finally:
             d.close()
     # 清场：下架即清目录与声明

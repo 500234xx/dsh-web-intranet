@@ -197,7 +197,7 @@ function SessionDeleteConfirmOverlay({ ctx }) {
       }
     >
       <div style={{ fontSize: 'var(--q-fs-body)', color: 'var(--q-text-2)', lineHeight: '22px' }}>
-        确定要删除会话「<strong style={{ color: 'var(--q-text-1)' }}>{target.displayTitle}</strong>」吗？删除后该对话记录将从左侧列表移除，对话中已保存至「资料库 → 我的空间」的文档不受影响。
+        确定要删除会话「<strong style={{ color: 'var(--q-text-1)' }}>{target.displayTitle}</strong>」吗？删除后该对话记录将从左侧列表移除，对话中已保存至个人「资料库」的文件不受影响。
       </div>
       {errMsg ? (
         <div

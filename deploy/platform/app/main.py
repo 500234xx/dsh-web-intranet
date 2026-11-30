@@ -6,15 +6,19 @@
   该令牌回查 hub /api/user 得到令牌属主——伪造不了别人的名字。
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+import asyncio
 import datetime
+import hmac
 import json
 import os
 import re
 import secrets
-import urllib.parse
 import threading
 import time
+import urllib.parse
+import urllib.request
 
 import httpx
 from fastapi import FastAPI, Request
@@ -24,8 +28,16 @@ from itsdangerous import BadSignature, URLSafeTimedSerializer
 from sqlalchemy import create_engine, text
 
 from app.catalog import CatalogStore, register_catalog_routes
-from app.foundation import AuditLog, PlatformAccessStore, ServiceStore, UserStatusStore
+from app.foundation import (
+    AuditLog,
+    KeepAliveStore,
+    PlatformAccessStore,
+    ServiceStore,
+    UserStatusStore,
+    now_iso,
+)
 from app.foundation_http import register_foundation
+from app.help_kb import register_help_routes
 from app.mirrors import register_mirrors_routes
 from app.library import (
     LIBRARY_MCP_TOOLS,
@@ -36,10 +48,9 @@ from app.library import (
 from app.security import (
     BrowserFrameStore,
     EgressWhitelistStore,
-    VaultStore,
     register_security_routes,
+    verify_same_origin_write,
 )
-from app.toolkit_mcp import register_toolkit_mcp_routes
 
 
 
@@ -76,20 +87,98 @@ engine = create_engine(
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     _seed_internal_roles()
-    yield
+    stop_event = asyncio.Event()
+    daemon_task = asyncio.create_task(_keep_alive_daemon(stop_event))
+    try:
+        yield
+    finally:
+        stop_event.set()
+        daemon_task.cancel()
+        try:
+            await daemon_task
+        except asyncio.CancelledError:
+            pass
 
 
 app = FastAPI(title="dsh-web platform", lifespan=_lifespan)
+
+
+@app.middleware("http")
+async def _security_headers_and_csrf_guard(request: Request, call_next):
+    if (
+        request.method.upper() in ("POST", "PUT", "PATCH", "DELETE")
+        and not (request.headers.get("authorization") or "").strip()
+        and not (request.headers.get("x-isc-token") or "").strip()
+        and bool(request.cookies.get(SESSION_COOKIE))
+    ):
+        csrf_err = verify_same_origin_write(request, PUBLIC_ORIGIN)
+        if csrf_err:
+            denied = JSONResponse({"error": csrf_err}, status_code=403)
+            denied.headers["X-Content-Type-Options"] = "nosniff"
+            denied.headers["X-Frame-Options"] = "SAMEORIGIN"
+            return denied
+    resp = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    return resp
 
 audit_store = AuditLog(engine)
 service_store = ServiceStore(engine)
 user_status_store = UserStatusStore(engine)
 access_store = PlatformAccessStore(engine, is_admin_fn=lambda u: _is_admin(u))
+keep_alive_store = KeepAliveStore(engine)
 catalog_store = CatalogStore(engine)
 library_store = LibraryStore(engine)
 egress_store = EgressWhitelistStore(engine)
-vault_store = VaultStore(engine, os.environ["DSH_PLATFORM_SECRET"])
 frame_store = BrowserFrameStore(engine)
+
+HUB_ACTIVITY_THROTTLE_SEC = 120.0
+_LAST_HUB_ACTIVITY_TOUCH: dict[str, float] = {}
+_ACTIVITY_TOUCH_LOCK = threading.Lock()
+_ACTIVITY_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="hub-activity")
+
+
+def _post_hub_user_activity(username: str) -> bool:
+    """向 Hub 上报用户最近活跃时间戳（绕过环境代理，不抢占测试侧 httpx 全局补丁）。"""
+    uname = str(username or "").strip()
+    if not uname or not HUB_API or not SERVICE_TOKEN:
+        return False
+    ts = now_iso()
+    payload = json.dumps(
+        {"last_activity": ts, "servers": {"": {"last_activity": ts}}},
+        ensure_ascii=False,
+    ).encode("utf-8")
+    q_user = urllib.parse.quote(uname, safe="")
+    req = urllib.request.Request(
+        f"{HUB_API}/users/{q_user}/activity",
+        data=payload,
+        headers={
+            "Authorization": f"token {SERVICE_TOKEN}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=5.0) as resp:
+            return 200 <= int(getattr(resp, "status", 200)) < 300
+    except Exception:
+        return False
+
+
+def _maybe_touch_hub_activity(username: str) -> bool:
+    """浏览器访问平台或业务应用网关时，按每用户 120s 节流异步向 Hub 续期活跃状态。"""
+    uname = str(username or "").strip()
+    if not uname:
+        return False
+    now_mono = time.monotonic()
+    with _ACTIVITY_TOUCH_LOCK:
+        last = _LAST_HUB_ACTIVITY_TOUCH.get(uname)
+        if last is not None and (now_mono - last) < HUB_ACTIVITY_THROTTLE_SEC:
+            return False
+        _LAST_HUB_ACTIVITY_TOUCH[uname] = now_mono
+    _ACTIVITY_EXECUTOR.submit(_post_hub_user_activity, uname)
+    return True
 
 
 def _seen_user(username: str, source: str) -> None:
@@ -204,6 +293,7 @@ def whoami(request: Request):
         _check_enabled(name)
         _check_platform_access(name)
         _seen_user(name, "browser")
+        _maybe_touch_hub_activity(name)
         prof = _user_profile(name)
         return {
             "username": name,
@@ -220,11 +310,21 @@ def whoami(request: Request):
     )
 
 
+def _sanitize_next_url(raw_next: str | None) -> str:
+    val = str(raw_next or "/").strip()
+    if not val or "\\" in val or "\r" in val or "\n" in val:
+        return "/"
+    if not val.startswith("/") or val.startswith("//"):
+        return "/"
+    parsed = urllib.parse.urlsplit(val)
+    if parsed.scheme or parsed.netloc or "\\" in urllib.parse.unquote(parsed.path or ""):
+        return "/"
+    return val
+
+
 async def oauth_login(request: Request):
     state = secrets.token_urlsafe(16)
-    next_url = request.query_params.get("next", "/")
-    if not next_url.startswith("/") or next_url.startswith("//"):
-        next_url = "/"  # 只允许同源路径，不做开放跳转
+    next_url = _sanitize_next_url(request.query_params.get("next", "/"))
     query = urllib.parse.urlencode(
         {
             "client_id": CLIENT_ID,
@@ -238,6 +338,7 @@ async def oauth_login(request: Request):
         OAUTH_STATE_COOKIE,
         signer.dumps({"s": state, "next": next_url}),
         httponly=True,
+        secure=PUBLIC_ORIGIN.startswith("https://"),
         samesite="lax",
         max_age=600,
         path="/",
@@ -296,11 +397,12 @@ def oauth_callback(request: Request, code: str = "", state: str = ""):
                 headers={"Cache-Control": "no-store"},
             )
         return JSONResponse({"error": msg, "code": "not_authorized"}, status_code=403)
-    resp = RedirectResponse(saved.get("next") or "/")
+    resp = RedirectResponse(_sanitize_next_url(saved.get("next")))
     resp.set_cookie(
         SESSION_COOKIE,
         signer.dumps({"u": name}),
         httponly=True,
+        secure=PUBLIC_ORIGIN.startswith("https://"),
         samesite="lax",
         max_age=86400,
         path="/",
@@ -485,6 +587,7 @@ def _identify(request: Request):
     if name:
         _check_enabled(name)
         _check_platform_access(name)
+        _maybe_touch_hub_activity(name)
         return (name, "browser")
     return (None, None)
 
@@ -520,7 +623,10 @@ def _hub_user(username: str) -> dict | None:
         return None
     if r.status_code != 200:
         return None
-    return r.json()
+    data = r.json()
+    if not isinstance(data, dict) or data.get("name") != username:
+        return None
+    return data
 
 
 def _roles_of(username: str) -> set:
@@ -862,6 +968,7 @@ def ops_instances(request: Request):
     if r.status_code != 200:
         return JSONResponse({"error": "hub error"}, status_code=502)
     live_stats = _instance_live_stats()
+    keep_alive_set = set(keep_alive_store.list_usernames())
     out = []
     for user in r.json():
         uname = user.get("name") or ""
@@ -875,6 +982,7 @@ def ops_instances(request: Request):
         out.append({
             "username": uname,
             "running": bool(running),
+            "keep_alive": uname in keep_alive_set,
             "url": running[0]["url"] if running else "",
             "cpu_pct": st.get("cpu_pct"),
             "mem_mb": st.get("mem_mb"),
@@ -990,6 +1098,364 @@ def ops_start_instance(username: str, request: Request):
     return {"ok": True, "username": username}
 
 
+_AUTOMATION_USERNAME_RE = re.compile(r"^[a-zA-Z0-9._-]{1,64}$")
+
+
+def _active_keep_alive_usernames() -> list[str]:
+    """返回当前未停用且满足平台准入范围的有效常驻保活成员列表。"""
+    out: list[str] = []
+    for uname in keep_alive_store.list_usernames():
+        if _is_instance_account_disabled(uname):
+            continue
+        if not access_store.is_platform_access_allowed(uname):
+            continue
+        out.append(uname)
+    return out
+
+
+def _ensure_keep_alive_user(username: str) -> dict:
+    """对单个常驻保活成员：向 Hub 续期活跃状态，并在实例未运行且未处于拉起中时自动请求拉起。"""
+    uname = str(username or "").strip()
+    q_user = urllib.parse.quote(uname, safe="")
+    h_user = _hub_user(uname)
+    if h_user is None:
+        try:
+            _hub_post(f"/users/{q_user}")
+        except httpx.HTTPError:
+            pass
+        h_user = _hub_user(uname)
+
+    renewed = False
+    try:
+        ts = now_iso()
+        act_resp = httpx.post(
+            f"{HUB_API}/users/{q_user}/activity",
+            headers={"Authorization": f"token {SERVICE_TOKEN}"},
+            json={"last_activity": ts, "servers": {"": {"last_activity": ts}}},
+            timeout=5.0,
+        )
+        renewed = 200 <= act_resp.status_code < 300
+    except httpx.HTTPError:
+        renewed = _post_hub_user_activity(uname)
+
+    spawned = False
+    if isinstance(h_user, dict):
+        srv = (h_user.get("servers") or {}).get("") or {}
+        if not srv.get("ready") and not srv.get("pending"):
+            try:
+                sp = _hub_post(f"/users/{q_user}/server")
+                if sp.status_code in (404, 405):
+                    sp = _hub_post(f"/users/{q_user}/servers/")
+                spawned = sp.status_code in (200, 201, 202)
+            except httpx.HTTPError:
+                spawned = False
+    return {"username": uname, "renewed": renewed, "spawned": spawned}
+
+
+def _keep_alive_tick() -> list[dict]:
+    """执行一轮常驻保活守护巡检：仅针对未停用且符合平台准入范围的保活账号。"""
+    results: list[dict] = []
+    for uname in _active_keep_alive_usernames():
+        try:
+            results.append(_ensure_keep_alive_user(uname))
+        except Exception:
+            results.append({"username": uname, "renewed": False, "spawned": False})
+    return results
+
+
+async def _keep_alive_daemon(stop_event: asyncio.Event) -> None:
+    """后台常驻保活守护协程（默认每 60s 巡检一轮）。"""
+    initial_delay = max(0.05, float(os.environ.get("DSH_KEEP_ALIVE_INITIAL_DELAY_SEC", "5") or 5))
+    try:
+        await asyncio.wait_for(stop_event.wait(), timeout=initial_delay)
+        return
+    except asyncio.TimeoutError:
+        pass
+    while not stop_event.is_set():
+        try:
+            await asyncio.to_thread(_keep_alive_tick)
+        except Exception:
+            pass
+        interval = max(1.0, float(os.environ.get("DSH_KEEP_ALIVE_INTERVAL_SEC", "60") or 60))
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=interval)
+            return
+        except asyncio.TimeoutError:
+            continue
+
+
+def api_internal_keep_alive(request: Request):
+    """供 Hub idle-culler 内部读取当前生效的常驻保活用户名单（仅服务令牌可调）。"""
+    auth = request.headers.get("authorization", "")
+    parts = auth.split(None, 1)
+    scheme = parts[0].lower() if parts else ""
+    tok = parts[1].strip() if len(parts) == 2 else ""
+    if scheme not in ("token", "bearer") or not tok or not SERVICE_TOKEN or not hmac.compare_digest(tok, SERVICE_TOKEN):
+        return JSONResponse({"error": "forbidden"}, status_code=403)
+    return {"ok": True, "usernames": _active_keep_alive_usernames()}
+
+
+def ops_list_keep_alive(request: Request):
+    _, err = _require_admin(request)
+    if err:
+        return err
+    return {
+        "ok": True,
+        "usernames": keep_alive_store.list_usernames(),
+        "active_usernames": _active_keep_alive_usernames(),
+    }
+
+
+async def ops_set_keep_alive(username: str, request: Request):
+    actor, err = _require_admin(request)
+    if err:
+        return err
+    target = str(username or "").strip()
+    if not _AUTOMATION_USERNAME_RE.match(target):
+        return JSONResponse({"error": f"非法的用户名格式: {username}"}, status_code=400)
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "bad json"}, status_code=400)
+    if not isinstance(body, dict) or "keep_alive" not in body:
+        return JSONResponse({"error": "keep_alive (bool) required"}, status_code=400)
+    keep_alive = bool(body.get("keep_alive"))
+
+    directory = _users_directory()
+    from app.foundation import directory_snapshot
+
+    snap_map = {
+        u["username"]: bool(u.get("enabled", True))
+        for u in (directory_snapshot(engine).get("users") or [])
+        if u.get("username")
+    }
+    currently_listed = keep_alive_store.is_keep_alive(target)
+    known_user = (
+        currently_listed
+        or (directory is not None and target in directory)
+        or (target in snap_map)
+        or (_hub_user(target) is not None)
+    )
+    if not known_user:
+        return JSONResponse({"error": f"no such user: {target}"}, status_code=404)
+
+    if keep_alive:
+        if (
+            _is_instance_account_disabled(target)
+            or (directory is not None and target in directory and not directory[target])
+            or (target in snap_map and not snap_map[target])
+        ):
+            return JSONResponse({"error": f"user disabled: {target}"}, status_code=409)
+        if not access_store.is_platform_access_allowed(target):
+            return JSONResponse(
+                {"error": f"账号 {target} 当前未开通平台准入权限，请先纳入准入范围后再开启常驻保活", "code": "not_authorized"},
+                status_code=403,
+            )
+
+    updated = keep_alive_store.set_user(actor, target, keep_alive)
+    audit_store.record(
+        actor,
+        "instance_keep_alive_update",
+        target,
+        {"keep_alive": keep_alive},
+    )
+    if keep_alive:
+        try:
+            await asyncio.to_thread(_ensure_keep_alive_user, target)
+        except Exception:
+            pass
+    return {
+        "ok": True,
+        "username": target,
+        "keep_alive": keep_alive,
+        "usernames": updated,
+    }
+
+
+async def api_automation_trigger(request: Request):
+    """受控外部自动化唤醒与任务投递入口（强制 Bearer DSH_PLATFORM_API_TOKEN 恒定时间比对）。"""
+    auth = request.headers.get("authorization", "")
+    parts = auth.split(None, 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        return JSONResponse({"error": "Bearer token required"}, status_code=401)
+    provided_token = parts[1].strip()
+    if not provided_token or not SERVICE_TOKEN or not hmac.compare_digest(provided_token, SERVICE_TOKEN):
+        return JSONResponse({"error": "invalid bearer token"}, status_code=403)
+
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "请求体必须是合法 JSON"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "请求体必须是 JSON 对象"}, status_code=400)
+
+    username = str(body.get("username") or "").strip()
+    if not _AUTOMATION_USERNAME_RE.match(username):
+        return JSONResponse({"error": f"非法的用户名格式: {username}"}, status_code=400)
+
+    prompt = str(body.get("prompt") or "").strip()
+    raw_preset = body.get("preset_id")
+    preset_id = str(raw_preset).strip() if raw_preset is not None and str(raw_preset).strip() else None
+    wait = bool(body.get("wait", False))
+    try:
+        timeout_sec = max(5, min(600, int(body.get("timeout_sec", 120) or 120)))
+    except (TypeError, ValueError):
+        return JSONResponse({"error": "timeout_sec 必须为整数"}, status_code=400)
+
+    directory = await asyncio.to_thread(_users_directory)
+    from app.foundation import directory_snapshot
+
+    snap_map = {
+        u["username"]: bool(u.get("enabled", True))
+        for u in (directory_snapshot(engine).get("users") or [])
+        if u.get("username")
+    }
+    h_user = await asyncio.to_thread(_hub_user, username)
+    user_exists = (
+        (directory is not None and username in directory)
+        or (username in snap_map)
+        or (h_user is not None)
+    )
+    if not user_exists:
+        return JSONResponse(
+            {"error": f"账号不存在或未授权唤醒: {username}", "code": "user_not_found"},
+            status_code=403,
+        )
+    if (
+        _is_instance_account_disabled(username)
+        or (directory is not None and username in directory and not directory[username])
+        or (username in snap_map and not snap_map[username])
+    ):
+        return JSONResponse(
+            {"error": f"账号已停用，拒绝唤醒: {username}", "code": "account_disabled"},
+            status_code=403,
+        )
+    if not access_store.is_platform_access_allowed(username):
+        return JSONResponse(
+            {"error": f"账号未纳入平台准入范围，拒绝唤醒: {username}", "code": "not_authorized"},
+            status_code=403,
+        )
+
+    q_user = urllib.parse.quote(username, safe="")
+    if h_user is None:
+        try:
+            await asyncio.to_thread(_hub_post, f"/users/{q_user}")
+        except httpx.HTTPError:
+            pass
+        h_user = await asyncio.to_thread(_hub_user, username)
+
+    srv = ((h_user or {}).get("servers") or {}).get("") or {}
+    spawned = False
+    if not srv.get("ready"):
+        spawned = True
+        if not srv.get("pending"):
+            try:
+                sp = await asyncio.to_thread(_hub_post, f"/users/{q_user}/server")
+                if sp.status_code in (404, 405):
+                    sp = await asyncio.to_thread(_hub_post, f"/users/{q_user}/servers/")
+            except httpx.HTTPError as exc:
+                return JSONResponse({"error": f"连接 Hub 发起实例唤醒失败: {exc}"}, status_code=503)
+            if sp.status_code not in (200, 201, 202, 400):
+                return JSONResponse(
+                    {"error": f"Hub 拒绝拉起实例（HTTP {sp.status_code}）"},
+                    status_code=502,
+                )
+
+        spawn_timeout = max(1.0, float(os.environ.get("DSH_AUTOMATION_SPAWN_TIMEOUT_SEC", "90") or 90))
+        poll_interval = max(0.05, float(os.environ.get("DSH_AUTOMATION_POLL_INTERVAL_SEC", "1.0") or 1.0))
+        deadline = time.monotonic() + spawn_timeout
+        is_ready = False
+        while time.monotonic() < deadline:
+            cur_u = await asyncio.to_thread(_hub_user, username)
+            cur_srv = ((cur_u or {}).get("servers") or {}).get("") or {}
+            if cur_srv.get("ready") is True:
+                is_ready = True
+                break
+            await asyncio.sleep(poll_interval)
+        if not is_ready:
+            audit_store.record(
+                "automation",
+                "automation_trigger",
+                username,
+                {"spawned": spawned, "ready": False, "error": "spawn_timeout"},
+                preset_id=preset_id or "",
+                is_error=True,
+            )
+            return JSONResponse(
+                {"error": f"等待用户 {username} 实例就绪超时（{int(spawn_timeout)}s）", "code": "spawn_timeout"},
+                status_code=504,
+            )
+
+    await asyncio.to_thread(_post_hub_user_activity, username)
+
+    task_res = None
+    if prompt:
+        try:
+            async with httpx.AsyncClient(timeout=max(15.0, float(timeout_sec) + 10.0)) as gcli:
+                gr = await gcli.post(
+                    f"{GUARDIAN_URL}/instances/run-task",
+                    headers={"Authorization": f"Bearer {SERVICE_TOKEN}"},
+                    json={
+                        "username": username,
+                        "prompt": prompt,
+                        "preset_id": preset_id,
+                        "wait": wait,
+                        "timeout_sec": timeout_sec,
+                    },
+                )
+        except httpx.HTTPError as exc:
+            audit_store.record(
+                "automation",
+                "automation_trigger",
+                username,
+                {"spawned": spawned, "ready": True, "has_prompt": True, "wait": wait, "error": str(exc)[:200]},
+                preset_id=preset_id or "",
+                is_error=True,
+            )
+            return JSONResponse({"error": f"连接容器执行守护服务失败: {exc}"}, status_code=502)
+
+        if gr.status_code >= 400:
+            err_msg = (
+                gr.json().get("error")
+                if (gr.headers.get("content-type") or "").startswith("application/json")
+                else gr.text[:240]
+            ) or f"HTTP {gr.status_code}"
+            audit_store.record(
+                "automation",
+                "automation_trigger",
+                username,
+                {"spawned": spawned, "ready": True, "has_prompt": True, "wait": wait, "error": str(err_msg)[:200]},
+                preset_id=preset_id or "",
+                is_error=True,
+            )
+            return JSONResponse(
+                {"error": f"执行自动化任务失败: {err_msg}"},
+                status_code=502 if gr.status_code >= 500 else gr.status_code,
+            )
+        task_res = gr.json()
+
+    audit_store.record(
+        "automation",
+        "automation_trigger",
+        username,
+        {
+            "spawned": spawned,
+            "ready": True,
+            "has_prompt": bool(prompt),
+            "prompt_len": len(prompt),
+            "wait": wait,
+        },
+        preset_id=preset_id or "",
+    )
+    return {
+        "ok": True,
+        "username": username,
+        "spawned": spawned,
+        "ready": True,
+        "task": task_res,
+    }
+
+
 def _probe(url: str, timeout: float = 3.0):
     """健康探测：能拿到 <500 的 HTTP 响应就算活着。"""
     import time as _time
@@ -1039,11 +1505,6 @@ def ops_health(request: Request):
     checks.append((
         "egress-proxy",
         os.environ.get("DSH_EGRESS_PROXY_HEALTH_URL", "http://egress-proxy:3128/healthz"),
-        True,
-    ))
-    checks.append((
-        "onlyoffice",
-        os.environ.get("DSH_ONLYOFFICE_HEALTH_URL", "http://onlyoffice:80/healthcheck"),
         True,
     ))
     if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
@@ -1104,7 +1565,6 @@ def ops_health(request: Request):
         "verdaccio": "内部能力制品库",
         "pypi": "内网软件源",
         "egress-proxy": "联网受控代理",
-        "onlyoffice": "在线协同文档服务",
         "isc": "统一身份认证",
     }
     titles = {
@@ -1507,13 +1967,17 @@ def ops_overview(request: Request):
     idle_secs = _runtime_quotas()["idle_timeout_minutes"] * 60
     idle_after = datetime.datetime.now(datetime.timezone.utc) \
         - datetime.timedelta(seconds=idle_secs)
+    keep_alive_set = set(_active_keep_alive_usernames())
     if users.status_code == 200:
         for u in users.json():
             total += 1
+            uname = u.get("name") or ""
             servers = (u.get("servers") or {}).values()
             if not any(s.get("ready") for s in servers):
                 continue
             running += 1
+            if uname in keep_alive_set:
+                continue
             last = u.get("last_activity")
             try:
                 seen = datetime.datetime.fromisoformat(
@@ -1521,7 +1985,7 @@ def ops_overview(request: Request):
             except (TypeError, ValueError):
                 continue
             if seen < idle_after:
-                idle_names.append(u.get("name") or "")
+                idle_names.append(uname)
     from zoneinfo import ZoneInfo
 
     sh_tz = ZoneInfo("Asia/Shanghai")
@@ -1647,9 +2111,10 @@ def _default_runtime_quotas() -> dict:
     except ValueError:
         max_conc = 0
     try:
-        idle_m = max(6, int(os.environ.get("DSH_IDLE_TIMEOUT", "1800") or 1800) // 60)
+        raw_idle_s = int(os.environ.get("DSH_IDLE_TIMEOUT", "28800") or 28800)
+        idle_m = max(1, max(60, raw_idle_s) // 60)
     except ValueError:
-        idle_m = 30
+        idle_m = 480
     try:
         browser_ms = os.environ.get("DSH_BROWSER_IDLE_MS", "")
         browser_m = int(browser_ms) // 60000 if browser_ms.strip() != "" else 2
@@ -1793,8 +2258,11 @@ def ops_recycle(request: Request):
     users = _hub_get("/users")
     if users.status_code != 200:
         return JSONResponse({"error": "hub 不可达"}, status_code=502)
+    keep_alive_set = set(_active_keep_alive_usernames())
     for u in users.json():
         uname = u.get("name") or ""
+        if uname in keep_alive_set:
+            continue
         servers = u.get("servers") or {}
         if not any(s.get("ready") for s in servers.values()):
             continue
@@ -1942,6 +2410,7 @@ def ops_users(request: Request):
     snap = directory_snapshot(engine)
     policy, access_verdicts = access_store.evaluate_directory_users(snap)
     whitelist_set = set(policy.get("usernames") or [])
+    keep_alive_set = set(keep_alive_store.list_usernames())
     users = {u["username"]: u for u in snap["users"]}
     roles = {}
     with engine.connect() as conn:
@@ -1987,6 +2456,7 @@ def ops_users(request: Request):
             "platform_allowed": bool(pf_allowed),
             "deny_reason": deny_reason,
             "in_access_whitelist": n in whitelist_set,
+            "keep_alive": n in keep_alive_set,
             "roles": roles.get(n, []),
             "running": bool(a.get("running")),
             "last_activity": a.get("last_activity", ""),
@@ -2117,22 +2587,18 @@ for prefix in ("", SERVICE_PATH):
         library=library_store,
         audit=audit_store,
         identify=_identify,
-        roles_of=_roles_of,
-        gateway_url_fn=lambda: _LITELLM,
-        master_key=_LITELLM_KEY,
-        default_model_fn=_primary_model_id,
     )
     register_security_routes(
         app,
         prefix,
         egress=egress_store,
-        vault=vault_store,
         frames=frame_store,
         audit=audit_store,
         identify=_identify,
         roles_of=_roles_of,
         service_token=SERVICE_TOKEN,
     )
+    register_help_routes(app, prefix)
     app.add_api_route(prefix + "/", root_page, methods=["GET"])
     app.add_api_route(prefix + "/api/whoami", whoami, methods=["GET"])
     app.add_api_route(
@@ -2143,27 +2609,34 @@ for prefix in ("", SERVICE_PATH):
         prefix + "/oauth_callback", oauth_callback, methods=["GET"]
     )
     app.add_api_route(prefix + "/healthz", healthz, methods=["GET"])
-    # P3 MCP 通道（streamable-http）：实例直连，含身份核验与资料库工具
+    # P3 MCP 通道（streamable-http）：实例直连，含身份核验与个人资料库检索读取
     app.add_api_route(prefix + "/mcp", mcp, methods=["POST"])
-    register_toolkit_mcp_routes(
-        app,
-        prefix,
-        user_for_token=lambda tok: (
-            None
-            if not (u := _user_for_token(tok))
-            or _is_instance_account_disabled(u)
-            or not access_store.is_platform_access_allowed(u)
-            else u
-        ),
-        seen_user=lambda name, src: _seen_user(name, src),
-        audit=audit_store,
-    )
     app.add_api_route(prefix + "/ops", ops_page, methods=["GET"])
     app.add_api_route(
         prefix + "/ops-assets/{asset_path:path}", ops_assets, methods=["GET"]
     )
     app.add_api_route(
         prefix + "/api/admin/instances", ops_instances, methods=["GET"]
+    )
+    app.add_api_route(
+        prefix + "/api/admin/instances/keep-alive",
+        ops_list_keep_alive,
+        methods=["GET"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/instances/{username}/keep-alive",
+        ops_set_keep_alive,
+        methods=["PUT"],
+    )
+    app.add_api_route(
+        prefix + "/api/internal/keep-alive",
+        api_internal_keep_alive,
+        methods=["GET"],
+    )
+    app.add_api_route(
+        prefix + "/api/automation/trigger",
+        api_automation_trigger,
+        methods=["POST"],
     )
     app.add_api_route(
         prefix + "/api/admin/instances/{username}/stop",
@@ -2237,18 +2710,16 @@ for prefix in ("", SERVICE_PATH):
 
 
 def _seed_internal_roles():
-    """种子管理员、配置中心、服务接入、内置数字员工与企业标准母版库幂等初始化。"""
+    """种子管理员、配置中心、服务接入、内置数字员工与个人资料库检索表幂等初始化。"""
     from app.foundation import ConfigStore, RoleStore
 
     audit_store.ensure()
     user_status_store.ensure()
     egress_store.ensure()
-    vault_store.ensure()
     frame_store.ensure()
     catalog_store.ensure()
     catalog_store.seed_builtins()
     library_store.ensure()
-    library_store.seed_company_templates()
 
     names = [
         n.strip()
@@ -2265,6 +2736,7 @@ def _seed_internal_roles():
         role_store.seed(names)
     conf = ConfigStore(engine)
     conf.ensure()
+    keep_alive_store.ensure()
     access_store.ensure()
     service_store.ensure()
     for seed in json.loads(os.environ.get("DSH_SEED_SERVICES") or "[]"):

@@ -1,6 +1,6 @@
 {
   "name": "dsh-web-library",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "main": "host.js",
   "exports": {
@@ -16,10 +16,14 @@
     "client": {
       "platform": "web",
       "inject": [
+        "@deepseek-ai/dsh-api-remotes",
         "@deepseek-ai/dsh-api-session-controller",
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-ui-layout",
         "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-workspace",
         "@deepseek-ai/dsh-client-ui-primitives",
         "@deepseek-ai/dsh-client-ui-slots",
         "@deepseek-ai/dsh-client-ui-conversation",
@@ -29,5 +33,5 @@
     "title": "资料库",
     "kind": "plugin"
   },
-  "description": "企业资料库：我的空间、团队知识库、模板中心、OnlyOffice 在线协同编辑与富文本云文档"
+  "description": "纯个人多级层级资料库：与工作空间同源贯通、按数字员工与双兜底夹自动归整、联动现成 DSH 办公预览编辑插件"
 }

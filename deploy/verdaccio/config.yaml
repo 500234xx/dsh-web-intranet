@@ -3,13 +3,13 @@ max_body_size: 100mb
 auth:
   htpasswd:
     file: /verdaccio/storage/htpasswd
-    max_users: 1000
+    max_users: 1
 uplinks: {}
 packages:
   "**":
     access: $all
-    publish: $authenticated
-    unpublish: $authenticated
+    publish: market-bot
+    unpublish: market-bot
 security:
   api:
     legacy: true

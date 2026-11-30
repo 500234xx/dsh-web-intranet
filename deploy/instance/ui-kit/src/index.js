@@ -7,11 +7,13 @@ export {
   warmSession,
   platformFetch,
   fmtTime,
+  formatBytes,
   greetingNow,
   avatarSlot,
   useDirtyGuard,
   useDelayedLoading,
   useResizeObserver,
+  fillComposerInput,
 } from './utils.js';
 export {
   QinghengRoot,

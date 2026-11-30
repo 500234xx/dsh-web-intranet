@@ -1,7 +1,12 @@
-"""把内网 npm 源上的包列成 DSH 工具箱索引。"""
+"""把内网 npm 源上的包列成 DSH 工具箱索引，并提供工作台插件唯一事实清单读取器。"""
 
-import re
+from __future__ import annotations
+
 from datetime import datetime
+import json
+import os
+from pathlib import Path
+import re
 
 _SEMVER = re.compile(
     r"^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)"
@@ -9,6 +14,62 @@ _SEMVER = re.compile(
     r"(?:\.(?:(?:0|[1-9]\d*)|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?$"
 )
 _NAME = re.compile(r"^(?:@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*$")
+
+
+def resolve_plugins_manifest_path() -> Path:
+    """按 DSH_PLUGINS_MANIFEST -> /app/plugins-manifest.json -> deploy/plugins-manifest.json 顺序解析唯一事实清单。"""
+    env_path = (os.environ.get("DSH_PLUGINS_MANIFEST") or "").strip()
+    candidates: list[Path] = []
+    if env_path:
+        candidates.append(Path(env_path))
+    candidates.append(Path("/app/plugins-manifest.json"))
+    candidates.append(Path(__file__).resolve().parents[2] / "plugins-manifest.json")
+    for path in candidates:
+        if path.is_file():
+            return path
+    raise FileNotFoundError(
+        "未找到工作台插件唯一事实清单 plugins-manifest.json（已探测 DSH_PLUGINS_MANIFEST、/app/plugins-manifest.json 与 deploy/plugins-manifest.json）"
+    )
+
+
+def load_plugins_manifest() -> dict:
+    path = resolve_plugins_manifest_path()
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("plugins"), list):
+        raise ValueError(f"plugins-manifest.json 格式非法: {path}")
+    return data
+
+
+def load_workbench_plugins_from_manifest() -> list[dict]:
+    data = load_plugins_manifest()
+    out: list[dict] = []
+    for raw in data.get("plugins") or []:
+        if not isinstance(raw, dict):
+            continue
+        item_id = str(raw.get("id") or raw.get("npm_name") or "").strip()
+        if not item_id:
+            continue
+        out.append(
+            {
+                "item": item_id,
+                "npm_name": str(raw.get("npm_name") or item_id).strip(),
+                "title": str(raw.get("title") or raw.get("name") or item_id).strip(),
+                "description": str(raw.get("description") or "").strip(),
+                "version": str(raw.get("version") or "0.1.0").strip(),
+                "default_enabled": bool(raw.get("default_enabled", False)),
+                "source": str(raw.get("source") or "community").strip(),
+            }
+        )
+    return out
+
+
+def retired_builtin_ids() -> set[str]:
+    data = load_plugins_manifest()
+    return {
+        str(item_id).strip()
+        for item_id in (data.get("retired_builtin_ids") or [])
+        if str(item_id).strip()
+    }
 
 
 def _installable(versions: dict) -> bool:
@@ -23,11 +84,7 @@ def _installable(versions: dict) -> bool:
 
 
 def _display(document: dict, versions: dict) -> tuple:
-    """包上的 dsh.title 作为卡片标题，description 作为简介。
-
-    一并读出 `dsh.kind`（plugin/preset/skill/mcp，缺省 plugin）、
-    mcp 包的 `dsh.mcp` 连接规格、数字员工的 `dsh.preset` 规格，以及打包期注入的
-    `dsh.market` 详情展示元数据（本地化标题、组件清单、icon、preview）。"""
+    """包上的 dsh.title 作为卡片标题，description 作为简介。"""
     title = ""
     description = document.get("description") if isinstance(document.get("description"), str) else ""
     kind = "plugin"
@@ -56,14 +113,18 @@ def _display(document: dict, versions: dict) -> tuple:
         market = dsh.get("market")
         if isinstance(market, dict) and market:
             detail = market
-            # 打包期富化的本地化标题优先于裸包名
             if isinstance(market.get("title"), str) and market["title"].strip():
                 title = market["title"].strip()
-            if isinstance(market.get("description"), str) \
-                    and market["description"].strip():
+            if isinstance(market.get("description"), str) and market["description"].strip():
                 description = market["description"].strip()
-    return (title, description.strip() if isinstance(description, str) else "",
-            kind, mcp, preset, detail)
+    return (
+        title,
+        description.strip() if isinstance(description, str) else "",
+        kind,
+        mcp,
+        preset,
+        detail,
+    )
 
 
 def _timestamp(value) -> int:
@@ -71,21 +132,22 @@ def _timestamp(value) -> int:
         return int(value)
     if not isinstance(value, str) or not value:
         return 0
-    text = value.replace("Z", "+00:00")
+    text_val = value.replace("Z", "+00:00")
     try:
-        return int(datetime.fromisoformat(text).timestamp())
+        return int(datetime.fromisoformat(text_val).timestamp())
     except ValueError:
         return 0
 
 
 def build_market_index(documents: list, registry: str) -> dict:
-    """一份 Verdaccio 包文档列表，变成 format 1 索引。没有版本的包不出现。"""
+    """一份 Verdaccio 包文档列表，变成 format 1 索引；已列入 retired_builtin_ids 的包一律剔除。"""
+    retired = retired_builtin_ids()
     plugins = []
     for document in documents or []:
         if not isinstance(document, dict):
             continue
         name = document.get("name")
-        if not isinstance(name, str) or not _NAME.match(name):
+        if not isinstance(name, str) or not _NAME.match(name) or name in retired:
             continue
         versions = document.get("versions") or {}
         times = document.get("time") or {}

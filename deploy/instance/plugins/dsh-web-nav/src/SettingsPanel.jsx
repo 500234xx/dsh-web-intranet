@@ -28,7 +28,6 @@ export function createSettingsShellStore() {
 
 function fallbackNavIcon(id) {
   if (id === 'account') return <Icon name="user" size={16} />;
-  if (id === 'vault') return <Icon name="lock" size={16} />;
   return <Icon name="sliders" size={16} />;
 }
 

@@ -337,6 +337,15 @@ export function fmtTime(val, { dateOnly = false } = {}) {
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
+export function formatBytes(bytes, { emptyOnZero = false } = {}) {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n <= 0) return emptyOnZero ? '' : '0 B';
+  if (n < 1024) return `${Math.round(n)} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
 export function greetingNow() {
   const h = Number(
     new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', hour: '2-digit', hour12: false }).format(new Date()),
@@ -392,4 +401,50 @@ export function useResizeObserver(ref, onResize) {
     ro.observe(el);
     return () => ro.disconnect();
   }, [ref]);
+}
+
+export function fillComposerInput(promptText, { onlyIfEmpty = false } = {}) {
+  if (typeof document === 'undefined' || !promptText) return false;
+  const ce =
+    document.querySelector('[data-composer-seat] [contenteditable="true"]') ||
+    document.querySelector('[data-composer-input="true"]') ||
+    document.querySelector('[contenteditable="true"][role="textbox"]') ||
+    document.querySelector('[contenteditable="true"]');
+  if (ce) {
+    if (onlyIfEmpty && String(ce.textContent || '').trim().length > 0) return false;
+    ce.focus();
+    try {
+      const sel = window.getSelection && window.getSelection();
+      if (sel && document.createRange) {
+        const range = document.createRange();
+        range.selectNodeContents(ce);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+      const ok =
+        typeof document.execCommand === 'function' &&
+        document.execCommand('insertText', false, promptText);
+      if (!ok) {
+        ce.textContent = promptText;
+        ce.dispatchEvent(
+          typeof InputEvent === 'function'
+            ? new InputEvent('input', { bubbles: true, inputType: 'insertText', data: promptText })
+            : new Event('input', { bubbles: true }),
+        );
+      }
+    } catch {
+      ce.textContent = promptText;
+      ce.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    return true;
+  }
+  const ta = document.querySelector('textarea');
+  if (!ta) return false;
+  if (onlyIfEmpty && String(ta.value || '').trim().length > 0) return false;
+  const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+  if (setter) setter.call(ta, promptText);
+  else ta.value = promptText;
+  ta.dispatchEvent(new Event('input', { bubbles: true }));
+  ta.focus();
+  return true;
 }

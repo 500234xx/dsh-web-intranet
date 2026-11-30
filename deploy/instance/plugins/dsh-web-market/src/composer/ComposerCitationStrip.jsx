@@ -12,7 +12,7 @@ import {
 function cleanConnectorTitle(m) {
   if (!m) return '扩展工具';
   if (m.id === 'browser') return '网页操作';
-  if (m.id === 'platform') return '资料库检索与模板';
+  if (m.id === 'platform') return '个人资料库检索';
   return String(m.title || m.id).trim();
 }
 
@@ -90,12 +90,7 @@ export function ComposerCitationStrip({ sessionId }) {
     });
   };
 
-  const labelText =
-    equip.citations.length > 0
-      ? equip.citations.some((c) => c.fromTemplate) && equip.citations.length === 1
-        ? '当前起草模板：'
-        : '当前引用：'
-      : '当前已启用：';
+  const labelText = equip.citations.length > 0 ? '当前引用：' : '当前已启用：';
 
   return (
     <div
@@ -113,8 +108,8 @@ export function ComposerCitationStrip({ sessionId }) {
         {equip.citations.map((c) => (
           <Tag
             key={`cite-${c.id}`}
-            icon={c.fromTemplate ? 'fileText' : 'book'}
-            className={c.fromTemplate ? 'q-cite-chip q-cite-chip--tpl' : 'q-cite-chip'}
+            icon="book"
+            className="q-cite-chip"
             onRemove={() => removeCitation(c.id)}
           >
             {c.title}

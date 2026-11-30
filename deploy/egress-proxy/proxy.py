@@ -32,6 +32,7 @@ STATIC_ASSET_SUFFIXES = (
     "byteimg.com",
     "pstatp.com",
 )
+DEFAULT_BLOCKED_EGRESS_HOSTS = ("api.weixin.qq.com",)
 
 _policy_cache = {
     "fetched_at": 0.0,
@@ -117,18 +118,19 @@ async def _report_blocked_async(writer: asyncio.StreamWriter, target_dest: str, 
         pass
 
 
-def _init_public_hosts() -> set[str]:
-    hosts: set[str] = set()
+def _init_public_hosts() -> set[tuple[str, int]]:
+    endpoints: set[tuple[str, int]] = set()
     for env_key in ("DSH_PUBLIC_ORIGIN", "DSH_ISC_PUBLIC_BASE", "DSH_ISC_BASE"):
         val = (os.environ.get(env_key) or "").strip()
         if val:
             try:
-                h = urllib.parse.urlparse(val).hostname
-                if h:
-                    hosts.add(h.lower())
+                parsed = urllib.parse.urlparse(val)
+                if parsed.hostname and parsed.scheme in ("http", "https"):
+                    p = parsed.port or (443 if parsed.scheme == "https" else 80)
+                    endpoints.add((parsed.hostname.lower().strip("[]"), int(p)))
             except Exception:
                 pass
-    return hosts
+    return endpoints
 
 
 _policy_cache["public_hosts"] = _init_public_hosts()
@@ -252,7 +254,7 @@ async def check_destination(host: str, port: int) -> tuple[bool, str, list[str]]
             return False, f"目标地址 {host}:{port} 命中平台禁止访问黑名单 ({r.get('target')})", []
 
     explicitly_allowed = any(_rule_matches(host, port, ips, r) for r in allow_rules)
-    if host in _policy_cache["public_hosts"]:
+    if (host, int(port)) in _policy_cache["public_hosts"]:
         explicitly_allowed = True
 
     # 3. 私有内网网段（10/172.16/192.168）无论何种模式均须显式白名单放行，防止探测内部容器
@@ -260,6 +262,13 @@ async def check_destination(host: str, port: int) -> tuple[bool, str, list[str]]
         return (
             False,
             f"内网地址 {host}:{port} 未在「联网访问控制」白名单中显式授权",
+            [],
+        )
+
+    if not explicitly_allowed and any(_domain_matches(host, bh) for bh in DEFAULT_BLOCKED_EGRESS_HOSTS):
+        return (
+            False,
+            f"目标地址 {host}:{port} 命中平台默认禁止外发名单，如需开通请由管理员显式添加允许规则",
             [],
         )
 

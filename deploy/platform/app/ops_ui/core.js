@@ -1,7 +1,6 @@
 import { renderOverview } from './panels/overview.js';
 import { renderUsers } from './panels/users.js';
 import { renderCatalog } from './panels/catalog.js';
-import { renderKnowledge } from './panels/knowledge.js';
 import { renderGovernance } from './panels/governance.js';
 
 export const BASE = location.pathname.startsWith('/services/platform') ? '/services/platform' : '';
@@ -189,6 +188,8 @@ const ACTION_MAP = {
   instance_stop: '停止个人工作台',
   instance_spawn: '唤醒个人工作台',
   instance_restart: '重启个人工作台',
+  instance_keep_alive_update: '变更实例常驻保活',
+  automation_trigger: '触发外部自动唤醒',
   ops_recycle: '回收闲置实例',
   runtime_quota: '调整实例资源配额',
   preset_select: '切换数字员工',
@@ -230,12 +231,6 @@ const ACTION_MAP = {
   egress_rule_delete: '移除联网访问规则',
   egress_test: '执行网址连通测试',
   egress_blocked: '拦截受限网络访问',
-  vault_update: '更新托管登录凭据',
-  vault_save: '保存托管登录凭据',
-  vault_delete: '清除托管登录凭据',
-  vault_clear: '清除托管登录凭据',
-  vault_autofill: '自动代填登录凭据',
-  vault_autofill_denied: '拦截异常凭据代填',
   plugin_publish: '发布或编辑官方能力',
   plugin_unpublish: '下架目录能力',
   pypi_upload: '上传 Python 离线依赖包',
@@ -261,48 +256,28 @@ const ACTION_MAP = {
   publish_request_reject: '退回能力上架申请',
   workshop_ban: '巡检封禁自建能力',
   workshop_unban: '解除自建能力封禁',
-  library_write: '新建或保存资料库文档',
-  library_create: '新建资料库文档',
-  library_doc_create: '新建资料库文档',
-  library_update: '更新资料库文档',
-  library_doc_update: '保存资料库文档',
-  library_delete: '删除资料库文档',
-  library_doc_delete: '删除资料库文档',
-  library_doc_copy: '复制标准模板副本',
-  library_doc_rollback: '回滚文档历史版本',
-  library_comment_create: '发表文档批注评论',
-  library_space_create: '创建团队知识库',
-  library_member_change: '变更资料库协作者',
-  library_space_member: '变更资料库协作者',
-  library_search: '检索资料库内容',
-  library_read: '读取资料库文档',
-  library_list_templates: '读取公共标准模板',
-  library_ai_polish: '调用文档智能润色',
-  onlyoffice_open: '打开在线协同编辑',
-  onlyoffice_save: '保存协同编辑文档',
-  onlyoffice_callback: '同步协同文档存档',
+  library_sync: '同步个人资料库索引',
+  library_search: '检索个人资料库',
+  library_read: '读取个人资料库文档',
   workspace_sync: '自动归集对话成果',
   model_tier: '切换主用推理模型',
   model_backup: '配置或热切热备模型',
   model_pool_add: '新增候选推理模型',
   model_pool_remove: '移除候选推理模型',
-  toolkit_call: '调用办公精算工具',
-  enterprise_utils_call: '调用文档诊断工具',
 };
 
 export function actionLabel(code) {
   const key = String(code || '').trim();
   if (!key) return '系统记录';
   if (ACTION_MAP[key]) return ACTION_MAP[key];
-  if (key.startsWith('library_') || key.startsWith('onlyoffice_')) return '资料库与协同编辑';
+  if (key.startsWith('library_')) return '个人资料库操作';
   if (key.startsWith('egress_')) return '联网访问策略变更';
-  if (key.startsWith('vault_')) return '托管凭据安全事件';
-  if (key.startsWith('browser_')) return '网页自动操作';
+  if (key.startsWith('browser_')) return '网页操作';
   if (key.startsWith('pypi_') || key.startsWith('npm_') || key.startsWith('artifact_') || key.startsWith('mirror_')) return '内网软件源治理';
   if (key.startsWith('catalog_') || key.startsWith('plugin_') || key.startsWith('publish_')) return '能力目录与上架治理';
   if (key.startsWith('workshop_') || key.startsWith('toolbox_') || key.startsWith('mcp_')) return '工具箱与工坊操作';
   if (key.startsWith('model_')) return '大模型网关治理';
-  if (key.startsWith('instance_') || key.startsWith('ops_')) return '工作台实例调度';
+  if (key.startsWith('instance_') || key.startsWith('ops_') || key === 'automation_trigger') return '工作台实例调度';
   if (key.startsWith('role_')) return '角色与权限变更';
   if (key.startsWith('isc_')) return '组织名录同步';
   if (/[\u4e00-\u9fa5]/.test(key)) return key;
@@ -364,21 +339,8 @@ const TOOL_NAME_MAP = {
   web_search: '网页检索',
   run_code: '编排脚本执行',
   whoami: '身份核验',
-  library_search_chunks: '资料库检索',
-  library_read_document: '资料库文档读取',
-  library_list_templates: '标准模板读取',
-  workday_schedule_calc: '工作日排期推算',
-  gongwen_compliance_check: '公文规范核查',
-  table_stats_digest: '表格统计摘要',
-  text_diff_matrix: '文本差异比对',
-  rmb_amount_upper: '大写金额核验',
-  privacy_desensitize: '敏感信息脱敏',
-  markdown_outline_audit: '章节大纲诊断',
-  cron_schedule_preview: '周期计划推算',
-  json_csv_convert: '数据格式转换',
-  work_item_code_gen: '事项编码生成',
-  query_meeting_rooms: '会议室空闲查询',
-  query_duty_schedule: '值班排班查询',
+  library_search_chunks: '个人资料库检索',
+  library_read_document: '个人资料库读取',
 };
 
 export function toolNameLabel(rawTool) {
@@ -388,10 +350,7 @@ export function toolNameLabel(rawTool) {
   const stripped = raw.replace(/^mcp__[^_]+__/, '');
   if (TOOL_NAME_MAP[stripped]) return TOOL_NAME_MAP[stripped];
   if (/^mcp__browser__|browser_/i.test(raw)) return '网页操作';
-  if (/^mcp__platform__library_|^library_/i.test(raw)) return '资料库工具';
-  if (/^mcp__mcp-office-toolkit__/i.test(raw)) return '办公精算工具';
-  if (/^mcp__mcp-enterprise-utils__/i.test(raw)) return '文档诊断工具';
-  if (/^mcp__sup|^sup_/i.test(raw)) return '督办业务工具';
+  if (/^mcp__platform__library_|^library_/i.test(raw)) return '个人资料库工具';
   if (/^mcp__/i.test(raw)) return '扩展连接器工具';
   if (/^(?:bash|sh|zsh|cmd|shell)/i.test(stripped)) return '命令执行';
   if (/write|edit|patch/i.test(stripped)) return '文件写入';
@@ -401,19 +360,55 @@ export function toolNameLabel(rawTool) {
   return '工作台工具';
 }
 
+export function formatUserDept(u, fallback = '未分配部门') {
+  const comp = String((u && u.company_name) || '').trim();
+  const rawDept = String((u && u.dept) || '').trim();
+  const segs = rawDept
+    .split('/')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .filter((s, idx, arr) => idx === 0 || s !== arr[idx - 1]);
+  const deptClean = segs.join(' / ');
+  if (comp && deptClean) {
+    if (deptClean === comp || deptClean.startsWith(`${comp} / `) || deptClean.startsWith(comp)) {
+      return deptClean;
+    }
+    return `${comp} · ${deptClean}`;
+  }
+  return deptClean || comp || fallback;
+}
+
+export function formatUserPost(u) {
+  const pos = String((u && u.position) || '').trim();
+  const dt = String((u && u.duty) || '').trim();
+  if (pos && dt) {
+    if (pos === dt || pos.endsWith(dt) || pos.includes(dt)) return pos;
+    if (dt.includes(pos)) return dt;
+    return `${pos} / ${dt}`;
+  }
+  return pos || dt || '';
+}
+
+export function auditActorLabel(actor, userNameMap) {
+  const key = String(actor || '').trim();
+  if (!key || key === 'system') return '系统';
+  if (key === 'automation') return '外部自动化调度';
+  if (userNameMap && typeof userNameMap.get === 'function' && userNameMap.has(key)) {
+    return userNameMap.get(key);
+  }
+  return key;
+}
+
 export function auditTargetLabel(ev) {
   const t = String((ev && ev.target) || '').trim();
   const act = String((ev && ev.action) || '').trim();
   const det = (ev && ev.detail) || {};
   if (!t) return det.summary || det.url || '';
-  if (t === 'isc_sso') return '统一认证（ISC_SSO）';
-  if (t === 'business_system') return det.system_name || '具体业务系统';
-  if (t.startsWith('system:')) {
-    const rest = t.slice(7);
-    return det.system_name ? `${det.system_name} (${rest})` : rest;
-  }
+  if (t.startsWith('personal:')) return `个人资料库 (${t.slice(9)})`;
   if (t === 'self-restart') return '员工自助重启工作台';
   if (t === 'instances') return '工作台实例池';
+  if (t === 'instance') return '个人工作台实例';
+  if (t === 'account') return '登录账号';
   if (act === 'access_policy_update') {
     if (t === 'scoped') return '按授权范围准入';
     if (t === 'all') return '全员开放准入';
@@ -425,7 +420,7 @@ export function auditTargetLabel(ev) {
   if (/^mcp__|^browser_|^controlled_playwright$/i.test(t)) {
     return det.summary || det.url || toolNameLabel(t);
   }
-  const slashMcp = t.match(/^(?:platform|mcp-office-toolkit|mcp-enterprise-utils|mcp-demo)\/([a-z0-9_]+)$/i);
+  const slashMcp = t.match(/^(?:platform|mcp-demo)\/([a-z0-9_]+)$/i);
   if (slashMcp) {
     return toolNameLabel(slashMcp[1]);
   }
@@ -435,13 +430,15 @@ export function auditTargetLabel(ev) {
 export const ACTION_FILTER_OPTIONS = [
   { value: '', label: '全部事件类型' },
   { value: 'access_policy_update', label: '更新平台准入范围' },
+  { value: 'instance_keep_alive_update', label: '变更实例常驻保活' },
+  { value: 'automation_trigger', label: '触发外部自动唤醒' },
   { value: 'egress_blocked', label: '拦截受限网络访问' },
   { value: 'account_update', label: '变更成员账号状态' },
   { value: 'user_input', label: '发起对话提问' },
   { value: 'command', label: '执行工作区命令' },
   { value: 'browser_url', label: '访问目标网页' },
-  { value: 'library_search', label: '检索资料库内容' },
-  { value: 'library_write', label: '新建或保存资料库文档' },
+  { value: 'library_sync', label: '同步个人资料库索引' },
+  { value: 'library_search', label: '检索个人资料库' },
   { value: 'plugin_publish', label: '发布或编辑官方能力' },
   { value: 'pypi_upload', label: '上传 Python 离线依赖包' },
   { value: 'npm_upload', label: '上传 Node 前端依赖包' },
@@ -450,7 +447,6 @@ export const ACTION_FILTER_OPTIONS = [
   { value: 'publish_request_approve', label: '批准能力上架申请' },
   { value: 'workshop_ban', label: '巡检封禁自建能力' },
   { value: 'egress_whitelist_add', label: '新增联网访问规则' },
-  { value: 'vault_autofill', label: '自动代填登录凭据' },
   { value: 'model_tier', label: '切换主用推理模型' },
   { value: 'instance_start', label: '启动个人工作台' },
   { value: 'instance_stop', label: '停止个人工作台' },
@@ -758,7 +754,6 @@ const PANELS = {
   overview: { title: '运营概览', render: renderOverview },
   users: { title: '组织与成员', render: renderUsers },
   catalog: { title: '应用与能力中心', render: renderCatalog },
-  knowledge: { title: '知识与模板治理', render: renderKnowledge },
   governance: { title: '模型、联网与审计', render: renderGovernance },
 };
 

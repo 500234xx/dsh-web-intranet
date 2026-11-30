@@ -1,12 +1,13 @@
-// 受控无头 Playwright 门面与安全审计网关（browser-gate.mjs）：
-// 1. 按需拉起无头 Chromium（CDP 9222 -> 9223）与 Playwright MCP（8931 -> 8932），
-//    闲置满 DSH_BROWSER_IDLE_MS（默认 120000ms = 2 分钟）自动关闭无头浏览器释放内存；
+// 受控浏览器门面与安全审计网关（browser-gate.mjs）：
+// 1. 按需拉起持久会话 Chromium（本机回环 CDP 127.0.0.1:9222 -> 9223，持久目录 /home/dsh/.dsh/browser-profile）
+//    与 Playwright MCP（127.0.0.1:8931 -> 8932），闲置满 DSH_BROWSER_IDLE_MS（默认 120000ms）自动回收浏览器进程；
 // 2. 防级联超时：单次上游调用超时收敛至 22s，若 Chromium/MCP 端口仍存活绝不强杀重启、绝不重放超时动作；
-// 3. 出站白名单与防反控平台后台双保险：硬阻断访问/代填 /services/platform/ops、/api/admin/*、/hub/admin；
-// 4. 双层凭据保险箱同步前置代填：导航命中官方 ISC_SSO 或员工已登记具体业务系统登录页且存在未禁用密码框时，
-//    在向模型返回响应前于 CDP 内核完成脱敏填表提交、抓拍掩码态「自动登录已代填」关键帧，并返回登录后的业务页面快照；
+// 3. 出站白名单与防反控平台后台双保险：硬性阻断访问 /services/platform/ops、/api/admin/*、/hub/admin，
+//    并在登录页或含密码框页面硬性阻断 browser_evaluate / browser_run_code 脚本求值；
+// 4. 平台零口令存储 + 登录页自动识别暂停（waiting_user_login）：命中可见密码框或登录网关 URL 时自动暂停，
+//    经本机 127.0.0.1:8931 /api/dsh-web-browser/* 提供 CDP 实时画面与键鼠透传（严守零按键日志死命令！）；
 // 5. 交互前精准红框与全中文步骤标题：缓存快照 [ref=...] [box=x,y,w,h]（返回模型前剥离冗余坐标），
-//    交互动作执行前绘制精准红框（过滤全屏容器伪框与短时重复静态快照），落盘 /tmp/dsh-browser/steps.json 并上报审计。
+//    落盘 /tmp/dsh-browser/steps.json 并上报平台静态合规审计。
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -14,22 +15,29 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 
 const PLATFORM_URL = (process.env.DSH_PLATFORM_URL || "http://platform:8000").replace(/\/$/, "");
-const API_TOKEN = (process.env.JUPYTERHUB_API_TOKEN || "").trim();
-delete process.env.JUPYTERHUB_API_TOKEN;
-
-const VAULT_KEY_FILE = "/tmp/.dsh-vault-gate.key";
-const VAULT_GATE_KEY = (() => {
-  let k = (process.env.DSH_VAULT_GATE_KEY || "").trim();
-  delete process.env.DSH_VAULT_GATE_KEY;
-  try {
-    if (fs.existsSync(VAULT_KEY_FILE)) {
-      const fromFile = fs.readFileSync(VAULT_KEY_FILE, "utf8").trim();
-      if (fromFile) k = fromFile;
-      fs.unlinkSync(VAULT_KEY_FILE);
-    }
-  } catch {}
-  return k;
+const API_TOKEN = (() => {
+  const tokFile = (process.env.DSH_BROWSER_HUB_TOKEN_FILE || "").trim();
+  if (tokFile) {
+    try {
+      if (fs.existsSync(tokFile)) {
+        const val = fs.readFileSync(tokFile, "utf8").trim();
+        try {
+          fs.unlinkSync(tokFile);
+        } catch {}
+        delete process.env.DSH_BROWSER_HUB_TOKEN_FILE;
+        delete process.env.JUPYTERHUB_API_TOKEN;
+        if (val) return val;
+      }
+    } catch {}
+  }
+  const envTok = (process.env.JUPYTERHUB_API_TOKEN || "").trim();
+  delete process.env.JUPYTERHUB_API_TOKEN;
+  return envTok;
 })();
+if (!String(process.env.NO_PROXY || "").includes("127.0.0.1")) {
+  process.env.NO_PROXY = process.env.NO_PROXY ? `${process.env.NO_PROXY},127.0.0.1,localhost` : "127.0.0.1,localhost";
+  process.env.no_proxy = process.env.NO_PROXY;
+}
 
 const MCP_LISTEN_PORT = Number(process.env.DSH_BROWSER_MCP_LISTEN_PORT || 8931);
 const MCP_UPSTREAM_PORT = Number(process.env.DSH_BROWSER_MCP_UPSTREAM_PORT || 8932);
@@ -41,7 +49,7 @@ const UPSTREAM_CALL_TIMEOUT_MS = Number(process.env.DSH_BROWSER_UPSTREAM_TIMEOUT
 const RAW_IDLE = process.env.DSH_BROWSER_IDLE_MS;
 const IDLE_STOP_MS = RAW_IDLE !== undefined && RAW_IDLE.trim() !== ""
   ? Number(RAW_IDLE)
-  : 120_000; // 默认 2 分钟自动回收
+  : 120_000;
 
 const STATE_DIR = process.env.DSH_BROWSER_STATE_DIR || "/tmp/dsh-browser";
 const FRAMES_DIR = path.join(STATE_DIR, "frames");
@@ -60,25 +68,44 @@ function loadSteps() {
   return [];
 }
 
+function loadStepsForSession(sid = "") {
+  const all = loadSteps();
+  const cleanSid = String(sid || "").trim();
+  if (!cleanSid) return all;
+  const matched = all.filter((s) => s && s.session_id === cleanSid);
+  return matched.length > 0 ? matched : all.filter((s) => s && !s.session_id);
+}
+
 let booting = null;
 let activeCdp = 0;
 let activeMcpCalls = 0;
 let lastUse = Date.now();
 let stepCounter = loadSteps().reduce((mx, s) => Math.max(mx, Number(s?.step) || 0), 0);
 let whitelistCache = { fetchedAt: 0, mode: "open", rules: [] };
-let protectedOriginsCache = {
-  fetchedAt: 0,
-  iscConfigured: false,
-  iscOrigins: new Set(),
-  systemOrigins: new Set(),
-  allOrigins: new Set(),
-};
 let toolCallQueue = Promise.resolve();
+let interactEventQueue = Promise.resolve();
 
 // 缓存最新一次页面快照中的 [ref=<id>] -> { x, y, w, h, hasBox, label, role }
 const latestRefBoxes = new Map();
 let latestPageMeta = { url: "", title: "" };
 let lastCapturedFrameMeta = { url: "", at: 0, actionType: "" };
+
+const DEFAULT_VIEWPORT = Object.freeze({ width: 1280, height: 800 });
+
+// 登录页暂停人工接管状态机（内存态，绝不落盘任何用户输入内容）
+let loginPause = {
+  active: false,
+  url: "",
+  title: "",
+  since: "",
+  viewport: { ...DEFAULT_VIEWPORT },
+};
+
+// 记录已人工点击「我已登录，继续任务」放行的站点路径，防止网关门户 URL 反复误停
+const manuallyResumedMap = new Map();
+
+// 登录暂停期复用的本机 CDP WebSocket 会话（降低 250ms 实时帧与键鼠转发延迟）
+let activeInteractCdp = null;
 
 const PRE_INTERACT_TOOLS = new Set([
   "browser_click",
@@ -89,9 +116,16 @@ const PRE_INTERACT_TOOLS = new Set([
   "browser_press_key",
 ]);
 
+const LOGIN_GATEWAY_RE = /(^|[\/._-])(login|signin|sso|oauth2?|authorize|cas)([\/._?-]|$)/i;
+
+export const LOGIN_PAUSE_MESSAGE =
+  "检测到目标页面需要登录认证，已自动暂停网页操作。请提示用户在右侧『网页操作』面板中亲手输入账号密码或扫码完成登录，然后点击『我已登录，继续任务』按钮。";
+
 const TIMEOUT_ERROR_MESSAGE =
   "网页操作响应超时（目标页面加载缓慢或存在验证弹窗阻挡），浏览器连接正常，请直接读取当前页面状态或如实告知用户，切勿重复重试同一超时动作。";
 const ADMIN_BLOCK_MESSAGE = "安全策略限制：网页自动操作禁止访问平台管理后台";
+const LOGIN_EVAL_BLOCK_MESSAGE =
+  "受控浏览器安全策略拦截：禁止在登录认证页面或针对密码输入框执行脚本读取，请提示用户在右侧『网页操作』面板中手动完成登录。";
 
 function portOpen(port) {
   return new Promise((resolve) => {
@@ -105,6 +139,85 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let cachedInitRpc = null;
 const clientToUpstreamSession = new Map();
+
+function closeInteractiveCdp() {
+  if (!activeInteractCdp) return;
+  const cur = activeInteractCdp;
+  activeInteractCdp = null;
+  try {
+    cur.ws.close();
+  } catch {}
+}
+
+function resetLoginPause() {
+  closeInteractiveCdp();
+  loginPause = {
+    active: false,
+    url: "",
+    title: "",
+    since: "",
+    viewport: { ...DEFAULT_VIEWPORT },
+  };
+}
+
+export function isLoginGatewayUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") return false;
+  let u;
+  try {
+    u = new URL(rawUrl.trim());
+  } catch {
+    return false;
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+  const pathAndHash = `${u.pathname || ""}${u.hash || ""}`;
+  if (LOGIN_GATEWAY_RE.test(pathAndHash)) return true;
+  if ((u.pathname === "/" || !u.pathname) && LOGIN_GATEWAY_RE.test(u.hostname || "")) {
+    return true;
+  }
+  return false;
+}
+
+function normalizeApprovalKey(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || "").trim());
+    if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+    const cleanPath = (u.pathname || "/").replace(/\/+$/, "") || "/";
+    return `${u.protocol}//${u.host}${cleanPath}`.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+function shouldPauseForLogin(rawUrl, hasVisiblePw) {
+  const s = String(rawUrl || "").trim();
+  if (!s || s === "about:blank" || s.startsWith("chrome")) return false;
+  if (isPlatformAdminUrl(s)) return false;
+
+  const key = normalizeApprovalKey(s);
+  const approved = key ? manuallyResumedMap.get(key) : null;
+
+  if (hasVisiblePw) {
+    if (approved && approved.hadPw && Date.now() - approved.at < 300_000) {
+      return false;
+    }
+    return true;
+  }
+
+  if (isLoginGatewayUrl(s)) {
+    return !approved;
+  }
+
+  return false;
+}
+
+function recordManualLoginApproval(rawUrl, hadPw = false) {
+  const key = normalizeApprovalKey(rawUrl);
+  if (!key) return;
+  manuallyResumedMap.set(key, {
+    hadPw: Boolean(hadPw),
+    at: Date.now(),
+  });
+}
 
 async function ensureBoot(unit, markers) {
   const deadline = Date.now() + DEADLINE_MS;
@@ -128,6 +241,7 @@ async function ensureBoot(unit, markers) {
 }
 
 async function restartBrowserStack(unit = "all") {
+  closeInteractiveCdp();
   clientToUpstreamSession.clear();
   await new Promise((resolve) => {
     const killer = spawn(
@@ -495,7 +609,7 @@ function processUpstreamPayload(headers, bodyBuf, overrideRpcId = undefined) {
 }
 
 function serviceHosts() {
-  const hosts = new Set(["platform", "hub", "verdaccio", "model-gateway", "127.0.0.1", "localhost"]);
+  const hosts = new Set(["platform", "hub", "verdaccio", "pypi", "model-gateway", "127.0.0.1", "localhost"]);
   if ((process.env.DSH_IDP || "").toLowerCase() === "isc") hosts.add("mock-isc");
   for (const k of ["DSH_ISC_BASE", "DSH_ISC_PUBLIC_BASE"]) {
     try {
@@ -537,18 +651,40 @@ function domainMatches(host, pattern) {
   return Boolean(p) && (h === p || h.endsWith("." + p));
 }
 
-function platformSelfHosts() {
-  const hosts = new Set(["platform", "hub", "127.0.0.1", "localhost"]);
+export function isPlatformSelfUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") return false;
+  let u;
+  try {
+    u = new URL(rawUrl.trim());
+  } catch {
+    return false;
+  }
+  const hostname = u.hostname.toLowerCase();
+  const hostWithPort = u.host.toLowerCase();
+  if (hostname === "platform" || hostname === "hub") return true;
+
+  let decodedPath = u.pathname || "";
+  try { decodedPath = decodeURIComponent(decodedPath); } catch {}
+  if (/(?:^|\/)(?:services\/platform|hub)(?:\/|$|\?|#)/i.test(decodedPath)) {
+    return true;
+  }
+
   for (const k of ["DSH_PUBLIC_ORIGIN", "DSH_PLATFORM_URL"]) {
     try {
       const v = (process.env[k] || "").trim();
-      if (v) hosts.add(new URL(v).hostname.toLowerCase());
+      if (!v) continue;
+      const cfg = new URL(v);
+      if (cfg.port) {
+        if (hostWithPort === cfg.host.toLowerCase()) return true;
+      } else if (hostname === cfg.hostname.toLowerCase()) {
+        return true;
+      }
     } catch {}
   }
-  return hosts;
+  return false;
 }
 
-function isPlatformAdminUrl(rawUrl) {
+export function isPlatformAdminUrl(rawUrl) {
   if (!rawUrl || typeof rawUrl !== "string") return false;
   let u;
   try {
@@ -557,6 +693,10 @@ function isPlatformAdminUrl(rawUrl) {
     return false;
   }
   const host = u.hostname.toLowerCase();
+  if (host === "platform" || host === "hub") {
+    return true;
+  }
+
   let decodedPath = u.pathname || "";
   let decodedSearch = u.search || "";
   let decodedHash = u.hash || "";
@@ -568,14 +708,16 @@ function isPlatformAdminUrl(rawUrl) {
   const combined = `${lowerPath}?${decodedSearch.toLowerCase()}#${decodedHash.toLowerCase()}`;
 
   if (
-    /(?:^|\/)services\/platform\/ops(?:\/|$|\?|#)/i.test(combined) ||
+    /(?:^|\/)services\/platform(?:\/|$|\?|#)/i.test(combined) ||
     /(?:^|\/)api\/admin(?:\/|$|\?|#)/i.test(combined) ||
-    /(?:^|\/)hub\/admin(?:\/|$|\?|#)/i.test(combined)
+    /(?:^|\/)api\/internal(?:\/|$|\?|#)/i.test(combined) ||
+    /(?:^|\/)hub\/admin/i.test(combined) ||
+    /(?:^|\/)hub\/api/i.test(combined)
   ) {
     return true;
   }
 
-  if (platformSelfHosts().has(host)) {
+  if (isPlatformSelfUrl(rawUrl)) {
     if (/(?:^|\/)ops(?:\/|$|\?|#)/i.test(lowerPath)) {
       return true;
     }
@@ -583,9 +725,10 @@ function isPlatformAdminUrl(rawUrl) {
       let dec = String(paramVal || "");
       try { dec = decodeURIComponent(dec); } catch {}
       if (
-        /(?:^|\/)services\/platform\/ops(?:\/|$|\?|#)/i.test(dec) ||
+        /(?:^|\/)services\/platform(?:\/|$|\?|#)/i.test(dec) ||
         /(?:^|\/)api\/admin(?:\/|$|\?|#)/i.test(dec) ||
-        /(?:^|\/)hub\/admin(?:\/|$|\?|#)/i.test(dec) ||
+        /(?:^|\/)hub\/admin/i.test(dec) ||
+        /(?:^|\/)hub\/api/i.test(dec) ||
         /^\/ops(?:\/|$|\?)/i.test(dec.trim())
       ) {
         return true;
@@ -600,9 +743,10 @@ function isPlatformAdminUrl(rawUrl) {
       return true;
     }
     if (
-      /(?:^|\/)services\/platform\/ops(?:\/|$|\?|#)/i.test(dec) ||
+      /(?:^|\/)services\/platform(?:\/|$|\?|#)/i.test(dec) ||
       /(?:^|\/)api\/admin(?:\/|$|\?|#)/i.test(dec) ||
-      /(?:^|\/)hub\/admin(?:\/|$|\?|#)/i.test(dec)
+      /(?:^|\/)hub\/admin/i.test(dec) ||
+      /(?:^|\/)hub\/api/i.test(dec)
     ) {
       return true;
     }
@@ -610,22 +754,23 @@ function isPlatformAdminUrl(rawUrl) {
   return false;
 }
 
-function isPlatformSelfUrl(rawUrl) {
+function isOfficialIscUrl(rawUrl) {
   try {
-    const u = new URL(String(rawUrl || "").trim());
-    return platformSelfHosts().has(u.hostname.toLowerCase());
+    const u = new URL(rawUrl);
+    if (!u.pathname.startsWith("/isc_sso/")) return false;
+    const curOrigin = `${u.protocol}//${u.host}`.toLowerCase();
+    for (const k of ["DSH_ISC_BASE", "DSH_ISC_PUBLIC_BASE"]) {
+      try {
+        const val = (process.env[k] || "").trim();
+        if (val) {
+          const parsed = new URL(val);
+          if (`${parsed.protocol}//${parsed.host}`.toLowerCase() === curOrigin) return true;
+        }
+      } catch {}
+    }
+    return false;
   } catch {
     return false;
-  }
-}
-
-function originOfUrl(rawUrl) {
-  try {
-    const u = new URL(String(rawUrl || "").trim());
-    if (u.protocol !== "http:" && u.protocol !== "https:") return "";
-    return `${u.protocol}//${u.host}`.toLowerCase();
-  } catch {
-    return "";
   }
 }
 
@@ -701,90 +846,35 @@ async function checkUrlAllowed(rawUrl) {
   };
 }
 
-function officialIscOrigins() {
-  const origins = new Set();
-  for (const k of ["DSH_ISC_BASE", "DSH_ISC_PUBLIC_BASE"]) {
-    try {
-      const val = (process.env[k] || "").trim();
-      if (val) {
-        const parsed = new URL(val);
-        origins.add(`${parsed.protocol}//${parsed.host}`.toLowerCase());
-      }
-    } catch {}
-  }
-  return Array.from(origins);
+function selectActivePageTarget(list) {
+  const pages = Array.isArray(list)
+    ? list.filter((item) => item && item.type === "page" && item.webSocketDebuggerUrl)
+    : [];
+  if (!pages.length) return null;
+  const nonBlank = pages.find((p) => p.url && p.url !== "about:blank");
+  return nonBlank || pages[0];
 }
 
-function isOfficialIscUrl(rawUrl, extraIscOrigins = null) {
-  try {
-    const u = new URL(rawUrl);
-    if (!u.pathname.startsWith("/isc_sso/")) return false;
-    const curOrigin = `${u.protocol}//${u.host}`.toLowerCase();
-    if (officialIscOrigins().includes(curOrigin)) return true;
-    if (extraIscOrigins && extraIscOrigins.has(curOrigin)) return true;
-    return false;
-  } catch {
-    return false;
-  }
-}
-
-async function getProtectedOrigins({ forceRefresh = false } = {}) {
-  const envIsc = officialIscOrigins();
-  if (
-    API_TOKEN &&
-    (forceRefresh || Date.now() - protectedOriginsCache.fetchedAt > 1500)
-  ) {
+async function fetchCdpTargets(preferGatewayPort = false) {
+  const ports = preferGatewayPort && !NO_LISTEN
+    ? [CDP_LISTEN_PORT, CDP_UPSTREAM_PORT]
+    : [CDP_UPSTREAM_PORT, CDP_LISTEN_PORT];
+  for (const p of ports) {
     try {
-      const resp = await fetch(`${PLATFORM_URL}/api/instance/vault/protected-origins`, {
-        headers: { Authorization: `token ${API_TOKEN}` },
+      const res = await fetch(`http://127.0.0.1:${p}/json/list`, {
         signal: AbortSignal.timeout(3000),
       });
-      if (resp.ok) {
-        const data = await resp.json();
-        const iscSet = new Set([
-          ...envIsc,
-          ...(Array.isArray(data.isc_origins) ? data.isc_origins.map((s) => String(s).toLowerCase()) : []),
-        ]);
-        const sysSet = new Set(
-          Array.isArray(data.system_origins) ? data.system_origins.map((s) => String(s).toLowerCase()) : []
-        );
-        const allSet = new Set([
-          ...iscSet,
-          ...sysSet,
-          ...(Array.isArray(data.origins) ? data.origins.map((s) => String(s).toLowerCase()) : []),
-        ]);
-        protectedOriginsCache = {
-          fetchedAt: Date.now(),
-          iscConfigured: Boolean(data.isc_configured),
-          iscOrigins: iscSet,
-          systemOrigins: sysSet,
-          allOrigins: allSet,
-        };
-        return protectedOriginsCache;
+      if (res.ok) {
+        const list = await res.json();
+        if (Array.isArray(list)) return list;
       }
     } catch {}
   }
-  for (const o of envIsc) {
-    protectedOriginsCache.iscOrigins.add(o);
-    protectedOriginsCache.allOrigins.add(o);
-  }
-  return protectedOriginsCache;
+  return [];
 }
 
-async function withCdpPage(fn) {
-  let list = [];
-  try {
-    const res = await fetch(`http://127.0.0.1:${CDP_UPSTREAM_PORT}/json/list`, {
-      signal: AbortSignal.timeout(3500),
-    });
-    if (!res.ok) return null;
-    list = await res.json();
-  } catch {
-    return null;
-  }
-  const page = (list || []).find((item) => item.type === "page" && item.webSocketDebuggerUrl);
-  if (!page) return null;
-
+async function withSingleCdpTarget(page, fn, timeoutMs = 8000) {
+  if (!page || !page.webSocketDebuggerUrl) return null;
   return new Promise((resolve) => {
     const ws = new WebSocket(page.webSocketDebuggerUrl);
     let seq = 1;
@@ -792,7 +882,7 @@ async function withCdpPage(fn) {
     const timer = setTimeout(() => {
       try { ws.close(); } catch {}
       resolve(null);
-    }, 8000);
+    }, timeoutMs);
 
     const call = (method, params = {}) =>
       new Promise((resCall, rejCall) => {
@@ -833,7 +923,255 @@ async function withCdpPage(fn) {
   });
 }
 
-async function renderAndUploadFrame(call, { stepNo, sid, actionType, currentUrl, selectorHint, summaryLabel, autofilled = false, hintBox = null, elementHint = "" }) {
+async function neutralizeForbiddenPageTarget(target, totalPagesCount) {
+  if (!target) return;
+  if (target.webSocketDebuggerUrl) {
+    await withSingleCdpTarget(
+      target,
+      async (call) => {
+        await call("Page.enable").catch(() => {});
+        await call("Page.navigate", { url: "about:blank" }).catch(() => {});
+      },
+      2500
+    ).catch(() => {});
+  }
+  if (target.id && totalPagesCount > 1) {
+    for (const p of [CDP_UPSTREAM_PORT, CDP_LISTEN_PORT]) {
+      try {
+        const r = await fetch(`http://127.0.0.1:${p}/json/close/${encodeURIComponent(String(target.id))}`, {
+          signal: AbortSignal.timeout(1500),
+        });
+        if (r.ok) break;
+      } catch {}
+    }
+  }
+}
+
+async function sweepAllPageTargetsForForbiddenUrls(listInput = null) {
+  const list = Array.isArray(listInput) ? listInput : await fetchCdpTargets(false);
+  const pages = list.filter((item) => item && item.type === "page");
+  const active = selectActivePageTarget(pages);
+  let blockedUrl = "";
+  for (const p of pages) {
+    const rawUrl = String(p.url || "");
+    if (rawUrl && isPlatformAdminUrl(rawUrl)) {
+      if (!blockedUrl) blockedUrl = rawUrl;
+      await neutralizeForbiddenPageTarget(p, pages.length);
+      continue;
+    }
+    if (p !== active && p.webSocketDebuggerUrl && rawUrl && rawUrl !== "about:blank") {
+      const liveHref = await withSingleCdpTarget(
+        p,
+        async (call) => {
+          const r = await call("Runtime.evaluate", {
+            expression: `window.location.href || ""`,
+            returnByValue: true,
+          });
+          return String(r?.result?.value || "");
+        },
+        2500
+      );
+      if (liveHref && isPlatformAdminUrl(liveHref)) {
+        if (!blockedUrl) blockedUrl = liveHref;
+        await neutralizeForbiddenPageTarget(p, pages.length);
+      }
+    }
+  }
+  return { blockedUrl, pages, active };
+}
+
+async function withCdpPage(fn) {
+  const list = await fetchCdpTargets(false);
+  const page = selectActivePageTarget(list);
+  if (!page) return null;
+  return withSingleCdpTarget(page, fn, 8000);
+}
+
+// 登录暂停期复用的本机回环 127.0.0.1:9222 CDP WebSocket 客户端（零按键日志！）
+async function withInteractiveCdp(fn) {
+  const ensureClient = async () => {
+    const now = Date.now();
+    if (
+      activeInteractCdp &&
+      activeInteractCdp.ready &&
+      now - activeInteractCdp.targetCheckedAt < 800
+    ) {
+      return activeInteractCdp;
+    }
+
+    const list = await fetchCdpTargets(true);
+    const page = selectActivePageTarget(list);
+    if (!page) {
+      closeInteractiveCdp();
+      return null;
+    }
+
+    if (
+      activeInteractCdp &&
+      activeInteractCdp.ready &&
+      activeInteractCdp.wsUrl === page.webSocketDebuggerUrl
+    ) {
+      activeInteractCdp.targetCheckedAt = now;
+      return activeInteractCdp;
+    }
+
+    closeInteractiveCdp();
+
+    return new Promise((resolve) => {
+      const ws = new WebSocket(page.webSocketDebuggerUrl);
+      let seq = 1;
+      const pending = new Map();
+      const client = {
+        ws,
+        wsUrl: page.webSocketDebuggerUrl,
+        ready: false,
+        targetCheckedAt: now,
+        call(method, params = {}) {
+          return new Promise((resCall, rejCall) => {
+            if (!client.ready) {
+              rejCall(new Error("CDP closed"));
+              return;
+            }
+            const id = seq++;
+            const t = setTimeout(() => {
+              if (pending.has(id)) {
+                pending.delete(id);
+                rejCall(new Error("CDP call timeout"));
+              }
+            }, 4500);
+            pending.set(id, { resCall, rejCall, t });
+            try {
+              ws.send(JSON.stringify({ id, method, params }));
+            } catch (err) {
+              clearTimeout(t);
+              pending.delete(id);
+              rejCall(err);
+            }
+          });
+        },
+      };
+
+      const openTimer = setTimeout(() => {
+        try { ws.close(); } catch {}
+        resolve(null);
+      }, 4500);
+
+      ws.addEventListener("message", (ev) => {
+        try {
+          const msg = JSON.parse(String(ev.data));
+          if (msg.id && pending.has(msg.id)) {
+            const entry = pending.get(msg.id);
+            pending.delete(msg.id);
+            clearTimeout(entry.t);
+            if (msg.error) entry.rejCall(new Error(msg.error.message || "CDP error"));
+            else entry.resCall(msg.result);
+          }
+        } catch {}
+      });
+
+      const cleanup = () => {
+        client.ready = false;
+        for (const [, entry] of pending) {
+          clearTimeout(entry.t);
+          entry.rejCall(new Error("CDP closed"));
+        }
+        pending.clear();
+        if (activeInteractCdp === client) {
+          activeInteractCdp = null;
+        }
+      };
+
+      ws.addEventListener("close", cleanup);
+      ws.addEventListener("error", () => {
+        clearTimeout(openTimer);
+        cleanup();
+        resolve(null);
+      });
+
+      ws.addEventListener("open", async () => {
+        clearTimeout(openTimer);
+        client.ready = true;
+        activeInteractCdp = client;
+        await client.call("Page.enable").catch(() => {});
+        resolve(client);
+      });
+    });
+  };
+
+  let cli = await ensureClient();
+  if (!cli) return null;
+  try {
+    return await fn(cli.call);
+  } catch {
+    closeInteractiveCdp();
+    cli = await ensureClient();
+    if (!cli) return null;
+    try {
+      return await fn(cli.call);
+    } catch {
+      return null;
+    }
+  }
+}
+
+async function probePageStateViaCall(call, pageMeta = {}) {
+  const probe = await call("Runtime.evaluate", {
+    expression: `(() => {
+      const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
+      const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+      const pwInputs = Array.from(document.querySelectorAll('input[type="password"]:not([disabled])'));
+      const hasPw = pwInputs.some((el) => {
+        if (el.hidden) return false;
+        const st = window.getComputedStyle ? window.getComputedStyle(el) : null;
+        if (st && (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0)) {
+          return false;
+        }
+        if (typeof el.getBoundingClientRect === 'function') {
+          const r = el.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) return false;
+        }
+        return true;
+      });
+      return {
+        href: window.location.href || "",
+        title: document.title || "",
+        hasPw,
+        anyPw: Boolean(document.querySelector('input[type="password"]')),
+        viewport: {
+          width: Math.max(320, Math.round(vw)),
+          height: Math.max(240, Math.round(vh)),
+        },
+      };
+    })()`,
+    returnByValue: true,
+  });
+  const val = probe?.result?.value || {};
+  const href = String(val.href || pageMeta.url || "");
+  const title = String(val.title || pageMeta.title || "");
+  const hasPw = Boolean(val.hasPw);
+  const anyPw = Boolean(val.anyPw || val.hasPw);
+  const vp = val.viewport && Number(val.viewport.width) > 0 && Number(val.viewport.height) > 0
+    ? { width: Math.round(Number(val.viewport.width)), height: Math.round(Number(val.viewport.height)) }
+    : { ...DEFAULT_VIEWPORT };
+  if (href) latestPageMeta.url = href;
+  if (title) latestPageMeta.title = title;
+  return { href, title, hasPw, anyPw, viewport: vp };
+}
+
+async function renderAndUploadFrame(
+  call,
+  {
+    stepNo,
+    sid,
+    actionType,
+    currentUrl,
+    selectorHint,
+    summaryLabel,
+    waitingLogin = false,
+    hintBox = null,
+    elementHint = "",
+  }
+) {
   const bboxEval = await call("Runtime.evaluate", {
     expression: `(() => {
       const old = document.getElementById('__dsh_step_overlay__');
@@ -845,7 +1183,6 @@ async function renderAndUploadFrame(call, { stepNo, sid, actionType, currentUrl,
       const vh = window.innerHeight || document.documentElement.clientHeight || 800;
       const isValidBox = (b) => {
         if (!b || !(b.w > 2 && b.h > 2)) return false;
-        // 过滤宽>92%视口且高>85%视口的全屏容器伪框
         if (b.w > vw * 0.92 && b.h > vh * 0.85) return false;
         if (b.x + b.w <= 0 || b.y + b.h <= 0 || b.x >= vw || b.y >= vh) return false;
         return true;
@@ -863,7 +1200,7 @@ async function renderAndUploadFrame(call, { stepNo, sid, actionType, currentUrl,
       const preBox = ${JSON.stringify(hintBox)};
       if (preBox && isValidBox(preBox)) {
         bbox = { x: Math.round(preBox.x), y: Math.round(preBox.y), w: Math.round(preBox.w), h: Math.round(preBox.h) };
-      } else {
+      } else if (!${JSON.stringify(Boolean(waitingLogin))}) {
         let target = null;
         const hint = ${JSON.stringify(String(elementHint || ""))};
         if (hint) {
@@ -872,7 +1209,7 @@ async function renderAndUploadFrame(call, { stepNo, sid, actionType, currentUrl,
           for (const el of candidates) {
             const txt = [
               el.innerText,
-              el.value,
+              el.type === 'password' ? '' : el.value,
               el.placeholder,
               el.getAttribute('aria-label'),
               el.getAttribute('title'),
@@ -969,7 +1306,7 @@ async function renderAndUploadFrame(call, { stepNo, sid, actionType, currentUrl,
     target_url: currentUrl,
     target_selector: selectorHint,
     step_summary: summaryLabel,
-    autofilled,
+    waiting_login: waitingLogin,
     bbox,
     created_at: nowIso,
   };
@@ -982,190 +1319,51 @@ async function renderAndUploadFrame(call, { stepNo, sid, actionType, currentUrl,
   return stepRecord;
 }
 
-async function performSyncVaultAutofillIfNeeded(toolName, sid) {
-  if (!API_TOKEN || !VAULT_GATE_KEY) return { autofilled: false };
+async function inspectAndEnterLoginPauseIfNeeded(sid) {
+  const sweep = await sweepAllPageTargetsForForbiddenUrls();
+  if (sweep.blockedUrl) {
+    return { paused: false, adminBlockedUrl: sweep.blockedUrl };
+  }
   return (
-    (await withCdpPage(async (call, pageMeta) => {
-      await call("Page.enable");
-      const probe = await call("Runtime.evaluate", {
-        expression: `({
-          href: window.location.href || "",
-          title: document.title || "",
-          hasPw: Boolean(document.querySelector('input[type="password"]:not([disabled])')),
-        })`,
-        returnByValue: true,
-      });
-      const liveHref = String(probe?.result?.value?.href || pageMeta.url || "");
-      const liveTitle = String(probe?.result?.value?.title || "");
-      if (liveHref) latestPageMeta.url = liveHref;
-      if (liveTitle) latestPageMeta.title = liveTitle;
-
-      if (isPlatformAdminUrl(liveHref)) {
+    (await withSingleCdpTarget(sweep.active, async (call, pageMeta) => {
+      await call("Page.enable").catch(() => {});
+      const st = await probePageStateViaCall(call, pageMeta);
+      if (isPlatformAdminUrl(st.href)) {
         await call("Page.navigate", { url: "about:blank" }).catch(() => {});
-        return { autofilled: false, adminBlockedUrl: liveHref };
-      }
-      if (!probe?.result?.value?.hasPw || !liveHref) {
-        return { autofilled: false, currentUrl: liveHref, title: liveTitle };
+        return { paused: false, adminBlockedUrl: st.href };
       }
 
-      const prot = await getProtectedOrigins({ forceRefresh: true });
-      const curOrigin = originOfUrl(liveHref);
-      const isIsc = isOfficialIscUrl(liveHref, prot.iscOrigins);
-      const isBizSys = Boolean(curOrigin && prot.systemOrigins.has(curOrigin));
-      if (!isIsc && !isBizSys) {
-        return { autofilled: false, currentUrl: liveHref, title: liveTitle };
+      if (!shouldPauseForLogin(st.href, st.hasPw)) {
+        return { paused: false, currentUrl: st.href, title: st.title };
       }
 
-      let vaultResp;
-      try {
-        vaultResp = await fetch(`${PLATFORM_URL}/api/instance/vault/autofill`, {
-          method: "POST",
-          headers: {
-            Authorization: `token ${API_TOKEN}`,
-            "Content-Type": "application/json",
-            "X-DSH-Playwright-Runner": "1",
-            "X-DSH-Vault-Gate-Key": VAULT_GATE_KEY,
-          },
-          body: JSON.stringify({ page_url: liveHref, session_id: sid }),
-          signal: AbortSignal.timeout(5000),
-        });
-      } catch {
-        return { autofilled: false, currentUrl: liveHref, title: liveTitle };
-      }
-      if (!vaultResp.ok) {
-        return { autofilled: false, currentUrl: liveHref, title: liveTitle };
-      }
-      const cred = await vaultResp.json();
-      const loginUser = String(cred?.login_username || cred?.isc_username || "");
-      const loginPw = String(cred?.password || "");
-      const expectedOrigin = String(cred?.origin || curOrigin).toLowerCase();
-      const requireIscPath = cred?.kind === "isc_sso";
-      if (!loginPw || !expectedOrigin) {
-        return { autofilled: false, currentUrl: liveHref, title: liveTitle };
-      }
+      loginPause = {
+        active: true,
+        url: st.href,
+        title: st.title,
+        since: new Date().toISOString(),
+        viewport: st.viewport,
+      };
 
-      const winObj = await call("Runtime.evaluate", { expression: "window" });
-      const fillRes = await call("Runtime.callFunctionOn", {
-        objectId: winObj.result.objectId,
-        functionDeclaration: `function(u, p, expOrigin, mustBeIscPath) {
-          let loc;
-          try {
-            loc = new URL(window.location.href);
-          } catch {
-            return { ok: false };
-          }
-          const curOrig = (loc.protocol + '//' + loc.host).toLowerCase();
-          if (curOrig !== expOrigin) return { ok: false };
-          if (mustBeIscPath && !loc.pathname.startsWith('/isc_sso/')) return { ok: false };
-          const pwInput = document.querySelector('input[type="password"]:not([disabled])');
-          if (!pwInput) return { ok: false };
-          pwInput.setAttribute('type', 'password');
-          const scopeRoot = pwInput.form || document;
-          const userSelector = [
-            'input[name="login_name"]:not([type="hidden"]):not([disabled])',
-            'input[name="username"]:not([type="hidden"]):not([disabled])',
-            'input[name="loginName"]:not([type="hidden"]):not([disabled])',
-            'input[name="account"]:not([type="hidden"]):not([disabled])',
-            'input[name="user"]:not([type="hidden"]):not([disabled])',
-            'input[type="text"]:not([readonly]):not([disabled])',
-            'input[type="email"]:not([readonly]):not([disabled])',
-            'input:not([type]):not([readonly]):not([disabled])',
-          ].join(', ');
-          const candidates = Array.from(scopeRoot.querySelectorAll(userSelector));
-          const docCandidates = Array.from(document.querySelectorAll(userSelector));
-          const userInput = candidates.find(el => el !== pwInput) || docCandidates.find(el => el !== pwInput);
-          if (!userInput) return { ok: false };
-          const setVal = (el, val) => {
-            const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
-            if (setter) setter.call(el, val);
-            else el.value = val;
-            el.dispatchEvent(new Event('input', { bubbles: true }));
-            el.dispatchEvent(new Event('change', { bubbles: true }));
-          };
-          setVal(userInput, '');
-          setVal(pwInput, '');
-          setVal(userInput, u);
-          setVal(pwInput, p);
-          let submitted = false;
-          const submitBtn = (
-            scopeRoot.querySelector('button[type="submit"], input[type="submit"], button:not([type="button"]):not([type="reset"])') ||
-            document.querySelector('button[type="submit"], input[type="submit"], form button:not([type="button"]):not([type="reset"])')
-          );
-          if (submitBtn) {
-            submitBtn.click();
-            submitted = true;
-          } else if (pwInput.form) {
-            if (typeof pwInput.form.requestSubmit === 'function') pwInput.form.requestSubmit();
-            else pwInput.form.submit();
-            submitted = true;
-          }
-          return { ok: Boolean(userInput && pwInput && submitted) };
-        }`,
-        arguments: [
-          { value: loginUser },
-          { value: loginPw },
-          { value: expectedOrigin },
-          { value: Boolean(requireIscPath) },
-        ],
-        returnByValue: true,
-      });
-
-      if (fillRes?.result?.value?.ok !== true) {
-        return { autofilled: false, currentUrl: liveHref, title: liveTitle };
-      }
-
-      // 轮询等待登录跳转完成或 DOM 稳定（上限 ~1.8s）
-      const waitDeadline = Date.now() + 1800;
-      let afterHref = liveHref;
-      let afterTitle = liveTitle;
-      while (Date.now() < waitDeadline) {
-        await sleep(120);
-        try {
-          const st = await call("Runtime.evaluate", {
-            expression: `({
-              href: window.location.href || "",
-              title: document.title || "",
-              readyState: document.readyState || "",
-              hasPw: Boolean(document.querySelector('input[type="password"]:not([disabled])')),
-            })`,
-            returnByValue: true,
-          });
-          const v = st?.result?.value || {};
-          if (v.href) afterHref = String(v.href);
-          if (v.title) afterTitle = String(v.title);
-          if (afterHref !== liveHref && !v.hasPw && v.readyState === "complete") {
-            await sleep(80);
-            break;
-          }
-        } catch {}
-      }
-
-      if (isPlatformAdminUrl(afterHref)) {
-        await call("Page.navigate", { url: "about:blank" }).catch(() => {});
-        return { autofilled: false, adminBlockedUrl: afterHref };
-      }
-
-      latestPageMeta = { url: afterHref, title: afterTitle };
-      const sysName = String(cred?.system_name || "业务系统").trim();
+      const siteLabel = resolveSiteLabel(st.href, st.title);
+      const summaryLabel = siteLabel ? `等待人工登录 · ${siteLabel}` : "等待人工登录";
       const stepNo = ++stepCounter;
-      const summaryLabel = `自动登录已代填 · ${sysName}`;
       await renderAndUploadFrame(call, {
         stepNo,
         sid,
-        actionType: normalizeToolName(toolName) || "vault_autofill",
-        currentUrl: afterHref,
-        selectorHint: sysName,
+        actionType: "waiting_user_login",
+        currentUrl: st.href,
+        selectorHint: "",
         summaryLabel,
-        autofilled: true,
+        waitingLogin: true,
       });
 
       return {
-        autofilled: true,
-        systemName: sysName,
-        currentUrl: afterHref,
-        title: afterTitle,
+        paused: true,
+        currentUrl: st.href,
+        title: st.title,
       };
-    })) || { autofilled: false }
+    })) || { paused: false }
   );
 }
 
@@ -1177,8 +1375,11 @@ async function captureStepFrame(toolName, toolArgs = {}, { hintBox = null, summa
     elementHint || toolArgs?.selector || toolArgs?.ref || toolArgs?.url || ""
   ).slice(0, 160);
 
-  const captured = await withCdpPage(async (call, pageMeta) => {
-    await call("Page.enable");
+  const sweep = await sweepAllPageTargetsForForbiddenUrls();
+  let captured = sweep.blockedUrl
+    ? { adminBlockedUrl: sweep.blockedUrl }
+    : await withSingleCdpTarget(sweep.active, async (call, pageMeta) => {
+    await call("Page.enable").catch(() => {});
     const metaEval = await call("Runtime.evaluate", {
       expression: `({ href: window.location.href || "", title: document.title || "" })`,
       returnByValue: true,
@@ -1193,7 +1394,6 @@ async function captureStepFrame(toolName, toolArgs = {}, { hintBox = null, summa
       return { adminBlockedUrl: currentUrl };
     }
 
-    // 纯读取 browser_snapshot 在同一 URL 距上一帧不足 3 秒时免重复抓拍相同静态画面
     if (
       cleanTool === "browser_snapshot" &&
       !summarySuffix &&
@@ -1217,7 +1417,7 @@ async function captureStepFrame(toolName, toolArgs = {}, { hintBox = null, summa
       currentUrl,
       selectorHint,
       summaryLabel,
-      autofilled: false,
+      waitingLogin: false,
       hintBox,
       elementHint,
     });
@@ -1244,22 +1444,400 @@ async function captureStepFrame(toolName, toolArgs = {}, { hintBox = null, summa
 
 async function getCurrentBrowserUrl() {
   if (!(await portOpen(CDP_UPSTREAM_PORT))) return "";
-  try {
-    const res = await fetch(`http://127.0.0.1:${CDP_UPSTREAM_PORT}/json/list`, {
-      signal: AbortSignal.timeout(1500),
+  const list = await fetchCdpTargets(false);
+  const page = selectActivePageTarget(list);
+  return String(page?.url || "");
+}
+
+// 特殊控制键与导航键的虚拟键码映射（严禁打印任何键值日志）
+const SPECIAL_KEY_MAP = Object.freeze({
+  Backspace: { key: "Backspace", code: "Backspace", keyCode: 8 },
+  Tab: { key: "Tab", code: "Tab", keyCode: 9 },
+  Enter: { key: "Enter", code: "Enter", keyCode: 13, text: "\r" },
+  Escape: { key: "Escape", code: "Escape", keyCode: 27 },
+  Space: { key: " ", code: "Space", keyCode: 32, text: " " },
+  " ": { key: " ", code: "Space", keyCode: 32, text: " " },
+  PageUp: { key: "PageUp", code: "PageUp", keyCode: 33 },
+  PageDown: { key: "PageDown", code: "PageDown", keyCode: 34 },
+  End: { key: "End", code: "End", keyCode: 35 },
+  Home: { key: "Home", code: "Home", keyCode: 36 },
+  ArrowLeft: { key: "ArrowLeft", code: "ArrowLeft", keyCode: 37 },
+  ArrowUp: { key: "ArrowUp", code: "ArrowUp", keyCode: 38 },
+  ArrowRight: { key: "ArrowRight", code: "ArrowRight", keyCode: 39 },
+  ArrowDown: { key: "ArrowDown", code: "ArrowDown", keyCode: 40 },
+  Delete: { key: "Delete", code: "Delete", keyCode: 46 },
+});
+
+function computeModifiersBitmask(evt) {
+  let m = 0;
+  if (evt?.altKey) m |= 1;
+  if (evt?.ctrlKey) m |= 2;
+  if (evt?.metaKey) m |= 4;
+  if (evt?.shiftKey) m |= 8;
+  return m;
+}
+
+function clampCoord(val, maxVal) {
+  const n = Math.round(Number(val) || 0);
+  return Math.max(0, Math.min(Math.max(0, maxVal - 1), n));
+}
+
+// 将前端交互事件转发至本机 CDP（严守零按键日志红线：绝不打印、记录或回显任何输入内容）
+async function dispatchUserInteractEvent(call, payload, viewport) {
+  const vw = Number(viewport?.width) > 0 ? Number(viewport.width) : DEFAULT_VIEWPORT.width;
+  const vh = Number(viewport?.height) > 0 ? Number(viewport.height) : DEFAULT_VIEWPORT.height;
+  const kind = String(payload?.kind || "").trim();
+  const modifiers = computeModifiersBitmask(payload);
+
+  if (kind === "click" || kind === "dblclick") {
+    const x = clampCoord(payload.x, vw);
+    const y = clampCoord(payload.y, vh);
+    const button = payload.button === "right" ? "right" : payload.button === "middle" ? "middle" : "left";
+    const buttons = button === "right" ? 2 : button === "middle" ? 4 : 1;
+    const clickCount = kind === "dblclick" ? 2 : 1;
+    await call("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, modifiers });
+    await call("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x,
+      y,
+      button,
+      buttons,
+      clickCount,
+      modifiers,
     });
-    if (!res.ok) return "";
-    const list = await res.json();
-    const page = (list || []).find((p) => p.type === "page" && p.url);
-    return String(page?.url || "");
-  } catch {
-    return "";
+    await call("Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      x,
+      y,
+      button,
+      buttons: 0,
+      clickCount,
+      modifiers,
+    });
+    return;
   }
+
+  if (kind === "mousemove") {
+    const x = clampCoord(payload.x, vw);
+    const y = clampCoord(payload.y, vh);
+    await call("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, modifiers });
+    return;
+  }
+
+  if (kind === "mousedown" || kind === "mouseup") {
+    const x = clampCoord(payload.x, vw);
+    const y = clampCoord(payload.y, vh);
+    const button = payload.button === "right" ? "right" : payload.button === "middle" ? "middle" : "left";
+    const isDown = kind === "mousedown";
+    await call("Input.dispatchMouseEvent", {
+      type: isDown ? "mousePressed" : "mouseReleased",
+      x,
+      y,
+      button,
+      buttons: isDown ? (button === "right" ? 2 : button === "middle" ? 4 : 1) : 0,
+      clickCount: 1,
+      modifiers,
+    });
+    return;
+  }
+
+  if (kind === "wheel") {
+    const x = clampCoord(payload.x, vw);
+    const y = clampCoord(payload.y, vh);
+    const deltaX = Math.max(-1200, Math.min(1200, Math.round(Number(payload.deltaX) || 0)));
+    const deltaY = Math.max(-1200, Math.min(1200, Math.round(Number(payload.deltaY) || 0)));
+    await call("Input.dispatchMouseEvent", {
+      type: "mouseWheel",
+      x,
+      y,
+      deltaX,
+      deltaY,
+      modifiers,
+    });
+    return;
+  }
+
+  if (kind === "text") {
+    const text = String(payload?.text ?? "").slice(0, 512);
+    if (text.length > 0) {
+      await call("Input.insertText", { text });
+    }
+    return;
+  }
+
+  if (kind === "key") {
+    if (payload?.selectAll === true) {
+      await call("Input.dispatchKeyEvent", {
+        type: "rawKeyDown",
+        key: "a",
+        code: "KeyA",
+        windowsVirtualKeyCode: 65,
+        nativeVirtualKeyCode: 65,
+        modifiers: 2,
+        commands: ["selectAll"],
+      });
+      await call("Input.dispatchKeyEvent", {
+        type: "keyUp",
+        key: "a",
+        code: "KeyA",
+        windowsVirtualKeyCode: 65,
+        nativeVirtualKeyCode: 65,
+        modifiers: 0,
+      });
+      return;
+    }
+
+    const rawKey = String(payload?.key ?? "");
+    const spec = SPECIAL_KEY_MAP[rawKey];
+    if (spec) {
+      await call("Input.dispatchKeyEvent", {
+        type: "rawKeyDown",
+        key: spec.key,
+        code: spec.code,
+        windowsVirtualKeyCode: spec.keyCode,
+        nativeVirtualKeyCode: spec.keyCode,
+        modifiers,
+      });
+      if (spec.text) {
+        await call("Input.dispatchKeyEvent", {
+          type: "char",
+          key: spec.key,
+          code: spec.code,
+          text: spec.text,
+          unmodifiedText: spec.text,
+          windowsVirtualKeyCode: spec.keyCode,
+          nativeVirtualKeyCode: spec.keyCode,
+          modifiers,
+        });
+      }
+      await call("Input.dispatchKeyEvent", {
+        type: "keyUp",
+        key: spec.key,
+        code: spec.code,
+        windowsVirtualKeyCode: spec.keyCode,
+        nativeVirtualKeyCode: spec.keyCode,
+        modifiers,
+      });
+      return;
+    }
+
+    if (rawKey.length === 1 && !payload?.ctrlKey && !payload?.metaKey && !payload?.altKey) {
+      await call("Input.insertText", { text: rawKey });
+    }
+  }
+}
+
+function sendJson(res, statusCode, data, extraHeaders = {}) {
+  const body = Buffer.from(JSON.stringify(data), "utf8");
+  res.writeHead(statusCode, {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    "content-length": String(body.length),
+    ...extraHeaders,
+  });
+  res.end(body);
+}
+
+async function handleLocalBrowserControlApi(req, res, parsedUrl, rawBody) {
+  const pathname = parsedUrl.pathname;
+
+  if (req.method === "GET" && pathname === "/api/dsh-web-browser/status") {
+    const sid = (parsedUrl.searchParams.get("session_id") || "").trim();
+    const chromiumRunning = await portOpen(CDP_UPSTREAM_PORT);
+    if (loginPause.active && !chromiumRunning) {
+      resetLoginPause();
+    } else if (loginPause.active) {
+      lastUse = Date.now();
+    }
+    const steps = loadStepsForSession(sid);
+    sendJson(res, 200, {
+      status: loginPause.active ? "waiting_user_login" : chromiumRunning ? "running" : "idle",
+      chromiumRunning,
+      steps,
+      login_pause: {
+        active: Boolean(loginPause.active),
+        url: loginPause.url || "",
+        title: loginPause.title || "",
+        since: loginPause.since || "",
+        viewport: loginPause.viewport || { ...DEFAULT_VIEWPORT },
+      },
+    });
+    return;
+  }
+
+  if (req.method === "GET" && pathname === "/api/dsh-web-browser/interact/frame") {
+    if (!loginPause.active) {
+      sendJson(res, 409, { error: "当前未处于登录人工接管状态" });
+      return;
+    }
+    lastUse = Date.now();
+    const frameResult = await withInteractiveCdp(async (call) => {
+      const meta = await call("Runtime.evaluate", {
+        expression: `({
+          href: window.location.href || "",
+          title: document.title || "",
+          vw: window.innerWidth || document.documentElement.clientWidth || 1280,
+          vh: window.innerHeight || document.documentElement.clientHeight || 800,
+        })`,
+        returnByValue: true,
+      });
+      const v = meta?.result?.value || {};
+      const href = String(v.href || loginPause.url || "");
+      const title = String(v.title || loginPause.title || "");
+      const vw = Math.max(320, Math.round(Number(v.vw) || DEFAULT_VIEWPORT.width));
+      const vh = Math.max(240, Math.round(Number(v.vh) || DEFAULT_VIEWPORT.height));
+
+      if (isPlatformAdminUrl(href)) {
+        await call("Page.navigate", { url: "about:blank" }).catch(() => {});
+        return { adminBlocked: true };
+      }
+
+      loginPause.url = href;
+      loginPause.title = title;
+      loginPause.viewport = { width: vw, height: vh };
+
+      const shot = await call("Page.captureScreenshot", { format: "jpeg", quality: 70 });
+      if (!shot?.data) return null;
+      return {
+        image_b64: shot.data,
+        url: href,
+        title,
+        viewport: loginPause.viewport,
+      };
+    });
+
+    if (frameResult?.adminBlocked) {
+      resetLoginPause();
+      sendJson(res, 403, { error: ADMIN_BLOCK_MESSAGE });
+      return;
+    }
+    if (!frameResult || !frameResult.image_b64) {
+      sendJson(res, 503, { error: "实时画面暂未就绪" });
+      return;
+    }
+    sendJson(res, 200, {
+      ok: true,
+      mime: "image/jpeg",
+      image_b64: frameResult.image_b64,
+      url: frameResult.url,
+      title: frameResult.title,
+      viewport: frameResult.viewport,
+    });
+    return;
+  }
+
+  if (req.method === "POST" && pathname === "/api/dsh-web-browser/interact/event") {
+    if (!loginPause.active) {
+      sendJson(res, 409, { error: "当前未处于登录人工接管状态，禁止发送交互事件" });
+      return;
+    }
+    if (rawBody.length > 8192) {
+      sendJson(res, 413, { error: "输入载荷超出限制" });
+      return;
+    }
+    let payload = null;
+    try {
+      payload = JSON.parse(rawBody.toString("utf8"));
+    } catch {
+      sendJson(res, 400, { error: "无效的交互请求格式" });
+      return;
+    }
+    if (!payload || typeof payload !== "object") {
+      sendJson(res, 400, { error: "无效的交互请求格式" });
+      return;
+    }
+
+    const runOne = async () => {
+      if (!loginPause.active) return { statusCode: 409, body: { error: "登录接管状态已结束" } };
+      lastUse = Date.now();
+      const dispatched = await withInteractiveCdp(async (call) => {
+        const locEval = await call("Runtime.evaluate", {
+          expression: `window.location.href || ""`,
+          returnByValue: true,
+        });
+        const curHref = String(locEval?.result?.value || loginPause.url || "");
+        if (isPlatformAdminUrl(curHref)) {
+          await call("Page.navigate", { url: "about:blank" }).catch(() => {});
+          return { adminBlocked: true };
+        }
+        if (curHref) loginPause.url = curHref;
+        await dispatchUserInteractEvent(call, payload, loginPause.viewport);
+        return { ok: true };
+      });
+
+      if (dispatched?.adminBlocked) {
+        resetLoginPause();
+        return { statusCode: 403, body: { error: ADMIN_BLOCK_MESSAGE } };
+      }
+      if (!dispatched?.ok) {
+        return { statusCode: 503, body: { error: "浏览器交互通道忙，请重试" } };
+      }
+      return { statusCode: 200, body: { ok: true } };
+    };
+
+    const queued = interactEventQueue.then(runOne, runOne);
+    interactEventQueue = queued.catch(() => {});
+    const outcome = await queued;
+    sendJson(res, outcome.statusCode, outcome.body);
+    return;
+  }
+
+  if (req.method === "POST" && pathname === "/api/dsh-web-browser/interact/resume") {
+    lastUse = Date.now();
+    const sid = readActiveSessionId();
+    closeInteractiveCdp();
+
+    const resumed = await withCdpPage(async (call, pageMeta) => {
+      await call("Page.enable").catch(() => {});
+      const st = await probePageStateViaCall(call, pageMeta);
+      if (isPlatformAdminUrl(st.href)) {
+        await call("Page.navigate", { url: "about:blank" }).catch(() => {});
+        return { adminBlockedUrl: st.href };
+      }
+      recordManualLoginApproval(st.href, st.hasPw);
+      const stepNo = ++stepCounter;
+      await renderAndUploadFrame(call, {
+        stepNo,
+        sid,
+        actionType: "user_login_resumed",
+        currentUrl: st.href,
+        selectorHint: "",
+        summaryLabel: "已完成人工登录，继续任务",
+        waitingLogin: false,
+      });
+      return { ok: true, url: st.href, title: st.title };
+    });
+
+    resetLoginPause();
+
+    if (resumed?.adminBlockedUrl) {
+      sendJson(res, 403, { error: ADMIN_BLOCK_MESSAGE });
+      return;
+    }
+
+    const chromiumRunning = await portOpen(CDP_UPSTREAM_PORT);
+    sendJson(res, 200, {
+      ok: true,
+      status: chromiumRunning ? "running" : "idle",
+      chromiumRunning,
+      steps: loadStepsForSession(sid),
+      login_pause: {
+        active: false,
+        url: "",
+        title: "",
+        since: "",
+        viewport: { ...DEFAULT_VIEWPORT },
+      },
+    });
+    return;
+  }
+
+  sendJson(res, 404, { error: "unknown browser control endpoint" });
 }
 
 const NO_LISTEN = process.env.DSH_BROWSER_GATE_NO_LISTEN === "1";
 
-// 1. CDP TCP 门面（127.0.0.1:9222 -> 9223）
+// 1. 本机回环 CDP 门面（127.0.0.1:9222 -> 9223）
 const cdpServer = net.createServer((client) => {
   activeCdp += 1;
   lastUse = Date.now();
@@ -1284,7 +1862,7 @@ if (!NO_LISTEN) {
   cdpServer.listen(CDP_LISTEN_PORT, "127.0.0.1");
 }
 
-// 2. Playwright Streamable-HTTP MCP 门面（127.0.0.1:8931 -> 8932）
+// 2. 受控浏览器 MCP 与本机实时交互控制网关（仅监听 127.0.0.1:8931）
 function sendBlockedRpcResponse(res, rpcId, message, { toolName = "", targetUrl = "", targetSelector = "", category = "security_policy" } = {}) {
   const sid = readActiveSessionId();
   const cleanTool = normalizeToolName(toolName);
@@ -1331,6 +1909,23 @@ function sendBlockedRpcResponse(res, rpcId, message, { toolName = "", targetUrl 
   );
 }
 
+function sendLoginPauseRpcResponse(res, rpcId, incomingSid = "") {
+  res.writeHead(200, {
+    "content-type": "application/json; charset=utf-8",
+    ...(incomingSid ? { "mcp-session-id": incomingSid } : {}),
+  });
+  res.end(
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id: rpcId ?? null,
+      result: {
+        content: [{ type: "text", text: LOGIN_PAUSE_MESSAGE }],
+        isError: false,
+      },
+    })
+  );
+}
+
 async function detectAdminActionAttempt(toolName, toolArgs) {
   const fields = [
     toolArgs.url,
@@ -1353,9 +1948,11 @@ async function detectAdminActionAttempt(toolName, toolArgs) {
       return { blocked: true, targetUrl: val, targetSelector: "" };
     }
     if (
-      /(?:^|\/|['"`])services\/platform\/ops(?:\/|$|\?|#|['"`])/i.test(val) ||
+      /(?:^|\/|['"`])services\/platform(?:\/|$|\?|#|['"`])/i.test(val) ||
       /(?:^|\/|['"`])api\/admin(?:\/|$|\?|#|['"`])/i.test(val) ||
-      /(?:^|\/|['"`])hub\/admin(?:\/|$|\?|#|['"`])/i.test(val)
+      /(?:^|\/|['"`])api\/internal(?:\/|$|\?|#|['"`])/i.test(val) ||
+      /(?:^|\/|['"`])hub\/admin/i.test(val) ||
+      /(?:^|\/|['"`])hub\/api/i.test(val)
     ) {
       return { blocked: true, targetUrl: "", targetSelector: val.slice(0, 160) };
     }
@@ -1365,17 +1962,10 @@ async function detectAdminActionAttempt(toolName, toolArgs) {
   if (mentionsOpsEntry) {
     let onPlatformPage = false;
     if (await portOpen(CDP_UPSTREAM_PORT)) {
-      try {
-        const listRes = await fetch(`http://127.0.0.1:${CDP_UPSTREAM_PORT}/json/list`, {
-          signal: AbortSignal.timeout(1500),
-        });
-        if (listRes.ok) {
-          const pages = await listRes.json();
-          onPlatformPage = (pages || []).some(
-            (p) => p.type === "page" && (isPlatformSelfUrl(p.url || "") || isOfficialIscUrl(p.url || ""))
-          );
-        }
-      } catch {}
+      const pages = await fetchCdpTargets(false);
+      onPlatformPage = pages.some(
+        (p) => p.type === "page" && (isPlatformSelfUrl(p.url || "") || isOfficialIscUrl(p.url || ""))
+      );
     }
     if (onPlatformPage || /click|hover|press|evaluate|run_code|navigate/i.test(toolName)) {
       return { blocked: true, targetUrl: "", targetSelector: "管理后台" };
@@ -1473,8 +2063,23 @@ async function ensureFreshUpstreamSession(reqPath, baseHeaders) {
 
 const mcpServer = http.createServer(async (req, res) => {
   const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
+  let totalBytes = 0;
+  for await (const chunk of req) {
+    totalBytes += chunk.length;
+    if (totalBytes > 4 * 1024 * 1024) {
+      res.writeHead(413, { "content-type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ error: "request body too large" }));
+      return;
+    }
+    chunks.push(chunk);
+  }
   const rawBody = Buffer.concat(chunks);
+
+  const parsedReqUrl = new URL(req.url || "/", "http://127.0.0.1");
+  if (parsedReqUrl.pathname.startsWith("/api/dsh-web-browser/")) {
+    await handleLocalBrowserControlApi(req, res, parsedReqUrl, rawBody);
+    return;
+  }
 
   let rpc = null;
   if (req.method === "POST" && rawBody.length > 0) {
@@ -1493,8 +2098,9 @@ const mcpServer = http.createServer(async (req, res) => {
   const toolArgs = isToolCall && rpc.params?.arguments && typeof rpc.params.arguments === "object"
     ? rpc.params.arguments
     : {};
+  const incomingSid = String(req.headers["mcp-session-id"] || "").trim();
 
-  // 强制阻断受控浏览器访问或点击平台自身管理后台与管理接口
+  // 1) 硬性阻断受控浏览器访问或点击平台自身管理后台与管理接口
   if (isToolCall) {
     const adminAttempt = await detectAdminActionAttempt(toolName, toolArgs);
     if (adminAttempt.blocked) {
@@ -1508,7 +2114,7 @@ const mcpServer = http.createServer(async (req, res) => {
     }
   }
 
-  // 阻断通过 browser_evaluate 抓取密码框或操控统一认证 / 已登记业务系统登录页 DOM
+  // 2) 硬性禁止在平台自身域名页面、登录页、含密码框页面或针对密码字段执行 browser_evaluate / browser_run_code（遍历全部 page 标签页）
   if (isToolCall && (/evaluate|run_code/i.test(cleanToolName) || toolArgs.function || toolArgs.script || toolArgs.expression)) {
     const evalCode = String(
       toolArgs.function || toolArgs.script || toolArgs.expression || toolArgs.code || ""
@@ -1517,35 +2123,66 @@ const mcpServer = http.createServer(async (req, res) => {
       /type\s*=\s*['"`]?password['"`]?|input\[[^\]]*password|\.password\b|name\s*=\s*['"`]?password['"`]?/i.test(
         evalCode
       );
-    let onProtectedLogin = false;
+    let onLoginOrPasswordPage = Boolean(loginPause.active);
+    let selfOrAdminTabUrl = "";
     if (await portOpen(CDP_UPSTREAM_PORT)) {
-      try {
-        const prot = await getProtectedOrigins();
-        const listRes = await fetch(`http://127.0.0.1:${CDP_UPSTREAM_PORT}/json/list`, {
-          signal: AbortSignal.timeout(1500),
-        });
-        if (listRes.ok) {
-          const pages = await listRes.json();
-          const pageItems = (pages || []).filter((p) => p.type === "page" && p.url);
-          if (pageItems.some((p) => isOfficialIscUrl(p.url || "", prot.iscOrigins))) {
-            onProtectedLogin = true;
-          } else if (pageItems.some((p) => prot.allOrigins.has(originOfUrl(p.url || "")))) {
-            const hasPwOnProtected = await withCdpPage(async (call) => {
+      const allTargets = await fetchCdpTargets(false);
+      const pages = allTargets.filter((p) => p && p.type === "page");
+      for (const p of pages) {
+        const pUrl = String(p.url || "");
+        if (pUrl && isPlatformAdminUrl(pUrl)) {
+          selfOrAdminTabUrl = pUrl;
+          await neutralizeForbiddenPageTarget(p, pages.length);
+          break;
+        }
+        if (pUrl && isPlatformSelfUrl(pUrl)) {
+          selfOrAdminTabUrl = pUrl;
+          break;
+        }
+        if (pUrl && isLoginGatewayUrl(pUrl)) {
+          onLoginOrPasswordPage = true;
+        }
+      }
+      if (!selfOrAdminTabUrl) {
+        for (const p of pages) {
+          if (!p.webSocketDebuggerUrl) continue;
+          const probe = await withSingleCdpTarget(
+            p,
+            async (call) => {
               const r = await call("Runtime.evaluate", {
-                expression: `Boolean(document.querySelector('input[type="password"]'))`,
+                expression: `({ href: window.location.href || "", hasPw: Boolean(document.querySelector('input[type="password"]')) })`,
                 returnByValue: true,
               });
-              return Boolean(r?.result?.value);
-            });
-            if (hasPwOnProtected) onProtectedLogin = true;
+              return r?.result?.value || null;
+            },
+            3000
+          );
+          const liveHref = String(probe?.href || "");
+          if (liveHref && isPlatformAdminUrl(liveHref)) {
+            selfOrAdminTabUrl = liveHref;
+            await neutralizeForbiddenPageTarget(p, pages.length);
+            break;
+          }
+          if (liveHref && isPlatformSelfUrl(liveHref)) {
+            selfOrAdminTabUrl = liveHref;
+            break;
+          }
+          if ((liveHref && isLoginGatewayUrl(liveHref)) || Boolean(probe?.hasPw)) {
+            onLoginOrPasswordPage = true;
           }
         }
-      } catch {}
+      }
     }
-    if (scrapesPassword || onProtectedLogin) {
-      const blockMsg =
-        "受控浏览器安全策略拦截：禁止在统一认证或已登记业务系统登录页及针对密码输入框执行脚本求值（登录凭据由平台保险箱自动脱敏代填）";
-      sendBlockedRpcResponse(res, rpc.id, blockMsg, {
+    if (selfOrAdminTabUrl) {
+      sendBlockedRpcResponse(res, rpc.id, ADMIN_BLOCK_MESSAGE, {
+        toolName,
+        targetUrl: selfOrAdminTabUrl,
+        category: "admin_self_access",
+      });
+      return;
+    }
+    if (scrapesPassword || onLoginOrPasswordPage) {
+      sendBlockedRpcResponse(res, rpc.id, LOGIN_EVAL_BLOCK_MESSAGE, {
         toolName,
         category: "protected_login_dom_eval",
       });
@@ -1553,7 +2190,7 @@ const mcpServer = http.createServer(async (req, res) => {
     }
   }
 
-  // 出站白名单前置拦截（Fail-Loud）并同步上报平台合规审计事件
+  // 3) 出站白名单前置拦截（Fail-Loud）并同步上报平台合规审计事件
   if (isToolCall && typeof toolArgs.url === "string" && /^https?:\/\//i.test(toolArgs.url.trim())) {
     const targetUrl = toolArgs.url.trim();
     const check = await checkUrlAllowed(targetUrl);
@@ -1567,6 +2204,16 @@ const mcpServer = http.createServer(async (req, res) => {
     }
   }
 
+  // 4) 若当前正处于 waiting_user_login 人工登录暂停态，暂停后续自动化操作，防止干扰员工输入
+  if (isToolCall && loginPause.active) {
+    if (await portOpen(CDP_UPSTREAM_PORT)) {
+      lastUse = Date.now();
+      sendLoginPauseRpcResponse(res, rpc.id, incomingSid);
+      return;
+    }
+    resetLoginPause();
+  }
+
   const bootUnit = isToolCall ? "all" : "mcp";
   const bootMarkers = isToolCall ? [MCP_UPSTREAM_PORT, CDP_UPSTREAM_PORT] : [MCP_UPSTREAM_PORT];
   let booted = await ensureBoot(bootUnit, bootMarkers);
@@ -1575,12 +2222,11 @@ const mcpServer = http.createServer(async (req, res) => {
   }
   if (!booted) {
     res.writeHead(502, { "content-type": "application/json; charset=utf-8" });
-    res.end(JSON.stringify({ error: "controlled playwright mcp unavailable" }));
+    res.end(JSON.stringify({ error: "controlled browser service unavailable" }));
     return;
   }
 
   const reqPath = req.url || "/mcp";
-  const incomingSid = String(req.headers["mcp-session-id"] || "").trim();
 
   // 非 POST 请求（如 SSE GET / DELETE 会话关闭）保持流式直通，连接失败时自愈重连一次
   if (req.method !== "POST") {
@@ -1664,6 +2310,11 @@ const mcpServer = http.createServer(async (req, res) => {
       lastUse = Date.now();
     }
     try {
+      if (isToolCall && loginPause.active && (await portOpen(CDP_UPSTREAM_PORT))) {
+        sendLoginPauseRpcResponse(res, rpc.id, incomingSid);
+        return;
+      }
+
       const buildHeadersForBody = (bodyBuf, explicitUpstreamSid = "") => {
         const mappedSid = explicitUpstreamSid || (incomingSid && clientToUpstreamSession.get(incomingSid));
         const h = {
@@ -1741,6 +2392,12 @@ const mcpServer = http.createServer(async (req, res) => {
           // 根治级联超时：8932 与 9223 仍存活时严禁强杀重启 Chromium、严禁重放超时请求
           if (mcpAlive && cdpAlive) {
             if (isToolCall && !/close/i.test(cleanToolName)) {
+              const sid = readActiveSessionId();
+              const loginCheck = await inspectAndEnterLoginPauseIfNeeded(sid).catch(() => ({ paused: false }));
+              if (loginCheck?.paused) {
+                sendLoginPauseRpcResponse(res, rpc?.id ?? null, incomingSid);
+                return;
+              }
               await captureStepFrame(cleanToolName, toolArgs, {
                 summarySuffix: "（响应超时）",
               }).catch(() => {});
@@ -1784,54 +2441,31 @@ const mcpServer = http.createServer(async (req, res) => {
         return;
       }
 
-      let finalStatusCode = upstreamRes.statusCode;
-      let processed = isToolCall
+      const finalStatusCode = upstreamRes.statusCode;
+      const processed = isToolCall
         ? processUpstreamPayload(upstreamRes.headers, upstreamRes.body)
         : { headers: { ...upstreamRes.headers }, body: upstreamRes.body };
 
-      // 同步前置代填 + 返回登录后真实业务页面快照 + 抓拍关键帧
+      // 导航或操作完成后：检测是否进入登录认证拦截页；若是则置为 waiting_user_login 并向智能体返回中文人工登录引导
       if (isToolCall && !/close/i.test(cleanToolName)) {
         const sid = readActiveSessionId();
-        const autofillRes = await performSyncVaultAutofillIfNeeded(cleanToolName, sid).catch(() => ({
-          autofilled: false,
+        const loginCheck = await inspectAndEnterLoginPauseIfNeeded(sid).catch(() => ({
+          paused: false,
         }));
-        if (autofillRes?.adminBlockedUrl) {
+        if (loginCheck?.adminBlockedUrl) {
           sendBlockedRpcResponse(res, rpc.id, ADMIN_BLOCK_MESSAGE, {
             toolName,
-            targetUrl: autofillRes.adminBlockedUrl,
+            targetUrl: loginCheck.adminBlockedUrl,
             category: "admin_self_access",
           });
           return;
         }
+        if (loginCheck?.paused) {
+          sendLoginPauseRpcResponse(res, rpc.id, incomingSid);
+          return;
+        }
 
-        if (autofillRes?.autofilled) {
-          if (/^browser_(?:navigate|click|snapshot)$/i.test(cleanToolName)) {
-            const activeUpSid =
-              (incomingSid && clientToUpstreamSession.get(incomingSid)) ||
-              String(upstreamRes.headers["mcp-session-id"] || incomingSid || "").trim();
-            const snapPayload = Buffer.from(
-              JSON.stringify({
-                jsonrpc: "2.0",
-                id: rpc.id,
-                method: "tools/call",
-                params: { name: "browser_snapshot", arguments: {} },
-              }),
-              "utf8"
-            );
-            try {
-              const snapRes = await singleUpstreamPost(
-                reqPath,
-                buildHeadersForBody(snapPayload, activeUpSid),
-                snapPayload,
-                12_000
-              );
-              if (snapRes && snapRes.statusCode === 200) {
-                finalStatusCode = snapRes.statusCode;
-                processed = processUpstreamPayload(snapRes.headers, snapRes.body, rpc.id);
-              }
-            } catch {}
-          }
-        } else if (PRE_INTERACT_TOOLS.has(cleanToolName)) {
+        if (PRE_INTERACT_TOOLS.has(cleanToolName)) {
           const postUrl = await getCurrentBrowserUrl();
           if (preCaptured) {
             if (postUrl && preUrl && postUrl !== preUrl) {
@@ -1876,7 +2510,7 @@ const mcpServer = http.createServer(async (req, res) => {
   };
 
   if (isToolCall) {
-    // 串行化每次浏览器 tools/call 及其 CDP 代填/红框抓图，杜绝下一步导航或点击抢占当前截图帧
+    // 串行化每次浏览器 tools/call 及其 CDP 登录检测/红框抓图，杜绝并发抢占当前截图帧
     const nextSlot = toolCallQueue.then(executePostWithAutoHeal, executePostWithAutoHeal);
     toolCallQueue = nextSlot.catch(() => {});
     await nextSlot;
@@ -1889,14 +2523,15 @@ if (!NO_LISTEN) {
   mcpServer.listen(MCP_LISTEN_PORT, "127.0.0.1");
 }
 
-// 3. 无任务闲置自动回收无头 Chromium（默认 2 分钟）
+// 3. 无任务闲置自动回收受控浏览器（登录人工接管期间严禁回收）
 if (IDLE_STOP_MS > 0 && !NO_LISTEN) {
   const pollMs = Math.max(2000, Math.min(Math.floor(IDLE_STOP_MS / 3), 15_000));
   const idleTimer = setInterval(async () => {
-    if (activeCdp > 0 || activeMcpCalls > 0 || booting) return;
+    if (activeCdp > 0 || activeMcpCalls > 0 || loginPause.active || booting) return;
     if (Date.now() - lastUse < IDLE_STOP_MS) return;
     if (!(await portOpen(CDP_UPSTREAM_PORT))) return;
     lastUse = Date.now();
+    closeInteractiveCdp();
     spawn("sh", ["/opt/dsh-web/browser-stop.sh"], {
       detached: true,
       stdio: "ignore",
@@ -1907,6 +2542,6 @@ if (IDLE_STOP_MS > 0 && !NO_LISTEN) {
 
 if (!NO_LISTEN) {
   console.log(
-    `[dsh-web] 受控无头浏览器门面已监听 ${MCP_LISTEN_PORT}(MCP)/${CDP_LISTEN_PORT}(CDP)，闲置回收阈值=${IDLE_STOP_MS}ms`
+    `[dsh-web] 受控浏览器网关已监听 127.0.0.1:${MCP_LISTEN_PORT}(MCP)/${CDP_LISTEN_PORT}(CDP)，闲置回收阈值=${IDLE_STOP_MS}ms`
   );
 }

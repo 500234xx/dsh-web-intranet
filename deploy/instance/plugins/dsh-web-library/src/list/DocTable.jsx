@@ -1,23 +1,23 @@
 import React from 'react';
 import { Button, DataTable, DropdownMenu, Icon, Tag, fmtTime } from '@dsh-web/ui';
-import { PBASE, extBadgeText, formatBytes, formatSpaceLabel } from '../libraryStyles.js';
+import { extBadgeText, formatBytes } from '../libraryStyles.js';
 
 export function DocTable({
-  docs = [],
+  items = [],
   loading = false,
   error = null,
-  hideSpaceColumn = false,
-  inPersonalSpace = false,
+  showParentColumn = false,
   onRetry,
-  onOpenDoc,
-  onDraftWithDoc,
-  onCiteDoc,
-  onCopyToPersonal,
-  onToggleStar,
-  onRenameDoc,
-  onDeleteDoc,
-  emptyTitle = '当前列表暂无资料',
-  emptyDesc = '可点击左上角新建 Word / Excel / PPT / 在线云文档，或直接拖拽上传本地办公文件。',
+  onOpenRow,
+  onOpenWorkbench,
+  onCiteFile,
+  onDraftWithFile,
+  onNewSubfolder,
+  onMoveItem,
+  onRenameItem,
+  onDeleteItem,
+  emptyTitle = '当前目录暂无文件',
+  emptyDesc = '可点击上方「新建文件夹」「新建文档」「上传文件」，或直接将本地文件拖拽到此区域上传。',
   emptyAction,
 }) {
   const columns = [
@@ -26,19 +26,18 @@ export function DocTable({
       title: '名称',
       render: (row) => {
         const badge = extBadgeText(row);
-        const rowSpaceType = row.space_type || row.space_kind || '';
-        const showSharedSpaceBadge =
-          inPersonalSpace &&
-          (rowSpaceType === 'dept' || rowSpaceType === 'team') &&
-          Boolean(row.space_name);
         return (
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-            <span className="q-ext-badge" data-ext={badge}>
-              {badge}
-            </span>
+            {row.is_folder ? (
+              <Icon name="folder" size={16} style={{ color: 'var(--q-brand)', flexShrink: 0 }} />
+            ) : (
+              <span className="q-ext-badge" data-ext={badge}>
+                {badge}
+              </span>
+            )}
             <span
               style={{
-                fontWeight: 500,
+                fontWeight: row.is_folder ? 600 : 500,
                 color: 'var(--q-text-1)',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
@@ -48,25 +47,22 @@ export function DocTable({
             >
               {row.title}
             </span>
-            {showSharedSpaceBadge ? (
-              <Tag className="q-lib-space-badge" icon={rowSpaceType === 'dept' ? 'building' : 'folder'}>
-                {row.space_name}
-              </Tag>
-            ) : null}
-            {row.is_artifact ? <Tag>AI 对话产出</Tag> : null}
-            {row.source === 'chat_upload' ? <Tag>对话上传</Tag> : null}
-            {row.starred ? <Icon name="star" size={13} filled style={{ color: 'var(--q-warn)', flexShrink: 0 }} /> : null}
+            {row.is_folder ? <Tag>{`${row.fileCount || 0} 项文件`}</Tag> : null}
           </div>
         );
       },
     },
-    !hideSpaceColumn
+    showParentColumn
       ? {
-          key: 'space_name',
-          title: '所属位置',
+          key: 'parentPath',
+          title: '所在文件夹',
           priority: '2',
-          width: '176px',
-          render: (row) => <span className="q-muted q-nowrap">{formatSpaceLabel(row)}</span>,
+          width: '188px',
+          render: (row) => (
+            <span className="q-muted q-nowrap" title={row.parentPath || '根目录'}>
+              {row.parentPath || '根目录'}
+            </span>
+          ),
         }
       : null,
     {
@@ -74,13 +70,15 @@ export function DocTable({
       title: '大小',
       priority: '3',
       width: '96px',
-      render: (row) => <span className="q-subtle">{row.is_folder ? '—' : formatBytes(row.size_bytes)}</span>,
+      render: (row) => (
+        <span className="q-subtle">{row.is_folder ? '—' : formatBytes(row.size_bytes)}</span>
+      ),
     },
     {
       key: 'updated_at',
       title: '最近更新',
       priority: '2',
-      width: '132px',
+      width: '136px',
       render: (row) => <span className="q-subtle">{fmtTime(row.updated_at)}</span>,
     },
     {
@@ -88,61 +86,86 @@ export function DocTable({
       title: '操作',
       isActions: true,
       alwaysShowActions: true,
-      width: '164px',
+      width: '200px',
       render: (row) => {
         if (row.is_folder) {
-          return row.can_edit ? (
-            <DropdownMenu
-              label="文件夹操作"
-              testId={`doc-more-${row.id}`}
-              trigger={
-                <button
-                  type="button"
-                  className="q-lib-more-btn"
-                  aria-label={`操作 ${row.title}`}
-                  title="更多操作"
-                >
-                  ⋯
-                </button>
-              }
-              items={[
-                onRenameDoc
-                  ? {
-                      key: 'rename',
-                      icon: 'pencil',
-                      label: '重命名',
-                      onClick: () => onRenameDoc(row),
-                    }
-                  : null,
-                {
-                  key: 'del',
-                  icon: 'trash',
-                  label: '删除文件夹',
-                  tone: 'danger',
-                  onClick: () => onDeleteDoc(row),
-                },
-              ]}
-            />
-          ) : null;
-        }
-        const ext = String(row.ext || '').toLowerCase();
-        const isTemplateCandidate =
-          ext === '.docx' || ext === '.pptx' || ext === '.xlsx' || row.space_kind === 'company_templates';
-        return (
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            {isTemplateCandidate ? (
+          return (
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               <Button
                 size="sm"
                 variant="ghost"
-                data-testid={`doc-draft-btn-${row.id}`}
-                onClick={() => onDraftWithDoc(row)}
+                onClick={() => onNewSubfolder(row.relPath)}
               >
-                用它起草
+                新建子夹
               </Button>
-            ) : null}
+              <DropdownMenu
+                label={`文件夹操作 ${row.title}`}
+                testId={`doc-more-${row.relPath}`}
+                trigger={
+                  <button
+                    type="button"
+                    className="q-lib-more-btn"
+                    aria-label={`操作 ${row.title}`}
+                    title="更多操作"
+                  >
+                    ⋯
+                  </button>
+                }
+                items={[
+                  {
+                    key: 'subfolder',
+                    icon: 'plus',
+                    label: '新建子文件夹',
+                    onClick: () => onNewSubfolder(row.relPath),
+                  },
+                  {
+                    key: 'move',
+                    icon: 'folder',
+                    label: '移动位置',
+                    onClick: () => onMoveItem(row),
+                  },
+                  {
+                    key: 'rename',
+                    icon: 'pencil',
+                    label: '重命名',
+                    onClick: () => onRenameItem(row),
+                  },
+                  { divider: true },
+                  {
+                    key: 'del',
+                    icon: 'trash',
+                    label: '删除文件夹',
+                    tone: 'danger',
+                    onClick: () => onDeleteItem(row),
+                  },
+                ]}
+              />
+            </div>
+          );
+        }
+
+        const downloadHref = `api/dsh-web-library/download?path=${encodeURIComponent(row.relPath)}`;
+        return (
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <Button
+              size="sm"
+              variant="ghost"
+              data-testid={`doc-workbench-btn-${row.relPath}`}
+              onClick={() => onOpenWorkbench(row)}
+            >
+              工作台编辑
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              data-testid={`doc-cite-btn-${row.relPath}`}
+              onClick={() => onCiteFile(row)}
+            >
+              引用
+            </Button>
             <DropdownMenu
               label={`操作 ${row.title}`}
-              testId={`doc-more-${row.id}`}
+              testId={`doc-more-${row.relPath}`}
               trigger={
                 <button
                   type="button"
@@ -155,55 +178,50 @@ export function DocTable({
               }
               items={[
                 {
-                  key: 'draft',
-                  icon: 'penLine',
-                  label: '用它起草',
-                  onClick: () => onDraftWithDoc(row),
+                  key: 'workbench',
+                  icon: 'external',
+                  label: '在工作台编辑器打开',
+                  onClick: () => onOpenWorkbench(row),
                 },
                 {
                   key: 'cite',
                   icon: 'message',
                   label: '在对话中引用',
-                  onClick: () => onCiteDoc(row),
+                  onClick: () => onCiteFile(row),
                 },
                 {
-                  key: 'copy',
-                  icon: 'copy',
-                  label: '复制并编辑',
-                  onClick: () => onCopyToPersonal(row),
+                  key: 'draft',
+                  icon: 'penLine',
+                  label: '带入对话起草加工',
+                  onClick: () => onDraftWithFile(row),
+                },
+                { divider: true },
+                {
+                  key: 'move',
+                  icon: 'folder',
+                  label: '移动位置',
+                  onClick: () => onMoveItem(row),
                 },
                 {
-                  key: 'star',
-                  icon: 'star',
-                  label: row.starred ? '取消收藏' : '加入收藏',
-                  onClick: () => onToggleStar(row),
+                  key: 'rename',
+                  icon: 'pencil',
+                  label: '重命名',
+                  onClick: () => onRenameItem(row),
                 },
                 {
                   key: 'download',
                   icon: 'download',
-                  label: '下载原件',
-                  onClick: () => {
-                    window.open(`${PBASE}/api/library/docs/${encodeURIComponent(row.id)}/raw`, '_blank', 'noopener');
-                  },
+                  label: '下载文件',
+                  onClick: () => window.open(downloadHref, '_blank', 'noopener'),
                 },
-                row.can_edit ? { divider: true } : null,
-                row.can_edit && onRenameDoc
-                  ? {
-                      key: 'rename',
-                      icon: 'pencil',
-                      label: '重命名',
-                      onClick: () => onRenameDoc(row),
-                    }
-                  : null,
-                row.can_edit
-                  ? {
-                      key: 'delete',
-                      icon: 'trash',
-                      label: '删除',
-                      tone: 'danger',
-                      onClick: () => onDeleteDoc(row),
-                    }
-                  : null,
+                { divider: true },
+                {
+                  key: 'delete',
+                  icon: 'trash',
+                  label: '删除',
+                  tone: 'danger',
+                  onClick: () => onDeleteItem(row),
+                },
               ]}
             />
           </div>
@@ -215,16 +233,16 @@ export function DocTable({
   return (
     <DataTable
       columns={columns}
-      rows={docs}
-      rowKey="id"
+      rows={items}
+      rowKey="relPath"
       loading={loading}
       error={error}
       onRetry={onRetry}
       emptyTitle={emptyTitle}
       emptyDesc={emptyDesc}
       emptyAction={emptyAction}
-      onRowClick={onOpenDoc}
-      ariaLabel="资料文档列表"
+      onRowClick={onOpenRow}
+      ariaLabel="个人资料库文件列表"
       testId="library-doc-table"
     />
   );

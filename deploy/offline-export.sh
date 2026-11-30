@@ -40,4 +40,4 @@ printf '%s\n' "$IMAGES" | tee "$OUT_DIR/images.txt"
 docker save -o "$TARBALL" $IMAGES
 ls -lh "$TARBALL"
 echo "==> 完成。目标机：docker load -i $TARBALL 后按 .env 起栈"
-echo "    注意：插件包在 verdaccio-data 卷里，离线机还需 backups 恢复"
+echo "    注意：逻辑数据与持久卷迁移请配合 ./dshctl.sh export / import 执行"

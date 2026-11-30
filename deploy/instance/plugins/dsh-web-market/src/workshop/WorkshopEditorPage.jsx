@@ -11,6 +11,7 @@ import {
   Switch,
   Tag,
   Textarea,
+  formatBytes,
   platformFetch,
   useConfirm,
   useDirtyGuard,
@@ -69,22 +70,15 @@ function isRunnableScriptFile(p) {
   return /\.(py|mjs|js|cjs|sh)$/i.test(String(p || ''));
 }
 
-function formatSandboxBytes(bytes) {
-  const n = Number(bytes || 0);
-  if (!n || n < 1024) return `${n || 0} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
-}
-
 function sanitizeSandboxText(raw) {
   let s = String(raw || '');
   if (!s) return '';
-  s = s.replace(/\/tmp\/dsh-skill-sandbox-[a-zA-Z0-9_-]+\/workspace/g, '我的空间');
+  s = s.replace(/\/tmp\/dsh-skill-sandbox-[a-zA-Z0-9_-]+\/workspace/g, '个人资料库');
   s = s.replace(/\/tmp\/dsh-skill-sandbox-[a-zA-Z0-9_-]+/g, '<技能目录>');
-  s = s.replace(/\/home\/dsh\/工作空间/g, '我的空间');
+  s = s.replace(/\/home\/dsh\/工作空间/g, '个人资料库');
   s = s.replace(/\/home\/dsh\/\.dsh\/skills/g, '<技能目录>');
   s = s.replace(/\/home\/dsh\/\.dsh/g, '<个人配置>');
-  s = s.replace(/\/home\/dsh/g, '我的空间');
+  s = s.replace(/\/home\/dsh/g, '个人资料库');
   return s;
 }
 
@@ -116,7 +110,7 @@ if __name__ == "__main__":
 `;
 
 const WEB_INSPECT_STARTER_CODE = `"""受控网页自动巡检脚本
-自动遵循平台联网访问策略、自动完成统一认证隔离登录、自动留存画面记录
+自动遵循平台联网访问策略、遇到登录页自动暂停人工接管、自动留存关键帧审计记录
 """
 import json
 import os
@@ -358,7 +352,7 @@ export function WorkshopEditorPage({
 
   const connectorOptions = useMemo(() => {
     const map = new Map();
-    map.set('platform', { value: 'platform', label: '资料库检索与标准模板' });
+    map.set('platform', { value: 'platform', label: '个人资料库检索' });
     for (const m of runtimeMcps || []) {
       if (m && m.id && m.id !== 'browser') {
         map.set(m.id, { value: m.id, label: String(m.title || m.id) });
@@ -1175,7 +1169,7 @@ export function WorkshopEditorPage({
                                 <span className="q-subtle">试运行生成文件（仅沙箱内验证，不写入正式资料库）：</span>
                                 {runResult.generatedFiles.map((gf) => (
                                   <Tag key={gf.name} icon="fileText">
-                                    {`${gf.name} (${formatSandboxBytes(gf.sizeBytes)})`}
+                                    {`${gf.name} (${formatBytes(gf.sizeBytes)})`}
                                   </Tag>
                                 ))}
                               </div>

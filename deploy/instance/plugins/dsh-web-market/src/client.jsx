@@ -60,7 +60,7 @@ export function apply(ctx) {
     const onDraftWithDoc = async (ev) => {
       const detail = (ev && ev.detail) || {};
       const doc = detail.doc;
-      if (!doc || !doc.id) return;
+      if (!doc || (!doc.id && !doc.relPath)) return;
 
       const ext = String(doc.ext || '').toLowerCase();
       const targetPreset =
@@ -69,7 +69,7 @@ export function apply(ctx) {
           ? 'doc-writer'
           : ext === '.pptx'
             ? 'ppt-expert'
-            : ext === '.xlsx' || ext === '.csv'
+            : ext === '.xlsx' || ext === '.xls' || ext === '.csv'
               ? 'data-analyst'
               : 'standard');
 
@@ -83,40 +83,14 @@ export function apply(ctx) {
         targetPreset,
       );
 
-      const blankIds = new Set();
-      try {
-        const byId =
-          ctx.sessions && ctx.sessions.list && ctx.sessions.list.getSnapshot
-            ? ctx.sessions.list.getSnapshot().byId || {}
-            : {};
-        for (const [sid, sObj] of Object.entries(byId)) {
-          if (sObj && sObj.blank) blankIds.add(sid);
-        }
-      } catch {
-        // ignore
-      }
-
-      const isFromTemplate = Boolean(
-        detail.fromTemplate ??
-          detail.replaceTemplate ??
-          doc.fromTemplate ??
-          doc.is_template ??
-          (doc.space_kind === 'company_templates' || doc.space_id === 'sp-company-templates'),
-      );
       attachCitationToSession(
         {
-          id: doc.id,
+          id: doc.id || doc.relPath,
           title: doc.title,
           ext: doc.ext || '',
-          ...(isFromTemplate ? { fromTemplate: true } : {}),
-          ...(doc.space_id ? { space_id: doc.space_id } : {}),
+          ...(doc.relPath ? { relPath: doc.relPath } : {}),
         },
         resolvedSessionId || 'draft',
-        {
-          fromTemplate: isFromTemplate,
-          replaceTemplate: Boolean(detail.replaceTemplate ?? isFromTemplate),
-          blankSessionIds: blankIds,
-        },
       );
     };
 

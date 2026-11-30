@@ -1,6 +1,7 @@
 import {
   actionLabel,
   api,
+  auditActorLabel,
   auditTargetLabel,
   confirmModal,
   esc,
@@ -39,7 +40,7 @@ export async function renderOverview(view, toolsEl) {
     toolsEl.querySelector('#btn-ov-recycle').onclick = async () => {
       const ok = await confirmModal({
         title: '回收超时闲置实例？',
-        body: '将停止所有已超过空闲回收时限的运行中实例，用户历史会话与资料库文档均完整保留。',
+        body: '将停止所有已超过空闲回收时限的运行中实例（已开启「常驻保活」的成员实例自动保留），用户历史会话与个人资料库文件均完整保留。',
         confirmText: '执行回收',
       });
       if (!ok) return;
@@ -97,9 +98,9 @@ export async function renderOverview(view, toolsEl) {
         <span class="q-metric__sub">${pendingCount > 0 ? `${pendingCount} 项申请待审批` : '全员与部门按需分发就绪'}</span>
       </button>
       <button type="button" class="q-metric" id="metric-library">
-        <span class="q-metric__label">资料库沉淀文档</span>
+        <span class="q-metric__label">个人资料库索引文档</span>
         <span class="q-metric__value">${Number(d.library_docs_total || 0)}</span>
-        <span class="q-metric__sub">含公共标准模板与部门协同文档</span>
+        <span class="q-metric__sub">各成员工作空间已同步全文检索文档总数</span>
       </button>
     </div>
 
@@ -181,9 +182,9 @@ export async function renderOverview(view, toolsEl) {
               <span class="ops-guide-card__title">按部门配置应用权限</span>
               <span class="ops-guide-card__desc">按四级组织树精准指定业务应用与工具的可见范围</span>
             </button>
-            <button type="button" class="ops-guide-card" data-guide="templates">
-              <span class="ops-guide-card__title">维护公司公文与PPT模板</span>
-              <span class="ops-guide-card__desc">上传标准公文、汇报课件模板或直接在线协同编辑</span>
+            <button type="button" class="ops-guide-card" data-guide="keep-alive">
+              <span class="ops-guide-card__title">配置成员准入与常驻保活</span>
+              <span class="ops-guide-card__desc">管理组织子树准入白名单，或为值守账号开启实例常驻保活</span>
             </button>
             <button type="button" class="ops-guide-card" data-guide="egress">
               <span class="ops-guide-card__title">配置联网访问策略</span>
@@ -213,7 +214,7 @@ export async function renderOverview(view, toolsEl) {
                     ? (d.ops_last || [])
                         .slice(0, 8)
                         .map((e) => {
-                          const actorName = userNameMap.get(e.actor) || e.actor || '系统';
+                          const actorName = auditActorLabel(e.actor, userNameMap);
                           return `
                       <tr class="q-row">
                         <td class="q-subtle q-nowrap">${esc(fmtTime(e.at))}</td>
@@ -240,7 +241,7 @@ export async function renderOverview(view, toolsEl) {
   view.querySelector('#metric-users')?.addEventListener('click', () => void switchPanel('users'));
   view.querySelector('#metric-sessions')?.addEventListener('click', () => void switchPanel('governance', { tab: 'audit' }));
   view.querySelector('#metric-catalog')?.addEventListener('click', () => void switchPanel('catalog'));
-  view.querySelector('#metric-library')?.addEventListener('click', () => void switchPanel('knowledge'));
+  view.querySelector('#metric-library')?.addEventListener('click', () => void switchPanel('users'));
 
   view.querySelector('#ov-go-presets')?.addEventListener('click', () => void switchPanel('catalog', { tab: 'presets' }));
   view.querySelector('#ov-go-models')?.addEventListener('click', () => void switchPanel('governance', { tab: 'models' }));
@@ -251,7 +252,7 @@ export async function renderOverview(view, toolsEl) {
       const g = card.getAttribute('data-guide');
       if (g === 'new-preset') void switchPanel('catalog', { tab: 'presets', openNewPreset: true });
       else if (g === 'org-acl') void switchPanel('catalog', { tab: 'apps' });
-      else if (g === 'templates') void switchPanel('knowledge', { tab: 'templates' });
+      else if (g === 'keep-alive') void switchPanel('users', { tab: 'list' });
       else if (g === 'egress') void switchPanel('governance', { tab: 'security' });
     });
   });

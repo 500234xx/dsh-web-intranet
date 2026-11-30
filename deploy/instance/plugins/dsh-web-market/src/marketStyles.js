@@ -292,9 +292,6 @@ const MARKET_CSS = `
   color: var(--q-text-1);
   font-weight: 500;
 }
-.q-cite-chip--tpl {
-  color: var(--q-brand-text);
-}
 .q-cite-strip__clear {
   border: 0;
   background: transparent;
@@ -461,9 +458,6 @@ const MARKET_CSS = `
   font-weight: 600;
   color: var(--q-text-1);
 }
-.q-mirror-guide__status {
-  white-space: normal;
-}
 .q-mirror-cmds {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -504,24 +498,6 @@ const MARKET_CSS = `
   color: var(--q-text-1);
   white-space: pre-wrap;
   word-break: break-all;
-}
-.q-mirror-note {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding-top: 4px;
-  font-size: var(--q-fs-body-sm);
-  color: var(--q-text-2);
-}
-.q-mirror-note__code {
-  font-family: var(--q-font-mono);
-  font-size: 12.5px;
-  padding: 2px 6px;
-  border-radius: var(--q-radius-xs);
-  background: var(--q-surface-2);
-  color: var(--q-text-1);
 }
 .q-mirror-catbar {
   display: flex;

@@ -5,7 +5,12 @@ IscSyncStore.apply() 处理，并返回手册规范的 <syncResponse> / <isc><re
 """
 
 from datetime import datetime
+import re
 import xml.etree.ElementTree as ET
+
+MAX_SOAP_BODY_BYTES = 10 * 1024 * 1024
+_FORBIDDEN_XML_BYTES_RE = re.compile(rb"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+_FORBIDDEN_XML_TEXT_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
 
 
 # WSDL 全部 16 个操作名
@@ -78,6 +83,20 @@ def _element_to_record(elem: ET.Element) -> dict:
 
 def parse_soap_request(xml_bytes: bytes) -> tuple[str, list[dict]]:
     """解析 SOAP Envelope 或裸操作 XML，返回 (op_name, records)。"""
+    if isinstance(xml_bytes, str):
+        xml_bytes = xml_bytes.encode("utf-8")
+    if len(xml_bytes) > MAX_SOAP_BODY_BYTES:
+        raise ValueError("SOAP 请求体超过 10MB 大小上限")
+    if _FORBIDDEN_XML_BYTES_RE.search(xml_bytes):
+        raise ValueError("安全策略拒绝包含 DOCTYPE 或 ENTITY 声明的 XML 载荷")
+    for enc in ("utf-8", "utf-16", "utf-16-le", "utf-16-be"):
+        try:
+            decoded_probe = xml_bytes.decode(enc)
+        except UnicodeDecodeError:
+            continue
+        if _FORBIDDEN_XML_TEXT_RE.search(decoded_probe):
+            raise ValueError("安全策略拒绝包含 DOCTYPE 或 ENTITY 声明的 XML 载荷")
+        break
     try:
         root = ET.fromstring(xml_bytes)
     except ET.ParseError as exc:

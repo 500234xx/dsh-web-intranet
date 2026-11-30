@@ -1,52 +1,13 @@
-export const PBASE = '/services/platform';
 export const PANEL_ID = 'dsh-web-library';
 export const NS = 'dsh-web-library';
 
-export function formatBytes(bytes) {
-  const n = Number(bytes || 0);
-  if (!n || n < 1024) return `${n || 0} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
-}
+export { formatBytes } from '@dsh-web/ui';
 
 export function extBadgeText(doc) {
   if (!doc) return 'FILE';
   if (doc.is_folder) return 'DIR';
   const raw = String(doc.ext || '').replace(/^\./, '').toUpperCase();
   return raw || 'FILE';
-}
-
-export function formatKindLabel(doc) {
-  const ext = String(doc?.ext || '').toLowerCase();
-  if (ext === '.docx') return 'Word 文档';
-  if (ext === '.xlsx') return 'Excel 表格';
-  if (ext === '.pptx') return 'PPT 演示';
-  if (ext === '.md') return '在线云文档';
-  if (ext === '.csv') return '数据表格';
-  if (ext === '.pdf') return 'PDF 文档';
-  if (ext === '.png' || ext === '.jpg' || ext === '.jpeg' || ext === '.webp' || ext === '.svg') {
-    return '图表图片';
-  }
-  if (ext === '.txt') return '纯文本文档';
-  if (ext === '.json') return 'JSON 数据';
-  if (ext === '.py') return 'Python 脚本';
-  return '办公资料';
-}
-
-export function formatSpaceLabel(item) {
-  if (!item) return '—';
-  const kind = item.space_kind || item.kind || '';
-  const raw = String(item.space_name || item.name || '').trim();
-  if (kind === 'personal' || raw === '我的资料') return '我的空间';
-  if (kind === 'company_templates' || raw === '公文与 PPT 母版库') return '模板中心';
-  return raw || '—';
-}
-
-export function formatEditorLabel(editor) {
-  const s = String(editor || '').trim();
-  if (!s || s === 'system') return '系统预置';
-  if (s === 'onlyoffice') return '在线协同';
-  return s;
 }
 
 export function normalizeRenamedTitle(rawInput, prevTitle, isFolder = false) {
@@ -59,10 +20,170 @@ export function normalizeRenamedTitle(rawInput, prevTitle, isFolder = false) {
   return `${clean}${ext}`;
 }
 
+export function workbenchButtonLabel(ext) {
+  const e = String(ext || '').toLowerCase();
+  if (e === '.xlsx' || e === '.xls' || e === '.docx' || e === '.pptx') {
+    return '在工作台 Univer 中深度编辑';
+  }
+  if (e === '.md' || e === '.markdown') {
+    return '在工作台编辑器中深度编辑';
+  }
+  if (e === '.csv' || e === '.txt' || e === '.json' || e === '.py' || e === '.yml' || e === '.yaml') {
+    return '在工作台审阅器中深度编辑';
+  }
+  return '在工作台侧栏中打开';
+}
+
+export async function libraryFetch(subPath, init = {}) {
+  const cleanSub = String(subPath || '').replace(/^\/+/, '');
+  const headers = { ...(init.headers || {}) };
+  let body = init.body;
+  if (
+    body !== undefined &&
+    body !== null &&
+    !(body instanceof ArrayBuffer) &&
+    !ArrayBuffer.isView(body) &&
+    typeof body !== 'string'
+  ) {
+    headers['content-type'] = headers['content-type'] || 'application/json';
+    body = JSON.stringify(body);
+  }
+  const resp = await fetch(`api/dsh-web-library/${cleanSub}`, {
+    ...init,
+    headers,
+    body,
+    credentials: 'same-origin',
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || data?.ok === false) {
+    const err = new Error((data && data.error) || `资料库请求失败（HTTP ${resp.status}）`);
+    err.status = resp.status;
+    throw err;
+  }
+  return data;
+}
+
+function encodeFileUriSegment(seg) {
+  return encodeURIComponent(seg).replace(/%3A/gi, ':');
+}
+
+export function buildSessionFileResourceUri(sessionId, relPath) {
+  const cleanRel = String(relPath || '')
+    .replace(/\\/g, '/')
+    .replace(/^\/+/, '');
+  const encodedRel = cleanRel.split('/').map(encodeFileUriSegment).join('/');
+  return `dsh-resource://file/session/${encodeFileUriSegment(sessionId)}/${encodedRel}`;
+}
+
+async function waitForMountedRightSidebarSession(sidebarRight, sessions, timeoutMs = 3000) {
+  const readNow = () => {
+    const mounted =
+      sidebarRight &&
+      sidebarRight.mounted &&
+      typeof sidebarRight.mounted.getSnapshot === 'function'
+        ? sidebarRight.mounted.getSnapshot()
+        : undefined;
+    if (mounted) return String(mounted);
+    const byId =
+      sessions && sessions.list && typeof sessions.list.getSnapshot === 'function'
+        ? sessions.list.getSnapshot().byId || {}
+        : {};
+    for (const s of Object.values(byId)) {
+      if (s && s.id && ((s.retainedBy && s.retainedBy.mainView) || 0) > 0) {
+        return String(s.id);
+      }
+    }
+    return '';
+  };
+
+  const immediate = readNow();
+  if (immediate) return immediate;
+
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const timer = setInterval(() => {
+      const hit = readNow();
+      if (hit || Date.now() - started >= timeoutMs) {
+        clearInterval(timer);
+        resolve(hit || '');
+      }
+    }, 35);
+  });
+}
+
+const UNIVER_WORKBENCH_EXTS = new Set(['.xlsx', '.xls', '.csv', '.tsv', '.docx', '.pptx']);
+
+export async function openFileInWorkbench(workbenchCtx, relPath) {
+  const cleanRel = String(relPath || '')
+    .replace(/\\/g, '/')
+    .replace(/^\/+/, '');
+  if (!cleanRel) return false;
+
+  let targetRel = cleanRel;
+  const extMatch = cleanRel.match(/(\.[a-z0-9]+)$/i);
+  const ext = extMatch ? extMatch[1].toLowerCase() : '';
+  if (UNIVER_WORKBENCH_EXTS.has(ext) && ext !== '.xls') {
+    try {
+      const conv = await libraryFetch('open-univer', {
+        method: 'POST',
+        body: { path: cleanRel },
+      });
+      if (conv && conv.univerRelPath) {
+        targetRel = String(conv.univerRelPath).replace(/^\/+/, '');
+      }
+    } catch {
+      // 若伴生转换不可用，平滑回退至内置文档预览器
+    }
+  }
+
+  const { layout, sidebarRight, sessions, uiWorkspace } = workbenchCtx || {};
+
+  if (layout && typeof layout.closePanel === 'function') {
+    layout.closePanel();
+  } else if (layout && typeof layout.selectPanel === 'function') {
+    layout.selectPanel(null);
+  }
+
+  let sid = await waitForMountedRightSidebarSession(sidebarRight, sessions, 120);
+  if (!sid) {
+    if (typeof window !== 'undefined' && typeof window.__dshStartPresetSession === 'function') {
+      try {
+        sid = (await window.__dshStartPresetSession('standard')) || '';
+      } catch {}
+    } else if (uiWorkspace && typeof uiWorkspace.startSession === 'function') {
+      try {
+        uiWorkspace.startSession();
+      } catch {}
+    }
+    if (!sid) {
+      sid = await waitForMountedRightSidebarSession(sidebarRight, sessions, 3000);
+    } else {
+      await waitForMountedRightSidebarSession(sidebarRight, sessions, 600);
+    }
+  }
+
+  if (sidebarRight && typeof sidebarRight.openResource === 'function' && sid) {
+    const uri = buildSessionFileResourceUri(sid, targetRel);
+    try {
+      sidebarRight.openResource(uri, { destination: 'sidebar' });
+      return true;
+    } catch {
+      // 若某个生僻扩展名暂无专用预览器认领，降级打开工作台右侧文件树定位查看
+    }
+  }
+  if (sidebarRight && typeof sidebarRight.openTab === 'function') {
+    try {
+      sidebarRight.openTab('files');
+      return true;
+    } catch {}
+  }
+  return false;
+}
+
 const LIBRARY_CSS = `
 .q-lib-shell {
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
+  grid-template-columns: 264px minmax(0, 1fr);
   height: 100%;
   background: var(--q-canvas);
   color: var(--q-text-1);
@@ -70,84 +191,195 @@ const LIBRARY_CSS = `
 .q-lib-nav {
   background: var(--q-surface-1);
   border-right: 1px solid var(--q-line);
-  padding: 16px 12px;
+  padding: 14px 10px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 10px;
   overflow-y: auto;
-}
-.q-lib-nav-group {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.q-lib-nav-group--shared {
-  padding-top: 10px;
-  border-top: 1px solid var(--q-line);
 }
 .q-lib-nav-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-height: 36px;
-  padding: 0 4px 0 10px;
-  font-size: 13.5px;
+  min-height: 34px;
+  padding: 0 6px 0 10px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--q-text-1);
 }
-.q-lib-nav-head__title {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  color: var(--q-text-1);
+.q-lib-tree-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
-.q-lib-nav-btn {
+.q-lib-tree-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
-  height: 36px;
-  padding: 0 10px;
-  border: 0;
+  gap: 4px;
+  min-height: 34px;
+  padding: 0 6px;
   border-radius: var(--q-r-md);
-  background: transparent;
   color: var(--q-text-2);
-  font-size: 13.5px;
-  font-weight: 500;
-  font-family: var(--q-font-sans);
-  cursor: pointer;
-  text-align: left;
   transition: background-color 120ms ease, color 120ms ease;
 }
-.q-lib-nav-btn--sub {
-  padding-left: 18px;
-}
-.q-lib-nav-btn:hover {
+.q-lib-tree-row:hover {
   background: var(--q-surface-2);
   color: var(--q-text-1);
 }
-.q-lib-nav-btn.active {
+.q-lib-tree-row.is-active {
   background: var(--q-brand-subtle);
   color: var(--q-brand);
   font-weight: 600;
 }
-.q-lib-seg-prominent {
-  padding: 3px;
-  border: 1px solid var(--q-line-strong);
-  background: var(--q-surface-2);
+.q-lib-tree-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--q-r-sm);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  flex-shrink: 0;
 }
-.q-lib-seg-prominent .q-seg__item {
-  font-weight: 500;
-  color: var(--q-text-2);
+.q-lib-tree-toggle:hover {
+  background: var(--q-surface-3);
 }
-.q-lib-seg-prominent .q-seg__item[aria-pressed="true"],
-.q-lib-seg-prominent .q-seg__item[aria-selected="true"] {
-  background: var(--q-brand);
-  color: var(--q-text-on-brand);
+.q-lib-tree-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-family: var(--q-font-sans);
+  font-size: 13.5px;
+  font-weight: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.q-lib-tree-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+.q-lib-tree-count {
+  font-size: 11.5px;
+  color: var(--q-text-3);
+  font-family: var(--q-font-mono);
+  flex-shrink: 0;
+}
+.q-lib-tree-add {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--q-r-sm);
+  background: transparent;
+  color: var(--q-text-3);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.q-lib-tree-row:hover .q-lib-tree-add,
+.q-lib-tree-row.is-active .q-lib-tree-add {
+  display: inline-flex;
+}
+.q-lib-tree-add:hover {
+  background: var(--q-surface-3);
+  color: var(--q-brand);
+}
+.q-lib-nav-foot {
+  padding: 10px 10px 4px;
+  border-top: 1px solid var(--q-line);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--q-text-3);
+}
+.q-lib-main {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  overflow-y: auto;
+  background: var(--q-surface-0);
+}
+.q-lib-drop-overlay {
+  position: sticky;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 40;
+  margin: 12px 24px 0;
+  padding: 14px 18px;
+  border-radius: var(--q-r-lg);
+  border: 2px solid var(--q-brand);
+  background: var(--q-brand-subtle);
+  color: var(--q-brand-text);
+  font-size: 14px;
   font-weight: 600;
-  box-shadow: var(--q-shadow-seg);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.q-lib-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 15;
+  min-height: 56px;
+  padding: 10px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  background: var(--q-surface-0);
+  border-bottom: 1px solid var(--q-line);
+}
+.q-lib-crumbs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.q-lib-crumb-btn {
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--q-r-sm);
+  background: transparent;
+  color: var(--q-text-2);
+  font-family: var(--q-font-sans);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.q-lib-crumb-btn:hover {
+  background: var(--q-surface-2);
+  color: var(--q-text-1);
+}
+.q-lib-crumb-btn.is-current {
+  color: var(--q-text-1);
+  font-weight: 600;
+}
+.q-lib-content {
+  padding: 20px 24px 48px;
+  flex: 1;
 }
 .q-lib-more-btn {
   display: inline-flex;
@@ -164,70 +396,13 @@ const LIBRARY_CSS = `
   font-size: 16px;
   font-weight: 700;
   line-height: 1;
-  letter-spacing: 1px;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 .q-lib-more-btn:hover {
   background: var(--q-surface-2);
   border-color: var(--q-line-strong);
   color: var(--q-brand);
-}
-.q-lib-more-btn:focus-visible {
-  outline: none;
-  box-shadow: var(--q-focus);
-}
-.q-lib-artifact-strip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding: 12px 16px;
-  border-radius: var(--q-r-md);
-  border: 1px solid var(--q-line);
-  background: var(--q-surface-1);
-  color: var(--q-text-2);
-  font-size: 13.5px;
-  line-height: 21px;
-}
-.q-ver-current-tag {
-  background: var(--q-brand-subtle);
-  color: var(--q-brand-text);
-  font-weight: 600;
-}
-.q-lib-space-badge {
-  background: var(--q-brand-subtle);
-  color: var(--q-brand-text);
-  font-weight: 500;
-  flex-shrink: 0;
-}
-.q-lib-main {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  height: 100%;
-  overflow-y: auto;
-  background: var(--q-surface-0);
-}
-.q-lib-topbar {
-  position: sticky;
-  top: 0;
-  z-index: 15;
-  min-height: 56px;
-  padding: 10px 24px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  background: var(--q-surface-0);
-  border-bottom: 1px solid var(--q-line);
-}
-.q-lib-content {
-  padding: 20px 24px 48px;
-  flex: 1;
 }
 .q-ext-badge {
   display: inline-flex;
@@ -246,66 +421,17 @@ const LIBRARY_CSS = `
 }
 .q-ext-badge[data-ext="DOCX"],
 .q-ext-badge[data-ext="XLSX"],
+.q-ext-badge[data-ext="XLS"],
 .q-ext-badge[data-ext="PPTX"] {
   background: var(--q-brand-subtle);
   color: var(--q-brand-text);
-}
-.q-tpl-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(292px, 1fr));
-  gap: 16px;
-}
-.q-tpl-card {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 18px 20px;
-  border-radius: var(--q-r-lg);
-  border: 1px solid var(--q-line);
-  background: var(--q-surface-1);
-  transition: border-color 140ms ease, background-color 140ms ease;
-}
-.q-tpl-card:hover {
-  border-color: var(--q-line-strong);
-  background: var(--q-surface-0);
-}
-.q-tpl-card__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.q-tpl-card__title {
-  margin: 0;
-  font-size: 15.5px;
-  line-height: 22px;
-  font-weight: 600;
-  color: var(--q-text-1);
-  cursor: pointer;
-}
-.q-tpl-card__title:hover {
-  color: var(--q-brand);
-}
-.q-tpl-card__desc {
-  margin: 0;
-  font-size: 13px;
-  line-height: 20px;
-  color: var(--q-text-2);
-}
-.q-tpl-card__actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding-top: 4px;
 }
 .q-doc-toolbar {
   position: sticky;
   top: 0;
   z-index: 20;
-  min-height: 48px;
-  padding: 6px 20px;
+  min-height: 52px;
+  padding: 8px 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -320,53 +446,40 @@ const LIBRARY_CSS = `
   overflow-y: auto;
   background: var(--q-surface-0);
 }
-.q-doc-stage--flush {
-  padding: 12px 16px 16px;
-}
 .q-doc-canvas {
-  max-width: 820px;
+  max-width: 760px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
-.q-doc-preview-scroll {
-  max-width: 980px;
-  margin: 0 auto;
-  overflow-x: auto;
+.q-doc-canvas--wide {
+  max-width: 1080px;
+}
+.q-doc-paper {
+  padding: 32px 40px;
   border: 1px solid var(--q-line);
   border-radius: var(--q-r-lg);
+  background: var(--q-surface-0);
+  color: var(--q-text-1);
+  font-size: 15px;
+  line-height: 27px;
+}
+.q-doc-preview-frame-wrap {
+  max-width: 1040px;
+  margin: 0 auto;
+  border: 1px solid var(--q-line);
+  border-radius: var(--q-r-lg);
+  overflow: hidden;
   background: var(--q-surface-1);
 }
 .q-doc-preview-iframe {
   display: block;
   width: 100%;
-  min-width: 640px;
-  height: calc(100vh - 140px);
-  min-height: 520px;
+  height: calc(100vh - 150px);
+  min-height: 540px;
   border: 0;
   background: var(--q-surface-0);
-}
-.q-oo-wrap {
-  width: 100%;
-  height: calc(100vh - 112px);
-  min-height: calc(100vh - 120px);
-  border: 1px solid var(--q-line);
-  border-radius: var(--q-r-md);
-  overflow: hidden;
-  background: var(--q-surface-1);
-}
-.q-oo-host {
-  width: 100%;
-  height: 100%;
-  min-height: calc(100vh - 120px);
-}
-.q-oo-host iframe {
-  width: 100% !important;
-  height: 100% !important;
-  min-height: calc(100vh - 120px) !important;
-  border: 0 !important;
-  display: block;
 }
 .q-rich-editor {
   border: 1px solid var(--q-line);
@@ -403,7 +516,6 @@ const LIBRARY_CSS = `
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 .q-rich-tool-btn:hover:not(:disabled) {
   background: var(--q-surface-2);
@@ -428,11 +540,11 @@ const LIBRARY_CSS = `
 }
 .q-rich-body {
   padding: 28px 36px 40px;
-  min-height: 440px;
+  min-height: 420px;
 }
 .q-rich-body .ProseMirror {
   outline: none;
-  min-height: 380px;
+  min-height: 360px;
   color: var(--q-text-1);
   font-family: var(--q-font-sans);
   font-size: 15px;
@@ -487,16 +599,6 @@ const LIBRARY_CSS = `
   gap: 8px;
   margin: 6px 0;
 }
-.q-rich-body .ProseMirror ul[data-type="taskList"] li > label {
-  margin-top: 4px;
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-}
-.q-rich-body .ProseMirror ul[data-type="taskList"] li > div {
-  flex: 1;
-  min-width: 0;
-}
 .q-rich-body .ProseMirror blockquote {
   margin: 12px 0;
   padding: 8px 14px;
@@ -539,11 +641,29 @@ const LIBRARY_CSS = `
   padding: 8px 10px;
   vertical-align: top;
   text-align: left;
-  min-width: 72px;
 }
 .q-rich-body .ProseMirror th {
   background: var(--q-surface-1);
   font-weight: 600;
+}
+.q-rich-body .ProseMirror img.q-rich-img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 12px 0 16px;
+  border-radius: var(--q-r-md);
+  border: 1px solid var(--q-line);
+  background: var(--q-surface-1);
+  cursor: zoom-in;
+}
+.q-rich-zoom-img {
+  display: block;
+  max-width: 100%;
+  max-height: 76vh;
+  margin: 0 auto;
+  border-radius: var(--q-r-md);
+  border: 1px solid var(--q-line);
+  background: var(--q-surface-1);
 }
 .q-search-mark {
   background: var(--q-brand-subtle);
@@ -558,8 +678,10 @@ const LIBRARY_CSS = `
   .q-lib-nav {
     border-right: 0;
     border-bottom: 1px solid var(--q-line);
+    max-height: 240px;
   }
-  .q-rich-body {
+  .q-rich-body,
+  .q-doc-paper {
     padding: 18px 16px 28px;
   }
 }

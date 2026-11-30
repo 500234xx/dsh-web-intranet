@@ -303,6 +303,43 @@ function fmtTime(val, { dateOnly = false } = {}) {
   }
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
+function fillComposerInput(promptText, { onlyIfEmpty = false } = {}) {
+  if (typeof document === "undefined" || !promptText) return false;
+  const ce = document.querySelector('[data-composer-seat] [contenteditable="true"]') || document.querySelector('[data-composer-input="true"]') || document.querySelector('[contenteditable="true"][role="textbox"]') || document.querySelector('[contenteditable="true"]');
+  if (ce) {
+    if (onlyIfEmpty && String(ce.textContent || "").trim().length > 0) return false;
+    ce.focus();
+    try {
+      const sel = window.getSelection && window.getSelection();
+      if (sel && document.createRange) {
+        const range = document.createRange();
+        range.selectNodeContents(ce);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+      const ok = typeof document.execCommand === "function" && document.execCommand("insertText", false, promptText);
+      if (!ok) {
+        ce.textContent = promptText;
+        ce.dispatchEvent(
+          typeof InputEvent === "function" ? new InputEvent("input", { bubbles: true, inputType: "insertText", data: promptText }) : new Event("input", { bubbles: true })
+        );
+      }
+    } catch {
+      ce.textContent = promptText;
+      ce.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    return true;
+  }
+  const ta = document.querySelector("textarea");
+  if (!ta) return false;
+  if (onlyIfEmpty && String(ta.value || "").trim().length > 0) return false;
+  const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
+  if (setter) setter.call(ta, promptText);
+  else ta.value = promptText;
+  ta.dispatchEvent(new Event("input", { bubbles: true }));
+  ta.focus();
+  return true;
+}
 
 // deploy/instance/ui-kit/src/components.jsx
 var import_react3 = __toESM(require("react"), 1);
@@ -512,6 +549,9 @@ function ToastProvider({ children, portalNode }) {
     stack && typeof document !== "undefined" ? (0, import_react_dom.createPortal)(stack, portalNode || document.body) : stack
   ] });
 }
+function useToast() {
+  return (0, import_react3.useContext)(ToastContext);
+}
 function EmptyState({ icon = "inbox", title, desc, action, className = "" }) {
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: `q-empty ${className}`.trim(), children: [
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Icon, { name: icon, size: 20 }),
@@ -529,6 +569,7 @@ var import_dsh_client_store = require("@deepseek-ai/dsh-client-store");
 var import_react4 = __toESM(require("react"), 1);
 var import_jsx_runtime2 = require("react/jsx-runtime");
 var PBASE = "/services/platform";
+var DEFAULT_VIEWPORT = { width: 1280, height: 800 };
 var STEP_TOOL_LABELS = {
   browser_navigate: "打开网页",
   browser_navigate_back: "返回上一页",
@@ -556,8 +597,25 @@ var STEP_TOOL_LABELS = {
   browser_resize: "调整页面视口",
   browser_console_messages: "读取页面日志",
   browser_network_requests: "读取页面请求",
-  browser_guard: "安全访问拦截"
+  browser_guard: "安全访问拦截",
+  waiting_user_login: "等待人工登录",
+  user_login_resumed: "已完成人工登录，继续任务"
 };
+var SPECIAL_NAV_KEYS = /* @__PURE__ */ new Set([
+  "Enter",
+  "Tab",
+  "Backspace",
+  "Delete",
+  "Escape",
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown"
+]);
 function localizeStepLabel(step) {
   if (!step) return "网页操作";
   const raw = String(step.step_summary || step.action_type || "").trim();
@@ -595,34 +653,473 @@ function frameSrc(step) {
   }
   return "";
 }
+function InteractiveLoginView({ loginPause, onResumed }) {
+  const toast = useToast();
+  const [frame, setFrame] = (0, import_react4.useState)({
+    imageSrc: "",
+    url: loginPause?.url || "",
+    title: loginPause?.title || "",
+    viewport: loginPause?.viewport || DEFAULT_VIEWPORT
+  });
+  const [canvasFocused, setCanvasFocused] = (0, import_react4.useState)(false);
+  const [resuming, setResuming] = (0, import_react4.useState)(false);
+  const imgRef = (0, import_react4.useRef)(null);
+  const inputBridgeRef = (0, import_react4.useRef)(null);
+  const frameInflightRef = (0, import_react4.useRef)(false);
+  const composingRef = (0, import_react4.useRef)(false);
+  const lastMoveAtRef = (0, import_react4.useRef)(0);
+  const lastWheelAtRef = (0, import_react4.useRef)(0);
+  const pullInteractFrame = (0, import_react4.useCallback)(async () => {
+    if (frameInflightRef.current) return;
+    if (typeof document !== "undefined" && document.hidden) return;
+    frameInflightRef.current = true;
+    try {
+      const r = await fetch("api/dsh-web-browser/interact/frame", {
+        credentials: "same-origin",
+        cache: "no-store"
+      });
+      if (!r.ok) return;
+      const data = await r.json();
+      if (data && data.image_b64) {
+        const mime = data.mime || "image/jpeg";
+        setFrame((prev) => ({
+          imageSrc: `data:${mime};base64,${data.image_b64}`,
+          url: data.url || prev.url,
+          title: data.title || prev.title,
+          viewport: data.viewport && data.viewport.width && data.viewport.height ? data.viewport : prev.viewport
+        }));
+      }
+    } catch {
+    } finally {
+      frameInflightRef.current = false;
+    }
+  }, []);
+  (0, import_react4.useEffect)(() => {
+    void pullInteractFrame();
+    const timer = setInterval(() => {
+      void pullInteractFrame();
+    }, 250);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [pullInteractFrame]);
+  const postInteractEvent = (0, import_react4.useCallback)(
+    async (payload, refreshSoon = false) => {
+      try {
+        await fetch("api/dsh-web-browser/interact/event", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        if (refreshSoon) {
+          setTimeout(() => {
+            void pullInteractFrame();
+          }, 80);
+        }
+      } catch {
+      }
+    },
+    [pullInteractFrame]
+  );
+  const mapPointerToViewport = (0, import_react4.useCallback)(
+    (clientX, clientY) => {
+      const imgEl = imgRef.current;
+      const vp = frame.viewport || DEFAULT_VIEWPORT;
+      if (!imgEl) return { x: 0, y: 0 };
+      const rect = imgEl.getBoundingClientRect();
+      if (!rect.width || !rect.height) return { x: 0, y: 0 };
+      const scaleX = vp.width / rect.width;
+      const scaleY = vp.height / rect.height;
+      const x = Math.max(0, Math.min(vp.width - 1, Math.round((clientX - rect.left) * scaleX)));
+      const y = Math.max(0, Math.min(vp.height - 1, Math.round((clientY - rect.top) * scaleY)));
+      return { x, y };
+    },
+    [frame.viewport]
+  );
+  const focusInputBridge = () => {
+    if (inputBridgeRef.current) {
+      inputBridgeRef.current.focus({ preventScroll: true });
+    }
+  };
+  const handleCanvasClick = (e) => {
+    e.preventDefault();
+    focusInputBridge();
+    const pt = mapPointerToViewport(e.clientX, e.clientY);
+    void postInteractEvent(
+      {
+        kind: e.detail >= 2 ? "dblclick" : "click",
+        x: pt.x,
+        y: pt.y,
+        button: "left",
+        shiftKey: e.shiftKey,
+        altKey: e.altKey,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey
+      },
+      true
+    );
+  };
+  const handleCanvasContextMenu = (e) => {
+    e.preventDefault();
+    focusInputBridge();
+    const pt = mapPointerToViewport(e.clientX, e.clientY);
+    void postInteractEvent(
+      {
+        kind: "click",
+        x: pt.x,
+        y: pt.y,
+        button: "right",
+        shiftKey: e.shiftKey,
+        altKey: e.altKey,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey
+      },
+      true
+    );
+  };
+  const handleCanvasMouseMove = (e) => {
+    const now = Date.now();
+    if (now - lastMoveAtRef.current < 120) return;
+    lastMoveAtRef.current = now;
+    const pt = mapPointerToViewport(e.clientX, e.clientY);
+    void postInteractEvent({
+      kind: "mousemove",
+      x: pt.x,
+      y: pt.y
+    });
+  };
+  const handleCanvasWheel = (e) => {
+    const now = Date.now();
+    if (now - lastWheelAtRef.current < 45) return;
+    lastWheelAtRef.current = now;
+    const pt = mapPointerToViewport(e.clientX, e.clientY);
+    void postInteractEvent(
+      {
+        kind: "wheel",
+        x: pt.x,
+        y: pt.y,
+        deltaX: Math.round(e.deltaX),
+        deltaY: Math.round(e.deltaY)
+      },
+      true
+    );
+  };
+  const handleBridgeKeyDown = (e) => {
+    if (e.nativeEvent?.isComposing || composingRef.current || e.keyCode === 229) {
+      return;
+    }
+    const lowerKey = String(e.key || "").toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && lowerKey === "v") {
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && lowerKey === "a") {
+      e.preventDefault();
+      e.stopPropagation();
+      if (inputBridgeRef.current) inputBridgeRef.current.value = "";
+      void postInteractEvent({ kind: "key", key: "a", selectAll: true }, true);
+      return;
+    }
+    if (SPECIAL_NAV_KEYS.has(e.key)) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (inputBridgeRef.current) inputBridgeRef.current.value = "";
+      void postInteractEvent(
+        {
+          kind: "key",
+          key: e.key,
+          code: e.code || "",
+          shiftKey: e.shiftKey,
+          altKey: e.altKey,
+          ctrlKey: e.ctrlKey,
+          metaKey: e.metaKey
+        },
+        true
+      );
+      return;
+    }
+    if (e.key && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (inputBridgeRef.current) inputBridgeRef.current.value = "";
+      void postInteractEvent(
+        {
+          kind: "key",
+          key: e.key,
+          code: e.code || "",
+          shiftKey: e.shiftKey
+        },
+        true
+      );
+    }
+  };
+  const handleCompositionStart = () => {
+    composingRef.current = true;
+  };
+  const handleCompositionEnd = (e) => {
+    composingRef.current = false;
+    const committed = e.data || (inputBridgeRef.current ? inputBridgeRef.current.value : "");
+    if (inputBridgeRef.current) inputBridgeRef.current.value = "";
+    if (committed) {
+      void postInteractEvent({ kind: "text", text: committed }, true);
+    }
+  };
+  const handlePaste = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const pasted = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
+    if (inputBridgeRef.current) inputBridgeRef.current.value = "";
+    if (pasted) {
+      void postInteractEvent({ kind: "text", text: pasted }, true);
+    }
+  };
+  const handleBridgeChange = (e) => {
+    if (composingRef.current) return;
+    const raw = e.target.value;
+    e.target.value = "";
+    if (raw) {
+      void postInteractEvent({ kind: "text", text: raw }, true);
+    }
+  };
+  const handleResumeClick = async () => {
+    setResuming(true);
+    try {
+      const r = await fetch("api/dsh-web-browser/interact/resume", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: "{}"
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        if (toast) toast(data && data.error || "恢复任务失败，请重试", "danger");
+        setResuming(false);
+        return;
+      }
+      setFrame((prev) => ({ ...prev, imageSrc: "" }));
+      const turnRunning = typeof document !== "undefined" && Boolean(document.querySelector("[data-chat-running]"));
+      const prefilled = !turnRunning ? fillComposerInput("我已完成页面登录，请继续执行刚才的网页任务。", { onlyIfEmpty: true }) : false;
+      if (toast) {
+        toast(
+          prefilled ? "已恢复自动操作，继续指令已填入对话输入框，按回车即可继续" : "已恢复自动操作，可继续对话指令"
+        );
+      }
+      onResumed(data);
+    } catch {
+      if (toast) toast("恢复任务请求异常，请稍后重试", "danger");
+      setResuming(false);
+    }
+  };
+  const displayUrl = frame.url || loginPause?.url || "";
+  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { style: { display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
+      "div",
+      {
+        "data-testid": "browser-login-pause-banner",
+        style: {
+          padding: "12px 14px",
+          background: "var(--q-warning-subtle)",
+          borderBottom: "1px solid var(--q-line-strong)",
+          display: "flex",
+          flexDirection: "column",
+          gap: 10
+        },
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { style: { display: "flex", alignItems: "flex-start", gap: 8 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+              Icon,
+              {
+                name: "alert",
+                size: 16,
+                style: { color: "var(--q-warning)", marginTop: 2, flexShrink: 0 }
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { style: { minWidth: 0, flex: 1, display: "flex", flexDirection: "column", gap: 4 }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { style: { fontWeight: 600, color: "var(--q-text-1)", lineHeight: "20px" }, children: "检测到登录页，请直接在下方画面点击输入账号密码或扫码登录" }),
+              displayUrl ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+                "div",
+                {
+                  className: "q-subtle",
+                  style: {
+                    fontFamily: "var(--q-font-mono)",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap"
+                  },
+                  title: displayUrl,
+                  children: displayUrl
+                }
+              ) : null
+            ] })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "q-subtle", children: canvasFocused ? "画布已激活，支持键盘输入、中文输入法与粘贴" : "点击下方网页输入框即可直接输入" }),
+            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+              Button,
+              {
+                variant: "primary",
+                size: "sm",
+                icon: "check",
+                busy: resuming,
+                "data-testid": "browser-login-resume-btn",
+                onClick: handleResumeClick,
+                children: "我已登录，继续任务"
+              }
+            )
+          ] })
+        ]
+      }
+    ),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
+      "div",
+      {
+        style: {
+          flex: 1,
+          overflowY: "auto",
+          padding: 12,
+          background: "var(--q-surface-2)",
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          gap: 8
+        },
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
+            "div",
+            {
+              "data-testid": "browser-interact-canvas",
+              role: "application",
+              "aria-label": "登录页实时交互画布",
+              onClick: handleCanvasClick,
+              onContextMenu: handleCanvasContextMenu,
+              onMouseMove: handleCanvasMouseMove,
+              onWheel: handleCanvasWheel,
+              style: {
+                position: "relative",
+                width: "100%",
+                borderRadius: "var(--q-r-md)",
+                overflow: "hidden",
+                border: canvasFocused ? "1.5px solid var(--q-brand)" : "1px solid var(--q-line-strong)",
+                boxShadow: canvasFocused ? "var(--q-focus)" : "var(--q-shadow-pop)",
+                background: "var(--q-surface-0)",
+                cursor: "pointer"
+              },
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+                  "input",
+                  {
+                    ref: inputBridgeRef,
+                    type: "text",
+                    "aria-label": "登录页实时键盘输入通道",
+                    autoComplete: "off",
+                    autoCorrect: "off",
+                    autoCapitalize: "off",
+                    spellCheck: false,
+                    onFocus: () => setCanvasFocused(true),
+                    onBlur: () => setCanvasFocused(false),
+                    onKeyDown: handleBridgeKeyDown,
+                    onCompositionStart: handleCompositionStart,
+                    onCompositionEnd: handleCompositionEnd,
+                    onPaste: handlePaste,
+                    onChange: handleBridgeChange,
+                    style: {
+                      position: "absolute",
+                      left: 0,
+                      top: 0,
+                      width: 1,
+                      height: 1,
+                      opacity: 0,
+                      border: 0,
+                      padding: 0,
+                      margin: 0,
+                      pointerEvents: "none"
+                    }
+                  }
+                ),
+                frame.imageSrc ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+                  "img",
+                  {
+                    ref: imgRef,
+                    src: frame.imageSrc,
+                    alt: frame.title || "登录页实时画面",
+                    draggable: false,
+                    style: {
+                      width: "100%",
+                      height: "auto",
+                      display: "block",
+                      userSelect: "none"
+                    }
+                  }
+                ) : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+                  "div",
+                  {
+                    className: "q-muted",
+                    style: {
+                      minHeight: 220,
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      padding: 24
+                    },
+                    children: "正在连接本机登录画面…"
+                  }
+                )
+              ]
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "q-subtle", style: { textAlign: "center", padding: "2px 8px" }, children: "登录操作仅在您的浏览器与个人隔离容器间实时传输，平台绝不保存或记录任何账号密码。" })
+        ]
+      }
+    )
+  ] });
+}
 function LivePanel({ sessionId, useStore, actions }) {
   const selectedStep = useStore((s) => s.selectedStep);
   const [live, setLive] = (0, import_react4.useState)({
+    status: "idle",
     chromiumRunning: false,
     steps: [],
+    loginPause: {
+      active: false,
+      url: "",
+      title: "",
+      viewport: DEFAULT_VIEWPORT
+    },
     loading: true
   });
   const [zoomStep, setZoomStep] = (0, import_react4.useState)(null);
-  const fetchLive = (0, import_react4.useCallback)(async () => {
+  const applyStatusData = (0, import_react4.useCallback)((data) => {
+    const lp = data && data.login_pause || {};
+    setLive({
+      status: String(data && data.status || "idle"),
+      chromiumRunning: Boolean(data && data.chromiumRunning),
+      steps: Array.isArray(data && data.steps) ? data.steps : [],
+      loginPause: {
+        active: Boolean(lp.active),
+        url: String(lp.url || ""),
+        title: String(lp.title || ""),
+        viewport: lp.viewport && lp.viewport.width && lp.viewport.height ? lp.viewport : DEFAULT_VIEWPORT
+      },
+      loading: false
+    });
+  }, []);
+  const fetchStatus = (0, import_react4.useCallback)(async () => {
     if (typeof document !== "undefined" && document.hidden) return;
     try {
       const q = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : "";
-      const r = await fetch(`api/dsh-web-browser/live${q}`, {
-        credentials: "same-origin"
+      const r = await fetch(`api/dsh-web-browser/status${q}`, {
+        credentials: "same-origin",
+        cache: "no-store"
       });
       if (r.ok) {
         const data = await r.json();
-        setLive({
-          chromiumRunning: Boolean(data.chromiumRunning),
-          steps: Array.isArray(data.steps) ? data.steps : [],
-          loading: false
-        });
+        applyStatusData(data);
         return;
       }
     } catch {
     }
     setLive((prev) => ({ ...prev, loading: false }));
-  }, [sessionId]);
+  }, [sessionId, applyStatusData]);
   (0, import_react4.useEffect)(() => {
     if (sessionId) {
       fetch("api/dsh-web-browser/active-session", {
@@ -633,18 +1130,18 @@ function LivePanel({ sessionId, useStore, actions }) {
       }).catch(() => {
       });
     }
-    void fetchLive();
-  }, [sessionId, fetchLive]);
+    void fetchStatus();
+  }, [sessionId, fetchStatus]);
   (0, import_react4.useEffect)(() => {
-    const intervalMs = live.chromiumRunning ? 1500 : 8e3;
+    const intervalMs = live.chromiumRunning || live.loginPause.active ? 1500 : 6e3;
     const timer = setInterval(() => {
       if (typeof document === "undefined" || !document.hidden) {
-        void fetchLive();
+        void fetchStatus();
       }
     }, intervalMs);
     const onVisibility = () => {
       if (!document.hidden) {
-        void fetchLive();
+        void fetchStatus();
       }
     };
     if (typeof document !== "undefined") {
@@ -656,8 +1153,24 @@ function LivePanel({ sessionId, useStore, actions }) {
         document.removeEventListener("visibilitychange", onVisibility);
       }
     };
-  }, [live.chromiumRunning, fetchLive]);
+  }, [live.chromiumRunning, live.loginPause.active, fetchStatus]);
+  const handleResumed = (0, import_react4.useCallback)(
+    (resumePayload) => {
+      actions.selectStep(null);
+      if (resumePayload && Array.isArray(resumePayload.steps)) {
+        applyStatusData(resumePayload);
+      } else {
+        setLive((prev) => ({
+          ...prev,
+          loginPause: { ...prev.loginPause, active: false }
+        }));
+        void fetchStatus();
+      }
+    },
+    [actions, applyStatusData, fetchStatus]
+  );
   const steps = live.steps;
+  const isWaitingLogin = Boolean(live.loginPause && live.loginPause.active);
   const switchedHostByStep = (0, import_react4.useMemo)(() => {
     const map = /* @__PURE__ */ new Map();
     let prevHost = "";
@@ -716,15 +1229,15 @@ function LivePanel({ sessionId, useStore, actions }) {
               /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
                 StatusDot,
                 {
-                  tone: live.chromiumRunning ? "ok" : "idle",
-                  label: live.chromiumRunning ? steps.length > 0 ? "网页操作就绪 · 实时同步" : "网页操作环境已就绪" : "网页操作待命中"
+                  tone: isWaitingLogin ? "warn" : live.chromiumRunning ? "ok" : "idle",
+                  label: isWaitingLogin ? "等待人工登录 · 实时交互已开启" : live.chromiumRunning ? steps.length > 0 ? "网页操作就绪 · 实时同步" : "网页操作环境已就绪" : "网页操作待命中"
                 }
               ),
-              /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Button, { size: "sm", variant: "secondary", icon: "refresh", onClick: fetchLive, children: "刷新" })
+              /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Button, { size: "sm", variant: "secondary", icon: "refresh", onClick: fetchStatus, children: "刷新" })
             ]
           }
         ),
-        current ? /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
+        isWaitingLogin ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(InteractiveLoginView, { loginPause: live.loginPause, onResumed: handleResumed }) : current ? /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
           /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
             "div",
             {
@@ -739,7 +1252,7 @@ function LivePanel({ sessionId, useStore, actions }) {
               children: [
                 /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }, children: [
                   /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Tag, { children: `步骤 #${current.step}` }),
-                  current.autofilled ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Tag, { icon: "lock", children: "自动登录已代填" }) : null,
+                  current.waiting_login ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Tag, { icon: "lock", children: "等待人工登录" }) : null,
                   current.blocked ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Tag, { icon: "alert", children: "访问范围已拦截" }) : null,
                   currentSwitchedHost ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Tag, { icon: "globe", children: `已切换至 ${currentSwitchedHost}` }) : null,
                   /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { style: { fontWeight: 600, color: "var(--q-text-1)" }, children: currentLabel })
@@ -873,7 +1386,7 @@ function LivePanel({ sessionId, useStore, actions }) {
           {
             icon: "globe",
             title: "等待网页操作指令",
-            desc: "在左侧对话框输入如“打开百度帮我搜索……”后，此处将实时展示每一步网页画面与操作标记。"
+            desc: "在左侧对话框输入如“打开百度帮我搜索……”后，此处将实时展示每一步网页画面与操作标记；遇到需要登录的系统时可在此直接手动登录。"
           }
         ) }),
         /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
@@ -939,12 +1452,12 @@ function apply(ctx) {
     zh: {
       "type.label": "网页操作",
       "guide.title": "网页操作",
-      "guide.description": "查看网页自动操作步骤记录与关键画面"
+      "guide.description": "查看网页自动操作步骤记录，并在遇到登录页时完成人工登录接管"
     },
     en: {
       "type.label": "Web Activity",
       "guide.title": "Web Activity",
-      "guide.description": "Inspect automated web step frames"
+      "guide.description": "Inspect automated web step frames and complete manual sign-in when prompted"
     }
   });
   const openBrowserTab = (el) => {
@@ -970,9 +1483,18 @@ function apply(ctx) {
         if (inflight || typeof document !== "undefined" && document.hidden) return;
         inflight = true;
         try {
-          const r = await fetch("api/dsh-web-browser/live", { credentials: "same-origin" });
+          const r = await fetch("api/dsh-web-browser/status", {
+            credentials: "same-origin",
+            cache: "no-store"
+          });
           if (!r.ok) return;
           const data = await r.json();
+          const loginActive = Boolean(data && data.login_pause && data.login_pause.active);
+          if (loginActive) {
+            if (!document.querySelector('[data-testid="controlled-browser-live-panel"]')) {
+              openBrowserTab();
+            }
+          }
           const steps = Array.isArray(data && data.steps) ? data.steps : [];
           const maxStep = steps.reduce((m, s) => Math.max(m, Number(s && s.step) || 0), 0);
           if (!initialized) {
@@ -996,7 +1518,7 @@ function apply(ctx) {
       void checkAutoOpen();
       const timer = setInterval(() => {
         void checkAutoOpen();
-      }, 3e3);
+      }, 2e3);
       return () => clearInterval(timer);
     }, "dsh-web-browser-sidebar: auto-open watcher");
   }

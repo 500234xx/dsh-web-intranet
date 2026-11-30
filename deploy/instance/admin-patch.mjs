@@ -73,8 +73,10 @@ const platformManaged = [
   "ui-message-feedback",         // 云端反馈通道（平台审计已有 action_log）
   "ui-brand-official",           // 官方品牌位 → 我们自己的 branding 补丁
   "product-analytics",           // 产品埋点（真实条目 id；不要写成 client-product-analytics）
-  // api-remotes 不能禁——它是 web 客户端 remote.* 服务桥的提供者，禁了整个 UI 起不来；
-  // remote-access 同理保留（对外暴露在 web profile 由别层控制，禁了曾致连接断开）。
+  // 固定保留的核心与原生文档预览文件树能力（严禁加入下方禁用列表）：
+  //   - api-remotes / remote-access：web 客户端 remote.* 服务桥提供者，禁了整个 UI 起不来；
+  //   - ui-sidebar-documentpreview + dsh-office-kit + ui-sidebar-files：官方内置 LibreOffice WASM 预览与右侧工作区文件树，
+  //     与预置默认开启的 dsh-univer-office / dsh-markdown-editor-typora / dsh-file-review 及个人层级资料库无缝协同。
   // 以下条目只存在于桌面 profile，web 树里没有，禁用是空操作，
   // 留在清单防上游以后把它们加进 web bundle：
   "experimental-liveshare",      // 会话共享链接 → 内网不该有
@@ -108,66 +110,76 @@ const platformManaged = [
   "ui-directory-picker-native",
 ];
 
-const adminPatch = [
+const commonInserts = [
+  { id: "dsh-web-activity", name: "/opt/dsh-web/dsh-web-activity.mjs" },
+  { id: "dsh-web-mcp", name: "/opt/dsh-web/dsh-web-mcp.mjs" },
+  // 默认模型服务的顶替件。web 模式经 DSH_PLUGINS 预装进用户
+  // profile；headless 走空 profile + patch 组装，替补件必须显式
+  // insert，漏了就是 headless-runner 等不到 agentDefaultModel。
   {
-    id: "llm-pi-ai",
-    config: {
-      providers: {
-        intranet: {
-          displayName: "内网模型",
-          apiKeyEnv: "DSH_MODEL_API_KEY",
-          api: "openai-completions",
-          baseURL: base,
-          models: models.map((model) => ({
-            id: model.id,
-            name: model.name,
-            contextWindow: model.contextWindow,
-          })),
+    id: "dsh-web-default-model",
+    name: "/opt/dsh-plugins/dsh-web-default-model/host.js",
+  },
+  // DSH 自带的自定义插件索引。发现页用它，不另写市场界面。
+  // plugin-market 宿主保留：它给 agent 提供市场搜索工具；
+  // 发现页 UI 由 dsh-web-market 顶替（platformManaged 里禁用）。
+  { id: "plugin-market", name: "@deepseek-ai/dsh-plugin-market" },
+];
+
+const webOnlyInserts = [
+  { id: "dsh-web-recover", name: "/opt/dsh-web/dsh-web-recover.mjs" },
+  { id: "dsh-web-branding", name: "/opt/dsh-web/dsh-web-branding.mjs" },
+  { id: "dsh-web-workspace", name: "/opt/dsh-web/dsh-web-workspace.mjs" },
+];
+
+function buildBasePatch(inserts) {
+  const patch = [
+    {
+      id: "llm-pi-ai",
+      config: {
+        providers: {
+          intranet: {
+            displayName: "内网模型",
+            apiKeyEnv: "DSH_MODEL_API_KEY",
+            api: "openai-completions",
+            baseURL: base,
+            models: models.map((model) => ({
+              id: model.id,
+              name: model.name,
+              contextWindow: model.contextWindow,
+            })),
+          },
         },
       },
     },
-  },
-  ...internetOnly.map((id) => ({ id, disabled: true })),
-  ...platformManaged.map((id) => ({ id, disabled: true })),
-  // 注意：严禁在此处用 { id: "preset-standard", config: {...} } 覆盖 preset-standard！
-  // Cordis 补丁会整块替换目标条目的 config，若只写 name/description 会抹掉上游
-  // standard.patch.yml 必需的 id: "standard" 与完整 plugins 工具树。
-  // 「通用助手」的中文展示文案统一由 dsh-web-market 在前端与名录层本地化。
-  {
-    // 安装源收敛到内网：备用源名单清空（默认 npmmirror），
-    // pnpm 默认源由实例 .npmrc 钉成 DSH_NPM_REGISTRY。
-    id: "plugin-manager",
-    config: { fallbackRegistries: [] },
-  },
-  {
-    insert: [
-      { id: "dsh-web-activity", name: "/opt/dsh-web/dsh-web-activity.mjs" },
-      { id: "dsh-web-recover", name: "/opt/dsh-web/dsh-web-recover.mjs" },
-      { id: "dsh-web-mcp", name: "/opt/dsh-web/dsh-web-mcp.mjs" },
-      { id: "dsh-web-branding", name: "/opt/dsh-web/dsh-web-branding.mjs" },
-      { id: "dsh-web-workspace", name: "/opt/dsh-web/dsh-web-workspace.mjs" },
-      // 默认模型服务的顶替件。web 模式经 DSH_PLUGINS 预装进用户
-      // profile；headless 走空 profile + patch 组装，替补件必须显式
-      // insert，漏了就是 headless-runner 等不到 agentDefaultModel。
-      { id: "dsh-web-default-model",
-        name: "/opt/dsh-plugins/dsh-web-default-model/host.js" },
-      // DSH 自带的自定义插件索引。发现页用它，不另写市场界面。
-      // plugin-market 宿主保留：它给 agent 提供市场搜索工具；
-      // 发现页 UI 由 dsh-web-market 顶替（platformManaged 里禁用）。
-      { id: "plugin-market", name: "@deepseek-ai/dsh-plugin-market" },
-    ],
-  },
-];
+    ...internetOnly.map((id) => ({ id, disabled: true })),
+    ...platformManaged.map((id) => ({ id, disabled: true })),
+    // 注意：严禁在此处用 { id: "preset-standard", config: {...} } 覆盖 preset-standard！
+    // Cordis 补丁会整块替换目标条目的 config，若只写 name/description 会抹掉上游
+    // standard.patch.yml 必需的 id: "standard" 与完整 plugins 工具树。
+    // 「通用助手」的中文展示文案统一由 dsh-web-market 在前端与名录层本地化。
+    {
+      // 安装源收敛到内网：备用源名单清空（默认 npmmirror），
+      // pnpm 默认源由实例 .npmrc 钉成 DSH_NPM_REGISTRY。
+      id: "plugin-manager",
+      config: { fallbackRegistries: [] },
+    },
+    { insert: inserts },
+  ];
 
-const indexUrl = process.env.DSH_PLUGIN_INDEX_URL;
-if (indexUrl) {
-  adminPatch.push({
-    id: "plugin-market",
-    config: { indexes: [indexUrl] },
-  });
+  const indexUrl = process.env.DSH_PLUGIN_INDEX_URL;
+  if (indexUrl) {
+    patch.push({
+      id: "plugin-market",
+      config: { indexes: [indexUrl] },
+    });
+  }
+  return patch;
 }
 
-const headlessPatch = adminPatch.concat([
+const adminPatch = buildBasePatch([...commonInserts, ...webOnlyInserts]);
+
+const headlessPatch = buildBasePatch(commonInserts).concat([
   {
     insert: [{ id: "mcp-manager", name: "@deepseek-ai/dsh-mcp-manager" }],
   },

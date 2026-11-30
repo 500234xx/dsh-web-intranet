@@ -15,6 +15,7 @@ import {
   Tag,
   Textarea,
   fmtTime,
+  formatBytes,
   platformFetch,
   useDelayedLoading,
   useToast,
@@ -78,15 +79,6 @@ const ECOSYSTEM_LABEL = {
   npm: 'Node (npm)',
   artifacts: '驱动与工具包',
 };
-
-function formatBytes(bytes) {
-  const n = Number(bytes);
-  if (!Number.isFinite(n) || n <= 0) return '';
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-}
 
 async function copyTextToClipboard(text) {
   const value = String(text || '');
@@ -772,7 +764,17 @@ export function IntranetMirrorsPanel() {
           >
             <span>
               当前只读软件源同源地址：
-              <code className="q-mirror-note__code" style={{ marginLeft: 6 }}>
+              <code
+                style={{
+                  marginLeft: 6,
+                  fontFamily: 'var(--q-font-mono)',
+                  fontSize: '12.5px',
+                  padding: '2px 6px',
+                  borderRadius: 'var(--q-radius-xs)',
+                  background: 'var(--q-surface-2)',
+                  color: 'var(--q-text-1)',
+                }}
+              >
                 {subTab === 'pypi' ? pypiIndexUrl : subTab === 'npm' ? npmRegistryUrl : artifactsBaseUrl}
               </code>
               （下方每款包均支持直接点击「离线包」下载标准归档文件，导入隔离环境离线安装）
@@ -1025,7 +1027,7 @@ export function IntranetMirrorsPanel() {
           <div className="q-mirror-list" data-testid="mirrors-pypi-list">
             {filteredPypi.map((proj) => {
               const ver = proj.latest_version || proj.version || '';
-              const sizeStr = formatBytes(proj.total_bytes ?? proj.size);
+              const sizeStr = formatBytes(proj.total_bytes ?? proj.size, { emptyOnZero: true });
               const fileCount = proj.file_count ?? (Array.isArray(proj.files) ? proj.files.length : 0);
               const trustFlag = isHttp ? ` --trusted-host ${hostname}` : '';
               const installCmd = `pip install ${proj.name} -i ${pypiIndexUrl}${trustFlag}`;
@@ -1144,7 +1146,7 @@ export function IntranetMirrorsPanel() {
                   ? pkg.versions[pkg.versions.length - 1]
                   : '');
               const verCount = Array.isArray(pkg.versions) ? pkg.versions.length : 0;
-              const sizeStr = formatBytes(pkg.total_bytes ?? pkg.size);
+              const sizeStr = formatBytes(pkg.total_bytes ?? pkg.size, { emptyOnZero: true });
               const installCmd = `npm install ${pkg.name} --registry ${npmRegistryUrl}`;
               const catLabel = pkg.category_label || NPM_CATEGORY_LABEL[pkg.category] || '底层依赖库';
               const isChecked = selectedNpmSet.has(pkg.name);
@@ -1246,7 +1248,7 @@ export function IntranetMirrorsPanel() {
           {filteredArtifacts.map((item) => {
             const catLabel =
               item.category_label || ARTIFACT_CATEGORY_LABEL[item.category] || item.category || '通用工具';
-            const sizeStr = formatBytes(item.size ?? item.total_bytes);
+            const sizeStr = formatBytes(item.size ?? item.total_bytes, { emptyOnZero: true });
             const { href, fullUrl } = resolveArtifactUrls(item, origin);
             const curlCmd = `curl -fsSLO ${fullUrl}`;
             const rowKey = `${item.category}-${item.filename}`;

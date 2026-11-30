@@ -3,6 +3,7 @@ import {
   BASE,
   actionLabel,
   api,
+  auditActorLabel,
   auditTargetLabel,
   closeModal,
   esc,
@@ -293,7 +294,7 @@ export async function renderAudit(view, toolsEl) {
                       .map((s) => {
                         const pid = s.preset_id || 'standard';
                         const pLabel = presetMap[pid] || '通用助手';
-                        const actorDisp = userNameMap.get(s.actor) || s.actor;
+                        const actorDisp = auditActorLabel(s.actor, userNameMap);
                         return `
                     <tr class="q-row">
                       <td class="q-subtle q-nowrap">${esc(fmtTime(s.last_at))}</td>
@@ -344,7 +345,7 @@ export async function renderAudit(view, toolsEl) {
                 events.length
                   ? events
                       .map((e) => {
-                        const actorDisp = userNameMap.get(e.actor) || e.actor || '系统';
+                        const actorDisp = auditActorLabel(e.actor, userNameMap);
                         return `
                   <tr class="q-row">
                     <td class="q-subtle q-nowrap">${esc(fmtTime(e.at))}</td>

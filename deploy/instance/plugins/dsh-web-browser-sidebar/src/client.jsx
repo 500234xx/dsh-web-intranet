@@ -41,12 +41,12 @@ export function apply(ctx) {
     zh: {
       'type.label': '网页操作',
       'guide.title': '网页操作',
-      'guide.description': '查看网页自动操作步骤记录与关键画面',
+      'guide.description': '查看网页自动操作步骤记录，并在遇到登录页时完成人工登录接管',
     },
     en: {
       'type.label': 'Web Activity',
       'guide.title': 'Web Activity',
-      'guide.description': 'Inspect automated web step frames',
+      'guide.description': 'Inspect automated web step frames and complete manual sign-in when prompted',
     },
   });
 
@@ -72,7 +72,7 @@ export function apply(ctx) {
     window.__dshOpenBrowserLive = openBrowserTab;
   }
 
-  // 自然语言直接触发网页自动操作时，检测到新增执行步骤即自动唤起右侧「网页操作」实况面板
+  // 轮询状态：当命中 login_pause.active === true 或产生新网页操作步骤时，自动唤起右侧「网页操作」面板
   if (typeof window !== 'undefined' && typeof fetch === 'function') {
     ctx.effect(() => {
       let initialized = false;
@@ -83,9 +83,19 @@ export function apply(ctx) {
         if (inflight || (typeof document !== 'undefined' && document.hidden)) return;
         inflight = true;
         try {
-          const r = await fetch('api/dsh-web-browser/live', { credentials: 'same-origin' });
+          const r = await fetch('api/dsh-web-browser/status', {
+            credentials: 'same-origin',
+            cache: 'no-store',
+          });
           if (!r.ok) return;
           const data = await r.json();
+          const loginActive = Boolean(data && data.login_pause && data.login_pause.active);
+          if (loginActive) {
+            if (!document.querySelector('[data-testid="controlled-browser-live-panel"]')) {
+              openBrowserTab();
+            }
+          }
+
           const steps = Array.isArray(data && data.steps) ? data.steps : [];
           const maxStep = steps.reduce((m, s) => Math.max(m, Number(s && s.step) || 0), 0);
           if (!initialized) {
@@ -111,7 +121,7 @@ export function apply(ctx) {
       void checkAutoOpen();
       const timer = setInterval(() => {
         void checkAutoOpen();
-      }, 3000);
+      }, 2000);
       return () => clearInterval(timer);
     }, 'dsh-web-browser-sidebar: auto-open watcher');
   }

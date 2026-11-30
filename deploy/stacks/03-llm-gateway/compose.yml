@@ -1,0 +1,67 @@
+name: dsh-web
+
+services:
+  # 虚拟密钥与路由热切换落库 PostgreSQL，仅挂内网隔离段
+  litellm-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: litellm
+      POSTGRES_PASSWORD: ${LITELLM_DB_PASSWORD}
+      POSTGRES_DB: litellm
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U litellm -d litellm"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - litellm-db-data:/var/lib/postgresql/data
+    networks:
+      - internal
+    restart: unless-stopped
+
+  # 唯一模型路由网关：唯一持有真实上游模型密钥的服务
+  model-gateway:
+    build: ../../model-gateway
+    image: dsh-web-model-gateway:local
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      LLM_UPSTREAM_BASE_URL: ${LLM_UPSTREAM_BASE_URL}
+      LLM_UPSTREAM_API_KEY: ${LLM_UPSTREAM_API_KEY}
+      LLM_UPSTREAM_EXTRA_HEADERS: ${LLM_UPSTREAM_EXTRA_HEADERS:-}
+      LLM_MODELS: ${LLM_MODELS}
+      DSH_MODEL_TIERS: ${DSH_MODEL_TIERS:-}
+      STORE_MODEL_IN_DB: "True"
+      LITELLM_DB_PASSWORD: ${LITELLM_DB_PASSWORD}
+      LITELLM_DB_DSN: postgresql://litellm@litellm-db:5432/litellm
+    ports:
+      - "${DSH_LLM_GATEWAY_BIND:-127.0.0.1}:${DSH_LLM_GATEWAY_PORT:-14000}:4000"
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request;urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness',timeout=5)\""]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks:
+      - internal
+      - egress
+    depends_on:
+      litellm-db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # 开发与端到端测试假模型：profile 隔离，正式部署不启动
+  mock-llm:
+    build: ../../../tests/e2e/mock-llm
+    profiles: ["dev-mock"]
+    networks:
+      - egress
+    restart: unless-stopped
+
+networks:
+  internal:
+    name: dsh-web-internal
+    internal: true
+  egress:
+    name: dsh-web-egress
+
+volumes:
+  litellm-db-data:

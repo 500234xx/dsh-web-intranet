@@ -1,4 +1,14 @@
-import { api, confirmModal, currentUser, esc, flattenOrgTree, fmtTime, toast } from '../core.js';
+import {
+  api,
+  confirmModal,
+  currentUser,
+  esc,
+  flattenOrgTree,
+  fmtTime,
+  formatUserDept,
+  formatUserPost,
+  toast,
+} from '../core.js';
 
 let subTab = 'list'; // 'list' | 'access' | 'quotas'
 let searchKw = '';
@@ -139,6 +149,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
       if (statusFilter === 'authorized' && (!u.enabled || !pfAllowed)) return false;
       if (statusFilter === 'unauthorized' && (!u.enabled || pfAllowed)) return false;
       if (statusFilter === 'running' && !u.running) return false;
+      if (statusFilter === 'keep_alive' && !u.keep_alive) return false;
       if (statusFilter === 'admin' && !(u.roles || []).includes('platform-admin')) return false;
       if (statusFilter === 'disabled' && u.enabled !== false) return false;
       if (!kw) return true;
@@ -154,10 +165,17 @@ export async function renderUsers(view, toolsEl, opts = {}) {
         const isAdm = (u.roles || []).includes('platform-admin');
         const isSelfAdm = isAdm && currentUser.username && u.username === currentUser.username;
         const pfAllowed = isAdm || u.platform_allowed !== false;
+        const keepAlive = Boolean(u.keep_alive);
+        const canToggleKeepAlive = keepAlive || (u.enabled !== false && pfAllowed);
+        const keepAliveHint = !canToggleKeepAlive
+          ? '请先启用账号并开通平台准入权限后再开启常驻保活'
+          : keepAlive
+            ? '常驻保活已开启：后台每 60 秒自动续期并在实例未运行时自动拉起'
+            : '点击开启常驻保活：免受闲置回收影响，断线自动守护拉起';
         const inWhitelist = Boolean(u.in_access_whitelist) && savedPolicy.mode === 'scoped';
         const display = u.real_name || u.username;
-        const deptText = [u.company_name, u.dept].filter(Boolean).join(' · ') || '未分配部门';
-        const postText = [u.position, u.duty].filter(Boolean).join(' / ');
+        const deptText = formatUserDept(u, '未分配部门');
+        const postText = formatUserPost(u);
         const inst = instMap.get(u.username) || {};
         const resHint =
           u.running && inst.mem_mb != null
@@ -194,14 +212,33 @@ export async function renderUsers(view, toolsEl, opts = {}) {
               ${isAdm ? '<span class="q-tag">平台管理员</span>' : '<span class="q-subtle">普通成员</span>'}
             </td>
             <td>
-              <span class="q-status" data-tone="${statusTone}">
-                <i class="q-status__dot"></i>
-                <span>${statusText}</span>
-              </span>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span class="q-status" data-tone="${statusTone}">
+                  <i class="q-status__dot"></i>
+                  <span>${statusText}</span>
+                </span>
+                ${keepAlive ? '<span class="q-tag">常驻保活</span>' : ''}
+              </div>
               ${resHint ? `<div class="q-subtle">${esc(resHint)}</div>` : u.last_activity ? `<div class="q-subtle">${esc(fmtTime(u.last_activity))}</div>` : ''}
             </td>
             <td class="q-col-actions">
               <div style="display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+                <button
+                  type="button"
+                  class="q-btn q-btn--secondary q-btn--sm"
+                  role="switch"
+                  aria-checked="${keepAlive ? 'true' : 'false'}"
+                  data-toggle-keep-alive="${esc(u.username)}"
+                  data-keep-alive="${keepAlive ? '1' : '0'}"
+                  title="${esc(keepAliveHint)}"
+                  style="gap:6px;"
+                  ${canToggleKeepAlive ? '' : 'disabled'}
+                >
+                  <span class="q-switch" aria-checked="${keepAlive ? 'true' : 'false'}" aria-hidden="true" style="pointer-events:none;">
+                    <span class="q-switch__thumb"></span>
+                  </span>
+                  <span>常驻保活</span>
+                </button>
                 ${
                   u.enabled && !pfAllowed
                     ? `<button type="button" class="q-btn q-btn--primary q-btn--sm" data-quick-whitelist="${esc(u.username)}" data-realname="${esc(display)}">加入白名单</button>`
@@ -232,6 +269,30 @@ export async function renderUsers(view, toolsEl, opts = {}) {
   };
 
   const bindRowActions = (scopeEl) => {
+    scopeEl.querySelectorAll('[data-toggle-keep-alive]').forEach((btn) => {
+      btn.onclick = async () => {
+        const uname = btn.getAttribute('data-toggle-keep-alive');
+        const curOn = btn.getAttribute('data-keep-alive') === '1';
+        if (!uname) return;
+        btn.disabled = true;
+        const r = await api(`/admin/instances/${encodeURIComponent(uname)}/keep-alive`, {
+          method: 'PUT',
+          body: { keep_alive: !curOn },
+        });
+        btn.disabled = false;
+        if (r.ok) {
+          toast(
+            !curOn
+              ? `已为「${uname}」开启实例常驻保活（后台每 60 秒自动续期并在未运行时拉起）`
+              : `已关闭「${uname}」的实例常驻保活`,
+          );
+          void renderUsers(view, toolsEl);
+        } else {
+          toast(r.error || '更新常驻保活状态失败', 'danger');
+        }
+      };
+    });
+
     scopeEl.querySelectorAll('[data-quick-whitelist]').forEach((btn) => {
       btn.onclick = async () => {
         const uname = btn.getAttribute('data-quick-whitelist');
@@ -265,7 +326,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
           title: curAdmin ? `取消「${uname}」的管理员权限？` : `授予「${uname}」平台管理员权限？`,
           body: curAdmin
             ? '取消后该账号将立即无法进入运营管理台。'
-            : '授予后该账号可进入运营管理台管理组织、准入范围、能力、模板与安全策略。',
+            : '授予后该账号可进入运营管理台管理组织、准入范围、能力目录与安全策略。',
           confirmText: curAdmin ? '确认取消' : '确认授予',
           tone: curAdmin ? 'danger' : 'primary',
         });
@@ -403,7 +464,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
       <div class="ops-org-list" style="max-height:176px;">
         ${candidates
           .map((u) => {
-            const deptLabel = [u.company_name, u.dept].filter(Boolean).join(' · ') || '未分配部门';
+            const deptLabel = formatUserDept(u, '未分配部门');
             return `
               <div class="ops-org-item" style="justify-content:space-between;cursor:default;">
                 <div style="min-width:0;">
@@ -430,7 +491,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
         ${list
           .map((uname) => {
             const u = userByLogin.get(uname) || { username: uname, real_name: uname };
-            const deptLabel = [u.company_name, u.dept].filter(Boolean).join(' · ') || '跨单位 / 外部特批账号';
+            const deptLabel = formatUserDept(u, '跨单位 / 外部特批账号');
             return `
               <div class="ops-org-item" style="justify-content:space-between;cursor:default;">
                 <div style="min-width:0;">
@@ -499,6 +560,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
                   <button type="button" class="q-seg__item" aria-pressed="${statusFilter === 'authorized'}" data-ufilter="authorized">已准入</button>
                   <button type="button" class="q-seg__item" aria-pressed="${statusFilter === 'unauthorized'}" data-ufilter="unauthorized">未开通</button>
                   <button type="button" class="q-seg__item" aria-pressed="${statusFilter === 'running'}" data-ufilter="running">运行中</button>
+                  <button type="button" class="q-seg__item" aria-pressed="${statusFilter === 'keep_alive'}" data-ufilter="keep_alive">常驻保活</button>
                   <button type="button" class="q-seg__item" aria-pressed="${statusFilter === 'admin'}" data-ufilter="admin">管理员</button>
                   <button type="button" class="q-seg__item" aria-pressed="${statusFilter === 'disabled'}" data-ufilter="disabled">已停用</button>
                 </div>
@@ -514,8 +576,8 @@ export async function renderUsers(view, toolsEl, opts = {}) {
                     <th>姓名</th>
                     <th>部门与岗位</th>
                     <th style="width:116px;">角色</th>
-                    <th style="width:152px;">工作台状态</th>
-                    <th class="q-col-actions" style="width:288px;">操作</th>
+                    <th style="width:168px;">工作台状态</th>
+                    <th class="q-col-actions" style="width:360px;">操作</th>
                   </tr>
                 </thead>
                 <tbody id="users-tbody">${buildFilteredRowsHtml()}</tbody>
@@ -634,7 +696,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
             </div>
             <div class="q-field">
               <label class="q-field__label">工作台闲置自动回收（分钟，不少于 1 分钟）</label>
-              <input class="q-input" type="number" min="1" max="1440" name="idle_timeout_minutes" value="${esc(quotas.idle_timeout_minutes ?? 30)}" required />
+              <input class="q-input" type="number" min="1" max="1440" name="idle_timeout_minutes" value="${esc(quotas.idle_timeout_minutes ?? 480)}" required />
             </div>
             <div class="q-field">
               <label class="q-field__label">网页操作闲置释放（分钟）</label>

@@ -10,6 +10,17 @@ from datetime import datetime, timezone
 
 from sqlalchemy import inspect, text
 
+
+def now_iso() -> str:
+    """统一生成 UTC ISO-8601 时间戳。"""
+    return datetime.now(timezone.utc).isoformat()
+
+
+def normalize_pep503(name: str) -> str:
+    """PEP 503 项目名称归一化：连续的 - / _ / . 折叠为单个 - 并转小写。"""
+    return re.sub(r"[-_.]+", "-", str(name or "").strip()).lower().strip("-")
+
+
 ACTIONS = {
     "login",
     "logout",
@@ -39,19 +50,13 @@ ACTIONS = {
     "egress_whitelist_toggle",
     "egress_whitelist_remove",
     "egress_blocked",
-    "vault_update",
-    "vault_delete",
-    "vault_autofill",
-    "library_space_create",
-    "library_member_change",
-    "library_write",
+    "library_sync",
     "library_read",
-    "library_delete",
     "library_search",
-    "library_ai_polish",
-    "library_doc_copy",
     "instance_start",
     "instance_stop",
+    "instance_keep_alive_update",
+    "automation_trigger",
     "preset_select",
     "user_input",
     "assistant_step",
@@ -137,7 +142,6 @@ _DENY = {
     "access_token",
     "authorization",
     "client_secret",
-    "vault_gate_key",
     "ciphertext",
     "ciphertext_b64",
     "cookie",
@@ -292,7 +296,7 @@ class AuditLog:
             except ValueError:
                 ts_val = ""
         if not ts_val:
-            ts_val = datetime.now(timezone.utc).isoformat()
+            ts_val = now_iso()
         with self.engine.begin() as conn:
             conn.execute(
                 text(
@@ -368,7 +372,7 @@ class AuditLog:
             )
         elif tool_filter == "playwright":
             clauses.append(
-                "(action = 'browser_url' OR action = 'vault_autofill' OR tool_name LIKE '%browser%' OR tool_name = 'controlled_playwright')"
+                "(action = 'browser_url' OR tool_name LIKE '%browser%' OR tool_name = 'controlled_playwright')"
             )
         elif tool_filter == "custom":
             clauses.append(
@@ -493,7 +497,7 @@ class AuditLog:
                 )
                 clauses.append(
                     "session_id IN (SELECT DISTINCT session_id FROM action_log"
-                    " WHERE session_id <> '' AND (action = 'browser_url' OR action = 'vault_autofill'"
+                    " WHERE session_id <> '' AND (action = 'browser_url'"
                     " OR tool_name LIKE '%browser%' OR tool_name = 'controlled_playwright')"
                     f"{frame_union})"
                 )
@@ -627,6 +631,10 @@ CONFIG_KEYS = {
         "{}",
         "实例运行配额与回收策略 JSON（CPU/内存/PIDs/最大并发/空闲回收/浏览器闲置/启动超时/默认模型）",
     ),
+    "keep_alive_users": (
+        "[]",
+        "常驻保活成员用户名列表 JSON（后台守护协程定期续期并在未运行时自动拉起）",
+    ),
 }
 
 
@@ -665,9 +673,9 @@ class ConfigStore:
         if key not in CONFIG_KEYS:
             raise ValueError(f"未知配置项: {key}")
         value = str(value or "")
-        if len(value) > 2000:
+        if len(value) > 65536:
             raise ValueError("value too long")
-        now = datetime.now(timezone.utc).isoformat()
+        now = now_iso()
         with self.engine.begin() as conn:
             conn.execute(text(
                 "INSERT INTO platform_config (key, value, updated_by, updated_at)"
@@ -677,6 +685,61 @@ class ConfigStore:
                 " updated_at=EXCLUDED.updated_at"
             ), {"k": key, "v": value, "by": actor, "at": now})
         return value
+
+
+class KeepAliveStore:
+    """单用户实例「常驻保活」配置存储（持久化于 platform_config key='keep_alive_users'）。"""
+
+    CONFIG_KEY = "keep_alive_users"
+    _USERNAME_RE = re.compile(r"^[a-zA-Z0-9._-]{1,64}$")
+
+    def __init__(self, engine):
+        self.engine = engine
+
+    def ensure(self) -> None:
+        ConfigStore(self.engine).ensure()
+
+    def list_usernames(self) -> list[str]:
+        self.ensure()
+        raw = ConfigStore(self.engine).get_all().get(self.CONFIG_KEY) or "[]"
+        try:
+            parsed = json.loads(raw)
+        except Exception:
+            parsed = []
+        if isinstance(parsed, dict):
+            candidates = [k for k, v in parsed.items() if v]
+        elif isinstance(parsed, list):
+            candidates = parsed
+        else:
+            candidates = []
+        seen: set[str] = set()
+        out: list[str] = []
+        for item in candidates:
+            uname = str(item or "").strip()
+            if uname and self._USERNAME_RE.match(uname) and uname not in seen:
+                seen.add(uname)
+                out.append(uname)
+        return sorted(out)
+
+    def is_keep_alive(self, username: str) -> bool:
+        return str(username or "").strip() in set(self.list_usernames())
+
+    def set_user(self, actor: str, username: str, keep_alive: bool) -> list[str]:
+        uname = str(username or "").strip()
+        if not self._USERNAME_RE.match(uname):
+            raise ValueError(f"非法的用户名格式: {username}")
+        cur = set(self.list_usernames())
+        if keep_alive:
+            cur.add(uname)
+        else:
+            cur.discard(uname)
+        updated = sorted(cur)
+        ConfigStore(self.engine).set(
+            str(actor or "admin").strip()[:120],
+            self.CONFIG_KEY,
+            json.dumps(updated, ensure_ascii=False),
+        )
+        return updated
 
 
 class RoleStore:
@@ -1014,7 +1077,7 @@ class UserStatusStore:
         if not uname:
             raise ValueError("empty username")
         self.ensure()
-        now = datetime.now(timezone.utc).isoformat()
+        now = now_iso()
         with self.engine.begin() as conn:
             if disabled:
                 conn.execute(
@@ -1328,7 +1391,7 @@ class PlatformAccessStore:
             "org_ids": self._clean_str_list(org_ids),
             "usernames": self._clean_str_list(usernames),
         }
-        now = datetime.now(timezone.utc).isoformat()
+        now = now_iso()
         raw_val = json.dumps(payload_obj, ensure_ascii=False)
         try:
             self.ensure()
@@ -1404,7 +1467,7 @@ class PlatformAccessStore:
         raw_val = json.dumps(payload_obj, ensure_ascii=False)
         if len(raw_val) > 65536:
             raise ValueError("准入范围配置超出长度上限")
-        now = datetime.now(timezone.utc).isoformat()
+        now = now_iso()
         by = str(actor or "admin").strip()[:120]
         self.ensure()
         with self.engine.begin() as conn:
@@ -1555,7 +1618,7 @@ class PlatformAccessStore:
 
 
 # ---- 服务接入注册 ----
-# 场景服务（supervision 这类）原来手工接：hub services 写死 +
+# 独立业务应用服务接入统一登记表：hub services 无需手工写死、
 # 共享 env 令牌 + 实例 iptables 硬编码。这张表是接入的唯一登记处：
 # 注册即发令牌，hub 启动时拉注册表构建 services/scopes，实例
 # 启动时拉名单放行 internal。令牌明文存库——hub 需要它配置
@@ -1594,7 +1657,7 @@ class ServiceStore:
                 " (SELECT 1 FROM platform_services WHERE name=:n)"
             ), {
                 "n": name, "u": url, "h": healthz, "ti": title, "t": token,
-                "at": datetime.now(timezone.utc).isoformat(),
+                "at": now_iso(),
             })
 
     def list(self, with_token: bool = False) -> list:
@@ -1652,7 +1715,7 @@ class ServiceStore:
             ), {
                 "n": name, "u": url, "h": healthz, "ti": title,
                 "t": token, "by": actor,
-                "at": datetime.now(timezone.utc).isoformat(),
+                "at": now_iso(),
             })
         return self.get(name)
 
@@ -1662,10 +1725,6 @@ class ServiceStore:
                 "DELETE FROM platform_services WHERE name=:n"
             ), {"n": name}).rowcount
         return bool(n)
-
-
-def _normalize_pep503_key(name: str) -> str:
-    return re.sub(r"[-_.]+", "-", str(name or "").strip()).lower().strip("-")
 
 
 class MirrorGovernanceStore:
@@ -1702,7 +1761,7 @@ class MirrorGovernanceStore:
         eco = str(ecosystem or "").strip().lower()
         raw = str(pkg_key or "").strip()
         if eco == "pypi":
-            return _normalize_pep503_key(raw)
+            return normalize_pep503(raw)
         return raw.lower()
 
     def ensure(self) -> None:

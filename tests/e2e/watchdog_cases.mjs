@@ -1,36 +1,96 @@
-// 在实例镜像里用 Node 执行 dsh-web-recover 注入页面的看门狗脚本：
-// 从插件文件取真实注入文本，套上 fake DOM/fetch/location 跑五个场景。
-// 用法：docker run --rm --entrypoint node -v <repo>/tests/e2e:/t:ro \
-//        dsh-web-instance:<tag> /t/watchdog_cases.mjs
+// 在 Node 沙箱执行 dsh-web-recover 注入页面的防抖看门狗脚本与宿主心跳端点：
+// 覆盖 ?redirects=1 自动剥离、宿主 /api/dsh-web-recover/ping 200 响应、
+// 单次/两次网络抖动不误报、连续 3 次网络抖动展示顶部弱提示并在恢复后自隐、
+// 连续 2 次回落 /hub/user/<name>/（或 424）唤醒重拉、连续 2 次回落 /hub/login（或 401/403）跳登录页及非用户页不轮询。
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const mod = await import('file:///opt/dsh-web/dsh-web-recover.mjs');
+const defaultRecoverPath = (() => {
+  const inContainer = '/opt/dsh-web/dsh-web-recover.mjs';
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const localPath = path.resolve(here, '../../deploy/instance/dsh-web-recover.mjs');
+  return process.env.DSH_RECOVER_MODULE || localPath || inContainer;
+})();
+
+const mod = await import(pathToFileURL(defaultRecoverPath).href);
 let injected;
-mod.apply({ on: (_ev, cb) => cb({ push: (o) => { injected = o.text; } }) });
-assert.ok(injected?.includes('poll'), '没取到注入脚本');
-assert.ok(!injected.includes('setInterval'), '轮询不该用 setInterval（会重叠）');
-assert.ok(!/AbortSignal\.timeout\s*\(/.test(injected),
-          'AbortSignal.timeout 老浏览器没有，应走 AbortController 兜底');
-assert.ok(!/method:\s*['\"]HEAD/.test(injected),
-          'hub /hub/user/<name>/ 只实现 GET，HEAD 会 405，轮询必须走 GET');
+let registeredRoute = null;
+mod.apply({
+  effect: (fn) => fn(),
+  connection: {
+    fetch: {
+      register: (route) => {
+        registeredRoute = route;
+        return () => {};
+      },
+    },
+  },
+  on: (_ev, cb) => cb({ push: (o) => { injected = o.text; } }),
+});
 
-function makeWorld(pathname, respond) {
+assert.ok(registeredRoute && registeredRoute.path === '/api/dsh-web-recover/ping', '宿主应注册 /api/dsh-web-recover/ping');
+const pingResp = await registeredRoute.fetch(new Request('http://127.0.0.1/api/dsh-web-recover/ping'));
+assert.equal(pingResp.status, 200);
+assert.deepEqual(await pingResp.json(), { ok: true, alive: true });
+
+assert.ok(injected?.includes('api/dsh-web-recover/ping'), '看门狗应探测同源实例心跳 api/dsh-web-recover/ping');
+assert.ok(!injected.includes('/hub/api/user'), '严禁再探测缺 _xsrf 会报 403 的 /hub/api/user');
+assert.ok(!injected.includes('setInterval'), '轮询不该用 setInterval（会重叠）');
+assert.ok(!/AbortSignal\.timeout\s*\(/.test(injected), '应走 AbortController 兼容实现');
+
+function makeWorld(pathname, search, respond) {
   const w = {
-    fetchCalls: 0, overlayText: null, navigatedTo: null, timers: [],
+    fetchCalls: 0,
+    bannerText: null,
+    overlayText: null,
+    navigatedTo: null,
+    replacedUrl: null,
+    timers: [],
   };
-  const el = {
-    id: '', style: {}, textContent: '',
-    remove() { w.overlayText = null; },
-  };
-  w.location = { pathname };
+  w.location = { origin: 'https://dsh.500234.cn', pathname, search: search || '', hash: '' };
   Object.defineProperty(w.location, 'href', {
-    set(v) { w.navigatedTo = v; }, get() { return w.navigatedTo; },
+    set(v) { w.navigatedTo = v; },
+    get() { return w.navigatedTo; },
   });
-  w.document = {
-    body: { appendChild(x) { w.overlayText = x.textContent; } },
-    createElement: () => el,
+  w.history = {
+    state: { keep: 1 },
+    replaceState(_st, _title, url) {
+      w.replacedUrl = url;
+      const qIdx = url.indexOf('?');
+      w.location.search = qIdx >= 0 ? url.slice(qIdx) : '';
+    },
   };
-  w.fetch = (url, opts) => { w.fetchCalls++; w.fetchOpts = opts; return respond(url, opts); };
+  w.document = {
+    visibilityState: 'visible',
+    addEventListener() {},
+    body: {
+      appendChild(el) {
+        if (el.id === 'dsh-recover-banner') w.bannerText = el.textContent;
+        if (el.id === 'dsh-recover-overlay') w.overlayText = el.textContent;
+      },
+    },
+    createElement: () => {
+      const el = {
+        id: '',
+        style: {},
+        textContent: '',
+        innerHTML: '',
+        setAttribute() {},
+        remove() {
+          if (el.id === 'dsh-recover-banner') w.bannerText = null;
+          if (el.id === 'dsh-recover-overlay') w.overlayText = null;
+        },
+      };
+      return el;
+    },
+  };
+  w.fetch = (url, opts) => {
+    w.fetchCalls++;
+    w.lastFetchUrl = url;
+    w.fetchOpts = opts;
+    return respond(url, opts, w.fetchCalls);
+  };
   w.setTimeout = (fn) => { w.timers.push(fn); return w.timers.length; };
   w.clearTimeout = () => {};
   w.AbortController = class {
@@ -42,83 +102,104 @@ function makeWorld(pathname, respond) {
 
 function run(w) {
   new Function(
-    'location', 'document', 'fetch', 'setTimeout', 'clearTimeout',
-    'AbortController', 'AbortSignal', 'URL',
+    'location', 'history', 'document', 'fetch', 'setTimeout', 'clearTimeout',
+    'AbortController', 'URLSearchParams', 'URL',
     injected,
-  )(w.location, w.document, w.fetch, w.setTimeout, w.clearTimeout,
-    w.AbortController, undefined, URL);
+  )(w.location, w.history, w.document, w.fetch, w.setTimeout, w.clearTimeout,
+    w.AbortController, URLSearchParams, URL);
+}
+
+async function flushMicrotasks() {
+  for (let i = 0; i < 6; i++) {
+    await new Promise((r) => setImmediate(r));
+  }
 }
 
 async function tick(w, n = 1) {
   for (let i = 0; i < n; i++) {
     const fns = w.timers.splice(0);
     for (const fn of fns) fn();
-    // 让 async poll 的 promise 链走完
-    await new Promise((r) => setImmediate(r));
-    await new Promise((r) => setImmediate(r));
+    await flushMicrotasks();
   }
 }
 
-// 场景 1：实例活着——轮询发了，不显示蒙层、不导航、约下一次
+// 场景 1：地址栏带 ?redirects=1&foo=bar，初始化立即剥离 redirects 且正常在线（redirect: follow 落回 /user/<name>/）零弹窗
 {
-  const w = makeWorld('/user/admin/', async () => ({
-    ok: true, url: 'http://x/user/admin/',
+  const w = makeWorld('/user/dengjunlin/', '?redirects=1&foo=bar', async () => ({
+    status: 200,
+    url: 'https://dsh.500234.cn/user/dengjunlin/api/dsh-web-recover/ping',
+    json: async () => ({ ok: true, alive: true }),
   }));
   run(w);
-  await tick(w);
-  assert.ok(w.fetchCalls >= 1, '启动后该轮询');
-  assert.equal(w.overlayText, null, '活着不该显示蒙层');
-  assert.equal(w.navigatedTo, null, '活着不该导航');
-  assert.ok(w.timers.length > 0, '该继续约下一次轮询');
+  await flushMicrotasks();
+  assert.equal(w.lastFetchUrl, '/user/dengjunlin/api/dsh-web-recover/ping');
+  assert.equal(w.fetchOpts.redirect, 'follow');
+  assert.equal(w.replacedUrl, '/user/dengjunlin/?foo=bar', '应自动无感剥离 redirects=1');
+  assert.equal(w.bannerText, null);
+  assert.equal(w.overlayText, null);
+  assert.equal(w.navigatedTo, null);
 }
 
-// 场景 2：请求落到 hub（424 not_running）——显示蒙层并导航到落点
+// 场景 2：1~2 次瞬时网络抖动或 502 不误报，第 3 次连续失败显示顶部非阻塞弱提示，第 4 次恢复自动隐藏且不强刷
 {
-  const w = makeWorld('/user/admin/', async () => ({
-    ok: false, status: 424, url: 'http://x/hub/user/admin/',
-  }));
-  run(w);
-  await tick(w);
-  assert.equal(w.overlayText, '实例已停止，正在重新启动…');
-  assert.equal(w.navigatedTo, 'http://x/hub/user/admin/');
-}
-
-// 场景 3：请求卡住超时（fetch reject）——显示蒙层但继续轮询不导航
-{
-  const w = makeWorld('/user/admin/', async () => {
-    throw new Error('aborted');
+  const w = makeWorld('/user/dengjunlin/', '', async (_u, _o, count) => {
+    if (count === 1) throw new Error('network blip');
+    if (count <= 3) return { status: 502, url: 'https://dsh.500234.cn/user/dengjunlin/api/dsh-web-recover/ping' };
+    return {
+      status: 200,
+      url: 'https://dsh.500234.cn/user/dengjunlin/api/dsh-web-recover/ping',
+      json: async () => ({ ok: true, alive: true }),
+    };
   });
   run(w);
-  await tick(w);
-  assert.equal(w.overlayText, '实例已停止，正在重新启动…');
-  assert.equal(w.navigatedTo, null, '超时还在轮询期，不该导航');
-  assert.ok(w.timers.length > 0, '超时该继续约下一次轮询');
+  await flushMicrotasks();
+  assert.equal(w.bannerText, null, '第 1 次失败严禁弹任何提示');
+  assert.equal(w.overlayText, null, '网络抖动严禁弹全屏停止蒙层');
+  await tick(w, 1);
+  assert.equal(w.bannerText, null, '第 2 次失败仍不弹提示');
+  await tick(w, 1);
+  assert.equal(w.bannerText, '网络连接波动，正在自动重连…', '连续 3 次失败应显示顶部轻量提示');
+  assert.equal(w.navigatedTo, null, '网络波动期间严禁强刷跳转');
+  await tick(w, 1);
+  assert.equal(w.bannerText, null, '网络恢复后弱提示应自动消失');
+  assert.equal(w.navigatedTo, null, '恢复后绝不刷新页面');
 }
 
-// 场景 4：没有 AbortController 且请求悬挂——计时器兜底，蒙层+继续轮询
+// 场景 3：实例已停止（CHP 回落 Hub /hub/user/... 或返回 424）—— 连续 2 次确认后展示唤醒蒙层并跳 /hub/user/<name>/
 {
-  const w = makeWorld('/user/admin/', () => new Promise(() => {}));
-  w.AbortController = undefined;
+  const w = makeWorld('/user/dengjunlin/', '', async (_u, _o, count) => ({
+    status: count === 1 ? 424 : 200,
+    url: 'https://dsh.500234.cn/hub/spawn/dengjunlin',
+  }));
   run(w);
-  // tick 跑 fire 掉 poll 内的 8s 兜底计时器
-  for (let i = 0; i < 3; i++) {
-    const fns = w.timers.splice(0);
-    for (const fn of fns) fn();
-    await new Promise((r) => setImmediate(r));
-    await new Promise((r) => setImmediate(r));
-  }
-  assert.equal(w.overlayText, '实例已停止，正在重新启动…');
-  assert.ok(w.timers.length > 0, '悬挂请求后该继续约下一次轮询');
+  await flushMicrotasks();
+  assert.equal(w.navigatedTo, null, '第 1 次离线回落先做 2s 快速二次确认');
+  await tick(w, 1);
+  assert.equal(w.overlayText, '实例已离线，正在为您自动唤醒…');
+  assert.equal(w.navigatedTo, '/hub/user/dengjunlin/');
 }
 
-// 场景 5：不在 /user/<name>/ 页面——脚本直接退出，一次都不轮询
+// 场景 4：连续 2 次会话失效（跳 /hub/login 或 /isc_sso/ 或 401/403）—— 导航回 /hub/login?next=...（不携带残留 redirects）
 {
-  const w = makeWorld('/hub/home', async () => {
+  const w = makeWorld('/user/dengjunlin/', '?redirects=1', async (_u, _o, count) => ({
+    status: count === 1 ? 200 : 403,
+    url: count === 1 ? 'https://dsh.500234.cn/hub/login?next=%2Fuser%2Fdengjunlin%2F' : 'https://dsh.500234.cn/hub/api/oauth2/authorize',
+  }));
+  run(w);
+  await flushMicrotasks();
+  assert.equal(w.navigatedTo, null, '单次鉴权失效先做二次确认防瞬态误跳');
+  await tick(w, 1);
+  assert.equal(w.navigatedTo, '/hub/login?next=%2Fuser%2Fdengjunlin%2F');
+}
+
+// 场景 5：不在 /user/<name>/ 页面 —— 一次都不轮询
+{
+  const w = makeWorld('/hub/home', '', async () => {
     throw new Error('不该被调用');
   });
   run(w);
   await tick(w, 2);
-  assert.equal(w.fetchCalls, 0, '非用户页不该轮询');
+  assert.equal(w.fetchCalls, 0);
 }
 
 console.log('watchdog_cases: 5 个场景全部通过');

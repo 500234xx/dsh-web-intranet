@@ -183,23 +183,23 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
       html: `
         <div style="display:flex;flex-direction:column;gap:18px;">
           <div class="q-subtle">
-            独立业务应用仓库（如督办工作台、专项知识应用）通过登记后端服务地址接入平台统一鉴权与反向代理。
+            独立业务应用仓库通过登记后端服务地址接入平台统一鉴权与反向代理。
           </div>
           <form id="drawer-svc-form" class="ops-card ops-card--subtle" style="padding:16px;">
             <div style="font-weight:600;font-size:13.5px;">新增后端服务路由</div>
             <div class="ops-form-grid">
               <div class="q-field">
                 <label class="q-field__label">服务标识</label>
-                <input class="q-input" name="name" placeholder="例如 supervision" required />
+                <input class="q-input" name="name" placeholder="例如 biz-app" required />
               </div>
               <div class="q-field">
                 <label class="q-field__label">中文名称（可选）</label>
-                <input class="q-input" name="title" placeholder="例如 重点督办服务" />
+                <input class="q-input" name="title" placeholder="例如 专项业务服务" />
               </div>
             </div>
             <div class="q-field">
               <label class="q-field__label">内网服务地址</label>
-              <input class="q-input" name="url" placeholder="例如 http://supervision-svc:8100" required />
+              <input class="q-input" name="url" placeholder="例如 http://biz-app:8100" required />
             </div>
             <div style="display:flex;justify-content:flex-end;">
               <button type="submit" class="q-btn q-btn--primary q-btn--sm">登记并签发接入令牌</button>
@@ -2033,7 +2033,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
               : subTab === 'plugins'
                 ? `
         <div class="ops-toolbar">
-          <div class="q-subtle">精选离线工作台增强与政企办公插件（6 项默认开启 + 10 项按需开启），可通过「授权范围」调整可见部门及默认开启状态；办公生成类插件产出统一归集至资料库 OnlyOffice 在线协同审阅。</div>
+          <div class="q-subtle">精选离线工作台增强与通用办公插件（由 plugins-manifest.json 统一纳管），可通过「授权范围」调整可见部门及默认开启状态；产出文档统一沉淀至员工个人多级资料库。</div>
         </div>
         ${renderCatalogTable(pluginItems, '暂无工作台插件')}
       `

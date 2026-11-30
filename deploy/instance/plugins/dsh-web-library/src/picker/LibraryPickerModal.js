@@ -1,8 +1,8 @@
-import { detectHostTheme, ensureQinghengStyles, platformFetch } from '@dsh-web/ui';
-import { PBASE, extBadgeText, formatSpaceLabel } from '../libraryStyles.js';
+import { detectHostTheme, ensureQinghengStyles } from '@dsh-web/ui';
+import { extBadgeText, libraryFetch } from '../libraryStyles.js';
 
 export function installGlobalPickerModal() {
-  if (typeof window === 'undefined' || window.__dshLibraryPickModal) return;
+  if (typeof window === 'undefined') return;
 
   window.__dshLibraryPickModal = (onPicked) => {
     ensureQinghengStyles();
@@ -43,7 +43,7 @@ export function installGlobalPickerModal() {
     head.className = 'q-modal__head';
     const title = document.createElement('h3');
     title.className = 'q-modal__title';
-    title.textContent = '选择资料库文档或模板';
+    title.textContent = '选择个人资料库文件';
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'q-icon-btn q-icon-btn--sm';
@@ -61,23 +61,25 @@ export function installGlobalPickerModal() {
     const searchInput = document.createElement('input');
     searchInput.type = 'search';
     searchInput.className = 'q-input';
-    searchInput.placeholder = '搜索文档标题或模板名称…';
+    searchInput.placeholder = '跨多级文件夹搜索文件名或正文关键词…';
 
     const listEl = document.createElement('div');
     listEl.style.cssText = 'max-height:340px;overflow-y:auto;display:flex;flex-direction:column;';
 
-    const renderDocs = (docs) => {
+    const renderDocs = (items) => {
       listEl.replaceChildren();
-      const files = (docs || []).filter((d) => !d.is_folder);
+      const files = Array.isArray(items) ? items : [];
       if (!files.length) {
         const empty = document.createElement('div');
         empty.className = 'q-subtle';
         empty.style.cssText = 'padding:28px 12px;text-align:center;';
-        empty.textContent = '未找到匹配的文档';
+        empty.textContent = '未找到匹配的资料库文件';
         listEl.appendChild(empty);
         return;
       }
       for (const d of files) {
+        const relPath = d.rel_path || d.relPath || d.doc_id || '';
+        if (!relPath) continue;
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.style.cssText =
@@ -93,8 +95,9 @@ export function installGlobalPickerModal() {
         ext.textContent = badge;
 
         const nm = document.createElement('span');
-        nm.style.cssText = 'font-size:13.5px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
-        nm.textContent = d.display_title || d.title;
+        nm.style.cssText =
+          'font-size:13.5px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+        nm.textContent = d.title || relPath.split('/').pop();
 
         left.appendChild(ext);
         left.appendChild(nm);
@@ -102,20 +105,18 @@ export function installGlobalPickerModal() {
         const sp = document.createElement('span');
         sp.className = 'q-subtle';
         sp.style.flexShrink = '0';
-        sp.textContent = formatSpaceLabel(d);
+        sp.textContent = d.parent_path || d.parentPath || '根目录';
 
         btn.appendChild(left);
         btn.appendChild(sp);
         btn.onclick = () => {
           close();
-          const fromTemplate =
-            d.space_kind === 'company_templates' || d.space_id === 'sp-company-templates';
           if (onPicked) {
             onPicked({
-              id: d.id,
-              title: d.display_title || d.title,
+              id: relPath,
+              relPath,
+              title: d.title || relPath.split('/').pop(),
               ext: d.ext || '',
-              ...(fromTemplate ? { fromTemplate: true } : {}),
             });
           }
         };
@@ -126,11 +127,8 @@ export function installGlobalPickerModal() {
     let timer = null;
     const queryDocs = async (q) => {
       try {
-        const data = await platformFetch(
-          PBASE,
-          `/api/library/docs?view=recent&q=${encodeURIComponent(q || '')}`,
-        );
-        renderDocs(data.docs || []);
+        const data = await libraryFetch(`search?q=${encodeURIComponent(q || '')}&limit=24`);
+        renderDocs(data.items || []);
       } catch {
         renderDocs([]);
       }
@@ -138,7 +136,7 @@ export function installGlobalPickerModal() {
 
     searchInput.oninput = () => {
       clearTimeout(timer);
-      timer = setTimeout(() => void queryDocs(searchInput.value.trim()), 200);
+      timer = setTimeout(() => void queryDocs(searchInput.value.trim()), 180);
     };
 
     body.appendChild(searchInput);

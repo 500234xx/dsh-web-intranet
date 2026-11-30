@@ -89,44 +89,20 @@ export function migrateDraftEquipmentIfNeeded(prevKey, nextKey) {
   return syncEquipmentToHost(nextKey, draft);
 }
 
-export function attachCitationToSession(docMeta, explicitSessionKey, options = {}) {
-  if (!docMeta || !docMeta.id) return false;
+export function attachCitationToSession(docMeta, explicitSessionKey) {
+  if (!docMeta || (!docMeta.id && !docMeta.relPath)) return false;
   const key = explicitSessionKey || activeSessionKey || 'draft';
-  const isTemplate = Boolean(
-    options.fromTemplate ||
-      options.replaceTemplate ||
-      docMeta.fromTemplate ||
-      docMeta.is_template ||
-      docMeta.category === 'template',
-  );
-  const shouldReplaceTemplate = Boolean(options.replaceTemplate || isTemplate);
-
-  // 从模板中心点击「用它起草」挂载新模板时，清理草稿态与其他空白会话中尚未发出的旧模板引用，防止叠加
-  if (shouldReplaceTemplate) {
-    const blankSet =
-      options.blankSessionIds instanceof Set ? options.blankSessionIds : null;
-    for (const [k, existing] of equipmentBySession.entries()) {
-      if (k !== 'draft' && k !== key && (!blankSet || !blankSet.has(k))) continue;
-      if (Array.isArray(existing.citations) && existing.citations.some((c) => c.fromTemplate)) {
-        const filtered = existing.citations.filter((c) => !c.fromTemplate);
-        if (filtered.length !== existing.citations.length) {
-          syncEquipmentToHost(k, { ...existing, citations: filtered });
-        }
-      }
-    }
-  }
+  const resolvedId = String(docMeta.id || docMeta.relPath).trim();
+  if (!resolvedId) return false;
 
   const cur = getSessionEquipment(key);
-  const nextCitations = shouldReplaceTemplate
-    ? cur.citations.filter((c) => !c.fromTemplate && c.id !== docMeta.id)
-    : cur.citations.filter((c) => c.id !== docMeta.id);
+  const nextCitations = cur.citations.filter((c) => c.id !== resolvedId);
 
   nextCitations.push({
-    id: docMeta.id,
-    title: docMeta.title || docMeta.id,
+    id: resolvedId,
+    title: docMeta.title || resolvedId.split('/').pop() || resolvedId,
     ext: docMeta.ext || '',
-    ...(isTemplate ? { fromTemplate: true } : {}),
-    ...(docMeta.space_id ? { space_id: docMeta.space_id } : {}),
+    ...(docMeta.relPath ? { relPath: String(docMeta.relPath) } : {}),
   });
 
   syncEquipmentToHost(key, { ...cur, citations: nextCitations });

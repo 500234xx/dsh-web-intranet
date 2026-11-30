@@ -4,11 +4,10 @@
 要换成门户登录：把 authenticator_class 换掉即可，见 docs/deployment.md。
 """
 
-import hashlib
-import hmac
 import json
 import os
 import sys
+import time
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -48,8 +47,6 @@ def _fetch_service_registry() -> list:
 
     hub 启动时拉一次，构建 services、访问 scope 和实例环境；拉不到
     就只接平台自身——场景服务挂了不阻断用户登录。"""
-    import time
-
     url = f"{PLATFORM_INTERNAL_URL}/api/services/registry"
     for attempt in range(5):
         try:
@@ -142,7 +139,6 @@ c.JupyterHub.load_roles = [
         "scopes": [
             "self",
             "access:services!service=platform",
-            "access:services!service=onlyoffice",
             "access:services!service=pypi",
         ]
         + [
@@ -166,14 +162,24 @@ c.JupyterHub.load_roles = [
     # 平台后端：查用户名单/授权状态（判断停用用户）和用户角色
     # （判断平台管理员）。read:users 覆盖 /api/users/<name>
     # 的 roles 字段和 api-ext 账号表；read:servers 给运维门户看实例状态；
-    # delete:servers + admin:users 给 ISC 删除同步踢人（停实例+吊销令牌）
+    # delete:servers + admin:users 给 ISC 删除同步踢人（停实例+吊销令牌）；
+    # users:activity 供跨服务活跃续期与 keep_alive 守护协程上报活跃度
     {
         "name": "platform-api",
         "scopes": [
             "read:users", "list:users", "read:servers",
             "delete:servers", "admin:users", "tokens", "admin:servers",
+            "users:activity",
         ],
         "services": ["platform"],
+    },
+    {
+        "name": "guardian-api",
+        "scopes": [
+            "read:users", "list:users", "read:servers",
+            "servers", "users:activity",
+        ],
+        "services": ["dsh-guardian"],
     },
     # 已注册场景服务：认实例令牌属主、查账号停用状态；只读
     *[
@@ -206,9 +212,14 @@ c.Authenticator.refresh_pre_spawn = True
 
 # ---- 空闲回收：浏览器关了、也没智能体任务在跑，超过时长就停实例 ----
 # 浏览器开着 DSH 页面本身算活跃（hub 侧记录），不用插件；
-# 任务在跑由实例里的 dsh-web-activity 插件上报（见 deploy/instance/）。
-IDLE_TIMEOUT = int(os.environ.get("DSH_IDLE_TIMEOUT", "1800"))
+# 任务在跑由实例里的 dsh-web-activity 插件上报（见 deploy/instance/）；
+# 员工在平台与业务应用页操作由 platform 节流续期。默认 8 小时（28800s），下限保护 >= 60s。
+IDLE_TIMEOUT = int(os.environ.get("DSH_IDLE_TIMEOUT", "28800"))
 ACTIVITY_INTERVAL = int(os.environ.get("DSH_ACTIVITY_INTERVAL", "300"))
+if IDLE_TIMEOUT < 60:
+    raise ValueError(
+        f"DSH_IDLE_TIMEOUT({IDLE_TIMEOUT}s) 不能低于 60 秒"
+    )
 if IDLE_TIMEOUT <= ACTIVITY_INTERVAL:
     raise ValueError(
         f"DSH_IDLE_TIMEOUT({IDLE_TIMEOUT}s) 必须大于活动采样间隔 "
@@ -222,6 +233,7 @@ c.JupyterHub.last_activity_interval = ACTIVITY_INTERVAL
 # 页面遇到回收/容器消失不用手动刷新即可回到 DSH
 c.JupyterHub.implicit_spawn_seconds = 4
 
+DOCKER_HOST_URL = os.environ.get("DSH_DOCKER_HOST", "").strip()
 _cull_every = max(10, min(60, IDLE_TIMEOUT // 4))
 c.JupyterHub.services = [
     {
@@ -235,16 +247,18 @@ c.JupyterHub.services = [
             "--concurrency=5",
         ],
     },
-    # 实例守护：崩溃重拉（docker die 事件非 0/143）+ /run agent 执行器
-    #（platform 调度器带 PLATFORM_API_TOKEN 调 http://hub:8091/run）
+    # 实例守护：崩溃重拉（docker die 事件非 0/143）+ /instances/run-task 自动化执行器
+    #（platform 带 Bearer DSH_PLATFORM_API_TOKEN 调 http://hub:8091/instances/run-task）
     {
         "name": "dsh-guardian",
         "command": [sys.executable, "/etc/dsh-web/guardian.py"],
         # JupyterHub 给 service 子进程的 env 只含 JUPYTERHUB_*，
-        # 平台令牌要显式传——缺了 /run 恒 403
+        # 平台令牌与可选远程 Docker 计算节点地址需显式传入
         "environment": {
             "DSH_PLATFORM_API_TOKEN": PLATFORM_API_TOKEN,
             "DSH_INTERNAL_NETWORK": INTERNAL_NETWORK,
+            "DSH_DOCKER_HOST": DOCKER_HOST_URL,
+            "DSH_EGRESS_PROXY_URL": os.environ.get("DSH_EGRESS_PROXY_URL", "http://egress-proxy:3128"),
         },
     },
     # 平台后端。url 让 hub 把 /services/platform/*
@@ -256,11 +270,6 @@ c.JupyterHub.services = [
         "oauth_redirect_uri": f"{PUBLIC_ORIGIN}/services/platform/oauth_callback",
         # 一方内部服务，免"授权此应用"确认页
         "oauth_no_confirm": True,
-    },
-    # 在线协同 Office 引擎：经 /services/onlyoffice/* 同源代理 HTTP 与 WebSocket
-    {
-        "name": "onlyoffice",
-        "url": "http://onlyoffice:8080",
     },
     # 三合一内网软件与依赖源只读门面（/services/pypi/* 及 extra_routes 同源免密直连）
     {
@@ -338,6 +347,11 @@ class IntranetSpawner(DockerSpawner):
 
 
 c.JupyterHub.spawner_class = IntranetSpawner
+if DOCKER_HOST_URL:
+    c.DockerSpawner.client_kwargs = {"base_url": DOCKER_HOST_URL}
+    _worker_connect_ip = os.environ.get("DSH_WORKER_CONNECT_IP", "").strip()
+    if _worker_connect_ip:
+        c.DockerSpawner.host_ip = _worker_connect_ip
 c.DockerSpawner.image = INSTANCE_IMAGE
 c.DockerSpawner.network_name = INTERNAL_NETWORK
 c.DockerSpawner.use_internal_ip = True
@@ -371,7 +385,7 @@ c.DockerSpawner.environment = {
     "DSH_PLUGIN_INDEX_URL": os.environ.get("DSH_PLUGIN_INDEX_URL", ""),
     # pnpm 默认源：实例 .npmrc 的 registry，指内网源而非公网
     "DSH_NPM_REGISTRY": os.environ.get("DSH_NPM_REGISTRY", "http://verdaccio:4873"),
-    # 官方 ISC_SSO 源地址（供受控无头 Playwright 核验托管凭据代填源，不含任何凭据）
+    # 官方 ISC_SSO 源地址（供实例内统一认证识别，不含任何口令凭据）
     "DSH_IDP": os.environ.get("DSH_IDP", ""),
     "DSH_ISC_BASE": os.environ.get("DSH_ISC_BASE", ""),
     "DSH_ISC_PUBLIC_BASE": os.environ.get("DSH_ISC_PUBLIC_BASE", ""),
@@ -476,6 +490,62 @@ def _install_logout_audit():
 
 _install_logout_audit()
 
+_KEEP_ALIVE_CACHE = {"ts": 0.0, "users": set()}
+_KEEP_ALIVE_LOCK = threading.Lock()
+
+
+def _fetch_keep_alive_users() -> set[str]:
+    """向平台后端读取开启了「常驻保活」且有效准入的用户名单（缓存 15s），防止 idle-culler 误停保活实例。"""
+    now = time.monotonic()
+    with _KEEP_ALIVE_LOCK:
+        if now - _KEEP_ALIVE_CACHE["ts"] < 15.0:
+            return set(_KEEP_ALIVE_CACHE["users"])
+    try:
+        req = urllib.request.Request(
+            f"{PLATFORM_INTERNAL_URL}/api/internal/keep-alive",
+            headers={"Authorization": f"token {PLATFORM_API_TOKEN}"},
+        )
+        with urllib.request.urlopen(req, timeout=3) as resp:
+            data = json.loads(resp.read())
+        users = {
+            str(u).strip()
+            for u in (data.get("usernames") or [])
+            if str(u).strip()
+        }
+        with _KEEP_ALIVE_LOCK:
+            _KEEP_ALIVE_CACHE["ts"] = now
+            _KEEP_ALIVE_CACHE["users"] = users
+        return set(users)
+    except Exception:
+        with _KEEP_ALIVE_LOCK:
+            return set(_KEEP_ALIVE_CACHE["users"])
+
+
+def _install_keep_alive_cull_guard():
+    try:
+        from jupyterhub.apihandlers.users import UserServerAPIHandler
+    except Exception:
+        return
+    if getattr(UserServerAPIHandler.delete, "_dsh_keep_alive_guard", False):
+        return
+    orig_delete = UserServerAPIHandler.delete
+
+    async def delete(self, user_name, server_name="", *args, **kwargs):
+        caller = getattr(self.current_user, "name", "") or ""
+        if caller == "dsh-idle-culler":
+            keep_set = await asyncio.to_thread(_fetch_keep_alive_users)
+            if user_name in keep_set:
+                self.set_status(204)
+                self.finish()
+                return
+        return await orig_delete(self, user_name, server_name, *args, **kwargs)
+
+    delete._dsh_keep_alive_guard = True
+    UserServerAPIHandler.delete = delete
+
+
+_install_keep_alive_cull_guard()
+
 
 def _egress_gateway(spawner) -> str:
     network = os.environ.get("DSH_EGRESS_NETWORK", "dsh-web_egress")
@@ -571,13 +641,6 @@ async def _llm_pre_spawn_hook(spawner):
 
     key = await asyncio.to_thread(_issue_llm_key, spawner.user.name)
     spawner.environment["DSH_MODEL_API_KEY"] = key
-    _pf_secret = os.environ.get("DSH_PLATFORM_SECRET", "")
-    if _pf_secret:
-        spawner.environment["DSH_VAULT_GATE_KEY"] = hmac.new(
-            _pf_secret.encode("utf-8"),
-            f"vault:{spawner.user.name}".encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
     spawner.environment["DSH_EGRESS_GATEWAY"] = await asyncio.to_thread(
         _egress_gateway, spawner
     )

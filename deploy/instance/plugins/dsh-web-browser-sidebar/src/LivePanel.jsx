@@ -1,7 +1,19 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, EmptyState, Modal, QinghengRoot, StatusDot, Tag, fmtTime } from '@dsh-web/ui';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Button,
+  EmptyState,
+  Icon,
+  Modal,
+  QinghengRoot,
+  StatusDot,
+  Tag,
+  fillComposerInput,
+  fmtTime,
+  useToast,
+} from '@dsh-web/ui';
 
 const PBASE = '/services/platform';
+const DEFAULT_VIEWPORT = { width: 1280, height: 800 };
 
 const STEP_TOOL_LABELS = {
   browser_navigate: '打开网页',
@@ -31,7 +43,25 @@ const STEP_TOOL_LABELS = {
   browser_console_messages: '读取页面日志',
   browser_network_requests: '读取页面请求',
   browser_guard: '安全访问拦截',
+  waiting_user_login: '等待人工登录',
+  user_login_resumed: '已完成人工登录，继续任务',
 };
+
+const SPECIAL_NAV_KEYS = new Set([
+  'Enter',
+  'Tab',
+  'Backspace',
+  'Delete',
+  'Escape',
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'ArrowDown',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+]);
 
 function localizeStepLabel(step) {
   if (!step) return '网页操作';
@@ -82,36 +112,500 @@ function frameSrc(step) {
   return '';
 }
 
+function InteractiveLoginView({ loginPause, onResumed }) {
+  const toast = useToast();
+  const [frame, setFrame] = useState({
+    imageSrc: '',
+    url: loginPause?.url || '',
+    title: loginPause?.title || '',
+    viewport: loginPause?.viewport || DEFAULT_VIEWPORT,
+  });
+  const [canvasFocused, setCanvasFocused] = useState(false);
+  const [resuming, setResuming] = useState(false);
+
+  const imgRef = useRef(null);
+  const inputBridgeRef = useRef(null);
+  const frameInflightRef = useRef(false);
+  const composingRef = useRef(false);
+  const lastMoveAtRef = useRef(0);
+  const lastWheelAtRef = useRef(0);
+
+  const pullInteractFrame = useCallback(async () => {
+    if (frameInflightRef.current) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    frameInflightRef.current = true;
+    try {
+      const r = await fetch('api/dsh-web-browser/interact/frame', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (!r.ok) return;
+      const data = await r.json();
+      if (data && data.image_b64) {
+        const mime = data.mime || 'image/jpeg';
+        setFrame((prev) => ({
+          imageSrc: `data:${mime};base64,${data.image_b64}`,
+          url: data.url || prev.url,
+          title: data.title || prev.title,
+          viewport:
+            data.viewport && data.viewport.width && data.viewport.height
+              ? data.viewport
+              : prev.viewport,
+        }));
+      }
+    } catch {
+      // ignore transient frame error
+    } finally {
+      frameInflightRef.current = false;
+    }
+  }, []);
+
+  useEffect(() => {
+    void pullInteractFrame();
+    const timer = setInterval(() => {
+      void pullInteractFrame();
+    }, 250);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [pullInteractFrame]);
+
+  // 发送本机交互事件（严守零按键日志死命令：不在前端状态、属性或控制台记录任何按键与文本！）
+  const postInteractEvent = useCallback(
+    async (payload, refreshSoon = false) => {
+      try {
+        await fetch('api/dsh-web-browser/interact/event', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (refreshSoon) {
+          setTimeout(() => {
+            void pullInteractFrame();
+          }, 80);
+        }
+      } catch {
+        // ignore transient input error without logging payload
+      }
+    },
+    [pullInteractFrame],
+  );
+
+  const mapPointerToViewport = useCallback(
+    (clientX, clientY) => {
+      const imgEl = imgRef.current;
+      const vp = frame.viewport || DEFAULT_VIEWPORT;
+      if (!imgEl) return { x: 0, y: 0 };
+      const rect = imgEl.getBoundingClientRect();
+      if (!rect.width || !rect.height) return { x: 0, y: 0 };
+      const scaleX = vp.width / rect.width;
+      const scaleY = vp.height / rect.height;
+      const x = Math.max(0, Math.min(vp.width - 1, Math.round((clientX - rect.left) * scaleX)));
+      const y = Math.max(0, Math.min(vp.height - 1, Math.round((clientY - rect.top) * scaleY)));
+      return { x, y };
+    },
+    [frame.viewport],
+  );
+
+  const focusInputBridge = () => {
+    if (inputBridgeRef.current) {
+      inputBridgeRef.current.focus({ preventScroll: true });
+    }
+  };
+
+  const handleCanvasClick = (e) => {
+    e.preventDefault();
+    focusInputBridge();
+    const pt = mapPointerToViewport(e.clientX, e.clientY);
+    void postInteractEvent(
+      {
+        kind: e.detail >= 2 ? 'dblclick' : 'click',
+        x: pt.x,
+        y: pt.y,
+        button: 'left',
+        shiftKey: e.shiftKey,
+        altKey: e.altKey,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+      },
+      true,
+    );
+  };
+
+  const handleCanvasContextMenu = (e) => {
+    e.preventDefault();
+    focusInputBridge();
+    const pt = mapPointerToViewport(e.clientX, e.clientY);
+    void postInteractEvent(
+      {
+        kind: 'click',
+        x: pt.x,
+        y: pt.y,
+        button: 'right',
+        shiftKey: e.shiftKey,
+        altKey: e.altKey,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+      },
+      true,
+    );
+  };
+
+  const handleCanvasMouseMove = (e) => {
+    const now = Date.now();
+    if (now - lastMoveAtRef.current < 120) return;
+    lastMoveAtRef.current = now;
+    const pt = mapPointerToViewport(e.clientX, e.clientY);
+    void postInteractEvent({
+      kind: 'mousemove',
+      x: pt.x,
+      y: pt.y,
+    });
+  };
+
+  const handleCanvasWheel = (e) => {
+    const now = Date.now();
+    if (now - lastWheelAtRef.current < 45) return;
+    lastWheelAtRef.current = now;
+    const pt = mapPointerToViewport(e.clientX, e.clientY);
+    void postInteractEvent(
+      {
+        kind: 'wheel',
+        x: pt.x,
+        y: pt.y,
+        deltaX: Math.round(e.deltaX),
+        deltaY: Math.round(e.deltaY),
+      },
+      true,
+    );
+  };
+
+  const handleBridgeKeyDown = (e) => {
+    if (e.nativeEvent?.isComposing || composingRef.current || e.keyCode === 229) {
+      return;
+    }
+
+    const lowerKey = String(e.key || '').toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && lowerKey === 'v') {
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && lowerKey === 'a') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (inputBridgeRef.current) inputBridgeRef.current.value = '';
+      void postInteractEvent({ kind: 'key', key: 'a', selectAll: true }, true);
+      return;
+    }
+
+    if (SPECIAL_NAV_KEYS.has(e.key)) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (inputBridgeRef.current) inputBridgeRef.current.value = '';
+      void postInteractEvent(
+        {
+          kind: 'key',
+          key: e.key,
+          code: e.code || '',
+          shiftKey: e.shiftKey,
+          altKey: e.altKey,
+          ctrlKey: e.ctrlKey,
+          metaKey: e.metaKey,
+        },
+        true,
+      );
+      return;
+    }
+
+    if (e.key && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (inputBridgeRef.current) inputBridgeRef.current.value = '';
+      void postInteractEvent(
+        {
+          kind: 'key',
+          key: e.key,
+          code: e.code || '',
+          shiftKey: e.shiftKey,
+        },
+        true,
+      );
+    }
+  };
+
+  const handleCompositionStart = () => {
+    composingRef.current = true;
+  };
+
+  const handleCompositionEnd = (e) => {
+    composingRef.current = false;
+    const committed = e.data || (inputBridgeRef.current ? inputBridgeRef.current.value : '');
+    if (inputBridgeRef.current) inputBridgeRef.current.value = '';
+    if (committed) {
+      void postInteractEvent({ kind: 'text', text: committed }, true);
+    }
+  };
+
+  const handlePaste = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const pasted = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+    if (inputBridgeRef.current) inputBridgeRef.current.value = '';
+    if (pasted) {
+      void postInteractEvent({ kind: 'text', text: pasted }, true);
+    }
+  };
+
+  const handleBridgeChange = (e) => {
+    if (composingRef.current) return;
+    const raw = e.target.value;
+    e.target.value = '';
+    if (raw) {
+      void postInteractEvent({ kind: 'text', text: raw }, true);
+    }
+  };
+
+  const handleResumeClick = async () => {
+    setResuming(true);
+    try {
+      const r = await fetch('api/dsh-web-browser/interact/resume', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        if (toast) toast((data && data.error) || '恢复任务失败，请重试', 'danger');
+        setResuming(false);
+        return;
+      }
+      setFrame((prev) => ({ ...prev, imageSrc: '' }));
+      const turnRunning =
+        typeof document !== 'undefined' && Boolean(document.querySelector('[data-chat-running]'));
+      const prefilled = !turnRunning
+        ? fillComposerInput('我已完成页面登录，请继续执行刚才的网页任务。', { onlyIfEmpty: true })
+        : false;
+      if (toast) {
+        toast(
+          prefilled
+            ? '已恢复自动操作，继续指令已填入对话输入框，按回车即可继续'
+            : '已恢复自动操作，可继续对话指令',
+        );
+      }
+      onResumed(data);
+    } catch {
+      if (toast) toast('恢复任务请求异常，请稍后重试', 'danger');
+      setResuming(false);
+    }
+  };
+
+  const displayUrl = frame.url || loginPause?.url || '';
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+      <div
+        data-testid="browser-login-pause-banner"
+        style={{
+          padding: '12px 14px',
+          background: 'var(--q-warning-subtle)',
+          borderBottom: '1px solid var(--q-line-strong)',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 10,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+          <Icon
+            name="alert"
+            size={16}
+            style={{ color: 'var(--q-warning)', marginTop: 2, flexShrink: 0 }}
+          />
+          <div style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <div style={{ fontWeight: 600, color: 'var(--q-text-1)', lineHeight: '20px' }}>
+              检测到登录页，请直接在下方画面点击输入账号密码或扫码登录
+            </div>
+            {displayUrl ? (
+              <div
+                className="q-subtle"
+                style={{
+                  fontFamily: 'var(--q-font-mono)',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+                title={displayUrl}
+              >
+                {displayUrl}
+              </div>
+            ) : null}
+          </div>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+          <span className="q-subtle">
+            {canvasFocused ? '画布已激活，支持键盘输入、中文输入法与粘贴' : '点击下方网页输入框即可直接输入'}
+          </span>
+          <Button
+            variant="primary"
+            size="sm"
+            icon="check"
+            busy={resuming}
+            data-testid="browser-login-resume-btn"
+            onClick={handleResumeClick}
+          >
+            我已登录，继续任务
+          </Button>
+        </div>
+      </div>
+
+      <div
+        style={{
+          flex: 1,
+          overflowY: 'auto',
+          padding: 12,
+          background: 'var(--q-surface-2)',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          gap: 8,
+        }}
+      >
+        <div
+          data-testid="browser-interact-canvas"
+          role="application"
+          aria-label="登录页实时交互画布"
+          onClick={handleCanvasClick}
+          onContextMenu={handleCanvasContextMenu}
+          onMouseMove={handleCanvasMouseMove}
+          onWheel={handleCanvasWheel}
+          style={{
+            position: 'relative',
+            width: '100%',
+            borderRadius: 'var(--q-r-md)',
+            overflow: 'hidden',
+            border: canvasFocused ? '1.5px solid var(--q-brand)' : '1px solid var(--q-line-strong)',
+            boxShadow: canvasFocused ? 'var(--q-focus)' : 'var(--q-shadow-pop)',
+            background: 'var(--q-surface-0)',
+            cursor: 'pointer',
+          }}
+        >
+          <input
+            ref={inputBridgeRef}
+            type="text"
+            aria-label="登录页实时键盘输入通道"
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            onFocus={() => setCanvasFocused(true)}
+            onBlur={() => setCanvasFocused(false)}
+            onKeyDown={handleBridgeKeyDown}
+            onCompositionStart={handleCompositionStart}
+            onCompositionEnd={handleCompositionEnd}
+            onPaste={handlePaste}
+            onChange={handleBridgeChange}
+            style={{
+              position: 'absolute',
+              left: 0,
+              top: 0,
+              width: 1,
+              height: 1,
+              opacity: 0,
+              border: 0,
+              padding: 0,
+              margin: 0,
+              pointerEvents: 'none',
+            }}
+          />
+          {frame.imageSrc ? (
+            <img
+              ref={imgRef}
+              src={frame.imageSrc}
+              alt={frame.title || '登录页实时画面'}
+              draggable={false}
+              style={{
+                width: '100%',
+                height: 'auto',
+                display: 'block',
+                userSelect: 'none',
+              }}
+            />
+          ) : (
+            <div
+              className="q-muted"
+              style={{
+                minHeight: 220,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: 24,
+              }}
+            >
+              正在连接本机登录画面…
+            </div>
+          )}
+        </div>
+        <div className="q-subtle" style={{ textAlign: 'center', padding: '2px 8px' }}>
+          登录操作仅在您的浏览器与个人隔离容器间实时传输，平台绝不保存或记录任何账号密码。
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function LivePanel({ sessionId, useStore, actions }) {
   const selectedStep = useStore((s) => s.selectedStep);
   const [live, setLive] = useState({
+    status: 'idle',
     chromiumRunning: false,
     steps: [],
+    loginPause: {
+      active: false,
+      url: '',
+      title: '',
+      viewport: DEFAULT_VIEWPORT,
+    },
     loading: true,
   });
   const [zoomStep, setZoomStep] = useState(null);
 
-  const fetchLive = useCallback(async () => {
+  const applyStatusData = useCallback((data) => {
+    const lp = (data && data.login_pause) || {};
+    setLive({
+      status: String((data && data.status) || 'idle'),
+      chromiumRunning: Boolean(data && data.chromiumRunning),
+      steps: Array.isArray(data && data.steps) ? data.steps : [],
+      loginPause: {
+        active: Boolean(lp.active),
+        url: String(lp.url || ''),
+        title: String(lp.title || ''),
+        viewport:
+          lp.viewport && lp.viewport.width && lp.viewport.height
+            ? lp.viewport
+            : DEFAULT_VIEWPORT,
+      },
+      loading: false,
+    });
+  }, []);
+
+  const fetchStatus = useCallback(async () => {
     if (typeof document !== 'undefined' && document.hidden) return;
     try {
       const q = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
-      const r = await fetch(`api/dsh-web-browser/live${q}`, {
+      const r = await fetch(`api/dsh-web-browser/status${q}`, {
         credentials: 'same-origin',
+        cache: 'no-store',
       });
       if (r.ok) {
         const data = await r.json();
-        setLive({
-          chromiumRunning: Boolean(data.chromiumRunning),
-          steps: Array.isArray(data.steps) ? data.steps : [],
-          loading: false,
-        });
+        applyStatusData(data);
         return;
       }
     } catch {
       // ignore transient poll failure
     }
     setLive((prev) => ({ ...prev, loading: false }));
-  }, [sessionId]);
+  }, [sessionId, applyStatusData]);
 
   useEffect(() => {
     if (sessionId) {
@@ -122,20 +616,20 @@ export function LivePanel({ sessionId, useStore, actions }) {
         body: JSON.stringify({ sessionId }),
       }).catch(() => {});
     }
-    void fetchLive();
-  }, [sessionId, fetchLive]);
+    void fetchStatus();
+  }, [sessionId, fetchStatus]);
 
   useEffect(() => {
-    const intervalMs = live.chromiumRunning ? 1500 : 8000;
+    const intervalMs = live.chromiumRunning || live.loginPause.active ? 1500 : 6000;
     const timer = setInterval(() => {
       if (typeof document === 'undefined' || !document.hidden) {
-        void fetchLive();
+        void fetchStatus();
       }
     }, intervalMs);
 
     const onVisibility = () => {
       if (!document.hidden) {
-        void fetchLive();
+        void fetchStatus();
       }
     };
     if (typeof document !== 'undefined') {
@@ -147,9 +641,26 @@ export function LivePanel({ sessionId, useStore, actions }) {
         document.removeEventListener('visibilitychange', onVisibility);
       }
     };
-  }, [live.chromiumRunning, fetchLive]);
+  }, [live.chromiumRunning, live.loginPause.active, fetchStatus]);
+
+  const handleResumed = useCallback(
+    (resumePayload) => {
+      actions.selectStep(null);
+      if (resumePayload && Array.isArray(resumePayload.steps)) {
+        applyStatusData(resumePayload);
+      } else {
+        setLive((prev) => ({
+          ...prev,
+          loginPause: { ...prev.loginPause, active: false },
+        }));
+        void fetchStatus();
+      }
+    },
+    [actions, applyStatusData, fetchStatus],
+  );
 
   const steps = live.steps;
+  const isWaitingLogin = Boolean(live.loginPause && live.loginPause.active);
 
   // 计算相邻两步之间的站点域名（hostname）切换，供当前步抬头与时间线高亮提示
   const switchedHostByStep = useMemo(() => {
@@ -212,21 +723,25 @@ export function LivePanel({ sessionId, useStore, actions }) {
           }}
         >
           <StatusDot
-            tone={live.chromiumRunning ? 'ok' : 'idle'}
+            tone={isWaitingLogin ? 'warn' : live.chromiumRunning ? 'ok' : 'idle'}
             label={
-              live.chromiumRunning
-                ? steps.length > 0
-                  ? '网页操作就绪 · 实时同步'
-                  : '网页操作环境已就绪'
-                : '网页操作待命中'
+              isWaitingLogin
+                ? '等待人工登录 · 实时交互已开启'
+                : live.chromiumRunning
+                  ? steps.length > 0
+                    ? '网页操作就绪 · 实时同步'
+                    : '网页操作环境已就绪'
+                  : '网页操作待命中'
             }
           />
-          <Button size="sm" variant="secondary" icon="refresh" onClick={fetchLive}>
+          <Button size="sm" variant="secondary" icon="refresh" onClick={fetchStatus}>
             刷新
           </Button>
         </div>
 
-        {current ? (
+        {isWaitingLogin ? (
+          <InteractiveLoginView loginPause={live.loginPause} onResumed={handleResumed} />
+        ) : current ? (
           <>
             <div
               style={{
@@ -240,7 +755,7 @@ export function LivePanel({ sessionId, useStore, actions }) {
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                 <Tag>{`步骤 #${current.step}`}</Tag>
-                {current.autofilled ? <Tag icon="lock">自动登录已代填</Tag> : null}
+                {current.waiting_login ? <Tag icon="lock">等待人工登录</Tag> : null}
                 {current.blocked ? <Tag icon="alert">访问范围已拦截</Tag> : null}
                 {currentSwitchedHost ? (
                   <Tag icon="globe">{`已切换至 ${currentSwitchedHost}`}</Tag>
@@ -378,7 +893,7 @@ export function LivePanel({ sessionId, useStore, actions }) {
             <EmptyState
               icon="globe"
               title="等待网页操作指令"
-              desc="在左侧对话框输入如“打开百度帮我搜索……”后，此处将实时展示每一步网页画面与操作标记。"
+              desc="在左侧对话框输入如“打开百度帮我搜索……”后，此处将实时展示每一步网页画面与操作标记；遇到需要登录的系统时可在此直接手动登录。"
             />
           </div>
         )}

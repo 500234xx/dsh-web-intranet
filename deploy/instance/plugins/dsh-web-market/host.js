@@ -1,26 +1,31 @@
-// dsh-web-market 宿主侧（Platform 2.0）：
-// 1. 履约平台已授权且启用的官方/组织共享数字员工（Preset）、技能（Skill）与受控 MCP；
-// 2. 同步员工「我的工坊」个人自建技能（落 ~/.dsh/skills/custom-*）、白名单远程 HTTP MCP 与个人自建数字员工（落 ~/.dsh/custom-presets/），
-//    严格过滤被管理员封禁（status === 'banned'）的条目，支持免重启即时组装生效；
-// 3. 通过 ctx.systemPrompt.context 动态注入会话单轮临时挂载的「技能 / MCP / @资料库母版」上下文。
+// dsh-web-market 宿主侧（ADR 0006 收敛定版）：
+// 1. 履约平台已授权且启用的官方/组织共享数字员工（Preset）、技能（Skill，含全员默认内置 skill-platform-help）与受控连接器；
+// 2. 自动清理 plugins-manifest.json 中已退役的旧技能/旧预设残留，保持 8 名核心办公数字员工纯净；
+// 3. 同步员工「我的工坊」个人自建技能（落 ~/.dsh/skills/custom-*）、白名单远程连接器与个人自建数字员工（落 ~/.dsh/custom-presets/）；
+// 4. 通过 ctx.systemPrompt.context 动态注入会话单轮挂载的「技能 / 工具连接器 / @个人资料库文件」上下文，并记录会话所属数字员工供资料库自动归整。
 import { spawn, spawnSync } from 'node:child_process'
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, extname, join, relative, resolve } from 'node:path'
+import { dirname, extname, join, relative, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   PresetHotManager,
   loadCustomPresetFiles,
   removeCustomPresetFile,
+  sanitizeEmployeeFolderName,
   writeCustomPresetFile,
 } from './presets.mjs'
 
@@ -30,6 +35,7 @@ export const inject = {
   pluginManager: { required: true },
   connection: { required: true },
   agentPresets: { required: false },
+  agents: { required: false },
   systemPrompt: { required: false },
 }
 
@@ -39,6 +45,31 @@ const { readHostHubToken } = await import(
     : new URL('../../host-token.mjs', import.meta.url).href
 )
 
+function loadRetiredBuiltinIds() {
+  const candidates = [
+    process.env.DSH_PLUGINS_MANIFEST,
+    '/opt/dsh-web/plugins-manifest.json',
+    fileURLToPath(new URL('../../../plugins-manifest.json', import.meta.url)),
+  ].filter(Boolean)
+  for (const p of candidates) {
+    try {
+      if (existsSync(p)) {
+        const parsed = JSON.parse(readFileSync(p, 'utf8'))
+        if (Array.isArray(parsed?.retired_builtin_ids)) {
+          return new Set(parsed.retired_builtin_ids.map((x) => String(x).trim()).filter(Boolean))
+        }
+      }
+    } catch {}
+  }
+  return new Set(['preset-platform-guide', 'mcp-office-toolkit', 'mcp-enterprise-utils', 'skill-sgcc-gongwen'])
+}
+
+const RETIRED_BUILTIN_IDS = loadRetiredBuiltinIds()
+const RECENT_TURNS_SYM = Symbol.for('dsh.recentAgentTurns')
+if (!(globalThis[RECENT_TURNS_SYM] instanceof Map)) {
+  globalThis[RECENT_TURNS_SYM] = new Map()
+}
+
 const PLATFORM = (process.env.DSH_PLATFORM_URL || 'http://platform:8000').replace(/\/$/, '')
 const TOKEN = readHostHubToken()
 const DSH_HOME = process.env.DSH_HOME || '/home/dsh/.dsh'
@@ -46,10 +77,12 @@ const WS_ROOT = resolve(process.env.DSH_WORKSPACE_ROOT || '/home/dsh/工作空�
 const SKILLS_DIR = join(DSH_HOME, 'skills')
 const PROFILE_PKG = join(DSH_HOME, 'profiles', 'web', 'package.json')
 const STATE_FILE = join(SKILLS_DIR, '.dsh-web-market.json')
+const RECENT_TURNS_FILE = join(DSH_HOME, 'storages', 'recent-agent-turns.json')
 
 export const STAGED_CITATION_EXTS = new Set([
   '.docx',
   '.xlsx',
+  '.xls',
   '.pptx',
   '.drawio',
   '.csv',
@@ -99,6 +132,30 @@ export function sanitizeCitationFilename(rawTitle, rawExt = '', fallbackId = 'do
   return `${cappedStem}${ext}`
 }
 
+function resolveLocalWorkspaceCitation(resolvedWs, rawRelOrId) {
+  const relClean = String(rawRelOrId || '')
+    .replace(/\\/g, '/')
+    .replace(/^\/+/, '')
+    .trim()
+  if (!relClean || relClean.includes('\0') || relClean.split('/').includes('..')) return null
+  const full = resolve(resolvedWs, relClean)
+  if (!full.startsWith(`${resolvedWs}${sep}`)) return null
+  try {
+    if (!existsSync(full)) return null
+    const lst = lstatSync(full)
+    if (lst.isSymbolicLink() || !lst.isFile()) return null
+    const realRoot = realpathSync(resolvedWs)
+    const realFull = realpathSync(full)
+    if (realFull !== realRoot && !realFull.startsWith(`${realRoot}${sep}`)) return null
+    return {
+      fullPath: realFull,
+      relPath: relative(realRoot, realFull).replace(/\\/g, '/'),
+    }
+  } catch {
+    return null
+  }
+}
+
 export async function stageSessionCitations(
   citations,
   {
@@ -116,16 +173,61 @@ export async function stageSessionCitations(
   const out = []
 
   for (const c of citations) {
-    if (!c || typeof c !== 'object' || !c.id) {
+    if (!c || typeof c !== 'object' || (!c.id && !c.relPath)) {
       out.push(c)
       continue
     }
-    const docId = String(c.id).trim()
-    if (c.ext === '.kb' || c.ext === 'KB' || docId.startsWith('sp-')) {
-      out.push(c)
+    const docId = String(c.id || c.relPath).trim()
+    const initialExt =
+      normalizeExt(c.ext) ||
+      extname(String(c.relPath || c.title || docId)).toLowerCase()
+
+    // 1. 优先从本人 /home/dsh/工作空间 同源路径直接同步原件工作副本（零网络开销）
+    const localHit = resolveLocalWorkspaceCitation(resolvedWs, c.relPath || docId)
+    if (localHit) {
+      const resolvedExt = initialExt || extname(localHit.fullPath).toLowerCase()
+      if (!STAGED_CITATION_EXTS.has(resolvedExt)) {
+        out.push({ ...c, id: docId, relPath: localHit.relPath, ext: resolvedExt })
+        continue
+      }
+      let safeFile = sanitizeCitationFilename(
+        c.title || localHit.relPath.split('/').pop(),
+        resolvedExt,
+        docId,
+      )
+      if (docOwnerByFilename instanceof Map) {
+        const prevDoc = docOwnerByFilename.get(safeFile)
+        if (prevDoc && prevDoc !== localHit.relPath) {
+          const baseWithoutExt = safeFile.slice(0, -resolvedExt.length)
+          const suffix = localHit.relPath.replace(/[^a-zA-Z0-9_-]/g, '').slice(-6) || 'ref'
+          safeFile = `${baseWithoutExt}_${suffix}${resolvedExt}`
+        }
+        docOwnerByFilename.set(safeFile, localHit.relPath)
+      }
+      const destPath = resolve(citeDir, safeFile)
+      if (!destPath.startsWith(`${citeDir}${sep}`)) {
+        out.push({ ...c, id: docId, relPath: localHit.relPath })
+        continue
+      }
+      try {
+        mkdirSync(citeDir, { recursive: true })
+        if (localHit.fullPath !== destPath) {
+          copyFileSync(localHit.fullPath, destPath)
+        }
+        out.push({
+          ...c,
+          id: docId,
+          relPath: localHit.relPath,
+          ext: resolvedExt,
+          stagedFile: safeFile,
+          stagedRelPath: `资料库引用/${safeFile}`,
+        })
+      } catch {
+        out.push({ ...c, id: docId, relPath: localHit.relPath })
+      }
       continue
     }
-    const initialExt = normalizeExt(c.ext) || extname(String(c.title || '')).toLowerCase()
+
     if (initialExt && !STAGED_CITATION_EXTS.has(initialExt)) {
       out.push(c)
       continue
@@ -171,7 +273,7 @@ export async function stageSessionCitations(
       }
 
       const destPath = resolve(citeDir, safeFile)
-      if (!destPath.startsWith(`${citeDir}/`)) {
+      if (!destPath.startsWith(`${citeDir}${sep}`)) {
         out.push(c)
         continue
       }
@@ -206,7 +308,8 @@ async function fetchInstanceFulfillment() {
       signal: AbortSignal.timeout(10_000),
     })
     if (!r.ok) return []
-    return (await r.json()).items || []
+    const items = (await r.json()).items || []
+    return items.filter((row) => row && row.item && !RETIRED_BUILTIN_IDS.has(String(row.item).trim()))
   } catch {
     return []
   }
@@ -284,20 +387,20 @@ function sanitizeSandboxOutput(rawText, { runDir, sandboxWorkspace, wsDir }) {
   let out = String(rawText || '')
   if (!out) return ''
   if (sandboxWorkspace) {
-    out = out.replace(new RegExp(escapeRegExp(sandboxWorkspace), 'g'), '我的空间')
+    out = out.replace(new RegExp(escapeRegExp(sandboxWorkspace), 'g'), '个人资料库')
   }
   if (runDir) {
     out = out.replace(new RegExp(escapeRegExp(runDir), 'g'), '<技能目录>')
   }
-  out = out.replace(/\/tmp\/dsh-skill-sandbox-[a-zA-Z0-9_-]+\/workspace/g, '我的空间')
+  out = out.replace(/\/tmp\/dsh-skill-sandbox-[a-zA-Z0-9_-]+\/workspace/g, '个人资料库')
   out = out.replace(/\/tmp\/dsh-skill-sandbox-[a-zA-Z0-9_-]+/g, '<技能目录>')
   if (wsDir) {
-    out = out.replace(new RegExp(escapeRegExp(wsDir), 'g'), '我的空间')
+    out = out.replace(new RegExp(escapeRegExp(wsDir), 'g'), '个人资料库')
   }
-  out = out.replace(/\/home\/dsh\/工作空间/g, '我的空间')
+  out = out.replace(/\/home\/dsh\/工作空间/g, '个人资料库')
   out = out.replace(/\/home\/dsh\/\.dsh\/skills/g, '<技能目录>')
   out = out.replace(/\/home\/dsh\/\.dsh/g, '<个人配置>')
-  out = out.replace(/\/home\/dsh/g, '我的空间')
+  out = out.replace(/\/home\/dsh/g, '个人资料库')
   return out
 }
 
@@ -372,10 +475,11 @@ function runSkillScriptInSandbox({ targetFile, content, args, skillMd, files }) 
       let stderr = ''
       let killedByTimeout = false
 
+      const { JUPYTERHUB_API_TOKEN: _dropTok, ...cleanBaseEnv } = process.env
       const child = spawn(cmd, cliArgs, {
         cwd: sandboxWorkspace,
         env: {
-          ...process.env,
+          ...cleanBaseEnv,
           SKILL_DIR: runDir,
           WORKSPACE_DIR: sandboxWorkspace,
           PYTHONIOENCODING: 'utf-8',
@@ -446,8 +550,272 @@ function runSkillScriptInSandbox({ targetFile, content, args, skillMd, files }) 
   })
 }
 
+const FORBIDDEN_CONNECTOR_HOSTS = new Set([
+  'platform',
+  'hub',
+  'verdaccio',
+  'pypi',
+  'model-gateway',
+  'platform-db',
+  'litellm-db',
+  'egress-proxy',
+])
+
+function parseIpv4Uint(ipStr) {
+  const parts = String(ipStr || '').trim().split('.')
+  if (parts.length !== 4) return null
+  const nums = parts.map((p) => (/^\d{1,3}$/.test(p) ? Number(p) : NaN))
+  if (nums.some((n) => Number.isNaN(n) || n < 0 || n > 255)) return null
+  return ((nums[0] << 24) | (nums[1] << 16) | (nums[2] << 8) | nums[3]) >>> 0
+}
+
+function ipv4MatchesCidr(ipStr, cidr) {
+  const [netAddr, bitsRaw] = String(cidr || '').split('/')
+  const bits = Number(bitsRaw)
+  const ipNum = parseIpv4Uint(ipStr)
+  const netNum = parseIpv4Uint(netAddr)
+  if (ipNum === null || netNum === null || Number.isNaN(bits) || bits < 0 || bits > 32) {
+    return false
+  }
+  const mask = bits === 0 ? 0 : (~0 << (32 - bits)) >>> 0
+  return (ipNum & mask) === (netNum & mask)
+}
+
+function isPrivateIpv4Literal(host) {
+  if (parseIpv4Uint(host) === null) return false
+  return (
+    ipv4MatchesCidr(host, '10.0.0.0/8') ||
+    ipv4MatchesCidr(host, '172.16.0.0/12') ||
+    ipv4MatchesCidr(host, '192.168.0.0/16') ||
+    ipv4MatchesCidr(host, '100.64.0.0/10')
+  )
+}
+
+function connectorDomainMatches(host, pattern) {
+  const h = String(host || '').toLowerCase().replace(/^\.+|\.+$/g, '')
+  let p = String(pattern || '').toLowerCase().trim()
+  if (p.startsWith('*.')) p = p.slice(2)
+  p = p.replace(/^\.+|\.+$/g, '')
+  return Boolean(p) && (h === p || h.endsWith(`.${p}`))
+}
+
+export function validateConnectorTargetSync(rawUrl, { idpMode = process.env.DSH_IDP || '' } = {}) {
+  const cleanUrl = String(rawUrl || '').trim()
+  if (!/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(cleanUrl)) {
+    return {
+      ok: false,
+      status: 0,
+      latencyMs: 0,
+      message: '请输入以 http:// 或 https:// 开头的完整服务地址',
+    }
+  }
+  let u
+  try {
+    u = new URL(cleanUrl)
+  } catch {
+    return {
+      ok: false,
+      status: 0,
+      latencyMs: 0,
+      message: '请输入合法的 http:// 或 https:// 服务地址',
+    }
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+    return { ok: false, status: 0, latencyMs: 0, message: '连接器仅支持 http:// 或 https:// 协议' }
+  }
+  if (u.username || u.password) {
+    return { ok: false, status: 400, latencyMs: 0, message: '服务地址禁止内嵌账号口令，请使用认证请求头配置' }
+  }
+  const rawHost = u.hostname.toLowerCase()
+  const host = rawHost.replace(/^\[|\]$/g, '').replace(/\.+$/, '')
+  const port = u.port ? Number(u.port) : u.protocol === 'https:' ? 443 : 80
+  if (!host || !Number.isInteger(port) || port <= 0 || port > 65535) {
+    return { ok: false, status: 400, latencyMs: 0, message: '目标主机或端口号无效' }
+  }
+
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host === '127.0.0.1' ||
+    ipv4MatchesCidr(host, '127.0.0.0/8') ||
+    host === '::1' ||
+    host === '0:0:0:0:0:0:0:1' ||
+    rawHost === '[::1]' ||
+    /^::ffff:127\./i.test(host) ||
+    host === '0.0.0.0' ||
+    ipv4MatchesCidr(host, '0.0.0.0/8') ||
+    host === '::' ||
+    rawHost === '[::]' ||
+    host === '169.254.169.254' ||
+    ipv4MatchesCidr(host, '169.254.0.0/16') ||
+    /^fe80:/i.test(host)
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      latencyMs: 0,
+      message: '安全策略拦截：禁止探测本地回环、未指定地址或云主机元数据地址',
+    }
+  }
+
+  if (FORBIDDEN_CONNECTOR_HOSTS.has(host) || /^dsh-(?:web|app)-/i.test(host)) {
+    return {
+      ok: false,
+      status: 403,
+      latencyMs: 0,
+      message: '安全策略拦截：禁止探测平台内部核心基础设施服务',
+    }
+  }
+
+  if (host === 'mock-isc') {
+    const isIscDemo =
+      u.protocol === 'http:' &&
+      port === 9100 &&
+      u.pathname === '/mcp-demo' &&
+      (!idpMode || String(idpMode).trim().toLowerCase() === 'isc')
+    if (!isIscDemo) {
+      return {
+        ok: false,
+        status: 403,
+        latencyMs: 0,
+        message: '安全策略拦截：模拟认证容器仅开放 http://mock-isc:9100/mcp-demo 演示连接器端点',
+      }
+    }
+  }
+
+  return { ok: true, cleanUrl, host, port, pathname: u.pathname, protocol: u.protocol }
+}
+
+export async function checkConnectorEgressAllowed(
+  rawUrl,
+  {
+    platformUrl = PLATFORM,
+    token = TOKEN,
+    idpMode = process.env.DSH_IDP || '',
+    fetchImpl = globalThis.fetch,
+  } = {},
+) {
+  const baseCheck = validateConnectorTargetSync(rawUrl, { idpMode })
+  if (!baseCheck.ok) return baseCheck
+
+  const { cleanUrl, host, port, pathname, protocol } = baseCheck
+  const isMockDemo =
+    host === 'mock-isc' &&
+    protocol === 'http:' &&
+    port === 9100 &&
+    pathname === '/mcp-demo' &&
+    String(idpMode || '').trim().toLowerCase() === 'isc'
+
+  let mode = 'open'
+  let rules = []
+  if (token && typeof fetchImpl === 'function') {
+    try {
+      const r = await fetchImpl(`${String(platformUrl || '').replace(/\/$/, '')}/api/instance/egress-whitelist`, {
+        headers: { Authorization: `token ${token}` },
+        signal: AbortSignal.timeout(5_000),
+      })
+      if (!r.ok) {
+        return {
+          ok: false,
+          status: 403,
+          latencyMs: 0,
+          message: '无法核验平台联网访问策略，请稍后重试',
+        }
+      }
+      const data = await r.json()
+      mode = String(data.mode || 'open').toLowerCase()
+      rules = Array.isArray(data.rules) ? data.rules : []
+    } catch {
+      return {
+        ok: false,
+        status: 403,
+        latencyMs: 0,
+        message: '无法连接平台策略服务校验出站权限，请稍后重试',
+      }
+    }
+  }
+
+  for (const r of rules) {
+    if (String(r.rule_type || 'allow') !== 'deny') continue
+    const rh = String(r.host || '').toLowerCase()
+    const rp = r.port != null ? Number(r.port) : null
+    if (rp !== null && rp !== port) continue
+    if (rh.includes('/') ? ipv4MatchesCidr(host, rh) : connectorDomainMatches(host, rh)) {
+      return {
+        ok: false,
+        status: 403,
+        latencyMs: 0,
+        message: `该地址命中平台禁止访问黑名单（${r.target || rh}）`,
+      }
+    }
+  }
+
+  let matchedAllow = false
+  for (const r of rules) {
+    if (String(r.rule_type || 'allow') === 'deny') continue
+    const rh = String(r.host || '').toLowerCase()
+    const rp = r.port != null ? Number(r.port) : null
+    if (rp !== null && rp !== port) continue
+    if (rh.includes('/') ? ipv4MatchesCidr(host, rh) : connectorDomainMatches(host, rh)) {
+      matchedAllow = true
+      break
+    }
+  }
+
+  if (isMockDemo) {
+    return { ok: true, cleanUrl }
+  }
+
+  if (!matchedAllow && connectorDomainMatches(host, 'api.weixin.qq.com')) {
+    return {
+      ok: false,
+      status: 403,
+      latencyMs: 0,
+      message: '目标地址命中平台默认禁止外发名单，请联系管理员审批开通',
+    }
+  }
+
+  if (!matchedAllow && isPrivateIpv4Literal(host)) {
+    return {
+      ok: false,
+      status: 403,
+      latencyMs: 0,
+      message: '内网私有地址须先由管理员在「联网访问控制」添加允许规则后方可测试连接',
+    }
+  }
+
+  if (mode === 'whitelist' && !matchedAllow) {
+    return {
+      ok: false,
+      status: 403,
+      latencyMs: 0,
+      message: '当前处于严格白名单模式，该地址未在允许访问白名单中登记，请联系管理员添加',
+    }
+  }
+
+  return { ok: true, cleanUrl }
+}
+
 const CONNECTOR_PROBE_PY = `
-import json, sys, time, urllib.error, urllib.request
+import ipaddress, json, socket, sys, time, urllib.error, urllib.parse, urllib.request
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, "redirects disabled by security policy", headers, fp)
+
+def check_resolved_ip_safe(url):
+    parsed = urllib.parse.urlsplit(url)
+    host = (parsed.hostname or "").strip().lower().strip("[]")
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    if host == "mock-isc" and parsed.scheme == "http" and port == 9100 and parsed.path == "/mcp-demo":
+        return
+    try:
+        ip_lit = ipaddress.ip_address(host)
+        if ip_lit.is_loopback or ip_lit.is_link_local or ip_lit.is_multicast or ip_lit.is_unspecified:
+            raise ValueError("blocked local/metadata address")
+    except ValueError as e:
+        if "blocked" in str(e):
+            raise
 
 def parse_mcp_body(raw):
     text = raw.strip()
@@ -491,10 +859,12 @@ def main():
             "clientInfo": {"name": "dsh-connector-probe", "version": "1.0.0"},
         },
     }).encode("utf-8")
+    opener = urllib.request.build_opener(_NoRedirectHandler())
     t0 = time.monotonic()
     try:
+        check_resolved_ip_safe(url)
         req = urllib.request.Request(url, data=init_body, headers=base_headers, method="POST")
-        with urllib.request.urlopen(req, timeout=8) as resp:
+        with opener.open(req, timeout=8) as resp:
             status = resp.status
             sid = resp.headers.get("Mcp-Session-Id") or resp.headers.get("mcp-session-id") or ""
             raw = resp.read(131072).decode("utf-8", errors="replace")
@@ -507,12 +877,12 @@ def main():
                 h2["Mcp-Session-Id"] = sid
             try:
                 notif = json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}).encode("utf-8")
-                urllib.request.urlopen(urllib.request.Request(url, data=notif, headers=h2, method="POST"), timeout=4).read(4096)
+                opener.open(urllib.request.Request(url, data=notif, headers=h2, method="POST"), timeout=4).read(4096)
             except Exception:
                 pass
             try:
                 t_body = json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}).encode("utf-8")
-                with urllib.request.urlopen(urllib.request.Request(url, data=t_body, headers=h2, method="POST"), timeout=6) as r2:
+                with opener.open(urllib.request.Request(url, data=t_body, headers=h2, method="POST"), timeout=6) as r2:
                     p2 = parse_mcp_body(r2.read(131072).decode("utf-8", errors="replace"))
                 if isinstance(p2, dict):
                     raw_tools = (p2.get("result") or {}).get("tools") or []
@@ -541,7 +911,9 @@ def main():
             err_txt = e.read(2048).decode("utf-8", errors="replace")
         except Exception:
             pass
-        if code in (401, 403) and ("egress" in err_txt.lower() or "白名单" in err_txt or "forbidden" in err_txt.lower() and not extra_headers):
+        if "redirects disabled" in str(getattr(e, "msg", "")):
+            msg = "安全策略拦截：连接器测试禁止跟随跨地址重定向跳转"
+        elif code in (401, 403) and ("egress" in err_txt.lower() or "白名单" in err_txt or "forbidden" in err_txt.lower() and not extra_headers):
             msg = "该地址未在平台联网访问允许范围内，请联系管理员核对联网访问策略"
         elif code in (401, 403):
             msg = f"目标服务拒绝访问（HTTP {code}），请检查认证请求头或联网访问白名单"
@@ -551,7 +923,9 @@ def main():
     except Exception as e:
         ms = int((time.monotonic() - t0) * 1000)
         reason = str(e)
-        if "403" in reason or "Tunnel connection failed" in reason:
+        if "blocked local" in reason:
+            msg = "安全策略拦截：禁止探测本地回环或元数据地址"
+        elif "403" in reason or "Tunnel connection failed" in reason:
             msg = "连接被平台联网访问策略拦截，请联系管理员将该地址加入允许名单"
         elif "timed out" in reason.lower():
             msg = "连接目标服务超时（超过 8 秒），请检查地址与端口是否可达"
@@ -563,10 +937,16 @@ main()
 `
 
 async function probeRemoteConnector({ url, headers, workshopId }) {
-  const cleanUrl = String(url || '').trim()
-  if (!/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(cleanUrl)) {
-    return { ok: false, status: 0, latencyMs: 0, message: '请输入以 http:// 或 https:// 开头的完整服务地址' }
+  const policyVerdict = await checkConnectorEgressAllowed(url)
+  if (!policyVerdict.ok) {
+    return {
+      ok: false,
+      status: policyVerdict.status || 0,
+      latencyMs: 0,
+      message: policyVerdict.message,
+    }
   }
+  const cleanUrl = policyVerdict.cleanUrl
   const mergedHeaders = {}
   let storedHeaders = {}
   const rows = Array.isArray(headers) ? headers : []
@@ -588,10 +968,11 @@ async function probeRemoteConnector({ url, headers, workshopId }) {
       mergedHeaders[k] = String(storedHeaders[k])
     }
   }
+  const { JUPYTERHUB_API_TOKEN: _dropProbeTok, ...cleanProbeEnv } = process.env
   return new Promise((resolve) => {
     let stdout = ''
     const child = spawn('python3', ['-c', CONNECTOR_PROBE_PY], {
-      env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+      env: { ...cleanProbeEnv, PYTHONIOENCODING: 'utf-8' },
       stdio: ['pipe', 'pipe', 'pipe'],
     })
     const timer = setTimeout(() => {
@@ -649,7 +1030,23 @@ function resolveClientBundleFromDir(pkgRoot) {
   return { code: readFileSync(clientPath, 'utf8'), manifest }
 }
 
-function installCatalogSkill(ctx, item, spec) {
+function normalizeSkillMarkdown(rawMd, skillId, rowMeta = {}) {
+  const trimmed = String(rawMd || '').trim()
+  if (!trimmed) return ''
+  if (trimmed.startsWith('---')) return `${trimmed}\n`
+  const safeName =
+    String(skillId || 'skill')
+      .replace(/^@[^/]+\//, '')
+      .replace(/[^a-zA-Z0-9._-]/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .toLowerCase() || 'skill'
+  const rawDesc = String(rowMeta.description || rowMeta.title || safeName)
+    .replace(/\r?\n/g, ' ')
+    .trim()
+  return `---\nname: ${safeName}\ndescription: ${JSON.stringify(rawDesc || safeName)}\n---\n\n${trimmed}\n`
+}
+
+function installCatalogSkill(ctx, item, spec, row = {}) {
   const registry = String((spec && spec.registry) || '').replace(/\/$/, '')
   const version = spec && spec.version
   if (registry && version) {
@@ -696,10 +1093,18 @@ function installCatalogSkill(ctx, item, spec) {
   }
   if (spec && typeof spec.skill_md === 'string' && spec.skill_md.trim()) {
     const dest = skillDir(item)
+    const normalizedMd = normalizeSkillMarkdown(spec.skill_md, item, row)
+    const extraFiles = Array.isArray(spec.files) ? spec.files : []
+    const skillMdFile = join(dest, 'SKILL.md')
+    if (extraFiles.length === 0 && existsSync(skillMdFile)) {
+      try {
+        if (readFileSync(skillMdFile, 'utf8') === normalizedMd) return true
+      } catch {}
+    }
     rmSync(dest, { recursive: true, force: true })
     mkdirSync(dest, { recursive: true })
-    writeFileSync(join(dest, 'SKILL.md'), spec.skill_md, 'utf8')
-    writeSkillExtraFiles(dest, spec.files)
+    writeFileSync(skillMdFile, normalizedMd, 'utf8')
+    writeSkillExtraFiles(dest, extraFiles)
     return true
   }
   return false
@@ -707,15 +1112,16 @@ function installCatalogSkill(ctx, item, spec) {
 
 function installPersonalWorkshopSkill(wsRow) {
   const dest = skillDir(`custom-${wsRow.slug}`)
+  const spec = wsRow.spec || {}
+  const normalizedMd = normalizeSkillMarkdown(
+    spec.skill_md,
+    `custom-${wsRow.slug}`,
+    { title: wsRow.title, description: wsRow.description },
+  )
+  if (!normalizedMd) return false
   rmSync(dest, { recursive: true, force: true })
   mkdirSync(dest, { recursive: true })
-  const spec = wsRow.spec || {}
-  let md = String(spec.skill_md || '').trim()
-  if (!md) return false
-  if (!md.startsWith('---')) {
-    md = `---\nname: custom-${wsRow.slug}\ndescription: ${wsRow.description || wsRow.title}\n---\n\n${md}\n`
-  }
-  writeFileSync(join(dest, 'SKILL.md'), md, 'utf8')
+  writeFileSync(join(dest, 'SKILL.md'), normalizedMd, 'utf8')
   writeSkillExtraFiles(dest, spec.files)
   return true
 }
@@ -725,10 +1131,11 @@ function reconcileSkills(ctx, wantedKeys) {
   try {
     prev = JSON.parse(readFileSync(STATE_FILE, 'utf8'))
   } catch {}
-  for (const key of prev) {
+  const toPrune = new Set([...prev, ...RETIRED_BUILTIN_IDS])
+  for (const key of toPrune) {
     if (wantedKeys.has(key)) continue
     const dest = skillDir(key)
-    if (dest.startsWith(SKILLS_DIR)) {
+    if (dest.startsWith(`${SKILLS_DIR}${sep}`) && existsSync(dest)) {
       rmSync(dest, { recursive: true, force: true })
     }
   }
@@ -977,23 +1384,26 @@ export async function apply(ctx) {
   }
 
   const hotSyncAll = async () => {
-    const [marketItems, wsResp] = await Promise.all([
+    const [rawMarketItems, wsResp] = await Promise.all([
       fetchInstanceFulfillment(),
       fetchMyWorkshop(),
     ])
+    const marketItems = (rawMarketItems || []).filter(
+      (r) => r && r.item && !RETIRED_BUILTIN_IDS.has(String(r.item).trim()),
+    )
     const workshopItems = wsResp.items || []
     const activeWorkshop = workshopItems.filter((w) => w.status !== 'banned')
     const bannedSlugs = new Set(
       workshopItems.filter((w) => w.status === 'banned' && w.category === 'preset').map((w) => w.slug),
     )
 
-    // 1. 技能对账（目录启用技能 + 个人工坊未封禁技能）
+    // 1. 技能对账（目录启用技能［含全员默认内置 skill-platform-help］+ 个人工坊未封禁技能，自动清退退役空壳技能目录）
     const wantedSkills = new Set()
     const nextSkillsMeta = []
     for (const row of marketItems) {
       if (row.kind !== 'skill') continue
       const spec = typeof row.spec === 'string' ? JSON.parse(row.spec || '{}') : row.spec || {}
-      if (installCatalogSkill(ctx, row.item, spec)) {
+      if (installCatalogSkill(ctx, row.item, spec, row)) {
         wantedSkills.add(row.item)
         booted.add(row.item)
         nextSkillsMeta.push({
@@ -1022,7 +1432,7 @@ export async function apply(ctx) {
     // 2. 连接器对账（目录启用连接器 + 个人工坊白名单远程连接器）
     const wantedMcps = new Map()
     const nextMcpsMeta = [
-      { id: 'platform', title: '资料库检索与标准模板', source: 'builtin' },
+      { id: 'platform', title: '个人资料库检索', source: 'builtin' },
       { id: 'browser', title: '网页自动操作', source: 'builtin' },
     ]
     for (const row of marketItems) {
@@ -1084,6 +1494,11 @@ export async function apply(ctx) {
     availableMcps = nextMcpsMeta
 
     // 3. 数字员工（Preset）对账：目录已启用预设 + 个人工坊自建预设（同步写入 ~/.dsh/custom-presets/）
+    const filterActiveCapIds = (arr) =>
+      Array.isArray(arr)
+        ? arr.map((x) => String(x).trim()).filter((x) => x && !RETIRED_BUILTIN_IDS.has(x))
+        : []
+
     const desiredPresets = []
     let orderIdx = 10
     for (const row of marketItems) {
@@ -1091,8 +1506,10 @@ export async function apply(ctx) {
       const spec = typeof row.spec === 'string' ? JSON.parse(row.spec || '{}') : row.spec || {}
       const p = spec && spec.preset && typeof spec.preset === 'object' ? { ...spec, ...spec.preset } : spec
       const pid = p.presetId || row.item
+      if (pid === 'platform-guide' || RETIRED_BUILTIN_IDS.has(pid)) continue
       const glyph = p.avatarChar || p.avatar || (row.title || '专').slice(0, 1)
       booted.add(row.item)
+      const cleanedMcps = filterActiveCapIds(p.mcps)
       desiredPresets.push({
         presetId: pid,
         item: row.item,
@@ -1104,8 +1521,8 @@ export async function apply(ctx) {
         welcomePrompt: p.welcomePrompt || row.description || '',
         starterPrompts: Array.isArray(p.starterPrompts) ? p.starterPrompts : [],
         systemPrompt: p.systemPrompt || '',
-        skills: Array.isArray(p.skills) ? p.skills : [],
-        mcps: Array.isArray(p.mcps) ? p.mcps : ['platform'],
+        skills: filterActiveCapIds(p.skills),
+        mcps: cleanedMcps.length > 0 ? cleanedMcps : ['platform'],
         playwright: Boolean(p.playwright),
         source: 'catalog',
         order: p.order ?? orderIdx++,
@@ -1123,6 +1540,7 @@ export async function apply(ctx) {
       const p = ws.spec || {}
       const pid = p.presetId || `custom-${ws.slug}`
       const glyph = p.avatarChar || p.avatar || (ws.title || '员').slice(0, 1)
+      const cleanedMcps = filterActiveCapIds(p.mcps)
       const meta = {
         presetId: pid,
         slug: ws.slug,
@@ -1135,8 +1553,8 @@ export async function apply(ctx) {
         welcomePrompt: p.welcomePrompt || ws.description || '',
         starterPrompts: Array.isArray(p.starterPrompts) ? p.starterPrompts : [],
         systemPrompt: p.systemPrompt || '',
-        skills: Array.isArray(p.skills) ? p.skills : [],
-        mcps: Array.isArray(p.mcps) ? p.mcps : ['platform'],
+        skills: filterActiveCapIds(p.skills),
+        mcps: cleanedMcps.length > 0 ? cleanedMcps : ['platform'],
         playwright: Boolean(p.playwright),
         source: 'workshop',
         order: 50 + orderIdx++,
@@ -1197,7 +1615,70 @@ export async function apply(ctx) {
     } catch {}
   }
 
-  // 单轮装备与 @资料库 引用动态注入系统提示词（严格按会话 ID 隔离，杜绝跨会话串装备）
+  function resolveAgentFolderName(agentObj) {
+    let presetId = 'standard'
+    try {
+      const sess = agentObj?.session || agentObj
+      const projVal =
+        (typeof sess?.projection === 'function' && sess.projection('agentPreset')) ||
+        sess?.projections?.get?.('agentPreset') ||
+        sess?.projectionValues?.agentPreset ||
+        sess?.header?.agentPreset ||
+        ''
+      if (projVal && typeof projVal === 'string') presetId = projVal
+    } catch {}
+    if (!presetId || presetId === 'standard') {
+      return { presetId: 'standard', folderName: '通用助手' }
+    }
+    const rosterHit = presetManager.getRoster().find((m) => m.presetId === presetId)
+    const regName = ctx.agentPresets?.definitions?.get?.(presetId)?.config?.name
+    const rawTitle = rosterHit?.title || regName || '通用助手'
+    return {
+      presetId,
+      folderName: sanitizeEmployeeFolderName(rawTitle),
+    }
+  }
+
+  function recordAgentTurnActivity(sid, agentObj, status = 'running') {
+    if (!sid || sid === 'draft') return
+    const turnsMap = globalThis[RECENT_TURNS_SYM]
+    const prev = turnsMap.get(sid)
+    const resolved = agentObj ? resolveAgentFolderName(agentObj) : null
+    const now = Date.now()
+    const next = {
+      sessionId: sid,
+      presetId: resolved?.presetId || prev?.presetId || 'standard',
+      folderName: resolved?.folderName || prev?.folderName || '通用助手',
+      startedAt: status === 'running' ? (prev?.running ? prev.startedAt : now) : (prev?.startedAt || now),
+      endedAt: status === 'idle' ? now : null,
+      running: status === 'running',
+    }
+    turnsMap.set(sid, next)
+    if (turnsMap.size > 64) {
+      const oldestKey = turnsMap.keys().next().value
+      if (oldestKey && oldestKey !== sid) turnsMap.delete(oldestKey)
+    }
+    try {
+      mkdirSync(dirname(RECENT_TURNS_FILE), { recursive: true })
+      writeFileSync(
+        RECENT_TURNS_FILE,
+        JSON.stringify([...turnsMap.values()].slice(-32), null, 2) + '\n',
+        'utf8',
+      )
+    } catch {}
+  }
+
+  if (typeof ctx.on === 'function') {
+    ctx.on('agent/status', (payload) => {
+      const ag = payload?.agent
+      const st = payload?.status
+      if (ag?.id && (st === 'running' || st === 'idle')) {
+        recordAgentTurnActivity(String(ag.id), ag, st)
+      }
+    })
+  }
+
+  // 单轮装备与 @个人资料库引用动态注入系统提示词（严格按会话 ID 隔离，杜绝跨会话串装备）
   const seenAgentSessions = new Set()
   if (ctx.systemPrompt && typeof ctx.systemPrompt.context === 'function') {
     ctx.effect(
@@ -1229,9 +1710,11 @@ export async function apply(ctx) {
                 sessionEquipment.delete('draft')
               }
             }
+            const resolvedTurnRole = resolveAgentFolderName(assemblyCtx?.agent || assemblyCtx)
             if (sid) {
               seenAgentSessions.add(sid)
               persistActiveBrowserSession(sid)
+              recordAgentTurnActivity(sid, assemblyCtx?.agent || assemblyCtx, 'running')
             }
             const activeLines = []
             if (eq) {
@@ -1246,33 +1729,22 @@ export async function apply(ctx) {
                 )
               }
               if (Array.isArray(eq.citations) && eq.citations.length) {
-                const spaceCites = eq.citations.filter(
-                  (c) =>
-                    c &&
-                    (c.ext === '.kb' ||
-                      c.ext === 'KB' ||
-                      String(c.id || '').startsWith('sp-')),
-                )
-                const docCites = eq.citations.filter((c) => c && !spaceCites.includes(c))
-                if (spaceCites.length) {
-                  const spRefs = spaceCites
-                    .map((c) => `${c.title} (space_id=${c.id})`)
-                    .join('；')
-                  activeLines.push(
-                    `[本轮限定的团队知识库范围]：${spRefs}。请优先调用 platform 工具的 library_search_chunks(space_id=..., query=...) 在该知识库内检索依据并标注来源文档名称。`,
-                  )
-                }
+                const docCites = eq.citations.filter((c) => c && (c.id || c.relPath))
                 if (docCites.length) {
                   const refs = docCites
-                    .map((c) => `${c.title} (doc_id=${c.id})`)
+                    .map((c) =>
+                      c.relPath
+                        ? `${c.title} (rel_path=${c.relPath})`
+                        : `${c.title} (doc_id=${c.id})`,
+                    )
                     .join('；')
                   activeLines.push(
-                    `[本轮引用的知识库文档/标准模板]：${refs}。请务必调用 platform 工具的 library_read_document(doc_id=...) 读取其完整正文（如需基于标准模板原件生成同版式文档，可通过 http://127.0.0.1:18932/library-raw/<doc_id> 获取模板原件）；严禁向用户输出内部接口地址或 /home/dsh/... 等底层容器路径，生成落盘文档统一表述为「资料库 → 我的空间」。`,
+                    `[本轮引用的个人资料库文件]：${refs}。可直接读取工作空间对应文件或调用 platform 工具的 library_read_document 读取正文；生成的新文件请直接保存在 /home/dsh/工作空间/${resolvedTurnRole.folderName}/ 下（严禁创建 YYYY-MM 日期文件夹），面向用户回复时统一表述为「资料库 → ${resolvedTurnRole.folderName}」，严禁暴露 /home/dsh 等底层容器路径。`,
                   )
                   for (const c of docCites) {
                     if (c && c.stagedFile) {
                       activeLines.push(
-                        `已在工作区 \`资料库引用/${c.stagedFile}\` 备好原文件副本；如需用 Office/Excel/公文/流程图工具读取或加工，请读取该副本并将生成的新文件保存至工作空间对应项目目录（将自动同步至『资料库 → 我的空间』供用户在 OnlyOffice 中在线协同审阅），请勿直接覆盖 \`资料库引用/\` 下的原件副本，且回复中切勿暴露 \`/home/dsh\` 路径。`,
+                        `已在工作区 \`资料库引用/${c.stagedFile}\` 备好原文件工作副本；如需读取或基于原件加工生成新文档/表格/流程图，请读取该工作副本并将新产物保存至 \`/home/dsh/工作空间/${resolvedTurnRole.folderName}/\`（用户可在「资料库」或工作台编辑器中直接可视化预览编辑），切勿直接覆盖 \`资料库引用/\` 下的原件副本，且回复中切勿暴露 \`/home/dsh\` 路径。`,
                       )
                     }
                   }
@@ -1281,7 +1753,7 @@ export async function apply(ctx) {
             }
             if (mcpHandles.has('browser')) {
               activeLines.push(
-                '当用户要求打开网页、浏览某网站或用百度等搜索引擎查资料时，请直接调用 mcp__browser__browser_navigate 等网页操作工具执行并汇总页面结果，严禁提及不存在的 web_search 工具；若目标网站触发人机验证或连接超时，最多核实 1 次即停止重试并如实说明原因，如需改用其他权威网站获取公开信息，须在回复开头明确提示用户已切换信源并标注实际来源网址。',
+                '当用户要求打开网页、浏览某网站或用百度等搜索引擎查资料时，请直接调用 mcp__browser__browser_navigate 等网页操作工具执行并汇总页面结果，严禁提及不存在的 web_search 工具；遇到登录页时系统会自动暂停并交由用户在右侧「网页操作」面板中亲手登录，严禁索取密码；若目标网站触发人机验证或连接超时，最多核实 1 次即停止重试并如实说明原因，如需改用其他权威网站获取公开信息，须在回复开头明确提示用户已切换信源并标注实际来源网址。',
               )
             }
             return activeLines.join('\n')

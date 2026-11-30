@@ -1,5 +1,7 @@
-// dsh-web-browser-sidebar 宿主侧：为右侧「自动化执行实况」只读面板提供受控无头 Playwright 实时步骤与关键帧接口。
+// dsh-web-browser-sidebar 宿主侧：在本人认证工作台会话保护下暴露网页操作状态、只读关键帧及登录页暂停期本机实时交互接口。
+// 网安红线：严禁在任何日志、控制台或状态文件中打印或记录 /interact/event 的输入载荷！
 import fs from 'node:fs'
+import http from 'node:http'
 import net from 'node:net'
 import path from 'node:path'
 
@@ -8,10 +10,12 @@ export const inject = {
   connection: { required: false },
 }
 
-const STATE_DIR = '/tmp/dsh-browser'
+const STATE_DIR = process.env.DSH_BROWSER_STATE_DIR || '/tmp/dsh-browser'
 const FRAMES_DIR = path.join(STATE_DIR, 'frames')
 const STEPS_FILE = path.join(STATE_DIR, 'steps.json')
 const ACTIVE_SESSION_FILE = path.join(STATE_DIR, 'active-session.json')
+const GATE_PORT = Number(process.env.DSH_BROWSER_MCP_LISTEN_PORT || 8931)
+const CDP_UPSTREAM_PORT = Number(process.env.DSH_BROWSER_CDP_UPSTREAM_PORT || 9223)
 
 function portOpen(port) {
   return new Promise((resolve) => {
@@ -30,7 +34,103 @@ function portOpen(port) {
 function jsonResp(obj, status = 200) {
   return new Response(JSON.stringify(obj), {
     status,
-    headers: { 'content-type': 'application/json; charset=utf-8' },
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+    },
+  })
+}
+
+export function isCrossSiteWrite(req) {
+  const secSite = String(req.headers.get('sec-fetch-site') || '').trim().toLowerCase()
+  if (secSite && secSite !== 'same-origin' && secSite !== 'none') {
+    return true
+  }
+  const origin = String(req.headers.get('origin') || '').trim().toLowerCase()
+  if (origin) {
+    if (origin === 'null') return true
+    let originHost = ''
+    try {
+      originHost = new URL(origin).host.toLowerCase()
+    } catch {
+      return true
+    }
+    const reqHost = String(
+      req.headers.get('x-forwarded-host') || req.headers.get('host') || '',
+    )
+      .split(',')[0]
+      .trim()
+      .toLowerCase()
+    if (!reqHost || originHost !== reqHost) {
+      return true
+    }
+  }
+  return false
+}
+
+function fallbackStatusPayload(sid, chromiumRunning) {
+  let steps = []
+  try {
+    if (fs.existsSync(STEPS_FILE)) {
+      const raw = JSON.parse(fs.readFileSync(STEPS_FILE, 'utf8'))
+      if (Array.isArray(raw)) steps = raw
+    }
+  } catch {}
+  if (sid) {
+    const matched = steps.filter((s) => s && s.session_id === sid)
+    steps = matched.length > 0 ? matched : steps.filter((s) => s && !s.session_id)
+  }
+  return {
+    status: chromiumRunning ? 'running' : 'idle',
+    chromiumRunning,
+    steps,
+    login_pause: {
+      active: false,
+      url: '',
+      title: '',
+      since: '',
+      viewport: { width: 1280, height: 800 },
+    },
+  }
+}
+
+function forwardGateJson(gatePath, { method = 'GET', bodyText = undefined, timeoutMs = 6000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const bodyBuf = bodyText !== undefined ? Buffer.from(bodyText, 'utf8') : null
+    const headers = bodyBuf
+      ? { 'content-type': 'application/json', 'content-length': String(bodyBuf.length) }
+      : {}
+    const req = http.request(
+      {
+        hostname: '127.0.0.1',
+        port: GATE_PORT,
+        path: gatePath,
+        method,
+        headers,
+      },
+      (res) => {
+        const chunks = []
+        res.on('data', (c) => chunks.push(c))
+        res.on('end', () => {
+          resolve(
+            new Response(Buffer.concat(chunks).toString('utf8'), {
+              status: res.statusCode || 200,
+              headers: {
+                'content-type': 'application/json; charset=utf-8',
+                'cache-control': 'no-store',
+              },
+            }),
+          )
+        })
+        res.on('error', reject)
+      },
+    )
+    req.setTimeout(timeoutMs, () => {
+      req.destroy(new Error('gate timeout'))
+    })
+    req.on('error', reject)
+    if (bodyBuf && bodyBuf.length > 0) req.write(bodyBuf)
+    req.end()
   })
 }
 
@@ -40,28 +140,102 @@ export function apply(ctx) {
   ctx.effect(
     () =>
       ctx.connection.fetch.register({
-        path: '/api/dsh-web-browser/live',
+        path: '/api/dsh-web-browser/status',
         methods: ['GET'],
         requestBody: 'buffered',
         fetch: async (req) => {
           const u = new URL(req.url, 'http://localhost')
           const sid = (u.searchParams.get('session_id') || '').trim()
-          let steps = []
+          const qs = sid ? `?session_id=${encodeURIComponent(sid)}` : ''
           try {
-            if (fs.existsSync(STEPS_FILE)) {
-              const raw = JSON.parse(fs.readFileSync(STEPS_FILE, 'utf8'))
-              if (Array.isArray(raw)) steps = raw
-            }
-          } catch {}
-          if (sid) {
-            const matched = steps.filter((s) => s && s.session_id === sid)
-            steps = matched.length > 0 ? matched : steps.filter((s) => s && !s.session_id)
+            return await forwardGateJson(`/api/dsh-web-browser/status${qs}`, {
+              method: 'GET',
+              timeoutMs: 4000,
+            })
+          } catch {
+            const chromiumRunning = await portOpen(CDP_UPSTREAM_PORT)
+            return jsonResp(fallbackStatusPayload(sid, chromiumRunning))
           }
-          const chromiumRunning = await portOpen(9223)
-          return jsonResp({ chromiumRunning, steps })
         },
       }),
-    'dsh-web-browser-sidebar: GET /api/dsh-web-browser/live',
+    'dsh-web-browser-sidebar: GET /api/dsh-web-browser/status',
+  )
+
+  ctx.effect(
+    () =>
+      ctx.connection.fetch.register({
+        path: '/api/dsh-web-browser/interact/frame',
+        methods: ['GET'],
+        requestBody: 'buffered',
+        fetch: async () => {
+          try {
+            return await forwardGateJson('/api/dsh-web-browser/interact/frame', {
+              method: 'GET',
+              timeoutMs: 5000,
+            })
+          } catch {
+            return jsonResp({ error: '实时画面服务暂不可用' }, 503)
+          }
+        },
+      }),
+    'dsh-web-browser-sidebar: GET /api/dsh-web-browser/interact/frame',
+  )
+
+  ctx.effect(
+    () =>
+      ctx.connection.fetch.register({
+        path: '/api/dsh-web-browser/interact/event',
+        methods: ['POST'],
+        requestBody: 'buffered',
+        fetch: async (req) => {
+          if (isCrossSiteWrite(req)) {
+            return jsonResp({ error: '禁止跨站调用交互接口' }, 403)
+          }
+          let bodyText = ''
+          try {
+            bodyText = await req.text()
+          } catch {
+            return jsonResp({ error: '请求体读取失败' }, 400)
+          }
+          if (bodyText.length > 8192) {
+            return jsonResp({ error: '输入载荷超出限制' }, 413)
+          }
+          try {
+            return await forwardGateJson('/api/dsh-web-browser/interact/event', {
+              method: 'POST',
+              bodyText,
+              timeoutMs: 5000,
+            })
+          } catch {
+            return jsonResp({ error: '浏览器交互通道暂不可用' }, 503)
+          }
+        },
+      }),
+    'dsh-web-browser-sidebar: POST /api/dsh-web-browser/interact/event',
+  )
+
+  ctx.effect(
+    () =>
+      ctx.connection.fetch.register({
+        path: '/api/dsh-web-browser/interact/resume',
+        methods: ['POST'],
+        requestBody: 'buffered',
+        fetch: async (req) => {
+          if (isCrossSiteWrite(req)) {
+            return jsonResp({ error: '禁止跨站调用恢复接口' }, 403)
+          }
+          try {
+            return await forwardGateJson('/api/dsh-web-browser/interact/resume', {
+              method: 'POST',
+              bodyText: '{}',
+              timeoutMs: 8000,
+            })
+          } catch {
+            return jsonResp({ error: '恢复任务请求失败，请稍后重试' }, 503)
+          }
+        },
+      }),
+    'dsh-web-browser-sidebar: POST /api/dsh-web-browser/interact/resume',
   )
 
   ctx.effect(
@@ -100,6 +274,9 @@ export function apply(ctx) {
         methods: ['POST'],
         requestBody: 'buffered',
         fetch: async (req) => {
+          if (isCrossSiteWrite(req)) {
+            return jsonResp({ error: '禁止跨站同步会话' }, 403)
+          }
           let body = {}
           try {
             body = await req.json()

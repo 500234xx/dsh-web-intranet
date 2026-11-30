@@ -14,7 +14,7 @@ import {
 function cleanToolTitle(m) {
   if (!m) return '扩展工具连接器';
   if (m.id === 'browser') return '网页操作';
-  if (m.id === 'platform') return '资料库检索与模板';
+  if (m.id === 'platform') return '个人资料库检索';
   return String(m.title || m.id).trim();
 }
 
@@ -144,7 +144,7 @@ export function EquipmentBar({ sessionId }) {
           type="button"
           className={`q-equip-btn${citeCount > 0 ? ' q-equip-btn--active' : ''}`}
           data-testid="composer-cite-library-btn"
-          title="从资料库选择参考文档、制度或标准模板"
+          title="从个人资料库选择参考文档、表格或笔记"
           onClick={openLibraryPicker}
         >
           <Icon name="book" size={15} />

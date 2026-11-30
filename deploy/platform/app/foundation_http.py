@@ -30,7 +30,7 @@ from app.foundation import (
     access,
     directory_snapshot,
 )
-from app.isc_soap import build_soap_response, parse_soap_request
+from app.isc_soap import MAX_SOAP_BODY_BYTES, build_soap_response, parse_soap_request
 
 
 def register_foundation(
@@ -149,9 +149,7 @@ def register_foundation(
         "turn_end", "approval", "subagent", "instance_start", "ai_call",
         "toolbox_install", "toolbox_uninstall",
         "workshop_save", "workshop_delete", "publish_request_submit",
-        "vault_update", "vault_delete", "vault_autofill",
-        "library_space_create", "library_member_change", "library_write", "library_read",
-        "library_delete", "library_search", "library_ai_polish", "library_doc_copy",
+        "library_sync", "library_read", "library_search",
     }
     _SYNC_ACTIONS = {
         "isc_syncUser", "isc_syncBizOrganization", "isc_syncBizRole",
@@ -356,7 +354,25 @@ def register_foundation(
                 media_type="text/xml; charset=utf-8",
                 status_code=401,
             )
-        raw_xml = await request.body()
+        cl_hdr = (request.headers.get("content-length") or "").strip()
+        if cl_hdr.isdigit() and int(cl_hdr) > MAX_SOAP_BODY_BYTES:
+            return Response(
+                content=build_soap_response("", False, "SOAP 请求体超过 10MB 大小上限"),
+                media_type="text/xml; charset=utf-8",
+                status_code=413,
+            )
+        chunks: list[bytes] = []
+        total_len = 0
+        async for chunk in request.stream():
+            total_len += len(chunk)
+            if total_len > MAX_SOAP_BODY_BYTES:
+                return Response(
+                    content=build_soap_response("", False, "SOAP 请求体超过 10MB 大小上限"),
+                    media_type="text/xml; charset=utf-8",
+                    status_code=413,
+                )
+            chunks.append(chunk)
+        raw_xml = b"".join(chunks)
         try:
             op, records = parse_soap_request(raw_xml)
         except ValueError as exc:
@@ -394,7 +410,7 @@ def register_foundation(
         )
 
     def get_idp_directory(request: Request):
-        """底座标准多公司组织与人员名录接口：供已注册场景服务（如督办）消费。"""
+        """底座标准多公司组织与人员名录接口：供已注册场景服务消费。"""
         is_svc_caller = _any_service(request)
         is_admin_browser = False
         if not is_svc_caller:

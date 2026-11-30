@@ -27,6 +27,7 @@ const HOST_CLEANUP_CSS = `
 [data-sidebar-workspace-header] button[aria-label*="workspace" i],
 button[aria-label="选择工作区"],
 button[aria-label="Choose workspace"],
+button:has([data-mp-docs-entry]),
 [data-raw-ws-sub="1"],
 aside [class*="_workspaceName"],
 nav [class*="_workspaceName"],
@@ -249,6 +250,20 @@ span[class*="_hostStatus"]:has(+ [data-presented-files-row]) {
   display: flex;
   flex-direction: column;
   width: 100%;
+}
+.dsh-st-appearance-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 52px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--q-line);
+}
+.dsh-st-appearance-label {
+  font-size: var(--q-fs-body);
+  font-weight: 500;
+  color: var(--q-text-1);
 }
 .dsh-st-item-group[data-general-item='font-size'] button[aria-controls] {
   display: none !important;

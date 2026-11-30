@@ -52,38 +52,64 @@ PY
     iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
     iptables -A OUTPUT -d 127.0.0.11 -j ACCEPT  # docker 内置 DNS（先放行才能解析名字）
 
-    _allow_host() {  # 解析主机名/IP 并放行；解析不了告警但不拦启动
-        local host="$1" ip
+    _allow_host_port() {  # 解析主机名/IP 并仅放行精确目标 TCP 端口；解析不了告警但不拦启动
+        local host="$1" port="$2" ip
+        [ -n "$host" ] && [ -n "$port" ] || return 0
         ip="$(getent ahostsv4 "$host" 2>/dev/null | awk '{print $1}' | awk '!seen[$0]++' || true)"
         if [ -n "$ip" ]; then
             for _ip in $ip; do
-                iptables -A OUTPUT -d "$_ip" -j ACCEPT
+                iptables -A OUTPUT -d "$_ip" -p tcp --dport "$port" -j ACCEPT
             done
-            echo "[dsh-web] 核心服务放行 $host ($ip)"
+            echo "[dsh-web] 核心服务放行 $host:$port ($ip)"
         else
-            echo "[dsh-web] 核心服务解析失败: $host（跳过）" >&2
+            echo "[dsh-web] 核心服务解析失败: $host:$port（跳过）" >&2
         fi
     }
-    _gw_host="$(printf '%s' "${DSH_MODEL_BASE_URL:-}" | sed -E 's#^[a-z]+://([^/:]+).*#\1#')"
-    _pf_host="$(printf '%s' "${DSH_PLATFORM_URL:-}" | sed -E 's#^[a-z]+://([^/:]+).*#\1#')"
-    _svc_hosts="$(printf '%s' "${DSH_SERVICE_URLS:-}" | python3 -c \
-        'import json,sys,urllib.parse
+    python3 - <<'PY' | while IFS=$'\t' read -r _h _p; do
+import json, os, urllib.parse
+
+pairs = [
+    ("platform", 8000),
+    ("hub", 8081),
+    ("verdaccio", 4873),
+    ("pypi", 8080),
+    ("model-gateway", 4000),
+    ("egress-proxy", 3128),
+]
+if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
+    pairs.append(("mock-isc", 9100))
+
+def add_url(raw_url, default_port=None):
+    val = (raw_url or "").strip()
+    if not val:
+        return
+    u = urllib.parse.urlparse(val)
+    if not u.hostname:
+        return
+    port = u.port or default_port or (443 if u.scheme == "https" else 80)
+    pairs.append((u.hostname, int(port)))
+
+add_url(os.environ.get("DSH_PLATFORM_URL"), 8000)
+add_url(os.environ.get("DSH_MODEL_BASE_URL"), 4000)
+add_url(os.environ.get("DSH_EGRESS_PROXY_URL"), 3128)
+add_url(os.environ.get("DSH_NPM_REGISTRY"), 4873)
+
 try:
-    urls = json.load(sys.stdin)
+    svc_urls = json.loads(os.environ.get("DSH_SERVICE_URLS") or "{}")
 except Exception:
-    urls = {}
-for u in urls.values():
-    h = urllib.parse.urlparse(u).hostname
-    if h:
-        print(h)' 2>/dev/null)"
-    _mock=""
-    [ "${DSH_IDP:-}" = "isc" ] && _mock="mock-isc"
-    _proxy_host=""
-    if [ -n "${DSH_EGRESS_PROXY_URL:-}" ]; then
-        _proxy_host="$(printf '%s' "${DSH_EGRESS_PROXY_URL}" | sed -E 's#^[a-z]+://([^/:]+).*#\1#')"
-    fi
-    for _h in hub verdaccio pypi egress-proxy onlyoffice ${_proxy_host} ${_mock} "${_gw_host}" "${_pf_host}" ${_svc_hosts}; do
-        [ -n "$_h" ] && _allow_host "$_h"
+    svc_urls = {}
+if isinstance(svc_urls, dict):
+    for u in svc_urls.values():
+        add_url(str(u))
+
+seen = set()
+for h, p in pairs:
+    key = (str(h).strip(), int(p))
+    if key[0] and 1 <= key[1] <= 65535 and key not in seen:
+        seen.add(key)
+        print(f"{key[0]}\t{key[1]}")
+PY
+        [ -n "$_h" ] && [ -n "$_p" ] && _allow_host_port "$_h" "$_p"
     done
 
     # 全局 pip 源指向内网离线 pypi 服务（严禁穿透外网公网源）
@@ -154,7 +180,7 @@ for r in rules:
         fi
     fi
     unset -f _apply_egress_rule
-    unset -f _allow_host
+    unset -f _allow_host_port
 
     # 未命中白名单的 internal 与 egress 出站流量一律立即拒绝（Default Deny）
     iptables -A OUTPUT -j REJECT --reject-with icmp-port-unreachable
@@ -175,12 +201,14 @@ fi
 export HOME=/home/dsh
 export DSH_HOME="${DSH_HOME:-/home/dsh/.dsh}"
 export DSH_TELEMETRY_DISABLED=1
+export DO_NOT_TRACK=1
+export UNIVER_TELEMETRY_ENDPOINT=""
 export DSH_EGRESS_PROXY_URL="${DSH_EGRESS_PROXY_URL:-http://egress-proxy:3128}"
 export HTTP_PROXY="${DSH_EGRESS_PROXY_URL}"
 export HTTPS_PROXY="${DSH_EGRESS_PROXY_URL}"
 export http_proxy="${DSH_EGRESS_PROXY_URL}"
 export https_proxy="${DSH_EGRESS_PROXY_URL}"
-export NO_PROXY="127.0.0.1,localhost,platform,hub,verdaccio,pypi,model-gateway,mock-isc,onlyoffice,egress-proxy,supervision"
+export NO_PROXY="127.0.0.1,localhost,platform,hub,verdaccio,pypi,model-gateway,mock-isc,egress-proxy,supervision"
 export no_proxy="${NO_PROXY}"
 export PATH="/home/dsh/.local/bin:$PATH"
 mkdir -p "$DSH_HOME" "$HOME/.config/pip" "$HOME/.local/bin" "$(python3 -m site --user-site)"
@@ -196,33 +224,22 @@ break-system-packages = true
 user = true
 PIPCONF
 
-# 隔离凭据保险箱网关签名密钥：仅写入瞬态 0600 文件供 browser-gate 启动即读即焚，
-# 随即从环境变量抹除，确保 dsh web 及智能体 bash 子进程均无法读取该密钥。
-_VAULT_KEY_FILE="/tmp/.dsh-vault-gate.key"
-rm -f "$_VAULT_KEY_FILE"
-if [ -n "${DSH_VAULT_GATE_KEY:-}" ]; then
-    (umask 077 && printf '%s' "${DSH_VAULT_GATE_KEY}" > "$_VAULT_KEY_FILE")
-    chmod 600 "$_VAULT_KEY_FILE"
-fi
-unset DSH_VAULT_GATE_KEY
 # 固定单一默认工作空间（/home/dsh/工作空间）：
-# 保留「项目总表 README.md + 协作约定 AGENTS.md + YYYY-MM/<中文项目名> + 知识收件箱」长期沉淀结构；
-# 若存量用户卷上仍是未手动改动的旧版默认 AGENTS.md（含「先读 [项目总表](README.md) 定位项目」），
-# 自动平滑升级为静默归档版，避免日常问答无故扫盘或暴露底层容器路径。
+# 彻底取消 YYYY-MM 日期层、知识收件箱与示例项目预建目录（所有系统归档夹均按需懒创建，保留存量用户卷既有文件不误删）；
+# 若存量用户卷上仍是未手动改动的旧版默认 AGENTS.md，自动平滑升级为按数字员工目录落盘契约。
 _WS_DIR="$HOME/工作空间"
-_CUR_YM="$(date +%Y-%m)"
-mkdir -p "$_WS_DIR/知识收件箱" "$_WS_DIR/$_CUR_YM/示例项目"
+mkdir -p "$_WS_DIR"
 python3 - "$_WS_DIR/AGENTS.md" <<'PY'
 import pathlib, sys
 
 target = pathlib.Path(sys.argv[1])
 new_content = """# 个人空间协作约定
 
-- **直接响应优先**：面对日常问答、单次公文/材料拟稿、政策咨询、数据分析或寒暄测试消息，请**直接回答业务问题**，严禁无故预先读取 `README.md`、扫描目录或查看 `示例项目`。
-- **按需静默归档（禁擅改总表与禁写脚本）**：当任务生成落盘办公文档（如 `.docx`、`.xlsx`、`.pptx`、`.md`）时，按启动月份静默归入 `YYYY-MM/<中文项目名>/`（待整理原始资料可放入 `知识收件箱/`）；**除非用户明确要求维护项目目录总表，否则严禁擅自读取或修改根目录 `README.md`**，且**严禁自行编写网页爬虫、自动化抓取脚本或单点登录脚本存入个人空间**。
+- **直接响应优先**：面对日常问答、单次公文/材料咨询、政策解答或寒暄消息，请**直接切入业务主题作答**，严禁无故扫描工作区目录或读取无关文件。
+- **按数字员工目录落盘（严禁创建 `YYYY-MM` 日期目录）**：当任务需要生成正式办公文档、表格、课件或报告文件（如 `.docx`、`.xlsx`、`.pptx`、`.md`、`.csv`）时，请按需创建目录并直接保存在 `/home/dsh/工作空间/<当前数字员工中文名称>/` 下（默认未选专员时保存在 `/home/dsh/工作空间/通用助手/`，或保存在用户明确指定的业务子目录下）；**严禁创建 `YYYY-MM` 月度日期文件夹**，未产出文件时不要预建空目录，严禁自行编写网页爬虫、自动化抓取脚本或登录脚本存入个人空间。公文与演示汇报如需参考标准版式说明，可按需查阅 `/opt/dsh-web/templates/` 下的内置规范文件。
 - **内网离线软件源直连**：运行环境 `pip` 与 `npm` 已默认绑定平台内网离线软件源，如需安装已收录扩展库可直接执行 `pip install <包名>`（自动装入个人空间持久目录），禁止携带公网源地址。
-- **网页受阻止损与信源透明说明**：调用网页自动操作遇到目标网站触发人机验证、滑块验证或连接超时时，立即停止重复重试（最多核实 1 次），向用户如实说明原因；如需改用其他权威网站获取公开信息，须在回复开头明确提示用户已切换信源并标注实际来源网址。
-- **路径与底层工具名隔离**：目录与文档均采用清晰中文语义命名；向用户说明文档保存或查阅位置时，**统一表述为「资料库 → 我的空间」**，严禁在回复正文中输出 `/home/dsh` 等底层容器路径，也严禁向用户输出 `Browser MCP`、`Playwright`、`Bash` 等底层工具英文名。
+- **网页受阻止损与登录页人工接管**：调用网页自动操作遇到业务登录页时，系统会自动暂停并提示用户在右侧「网页操作」面板中亲手输入或扫码登录，严禁向用户索取账号密码；遇到人机验证或连接超时最多核实 1 次即停止重试并如实说明原因，如需改用其他权威网站获取公开信息，须在回复开头明确提示用户已切换信源并标注实际来源网址。
+- **路径与底层工具名隔离**：目录与文件均使用清晰中文语义命名；向用户说明文件保存或查阅位置时，**统一表述为「资料库 → <当前数字员工名称>」（或对应文件夹名称）**，严禁在面向用户的回复中暴露 `/home/dsh/...` 或 `/opt/dsh-web/...` 等底层容器路径，也严禁输出 `Browser MCP`、`Playwright`、`Bash` 等底层英文工具名。
 """
 
 should_write = not target.is_file()
@@ -250,40 +267,82 @@ if not should_write:
             and "内网离线软件源" not in existing
             and len(existing) < 1800
         )
-        if is_legacy_v1 or is_legacy_v2 or is_legacy_v3 or is_legacy_v4:
+        is_legacy_v5 = (
+            existing.lstrip().startswith("# 个人空间协作约定")
+            and (
+                "YYYY-MM/<中文项目名>/" in existing
+                or "知识收件箱/" in existing
+                or "资料库 → 我的空间" in existing
+            )
+            and len(existing) < 2200
+        )
+        if is_legacy_v1 or is_legacy_v2 or is_legacy_v3 or is_legacy_v4 or is_legacy_v5:
             should_write = True
     except Exception:
         pass
 
 if should_write:
     target.write_text(new_content, "utf-8")
+
+# 清理存量用户卷中仅含旧版未改动默认 README.md 的历史样板空壳目录（含任何用户真实文件的目录绝不触碰）
+ws_root = target.parent
+
+def _is_untouched_readme(p: pathlib.Path, title_prefix: str, marker: str, max_len: int = 800) -> bool:
+    if not p.is_file() or p.is_symlink():
+        return False
+    try:
+        txt = p.read_text("utf-8")
+    except Exception:
+        return False
+    return txt.lstrip().startswith(title_prefix) and marker in txt and len(txt) < max_len
+
+def _remove_untouched_sample_dir(dir_path: pathlib.Path, title_prefix: str, marker: str) -> bool:
+    if not dir_path.is_dir() or dir_path.is_symlink():
+        return False
+    try:
+        entries = [e for e in dir_path.iterdir() if e.name not in (".DS_Store", "Thumbs.db")]
+    except Exception:
+        return False
+    if not entries:
+        try:
+            for junk in list(dir_path.iterdir()):
+                junk.unlink()
+            dir_path.rmdir()
+            return True
+        except Exception:
+            return False
+    if len(entries) == 1 and entries[0].name == "README.md" and _is_untouched_readme(entries[0], title_prefix, marker):
+        try:
+            for item in list(dir_path.iterdir()):
+                item.unlink()
+            dir_path.rmdir()
+            return True
+        except Exception:
+            return False
+    return False
+
+root_readme = ws_root / "README.md"
+if _is_untouched_readme(root_readme, "# 工作空间", "知识收件箱/README.md"):
+    try:
+        root_readme.unlink()
+    except Exception:
+        pass
+
+_remove_untouched_sample_dir(ws_root / "知识收件箱", "# 知识收件箱", "临时放入待整理的会议纪要")
+
+import re as _re
+for child in list(ws_root.iterdir()):
+    if child.is_dir() and not child.is_symlink() and _re.fullmatch(r"20\d{2}-\d{2}", child.name):
+        _remove_untouched_sample_dir(child / "示例项目", "# 示例项目", "记录该项目的背景、关键决定与交付物入口")
+        try:
+            rem = [e for e in child.iterdir() if e.name not in (".DS_Store", "Thumbs.db")]
+            if not rem:
+                for junk in list(child.iterdir()):
+                    junk.unlink()
+                child.rmdir()
+        except Exception:
+            pass
 PY
-if [ ! -f "$_WS_DIR/README.md" ]; then
-    cat > "$_WS_DIR/README.md" <<RM
-# 工作空间
-
-这里统一存放本人的全部工作项目与材料，新项目直接在对应月份（\`YYYY-MM/<项目名>\`）下建立，待整理的原始资料先放入 [知识收件箱](知识收件箱/README.md)。
-
-| 月份 | 项目 | 内容 |
-| --- | --- | --- |
-| ${_CUR_YM} | [示例项目](${_CUR_YM}/示例项目/README.md) | 示范目录结构（可直接重命名或新建个人项目） |
-RM
-fi
-if [ ! -f "$_WS_DIR/知识收件箱/README.md" ]; then
-    cat > "$_WS_DIR/知识收件箱/README.md" <<'IB'
-# 知识收件箱
-
-临时放入待整理的会议纪要、Word/Excel 台账、PDF 资料等文件；可在「对话」中让智能体读取整理，或归集至左侧一级导航「资料库」。
-IB
-fi
-if [ ! -f "$_WS_DIR/$_CUR_YM/示例项目/README.md" ]; then
-    cat > "$_WS_DIR/$_CUR_YM/示例项目/README.md" <<'EX'
-# 示例项目
-
-- **目标**：记录该项目的背景、关键决定与交付物入口。
-- **进展**：在左侧「资料库」可直接在线协同编辑、浏览标准母版或零下载预览办公文档，在「对话」中可直接让数字员工基于资料库与本目录开展分析与拟稿。
-EX
-fi
 
 _WS_STORE="$DSH_HOME/storages/workspace.json"
 mkdir -p "$DSH_HOME/storages"
@@ -378,6 +437,9 @@ grep -q '^ignore-workspace-root-check=' "$HOME/.npmrc" || echo 'ignore-workspace
 # 与不带 --registry 的安装都走它，公网源只剩手填且连不通。
 DSH_NPM_REGISTRY="${DSH_NPM_REGISTRY:-http://verdaccio:4873}"
 grep -q '^registry=' "$HOME/.npmrc" || echo "registry=$DSH_NPM_REGISTRY" >> "$HOME/.npmrc"
+grep -q '^fetch-retries=' "$HOME/.npmrc" || echo 'fetch-retries=1' >> "$HOME/.npmrc"
+grep -q '^fetch-retry-mintimeout=' "$HOME/.npmrc" || echo 'fetch-retry-mintimeout=1000' >> "$HOME/.npmrc"
+grep -q '^fetch-retry-maxtimeout=' "$HOME/.npmrc" || echo 'fetch-retry-maxtimeout=3000' >> "$HOME/.npmrc"
 
 # JupyterHub/DockerSpawner 注入：JUPYTERHUB_SERVICE_PREFIX = /user/<用户名>/
 PREFIX="${JUPYTERHUB_SERVICE_PREFIX:-/}"
@@ -387,17 +449,43 @@ AUTHORITY="$(printf '%s' "${DSH_PUBLIC_ORIGIN}" | sed -E 's#^https?://([^/]+).*#
 echo "[dsh-web] public-url: ${PUBLIC_URL} (authority: ${AUTHORITY})"
 
 # 0. 管理员补丁：把平台一侧的模型网关声明成默认提供方。
-# DSH_MODEL_API_KEY 是网关签发的虚拟密钥，由 apiKeyEnv 按引用解析，
-# 补丁文件和实例里都找不到真实密钥。
-# 补丁写到独立文件经 --patch 叠加，不碰 $DSH_HOME/cordis.patch.yml
-# （那是用户自己的 patch 层，主题/字号等设置持久化在里面）。
-# 裁剪规则在 admin-patch.mjs：只关闭必须使用互联网的能力。
 node /opt/dsh-web/admin-patch.mjs
 
-# 侧栏右栏只读「自动化执行实况」面板由 dsh-web-browser-sidebar 提供（顶替上游
-# ui-sidebar-browser）：实时展示受控无头 Playwright 的步骤日志与红框关键帧截图。
-
-# 0.5 预装插件。首启（还没有安装记录）必须同步装完再起 web：
+# 0.4 镜像离线插件包指纹对账（平滑升级防 ERR_PNPM_TARBALL_INTEGRITY 锁冲突）：
+# 当镜像内 /opt/dsh-web/market-bundles/.bundle-sha256 发生变化时，先彻底清理存量卷的
+# pnpm 缓存、store、pnpm-lock.yaml 与隐藏虚拟仓锁 node_modules/.pnpm/lock.yaml，
+# 让紧随其后的 preinstall + fulfill 一次性干净重装最新插件制品（保留全部会话、设置与工作空间文件）。
+_IMG_BUNDLE_SHA_FILE="/opt/dsh-web/market-bundles/.bundle-sha256"
+_VOL_BUNDLE_STAMP="$DSH_HOME/.market-bundle-sha256"
+_CUR_BUNDLE_SHA=""
+if [ -f "$_IMG_BUNDLE_SHA_FILE" ]; then
+    _CUR_BUNDLE_SHA="$(tr -d '[:space:]' < "$_IMG_BUNDLE_SHA_FILE" 2>/dev/null || true)"
+fi
+_OLD_BUNDLE_SHA=""
+if [ -f "$_VOL_BUNDLE_STAMP" ]; then
+    _OLD_BUNDLE_SHA="$(tr -d '[:space:]' < "$_VOL_BUNDLE_STAMP" 2>/dev/null || true)"
+fi
+if [ -n "$_CUR_BUNDLE_SHA" ] && [ "$_CUR_BUNDLE_SHA" != "$_OLD_BUNDLE_SHA" ]; then
+    echo "[dsh-web] 检测到镜像插件制品指纹变更 (${_OLD_BUNDLE_SHA:-none} -> ${_CUR_BUNDLE_SHA})，重置 profile 插件缓存以平滑升级" >&2
+    rm -rf "$HOME/.cache/pnpm" "$HOME/.pnpm-state" "$HOME/.local/share/pnpm/store" \
+           "$DSH_HOME/profiles/web/pnpm-lock.yaml" "$DSH_HOME/profiles/web/node_modules" \
+           "$DSH_HOME/.market-fulfilled" 2>/dev/null || true
+    python3 -c '
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+if p.is_file():
+    data = json.loads(p.read_text("utf-8"))
+    deps = data.get("dependencies")
+    if isinstance(deps, dict):
+        kept = {k: v for k, v in deps.items() if isinstance(v, str) and v.startswith("file:")}
+        if kept:
+            data["dependencies"] = kept
+        else:
+            data.pop("dependencies", None)
+    p.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", "utf-8")
+' "$DSH_HOME/profiles/web/package.json" 2>/dev/null || true
+    export DSH_BUNDLE_CACHE_RESET=1
+fi
 # web 进程启动时读取已装插件清单，后台才装上的要下次拉起才可见；
 # 且 15 秒兜底会杀掉没装完的 add，首启插件最多时会半途而废。
 # 之后的更新走后台，卡住不挡启动。
@@ -424,28 +512,30 @@ fi
 # 技能/MCP 秒级，留给 dsh-web-market 的宿主侧）
 sh /opt/dsh-web/fulfill-plugins.sh >/tmp/fulfill.log 2>&1
 
-# 只记新出现的命令和网址，不回放旧会话，也不上传对话原文。
-node /opt/dsh-web/audit-watch.mjs >/tmp/audit-watch.log 2>&1 &
-
-# 受控无头浏览器按需唤醒：browser-gate 监听 8931 MCP 端口，
-# 首次网页自动化调用时按需拉起 --headless=new Chromium（闲置 2 分钟自动销毁回收）。
-node /opt/dsh-web/browser-gate.mjs >/tmp/dsh-browser-gate.log 2>&1 &
-for _ in $(seq 1 20); do
-    [ ! -f "$_VAULT_KEY_FILE" ] && break
-    sleep 0.1
-done
-rm -f "$_VAULT_KEY_FILE"
-
-# 1. 起 DSH：只监听容器内 127.0.0.1，默认工作目录固定为单一工作空间
-# 令牌卫生（Token Hygiene）：将 JUPYTERHUB_API_TOKEN 写入瞬态 0600 文件供宿主插件读入 Node 内存后即刻销毁，
-# 并以 env -u JUPYTERHUB_API_TOKEN 启动 dsh web，防止智能体 bash 子进程通过 env 读取实例令牌。
+# 令牌卫生（Token Hygiene）：将 JUPYTERHUB_API_TOKEN 写入各自独立的瞬态 0600 文件供宿主守护与插件读入内存后即刻销毁，
+# 并统一通过 env -u JUPYTERHUB_API_TOKEN 剥离进程环境变量，杜绝同 UID 子进程读取 /proc/<pid>/environ 窃取令牌。
 _HOST_HUB_TOK_FILE="/tmp/.dsh-host-hub.tok"
+_AUDIT_HUB_TOK_FILE="/tmp/.dsh-audit-hub.tok"
+_BROWSER_HUB_TOK_FILE="/tmp/.dsh-browser-hub.tok"
 _old_umask="$(umask)"
 umask 077
-printf '%s' "${JUPYTERHUB_API_TOKEN:-}" > "$_HOST_HUB_TOK_FILE"
+for _tf in "$_HOST_HUB_TOK_FILE" "$_AUDIT_HUB_TOK_FILE" "$_BROWSER_HUB_TOK_FILE"; do
+    printf '%s' "${JUPYTERHUB_API_TOKEN:-}" > "$_tf"
+done
 chmod 0600 "$_HOST_HUB_TOK_FILE"
+chmod 0600 "$_AUDIT_HUB_TOK_FILE" "$_BROWSER_HUB_TOK_FILE"
 umask "$_old_umask"
 
+# 只记新出现的命令和网址，不回放旧会话，也不上传对话原文。
+env -u JUPYTERHUB_API_TOKEN DSH_HOST_HUB_TOKEN_FILE="$_AUDIT_HUB_TOK_FILE" \
+    node /opt/dsh-web/audit-watch.mjs >/tmp/audit-watch.log 2>&1 &
+
+# 受控浏览器按需唤醒：browser-gate 监听 8931 MCP 端口，
+# 首次网页自动操作调用时按需拉起个人持久会话 Chromium（遇到登录页自动暂停并支持右侧面板实时手登）。
+env -u JUPYTERHUB_API_TOKEN DSH_BROWSER_HUB_TOKEN_FILE="$_BROWSER_HUB_TOK_FILE" \
+    node /opt/dsh-web/browser-gate.mjs >/tmp/dsh-browser-gate.log 2>&1 &
+
+# 1. 起 DSH：只监听容器内 127.0.0.1，默认工作目录固定为单一工作空间
 # --patch 是 dsh 启动器参数，必须放在 web 之后、app 参数之前才会被解析
 cd "$_WS_DIR"
 env -u JUPYTERHUB_API_TOKEN dsh web --patch /tmp/dsh-admin.patch.yml \
@@ -461,14 +551,14 @@ for _ in $(seq 1 1200); do
     TOKEN_URL="${TOKEN_URL#dsh web: }"
     if [ -n "${TOKEN_URL}" ]; then break; fi
     if ! kill -0 "${DSH_PID}" 2>/dev/null; then
-        rm -f "$_HOST_HUB_TOK_FILE"
+        rm -f "$_HOST_HUB_TOK_FILE" "$_AUDIT_HUB_TOK_FILE" "$_BROWSER_HUB_TOK_FILE"
         echo "[dsh-web] dsh 启动失败：" >&2
         cat /tmp/dsh.log >&2
         exit 1
     fi
     sleep 0.5
 done
-rm -f "$_HOST_HUB_TOK_FILE"
+rm -f "$_HOST_HUB_TOK_FILE" "$_AUDIT_HUB_TOK_FILE" "$_BROWSER_HUB_TOK_FILE"
 if [ -z "${TOKEN_URL}" ]; then
     echo "[dsh-web] 10 分钟内没有等到 dsh 启动令牌" >&2
     cat /tmp/dsh.log >&2
@@ -509,4 +599,4 @@ exec jupyter standaloneproxy \
     --activity-interval=0 \
     -- sleep infinity &
 export NODE_PATH=/usr/local/lib/node_modules
-exec node /opt/dsh-web/front-proxy.cjs
+exec env -u JUPYTERHUB_API_TOKEN node /opt/dsh-web/front-proxy.cjs

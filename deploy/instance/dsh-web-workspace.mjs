@@ -1,4 +1,5 @@
-// dsh-web-workspace: 固定单一工作空间（/home/dsh/工作空间）扁平会话视图初始化与会话删除登记。
+// dsh-web-workspace: 固定单一工作空间（/home/dsh/工作空间，无 YYYY-MM 日期层，按数字员工与双兜底夹按需懒创建与定时归整）
+// 扁平会话视图初始化与会话删除登记。
 // 严守 docs/agents/customization.md（零侵入上游 node_modules）：
 //   1. 宿主侧经 ctx.connection.fetch.register 暴露会话删除持久化登记与审计接口 POST /api/dsh-web-workspace/delete-session；
 //   2. 客户端经 webserver/index-inject 在挂载前预设扁平会话列表（宿主侧清理样式统一归口 dsh-web-nav/src/hostCleanupCss.js）。
@@ -54,10 +55,10 @@ const WORKSPACE_CLIENT_JS = `(function(){
 })();`
 
 export function apply(ctx) {
-  if (ctx.connection) {
-    ctx.effect(
+  const registerDeleteSession = (scope) =>
+    scope.effect(
       () =>
-        ctx.connection.fetch.register({
+        scope.connection.fetch.register({
           path: '/api/dsh-web-workspace/delete-session',
           methods: ['POST'],
           requestBody: 'buffered',
@@ -92,9 +93,18 @@ export function apply(ctx) {
         }),
       'dsh-web-workspace: POST /api/dsh-web-workspace/delete-session',
     )
+
+  if (ctx.connection?.fetch?.register) {
+    registerDeleteSession(ctx)
+  } else if (typeof ctx.inject === 'function') {
+    ctx.inject(['connection'], (scope) => {
+      if (scope.connection?.fetch?.register) {
+        registerDeleteSession(scope)
+      }
+    })
   }
 
-  if (ctx.webServer) {
+  if (typeof ctx.on === 'function') {
     ctx.on('webserver/index-inject', (table) => {
       table.push({ kind: 'script', placement: 'head', text: WORKSPACE_CLIENT_JS })
     })

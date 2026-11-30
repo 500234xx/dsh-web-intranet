@@ -3,6 +3,7 @@ import {
   Avatar,
   Icon,
   Skeleton,
+  fillComposerInput,
   greetingNow,
   platformFetch,
   useDelayedLoading,
@@ -48,45 +49,7 @@ function useDisplayName() {
 }
 
 function fillComposerStarter(promptText) {
-  if (typeof document === 'undefined') return;
-  const ce =
-    document.querySelector('[data-composer-seat] [contenteditable="true"]') ||
-    document.querySelector('[contenteditable="true"][role="textbox"]') ||
-    document.querySelector('[contenteditable="true"]');
-  if (ce) {
-    ce.focus();
-    try {
-      const sel = window.getSelection && window.getSelection();
-      if (sel && document.createRange) {
-        const range = document.createRange();
-        range.selectNodeContents(ce);
-        sel.removeAllRanges();
-        sel.addRange(range);
-      }
-      const ok =
-        typeof document.execCommand === 'function' &&
-        document.execCommand('insertText', false, promptText);
-      if (!ok) {
-        ce.textContent = promptText;
-        ce.dispatchEvent(
-          typeof InputEvent === 'function'
-            ? new InputEvent('input', { bubbles: true, inputType: 'insertText', data: promptText })
-            : new Event('input', { bubbles: true }),
-        );
-      }
-    } catch {
-      ce.textContent = promptText;
-      ce.dispatchEvent(new Event('input', { bubbles: true }));
-    }
-    return;
-  }
-  const ta = document.querySelector('textarea');
-  if (!ta) return;
-  const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
-  if (setter) setter.call(ta, promptText);
-  else ta.value = promptText;
-  ta.dispatchEvent(new Event('input', { bubbles: true }));
-  ta.focus();
+  fillComposerInput(promptText);
 }
 
 function resolveHeroSessionTarget(sessions, sessionId) {
@@ -146,7 +109,11 @@ export function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
   };
 
   const greetingText = displayName ? `${greetingNow()}，${displayName}` : greetingNow();
-  const visiblePresets = presets.slice(0, 9);
+  const baseSlice = presets.slice(0, 9);
+  const visiblePresets =
+    baseSlice.some((p) => p.presetId === activePresetId) || !activeMeta
+      ? baseSlice
+      : [...baseSlice.slice(0, 8), activeMeta];
 
   return (
     <div className="q-hero-wrap" data-theme={hostTheme} data-testid="digital-employee-hero-cards">

@@ -1070,11 +1070,9 @@ def create_apps(
             return JSONResponse({"error": f"未找到包文件: {filename}"}, status_code=404)
         return {"ok": True, "removed": removed}
 
-    for lp in ("/internal/pypi/packages", "/internal/packages"):
-        adm.add_api_route(lp, internal_list_pypi, methods=["GET"])
-        adm.add_api_route(lp, internal_upload_pypi, methods=["POST"])
-    for dp in ("/internal/pypi/packages/{filename:path}", "/internal/packages/{filename:path}"):
-        adm.add_api_route(dp, internal_delete_pypi, methods=["DELETE"])
+    adm.add_api_route("/internal/pypi/packages", internal_list_pypi, methods=["GET"])
+    adm.add_api_route("/internal/pypi/packages", internal_upload_pypi, methods=["POST"])
+    adm.add_api_route("/internal/pypi/packages/{filename:path}", internal_delete_pypi, methods=["DELETE"])
 
     async def internal_list_artifacts():
         return storage.list_artifacts()

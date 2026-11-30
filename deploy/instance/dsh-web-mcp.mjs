@@ -1,4 +1,5 @@
-// dsh-web-mcp：把平台内置 MCP 服务（身份核验 + 企业资料库检索与母版读取）注册进 mcpManager，
+// dsh-web-mcp：把平台内置 MCP 服务（whoami 身份核验 + 个人层级资料库全文检索 library_search_chunks 与读取 library_read_document）
+// 注册进 mcpManager（已随共享模板中心收敛移除 library_list_templates，公文/汇报参考规范随镜像内置于 /opt/dsh-web/templates/），
 // 并默认按需就绪受控浏览器通道（http://127.0.0.1:8931/mcp）。
 import { readHostHubToken } from './host-token.mjs'
 

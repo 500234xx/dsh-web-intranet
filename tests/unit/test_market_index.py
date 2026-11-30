@@ -1,4 +1,8 @@
-from app.market_index import build_market_index
+from app.market_index import (
+    build_market_index,
+    load_workbench_plugins_from_manifest,
+    retired_builtin_ids,
+)
 
 
 def test_verdaccio_document_becomes_a_market_index():
@@ -121,52 +125,103 @@ def test_kind_and_mcp_spec_ride_on_the_dsh_manifest():
 
 
 def test_market_detail_metadata_rides_through():
-    """打包期注入的 dsh.market（本地化标题/组件/icon）进索引条目。"""
+    """打包期注入的 dsh.market（本地化标题/组件/icon）对在役官方 bundle 正常进入索引条目。"""
     index = build_market_index(
         [{
-            "name": "@deepseek-ai/dsh-experimental-voice-input-bundle",
-            "description": "Experimental voice input",
+            "name": "@deepseek-ai/dsh-experimental-session-search",
+            "description": "Experimental session search",
             "versions": {
                 "0.2.2-rc.2": {
                     "dsh": {
+                        "kind": "plugin",
                         "bundle": {"patch": "./cordis.patch.yml"},
                         "market": {
-                            "title": "语音输入",
-                            "description": "在本机使用 SenseVoice 转写录音",
+                            "title": "跨历史会话检索",
+                            "description": "支持按关键词跨个人全部历史会话全文检索问答记录与结论",
                             "experimental": True,
                             "components": [
-                                {"id": "speech-to-text",
-                                 "name": "@deepseek-ai/dsh-experimental-speech-to-text",
-                                 "title": "语音识别",
-                                 "description": "管理语音转写服务"},
+                                {"id": "session-search",
+                                 "name": "@deepseek-ai/dsh-experimental-session-search",
+                                 "title": "会话全文检索",
+                                 "description": "检索个人历史会话上下文"},
                             ],
                             "icon": "<svg/>",
                         },
                     },
                 },
             },
-            "time": {"0.2.2-rc.2": "2026-11-19T00:00:00Z"},
+            "time": {"0.2.2-rc.2": "2026-11-30T00:00:00Z"},
         }],
         "http://verdaccio:4873",
     )
+    assert len(index["plugins"]) == 1
     plugin = index["plugins"][0]
-    assert plugin["title"] == "语音输入"
-    assert plugin["description"] == "在本机使用 SenseVoice 转写录音"
-    assert plugin["detail"]["components"][0]["title"] == "语音识别"
+    assert plugin["title"] == "跨历史会话检索"
+    assert plugin["description"] == "支持按关键词跨个人全部历史会话全文检索问答记录与结论"
+    assert plugin["detail"]["components"][0]["title"] == "会话全文检索"
     assert plugin["detail"]["icon"] == "<svg/>"
+
+
+def test_retired_builtin_ids_filtered_and_manifest_15_plugins_loaded():
+    """已列入 plugins-manifest.json retired_builtin_ids 的旧包（防旧卷僵尸复活）一律剔除，合法在役插件保留。"""
+    manifest_plugins = load_workbench_plugins_from_manifest()
+    assert len(manifest_plugins) == 15
+    assert sum(1 for p in manifest_plugins if p["default_enabled"]) == 8
+    assert sum(1 for p in manifest_plugins if not p["default_enabled"]) == 7
+
+    retired = retired_builtin_ids()
+    for expected_retired in (
+        "dsh-office-tools",
+        "dsh-excel-chat",
+        "@tt-a1i/archify-dsh",
+        "dsh-context",
+        "@deepseek-ai/dsh-experimental-voice-input-bundle",
+        "mcp-office-toolkit",
+        "mcp-enterprise-utils",
+        "preset-platform-guide",
+        "skill-sgcc-gongwen",
+    ):
+        assert expected_retired in retired
+
+    docs = [
+        {
+            "name": pkg_name,
+            "versions": {"1.0.0": {"dsh": {"kind": "plugin", "title": pkg_name}}},
+            "time": {"1.0.0": "2026-11-30T00:00:00Z"},
+        }
+        for pkg_name in (
+            "@deepseek-ai/dsh-experimental-voice-input-bundle",
+            "dsh-office-tools",
+            "dsh-excel-chat",
+            "@tt-a1i/archify-dsh",
+            "dsh-context",
+            "dsh-univer-office",
+            "dsh-markdown-editor-typora",
+            "dsh-file-review",
+            "gongwen-skill",
+        )
+    ]
+    index = build_market_index(docs, "http://verdaccio:4873")
+    names = [p["name"] for p in index["plugins"]]
+    assert names == [
+        "dsh-file-review",
+        "dsh-markdown-editor-typora",
+        "dsh-univer-office",
+        "gongwen-skill",
+    ]
 
 
 def test_dependency_libs_are_not_market_items():
     """闭包依赖库（没有任何 dsh.kind/dsh.bundle 标记）不进发现页。"""
     index = build_market_index(
         [{
-            "name": "dsh-experimental-session-titles-bundle",
-            "versions": {"0.1.0": {
+            "name": "@deepseek-ai/dsh-experimental-session-titles-bundle",
+            "versions": {"0.2.2-rc.2": {
                 "dsh": {"bundle": {"patch": "./cordis.patch.yml"}}}},
             "time": {},
         }, {
             "name": "zod",
-            "versions": {"4.6.6": {}},
+            "versions": {"3.24.1": {}},
             "time": {},
         }, {
             "name": "@deepseek-ai/dsh-util-values",
@@ -176,4 +231,4 @@ def test_dependency_libs_are_not_market_items():
         "http://verdaccio:4873",
     )
     names = [p["name"] for p in index["plugins"]]
-    assert names == ["dsh-experimental-session-titles-bundle"]
+    assert names == ["@deepseek-ai/dsh-experimental-session-titles-bundle"]

@@ -262,6 +262,8 @@ class IscAuthenticator(OAuthenticator):
         # ISC profile 不带分组：问平台的同步落地表 + 自有授权表、启停熔断表与平台准入范围
         groups, enabled, platform_allowed, _deny_reason = await self._platform_user_auth(name)
         if not enabled:
+            if _deny_reason and _deny_reason != "disabled":
+                raise web.HTTPError(403, _deny_reason)
             raise web.HTTPError(403, "当前账号已被平台管理员停用，请联系管理员恢复")
         if not platform_allowed:
             raise web.HTTPError(
@@ -275,20 +277,24 @@ class IscAuthenticator(OAuthenticator):
         _groups, enabled, platform_allowed, _deny_reason = await self._platform_user_auth(user.name)
         if not enabled or not platform_allowed:
             return False
-        return await super().refresh_user(user, handler=handler)
+        # ISC OAuth2 票据令牌为一次性短期令牌且无 refresh_token；
+        # 平台实时准入表与启停熔断表核验通过后直接放行并刷新角色组，避免冷态自动化唤醒与常驻保活因旧 access_token 过期被拒。
+        return {"name": user.name, "groups": _groups}
 
     async def _platform_user_auth(self, username: str) -> tuple[list, bool, bool, str]:
+        import json as _json
         import os
         import urllib.parse
 
         from tornado.httpclient import AsyncHTTPClient, HTTPRequest
 
+        fail_closed = ([], False, False, "平台准入服务暂不可用，请稍后重试")
         base = os.environ.get(
             "DSH_PLATFORM_INTERNAL_URL", "http://platform:8000"
         ).rstrip("/")
-        token = os.environ.get("DSH_PLATFORM_API_TOKEN", "")
+        token = os.environ.get("DSH_PLATFORM_API_TOKEN", "").strip()
         if not token:
-            return [], True, True, ""
+            return fail_closed
         try:
             resp = await AsyncHTTPClient().fetch(HTTPRequest(
                 f"{base}/api/idp/user_groups/"
@@ -296,11 +302,13 @@ class IscAuthenticator(OAuthenticator):
                 headers={"Authorization": f"token {token}"},
                 request_timeout=8,
             ))
-            import json as _json
-
-            payload = _json.loads(resp.body.decode())
-            enabled = bool(payload.get("enabled", True))
-            platform_allowed = bool(payload.get("platform_allowed", True))
+            if getattr(resp, "code", 200) != 200:
+                return fail_closed
+            payload = _json.loads(resp.body.decode("utf-8"))
+            if not isinstance(payload, dict):
+                return fail_closed
+            enabled = bool(payload.get("enabled", False))
+            platform_allowed = bool(payload.get("platform_allowed", False))
             deny_reason = str(payload.get("deny_reason") or "")
             return (
                 list(payload.get("groups") or []),
@@ -309,4 +317,4 @@ class IscAuthenticator(OAuthenticator):
                 deny_reason,
             )
         except Exception:
-            return [], True, True, ""
+            return fail_closed

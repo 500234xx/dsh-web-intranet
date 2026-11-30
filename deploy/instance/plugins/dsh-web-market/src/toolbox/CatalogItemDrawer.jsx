@@ -11,9 +11,7 @@ function categoryLabel(cat) {
 }
 
 function friendlyToolName(id) {
-  if (id === 'platform') return '资料库检索与标准模板';
-  if (id === 'mcp-office-toolkit') return '公文校核与办公精算连接器';
-  if (id === 'mcp-enterprise-utils') return '文档结构诊断与格式转换连接器';
+  if (id === 'platform') return '个人资料库检索';
   return String(id || '');
 }
 
@@ -139,7 +137,7 @@ export function CatalogItemDrawer({
             <div style={{ marginTop: 12 }} className="q-subtle">
               <div>{`离线软件包标识：${item.item}`}</div>
               <div style={{ marginTop: 4 }}>
-                切换工作台插件开关后，点击顶部「立即重启工作台生效」即可完成个人工作台底层加载或卸载；涉及文档与流程图生成的插件统一与「资料库 → 我的空间」（OnlyOffice）协同衔接。
+                切换工作台插件开关后，点击顶部「立即重启工作台生效」即可完成个人工作台底层加载或卸载；涉及办公预览、文档编辑与流程图生成的插件统一与个人「资料库」无缝衔接。
               </div>
             </div>
           ) : null}

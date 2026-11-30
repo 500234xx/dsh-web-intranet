@@ -16,7 +16,6 @@ import urllib.parse
 import zipfile
 
 import httpx
-import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -32,7 +31,7 @@ from app.catalog import (
 from app.foundation import AuditLog, RoleStore, ServiceStore
 from app.foundation_http import register_foundation
 from app.mirrors import register_mirrors_routes
-from app.security import BrowserFrameStore, EgressWhitelistStore, VaultStore
+from app.security import BrowserFrameStore, EgressWhitelistStore
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -364,10 +363,12 @@ def test_verdaccio_authenticated_config_and_existing_market_bot_relogin(monkeypa
     """验证 verdaccio/config.yaml 收紧写权限及老账号 market-bot 二次取 token 与令牌轮换重试逻辑。"""
     cfg_text = (REPO_ROOT / "deploy/verdaccio/config.yaml").read_text(encoding="utf-8")
     assert "uplinks: {}" in cfg_text
+    assert "max_users: 1" in cfg_text
     assert "access: $all" in cfg_text
-    assert "publish: $authenticated" in cfg_text
-    assert "unpublish: $authenticated" in cfg_text
+    assert "publish: market-bot" in cfg_text
+    assert "unpublish: market-bot" in cfg_text
     assert "publish: $all" not in cfg_text
+    assert "publish: $authenticated" not in cfg_text
 
     _VERDACCIO_TOKEN_CACHE.clear()
     monkeypatch.setenv("MARKET_BOT_PASSWORD", "bot-pass-secure")
@@ -589,8 +590,6 @@ def test_platform_mirrors_api_permissions_csrf_and_audit_loop(tmp_path, monkeypa
     services.ensure()
     egress = EgressWhitelistStore(engine)
     egress.ensure()
-    vault = VaultStore(engine, "test-secret-32-bytes-long-enough!!")
-    vault.ensure()
     frames = BrowserFrameStore(engine)
     frames.ensure()
     catalog = CatalogStore(engine)
@@ -638,11 +637,12 @@ def test_platform_mirrors_api_permissions_csrf_and_audit_loop(tmp_path, monkeypa
     adm_brw = {"x-test-user": "admin", "x-test-source": "browser", "Origin": pub_origin}
 
     # 1. 权限与同源 CSRF 门禁校验
-    for ep in ("/api/pypi/packages", "/api/mirrors/pypi", "/api/mirrors/npm", "/api/mirrors/artifacts"):
+    for ep in ("/api/pypi/packages", "/api/mirrors/npm", "/api/mirrors/artifacts"):
         assert client.get(ep).status_code == 401
         assert client.get(ep, headers=alice_brw).status_code == 200
         assert client.get(ep, headers=alice_inst).status_code == 200
         assert client.get(ep, headers={"Authorization": f"token {pf_token}"}).status_code == 200
+    assert client.get("/api/mirrors/pypi", headers=alice_brw).status_code == 404
 
     whl1_fn, whl1_bytes = _make_wheel("PyMySQL", "1.1.1", summary="Pure Python MySQL Client", requires_python=">=3.8")
     whl2_fn, whl2_bytes = _make_sdist("dm_helper", "1.0.2", summary="Dameng DB helper", requires_python=">=3.10")
@@ -693,9 +693,6 @@ def test_platform_mirrors_api_permissions_csrf_and_audit_loop(tmp_path, monkeypa
     pymysql_proj = next(p for p in py_list["projects"] if p["normalized_name"] == "pymysql")
     assert pymysql_proj["latest_version"] == "1.1.1"
     assert pymysql_proj["files"][0]["sha256"] == hashlib.sha256(whl1_bytes).hexdigest()
-
-    # 别名路由 /api/mirrors/pypi 一致返回
-    assert client.get("/api/mirrors/pypi", headers=alice_brw).json()["stats"]["project_count"] == 2
 
     r_del_py = client.delete(f"/api/admin/pypi/packages/{whl2_fn}", headers=adm_brw)
     assert r_del_py.status_code == 200

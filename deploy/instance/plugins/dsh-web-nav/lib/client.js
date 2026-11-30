@@ -39,7 +39,7 @@ __export(client_exports, {
   inject: () => inject
 });
 module.exports = __toCommonJS(client_exports);
-var import_react10 = __toESM(require("react"), 1);
+var import_react9 = __toESM(require("react"), 1);
 
 // deploy/instance/ui-kit/src/icons.js
 var import_react = __toESM(require("react"), 1);
@@ -390,35 +390,6 @@ async function platformFetch(serviceBase, path, options = {}) {
   }
   return data;
 }
-function fmtTime(val, { dateOnly = false } = {}) {
-  if (!val) return "—";
-  const raw = String(val).trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
-    const curYear2 = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric" }).format(/* @__PURE__ */ new Date());
-    return raw.startsWith(`${curYear2}-`) && !dateOnly ? raw.slice(5) : raw;
-  }
-  const norm = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(raw) && !/[Z+-]\d{2}/.test(raw) ? raw.replace(" ", "T") + "+08:00" : raw;
-  const d = new Date(norm);
-  if (Number.isNaN(d.getTime())) return raw.slice(0, 16);
-  const parts = {};
-  for (const p of new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Shanghai",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false
-  }).formatToParts(d)) {
-    parts[p.type] = p.value;
-  }
-  const curYear = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric" }).format(/* @__PURE__ */ new Date());
-  if (dateOnly) return `${parts.year}-${parts.month}-${parts.day}`;
-  if (parts.year === curYear) {
-    return `${parts.month}-${parts.day} ${parts.hour === "24" ? "00" : parts.hour}:${parts.minute}`;
-  }
-  return `${parts.year}-${parts.month}-${parts.day}`;
-}
 function avatarSlot(seed = "") {
   let h = 0;
   const s = String(seed);
@@ -508,64 +479,27 @@ function IconButton({ icon, label, size = "md", className = "", ...rest }) {
     }
   );
 }
-function Input({ size = "md", invalid = false, className = "", ...rest }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-    "input",
-    {
-      "aria-invalid": invalid ? "true" : void 0,
-      className: `q-input ${size === "sm" ? "q-input--sm" : ""} ${className}`.trim(),
-      ...rest
-    }
-  );
-}
-function Field({ label, helpTip, hint, error, required = false, className = "", children }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: `q-field ${className}`.trim(), children: [
-    label ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { className: "q-field__label", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
-        label,
-        required ? " *" : ""
-      ] }),
-      helpTip ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(HelpTip, { text: helpTip }) : null
-    ] }) : null,
-    children,
-    error ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "q-field__error", children: error }) : hint ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "q-field__hint", children: hint }) : null
-  ] });
-}
-function HelpTip({ text }) {
-  const [open, setOpen] = (0, import_react3.useState)(false);
-  if (!text) return null;
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
-    "span",
-    {
-      className: "q-helptip",
-      tabIndex: 0,
-      onMouseEnter: () => setOpen(true),
-      onMouseLeave: () => setOpen(false),
-      onFocus: () => setOpen(true),
-      onBlur: () => setOpen(false),
-      "aria-label": text,
-      children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Icon, { name: "help", size: 15 }),
-        open ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "q-helptip__pop", role: "tooltip", children: text }) : null
-      ]
-    }
-  );
-}
-function StatusDot({ tone = "idle", label, children, className = "" }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: `q-status ${className}`.trim(), "data-tone": tone, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("i", { className: "q-status__dot", "aria-hidden": "true" }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: label ?? children })
-  ] });
-}
-function Tag({ icon, onRemove, children, className = "" }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: `q-tag ${className}`.trim(), children: [
-    icon ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Icon, { name: icon, size: 13 }) : null,
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children }),
-    onRemove ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: "q-tag__rm", "aria-label": "移除", onClick: (e) => {
-      e.stopPropagation();
-      onRemove();
-    }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Icon, { name: "x", size: 12 }) }) : null
-  ] });
+function Segmented({ items = [], value, onChange, className = "", testId }) {
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: `q-seg ${className}`.trim(), role: "group", "data-testid": testId, children: items.map((it) => {
+    const active = String(it.value) === String(value);
+    return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+      "button",
+      {
+        type: "button",
+        "aria-pressed": active ? "true" : "false",
+        "data-testid": it.testId,
+        disabled: it.disabled,
+        className: "q-seg__item",
+        onClick: () => onChange(it.value),
+        children: [
+          it.icon ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Icon, { name: it.icon, size: 14 }) : null,
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: it.label }),
+          it.count != null ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "q-subtle", children: it.count }) : null
+        ]
+      },
+      String(it.value)
+    );
+  }) });
 }
 function Modal({
   open = true,
@@ -684,17 +618,6 @@ function ToastProvider({ children, portalNode }) {
 }
 function useToast() {
   return (0, import_react3.useContext)(ToastContext);
-}
-function InlineNotice({ tone = "default", title, action, children, className = "", testId }) {
-  const iconName = tone === "danger" || tone === "warn" ? "alert" : "info";
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: `q-notice ${className}`.trim(), "data-tone": tone, role: "status", "data-testid": testId, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Icon, { name: iconName, size: 16, className: "q-notice__icon" }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { minWidth: 0 }, children: [
-      title ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "q-notice__title", children: title }) : null,
-      children ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "q-notice__body", children }) : null
-    ] }),
-    action ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { children: action }) : null
-  ] });
 }
 function Avatar({ name = "", char, seed, kind = "person", size, className = "" }) {
   const glyph = char || String(name).trim().slice(0, 1) || "员";
@@ -965,8 +888,74 @@ var ALLOWED_GENERAL_ITEMS = [
   "composer-enter",
   "shortcuts"
 ];
-function GeneralSection({ renderSlot }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "dsh-st-general", "data-testid": "dsh-general-settings", children: ALLOWED_GENERAL_ITEMS.map((id) => /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "dsh-st-item-group", "data-general-item": id, children: renderSlot("settings.general.item", {}, { only: id }) }, id)) });
+var APPEARANCE_ITEMS = [
+  { value: "light", label: "浅色", testId: "theme-opt-light" },
+  { value: "dark", label: "深色", testId: "theme-opt-dark" }
+];
+function readRawThemePreference(themeSvc, snapOverride) {
+  const snap = snapOverride !== void 0 ? snapOverride : themeSvc?.getTheme?.();
+  if (typeof snap === "string" && snap) return snap;
+  if (snap && typeof snap === "object") {
+    if (typeof snap.preference === "string" && snap.preference) return snap.preference;
+    if (snap.active && typeof snap.active.id === "string" && snap.active.id) return snap.active.id;
+  }
+  return "";
+}
+function normalizeThemePreference(themeSvc, snapOverride) {
+  if (!themeSvc || typeof themeSvc.getTheme !== "function") {
+    return detectHostTheme() === "dark" ? "dark" : "light";
+  }
+  const raw = readRawThemePreference(themeSvc, snapOverride);
+  if (raw === "light" || raw === "dark") {
+    return raw;
+  }
+  if (typeof themeSvc.setTheme === "function") {
+    try {
+      themeSvc.setTheme("light");
+    } catch {
+    }
+  }
+  return "light";
+}
+function AppearancePreferenceRow({ themeService, subscribeTheme }) {
+  const [mode, setMode] = (0, import_react7.useState)(() => normalizeThemePreference(themeService));
+  (0, import_react7.useEffect)(() => {
+    const synced = normalizeThemePreference(themeService);
+    setMode(synced);
+    if (typeof subscribeTheme !== "function") return void 0;
+    const off = subscribeTheme((snap) => {
+      const next = normalizeThemePreference(themeService, snap);
+      setMode(next);
+    });
+    return () => {
+      if (typeof off === "function") off();
+    };
+  }, [themeService, subscribeTheme]);
+  const handleChange = (nextVal) => {
+    const target = nextVal === "dark" ? "dark" : "light";
+    setMode(target);
+    if (themeService && typeof themeService.setTheme === "function") {
+      try {
+        themeService.setTheme(target);
+      } catch {
+      }
+    }
+  };
+  return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "dsh-st-appearance-row", "data-testid": "settings-appearance-row", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "dsh-st-appearance-label", children: "外观" }),
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+      Segmented,
+      {
+        items: APPEARANCE_ITEMS,
+        value: mode,
+        onChange: handleChange,
+        testId: "settings-appearance-segmented"
+      }
+    )
+  ] });
+}
+function GeneralSection({ renderSlot, themeService, subscribeTheme }) {
+  return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "dsh-st-general", "data-testid": "dsh-general-settings", children: ALLOWED_GENERAL_ITEMS.map((id) => /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "dsh-st-item-group", "data-general-item": id, children: id === "appearance" ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(AppearancePreferenceRow, { themeService, subscribeTheme }) : renderSlot("settings.general.item", {}, { only: id }) }, id)) });
 }
 
 // deploy/instance/plugins/dsh-web-nav/src/SettingsPanel.jsx
@@ -998,7 +987,6 @@ function createSettingsShellStore() {
 }
 function fallbackNavIcon(id) {
   if (id === "account") return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "user", size: 16 });
-  if (id === "vault") return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "lock", size: 16 });
   return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "sliders", size: 16 });
 }
 function SettingsPanel({ rows, renderSlot, activeId, onSelect, onClose, t }) {
@@ -1104,437 +1092,6 @@ function SettingsRoot(props) {
   ] });
 }
 
-// deploy/instance/plugins/dsh-web-nav/src/VaultSection.jsx
-var import_react9 = __toESM(require("react"), 1);
-var import_jsx_runtime6 = require("react/jsx-runtime");
-function isForbiddenOpsUrl(rawUrl) {
-  const s = String(rawUrl || "").trim().toLowerCase();
-  return s.includes("/services/platform/ops") || s.includes("/api/admin") || s.includes("/hub/admin");
-}
-function VaultSection() {
-  const { me } = useIdentity();
-  const confirm = useConfirm();
-  const toast = useToast();
-  const defaultLogin = me && me.username || expectedUrlUser() || "";
-  const [vaultState, setVaultState] = (0, import_react9.useState)({
-    configured: false,
-    isc_username: "",
-    updated_at: "",
-    loading: true
-  });
-  const [iscUser, setIscUser] = (0, import_react9.useState)(defaultLogin);
-  const [password, setPassword] = (0, import_react9.useState)("");
-  const [saving, setSaving] = (0, import_react9.useState)(false);
-  const [feedback, setFeedback] = (0, import_react9.useState)(null);
-  const [sysItems, setSysItems] = (0, import_react9.useState)([]);
-  const [sysLoading, setSysLoading] = (0, import_react9.useState)(true);
-  const [sysFormOpen, setSysFormOpen] = (0, import_react9.useState)(false);
-  const [editingSysId, setEditingSysId] = (0, import_react9.useState)(null);
-  const [sysName, setSysName] = (0, import_react9.useState)("");
-  const [sysUrl, setSysUrl] = (0, import_react9.useState)("");
-  const [sysLoginUser, setSysLoginUser] = (0, import_react9.useState)("");
-  const [sysPassword, setSysPassword] = (0, import_react9.useState)("");
-  const [sysSaving, setSysSaving] = (0, import_react9.useState)(false);
-  const [sysFeedback, setSysFeedback] = (0, import_react9.useState)(null);
-  const loadVault = (0, import_react9.useCallback)(async () => {
-    try {
-      const data = await platformFetch(PBASE, "/api/me/vault/isc");
-      setVaultState({
-        configured: Boolean(data.configured),
-        isc_username: data.isc_username || defaultLogin,
-        updated_at: data.updated_at || "",
-        loading: false
-      });
-      if (data.isc_username) setIscUser(data.isc_username);
-      else if (defaultLogin) setIscUser((prev) => prev || defaultLogin);
-    } catch {
-      setVaultState((prev) => ({ ...prev, loading: false }));
-    }
-  }, [defaultLogin]);
-  const loadSystems = (0, import_react9.useCallback)(async () => {
-    try {
-      const data = await platformFetch(PBASE, "/api/me/vault/systems");
-      setSysItems(Array.isArray(data && data.items) ? data.items : []);
-    } catch {
-      setSysItems([]);
-    } finally {
-      setSysLoading(false);
-    }
-  }, []);
-  (0, import_react9.useEffect)(() => {
-    void loadVault();
-    void loadSystems();
-  }, [loadVault, loadSystems]);
-  const onSave = async (e) => {
-    e.preventDefault();
-    if (!password) {
-      setFeedback({ tone: "danger", text: "请输入统一认证登录密码" });
-      return;
-    }
-    setSaving(true);
-    setFeedback(null);
-    try {
-      const data = await platformFetch(PBASE, "/api/me/vault/isc", {
-        method: "PUT",
-        body: {
-          isc_username: (iscUser || defaultLogin).trim(),
-          password
-        }
-      });
-      setPassword("");
-      setVaultState({
-        configured: true,
-        isc_username: data.isc_username || iscUser || defaultLogin,
-        updated_at: data.updated_at || (/* @__PURE__ */ new Date()).toISOString(),
-        loading: false
-      });
-      setFeedback({ tone: "default", text: "凭据已加密保存" });
-      if (toast) toast("统一认证凭据已更新");
-    } catch (err) {
-      setFeedback({ tone: "danger", text: err.message || "保存失败，请稍后重试" });
-    } finally {
-      setSaving(false);
-    }
-  };
-  const onClear = async () => {
-    const ok = confirm ? await confirm({
-      title: "清除统一认证凭据？",
-      body: "清除后，网页自动操作遇到统一认证登录页时将不再自动代填。",
-      confirmText: "确认清除",
-      cancelText: "取消",
-      tone: "danger"
-    }) : window.confirm("确认清除统一认证凭据？");
-    if (!ok) return;
-    setSaving(true);
-    setFeedback(null);
-    try {
-      await platformFetch(PBASE, "/api/me/vault/isc", { method: "DELETE" });
-      setPassword("");
-      setVaultState({
-        configured: false,
-        isc_username: defaultLogin,
-        updated_at: "",
-        loading: false
-      });
-      setFeedback({ tone: "default", text: "已清除保存的登录凭据" });
-      if (toast) toast("已清除统一认证凭据");
-    } catch (err) {
-      setFeedback({ tone: "danger", text: err.message || "清除失败，请稍后重试" });
-    } finally {
-      setSaving(false);
-    }
-  };
-  const openAddSystem = () => {
-    setEditingSysId(null);
-    setSysName("");
-    setSysUrl("");
-    setSysLoginUser(defaultLogin);
-    setSysPassword("");
-    setSysFeedback(null);
-    setSysFormOpen(true);
-  };
-  const openEditSystem = (item) => {
-    setEditingSysId(item.id);
-    setSysName(item.system_name || "");
-    setSysUrl(item.login_url || "");
-    setSysLoginUser(item.login_username || "");
-    setSysPassword("");
-    setSysFeedback(null);
-    setSysFormOpen(true);
-  };
-  const cancelSysForm = () => {
-    setSysFormOpen(false);
-    setEditingSysId(null);
-    setSysPassword("");
-    setSysFeedback(null);
-  };
-  const onSaveSystem = async (e) => {
-    e.preventDefault();
-    const cleanName = sysName.trim();
-    const cleanUrl = sysUrl.trim();
-    const cleanUser = sysLoginUser.trim();
-    if (!cleanName) {
-      setSysFeedback({ tone: "danger", text: "请填写业务系统名称" });
-      return;
-    }
-    if (!/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(cleanUrl)) {
-      setSysFeedback({ tone: "danger", text: "请填写以 http:// 或 https:// 开头的系统登录页网址" });
-      return;
-    }
-    if (isForbiddenOpsUrl(cleanUrl)) {
-      setSysFeedback({ tone: "danger", text: "安全策略禁止登记平台管理后台地址" });
-      return;
-    }
-    if (!cleanUser) {
-      setSysFeedback({ tone: "danger", text: "请填写登录账号" });
-      return;
-    }
-    if (!editingSysId && !sysPassword) {
-      setSysFeedback({ tone: "danger", text: "请输入该业务系统登录密码" });
-      return;
-    }
-    setSysSaving(true);
-    setSysFeedback(null);
-    try {
-      const payload = {
-        ...editingSysId != null ? { id: editingSysId } : {},
-        system_name: cleanName,
-        login_url: cleanUrl,
-        login_username: cleanUser,
-        ...sysPassword ? { password: sysPassword } : {}
-      };
-      await platformFetch(PBASE, "/api/me/vault/systems", {
-        method: "POST",
-        body: payload
-      });
-      setSysPassword("");
-      setSysFormOpen(false);
-      setEditingSysId(null);
-      await loadSystems();
-      if (toast) toast(editingSysId != null ? "业务系统凭据已更新" : "业务系统凭据已加密保存");
-    } catch (err) {
-      setSysFeedback({ tone: "danger", text: err.message || "保存业务系统凭据失败" });
-    } finally {
-      setSysSaving(false);
-    }
-  };
-  const onDeleteSystem = async (item) => {
-    const ok = confirm ? await confirm({
-      title: `删除「${item.system_name}」登录凭据？`,
-      body: "删除后，网页自动操作打开该系统登录页时将不再自动代填。",
-      confirmText: "确认删除",
-      cancelText: "取消",
-      tone: "danger"
-    }) : window.confirm(`确认删除「${item.system_name}」登录凭据？`);
-    if (!ok) return;
-    try {
-      await platformFetch(PBASE, `/api/me/vault/systems/${encodeURIComponent(item.id)}`, {
-        method: "DELETE"
-      });
-      if (editingSysId === item.id) cancelSysForm();
-      await loadSystems();
-      if (toast) toast(`已删除「${item.system_name}」登录凭据`);
-    } catch (err) {
-      if (toast) toast(err.message || "删除失败，请稍后重试", "danger");
-    }
-  };
-  return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 24 }, "data-testid": "settings-vault-section", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("section", { style: { display: "flex", flexDirection: "column", gap: 14 }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "q-section-head", style: { marginBottom: 0 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("h4", { className: "q-section-title", children: "统一认证（ISC_SSO）凭据" }),
-        vaultState.configured ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(StatusDot, { tone: "ok", label: `已保存 · ${fmtTime(vaultState.updated_at)}` }) : /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(StatusDot, { tone: "idle", label: "尚未配置" })
-      ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "q-muted", style: { fontSize: 13, lineHeight: "20px" }, children: "用于接入统一单点登录的内网业务系统自动代填，已加密保存，任何人无法查看密码原文。" }),
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("form", { onSubmit: onSave, style: { display: "flex", flexDirection: "column", gap: 12 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Field, { label: "统一认证账号", children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
-          Input,
-          {
-            value: iscUser,
-            onChange: (e) => setIscUser(e.target.value),
-            "data-testid": "vault-isc-username",
-            placeholder: defaultLogin || "请输入统一认证账号",
-            autoComplete: "username"
-          }
-        ) }),
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Field, { label: vaultState.configured ? "更新登录密码" : "登录密码", children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
-          Input,
-          {
-            type: "password",
-            value: password,
-            onChange: (e) => setPassword(e.target.value),
-            "data-testid": "vault-isc-password",
-            autoComplete: "new-password",
-            placeholder: vaultState.configured ? "已保存，输入新密码可更新" : "请输入本人统一认证密码"
-          }
-        ) }),
-        feedback ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(InlineNotice, { tone: feedback.tone, testId: "vault-feedback", children: feedback.text }) : null,
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { style: { display: "flex", gap: 10, alignItems: "center", paddingTop: 2 }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Button, { type: "submit", variant: "primary", busy: saving, "data-testid": "vault-save-btn", children: vaultState.configured ? "更新" : "保存" }),
-          vaultState.configured ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
-            Button,
-            {
-              type: "button",
-              variant: "danger",
-              disabled: saving,
-              "data-testid": "vault-clear-btn",
-              onClick: onClear,
-              children: "清除"
-            }
-          ) : null
-        ] })
-      ] })
-    ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
-      "section",
-      {
-        "data-testid": "vault-systems-section",
-        style: {
-          display: "flex",
-          flexDirection: "column",
-          gap: 14,
-          paddingTop: 20,
-          borderTop: "1px solid var(--q-line)"
-        },
-        children: [
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "q-section-head", style: { marginBottom: 0 }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("h4", { className: "q-section-title", children: "具体业务系统登录凭据" }),
-            !sysFormOpen ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
-              Button,
-              {
-                type: "button",
-                size: "sm",
-                variant: "secondary",
-                icon: "plus",
-                "data-testid": "vault-sys-add-btn",
-                onClick: openAddSystem,
-                children: "添加业务系统凭据"
-              }
-            ) : null
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "q-muted", style: { fontSize: 13, lineHeight: "20px" }, children: "内网独立登录的具体业务系统（未走统一认证时），可在此按系统网址预存专属账号密码，网页自动操作打开对应系统登录页时将自动安全代填。" }),
-          sysFormOpen ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
-            "form",
-            {
-              onSubmit: onSaveSystem,
-              "data-testid": "vault-sys-form",
-              style: {
-                display: "flex",
-                flexDirection: "column",
-                gap: 12,
-                padding: 16,
-                borderRadius: "var(--q-r-md)",
-                background: "var(--q-surface-1)"
-              },
-              children: [
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { style: { fontSize: 13.5, fontWeight: 600, color: "var(--q-text-1)" }, children: editingSysId != null ? "编辑业务系统凭据" : "新增业务系统凭据" }),
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Field, { label: "业务系统名称", required: true, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
-                  Input,
-                  {
-                    value: sysName,
-                    onChange: (e) => setSysName(e.target.value),
-                    "data-testid": "vault-sys-name",
-                    placeholder: "例如：信通设备运行巡检门户"
-                  }
-                ) }),
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Field, { label: "系统登录页网址", required: true, hint: "按精确站点域名（Origin）匹配代填，禁止登记管理后台地址", children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
-                  Input,
-                  {
-                    value: sysUrl,
-                    onChange: (e) => setSysUrl(e.target.value),
-                    "data-testid": "vault-sys-url",
-                    placeholder: "例如：http://pms.cq.sgcc.com.cn/login"
-                  }
-                ) }),
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Field, { label: "登录账号", required: true, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
-                  Input,
-                  {
-                    value: sysLoginUser,
-                    onChange: (e) => setSysLoginUser(e.target.value),
-                    "data-testid": "vault-sys-username",
-                    autoComplete: "username",
-                    placeholder: "请输入该业务系统登录账号"
-                  }
-                ) }),
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Field, { label: "登录密码", required: editingSysId == null, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
-                  Input,
-                  {
-                    type: "password",
-                    value: sysPassword,
-                    onChange: (e) => setSysPassword(e.target.value),
-                    "data-testid": "vault-sys-password",
-                    autoComplete: "new-password",
-                    placeholder: editingSysId != null ? "已加密保存，留空则不修改密码" : "请输入该业务系统登录密码"
-                  }
-                ) }),
-                sysFeedback ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(InlineNotice, { tone: sysFeedback.tone, testId: "vault-sys-feedback", children: sysFeedback.text }) : null,
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { style: { display: "flex", gap: 8, alignItems: "center", paddingTop: 2 }, children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Button, { type: "submit", size: "sm", variant: "primary", busy: sysSaving, "data-testid": "vault-sys-save-btn", children: editingSysId != null ? "保存修改" : "保存凭据" }),
-                  /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
-                    Button,
-                    {
-                      type: "button",
-                      size: "sm",
-                      variant: "ghost",
-                      disabled: sysSaving,
-                      "data-testid": "vault-sys-cancel-btn",
-                      onClick: cancelSysForm,
-                      children: "取消"
-                    }
-                  )
-                ] })
-              ]
-            }
-          ) : null,
-          !sysLoading && sysItems.length === 0 && !sysFormOpen ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
-            "div",
-            {
-              className: "q-subtle",
-              style: {
-                padding: "14px 16px",
-                borderRadius: "var(--q-r-md)",
-                background: "var(--q-surface-1)"
-              },
-              children: "暂未登记独立业务系统凭据。如需让网页自动操作登录未接入统一认证的业务系统，请点击右上角添加。"
-            }
-          ) : null,
-          sysItems.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { style: { display: "flex", flexDirection: "column" }, "data-testid": "vault-sys-list", children: sysItems.map((item) => /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
-            "div",
-            {
-              "data-testid": `vault-sys-item-${item.id}`,
-              style: {
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 12,
-                padding: "12px 4px",
-                borderBottom: "1px solid var(--q-line)"
-              },
-              children: [
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { style: { minWidth: 0, flex: 1, display: "flex", flexDirection: "column", gap: 4 }, children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { style: { fontSize: 14, fontWeight: 600, color: "var(--q-text-1)" }, children: item.system_name }),
-                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Tag, { icon: "globe", children: item.origin || item.login_url })
-                  ] }),
-                  /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "q-subtle", style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: `账号：${item.login_username}` }),
-                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: "·" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: `更新于 ${fmtTime(item.updated_at)}` })
-                  ] })
-                ] }),
-                /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }, children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
-                    Button,
-                    {
-                      type: "button",
-                      size: "sm",
-                      variant: "secondary",
-                      "data-testid": `vault-sys-edit-${item.id}`,
-                      onClick: () => openEditSystem(item),
-                      children: "编辑"
-                    }
-                  ),
-                  /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
-                    Button,
-                    {
-                      type: "button",
-                      size: "sm",
-                      variant: "danger",
-                      "data-testid": `vault-sys-delete-${item.id}`,
-                      onClick: () => onDeleteSystem(item),
-                      children: "删除"
-                    }
-                  )
-                ] })
-              ]
-            },
-            item.id
-          )) }) : null
-        ]
-      }
-    )
-  ] });
-}
-
 // deploy/instance/plugins/dsh-web-nav/src/hostCleanupCss.js
 var HOST_CLEANUP_CSS = `
 /* 侧栏顶部静态品牌标识：纯排版锚点，不与「新对话」按钮重复竞争 */
@@ -1564,6 +1121,7 @@ var HOST_CLEANUP_CSS = `
 [data-sidebar-workspace-header] button[aria-label*="workspace" i],
 button[aria-label="选择工作区"],
 button[aria-label="Choose workspace"],
+button:has([data-mp-docs-entry]),
 [data-raw-ws-sub="1"],
 aside [class*="_workspaceName"],
 nav [class*="_workspaceName"],
@@ -1787,6 +1345,20 @@ span[class*="_hostStatus"]:has(+ [data-presented-files-row]) {
   flex-direction: column;
   width: 100%;
 }
+.dsh-st-appearance-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 52px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--q-line);
+}
+.dsh-st-appearance-label {
+  font-size: var(--q-fs-body);
+  font-weight: 500;
+  color: var(--q-text-1);
+}
 .dsh-st-item-group[data-general-item='font-size'] button[aria-controls] {
   display: none !important;
 }
@@ -1910,9 +1482,11 @@ function ensureHostCleanupStyles() {
 // deploy/instance/plugins/dsh-web-nav/src/client.jsx
 var NS_NAV = "dsh-web-nav";
 var NS_SETTINGS = "settings";
+var ALLOWED_SETTINGS_SECTION_IDS = /* @__PURE__ */ new Set(["account", "general"]);
 var inject = {
   slots: { required: true },
   locale: { required: true },
+  theme: { required: false },
   configForms: { required: false },
   connection: { required: false },
   shortcuts: { required: false },
@@ -1927,6 +1501,18 @@ function EmptyBrandMark() {
 function apply(ctx) {
   ensureQinghengStyles();
   ensureHostCleanupStyles();
+  const themeSvc = ctx.theme || ctx.get && ctx.get("theme") || null;
+  if (themeSvc) {
+    normalizeThemePreference(themeSvc);
+    if (typeof ctx.on === "function") {
+      ctx.effect(
+        () => ctx.on("theme/change", (snap) => {
+          normalizeThemePreference(themeSvc, snap);
+        }),
+        "dsh-web-nav: normalize light/dark theme"
+      );
+    }
+  }
   const chatForms = ctx.configForms && ctx.configForms.get ? ctx.configForms.get("ui-chat") : null;
   if (chatForms && chatForms.getSnapshot && chatForms.set) {
     let linkSynced = false;
@@ -2025,31 +1611,39 @@ function apply(ctx) {
   });
   ctx.locale.register(NS_NAV, {
     zh: {
-      account: "账户",
-      vault: "自动登录凭据"
+      account: "账户"
     },
     en: {
-      account: "Account",
-      vault: "Auto Login"
+      account: "Account"
     }
   });
-  const DELIVERABLES_OVERRIDE_TEXT = {
-    "presented.unavailable": "文件已生成，可直接点击卡片预览，或在「资料库 → 我的空间」在线查看编辑与下载",
-    "presented.nativeUnavailable": "文件已生成，可直接点击卡片预览，或在「资料库 → 我的空间」查看与下载"
+  const INPLACE_ZH_LOCALE_OVERRIDES = {
+    deliverables: {
+      "presented.unavailable": "文件已生成，可直接点击卡片预览，或在「资料库」在线查看编辑与下载",
+      "presented.nativeUnavailable": "文件已生成，可直接点击卡片预览，或在「资料库」查看与下载"
+    },
+    chat: {
+      "chat.deepDiving": "思考中",
+      "chat.deepDivingFor": "思考中，用时 {duration} ···"
+    }
   };
   ctx.effect(() => {
-    const patchDeliverablesDicts = (bumpRevisionIfChanged = false) => {
+    const patchHostLocaleDicts = (bumpRevisionIfChanged = false) => {
       try {
         const dicts = ctx.locale && ctx.locale.dicts;
-        const nsMap = dicts && typeof dicts.get === "function" ? dicts.get("deliverables") : null;
-        if (!nsMap || typeof nsMap.entries !== "function" || !nsMap.has("zh")) return;
+        if (!dicts || typeof dicts.get !== "function") return;
         let changed = false;
-        for (const [, dict] of nsMap.entries()) {
-          if (!dict || typeof dict !== "object") continue;
-          for (const [k, v] of Object.entries(DELIVERABLES_OVERRIDE_TEXT)) {
-            if (dict[k] !== v) {
-              dict[k] = v;
-              changed = true;
+        for (const [nsName, overrides] of Object.entries(INPLACE_ZH_LOCALE_OVERRIDES)) {
+          const nsMap = dicts.get(nsName);
+          if (!nsMap || typeof nsMap.entries !== "function" || !nsMap.has("zh")) continue;
+          for (const [lang, dict] of nsMap.entries()) {
+            if (!dict || typeof dict !== "object") continue;
+            if (nsName === "chat" && lang !== "zh") continue;
+            for (const [k, v] of Object.entries(overrides)) {
+              if (dict[k] !== v) {
+                dict[k] = v;
+                changed = true;
+              }
             }
           }
         }
@@ -2060,12 +1654,12 @@ function apply(ctx) {
       } catch {
       }
     };
-    patchDeliverablesDicts(true);
-    const unsub = ctx.locale && typeof ctx.locale.subscribe === "function" ? ctx.locale.subscribe(() => patchDeliverablesDicts(false)) : null;
+    patchHostLocaleDicts(true);
+    const unsub = ctx.locale && typeof ctx.locale.subscribe === "function" ? ctx.locale.subscribe(() => patchHostLocaleDicts(false)) : null;
     return () => {
       if (typeof unsub === "function") unsub();
     };
-  }, "dsh-web-nav: deliverables locale in-place patch");
+  }, "dsh-web-nav: host locale in-place patch");
   const tNav = ctx.locale.bind(NS_NAV);
   const tSettings = ctx.locale.bind(NS_SETTINGS);
   const connection = ctx.connection || ctx.get && ctx.get("connection");
@@ -2086,7 +1680,7 @@ function apply(ctx) {
           if (version !== rowsVersion || revision !== rowsRevision) {
             rowsVersion = version;
             rowsRevision = revision;
-            rows = ctx.slots.entries("settings.section").map((e) => ({
+            rows = ctx.slots.entries("settings.section").filter((e) => ALLOWED_SETTINGS_SECTION_IDS.has(e.options && e.options.id || "")).map((e) => ({
               id: e.options && e.options.id || "",
               order: e.options && e.options.order || 0,
               label: Slots.resolveSlotLabel(e.options && e.options.label) || ""
@@ -2193,24 +1787,18 @@ function apply(ctx) {
     () => ctx.slots.register(
       {
         name: "settings.section",
-        id: "vault",
-        order: -5,
-        locale: NS_NAV,
-        label: () => tNav("vault"),
-        inject: () => ({ t: tNav })
-      },
-      VaultSection
-    )
-  );
-  ctx.slots.inject(
-    "settings.section",
-    () => ctx.slots.register(
-      {
-        name: "settings.section",
         id: "general",
         order: 0,
         locale: NS_SETTINGS,
         label: () => tSettings("general.nav"),
+        inject: () => ({
+          themeService: ctx.theme || ctx.get && ctx.get("theme") || null,
+          subscribeTheme: (listener) => {
+            if (typeof ctx.on !== "function") return () => {
+            };
+            return ctx.on("theme/change", listener);
+          }
+        }),
         children: {
           "settings.general.item": { kind: "list", scope: "root" }
         }

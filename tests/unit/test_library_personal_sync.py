@@ -1,22 +1,52 @@
-"""「资料库 → 我的空间」全渠道个人文件归集与跨空间「我创建的」聚合契约单测。"""
+"""ADR 0006 纯个人多级层级资料库、5 源自动归整、跨用户硬隔离与 MCP 检索读取全链路单测。"""
 
 from __future__ import annotations
 
 import base64
+import io
 import json
+import os
 from pathlib import Path
 import subprocess
 
+import docx
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
+import openpyxl
 import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.pool import StaticPool
 
 from app.foundation import AuditLog, IscSyncStore, RoleStore
-from app.library import LibraryStore, register_library_routes
+from app.library import (
+    LIBRARY_MCP_TOOLS,
+    LibraryStore,
+    handle_library_mcp_call,
+    normalize_personal_rel_path,
+    register_library_routes,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _build_sample_docx_bytes(heading: str, paragraph: str) -> bytes:
+    doc = docx.Document()
+    doc.add_heading(heading, level=1)
+    doc.add_paragraph(paragraph)
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def _build_sample_xlsx_bytes(sheet_title: str, rows: list[list[object]]) -> bytes:
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = sheet_title
+    for r in rows:
+        ws.append(r)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
 
 
 @pytest.fixture()
@@ -79,15 +109,11 @@ def lib_env(monkeypatch):
     RoleStore(engine).ensure()
     library = LibraryStore(engine)
     library.ensure()
-    library.seed_company_templates()
 
     def identify(request: Request):
         u = request.headers.get("x-test-user", "")
         src = request.headers.get("x-test-source", "browser")
         return (u, src) if u else (None, None)
-
-    def roles_of(username: str):
-        return {"platform-admin"} if username == "admin" else set()
 
     app = FastAPI()
     register_library_routes(
@@ -96,399 +122,799 @@ def lib_env(monkeypatch):
         library=library,
         audit=audit,
         identify=identify,
-        roles_of=roles_of,
-        gateway_url_fn=lambda: "http://127.0.0.1:1",
-        master_key="sk-test",
-        default_model_fn=lambda: "dsh-default",
     )
     return {"client": TestClient(app), "library": library, "audit": audit}
 
 
-def test_chat_upload_sync_extensions_idempotency_and_no_home_path_leak(lib_env):
-    """验证对话框 `＋` 上传附件（source='chat_upload'）与新增后缀（.txt/.jpg/.jpeg/.webp/.svg/.json/.py）同步、幂等更新及底层路径清洗。"""
+def test_personal_sync_idempotency_prune_missing_and_rich_extraction(lib_env):
+    """验证 /api/library/personal/sync 与 /api/library/personal/search：
+    - 多格式同步（.md/.py/.json/.drawio/.docx/.xlsx）、Base64 噪音剥离、幂等更新与 prune_missing 清理；
+    - 相对路径穿越拦截（400）、未登录拦截（401）及零 /home/dsh 底层路径泄露；
+    - 已退役共享空间/OnlyOffice/sync-artifact 旧接口彻底下线（404）。
+    """
     client: TestClient = lib_env["client"]
+    audit: AuditLog = lib_env["audit"]
     alice_brw = {"x-test-user": "alice", "x-test-source": "browser"}
     alice_inst = {"x-test-user": "alice", "x-test-source": "instance"}
+    bob_inst = {"x-test-user": "bob", "x-test-source": "instance"}
 
-    raw_json = json.dumps({"project": "信通千问", "budget_wan": 128}, ensure_ascii=False).encode("utf-8")
-    r1 = client.post(
-        "/api/instance/library/sync-artifact",
-        headers=alice_inst,
-        json={
-            "artifact_path": "/home/dsh/.dsh/attachments/v1/files/8a9b0c1d/立项参数配置.json",
-            "title": "/home/dsh/.dsh/attachments/v1/files/8a9b0c1d/立项参数配置.json",
-            "source": "chat_upload",
-            "blob_b64": base64.b64encode(raw_json).decode("ascii"),
-        },
-    )
-    assert r1.status_code == 200, r1.text
-    doc1 = r1.json()["doc"]
-    assert doc1["title"] == "立项参数配置.json"
-    assert doc1["ext"] == ".json"
-    assert doc1["source"] == "chat_upload"
-    assert doc1["is_artifact"] is False
-    assert doc1["space_type"] == "personal"
-    assert doc1["artifact_path"] == ".chat_attachments/8a9b0c1d/立项参数配置.json"
-    assert "/home/dsh" not in json.dumps(doc1, ensure_ascii=False)
-
-    # 幂等重扫同内容不刷版本号
-    r1_dup = client.post(
-        "/api/instance/library/sync-artifact",
-        headers=alice_inst,
-        json={
-            "artifact_path": ".chat_attachments/8a9b0c1d/立项参数配置.json",
-            "title": "立项参数配置.json",
-            "source": "chat_upload",
-            "blob_b64": base64.b64encode(raw_json).decode("ascii"),
-        },
-    )
-    assert r1_dup.status_code == 200
-    assert r1_dup.json()["doc"]["id"] == doc1["id"]
-    assert r1_dup.json()["doc"]["version_no"] == 1
-
-    # JSON 与 Python 脚本、TXT 文本可全文检索并生成安全预览
-    for fname, payload_bytes in [
-        ("巡检汇总脚本.py", "def check_cluster():\n    return '核心交换机状态正常'\n".encode("utf-8")),
-        ("现场踏勘记录.txt", "踏勘结论：二楼机房双路UPS供电正常。".encode("utf-8")),
-        ("架构拓扑简图.svg", b'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>'),
-        ("现场铭牌照片.jpg", b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"),
-        ("巡检截图.jpeg", b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"),
-        ("大屏看板快照.webp", b"RIFF$\x00\x00\x00WEBPVP8 \x18\x00\x00\x000\x01\x00\x9d\x01*\x01\x00\x01\x00\x00"),
-    ]:
-        resp = client.post(
-            "/api/instance/library/sync-artifact",
-            headers=alice_inst,
-            json={
-                "artifact_path": f".home_root/{fname}",
-                "title": fname,
-                "source": "ai_artifact",
-                "blob_b64": base64.b64encode(payload_bytes).decode("ascii"),
-            },
-        )
-        assert resp.status_code == 200, f"{fname}: {resp.text}"
-        synced = resp.json()["doc"]
-        assert synced["source"] == "ai_artifact"
-        assert synced["is_artifact"] is True
-        prev = client.get(f"/api/library/docs/{synced['id']}/preview", headers=alice_brw)
-        assert prev.status_code == 200
-
-    hits_py = client.get("/api/library/search?q=核心交换机状态正常", headers=alice_brw).json()["hits"]
-    assert any(h["doc_title"] == "巡检汇总脚本.py" for h in hits_py)
-
-    hits_json = client.get("/api/library/search?q=budget_wan", headers=alice_brw).json()["hits"]
-    assert any(h["doc_title"] == "立项参数配置.json" for h in hits_json)
-
-    # 非法 source 被严格拒绝
-    bad_src = client.post(
-        "/api/instance/library/sync-artifact",
-        headers=alice_inst,
-        json={
-            "artifact_path": "a.txt",
-            "title": "a.txt",
-            "source": "forged_source",
-            "blob_b64": base64.b64encode(b"hi").decode("ascii"),
-        },
-    )
-    assert bad_src.status_code == 400
-
-
-def test_personal_space_mine_cross_space_aggregation_and_filter_isolation(lib_env):
-    """验证「我的空间」下 全部 / 我创建的 / AI 对话产出 三档筛选与跨共享空间本人创建文档聚合展示。"""
-    client: TestClient = lib_env["client"]
-    alice_brw = {"x-test-user": "alice", "x-test-source": "browser"}
-    alice_inst = {"x-test-user": "alice", "x-test-source": "instance"}
-    bob_brw = {"x-test-user": "bob", "x-test-source": "browser"}
-
-    spaces = client.get("/api/library/spaces", headers=alice_brw).json()["spaces"]
-    personal_id = next(s["id"] for s in spaces if s["kind"] == "personal")
-    dept_sp = next(s for s in spaces if s["kind"] == "dept")
-
-    # 新建跨部门项目团队知识库，并将 bob 加入协作者
-    team_sp = client.post(
+    # 1. 未认证拒绝与废弃共享空间/OnlyOffice 接口 404 核验
+    assert client.post("/api/library/personal/sync", json={"items": []}).status_code == 401
+    assert client.get("/api/library/personal/search?q=test").status_code == 401
+    for retired_ep in (
         "/api/library/spaces",
-        headers=alice_brw,
-        json={
-            "name": "数字平台中心库",
-            "description": "跨处室联调共享库",
-            "members": [{"username": "bob", "role": "can_edit"}],
-        },
-    ).json()["space"]
-
-    # 1. alice 在个人空间的 5 类文档：在线新建、本地上传、模板副本、对话框上传附件、AI 对话产出
-    client.post(
-        "/api/library/docs",
-        headers=alice_brw,
-        json={"space_id": personal_id, "title": "个人周会纪要", "ext": ".md", "content_text": "# 纪要"},
-    )
-    client.post(
-        f"/api/library/docs?space_id={personal_id}&title=本地上传方案.txt",
-        headers={**alice_brw, "Content-Type": "text/plain"},
-        content="本地直传正文".encode("utf-8"),
-    )
-    copied_tpl = client.post("/api/library/docs/doc-tpl-guide/copy", headers=alice_brw, json={}).json()["doc"]
-    client.post(
         "/api/instance/library/sync-artifact",
-        headers=alice_inst,
-        json={
-            "artifact_path": ".chat_attachments/ff01/对话输入框附件.txt",
-            "title": "对话输入框附件.txt",
-            "source": "chat_upload",
-            "blob_b64": base64.b64encode("通过对话框加号上传".encode("utf-8")).decode("ascii"),
-        },
-    )
-    client.post(
-        "/api/instance/library/sync-artifact",
-        headers=alice_inst,
-        json={
-            "artifact_path": "2026-11/月报/AI自动生成报告.md",
-            "title": "AI自动生成报告.md",
-            "source": "ai_artifact",
-            "blob_b64": base64.b64encode("# AI 报告".encode("utf-8")).decode("ascii"),
-        },
-    )
+        "/api/onlyoffice/config",
+    ):
+        assert client.get(retired_ep, headers=alice_brw).status_code in (404, 405)
 
-    # 2. alice 在部门空间与项目知识库中亲手上传/新建的文档（含子文件夹内的文档与已删除文档）
-    team_folder = client.post(
-        "/api/library/docs",
-        headers=alice_brw,
-        json={"space_id": team_sp["id"], "is_folder": True, "title": "阶段归档目录"},
-    ).json()["doc"]
-    alice_dept_doc = client.post(
-        "/api/library/docs",
-        headers=alice_brw,
-        json={"space_id": dept_sp["id"], "title": "中心季度台账汇总", "ext": ".md", "content_text": "# 部门台账"},
-    ).json()["doc"]
-    alice_team_doc = client.post(
-        "/api/library/docs",
-        headers=alice_brw,
-        json={
-            "space_id": team_sp["id"],
-            "parent_id": team_folder["id"],
-            "title": "接口联调评审结论",
+    # 2. 路径穿越与空路径严格返回 400
+    for bad_rel in ("../etc/passwd", "公文拟稿专员/../../secret.txt", "", "a\x00b.md"):
+        with pytest.raises(ValueError):
+            normalize_personal_rel_path(bad_rel)
+        r_bad = client.post(
+            "/api/library/personal/sync",
+            headers=alice_inst,
+            json={"items": [{"rel_path": bad_rel, "title": "evil.txt", "content_text": "x"}]},
+        )
+        assert r_bad.status_code == 400
+
+    # 3. 批量同步多级目录与富格式文档（含 content_b64 自动提取与内嵌 Base64 媒体噪音剥离）
+    docx_raw = _build_sample_docx_bytes("冬季用电安全专项通知", "二楼核心机房双路UPS巡检须每日签字留痕。")
+    xlsx_raw = _build_sample_xlsx_bytes(
+        "预算执行表",
+        [["项目名称", "年度预算万元"], ["信通千问二期", "260"]],
+    )
+    items_batch_1 = [
+        {
+            "rel_path": "公文拟稿专员/用电安全通知.docx",
+            "title": "用电安全通知.docx",
+            "ext": ".docx",
+            "size_bytes": len(docx_raw),
+            "content_b64": base64.b64encode(docx_raw).decode("ascii"),
+        },
+        {
+            "rel_path": "数据分析与图表专家/预算跟踪表.xlsx",
+            "title": "预算跟踪表.xlsx",
+            "ext": ".xlsx",
+            "size_bytes": len(xlsx_raw),
+            "content_b64": base64.b64encode(xlsx_raw).decode("ascii"),
+        },
+        {
+            "rel_path": "个人上传与笔记/立项参数配置.json",
+            "title": "立项参数配置.json",
+            "ext": ".json",
+            "size_bytes": 68,
+            "content_text": '{"project": "信通千问", "budget_wan": 128}',
+        },
+        {
+            "rel_path": "技术方案与架构专员/工单审批流.drawio",
+            "title": "工单审批流.drawio",
+            "ext": ".drawio",
+            "size_bytes": 120,
+            "content_text": '<mxGraphModel><mxCell value="跨处室联调会签节点"/></mxGraphModel>',
+        },
+        {
+            "rel_path": "重点专项/2026迎峰度冬/现场踏勘纪要.md",
+            "title": "现场踏勘纪要.md",
             "ext": ".md",
-            "content_text": "# 联调结论",
+            "size_bytes": 240,
+            "content_text": "# 一、踏勘结论\ndata:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAUA\n变电站通信光缆主备路由切换正常。",
         },
-    ).json()["doc"]
-    alice_deleted_team_doc = client.post(
-        "/api/library/docs",
-        headers=alice_brw,
-        json={"space_id": team_sp["id"], "title": "已废弃草稿", "ext": ".md", "content_text": "废弃"},
-    ).json()["doc"]
-    client.delete(f"/api/library/docs/{alice_deleted_team_doc['id']}", headers=alice_brw)
+    ]
+    r_sync1 = client.post(
+        "/api/library/personal/sync",
+        headers=alice_inst,
+        json={"items": items_batch_1, "prune_missing": True},
+    )
+    assert r_sync1.status_code == 200, r_sync1.text
+    assert r_sync1.json() == {"ok": True, "synced": 5, "pruned": 0}
 
-    # 3. bob 在同一共享空间创建的文档（绝不能混入 alice 的「我创建的」）
-    client.post(
-        "/api/library/docs",
-        headers=bob_brw,
-        json={"space_id": team_sp["id"], "title": "李工提交材料", "ext": ".md", "content_text": "# 他人文档"},
+    # bob 同步自己的文件，后续验证 alice 的 prune_missing 绝不误删 bob 数据
+    assert (
+        client.post(
+            "/api/library/personal/sync",
+            headers=bob_inst,
+            json={
+                "items": [
+                    {
+                        "rel_path": "通用助手/李工个人笔记.md",
+                        "title": "李工个人笔记.md",
+                        "content_text": "李工专属双路UPS备份参数",
+                    }
+                ],
+                "prune_missing": True,
+            },
+        ).status_code
+        == 200
     )
 
-    # 校验 A：「我的空间 → 全部」包含个人空间全部渠道文件（含 chat_upload 与 ai_artifact），不含共享空间文件
-    all_docs = client.get(
-        f"/api/library/docs?view=space&space_id={personal_id}&parent_id=&source_filter=all",
-        headers=alice_brw,
-    ).json()["docs"]
-    all_titles = {d["title"] for d in all_docs}
-    assert {
-        "个人周会纪要.md",
-        "本地上传方案.txt",
-        copied_tpl["title"],
-        "对话输入框附件.txt",
-        "AI自动生成报告.md",
-    }.issubset(all_titles)
-    assert "接口联调评审结论.md" not in all_titles
-    assert "李工提交材料.md" not in all_titles
+    # 4. 全文与分块检索命中、空查询最近列表、Base64 噪音已剥离且零底层路径泄露
+    recent_items = client.get("/api/library/personal/search", headers=alice_brw).json()["items"]
+    assert len(recent_items) == 5
+    assert "/home/dsh" not in json.dumps(recent_items, ensure_ascii=False)
 
-    # 校验 B：「我的空间 → 我创建的」包含个人非 AI 文档（含 chat_upload）+ 各共享团队空间本人创建的未删除文档
-    mine_docs = client.get(
-        f"/api/library/docs?view=space&space_id={personal_id}&parent_id=&source_filter=mine",
-        headers=alice_brw,
-    ).json()["docs"]
-    mine_by_title = {d["title"]: d for d in mine_docs}
-    assert "个人周会纪要.md" in mine_by_title
-    assert "本地上传方案.txt" in mine_by_title
-    assert copied_tpl["title"] in mine_by_title
-    assert "对话输入框附件.txt" in mine_by_title
-    assert "中心季度台账汇总.md" in mine_by_title
-    assert "接口联调评审结论.md" in mine_by_title
+    for query, expected_rel in [
+        ("双路UPS巡检", "公文拟稿专员/用电安全通知.docx"),
+        ("信通千问二期", "数据分析与图表专家/预算跟踪表.xlsx"),
+        ("budget_wan", "个人上传与笔记/立项参数配置.json"),
+        ("跨处室联调会签节点", "技术方案与架构专员/工单审批流.drawio"),
+        ("主备路由切换正常", "重点专项/2026迎峰度冬/现场踏勘纪要.md"),
+    ]:
+        hits = client.get(f"/api/library/personal/search?q={query}", headers=alice_brw).json()["items"]
+        assert any(h["rel_path"] == expected_rel for h in hits), f"query={query} missed {expected_rel}: {hits}"
 
-    # 严格排除项：AI 产物、他人创建文档、已删除文档、共享空间的文件夹本身、公共模板系统预置文档
-    assert "AI自动生成报告.md" not in mine_by_title
-    assert "李工提交材料.md" not in mine_by_title
-    assert "已废弃草稿.md" not in mine_by_title
-    assert "阶段归档目录" not in mine_by_title
-    assert "标准公文母版（GB-T-9704）.docx" not in mine_by_title
+    md_hit = client.get("/api/library/personal/search?q=主备路由切换正常", headers=alice_brw).json()["items"][0]
+    assert "iVBORw0KGgo" not in md_hit["snippet"]
 
-    # 共享空间文档必须携带准确的 space_name 与 space_type 字段供前端渲染青衡角标
-    team_item = mine_by_title[alice_team_doc["title"]]
-    assert team_item["space_name"] == "数字平台中心库"
-    assert team_item["space_type"] == "team"
-    assert team_item["space_kind"] == "team"
+    # 5. prune_missing=True 自动清理 alice 已移除的 3 个旧文件及分块，但保留 bob 个人空间不动
+    r_sync2 = client.post(
+        "/api/library/personal/sync",
+        headers=alice_inst,
+        json={"items": items_batch_1[:2], "prune_missing": True},
+    )
+    assert r_sync2.status_code == 200
+    assert r_sync2.json() == {"ok": True, "synced": 2, "pruned": 3}
+    assert (
+        client.get("/api/library/personal/search?q=budget_wan", headers=alice_brw).json()["items"]
+        == []
+    )
+    bob_hits = client.get(
+        "/api/library/personal/search?q=李工专属双路UPS",
+        headers={"x-test-user": "bob", "x-test-source": "browser"},
+    ).json()["items"]
+    assert len(bob_hits) == 1 and bob_hits[0]["rel_path"] == "通用助手/李工个人笔记.md"
 
-    dept_item = mine_by_title[alice_dept_doc["title"]]
-    assert dept_item["space_name"] == dept_sp["name"]
-    assert dept_item["space_type"] == "dept"
-
-    # 校验 C：「我的空间 → AI 对话产出」仅包含 AI 产物，不混入对话上传附件与手工文档
-    art_docs = client.get(
-        f"/api/library/docs?view=space&space_id={personal_id}&parent_id=&source_filter=artifacts",
-        headers=alice_brw,
-    ).json()["docs"]
-    art_titles = {d["title"] for d in art_docs}
-    assert art_titles == {"AI自动生成报告.md"}
+    logged_actions = {ev["action"] for ev in audit.list(30)}
+    assert {"library_sync", "library_search"}.issubset(logged_actions)
 
 
-def test_host_js_scanner_attachments_home_top_and_readme_rules(tmp_path):
-    """使用真实 Node 运行 dsh-web-library/host.js 扫描器，验证三路文件扫描、README 精准保留/过滤及幂等缓存。"""
+def test_personal_library_strict_cross_user_isolation_and_mcp_tools(lib_env):
+    """验证平台 MCP 工具集仅保留 library_search_chunks / library_read_document，且严格锁死本人空间（含管理员禁跨读）。"""
+    library: LibraryStore = lib_env["library"]
+    audit: AuditLog = lib_env["audit"]
+
+    assert [t["name"] for t in LIBRARY_MCP_TOOLS] == [
+        "library_search_chunks",
+        "library_read_document",
+    ]
+
+    library.sync_personal_items(
+        "alice",
+        [
+            {
+                "rel_path": "公文拟稿专员/核心机房整改方案.md",
+                "title": "核心机房整改方案.md",
+                "ext": ".md",
+                "size_bytes": 512,
+                "content_text": (
+                    "# 一、建设背景\n解决老旧机房单路供电隐患。\n\n"
+                    "## 二、核心整改指标\n新增两台 200kVA 模块化 UPS 主机，切换时延小于 4 毫秒。"
+                ),
+            }
+        ],
+        prune_missing=True,
+    )
+    library.sync_personal_items(
+        "bob",
+        [
+            {
+                "rel_path": "通用助手/财务资产盘点说明.md",
+                "title": "财务资产盘点说明.md",
+                "ext": ".md",
+                "size_bytes": 128,
+                "content_text": "# 资产盘点\n核对各处室服务器固定资产标签。",
+            }
+        ],
+        prune_missing=True,
+    )
+
+    # 1. alice 调用 library_search_chunks 命中本人章节分块与标准出处格式
+    res_search = handle_library_mcp_call(
+        library,
+        audit,
+        "alice",
+        "library_search_chunks",
+        {"query": "200kVA 模块化 UPS", "limit": 5},
+    )
+    assert res_search["isError"] is False
+    parsed_hits = json.loads(res_search["content"][0]["text"])["hits"]
+    assert len(parsed_hits) >= 1
+    top_hit = parsed_hits[0]
+    assert top_hit["rel_path"] == "公文拟稿专员/核心机房整改方案.md"
+    assert "二、核心整改指标" in top_hit["heading"]
+    assert "出处：《核心机房整改方案.md》（公文拟稿专员/核心机房整改方案.md）" in top_hit["citation"]
+    alice_doc_id = top_hit["doc_id"]
+
+    # 2. bob 与管理员（即使 is_admin=True）检索或按 doc_id / rel_path 读取 alice 文档均严格隔离失败
+    bob_search = handle_library_mcp_call(
+        library,
+        audit,
+        "bob",
+        "library_search_chunks",
+        {"query": "200kVA 模块化 UPS"},
+    )
+    assert json.loads(bob_search["content"][0]["text"])["hits"] == []
+
+    admin_cross_read_by_id = handle_library_mcp_call(
+        library,
+        audit,
+        "admin",
+        "library_read_document",
+        {"doc_id": alice_doc_id},
+        is_admin=True,
+    )
+    assert admin_cross_read_by_id["isError"] is True
+    assert "未在本人个人资料库中找到文档" in admin_cross_read_by_id["content"][0]["text"]
+
+    bob_cross_read_by_path = handle_library_mcp_call(
+        library,
+        audit,
+        "bob",
+        "library_read_document",
+        {"rel_path": "公文拟稿专员/核心机房整改方案.md"},
+    )
+    assert bob_cross_read_by_path["isError"] is True
+
+    # 3. alice 本人支持按 doc_id 或 rel_path 双方式读取全文，且拒绝非法路径穿越
+    alice_read_by_id = handle_library_mcp_call(
+        library,
+        audit,
+        "alice",
+        "library_read_document",
+        {"doc_id": alice_doc_id},
+    )
+    assert alice_read_by_id["isError"] is False
+    doc_payload_1 = json.loads(alice_read_by_id["content"][0]["text"])
+    assert "切换时延小于 4 毫秒" in doc_payload_1["content_markdown"]
+
+    alice_read_by_rel = handle_library_mcp_call(
+        library,
+        audit,
+        "alice",
+        "library_read_document",
+        {"rel_path": "公文拟稿专员/核心机房整改方案.md"},
+    )
+    assert alice_read_by_rel["isError"] is False
+    assert json.loads(alice_read_by_rel["content"][0]["text"])["doc_id"] == alice_doc_id
+
+    bad_mcp_path = handle_library_mcp_call(
+        library,
+        audit,
+        "alice",
+        "library_read_document",
+        {"rel_path": "../../etc/passwd"},
+    )
+    assert bad_mcp_path["isError"] is True
+    assert "参数错误" in bad_mcp_path["content"][0]["text"]
+
+    assert "library_read" in {ev["action"] for ev in audit.list(20)}
+
+
+def test_host_js_five_source_tidier_lazy_folders_routes_and_index_sync(tmp_path):
+    """使用真实 Node 执行 dsh-web-library/host.js，验证 ADR 0006 五源归整、按需懒建夹、安全路由与增量索引同步：
+    ① 数字员工活跃回合裸文件 → <数字员工名称>/；
+    ② 默认通用助手活跃回合裸文件 → 通用助手/；
+    ③ 对话框 ＋ 上传附件（单层与分片目录）及资料库根级直接上传/新建 → 个人上传与笔记/；
+    ④ 无活跃会话归属的历史/外部脚本裸文件 → 待整理/，同步清除 ~$*/*.tmp/*.log/.DS_Store；
+    ⑤ 用户手建多级业务目录及内部文件 → 100% 原位保留绝不移动，且无 YYYY-MM 日期层。
+    """
     user_home = tmp_path / "home_dsh"
     dsh_home = user_home / ".dsh"
     ws_root = user_home / "工作空间"
     att_root = dsh_home / "attachments" / "v1" / "files"
+    ws_root.mkdir(parents=True)
 
-    # 1. 对话框 `＋` 上传附件目录（兼容单层 <hash>/<file> 与 DSH 0.2.2+ 两级分片 <shard>/<hash>/<file>；跳过 .meta.json 与隐藏文件）
-    att_hash_dir = att_root / "a1b2c3d4e5"
-    att_hash_dir.mkdir(parents=True)
-    (att_hash_dir / "客户需求原始清单.txt").write_text("需求条目 1..10", encoding="utf-8")
-    (att_hash_dir / ".meta.json").write_text('{"mime":"text/plain"}', encoding="utf-8")
-    (att_hash_dir / ".DS_Store").write_bytes(b"\x00\x01")
-    sharded_hash_dir = att_root / "b1" / "b1e69ea3aab30fa6"
-    sharded_hash_dir.mkdir(parents=True)
-    (sharded_hash_dir / "预算测算附件.xlsx").write_bytes(b"PK\x03\x04fake-xlsx")
-    hidden_hash = att_root / ".staging"
-    hidden_hash.mkdir(parents=True)
-    (hidden_hash / "should_skip.txt").write_text("skip", encoding="utf-8")
+    now_ms = 1_764_500_000_000  # 固定基准毫秒时间戳
+    now_sec = now_ms / 1000.0
 
-    # 2. /home/dsh 顶层直接生成文件（非递归，排除隐藏文件与系统配置 package.json/package-lock.json）
-    (user_home / "baidu-verify.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
-    (user_home / "report.docx").write_bytes(b"PK\x03\x04fake-docx")
-    (user_home / "summary.json").write_text('{"ok":true}', encoding="utf-8")
-    (user_home / "plot_metrics.py").write_text("print('chart')\n", encoding="utf-8")
-    (user_home / "snapshot.webp").write_bytes(b"RIFFfakeWEBP")
-    (user_home / "photo.jpg").write_bytes(b"\xff\xd8\xff\xd9")
-    (user_home / ".bashrc").write_text("export PATH", encoding="utf-8")
+    # 源 ③：对话框 `＋` 上传附件（覆盖单层 hash 与两级 shard/hash，排除 .meta.json / .DS_Store / .staging）
+    att_single = att_root / "a1b2c3d4"
+    att_single.mkdir(parents=True)
+    (att_single / "客户需求原始清单.txt").write_text("需求条目 1..10", encoding="utf-8")
+    (att_single / ".meta.json").write_text('{"mime":"text/plain"}', encoding="utf-8")
+    (att_single / ".DS_Store").write_bytes(b"\x00\x01")
+
+    att_sharded = att_root / "b1" / "b1e69ea3aab30fa6"
+    att_sharded.mkdir(parents=True)
+    (att_sharded / "项目预算参考表.csv").write_text("科目,金额\n设备费,80\n", encoding="utf-8")
+
+    att_hidden = att_root / ".staging"
+    att_hidden.mkdir(parents=True)
+    (att_hidden / "should_skip.txt").write_text("skip", encoding="utf-8")
+
+    # 源 ①：数字员工「公文拟稿专员」活跃回合时间窗内（startedAt = now - 60s, endedAt = now - 20s）落盘的裸文件
+    ws_emp_file = ws_root / "冬季用电安全检查通知.md"
+    ws_emp_file.write_text("# 关于开展冬季用电安全检查的通知", encoding="utf-8")
+    os.utime(ws_emp_file, (now_sec - 30, now_sec - 30))
+
+    home_emp_file = user_home / "重点项目汇报提纲.md"
+    home_emp_file.write_text("# 重点项目汇报提纲", encoding="utf-8")
+    os.utime(home_emp_file, (now_sec - 25, now_sec - 25))
+
+    # 源 ②：通用助手早期活跃回合时间窗内（startedAt = now - 180s, endedAt = now - 120s）落盘的裸文件
+    ws_gen_file = ws_root / "日常沟通要点整理.txt"
+    ws_gen_file.write_text("本周沟通三项重点结论", encoding="utf-8")
+    os.utime(ws_gen_file, (now_sec - 150, now_sec - 150))
+
+    # 源 ④：超过活跃回合窗口（2 小时前）的无主裸文件 + 临时锁残留 + 家目录系统配置与非工作区目录
+    ws_orphan = ws_root / "外部脚本导出指标.csv"
+    ws_orphan.write_text("指标,数值\n可用率,99.98%\n", encoding="utf-8")
+    os.utime(ws_orphan, (now_sec - 7200, now_sec - 7200))
+
+    home_orphan = user_home / "legacy_chart.png"
+    home_orphan.write_bytes(b"\x89PNG\r\n\x1a\nfake-png")
+    os.utime(home_orphan, (now_sec - 7200, now_sec - 7200))
+
+    # 待清理临时文件与锁文件
+    (ws_root / "~$正在编辑锁文件.docx").write_bytes(b"lock")
+    (ws_root / "崩溃残留.tmp").write_text("tmp", encoding="utf-8")
+    (ws_root / "debug_trace.log").write_text("log", encoding="utf-8")
+    (ws_root / ".DS_Store").write_bytes(b"\x00\x00")
+    (ws_root / "AGENTS.md").write_text("# 工作空间系统说明", encoding="utf-8")
+
+    # 家目录系统配置与其它目录（绝不能误搬或误删）
     (user_home / "package.json").write_text('{"name":"sys"}', encoding="utf-8")
     (user_home / "package-lock.json").write_text('{"lockfileVersion":3}', encoding="utf-8")
-    (user_home / "AGENTS.md").write_text("# root agents", encoding="utf-8")
-    other_dir = user_home / "other_cache_dir"
-    other_dir.mkdir()
-    (other_dir / "nested_not_in_workspace.png").write_bytes(b"\x89PNGnested")
+    (user_home / ".bashrc").write_text("export PATH", encoding="utf-8")
+    (user_home / "AGENTS.md").write_text("# home agents", encoding="utf-8")
+    other_dir = user_home / "other_cache"
+    other_dir.mkdir(parents=True)
+    (other_dir / "keep_nested.png").write_bytes(b"\x89PNGkeep")
 
-    # 3. /home/dsh/工作空间：排除顶层/知识收件箱引导 README.md、AGENTS.md 与 示例项目/*，保留真实业务项目 README.md
-    (ws_root / "知识收件箱").mkdir(parents=True)
-    (ws_root / "示例项目").mkdir(parents=True)
-    (ws_root / "2026-11" / "示例项目").mkdir(parents=True)
-    (ws_root / "2026-11" / "迎峰度冬保电专项").mkdir(parents=True)
+    # 源 ⑤：用户自建多级业务目录（含早期 mtime 与 README.md）及系统隐藏目录 资料库引用/
+    biz_sub = ws_root / "迎峰度冬专项" / "一处室台账"
+    biz_sub.mkdir(parents=True)
+    biz_readme = ws_root / "迎峰度冬专项" / "README.md"
+    biz_readme.write_text("# 迎峰度冬专项说明\n用户自建目录说明文档。", encoding="utf-8")
+    biz_csv = biz_sub / "变电站巡检表.csv"
+    biz_csv.write_text("站点,状态\n城北变,正常\n", encoding="utf-8")
+    os.utime(biz_readme, (now_sec - 86400, now_sec - 86400))
+    os.utime(biz_csv, (now_sec - 86400, now_sec - 86400))
 
-    (ws_root / "README.md").write_text("# 工作空间总表", encoding="utf-8")
-    (ws_root / "AGENTS.md").write_text("# 个人空间协作约定", encoding="utf-8")
-    (ws_root / "知识收件箱" / "README.md").write_text("# 知识收件箱说明", encoding="utf-8")
-    (ws_root / "示例项目" / "README.md").write_text("# 示例项目", encoding="utf-8")
-    (ws_root / "示例项目" / "demo.txt").write_text("示例样板", encoding="utf-8")
-    (ws_root / "2026-11" / "示例项目" / "README.md").write_text("# 示例项目", encoding="utf-8")
+    cite_dir = ws_root / "资料库引用"
+    cite_dir.mkdir(parents=True)
+    (cite_dir / "引用原件工作副本.md").write_text("引用副本不进资料库树", encoding="utf-8")
 
-    # 真实业务项目 README.md 与交付文件必须被正常归集
-    (ws_root / "2026-11" / "迎峰度冬保电专项" / "README.md").write_text(
-        "# 迎峰度冬保电专项说明\n\n真实项目概览与交付清单。",
-        encoding="utf-8",
-    )
-    (ws_root / "2026-11" / "迎峰度冬保电专项" / "负荷预测图.jpeg").write_bytes(b"\xff\xd8\xff\xd9")
-    (ws_root / "知识收件箱" / "待整理访谈记录.txt").write_text("访谈纪要正文", encoding="utf-8")
+    # 越界软链接（验证 resolveSafeWorkspacePath 严格阻断逃逸）
+    outside_secret = tmp_path / "outside_secret.txt"
+    outside_secret.write_text("top-secret", encoding="utf-8")
+    (ws_root / "迎峰度冬专项" / "evil_symlink").symlink_to(outside_secret)
 
-    host_js_url = (REPO_ROOT / "deploy/instance/plugins/dsh-web-library/host.js").as_uri()
-    state_file = dsh_home / ".library-artifact-sync.json"
-    script = f"""
-import {{ createArtifactScanner }} from {json.dumps(host_js_url)};
+    host_js_path = REPO_ROOT / "deploy/instance/plugins/dsh-web-library/host.js"
+    probe = f"""
+import {{ pathToFileURL }} from 'node:url';
 
-const calls = [];
-const scanner = createArtifactScanner({{
-  platformUrl: 'http://platform:8000',
-  token: 'unit-test-inst-token',
+const syncCalls = [];
+globalThis.fetch = async (url, init) => {{
+  const u = String(url);
+  if (u.endsWith('/api/library/personal/sync')) {{
+    const body = JSON.parse(init.body);
+    syncCalls.push({{ url: u, items: body.items, prune_missing: body.prune_missing }});
+    return new Response(JSON.stringify({{ ok: true, synced: body.items.length, pruned: 0 }}), {{
+      status: 200,
+      headers: {{ 'content-type': 'application/json' }},
+    }});
+  }}
+  if (u.includes('/api/library/personal/search')) {{
+    return new Response(JSON.stringify({{ items: [] }}), {{
+      status: 200,
+      headers: {{ 'content-type': 'application/json' }},
+    }});
+  }}
+  return new Response('not found', {{ status: 404 }});
+}};
+
+const mod = await import(pathToFileURL({json.dumps(str(host_js_path))}).href);
+
+const turns = [
+  {{
+    sessionId: 'sess-doc-writer',
+    presetId: 'doc-writer',
+    folderName: '公文拟稿专员',
+    startedAt: {now_ms} - 60_000,
+    endedAt: {now_ms} - 20_000,
+    running: false,
+  }},
+  {{
+    sessionId: 'sess-general',
+    presetId: 'standard',
+    folderName: '通用助手',
+    startedAt: {now_ms} - 180_000,
+    endedAt: {now_ms} - 120_000,
+    running: false,
+  }},
+];
+
+const tidy1 = mod.runWorkspaceTidy({{
   wsRoot: {json.dumps(str(ws_root))},
   userHome: {json.dumps(str(user_home))},
   attachmentsDir: {json.dumps(str(att_root))},
-  stateFile: {json.dumps(str(state_file))},
-  fetchImpl: async (url, init) => {{
-    const body = JSON.parse(init.body);
-    calls.push({{
-      url,
-      artifact_path: body.artifact_path,
-      title: body.title,
-      source: body.source,
-    }});
-    return new Response(JSON.stringify({{ ok: true }}), {{ status: 200 }});
-  }},
+  attachmentStateFile: {json.dumps(str(dsh_home / '.library-attachment-sync.json'))},
+  turnsOverride: turns,
+  nowMs: {now_ms},
+}});
+const tidy2 = mod.runWorkspaceTidy({{
+  wsRoot: {json.dumps(str(ws_root))},
+  userHome: {json.dumps(str(user_home))},
+  attachmentsDir: {json.dumps(str(att_root))},
+  attachmentStateFile: {json.dumps(str(dsh_home / '.library-attachment-sync.json'))},
+  turnsOverride: turns,
+  nowMs: {now_ms} + 1000,
 }});
 
-const first = await scanner();
-const countAfterFirst = calls.length;
-const second = await scanner();
-console.log(JSON.stringify({{ first, second, countAfterFirst, totalCalls: calls.length, calls }}));
+// 注册路由验证根级新建/上传默认落「个人上传与笔记/」、子目录移动/防自嵌套、下载安全头与软链接逃逸拦截
+const routes = new Map();
+const ctx = {{
+  effect: (fn) => {{ fn(); }},
+  connection: {{
+    fetch: {{
+      register: (spec) => {{ routes.set(spec.path, spec.fetch); return () => {{}}; }},
+    }},
+  }},
+}};
+await mod.apply(ctx);
+
+const rootCreateRes = await (await routes.get('/api/dsh-web-library/create-doc')(
+  new Request('http://127.0.0.1/api/dsh-web-library/create-doc', {{
+    method: 'POST',
+    headers: {{ 'content-type': 'application/json' }},
+    body: JSON.stringify({{ parentPath: '', title: '根级随手记', ext: '.md', content: '# 个人随手笔记\\n关键结论备忘' }}),
+  }})
+)).json();
+
+const rootUploadRes = await (await routes.get('/api/dsh-web-library/upload')(
+  new Request('http://127.0.0.1/api/dsh-web-library/upload?parentPath=&filename=' + encodeURIComponent('架构草图.svg'), {{
+    method: 'POST',
+    headers: {{ 'content-type': 'image/svg+xml' }},
+    body: '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
+  }})
+)).json();
+
+const svgDownload = await routes.get('/api/dsh-web-library/download')(
+  new Request('http://127.0.0.1/api/dsh-web-library/download?inline=1&path=' + encodeURIComponent('个人上传与笔记/架构草图.svg'))
+);
+
+const selfNestMove = await routes.get('/api/dsh-web-library/move')(
+  new Request('http://127.0.0.1/api/dsh-web-library/move', {{
+    method: 'POST',
+    headers: {{ 'content-type': 'application/json' }},
+    body: JSON.stringify({{ fromPath: '迎峰度冬专项', toDir: '迎峰度冬专项/一处室台账' }}),
+  }})
+);
+
+const symlinkAttempt = await routes.get('/api/dsh-web-library/read')(
+  new Request('http://127.0.0.1/api/dsh-web-library/read?path=' + encodeURIComponent('迎峰度冬专项/evil_symlink'))
+);
+const traversalAttempt = await routes.get('/api/dsh-web-library/read')(
+  new Request('http://127.0.0.1/api/dsh-web-library/read?path=' + encodeURIComponent('../package.json'))
+);
+const hiddenAttempt = await routes.get('/api/dsh-web-library/read')(
+  new Request('http://127.0.0.1/api/dsh-web-library/read?path=' + encodeURIComponent('资料库引用/引用原件工作副本.md'))
+);
+
+const syncer = mod.createPersonalIndexSyncer({{
+  platformUrl: 'http://platform:8000',
+  token: 'inst-alice-token',
+  wsRoot: {json.dumps(str(ws_root))},
+  cacheFile: {json.dumps(str(dsh_home / '.library-personal-index-cache.json'))},
+  fetchImpl: globalThis.fetch,
+}});
+const sync1 = await syncer();
+const sync2 = await syncer();
+const localHits = await mod.searchPersonalWorkspace({{
+  query: '城北变',
+  wsRoot: {json.dumps(str(ws_root))},
+  platformUrl: 'http://platform:8000',
+  token: 'inst-alice-token',
+  cacheFile: {json.dumps(str(dsh_home / '.library-personal-index-cache.json'))},
+  fetchImpl: globalThis.fetch,
+}});
+
+console.log(JSON.stringify({{
+  tidy1,
+  tidy2,
+  rootCreateFile: rootCreateRes.file,
+  rootUploadFile: rootUploadRes.file,
+  svgHeaders: {{
+    contentType: svgDownload.headers.get('content-type'),
+    disposition: svgDownload.headers.get('content-disposition'),
+    nosniff: svgDownload.headers.get('x-content-type-options'),
+  }},
+  selfNestStatus: selfNestMove.status,
+  symlinkStatus: symlinkAttempt.status,
+  traversalStatus: traversalAttempt.status,
+  hiddenStatus: hiddenAttempt.status,
+  sync1,
+  sync2,
+  syncCallsCount: syncCalls.length,
+  syncedRelPaths: syncCalls[0]?.items.map((x) => x.rel_path) || [],
+  pruneFlag: syncCalls[0]?.prune_missing,
+  localHits,
+}}));
 """
+    env = os.environ.copy()
+    env.update(
+        {
+            "DSH_HOME": str(dsh_home),
+            "DSH_WORKSPACE_ROOT": str(ws_root),
+            "DSH_USER_HOME": str(user_home),
+            "DSH_ATTACHMENTS_DIR": str(att_root),
+            "DSH_PLATFORM_URL": "http://platform:8000",
+            "JUPYTERHUB_API_TOKEN": "inst-alice-token",
+        }
+    )
     proc = subprocess.run(
-        ["node", "--input-type=module", "-e", script],
+        ["node", "--input-type=module", "-e", probe],
+        env=env,
         capture_output=True,
         text=True,
         check=True,
     )
-    result = json.loads(proc.stdout.strip().splitlines()[-1])
-    assert result["first"]["synced"] == result["countAfterFirst"]
-    assert result["second"]["synced"] == 0
-    assert result["totalCalls"] == result["countAfterFirst"]
+    out = json.loads(proc.stdout.strip().splitlines()[-1])
 
-    by_path = {c["artifact_path"]: c for c in result["calls"]}
-    # 对话框附件归集为 chat_upload，跳过 .meta.json
-    assert by_path[".chat_attachments/a1b2c3d4e5/客户需求原始清单.txt"] == {
-        "url": "http://platform:8000/api/instance/library/sync-artifact",
-        "artifact_path": ".chat_attachments/a1b2c3d4e5/客户需求原始清单.txt",
-        "title": "客户需求原始清单.txt",
-        "source": "chat_upload",
+    # 1. 验证五源归整与幂等二次运行
+    assert out["tidy1"]["syncedAttachments"] == 2
+    assert out["tidy1"]["cleanedTempCount"] == 4
+    assert out["tidy1"]["movedCount"] == 5
+    assert out["tidy2"]["syncedAttachments"] == 0
+    assert out["tidy2"]["movedCount"] == 0
+
+    assert (ws_root / "公文拟稿专员" / "冬季用电安全检查通知.md").is_file()
+    assert (ws_root / "公文拟稿专员" / "重点项目汇报提纲.md").is_file()
+    assert (ws_root / "通用助手" / "日常沟通要点整理.txt").is_file()
+    assert (ws_root / "个人上传与笔记" / "客户需求原始清单.txt").is_file()
+    assert (ws_root / "个人上传与笔记" / "项目预算参考表.csv").is_file()
+    assert (ws_root / "待整理" / "外部脚本导出指标.csv").is_file()
+    assert (ws_root / "待整理" / "legacy_chart.png").is_file()
+
+    # 用户自建多级目录与家目录系统文件 100% 原位保留，临时锁文件彻底清除，无 YYYY-MM 目录
+    assert (ws_root / "迎峰度冬专项" / "README.md").is_file()
+    assert (ws_root / "迎峰度冬专项" / "一处室台账" / "变电站巡检表.csv").is_file()
+    assert (user_home / "package.json").is_file()
+    assert (user_home / "other_cache" / "keep_nested.png").is_file()
+    assert not (ws_root / "~$正在编辑锁文件.docx").exists()
+    assert not (ws_root / "崩溃残留.tmp").exists()
+    assert not (ws_root / "debug_trace.log").exists()
+    assert not any(p.name.startswith("2026-") for p in ws_root.iterdir())
+
+    # 2. 根级新建/上传自动归入「个人上传与笔记/」，SVG 下载强制 attachment + application/octet-stream + nosniff 防 XSS
+    assert out["rootCreateFile"]["relPath"] == "个人上传与笔记/根级随手记.md"
+    assert out["rootUploadFile"]["relPath"] == "个人上传与笔记/架构草图.svg"
+    assert out["svgHeaders"]["contentType"] == "application/octet-stream"
+    assert out["svgHeaders"]["disposition"].startswith("attachment;")
+    assert out["svgHeaders"]["nosniff"] == "nosniff"
+
+    # 3. 防文件夹自嵌套（400）与软链接/路径穿越/受保护目录拦截（403）
+    assert out["selfNestStatus"] == 400
+    assert out["symlinkStatus"] == 403
+    assert out["traversalStatus"] == 403
+    assert out["hiddenStatus"] == 403
+
+    # 4. 增量检索同步与本地即时全文匹配（严格排除 资料库引用/ 与 AGENTS.md/.meta.json）
+    assert out["sync1"]["ok"] is True and out["sync1"]["synced"] == len(out["syncedRelPaths"])
+    assert out["sync2"] == {"ok": True, "synced": 0, "unchanged": True}
+    assert out["syncCallsCount"] == 1
+    assert out["pruneFlag"] is True
+
+    synced_set = set(out["syncedRelPaths"])
+    assert {
+        "公文拟稿专员/冬季用电安全检查通知.md",
+        "公文拟稿专员/重点项目汇报提纲.md",
+        "通用助手/日常沟通要点整理.txt",
+        "个人上传与笔记/客户需求原始清单.txt",
+        "个人上传与笔记/项目预算参考表.csv",
+        "个人上传与笔记/根级随手记.md",
+        "个人上传与笔记/架构草图.svg",
+        "待整理/外部脚本导出指标.csv",
+        "待整理/legacy_chart.png",
+        "迎峰度冬专项/README.md",
+        "迎峰度冬专项/一处室台账/变电站巡检表.csv",
+    }.issubset(synced_set)
+    assert not any(
+        "资料库引用" in p or "AGENTS.md" in p or ".meta.json" in p or "/home/dsh" in p
+        for p in synced_set
+    )
+    assert any(
+        h["rel_path"] == "迎峰度冬专项/一处室台账/变电站巡检表.csv" for h in out["localHits"]
+    )
+
+
+def test_library_frontend_pure_personal_tree_and_workbench_contracts():
+    """验证资料库前端已彻底清理共享空间/OnlyOffice 组件，收敛为纯个人多级文件夹树 + 工作台编辑器联动且零路径泄露。"""
+    lib_dir = REPO_ROOT / "deploy/instance/plugins/dsh-web-library"
+    for removed_rel in (
+        "src/doc/OnlyOfficeEditor.jsx",
+        "src/nav/SpaceNav.jsx",
+        "src/space/SpaceMembersDrawer.jsx",
+        "src/doc/CommentsDrawer.jsx",
+    ):
+        assert not (lib_dir / removed_rel).exists(), f"obsolete file still exists: {removed_rel}"
+
+    tree_nav_src = (lib_dir / "src/nav/FolderTreeNav.jsx").read_text("utf-8")
+    lib_page_src = (lib_dir / "src/LibraryPage.jsx").read_text("utf-8")
+    doc_table_src = (lib_dir / "src/list/DocTable.jsx").read_text("utf-8")
+    styles_src = (lib_dir / "src/libraryStyles.js").read_text("utf-8")
+    compiled_bundle = (lib_dir / "lib/client.js").read_text("utf-8")
+
+    assert "个人资料库" in tree_nav_src
+    assert "全部资料" in tree_nav_src
+    assert "个人上传与笔记" in tree_nav_src
+    assert "新建文件夹" in lib_page_src
+    assert "新建文档" in lib_page_src
+    assert "上传文件" in lib_page_src
+    assert "一键整理" in lib_page_src
+    assert "工作台编辑" in doc_table_src
+    assert "dsh-resource://file/session/" in styles_src
+
+    for expected_ui_token in ("个人资料库", "全部资料", "个人上传与笔记", "新建文件夹", "一键整理", "工作台编辑"):
+        assert expected_ui_token in compiled_bundle
+    for forbidden_token in ("/home/dsh", "OnlyOffice", "onlyoffice", "共享知识库", "+ 新建 / 上传至本库"):
+        assert forbidden_token not in compiled_bundle
+
+
+def test_library_json_upload_xlsx_formula_eval_and_open_univer_companion(tmp_path):
+    """验证上传 .json 文件 200 成功、内联 .xlsx 公式自动求值展示以及 open-univer 伴生 .univer 转换与回写闭环。"""
+    import openpyxl
+
+    ws_root = tmp_path / "工作空间"
+    dsh_home = tmp_path / ".dsh"
+    ws_root.mkdir(parents=True)
+    dsh_home.mkdir(parents=True)
+
+    xlsx_dir = ws_root / "数据分析与图表专家"
+    xlsx_dir.mkdir(parents=True)
+    xlsx_path = xlsx_dir / "迎峰度冬负荷汇总.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "负荷统计"
+    ws.append(["变电站", "峰值负荷MW"])
+    ws.append(["城南站", 120])
+    ws.append(["城北站", 180])
+    ws.append(["江北站", 300])
+    ws.append(["合计", "=SUM(B2:B4)"])
+    ws.append(["均值", "=AVERAGE(B2:B4)"])
+    ws.append(["站数", "=COUNT(B2:B4)"])
+    ws.append(["峰值", "=MAX(B2:B4)"])
+    ws.append(["谷值", "=MIN(B2:B4)"])
+    ws.append(["加权", "=B2+B3*2"])
+    ws.append(["复杂公式", "=XLOOKUP(A2,D:D,E:E)"])
+    wb.save(str(xlsx_path))
+
+    host_url = (REPO_ROOT / "deploy/instance/plugins/dsh-web-library/host.js").as_uri()
+    probe = f"""
+import fs from 'node:fs';
+import path from 'node:path';
+const mod = await import({json.dumps(host_url)});
+const routes = new Map();
+const univerCalls = [];
+
+const fakeUniver = {{
+  async newFile({{ file }}) {{
+    univerCalls.push(['newFile', path.basename(file)]);
+    fs.mkdirSync(path.dirname(file), {{ recursive: true }});
+    fs.writeFileSync(file, 'UNIVER_V1');
+    return {{ ok: true }};
+  }},
+  async worktree({{ action, worktreeId }}) {{
+    univerCalls.push(['worktree', action, worktreeId || 'wt-1']);
+    return {{ ok: true, result: {{ action, worktreeId: worktreeId || 'wt-1' }} }};
+  }},
+  async importUnitContent({{ source, name }}) {{
+    univerCalls.push(['import', path.basename(source), name]);
+    return {{ ok: true, result: {{ unitId: 'unit-sheet-1' }} }};
+  }},
+  async exportUnitContent({{ file, output, unitId }}) {{
+    univerCalls.push(['export', path.basename(file), path.basename(output), unitId]);
+    return {{ ok: true }};
+  }},
+}};
+
+await mod.apply({{
+  univer: fakeUniver,
+  connection: {{
+    fetch: {{
+      register: (cfg) => {{
+        routes.set(`${{cfg.methods.join(',')}} ${{cfg.path}}`, cfg.fetch);
+        return () => {{}};
+      }},
+    }},
+  }},
+  effect: (fn) => fn(),
+}});
+
+// 1. 上传 .json（浏览器 File.type = application/json，文件名在 query）
+const jsonUploadResp = await routes.get('POST /api/dsh-web-library/upload')(
+  new Request('http://127.0.0.1/api/dsh-web-library/upload?parentPath=&filename=model_cfg.json', {{
+    method: 'POST',
+    headers: {{ 'content-type': 'application/json' }},
+    body: JSON.stringify({{ retry: 3, mode: 'strict' }}),
+  }}),
+);
+const jsonUploadBody = await jsonUploadResp.json();
+
+// 2. 读取含公式的 .xlsx 预览
+const xlsxReadResp = await routes.get('GET /api/dsh-web-library/read')(
+  new Request('http://127.0.0.1/api/dsh-web-library/read?path=' + encodeURIComponent('数据分析与图表专家/迎峰度冬负荷汇总.xlsx')),
+);
+const xlsxPreview = await xlsxReadResp.json();
+
+// 3. open-univer 首次转换与二次缓存命中，且 .univer-cache 不污染目录树
+const u1Resp = await routes.get('POST /api/dsh-web-library/open-univer')(
+  new Request('http://127.0.0.1/api/dsh-web-library/open-univer', {{
+    method: 'POST',
+    headers: {{ 'content-type': 'application/json' }},
+    body: JSON.stringify({{ path: '数据分析与图表专家/迎峰度冬负荷汇总.xlsx' }}),
+  }}),
+);
+const u1 = await u1Resp.json();
+
+const u2Resp = await routes.get('POST /api/dsh-web-library/open-univer')(
+  new Request('http://127.0.0.1/api/dsh-web-library/open-univer', {{
+    method: 'POST',
+    headers: {{ 'content-type': 'application/json' }},
+    body: JSON.stringify({{ path: '数据分析与图表专家/迎峰度冬负荷汇总.xlsx' }}),
+  }}),
+);
+const u2 = await u2Resp.json();
+
+const tree = mod.buildWorkspaceTree({json.dumps(str(ws_root))});
+
+// 模拟用户在 Univer 中编辑保存（伴生 .univer mtime 增加），随后读取原文件自动触发 exportUnitContent 回写
+const futureSec = (Date.now() + 5000) / 1000;
+fs.utimesSync(u1.containerPath, futureSec, futureSec);
+await routes.get('GET /api/dsh-web-library/read')(
+  new Request('http://127.0.0.1/api/dsh-web-library/read?path=' + encodeURIComponent('数据分析与图表专家/迎峰度冬负荷汇总.xlsx')),
+);
+
+console.log(JSON.stringify({{
+  jsonUploadStatus: jsonUploadResp.status,
+  jsonUploadBody,
+  xlsxRows: xlsxPreview.sheets?.[0]?.rows || [],
+  u1,
+  u2,
+  univerCalls,
+  folderNames: tree.folders.map((f) => f.relPath),
+}}));
+"""
+    env = os.environ.copy()
+    env.update(
+        {
+            "DSH_HOME": str(dsh_home),
+            "DSH_WORKSPACE_ROOT": str(ws_root),
+            "DSH_USER_HOME": str(tmp_path),
+            "DSH_PLATFORM_URL": "http://platform:8000",
+            "JUPYTERHUB_API_TOKEN": "inst-tok",
+        }
+    )
+    proc = subprocess.run(
+        ["node", "--input-type=module", "-e", probe],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    out = json.loads(proc.stdout.strip().splitlines()[-1])
+
+    assert out["jsonUploadStatus"] == 200
+    assert out["jsonUploadBody"]["file"]["relPath"] == "个人上传与笔记/model_cfg.json"
+    assert json.loads((ws_root / "个人上传与笔记" / "model_cfg.json").read_text("utf-8")) == {
+        "retry": 3,
+        "mode": "strict",
     }
-    assert by_path[".chat_attachments/b1/b1e69ea3aab30fa6/预算测算附件.xlsx"] == {
-        "url": "http://platform:8000/api/instance/library/sync-artifact",
-        "artifact_path": ".chat_attachments/b1/b1e69ea3aab30fa6/预算测算附件.xlsx",
-        "title": "预算测算附件.xlsx",
-        "source": "chat_upload",
-    }
-    assert not any(".meta.json" in p or "should_skip" in p for p in by_path)
 
-    # /home/dsh 顶层文件归集为 ai_artifact，系统配置与非工作区子目录不混入
-    for top_name in ("baidu-verify.png", "report.docx", "summary.json", "plot_metrics.py", "snapshot.webp", "photo.jpg"):
-        key = f".home_root/{top_name}"
-        assert key in by_path, f"missing top-level artifact {top_name}"
-        assert by_path[key]["source"] == "ai_artifact"
-        assert by_path[key]["title"] == top_name
-    for excluded_name in ("package.json", "package-lock.json", ".bashrc", "AGENTS.md", "nested_not_in_workspace.png"):
-        assert not any(excluded_name in p for p in by_path), f"unexpectedly synced {excluded_name}"
+    row_map = {r[0]: r[1] for r in out["xlsxRows"] if len(r) >= 2}
+    assert row_map["合计"] == "600"
+    assert row_map["均值"] == "200"
+    assert row_map["站数"] == "3"
+    assert row_map["峰值"] == "300"
+    assert row_map["谷值"] == "120"
+    assert row_map["加权"] == "480"
+    assert row_map["复杂公式"] == "=XLOOKUP(A2,D:D,E:E)"
 
-    # 真实项目子目录 README.md 保留，引导 README.md / AGENTS.md / 示例项目 排除
-    assert "2026-11/迎峰度冬保电专项/README.md" in by_path
-    assert by_path["2026-11/迎峰度冬保电专项/README.md"]["source"] == "ai_artifact"
-    assert "2026-11/迎峰度冬保电专项/负荷预测图.jpeg" in by_path
-    assert "知识收件箱/待整理访谈记录.txt" in by_path
+    assert out["u1"]["ok"] is True and out["u1"]["cached"] is False
+    assert out["u1"]["univerRelPath"] == ".univer-cache/数据分析与图表专家/迎峰度冬负荷汇总.xlsx.univer"
+    assert out["u2"]["ok"] is True and out["u2"]["cached"] is True
+    assert all(not f.startswith(".") for f in out["folderNames"])
+    assert ["export", "迎峰度冬负荷汇总.xlsx.univer", "迎峰度冬负荷汇总.xlsx", "unit-sheet-1"] in out["univerCalls"]
 
-    assert "README.md" not in by_path
-    assert "知识收件箱/README.md" not in by_path
-    assert not any("示例项目" in p for p in by_path)
-    assert not any("/home/dsh" in p or str(tmp_path) in p for p in by_path)
-
-
-def test_library_frontend_explicit_target_buttons_and_shared_badge():
-    """验证资料库前端显式目标空间按钮文案、个人空间落点保底与跨空间共享知识库角标契约。"""
-    space_nav_src = (REPO_ROOT / "deploy/instance/plugins/dsh-web-library/src/nav/SpaceNav.jsx").read_text("utf-8")
-    lib_page_src = (REPO_ROOT / "deploy/instance/plugins/dsh-web-library/src/LibraryPage.jsx").read_text("utf-8")
-    doc_table_src = (REPO_ROOT / "deploy/instance/plugins/dsh-web-library/src/list/DocTable.jsx").read_text("utf-8")
-    compiled_bundle = (REPO_ROOT / "deploy/instance/plugins/dsh-web-library/lib/client.js").read_text("utf-8")
-
-    assert "+ 新建 / 上传（我的空间）" in space_nav_src
-    assert "+ 新建 / 上传至本库" in space_nav_src
-    assert "+ 新建 / 上传（我的空间）" in compiled_bundle
-    assert "+ 新建 / 上传至本库" in compiled_bundle
-    assert "上传至本库" in lib_page_src
-
-    # 确保模板中心管理员点击主新建/上传按钮时同样落入个人空间（仅 isWritableTeamSpace 才写入团队库）
-    assert "if (isWritableTeamSpace && activeSpaceObj) return activeSpaceObj.id;" in lib_page_src
-
-    # 确保个人空间下来自共享团队空间的文档渲染所属知识库青衡角标，且不泄露容器底层路径
-    assert "q-lib-space-badge" in doc_table_src
-    assert "q-lib-space-badge" in compiled_bundle
-    assert "/home/dsh" not in compiled_bundle

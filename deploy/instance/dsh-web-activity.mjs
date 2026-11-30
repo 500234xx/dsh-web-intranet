@@ -4,40 +4,12 @@
 // （DSH 的 bash 工具在 agent 任务内执行，长命令天然算忙）。
 // 终端页里手动开的前台进程不算（terminals 服务在隔离子上下文，
 // 插件层不可达）——这个取舍写在 docs/deployment.md。
-import fs from 'node:fs'
+import { readHostHubToken } from './host-token.mjs'
 
 export const name = 'dsh-web-activity'
 export const inject = ['agents']
 
 const REPORT_INTERVAL_MS = 30_000
-const HOST_TOK_SYM = Symbol.for('dsh.hostHubToken')
-
-function readHostHubToken() {
-    if (typeof globalThis[HOST_TOK_SYM] === 'string' && globalThis[HOST_TOK_SYM]) {
-        return globalThis[HOST_TOK_SYM]
-    }
-    let tok = ''
-    const tokFile = process.env.DSH_HOST_HUB_TOKEN_FILE || '/tmp/.dsh-host-hub.tok'
-    try {
-        if (fs.existsSync(tokFile)) {
-            tok = fs.readFileSync(tokFile, 'utf8').trim()
-            try { fs.unlinkSync(tokFile) } catch {}
-        }
-    } catch {}
-    if (!tok && process.env.JUPYTERHUB_API_TOKEN) {
-        tok = String(process.env.JUPYTERHUB_API_TOKEN).trim()
-        delete process.env.JUPYTERHUB_API_TOKEN
-    }
-    if (tok) {
-        Object.defineProperty(globalThis, HOST_TOK_SYM, {
-            value: tok,
-            writable: false,
-            enumerable: false,
-            configurable: false,
-        })
-    }
-    return tok
-}
 
 export function apply(ctx) {
     const url = process.env.JUPYTERHUB_ACTIVITY_URL

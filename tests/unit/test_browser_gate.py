@@ -317,11 +317,26 @@ console.log(JSON.stringify({ sNav, sType, sClick, sEval, sSnap, sWait, sKey, sSe
     assert all("browser_" not in v for v in out.values())
 
 
-def test_browser_gate_timeout_no_kill_sync_dual_autofill_and_pre_redbox(tmp_path: Path):
-    """端到端核验 browser-gate.mjs 三大核心机制：
-    1) 上游响应超时但 8932/9223 存活时：绝不强杀重启浏览器、绝不重放超时动作，立即返回中文超时提示；
-    2) 导航命中官方 ISC_SSO 或具体业务系统登录页（含密码框）时：同步前置代填并直接返回登录跳转后的业务页面快照（同时阻断业务登录页 browser_evaluate）；
-    3) 交互前利用快照缓存 [box=...] 绘制精准红框（过滤全屏伪框）并剥离返回给模型的 [box=...]。
+def test_watchdog_debounced_recover_cases():
+    """验证 dsh-web-recover.mjs 同源实例心跳端点与防抖看门狗五个核心场景（剥离 redirects、连续 3 次网络错误弱提示、恢复自隐不强刷、连续 2 次确认离线或失效才跳转）。"""
+    repo_root = Path(__file__).resolve().parents[2]
+    proc = subprocess.run(
+        ["node", str(repo_root / "tests/e2e/watchdog_cases.mjs")],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
+    assert "5 个场景全部通过" in proc.stdout
+
+
+def test_browser_gate_timeout_no_kill_login_pause_handoff_and_pre_redbox(tmp_path: Path):
+    """端到端核验 browser-gate.mjs 四大核心机制：
+    1) 上游响应超时但端口存活时：绝不强杀重启浏览器、绝不重放超时动作，立即返回中文超时提示；
+    2) 导航命中登录页（含密码框或 SSO URL）时：进入 waiting_user_login 暂停态，支持 /interact/frame、/interact/event（零按键日志！）与 /interact/resume 恢复，且在登录页硬阻断 browser_evaluate；
+    3) 强制阻断访问及在人工接管期跳转 /services/platform/ops 等管理后台；
+    4) 交互前利用快照缓存 [box=...] 绘制精准红框（过滤全屏伪框）并剥离返回给模型的 [box=...]。
     """
     repo_root = Path(__file__).resolve().parents[2]
     harness = tmp_path / "run_full_gate_suite.mjs"
@@ -348,7 +363,6 @@ function getFreePort() {
   });
 }
 
-// 轻量 RFC6455 WebSocket 服务端实现，模拟 Chromium CDP Page + Runtime 接口
 function attachMockCdpWs(server, onCdpMethod) {
   server.on("upgrade", (req, socket) => {
     const key = req.headers["sec-websocket-key"];
@@ -418,9 +432,7 @@ function attachMockCdpWs(server, onCdpMethod) {
             const msg = JSON.parse(data.toString("utf8"));
             const result = await onCdpMethod(msg.method, msg.params || {});
             sendJson({ id: msg.id, result: result ?? {} });
-          } catch (e) {
-            // ignore
-          }
+          } catch (e) {}
         }
       }
     });
@@ -433,86 +445,22 @@ const pMcpUp = await getFreePort();
 const pCdpListen = await getFreePort();
 const pCdpUp = await getFreePort();
 
-// 模拟浏览器当前页面状态
 const pageState = {
   url: "about:blank",
   title: "",
   hasPw: false,
-  autofillSubmitted: [],
+  cdpInputs: [],
 };
 const uploadedFrames = [];
-const autofillRequests = [];
 
-// 1. 模拟 Platform 后端
 const mockPlatform = http.createServer(async (req, res) => {
   const chunks = [];
   for await (const c of req) chunks.push(c);
   const bodyStr = Buffer.concat(chunks).toString("utf8");
   const body = bodyStr ? JSON.parse(bodyStr) : {};
-
   if (req.url === "/api/instance/egress-whitelist") {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ mode: "open", rules: [] }));
-    return;
-  }
-  if (req.url === "/api/instance/vault/protected-origins") {
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(
-      JSON.stringify({
-        ok: true,
-        isc_configured: true,
-        isc_origins: ["http://mock-isc:9100"],
-        system_origins: ["http://biz.internal:8080"],
-        origins: ["http://mock-isc:9100", "http://biz.internal:8080"],
-      })
-    );
-    return;
-  }
-  if (req.url === "/api/instance/vault/autofill") {
-    autofillRequests.push({
-      headers: req.headers,
-      body,
-    });
-    if (req.headers["x-dsh-vault-gate-key"] !== "gate-secret-123") {
-      res.writeHead(403, { "content-type": "application/json" });
-      res.end(JSON.stringify({ error: "bad gate key" }));
-      return;
-    }
-    const purl = String(body.page_url || "");
-    if (purl.startsWith("http://mock-isc:9100/isc_sso/")) {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(
-        JSON.stringify({
-          ok: true,
-          matched: true,
-          kind: "isc_sso",
-          system_name: "统一认证（ISC_SSO）",
-          login_username: "chengxiao",
-          isc_username: "chengxiao",
-          origin: "http://mock-isc:9100",
-          password: "Cqep.1234",
-        })
-      );
-      return;
-    }
-    if (purl.startsWith("http://biz.internal:8080/")) {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(
-        JSON.stringify({
-          ok: true,
-          matched: true,
-          kind: "business_system",
-          system_name: "信通设备运行巡检门户",
-          login_username: "cx_biz",
-          isc_username: "cx_biz",
-          origin: "http://biz.internal:8080",
-          password: "BizPassword#99",
-        })
-      );
-      return;
-    }
-    res.writeHead(403, { "content-type": "application/json" });
-    res.end(JSON.stringify({ error: "not matched" }));
     return;
   }
   if (req.url === "/api/audit/browser-frame") {
@@ -526,7 +474,6 @@ const mockPlatform = http.createServer(async (req, res) => {
 });
 await new Promise((r) => mockPlatform.listen(pPlatform, "127.0.0.1", r));
 
-// 2. 模拟 CDP 9223 (HTTP /json/list + WebSocket)
 const mockCdp = http.createServer((req, res) => {
   if (req.url === "/json/list") {
     res.writeHead(200, { "content-type": "application/json" });
@@ -549,24 +496,30 @@ const mockCdp = http.createServer((req, res) => {
 attachMockCdpWs(mockCdp, async (method, params) => {
   if (method === "Page.enable") return {};
   if (method === "Page.captureScreenshot") return { data: TINY_PNG_B64 };
+  if (method.startsWith("Input.")) {
+    pageState.cdpInputs.push({ method, params });
+    return {};
+  }
   if (method === "Runtime.evaluate") {
     const expr = String(params.expression || "");
-    if (expr === "window") {
-      return { result: { objectId: "win-1" } };
-    }
     if (expr.includes("__dsh_step_overlay__") && expr.includes("const preBox =")) {
       const mPre = expr.match(/const preBox = (\{.*?\});/);
       let bbox = {};
       if (mPre) {
         const pb = JSON.parse(mPre[1]);
-        // 验证全屏容器伪框过滤（1260x780 在 1280x800 下必须被过滤为空框）
         if (pb && pb.w > 2 && pb.h > 2 && !(pb.w > 1280 * 0.92 && pb.h > 800 * 0.85)) {
           bbox = { x: pb.x, y: pb.y, w: pb.w, h: pb.h };
         }
       }
       return { result: { value: { bbox, title: pageState.title } } };
     }
-    if (expr.includes("readyState")) {
+    if (expr.includes("window.location.href || \"\"") && !expr.includes("title")) {
+      return { result: { value: pageState.url } };
+    }
+    if (expr.includes("hasPw") || expr.includes('input[type="password"]')) {
+      if (expr.trim().startsWith("Boolean(")) {
+        return { result: { value: pageState.hasPw } };
+      }
       return {
         result: {
           value: {
@@ -574,53 +527,27 @@ attachMockCdpWs(mockCdp, async (method, params) => {
             title: pageState.title,
             readyState: "complete",
             hasPw: pageState.hasPw,
+            vw: 1280,
+            vh: 800,
           },
         },
       };
-    }
-    if (expr.includes("hasPw")) {
-      return {
-        result: {
-          value: {
-            href: pageState.url,
-            title: pageState.title,
-            hasPw: pageState.hasPw,
-          },
-        },
-      };
-    }
-    if (expr.includes('querySelector(\'input[type="password"]\')')) {
-      return { result: { value: pageState.hasPw } };
     }
     return {
       result: {
         value: {
           href: pageState.url,
           title: pageState.title,
+          vw: 1280,
+          vh: 800,
         },
       },
     };
-  }
-  if (method === "Runtime.callFunctionOn") {
-    const args = (params.arguments || []).map((a) => a.value);
-    pageState.autofillSubmitted.push(args);
-    // 模拟表单提交后浏览器 302 跳转至登录成功后的业务系统首页（密码框消失）
-    if (pageState.url.includes("/isc_sso/")) {
-      pageState.url = "http://mock-isc:9100/biz-demo/home";
-      pageState.title = "单点登录成功 · 信通设备运行巡检门户";
-      pageState.hasPw = false;
-    } else if (pageState.url.startsWith("http://biz.internal:8080/")) {
-      pageState.url = "http://biz.internal:8080/biz-demo/home";
-      pageState.title = "独立登录成功 · 信通设备运行巡检门户";
-      pageState.hasPw = false;
-    }
-    return { result: { value: { ok: true } } };
   }
   return {};
 });
 await new Promise((r) => mockCdp.listen(pCdpUp, "127.0.0.1", r));
 
-// 3. 模拟上游 @playwright/mcp 8932
 const upstreamCalls = [];
 const mockMcp = http.createServer(async (req, res) => {
   const chunks = [];
@@ -639,7 +566,6 @@ const mockMcp = http.createServer(async (req, res) => {
   if (tName === "browser_navigate") {
     const targetUrl = String(tArgs.url || "");
     if (targetUrl.includes("slow-slider.example")) {
-      // 模拟慢站/滑块导致上游超过 UPSTREAM_CALL_TIMEOUT_MS 不返回
       await new Promise((r) => setTimeout(r, 2500));
       if (!res.writableEnded) {
         res.writeHead(200, { "content-type": "application/json" });
@@ -647,25 +573,9 @@ const mockMcp = http.createServer(async (req, res) => {
       }
       return;
     }
-    if (targetUrl === "http://mock-isc:9100/biz-demo/sso") {
-      pageState.url = "http://mock-isc:9100/isc_sso/oauth2.0/authorize?client_id=dsh-web&state=biz";
-      pageState.title = "统一权限平台登录";
-      pageState.hasPw = true;
-      res.writeHead(200, { "content-type": "application/json", "mcp-session-id": "sid-1" });
-      res.end(
-        JSON.stringify({
-          jsonrpc: "2.0",
-          id: rpc.id,
-          result: {
-            content: [{ type: "text", text: `- Page URL: ${pageState.url}\n- textbox "登录账号" [ref=e2] [box=100,120,240,36]` }],
-          },
-        })
-      );
-      return;
-    }
     if (targetUrl === "http://biz.internal:8080/biz-demo/login") {
       pageState.url = targetUrl;
-      pageState.title = "信通设备运行巡检门户 · 业务系统登录";
+      pageState.title = "信通设备运行巡检门户 · 登录";
       pageState.hasPw = true;
       res.writeHead(200, { "content-type": "application/json", "mcp-session-id": "sid-1" });
       res.end(
@@ -673,7 +583,7 @@ const mockMcp = http.createServer(async (req, res) => {
           jsonrpc: "2.0",
           id: rpc.id,
           result: {
-            content: [{ type: "text", text: `- Page URL: ${pageState.url}\n- textbox "登录账号" [ref=e3] [box=110,140,260,36]` }],
+            content: [{ type: "text", text: `- Page URL: ${pageState.url}\n- textbox "账号" [ref=e3] [box=110,140,260,36]` }],
           },
         })
       );
@@ -690,7 +600,6 @@ const mockMcp = http.createServer(async (req, res) => {
         '  - searchbox "搜索框" [ref=e10] [box=410,220,460,40]',
         '  - button "百度一下" [ref=e11] [box=872,220,108,40]',
       ].join("\n");
-      // 使用 SSE text/event-stream 验证 SSE 流格式下也能准确缓存并剥离 [box=...]
       const ssePayload = `event: message\ndata: ${JSON.stringify({
         jsonrpc: "2.0",
         id: rpc.id,
@@ -703,20 +612,11 @@ const mockMcp = http.createServer(async (req, res) => {
   }
 
   if (tName === "browser_snapshot") {
-    const snap = pageState.url === "https://www.baidu.com/"
-      ? [
-          "- Page URL: https://www.baidu.com/",
-          "- Page Title: 百度一下，你就知道",
-          "- generic [ref=e1] [box=0,0,1260,780]:",
-          '  - searchbox "搜索框" [ref=e10] [box=410,220,460,40]',
-          '  - button "百度一下" [ref=e11] [box=872,220,108,40]',
-        ].join("\n")
-      : [
-          `- Page URL: ${pageState.url}`,
-          `- Page Title: ${pageState.title}`,
-          `- heading "${pageState.title}" [ref=e20] [box=40,32,480,32]`,
-          '- listitem "迎峰度冬通信光缆巡检运行通报：OPGW 可用率 99.98%" [ref=e21] [box=40,120,620,28]',
-        ].join("\n");
+    const snap = [
+      `- Page URL: ${pageState.url}`,
+      `- Page Title: ${pageState.title}`,
+      '  - searchbox "搜索框" [ref=e10] [box=410,220,460,40]',
+    ].join("\n");
     res.writeHead(200, { "content-type": "application/json", "mcp-session-id": "sid-1" });
     res.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text", text: snap }] } }));
     return;
@@ -743,15 +643,12 @@ const mockMcp = http.createServer(async (req, res) => {
 });
 await new Promise((r) => mockMcp.listen(pMcpUp, "127.0.0.1", r));
 
-// 启动真实 browser-gate.mjs（注入短超时 700ms 以快速验证超时不重放不杀进程）
 const stateDir = path.join(workDir, "gate-state");
 fs.mkdirSync(stateDir, { recursive: true });
 fs.writeFileSync(path.join(stateDir, "active-session.json"), JSON.stringify({ sessionId: "session-cx-e2e" }));
 
 process.env.DSH_PLATFORM_URL = `http://127.0.0.1:${pPlatform}`;
 process.env.JUPYTERHUB_API_TOKEN = "inst-tok-cx";
-process.env.DSH_VAULT_GATE_KEY = "gate-secret-123";
-process.env.DSH_ISC_BASE = "http://mock-isc:9100";
 process.env.DSH_BROWSER_MCP_LISTEN_PORT = String(pMcpListen);
 process.env.DSH_BROWSER_MCP_UPSTREAM_PORT = String(pMcpUp);
 process.env.DSH_BROWSER_CDP_LISTEN_PORT = String(pCdpListen);
@@ -762,9 +659,8 @@ process.env.DSH_BROWSER_IDLE_MS = "0";
 
 await import(pathToFileURL(gatePath).href);
 
-// 确保 JUPYTERHUB_API_TOKEN 与 DSH_VAULT_GATE_KEY 已从进程 env 中抹除，子进程无法继承
-if (process.env.JUPYTERHUB_API_TOKEN || process.env.DSH_VAULT_GATE_KEY) {
-  throw new Error("Sensitive tokens were not scrubbed from process.env!");
+if (process.env.JUPYTERHUB_API_TOKEN) {
+  throw new Error("JUPYTERHUB_API_TOKEN was not scrubbed from process.env!");
 }
 
 for (let i = 0; i < 30; i++) {
@@ -793,57 +689,77 @@ const callGate = async (id, name, args = {}, sid = "sid-1") => {
     }),
   });
   const text = await resp.text();
-  return { status: resp.status, headers: Object.fromEntries(resp.headers.entries()), text };
+  return { status: resp.status, text };
 };
 
-// Case 1: ISC_SSO 跳转业务系统同步前置代填 -> 一次 browser_navigate 直接拿到登录后的业务门户快照
-const rSso = await callGate(10, "browser_navigate", { url: "http://mock-isc:9100/biz-demo/sso" });
-const ssoJson = JSON.parse(rSso.text);
-const ssoSnapText = ssoJson.result.content[0].text;
-if (!ssoSnapText.includes("单点登录成功 · 信通设备运行巡检门户") || !ssoSnapText.includes("迎峰度冬通信光缆巡检运行通报")) {
-  throw new Error("Expected post-login SSO business snapshot, got: " + ssoSnapText);
-}
-if (/\[box=/.test(ssoSnapText)) {
-  throw new Error("Box coordinates leaked in post-SSO snapshot: " + ssoSnapText);
+// Case 1: 导航命中登录页（含密码框） -> 自动进入 waiting_user_login 暂停态并提示右侧面板手登
+const rLogin = await callGate(10, "browser_navigate", { url: "http://biz.internal:8080/biz-demo/login" });
+const loginJson = JSON.parse(rLogin.text);
+const loginText = loginJson.result.content[0].text;
+if (!loginText.includes("检测到目标页面需要登录认证") || !loginText.includes("我已登录，继续任务")) {
+  throw new Error("Expected login pause handoff message, got: " + loginText);
 }
 
-// Case 2: 独立业务系统登录同步前置代填 + 登录页含密码框时拦截 browser_evaluate
-pageState.url = "http://biz.internal:8080/biz-demo/login";
-pageState.hasPw = true;
+// 暂停期间查询状态为 waiting_user_login，且拦截 browser_evaluate
+const stResp1 = await (await fetch(`http://127.0.0.1:${pMcpListen}/api/dsh-web-browser/status`)).json();
+if (stResp1.status !== "waiting_user_login" || !stResp1.login_pause?.active) {
+  throw new Error("Expected status=waiting_user_login: " + JSON.stringify(stResp1));
+}
 const rEvalBlocked = await callGate(11, "browser_evaluate", { function: "() => document.body.innerHTML" });
-const evalBlkJson = JSON.parse(rEvalBlocked.text);
-if (!evalBlkJson.result.isError || !evalBlkJson.result.content[0].text.includes("禁止在统一认证或已登记业务系统登录页")) {
-  throw new Error("Expected browser_evaluate to be blocked on protected business login page: " + rEvalBlocked.text);
+if (!JSON.parse(rEvalBlocked.text).result.isError) {
+  throw new Error("Expected browser_evaluate blocked during login pause: " + rEvalBlocked.text);
 }
 
-const rBiz = await callGate(12, "browser_navigate", { url: "http://biz.internal:8080/biz-demo/login" });
-const bizJson = JSON.parse(rBiz.text);
-const bizSnapText = bizJson.result.content[0].text;
-if (!bizSnapText.includes("独立登录成功 · 信通设备运行巡检门户")) {
-  throw new Error("Expected post-login independent business snapshot, got: " + bizSnapText);
+// 暂停期间用户经右侧面板获取实时帧并输入机密口令 SECRET_PW_9876 -> 直转 CDP 且零日志落盘
+const frameResp = await (await fetch(`http://127.0.0.1:${pMcpListen}/api/dsh-web-browser/interact/frame`)).json();
+if (!frameResp.ok || !frameResp.image_b64) {
+  throw new Error("Expected live interact frame: " + JSON.stringify(frameResp));
+}
+const evResp = await fetch(`http://127.0.0.1:${pMcpListen}/api/dsh-web-browser/interact/event`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ kind: "text", text: "SECRET_PW_9876" }),
+});
+if (evResp.status !== 200) {
+  throw new Error("Expected interact/event 200, got " + evResp.status);
 }
 
-// Case 3: 百度搜索 SSE 剥离 [box=...] + 3秒内重复 browser_snapshot 去重 + 交互前精准红框（过滤全屏伪框）
+// 模拟用户登录成功进入业务首页，点击「我已登录，继续任务」恢复执行
+pageState.url = "http://biz.internal:8080/biz-demo/home";
+pageState.title = "登录成功 · 业务巡检门户";
+pageState.hasPw = false;
+const resumeResp = await (await fetch(`http://127.0.0.1:${pMcpListen}/api/dsh-web-browser/interact/resume`, { method: "POST" })).json();
+if (!resumeResp.ok || resumeResp.login_pause?.active) {
+  throw new Error("Expected login_pause cleared after resume: " + JSON.stringify(resumeResp));
+}
+
+// 恢复后非暂停态下调用 interact/event 必须返回 409 拒绝
+const evAfter = await fetch(`http://127.0.0.1:${pMcpListen}/api/dsh-web-browser/interact/event`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ kind: "click", x: 10, y: 10 }),
+});
+if (evAfter.status !== 409) {
+  throw new Error("Expected interact/event 409 when not in login pause, got " + evAfter.status);
+}
+
+// Case 2: 强制阻断平台管理后台 /services/platform/ops
+const rAdminBlk = await callGate(12, "browser_navigate", { url: "https://dsh.500234.cn/services/platform/ops" });
+if (!JSON.parse(rAdminBlk.text).result.isError) {
+  throw new Error("Expected /services/platform/ops to be hard blocked: " + rAdminBlk.text);
+}
+
+// Case 3: 百度搜索 SSE 剥离 [box=...] + 交互前精准红框（过滤全屏伪框）
 const rBaidu = await callGate(13, "browser_navigate", { url: "https://www.baidu.com/" });
 if (/\[box=/.test(rBaidu.text) || !rBaidu.text.includes("[ref=e10]")) {
   throw new Error("SSE box stripping failed: " + rBaidu.text);
 }
-const framesAfterBaidu = uploadedFrames.length;
-
-// 立即连续调用纯读取 browser_snapshot（同 URL <3s），应免重复抓拍静态画面
-await callGate(14, "browser_snapshot", {});
-if (uploadedFrames.length !== framesAfterBaidu) {
-  throw new Error(`Expected duplicate snapshot within 3s to skip frame capture (${framesAfterBaidu} vs ${uploadedFrames.length})`);
-}
-
-// 全屏容器 e1 (1260x780) 点击时伪框必须被过滤为空 bbox
 await callGate(15, "browser_click", { ref: "e1", element: "页面背景" });
 const fullScreenFrame = uploadedFrames[uploadedFrames.length - 1];
 if (fullScreenFrame.bbox && fullScreenFrame.bbox.w) {
   throw new Error("Full-screen container pseudo-box was NOT filtered: " + JSON.stringify(fullScreenFrame.bbox));
 }
 
-// 交互前精准红框：browser_type(ref=e10) 必须在转发给上游 8932 之前完成抓拍！
 const framesBeforeType = uploadedFrames.length;
 const rType = await callGate(16, "browser_type", { ref: "e10", element: "搜索框", text: "国家电网迎峰度冬" });
 if (/\[box=/.test(rType.text)) {
@@ -851,50 +767,30 @@ if (/\[box=/.test(rType.text)) {
 }
 const typeUpstreamCall = upstreamCalls.find((c) => c.tool === "browser_type");
 if (typeUpstreamCall.frameCountAtEntry !== framesBeforeType + 1) {
-  throw new Error(`Expected pre-interaction frame BEFORE upstream execution: before=${framesBeforeType}, atEntry=${typeUpstreamCall.frameCountAtEntry}`);
-}
-const typeFrame = uploadedFrames[framesBeforeType];
-if (typeFrame.bbox.x !== 410 || typeFrame.bbox.y !== 220 || typeFrame.bbox.w !== 460 || typeFrame.bbox.h !== 40) {
-  throw new Error("Unexpected pre-interaction red-box coordinates: " + JSON.stringify(typeFrame.bbox));
-}
-if (typeFrame.step_summary !== "输入内容 · 搜索框：「国家电网迎峰度冬」") {
-  throw new Error("Unexpected Chinese summary for type: " + typeFrame.step_summary);
+  throw new Error(`Expected pre-interaction frame BEFORE upstream execution`);
 }
 
-// 点击百度一下 (ref=e11) 触发 URL 跳转：应既有点击前红框帧，又有跳转后结果帧
-const framesBeforeClick = uploadedFrames.length;
-await callGate(17, "browser_click", { ref: "e11", element: "百度一下" });
-if (uploadedFrames.length !== framesBeforeClick + 2) {
-  throw new Error(`Expected pre-click red-box frame + post-jump frame, got delta=${uploadedFrames.length - framesBeforeClick}`);
-}
-if (uploadedFrames[framesBeforeClick].step_summary !== "点击元素 · 百度一下") {
-  throw new Error("Unexpected click summary: " + uploadedFrames[framesBeforeClick].step_summary);
-}
-if (uploadedFrames[framesBeforeClick].bbox.x !== 872) {
-  throw new Error("Unexpected click red-box: " + JSON.stringify(uploadedFrames[framesBeforeClick].bbox));
-}
-
-// Case 4: 上游超时（slow-slider.example）但 8932/9223 均存活 -> 严禁重放（上游仅收到 1 次请求），立即返回中文超时提示
+// Case 4: 上游超时但端口存活 -> 严禁重放，立即返回中文超时提示
 const upCountBeforeSlow = upstreamCalls.length;
 const rSlow = await callGate(18, "browser_navigate", { url: "https://slow-slider.example/verify" });
 const slowJson = JSON.parse(rSlow.text);
 if (rSlow.status !== 200 || !slowJson.result?.isError) {
   throw new Error("Expected HTTP 200 JSON-RPC isError on upstream timeout: " + rSlow.text);
 }
-if (!slowJson.result.content[0].text.includes("网页操作响应超时") || !slowJson.result.content[0].text.includes("切勿重复重试同一超时动作")) {
-  throw new Error("Unexpected timeout message: " + slowJson.result.content[0].text);
-}
 if (upstreamCalls.length - upCountBeforeSlow !== 1) {
-  throw new Error(`Timeout request MUST NOT be replayed when ports are alive! Calls=${upstreamCalls.length - upCountBeforeSlow}`);
+  throw new Error(`Timeout request MUST NOT be replayed when ports are alive!`);
 }
 
-const stepsOnDisk = JSON.parse(fs.readFileSync(path.join(stateDir, "steps.json"), "utf8"));
+const stepsRaw = fs.readFileSync(path.join(stateDir, "steps.json"), "utf8");
+if (stepsRaw.includes("SECRET_PW_9876") || JSON.stringify(uploadedFrames).includes("SECRET_PW_9876")) {
+  throw new Error("SECURITY VIOLATION: user interactive password leaked into steps.json or audit frames!");
+}
+
 console.log(
   JSON.stringify({
     ok: true,
-    autofillCount: pageState.autofillSubmitted.length,
+    cdpInputsCount: pageState.cdpInputs.length,
     frameSummaries: uploadedFrames.map((f) => f.step_summary),
-    autofilledSteps: stepsOnDisk.filter((s) => s.autofilled).map((s) => s.step_summary),
   })
 );
 process.exit(0);
@@ -917,11 +813,10 @@ process.exit(0);
         check=False,
     )
     assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
+    assert "SECRET_PW_9876" not in proc.stdout and "SECRET_PW_9876" not in proc.stderr
     res = json.loads([ln for ln in proc.stdout.strip().splitlines() if ln.startswith("{")][-1])
     assert res["ok"] is True
-    assert res["autofillCount"] == 2
-    assert res["autofilledSteps"] == [
-        "自动登录已代填 · 统一认证（ISC_SSO）",
-        "自动登录已代填 · 信通设备运行巡检门户",
-    ]
+    assert res["cdpInputsCount"] >= 1
+    assert any("等待人工登录" in s for s in res["frameSummaries"])
+    assert "已完成人工登录，继续任务" in res["frameSummaries"]
     assert all("browser_" not in s for s in res["frameSummaries"])

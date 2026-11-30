@@ -1,4 +1,5 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Node, mergeAttributes } from '@tiptap/core';
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Placeholder from '@tiptap/extension-placeholder';
@@ -9,6 +10,37 @@ import TableCell from '@tiptap/extension-table-cell';
 import TaskList from '@tiptap/extension-task-list';
 import TaskItem from '@tiptap/extension-task-item';
 import { Markdown } from 'tiptap-markdown';
+import { Button, Modal } from '@dsh-web/ui';
+
+const MarkdownImage = Node.create({
+  name: 'image',
+  inline: true,
+  group: 'inline',
+  draggable: true,
+  addAttributes() {
+    return {
+      src: { default: null },
+      alt: { default: null },
+      title: { default: null },
+    };
+  },
+  parseHTML() {
+    return [{ tag: 'img[src]' }];
+  },
+  renderHTML({ HTMLAttributes }) {
+    const safeSrc = String(HTMLAttributes.src || '').trim();
+    if (!safeSrc || /^javascript:/i.test(safeSrc)) {
+      return ['span', { class: 'q-subtle' }, HTMLAttributes.alt || ''];
+    }
+    return [
+      'img',
+      mergeAttributes(HTMLAttributes, {
+        class: 'q-rich-img',
+        loading: 'lazy',
+      }),
+    ];
+  },
+});
 
 function readEditorMarkdown(editor) {
   if (!editor) return '';
@@ -23,10 +55,10 @@ export function RichMarkdownEditor({
   readOnly = false,
   placeholder = '输入文档正文，可使用上方工具栏设置标题、表格、待办清单或引用块…',
   onChange,
-  onSelectQuote,
   testId = 'doc-markdown-editor',
 }) {
   const lastEmittedRef = useRef(value || '');
+  const [zoomImg, setZoomImg] = useState(null);
 
   const editor = useEditor({
     immediatelyRender: false,
@@ -35,6 +67,7 @@ export function RichMarkdownEditor({
       StarterKit.configure({
         heading: { levels: [1, 2, 3] },
       }),
+      MarkdownImage,
       Placeholder.configure({
         placeholder,
       }),
@@ -61,16 +94,6 @@ export function RichMarkdownEditor({
       if (nextMd !== lastEmittedRef.current) {
         lastEmittedRef.current = nextMd;
         if (onChange) onChange(nextMd);
-      }
-    },
-    onSelectionUpdate({ editor: ed }) {
-      if (!onSelectQuote) return;
-      const { from, to } = ed.state.selection;
-      if (to > from + 1) {
-        const sub = ed.state.doc.textBetween(from, to, ' ').trim();
-        if (sub.length >= 2) {
-          onSelectQuote(sub.slice(0, 160));
-        }
       }
     },
   });
@@ -203,9 +226,35 @@ export function RichMarkdownEditor({
         </div>
       ) : null}
 
-      <div className="q-rich-body">
+      <div
+        className="q-rich-body"
+        onClick={(e) => {
+          const target = e.target;
+          if (target && target.tagName === 'IMG' && target.getAttribute('src')) {
+            setZoomImg({
+              src: target.getAttribute('src'),
+              alt: target.getAttribute('alt') || '界面图示预览',
+            });
+          }
+        }}
+      >
         <EditorContent editor={editor} />
       </div>
+
+      <Modal
+        open={Boolean(zoomImg)}
+        size="l"
+        title={zoomImg ? zoomImg.alt : '界面图示预览'}
+        onClose={() => setZoomImg(null)}
+        testId="doc-image-zoom-modal"
+        footer={
+          <Button variant="secondary" onClick={() => setZoomImg(null)}>
+            关闭预览
+          </Button>
+        }
+      >
+        {zoomImg ? <img className="q-rich-zoom-img" src={zoomImg.src} alt={zoomImg.alt} /> : null}
+      </Modal>
     </div>
   );
 }

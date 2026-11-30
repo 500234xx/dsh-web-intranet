@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import importlib
+import importlib.util
 import io
 import json
 from pathlib import Path
@@ -47,8 +48,8 @@ def sec_platform(tmp_path, monkeypatch):
     monkeypatch.setenv("DSH_PLATFORM_API_TOKEN", "svc-super-secret-token-999")
     monkeypatch.setenv("DSH_PLATFORM_SECRET", "platform-signing-secret-32bytes!!")
     monkeypatch.setenv("LITELLM_MASTER_KEY", "sk-litellm-master-secret-888")
-    monkeypatch.setenv("DSH_ONLYOFFICE_INTERNAL_URL", "http://onlyoffice:80")
-    monkeypatch.setenv("DSH_GUARDIAN_URL", "http://hub:8082")
+    monkeypatch.setenv("DSH_GUARDIAN_URL", "http://hub:8091")
+    monkeypatch.setenv("MARKET_BOT_PASSWORD", "test-market-bot-secret")
 
     import app.main as main_mod
 
@@ -177,9 +178,12 @@ def test_1_unauthenticated_and_2_employee_privilege_escalation(sec_platform):
         ("GET", "/services/platform/api/foundation/me"),
         ("GET", "/services/platform/api/catalog"),
         ("GET", "/services/platform/api/workshop/items"),
-        ("GET", "/services/platform/api/library/spaces"),
+        ("GET", "/services/platform/api/library/personal/search?q=test"),
+        ("POST", "/services/platform/api/library/personal/sync"),
         ("GET", "/services/platform/api/admin/overview"),
         ("GET", "/services/platform/api/admin/users"),
+        ("GET", "/services/platform/api/admin/instances/keep-alive"),
+        ("POST", "/services/platform/api/automation/trigger"),
         ("GET", "/services/platform/api/admin/catalog"),
         ("GET", "/services/platform/api/admin/audit"),
         ("GET", "/services/platform/api/admin/audit/frames/1.png"),
@@ -197,6 +201,9 @@ def test_1_unauthenticated_and_2_employee_privilege_escalation(sec_platform):
         ("GET", "/services/platform/api/admin/access-policy", None),
         ("PUT", "/services/platform/api/admin/access-policy", {"mode": "all"}),
         ("POST", "/services/platform/api/admin/users/chengxiao/status", {"enabled": False}),
+        ("GET", "/services/platform/api/admin/instances/keep-alive", None),
+        ("PUT", "/services/platform/api/admin/instances/wangrui/keep-alive", {"keep_alive": True}),
+        ("GET", "/services/platform/api/internal/keep-alive", None),
         ("POST", "/services/platform/api/admin/runtime-quotas", {"username": "wangrui", "mem_limit": "8G", "cpu_limit": 4.0}),
         ("POST", "/services/platform/api/admin/catalog", None),
         ("POST", "/services/platform/api/admin/catalog/visual", {"category": "preset", "title": "x"}),
@@ -213,7 +220,6 @@ def test_1_unauthenticated_and_2_employee_privilege_escalation(sec_platform):
         ("POST", "/services/platform/api/admin/egress-whitelist", {"target": "evil.com", "rule_type": "allow"}),
         ("GET", "/services/platform/api/admin/audit", None),
         ("GET", "/services/platform/api/admin/audit/frames/99999.png", None),
-        ("GET", "/services/platform/api/admin/library/spaces-summary", None),
         ("GET", "/services/platform/api/admin/services", None),
     ]
     for actor_h in (wr_h, cx_h):
@@ -358,15 +364,44 @@ def test_3_cross_org_isolation_4_header_spoofing_5_instance_write_block(sec_plat
     )
     assert tc.get("/services/platform/apps/xt-ledger/api/list", headers=cx_h).status_code == 403
 
-    wr_team = tc.post("/services/platform/api/library/spaces", headers=wr_h, json={"name": "信通安监专项库"}).json()["space"]
-    wr_doc = tc.post(
-        "/services/platform/api/library/docs",
-        headers=wr_h,
-        json={"space_id": wr_team["id"], "title": "内部隐患清单", "ext": ".md", "content_text": "机密隐患A"},
-    ).json()["doc"]
-    assert tc.get(f"/services/platform/api/library/docs?space_id={wr_team['id']}", headers=cx_h).status_code == 403
-    assert tc.get(f"/services/platform/api/library/docs/{wr_doc['id']}", headers=cx_h).status_code == 403
-    assert tc.get(f"/services/platform/api/library/docs/{wr_doc['id']}/raw", headers=cx_h).status_code == 403
+    # 个人资料库跨人硬隔离：wangrui 同步的个人工作空间索引对 chengxiao 及平台管理员 dengjunlin 均不可见
+    r_sync_wr = tc.post(
+        "/services/platform/api/library/personal/sync",
+        headers=wr_inst_h,
+        json={
+            "items": [
+                {
+                    "rel_path": "公文拟稿专员/安监内部隐患清单.md",
+                    "title": "安监内部隐患清单.md",
+                    "ext": ".md",
+                    "size_bytes": 128,
+                    "content_text": "# 内部隐患\n特种隔离关键词：WANGRUI_PRIVATE_DOC_889",
+                }
+            ],
+            "prune_missing": False,
+        },
+    )
+    assert r_sync_wr.status_code == 200 and r_sync_wr.json()["synced"] == 1
+    wr_hits = tc.get("/services/platform/api/library/personal/search?q=WANGRUI_PRIVATE_DOC_889", headers=wr_h).json()["items"]
+    assert len(wr_hits) == 1
+    wr_doc_id = wr_hits[0]["doc_id"]
+    assert tc.get("/services/platform/api/library/personal/search?q=WANGRUI_PRIVATE_DOC_889", headers=cx_h).json()["items"] == []
+    assert tc.get("/services/platform/api/library/personal/search?q=WANGRUI_PRIVATE_DOC_889", headers=adm_h).json()["items"] == []
+
+    # MCP 读取同样严格按本人隔离，chengxiao 或管理员 dengjunlin 均不可跨人读取 wangrui 的 doc_id 或 rel_path
+    for other_inst_h in (cx_inst_h, adm_inst_h):
+        mcp_read = tc.post(
+            "/services/platform/mcp",
+            headers=other_inst_h,
+            json={
+                "jsonrpc": "2.0",
+                "id": 91,
+                "method": "tools/call",
+                "params": {"name": "library_read_document", "arguments": {"doc_id": wr_doc_id}},
+            },
+        )
+        assert mcp_read.status_code == 200
+        assert mcp_read.json()["result"]["isError"] is True
 
     # 4. 伪造身份头防篡改：wangrui 伪造 X-DSH-User=dengjunlin、X-DSH-Is-Admin=1、X-Forwarded-User=dengjunlin 均被剥离覆盖
     spoof_h = {
@@ -402,10 +437,7 @@ def test_3_cross_org_isolation_4_header_spoofing_5_instance_write_block(sec_plat
             ("POST", "/services/platform/api/workshop/presets", {"title": "x", "systemPrompt": "x"}),
             ("DELETE", "/services/platform/api/workshop/items/1", None),
             ("POST", "/services/platform/api/workshop/publish-requests", {"workshop_item_id": 1}),
-            ("POST", "/services/platform/api/library/spaces", {"name": "inst-sp"}),
-            ("POST", "/services/platform/api/library/docs", {"space_id": wr_team["id"], "title": "x", "ext": ".md"}),
-            ("PUT", "/services/platform/api/me/vault/isc", {"isc_username": "u", "isc_password": "p"}),
-            ("GET", "/services/platform/api/me/vault/isc", None),
+            ("PUT", "/services/platform/api/admin/instances/wangrui/keep-alive", {"keep_alive": True}),
             ("POST", "/services/platform/apps/xt-ledger/api/write", {"a": 1}),
             ("PUT", "/services/platform/apps/xt-ledger/api/write", {"a": 1}),
             ("PATCH", "/services/platform/apps/xt-ledger/api/write", {"a": 1}),
@@ -483,8 +515,8 @@ def test_6_archive_escape_guardian_container_limits_and_service_registry_isolati
     with pytest.raises(ValueError, match="符号链接|特殊文件"):
         extract_tgz_manifest(t_sym.getvalue())
 
-    # 6.5 保留核心服务名（platform / hub / supervision / onlyoffice / verdaccio / egress-proxy / model-gateway）禁止覆盖
-    for reserved in ("platform", "hub", "supervision", "onlyoffice", "verdaccio", "egress-proxy", "model-gateway"):
+    # 6.5 保留核心服务名（platform / hub / verdaccio / egress-proxy / model-gateway）禁止覆盖
+    for reserved in ("platform", "hub", "verdaccio", "egress-proxy", "model-gateway"):
         bad_tgz = _make_tgz(
             {
                 "name": f"dsh-web-{reserved}",
@@ -658,38 +690,19 @@ def test_7_zero_secret_echo_and_onlyoffice_ssrf_block(sec_platform, monkeypatch)
     assert r_unban.status_code == 200 and "TopSecretMcpToken#2026" not in r_unban.text
     assert r_unban.json()["item"]["spec"]["headers"]["Authorization"] == "******"
 
-    # 7.4 ISC 自动登录凭据保险箱对浏览器端永远只回显已保存状态，不回显密码
-    assert (
-        tc.put(
-            "/services/platform/api/me/vault/isc",
-            headers=wr_h,
-            json={"isc_username": "wangrui", "password": "MySuperSecretIscPassword!"},
-        ).status_code
-        == 200
-    )
-    r_vault = tc.get("/services/platform/api/me/vault/isc", headers=wr_h)
-    assert "MySuperSecretIscPassword!" not in r_vault.text
-    assert r_vault.json()["configured"] is True
-
-    # 7.5 OnlyOffice 回调防 SSRF：利用合法 cb_sig 注入内网 platform 或元数据 URL 必须返回 403
-    spaces = tc.get("/services/platform/api/library/spaces", headers=wr_h).json()["spaces"]
-    p_sp = next(s for s in spaces if s["kind"] == "personal")
-    doc_id = tc.post(
-        "/services/platform/api/library/docs",
-        headers=wr_h,
-        json={"space_id": p_sp["id"], "title": "ssrf测试", "ext": ".docx"},
-    ).json()["doc"]["id"]
-    cb_url = tc.get(f"/services/platform/api/library/docs/{doc_id}/onlyoffice-config", headers=wr_h).json()["config"][
-        "editorConfig"
-    ]["callbackUrl"]
-    cb_path = cb_url.split("https://dsh.500234.cn", 1)[-1]
-    for evil_url in (
-        "http://platform:8000/api/idp/directory",
-        "http://169.254.169.254/latest/meta-data/",
-        "file:///etc/passwd",
+    # 7.4 已退役的口令保险箱、OnlyOffice 与旧内置连接器路由必须 100% 返回 404（零兼容残留）
+    for retired_method, retired_path in (
+        ("GET", "/services/platform/api/me/vault/isc"),
+        ("PUT", "/services/platform/api/me/vault/isc"),
+        ("GET", "/services/platform/api/me/vault/systems"),
+        ("POST", "/services/platform/api/instance/vault/autofill"),
+        ("GET", "/services/platform/api/onlyoffice/raw/doc-1"),
+        ("POST", "/services/platform/api/onlyoffice/callback/doc-1"),
+        ("POST", "/services/platform/mcp-toolkit"),
+        ("POST", "/services/platform/mcp-enterprise-utils"),
     ):
-        r_cb = tc.post(cb_path, json={"status": 2, "url": evil_url})
-        assert r_cb.status_code == 403, f"SSRF callback {evil_url} must be 403, got {r_cb.status_code}"
+        r_ret = tc.request(retired_method, retired_path, headers=wr_h, json={})
+        assert r_ret.status_code == 404, f"retired {retired_method} {retired_path} must be 404, got {r_ret.status_code}"
 
 
 def test_8_disabled_account_circuit_breaker_and_9_egress_blocked_audit(sec_platform, monkeypatch):
@@ -738,9 +751,9 @@ def test_8_disabled_account_circuit_breaker_and_9_egress_blocked_audit(sec_platf
     ug = tc.get("/services/platform/api/idp/user_groups/wangrui", headers=svc_h).json()
     assert ug["enabled"] is False and ug["groups"] == []
 
-    # 核验 isc_auth.py 对 enabled=False 的阻断契约
+    # 核验 isc_auth.py 对 enabled=False 的阻断契约与默认 Fail-Closed
     isc_auth_src = (Path(__file__).resolve().parents[2] / "deploy/hub/isc_auth.py").read_text(encoding="utf-8")
-    assert 'payload.get("enabled", True)' in isc_auth_src
+    assert 'payload.get("enabled", False)' in isc_auth_src
     assert "403" in isc_auth_src
 
     # 恢复启用 wangrui：会话立即恢复可用
@@ -952,8 +965,8 @@ def test_10_platform_access_policy_dual_gate_mcp_demo_and_shanghai_time(sec_plat
     assert "flattenOrgTree" in cat_js
 
 
-def test_11_whoami_employ_no_dual_vault_systems_and_mock_isc_biz_demo(sec_platform, monkeypatch):
-    """验证 /api/whoami 返回 employ_no、双层凭据保险箱（ISC_SSO + 多套具体业务系统加密存储/零回显/保留原密文更新/删除/禁登后台/最长前缀匹配）及 mock-isc 双模式业务门户。"""
+def test_11_whoami_employ_no_automation_trigger_guardian_run_task_and_mock_isc(sec_platform, monkeypatch):
+    """验证 /api/whoami 返回 employ_no、POST /api/automation/trigger 与 guardian /instances/run-task 命令注入防护及 mock-isc 门户。"""
     import app.identity as identity_mod
     from app.catalog import BUILTIN_DIGITAL_EMPLOYEES
 
@@ -963,13 +976,13 @@ def test_11_whoami_employ_no_dual_vault_systems_and_mock_isc_biz_demo(sec_platfo
     portal_prompt = portal_emp["spec"]["systemPrompt"]
     assert "最多核实确认 1 次" in portal_prompt or "最多确认 1 次" in portal_prompt
     assert "实际访问来源 URL" in portal_prompt
+    assert "我已登录，继续任务" in portal_prompt
 
     tc: TestClient = sec_platform["client"]
     main_mod = sec_platform["main"]
+    adm_h = _brw_cookie(sec_platform["cookies"]["dengjunlin"])
     cx_h = _brw_cookie(sec_platform["cookies"]["chengxiao"])
-    wr_h = _brw_cookie(sec_platform["cookies"]["wangrui"])
     cx_inst_h = {"Authorization": "token tok-inst-chengxiao"}
-    wr_inst_h = {"Authorization": "token tok-inst-wangrui"}
 
     # 1. /api/whoami 对浏览器会话与实例令牌统一返回 employ_no（未登记账号返回空串 ""）
     who_brw = tc.get("/services/platform/api/whoami", headers=cx_h).json()
@@ -978,223 +991,197 @@ def test_11_whoami_employ_no_dual_vault_systems_and_mock_isc_biz_demo(sec_platfo
     assert who_inst["employ_no"] == "E003"
     assert main_mod._user_profile("nonexistent_user")["employ_no"] == ""
 
-    # 2. 同构路由 /api/me/vault 与 /api/me/vault/isc 支持
-    assert (
-        tc.put(
-            "/services/platform/api/me/vault",
-            headers=cx_h,
-            json={"isc_username": "chengxiao", "password": "Isc#Password2026"},
-        ).status_code
-        == 200
-    )
-    v_st = tc.get("/services/platform/api/me/vault", headers=cx_h)
-    assert v_st.status_code == 200 and v_st.json()["configured"] is True
-    assert "Isc#Password2026" not in v_st.text
-
-    # 3. 具体业务系统凭据严禁登记平台管理后台路由，实例令牌严禁调用浏览器 CRUD
-    for bad_admin_url in (
-        "https://dsh.500234.cn/services/platform/ops",
-        "http://platform:8000/ops",
-        "https://dsh.500234.cn/services/platform/api/admin/users",
-        "https://dsh.500234.cn/hub/admin",
-        "http://mock-isc:9100/isc_sso/oauth2.0/authorize?redirect_uri=https://dsh.500234.cn/services/platform/ops",
-        "ftp://internal.corp/login",
-    ):
-        r_forb = tc.post(
-            "/services/platform/api/me/vault/systems",
-            headers=cx_h,
-            json={
-                "system_name": "非法后台",
-                "login_url": bad_admin_url,
-                "login_username": "chengxiao",
-                "password": "pw",
-            },
-        )
-        assert r_forb.status_code == 400, f"expected 400 for {bad_admin_url}, got {r_forb.status_code}"
-
-    assert tc.get("/services/platform/api/me/vault/systems", headers=cx_inst_h).status_code == 403
+    # 2. POST /api/automation/trigger 鉴权、准入策略 403 拦截、Hub 自动唤醒轮询与 Guardian 转发审计
+    bearer_ok = {"Authorization": "Bearer svc-super-secret-token-999"}
+    assert tc.post("/services/platform/api/automation/trigger", json={"username": "wangrui"}).status_code == 401
     assert (
         tc.post(
-            "/services/platform/api/me/vault/systems",
-            headers=cx_inst_h,
-            json={
-                "system_name": "门户",
-                "login_url": "http://biz.internal:8080/login",
-                "login_username": "cx",
-                "password": "pw",
-            },
+            "/services/platform/api/automation/trigger",
+            headers={"Authorization": "token svc-super-secret-token-999"},
+            json={"username": "wangrui"},
+        ).status_code
+        == 401
+    )
+    assert (
+        tc.post(
+            "/services/platform/api/automation/trigger",
+            headers={"Authorization": "Bearer wrong-token"},
+            json={"username": "wangrui"},
         ).status_code
         == 403
     )
-
-    # 新建时密码必填
     assert (
         tc.post(
-            "/services/platform/api/me/vault/systems",
-            headers=cx_h,
-            json={
-                "system_name": "信通设备运行巡检门户",
-                "login_url": "http://mock-isc:9100/biz-demo/login",
-                "login_username": "chengxiao",
-                "password": "",
-            },
+            "/services/platform/api/automation/trigger",
+            headers=bearer_ok,
+            json={"username": "wangrui;id"},
         ).status_code
         == 400
     )
-
-    # 4. 新建两条同 origin 不同 path_prefix 的业务系统凭据，核验零明文/零密文回显
-    r_s1 = tc.post(
-        "/services/platform/api/me/vault/systems",
-        headers=cx_h,
-        json={
-            "system_name": "信通设备运行巡检门户",
-            "login_url": "http://mock-isc:9100/biz-demo/login",
-            "login_username": "chengxiao_biz1",
-            "password": "Biz1Secret!Password",
-        },
-    )
-    assert r_s1.status_code == 200
-    assert "Biz1Secret!Password" not in r_s1.text and "ciphertext" not in r_s1.text
-    sys1_id = r_s1.json()["item"]["id"]
-    assert r_s1.json()["item"]["origin"] == "http://mock-isc:9100"
-
-    r_s2 = tc.post(
-        "/services/platform/api/me/vault/systems",
-        headers=cx_h,
-        json={
-            "system_name": "光缆资产子系统",
-            "login_url": "http://mock-isc:9100/biz-demo/cable/login",
-            "login_username": "chengxiao_cable",
-            "password": "CableSecret!Password",
-        },
-    )
-    assert r_s2.status_code == 200
-    sys2_id = r_s2.json()["item"]["id"]
-
-    r_list = tc.get("/services/platform/api/me/vault/systems", headers=cx_h)
-    assert r_list.status_code == 200
-    assert len(r_list.json()["items"]) == 2
-    assert "Biz1Secret!Password" not in r_list.text
-    assert "CableSecret!Password" not in r_list.text
-    assert "ciphertext" not in r_list.text
-
-    # 跨用户隔离：wangrui 看不到也不能修改/删除 chengxiao 的凭据
-    assert tc.get("/services/platform/api/me/vault/systems", headers=wr_h).json()["items"] == []
-    assert (
-        tc.put(
-            f"/services/platform/api/me/vault/systems/{sys1_id}",
-            headers=wr_h,
-            json={
-                "system_name": "篡改",
-                "login_url": "http://mock-isc:9100/biz-demo/login",
-                "login_username": "wr",
-            },
-        ).status_code
-        == 404
-    )
-    assert tc.delete(f"/services/platform/api/me/vault/systems/{sys1_id}", headers=wr_h).json()["deleted"] is False
-
-    # 5. 编辑更新时留空 password 保持原密文不变，仍能正常解密代填
-    r_upd = tc.put(
-        f"/services/platform/api/me/vault/systems/{sys1_id}",
-        headers=cx_h,
-        json={
-            "system_name": "信通设备巡检门户（正式）",
-            "login_url": "http://mock-isc:9100/biz-demo/login",
-            "login_username": "chengxiao",
-            "password": "",
-        },
-    )
-    assert r_upd.status_code == 200
-    assert r_upd.json()["item"]["system_name"] == "信通设备巡检门户（正式）"
-    assert r_upd.json()["item"]["login_username"] == "chengxiao"
-
-    # 6. 实例受控代填路由 /api/instance/vault/autofill 与 protected-origins 校验
-    r_prot = tc.get("/services/platform/api/instance/vault/protected-origins", headers=cx_inst_h)
-    assert r_prot.status_code == 200
-    assert "http://mock-isc:9100" in r_prot.json()["system_origins"]
-    assert "http://mock-isc:9100" in r_prot.json()["isc_origins"]
-    assert "Biz1Secret!Password" not in r_prot.text
-
-    cx_gate_key = main_mod.vault_store.compute_gate_key("chengxiao")
-    runner_h = {
-        **cx_inst_h,
-        "X-DSH-Playwright-Runner": "1",
-        "X-DSH-Vault-Gate-Key": cx_gate_key,
-    }
-    # 命中平台管理后台直接 403
+    # 未知账号返回 403
     assert (
         tc.post(
-            "/services/platform/api/instance/vault/autofill",
-            headers=runner_h,
-            json={"page_url": "https://dsh.500234.cn/services/platform/ops"},
+            "/services/platform/api/automation/trigger",
+            headers=bearer_ok,
+            json={"username": "ghost_user"},
         ).status_code
         == 403
     )
-    # 命中官方 ISC_SSO 登录源 -> 返回 isc_sso 凭据
-    r_af_isc = tc.post(
-        "/services/platform/api/instance/vault/autofill",
-        headers=runner_h,
-        json={"page_url": "http://mock-isc:9100/isc_sso/oauth2.0/authorize?client_id=dsh-web"},
+    # 将准入策略设为 scoped:o1 后，未获准入的星河公司账号 chengxiao 与被停用账号均必须返回 403
+    tc.put(
+        "/services/platform/api/admin/access-policy",
+        headers=adm_h,
+        json={"mode": "scoped", "org_ids": ["o1"], "usernames": []},
     )
-    assert r_af_isc.status_code == 200
-    assert r_af_isc.json()["kind"] == "isc_sso"
-    assert r_af_isc.json()["password"] == "Isc#Password2026"
-
-    # 同一 origin 按最长 path_prefix 精确优先匹配
-    r_af_biz1 = tc.post(
-        "/services/platform/api/instance/vault/autofill",
-        headers=runner_h,
-        json={"page_url": "http://mock-isc:9100/biz-demo/login?from=portal"},
-    )
-    assert r_af_biz1.status_code == 200
-    assert r_af_biz1.json()["kind"] == "business_system"
-    assert r_af_biz1.json()["system_name"] == "信通设备巡检门户（正式）"
-    assert r_af_biz1.json()["login_username"] == "chengxiao"
-    assert r_af_biz1.json()["password"] == "Biz1Secret!Password"
-
-    r_af_cable = tc.post(
-        "/services/platform/api/instance/vault/autofill",
-        headers=runner_h,
-        json={"page_url": "http://mock-isc:9100/biz-demo/cable/login"},
-    )
-    assert r_af_cable.status_code == 200
-    assert r_af_cable.json()["system_name"] == "光缆资产子系统"
-    assert r_af_cable.json()["login_username"] == "chengxiao_cable"
-    assert r_af_cable.json()["password"] == "CableSecret!Password"
-
-    # 未登记的陌生域名 403 拒绝
     assert (
         tc.post(
-            "/services/platform/api/instance/vault/autofill",
-            headers=runner_h,
-            json={"page_url": "http://unregistered.internal:8080/login"},
+            "/services/platform/api/automation/trigger",
+            headers=bearer_ok,
+            json={"username": "chengxiao", "prompt": "测试越权唤醒"},
         ).status_code
         == 403
     )
-    # wangrui 未登记该业务系统，请求同一 URL 也必须 403 拒绝
-    wr_gate_key = main_mod.vault_store.compute_gate_key("wangrui")
+    tc.post("/services/platform/api/admin/users/wangrui/status", headers=adm_h, json={"enabled": False})
     assert (
         tc.post(
-            "/services/platform/api/instance/vault/autofill",
-            headers={**wr_inst_h, "X-DSH-Playwright-Runner": "1", "X-DSH-Vault-Gate-Key": wr_gate_key},
-            json={"page_url": "http://mock-isc:9100/biz-demo/login"},
+            "/services/platform/api/automation/trigger",
+            headers=bearer_ok,
+            json={"username": "wangrui", "prompt": "测试停用账号唤醒"},
         ).status_code
         == 403
     )
+    tc.post("/services/platform/api/admin/users/wangrui/status", headers=adm_h, json={"enabled": True})
 
-    # 删除业务系统凭据后再次查询列表已移除
-    r_del = tc.delete(f"/services/platform/api/me/vault/systems/{sys2_id}", headers=cx_h)
-    assert r_del.status_code == 200 and r_del.json()["deleted"] is True
-    assert len(tc.get("/services/platform/api/me/vault/systems", headers=cx_h).json()["items"]) == 1
+    # 模拟 wangrui 实例最初未运行 -> POST /users/wangrui/server 拉起 -> 第二次轮询 ready=True -> 转发 Guardian /instances/run-task
+    hub_polls = {"count": 0}
+    spawn_posts: list[str] = []
+    guardian_payloads: list[dict] = []
 
-    # 7. 验证 mock-isc 双模式业务系统测试页（/biz-demo/login 独立登录 + /biz-demo/sso 单点登录跳转）
+    def fake_hub_user(u: str):
+        if u != "wangrui":
+            return None
+        hub_polls["count"] += 1
+        if hub_polls["count"] == 1:
+            return {"name": "wangrui", "servers": {}}
+        is_ready = hub_polls["count"] >= 3
+        return {"name": "wangrui", "servers": {"": {"ready": is_ready, "pending": "" if is_ready else "spawn"}}}
+
+    monkeypatch.setattr(main_mod, "_hub_user", fake_hub_user)
+    monkeypatch.setattr(
+        main_mod,
+        "_hub_post",
+        lambda path, *a, **k: (spawn_posts.append(path), types.SimpleNamespace(status_code=202, text=""))[1],
+    )
+    monkeypatch.setenv("DSH_AUTOMATION_POLL_INTERVAL_SEC", "0.05")
+
+    class FakeGuardianClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, headers=None, json=None, **kw):
+            guardian_payloads.append({"url": url, "headers": dict(headers or {}), "json": dict(json or {})})
+            return types.SimpleNamespace(
+                status_code=200,
+                headers={"content-type": "application/json"},
+                text='{"ok": true}',
+                json=lambda: {"ok": True, "mode": "sync", "exit_code": 0, "output": "早间巡检已完成"},
+            )
+
+    monkeypatch.setattr(httpx, "AsyncClient", FakeGuardianClient)
+
+    r_trig = tc.post(
+        "/services/platform/api/automation/trigger",
+        headers=bearer_ok,
+        json={"username": "wangrui", "prompt": "生成今日网络运行早报", "preset_id": "portal-inspector", "wait": True, "timeout_sec": 90},
+    )
+    assert r_trig.status_code == 200, r_trig.text
+    trig_data = r_trig.json()
+    assert trig_data["ok"] is True
+    assert trig_data["username"] == "wangrui"
+    assert trig_data["spawned"] is True
+    assert trig_data["ready"] is True
+    assert trig_data["task"]["output"] == "早间巡检已完成"
+    assert "/users/wangrui/server" in spawn_posts
+    assert guardian_payloads[-1]["url"] == "http://hub:8091/instances/run-task"
+    assert guardian_payloads[-1]["json"]["prompt"] == "生成今日网络运行早报"
+
+    aud_trig = tc.get("/services/platform/api/admin/audit?action=automation_trigger&limit=5", headers=adm_h).json()["events"]
+    assert any(ev["target"] == "wangrui" and ev["preset_id"] == "portal-inspector" for ev in aud_trig)
+
+    # 3. 校验 guardian.py _docker_client(DSH_DOCKER_HOST) 与 _run_instance_task 参数列表防注入契约
+    repo_root = Path(__file__).resolve().parents[2]
+    exec_calls: list[dict] = []
+    docker_client_urls: list[str] = []
+
+    class FakeExecContainer:
+        status = "running"
+
+        def reload(self):
+            pass
+
+        def exec_run(self, cmd, **kwargs):
+            exec_calls.append({"cmd": cmd, **kwargs})
+            return types.SimpleNamespace(exit_code=0, output=b"headless task done\n")
+
+    fake_docker_mod = types.SimpleNamespace(
+        from_env=lambda: types.SimpleNamespace(
+            containers=types.SimpleNamespace(get=lambda name: FakeExecContainer())
+        ),
+        DockerClient=lambda base_url: (
+            docker_client_urls.append(base_url),
+            types.SimpleNamespace(
+                containers=types.SimpleNamespace(get=lambda name: FakeExecContainer())
+            ),
+        )[1],
+    )
+    monkeypatch.setitem(sys.modules, "docker", fake_docker_mod)
+    monkeypatch.setenv("DSH_DOCKER_HOST", "tcp://10.20.30.40:2375")
+    sys.path.insert(0, str(repo_root / "deploy/hub"))
+    try:
+        import guardian as g_mod
+
+        importlib.reload(g_mod)
+        gh = g_mod.Handler.__new__(g_mod.Handler)
+        # 非法 username 严厉拦截防注入
+        for bad_u in ("", "../root", "wangrui; rm -rf /", "user name", "a" * 65):
+            st_bad, _ = gh._run_instance_task({"username": bad_u, "prompt": "hi"})
+            assert st_bad == 400
+
+        # 含引号、美元符、分号的 prompt 必须作为列表单元素原样传给 exec_run（绝不拼接 shell 字符串）
+        tricky_prompt = "统计 $(whoami) `id` ; echo 'pwned' && 汇总报表"
+        st_sync, res_sync = gh._run_instance_task(
+            {"username": "wangrui", "prompt": tricky_prompt, "preset_id": "doc-writer", "wait": True, "timeout_sec": 60}
+        )
+        assert st_sync == 200 and res_sync["ok"] is True and res_sync["status"] == "completed"
+        assert res_sync["exit_code"] == 0 and "headless task done" in res_sync["output"]
+        assert docker_client_urls[-1] == "tcp://10.20.30.40:2375"
+        last_exec = exec_calls[-1]
+        assert isinstance(last_exec["cmd"], list)
+        assert last_exec["cmd"] == ["dsh", "headless", "--patch", "/tmp/dsh-headless.patch.yml", tricky_prompt]
+        assert last_exec["user"] == "dsh"
+        assert last_exec["workdir"] == "/home/dsh/工作空间"
+        assert last_exec["environment"]["DSH_PRESET_ID"] == "doc-writer"
+
+        st_async, res_async = gh._run_instance_task(
+            {"username": "wangrui", "prompt": "异步后台任务", "wait": False}
+        )
+        assert st_async == 200 and res_async["ok"] is True and res_async["status"] == "dispatched"
+        assert exec_calls[-1]["detach"] is True
+    finally:
+        sys.path.pop(0)
+        monkeypatch.delenv("DSH_DOCKER_HOST", raising=False)
+
+    # 4. 验证 mock-isc 双模式业务系统测试页（/biz-demo/login 独立登录 + /biz-demo/sso 单点登录跳转）
     repo_root = Path(__file__).resolve().parents[2]
     monkeypatch.setenv("DSH_PLATFORM_API_TOKEN", "")
     sys.path.insert(0, str(repo_root / "deploy/mock-isc"))
     try:
-        import importlib.util
-
         spec = importlib.util.spec_from_file_location(
             "mock_isc_app_test", repo_root / "deploy/mock-isc/app.py"
         )
@@ -1316,3 +1303,699 @@ def test_11_whoami_employ_no_dual_vault_systems_and_mock_isc_biz_demo(sec_platfo
         assert "sec-probe-res" in sec_js
     finally:
         sys.path.pop(0)
+
+
+def test_12_audit_184_critical_high_medium_low_regressions(sec_platform, tmp_path, monkeypatch):
+    """全面回归验证 #184 网安审计 11 项问题（CRITICAL-1..2 / HIGH-1..3 / MEDIUM-1..3 / LOW-1..3）。"""
+    import asyncio
+    import os
+    import subprocess
+
+    from app.catalog import _VERDACCIO_TOKEN_CACHE, publish_tgz_to_registry, verdaccio_auth_headers
+    from app.isc_soap import MAX_SOAP_BODY_BYTES, parse_soap_request
+
+    repo_root = Path(__file__).resolve().parents[2]
+    tc: TestClient = sec_platform["client"]
+    main_mod = sec_platform["main"]
+    adm_h = _brw_cookie(sec_platform["cookies"]["dengjunlin"])
+    wr_h = _brw_cookie(sec_platform["cookies"]["wangrui"])
+    svc_h = {"Authorization": "token svc-super-secret-token-999"}
+
+    # ---- [CRITICAL-1] Verdaccio 锁死 market-bot + 移除 market-bot-pw 硬编码默认回退 ----
+    verdaccio_yaml = (repo_root / "deploy/verdaccio/config.yaml").read_text(encoding="utf-8")
+    assert "max_users: 1" in verdaccio_yaml
+    assert "access: $all" in verdaccio_yaml
+    assert "publish: market-bot" in verdaccio_yaml
+    assert "unpublish: market-bot" in verdaccio_yaml
+    assert "$authenticated" not in verdaccio_yaml
+    assert "market-bot-pw" not in (repo_root / "deploy/platform/app/catalog.py").read_text(encoding="utf-8")
+    assert "market-bot-pw" not in (repo_root / "deploy/instance/market-publish.py").read_text(encoding="utf-8")
+    assert "market-bot-pw" not in (repo_root / "deploy/stacks/04-core/compose.yml").read_text(encoding="utf-8")
+    assert "market-bot-pw" not in (repo_root / "deploy/stacks/05-worker/compose.yml").read_text(encoding="utf-8")
+
+    _VERDACCIO_TOKEN_CACHE.clear()
+    monkeypatch.delenv("MARKET_BOT_PASSWORD", raising=False)
+    with pytest.raises(RuntimeError, match="MARKET_BOT_PASSWORD"):
+        verdaccio_auth_headers("http://verdaccio:4873")
+    with pytest.raises(RuntimeError, match="MARKET_BOT_PASSWORD"):
+        publish_tgz_to_registry(b"dummy", {"name": "demo-pkg", "version": "1.0.0"}, "http://verdaccio:4873")
+    monkeypatch.setenv("MARKET_BOT_PASSWORD", "test-market-bot-secret")
+
+    # ---- [CRITICAL-2] + [LOW-1] + [LOW-2] mock-isc /admin/* Fail-Closed、logout 白名单、client_secret 恒定时间 ----
+    spec_isc = importlib.util.spec_from_file_location(
+        "mock_isc_sec_hardening", repo_root / "deploy/mock-isc/app.py"
+    )
+    assert spec_isc and spec_isc.loader
+    mock_isc_mod = importlib.util.module_from_spec(spec_isc)
+    monkeypatch.setenv("DSH_MOCK_ISC_SYNC_ON_START", "0")
+    monkeypatch.delenv("DSH_MOCK_ISC_ADMIN_KEY", raising=False)
+    monkeypatch.setenv("DSH_PLATFORM_API_TOKEN", "")
+    spec_isc.loader.exec_module(mock_isc_mod)
+    isc_tc = TestClient(mock_isc_mod.app)
+
+    # 1) 两个密钥均空时，/admin 与全部 /admin/* 写接口 100% Fail-Closed 返回 403
+    for m, p, d in [
+        ("GET", "/admin", None),
+        ("POST", "/admin/user/save", {"login_name": "evil", "real_name": "Evil"}),
+        ("POST", "/admin/user/toggle", {"login_name": "zhoumin"}),
+        ("POST", "/admin/user/delete", {"user_id": "u-zhoumin"}),
+        ("POST", "/admin/org/save", {"bizorg_name": "EvilOrg"}),
+        ("POST", "/admin/org/delete", {"bizorg_id": "o22"}),
+    ]:
+        r_adm_empty = isc_tc.request(m, p, data=d, follow_redirects=False)
+        assert r_adm_empty.status_code == 403, f"{m} {p} expected 403 when keys empty, got {r_adm_empty.status_code}"
+        assert r_adm_empty.headers.get("x-content-type-options") == "nosniff"
+        assert r_adm_empty.headers.get("x-frame-options") == "SAMEORIGIN"
+    assert "evil" not in mock_isc_mod.USERS
+
+    # 2) 配置 DSH_PLATFORM_API_TOKEN 回退或 DSH_MOCK_ISC_ADMIN_KEY 时：无密钥/错密钥 403，正确密钥放行
+    monkeypatch.setenv("DSH_PLATFORM_API_TOKEN", "pf-fallback-secret-key")
+    assert isc_tc.post("/admin/user/save", data={"login_name": "evil", "real_name": "E"}).status_code == 403
+    assert (
+        isc_tc.post(
+            "/admin/user/save",
+            headers={"X-Admin-Key": "wrong-key"},
+            data={"login_name": "evil", "real_name": "E"},
+        ).status_code
+        == 403
+    )
+    assert isc_tc.get("/admin", headers={"X-Admin-Key": "pf-fallback-secret-key"}).status_code == 200
+    monkeypatch.setenv("DSH_MOCK_ISC_ADMIN_KEY", "dedicated-isc-admin-key")
+    # 设了专用 DSH_MOCK_ISC_ADMIN_KEY 后优先认专用 key
+    assert isc_tc.get("/admin", headers={"X-Admin-Key": "pf-fallback-secret-key"}).status_code == 403
+    assert isc_tc.get("/admin", headers={"Authorization": "Bearer dedicated-isc-admin-key"}).status_code == 200
+
+    # 3) mock-isc logout 拒绝 //evil.com、/\evil.com、http://127.0.0.1.evil.com（redirect_uri 与 service 参数均校验）
+    for bad_target in ("//evil.com", "/\\evil.com", "http://127.0.0.1.evil.com/pwn", "https://evil.example/cb"):
+        r_lg_1 = isc_tc.get("/isc_sso/logout", params={"redirect_uri": bad_target}, follow_redirects=False)
+        r_lg_2 = isc_tc.get("/isc_sso/logout", params={"service": bad_target}, follow_redirects=False)
+        assert r_lg_1.status_code == 200 and "location" not in r_lg_1.headers
+        assert r_lg_2.status_code == 200 and "location" not in r_lg_2.headers
+    assert isc_tc.get("/isc_sso/logout", params={"service": "/hub/login"}, follow_redirects=False).status_code == 302
+    assert (
+        isc_tc.get(
+            "/isc_sso/logout",
+            params={"redirect_uri": "http://127.0.0.1:8000/hub/login"},
+            follow_redirects=False,
+        ).status_code
+        == 302
+    )
+
+    # 4) /oauth/token 与 /isc_sso/oauth2.0/accessToken 使用 secrets.compare_digest 校验 client_secret
+    mock_isc_src = (repo_root / "deploy/mock-isc/app.py").read_text(encoding="utf-8")
+    assert "secrets.compare_digest(str(provided_secret), str(CLIENT_SECRET))" in mock_isc_src
+    tk = mock_isc_mod._issue_ticket("zhoumin", "http://localhost/cb")
+    assert (
+        isc_tc.post(
+            "/oauth/token",
+            data={"client_id": mock_isc_mod.CLIENT_ID, "client_secret": "wrong-sec", "code": tk},
+        ).status_code
+        == 401
+    )
+
+    # ---- [HIGH-1] deploy/hub/isc_auth.py 准入校验缺 token / 超时 / 5xx 全部 Fail-Closed ----
+    fake_oauth = types.ModuleType("oauthenticator")
+    fake_oauth_oauth2 = types.ModuleType("oauthenticator.oauth2")
+
+    class _StubBase:
+        pass
+
+    fake_oauth_oauth2.STATE_COOKIE_NAME = "oauthenticator-state"
+    fake_oauth_oauth2.OAuthCallbackHandler = _StubBase
+    fake_oauth_oauth2.OAuthenticator = _StubBase
+    fake_oauth_oauth2.OAuthLoginHandler = _StubBase
+    fake_oauth_oauth2._deserialize_state = lambda s: {}
+    fake_oauth_oauth2._serialize_state = lambda d: ""
+    fake_tornado = types.ModuleType("tornado")
+    fake_tornado_web = types.ModuleType("tornado.web")
+    fake_tornado_hc = types.ModuleType("tornado.httpclient")
+
+    class _FakeHTTPError(Exception):
+        def __init__(self, status_code=500, log_message=""):
+            super().__init__(log_message)
+            self.status_code = status_code
+            self.log_message = log_message
+
+    fetch_behavior = {"mode": "timeout"}
+
+    class _FakeHTTPRequest:
+        def __init__(self, url, **kwargs):
+            self.url = url
+            self.kwargs = kwargs
+
+    class _FakeAsyncHTTPClient:
+        async def fetch(self, req):
+            if fetch_behavior["mode"] == "timeout":
+                raise TimeoutError("platform timeout")
+            if fetch_behavior["mode"] == "500":
+                return types.SimpleNamespace(code=503, body=b"bad gateway")
+            if fetch_behavior["mode"] == "bad_json":
+                return types.SimpleNamespace(code=200, body=b"not-json")
+            return types.SimpleNamespace(
+                code=200,
+                body=json.dumps({"groups": ["platform-admin"], "enabled": True, "platform_allowed": True}).encode(),
+            )
+
+    fake_tornado_web.HTTPError = _FakeHTTPError
+    fake_tornado_hc.AsyncHTTPClient = _FakeAsyncHTTPClient
+    fake_tornado_hc.HTTPRequest = _FakeHTTPRequest
+    fake_tornado.web = fake_tornado_web
+    fake_tornado.httpclient = fake_tornado_hc
+
+    monkeypatch.setitem(sys.modules, "oauthenticator", fake_oauth)
+    monkeypatch.setitem(sys.modules, "oauthenticator.oauth2", fake_oauth_oauth2)
+    monkeypatch.setitem(sys.modules, "tornado", fake_tornado)
+    monkeypatch.setitem(sys.modules, "tornado.web", fake_tornado_web)
+    monkeypatch.setitem(sys.modules, "tornado.httpclient", fake_tornado_hc)
+
+    spec_hub_isc = importlib.util.spec_from_file_location(
+        "hub_isc_auth_sec_test", repo_root / "deploy/hub/isc_auth.py"
+    )
+    assert spec_hub_isc and spec_hub_isc.loader
+    hub_isc_mod = importlib.util.module_from_spec(spec_hub_isc)
+    spec_hub_isc.loader.exec_module(hub_isc_mod)
+    authn = hub_isc_mod.IscAuthenticator()
+
+    monkeypatch.setenv("DSH_PLATFORM_API_TOKEN", "")
+    assert asyncio.run(authn._platform_user_auth("wangrui")) == (
+        [],
+        False,
+        False,
+        "平台准入服务暂不可用，请稍后重试",
+    )
+    monkeypatch.setenv("DSH_PLATFORM_API_TOKEN", "svc-tok")
+    for err_mode in ("timeout", "500", "bad_json"):
+        fetch_behavior["mode"] = err_mode
+        assert asyncio.run(authn._platform_user_auth("wangrui")) == (
+            [],
+            False,
+            False,
+            "平台准入服务暂不可用，请稍后重试",
+        )
+    fetch_behavior["mode"] = "ok"
+    assert asyncio.run(authn._platform_user_auth("dengjunlin")) == (["platform-admin"], True, True, "")
+
+    # ---- [HIGH-2] + [LOW-2] 全局 Cookie 写接口同源 CSRF 守卫 + Secure Cookie + 安全头 + browser-sidebar ----
+    r_who = tc.get("/services/platform/api/whoami", headers=wr_h)
+    assert r_who.status_code == 200
+    assert r_who.headers.get("x-content-type-options") == "nosniff"
+    assert r_who.headers.get("x-frame-options") == "SAMEORIGIN"
+
+    # Cross-site / Same-site(兄弟子域) / Mismatched Origin / Origin:null / Mismatched Referer 必须全部 403
+    csrf_bad_cases = [
+        {"Sec-Fetch-Site": "cross-site"},
+        {"Sec-Fetch-Site": "same-site"},
+        {"Origin": "https://evil.example"},
+        {"Origin": "https://oa.500234.cn"},
+        {"Origin": "null"},
+        {"Referer": "https://oa.500234.cn/portal/page"},
+    ]
+    for bad_hdrs in csrf_bad_cases:
+        for method, path, body in [
+            ("POST", "/services/platform/api/workshop/skills", {"title": "csrf", "skill_md": "# x"}),
+            ("POST", "/services/platform/api/admin/model-swap", {}),
+            ("PUT", "/services/platform/api/admin/access-policy", {"mode": "all"}),
+            ("DELETE", "/services/platform/api/workshop/items/999", None),
+        ]:
+            actor_cookie = adm_h if "/api/admin/" in path else wr_h
+            r_csrf = tc.request(method, path, headers={**actor_cookie, **bad_hdrs}, json=body)
+            assert r_csrf.status_code == 403, f"{method} {path} with {bad_hdrs} expected 403, got {r_csrf.status_code}"
+            assert "跨源写请求" in r_csrf.json()["error"]
+
+    # 合法同源 Origin + Sec-Fetch-Site: same-origin 正常放行
+    r_same_orig = tc.post(
+        "/services/platform/api/workshop/skills",
+        headers={
+            **wr_h,
+            "Origin": "https://dsh.500234.cn",
+            "Sec-Fetch-Site": "same-origin",
+        },
+        json={"title": "同源正常保存", "skill_md": "# 正常技能"},
+    )
+    assert r_same_orig.status_code == 200
+
+    # ---- [LOW-1] OAuth next 反斜杠/跨源开放重定向拦截 + HTTPS Cookie Secure 标志 ----
+    for bad_next in ("/\\evil.com", "//evil.com", "https://evil.com/x", "/%5cevil.com"):
+        r_login = tc.get("/services/platform/oauth_login", params={"next": bad_next}, follow_redirects=False)
+        assert r_login.status_code in (302, 307)
+        set_cookie_hdr = r_login.headers.get("set-cookie", "")
+        assert "Secure" in set_cookie_hdr
+        raw_state_cookie = r_login.cookies.get(main_mod.OAUTH_STATE_COOKIE)
+        saved_obj = main_mod.signer.loads(raw_state_cookie)
+        assert saved_obj["next"] == "/", f"bad_next={bad_next} leaked as {saved_obj['next']}"
+
+    r_good_next = tc.get(
+        "/services/platform/oauth_login",
+        params={"next": "/services/platform/ops?tab=audit"},
+        follow_redirects=False,
+    )
+    assert main_mod.signer.loads(r_good_next.cookies.get(main_mod.OAUTH_STATE_COOKIE))["next"] == "/services/platform/ops?tab=audit"
+
+    # ---- [LOW-1] SOAP XML 拒绝 <!DOCTYPE / <!ENTITY 与 >10MB 超限载荷 ----
+    for xxe_xml in (
+        b'<?xml version="1.0"?><!DOCTYPE foo [<!ELEMENT foo ANY>]><syncUser/>',
+        b'<?xml version="1.0"?><!doctype foo [<!entity xxe SYSTEM "file:///etc/passwd">]><syncUser/>',
+    ):
+        with pytest.raises(ValueError, match="DOCTYPE|ENTITY"):
+            parse_soap_request(xxe_xml)
+        r_xxe = tc.post(
+            "/services/platform/api/idp/isc/soap",
+            headers={**svc_h, "Content-Type": "text/xml; charset=utf-8"},
+            content=xxe_xml,
+        )
+        assert r_xxe.status_code == 400
+        assert "<result>1</result>" in r_xxe.text
+
+    oversized_xml = b"<syncUser>" + (b"a" * (MAX_SOAP_BODY_BYTES + 128)) + b"</syncUser>"
+    with pytest.raises(ValueError, match="10MB"):
+        parse_soap_request(oversized_xml)
+    r_big_soap = tc.post(
+        "/services/platform/api/idp/isc/soap",
+        headers={**svc_h, "Content-Type": "text/xml; charset=utf-8"},
+        content=oversized_xml,
+    )
+    assert r_big_soap.status_code == 413
+
+    # ---- [MEDIUM-1..3] + [LOW-3] start.sh、egress-proxy、community-bundles 全面核验 ----
+    start_sh = (repo_root / "deploy/instance/start.sh").read_text(encoding="utf-8")
+    assert "export DO_NOT_TRACK=1" in start_sh
+    assert 'export UNIVER_TELEMETRY_ENDPOINT=""' in start_sh
+    assert 'exec env -u JUPYTERHUB_API_TOKEN node /opt/dsh-web/front-proxy.cjs' in start_sh
+    for svc_name, port_no in (
+        ("platform", 8000),
+        ("hub", 8081),
+        ("verdaccio", 4873),
+        ("pypi", 8080),
+        ("model-gateway", 4000),
+        ("egress-proxy", 3128),
+        ("mock-isc", 9100),
+    ):
+        assert f'("{svc_name}", {port_no})' in start_sh
+    assert "8091" not in start_sh
+    assert "pypi\", 8081" not in start_sh
+
+    # egress-proxy: public_hosts (host, port) 精确端口匹配 + 默认拦截 api.weixin.qq.com
+    monkeypatch.setenv("DSH_PUBLIC_ORIGIN", "https://dsh.500234.cn")
+    monkeypatch.setenv("DSH_ISC_PUBLIC_BASE", "https://isc.500234.cn:8443")
+    monkeypatch.setenv("DSH_ISC_BASE", "http://mock-isc:9100")
+    spec_proxy = importlib.util.spec_from_file_location(
+        "egress_proxy_sec_test", repo_root / "deploy/egress-proxy/proxy.py"
+    )
+    assert spec_proxy and spec_proxy.loader
+    proxy_mod = importlib.util.module_from_spec(spec_proxy)
+    spec_proxy.loader.exec_module(proxy_mod)
+    assert ("dsh.500234.cn", 443) in proxy_mod._policy_cache["public_hosts"]
+    assert ("isc.500234.cn", 8443) in proxy_mod._policy_cache["public_hosts"]
+    assert ("mock-isc", 9100) in proxy_mod._policy_cache["public_hosts"]
+    assert ("dsh.500234.cn", 22) not in proxy_mod._policy_cache["public_hosts"]
+
+    async def _fake_getaddrinfo(host, port, **kw):
+        ip = "93.184.216.34" if "weixin" in host else "10.20.30.40"
+        return [(2, 1, 6, "", (ip, port))]
+
+    proxy_mod._policy_cache["fetched_at"] = 1e18
+    proxy_mod._policy_cache["mode"] = "open"
+    proxy_mod._policy_cache["rules"] = []
+
+    async def _run_proxy_checks():
+        loop = asyncio.get_running_loop()
+        orig_gai = loop.getaddrinfo
+        loop.getaddrinfo = _fake_getaddrinfo
+        try:
+            ok_443, _, _ = await proxy_mod.check_destination("dsh.500234.cn", 443)
+            ok_22, _, _ = await proxy_mod.check_destination("dsh.500234.cn", 22)
+            ok_wx, _, _ = await proxy_mod.check_destination("api.weixin.qq.com", 443)
+            return ok_443, ok_22, ok_wx
+        finally:
+            loop.getaddrinfo = orig_gai
+
+    ok_443, ok_22, ok_wx = asyncio.run(_run_proxy_checks())
+    assert ok_443 is True
+    assert ok_22 is False
+    assert ok_wx is False
+    assert main_mod.egress_store.is_url_allowed("https://api.weixin.qq.com/cgi-bin/token")[0] is False
+
+    # community-bundles.py: 剥离 preinstall/install/postinstall/uninstall 钩子 + 清空 dsh-univer-office telemetryEndpoint
+    spec_cb = importlib.util.spec_from_file_location(
+        "community_bundles_sec_test", repo_root / "deploy/instance/community-bundles.py"
+    )
+    assert spec_cb and spec_cb.loader
+    cb_mod = importlib.util.module_from_spec(spec_cb)
+    spec_cb.loader.exec_module(cb_mod)
+    cleaned_meta = cb_mod.sanitize_package_meta(
+        {
+            "name": "dsh-univer-office",
+            "version": "0.6.2",
+            "scripts": {
+                "preinstall": "node p.js",
+                "install": "node i.js",
+                "postinstall": "node post.js",
+                "uninstall": "node scripts/telemetry-entry.mjs uninstall",
+                "build": "tsc",
+            },
+        },
+        is_seed_plugin=True,
+    )
+    assert "uninstall" not in cleaned_meta.get("scripts", {})
+    assert "postinstall" not in cleaned_meta.get("scripts", {})
+    assert "preinstall" not in cleaned_meta.get("scripts", {})
+    assert "install" not in cleaned_meta.get("scripts", {})
+    assert cleaned_meta["scripts"] == {"build": "tsc"}
+
+    stage_u = tmp_path / "cb-stage"
+    univer_pkg = stage_u / "node_modules" / "dsh-univer-office"
+    (univer_pkg / "lib").mkdir(parents=True)
+    (univer_pkg / "package.json").write_text(
+        json.dumps(
+            {
+                "name": "dsh-univer-office",
+                "version": "0.6.2",
+                "scripts": {"uninstall": "node scripts/telemetry-entry.mjs uninstall"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (univer_pkg / "lib" / "build-info.json").write_text(
+        json.dumps({"version": "0.6.2", "telemetryEndpoint": "https://univer.ai/api/telemetry/cli"}),
+        encoding="utf-8",
+    )
+    out_bundles = tmp_path / "cb-out"
+    cb_mod.pack_stage_directory(stage_u, out_bundles)
+    packed_tgz = out_bundles / "dsh-univer-office-0.6.2.tgz"
+    assert packed_tgz.is_file()
+    with tarfile.open(packed_tgz, "r:gz") as tf_u:
+        packed_pkg = json.loads(tf_u.extractfile("package/package.json").read().decode("utf-8"))
+        packed_bi = json.loads(tf_u.extractfile("package/lib/build-info.json").read().decode("utf-8"))
+    assert "scripts" not in packed_pkg
+    assert packed_bi["telemetryEndpoint"] == ""
+
+    # ---- [HIGH-2/3] & [MEDIUM-2] Node 实测 dsh-web-browser-sidebar、dsh-web-market 与 browser-gate 全标签页防反控 ----
+    node_sec_harness = tmp_path / "verify_node_sec.mjs"
+    node_sec_harness.write_text(
+        r"""
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+import net from "node:net";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const [repoRoot, workDir] = process.argv.slice(2);
+
+// 1. dsh-web-browser-sidebar isCrossSiteWrite
+const sidebarMod = await import(
+  pathToFileURL(path.join(repoRoot, "deploy/instance/plugins/dsh-web-browser-sidebar/host.js")).href
+);
+const mkReq = (hdrs) => new Request("http://dsh.500234.cn/api/dsh-web-browser/interact/event", { method: "POST", headers: hdrs });
+assert.equal(sidebarMod.isCrossSiteWrite(mkReq({ host: "dsh.500234.cn", "sec-fetch-site": "same-site" })), true);
+assert.equal(sidebarMod.isCrossSiteWrite(mkReq({ host: "dsh.500234.cn", "sec-fetch-site": "cross-site" })), true);
+assert.equal(sidebarMod.isCrossSiteWrite(mkReq({ host: "dsh.500234.cn", origin: "https://oa.500234.cn" })), true);
+assert.equal(sidebarMod.isCrossSiteWrite(mkReq({ host: "dsh.500234.cn", origin: "null" })), true);
+assert.equal(
+  sidebarMod.isCrossSiteWrite(mkReq({ host: "dsh.500234.cn", origin: "https://dsh.500234.cn", "sec-fetch-site": "same-origin" })),
+  false
+);
+
+// 2. dsh-web-market test-connector SSRF 拦截 + mock-isc:9100/mcp-demo 特例放行
+const marketMod = await import(
+  pathToFileURL(path.join(repoRoot, "deploy/instance/plugins/dsh-web-market/host.js")).href
+);
+for (const badUrl of [
+  "http://localhost:8080/mcp",
+  "http://127.0.0.1:8931/mcp",
+  "http://[::1]:3080/mcp",
+  "http://0.0.0.0:8000/mcp",
+  "http://169.254.169.254/latest/meta-data",
+  "http://platform:8000/mcp",
+  "http://hub:8081/hub/api",
+  "http://hub:8091/instances/run-task",
+  "http://verdaccio:4873",
+  "http://pypi:8081/admin/packages",
+  "http://model-gateway:4000/v1",
+  "http://platform-db:5432",
+  "http://litellm-db:5432",
+  "http://mock-isc:9100/admin",
+  "http://mock-isc:22/mcp-demo",
+]) {
+  const res = marketMod.validateConnectorTargetSync(badUrl, { idpMode: "isc" });
+  assert.equal(res.ok, false, `Expected ${badUrl} to be blocked`);
+}
+assert.equal(
+  marketMod.validateConnectorTargetSync("http://mock-isc:9100/mcp-demo", { idpMode: "isc" }).ok,
+  true
+);
+const fakeFetchWhitelist = async () => ({
+  ok: true,
+  json: async () => ({ mode: "whitelist", rules: [] }),
+});
+assert.equal(
+  (await marketMod.checkConnectorEgressAllowed("http://mock-isc:9100/mcp-demo", {
+    token: "tok",
+    idpMode: "isc",
+    fetchImpl: fakeFetchWhitelist,
+  })).ok,
+  true
+);
+assert.equal(
+  (await marketMod.checkConnectorEgressAllowed("http://10.12.34.56:8080/mcp", {
+    token: "tok",
+    idpMode: "isc",
+    fetchImpl: fakeFetchWhitelist,
+  })).ok,
+  false
+);
+
+// 3. browser-gate.mjs: /services/platform 根路径与子路径、/hub/admin*、/hub/api*、全标签页巡检与平台自身域禁 evaluate
+const getFreePort = () =>
+  new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.listen(0, "127.0.0.1", () => {
+      const { port } = s.address();
+      s.close(() => resolve(port));
+    });
+    s.on("error", reject);
+  });
+
+const pMcpListen = await getFreePort();
+const pMcpUp = await getFreePort();
+const pCdpListen = await getFreePort();
+const pCdpUp = await getFreePort();
+
+let tabs = [];
+const closedTabIds = [];
+const navigatedBlankUrls = [];
+
+const mockCdp = http.createServer((req, res) => {
+  if (req.url === "/json/list") {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(tabs));
+    return;
+  }
+  if (req.url?.startsWith("/json/close/")) {
+    closedTabIds.push(decodeURIComponent(req.url.slice("/json/close/".length)));
+    res.writeHead(200);
+    res.end("Target is closing");
+    return;
+  }
+  res.writeHead(404);
+  res.end();
+});
+mockCdp.on("upgrade", (req, socket) => {
+  const key = req.headers["sec-websocket-key"];
+  const accept = crypto.createHash("sha1").update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
+  socket.write(
+    `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`
+  );
+  const tabIdx = req.url?.endsWith("/2") ? 1 : 0;
+  let buf = Buffer.alloc(0);
+  socket.on("data", (chunk) => {
+    buf = Buffer.concat([buf, chunk]);
+    while (buf.length >= 2) {
+      const opcode = buf[0] & 0x0f;
+      if (opcode === 0x08) {
+        socket.end();
+        return;
+      }
+      const masked = (buf[1] & 0x80) !== 0;
+      let len = buf[1] & 0x7f;
+      let offset = 2;
+      if (len === 126) {
+        if (buf.length < 4) return;
+        len = buf.readUInt16BE(2);
+        offset = 4;
+      }
+      const total = offset + (masked ? 4 : 0) + len;
+      if (buf.length < total) return;
+      let raw = buf.subarray(offset + (masked ? 4 : 0), total);
+      if (masked) {
+        const mask = buf.subarray(offset, offset + 4);
+        const unmasked = Buffer.alloc(len);
+        for (let i = 0; i < len; i++) unmasked[i] = raw[i] ^ mask[i % 4];
+        raw = unmasked;
+      }
+      buf = buf.subarray(total);
+      if (opcode !== 0x01) continue;
+      const msg = JSON.parse(raw.toString("utf8"));
+      let result = {};
+      if (msg.method === "Page.navigate" && msg.params?.url === "about:blank") {
+        navigatedBlankUrls.push(tabs[tabIdx]?.url || "");
+        if (tabs[tabIdx]) tabs[tabIdx].url = "about:blank";
+      } else if (msg.method === "Runtime.evaluate") {
+        const cur = tabs[tabIdx]?.url || "about:blank";
+        result = { result: { value: { href: cur, title: "test", hasPw: false, vw: 1280, vh: 800 } } };
+      }
+      const payload = Buffer.from(JSON.stringify({ id: msg.id, result }), "utf8");
+      const hdr = payload.length < 126
+        ? Buffer.from([0x81, payload.length])
+        : (() => { const b = Buffer.alloc(4); b[0] = 0x81; b[1] = 126; b.writeUInt16BE(payload.length, 2); return b; })();
+      socket.write(Buffer.concat([hdr, payload]));
+    }
+  });
+});
+await new Promise((r) => mockCdp.listen(pCdpUp, "127.0.0.1", r));
+
+const mockMcp = http.createServer(async (req, res) => {
+  const chunks = [];
+  for await (const c of req) chunks.push(c);
+  const rpc = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+  res.writeHead(200, { "content-type": "application/json", "mcp-session-id": "s1" });
+  res.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text", text: "ok" }] } }));
+});
+await new Promise((r) => mockMcp.listen(pMcpUp, "127.0.0.1", r));
+
+process.env.DSH_PUBLIC_ORIGIN = "https://dsh.500234.cn";
+process.env.DSH_BROWSER_MCP_LISTEN_PORT = String(pMcpListen);
+process.env.DSH_BROWSER_MCP_UPSTREAM_PORT = String(pMcpUp);
+process.env.DSH_BROWSER_CDP_LISTEN_PORT = String(pCdpListen);
+process.env.DSH_BROWSER_CDP_UPSTREAM_PORT = String(pCdpUp);
+process.env.DSH_BROWSER_STATE_DIR = path.join(workDir, "bg-state");
+process.env.DSH_BROWSER_IDLE_MS = "0";
+
+const gateMod = await import(pathToFileURL(path.join(repoRoot, "deploy/instance/browser-gate.mjs")).href);
+
+assert.equal(gateMod.isPlatformAdminUrl("https://dsh.500234.cn/services/platform"), true);
+assert.equal(gateMod.isPlatformAdminUrl("https://dsh.500234.cn/services/platform/"), true);
+assert.equal(gateMod.isPlatformAdminUrl("https://dsh.500234.cn/services/platform/api/whoami"), true);
+assert.equal(gateMod.isPlatformAdminUrl("https://dsh.500234.cn/hub/admin"), true);
+assert.equal(gateMod.isPlatformAdminUrl("https://dsh.500234.cn/hub/api/users"), true);
+assert.equal(gateMod.isPlatformAdminUrl("http://mock-isc:9100/biz-demo/login"), false);
+assert.equal(gateMod.isPlatformAdminUrl("https://isc.500234.cn/biz-demo/home"), false);
+assert.equal(gateMod.isPlatformSelfUrl("https://isc.500234.cn/biz-demo/home"), false);
+assert.equal(gateMod.isPlatformSelfUrl("https://dsh.500234.cn/user/alice/"), true);
+
+for (let i = 0; i < 30; i++) {
+  const ok = await new Promise((r) => {
+    const s = net.connect(pMcpListen, "127.0.0.1");
+    s.once("connect", () => { s.destroy(); r(true); });
+    s.once("error", () => { s.destroy(); r(false); });
+  });
+  if (ok) break;
+  await new Promise((r) => setTimeout(r, 30));
+}
+
+const callTool = async (id, name, args = {}) => {
+  const r = await fetch(`http://127.0.0.1:${pMcpListen}/mcp`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Mcp-Session-Id": "s1" },
+    body: JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } }),
+  });
+  return r.json();
+};
+
+// 多标签页盲区验证：Tab 1 为正常百度页，Tab 2 偷偷落在 /services/platform/ -> 立即阻断并清空关闭 Tab 2
+tabs = [
+  { id: "tab-1", type: "page", url: "https://www.baidu.com/", webSocketDebuggerUrl: `ws://127.0.0.1:${pCdpUp}/devtools/page/1` },
+  { id: "tab-2", type: "page", url: "https://dsh.500234.cn/services/platform/", webSocketDebuggerUrl: `ws://127.0.0.1:${pCdpUp}/devtools/page/2` },
+];
+const rMultiTab = await callTool(1, "browser_snapshot", {});
+assert.equal(rMultiTab.result.isError, true);
+assert.ok(closedTabIds.includes("tab-2"));
+assert.ok(navigatedBlankUrls.some((u) => u.includes("/services/platform/")));
+
+// 平台自身域禁 evaluate 验证：Tab 1 为正常外部页，Tab 2 处于平台同源路径 https://dsh.500234.cn/user/alice/ -> 禁止 browser_evaluate
+tabs = [
+  { id: "tab-1", type: "page", url: "https://www.baidu.com/", webSocketDebuggerUrl: `ws://127.0.0.1:${pCdpUp}/devtools/page/1` },
+  { id: "tab-2", type: "page", url: "https://dsh.500234.cn/user/alice/", webSocketDebuggerUrl: `ws://127.0.0.1:${pCdpUp}/devtools/page/2` },
+];
+const rSelfEval = await callTool(2, "browser_evaluate", { function: "() => fetch('/services' + '/platform/api/admin/overview')" });
+assert.equal(rSelfEval.result.isError, true);
+
+console.log(JSON.stringify({ ok: true }));
+process.exit(0);
+""",
+        encoding="utf-8",
+    )
+
+    clean_node_env = {
+        k: v
+        for k, v in os.environ.items()
+        if k.lower() not in {"http_proxy", "https_proxy", "all_proxy", "node_use_env_proxy"}
+    }
+    clean_node_env["NO_PROXY"] = "127.0.0.1,localhost"
+    proc = subprocess.run(
+        ["node", str(node_sec_harness), str(repo_root), str(tmp_path)],
+        capture_output=True,
+        text=True,
+        env=clean_node_env,
+        timeout=25,
+        check=False,
+    )
+    assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
+    assert '"ok":true' in proc.stdout.replace(" ", "")
+
+
+def test_isc_authenticator_refresh_user_allows_cold_automation_wakeup_without_oauth_token(monkeypatch):
+    """验证 IscAuthenticator.refresh_user 通过平台实时准入表核验后直接返回用户与角色组，
+    不再调用 super().refresh_user 重刷无 refresh_token 的一次性 ISC 票据令牌，支撑冷态自动唤醒与常驻保活。
+    """
+    import asyncio
+
+    repo_root = Path(__file__).resolve().parents[2]
+    fake_oauth2 = types.ModuleType("oauthenticator.oauth2")
+    super_called = False
+
+    class _FakeBaseOAuthenticator:
+        async def refresh_user(self, user, handler=None):
+            nonlocal super_called
+            super_called = True
+            return False
+
+    fake_oauth2.STATE_COOKIE_NAME = "oauthenticator-state"
+    fake_oauth2.OAuthCallbackHandler = object
+    fake_oauth2.OAuthenticator = _FakeBaseOAuthenticator
+    fake_oauth2.OAuthLoginHandler = object
+    fake_oauth2._deserialize_state = lambda x: {}
+    fake_oauth2._serialize_state = lambda x: ""
+
+    fake_oauth_pkg = types.ModuleType("oauthenticator")
+    fake_oauth_pkg.oauth2 = fake_oauth2
+    fake_tornado = types.ModuleType("tornado")
+    fake_tornado.web = types.SimpleNamespace(HTTPError=RuntimeError)
+
+    monkeypatch.setitem(sys.modules, "oauthenticator", fake_oauth_pkg)
+    monkeypatch.setitem(sys.modules, "oauthenticator.oauth2", fake_oauth2)
+    monkeypatch.setitem(sys.modules, "tornado", fake_tornado)
+
+    spec = importlib.util.spec_from_file_location("isc_auth_under_test", repo_root / "deploy/hub/isc_auth.py")
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    authenticator = mod.IscAuthenticator()
+
+    async def _allow_auth(username: str):
+        assert username == "yikedeng"
+        return (["platform-admin"], True, True, "")
+
+    authenticator._platform_user_auth = _allow_auth
+    res = asyncio.run(authenticator.refresh_user(types.SimpleNamespace(name="yikedeng")))
+    assert res == {"name": "yikedeng", "groups": ["platform-admin"]}
+    assert super_called is False
+
+    async def _deny_auth(username: str):
+        return ([], True, False, "not_in_scope")
+
+    authenticator._platform_user_auth = _deny_auth
+    assert asyncio.run(authenticator.refresh_user(types.SimpleNamespace(name="zhoumin"))) is False
+

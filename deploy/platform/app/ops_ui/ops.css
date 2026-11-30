@@ -474,7 +474,7 @@ html, body {
   background: var(--q-surface-1);
 }
 
-/* 全屏会话审计回放阅读器与 OnlyOffice 在线编辑器浮层 */
+/* 全屏会话审计回放阅读器浮层 */
 .ops-replay-screen {
   position: fixed;
   inset: 0;

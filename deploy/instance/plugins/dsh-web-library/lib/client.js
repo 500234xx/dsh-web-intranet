@@ -44,7 +44,7 @@ var require_use_sync_external_store_shim_development = __commonJS({
         return x === y && (0 !== x || 1 / x === 1 / y) || x !== x && y !== y;
       }
       function useSyncExternalStore$2(subscribe, getSnapshot) {
-        didWarnOld18Alpha || void 0 === React16.startTransition || (didWarnOld18Alpha = true, console.error(
+        didWarnOld18Alpha || void 0 === React13.startTransition || (didWarnOld18Alpha = true, console.error(
           "You are using an outdated, pre-release alpha of React 18 that does not support useSyncExternalStore. The use-sync-external-store shim will not work correctly. Upgrade to a newer pre-release."
         ));
         var value = getSnapshot();
@@ -54,7 +54,7 @@ var require_use_sync_external_store_shim_development = __commonJS({
             "The result of getSnapshot should be cached to avoid an infinite loop"
           ), didWarnUncachedGetSnapshot = true);
         }
-        cachedValue = useState9({
+        cachedValue = useState7({
           inst: { value, getSnapshot }
         });
         var inst = cachedValue[0].inst, forceUpdate = cachedValue[1];
@@ -66,7 +66,7 @@ var require_use_sync_external_store_shim_development = __commonJS({
           },
           [subscribe, value, getSnapshot]
         );
-        useEffect10(
+        useEffect7(
           function() {
             checkIfSnapshotChanged(inst) && forceUpdate({ inst });
             return subscribe(function() {
@@ -92,8 +92,8 @@ var require_use_sync_external_store_shim_development = __commonJS({
         return getSnapshot();
       }
       "undefined" !== typeof __REACT_DEVTOOLS_GLOBAL_HOOK__ && "function" === typeof __REACT_DEVTOOLS_GLOBAL_HOOK__.registerInternalModuleStart && __REACT_DEVTOOLS_GLOBAL_HOOK__.registerInternalModuleStart(Error());
-      var React16 = require("react"), objectIs = "function" === typeof Object.is ? Object.is : is, useState9 = React16.useState, useEffect10 = React16.useEffect, useLayoutEffect2 = React16.useLayoutEffect, useDebugValue2 = React16.useDebugValue, didWarnOld18Alpha = false, didWarnUncachedGetSnapshot = false, shim = "undefined" === typeof window || "undefined" === typeof window.document || "undefined" === typeof window.document.createElement ? useSyncExternalStore$1 : useSyncExternalStore$2;
-      exports.useSyncExternalStore = void 0 !== React16.useSyncExternalStore ? React16.useSyncExternalStore : shim;
+      var React13 = require("react"), objectIs = "function" === typeof Object.is ? Object.is : is, useState7 = React13.useState, useEffect7 = React13.useEffect, useLayoutEffect2 = React13.useLayoutEffect, useDebugValue2 = React13.useDebugValue, didWarnOld18Alpha = false, didWarnUncachedGetSnapshot = false, shim = "undefined" === typeof window || "undefined" === typeof window.document || "undefined" === typeof window.document.createElement ? useSyncExternalStore$1 : useSyncExternalStore$2;
+      exports.useSyncExternalStore = void 0 !== React13.useSyncExternalStore ? React13.useSyncExternalStore : shim;
       "undefined" !== typeof __REACT_DEVTOOLS_GLOBAL_HOOK__ && "function" === typeof __REACT_DEVTOOLS_GLOBAL_HOOK__.registerInternalModuleStop && __REACT_DEVTOOLS_GLOBAL_HOOK__.registerInternalModuleStop(Error());
     })();
   }
@@ -120,9 +120,9 @@ var require_with_selector_development = __commonJS({
         return x === y && (0 !== x || 1 / x === 1 / y) || x !== x && y !== y;
       }
       "undefined" !== typeof __REACT_DEVTOOLS_GLOBAL_HOOK__ && "function" === typeof __REACT_DEVTOOLS_GLOBAL_HOOK__.registerInternalModuleStart && __REACT_DEVTOOLS_GLOBAL_HOOK__.registerInternalModuleStart(Error());
-      var React16 = require("react"), shim = require_shim(), objectIs = "function" === typeof Object.is ? Object.is : is, useSyncExternalStore2 = shim.useSyncExternalStore, useRef8 = React16.useRef, useEffect10 = React16.useEffect, useMemo5 = React16.useMemo, useDebugValue2 = React16.useDebugValue;
+      var React13 = require("react"), shim = require_shim(), objectIs = "function" === typeof Object.is ? Object.is : is, useSyncExternalStore2 = shim.useSyncExternalStore, useRef6 = React13.useRef, useEffect7 = React13.useEffect, useMemo5 = React13.useMemo, useDebugValue2 = React13.useDebugValue;
       exports.useSyncExternalStoreWithSelector = function(subscribe, getSnapshot, getServerSnapshot, selector, isEqual) {
-        var instRef = useRef8(null);
+        var instRef = useRef6(null);
         if (null === instRef.current) {
           var inst = { hasValue: false, value: null };
           instRef.current = inst;
@@ -163,7 +163,7 @@ var require_with_selector_development = __commonJS({
           [getSnapshot, getServerSnapshot, selector, isEqual]
         );
         var value = useSyncExternalStore2(subscribe, instRef[0], instRef[1]);
-        useEffect10(
+        useEffect7(
           function() {
             inst.hasValue = true;
             inst.value = value;
@@ -313,7 +313,7 @@ if (import_react.default && typeof import_react.default === "object" && !import_
 }
 
 // deploy/instance/plugins/dsh-web-library/src/client.jsx
-var import_react17 = __toESM(require("react"), 1);
+var import_react14 = __toESM(require("react"), 1);
 
 // deploy/instance/ui-kit/src/icons.js
 var import_react2 = __toESM(require("react"), 1);
@@ -548,122 +548,6 @@ function useHostTheme() {
   }, []);
   return theme;
 }
-function expectedHostUser() {
-  if (typeof location === "undefined") return "";
-  const m = location.pathname.match(/^\/user\/([^/]+)(?:\/|$)/);
-  return m ? decodeURIComponent(m[1]) : "";
-}
-function getGlobalWarmState() {
-  if (!globalThis.__dshWarmSessionState) {
-    globalThis.__dshWarmSessionState = { inflight: null, ready: false, verifiedUser: "" };
-  }
-  return globalThis.__dshWarmSessionState;
-}
-function warmSession(_serviceBase = "/services/platform", force = false) {
-  const state = getGlobalWarmState();
-  if (state.inflight) return state.inflight;
-  const expected = expectedHostUser();
-  if (!force && state.ready && (!expected || !state.verifiedUser || state.verifiedUser === expected)) {
-    return Promise.resolve(true);
-  }
-  state.inflight = (async () => {
-    try {
-      if (!force) {
-        const probe = await fetch("/services/platform/api/whoami", { credentials: "include" });
-        if (probe.ok) {
-          const me = await probe.json().catch(() => null);
-          if (me && me.username && (!expected || me.username === expected)) {
-            state.ready = true;
-            state.verifiedUser = me.username;
-            return true;
-          }
-        }
-      }
-      const nextPath = encodeURIComponent("/services/platform/healthz");
-      const r = await fetch(`/services/platform/oauth_login?next=${nextPath}`, {
-        credentials: "include",
-        redirect: "follow"
-      });
-      if (!r.ok) {
-        state.ready = false;
-        return false;
-      }
-      state.ready = true;
-      state.verifiedUser = expected || state.verifiedUser;
-      return true;
-    } catch {
-      state.ready = false;
-      return false;
-    } finally {
-      state.inflight = null;
-    }
-  })();
-  return state.inflight;
-}
-function mapApiError(status, payload) {
-  const rawErr = payload?.error;
-  const code2 = typeof rawErr === "object" && rawErr?.code || payload?.code || "";
-  const serverMsg = (typeof rawErr === "object" ? rawErr?.message : rawErr) || payload?.detail || payload?.message || "";
-  if (status === 401) {
-    return { code: code2 || "unauthorized", message: "登录状态已过期，请重新登录", status };
-  }
-  if (status === 403) {
-    if (code2 === "forbidden_scope" || String(serverMsg).includes("接入组织范围")) {
-      return { code: "forbidden_scope", message: serverMsg || "当前账号不在业务接入组织范围内", status };
-    }
-    return { code: code2 || "forbidden", message: serverMsg || "您没有权限执行此操作", status };
-  }
-  if (status === 404) {
-    return { code: code2 || "not_found", message: serverMsg || "请求的内容不存在或已被删除", status };
-  }
-  if (status === 409) {
-    return { code: code2 || "conflict", message: serverMsg || "数据已被更新或状态已变化，请刷新后再试", status };
-  }
-  if (status === 400 || status === 422) {
-    return { code: code2 || "invalid", message: serverMsg || "填写内容未通过校验，请核对后重试", status };
-  }
-  if (status >= 500) {
-    const clean = serverMsg && /[\u4e00-\u9fa5]/.test(String(serverMsg)) ? String(serverMsg) : "服务暂时不可用，请稍后重试";
-    return { code: code2 || "server_error", message: clean, status };
-  }
-  return { code: code2 || "network_error", message: serverMsg || "网络请求异常，请稍后重试", status };
-}
-async function platformFetch(serviceBase, path, options = {}) {
-  const base3 = serviceBase.replace(/\/+$/, "");
-  await warmSession(base3);
-  const headers = new Headers(options.headers || {});
-  let body = options.body;
-  if (body && typeof body === "object" && !(body instanceof FormData) && !(body instanceof Blob) && !(body instanceof ArrayBuffer)) {
-    if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
-    body = JSON.stringify(body);
-  }
-  let res = await fetch(`${base3}${path}`, {
-    credentials: "include",
-    ...options,
-    headers,
-    body
-  });
-  if (res.status === 401) {
-    await warmSession(base3, true);
-    res = await fetch(`${base3}${path}`, {
-      credentials: "include",
-      ...options,
-      headers,
-      body
-    });
-  }
-  const ct = res.headers.get("content-type") || "";
-  const data = ct.includes("application/json") ? await res.json().catch(() => ({})) : await res.text().catch(() => "");
-  if (!res.ok) {
-    const mapped = mapApiError(res.status, typeof data === "object" ? data : { message: data });
-    const err = new Error(mapped.message);
-    err.status = mapped.status;
-    err.code = mapped.code;
-    err.payload = data;
-    throw err;
-  }
-  return data;
-}
 function fmtTime(val, { dateOnly = false } = {}) {
   if (!val) return "—";
   const raw = String(val).trim();
@@ -692,6 +576,14 @@ function fmtTime(val, { dateOnly = false } = {}) {
     return `${parts.month}-${parts.day} ${parts.hour === "24" ? "00" : parts.hour}:${parts.minute}`;
   }
   return `${parts.year}-${parts.month}-${parts.day}`;
+}
+function formatBytes(bytes, { emptyOnZero = false } = {}) {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n <= 0) return emptyOnZero ? "" : "0 B";
+  if (n < 1024) return `${Math.round(n)} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 function useDirtyGuard(dirty) {
   (0, import_react3.useEffect)(() => {
@@ -900,221 +792,6 @@ function useFloatingAnchor(open, wrapRef) {
   }, [open, wrapRef]);
   return rect;
 }
-function Combobox({
-  value,
-  onChange,
-  options = [],
-  placeholder = "请选择",
-  searchable = false,
-  searchPlaceholder = "搜索…",
-  allowClear = false,
-  inline: inline2 = false,
-  multiple = false,
-  disabled = false,
-  className = "",
-  testId
-}) {
-  const { portalNode } = (0, import_react4.useContext)(ThemeRootContext);
-  const [open, setOpen] = (0, import_react4.useState)(false);
-  const [kw, setKw] = (0, import_react4.useState)("");
-  const wrapRef = (0, import_react4.useRef)(null);
-  const popRef = (0, import_react4.useRef)(null);
-  const anchorRect = useFloatingAnchor(open, wrapRef);
-  (0, import_react4.useEffect)(() => {
-    if (!open || typeof document === "undefined") return void 0;
-    const onDoc = (e) => {
-      const inWrap = wrapRef.current && wrapRef.current.contains(e.target);
-      const inPop = popRef.current && popRef.current.contains(e.target);
-      if (!inWrap && !inPop) setOpen(false);
-    };
-    const onKey = (e) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        e.stopImmediatePropagation?.();
-        setOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", onDoc);
-    document.addEventListener("keydown", onKey, true);
-    return () => {
-      document.removeEventListener("mousedown", onDoc);
-      document.removeEventListener("keydown", onKey, true);
-    };
-  }, [open]);
-  const selectedSet = (0, import_react4.useMemo)(() => {
-    if (multiple) return new Set(Array.isArray(value) ? value.map(String) : []);
-    return new Set(value != null && value !== "" ? [String(value)] : []);
-  }, [value, multiple]);
-  const filtered = (0, import_react4.useMemo)(() => {
-    const q = kw.trim().toLowerCase();
-    if (!q) return options;
-    return options.filter((o) => `${o.label || ""} ${o.sub || ""} ${o.keywords || ""}`.toLowerCase().includes(q));
-  }, [options, kw]);
-  const grouped = (0, import_react4.useMemo)(() => {
-    const map3 = /* @__PURE__ */ new Map();
-    for (const o of filtered) {
-      const g = o.group || "";
-      if (!map3.has(g)) map3.set(g, []);
-      map3.get(g).push(o);
-    }
-    return [...map3.entries()];
-  }, [filtered]);
-  const triggerText = (0, import_react4.useMemo)(() => {
-    if (multiple) {
-      const picked = options.filter((o) => selectedSet.has(String(o.value)));
-      if (!picked.length) return null;
-      return picked.map((o) => o.label).join("、");
-    }
-    const found2 = options.find((o) => String(o.value) === String(value ?? ""));
-    return found2 || null;
-  }, [options, value, multiple, selectedSet]);
-  const pick = (optVal) => {
-    if (multiple) {
-      const cur = Array.isArray(value) ? [...value] : [];
-      const idx = cur.findIndex((x) => String(x) === String(optVal));
-      if (idx >= 0) cur.splice(idx, 1);
-      else cur.push(optVal);
-      onChange(cur);
-    } else {
-      onChange(optVal);
-      setOpen(false);
-      setKw("");
-    }
-  };
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { ref: wrapRef, className: `q-combo ${inline2 ? "q-combo--inline" : ""} ${className}`.trim(), "data-testid": testId, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
-      "button",
-      {
-        type: "button",
-        disabled,
-        className: "q-input q-combo__trigger",
-        "aria-haspopup": "listbox",
-        "aria-expanded": open ? "true" : "false",
-        onClick: () => setOpen((p) => !p),
-        children: [
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "q-combo__value", children: triggerText ? typeof triggerText === "string" ? triggerText : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-            triggerText.label,
-            triggerText.sub ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "q-combo__meta", children: [
-              " · ",
-              triggerText.sub
-            ] }) : null
-          ] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "q-combo__placeholder", children: placeholder }) }),
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Icon, { name: "chevronDown", size: 14 })
-        ]
-      }
-    ),
-    open && anchorRect && typeof document !== "undefined" ? (0, import_react_dom.createPortal)(
-      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
-        "div",
-        {
-          ref: popRef,
-          className: "q-pop",
-          role: "listbox",
-          style: {
-            position: "fixed",
-            left: Math.max(8, Math.min(anchorRect.left, anchorRect.vw - Math.max(anchorRect.width, 220) - 8)),
-            minWidth: Math.max(anchorRect.width, 220),
-            maxWidth: Math.min(420, anchorRect.vw - 16),
-            ...anchorRect.openUp ? { bottom: anchorRect.vh - anchorRect.top + 4 } : { top: anchorRect.bottom + 4 }
-          },
-          children: [
-            searchable || options.length > 7 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "q-combo__search-box", children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-              "input",
-              {
-                type: "search",
-                className: "q-input q-input--sm",
-                placeholder: searchPlaceholder,
-                value: kw,
-                onChange: (e) => setKw(e.target.value),
-                autoFocus: true
-              }
-            ) }) : null,
-            allowClear && !multiple && value !== "" && value != null ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: "q-combo__option", onClick: () => pick(""), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "q-muted", children: "不限 / 清空" }) }) : null,
-            grouped.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "q-subtle", style: { padding: "12px 8px", textAlign: "center" }, children: "无匹配项" }) : grouped.map(([grp, rows]) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_react4.default.Fragment, { children: [
-              grp ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "q-combo__group", children: grp }) : null,
-              rows.map((o) => {
-                const sel = selectedSet.has(String(o.value));
-                return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
-                  "button",
-                  {
-                    type: "button",
-                    role: "option",
-                    "aria-selected": sel ? "true" : "false",
-                    title: o.title || void 0,
-                    className: "q-combo__option",
-                    onClick: () => pick(o.value),
-                    children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "q-nowrap", children: o.label }),
-                      o.sub ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "q-combo__option-sub", children: o.sub }) : null
-                    ]
-                  },
-                  String(o.value)
-                );
-              })
-            ] }, grp || "_default"))
-          ]
-        }
-      ),
-      portalNode || document.body
-    ) : null
-  ] });
-}
-function PersonPicker({
-  users = [],
-  preferDeptName = "",
-  value,
-  onChange,
-  multiple = false,
-  allowClear = true,
-  placeholder = "选择人员",
-  disabled = false,
-  testId
-}) {
-  const options = (0, import_react4.useMemo)(() => {
-    const cleanRole = (u) => {
-      const parts = [u.dept_name || u.org_name || "", u.title || u.job_title || ""].map((s) => String(s || "").trim()).filter(Boolean);
-      const dedup = [];
-      for (const p of parts) {
-        if (!dedup.some((x) => x.includes(p) || p.includes(x))) dedup.push(p);
-      }
-      return dedup.join(" · ");
-    };
-    const sorted = [...users].sort((a, b) => {
-      const aPref = preferDeptName && (a.dept_name === preferDeptName || (a.dept_names || []).includes(preferDeptName)) ? 0 : 1;
-      const bPref = preferDeptName && (b.dept_name === preferDeptName || (b.dept_names || []).includes(preferDeptName)) ? 0 : 1;
-      if (aPref !== bPref) return aPref - bPref;
-      return String(a.display_name || a.name || a.username || "").localeCompare(String(b.display_name || b.name || b.username || ""), "zh-CN");
-    });
-    return sorted.map((u) => {
-      const uname = u.username || u.login_name;
-      const isPref = preferDeptName && (u.dept_name === preferDeptName || (u.dept_names || []).includes(preferDeptName));
-      return {
-        value: uname,
-        label: u.display_name || u.name || uname,
-        sub: cleanRole(u),
-        group: preferDeptName ? isPref ? `本部门 · ${preferDeptName}` : "本单位其他人员" : void 0,
-        keywords: `${uname} ${u.dept_name || ""} ${u.title || ""}`,
-        title: `${u.display_name || u.name || uname} (${uname})`
-      };
-    });
-  }, [users, preferDeptName]);
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-    Combobox,
-    {
-      value,
-      onChange,
-      options,
-      multiple,
-      allowClear,
-      searchable: true,
-      searchPlaceholder: "搜索姓名或部门…",
-      placeholder,
-      disabled,
-      testId
-    }
-  );
-}
 function DropdownMenu({ items = [], trigger, align = "right", label = "更多操作", testId }) {
   const { portalNode } = (0, import_react4.useContext)(ThemeRootContext);
   const [open, setOpen] = (0, import_react4.useState)(false);
@@ -1202,27 +879,6 @@ function DropdownMenu({ items = [], trigger, align = "right", label = "更多操
     ) : null
   ] });
 }
-function Tabs({ items = [], value, onChange, size = "md", className = "", testId }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: `q-tabs ${size === "sm" ? "q-tabs--sm" : ""} ${className}`.trim(), role: "tablist", "data-testid": testId, children: items.map((it) => {
-    const active = String(it.value) === String(value);
-    return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
-      "button",
-      {
-        type: "button",
-        role: "tab",
-        "aria-selected": active ? "true" : "false",
-        "data-testid": it.testId,
-        className: "q-tab",
-        onClick: () => onChange(it.value),
-        children: [
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: it.label }),
-          it.count != null ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CountBadge, { count: it.count, tone: it.countTone }) : null
-        ]
-      },
-      String(it.value)
-    );
-  }) });
-}
 function Segmented({ items = [], value, onChange, className = "", testId }) {
   return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: `q-seg ${className}`.trim(), role: "group", "data-testid": testId, children: items.map((it) => {
     const active = String(it.value) === String(value);
@@ -1245,12 +901,6 @@ function Segmented({ items = [], value, onChange, className = "", testId }) {
     );
   }) });
 }
-function StatusDot({ tone = "idle", label, children, className = "" }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: `q-status ${className}`.trim(), "data-tone": tone, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("i", { className: "q-status__dot", "aria-hidden": "true" }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: label ?? children })
-  ] });
-}
 function Tag({ icon, onRemove, children, className = "" }) {
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: `q-tag ${className}`.trim(), children: [
     icon ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Icon, { name: icon, size: 13 }) : null,
@@ -1260,10 +910,6 @@ function Tag({ icon, onRemove, children, className = "" }) {
       onRemove();
     }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Icon, { name: "x", size: 12 }) }) : null
   ] });
-}
-function CountBadge({ count, tone, className = "" }) {
-  if (count == null) return null;
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `q-count ${className}`.trim(), "data-tone": tone || void 0, children: count });
 }
 function DataTable({
   columns = [],
@@ -1342,76 +988,6 @@ function DataTable({
       );
     }) })
   ] }) });
-}
-function Drawer({
-  open = true,
-  size = "m",
-  eyebrow,
-  title,
-  holdBar,
-  tools,
-  footer,
-  dirty = false,
-  onClose,
-  children,
-  testId
-}) {
-  const confirm = useConfirm();
-  const requestClose = (0, import_react4.useCallback)(
-    async (fromScrim = false) => {
-      if (!onClose) return;
-      if (dirty) {
-        if (fromScrim) return;
-        const ok = confirm ? await confirm({
-          title: "放弃未保存的修改？",
-          body: "当前表单存在尚未保存的内容，关闭后修改将丢失。",
-          confirmText: "放弃修改",
-          cancelText: "继续编辑",
-          tone: "danger"
-        }) : window.confirm("放弃未保存的修改？");
-        if (!ok) return;
-      }
-      onClose();
-    },
-    [dirty, onClose, confirm]
-  );
-  (0, import_react4.useEffect)(() => {
-    if (!open || typeof document === "undefined") return void 0;
-    const onKey = (e) => {
-      if (e.key !== "Escape") return;
-      if (e.defaultPrevented || document.querySelector(".q-pop, .q-modal-wrap")) return;
-      requestClose(false);
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [open, requestClose]);
-  if (!open) return null;
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Portal, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "q-scrim", onClick: () => requestClose(true) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
-      "aside",
-      {
-        className: `q-drawer q-drawer--${size}`,
-        role: "dialog",
-        "aria-modal": "true",
-        "aria-label": typeof title === "string" ? title : "详情面板",
-        "data-testid": testId,
-        children: [
-          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("header", { className: "q-drawer__head", children: [
-            eyebrow ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "q-drawer__eyebrow", children: eyebrow }) : null,
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", { className: "q-drawer__title", children: title }),
-            holdBar ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "q-drawer__hold", children: holdBar }) : null,
-            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "q-drawer__tools", children: [
-              tools,
-              /* @__PURE__ */ (0, import_jsx_runtime.jsx)(IconButton, { icon: "x", label: "关闭", onClick: () => requestClose(false) })
-            ] })
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "q-drawer__body", children }),
-          footer ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("footer", { className: "q-drawer__foot", children: footer }) : null
-        ]
-      }
-    )
-  ] });
 }
 function Modal({
   open = true,
@@ -1559,133 +1135,21 @@ function TableSkeleton({ rows = 6 }) {
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Skeleton, { width: `${26 + i * 7 % 18}%`, height: 10 })
   ] }, i)) });
 }
-function FileDropzone({ label = "点击或拖拽文件至此处上传", hint, accept, multiple = false, onFiles, disabled = false, testId }) {
-  const [drag, setDrag] = (0, import_react4.useState)(false);
-  const inputRef = (0, import_react4.useRef)(null);
-  const handle = (fileList) => {
-    const arr = Array.from(fileList || []);
-    if (arr.length && onFiles) onFiles(arr);
-  };
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
-    "div",
-    {
-      className: "q-dropzone",
-      "data-drag": drag ? "true" : void 0,
-      "data-testid": testId,
-      onClick: () => !disabled && inputRef.current?.click(),
-      onDragOver: (e) => {
-        e.preventDefault();
-        if (!disabled) setDrag(true);
-      },
-      onDragLeave: () => setDrag(false),
-      onDrop: (e) => {
-        e.preventDefault();
-        setDrag(false);
-        if (!disabled) handle(e.dataTransfer?.files);
-      },
-      children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 10, minWidth: 0 }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Icon, { name: "upload", size: 18 }),
-          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { fontWeight: 500, fontSize: "var(--q-fs-body-sm)" }, children: label }),
-            hint ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "q-subtle", children: hint }) : null
-          ] })
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Button, { size: "sm", variant: "secondary", disabled, onClick: (e) => {
-          e.stopPropagation();
-          inputRef.current?.click();
-        }, children: "选择文件" }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-          "input",
-          {
-            ref: inputRef,
-            type: "file",
-            accept,
-            multiple,
-            style: { display: "none" },
-            onChange: (e) => {
-              handle(e.target.files);
-              e.target.value = "";
-            }
-          }
-        )
-      ]
-    }
-  );
-}
-function PolishDiffView({ originalText = "", suggestedText = "", title = "智能润色对比预览", onAdopt, onDiscard }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "q-section-head", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "q-section-title", children: title }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 8 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Button, { size: "sm", variant: "ghost", onClick: onDiscard, children: "放弃" }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Button, { size: "sm", variant: "primary", icon: "check", onClick: () => onAdopt(suggestedText), children: "采纳替换" })
-      ] })
-    ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "q-diff", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "q-diff__col", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "q-diff__head", children: "修改前原文" }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "q-diff__box", children: originalText || "（空）" })
-      ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "q-diff__col", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "q-diff__head", children: "智能生成建议" }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "q-diff__box q-diff__box--new", children: suggestedText })
-      ] })
-    ] })
-  ] });
-}
 
 // deploy/instance/plugins/dsh-web-library/src/LibraryPage.jsx
-var import_react16 = __toESM(require("react"), 1);
+var import_react13 = __toESM(require("react"), 1);
 
 // deploy/instance/plugins/dsh-web-library/src/doc/DocumentPage.jsx
-var import_react11 = __toESM(require("react"), 1);
+var import_react9 = __toESM(require("react"), 1);
 
 // deploy/instance/plugins/dsh-web-library/src/libraryStyles.js
-var PBASE = "/services/platform";
 var PANEL_ID = "dsh-web-library";
 var NS = "dsh-web-library";
-function formatBytes(bytes) {
-  const n = Number(bytes || 0);
-  if (!n || n < 1024) return `${n || 0} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
-}
 function extBadgeText(doc3) {
   if (!doc3) return "FILE";
   if (doc3.is_folder) return "DIR";
   const raw = String(doc3.ext || "").replace(/^\./, "").toUpperCase();
   return raw || "FILE";
-}
-function formatKindLabel(doc3) {
-  const ext = String(doc3?.ext || "").toLowerCase();
-  if (ext === ".docx") return "Word 文档";
-  if (ext === ".xlsx") return "Excel 表格";
-  if (ext === ".pptx") return "PPT 演示";
-  if (ext === ".md") return "在线云文档";
-  if (ext === ".csv") return "数据表格";
-  if (ext === ".pdf") return "PDF 文档";
-  if (ext === ".png" || ext === ".jpg" || ext === ".jpeg" || ext === ".webp" || ext === ".svg") {
-    return "图表图片";
-  }
-  if (ext === ".txt") return "纯文本文档";
-  if (ext === ".json") return "JSON 数据";
-  if (ext === ".py") return "Python 脚本";
-  return "办公资料";
-}
-function formatSpaceLabel(item) {
-  if (!item) return "—";
-  const kind = item.space_kind || item.kind || "";
-  const raw = String(item.space_name || item.name || "").trim();
-  if (kind === "personal" || raw === "我的资料") return "我的空间";
-  if (kind === "company_templates" || raw === "公文与 PPT 母版库") return "模板中心";
-  return raw || "—";
-}
-function formatEditorLabel(editor) {
-  const s = String(editor || "").trim();
-  if (!s || s === "system") return "系统预置";
-  if (s === "onlyoffice") return "在线协同";
-  return s;
 }
 function normalizeRenamedTitle(rawInput, prevTitle, isFolder = false) {
   const clean = String(rawInput || "").trim();
@@ -1696,10 +1160,139 @@ function normalizeRenamedTitle(rawInput, prevTitle, isFolder = false) {
   if (clean.toLowerCase().endsWith(ext.toLowerCase())) return clean;
   return `${clean}${ext}`;
 }
+function workbenchButtonLabel(ext) {
+  const e = String(ext || "").toLowerCase();
+  if (e === ".xlsx" || e === ".xls" || e === ".docx" || e === ".pptx") {
+    return "在工作台 Univer 中深度编辑";
+  }
+  if (e === ".md" || e === ".markdown") {
+    return "在工作台编辑器中深度编辑";
+  }
+  if (e === ".csv" || e === ".txt" || e === ".json" || e === ".py" || e === ".yml" || e === ".yaml") {
+    return "在工作台审阅器中深度编辑";
+  }
+  return "在工作台侧栏中打开";
+}
+async function libraryFetch(subPath, init2 = {}) {
+  const cleanSub = String(subPath || "").replace(/^\/+/, "");
+  const headers = { ...init2.headers || {} };
+  let body = init2.body;
+  if (body !== void 0 && body !== null && !(body instanceof ArrayBuffer) && !ArrayBuffer.isView(body) && typeof body !== "string") {
+    headers["content-type"] = headers["content-type"] || "application/json";
+    body = JSON.stringify(body);
+  }
+  const resp = await fetch(`api/dsh-web-library/${cleanSub}`, {
+    ...init2,
+    headers,
+    body,
+    credentials: "same-origin"
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || data?.ok === false) {
+    const err = new Error(data && data.error || `资料库请求失败（HTTP ${resp.status}）`);
+    err.status = resp.status;
+    throw err;
+  }
+  return data;
+}
+function encodeFileUriSegment(seg) {
+  return encodeURIComponent(seg).replace(/%3A/gi, ":");
+}
+function buildSessionFileResourceUri(sessionId, relPath) {
+  const cleanRel = String(relPath || "").replace(/\\/g, "/").replace(/^\/+/, "");
+  const encodedRel = cleanRel.split("/").map(encodeFileUriSegment).join("/");
+  return `dsh-resource://file/session/${encodeFileUriSegment(sessionId)}/${encodedRel}`;
+}
+async function waitForMountedRightSidebarSession(sidebarRight, sessions, timeoutMs = 3e3) {
+  const readNow = () => {
+    const mounted = sidebarRight && sidebarRight.mounted && typeof sidebarRight.mounted.getSnapshot === "function" ? sidebarRight.mounted.getSnapshot() : void 0;
+    if (mounted) return String(mounted);
+    const byId = sessions && sessions.list && typeof sessions.list.getSnapshot === "function" ? sessions.list.getSnapshot().byId || {} : {};
+    for (const s of Object.values(byId)) {
+      if (s && s.id && (s.retainedBy && s.retainedBy.mainView || 0) > 0) {
+        return String(s.id);
+      }
+    }
+    return "";
+  };
+  const immediate = readNow();
+  if (immediate) return immediate;
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const timer = setInterval(() => {
+      const hit = readNow();
+      if (hit || Date.now() - started >= timeoutMs) {
+        clearInterval(timer);
+        resolve(hit || "");
+      }
+    }, 35);
+  });
+}
+var UNIVER_WORKBENCH_EXTS = /* @__PURE__ */ new Set([".xlsx", ".xls", ".csv", ".tsv", ".docx", ".pptx"]);
+async function openFileInWorkbench(workbenchCtx, relPath) {
+  const cleanRel = String(relPath || "").replace(/\\/g, "/").replace(/^\/+/, "");
+  if (!cleanRel) return false;
+  let targetRel = cleanRel;
+  const extMatch = cleanRel.match(/(\.[a-z0-9]+)$/i);
+  const ext = extMatch ? extMatch[1].toLowerCase() : "";
+  if (UNIVER_WORKBENCH_EXTS.has(ext) && ext !== ".xls") {
+    try {
+      const conv = await libraryFetch("open-univer", {
+        method: "POST",
+        body: { path: cleanRel }
+      });
+      if (conv && conv.univerRelPath) {
+        targetRel = String(conv.univerRelPath).replace(/^\/+/, "");
+      }
+    } catch {
+    }
+  }
+  const { layout, sidebarRight, sessions, uiWorkspace } = workbenchCtx || {};
+  if (layout && typeof layout.closePanel === "function") {
+    layout.closePanel();
+  } else if (layout && typeof layout.selectPanel === "function") {
+    layout.selectPanel(null);
+  }
+  let sid = await waitForMountedRightSidebarSession(sidebarRight, sessions, 120);
+  if (!sid) {
+    if (typeof window !== "undefined" && typeof window.__dshStartPresetSession === "function") {
+      try {
+        sid = await window.__dshStartPresetSession("standard") || "";
+      } catch {
+      }
+    } else if (uiWorkspace && typeof uiWorkspace.startSession === "function") {
+      try {
+        uiWorkspace.startSession();
+      } catch {
+      }
+    }
+    if (!sid) {
+      sid = await waitForMountedRightSidebarSession(sidebarRight, sessions, 3e3);
+    } else {
+      await waitForMountedRightSidebarSession(sidebarRight, sessions, 600);
+    }
+  }
+  if (sidebarRight && typeof sidebarRight.openResource === "function" && sid) {
+    const uri = buildSessionFileResourceUri(sid, targetRel);
+    try {
+      sidebarRight.openResource(uri, { destination: "sidebar" });
+      return true;
+    } catch {
+    }
+  }
+  if (sidebarRight && typeof sidebarRight.openTab === "function") {
+    try {
+      sidebarRight.openTab("files");
+      return true;
+    } catch {
+    }
+  }
+  return false;
+}
 var LIBRARY_CSS = `
 .q-lib-shell {
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
+  grid-template-columns: 264px minmax(0, 1fr);
   height: 100%;
   background: var(--q-canvas);
   color: var(--q-text-1);
@@ -1707,84 +1300,195 @@ var LIBRARY_CSS = `
 .q-lib-nav {
   background: var(--q-surface-1);
   border-right: 1px solid var(--q-line);
-  padding: 16px 12px;
+  padding: 14px 10px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 10px;
   overflow-y: auto;
-}
-.q-lib-nav-group {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.q-lib-nav-group--shared {
-  padding-top: 10px;
-  border-top: 1px solid var(--q-line);
 }
 .q-lib-nav-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-height: 36px;
-  padding: 0 4px 0 10px;
-  font-size: 13.5px;
+  min-height: 34px;
+  padding: 0 6px 0 10px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--q-text-1);
 }
-.q-lib-nav-head__title {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  color: var(--q-text-1);
+.q-lib-tree-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
-.q-lib-nav-btn {
+.q-lib-tree-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
-  height: 36px;
-  padding: 0 10px;
-  border: 0;
+  gap: 4px;
+  min-height: 34px;
+  padding: 0 6px;
   border-radius: var(--q-r-md);
-  background: transparent;
   color: var(--q-text-2);
-  font-size: 13.5px;
-  font-weight: 500;
-  font-family: var(--q-font-sans);
-  cursor: pointer;
-  text-align: left;
   transition: background-color 120ms ease, color 120ms ease;
 }
-.q-lib-nav-btn--sub {
-  padding-left: 18px;
-}
-.q-lib-nav-btn:hover {
+.q-lib-tree-row:hover {
   background: var(--q-surface-2);
   color: var(--q-text-1);
 }
-.q-lib-nav-btn.active {
+.q-lib-tree-row.is-active {
   background: var(--q-brand-subtle);
   color: var(--q-brand);
   font-weight: 600;
 }
-.q-lib-seg-prominent {
-  padding: 3px;
-  border: 1px solid var(--q-line-strong);
-  background: var(--q-surface-2);
+.q-lib-tree-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--q-r-sm);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  flex-shrink: 0;
 }
-.q-lib-seg-prominent .q-seg__item {
-  font-weight: 500;
-  color: var(--q-text-2);
+.q-lib-tree-toggle:hover {
+  background: var(--q-surface-3);
 }
-.q-lib-seg-prominent .q-seg__item[aria-pressed="true"],
-.q-lib-seg-prominent .q-seg__item[aria-selected="true"] {
-  background: var(--q-brand);
-  color: var(--q-text-on-brand);
+.q-lib-tree-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-family: var(--q-font-sans);
+  font-size: 13.5px;
+  font-weight: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.q-lib-tree-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+.q-lib-tree-count {
+  font-size: 11.5px;
+  color: var(--q-text-3);
+  font-family: var(--q-font-mono);
+  flex-shrink: 0;
+}
+.q-lib-tree-add {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--q-r-sm);
+  background: transparent;
+  color: var(--q-text-3);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.q-lib-tree-row:hover .q-lib-tree-add,
+.q-lib-tree-row.is-active .q-lib-tree-add {
+  display: inline-flex;
+}
+.q-lib-tree-add:hover {
+  background: var(--q-surface-3);
+  color: var(--q-brand);
+}
+.q-lib-nav-foot {
+  padding: 10px 10px 4px;
+  border-top: 1px solid var(--q-line);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--q-text-3);
+}
+.q-lib-main {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  overflow-y: auto;
+  background: var(--q-surface-0);
+}
+.q-lib-drop-overlay {
+  position: sticky;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 40;
+  margin: 12px 24px 0;
+  padding: 14px 18px;
+  border-radius: var(--q-r-lg);
+  border: 2px solid var(--q-brand);
+  background: var(--q-brand-subtle);
+  color: var(--q-brand-text);
+  font-size: 14px;
   font-weight: 600;
-  box-shadow: var(--q-shadow-seg);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.q-lib-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 15;
+  min-height: 56px;
+  padding: 10px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  background: var(--q-surface-0);
+  border-bottom: 1px solid var(--q-line);
+}
+.q-lib-crumbs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.q-lib-crumb-btn {
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--q-r-sm);
+  background: transparent;
+  color: var(--q-text-2);
+  font-family: var(--q-font-sans);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.q-lib-crumb-btn:hover {
+  background: var(--q-surface-2);
+  color: var(--q-text-1);
+}
+.q-lib-crumb-btn.is-current {
+  color: var(--q-text-1);
+  font-weight: 600;
+}
+.q-lib-content {
+  padding: 20px 24px 48px;
+  flex: 1;
 }
 .q-lib-more-btn {
   display: inline-flex;
@@ -1801,70 +1505,13 @@ var LIBRARY_CSS = `
   font-size: 16px;
   font-weight: 700;
   line-height: 1;
-  letter-spacing: 1px;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 .q-lib-more-btn:hover {
   background: var(--q-surface-2);
   border-color: var(--q-line-strong);
   color: var(--q-brand);
-}
-.q-lib-more-btn:focus-visible {
-  outline: none;
-  box-shadow: var(--q-focus);
-}
-.q-lib-artifact-strip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding: 12px 16px;
-  border-radius: var(--q-r-md);
-  border: 1px solid var(--q-line);
-  background: var(--q-surface-1);
-  color: var(--q-text-2);
-  font-size: 13.5px;
-  line-height: 21px;
-}
-.q-ver-current-tag {
-  background: var(--q-brand-subtle);
-  color: var(--q-brand-text);
-  font-weight: 600;
-}
-.q-lib-space-badge {
-  background: var(--q-brand-subtle);
-  color: var(--q-brand-text);
-  font-weight: 500;
-  flex-shrink: 0;
-}
-.q-lib-main {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  height: 100%;
-  overflow-y: auto;
-  background: var(--q-surface-0);
-}
-.q-lib-topbar {
-  position: sticky;
-  top: 0;
-  z-index: 15;
-  min-height: 56px;
-  padding: 10px 24px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  background: var(--q-surface-0);
-  border-bottom: 1px solid var(--q-line);
-}
-.q-lib-content {
-  padding: 20px 24px 48px;
-  flex: 1;
 }
 .q-ext-badge {
   display: inline-flex;
@@ -1883,66 +1530,17 @@ var LIBRARY_CSS = `
 }
 .q-ext-badge[data-ext="DOCX"],
 .q-ext-badge[data-ext="XLSX"],
+.q-ext-badge[data-ext="XLS"],
 .q-ext-badge[data-ext="PPTX"] {
   background: var(--q-brand-subtle);
   color: var(--q-brand-text);
-}
-.q-tpl-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(292px, 1fr));
-  gap: 16px;
-}
-.q-tpl-card {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 18px 20px;
-  border-radius: var(--q-r-lg);
-  border: 1px solid var(--q-line);
-  background: var(--q-surface-1);
-  transition: border-color 140ms ease, background-color 140ms ease;
-}
-.q-tpl-card:hover {
-  border-color: var(--q-line-strong);
-  background: var(--q-surface-0);
-}
-.q-tpl-card__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.q-tpl-card__title {
-  margin: 0;
-  font-size: 15.5px;
-  line-height: 22px;
-  font-weight: 600;
-  color: var(--q-text-1);
-  cursor: pointer;
-}
-.q-tpl-card__title:hover {
-  color: var(--q-brand);
-}
-.q-tpl-card__desc {
-  margin: 0;
-  font-size: 13px;
-  line-height: 20px;
-  color: var(--q-text-2);
-}
-.q-tpl-card__actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding-top: 4px;
 }
 .q-doc-toolbar {
   position: sticky;
   top: 0;
   z-index: 20;
-  min-height: 48px;
-  padding: 6px 20px;
+  min-height: 52px;
+  padding: 8px 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1957,53 +1555,40 @@ var LIBRARY_CSS = `
   overflow-y: auto;
   background: var(--q-surface-0);
 }
-.q-doc-stage--flush {
-  padding: 12px 16px 16px;
-}
 .q-doc-canvas {
-  max-width: 820px;
+  max-width: 760px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
-.q-doc-preview-scroll {
-  max-width: 980px;
-  margin: 0 auto;
-  overflow-x: auto;
+.q-doc-canvas--wide {
+  max-width: 1080px;
+}
+.q-doc-paper {
+  padding: 32px 40px;
   border: 1px solid var(--q-line);
   border-radius: var(--q-r-lg);
+  background: var(--q-surface-0);
+  color: var(--q-text-1);
+  font-size: 15px;
+  line-height: 27px;
+}
+.q-doc-preview-frame-wrap {
+  max-width: 1040px;
+  margin: 0 auto;
+  border: 1px solid var(--q-line);
+  border-radius: var(--q-r-lg);
+  overflow: hidden;
   background: var(--q-surface-1);
 }
 .q-doc-preview-iframe {
   display: block;
   width: 100%;
-  min-width: 640px;
-  height: calc(100vh - 140px);
-  min-height: 520px;
+  height: calc(100vh - 150px);
+  min-height: 540px;
   border: 0;
   background: var(--q-surface-0);
-}
-.q-oo-wrap {
-  width: 100%;
-  height: calc(100vh - 112px);
-  min-height: calc(100vh - 120px);
-  border: 1px solid var(--q-line);
-  border-radius: var(--q-r-md);
-  overflow: hidden;
-  background: var(--q-surface-1);
-}
-.q-oo-host {
-  width: 100%;
-  height: 100%;
-  min-height: calc(100vh - 120px);
-}
-.q-oo-host iframe {
-  width: 100% !important;
-  height: 100% !important;
-  min-height: calc(100vh - 120px) !important;
-  border: 0 !important;
-  display: block;
 }
 .q-rich-editor {
   border: 1px solid var(--q-line);
@@ -2040,7 +1625,6 @@ var LIBRARY_CSS = `
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 .q-rich-tool-btn:hover:not(:disabled) {
   background: var(--q-surface-2);
@@ -2065,11 +1649,11 @@ var LIBRARY_CSS = `
 }
 .q-rich-body {
   padding: 28px 36px 40px;
-  min-height: 440px;
+  min-height: 420px;
 }
 .q-rich-body .ProseMirror {
   outline: none;
-  min-height: 380px;
+  min-height: 360px;
   color: var(--q-text-1);
   font-family: var(--q-font-sans);
   font-size: 15px;
@@ -2124,16 +1708,6 @@ var LIBRARY_CSS = `
   gap: 8px;
   margin: 6px 0;
 }
-.q-rich-body .ProseMirror ul[data-type="taskList"] li > label {
-  margin-top: 4px;
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-}
-.q-rich-body .ProseMirror ul[data-type="taskList"] li > div {
-  flex: 1;
-  min-width: 0;
-}
 .q-rich-body .ProseMirror blockquote {
   margin: 12px 0;
   padding: 8px 14px;
@@ -2176,11 +1750,29 @@ var LIBRARY_CSS = `
   padding: 8px 10px;
   vertical-align: top;
   text-align: left;
-  min-width: 72px;
 }
 .q-rich-body .ProseMirror th {
   background: var(--q-surface-1);
   font-weight: 600;
+}
+.q-rich-body .ProseMirror img.q-rich-img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 12px 0 16px;
+  border-radius: var(--q-r-md);
+  border: 1px solid var(--q-line);
+  background: var(--q-surface-1);
+  cursor: zoom-in;
+}
+.q-rich-zoom-img {
+  display: block;
+  max-width: 100%;
+  max-height: 76vh;
+  margin: 0 auto;
+  border-radius: var(--q-r-md);
+  border: 1px solid var(--q-line);
+  background: var(--q-surface-1);
 }
 .q-search-mark {
   background: var(--q-brand-subtle);
@@ -2195,8 +1787,10 @@ var LIBRARY_CSS = `
   .q-lib-nav {
     border-right: 0;
     border-bottom: 1px solid var(--q-line);
+    max-height: 240px;
   }
-  .q-rich-body {
+  .q-rich-body,
+  .q-doc-paper {
     padding: 18px 16px 28px;
   }
 }
@@ -2214,200 +1808,9 @@ function ensureLibraryStyles() {
   document.head.appendChild(el);
 }
 
-// deploy/instance/plugins/dsh-web-library/src/doc/CommentsDrawer.jsx
+// deploy/instance/plugins/dsh-web-library/src/doc/CsvEditor.jsx
 var import_react5 = __toESM(require("react"), 1);
 var import_jsx_runtime2 = require("react/jsx-runtime");
-function CommentsDrawer({
-  open,
-  initialTab = "comments",
-  isOfficeDoc = false,
-  doc: doc3,
-  selectedQuote = "",
-  onClose,
-  onAddComment,
-  onResolveComment,
-  onRollbackVersion
-}) {
-  const [tab, setTab] = (0, import_react5.useState)(initialTab || "comments");
-  const [commentBody, setCommentBody] = (0, import_react5.useState)("");
-  const [submitting, setSubmitting] = (0, import_react5.useState)(false);
-  (0, import_react5.useEffect)(() => {
-    if (open) setTab(isOfficeDoc ? "versions" : initialTab || "comments");
-  }, [open, initialTab, isOfficeDoc]);
-  if (!doc3) return null;
-  const comments = Array.isArray(doc3.comments) ? doc3.comments : [];
-  const versions = Array.isArray(doc3.versions) ? doc3.versions : [];
-  const activeTab = isOfficeDoc ? "versions" : tab;
-  const handleSubmitComment = async (e) => {
-    e.preventDefault();
-    if (!commentBody.trim()) return;
-    setSubmitting(true);
-    try {
-      await onAddComment({ quote_text: selectedQuote, comment_text: commentBody.trim() });
-      setCommentBody("");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-  return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-    Drawer,
-    {
-      open,
-      size: "s",
-      title: activeTab === "versions" ? "历史版本" : "文档批注",
-      onClose,
-      testId: "library-doc-side-drawer",
-      children: /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 16 }, children: [
-        !isOfficeDoc ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-          Tabs,
-          {
-            size: "sm",
-            value: activeTab,
-            onChange: setTab,
-            items: [
-              { value: "comments", label: "批注", count: comments.length },
-              { value: "versions", label: "历史版本", count: versions.length }
-            ]
-          }
-        ) : null,
-        activeTab === "comments" ? /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("form", { onSubmit: handleSubmitComment, style: { display: "flex", flexDirection: "column", gap: 10 }, children: [
-            selectedQuote ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-              "div",
-              {
-                className: "q-subtle",
-                style: {
-                  padding: "6px 10px",
-                  borderRadius: "var(--q-r-sm)",
-                  background: "var(--q-surface-1)",
-                  borderLeft: "2px solid var(--q-brand)"
-                },
-                children: `摘引：${selectedQuote.slice(0, 120)}`
-              }
-            ) : null,
-            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Field, { label: "新增批注", children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-              Textarea,
-              {
-                rows: 3,
-                value: commentBody,
-                onChange: (e) => setCommentBody(e.target.value),
-                "data-testid": "doc-comment-input",
-                placeholder: "输入审阅意见或修订建议…"
-              }
-            ) }),
-            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { style: { display: "flex", justifyContent: "flex-end" }, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Button, { type: "submit", size: "sm", variant: "primary", busy: submitting, "data-testid": "doc-comment-submit", children: "添加批注" }) })
-          ] }),
-          comments.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(EmptyState, { icon: "message", title: "暂无批注", desc: "审阅意见与讨论记录将在此处集中展示。" }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { style: { display: "flex", flexDirection: "column" }, children: comments.map((cm) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
-            "div",
-            {
-              style: {
-                padding: "12px 0",
-                borderBottom: "1px solid var(--q-line)",
-                display: "flex",
-                flexDirection: "column",
-                gap: 6
-              },
-              children: [
-                /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { style: { fontWeight: 600, fontSize: 13 }, children: cm.author }),
-                  /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "q-subtle", children: fmtTime(cm.created_at) })
-                ] }),
-                cm.quote_text ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-                  "div",
-                  {
-                    className: "q-subtle",
-                    style: {
-                      padding: "4px 8px",
-                      background: "var(--q-surface-1)",
-                      borderLeft: "2px solid var(--q-line-strong)"
-                    },
-                    children: cm.quote_text
-                  }
-                ) : null,
-                /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { style: { fontSize: 13.5, lineHeight: "21px", color: "var(--q-text-1)" }, children: cm.comment_text }),
-                /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between" }, children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(StatusDot, { tone: cm.resolved ? "idle" : "warn", label: cm.resolved ? "已处理" : "待处理" }),
-                  /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-                    Button,
-                    {
-                      size: "sm",
-                      variant: "ghost",
-                      onClick: () => onResolveComment(cm.id, !cm.resolved),
-                      children: cm.resolved ? "重新打开" : "标记已处理"
-                    }
-                  )
-                ] })
-              ]
-            },
-            cm.id
-          )) })
-        ] }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 12 }, children: [
-          isOfficeDoc ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(InlineNotice, { tone: "info", testId: "oo-native-comment-hint", children: "正文划词批注请直接使用编辑器上方『协作 → 批注』工具栏，自动随新版本保存" }) : null,
-          versions.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(EmptyState, { icon: "history", title: "暂无历史版本", desc: "保存或在线协同修订后将自动生成版本快照。" }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { style: { display: "flex", flexDirection: "column" }, children: [
-            versions.map((v) => {
-              const isCurrent = v.version_no === doc3.version_no;
-              return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
-                "div",
-                {
-                  "data-testid": `doc-version-row-${v.version_no}`,
-                  style: {
-                    padding: "12px 0",
-                    borderBottom: "1px solid var(--q-line)",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 10
-                  },
-                  children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { style: { minWidth: 0, flex: 1 }, children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
-                        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { style: { fontWeight: 600, fontSize: 13 }, children: `v${v.version_no} · ${v.note || "保存记录"}` }),
-                        isCurrent ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Tag, { className: "q-ver-current-tag", "data-testid": "doc-version-current-badge", children: "当前版本" }) : null
-                      ] }),
-                      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "q-subtle", style: { marginTop: 2 }, children: `${formatEditorLabel(v.editor)} · ${fmtTime(v.created_at)} · ${formatBytes(v.size_bytes)}` })
-                    ] }),
-                    doc3.can_edit && !isCurrent ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-                      Button,
-                      {
-                        size: "sm",
-                        variant: "secondary",
-                        icon: "history",
-                        "data-testid": `doc-rollback-btn-${v.version_no}`,
-                        onClick: () => onRollbackVersion(v.version_no),
-                        children: "恢复此版本"
-                      }
-                    ) : null
-                  ]
-                },
-                v.version_no
-              );
-            }),
-            !isOfficeDoc && versions.length <= 1 ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-              "div",
-              {
-                className: "q-subtle",
-                "data-testid": "doc-version-single-hint",
-                style: {
-                  marginTop: 12,
-                  padding: "10px 12px",
-                  borderRadius: "var(--q-r-md)",
-                  background: "var(--q-surface-1)",
-                  border: "1px solid var(--q-line)",
-                  lineHeight: "20px"
-                },
-                children: "编辑保存正文或采纳智能润色后，系统将自动生成新版本供随时恢复回滚"
-              }
-            ) : null
-          ] })
-        ] })
-      ] })
-    }
-  );
-}
-
-// deploy/instance/plugins/dsh-web-library/src/doc/CsvEditor.jsx
-var import_react6 = __toESM(require("react"), 1);
-var import_jsx_runtime3 = require("react/jsx-runtime");
 function parseCsvGrid(csvText) {
   const lines = String(csvText || "").replace(/\r\n/g, "\n").split("\n").filter((l, i, arr) => i < arr.length - 1 || l.trim() !== "");
   if (!lines.length) {
@@ -2456,7 +1859,7 @@ function serializeCsvGrid(grid) {
   ).join("\n");
 }
 function CsvEditor({ value, onChange, readOnly = false }) {
-  const grid = (0, import_react6.useMemo)(() => parseCsvGrid(value), [value]);
+  const grid = (0, import_react5.useMemo)(() => parseCsvGrid(value), [value]);
   const updateCell = (rIdx, cIdx, val) => {
     const next = grid.map((r, ri) => ri === rIdx ? r.map((c, ci) => ci === cIdx ? val : c) : [...r]);
     onChange(serializeCsvGrid(next));
@@ -2470,13 +1873,13 @@ function CsvEditor({ value, onChange, readOnly = false }) {
     const next = grid.map((r, ri) => [...r, ri === 0 ? `列名 ${r.length + 1}` : ""]);
     onChange(serializeCsvGrid(next));
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 12 }, "data-testid": "library-csv-editor", children: [
-    !readOnly ? /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { display: "flex", gap: 8 }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Button, { size: "sm", variant: "secondary", icon: "plus", onClick: addRow2, children: "新增行" }),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Button, { size: "sm", variant: "secondary", icon: "plus", onClick: addCol, children: "新增列" })
+  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 12 }, "data-testid": "library-csv-editor", children: [
+    !readOnly ? /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { style: { display: "flex", gap: 8 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Button, { size: "sm", variant: "secondary", icon: "plus", onClick: addRow2, children: "新增行" }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Button, { size: "sm", variant: "secondary", icon: "plus", onClick: addCol, children: "新增列" })
     ] }) : null,
-    /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "q-table-wrap", children: /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("table", { className: "q-table q-table--compact", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("thead", { children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("tr", { children: (grid[0] || []).map((cell, cIdx) => /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("th", { children: readOnly ? cell || `列 ${cIdx + 1}` : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "q-table-wrap", children: /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("table", { className: "q-table q-table--compact", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("thead", { children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("tr", { children: (grid[0] || []).map((cell, cIdx) => /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("th", { children: readOnly ? cell || `列 ${cIdx + 1}` : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
         Input,
         {
           size: "sm",
@@ -2484,9 +1887,9 @@ function CsvEditor({ value, onChange, readOnly = false }) {
           onChange: (e) => updateCell(0, cIdx, e.target.value)
         }
       ) }, cIdx)) }) }),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("tbody", { children: grid.slice(1).map((row, rOffset) => {
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("tbody", { children: grid.slice(1).map((row, rOffset) => {
         const rIdx = rOffset + 1;
-        return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("tr", { className: "q-row", children: row.map((cell, cIdx) => /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("td", { children: readOnly ? cell : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+        return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("tr", { className: "q-row", children: row.map((cell, cIdx) => /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("td", { children: readOnly ? cell : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
           Input,
           {
             size: "sm",
@@ -2499,175 +1902,20 @@ function CsvEditor({ value, onChange, readOnly = false }) {
   ] });
 }
 
-// deploy/instance/plugins/dsh-web-library/src/doc/OnlyOfficeEditor.jsx
-var import_react7 = __toESM(require("react"), 1);
-var import_jsx_runtime4 = require("react/jsx-runtime");
-var scriptPromiseCache = /* @__PURE__ */ new Map();
-function loadOnlyOfficeScript(apiJsUrl) {
-  if (typeof window === "undefined" || typeof document === "undefined") {
-    return Promise.reject(new Error("浏览器环境不可用"));
-  }
-  if (window.DocsAPI && typeof window.DocsAPI.DocEditor === "function") {
-    return Promise.resolve(window.DocsAPI);
-  }
-  const src = apiJsUrl || "/services/onlyoffice/web-apps/apps/api/documents/api.js";
-  if (scriptPromiseCache.has(src)) {
-    return scriptPromiseCache.get(src);
-  }
-  const p = new Promise((resolve, reject) => {
-    const existing = document.querySelector(`script[data-oo-api="${src}"]`);
-    if (existing && window.DocsAPI && typeof window.DocsAPI.DocEditor === "function") {
-      resolve(window.DocsAPI);
-      return;
-    }
-    const script = document.createElement("script");
-    script.src = src;
-    script.async = true;
-    script.setAttribute("data-oo-api", src);
-    const timeoutId = setTimeout(() => {
-      scriptPromiseCache.delete(src);
-      reject(new Error("加载在线编辑组件超时"));
-    }, 1e4);
-    script.onload = () => {
-      clearTimeout(timeoutId);
-      if (window.DocsAPI && typeof window.DocsAPI.DocEditor === "function") {
-        resolve(window.DocsAPI);
-      } else {
-        scriptPromiseCache.delete(src);
-        reject(new Error("在线编辑组件未就绪"));
-      }
-    };
-    script.onerror = () => {
-      clearTimeout(timeoutId);
-      scriptPromiseCache.delete(src);
-      try {
-        script.remove();
-      } catch {
-      }
-      reject(new Error("在线编辑服务连接失败"));
-    };
-    document.head.appendChild(script);
-  });
-  scriptPromiseCache.set(src, p);
-  return p;
-}
-function OnlyOfficeEditor({ doc: doc3, onSavedStateChange }) {
-  const hostRef = (0, import_react7.useRef)(null);
-  const editorRef = (0, import_react7.useRef)(null);
-  const savedCbRef = (0, import_react7.useRef)(onSavedStateChange);
-  savedCbRef.current = onSavedStateChange;
-  const [phase, setPhase] = (0, import_react7.useState)("loading");
-  const docId = doc3 ? doc3.id : "";
-  const previewHref = `${PBASE}/api/library/docs/${encodeURIComponent(docId)}/preview?v=${encodeURIComponent(
-    doc3 && doc3.version_no || 1
-  )}`;
-  (0, import_react7.useEffect)(() => {
-    if (!docId) return void 0;
-    let cancelled = false;
-    let readyReached = false;
-    setPhase("loading");
-    const cleanupEditor = () => {
-      if (editorRef.current && typeof editorRef.current.destroyEditor === "function") {
-        try {
-          editorRef.current.destroyEditor();
-        } catch {
-        }
-      }
-      editorRef.current = null;
-      if (hostRef.current) {
-        hostRef.current.replaceChildren();
-      }
-    };
-    (async () => {
-      try {
-        const cfgData = await platformFetch(
-          PBASE,
-          `/api/library/docs/${encodeURIComponent(docId)}/onlyoffice-config`
-        );
-        if (cancelled) return;
-        const DocsAPI = await loadOnlyOfficeScript(cfgData.api_js);
-        if (cancelled || !hostRef.current) return;
-        cleanupEditor();
-        const targetId = `q-oo-frame-${docId.replace(/[^a-zA-Z0-9_-]/g, "")}-${Date.now()}`;
-        const mountEl = document.createElement("div");
-        mountEl.id = targetId;
-        mountEl.style.width = "100%";
-        mountEl.style.height = "100%";
-        hostRef.current.appendChild(mountEl);
-        const fullConfig = {
-          ...cfgData.config,
-          width: "100%",
-          height: "100%",
-          events: {
-            onAppReady() {
-              readyReached = true;
-              if (!cancelled) setPhase("ready");
-            },
-            onDocumentStateChange(ev) {
-              if (savedCbRef.current && ev && typeof ev.data === "boolean") {
-                savedCbRef.current(ev.data);
-              }
-            },
-            onError() {
-              if (!cancelled && !readyReached) {
-                cleanupEditor();
-                setPhase("fallback");
-              }
-            }
-          }
-        };
-        editorRef.current = new DocsAPI.DocEditor(targetId, fullConfig);
-        setPhase("ready");
-      } catch {
-        if (!cancelled) {
-          cleanupEditor();
-          setPhase("fallback");
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-      cleanupEditor();
-    };
-  }, [docId]);
-  if (phase === "fallback") {
-    return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 12 }, "data-testid": "doc-onlyoffice-fallback", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(InlineNotice, { tone: "info", testId: "doc-onlyoffice-fallback-notice", children: "在线协同编辑服务暂未就绪，已自动切换为高清阅读预览视图；您仍可直接下载原件或在对话中引用该文档。" }),
-      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "q-doc-preview-scroll", "data-testid": "doc-office-preview-wrap", children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("iframe", { title: `${doc3.title} 预览`, src: previewHref, className: "q-doc-preview-iframe" }) })
-    ] });
-  }
-  return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
-    "div",
-    {
-      className: "q-oo-wrap",
-      style: { minHeight: "calc(100vh - 120px)", position: "relative" },
-      "data-testid": "doc-onlyoffice-editor",
-      children: [
-        phase === "loading" ? /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { padding: 24, display: "flex", flexDirection: "column", gap: 12 }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Skeleton, { width: "36%", height: 20 }),
-          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Skeleton, { width: "100%", height: 420 })
-        ] }) : null,
-        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
-          "div",
-          {
-            ref: hostRef,
-            className: "q-oo-host",
-            style: {
-              minHeight: "calc(100vh - 120px)",
-              display: phase === "loading" ? "none" : "block"
-            }
-          }
-        )
-      ]
-    }
-  );
-}
-
 // deploy/instance/plugins/dsh-web-library/src/doc/RichMarkdownEditor.jsx
-var import_react9 = __toESM(require("react"), 1);
+var import_react7 = __toESM(require("react"), 1);
 
-// ../../../../private/tmp/dsh-tiptap-deps/node_modules/@tiptap/react/dist/index.js
-var import_react8 = __toESM(require("react"), 1);
+// ../../../../private/tmp/dsh-tiptap-deps/node_modules/@tiptap/core/dist/rolldown-runtime-D7D4PA-g.js
+var __defProp2 = Object.defineProperty;
+var __exportAll = (all, no_symbols) => {
+  let target = {};
+  for (var name in all) __defProp2(target, name, {
+    get: all[name],
+    enumerable: true
+  });
+  if (!no_symbols) __defProp2(target, Symbol.toStringTag, { value: "Module" });
+  return target;
+};
 
 // ../../../../private/tmp/dsh-tiptap-deps/node_modules/orderedmap/dist/index.js
 function OrderedMap(content) {
@@ -2857,7 +2105,7 @@ function surrogateLow(ch) {
 function surrogateHigh(ch) {
   return ch >= 55296 && ch < 56320;
 }
-var Fragment3 = class _Fragment {
+var Fragment2 = class _Fragment {
   /**
   @internal
   */
@@ -3149,7 +2397,7 @@ var Fragment3 = class _Fragment {
     throw new RangeError("Can not convert " + nodes + " to a Fragment" + (nodes.nodesBetween ? " (looks like multiple versions of prosemirror-model were loaded)" : ""));
   }
 };
-Fragment3.empty = new Fragment3([], 0);
+Fragment2.empty = new Fragment2([], 0);
 var found = { index: 0, offset: 0 };
 function retIndex(index, offset) {
   found.index = index;
@@ -3373,7 +2621,7 @@ var Slice = class _Slice {
     let openStart = json.openStart || 0, openEnd = json.openEnd || 0;
     if (typeof openStart != "number" || typeof openEnd != "number")
       throw new RangeError("Invalid input for Slice.fromJSON");
-    return new _Slice(Fragment3.fromJSON(schema2, json.content), openStart, openEnd);
+    return new _Slice(Fragment2.fromJSON(schema2, json.content), openStart, openEnd);
   }
   /**
   Create a slice from a fragment by taking the maximum possible
@@ -3388,7 +2636,7 @@ var Slice = class _Slice {
     return new _Slice(fragment, openStart, openEnd);
   }
 };
-Slice.empty = new Slice(Fragment3.empty, 0, 0);
+Slice.empty = new Slice(Fragment2.empty, 0, 0);
 function removeRange(content, from2, to) {
   let { index, offset } = content.findIndex(from2), child = content.maybeChild(index);
   let { index: indexTo, offset: offsetTo } = content.findIndex(to);
@@ -3487,7 +2735,7 @@ function replaceThreeWay($from, $start, $end, $to, depth) {
       addNode(close(openEnd, replaceTwoWay($end, $to, depth + 1)), content);
   }
   addRange($to, null, depth, content);
-  return new Fragment3(content);
+  return new Fragment2(content);
 }
 function replaceTwoWay($from, $to, depth) {
   let content = [];
@@ -3497,13 +2745,13 @@ function replaceTwoWay($from, $to, depth) {
     addNode(close(type, replaceTwoWay($from, $to, depth + 1)), content);
   }
   addRange($to, null, depth, content);
-  return new Fragment3(content);
+  return new Fragment2(content);
 }
 function prepareSliceForReplace(slice2, $along) {
   let extra = $along.depth - slice2.openStart, parent = $along.node(extra);
   let node = parent.copy(slice2.content);
   for (let i = extra - 1; i >= 0; i--)
-    node = $along.node(i).copy(Fragment3.from(node));
+    node = $along.node(i).copy(Fragment2.from(node));
   return {
     start: node.resolveNoCache(slice2.openStart + extra),
     end: node.resolveNoCache(node.content.size - slice2.openEnd - extra)
@@ -3842,7 +3090,7 @@ var Node2 = class _Node {
     this.type = type;
     this.attrs = attrs2;
     this.marks = marks;
-    this.content = content || Fragment3.empty;
+    this.content = content || Fragment2.empty;
   }
   /**
   The array of this node's child nodes.
@@ -4148,7 +3396,7 @@ var Node2 = class _Node {
   can optionally pass `start` and `end` indices into the
   replacement fragment.
   */
-  canReplace(from2, to, replacement = Fragment3.empty, start = 0, end = replacement.childCount) {
+  canReplace(from2, to, replacement = Fragment2.empty, start = 0, end = replacement.childCount) {
     let one = this.contentMatchAt(from2).matchFragment(replacement, start, end);
     let two = one && one.matchFragment(this.content, to);
     if (!two || !two.validEnd)
@@ -4230,7 +3478,7 @@ var Node2 = class _Node {
         throw new RangeError("Invalid text node in JSON");
       return schema2.text(json.text, marks);
     }
-    let content = Fragment3.fromJSON(schema2, json.content);
+    let content = Fragment2.fromJSON(schema2, json.content);
     let node = schema2.nodeType(json.type).create(json.attrs, content, marks);
     return node;
   }
@@ -4390,7 +3638,7 @@ var ContentMatch = class _ContentMatch {
     function search(match2, types) {
       let finished = match2.matchFragment(after, startIndex);
       if (finished && (!toEnd || finished.validEnd))
-        return Fragment3.from(types.map((tp) => tp.createAndFill()));
+        return Fragment2.from(types.map((tp) => tp.createAndFill()));
       for (let i = 0; i < match2.next.length; i++) {
         let { type, next } = match2.next[i];
         if (!(type.isText || type.hasRequiredAttrs()) && seen.indexOf(next) == -1) {
@@ -4834,7 +4082,7 @@ var NodeType = class _NodeType {
   create(attrs2 = null, content, marks) {
     if (this.isText)
       throw new Error("NodeType.create can't construct text nodes");
-    return new Node2(this, this.computeAttrs(attrs2), Fragment3.from(content), Mark.setFrom(marks));
+    return new Node2(this, this.computeAttrs(attrs2), Fragment2.from(content), Mark.setFrom(marks));
   }
   /**
   Like [`create`](https://prosemirror.net/docs/ref/#model.NodeType.create), but check the given content
@@ -4842,7 +4090,7 @@ var NodeType = class _NodeType {
   if it doesn't match.
   */
   createChecked(attrs2 = null, content, marks) {
-    content = Fragment3.from(content);
+    content = Fragment2.from(content);
     this.checkContent(content);
     return new Node2(this, this.computeAttrs(attrs2), content, Mark.setFrom(marks));
   }
@@ -4856,7 +4104,7 @@ var NodeType = class _NodeType {
   */
   createAndFill(attrs2 = null, content, marks) {
     attrs2 = this.computeAttrs(attrs2);
-    content = Fragment3.from(content);
+    content = Fragment2.from(content);
     if (content.size) {
       let before = this.contentMatch.fillBefore(content);
       if (!before)
@@ -4864,7 +4112,7 @@ var NodeType = class _NodeType {
       content = before.append(content);
     }
     let matched = this.contentMatch.matchFragment(content);
-    let after = matched && matched.fillBefore(Fragment3.empty, true);
+    let after = matched && matched.fillBefore(Fragment2.empty, true);
     if (!after)
       return null;
     return new Node2(this, attrs2, content.append(after), Mark.setFrom(marks));
@@ -5322,7 +4570,7 @@ var NodeContext = class {
     if (!this.match) {
       if (!this.type)
         return [];
-      let fill = this.type.contentMatch.fillBefore(Fragment3.from(node));
+      let fill = this.type.contentMatch.fillBefore(Fragment2.from(node));
       if (fill) {
         this.match = this.type.contentMatch.matchFragment(fill);
       } else {
@@ -5348,9 +4596,9 @@ var NodeContext = class {
           this.content[this.content.length - 1] = text2.withText(text2.text.slice(0, text2.text.length - m[0].length));
       }
     }
-    let content = Fragment3.from(this.content);
+    let content = Fragment2.from(this.content);
     if (!openEnd && this.match)
-      content = content.append(this.match.fillBefore(Fragment3.empty, true));
+      content = content.append(this.match.fillBefore(Fragment2.empty, true));
     return this.type ? this.type.create(this.attrs, content, this.marks) : content;
   }
   inlineContext(node) {
@@ -6387,7 +5635,7 @@ function mapFragment(fragment, f, parent) {
       child = f(child, parent, i);
     mapped.push(child);
   }
-  return Fragment3.fromArray(mapped);
+  return Fragment2.fromArray(mapped);
 }
 var AddMarkStep = class _AddMarkStep extends Step {
   /**
@@ -6566,7 +5814,7 @@ var AddNodeMarkStep = class _AddNodeMarkStep extends Step {
     if (!node)
       return StepResult.fail("No node at mark step's position");
     let updated = node.type.create(node.attrs, null, this.mark.addToSet(node.marks));
-    return StepResult.fromReplace(doc3, this.pos, this.pos + 1, new Slice(Fragment3.from(updated), 0, node.isLeaf ? 0 : 1));
+    return StepResult.fromReplace(doc3, this.pos, this.pos + 1, new Slice(Fragment2.from(updated), 0, node.isLeaf ? 0 : 1));
   }
   invert(doc3) {
     let node = doc3.nodeAt(this.pos);
@@ -6612,7 +5860,7 @@ var RemoveNodeMarkStep = class _RemoveNodeMarkStep extends Step {
     if (!node)
       return StepResult.fail("No node at mark step's position");
     let updated = node.type.create(node.attrs, null, this.mark.removeFromSet(node.marks));
-    return StepResult.fromReplace(doc3, this.pos, this.pos + 1, new Slice(Fragment3.from(updated), 0, node.isLeaf ? 0 : 1));
+    return StepResult.fromReplace(doc3, this.pos, this.pos + 1, new Slice(Fragment2.from(updated), 0, node.isLeaf ? 0 : 1));
   }
   invert(doc3) {
     let node = doc3.nodeAt(this.pos);
@@ -6865,7 +6113,7 @@ function clearIncompatible(tr2, pos, parentType, match2 = parentType.contentMatc
         let m, newline2 = /\r?\n|\r/g, slice2;
         while (m = newline2.exec(child.text)) {
           if (!slice2)
-            slice2 = new Slice(Fragment3.from(parentType.schema.text(" ", parentType.allowedMarks(child.marks))), 0, 0);
+            slice2 = new Slice(Fragment2.from(parentType.schema.text(" ", parentType.allowedMarks(child.marks))), 0, 0);
           replSteps.push(new ReplaceStep(cur + m.index, cur + m.index + m[0].length, slice2));
         }
       }
@@ -6873,7 +6121,7 @@ function clearIncompatible(tr2, pos, parentType, match2 = parentType.contentMatc
     cur = end;
   }
   if (!match2.validEnd) {
-    let fill = match2.fillBefore(Fragment3.empty, true);
+    let fill = match2.fillBefore(Fragment2.empty, true);
     tr2.replace(cur, cur, new Slice(fill, 0, 0));
   }
   for (let i = replSteps.length - 1; i >= 0; i--)
@@ -6903,20 +6151,20 @@ function lift(tr2, range, target) {
   let { $from, $to, depth } = range;
   let gapStart = $from.before(depth + 1), gapEnd = $to.after(depth + 1);
   let start = gapStart, end = gapEnd;
-  let before = Fragment3.empty, openStart = 0;
+  let before = Fragment2.empty, openStart = 0;
   for (let d = depth, splitting = false; d > target; d--)
     if (splitting || $from.index(d) > 0) {
       splitting = true;
-      before = Fragment3.from($from.node(d).copy(before));
+      before = Fragment2.from($from.node(d).copy(before));
       openStart++;
     } else {
       start--;
     }
-  let after = Fragment3.empty, openEnd = 0;
+  let after = Fragment2.empty, openEnd = 0;
   for (let d = depth, splitting = false; d > target; d--)
     if (splitting || $to.after(d + 1) < $to.end(d)) {
       splitting = true;
-      after = Fragment3.from($to.node(d).copy(after));
+      after = Fragment2.from($to.node(d).copy(after));
       openEnd++;
     } else {
       end++;
@@ -6956,14 +6204,14 @@ function findWrappingInside(range, type) {
   return inside;
 }
 function wrap(tr2, range, wrappers) {
-  let content = Fragment3.empty;
+  let content = Fragment2.empty;
   for (let i = wrappers.length - 1; i >= 0; i--) {
     if (content.size) {
       let match2 = wrappers[i].type.contentMatch.matchFragment(content);
       if (!match2 || !match2.validEnd)
         throw new RangeError("Wrapper type given to Transform.wrap does not form valid content of its parent wrapper");
     }
-    content = Fragment3.from(wrappers[i].type.create(wrappers[i].attrs, content));
+    content = Fragment2.from(wrappers[i].type.create(wrappers[i].attrs, content));
   }
   let start = range.start, end = range.end;
   tr2.step(new ReplaceAroundStep(start, end, start, end, new Slice(content, 0, 0), wrappers.length, true));
@@ -6988,7 +6236,7 @@ function setBlockType(tr2, from2, to, type, attrs2) {
       clearIncompatible(tr2, tr2.mapping.slice(mapFrom).map(pos, 1), type, void 0, convertNewlines === null);
       let mapping = tr2.mapping.slice(mapFrom);
       let startM = mapping.map(pos, 1), endM = mapping.map(pos + node.nodeSize, 1);
-      tr2.step(new ReplaceAroundStep(startM, endM, startM + 1, endM - 1, new Slice(Fragment3.from(type.create(attrsHere, null, node.marks)), 0, 0), 1, true));
+      tr2.step(new ReplaceAroundStep(startM, endM, startM + 1, endM - 1, new Slice(Fragment2.from(type.create(attrsHere, null, node.marks)), 0, 0), 1, true));
       if (convertNewlines === true)
         replaceNewlines(tr2, node, pos, mapFrom);
       return false;
@@ -7029,7 +6277,7 @@ function setNodeMarkup(tr2, pos, type, attrs2, marks) {
     return tr2.replaceWith(pos, pos + node.nodeSize, newNode);
   if (!type.validContent(node.content))
     throw new RangeError("Invalid content for node type " + type.name);
-  tr2.step(new ReplaceAroundStep(pos, pos + node.nodeSize, pos + 1, pos + node.nodeSize - 1, new Slice(Fragment3.from(newNode), 0, 0), 1, true));
+  tr2.step(new ReplaceAroundStep(pos, pos + node.nodeSize, pos + 1, pos + node.nodeSize - 1, new Slice(Fragment2.from(newNode), 0, 0), 1, true));
 }
 function canSplit(doc3, pos, depth = 1, typesAfter) {
   let $pos = doc3.resolve(pos), base3 = $pos.depth - depth;
@@ -7053,11 +6301,11 @@ function canSplit(doc3, pos, depth = 1, typesAfter) {
   return $pos.node(base3).canReplaceWith(index, index, baseType ? baseType.type : $pos.node(base3 + 1).type);
 }
 function split(tr2, pos, depth = 1, typesAfter) {
-  let $pos = tr2.doc.resolve(pos), before = Fragment3.empty, after = Fragment3.empty;
+  let $pos = tr2.doc.resolve(pos), before = Fragment2.empty, after = Fragment2.empty;
   for (let d = $pos.depth, e = $pos.depth - depth, i = depth - 1; d > e; d--, i--) {
-    before = Fragment3.from($pos.node(d).copy(before));
+    before = Fragment2.from($pos.node(d).copy(before));
     let typeAfter = typesAfter && typesAfter[i];
-    after = Fragment3.from(typeAfter ? typeAfter.type.create(typeAfter.attrs, after) : $pos.node(d).copy(after));
+    after = Fragment2.from(typeAfter ? typeAfter.type.create(typeAfter.attrs, after) : $pos.node(d).copy(after));
   }
   tr2.step(new ReplaceStep(pos, pos, new Slice(before.append(after), depth, depth), true));
 }
@@ -7203,7 +6451,7 @@ var Fitter = class {
     this.$to = $to;
     this.unplaced = unplaced;
     this.frontier = [];
-    this.placed = Fragment3.empty;
+    this.placed = Fragment2.empty;
     for (let i = 0; i <= $from.depth; i++) {
       let node = $from.node(i);
       this.frontier.push({
@@ -7212,7 +6460,7 @@ var Fitter = class {
       });
     }
     for (let i = $from.depth; i > 0; i--)
-      this.placed = Fragment3.from($from.node(i).copy(this.placed));
+      this.placed = Fragment2.from($from.node(i).copy(this.placed));
   }
   get depth() {
     return this.frontier.length - 1;
@@ -7269,7 +6517,7 @@ var Fitter = class {
         let first2 = fragment.firstChild;
         for (let frontierDepth = this.depth; frontierDepth >= 0; frontierDepth--) {
           let { type, match: match2 } = this.frontier[frontierDepth], wrap2, inject2 = null;
-          if (pass == 1 && (first2 ? match2.matchType(first2.type) || (inject2 = match2.fillBefore(Fragment3.from(first2), false)) : parent && type.compatibleContent(parent.type)))
+          if (pass == 1 && (first2 ? match2.matchType(first2.type) || (inject2 = match2.fillBefore(Fragment2.from(first2), false)) : parent && type.compatibleContent(parent.type)))
             return { sliceDepth, frontierDepth, parent, inject: inject2 };
           else if (pass == 2 && first2 && (wrap2 = match2.findWrapping(first2.type)))
             return { sliceDepth, frontierDepth, parent, wrap: wrap2 };
@@ -7330,7 +6578,7 @@ var Fitter = class {
     let toEnd = taken == fragment.childCount;
     if (!toEnd)
       openEndCount = -1;
-    this.placed = addToFragment(this.placed, frontierDepth, Fragment3.from(add2));
+    this.placed = addToFragment(this.placed, frontierDepth, Fragment2.from(add2));
     this.frontier[frontierDepth].match = match2;
     if (toEnd && openEndCount < 0 && parent && parent.type == this.frontier[this.depth].type && this.frontier.length > 1)
       this.closeFrontierNode();
@@ -7385,12 +6633,12 @@ var Fitter = class {
   openFrontierNode(type, attrs2 = null, content) {
     let top = this.frontier[this.depth];
     top.match = top.match.matchType(type);
-    this.placed = addToFragment(this.placed, this.depth, Fragment3.from(type.create(attrs2, content)));
+    this.placed = addToFragment(this.placed, this.depth, Fragment2.from(type.create(attrs2, content)));
     this.frontier.push({ type, match: type.contentMatch });
   }
   closeFrontierNode() {
     let open = this.frontier.pop();
-    let add2 = open.match.fillBefore(Fragment3.empty, true);
+    let add2 = open.match.fillBefore(Fragment2.empty, true);
     if (add2.childCount)
       this.placed = addToFragment(this.placed, this.frontier.length, add2);
   }
@@ -7419,7 +6667,7 @@ function closeNodeStart(node, openStart, openEnd) {
   if (openStart > 0) {
     frag = node.type.contentMatch.fillBefore(frag).append(frag);
     if (openEnd <= 0)
-      frag = frag.append(node.type.contentMatch.matchFragment(frag).fillBefore(Fragment3.empty, true));
+      frag = frag.append(node.type.contentMatch.matchFragment(frag).fillBefore(Fragment2.empty, true));
   }
   return node.copy(frag);
 }
@@ -7519,7 +6767,7 @@ function closeFragment(fragment, depth, oldOpen, newOpen, parent) {
   if (depth > newOpen) {
     let match2 = parent.contentMatchAt(0);
     let start = match2.fillBefore(fragment).append(fragment);
-    fragment = start.append(match2.matchFragment(start).fillBefore(Fragment3.empty, true));
+    fragment = start.append(match2.matchFragment(start).fillBefore(Fragment2.empty, true));
   }
   return fragment;
 }
@@ -7529,7 +6777,7 @@ function replaceRangeWith(tr2, from2, to, node) {
     if (point != null)
       from2 = to = point;
   }
-  tr2.replaceRange(from2, to, new Slice(Fragment3.from(node), 0, 0));
+  tr2.replaceRange(from2, to, new Slice(Fragment2.from(node), 0, 0));
 }
 function deleteRange(tr2, from2, to) {
   let $from = tr2.doc.resolve(from2), $to = tr2.doc.resolve(to);
@@ -7594,7 +6842,7 @@ var AttrStep = class _AttrStep extends Step {
       attrs2[name] = node.attrs[name];
     attrs2[this.attr] = this.value;
     let updated = node.type.create(attrs2, null, node.marks);
-    return StepResult.fromReplace(doc3, this.pos, this.pos + 1, new Slice(Fragment3.from(updated), 0, node.isLeaf ? 0 : 1));
+    return StepResult.fromReplace(doc3, this.pos, this.pos + 1, new Slice(Fragment2.from(updated), 0, node.isLeaf ? 0 : 1));
   }
   getMap() {
     return StepMap.empty;
@@ -7750,7 +6998,7 @@ var Transform = class {
   fragment, node, or array of nodes.
   */
   replaceWith(from2, to, content) {
-    return this.replace(from2, to, new Slice(Fragment3.from(content), 0, 0));
+    return this.replace(from2, to, new Slice(Fragment2.from(content), 0, 0));
   }
   /**
   Delete the content between the given positions.
@@ -8252,7 +7500,7 @@ var NodeSelection = class _NodeSelection extends Selection {
     return new _NodeSelection($pos);
   }
   content() {
-    return new Slice(Fragment3.from(this.node), 0, 0);
+    return new Slice(Fragment2.from(this.node), 0, 0);
   }
   eq(other) {
     return other instanceof _NodeSelection && other.anchor == this.anchor;
@@ -8863,22 +8111,6 @@ var PluginKey = class {
   }
 };
 
-// ../../../../private/tmp/dsh-tiptap-deps/node_modules/@tiptap/react/dist/index.js
-var import_react_dom2 = __toESM(require("react-dom"), 1);
-var import_shim = __toESM(require_shim(), 1);
-
-// ../../../../private/tmp/dsh-tiptap-deps/node_modules/@tiptap/core/dist/rolldown-runtime-D7D4PA-g.js
-var __defProp2 = Object.defineProperty;
-var __exportAll = (all, no_symbols) => {
-  let target = {};
-  for (var name in all) __defProp2(target, name, {
-    get: all[name],
-    enumerable: true
-  });
-  if (!no_symbols) __defProp2(target, Symbol.toStringTag, { value: "Module" });
-  return target;
-};
-
 // ../../../../private/tmp/dsh-tiptap-deps/node_modules/prosemirror-commands/dist/index.js
 var deleteSelection = (state, dispatch) => {
   if (state.selection.empty)
@@ -9270,10 +8502,10 @@ function deleteBarrier(state, $cut, dispatch, dir) {
   let canDelAfter = !isolated && $cut.parent.canReplace($cut.index(), $cut.index() + 1);
   if (canDelAfter && (conn = (match2 = before.contentMatchAt(before.childCount)).findWrapping(after.type)) && match2.matchType(conn[0] || after.type).validEnd) {
     if (dispatch) {
-      let end = $cut.pos + after.nodeSize, wrap2 = Fragment3.empty;
+      let end = $cut.pos + after.nodeSize, wrap2 = Fragment2.empty;
       for (let i = conn.length - 1; i >= 0; i--)
-        wrap2 = Fragment3.from(conn[i].create(null, wrap2));
-      wrap2 = Fragment3.from(before.copy(wrap2));
+        wrap2 = Fragment2.from(conn[i].create(null, wrap2));
+      wrap2 = Fragment2.from(before.copy(wrap2));
       let tr2 = state.tr.step(new ReplaceAroundStep($cut.pos - 1, end, $cut.pos, end, new Slice(wrap2, 1, 0), conn.length, true));
       let $joinAt = tr2.doc.resolve(end + 2 * conn.length);
       if ($joinAt.nodeAfter && $joinAt.nodeAfter.type == before.type && canJoin(tr2.doc, $joinAt.pos))
@@ -9302,9 +8534,9 @@ function deleteBarrier(state, $cut, dispatch, dir) {
       afterDepth++;
     if (at.canReplace(at.childCount, at.childCount, afterText.content)) {
       if (dispatch) {
-        let end = Fragment3.empty;
+        let end = Fragment2.empty;
         for (let i = wrap2.length - 1; i >= 0; i--)
-          end = Fragment3.from(wrap2[i].copy(end));
+          end = Fragment2.from(wrap2[i].copy(end));
         let tr2 = state.tr.step(new ReplaceAroundStep($cut.pos - wrap2.length, $cut.pos + after.nodeSize, $cut.pos + afterDepth, $cut.pos + after.nodeSize - afterDepth, new Slice(end, wrap2.length, 0), 0, true));
         dispatch(tr2.scrollIntoView());
       }
@@ -9441,9 +8673,9 @@ function wrapRangeInList(tr2, range, listType, attrs2 = null) {
   return true;
 }
 function doWrapInList(tr2, range, wrappers, joinBefore, listType) {
-  let content = Fragment3.empty;
+  let content = Fragment2.empty;
   for (let i = wrappers.length - 1; i >= 0; i--)
-    content = Fragment3.from(wrappers[i].type.create(wrappers[i].attrs, content));
+    content = Fragment2.from(wrappers[i].type.create(wrappers[i].attrs, content));
   tr2.step(new ReplaceAroundStep(range.start - (joinBefore ? 2 : 0), range.end, range.start, range.end, new Slice(content, 0, 0), wrappers.length, true));
   let found2 = 0;
   for (let i = 0; i < wrappers.length; i++)
@@ -9481,7 +8713,7 @@ function liftToOuterList(state, dispatch, range) {
   let tr2 = state.tr, end = range.end, endOfList = range.$to.end(range.depth);
   let itemType = range.parent.child(range.endIndex - 1).type;
   if (end < endOfList) {
-    tr2.step(new ReplaceAroundStep(end - 1, endOfList, end, endOfList, new Slice(Fragment3.from(itemType.create(null, range.parent.copy())), 1, 0), 1, true));
+    tr2.step(new ReplaceAroundStep(end - 1, endOfList, end, endOfList, new Slice(Fragment2.from(itemType.create(null, range.parent.copy())), 1, 0), 1, true));
     range = new NodeRange(tr2.doc.resolve(range.$from.pos), tr2.doc.resolve(endOfList), range.depth);
   }
   const target = liftTarget(range);
@@ -9505,10 +8737,10 @@ function liftOutOfList(state, dispatch, range) {
     return false;
   let atStart = range.startIndex == 0, atEnd = range.endIndex == list2.childCount;
   let parent = $start.node(-1), indexBefore = $start.index(-1);
-  if (!parent.canReplace(indexBefore + (atStart ? 0 : 1), indexBefore + 1, item.content.append(atEnd ? Fragment3.empty : Fragment3.from(list2))))
+  if (!parent.canReplace(indexBefore + (atStart ? 0 : 1), indexBefore + 1, item.content.append(atEnd ? Fragment2.empty : Fragment2.from(list2))))
     return false;
   let start = $start.pos, end = start + item.nodeSize;
-  tr2.step(new ReplaceAroundStep(start - (atStart ? 1 : 0), end + (atEnd ? 1 : 0), start + 1, end - 1, new Slice((atStart ? Fragment3.empty : Fragment3.from(list2.copy(Fragment3.empty))).append(atEnd ? Fragment3.empty : Fragment3.from(list2.copy(Fragment3.empty))), atStart ? 0 : 1, atEnd ? 0 : 1), atStart ? 0 : 1));
+  tr2.step(new ReplaceAroundStep(start - (atStart ? 1 : 0), end + (atEnd ? 1 : 0), start + 1, end - 1, new Slice((atStart ? Fragment2.empty : Fragment2.from(list2.copy(Fragment2.empty))).append(atEnd ? Fragment2.empty : Fragment2.from(list2.copy(Fragment2.empty))), atStart ? 0 : 1, atEnd ? 0 : 1), atStart ? 0 : 1));
   dispatch(tr2.scrollIntoView());
   return true;
 }
@@ -9526,8 +8758,8 @@ function sinkListItem(itemType) {
       return false;
     if (dispatch) {
       let nestedBefore = nodeBefore.lastChild && nodeBefore.lastChild.type == parent.type;
-      let inner = Fragment3.from(nestedBefore ? nodeBefore.lastChild.lastChild.type.create() : null);
-      let slice2 = new Slice(Fragment3.from(nodeBefore.type.create(null, Fragment3.from(parent.type.create(null, inner)))), nestedBefore ? 3 : 1, 0);
+      let inner = Fragment2.from(nestedBefore ? nodeBefore.lastChild.lastChild.type.create() : null);
+      let slice2 = new Slice(Fragment2.from(nodeBefore.type.create(null, Fragment2.from(parent.type.create(null, inner)))), nestedBefore ? 3 : 1, 0);
       let before = range.start, after = range.end;
       dispatch(state.tr.step(new ReplaceAroundStep(before - (nestedBefore ? 3 : 1), after, before, after, slice2, 1, true)).scrollIntoView());
     }
@@ -10713,7 +9945,7 @@ var NodeViewDesc = class _NodeViewDesc extends ViewDesc {
         if (found2)
           rule.contentElement = found2;
         else
-          rule.getContent = () => Fragment3.empty;
+          rule.getContent = () => Fragment2.empty;
       }
     }
     return rule;
@@ -11820,7 +11052,7 @@ function parseFromClipboard(view, text2, html, plainText, $context) {
       text2 = f(text2, inCode || plainText, view);
     });
     if (inCode) {
-      slice2 = new Slice(Fragment3.from(view.state.schema.text(text2.replace(/\r\n?/g, "\n"))), 0, 0);
+      slice2 = new Slice(Fragment2.from(view.state.schema.text(text2.replace(/\r\n?/g, "\n"))), 0, 0);
       view.someProp("transformPasted", (f) => {
         slice2 = f(slice2, view, true);
       });
@@ -11914,13 +11146,13 @@ function normalizeSiblings(fragment, $context) {
       }
     });
     if (result)
-      return Fragment3.from(result);
+      return Fragment2.from(result);
   }
   return fragment;
 }
 function withWrappers(node, wrap2, from2 = 0) {
   for (let i = wrap2.length - 1; i >= from2; i--)
-    node = wrap2[i].create(null, Fragment3.from(node));
+    node = wrap2[i].create(null, Fragment2.from(node));
   return node;
 }
 function addToSibling(wrap2, lastWrap, node, sibling, depth) {
@@ -11930,14 +11162,14 @@ function addToSibling(wrap2, lastWrap, node, sibling, depth) {
       return sibling.copy(sibling.content.replaceChild(sibling.childCount - 1, inner));
     let match2 = sibling.contentMatchAt(sibling.childCount);
     if (match2.matchType(depth == wrap2.length - 1 ? node.type : wrap2[depth + 1]))
-      return sibling.copy(sibling.content.append(Fragment3.from(withWrappers(node, wrap2, depth + 1))));
+      return sibling.copy(sibling.content.append(Fragment2.from(withWrappers(node, wrap2, depth + 1))));
   }
 }
 function closeRight(node, depth) {
   if (depth == 0)
     return node;
   let fragment = node.content.replaceChild(node.childCount - 1, closeRight(node.lastChild, depth - 1));
-  let fill = node.contentMatchAt(node.childCount).fillBefore(Fragment3.empty, true);
+  let fill = node.contentMatchAt(node.childCount).fillBefore(Fragment2.empty, true);
   return node.copy(fragment.append(fill));
 }
 function closeRange(fragment, side, from2, to, depth, openEnd) {
@@ -11947,7 +11179,7 @@ function closeRange(fragment, side, from2, to, depth, openEnd) {
   if (depth < to - 1)
     inner = closeRange(inner, side, from2, to, depth + 1, openEnd);
   if (depth >= from2)
-    inner = side < 0 ? node.contentMatchAt(0).fillBefore(inner, openEnd <= depth).append(inner) : inner.append(node.contentMatchAt(node.childCount).fillBefore(Fragment3.empty, true));
+    inner = side < 0 ? node.contentMatchAt(0).fillBefore(inner, openEnd <= depth).append(inner) : inner.append(node.contentMatchAt(node.childCount).fillBefore(Fragment2.empty, true));
   return fragment.replaceChild(side < 0 ? 0 : fragment.childCount - 1, node.copy(inner));
 }
 function closeSlice(slice2, openStart, openEnd) {
@@ -12034,7 +11266,7 @@ function addContext(slice2, context) {
     if (!type || type.hasRequiredAttrs() || !type.createAndFill(null, content))
       break;
     try {
-      content = Fragment3.from(type.create(array[i + 1], content));
+      content = Fragment2.from(type.create(array[i + 1], content));
     } catch (e) {
       break;
     }
@@ -14184,7 +13416,7 @@ function isMarkChange(cur, prev) {
   let updated = [];
   for (let i = 0; i < prev.childCount; i++)
     updated.push(update(prev.child(i)));
-  if (Fragment3.from(updated).eq(cur))
+  if (Fragment2.from(updated).eq(cur))
     return { mark, type };
 }
 function looksLikeBlockJoin(old, start, end, $newStart, $newEnd) {
@@ -16245,7 +15477,7 @@ function createNodeFromContent(content, schema2, options) {
   };
   const isTextContent = typeof content === "string";
   if (isJSONContent) try {
-    if (Array.isArray(content) && content.length > 0) return Fragment3.fromArray(content.map((item) => schema2.nodeFromJSON(item)));
+    if (Array.isArray(content) && content.length > 0) return Fragment2.fromArray(content.map((item) => schema2.nodeFromJSON(item)));
     const node = schema2.nodeFromJSON(content);
     if (options.errorOnInvalidContent) node.check();
     return node;
@@ -16373,7 +15605,7 @@ var insertContentAt = (position, value, options) => ({ tr: tr2, dispatch, editor
       else newContent = value;
       tr2.insertText(newContent, from2, to);
     } else {
-      newContent = Fragment3.from(nodes);
+      newContent = Fragment2.from(nodes);
       const $from = tr2.doc.resolve(from2);
       const $fromNode = $from.node();
       const fromSelectionAtStart = $from.parentOffset === 0;
@@ -17657,16 +16889,16 @@ var splitListItem = (typeOrName, overrideAttrs = {}) => ({ tr: tr2, state, dispa
     if ($from.depth === 2 || $from.node(-3).type !== type || $from.index(-2) !== $from.node(-2).childCount - 1) return false;
     if (dispatch) {
       var _type$contentMatch$de;
-      let wrap2 = Fragment3.empty;
+      let wrap2 = Fragment2.empty;
       const depthBefore = $from.index(-1) ? 1 : $from.index(-2) ? 2 : 3;
-      for (let d = $from.depth - depthBefore; d >= $from.depth - 3; d -= 1) wrap2 = Fragment3.from($from.node(d).copy(wrap2));
+      for (let d = $from.depth - depthBefore; d >= $from.depth - 3; d -= 1) wrap2 = Fragment2.from($from.node(d).copy(wrap2));
       const depthAfter = $from.indexAfter(-1) < $from.node(-2).childCount ? 1 : $from.indexAfter(-2) < $from.node(-3).childCount ? 2 : 3;
       const newNextTypeAttributes2 = {
         ...getSplittedAttributes(extensionAttributes, $from.node().type.name, $from.node().attrs),
         ...overrideAttrs
       };
       const nextType2 = ((_type$contentMatch$de = type.contentMatch.defaultType) === null || _type$contentMatch$de === void 0 ? void 0 : _type$contentMatch$de.createAndFill(newNextTypeAttributes2)) || void 0;
-      wrap2 = wrap2.append(Fragment3.from(type.createAndFill(null, nextType2) || void 0));
+      wrap2 = wrap2.append(Fragment2.from(type.createAndFill(null, nextType2) || void 0));
       const start = $from.before($from.depth - (depthBefore - 1));
       tr2.replace(start, $from.after(-depthAfter), new Slice(wrap2, 4 - depthBefore, 0));
       let sel = -1;
@@ -17725,27 +16957,27 @@ function createNode(type, content, attrs2) {
 }
 function flushPendingContent(state, itemType) {
   if (state.pendingContent.length === 0) return true;
-  const item = createNode(itemType, Fragment3.from(state.pendingContent));
+  const item = createNode(itemType, Fragment2.from(state.pendingContent));
   if (!item) return false;
   state.items.push(item);
   state.pendingContent = [];
   return true;
 }
 function appendContentNode(node, state, itemType) {
-  if (itemType.validContent(Fragment3.from([...state.pendingContent, node]))) {
+  if (itemType.validContent(Fragment2.from([...state.pendingContent, node]))) {
     state.pendingContent.push(node);
     return true;
   }
-  if (!flushPendingContent(state, itemType) || !itemType.validContent(Fragment3.from(node))) return false;
+  if (!flushPendingContent(state, itemType) || !itemType.validContent(Fragment2.from(node))) return false;
   state.pendingContent.push(node);
   return true;
 }
 function appendNestedList(sourceList, state, context, convertListItems2) {
   const nestedItems = convertListItems2(sourceList, context);
   if (!nestedItems) return false;
-  const nestedList = createNode(context.listType, Fragment3.from(nestedItems), sourceList.attrs);
+  const nestedList = createNode(context.listType, Fragment2.from(nestedItems), sourceList.attrs);
   if (!nestedList) return false;
-  if (context.itemType.validContent(Fragment3.from([...state.pendingContent, nestedList]))) {
+  if (context.itemType.validContent(Fragment2.from([...state.pendingContent, nestedList]))) {
     state.pendingContent.push(nestedList);
     return true;
   }
@@ -17863,7 +17095,7 @@ var toggleList = (listTypeOrName, itemTypeOrName, keepMarks, attributes = {}) =>
           itemType,
           isListNode: (node) => isList(node.type.name, extensions)
         });
-        const convertedContent = convertedItems ? Fragment3.from(convertedItems) : null;
+        const convertedContent = convertedItems ? Fragment2.from(convertedItems) : null;
         if (!convertedContent || !listType.validContent(convertedContent)) return false;
         return chain().command(() => {
           const { $anchor, $head } = tr2.selection;
@@ -18980,7 +18212,7 @@ function inputRulesPlugin(props) {
         if (!!simulatedInputMeta) setTimeout(() => {
           let { text: text2 } = simulatedInputMeta;
           if (typeof text2 === "string") text2 = text2;
-          else text2 = getHTMLFromFragment(Fragment3.from(text2), state.schema);
+          else text2 = getHTMLFromFragment(Fragment2.from(text2), state.schema);
           const { from: from2 } = simulatedInputMeta;
           const to = from2 + text2.length;
           run$1({
@@ -19277,7 +18509,7 @@ function pasteRulesPlugin(props) {
         if (isSimulatedPaste) {
           let { text: text2 } = simulatedPasteMeta;
           if (typeof text2 === "string") text2 = text2;
-          else text2 = getHTMLFromFragment(Fragment3.from(text2), state.schema);
+          else text2 = getHTMLFromFragment(Fragment2.from(text2), state.schema);
           const { from: from3 } = simulatedPasteMeta;
           const to2 = from3 + text2.length;
           const pasteEvt = createClipboardPasteEvent(text2);
@@ -19974,7 +19206,7 @@ function warnOnDuplicatedProseMirrorModel(schema2) {
   } catch {
     return;
   }
-  if (content instanceof Fragment3) return;
+  if (content instanceof Fragment2) return;
   console.warn("[tiptap warn]: prosemirror-model is loaded more than once. Wrapping and splitting nodes will fail. Deduplicate it in your lock file, or alias it to a single copy in your bundler.");
 }
 var NodePos = class NodePos2 {
@@ -20867,7 +20099,10 @@ function markPasteRule(config2) {
 }
 
 // ../../../../private/tmp/dsh-tiptap-deps/node_modules/@tiptap/react/dist/index.js
-var import_jsx_runtime5 = require("react/jsx-runtime");
+var import_react6 = __toESM(require("react"), 1);
+var import_react_dom2 = __toESM(require("react-dom"), 1);
+var import_shim = __toESM(require_shim(), 1);
+var import_jsx_runtime3 = require("react/jsx-runtime");
 
 // ../../../../private/tmp/dsh-tiptap-deps/node_modules/fast-equals/dist/es/index.mjs
 var { getOwnPropertyNames, getOwnPropertySymbols } = Object;
@@ -21419,7 +20654,7 @@ var mergeRefs = (...refs) => {
 };
 var Portals = ({ contentComponent }) => {
   const renderers = (0, import_shim.useSyncExternalStore)(contentComponent.subscribe, contentComponent.getSnapshot, contentComponent.getServerSnapshot);
-  return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(import_jsx_runtime5.Fragment, { children: Object.values(renderers) });
+  return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_jsx_runtime3.Fragment, { children: Object.values(renderers) });
 };
 function createContentComponent() {
   const subscribers = /* @__PURE__ */ new Set();
@@ -21470,10 +20705,10 @@ function createContentComponent() {
     }
   };
 }
-var PureEditorContent = class extends import_react8.default.Component {
+var PureEditorContent = class extends import_react6.default.Component {
   constructor(props) {
     super(props);
-    this.editorContentRef = import_react8.default.createRef();
+    this.editorContentRef = import_react6.default.createRef();
   }
   componentDidMount() {
     this.init();
@@ -21520,24 +20755,24 @@ var PureEditorContent = class extends import_react8.default.Component {
   }
   render() {
     const { editor, innerRef, ...rest } = this.props;
-    return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(import_jsx_runtime5.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", {
+    return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", {
       ref: mergeRefs(innerRef, this.editorContentRef),
       ...rest
-    }), (editor === null || editor === void 0 ? void 0 : editor.contentComponent) && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Portals, { contentComponent: editor.contentComponent })] });
+    }), (editor === null || editor === void 0 ? void 0 : editor.contentComponent) && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Portals, { contentComponent: editor.contentComponent })] });
   }
 };
-var EditorContentWithKey = (0, import_react8.forwardRef)((props, ref) => {
-  const key = import_react8.default.useMemo(() => {
+var EditorContentWithKey = (0, import_react6.forwardRef)((props, ref) => {
+  const key = import_react6.default.useMemo(() => {
     return Math.floor(Math.random() * 4294967295).toString();
   }, [props.editor]);
-  return import_react8.default.createElement(PureEditorContent, {
+  return import_react6.default.createElement(PureEditorContent, {
     key,
     innerRef: ref,
     ...props
   });
 });
-var EditorContent = import_react8.default.memo(EditorContentWithKey);
-var useIsomorphicLayoutEffect = typeof window !== "undefined" ? import_react8.useLayoutEffect : import_react8.useEffect;
+var EditorContent = import_react6.default.memo(EditorContentWithKey);
+var useIsomorphicLayoutEffect = typeof window !== "undefined" ? import_react6.useLayoutEffect : import_react6.useEffect;
 var EditorStateManager = class {
   constructor(initialEditor) {
     this.transactionNumber = 0;
@@ -21608,12 +20843,12 @@ var EditorStateManager = class {
 };
 function useEditorState(options) {
   var _options$equalityFn;
-  const [editorStateManager] = (0, import_react8.useState)(() => new EditorStateManager(options.editor));
+  const [editorStateManager] = (0, import_react6.useState)(() => new EditorStateManager(options.editor));
   const selectedState = (0, import_with_selector.useSyncExternalStoreWithSelector)(editorStateManager.subscribe, editorStateManager.getSnapshot, editorStateManager.getServerSnapshot, options.selector, (_options$equalityFn = options.equalityFn) !== null && _options$equalityFn !== void 0 ? _options$equalityFn : circularDeepEqual);
   useIsomorphicLayoutEffect(() => {
     return editorStateManager.watch(options.editor);
   }, [options.editor, editorStateManager]);
-  (0, import_react8.useDebugValue)(selectedState);
+  (0, import_react6.useDebugValue)(selectedState);
   return selectedState;
 }
 var isDev2 = true;
@@ -21825,12 +21060,12 @@ var EditorInstanceManager = class EditorInstanceManager2 {
   }
 };
 function useEditor(options = {}, deps = []) {
-  const mostRecentOptions = (0, import_react8.useRef)(options);
+  const mostRecentOptions = (0, import_react6.useRef)(options);
   mostRecentOptions.current = options;
-  const [instanceManager] = (0, import_react8.useState)(() => new EditorInstanceManager(mostRecentOptions));
+  const [instanceManager] = (0, import_react6.useState)(() => new EditorInstanceManager(mostRecentOptions));
   const editor = (0, import_shim.useSyncExternalStore)(instanceManager.subscribe, instanceManager.getEditor, instanceManager.getServerSnapshot);
-  (0, import_react8.useDebugValue)(editor);
-  (0, import_react8.useEffect)(instanceManager.onRender(deps));
+  (0, import_react6.useDebugValue)(editor);
+  (0, import_react6.useEffect)(instanceManager.onRender(deps));
   useEditorState({
     editor,
     selector: ({ transactionNumber }) => {
@@ -21841,20 +21076,20 @@ function useEditor(options = {}, deps = []) {
   });
   return editor;
 }
-var EditorContext = (0, import_react8.createContext)({ editor: null });
+var EditorContext = (0, import_react6.createContext)({ editor: null });
 var EditorConsumer = EditorContext.Consumer;
-var ReactNodeViewContext = (0, import_react8.createContext)({
+var ReactNodeViewContext = (0, import_react6.createContext)({
   onDragStart: () => {
   },
   nodeViewContentChildren: void 0,
   nodeViewContentRef: () => {
   }
 });
-var useReactNodeView = () => (0, import_react8.useContext)(ReactNodeViewContext);
-var NodeViewWrapper = import_react8.default.forwardRef((props, ref) => {
+var useReactNodeView = () => (0, import_react6.useContext)(ReactNodeViewContext);
+var NodeViewWrapper = import_react6.default.forwardRef((props, ref) => {
   const { onDragStart } = useReactNodeView();
   const Tag2 = props.as || "div";
-  return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Tag2, {
+  return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Tag2, {
     ...props,
     ref,
     "data-node-view-wrapper": "",
@@ -21865,22 +21100,22 @@ var NodeViewWrapper = import_react8.default.forwardRef((props, ref) => {
     }
   });
 });
-var ReactMarkViewContext = import_react8.default.createContext({ markViewContentRef: () => {
+var ReactMarkViewContext = import_react6.default.createContext({ markViewContentRef: () => {
 } });
 var WIDGET_CACHE = Symbol("tiptapReactWidgetCache");
-var TiptapContext = (0, import_react8.createContext)({ get editor() {
+var TiptapContext = (0, import_react6.createContext)({ get editor() {
   throw new Error("useTiptap must be used within a <Tiptap> provider");
 } });
 TiptapContext.displayName = "TiptapContext";
-var useTiptap = () => (0, import_react8.useContext)(TiptapContext);
+var useTiptap = () => (0, import_react6.useContext)(TiptapContext);
 function TiptapWrapper({ children, ...props }) {
   const resolvedEditor = "editor" in props ? props.editor : props.instance;
   if (!resolvedEditor) throw new Error("Tiptap: An editor instance is required. Pass a non-null `editor` prop.");
-  const tiptapContextValue = (0, import_react8.useMemo)(() => ({ editor: resolvedEditor }), [resolvedEditor]);
-  const legacyContextValue = (0, import_react8.useMemo)(() => ({ editor: resolvedEditor }), [resolvedEditor]);
-  return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(EditorContext.Provider, {
+  const tiptapContextValue = (0, import_react6.useMemo)(() => ({ editor: resolvedEditor }), [resolvedEditor]);
+  const legacyContextValue = (0, import_react6.useMemo)(() => ({ editor: resolvedEditor }), [resolvedEditor]);
+  return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(EditorContext.Provider, {
     value: legacyContextValue,
-    children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(TiptapContext.Provider, {
+    children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(TiptapContext.Provider, {
       value: tiptapContextValue,
       children
     })
@@ -21889,7 +21124,7 @@ function TiptapWrapper({ children, ...props }) {
 TiptapWrapper.displayName = "Tiptap";
 function TiptapContent({ ...rest }) {
   const { editor } = useTiptap();
-  return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(EditorContent, {
+  return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(EditorContent, {
     editor,
     ...rest
   });
@@ -24527,7 +23762,7 @@ var hoistBranchingNestedList = (state, dispatch, itemName, wrapperNames) => {
   const tr2 = state.tr;
   tr2.delete(nestedListPos, nestedListPos + nestedList.nodeSize);
   const mappedInsertPos = tr2.mapping.map(insertPos);
-  tr2.insert(mappedInsertPos, Fragment3.from(items));
+  tr2.insert(mappedInsertPos, Fragment2.from(items));
   tr2.setSelection(selection.map(tr2.doc, tr2.mapping));
   if (dispatch) dispatch(tr2);
   return true;
@@ -24915,13 +24150,13 @@ var handleTab = (editor, name, parentListTypes) => {
   const lastItem = previous.lastChild;
   if (!lastItem || lastItem.type.name !== name) return false;
   const block2 = $from.parent;
-  if (!lastItem.canReplace(lastItem.childCount, lastItem.childCount, Fragment3.from(block2))) return false;
+  if (!lastItem.canReplace(lastItem.childCount, lastItem.childCount, Fragment2.from(block2))) return false;
   const blockStart = $from.before();
   const blockEnd = $from.after();
   const insideLastItemEnd = blockStart - 2;
   return editor.commands.command(({ tr: tr2, dispatch }) => {
     if (dispatch) {
-      tr2.delete(blockStart, blockEnd).insert(insideLastItemEnd, Fragment3.from(block2));
+      tr2.delete(blockStart, blockEnd).insert(insideLastItemEnd, Fragment2.from(block2));
       tr2.setSelection(TextSelection.create(tr2.doc, insideLastItemEnd + 1));
       tr2.scrollIntoView();
     }
@@ -26234,9 +25469,9 @@ function beforeinput(view, event) {
   let insert = $from.parent.contentMatchAt($from.index()).findWrapping(view.state.schema.nodes.text);
   if (!insert)
     return false;
-  let frag = Fragment3.empty;
+  let frag = Fragment2.empty;
   for (let i = insert.length - 1; i >= 0; i--)
-    frag = Fragment3.from(insert[i].createAndFill(null, frag));
+    frag = Fragment2.from(insert[i].createAndFill(null, frag));
   let tr2 = view.state.tr.replace($from.pos, $from.pos, new Slice(frag, 0, 0));
   tr2.setSelection(TextSelection.near(tr2.doc.resolve($from.pos + 1)));
   view.dispatch(tr2);
@@ -27195,10 +26430,10 @@ var CellSelection = class CellSelection2 extends Selection {
         }
         rowContent.push(cell);
       }
-      rows.push(table2.child(row).copy(Fragment3.from(rowContent)));
+      rows.push(table2.child(row).copy(Fragment2.from(rowContent)));
     }
     const fragment = this.isColSelection() && this.isRowSelection() ? table2 : rows;
-    return new Slice(Fragment3.from(fragment), 1, 1);
+    return new Slice(Fragment2.from(fragment), 1, 1);
   }
   replace(tr2, content = Slice.empty) {
     const mapFrom = tr2.steps.length, ranges = this.ranges;
@@ -27210,7 +26445,7 @@ var CellSelection = class CellSelection2 extends Selection {
     if (sel) tr2.setSelection(sel);
   }
   replaceWith(tr2, node) {
-    this.replace(tr2, new Slice(Fragment3.from(node), 0, 0));
+    this.replace(tr2, new Slice(Fragment2.from(node), 0, 0));
   }
   forEachCell(f) {
     const table2 = this.$anchorCell.node(-1);
@@ -27646,7 +26881,7 @@ function mergeCells(state, dispatch) {
   if (dispatch) {
     const tr2 = state.tr;
     const seen = {};
-    let content = Fragment3.empty;
+    let content = Fragment2.empty;
     let mergedPos;
     let mergedCell;
     for (let row = rect.top; row < rect.bottom; row++) for (let col = rect.left; col < rect.right; col++) {
@@ -27926,12 +27161,12 @@ function ensureRectangular(schema2, rows) {
   let width = 0;
   for (let r = 0; r < widths.length; r++) width = Math.max(width, widths[r]);
   for (let r = 0; r < widths.length; r++) {
-    if (r >= rows.length) rows.push(Fragment3.empty);
+    if (r >= rows.length) rows.push(Fragment2.empty);
     if (widths[r] < width) {
       const empty2 = tableNodeTypes(schema2).cell.createAndFill();
       const cells = [];
       for (let i = widths[r]; i < width; i++) cells.push(empty2);
-      rows[r] = rows[r].append(Fragment3.from(cells));
+      rows[r] = rows[r].append(Fragment2.from(cells));
     }
   }
   return {
@@ -27957,7 +27192,7 @@ function clipCells({ width, height, rows }, newWidth, newHeight) {
         col += cell.attrs.colspan;
         for (let j = 1; j < cell.attrs.rowspan; j++) added[row + j] = (added[row + j] || 0) + cell.attrs.colspan;
       }
-      newRows.push(Fragment3.from(cells));
+      newRows.push(Fragment2.from(cells));
     }
     rows = newRows;
     width = newWidth;
@@ -27974,7 +27209,7 @@ function clipCells({ width, height, rows }, newWidth, newHeight) {
         }, cell.content);
         cells.push(cell);
       }
-      newRows.push(Fragment3.from(cells));
+      newRows.push(Fragment2.from(cells));
     }
     rows = newRows;
     height = newHeight;
@@ -28006,7 +27241,7 @@ function growTable(tr2, map3, table2, start, width, height, mapFrom) {
       const header = i >= map3.width ? false : table2.nodeAt(map3.map[start$1 + i]).type == types.header_cell;
       cells.push(header ? emptyHead || (emptyHead = types.header_cell.createAndFill()) : empty2 || (empty2 = types.cell.createAndFill()));
     }
-    const emptyRow = types.row.create(null, Fragment3.from(cells)), rows = [];
+    const emptyRow = types.row.create(null, Fragment2.from(cells)), rows = [];
     for (let i = map3.height; i < height; i++) rows.push(emptyRow);
     tr2.insert(tr2.mapping.slice(mapFrom).map(start + table2.nodeSize - 2), rows);
   }
@@ -28147,7 +27382,7 @@ function handlePaste(view, _, slice2) {
     if (!cells) cells = {
       width: 1,
       height: 1,
-      rows: [Fragment3.from(fitSlice(tableNodeTypes(view.state.schema).cell, slice2))]
+      rows: [Fragment2.from(fitSlice(tableNodeTypes(view.state.schema).cell, slice2))]
     };
     const table2 = sel.$anchorCell.node(-1);
     const start = sel.$anchorCell.start(-1);
@@ -35911,7 +35146,7 @@ var HTMLMark = Mark2.create({
 function getMarkTags(mark) {
   const schema2 = mark.type.schema;
   const node = schema2.text(" ", [mark]);
-  const html = getHTMLFromFragment(Fragment3.from(node), schema2);
+  const html = getHTMLFromFragment(Fragment2.from(node), schema2);
   const match2 = html.match(/^(<.*?>) (<\/.*?>)$/);
   return match2 ? [match2[1], match2[2]] : null;
 }
@@ -35967,8 +35202,8 @@ var HTMLNode = Node3.create({
 });
 function serializeHTML(node, parent) {
   const schema2 = node.type.schema;
-  const html = getHTMLFromFragment(Fragment3.from(node), schema2);
-  if (node.isBlock && (parent instanceof Fragment3 || parent.type.name === schema2.topNodeType.name)) {
+  const html = getHTMLFromFragment(Fragment2.from(node), schema2);
+  if (node.isBlock && (parent instanceof Fragment2 || parent.type.name === schema2.topNodeType.name)) {
     return formatBlock(html);
   }
   return html;
@@ -36718,7 +35953,36 @@ var Markdown = Extension.create({
 });
 
 // deploy/instance/plugins/dsh-web-library/src/doc/RichMarkdownEditor.jsx
-var import_jsx_runtime8 = require("react/jsx-runtime");
+var import_jsx_runtime6 = require("react/jsx-runtime");
+var MarkdownImage = Node3.create({
+  name: "image",
+  inline: true,
+  group: "inline",
+  draggable: true,
+  addAttributes() {
+    return {
+      src: { default: null },
+      alt: { default: null },
+      title: { default: null }
+    };
+  },
+  parseHTML() {
+    return [{ tag: "img[src]" }];
+  },
+  renderHTML({ HTMLAttributes }) {
+    const safeSrc = String(HTMLAttributes.src || "").trim();
+    if (!safeSrc || /^javascript:/i.test(safeSrc)) {
+      return ["span", { class: "q-subtle" }, HTMLAttributes.alt || ""];
+    }
+    return [
+      "img",
+      mergeAttributes(HTMLAttributes, {
+        class: "q-rich-img",
+        loading: "lazy"
+      })
+    ];
+  }
+});
 function readEditorMarkdown(editor) {
   if (!editor) return "";
   if (editor.storage && editor.storage.markdown && typeof editor.storage.markdown.getMarkdown === "function") {
@@ -36731,10 +35995,10 @@ function RichMarkdownEditor({
   readOnly = false,
   placeholder = "输入文档正文，可使用上方工具栏设置标题、表格、待办清单或引用块…",
   onChange,
-  onSelectQuote,
   testId = "doc-markdown-editor"
 }) {
-  const lastEmittedRef = (0, import_react9.useRef)(value || "");
+  const lastEmittedRef = (0, import_react7.useRef)(value || "");
+  const [zoomImg, setZoomImg] = (0, import_react7.useState)(null);
   const editor = useEditor({
     immediatelyRender: false,
     editable: !readOnly,
@@ -36742,6 +36006,7 @@ function RichMarkdownEditor({
       src_default.configure({
         heading: { levels: [1, 2, 3] }
       }),
+      MarkdownImage,
       src_default2.configure({
         placeholder
       }),
@@ -36769,23 +36034,13 @@ function RichMarkdownEditor({
         lastEmittedRef.current = nextMd;
         if (onChange) onChange(nextMd);
       }
-    },
-    onSelectionUpdate({ editor: ed }) {
-      if (!onSelectQuote) return;
-      const { from: from2, to } = ed.state.selection;
-      if (to > from2 + 1) {
-        const sub = ed.state.doc.textBetween(from2, to, " ").trim();
-        if (sub.length >= 2) {
-          onSelectQuote(sub.slice(0, 160));
-        }
-      }
     }
   });
-  (0, import_react9.useEffect)(() => {
+  (0, import_react7.useEffect)(() => {
     if (!editor || editor.isDestroyed) return;
     editor.setEditable(!readOnly);
   }, [editor, readOnly]);
-  (0, import_react9.useEffect)(() => {
+  (0, import_react7.useEffect)(() => {
     if (!editor || editor.isDestroyed) return;
     const incoming = String(value || "");
     const current = readEditorMarkdown(editor);
@@ -36794,7 +36049,7 @@ function RichMarkdownEditor({
       editor.commands.setContent(incoming, false);
     }
   }, [editor, value]);
-  const btn = (key, label, action, isActive2 = false, disabled = false) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+  const btn = (key, label, action, isActive2 = false, disabled = false) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
     "button",
     {
       type: "button",
@@ -36807,8 +36062,8 @@ function RichMarkdownEditor({
     key
   );
   const inTable = Boolean(editor && editor.isActive("table"));
-  return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-rich-editor", "data-testid": testId, children: [
-    !readOnly ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "q-rich-toolbar", role: "toolbar", "aria-label": "文档排版工具栏", children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "q-rich-editor", "data-testid": testId, children: [
+    !readOnly ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "q-rich-toolbar", role: "toolbar", "aria-label": "文档排版工具栏", children: [
       btn(
         "h1",
         "H1",
@@ -36827,7 +36082,7 @@ function RichMarkdownEditor({
         () => editor.chain().focus().toggleHeading({ level: 3 }).run(),
         Boolean(editor && editor.isActive("heading", { level: 3 }))
       ),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-rich-tool-sep" }),
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-rich-tool-sep" }),
       btn(
         "bold",
         "加粗",
@@ -36840,7 +36095,7 @@ function RichMarkdownEditor({
         () => editor.chain().focus().toggleItalic().run(),
         Boolean(editor && editor.isActive("italic"))
       ),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-rich-tool-sep" }),
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-rich-tool-sep" }),
       btn(
         "bullet",
         "无序列表",
@@ -36859,14 +36114,14 @@ function RichMarkdownEditor({
         () => editor.chain().focus().toggleTaskList().run(),
         Boolean(editor && editor.isActive("taskList"))
       ),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-rich-tool-sep" }),
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-rich-tool-sep" }),
       btn(
         "table",
         "插入表格",
         () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
         inTable
       ),
-      inTable ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
+      inTable ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
         btn("addRow", "加一行", () => editor.chain().focus().addRowAfter().run()),
         btn("addCol", "加一列", () => editor.chain().focus().addColumnAfter().run()),
         btn("delTbl", "删表格", () => editor.chain().focus().deleteTable().run())
@@ -36883,7 +36138,7 @@ function RichMarkdownEditor({
         () => editor.chain().focus().toggleCodeBlock().run(),
         Boolean(editor && editor.isActive("codeBlock"))
       ),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-rich-tool-sep" }),
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "q-rich-tool-sep" }),
       btn(
         "undo",
         "撤销",
@@ -36899,352 +36154,226 @@ function RichMarkdownEditor({
         !(editor && editor.can().redo())
       )
     ] }) : null,
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "q-rich-body", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(EditorContent, { editor }) })
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+      "div",
+      {
+        className: "q-rich-body",
+        onClick: (e) => {
+          const target = e.target;
+          if (target && target.tagName === "IMG" && target.getAttribute("src")) {
+            setZoomImg({
+              src: target.getAttribute("src"),
+              alt: target.getAttribute("alt") || "界面图示预览"
+            });
+          }
+        },
+        children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(EditorContent, { editor })
+      }
+    ),
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+      Modal,
+      {
+        open: Boolean(zoomImg),
+        size: "l",
+        title: zoomImg ? zoomImg.alt : "界面图示预览",
+        onClose: () => setZoomImg(null),
+        testId: "doc-image-zoom-modal",
+        footer: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Button, { variant: "secondary", onClick: () => setZoomImg(null), children: "关闭预览" }),
+        children: zoomImg ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("img", { className: "q-rich-zoom-img", src: zoomImg.src, alt: zoomImg.alt }) : null
+      }
+    )
   ] });
 }
 
 // deploy/instance/plugins/dsh-web-library/src/doc/DocumentPage.jsx
-var import_jsx_runtime9 = require("react/jsx-runtime");
-function nowHHmm() {
-  const parts = {};
-  for (const p of new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Shanghai",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false
-  }).formatToParts(/* @__PURE__ */ new Date())) {
-    parts[p.type] = p.value;
+var import_jsx_runtime7 = require("react/jsx-runtime");
+function XlsxStructuredPreview({ sheets = [] }) {
+  const [sheetIdx, setSheetIdx] = (0, import_react9.useState)(0);
+  const active = sheets[sheetIdx] || sheets[0];
+  if (!sheets.length || !active) {
+    return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-subtle", children: "该工作簿暂无可展示的数据单元格。" });
   }
-  return `${parts.hour === "24" ? "00" : parts.hour}:${parts.minute}`;
+  const rows = active.rows || [];
+  const header = rows[0] || [];
+  const body = rows.slice(1);
+  return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 14 }, "data-testid": "doc-xlsx-preview", children: [
+    sheets.length > 1 ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+      Segmented,
+      {
+        value: String(sheetIdx),
+        onChange: (v) => setSheetIdx(Number(v)),
+        items: sheets.map((s, idx) => ({
+          value: String(idx),
+          label: s.name || `工作表 ${idx + 1}`
+        }))
+      }
+    ) }) : null,
+    rows.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-subtle", children: `工作表「${active.name}」当前为空。点击右上角「在工作台 Univer 中深度编辑」可直接填写表格与公式。` }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-table-wrap", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("table", { className: "q-table q-table--compact", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("thead", { children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("tr", { children: header.map((cell, cIdx) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("th", { children: cell || `列 ${cIdx + 1}` }, cIdx)) }) }),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("tbody", { children: body.map((r, rIdx) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("tr", { className: "q-row", children: r.map((cell, cIdx) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("td", { children: cell }, cIdx)) }, rIdx)) })
+    ] }) }),
+    active.truncated ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-subtle", children: "快速预览展示前 160 行数据；如需完整编辑、筛选或公式重算，请点击右上角「在工作台 Univer 中深度编辑」。" }) : null
+  ] });
+}
+function DocxStructuredPreview({ blocks = [] }) {
+  if (!blocks.length) {
+    return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-doc-paper", "data-testid": "doc-docx-preview", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-subtle", children: "当前文档尚无正文段落，点击右上角「在工作台 Univer 中深度编辑」即可排版撰写。" }) });
+  }
+  return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("article", { className: "q-doc-paper", "data-testid": "doc-docx-preview", children: blocks.map((b, idx) => {
+    if (b.kind === "heading") {
+      if (b.level === 1) {
+        return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("h1", { style: { fontSize: 22, lineHeight: "32px", margin: "0 0 14px", fontWeight: 700 }, children: b.text }, idx);
+      }
+      if (b.level === 2) {
+        return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("h2", { style: { fontSize: 18, lineHeight: "28px", margin: "18px 0 10px", fontWeight: 600 }, children: b.text }, idx);
+      }
+      return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("h3", { style: { fontSize: 16, lineHeight: "26px", margin: "14px 0 8px", fontWeight: 600 }, children: b.text }, idx);
+    }
+    if (b.kind === "table" && Array.isArray(b.rows) && b.rows.length > 0) {
+      const head = b.rows[0] || [];
+      const rest = b.rows.slice(1);
+      return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-table-wrap", style: { margin: "14px 0" }, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("table", { className: "q-table q-table--compact", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("thead", { children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("tr", { children: head.map((c, ci) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("th", { children: c }, ci)) }) }),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("tbody", { children: rest.map((r, ri) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("tr", { className: "q-row", children: r.map((c, ci) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("td", { children: c }, ci)) }, ri)) })
+      ] }) }, idx);
+    }
+    return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { style: { margin: "0 0 12px", whiteSpace: "pre-wrap" }, children: b.text }, idx);
+  }) });
+}
+function PptxStructuredPreview({ slides = [] }) {
+  if (!slides.length) {
+    return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-subtle", children: "该演示文稿暂无幻灯片内容。" });
+  }
+  return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { style: { display: "flex", flexDirection: "column", gap: 16 }, "data-testid": "doc-pptx-preview", children: slides.map((s) => /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
+    "section",
+    {
+      style: {
+        padding: "22px 26px",
+        borderRadius: "var(--q-r-lg)",
+        border: "1px solid var(--q-line)",
+        background: "var(--q-surface-1)",
+        display: "flex",
+        flexDirection: "column",
+        gap: 10
+      },
+      children: [
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 10 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Tag, { children: `第 ${s.index} 页` }),
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { style: { fontSize: 16, fontWeight: 600, color: "var(--q-text-1)" }, children: s.title })
+        ] }),
+        Array.isArray(s.bullets) && s.bullets.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("ul", { style: { margin: 0, paddingLeft: 20, lineHeight: "25px", fontSize: 14.5, color: "var(--q-text-2)" }, children: s.bullets.map((line, li) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("li", { children: line }, li)) }) : null,
+        Array.isArray(s.tables) && s.tables.map((tbl, ti) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-table-wrap", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("table", { className: "q-table q-table--compact", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("tbody", { children: tbl.map((r, ri) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("tr", { className: "q-row", children: r.map((c, ci) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("td", { children: c }, ci)) }, ri)) }) }) }, ti))
+      ]
+    },
+    s.index
+  )) });
 }
 function DocumentPage({
-  docId,
+  relPath,
   onBack,
-  onDraftWithDoc,
-  onCiteDoc,
-  onCopyToPersonal,
-  onRefreshList
+  onOpenWorkbench,
+  onCiteFile,
+  onDraftWithFile,
+  onMoveItem,
+  onRenameItem,
+  onDeleteItem,
+  onSaved
 }) {
   const confirm = useConfirm();
   const toast = useToast();
-  const [doc3, setDoc] = (0, import_react11.useState)(null);
-  const [loading, setLoading] = (0, import_react11.useState)(true);
-  const [loadErr, setLoadErr] = (0, import_react11.useState)("");
-  const [title, setTitle] = (0, import_react11.useState)("");
-  const [content, setContent2] = (0, import_react11.useState)("");
-  const [dirty, setDirty] = (0, import_react11.useState)(false);
-  const [autoSaveAt, setAutoSaveAt] = (0, import_react11.useState)("");
-  const [lastSavedVer, setLastSavedVer] = (0, import_react11.useState)(null);
-  const [saving, setSaving] = (0, import_react11.useState)(false);
-  const [conflictVer, setConflictVer] = (0, import_react11.useState)(null);
-  const [polishPrompt, setPolishPrompt] = (0, import_react11.useState)("");
-  const [polishing, setPolishing] = (0, import_react11.useState)(false);
-  const [polishDiff, setPolishDiff] = (0, import_react11.useState)(null);
-  const [polishErr, setPolishErr] = (0, import_react11.useState)("");
-  const [drawerState, setDrawerState] = (0, import_react11.useState)({ open: false, tab: "comments" });
-  const [selectedQuote, setSelectedQuote] = (0, import_react11.useState)("");
-  const [ooReloadSeq, setOoReloadSeq] = (0, import_react11.useState)(0);
-  const [renameOpen, setRenameOpen] = (0, import_react11.useState)(false);
-  const [renameVal, setRenameVal] = (0, import_react11.useState)("");
-  const [renaming, setRenaming] = (0, import_react11.useState)(false);
-  const ooSyncTimerRef = (0, import_react11.useRef)(null);
+  const [doc3, setDoc] = (0, import_react9.useState)(null);
+  const [loading, setLoading] = (0, import_react9.useState)(true);
+  const [loadErr, setLoadErr] = (0, import_react9.useState)("");
+  const [content, setContent2] = (0, import_react9.useState)("");
+  const [dirty, setDirty] = (0, import_react9.useState)(false);
+  const [saving, setSaving] = (0, import_react9.useState)(false);
   useDirtyGuard(dirty);
-  (0, import_react11.useEffect)(() => {
-    return () => {
-      if (ooSyncTimerRef.current) clearTimeout(ooSyncTimerRef.current);
-    };
-  }, []);
-  const draftKey = `dsh.lib.draft.${docId}`;
-  const refreshMetadataSilently = (0, import_react11.useCallback)(async () => {
-    try {
-      const res = await platformFetch(PBASE, `/api/library/docs/${encodeURIComponent(docId)}`);
-      if (res && res.doc) {
-        setDoc(res.doc);
-      }
-    } catch {
-    }
-  }, [docId]);
-  const loadDetail = (0, import_react11.useCallback)(async () => {
+  const loadFile = (0, import_react9.useCallback)(async () => {
     setLoading(true);
     setLoadErr("");
-    setConflictVer(null);
     try {
-      const res = await platformFetch(PBASE, `/api/library/docs/${encodeURIComponent(docId)}`);
-      const d = res.doc;
-      setDoc(d);
-      setTitle(d.title || "");
-      let restored = false;
-      const extLow = String(d.ext || "").toLowerCase();
-      const isLocalDraftDoc = extLow === ".md" || extLow === ".txt" || extLow === ".csv";
-      if (d.can_edit && isLocalDraftDoc && typeof localStorage !== "undefined") {
-        try {
-          const raw = localStorage.getItem(draftKey);
-          if (raw) {
-            const parsed = JSON.parse(raw);
-            if (parsed && parsed.baseVersion === d.version_no && typeof parsed.content === "string") {
-              setContent2(parsed.content);
-              if (parsed.title) setTitle(parsed.title);
-              setDirty(true);
-              restored = true;
-            }
-          }
-        } catch {
-        }
-      }
-      if (!restored) {
-        setContent2(d.content_text || "");
-        setDirty(false);
-      }
+      const data = await libraryFetch(`read?path=${encodeURIComponent(relPath)}`);
+      setDoc(data);
+      setContent2(typeof data.content === "string" ? data.content : "");
+      setDirty(false);
     } catch (err) {
-      setLoadErr(err.message || "读取文档失败");
+      setLoadErr(err.message || "读取文件失败");
     } finally {
       setLoading(false);
     }
-  }, [docId, draftKey]);
-  (0, import_react11.useEffect)(() => {
-    void loadDetail();
-  }, [loadDetail]);
-  const mountedRef = (0, import_react11.useRef)(false);
-  (0, import_react11.useEffect)(() => {
-    if (!doc3 || !doc3.can_edit) return void 0;
-    if (!mountedRef.current) {
-      mountedRef.current = true;
-      return void 0;
-    }
-    if (!dirty) return void 0;
-    const timer = setTimeout(() => {
-      try {
-        localStorage.setItem(
-          draftKey,
-          JSON.stringify({
-            baseVersion: doc3.version_no,
-            title,
-            content
-          })
-        );
-        setAutoSaveAt(nowHHmm());
-      } catch {
-      }
-    }, 2e3);
-    return () => clearTimeout(timer);
-  }, [doc3, dirty, title, content, draftKey]);
-  const handleOoStateChange = (0, import_react11.useCallback)(
-    (hasUnsavedChanges) => {
-      if (hasUnsavedChanges === false) {
-        if (ooSyncTimerRef.current) clearTimeout(ooSyncTimerRef.current);
-        ooSyncTimerRef.current = setTimeout(() => {
-          void refreshMetadataSilently();
-          if (onRefreshList) onRefreshList();
-        }, 800);
-      }
-    },
-    [refreshMetadataSilently, onRefreshList]
-  );
-  const handleRenameBinaryDoc = async (e) => {
-    if (e) e.preventDefault();
-    if (!doc3 || !doc3.can_edit || !renameVal.trim()) return;
-    const nextTitle = normalizeRenamedTitle(renameVal, doc3.title, false);
-    if (!nextTitle || nextTitle === doc3.title) {
-      setRenameOpen(false);
-      return;
-    }
-    setRenaming(true);
-    try {
-      const res = await platformFetch(PBASE, `/api/library/docs/${encodeURIComponent(doc3.id)}`, {
-        method: "PUT",
-        body: { title: nextTitle, note: "重命名文档" }
-      });
-      if (res && res.doc) {
-        setDoc(res.doc);
-        setTitle(res.doc.title || nextTitle);
-      }
-      setRenameOpen(false);
-      if (toast) toast(`已重命名为「${nextTitle}」`);
-      if (onRefreshList) onRefreshList();
-    } catch (err) {
-      if (toast) toast(err.message || "重命名失败", "danger");
-    } finally {
-      setRenaming(false);
-    }
-  };
+  }, [relPath]);
+  (0, import_react9.useEffect)(() => {
+    void loadFile();
+  }, [loadFile]);
   const handleBackClick = async () => {
     if (dirty) {
       const ok = confirm ? await confirm({
-        title: "放弃尚未正式提交的修改？",
-        body: "当前文档有未提交的修改，返回列表后将仅保留本地草稿。",
+        title: "放弃尚未保存的修改？",
+        body: "当前文本修改尚未点击「保存修改」写入资料库，确认直接返回列表吗？",
         confirmText: "确认返回",
         cancelText: "继续编辑",
         tone: "danger"
-      }) : window.confirm("确认返回列表？");
+      }) : window.confirm("放弃未保存的修改并返回？");
       if (!ok) return;
     }
-    if (onRefreshList) onRefreshList();
     onBack();
   };
-  const handleSave = async (overrideContent, customNote) => {
-    if (!doc3 || !doc3.can_edit) return;
-    const nextContent = typeof overrideContent === "string" ? overrideContent : content;
-    const saveNote = typeof customNote === "string" && customNote ? customNote : "在线编辑保存";
+  const handleSave = async () => {
+    if (!doc3 || !doc3.editable) return;
     setSaving(true);
-    setConflictVer(null);
     try {
-      const res = await platformFetch(PBASE, `/api/library/docs/${encodeURIComponent(doc3.id)}`, {
+      const res = await libraryFetch("write", {
         method: "PUT",
-        body: {
-          title: title.trim() || doc3.title,
-          content_text: nextContent,
-          base_version: doc3.version_no,
-          note: saveNote
-        }
+        body: { path: doc3.relPath, content }
       });
-      setDoc(res.doc);
-      setTitle(res.doc.title);
-      setContent2(res.doc.content_text || "");
+      if (res && res.file) {
+        setDoc((prev) => ({ ...prev, ...res.file }));
+      }
       setDirty(false);
-      setLastSavedVer(res.doc.version_no);
-      try {
-        localStorage.removeItem(draftKey);
-      } catch {
-      }
-      if (toast) {
-        toast(`已保存版本 v${res.doc.version_no}，可在「历史版本」随时恢复回滚`);
-      }
-      if (onRefreshList) onRefreshList();
+      if (toast) toast("已保存修改");
+      if (onSaved) onSaved();
     } catch (err) {
-      if (err.status === 409) {
-        setConflictVer(err.message || "检测到团队成员刚保存了新版本，请刷新核对后再提交");
-      } else if (toast) {
-        toast(err.message || "保存失败", "danger");
-      }
+      if (toast) toast(err.message || "保存失败", "danger");
     } finally {
       setSaving(false);
     }
   };
-  const handleRunPolish = async () => {
-    if (!content.trim()) return;
-    setPolishing(true);
-    setPolishErr("");
-    try {
-      const res = await platformFetch(PBASE, "/api/library/ai-polish", {
-        method: "POST",
-        body: {
-          doc_id: doc3 ? doc3.id : "",
-          text: content,
-          instruction: polishPrompt.trim() || "请按严谨精炼的公文与企业书面语润色，保持事实数据不变"
-        }
-      });
-      setPolishDiff({
-        originalText: content,
-        suggestedText: res.text
-      });
-    } catch (err) {
-      setPolishErr(err.message || "智能润色服务调用失败");
-    } finally {
-      setPolishing(false);
-    }
-  };
-  const handleAddComment = async ({ quote_text, comment_text }) => {
-    try {
-      const res = await platformFetch(PBASE, `/api/library/docs/${encodeURIComponent(doc3.id)}/comments`, {
-        method: "POST",
-        body: { quote_text, comment_text }
-      });
-      setDoc((prev) => ({
-        ...prev,
-        comments: [...prev.comments || [], res.comment]
-      }));
-      setSelectedQuote("");
-    } catch (err) {
-      if (toast) toast(err.message || "发表批注失败", "danger");
-      throw err;
-    }
-  };
-  const handleResolveComment = async (commentId, resolved) => {
-    try {
-      await platformFetch(PBASE, `/api/library/comments/${commentId}`, {
-        method: "PATCH",
-        body: { resolved }
-      });
-      setDoc((prev) => ({
-        ...prev,
-        comments: (prev.comments || []).map((c) => c.id === commentId ? { ...c, resolved } : c)
-      }));
-    } catch (err) {
-      if (toast) toast(err.message || "更新批注状态失败", "danger");
-    }
-  };
-  const handleRollback = async (verNo) => {
-    const ok = confirm ? await confirm({
-      title: `恢复至历史版本 v${verNo}？`,
-      body: "系统将基于该历史版本生成最新一版记录，原历史记录不会丢失。",
-      confirmText: "确认恢复",
-      cancelText: "取消"
-    }) : window.confirm(`恢复至 v${verNo}？`);
-    if (!ok) return;
-    try {
-      const res = await platformFetch(PBASE, `/api/library/docs/${encodeURIComponent(doc3.id)}/rollback`, {
-        method: "POST",
-        body: { version_no: verNo }
-      });
-      setDoc(res.doc);
-      setTitle(res.doc.title || "");
-      setContent2(res.doc.content_text || "");
-      setDirty(false);
-      setOoReloadSeq((n) => n + 1);
-      try {
-        localStorage.removeItem(draftKey);
-      } catch {
-      }
-      setDrawerState({ open: false, tab: "versions" });
-      if (toast) toast(`已恢复至 v${verNo}`);
-      if (onRefreshList) onRefreshList();
-    } catch (err) {
-      if (toast) toast(err.message || "恢复失败", "danger");
-    }
-  };
   if (loading) {
-    return /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-doc-stage", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-doc-canvas", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Skeleton, { width: "42%", height: 22 }),
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Skeleton, { width: "100%", height: 320 })
+    return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-doc-stage", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "q-doc-canvas", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Skeleton, { width: "42%", height: 22 }),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Skeleton, { width: "100%", height: 320 })
     ] }) });
   }
   if (loadErr || !doc3) {
-    return /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-doc-stage", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-doc-canvas", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+    return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-doc-stage", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-doc-canvas", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
       InlineNotice,
       {
         tone: "danger",
-        action: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Button, { size: "sm", variant: "secondary", onClick: onBack, children: "返回列表" }),
-        children: loadErr || "未找到该文档"
+        action: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Button, { size: "sm", variant: "secondary", onClick: onBack, children: "返回目录" }),
+        children: loadErr || "未找到该文件"
       }
     ) }) });
   }
-  const ext = String(doc3.ext || "").toLowerCase();
-  const isHtmlCard = ext === ".html" || ext === ".htm" || doc3.preview_mode === "card_only";
-  const isOfficeDoc = ext === ".docx" || ext === ".xlsx" || ext === ".pptx";
-  const isTextDoc = ext === ".md" || ext === ".txt";
-  const isCsvDoc = ext === ".csv";
-  const isEditableSurface = doc3.can_edit && (isTextDoc || isCsvDoc);
-  const rawDownloadHref = `${PBASE}/api/library/docs/${encodeURIComponent(doc3.id)}/raw`;
-  const previewHref = `${PBASE}/api/library/docs/${encodeURIComponent(doc3.id)}/preview?v=${encodeURIComponent(doc3.version_no || 1)}`;
-  const commentCount = Array.isArray(doc3.comments) ? doc3.comments.filter((c) => !c.resolved).length : 0;
   const badge = extBadgeText(doc3);
-  return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { style: { display: "flex", flexDirection: "column", minHeight: "100%" }, "data-testid": "library-document-page", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("header", { className: "q-doc-toolbar", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, minWidth: 0, flex: 1 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Button, { variant: "ghost", size: "sm", icon: "chevronLeft", onClick: handleBackClick, "data-testid": "doc-back-btn", children: "返回" }),
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-ext-badge", "data-ext": badge, children: badge }),
-        isEditableSurface ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
-          Input,
+  const downloadHref = `api/dsh-web-library/download?path=${encodeURIComponent(doc3.relPath)}`;
+  const inlineMediaHref = `${downloadHref}&inline=1`;
+  const isWideMode = doc3.mode === "xlsx" || doc3.mode === "csv" || doc3.mode === "pptx";
+  return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", flexDirection: "column", minHeight: "100%" }, "data-testid": "library-document-page", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("header", { className: "q-doc-toolbar", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, minWidth: 0, flex: 1 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+          Button,
           {
+            variant: "ghost",
             size: "sm",
-            value: title,
-            onChange: (e) => {
-              setTitle(e.target.value);
-              setDirty(true);
-            },
-            style: { maxWidth: 320, fontWeight: 600 }
+            icon: "chevronLeft",
+            onClick: handleBackClick,
+            "data-testid": "doc-back-btn",
+            children: "返回列表"
           }
-        ) : /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "q-ext-badge", "data-ext": badge, children: badge }),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
           "span",
           {
             style: {
@@ -37258,317 +36387,212 @@ function DocumentPage({
             children: doc3.title
           }
         ),
-        isOfficeDoc ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Tag, { tone: doc3.can_edit ? "brand" : void 0, children: doc3.can_edit ? "多人实时协同 · 自动保存" : "只读预览" }) : !doc3.can_edit ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Tag, { children: "只读" }) : null,
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Tag, { children: `v${doc3.version_no}` })
+        doc3.parentPath ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Tag, { icon: "folder", children: doc3.parentPath }) : null,
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "q-subtle q-nowrap", children: formatBytes(doc3.size_bytes) })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }, children: [
-        autoSaveAt && dirty ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-subtle", children: `草稿已暂存 ${autoSaveAt}` }) : !dirty && lastSavedVer ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Tag, { className: "q-ver-current-tag", "data-testid": "doc-saved-version-feedback", children: `已保存 v${lastSavedVer}` }) : null,
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexShrink: 0, flexWrap: "wrap" }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
           Button,
           {
             size: "sm",
-            variant: "secondary",
-            icon: "penLine",
-            "data-testid": "doc-toolbar-draft-btn",
-            onClick: () => onDraftWithDoc(doc3),
-            children: "用它起草"
+            variant: doc3.editable ? "secondary" : "primary",
+            icon: "external",
+            "data-testid": "doc-open-workbench-btn",
+            onClick: () => onOpenWorkbench(doc3),
+            children: workbenchButtonLabel(doc3.ext)
           }
         ),
-        !doc3.can_edit ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
           Button,
           {
             size: "sm",
             variant: "secondary",
-            icon: "copy",
-            "data-testid": "doc-toolbar-copy-btn",
-            onClick: () => onCopyToPersonal(doc3),
-            children: "复制并编辑"
-          }
-        ) : null,
-        !isOfficeDoc ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
-          Button,
-          {
-            size: "sm",
-            variant: "ghost",
             icon: "message",
-            "data-testid": "doc-comments-btn",
-            onClick: () => {
-              void refreshMetadataSilently();
-              setDrawerState({ open: true, tab: "comments" });
-            },
-            children: commentCount > 0 ? `批注 (${commentCount})` : "批注"
-          }
-        ) : null,
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
-          Button,
-          {
-            size: "sm",
-            variant: "ghost",
-            icon: "history",
-            "data-testid": "doc-versions-btn",
-            onClick: () => {
-              void refreshMetadataSilently();
-              setDrawerState({ open: true, tab: "versions" });
-            },
-            children: "历史版本"
+            "data-testid": "doc-cite-btn",
+            onClick: () => onCiteFile(doc3),
+            children: "在对话中引用"
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
-          DropdownMenu,
-          {
-            label: "更多文档操作",
-            trigger: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "q-lib-more-btn",
-                "aria-label": "更多文档操作",
-                title: "更多文档操作",
-                children: "⋯"
-              }
-            ),
-            items: [
-              {
-                key: "cite",
-                icon: "message",
-                label: "在对话中引用",
-                onClick: () => onCiteDoc(doc3)
-              },
-              doc3.can_edit && !isEditableSurface ? {
-                key: "rename",
-                icon: "pencil",
-                label: "重命名",
-                onClick: () => {
-                  setRenameVal(doc3.title || "");
-                  setRenameOpen(true);
-                }
-              } : null,
-              doc3.can_edit ? {
-                key: "copy",
-                icon: "copy",
-                label: "复制副本到我的空间",
-                onClick: () => onCopyToPersonal(doc3)
-              } : null,
-              {
-                key: "download",
-                icon: "download",
-                label: "下载原件",
-                onClick: () => window.open(rawDownloadHref, "_blank", "noopener")
-              }
-            ]
-          }
-        ),
-        isEditableSurface ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+        doc3.editable ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
           Button,
           {
             size: "sm",
             variant: "primary",
             busy: saving,
-            onClick: () => handleSave(),
+            disabled: !dirty,
+            onClick: handleSave,
             "data-testid": "doc-save-btn",
-            children: "保存版本"
+            children: "保存修改"
           }
-        ) : null
-      ] })
-    ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: `q-doc-stage ${isOfficeDoc ? "q-doc-stage--flush" : ""}`.trim(), children: [
-      conflictVer ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-doc-canvas", style: { marginBottom: 16 }, children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
-        InlineNotice,
-        {
-          tone: "warn",
-          testId: "doc-conflict-notice",
-          action: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Button, { size: "sm", variant: "secondary", onClick: loadDetail, children: "刷新加载最新版" }),
-          children: conflictVer
-        }
-      ) }) : null,
-      isHtmlCard ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-doc-canvas", "data-testid": "html-file-card", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
-        "div",
-        {
-          style: {
-            padding: "28px 28px",
-            borderRadius: "var(--q-r-lg)",
-            border: "1px solid var(--q-line)",
-            background: "var(--q-surface-1)",
-            display: "flex",
-            flexDirection: "column",
-            gap: 16
-          },
-          children: [
-            /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 12 }, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Icon, { name: "file", size: 22 }),
-              /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { style: { minWidth: 0 }, children: [
-                /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { style: { fontSize: 16, fontWeight: 600, color: "var(--q-text-1)" }, children: doc3.title }),
-                /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-subtle", children: `网页文件 · ${formatBytes(doc3.size_bytes)} · 更新于 ${fmtTime(doc3.updated_at)}` })
-              ] })
-            ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-muted", style: { fontSize: 13.5, lineHeight: "22px" }, children: "为保障工作台安全与阅读体验，网页格式文件不在页内直接展开代码。您可以下载原件在本地浏览器查看，或直接在对话中引用其提取正文。" }),
-            /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { style: { display: "flex", gap: 10, flexWrap: "wrap" }, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
-                Button,
-                {
-                  variant: "primary",
-                  icon: "download",
-                  "data-testid": "html-card-download-btn",
-                  onClick: () => window.open(rawDownloadHref, "_blank", "noopener"),
-                  children: "下载文件"
-                }
-              ),
-              /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
-                Button,
-                {
-                  variant: "secondary",
-                  icon: "message",
-                  "data-testid": "html-card-cite-btn",
-                  onClick: () => onCiteDoc(doc3),
-                  children: "在对话中引用"
-                }
-              )
-            ] })
-          ]
-        }
-      ) }) : isOfficeDoc ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(OnlyOfficeEditor, { doc: doc3, onSavedStateChange: handleOoStateChange }, `${doc3.id}-r${ooReloadSeq}`) : isTextDoc ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-doc-canvas", children: doc3.can_edit ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(import_jsx_runtime9.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
-          "div",
+        ) : null,
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+          DropdownMenu,
           {
-            style: {
-              display: "flex",
-              gap: 8,
-              alignItems: "center",
-              flexWrap: "wrap"
-            },
-            children: [
-              /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
-                Input,
-                {
-                  size: "sm",
-                  value: polishPrompt,
-                  onChange: (e) => setPolishPrompt(e.target.value),
-                  "data-testid": "doc-polish-instruction",
-                  placeholder: "输入改稿要求（如：改为正式通知文风、精简冗余表述、补充条理序号）…",
-                  style: { flex: 1, minWidth: 220 }
-                }
-              ),
-              /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
-                Button,
-                {
-                  size: "sm",
-                  variant: "secondary",
-                  busy: polishing,
-                  onClick: handleRunPolish,
-                  "data-testid": "doc-polish-run-btn",
-                  children: "智能润色对比"
-                }
-              )
+            label: "更多文件操作",
+            trigger: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+              "button",
+              {
+                type: "button",
+                className: "q-lib-more-btn",
+                "aria-label": "更多文件操作",
+                title: "更多文件操作",
+                children: "⋯"
+              }
+            ),
+            items: [
+              {
+                key: "draft",
+                icon: "penLine",
+                label: "带入对话起草加工",
+                onClick: () => onDraftWithFile(doc3)
+              },
+              {
+                key: "move",
+                icon: "folder",
+                label: "移动位置",
+                onClick: () => onMoveItem(doc3)
+              },
+              {
+                key: "rename",
+                icon: "pencil",
+                label: "重命名",
+                onClick: () => onRenameItem(doc3)
+              },
+              {
+                key: "download",
+                icon: "download",
+                label: "下载文件",
+                onClick: () => window.open(downloadHref, "_blank", "noopener")
+              },
+              { divider: true },
+              {
+                key: "delete",
+                icon: "trash",
+                label: "删除文件",
+                tone: "danger",
+                onClick: () => onDeleteItem(doc3)
+              }
             ]
           }
-        ),
-        polishErr ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(InlineNotice, { tone: "danger", testId: "doc-polish-error", children: polishErr }) : null,
-        polishDiff ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { "data-testid": "doc-polish-diff", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
-          PolishDiffView,
+        )
+      ] })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-doc-stage", children: doc3.mode === "markdown" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-doc-canvas", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+      RichMarkdownEditor,
+      {
+        value: content,
+        readOnly: false,
+        onChange: (nextMd) => {
+          setContent2(nextMd);
+          setDirty(true);
+        },
+        testId: "doc-markdown-editor"
+      }
+    ) }) : doc3.mode === "csv" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-doc-canvas q-doc-canvas--wide", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+      CsvEditor,
+      {
+        value: content,
+        readOnly: false,
+        onChange: (nextCsv) => {
+          setContent2(nextCsv);
+          setDirty(true);
+        }
+      }
+    ) }) : doc3.mode === "text" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-doc-canvas q-doc-canvas--wide", "data-testid": "doc-text-editor", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+      Textarea,
+      {
+        rows: 22,
+        value: content,
+        onChange: (e) => {
+          setContent2(e.target.value);
+          setDirty(true);
+        },
+        style: {
+          fontFamily: "var(--q-font-mono)",
+          fontSize: 13.5,
+          lineHeight: "22px"
+        }
+      }
+    ) }) : doc3.mode === "xlsx" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-doc-canvas q-doc-canvas--wide", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(XlsxStructuredPreview, { sheets: doc3.sheets || [] }) }) : doc3.mode === "docx" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-doc-canvas", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(DocxStructuredPreview, { blocks: doc3.blocks || [] }) }) : doc3.mode === "pptx" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-doc-canvas q-doc-canvas--wide", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(PptxStructuredPreview, { slides: doc3.slides || [] }) }) : doc3.mode === "pdf" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-doc-preview-frame-wrap", "data-testid": "doc-pdf-preview", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("iframe", { title: `${doc3.title} PDF 预览`, src: inlineMediaHref, className: "q-doc-preview-iframe" }) }) : doc3.mode === "image" && doc3.ext !== ".svg" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+      "div",
+      {
+        className: "q-doc-canvas q-doc-canvas--wide",
+        style: { alignItems: "center" },
+        "data-testid": "doc-image-preview",
+        children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+          "img",
           {
-            originalText: polishDiff.originalText,
-            suggestedText: polishDiff.suggestedText,
-            onAdopt: (nextText) => {
-              setContent2(nextText);
-              setPolishDiff(null);
-              void handleSave(nextText, "采纳智能润色");
-            },
-            onDiscard: () => setPolishDiff(null)
-          }
-        ) }) : null,
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
-          RichMarkdownEditor,
-          {
-            value: content,
-            readOnly: false,
-            onChange: (nextMd) => {
-              setContent2(nextMd);
-              setDirty(true);
-            },
-            onSelectQuote: setSelectedQuote,
-            testId: "doc-markdown-editor"
+            src: inlineMediaHref,
+            alt: doc3.title,
+            style: {
+              maxWidth: "100%",
+              maxHeight: "76vh",
+              borderRadius: "var(--q-r-lg)",
+              border: "1px solid var(--q-line)",
+              background: "var(--q-surface-1)"
+            }
           }
         )
-      ] }) : /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { "data-testid": "doc-readonly-prose", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
-        RichMarkdownEditor,
-        {
-          value: doc3.content_text || "（空白文档）",
-          readOnly: true,
-          onSelectQuote: setSelectedQuote,
-          testId: "doc-markdown-readonly"
-        }
-      ) }) }) : isCsvDoc ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { style: { maxWidth: 960, margin: "0 auto" }, children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
-        CsvEditor,
-        {
-          value: content,
-          readOnly: !doc3.can_edit,
-          onChange: (nextCsv) => {
-            setContent2(nextCsv);
-            setDirty(true);
-          }
-        }
-      ) }) : /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-doc-preview-scroll", "data-testid": "doc-office-preview-wrap", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("iframe", { title: `${doc3.title} 预览`, src: previewHref, className: "q-doc-preview-iframe" }) })
-    ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
-      CommentsDrawer,
-      {
-        open: drawerState.open,
-        initialTab: drawerState.tab,
-        isOfficeDoc,
-        doc: doc3,
-        selectedQuote,
-        onClose: () => setDrawerState((prev) => ({ ...prev, open: false })),
-        onAddComment: handleAddComment,
-        onResolveComment: handleResolveComment,
-        onRollbackVersion: handleRollback
       }
-    ),
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
-      Modal,
+    ) : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: `q-doc-canvas${isWideMode ? " q-doc-canvas--wide" : ""}`, "data-testid": "doc-file-card", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
+      "div",
       {
-        open: renameOpen,
-        size: "s",
-        title: "重命名文档",
-        onClose: () => setRenameOpen(false),
-        testId: "doc-rename-modal",
-        footer: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(import_jsx_runtime9.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Button, { variant: "ghost", onClick: () => setRenameOpen(false), children: "取消" }),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Button, { variant: "primary", busy: renaming, onClick: handleRenameBinaryDoc, "data-testid": "doc-rename-confirm", children: "确认修改" })
-        ] }),
-        children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("form", { onSubmit: handleRenameBinaryDoc, children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Field, { label: "文档名称", required: true, hint: "若省略文件后缀，将自动保留原文件扩展名", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
-          Input,
-          {
-            autoFocus: true,
-            value: renameVal,
-            onChange: (e) => setRenameVal(e.target.value),
-            "data-testid": "doc-rename-input",
-            placeholder: "请输入文档名称"
-          }
-        ) }) })
+        style: {
+          padding: "28px 28px",
+          borderRadius: "var(--q-r-lg)",
+          border: "1px solid var(--q-line)",
+          background: "var(--q-surface-1)",
+          display: "flex",
+          flexDirection: "column",
+          gap: 16
+        },
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 12 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Icon, { name: "file", size: 22 }),
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { minWidth: 0 }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { style: { fontSize: 16, fontWeight: 600, color: "var(--q-text-1)" }, children: doc3.title }),
+              /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-subtle", children: `${formatBytes(doc3.size_bytes)} · 更新于 ${fmtTime(doc3.updated_at)}` })
+            ] })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-muted", style: { fontSize: 13.5, lineHeight: "22px" }, children: "可点击「在工作台侧栏中打开」使用工作台预览插件查看，或下载原件、带入对话引用分析。" }),
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", gap: 10, flexWrap: "wrap" }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Button, { variant: "primary", icon: "external", onClick: () => onOpenWorkbench(doc3), children: workbenchButtonLabel(doc3.ext) }),
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+              Button,
+              {
+                variant: "secondary",
+                icon: "download",
+                onClick: () => window.open(downloadHref, "_blank", "noopener"),
+                children: "下载文件"
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Button, { variant: "secondary", icon: "message", onClick: () => onCiteFile(doc3), children: "在对话中引用" })
+          ] })
+        ]
       }
-    )
+    ) }) })
   ] });
 }
 
 // deploy/instance/plugins/dsh-web-library/src/list/DocTable.jsx
-var import_react12 = __toESM(require("react"), 1);
-var import_jsx_runtime10 = require("react/jsx-runtime");
+var import_react10 = __toESM(require("react"), 1);
+var import_jsx_runtime8 = require("react/jsx-runtime");
 function DocTable({
-  docs = [],
+  items = [],
   loading = false,
   error: error2 = null,
-  hideSpaceColumn = false,
-  inPersonalSpace = false,
+  showParentColumn = false,
   onRetry,
-  onOpenDoc,
-  onDraftWithDoc,
-  onCiteDoc,
-  onCopyToPersonal,
-  onToggleStar,
-  onRenameDoc,
-  onDeleteDoc,
-  emptyTitle = "当前列表暂无资料",
-  emptyDesc = "可点击左上角新建 Word / Excel / PPT / 在线云文档，或直接拖拽上传本地办公文件。",
+  onOpenRow,
+  onOpenWorkbench,
+  onCiteFile,
+  onDraftWithFile,
+  onNewSubfolder,
+  onMoveItem,
+  onRenameItem,
+  onDeleteItem,
+  emptyTitle = "当前目录暂无文件",
+  emptyDesc = "可点击上方「新建文件夹」「新建文档」「上传文件」，或直接将本地文件拖拽到此区域上传。",
   emptyAction
 }) {
   const columns = [
@@ -37577,15 +36601,13 @@ function DocTable({
       title: "名称",
       render: (row) => {
         const badge = extBadgeText(row);
-        const rowSpaceType = row.space_type || row.space_kind || "";
-        const showSharedSpaceBadge = inPersonalSpace && (rowSpaceType === "dept" || rowSpaceType === "team") && Boolean(row.space_name);
-        return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 10, minWidth: 0 }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "q-ext-badge", "data-ext": badge, children: badge }),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+        return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 10, minWidth: 0 }, children: [
+          row.is_folder ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Icon, { name: "folder", size: 16, style: { color: "var(--q-brand)", flexShrink: 0 } }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-ext-badge", "data-ext": badge, children: badge }),
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
             "span",
             {
               style: {
-                fontWeight: 500,
+                fontWeight: row.is_folder ? 600 : 500,
                 color: "var(--q-text-1)",
                 overflow: "hidden",
                 textOverflow: "ellipsis",
@@ -37595,94 +36617,124 @@ function DocTable({
               children: row.title
             }
           ),
-          showSharedSpaceBadge ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Tag, { className: "q-lib-space-badge", icon: rowSpaceType === "dept" ? "building" : "folder", children: row.space_name }) : null,
-          row.is_artifact ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Tag, { children: "AI 对话产出" }) : null,
-          row.source === "chat_upload" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Tag, { children: "对话上传" }) : null,
-          row.starred ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Icon, { name: "star", size: 13, filled: true, style: { color: "var(--q-warn)", flexShrink: 0 } }) : null
+          row.is_folder ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Tag, { children: `${row.fileCount || 0} 项文件` }) : null
         ] });
       }
     },
-    !hideSpaceColumn ? {
-      key: "space_name",
-      title: "所属位置",
+    showParentColumn ? {
+      key: "parentPath",
+      title: "所在文件夹",
       priority: "2",
-      width: "176px",
-      render: (row) => /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "q-muted q-nowrap", children: formatSpaceLabel(row) })
+      width: "188px",
+      render: (row) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-muted q-nowrap", title: row.parentPath || "根目录", children: row.parentPath || "根目录" })
     } : null,
     {
       key: "size_bytes",
       title: "大小",
       priority: "3",
       width: "96px",
-      render: (row) => /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "q-subtle", children: row.is_folder ? "—" : formatBytes(row.size_bytes) })
+      render: (row) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-subtle", children: row.is_folder ? "—" : formatBytes(row.size_bytes) })
     },
     {
       key: "updated_at",
       title: "最近更新",
       priority: "2",
-      width: "132px",
-      render: (row) => /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "q-subtle", children: fmtTime(row.updated_at) })
+      width: "136px",
+      render: (row) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "q-subtle", children: fmtTime(row.updated_at) })
     },
     {
       key: "actions",
       title: "操作",
       isActions: true,
       alwaysShowActions: true,
-      width: "164px",
+      width: "200px",
       render: (row) => {
         if (row.is_folder) {
-          return row.can_edit ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
-            DropdownMenu,
-            {
-              label: "文件夹操作",
-              testId: `doc-more-${row.id}`,
-              trigger: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
-                "button",
-                {
-                  type: "button",
-                  className: "q-lib-more-btn",
-                  "aria-label": `操作 ${row.title}`,
-                  title: "更多操作",
-                  children: "⋯"
-                }
-              ),
-              items: [
-                onRenameDoc ? {
-                  key: "rename",
-                  icon: "pencil",
-                  label: "重命名",
-                  onClick: () => onRenameDoc(row)
-                } : null,
-                {
-                  key: "del",
-                  icon: "trash",
-                  label: "删除文件夹",
-                  tone: "danger",
-                  onClick: () => onDeleteDoc(row)
-                }
-              ]
-            }
-          ) : null;
+          return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "inline-flex", alignItems: "center", gap: 6 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+              Button,
+              {
+                size: "sm",
+                variant: "ghost",
+                onClick: () => onNewSubfolder(row.relPath),
+                children: "新建子夹"
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+              DropdownMenu,
+              {
+                label: `文件夹操作 ${row.title}`,
+                testId: `doc-more-${row.relPath}`,
+                trigger: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                  "button",
+                  {
+                    type: "button",
+                    className: "q-lib-more-btn",
+                    "aria-label": `操作 ${row.title}`,
+                    title: "更多操作",
+                    children: "⋯"
+                  }
+                ),
+                items: [
+                  {
+                    key: "subfolder",
+                    icon: "plus",
+                    label: "新建子文件夹",
+                    onClick: () => onNewSubfolder(row.relPath)
+                  },
+                  {
+                    key: "move",
+                    icon: "folder",
+                    label: "移动位置",
+                    onClick: () => onMoveItem(row)
+                  },
+                  {
+                    key: "rename",
+                    icon: "pencil",
+                    label: "重命名",
+                    onClick: () => onRenameItem(row)
+                  },
+                  { divider: true },
+                  {
+                    key: "del",
+                    icon: "trash",
+                    label: "删除文件夹",
+                    tone: "danger",
+                    onClick: () => onDeleteItem(row)
+                  }
+                ]
+              }
+            )
+          ] });
         }
-        const ext = String(row.ext || "").toLowerCase();
-        const isTemplateCandidate = ext === ".docx" || ext === ".pptx" || ext === ".xlsx" || row.space_kind === "company_templates";
-        return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "inline-flex", alignItems: "center", gap: 6 }, children: [
-          isTemplateCandidate ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+        const downloadHref = `api/dsh-web-library/download?path=${encodeURIComponent(row.relPath)}`;
+        return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "inline-flex", alignItems: "center", gap: 6 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
             Button,
             {
               size: "sm",
               variant: "ghost",
-              "data-testid": `doc-draft-btn-${row.id}`,
-              onClick: () => onDraftWithDoc(row),
-              children: "用它起草"
+              "data-testid": `doc-workbench-btn-${row.relPath}`,
+              onClick: () => onOpenWorkbench(row),
+              children: "工作台编辑"
             }
-          ) : null,
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+            Button,
+            {
+              size: "sm",
+              variant: "ghost",
+              "data-testid": `doc-cite-btn-${row.relPath}`,
+              onClick: () => onCiteFile(row),
+              children: "引用"
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
             DropdownMenu,
             {
               label: `操作 ${row.title}`,
-              testId: `doc-more-${row.id}`,
-              trigger: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+              testId: `doc-more-${row.relPath}`,
+              trigger: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
                 "button",
                 {
                   type: "button",
@@ -37694,51 +36746,50 @@ function DocTable({
               ),
               items: [
                 {
-                  key: "draft",
-                  icon: "penLine",
-                  label: "用它起草",
-                  onClick: () => onDraftWithDoc(row)
+                  key: "workbench",
+                  icon: "external",
+                  label: "在工作台编辑器打开",
+                  onClick: () => onOpenWorkbench(row)
                 },
                 {
                   key: "cite",
                   icon: "message",
                   label: "在对话中引用",
-                  onClick: () => onCiteDoc(row)
+                  onClick: () => onCiteFile(row)
                 },
                 {
-                  key: "copy",
-                  icon: "copy",
-                  label: "复制并编辑",
-                  onClick: () => onCopyToPersonal(row)
+                  key: "draft",
+                  icon: "penLine",
+                  label: "带入对话起草加工",
+                  onClick: () => onDraftWithFile(row)
+                },
+                { divider: true },
+                {
+                  key: "move",
+                  icon: "folder",
+                  label: "移动位置",
+                  onClick: () => onMoveItem(row)
                 },
                 {
-                  key: "star",
-                  icon: "star",
-                  label: row.starred ? "取消收藏" : "加入收藏",
-                  onClick: () => onToggleStar(row)
+                  key: "rename",
+                  icon: "pencil",
+                  label: "重命名",
+                  onClick: () => onRenameItem(row)
                 },
                 {
                   key: "download",
                   icon: "download",
-                  label: "下载原件",
-                  onClick: () => {
-                    window.open(`${PBASE}/api/library/docs/${encodeURIComponent(row.id)}/raw`, "_blank", "noopener");
-                  }
+                  label: "下载文件",
+                  onClick: () => window.open(downloadHref, "_blank", "noopener")
                 },
-                row.can_edit ? { divider: true } : null,
-                row.can_edit && onRenameDoc ? {
-                  key: "rename",
-                  icon: "pencil",
-                  label: "重命名",
-                  onClick: () => onRenameDoc(row)
-                } : null,
-                row.can_edit ? {
+                { divider: true },
+                {
                   key: "delete",
                   icon: "trash",
                   label: "删除",
                   tone: "danger",
-                  onClick: () => onDeleteDoc(row)
-                } : null
+                  onClick: () => onDeleteItem(row)
+                }
               ]
             }
           )
@@ -37746,294 +36797,187 @@ function DocTable({
       }
     }
   ].filter(Boolean);
-  return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
     DataTable,
     {
       columns,
-      rows: docs,
-      rowKey: "id",
+      rows: items,
+      rowKey: "relPath",
       loading,
       error: error2,
       onRetry,
       emptyTitle,
       emptyDesc,
       emptyAction,
-      onRowClick: onOpenDoc,
-      ariaLabel: "资料文档列表",
+      onRowClick: onOpenRow,
+      ariaLabel: "个人资料库文件列表",
       testId: "library-doc-table"
     }
   );
 }
 
-// deploy/instance/plugins/dsh-web-library/src/members/SpaceMembersDrawer.jsx
-var import_react13 = __toESM(require("react"), 1);
-var import_jsx_runtime11 = require("react/jsx-runtime");
-function SpaceMembersDrawer({ space, directoryUsers = [], onClose }) {
-  const toast = useToast();
-  const [members, setMembers] = (0, import_react13.useState)([]);
-  const [pickedUser, setPickedUser] = (0, import_react13.useState)("");
-  const [role, setRole] = (0, import_react13.useState)("can_edit");
-  const [busy, setBusy] = (0, import_react13.useState)(false);
-  const loadMembers = (0, import_react13.useCallback)(async () => {
-    if (!space) return;
-    try {
-      const res = await platformFetch(PBASE, `/api/library/spaces/${encodeURIComponent(space.id)}/members`);
-      setMembers(Array.isArray(res.members) ? res.members : []);
-    } catch {
-    }
-  }, [space]);
-  (0, import_react13.useEffect)(() => {
-    void loadMembers();
-  }, [loadMembers]);
-  if (!space) return null;
-  const handleAdd = async () => {
-    if (!pickedUser) return;
-    setBusy(true);
-    try {
-      const res = await platformFetch(PBASE, `/api/library/spaces/${encodeURIComponent(space.id)}/members`, {
-        method: "POST",
-        body: { username: pickedUser, role }
-      });
-      setMembers(Array.isArray(res.members) ? res.members : []);
-      setPickedUser("");
-      if (toast) toast("协作者权限已更新");
-    } catch (err) {
-      if (toast) toast(err.message || "添加协作者失败", "danger");
-    } finally {
-      setBusy(false);
-    }
-  };
-  const handleRemove = async (username) => {
-    try {
-      await platformFetch(
-        PBASE,
-        `/api/library/spaces/${encodeURIComponent(space.id)}/members/${encodeURIComponent(username)}`,
-        { method: "DELETE" }
-      );
-      await loadMembers();
-      if (toast) toast("已移除协作者");
-    } catch (err) {
-      if (toast) toast(err.message || "移除失败", "danger");
-    }
-  };
-  const normalizedUsers = directoryUsers.map((u) => ({
-    username: u.username,
-    display_name: u.real_name || u.username,
-    dept_name: u.dept || ""
-  }));
-  return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
-    Drawer,
-    {
-      open: Boolean(space),
-      size: "m",
-      eyebrow: "团队空间",
-      title: `${space.name} · 成员权限`,
-      onClose,
-      testId: "space-members-drawer",
-      children: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 18 }, children: [
-        space.can_manage_members ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
-          "div",
-          {
-            style: {
-              display: "flex",
-              flexDirection: "column",
-              gap: 12,
-              paddingBottom: 16,
-              borderBottom: "1px solid var(--q-line)"
-            },
-            children: [
-              /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Field, { label: "添加协作者", children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
-                PersonPicker,
-                {
-                  users: normalizedUsers,
-                  value: pickedUser,
-                  onChange: setPickedUser,
-                  placeholder: "搜索姓名或部门添加成员…"
-                }
-              ) }),
-              /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: { display: "flex", gap: 8, alignItems: "flex-end" }, children: [
-                /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { style: { flex: 1 }, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Field, { label: "访问权限", children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
-                  Combobox,
-                  {
-                    value: role,
-                    onChange: (v) => setRole(v || "can_edit"),
-                    options: [
-                      { value: "can_edit", label: "可编辑" },
-                      { value: "view_only", label: "仅查看" }
-                    ]
-                  }
-                ) }) }),
-                /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "primary", busy, disabled: !pickedUser, onClick: handleAdd, children: "保存成员" })
-              ] })
-            ]
-          }
-        ) : null,
-        members.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(EmptyState, { icon: "users", title: "暂无协作者" }) : /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { style: { display: "flex", flexDirection: "column" }, children: members.map((m) => /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
-          "div",
-          {
-            style: {
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 12,
-              padding: "10px 0",
-              borderBottom: "1px solid var(--q-line)"
-            },
-            children: [
-              /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: { minWidth: 0 }, children: [
-                /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { style: { fontWeight: 500, fontSize: 13.5 }, title: `${m.real_name} (${m.username})`, children: m.real_name || m.username }),
-                m.dept_path ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "q-subtle", children: m.dept_path }) : null
-              ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
-                /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Tag, { children: m.role === "can_edit" ? "可编辑" : "仅查看" }),
-                space.can_manage_members && m.username !== space.owner ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { size: "sm", variant: "ghost", onClick: () => handleRemove(m.username), children: "移除" }) : null
-              ] })
-            ]
-          },
-          m.username
-        )) })
-      ] })
-    }
-  );
-}
-
-// deploy/instance/plugins/dsh-web-library/src/nav/SpaceNav.jsx
-var import_react14 = __toESM(require("react"), 1);
-var import_jsx_runtime12 = require("react/jsx-runtime");
-function SpaceNav({
-  spaces = [],
-  navMode,
-  onSelectMode,
-  isWritableTeamSpace = false,
-  canCreateFolder,
-  onNewDocx,
-  onNewXlsx,
-  onNewPptx,
-  onNewMarkdown,
-  onUploadClick,
-  onNewFolder,
-  onNewTeamSpace
+// deploy/instance/plugins/dsh-web-library/src/nav/FolderTreeNav.jsx
+var import_react11 = __toESM(require("react"), 1);
+var import_jsx_runtime9 = require("react/jsx-runtime");
+function FolderTreeBranch({
+  nodes = [],
+  depth = 0,
+  selectedPath = "",
+  expandedSet,
+  onToggleExpand,
+  onSelectFolder,
+  onNewSubfolder
 }) {
-  const personalSpace = spaces.find((s) => s.kind === "personal");
-  const templateSpace = spaces.find((s) => s.kind === "company_templates");
-  const sharedSpaces = spaces.filter((s) => s.kind === "dept" || s.kind === "team");
-  const createButtonLabel = isWritableTeamSpace ? "+ 新建 / 上传至本库" : "+ 新建 / 上传（我的空间）";
-  const createItems = [
-    { key: "docx", icon: "fileText", label: "新建 Word 文档 (.docx)", onClick: onNewDocx },
-    { key: "xlsx", icon: "table", label: "新建 Excel 表格 (.xlsx)", onClick: onNewXlsx },
-    { key: "pptx", icon: "layers", label: "新建 PPT 演示 (.pptx)", onClick: onNewPptx },
-    { key: "md", icon: "penLine", label: "新建在线云文档", onClick: onNewMarkdown },
-    { divider: true },
-    {
-      key: "upload",
-      icon: "upload",
-      label: isWritableTeamSpace ? "上传本地文件至本库" : "上传本地文件（我的空间）",
-      onClick: onUploadClick
-    },
-    canCreateFolder ? { key: "folder", icon: "folder", label: "新建文件夹", onClick: onNewFolder } : null
-  ];
-  return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("aside", { className: "q-lib-nav", "data-testid": "library-space-nav", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
-      DropdownMenu,
-      {
-        align: "left",
-        label: createButtonLabel,
-        testId: "library-create-menu",
-        items: createItems,
-        trigger: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
-          Button,
-          {
-            variant: "primary",
-            style: { width: "100%", justifyContent: "center", padding: "0 10px", fontSize: 13 },
-            "data-testid": "library-new-btn",
-            children: createButtonLabel
-          }
-        )
-      }
-    ),
-    /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "q-lib-nav-group", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
-        "button",
+  if (!nodes.length) return null;
+  return nodes.map((node) => {
+    if (!node.is_folder) return null;
+    const subFolders = (node.children || []).filter((c) => c.is_folder);
+    const hasSubFolders = subFolders.length > 0;
+    const isExpanded = expandedSet.has(node.relPath);
+    const isActive2 = selectedPath === node.relPath;
+    return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(import_react11.default.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
+        "div",
         {
-          type: "button",
-          className: `q-lib-nav-btn ${navMode.view === "recent" ? "active" : ""}`,
-          "data-testid": "lib-nav-recent",
-          onClick: () => onSelectMode({ view: "recent", sub: "recent", spaceId: "" }),
-          children: /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("span", { style: { display: "inline-flex", alignItems: "center", gap: 8 }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Icon, { name: "clock", size: 15 }),
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { children: "最近与收藏" })
-          ] })
+          className: `q-lib-tree-row${isActive2 ? " is-active" : ""}`,
+          style: { paddingLeft: 6 + depth * 14 },
+          "data-testid": `folder-tree-node-${node.relPath}`,
+          children: [
+            hasSubFolders ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+              "button",
+              {
+                type: "button",
+                className: "q-lib-tree-toggle",
+                "aria-label": isExpanded ? `收起 ${node.name}` : `展开 ${node.name}`,
+                onClick: (e) => {
+                  e.stopPropagation();
+                  onToggleExpand(node.relPath);
+                },
+                children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Icon, { name: isExpanded ? "chevronDown" : "chevronRight", size: 13 })
+              }
+            ) : /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { style: { width: 20, flexShrink: 0 } }),
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
+              "button",
+              {
+                type: "button",
+                className: "q-lib-tree-label",
+                title: `${node.name}（${node.fileCount || 0} 个文件）`,
+                onClick: () => {
+                  onSelectFolder(node.relPath);
+                  if (hasSubFolders && !isExpanded) {
+                    onToggleExpand(node.relPath, true);
+                  }
+                },
+                children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Icon, { name: "folder", size: 15 }),
+                  /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-lib-tree-name", children: node.name })
+                ]
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-lib-tree-count", children: node.fileCount || 0 }),
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+              "button",
+              {
+                type: "button",
+                className: "q-lib-tree-add",
+                title: `在「${node.name}」下新建子文件夹`,
+                "aria-label": `在 ${node.name} 下新建子文件夹`,
+                onClick: (e) => {
+                  e.stopPropagation();
+                  onNewSubfolder(node.relPath);
+                },
+                children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Icon, { name: "plus", size: 13 })
+              }
+            )
+          ]
         }
       ),
-      templateSpace ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
-        "button",
+      hasSubFolders && isExpanded ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+        FolderTreeBranch,
         {
-          type: "button",
-          className: `q-lib-nav-btn ${navMode.view === "space" && navMode.spaceId === templateSpace.id ? "active" : ""}`,
-          "data-testid": "lib-nav-templates",
-          onClick: () => onSelectMode({ view: "space", sub: "", spaceId: templateSpace.id }),
-          children: /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("span", { style: { display: "inline-flex", alignItems: "center", gap: 8, minWidth: 0 }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Icon, { name: "layers", size: 15 }),
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "q-nowrap", style: { overflow: "hidden", textOverflow: "ellipsis" }, children: "模板中心" })
-          ] })
-        }
-      ) : null,
-      personalSpace ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
-        "button",
-        {
-          type: "button",
-          className: `q-lib-nav-btn ${navMode.view === "space" && navMode.spaceId === personalSpace.id ? "active" : ""}`,
-          "data-testid": "lib-nav-personal",
-          onClick: () => onSelectMode({ view: "space", sub: "", spaceId: personalSpace.id }),
-          children: /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("span", { style: { display: "inline-flex", alignItems: "center", gap: 8 }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Icon, { name: "book", size: 15 }),
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { children: "我的空间" })
-          ] })
+          nodes: subFolders,
+          depth: depth + 1,
+          selectedPath,
+          expandedSet,
+          onToggleExpand,
+          onSelectFolder,
+          onNewSubfolder
         }
       ) : null
-    ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "q-lib-nav-group q-lib-nav-group--shared", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "q-lib-nav-head", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("span", { className: "q-lib-nav-head__title", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Icon, { name: "users", size: 15 }),
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { children: "团队知识库" })
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
-          IconButton,
-          {
-            icon: "plus",
-            size: "sm",
-            label: "新建项目知识库",
-            "data-testid": "library-create-team-space-btn",
-            onClick: onNewTeamSpace
-          }
-        )
+    ] }, node.relPath);
+  });
+}
+function FolderTreeNav({
+  rootNode,
+  selectedPath = "",
+  expandedSet,
+  onToggleExpand,
+  onSelectFolder,
+  onNewSubfolder
+}) {
+  const topFolders = (rootNode && rootNode.children || []).filter((c) => c.is_folder);
+  const totalFiles = rootNode && rootNode.fileCount || 0;
+  return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("aside", { className: "q-lib-nav", "aria-label": "资料库文件夹树", "data-testid": "library-folder-tree", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-lib-nav-head", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("span", { style: { display: "inline-flex", alignItems: "center", gap: 8 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Icon, { name: "book", size: 15 }),
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { children: "个人资料库" })
       ] }),
-      sharedSpaces.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "q-subtle", style: { padding: "4px 10px 4px 18px" }, children: "点击右上角加号创建项目知识库" }) : sharedSpaces.map((sp) => /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
-        "button",
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+        IconButton,
         {
-          type: "button",
-          className: `q-lib-nav-btn q-lib-nav-btn--sub ${navMode.view === "space" && navMode.spaceId === sp.id ? "active" : ""}`,
-          "data-testid": `lib-nav-space-${sp.id}`,
-          title: sp.name,
-          onClick: () => onSelectMode({ view: "space", sub: "", spaceId: sp.id }),
+          size: "sm",
+          icon: "plus",
+          label: "在根目录新建文件夹",
+          "data-testid": "tree-new-folder-btn",
+          onClick: () => onNewSubfolder("")
+        }
+      )
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "q-lib-tree-list", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
+        "div",
+        {
+          className: `q-lib-tree-row${selectedPath === "" ? " is-active" : ""}`,
+          "data-testid": "folder-tree-root",
           children: [
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("span", { style: { display: "inline-flex", alignItems: "center", gap: 8, minWidth: 0 }, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Icon, { name: sp.kind === "dept" ? "building" : "folder", size: 15 }),
-              /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "q-nowrap", style: { overflow: "hidden", textOverflow: "ellipsis" }, children: sp.name })
-            ] }),
-            !sp.can_edit ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Tag, { children: "只读" }) : null
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { style: { width: 20, flexShrink: 0 } }),
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
+              "button",
+              {
+                type: "button",
+                className: "q-lib-tree-label",
+                onClick: () => onSelectFolder(""),
+                children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Icon, { name: "layers", size: 15 }),
+                  /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-lib-tree-name", children: "全部资料" })
+                ]
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-lib-tree-count", children: totalFiles })
           ]
-        },
-        sp.id
-      ))
-    ] })
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+        FolderTreeBranch,
+        {
+          nodes: topFolders,
+          depth: 0,
+          selectedPath,
+          expandedSet,
+          onToggleExpand,
+          onSelectFolder,
+          onNewSubfolder
+        }
+      )
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "q-lib-nav-foot", children: "对话生成的正式成果自动归入对应数字员工文件夹；本地上传与新建笔记默认归入「个人上传与笔记」。" })
   ] });
 }
 
 // deploy/instance/plugins/dsh-web-library/src/search/SearchResults.jsx
-var import_react15 = __toESM(require("react"), 1);
-var import_jsx_runtime13 = require("react/jsx-runtime");
+var import_react12 = __toESM(require("react"), 1);
+var import_jsx_runtime10 = require("react/jsx-runtime");
 function renderHighlighted(text2, query) {
   const raw = String(text2 || "");
   const tokens = String(query || "").trim().split(/[\s,，。；;、/|]+/).filter(Boolean);
@@ -38042,229 +36986,293 @@ function renderHighlighted(text2, query) {
   const re = new RegExp(`(${escaped.join("|")})`, "gi");
   const parts = raw.split(re);
   return parts.map(
-    (part, idx) => idx % 2 === 1 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("mark", { className: "q-search-mark", children: part }, idx) : part
+    (part, idx) => idx % 2 === 1 ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("mark", { className: "q-search-mark", children: part }, idx) : part
   );
 }
-function SearchResults({ query, hits = [], onOpenDocId, onClear }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { "data-testid": "library-search-results", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-section-head", style: { marginBottom: 14 }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-section-title", children: `全文检索结果 · ${hits.length} 条` }),
-      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Button, { size: "sm", variant: "secondary", icon: "x", onClick: onClear, "data-testid": "library-clear-search-btn", children: "清除搜索" })
+function SearchResults({
+  query,
+  hits = [],
+  onOpenRelPath,
+  onOpenWorkbench,
+  onCiteHit,
+  onClear
+}) {
+  return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { "data-testid": "library-search-results", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "q-section-head", style: { marginBottom: 14 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "q-section-title", children: `搜索结果 · ${hits.length} 条` }),
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+        Button,
+        {
+          size: "sm",
+          variant: "secondary",
+          icon: "x",
+          onClick: onClear,
+          "data-testid": "library-clear-search-btn",
+          children: "清除搜索"
+        }
+      )
     ] }),
-    hits.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+    hits.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
       EmptyState,
       {
         icon: "search",
-        title: "未找到匹配的文档段落",
-        desc: `在您有权访问的资料空间中未检索到与「${query}」相关的内容。`,
-        action: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Button, { size: "sm", variant: "secondary", onClick: onClear, children: "返回文档列表" })
+        title: "未找到匹配的文件或段落",
+        desc: `在个人资料库多级目录中未检索到与「${query}」相关的内容。`,
+        action: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Button, { size: "sm", variant: "secondary", onClick: onClear, children: "返回目录列表" })
       }
-    ) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { style: { display: "flex", flexDirection: "column" }, children: hits.map((h2, idx) => /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
-      "button",
-      {
-        type: "button",
-        onClick: () => onOpenDocId(h2.doc_id),
-        style: {
-          display: "flex",
-          flexDirection: "column",
-          gap: 6,
-          width: "100%",
-          padding: "14px 12px",
-          border: 0,
-          borderBottom: "1px solid var(--q-line)",
-          background: "transparent",
-          textAlign: "left",
-          fontFamily: "var(--q-font-sans)",
-          cursor: "pointer"
+    ) : /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { style: { display: "flex", flexDirection: "column" }, children: hits.map((h2, idx) => {
+      const relPath = h2.rel_path || h2.doc_id;
+      const badge = extBadgeText(h2);
+      return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
+        "div",
+        {
+          style: {
+            display: "flex",
+            alignItems: "flex-start",
+            justifyContent: "space-between",
+            gap: 12,
+            padding: "14px 12px",
+            borderBottom: "1px solid var(--q-line)"
+          },
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
+              "button",
+              {
+                type: "button",
+                onClick: () => onOpenRelPath(relPath),
+                style: {
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 6,
+                  flex: 1,
+                  minWidth: 0,
+                  padding: 0,
+                  border: 0,
+                  background: "transparent",
+                  textAlign: "left",
+                  fontFamily: "var(--q-font-sans)",
+                  cursor: "pointer"
+                },
+                children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "q-ext-badge", "data-ext": badge, children: badge }),
+                    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { style: { fontWeight: 600, fontSize: 14, color: "var(--q-text-1)" }, children: renderHighlighted(h2.title || relPath, query) }),
+                    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Tag, { icon: "folder", children: h2.parent_path || "根目录" }),
+                    h2.size_bytes ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "q-subtle", children: formatBytes(h2.size_bytes) }) : null
+                  ] }),
+                  h2.snippet ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { style: { fontSize: 13.5, lineHeight: "22px", color: "var(--q-text-2)" }, children: renderHighlighted(String(h2.snippet).slice(0, 260), query) }) : null
+                ]
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+                Button,
+                {
+                  size: "sm",
+                  variant: "ghost",
+                  onClick: () => onOpenWorkbench({
+                    relPath,
+                    title: h2.title || relPath.split("/").pop(),
+                    ext: h2.ext || ""
+                  }),
+                  children: "工作台编辑"
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+                Button,
+                {
+                  size: "sm",
+                  variant: "secondary",
+                  onClick: () => onCiteHit({
+                    id: relPath,
+                    relPath,
+                    title: h2.title || relPath.split("/").pop(),
+                    ext: h2.ext || ""
+                  }),
+                  children: "在对话中引用"
+                }
+              )
+            ] })
+          ]
         },
-        children: [
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { style: { fontWeight: 600, fontSize: 14, color: "var(--q-text-1)" }, children: renderHighlighted(h2.doc_title, query) }),
-            h2.heading ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Tag, { children: h2.heading }) : null,
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-subtle", children: formatSpaceLabel(h2) })
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { style: { fontSize: 13.5, lineHeight: "22px", color: "var(--q-text-2)" }, children: renderHighlighted((h2.snippet || h2.content || "").slice(0, 260), query) })
-        ]
-      },
-      `${h2.doc_id}-${h2.chunk_index}-${idx}`
-    )) })
+        `${relPath}-${idx}`
+      );
+    }) })
   ] });
 }
 
 // deploy/instance/plugins/dsh-web-library/src/LibraryPage.jsx
-var import_jsx_runtime14 = require("react/jsx-runtime");
-var CREATE_DEFAULTS = {
-  docx: { modalTitle: "新建 Word 文档", defaultName: "未命名文档", ext: ".docx" },
-  xlsx: { modalTitle: "新建 Excel 表格", defaultName: "未命名表格", ext: ".xlsx" },
-  pptx: { modalTitle: "新建 PPT 演示", defaultName: "未命名演示文稿", ext: ".pptx" },
-  md: { modalTitle: "新建在线云文档", defaultName: "未命名云文档", ext: ".md" },
-  folder: { modalTitle: "新建文件夹", defaultName: "新建文件夹", ext: "" },
-  team: { modalTitle: "新建项目知识库", defaultName: "", ext: "" }
+var import_jsx_runtime11 = require("react/jsx-runtime");
+var CREATE_DOC_SPECS = {
+  md: { modalTitle: "新建 Markdown 笔记", defaultName: "未命名笔记", ext: ".md" },
+  xlsx: { modalTitle: "新建 Excel 空白表格", defaultName: "未命名数据表", ext: ".xlsx" },
+  docx: { modalTitle: "新建 Word 空白文档", defaultName: "未命名文档", ext: ".docx" },
+  csv: { modalTitle: "新建 CSV 数据表", defaultName: "未命名统计表", ext: ".csv" },
+  txt: { modalTitle: "新建纯文本笔记", defaultName: "未命名文本", ext: ".txt" }
 };
-function LibraryPageInner({ layout }) {
+function findFolderNode(node, targetRelPath) {
+  if (!node) return null;
+  if (node.relPath === targetRelPath) return node;
+  for (const child of node.children || []) {
+    if (child.is_folder) {
+      const found2 = findFolderNode(child, targetRelPath);
+      if (found2) return found2;
+    }
+  }
+  return null;
+}
+function ancestorPathsOf(relPath) {
+  const parts = String(relPath || "").split("/").filter(Boolean);
+  const out = [];
+  for (let i = 1; i <= parts.length; i += 1) {
+    out.push(parts.slice(0, i).join("/"));
+  }
+  return out;
+}
+function LibraryPageInner({ layout, sidebarRight, sessions, uiWorkspace }) {
   const confirm = useConfirm();
   const toast = useToast();
-  const [spaces, setSpaces] = (0, import_react16.useState)([]);
-  const [directoryUsers, setDirectoryUsers] = (0, import_react16.useState)([]);
-  const [navMode, setNavMode] = (0, import_react16.useState)({ view: "recent", sub: "recent", spaceId: "" });
-  const [personalSourceFilter, setPersonalSourceFilter] = (0, import_react16.useState)("all");
-  const [parentId, setParentId] = (0, import_react16.useState)("");
-  const [folderStack, setFolderStack] = (0, import_react16.useState)([]);
-  const [docs, setDocs] = (0, import_react16.useState)([]);
-  const [loading, setLoading] = (0, import_react16.useState)(true);
-  const [loadErr, setLoadErr] = (0, import_react16.useState)(null);
-  const [searchQ, setSearchQ] = (0, import_react16.useState)("");
-  const [chunkHits, setChunkHits] = (0, import_react16.useState)(null);
-  const [openDocId, setOpenDocId] = (0, import_react16.useState)("");
-  const [memberDrawerSpace, setMemberDrawerSpace] = (0, import_react16.useState)(null);
-  const [createModal, setCreateModal] = (0, import_react16.useState)(null);
-  const [modalTitle, setModalTitle] = (0, import_react16.useState)("");
-  const [modalDesc, setModalDesc] = (0, import_react16.useState)("");
-  const [creating, setCreating] = (0, import_react16.useState)(false);
-  const [renameTarget, setRenameTarget] = (0, import_react16.useState)(null);
-  const [renameTitle, setRenameTitle] = (0, import_react16.useState)("");
-  const [renaming, setRenaming] = (0, import_react16.useState)(false);
-  const uploadInputRef = (0, import_react16.useRef)(null);
-  const tplUploadInputRef = (0, import_react16.useRef)(null);
-  const docsReqSeqRef = (0, import_react16.useRef)(0);
-  const searchReqSeqRef = (0, import_react16.useRef)(0);
-  const searchTimerRef = (0, import_react16.useRef)(null);
-  const scanningRef = (0, import_react16.useRef)(false);
-  const loadDocsRef = (0, import_react16.useRef)(null);
-  const loadSpaces = (0, import_react16.useCallback)(async () => {
-    try {
-      const res = await platformFetch(PBASE, "/api/library/spaces");
-      const spList = Array.isArray(res.spaces) ? res.spaces : [];
-      setSpaces(spList);
-      setDirectoryUsers(Array.isArray(res.directory_users) ? res.directory_users : []);
-      return spList;
-    } catch {
-      return [];
-    }
-  }, []);
-  const personalSpace = (0, import_react16.useMemo)(() => spaces.find((s) => s.kind === "personal") || null, [spaces]);
-  const activeSpaceObj = (0, import_react16.useMemo)(
-    () => navMode.view === "space" ? spaces.find((s) => s.id === navMode.spaceId) || null : null,
-    [navMode, spaces]
+  const workbenchCtx = (0, import_react13.useMemo)(
+    () => ({ layout, sidebarRight, sessions, uiWorkspace }),
+    [layout, sidebarRight, sessions, uiWorkspace]
   );
-  const isPersonalSpaceView = Boolean(activeSpaceObj && activeSpaceObj.kind === "personal");
-  const isTemplateCenterView = Boolean(activeSpaceObj && activeSpaceObj.kind === "company_templates");
-  const isTeamSpaceView = Boolean(
-    activeSpaceObj && (activeSpaceObj.kind === "dept" || activeSpaceObj.kind === "team")
-  );
-  const isWritableTeamSpace = Boolean(isTeamSpaceView && activeSpaceObj && activeSpaceObj.can_edit);
-  const writableTargetSpaceId = (0, import_react16.useMemo)(() => {
-    if (isWritableTeamSpace && activeSpaceObj) return activeSpaceObj.id;
-    return personalSpace ? personalSpace.id : "";
-  }, [isWritableTeamSpace, activeSpaceObj, personalSpace]);
-  const loadDocs = (0, import_react16.useCallback)(async () => {
-    const seq = ++docsReqSeqRef.current;
-    setLoading(true);
+  const [treeRoot, setTreeRoot] = (0, import_react13.useState)(null);
+  const [allFolders, setAllFolders] = (0, import_react13.useState)([]);
+  const [selectedFolder, setSelectedFolder] = (0, import_react13.useState)("");
+  const [expandedFolders, setExpandedFolders] = (0, import_react13.useState)(() => /* @__PURE__ */ new Set());
+  const [openFilePath, setOpenFilePath] = (0, import_react13.useState)("");
+  const [loading, setLoading] = (0, import_react13.useState)(true);
+  const [loadErr, setLoadErr] = (0, import_react13.useState)(null);
+  const [tidying, setTidying] = (0, import_react13.useState)(false);
+  const [draggingOver, setDraggingOver] = (0, import_react13.useState)(false);
+  const [searchQ, setSearchQ] = (0, import_react13.useState)("");
+  const [searchHits, setSearchHits] = (0, import_react13.useState)(null);
+  const [mkdirModal, setMkdirModal] = (0, import_react13.useState)(null);
+  const [mkdirName, setMkdirName] = (0, import_react13.useState)("");
+  const [mkdirBusy, setMkdirBusy] = (0, import_react13.useState)(false);
+  const [createDocModal, setCreateDocModal] = (0, import_react13.useState)(null);
+  const [createDocTitle, setCreateDocTitle] = (0, import_react13.useState)("");
+  const [createDocBusy, setCreateDocBusy] = (0, import_react13.useState)(false);
+  const [renameTarget, setRenameTarget] = (0, import_react13.useState)(null);
+  const [renameTitle, setRenameTitle] = (0, import_react13.useState)("");
+  const [renameBusy, setRenameBusy] = (0, import_react13.useState)(false);
+  const [moveTarget, setMoveTarget] = (0, import_react13.useState)(null);
+  const [moveDestDir, setMoveDestDir] = (0, import_react13.useState)("");
+  const [moveBusy, setMoveBusy] = (0, import_react13.useState)(false);
+  const uploadInputRef = (0, import_react13.useRef)(null);
+  const dragDepthRef = (0, import_react13.useRef)(0);
+  const treeSeqRef = (0, import_react13.useRef)(0);
+  const searchSeqRef = (0, import_react13.useRef)(0);
+  const searchTimerRef = (0, import_react13.useRef)(null);
+  const loadTree = (0, import_react13.useCallback)(async (silent = false) => {
+    const seq = ++treeSeqRef.current;
+    if (!silent) setLoading(true);
     setLoadErr(null);
     try {
-      const effectiveView = navMode.view === "recent" ? navMode.sub || "recent" : navMode.view;
-      const qs = new URLSearchParams({ view: effectiveView });
-      if (navMode.view === "space" && navMode.spaceId) {
-        qs.set("space_id", navMode.spaceId);
-        qs.set("parent_id", parentId || "");
-        if (personalSpace && navMode.spaceId === personalSpace.id) {
-          qs.set("source_filter", personalSourceFilter || "all");
-        }
-      }
-      const res = await platformFetch(PBASE, `/api/library/docs?${qs.toString()}`);
-      if (seq !== docsReqSeqRef.current) return;
-      setDocs(Array.isArray(res.docs) ? res.docs : []);
+      const data = await libraryFetch("tree");
+      if (seq !== treeSeqRef.current) return null;
+      setTreeRoot(data.root || null);
+      setAllFolders(Array.isArray(data.folders) ? data.folders : []);
+      return data;
     } catch (err) {
-      if (seq !== docsReqSeqRef.current) return;
-      setLoadErr(err.message || "加载资料列表失败");
+      if (seq !== treeSeqRef.current) return null;
+      setLoadErr(err.message || "加载个人资料库目录失败");
+      return null;
     } finally {
-      if (seq === docsReqSeqRef.current) {
+      if (!silent && seq === treeSeqRef.current) {
         setLoading(false);
       }
     }
-  }, [navMode, parentId, personalSpace, personalSourceFilter]);
-  loadDocsRef.current = loadDocs;
-  (0, import_react16.useEffect)(() => {
-    void loadSpaces();
-  }, [loadSpaces]);
-  (0, import_react16.useEffect)(() => {
-    void loadDocs();
-  }, [loadDocs]);
-  (0, import_react16.useEffect)(() => {
+  }, []);
+  (0, import_react13.useEffect)(() => {
+    void loadTree(false);
+  }, [loadTree]);
+  (0, import_react13.useEffect)(() => {
     return () => {
       if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
     };
   }, []);
-  const silentScanArtifacts = (0, import_react16.useCallback)(async () => {
-    if (scanningRef.current) return;
-    scanningRef.current = true;
-    try {
-      const resp = await fetch("api/dsh-web-library/scan-artifacts", {
-        method: "POST",
-        credentials: "same-origin"
-      });
-      if (resp.ok) {
-        const data = await resp.json().catch(() => null);
-        if (data && Number(data.synced) > 0 && loadDocsRef.current) {
-          await loadDocsRef.current();
-        }
-      }
-    } catch {
-    } finally {
-      scanningRef.current = false;
-    }
+  const ensureExpandedTo = (0, import_react13.useCallback)((folderRel) => {
+    if (!folderRel) return;
+    const ancestors = ancestorPathsOf(folderRel);
+    setExpandedFolders((prev) => {
+      const next = new Set(prev);
+      for (const a of ancestors) next.add(a);
+      return next;
+    });
   }, []);
-  (0, import_react16.useEffect)(() => {
-    void silentScanArtifacts();
-  }, [silentScanArtifacts]);
-  (0, import_react16.useEffect)(() => {
-    if (isPersonalSpaceView) {
-      void silentScanArtifacts();
+  (0, import_react13.useEffect)(() => {
+    if (!treeRoot || !selectedFolder) return;
+    if (!findFolderNode(treeRoot, selectedFolder)) {
+      setSelectedFolder("");
     }
-  }, [isPersonalSpaceView, silentScanArtifacts]);
-  const executeSearch = (0, import_react16.useCallback)(
+  }, [treeRoot, selectedFolder]);
+  const activeFolderNode = (0, import_react13.useMemo)(() => {
+    if (!treeRoot) return null;
+    return findFolderNode(treeRoot, selectedFolder) || treeRoot;
+  }, [treeRoot, selectedFolder]);
+  const currentItems = (0, import_react13.useMemo)(
+    () => activeFolderNode && Array.isArray(activeFolderNode.children) ? activeFolderNode.children : [],
+    [activeFolderNode]
+  );
+  const breadcrumbs = (0, import_react13.useMemo)(() => {
+    if (!selectedFolder) return [];
+    const parts = selectedFolder.split("/").filter(Boolean);
+    return parts.map((seg, idx) => ({
+      name: seg,
+      relPath: parts.slice(0, idx + 1).join("/")
+    }));
+  }, [selectedFolder]);
+  const handleToggleExpand = (0, import_react13.useCallback)((folderRel, forceOpen) => {
+    setExpandedFolders((prev) => {
+      const next = new Set(prev);
+      const shouldOpen = typeof forceOpen === "boolean" ? forceOpen : !next.has(folderRel);
+      if (shouldOpen) next.add(folderRel);
+      else next.delete(folderRel);
+      return next;
+    });
+  }, []);
+  const handleSelectFolder = (0, import_react13.useCallback)(
+    (folderRel) => {
+      setOpenFilePath("");
+      setSearchQ("");
+      setSearchHits(null);
+      setSelectedFolder(folderRel);
+      if (folderRel) ensureExpandedTo(folderRel);
+    },
+    [ensureExpandedTo]
+  );
+  const executeSearch = (0, import_react13.useCallback)(
     async (rawQuery) => {
       const q = String(rawQuery || "").trim();
-      const seq = ++searchReqSeqRef.current;
+      const seq = ++searchSeqRef.current;
       if (!q) {
-        setChunkHits(null);
+        setSearchHits(null);
         return;
       }
       try {
-        const sidParam = navMode.view === "space" && navMode.spaceId ? `&space_id=${encodeURIComponent(navMode.spaceId)}` : "";
-        const res = await platformFetch(PBASE, `/api/library/search?q=${encodeURIComponent(q)}${sidParam}`);
-        if (seq !== searchReqSeqRef.current) return;
-        setChunkHits(Array.isArray(res.hits) ? res.hits : []);
+        const res = await libraryFetch(`search?q=${encodeURIComponent(q)}&limit=30`);
+        if (seq !== searchSeqRef.current) return;
+        setSearchHits(Array.isArray(res.items) ? res.items : []);
       } catch (err) {
-        if (seq !== searchReqSeqRef.current) return;
-        if (toast) toast(err.message || "全文检索失败", "danger");
+        if (seq !== searchSeqRef.current) return;
+        if (toast) toast(err.message || "检索失败", "danger");
       }
     },
-    [navMode, toast]
+    [toast]
   );
-  const handleSelectNav = (nextMode) => {
-    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
-    searchReqSeqRef.current += 1;
-    setOpenDocId("");
-    setParentId("");
-    setFolderStack([]);
-    setChunkHits(null);
-    setSearchQ("");
-    setPersonalSourceFilter("all");
-    setNavMode(nextMode);
-  };
   const handleSearchChange = (val) => {
     setSearchQ(val);
     if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
     const trimmed = val.trim();
     if (!trimmed) {
-      searchReqSeqRef.current += 1;
-      setChunkHits(null);
+      searchSeqRef.current += 1;
+      setSearchHits(null);
       return;
     }
     searchTimerRef.current = setTimeout(() => {
       void executeSearch(trimmed);
-    }, 300);
+    }, 220);
   };
   const handleRunSearch = async (e) => {
     if (e) e.preventDefault();
@@ -38273,774 +37281,763 @@ function LibraryPageInner({ layout }) {
   };
   const handleClearSearch = () => {
     if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
-    searchReqSeqRef.current += 1;
+    searchSeqRef.current += 1;
     setSearchQ("");
-    setChunkHits(null);
+    setSearchHits(null);
   };
   const handleOpenRow = (row) => {
+    if (!row) return;
     if (row.is_folder) {
-      setParentId(row.id);
-      setFolderStack((prev) => [...prev, { id: row.id, title: row.title }]);
+      handleSelectFolder(row.relPath);
       return;
     }
-    setOpenDocId(row.id);
+    setOpenFilePath(row.relPath);
   };
-  const handleGoToChatForArtifact = () => {
-    if (layout && typeof layout.closePanel === "function") {
-      layout.closePanel();
-    } else if (layout && typeof layout.selectPanel === "function") {
-      layout.selectPanel(null);
-    }
-    if (typeof window !== "undefined" && typeof window.__dshStartPresetSession === "function") {
-      void window.__dshStartPresetSession("standard");
-    }
-  };
-  const handleDraftWithDoc = (doc3) => {
-    const ext = String(doc3.ext || "").toLowerCase();
-    const presetId = ext === ".docx" ? "doc-writer" : ext === ".pptx" ? "ppt-expert" : ext === ".xlsx" || ext === ".csv" ? "data-analyst" : void 0;
-    const displayName = doc3.display_title || doc3.title;
-    const fromTemplate = Boolean(
-      isTemplateCenterView || doc3.space_kind === "company_templates" || String(doc3.space_id || "") === "sp-company-templates"
-    );
-    if (layout && typeof layout.closePanel === "function") {
-      layout.closePanel();
-    }
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(
-        new CustomEvent("dsh:draft-with-doc", {
-          detail: {
-            presetId,
-            fromTemplate,
-            replaceTemplate: fromTemplate,
-            doc: {
-              id: doc3.id,
-              title: displayName,
-              ext: doc3.ext || "",
-              ...fromTemplate ? { fromTemplate: true } : {}
+  const handleOpenWorkbench = (0, import_react13.useCallback)(
+    async (fileRow) => {
+      const rel = fileRow && (fileRow.relPath || fileRow.rel_path || fileRow.id);
+      if (!rel) return;
+      const ok = await openFileInWorkbench(workbenchCtx, rel);
+      if (!ok && toast) {
+        toast("已切换回工作台对话视图，可在右侧文件栏打开查看");
+      }
+    },
+    [workbenchCtx, toast]
+  );
+  const handleCiteFile = (0, import_react13.useCallback)(
+    (fileRow) => {
+      if (!fileRow) return;
+      const rel = fileRow.relPath || fileRow.rel_path || fileRow.id;
+      const displayName = fileRow.title || rel && rel.split("/").pop() || "引用文档";
+      if (layout && typeof layout.closePanel === "function") {
+        layout.closePanel();
+      } else if (layout && typeof layout.selectPanel === "function") {
+        layout.selectPanel(null);
+      }
+      if (typeof window !== "undefined" && typeof window.__dshInsertLibraryCitation === "function") {
+        window.__dshInsertLibraryCitation({
+          id: rel,
+          relPath: rel,
+          title: displayName,
+          ext: fileRow.ext || ""
+        });
+      }
+      if (toast) toast(`已将《${displayName}》挂载至当前对话引用条带`);
+    },
+    [layout, toast]
+  );
+  const handleDraftWithFile = (0, import_react13.useCallback)(
+    (fileRow) => {
+      if (!fileRow) return;
+      const rel = fileRow.relPath || fileRow.rel_path || fileRow.id;
+      const displayName = fileRow.title || rel && rel.split("/").pop() || "参考文档";
+      const ext = String(fileRow.ext || "").toLowerCase();
+      const presetId = ext === ".docx" ? "doc-writer" : ext === ".pptx" ? "ppt-expert" : ext === ".xlsx" || ext === ".xls" || ext === ".csv" ? "data-analyst" : "standard";
+      if (layout && typeof layout.closePanel === "function") {
+        layout.closePanel();
+      }
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("dsh:draft-with-doc", {
+            detail: {
+              presetId,
+              doc: {
+                id: rel,
+                relPath: rel,
+                title: displayName,
+                ext: fileRow.ext || ""
+              }
             }
-          }
-        })
-      );
-    }
-    if (toast) toast(`已带入《${displayName}》，可直接输入起草要求`);
+          })
+        );
+      }
+      if (toast) toast(`已带入《${displayName}》，可直接输入加工要求`);
+    },
+    [layout, toast]
+  );
+  const openMkdirModal = (parentPath = selectedFolder) => {
+    setMkdirName("");
+    setMkdirModal({ parentPath: parentPath || "" });
   };
-  const handleCiteDoc = (doc3) => {
-    const displayName = doc3.display_title || doc3.title;
-    if (layout && typeof layout.closePanel === "function") {
-      layout.closePanel();
-    }
-    if (typeof window !== "undefined" && typeof window.__dshInsertLibraryCitation === "function") {
-      window.__dshInsertLibraryCitation({ id: doc3.id, title: displayName, ext: doc3.ext || "" });
-    }
-    if (toast) toast(`已将《${displayName}》带入当前对话`);
-  };
-  const handleAskWithSpace = (space) => {
-    if (!space) return;
-    if (layout && typeof layout.closePanel === "function") {
-      layout.closePanel();
-    }
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(
-        new CustomEvent("dsh:draft-with-doc", {
-          detail: {
-            presetId: "kb-advisor",
-            doc: {
-              id: space.id,
-              title: `知识库：${space.name}`,
-              ext: ".kb",
-              space_id: space.id
-            },
-            space: { id: space.id, name: space.name }
-          }
-        })
-      );
-    }
-    if (toast) toast(`已连接「${space.name}」，可直接在对话中围绕整库资料提问`);
-  };
-  const handleCopyToPersonal = async (doc3) => {
+  const handleConfirmMkdir = async (e) => {
+    if (e) e.preventDefault();
+    if (!mkdirModal || !mkdirName.trim()) return;
+    setMkdirBusy(true);
     try {
-      const res = await platformFetch(PBASE, `/api/library/docs/${encodeURIComponent(doc3.id)}/copy`, {
+      const res = await libraryFetch("mkdir", {
         method: "POST",
-        body: {}
+        body: { parentPath: mkdirModal.parentPath, name: mkdirName.trim() }
       });
-      let targetPersonalId = res.doc && res.doc.space_id || personalSpace && personalSpace.id || "";
-      if (!targetPersonalId) {
-        const spList = await loadSpaces();
-        const foundPersonal = spList.find((s) => s.kind === "personal");
-        targetPersonalId = foundPersonal ? foundPersonal.id : "";
+      setMkdirModal(null);
+      await loadTree(true);
+      if (res && res.relPath) {
+        ensureExpandedTo(res.relPath);
+        setSelectedFolder(res.relPath);
+        setOpenFilePath("");
       }
-      if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
-      searchReqSeqRef.current += 1;
-      setParentId("");
-      setFolderStack([]);
-      setChunkHits(null);
-      setSearchQ("");
-      setPersonalSourceFilter("all");
-      if (targetPersonalId) {
-        setNavMode({ view: "space", sub: "", spaceId: targetPersonalId });
-        try {
-          const qs = new URLSearchParams({
-            view: "space",
-            space_id: targetPersonalId,
-            parent_id: "",
-            source_filter: "all"
-          });
-          const listRes = await platformFetch(PBASE, `/api/library/docs?${qs.toString()}`);
-          setDocs(Array.isArray(listRes.docs) ? listRes.docs : []);
-        } catch {
-          await loadDocs();
+      if (toast) toast(`已新建文件夹「${res.name}」`);
+    } catch (err) {
+      if (toast) toast(err.message || "新建文件夹失败", "danger");
+    } finally {
+      setMkdirBusy(false);
+    }
+  };
+  const openCreateDocModal = (kind = "md") => {
+    const spec = CREATE_DOC_SPECS[kind] || CREATE_DOC_SPECS.md;
+    setCreateDocTitle(spec.defaultName);
+    setCreateDocModal({ kind });
+  };
+  const handleConfirmCreateDoc = async (e) => {
+    if (e) e.preventDefault();
+    if (!createDocModal || !createDocTitle.trim()) return;
+    const spec = CREATE_DOC_SPECS[createDocModal.kind] || CREATE_DOC_SPECS.md;
+    setCreateDocBusy(true);
+    try {
+      const res = await libraryFetch("create-doc", {
+        method: "POST",
+        body: {
+          parentPath: selectedFolder,
+          title: createDocTitle.trim(),
+          ext: spec.ext
         }
-      } else {
-        await loadDocs();
-      }
-      if (toast) toast(`已复制到「我的空间」并打开：${res.doc.title}`);
-      if (res.doc && res.doc.id) {
-        setOpenDocId(res.doc.id);
+      });
+      setCreateDocModal(null);
+      await loadTree(true);
+      if (res && res.file && res.file.relPath) {
+        if (res.file.parentPath) {
+          ensureExpandedTo(res.file.parentPath);
+          setSelectedFolder(res.file.parentPath);
+        }
+        setOpenFilePath(res.file.relPath);
+        if (toast) toast(`已新建「${res.file.title}」（位于 ${res.file.parentPath}）`);
       }
     } catch (err) {
-      if (toast) toast(err.message || "复制文档失败", "danger");
+      if (toast) toast(err.message || "新建文档失败", "danger");
+    } finally {
+      setCreateDocBusy(false);
     }
   };
-  const handleToggleStar = async (doc3) => {
-    const nextStar = !doc3.starred;
-    setDocs((prev) => prev.map((d) => d.id === doc3.id ? { ...d, starred: nextStar } : d));
+  const handleUploadFiles = (0, import_react13.useCallback)(
+    async (fileList) => {
+      const arr = Array.from(fileList || []);
+      if (!arr.length) return;
+      let lastFile = null;
+      for (const f of arr) {
+        try {
+          const buf = await f.arrayBuffer();
+          const qs = new URLSearchParams({
+            parentPath: selectedFolder || "",
+            filename: f.name
+          });
+          const res = await libraryFetch(`upload?${qs.toString()}`, {
+            method: "POST",
+            headers: { "content-type": f.type || "application/octet-stream" },
+            body: buf
+          });
+          if (res && res.file) {
+            lastFile = res.file;
+          }
+        } catch (err) {
+          if (toast) toast(err.message || `上传 ${f.name} 失败`, "danger");
+        }
+      }
+      await loadTree(true);
+      if (lastFile) {
+        if (lastFile.parentPath) {
+          ensureExpandedTo(lastFile.parentPath);
+          if (!selectedFolder) setSelectedFolder(lastFile.parentPath);
+        }
+        if (toast) {
+          toast(
+            arr.length === 1 ? `已上传至「${lastFile.parentPath}」：${lastFile.title}` : `已上传 ${arr.length} 个文件至「${lastFile.parentPath}」`
+          );
+        }
+        if (arr.length === 1) {
+          setOpenFilePath(lastFile.relPath);
+        }
+      }
+    },
+    [selectedFolder, loadTree, ensureExpandedTo, toast]
+  );
+  const handleUploadInput = async (e) => {
+    const files = Array.from(e.target && e.target.files || []);
+    e.target.value = "";
+    await handleUploadFiles(files);
+  };
+  const handleTidyNow = async () => {
+    setTidying(true);
     try {
-      await platformFetch(PBASE, `/api/library/docs/${encodeURIComponent(doc3.id)}/star`, {
-        method: "POST",
-        body: { starred: nextStar }
-      });
-    } catch {
-      void loadDocs();
+      const res = await libraryFetch("tidy", { method: "POST", body: {} });
+      await loadTree(true);
+      const movedCount = Number(res.movedCount || 0);
+      const cleanedCount = Number(res.cleanedTempCount || 0);
+      const syncedAtt = Number(res.syncedAttachments || 0);
+      if (movedCount === 0 && cleanedCount === 0 && syncedAtt === 0) {
+        if (toast) toast("当前资料库目录整洁，无散落文件或临时残留需整理");
+      } else if (toast) {
+        toast(
+          `整理完成：归整散落文件 ${movedCount} 项，同步附件 ${syncedAtt} 项，清理临时残留 ${cleanedCount} 项`
+        );
+      }
+    } catch (err) {
+      if (toast) toast(err.message || "整理资料库失败", "danger");
+    } finally {
+      setTidying(false);
     }
   };
-  const openRenameModal = (doc3) => {
-    if (!doc3) return;
-    setRenameTitle(doc3.title || "");
-    setRenameTarget(doc3);
+  const openRenameModal = (item) => {
+    if (!item) return;
+    setRenameTitle(item.title || item.name || "");
+    setRenameTarget(item);
   };
   const handleConfirmRename = async (e) => {
     if (e) e.preventDefault();
     if (!renameTarget || !renameTitle.trim()) return;
-    const nextTitle = normalizeRenamedTitle(renameTitle, renameTarget.title, Boolean(renameTarget.is_folder));
-    if (!nextTitle || nextTitle === renameTarget.title) {
+    const nextName = normalizeRenamedTitle(
+      renameTitle,
+      renameTarget.title,
+      Boolean(renameTarget.is_folder)
+    );
+    if (!nextName || nextName === renameTarget.title) {
       setRenameTarget(null);
       return;
     }
-    setRenaming(true);
+    setRenameBusy(true);
     try {
-      await platformFetch(PBASE, `/api/library/docs/${encodeURIComponent(renameTarget.id)}`, {
-        method: "PUT",
-        body: { title: nextTitle, note: "重命名" }
+      const res = await libraryFetch("move", {
+        method: "POST",
+        body: { fromPath: renameTarget.relPath, newName: nextName }
       });
-      setFolderStack((prev) => prev.map((f) => f.id === renameTarget.id ? { ...f, title: nextTitle } : f));
       setRenameTarget(null);
-      await loadDocs();
-      if (toast) toast(`已重命名为「${nextTitle}」`);
+      await loadTree(true);
+      if (openFilePath === renameTarget.relPath && res.relPath) {
+        setOpenFilePath(res.relPath);
+      }
+      if (selectedFolder === renameTarget.relPath && res.relPath) {
+        setSelectedFolder(res.relPath);
+        ensureExpandedTo(res.relPath);
+      }
+      if (toast) toast(`已重命名为「${res.name || nextName}」`);
     } catch (err) {
       if (toast) toast(err.message || "重命名失败", "danger");
     } finally {
-      setRenaming(false);
+      setRenameBusy(false);
     }
   };
-  const handleDeleteDoc = async (doc3) => {
+  const openMoveModal = (item) => {
+    if (!item) return;
+    setMoveDestDir(item.parentPath || "");
+    setMoveTarget(item);
+  };
+  const validMoveDestinations = (0, import_react13.useMemo)(() => {
+    const opts = [{ relPath: "", label: "根目录（全部资料）", depth: 0 }];
+    for (const f of allFolders) {
+      if (moveTarget && moveTarget.is_folder) {
+        if (f.relPath === moveTarget.relPath || f.relPath.startsWith(`${moveTarget.relPath}/`)) {
+          continue;
+        }
+      }
+      opts.push({
+        relPath: f.relPath,
+        label: f.relPath,
+        depth: f.depth || 1
+      });
+    }
+    return opts;
+  }, [allFolders, moveTarget]);
+  const handleConfirmMove = async (e) => {
+    if (e) e.preventDefault();
+    if (!moveTarget) return;
+    setMoveBusy(true);
+    try {
+      const res = await libraryFetch("move", {
+        method: "POST",
+        body: { fromPath: moveTarget.relPath, toDir: moveDestDir }
+      });
+      setMoveTarget(null);
+      await loadTree(true);
+      if (openFilePath === moveTarget.relPath && res.relPath) {
+        setOpenFilePath(res.relPath);
+      }
+      if (moveDestDir) ensureExpandedTo(moveDestDir);
+      if (toast) {
+        toast(`已移动至「${moveDestDir || "根目录"}」`);
+      }
+    } catch (err) {
+      if (toast) toast(err.message || "移动位置失败", "danger");
+    } finally {
+      setMoveBusy(false);
+    }
+  };
+  const handleDeleteItem = async (item) => {
+    if (!item) return;
     const ok = confirm ? await confirm({
-      title: `删除「${doc3.title}」？`,
-      body: doc3.is_folder ? "删除文件夹将同时移除其中包含的全部子文档。" : "删除后该文档将从当前空间列表中移除。",
+      title: `删除「${item.title}」？`,
+      body: item.is_folder ? "删除文件夹将同时移除其中包含的全部子文件夹和文档，且不可恢复。" : "删除后该文件将从个人资料库与工作空间中移除，且不可恢复。",
       confirmText: "确认删除",
       cancelText: "取消",
       tone: "danger"
-    }) : window.confirm(`删除「${doc3.title}」？`);
+    }) : window.confirm(`确认删除「${item.title}」？`);
     if (!ok) return;
     try {
-      await platformFetch(PBASE, `/api/library/docs/${encodeURIComponent(doc3.id)}`, {
-        method: "DELETE"
+      await libraryFetch("delete", {
+        method: "POST",
+        body: { path: item.relPath }
       });
-      await loadDocs();
-      if (toast) toast(`已删除「${doc3.title}」`);
+      if (openFilePath === item.relPath || openFilePath.startsWith(`${item.relPath}/`)) {
+        setOpenFilePath("");
+      }
+      await loadTree(true);
+      if (toast) toast(`已删除「${item.title}」`);
     } catch (err) {
       if (toast) toast(err.message || "删除失败", "danger");
     }
   };
-  const handleUploadFileList = async (files, overrideSpaceId = "") => {
-    const arr = Array.from(files || []);
-    const targetSpaceId = overrideSpaceId || writableTargetSpaceId;
-    if (!arr.length || !targetSpaceId) return;
-    const targetParentId = !overrideSpaceId && (isWritableTeamSpace || isPersonalSpaceView) ? parentId : "";
-    let lastDocId = "";
-    for (const f of arr) {
-      try {
-        const buf = await f.arrayBuffer();
-        const qs = new URLSearchParams({
-          space_id: targetSpaceId,
-          parent_id: targetParentId,
-          title: f.name
-        });
-        const res = await platformFetch(PBASE, `/api/library/docs?${qs.toString()}`, {
-          method: "POST",
-          headers: { "Content-Type": f.type || "application/octet-stream" },
-          body: buf
-        });
-        if (res && res.doc && res.doc.id) lastDocId = res.doc.id;
-        if (toast) {
-          const destLabel = overrideSpaceId ? "模板中心" : isWritableTeamSpace && activeSpaceObj ? activeSpaceObj.name : "我的空间";
-          toast(`已上传至「${destLabel}」：${f.name}`);
-        }
-      } catch (err) {
-        if (toast) toast(err.message || `上传 ${f.name} 失败`, "danger");
-      }
-    }
-    const switchedToPersonal = !overrideSpaceId && !isWritableTeamSpace && !isPersonalSpaceView && personalSpace && targetSpaceId === personalSpace.id;
-    if (switchedToPersonal) {
-      setParentId("");
-      setFolderStack([]);
-      setChunkHits(null);
-      setSearchQ("");
-      setPersonalSourceFilter("all");
-      setNavMode({ view: "space", sub: "", spaceId: personalSpace.id });
-    } else {
-      await loadDocs();
-    }
-    if (arr.length === 1 && lastDocId && !overrideSpaceId && !isWritableTeamSpace) {
-      setOpenDocId(lastDocId);
-    }
-  };
-  const handleUploadInput = async (e) => {
-    const files = Array.from(e.target && e.target.files || []);
-    e.target.value = "";
-    await handleUploadFileList(files);
-  };
-  const handleTemplateUploadInput = async (e) => {
-    const files = Array.from(e.target && e.target.files || []);
-    e.target.value = "";
-    if (activeSpaceObj && activeSpaceObj.kind === "company_templates") {
-      await handleUploadFileList(files, activeSpaceObj.id);
-    }
-  };
-  const openCreateModal = (kind) => {
-    const spec = CREATE_DEFAULTS[kind] || CREATE_DEFAULTS.md;
-    setModalTitle(spec.defaultName);
-    setModalDesc("");
-    setCreateModal({ kind });
-  };
-  const handleConfirmCreate = async (e) => {
+  const onDragEnter = (e) => {
+    if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes("Files")) return;
     e.preventDefault();
-    if (!createModal || !modalTitle.trim()) return;
-    setCreating(true);
-    try {
-      if (createModal.kind === "team") {
-        const res = await platformFetch(PBASE, "/api/library/spaces", {
-          method: "POST",
-          body: { name: modalTitle.trim(), description: modalDesc.trim() }
-        });
-        await loadSpaces();
-        setCreateModal(null);
-        if (res.space && res.space.id) {
-          handleSelectNav({ view: "space", sub: "", spaceId: res.space.id });
-        }
-        if (toast) toast(`已创建项目知识库「${modalTitle.trim()}」`);
-      } else {
-        const isFolder = createModal.kind === "folder";
-        const spec = CREATE_DEFAULTS[createModal.kind] || CREATE_DEFAULTS.md;
-        const cleanTitle = modalTitle.trim();
-        const targetParentId = isWritableTeamSpace || isPersonalSpaceView ? parentId : "";
-        const res = await platformFetch(PBASE, "/api/library/docs", {
-          method: "POST",
-          body: {
-            space_id: writableTargetSpaceId,
-            parent_id: targetParentId,
-            is_folder: isFolder,
-            title: cleanTitle,
-            ext: spec.ext,
-            content_text: createModal.kind === "md" ? `# ${cleanTitle}
-
-` : ""
-          }
-        });
-        setCreateModal(null);
-        if (!isWritableTeamSpace && !isPersonalSpaceView && personalSpace && writableTargetSpaceId === personalSpace.id) {
-          setParentId("");
-          setFolderStack([]);
-          setChunkHits(null);
-          setSearchQ("");
-          setPersonalSourceFilter("all");
-          setNavMode({ view: "space", sub: "", spaceId: personalSpace.id });
-        } else {
-          await loadDocs();
-        }
-        if (!isFolder && res.doc && res.doc.id) {
-          setOpenDocId(res.doc.id);
-        }
-      }
-    } catch (err) {
-      if (toast) toast(err.message || "创建失败", "danger");
-    } finally {
-      setCreating(false);
+    dragDepthRef.current += 1;
+    setDraggingOver(true);
+  };
+  const onDragOver = (e) => {
+    if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes("Files")) return;
+    e.preventDefault();
+  };
+  const onDragLeave = (e) => {
+    if (!e.dataTransfer) return;
+    e.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setDraggingOver(false);
+  };
+  const onDrop = async (e) => {
+    e.preventDefault();
+    dragDepthRef.current = 0;
+    setDraggingOver(false);
+    const files = e.dataTransfer && e.dataTransfer.files;
+    if (files && files.length > 0) {
+      await handleUploadFiles(files);
     }
   };
-  const headingTitle = navMode.view === "recent" ? "最近与收藏" : isPersonalSpaceView ? "我的空间" : isTemplateCenterView ? "模板中心" : activeSpaceObj && activeSpaceObj.name || "资料库";
-  const modalSpec = createModal ? CREATE_DEFAULTS[createModal.kind] || CREATE_DEFAULTS.md : null;
-  return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "q-lib-shell", "data-testid": "dsh-library-page", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-      SpaceNav,
+  const effectiveUploadFolderLabel = selectedFolder || "个人上传与笔记";
+  const createSpec = createDocModal ? CREATE_DOC_SPECS[createDocModal.kind] || CREATE_DOC_SPECS.md : null;
+  return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "q-lib-shell", "data-testid": "dsh-library-page", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+      FolderTreeNav,
       {
-        spaces,
-        navMode,
-        onSelectMode: handleSelectNav,
-        isWritableTeamSpace,
-        canCreateFolder: Boolean(writableTargetSpaceId),
-        onNewDocx: () => openCreateModal("docx"),
-        onNewXlsx: () => openCreateModal("xlsx"),
-        onNewPptx: () => openCreateModal("pptx"),
-        onNewMarkdown: () => openCreateModal("md"),
-        onUploadClick: () => uploadInputRef.current && uploadInputRef.current.click(),
-        onNewFolder: () => openCreateModal("folder"),
-        onNewTeamSpace: () => openCreateModal("team")
+        rootNode: treeRoot,
+        selectedPath: selectedFolder,
+        expandedSet: expandedFolders,
+        onToggleExpand: handleToggleExpand,
+        onSelectFolder: handleSelectFolder,
+        onNewSubfolder: (parentRel) => openMkdirModal(parentRel)
       }
     ),
-    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
       "input",
       {
         ref: uploadInputRef,
         type: "file",
         multiple: true,
-        accept: ".docx,.pptx,.xlsx,.pdf,.md,.csv,.txt,.drawio,.mm,.png,.jpg,.jpeg,.webp,.svg,.json,.py,.html,.htm",
         style: { display: "none" },
         onChange: handleUploadInput
       }
     ),
-    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-      "input",
+    /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
+      "section",
       {
-        ref: tplUploadInputRef,
-        type: "file",
-        multiple: true,
-        accept: ".docx,.pptx,.xlsx,.md",
-        style: { display: "none" },
-        onChange: handleTemplateUploadInput
-      }
-    ),
-    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("section", { className: "q-lib-main", children: openDocId ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-      DocumentPage,
-      {
-        docId: openDocId,
-        onBack: () => setOpenDocId(""),
-        onDraftWithDoc: handleDraftWithDoc,
-        onCiteDoc: handleCiteDoc,
-        onCopyToPersonal: handleCopyToPersonal,
-        onRefreshList: loadDocs
-      }
-    ) : /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(import_jsx_runtime14.Fragment, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("header", { className: "q-lib-topbar", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("h1", { style: { margin: 0, fontSize: 18, lineHeight: "26px", fontWeight: 600 }, children: headingTitle }),
-          navMode.view === "recent" ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-            Segmented,
-            {
-              className: "q-lib-seg-prominent",
-              value: navMode.sub || "recent",
-              onChange: (sub) => setNavMode({ view: "recent", sub, spaceId: "" }),
-              items: [
-                { value: "recent", label: "最近浏览" },
-                { value: "shared", label: "共享资料" },
-                { value: "starred", label: "我的收藏" }
-              ]
-            }
-          ) : null,
-          isPersonalSpaceView ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-            Segmented,
-            {
-              className: "q-lib-seg-prominent",
-              value: personalSourceFilter,
-              onChange: (next) => {
-                setParentId("");
-                setFolderStack([]);
-                setPersonalSourceFilter(next);
-                void silentScanArtifacts();
-              },
-              testId: "personal-source-filter",
-              items: [
-                { value: "all", label: "全部", testId: "personal-filter-all" },
-                { value: "mine", label: "我创建的", testId: "personal-filter-mine" },
-                { value: "artifacts", label: "AI 对话产出", testId: "personal-filter-artifacts" }
-              ]
-            }
-          ) : null,
-          isTeamSpaceView ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-              Button,
-              {
-                size: "sm",
-                variant: "primary",
-                icon: "message",
-                "data-testid": "space-ask-ai-btn",
-                onClick: () => handleAskWithSpace(activeSpaceObj),
-                children: "基于此库对话问答"
-              }
-            ),
-            activeSpaceObj.kind === "team" ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-              Button,
-              {
-                size: "sm",
-                variant: "secondary",
-                icon: "users",
-                "data-testid": "space-members-btn",
-                onClick: () => setMemberDrawerSpace(activeSpaceObj),
-                children: "成员权限"
-              }
-            ) : null,
-            activeSpaceObj.can_edit ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-              Button,
-              {
-                size: "sm",
-                variant: "secondary",
-                icon: "upload",
-                "data-testid": "space-upload-btn",
-                onClick: () => uploadInputRef.current && uploadInputRef.current.click(),
-                children: "上传至本库"
-              }
-            ) : null
+        className: "q-lib-main",
+        onDragEnter,
+        onDragOver,
+        onDragLeave,
+        onDrop,
+        children: [
+          draggingOver ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "q-lib-drop-overlay", "data-testid": "library-drop-overlay", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Icon, { name: "upload", size: 18 }),
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { children: `松开鼠标即可上传文件至「${effectiveUploadFolderLabel}」` })
           ] }) : null,
-          isTemplateCenterView && activeSpaceObj && activeSpaceObj.can_edit ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-            Button,
+          openFilePath ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+            DocumentPage,
             {
-              size: "sm",
-              variant: "secondary",
-              icon: "upload",
-              "data-testid": "template-upload-btn",
-              onClick: () => tplUploadInputRef.current && tplUploadInputRef.current.click(),
-              children: "上传公共模板"
+              relPath: openFilePath,
+              onBack: () => setOpenFilePath(""),
+              onOpenWorkbench: handleOpenWorkbench,
+              onCiteFile: handleCiteFile,
+              onDraftWithFile: handleDraftWithFile,
+              onMoveItem: openMoveModal,
+              onRenameItem: openRenameModal,
+              onDeleteItem: handleDeleteItem,
+              onSaved: () => void loadTree(true)
             }
-          ) : null
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("form", { onSubmit: handleRunSearch, style: { display: "flex", gap: 8, alignItems: "center" }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-            SearchInput,
-            {
-              value: searchQ,
-              onChange: handleSearchChange,
-              placeholder: "搜索标题或文档正文关键词…",
-              style: { width: 256 },
-              "data-testid": "library-search-input"
-            }
-          ),
-          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Button, { type: "submit", size: "md", variant: "secondary", "data-testid": "library-search-submit", children: "搜索" })
-        ] })
-      ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "q-lib-content", children: [
-        folderStack.length > 0 && chunkHits === null ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
-          "div",
-          {
-            style: {
-              display: "flex",
-              alignItems: "center",
-              gap: 6,
-              marginBottom: 12,
-              fontSize: 13
-            },
-            children: [
-              /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-                Button,
-                {
-                  size: "sm",
-                  variant: "ghost",
-                  onClick: () => {
-                    setParentId("");
-                    setFolderStack([]);
-                  },
-                  children: "根目录"
-                }
-              ),
-              folderStack.map((f, idx) => /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(import_react16.default.Fragment, { children: [
-                /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "q-sep", children: "/" }),
-                /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-                  Button,
+          ) : /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("header", { className: "q-lib-topbar", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("nav", { className: "q-lib-crumbs", "aria-label": "当前目录路径", "data-testid": "library-breadcrumbs", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+                  "button",
                   {
-                    size: "sm",
-                    variant: "ghost",
-                    onClick: () => {
-                      setParentId(f.id);
-                      setFolderStack((prev) => prev.slice(0, idx + 1));
-                    },
-                    children: f.title
+                    type: "button",
+                    className: `q-lib-crumb-btn${selectedFolder === "" ? " is-current" : ""}`,
+                    onClick: () => handleSelectFolder(""),
+                    children: "全部资料"
                   }
-                )
-              ] }, f.id))
-            ]
-          }
-        ) : null,
-        chunkHits !== null ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-          SearchResults,
-          {
-            query: searchQ,
-            hits: chunkHits,
-            onOpenDocId: (did) => setOpenDocId(did),
-            onClear: handleClearSearch
-          }
-        ) : isTemplateCenterView ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 18 }, "data-testid": "library-template-gallery", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "q-muted", style: { fontSize: 13.5, lineHeight: "21px" }, children: "选择常用公文、汇报演示或台账模板：点击「用它起草」直接让对话助手按此格式生成初稿，点击「复制并编辑」即可保存到我的空间在线协同修改。" }),
-          docs.filter((d) => !d.is_folder).length === 0 && !loading ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(EmptyState, { icon: "layers", title: "暂无可用模板", desc: "管理员上传标准模板后将在此处展示。" }) : /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "q-tpl-grid", children: docs.filter((d) => !d.is_folder).map((tpl) => {
-            const badge = extBadgeText(tpl);
-            const displayName = tpl.display_title || tpl.title;
-            const usageHint = tpl.description || "点击用它起草可带入对话按此版式生成内容，或复制到个人空间直接在线编辑。";
-            return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
-              "article",
-              {
-                className: "q-tpl-card",
-                "data-testid": `template-card-${tpl.id}`,
-                children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 10 }, children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "q-tpl-card__head", children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "inline-flex", alignItems: "center", gap: 6 }, children: [
-                        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "q-ext-badge", "data-ext": badge, children: badge }),
-                        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Tag, { children: formatKindLabel(tpl) })
-                      ] }),
-                      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-                        Button,
-                        {
-                          size: "sm",
-                          variant: "ghost",
-                          onClick: () => handleOpenRow(tpl),
-                          children: tpl.can_edit ? "在线编辑模板" : "预览版式"
-                        }
-                      )
-                    ] }),
-                    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-                      "h3",
+                ),
+                breadcrumbs.map((crumb, idx) => {
+                  const isLast = idx === breadcrumbs.length - 1;
+                  return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_react13.default.Fragment, { children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "q-sep", children: "/" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+                      "button",
                       {
-                        className: "q-tpl-card__title",
-                        onClick: () => handleOpenRow(tpl),
-                        title: tpl.title,
-                        children: displayName
-                      }
-                    ),
-                    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("p", { className: "q-tpl-card__desc", children: usageHint })
-                  ] }),
-                  /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "q-tpl-card__actions", children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-                      Button,
-                      {
-                        size: "sm",
-                        variant: "primary",
-                        icon: "penLine",
-                        "data-testid": `doc-draft-btn-${tpl.id}`,
-                        onClick: () => handleDraftWithDoc(tpl),
-                        children: "用它起草"
-                      }
-                    ),
-                    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-                      Button,
-                      {
-                        size: "sm",
-                        variant: "secondary",
-                        icon: "copy",
-                        "data-testid": `tpl-copy-btn-${tpl.id}`,
-                        onClick: () => handleCopyToPersonal(tpl),
-                        children: "复制并编辑"
-                      }
-                    ),
-                    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-                      Button,
-                      {
-                        size: "sm",
-                        variant: "ghost",
-                        icon: "download",
-                        "data-testid": `tpl-download-btn-${tpl.id}`,
-                        onClick: () => window.open(
-                          `${PBASE}/api/library/docs/${encodeURIComponent(tpl.id)}/raw`,
-                          "_blank",
-                          "noopener"
-                        ),
-                        children: "下载"
+                        type: "button",
+                        className: `q-lib-crumb-btn${isLast ? " is-current" : ""}`,
+                        onClick: () => handleSelectFolder(crumb.relPath),
+                        children: crumb.name
                       }
                     )
-                  ] })
-                ]
-              },
-              tpl.id
-            );
-          }) })
-        ] }) : /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 16 }, children: [
-          isPersonalSpaceView && personalSourceFilter === "artifacts" && docs.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "q-lib-artifact-strip", "data-testid": "personal-artifacts-guide", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { children: "在对话工作台让公文专员、PPT 专家或数据分析专家生成的文档会自动归集到这里" }),
-            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-              Button,
-              {
-                size: "sm",
-                variant: "secondary",
-                icon: "message",
-                "data-testid": "goto-chat-generate-strip-btn",
-                onClick: handleGoToChatForArtifact,
-                children: "去对话让 AI 生成文档"
-              }
-            )
-          ] }) : isPersonalSpaceView && personalSourceFilter !== "artifacts" ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-            FileDropzone,
-            {
-              label: "拖拽办公文件到此处，或点击上传至我的空间",
-              hint: "支持 Word (.docx)、Excel (.xlsx)、PPT (.pptx)、PDF、图片、数据与云文档 (.md)，对话上传附件与 AI 生成交付物也会自动归集到这里",
-              accept: ".docx,.pptx,.xlsx,.pdf,.md,.csv,.txt,.drawio,.mm,.png,.jpg,.jpeg,.webp,.svg,.json,.py,.html,.htm",
-              multiple: true,
-              onFiles: (fileList) => handleUploadFileList(fileList),
-              testId: "personal-upload-dropzone"
-            }
-          ) : null,
-          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-            DocTable,
-            {
-              docs,
-              loading,
-              error: loadErr,
-              hideSpaceColumn: isPersonalSpaceView || isTeamSpaceView,
-              inPersonalSpace: isPersonalSpaceView,
-              onRetry: loadDocs,
-              onOpenDoc: handleOpenRow,
-              onDraftWithDoc: handleDraftWithDoc,
-              onCiteDoc: handleCiteDoc,
-              onCopyToPersonal: handleCopyToPersonal,
-              onToggleStar: handleToggleStar,
-              onRenameDoc: openRenameModal,
-              onDeleteDoc: handleDeleteDoc,
-              emptyTitle: isPersonalSpaceView && personalSourceFilter === "artifacts" ? "暂无 AI 对话产出文档" : "当前列表暂无资料",
-              emptyDesc: isPersonalSpaceView && personalSourceFilter === "artifacts" ? "在对话工作台让公文专员、PPT 专家或数据分析专家生成的文档会自动归集到这里" : "可点击左上角新建 Word / Excel / PPT / 在线云文档，或直接拖拽上传本地办公文件。",
-              emptyAction: isPersonalSpaceView && personalSourceFilter === "artifacts" ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-                Button,
-                {
-                  size: "sm",
-                  variant: "primary",
-                  icon: "message",
-                  "data-testid": "goto-chat-generate-btn",
-                  onClick: handleGoToChatForArtifact,
-                  children: "去对话让 AI 生成文档"
-                }
-              ) : writableTargetSpaceId ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }, children: [
-                /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Button, { size: "sm", variant: "primary", icon: "plus", onClick: () => openCreateModal("docx"), children: "新建 Word 文档" }),
-                /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Button, { size: "sm", variant: "secondary", icon: "penLine", onClick: () => openCreateModal("md"), children: "新建在线云文档" }),
-                /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+                  ] }, crumb.relPath);
+                })
+              ] }),
+              /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
+                /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("form", { onSubmit: handleRunSearch, style: { display: "flex", gap: 6, alignItems: "center" }, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+                  SearchInput,
+                  {
+                    value: searchQ,
+                    onChange: handleSearchChange,
+                    placeholder: "搜索文件名或全文内容…",
+                    style: { width: 220 },
+                    "data-testid": "library-search-input"
+                  }
+                ) }),
+                /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
                   Button,
                   {
                     size: "sm",
                     variant: "secondary",
+                    icon: "plus",
+                    "data-testid": "lib-mkdir-btn",
+                    onClick: () => openMkdirModal(selectedFolder),
+                    children: "新建文件夹"
+                  }
+                ),
+                /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+                  DropdownMenu,
+                  {
+                    label: "新建文档类型",
+                    testId: "lib-create-doc-menu",
+                    trigger: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+                      Button,
+                      {
+                        size: "sm",
+                        variant: "secondary",
+                        icon: "fileText",
+                        "data-testid": "lib-create-doc-btn",
+                        children: "新建文档"
+                      }
+                    ),
+                    items: [
+                      {
+                        key: "md",
+                        icon: "fileText",
+                        label: "Markdown 笔记 (.md)",
+                        onClick: () => openCreateDocModal("md")
+                      },
+                      {
+                        key: "xlsx",
+                        icon: "table",
+                        label: "Excel 表格 (.xlsx)",
+                        onClick: () => openCreateDocModal("xlsx")
+                      },
+                      {
+                        key: "docx",
+                        icon: "file",
+                        label: "Word 文档 (.docx)",
+                        onClick: () => openCreateDocModal("docx")
+                      },
+                      {
+                        key: "csv",
+                        icon: "table",
+                        label: "CSV 数据表 (.csv)",
+                        onClick: () => openCreateDocModal("csv")
+                      },
+                      {
+                        key: "txt",
+                        icon: "fileText",
+                        label: "纯文本 (.txt)",
+                        onClick: () => openCreateDocModal("txt")
+                      }
+                    ]
+                  }
+                ),
+                /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+                  Button,
+                  {
+                    size: "sm",
+                    variant: "primary",
                     icon: "upload",
+                    "data-testid": "lib-upload-btn",
                     onClick: () => uploadInputRef.current && uploadInputRef.current.click(),
-                    children: isWritableTeamSpace ? "上传至本库" : "上传至我的空间"
+                    children: "上传文件"
+                  }
+                ),
+                /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+                  Button,
+                  {
+                    size: "sm",
+                    variant: "ghost",
+                    icon: "refresh",
+                    busy: tidying,
+                    "data-testid": "lib-tidy-btn",
+                    title: "自动清理根目录临时锁文件，并将散落裸文件归整至对应数字员工或待整理文件夹",
+                    onClick: handleTidyNow,
+                    children: "一键整理"
                   }
                 )
-              ] }) : null
-            }
-          )
-        ] })
-      ] })
-    ] }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-      SpaceMembersDrawer,
-      {
-        space: memberDrawerSpace,
-        directoryUsers,
-        onClose: () => setMemberDrawerSpace(null)
+              ] })
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "q-lib-content", children: searchHits !== null ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+              SearchResults,
+              {
+                query: searchQ,
+                hits: searchHits,
+                onOpenRelPath: (rel) => setOpenFilePath(rel),
+                onOpenWorkbench: handleOpenWorkbench,
+                onCiteHit: handleCiteFile,
+                onClear: handleClearSearch
+              }
+            ) : /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+              DocTable,
+              {
+                items: currentItems,
+                loading,
+                error: loadErr,
+                onRetry: () => void loadTree(false),
+                onOpenRow: handleOpenRow,
+                onOpenWorkbench: handleOpenWorkbench,
+                onCiteFile: handleCiteFile,
+                onDraftWithFile: handleDraftWithFile,
+                onNewSubfolder: (parentRel) => openMkdirModal(parentRel),
+                onMoveItem: openMoveModal,
+                onRenameItem: openRenameModal,
+                onDeleteItem: handleDeleteItem,
+                emptyAction: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+                    Button,
+                    {
+                      variant: "primary",
+                      icon: "upload",
+                      onClick: () => uploadInputRef.current && uploadInputRef.current.click(),
+                      children: "上传本地文件"
+                    }
+                  ),
+                  /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+                    Button,
+                    {
+                      variant: "secondary",
+                      icon: "plus",
+                      onClick: () => openCreateDocModal("md"),
+                      children: "新建 Markdown 笔记"
+                    }
+                  ),
+                  /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+                    Button,
+                    {
+                      variant: "secondary",
+                      icon: "folder",
+                      onClick: () => openMkdirModal(selectedFolder),
+                      children: "新建子文件夹"
+                    }
+                  )
+                ] })
+              }
+            ) })
+          ] })
+        ]
       }
     ),
-    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
       Modal,
       {
-        open: Boolean(createModal),
+        open: Boolean(mkdirModal),
         size: "s",
-        title: modalSpec ? modalSpec.modalTitle : "",
-        onClose: () => setCreateModal(null),
-        testId: "library-create-modal",
-        footer: /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(import_jsx_runtime14.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Button, { variant: "ghost", onClick: () => setCreateModal(null), children: "取消" }),
-          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+        title: "新建文件夹",
+        onClose: () => setMkdirModal(null),
+        testId: "library-mkdir-modal",
+        footer: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "ghost", onClick: () => setMkdirModal(null), children: "取消" }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
             Button,
             {
               variant: "primary",
-              busy: creating,
-              onClick: handleConfirmCreate,
-              "data-testid": "library-create-confirm-btn",
-              children: "确认创建"
+              busy: mkdirBusy,
+              onClick: handleConfirmMkdir,
+              "data-testid": "library-mkdir-confirm",
+              children: "确认新建"
             }
           )
         ] }),
-        children: /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("form", { onSubmit: handleConfirmCreate, style: { display: "flex", flexDirection: "column", gap: 14 }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-            Field,
-            {
-              label: "名称",
-              required: true,
-              hint: createModal && createModal.kind !== "team" ? `保存至：${isWritableTeamSpace && activeSpaceObj ? activeSpaceObj.name : "我的空间"}` : void 0,
-              children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-                Input,
-                {
-                  autoFocus: true,
-                  value: modalTitle,
-                  onChange: (e) => setModalTitle(e.target.value),
-                  "data-testid": "library-create-title-input",
-                  placeholder: createModal && createModal.kind === "team" ? "例如：迎峰度冬专项知识库" : "请输入名称"
-                }
-              )
-            }
-          ),
-          createModal && createModal.kind === "team" ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Field, { label: "知识库简介", children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-            Textarea,
-            {
-              rows: 2,
-              value: modalDesc,
-              onChange: (e) => setModalDesc(e.target.value),
-              placeholder: "可选：简要说明项目协作背景与资料范围"
-            }
-          ) }) : null
-        ] })
-      }
-    ),
-    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-      Modal,
-      {
-        open: Boolean(renameTarget),
-        size: "s",
-        title: renameTarget && renameTarget.is_folder ? "重命名文件夹" : "重命名文档",
-        onClose: () => setRenameTarget(null),
-        testId: "library-rename-modal",
-        footer: /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(import_jsx_runtime14.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Button, { variant: "ghost", onClick: () => setRenameTarget(null), children: "取消" }),
-          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-            Button,
-            {
-              variant: "primary",
-              busy: renaming,
-              onClick: handleConfirmRename,
-              "data-testid": "library-rename-confirm-btn",
-              children: "确认修改"
-            }
-          )
-        ] }),
-        children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("form", { onSubmit: handleConfirmRename, children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+        children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("form", { onSubmit: handleConfirmMkdir, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
           Field,
           {
-            label: "新名称",
+            label: "文件夹名称",
             required: true,
-            hint: renameTarget && !renameTarget.is_folder ? "若省略文件后缀，将自动保留原文件扩展名" : void 0,
-            children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+            hint: `所在上级位置：${mkdirModal && mkdirModal.parentPath || "根目录"}（支持输入「父目录/子目录」一次创建多级）`,
+            children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
               Input,
               {
                 autoFocus: true,
-                value: renameTitle,
-                onChange: (e) => setRenameTitle(e.target.value),
-                "data-testid": "library-rename-input",
-                placeholder: "请输入新名称"
+                value: mkdirName,
+                onChange: (e) => setMkdirName(e.target.value),
+                placeholder: "例如：年度重点专项汇报",
+                "data-testid": "library-mkdir-input"
               }
             )
           }
         ) })
       }
+    ),
+    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+      Modal,
+      {
+        open: Boolean(createDocModal),
+        size: "s",
+        title: createSpec ? createSpec.modalTitle : "新建文档",
+        onClose: () => setCreateDocModal(null),
+        testId: "library-create-doc-modal",
+        footer: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "ghost", onClick: () => setCreateDocModal(null), children: "取消" }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+            Button,
+            {
+              variant: "primary",
+              busy: createDocBusy,
+              onClick: handleConfirmCreateDoc,
+              "data-testid": "library-create-doc-confirm",
+              children: "创建并打开"
+            }
+          )
+        ] }),
+        children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("form", { onSubmit: handleConfirmCreateDoc, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+          Field,
+          {
+            label: "文档名称",
+            required: true,
+            hint: `将保存至「${effectiveUploadFolderLabel}」文件夹`,
+            children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+              Input,
+              {
+                autoFocus: true,
+                value: createDocTitle,
+                onChange: (e) => setCreateDocTitle(e.target.value),
+                placeholder: "请输入文档名称",
+                "data-testid": "library-create-doc-input"
+              }
+            )
+          }
+        ) })
+      }
+    ),
+    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+      Modal,
+      {
+        open: Boolean(renameTarget),
+        size: "s",
+        title: renameTarget && renameTarget.is_folder ? "重命名文件夹" : "重命名文件",
+        onClose: () => setRenameTarget(null),
+        testId: "library-rename-modal",
+        footer: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "ghost", onClick: () => setRenameTarget(null), children: "取消" }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+            Button,
+            {
+              variant: "primary",
+              busy: renameBusy,
+              onClick: handleConfirmRename,
+              "data-testid": "library-rename-confirm",
+              children: "保存名称"
+            }
+          )
+        ] }),
+        children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("form", { onSubmit: handleConfirmRename, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+          Field,
+          {
+            label: "新名称",
+            required: true,
+            hint: renameTarget && !renameTarget.is_folder ? "若省略后缀名，将自动保留原文件扩展名" : void 0,
+            children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+              Input,
+              {
+                autoFocus: true,
+                value: renameTitle,
+                onChange: (e) => setRenameTitle(e.target.value),
+                "data-testid": "library-rename-input"
+              }
+            )
+          }
+        ) })
+      }
+    ),
+    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+      Modal,
+      {
+        open: Boolean(moveTarget),
+        size: "s",
+        title: moveTarget ? `移动「${moveTarget.title}」` : "移动位置",
+        onClose: () => setMoveTarget(null),
+        testId: "library-move-modal",
+        footer: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "ghost", onClick: () => setMoveTarget(null), children: "取消" }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+            Button,
+            {
+              variant: "primary",
+              busy: moveBusy,
+              onClick: handleConfirmMove,
+              "data-testid": "library-move-confirm",
+              children: "移动到此处"
+            }
+          )
+        ] }),
+        children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { style: { display: "flex", flexDirection: "column", gap: 6, maxHeight: 320, overflowY: "auto" }, children: validMoveDestinations.map((opt) => {
+          const active = moveDestDir === opt.relPath;
+          return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
+            "button",
+            {
+              type: "button",
+              onClick: () => setMoveDestDir(opt.relPath),
+              style: {
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                padding: "8px 10px",
+                paddingLeft: 10 + opt.depth * 12,
+                borderRadius: "var(--q-r-md)",
+                border: active ? "1px solid var(--q-brand)" : "1px solid var(--q-line)",
+                background: active ? "var(--q-brand-subtle)" : "var(--q-surface-1)",
+                color: active ? "var(--q-brand-text)" : "var(--q-text-1)",
+                fontFamily: "var(--q-font-sans)",
+                fontSize: 13.5,
+                fontWeight: active ? 600 : 500,
+                textAlign: "left",
+                cursor: "pointer"
+              },
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Icon, { name: opt.relPath ? "folder" : "layers", size: 15 }),
+                /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, children: opt.label })
+              ]
+            },
+            opt.relPath || "__root__"
+          );
+        }) })
+      }
     )
   ] });
 }
 function LibraryPage(props) {
-  return /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(QinghengRoot, { style: { height: "100%" }, children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(LibraryPageInner, { ...props }) });
+  return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(QinghengRoot, { style: { height: "100%" }, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(LibraryPageInner, { ...props }) });
 }
 
 // deploy/instance/plugins/dsh-web-library/src/picker/LibraryPickerModal.js
 function installGlobalPickerModal() {
-  if (typeof window === "undefined" || window.__dshLibraryPickModal) return;
+  if (typeof window === "undefined") return;
   window.__dshLibraryPickModal = (onPicked) => {
     ensureQinghengStyles();
     const prev = document.getElementById("q-lib-global-picker");
@@ -39074,7 +38071,7 @@ function installGlobalPickerModal() {
     head.className = "q-modal__head";
     const title = document.createElement("h3");
     title.className = "q-modal__title";
-    title.textContent = "选择资料库文档或模板";
+    title.textContent = "选择个人资料库文件";
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "q-icon-btn q-icon-btn--sm";
@@ -39089,21 +38086,23 @@ function installGlobalPickerModal() {
     const searchInput = document.createElement("input");
     searchInput.type = "search";
     searchInput.className = "q-input";
-    searchInput.placeholder = "搜索文档标题或模板名称…";
+    searchInput.placeholder = "跨多级文件夹搜索文件名或正文关键词…";
     const listEl = document.createElement("div");
     listEl.style.cssText = "max-height:340px;overflow-y:auto;display:flex;flex-direction:column;";
-    const renderDocs = (docs) => {
+    const renderDocs = (items) => {
       listEl.replaceChildren();
-      const files = (docs || []).filter((d) => !d.is_folder);
+      const files = Array.isArray(items) ? items : [];
       if (!files.length) {
         const empty2 = document.createElement("div");
         empty2.className = "q-subtle";
         empty2.style.cssText = "padding:28px 12px;text-align:center;";
-        empty2.textContent = "未找到匹配的文档";
+        empty2.textContent = "未找到匹配的资料库文件";
         listEl.appendChild(empty2);
         return;
       }
       for (const d of files) {
+        const relPath = d.rel_path || d.relPath || d.doc_id || "";
+        if (!relPath) continue;
         const btn = document.createElement("button");
         btn.type = "button";
         btn.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:10px 8px;border:0;border-bottom:1px solid var(--q-line);background:transparent;cursor:pointer;text-align:left;font-family:var(--q-font-sans);color:var(--q-text-1);";
@@ -39116,24 +38115,23 @@ function installGlobalPickerModal() {
         ext.textContent = badge;
         const nm = document.createElement("span");
         nm.style.cssText = "font-size:13.5px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
-        nm.textContent = d.display_title || d.title;
+        nm.textContent = d.title || relPath.split("/").pop();
         left.appendChild(ext);
         left.appendChild(nm);
         const sp = document.createElement("span");
         sp.className = "q-subtle";
         sp.style.flexShrink = "0";
-        sp.textContent = formatSpaceLabel(d);
+        sp.textContent = d.parent_path || d.parentPath || "根目录";
         btn.appendChild(left);
         btn.appendChild(sp);
         btn.onclick = () => {
           close2();
-          const fromTemplate = d.space_kind === "company_templates" || d.space_id === "sp-company-templates";
           if (onPicked) {
             onPicked({
-              id: d.id,
-              title: d.display_title || d.title,
-              ext: d.ext || "",
-              ...fromTemplate ? { fromTemplate: true } : {}
+              id: relPath,
+              relPath,
+              title: d.title || relPath.split("/").pop(),
+              ext: d.ext || ""
             });
           }
         };
@@ -39143,18 +38141,15 @@ function installGlobalPickerModal() {
     let timer = null;
     const queryDocs = async (q) => {
       try {
-        const data = await platformFetch(
-          PBASE,
-          `/api/library/docs?view=recent&q=${encodeURIComponent(q || "")}`
-        );
-        renderDocs(data.docs || []);
+        const data = await libraryFetch(`search?q=${encodeURIComponent(q || "")}&limit=24`);
+        renderDocs(data.items || []);
       } catch {
         renderDocs([]);
       }
     };
     searchInput.oninput = () => {
       clearTimeout(timer);
-      timer = setTimeout(() => void queryDocs(searchInput.value.trim()), 200);
+      timer = setTimeout(() => void queryDocs(searchInput.value.trim()), 180);
     };
     body.appendChild(searchInput);
     body.appendChild(listEl);
@@ -39170,14 +38165,17 @@ function installGlobalPickerModal() {
 }
 
 // deploy/instance/plugins/dsh-web-library/src/client.jsx
-var import_jsx_runtime15 = require("react/jsx-runtime");
+var import_jsx_runtime12 = require("react/jsx-runtime");
 function LibraryNavIcon() {
-  return /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { style: { display: "inline-flex" }, children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Icon, { name: "book", size: 16 }) });
+  return /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { style: { display: "inline-flex" }, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Icon, { name: "book", size: 16 }) });
 }
 var inject = {
   slots: { required: true },
   locale: { required: true },
   layout: { required: false },
+  sidebarRight: { required: false },
+  sessions: { required: false },
+  uiWorkspace: { required: false },
   inputTriggers: { required: false }
 };
 function apply2(ctx) {
@@ -39194,7 +38192,12 @@ function apply2(ctx) {
       name: "main",
       key: PANEL_ID,
       locale: NS,
-      inject: () => ({ layout: ctx.layout })
+      inject: () => ({
+        layout: ctx.layout,
+        sidebarRight: ctx.sidebarRight,
+        sessions: ctx.sessions,
+        uiWorkspace: ctx.uiWorkspace
+      })
     },
     LibraryPage
   );
@@ -39218,24 +38221,24 @@ function apply2(ctx) {
     showGroupTitle: false,
     async candidates(_session, { query, signal }) {
       try {
-        const data = await platformFetch(
-          PBASE,
-          `/api/library/docs?view=recent&q=${encodeURIComponent(query || "")}`,
+        const data = await libraryFetch(
+          `search?q=${encodeURIComponent(query || "")}&limit=14`,
           { signal }
         );
-        return (data.docs || []).filter((d) => !d.is_folder).slice(0, 12).map((d) => {
-          const displayTitle = d.display_title || d.title || d.id;
-          const fromTemplate = d.space_kind === "company_templates" || d.space_id === "sp-company-templates";
+        return (data.items || []).slice(0, 14).map((d) => {
+          const relPath = d.rel_path || d.doc_id || "";
+          const displayTitle = d.title || relPath.split("/").pop() || relPath;
+          const folderLabel = d.parent_path || "根目录";
           return {
             name: displayTitle,
-            description: `${extBadgeText(d)} · ${formatSpaceLabel(d)}`,
+            description: `${extBadgeText(d)} · ${folderLabel}`,
             icon: "file",
-            section: "资料库文档与模板",
+            section: "个人资料库文件",
             value: JSON.stringify({
-              id: d.id,
+              id: relPath,
+              relPath,
               title: displayTitle,
-              ext: d.ext || "",
-              ...fromTemplate ? { fromTemplate: true } : {}
+              ext: d.ext || ""
             })
           };
         });
@@ -39250,14 +38253,14 @@ function apply2(ctx) {
       } catch {
         d = null;
       }
-      if (!d || !d.id) return void 0;
+      if (!d || !d.id && !d.relPath) return void 0;
       const explicitSessionId = session && session.sessionId ? String(session.sessionId) : void 0;
       if (typeof window !== "undefined" && typeof window.__dshInsertLibraryCitation === "function" && window.__dshInsertLibraryCitation(
         {
-          id: d.id,
+          id: d.id || d.relPath,
+          relPath: d.relPath || d.id,
           title: d.title || candidate.name,
-          ext: d.ext || "",
-          ...d.fromTemplate ? { fromTemplate: true } : {}
+          ext: d.ext || ""
         },
         explicitSessionId
       )) {
@@ -39273,9 +38276,9 @@ function apply2(ctx) {
       const nsMap = localeSvc && localeSvc.dicts && localeSvc.dicts.get("slash.menu");
       if (nsMap && typeof nsMap.get === "function") {
         const zhDict = nsMap.get("zh");
-        if (zhDict && typeof zhDict === "object") zhDict.library = "资料库文档与模板";
+        if (zhDict && typeof zhDict === "object") zhDict.library = "个人资料库文件";
         const enDict = nsMap.get("en");
-        if (enDict && typeof enDict === "object") enDict.library = "Library Documents";
+        if (enDict && typeof enDict === "object") enDict.library = "Personal Library";
       }
     } catch {
     }

@@ -29,7 +29,8 @@ from app.catalog import (
     publish_tgz_to_registry,
     unpublish_from_registry,
 )
-from app.foundation import MirrorGovernanceStore, directory_snapshot
+from app.foundation import MirrorGovernanceStore, directory_snapshot, normalize_pep503
+from app.security import verify_same_origin_write
 
 PYPI_CATEGORIES = [
     {"id": "data", "label": "数据分析与表格"},
@@ -335,11 +336,6 @@ _BUILTIN_DSH_PLUGIN_NAMES = {
 MAX_PENDING_REQUESTS_PER_USER = 20
 
 
-def normalize_pep503(name: str) -> str:
-    """PEP 503 项目名称归一化：连续的 - / _ / . 折叠为单个 - 并转小写。"""
-    return re.sub(r"[-_.]+", "-", str(name or "").strip()).lower().strip("-")
-
-
 def is_system_npm_package(pkg_name: str) -> bool:
     """判定是否为平台底座内置/系统级 npm 包（禁止误删）。"""
     clean = str(pkg_name or "").strip().lower()
@@ -560,41 +556,8 @@ def register_mirrors_routes(
         return False
 
     def _check_same_origin(request: Request) -> JSONResponse | None:
-        origin_hdr = (request.headers.get("origin") or "").strip()
-        referer_hdr = (request.headers.get("referer") or "").strip()
-        if not origin_hdr and not referer_hdr:
-            return None
-
-        allowed = set()
-        cfg_orig = (public_origin or os.environ.get("DSH_PUBLIC_ORIGIN") or "").strip().rstrip("/").lower()
-        if cfg_orig:
-            allowed.add(cfg_orig)
-        req_proto = (
-            request.headers.get("x-forwarded-proto") or request.url.scheme or "http"
-        ).split(",")[0].strip().lower()
-        req_host = (
-            request.headers.get("x-forwarded-host")
-            or request.headers.get("host")
-            or request.url.netloc
-            or ""
-        ).split(",")[0].strip().lower()
-        if req_host:
-            allowed.add(f"{req_proto}://{req_host}")
-
-        if origin_hdr:
-            if origin_hdr.lower() == "null" or origin_hdr.rstrip("/").lower() not in allowed:
-                return _err(403, "跨源管理请求已被安全策略拦截")
-            return None
-
-        parsed_ref = urllib.parse.urlparse(referer_hdr)
-        ref_origin = (
-            f"{parsed_ref.scheme.lower()}://{parsed_ref.netloc.lower()}"
-            if parsed_ref.scheme and parsed_ref.netloc
-            else ""
-        )
-        if not ref_origin or ref_origin not in allowed:
-            return _err(403, "跨源管理请求已被安全策略拦截")
-        return None
+        reason = verify_same_origin_write(request, public_origin)
+        return _err(403, reason) if reason else None
 
     def _require_reader(request: Request):
         name, source = identify(request)
@@ -1595,18 +1558,11 @@ def register_mirrors_routes(
         )
         return {"ok": True, "request": updated}
 
-    # Python (pip) 路由与别名
+    # Python (pip) 路由
     app.add_api_route(prefix + "/api/pypi/packages", list_pypi_packages, methods=["GET"])
-    app.add_api_route(prefix + "/api/mirrors/pypi", list_pypi_packages, methods=["GET"])
     app.add_api_route(prefix + "/api/admin/pypi/packages", admin_upload_pypi_packages, methods=["POST"])
-    app.add_api_route(prefix + "/api/admin/mirrors/pypi", admin_upload_pypi_packages, methods=["POST"])
     app.add_api_route(
         prefix + "/api/admin/pypi/packages/{filename:path}",
-        admin_delete_pypi_package,
-        methods=["DELETE"],
-    )
-    app.add_api_route(
-        prefix + "/api/admin/mirrors/pypi/{filename:path}",
         admin_delete_pypi_package,
         methods=["DELETE"],
     )

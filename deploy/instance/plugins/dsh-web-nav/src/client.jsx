@@ -4,17 +4,18 @@ import * as P from '@deepseek-ai/dsh-client-ui-primitives';
 import * as Slots from '@deepseek-ai/dsh-client-ui-slots';
 import { AccountSection } from './AccountSection.jsx';
 import { AccountLauncher, BrandName } from './BrandName.jsx';
-import { GeneralSection } from './GeneralSection.jsx';
+import { GeneralSection, normalizeThemePreference } from './GeneralSection.jsx';
 import { SettingsRoot, createSettingsShellStore } from './SettingsPanel.jsx';
-import { VaultSection } from './VaultSection.jsx';
 import { ensureHostCleanupStyles } from './hostCleanupCss.js';
 
 const NS_NAV = 'dsh-web-nav';
 const NS_SETTINGS = 'settings';
+const ALLOWED_SETTINGS_SECTION_IDS = new Set(['account', 'general']);
 
 export const inject = {
   slots: { required: true },
   locale: { required: true },
+  theme: { required: false },
   configForms: { required: false },
   connection: { required: false },
   shortcuts: { required: false },
@@ -31,6 +32,21 @@ function EmptyBrandMark() {
 export function apply(ctx) {
   ensureQinghengStyles();
   ensureHostCleanupStyles();
+
+  // 初始化及主题变更时：若历史偏好残留 'system'（或非 'light'/'dark'），立即自动归一化为 'light'
+  const themeSvc = ctx.theme || (ctx.get && ctx.get('theme')) || null;
+  if (themeSvc) {
+    normalizeThemePreference(themeSvc);
+    if (typeof ctx.on === 'function') {
+      ctx.effect(
+        () =>
+          ctx.on('theme/change', (snap) => {
+            normalizeThemePreference(themeSvc, snap);
+          }),
+        'dsh-web-nav: normalize light/dark theme',
+      );
+    }
+  }
 
   // 默认链接在新标签页打开，性能指标设为紧凑
   const chatForms = ctx.configForms && ctx.configForms.get ? ctx.configForms.get('ui-chat') : null;
@@ -138,34 +154,42 @@ export function apply(ctx) {
   ctx.locale.register(NS_NAV, {
     zh: {
       account: '账户',
-      vault: '自动登录凭据',
     },
     en: {
       account: 'Account',
-      vault: 'Auto Login',
     },
   });
 
-  // 在上游 ui-deliverables 完成词典注册后原地覆写无桌面容器英文警告（绝不抢调 register 占用命名空间）
-  const DELIVERABLES_OVERRIDE_TEXT = {
-    'presented.unavailable':
-      '文件已生成，可直接点击卡片预览，或在「资料库 → 我的空间」在线查看编辑与下载',
-    'presented.nativeUnavailable':
-      '文件已生成，可直接点击卡片预览，或在「资料库 → 我的空间」查看与下载',
+  // 在上游 ui-deliverables 与 ui-chat 完成词典注册后原地覆写中文词条（绝不抢调 register 占用命名空间）
+  const INPLACE_ZH_LOCALE_OVERRIDES = {
+    deliverables: {
+      'presented.unavailable':
+        '文件已生成，可直接点击卡片预览，或在「资料库」在线查看编辑与下载',
+      'presented.nativeUnavailable':
+        '文件已生成，可直接点击卡片预览，或在「资料库」查看与下载',
+    },
+    chat: {
+      'chat.deepDiving': '思考中',
+      'chat.deepDivingFor': '思考中，用时 {duration} ···',
+    },
   };
   ctx.effect(() => {
-    const patchDeliverablesDicts = (bumpRevisionIfChanged = false) => {
+    const patchHostLocaleDicts = (bumpRevisionIfChanged = false) => {
       try {
         const dicts = ctx.locale && ctx.locale.dicts;
-        const nsMap = dicts && typeof dicts.get === 'function' ? dicts.get('deliverables') : null;
-        if (!nsMap || typeof nsMap.entries !== 'function' || !nsMap.has('zh')) return;
+        if (!dicts || typeof dicts.get !== 'function') return;
         let changed = false;
-        for (const [, dict] of nsMap.entries()) {
-          if (!dict || typeof dict !== 'object') continue;
-          for (const [k, v] of Object.entries(DELIVERABLES_OVERRIDE_TEXT)) {
-            if (dict[k] !== v) {
-              dict[k] = v;
-              changed = true;
+        for (const [nsName, overrides] of Object.entries(INPLACE_ZH_LOCALE_OVERRIDES)) {
+          const nsMap = dicts.get(nsName);
+          if (!nsMap || typeof nsMap.entries !== 'function' || !nsMap.has('zh')) continue;
+          for (const [lang, dict] of nsMap.entries()) {
+            if (!dict || typeof dict !== 'object') continue;
+            if (nsName === 'chat' && lang !== 'zh') continue;
+            for (const [k, v] of Object.entries(overrides)) {
+              if (dict[k] !== v) {
+                dict[k] = v;
+                changed = true;
+              }
             }
           }
         }
@@ -177,15 +201,15 @@ export function apply(ctx) {
         // ignore
       }
     };
-    patchDeliverablesDicts(true);
+    patchHostLocaleDicts(true);
     const unsub =
       ctx.locale && typeof ctx.locale.subscribe === 'function'
-        ? ctx.locale.subscribe(() => patchDeliverablesDicts(false))
+        ? ctx.locale.subscribe(() => patchHostLocaleDicts(false))
         : null;
     return () => {
       if (typeof unsub === 'function') unsub();
     };
-  }, 'dsh-web-nav: deliverables locale in-place patch');
+  }, 'dsh-web-nav: host locale in-place patch');
 
   const tNav = ctx.locale.bind(NS_NAV);
   const tSettings = ctx.locale.bind(NS_SETTINGS);
@@ -213,6 +237,7 @@ export function apply(ctx) {
             rowsRevision = revision;
             rows = ctx.slots
               .entries('settings.section')
+              .filter((e) => ALLOWED_SETTINGS_SECTION_IDS.has((e.options && e.options.id) || ''))
               .map((e) => ({
                 id: (e.options && e.options.id) || '',
                 order: (e.options && e.options.order) || 0,
@@ -323,24 +348,17 @@ export function apply(ctx) {
     ctx.slots.register(
       {
         name: 'settings.section',
-        id: 'vault',
-        order: -5,
-        locale: NS_NAV,
-        label: () => tNav('vault'),
-        inject: () => ({ t: tNav }),
-      },
-      VaultSection,
-    ),
-  );
-
-  ctx.slots.inject('settings.section', () =>
-    ctx.slots.register(
-      {
-        name: 'settings.section',
         id: 'general',
         order: 0,
         locale: NS_SETTINGS,
         label: () => tSettings('general.nav'),
+        inject: () => ({
+          themeService: ctx.theme || (ctx.get && ctx.get('theme')) || null,
+          subscribeTheme: (listener) => {
+            if (typeof ctx.on !== 'function') return () => {};
+            return ctx.on('theme/change', listener);
+          },
+        }),
         children: {
           'settings.general.item': { kind: 'list', scope: 'root' },
         },

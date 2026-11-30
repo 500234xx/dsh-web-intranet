@@ -1,0 +1,33 @@
+name: dsh-web
+
+services:
+  # 平台主数据库：承载 ISC 组织人员、准入策略、能力目录、个人资料库索引与静态审计流水
+  platform-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: platform
+      POSTGRES_PASSWORD: ${DSH_PLATFORM_DB_PASSWORD}
+      POSTGRES_DB: platform
+    ports:
+      # 单机默认仅绑定本机回环 15432（零公网暴露且避让本机 5432）；分机部署可设 DSH_DB_EXPOSE_PORT=10.x.x.x:5432
+      - "${DSH_DB_EXPOSE_PORT:-127.0.0.1:15432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U platform -d platform"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - platform-db-data:/var/lib/postgresql/data
+    networks:
+      - internal
+      - front
+    restart: unless-stopped
+
+networks:
+  front:
+  internal:
+    name: dsh-web-internal
+    internal: true
+
+volumes:
+  platform-db-data:

@@ -312,28 +312,119 @@ def _primary_org(user: dict) -> str:
     return str(val or "").split(",")[0].strip()
 
 
+def _effective_admin_key() -> str:
+    return (
+        os.environ.get("DSH_MOCK_ISC_ADMIN_KEY", "").strip()
+        or os.environ.get("DSH_PLATFORM_API_TOKEN", "").strip()
+    )
+
+
+def _extract_auth_header_secret(request: Request) -> str:
+    auth = (request.headers.get("authorization") or "").strip()
+    if auth.lower().startswith(("bearer ", "token ")):
+        parts = auth.split(None, 1)
+        if len(parts) == 2:
+            return parts[1].strip()
+    return ""
+
+
 @app.middleware("http")
 async def _admin_gate(request: Request, call_next):
-    key = os.environ.get("DSH_MOCK_ISC_ADMIN_KEY", "")
-    if key and request.url.path.startswith("/admin"):
-        ok = (
-            request.cookies.get("mock_isc_admin") == key
-            or request.query_params.get("key", "") == key
-        )
-        if not ok:
-            return HTMLResponse(
-                "<h3>管理页已上锁（公网试用期间）</h3>"
-                "<p>需要维护名录请联系管理员，或在链接后加 ?key=钥匙。</p>",
-                status_code=403,
+    path = request.url.path
+    if path == "/admin" or path.startswith("/admin/") or path.startswith("/admin"):
+        expected = _effective_admin_key()
+        accept = (request.headers.get("accept") or "").lower()
+        wants_json = "application/json" in accept and "text/html" not in accept
+        if not expected:
+            resp = (
+                JSONResponse(
+                    {"error": "模拟 ISC 管理接口已上锁（未配置管理密钥，Fail-Closed）"},
+                    status_code=403,
+                )
+                if wants_json
+                else HTMLResponse(
+                    "<h3>管理页已锁定（Fail-Closed）</h3>"
+                    "<p>未配置 DSH_MOCK_ISC_ADMIN_KEY 或 DSH_PLATFORM_API_TOKEN，禁止访问管理接口。</p>",
+                    status_code=403,
+                )
             )
-        resp = await call_next(request)
+            resp.headers["X-Content-Type-Options"] = "nosniff"
+            resp.headers["X-Frame-Options"] = "SAMEORIGIN"
+            return resp
+
+        hdr_key = (request.headers.get("x-admin-key") or "").strip()
+        auth_key = _extract_auth_header_secret(request)
+        cookie_key = (request.cookies.get("mock_isc_admin") or "").strip()
+        query_key = (request.query_params.get("key") or "").strip()
+        form_key = ""
+        header_or_query_ok = any(
+            cand and secrets.compare_digest(cand, expected)
+            for cand in (hdr_key, auth_key, query_key)
+        )
+        cookie_ok = bool(cookie_key and secrets.compare_digest(cookie_key, expected))
         if (
-            request.query_params.get("key", "") == key
-            and request.cookies.get("mock_isc_admin") != key
+            not header_or_query_ok
+            and not cookie_ok
+            and request.method in ("POST", "PUT", "PATCH", "DELETE")
+            and "application/x-www-form-urlencoded"
+            in (request.headers.get("content-type") or "").lower()
         ):
-            resp.set_cookie("mock_isc_admin", key, httponly=True)
+            raw_body = await request.body()
+            if len(raw_body) <= 65536:
+                parsed_form = urllib.parse.parse_qs(raw_body.decode("utf-8", errors="ignore"))
+                form_key = (
+                    (parsed_form.get("admin_key") or parsed_form.get("key") or [""])[0]
+                ).strip()
+
+        form_ok = bool(form_key and secrets.compare_digest(form_key, expected))
+        if not (header_or_query_ok or cookie_ok or form_ok):
+            resp = (
+                JSONResponse({"error": "forbidden: invalid or missing admin key"}, status_code=403)
+                if wants_json
+                else HTMLResponse(
+                    "<h3>管理页已上锁</h3>"
+                    "<p>需要维护名录请携带有效管理密钥访问。</p>",
+                    status_code=403,
+                )
+            )
+            resp.headers["X-Content-Type-Options"] = "nosniff"
+            resp.headers["X-Frame-Options"] = "SAMEORIGIN"
+            return resp
+
+        if (
+            cookie_ok
+            and not (header_or_query_ok or form_ok)
+            and request.method in ("POST", "PUT", "PATCH", "DELETE")
+        ):
+            sec_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+            origin_hdr = (request.headers.get("origin") or "").strip().lower()
+            req_origin = f"{request.url.scheme}://{request.headers.get('host') or request.url.netloc}".lower()
+            if (sec_site and sec_site not in ("same-origin", "none")) or (
+                origin_hdr and origin_hdr.rstrip("/") != req_origin.rstrip("/")
+            ):
+                resp = JSONResponse({"error": "跨源管理写请求已被拦截"}, status_code=403)
+                resp.headers["X-Content-Type-Options"] = "nosniff"
+                resp.headers["X-Frame-Options"] = "SAMEORIGIN"
+                return resp
+
+        resp = await call_next(request)
+        if query_key and secrets.compare_digest(query_key, expected) and not cookie_ok:
+            is_https = (os.environ.get("DSH_PUBLIC_ORIGIN") or "").strip().lower().startswith("https://")
+            resp.set_cookie(
+                "mock_isc_admin",
+                expected,
+                httponly=True,
+                samesite="lax",
+                secure=is_https,
+            )
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
         return resp
-    return await call_next(request)
+
+    resp = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    return resp
 
 
 LOGIN_PAGE = """<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8">
@@ -414,7 +505,7 @@ async def authorize_post(
     user = USERS.get(login_name)
     if client_id != CLIENT_ID:
         return _page(client_id, redirect_uri, state, "client_id 未注册")
-    if not user or user.get("password") != password:
+    if not user or not secrets.compare_digest(str(user.get("password") or ""), str(password or "")):
         return _page(client_id, redirect_uri, state, "账号或口令错误")
     if _is_inactive(user):
         return _page(client_id, redirect_uri, state, "账号已停用")
@@ -428,13 +519,19 @@ async def authorize_post(
 
 
 @app.post("/isc_sso/oauth2.0/accessToken")
+@app.post("/oauth/token")
 async def access_token(request: Request):
     form = await request.form()
     ticket = form.get("code", "")
     if form.get("client_id") != CLIENT_ID:
         return JSONResponse({"error": "invalid_client"}, status_code=401)
     provided_secret = form.get("client_secret")
-    if CLIENT_SECRET and provided_secret is not None and provided_secret != "" and provided_secret != CLIENT_SECRET:
+    if (
+        CLIENT_SECRET
+        and provided_secret is not None
+        and str(provided_secret) != ""
+        and not secrets.compare_digest(str(provided_secret), str(CLIENT_SECRET))
+    ):
         return JSONResponse({"error": "invalid_secret"}, status_code=401)
     t = TICKETS.pop(ticket, None)
     if not t or time.time() - t["at"] > 600:
@@ -473,16 +570,53 @@ async def profile(access_token: str = ""):
     }
 
 
+def _is_safe_logout_target(raw_target: str, request: Request) -> bool:
+    target = str(raw_target or "").strip()
+    if not target or "\\" in target or "\r" in target or "\n" in target:
+        return False
+    parsed = urllib.parse.urlsplit(target)
+    if "\\" in urllib.parse.unquote(parsed.path or ""):
+        return False
+    if target.startswith("/"):
+        return not target.startswith("//") and not parsed.scheme and not parsed.netloc
+    if parsed.scheme not in ("http", "https") or not parsed.netloc or not parsed.hostname:
+        return False
+    if parsed.username or parsed.password:
+        return False
+    host_lower = parsed.hostname.lower()
+    if host_lower in ("127.0.0.1", "localhost"):
+        return True
+    allowed_origins: set[str] = set()
+    req_host = (request.headers.get("host") or request.url.netloc or "").split(",")[0].strip().lower()
+    req_proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "http").split(",")[0].strip().lower()
+    if req_host:
+        allowed_origins.add(f"{req_proto}://{req_host}")
+    for env_k in ("DSH_PUBLIC_ORIGIN", "DSH_ISC_PUBLIC_BASE", "DSH_ISC_BASE"):
+        env_v = (os.environ.get(env_k) or "").strip()
+        if env_v:
+            ep = urllib.parse.urlsplit(env_v)
+            if ep.scheme and ep.netloc:
+                allowed_origins.add(f"{ep.scheme.lower()}://{ep.netloc.lower()}")
+    target_origin = f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+    return target_origin in allowed_origins
+
+
 @app.get("/isc_sso/logout", response_class=HTMLResponse)
-async def logout(redirect_uri: str = "", iscUserId: str = ""):
+async def logout(
+    request: Request,
+    redirect_uri: str = "",
+    service: str = "",
+    iscUserId: str = "",
+):
     if iscUserId:
         for tok, info in list(TOKENS.items()):
             login = info["user"] if isinstance(info, dict) else info
             u = USERS.get(login)
             if u and u.get("USER_ID") == iscUserId:
                 TOKENS.pop(tok, None)
-    if redirect_uri and (redirect_uri.startswith("/") or redirect_uri.startswith(("http://127.0.0.1", "http://localhost"))):
-        return RedirectResponse(redirect_uri)
+    target = (redirect_uri or service or "").strip()
+    if target and _is_safe_logout_target(target, request):
+        return RedirectResponse(target, status_code=302)
     return """<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8">
 <title>已退出</title><style>
 body{font:14px/1.6 system-ui,sans-serif;display:flex;justify-content:center;
@@ -599,7 +733,9 @@ async def _push_sync():
 
 
 async def _startup():
-    asyncio.create_task(_push_sync())
+    sync_flag = os.environ.get("DSH_MOCK_ISC_SYNC_ON_START", "1").strip().lower()
+    if sync_flag not in ("0", "false", "no", "off"):
+        asyncio.create_task(_push_sync())
 
 
 def _now() -> str:
@@ -955,14 +1091,14 @@ async def biz_demo_login_post(
 ):
     acct = (username or login_name or "").strip()
     user = USERS.get(acct)
-    if not user or user.get("password") != password:
+    if not user or not secrets.compare_digest(str(user.get("password") or ""), str(password or "")):
         return _render_biz_login_page("账号或密码错误")
     if _is_inactive(user):
         return _render_biz_login_page("当前业务账号已停用")
     sid = secrets.token_hex(16)
     BIZ_SESSIONS[sid] = {"user": acct, "mode": "password", "at": time.time()}
     resp = RedirectResponse("/biz-demo/home", status_code=302)
-    resp.set_cookie(BIZ_COOKIE_NAME, sid, httponly=True, samesite="lax", path="/biz-demo")
+    resp.set_cookie(BIZ_COOKIE_NAME, sid, max_age=7200, httponly=True, samesite="lax", path="/biz-demo")
     return resp
 
 
@@ -997,7 +1133,7 @@ async def biz_demo_sso_callback(ticket: str = "", code: str = "", state: str = "
     sid = secrets.token_hex(16)
     BIZ_SESSIONS[sid] = {"user": login, "mode": "sso", "at": time.time()}
     resp = RedirectResponse("/biz-demo/home", status_code=302)
-    resp.set_cookie(BIZ_COOKIE_NAME, sid, httponly=True, samesite="lax", path="/biz-demo")
+    resp.set_cookie(BIZ_COOKIE_NAME, sid, max_age=7200, httponly=True, samesite="lax", path="/biz-demo")
     return resp
 
 

@@ -17,7 +17,7 @@ REG = os.environ.get("DSH_NPM_REGISTRY",
                      "http://verdaccio:4873").rstrip("/")
 BUNDLES = Path("/opt/dsh-web/market-bundles")
 BOT_USER = (os.environ.get("MARKET_BOT_USER") or "market-bot").strip() or "market-bot"
-BOT_PW = os.environ.get("MARKET_BOT_PASSWORD", "market-bot-pw")
+BOT_PW = (os.environ.get("MARKET_BOT_PASSWORD") or "").strip()
 
 
 def http(method: str, path: str, body=None, token: str | None = None,
@@ -110,6 +110,9 @@ def force_unpublish(name: str, ver: str, only_version: bool,
 
 
 def main() -> int:
+    if not BOT_PW:
+        print("[market-publish] 未配置 MARKET_BOT_PASSWORD 环境变量，拒绝发布", file=sys.stderr)
+        return 1
     token = ensure_bot()
     host = REG.split("://", 1)[1]
     npmrc = Path("/tmp/market-npmrc")
