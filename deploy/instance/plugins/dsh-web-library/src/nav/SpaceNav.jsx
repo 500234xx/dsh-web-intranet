@@ -5,6 +5,7 @@ export function SpaceNav({
   spaces = [],
   navMode,
   onSelectMode,
+  isWritableTeamSpace = false,
   canCreateFolder,
   onNewDocx,
   onNewXlsx,
@@ -17,6 +18,7 @@ export function SpaceNav({
   const personalSpace = spaces.find((s) => s.kind === 'personal');
   const templateSpace = spaces.find((s) => s.kind === 'company_templates');
   const sharedSpaces = spaces.filter((s) => s.kind === 'dept' || s.kind === 'team');
+  const createButtonLabel = isWritableTeamSpace ? '+ 新建 / 上传至本库' : '+ 新建 / 上传（我的空间）';
 
   const createItems = [
     { key: 'docx', icon: 'fileText', label: '新建 Word 文档 (.docx)', onClick: onNewDocx },
@@ -24,7 +26,12 @@ export function SpaceNav({
     { key: 'pptx', icon: 'layers', label: '新建 PPT 演示 (.pptx)', onClick: onNewPptx },
     { key: 'md', icon: 'penLine', label: '新建在线云文档', onClick: onNewMarkdown },
     { divider: true },
-    { key: 'upload', icon: 'upload', label: '上传本地文件', onClick: onUploadClick },
+    {
+      key: 'upload',
+      icon: 'upload',
+      label: isWritableTeamSpace ? '上传本地文件至本库' : '上传本地文件（我的空间）',
+      onClick: onUploadClick,
+    },
     canCreateFolder
       ? { key: 'folder', icon: 'folder', label: '新建文件夹', onClick: onNewFolder }
       : null,
@@ -34,17 +41,16 @@ export function SpaceNav({
     <aside className="q-lib-nav" data-testid="library-space-nav">
       <DropdownMenu
         align="left"
-        label="新建或上传资料"
+        label={createButtonLabel}
         testId="library-create-menu"
         items={createItems}
         trigger={
           <Button
             variant="primary"
-            icon="plus"
-            style={{ width: '100%', justifyContent: 'center' }}
+            style={{ width: '100%', justifyContent: 'center', padding: '0 10px', fontSize: 13 }}
             data-testid="library-new-btn"
           >
-            新建 / 上传
+            {createButtonLabel}
           </Button>
         }
       />

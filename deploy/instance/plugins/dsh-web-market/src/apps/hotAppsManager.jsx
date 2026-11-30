@@ -18,6 +18,25 @@ const BUILTIN_PANEL_IDS = new Set([
   'dsh-web-sample',
 ]);
 
+const BUILTIN_WORKBENCH_PLUGIN_IDS = new Set([
+  '@deepseek-ai/dsh-experimental-session-titles-bundle',
+  '@deepseek-ai/dsh-experimental-session-search',
+  'dsh-genui',
+  'dsh-message-rewind',
+  '@showin2333/dsh-plugin-share-image',
+  'dsh-office-tools',
+  'gongwen-skill',
+  'dsh-excel-chat',
+  'dsh-drawai',
+  '@tt-a1i/archify-dsh',
+  'dsh-deepread',
+  'dsh-notify-me',
+  'dsh-agent-compare',
+  'meow-memory',
+  'dsh-context',
+  'dsh-mask',
+]);
+
 function matchesPkgOrPrefix(slotId, pkgId) {
   if (!slotId || !pkgId) return false;
   return slotId === pkgId || slotId.startsWith(`${pkgId}/`) || slotId.startsWith(`${pkgId}:`);
@@ -31,17 +50,41 @@ function isBuiltinPanelId(slotId) {
   return false;
 }
 
+function isWorkbenchPluginId(slotOrPkgId) {
+  if (!slotOrPkgId) return false;
+  for (const p of BUILTIN_WORKBENCH_PLUGIN_IDS) {
+    if (matchesPkgOrPrefix(slotOrPkgId, p)) return true;
+  }
+  const dynamicPlugins = Array.isArray(runtimeBus.workbenchPluginIds)
+    ? runtimeBus.workbenchPluginIds
+    : [];
+  for (const p of dynamicPlugins) {
+    if (matchesPkgOrPrefix(slotOrPkgId, p)) return true;
+  }
+  return false;
+}
+
+function isBusinessAppEntry(raw) {
+  if (!raw || typeof raw !== 'object' || !raw.item) return false;
+  const item = String(raw.item);
+  if (isWorkbenchPluginId(item) || raw.category === 'plugin') return false;
+  const spec = raw.spec && typeof raw.spec === 'object' ? raw.spec : {};
+  return raw.category === 'app' || spec.appKind === 'business-app';
+}
+
 function isAuthorizedStaticSlot(slotId, desiredMap) {
   if (!slotId || !desiredMap) return false;
   if (desiredMap.has(slotId)) return true;
   for (const pkgKey of desiredMap.keys()) {
     if (matchesPkgOrPrefix(slotId, pkgKey)) return true;
+    const shortKey = pkgKey.replace(/^@[^/]+\//, '').replace(/^dsh-web-/, '');
+    if (shortKey && matchesPkgOrPrefix(slotId, shortKey)) return true;
   }
   return false;
 }
 
 function normalizeAppRecord(raw) {
-  if (!raw || typeof raw !== 'object' || !raw.item) return null;
+  if (!isBusinessAppEntry(raw)) return null;
   const spec = raw.spec && typeof raw.spec === 'object' ? raw.spec : {};
   const managedService =
     raw.managedService ||
@@ -372,18 +415,28 @@ export function installHotAppsManager(ctx) {
     for (const rec of mountedDynamic.values()) {
       for (const pid of rec.panelIds) dynamicPanelIds.add(pid);
     }
+    const bootAppPkgs = new Set();
     const staticIds = new Set();
     const profileMap =
       runtimeBus.profilePluginVersions && typeof runtimeBus.profilePluginVersions === 'object'
         ? runtimeBus.profilePluginVersions
         : {};
     for (const pid of Object.keys(profileMap)) {
-      if (!pid || isBuiltinPanelId(pid) || dynamicPanelIds.has(pid)) continue;
+      if (!pid || isBuiltinPanelId(pid) || isWorkbenchPluginId(pid) || dynamicPanelIds.has(pid)) {
+        continue;
+      }
+      bootAppPkgs.add(pid);
       staticIds.add(pid);
     }
     if (desiredMap) {
       for (const [item, appMeta] of desiredMap.entries()) {
-        if (appMeta.staticBootVersion && !isBuiltinPanelId(item) && !dynamicPanelIds.has(item)) {
+        if (
+          appMeta.staticBootVersion &&
+          !isBuiltinPanelId(item) &&
+          !isWorkbenchPluginId(item) &&
+          !dynamicPanelIds.has(item)
+        ) {
+          bootAppPkgs.add(item);
           staticIds.add(item);
         }
         if (staticIds.has(item) && appMeta.title) {
@@ -391,10 +444,22 @@ export function installHotAppsManager(ctx) {
         }
       }
     }
-    for (const ent of readSlotPanelEntries(ctx)) {
-      const pid = ent && ent.options && ent.options.id ? String(ent.options.id) : '';
-      if (!pid || isBuiltinPanelId(pid) || dynamicPanelIds.has(pid)) continue;
-      staticIds.add(pid);
+    if (bootAppPkgs.size > 0) {
+      for (const ent of readSlotPanelEntries(ctx)) {
+        const opts = (ent && ent.options) || {};
+        const pid = opts.id ? String(opts.id) : '';
+        if (!pid || isBuiltinPanelId(pid) || isWorkbenchPluginId(pid) || dynamicPanelIds.has(pid)) {
+          continue;
+        }
+        const belongsToBootApp = [...bootAppPkgs].some((pkg) => {
+          if (matchesPkgOrPrefix(pid, pkg) || opts.locale === pkg) return true;
+          const shortKey = pkg.replace(/^@[^/]+\//, '').replace(/^dsh-web-/, '');
+          return Boolean(shortKey && matchesPkgOrPrefix(pid, shortKey));
+        });
+        if (belongsToBootApp) {
+          staticIds.add(pid);
+        }
+      }
     }
     return staticIds;
   };
@@ -474,10 +539,13 @@ export function installHotAppsManager(ctx) {
         if (data && data.profilePluginVersions && typeof data.profilePluginVersions === 'object') {
           runtimeBus.profilePluginVersions = data.profilePluginVersions;
         }
+        if (data && Array.isArray(data.plugins)) {
+          runtimeBus.workbenchPluginIds = data.plugins;
+        }
         const appsList = Array.isArray(data && data.apps)
-          ? data.apps
+          ? data.apps.filter(isBusinessAppEntry)
           : Array.isArray(data && data.items)
-            ? data.items.filter((x) => x && x.category === 'app')
+            ? data.items.filter(isBusinessAppEntry)
             : null;
         if (appsList !== null) {
           runtimeBus.apps = appsList;
@@ -494,9 +562,13 @@ export function installHotAppsManager(ctx) {
           ) {
             runtimeBus.profilePluginVersions = fbData.profilePluginVersions;
           }
+          if (fbData && Array.isArray(fbData.plugins)) {
+            runtimeBus.workbenchPluginIds = fbData.plugins;
+          }
           if (Array.isArray(fbData && fbData.apps)) {
-            runtimeBus.apps = fbData.apps;
-            await reconcileAuthorizedApps(fbData.apps);
+            const filteredFbApps = fbData.apps.filter(isBusinessAppEntry);
+            runtimeBus.apps = filteredFbApps;
+            await reconcileAuthorizedApps(filteredFbApps);
           }
         }
       }

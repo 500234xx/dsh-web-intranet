@@ -24,7 +24,12 @@ export function formatKindLabel(doc) {
   if (ext === '.md') return '在线云文档';
   if (ext === '.csv') return '数据表格';
   if (ext === '.pdf') return 'PDF 文档';
-  if (ext === '.png') return '图表图片';
+  if (ext === '.png' || ext === '.jpg' || ext === '.jpeg' || ext === '.webp' || ext === '.svg') {
+    return '图表图片';
+  }
+  if (ext === '.txt') return '纯文本文档';
+  if (ext === '.json') return 'JSON 数据';
+  if (ext === '.py') return 'Python 脚本';
   return '办公资料';
 }
 
@@ -57,7 +62,7 @@ export function normalizeRenamedTitle(rawInput, prevTitle, isFolder = false) {
 const LIBRARY_CSS = `
 .q-lib-shell {
   display: grid;
-  grid-template-columns: 232px minmax(0, 1fr);
+  grid-template-columns: 240px minmax(0, 1fr);
   height: 100%;
   background: var(--q-canvas);
   color: var(--q-text-1);
@@ -191,6 +196,12 @@ const LIBRARY_CSS = `
   background: var(--q-brand-subtle);
   color: var(--q-brand-text);
   font-weight: 600;
+}
+.q-lib-space-badge {
+  background: var(--q-brand-subtle);
+  color: var(--q-brand-text);
+  font-weight: 500;
+  flex-shrink: 0;
 }
 .q-lib-main {
   display: flex;

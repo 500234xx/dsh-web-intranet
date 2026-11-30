@@ -271,10 +271,19 @@ class MirrorStorage:
                 if isinstance(raw, dict):
                     raw.setdefault("pypi_files", {})
                     raw.setdefault("artifacts", {})
+                    if not isinstance(raw.get("deleted_seeds"), list):
+                        raw["deleted_seeds"] = []
+                    if not isinstance(raw.get("deleted_artifact_seeds"), list):
+                        raw["deleted_artifact_seeds"] = []
                     return raw
             except Exception:
                 pass
-        return {"pypi_files": {}, "artifacts": {}}
+        return {
+            "pypi_files": {},
+            "artifacts": {},
+            "deleted_seeds": [],
+            "deleted_artifact_seeds": [],
+        }
 
     def _save_meta_unlocked(self, meta: dict) -> None:
         fd, tmp = tempfile.mkstemp(dir=str(self.data_dir), prefix=".metadata-", suffix=".json")
@@ -290,22 +299,30 @@ class MirrorStorage:
             raise
 
     def ensure_seeded(self) -> None:
-        """首次启动将镜像内置种子轮子与示例离线工具拷入持久卷，并与磁盘实际文件对齐索引。"""
+        """启动期按文件名差量同步镜像内置种子轮子与离线工具至持久卷（跳过 deleted_seeds），并与磁盘文件对齐索引。"""
         with self._lock:
             meta = self._load_meta_unlocked()
             changed = False
 
+            deleted_seeds = {
+                str(fn).strip()
+                for fn in (meta.get("deleted_seeds") or [])
+                if str(fn or "").strip()
+            }
             pypi_marker = self.packages_dir / ".seeded_v1"
+            if self.seed_pypi_dir.is_dir():
+                for src in sorted(self.seed_pypi_dir.iterdir()):
+                    if not src.is_file() or src.name.startswith("."):
+                        continue
+                    if not (src.name.endswith(".whl") or src.name.endswith(".tar.gz")):
+                        continue
+                    if src.name in deleted_seeds:
+                        continue
+                    dst = self.packages_dir / src.name
+                    if not dst.exists():
+                        shutil.copy2(src, dst)
+                        changed = True
             if not pypi_marker.exists():
-                if self.seed_pypi_dir.is_dir():
-                    for src in sorted(self.seed_pypi_dir.iterdir()):
-                        if not src.is_file() or src.name.startswith("."):
-                            continue
-                        if not (src.name.endswith(".whl") or src.name.endswith(".tar.gz")):
-                            continue
-                        dst = self.packages_dir / src.name
-                        if not dst.exists():
-                            shutil.copy2(src, dst)
                 pypi_marker.write_text(_now_iso() + "\n", encoding="utf-8")
 
             # 对齐 /data/packages 磁盘文件与 metadata.json
@@ -341,19 +358,27 @@ class MirrorStorage:
                     changed = True
             meta["pypi_files"] = pypi_files
 
+            deleted_art_seeds = {
+                str(k).strip()
+                for k in (meta.get("deleted_artifact_seeds") or [])
+                if str(k or "").strip()
+            }
             art_marker = self.artifacts_dir / ".seeded_v1"
-            if not art_marker.exists():
-                if self.seed_artifacts_dir.is_dir():
-                    for cat in ARTIFACT_CATEGORY_MAP:
-                        cat_src = self.seed_artifacts_dir / cat
-                        if not cat_src.is_dir():
+            if self.seed_artifacts_dir.is_dir():
+                for cat in ARTIFACT_CATEGORY_MAP:
+                    cat_src = self.seed_artifacts_dir / cat
+                    if not cat_src.is_dir():
+                        continue
+                    for src in sorted(cat_src.iterdir()):
+                        if not src.is_file() or src.name.startswith("."):
                             continue
-                        for src in sorted(cat_src.iterdir()):
-                            if not src.is_file() or src.name.startswith("."):
-                                continue
-                            dst = self.artifacts_dir / cat / src.name
-                            if not dst.exists():
-                                shutil.copy2(src, dst)
+                        if f"{cat}/{src.name}" in deleted_art_seeds:
+                            continue
+                        dst = self.artifacts_dir / cat / src.name
+                        if not dst.exists():
+                            shutil.copy2(src, dst)
+                            changed = True
+            if not art_marker.exists():
                 art_marker.write_text(_now_iso() + "\n", encoding="utf-8")
 
             artifacts_meta: dict[str, dict] = meta.get("artifacts") or {}
@@ -437,6 +462,8 @@ class MirrorStorage:
                 "uploaded_at": _now_iso(),
             }
             pypi_files[clean_fn] = entry
+            if isinstance(meta.get("deleted_seeds"), list) and clean_fn in meta["deleted_seeds"]:
+                meta["deleted_seeds"] = [x for x in meta["deleted_seeds"] if x != clean_fn]
             self._save_meta_unlocked(meta)
             return entry
 
@@ -454,6 +481,14 @@ class MirrorStorage:
                 dest.unlink()
             if not existed_meta and not existed_file:
                 return None
+            is_seed = (self.seed_pypi_dir / clean_fn).is_file() or (
+                (existed_meta or {}).get("uploaded_by") == "system-seed"
+            )
+            if is_seed:
+                del_seeds = [str(x) for x in (meta.get("deleted_seeds") or []) if str(x or "").strip()]
+                if clean_fn not in del_seeds:
+                    del_seeds.append(clean_fn)
+                meta["deleted_seeds"] = del_seeds
             self._save_meta_unlocked(meta)
             return existed_meta or {"filename": clean_fn}
 
@@ -587,6 +622,8 @@ class MirrorStorage:
                     "uploaded_at": _now_iso(),
                 }
                 artifacts[key] = entry
+                if isinstance(meta.get("deleted_artifact_seeds"), list) and key in meta["deleted_artifact_seeds"]:
+                    meta["deleted_artifact_seeds"] = [x for x in meta["deleted_artifact_seeds"] if x != key]
                 self._save_meta_unlocked(meta)
                 return {**entry, "category_label": ARTIFACT_CATEGORY_MAP[cat]}
         except Exception:
@@ -649,6 +686,14 @@ class MirrorStorage:
                 dest.unlink()
             if not existed_meta and not existed_file:
                 return None
+            is_art_seed = (self.seed_artifacts_dir / cat / clean_fn).is_file() or (
+                (existed_meta or {}).get("uploaded_by") == "system-seed"
+            )
+            if is_art_seed:
+                del_arts = [str(x) for x in (meta.get("deleted_artifact_seeds") or []) if str(x or "").strip()]
+                if key not in del_arts:
+                    del_arts.append(key)
+                meta["deleted_artifact_seeds"] = del_arts
             self._save_meta_unlocked(meta)
             return existed_meta or {"category": cat, "filename": clean_fn}
 

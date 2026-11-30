@@ -141,9 +141,14 @@ def enrich(pkg_dir: Path) -> None:
             detail["preview"] = v
             break
     detail = {k: v for k, v in detail.items() if v}
-    if not detail:
-        return
-    meta.setdefault("dsh", {})["market"] = detail
+    dsh_meta = meta.get("dsh")
+    if not isinstance(dsh_meta, dict):
+        dsh_meta = {}
+        meta["dsh"] = dsh_meta
+    if not dsh_meta.get("kind"):
+        dsh_meta["kind"] = "plugin"
+    if detail:
+        dsh_meta["market"] = detail
     (pkg_dir / "package.json").write_text(
         json.dumps(meta, ensure_ascii=False, indent=2) + "\n")
     print(f"[market-bundles] 富化展示元数据 {name}")

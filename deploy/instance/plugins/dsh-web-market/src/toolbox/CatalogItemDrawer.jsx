@@ -4,8 +4,9 @@ import { resolveEmployeeChar } from '../defaults.js';
 
 function categoryLabel(cat) {
   if (cat === 'preset') return '数字员工';
-  if (cat === 'skill') return '办公技能';
+  if (cat === 'skill') return '技能';
   if (cat === 'mcp') return '扩展工具连接器';
+  if (cat === 'plugin') return '工作台插件';
   return '能力';
 }
 
@@ -16,7 +17,17 @@ function friendlyToolName(id) {
   return String(id || '');
 }
 
-export function CatalogItemDrawer({ item, toggling = false, onClose, onToggle, onStartChat, onClonePreset }) {
+export function CatalogItemDrawer({
+  item,
+  toggling = false,
+  pluginPendingRestart = false,
+  restartingInstance = false,
+  onRestartInstance,
+  onClose,
+  onToggle,
+  onStartChat,
+  onClonePreset,
+}) {
   if (!item) return null;
   const spec = item.spec || {};
   const p = spec.preset && typeof spec.preset === 'object' ? { ...spec, ...spec.preset } : spec;
@@ -39,6 +50,17 @@ export function CatalogItemDrawer({ item, toggling = false, onClose, onToggle, o
       testId="catalog-item-drawer"
       footer={
         <>
+          {item.category === 'plugin' && pluginPendingRestart && onRestartInstance ? (
+            <Button
+              variant="primary"
+              icon="refresh"
+              busy={restartingInstance}
+              data-testid="drawer-plugin-restart-btn"
+              onClick={onRestartInstance}
+            >
+              {restartingInstance ? '正在重启…' : '立即重启工作台生效'}
+            </Button>
+          ) : null}
           {item.category === 'preset' && item.enabled && onStartChat ? (
             <Button
               variant="primary"
@@ -113,6 +135,14 @@ export function CatalogItemDrawer({ item, toggling = false, onClose, onToggle, o
 
         <div className="q-prose">
           <p>{item.description || p.welcomePrompt || '暂无详细说明。'}</p>
+          {item.category === 'plugin' ? (
+            <div style={{ marginTop: 12 }} className="q-subtle">
+              <div>{`离线软件包标识：${item.item}`}</div>
+              <div style={{ marginTop: 4 }}>
+                切换工作台插件开关后，点击顶部「立即重启工作台生效」即可完成个人工作台底层加载或卸载；涉及文档与流程图生成的插件统一与「资料库 → 我的空间」（OnlyOffice）协同衔接。
+              </div>
+            </div>
+          ) : null}
           {item.category === 'skill' && typeof spec.skill_md === 'string' && spec.skill_md.trim() ? (
             <div style={{ marginTop: 14 }}>
               <div className="q-section-title" style={{ marginBottom: 8 }}>

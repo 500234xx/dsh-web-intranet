@@ -24,6 +24,9 @@ ACTIONS = {
     "npm_delete",
     "artifact_upload",
     "artifact_delete",
+    "mirror_meta_update",
+    "mirror_request_submit",
+    "mirror_request_handle",
     "catalog_acl_update",
     "workshop_save",
     "workshop_delete",
@@ -1659,4 +1662,356 @@ class ServiceStore:
                 "DELETE FROM platform_services WHERE name=:n"
             ), {"n": name}).rowcount
         return bool(n)
+
+
+def _normalize_pep503_key(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", str(name or "").strip()).lower().strip("-")
+
+
+class MirrorGovernanceStore:
+    """内网软件源包分类元数据覆盖表（mirror_package_meta）与员工缺包需求申请表（mirror_requests）。
+    同时兼容 PostgreSQL（SERIAL / TIMESTAMPTZ / BOOLEAN）与单测内存 SQLite。
+    """
+
+    VALID_ECOSYSTEMS = ("pypi", "npm", "artifacts")
+    META_ECOSYSTEMS = ("pypi", "npm")
+    REQUEST_STATUSES = ("pending", "fulfilled", "rejected")
+
+    def __init__(self, engine):
+        self.engine = engine
+        self._ensured = False
+
+    def _is_sqlite(self) -> bool:
+        return getattr(self.engine.dialect, "name", "") == "sqlite"
+
+    def _now_param(self):
+        now = datetime.now(timezone.utc)
+        return now.isoformat() if self._is_sqlite() else now
+
+    @staticmethod
+    def _fmt_ts(val) -> str:
+        if val is None or val == "":
+            return ""
+        if isinstance(val, datetime):
+            dt = val if val.tzinfo is not None else val.replace(tzinfo=timezone.utc)
+            return dt.astimezone(timezone.utc).isoformat()
+        return str(val)
+
+    @staticmethod
+    def normalize_pkg_key(ecosystem: str, pkg_key: str) -> str:
+        eco = str(ecosystem or "").strip().lower()
+        raw = str(pkg_key or "").strip()
+        if eco == "pypi":
+            return _normalize_pep503_key(raw)
+        return raw.lower()
+
+    def ensure(self) -> None:
+        if self._ensured:
+            return
+        is_sqlite = self._is_sqlite()
+        id_pk = "INTEGER PRIMARY KEY AUTOINCREMENT" if is_sqlite else "SERIAL PRIMARY KEY"
+        ts_type = "TEXT" if is_sqlite else "TIMESTAMPTZ"
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE IF NOT EXISTS mirror_package_meta ("
+                    " ecosystem TEXT NOT NULL,"
+                    " pkg_key TEXT NOT NULL,"
+                    " category TEXT NOT NULL DEFAULT 'deps',"
+                    " summary_zh TEXT NOT NULL DEFAULT '',"
+                    " featured BOOLEAN NOT NULL DEFAULT FALSE,"
+                    " updated_by TEXT NOT NULL DEFAULT '',"
+                    f" updated_at {ts_type},"
+                    " PRIMARY KEY (ecosystem, pkg_key))"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE IF NOT EXISTS mirror_requests ("
+                    f" id {id_pk},"
+                    " ecosystem TEXT NOT NULL,"
+                    " pkg_name TEXT NOT NULL,"
+                    " version_hint TEXT NOT NULL DEFAULT '',"
+                    " reason TEXT NOT NULL DEFAULT '',"
+                    " status TEXT NOT NULL DEFAULT 'pending',"
+                    " requester TEXT NOT NULL,"
+                    " requester_name TEXT NOT NULL DEFAULT '',"
+                    " admin_note TEXT NOT NULL DEFAULT '',"
+                    " handled_by TEXT NOT NULL DEFAULT '',"
+                    f" created_at {ts_type},"
+                    f" updated_at {ts_type})"
+                )
+            )
+        self._ensured = True
+
+    def list_package_meta(self, ecosystem: str = "") -> dict[str, dict]:
+        """按 ecosystem 返回 {pkg_key: meta_dict}；若未传 ecosystem 则返回 {'eco:pkg_key': meta_dict}。"""
+        self.ensure()
+        eco = str(ecosystem or "").strip().lower()
+        sql = (
+            "SELECT ecosystem, pkg_key, category, summary_zh, featured, updated_by, updated_at"
+            " FROM mirror_package_meta"
+        )
+        params: dict = {}
+        if eco:
+            sql += " WHERE ecosystem = :eco"
+            params["eco"] = eco
+        out: dict[str, dict] = {}
+        with self.engine.connect() as conn:
+            for r in conn.execute(text(sql), params):
+                item = {
+                    "ecosystem": r.ecosystem,
+                    "pkg_key": r.pkg_key,
+                    "category": r.category or "deps",
+                    "summary_zh": r.summary_zh or "",
+                    "featured": bool(r.featured),
+                    "updated_by": r.updated_by or "",
+                    "updated_at": self._fmt_ts(r.updated_at),
+                }
+                k = r.pkg_key if eco else f"{r.ecosystem}:{r.pkg_key}"
+                out[k] = item
+        return out
+
+    def upsert_package_meta(
+        self,
+        actor: str,
+        *,
+        ecosystem: str,
+        pkg_key: str,
+        category: str,
+        summary_zh: str = "",
+        featured: bool = True,
+    ) -> dict:
+        self.ensure()
+        eco = str(ecosystem or "").strip().lower()
+        if eco not in self.META_ECOSYSTEMS:
+            raise ValueError(f"不支持的软件源生态类型: {ecosystem!r}")
+        norm_key = self.normalize_pkg_key(eco, pkg_key)
+        if not norm_key or len(norm_key) > 200:
+            raise ValueError("包名称标识不能为空或超长")
+        clean_cat = str(category or "deps").strip().lower()[:40] or "deps"
+        clean_summary = str(summary_zh or "").strip()[:300]
+        feat_bool = bool(featured)
+        by = str(actor or "admin").strip()[:120]
+        now_val = self._now_param()
+
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO mirror_package_meta"
+                    " (ecosystem, pkg_key, category, summary_zh, featured, updated_by, updated_at)"
+                    " VALUES (:eco, :key, :cat, :sum, :feat, :by, :at)"
+                    " ON CONFLICT (ecosystem, pkg_key) DO UPDATE SET"
+                    " category = EXCLUDED.category,"
+                    " summary_zh = EXCLUDED.summary_zh,"
+                    " featured = EXCLUDED.featured,"
+                    " updated_by = EXCLUDED.updated_by,"
+                    " updated_at = EXCLUDED.updated_at"
+                ),
+                {
+                    "eco": eco,
+                    "key": norm_key,
+                    "cat": clean_cat,
+                    "sum": clean_summary,
+                    "feat": feat_bool,
+                    "by": by,
+                    "at": now_val,
+                },
+            )
+        return {
+            "ecosystem": eco,
+            "pkg_key": norm_key,
+            "category": clean_cat,
+            "summary_zh": clean_summary,
+            "featured": feat_bool,
+            "updated_by": by,
+            "updated_at": self._fmt_ts(now_val),
+        }
+
+    def _row_to_request(self, r) -> dict:
+        return {
+            "id": int(r.id),
+            "ecosystem": r.ecosystem or "pypi",
+            "pkg_name": r.pkg_name or "",
+            "version_hint": r.version_hint or "",
+            "reason": r.reason or "",
+            "status": r.status or "pending",
+            "requester": r.requester or "",
+            "requester_name": r.requester_name or r.requester or "",
+            "admin_note": r.admin_note or "",
+            "handled_by": r.handled_by or "",
+            "created_at": self._fmt_ts(r.created_at),
+            "updated_at": self._fmt_ts(r.updated_at),
+        }
+
+    def get_request(self, req_id: int) -> dict | None:
+        self.ensure()
+        with self.engine.connect() as conn:
+            r = conn.execute(
+                text(
+                    "SELECT id, ecosystem, pkg_name, version_hint, reason, status,"
+                    " requester, requester_name, admin_note, handled_by, created_at, updated_at"
+                    " FROM mirror_requests WHERE id = :id"
+                ),
+                {"id": int(req_id)},
+            ).first()
+        return self._row_to_request(r) if r else None
+
+    def count_pending_by_requester(self, requester: str) -> int:
+        self.ensure()
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                text(
+                    "SELECT COUNT(*) AS cnt FROM mirror_requests"
+                    " WHERE requester = :u AND status = 'pending'"
+                ),
+                {"u": str(requester or "").strip()},
+            ).first()
+        return int((row.cnt if row else 0) or 0)
+
+    def has_duplicate_pending(self, requester: str, ecosystem: str, pkg_name: str) -> bool:
+        self.ensure()
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                text(
+                    "SELECT 1 FROM mirror_requests"
+                    " WHERE requester = :u AND ecosystem = :eco"
+                    " AND LOWER(pkg_name) = :pkg AND status = 'pending' LIMIT 1"
+                ),
+                {
+                    "u": str(requester or "").strip(),
+                    "eco": str(ecosystem or "").strip().lower(),
+                    "pkg": str(pkg_name or "").strip().lower(),
+                },
+            ).first()
+        return row is not None
+
+    def create_request(
+        self,
+        *,
+        ecosystem: str,
+        pkg_name: str,
+        version_hint: str = "",
+        reason: str = "",
+        requester: str,
+        requester_name: str = "",
+    ) -> dict:
+        self.ensure()
+        eco = str(ecosystem or "").strip().lower()
+        if eco == "pip":
+            eco = "pypi"
+        if eco not in self.VALID_ECOSYSTEMS:
+            raise ValueError("所属软件生态仅支持 pypi、npm 或 artifacts")
+        clean_pkg = str(pkg_name or "").strip()
+        if not clean_pkg or len(clean_pkg) > 120:
+            raise ValueError("包名称不能为空且长度不能超过 120 个字符")
+        clean_ver = str(version_hint or "").strip()[:64]
+        clean_reason = str(reason or "").strip()
+        if not clean_reason or len(clean_reason) > 500:
+            raise ValueError("业务场景与用途说明不能为空且长度不能超过 500 个字符")
+        req_user = str(requester or "").strip()[:120]
+        if not req_user:
+            raise ValueError("申请人身份无效")
+        req_name = str(requester_name or "").strip()[:120]
+        if not req_name:
+            snap = directory_snapshot(self.engine)
+            for u in snap.get("users") or []:
+                if u.get("username") == req_user and u.get("real_name"):
+                    req_name = str(u["real_name"])[:120]
+                    break
+        now_val = self._now_param()
+
+        with self.engine.begin() as conn:
+            row = conn.execute(
+                text(
+                    "INSERT INTO mirror_requests"
+                    " (ecosystem, pkg_name, version_hint, reason, status,"
+                    "  requester, requester_name, admin_note, handled_by, created_at, updated_at)"
+                    " VALUES (:eco, :pkg, :ver, :rsn, 'pending',"
+                    "  :req, :rname, '', '', :cat, :uat)"
+                    " RETURNING id"
+                ),
+                {
+                    "eco": eco,
+                    "pkg": clean_pkg,
+                    "ver": clean_ver,
+                    "rsn": clean_reason,
+                    "req": req_user,
+                    "rname": req_name or req_user,
+                    "cat": now_val,
+                    "uat": now_val,
+                },
+            ).first()
+            new_id = int(row.id)
+        return self.get_request(new_id)  # type: ignore[return-value]
+
+    def list_requests(self, *, requester: str = "", limit: int = 300) -> tuple[list[dict], int]:
+        self.ensure()
+        lim = max(1, min(int(limit), 1000))
+        clauses = []
+        params: dict = {"n": lim}
+        if requester:
+            clauses.append("requester = :req")
+            params["req"] = str(requester).strip()
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT id, ecosystem, pkg_name, version_hint, reason, status,"
+                    " requester, requester_name, admin_note, handled_by, created_at, updated_at"
+                    f" FROM mirror_requests{where}"
+                    " ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END ASC, id DESC"
+                    " LIMIT :n"
+                ),
+                params,
+            ).all()
+            cnt_row = conn.execute(
+                text(
+                    "SELECT COUNT(*) AS cnt FROM mirror_requests"
+                    + (
+                        " WHERE requester = :req AND status = 'pending'"
+                        if requester
+                        else " WHERE status = 'pending'"
+                    )
+                ),
+                {"req": str(requester).strip()} if requester else {},
+            ).first()
+        items = [self._row_to_request(r) for r in rows]
+        pending_cnt = int((cnt_row.cnt if cnt_row else 0) or 0)
+        return items, pending_cnt
+
+    def resolve_request(
+        self,
+        req_id: int,
+        *,
+        actor: str,
+        status: str,
+        admin_note: str = "",
+    ) -> dict | None:
+        self.ensure()
+        clean_status = str(status or "").strip().lower()
+        if clean_status not in ("fulfilled", "rejected"):
+            raise ValueError("处理状态仅支持 fulfilled（已上线）或 rejected（驳回）")
+        clean_note = str(admin_note or "").strip()[:500]
+        by = str(actor or "admin").strip()[:120]
+        now_val = self._now_param()
+        with self.engine.begin() as conn:
+            res = conn.execute(
+                text(
+                    "UPDATE mirror_requests SET"
+                    " status = :st, admin_note = :note, handled_by = :by, updated_at = :at"
+                    " WHERE id = :id"
+                ),
+                {
+                    "st": clean_status,
+                    "note": clean_note,
+                    "by": by,
+                    "at": now_val,
+                    "id": int(req_id),
+                },
+            )
+            if not res.rowcount:
+                return None
+        return self.get_request(int(req_id))
+
 

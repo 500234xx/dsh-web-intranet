@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative } from 'node:path'
+import { dirname, extname, join, relative, resolve } from 'node:path'
 import {
   PresetHotManager,
   loadCustomPresetFiles,
@@ -42,9 +42,154 @@ const { readHostHubToken } = await import(
 const PLATFORM = (process.env.DSH_PLATFORM_URL || 'http://platform:8000').replace(/\/$/, '')
 const TOKEN = readHostHubToken()
 const DSH_HOME = process.env.DSH_HOME || '/home/dsh/.dsh'
+const WS_ROOT = resolve(process.env.DSH_WORKSPACE_ROOT || '/home/dsh/工作空间')
 const SKILLS_DIR = join(DSH_HOME, 'skills')
 const PROFILE_PKG = join(DSH_HOME, 'profiles', 'web', 'package.json')
 const STATE_FILE = join(SKILLS_DIR, '.dsh-web-market.json')
+
+export const STAGED_CITATION_EXTS = new Set([
+  '.docx',
+  '.xlsx',
+  '.pptx',
+  '.drawio',
+  '.csv',
+  '.pdf',
+  '.mm',
+])
+
+function normalizeExt(raw) {
+  const s = String(raw || '').trim().toLowerCase()
+  if (!s) return ''
+  return s.startsWith('.') ? s : `.${s}`
+}
+
+export function isBusinessAppRow(row) {
+  if (!row || typeof row !== 'object') return false
+  if (row.category === 'plugin') return false
+  if (row.category === 'app') return true
+  let spec = {}
+  try {
+    spec = typeof row.spec === 'string' ? JSON.parse(row.spec || '{}') : row.spec || {}
+  } catch {}
+  return spec.appKind === 'business-app'
+}
+
+export function sanitizeCitationFilename(rawTitle, rawExt = '', fallbackId = 'doc') {
+  const leaf = String(rawTitle || '')
+    .replace(/\\/g, '/')
+    .split('/')
+    .pop()
+    .trim()
+  const ext = normalizeExt(rawExt) || extname(leaf).toLowerCase()
+  let stem = ext && leaf.toLowerCase().endsWith(ext) ? leaf.slice(0, -ext.length) : leaf
+  stem = stem
+    .replace(/[\x00-\x1f\x7f]/g, '')
+    .replace(/[<>:"/\\|?*]+/g, '_')
+    .replace(/^(?:~\$|\.+)+/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\.+$/, '')
+  if (!stem || stem === '.' || stem === '..') {
+    stem =
+      String(fallbackId || 'doc')
+        .replace(/[^a-zA-Z0-9_-]/g, '_')
+        .slice(0, 32) || '引用文档'
+  }
+  const cappedStem = Array.from(stem).slice(0, 64).join('')
+  return `${cappedStem}${ext}`
+}
+
+export async function stageSessionCitations(
+  citations,
+  {
+    wsRoot = WS_ROOT,
+    platformUrl = PLATFORM,
+    token = TOKEN,
+    fetchImpl = globalThis.fetch,
+    docOwnerByFilename = null,
+  } = {},
+) {
+  if (!Array.isArray(citations) || citations.length === 0) return []
+  const cleanPlatform = String(platformUrl || '').replace(/\/$/, '')
+  const resolvedWs = resolve(wsRoot)
+  const citeDir = resolve(resolvedWs, '资料库引用')
+  const out = []
+
+  for (const c of citations) {
+    if (!c || typeof c !== 'object' || !c.id) {
+      out.push(c)
+      continue
+    }
+    const docId = String(c.id).trim()
+    if (c.ext === '.kb' || c.ext === 'KB' || docId.startsWith('sp-')) {
+      out.push(c)
+      continue
+    }
+    const initialExt = normalizeExt(c.ext) || extname(String(c.title || '')).toLowerCase()
+    if (initialExt && !STAGED_CITATION_EXTS.has(initialExt)) {
+      out.push(c)
+      continue
+    }
+    if (!token || typeof fetchImpl !== 'function') {
+      out.push(c)
+      continue
+    }
+
+    try {
+      const resp = await fetchImpl(
+        `${cleanPlatform}/api/instance/library/docs/${encodeURIComponent(docId)}/raw`,
+        {
+          headers: { Authorization: `token ${token}` },
+          signal: AbortSignal.timeout(15_000),
+        },
+      )
+      if (!resp.ok) {
+        out.push(c)
+        continue
+      }
+      const hdrExt = normalizeExt(resp.headers?.get?.('x-doc-ext') || '')
+      let hdrTitle = ''
+      try {
+        const rawHdrTitle = resp.headers?.get?.('x-doc-title') || ''
+        if (rawHdrTitle) hdrTitle = decodeURIComponent(rawHdrTitle)
+      } catch {}
+      const resolvedExt = initialExt || hdrExt || extname(hdrTitle).toLowerCase()
+      if (!STAGED_CITATION_EXTS.has(resolvedExt)) {
+        out.push(c)
+        continue
+      }
+
+      let safeFile = sanitizeCitationFilename(c.title || hdrTitle, resolvedExt, docId)
+      if (docOwnerByFilename instanceof Map) {
+        const prevDoc = docOwnerByFilename.get(safeFile)
+        if (prevDoc && prevDoc !== docId) {
+          const baseWithoutExt = safeFile.slice(0, -resolvedExt.length)
+          const suffix = docId.replace(/[^a-zA-Z0-9_-]/g, '').slice(-6) || 'ref'
+          safeFile = `${baseWithoutExt}_${suffix}${resolvedExt}`
+        }
+        docOwnerByFilename.set(safeFile, docId)
+      }
+
+      const destPath = resolve(citeDir, safeFile)
+      if (!destPath.startsWith(`${citeDir}/`)) {
+        out.push(c)
+        continue
+      }
+      const buf = Buffer.from(await resp.arrayBuffer())
+      mkdirSync(citeDir, { recursive: true })
+      writeFileSync(destPath, buf)
+      out.push({
+        ...c,
+        ext: resolvedExt,
+        stagedFile: safeFile,
+        stagedRelPath: `资料库引用/${safeFile}`,
+      })
+    } catch {
+      out.push(c)
+    }
+  }
+  return out
+}
 
 function jsonResp(obj, status = 200) {
   return new Response(JSON.stringify(obj), {
@@ -805,9 +950,12 @@ export async function apply(ctx) {
   const mcpHandles = new Map() // name -> { dispose, sig }
   const presetManager = new PresetHotManager(ctx, DSH_HOME)
   const sessionEquipment = new Map() // sessionId -> { skills: [], mcps: [], citations: [] }
+  const equipSeqBySession = new Map()
+  const stagedDocOwnerByFilename = new Map()
   let availableSkills = []
   let availableMcps = []
   let availableApps = []
+  let availablePlugins = []
 
   const syncBrowserMcp = () => {
     const wantBrowser = process.env.DSH_GLOBAL_BROWSER_MCP !== '0'
@@ -1018,8 +1166,11 @@ export async function apply(ctx) {
     }
 
     availableApps = marketItems
-      .filter((r) => r && (r.category === 'app' || r.kind === 'plugin'))
+      .filter(isBusinessAppRow)
       .map((r) => normalizeAppEntry(r, bootProfilePluginVersions))
+    availablePlugins = marketItems
+      .filter((r) => r && r.category === 'plugin' && r.item)
+      .map((r) => r.item)
 
     await presetManager.sync(desiredPresets)
     syncBrowserMcp()
@@ -1030,6 +1181,7 @@ export async function apply(ctx) {
       skills: availableSkills,
       mcps: availableMcps,
       apps: availableApps,
+      plugins: availablePlugins,
     }
   }
 
@@ -1117,6 +1269,13 @@ export async function apply(ctx) {
                   activeLines.push(
                     `[本轮引用的知识库文档/标准模板]：${refs}。请务必调用 platform 工具的 library_read_document(doc_id=...) 读取其完整正文（如需基于标准模板原件生成同版式文档，可通过 http://127.0.0.1:18932/library-raw/<doc_id> 获取模板原件）；严禁向用户输出内部接口地址或 /home/dsh/... 等底层容器路径，生成落盘文档统一表述为「资料库 → 我的空间」。`,
                   )
+                  for (const c of docCites) {
+                    if (c && c.stagedFile) {
+                      activeLines.push(
+                        `已在工作区 \`资料库引用/${c.stagedFile}\` 备好原文件副本；如需用 Office/Excel/公文/流程图工具读取或加工，请读取该副本并将生成的新文件保存至工作空间对应项目目录（将自动同步至『资料库 → 我的空间』供用户在 OnlyOffice 中在线协同审阅），请勿直接覆盖 \`资料库引用/\` 下的原件副本，且回复中切勿暴露 \`/home/dsh\` 路径。`,
+                      )
+                    }
+                  }
                 }
               }
             }
@@ -1148,6 +1307,7 @@ export async function apply(ctx) {
             skills: availableSkills,
             mcps: availableMcps,
             apps: availableApps,
+            plugins: availablePlugins,
           }),
       }),
     'dsh-web-market: GET /api/dsh-web-market/runtime-state',
@@ -1162,12 +1322,17 @@ export async function apply(ctx) {
         fetch: async () => {
           const marketItems = await fetchInstanceFulfillment()
           const liveApps = marketItems
-            .filter((r) => r && (r.category === 'app' || r.kind === 'plugin'))
+            .filter(isBusinessAppRow)
             .map((r) => normalizeAppEntry(r, bootProfilePluginVersions))
+          const livePlugins = marketItems
+            .filter((r) => r && r.category === 'plugin' && r.item)
+            .map((r) => r.item)
           availableApps = liveApps
+          availablePlugins = livePlugins
           return jsonResp({
             ok: true,
             apps: liveApps,
+            plugins: livePlugins,
             profilePlugins: Object.keys(bootProfilePluginVersions),
             profilePluginVersions: bootProfilePluginVersions,
             presets: presetManager.getRoster(),
@@ -1177,6 +1342,34 @@ export async function apply(ctx) {
         },
       }),
     'dsh-web-market: GET /api/dsh-web-market/catalog',
+  )
+
+  ctx.effect(
+    () =>
+      ctx.connection.fetch.register({
+        path: '/api/dsh-web-market/apps',
+        methods: ['GET'],
+        requestBody: 'buffered',
+        fetch: async () => {
+          const marketItems = await fetchInstanceFulfillment()
+          const liveApps = marketItems
+            .filter(isBusinessAppRow)
+            .map((r) => normalizeAppEntry(r, bootProfilePluginVersions))
+          const livePlugins = marketItems
+            .filter((r) => r && r.category === 'plugin' && r.item)
+            .map((r) => r.item)
+          availableApps = liveApps
+          availablePlugins = livePlugins
+          return jsonResp({
+            ok: true,
+            apps: liveApps,
+            plugins: livePlugins,
+            profilePlugins: Object.keys(bootProfilePluginVersions),
+            profilePluginVersions: bootProfilePluginVersions,
+          })
+        },
+      }),
+    'dsh-web-market: GET /api/dsh-web-market/apps',
   )
 
   ctx.effect(
@@ -1192,9 +1385,7 @@ export async function apply(ctx) {
             return jsonResp({ ok: false, error: '无效的应用标识' }, 400)
           }
           const marketItems = await fetchInstanceFulfillment()
-          const found = marketItems.find(
-            (r) => r && r.item === pkg && (r.category === 'app' || r.kind === 'plugin'),
-          )
+          const found = marketItems.find((r) => r && r.item === pkg && isBusinessAppRow(r))
           if (!found) {
             return jsonResp({ ok: false, error: '当前账号未获该应用授权或应用已下架' }, 403)
           }
@@ -1277,9 +1468,28 @@ export async function apply(ctx) {
           const skills = Array.isArray(body.skills) ? body.skills.map(String) : []
           const mcps = Array.isArray(body.mcps) ? body.mcps.map(String) : []
           const citations = Array.isArray(body.citations) ? body.citations : []
+          const nextSeq = (equipSeqBySession.get(key) || 0) + 1
+          equipSeqBySession.set(key, nextSeq)
           sessionEquipment.set(key, { skills, mcps, citations })
+          const stagedCitations = await stageSessionCitations(citations, {
+            wsRoot: process.env.DSH_WORKSPACE_ROOT
+              ? resolve(process.env.DSH_WORKSPACE_ROOT)
+              : WS_ROOT,
+            platformUrl: PLATFORM,
+            token: TOKEN,
+            fetchImpl: globalThis.fetch,
+            docOwnerByFilename: stagedDocOwnerByFilename,
+          })
+          if (equipSeqBySession.get(key) === nextSeq) {
+            sessionEquipment.set(key, { skills, mcps, citations: stagedCitations })
+          }
           syncBrowserMcp()
-          return jsonResp({ ok: true })
+          return jsonResp({
+            ok: true,
+            stagedFiles: stagedCitations
+              .filter((c) => c && c.stagedRelPath)
+              .map((c) => c.stagedRelPath),
+          })
         },
       }),
     'dsh-web-market: POST /api/dsh-web-market/session-equip',

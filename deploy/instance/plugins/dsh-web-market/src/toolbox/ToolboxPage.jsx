@@ -4,6 +4,7 @@ import {
   Button,
   DropdownMenu,
   EmptyState,
+  InlineNotice,
   QinghengRoot,
   SearchInput,
   Segmented,
@@ -22,18 +23,24 @@ import { CatalogGrid } from './CatalogGrid.jsx';
 import { CatalogItemDrawer } from './CatalogItemDrawer.jsx';
 import { IntranetMirrorsPanel } from './IntranetMirrorsPanel.jsx';
 
+function expectedUrlUser() {
+  if (typeof location === 'undefined') return '';
+  const m = location.pathname.match(/^\/user\/([^/]+)(?:\/|$)/);
+  return m ? decodeURIComponent(m[1]) : '';
+}
+
 function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
   const confirm = useConfirm();
   const toast = useToast();
 
   const [tab, setTab] = useState('catalog'); // 'catalog' | 'workshop'
-  const [catFilter, setCatFilter] = useState('preset'); // 'preset' | 'skill' | 'mcp' | 'mirrors'
+  const [catFilter, setCatFilter] = useState('preset'); // 'preset' | 'skill' | 'mcp' | 'plugin' | 'mirrors'
   const [searchQ, setSearchQ] = useState('');
 
   const handleMainTabChange = useCallback((nextTab) => {
     setTab(nextTab);
     if (nextTab === 'workshop') {
-      setCatFilter((prev) => (prev === 'mirrors' ? 'preset' : prev));
+      setCatFilter((prev) => (prev === 'mirrors' || prev === 'plugin' ? 'preset' : prev));
     }
   }, []);
 
@@ -46,6 +53,8 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
   const [drawerItemId, setDrawerItemId] = useState(null);
   const [editorState, setEditorState] = useState(null); // { category: 'preset'|'skill'|'mcp', item: obj|null }
   const [togglingSet, setTogglingSet] = useState(() => new Set());
+  const [pluginPendingRestart, setPluginPendingRestart] = useState(false);
+  const [restartingInstance, setRestartingInstance] = useState(false);
 
   const loadAll = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -54,7 +63,11 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
         platformFetch(PBASE, '/api/catalog').catch(() => ({ items: [] })),
         platformFetch(PBASE, '/api/workshop/items').catch(() => ({ items: [], publish_requests: [] })),
       ]);
-      setCatalogItems(Array.isArray(catRes.items) ? catRes.items : []);
+      const items = Array.isArray(catRes.items) ? catRes.items : [];
+      setCatalogItems(items);
+      runtimeBus.workbenchPluginIds = items
+        .filter((x) => x && x.category === 'plugin' && x.item)
+        .map((x) => x.item);
       setWorkshopItems(Array.isArray(wsRes.items) ? wsRes.items : []);
       setPubRequests(Array.isArray(wsRes.publish_requests) ? wsRes.publish_requests : []);
       if (wsRes.my_org) setMyOrg(wsRes.my_org);
@@ -67,6 +80,33 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
     void loadAll(false);
   }, [loadAll]);
 
+  const handleRestartInstance = useCallback(async () => {
+    const ok = confirm
+      ? await confirm({
+          title: '重启个人工作台？',
+          body: '正在执行的临时任务将中断，已保存的历史会话与资料库文件不受影响。重启后最新勾选的工作台插件配置将立即加载生效。',
+          confirmText: '确认重启',
+          cancelText: '取消',
+          tone: 'danger',
+        })
+      : window.confirm('确认重启个人工作台？');
+    if (!ok) return;
+
+    setRestartingInstance(true);
+    try {
+      const res = await platformFetch(PBASE, '/api/instance/restart', {
+        method: 'POST',
+        body: {},
+      });
+      const uname = expectedUrlUser();
+      const spawnUrl = res && res.spawn_url;
+      location.href = spawnUrl || (uname ? `/hub/spawn/${encodeURIComponent(uname)}` : '/hub/home');
+    } catch (err) {
+      setRestartingInstance(false);
+      if (toast) toast(err.message || '重启请求失败，请稍后重试', 'danger');
+    }
+  }, [confirm, toast]);
+
   const handleToggleItem = useCallback(
     async (item, nextEnabled) => {
       if (!item || togglingSet.has(item.item)) return;
@@ -74,7 +114,10 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
         const ok = confirm
           ? await confirm({
               title: `停用「${item.title}」？`,
-              body: '该能力为平台默认开启项。停用后新会话将不再默认携带它，您随时可以重新开启。',
+              body:
+                item.category === 'plugin'
+                  ? '该工作台插件为平台默认开启项。停用并重启工作台后将卸载该插件，您随时可以重新开启。'
+                  : '该能力为平台默认开启项。停用后新会话将不再默认携带它，您随时可以重新开启。',
               confirmText: '确认停用',
               cancelText: '取消',
             })
@@ -94,6 +137,9 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
           method: 'POST',
           body: { name: item.item, enabled: nextEnabled },
         });
+        if (item.category === 'plugin') {
+          setPluginPendingRestart(true);
+        }
         void runtimeBus.refresh(true);
       } catch (err) {
         setCatalogItems((prev) =>
@@ -174,7 +220,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
     return catalogItems.filter((it) => {
       if (it.category !== catFilter) return false;
       if (!q) return true;
-      return `${it.title || ''} ${it.description || ''}`.toLowerCase().includes(q);
+      return `${it.title || ''} ${it.description || ''} ${it.item || ''}`.toLowerCase().includes(q);
     });
   }, [catalogItems, catFilter, searchQ]);
 
@@ -198,6 +244,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
       preset: src.filter((x) => x.category === 'preset').length,
       skill: src.filter((x) => x.category === 'skill').length,
       mcp: src.filter((x) => x.category === 'mcp').length,
+      plugin: src.filter((x) => x.category === 'plugin').length,
     };
   }, [tab, catalogItems, workshopItems]);
 
@@ -285,13 +332,14 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
                 tab === 'catalog'
                   ? [
                       { value: 'preset', label: '数字员工', count: countsByCat.preset, testId: 'seg-preset' },
-                      { value: 'skill', label: '办公技能', count: countsByCat.skill, testId: 'seg-skill' },
+                      { value: 'skill', label: '技能', count: countsByCat.skill, testId: 'seg-skill' },
                       { value: 'mcp', label: '扩展工具连接器', count: countsByCat.mcp, testId: 'seg-mcp' },
+                      { value: 'plugin', label: '工作台插件', count: countsByCat.plugin, testId: 'seg-plugin' },
                       { value: 'mirrors', label: '内网软件源', testId: 'toolbox-tab-mirrors' },
                     ]
                   : [
                       { value: 'preset', label: '数字员工', count: countsByCat.preset, testId: 'seg-preset' },
-                      { value: 'skill', label: '办公技能', count: countsByCat.skill, testId: 'seg-skill' },
+                      { value: 'skill', label: '技能', count: countsByCat.skill, testId: 'seg-skill' },
                       { value: 'mcp', label: '扩展工具连接器', count: countsByCat.mcp, testId: 'seg-mcp' },
                     ]
               }
@@ -310,13 +358,36 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
             catFilter === 'mirrors' ? (
               <IntranetMirrorsPanel />
             ) : (
-              <CatalogGrid
-                items={filteredCatalog}
-                loading={loading}
-                togglingSet={togglingSet}
-                onSelectItem={(it) => setDrawerItemId(it.item)}
-                onToggleItem={handleToggleItem}
-              />
+              <>
+                {catFilter === 'plugin' && pluginPendingRestart ? (
+                  <InlineNotice
+                    tone="brand"
+                    testId="plugin-restart-notice"
+                    title="工作台底层插件启用状态已保存，将在重启工作台后加载或卸载生效"
+                    action={
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        icon="refresh"
+                        busy={restartingInstance}
+                        data-testid="plugin-restart-instance-btn"
+                        onClick={handleRestartInstance}
+                      >
+                        {restartingInstance ? '正在重启…' : '立即重启工作台生效'}
+                      </Button>
+                    }
+                  >
+                    已保存的历史对话与资料库文档不受影响；您可按需继续勾选多项插件后统一重启。
+                  </InlineNotice>
+                ) : null}
+                <CatalogGrid
+                  items={filteredCatalog}
+                  loading={loading}
+                  togglingSet={togglingSet}
+                  onSelectItem={(it) => setDrawerItemId(it.item)}
+                  onToggleItem={handleToggleItem}
+                />
+              </>
             )
           ) : (
             <>
@@ -500,6 +571,9 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
         <CatalogItemDrawer
           item={drawerItem}
           toggling={Boolean(drawerItem && togglingSet.has(drawerItem.item))}
+          pluginPendingRestart={pluginPendingRestart}
+          restartingInstance={restartingInstance}
+          onRestartInstance={handleRestartInstance}
           onClose={() => setDrawerItemId(null)}
           onToggle={handleToggleItem}
           onStartChat={launchPresetChat}

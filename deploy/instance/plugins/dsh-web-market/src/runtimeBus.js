@@ -27,6 +27,7 @@ export const runtimeBus = {
     { id: 'browser', title: '网页自动操作', source: 'builtin' },
   ],
   apps: [],
+  workbenchPluginIds: [],
   profilePluginVersions: {},
   appsSynced: false,
   loaded: false,
@@ -73,6 +74,9 @@ export const runtimeBus = {
         if (Array.isArray(data.mcps) && data.mcps.length > 0) this.mcps = data.mcps;
         if (data.profilePluginVersions && typeof data.profilePluginVersions === 'object') {
           this.profilePluginVersions = data.profilePluginVersions;
+        }
+        if (Array.isArray(data.plugins)) {
+          this.workbenchPluginIds = data.plugins;
         }
         if (Array.isArray(data.apps)) {
           this.apps = data.apps;

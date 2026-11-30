@@ -1780,6 +1780,7 @@ var runtimeBus = {
     { id: "browser", title: "网页自动操作", source: "builtin" }
   ],
   apps: [],
+  workbenchPluginIds: [],
   profilePluginVersions: {},
   appsSynced: false,
   loaded: false,
@@ -1820,6 +1821,9 @@ var runtimeBus = {
         if (Array.isArray(data.mcps) && data.mcps.length > 0) this.mcps = data.mcps;
         if (data.profilePluginVersions && typeof data.profilePluginVersions === "object") {
           this.profilePluginVersions = data.profilePluginVersions;
+        }
+        if (Array.isArray(data.plugins)) {
+          this.workbenchPluginIds = data.plugins;
         }
         if (Array.isArray(data.apps)) {
           this.apps = data.apps;
@@ -1863,6 +1867,24 @@ var BUILTIN_PANEL_IDS = /* @__PURE__ */ new Set([
   "dsh-web-default-model",
   "dsh-web-sample"
 ]);
+var BUILTIN_WORKBENCH_PLUGIN_IDS = /* @__PURE__ */ new Set([
+  "@deepseek-ai/dsh-experimental-session-titles-bundle",
+  "@deepseek-ai/dsh-experimental-session-search",
+  "dsh-genui",
+  "dsh-message-rewind",
+  "@showin2333/dsh-plugin-share-image",
+  "dsh-office-tools",
+  "gongwen-skill",
+  "dsh-excel-chat",
+  "dsh-drawai",
+  "@tt-a1i/archify-dsh",
+  "dsh-deepread",
+  "dsh-notify-me",
+  "dsh-agent-compare",
+  "meow-memory",
+  "dsh-context",
+  "dsh-mask"
+]);
 function matchesPkgOrPrefix(slotId, pkgId) {
   if (!slotId || !pkgId) return false;
   return slotId === pkgId || slotId.startsWith(`${pkgId}/`) || slotId.startsWith(`${pkgId}:`);
@@ -1874,16 +1896,36 @@ function isBuiltinPanelId(slotId) {
   }
   return false;
 }
+function isWorkbenchPluginId(slotOrPkgId) {
+  if (!slotOrPkgId) return false;
+  for (const p of BUILTIN_WORKBENCH_PLUGIN_IDS) {
+    if (matchesPkgOrPrefix(slotOrPkgId, p)) return true;
+  }
+  const dynamicPlugins = Array.isArray(runtimeBus.workbenchPluginIds) ? runtimeBus.workbenchPluginIds : [];
+  for (const p of dynamicPlugins) {
+    if (matchesPkgOrPrefix(slotOrPkgId, p)) return true;
+  }
+  return false;
+}
+function isBusinessAppEntry(raw) {
+  if (!raw || typeof raw !== "object" || !raw.item) return false;
+  const item = String(raw.item);
+  if (isWorkbenchPluginId(item) || raw.category === "plugin") return false;
+  const spec = raw.spec && typeof raw.spec === "object" ? raw.spec : {};
+  return raw.category === "app" || spec.appKind === "business-app";
+}
 function isAuthorizedStaticSlot(slotId, desiredMap) {
   if (!slotId || !desiredMap) return false;
   if (desiredMap.has(slotId)) return true;
   for (const pkgKey of desiredMap.keys()) {
     if (matchesPkgOrPrefix(slotId, pkgKey)) return true;
+    const shortKey = pkgKey.replace(/^@[^/]+\//, "").replace(/^dsh-web-/, "");
+    if (shortKey && matchesPkgOrPrefix(slotId, shortKey)) return true;
   }
   return false;
 }
 function normalizeAppRecord(raw) {
-  if (!raw || typeof raw !== "object" || !raw.item) return null;
+  if (!isBusinessAppEntry(raw)) return null;
   const spec = raw.spec && typeof raw.spec === "object" ? raw.spec : {};
   const managedService = raw.managedService || raw.managed_service || spec.managedService || spec.managed_service || "";
   const managedGatewayPrefix = raw.managedGatewayPrefix || raw.managed_gateway_prefix || spec.managedGatewayPrefix || spec.managed_gateway_prefix || (managedService ? `/services/platform/apps/${managedService}` : "");
@@ -2152,15 +2194,20 @@ function installHotAppsManager(ctx) {
     for (const rec of mountedDynamic.values()) {
       for (const pid of rec.panelIds) dynamicPanelIds.add(pid);
     }
+    const bootAppPkgs = /* @__PURE__ */ new Set();
     const staticIds = /* @__PURE__ */ new Set();
     const profileMap = runtimeBus.profilePluginVersions && typeof runtimeBus.profilePluginVersions === "object" ? runtimeBus.profilePluginVersions : {};
     for (const pid of Object.keys(profileMap)) {
-      if (!pid || isBuiltinPanelId(pid) || dynamicPanelIds.has(pid)) continue;
+      if (!pid || isBuiltinPanelId(pid) || isWorkbenchPluginId(pid) || dynamicPanelIds.has(pid)) {
+        continue;
+      }
+      bootAppPkgs.add(pid);
       staticIds.add(pid);
     }
     if (desiredMap) {
       for (const [item, appMeta] of desiredMap.entries()) {
-        if (appMeta.staticBootVersion && !isBuiltinPanelId(item) && !dynamicPanelIds.has(item)) {
+        if (appMeta.staticBootVersion && !isBuiltinPanelId(item) && !isWorkbenchPluginId(item) && !dynamicPanelIds.has(item)) {
+          bootAppPkgs.add(item);
           staticIds.add(item);
         }
         if (staticIds.has(item) && appMeta.title) {
@@ -2168,10 +2215,22 @@ function installHotAppsManager(ctx) {
         }
       }
     }
-    for (const ent of readSlotPanelEntries(ctx)) {
-      const pid = ent && ent.options && ent.options.id ? String(ent.options.id) : "";
-      if (!pid || isBuiltinPanelId(pid) || dynamicPanelIds.has(pid)) continue;
-      staticIds.add(pid);
+    if (bootAppPkgs.size > 0) {
+      for (const ent of readSlotPanelEntries(ctx)) {
+        const opts = ent && ent.options || {};
+        const pid = opts.id ? String(opts.id) : "";
+        if (!pid || isBuiltinPanelId(pid) || isWorkbenchPluginId(pid) || dynamicPanelIds.has(pid)) {
+          continue;
+        }
+        const belongsToBootApp = [...bootAppPkgs].some((pkg) => {
+          if (matchesPkgOrPrefix(pid, pkg) || opts.locale === pkg) return true;
+          const shortKey = pkg.replace(/^@[^/]+\//, "").replace(/^dsh-web-/, "");
+          return Boolean(shortKey && matchesPkgOrPrefix(pid, shortKey));
+        });
+        if (belongsToBootApp) {
+          staticIds.add(pid);
+        }
+      }
     }
     return staticIds;
   };
@@ -2241,7 +2300,10 @@ function installHotAppsManager(ctx) {
         if (data && data.profilePluginVersions && typeof data.profilePluginVersions === "object") {
           runtimeBus.profilePluginVersions = data.profilePluginVersions;
         }
-        const appsList = Array.isArray(data && data.apps) ? data.apps : Array.isArray(data && data.items) ? data.items.filter((x) => x && x.category === "app") : null;
+        if (data && Array.isArray(data.plugins)) {
+          runtimeBus.workbenchPluginIds = data.plugins;
+        }
+        const appsList = Array.isArray(data && data.apps) ? data.apps.filter(isBusinessAppEntry) : Array.isArray(data && data.items) ? data.items.filter(isBusinessAppEntry) : null;
         if (appsList !== null) {
           runtimeBus.apps = appsList;
           await reconcileAuthorizedApps(appsList);
@@ -2253,9 +2315,13 @@ function installHotAppsManager(ctx) {
           if (fbData && fbData.profilePluginVersions && typeof fbData.profilePluginVersions === "object") {
             runtimeBus.profilePluginVersions = fbData.profilePluginVersions;
           }
+          if (fbData && Array.isArray(fbData.plugins)) {
+            runtimeBus.workbenchPluginIds = fbData.plugins;
+          }
           if (Array.isArray(fbData && fbData.apps)) {
-            runtimeBus.apps = fbData.apps;
-            await reconcileAuthorizedApps(fbData.apps);
+            const filteredFbApps = fbData.apps.filter(isBusinessAppEntry);
+            runtimeBus.apps = filteredFbApps;
+            await reconcileAuthorizedApps(filteredFbApps);
           }
         }
       }
@@ -5943,8 +6009,9 @@ var import_react14 = __toESM(require("react"), 1);
 var import_jsx_runtime12 = require("react/jsx-runtime");
 function categoryLabel(cat) {
   if (cat === "preset") return "数字员工";
-  if (cat === "skill") return "办公技能";
+  if (cat === "skill") return "技能";
   if (cat === "mcp") return "扩展工具连接器";
+  if (cat === "plugin") return "工作台插件";
   return "能力";
 }
 function friendlyToolName(id) {
@@ -5953,7 +6020,17 @@ function friendlyToolName(id) {
   if (id === "mcp-enterprise-utils") return "文档结构诊断与格式转换连接器";
   return String(id || "");
 }
-function CatalogItemDrawer({ item, toggling = false, onClose, onToggle, onStartChat, onClonePreset }) {
+function CatalogItemDrawer({
+  item,
+  toggling = false,
+  pluginPendingRestart = false,
+  restartingInstance = false,
+  onRestartInstance,
+  onClose,
+  onToggle,
+  onStartChat,
+  onClonePreset
+}) {
   if (!item) return null;
   const spec = item.spec || {};
   const p = spec.preset && typeof spec.preset === "object" ? { ...spec, ...spec.preset } : spec;
@@ -5971,6 +6048,17 @@ function CatalogItemDrawer({ item, toggling = false, onClose, onToggle, onStartC
       onClose,
       testId: "catalog-item-drawer",
       footer: /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(import_jsx_runtime12.Fragment, { children: [
+        item.category === "plugin" && pluginPendingRestart && onRestartInstance ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+          Button,
+          {
+            variant: "primary",
+            icon: "refresh",
+            busy: restartingInstance,
+            "data-testid": "drawer-plugin-restart-btn",
+            onClick: onRestartInstance,
+            children: restartingInstance ? "正在重启…" : "立即重启工作台生效"
+          }
+        ) : null,
         item.category === "preset" && item.enabled && onStartChat ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
           Button,
           {
@@ -6045,6 +6133,10 @@ function CatalogItemDrawer({ item, toggling = false, onClose, onToggle, onStartC
         ),
         /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "q-prose", children: [
           /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { children: item.description || p.welcomePrompt || "暂无详细说明。" }),
+          item.category === "plugin" ? /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { marginTop: 12 }, className: "q-subtle", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { children: `离线软件包标识：${item.item}` }),
+            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { style: { marginTop: 4 }, children: "切换工作台插件开关后，点击顶部「立即重启工作台生效」即可完成个人工作台底层加载或卸载；涉及文档与流程图生成的插件统一与「资料库 → 我的空间」（OnlyOffice）协同衔接。" })
+          ] }) : null,
           item.category === "skill" && typeof spec.skill_md === "string" && spec.skill_md.trim() ? /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { marginTop: 14 }, children: [
             /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "q-section-title", style: { marginBottom: 8 }, children: "技能要点摘录" }),
             /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
@@ -6111,6 +6203,39 @@ function CatalogItemDrawer({ item, toggling = false, onClose, onToggle, onStartC
 // deploy/instance/plugins/dsh-web-market/src/toolbox/IntranetMirrorsPanel.jsx
 var import_react15 = __toESM(require("react"), 1);
 var import_jsx_runtime13 = require("react/jsx-runtime");
+var PYPI_CATEGORIES = [
+  { value: "all", label: "全部" },
+  { value: "data", label: "数据分析与表格" },
+  { value: "office", label: "文档与办公处理" },
+  { value: "web", label: "Web 与接口开发" },
+  { value: "db", label: "数据库与存储" },
+  { value: "parse", label: "网络爬虫与解析" },
+  { value: "deps", label: "基础依赖库" }
+];
+var PYPI_CATEGORY_LABEL = {
+  data: "数据分析与表格",
+  office: "文档与办公处理",
+  web: "Web 与接口开发",
+  db: "数据库与存储",
+  parse: "网络爬虫与解析",
+  deps: "基础依赖库"
+};
+var NPM_CATEGORIES_BASE = [
+  { value: "all", label: "全部" },
+  { value: "ui", label: "UI 组件与图标" },
+  { value: "viz", label: "图表与可视化" },
+  { value: "office", label: "文档与表格" },
+  { value: "utils", label: "网络与工具函数" },
+  { value: "build", label: "构建与工程化" }
+];
+var NPM_CATEGORY_LABEL = {
+  ui: "UI 组件与图标",
+  viz: "图表与可视化",
+  office: "文档与表格",
+  utils: "网络与工具函数",
+  build: "构建与工程化",
+  deps: "底层依赖库"
+};
 var ARTIFACT_CATEGORIES = [
   { value: "all", label: "全部" },
   { value: "db-drivers", label: "数据库客户端与驱动" },
@@ -6118,11 +6243,16 @@ var ARTIFACT_CATEGORIES = [
   { value: "cli-tools", label: "命令行与编辑器插件" },
   { value: "fonts-docs", label: "字体与办公组件" }
 ];
-var CATEGORY_LABEL_MAP = {
+var ARTIFACT_CATEGORY_LABEL = {
   "db-drivers": "数据库客户端与驱动",
   runtimes: "开发运行时与安装包",
   "cli-tools": "命令行与编辑器插件",
   "fonts-docs": "字体与办公组件"
+};
+var ECOSYSTEM_LABEL = {
+  pypi: "Python (pip)",
+  npm: "Node (npm)",
+  artifacts: "驱动与工具包"
 };
 function formatBytes(bytes) {
   const n = Number(bytes);
@@ -6160,6 +6290,19 @@ async function copyTextToClipboard(text) {
   document.body.removeChild(area);
   return ok;
 }
+function triggerTextDownload(filename, content, mimeType = "text/plain;charset=utf-8") {
+  if (typeof document === "undefined" || typeof Blob === "undefined") return;
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.style.display = "none";
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  setTimeout(() => URL.revokeObjectURL(url), 1e3);
+}
 function getBrowserLocationInfo() {
   const loc = typeof window !== "undefined" && window.location ? window.location : null;
   const origin = loc && loc.origin && loc.origin !== "null" ? String(loc.origin).replace(/\/+$/, "") : "";
@@ -6179,112 +6322,271 @@ function resolveArtifactUrls(item, origin) {
     fullUrl: origin ? `${origin}${relPath}` : relPath
   };
 }
+function resolvePkgDownloadHref(rawUrl) {
+  const val = String(rawUrl || "").trim();
+  if (!val) return "";
+  if (/^https?:\/\//i.test(val) || val.startsWith("/")) return val;
+  return `/${val}`;
+}
 function IntranetMirrorsPanel() {
   const toast = useToast();
   const [subTab, setSubTab] = (0, import_react15.useState)("pypi");
+  const [guideMode, setGuideMode] = (0, import_react15.useState)("terminal");
+  const [osMode, setOsMode] = (0, import_react15.useState)("unix");
+  const [pypiCat, setPypiCat] = (0, import_react15.useState)("all");
+  const [npmCat, setNpmCat] = (0, import_react15.useState)("all");
   const [artifactCat, setArtifactCat] = (0, import_react15.useState)("all");
+  const [showDeps, setShowDeps] = (0, import_react15.useState)(false);
   const [keyword, setKeyword] = (0, import_react15.useState)("");
+  const [selectedPypi, setSelectedPypi] = (0, import_react15.useState)([]);
+  const [selectedNpm, setSelectedNpm] = (0, import_react15.useState)([]);
   const [pypiData, setPypiData] = (0, import_react15.useState)({ public_index_url: "", stats: {}, projects: [] });
   const [npmData, setNpmData] = (0, import_react15.useState)({ public_registry_url: "", stats: {}, packages: [] });
   const [artData, setArtData] = (0, import_react15.useState)({ public_base_url: "", categories: [], stats: {}, items: [] });
   const [loading, setLoading] = (0, import_react15.useState)(true);
   const [errors, setErrors] = (0, import_react15.useState)({ pypi: "", npm: "", artifacts: "" });
   const showSkel = useDelayedLoading(loading, 240);
-  const loadMirrors = (0, import_react15.useCallback)(async (silent = false) => {
-    if (!silent) setLoading(true);
-    const nextErr = { pypi: "", npm: "", artifacts: "" };
-    const [pypiRes, npmRes, artRes] = await Promise.all([
-      platformFetch(PBASE, "/api/pypi/packages").catch((err) => {
-        nextErr.pypi = err?.message || "读取 Python 离线源列表失败";
-        return null;
-      }),
-      platformFetch(PBASE, "/api/mirrors/npm").catch((err) => {
-        nextErr.npm = err?.message || "读取 Node (npm) 离线源列表失败";
-        return null;
-      }),
-      platformFetch(PBASE, "/api/mirrors/artifacts").catch((err) => {
-        nextErr.artifacts = err?.message || "读取驱动与离线工具包列表失败";
-        return null;
-      })
-    ]);
-    if (pypiRes && typeof pypiRes === "object") {
-      setPypiData({
-        public_index_url: pypiRes.public_index_url || "",
-        stats: pypiRes.stats || {},
-        projects: Array.isArray(pypiRes.projects) ? pypiRes.projects : []
-      });
+  const [reqDrawerOpen, setReqDrawerOpen] = (0, import_react15.useState)(false);
+  const [myRequests, setMyRequests] = (0, import_react15.useState)([]);
+  const [myPendingCount, setMyPendingCount] = (0, import_react15.useState)(0);
+  const [reqEco, setReqEco] = (0, import_react15.useState)("pypi");
+  const [reqPkgName, setReqPkgName] = (0, import_react15.useState)("");
+  const [reqVerHint, setReqVerHint] = (0, import_react15.useState)("");
+  const [reqReason, setReqReason] = (0, import_react15.useState)("");
+  const [reqSubmitting, setReqSubmitting] = (0, import_react15.useState)(false);
+  const loadMyRequests = (0, import_react15.useCallback)(async () => {
+    try {
+      const res = await platformFetch(PBASE, "/api/mirrors/requests");
+      if (res && typeof res === "object") {
+        setMyRequests(Array.isArray(res.requests) ? res.requests : []);
+        setMyPendingCount(Number(res.pending_count || 0));
+      }
+    } catch {
     }
-    if (npmRes && typeof npmRes === "object") {
-      setNpmData({
-        public_registry_url: npmRes.public_registry_url || "",
-        stats: npmRes.stats || {},
-        packages: Array.isArray(npmRes.packages) ? npmRes.packages : []
-      });
-    }
-    if (artRes && typeof artRes === "object") {
-      setArtData({
-        public_base_url: artRes.public_base_url || "",
-        categories: Array.isArray(artRes.categories) ? artRes.categories : [],
-        stats: artRes.stats || {},
-        items: Array.isArray(artRes.items) ? artRes.items : []
-      });
-    }
-    setErrors(nextErr);
-    if (!silent) setLoading(false);
   }, []);
+  const loadMirrors = (0, import_react15.useCallback)(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      const nextErr = { pypi: "", npm: "", artifacts: "" };
+      const [pypiRes, npmRes, artRes] = await Promise.all([
+        platformFetch(PBASE, "/api/pypi/packages").catch((err) => {
+          nextErr.pypi = err?.message || "读取 Python 离线源列表失败";
+          return null;
+        }),
+        platformFetch(PBASE, "/api/mirrors/npm").catch((err) => {
+          nextErr.npm = err?.message || "读取 Node (npm) 离线源列表失败";
+          return null;
+        }),
+        platformFetch(PBASE, "/api/mirrors/artifacts").catch((err) => {
+          nextErr.artifacts = err?.message || "读取驱动与离线工具包列表失败";
+          return null;
+        }),
+        loadMyRequests()
+      ]);
+      if (pypiRes && typeof pypiRes === "object") {
+        setPypiData({
+          public_index_url: pypiRes.public_index_url || "",
+          stats: pypiRes.stats || {},
+          projects: Array.isArray(pypiRes.projects) ? pypiRes.projects : []
+        });
+      }
+      if (npmRes && typeof npmRes === "object") {
+        setNpmData({
+          public_registry_url: npmRes.public_registry_url || "",
+          stats: npmRes.stats || {},
+          packages: Array.isArray(npmRes.packages) ? npmRes.packages : []
+        });
+      }
+      if (artRes && typeof artRes === "object") {
+        setArtData({
+          public_base_url: artRes.public_base_url || "",
+          categories: Array.isArray(artRes.categories) ? artRes.categories : [],
+          stats: artRes.stats || {},
+          items: Array.isArray(artRes.items) ? artRes.items : []
+        });
+      }
+      setErrors(nextErr);
+      if (!silent) setLoading(false);
+    },
+    [loadMyRequests]
+  );
   (0, import_react15.useEffect)(() => {
     void loadMirrors(false);
   }, [loadMirrors]);
   const handleCopy = (0, import_react15.useCallback)(
-    async (cmdText) => {
+    async (cmdText, successMsg = "已复制命令") => {
       const ok = await copyTextToClipboard(cmdText);
       if (toast) {
-        if (ok) toast("已复制安装命令");
+        if (ok) toast(successMsg);
         else toast("浏览器剪贴板受限，请手动选中命令复制", "danger");
       }
     },
     [toast]
+  );
+  const openRequestDrawer = (0, import_react15.useCallback)(
+    (prefillPkg = "") => {
+      setReqEco(subTab === "npm" ? "npm" : subTab === "artifacts" ? "artifacts" : "pypi");
+      if (prefillPkg) setReqPkgName(prefillPkg);
+      setReqDrawerOpen(true);
+      void loadMyRequests();
+    },
+    [subTab, loadMyRequests]
+  );
+  const handleSubmitRequest = (0, import_react15.useCallback)(
+    async (e) => {
+      if (e && e.preventDefault) e.preventDefault();
+      const pkg = reqPkgName.trim();
+      const reason = reqReason.trim();
+      if (!pkg) {
+        if (toast) toast("请填写需要补充的软件包或驱动名称", "danger");
+        return;
+      }
+      if (reason.length < 2) {
+        if (toast) toast("请简要说明业务场景与用途（至少 2 个字）", "danger");
+        return;
+      }
+      setReqSubmitting(true);
+      try {
+        await platformFetch(PBASE, "/api/mirrors/requests", {
+          method: "POST",
+          body: {
+            ecosystem: reqEco,
+            pkg_name: pkg,
+            version_hint: reqVerHint.trim(),
+            reason
+          }
+        });
+        setReqPkgName("");
+        setReqVerHint("");
+        setReqReason("");
+        await loadMyRequests();
+        if (toast) toast("已提交补包需求，管理员审核入库后将更新进度");
+      } catch (err) {
+        if (toast) toast(err?.message || "提交补包申请失败", "danger");
+      } finally {
+        setReqSubmitting(false);
+      }
+    },
+    [reqEco, reqPkgName, reqVerHint, reqReason, loadMyRequests, toast]
   );
   const { origin, hostname, isHttp } = (0, import_react15.useMemo)(() => getBrowserLocationInfo(), []);
   const pypiIndexUrl = origin ? `${origin}/pypi/simple/` : pypiData.public_index_url || "/pypi/simple/";
   const npmRegistryUrl = origin ? `${origin}/npm/` : npmData.public_registry_url || "/npm/";
   const artifactsBaseUrl = origin ? `${origin}/artifacts/` : artData.public_base_url || "/artifacts/";
   const pypiPersistCmd = (0, import_react15.useMemo)(() => {
+    if (osMode === "win") {
+      if (isHttp) {
+        return `pip config set global.index-url "${pypiIndexUrl}"
+pip config set global.trusted-host "${hostname}"`;
+      }
+      return `pip config set global.index-url "${pypiIndexUrl}"`;
+    }
     if (isHttp) {
       return `pip config set global.index-url ${pypiIndexUrl}
 pip config set global.trusted-host ${hostname}`;
     }
     return `pip config set global.index-url ${pypiIndexUrl}`;
-  }, [isHttp, pypiIndexUrl, hostname]);
-  const samplePypiPkg = pypiData.projects[0]?.name || "<包名>";
+  }, [osMode, isHttp, pypiIndexUrl, hostname]);
+  const samplePypiPkg = (0, import_react15.useMemo)(() => {
+    const firstFeatured = pypiData.projects.find((p) => p.featured !== false);
+    return firstFeatured?.name || pypiData.projects[0]?.name || "pandas";
+  }, [pypiData.projects]);
   const pypiSingleCmd = (0, import_react15.useMemo)(() => {
     const trustArg = isHttp ? ` --trusted-host ${hostname}` : "";
+    if (osMode === "win") {
+      return `pip install ${samplePypiPkg} -i "${pypiIndexUrl}"${trustArg}`;
+    }
     return `pip install ${samplePypiPkg} -i ${pypiIndexUrl}${trustArg}`;
-  }, [isHttp, hostname, pypiIndexUrl, samplePypiPkg]);
-  const npmConfigCmd = `npm config set registry ${npmRegistryUrl}`;
-  const pnpmConfigCmd = `pnpm config set registry ${npmRegistryUrl}`;
+  }, [osMode, isHttp, hostname, pypiIndexUrl, samplePypiPkg]);
+  const npmConfigCmd = `npm config set registry ${npmRegistryUrl}
+pnpm config set registry ${npmRegistryUrl}`;
   const uiKitInstallCmd = `npm install @dsh-web/ui --registry ${npmRegistryUrl}`;
-  const artifactCurlExample = (0, import_react15.useMemo)(() => {
+  const artifactTerminalCmd = (0, import_react15.useMemo)(() => {
     if (artData.items.length > 0) {
       const { fullUrl } = resolveArtifactUrls(artData.items[0], origin);
+      if (osMode === "win") {
+        return `Invoke-WebRequest -Uri "${fullUrl}" -OutFile "${artData.items[0].filename}"`;
+      }
       return `curl -fsSLO ${fullUrl}`;
     }
+    if (osMode === "win") {
+      return `Invoke-WebRequest -Uri "${artifactsBaseUrl}db-drivers/<文件名>" -OutFile "<文件名>"`;
+    }
     return `curl -fsSLO ${artifactsBaseUrl}db-drivers/<驱动或工具包文件名>`;
-  }, [artData.items, origin, artifactsBaseUrl]);
-  const filteredPypi = (0, import_react15.useMemo)(() => {
+  }, [artData.items, origin, artifactsBaseUrl, osMode]);
+  const pypiDepCount = (0, import_react15.useMemo)(
+    () => pypiData.projects.filter((p) => p.featured === false).length,
+    [pypiData.projects]
+  );
+  const npmDepCount = (0, import_react15.useMemo)(
+    () => npmData.packages.filter((p) => p.featured === false).length,
+    [npmData.packages]
+  );
+  const hasKeyword = keyword.trim().length > 0;
+  const pypiCountsByCat = (0, import_react15.useMemo)(() => {
+    const basePool = showDeps || hasKeyword ? pypiData.projects : pypiData.projects.filter((p) => p.featured !== false);
+    const counts = { all: basePool.length };
+    for (const c of PYPI_CATEGORIES) {
+      if (c.value !== "all") counts[c.value] = 0;
+    }
+    for (const p of basePool) {
+      const cat = p.category || "deps";
+      counts[cat] = (counts[cat] || 0) + 1;
+    }
+    return counts;
+  }, [pypiData.projects, showDeps, hasKeyword]);
+  const npmCategoryItems = (0, import_react15.useMemo)(() => {
+    if (showDeps || hasKeyword || npmCat === "deps") {
+      return [...NPM_CATEGORIES_BASE, { value: "deps", label: "底层依赖库" }];
+    }
+    return NPM_CATEGORIES_BASE;
+  }, [showDeps, hasKeyword, npmCat]);
+  const npmCountsByCat = (0, import_react15.useMemo)(() => {
+    const basePool = showDeps || hasKeyword ? npmData.packages : npmData.packages.filter((p) => p.featured !== false);
+    const counts = { all: basePool.length, deps: 0 };
+    for (const c of NPM_CATEGORIES_BASE) {
+      if (c.value !== "all") counts[c.value] = 0;
+    }
+    for (const p of basePool) {
+      const cat = p.category || "deps";
+      counts[cat] = (counts[cat] || 0) + 1;
+    }
+    return counts;
+  }, [npmData.packages, showDeps, hasKeyword]);
+  const filteredPypiResult = (0, import_react15.useMemo)(() => {
     const q = keyword.trim().toLowerCase();
-    if (!q) return pypiData.projects;
-    return pypiData.projects.filter(
-      (p) => `${p.name || ""} ${p.summary || ""} ${p.latest_version || ""} ${p.requires_python || ""}`.toLowerCase().includes(q)
-    );
-  }, [pypiData.projects, keyword]);
-  const filteredNpm = (0, import_react15.useMemo)(() => {
+    let matchedDeps = 0;
+    const rows = pypiData.projects.filter((p) => {
+      const isDep = p.featured === false;
+      if (!showDeps && !q && isDep) return false;
+      const cat = p.category || "deps";
+      if (pypiCat !== "all" && cat !== pypiCat) return false;
+      if (q) {
+        const hay = `${p.name || ""} ${p.normalized_name || ""} ${p.summary_zh || ""} ${p.summary || ""} ${p.raw_summary || ""} ${p.latest_version || ""} ${p.category_label || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (isDep) matchedDeps += 1;
+      return true;
+    });
+    return { rows, matchedDeps };
+  }, [pypiData.projects, keyword, showDeps, pypiCat]);
+  const filteredNpmResult = (0, import_react15.useMemo)(() => {
     const q = keyword.trim().toLowerCase();
-    if (!q) return npmData.packages;
-    return npmData.packages.filter(
-      (p) => `${p.name || ""} ${p.description || ""} ${p.latest_version || ""}`.toLowerCase().includes(q)
-    );
-  }, [npmData.packages, keyword]);
+    let matchedDeps = 0;
+    const rows = npmData.packages.filter((p) => {
+      const isDep = p.featured === false;
+      if (!showDeps && !q && isDep) return false;
+      const cat = p.category || "deps";
+      if (npmCat !== "all" && cat !== npmCat) return false;
+      if (q) {
+        const hay = `${p.name || ""} ${p.summary_zh || ""} ${p.description || ""} ${p.raw_description || ""} ${p.latest_version || ""} ${p.category_label || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (isDep) matchedDeps += 1;
+      return true;
+    });
+    return { rows, matchedDeps };
+  }, [npmData.packages, keyword, showDeps, npmCat]);
   const artifactCountsByCat = (0, import_react15.useMemo)(() => {
     const counts = { all: artData.items.length };
     for (const c of ARTIFACT_CATEGORIES) {
@@ -6301,11 +6603,68 @@ pip config set global.trusted-host ${hostname}`;
     return artData.items.filter((it) => {
       if (artifactCat !== "all" && it.category !== artifactCat) return false;
       if (!q) return true;
-      const catLabel = it.category_label || CATEGORY_LABEL_MAP[it.category] || "";
+      const catLabel = it.category_label || ARTIFACT_CATEGORY_LABEL[it.category] || "";
       return `${it.filename || ""} ${it.description || ""} ${it.version || ""} ${catLabel}`.toLowerCase().includes(q);
     });
   }, [artData.items, artifactCat, keyword]);
+  const selectedPypiSet = (0, import_react15.useMemo)(() => new Set(selectedPypi), [selectedPypi]);
+  const selectedNpmSet = (0, import_react15.useMemo)(() => new Set(selectedNpm), [selectedNpm]);
+  const toggleSelectPypi = (0, import_react15.useCallback)((pkgName) => {
+    setSelectedPypi(
+      (prev) => prev.includes(pkgName) ? prev.filter((x) => x !== pkgName) : [...prev, pkgName]
+    );
+  }, []);
+  const toggleSelectNpm = (0, import_react15.useCallback)((pkgName) => {
+    setSelectedNpm(
+      (prev) => prev.includes(pkgName) ? prev.filter((x) => x !== pkgName) : [...prev, pkgName]
+    );
+  }, []);
+  const activeSelectedList = subTab === "pypi" ? selectedPypi : subTab === "npm" ? selectedNpm : [];
+  const batchInstallCmd = (0, import_react15.useMemo)(() => {
+    if (subTab === "pypi" && selectedPypi.length > 0) {
+      const trustFlag = isHttp ? ` --trusted-host ${hostname}` : "";
+      return `pip install ${selectedPypi.join(" ")} -i ${pypiIndexUrl}${trustFlag}`;
+    }
+    if (subTab === "npm" && selectedNpm.length > 0) {
+      return `npm install ${selectedNpm.join(" ")} --registry ${npmRegistryUrl}`;
+    }
+    return "";
+  }, [subTab, selectedPypi, selectedNpm, isHttp, hostname, pypiIndexUrl, npmRegistryUrl]);
+  const handleBatchExport = (0, import_react15.useCallback)(() => {
+    if (subTab === "pypi" && selectedPypi.length > 0) {
+      const byName = new Map(pypiData.projects.map((p) => [p.name, p]));
+      const lines = [
+        "# 信通千问内网 Python 软件源依赖清单",
+        `--index-url ${pypiIndexUrl}`,
+        ...isHttp ? [`--trusted-host ${hostname}`] : [],
+        "",
+        ...selectedPypi.map((name) => {
+          const ver = byName.get(name)?.latest_version;
+          return ver ? `${name}>=${ver}` : name;
+        }),
+        ""
+      ];
+      triggerTextDownload("requirements.txt", lines.join("\n"));
+      if (toast) toast("已导出 requirements.txt");
+      return;
+    }
+    if (subTab === "npm" && selectedNpm.length > 0) {
+      const byName = new Map(npmData.packages.map((p) => [p.name, p]));
+      const deps = {};
+      for (const name of selectedNpm) {
+        const ver = byName.get(name)?.latest_version;
+        deps[name] = ver ? `^${ver}` : "*";
+      }
+      const snippet = `${JSON.stringify({ dependencies: deps }, null, 2)}
+`;
+      triggerTextDownload("package.dependencies.json", snippet, "application/json;charset=utf-8");
+      if (toast) toast("已导出 package.json 依赖片段");
+    }
+  }, [subTab, selectedPypi, selectedNpm, pypiData.projects, npmData.packages, pypiIndexUrl, isHttp, hostname, toast]);
   const activeError = errors[subTab];
+  const filteredPypi = filteredPypiResult.rows;
+  const filteredNpm = filteredNpmResult.rows;
+  const penetratedDepCount = !showDeps && hasKeyword ? subTab === "pypi" ? filteredPypiResult.matchedDeps : subTab === "npm" ? filteredNpmResult.matchedDeps : 0 : 0;
   return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-panel", "data-testid": "intranet-mirrors-panel", children: [
     /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-subbar", children: [
       /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
@@ -6315,9 +6674,24 @@ pip config set global.trusted-host ${hostname}`;
           onChange: setSubTab,
           testId: "mirrors-kind-seg",
           items: [
-            { value: "pypi", label: "Python (pip)", count: pypiData.projects.length, testId: "mirrors-tab-pypi" },
-            { value: "npm", label: "Node (npm)", count: npmData.packages.length, testId: "mirrors-tab-npm" },
-            { value: "artifacts", label: "驱动与工具包", count: artData.items.length, testId: "mirrors-tab-artifacts" }
+            {
+              value: "pypi",
+              label: "Python (pip)",
+              count: pypiData.projects.length,
+              testId: "mirrors-tab-pypi"
+            },
+            {
+              value: "npm",
+              label: "Node (npm)",
+              count: npmData.packages.length,
+              testId: "mirrors-tab-npm"
+            },
+            {
+              value: "artifacts",
+              label: "驱动与工具包",
+              count: artData.items.length,
+              testId: "mirrors-tab-artifacts"
+            }
           ]
         }
       ),
@@ -6328,8 +6702,8 @@ pip config set global.trusted-host ${hostname}`;
             value: keyword,
             onChange: setKeyword,
             "data-testid": "mirrors-search-input",
-            placeholder: subTab === "pypi" ? "搜索 Python 包名或功能说明…" : subTab === "npm" ? "搜索 npm 包名或功能说明…" : "搜索文件名、版本或用途说明…",
-            style: { width: 260 }
+            placeholder: subTab === "pypi" ? "搜索 Python 包名或中文用途（自动检索底层包）…" : subTab === "npm" ? "搜索 npm 包名或中文用途（自动检索底层包）…" : "搜索驱动文件名、版本或用途说明…",
+            style: { width: 280 }
           }
         ),
         /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
@@ -6342,39 +6716,59 @@ pip config set global.trusted-host ${hostname}`;
             onClick: () => loadMirrors(false),
             children: "刷新"
           }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+          Button,
+          {
+            size: "sm",
+            variant: "primary",
+            icon: "plus",
+            "data-testid": "mirrors-request-btn",
+            onClick: () => openRequestDrawer(""),
+            children: myPendingCount > 0 ? `申请补充新包 (${myPendingCount})` : "申请补充新包"
+          }
         )
       ] })
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("section", { className: "q-mirror-guide", "data-testid": "mirrors-guide-card", children: [
       /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-guide__head", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-mirror-guide__title", children: "本机与智能体接入指南" }),
-        subTab === "pypi" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
-          StatusDot,
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-mirror-guide__title", children: "三端接入指引" }),
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+            Segmented,
+            {
+              value: guideMode,
+              onChange: setGuideMode,
+              testId: "mirrors-guide-mode-seg",
+              items: [
+                { value: "terminal", label: "本机终端配源", testId: "mirrors-guide-terminal" },
+                { value: "sandbox", label: "平台对话与工坊直用", testId: "mirrors-guide-sandbox" },
+                { value: "direct", label: "离线文件直链说明", testId: "mirrors-guide-direct" }
+              ]
+            }
+          )
+        ] }),
+        guideMode === "terminal" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+          Segmented,
           {
-            tone: "ok",
-            className: "q-mirror-guide__status",
-            label: "智能体对话与工坊沙箱已自动绑定本内网源，直接运行 pip install <包名> 即可使用"
+            value: osMode,
+            onChange: setOsMode,
+            testId: "mirrors-os-seg",
+            items: [
+              { value: "unix", label: "macOS / Linux", testId: "mirrors-os-unix" },
+              { value: "win", label: "Windows PowerShell", testId: "mirrors-os-win" }
+            ]
           }
-        ) : subTab === "npm" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
-          StatusDot,
-          {
-            tone: "ok",
-            className: "q-mirror-guide__status",
-            label: "含平台青衡 UI 组件库 @dsh-web/ui，可直接安装开发场景插件"
-          }
-        ) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
-          StatusDot,
-          {
-            tone: "ok",
-            className: "q-mirror-guide__status",
-            label: "纯内网托管只读软件库，支持网页一键直链下载与终端 curl -fsSLO 拉取"
-          }
-        )
+        ) : null
       ] }),
-      subTab === "pypi" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmds", children: [
+      guideMode === "terminal" ? subTab === "pypi" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmds", children: [
         /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmd-box", "data-testid": "mirrors-pypi-config-box", children: [
           /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmd-box__top", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-mirror-cmd-box__label", children: "本机永久配置命令" }),
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { className: "q-mirror-cmd-box__label", children: [
+              "本机永久配源（",
+              osMode === "win" ? "Windows PowerShell" : "macOS / Linux",
+              "）"
+            ] }),
             /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
               Button,
               {
@@ -6382,7 +6776,7 @@ pip config set global.trusted-host ${hostname}`;
                 variant: "secondary",
                 icon: "copy",
                 "data-testid": "mirrors-copy-pypi-config",
-                onClick: () => handleCopy(pypiPersistCmd),
+                onClick: () => handleCopy(pypiPersistCmd, "已复制本机配源命令"),
                 children: "复制配置命令"
               }
             )
@@ -6391,7 +6785,7 @@ pip config set global.trusted-host ${hostname}`;
         ] }),
         /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmd-box", "data-testid": "mirrors-pypi-once-box", children: [
           /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmd-box__top", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-mirror-cmd-box__label", children: "单次安装示例" }),
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-mirror-cmd-box__label", children: "单次指定源安装示例" }),
             /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
               Button,
               {
@@ -6399,71 +6793,59 @@ pip config set global.trusted-host ${hostname}`;
                 variant: "secondary",
                 icon: "copy",
                 "data-testid": "mirrors-copy-pypi-once",
-                onClick: () => handleCopy(pypiSingleCmd),
+                onClick: () => handleCopy(pypiSingleCmd, "已复制安装命令"),
                 children: "复制安装命令"
               }
             )
           ] }),
           /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("pre", { className: "q-mirror-cmd-box__code", children: pypiSingleCmd })
         ] })
-      ] }) : subTab === "npm" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmds", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmd-box", "data-testid": "mirrors-npm-config-box", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmd-box__top", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-mirror-cmd-box__label", children: "npm 本机永久配置命令" }),
-              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
-                Button,
-                {
-                  size: "sm",
-                  variant: "secondary",
-                  icon: "copy",
-                  "data-testid": "mirrors-copy-npm-config",
-                  onClick: () => handleCopy(npmConfigCmd),
-                  children: "复制配置命令"
-                }
-              )
+      ] }) : subTab === "npm" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmds", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmd-box", "data-testid": "mirrors-npm-config-box", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmd-box__top", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { className: "q-mirror-cmd-box__label", children: [
+              "npm / pnpm 本机永久配源（",
+              osMode === "win" ? "Windows PowerShell" : "macOS / Linux",
+              "）"
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("pre", { className: "q-mirror-cmd-box__code", children: npmConfigCmd })
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+              Button,
+              {
+                size: "sm",
+                variant: "secondary",
+                icon: "copy",
+                "data-testid": "mirrors-copy-npm-config",
+                onClick: () => handleCopy(npmConfigCmd, "已复制 npm/pnpm 配源命令"),
+                children: "复制配置命令"
+              }
+            )
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmd-box", "data-testid": "mirrors-pnpm-config-box", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmd-box__top", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-mirror-cmd-box__label", children: "pnpm 本机永久配置命令" }),
-              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
-                Button,
-                {
-                  size: "sm",
-                  variant: "secondary",
-                  icon: "copy",
-                  "data-testid": "mirrors-copy-pnpm-config",
-                  onClick: () => handleCopy(pnpmConfigCmd),
-                  children: "复制配置命令"
-                }
-              )
-            ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("pre", { className: "q-mirror-cmd-box__code", children: pnpmConfigCmd })
-          ] })
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("pre", { className: "q-mirror-cmd-box__code", children: npmConfigCmd })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-note", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { children: [
-            "已同步收录平台青衡设计系统组件包 ",
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("code", { className: "q-mirror-note__code", children: "@dsh-web/ui" }),
-            "，开发独立业务应用或场景插件时可直接安装复用："
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmd-box", "data-testid": "mirrors-pnpm-config-box", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmd-box__top", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-mirror-cmd-box__label", children: "青衡设计系统组件库 @dsh-web/ui 安装示例" }),
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+              Button,
+              {
+                size: "sm",
+                variant: "secondary",
+                icon: "copy",
+                "data-testid": "mirrors-copy-uikit-install",
+                onClick: () => handleCopy(uiKitInstallCmd, "已复制 @dsh-web/ui 安装命令"),
+                children: "复制安装命令"
+              }
+            )
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
-            Button,
-            {
-              size: "sm",
-              variant: "secondary",
-              icon: "copy",
-              "data-testid": "mirrors-copy-uikit-install",
-              onClick: () => handleCopy(uiKitInstallCmd),
-              children: "复制 @dsh-web/ui 安装命令"
-            }
-          )
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("pre", { className: "q-mirror-cmd-box__code", children: uiKitInstallCmd })
         ] })
       ] }) : /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmd-box", "data-testid": "mirrors-artifacts-curl-box", children: [
         /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmd-box__top", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-mirror-cmd-box__label", children: "终端与 Dockerfile 免密拉取示例" }),
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { className: "q-mirror-cmd-box__label", children: [
+            "终端免密直链拉取示例（",
+            osMode === "win" ? "Windows PowerShell" : "macOS / Linux",
+            "）"
+          ] }),
           /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
             Button,
             {
@@ -6471,15 +6853,163 @@ pip config set global.trusted-host ${hostname}`;
               variant: "secondary",
               icon: "copy",
               "data-testid": "mirrors-copy-artifacts-curl",
-              onClick: () => handleCopy(artifactCurlExample),
-              children: "复制安装命令"
+              onClick: () => handleCopy(artifactTerminalCmd, "已复制下载命令"),
+              children: "复制拉取命令"
             }
           )
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("pre", { className: "q-mirror-cmd-box__code", children: artifactCurlExample })
-      ] })
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("pre", { className: "q-mirror-cmd-box__code", children: artifactTerminalCmd })
+      ] }) : guideMode === "sandbox" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+        "div",
+        {
+          style: {
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            flexWrap: "wrap",
+            fontSize: "var(--q-fs-body-sm)",
+            color: "var(--q-text-2)",
+            lineHeight: 1.6
+          },
+          "data-testid": "mirrors-guide-sandbox-body",
+          children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+            StatusDot,
+            {
+              tone: "ok",
+              label: subTab === "pypi" ? "对话工作空间、我的工坊与全栈应用构建已预置绑定内网 pip 源（含 Python 3.11 / 3.12 双版本轮子），无需附带 -i 参数，直接运行 pip install <包名> 即可秒装。" : subTab === "npm" ? "工作台实例与独立业务应用构建环境已默认指向本内网源，直接执行 npm install <包名> 或 pnpm add <包名> 即可离线解析完整依赖树。" : "在平台应用容器与构建脚本中可直接拉取下方数据库客户端驱动（如达梦 DM8）及命令行工具，全程纯内网零公网依赖。"
+            }
+          ) })
+        }
+      ) : /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+        "div",
+        {
+          style: {
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            flexWrap: "wrap",
+            fontSize: "var(--q-fs-body-sm)",
+            color: "var(--q-text-2)"
+          },
+          "data-testid": "mirrors-guide-direct-body",
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { children: [
+              "当前只读软件源同源地址：",
+              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("code", { className: "q-mirror-note__code", style: { marginLeft: 6 }, children: subTab === "pypi" ? pypiIndexUrl : subTab === "npm" ? npmRegistryUrl : artifactsBaseUrl }),
+              "（下方每款包均支持直接点击「离线包」下载标准归档文件，导入隔离环境离线安装）"
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+              Button,
+              {
+                size: "sm",
+                variant: "secondary",
+                icon: "copy",
+                onClick: () => handleCopy(
+                  subTab === "pypi" ? pypiIndexUrl : subTab === "npm" ? npmRegistryUrl : artifactsBaseUrl,
+                  "已复制软件源地址"
+                ),
+                children: "复制源地址"
+              }
+            )
+          ]
+        }
+      )
     ] }),
-    subTab === "artifacts" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-mirror-catbar", children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-mirror-catbar", children: subTab === "pypi" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+        Segmented,
+        {
+          value: pypiCat,
+          onChange: setPypiCat,
+          testId: "mirrors-pypi-cat-seg",
+          items: PYPI_CATEGORIES.map((c) => ({
+            value: c.value,
+            label: c.label,
+            count: pypiCountsByCat[c.value] ?? 0,
+            testId: `mirrors-pypi-cat-${c.value}`
+          }))
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+        "label",
+        {
+          style: {
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 8,
+            fontSize: "var(--q-fs-body-sm)",
+            color: "var(--q-text-2)",
+            cursor: "pointer",
+            userSelect: "none"
+          },
+          "data-testid": "mirrors-pypi-deps-switch-wrap",
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+              Switch,
+              {
+                checked: showDeps,
+                onChange: setShowDeps,
+                label: "显示底层依赖包",
+                testId: "mirrors-toggle-deps"
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { children: [
+              "显示底层依赖包（",
+              pypiDepCount,
+              "）"
+            ] })
+          ]
+        }
+      )
+    ] }) : subTab === "npm" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+        Segmented,
+        {
+          value: npmCat,
+          onChange: setNpmCat,
+          testId: "mirrors-npm-cat-seg",
+          items: npmCategoryItems.map((c) => ({
+            value: c.value,
+            label: c.label,
+            count: npmCountsByCat[c.value] ?? 0,
+            testId: `mirrors-npm-cat-${c.value}`
+          }))
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+        "label",
+        {
+          style: {
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 8,
+            fontSize: "var(--q-fs-body-sm)",
+            color: "var(--q-text-2)",
+            cursor: "pointer",
+            userSelect: "none"
+          },
+          "data-testid": "mirrors-npm-deps-switch-wrap",
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+              Switch,
+              {
+                checked: showDeps,
+                onChange: setShowDeps,
+                label: "显示底层依赖包",
+                testId: "mirrors-toggle-deps"
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { children: [
+              "显示底层依赖包（",
+              npmDepCount,
+              "）"
+            ] })
+          ]
+        }
+      )
+    ] }) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
       Segmented,
       {
         value: artifactCat,
@@ -6492,7 +7022,105 @@ pip config set global.trusted-host ${hostname}`;
           testId: `mirrors-cat-${c.value}`
         }))
       }
-    ) }) : null,
+    ) }),
+    penetratedDepCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+      InlineNotice,
+      {
+        tone: "brand",
+        testId: "mirrors-search-deps-notice",
+        action: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Button, { size: "sm", variant: "secondary", onClick: () => setShowDeps(true), children: "保持展开全部依赖" }),
+        children: [
+          "已自动穿透检索全量软件源，当前结果包含 ",
+          penetratedDepCount,
+          " 个底层支撑依赖匹配项。"
+        ]
+      }
+    ) : null,
+    (subTab === "pypi" || subTab === "npm") && activeSelectedList.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+      "div",
+      {
+        "data-testid": "mirrors-batch-bar",
+        style: {
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 12,
+          flexWrap: "wrap",
+          padding: "10px 14px",
+          borderRadius: "var(--q-r-md)",
+          border: "1px solid var(--q-line-strong)",
+          background: "var(--q-brand-subtle)"
+        },
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+              "span",
+              {
+                style: {
+                  fontWeight: 600,
+                  fontSize: "var(--q-fs-body-sm)",
+                  color: "var(--q-brand-text)",
+                  whiteSpace: "nowrap"
+                },
+                "data-testid": "mirrors-batch-count",
+                children: [
+                  "已选 ",
+                  activeSelectedList.length,
+                  " 个包"
+                ]
+              }
+            ),
+            activeSelectedList.slice(0, 6).map((pkgName) => /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+              Tag,
+              {
+                onRemove: () => subTab === "pypi" ? toggleSelectPypi(pkgName) : toggleSelectNpm(pkgName),
+                children: pkgName
+              },
+              pkgName
+            )),
+            activeSelectedList.length > 6 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { className: "q-subtle", children: [
+              "等共 ",
+              activeSelectedList.length,
+              " 项"
+            ] }) : null
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+              Button,
+              {
+                size: "sm",
+                variant: "primary",
+                icon: "copy",
+                "data-testid": "mirrors-batch-copy-cmd",
+                onClick: () => handleCopy(batchInstallCmd, `已复制 ${activeSelectedList.length} 个包的合并安装命令`),
+                children: "复制合并安装命令"
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+              Button,
+              {
+                size: "sm",
+                variant: "secondary",
+                icon: "download",
+                "data-testid": "mirrors-batch-export-btn",
+                onClick: handleBatchExport,
+                children: subTab === "pypi" ? "下载 requirements.txt" : "下载 package.json 片段"
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+              Button,
+              {
+                size: "sm",
+                variant: "ghost",
+                "data-testid": "mirrors-batch-clear-btn",
+                onClick: () => subTab === "pypi" ? setSelectedPypi([]) : setSelectedNpm([]),
+                children: "清空"
+              }
+            )
+          ] })
+        ]
+      }
+    ) : null,
     activeError ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
       EmptyState,
       {
@@ -6511,8 +7139,25 @@ pip config set global.trusted-host ${hostname}`;
       EmptyState,
       {
         icon: "inbox",
-        title: keyword.trim() ? "未找到匹配的 Python 软件包" : "暂无已收录的 Python 软件包",
-        desc: keyword.trim() ? "请尝试更换包名或关键词，或联系平台管理员在运营管理台上传所需离线轮子包。" : "管理员可在「运营管理台 → 应用与能力中心 → 内网软件源」上传 .whl 或 .tar.gz 离线包供全员复用。"
+        title: hasKeyword ? "未找到匹配的 Python 软件包" : "当前分类暂无推荐主包",
+        desc: hasKeyword ? "如果内网软件源暂未收录您所需的依赖库，可点击下方按钮提交补包申请，由平台管理员统一审核入库。" : pypiDepCount > 0 && !showDeps ? `已收折 ${pypiDepCount} 个底层依赖轮子，您可开启右上角「显示底层依赖包」查看，或申请补充新包。` : "管理员可在「运营管理台 → 应用与能力中心 → 内网软件源」上传离线轮子包供全员复用。",
+        action: /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }, children: [
+          !hasKeyword && pypiDepCount > 0 && !showDeps ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Button, { size: "sm", variant: "secondary", onClick: () => setShowDeps(true), children: [
+            "展开底层依赖包（",
+            pypiDepCount,
+            "）"
+          ] }) : null,
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+            Button,
+            {
+              size: "sm",
+              variant: "primary",
+              icon: "plus",
+              onClick: () => openRequestDrawer(keyword.trim()),
+              children: "申请补充新包"
+            }
+          )
+        ] })
       }
     ) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-mirror-list", "data-testid": "mirrors-pypi-list", children: filteredPypi.map((proj) => {
       const ver = proj.latest_version || proj.version || "";
@@ -6520,52 +7165,96 @@ pip config set global.trusted-host ${hostname}`;
       const fileCount = proj.file_count ?? (Array.isArray(proj.files) ? proj.files.length : 0);
       const trustFlag = isHttp ? ` --trusted-host ${hostname}` : "";
       const installCmd = `pip install ${proj.name} -i ${pypiIndexUrl}${trustFlag}`;
+      const catLabel = proj.category_label || PYPI_CATEGORY_LABEL[proj.category] || "基础依赖库";
+      const isChecked = selectedPypiSet.has(proj.name);
+      const dlHref = resolvePkgDownloadHref(
+        proj.latest_download_url || Array.isArray(proj.files) && proj.files[0]?.download_url || ""
+      );
+      const latestFn = Array.isArray(proj.files) && proj.files[0]?.filename || "";
       return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
         "div",
         {
           className: "q-mirror-row",
           "data-testid": `mirror-pypi-row-${proj.name}`,
           children: [
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-row__main", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-row__head", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-mirror-row__name", children: proj.name }),
-                ver ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Tag, { children: [
-                  "v",
-                  ver
-                ] }) : null,
-                proj.requires_python ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Tag, { children: [
-                  "Python ",
-                  proj.requires_python
-                ] }) : null
-              ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-mirror-row__desc", children: proj.summary || proj.description || "平台托管离线 Python 依赖库" }),
-              /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-row__meta", children: [
-                sizeStr ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { children: [
-                  "体积：",
-                  sizeStr
-                ] }) : null,
-                fileCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { children: [
-                  "发行文件：",
-                  fileCount,
-                  " 个"
-                ] }) : null,
-                proj.updated_at ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { children: [
-                  "更新于 ",
-                  fmtTime(proj.updated_at)
-                ] }) : null
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", alignItems: "flex-start", gap: 12, flex: 1, minWidth: 0 }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+                "input",
+                {
+                  type: "checkbox",
+                  checked: isChecked,
+                  onChange: () => toggleSelectPypi(proj.name),
+                  "aria-label": `选择 ${proj.name}`,
+                  "data-testid": `mirror-check-pypi-${proj.name}`,
+                  style: {
+                    width: 16,
+                    height: 16,
+                    marginTop: 4,
+                    accentColor: "var(--q-brand)",
+                    cursor: "pointer",
+                    flexShrink: 0
+                  }
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-row__main", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-row__head", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-mirror-row__name", children: proj.name }),
+                  ver ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Tag, { children: [
+                    "v",
+                    ver
+                  ] }) : null,
+                  /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Tag, { children: catLabel }),
+                  proj.featured === false ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Tag, { children: "底层依赖" }) : null,
+                  proj.requires_python ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Tag, { children: [
+                    "Python ",
+                    proj.requires_python
+                  ] }) : null
+                ] }),
+                /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-mirror-row__desc", children: proj.summary_zh || proj.summary || proj.description || "平台托管离线 Python 依赖库" }),
+                /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-row__meta", children: [
+                  sizeStr ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { children: [
+                    "体积：",
+                    sizeStr
+                  ] }) : null,
+                  fileCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { children: [
+                    "轮子文件：",
+                    fileCount,
+                    " 个"
+                  ] }) : null,
+                  proj.updated_at ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { children: [
+                    "更新于 ",
+                    fmtTime(proj.updated_at)
+                  ] }) : null
+                ] })
               ] })
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-mirror-row__actions", children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
-              Button,
-              {
-                size: "sm",
-                variant: "secondary",
-                icon: "copy",
-                "data-testid": `mirror-copy-pypi-${proj.name}`,
-                onClick: () => handleCopy(installCmd),
-                children: "复制安装命令"
-              }
-            ) })
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-row__actions", children: [
+              dlHref ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+                "a",
+                {
+                  href: dlHref,
+                  download: latestFn || void 0,
+                  className: "q-btn q-btn--ghost q-btn--sm",
+                  "data-testid": `mirror-dl-pypi-${proj.name}`,
+                  style: { textDecoration: "none" },
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Icon, { name: "download", size: 14 }),
+                    /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { children: "离线包" })
+                  ]
+                }
+              ) : null,
+              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+                Button,
+                {
+                  size: "sm",
+                  variant: "secondary",
+                  icon: "copy",
+                  "data-testid": `mirror-copy-pypi-${proj.name}`,
+                  onClick: () => handleCopy(installCmd, `已复制 ${proj.name} 安装命令`),
+                  children: "复制安装命令"
+                }
+              )
+            ] })
           ]
         },
         proj.name
@@ -6574,57 +7263,114 @@ pip config set global.trusted-host ${hostname}`;
       EmptyState,
       {
         icon: "inbox",
-        title: keyword.trim() ? "未找到匹配的 Node (npm) 包" : "暂无已收录的 Node (npm) 包",
-        desc: keyword.trim() ? "请尝试更换包名或关键词，或联系平台管理员在运营管理台上传所需 .tgz 包。" : "管理员可在「运营管理台 → 应用与能力中心 → 内网软件源」上传标准 npm .tgz 包供全员安装。"
+        title: hasKeyword ? "未找到匹配的 Node (npm) 软件包" : "当前分类暂无推荐前端包",
+        desc: hasKeyword ? "如果内网软件源暂未收录您所需的前端或 Node 开发包，可点击下方按钮提交补包申请（DSH 工作台增强插件请切至「工作台插件」栏目启停）。" : npmDepCount > 0 && !showDeps ? `已收折 ${npmDepCount} 个底层支撑子包，您可开启右上角「显示底层依赖包」查看，或申请补充新包。` : "管理员可在「运营管理台 → 应用与能力中心 → 内网软件源」上传标准 npm .tgz 包供全员安装。",
+        action: /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }, children: [
+          !hasKeyword && npmDepCount > 0 && !showDeps ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Button, { size: "sm", variant: "secondary", onClick: () => setShowDeps(true), children: [
+            "展开底层依赖包（",
+            npmDepCount,
+            "）"
+          ] }) : null,
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+            Button,
+            {
+              size: "sm",
+              variant: "primary",
+              icon: "plus",
+              onClick: () => openRequestDrawer(keyword.trim()),
+              children: "申请补充新包"
+            }
+          )
+        ] })
       }
     ) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-mirror-list", "data-testid": "mirrors-npm-list", children: filteredNpm.map((pkg) => {
       const ver = pkg.latest_version || pkg.version || (Array.isArray(pkg.versions) && pkg.versions.length > 0 ? pkg.versions[pkg.versions.length - 1] : "");
       const verCount = Array.isArray(pkg.versions) ? pkg.versions.length : 0;
       const sizeStr = formatBytes(pkg.total_bytes ?? pkg.size);
       const installCmd = `npm install ${pkg.name} --registry ${npmRegistryUrl}`;
+      const catLabel = pkg.category_label || NPM_CATEGORY_LABEL[pkg.category] || "底层依赖库";
+      const isChecked = selectedNpmSet.has(pkg.name);
+      const dlHref = resolvePkgDownloadHref(pkg.download_url);
       return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
         "div",
         {
           className: "q-mirror-row",
           "data-testid": `mirror-npm-row-${pkg.name}`,
           children: [
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-row__main", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-row__head", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-mirror-row__name", children: pkg.name }),
-                ver ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Tag, { children: [
-                  "v",
-                  ver
-                ] }) : null,
-                pkg.name === "@dsh-web/ui" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Tag, { children: "青衡 UI 组件库" }) : pkg.is_system ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Tag, { children: "平台预置" }) : null
-              ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-mirror-row__desc", children: pkg.description || "平台内网托管前端与 Node 依赖包" }),
-              /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-row__meta", children: [
-                verCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { children: [
-                  "共 ",
-                  verCount,
-                  " 个版本"
-                ] }) : null,
-                sizeStr ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { children: [
-                  "体积：",
-                  sizeStr
-                ] }) : null,
-                pkg.updated_at ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { children: [
-                  "更新于 ",
-                  fmtTime(pkg.updated_at)
-                ] }) : null
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", alignItems: "flex-start", gap: 12, flex: 1, minWidth: 0 }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+                "input",
+                {
+                  type: "checkbox",
+                  checked: isChecked,
+                  onChange: () => toggleSelectNpm(pkg.name),
+                  "aria-label": `选择 ${pkg.name}`,
+                  "data-testid": `mirror-check-npm-${pkg.name}`,
+                  style: {
+                    width: 16,
+                    height: 16,
+                    marginTop: 4,
+                    accentColor: "var(--q-brand)",
+                    cursor: "pointer",
+                    flexShrink: 0
+                  }
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-row__main", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-row__head", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-mirror-row__name", children: pkg.name }),
+                  ver ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Tag, { children: [
+                    "v",
+                    ver
+                  ] }) : null,
+                  /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Tag, { children: catLabel }),
+                  pkg.name === "@dsh-web/ui" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Tag, { children: "青衡 UI 组件库" }) : pkg.featured === false ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Tag, { children: "底层依赖" }) : null
+                ] }),
+                /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-mirror-row__desc", children: pkg.summary_zh || pkg.description || "平台内网托管前端与 Node 依赖包" }),
+                /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-row__meta", children: [
+                  verCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { children: [
+                    "共 ",
+                    verCount,
+                    " 个版本"
+                  ] }) : null,
+                  sizeStr ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { children: [
+                    "体积：",
+                    sizeStr
+                  ] }) : null,
+                  pkg.updated_at ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { children: [
+                    "更新于 ",
+                    fmtTime(pkg.updated_at)
+                  ] }) : null
+                ] })
               ] })
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-mirror-row__actions", children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
-              Button,
-              {
-                size: "sm",
-                variant: "secondary",
-                icon: "copy",
-                "data-testid": `mirror-copy-npm-${pkg.name}`,
-                onClick: () => handleCopy(installCmd),
-                children: "复制安装命令"
-              }
-            ) })
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-row__actions", children: [
+              dlHref ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+                "a",
+                {
+                  href: dlHref,
+                  download: true,
+                  className: "q-btn q-btn--ghost q-btn--sm",
+                  "data-testid": `mirror-dl-npm-${pkg.name}`,
+                  style: { textDecoration: "none" },
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Icon, { name: "download", size: 14 }),
+                    /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { children: "离线包" })
+                  ]
+                }
+              ) : null,
+              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+                Button,
+                {
+                  size: "sm",
+                  variant: "secondary",
+                  icon: "copy",
+                  "data-testid": `mirror-copy-npm-${pkg.name}`,
+                  onClick: () => handleCopy(installCmd, `已复制 ${pkg.name} 安装命令`),
+                  children: "复制安装命令"
+                }
+              )
+            ] })
           ]
         },
         pkg.name
@@ -6633,11 +7379,21 @@ pip config set global.trusted-host ${hostname}`;
       EmptyState,
       {
         icon: "inbox",
-        title: keyword.trim() || artifactCat !== "all" ? "当前筛选条件下暂无匹配工具包" : "暂未收录离线驱动与工具包",
-        desc: "管理员可在「运营管理台 → 应用与能力中心 → 内网软件源」上传数据库客户端驱动（如达梦 DM8）、开发运行时、编辑器插件与办公字体供全员直链下载。"
+        title: hasKeyword || artifactCat !== "all" ? "当前筛选条件下暂无匹配工具包" : "暂未收录离线驱动与工具包",
+        desc: "管理员可在「运营管理台 → 应用与能力中心 → 内网软件源」上传数据库客户端驱动（如达梦 DM8）、开发运行时、编辑器插件与办公字体供全员直链下载。",
+        action: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+          Button,
+          {
+            size: "sm",
+            variant: "primary",
+            icon: "plus",
+            onClick: () => openRequestDrawer(keyword.trim()),
+            children: "申请补充驱动或工具包"
+          }
+        )
       }
     ) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-mirror-list", "data-testid": "mirrors-artifacts-list", children: filteredArtifacts.map((item) => {
-      const catLabel = item.category_label || CATEGORY_LABEL_MAP[item.category] || item.category || "通用工具";
+      const catLabel = item.category_label || ARTIFACT_CATEGORY_LABEL[item.category] || item.category || "通用工具";
       const sizeStr = formatBytes(item.size ?? item.total_bytes);
       const { href, fullUrl } = resolveArtifactUrls(item, origin);
       const curlCmd = `curl -fsSLO ${fullUrl}`;
@@ -6696,7 +7452,7 @@ pip config set global.trusted-host ${hostname}`;
                   variant: "secondary",
                   icon: "copy",
                   "data-testid": `mirror-copy-artifact-${rowKey}`,
-                  onClick: () => handleCopy(curlCmd),
+                  onClick: () => handleCopy(curlCmd, "已复制下载命令"),
                   children: "复制链接"
                 }
               )
@@ -6705,12 +7461,170 @@ pip config set global.trusted-host ${hostname}`;
         },
         rowKey
       );
-    }) })
+    }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+      Drawer,
+      {
+        open: reqDrawerOpen,
+        size: "s",
+        eyebrow: "内网软件源 · 缺包补录",
+        title: "申请补充内网软件包或驱动",
+        testId: "mirrors-request-drawer",
+        onClose: () => setReqDrawerOpen(false),
+        footer: /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Button, { variant: "ghost", onClick: () => setReqDrawerOpen(false), children: "关闭" }),
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+            Button,
+            {
+              variant: "primary",
+              busy: reqSubmitting,
+              "data-testid": "mirror-req-submit-btn",
+              onClick: handleSubmitRequest,
+              children: "提交补包申请"
+            }
+          )
+        ] }),
+        children: /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 18 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("form", { onSubmit: handleSubmitRequest, style: { display: "flex", flexDirection: "column", gap: 14 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-subtle", children: "内网软件源实行纯离线安全准入。提交所需包名与用途后，平台管理员将在外网完成安全核验并导入内网源。" }),
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Field, { label: "所属软件生态", required: true, children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+              Segmented,
+              {
+                value: reqEco,
+                onChange: setReqEco,
+                testId: "mirror-req-eco-seg",
+                items: [
+                  { value: "pypi", label: "Python (pip)" },
+                  { value: "npm", label: "Node (npm)" },
+                  { value: "artifacts", label: "驱动与工具包" }
+                ]
+              }
+            ) }),
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Field, { label: "软件包或驱动名称", required: true, children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+              Input,
+              {
+                value: reqPkgName,
+                onChange: (e) => setReqPkgName(e.target.value),
+                placeholder: "例如：polars、pinia 或 达梦JDBC驱动",
+                maxLength: 120,
+                "data-testid": "mirror-req-pkg-input"
+              }
+            ) }),
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Field, { label: "期望版本范围（可选）", children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+              Input,
+              {
+                value: reqVerHint,
+                onChange: (e) => setReqVerHint(e.target.value),
+                placeholder: "例如：>=1.0.0 或 最新稳定版",
+                maxLength: 64,
+                "data-testid": "mirror-req-ver-input"
+              }
+            ) }),
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Field, { label: "业务场景与用途说明", required: true, children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+              Textarea,
+              {
+                rows: 3,
+                value: reqReason,
+                onChange: (e) => setReqReason(e.target.value),
+                placeholder: "请简要说明该依赖包用于哪项数据处理、脚本任务或业务应用研发…",
+                maxLength: 500,
+                "data-testid": "mirror-req-reason-input"
+              }
+            ) })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+            "section",
+            {
+              style: {
+                paddingTop: 16,
+                borderTop: "1px solid var(--q-line)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 10
+              },
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between" }, children: /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { style: { fontWeight: 600, fontSize: "var(--q-fs-body)" }, children: [
+                  "我的申请记录（",
+                  myRequests.length,
+                  "）"
+                ] }) }),
+                myRequests.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-subtle", style: { padding: "12px 0" }, children: "暂无历史补包申请记录" }) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { style: { display: "flex", flexDirection: "column" }, "data-testid": "mirror-my-requests-list", children: myRequests.map((req) => {
+                  const stTone = req.status === "fulfilled" ? "ok" : req.status === "rejected" ? "danger" : "warn";
+                  const stLabel = req.status === "fulfilled" ? "已上线" : req.status === "rejected" ? "已驳回" : "待处理";
+                  return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+                    "div",
+                    {
+                      "data-testid": `mirror-my-req-${req.id}`,
+                      style: {
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 4,
+                        padding: "10px 4px",
+                        borderBottom: "1px solid var(--q-line)"
+                      },
+                      children: [
+                        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+                          "div",
+                          {
+                            style: {
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: 8,
+                              flexWrap: "wrap"
+                            },
+                            children: [
+                              /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }, children: [
+                                /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { style: { fontFamily: "var(--q-font-mono)", fontWeight: 600 }, children: req.pkg_name }),
+                                req.version_hint ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Tag, { children: req.version_hint }) : null,
+                                /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Tag, { children: ECOSYSTEM_LABEL[req.ecosystem] || req.ecosystem })
+                              ] }),
+                              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(StatusDot, { tone: stTone, label: stLabel })
+                            ]
+                          }
+                        ),
+                        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-muted", style: { fontSize: "var(--q-fs-caption)" }, children: [
+                          "用途：",
+                          req.reason
+                        ] }),
+                        req.admin_note ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+                          "div",
+                          {
+                            style: {
+                              fontSize: "var(--q-fs-caption)",
+                              color: req.status === "rejected" ? "var(--q-danger)" : "var(--q-brand-text)"
+                            },
+                            children: [
+                              "管理员反馈：",
+                              req.admin_note
+                            ]
+                          }
+                        ) : null,
+                        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-subtle", style: { fontSize: "var(--q-fs-caption)" }, children: [
+                          "提交于 ",
+                          fmtTime(req.created_at)
+                        ] })
+                      ]
+                    },
+                    req.id
+                  );
+                }) })
+              ]
+            }
+          )
+        ] })
+      }
+    )
   ] });
 }
 
 // deploy/instance/plugins/dsh-web-market/src/toolbox/ToolboxPage.jsx
 var import_jsx_runtime14 = require("react/jsx-runtime");
+function expectedUrlUser() {
+  if (typeof location === "undefined") return "";
+  const m = location.pathname.match(/^\/user\/([^/]+)(?:\/|$)/);
+  return m ? decodeURIComponent(m[1]) : "";
+}
 function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
   const confirm = useConfirm();
   const toast = useToast();
@@ -6720,7 +7634,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
   const handleMainTabChange = (0, import_react16.useCallback)((nextTab) => {
     setTab(nextTab);
     if (nextTab === "workshop") {
-      setCatFilter((prev) => prev === "mirrors" ? "preset" : prev);
+      setCatFilter((prev) => prev === "mirrors" || prev === "plugin" ? "preset" : prev);
     }
   }, []);
   const [catalogItems, setCatalogItems] = (0, import_react16.useState)([]);
@@ -6731,6 +7645,8 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
   const [drawerItemId, setDrawerItemId] = (0, import_react16.useState)(null);
   const [editorState, setEditorState] = (0, import_react16.useState)(null);
   const [togglingSet, setTogglingSet] = (0, import_react16.useState)(() => /* @__PURE__ */ new Set());
+  const [pluginPendingRestart, setPluginPendingRestart] = (0, import_react16.useState)(false);
+  const [restartingInstance, setRestartingInstance] = (0, import_react16.useState)(false);
   const loadAll = (0, import_react16.useCallback)(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
@@ -6738,7 +7654,9 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
         platformFetch(PBASE, "/api/catalog").catch(() => ({ items: [] })),
         platformFetch(PBASE, "/api/workshop/items").catch(() => ({ items: [], publish_requests: [] }))
       ]);
-      setCatalogItems(Array.isArray(catRes.items) ? catRes.items : []);
+      const items = Array.isArray(catRes.items) ? catRes.items : [];
+      setCatalogItems(items);
+      runtimeBus.workbenchPluginIds = items.filter((x) => x && x.category === "plugin" && x.item).map((x) => x.item);
       setWorkshopItems(Array.isArray(wsRes.items) ? wsRes.items : []);
       setPubRequests(Array.isArray(wsRes.publish_requests) ? wsRes.publish_requests : []);
       if (wsRes.my_org) setMyOrg(wsRes.my_org);
@@ -6749,13 +7667,36 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
   (0, import_react16.useEffect)(() => {
     void loadAll(false);
   }, [loadAll]);
+  const handleRestartInstance = (0, import_react16.useCallback)(async () => {
+    const ok = confirm ? await confirm({
+      title: "重启个人工作台？",
+      body: "正在执行的临时任务将中断，已保存的历史会话与资料库文件不受影响。重启后最新勾选的工作台插件配置将立即加载生效。",
+      confirmText: "确认重启",
+      cancelText: "取消",
+      tone: "danger"
+    }) : window.confirm("确认重启个人工作台？");
+    if (!ok) return;
+    setRestartingInstance(true);
+    try {
+      const res = await platformFetch(PBASE, "/api/instance/restart", {
+        method: "POST",
+        body: {}
+      });
+      const uname = expectedUrlUser();
+      const spawnUrl = res && res.spawn_url;
+      location.href = spawnUrl || (uname ? `/hub/spawn/${encodeURIComponent(uname)}` : "/hub/home");
+    } catch (err) {
+      setRestartingInstance(false);
+      if (toast) toast(err.message || "重启请求失败，请稍后重试", "danger");
+    }
+  }, [confirm, toast]);
   const handleToggleItem = (0, import_react16.useCallback)(
     async (item, nextEnabled) => {
       if (!item || togglingSet.has(item.item)) return;
       if (!nextEnabled && item.default_enabled) {
         const ok = confirm ? await confirm({
           title: `停用「${item.title}」？`,
-          body: "该能力为平台默认开启项。停用后新会话将不再默认携带它，您随时可以重新开启。",
+          body: item.category === "plugin" ? "该工作台插件为平台默认开启项。停用并重启工作台后将卸载该插件，您随时可以重新开启。" : "该能力为平台默认开启项。停用后新会话将不再默认携带它，您随时可以重新开启。",
           confirmText: "确认停用",
           cancelText: "取消"
         }) : window.confirm(`停用「${item.title}」？`);
@@ -6771,6 +7712,9 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
           method: "POST",
           body: { name: item.item, enabled: nextEnabled }
         });
+        if (item.category === "plugin") {
+          setPluginPendingRestart(true);
+        }
         void runtimeBus.refresh(true);
       } catch (err) {
         setCatalogItems(
@@ -6843,7 +7787,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
     return catalogItems.filter((it) => {
       if (it.category !== catFilter) return false;
       if (!q) return true;
-      return `${it.title || ""} ${it.description || ""}`.toLowerCase().includes(q);
+      return `${it.title || ""} ${it.description || ""} ${it.item || ""}`.toLowerCase().includes(q);
     });
   }, [catalogItems, catFilter, searchQ]);
   const filteredWorkshop = (0, import_react16.useMemo)(() => {
@@ -6863,7 +7807,8 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
     return {
       preset: src.filter((x) => x.category === "preset").length,
       skill: src.filter((x) => x.category === "skill").length,
-      mcp: src.filter((x) => x.category === "mcp").length
+      mcp: src.filter((x) => x.category === "mcp").length,
+      plugin: src.filter((x) => x.category === "plugin").length
     };
   }, [tab, catalogItems, workshopItems]);
   const pubStatusByWorkshopKey = (0, import_react16.useMemo)(() => {
@@ -6949,12 +7894,13 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
             testId: "toolbox-category-seg",
             items: tab === "catalog" ? [
               { value: "preset", label: "数字员工", count: countsByCat.preset, testId: "seg-preset" },
-              { value: "skill", label: "办公技能", count: countsByCat.skill, testId: "seg-skill" },
+              { value: "skill", label: "技能", count: countsByCat.skill, testId: "seg-skill" },
               { value: "mcp", label: "扩展工具连接器", count: countsByCat.mcp, testId: "seg-mcp" },
+              { value: "plugin", label: "工作台插件", count: countsByCat.plugin, testId: "seg-plugin" },
               { value: "mirrors", label: "内网软件源", testId: "toolbox-tab-mirrors" }
             ] : [
               { value: "preset", label: "数字员工", count: countsByCat.preset, testId: "seg-preset" },
-              { value: "skill", label: "办公技能", count: countsByCat.skill, testId: "seg-skill" },
+              { value: "skill", label: "技能", count: countsByCat.skill, testId: "seg-skill" },
               { value: "mcp", label: "扩展工具连接器", count: countsByCat.mcp, testId: "seg-mcp" }
             ]
           }
@@ -6969,16 +7915,39 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
           }
         )
       ] }),
-      tab === "catalog" ? catFilter === "mirrors" ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(IntranetMirrorsPanel, {}) : /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-        CatalogGrid,
-        {
-          items: filteredCatalog,
-          loading,
-          togglingSet,
-          onSelectItem: (it) => setDrawerItemId(it.item),
-          onToggleItem: handleToggleItem
-        }
-      ) : /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(import_jsx_runtime14.Fragment, { children: [
+      tab === "catalog" ? catFilter === "mirrors" ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(IntranetMirrorsPanel, {}) : /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(import_jsx_runtime14.Fragment, { children: [
+        catFilter === "plugin" && pluginPendingRestart ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+          InlineNotice,
+          {
+            tone: "brand",
+            testId: "plugin-restart-notice",
+            title: "工作台底层插件启用状态已保存，将在重启工作台后加载或卸载生效",
+            action: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+              Button,
+              {
+                variant: "primary",
+                size: "sm",
+                icon: "refresh",
+                busy: restartingInstance,
+                "data-testid": "plugin-restart-instance-btn",
+                onClick: handleRestartInstance,
+                children: restartingInstance ? "正在重启…" : "立即重启工作台生效"
+              }
+            ),
+            children: "已保存的历史对话与资料库文档不受影响；您可按需继续勾选多项插件后统一重启。"
+          }
+        ) : null,
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+          CatalogGrid,
+          {
+            items: filteredCatalog,
+            loading,
+            togglingSet,
+            onSelectItem: (it) => setDrawerItemId(it.item),
+            onToggleItem: handleToggleItem
+          }
+        )
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(import_jsx_runtime14.Fragment, { children: [
         filteredWorkshop.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
           EmptyState,
           {
@@ -7125,6 +8094,9 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
       {
         item: drawerItem,
         toggling: Boolean(drawerItem && togglingSet.has(drawerItem.item)),
+        pluginPendingRestart,
+        restartingInstance,
+        onRestartInstance: handleRestartInstance,
         onClose: () => setDrawerItemId(null),
         onToggle: handleToggleItem,
         onStartChat: launchPresetChat,

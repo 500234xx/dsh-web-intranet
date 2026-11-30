@@ -53,11 +53,12 @@
 
 ---
 
-## 五、能力目录中的底座原生可选包
+## 五、能力目录中的工作台增强与办公插件包
 
-上游官方可选 bundle 经构建期 `market-bundles.py` 打成 `.tgz` 推入内网源（Verdaccio，`market-sync` 部署时同步），按组织可见范围进入能力目录供授权人员按需启用：
+上游官方可选 bundle（`market-bundles.py`）与精选开源通用/办公 DSH 插件（`vendor-plugins/` 离线闭包）在构建与部署期统一经 `market-publish.py` 推入内网源（Verdaccio），在「工具箱 → 能力广场 → 工作台插件」（`category="plugin"`，区别于左侧一级导航 `category="app"` 业务应用）分层供员工启停，并与「资料库 → OnlyOffice」单一阅读协同出口无缝贯通：
 
-- **已同步内网源**：`@deepseek-ai/dsh-experimental-auto-review`（自动授权审查）、`@deepseek-ai/dsh-experimental-session-search`（跨会话搜索）。
-- **待办池（包已在镜像或待内网化评估，暂不上架目录，见 `docs/specs/platform.md` 待办清单）**：语音输入（需内网 STT）、CUA、CoT 翻译、徽章技能、个性化推荐、档案、ralph、subagent-codex / claude-code 等。
+- **默认开启（6 项）**：`@deepseek-ai/dsh-experimental-session-titles-bundle`（动态会话标题）、`@deepseek-ai/dsh-experimental-session-search`（跨历史会话检索）、`dsh-genui`（对话内联交互图表看板）、`dsh-message-rewind`（消息编辑与回滚）、`@showin2333/dsh-plugin-share-image`（对话导出分享长图）、`dsh-office-tools`（Word/Excel/PPT 原生结构化读写）。
+- **按需可选开启（10 项）**：`gongwen-skill`（GB/T 9704 公文格式修复与修订留痕，剥离已停用 `ui-settings-plugins` 客户端引用）、`dsh-excel-chat`（Excel 建表与公式自动体检）、`dsh-drawai`（右侧栏 `.drawio` 可编辑画布）、`@tt-a1i/archify-dsh`（交互式流程/时序图技能）、`dsh-deepread`（长文精读与 XMind/Mermaid 思维导图导出）、`dsh-notify-me`（后台完成浏览器提醒）、`dsh-agent-compare`（2～4 方案并排比稿）、`meow-memory`（跨会话个人长期记忆）、`dsh-context`（上下文占用透视与压缩面板）、`dsh-mask`（手机号/身份证/银行卡前置脱敏）。
+- **暂不上架待办池**：语音输入（需内网 STT）、CUA（macOS 桌面专用）、CoT 翻译、徽章技能、个性化推荐、ralph、subagent-codex / claude-code 等。
 
 升级上游 DSH 时核对点：`dsh-official-bundles` 各 `*_BUNDLES` 名单如有增减 → 同步 `market-bundles.py` 的收取/删除名单与本表。

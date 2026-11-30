@@ -1665,7 +1665,12 @@ function formatKindLabel(doc3) {
   if (ext === ".md") return "在线云文档";
   if (ext === ".csv") return "数据表格";
   if (ext === ".pdf") return "PDF 文档";
-  if (ext === ".png") return "图表图片";
+  if (ext === ".png" || ext === ".jpg" || ext === ".jpeg" || ext === ".webp" || ext === ".svg") {
+    return "图表图片";
+  }
+  if (ext === ".txt") return "纯文本文档";
+  if (ext === ".json") return "JSON 数据";
+  if (ext === ".py") return "Python 脚本";
   return "办公资料";
 }
 function formatSpaceLabel(item) {
@@ -1694,7 +1699,7 @@ function normalizeRenamedTitle(rawInput, prevTitle, isFolder = false) {
 var LIBRARY_CSS = `
 .q-lib-shell {
   display: grid;
-  grid-template-columns: 232px minmax(0, 1fr);
+  grid-template-columns: 240px minmax(0, 1fr);
   height: 100%;
   background: var(--q-canvas);
   color: var(--q-text-1);
@@ -1828,6 +1833,12 @@ var LIBRARY_CSS = `
   background: var(--q-brand-subtle);
   color: var(--q-brand-text);
   font-weight: 600;
+}
+.q-lib-space-badge {
+  background: var(--q-brand-subtle);
+  color: var(--q-brand-text);
+  font-weight: 500;
+  flex-shrink: 0;
 }
 .q-lib-main {
   display: flex;
@@ -37547,6 +37558,7 @@ function DocTable({
   loading = false,
   error: error2 = null,
   hideSpaceColumn = false,
+  inPersonalSpace = false,
   onRetry,
   onOpenDoc,
   onDraftWithDoc,
@@ -37565,6 +37577,8 @@ function DocTable({
       title: "名称",
       render: (row) => {
         const badge = extBadgeText(row);
+        const rowSpaceType = row.space_type || row.space_kind || "";
+        const showSharedSpaceBadge = inPersonalSpace && (rowSpaceType === "dept" || rowSpaceType === "team") && Boolean(row.space_name);
         return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 10, minWidth: 0 }, children: [
           /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "q-ext-badge", "data-ext": badge, children: badge }),
           /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
@@ -37581,7 +37595,9 @@ function DocTable({
               children: row.title
             }
           ),
+          showSharedSpaceBadge ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Tag, { className: "q-lib-space-badge", icon: rowSpaceType === "dept" ? "building" : "folder", children: row.space_name }) : null,
           row.is_artifact ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Tag, { children: "AI 对话产出" }) : null,
+          row.source === "chat_upload" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Tag, { children: "对话上传" }) : null,
           row.starred ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Icon, { name: "star", size: 13, filled: true, style: { color: "var(--q-warn)", flexShrink: 0 } }) : null
         ] });
       }
@@ -37888,6 +37904,7 @@ function SpaceNav({
   spaces = [],
   navMode,
   onSelectMode,
+  isWritableTeamSpace = false,
   canCreateFolder,
   onNewDocx,
   onNewXlsx,
@@ -37900,13 +37917,19 @@ function SpaceNav({
   const personalSpace = spaces.find((s) => s.kind === "personal");
   const templateSpace = spaces.find((s) => s.kind === "company_templates");
   const sharedSpaces = spaces.filter((s) => s.kind === "dept" || s.kind === "team");
+  const createButtonLabel = isWritableTeamSpace ? "+ 新建 / 上传至本库" : "+ 新建 / 上传（我的空间）";
   const createItems = [
     { key: "docx", icon: "fileText", label: "新建 Word 文档 (.docx)", onClick: onNewDocx },
     { key: "xlsx", icon: "table", label: "新建 Excel 表格 (.xlsx)", onClick: onNewXlsx },
     { key: "pptx", icon: "layers", label: "新建 PPT 演示 (.pptx)", onClick: onNewPptx },
     { key: "md", icon: "penLine", label: "新建在线云文档", onClick: onNewMarkdown },
     { divider: true },
-    { key: "upload", icon: "upload", label: "上传本地文件", onClick: onUploadClick },
+    {
+      key: "upload",
+      icon: "upload",
+      label: isWritableTeamSpace ? "上传本地文件至本库" : "上传本地文件（我的空间）",
+      onClick: onUploadClick
+    },
     canCreateFolder ? { key: "folder", icon: "folder", label: "新建文件夹", onClick: onNewFolder } : null
   ];
   return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("aside", { className: "q-lib-nav", "data-testid": "library-space-nav", children: [
@@ -37914,17 +37937,16 @@ function SpaceNav({
       DropdownMenu,
       {
         align: "left",
-        label: "新建或上传资料",
+        label: createButtonLabel,
         testId: "library-create-menu",
         items: createItems,
         trigger: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
           Button,
           {
             variant: "primary",
-            icon: "plus",
-            style: { width: "100%", justifyContent: "center" },
+            style: { width: "100%", justifyContent: "center", padding: "0 10px", fontSize: 13 },
             "data-testid": "library-new-btn",
-            children: "新建 / 上传"
+            children: createButtonLabel
           }
         )
       }
@@ -38103,6 +38125,7 @@ function LibraryPageInner({ layout }) {
   const [renameTitle, setRenameTitle] = (0, import_react16.useState)("");
   const [renaming, setRenaming] = (0, import_react16.useState)(false);
   const uploadInputRef = (0, import_react16.useRef)(null);
+  const tplUploadInputRef = (0, import_react16.useRef)(null);
   const docsReqSeqRef = (0, import_react16.useRef)(0);
   const searchReqSeqRef = (0, import_react16.useRef)(0);
   const searchTimerRef = (0, import_react16.useRef)(null);
@@ -38129,10 +38152,11 @@ function LibraryPageInner({ layout }) {
   const isTeamSpaceView = Boolean(
     activeSpaceObj && (activeSpaceObj.kind === "dept" || activeSpaceObj.kind === "team")
   );
+  const isWritableTeamSpace = Boolean(isTeamSpaceView && activeSpaceObj && activeSpaceObj.can_edit);
   const writableTargetSpaceId = (0, import_react16.useMemo)(() => {
-    if (activeSpaceObj && activeSpaceObj.can_edit) return activeSpaceObj.id;
+    if (isWritableTeamSpace && activeSpaceObj) return activeSpaceObj.id;
     return personalSpace ? personalSpace.id : "";
-  }, [activeSpaceObj, personalSpace]);
+  }, [isWritableTeamSpace, activeSpaceObj, personalSpace]);
   const loadDocs = (0, import_react16.useCallback)(async () => {
     const seq = ++docsReqSeqRef.current;
     setLoading(true);
@@ -38437,16 +38461,18 @@ function LibraryPageInner({ layout }) {
       if (toast) toast(err.message || "删除失败", "danger");
     }
   };
-  const handleUploadFileList = async (files) => {
+  const handleUploadFileList = async (files, overrideSpaceId = "") => {
     const arr = Array.from(files || []);
-    if (!arr.length || !writableTargetSpaceId) return;
+    const targetSpaceId = overrideSpaceId || writableTargetSpaceId;
+    if (!arr.length || !targetSpaceId) return;
+    const targetParentId = !overrideSpaceId && (isWritableTeamSpace || isPersonalSpaceView) ? parentId : "";
     let lastDocId = "";
     for (const f of arr) {
       try {
         const buf = await f.arrayBuffer();
         const qs = new URLSearchParams({
-          space_id: writableTargetSpaceId,
-          parent_id: activeSpaceObj && activeSpaceObj.can_edit ? parentId : "",
+          space_id: targetSpaceId,
+          parent_id: targetParentId,
           title: f.name
         });
         const res = await platformFetch(PBASE, `/api/library/docs?${qs.toString()}`, {
@@ -38455,13 +38481,26 @@ function LibraryPageInner({ layout }) {
           body: buf
         });
         if (res && res.doc && res.doc.id) lastDocId = res.doc.id;
-        if (toast) toast(`已上传：${f.name}`);
+        if (toast) {
+          const destLabel = overrideSpaceId ? "模板中心" : isWritableTeamSpace && activeSpaceObj ? activeSpaceObj.name : "我的空间";
+          toast(`已上传至「${destLabel}」：${f.name}`);
+        }
       } catch (err) {
         if (toast) toast(err.message || `上传 ${f.name} 失败`, "danger");
       }
     }
-    await loadDocs();
-    if (arr.length === 1 && lastDocId && (!activeSpaceObj || !activeSpaceObj.can_edit)) {
+    const switchedToPersonal = !overrideSpaceId && !isWritableTeamSpace && !isPersonalSpaceView && personalSpace && targetSpaceId === personalSpace.id;
+    if (switchedToPersonal) {
+      setParentId("");
+      setFolderStack([]);
+      setChunkHits(null);
+      setSearchQ("");
+      setPersonalSourceFilter("all");
+      setNavMode({ view: "space", sub: "", spaceId: personalSpace.id });
+    } else {
+      await loadDocs();
+    }
+    if (arr.length === 1 && lastDocId && !overrideSpaceId && !isWritableTeamSpace) {
       setOpenDocId(lastDocId);
     }
   };
@@ -38469,6 +38508,13 @@ function LibraryPageInner({ layout }) {
     const files = Array.from(e.target && e.target.files || []);
     e.target.value = "";
     await handleUploadFileList(files);
+  };
+  const handleTemplateUploadInput = async (e) => {
+    const files = Array.from(e.target && e.target.files || []);
+    e.target.value = "";
+    if (activeSpaceObj && activeSpaceObj.kind === "company_templates") {
+      await handleUploadFileList(files, activeSpaceObj.id);
+    }
   };
   const openCreateModal = (kind) => {
     const spec = CREATE_DEFAULTS[kind] || CREATE_DEFAULTS.md;
@@ -38496,11 +38542,12 @@ function LibraryPageInner({ layout }) {
         const isFolder = createModal.kind === "folder";
         const spec = CREATE_DEFAULTS[createModal.kind] || CREATE_DEFAULTS.md;
         const cleanTitle = modalTitle.trim();
+        const targetParentId = isWritableTeamSpace || isPersonalSpaceView ? parentId : "";
         const res = await platformFetch(PBASE, "/api/library/docs", {
           method: "POST",
           body: {
             space_id: writableTargetSpaceId,
-            parent_id: activeSpaceObj && activeSpaceObj.can_edit ? parentId : "",
+            parent_id: targetParentId,
             is_folder: isFolder,
             title: cleanTitle,
             ext: spec.ext,
@@ -38510,7 +38557,16 @@ function LibraryPageInner({ layout }) {
           }
         });
         setCreateModal(null);
-        await loadDocs();
+        if (!isWritableTeamSpace && !isPersonalSpaceView && personalSpace && writableTargetSpaceId === personalSpace.id) {
+          setParentId("");
+          setFolderStack([]);
+          setChunkHits(null);
+          setSearchQ("");
+          setPersonalSourceFilter("all");
+          setNavMode({ view: "space", sub: "", spaceId: personalSpace.id });
+        } else {
+          await loadDocs();
+        }
         if (!isFolder && res.doc && res.doc.id) {
           setOpenDocId(res.doc.id);
         }
@@ -38530,6 +38586,7 @@ function LibraryPageInner({ layout }) {
         spaces,
         navMode,
         onSelectMode: handleSelectNav,
+        isWritableTeamSpace,
         canCreateFolder: Boolean(writableTargetSpaceId),
         onNewDocx: () => openCreateModal("docx"),
         onNewXlsx: () => openCreateModal("xlsx"),
@@ -38546,9 +38603,20 @@ function LibraryPageInner({ layout }) {
         ref: uploadInputRef,
         type: "file",
         multiple: true,
-        accept: ".docx,.pptx,.xlsx,.pdf,.md,.csv,.txt,.html,.htm",
+        accept: ".docx,.pptx,.xlsx,.pdf,.md,.csv,.txt,.drawio,.mm,.png,.jpg,.jpeg,.webp,.svg,.json,.py,.html,.htm",
         style: { display: "none" },
         onChange: handleUploadInput
+      }
+    ),
+    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+      "input",
+      {
+        ref: tplUploadInputRef,
+        type: "file",
+        multiple: true,
+        accept: ".docx,.pptx,.xlsx,.md",
+        style: { display: "none" },
+        onChange: handleTemplateUploadInput
       }
     ),
     /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("section", { className: "q-lib-main", children: openDocId ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
@@ -38587,9 +38655,7 @@ function LibraryPageInner({ layout }) {
                 setParentId("");
                 setFolderStack([]);
                 setPersonalSourceFilter(next);
-                if (next === "artifacts") {
-                  void silentScanArtifacts();
-                }
+                void silentScanArtifacts();
               },
               testId: "personal-source-filter",
               items: [
@@ -38630,7 +38696,7 @@ function LibraryPageInner({ layout }) {
                 icon: "upload",
                 "data-testid": "space-upload-btn",
                 onClick: () => uploadInputRef.current && uploadInputRef.current.click(),
-                children: "上传资料"
+                children: "上传至本库"
               }
             ) : null
           ] }) : null,
@@ -38641,7 +38707,7 @@ function LibraryPageInner({ layout }) {
               variant: "secondary",
               icon: "upload",
               "data-testid": "template-upload-btn",
-              onClick: () => uploadInputRef.current && uploadInputRef.current.click(),
+              onClick: () => tplUploadInputRef.current && tplUploadInputRef.current.click(),
               children: "上传公共模板"
             }
           ) : null
@@ -38811,10 +38877,10 @@ function LibraryPageInner({ layout }) {
             FileDropzone,
             {
               label: "拖拽办公文件到此处，或点击上传至我的空间",
-              hint: "支持 Word (.docx)、Excel (.xlsx)、PPT (.pptx)、PDF、表格与云文档 (.md)，AI 对话生成的交付文件也会自动归集到这里",
-              accept: ".docx,.pptx,.xlsx,.pdf,.md,.csv,.png,.txt,.html,.htm",
+              hint: "支持 Word (.docx)、Excel (.xlsx)、PPT (.pptx)、PDF、图片、数据与云文档 (.md)，对话上传附件与 AI 生成交付物也会自动归集到这里",
+              accept: ".docx,.pptx,.xlsx,.pdf,.md,.csv,.txt,.drawio,.mm,.png,.jpg,.jpeg,.webp,.svg,.json,.py,.html,.htm",
               multiple: true,
-              onFiles: handleUploadFileList,
+              onFiles: (fileList) => handleUploadFileList(fileList),
               testId: "personal-upload-dropzone"
             }
           ) : null,
@@ -38825,6 +38891,7 @@ function LibraryPageInner({ layout }) {
               loading,
               error: loadErr,
               hideSpaceColumn: isPersonalSpaceView || isTeamSpaceView,
+              inPersonalSpace: isPersonalSpaceView,
               onRetry: loadDocs,
               onOpenDoc: handleOpenRow,
               onDraftWithDoc: handleDraftWithDoc,
@@ -38855,7 +38922,7 @@ function LibraryPageInner({ layout }) {
                     variant: "secondary",
                     icon: "upload",
                     onClick: () => uploadInputRef.current && uploadInputRef.current.click(),
-                    children: "上传本地文件"
+                    children: isWritableTeamSpace ? "上传至本库" : "上传至我的空间"
                   }
                 )
               ] }) : null
@@ -38894,16 +38961,24 @@ function LibraryPageInner({ layout }) {
           )
         ] }),
         children: /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("form", { onSubmit: handleConfirmCreate, style: { display: "flex", flexDirection: "column", gap: 14 }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Field, { label: "名称", required: true, children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-            Input,
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+            Field,
             {
-              autoFocus: true,
-              value: modalTitle,
-              onChange: (e) => setModalTitle(e.target.value),
-              "data-testid": "library-create-title-input",
-              placeholder: createModal && createModal.kind === "team" ? "例如：迎峰度冬专项知识库" : "请输入名称"
+              label: "名称",
+              required: true,
+              hint: createModal && createModal.kind !== "team" ? `保存至：${isWritableTeamSpace && activeSpaceObj ? activeSpaceObj.name : "我的空间"}` : void 0,
+              children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+                Input,
+                {
+                  autoFocus: true,
+                  value: modalTitle,
+                  onChange: (e) => setModalTitle(e.target.value),
+                  "data-testid": "library-create-title-input",
+                  placeholder: createModal && createModal.kind === "team" ? "例如：迎峰度冬专项知识库" : "请输入名称"
+                }
+              )
             }
-          ) }),
+          ),
           createModal && createModal.kind === "team" ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Field, { label: "知识库简介", children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
             Textarea,
             {

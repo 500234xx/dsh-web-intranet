@@ -712,13 +712,24 @@ def test_platform_mirrors_api_permissions_csrf_and_audit_loop(tmp_path, monkeypa
 
     npm_list = client.get("/api/mirrors/npm", headers=alice_brw).json()
     assert npm_list["public_registry_url"] == f"{pub_origin}/npm/"
-    assert npm_list["stats"]["package_count"] == 3
-    # @dsh-web/ui 置顶且受保护，@corp/echarts-helper 为非系统包，@deepseek-ai/* 标记系统内置
+    # 默认严格隐藏 @deepseek-ai/* 等 DSH 专属件（hidden_dsh_count == 1），仅返回 @dsh-web/ui 与通用包
+    assert npm_list["stats"]["package_count"] == 2
+    assert npm_list["stats"]["hidden_dsh_count"] == 1
     assert npm_list["packages"][0]["name"] == "@dsh-web/ui"
     assert npm_list["packages"][0]["is_system"] is True
+    assert npm_list["packages"][0]["featured"] is True
+    assert npm_list["packages"][0]["category"] == "ui"
+    assert all(not p["name"].startswith("@deepseek-ai/") for p in npm_list["packages"])
     corp_pkg = next(p for p in npm_list["packages"] if p["name"] == "@corp/echarts-helper")
     assert corp_pkg["is_system"] is False
     assert corp_pkg["latest_version"] == "1.3.0"
+
+    # 普通员工即使手动携带 ?include_dsh=1 仍不得泄露 DSH 内部包；管理员显式 ?include_dsh=1 可底层巡检
+    assert client.get("/api/mirrors/npm?include_dsh=1", headers=alice_brw).json()["stats"]["package_count"] == 2
+    adm_npm_all = client.get("/api/mirrors/npm?include_dsh=1", headers=adm_brw).json()
+    assert adm_npm_all["stats"]["package_count"] == 3
+    dsh_bash_pkg = next(p for p in adm_npm_all["packages"] if p["name"] == "@deepseek-ai/dsh-tool-bash")
+    assert dsh_bash_pkg["is_dsh_exclusive"] is True
 
     # 普通 npm 包不含 dsh.kind，绝不混入员工端能力广场
     cat_names = {it["item"] for it in client.get("/api/catalog", headers=alice_brw).json()["items"]}
@@ -1048,4 +1059,589 @@ console.log(JSON.stringify({{
     assert out["supOk"] is True
     assert out["eqCode"] == "/* cached equip client */"
     assert out["skillsCount"] == 1
+
+
+def test_golden_seed_packages_dual_abi_and_volume_diff_sync_without_resurrection(tmp_path):
+    """验证 Q3=A：
+    1) deploy/pypi/Dockerfile 预置 30 个黄金 Python 主包并补跑 Python 3.11 双 ABI 编译扩展轮子；
+    2) deploy/pypi/app.py 存量持久卷启动期按文件名差量补齐新种子包，且管理员 DELETE 的种子包记入 deleted_seeds 防重启复活；
+    3) deploy/instance/community-bundles.py 预置 11 个黄金 npm 包，不注入 dsh.kind='plugin'，保持普通开发包身份。
+    """
+    pypi_dockerfile = (REPO_ROOT / "deploy/pypi/Dockerfile").read_text(encoding="utf-8")
+    expected_30_pypi = [
+        "python-docx>=1.1.0",
+        "python-pptx>=1.0.0",
+        "openpyxl>=3.1.0",
+        "XlsxWriter>=3.2.0",
+        "pypdf>=4.2.0",
+        "pdfplumber>=0.11.0",
+        "pillow>=10.3.0",
+        "markdown>=3.6",
+        "pandas>=2.2.0",
+        "numpy>=1.26.0",
+        "tabulate>=0.9.0",
+        "requests>=2.32.0",
+        "httpx>=0.27.0",
+        "fastapi>=0.115.0",
+        "uvicorn>=0.30.0",
+        "pydantic>=2.7.0",
+        "sqlalchemy>=2.0.30",
+        "pymysql>=1.1.1",
+        "psycopg2-binary>=2.9.9",
+        "redis>=5.0.0",
+        "pyyaml>=6.0.1",
+        "beautifulsoup4>=4.12.0",
+        "lxml>=5.2.0",
+        "jinja2>=3.1.4",
+        "python-dotenv>=1.0.1",
+        "pytest>=8.0.0",
+        "loguru>=0.7.2",
+        "orjson>=3.10.0",
+        "chardet>=5.2.0",
+        "tqdm>=4.66.0",
+    ]
+    for spec in expected_30_pypi:
+        assert spec in pypi_dockerfile, f"missing golden pypi seed {spec} in deploy/pypi/Dockerfile"
+
+    assert "--python-version 3.11" in pypi_dockerfile
+    py311_block = pypi_dockerfile.split("--python-version 3.11", 1)[1]
+    for compiled_pkg in (
+        "pandas",
+        "numpy",
+        "pillow",
+        "lxml",
+        "pydantic",
+        "sqlalchemy",
+        "psycopg2-binary",
+        "orjson",
+    ):
+        assert compiled_pkg in py311_block
+
+    # 验证存量持久卷差量播种与 deleted_seeds 防复活
+    pypi_mod = _load_module_from_path("dsh_pypi_diff_sync", REPO_ROOT / "deploy/pypi/app.py")
+    seed_dir = tmp_path / "seed-v1"
+    data_dir = tmp_path / "pypi-data"
+    seed_dir.mkdir(parents=True)
+
+    fn_six, raw_six = _make_wheel("six", "1.16.0", summary="Python 2 and 3 compatibility")
+    (seed_dir / fn_six).write_bytes(raw_six)
+
+    # 首次启动（模拟旧版镜像已生成 .seeded_v1 且管理员额外上传了自研轮子）
+    _, adm_app_v1, _ = pypi_mod.create_apps(
+        data_dir=data_dir,
+        seed_pypi_dir=seed_dir,
+        seed_artifacts_dir=tmp_path / "empty-art",
+        admin_token="tok-diff-seed",
+    )
+    adm_c1 = TestClient(adm_app_v1)
+    hdr = {"Authorization": "Bearer tok-diff-seed"}
+    fn_custom, raw_custom = _make_wheel("corp_sdk", "0.2.0", summary="Internal SDK")
+    assert (
+        adm_c1.post(
+            "/internal/pypi/packages",
+            headers=hdr,
+            files=[("files", (fn_custom, raw_custom, "application/octet-stream"))],
+        ).status_code
+        == 200
+    )
+    assert (data_dir / "packages" / ".seeded_v1").is_file()
+    assert adm_c1.get("/internal/pypi/packages", headers=hdr).json()["stats"]["file_count"] == 2
+
+    # 模拟升级至新版镜像：/opt/pypi-seed 新增 pandas 双版本轮子与 requests 轮子，持久卷非空且已有 .seeded_v1
+    fn_pd312, raw_pd312 = _make_wheel(
+        "pandas",
+        "2.2.3",
+        filename="pandas-2.2.3-cp312-cp312-manylinux_2_17_x86_64.whl",
+    )
+    fn_pd311, raw_pd311 = _make_wheel(
+        "pandas",
+        "2.2.3",
+        filename="pandas-2.2.3-cp311-cp311-manylinux_2_17_x86_64.whl",
+    )
+    fn_req, raw_req = _make_wheel("requests", "2.32.3")
+    (seed_dir / fn_pd312).write_bytes(raw_pd312)
+    (seed_dir / fn_pd311).write_bytes(raw_pd311)
+    (seed_dir / fn_req).write_bytes(raw_req)
+
+    _, adm_app_v2, _ = pypi_mod.create_apps(
+        data_dir=data_dir,
+        seed_pypi_dir=seed_dir,
+        seed_artifacts_dir=tmp_path / "empty-art",
+        admin_token="tok-diff-seed",
+    )
+    adm_c2 = TestClient(adm_app_v2)
+    listed_v2 = adm_c2.get("/internal/pypi/packages", headers=hdr).json()
+    # six + corp_sdk + pandas(cp312+cp311) + requests = 5 个轮子、4 个项目
+    assert listed_v2["stats"]["file_count"] == 5
+    assert listed_v2["stats"]["project_count"] == 4
+    pd_proj = next(p for p in listed_v2["projects"] if p["normalized_name"] == "pandas")
+    assert {f["filename"] for f in pd_proj["files"]} == {fn_pd312, fn_pd311}
+
+    # 管理员显式删除种子轮子 requests -> 写入 deleted_seeds，再次重启容器绝不自动复活
+    assert adm_c2.delete(f"/internal/pypi/packages/{fn_req}", headers=hdr).status_code == 200
+    meta_on_disk = json.loads((data_dir / "metadata.json").read_text(encoding="utf-8"))
+    assert fn_req in meta_on_disk["deleted_seeds"]
+
+    _, adm_app_v3, _ = pypi_mod.create_apps(
+        data_dir=data_dir,
+        seed_pypi_dir=seed_dir,
+        seed_artifacts_dir=tmp_path / "empty-art",
+        admin_token="tok-diff-seed",
+    )
+    adm_c3 = TestClient(adm_app_v3)
+    listed_v3 = adm_c3.get("/internal/pypi/packages", headers=hdr).json()
+    assert listed_v3["stats"]["file_count"] == 4
+    assert all(p["normalized_name"] != "requests" for p in listed_v3["projects"])
+
+    # 验证 community-bundles.py 黄金前端包常量与非插件身份清洗
+    cb = _load_module_from_path("dsh_cb_golden", REPO_ROOT / "deploy/instance/community-bundles.py")
+    assert dict(cb.GOLDEN_NPM_PACKAGES) == {
+        "axios": "1.7.9",
+        "dayjs": "1.11.13",
+        "lodash-es": "4.17.21",
+        "echarts": "5.6.0",
+        "lucide-react": "0.468.0",
+        "zustand": "5.0.2",
+        "clsx": "2.1.1",
+        "xlsx": "0.18.5",
+        "marked": "15.0.3",
+        "dompurify": "3.2.3",
+        "zod": "3.24.1",
+    }
+    stage = tmp_path / "cb-stage"
+    out_bundles = tmp_path / "cb-out"
+    for gname, gver in [("axios", "1.7.9"), ("lucide-react", "0.468.0")]:
+        pdir = stage / "node_modules" / gname
+        pdir.mkdir(parents=True)
+        (pdir / "package.json").write_text(
+            json.dumps(
+                {
+                    "name": gname,
+                    "version": gver,
+                    "peerDependencies": {"react": "^18.0.0"},
+                    "dsh": {"kind": "plugin"},
+                }
+            ),
+            encoding="utf-8",
+        )
+    pack_res = cb.pack_stage_directory(stage, out_bundles)
+    assert {"axios", "lucide-react"}.issubset(pack_res["found_golden"])
+    for fn in ("axios-1.7.9.tgz", "lucide-react-0.468.0.tgz"):
+        with tarfile.open(out_bundles / fn, "r:gz") as tf:
+            pjson = json.loads(tf.extractfile("package/package.json").read())
+            assert "dsh" not in pjson
+            assert pjson["peerDependenciesMeta"]["react"] == {"optional": True}
+
+
+def test_mirrors_categories_dsh_isolation_n1_perf_meta_override_and_requests_loop(tmp_path, monkeypatch):
+    """验证 Q1=A、Q2=A、Q4=A 及双端前端契约：
+    - pip 6 大分类 + npm 5+1 分类、黄金主包中文说明与 featured=True、未知底层轮子默认 deps + featured=False；
+    - npm 严格过滤 @deepseek-ai/*、dsh-web-*（保留 @dsh-web/ui 为 ui 类第 1 推荐主包）及 catalog 插件/应用包；
+    - 底层非主推包零单包串行 HTTP 请求（防 N+1 拖慢）；
+    - 上传时指定分类/简介/推荐标记 + PUT /api/admin/mirrors/meta 动态改归类并记审计；
+    - GET/POST /api/mirrors/requests 与 PATCH /api/admin/mirrors/requests/{id} 权限隔离、防刷校验与审批闭环。
+    """
+    from app.foundation import IscSyncStore, MirrorGovernanceStore
+    from app.mirrors import (
+        GOLDEN_NPM_PACKAGES,
+        GOLDEN_PYPI_PACKAGES,
+        NPM_CATEGORIES,
+        PYPI_CATEGORIES,
+        is_dsh_exclusive,
+    )
+
+    assert [c["id"] for c in PYPI_CATEGORIES] == ["data", "office", "web", "db", "parse", "deps"]
+    assert [c["id"] for c in NPM_CATEGORIES] == ["ui", "viz", "office", "utils", "build", "deps"]
+    assert len(GOLDEN_PYPI_PACKAGES) >= 35
+    assert len(GOLDEN_NPM_PACKAGES) == 12
+    assert GOLDEN_NPM_PACKAGES["@dsh-web/ui"]["category"] == "ui"
+    assert GOLDEN_NPM_PACKAGES["@dsh-web/ui"]["featured"] is True
+
+    pypi_mod = _load_module_from_path("dsh_pypi_gov_test", REPO_ROOT / "deploy/pypi/app.py")
+    pf_token = "pf-gov-tok"
+    pub_origin = "https://dsh.intranet.local"
+    monkeypatch.setenv("DSH_PUBLIC_ORIGIN", pub_origin)
+    monkeypatch.setenv("DSH_PLATFORM_API_TOKEN", pf_token)
+    monkeypatch.setenv("DSH_PYPI_ADMIN_URL", "http://pypi:8081")
+    monkeypatch.setenv("DSH_NPM_REGISTRY", "http://verdaccio:4873")
+    monkeypatch.setenv("MARKET_BOT_PASSWORD", "bot-pw-gov")
+    _VERDACCIO_TOKEN_CACHE.clear()
+
+    seed_py = tmp_path / "seed-py"
+    seed_py.mkdir(parents=True)
+    for dist, ver in [("pandas", "2.2.3"), ("python_docx", "1.1.2"), ("urllib3", "2.2.2")]:
+        w_fn, w_raw = _make_wheel(dist, ver, summary=f"English upstream summary for {dist}")
+        (seed_py / w_fn).write_bytes(w_raw)
+
+    _, pypi_adm_app, _ = pypi_mod.create_apps(
+        data_dir=tmp_path / "pypi-vol",
+        seed_pypi_dir=seed_py,
+        seed_artifacts_dir=tmp_path / "seed-art",
+        admin_token=pf_token,
+        public_origin=pub_origin,
+    )
+
+    # 模拟含 DSH 引擎包、工作台社区插件、业务应用、@dsh-web/ui、黄金包及 40 个底层传递依赖的 Verdaccio
+    npm_entries = [
+        {"name": "@deepseek-ai/dsh-core", "version": "0.2.2", "description": "core"},
+        {"name": "dsh-web-nav", "version": "1.0.0", "description": "internal nav"},
+        {"name": "dsh-genui", "version": "0.3.4", "description": "workbench plugin"},
+        {"name": "gongwen-skill", "version": "2.17.0", "description": "gongwen plugin"},
+        {"name": "dsh-web-supervision", "version": "1.0.5", "description": "supervision app"},
+        {"name": "@dsh-web/ui", "version": "2.0.0", "description": "ui kit"},
+        {"name": "axios", "version": "1.7.9", "description": "Promise based HTTP client"},
+        {"name": "echarts", "version": "5.6.0", "description": "Apache ECharts"},
+        *[
+            {"name": f"sub-dep-pkg-{i}", "version": "1.0.0", "description": f"transitive dep {i}"}
+            for i in range(40)
+        ],
+    ]
+    single_pkg_get_calls: list[str] = []
+
+    class FakeResp:
+        def __init__(self, code: int, body):
+            self.status_code = code
+            self._body = body
+            self.text = json.dumps(body, ensure_ascii=False)
+            self.headers = {"content-type": "application/json"}
+
+        def json(self):
+            return self._body
+
+    def fake_verdaccio_get(url: str, timeout: float = 10.0, **kw):
+        if url.endswith("/-/verdaccio/data/packages"):
+            return FakeResp(200, npm_entries)
+        tail = urllib.parse.unquote(url.removeprefix("http://verdaccio:4873/"))
+        single_pkg_get_calls.append(tail)
+        return FakeResp(
+            200,
+            {
+                "name": tail,
+                "dist-tags": {"latest": "2.0.0" if tail == "@dsh-web/ui" else "1.7.9"},
+                "versions": {"1.0.0": {}, "2.0.0": {}} if tail == "@dsh-web/ui" else {"1.7.9": {}},
+            },
+        )
+
+    def fake_verdaccio_put(url: str, json=None, headers=None, timeout: float = 30.0):
+        if "/-/user/org.couchdb.user:" in url:
+            return FakeResp(201, {"ok": True, "token": "gov-bot-jwt"})
+        pkg_name = (json or {}).get("name", "")
+        ver = next(iter(((json or {}).get("versions") or {}).keys()), "1.0.0")
+        npm_entries.append({"name": pkg_name, "version": ver, "description": (json or {}).get("description", "")})
+        return FakeResp(201, {"ok": True})
+
+    monkeypatch.setattr(httpx, "get", fake_verdaccio_get)
+    monkeypatch.setattr(httpx, "put", fake_verdaccio_put)
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    from sqlalchemy import text as sa_text
+
+    with engine.begin() as conn:
+        conn.execute(
+            sa_text(
+                "CREATE TABLE isc_users (user_id TEXT PRIMARY KEY, login_name TEXT, real_name TEXT,"
+                " user_status TEXT, bizorg_id TEXT, position_name TEXT, position_code TEXT DEFAULT '',"
+                " duty TEXT DEFAULT '', employ_no TEXT DEFAULT '', base_org_id TEXT DEFAULT '',"
+                " email TEXT DEFAULT '', mobile TEXT DEFAULT '', job TEXT DEFAULT '',"
+                " is_deleted INTEGER DEFAULT 0, update_date TEXT DEFAULT '', raw TEXT)"
+            )
+        )
+        conn.execute(
+            sa_text(
+                "CREATE TABLE isc_bizorgs (bizorg_id TEXT PRIMARY KEY, bizorg_name TEXT,"
+                " parent_bizorg_id TEXT, bizorg_type TEXT, bizorg_code TEXT DEFAULT '',"
+                " short_name TEXT DEFAULT '', bizorg_catlog TEXT DEFAULT '', sort_no TEXT DEFAULT '',"
+                " base_org_code TEXT DEFAULT '', bizorg_desc TEXT DEFAULT '',"
+                " is_deleted INTEGER DEFAULT 0, update_date TEXT DEFAULT '', raw TEXT)"
+            )
+        )
+        conn.execute(
+            sa_text(
+                "CREATE TABLE isc_user_orgs (user_id TEXT, bizorg_id TEXT, is_primary INTEGER DEFAULT 0,"
+                " update_date TEXT DEFAULT '', PRIMARY KEY (user_id, bizorg_id))"
+            )
+        )
+    isc = IscSyncStore(engine)
+    isc.apply(
+        "syncBizOrganization",
+        [
+            {"BIZORG_ID": "o1", "BIZORG_NAME": "信息通信分公司", "BIZORG_CATLOG": "1", "PARENT_BIZORG_ID": ""},
+            {"BIZORG_ID": "d1", "BIZORG_NAME": "架构研发部", "BIZORG_CATLOG": "2", "PARENT_BIZORG_ID": "o1"},
+        ],
+    )
+    isc.apply(
+        "syncUser",
+        [
+            {"USER_ID": "u1", "LOGIN_NAME": "alice", "REAL_NAME": "张敏", "USER_STATUS": "1", "BIZORG_ID": "d1"},
+            {"USER_ID": "u2", "LOGIN_NAME": "bob", "REAL_NAME": "李强", "USER_STATUS": "1", "BIZORG_ID": "d1"},
+        ],
+    )
+
+    audit = AuditLog(engine)
+    audit.ensure()
+    services = ServiceStore(engine)
+    services.ensure()
+    catalog = CatalogStore(engine)
+    catalog.ensure()
+    catalog.seed_builtins()
+    catalog.upsert_item(
+        "admin",
+        item="dsh-web-supervision",
+        category="app",
+        kind="plugin",
+        title="智能督办",
+        version="1.0.5",
+        visibility_mode="public",
+        default_enabled=True,
+        spec={"version": "1.0.5", "appKind": "business-app"},
+    )
+    mstore = MirrorGovernanceStore(engine)
+    mstore.ensure()
+
+    assert is_dsh_exclusive("@deepseek-ai/dsh-core", catalog=catalog) is True
+    assert is_dsh_exclusive("dsh-web-nav", catalog=catalog) is True
+    assert is_dsh_exclusive("dsh-genui", catalog=catalog) is True
+    assert is_dsh_exclusive("gongwen-skill", catalog=catalog) is True
+    assert is_dsh_exclusive("dsh-web-supervision", catalog=catalog) is True
+    assert is_dsh_exclusive("@dsh-web/ui", catalog=catalog) is False
+    assert is_dsh_exclusive("axios", catalog=catalog) is False
+
+    def identify(request: Request):
+        u = request.headers.get("x-test-user", "")
+        src = request.headers.get("x-test-source", "browser")
+        return (u, src) if u else (None, None)
+
+    def roles_of(username: str):
+        return {"platform-admin"} if username == "admin" else set()
+
+    pf_app = FastAPI()
+    register_mirrors_routes(
+        pf_app,
+        "",
+        catalog=catalog,
+        services=services,
+        audit=audit,
+        identify=identify,
+        roles_of=roles_of,
+        service_token=pf_token,
+        public_origin=pub_origin,
+        pypi_admin_transport=httpx.ASGITransport(app=pypi_adm_app),
+        mirror_store=mstore,
+    )
+    client = TestClient(pf_app)
+
+    alice_brw = {"x-test-user": "alice", "x-test-source": "browser", "Origin": pub_origin}
+    bob_brw = {"x-test-user": "bob", "x-test-source": "browser", "Origin": pub_origin}
+    alice_inst = {"x-test-user": "alice", "x-test-source": "instance"}
+    adm_brw = {"x-test-user": "admin", "x-test-source": "browser", "Origin": pub_origin}
+
+    # 1. Python 黄金主包与底层依赖分层
+    py_res = client.get("/api/pypi/packages", headers=alice_brw).json()
+    assert py_res["stats"]["project_count"] == 3
+    assert py_res["stats"]["featured_count"] == 2
+    assert py_res["stats"]["dep_count"] == 1
+    by_py = {p["normalized_name"]: p for p in py_res["projects"]}
+    assert by_py["pandas"]["category"] == "data" and by_py["pandas"]["featured"] is True
+    assert "数据清洗" in by_py["pandas"]["summary_zh"]
+    assert by_py["python-docx"]["category"] == "office" and by_py["python-docx"]["featured"] is True
+    assert by_py["urllib3"]["category"] == "deps" and by_py["urllib3"]["featured"] is False
+
+    # 2. Node (npm) DSH 隔离 + 40 个底层依赖零单包 HTTP 串行请求
+    npm_res = client.get("/api/mirrors/npm", headers=alice_brw).json()
+    assert npm_res["stats"]["hidden_dsh_count"] == 5
+    assert npm_res["stats"]["featured_count"] == 3  # @dsh-web/ui, axios, echarts
+    assert npm_res["stats"]["dep_count"] == 40
+    assert npm_res["packages"][0]["name"] == "@dsh-web/ui"
+    assert npm_res["packages"][0]["category"] == "ui"
+    npm_names = {p["name"] for p in npm_res["packages"]}
+    assert npm_names.isdisjoint(
+        {"@deepseek-ai/dsh-core", "dsh-web-nav", "dsh-genui", "gongwen-skill", "dsh-web-supervision"}
+    )
+    # 确认 40 个非主推底层包及 DSH 包均未触发单包详情 HTTP 请求
+    assert set(single_pkg_get_calls).issubset({"@dsh-web/ui", "axios", "echarts"})
+
+    # 3. 管理员带元数据上传新包 + PUT /api/admin/mirrors/meta 动态改归类
+    dm_py_fn, dm_py_raw = _make_wheel("dmPython", "2.5.5", summary="Dameng Python Driver")
+    r_up_dm = client.post(
+        "/api/admin/pypi/packages",
+        headers=adm_brw,
+        data={"category": "db", "summary_zh": "达梦 DM8 关系型数据库官方 Python 驱动"},
+        files=[("files", (dm_py_fn, dm_py_raw, "application/octet-stream"))],
+    )
+    assert r_up_dm.status_code == 200
+    py_after = {p["normalized_name"]: p for p in client.get("/api/pypi/packages", headers=alice_brw).json()["projects"]}
+    assert py_after["dmpython"]["category"] == "db"
+    assert py_after["dmpython"]["featured"] is True
+    assert py_after["dmpython"]["summary_zh"] == "达梦 DM8 关系型数据库官方 Python 驱动"
+
+    # 非管理员或非法分类调用 PUT /api/admin/mirrors/meta 均拦截
+    assert (
+        client.put(
+            "/api/admin/mirrors/meta",
+            headers=alice_brw,
+            json={"ecosystem": "pypi", "pkg_key": "urllib3", "category": "parse", "featured": True},
+        ).status_code
+        == 403
+    )
+    assert (
+        client.put(
+            "/api/admin/mirrors/meta",
+            headers=adm_brw,
+            json={"ecosystem": "npm", "pkg_key": "axios", "category": "invalid-cat", "featured": True},
+        ).status_code
+        == 400
+    )
+
+    # 管理员将底层包 sub-dep-pkg-0 提升为 utils 推荐主包
+    r_meta = client.put(
+        "/api/admin/mirrors/meta",
+        headers=adm_brw,
+        json={
+            "ecosystem": "npm",
+            "pkg_key": "sub-dep-pkg-0",
+            "category": "utils",
+            "summary_zh": "内网通用数据编解码基础工具库",
+            "featured": True,
+        },
+    )
+    assert r_meta.status_code == 200
+    promoted = next(
+        p
+        for p in client.get("/api/mirrors/npm", headers=alice_brw).json()["packages"]
+        if p["name"] == "sub-dep-pkg-0"
+    )
+    assert promoted["category"] == "utils"
+    assert promoted["featured"] is True
+    assert promoted["summary_zh"] == "内网通用数据编解码基础工具库"
+
+    # 4. 缺包需求申请闭环（提交校验、防刷去重、员工隔离、管理员审批与审计）
+    assert (
+        client.post(
+            "/api/mirrors/requests",
+            headers=alice_inst,  # 实例令牌禁止代提申请
+            json={"ecosystem": "pypi", "pkg_name": "polars", "reason": "高性能列式计算"},
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            "/api/mirrors/requests",
+            headers=alice_brw,
+            json={"ecosystem": "pypi", "pkg_name": "", "reason": "空包名"},
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/api/mirrors/requests",
+            headers=alice_brw,
+            json={"ecosystem": "pypi", "pkg_name": "polars", "reason": ""},
+        ).status_code
+        == 400
+    )
+
+    r_req_alice = client.post(
+        "/api/mirrors/requests",
+        headers=alice_brw,
+        json={
+            "ecosystem": "pypi",
+            "pkg_name": "polars",
+            "version_hint": ">=1.0.0",
+            "reason": "月度全量台账百万行快速聚合清洗需要",
+        },
+    )
+    assert r_req_alice.status_code == 200, r_req_alice.text
+    req_alice_id = r_req_alice.json()["request"]["id"]
+    assert r_req_alice.json()["request"]["requester_name"] == "张敏"
+
+    # 同一人重复提交相同待处理包返回 409 防刷拦截
+    assert (
+        client.post(
+            "/api/mirrors/requests",
+            headers=alice_brw,
+            json={"ecosystem": "pypi", "pkg_name": "Polars", "reason": "重复提交"},
+        ).status_code
+        == 409
+    )
+
+    r_req_bob = client.post(
+        "/api/mirrors/requests",
+        headers=bob_brw,
+        json={"ecosystem": "npm", "pkg_name": "pinia", "version_hint": "^2.2.0", "reason": "前端状态管理"},
+    )
+    assert r_req_bob.status_code == 200
+    req_bob_id = r_req_bob.json()["request"]["id"]
+
+    # 普通员工仅见本人记录，传 ?all=1 返回 403；管理员传 ?all=1 返回全员列表及部门路径
+    alice_own = client.get("/api/mirrors/requests", headers=alice_brw).json()
+    assert len(alice_own["requests"]) == 1
+    assert alice_own["requests"][0]["pkg_name"] == "polars"
+    assert client.get("/api/mirrors/requests?all=1", headers=alice_brw).status_code == 403
+
+    adm_all = client.get("/api/mirrors/requests?all=1", headers=adm_brw).json()
+    assert adm_all["pending_count"] == 2
+    assert len(adm_all["requests"]) == 2
+    assert any(r["dept_path"] == "信息通信分公司/架构研发部" for r in adm_all["requests"])
+
+    # 普通员工不可调用管理员审批接口；管理员分别标记已上线与驳回
+    assert (
+        client.patch(
+            f"/api/admin/mirrors/requests/{req_alice_id}",
+            headers=alice_brw,
+            json={"status": "fulfilled"},
+        ).status_code
+        == 403
+    )
+    r_fulfill = client.patch(
+        f"/api/admin/mirrors/requests/{req_alice_id}",
+        headers=adm_brw,
+        json={"status": "fulfilled", "admin_note": "已导入 polars 1.12.0 cp311/cp312 轮子"},
+    )
+    assert r_fulfill.status_code == 200
+    assert r_fulfill.json()["request"]["status"] == "fulfilled"
+
+    r_reject = client.patch(
+        f"/api/admin/mirrors/requests/{req_bob_id}",
+        headers=adm_brw,
+        json={"status": "rejected", "admin_note": "平台前端统一采用 React 技术栈，已内置 zustand"},
+    )
+    assert r_reject.status_code == 200
+    assert r_reject.json()["request"]["status"] == "rejected"
+
+    assert client.get("/api/mirrors/requests?all=1", headers=adm_brw).json()["pending_count"] == 0
+    alice_after = client.get("/api/mirrors/requests", headers=alice_brw).json()["requests"][0]
+    assert alice_after["status"] == "fulfilled"
+    assert "polars 1.12.0" in alice_after["admin_note"]
+
+    logged_actions = {ev["action"] for ev in audit.list(50)}
+    assert {"mirror_meta_update", "mirror_request_submit", "mirror_request_handle"}.issubset(logged_actions)
+
+    # 5. 双端 UI 编译产物与管理面板契约核验
+    market_bundle = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/lib/client.js").read_text(encoding="utf-8")
+    ops_catalog_js = (REPO_ROOT / "deploy/platform/app/ops_ui/panels/catalog.js").read_text(encoding="utf-8")
+    for token in (
+        "Windows PowerShell",
+        "平台对话与工坊直用",
+        "离线文件直链说明",
+        "申请补充新包",
+        "显示底层依赖包",
+        "复制合并安装命令",
+        "下载 requirements.txt",
+        "下载 package.json 片段",
+        "mirrors-batch-bar",
+        "mirrors-request-drawer",
+    ):
+        assert token in market_bundle, f"missing employee UI token {token!r} in market lib/client.js"
+
+    for ops_token in (
+        "缺包需求（待处理",
+        "标记已上线",
+        "编辑归类",
+        "查看 DSH 系统与插件底层包",
+        "设为推荐主包",
+        "/admin/mirrors/meta",
+        "/admin/mirrors/requests/",
+    ):
+        assert ops_token in ops_catalog_js, f"missing ops UI token {ops_token!r} in ops_ui/panels/catalog.js"
+
 

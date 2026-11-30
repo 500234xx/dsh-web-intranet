@@ -61,6 +61,7 @@ function LibraryPageInner({ layout }) {
   const [renaming, setRenaming] = useState(false);
 
   const uploadInputRef = useRef(null);
+  const tplUploadInputRef = useRef(null);
   const docsReqSeqRef = useRef(0);
   const searchReqSeqRef = useRef(0);
   const searchTimerRef = useRef(null);
@@ -90,11 +91,12 @@ function LibraryPageInner({ layout }) {
   const isTeamSpaceView = Boolean(
     activeSpaceObj && (activeSpaceObj.kind === 'dept' || activeSpaceObj.kind === 'team'),
   );
+  const isWritableTeamSpace = Boolean(isTeamSpaceView && activeSpaceObj && activeSpaceObj.can_edit);
 
   const writableTargetSpaceId = useMemo(() => {
-    if (activeSpaceObj && activeSpaceObj.can_edit) return activeSpaceObj.id;
+    if (isWritableTeamSpace && activeSpaceObj) return activeSpaceObj.id;
     return personalSpace ? personalSpace.id : '';
-  }, [activeSpaceObj, personalSpace]);
+  }, [isWritableTeamSpace, activeSpaceObj, personalSpace]);
 
   const loadDocs = useCallback(async () => {
     const seq = ++docsReqSeqRef.current;
@@ -441,17 +443,21 @@ function LibraryPageInner({ layout }) {
     }
   };
 
-  const handleUploadFileList = async (files) => {
+  const handleUploadFileList = async (files, overrideSpaceId = '') => {
     const arr = Array.from(files || []);
-    if (!arr.length || !writableTargetSpaceId) return;
+    const targetSpaceId = overrideSpaceId || writableTargetSpaceId;
+    if (!arr.length || !targetSpaceId) return;
+
+    const targetParentId =
+      !overrideSpaceId && (isWritableTeamSpace || isPersonalSpaceView) ? parentId : '';
 
     let lastDocId = '';
     for (const f of arr) {
       try {
         const buf = await f.arrayBuffer();
         const qs = new URLSearchParams({
-          space_id: writableTargetSpaceId,
-          parent_id: activeSpaceObj && activeSpaceObj.can_edit ? parentId : '',
+          space_id: targetSpaceId,
+          parent_id: targetParentId,
           title: f.name,
         });
         const res = await platformFetch(PBASE, `/api/library/docs?${qs.toString()}`, {
@@ -460,13 +466,35 @@ function LibraryPageInner({ layout }) {
           body: buf,
         });
         if (res && res.doc && res.doc.id) lastDocId = res.doc.id;
-        if (toast) toast(`已上传：${f.name}`);
+        if (toast) {
+          const destLabel = overrideSpaceId
+            ? '模板中心'
+            : isWritableTeamSpace && activeSpaceObj
+              ? activeSpaceObj.name
+              : '我的空间';
+          toast(`已上传至「${destLabel}」：${f.name}`);
+        }
       } catch (err) {
         if (toast) toast(err.message || `上传 ${f.name} 失败`, 'danger');
       }
     }
-    await loadDocs();
-    if (arr.length === 1 && lastDocId && (!activeSpaceObj || !activeSpaceObj.can_edit)) {
+    const switchedToPersonal =
+      !overrideSpaceId &&
+      !isWritableTeamSpace &&
+      !isPersonalSpaceView &&
+      personalSpace &&
+      targetSpaceId === personalSpace.id;
+    if (switchedToPersonal) {
+      setParentId('');
+      setFolderStack([]);
+      setChunkHits(null);
+      setSearchQ('');
+      setPersonalSourceFilter('all');
+      setNavMode({ view: 'space', sub: '', spaceId: personalSpace.id });
+    } else {
+      await loadDocs();
+    }
+    if (arr.length === 1 && lastDocId && !overrideSpaceId && !isWritableTeamSpace) {
       setOpenDocId(lastDocId);
     }
   };
@@ -475,6 +503,14 @@ function LibraryPageInner({ layout }) {
     const files = Array.from((e.target && e.target.files) || []);
     e.target.value = '';
     await handleUploadFileList(files);
+  };
+
+  const handleTemplateUploadInput = async (e) => {
+    const files = Array.from((e.target && e.target.files) || []);
+    e.target.value = '';
+    if (activeSpaceObj && activeSpaceObj.kind === 'company_templates') {
+      await handleUploadFileList(files, activeSpaceObj.id);
+    }
   };
 
   const openCreateModal = (kind) => {
@@ -504,11 +540,12 @@ function LibraryPageInner({ layout }) {
         const isFolder = createModal.kind === 'folder';
         const spec = CREATE_DEFAULTS[createModal.kind] || CREATE_DEFAULTS.md;
         const cleanTitle = modalTitle.trim();
+        const targetParentId = isWritableTeamSpace || isPersonalSpaceView ? parentId : '';
         const res = await platformFetch(PBASE, '/api/library/docs', {
           method: 'POST',
           body: {
             space_id: writableTargetSpaceId,
-            parent_id: activeSpaceObj && activeSpaceObj.can_edit ? parentId : '',
+            parent_id: targetParentId,
             is_folder: isFolder,
             title: cleanTitle,
             ext: spec.ext,
@@ -516,7 +553,16 @@ function LibraryPageInner({ layout }) {
           },
         });
         setCreateModal(null);
-        await loadDocs();
+        if (!isWritableTeamSpace && !isPersonalSpaceView && personalSpace && writableTargetSpaceId === personalSpace.id) {
+          setParentId('');
+          setFolderStack([]);
+          setChunkHits(null);
+          setSearchQ('');
+          setPersonalSourceFilter('all');
+          setNavMode({ view: 'space', sub: '', spaceId: personalSpace.id });
+        } else {
+          await loadDocs();
+        }
         if (!isFolder && res.doc && res.doc.id) {
           setOpenDocId(res.doc.id);
         }
@@ -545,6 +591,7 @@ function LibraryPageInner({ layout }) {
           spaces={spaces}
           navMode={navMode}
           onSelectMode={handleSelectNav}
+          isWritableTeamSpace={isWritableTeamSpace}
           canCreateFolder={Boolean(writableTargetSpaceId)}
           onNewDocx={() => openCreateModal('docx')}
           onNewXlsx={() => openCreateModal('xlsx')}
@@ -559,9 +606,17 @@ function LibraryPageInner({ layout }) {
           ref={uploadInputRef}
           type="file"
           multiple
-          accept=".docx,.pptx,.xlsx,.pdf,.md,.csv,.txt,.html,.htm"
+          accept=".docx,.pptx,.xlsx,.pdf,.md,.csv,.txt,.drawio,.mm,.png,.jpg,.jpeg,.webp,.svg,.json,.py,.html,.htm"
           style={{ display: 'none' }}
           onChange={handleUploadInput}
+        />
+        <input
+          ref={tplUploadInputRef}
+          type="file"
+          multiple
+          accept=".docx,.pptx,.xlsx,.md"
+          style={{ display: 'none' }}
+          onChange={handleTemplateUploadInput}
         />
 
         <section className="q-lib-main">
@@ -603,9 +658,7 @@ function LibraryPageInner({ layout }) {
                         setParentId('');
                         setFolderStack([]);
                         setPersonalSourceFilter(next);
-                        if (next === 'artifacts') {
-                          void silentScanArtifacts();
-                        }
+                        void silentScanArtifacts();
                       }}
                       testId="personal-source-filter"
                       items={[
@@ -646,7 +699,7 @@ function LibraryPageInner({ layout }) {
                           data-testid="space-upload-btn"
                           onClick={() => uploadInputRef.current && uploadInputRef.current.click()}
                         >
-                          上传资料
+                          上传至本库
                         </Button>
                       ) : null}
                     </div>
@@ -658,7 +711,7 @@ function LibraryPageInner({ layout }) {
                       variant="secondary"
                       icon="upload"
                       data-testid="template-upload-btn"
-                      onClick={() => uploadInputRef.current && uploadInputRef.current.click()}
+                      onClick={() => tplUploadInputRef.current && tplUploadInputRef.current.click()}
                     >
                       上传公共模板
                     </Button>
@@ -836,10 +889,10 @@ function LibraryPageInner({ layout }) {
                     ) : isPersonalSpaceView && personalSourceFilter !== 'artifacts' ? (
                       <FileDropzone
                         label="拖拽办公文件到此处，或点击上传至我的空间"
-                        hint="支持 Word (.docx)、Excel (.xlsx)、PPT (.pptx)、PDF、表格与云文档 (.md)，AI 对话生成的交付文件也会自动归集到这里"
-                        accept=".docx,.pptx,.xlsx,.pdf,.md,.csv,.png,.txt,.html,.htm"
+                        hint="支持 Word (.docx)、Excel (.xlsx)、PPT (.pptx)、PDF、图片、数据与云文档 (.md)，对话上传附件与 AI 生成交付物也会自动归集到这里"
+                        accept=".docx,.pptx,.xlsx,.pdf,.md,.csv,.txt,.drawio,.mm,.png,.jpg,.jpeg,.webp,.svg,.json,.py,.html,.htm"
                         multiple
-                        onFiles={handleUploadFileList}
+                        onFiles={(fileList) => handleUploadFileList(fileList)}
                         testId="personal-upload-dropzone"
                       />
                     ) : null}
@@ -849,6 +902,7 @@ function LibraryPageInner({ layout }) {
                       loading={loading}
                       error={loadErr}
                       hideSpaceColumn={isPersonalSpaceView || isTeamSpaceView}
+                      inPersonalSpace={isPersonalSpaceView}
                       onRetry={loadDocs}
                       onOpenDoc={handleOpenRow}
                       onDraftWithDoc={handleDraftWithDoc}
@@ -892,7 +946,7 @@ function LibraryPageInner({ layout }) {
                               icon="upload"
                               onClick={() => uploadInputRef.current && uploadInputRef.current.click()}
                             >
-                              上传本地文件
+                              {isWritableTeamSpace ? '上传至本库' : '上传至我的空间'}
                             </Button>
                           </div>
                         ) : null
@@ -934,7 +988,15 @@ function LibraryPageInner({ layout }) {
           }
         >
           <form onSubmit={handleConfirmCreate} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <Field label="名称" required>
+            <Field
+              label="名称"
+              required
+              hint={
+                createModal && createModal.kind !== 'team'
+                  ? `保存至：${isWritableTeamSpace && activeSpaceObj ? activeSpaceObj.name : '我的空间'}`
+                  : undefined
+              }
+            >
               <Input
                 autoFocus
                 value={modalTitle}

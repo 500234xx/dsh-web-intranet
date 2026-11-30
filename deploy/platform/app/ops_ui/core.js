@@ -244,6 +244,9 @@ const ACTION_MAP = {
   npm_delete: '移除 Node 前端依赖包',
   artifact_upload: '上传驱动或离线工具包',
   artifact_delete: '移除驱动或离线工具包',
+  mirror_meta_update: '维护软件包分类与推荐属性',
+  mirror_request_submit: '提交内网缺包补录申请',
+  mirror_request_handle: '处理内网缺包补录申请',
   catalog_visual_save: '保存官方数字员工或技能',
   catalog_acl_update: '更新能力组织授权',
   catalog_grant: '调整能力授权范围',
@@ -295,7 +298,7 @@ export function actionLabel(code) {
   if (key.startsWith('egress_')) return '联网访问策略变更';
   if (key.startsWith('vault_')) return '托管凭据安全事件';
   if (key.startsWith('browser_')) return '网页自动操作';
-  if (key.startsWith('pypi_') || key.startsWith('npm_') || key.startsWith('artifact_')) return '内网软件源治理';
+  if (key.startsWith('pypi_') || key.startsWith('npm_') || key.startsWith('artifact_') || key.startsWith('mirror_')) return '内网软件源治理';
   if (key.startsWith('catalog_') || key.startsWith('plugin_') || key.startsWith('publish_')) return '能力目录与上架治理';
   if (key.startsWith('workshop_') || key.startsWith('toolbox_') || key.startsWith('mcp_')) return '工具箱与工坊操作';
   if (key.startsWith('model_')) return '大模型网关治理';

@@ -7,6 +7,7 @@ export function DocTable({
   loading = false,
   error = null,
   hideSpaceColumn = false,
+  inPersonalSpace = false,
   onRetry,
   onOpenDoc,
   onDraftWithDoc,
@@ -25,6 +26,11 @@ export function DocTable({
       title: '名称',
       render: (row) => {
         const badge = extBadgeText(row);
+        const rowSpaceType = row.space_type || row.space_kind || '';
+        const showSharedSpaceBadge =
+          inPersonalSpace &&
+          (rowSpaceType === 'dept' || rowSpaceType === 'team') &&
+          Boolean(row.space_name);
         return (
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
             <span className="q-ext-badge" data-ext={badge}>
@@ -42,7 +48,13 @@ export function DocTable({
             >
               {row.title}
             </span>
+            {showSharedSpaceBadge ? (
+              <Tag className="q-lib-space-badge" icon={rowSpaceType === 'dept' ? 'building' : 'folder'}>
+                {row.space_name}
+              </Tag>
+            ) : null}
             {row.is_artifact ? <Tag>AI 对话产出</Tag> : null}
+            {row.source === 'chat_upload' ? <Tag>对话上传</Tag> : null}
             {row.starred ? <Icon name="star" size={13} filled style={{ color: 'var(--q-warn)', flexShrink: 0 }} /> : null}
           </div>
         );

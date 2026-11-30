@@ -4,8 +4,8 @@
 
 1. **系统必须件（预装通道，`DSH_PLUGINS`）**：镜像 `/opt/dsh-plugins/` 下的 6 个平台骨架插件（`dsh-web-nav`、`dsh-web-library`、`dsh-web-market`、`dsh-web-browser-sidebar`、`dsh-web-entry-menu`、`dsh-web-default-model`），由 `start.sh` 调用 `preinstall-plugins.sh` 在实例启动时固定装入 `web` profile，不进入「工具箱 → 能力广场」卡片、用户不可卸载。
 2. **业务应用（`category = "app"`，跨仓挂载与免重启热同步契约）**：独立仓库开发的重界面业务应用（如 `../dsh-supervision` 的 `dsh-web-supervision` 或全栈一体包应用），在 `package.json` 声明 `"dsh": { "kind": "plugin", "appKind": "business-app" }`（全栈一体包可同时包含 `package/service/` 后端源码）打包为 `.tgz`，经运营管理台 `/ops`「应用与能力中心」上传（新上架应用默认可见范围为 `orgs=[]`，须显式勾选 ISC 组织子树后生效）。除实例启动期由 `fulfill-plugins.sh` 静态装入外，员工端前端通过轮询与窗口焦点事件同步本人已授权业务应用，支持新上架授权或刚下架应用免重启工作台动态挂载/移除左侧主导航入口与页内同源视图。
-3. **对话增强能力（`preset | skill | mcp`，能力广场 + 我的工坊）**：
-   - **官方与组织级能力**：8 名平台内置数字员工（「公文拟稿专员」「汇报 PPT 专家」「资料库问答顾问」「数据分析与图表专家」「会议纪要与周报秘书」「制度与合同审校顾问」「技术方案与架构专员」「内网门户采编专员」）及管理员上架/审核通过的数字员工（`preset`）、技能（`skill`）、扩展工具连接器（`mcp`）进入「工具箱 → 能力广场」，按 ISC 四级组织树继承可见；员工点击启用/停用均由 `dsh-web-market/host.js` 在运行期即时热生效。
+3. **对话与工作台增强能力（`preset | skill | mcp | plugin`，能力广场 + 我的工坊）**：
+   - **官方与组织级能力**：8 名平台内置数字员工（「公文拟稿专员」「汇报 PPT 专家」「资料库问答顾问」「数据分析与图表专家」「会议纪要与周报秘书」「制度与合同审校顾问」「技术方案与架构专员」「内网门户采编专员」）、12 项内置技能、2 套内置连接器及 **16 款精选离线工作台增强与办公插件（`category="plugin"`，6 项默认开启 + 10 项按需开启，统一与资料库 OnlyOffice 形成生成—归集—协同闭环）**，以及管理员上架/审核通过的能力进入「工具箱 → 能力广场」，按 ISC 四级组织树继承可见；`preset/skill/mcp` 启停由 `dsh-web-market/host.js` 即时热生效，`plugin` 启停由 `fulfill-plugins.sh` 经内网 `verdaccio` 幂等同步至个人 `web` profile。
    - **我的工坊自建能力**：员工可在「工具箱 → 我的工坊」整页编辑器中编写/上传个人技能（`.md`/`.zip`）、登记受控出站范围内的扩展工具连接器（`mcp`，联调期可填入模拟服务演示端点 `http://mock-isc:9100/mcp-demo` + `Bearer demo-secret-2026` 一键测通）、组装个人数字员工（填写「岗位职责说明」，持久化至 `~/.dsh/custom-presets/` 并通过 `ctx.agentPresets.register()` 即刻挂载），并提交「申请上架」指定共享组织范围。
 
 ## 插件与能力包结构（以 `deploy/instance/plugins/dsh-web-sample` 脚手架为例）

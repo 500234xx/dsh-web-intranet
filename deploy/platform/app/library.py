@@ -38,12 +38,93 @@ def strip_base64_noise(raw_text: str) -> str:
     return _BASE64_DATA_URI_RE.sub("[内嵌Base64媒体已剥离]", str(raw_text or ""))
 
 
+_KNOWN_DOC_EXTS = (
+    ".docx",
+    ".pptx",
+    ".xlsx",
+    ".doc",
+    ".ppt",
+    ".xls",
+    ".pdf",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".webp",
+    ".svg",
+    ".html",
+    ".htm",
+    ".csv",
+    ".tsv",
+    ".md",
+    ".txt",
+    ".json",
+    ".py",
+    ".yaml",
+    ".yml",
+    ".toml",
+    ".ini",
+    ".sql",
+    ".sh",
+    ".log",
+    ".xml",
+    ".drawio",
+    ".mm",
+    ".zip",
+)
+_TEXT_EXTRACT_EXTS = {
+    ".md",
+    ".txt",
+    ".json",
+    ".py",
+    ".yaml",
+    ".yml",
+    ".toml",
+    ".ini",
+    ".sql",
+    ".sh",
+    ".log",
+    ".tsv",
+    ".xml",
+    ".drawio",
+    ".mm",
+}
+_AI_ARTIFACT_SOURCES = ("ai_artifact", "chat_artifact")
+_PERSONAL_MINE_SOURCES = ("manual", "online", "upload", "template_copy", "copy", "chat_upload")
+
+
 def _ext_of(title_or_name: str) -> str:
     lower = str(title_or_name or "").strip().lower()
-    for ext in (".docx", ".pptx", ".xlsx", ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".html", ".htm", ".csv", ".md", ".txt"):
+    for ext in _KNOWN_DOC_EXTS:
         if lower.endswith(ext):
             return ".html" if ext == ".htm" else ext
     return ""
+
+
+def _any_safe_ext(title_or_name: str) -> str:
+    _, ext = os.path.splitext(str(title_or_name or "").strip().lower())
+    if ext and re.match(r"^\.[a-z0-9]{1,10}$", ext):
+        return ".html" if ext == ".htm" else ext
+    return ""
+
+
+def _sanitize_artifact_rel_path(raw_path: str) -> str:
+    s = str(raw_path or "").strip().replace("\\", "/")
+    if not s:
+        return ""
+    s = re.sub(r"^/home/dsh/\.dsh/attachments/v1/files/+", ".chat_attachments/", s)
+    s = re.sub(r"^/home/dsh/工作空间/+", "", s)
+    s = re.sub(r"^/home/dsh/+", ".home_root/", s)
+    return s.lstrip("/")[:400]
+
+
+def _is_ai_artifact_row(source: str | None, artifact_path: str | None) -> bool:
+    src = str(source or "").strip().lower()
+    if src == "chat_upload":
+        return False
+    if src in _AI_ARTIFACT_SOURCES:
+        return True
+    return bool(artifact_path) and src not in (*_PERSONAL_MINE_SOURCES, "builtin")
 
 
 def _mime_of(ext: str) -> str:
@@ -51,16 +132,34 @@ def _mime_of(ext: str) -> str:
         ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
         ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ".doc": "application/msword",
+        ".ppt": "application/vnd.ms-powerpoint",
+        ".xls": "application/vnd.ms-excel",
         ".pdf": "application/pdf",
         ".png": "image/png",
         ".jpg": "image/jpeg",
         ".jpeg": "image/jpeg",
         ".gif": "image/gif",
         ".webp": "image/webp",
+        ".svg": "image/svg+xml",
         ".html": "text/html; charset=utf-8",
         ".csv": "text/csv; charset=utf-8",
+        ".tsv": "text/tab-separated-values; charset=utf-8",
         ".md": "text/markdown; charset=utf-8",
         ".txt": "text/plain; charset=utf-8",
+        ".json": "application/json; charset=utf-8",
+        ".py": "text/x-python; charset=utf-8",
+        ".yaml": "text/plain; charset=utf-8",
+        ".yml": "text/plain; charset=utf-8",
+        ".toml": "text/plain; charset=utf-8",
+        ".ini": "text/plain; charset=utf-8",
+        ".sql": "text/plain; charset=utf-8",
+        ".sh": "text/plain; charset=utf-8",
+        ".log": "text/plain; charset=utf-8",
+        ".xml": "application/xml; charset=utf-8",
+        ".drawio": "application/vnd.jgraph.mxfile",
+        ".mm": "application/x-freemind",
+        ".zip": "application/zip",
     }.get(ext, "application/octet-stream")
 
 
@@ -638,7 +737,7 @@ def extract_structured_markdown(ext: str, raw_bytes: bytes, text_fallback: str =
         txt = _HTML_TAG_RE.sub("", txt)
         return _html.unescape(txt).strip()
 
-    if ext in (".md", ".txt") or (not raw_bytes and text_fallback):
+    if ext in _TEXT_EXTRACT_EXTS or (not raw_bytes and text_fallback):
         txt = raw_bytes.decode("utf-8", errors="replace") if raw_bytes else text_fallback
         return strip_base64_noise(txt).strip()
 
@@ -944,6 +1043,15 @@ def render_doc_preview_html(doc_row: dict, raw_path_url: str) -> str:
             f'<div class="paper" style="text-align:center;max-width:960px">'
             f'<h3 style="margin-top:0;font-size:15px;color:#182220">{title}</h3>'
             f'<img src="{_html.escape(raw_path_url)}?inline=1" alt="{title}" '
+            f'style="max-width:100%;max-height:74vh;border-radius:8px;border:1px solid #DCE5E2" />'
+            f'</div>'
+        )
+    elif ext == ".svg" and raw_bytes:
+        svg_b64 = base64.b64encode(raw_bytes).decode("ascii")
+        body_html = (
+            f'<div class="paper" style="text-align:center;max-width:960px">'
+            f'<h3 style="margin-top:0;font-size:15px;color:#182220">{title}</h3>'
+            f'<img src="data:image/svg+xml;base64,{svg_b64}" alt="{title}" '
             f'style="max-width:100%;max-height:74vh;border-radius:8px;border:1px solid #DCE5E2" />'
             f'</div>'
         )
@@ -1560,7 +1668,7 @@ class LibraryStore:
                     "mime": "" if is_folder else _mime_of(doc_ext),
                     "sz": sz,
                     "src": source,
-                    "apath": str(artifact_path or "")[:400],
+                    "apath": _sanitize_artifact_rel_path(artifact_path),
                     "asid": str(artifact_session_id or "")[:120],
                     "txt": extracted,
                     "b64": b64,
@@ -1569,6 +1677,11 @@ class LibraryStore:
                 },
             )
             if not is_folder:
+                ver_note = (
+                    "对话生成归档"
+                    if source in _AI_ARTIFACT_SOURCES
+                    else ("对话上传附件" if source == "chat_upload" else "初始创建")
+                )
                 conn.execute(
                     text(
                         "INSERT INTO library_doc_versions"
@@ -1580,7 +1693,7 @@ class LibraryStore:
                         "txt": extracted,
                         "b64": b64,
                         "sz": sz,
-                        "note": "对话生成归档" if source == "chat_artifact" else "初始创建",
+                        "note": ver_note,
                         "u": username,
                         "at": now,
                     },
@@ -1601,39 +1714,65 @@ class LibraryStore:
         title: str,
         raw_bytes: bytes,
         session_id: str = "",
+        source: str = "ai_artifact",
     ) -> dict:
-        """幂等归集实例工作空间生成的 .docx/.pptx/.xlsx/.html 对话产物。"""
+        """幂等归集实例工作空间/工作根目录生成的 AI 对话产物（ai_artifact）或对话框上传附件（chat_upload）。"""
+        raw_src = str(source or "ai_artifact").strip().lower() or "ai_artifact"
+        if raw_src not in (*_AI_ARTIFACT_SOURCES, "chat_upload"):
+            raise ValueError("不支持的同步来源类型")
+        sync_source = "chat_upload" if raw_src == "chat_upload" else "ai_artifact"
+
         personal_id = self.ensure_user_spaces(username)
-        apath = str(artifact_path or title).strip()[:400]
-        ext = _ext_of(title) or _ext_of(apath)
+        clean_title = os.path.basename(str(title or "").replace("\\", "/").strip()) or "未命名文件"
+        apath = _sanitize_artifact_rel_path(artifact_path or clean_title) or clean_title[:400]
+        ext = _ext_of(clean_title) or _ext_of(apath)
+        if not ext and sync_source == "chat_upload":
+            ext = _any_safe_ext(clean_title) or _any_safe_ext(apath) or ".txt"
         if not ext:
             raise ValueError("不支持的对话产物扩展名")
+
         with self.engine.connect() as conn:
-            existing = conn.execute(
-                text(
-                    "SELECT id, size_bytes, blob_b64 FROM library_docs"
-                    " WHERE space_id = :sid AND source = 'chat_artifact'"
-                    " AND artifact_path = :ap AND is_deleted = 0"
-                ),
-                {"sid": personal_id, "ap": apath},
-            ).first()
+            if sync_source == "chat_upload":
+                existing = conn.execute(
+                    text(
+                        "SELECT id, size_bytes, blob_b64 FROM library_docs"
+                        " WHERE space_id = :sid AND source = 'chat_upload'"
+                        " AND artifact_path = :ap AND is_deleted = 0"
+                    ),
+                    {"sid": personal_id, "ap": apath},
+                ).first()
+            else:
+                existing = conn.execute(
+                    text(
+                        "SELECT id, size_bytes, blob_b64 FROM library_docs"
+                        " WHERE space_id = :sid AND source IN ('ai_artifact', 'chat_artifact')"
+                        " AND artifact_path = :ap AND is_deleted = 0"
+                    ),
+                    {"sid": personal_id, "ap": apath},
+                ).first()
+
         b64 = base64.b64encode(raw_bytes).decode("ascii")
+        csv_norm_b64 = ""
+        if ext == ".csv" and raw_bytes:
+            norm_csv = strip_base64_noise(raw_bytes.decode("utf-8-sig", errors="replace")).strip()
+            csv_norm_b64 = base64.b64encode(norm_csv.encode("utf-8")).decode("ascii")
+
         if existing:
-            if existing.blob_b64 == b64:
+            if existing.blob_b64 == b64 or (csv_norm_b64 and existing.blob_b64 == csv_norm_b64):
                 return self.get_doc(username, existing.id, record_view=False)
             return self.update_doc(
                 username,
                 existing.id,
                 raw_bytes=raw_bytes,
-                note="对话产物更新",
+                note="对话上传附件更新" if sync_source == "chat_upload" else "对话产物更新",
             )
         return self.create_doc(
             username,
             space_id=personal_id,
-            title=title,
+            title=clean_title,
             ext=ext,
             raw_bytes=raw_bytes,
-            source="chat_artifact",
+            source=sync_source,
             artifact_path=apath,
             artifact_session_id=session_id,
         )
@@ -1810,6 +1949,7 @@ class LibraryStore:
             "space_id": r.space_id,
             "space_name": perm["name"],
             "space_kind": perm["kind"],
+            "space_type": perm["kind"],
             "can_edit": perm["can_edit"],
             "parent_id": r.parent_id or "",
             "is_folder": bool(r.is_folder),
@@ -1821,8 +1961,8 @@ class LibraryStore:
             "preview_mode": pmode,
             "size_bytes": int(r.size_bytes or 0),
             "source": r.source or "online",
-            "artifact_path": r.artifact_path or "",
-            "is_artifact": bool(r.artifact_path),
+            "artifact_path": _sanitize_artifact_rel_path(r.artifact_path or ""),
+            "is_artifact": _is_ai_artifact_row(r.source, r.artifact_path),
             "artifact_session_id": r.artifact_session_id or "",
             "content_text": r.content_text or "",
             "version_no": int(r.version_no or 1),
@@ -2284,28 +2424,56 @@ class LibraryStore:
             target_sid = space_id or f"sp-personal-{username}"
             if target_sid not in space_map:
                 raise PermissionError("无权访问该空间")
-            clauses.append("d.space_id = :target_sid")
             params["target_sid"] = target_sid
             is_personal = space_map[target_sid]["kind"] == "personal"
             sf = (source_filter or "all").strip().lower()
             if is_personal and sf == "artifacts":
-                clauses.append("d.artifact_path <> ''")
+                clauses.append("d.space_id = :target_sid")
+                clauses.append("d.source <> 'chat_upload'")
+                clauses.append("(d.source IN ('ai_artifact', 'chat_artifact') OR d.artifact_path <> '')")
                 clauses.append("d.is_folder = 0")
                 order_by = "d.updated_at DESC"
             elif is_personal and sf == "mine":
-                clauses.append("(d.artifact_path IS NULL OR d.artifact_path = '')")
-                if parent_id is not None and not q:
-                    clauses.append("d.parent_id = :pid")
-                    params["pid"] = parent_id
+                personal_mine_conds = [
+                    "d.space_id = :target_sid",
+                    "d.source NOT IN ('ai_artifact', 'chat_artifact', 'builtin')",
+                    "NOT (d.artifact_path <> '' AND d.source NOT IN ('chat_upload', 'manual', 'online', 'upload', 'template_copy', 'copy'))",
+                ]
+                if parent_id:
+                    if not q:
+                        personal_mine_conds.append("d.parent_id = :pid")
+                        params["pid"] = parent_id
+                    clauses.append("(" + " AND ".join(personal_mine_conds) + ")")
+                else:
+                    if parent_id is not None and not q:
+                        personal_mine_conds.append("(d.parent_id = '' OR d.source = 'chat_upload')")
+                    personal_branch = "(" + " AND ".join(personal_mine_conds) + ")"
+                    shared_team_sids = [
+                        sid for sid, sp in space_map.items() if sp["kind"] in ("dept", "team")
+                    ]
+                    if shared_team_sids:
+                        sh_ph = ", ".join(f":sh_{i}" for i in range(len(shared_team_sids)))
+                        for i, sid in enumerate(shared_team_sids):
+                            params[f"sh_{i}"] = sid
+                        shared_branch = (
+                            f"(d.space_id IN ({sh_ph}) AND d.created_by = :u AND d.is_folder = 0)"
+                        )
+                        clauses.append(f"({personal_branch} OR {shared_branch})")
+                    else:
+                        clauses.append(personal_branch)
             else:
+                clauses.append("d.space_id = :target_sid")
                 if parent_id is not None and not q:
                     if is_personal and parent_id == "":
-                        clauses.append("(d.parent_id = '' OR d.artifact_path <> '')")
+                        clauses.append(
+                            "(d.parent_id = '' OR d.artifact_path <> '' OR d.source IN ('ai_artifact', 'chat_artifact', 'chat_upload'))"
+                        )
                     else:
                         clauses.append("d.parent_id = :pid")
                         params["pid"] = parent_id
         elif view == "artifacts":
-            clauses.append("(d.source = 'chat_artifact' OR d.artifact_path <> '')")
+            clauses.append("d.source <> 'chat_upload'")
+            clauses.append("(d.source IN ('ai_artifact', 'chat_artifact') OR d.artifact_path <> '')")
             clauses.append("d.is_folder = 0")
             order_by = "d.updated_at DESC"
         elif view == "starred":
@@ -2360,6 +2528,7 @@ class LibraryStore:
                     "space_id": r.space_id,
                     "space_name": space_map[r.space_id]["name"],
                     "space_kind": space_map[r.space_id]["kind"],
+                    "space_type": space_map[r.space_id]["kind"],
                     "can_edit": space_map[r.space_id]["can_edit"],
                     "parent_id": r.parent_id or "",
                     "is_folder": bool(r.is_folder),
@@ -2370,8 +2539,8 @@ class LibraryStore:
                     "preview_mode": _preview_mode_of(r.ext or "", bool(r.is_folder)),
                     "size_bytes": int(r.size_bytes or 0),
                     "source": r.source or "online",
-                    "artifact_path": r.artifact_path or "",
-                    "is_artifact": bool(r.artifact_path),
+                    "artifact_path": _sanitize_artifact_rel_path(r.artifact_path or ""),
+                    "is_artifact": _is_ai_artifact_row(r.source, r.artifact_path),
                     "artifact_session_id": r.artifact_session_id or "",
                     "version_no": int(r.version_no or 1),
                     "created_by": r.created_by or "",
@@ -3269,7 +3438,7 @@ def register_library_routes(
         "image/webp",
         "text/plain",
     }
-    _UNSAFE_INLINE_EXTS = {".html", ".htm", ".svg", ".xml", ".xhtml", ".js", ".mjs"}
+    _UNSAFE_INLINE_EXTS = {".html", ".htm", ".svg", ".xml", ".drawio", ".mm", ".xhtml", ".js", ".mjs"}
 
     def preview_doc(doc_id: str, request: Request):
         name, is_adm, err = _auth_user(request)
@@ -3300,6 +3469,8 @@ def register_library_routes(
             return _err(403, str(exc))
         if not doc:
             return _err(404, "文档不存在")
+        if doc.get("is_folder"):
+            return _err(400, "文件夹不支持直接下载字节流")
         if doc.get("blob_b64"):
             try:
                 raw = base64.b64decode(doc["blob_b64"], validate=True)
@@ -3323,6 +3494,8 @@ def register_library_routes(
             media_type=media_type,
             headers={
                 "Content-Disposition": f"{disp}; filename*=UTF-8''{urllib.parse.quote(doc['title'])}",
+                "X-Doc-Title": urllib.parse.quote(doc["title"]),
+                "X-Doc-Ext": str(doc.get("ext") or ext_low or ""),
                 "X-Content-Type-Options": "nosniff",
                 "Content-Security-Policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox",
             },
@@ -3383,12 +3556,20 @@ def register_library_routes(
             return _err(400, "blob_b64 required")
         try:
             raw = base64.b64decode(body["blob_b64"])
+            req_source = str(body.get("source") or "ai_artifact").strip() or "ai_artifact"
+            raw_apath = str(
+                body.get("artifact_path")
+                or body.get("artifact_rel_path")
+                or body.get("title")
+                or ""
+            )
             doc = library.sync_chat_artifact(
                 name,
-                artifact_path=str(body.get("artifact_path") or body.get("title") or ""),
+                artifact_path=raw_apath,
                 title=str(body.get("title") or "对话生成文件"),
                 raw_bytes=raw,
                 session_id=str(body.get("session_id") or ""),
+                source=req_source,
             )
         except ValueError as exc:
             return _err(400, str(exc))
@@ -3396,7 +3577,7 @@ def register_library_routes(
             name,
             "library_write",
             doc["title"],
-            {"doc_id": doc["id"], "source": "chat_artifact", "bytes": len(raw)},
+            {"doc_id": doc["id"], "source": doc["source"], "bytes": len(raw)},
             session_id=str(body.get("session_id") or ""),
         )
         return {"ok": True, "doc": doc}

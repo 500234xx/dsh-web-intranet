@@ -47,7 +47,7 @@ def _fmt_shanghai_time(raw_val) -> str:
     except ValueError:
         return s[:19]
 
-CATEGORIES = ("app", "preset", "skill", "mcp")
+CATEGORIES = ("app", "preset", "skill", "mcp", "plugin")
 KINDS = ("plugin", "preset", "skill", "mcp")
 VISIBILITY_MODES = ("public", "orgs", "users")
 WORKSHOP_CATEGORIES = ("preset", "skill", "mcp")
@@ -617,6 +617,123 @@ BUILTIN_GENERAL_MCPS = [
     },
 ]
 
+BUILTIN_WORKBENCH_PLUGINS = [
+    # ---- 默认开启 6 项（default_enabled = True） ----
+    {
+        "item": "@deepseek-ai/dsh-experimental-session-titles-bundle",
+        "title": "动态刷新会话标题",
+        "description": "随多轮对话主旨演进自动提炼并更新左侧会话标题，便于按议题快速回溯历史办公对话。",
+        "version": "0.2.2-rc.2",
+        "default_enabled": True,
+    },
+    {
+        "item": "@deepseek-ai/dsh-experimental-session-search",
+        "title": "跨历史会话检索",
+        "description": "支持按关键词跨个人全部历史会话全文检索问答记录与结论，快速定位过往讨论脉络。",
+        "version": "0.2.2-rc.2",
+        "default_enabled": True,
+    },
+    {
+        "item": "dsh-genui",
+        "title": "对话内联交互图表看板",
+        "description": "在对话回复中直接渲染可交互的数据统计图表、指标看板、结构化表单与测算小工具。",
+        "version": "0.3.4",
+        "default_enabled": True,
+    },
+    {
+        "item": "dsh-message-rewind",
+        "title": "历史消息编辑与回滚",
+        "description": "支持对已发送的历史提问重新编辑并将对话上下文回滚至指定节点，方便调整提问方向重新推演。",
+        "version": "1.4.1",
+        "default_enabled": True,
+    },
+    {
+        "item": "@showin2333/dsh-plugin-share-image",
+        "title": "对话勾选导出分享长图",
+        "description": "按需勾选多轮关键问答一键拼接导出高清 PNG 分享长图，便于内网即时通讯与汇报留存。",
+        "version": "1.1.3",
+        "default_enabled": True,
+    },
+    {
+        "item": "dsh-office-tools",
+        "title": "Office 三件套原生读写引擎",
+        "description": "提供工作区 Word、Excel、PPT 结构化读写底层工具集；通过 @资料库 引用原件即可读取加工，产出的新文档自动同步至「资料库 → 我的空间」由 OnlyOffice 在线协同审阅。",
+        "version": "1.0.8",
+        "default_enabled": True,
+    },
+    # ---- 按需开启 10 项（default_enabled = False） ----
+    {
+        "item": "gongwen-skill",
+        "title": "国标公文格式修复与修订留痕（GB/T 9704）",
+        "description": "按 GB/T 9704 国标检查修复 24 类公文版式要素并生成红字修订留痕文档，产出成稿自动同步至「资料库 → 我的空间」供 OnlyOffice 在线审阅定稿。",
+        "version": "2.17.0",
+        "default_enabled": False,
+    },
+    {
+        "item": "dsh-excel-chat",
+        "title": "对话式 Excel 精算与公式自动体检",
+        "description": "支持通过自然语言建表清洗、跨表公式编写与公式错误自动体检修复，产出的 .xlsx 台账自动归集至「资料库 → 我的空间」由 OnlyOffice 在线协同编辑。",
+        "version": "0.45.0",
+        "default_enabled": False,
+    },
+    {
+        "item": "dsh-drawai",
+        "title": "右侧栏 .drawio 可编辑流程图画布",
+        "description": "在对话右侧栏提供可视化拖拽编辑的 .drawio 业务流程图与系统架构图画布，支持 @资料库 引用既有流程图并将新作自动同步回「资料库 → 我的空间」。",
+        "version": "0.4.10",
+        "default_enabled": False,
+    },
+    {
+        "item": "@tt-a1i/archify-dsh",
+        "title": "交互式业务流程与时序图生成",
+        "description": "根据业务规则说明生成清晰的交互式跨部门流程图、接口时序图与生命周期状态图，辅助建设方案与技术评审汇报。",
+        "version": "1.2.0",
+        "default_enabled": False,
+    },
+    {
+        "item": "dsh-deepread",
+        "title": "长篇制度报告精读与思维导图提取",
+        "description": "针对长篇管理制度、可研报告与技术规范书进行章节拆解精读，支持导出 XMind (.mm) 与 Mermaid 思维导图并自动归入「资料库 → 我的空间」。",
+        "version": "1.0.1",
+        "default_enabled": False,
+    },
+    {
+        "item": "dsh-notify-me",
+        "title": "长任务后台完成浏览器提醒",
+        "description": "当长篇报告编制、大表数据稽核或网页巡检在后台执行完毕时，自动通过浏览器页签闪烁与桌面通知提醒查看结果。",
+        "version": "1.28.5",
+        "default_enabled": False,
+    },
+    {
+        "item": "dsh-agent-compare",
+        "title": "多方案并排盲选比稿",
+        "description": "对同一公文起草、汇报提纲或技术方案任务并行生成 2 至 4 套候选初稿并排对照比选，择优定稿沉淀至资料库 OnlyOffice 协同完善。",
+        "version": "3.4.1",
+        "default_enabled": False,
+    },
+    {
+        "item": "meow-memory",
+        "title": "跨会话个人长期记忆",
+        "description": "在个人隔离空间内记录常用写作偏好、负责业务统计口径与高频专业术语，跨新开会话自动延续个人办公习惯。",
+        "version": "0.33.4",
+        "default_enabled": False,
+    },
+    {
+        "item": "dsh-context",
+        "title": "会话上下文占用透视与压缩面板",
+        "description": "直观展示当前长对话的上下文占用构成，支持一键摘要压缩早期轮次以保持长程办公协作响应流畅。",
+        "version": "0.88.0",
+        "default_enabled": False,
+    },
+    {
+        "item": "dsh-mask",
+        "title": "敏感个人信息前置脱敏护栏",
+        "description": "在文本发送处理前自动识别手机号、身份证号、银行卡号等个人敏感信息并完成前置掩码脱敏，守护政企数据合规底线。",
+        "version": "0.2.29",
+        "default_enabled": False,
+    },
+]
+
 
 class CatalogStore:
     """统一能力目录、ISC 四级组织子树可见性、个人启用偏好、我的工坊与上架审核。"""
@@ -768,6 +885,35 @@ class CatalogStore:
                         "at": now,
                     },
                 )
+            default_reg = os.environ.get("DSH_NPM_REGISTRY", "http://verdaccio:4873").rstrip("/")
+            for pl in BUILTIN_WORKBENCH_PLUGINS:
+                pl_spec = {
+                    "version": pl["version"],
+                    "registry": default_reg,
+                }
+                conn.execute(
+                    text(
+                        "INSERT INTO catalog_items"
+                        " (item, category, kind, title, description, version,"
+                        "  visibility_mode, org_ids, usernames, default_enabled,"
+                        "  spec, source, created_by, created_at, updated_at)"
+                        " VALUES (:item, 'plugin', 'plugin', :title, :desc, :ver,"
+                        "  'public', '[]', '[]', :def_en, :spec, 'builtin', 'system', :at, :at)"
+                        " ON CONFLICT (item) DO UPDATE SET"
+                        " category = 'plugin', kind = 'plugin',"
+                        " title = EXCLUDED.title, description = EXCLUDED.description,"
+                        " spec = EXCLUDED.spec, version = EXCLUDED.version"
+                    ),
+                    {
+                        "item": pl["item"],
+                        "title": pl["title"],
+                        "desc": pl["description"],
+                        "ver": pl["version"],
+                        "def_en": 1 if pl["default_enabled"] else 0,
+                        "spec": json.dumps(pl_spec, ensure_ascii=False),
+                        "at": now,
+                    },
+                )
 
     @staticmethod
     def _hydrate_row(r) -> dict:
@@ -806,7 +952,9 @@ class CatalogStore:
                     f" FROM catalog_items{where}"
                     " ORDER BY CASE category"
                     "  WHEN 'app' THEN 1 WHEN 'preset' THEN 2"
-                    "  WHEN 'skill' THEN 3 ELSE 4 END, item ASC"
+                    "  WHEN 'skill' THEN 3 WHEN 'mcp' THEN 4"
+                    "  WHEN 'plugin' THEN 5 ELSE 6 END,"
+                    " default_enabled DESC, item ASC"
                 ),
                 params,
             ).all()
@@ -848,7 +996,7 @@ class CatalogStore:
             raise ValueError(f"不支持的安装单元类型: {kind}")
         existing = self.get_item(item)
         if visibility_mode:
-            vis = visibility_mode
+            vis = "public" if visibility_mode == "all" else visibility_mode
         elif existing:
             vis = existing["visibility_mode"]
         elif source == "builtin":
@@ -920,7 +1068,8 @@ class CatalogStore:
         cur = self.get_item(item)
         if not cur:
             return None
-        vis = visibility_mode if visibility_mode is not None else cur["visibility_mode"]
+        raw_vis = "public" if visibility_mode == "all" else visibility_mode
+        vis = raw_vis if raw_vis is not None else cur["visibility_mode"]
         if vis not in VISIBILITY_MODES:
             raise ValueError(f"不支持的可见范围: {vis}")
         oids = _parse_json_list(org_ids) if org_ids is not None else cur["org_ids"]
@@ -961,7 +1110,7 @@ class CatalogStore:
     @staticmethod
     def is_authorized(row: dict, username: str, ancestor_orgs: set[str]) -> bool:
         mode = row.get("visibility_mode") or "public"
-        if mode == "public":
+        if mode in ("public", "all"):
             return True
         if username and username in set(row.get("usernames") or []):
             return True
@@ -1031,9 +1180,10 @@ class CatalogStore:
     def list_instance_fulfillment(self, username: str) -> dict:
         """供 GET /api/instance/market（fulfill-plugins.sh 与 dsh-web-market/host.js）读取：
         1. 已授权的 category=='app'（业务应用，kind=='plugin'）无需个人安装，直接自动下发装载至左侧主导航栏；
-        2. 已授权且生效（默认启用未手动关闭，或个人已开启）的 preset / skill / mcp 一并下发；
+        2. 已授权且生效（默认启用未手动关闭，或个人已开启）的 preset / skill / mcp / plugin 一并下发；
         3. 附带本人我的工坊未封禁自建项与已封禁黑名单。
         """
+        default_reg = os.environ.get("DSH_NPM_REGISTRY", "http://verdaccio:4873").rstrip("/")
         authorized = self.list_authorized_for_user(username, include_apps=True)
         items = []
         for row in authorized:
@@ -1048,10 +1198,13 @@ class CatalogStore:
                             "title": row["title"],
                             "description": row["description"],
                             "version": row["version"],
-                            "spec": {**row["spec"], "version": row["version"]},
+                            "spec": {"registry": default_reg, **row["spec"], "version": row["version"]},
                         }
                     )
             elif row["enabled"]:
+                spec_out = {**row["spec"], "version": row["version"]}
+                if row["kind"] == "plugin":
+                    spec_out.setdefault("registry", default_reg)
                 items.append(
                     {
                         "item": row["item"],
@@ -1061,7 +1214,7 @@ class CatalogStore:
                         "description": row["description"],
                         "version": row["version"],
                         "default_enabled": row["default_enabled"],
-                        "spec": {**row["spec"], "version": row["version"]},
+                        "spec": spec_out,
                     }
                 )
 
@@ -2886,7 +3039,17 @@ def register_catalog_routes(
         if kind not in KINDS:
             return _err(400, "dsh.kind must be one of " + "/".join(KINDS))
 
-        if dsh.get("appKind") == "business-app" or kind == "plugin":
+        existing_cat = catalog.get_item(pkg)
+        q_cat = (request.query_params.get("category") or "").strip().lower()
+        if dsh.get("appKind") == "business-app":
+            category = "app"
+        elif kind == "plugin" and (
+            q_cat == "plugin"
+            or dsh.get("category") == "plugin"
+            or (existing_cat and existing_cat.get("category") == "plugin")
+        ):
+            category = "plugin"
+        elif kind == "plugin":
             category = "app"
         else:
             category = kind
@@ -2896,7 +3059,6 @@ def register_catalog_routes(
         except ValueError as exc:
             return _err(400, str(exc))
 
-        existing_cat = catalog.get_item(pkg)
         managed_svc_name = ""
         if service_tar is not None:
             managed_svc_name = be_cfg["service_name"]
@@ -3088,6 +3250,7 @@ def register_catalog_routes(
         actor, err = _admin(request)
         if err:
             return err
+        item = urllib.parse.unquote(item).strip()
         try:
             body = await request.json()
         except Exception:
@@ -3124,6 +3287,7 @@ def register_catalog_routes(
         actor, err = _admin(request)
         if err:
             return err
+        name_arg = urllib.parse.unquote(name_arg).strip()
         if not _PKG_NAME_RE.match(name_arg):
             return _err(400, "bad name")
         cur = catalog.get_item(name_arg)
@@ -3439,7 +3603,10 @@ def register_catalog_routes(
                             {
                                 "version": r["version"],
                                 "publishTimestamp": 0,
-                                "source": {"type": "builtin", "registry": reg},
+                                "source": {
+                                    "type": "npm" if r["kind"] == "plugin" else "builtin",
+                                    "registry": reg,
+                                },
                             }
                         ],
                     }

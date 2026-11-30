@@ -68,6 +68,9 @@ for n in sorted(names):
         print(f"[market-bundles] 删官方目录包 {n}")
 PY
 
+COPY community-bundles.py /opt/dsh-web/
+RUN python3 /opt/dsh-web/community-bundles.py
+
 # 官方「按需目录」屏蔽：在 plugin-manager 的嵌套 node_modules 放同名
 # 影子包（node 就近解析），OFFICIAL_ON_DEMAND_CATALOG 置空——指向
 # GitHub 的按需安装目录在内网本就走不通，剩的 2 张 missing 死卡消失；

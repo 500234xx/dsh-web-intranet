@@ -9,17 +9,56 @@ RUN pip install --no-cache-dir \
     "python-multipart==0.0.20" \
     "packaging>=24.0"
 
-# 预置常用纯离线 Python 标准轮子种子包与通用离线配置辅助包（容器首次挂载空卷自动播种，运行期零外网穿透）
+# 预置「内网黄金标准 Python 包集」（30 款政企高频主包及其依赖闭包，兼容 Python 3.12 与实例容器 Python 3.11 双 ABI 轮子；存量卷启动自动差量补齐，运行期零外网穿透）
 RUN mkdir -p /opt/pypi-seed /opt/artifacts-seed/cli-tools \
     && pip download --only-binary=:all: -d /opt/pypi-seed \
-       "pymysql>=1.1.1" \
-       "tabulate>=0.9.0" \
+       "python-docx>=1.1.0" \
+       "python-pptx>=1.0.0" \
+       "openpyxl>=3.1.0" \
+       "XlsxWriter>=3.2.0" \
+       "pypdf>=4.2.0" \
+       "pdfplumber>=0.11.0" \
+       "pillow>=10.3.0" \
        "markdown>=3.6" \
+       "pandas>=2.2.0" \
+       "numpy>=1.26.0" \
+       "tabulate>=0.9.0" \
+       "requests>=2.32.0" \
+       "httpx>=0.27.0" \
+       "fastapi>=0.115.0" \
+       "uvicorn>=0.30.0" \
+       "pydantic>=2.7.0" \
+       "sqlalchemy>=2.0.30" \
+       "pymysql>=1.1.1" \
+       "psycopg2-binary>=2.9.9" \
+       "redis>=5.0.0" \
+       "pyyaml>=6.0.1" \
+       "beautifulsoup4>=4.12.0" \
+       "lxml>=5.2.0" \
+       "jinja2>=3.1.4" \
+       "python-dotenv>=1.0.1" \
+       "pytest>=8.0.0" \
+       "loguru>=0.7.2" \
+       "orjson>=3.10.0" \
+       "chardet>=5.2.0" \
+       "tqdm>=4.66.0" \
        "et_xmlfile>=1.1.0" \
        "six>=1.16.0" \
        "typing_extensions>=4.10.0" \
        "iniconfig>=2.0.0" \
        "packaging>=24.0" \
+    && pip download --only-binary=:all: --python-version 3.11 -d /opt/pypi-seed \
+       "pandas>=2.2.0" \
+       "numpy>=1.26.0" \
+       "pillow>=10.3.0" \
+       "lxml>=5.2.0" \
+       "pydantic>=2.7.0" \
+       "sqlalchemy>=2.0.30" \
+       "psycopg2-binary>=2.9.9" \
+       "orjson>=3.10.0" \
+       "pdfplumber>=0.11.0" \
+       "pyyaml>=6.0.1" \
+       "requests>=2.32.0" \
     && python3 - <<'PY'
 import io
 import tarfile
