@@ -1065,20 +1065,25 @@ def test_golden_seed_packages_dual_abi_and_volume_diff_sync_without_resurrection
     3) deploy/instance/community-bundles.py 预置 11 个黄金 npm 包，不注入 dsh.kind='plugin'，保持普通开发包身份。
     """
     pypi_dockerfile = (REPO_ROOT / "deploy/pypi/Dockerfile").read_text(encoding="utf-8")
-    expected_30_pypi = [
+    expected_golden_pypi = [
         "python-docx>=1.1.0",
         "python-pptx>=1.0.0",
         "openpyxl>=3.1.0",
         "XlsxWriter>=3.2.0",
-        "pypdf>=4.2.0",
+        "xlrd>=2.0.1",
+        "pypdf>=5.0.0,<7.0.0",
         "pdfplumber>=0.11.0",
+        "PyMuPDF>=1.24.0,<2.0.0",
+        "reportlab>=4.2.0",
         "pillow>=10.3.0",
         "markdown>=3.6",
         "pandas>=2.2.0",
         "numpy>=1.26.0",
+        "matplotlib>=3.9.0",
         "tabulate>=0.9.0",
         "requests>=2.32.0",
         "httpx>=0.27.0",
+        "playwright>=1.49.0",
         "fastapi>=0.115.0",
         "uvicorn>=0.30.0",
         "pydantic>=2.7.0",
@@ -1097,22 +1102,11 @@ def test_golden_seed_packages_dual_abi_and_volume_diff_sync_without_resurrection
         "chardet>=5.2.0",
         "tqdm>=4.66.0",
     ]
-    for spec in expected_30_pypi:
+    for spec in expected_golden_pypi:
         assert spec in pypi_dockerfile, f"missing golden pypi seed {spec} in deploy/pypi/Dockerfile"
 
-    assert "--python-version 3.11" in pypi_dockerfile
-    py311_block = pypi_dockerfile.split("--python-version 3.11", 1)[1]
-    for compiled_pkg in (
-        "pandas",
-        "numpy",
-        "pillow",
-        "lxml",
-        "pydantic",
-        "sqlalchemy",
-        "psycopg2-binary",
-        "orjson",
-    ):
-        assert compiled_pkg in py311_block
+    assert "pip download --only-binary=:all: -d /opt/pypi-seed -r /tmp/seed-reqs.txt" in pypi_dockerfile
+    assert "pip download --only-binary=:all: --python-version 3.11 -d /opt/pypi-seed -r /tmp/seed-reqs.txt" in pypi_dockerfile
 
     # 验证存量持久卷差量播种与 deleted_seeds 防复活
     pypi_mod = _load_module_from_path("dsh_pypi_diff_sync", REPO_ROOT / "deploy/pypi/app.py")

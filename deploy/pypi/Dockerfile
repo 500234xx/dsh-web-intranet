@@ -9,22 +9,28 @@ RUN pip install --no-cache-dir \
     "python-multipart==0.0.20" \
     "packaging>=24.0"
 
-# 预置「内网黄金标准 Python 包集」（30 款政企高频主包及其依赖闭包，兼容 Python 3.12 与实例容器 Python 3.11 双 ABI 轮子；存量卷启动自动差量补齐，运行期零外网穿透）
-RUN mkdir -p /opt/pypi-seed /opt/artifacts-seed/cli-tools \
-    && pip download --only-binary=:all: -d /opt/pypi-seed \
+# 预置「内网黄金标准 Python 包集」（40 款政企高频主包及其依赖闭包，全量覆盖 Python 3.12 与实例容器 Python 3.11 双 ABI 二进制轮子；存量卷启动自动差量补齐，运行期零外网穿透）
+RUN set -eux; \
+    mkdir -p /opt/pypi-seed /opt/artifacts-seed/cli-tools; \
+    printf '%s\n' \
        "python-docx>=1.1.0" \
        "python-pptx>=1.0.0" \
        "openpyxl>=3.1.0" \
        "XlsxWriter>=3.2.0" \
-       "pypdf>=4.2.0" \
+       "xlrd>=2.0.1" \
+       "pypdf>=5.0.0,<7.0.0" \
        "pdfplumber>=0.11.0" \
+       "PyMuPDF>=1.24.0,<2.0.0" \
+       "reportlab>=4.2.0" \
        "pillow>=10.3.0" \
        "markdown>=3.6" \
        "pandas>=2.2.0" \
        "numpy>=1.26.0" \
+       "matplotlib>=3.9.0" \
        "tabulate>=0.9.0" \
        "requests>=2.32.0" \
        "httpx>=0.27.0" \
+       "playwright>=1.49.0" \
        "fastapi>=0.115.0" \
        "uvicorn>=0.30.0" \
        "pydantic>=2.7.0" \
@@ -47,19 +53,12 @@ RUN mkdir -p /opt/pypi-seed /opt/artifacts-seed/cli-tools \
        "typing_extensions>=4.10.0" \
        "iniconfig>=2.0.0" \
        "packaging>=24.0" \
-    && pip download --only-binary=:all: --python-version 3.11 -d /opt/pypi-seed \
-       "pandas>=2.2.0" \
-       "numpy>=1.26.0" \
-       "pillow>=10.3.0" \
-       "lxml>=5.2.0" \
-       "pydantic>=2.7.0" \
-       "sqlalchemy>=2.0.30" \
-       "psycopg2-binary>=2.9.9" \
-       "orjson>=3.10.0" \
-       "pdfplumber>=0.11.0" \
-       "pyyaml>=6.0.1" \
-       "requests>=2.32.0" \
-    && python3 - <<'PY'
+       > /tmp/seed-reqs.txt; \
+    pip download --only-binary=:all: -d /opt/pypi-seed -r /tmp/seed-reqs.txt; \
+    pip download --only-binary=:all: --python-version 3.11 -d /opt/pypi-seed -r /tmp/seed-reqs.txt; \
+    rm -f /tmp/seed-reqs.txt
+
+RUN python3 - <<'PY'
 import io
 import tarfile
 import time

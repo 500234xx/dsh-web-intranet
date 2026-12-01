@@ -2,15 +2,24 @@ FROM node:22-slim
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-       python3 python3-pip curl ca-certificates iptables procps \
+       python3 python3-pip python3-venv python-is-python3 \
+       git ripgrep file libatomic1 \
+       curl ca-certificates iptables procps \
        tini zstd fonts-noto-cjk poppler-utils qpdf jq zip unzip \
        libpq5 unixodbc libmariadb3 \
     && rm -rf /var/lib/apt/lists/*
 
-# jupyter-server-proxy 的 standaloneproxy + 通用办公/数据分析/PDF/图表/常用数据库 Python 运行库 + 官方本地 MCP 服务
+# jupyter-server-proxy 的 standaloneproxy + 通用办公/数据分析/PDF/图表/HTTP/模板/数据库/Playwright Python 运行库 + 官方本地 MCP 服务
 RUN pip3 install --no-cache-dir --break-system-packages \
     "jupyter-server-proxy==4.6.1" \
     "jupyterhub==5.4.3" \
+    "requests>=2.32.0" \
+    "httpx>=0.27.0" \
+    "python-dotenv>=1.0.1" \
+    "jinja2>=3.1.4" \
+    "chardet>=5.2.0" \
+    "xlrd>=2.0.1" \
+    "playwright>=1.49.0" \
     "python-docx>=1.1.0" \
     "python-pptx>=1.0.0" \
     "openpyxl>=3.1.0" \
@@ -38,11 +47,62 @@ RUN pip3 install --no-cache-dir --break-system-packages \
 # DSH 官方版本，锁定 0.2.2-rc.2，不修改
 RUN npm install -g @deepseek-ai/dsh@0.2.2-rc.2
 
-# dsh plugin 安装走 pnpm（profile 是 pnpm workspace）。全局装 pnpm 与官方 PDF MCP 服务：
+ENV PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright
+
+# dsh plugin 安装走 pnpm（profile 是 pnpm workspace）。全局装 pnpm 与官方 PDF MCP 服务；
+# 同时复用单份 Chromium 二进制供 Node @playwright/mcp、dsh-univer-office 与 Python playwright 共用（构建期实测验通）。
 RUN npm install -g pnpm@9.15.9 http-proxy@1.18.1 @playwright/mcp@0.0.86 @modelcontextprotocol/server-pdf@2.0.4 \
-    && npx --yes playwright install --with-deps chromium \
+    && /usr/local/lib/node_modules/@playwright/mcp/node_modules/.bin/playwright-core install --with-deps chromium \
     && ln -sfn "$(ls /root/.cache/ms-playwright/chromium-*/chrome-linux*/chrome | head -1)" /usr/bin/chromium \
-    && chmod o+x /root /root/.cache /root/.cache/ms-playwright
+    && python3 - <<'PY'
+import glob, json, os, pathlib, subprocess, sys
+import playwright
+
+cache_dir = pathlib.Path(os.environ["PLAYWRIGHT_BROWSERS_PATH"])
+browsers_json = pathlib.Path(playwright.__file__).resolve().parent / "driver" / "package" / "browsers.json"
+spec = json.loads(browsers_json.read_text("utf-8"))
+for entry in spec.get("browsers", []):
+    name = entry.get("name")
+    rev = entry.get("revision")
+    if name not in ("chromium", "chromium-headless-shell") or not rev:
+        continue
+    prefix = "chromium" if name == "chromium" else "chromium_headless_shell"
+    want = cache_dir / f"{prefix}-{rev}"
+    if want.exists():
+        continue
+    existing = sorted(p for p in cache_dir.glob(f"{prefix}-*") if p.is_dir() and not p.is_symlink())
+    if existing:
+        want.symlink_to(existing[0].name)
+        print(f"[playwright-py] 复用已有浏览器: {want.name} -> {existing[0].name}")
+
+def _probe_py_playwright() -> bool:
+    code = (
+        "from playwright.sync_api import sync_playwright\n"
+        "with sync_playwright() as p:\n"
+        "    b = p.chromium.launch(headless=True, args=['--no-sandbox'])\n"
+        "    pg = b.new_page()\n"
+        "    pg.set_content('<h1>dsh-ok</h1>')\n"
+        "    assert pg.locator('h1').text_content() == 'dsh-ok'\n"
+        "    b.close()\n"
+    )
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    if r.returncode != 0:
+        print(f"[playwright-py] 复用探活未通过，回退安装匹配版本: {r.stderr.strip()[:300]}", file=sys.stderr)
+        return False
+    print("[playwright-py] 复用 Chromium 启动探活通过")
+    return True
+
+if not _probe_py_playwright():
+    for p in list(cache_dir.glob("chromium*-*")):
+        if p.is_symlink():
+            p.unlink()
+    subprocess.run([sys.executable, "-m", "playwright", "install", "chromium"], check=True)
+    if not _probe_py_playwright():
+        sys.exit("Python Playwright 启动验证失败")
+
+subprocess.run(["chmod", "o+x", "/root", "/root/.cache", "/root/.cache/ms-playwright"], check=True)
+subprocess.run(["chmod", "-R", "a+rX", "/root/.cache/ms-playwright"], check=True)
+PY
 
 # 先仅拷入插件清单、ui-kit 与离线打包脚本（与运行期脚本分层，确保改 start.sh / fulfill-plugins.sh 命中缓存秒级构建）
 COPY --from=deploy_root plugins-manifest.json /opt/dsh-web/plugins-manifest.json

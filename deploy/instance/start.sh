@@ -257,6 +257,7 @@ fi
 
 export HOME=/home/dsh
 export DSH_HOME="${DSH_HOME:-/home/dsh/.dsh}"
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-/root/.cache/ms-playwright}"
 export DSH_TELEMETRY_DISABLED=1
 export DO_NOT_TRACK=1
 export DSH_EGRESS_PROXY_URL="${DSH_EGRESS_PROXY_URL:-http://egress-proxy:3128}"
