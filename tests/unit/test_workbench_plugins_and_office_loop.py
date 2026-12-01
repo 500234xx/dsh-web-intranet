@@ -65,6 +65,15 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
     assert "COPY community-bundles.py /opt/dsh-web/" in dockerfile_txt
     assert "RUN python3 /opt/dsh-web/community-bundles.py" in dockerfile_txt
     assert "/usr/bin/chromium" in dockerfile_txt
+    assert "python-is-python3" in dockerfile_txt
+    assert "python3-venv" in dockerfile_txt
+    assert "ripgrep" in dockerfile_txt
+    assert "PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright" in dockerfile_txt
+    for pkg_kw in ("requests>=", "httpx>=", "python-dotenv>=", "jinja2>=", "chardet>=", "xlrd>=", "playwright>="):
+        assert pkg_kw in dockerfile_txt
+    pypi_df = (REPO_ROOT / "deploy/pypi/Dockerfile").read_text("utf-8")
+    assert "--python-version 3.11 -d /opt/pypi-seed -r /tmp/seed-reqs.txt" in pypi_df
+    assert "xlrd>=" in pypi_df
     assert dockerfile_txt.index("market-bundles.py") < dockerfile_txt.index("community-bundles.py")
 
     assert (REPO_ROOT / "deploy/instance/vendor-plugins/dsh-univer-office-0.6.2.tgz").is_file()
@@ -1631,6 +1640,150 @@ console.log(JSON.stringify({{ captured, flatNames: tree.flatFiles.map(f => f.rel
     assert "表格对账与数据专员/独立多维画板.univer" in out["flatNames"]
     assert "表格对账与数据专员/负荷台账.univer" not in out["flatNames"]
     assert not any(".univer-office-cache" in p for p in out["flatNames"])
+
+
+def test_meow_memory_fold_ui_patch_and_turn_speaker_suppression(tmp_path: Path):
+    """验证 meow-memory 折叠卡片青衡美化补丁（剥离 turn-tail 三按钮/说话人抬头/死壳嵌套、底部展开执行明细）及 TurnSpeaker 源头抑制。"""
+    import shutil
+
+    cb_spec = importlib.util.spec_from_file_location(
+        "community_bundles_meow_test",
+        REPO_ROOT / "deploy/instance/community-bundles.py",
+    )
+    assert cb_spec and cb_spec.loader
+    cb = importlib.util.module_from_spec(cb_spec)
+    cb_spec.loader.exec_module(cb)
+    pkg_dir = tmp_path / "meow-memory"
+    (pkg_dir / "lib").mkdir(parents=True)
+    (pkg_dir / "package.json").write_text('{"name":"meow-memory","version":"0.33.4"}\n', encoding="utf-8")
+
+    sample_client = (
+        'async function refresh() {\n'
+        '  await fetch("/meow-memory/dreamed-sessions");\n'
+        '  await fetch("/meow-memory/skip-dreams");\n'
+        '}\n'
+        'function computeFoldGroups(snapshot) {\n'
+        '  const groups = [];\n'
+        '  for (const anchor of []) {\n'
+        '    const turnKeys = [];\n'
+        '    const startIdx = turnKeys.indexOf(anchor.key);\n'
+        '    const ownsTurn = startIdx === 0;\n'
+        '    const keys = turnKeys.slice(startIdx === -1 ? 0 : startIdx).filter((k) => {\n'
+        '      const n = nodes.get(k);\n'
+        '      return n !== void 0 && n.kind !== "user" && n.kind !== "steering" && (n.kind !== "turn-tail" || ownsTurn);\n'
+        '    });\n'
+        '    const counts = { remember: 0, update: 0 };\n'
+        '    let status = "done";\n'
+        '    groups.push({ id: anchor.key, variant: anchor.variant, keys, rememberCount: counts.remember, updateCount: counts.update, status, turn: anchor.turn });\n'
+        '  }\n'
+        '  return groups;\n'
+        '}\n'
+        'function applyDelegateNotices(containers, groups) {\n'
+        '  for (const group of groups) {\n'
+        '    let bubble = null;\n'
+        '    if (bubble === null) {\n'
+        '        bubble.style.cssText = [\n'
+        '          "display:block;margin:4px 0;padding:5px 12px;",\n'
+        '          "font-size:12px;line-height:1.6;text-align:left;",\n'
+        '          "color:var(--dsw-alias-label-secondary, rgba(127,127,127,.9));",\n'
+        '          "background:rgba(127,127,127,.07);border:1px solid rgba(127,127,127,.14);",\n'
+        '          "border-radius:999px;"\n'
+        '        ].join("");\n'
+        '    }\n'
+        '      const label = delegateNoticeLabel(group);\n'
+        '      if (bubble.textContent !== label) bubble.textContent = label;\n'
+        '  }\n'
+        '}\n'
+        'var FOLDED_ATTR = "data-meow-memory-folded";\n'
+        'var ANCHOR_ATTR2 = "data-meow-memory-anchor";\n'
+        'var BODY_ATTR = "data-meow-memory-body";\n'
+        'var INJ_ANCHOR_ATTR = "data-meow-injection-anchor";\n'
+        'var INJ_BODY_ATTR = "data-meow-injection-body";\n'
+        'var INJ_PROMPT_ATTR = "data-meow-injection-prompt";\n'
+        'var FOLD_CSS = `[${FOLDED_ATTR}="true"] { display: none !important; }`;\n'
+        'var bodySigs = new WeakMap();\n'
+        'function ensureAnchor(container, group, expanded, onToggle) {\n'
+        '  return null;\n'
+        '}\n'
+        'function attachDisclosure(rowEl, label, text) {\n'
+        '  return null;\n'
+        '}\n'
+        'function fillBody(container, id, visible, keys, session) {\n'
+        '  return null;\n'
+        '}\n'
+        'var GROUP_MARKER_RE = /x/;\n'
+        'function applyInjectionFold(containers, groups, expanded, onToggle) {\n'
+        '  for (const group of groups) {\n'
+        '    const anchor = null;\n'
+        '      let bar = anchor.querySelector(":scope > button");\n'
+        '      if (bar === null) {\n'
+        '        bar = document.createElement("button");\n'
+        '        bar.type = "button";\n'
+        '        bar.style.cssText = [\n'
+        '          "display:block;margin:4px 0 4px auto;max-width:82%;padding:5px 12px;",\n'
+        '          "font-size:12px;line-height:1.6;text-align:left;cursor:pointer;",\n'
+        '          "color:var(--dsw-alias-label-secondary, rgba(127,127,127,.9));",\n'
+        '          "background:rgba(127,127,127,.07);border:1px solid rgba(127,127,127,.14);",\n'
+        '          "border-radius:999px;"\n'
+        '        ].join("");\n'
+        '        bar.addEventListener("click", () => onToggle(group.id));\n'
+        '        anchor.appendChild(bar);\n'
+        '      }\n'
+        '      const kindLabel = t(group.kind === "first" ? "inject.kind.first" : "inject.kind.hit");\n'
+        '      const label = `${expanded.has(group.id) ? "\\u25BE" : "\\u25B8"} ${t("inject.bar")}${kindLabel}`;\n'
+        '      if (bar.textContent !== label) bar.textContent = label;\n'
+        '  }\n'
+        '}\n'
+        'function applyFoldState(containers, groups, expanded, onToggle, session) {\n'
+        '  for (const container of containers) {\n'
+        '    for (const group of groups) {\n'
+        '      ensureAnchor(container, group, expanded.has(group.id), onToggle);\n'
+        '      if (expanded.has(group.id)) {\n'
+        '        const sig = sigOf(container, group.keys);\n'
+        '        const body = anchorOf(container, group.id)?.querySelector(`:scope > [${BODY_ATTR}]`);\n'
+        '        if (body && bodySigs.get(body) !== sig) fillBody(container, group.id, true, group.keys, session);\n'
+        '      } else {\n'
+        '        const body = anchorOf(container, group.id)?.querySelector(`:scope > [${BODY_ATTR}]`);\n'
+        '        if (body && body.style.display !== "none") fillBody(container, group.id, false, [], session);\n'
+        '      }\n'
+        '    }\n'
+        '  }\n'
+        '}\n'
+    )
+    client_path = pkg_dir / "lib" / "client.js"
+    client_path.write_text(sample_client, encoding="utf-8")
+
+    # 连续执行两次验证幂等性
+    cb.sanitize_package_files(pkg_dir, "meow-memory")
+    cb.sanitize_package_files(pkg_dir, "meow-memory")
+    patched = client_path.read_text(encoding="utf-8")
+
+    assert "__DSH_MEOW_FOLD_UI_V2__" in patched
+    assert "/meow-memory/dreamed-sessions" in patched and r"\/user\/" in patched
+    assert 'kind === "turn-tail" || kind === "dsh-turn-speaker"' in patched
+    assert "turnTailRow.nextSibling" in patched
+    assert "data-meow-fold-footer" in patched
+    assert "data-meow-trace-btn" in patched
+    assert "data-meow-collapse-btn" in patched
+    assert "data-meow-inj-bar" in patched
+    assert "border-radius:999px;" not in patched
+
+    if shutil.which("node"):
+        res = subprocess.run(["node", "--check", str(client_path)], capture_output=True, text=True)
+        assert res.returncode == 0, res.stderr
+
+    # 验证 TurnSpeaker 源头抑制 meow-memory 后台反思/梦境轮次，且编译产物已同步
+    turn_speaker_src = (
+        REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/session/TurnSpeaker.jsx"
+    ).read_text(encoding="utf-8")
+    market_bundle = (
+        REPO_ROOT / "deploy/instance/plugins/dsh-web-market/lib/client.js"
+    ).read_text(encoding="utf-8")
+    for src_text in (turn_speaker_src, market_bundle):
+        assert "dsh-memory-bg-turn" in src_text
+        assert "plugin:meow-memory" in src_text
+        assert "[meow-memory-reflect]" in src_text
+
 
 
 

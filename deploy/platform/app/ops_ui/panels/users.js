@@ -126,7 +126,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
         const isSel = selectedOrgId === oid;
         const cnt = countByOrg.get(oid) ?? 0;
         return `
-          <div class="ops-tree-row" data-org-node="${esc(oid)}" data-selected="${isSel ? 'true' : 'false'}" style="padding-left:${8 + depth * 16}px;">
+          <div class="ops-tree-row" data-org-node="${esc(oid)}" data-selected="${isSel ? 'true' : 'false'}" style="padding-left:${8 + depth * 14}px;">
             ${
               hasKids
                 ? `<button type="button" class="ops-tree-toggle" data-org-toggle="${esc(oid)}" aria-label="${isCollapsed ? '展开' : '折叠'}">${isCollapsed ? '▸' : '▾'}</button>`
@@ -208,21 +208,21 @@ export async function renderUsers(view, toolsEl, opts = {}) {
               <div class="q-muted">${esc(deptText)}</div>
               ${postText ? `<div class="q-subtle">${esc(postText)}</div>` : ''}
             </td>
-            <td>
+            <td class="q-nowrap">
               ${isAdm ? '<span class="q-tag">平台管理员</span>' : '<span class="q-subtle">普通成员</span>'}
             </td>
-            <td>
-              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <td class="q-nowrap">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:nowrap;">
                 <span class="q-status" data-tone="${statusTone}">
                   <i class="q-status__dot"></i>
                   <span>${statusText}</span>
                 </span>
                 ${keepAlive ? '<span class="q-tag">常驻保活</span>' : ''}
               </div>
-              ${resHint ? `<div class="q-subtle">${esc(resHint)}</div>` : u.last_activity ? `<div class="q-subtle">${esc(fmtTime(u.last_activity))}</div>` : ''}
+              ${resHint ? `<div class="q-subtle" style="margin-top:2px;">${esc(resHint)}</div>` : u.last_activity ? `<div class="q-subtle" style="margin-top:2px;">${esc(fmtTime(u.last_activity))}</div>` : ''}
             </td>
             <td class="q-col-actions">
-              <div style="display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+              <div class="q-actions">
                 <button
                   type="button"
                   class="q-btn q-btn--secondary q-btn--sm"
@@ -573,11 +573,11 @@ export async function renderUsers(view, toolsEl, opts = {}) {
               <table class="q-table">
                 <thead>
                   <tr>
-                    <th>姓名</th>
+                    <th style="width:132px;">姓名</th>
                     <th>部门与岗位</th>
-                    <th style="width:116px;">角色</th>
-                    <th style="width:168px;">工作台状态</th>
-                    <th class="q-col-actions" style="width:360px;">操作</th>
+                    <th style="width:108px;">角色</th>
+                    <th style="width:176px;">工作台状态</th>
+                    <th class="q-col-actions">操作</th>
                   </tr>
                 </thead>
                 <tbody id="users-tbody">${buildFilteredRowsHtml()}</tbody>

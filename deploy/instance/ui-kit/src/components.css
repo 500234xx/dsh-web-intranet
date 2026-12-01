@@ -272,7 +272,10 @@
   border-bottom: 1px solid var(--q-line);
   margin-bottom: var(--q-space-5);
   overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
 }
+.q-tabs::-webkit-scrollbar { display: none; }
 .q-tabs--sm { gap: var(--q-space-4); margin-bottom: var(--q-space-3); }
 .q-tab {
   position: relative;
@@ -286,6 +289,7 @@
   color: var(--q-text-2);
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
   transition: color var(--q-dur-1) var(--q-ease);
 }
 .q-tabs--sm .q-tab { font-size: var(--q-fs-body-sm); padding: 8px 0; }
@@ -296,7 +300,7 @@
   position: absolute;
   left: 0;
   right: 0;
-  bottom: -1px;
+  bottom: 0;
   height: 2px;
   background: var(--q-brand);
   border-radius: 2px;
@@ -423,9 +427,10 @@
   top: 0;
   z-index: 2;
   background: var(--q-bg);
-  height: 36px;
+  height: 38px;
   padding: 0 12px;
   text-align: left;
+  vertical-align: middle;
   font: 500 var(--q-fs-caption)/18px var(--q-font);
   color: var(--q-text-3);
   border-bottom: 1px solid var(--q-line);
@@ -434,7 +439,7 @@
 .q-table td {
   padding: 12px;
   border-bottom: 1px solid var(--q-line);
-  vertical-align: top;
+  vertical-align: middle;
 }
 .q-table--compact td { padding: 8px 12px; }
 .q-row { transition: background var(--q-dur-1) var(--q-ease); }
@@ -462,6 +467,8 @@
 .q-col-main { min-width: 280px; }
 .q-col-person { min-width: 76px; white-space: nowrap; }
 .q-col-status { min-width: 160px; white-space: nowrap; }
+.q-table th.q-col-actions,
+.q-table td.q-col-actions,
 .q-col-actions {
   position: sticky;
   right: 0;
@@ -469,7 +476,23 @@
   white-space: nowrap;
   background: var(--q-bg);
   text-align: right;
-  vertical-align: middle !important;
+  vertical-align: middle;
+}
+.q-table th.q-col-actions {
+  z-index: 3;
+}
+.q-table td.q-col-actions > div,
+.q-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+.q-table td.q-col-actions .q-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 .q-row:hover .q-col-actions { background: var(--q-surface-1); }
 .q-col-actions--hover .q-btn,

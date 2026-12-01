@@ -1363,9 +1363,9 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             <tr>
               <th>名称与场景说明</th>
               <th style="width:104px;">分类</th>
-              <th style="width:200px;">可见组织范围</th>
-              <th style="width:110px;">默认状态</th>
-              <th class="q-col-actions" style="width:276px;">操作</th>
+              <th style="width:184px;">可见组织范围</th>
+              <th style="width:116px;">默认状态</th>
+              <th class="q-col-actions">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -1402,17 +1402,17 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                             : ''
                         }
                       </div>
-                      <div class="q-subtle" style="max-width:440px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(subSummary)}</div>
+                      <div class="q-subtle" style="max-width:560px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px;">${esc(subSummary)}</div>
                     </div>
                   </div>
                 </td>
-                <td><span class="q-tag">${esc(catLabel(it.category))}</span></td>
-                <td class="q-muted">${esc(visSummary(it, orgMap))}</td>
-                <td>
+                <td class="q-nowrap"><span class="q-tag">${esc(catLabel(it.category))}</span></td>
+                <td class="q-muted q-nowrap">${esc(visSummary(it, orgMap))}</td>
+                <td class="q-nowrap">
                   <button
                     type="button"
                     class="q-btn q-btn--ghost q-btn--sm"
-                    style="padding:2px 8px;"
+                    style="padding:0 8px;margin-left:-8px;"
                     title="点击直接切换授权范围内默认开启或按需开启"
                     data-toggle-def="${esc(it.item)}"
                     data-cur-def="${it.default_enabled ? '1' : '0'}"
@@ -1424,7 +1424,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                   </button>
                 </td>
                 <td class="q-col-actions">
-                  <div style="display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+                  <div class="q-actions">
                     ${
                       hasManagedBackend
                         ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-logs-svc="${esc(managedSvc)}" data-logs-title="${esc(it.title)}">运行日志</button>`
@@ -1776,7 +1776,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                   </td>
                   <td class="q-subtle q-nowrap">${esc(fmtTime(r.created_at))}</td>
                   <td class="q-col-actions">
-                    <div style="display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+                    <div class="q-actions">
                       ${
                         r.status === 'pending'
                           ? `<button type="button" class="q-btn q-btn--primary q-btn--sm" data-fulfill-mreq="${r.id}" data-mreq-pkg="${esc(r.pkg_name)}">标记已上线</button>
@@ -1867,7 +1867,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                   <td class="q-subtle q-nowrap">${esc(fmtBytes(file.size))}</td>
                   <td><code>${esc(shaShort)}</code></td>
                   <td class="q-col-actions">
-                    <div style="display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+                    <div class="q-actions">
                       <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-edit-meta-eco="pypi" data-edit-meta-key="${esc(pKey)}">编辑归类</button>
                       <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-copy-cmd="${esc(installCmd)}">复制命令</button>
                       <a class="q-btn q-btn--secondary q-btn--sm" href="${esc(dlHref)}" download="${esc(file.filename)}" style="text-decoration:none;">下载</a>
@@ -1938,7 +1938,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                   <td class="q-muted">${esc(pkg.summary_zh || pkg.description || 'Node / 前端离线依赖组件')}</td>
                   <td class="q-subtle q-nowrap">${esc(pkg.updated_at ? fmtTime(pkg.updated_at) : '内置同步')}</td>
                   <td class="q-col-actions">
-                    <div style="display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+                    <div class="q-actions">
                       ${
                         !pkg.is_dsh_exclusive
                           ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-edit-meta-eco="npm" data-edit-meta-key="${esc(pkg.name)}">编辑归类</button>`
@@ -2004,7 +2004,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                 <td class="q-subtle q-nowrap">${esc(fmtBytes(it.size))}</td>
                 <td><code>${esc(shaShort)}</code></td>
                 <td class="q-col-actions">
-                  <div style="display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+                  <div class="q-actions">
                     <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-copy-cmd="${esc(curlCmd)}">复制命令</button>
                     <a class="q-btn q-btn--secondary q-btn--sm" href="${esc(dlUrl)}" download="${esc(it.filename)}" style="text-decoration:none;">下载</a>
                     <button type="button" class="q-btn q-btn--danger q-btn--sm" data-del-art-cat="${esc(it.category)}" data-del-art-fn="${esc(it.filename)}">移除</button>

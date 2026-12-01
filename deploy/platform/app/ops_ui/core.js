@@ -375,7 +375,12 @@ export function formatUserDept(u, fallback = '未分配部门') {
     .filter((s, idx, arr) => idx === 0 || s !== arr[idx - 1]);
   const deptClean = segs.join(' / ');
   if (comp && deptClean) {
-    if (deptClean === comp || deptClean.startsWith(`${comp} / `) || deptClean.startsWith(comp)) {
+    if (
+      deptClean === comp ||
+      deptClean.startsWith(`${comp} / `) ||
+      deptClean.startsWith(comp) ||
+      segs.includes(comp)
+    ) {
       return deptClean;
     }
     return `${comp} · ${deptClean}`;

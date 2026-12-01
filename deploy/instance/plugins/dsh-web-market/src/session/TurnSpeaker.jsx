@@ -54,13 +54,64 @@ function eventTurnNumber(event) {
   return typeof t === 'number' && Number.isSafeInteger(t) && t >= 0 ? t : undefined;
 }
 
+function isMemoryBackgroundMessage(event) {
+  if (!event || event.type !== 'user/message') return false;
+  const src = event.data && event.data.source;
+  if (!src || (src.kind !== 'plugin:meow-memory' && src.plugin !== 'meow-memory')) return false;
+  const blocks = Array.isArray(event.data && event.data.content) ? event.data.content : [];
+  const text = blocks.map((b) => (b && typeof b.text === 'string' ? b.text : '')).join('\n').trimStart();
+  if (text.startsWith('[meow-memory-reflect]') || text.startsWith('[meow-memory-dream]')) {
+    return true;
+  }
+  const sections = Array.isArray(src.sections) ? src.sections : [];
+  for (const sec of sections) {
+    if (sec && sec.name === '__meta__' && typeof sec.text === 'string') {
+      if (sec.text.includes('"reflect') || sec.text.includes('"dream')) return true;
+    }
+  }
+  return false;
+}
+
 // 注册每轮 AI 回复正上方的数字员工说话人节点（dsh-turn-speaker）：
 // 1. 在 turn/start 即刻创建节点上下文；
 // 2. 通过轻量状态辅助节点捕获本轮首条用户消息锚点（openingSeq），使 dsh-turn-speaker 严格位于用户提问气泡正下方、
-//    且排在该轮 turn-process（「用时 X 秒」折叠条）与 assistant-step 正文之前，流式输出期间保持稳定引用零重排。
+//    且排在该轮 turn-process（「用时 X 秒」折叠条）与 assistant-step 正文之前，流式输出期间保持稳定引用零重排；
+// 3. 识别 meow-memory 后台记忆反思/梦境轮次并静默跳过，避免「通用助手」抬头串入反思折叠卡片。
 export function registerTurnSpeakerConversationNodes(scope) {
   const uiConv = scope && scope.uiConversation;
   if (!uiConv || !uiConv.events || typeof uiConv.events.register !== 'function') return;
+
+  // 标记后台记忆反思/梦境轮次（plugin:meow-memory 发起的非人类提问轮次）
+  uiConv.events.register({
+    kind: 'dsh-memory-bg-turn',
+    match: {
+      'user/message': (event) => {
+        if (!isMemoryBackgroundMessage(event)) return null;
+        return { id: String(event.data.id || event.seq), role: 'start' };
+      },
+    },
+    start: (_ctx, match) => {
+      const loc = match.location;
+      const turn = loc && (loc.kind === 'turn' || loc.kind === 'step') ? loc.turn.turn : undefined;
+      return { turn };
+    },
+    update: (context) => context.state,
+    publication: () => 'none',
+    buildLocationData: (context, dataScope, previous) => {
+      if (dataScope !== 'turn') return null;
+      const st = context.state;
+      if (!st || typeof st.turn !== 'number') return null;
+      if (previous && previous.kind === 'turn' && previous.turn === st.turn && previous.key === 'dsh-memory-bg-turn') {
+        return previous;
+      }
+      return {
+        kind: 'turn',
+        turn: st.turn,
+        key: 'dsh-memory-bg-turn',
+        value: true,
+      };
+    },
+  });
 
   // 记录人类提问与重试触发消息的轮次锚点（忽略 skill-invocation 等上下文注入）
   uiConv.events.register({
@@ -173,6 +224,9 @@ export function registerTurnSpeakerConversationNodes(scope) {
       const state = context.state;
       if (!state) return null;
       const turnLoc = resolveTurnLocation(context);
+      if (turnLoc && turnLoc.data && turnLoc.data.get('dsh-memory-bg-turn')) {
+        return null;
+      }
       const location =
         (context.start && context.start.location) ||
         (context.matches[0] && context.matches[0].location) ||
