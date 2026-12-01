@@ -59,7 +59,7 @@ _SUBPATH_PATCHED_PLUGINS = frozenset(
         "meow-memory",
     }
 )
-_INTRANET_SANITIZE_REV = 3
+_INTRANET_SANITIZE_REV = 4
 
 _OFFLINE_GONGWEN_NETCHECK_PY = '''#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
@@ -405,8 +405,325 @@ def _patch_text_file(file_path: Path, transform) -> bool:
     return False
 
 
+_UNIVER_OFFICE_HOST_BRIDGE_SNIPPET = r"""
+// === DSH Intranet Office Bridge: .xlsx/.csv/.tsv/.docx/.pptx direct Univer preview+edit & auto-save ===
+const __obFs = require("node:fs");
+const __obFsp = require("node:fs/promises");
+const __obPath = require("node:path");
+const __obCrypto = require("node:crypto");
+const __OB_EXTS = new Set([".xlsx", ".csv", ".tsv", ".docx", ".pptx"]);
+const __obImportLocks = new Map();
+const __obSaveTimers = new Map();
+const __obExporting = new Set();
+const __obSaveStatus = new Map();
+
+function __obExt(p) {
+  if (typeof p !== "string") return "";
+  const idx = p.lastIndexOf(".");
+  return idx < 0 ? "" : p.slice(idx).toLowerCase();
+}
+function __isObFile(p) {
+  return __OB_EXTS.has(__obExt(p));
+}
+function __obExtForType(unitTypeNum) {
+  if (unitTypeNum === 1) return ".docx";
+  if (unitTypeNum === 2) return ".xlsx";
+  if (unitTypeNum === 3) return ".pptx";
+  return "";
+}
+function __obCachePaths(workspace, sourcePath) {
+  const root = scopeCwd(workspace);
+  const cacheDir = __obPath.join(root, ".univer-office-cache");
+  const hash = __obCrypto.createHash("sha256").update(sourcePath).digest("hex").slice(0, 24);
+  return {
+    root,
+    cacheDir,
+    hash,
+    metaPath: __obPath.join(cacheDir, `${hash}.meta.json`),
+  };
+}
+async function __obReadJson(p) {
+  try {
+    return JSON.parse(await __obFsp.readFile(p, "utf8"));
+  } catch {
+    return null;
+  }
+}
+async function __obWriteJsonAtomic(p, obj) {
+  await __obFsp.mkdir(__obPath.dirname(p), { recursive: true });
+  const tmp = `${p}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 7)}`;
+  await __obFsp.writeFile(tmp, JSON.stringify(obj, null, 2) + "\n", "utf8");
+  await __obFsp.rename(tmp, p);
+}
+async function __obQueryTrunkUnits(service, filePath) {
+  const gw = await service.requireGateway();
+  const listing = await new GatewayFileApi(
+    new GatewayClient(gw, service.config.gatewayRequestTimeoutMs)
+  ).listUnits(filePath);
+  return mapUnits(listing);
+}
+async function __obQueryWorktreeUnits(service, filePath, wtId) {
+  const gw = await service.requireGateway();
+  const listing = await new GatewayWorktreeApi(
+    new GatewayClient(gw, service.config.gatewayRequestTimeoutMs)
+  ).listUnits(filePath, wtId);
+  return mapUnits(listing);
+}
+async function __obFlushExport(service, workspace, metaPath) {
+  if (__obExporting.has(metaPath)) return;
+  __obExporting.add(metaPath);
+  try {
+    const meta = await __obReadJson(metaPath);
+    if (!meta || !meta.shadowPath || !meta.sourcePath) return;
+    const units = await __obQueryTrunkUnits(service, meta.shadowPath);
+    const unit = (meta.unitId && units.find((u) => u.unitId === meta.unitId)) || units[0];
+    if (!unit) return;
+    await service.exportUnitContent({
+      workspace,
+      file: meta.shadowPath,
+      output: meta.sourcePath,
+      unitId: unit.unitId,
+    });
+    const st = await __obFsp.stat(meta.sourcePath);
+    const savedAt = new Date().toISOString();
+    const updated = {
+      ...meta,
+      unitId: unit.unitId,
+      unitType: unit.type,
+      mtimeMs: st.mtimeMs,
+      size: st.size,
+      lastExportedHeadRev: unit.headRev,
+      savedAt,
+    };
+    await __obWriteJsonAtomic(metaPath, updated);
+    __obSaveStatus.set(meta.sourcePath, { status: "saved", savedAt, error: null });
+    const recheck = await __obQueryTrunkUnits(service, meta.shadowPath).catch(() => []);
+    const latest = (recheck.find((u) => u.unitId === unit.unitId)) || recheck[0];
+    if (latest && latest.headRev > unit.headRev) {
+      __obScheduleAutoSave(service, workspace, metaPath, meta.sourcePath);
+    }
+  } catch (err) {
+    const meta = await __obReadJson(metaPath);
+    if (meta?.sourcePath) {
+      __obSaveStatus.set(meta.sourcePath, {
+        status: "error",
+        savedAt: meta.savedAt || null,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  } finally {
+    __obExporting.delete(metaPath);
+  }
+}
+function __obScheduleAutoSave(service, workspace, metaPath, sourcePath) {
+  const prev = __obSaveStatus.get(sourcePath);
+  __obSaveStatus.set(sourcePath, {
+    status: "saving",
+    savedAt: prev?.savedAt || null,
+    error: null,
+  });
+  const oldTimer = __obSaveTimers.get(sourcePath);
+  if (oldTimer) clearTimeout(oldTimer);
+  const timer = setTimeout(() => {
+    __obSaveTimers.delete(sourcePath);
+    void __obFlushExport(service, workspace, metaPath);
+  }, 1200);
+  __obSaveTimers.set(sourcePath, timer);
+}
+async function __obEnsureShadow(service, authorized, forceReload = false) {
+  const key = authorized.path;
+  const run = async () => {
+    const { cacheDir, hash, metaPath } = __obCachePaths(authorized.workspace, authorized.path);
+    const st = await __obFsp.stat(authorized.path);
+    const meta = !forceReload ? await __obReadJson(metaPath) : null;
+    if (
+      meta &&
+      meta.sourcePath === authorized.path &&
+      typeof meta.shadowPath === "string" &&
+      __obFs.existsSync(meta.shadowPath)
+    ) {
+      const units = await __obQueryTrunkUnits(service, meta.shadowPath).catch(() => []);
+      const unit = (meta.unitId && units.find((u) => u.unitId === meta.unitId)) || units[0];
+      if (unit) {
+        const hasUnexportedEdits = unit.headRev > (meta.lastExportedHeadRev ?? 0);
+        const busySaving = __obExporting.has(metaPath) || __obSaveTimers.has(authorized.path);
+        const diskUnchanged = meta.mtimeMs === st.mtimeMs && meta.size === st.size;
+        if (diskUnchanged || hasUnexportedEdits || busySaving) {
+          if (hasUnexportedEdits && canWritePath(authorized.workspace, authorized.path) && !__obSaveTimers.has(authorized.path) && !__obExporting.has(metaPath)) {
+            __obScheduleAutoSave(service, authorized.workspace, metaPath, authorized.path);
+          }
+          return { meta, unit, metaPath };
+        }
+      }
+    }
+    const pendingTimer = __obSaveTimers.get(authorized.path);
+    if (pendingTimer) {
+      clearTimeout(pendingTimer);
+      __obSaveTimers.delete(authorized.path);
+    }
+    const prevMeta = meta || (await __obReadJson(metaPath));
+    await __obFsp.mkdir(cacheDir, { recursive: true });
+    const shadowPath = __obPath.join(cacheDir, `${hash}-${Date.now()}.univer`);
+    const ext = __obExt(authorized.path);
+    const stem = __obPath.basename(authorized.path, __obPath.extname(authorized.path)) || "文档";
+    await service.newFile({ workspace: authorized.workspace, file: shadowPath });
+    const wtCreated = await service.worktree({
+      workspace: authorized.workspace,
+      file: shadowPath,
+      action: "create",
+      name: "office-open",
+    });
+    const wtId = wtCreated.result.worktreeId;
+    await service.importUnitContent({
+      workspace: authorized.workspace,
+      file: shadowPath,
+      source: authorized.path,
+      worktreeId: wtId,
+      name: stem,
+      ...(ext === ".docx" ? { docType: "traditional" } : {}),
+    });
+    await service.worktree({ workspace: authorized.workspace, file: shadowPath, action: "ready", worktreeId: wtId });
+    await service.worktree({ workspace: authorized.workspace, file: shadowPath, action: "merge", worktreeId: wtId });
+    const units = await __obQueryTrunkUnits(service, shadowPath);
+    const unit = units[0];
+    if (!unit) {
+      throw new UniverError("导入办公文档后未生成可用单元", "INVALID_REQUEST");
+    }
+    if (
+      prevMeta?.shadowPath &&
+      prevMeta.shadowPath !== shadowPath &&
+      prevMeta.shadowPath.startsWith(cacheDir + __obPath.sep)
+    ) {
+      await __obFsp.rm(prevMeta.shadowPath, { force: true }).catch(() => {});
+    }
+    const nextMeta = {
+      sourcePath: authorized.path,
+      shadowPath,
+      unitId: unit.unitId,
+      unitType: unit.type,
+      ext,
+      mtimeMs: st.mtimeMs,
+      size: st.size,
+      lastExportedHeadRev: unit.headRev,
+      savedAt: prevMeta?.savedAt || null,
+    };
+    await __obWriteJsonAtomic(metaPath, nextMeta);
+    __obSaveStatus.set(authorized.path, { status: "idle", savedAt: nextMeta.savedAt, error: null });
+    return { meta: nextMeta, unit, metaPath };
+  };
+  const prevLock = __obImportLocks.get(key) || Promise.resolve();
+  const nextPromise = prevLock.catch(() => {}).then(run);
+  __obImportLocks.set(key, nextPromise);
+  try {
+    return await nextPromise;
+  } finally {
+    if (__obImportLocks.get(key) === nextPromise) {
+      __obImportLocks.delete(key);
+    }
+  }
+}
+async function __obBuildOfficeState(service, authorized, sessionId, forceReload = false) {
+  const { meta, unit } = await __obEnsureShadow(service, authorized, forceReload);
+  const rawState = await service.fileState({ workspace: authorized.workspace, file: meta.shadowPath });
+  const editable = canWritePath(authorized.workspace, authorized.path);
+  const viewerUrl = `${VIEWER_BASE}/?file=${encodeURIComponent(fileKeyOf(meta.shadowPath))}&mode=embedded&scope=trunk&editable=${editable ? "true" : "false"}&unit=${encodeURIComponent(unit.unitId)}${forceReload ? `&reload=${Date.now()}` : ""}`;
+  const liveStatus = __obSaveStatus.get(authorized.path) || {
+    status: meta.savedAt ? "saved" : "idle",
+    savedAt: meta.savedAt || null,
+    error: null,
+  };
+  const enriched = {
+    ...rawState,
+    file: authorized.path,
+    viewerUrl,
+    officeBridge: {
+      sourcePath: authorized.path,
+      fileName: __obPath.basename(authorized.path),
+      ext: meta.ext,
+      unitId: unit.unitId,
+      headRev: unit.headRev,
+      editable,
+      saveStatus: liveStatus.status,
+      savedAt: liveStatus.savedAt,
+      saveError: liveStatus.error,
+    },
+  };
+  return typeof sessionId === "string" ? withSessionScope(enriched, sessionId) : enriched;
+}
+async function __obSyncDeliverableAfterTransition(service, workspace, univerFilePath, action, wtId) {
+  try {
+    const { cacheDir } = __obCachePaths(workspace, univerFilePath);
+    if (action === "merge") {
+      // 1) 若该 .univer 是某个 Office 原文件的缓存影子，立即回写原文件
+      if (__obFs.existsSync(cacheDir)) {
+        for (const fn of await __obFsp.readdir(cacheDir)) {
+          if (!fn.endsWith(".meta.json")) continue;
+          const mp = __obPath.join(cacheDir, fn);
+          const m = await __obReadJson(mp);
+          if (m && m.shadowPath === univerFilePath && m.sourcePath) {
+            await __obFlushExport(service, workspace, mp);
+            return;
+          }
+        }
+      }
+      // 2) 若该 .univer 位于可见业务目录且主线为单一 Sheet/Doc/Slide，自动导出标准同名 .xlsx/.docx/.pptx 并建立关联
+      if (!univerFilePath.startsWith(cacheDir + __obPath.sep) && /\.univer$/i.test(univerFilePath)) {
+        const units = await __obQueryTrunkUnits(service, univerFilePath);
+        if (units.length === 1) {
+          const outExt = __obExtForType(units[0].type);
+          if (outExt) {
+            const targetOffice = univerFilePath.replace(/\.univer$/i, outExt);
+            await service.exportUnitContent({
+              workspace,
+              file: univerFilePath,
+              output: targetOffice,
+              unitId: units[0].unitId,
+            });
+            const st = await __obFsp.stat(targetOffice);
+            const { metaPath } = __obCachePaths(workspace, targetOffice);
+            await __obWriteJsonAtomic(metaPath, {
+              sourcePath: targetOffice,
+              shadowPath: univerFilePath,
+              unitId: units[0].unitId,
+              unitType: units[0].type,
+              ext: outExt,
+              mtimeMs: st.mtimeMs,
+              size: st.size,
+              lastExportedHeadRev: units[0].headRev,
+              savedAt: new Date().toISOString(),
+            });
+          }
+        }
+      }
+    } else if (action === "ready" && wtId && !univerFilePath.startsWith(cacheDir + __obPath.sep) && /\.univer$/i.test(univerFilePath)) {
+      // 新建文档（主线尚无单元）提交 ready 时，预先生成同名标准交付物供资料库立即可见可下
+      const trunkUnits = await __obQueryTrunkUnits(service, univerFilePath);
+      if (trunkUnits.length === 0) {
+        const wtUnits = await __obQueryWorktreeUnits(service, univerFilePath, wtId);
+        if (wtUnits.length === 1) {
+          const outExt = __obExtForType(wtUnits[0].type);
+          if (outExt) {
+            const targetOffice = univerFilePath.replace(/\.univer$/i, outExt);
+            await service.exportUnitContent({
+              workspace,
+              file: univerFilePath,
+              output: targetOffice,
+              unitId: wtUnits[0].unitId,
+              worktreeId: wtId,
+            });
+          }
+        }
+      }
+    }
+  } catch {
+    // 辅助同步异常不影响主 worktree 动作返回
+  }
+}
+"""
+
+
 def _patch_dsh_univer_office(pkg_dir: Path) -> None:
-    """为 dsh-univer-office 注入 JupyterHub `/user/<username>` 子路径适配、零遥测与本地 Chromium。"""
+    """为 dsh-univer-office 注入子路径/WSS 适配、零遥测、本地 Chromium 及 .xlsx/.docx/.pptx 预览编辑一体自动回存桥接。"""
     # 1. cordis.patch.yml: 关闭公网遥测并显式指向容器内预装 Chromium
     cordis_path = pkg_dir / "cordis.patch.yml"
     if cordis_path.is_file():
@@ -421,7 +738,7 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
             encoding="utf-8",
         )
 
-    # 2. lib/index.js: 默认 telemetry 强制 false
+    # 2. lib/index.js: 默认 telemetry 强制 false + 注入 .xlsx/.csv/.tsv/.docx/.pptx 透明桥接与自动防抖回写
     def _patch_univer_host(src: str) -> str:
         out = src.replace(
             "telemetry: z.boolean().default(true)",
@@ -431,11 +748,110 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
             "telemetry: config.telemetry ?? true",
             "telemetry: config.telemetry ?? false",
         )
+        if "__obEnsureShadow" not in out:
+            out = out.replace(
+                "async function stateRoute(service, sessions, file, sessionId, sandbox) {\n"
+                "  const authorized = await resolveAuthorizedFile(\n"
+                "    file,\n"
+                "    sessionId,\n"
+                "    sessions,\n"
+                "    resolveReadableUniverPath,\n"
+                "    sandbox\n"
+                "  );\n"
+                "  const state = await service.fileState({ workspace: authorized.workspace, file: authorized.path });\n"
+                '  return typeof sessionId === "string" ? withSessionScope(state, sessionId) : state;\n'
+                "}",
+                _UNIVER_OFFICE_HOST_BRIDGE_SNIPPET
+                + "\nasync function stateRoute(service, sessions, file, sessionId, sandbox) {\n"
+                "  if (typeof file === \"string\" && __isObFile(file)) {\n"
+                "    const authorizedOffice = await resolveAuthorizedFile(file, sessionId, sessions, resolveReadableFile, sandbox);\n"
+                "    return __obBuildOfficeState(service, authorizedOffice, sessionId, false);\n"
+                "  }\n"
+                "  const authorized = await resolveAuthorizedFile(\n"
+                "    file,\n"
+                "    sessionId,\n"
+                "    sessions,\n"
+                "    resolveReadableUniverPath,\n"
+                "    sandbox\n"
+                "  );\n"
+                "  const state = await service.fileState({ workspace: authorized.workspace, file: authorized.path });\n"
+                '  return typeof sessionId === "string" ? withSessionScope(state, sessionId) : state;\n'
+                "}",
+                1,
+            )
+            out = out.replace(
+                "  return service.worktreeAction({\n"
+                "    action,\n"
+                "    workspace: authorized.workspace,\n"
+                "    file: authorized.path,\n"
+                "    worktreeId: worktreeId(body.worktreeId)\n"
+                "  });",
+                "  const __wtRes = await service.worktreeAction({\n"
+                "    action,\n"
+                "    workspace: authorized.workspace,\n"
+                "    file: authorized.path,\n"
+                "    worktreeId: worktreeId(body.worktreeId)\n"
+                "  });\n"
+                '  if (__wtRes && __wtRes.ok && (action === "merge" || action === "ready")) {\n'
+                "    await __obSyncDeliverableAfterTransition(service, authorized.workspace, authorized.path, action, body.worktreeId);\n"
+                "  }\n"
+                "  return __wtRes;",
+                1,
+            )
+            out = out.replace(
+                "    const id = worktreeResultId(result2, request);\n"
+                "    this.invalidate(request.file, id);\n"
+                "    return {\n"
+                "      ok: true,\n"
+                '      operation: "worktree",',
+                "    const id = worktreeResultId(result2, request);\n"
+                "    this.invalidate(request.file, id);\n"
+                '    if (request.action === "merge" || request.action === "ready") {\n'
+                "      await __obSyncDeliverableAfterTransition(this, request.workspace, request.file, request.action, id);\n"
+                "    }\n"
+                "    return {\n"
+                "      ok: true,\n"
+                '      operation: "worktree",',
+                1,
+            )
+            out = out.replace(
+                '      if (request.method === "POST" && url.pathname === "/univer-api/worktree-action") {\n'
+                "        sendJson(\n"
+                "          response,\n"
+                "          200,\n"
+                "          await worktreeActionRoute(service, sessions, await readJsonBody(request), sandbox)\n"
+                "        );\n"
+                "        return;\n"
+                "      }",
+                '      if (request.method === "POST" && url.pathname === "/univer-api/worktree-action") {\n'
+                "        sendJson(\n"
+                "          response,\n"
+                "          200,\n"
+                "          await worktreeActionRoute(service, sessions, await readJsonBody(request), sandbox)\n"
+                "        );\n"
+                "        return;\n"
+                "      }\n"
+                '      if (request.method === "POST" && url.pathname === "/univer-api/office-reload") {\n'
+                "        const body = await readJsonBody(request);\n"
+                "        const authorizedOffice = await resolveAuthorizedFile(body?.file, body?.sessionId, sessions, resolveReadableFile, sandbox);\n"
+                "        sendJson(response, 200, await __obBuildOfficeState(service, authorizedOffice, body?.sessionId, true));\n"
+                "        return;\n"
+                "      }\n"
+                '      if (request.method === "POST" && url.pathname === "/univer-api/office-save") {\n'
+                "        const body = await readJsonBody(request);\n"
+                "        const authorizedOffice = await resolveAuthorizedFile(body?.file, body?.sessionId, sessions, resolveWritableFile, sandbox);\n"
+                "        const { metaPath } = __obCachePaths(authorizedOffice.workspace, authorizedOffice.path);\n"
+                "        await __obFlushExport(service, authorizedOffice.workspace, metaPath);\n"
+                "        sendJson(response, 200, await __obBuildOfficeState(service, authorizedOffice, body?.sessionId, false));\n"
+                "        return;\n"
+                "      }",
+                1,
+            )
         return out
 
     _patch_text_file(pkg_dir / "lib" / "index.js", _patch_univer_host)
 
-    # 3. lib/client.js: /univer-api/* 与返回体中的 /univer-viewer/* URL 统一补齐 /user/<username> 前缀
+    # 3. lib/client.js: 子路径前缀 + 扩展接管 .xlsx/.csv/.tsv/.docx/.pptx + 自动防抖回存状态顶栏
     _UNIVER_PREFIX_BODY_SNIPPET = (
         f"      const __jhp = {_JHUB_SUBPATH_EXPR};\n"
         '      if (__jhp && body && typeof body === "object") {\n'
@@ -463,6 +879,145 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
         "    function getUniverStatus"
     )
 
+    _UNIVER_CLIENT_PREVIEW_BODY = """function UniverPreviewBody(props) {
+      const { t, viewerLocale } = useUniverLocale(props.ctx);
+      const [reloadOverrideUrl, setReloadOverrideUrl] = React.useState(null);
+      const [busyAction, setBusyAction] = React.useState(null);
+      const observation = useUniverStates([props.path], props.sessionId)[props.path];
+      React.useEffect(() => {
+        setReloadOverrideUrl(null);
+      }, [props.path, props.sessionId]);
+      const bridge = observation?.state?.officeBridge ?? null;
+      const baseTarget = reloadOverrideUrl ?? observation?.state?.viewerUrl ?? void 0;
+      const url = baseTarget === void 0 ? void 0 : localizeViewerUrl(baseTarget, viewerLocale);
+      const handleReload = async () => {
+        if (busyAction) return;
+        setBusyAction("reload");
+        try {
+          const fresh = await request("/univer-api/office-reload", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ file: props.path, sessionId: props.sessionId }),
+          });
+          if (fresh && typeof fresh.viewerUrl === "string") {
+            setReloadOverrideUrl(fresh.viewerUrl);
+          }
+        } catch {
+        } finally {
+          setBusyAction(null);
+        }
+      };
+      const handleForceSave = async () => {
+        if (busyAction) return;
+        setBusyAction("save");
+        try {
+          await request("/univer-api/office-save", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ file: props.path, sessionId: props.sessionId }),
+          });
+        } catch {
+        } finally {
+          setBusyAction(null);
+        }
+      };
+      const formatSavedClock = (iso) => {
+        if (!iso) return "";
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return "";
+        return d.toLocaleTimeString("zh-CN", { hour12: false });
+      };
+      let statusNode = null;
+      if (bridge) {
+        const st = busyAction === "save" ? "saving" : bridge.saveStatus;
+        let statusText = "预览与在线编辑一体 · 修改自动保存至原文件";
+        let dotClass = "uvf_obDot";
+        if (st === "saving") {
+          statusText = "正在自动保存至原文件...";
+          dotClass = "uvf_obDot uvf_obDot_saving";
+        } else if (st === "error") {
+          statusText = "自动保存失败：" + (bridge.saveError || "请点击重试");
+          dotClass = "uvf_obDot uvf_obDot_err";
+        } else if (st === "saved" && bridge.savedAt) {
+          statusText = "已自动保存 · " + formatSavedClock(bridge.savedAt);
+          dotClass = "uvf_obDot uvf_obDot_ok";
+        }
+        statusNode = React.createElement(
+          "div",
+          { className: "uvf_officeBar", "data-testid": "univer-office-autobridge-bar" },
+          React.createElement(
+            "div",
+            { className: "uvf_officeStatus" },
+            React.createElement("span", { className: dotClass }),
+            React.createElement("span", { className: "uvf_officeStatusText" }, statusText)
+          ),
+          React.createElement(
+            "div",
+            { className: "uvf_officeActions" },
+            st === "error"
+              ? React.createElement(
+                  "button",
+                  {
+                    type: "button",
+                    className: "uvf_officeActBtn uvf_officeActBtn_primary",
+                    onClick: handleForceSave,
+                    disabled: busyAction !== null,
+                  },
+                  "重试保存"
+                )
+              : null,
+            React.createElement(
+              "button",
+              {
+                type: "button",
+                className: "uvf_officeActBtn",
+                onClick: handleReload,
+                disabled: busyAction !== null,
+                title: "从磁盘重新加载原文件内容",
+              },
+              busyAction === "reload" ? "加载中..." : "重新加载"
+            )
+          )
+        );
+      }
+      return React.createElement(
+        "div",
+        { className: "uvf_fileView", "data-surface": props.surface },
+        statusNode,
+        React.createElement(
+          "div",
+          { className: "uvf_viewerShell" },
+          url === void 0
+            ? React.createElement(
+                "div",
+                { className: "uvf_note" },
+                React.createElement(PreviewNotice, {
+                  t,
+                  error: observation?.error,
+                  gatewayStopped: observation?.state?.gatewayRunning === false,
+                  loading: observation?.state === void 0,
+                })
+              )
+            : React.createElement("iframe", { className: "uvf_frame", src: url, title: props.title })
+        )
+      );
+    }"""
+
+    _UNIVER_OFFICE_BAR_CSS = (
+        ".uvf_officeBar{display:flex;align-items:center;justify-content:space-between;gap:10px;height:34px;min-height:34px;padding:0 12px;border-bottom:1px solid var(--dsw-alias-border-l2,#dfe3eb);background:var(--dsw-alias-bg-layer-1,#f6f8f7);font-size:12px;color:var(--dsw-alias-label-secondary,#566174)}"
+        ".uvf_officeStatus{display:inline-flex;align-items:center;gap:7px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}"
+        ".uvf_obDot{width:7px;height:7px;border-radius:999px;flex:none;background:#006b5b}"
+        ".uvf_obDot_saving{background:#d97706}"
+        ".uvf_obDot_err{background:#dc2626}"
+        ".uvf_obDot_ok{background:#006b5b}"
+        ".uvf_officeActions{display:inline-flex;align-items:center;gap:6px;flex:none}"
+        ".uvf_officeActBtn{height:24px;padding:0 9px;border-radius:6px;border:1px solid var(--dsw-alias-border-l2,#d0d7de);background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1f2328);font-size:12px;cursor:pointer}"
+        ".uvf_officeActBtn:hover{background:color-mix(in srgb,var(--dsw-alias-label-primary,#1f2328) 6%,var(--dsw-alias-bg-base,#fff))}"
+        ".uvf_officeActBtn_primary{border-color:#006b5b;background:#006b5b;color:#fff}"
+        ".uvf_fileView>.uvf_viewerShell{flex:1;min-height:0;display:flex;flex-direction:column}"
+        ".uvf_fileView .uvf_frame{flex:1;width:100%;height:100%;border:0}"
+    )
+
     def _patch_univer_client(src: str) -> str:
         out = src.replace(
             "const response = await fetch(`${window.location.origin}${path}`, init);",
@@ -472,6 +1027,27 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
             out = out.replace(
                 "      return body;\n    }\n    function getUniverStatus",
                 _UNIVER_PREFIX_BODY_SNIPPET,
+                1,
+            )
+        out = out.replace(
+            'patterns: ["*.univer"]',
+            'patterns: ["*.univer", "*.xlsx", "*.csv", "*.tsv", "*.docx", "*.pptx", "*.XLSX", "*.CSV", "*.TSV", "*.DOCX", "*.PPTX"]',
+        )
+        out = out.replace(
+            'exts: ["univer"]',
+            'exts: ["univer", "xlsx", "csv", "tsv", "docx", "pptx"]',
+        )
+        if "univer-office-autobridge-bar" not in out:
+            out = re.sub(
+                r"function UniverPreviewBody\(props\)\s*\{.*?\n    \}\n\n    // src/client/components/univer-file-viewer\.tsx",
+                _UNIVER_CLIENT_PREVIEW_BODY + "\n\n    // src/client/components/univer-file-viewer.tsx",
+                out,
+                count=1,
+                flags=re.DOTALL,
+            )
+            out = out.replace(
+                ".uvf_fileView .uvf_note{color:var(--dsw-alias-label-tertiary,#7d8798)}",
+                ".uvf_fileView .uvf_note{color:var(--dsw-alias-label-tertiary,#7d8798)}" + _UNIVER_OFFICE_BAR_CSS,
                 1,
             )
         return out

@@ -60,12 +60,12 @@
 
 ### 4. 纯个人多级层级资料库与 Univer 在线办公编辑（零重复编辑器、零商业水印、零协同噪音）
 
-- **彻底收敛资料库职责，下线平台自研页内简易文档编辑器与 `dsh-office-kit`**：
-  - 彻底下线 `onlyoffice/documentserver` 容器、`dsh-office-kit`、团队共享空间以及平台在 `dsh-web-library` 内自研的简易富文本/表格页内编辑器（物理删除 `DocumentPage.jsx`、`RichMarkdownEditor.jsx`、`SpreadsheetEditor.jsx`、`reactShim.js` 及冗余 TipTap/ProseMirror 依赖），让 **「资料库」专注做好纯个人多级文件管理与问答范围挂载**，文档在线编辑统一交由内网去水印同源定制包 **`dsh-univer-office@0.6.2`** 承接。
-- **多级文件夹树 + 全库/目录/文件三级问答 + Univer 在线编辑与原生侧栏预览**：
-  - **与 `/home/dsh/工作空间` 实时同源映射（按已启用数字员工实建专属目录）**：左侧目录树与右侧工作空间文件树自动实建并同步每位已启用数字员工的一级目录（各 `<数字员工名称>/`、`通用助手/`、`个人上传与笔记/`，散落无主件定时归 `待整理/`，无 `YYYY-MM` 日期层）以及员工自主创建的任意深度业务子文件夹，工作空间内一切正常文件（含 `AGENTS.md`、`.log`）均可正常访问；
+- **彻底收敛资料库职责，关停内核旧 Office 三件套，统一归口 Univer 预览即编辑一体引擎**：
+  - 彻底下线 `onlyoffice/documentserver` 容器、外置 `dsh-office-kit`、团队共享空间以及平台在 `dsh-web-library` 内自研的简易富文本/表格页内编辑器，并在 `admin-patch.mjs` 与 `presets.mjs` 中同步禁用 `@deepseek-ai/dsh` 内核冗余的 `office-kit`、`skill-office` 与 `tool-office`，确保员工端预览编辑与大模型办公工具 100% 唯一归口至内网去水印同源定制包 **`dsh-univer-office@0.6.2`**。
+- **多级文件夹树 + 全库/目录/文件三级问答 + Univer 预览编辑一体与非办公轻量预览**：
+  - **与 `/home/dsh/工作空间` 实时同源映射（按已启用数字员工实建专属目录）**：左侧目录树与右侧工作空间文件树自动实建并同步每位已启用数字员工的一级目录（各 `<数字员工名称>/`、`通用助手/`、`个人上传与笔记/`，散落无主件定时归 `待整理/`，无 `YYYY-MM` 日期层）以及员工自主创建的任意深度业务子文件夹，工作空间内一切正常文件（含 `AGENTS.md`、`.log`）均可正常访问；若同目录同时存在标准交付物 `<名>.<xlsx|docx|pptx>` 与底层 `<名>.univer`，资料库列表自动隐藏底层 `.univer` 仅展示标准办公文件；
   - **全套个人文件治理与一键范围提问**：支持在任意层级**新建子文件夹、批量拖拽上传、移动文件夹路径、重命名、下载、删除、一键整理、全文/文件名检索**；支持在「全部资料」一键发起 **「基于全库提问」**、在任意文件夹一键发起 **「基于本目录提问」**、在具体文档一键 **「在对话中引用」** 或 **「带入对话起草加工」**；
-  - **Univer 去水印同源在线编辑 + DSH 原生基础预览分工**：`dsh-web-library` 绝不覆盖上游 `documentPreviews`；在资料库点击 `.univer` 文件通过 `sidebarRight.openResource` 自动由 `dsh-univer-office@0.6.2` 侧栏标签页打开实时在线编辑，点击 `.docx/.xlsx/.pptx/.pdf/.md/.txt` 等常规文件直开 DSH 原生右侧栏基础预览（`ui-sidebar-documentpreview`），或在对话中直接由数字员工调用 `dsh-univer-office` 实时创建/导入/协同修改 Word、Excel、PPT、多维表与画板并导出标准办公文件。
+  - **Univer 零水印预览即编辑一体 + 自动防抖回存原文件**：`dsh-univer-office@0.6.2` 通过 `priority: "extension"` 的 `sidebarRightTabs` 独家接管 **`.xlsx / .csv / .tsv / .docx / .pptx / .univer`**；从资料库、右侧文件树或对话链接点击任意上述文件，均直接在右侧栏以满幅嵌入态打开零水印 Univer 画布（底层在隐藏目录 `.univer-office-cache/` 自动透明桥接，检测单元 `headRev` 变更后 `1.2s` 自动防抖导出回写原 `.xlsx/.csv/.tsv/.docx/.pptx`，顶栏实时展示「已自动保存」与「重新加载」）；AI 在对话中新建或修改办公文档统一经 Univer 工作树审阅并产出/回写标准 `.xlsx / .docx / .pptx`；`.pdf / .md / .txt / 图片 / 代码` 等非办公文件继续由 DSH 原生 `ui-sidebar-documentpreview` 秒开预览。
 
 ### 5. 唯一模型网关、双模受控出站代理与受控浏览器「登录页暂停实时交互手登」
 

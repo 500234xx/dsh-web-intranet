@@ -165,7 +165,14 @@ export function DocTable({
         }
 
         const downloadHref = libraryDownloadUrl(row.relPath);
-        const isUniverFile = String(row.ext || '').toLowerCase() === '.univer';
+        const lowerExt = String(row.ext || '').toLowerCase();
+        const isUniverEditable =
+          lowerExt === '.univer' ||
+          lowerExt === '.xlsx' ||
+          lowerExt === '.csv' ||
+          lowerExt === '.tsv' ||
+          lowerExt === '.docx' ||
+          lowerExt === '.pptx';
         return (
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <Button
@@ -201,7 +208,7 @@ export function DocTable({
                 {
                   key: 'open',
                   icon: 'fileText',
-                  label: isUniverFile ? '在侧栏打开在线编辑' : '在侧栏打开预览',
+                  label: isUniverEditable ? '在侧栏预览与在线编辑' : '在侧栏打开预览',
                   onClick: () => onOpenRow(row),
                 },
                 {

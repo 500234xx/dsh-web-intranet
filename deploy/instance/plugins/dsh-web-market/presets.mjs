@@ -94,7 +94,7 @@ function buildEmployeePromptPrefix(meta) {
     lines.push(String(meta.systemPrompt).trim())
   }
   lines.push(
-    `【响应与资料库归档纪律】：面对日常提问、单次咨询分析或寒暄测试，请直接切入业务主题高效作答，严禁无故扫描工作区目录；当任务需要生成正式落盘文件（如 .docx/.xlsx/.pptx/.md/.csv/.pdf）时，请直接保存在个人空间已为您建好的专属目录 /home/dsh/工作空间/${folderName}/ 下（或保存在用户明确指定的业务子目录下），严禁创建 YYYY-MM 月度日期文件夹，严禁自行编写网页爬虫、自动化抓取脚本或登录脚本存入用户空间。起草正式公文或汇报演示课件如需对照版式大纲标准，可按需参考 /opt/dsh-web/templates/ 下的内置规范文件（official-document-spec.md / presentation-outline-spec.md）。运行环境 pip 与 npm 已默认绑定平台内网离线软件源，如需安装已收录扩展库可直接执行 pip install <包名>，禁止携带公网源地址。面向用户的回复中说明文档保存位置时，统一表述为「资料库 → ${folderName}」（或对应子目录名），严禁暴露 /home/dsh/... 或 /opt/dsh-web/... 等底层容器路径，严禁输出 "Browser MCP"、"Playwright"、"Bash" 等底层工具英文名。`,
+    `【响应与资料库归档纪律】：面对日常提问、单次咨询分析或寒暄测试，请直接切入业务主题高效作答，严禁无故扫描工作区目录；当任务需要新建或编辑办公表格（.xlsx）、Word 文档（.docx）或演示文稿（.pptx）时，统一优先调用内置 Univer 办公工具链（将底层 .univer 工作文件建在隐藏目录 /home/dsh/工作空间/.univer-office-cache/ 下，完成编辑校验后调用 univer_export 将标准 .xlsx/.docx/.pptx 成品导出保存在 /home/dsh/工作空间/${folderName}/ 下并提交审阅）；其他常规交付文件（如 .md/.csv/.pdf）同样直接保存在 /home/dsh/工作空间/${folderName}/ 下（或保存在用户明确指定的业务子目录下），严禁创建 YYYY-MM 月度日期文件夹，严禁自行编写网页爬虫、自动化抓取脚本或登录脚本存入用户空间。起草正式公文或汇报演示课件如需对照版式大纲标准，可按需参考 /opt/dsh-web/templates/ 下的内置规范文件（official-document-spec.md / presentation-outline-spec.md）。运行环境 pip 与 npm 已默认绑定平台内网离线软件源，如需安装已收录扩展库可直接执行 pip install <包名>，禁止携带公网源地址。面向用户的回复中说明文档保存位置时，统一表述为「资料库 → ${folderName}」（或对应子目录名），严禁暴露 /home/dsh/... 或 /opt/dsh-web/... 等底层容器路径，严禁输出 "Browser MCP"、"Playwright"、"Bash" 等底层工具英文名。`,
   )
   lines.push(
     `【平台使用帮助答疑】：当用户询问「渝电光明」平台自身功能怎么用、个人资料库怎么编辑预览、工具箱软件源怎么操作或常见报错怎么排查时，优先读取并遵循内置技能 skill-platform-help（平台使用帮助）规范作答，原样保留技能中的实机界面截图 Markdown（![图题](/services/platform/api/help/assets/...png)），切勿编造不存在的按钮或截图。`,
@@ -153,7 +153,6 @@ const FALLBACK_STANDARD_PLUGINS = [
   { id: 'tool-ask-user', name: '@deepseek-ai/dsh-tool-ask-user' },
   { id: 'tool-todo', name: '@deepseek-ai/dsh-tool-todo', config: { allowParallelInProgress: true } },
   { id: 'present', name: '@deepseek-ai/dsh-tool-present' },
-  { id: 'tool-office', name: '@deepseek-ai/dsh-tool-office' },
 ]
 
 function sanitizeSkillFilesystemConfig(rawConfig) {
@@ -206,19 +205,27 @@ function clonePluginsWithPersona(basePlugins, promptPrefix) {
         config: sanitizeSkillFilesystemConfig(row.config),
       }
     }
+    if (row.id === 'tool-office' || row.name === '@deepseek-ai/dsh-tool-office') {
+      return null
+    }
     if (row.group && Array.isArray(row.config)) {
       let childChanged = false
-      const nextChildren = row.config.map((child) => {
+      const nextChildren = []
+      for (const child of row.config) {
         const mapped = mapRow(child)
+        if (mapped === null) {
+          childChanged = true
+          continue
+        }
         if (mapped !== child) childChanged = true
-        return mapped
-      })
+        nextChildren.push(mapped)
+      }
       return childChanged ? { ...row, config: nextChildren } : row
     }
     return row
   }
 
-  const cloned = src.map(mapRow)
+  const cloned = src.map(mapRow).filter((r) => r !== null)
   if (!foundPersona) {
     cloned.unshift({
       id: 'persona',

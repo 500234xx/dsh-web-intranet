@@ -481,10 +481,22 @@ export function buildWorkspaceTree(wsRoot = WS_ROOT) {
     const children = []
     let totalFiles = 0
     let latestMs = 0
+    const officeDeliverableStems = new Set()
+    for (const ent of dirEntries) {
+      if (!ent.isFile() || ent.isSymbolicLink()) continue
+      const lowerExt = path.extname(ent.name).toLowerCase()
+      if (lowerExt === '.xlsx' || lowerExt === '.csv' || lowerExt === '.tsv' || lowerExt === '.docx' || lowerExt === '.pptx') {
+        officeDeliverableStems.add(ent.name.slice(0, ent.name.length - lowerExt.length).toLowerCase())
+      }
+    }
 
     for (const ent of dirEntries) {
       if (ent.isSymbolicLink()) continue
       if (HIDDEN_DIR_NAMES.has(ent.name) || isTempOrHiddenEntry(ent.name)) continue
+      if (ent.isFile() && path.extname(ent.name).toLowerCase() === '.univer') {
+        const stemLower = ent.name.slice(0, ent.name.length - 7).toLowerCase()
+        if (officeDeliverableStems.has(stemLower)) continue
+      }
       const childAbs = path.join(absDir, ent.name)
       const childRel = relDir ? `${relDir}/${ent.name}` : ent.name
 

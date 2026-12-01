@@ -68,6 +68,9 @@ const internetOnly = [
 // 平台接管后失效的原生面：模型由管理运营平台分档下发、凭据是虚拟密钥、
 // 远程访问/桌面联动在内网没意义、遥测与官方品牌指向公网
 const platformManaged = [
+  "office-kit",                  // 内核旧 LibreOffice-WASM 转换服务 → 全量办公文档预览与在线编辑统一归口去水印版 dsh-univer-office
+  "skill-office",                // 内核旧 Office 技能 → 停用避免与 dsh-univer-office 内置 univer 技能双轨打架
+  "tool-office",                 // 内核旧 Office 工具（headless 顶层条目；web 预设内条目由 presets.mjs 同步剥离）
   "ui-settings-models",          // 模型提供方配置页 → 档位由网关统一下发
   "ui-open-in-app",              // 跳桌面端
   "ui-message-feedback",         // 云端反馈通道（平台审计已有 action_log）
@@ -75,8 +78,8 @@ const platformManaged = [
   "product-analytics",           // 产品埋点（真实条目 id；不要写成 client-product-analytics）
   // 固定保留的核心与原生文档预览文件树能力（严禁加入下方禁用列表）：
   //   - api-remotes / remote-access：web 客户端 remote.* 服务桥提供者，禁了整个 UI 起不来；
-  //   - ui-sidebar-documentpreview + ui-sidebar-files：官方内置文档基础预览与右侧文件树，
-  //     与内网去水印定制版 dsh-univer-office 协同承接常规预览与在线办公编辑。
+  //   - ui-sidebar-documentpreview + ui-sidebar-files：官方内置轻量预览（.pdf/.md/.txt/图片/代码）与右侧文件树，
+  //     办公文档（.xlsx/.csv/.tsv/.docx/.pptx/.univer）由 dsh-univer-office 扩展标签页独家接管。
   // 以下条目只存在于桌面 profile，web 树里没有，禁用是空操作，
   // 留在清单防上游以后把它们加进 web bundle：
   "experimental-liveshare",      // 会话共享链接 → 内网不该有

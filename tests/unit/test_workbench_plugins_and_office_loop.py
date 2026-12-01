@@ -310,14 +310,23 @@ def test_community_bundles_jupyterhub_subpath_and_intranet_purification(tmp_path
     assert "browserExecutablePath: /usr/bin/chromium" in u_cordis
     assert "telemetry: z.boolean().default(false)" in u_host
     assert "telemetry: config.telemetry ?? false" in u_host
+    assert "__obEnsureShadow" in u_host
+    assert "__obScheduleAutoSave" in u_host
+    assert '"/univer-api/office-reload"' in u_host
+    assert '"/univer-api/office-save"' in u_host
     assert "window.location.pathname.match" in u_client
     assert "__jhp && body" in u_client
+    assert '"*.xlsx"' in u_client and '"*.docx"' in u_client and '"*.pptx"' in u_client and '"*.csv"' in u_client
+    assert "univer-office-autobridge-bar" in u_client
+    assert "修改自动保存至原文件" in u_client
     assert '"/univer-viewer/assets/' not in u_html and '"./assets/' in u_html
     assert "location.pathname.match" in u_es
     assert "var _jhp=" in u_idx
     assert 'replace(/^\\/user\\/[^/]+/,"")' in u_idx
     assert "t.protocol===`https:`||t.protocol===`wss:`?`wss:`:`ws:`" in u_idx
     assert "location.origin+_jhp" in u_idx
+    subprocess.run(["node", "--check", str(u_dir / "lib" / "index.js")], check=True)
+    subprocess.run(["node", "--check", str(u_dir / "lib" / "client.js")], check=True)
 
     # 2. dsh-md-plus: HL_URL 与 MMD_URL 子路径适配
     mdp_dir = tmp_path / "dsh-md-plus"
@@ -1542,6 +1551,83 @@ def test_dual_axis_plugin_governance_and_builtin_skill_scripts(plugins_loop_env,
         "一键测试连通并预览工具",
     ):
         assert required_tok in ops_cat_js
+
+
+def test_univer_single_office_engine_disables_legacy_office_and_hides_shadow_univer(tmp_path):
+    """验证内核冗余 office-kit/skill-office/tool-office 已彻底关停，且资料库在存在同名标准 Office 交付物时自动隐藏 .univer 底层容器。"""
+    admin_out = tmp_path / "admin.patch.json"
+    headless_out = tmp_path / "headless.patch.json"
+    env = {
+        **os.environ,
+        "DSH_MODEL_BASE_URL": "http://model-gateway:4000/v1",
+        "DSH_MODEL_LIST": json.dumps([{"id": "dsh-default", "name": "渝电光明", "contextWindow": 131072}]),
+        "ADMIN_PATCH_PATH": str(admin_out),
+        "HEADLESS_PATCH_PATH": str(headless_out),
+    }
+    subprocess.run(["node", str(REPO_ROOT / "deploy/instance/admin-patch.mjs")], env=env, check=True)
+    patch_rows = json.loads(admin_out.read_text("utf-8"))
+    disabled_ids = {r.get("id") for r in patch_rows if isinstance(r, dict) and r.get("disabled") is True}
+    assert {"office-kit", "skill-office", "tool-office"}.issubset(disabled_ids)
+    assert "ui-sidebar-documentpreview" not in disabled_ids
+    assert "ui-sidebar-files" not in disabled_ids
+
+    # 验证 presets.mjs 克隆数字员工插件树时自动剥离顶层与分组内的 tool-office，并注入 Univer 标准交付提示词
+    node_script = f"""
+import {{ PresetHotManager }} from {json.dumps((REPO_ROOT / "deploy/instance/plugins/dsh-web-market/presets.mjs").as_uri())};
+import {{ buildWorkspaceTree }} from {json.dumps((REPO_ROOT / "deploy/instance/plugins/dsh-web-library/host.js").as_uri())};
+
+const captured = [];
+const fakeRegistry = {{
+  definitions: new Map([[
+    "standard",
+    {{
+      config: {{
+        plugins: [
+          {{ id: "persona", name: "@deepseek-ai/dsh-persona", config: {{ prefix: "" }} }},
+          {{ id: "tool-office", name: "@deepseek-ai/dsh-tool-office" }},
+          {{ id: "grp", group: true, config: [{{ id: "tool-office", name: "@deepseek-ai/dsh-tool-office" }}, {{ id: "tool-fs", name: "@deepseek-ai/dsh-tool-fs" }}] }},
+        ],
+      }},
+    }},
+  ]]),
+  register(def) {{
+    captured.push(def);
+    return () => {{}};
+  }},
+}};
+const mgr = new PresetHotManager({{ agentPresets: fakeRegistry }}, {json.dumps(str(tmp_path))});
+await mgr.sync([{{ presetId: "emp-table", title: "表格对账与数据专员", roleTitle: "数据稽核" }}]);
+const ws = {json.dumps(str(tmp_path / "ws"))};
+import fs from "node:fs";
+fs.mkdirSync(ws + "/表格对账与数据专员", {{ recursive: true }});
+fs.mkdirSync(ws + "/.univer-office-cache", {{ recursive: true }});
+fs.writeFileSync(ws + "/.univer-office-cache/shadow.univer", "u");
+fs.writeFileSync(ws + "/表格对账与数据专员/负荷台账.xlsx", "x");
+fs.writeFileSync(ws + "/表格对账与数据专员/负荷台账.univer", "u");
+fs.writeFileSync(ws + "/表格对账与数据专员/独立多维画板.univer", "u");
+const tree = buildWorkspaceTree(ws);
+console.log(JSON.stringify({{ captured, flatNames: tree.flatFiles.map(f => f.relPath) }}));
+"""
+    res = subprocess.run(["node", "--input-type=module", "-e", node_script], capture_output=True, text=True, check=True)
+    out = json.loads(res.stdout.strip())
+    assert len(out["captured"]) == 2
+    for preset_def in out["captured"]:
+        flat_ids = []
+        for p in preset_def["plugins"]:
+            flat_ids.append(p.get("id"))
+            if p.get("group") and isinstance(p.get("config"), list):
+                flat_ids.extend(c.get("id") for c in p["config"])
+        assert "tool-office" not in flat_ids
+        persona = next(p for p in preset_def["plugins"] if p.get("id") == "persona")
+        assert ".univer-office-cache" in persona["config"]["prefix"]
+        assert "univer_export" in persona["config"]["prefix"]
+
+    # 同名 负荷台账.univer 与 .univer-office-cache 均自动隐藏，独立多维画板.univer 与 负荷台账.xlsx 正常可见
+    assert "表格对账与数据专员/负荷台账.xlsx" in out["flatNames"]
+    assert "表格对账与数据专员/独立多维画板.univer" in out["flatNames"]
+    assert "表格对账与数据专员/负荷台账.univer" not in out["flatNames"]
+    assert not any(".univer-office-cache" in p for p in out["flatNames"])
+
 
 
 

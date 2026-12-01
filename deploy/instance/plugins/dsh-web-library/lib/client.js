@@ -1300,7 +1300,8 @@ function DocTable({
           ] });
         }
         const downloadHref = libraryDownloadUrl(row.relPath);
-        const isUniverFile = String(row.ext || "").toLowerCase() === ".univer";
+        const lowerExt = String(row.ext || "").toLowerCase();
+        const isUniverEditable = lowerExt === ".univer" || lowerExt === ".xlsx" || lowerExt === ".csv" || lowerExt === ".tsv" || lowerExt === ".docx" || lowerExt === ".pptx";
         return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { style: { display: "inline-flex", alignItems: "center", gap: 6 }, children: [
           /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
             Button,
@@ -1341,7 +1342,7 @@ function DocTable({
                 {
                   key: "open",
                   icon: "fileText",
-                  label: isUniverFile ? "在侧栏打开在线编辑" : "在侧栏打开预览",
+                  label: isUniverEditable ? "在侧栏预览与在线编辑" : "在侧栏打开预览",
                   onClick: () => onOpenRow(row)
                 },
                 {
