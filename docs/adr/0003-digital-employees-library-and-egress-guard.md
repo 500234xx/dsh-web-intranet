@@ -1,3 +1,10 @@
+---
+status: Amended
+date: 2026-11-25
+supersedes: "0001"
+superseded_by: "0006"
+---
+
 # ADR 0003：数字员工（Preset）组装体系、资料库协同与纵深出口管控
 
 - 日期：2026-11-25

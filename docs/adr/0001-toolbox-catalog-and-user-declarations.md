@@ -1,3 +1,10 @@
+---
+status: Amended
+date: 2026-11-23
+supersedes: null
+superseded_by: "0003"
+---
+
 # ADR 0001：工具箱分发模型 = 目录 + 用户安装声明
 
 - 状态：部分被 [ADR 0003](0003-digital-employees-library-and-egress-guard.md) 修订取代（2026-11-25：重型 GUI 业务插件剥离为按组织直挂的「业务应用」，工具箱升级为「能力广场 + 我的工坊」并引入数字员工 Preset、ISC 组织级可见权限与上架审核）

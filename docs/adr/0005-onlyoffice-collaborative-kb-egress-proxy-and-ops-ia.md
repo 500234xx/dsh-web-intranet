@@ -1,3 +1,10 @@
+---
+status: Superseded
+date: 2026-11-27
+supersedes: null
+superseded_by: "0006"
+---
+
 # ADR 0005：OnlyOffice 真 Office 协同知识库、双模受控出站代理与五域运营管理台重构
 
 - 日期：2026-11-27

@@ -1,3 +1,10 @@
+---
+status: Accepted
+date: 2026-11-26
+supersedes: null
+superseded_by: null
+---
+
 # ADR 0004：青衡设计系统（`@dsh-web/ui`）与双态信息密度分层架构
 
 - **状态**：已接受（2026-11-26）

@@ -1,3 +1,10 @@
+---
+status: Accepted
+date: 2026-11-24
+supersedes: null
+superseded_by: null
+---
+
 # ADR 0002：访问面分层与单一来源（不物理分站）
 
 日期：2026-11-24。状态：已采纳。

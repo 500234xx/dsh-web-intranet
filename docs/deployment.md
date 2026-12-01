@@ -73,10 +73,10 @@ cp .env.example .env
 
 ## 四、实例稳定性、常驻保活与外部自动化唤醒机制
 
-1. **防抖无感看门狗（`dsh-web-recover.mjs`）**：实例页面每 `15s` 请求 `/hub/api/user` JSON 状态（自动清理地址栏 `?redirects=1`），网络瞬断须连续 `≥ 3` 次失败才显示顶部非阻塞弱提示条（恢复自动消失、绝不整页强刷），仅当 Hub 确认 `servers[""].ready === false` 或 `401/403` 时才触发自动重拉跳转。
+1. **防抖无感看门狗（`dsh-web-recover.mjs`）**：实例页面每 `15s` 以 `redirect: 'follow'` 静默探测同源 `/user/<name>/api/dsh-web-recover/ping` JSON 心跳（顺带无感续期 standaloneproxy OAuth 会话并自动清理地址栏 `?redirects=1`），网络瞬断须连续 `≥ 3` 次失败才显示顶部非阻塞弱提示条（恢复自动消失、绝不整页强刷），仅当连续 2 次（`2s` 快速二次确认）确认回落至 `/hub/user/`、`/hub/spawn`、HTTP `424`（实例已停止）或 `/hub/login`、`/isc_sso/`、`401/403`（会话失效/撤权）时才触发自动重拉跳转。
 2. **8 小时空闲回收与跨服务续期**：默认空闲超时 `28800s`（`8h`）；对话执行期由 `dsh-web-activity.mjs` 每 `30s` 续期，员工操作平台与同源业务应用时亦自动节流刷新活跃时间戳。
 3. **单用户「常驻保活」（`keep_alive`）**：在 `/ops → 组织与成员 → 成员与实例` 开启后，平台保活守护自动续期并在容器未运行时拉起实例，确保承担定时巡检或常驻任务的实例永不被 `idle-culler` 回收。
-4. **外部自动化自动拉起接口（`POST /services/platform/api/automation/trigger`）**：外部调度器持 `Authorization: Bearer ${DSH_PLATFORM_API_TOKEN}` 传入 `{"username": "<账号>", "prompt": "<任务指令>"}`，若目标实例已停止则自动调用 Hub Spawner 唤醒容器、等待就绪后投递执行任务并写入审计日志。
+4. **外部自动化自动拉起接口（`POST /services/platform/api/automation/trigger`）与 `/ops` 一键逻辑备份**：管理员可在 `/ops → 模型、联网与审计 → 外部服务与数据迁移` 签发/吊销独立外部自动化调用密钥（`ak-...` 单向哈希存储，亦兼容内部 `Bearer ${DSH_PLATFORM_API_TOKEN}`）；外部调度器持该 `Bearer` 令牌传入 `{"username": "<账号>", "prompt": "<任务指令>", "session_id": "<可选已有会话ID>"}`，若目标实例已停止则自动调用 Hub Spawner 唤醒容器、等待就绪后新建任务或按 `session_id` 恢复续跑既有自动化会话并写入审计日志；同页另提供 **`GET /api/admin/backup/export`** 一键下载逻辑数据备份包（`.tar.gz`）。
 
 ## 五、三合一「内网软件与依赖源中心」与版本平滑迁移
 
