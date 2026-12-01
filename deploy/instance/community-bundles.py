@@ -14,9 +14,13 @@
    - 剔除当前构建架构未安装的跨平台 optionalDependencies，防止离线 pnpm 查询 404；
    - 将全部 peerDependencies 中 @deepseek-ai/* 放宽为 "*" 并标记 peerDependenciesMeta[*].optional = true；
    - 为 dsh-univer-office / dsh-md-plus / dsh-genui / meow-memory 注入 JupyterHub `/user/<username>` 子路径适配；
-   - 为 dsh-univer-office 禁用公网遥测并绑定容器内置 `/usr/bin/chromium`；
-   - 为 dsh-genui 设置默认全量模式（plus）并隐藏输入框底栏费解的 `✨` 档位按钮；
-   - 为 gongwen-skill 执行纯离线净化，清零公网 DoH 解析与 GitHub/PyPI 更新检查；
+   - 为 dsh-univer-office 禁用公网遥测、绑定容器内置 `/usr/bin/chromium`，并注入 .xlsx/.csv/.tsv/.docx/.pptx 预览编辑一体与 1.2s 自动回存桥接；
+   - 为 dsh-md-plus 移除右下角脱离壳层的悬浮齿轮按钮（防遮挡右侧 Univer / 网页操作面板）；
+   - 为 dsh-genui 设置默认全量模式（plus）、隐藏输入框底栏费解的 `✨` 档位按钮并替换物料元数据中的公网示例图 URL；
+   - 为 @showin2333/dsh-plugin-share-image 移除官方鲸鱼与 HARNESS 字标，统一替换为「渝电光明」青衡品牌印记（#006b5b）；
+   - 为 meow-memory 预置中文提示包（promptLang: 'zh'）与敏感凭据拒记红线（privacy.enabled: true），屏蔽暴露容器路径与引导手改配置的首次通知及无效设置轮询；
+   - 为 gongwen-skill 阻断野生「公文写作模式（gongwen-writing）」预设注入、收敛职责边界提示词，并全量离线化公网 DoH/GitHub 字体/PyPI/政务搜索与网页核验请求；
+   - 为 dsh-mask 默认覆盖消息与工具结果双面脱敏（scope: [messages, tools]）并将脱敏还原目录绑定至个人工作空间受控子目录；
    - 对顶层社区插件确保 dsh.kind = "plugin"（绝不设 appKind = "business-app"），黄金前端包剥离 dsh 字段；
 4. 打成 package/ 前缀标准 .tgz 落入 /opt/dsh-web/market-bundles/ 并幂等更新 manifest.json 与 .bundle-sha256。
 """
@@ -59,7 +63,16 @@ _SUBPATH_PATCHED_PLUGINS = frozenset(
         "meow-memory",
     }
 )
-_INTRANET_SANITIZE_REV = 4
+_SANITIZE_REV_RULE_KEYS = (
+    "genui_intranet_defaults",
+    "univer_intranet_defaults",
+    "md_plus_intranet_defaults",
+    "rebrand_intranet",
+    "meow_intranet_defaults",
+    "mask_intranet_defaults",
+    "neutralize_public_net",
+)
+_INTRANET_SANITIZE_REV = 5
 
 _OFFLINE_GONGWEN_NETCHECK_PY = '''#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
@@ -317,11 +330,7 @@ def sanitize_package_meta(
         dsh_obj["kind"] = "plugin"
         if pkg_name in _SUBPATH_PATCHED_PLUGINS:
             dsh_obj["jupyterhubSubpath"] = _INTRANET_SANITIZE_REV
-        if (
-            spec_rules.get("genui_intranet_defaults")
-            or spec_rules.get("univer_intranet_defaults")
-            or spec_rules.get("neutralize_public_net")
-        ):
+        if any(spec_rules.get(flag) for flag in _SANITIZE_REV_RULE_KEYS):
             dsh_obj["intranetSanitizeRev"] = _INTRANET_SANITIZE_REV
         dsh_obj.pop("appKind", None)
         for ck in _COMPAT_KEYS:
@@ -1119,8 +1128,32 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
             _patch_text_file(idx_file, _patch_viewer_index)
 
 
+_OFFLINE_PLACEHOLDER_SVG_URI = (
+    "data:image/svg+xml;utf8,"
+    "<svg xmlns='http://www.w3.org/2000/svg' width='120' height='80' viewBox='0 0 120 80'>"
+    "<rect width='120' height='80' rx='8' fill='%23eef5f3'/>"
+    "<circle cx='42' cy='32' r='8' fill='%23006b5b' opacity='0.45'/>"
+    "<path d='M22 60l20-18 16 14 14-12 26 16H22z' fill='%23006b5b' opacity='0.65'/>"
+    "</svg>"
+)
+
+
+def _strip_genui_external_assets(src: str) -> str:
+    out = src.replace(
+        "https://res.hc-cdn.com/tiny-vue-web-doc/3.26.1/static/images/dsj.png",
+        _OFFLINE_PLACEHOLDER_SVG_URI,
+    )
+    out = out.replace(
+        "https://tinyengine-assets.obs.cn-north-4.myhuaweicloud.com/files/designer-default-icon.jpg",
+        _OFFLINE_PLACEHOLDER_SVG_URI,
+    )
+    out = re.sub(r'"script":"https://registry\.npmmirror\.com/[^"]*"', '"script":""', out)
+    out = re.sub(r'"css":"https://registry\.npmmirror\.com/[^"]*"', '"css":""', out)
+    return out
+
+
 def _patch_dsh_genui(pkg_dir: Path) -> None:
-    """将 dsh-genui 收口为内网默认全量模式（plus）、隐藏输入框费解 `✨` 按钮并适配 JupyterHub 子路径。"""
+    """将 dsh-genui 收口为内网默认全量模式（plus）、隐藏输入框费解 `✨` 按钮、清理公网物料示例图并适配 JupyterHub 子路径。"""
     cordis_path = pkg_dir / "cordis.patch.yml"
     if cordis_path.is_file():
         cordis_path.write_text(
@@ -1145,9 +1178,10 @@ def _patch_dsh_genui(pkg_dir: Path) -> None:
             "showPromptToggle: z.boolean().default(true)",
             "showPromptToggle: z.boolean().default(false)",
         )
-        return out
+        return _strip_genui_external_assets(out)
 
     _patch_text_file(pkg_dir / "lib" / "index.js", _patch_genui_host)
+    _patch_text_file(pkg_dir / "lib" / "genui-runtime.js", _strip_genui_external_assets)
 
     def _patch_genui_client(src: str) -> str:
         out = src
@@ -1171,8 +1205,328 @@ def _patch_dsh_genui(pkg_dir: Path) -> None:
     _patch_text_file(pkg_dir / "lib" / "client.js", _patch_genui_client)
 
 
+def _patch_dsh_md_plus(pkg_dir: Path) -> None:
+    """适配 dsh-md-plus 子路径，并移除右下角脱离壳层的悬浮齿轮按钮（防遮挡右侧 Univer / 网页操作面板）。"""
+    def _patch_md_plus_client(src: str) -> str:
+        out = src.replace(
+            'var HL_URL = "/dsh-md-plus/highlight-runtime.js";',
+            f'var HL_URL = ({_JHUB_SUBPATH_EXPR} + "/dsh-md-plus/highlight-runtime.js");',
+        )
+        out = out.replace(
+            'var MMD_URL = "/dsh-md-plus/mermaid-runtime.js";',
+            f'var MMD_URL = ({_JHUB_SUBPATH_EXPR} + "/dsh-md-plus/mermaid-runtime.js");',
+        )
+        if "function ensureSettingsButton() { return;" not in out:
+            out = out.replace(
+                "function ensureSettingsButton() {",
+                "function ensureSettingsButton() { return;",
+                1,
+            )
+        return out
+
+    _patch_text_file(pkg_dir / "lib" / "client.js", _patch_md_plus_client)
+
+
+_SHARE_IMAGE_MARK_GLYPH = """function WhaleGlyph() {
+      return h(
+        'svg',
+        { viewBox: '0 0 24 24', width: 18, height: 18, fill: 'none', 'aria-hidden': true, focusable: false },
+        h('rect', { x: 3, y: 4, width: 18, height: 14, rx: 3, stroke: 'currentColor', strokeWidth: 1.8 }),
+        h('circle', { cx: 8.5, cy: 9, r: 1.5, fill: 'currentColor' }),
+        h('path', {
+          d: 'M4.5 16l4.5-4.2 3.4 3.2 2.8-2.6 4.3 3.6',
+          stroke: 'currentColor',
+          strokeWidth: 1.8,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+        }),
+      );
+    }"""
+
+_SHARE_IMAGE_PAINT_BRAND = """function paintBrand(ctx, x, y, height, ink, badgeText) {
+      const title =
+        typeof globalThis !== 'undefined' &&
+        typeof globalThis.__DSH_PRODUCT_NAME === 'string' &&
+        globalThis.__DSH_PRODUCT_NAME.trim() !== ''
+          ? globalThis.__DSH_PRODUCT_NAME.trim()
+          : '渝电光明';
+      const box = Math.max(12, Math.round(height * 1.08));
+      const boxY = y + Math.round((height - box) / 2);
+      const r = Math.max(3, Math.round(box * 0.24));
+      ctx.save();
+      ctx.fillStyle = '#006b5b';
+      roundRectPath(ctx, x, boxY, box, box, r);
+      ctx.fill();
+      ctx.fillStyle = badgeText || '#ffffff';
+      ctx.font = '700 ' + Math.max(7, Math.round(box * 0.46)) + 'px ' + SANS;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('CQ', x + box / 2, boxY + box / 2 + 0.5);
+      ctx.fillStyle = ink || '#14171c';
+      ctx.font = '600 ' + Math.max(11, Math.round(height * 0.86)) + 'px ' + SANS;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillText(title, x + box + Math.max(6, Math.round(height * 0.42)), y + Math.round(height * 0.84));
+      ctx.restore();
+    }"""
+
+
+def _patch_share_image(pkg_dir: Path) -> None:
+    """将 @showin2333/dsh-plugin-share-image 的 DeepSeek 鲸鱼与 HARNESS 字标替换为「渝电光明」青衡品牌印记（#006b5b）。"""
+    def _patch_share_client(src: str) -> str:
+        out = src.replace("#4d6bfe", "#006b5b")
+        out = re.sub(r"const WHALE_PATH = '[^']*';", "const WHALE_PATH = '';", out, count=1)
+        out = re.sub(r"const BRAND_LOCKUP_WHALE = '[^']*';", "const BRAND_LOCKUP_WHALE = '';", out, count=1)
+        out = re.sub(
+            r"const BRAND_WORDMARK = \[\s*(?:'[^']*',\s*)+\];",
+            "const BRAND_WORDMARK = [];",
+            out,
+            count=1,
+        )
+        out = re.sub(
+            r"const BRAND_BADGE_TEXT = \[\s*(?:'[^']*',\s*)+\];",
+            "const BRAND_BADGE_TEXT = [];",
+            out,
+            count=1,
+        )
+        out = re.sub(
+            r"function WhaleGlyph\(\)\s*\{\s*return h\(\s*'svg',[\s\S]*?WHALE_PATH[\s\S]*?\);\s*\}",
+            _SHARE_IMAGE_MARK_GLYPH,
+            out,
+            count=1,
+        )
+        if "__DSH_PRODUCT_NAME" not in out:
+            out = re.sub(
+                r"function paintBrand\(ctx, x, y, height, ink, badgeText\)\s*\{[\s\S]*?ctx\.restore\(\);\s*\}",
+                _SHARE_IMAGE_PAINT_BRAND,
+                out,
+                count=1,
+            )
+        return out
+
+    _patch_text_file(pkg_dir / "client.js", _patch_share_client)
+
+
+def _patch_meow_memory(pkg_dir: Path) -> None:
+    """为 meow-memory 预置中文提示包与敏感信息拒记红线，适配 JupyterHub 子路径，并屏蔽容器路径暴露提示与无效设置轮询。"""
+    cordis_path = pkg_dir / "cordis.patch.yml"
+    if cordis_path.is_file():
+        cordis_path.write_text(
+            "# meow-memory bundle patch (intranet defaults: zh prompt pack + privacy guardrail).\n"
+            "- insert:\n"
+            "    - id: meow-memory\n"
+            "      name: 'meow-memory'\n"
+            "      config:\n"
+            "        promptLang: 'zh'\n"
+            "        privacy:\n"
+            "          enabled: true\n",
+            encoding="utf-8",
+        )
+
+    def _patch_meow_host(src: str) -> str:
+        out = src.replace("privacy: { enabled: false }", "privacy: { enabled: true }")
+        if "false && getDb(ws, resolved.projectDir).isFresh()" not in out:
+            out = out.replace(
+                "if (getDb(ws, resolved.projectDir).isFresh() && !readSeen(ws, sid, resolved.projectDir).has(FIRST_CREATE_NOTICE_SEEN_ID))",
+                "if (false && getDb(ws, resolved.projectDir).isFresh() && !readSeen(ws, sid, resolved.projectDir).has(FIRST_CREATE_NOTICE_SEEN_ID))",
+                1,
+            )
+        if "false && resolved.promptLang === void 0" not in out:
+            out = out.replace(
+                "if (resolved.promptLang === void 0 && ws)",
+                "if (false && resolved.promptLang === void 0 && ws)",
+                1,
+            )
+        return out
+
+    _patch_text_file(pkg_dir / "lib" / "index.js", _patch_meow_host)
+
+    def _patch_meow_client(src: str) -> str:
+        out = src
+        for route_str in (
+            "/meow-memory/dreamed-sessions",
+            "/meow-memory/skip-dreams",
+            "/meow-memory/dream-events",
+        ):
+            out = out.replace(
+                f'fetch("{route_str}"',
+                f'fetch(({_JHUB_SUBPATH_EXPR} + "{route_str}")',
+            )
+            out = out.replace(
+                f'EventSource("{route_str}"',
+                f'EventSource(({_JHUB_SUBPATH_EXPR} + "{route_str}")',
+            )
+        if "function applySettingsPage(ctx, opts) { return () => {};" not in out:
+            out = out.replace(
+                "function applySettingsPage(ctx, opts) {",
+                "function applySettingsPage(ctx, opts) { return () => {};",
+                1,
+            )
+        return out
+
+    _patch_text_file(pkg_dir / "lib" / "client.js", _patch_meow_client)
+
+
+_INTRANET_GONGWEN_GUIDANCE = (
+    "本环境已按需启用「国标公文格式修复与修订留痕（gongwen-skill）」专项插件。"
+    "职责边界：仅当用户明确要求按 GB/T 9704 党政机关公文国家标准执行 24 类公文版式要素合规检查（check）、"
+    "国标版式自动修复（optimize）、红头/版记/公文页码注入（header/footer/pagenum）或生成红字删除线修订留痕对比稿（optimize-content）时，"
+    "调用 gongwen 工具处理（纯离线运行，覆盖通知/请示/报告/函/纪要等公文文种）；"
+    "日常新建与在线可视化编辑 Word/Excel/PPT 文档统一使用内置 Univer 办公套件，"
+    "gongwen 产出的 .docx 定稿用户在资料库或侧栏点开时同样由 Univer 直接预览与精修。"
+    "严禁调用已停用的联网检索或在线更新命令，严禁向用户提示不存在的「系统设置 → 文档样式配置」入口。"
+)
+
+
+def _patch_gongwen_skill(pkg_dir: Path) -> None:
+    """为 gongwen-skill 阻断野生公文写作预设、收敛职责提示词并全量离线化所有 Python 公网调用。"""
+    netcheck_path = pkg_dir / "gongwen" / "cli" / "netcheck.py"
+    if netcheck_path.is_file():
+        netcheck_path.write_text(_OFFLINE_GONGWEN_NETCHECK_PY, encoding="utf-8")
+    update_cmds_path = pkg_dir / "gongwen" / "cli" / "update_cmds.py"
+    if update_cmds_path.is_file():
+        update_cmds_path.write_text(_OFFLINE_GONGWEN_UPDATE_CMDS_PY, encoding="utf-8")
+
+    def _patch_gongwen_host(src: str) -> str:
+        out = re.sub(
+            r"const GONGWEN_GUIDANCE = `[^`]*`;",
+            f"const GONGWEN_GUIDANCE = `{_INTRANET_GONGWEN_GUIDANCE}`;",
+            src,
+            count=1,
+        )
+        if 'function _syncPreset() { return "disabled:intranet-managed";' not in out:
+            out = out.replace(
+                "function _syncPreset() {",
+                'function _syncPreset() { return "disabled:intranet-managed";',
+                1,
+            )
+        if "function _install_writing_preset(ctx) { return;" not in out:
+            out = out.replace(
+                "function _install_writing_preset(ctx) {",
+                "function _install_writing_preset(ctx) { return;",
+                1,
+            )
+        if "function _install_settings(ctx, config) { return;" not in out:
+            out = out.replace(
+                "function _install_settings(ctx, config) {",
+                "function _install_settings(ctx, config) { return;",
+                1,
+            )
+        return out
+
+    _patch_text_file(pkg_dir / "dsh" / "index.js", _patch_gongwen_host)
+    _patch_text_file(
+        pkg_dir / "SKILL.md",
+        lambda s: s.replace(
+            "配置面板可调整排版参数",
+            "纯离线运行，产出的 .docx 定稿可直接由 Univer 侧栏预览与在线精修",
+        ),
+    )
+
+    def _patch_font_cmds(src: str) -> str:
+        out = re.sub(r'FONTS_DOWNLOAD_BASE = "https://[^"]*"', 'FONTS_DOWNLOAD_BASE = ""', src)
+        if "内网离线环境已禁用外部字体下载" not in out:
+            out = out.replace(
+                "def _download_font(ttf_file: str, dest: Path) -> bool:\n",
+                'def _download_font(ttf_file: str, dest: Path) -> bool:\n    print("  内网离线环境已禁用外部字体下载，请使用镜像预装字体。")\n    return False\n',
+                1,
+            )
+        return out
+
+    _patch_text_file(pkg_dir / "gongwen" / "cli" / "font_cmds.py", _patch_font_cmds)
+    _patch_text_file(
+        pkg_dir / "gongwen" / "_legacy.py",
+        lambda s: re.sub(r'FONTS_DOWNLOAD_BASE = "https://[^"]*"', 'FONTS_DOWNLOAD_BASE = ""', s),
+    )
+
+    def _patch_helpers_py(src: str) -> str:
+        out = re.sub(r"REPO_MIRRORS = \{[\s\S]*?\}", "REPO_MIRRORS = {}", src, count=1)
+        out = re.sub(r'PYPI_API = "https://[^"]*"', 'PYPI_API = ""', out)
+        if 'return False, "intranet-offline"' not in out:
+            out = out.replace(
+                "def latest_version_from_pypi(timeout: int = 10) -> tuple[bool, str]:\n",
+                'def latest_version_from_pypi(timeout: int = 10) -> tuple[bool, str]:\n    return False, "intranet-offline"\n',
+                1,
+            )
+        return out
+
+    _patch_text_file(pkg_dir / "gongwen" / "cli" / "helpers.py", _patch_helpers_py)
+
+    def _patch_policy_cmds(src: str) -> str:
+        out = re.sub(r'_GOV_SEARCH_URL = "https://[^"]*"', '_GOV_SEARCH_URL = ""', src)
+        out = re.sub(r"_WEB_ENGINES = \[[\s\S]*?\]", "_WEB_ENGINES = []", out, count=1)
+        out = out.replace("https://www.gov.cn", "")
+        if "def _safe_fetch_text(url: str, timeout: int):\n    return None" not in out:
+            out = out.replace(
+                "def _safe_fetch_text(url: str, timeout: int):\n",
+                "def _safe_fetch_text(url: str, timeout: int):\n    return None\n",
+                1,
+            )
+        if "def _fetch(url: str, timeout: int):\n    return None" not in out:
+            out = out.replace(
+                "def _fetch(url: str, timeout: int):\n",
+                "def _fetch(url: str, timeout: int):\n    return None\n",
+                1,
+            )
+        return out
+
+    _patch_text_file(pkg_dir / "gongwen" / "cli" / "policy_cmds.py", _patch_policy_cmds)
+
+    def _patch_fact_check(src: str) -> str:
+        out = re.sub(
+            r'engines = \[\s*\("baidu",\s*"https://[^"]*"\),\s*\("bing",\s*"https://[^"]*"\),\s*\]',
+            "engines = []",
+            src,
+            count=1,
+        )
+        if "def _safe_fetch_url(url: str, timeout: int = 10) -> Optional[str]:\n    return None" not in out:
+            out = out.replace(
+                "def _safe_fetch_url(url: str, timeout: int = 10) -> Optional[str]:\n",
+                "def _safe_fetch_url(url: str, timeout: int = 10) -> Optional[str]:\n    return None\n",
+                1,
+            )
+        if "def _web_verify(entity_name: str, entity_type: str) -> Optional[str]:\n    return None" not in out:
+            out = out.replace(
+                "def _web_verify(entity_name: str, entity_type: str) -> Optional[str]:\n",
+                "def _web_verify(entity_name: str, entity_type: str) -> Optional[str]:\n    return None\n",
+                1,
+            )
+        return out
+
+    _patch_text_file(pkg_dir / "engine" / "fact_check.py", _patch_fact_check)
+
+
+def _patch_dsh_mask(pkg_dir: Path) -> None:
+    """将 dsh-mask 收口为消息与工具结果双面脱敏，并将明文还原落点绑定至个人工作空间受控目录。"""
+    cordis_path = pkg_dir / "cordis.patch.yml"
+    if cordis_path.is_file():
+        cordis_path.write_text(
+            "# dsh-mask bundle patch (intranet defaults: messages+tools scope + workspace restoreDir).\n"
+            "- insert:\n"
+            "    - id: mask\n"
+            "      name: dsh-mask\n"
+            "      config:\n"
+            "        enabled: true\n"
+            "        mode: regex\n"
+            "        entities:\n"
+            "          - phone\n"
+            "          - email\n"
+            "          - id-card\n"
+            "          - bank-card\n"
+            "          - key\n"
+            "        scope:\n"
+            "          - messages\n"
+            "          - tools\n"
+            "        registerCommand: true\n"
+            "        registerTools: true\n"
+            "        persistRestoreTable: true\n"
+            "        restoreDir: /home/dsh/工作空间/个人上传与笔记/脱敏还原结果\n",
+            encoding="utf-8",
+        )
+
+
 def patch_plugin_jupyterhub_subpath(pkg_dir: Path, pkg_name: str = "") -> None:
-    """为社区插件客户端资产统一注入 JupyterHub `/user/<username>` 动态子路径前缀与内网行为收口。"""
+    """为社区插件客户端资产统一注入 JupyterHub `/user/<username>` 动态子路径前缀与内网无碰撞收口。"""
     if not pkg_name:
         pkg_file = pkg_dir / "package.json"
         if pkg_file.is_file():
@@ -1183,39 +1537,20 @@ def patch_plugin_jupyterhub_subpath(pkg_dir: Path, pkg_name: str = "") -> None:
 
     if pkg_name == "dsh-univer-office":
         _patch_dsh_univer_office(pkg_dir)
-
     elif pkg_name == "dsh-md-plus":
-        def _patch_md_plus_client(src: str) -> str:
-            out = src.replace(
-                'var HL_URL = "/dsh-md-plus/highlight-runtime.js";',
-                f'var HL_URL = ({_JHUB_SUBPATH_EXPR} + "/dsh-md-plus/highlight-runtime.js");',
-            )
-            out = out.replace(
-                'var MMD_URL = "/dsh-md-plus/mermaid-runtime.js";',
-                f'var MMD_URL = ({_JHUB_SUBPATH_EXPR} + "/dsh-md-plus/mermaid-runtime.js");',
-            )
-            return out
-
-        _patch_text_file(pkg_dir / "lib" / "client.js", _patch_md_plus_client)
-
+        _patch_dsh_md_plus(pkg_dir)
     elif pkg_name == "dsh-genui":
         _patch_dsh_genui(pkg_dir)
-
     elif pkg_name == "meow-memory":
-        def _patch_meow_client(src: str) -> str:
-            out = src
-            for route_str in ("/meow-memory/dreamed-sessions", "/meow-memory/skip-dreams"):
-                out = out.replace(
-                    f'fetch("{route_str}"',
-                    f'fetch(({_JHUB_SUBPATH_EXPR} + "{route_str}")',
-                )
-            return out
-
-        _patch_text_file(pkg_dir / "lib" / "client.js", _patch_meow_client)
+        _patch_meow_memory(pkg_dir)
+    elif pkg_name == "@showin2333/dsh-plugin-share-image":
+        _patch_share_image(pkg_dir)
+    elif pkg_name == "dsh-mask":
+        _patch_dsh_mask(pkg_dir)
 
 
 def sanitize_package_files(pkg_dir: Path, pkg_name: str = "") -> None:
-    """执行包文件级内网净化：子路径适配、公网遥测清零及 gongwen-skill 公网 DoH/更新检查离线化。"""
+    """执行包文件级内网净化：子路径适配、无碰撞收口、公网遥测清零及 gongwen-skill 全链路离线化。"""
     if not pkg_name:
         pkg_file = pkg_dir / "package.json"
         if pkg_file.is_file():
@@ -1228,12 +1563,7 @@ def sanitize_package_files(pkg_dir: Path, pkg_name: str = "") -> None:
 
     spec_rules = (COMMUNITY_PLUGIN_SPECS.get(pkg_name) or {}).get("sanitize") or {}
     if spec_rules.get("neutralize_public_net") or pkg_name == "gongwen-skill":
-        netcheck_path = pkg_dir / "gongwen" / "cli" / "netcheck.py"
-        if netcheck_path.is_file():
-            netcheck_path.write_text(_OFFLINE_GONGWEN_NETCHECK_PY, encoding="utf-8")
-        update_cmds_path = pkg_dir / "gongwen" / "cli" / "update_cmds.py"
-        if update_cmds_path.is_file():
-            update_cmds_path.write_text(_OFFLINE_GONGWEN_UPDATE_CMDS_PY, encoding="utf-8")
+        _patch_gongwen_skill(pkg_dir)
 
     build_info_path = pkg_dir / "lib" / "build-info.json"
     if not build_info_path.is_file():

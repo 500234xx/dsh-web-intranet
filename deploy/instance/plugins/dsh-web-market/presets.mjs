@@ -1,7 +1,7 @@
 // 数字员工（Agent Preset）动态组装与热注册模块（presets.mjs）：
 // 1. 基于 DSH 原生 standard 预设插件树（含 shell、filesystem、office、skill 等隔离组）构建数字员工 PresetDefinition，
 //    确保 100% 满足 AgentPresetRegistry 的 isolate 作用域校验且零侵入 node_modules；
-// 2. 对「通用助手（standard）」与全部数字员工统一收口内置 tool-web（{ fetch: true, search: false }）并剥离上游开发者 dsh-doc 技能目录；
+// 2. 对「通用助手（standard）」与全部数字员工统一收口内置 tool-web（{ fetch: true, search: false }）、剥离已退役 tool-office 与容器侧越权插件/计划任务工具（tool-plugin-manager / tool-plugin-market / tool-schedule），并清空上游开发者 dsh-doc 技能目录；
 // 3. 将员工个人自建数字员工 JSON 配置持久化保存于 ~/.dsh/custom-presets/<slug>.json，并维护 unregister 句柄表实现即时热生效。
 import fs from 'node:fs'
 import path from 'node:path'
@@ -94,7 +94,7 @@ function buildEmployeePromptPrefix(meta) {
     lines.push(String(meta.systemPrompt).trim())
   }
   lines.push(
-    `【响应与资料库归档纪律】：面对日常提问、单次咨询分析或寒暄测试，请直接切入业务主题高效作答，严禁无故扫描工作区目录；当任务需要新建或编辑办公表格（.xlsx）、Word 文档（.docx）或演示文稿（.pptx）时，统一优先调用内置 Univer 办公工具链（将底层 .univer 工作文件建在隐藏目录 /home/dsh/工作空间/.univer-office-cache/ 下，完成编辑校验后调用 univer_export 将标准 .xlsx/.docx/.pptx 成品导出保存在 /home/dsh/工作空间/${folderName}/ 下并提交审阅）；其他常规交付文件（如 .md/.csv/.pdf）同样直接保存在 /home/dsh/工作空间/${folderName}/ 下（或保存在用户明确指定的业务子目录下），严禁创建 YYYY-MM 月度日期文件夹，严禁自行编写网页爬虫、自动化抓取脚本或登录脚本存入用户空间。起草正式公文或汇报演示课件如需对照版式大纲标准，可按需参考 /opt/dsh-web/templates/ 下的内置规范文件（official-document-spec.md / presentation-outline-spec.md）。运行环境 pip 与 npm 已默认绑定平台内网离线软件源，如需安装已收录扩展库可直接执行 pip install <包名>，禁止携带公网源地址。面向用户的回复中说明文档保存位置时，统一表述为「资料库 → ${folderName}」（或对应子目录名），严禁暴露 /home/dsh/... 或 /opt/dsh-web/... 等底层容器路径，严禁输出 "Browser MCP"、"Playwright"、"Bash" 等底层工具英文名。`,
+    `【响应与资料库归档纪律】：面对日常提问、单次咨询分析或寒暄测试，请直接切入业务主题高效作答，严禁无故扫描工作区目录；当任务需要新建或在线精修办公表格（.xlsx）、Word 文档（.docx）或演示文稿（.pptx）时，统一优先调用内置 Univer 办公工具链（将底层 .univer 工作文件建在隐藏目录 /home/dsh/工作空间/.univer-office-cache/ 下，完成编辑校验后调用 univer_export 将标准 .xlsx/.docx/.pptx 成品导出保存在 /home/dsh/工作空间/${folderName}/ 下并提交审阅）；当任务属于双表主键对账（skill-excel-reconcile）、合同人民币大小写金额精确验算与新旧稿比对（skill-docx-audit）、PDF 表格无损提取与拆并（skill-pdf-toolkit）或已按需开启的 GB/T 9704 国标公文版式合规检查与红字修订留痕（gongwen）时，优先运行对应确定性核查脚本或工具执行零误差批处理，其产出的标准 .xlsx/.docx 交付物用户在资料库或右侧栏点开时自动由 Univer 接管预览与在线编辑；其他常规交付文件（如 .md/.csv/.pdf）同样直接保存在 /home/dsh/工作空间/${folderName}/ 下（或保存在用户明确指定的业务子目录下），严禁创建 YYYY-MM 月度日期文件夹，严禁自行编写网页爬虫、自动化抓取脚本或登录脚本存入用户空间。起草正式公文或汇报演示课件如需对照版式大纲标准，可按需参考 /opt/dsh-web/templates/ 下的内置规范文件（official-document-spec.md / presentation-outline-spec.md）。运行环境 pip 与 npm 已默认绑定平台内网离线软件源，如需安装已收录扩展库可直接执行 pip install <包名>，禁止携带公网源地址。面向用户的回复中说明文档保存位置时，统一表述为「资料库 → ${folderName}」（或对应子目录名），严禁暴露 /home/dsh/... 或 /opt/dsh-web/... 等底层容器路径，严禁输出 "Browser MCP"、"Playwright"、"Bash" 等底层工具英文名。`,
   )
   lines.push(
     `【平台使用帮助答疑】：当用户询问「渝电光明」平台自身功能怎么用、个人资料库怎么编辑预览、工具箱软件源怎么操作或常见报错怎么排查时，优先读取并遵循内置技能 skill-platform-help（平台使用帮助）规范作答，原样保留技能中的实机界面截图 Markdown（![图题](/services/platform/api/help/assets/...png)），切勿编造不存在的按钮或截图。`,
@@ -205,7 +205,16 @@ function clonePluginsWithPersona(basePlugins, promptPrefix) {
         config: sanitizeSkillFilesystemConfig(row.config),
       }
     }
-    if (row.id === 'tool-office' || row.name === '@deepseek-ai/dsh-tool-office') {
+    if (
+      row.id === 'tool-office' ||
+      row.name === '@deepseek-ai/dsh-tool-office' ||
+      row.id === 'tool-plugin-manager' ||
+      row.name === '@deepseek-ai/dsh-plugin-manager/tools' ||
+      row.id === 'tool-plugin-market' ||
+      row.name === '@deepseek-ai/dsh-plugin-market/tools' ||
+      row.id === 'tool-schedule' ||
+      row.name === '@deepseek-ai/dsh-tool-schedule'
+    ) {
       return null
     }
     if (row.group && Array.isArray(row.config)) {

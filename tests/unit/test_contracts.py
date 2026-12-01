@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+import importlib.util
 import io
 import json
 import re
@@ -96,6 +98,80 @@ def test_plugins_manifest_catalog_and_tarballs_contract():
     customization_md = (REPO_ROOT / "docs" / "agents" / "customization.md").read_text(encoding="utf-8")
     for plugin_id in seen_ids:
         assert plugin_id in customization_md, f"customization.md 未登记插件: {plugin_id}"
+
+    # 契约 1b：P-CHECK-1 ~ P-CHECK-6 六维防撞车硬门禁正例通过 + 定向碰撞变异拦截
+    spec = importlib.util.spec_from_file_location("repo_check_mod", REPO_ROOT / "tools" / "repo-check.py")
+    assert spec and spec.loader
+    repo_check = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(repo_check)
+
+    assert repo_check.check_r5_plugins_manifest_sync(REPO_ROOT) == []
+
+    def _run_mutated_r5(base_dir: Path, mutator) -> list[str]:
+        mut_manifest = copy.deepcopy(manifest)
+        mutator(mut_manifest)
+        (base_dir / "deploy" / "instance" / "vendor-plugins").mkdir(parents=True, exist_ok=True)
+        (base_dir / "deploy" / "instance" / "plugins" / "dsh-web-market").mkdir(parents=True, exist_ok=True)
+        (base_dir / "docs" / "agents").mkdir(parents=True, exist_ok=True)
+        (base_dir / "deploy" / "plugins-manifest.json").write_text(
+            json.dumps(mut_manifest, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        (base_dir / "deploy" / "instance" / "vendor-plugins" / "dsh-univer-office-0.6.2.tgz").write_bytes(b"ok")
+        (base_dir / "deploy" / "instance" / "vendor-plugins" / "dsh-sgcc-sso-auth-1.0.0.tgz").write_bytes(b"ok")
+        for rel in (
+            "deploy/instance/community-bundles.py",
+            "deploy/instance/admin-patch.mjs",
+            "deploy/instance/plugins/dsh-web-market/presets.mjs",
+            "docs/agents/customization.md",
+        ):
+            (base_dir / rel).write_text((REPO_ROOT / rel).read_text(encoding="utf-8"), encoding="utf-8")
+        return repo_check.check_r5_plugins_manifest_sync(base_dir)
+
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as td:
+        troot = Path(td)
+        # 1) capability_domain 重复 -> P-CHECK-1 报错
+        errs_dom = _run_mutated_r5(
+            troot / "c1",
+            lambda m: m["plugins"][3].__setitem__("capability_domain", m["plugins"][2]["capability_domain"]),
+        )
+        assert any("[P-CHECK-1]" in e and "capability_domain" in e for e in errs_dom), errs_dom
+
+        # 2) conflicts_resolved 声明未实际关停的虚构残留包 -> P-CHECK-1 报错
+        errs_conf = _run_mutated_r5(
+            troot / "c2",
+            lambda m: m["plugins"][2]["conflicts_resolved"].append("unretired-ghost-plugin"),
+        )
+        assert any("[P-CHECK-1]" in e and "unretired-ghost-plugin" in e for e in errs_conf), errs_conf
+
+        # 3) 独占 UI 槽位或文件预览后缀撞车 -> P-CHECK-2 报错
+        errs_slot = _run_mutated_r5(
+            troot / "c3",
+            lambda m: m["plugins"][3]["surfaces"]["ui_slots"].append("sidebar.right.pane.tab#dup-exts:docx"),
+        )
+        assert any("[P-CHECK-2]" in e and ".docx" in e for e in errs_slot), errs_slot
+
+        # 4) HTTP 路由重叠或漏配 JupyterHub 子路径模式 -> P-CHECK-3 报错
+        errs_route = _run_mutated_r5(
+            troot / "c4",
+            lambda m: m["plugins"][5]["surfaces"]["http_routes"].append("/univer-api/conflict"),
+        )
+        assert any("[P-CHECK-3]" in e and "/univer-api/conflict" in e for e in errs_route), errs_route
+
+        errs_subpath = _run_mutated_r5(
+            troot / "c5",
+            lambda m: m["plugins"][5]["surfaces"].__setitem__("subpath_mode", "none"),
+        )
+        assert any("[P-CHECK-3]" in e and "subpath_mode" in e for e in errs_subpath), errs_subpath
+
+        # 5) 智能体工具名或斜杠命令撞车 -> P-CHECK-4 报错
+        errs_tool = _run_mutated_r5(
+            troot / "c6",
+            lambda m: next(p for p in m["plugins"] if p["id"] == "dsh-mask")["surfaces"]["agent_tools"].append("gongwen"),
+        )
+        assert any("[P-CHECK-4]" in e and "gongwen" in e for e in errs_tool), errs_tool
 
 
 def test_five_stack_dshctl_and_env_example_contract():

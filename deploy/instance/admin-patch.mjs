@@ -74,6 +74,8 @@ const platformManaged = [
   "ui-settings-models",          // 模型提供方配置页 → 档位由网关统一下发
   "ui-open-in-app",              // 跳桌面端
   "ui-message-feedback",         // 云端反馈通道（平台审计已有 action_log）
+  "message-feedback",            // 随云端反馈面板同步停用宿主反馈服务
+  "command-feedback",            // 停用指向已禁用反馈弹窗的 /feedback 斜杠命令
   "ui-brand-official",           // 官方品牌位 → 我们自己的 branding 补丁
   "product-analytics",           // 产品埋点（真实条目 id；不要写成 client-product-analytics）
   // 固定保留的核心与原生文档预览文件树能力（严禁加入下方禁用列表）：

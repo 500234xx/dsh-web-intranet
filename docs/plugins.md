@@ -30,3 +30,14 @@ dsh-web-sample/
   - **技能（`skill`）**：`dsh.kind: "skill"`，包根含 `SKILL.md`；
   - **扩展工具连接器（`mcp`）**：`dsh.kind: "mcp"`，声明 `dsh.mcp` 本地受控 `stdio` 或远程 `streamable-http` 连接规格（远程目标地址须在平台受控出站允许范围内，可用 `${JUPYTERHUB_API_TOKEN}` 占位实例令牌）。
 - **全形态开发与挂载完整指南**：独立前端或全栈一体包业务应用、后端服务、多文件技能包、`streamable-http` 扩展工具连接器、数字员工组装与受控浏览器网页自动化的端到端接入步骤，详见 [docs/scenario-onboarding.md](scenario-onboarding.md) 及 `docs/DSH平台场景接入手册.docx`。
+
+## 插件准入与防撞车六维必检门禁（`P-CHECK-1` ~ `P-CHECK-6`）
+
+任何新增或升级的工作台插件入库前，必须对照 [docs/agents/customization.md](agents/customization.md) 第六节逐项核验并在 `deploy/plugins-manifest.json` 登记结构化元数据（由 `python tools/repo-check.py` 与 `tests/unit/test_contracts.py` 强制拦截违规项）：
+
+1. **`P-CHECK-1` 能力域唯一**：`capability_domain` 全局唯一，严禁与现役插件或上游未禁用的内置插件双轨重叠（同类旧件须同步列入 `admin-patch.mjs` / `presets.mjs` / `retired_builtin_ids` 关停）。
+2. **`P-CHECK-2` 前端槽位、浮层与品牌正交**：剥离已停用客户端注入项，独占槽位与预览后缀 `exts` 零冲突，禁止挂载遮挡右侧栏的常驻高 `z-index` 悬浮按钮，弹窗与导出图片严禁出现上游小鲸鱼或 `DeepSeek HARNESS` 字标。
+3. **`P-CHECK-3` JupyterHub 子路径与 WSS 同源适配**：浏览器端以 `/` 发起的 `fetch` / `EventSource` / `<script>` / `<iframe>` 必须动态注入 `/user/<username>` 子路径前缀，HTTPS 下严禁将 `wss:` 降级为 `ws:`。
+4. **`P-CHECK-4` AI 工具、技能与数字员工零矛盾**：严禁工作台插件私自调用 `agentPresets.register()` 注册野生预设或挂载已禁用工具（`tool-office`、`tool-plugin-manager`、`tool-schedule`、未配搜索源的 `tool-web`），严禁注入暴露 `/home/dsh` 容器路径或引导修改 `.dsh/profiles/` 的提示词。
+5. **`P-CHECK-5` 100% 纯离线零公网**：清零遥测、公网 DoH、GitHub/PyPI 更新自检、在线字体下载、硬编码搜索引擎及示例公网图床 URL，剔除缺失的异构 `optionalDependencies`。
+6. **`P-CHECK-6` 单点清单结构化声明**：在 `deploy/plugins-manifest.json` 完整填写 `capability_domain`、`surfaces`（`ui_slots` / `http_routes` / `subpath_mode` / `agent_tools` / `commands`）与 `conflicts_resolved`。

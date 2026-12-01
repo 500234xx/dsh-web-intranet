@@ -6,7 +6,7 @@
 
 1. **纯底座边界**：绝不把垂直业务场景代码、测试、术语或专属文案混入本仓；对外仅承诺 `GET /api/idp/directory` 与 `.tgz` 业务应用装载契约。
 2. **先对齐、先落档、后编码，源头直改禁补丁**：边界不清先对齐并落入唯一事实主页再写码；结构变动直接改源头并清零旧代码、旧配置与旧文案，禁止双轨兼容或静默假兜底（见 `docs/agents/engineering.md`）。
-3. **上游零手术定制**：对 `@deepseek-ai/dsh` 仅允许一对一替换 / `disabled` 减法 / `insert` 增量，严禁修改 `node_modules` 产物（见 `docs/agents/customization.md`）。
+3. **上游零手术定制与插件防撞车硬门禁**：对 `@deepseek-ai/dsh` 仅允许一对一替换 / `disabled` 减法 / `insert` 增量，严禁修改 `node_modules` 产物；凡引入、升级或调整插件必须逐条通过 **「插件准入与防撞车六维审查规约（`P-CHECK-1` ~ `P-CHECK-6`）」**（唯一能力域、槽位/浮层/品牌正交、JupyterHub 子路径与 WSS、AI 工具/技能/预设零矛盾、100% 纯离线零公网、清单结构化登记与门禁校验，见 `docs/agents/customization.md` 第六节与 `deploy/plugins-manifest.json`）。
 4. **安全与隔离红线**：未获准入账号双层 `403` 零唤醒；非 `platform-admin` 调 `/api/admin/*` 一律 `403`；平台数据库与 API 零业务口令留存；受控浏览器硬阻断反控 `/ops` 与 `/hub/admin`；容器 `OUTPUT DROP` 与跨用户/跨组织隔离。
 5. **实测留痕，如实声明未验证边界**：提交前必跑仓内统一门禁 `python tools/verify.py fast` 并附原始输出；真环境未实测范围必须如实声明（见 `docs/agents/review.md`）。
 

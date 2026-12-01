@@ -497,12 +497,15 @@ window.__ModuleLoader__.load({
 });
 ```
 
-### 5.2 离线入库元数据净化规则与标准导入闭环
+### 5.2 插件准入防撞车六维必检门禁（`P-CHECK-1` ~ `P-CHECK-6`）与标准导入闭环
 
-1. **离线净化三项必检红线**：
-   - **严禁注入已停用的上游插件管理模块**：平台底座统一由「工具箱」接管插件治理，已显式禁用 `@deepseek-ai/dsh-client-ui-plugin-manager` 与 `@deepseek-ai/dsh-client-ui-settings-plugins`；自研或引入社区插件时，**严禁**在 `dsh.client.inject` 或 `exports.inject` 中声明这两个模块，否则会导致插件在依赖等待队列永久挂起；
-   - **严禁公网回连与安装期脚本**：离线构建严禁包含 `preinstall / postinstall` 联网下载逻辑或外部统计遥测；
-   - **清理过严的 `engines` 锁**：请勿在 `package.json` 写死高于当前底座宿主版本的 `engines.dsh` 限制。
+1. **插件准入与防撞车六维必检红线**（任何自研或引入的工作台插件入库前必须逐条核验）：
+   - **`P-CHECK-1` 能力域唯一（零重复造轮子）**：先核对平台已内置的 11 款工作台插件职责域（如办公文档在线预览编辑已统一归口 `dsh-univer-office`、内网统一认证与邮箱会话同步归口 `dsh-sgcc-sso-auth`、流程图与长表增强归口 `dsh-md-plus`、交互数据卡片归口 `dsh-genui`），同一能力域只保留唯一主责插件，严禁引入功能撞车的同类插件；
+   - **`P-CHECK-2` 前端槽位、浮层与品牌视觉正交**：平台已停用 `@deepseek-ai/dsh-client-ui-plugin-manager` 与 `@deepseek-ai/dsh-client-ui-settings-plugins`，**严禁**在 `dsh.client.inject` 中声明已停用模块；核清独占槽位与文件后缀 `exts` 无抢占，严禁在页面右下角挂载常驻高 `z-index` 悬浮按钮遮挡右侧栏面板，严禁在弹窗或导出图片回显上游小鲸鱼徽标与官方外文字标；
+   - **`P-CHECK-3` JupyterHub 子路径与 HTTPS/WSS 同源适配**：员工工作台运行在 `/user/<username>/` 子路径下；前端发起 `fetch`、`EventSource`、`<script>`、`<iframe>` 请求时须使用相对路径（如 `'api/dsh-custom-panel/status'`）或动态拼接 `/user/<username>` 前缀，且 WebSocket 在 HTTPS 环境下严禁将 `wss:` 降级为明文 `ws:`；
+   - **`P-CHECK-4` 智能体工具、技能与数字员工零矛盾**：工作台插件严禁私自调用 `agentPresets.register()` 注册未受控数字员工或引用已停用工具（`tool-office`、`tool-plugin-manager`、`tool-schedule`），严禁在提示词中要求修改 `.dsh/profiles/` 配置文件或向用户裸露底层容器绝对路径；
+   - **`P-CHECK-5` 100% 纯离线与零公网回连**：严禁包含 `preinstall / postinstall` 联网下载脚本、公网遥测上报、公网 DoH/GitHub/PyPI 在线自检、在线字体下载或公网 CDN 图床链接，同时清理过严的 `engines.dsh` 版本锁与缺失的跨架构 `optionalDependencies`；
+   - **`P-CHECK-6` 单点清单结构化登记（底座纳管插件）**：纳入底座预置目录的插件须在 `deploy/plugins-manifest.json` 完整声明 `capability_domain`、`surfaces` 与 `conflicts_resolved`，并通过 `python tools/repo-check.py` 门禁校验。
 2. **静态合规扫描、打包与自动归类流程**：
    - 执行 `node ui-lint.mjs scaffolds/04-workbench-plugin/dsh-custom-panel/lib/client.js`，确认输出 `PASSED (1 files clean, 0 violations)`；
    - 在插件目录执行 `npm pack`（或运行脚手架自带的免 Node 脚本 `python3 pack_plugin_tgz.py`）生成 `dsh-custom-panel-1.0.0.tgz`；

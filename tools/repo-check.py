@@ -6,7 +6,7 @@
   R2  Markdown 仓内相对链接与图片目标存在（忽略代码块、外链、file://、mailto:、纯锚点）
   R3  活文档禁用已退役/漂移旧口径（/hub/api/user、/api/me/vault、redirect: 'manual'）
   R4  docs/adr/00*.md 具备合法 YAML frontmatter（含 status、date），且 0005 标记 Superseded
-  R5  deploy/plugins-manifest.json 合法性、local_tarball 存在性及与 customization.md 第五节同步
+  R5  deploy/plugins-manifest.json 六维防撞车规约（P-CHECK-1 ~ P-CHECK-6）及与 customization.md 第五/六节同步
   R6  手册 .md 与配套 .docx 的 git 提交时间比对（默认 Warning，--strict 升级为 Error）
 """
 
@@ -59,6 +59,25 @@ RETIREMENT_EXEMPT_WORDS: tuple[str, ...] = (
 ALLOWED_ADR_STATUSES: frozenset[str] = frozenset(
     {"Accepted", "Amended", "Superseded", "Proposed", "Deprecated"}
 )
+ALLOWED_SUBPATH_MODES: frozenset[str] = frozenset(
+    {"none", "jhub_patched", "rpc_relative", "native_subpath"}
+)
+CAPABILITY_DOMAIN_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+SELF_DISABLED_CONFLICTS: frozenset[str] = frozenset({"session-title-llm"})
+SYSTEM_EXCLUSIVE_SLOTS: dict[str, str] = {
+    "conversation.chat.node#dsh-turn-speaker": "dsh-web-market",
+    "conversation.hero.agentPreset": "dsh-web-market",
+    "sidebar.brand.name": "dsh-web-nav",
+    "sidebar.settings": "dsh-web-nav",
+    "settings.launcher": "dsh-web-nav",
+}
+SYSTEM_HTTP_ROUTE_PREFIXES: dict[str, str] = {
+    "/api/dsh-web-library/*": "dsh-web-library",
+    "/api/dsh-web-market/*": "dsh-web-market",
+    "/api/dsh-web-browser/*": "dsh-web-browser-sidebar",
+    "/api/dsh-web-recover/*": "dsh-web-recover",
+    "/api/dsh-web-workspace/*": "dsh-web-workspace",
+}
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 YAML_KV_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*)\s*:\s*(.*)$")
 
@@ -348,6 +367,63 @@ def _parse_customization_section_five(
     )
 
 
+def _routes_overlap(r1: str, r2: str) -> bool:
+    if r1 == r2:
+        return True
+    if r1.endswith("/*"):
+        base1 = r1[:-2]
+        prefix1 = r1[:-1]
+        if r2 == base1 or r2.startswith(prefix1):
+            return True
+    if r2.endswith("/*"):
+        base2 = r2[:-2]
+        prefix2 = r2[:-1]
+        if r1 == base2 or r1.startswith(prefix2):
+            return True
+    return False
+
+
+def _extract_subpath_patched_plugins(cb_path: Path) -> set[str] | None:
+    if not cb_path.is_file():
+        return None
+    text = cb_path.read_text(encoding="utf-8")
+    m = re.search(r"_SUBPATH_PATCHED_PLUGINS\s*=\s*frozenset\(\s*\{([^}]*)\}\s*\)", text, re.S)
+    if not m:
+        return set()
+    return {tok.strip() for tok in re.findall(r'"([^"]+)"|\'([^\']+)\'', m.group(1)) for tok in tok if tok}
+
+
+def _collect_resolved_conflict_universe(root: Path, manifest: dict) -> set[str] | None:
+    admin_patch = root / "deploy" / "instance" / "admin-patch.mjs"
+    presets_mjs = root / "deploy" / "instance" / "plugins" / "dsh-web-market" / "presets.mjs"
+    if not admin_patch.is_file() or not presets_mjs.is_file():
+        return None
+    resolved = set(str(x).strip() for x in (manifest.get("retired_builtin_ids") or []) if str(x).strip())
+    resolved |= set(SELF_DISABLED_CONFLICTS)
+    for js_file in (admin_patch, presets_mjs):
+        txt = js_file.read_text(encoding="utf-8")
+        for m in re.finditer(r"""['"]([A-Za-z0-9_@./-]+)['"]""", txt):
+            resolved.add(m.group(1))
+    return resolved
+
+
+def _extract_customization_section_six(doc_path: Path) -> str | None:
+    lines = doc_path.read_text(encoding="utf-8").splitlines()
+    start_idx = -1
+    for idx, line in enumerate(lines):
+        if re.match(r"^##\s+六[、.\s]", line):
+            start_idx = idx
+            break
+    if start_idx == -1:
+        return None
+    sec_lines = [lines[start_idx]]
+    for line in lines[start_idx + 1 :]:
+        if re.match(r"^##\s+", line):
+            break
+        sec_lines.append(line)
+    return "\n".join(sec_lines)
+
+
 def check_r5_plugins_manifest_sync(root: Path) -> list[str]:
     errors: list[str] = []
     manifest_path = root / "deploy" / "plugins-manifest.json"
@@ -369,17 +445,32 @@ def check_r5_plugins_manifest_sync(root: Path) -> list[str]:
     enabled_ids: set[str] = set()
     disabled_ids: set[str] = set()
     versions: dict[str, str] = {}
+    seen_domains: dict[str, str] = {}
+    seen_exclusive_slots: dict[str, str] = dict(SYSTEM_EXCLUSIVE_SLOTS)
+    seen_preview_exts: dict[str, str] = {}
+    claimed_routes: list[tuple[str, str]] = [
+        (route, owner) for route, owner in SYSTEM_HTTP_ROUTE_PREFIXES.items()
+    ]
+    seen_agent_tools: dict[str, str] = {}
+    seen_commands: dict[str, str] = {}
+
     instance_dir = root / "deploy" / "instance"
+    subpath_patched_set = _extract_subpath_patched_plugins(instance_dir / "community-bundles.py")
+    resolved_universe = _collect_resolved_conflict_universe(root, manifest)
 
     for idx, entry in enumerate(plugins):
         if not isinstance(entry, dict):
             errors.append(f"deploy/plugins-manifest.json: plugins[{idx}] 非对象")
             continue
         pid = entry.get("id")
+        npm_name = entry.get("npm_name")
         default_enabled = entry.get("default_enabled")
         version = entry.get("version")
         if not isinstance(pid, str) or not pid.strip():
             errors.append(f"deploy/plugins-manifest.json: plugins[{idx}] 缺少有效 id")
+            continue
+        if not isinstance(npm_name, str) or not npm_name.strip():
+            errors.append(f"deploy/plugins-manifest.json: `{pid}` 缺少有效 npm_name")
             continue
         if not isinstance(default_enabled, bool):
             errors.append(
@@ -402,6 +493,153 @@ def check_r5_plugins_manifest_sync(root: Path) -> list[str]:
                     f"deploy/plugins-manifest.json: `{pid}` local_tarball 不存在"
                     f" -> deploy/instance/{local_tarball}"
                 )
+
+        # P-CHECK-1: capability_domain 全局唯一 + conflicts_resolved 均已实际禁用或退役
+        cap_domain = entry.get("capability_domain")
+        if not isinstance(cap_domain, str) or not CAPABILITY_DOMAIN_RE.match(cap_domain.strip()):
+            errors.append(
+                f"deploy/plugins-manifest.json: [P-CHECK-1] `{pid}` 缺少合法的唯一 capability_domain"
+            )
+        else:
+            cap_domain = cap_domain.strip()
+            if cap_domain in seen_domains:
+                errors.append(
+                    f"deploy/plugins-manifest.json: [P-CHECK-1] capability_domain `{cap_domain}` 撞车"
+                    f"（`{seen_domains[cap_domain]}` vs `{pid}`）"
+                )
+            else:
+                seen_domains[cap_domain] = pid
+
+        conflicts_resolved = entry.get("conflicts_resolved")
+        if not isinstance(conflicts_resolved, list) or any(
+            not isinstance(c, str) or not c.strip() for c in conflicts_resolved
+        ):
+            errors.append(
+                f"deploy/plugins-manifest.json: [P-CHECK-1] `{pid}` 缺少合法的 conflicts_resolved 字符串数组"
+            )
+        elif resolved_universe is not None:
+            for c_tok in conflicts_resolved:
+                if c_tok.strip() not in resolved_universe:
+                    errors.append(
+                        f"deploy/plugins-manifest.json: [P-CHECK-1] `{pid}` 声明的冲突项 `{c_tok}` "
+                        "未在 retired_builtin_ids / admin-patch.mjs / presets.mjs 中实际关停"
+                    )
+
+        # P-CHECK-2 / P-CHECK-3 / P-CHECK-4 / P-CHECK-6: surfaces 结构与正交防撞车校验
+        surfaces = entry.get("surfaces")
+        if not isinstance(surfaces, dict):
+            errors.append(
+                f"deploy/plugins-manifest.json: [P-CHECK-6] `{pid}` 缺少 surfaces 声明对象"
+            )
+            continue
+
+        ui_slots = surfaces.get("ui_slots")
+        http_routes = surfaces.get("http_routes")
+        subpath_mode = surfaces.get("subpath_mode")
+        agent_tools = surfaces.get("agent_tools")
+        commands = surfaces.get("commands")
+
+        if not isinstance(ui_slots, list) or any(not isinstance(s, str) or not s.strip() for s in ui_slots):
+            errors.append(f"deploy/plugins-manifest.json: [P-CHECK-2] `{pid}` surfaces.ui_slots 非合法字符串数组")
+            ui_slots = []
+        if not isinstance(http_routes, list) or any(
+            not isinstance(r, str) or not r.strip().startswith("/") for r in http_routes
+        ):
+            errors.append(
+                f"deploy/plugins-manifest.json: [P-CHECK-3] `{pid}` surfaces.http_routes 必须是以 `/` 开头的路径数组"
+            )
+            http_routes = []
+        if subpath_mode not in ALLOWED_SUBPATH_MODES:
+            errors.append(
+                f"deploy/plugins-manifest.json: [P-CHECK-3] `{pid}` surfaces.subpath_mode `{subpath_mode}` "
+                f"不在允许集合 {sorted(ALLOWED_SUBPATH_MODES)}"
+            )
+        if not isinstance(agent_tools, list) or any(not isinstance(t, str) or not t.strip() for t in agent_tools):
+            errors.append(f"deploy/plugins-manifest.json: [P-CHECK-4] `{pid}` surfaces.agent_tools 非合法字符串数组")
+            agent_tools = []
+        if not isinstance(commands, list) or any(
+            not isinstance(c, str) or not c.strip().startswith("/") for c in commands
+        ):
+            errors.append(
+                f"deploy/plugins-manifest.json: [P-CHECK-4] `{pid}` surfaces.commands 必须是以 `/` 开头的斜杠命令数组"
+            )
+            commands = []
+
+        # P-CHECK-2: 独占前端槽位与文件后缀接管零重叠
+        for raw_slot in ui_slots:
+            slot = raw_slot.strip()
+            if not slot.startswith(("multi:", "dom-observer:")):
+                slot_key = slot.split("-exts:", 1)[0]
+                if slot_key in seen_exclusive_slots:
+                    errors.append(
+                        f"deploy/plugins-manifest.json: [P-CHECK-2] 独占前端槽位 `{slot_key}` 撞车"
+                        f"（`{seen_exclusive_slots[slot_key]}` vs `{pid}`）"
+                    )
+                else:
+                    seen_exclusive_slots[slot_key] = pid
+            if "-exts:" in slot:
+                _, ext_csv = slot.split("-exts:", 1)
+                for raw_ext in ext_csv.split(","):
+                    ext = raw_ext.strip().lower().lstrip(".")
+                    if not ext:
+                        continue
+                    if ext in seen_preview_exts:
+                        errors.append(
+                            f"deploy/plugins-manifest.json: [P-CHECK-2] 文件预览/编辑后缀 `.{ext}` 撞车"
+                            f"（`{seen_preview_exts[ext]}` vs `{pid}`）"
+                        )
+                    else:
+                        seen_preview_exts[ext] = pid
+
+        # P-CHECK-3: HTTP 路由前缀零重叠 + JupyterHub 子路径策略强制闭环
+        for raw_route in http_routes:
+            route = raw_route.strip()
+            for existing_route, existing_owner in claimed_routes:
+                if existing_owner != pid and _routes_overlap(existing_route, route):
+                    errors.append(
+                        f"deploy/plugins-manifest.json: [P-CHECK-3] HTTP 路由 `{route}` 与 `{existing_route}` 撞车"
+                        f"（`{existing_owner}` vs `{pid}`）"
+                    )
+            claimed_routes.append((route, pid))
+
+        if http_routes and subpath_mode == "none":
+            errors.append(
+                f"deploy/plugins-manifest.json: [P-CHECK-3] `{pid}` 声明了 http_routes 但 subpath_mode 为 `none`"
+            )
+        if not http_routes and subpath_mode != "none":
+            errors.append(
+                f"deploy/plugins-manifest.json: [P-CHECK-3] `{pid}` 无 http_routes 但 subpath_mode 为 `{subpath_mode}`"
+            )
+        if (
+            subpath_mode == "jhub_patched"
+            and subpath_patched_set is not None
+            and npm_name.strip() not in subpath_patched_set
+        ):
+            errors.append(
+                f"deploy/plugins-manifest.json: [P-CHECK-3] `{pid}` 声明 `subpath_mode=jhub_patched`，"
+                "但未登记在 deploy/instance/community-bundles.py `_SUBPATH_PATCHED_PLUGINS`"
+            )
+
+        # P-CHECK-4: 智能体工具名与斜杠命令零撞车
+        for raw_tool in agent_tools:
+            tool_name = raw_tool.strip()
+            if tool_name in seen_agent_tools:
+                errors.append(
+                    f"deploy/plugins-manifest.json: [P-CHECK-4] 智能体工具/技能 `{tool_name}` 撞车"
+                    f"（`{seen_agent_tools[tool_name]}` vs `{pid}`）"
+                )
+            else:
+                seen_agent_tools[tool_name] = pid
+
+        for raw_cmd in commands:
+            cmd_name = raw_cmd.strip()
+            if cmd_name in seen_commands:
+                errors.append(
+                    f"deploy/plugins-manifest.json: [P-CHECK-4] 斜杠命令 `{cmd_name}` 撞车"
+                    f"（`{seen_commands[cmd_name]}` vs `{pid}`）"
+                )
+            else:
+                seen_commands[cmd_name] = pid
 
     if len(enabled_ids) != 9 or len(disabled_ids) != 2:
         errors.append(
@@ -455,6 +693,21 @@ def check_r5_plugins_manifest_sync(root: Path) -> list[str]:
                 f"docs/agents/customization.md: 插件 `{pid}` 版本漂移"
                 f"（文档={doc_ver}, manifest={manifest_ver}）"
             )
+
+    sec_six = _extract_customization_section_six(custom_path)
+    if sec_six is None:
+        errors.append("docs/agents/customization.md: 未找到 `## 六` 插件准入与防撞车规约章节")
+    else:
+        for rule_id in (f"P-CHECK-{i}" for i in range(1, 7)):
+            if rule_id not in sec_six:
+                errors.append(
+                    f"docs/agents/customization.md: 第六节缺少防撞车规则条目 `{rule_id}`"
+                )
+        for cap_domain, owner_pid in seen_domains.items():
+            if cap_domain not in sec_six:
+                errors.append(
+                    f"docs/agents/customization.md: 第六节正交关系表未登记 `{owner_pid}` 的 capability_domain `{cap_domain}`"
+                )
     return errors
 
 
