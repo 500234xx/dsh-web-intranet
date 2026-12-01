@@ -1231,3 +1231,266 @@ async def root_redirect():
 @app.get("/healthz")
 async def healthz():
     return {"ok": True, "users": len(USERS), "orgs": len(ORGS)}
+
+
+# ============================================================================
+# Apereo CAS 3.0 + 重庆 ISC SM2/SM3 高保真模拟端点（支撑 cas_sso 与 cas_direct 联调）
+# ============================================================================
+
+CAS_TICKETS: dict[str, dict] = {}
+CAS_TGTS: dict[str, str] = {}
+_MOCK_SM2_PRIV: int | None = None
+_MOCK_SM2_PUB: str = ""
+
+
+def _load_sm_crypto():
+    """加载同仓 deploy/hub/sm_crypto.py（纯标准库，供本地与单测做真 SM2/SM3 验密）。"""
+    import importlib.util
+    from pathlib import Path
+
+    for cand in (
+        Path(__file__).resolve().parent / "sm_crypto.py",
+        Path(__file__).resolve().parents[1] / "hub" / "sm_crypto.py",
+    ):
+        if cand.is_file():
+            spec = importlib.util.spec_from_file_location("_mock_isc_sm_crypto", cand)
+            if spec and spec.loader:
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                return mod
+    return None
+
+
+_SM_CRYPTO = _load_sm_crypto()
+if _SM_CRYPTO is not None:
+    _MOCK_SM2_PRIV, _MOCK_SM2_PUB = _SM_CRYPTO.sm2_generate_keypair()
+
+
+def _cas_service_allowed(service: str) -> bool:
+    svc = str(service or "").strip()
+    if not svc:
+        return True
+    raw_wl = (os.environ.get("ISC_MOCK_CAS_WHITELIST") or "").strip()
+    if not raw_wl:
+        return svc.startswith("http://") or svc.startswith("https://")
+    prefixes = [p.strip() for p in raw_wl.split(",") if p.strip()]
+    return any(svc.startswith(p) for p in prefixes)
+
+
+def _cas_risk_code_for(username: str) -> str:
+    raw = (os.environ.get("ISC_MOCK_RISK_USERS") or "").strip()
+    if not raw:
+        return ""
+    try:
+        mapping = json.loads(raw)
+        if isinstance(mapping, dict):
+            return str(mapping.get(username) or "").strip()
+    except ValueError:
+        pass
+    return ""
+
+
+def _unwrap_maybe_sm2(value: str) -> str:
+    raw = str(value or "")
+    if _SM_CRYPTO is not None and _MOCK_SM2_PRIV is not None and len(raw) >= 160:
+        try:
+            return _SM_CRYPTO.unwrap_isc_field(_MOCK_SM2_PRIV, raw)
+        except Exception:
+            pass
+    return raw
+
+
+def _issue_cas_ticket(login_name: str, service: str, ip: str = "127.0.0.1") -> str:
+    ticket = "ST-" + secrets.token_hex(16)
+    CAS_TICKETS[ticket] = {
+        "user": login_name,
+        "service": service,
+        "at": time.time(),
+        "ip": ip,
+    }
+    return ticket
+
+
+def _cas_login_html(service: str, err: str = "", *, force_captcha: bool = False) -> str:
+    svc_esc = _esc(service)
+    err_esc = _esc(err)
+    captcha_html = '<input id="picture_code" name="picture_code">' if force_captcha else ""
+    return f"""<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8">
+<title>ISC CAS 3.0 模拟登录</title>
+<script>window.__ISC_CFG = {{ encryptKey: "{_esc(_MOCK_SM2_PUB)}" }};</script>
+</head><body>
+<form method="post" action="/isc_sso/login?service={urllib.parse.quote(service, safe='')}">
+  <input type="hidden" name="appId" value="mock-isc-cas-app">
+  <input type="hidden" name="execution" value="e1s1">
+  <input type="hidden" id="theRedirectUri" value="{svc_esc}">
+  <input name="username" placeholder="ISC 域账号" required>
+  <input name="password" type="password" placeholder="登录口令" required>
+  {captcha_html}
+  <div class="err">{err_esc}</div>
+  <button type="submit">登 录</button>
+</form></body></html>"""
+
+
+@app.get("/isc_sso/login", response_class=HTMLResponse)
+async def cas_login_get(service: str = "", captcha: str = ""):
+    if service and not _cas_service_allowed(service):
+        return HTMLResponse("未认证授权的服务", status_code=500)
+    force_cap = captcha == "1" or os.environ.get("ISC_MOCK_FORCE_CAPTCHA") == "1"
+    return HTMLResponse(_cas_login_html(service, force_captcha=force_cap), status_code=200)
+
+
+@app.post("/isc_sso/preLoginValidate/check")
+async def cas_pre_login_validate(
+    request: Request,
+    requestTime: str = "",
+    nonce: str = "",
+    sign: str = "",
+):
+    if not request.headers.get("origin"):
+        return JSONResponse({"error": "Invalid CORS request"}, status_code=403)
+    if _SM_CRYPTO is not None and not _SM_CRYPTO.verify_anti_replay(requestTime, nonce, sign):
+        return JSONResponse({"code": "L-999001", "message": "防重放签名校验失败"}, status_code=200)
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"code": "L-999002", "message": "请求体无效"}, status_code=200)
+    raw_user = _unwrap_maybe_sm2(str((body or {}).get("loginAccount") or ""))
+    risk = _cas_risk_code_for(raw_user)
+    if risk:
+        return JSONResponse({"code": risk, "message": f"风控拦截 {risk}"}, status_code=200)
+    return JSONResponse({"code": "100001", "message": "ok", "data": {}}, status_code=200)
+
+
+@app.post("/isc_sso/preLogin/check")
+async def cas_pre_login_check(
+    request: Request,
+    requestTime: str = "",
+    nonce: str = "",
+    sign: str = "",
+):
+    if not request.headers.get("origin"):
+        return JSONResponse({"error": "Invalid CORS request"}, status_code=403)
+    if _SM_CRYPTO is not None and not _SM_CRYPTO.verify_anti_replay(requestTime, nonce, sign):
+        return JSONResponse({"code": "L-999001", "message": "防重放签名校验失败"}, status_code=200)
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"code": "L-999002", "message": "请求体无效"}, status_code=200)
+    uname = urllib.parse.unquote(str((body or {}).get("username") or "").strip())
+    risk = _cas_risk_code_for(uname)
+    if risk:
+        return JSONResponse({"code": risk, "message": f"风控拦截 {risk}"}, status_code=200)
+    return JSONResponse(
+        {"code": "100002", "message": "ok", "data": {"userTicket": "ut-" + secrets.token_hex(8)}},
+        status_code=200,
+    )
+
+
+@app.post("/isc_sso/login", response_class=HTMLResponse)
+async def cas_login_post(request: Request, service: str = ""):
+    if service and not _cas_service_allowed(service):
+        return HTMLResponse("未认证授权的服务", status_code=500)
+    form = await request.form()
+    auth_mode = str(form.get("authMode") or "").strip()
+    if auth_mode == "ACCOUNT_PASSWORD":
+        if not request.headers.get("origin"):
+            return HTMLResponse("Invalid CORS request", status_code=403)
+        rt = str(form.get("requestTime") or "")
+        nc = str(form.get("nonce") or "")
+        sg = str(form.get("sign") or "")
+        if _SM_CRYPTO is not None and not _SM_CRYPTO.verify_anti_replay(rt, nc, sg):
+            return HTMLResponse(_cas_login_html(service, "防重放校验失败"), status_code=200)
+
+    raw_user = str(form.get("username") or form.get("login_name") or "").strip()
+    login_name = urllib.parse.unquote(raw_user)
+    raw_pwd = str(form.get("password") or "")
+    plain_pwd = _unwrap_maybe_sm2(raw_pwd) if auth_mode == "ACCOUNT_PASSWORD" else raw_pwd
+
+    user = USERS.get(login_name)
+    if not user or not secrets.compare_digest(str(user.get("password") or ""), str(plain_pwd)):
+        return HTMLResponse(_cas_login_html(service, "账号或口令错误"), status_code=200)
+    if _is_inactive(user):
+        return HTMLResponse(_cas_login_html(service, "账号已停用"), status_code=200)
+
+    ip = request.client.host if request.client else "127.0.0.1"
+    ticket = _issue_cas_ticket(login_name, service, ip)
+    sep = "&" if "?" in service else "?"
+    resp = RedirectResponse(f"{service}{sep}ticket={ticket}", status_code=302)
+    resp.set_cookie("TGC", "TGT-mock-" + secrets.token_hex(8), path="/isc_sso", httponly=True)
+    return resp
+
+
+@app.get("/isc_sso/p3/serviceValidate")
+@app.get("/isc_sso/serviceValidate")
+async def cas_service_validate(ticket: str = "", service: str = "", format: str = "XML"):
+    if service and not _cas_service_allowed(service):
+        return Response("未认证授权的服务", status_code=500, media_type="text/plain; charset=utf-8")
+    t = CAS_TICKETS.pop(ticket, None)
+    if not t or time.time() - t["at"] > 300 or (service and t["service"] != service):
+        xml = (
+            '<cas:serviceResponse xmlns:cas="http://www.yale.edu/tp/cas">'
+            '<cas:authenticationFailure code="INVALID_TICKET">票据无效或与 service 不匹配</cas:authenticationFailure>'
+            "</cas:serviceResponse>"
+        )
+        return Response(xml, media_type="application/xml; charset=utf-8", status_code=200)
+    user = USERS.get(t["user"])
+    if not user or _is_inactive(user):
+        xml = (
+            '<cas:serviceResponse xmlns:cas="http://www.yale.edu/tp/cas">'
+            '<cas:authenticationFailure code="ACCOUNT_DISABLED">账号已停用</cas:authenticationFailure>'
+            "</cas:serviceResponse>"
+        )
+        return Response(xml, media_type="application/xml; charset=utf-8", status_code=200)
+    # 仿真重庆真 ISC：<cas:user> 为 URL 编码 JSON 且包含待强制脱敏的 passWord 字段
+    profile_obj = {
+        "iscAdCode": user["LOGIN_NAME"],
+        "iscUserSourceId": user["LOGIN_NAME"],
+        "iscUserId": user["USER_ID"],
+        "name": user.get("REAL_NAME", ""),
+        "baseOrgId": user.get("BASE_ORG_ID") or _primary_org(user),
+        "provinceId": PROVINCE_ID,
+        "logintime": str(int(t["at"] * 1000)),
+        "ip": t.get("ip", "127.0.0.1"),
+        "employNo": user.get("EMPLOY_NO", ""),
+        "email": user.get("EMAIL", ""),
+        "passWord": "MOCK_SENSITIVE_DIGEST_MUST_BE_SCRUBBED",
+    }
+    encoded_prof = urllib.parse.quote(json.dumps(profile_obj, ensure_ascii=False), safe="")
+    xml = (
+        '<cas:serviceResponse xmlns:cas="http://www.yale.edu/tp/cas">'
+        "<cas:authenticationSuccess>"
+        f"<cas:user>{encoded_prof}</cas:user>"
+        "</cas:authenticationSuccess>"
+        "</cas:serviceResponse>"
+    )
+    return Response(xml, media_type="application/xml; charset=utf-8", status_code=200)
+
+
+@app.post("/isc_sso/v1/tickets")
+async def cas_rest_create_tgt(request: Request):
+    form = await request.form()
+    uname = str(form.get("username") or "").strip()
+    pwd = str(form.get("password") or "")
+    user = USERS.get(uname)
+    if not user or not secrets.compare_digest(str(user.get("password") or ""), pwd) or _is_inactive(user):
+        return Response("凭证有误", status_code=400)
+    tgt = "TGT-" + secrets.token_hex(12)
+    CAS_TGTS[tgt] = uname
+    return Response(
+        content=tgt,
+        status_code=201,
+        headers={"Location": f"/isc_sso/v1/tickets/{tgt}"},
+    )
+
+
+@app.post("/isc_sso/v1/tickets/{tgt}")
+async def cas_rest_issue_st(tgt: str, request: Request):
+    uname = CAS_TGTS.get(tgt)
+    if not uname:
+        return Response("无效 TGT", status_code=404)
+    form = await request.form()
+    service = str(form.get("service") or "").strip()
+    if service and not _cas_service_allowed(service):
+        return Response("未认证授权的服务", status_code=500)
+    st = _issue_cas_ticket(uname, service, request.client.host if request.client else "127.0.0.1")
+    return Response(st, status_code=200, media_type="text/plain; charset=utf-8")

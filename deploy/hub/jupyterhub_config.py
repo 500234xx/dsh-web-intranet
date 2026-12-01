@@ -86,42 +86,84 @@ c.JupyterHub.template_paths = [
 # 用户名是 ISC 的 iscAdCode（登录账号），改显示名不会换掉数据卷。
 
 if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
-    # ISC 统一权限平台：OAuth2 变种三步（ticket→accessToken→profile），
-    # 见 deploy/hub/isc_auth.py 和 docs/architecture.md 的切换路线
-    from isc_auth import IscAuthenticator
+    # ISC 统一权限平台：通过 DSH_ISC_MODE 区分协议模式：
+    # - cas_sso（生产首选·路线 A）：Apereo CAS 3.0 跳转 + /hub/cas_callback + p3/serviceValidate
+    # - cas_direct（过渡免白名单·路线 B）：国密 SM2/SM3 表单直连换票 + p3/serviceValidate
+    # - oauth2（旧联调兼容）：/isc_sso/oauth2.0/* 变种三步（默认兼容现有 mock-isc 联调）
+    from isc_cas import build_cas_logout_url
 
     ISC_BASE = os.environ["DSH_ISC_BASE"].rstrip("/")
     ISC_PUBLIC = os.environ.get("DSH_ISC_PUBLIC_BASE", ISC_BASE).rstrip("/")
+    ISC_MODE = os.environ.get("DSH_ISC_MODE", "oauth2").strip().lower() or "oauth2"
+    ISC_JIT = os.environ.get("DSH_ISC_JIT_PROVISION", "1").strip().lower() not in (
+        "0", "false", "off", "no"
+    )
+    ISC_LOGOUT_PARAM = os.environ.get("DSH_ISC_LOGOUT_PARAM", "service").strip() or "service"
 
-    c.JupyterHub.authenticator_class = IscAuthenticator
-    c.IscAuthenticator.authorize_url = (
-        f"{ISC_PUBLIC}/isc_sso/oauth2.0/authorize"
-    )
-    c.IscAuthenticator.token_url = f"{ISC_BASE}/isc_sso/oauth2.0/accessToken"
-    c.IscAuthenticator.userdata_url = f"{ISC_BASE}/isc_sso/oauth2.0/profile"
-    c.IscAuthenticator.userdata_token_method = "url"
-    # ISC 要求凭证走 body 不走 Basic header
-    c.IscAuthenticator.basic_auth = False
-    c.IscAuthenticator.client_id = os.environ["DSH_ISC_CLIENT_ID"]
-    c.IscAuthenticator.client_secret = os.environ.get(
-        "DSH_ISC_CLIENT_SECRET", ""
-    )
-    c.IscAuthenticator.oauth_callback_url = (
-        f"{PUBLIC_ORIGIN}/hub/oauth_callback"
-    )
-    c.IscAuthenticator.scope = []
-    # ISC 是老式实现，authorize 参数表没有 PKCE，关掉免得多发参数
-    c.IscAuthenticator.enable_pkce = False
-    c.IscAuthenticator.logout_redirect_url = (
-        f"{ISC_PUBLIC}/isc_sso/logout"
-        f"?redirect_uri={PUBLIC_ORIGIN}/hub/login"
-    )
-    c.IscAuthenticator.allow_all = True
-    c.IscAuthenticator.enable_auth_state = True
-    # 跳过 hub 的「Sign in with…」中间页：/hub/login 直接跳 ISC 登录页
-    c.IscAuthenticator.auto_login = True
-    # 角色组名经 /api/idp/user_groups 拿（组名即角色名，platform-admin 等）
-    c.IscAuthenticator.manage_groups = True
+    if ISC_MODE == "cas_sso":
+        from isc_auth import IscCasAuthenticator
+
+        c.JupyterHub.authenticator_class = IscCasAuthenticator
+        c.IscCasAuthenticator.cas_base_url = ISC_BASE
+        c.IscCasAuthenticator.cas_public_base_url = ISC_PUBLIC
+        c.IscCasAuthenticator.cas_callback_url = f"{PUBLIC_ORIGIN}/hub/cas_callback"
+        c.IscCasAuthenticator.jit_provision = ISC_JIT
+        c.IscCasAuthenticator.logout_redirect_url = build_cas_logout_url(
+            ISC_PUBLIC, f"{PUBLIC_ORIGIN}/hub/login", param_name=ISC_LOGOUT_PARAM
+        )
+        c.IscCasAuthenticator.allow_all = True
+        c.IscCasAuthenticator.enable_auth_state = True
+        c.IscCasAuthenticator.auto_login = True
+        c.IscCasAuthenticator.manage_groups = True
+    elif ISC_MODE == "cas_direct":
+        from isc_auth import IscCasDirectAuthenticator
+
+        VERIFY_SERVICE = os.environ.get("DSH_ISC_VERIFY_SERVICE", "").strip()
+        if not VERIFY_SERVICE:
+            raise ValueError(
+                "DSH_ISC_MODE=cas_direct 时必须设置已入白名单的 DSH_ISC_VERIFY_SERVICE"
+            )
+        c.JupyterHub.authenticator_class = IscCasDirectAuthenticator
+        c.IscCasDirectAuthenticator.cas_base_url = ISC_BASE
+        c.IscCasDirectAuthenticator.verify_service = VERIFY_SERVICE
+        c.IscCasDirectAuthenticator.jit_provision = ISC_JIT
+        c.IscCasDirectAuthenticator.logout_redirect_url = f"{PUBLIC_ORIGIN}/hub/login"
+        c.IscCasDirectAuthenticator.allow_all = True
+        c.IscCasDirectAuthenticator.enable_auth_state = True
+        c.IscCasDirectAuthenticator.auto_login = False
+        c.IscCasDirectAuthenticator.manage_groups = True
+    else:
+        from isc_auth import IscAuthenticator
+
+        c.JupyterHub.authenticator_class = IscAuthenticator
+        c.IscAuthenticator.authorize_url = (
+            f"{ISC_PUBLIC}/isc_sso/oauth2.0/authorize"
+        )
+        c.IscAuthenticator.token_url = f"{ISC_BASE}/isc_sso/oauth2.0/accessToken"
+        c.IscAuthenticator.userdata_url = f"{ISC_BASE}/isc_sso/oauth2.0/profile"
+        c.IscAuthenticator.userdata_token_method = "url"
+        # ISC 要求凭证走 body 不走 Basic header
+        c.IscAuthenticator.basic_auth = False
+        c.IscAuthenticator.client_id = os.environ["DSH_ISC_CLIENT_ID"]
+        c.IscAuthenticator.client_secret = os.environ.get(
+            "DSH_ISC_CLIENT_SECRET", ""
+        )
+        c.IscAuthenticator.oauth_callback_url = (
+            f"{PUBLIC_ORIGIN}/hub/oauth_callback"
+        )
+        c.IscAuthenticator.scope = []
+        # ISC 是老式实现，authorize 参数表没有 PKCE，关掉免得多发参数
+        c.IscAuthenticator.enable_pkce = False
+        c.IscAuthenticator.logout_redirect_url = (
+            f"{ISC_PUBLIC}/isc_sso/logout"
+            f"?redirect_uri={PUBLIC_ORIGIN}/hub/login"
+        )
+        c.IscAuthenticator.allow_all = True
+        c.IscAuthenticator.enable_auth_state = True
+        # 跳过 hub 的「Sign in with…」中间页：/hub/login 直接跳 ISC 登录页
+        c.IscAuthenticator.auto_login = True
+        # 角色组名经 /api/idp/user_groups 拿（组名即角色名，platform-admin 等）
+        c.IscAuthenticator.manage_groups = True
 else:
     c.JupyterHub.authenticator_class = IntranetAuthenticator
 # 不用内置 admin 角色：它带 access:servers，管理员能进别人的 DSH。

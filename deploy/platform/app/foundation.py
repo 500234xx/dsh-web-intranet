@@ -101,6 +101,7 @@ ACTIONS = {
     "isc_syncBizOrgRole",
     "isc_syncBizRoleOfUser",
     "isc_syncBizOrgRoleOfUser",
+    "isc_jit_upsert",
 }
 
 # 实例令牌只能记自己的动作。账号、权限、上下架由 hub 的服务令牌记。
@@ -137,6 +138,7 @@ SERVICE_ACTIONS = {
     "instance_start",
     "instance_stop",
     "egress_blocked",
+    "isc_jit_upsert",
 }
 
 _DENY = {
@@ -1043,6 +1045,212 @@ class IscSyncStore:
             })
             n += 1
         return n
+
+    @classmethod
+    def _scrub_profile(cls, obj):
+        if isinstance(obj, dict):
+            return {
+                str(k): cls._scrub_profile(v)
+                for k, v in obj.items()
+                if "password" not in str(k).lower() and "pwd" not in str(k).lower()
+            }
+        if isinstance(obj, list):
+            return [cls._scrub_profile(x) for x in obj]
+        return obj
+
+    def upsert_jit_user(self, profile: dict) -> dict:
+        """CAS 验票通过后幂等 JIT 补建/补缺 isc_users + seen_users。
+
+        防冲刷规则：
+        - 强制递归剥离所有含 password / pwd 的键，绝不落库或进入 raw；
+        - 新建行固定写入 update_date=""，确保后续权威 SOAP/JSON syncUser 带真实时间戳时永远覆盖成功；
+        - 若库中已存在该 login_name 记录，仅补齐空缺的基础字段，绝不覆写已同步的岗位、工号、启停状态、
+          update_date 或兼职多组织 isc_user_orgs。
+        """
+        if not isinstance(profile, dict):
+            raise ValueError("profile 必须是 JSON 对象")
+        clean = self._scrub_profile(profile)
+        login_name = self._s(
+            clean.get("iscAdCode")
+            or clean.get("iscUserSourceId")
+            or clean.get("login_name")
+            or clean.get("LOGIN_NAME")
+            or clean.get("username"),
+            200,
+        )
+        if not login_name:
+            raise ValueError("缺少有效的域账号（iscAdCode / login_name）")
+
+        real_name = self._s(
+            clean.get("name") or clean.get("real_name") or clean.get("REAL_NAME"), 200
+        )
+        isc_uid = (
+            self._s(
+                clean.get("iscUserId") or clean.get("user_id") or clean.get("USER_ID"), 100
+            )
+            or f"jit-{login_name}"
+        )
+        base_org_id = self._s(
+            clean.get("baseOrgId")
+            or clean.get("base_org_id")
+            or clean.get("BASE_ORG_ID")
+            or clean.get("bizorg_id"),
+            100,
+        )
+        employ_no = self._s(
+            clean.get("employNo")
+            or clean.get("employ_no")
+            or clean.get("EMPLOY_NO")
+            or clean.get("employeeNo"),
+            60,
+        )
+        email = self._s(clean.get("email") or clean.get("EMAIL"), 120)
+        mobile = self._s(
+            clean.get("mobile")
+            or clean.get("MOBILE")
+            or clean.get("phone")
+            or clean.get("telephone"),
+            60,
+        )
+        position_name = self._s(
+            clean.get("positionName")
+            or clean.get("position_name")
+            or clean.get("POSITION_NAME"),
+            200,
+        )
+        duty = self._s(clean.get("duty") or clean.get("DUTY"), 100)
+        job = self._s(clean.get("job") or clean.get("JOB"), 120)
+
+        with self.engine.begin() as conn:
+            # 优先匹配 isc_bizorgs.bizorg_id，若未命中则兼容按 base_org_code 映射
+            resolved_bizorg = base_org_id
+            if base_org_id:
+                direct = conn.execute(
+                    text(
+                        "SELECT bizorg_id FROM isc_bizorgs"
+                        " WHERE bizorg_id = :oid AND is_deleted = 0 LIMIT 1"
+                    ),
+                    {"oid": base_org_id},
+                ).first()
+                if direct is None:
+                    by_code = conn.execute(
+                        text(
+                            "SELECT bizorg_id FROM isc_bizorgs"
+                            " WHERE base_org_code = :code AND is_deleted = 0 LIMIT 1"
+                        ),
+                        {"code": base_org_id},
+                    ).first()
+                    if by_code is not None and by_code.bizorg_id:
+                        resolved_bizorg = str(by_code.bizorg_id)
+
+            existing = conn.execute(
+                text(
+                    "SELECT user_id, real_name, bizorg_id, base_org_id,"
+                    " employ_no, email, mobile, position_name, duty, job"
+                    " FROM isc_users WHERE login_name = :ln"
+                    " ORDER BY is_deleted ASC, update_date DESC LIMIT 1"
+                ),
+                {"ln": login_name},
+            ).first()
+
+            if existing is not None:
+                created = False
+                resolved_uid = str(existing.user_id)
+                updates: dict[str, str] = {}
+                if not (existing.real_name or "").strip() and real_name:
+                    updates["real_name"] = real_name
+                if not (existing.base_org_id or "").strip() and base_org_id:
+                    updates["base_org_id"] = base_org_id
+                if not (existing.bizorg_id or "").strip() and resolved_bizorg:
+                    updates["bizorg_id"] = resolved_bizorg
+                if not (existing.employ_no or "").strip() and employ_no:
+                    updates["employ_no"] = employ_no
+                if not (existing.email or "").strip() and email:
+                    updates["email"] = email
+                if not (existing.mobile or "").strip() and mobile:
+                    updates["mobile"] = mobile
+                if updates:
+                    set_sql = ", ".join(f"{col} = :{col}" for col in updates)
+                    conn.execute(
+                        text(f"UPDATE isc_users SET {set_sql} WHERE user_id = :uid"),
+                        {**updates, "uid": resolved_uid},
+                    )
+                if resolved_bizorg:
+                    has_org = conn.execute(
+                        text("SELECT 1 FROM isc_user_orgs WHERE user_id = :uid LIMIT 1"),
+                        {"uid": resolved_uid},
+                    ).first()
+                    if has_org is None:
+                        conn.execute(
+                            text(
+                                "INSERT INTO isc_user_orgs"
+                                " (user_id, bizorg_id, is_primary, update_date)"
+                                " VALUES (:u, :o, 1, '')"
+                            ),
+                            {"u": resolved_uid, "o": resolved_bizorg},
+                        )
+            else:
+                created = True
+                resolved_uid = isc_uid
+                # 防止 user_id 冲突（仅极端情况同 ID 不同 login）
+                id_taken = conn.execute(
+                    text("SELECT 1 FROM isc_users WHERE user_id = :uid LIMIT 1"),
+                    {"uid": resolved_uid},
+                ).first()
+                if id_taken is not None:
+                    resolved_uid = f"jit-{login_name}"
+                conn.execute(
+                    text(
+                        "INSERT INTO isc_users (user_id, login_name, real_name,"
+                        " user_status, bizorg_id, position_name,"
+                        " position_code, duty, employ_no, base_org_id,"
+                        " email, mobile, job,"
+                        " is_deleted, update_date, raw)"
+                        " VALUES (:uid,:ln,:rn,'1',:bo,:pos,'',:du,:em,:base,:mail,:mob,:job,0,'',:raw)"
+                    ),
+                    {
+                        "uid": resolved_uid,
+                        "ln": login_name,
+                        "rn": real_name,
+                        "bo": resolved_bizorg,
+                        "pos": position_name,
+                        "du": duty,
+                        "em": employ_no,
+                        "base": base_org_id,
+                        "mail": email,
+                        "mob": mobile,
+                        "job": job,
+                        "raw": json.dumps(clean, ensure_ascii=False),
+                    },
+                )
+                if resolved_bizorg:
+                    conn.execute(
+                        text(
+                            "INSERT INTO isc_user_orgs"
+                            " (user_id, bizorg_id, is_primary, update_date)"
+                            " VALUES (:u, :o, 1, '')"
+                        ),
+                        {"u": resolved_uid, "o": resolved_bizorg},
+                    )
+
+            if inspect(conn).has_table("seen_users"):
+                conn.execute(
+                    text(
+                        "INSERT INTO seen_users (username, source)"
+                        " VALUES (:u, 'isc_jit')"
+                        " ON CONFLICT (username) DO UPDATE SET"
+                        " last_seen = CURRENT_TIMESTAMP"
+                    ),
+                    {"u": login_name},
+                )
+
+        return {
+            "username": login_name,
+            "user_id": resolved_uid,
+            "created": created,
+            "base_org_id": base_org_id,
+            "bizorg_id": resolved_bizorg,
+        }
 
 
 class UserStatusStore:
