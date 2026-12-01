@@ -459,12 +459,15 @@ def check_r5_plugins_manifest_sync(root: Path) -> list[str]:
 
 
 def _git_last_commit_ts(root: Path, rel_path: str) -> int | None:
-    proc = subprocess.run(
-        ["git", "-C", str(root), "log", "-1", "--format=%ct", "--", rel_path],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(root), "log", "-1", "--format=%ct", "--", rel_path],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError:
+        return None
     if proc.returncode != 0:
         return None
     raw = proc.stdout.strip()
