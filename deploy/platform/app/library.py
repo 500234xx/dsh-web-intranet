@@ -349,11 +349,57 @@ class LibraryStore:
                     " ON library_doc_chunks (space_id, doc_id)"
                 )
             )
-        existing_cols = {c["name"] for c in inspect(self.engine).get_columns("library_docs")}
+        insp = inspect(self.engine)
+        existing_cols = {c["name"] for c in insp.get_columns("library_docs")}
         if "rel_path" not in existing_cols:
             with self.engine.begin() as conn:
                 conn.execute(
                     text("ALTER TABLE library_docs ADD COLUMN rel_path TEXT NOT NULL DEFAULT ''")
+                )
+        chunk_cols = {c["name"] for c in insp.get_columns("library_doc_chunks")}
+        if "content" in chunk_cols and "chunk_text" not in chunk_cols:
+            with self.engine.begin() as conn:
+                if not is_sqlite:
+                    conn.execute(text("DROP INDEX IF EXISTS ix_library_doc_chunks_fts"))
+                conn.execute(
+                    text("ALTER TABLE library_doc_chunks RENAME COLUMN content TO chunk_text")
+                )
+                if not is_sqlite:
+                    conn.execute(
+                        text("ALTER TABLE library_doc_chunks ALTER COLUMN chunk_text SET DEFAULT ''")
+                    )
+                    conn.execute(
+                        text(
+                            "CREATE INDEX IF NOT EXISTS ix_library_doc_chunks_fts"
+                            " ON library_doc_chunks USING GIN"
+                            " (to_tsvector('simple', coalesce(heading, '') || ' ' || coalesce(chunk_text, '')))"
+                        )
+                    )
+        elif "content" in chunk_cols and "chunk_text" in chunk_cols:
+            with self.engine.begin() as conn:
+                if not is_sqlite:
+                    conn.execute(text("DROP INDEX IF EXISTS ix_library_doc_chunks_fts"))
+                conn.execute(
+                    text(
+                        "UPDATE library_doc_chunks"
+                        " SET chunk_text = content"
+                        " WHERE (chunk_text IS NULL OR chunk_text = '')"
+                        "   AND content IS NOT NULL AND content != ''"
+                    )
+                )
+                conn.execute(text("ALTER TABLE library_doc_chunks DROP COLUMN content"))
+                if not is_sqlite:
+                    conn.execute(
+                        text(
+                            "CREATE INDEX IF NOT EXISTS ix_library_doc_chunks_fts"
+                            " ON library_doc_chunks USING GIN"
+                            " (to_tsvector('simple', coalesce(heading, '') || ' ' || coalesce(chunk_text, '')))"
+                        )
+                    )
+        elif "chunk_text" not in chunk_cols:
+            with self.engine.begin() as conn:
+                conn.execute(
+                    text("ALTER TABLE library_doc_chunks ADD COLUMN chunk_text TEXT NOT NULL DEFAULT ''")
                 )
         self._ensured = True
 

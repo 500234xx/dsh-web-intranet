@@ -1,27 +1,15 @@
 # 五子栈解耦集群单机聚合入口（Compose v2 include 标准）
 # - 单机一键起栈：./dshctl.sh up all（亦兼容 docker compose up -d --build）
 # - 分栈/跨机独立部署：./dshctl.sh up <data|mirrors|llm|worker|core>
+# 说明：按 Compose Specification，include 引入的服务不可在父文件顶层 services: 重复声明；
+# 因此在同一 include.path 列表中顺序叠加五子栈与跨栈健康检查依赖，兼容新版 Docker Compose v2 与测试覆盖文件。
 name: dsh-web
 
 include:
-  - ./stacks/01-data/compose.yml
-  - ./stacks/02-mirrors/compose.yml
-  - ./stacks/03-llm-gateway/compose.yml
-  - ./stacks/04-core/compose.yml
-  - ./stacks/05-worker/compose.yml
-
-services:
-  platform:
-    depends_on:
-      platform-db:
-        condition: service_healthy
-  hub:
-    depends_on:
-      model-gateway:
-        condition: service_healthy
-      pypi:
-        condition: service_healthy
-  market-sync:
-    depends_on:
-      verdaccio:
-        condition: service_healthy
+  - path:
+      - ./stacks/01-data/compose.yml
+      - ./stacks/02-mirrors/compose.yml
+      - ./stacks/03-llm-gateway/compose.yml
+      - ./stacks/04-core/compose.yml
+      - ./stacks/05-worker/compose.yml
+      - ./stacks/single-host-deps.yml

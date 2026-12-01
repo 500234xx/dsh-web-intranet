@@ -108,6 +108,25 @@ def _parse_simple_yaml(path: Path) -> dict[str, Any]:
                         items.append(sub_val)
                     else:
                         items.append(None)
+                elif (item_body.endswith(":") or ": " in item_body) and not (
+                    item_body.startswith(("'", '"')) and item_body.endswith(("'", '"'))
+                ):
+                    key_part, _, rest = item_body.partition(":")
+                    key = str(_unquote_yaml_scalar(key_part))
+                    rest = rest.strip()
+                    item_map: dict[str, Any] = {}
+                    if rest:
+                        item_map[key] = _unquote_yaml_scalar(rest)
+                    elif idx < len(cleaned) and cleaned[idx][0] > cur_indent + 2:
+                        child_val, idx = parse_block(idx, cleaned[idx][0])
+                        item_map[key] = child_val
+                    else:
+                        item_map[key] = {}
+                    if idx < len(cleaned) and cleaned[idx][0] == cur_indent + 2 and not cleaned[idx][1].startswith("- "):
+                        sibling_map, idx = parse_block(idx, cur_indent + 2)
+                        assert isinstance(sibling_map, dict)
+                        item_map.update(sibling_map)
+                    items.append(item_map)
                 else:
                     items.append(_unquote_yaml_scalar(item_body))
             return items, idx
@@ -153,13 +172,21 @@ def test_five_stacks_structure_paths_and_include_wrapper():
 
     root_doc = _parse_simple_yaml(DEPLOY_DIR / "docker-compose.yml")
     assert root_doc["name"] == "dsh-web"
+    assert "services" not in root_doc, "根 compose 不得与 include 重复声明顶层 services，避免 Compose v2 冲突"
     assert root_doc["include"] == [
-        "./stacks/01-data/compose.yml",
-        "./stacks/02-mirrors/compose.yml",
-        "./stacks/03-llm-gateway/compose.yml",
-        "./stacks/04-core/compose.yml",
-        "./stacks/05-worker/compose.yml",
+        {
+            "path": [
+                "./stacks/01-data/compose.yml",
+                "./stacks/02-mirrors/compose.yml",
+                "./stacks/03-llm-gateway/compose.yml",
+                "./stacks/04-core/compose.yml",
+                "./stacks/05-worker/compose.yml",
+                "./stacks/single-host-deps.yml",
+            ]
+        }
     ]
+    deps_doc = _parse_simple_yaml(STACKS_DIR / "single-host-deps.yml")
+    assert set((deps_doc.get("services") or {}).keys()) == {"platform", "hub", "market-sync"}
 
     all_volumes: set[str] = set()
     stack_docs: dict[str, dict[str, Any]] = {}
@@ -321,6 +348,26 @@ def test_five_stacks_structure_paths_and_include_wrapper():
             )
             assert root_res.returncode == 0, f"根 compose config 失败: {root_res.stderr}"
 
+            e2e_res = subprocess.run(
+                [
+                    "docker",
+                    "compose",
+                    "-f",
+                    "docker-compose.yml",
+                    "-f",
+                    "../tests/e2e/docker-compose.test.yml",
+                    "--env-file",
+                    ".env.example",
+                    "config",
+                    "--quiet",
+                ],
+                cwd=DEPLOY_DIR,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            assert e2e_res.returncode == 0, f"根 + e2e 覆盖 compose config 失败: {e2e_res.stderr}"
+
 
 def test_zero_onlyoffice_and_vault_residue_in_cluster_configs():
     checked_files = [
@@ -328,6 +375,7 @@ def test_zero_onlyoffice_and_vault_residue_in_cluster_configs():
         DEPLOY_DIR / ".env.example",
         DEPLOY_DIR / "verdaccio" / "config.yaml",
         DSHCTL_PATH,
+        STACKS_DIR / "single-host-deps.yml",
         *(STACKS_DIR / s / "compose.yml" for s in (
             "01-data",
             "02-mirrors",

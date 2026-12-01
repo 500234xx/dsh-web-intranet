@@ -1,0 +1,18 @@
+# 单机聚合编排跨子栈健康检查依赖叠加文件
+# 仅由根级 deploy/docker-compose.yml 通过同一 include.path 列表与五子栈合并引入；
+# 分栈/跨机独立运行 ./dshctl.sh up <data|mirrors|llm|worker|core> 时不加载本文件，保持各子栈零跨栈耦合。
+services:
+  platform:
+    depends_on:
+      platform-db:
+        condition: service_healthy
+  hub:
+    depends_on:
+      model-gateway:
+        condition: service_healthy
+      pypi:
+        condition: service_healthy
+  market-sync:
+    depends_on:
+      verdaccio:
+        condition: service_healthy
