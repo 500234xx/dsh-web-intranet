@@ -28,7 +28,11 @@ def _load_or_create_cookie_secret() -> bytes:
         dsh_home.mkdir(parents=True, exist_ok=True)
         fresh = os.urandom(32)
         tmp_file = secret_file.with_suffix(".tmp")
-        fd = os.open(str(tmp_file), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        fd = os.open(
+            str(tmp_file),
+            os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0),
+            0o600,
+        )
         try:
             os.write(fd, fresh)
         finally:
