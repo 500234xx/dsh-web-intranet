@@ -2892,6 +2892,7 @@ def _seed_internal_roles():
     audit_store.ensure()
     user_status_store.ensure()
     egress_store.ensure()
+    egress_store.seed_defaults()
     frame_store.ensure()
     catalog_store.ensure()
     catalog_store.seed_builtins()

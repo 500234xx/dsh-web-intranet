@@ -105,6 +105,20 @@
       }
     },
     {
+      "id": "dsh-sgcc-sso-auth",
+      "npm_name": "dsh-sgcc-sso-auth",
+      "version": "1.0.0",
+      "source": "community",
+      "license": "MIT",
+      "default_enabled": true,
+      "local_tarball": "vendor-plugins/dsh-sgcc-sso-auth-1.0.0.tgz",
+      "title": "内网统一认证与邮箱账号弹窗",
+      "description": "在对话输入框旁提供「内网账号」密码登录弹窗，经本人隔离容器纯 API 完成国网重庆 ISC 统一认证（SM2/SM3）与邮箱会话同步，支持记住凭据自动续登且密码不进入对话记录。",
+      "sanitize": {
+        "strip_engines": true
+      }
+    },
+    {
       "id": "gongwen-skill",
       "npm_name": "gongwen-skill",
       "version": "2.17.0",

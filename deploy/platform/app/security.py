@@ -18,6 +18,11 @@ from app.foundation import now_iso
 
 _HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]{0,250}[a-z0-9])?$", re.IGNORECASE)
 DEFAULT_BLOCKED_EGRESS_HOSTS = ("api.weixin.qq.com",)
+DEFAULT_INTRANET_EGRESS_ALLOW_RULES: tuple[tuple[str, str], ...] = (
+    ("cas.cq.sgcc.com.cn", "国网重庆 ISC 统一身份认证中心"),
+    ("portalnew.cq.sgcc.com.cn", "国网重庆统一内网门户与 mailSso 跳转"),
+    ("mailgw.sgcc.com.cn", "国网内网邮箱网关（亿邮 Webmail API）"),
+)
 
 
 def verify_same_origin_write(request: Request, public_origin: str = "") -> str | None:
@@ -203,6 +208,22 @@ class EgressWhitelistStore:
                 )
         except Exception:
             pass
+
+    def seed_defaults(self) -> None:
+        """幂等预设确定的内网核心放行规则（若管理员后续修改或停用已有目标，重启绝不覆盖）。"""
+        now = now_iso()
+        with self.engine.begin() as conn:
+            for raw_target, desc in DEFAULT_INTRANET_EGRESS_ALLOW_RULES:
+                norm, _, parsed_port = parse_egress_target(raw_target, None)
+                conn.execute(
+                    text(
+                        "INSERT INTO egress_whitelist"
+                        " (target, port, protocol, rule_type, description, enabled, created_by, created_at)"
+                        " VALUES (:t, :p, 'tcp', 'allow', :desc, 1, 'system', :at)"
+                        " ON CONFLICT (target) DO NOTHING"
+                    ),
+                    {"t": norm, "p": parsed_port, "desc": desc, "at": now},
+                )
 
     def get_mode(self) -> str:
         default_m = (os.environ.get("DSH_DEFAULT_EGRESS_MODE") or "open").strip().lower()

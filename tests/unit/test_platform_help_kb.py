@@ -157,7 +157,7 @@ def test_skill_platform_help_seeded_default_enabled_and_guide_preset_retired(hel
     client: TestClient = help_env["client"]
     catalog: CatalogStore = help_env["catalog"]
 
-    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 4
+    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 5
     assert all(e["item"] != "preset-platform-guide" for e in BUILTIN_DIGITAL_EMPLOYEES)
     assert [m["item"] for m in BUILTIN_GENERAL_MCPS] == ["mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"]
     assert [s["item"] for s in BUILTIN_GENERAL_SKILLS] == [
@@ -165,6 +165,7 @@ def test_skill_platform_help_seeded_default_enabled_and_guide_preset_retired(hel
         "skill-excel-reconcile",
         "skill-docx-audit",
         "skill-pdf-toolkit",
+        "sgcc-intranet-mail",
     ]
 
     all_rows = {r["item"]: r for r in catalog.list_all()}

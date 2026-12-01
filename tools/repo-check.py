@@ -363,8 +363,8 @@ def check_r5_plugins_manifest_sync(root: Path) -> list[str]:
     if not isinstance(plugins, list):
         return ["deploy/plugins-manifest.json: `plugins` 字段缺失或非数组"]
 
-    if len(plugins) != 10:
-        errors.append(f"deploy/plugins-manifest.json: 插件数量应为 10，当前 {len(plugins)}")
+    if len(plugins) != 11:
+        errors.append(f"deploy/plugins-manifest.json: 插件数量应为 11，当前 {len(plugins)}")
 
     enabled_ids: set[str] = set()
     disabled_ids: set[str] = set()
@@ -403,9 +403,9 @@ def check_r5_plugins_manifest_sync(root: Path) -> list[str]:
                     f" -> deploy/instance/{local_tarball}"
                 )
 
-    if len(enabled_ids) != 8 or len(disabled_ids) != 2:
+    if len(enabled_ids) != 9 or len(disabled_ids) != 2:
         errors.append(
-            "deploy/plugins-manifest.json: default_enabled 分布应为 8 true / 2 false，"
+            "deploy/plugins-manifest.json: default_enabled 分布应为 9 true / 2 false，"
             f"当前 {len(enabled_ids)} true / {len(disabled_ids)} false"
         )
 

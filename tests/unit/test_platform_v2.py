@@ -818,26 +818,41 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
         rem_enables = [r.item for r in conn.execute(text("SELECT item FROM user_enables")).all()]
     assert not (set(rem_enables) & retired)
 
-    # 4 位真工具链办公数字员工 + 4 项内置技能 + 4 款官方本地 MCP 连接器 + plugins-manifest.json 全部 10 款纯离线插件准确播种
+    # 5 位真工具链办公数字员工 + 5 项内置技能 + 4 款官方本地 MCP 连接器 + plugins-manifest.json 全部 11 款纯离线插件准确播种
     presets = [r for r in all_items.values() if r["category"] == "preset"]
     skills = [r for r in all_items.values() if r["category"] == "skill"]
     mcps = [r for r in all_items.values() if r["category"] == "mcp"]
     plugins = [r for r in all_items.values() if r["category"] == "plugin"]
-    assert len(presets) == 4
+    assert len(presets) == 5
+    assert any(p["item"] == "preset-intranet-mail" and p["default_enabled"] is True for p in presets)
     assert {s["item"] for s in skills} == {
         "skill-platform-help",
         "skill-excel-reconcile",
         "skill-docx-audit",
         "skill-pdf-toolkit",
+        "sgcc-intranet-mail",
     }
     assert all(s["default_enabled"] is True for s in skills)
     assert len(all_items["skill-excel-reconcile"]["spec"]["files"]) >= 1
+    assert len(all_items["sgcc-intranet-mail"]["spec"]["files"]) == 4
     assert {m["item"] for m in mcps} == {"mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"}
     assert all(m["default_enabled"] is True for m in mcps)
-    assert len(plugins) == len(manifest["plugins"]) == 10
+    assert len(plugins) == len(manifest["plugins"]) == 11
+
+    # 3 条重庆内网核心出站白名单由 _seed_internal_roles() 幂等预设且支持管理员停用不被重启覆盖
+    seeded_egress = {r["target"]: r for r in main_mod.egress_store.list_rules()}
+    for host in ("cas.cq.sgcc.com.cn", "portalnew.cq.sgcc.com.cn", "mailgw.sgcc.com.cn"):
+        assert host in seeded_egress
+        assert seeded_egress[host]["rule_type"] == "allow"
+        assert seeded_egress[host]["enabled"] is True
+    main_mod.egress_store.set_enabled(seeded_egress["mailgw.sgcc.com.cn"]["id"], False)
+    main_mod.egress_store.seed_defaults()
+    assert next(r for r in main_mod.egress_store.list_rules() if r["target"] == "mailgw.sgcc.com.cn")["enabled"] is False
+    main_mod.egress_store.set_enabled(seeded_egress["mailgw.sgcc.com.cn"]["id"], True)
 
     for must_on, ver in (
         ("dsh-univer-office", "0.6.2"),
+        ("dsh-sgcc-sso-auth", "1.0.0"),
         ("dsh-md-plus", "0.6.2"),
         ("dsh-genui", "0.3.4"),
         ("dsh-message-rewind", "1.4.1"),
@@ -1734,14 +1749,15 @@ def test_builtin_presets_hygiene_and_tgz_ops_hardening(v2_env, monkeypatch):
     import httpx
     from app.catalog import BUILTIN_DIGITAL_EMPLOYEES, split_tgz_frontend_and_service
 
-    # 1. 全部 4 位真工具链办公数字员工严禁出现 /home/dsh 等底层容器路径或已退役能力引用
-    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 4
+    # 1. 全部 5 位真工具链办公数字员工严禁出现 /home/dsh 等底层容器路径或已退役能力引用
+    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 5
     valid_mcp_ids = {"platform", "mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"}
     valid_skill_ids = {
         "skill-platform-help",
         "skill-excel-reconcile",
         "skill-docx-audit",
         "skill-pdf-toolkit",
+        "sgcc-intranet-mail",
     }
     for emp in BUILTIN_DIGITAL_EMPLOYEES:
         sp = emp["spec"]

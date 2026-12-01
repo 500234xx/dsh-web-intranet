@@ -93,6 +93,24 @@ export const DEFAULT_PRESETS = [
     source: 'catalog',
     order: 40,
   },
+  {
+    presetId: 'intranet-mail',
+    title: '内网邮件专员',
+    avatar: '邮',
+    avatarChar: '邮',
+    roleTitle: '内网邮箱 · 查收汇总、附件归档与拟稿',
+    description: '预绑国网内网邮箱纯 API 技能，免浏览器高速完成收件箱重点梳理、历史邮件检索、附件下载归档与规范拟稿发信。',
+    starterPrompts: [
+      '查看我内网邮箱收件箱最新 10 封邮件，按紧急程度提炼重点待办和截止时间',
+      '搜索内网邮箱中关于「通知」的最新邮件，把附件下载保存到我的资料库',
+      '帮我起草一封内网工作邮件，先列出收件人、主题和正文摘要等我确认后再发送',
+    ],
+    skills: ['sgcc-intranet-mail'],
+    mcps: ['platform', 'mcp-time'],
+    playwright: false,
+    source: 'catalog',
+    order: 45,
+  },
 ];
 
 export function resolveCapabilityChar(rawTitle, fallback = '能') {
@@ -113,6 +131,7 @@ export function resolveEmployeeChar(meta) {
     'contract-auditor': '审',
     'web-researcher': '研',
     'doc-publisher': '文',
+    'intranet-mail': '邮',
   };
   if (meta.presetId && presetMap[meta.presetId]) return presetMap[meta.presetId];
   const explicit = String(

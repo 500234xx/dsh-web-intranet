@@ -163,12 +163,13 @@ def test_market_detail_metadata_rides_through():
 
 
 def test_retired_builtin_ids_filtered_and_manifest_10_plugins_loaded():
-    """已列入 plugins-manifest.json retired_builtin_ids 的 7 款清退插件与历史旧包一律剔除，10 款纯离线在役插件（8 通用默认开启 + 2 专项按需开启，含 dsh-univer-office@0.6.2 与 dsh-md-plus@0.6.2）保留。"""
+    """已列入 plugins-manifest.json retired_builtin_ids 的 7 款清退插件与历史旧包一律剔除，11 款纯离线在役插件（9 通用默认开启 + 2 专项按需开启，含 dsh-univer-office@0.6.2、dsh-sgcc-sso-auth@1.0.0 与 dsh-md-plus@0.6.2）保留。"""
     manifest_plugins = load_workbench_plugins_from_manifest()
-    assert len(manifest_plugins) == 10
-    assert sum(1 for p in manifest_plugins if p["default_enabled"]) == 8
+    assert len(manifest_plugins) == 11
+    assert sum(1 for p in manifest_plugins if p["default_enabled"]) == 9
     assert sum(1 for p in manifest_plugins if not p["default_enabled"]) == 2
     assert any(p["item"] == "dsh-univer-office" and p["version"] == "0.6.2" and p["default_enabled"] is True for p in manifest_plugins)
+    assert any(p["item"] == "dsh-sgcc-sso-auth" and p["version"] == "1.0.0" and p["default_enabled"] is True for p in manifest_plugins)
     assert any(p["item"] == "dsh-md-plus" and p["version"] == "0.6.2" and p["default_enabled"] is True for p in manifest_plugins)
     assert any(p["item"] == "dsh-genui" and p["version"] == "0.3.4" and p["default_enabled"] is True for p in manifest_plugins)
 

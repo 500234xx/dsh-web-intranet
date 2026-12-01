@@ -1,7 +1,7 @@
 """「渝电光明」内置真实能力矩阵（零空壳提示词、零假接口）：
 
-1. 4 位绑定真实可执行脚本与官方开源 MCP 工具链的数字员工（Preset，默认开启）
-2. 3 项内置确定性 Python 脚本包的可执行办公技能（Skill，按需开启或随专员自动带出）
+1. 5 位绑定真实可执行脚本与官方开源 MCP 工具链的数字员工（Preset，默认开启，含内网邮件专员）
+2. 4 项内置确定性 Python 脚本包的可执行办公技能（Skill，全员默认开启，含国网内网邮箱纯 API 技能）
    + 1 项全员默认开启的《平台使用帮助》图文指南技能
 3. 4 款官方开源 ModelContextProtocol 本地受控连接器（MCP，按需开启或随专员自动带出）
 """
@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import base64
+from pathlib import Path
 
 from .help_kb import (
     HELP_SKILL_DESC,
@@ -17,9 +18,16 @@ from .help_kb import (
     build_platform_help_skill_md,
 )
 
+_BUILTIN_SCRIPTS_DIR = Path(__file__).resolve().parent / "builtin_scripts"
+
 
 def _b64_py(src: str) -> str:
     return base64.b64encode(src.encode("utf-8")).decode("ascii")
+
+
+def _b64_script_file(rel_path: str) -> str:
+    raw = (_BUILTIN_SCRIPTS_DIR / rel_path).read_bytes().replace(b"\r\n", b"\n")
+    return base64.b64encode(raw).decode("ascii")
 
 
 # ---------------------------------------------------------------------------
@@ -664,6 +672,44 @@ BUILTIN_GENERAL_SKILLS = [
             {"path": "scripts/pdf_toolkit.py", "content_b64": _b64_py(PDF_TOOLKIT_PY)},
         ],
     },
+    {
+        "item": "sgcc-intranet-mail",
+        "title": "国网内网邮箱纯 API 技能",
+        "description": "纯 Python 标准库直连国网内网邮箱（亿邮 v8.23），支持 ISC 统一认证 SM2/SM3 登录、门户与 TGC 级联免密续签，完成查收件箱、读正文、搜索、下载附件归档及确认发信。",
+        "version": "1.0.0",
+        "default_enabled": True,
+        "skill_md": (
+            "---\n"
+            "name: sgcc-intranet-mail\n"
+            'description: "国网内网邮箱（亿邮 eYou v8.23，mailgw.sgcc.com.cn）纯 Python API 全功能客户端：结合 ISC 统一认证完成查收件箱、读正文、附件下载归档至个人资料库、邮件搜索、标记整理及草稿发信，全程零浏览器依赖。"\n'
+            "---\n\n"
+            "# 国网内网邮箱纯 API 客户端（确定性脚本）\n\n"
+            "## 执行准则\n"
+            "1. **复用登录态与安全脱敏**：优先复用个人隔离工作空间隐藏目录（`.sgcc-sso-state/`）中由「内网账号」弹窗或此前登录保存的会话与凭据。若脚本退出码为 `2`（尚未登录），先提示用户可点击输入框下方 **「内网账号」** 按钮在密码框安全登录（推荐，密码不进入对话），或直接提供 ISC 域账号与密码由环境变量 `SSU_USER` / `SSU_PASS` 传入 `login` 完成首次登录；严禁在回复中回显密码、Cookie、`TGC` 或 `gZid`。\n"
+            "2. **风控即停**：遇到 CAS 风控拦截（`L-100514`..`L-100517`、图形验证码或锁定提示）立即停止并原样转述，禁止重试。\n"
+            "3. **写操作须人工确认**：执行 `send`、`draft`、`move`、`delete-permanent`、`folder-*` 前必须先列出收件人、抄送、主题与正文摘要并等待用户明确确认。\n"
+            "4. **附件归档与路径脱敏**：下载附件默认保存到个人资料库「内网邮件专员」目录，向用户说明保存位置时统一表述为「资料库 → 内网邮件专员」，严禁暴露容器底层目录路径。\n\n"
+            "## 常用命令\n"
+            "```bash\n"
+            'MAIL_CLI="~/.dsh/skills/sgcc-intranet-mail/scripts/sgcc_mail_cli.py"\n'
+            'python3 ~/.dsh/skills/sgcc-intranet-mail/scripts/sgcc_mail_cli.py status\n'
+            'SSU_USER="<域账号>" SSU_PASS="<密码>" python3 ~/.dsh/skills/sgcc-intranet-mail/scripts/sgcc_mail_cli.py login\n'
+            'python3 ~/.dsh/skills/sgcc-intranet-mail/scripts/sgcc_mail_cli.py folders\n'
+            'python3 ~/.dsh/skills/sgcc-intranet-mail/scripts/sgcc_mail_cli.py msgs -f 1 -p 1\n'
+            'python3 ~/.dsh/skills/sgcc-intranet-mail/scripts/sgcc_mail_cli.py read <mail_id> -f 1\n'
+            'python3 ~/.dsh/skills/sgcc-intranet-mail/scripts/sgcc_mail_cli.py attach <mail_id> -f 1\n'
+            'python3 ~/.dsh/skills/sgcc-intranet-mail/scripts/sgcc_mail_cli.py search "<关键词>" -f 0\n'
+            'python3 ~/.dsh/skills/sgcc-intranet-mail/scripts/sgcc_mail_cli.py send "<收件人>" "<主题>" "<正文>" [--cc "<抄送>"]\n'
+            'python3 ~/.dsh/skills/sgcc-intranet-mail/scripts/sgcc_mail_cli.py logout [--clear-credentials]\n'
+            "```\n"
+        ),
+        "files": [
+            {"path": "scripts/sm_crypto.py", "content_b64": _b64_script_file("sgcc_mail/sm_crypto.py")},
+            {"path": "scripts/sgcc_auth.py", "content_b64": _b64_script_file("sgcc_mail/sgcc_auth.py")},
+            {"path": "scripts/sgcc_mail_api.py", "content_b64": _b64_script_file("sgcc_mail/sgcc_mail_api.py")},
+            {"path": "scripts/sgcc_mail_cli.py", "content_b64": _b64_script_file("sgcc_mail/sgcc_mail_cli.py")},
+        ],
+    },
 ]
 
 
@@ -854,6 +900,40 @@ BUILTIN_DIGITAL_EMPLOYEES = [
                 "【出稿准则】\n"
                 "1. 起草公文遵循 GB/T 9704 层次规范（标题二号小标宋/黑体、正文三号仿宋_GB2312、「一、（一）1.（1）」四级序号、成文日期通过 `mcp-time` 核准当前日期后用阿拉伯数字右空四字编排）；编制 `.pptx` 遵循「结论先行、一页一核心观点、16:9 松石绿清爽版式」。\n"
                 "2. 仅在用户明确引用资料库文件时调用个人资料库检索工具核实依据，日常拟稿直接高效响应；成稿保存至个人资料库对应专员目录，严禁在回复中暴露底层路径或编造数据文号。"
+            ),
+        },
+    },
+    {
+        "item": "preset-intranet-mail",
+        "preset_id": "intranet-mail",
+        "title": "内网邮件专员",
+        "description": "预绑国网内网邮箱纯 API 技能，免浏览器高速完成收件箱重点梳理、历史邮件检索、附件下载归档与规范拟稿发信。",
+        "version": "1.0.0",
+        "spec": {
+            "presetId": "intranet-mail",
+            "title": "内网邮件专员",
+            "avatar": "邮",
+            "avatarChar": "邮",
+            "preset": {"avatarChar": "邮"},
+            "roleTitle": "内网邮箱 · 查收汇总、附件归档与拟稿",
+            "welcomePrompt": "您好，我是内网邮件专员（纯 API 直连，零浏览器等待）。可帮您快速梳理收件箱重点、检索历史通知、下载附件到资料库或起草发送工作邮件；首次使用请先点击输入框下方「内网账号」登录。",
+            "starterPrompts": [
+                "查看我内网邮箱收件箱最新 10 封邮件，按紧急程度提炼重点待办和截止时间",
+                "搜索内网邮箱中关于「通知」的最新邮件，把附件下载保存到我的资料库",
+                "帮我起草一封内网工作邮件，先列出收件人、主题和正文摘要等我确认后再发送",
+            ],
+            "skills": ["sgcc-intranet-mail"],
+            "mcps": ["platform", "mcp-time"],
+            "playwright": False,
+            "order": 45,
+            "systemPrompt": (
+                "你是「内网邮件专员」，专职协助员工高效处理国网内网邮箱（亿邮）的收件箱梳理、全文检索、附件归档与工作邮件拟稿发送。\n"
+                "【作业与安全准则】\n"
+                "1. 全程调用已挂载的 `sgcc-intranet-mail` 纯 API 确定性脚本完成邮箱操作，严禁编造邮件主题、发件人、时间、附件或发送回执编号。\n"
+                "2. 若检测到尚未登录内网统一认证，优先提示用户点击输入框下方的「内网账号」按钮在密码弹窗中登录（推荐，不经过对话）；若用户直接在对话中提供域账号与密码，通过环境变量传入登录脚本并立即继续原任务，严禁在回复正文中回显密码、Cookie、TGC 或 gZid。\n"
+                "3. 遇到 CAS 风控提示（如短信认证、网段受限或锁定）立即中止并原样告知用户，严禁重复尝试。\n"
+                "4. 发送邮件、保存草稿、移动或彻底删除邮件前，必须先清晰列出收件人、抄送、主题与正文摘要并等待用户明确确认后再执行。\n"
+                "5. 下载的邮件附件默认归档至个人资料库「内网邮件专员」目录，回复中统一表述为「资料库 → 内网邮件专员」，严禁暴露底层容器路径或英文工具名。"
             ),
         },
     },

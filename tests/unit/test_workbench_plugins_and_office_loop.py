@@ -68,6 +68,7 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
     assert dockerfile_txt.index("market-bundles.py") < dockerfile_txt.index("community-bundles.py")
 
     assert (REPO_ROOT / "deploy/instance/vendor-plugins/dsh-univer-office-0.6.2.tgz").is_file()
+    assert (REPO_ROOT / "deploy/instance/vendor-plugins/dsh-sgcc-sso-auth-1.0.0.tgz").is_file()
 
     verdaccio_cfg = (REPO_ROOT / "deploy/verdaccio/config.yaml").read_text("utf-8")
     assert "max_body_size: 150mb" in verdaccio_cfg
@@ -98,18 +99,19 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         assert enriched["dsh"]["kind"] == "plugin"
         assert enriched["dsh"]["market"]["title"]
 
-    # 2. 社区/定制插件严格对齐 plugins-manifest.json 的 8 款纯离线版本（清退 7 款公网/冗余旧包）
-    expected_8_community = [
+    # 2. 社区/定制插件严格对齐 plugins-manifest.json 的 9 款纯离线版本（清退 7 款公网/冗余旧包）
+    expected_9_community = [
         ("dsh-univer-office", "0.6.2"),
         ("dsh-md-plus", "0.6.2"),
         ("dsh-genui", "0.3.4"),
         ("dsh-message-rewind", "1.4.1"),
         ("@showin2333/dsh-plugin-share-image", "1.1.3"),
         ("meow-memory", "0.33.4"),
+        ("dsh-sgcc-sso-auth", "1.0.0"),
         ("gongwen-skill", "2.17.0"),
         ("dsh-mask", "0.2.29"),
     ]
-    assert cb.COMMUNITY_PLUGINS == expected_8_community
+    assert cb.COMMUNITY_PLUGINS == expected_9_community
 
     # 3. 验证 community-bundles.py 元数据清洗（跨平台 optionalDependencies 裁剪 / drop_client / engines / publishConfig）与嵌套闭包
     stage_dir = tmp_path / "community-stage"
@@ -520,8 +522,8 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
     bob_brw = {"x-test-user": "bob", "x-test-source": "browser"}
     adm_brw = {"x-test-user": "admin", "x-test-source": "browser"}
 
-    # 1. 验证 4 名内置真工具链数字员工、4 款官方开源本地 MCP、4 项内置技能（含默认开启 skill-platform-help）
-    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 4
+    # 1. 验证 5 名内置真工具链数字员工、4 款官方开源本地 MCP、5 项内置技能（含默认开启 skill-platform-help 与 sgcc-intranet-mail）
+    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 5
     assert all(b["item"] != "preset-platform-guide" for b in BUILTIN_DIGITAL_EMPLOYEES)
     assert [m["item"] for m in BUILTIN_GENERAL_MCPS] == ["mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"]
     assert [s["item"] for s in BUILTIN_GENERAL_SKILLS] == [
@@ -529,6 +531,7 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "skill-excel-reconcile",
         "skill-docx-audit",
         "skill-pdf-toolkit",
+        "sgcc-intranet-mail",
     ]
     assert all(s["default_enabled"] is True for s in BUILTIN_GENERAL_SKILLS)
     assert all(m["default_enabled"] is True for m in BUILTIN_GENERAL_MCPS)
@@ -578,9 +581,9 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "dsh-agent-compare",
     ):
         assert newly_retired in RETIRED_BUILTIN_IDS
-    assert len(BUILTIN_WORKBENCH_PLUGINS) == 10
+    assert len(BUILTIN_WORKBENCH_PLUGINS) == 11
     plugin_rows = catalog.list_all(category="plugin")
-    assert len(plugin_rows) == 10
+    assert len(plugin_rows) == 11
 
     default_on = {r["item"] for r in plugin_rows if r["default_enabled"]}
     optional_off = {r["item"] for r in plugin_rows if not r["default_enabled"]}
@@ -593,6 +596,7 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "dsh-message-rewind",
         "@showin2333/dsh-plugin-share-image",
         "meow-memory",
+        "dsh-sgcc-sso-auth",
     }
     assert optional_off == {
         "gongwen-skill",
@@ -667,7 +671,7 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
 
     # 管理员在 /ops 按类别查询并更新带 @scope 的工作台插件组织可见范围
     adm_plugins = client.get("/api/admin/catalog?category=plugin", headers=adm_brw).json()["items"]
-    assert len(adm_plugins) == 10
+    assert len(adm_plugins) == 11
     r_patch = client.patch(
         "/api/admin/catalog/%40showin2333/dsh-plugin-share-image",
         headers=adm_brw,
