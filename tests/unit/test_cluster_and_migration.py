@@ -238,7 +238,16 @@ def test_five_stacks_structure_paths_and_include_wrapper():
     hub_env = core_svcs["hub"]["environment"]
     assert hub_env["DSH_IDLE_TIMEOUT"] == "${DSH_IDLE_TIMEOUT:-28800}"
     assert "DSH_DOCKER_HOST" in hub_env
+    assert "DSH_INSTANCE_PLATFORM_URL" in hub_env
+    assert "DSH_INSTANCE_HUB_API_URL" in hub_env
+    assert "DSH_INSTANCE_EGRESS_PROXY_URL" in hub_env
+    assert "DSH_INSTANCE_LLM_GATEWAY_URL" in hub_env
+    assert "DSH_INSTANCE_PYPI_URL" in hub_env
+    assert "DSH_INSTANCE_NPM_REGISTRY" in hub_env
     assert hub_env["DSH_EGRESS_NETWORK"] == "${DSH_EGRESS_NETWORK:-dsh-web-egress}"
+    assert any("DSH_HUB_API_PORT" in p and ":8081" in p for p in core_svcs["hub"]["ports"])
+    assert any("DSH_PLATFORM_PORT" in p and ":8000" in p for p in core_svcs["platform"]["ports"])
+    assert any("DSH_EGRESS_PORT" in p and ":3128" in p for p in core_svcs["egress-proxy"]["ports"])
 
     plat_cfg = core_svcs["platform"]
     plat_env = plat_cfg["environment"]
@@ -558,6 +567,33 @@ def _create_legacy_v20_schema_and_seed(db_url: str) -> None:
             " step_summary TEXT NOT NULL,"
             " vault_autofill_used INTEGER NOT NULL DEFAULT 0)"
         ))
+        conn.execute(sa.text(
+            "CREATE TABLE platform_disabled_users ("
+            " username TEXT PRIMARY KEY,"
+            " disabled_by TEXT NOT NULL DEFAULT '',"
+            " disabled_at TEXT NOT NULL DEFAULT '')"
+        ))
+        conn.execute(sa.text(
+            "CREATE TABLE mirror_package_meta ("
+            " ecosystem TEXT NOT NULL,"
+            " pkg_name TEXT NOT NULL,"
+            " category TEXT NOT NULL DEFAULT '',"
+            " featured INTEGER NOT NULL DEFAULT 0,"
+            " PRIMARY KEY (ecosystem, pkg_name))"
+        ))
+        conn.execute(sa.text(
+            "CREATE TABLE mirror_requests ("
+            " id INTEGER PRIMARY KEY,"
+            " ecosystem TEXT NOT NULL,"
+            " pkg_name TEXT NOT NULL,"
+            " reason TEXT NOT NULL DEFAULT '',"
+            " status TEXT NOT NULL DEFAULT 'pending')"
+        ))
+        conn.execute(sa.text(
+            "CREATE TABLE egress_settings ("
+            " key TEXT PRIMARY KEY,"
+            " value TEXT NOT NULL)"
+        ))
 
         conn.execute(
             sa.text("INSERT INTO isc_bizorgs VALUES ('o1', '信息通信分公司', '', '1', 0, :raw)"),
@@ -625,6 +661,18 @@ def _create_legacy_v20_schema_and_seed(db_url: str) -> None:
         )
         conn.execute(sa.text(
             "INSERT INTO audit_browser_frames VALUES (1, 'dengjunlin', 'sess-1', '已完成人工登录，继续任务', 1)"
+        ))
+        conn.execute(sa.text(
+            "INSERT INTO platform_disabled_users VALUES ('retired_u', 'dengjunlin', '2026-11-30T10:02:00Z')"
+        ))
+        conn.execute(sa.text(
+            "INSERT INTO mirror_package_meta VALUES ('pypi', 'openpyxl', '办公与文档', 1)"
+        ))
+        conn.execute(sa.text(
+            "INSERT INTO mirror_requests VALUES (1, 'pypi', 'polars', '大表高速聚合分析', 'pending')"
+        ))
+        conn.execute(sa.text(
+            "INSERT INTO egress_settings VALUES ('mode', 'open')"
         ))
     engine.dispose()
 
@@ -762,6 +810,35 @@ def _create_upgraded_v21_schema(db_url: str) -> None:
             " session_id TEXT NOT NULL,"
             " step_summary TEXT NOT NULL,"
             " created_at TEXT)"
+        ))
+        conn.execute(sa.text(
+            "CREATE TABLE platform_disabled_users ("
+            " username TEXT PRIMARY KEY,"
+            " disabled_by TEXT NOT NULL DEFAULT '',"
+            " disabled_at TEXT NOT NULL DEFAULT '')"
+        ))
+        conn.execute(sa.text(
+            "CREATE TABLE mirror_package_meta ("
+            " ecosystem TEXT NOT NULL,"
+            " pkg_name TEXT NOT NULL,"
+            " category TEXT NOT NULL DEFAULT '',"
+            " featured INTEGER NOT NULL DEFAULT 0,"
+            " description TEXT NOT NULL DEFAULT '',"
+            " PRIMARY KEY (ecosystem, pkg_name))"
+        ))
+        conn.execute(sa.text(
+            "CREATE TABLE mirror_requests ("
+            " id INTEGER PRIMARY KEY,"
+            " ecosystem TEXT NOT NULL,"
+            " pkg_name TEXT NOT NULL,"
+            " reason TEXT NOT NULL DEFAULT '',"
+            " status TEXT NOT NULL DEFAULT 'pending',"
+            " requester TEXT NOT NULL DEFAULT '')"
+        ))
+        conn.execute(sa.text(
+            "CREATE TABLE egress_settings ("
+            " key TEXT PRIMARY KEY,"
+            " value TEXT NOT NULL)"
         ))
 
         # 预置旧值与次级唯一键冲突种子，验证按主键/唯一键幂等 Upsert 覆盖恢复

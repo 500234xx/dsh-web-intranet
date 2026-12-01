@@ -22,6 +22,7 @@ export async function renderOverview(view, toolsEl) {
   const usage = usageRes.data || {};
   const users = (uRes.data && uRes.data.users) || [];
   const userNameMap = new Map(users.map((u) => [u.username, u.real_name || u.username]));
+  const catalogTitleMap = new Map(Object.entries(d.catalog_titles || {}));
 
   if (!view.isConnected) return;
   updatePendingBadge(d.pending_publish_requests || 0);
@@ -220,7 +221,7 @@ export async function renderOverview(view, toolsEl) {
                         <td class="q-subtle q-nowrap">${esc(fmtTime(e.at))}</td>
                         <td class="q-nowrap">${esc(actorName)}</td>
                         <td><span class="q-tag">${esc(actionLabel(e.action))}</span></td>
-                        <td class="q-muted" style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(auditTargetLabel(e) || '—')}</td>
+                        <td class="q-muted" style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(auditTargetLabel(e, catalogTitleMap) || '—')}</td>
                       </tr>
                     `;
                         })

@@ -75,8 +75,8 @@ const platformManaged = [
   "product-analytics",           // 产品埋点（真实条目 id；不要写成 client-product-analytics）
   // 固定保留的核心与原生文档预览文件树能力（严禁加入下方禁用列表）：
   //   - api-remotes / remote-access：web 客户端 remote.* 服务桥提供者，禁了整个 UI 起不来；
-  //   - ui-sidebar-documentpreview + dsh-office-kit + ui-sidebar-files：官方内置 LibreOffice WASM 预览与右侧工作区文件树，
-  //     与预置默认开启的 dsh-univer-office / dsh-markdown-editor-typora / dsh-file-review 及个人层级资料库无缝协同。
+  //   - ui-sidebar-documentpreview + ui-sidebar-files：官方内置文档基础预览与右侧文件树，
+  //     与内网去水印定制版 dsh-univer-office 协同承接常规预览与在线办公编辑。
   // 以下条目只存在于桌面 profile，web 树里没有，禁用是空操作，
   // 留在清单防上游以后把它们加进 web bundle：
   "experimental-liveshare",      // 会话共享链接 → 内网不该有
@@ -98,7 +98,7 @@ const platformManaged = [
   "preset-minimal",
   "preset-cordis",
   "ui-schedule",                 // 侧栏「自动化任务」入口 → 严守左侧一级导航仅保留「对话 / 资料库 / 工具箱 / 已授权业务应用」
-  "ui-model-selection",          // 员工端收敛为唯一逻辑模型（信通千问），对用户隐藏模型切换菜单与深度思考开关
+  "ui-model-selection",          // 员工端收敛为唯一逻辑模型（渝电光明），对用户隐藏模型切换菜单与深度思考开关
   "ui-permission",               // 权限模式选择器（仅可查看/工作区内修改/完全权限）→ 单一受控工作空间下固定默认工作区内修改，无需向业务用户暴露底层沙箱开关
   "ui-settings-session-log",     // 公网 Session Log 上传开关 → 内网无用
   "ui-sidebar-browser",          // 侧栏浏览器 → dsh-web-browser-sidebar 顶替

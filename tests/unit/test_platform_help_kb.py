@@ -157,10 +157,15 @@ def test_skill_platform_help_seeded_default_enabled_and_guide_preset_retired(hel
     client: TestClient = help_env["client"]
     catalog: CatalogStore = help_env["catalog"]
 
-    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 8
+    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 4
     assert all(e["item"] != "preset-platform-guide" for e in BUILTIN_DIGITAL_EMPLOYEES)
-    assert BUILTIN_GENERAL_MCPS == []
-    assert [s["item"] for s in BUILTIN_GENERAL_SKILLS] == [HELP_SKILL_ID]
+    assert [m["item"] for m in BUILTIN_GENERAL_MCPS] == ["mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"]
+    assert [s["item"] for s in BUILTIN_GENERAL_SKILLS] == [
+        HELP_SKILL_ID,
+        "skill-excel-reconcile",
+        "skill-docx-audit",
+        "skill-pdf-toolkit",
+    ]
 
     all_rows = {r["item"]: r for r in catalog.list_all()}
     assert "preset-platform-guide" not in all_rows
@@ -261,8 +266,10 @@ def test_converged_help_corpus_and_quickstart_docx_zero_scene_or_legacy_pollutio
                 docx_texts.append(cell.text)
 
     for required_kw in (
-        "Univer",
-        "MarkPilot",
+        "全量个人资料库",
+        "dsh-univer-office",
+        "dsh-md-plus",
+        "对话可视化卡片",
         "我已登录，继续任务",
         "个人上传与笔记",
         "待整理",
@@ -272,6 +279,9 @@ def test_converged_help_corpus_and_quickstart_docx_zero_scene_or_legacy_pollutio
     ):
         assert required_kw in skill_md, f"missing '{required_kw}' in skill_md"
         assert required_kw in qs_md, f"missing '{required_kw}' in quickstart markdown"
+    for retired_kw in ("dsh-office-kit", "MarkPilot", "dsh-deepread", "即看即改", "15 款"):
+        assert retired_kw not in skill_md, f"retired term '{retired_kw}' leaked into skill_md"
+        assert retired_kw not in qs_md, f"retired term '{retired_kw}' leaked into quickstart markdown"
 
     combined = "\n".join(
         [

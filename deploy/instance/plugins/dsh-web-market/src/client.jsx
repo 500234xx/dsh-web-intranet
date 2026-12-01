@@ -15,6 +15,20 @@ import { installSidebarEmployeeGrouping } from './sidebar/GroupedSessions.jsx';
 import { installSessionDeleteActions } from './sidebar/SessionDeleteAction.jsx';
 import { ToolboxPage } from './toolbox/ToolboxPage.jsx';
 
+function resolveSlotSessionId(slotArg, sessions) {
+  if (typeof slotArg === 'string' && slotArg) return slotArg;
+  if (slotArg && typeof slotArg === 'object' && typeof slotArg.sessionId === 'string' && slotArg.sessionId) {
+    return slotArg.sessionId;
+  }
+  const byId =
+    (sessions && sessions.list && typeof sessions.list.getSnapshot === 'function' && sessions.list.getSnapshot().byId) ||
+    {};
+  const mainBlank = Object.values(byId).find(
+    (s) => s && s.blank && ((s.retainedBy && s.retainedBy.mainView) || 0) > 0,
+  );
+  return (mainBlank && mainBlank.id) || '';
+}
+
 function NavPanelIcon() {
   return (
     <span style={{ display: 'inline-flex' }}>
@@ -65,12 +79,12 @@ export function apply(ctx) {
       const ext = String(doc.ext || '').toLowerCase();
       const targetPreset =
         detail.presetId ||
-        (ext === '.docx'
-          ? 'doc-writer'
-          : ext === '.pptx'
-            ? 'ppt-expert'
-            : ext === '.xlsx' || ext === '.xls' || ext === '.csv'
-              ? 'data-analyst'
+        (ext === '.docx' || ext === '.pptx'
+          ? 'doc-publisher'
+          : ext === '.xlsx' || ext === '.xls' || ext === '.csv'
+            ? 'table-reconciler'
+            : ext === '.pdf'
+              ? 'contract-auditor'
               : 'standard');
 
       const resolvedSessionId = await ensureBlankSessionWithPreset(
@@ -133,8 +147,8 @@ export function apply(ctx) {
       {
         name: 'conversation.hero.agentPreset',
         locale: NS,
-        inject: (sessionId) => ({
-          sessionId,
+        inject: (slotArg) => ({
+          sessionId: resolveSlotSessionId(slotArg, ctx.sessions),
           sessions: ctx.sessions,
           remote: ctx.remote,
           uiWorkspace: ctx.uiWorkspace,
@@ -184,7 +198,7 @@ export function apply(ctx) {
         id: 'dsh-composer-citation-strip',
         order: -10,
         locale: NS,
-        inject: (sessionId) => ({ sessionId }),
+        inject: (slotArg) => ({ sessionId: resolveSlotSessionId(slotArg, ctx.sessions) }),
       },
       ComposerCitationStrip,
     ),
@@ -197,7 +211,7 @@ export function apply(ctx) {
         id: 'dsh-equipment-bar',
         order: 20,
         locale: NS,
-        inject: (sessionId) => ({ sessionId }),
+        inject: (slotArg) => ({ sessionId: resolveSlotSessionId(slotArg, ctx.sessions) }),
       },
       EquipmentBar,
     ),

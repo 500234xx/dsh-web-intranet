@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
-  DropdownMenu,
   Field,
   Icon,
   Input,
@@ -11,23 +10,14 @@ import {
   useConfirm,
   useToast,
 } from '@dsh-web/ui';
-import { DocumentPage } from './doc/DocumentPage.jsx';
 import {
+  libraryDownloadUrl,
   libraryFetch,
   normalizeRenamedTitle,
-  openFileInWorkbench,
 } from './libraryStyles.js';
 import { DocTable } from './list/DocTable.jsx';
 import { FolderTreeNav } from './nav/FolderTreeNav.jsx';
 import { SearchResults } from './search/SearchResults.jsx';
-
-const CREATE_DOC_SPECS = {
-  md: { modalTitle: '新建 Markdown 笔记', defaultName: '未命名笔记', ext: '.md' },
-  xlsx: { modalTitle: '新建 Excel 空白表格', defaultName: '未命名数据表', ext: '.xlsx' },
-  docx: { modalTitle: '新建 Word 空白文档', defaultName: '未命名文档', ext: '.docx' },
-  csv: { modalTitle: '新建 CSV 数据表', defaultName: '未命名统计表', ext: '.csv' },
-  txt: { modalTitle: '新建纯文本笔记', defaultName: '未命名文本', ext: '.txt' },
-};
 
 function findFolderNode(node, targetRelPath) {
   if (!node) return null;
@@ -52,20 +42,14 @@ function ancestorPathsOf(relPath) {
   return out;
 }
 
-function LibraryPageInner({ layout, sidebarRight, sessions, uiWorkspace }) {
+function LibraryPageInner({ layout, onOpenNativePreview }) {
   const confirm = useConfirm();
   const toast = useToast();
-
-  const workbenchCtx = useMemo(
-    () => ({ layout, sidebarRight, sessions, uiWorkspace }),
-    [layout, sidebarRight, sessions, uiWorkspace],
-  );
 
   const [treeRoot, setTreeRoot] = useState(null);
   const [allFolders, setAllFolders] = useState([]);
   const [selectedFolder, setSelectedFolder] = useState('');
   const [expandedFolders, setExpandedFolders] = useState(() => new Set());
-  const [openFilePath, setOpenFilePath] = useState('');
 
   const [loading, setLoading] = useState(true);
   const [loadErr, setLoadErr] = useState(null);
@@ -75,13 +59,9 @@ function LibraryPageInner({ layout, sidebarRight, sessions, uiWorkspace }) {
   const [searchQ, setSearchQ] = useState('');
   const [searchHits, setSearchHits] = useState(null);
 
-  const [mkdirModal, setMkdirModal] = useState(null); // { parentPath }
+  const [mkdirModal, setMkdirModal] = useState(null);
   const [mkdirName, setMkdirName] = useState('');
   const [mkdirBusy, setMkdirBusy] = useState(false);
-
-  const [createDocModal, setCreateDocModal] = useState(null); // { kind }
-  const [createDocTitle, setCreateDocTitle] = useState('');
-  const [createDocBusy, setCreateDocBusy] = useState(false);
 
   const [renameTarget, setRenameTarget] = useState(null);
   const [renameTitle, setRenameTitle] = useState('');
@@ -138,7 +118,6 @@ function LibraryPageInner({ layout, sidebarRight, sessions, uiWorkspace }) {
     });
   }, []);
 
-  // 若选中的文件夹已被删除或移动，自动回退至根目录
   useEffect(() => {
     if (!treeRoot || !selectedFolder) return;
     if (!findFolderNode(treeRoot, selectedFolder)) {
@@ -177,7 +156,6 @@ function LibraryPageInner({ layout, sidebarRight, sessions, uiWorkspace }) {
 
   const handleSelectFolder = useCallback(
     (folderRel) => {
-      setOpenFilePath('');
       setSearchQ('');
       setSearchHits(null);
       setSelectedFolder(folderRel);
@@ -233,25 +211,76 @@ function LibraryPageInner({ layout, sidebarRight, sessions, uiWorkspace }) {
     setSearchHits(null);
   };
 
+  const handleOpenNativeSidebar = useCallback(
+    async (fileOrRel) => {
+      const rel =
+        typeof fileOrRel === 'string'
+          ? fileOrRel
+          : (fileOrRel && (fileOrRel.relPath || fileOrRel.rel_path || fileOrRel.id)) || '';
+      if (!rel) return;
+      const opener =
+        onOpenNativePreview ||
+        (typeof window !== 'undefined' && window.__dshOpenNativeFilePreview) ||
+        null;
+      if (typeof opener === 'function') {
+        const opened = await opener(rel);
+        if (opened) return;
+      }
+      window.open(libraryDownloadUrl(rel), '_blank', 'noopener');
+    },
+    [onOpenNativePreview],
+  );
+
   const handleOpenRow = (row) => {
     if (!row) return;
     if (row.is_folder) {
       handleSelectFolder(row.relPath);
       return;
     }
-    setOpenFilePath(row.relPath);
+    void handleOpenNativeSidebar(row.relPath);
   };
 
-  const handleOpenWorkbench = useCallback(
-    async (fileRow) => {
-      const rel = fileRow && (fileRow.relPath || fileRow.rel_path || fileRow.id);
-      if (!rel) return;
-      const ok = await openFileInWorkbench(workbenchCtx, rel);
-      if (!ok && toast) {
-        toast('已切换回工作台对话视图，可在右侧文件栏打开查看');
+  const handleCiteScope = useCallback(
+    (folderRel = '') => {
+      const cleanFolder = String(folderRel || '').trim();
+      if (layout && typeof layout.closePanel === 'function') {
+        layout.closePanel();
+      } else if (layout && typeof layout.selectPanel === 'function') {
+        layout.selectPanel(null);
+      }
+      if (typeof window !== 'undefined' && typeof window.__dshInsertLibraryCitation === 'function') {
+        if (!cleanFolder) {
+          window.__dshInsertLibraryCitation({
+            id: '__library_all__',
+            scope: 'all',
+            title: '全量个人资料库',
+          });
+        } else {
+          window.__dshInsertLibraryCitation({
+            id: `__folder__:${cleanFolder}`,
+            scope: 'folder',
+            relPath: cleanFolder,
+            title: `文件夹：${cleanFolder}`,
+          });
+        }
+      }
+      if (toast) {
+        toast(
+          cleanFolder
+            ? `已关联「${cleanFolder}」目录范围，可直接输入问题`
+            : '已关联「全量个人资料库」，可直接针对全部资料提问',
+        );
       }
     },
-    [workbenchCtx, toast],
+    [layout, toast],
+  );
+
+  const handleCiteFolderRow = useCallback(
+    (folderRow) => {
+      if (!folderRow || !folderRow.relPath) return;
+      handleCiteScope(folderRow.relPath);
+    },
+    [handleCiteScope],
   );
 
   const handleCiteFile = useCallback(
@@ -284,12 +313,12 @@ function LibraryPageInner({ layout, sidebarRight, sessions, uiWorkspace }) {
       const displayName = fileRow.title || (rel && rel.split('/').pop()) || '参考文档';
       const ext = String(fileRow.ext || '').toLowerCase();
       const presetId =
-        ext === '.docx'
-          ? 'doc-writer'
-          : ext === '.pptx'
-            ? 'ppt-expert'
-            : ext === '.xlsx' || ext === '.xls' || ext === '.csv'
-              ? 'data-analyst'
+        ext === '.docx' || ext === '.pptx'
+          ? 'doc-publisher'
+          : ext === '.xlsx' || ext === '.xls' || ext === '.csv'
+            ? 'table-reconciler'
+            : ext === '.pdf'
+              ? 'contract-auditor'
               : 'standard';
       if (layout && typeof layout.closePanel === 'function') {
         layout.closePanel();
@@ -333,50 +362,12 @@ function LibraryPageInner({ layout, sidebarRight, sessions, uiWorkspace }) {
       if (res && res.relPath) {
         ensureExpandedTo(res.relPath);
         setSelectedFolder(res.relPath);
-        setOpenFilePath('');
       }
       if (toast) toast(`已新建文件夹「${res.name}」`);
     } catch (err) {
       if (toast) toast(err.message || '新建文件夹失败', 'danger');
     } finally {
       setMkdirBusy(false);
-    }
-  };
-
-  const openCreateDocModal = (kind = 'md') => {
-    const spec = CREATE_DOC_SPECS[kind] || CREATE_DOC_SPECS.md;
-    setCreateDocTitle(spec.defaultName);
-    setCreateDocModal({ kind });
-  };
-
-  const handleConfirmCreateDoc = async (e) => {
-    if (e) e.preventDefault();
-    if (!createDocModal || !createDocTitle.trim()) return;
-    const spec = CREATE_DOC_SPECS[createDocModal.kind] || CREATE_DOC_SPECS.md;
-    setCreateDocBusy(true);
-    try {
-      const res = await libraryFetch('create-doc', {
-        method: 'POST',
-        body: {
-          parentPath: selectedFolder,
-          title: createDocTitle.trim(),
-          ext: spec.ext,
-        },
-      });
-      setCreateDocModal(null);
-      await loadTree(true);
-      if (res && res.file && res.file.relPath) {
-        if (res.file.parentPath) {
-          ensureExpandedTo(res.file.parentPath);
-          setSelectedFolder(res.file.parentPath);
-        }
-        setOpenFilePath(res.file.relPath);
-        if (toast) toast(`已新建「${res.file.title}」（位于 ${res.file.parentPath}）`);
-      }
-    } catch (err) {
-      if (toast) toast(err.message || '新建文档失败', 'danger');
-    } finally {
-      setCreateDocBusy(false);
     }
   };
 
@@ -416,9 +407,6 @@ function LibraryPageInner({ layout, sidebarRight, sessions, uiWorkspace }) {
               ? `已上传至「${lastFile.parentPath}」：${lastFile.title}`
               : `已上传 ${arr.length} 个文件至「${lastFile.parentPath}」`,
           );
-        }
-        if (arr.length === 1) {
-          setOpenFilePath(lastFile.relPath);
         }
       }
     },
@@ -479,9 +467,6 @@ function LibraryPageInner({ layout, sidebarRight, sessions, uiWorkspace }) {
       });
       setRenameTarget(null);
       await loadTree(true);
-      if (openFilePath === renameTarget.relPath && res.relPath) {
-        setOpenFilePath(res.relPath);
-      }
       if (selectedFolder === renameTarget.relPath && res.relPath) {
         setSelectedFolder(res.relPath);
         ensureExpandedTo(res.relPath);
@@ -522,15 +507,12 @@ function LibraryPageInner({ layout, sidebarRight, sessions, uiWorkspace }) {
     if (!moveTarget) return;
     setMoveBusy(true);
     try {
-      const res = await libraryFetch('move', {
+      await libraryFetch('move', {
         method: 'POST',
         body: { fromPath: moveTarget.relPath, toDir: moveDestDir },
       });
       setMoveTarget(null);
       await loadTree(true);
-      if (openFilePath === moveTarget.relPath && res.relPath) {
-        setOpenFilePath(res.relPath);
-      }
       if (moveDestDir) ensureExpandedTo(moveDestDir);
       if (toast) {
         toast(`已移动至「${moveDestDir || '根目录'}」`);
@@ -562,9 +544,6 @@ function LibraryPageInner({ layout, sidebarRight, sessions, uiWorkspace }) {
         method: 'POST',
         body: { path: item.relPath },
       });
-      if (openFilePath === item.relPath || openFilePath.startsWith(`${item.relPath}/`)) {
-        setOpenFilePath('');
-      }
       await loadTree(true);
       if (toast) toast(`已删除「${item.title}」`);
     } catch (err) {
@@ -602,9 +581,6 @@ function LibraryPageInner({ layout, sidebarRight, sessions, uiWorkspace }) {
   };
 
   const effectiveUploadFolderLabel = selectedFolder || '个人上传与笔记';
-  const createSpec = createDocModal
-    ? CREATE_DOC_SPECS[createDocModal.kind] || CREATE_DOC_SPECS.md
-    : null;
 
   return (
     <div className="q-lib-shell" data-testid="dsh-library-page">
@@ -639,192 +615,131 @@ function LibraryPageInner({ layout, sidebarRight, sessions, uiWorkspace }) {
           </div>
         ) : null}
 
-        {openFilePath ? (
-          <DocumentPage
-            relPath={openFilePath}
-            onBack={() => setOpenFilePath('')}
-            onOpenWorkbench={handleOpenWorkbench}
-            onCiteFile={handleCiteFile}
-            onDraftWithFile={handleDraftWithFile}
-            onMoveItem={openMoveModal}
-            onRenameItem={openRenameModal}
-            onDeleteItem={handleDeleteItem}
-            onSaved={() => void loadTree(true)}
-          />
-        ) : (
-          <>
-            <header className="q-lib-topbar">
-              <nav className="q-lib-crumbs" aria-label="当前目录路径" data-testid="library-breadcrumbs">
-                <button
-                  type="button"
-                  className={`q-lib-crumb-btn${selectedFolder === '' ? ' is-current' : ''}`}
-                  onClick={() => handleSelectFolder('')}
-                >
-                  全部资料
-                </button>
-                {breadcrumbs.map((crumb, idx) => {
-                  const isLast = idx === breadcrumbs.length - 1;
-                  return (
-                    <React.Fragment key={crumb.relPath}>
-                      <span className="q-sep">/</span>
-                      <button
-                        type="button"
-                        className={`q-lib-crumb-btn${isLast ? ' is-current' : ''}`}
-                        onClick={() => handleSelectFolder(crumb.relPath)}
-                      >
-                        {crumb.name}
-                      </button>
-                    </React.Fragment>
-                  );
-                })}
-              </nav>
+        <header className="q-lib-topbar">
+          <nav className="q-lib-crumbs" aria-label="当前目录路径" data-testid="library-breadcrumbs">
+            <button
+              type="button"
+              className={`q-lib-crumb-btn${selectedFolder === '' ? ' is-current' : ''}`}
+              onClick={() => handleSelectFolder('')}
+            >
+              全部资料
+            </button>
+            {breadcrumbs.map((crumb, idx) => {
+              const isLast = idx === breadcrumbs.length - 1;
+              return (
+                <React.Fragment key={crumb.relPath}>
+                  <span className="q-sep">/</span>
+                  <button
+                    type="button"
+                    className={`q-lib-crumb-btn${isLast ? ' is-current' : ''}`}
+                    onClick={() => handleSelectFolder(crumb.relPath)}
+                  >
+                    {crumb.name}
+                  </button>
+                </React.Fragment>
+              );
+            })}
+          </nav>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <form onSubmit={handleRunSearch} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                  <SearchInput
-                    value={searchQ}
-                    onChange={handleSearchChange}
-                    placeholder="搜索文件名或全文内容…"
-                    style={{ width: 220 }}
-                    data-testid="library-search-input"
-                  />
-                </form>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <form onSubmit={handleRunSearch} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <SearchInput
+                value={searchQ}
+                onChange={handleSearchChange}
+                placeholder="搜索文件名或全文内容…"
+                style={{ width: 220 }}
+                data-testid="library-search-input"
+              />
+            </form>
 
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  icon="plus"
-                  data-testid="lib-mkdir-btn"
-                  onClick={() => openMkdirModal(selectedFolder)}
-                >
-                  新建文件夹
-                </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              icon="message"
+              data-testid="lib-ask-scope-btn"
+              onClick={() => handleCiteScope(selectedFolder)}
+            >
+              {selectedFolder ? '基于本目录提问' : '基于全库提问'}
+            </Button>
 
-                <DropdownMenu
-                  label="新建文档类型"
-                  testId="lib-create-doc-menu"
-                  trigger={
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      icon="fileText"
-                      data-testid="lib-create-doc-btn"
-                    >
-                      新建文档
-                    </Button>
-                  }
-                  items={[
-                    {
-                      key: 'md',
-                      icon: 'fileText',
-                      label: 'Markdown 笔记 (.md)',
-                      onClick: () => openCreateDocModal('md'),
-                    },
-                    {
-                      key: 'xlsx',
-                      icon: 'table',
-                      label: 'Excel 表格 (.xlsx)',
-                      onClick: () => openCreateDocModal('xlsx'),
-                    },
-                    {
-                      key: 'docx',
-                      icon: 'file',
-                      label: 'Word 文档 (.docx)',
-                      onClick: () => openCreateDocModal('docx'),
-                    },
-                    {
-                      key: 'csv',
-                      icon: 'table',
-                      label: 'CSV 数据表 (.csv)',
-                      onClick: () => openCreateDocModal('csv'),
-                    },
-                    {
-                      key: 'txt',
-                      icon: 'fileText',
-                      label: '纯文本 (.txt)',
-                      onClick: () => openCreateDocModal('txt'),
-                    },
-                  ]}
-                />
+            <Button
+              size="sm"
+              variant="secondary"
+              icon="plus"
+              data-testid="lib-mkdir-btn"
+              onClick={() => openMkdirModal(selectedFolder)}
+            >
+              新建文件夹
+            </Button>
 
-                <Button
-                  size="sm"
-                  variant="primary"
-                  icon="upload"
-                  data-testid="lib-upload-btn"
-                  onClick={() => uploadInputRef.current && uploadInputRef.current.click()}
-                >
-                  上传文件
-                </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              icon="upload"
+              data-testid="lib-upload-btn"
+              onClick={() => uploadInputRef.current && uploadInputRef.current.click()}
+            >
+              上传文件
+            </Button>
 
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  icon="refresh"
-                  busy={tidying}
-                  data-testid="lib-tidy-btn"
-                  title="自动清理根目录临时锁文件，并将散落裸文件归整至对应数字员工或待整理文件夹"
-                  onClick={handleTidyNow}
-                >
-                  一键整理
-                </Button>
-              </div>
-            </header>
+            <Button
+              size="sm"
+              variant="ghost"
+              icon="refresh"
+              busy={tidying}
+              data-testid="lib-tidy-btn"
+              title="自动清理根目录临时锁文件，并将散落裸文件归整至对应数字员工或待整理文件夹"
+              onClick={handleTidyNow}
+            >
+              一键整理
+            </Button>
+          </div>
+        </header>
 
-            <div className="q-lib-content">
-              {searchHits !== null ? (
-                <SearchResults
-                  query={searchQ}
-                  hits={searchHits}
-                  onOpenRelPath={(rel) => setOpenFilePath(rel)}
-                  onOpenWorkbench={handleOpenWorkbench}
-                  onCiteHit={handleCiteFile}
-                  onClear={handleClearSearch}
-                />
-              ) : (
-                <DocTable
-                  items={currentItems}
-                  loading={loading}
-                  error={loadErr}
-                  onRetry={() => void loadTree(false)}
-                  onOpenRow={handleOpenRow}
-                  onOpenWorkbench={handleOpenWorkbench}
-                  onCiteFile={handleCiteFile}
-                  onDraftWithFile={handleDraftWithFile}
-                  onNewSubfolder={(parentRel) => openMkdirModal(parentRel)}
-                  onMoveItem={openMoveModal}
-                  onRenameItem={openRenameModal}
-                  onDeleteItem={handleDeleteItem}
-                  emptyAction={
-                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
-                      <Button
-                        variant="primary"
-                        icon="upload"
-                        onClick={() => uploadInputRef.current && uploadInputRef.current.click()}
-                      >
-                        上传本地文件
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        icon="plus"
-                        onClick={() => openCreateDocModal('md')}
-                      >
-                        新建 Markdown 笔记
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        icon="folder"
-                        onClick={() => openMkdirModal(selectedFolder)}
-                      >
-                        新建子文件夹
-                      </Button>
-                    </div>
-                  }
-                />
-              )}
-            </div>
-          </>
-        )}
+        <div className="q-lib-content">
+          {searchHits !== null ? (
+            <SearchResults
+              query={searchQ}
+              hits={searchHits}
+              onOpenRelPath={(rel) => void handleOpenNativeSidebar(rel)}
+              onCiteHit={handleCiteFile}
+              onClear={handleClearSearch}
+            />
+          ) : (
+            <DocTable
+              items={currentItems}
+              loading={loading}
+              error={loadErr}
+              onRetry={() => void loadTree(false)}
+              onOpenRow={handleOpenRow}
+              onCiteFolder={handleCiteFolderRow}
+              onCiteFile={handleCiteFile}
+              onDraftWithFile={handleDraftWithFile}
+              onNewSubfolder={(parentRel) => openMkdirModal(parentRel)}
+              onMoveItem={openMoveModal}
+              onRenameItem={openRenameModal}
+              onDeleteItem={handleDeleteItem}
+              emptyAction={
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+                  <Button
+                    variant="primary"
+                    icon="upload"
+                    onClick={() => uploadInputRef.current && uploadInputRef.current.click()}
+                  >
+                    上传本地文件
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    icon="folder"
+                    onClick={() => openMkdirModal(selectedFolder)}
+                  >
+                    新建子文件夹
+                  </Button>
+                </div>
+              }
+            />
+          )}
+        </div>
       </section>
 
       <Modal
@@ -861,45 +776,6 @@ function LibraryPageInner({ layout, sidebarRight, sessions, uiWorkspace }) {
               onChange={(e) => setMkdirName(e.target.value)}
               placeholder="例如：年度重点专项汇报"
               data-testid="library-mkdir-input"
-            />
-          </Field>
-        </form>
-      </Modal>
-
-      <Modal
-        open={Boolean(createDocModal)}
-        size="s"
-        title={createSpec ? createSpec.modalTitle : '新建文档'}
-        onClose={() => setCreateDocModal(null)}
-        testId="library-create-doc-modal"
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setCreateDocModal(null)}>
-              取消
-            </Button>
-            <Button
-              variant="primary"
-              busy={createDocBusy}
-              onClick={handleConfirmCreateDoc}
-              data-testid="library-create-doc-confirm"
-            >
-              创建并打开
-            </Button>
-          </>
-        }
-      >
-        <form onSubmit={handleConfirmCreateDoc}>
-          <Field
-            label="文档名称"
-            required
-            hint={`将保存至「${effectiveUploadFolderLabel}」文件夹`}
-          >
-            <Input
-              autoFocus
-              value={createDocTitle}
-              onChange={(e) => setCreateDocTitle(e.target.value)}
-              placeholder="请输入文档名称"
-              data-testid="library-create-doc-input"
             />
           </Field>
         </form>

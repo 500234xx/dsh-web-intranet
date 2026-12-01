@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Segmented, detectHostTheme } from '@dsh-web/ui';
+import { Segmented, detectHostTheme, instanceApiUrl } from '@dsh-web/ui';
 
 const ALLOWED_GENERAL_ITEMS = [
   'appearance',
+  'genui-cards',
   'font-size',
   'language',
   'transcript-view',
@@ -14,6 +15,20 @@ const APPEARANCE_ITEMS = [
   { value: 'light', label: '浅色', testId: 'theme-opt-light' },
   { value: 'dark', label: '深色', testId: 'theme-opt-dark' },
 ];
+
+const GENUI_MODE_ITEMS = [
+  { value: 'plus', label: '全量', testId: 'genui-opt-plus' },
+  { value: 'standard', label: '标准', testId: 'genui-opt-standard' },
+  { value: 'mini', label: '精简', testId: 'genui-opt-mini' },
+  { value: 'off', label: '关闭', testId: 'genui-opt-off' },
+];
+
+const GENUI_MODE_HINTS = {
+  plus: '支持完整交互图表、数据看板、对比卡与测算组件（默认）',
+  standard: '按需生成常见统计图表与结构化摘要卡片',
+  mini: '仅在必要时生成轻量数据概览卡，保持回答简洁',
+  off: '仅输出纯文本与标准 Markdown 排版，不生成交互卡片',
+};
 
 export function readRawThemePreference(themeSvc, snapOverride) {
   const snap = snapOverride !== undefined ? snapOverride : themeSvc?.getTheme?.();
@@ -84,6 +99,94 @@ function AppearancePreferenceRow({ themeService, subscribeTheme }) {
   );
 }
 
+function GenuiCardsPreferenceRow() {
+  const [available, setAvailable] = useState(false);
+  const [mode, setMode] = useState('plus');
+  const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    let alive = true;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    fetch(instanceApiUrl('api/dsh-genui/prompt'), {
+      credentials: 'same-origin',
+      signal: controller?.signal,
+    })
+      .then((resp) => {
+        if (!resp.ok) return null;
+        return resp.json();
+      })
+      .then((data) => {
+        if (!alive || !data || typeof data !== 'object') return;
+        const m = typeof data.mode === 'string' && GENUI_MODE_HINTS[data.mode] ? data.mode : 'plus';
+        setMode(m);
+        setAvailable(true);
+      })
+      .catch(() => {
+        // 插件未启用或暂未就绪时不展示该行
+      });
+    return () => {
+      alive = false;
+      controller?.abort();
+    };
+  }, []);
+
+  if (!available) return null;
+
+  const handleChange = async (nextVal) => {
+    const target = GENUI_MODE_HINTS[nextVal] ? nextVal : 'plus';
+    const prev = mode;
+    setMode(target);
+    setSaving(true);
+    setErrorMsg('');
+    try {
+      const resp = await fetch(instanceApiUrl('api/dsh-genui/prompt'), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ mode: target, showPromptToggle: false }),
+      });
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+      const saved = await resp.json().catch(() => null);
+      const finalMode = saved && GENUI_MODE_HINTS[saved.mode] ? saved.mode : target;
+      setMode(finalMode);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('dsh-genui-prompt-state', {
+            detail: { mode: finalMode, showPromptToggle: false },
+          }),
+        );
+      }
+    } catch {
+      setMode(prev);
+      setErrorMsg('保存失败，请稍后重试');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="dsh-st-appearance-row dsh-st-pref-row" data-testid="settings-genui-row">
+      <div className="dsh-st-pref-meta">
+        <span className="dsh-st-appearance-label">对话可视化卡片</span>
+        <span className="dsh-st-pref-hint" data-testid="settings-genui-hint">
+          {errorMsg || GENUI_MODE_HINTS[mode]}
+        </span>
+      </div>
+      <div style={{ opacity: saving ? 0.65 : 1, flexShrink: 0 }}>
+        <Segmented
+          items={GENUI_MODE_ITEMS}
+          value={mode}
+          onChange={handleChange}
+          testId="settings-genui-segmented"
+        />
+      </div>
+    </div>
+  );
+}
+
 export function GeneralSection({ renderSlot, themeService, subscribeTheme }) {
   return (
     <div className="dsh-st-general" data-testid="dsh-general-settings">
@@ -91,6 +194,8 @@ export function GeneralSection({ renderSlot, themeService, subscribeTheme }) {
         <div key={id} className="dsh-st-item-group" data-general-item={id}>
           {id === 'appearance' ? (
             <AppearancePreferenceRow themeService={themeService} subscribeTheme={subscribeTheme} />
+          ) : id === 'genui-cards' ? (
+            <GenuiCardsPreferenceRow />
           ) : (
             renderSlot('settings.general.item', {}, { only: id })
           )}

@@ -7,7 +7,7 @@ RUN apt-get update \
        libpq5 unixodbc libmariadb3 \
     && rm -rf /var/lib/apt/lists/*
 
-# jupyter-server-proxy 的 standaloneproxy + 通用办公/数据分析/PDF/图表/常用数据库 Python 运行库
+# jupyter-server-proxy 的 standaloneproxy + 通用办公/数据分析/PDF/图表/常用数据库 Python 运行库 + 官方本地 MCP 服务
 RUN pip3 install --no-cache-dir --break-system-packages \
     "jupyter-server-proxy==4.6.1" \
     "jupyterhub==5.4.3" \
@@ -17,8 +17,11 @@ RUN pip3 install --no-cache-dir --break-system-packages \
     "XlsxWriter>=3.2.0" \
     "pandas>=2.2.0" \
     "matplotlib>=3.9.0" \
-    "pypdf>=4.2.0" \
+    "pypdf>=5.0.0,<7.0.0" \
     "pdfplumber>=0.11.0" \
+    "PyMuPDF>=1.24.0,<2.0.0" \
+    "latex2mathml>=3.77.0,<4.0.0" \
+    "mathml2omml>=0.0.2,<1.0.0" \
     "pillow>=10.3.0" \
     "reportlab>=4.2.0" \
     "tabulate>=0.9.0" \
@@ -27,14 +30,19 @@ RUN pip3 install --no-cache-dir --break-system-packages \
     "beautifulsoup4>=4.12.0" \
     "lxml>=5.2.0" \
     "pymysql>=1.1.1" \
-    "psycopg2-binary>=2.9.9"
+    "psycopg2-binary>=2.9.9" \
+    "mcp-server-time==2026.8.18" \
+    "mcp-server-fetch==2026.8.18" \
+    "mcp-server-sqlite==2025.4.25"
 
 # DSH 官方版本，锁定 0.2.2-rc.2，不修改
 RUN npm install -g @deepseek-ai/dsh@0.2.2-rc.2
 
-# dsh plugin 安装走 pnpm（profile 是 pnpm workspace）。全局装 pnpm：
-RUN npm install -g pnpm@9.15.9 http-proxy@1.18.1 @playwright/mcp@0.0.86 \
-    && npx --yes playwright install --with-deps chromium
+# dsh plugin 安装走 pnpm（profile 是 pnpm workspace）。全局装 pnpm 与官方 PDF MCP 服务：
+RUN npm install -g pnpm@9.15.9 http-proxy@1.18.1 @playwright/mcp@0.0.86 @modelcontextprotocol/server-pdf@2.0.4 \
+    && npx --yes playwright install --with-deps chromium \
+    && ln -sfn "$(ls /root/.cache/ms-playwright/chromium-*/chrome-linux*/chrome | head -1)" /usr/bin/chromium \
+    && chmod o+x /root /root/.cache /root/.cache/ms-playwright
 
 # 先仅拷入插件清单、ui-kit 与离线打包脚本（与运行期脚本分层，确保改 start.sh / fulfill-plugins.sh 命中缓存秒级构建）
 COPY --from=deploy_root plugins-manifest.json /opt/dsh-web/plugins-manifest.json
@@ -61,6 +69,7 @@ for n in sorted(names):
         print(f"[market-bundles] 删官方目录包 {n}")
 PY
 
+COPY vendor-plugins /opt/dsh-web/vendor-plugins/
 COPY community-bundles.py /opt/dsh-web/
 RUN python3 /opt/dsh-web/community-bundles.py
 
@@ -69,13 +78,14 @@ COPY dsh-official-bundles-shim/ \
     /usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-plugin-manager/node_modules/@deepseek-ai/dsh-official-bundles/
 
 # 运行期宿主脚本、内置帮助静态配图、参考模板与平台骨架插件
-COPY start.sh preinstall-plugins.sh fulfill-plugins.sh admin-patch.mjs host-token.mjs browser-start.sh browser-stop.sh browser-gate.mjs front-proxy.cjs playwright-mcp.json market-publish.py dsh-web-activity.mjs dsh-web-recover.mjs dsh-web-branding.mjs dsh-web-workspace.mjs dsh-web-mcp.mjs audit-watch.mjs /opt/dsh-web/
+COPY start.sh run-standaloneproxy.py preinstall-plugins.sh fulfill-plugins.sh admin-patch.mjs host-token.mjs browser-start.sh browser-stop.sh browser-gate.mjs front-proxy.cjs playwright-mcp.json market-publish.py dsh-web-activity.mjs dsh-web-recover.mjs dsh-web-branding.mjs dsh-web-workspace.mjs dsh-web-mcp.mjs audit-watch.mjs /opt/dsh-web/
+COPY --from=deploy_root platform/assets/brand-logo.png /opt/dsh-web/brand-logo.png
 COPY --from=deploy_root platform/assets/help/ /opt/dsh-web/help-assets/
 RUN mkdir -p /services/platform/api/help && ln -sfn /opt/dsh-web/help-assets /services/platform/api/help/assets
 COPY templates /opt/dsh-web/templates/
 COPY plugins /opt/dsh-plugins/
 
-RUN chmod +x /opt/dsh-web/start.sh /opt/dsh-web/browser-start.sh /opt/dsh-web/browser-stop.sh
+RUN chmod +x /opt/dsh-web/start.sh /opt/dsh-web/run-standaloneproxy.py /opt/dsh-web/browser-start.sh /opt/dsh-web/browser-stop.sh
 
 RUN useradd -m -s /bin/bash dsh && mkdir -p /home/dsh && chown dsh:dsh /home/dsh
 WORKDIR /home/dsh

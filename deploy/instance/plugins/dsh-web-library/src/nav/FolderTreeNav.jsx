@@ -145,7 +145,7 @@ export function FolderTreeNav({
       </div>
 
       <div className="q-lib-nav-foot">
-        对话生成的正式成果自动归入对应数字员工文件夹；本地上传与新建笔记默认归入「个人上传与笔记」。
+        对话生成的正式成果自动归入对应数字员工文件夹；本地上传默认归入「个人上传与笔记」。
       </div>
     </aside>
   );

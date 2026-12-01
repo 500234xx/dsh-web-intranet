@@ -46,9 +46,11 @@ var src_exports = {};
 __export(src_exports, {
   AttentionStrip: () => AttentionStrip,
   Avatar: () => Avatar,
+  BRAND_LOGO_DATA_URI: () => BRAND_LOGO_DATA_URI,
   Button: () => Button,
   Combobox: () => Combobox,
   CountBadge: () => CountBadge,
+  DEFAULT_PRODUCT_NAME: () => DEFAULT_PRODUCT_NAME,
   DataTable: () => DataTable,
   Drawer: () => Drawer,
   DropdownMenu: () => DropdownMenu,
@@ -82,7 +84,9 @@ __export(src_exports, {
   formatBytes: () => formatBytes,
   getChartTokens: () => getChartTokens,
   greetingNow: () => greetingNow,
+  instanceApiUrl: () => instanceApiUrl,
   platformFetch: () => platformFetch,
+  submitComposerInput: () => submitComposerInput,
   useConfirm: () => useConfirm,
   useDelayedLoading: () => useDelayedLoading,
   useDirtyGuard: () => useDirtyGuard,
@@ -173,6 +177,10 @@ function Icon({ name, size = 16, filled = false, className = "", title, style })
     ...paths.map((d, i) => import_react.default.createElement("path", { key: i, d }))
   );
 }
+
+// deploy/instance/ui-kit/src/brand.js
+var DEFAULT_PRODUCT_NAME = "渝电光明";
+var BRAND_LOGO_DATA_URI = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA5NiA5NiIgZmlsbD0ibm9uZSI+CiAgPGRlZnM+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImNxLWJnIiB4MT0iMTAiIHkxPSI2IiB4Mj0iODYiIHkyPSI5MCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjMEI5NDdDIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iNTIlIiBzdG9wLWNvbG9yPSIjMDA2QjVCIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzAwNDkzRSIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0iY3EtcmltIiB4MT0iMTQiIHkxPSI2IiB4Mj0iODIiIHkyPSI5MCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjOUFGOEUxIiBzdG9wLW9wYWNpdHk9IjAuMzgiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSI1NSUiIHN0b3AtY29sb3I9IiNGRkZGRkYiIHN0b3Atb3BhY2l0eT0iMC4wNiIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiMwMDJFMjciIHN0b3Atb3BhY2l0eT0iMC4yOCIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0iY3EtdGFpbCIgeDE9IjY2IiB5MT0iNTIiIHgyPSI4MCIgeTI9IjY2IiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiNGRkZGRkYiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjOUVGN0UyIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogIDwvZGVmcz4KICA8cmVjdCB4PSI0IiB5PSI0IiB3aWR0aD0iODgiIGhlaWdodD0iODgiIHJ4PSIyMiIgZmlsbD0idXJsKCNjcS1iZykiLz4KICA8cmVjdCB4PSI0Ljc1IiB5PSI0Ljc1IiB3aWR0aD0iODYuNSIgaGVpZ2h0PSI4Ni41IiByeD0iMjEuMjUiIHN0cm9rZT0idXJsKCNjcS1yaW0pIiBzdHJva2Utd2lkdGg9IjEuNSIvPgogIDxwYXRoIGQ9Ik0zOC45IDM3LjJBMTQuNSAxNC41IDAgMSAwIDM4LjkgNTguOCIgc3Ryb2tlPSIjRkZGRkZGIiBzdHJva2Utd2lkdGg9IjcuNiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+CiAgPGNpcmNsZSBjeD0iNjMuNiIgY3k9IjQ4IiByPSIxNC41IiBzdHJva2U9IiNGRkZGRkYiIHN0cm9rZS13aWR0aD0iNy42Ii8+CiAgPHBhdGggZD0iTTY4LjYgNTMuNkw3OS4yIDY0LjIiIHN0cm9rZT0idXJsKCNjcS10YWlsKSIgc3Ryb2tlLXdpZHRoPSI3LjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgo8L3N2Zz4=";
 
 // deploy/instance/ui-kit/src/utils.js
 var import_react2 = require("react");
@@ -547,6 +555,13 @@ function useResizeObserver(ref, onResize) {
     return () => ro.disconnect();
   }, [ref]);
 }
+function instanceApiUrl(apiPath) {
+  const clean = String(apiPath || "").replace(/^\/+/, "");
+  if (typeof window === "undefined") return `/${clean}`;
+  const m = String(window.location.pathname || "").match(/^(\/user\/[^/]+)/);
+  const prefix = m ? m[1] : "";
+  return `${prefix}/${clean}`;
+}
 function fillComposerInput(promptText, { onlyIfEmpty = false } = {}) {
   if (typeof document === "undefined" || !promptText) return false;
   const ce = document.querySelector('[data-composer-seat] [contenteditable="true"]') || document.querySelector('[data-composer-input="true"]') || document.querySelector('[contenteditable="true"][role="textbox"]') || document.querySelector('[contenteditable="true"]');
@@ -582,6 +597,81 @@ function fillComposerInput(promptText, { onlyIfEmpty = false } = {}) {
   else ta.value = promptText;
   ta.dispatchEvent(new Event("input", { bubbles: true }));
   ta.focus();
+  return true;
+}
+function submitComposerInput(promptText, { onlyIfEmpty = true } = {}) {
+  const filled = fillComposerInput(promptText, { onlyIfEmpty });
+  if (!filled || typeof document === "undefined") return false;
+  const isStopOrCancelBtn = (btn) => {
+    const lbl = String(
+      btn && (btn.getAttribute("aria-label") || btn.getAttribute("title") || btn.textContent) || ""
+    ).toLowerCase();
+    return lbl.includes("stop") || lbl.includes("停止") || lbl.includes("cancel") || lbl.includes("取消");
+  };
+  let attempts = 0;
+  const maxAttempts = 60;
+  const tryClickSend = () => {
+    attempts += 1;
+    try {
+      const anyStop = Array.from(document.querySelectorAll("button")).some(
+        (b) => !b.disabled && isStopOrCancelBtn(b)
+      );
+      if (anyStop && attempts < maxAttempts) {
+        setTimeout(tryClickSend, 250);
+        return;
+      }
+      fillComposerInput(promptText, { onlyIfEmpty: true });
+      const explicitSend = document.querySelector(
+        'button[aria-label="Send message"]:not([disabled]), button[aria-label*="发送"]:not([disabled])'
+      );
+      if (explicitSend) {
+        explicitSend.click();
+        return;
+      }
+      const equipBar = document.querySelector('[data-testid="composer-equipment-bar"]');
+      let card = document.querySelector("[data-composer-card]") || document.querySelector("[data-composer-seat]");
+      if (!card && equipBar) {
+        let p = equipBar.parentElement;
+        for (let i = 0; i < 4 && p; i += 1) {
+          if (p.querySelector('[contenteditable="true"][role="textbox"]')) {
+            card = p;
+            break;
+          }
+          p = p.parentElement;
+        }
+      }
+      if (card) {
+        const buttons = Array.from(card.querySelectorAll("button:not([disabled])")).filter(
+          (btn) => !btn.closest('[data-testid="composer-equipment-bar"]') && !btn.closest('[data-testid="composer-citation-strip"]') && btn.getAttribute("aria-label") !== "Add files or run commands" && !isStopOrCancelBtn(btn) && !btn.hasAttribute("aria-haspopup") && btn.getAttribute("aria-expanded") === null
+        );
+        const sendBtn = buttons[buttons.length - 1];
+        if (sendBtn) {
+          sendBtn.click();
+          return;
+        }
+      }
+      if (attempts < maxAttempts) {
+        setTimeout(tryClickSend, 250);
+        return;
+      }
+      const ce = document.querySelector('[contenteditable="true"][role="textbox"]') || document.querySelector('[data-composer-input="true"]') || document.querySelector('[contenteditable="true"]');
+      if (ce) {
+        ce.focus();
+        ce.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Enter",
+            code: "Enter",
+            keyCode: 13,
+            which: 13,
+            bubbles: true,
+            cancelable: true
+          })
+        );
+      }
+    } catch {
+    }
+  };
+  setTimeout(tryClickSend, 120);
   return true;
 }
 
@@ -1632,7 +1722,7 @@ var DEFAULT_PRESETS = [
     starterPrompts: [
       "起草一份关于做好冬季办公场所用电安全检查的日常通知",
       "把下面这段会议讨论记录提炼成待办行动项清单和责任分工表",
-      "用百度搜索近期数字化办公领域的最新政策动态并汇总要点"
+      "查询近期数字化办公领域的最新政策动态并整理成要点简报"
     ],
     skills: ["skill-platform-help"],
     mcps: ["platform"],
@@ -1641,167 +1731,104 @@ var DEFAULT_PRESETS = [
     order: 1
   },
   {
-    presetId: "doc-writer",
-    title: "公文拟稿专员",
-    avatar: "文",
-    avatarChar: "文",
-    roleTitle: "综合行政 · 标准公文拟稿",
-    description: "按企业标准公文版式起草日常通知、请示、工作报告与会议纪要，直接输出排版规范的 Word 文档并存入资料库。",
+    presetId: "table-reconciler",
+    title: "表格对账与数据专员",
+    avatar: "表",
+    avatarChar: "表",
+    roleTitle: "数据稽核 · 双表对账与 SQL 统计",
+    description: "预绑 Excel 双表确定性对账脚本、SQLite 分析与时间工具，精准核对台账差异、清洗异常并绘制中文统计图表。",
     starterPrompts: [
-      "起草一份关于做好冬季办公场所用电安全检查的通知，输出 .docx 文档",
-      "根据我提供的几条工作进展，撰写一份季度重点工作总结报告",
-      "帮我拟一份向分管领导汇报项目阶段成果与下步安排的请示"
+      "对比我上传的新旧两份月度预算执行表，导出高亮标注差异的 .xlsx 对账结果",
+      "汇总这份各部门任务台账的完成率，排查空值异常并生成对比柱状图",
+      "把多份 CSV 明细导入本地分析库，按单位和月份统计趋势汇总表"
     ],
-    skills: ["office", "office-docx"],
-    mcps: ["platform"],
+    skills: ["skill-excel-reconcile"],
+    mcps: ["platform", "mcp-sqlite", "mcp-time"],
     playwright: false,
     source: "catalog",
     order: 10
   },
   {
-    presetId: "ppt-expert",
-    title: "汇报 PPT 专家",
-    avatar: "汇",
-    avatarChar: "汇",
-    roleTitle: "专项汇报 · 演示文稿出稿",
-    description: "把工作总结或项目材料梳理成清晰的汇报大纲，直接生成排版整洁的 16:9 演示课件并存入资料库。",
+    presetId: "contract-auditor",
+    title: "合同与制度审校专员",
+    avatar: "审",
+    avatarChar: "审",
+    roleTitle: "法务内控 · 金额验算与新旧稿比对",
+    description: "预绑 Word 大小写金额验算脚本、PDF 表格提取工具与 PDF 分页精读连接器，精准排查合同风险与制度修订差异。",
     starterPrompts: [
-      "帮我做一份《部门月度重点工作进展与下月计划》8 页 PPT 课件",
-      "根据资料库里的年度总结材料，提炼核心亮点制作述职汇报 .pptx",
-      "梳理一份新项目立项汇报大纲，并生成可直接演示的 .pptx 文稿"
+      "审校这份采购合同 .docx，精确验算全文人民币大小写金额是否一致并排查缺失条款",
+      "逐段对比我上传的新旧两版管理制度 .docx，输出修订前后对照表",
+      "把这份长篇 PDF 技术规范书里的参数评分表无损提取为 Excel 表格"
     ],
-    skills: ["office", "office-pptx"],
-    mcps: ["platform"],
+    skills: ["skill-docx-audit", "skill-pdf-toolkit"],
+    mcps: ["platform", "mcp-pdf"],
     playwright: false,
     source: "catalog",
     order: 20
   },
   {
-    presetId: "kb-advisor",
-    title: "资料库问答顾问",
-    avatar: "问",
-    avatarChar: "问",
-    roleTitle: "知识溯源 · 精准出处问答",
-    description: "在您的个人多级资料库中检索制度规范、项目材料与历史文档，每条回答都附上准确原文出处。",
+    presetId: "web-researcher",
+    title: "门户采编与调研专员",
+    avatar: "研",
+    avatarChar: "研",
+    roleTitle: "信息采编 · 网页速抓与门户巡检",
+    description: "融合网页正文速抓连接器与受控交互浏览器（遇登录页暂停手登），高效完成门户公告摘编、政策检索与值班巡检。",
     starterPrompts: [
-      "查一下我资料库里关于公文格式与日常汇报编写的资料，并标明出处",
-      "汇总我资料库近期归档的管理制度与工作方案核心要点",
-      "对比我上传的两份方案文档，列出它们在工作安排上的主要区别"
+      "查询近期电力与数字化办公领域的最新政策动态，整理成带来源链接的要点简报",
+      "抓取指定门户网站最新通知公告列表，汇总发布日期与核心事项",
+      "打开内网业务系统页面完成巡检（如需登录请在右侧面板暂停等待我手动登录）"
     ],
     skills: [],
-    mcps: ["platform"],
-    playwright: false,
+    mcps: ["platform", "mcp-fetch", "mcp-time"],
+    playwright: true,
     source: "catalog",
     order: 30
   },
   {
-    presetId: "data-analyst",
-    title: "数据分析与图表专家",
-    avatar: "数",
-    avatarChar: "数",
-    roleTitle: "数据统计 · 表格整理与图表",
-    description: "帮您整理 Excel 统计表、核对汇总公式、查找填写异常，并生成直观的中文对比图表。",
+    presetId: "doc-publisher",
+    title: "公文与汇报成稿专员",
+    avatar: "文",
+    avatarChar: "文",
+    roleTitle: "综合文秘 · 标准公文与 PPT 出稿",
+    description: "遵循标准公文格式与 16:9 演示规范，将工作要点直接编排为排版规范的 Word 公文纪要或 PPT 汇报课件并归档资料库。",
     starterPrompts: [
-      "汇总我上传的各部门月度任务完成表，生成完成率对比柱状图和汇总表",
-      "帮我设计一份带自动求和与进度百分比的项目预算执行跟踪表 .xlsx",
-      "检查这份业务登记表里有没有漏填、重复或前后日期矛盾的数据"
+      "起草一份关于做好迎峰度冬办公与机房用电安全检查的通知，输出标准 .docx 文档",
+      "把下面这段周例会讨论速记提炼成正式《专题会议纪要》及责任分工表 .docx",
+      "帮我编制一份《部门月度重点工作进展与下月计划》8 页 16:9 汇报 .pptx 课件"
     ],
-    skills: ["office", "office-xlsx"],
-    mcps: ["platform"],
+    skills: ["skill-docx-audit"],
+    mcps: ["platform", "mcp-time"],
     playwright: false,
     source: "catalog",
     order: 40
-  },
-  {
-    presetId: "meeting-sec",
-    title: "会议纪要与周报秘书",
-    avatar: "会",
-    avatarChar: "会",
-    roleTitle: "会务行政 · 纪要与行动项提炼",
-    description: "把周例会记录、录音转写稿或零散工作要点提炼成正式会议纪要、待办行动项清单和部门周报。",
-    starterPrompts: [
-      "把下面这段周例会录音转写纪要提炼成行动项清单（含责任部门和完成时限）",
-      "根据本周完成的几项工作和下周安排草稿，帮我生成一份条理清晰的部门周报",
-      "将这份会议讨论速记整理为正式的《专题工作会议纪要》.docx 文档"
-    ],
-    skills: ["office", "office-docx"],
-    mcps: ["platform"],
-    playwright: false,
-    source: "catalog",
-    order: 50
-  },
-  {
-    presetId: "compliance-reviewer",
-    title: "制度与合同审校顾问",
-    avatar: "审",
-    avatarChar: "审",
-    roleTitle: "法务内控 · 合同审校与制度比对",
-    description: "帮您核对采购合同草稿中的付款条件、违约责任与大写金额，或比对新旧两版制度的修改差异。",
-    starterPrompts: [
-      "核对这份采购合同的付款节点与违约风险条款，检查人民币大小写金额是否一致",
-      "比对新旧两版管理制度的修订差异，输出修改前后逐条对照表",
-      "检查这篇对外沟通材料里是否含有手机号、身份证号等敏感信息并做脱敏处理"
-    ],
-    skills: ["office", "office-docx", "office-pdf"],
-    mcps: ["platform"],
-    playwright: false,
-    source: "catalog",
-    order: 60
-  },
-  {
-    presetId: "tech-architect",
-    title: "技术方案与架构专员",
-    avatar: "架",
-    avatarChar: "架",
-    roleTitle: "项目方案 · 流程图与建设规划",
-    description: "协助编写信息化项目建设方案与需求说明书，绘制清晰的业务流程图、跨部门审批图与项目排期表。",
-    starterPrompts: [
-      "帮我画一张跨部门工单申请、审批流转与办结归档的业务流程图",
-      "起草一份办公系统升级改造实施方案，包含建设目标、核心功能与进度计划",
-      "检查我上传的这份项目建设方案初稿章节是否齐全，并给出补充建议"
-    ],
-    skills: ["office", "office-docx"],
-    mcps: ["platform"],
-    playwright: false,
-    source: "catalog",
-    order: 70
-  },
-  {
-    presetId: "portal-inspector",
-    title: "内网门户采编专员",
-    avatar: "巡",
-    avatarChar: "巡",
-    roleTitle: "网页巡检 · 门户与政策信息采编",
-    description: "自带网页操作能力，可帮您打开百度或门户网站查询行业最新政策动态、摘编通知公告并汇总成简报。",
-    starterPrompts: [
-      "用百度查询近期数字化办公领域的最新政策动态，并整理成要点简报",
-      "打开指定门户网站查看最新发布的通知公告，汇总标题与关键时间节点",
-      "巡检指定业务门户首页能否正常打开，并结合页面信息生成一份值班简报"
-    ],
-    skills: ["office", "office-docx"],
-    mcps: ["platform"],
-    playwright: true,
-    source: "catalog",
-    order: 80
   }
 ];
+function resolveCapabilityChar(rawTitle, fallback = "能") {
+  const s = String(rawTitle || "").trim();
+  if (!s) return fallback;
+  const cjk = s.match(/[\u4e00-\u9fa5]/);
+  if (cjk) return cjk[0];
+  const alpha = s.match(/[A-Za-z]/);
+  if (alpha) return alpha[0].toUpperCase();
+  return s.slice(0, 1) || fallback;
+}
 function resolveEmployeeChar(meta) {
   if (!meta) return "通";
   const presetMap = {
     standard: "通",
-    "doc-writer": "文",
-    "ppt-expert": "汇",
-    "kb-advisor": "问",
-    "data-analyst": "数",
-    "meeting-sec": "会",
-    "compliance-reviewer": "审",
-    "tech-architect": "架",
-    "portal-inspector": "巡"
+    "table-reconciler": "表",
+    "contract-auditor": "审",
+    "web-researcher": "研",
+    "doc-publisher": "文"
   };
   if (meta.presetId && presetMap[meta.presetId]) return presetMap[meta.presetId];
-  const explicit = meta.avatarChar || meta.preset && meta.preset.avatarChar || meta.avatar;
-  if (explicit && String(explicit).trim()) return String(explicit).trim().slice(0, 1);
-  return String(meta.title || "专").trim().slice(0, 1) || "专";
+  const explicit = String(
+    meta.avatarChar || meta.preset && meta.preset.avatarChar || meta.avatar || ""
+  ).trim();
+  if (explicit && !/^[0-9_@.-]$/.test(explicit.slice(0, 1))) {
+    return explicit.slice(0, 1);
+  }
+  return resolveCapabilityChar(meta.title, "专");
 }
 
 // deploy/instance/plugins/dsh-web-market/src/runtimeBus.js
@@ -1850,7 +1877,7 @@ var runtimeBus = {
     this.emit();
     try {
       const r = await fetch(
-        forceHotSync ? "api/dsh-web-market/hot-sync" : "api/dsh-web-market/runtime-state",
+        instanceApiUrl(forceHotSync ? "api/dsh-web-market/hot-sync" : "api/dsh-web-market/runtime-state"),
         forceHotSync ? {
           method: "POST",
           credentials: "same-origin",
@@ -1901,11 +1928,25 @@ function useRuntimeRoster() {
     loading: runtimeBus.loading && !runtimeBus.loaded
   };
 }
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  let lastFocusSyncAt = 0;
+  const onFocusOrVisible = () => {
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    const now = Date.now();
+    if (now - lastFocusSyncAt < 2500 || runtimeBus.loading) return;
+    lastFocusSyncAt = now;
+    void runtimeBus.refresh(true);
+  };
+  window.addEventListener("focus", onFocusOrVisible);
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", onFocusOrVisible);
+  }
+}
 
 // deploy/plugins-manifest.json
 var plugins_manifest_default = {
   schema_version: "1.0.0",
-  description: "信通千问（dsh-web-intranet）工作台通用插件与内网黄金前端包唯一事实清单。镜像构建脚本（market-bundles.py / community-bundles.py）与平台能力目录（catalog.py）共用本清单，后期升级或增删插件仅需维护此文件。",
+  description: "渝电光明（dsh-web-intranet）工作台纯离线通用插件与内网黄金前端包唯一事实清单。镜像构建脚本（market-bundles.py / community-bundles.py）与平台能力目录（catalog.py）共用本清单，后期升级或增删插件仅需维护此文件。",
   dsh_version: "0.2.2-rc.2",
   plugins: [
     {
@@ -1935,47 +1976,24 @@ var plugins_manifest_default = {
       source: "community",
       license: "Apache-2.0",
       default_enabled: true,
-      title: "Office 表格与文档可视化编辑 (Univer)",
-      description: "在工作台内直接对 Excel、Word、PPT 进行可视化预览、工具栏排版编辑、公式实时重算、草稿差异审阅及导入导出。",
+      local_tarball: "vendor-plugins/dsh-univer-office-0.6.2.tgz",
+      title: "Univer 全功能办公文档在线编辑套件",
+      description: "内网去水印同源定制版，覆盖 Word、Excel、PPT、多维表与画板实时可视化预览、草稿对比与导入导出，支持与数字员工协同精修办公文档。",
       sanitize: {
-        strip_client_inject: [
-          "@deepseek-ai/dsh-client-ui-plugin-manager",
-          "@deepseek-ai/dsh-client-ui-settings-plugins"
-        ],
-        strip_engines: true
+        strip_engines: true,
+        univer_intranet_defaults: true
       }
     },
     {
-      id: "dsh-markdown-editor-typora",
-      npm_name: "dsh-markdown-editor-typora",
-      version: "2.1.11",
+      id: "dsh-md-plus",
+      npm_name: "dsh-md-plus",
+      version: "0.6.2",
       source: "community",
       license: "MIT",
       default_enabled: true,
-      title: "Markdown 所见即所得编辑 (MarkPilot)",
-      description: "提供所见即所得的 Markdown 笔记与报告编辑体验，实时渲染章节标题、表格、任务清单与大纲结构。",
+      title: "对话排版增强与流程图直渲",
+      description: "纯离线在对话回复中直接渲染可缩放、全屏与导出 PNG/SVG 的 Mermaid 流程图，并自动提供长表粘性表头折叠、CSV/Markdown 复制及 JSON/CSV/日志语义卡片。",
       sanitize: {
-        strip_client_inject: [
-          "@deepseek-ai/dsh-client-ui-plugin-manager",
-          "@deepseek-ai/dsh-client-ui-settings-plugins"
-        ],
-        strip_engines: true
-      }
-    },
-    {
-      id: "dsh-file-review",
-      npm_name: "dsh-file-review",
-      version: "0.9.1",
-      source: "community",
-      license: "MIT",
-      default_enabled: true,
-      title: "文本与代码差异审阅编辑",
-      description: "支持常见纯文本、配置文件、脚本与方案草稿的页内直接编辑及逐行红绿差异对比审阅。",
-      sanitize: {
-        strip_client_inject: [
-          "@deepseek-ai/dsh-client-ui-plugin-manager",
-          "@deepseek-ai/dsh-client-ui-settings-plugins"
-        ],
         strip_engines: true
       }
     },
@@ -1987,9 +2005,10 @@ var plugins_manifest_default = {
       license: "MIT",
       default_enabled: true,
       title: "对话内联交互图表看板",
-      description: "在对话回复中直接渲染可交互的数据统计图表、指标看板、结构化对比卡与测算视图。",
+      description: "在对话回复中直接渲染可交互的数据统计图表、指标看板、结构化对比卡与测算视图，默认全量开启并可在「设置 → 偏好设置」中按需调整档位。",
       sanitize: {
-        strip_engines: true
+        strip_engines: true,
+        genui_intranet_defaults: true
       }
     },
     {
@@ -2019,6 +2038,19 @@ var plugins_manifest_default = {
       }
     },
     {
+      id: "meow-memory",
+      npm_name: "meow-memory",
+      version: "0.33.4",
+      source: "community",
+      license: "MIT",
+      default_enabled: true,
+      title: "跨会话个人长期记忆",
+      description: "在个人隔离空间内记录常用写作偏好、统计口径与高频专业术语，跨新开会话自动延续个人办公习惯。",
+      sanitize: {
+        strip_engines: true
+      }
+    },
+    {
       id: "gongwen-skill",
       npm_name: "gongwen-skill",
       version: "2.17.0",
@@ -2026,24 +2058,11 @@ var plugins_manifest_default = {
       license: "MIT",
       default_enabled: false,
       title: "国标公文格式修复与修订留痕（GB/T 9704）",
-      description: "按 GB/T 9704 国标检查修复 24 类公文版式要素并生成红字修订留痕文档，定稿直接沉淀至个人资料库。",
+      description: "按 GB/T 9704 国标检查修复 24 类公文版式要素并生成红字修订留痕文档，纯离线运行，定稿直接沉淀至个人资料库。",
       sanitize: {
         drop_client: true,
-        strip_engines: true
-      }
-    },
-    {
-      id: "dsh-drawai",
-      npm_name: "dsh-drawai",
-      version: "0.4.10",
-      source: "community",
-      license: "MIT",
-      default_enabled: false,
-      title: "右侧栏 .drawio 可编辑流程图画布",
-      description: "在对话右侧栏提供可视化拖拽编辑的 .drawio 业务流程图与系统架构图画布，作品自动沉淀至个人资料库。",
-      sanitize: {
-        drop_dependencies: ["npm"],
-        strip_engines: true
+        strip_engines: true,
+        neutralize_public_net: true
       }
     },
     {
@@ -2058,61 +2077,16 @@ var plugins_manifest_default = {
       sanitize: {
         strip_engines: true
       }
-    },
-    {
-      id: "dsh-notify-me",
-      npm_name: "dsh-notify-me",
-      version: "1.28.5",
-      source: "community",
-      license: "MIT",
-      default_enabled: false,
-      title: "长任务后台完成浏览器提醒",
-      description: "当长篇报告编制、大表数据稽核或网页巡检在后台执行完毕时，自动通过浏览器页签闪烁与桌面通知提醒查看结果。",
-      sanitize: {
-        strip_engines: true
-      }
-    },
-    {
-      id: "dsh-deepread",
-      npm_name: "dsh-deepread",
-      version: "1.0.1",
-      source: "community",
-      license: "MIT",
-      default_enabled: false,
-      title: "长篇制度报告精读与思维导图提取",
-      description: "针对长篇管理制度、可研报告与技术规范书进行章节拆解精读，支持导出 XMind (.mm) 与 Mermaid 思维导图至个人资料库。",
-      sanitize: {
-        strip_engines: true
-      }
-    },
-    {
-      id: "dsh-agent-compare",
-      npm_name: "dsh-agent-compare",
-      version: "3.4.1",
-      source: "community",
-      license: "MIT",
-      default_enabled: false,
-      title: "多方案并排盲选比稿",
-      description: "对同一公文起草、汇报提纲或技术方案任务并行生成 2 至 4 套候选初稿并排对照比选，择优定稿。",
-      sanitize: {
-        strip_engines: true
-      }
-    },
-    {
-      id: "meow-memory",
-      npm_name: "meow-memory",
-      version: "0.33.4",
-      source: "community",
-      license: "MIT",
-      default_enabled: false,
-      title: "跨会话个人长期记忆",
-      description: "在个人隔离空间内记录常用写作偏好、统计口径与高频专业术语，跨新开会话自动延续个人办公习惯。",
-      sanitize: {
-        strip_engines: true
-      }
     }
   ],
   retired_builtin_ids: [
+    "dsh-office-kit",
+    "dsh-deepread",
+    "dsh-markdown-editor-typora",
+    "dsh-notify-me",
+    "dsh-drawai",
+    "dsh-file-review",
+    "dsh-agent-compare",
     "dsh-office-tools",
     "dsh-excel-chat",
     "@tt-a1i/archify-dsh",
@@ -2127,6 +2101,14 @@ var plugins_manifest_default = {
     "mcp-office-toolkit",
     "mcp-enterprise-utils",
     "preset-platform-guide",
+    "preset-doc-writer",
+    "preset-ppt-expert",
+    "preset-kb-advisor",
+    "preset-data-analyst",
+    "preset-meeting-sec",
+    "preset-compliance-reviewer",
+    "preset-tech-architect",
+    "preset-portal-inspector",
     "skill-sgcc-gongwen",
     "skill-exec-pptx",
     "skill-excel-ledger",
@@ -2379,7 +2361,7 @@ function mountGatewayIframeFallback(ctx, appMeta) {
   return { panelIds, dispose: disposeAll, version: appMeta.version };
 }
 async function fetchAppClientCode(item) {
-  const r = await fetch(`api/dsh-web-market/app-client?item=${encodeURIComponent(item)}`, {
+  const r = await fetch(instanceApiUrl(`api/dsh-web-market/app-client?item=${encodeURIComponent(item)}`), {
     credentials: "same-origin"
   });
   if (!r.ok) return null;
@@ -2580,7 +2562,7 @@ function installHotAppsManager(ctx) {
     }
     syncing = true;
     try {
-      const r = await fetch("api/dsh-web-market/catalog", { credentials: "same-origin" });
+      const r = await fetch(instanceApiUrl("api/dsh-web-market/catalog"), { credentials: "same-origin" });
       if (r.ok) {
         const data = await r.json();
         if (data && data.profilePluginVersions && typeof data.profilePluginVersions === "object") {
@@ -2595,7 +2577,7 @@ function installHotAppsManager(ctx) {
           await reconcileAuthorizedApps(appsList);
         }
       } else {
-        const fb = await fetch("api/dsh-web-market/runtime-state", { credentials: "same-origin" });
+        const fb = await fetch(instanceApiUrl("api/dsh-web-market/runtime-state"), { credentials: "same-origin" });
         if (fb.ok) {
           const fbData = await fb.json();
           if (fbData && fbData.profilePluginVersions && typeof fbData.profilePluginVersions === "object") {
@@ -2669,7 +2651,16 @@ var import_react5 = __toESM(require("react"), 1);
 // deploy/instance/plugins/dsh-web-market/src/composer/citationBus.js
 var equipmentBySession = /* @__PURE__ */ new Map();
 var listenersBySession = /* @__PURE__ */ new Map();
+var autoPresetStateBySession = /* @__PURE__ */ new Map();
 var activeSessionKey = "draft";
+var HIDDEN_CORE_SKILLS = /* @__PURE__ */ new Set([
+  "office",
+  "office-docx",
+  "office-xlsx",
+  "office-pptx",
+  "office-pdf",
+  "skill-platform-help"
+]);
 function emptyEquip() {
   return { skills: [], mcps: [], citations: [] };
 }
@@ -2706,7 +2697,7 @@ function syncEquipmentToHost(sessionKey, nextEquip) {
   };
   equipmentBySession.set(key, normalized);
   notifySession(key);
-  fetch("api/dsh-web-market/session-equip", {
+  fetch(instanceApiUrl("api/dsh-web-market/session-equip"), {
     method: "POST",
     credentials: "same-origin",
     headers: { "content-type": "application/json" },
@@ -2725,7 +2716,7 @@ function clearSessionEquipment(sessionKey) {
   if (!equipmentBySession.has(key)) return;
   equipmentBySession.delete(key);
   notifySession(key);
-  fetch("api/dsh-web-market/session-equip", {
+  fetch(instanceApiUrl("api/dsh-web-market/session-equip"), {
     method: "POST",
     credentials: "same-origin",
     headers: { "content-type": "application/json" },
@@ -2748,21 +2739,97 @@ function migrateDraftEquipmentIfNeeded(prevKey, nextKey) {
   if (!hasAny) return null;
   return syncEquipmentToHost(nextKey, draft);
 }
-function attachCitationToSession(docMeta, explicitSessionKey) {
-  if (!docMeta || !docMeta.id && !docMeta.relPath) return false;
-  const key = explicitSessionKey || activeSessionKey || "draft";
-  const resolvedId = String(docMeta.id || docMeta.relPath).trim();
-  if (!resolvedId) return false;
-  const cur = getSessionEquipment(key);
-  const nextCitations = cur.citations.filter((c) => c.id !== resolvedId);
-  nextCitations.push({
+function normalizeCitationEntry(docMeta) {
+  if (!docMeta || typeof docMeta !== "object") return null;
+  const resolvedId = String(docMeta.id || docMeta.relPath || "").trim();
+  if (!resolvedId) return null;
+  const scope = docMeta.scope || (resolvedId === "__library_all__" ? "all" : resolvedId.startsWith("__folder__:") ? "folder" : "file");
+  return {
     id: resolvedId,
-    title: docMeta.title || resolvedId.split("/").pop() || resolvedId,
+    scope,
+    title: docMeta.title || (scope === "all" ? "全量个人资料库" : resolvedId.split("/").pop() || resolvedId),
     ext: docMeta.ext || "",
     ...docMeta.relPath ? { relPath: String(docMeta.relPath) } : {}
-  });
+  };
+}
+function attachCitationToSession(docMetaOrList, explicitSessionKey) {
+  const rawList = Array.isArray(docMetaOrList) ? docMetaOrList : [docMetaOrList];
+  const entries = rawList.map(normalizeCitationEntry).filter(Boolean);
+  if (!entries.length) return false;
+  const key = explicitSessionKey || activeSessionKey || "draft";
+  const cur = getSessionEquipment(key);
+  let nextCitations = [...cur.citations];
+  for (const item of entries) {
+    if (item.scope === "all") {
+      nextCitations = nextCitations.filter((c) => c.scope !== "all" && c.scope !== "folder");
+      nextCitations.unshift(item);
+    } else {
+      nextCitations = nextCitations.filter((c) => c.id !== item.id && c.scope !== "all");
+      nextCitations.push(item);
+    }
+  }
   syncEquipmentToHost(key, { ...cur, citations: nextCitations });
   return true;
+}
+function applyPresetDefaultEquipment(sessionKey, presetId) {
+  const targetKey = typeof sessionKey === "string" && sessionKey ? sessionKey : "";
+  const uiKey = activeSessionKey || targetKey || "draft";
+  const pid = String(presetId || "standard").trim();
+  const cur = getSessionEquipment(uiKey);
+  const prevAuto = autoPresetStateBySession.get(uiKey) || { skills: /* @__PURE__ */ new Set(), mcps: /* @__PURE__ */ new Set() };
+  let nextSkills = cur.skills.filter((s) => !prevAuto.skills.has(s));
+  let nextMcps = cur.mcps.filter((m) => !prevAuto.mcps.has(m));
+  let nextCitations = cur.citations.filter((c) => !c.autoPreset);
+  const nextAutoSkills = /* @__PURE__ */ new Set();
+  const nextAutoMcps = /* @__PURE__ */ new Set();
+  const presetMeta = pid !== "standard" ? (runtimeBus.presets || []).find((p) => p && p.presetId === pid) : null;
+  if (presetMeta) {
+    for (const rawSid of presetMeta.skills || []) {
+      const sid = String(rawSid || "").trim();
+      if (!sid || HIDDEN_CORE_SKILLS.has(sid)) continue;
+      if (!nextSkills.includes(sid)) {
+        nextSkills.push(sid);
+        nextAutoSkills.add(sid);
+      }
+    }
+    for (const rawMid of presetMeta.mcps || []) {
+      const mid = String(rawMid || "").trim();
+      if (!mid || mid === "platform") continue;
+      if (!nextMcps.includes(mid)) {
+        nextMcps.push(mid);
+        nextAutoMcps.add(mid);
+      }
+    }
+    if (presetMeta.playwright && !nextMcps.includes("browser")) {
+      nextMcps.push("browser");
+      nextAutoMcps.add("browser");
+    }
+  }
+  autoPresetStateBySession.set(uiKey, { skills: nextAutoSkills, mcps: nextAutoMcps });
+  const nextPayload = {
+    skills: nextSkills,
+    mcps: nextMcps,
+    citations: nextCitations
+  };
+  syncEquipmentToHost(uiKey, nextPayload);
+  if (targetKey && targetKey !== uiKey) {
+    autoPresetStateBySession.set(targetKey, {
+      skills: new Set(nextAutoSkills),
+      mcps: new Set(nextAutoMcps)
+    });
+    syncEquipmentToHost(targetKey, nextPayload);
+  }
+}
+function armCapabilityInSession(sessionKey, { skillId = "", mcpId = "" } = {}) {
+  const key = sessionKey || activeSessionKey || "draft";
+  const cur = getSessionEquipment(key);
+  const nextSkills = skillId && !cur.skills.includes(skillId) ? [...cur.skills, skillId] : cur.skills;
+  const nextMcps = mcpId && !cur.mcps.includes(mcpId) ? [...cur.mcps, mcpId] : cur.mcps;
+  return syncEquipmentToHost(key, {
+    ...cur,
+    skills: nextSkills,
+    mcps: nextMcps
+  });
 }
 function subscribeSessionEquipment(sessionKey, listener) {
   const key = sessionKey || "draft";
@@ -2780,7 +2847,7 @@ function subscribeSessionEquipment(sessionKey, listener) {
   };
 }
 if (typeof window !== "undefined") {
-  window.__dshInsertLibraryCitation = (docMeta, explicitSessionKey, options) => attachCitationToSession(docMeta, explicitSessionKey, options);
+  window.__dshInsertLibraryCitation = (docMeta, explicitSessionKey) => attachCitationToSession(docMeta, explicitSessionKey);
 }
 
 // deploy/instance/plugins/dsh-web-market/src/composer/ComposerCitationStrip.jsx
@@ -2790,6 +2857,12 @@ function cleanConnectorTitle(m) {
   if (m.id === "browser") return "网页操作";
   if (m.id === "platform") return "个人资料库检索";
   return String(m.title || m.id).trim();
+}
+function resolveCitationIcon(c) {
+  if (!c) return "book";
+  if (c.scope === "all" || c.id === "__library_all__") return "layers";
+  if (c.scope === "folder" || String(c.id || "").startsWith("__folder__:")) return "folder";
+  return "book";
 }
 function ComposerCitationStrip({ sessionId }) {
   const { skills, mcps } = useRuntimeRoster();
@@ -2852,14 +2925,17 @@ function ComposerCitationStrip({ sessionId }) {
       mcps: cur.mcps.filter((x) => x === "browser")
     });
   };
-  const labelText = equip.citations.length > 0 ? "当前引用：" : "当前已启用：";
+  const hasScopeCitation = equip.citations.some(
+    (c) => c.scope === "all" || c.scope === "folder"
+  );
+  const labelText = equip.citations.length > 0 ? hasScopeCitation ? "问答范围：" : "当前引用：" : "当前已启用：";
   return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
     "div",
     {
       className: "q-cite-strip",
       "data-testid": "composer-citation-strip",
       role: "region",
-      "aria-label": "当前会话引用与能力",
+      "aria-label": "当前会话问答范围与能力",
       children: [
         /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("span", { className: "q-cite-strip__label", children: [
           /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Icon, { name: equip.citations.length > 0 ? "book" : "layers", size: 14 }),
@@ -2869,7 +2945,7 @@ function ComposerCitationStrip({ sessionId }) {
           equip.citations.map((c) => /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
             Tag,
             {
-              icon: "book",
+              icon: resolveCitationIcon(c),
               className: "q-cite-chip",
               onRemove: () => removeCitation(c.id),
               children: c.title
@@ -2927,9 +3003,11 @@ function EquipmentBar({ sessionId }) {
   const sessionKey = sessionId || "draft";
   const [equip, setEquip] = (0, import_react6.useState)(() => getSessionEquipment(sessionKey));
   const [menuOpen, setMenuOpen] = (0, import_react6.useState)(false);
+  const [uploading, setUploading] = (0, import_react6.useState)(false);
   const [menuPos, setMenuPos] = (0, import_react6.useState)({ top: 0, left: 0, openUp: false });
   const prevKeyRef = (0, import_react6.useRef)(sessionKey);
   const barRef = (0, import_react6.useRef)(null);
+  const uploadInputRef = (0, import_react6.useRef)(null);
   const toolsBtnRef = (0, import_react6.useRef)(null);
   const menuRef = (0, import_react6.useRef)(null);
   (0, import_react6.useEffect)(() => {
@@ -2938,14 +3016,14 @@ function EquipmentBar({ sessionId }) {
     prevKeyRef.current = sessionKey;
     setEquip(migrated || getSessionEquipment(sessionKey));
     if (sessionId) {
-      fetch("api/dsh-web-market/session-equip", {
+      fetch(instanceApiUrl("api/dsh-web-market/session-equip"), {
         method: "POST",
         credentials: "same-origin",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ sessionId, activeOnly: true })
       }).catch(() => {
       });
-      fetch("api/dsh-web-browser/active-session", {
+      fetch(instanceApiUrl("api/dsh-web-browser/active-session"), {
         method: "POST",
         credentials: "same-origin",
         headers: { "content-type": "application/json" },
@@ -2984,12 +3062,47 @@ function EquipmentBar({ sessionId }) {
     const wasArmed = cur.mcps.includes(id);
     const nextMcps = wasArmed ? cur.mcps.filter((x) => x !== id) : [...cur.mcps, id];
     syncEquipmentToHost(sessionKey, { ...cur, mcps: nextMcps });
-    if (id === "browser" && !wasArmed && typeof window.__dshOpenBrowserLive === "function") {
-      window.__dshOpenBrowserLive(barRef.current || void 0);
-    }
   };
   const handleToggleBrowser = () => {
     toggleConnector("browser");
+  };
+  const handleUploadFiles = async (e) => {
+    const files = Array.from(e.target && e.target.files || []);
+    if (e.target) e.target.value = "";
+    if (!files.length || uploading) return;
+    setUploading(true);
+    try {
+      const uploadedItems = [];
+      for (const f of files) {
+        const buf = await f.arrayBuffer();
+        const qs = new URLSearchParams({
+          parentPath: "",
+          filename: f.name
+        });
+        const resp = await fetch(instanceApiUrl(`api/dsh-web-library/upload?${qs.toString()}`), {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": f.type || "application/octet-stream" },
+          body: buf
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (resp.ok && data && data.file && data.file.relPath) {
+          uploadedItems.push({
+            id: data.file.relPath,
+            relPath: data.file.relPath,
+            scope: "file",
+            title: data.file.title || f.name,
+            ext: data.file.ext || ""
+          });
+        }
+      }
+      if (uploadedItems.length > 0) {
+        attachCitationToSession(uploadedItems, sessionKey);
+      }
+    } catch {
+    } finally {
+      setUploading(false);
+    }
   };
   const openLibraryPicker = () => {
     if (typeof window.__dshLibraryPickModal === "function") {
@@ -3014,29 +3127,61 @@ function EquipmentBar({ sessionId }) {
     }
     setMenuOpen(true);
   };
+  const selectableSkills = (0, import_react6.useMemo)(
+    () => (skills || []).filter((s) => s && (s.enabled !== false || equip.skills.includes(s.id))),
+    [skills, equip.skills]
+  );
   const nonBrowserTools = (0, import_react6.useMemo)(
-    () => (mcps || []).filter((m) => m && m.id !== "platform" && m.id !== "browser"),
-    [mcps]
+    () => (mcps || []).filter(
+      (m) => m && m.id !== "platform" && m.id !== "browser" && (m.enabled !== false || equip.mcps.includes(m.id))
+    ),
+    [mcps, equip.mcps]
   );
   const browserArmed = equip.mcps.includes("browser");
   const activeNonBrowserMcps = equip.mcps.filter((id) => id !== "browser");
   const activeToolsCount = equip.skills.length + activeNonBrowserMcps.length;
   const citeCount = equip.citations.length;
-  const hasToolsDropdown = skills && skills.length > 0 || nonBrowserTools.length > 0;
+  const hasAllScope = equip.citations.some((c) => c.scope === "all" || c.id === "__library_all__");
+  const hasToolsDropdown = selectableSkills.length > 0 || nonBrowserTools.length > 0;
   return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_jsx_runtime4.Fragment, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+      "input",
+      {
+        ref: uploadInputRef,
+        type: "file",
+        multiple: true,
+        style: { display: "none" },
+        onChange: handleUploadFiles
+      }
+    ),
     /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { ref: barRef, className: "q-equip-bar", "data-testid": "composer-equipment-bar", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
+        "button",
+        {
+          type: "button",
+          className: "q-equip-btn",
+          disabled: uploading,
+          "data-testid": "composer-upload-file-btn",
+          title: "从本地电脑上传参考文档或表格（自动存入资料库「个人上传与笔记」并关联至本轮对话）",
+          onClick: () => uploadInputRef.current && uploadInputRef.current.click(),
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Icon, { name: "upload", size: 15 }),
+            /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { children: uploading ? "上传中…" : "上传文件" })
+          ]
+        }
+      ),
       /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
         "button",
         {
           type: "button",
           className: `q-equip-btn${citeCount > 0 ? " q-equip-btn--active" : ""}`,
           "data-testid": "composer-cite-library-btn",
-          title: "从个人资料库选择参考文档、表格或笔记",
+          title: "关联全量个人资料库、指定文件夹或多份参考文件",
           onClick: openLibraryPicker,
           children: [
             /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Icon, { name: "book", size: 15 }),
             /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { children: "资料库" }),
-            citeCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-equip-count", children: citeCount }) : null
+            citeCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-equip-count", children: hasAllScope ? "全库" : citeCount }) : null
           ]
         }
       ),
@@ -3047,7 +3192,7 @@ function EquipmentBar({ sessionId }) {
           className: `q-equip-btn${browserArmed ? " q-equip-btn--active" : ""}`,
           "aria-pressed": browserArmed ? "true" : "false",
           "data-testid": "composer-browser-toggle-btn",
-          title: "开启后可自动打开网页、查询公开动态并在右侧展示实时画面",
+          title: "开启后可自动打开网页采集信息，遇到登录页自动弹出右侧面板供人工登录接管",
           onClick: handleToggleBrowser,
           children: [
             /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Icon, { name: "globe", size: 15 }),
@@ -3091,9 +3236,9 @@ function EquipmentBar({ sessionId }) {
             maxWidth: 320
           },
           children: [
-            skills && skills.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_jsx_runtime4.Fragment, { children: [
+            selectableSkills.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_jsx_runtime4.Fragment, { children: [
               /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "q-combo__group", children: "办公专业技能" }),
-              skills.map((s) => {
+              selectableSkills.map((s) => {
                 const armed = equip.skills.includes(s.id);
                 return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
                   "button",
@@ -3112,7 +3257,7 @@ function EquipmentBar({ sessionId }) {
                 );
               })
             ] }) : null,
-            skills && skills.length > 0 && nonBrowserTools.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "q-menu-sep" }) : null,
+            selectableSkills.length > 0 && nonBrowserTools.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "q-menu-sep" }) : null,
             nonBrowserTools.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_jsx_runtime4.Fragment, { children: [
               /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "q-combo__group", children: "扩展工具连接器" }),
               nonBrowserTools.map((m) => {
@@ -3217,6 +3362,7 @@ async function ensureBlankSessionWithPreset({ sessions, uiWorkspace, remote, lay
       const res = await agentPresets.select(blank.id, preset);
       if (res && res.ok !== false) {
         setActiveEquipmentSession(blank.id);
+        applyPresetDefaultEquipment(blank.id, preset);
         return blank.id;
       }
       blank = null;
@@ -3242,6 +3388,7 @@ async function ensureBlankSessionWithPreset({ sessions, uiWorkspace, remote, lay
       }
     }
     setActiveEquipmentSession(blank.id);
+    applyPresetDefaultEquipment(blank.id, preset);
     return blank.id;
   }
   return null;
@@ -3318,7 +3465,10 @@ function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
       const agentPresets = remote && remote.agentPresets;
       if (sid && agentPresets && typeof agentPresets.select === "function") {
         const res = await agentPresets.select(sid, nextId);
-        if (res && res.ok !== false) return;
+        if (res && res.ok !== false) {
+          applyPresetDefaultEquipment(sid, nextId);
+          return;
+        }
       }
       await ensureBlankSessionWithPreset({ sessions, uiWorkspace, remote }, nextId);
     } catch {
@@ -4721,7 +4871,7 @@ function SessionDeleteConfirmOverlay({ ctx }) {
         throw new Error("会话管理服务暂未就绪，请稍后重试");
       }
       clearSessionEquipment(sid);
-      fetch("api/dsh-web-workspace/delete-session", {
+      fetch(instanceApiUrl("api/dsh-web-workspace/delete-session"), {
         method: "POST",
         credentials: "same-origin",
         headers: { "content-type": "application/json" },
@@ -5382,7 +5532,7 @@ function WorkshopEditorPage({
     setRunningScript(true);
     setRunResult(null);
     try {
-      const resp = await fetch("api/dsh-web-market/run-skill-script", {
+      const resp = await fetch(instanceApiUrl("api/dsh-web-market/run-skill-script"), {
         method: "POST",
         credentials: "same-origin",
         headers: { "content-type": "application/json" },
@@ -5418,7 +5568,7 @@ function WorkshopEditorPage({
     setTestingMcp(true);
     setMcpTestResult(null);
     try {
-      const resp = await fetch("api/dsh-web-market/test-connector", {
+      const resp = await fetch(instanceApiUrl("api/dsh-web-market/test-connector"), {
         method: "POST",
         credentials: "same-origin",
         headers: { "content-type": "application/json" },
@@ -5448,7 +5598,7 @@ function WorkshopEditorPage({
     if (!f) return;
     setArchiveName(f.name);
     if (!title.trim()) {
-      setTitle(f.name.replace(/\.(zip|md)$/i, ""));
+      setTitle(f.name.replace(/\.(tar\.gz|tgz|zip|md)$/i, ""));
     }
     const reader = new FileReader();
     reader.onload = () => {
@@ -5741,14 +5891,21 @@ function WorkshopEditorPage({
             }
           )
         ] }) : null,
-        category === "skill" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Field, { label: "导入技能压缩包（可选）", hint: "支持包含说明文档与模板脚本的 .zip 或 .md 文件", children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
-          FileDropzone,
+        category === "skill" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+          Field,
           {
-            label: archiveName ? `已选择：${archiveName}` : "拖拽或选择技能包文件",
-            accept: ".zip,.md",
-            onFiles: handleFiles
+            label: "导入技能包（可选）",
+            hint: "兼容纯规范 .md、模板资料包（含 references/templates/assets）或复合脚本包（含 scripts）的 .zip / .tgz 文件",
+            children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+              FileDropzone,
+              {
+                label: archiveName ? `已选择：${archiveName}` : "拖拽或选择技能文件（.md / .zip / .tgz）",
+                accept: ".zip,.tgz,.tar.gz,.md",
+                onFiles: handleFiles
+              }
+            )
           }
-        ) }) : null,
+        ) : null,
         category === "mcp" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
           ConnectorForm,
           {
@@ -6143,7 +6300,7 @@ function CatalogGrid({ items = [], loading = false, togglingSet = null, onSelect
   return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "q-tb-grid", "data-testid": "catalog-grid", children: items.map((it) => {
     const spec = it.spec || {};
     const p = spec.preset && typeof spec.preset === "object" ? { ...spec, ...spec.preset } : spec;
-    const char = it.category === "preset" ? resolveEmployeeChar({ ...p, presetId: p.presetId || it.item, title: it.title }) : String(it.title || "能").slice(0, 1);
+    const char = it.category === "preset" ? resolveEmployeeChar({ ...p, presetId: p.presetId || it.item, title: it.title }) : resolveCapabilityChar(it.title, "能");
     return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
       "div",
       {
@@ -6238,12 +6395,13 @@ function CatalogItemDrawer({
   onClose,
   onToggle,
   onStartChat,
+  onUseCapability,
   onClonePreset
 }) {
   if (!item) return null;
   const spec = item.spec || {};
   const p = spec.preset && typeof spec.preset === "object" ? { ...spec, ...spec.preset } : spec;
-  const char = item.category === "preset" ? resolveEmployeeChar({ ...p, presetId: p.presetId || item.item, title: item.title }) : String(item.title || "能").slice(0, 1);
+  const char = item.category === "preset" ? resolveEmployeeChar({ ...p, presetId: p.presetId || item.item, title: item.title }) : resolveCapabilityChar(item.title, "能");
   const skills = Array.isArray(p.skills) ? p.skills : [];
   const mcps = Array.isArray(p.mcps) ? p.mcps : [];
   const presetId = p.presetId || item.item;
@@ -6291,6 +6449,19 @@ function CatalogItemDrawer({
               onClonePreset(item);
             },
             children: "复制为我的数字员工"
+          }
+        ) : null,
+        (item.category === "skill" || item.category === "mcp") && onUseCapability ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+          Button,
+          {
+            variant: "primary",
+            icon: "message",
+            "data-testid": "catalog-use-in-chat-btn",
+            onClick: () => {
+              onClose();
+              onUseCapability(item);
+            },
+            children: item.enabled ? "去对话使用" : "开启并去对话使用"
           }
         ) : null,
         /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Button, { variant: "ghost", onClick: onClose, children: "关闭" })
@@ -6532,6 +6703,7 @@ function resolvePkgDownloadHref(rawUrl) {
 function IntranetMirrorsPanel() {
   const toast = useToast();
   const [subTab, setSubTab] = (0, import_react15.useState)("pypi");
+  const [guideOpen, setGuideOpen] = (0, import_react15.useState)(false);
   const [guideMode, setGuideMode] = (0, import_react15.useState)("terminal");
   const [osMode, setOsMode] = (0, import_react15.useState)("unix");
   const [pypiCat, setPypiCat] = (0, import_react15.useState)("all");
@@ -6541,9 +6713,25 @@ function IntranetMirrorsPanel() {
   const [keyword, setKeyword] = (0, import_react15.useState)("");
   const [selectedPypi, setSelectedPypi] = (0, import_react15.useState)([]);
   const [selectedNpm, setSelectedNpm] = (0, import_react15.useState)([]);
-  const [pypiData, setPypiData] = (0, import_react15.useState)({ public_index_url: "", stats: {}, projects: [] });
-  const [npmData, setNpmData] = (0, import_react15.useState)({ public_registry_url: "", stats: {}, packages: [] });
-  const [artData, setArtData] = (0, import_react15.useState)({ public_base_url: "", categories: [], stats: {}, items: [] });
+  const [pypiData, setPypiData] = (0, import_react15.useState)({
+    public_index_url: "",
+    mirror_public_origin: "",
+    stats: {},
+    projects: []
+  });
+  const [npmData, setNpmData] = (0, import_react15.useState)({
+    public_registry_url: "",
+    mirror_public_origin: "",
+    stats: {},
+    packages: []
+  });
+  const [artData, setArtData] = (0, import_react15.useState)({
+    public_base_url: "",
+    mirror_public_origin: "",
+    categories: [],
+    stats: {},
+    items: []
+  });
   const [loading, setLoading] = (0, import_react15.useState)(true);
   const [errors, setErrors] = (0, import_react15.useState)({ pypi: "", npm: "", artifacts: "" });
   const showSkel = useDelayedLoading(loading, 240);
@@ -6587,6 +6775,7 @@ function IntranetMirrorsPanel() {
       if (pypiRes && typeof pypiRes === "object") {
         setPypiData({
           public_index_url: pypiRes.public_index_url || "",
+          mirror_public_origin: pypiRes.mirror_public_origin || "",
           stats: pypiRes.stats || {},
           projects: Array.isArray(pypiRes.projects) ? pypiRes.projects : []
         });
@@ -6594,6 +6783,7 @@ function IntranetMirrorsPanel() {
       if (npmRes && typeof npmRes === "object") {
         setNpmData({
           public_registry_url: npmRes.public_registry_url || "",
+          mirror_public_origin: npmRes.mirror_public_origin || "",
           stats: npmRes.stats || {},
           packages: Array.isArray(npmRes.packages) ? npmRes.packages : []
         });
@@ -6601,6 +6791,7 @@ function IntranetMirrorsPanel() {
       if (artRes && typeof artRes === "object") {
         setArtData({
           public_base_url: artRes.public_base_url || "",
+          mirror_public_origin: artRes.mirror_public_origin || "",
           categories: Array.isArray(artRes.categories) ? artRes.categories : [],
           stats: artRes.stats || {},
           items: Array.isArray(artRes.items) ? artRes.items : []
@@ -6671,40 +6862,60 @@ function IntranetMirrorsPanel() {
     [reqEco, reqPkgName, reqVerHint, reqReason, loadMyRequests, toast]
   );
   const { origin, hostname, isHttp } = (0, import_react15.useMemo)(() => getBrowserLocationInfo(), []);
-  const pypiIndexUrl = origin ? `${origin}/pypi/simple/` : pypiData.public_index_url || "/pypi/simple/";
-  const npmRegistryUrl = origin ? `${origin}/npm/` : npmData.public_registry_url || "/npm/";
-  const artifactsBaseUrl = origin ? `${origin}/artifacts/` : artData.public_base_url || "/artifacts/";
+  const mirrorOverride = (0, import_react15.useMemo)(
+    () => String(
+      pypiData.mirror_public_origin || npmData.mirror_public_origin || artData.mirror_public_origin || ""
+    ).trim().replace(/\/+$/, ""),
+    [pypiData.mirror_public_origin, npmData.mirror_public_origin, artData.mirror_public_origin]
+  );
+  const effectiveOrigin = mirrorOverride || origin;
+  const { effectiveHostname, effectiveIsHttp } = (0, import_react15.useMemo)(() => {
+    if (mirrorOverride) {
+      try {
+        const u = new URL(mirrorOverride);
+        return {
+          effectiveHostname: u.hostname || hostname,
+          effectiveIsHttp: u.protocol === "http:"
+        };
+      } catch {
+      }
+    }
+    return { effectiveHostname: hostname, effectiveIsHttp: isHttp };
+  }, [mirrorOverride, hostname, isHttp]);
+  const pypiIndexUrl = effectiveOrigin ? `${effectiveOrigin}/pypi/simple/` : pypiData.public_index_url || "/pypi/simple/";
+  const npmRegistryUrl = effectiveOrigin ? `${effectiveOrigin}/npm/` : npmData.public_registry_url || "/npm/";
+  const artifactsBaseUrl = effectiveOrigin ? `${effectiveOrigin}/artifacts/` : artData.public_base_url || "/artifacts/";
   const pypiPersistCmd = (0, import_react15.useMemo)(() => {
     if (osMode === "win") {
-      if (isHttp) {
+      if (effectiveIsHttp) {
         return `pip config set global.index-url "${pypiIndexUrl}"
-pip config set global.trusted-host "${hostname}"`;
+pip config set global.trusted-host "${effectiveHostname}"`;
       }
       return `pip config set global.index-url "${pypiIndexUrl}"`;
     }
-    if (isHttp) {
+    if (effectiveIsHttp) {
       return `pip config set global.index-url ${pypiIndexUrl}
-pip config set global.trusted-host ${hostname}`;
+pip config set global.trusted-host ${effectiveHostname}`;
     }
     return `pip config set global.index-url ${pypiIndexUrl}`;
-  }, [osMode, isHttp, pypiIndexUrl, hostname]);
+  }, [osMode, effectiveIsHttp, pypiIndexUrl, effectiveHostname]);
   const samplePypiPkg = (0, import_react15.useMemo)(() => {
     const firstFeatured = pypiData.projects.find((p) => p.featured !== false);
     return firstFeatured?.name || pypiData.projects[0]?.name || "pandas";
   }, [pypiData.projects]);
   const pypiSingleCmd = (0, import_react15.useMemo)(() => {
-    const trustArg = isHttp ? ` --trusted-host ${hostname}` : "";
+    const trustArg = effectiveIsHttp ? ` --trusted-host ${effectiveHostname}` : "";
     if (osMode === "win") {
       return `pip install ${samplePypiPkg} -i "${pypiIndexUrl}"${trustArg}`;
     }
     return `pip install ${samplePypiPkg} -i ${pypiIndexUrl}${trustArg}`;
-  }, [osMode, isHttp, hostname, pypiIndexUrl, samplePypiPkg]);
+  }, [osMode, effectiveIsHttp, effectiveHostname, pypiIndexUrl, samplePypiPkg]);
   const npmConfigCmd = `npm config set registry ${npmRegistryUrl}
 pnpm config set registry ${npmRegistryUrl}`;
   const uiKitInstallCmd = `npm install @dsh-web/ui --registry ${npmRegistryUrl}`;
   const artifactTerminalCmd = (0, import_react15.useMemo)(() => {
     if (artData.items.length > 0) {
-      const { fullUrl } = resolveArtifactUrls(artData.items[0], origin);
+      const { fullUrl } = resolveArtifactUrls(artData.items[0], effectiveOrigin);
       if (osMode === "win") {
         return `Invoke-WebRequest -Uri "${fullUrl}" -OutFile "${artData.items[0].filename}"`;
       }
@@ -6714,7 +6925,7 @@ pnpm config set registry ${npmRegistryUrl}`;
       return `Invoke-WebRequest -Uri "${artifactsBaseUrl}db-drivers/<文件名>" -OutFile "<文件名>"`;
     }
     return `curl -fsSLO ${artifactsBaseUrl}db-drivers/<驱动或工具包文件名>`;
-  }, [artData.items, origin, artifactsBaseUrl, osMode]);
+  }, [artData.items, effectiveOrigin, artifactsBaseUrl, osMode]);
   const pypiDepCount = (0, import_react15.useMemo)(
     () => pypiData.projects.filter((p) => p.featured === false).length,
     [pypiData.projects]
@@ -6823,21 +7034,21 @@ pnpm config set registry ${npmRegistryUrl}`;
   const activeSelectedList = subTab === "pypi" ? selectedPypi : subTab === "npm" ? selectedNpm : [];
   const batchInstallCmd = (0, import_react15.useMemo)(() => {
     if (subTab === "pypi" && selectedPypi.length > 0) {
-      const trustFlag = isHttp ? ` --trusted-host ${hostname}` : "";
+      const trustFlag = effectiveIsHttp ? ` --trusted-host ${effectiveHostname}` : "";
       return `pip install ${selectedPypi.join(" ")} -i ${pypiIndexUrl}${trustFlag}`;
     }
     if (subTab === "npm" && selectedNpm.length > 0) {
       return `npm install ${selectedNpm.join(" ")} --registry ${npmRegistryUrl}`;
     }
     return "";
-  }, [subTab, selectedPypi, selectedNpm, isHttp, hostname, pypiIndexUrl, npmRegistryUrl]);
+  }, [subTab, selectedPypi, selectedNpm, effectiveIsHttp, effectiveHostname, pypiIndexUrl, npmRegistryUrl]);
   const handleBatchExport = (0, import_react15.useCallback)(() => {
     if (subTab === "pypi" && selectedPypi.length > 0) {
       const byName = new Map(pypiData.projects.map((p) => [p.name, p]));
       const lines = [
-        "# 信通千问内网 Python 软件源依赖清单",
+        "# 渝电光明内网 Python 软件源依赖清单",
         `--index-url ${pypiIndexUrl}`,
-        ...isHttp ? [`--trusted-host ${hostname}`] : [],
+        ...effectiveIsHttp ? [`--trusted-host ${effectiveHostname}`] : [],
         "",
         ...selectedPypi.map((name) => {
           const ver = byName.get(name)?.latest_version;
@@ -6861,7 +7072,17 @@ pnpm config set registry ${npmRegistryUrl}`;
       triggerTextDownload("package.dependencies.json", snippet, "application/json;charset=utf-8");
       if (toast) toast("已导出 package.json 依赖片段");
     }
-  }, [subTab, selectedPypi, selectedNpm, pypiData.projects, npmData.packages, pypiIndexUrl, isHttp, hostname, toast]);
+  }, [
+    subTab,
+    selectedPypi,
+    selectedNpm,
+    pypiData.projects,
+    npmData.packages,
+    pypiIndexUrl,
+    effectiveIsHttp,
+    effectiveHostname,
+    toast
+  ]);
   const activeError = errors[subTab];
   const filteredPypi = filteredPypiResult.rows;
   const filteredNpm = filteredNpmResult.rows;
@@ -6911,6 +7132,18 @@ pnpm config set registry ${npmRegistryUrl}`;
           Button,
           {
             size: "sm",
+            variant: guideOpen ? "secondary" : "ghost",
+            icon: "book",
+            "data-testid": "mirrors-guide-toggle-btn",
+            "aria-expanded": guideOpen ? "true" : "false",
+            onClick: () => setGuideOpen((v) => !v),
+            children: "接入说明"
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+          Button,
+          {
+            size: "sm",
             variant: "ghost",
             icon: "refresh",
             "data-testid": "mirrors-refresh-btn",
@@ -6931,10 +7164,10 @@ pnpm config set registry ${npmRegistryUrl}`;
         )
       ] })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("section", { className: "q-mirror-guide", "data-testid": "mirrors-guide-card", children: [
+    guideOpen ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("section", { className: "q-mirror-guide", "data-testid": "mirrors-guide-card", children: [
       /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-guide__head", children: [
         /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-mirror-guide__title", children: "三端接入指引" }),
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "q-mirror-guide__title", children: "接入说明" }),
           /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
             Segmented,
             {
@@ -6947,20 +7180,34 @@ pnpm config set registry ${npmRegistryUrl}`;
                 { value: "direct", label: "离线文件直链说明", testId: "mirrors-guide-direct" }
               ]
             }
-          )
+          ),
+          effectiveOrigin ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Tag, { children: mirrorOverride ? `固定源地址 · ${effectiveOrigin}` : `当前源地址 · ${effectiveOrigin}` }) : null
         ] }),
-        guideMode === "terminal" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
-          Segmented,
-          {
-            value: osMode,
-            onChange: setOsMode,
-            testId: "mirrors-os-seg",
-            items: [
-              { value: "unix", label: "macOS / Linux", testId: "mirrors-os-unix" },
-              { value: "win", label: "Windows PowerShell", testId: "mirrors-os-win" }
-            ]
-          }
-        ) : null
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
+          guideMode === "terminal" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+            Segmented,
+            {
+              value: osMode,
+              onChange: setOsMode,
+              testId: "mirrors-os-seg",
+              items: [
+                { value: "unix", label: "macOS / Linux", testId: "mirrors-os-unix" },
+                { value: "win", label: "Windows PowerShell", testId: "mirrors-os-win" }
+              ]
+            }
+          ) : null,
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+            Button,
+            {
+              size: "sm",
+              variant: "ghost",
+              icon: "chevronUp",
+              "data-testid": "mirrors-guide-collapse-btn",
+              onClick: () => setGuideOpen(false),
+              children: "收起"
+            }
+          )
+        ] })
       ] }),
       guideMode === "terminal" ? subTab === "pypi" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmds", children: [
         /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "q-mirror-cmd-box", "data-testid": "mirrors-pypi-config-box", children: [
@@ -7131,7 +7378,7 @@ pnpm config set registry ${npmRegistryUrl}`;
           ]
         }
       )
-    ] }),
+    ] }) : null,
     /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-mirror-catbar", children: subTab === "pypi" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
       /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
         Segmented,
@@ -7378,7 +7625,7 @@ pnpm config set registry ${npmRegistryUrl}`;
       const ver = proj.latest_version || proj.version || "";
       const sizeStr = formatBytes(proj.total_bytes ?? proj.size, { emptyOnZero: true });
       const fileCount = proj.file_count ?? (Array.isArray(proj.files) ? proj.files.length : 0);
-      const trustFlag = isHttp ? ` --trusted-host ${hostname}` : "";
+      const trustFlag = effectiveIsHttp ? ` --trusted-host ${effectiveHostname}` : "";
       const installCmd = `pip install ${proj.name} -i ${pypiIndexUrl}${trustFlag}`;
       const catLabel = proj.category_label || PYPI_CATEGORY_LABEL[proj.category] || "基础依赖库";
       const isChecked = selectedPypiSet.has(proj.name);
@@ -7610,7 +7857,7 @@ pnpm config set registry ${npmRegistryUrl}`;
     ) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "q-mirror-list", "data-testid": "mirrors-artifacts-list", children: filteredArtifacts.map((item) => {
       const catLabel = item.category_label || ARTIFACT_CATEGORY_LABEL[item.category] || item.category || "通用工具";
       const sizeStr = formatBytes(item.size ?? item.total_bytes, { emptyOnZero: true });
-      const { href, fullUrl } = resolveArtifactUrls(item, origin);
+      const { href, fullUrl } = resolveArtifactUrls(item, effectiveOrigin);
       const curlCmd = `curl -fsSLO ${fullUrl}`;
       const rowKey = `${item.category}-${item.filename}`;
       return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
@@ -7881,6 +8128,26 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
   }, []);
   (0, import_react16.useEffect)(() => {
     void loadAll(false);
+    if (typeof window === "undefined") return void 0;
+    let lastRefreshAt = 0;
+    const onFocusSync = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      const now = Date.now();
+      if (now - lastRefreshAt < 1500) return;
+      lastRefreshAt = now;
+      void loadAll(true);
+      void runtimeBus.refresh(true);
+    };
+    window.addEventListener("focus", onFocusSync);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onFocusSync);
+    }
+    return () => {
+      window.removeEventListener("focus", onFocusSync);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onFocusSync);
+      }
+    };
   }, [loadAll]);
   const handleRestartInstance = (0, import_react16.useCallback)(async () => {
     const ok = confirm ? await confirm({
@@ -7955,6 +8222,40 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
       }
     },
     [layout, uiWorkspace, sessions, remote]
+  );
+  const launchCapabilityInChat = (0, import_react16.useCallback)(
+    async (entry, { isWorkshop = false } = {}) => {
+      if (!entry) return;
+      const cat = entry.category;
+      const capId = isWorkshop ? `custom-${entry.slug}` : entry.item;
+      if (!capId) return;
+      if (!isWorkshop && !entry.enabled) {
+        setCatalogItems(
+          (prev) => prev.map((row) => row.item === capId ? { ...row, enabled: true, mine: true } : row)
+        );
+        try {
+          await platformFetch(PBASE, "/api/catalog/toggle", {
+            method: "POST",
+            body: { name: capId, enabled: true }
+          });
+        } catch (err) {
+          if (toast) toast(err.message || "启用能力失败，请稍后重试", "danger");
+          return;
+        }
+      }
+      await runtimeBus.refresh(true);
+      let sid = "";
+      try {
+        sid = await ensureBlankSessionWithPreset({ sessions, uiWorkspace, remote, layout }, "standard");
+      } catch {
+      }
+      armCapabilityInSession(sid || "draft", {
+        skillId: cat === "skill" ? capId : "",
+        mcpId: cat === "mcp" ? capId : ""
+      });
+      if (toast) toast(`已挂载「${entry.title || capId}」，可直接输入指令使用`);
+    },
+    [layout, uiWorkspace, sessions, remote, toast]
   );
   const handleClonePreset = (0, import_react16.useCallback)((catItem) => {
     if (!catItem) return;
@@ -8120,15 +8421,31 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
             ]
           }
         ),
-        tab === "catalog" && catFilter === "mirrors" ? null : /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-          SearchInput,
-          {
-            value: searchQ,
-            onChange: setSearchQ,
-            placeholder: "搜索名称或职责说明…",
-            style: { width: 260 }
-          }
-        )
+        tab === "catalog" && catFilter === "mirrors" ? null : /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+            SearchInput,
+            {
+              value: searchQ,
+              onChange: setSearchQ,
+              placeholder: "搜索名称或职责说明…",
+              style: { width: 260 }
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+            Button,
+            {
+              size: "sm",
+              variant: "ghost",
+              icon: "refresh",
+              "data-testid": "toolbox-refresh-btn",
+              onClick: () => {
+                void loadAll(false);
+                void runtimeBus.refresh(true);
+              },
+              children: "刷新"
+            }
+          )
+        ] })
       ] }),
       tab === "catalog" ? catFilter === "mirrors" ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(IntranetMirrorsPanel, {}) : /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(import_jsx_runtime14.Fragment, { children: [
         catFilter === "plugin" && pluginPendingRestart ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
@@ -8183,7 +8500,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
           const banned = ws.status === "banned";
           const pid = ws.spec && ws.spec.presetId || `custom-${ws.slug}`;
           const pubReq = pubStatusByWorkshopKey.get(`id:${ws.id}`) || pubStatusByWorkshopKey.get(`${ws.category}:${ws.slug}`);
-          const char = ws.category === "preset" ? resolveEmployeeChar({ ...ws.spec || {}, title: ws.title }) : String(ws.title || "工").slice(0, 1);
+          const char = ws.category === "preset" ? resolveEmployeeChar({ ...ws.spec || {}, title: ws.title }) : resolveCapabilityChar(ws.title, "工");
           return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
             "div",
             {
@@ -8249,6 +8566,11 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
                         icon: "message",
                         label: "发起对话",
                         onClick: () => launchPresetChat(pid)
+                      } : (ws.category === "skill" || ws.category === "mcp") && !banned ? {
+                        key: "use-chat",
+                        icon: "message",
+                        label: "去对话使用",
+                        onClick: () => launchCapabilityInChat(ws, { isWorkshop: true })
                       } : null,
                       !banned ? {
                         key: "edit",
@@ -8315,6 +8637,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
         onClose: () => setDrawerItemId(null),
         onToggle: handleToggleItem,
         onStartChat: launchPresetChat,
+        onUseCapability: (it) => launchCapabilityInChat(it),
         onClonePreset: handleClonePreset
       }
     )
@@ -8326,6 +8649,17 @@ function ToolboxPage(props) {
 
 // deploy/instance/plugins/dsh-web-market/src/client.jsx
 var import_jsx_runtime15 = require("react/jsx-runtime");
+function resolveSlotSessionId(slotArg, sessions) {
+  if (typeof slotArg === "string" && slotArg) return slotArg;
+  if (slotArg && typeof slotArg === "object" && typeof slotArg.sessionId === "string" && slotArg.sessionId) {
+    return slotArg.sessionId;
+  }
+  const byId = sessions && sessions.list && typeof sessions.list.getSnapshot === "function" && sessions.list.getSnapshot().byId || {};
+  const mainBlank = Object.values(byId).find(
+    (s) => s && s.blank && (s.retainedBy && s.retainedBy.mainView || 0) > 0
+  );
+  return mainBlank && mainBlank.id || "";
+}
 function NavPanelIcon() {
   return /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { style: { display: "inline-flex" }, children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Icon, { name: "toolbox", size: 16 }) });
 }
@@ -8362,7 +8696,7 @@ function apply(ctx) {
       const doc = detail.doc;
       if (!doc || !doc.id && !doc.relPath) return;
       const ext = String(doc.ext || "").toLowerCase();
-      const targetPreset = detail.presetId || (ext === ".docx" ? "doc-writer" : ext === ".pptx" ? "ppt-expert" : ext === ".xlsx" || ext === ".xls" || ext === ".csv" ? "data-analyst" : "standard");
+      const targetPreset = detail.presetId || (ext === ".docx" || ext === ".pptx" ? "doc-publisher" : ext === ".xlsx" || ext === ".xls" || ext === ".csv" ? "table-reconciler" : ext === ".pdf" ? "contract-auditor" : "standard");
       const resolvedSessionId = await ensureBlankSessionWithPreset(
         {
           sessions: ctx.sessions,
@@ -8420,8 +8754,8 @@ function apply(ctx) {
       {
         name: "conversation.hero.agentPreset",
         locale: NS,
-        inject: (sessionId) => ({
-          sessionId,
+        inject: (slotArg) => ({
+          sessionId: resolveSlotSessionId(slotArg, ctx.sessions),
           sessions: ctx.sessions,
           remote: ctx.remote,
           uiWorkspace: ctx.uiWorkspace
@@ -8470,7 +8804,7 @@ function apply(ctx) {
         id: "dsh-composer-citation-strip",
         order: -10,
         locale: NS,
-        inject: (sessionId) => ({ sessionId })
+        inject: (slotArg) => ({ sessionId: resolveSlotSessionId(slotArg, ctx.sessions) })
       },
       ComposerCitationStrip
     )
@@ -8483,7 +8817,7 @@ function apply(ctx) {
         id: "dsh-equipment-bar",
         order: 20,
         locale: NS,
-        inject: (sessionId) => ({ sessionId })
+        inject: (slotArg) => ({ sessionId: resolveSlotSessionId(slotArg, ctx.sessions) })
       },
       EquipmentBar
     )

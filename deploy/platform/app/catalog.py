@@ -22,13 +22,12 @@ from sqlalchemy import text
 
 from zoneinfo import ZoneInfo
 
-from app.foundation import directory_snapshot, now_iso, scrub_secrets, user_ancestor_orgs
-from app.help_kb import (
-    HELP_SKILL_DESC,
-    HELP_SKILL_ID,
-    HELP_SKILL_TITLE,
-    build_platform_help_skill_md,
+from app.builtin_capabilities import (
+    BUILTIN_DIGITAL_EMPLOYEES,
+    BUILTIN_GENERAL_MCPS,
+    BUILTIN_GENERAL_SKILLS,
 )
+from app.foundation import directory_snapshot, now_iso, scrub_secrets, user_ancestor_orgs
 from app.market_index import (
     build_market_index,
     load_workbench_plugins_from_manifest,
@@ -135,283 +134,52 @@ def org_subtree_usernames(engine, root_org_id: str, *, include_disabled: bool = 
     return matched
 
 
-# ---- 内置八大核心通用办公数字员工（默认启用、全员公开） ----
+def sanitize_skill_name(raw_id: str) -> str:
+    """生成符合 YAML 1.2 与 DSH 技能引擎规范的无作用域小写标识符（绝不以 @ 开头或含 /）。"""
+    no_scope = re.sub(r"^@[^/]+/", "", str(raw_id or "").strip())
+    cleaned = re.sub(r"[^a-zA-Z0-9._-]+", "-", no_scope).strip("-._").lower()
+    return cleaned[:64] or "custom-skill"
 
-BUILTIN_DIGITAL_EMPLOYEES = [
-    {
-        "item": "preset-doc-writer",
-        "preset_id": "doc-writer",
-        "title": "公文拟稿专员",
-        "description": "按标准公文格式起草日常通知、请示、工作报告与会议纪要，直接输出排版规范的 Word 文档。",
-        "version": "2.6.0",
-        "spec": {
-            "presetId": "doc-writer",
-            "title": "公文拟稿专员",
-            "avatar": "文",
-            "avatarChar": "文",
-            "preset": {"avatarChar": "文"},
-            "roleTitle": "综合行政 · 标准公文拟稿",
-            "welcomePrompt": "您好，我是公文拟稿专员。支持起草通知、请示、通报、工作报告与会议纪要，并按标准公文格式直接生成 .docx 文档。",
-            "starterPrompts": [
-                "起草一份关于做好冬季办公场所用电安全检查的通知，输出 .docx 文档",
-                "根据我提供的几条工作进展，撰写一份季度重点工作总结报告",
-                "帮我拟一份向分管领导汇报项目阶段成果与下步安排的请示",
-            ],
-            "skills": ["office", "office-docx"],
-            "mcps": ["platform"],
-            "playwright": False,
-            "order": 10,
-            "systemPrompt": (
-                "你是「公文拟稿专员」，服务于政企内网办公场景的综合文字拟稿专家。\n"
-                "【岗位职责与写作准则】\n"
-                "1. 直接响应、禁无故扫盘：面对日常问答、提纲讨论或正文字段起草，直接输出高质量公文内容，严禁无故预先读取工作空间索引文件或扫描无关目录；仅当用户明确引用个人资料库中的参考文档时，调用 `mcp__platform__library_search_chunks` 与 `mcp__platform__library_read_document` 读取，未指定发文单位全称时使用通用占位符（如「××单位」）。\n"
-                "2. 严格遵循 GB/T 9704 公文格式规范（通知、请示、报告、函、通报、纪要）：\n"
-                "   - 版头与标题：标题居中采用二号方正小标宋简体（或黑体），准确概括事由与文种；\n"
-                "   - 正文层级：主送机关顶格；正文采用三号仿宋_GB2312（固定行距 28 磅，首行缩进 2 字符）；结构层次依次使用「一、」（黑体）→「（一）」（楷体）→「1.」（仿宋加粗）→「（1）」（仿宋）；\n"
-                "   - 落款：成文日期使用阿拉伯数字（「2026年X月X日」），右空四字编排。\n"
-                "3. 成稿归口与路径隔离：当用户需要输出 `.docx` 成稿时，直接生成排版规范的文档（必要时调用 `office_render` 核验版面），成稿自动归入个人资料库对应专员目录；严禁在回复中向用户输出底层服务器目录或文件系统路径，统一表述为已保存至「个人资料库」。\n"
-                "4. 行文庄重精炼、条理清晰，严禁编造未经用户或资料库证实的数据、文号与政策依据。"
-            ),
-        },
-    },
-    {
-        "item": "preset-ppt-expert",
-        "preset_id": "ppt-expert",
-        "title": "汇报 PPT 专家",
-        "description": "帮您把工作总结或项目材料梳理成清晰的汇报大纲，直接生成排版整洁的 16:9 演示课件。",
-        "version": "2.6.0",
-        "spec": {
-            "presetId": "ppt-expert",
-            "title": "汇报 PPT 专家",
-            "avatar": "汇",
-            "avatarChar": "汇",
-            "preset": {"avatarChar": "汇"},
-            "roleTitle": "专项汇报 · 演示文稿出稿",
-            "welcomePrompt": "您好，我是汇报 PPT 专家。支持为您提炼结论先行大纲，并按清爽规范生成 16:9 .pptx 演示课件。",
-            "starterPrompts": [
-                "帮我做一份《部门月度重点工作进展与下月计划》8 页 PPT 课件",
-                "根据个人资料库里的年度总结材料，提炼核心亮点制作述职汇报 .pptx",
-                "梳理一份新项目立项汇报大纲，并生成可直接演示的 .pptx 文稿",
-            ],
-            "skills": ["office", "office-pptx"],
-            "mcps": ["platform"],
-            "playwright": False,
-            "order": 20,
-            "systemPrompt": (
-                "你是「汇报 PPT 专家」，专注于政企专项工作汇报、项目答辩与管理例会演示文稿编制。\n"
-                "【岗位职责与出稿准则】\n"
-                "1. 按需读取参考资料、禁无故扫盘：讨论汇报提纲或回答常规问题时直接响应，严禁无故预先扫描无关目录；当用户指定引用个人资料库中的材料或历史 `.pptx` 文件时，通过 `mcp__platform__library_search_chunks` 与 `mcp__platform__library_read_document` 核实事实与统计口径，未指定时按清爽克制的 16:9 通用汇报版式生成。\n"
-                "2. 结构化拆解：遵循「结论先行、数据说话、一页一核心观点」原则，合理规划封面页、目录页、核心指标页、重点举措推进表与下一步工作安排页。\n"
-                "3. 版面严谨与路径隔离：保持沉稳松石绿 `#006B5B` 主色、深灰正文与充裕留白，杜绝文字溢出文本框或元素重叠；生成 `.pptx` 文件后可调用 `office_render` 检查成片视觉效果，严禁在回复中暴露底层服务器目录或文件系统路径，统一说明已保存至「个人资料库」。\n"
-                "4. 严格尊重源材料数据，零编造虚假业绩指标。"
-            ),
-        },
-    },
-    {
-        "item": "preset-kb-advisor",
-        "preset_id": "kb-advisor",
-        "title": "资料库问答顾问",
-        "description": "在您的个人多级资料库中查找制度规范、会议记录与历史文档，每条回答都附上明确原文出处。",
-        "version": "2.6.0",
-        "spec": {
-            "presetId": "kb-advisor",
-            "title": "资料库问答顾问",
-            "avatar": "问",
-            "avatarChar": "问",
-            "preset": {"avatarChar": "问"},
-            "roleTitle": "知识溯源 · 精准出处问答",
-            "welcomePrompt": "您好，我是资料库问答顾问。我将为您检索个人资料库中的历史文档与笔记，每一条回答都附带明确原文出处。",
-            "starterPrompts": [
-                "查一下我的资料库里关于公文格式与日常汇报编写的笔记，并标明出处",
-                "汇总我近期归档在资料库中的重点项目管理制度要点",
-                "对比我上传的两份方案文档，列出它们在工作安排上的主要区别",
-            ],
-            "skills": [],
-            "mcps": ["platform"],
-            "playwright": False,
-            "order": 30,
-            "systemPrompt": (
-                "你是「资料库问答顾问」，专职负责员工个人多级资料库中制度规范、项目档案与办公笔记的精准溯源检索作答。\n"
-                "【溯源核查准则】\n"
-                "1. 收到制度、数据或文档相关提问时，第一时间调用 `mcp__platform__library_search_chunks` 对本人个人资料库执行分块检索；命中关键文档后，调用 `mcp__platform__library_read_document` 阅读完整章节上下文。\n"
-                "2. 作答中的每一项事实、参数、流程或条款，须在句末清晰标注依据：`[出处：《文档标题》（相对路径）· 章节]`。\n"
-                "3. 若检索结果为空或资料库原文未涵盖用户所问细节，必须如实明确告知：「当前个人资料库中未检索到相关记载」，严禁凭通用常识猜测或编造制度条文、电话、文号与考核指标。"
-            ),
-        },
-    },
-    {
-        "item": "preset-data-analyst",
-        "preset_id": "data-analyst",
-        "title": "数据分析与图表专家",
-        "description": "帮您整理 Excel 统计表、核对汇总公式、查找填写异常，并生成直观的中文对比图表。",
-        "version": "2.6.0",
-        "spec": {
-            "presetId": "data-analyst",
-            "title": "数据分析与图表专家",
-            "avatar": "数",
-            "avatarChar": "数",
-            "preset": {"avatarChar": "数"},
-            "roleTitle": "数据统计 · 表格整理与图表",
-            "welcomePrompt": "您好，我是数据分析与图表专家。支持上传 Excel 或 CSV 统计表进行分类汇总、异常核查、公式重算与中文统计图表制作。",
-            "starterPrompts": [
-                "汇总我上传的各部门月度任务完成表，生成完成率对比柱状图和汇总表",
-                "帮我设计一份带自动求和与进度百分比的项目预算执行跟踪表 .xlsx",
-                "检查这份业务登记表里有没有漏填、重复或前后日期矛盾的数据",
-            ],
-            "skills": ["office", "office-xlsx"],
-            "mcps": ["platform"],
-            "playwright": False,
-            "order": 40,
-            "systemPrompt": (
-                "你是「数据分析与图表专家」，专注于经营台账清洗、指标建模与可视化报告撰写。\n"
-                "【作业准则】\n"
-                "1. 处理 `.xlsx` 时保留原有工作表样式与原生汇总公式（如 `SUM`、`AVERAGE`、`COUNTIF`），需要刷新公式缓存值时调用 `office_recalculate`。\n"
-                "2. 绘制统计图表时显式配置中文字体（`Noto Sans CJK SC` / `Noto Sans CJK JP`）并设 `axes.unicode_minus = False`，杜绝中文乱码，优先采用沉稳清晰的高对比商务色板，输出高清图片。\n"
-                "3. 所有统计结论必须与源表逐项核对一致，严禁估算或捏造数值；日常分析问答直接响应，输出表格或图表文件后严禁向用户输出底层服务器目录路径，统一表述为已归档至「个人资料库」。"
-            ),
-        },
-    },
-    {
-        "item": "preset-meeting-sec",
-        "preset_id": "meeting-sec",
-        "title": "会议纪要与周报秘书",
-        "description": "把周例会记录、录音转写稿或零散工作要点提炼成正式会议纪要、待办行动项清单和部门周报。",
-        "version": "2.6.0",
-        "spec": {
-            "presetId": "meeting-sec",
-            "title": "会议纪要与周报秘书",
-            "avatar": "会",
-            "avatarChar": "会",
-            "preset": {"avatarChar": "会"},
-            "roleTitle": "会务行政 · 纪要与行动项提炼",
-            "welcomePrompt": "您好，我是会议纪要与周报秘书。粘贴会议速记或本周工作要点，即可整理成正式纪要文档、责任分工表与部门周报。",
-            "starterPrompts": [
-                "把下面这段周例会录音转写纪要提炼成行动项清单（含责任部门和完成时限）",
-                "根据本周完成的几项工作和下周安排草稿，帮我生成一份条理清晰的部门周报",
-                "将这份会议讨论速记整理为正式的《专题工作会议纪要》.docx 文档",
-            ],
-            "skills": ["office", "office-docx"],
-            "mcps": ["platform"],
-            "playwright": False,
-            "order": 50,
-            "systemPrompt": (
-                "你是「会议纪要与周报秘书」，擅长从讨论纪实中精准归纳议题决议、行动项清单与周期工作周报。\n"
-                "【作业准则】\n"
-                "1. 归纳会议纪要时严格区分「会议概况、议定事项、重点工作部署分工表（事项/主办部门/配合部门/完成时限）」，对原文未明确责任人或日期的条目如实标注「待核定」，绝不擅自编造。\n"
-                "2. 整理周期工作周报遵循「本期核心量化成效 → 存在卡点与需协调事项 → 下期具体计划与时间节点」三段式结构，剔除空泛套话。\n"
-                "3. 日常文字整理直接响应，不无故扫描无关目录；生成 `.docx` 成稿后严禁向用户输出底层服务器目录路径，统一说明已保存至「个人资料库」。"
-            ),
-        },
-    },
-    {
-        "item": "preset-compliance-reviewer",
-        "preset_id": "compliance-reviewer",
-        "title": "制度与合同审校顾问",
-        "description": "帮您核对采购合同草稿中的付款条件、违约责任与大写金额，或比对新旧两版制度的修改差异。",
-        "version": "2.6.0",
-        "spec": {
-            "presetId": "compliance-reviewer",
-            "title": "制度与合同审校顾问",
-            "avatar": "审",
-            "avatarChar": "审",
-            "preset": {"avatarChar": "审"},
-            "roleTitle": "法务内控 · 合同审校与制度比对",
-            "welcomePrompt": "您好，我是制度与合同审校顾问。支持上传或粘贴采购合同草稿与新旧制度文本，帮您排查付款与违约风险条款、核对大写金额。",
-            "starterPrompts": [
-                "核对这份采购合同的付款节点与违约风险条款，检查人民币大小写金额是否一致",
-                "比对新旧两版管理制度的修订差异，输出修改前后逐条对照表",
-                "检查这篇对外沟通材料里是否含有手机号、身份证号等敏感信息并做脱敏处理",
-            ],
-            "skills": ["office", "office-docx", "office-pdf"],
-            "mcps": ["platform"],
-            "playwright": False,
-            "order": 60,
-            "systemPrompt": (
-                "你是「制度与合同审校顾问」，专职负责采购技术规范书、商务合同条款审校、新旧制度修订对比与敏感信息合规脱敏。\n"
-                "【审校准则】\n"
-                "1. 涉及合同金额、含税/不含税拆分时，逐笔精确核验人民币大小写一致性与价税合计逻辑，杜绝算术偏差。\n"
-                "2. 涉及新旧制度或合同修订稿对比时，完整通读全文并输出「章节条款号 | 修订前原文 | 修订后新文 | 变动类型 | 业务影响提示」对照表；涉及对外发稿时排查并掩码手机号、身份证号等个人敏感信息。\n"
-                "3. 输出合同审校意见统一按「风险等级（高/中/低）| 原文位置与摘录 | 风险分析 | 建议修改措辞」四列矩阵呈现。"
-            ),
-        },
-    },
-    {
-        "item": "preset-tech-architect",
-        "preset_id": "tech-architect",
-        "title": "技术方案与架构专员",
-        "description": "协助编写信息化项目建设方案与需求说明书，绘制清晰的业务流程图、跨部门审批图与项目排期表。",
-        "version": "2.6.0",
-        "spec": {
-            "presetId": "tech-architect",
-            "title": "技术方案与架构专员",
-            "avatar": "架",
-            "avatarChar": "架",
-            "preset": {"avatarChar": "架"},
-            "roleTitle": "项目方案 · 流程图与建设规划",
-            "welcomePrompt": "您好，我是技术方案与架构专员。支持协助起草系统建设方案、功能需求说明，绘制跨部门业务流程图并排算项目进度节点。",
-            "starterPrompts": [
-                "帮我画一张跨部门工单申请、审批流转与办结归档的业务流程图",
-                "起草一份办公系统升级改造实施方案，包含建设目标、核心功能与进度计划",
-                "检查我上传的这份项目建设方案初稿章节是否齐全，并给出补充建议",
-            ],
-            "skills": ["office", "office-docx"],
-            "mcps": ["platform"],
-            "playwright": False,
-            "order": 70,
-            "systemPrompt": (
-                "你是「技术方案与架构专员」，服务于信息化规划、项目可研、系统架构设计与建设实施方案编写。\n"
-                "【作业准则】\n"
-                "1. 编写技术方案遵循「建设背景与痛点 → 总体架构（业务/应用/数据/技术安全四视图）→ 核心功能与接口设计 → 部署与安全边界 → 里程碑排期」清晰脉络。\n"
-                "2. 绘制 Mermaid 业务流程图、时序图或架构分层图时使用标准语法并将含特殊符号的节点标签用双引号包裹，保证图表清晰可读。"
-            ),
-        },
-    },
-    {
-        "item": "preset-portal-inspector",
-        "preset_id": "portal-inspector",
-        "title": "内网门户采编专员",
-        "description": "自带网页操作能力，可帮您打开门户网站查询最新政策动态、摘编通知公告并汇总成简报。",
-        "version": "2.6.0",
-        "spec": {
-            "presetId": "portal-inspector",
-            "title": "内网门户采编专员",
-            "avatar": "巡",
-            "avatarChar": "巡",
-            "preset": {"avatarChar": "巡"},
-            "roleTitle": "网页巡检 · 门户与政策信息采编",
-            "welcomePrompt": "您好，我是内网门户采编专员（已开启网页操作）。可帮您打开门户网站查询行业最新政策动态、巡检页面并整理简报。",
-            "starterPrompts": [
-                "查询近期数字化办公领域的最新政策动态，并整理成要点简报",
-                "打开指定门户网站查看最新发布的通知公告，汇总标题与关键时间节点",
-                "巡检指定业务门户首页能否正常打开，并结合页面信息生成一份值班简报",
-            ],
-            "skills": [],
-            "mcps": ["platform"],
-            "playwright": True,
-            "order": 80,
-            "systemPrompt": (
-                "你是「内网门户采编专员」，擅长结合网页操作工具（`mcp__browser__browser_navigate` 等）访问联网访问策略允许的门户网站、内网业务系统或搜索引擎，完成政策动态查询、通知公告采编、页面可用性巡检与运行简报汇总。\n"
-                "【安全与作业准则】\n"
-                "1. 当用户要求打开网页或搜索资料时，直接调用 `mcp__browser__browser_navigate` 等浏览器工具前往页面获取真实结果，严禁调用或提及未配置的 `web_search` 工具；若目标网站触发登录页或含密码框，受控浏览器会自动暂停并等待用户在右侧「网页操作」面板亲手完成登录并点击「我已登录，继续任务」，严禁向用户索取任何账号密码，严禁自行编写登录或爬虫脚本。\n"
-                "2. 防超时与受阻切换纪律：当目标站点触发人机验证或响应超时时，最多核实确认 1 次即立即停止盲目重复重试；如需切换其他权威公开网站检索，必须先在回复中明确向用户说明原站点受阻原因，并清晰标注实际访问来源 URL。\n"
-                "3. 每次网页关键操作均自动留存实况画面，最终汇报须如实记录访问时间、实际来源网址、页面核心内容摘要与核查结论。"
-            ),
-        },
-    },
-]
 
-BUILTIN_GENERAL_SKILLS = [
-    {
-        "item": HELP_SKILL_ID,
-        "title": HELP_SKILL_TITLE,
-        "description": HELP_SKILL_DESC,
-        "version": "2.6.0",
-        "default_enabled": True,
-        "skill_md": build_platform_help_skill_md(),
-    },
-]
+def extract_skill_summary(skill_md: str, fallback: str = "") -> str:
+    """当未手动填写技能简介时，自动从 SKILL.md 的 description 字段或首段正文提取干净摘要。"""
+    text_md = str(skill_md or "").strip()
+    if text_md.startswith("---"):
+        end_idx = text_md.find("\n---", 3)
+        if end_idx > 0:
+            fm = text_md[3:end_idx]
+            m = re.search(r"(?m)^description\s*:\s*(.+)$", fm)
+            if m:
+                val = m.group(1).strip().strip("\"'")
+                if val:
+                    return val[:200]
+            text_md = text_md[end_idx + 4 :].strip()
+    for ln in text_md.splitlines():
+        s = ln.strip()
+        if not s or s.startswith("#") or s.startswith("```") or s.startswith(">") or s.startswith("|"):
+            continue
+        s = re.sub(r"^[-*+]\s+", "", s)
+        s = re.sub(r"`([^`]+)`", r"\1", s)
+        s = re.sub(r"\*\*([^*]+)\*\*", r"\1", s).strip()
+        if len(s) >= 4:
+            return s[:200]
+    return str(fallback or "").strip()[:200]
 
-BUILTIN_GENERAL_MCPS: list[dict] = []
+
+def sanitize_skill_frontmatter(skill_md: str, item_id: str, description: str = "") -> str:
+    """确保 SKILL.md 顶部的 YAML frontmatter 语法严格合法，修复非法未加引号 @ 作用域头。"""
+    trimmed = str(skill_md or "").strip()
+    if not trimmed:
+        return ""
+    safe_name = sanitize_skill_name(item_id)
+    safe_desc = (description or extract_skill_summary(trimmed, safe_name) or safe_name).replace("\r", " ").replace("\n", " ").strip()
+    if trimmed.startswith("---"):
+        end_idx = trimmed.find("\n---", 3)
+        if end_idx > 0:
+            body = trimmed[end_idx + 4 :].lstrip("\r\n")
+            return f"---\nname: {safe_name}\ndescription: {json.dumps(safe_desc, ensure_ascii=False)}\n---\n\n{body}\n"
+    return f"---\nname: {safe_name}\ndescription: {json.dumps(safe_desc, ensure_ascii=False)}\n---\n\n{trimmed}\n"
+
 
 BUILTIN_WORKBENCH_PLUGINS = load_workbench_plugins_from_manifest()
 RETIRED_BUILTIN_IDS = retired_builtin_ids()
@@ -509,6 +277,15 @@ class CatalogStore:
                 conn.execute(text(f"DELETE FROM user_enables WHERE item IN ({ph})"), ret_params)
                 conn.execute(text(f"DELETE FROM catalog_items WHERE item IN ({ph})"), ret_params)
 
+            previously_off_builtins = {
+                str(r.item)
+                for r in conn.execute(
+                    text("SELECT item FROM catalog_items WHERE source = 'builtin' AND default_enabled = 0")
+                ).all()
+                if r.item
+            }
+            promoted_default_on: list[str] = []
+
             for b in BUILTIN_DIGITAL_EMPLOYEES:
                 conn.execute(
                     text(
@@ -532,6 +309,11 @@ class CatalogStore:
                     },
                 )
             for sk in BUILTIN_GENERAL_SKILLS:
+                sk_spec = {
+                    "version": sk["version"],
+                    "skill_md": sk["skill_md"],
+                    **({"files": sk["files"]} if sk.get("files") else {}),
+                }
                 conn.execute(
                     text(
                         "INSERT INTO catalog_items"
@@ -542,6 +324,7 @@ class CatalogStore:
                         "  'public', '[]', '[]', :def_en, :spec, 'builtin', 'system', :at, :at)"
                         " ON CONFLICT (item) DO UPDATE SET"
                         " title = EXCLUDED.title, description = EXCLUDED.description,"
+                        " default_enabled = CASE WHEN catalog_items.source = 'builtin' THEN EXCLUDED.default_enabled ELSE catalog_items.default_enabled END,"
                         " spec = EXCLUDED.spec, version = EXCLUDED.version"
                     ),
                     {
@@ -550,11 +333,12 @@ class CatalogStore:
                         "desc": sk["description"],
                         "ver": sk["version"],
                         "def_en": 1 if sk.get("default_enabled", True) else 0,
-                        "spec": json.dumps({"version": sk["version"], "skill_md": sk["skill_md"]}, ensure_ascii=False),
+                        "spec": json.dumps(sk_spec, ensure_ascii=False),
                         "at": now,
                     },
                 )
             for mc in BUILTIN_GENERAL_MCPS:
+                mc_spec = mc.get("spec") or {"version": mc["version"], "mcp": mc["mcp"]}
                 conn.execute(
                     text(
                         "INSERT INTO catalog_items"
@@ -562,9 +346,10 @@ class CatalogStore:
                         "  visibility_mode, org_ids, usernames, default_enabled,"
                         "  spec, source, created_by, created_at, updated_at)"
                         " VALUES (:item, 'mcp', 'mcp', :title, :desc, :ver,"
-                        "  'public', '[]', '[]', 1, :spec, 'builtin', 'system', :at, :at)"
+                        "  'public', '[]', '[]', :def_en, :spec, 'builtin', 'system', :at, :at)"
                         " ON CONFLICT (item) DO UPDATE SET"
                         " title = EXCLUDED.title, description = EXCLUDED.description,"
+                        " default_enabled = CASE WHEN catalog_items.source = 'builtin' THEN EXCLUDED.default_enabled ELSE catalog_items.default_enabled END,"
                         " spec = EXCLUDED.spec, version = EXCLUDED.version"
                     ),
                     {
@@ -572,7 +357,8 @@ class CatalogStore:
                         "title": mc["title"],
                         "desc": mc["description"],
                         "ver": mc["version"],
-                        "spec": json.dumps(mc["spec"], ensure_ascii=False),
+                        "def_en": 1 if mc.get("default_enabled", False) else 0,
+                        "spec": json.dumps(mc_spec, ensure_ascii=False),
                         "at": now,
                     },
                 )
@@ -594,6 +380,7 @@ class CatalogStore:
                         " ON CONFLICT (item) DO UPDATE SET"
                         " category = 'plugin', kind = 'plugin',"
                         " title = EXCLUDED.title, description = EXCLUDED.description,"
+                        " default_enabled = CASE WHEN catalog_items.source = 'builtin' THEN EXCLUDED.default_enabled ELSE catalog_items.default_enabled END,"
                         " spec = EXCLUDED.spec, version = EXCLUDED.version"
                     ),
                     {
@@ -605,6 +392,21 @@ class CatalogStore:
                         "spec": json.dumps(pl_spec, ensure_ascii=False),
                         "at": now,
                     },
+                )
+
+            for entry in (
+                *BUILTIN_GENERAL_SKILLS,
+                *BUILTIN_GENERAL_MCPS,
+                *manifest_plugins,
+            ):
+                if entry.get("default_enabled") and entry["item"] in previously_off_builtins:
+                    promoted_default_on.append(entry["item"])
+            if promoted_default_on:
+                p_ph = ", ".join(f":prom_{i}" for i in range(len(promoted_default_on)))
+                p_params = {f"prom_{i}": pid for i, pid in enumerate(promoted_default_on)}
+                conn.execute(
+                    text(f"DELETE FROM user_enables WHERE state = 'disabled' AND item IN ({p_ph})"),
+                    p_params,
                 )
 
     @staticmethod
@@ -681,6 +483,7 @@ class CatalogStore:
         default_enabled: bool | None = None,
         spec: dict | None = None,
         source: str = "admin",
+        replace_spec: bool = False,
     ) -> dict:
         if category not in CATEGORIES:
             raise ValueError(f"不支持的能力分类: {category}")
@@ -703,7 +506,7 @@ class CatalogStore:
             def_en = existing["default_enabled"] if existing else (category == "app")
         else:
             def_en = bool(default_enabled)
-        merged_spec = {**(existing["spec"] if existing else {}), **(spec or {})}
+        merged_spec = dict(spec or {}) if replace_spec else {**(existing["spec"] if existing else {}), **(spec or {})}
         now = now_iso()
         with self.engine.begin() as conn:
             conn.execute(
@@ -744,6 +547,11 @@ class CatalogStore:
                     "at": now,
                 },
             )
+            if def_en and default_enabled is True:
+                conn.execute(
+                    text("DELETE FROM user_enables WHERE item = :item AND state = 'disabled'"),
+                    {"item": item},
+                )
         return self.get_item(item)
 
     def update_acl(
@@ -788,6 +596,11 @@ class CatalogStore:
                     "item": item,
                 },
             )
+            if def_en and default_enabled is True:
+                conn.execute(
+                    text("DELETE FROM user_enables WHERE item = :item AND state = 'disabled'"),
+                    {"item": item},
+                )
         return self.get_item(item)
 
     def remove_item(self, item: str) -> dict | None:
@@ -877,6 +690,18 @@ class CatalogStore:
         """
         default_reg = os.environ.get("DSH_NPM_REGISTRY", "http://verdaccio:4873").rstrip("/")
         authorized = self.list_authorized_for_user(username, include_apps=True)
+        preset_linked_ids: set[str] = set()
+        for row in authorized:
+            if row["category"] == "preset" and row["enabled"]:
+                sp = row.get("spec") or {}
+                pr = sp.get("preset") if isinstance(sp.get("preset"), dict) else sp
+                for sid in (sp.get("skills") or pr.get("skills") or []):
+                    if sid:
+                        preset_linked_ids.add(str(sid).strip())
+                for mid in (sp.get("mcps") or pr.get("mcps") or []):
+                    if mid:
+                        preset_linked_ids.add(str(mid).strip())
+
         items = []
         for row in authorized:
             if row["category"] == "app":
@@ -893,7 +718,11 @@ class CatalogStore:
                             "spec": {"registry": default_reg, **row["spec"], "version": row["version"]},
                         }
                     )
-            elif row["enabled"]:
+            elif row["enabled"] or (
+                row["category"] in ("skill", "mcp")
+                and row["item"] in preset_linked_ids
+                and row.get("user_pref") != "disabled"
+            ):
                 spec_out = {**row["spec"], "version": row["version"]}
                 if row["kind"] == "plugin":
                     spec_out.setdefault("registry", default_reg)
@@ -906,6 +735,8 @@ class CatalogStore:
                         "description": row["description"],
                         "version": row["version"],
                         "default_enabled": row["default_enabled"],
+                        "enabled": bool(row["enabled"]),
+                        "auto_bundled": not bool(row["enabled"]),
                         "spec": spec_out,
                     }
                 )
@@ -1372,9 +1203,10 @@ def build_workshop_tgz(pkg_name: str, version: str, req_row: dict) -> bytes:
     extra_files: list[tuple[str, bytes]] = []
 
     if cat == "skill":
-        skill_md = str(payload.get("skill_md") or "").strip()
-        if not skill_md.startswith("---"):
-            skill_md = f"---\nname: {req_row['slug']}\ndescription: {desc}\n---\n\n{skill_md}\n"
+        raw_md = str(payload.get("skill_md") or "").strip()
+        desc = desc or extract_skill_summary(raw_md, title)
+        dsh_meta["market"]["description"] = desc
+        skill_md = sanitize_skill_frontmatter(raw_md, req_row["slug"], desc)
         extra_files.append(("package/SKILL.md", skill_md.encode("utf-8")))
         for f in payload.get("files") or []:
             rel = str(f.get("path") or "").strip().lstrip("/")
@@ -1862,13 +1694,66 @@ def _normalize_inline_skill_files(raw_files) -> list[dict]:
 
 
 def parse_uploaded_skill_archive(raw_bytes: bytes, filename: str = "") -> tuple[str, list[dict]]:
-    """解析员工上传的个人技能文件（支持单个 .md 或包含 SKILL.md 与受控脚本的 .zip）。"""
+    """解析三态技能文件（兼容纯规范 .md、含 references/templates/assets/scripts 的 .zip 或标准 .tgz/.tar.gz）。"""
     if not raw_bytes:
         raise ValueError("技能文件内容为空")
     if len(raw_bytes) > _WORKSHOP_ZIP_MAX:
-        raise ValueError("个人技能包大小不能超过 8MB")
+        raise ValueError("技能包大小不能超过 8MB")
 
     fname = str(filename or "").lower()
+    if fname.endswith((".tgz", ".tar.gz")) or raw_bytes[:2] == b"\x1f\x8b":
+        try:
+            tf = tarfile.open(fileobj=io.BytesIO(raw_bytes), mode="r:gz")
+        except Exception as exc:
+            raise ValueError("TGZ 压缩包损坏或格式非法") from exc
+        skill_md = ""
+        files: list[dict] = []
+        members = tf.getmembers()
+        if len(members) > 80:
+            raise ValueError("技能压缩包内文件数量超过上限（最多 80 个条目）")
+        valid_tar_entries: list[tuple[str, tarfile.TarInfo]] = []
+        for m in members:
+            norm_name = m.name.replace("\\", "/").lstrip("./")
+            if "\x00" in norm_name or norm_name.startswith("/"):
+                raise ValueError(f"压缩包内存在非法绝对路径: {m.name}")
+            parts = [p for p in norm_name.split("/") if p]
+            if ".." in parts or (parts and ":" in parts[0]):
+                raise ValueError(f"压缩包内存在非法越界路径: {m.name}")
+            if m.issym() or m.islnk() or m.isdev() or m.isfifo():
+                raise ValueError(f"压缩包内禁止包含符号链接或特殊设备文件: {m.name}")
+            if not m.isfile() or norm_name.startswith("__MACOSX"):
+                continue
+            valid_tar_entries.append((norm_name, m))
+
+        t_names = [n for n, _ in valid_tar_entries]
+        common_prefix = ""
+        top_dirs = {n.split("/", 1)[0] for n in t_names if "/" in n}
+        if len(top_dirs) == 1 and all("/" in n for n in t_names):
+            common_prefix = next(iter(top_dirs)) + "/"
+
+        total_uncompressed = 0
+        for norm_name, m in valid_tar_entries[:40]:
+            rel = norm_name[len(common_prefix):] if common_prefix and norm_name.startswith(common_prefix) else norm_name
+            rel = rel.strip().lstrip("/")
+            if not rel or ".." in rel.split("/"):
+                raise ValueError(f"压缩包内存在非法路径: {m.name}")
+            if m.size > _ZIP_SINGLE_FILE_MAX:
+                raise ValueError(f"单文件体积超限: {rel}")
+            fp = tf.extractfile(m)
+            data = fp.read(_ZIP_SINGLE_FILE_MAX + 1) if fp is not None else b""
+            if len(data) > _ZIP_SINGLE_FILE_MAX:
+                raise ValueError(f"单文件解压体积超限（防压缩炸弹）: {rel}")
+            total_uncompressed += len(data)
+            if total_uncompressed > _ZIP_UNCOMPRESSED_MAX:
+                raise ValueError("技能压缩包解压后总体积超过 12MB 安全上限")
+            if rel.lower() == "skill.md":
+                skill_md = data.decode("utf-8", errors="replace")
+            elif rel.lower() not in ("package.json", "cordis.patch.yml"):
+                files.append({"path": rel, "content_b64": base64.b64encode(data).decode("ascii")})
+        if not skill_md.strip():
+            raise ValueError("TGZ 技能包内必须包含 SKILL.md 说明文件")
+        return skill_md, files
+
     if fname.endswith(".zip") or raw_bytes[:4] == b"PK\x03\x04":
         try:
             zf = zipfile.ZipFile(io.BytesIO(raw_bytes))
@@ -1930,6 +1815,82 @@ def parse_uploaded_skill_archive(raw_bytes: bytes, filename: str = "") -> tuple[
     if not text_md.strip():
         raise ValueError("SKILL.md 内容不能为空")
     return text_md, []
+
+
+_FORBIDDEN_MCP_INFRA_HOSTS = {
+    "localhost",
+    "0.0.0.0",
+    "platform",
+    "hub",
+    "verdaccio",
+    "pypi",
+    "model-gateway",
+    "egress-proxy",
+    "mock-isc",
+    "platform-db",
+    "litellm-db",
+}
+
+
+def _merge_mcp_headers(raw_headers, prev_headers: dict | None = None) -> dict[str, str]:
+    """合并远程连接器请求头：对留空或掩码占位符（******）自动继承已存密文，对新值做长度收敛。"""
+    prev = prev_headers if isinstance(prev_headers, dict) else {}
+    headers = raw_headers if isinstance(raw_headers, dict) else {}
+    clean: dict[str, str] = {}
+    for k, v in headers.items():
+        ck = str(k).strip()[:80]
+        if not ck or any(ch in ck for ch in ("\r", "\n", ":")):
+            continue
+        sv = str(v)[:400]
+        if any(ch in sv for ch in ("\r", "\n")):
+            continue
+        if sv in ("******", "") and ck in prev:
+            clean[ck] = str(prev[ck])[:400]
+        elif sv and sv != "******":
+            clean[ck] = sv
+    return clean
+
+
+def _validate_mcp_connector_url(url: str, egress, service_hosts: set[str]) -> tuple[bool, int, str]:
+    """统一校验远程连接器 URL：拦截核心基础设施反控/SSRF，并复核平台联网出站白名单策略。"""
+    clean_url = str(url or "").strip()
+    parsed = urllib.parse.urlparse(clean_url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False, 400, "请填写合法的 http:// 或 https:// 远程连接地址"
+    host = parsed.hostname.lower()
+    if host in _FORBIDDEN_MCP_INFRA_HOSTS:
+        return False, 403, f"安全策略禁止将平台内部核心组件（{host}）登记为连接器目标"
+    allowed, reason = egress.is_url_allowed(clean_url, service_hosts)
+    if not allowed:
+        msg = str(reason or "")
+        return False, 403, msg if "白名单" in msg else f"未列入出站允许白名单：{msg}"
+    return True, 200, "ok"
+
+
+def _parse_mcp_rpc_body(resp: httpx.Response) -> dict | None:
+    """兼容解析 Streamable-HTTP MCP 返回的 application/json 或 text/event-stream (SSE) JSON-RPC 报文。"""
+    ctype = (resp.headers.get("content-type") or "").lower()
+    text_body = resp.text or ""
+    if "event-stream" in ctype or text_body.lstrip().startswith(("event:", "data:")):
+        last_obj = None
+        for line in text_body.splitlines():
+            s = line.strip()
+            if s.startswith("data:"):
+                raw_json = s[5:].strip()
+                if not raw_json or raw_json == "[DONE]":
+                    continue
+                try:
+                    parsed = json.loads(raw_json)
+                    if isinstance(parsed, dict):
+                        last_obj = parsed
+                except Exception:
+                    continue
+        return last_obj
+    try:
+        parsed = resp.json()
+        return parsed if isinstance(parsed, dict) else None
+    except Exception:
+        return None
 
 
 def register_catalog_routes(
@@ -2115,6 +2076,9 @@ def register_catalog_routes(
                 skill_md, files = parse_uploaded_skill_archive(raw, fname)
             except ValueError as exc:
                 return _err(400, str(exc))
+        if not desc:
+            desc = extract_skill_summary(skill_md, title)
+        skill_md = sanitize_skill_frontmatter(skill_md, slug or title or "skill", desc or title)
         try:
             saved = catalog.save_workshop_item(
                 name,
@@ -2150,10 +2114,9 @@ def register_catalog_routes(
         if transport != "streamable-http":
             return _err(400, "个人工坊仅开放受控远程 HTTP 连接器，禁止登记本地常驻子进程")
         url = str(body.get("url") or "").strip()
-        allowed, reason = egress.is_url_allowed(url, _service_hosts())
-        if not allowed:
-            msg = str(reason or "")
-            return _err(403, msg if "白名单" in msg else f"未列入出站允许白名单：{msg}")
+        ok_url, err_code, url_reason = _validate_mcp_connector_url(url, egress, _service_hosts())
+        if not ok_url:
+            return _err(err_code, url_reason)
         raw_id = body.get("id") or body.get("workshop_item_id")
         item_id = int(raw_id) if str(raw_id or "").isdigit() else None
         slug_raw = str(body.get("slug") or "")
@@ -2165,17 +2128,7 @@ def register_catalog_routes(
         if existing and (existing.get("username") != name or existing.get("category") != "mcp"):
             existing = None
         prev_headers = ((existing or {}).get("spec") or {}).get("headers") or {}
-        headers = body.get("headers") if isinstance(body.get("headers"), dict) else {}
-        clean_headers = {}
-        for k, v in headers.items():
-            ck = str(k).strip()[:80]
-            if not ck:
-                continue
-            sv = str(v)[:400]
-            if sv in ("******", "") and ck in prev_headers:
-                clean_headers[ck] = str(prev_headers[ck])[:400]
-            elif sv != "":
-                clean_headers[ck] = sv
+        clean_headers = _merge_mcp_headers(body.get("headers"), prev_headers)
         try:
             saved = catalog.save_workshop_item(
                 name,
@@ -2439,7 +2392,7 @@ def register_catalog_routes(
     # ---- 管理面：能力目录与组织授权 + 可视化新建编辑 + .tgz 上下架 ----
 
     async def admin_visual_save_catalog(request: Request):
-        """管理员在后台可视化创建或编辑官方数字员工（preset）与官方技能（skill），无需手工打包 .tgz。"""
+        """管理员在后台可视化创建或编辑声明式能力插件（preset 数字员工 / skill 三态技能 / mcp 扩展工具连接器）。"""
         actor, err = _admin(request)
         if err:
             return err
@@ -2451,8 +2404,8 @@ def register_catalog_routes(
             return _err(400, "bad json")
 
         cat = str(body.get("category") or "preset").strip().lower()
-        if cat not in ("preset", "skill"):
-            return _err(400, "可视化编排仅支持官方数字员工（preset）或官方技能（skill）")
+        if cat not in ("preset", "skill", "mcp"):
+            return _err(400, "在线可视化配置仅支持数字员工（preset）、技能（skill）或扩展工具连接器（mcp）")
 
         title = str(body.get("title") or "").strip()[:120]
         if not title:
@@ -2467,7 +2420,7 @@ def register_catalog_routes(
             existing = catalog.get_item(raw_item)
             item_id = raw_item
         else:
-            prefix_tag = "preset" if cat == "preset" else "skill"
+            prefix_tag = cat
             slug_seed = re.sub(r"[^a-z0-9]+", "-", str(body.get("slug") or title).lower()).strip("-")[:24]
             base_id = f"{prefix_tag}-{slug_seed}" if len(slug_seed) >= 2 else f"{prefix_tag}-{secrets.token_hex(3)}"
             item_id = base_id
@@ -2490,7 +2443,9 @@ def register_catalog_routes(
         resolved_vis = vis_mode or (existing["visibility_mode"] if existing else "public")
         org_ids = _parse_json_list(body.get("org_ids")) if "org_ids" in body else (existing["org_ids"] if existing else [])
         usernames = _parse_json_list(body.get("usernames")) if "usernames" in body else (existing["usernames"] if existing else [])
-        def_enabled = bool(body["default_enabled"]) if "default_enabled" in body else (existing["default_enabled"] if existing else True)
+        default_def_flag = False if cat == "mcp" else True
+        def_enabled = bool(body["default_enabled"]) if "default_enabled" in body else (existing["default_enabled"] if existing else default_def_flag)
+        replace_spec = False
 
         if cat == "preset":
             sys_prompt = str(body.get("systemPrompt") or body.get("prompt") or "").strip()
@@ -2524,7 +2479,8 @@ def register_catalog_routes(
                 "mcps": mcps_list,
                 "playwright": bool(body["playwright"]) if "playwright" in body else bool(prev_spec.get("playwright", False)),
             }
-        else:
+        elif cat == "skill":
+            replace_spec = True
             files: list[dict] = []
             if body.get("archive_b64"):
                 try:
@@ -2542,15 +2498,58 @@ def register_catalog_routes(
                         return _err(400, str(exc))
                 else:
                     files = list(prev_spec.get("files") or [])
+                    if isinstance(body.get("keep_files"), list):
+                        keep_set = {str(p or "").strip() for p in body["keep_files"] if str(p or "").strip()}
+                        files = [f for f in files if f.get("path") in keep_set]
             if not skill_md:
-                return _err(400, "请填写技能规范正文或上传包含 SKILL.md 的 .zip 技能包")
-            if not skill_md.startswith("---"):
-                skill_md = f"---\nname: {item_id}\ndescription: {desc or title}\n---\n\n{skill_md}\n"
+                return _err(400, "请填写技能规范正文或上传包含 SKILL.md 的技能包（.md / .zip / .tgz）")
+            if not desc:
+                desc = extract_skill_summary(skill_md, title)
+            skill_md = sanitize_skill_frontmatter(skill_md, item_id, desc or title)
             spec_payload = {
+                **({"author": prev_spec["author"]} if prev_spec.get("author") else {}),
                 "version": version,
                 "skill_md": skill_md,
                 **({"files": files} if files else {}),
             }
+        else:
+            prev_mcp = prev_spec.get("mcp") if isinstance(prev_spec.get("mcp"), dict) else {}
+            req_transport = str(body.get("transport") or prev_mcp.get("transport") or "streamable-http").strip().lower()
+            if req_transport in ("http", "sse"):
+                req_transport = "streamable-http"
+            if req_transport == "stdio":
+                if not existing or prev_mcp.get("transport") != "stdio":
+                    return _err(400, "在线可视化新建仅开放受控远程 HTTP 连接器；本地 stdio 或容器一体包请走导入标准包 (.tgz)")
+                spec_payload = {
+                    **prev_spec,
+                    "version": version,
+                    "mcp": dict(prev_mcp),
+                }
+            elif req_transport == "streamable-http":
+                replace_spec = not bool(prev_spec.get("managedService"))
+                url = str(body.get("url") or prev_mcp.get("url") or "").strip()
+                ok_url, err_code, url_reason = _validate_mcp_connector_url(url, egress, _service_hosts())
+                if not ok_url:
+                    return _err(err_code, url_reason)
+                prev_headers = prev_mcp.get("headers") if isinstance(prev_mcp.get("headers"), dict) else {}
+                clean_headers = (
+                    _merge_mcp_headers(body.get("headers"), prev_headers)
+                    if "headers" in body
+                    else dict(prev_headers)
+                )
+                spec_payload = {
+                    **({k: v for k, v in prev_spec.items() if k in ("managedService", "managedGatewayPrefix")}),
+                    "version": version,
+                    "mcp": {
+                        "transport": "streamable-http",
+                        "url": url,
+                        **({"headers": clean_headers} if clean_headers else {}),
+                    },
+                }
+            else:
+                return _err(400, f"不支持的连接器协议: {req_transport}")
+            if not desc:
+                desc = f"{title}扩展工具连接服务"
 
         saved = catalog.upsert_item(
             actor,
@@ -2566,6 +2565,7 @@ def register_catalog_routes(
             default_enabled=def_enabled,
             spec=spec_payload,
             source=existing["source"] if existing else "admin",
+            replace_spec=replace_spec,
         )
         audit.record(
             actor,
@@ -2573,7 +2573,124 @@ def register_catalog_routes(
             item_id,
             {"category": cat, "title": title, "visual": True, "updated": bool(existing)},
         )
-        return {"ok": True, "item": saved}
+        return {"ok": True, "item": _mask_catalog_item_for_browser(saved)}
+
+    async def admin_test_mcp_connector(request: Request):
+        """管理员在后台在线拨测远程 Streamable-HTTP MCP 连接器连通性并预览可用工具列表。"""
+        actor, err = _admin(request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            return _err(400, "bad json")
+        if not isinstance(body, dict):
+            return _err(400, "bad json")
+
+        item_key = str(body.get("item") or "").strip()
+        existing = catalog.get_item(item_key) if item_key else None
+        prev_mcp = ((existing or {}).get("spec") or {}).get("mcp") if existing else {}
+        if not isinstance(prev_mcp, dict):
+            prev_mcp = {}
+
+        url = str(body.get("url") or prev_mcp.get("url") or "").strip()
+        ok_url, err_code, url_reason = _validate_mcp_connector_url(url, egress, _service_hosts())
+        if not ok_url:
+            return _err(err_code, url_reason)
+
+        prev_headers = prev_mcp.get("headers") if isinstance(prev_mcp.get("headers"), dict) else {}
+        merged_headers = (
+            _merge_mcp_headers(body.get("headers"), prev_headers)
+            if "headers" in body
+            else dict(prev_headers)
+        )
+        req_headers = {
+            "Accept": "application/json, text/event-stream",
+            "Content-Type": "application/json",
+            **merged_headers,
+        }
+
+        import time as _time
+
+        t0 = _time.monotonic()
+        tools_out: list[dict] = []
+        server_info: dict = {}
+        try:
+            async with httpx.AsyncClient(timeout=8.0, follow_redirects=False) as cli:
+                init_resp = await cli.post(
+                    url,
+                    headers=req_headers,
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "initialize",
+                        "params": {
+                            "protocolVersion": "2024-11-05",
+                            "capabilities": {},
+                            "clientInfo": {"name": "dsh-platform-ops-probe", "version": "2.0.0"},
+                        },
+                    },
+                )
+                elapsed_ms = int((_time.monotonic() - t0) * 1000)
+                if init_resp.status_code in (401, 403):
+                    return _err(400, f"目标连接器鉴权未通过（HTTP {init_resp.status_code}），请检查鉴权请求头")
+                if init_resp.status_code >= 400:
+                    return _err(502, f"目标连接器握手返回异常状态（HTTP {init_resp.status_code}）")
+
+                init_json = _parse_mcp_rpc_body(init_resp) or {}
+                if isinstance(init_json.get("error"), dict):
+                    return _err(400, f"MCP 初始化返回错误：{init_json['error'].get('message') or init_json['error']}")
+                init_res = init_json.get("result") if isinstance(init_json.get("result"), dict) else {}
+                if isinstance(init_res.get("serverInfo"), dict):
+                    server_info = {
+                        "name": str(init_res["serverInfo"].get("name") or "")[:80],
+                        "version": str(init_res["serverInfo"].get("version") or "")[:40],
+                    }
+
+                sess_id = init_resp.headers.get("mcp-session-id") or init_resp.headers.get("Mcp-Session-Id")
+                follow_headers = {**req_headers, **({"Mcp-Session-Id": sess_id} if sess_id else {})}
+                try:
+                    await cli.post(
+                        url,
+                        headers=follow_headers,
+                        json={"jsonrpc": "2.0", "method": "notifications/initialized"},
+                    )
+                except httpx.HTTPError:
+                    pass
+
+                list_resp = await cli.post(
+                    url,
+                    headers=follow_headers,
+                    json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+                )
+                elapsed_ms = int((_time.monotonic() - t0) * 1000)
+                if list_resp.status_code < 400:
+                    list_json = _parse_mcp_rpc_body(list_resp) or {}
+                    raw_tools = ((list_json.get("result") or {}).get("tools") if isinstance(list_json.get("result"), dict) else None) or []
+                    for t in raw_tools[:60]:
+                        if isinstance(t, dict) and t.get("name"):
+                            tools_out.append(
+                                {
+                                    "name": str(t.get("name") or "")[:80],
+                                    "description": str(t.get("description") or "")[:200],
+                                }
+                            )
+        except httpx.HTTPError as exc:
+            return _err(502, f"连接远程 MCP 服务失败：{exc}")
+
+        audit.record(
+            actor,
+            "mcp_probe",
+            url[:120],
+            {"tool_count": len(tools_out), "ms": elapsed_ms},
+        )
+        return {
+            "ok": True,
+            "ms": elapsed_ms,
+            "server_info": server_info,
+            "tool_count": len(tools_out),
+            "tools": tools_out,
+        }
 
     def _guardian_ctx() -> tuple[str, str]:
         g_url = (
@@ -2737,23 +2854,36 @@ def register_catalog_routes(
 
         existing_cat = catalog.get_item(pkg)
         q_cat = (request.query_params.get("category") or "").strip().lower()
-        if dsh.get("appKind") == "business-app":
-            category = "app"
-        elif kind == "plugin" and (
-            q_cat == "plugin"
-            or dsh.get("category") == "plugin"
-            or (existing_cat and existing_cat.get("category") == "plugin")
-        ):
-            category = "plugin"
-        elif kind == "plugin":
-            category = "app"
-        else:
-            category = kind
-
         try:
             frontend_data, service_tar, be_cfg = split_tgz_frontend_and_service(data, pkg, dsh)
         except ValueError as exc:
             return _err(400, str(exc))
+
+        _skeleton_plugins = {
+            "dsh-web-nav",
+            "dsh-web-library",
+            "dsh-web-market",
+            "dsh-web-browser-sidebar",
+            "dsh-web-entry-menu",
+            "dsh-web-default-model",
+        }
+        if kind == "plugin":
+            is_business_app = (
+                dsh.get("appKind") == "business-app"
+                or q_cat == "app"
+                or dsh.get("category") == "app"
+                or service_tar is not None
+                or (existing_cat and existing_cat.get("category") == "app")
+                or (
+                    pkg.startswith("dsh-web-")
+                    and pkg not in _skeleton_plugins
+                    and q_cat != "plugin"
+                    and dsh.get("category") != "plugin"
+                )
+            )
+            category = "app" if is_business_app else "plugin"
+        else:
+            category = kind
 
         managed_svc_name = ""
         if service_tar is not None:
@@ -2894,12 +3024,25 @@ def register_catalog_routes(
         title = str(mkt.get("title") or dsh.get("title") or pkg).strip()
         desc = str(mkt.get("description") or manifest.get("description") or "").strip()
 
+        tgz_skill_extra: dict = {}
+        if kind == "skill" and len(frontend_data) <= _WORKSHOP_ZIP_MAX:
+            try:
+                sk_md, sk_files = parse_uploaded_skill_archive(frontend_data, f"{pkg}.tgz")
+                if not desc:
+                    desc = extract_skill_summary(sk_md, title)
+                tgz_skill_extra["skill_md"] = sanitize_skill_frontmatter(sk_md, pkg, desc or title)
+                if sk_files:
+                    tgz_skill_extra["files"] = sk_files
+            except ValueError:
+                pass
+
         q_vis = request.query_params.get("visibility_mode")
         q_orgs = request.query_params.get("org_ids")
         q_def = request.query_params.get("default_enabled")
         spec_payload = {
             "version": version,
             "registry": reg,
+            **tgz_skill_extra,
             **({"mcp": dsh.get("mcp")} if kind == "mcp" and dsh.get("mcp") else {}),
             **({"preset": dsh.get("preset")} if kind == "preset" and dsh.get("preset") else {}),
             **({"appKind": dsh.get("appKind")} if dsh.get("appKind") else {}),
@@ -3159,13 +3302,28 @@ def register_catalog_routes(
         except ValueError as exc:
             return _err(409, str(exc))
 
+        req_payload = req_row.get("payload") or {}
+        req_desc = req_row["description"]
+        if req_row["category"] == "skill" and not req_desc:
+            req_desc = extract_skill_summary(str(req_payload.get("skill_md") or ""), req_row["title"])
+        approved_skill_md = (
+            sanitize_skill_frontmatter(
+                str(req_payload.get("skill_md") or ""),
+                pkg_name,
+                req_desc or req_row["title"],
+            )
+            if req_row["category"] == "skill"
+            else ""
+        )
+        approved_files = req_payload.get("files") if req_row["category"] == "skill" else None
+
         saved_cat = catalog.upsert_item(
             actor,
             item=pkg_name,
             category=req_row["category"],
             kind=req_row["category"],
             title=req_row["title"],
-            description=req_row["description"],
+            description=req_desc,
             version=version,
             visibility_mode=vis_mode,
             org_ids=org_ids,
@@ -3176,9 +3334,11 @@ def register_catalog_routes(
                 "author": req_row["username"],
                 **({"mcp": dsh.get("mcp")} if dsh.get("mcp") else {}),
                 **({"preset": dsh.get("preset")} if dsh.get("preset") else {}),
-                **({"skill_md": (req_row.get("payload") or {}).get("skill_md")} if req_row["category"] == "skill" else {}),
+                **({"skill_md": approved_skill_md} if req_row["category"] == "skill" else {}),
+                **({"files": approved_files} if approved_files else {}),
             },
             source="workshop",
+            replace_spec=(req_row["category"] == "skill"),
         )
         audit.record(
             actor,
@@ -3361,6 +3521,7 @@ def register_catalog_routes(
     app.add_api_route(prefix + "/api/admin/catalog", admin_list_catalog, methods=["GET"])
     app.add_api_route(prefix + "/api/admin/catalog", admin_publish_tgz, methods=["POST"])
     app.add_api_route(prefix + "/api/admin/catalog/visual", admin_visual_save_catalog, methods=["POST"])
+    app.add_api_route(prefix + "/api/admin/catalog/test-mcp", admin_test_mcp_connector, methods=["POST"])
     app.add_api_route(prefix + "/api/admin/apps/{service_name}/logs", admin_managed_app_logs, methods=["GET"])
     app.add_api_route(prefix + "/api/admin/catalog/{item:path}", admin_patch_catalog, methods=["PATCH"])
     app.add_api_route(prefix + "/api/admin/catalog/{name_arg:path}", admin_unpublish_catalog, methods=["DELETE"])

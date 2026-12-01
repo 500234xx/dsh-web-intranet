@@ -156,6 +156,7 @@ export function IntranetMirrorsPanel() {
   const toast = useToast();
 
   const [subTab, setSubTab] = useState('pypi'); // 'pypi' | 'npm' | 'artifacts'
+  const [guideOpen, setGuideOpen] = useState(false);
   const [guideMode, setGuideMode] = useState('terminal'); // 'terminal' | 'sandbox' | 'direct'
   const [osMode, setOsMode] = useState('unix'); // 'unix' | 'win'
 
@@ -168,9 +169,25 @@ export function IntranetMirrorsPanel() {
   const [selectedPypi, setSelectedPypi] = useState([]);
   const [selectedNpm, setSelectedNpm] = useState([]);
 
-  const [pypiData, setPypiData] = useState({ public_index_url: '', stats: {}, projects: [] });
-  const [npmData, setNpmData] = useState({ public_registry_url: '', stats: {}, packages: [] });
-  const [artData, setArtData] = useState({ public_base_url: '', categories: [], stats: {}, items: [] });
+  const [pypiData, setPypiData] = useState({
+    public_index_url: '',
+    mirror_public_origin: '',
+    stats: {},
+    projects: [],
+  });
+  const [npmData, setNpmData] = useState({
+    public_registry_url: '',
+    mirror_public_origin: '',
+    stats: {},
+    packages: [],
+  });
+  const [artData, setArtData] = useState({
+    public_base_url: '',
+    mirror_public_origin: '',
+    categories: [],
+    stats: {},
+    items: [],
+  });
 
   const [loading, setLoading] = useState(true);
   const [errors, setErrors] = useState({ pypi: '', npm: '', artifacts: '' });
@@ -221,6 +238,7 @@ export function IntranetMirrorsPanel() {
       if (pypiRes && typeof pypiRes === 'object') {
         setPypiData({
           public_index_url: pypiRes.public_index_url || '',
+          mirror_public_origin: pypiRes.mirror_public_origin || '',
           stats: pypiRes.stats || {},
           projects: Array.isArray(pypiRes.projects) ? pypiRes.projects : [],
         });
@@ -228,6 +246,7 @@ export function IntranetMirrorsPanel() {
       if (npmRes && typeof npmRes === 'object') {
         setNpmData({
           public_registry_url: npmRes.public_registry_url || '',
+          mirror_public_origin: npmRes.mirror_public_origin || '',
           stats: npmRes.stats || {},
           packages: Array.isArray(npmRes.packages) ? npmRes.packages : [],
         });
@@ -235,6 +254,7 @@ export function IntranetMirrorsPanel() {
       if (artRes && typeof artRes === 'object') {
         setArtData({
           public_base_url: artRes.public_base_url || '',
+          mirror_public_origin: artRes.mirror_public_origin || '',
           categories: Array.isArray(artRes.categories) ? artRes.categories : [],
           stats: artRes.stats || {},
           items: Array.isArray(artRes.items) ? artRes.items : [],
@@ -310,22 +330,56 @@ export function IntranetMirrorsPanel() {
   );
 
   const { origin, hostname, isHttp } = useMemo(() => getBrowserLocationInfo(), []);
-  const pypiIndexUrl = origin ? `${origin}/pypi/simple/` : pypiData.public_index_url || '/pypi/simple/';
-  const npmRegistryUrl = origin ? `${origin}/npm/` : npmData.public_registry_url || '/npm/';
-  const artifactsBaseUrl = origin ? `${origin}/artifacts/` : artData.public_base_url || '/artifacts/';
+  const mirrorOverride = useMemo(
+    () =>
+      String(
+        pypiData.mirror_public_origin ||
+          npmData.mirror_public_origin ||
+          artData.mirror_public_origin ||
+          '',
+      )
+        .trim()
+        .replace(/\/+$/, ''),
+    [pypiData.mirror_public_origin, npmData.mirror_public_origin, artData.mirror_public_origin],
+  );
+  const effectiveOrigin = mirrorOverride || origin;
+  const { effectiveHostname, effectiveIsHttp } = useMemo(() => {
+    if (mirrorOverride) {
+      try {
+        const u = new URL(mirrorOverride);
+        return {
+          effectiveHostname: u.hostname || hostname,
+          effectiveIsHttp: u.protocol === 'http:',
+        };
+      } catch {
+        // ignore malformed override URL
+      }
+    }
+    return { effectiveHostname: hostname, effectiveIsHttp: isHttp };
+  }, [mirrorOverride, hostname, isHttp]);
+
+  const pypiIndexUrl = effectiveOrigin
+    ? `${effectiveOrigin}/pypi/simple/`
+    : pypiData.public_index_url || '/pypi/simple/';
+  const npmRegistryUrl = effectiveOrigin
+    ? `${effectiveOrigin}/npm/`
+    : npmData.public_registry_url || '/npm/';
+  const artifactsBaseUrl = effectiveOrigin
+    ? `${effectiveOrigin}/artifacts/`
+    : artData.public_base_url || '/artifacts/';
 
   const pypiPersistCmd = useMemo(() => {
     if (osMode === 'win') {
-      if (isHttp) {
-        return `pip config set global.index-url "${pypiIndexUrl}"\npip config set global.trusted-host "${hostname}"`;
+      if (effectiveIsHttp) {
+        return `pip config set global.index-url "${pypiIndexUrl}"\npip config set global.trusted-host "${effectiveHostname}"`;
       }
       return `pip config set global.index-url "${pypiIndexUrl}"`;
     }
-    if (isHttp) {
-      return `pip config set global.index-url ${pypiIndexUrl}\npip config set global.trusted-host ${hostname}`;
+    if (effectiveIsHttp) {
+      return `pip config set global.index-url ${pypiIndexUrl}\npip config set global.trusted-host ${effectiveHostname}`;
     }
     return `pip config set global.index-url ${pypiIndexUrl}`;
-  }, [osMode, isHttp, pypiIndexUrl, hostname]);
+  }, [osMode, effectiveIsHttp, pypiIndexUrl, effectiveHostname]);
 
   const samplePypiPkg = useMemo(() => {
     const firstFeatured = pypiData.projects.find((p) => p.featured !== false);
@@ -333,19 +387,19 @@ export function IntranetMirrorsPanel() {
   }, [pypiData.projects]);
 
   const pypiSingleCmd = useMemo(() => {
-    const trustArg = isHttp ? ` --trusted-host ${hostname}` : '';
+    const trustArg = effectiveIsHttp ? ` --trusted-host ${effectiveHostname}` : '';
     if (osMode === 'win') {
       return `pip install ${samplePypiPkg} -i "${pypiIndexUrl}"${trustArg}`;
     }
     return `pip install ${samplePypiPkg} -i ${pypiIndexUrl}${trustArg}`;
-  }, [osMode, isHttp, hostname, pypiIndexUrl, samplePypiPkg]);
+  }, [osMode, effectiveIsHttp, effectiveHostname, pypiIndexUrl, samplePypiPkg]);
 
   const npmConfigCmd = `npm config set registry ${npmRegistryUrl}\npnpm config set registry ${npmRegistryUrl}`;
   const uiKitInstallCmd = `npm install @dsh-web/ui --registry ${npmRegistryUrl}`;
 
   const artifactTerminalCmd = useMemo(() => {
     if (artData.items.length > 0) {
-      const { fullUrl } = resolveArtifactUrls(artData.items[0], origin);
+      const { fullUrl } = resolveArtifactUrls(artData.items[0], effectiveOrigin);
       if (osMode === 'win') {
         return `Invoke-WebRequest -Uri "${fullUrl}" -OutFile "${artData.items[0].filename}"`;
       }
@@ -355,7 +409,7 @@ export function IntranetMirrorsPanel() {
       return `Invoke-WebRequest -Uri "${artifactsBaseUrl}db-drivers/<文件名>" -OutFile "<文件名>"`;
     }
     return `curl -fsSLO ${artifactsBaseUrl}db-drivers/<驱动或工具包文件名>`;
-  }, [artData.items, origin, artifactsBaseUrl, osMode]);
+  }, [artData.items, effectiveOrigin, artifactsBaseUrl, osMode]);
 
   // 计算推荐主包与底层依赖数量及分类计数
   const pypiDepCount = useMemo(
@@ -488,22 +542,22 @@ export function IntranetMirrorsPanel() {
 
   const batchInstallCmd = useMemo(() => {
     if (subTab === 'pypi' && selectedPypi.length > 0) {
-      const trustFlag = isHttp ? ` --trusted-host ${hostname}` : '';
+      const trustFlag = effectiveIsHttp ? ` --trusted-host ${effectiveHostname}` : '';
       return `pip install ${selectedPypi.join(' ')} -i ${pypiIndexUrl}${trustFlag}`;
     }
     if (subTab === 'npm' && selectedNpm.length > 0) {
       return `npm install ${selectedNpm.join(' ')} --registry ${npmRegistryUrl}`;
     }
     return '';
-  }, [subTab, selectedPypi, selectedNpm, isHttp, hostname, pypiIndexUrl, npmRegistryUrl]);
+  }, [subTab, selectedPypi, selectedNpm, effectiveIsHttp, effectiveHostname, pypiIndexUrl, npmRegistryUrl]);
 
   const handleBatchExport = useCallback(() => {
     if (subTab === 'pypi' && selectedPypi.length > 0) {
       const byName = new Map(pypiData.projects.map((p) => [p.name, p]));
       const lines = [
-        '# 信通千问内网 Python 软件源依赖清单',
+        '# 渝电光明内网 Python 软件源依赖清单',
         `--index-url ${pypiIndexUrl}`,
-        ...(isHttp ? [`--trusted-host ${hostname}`] : []),
+        ...(effectiveIsHttp ? [`--trusted-host ${effectiveHostname}`] : []),
         '',
         ...selectedPypi.map((name) => {
           const ver = byName.get(name)?.latest_version;
@@ -526,7 +580,17 @@ export function IntranetMirrorsPanel() {
       triggerTextDownload('package.dependencies.json', snippet, 'application/json;charset=utf-8');
       if (toast) toast('已导出 package.json 依赖片段');
     }
-  }, [subTab, selectedPypi, selectedNpm, pypiData.projects, npmData.packages, pypiIndexUrl, isHttp, hostname, toast]);
+  }, [
+    subTab,
+    selectedPypi,
+    selectedNpm,
+    pypiData.projects,
+    npmData.packages,
+    pypiIndexUrl,
+    effectiveIsHttp,
+    effectiveHostname,
+    toast,
+  ]);
 
   const activeError = errors[subTab];
   const filteredPypi = filteredPypiResult.rows;
@@ -584,6 +648,16 @@ export function IntranetMirrorsPanel() {
           />
           <Button
             size="sm"
+            variant={guideOpen ? 'secondary' : 'ghost'}
+            icon="book"
+            data-testid="mirrors-guide-toggle-btn"
+            aria-expanded={guideOpen ? 'true' : 'false'}
+            onClick={() => setGuideOpen((v) => !v)}
+          >
+            接入说明
+          </Button>
+          <Button
+            size="sm"
             variant="ghost"
             icon="refresh"
             data-testid="mirrors-refresh-btn"
@@ -603,34 +677,53 @@ export function IntranetMirrorsPanel() {
         </div>
       </div>
 
-      {/* 顶部紧凑三端配源指引卡片 */}
-      <section className="q-mirror-guide" data-testid="mirrors-guide-card">
-        <div className="q-mirror-guide__head">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-            <span className="q-mirror-guide__title">三端接入指引</span>
-            <Segmented
-              value={guideMode}
-              onChange={setGuideMode}
-              testId="mirrors-guide-mode-seg"
-              items={[
-                { value: 'terminal', label: '本机终端配源', testId: 'mirrors-guide-terminal' },
-                { value: 'sandbox', label: '平台对话与工坊直用', testId: 'mirrors-guide-sandbox' },
-                { value: 'direct', label: '离线文件直链说明', testId: 'mirrors-guide-direct' },
-              ]}
-            />
+      {/* 默认收折的渐进披露「接入说明」卡片（点击顶栏「接入说明」按需展开） */}
+      {guideOpen ? (
+        <section className="q-mirror-guide" data-testid="mirrors-guide-card">
+          <div className="q-mirror-guide__head">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+              <span className="q-mirror-guide__title">接入说明</span>
+              <Segmented
+                value={guideMode}
+                onChange={setGuideMode}
+                testId="mirrors-guide-mode-seg"
+                items={[
+                  { value: 'terminal', label: '本机终端配源', testId: 'mirrors-guide-terminal' },
+                  { value: 'sandbox', label: '平台对话与工坊直用', testId: 'mirrors-guide-sandbox' },
+                  { value: 'direct', label: '离线文件直链说明', testId: 'mirrors-guide-direct' },
+                ]}
+              />
+              {effectiveOrigin ? (
+                <Tag>
+                  {mirrorOverride
+                    ? `固定源地址 · ${effectiveOrigin}`
+                    : `当前源地址 · ${effectiveOrigin}`}
+                </Tag>
+              ) : null}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              {guideMode === 'terminal' ? (
+                <Segmented
+                  value={osMode}
+                  onChange={setOsMode}
+                  testId="mirrors-os-seg"
+                  items={[
+                    { value: 'unix', label: 'macOS / Linux', testId: 'mirrors-os-unix' },
+                    { value: 'win', label: 'Windows PowerShell', testId: 'mirrors-os-win' },
+                  ]}
+                />
+              ) : null}
+              <Button
+                size="sm"
+                variant="ghost"
+                icon="chevronUp"
+                data-testid="mirrors-guide-collapse-btn"
+                onClick={() => setGuideOpen(false)}
+              >
+                收起
+              </Button>
+            </div>
           </div>
-          {guideMode === 'terminal' ? (
-            <Segmented
-              value={osMode}
-              onChange={setOsMode}
-              testId="mirrors-os-seg"
-              items={[
-                { value: 'unix', label: 'macOS / Linux', testId: 'mirrors-os-unix' },
-                { value: 'win', label: 'Windows PowerShell', testId: 'mirrors-os-win' },
-              ]}
-            />
-          ) : null}
-        </div>
 
         {guideMode === 'terminal' ? (
           subTab === 'pypi' ? (
@@ -794,7 +887,8 @@ export function IntranetMirrorsPanel() {
             </Button>
           </div>
         )}
-      </section>
+        </section>
+      ) : null}
 
       {/* 分类胶囊筛选 + 右上角「显示底层依赖包（N）」开关 */}
       <div className="q-mirror-catbar">
@@ -1029,7 +1123,7 @@ export function IntranetMirrorsPanel() {
               const ver = proj.latest_version || proj.version || '';
               const sizeStr = formatBytes(proj.total_bytes ?? proj.size, { emptyOnZero: true });
               const fileCount = proj.file_count ?? (Array.isArray(proj.files) ? proj.files.length : 0);
-              const trustFlag = isHttp ? ` --trusted-host ${hostname}` : '';
+              const trustFlag = effectiveIsHttp ? ` --trusted-host ${effectiveHostname}` : '';
               const installCmd = `pip install ${proj.name} -i ${pypiIndexUrl}${trustFlag}`;
               const catLabel = proj.category_label || PYPI_CATEGORY_LABEL[proj.category] || '基础依赖库';
               const isChecked = selectedPypiSet.has(proj.name);
@@ -1249,7 +1343,7 @@ export function IntranetMirrorsPanel() {
             const catLabel =
               item.category_label || ARTIFACT_CATEGORY_LABEL[item.category] || item.category || '通用工具';
             const sizeStr = formatBytes(item.size ?? item.total_bytes, { emptyOnZero: true });
-            const { href, fullUrl } = resolveArtifactUrls(item, origin);
+            const { href, fullUrl } = resolveArtifactUrls(item, effectiveOrigin);
             const curlCmd = `curl -fsSLO ${fullUrl}`;
             const rowKey = `${item.category}-${item.filename}`;
             return (

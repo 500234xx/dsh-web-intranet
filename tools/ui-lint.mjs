@@ -16,7 +16,6 @@ import { fileURLToPath } from 'node:url';
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TOKEN_CANDIDATES = [
   path.join(REPO_ROOT, 'deploy/instance/ui-kit/src/tokens.css'),
-  path.join(REPO_ROOT, 'plugin/dsh-web-supervision/vendor/ui-kit/src/tokens.css'),
 ];
 const DEFINED_Q_TOKENS = new Set();
 for (const tp of TOKEN_CANDIDATES) {

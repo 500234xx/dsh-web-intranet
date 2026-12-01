@@ -109,7 +109,7 @@ export async function renderModels(view, toolsEl) {
                 .join('')}
             </select>
           </div>
-          <div class="q-subtle">员工工作台统一使用「信通千问」标准模型入口，后台更换主用模型立即生效、无需重启任何工作台。</div>
+          <div class="q-subtle">员工工作台统一使用「渝电光明」标准模型入口，后台更换主用模型立即生效、无需重启任何工作台。</div>
         </div>
 
         <div class="ops-card ops-card--subtle">

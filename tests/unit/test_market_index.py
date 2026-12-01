@@ -162,15 +162,26 @@ def test_market_detail_metadata_rides_through():
     assert plugin["detail"]["icon"] == "<svg/>"
 
 
-def test_retired_builtin_ids_filtered_and_manifest_15_plugins_loaded():
-    """已列入 plugins-manifest.json retired_builtin_ids 的旧包（防旧卷僵尸复活）一律剔除，合法在役插件保留。"""
+def test_retired_builtin_ids_filtered_and_manifest_10_plugins_loaded():
+    """已列入 plugins-manifest.json retired_builtin_ids 的 7 款清退插件与历史旧包一律剔除，10 款纯离线在役插件（8 通用默认开启 + 2 专项按需开启，含 dsh-univer-office@0.6.2 与 dsh-md-plus@0.6.2）保留。"""
     manifest_plugins = load_workbench_plugins_from_manifest()
-    assert len(manifest_plugins) == 15
+    assert len(manifest_plugins) == 10
     assert sum(1 for p in manifest_plugins if p["default_enabled"]) == 8
-    assert sum(1 for p in manifest_plugins if not p["default_enabled"]) == 7
+    assert sum(1 for p in manifest_plugins if not p["default_enabled"]) == 2
+    assert any(p["item"] == "dsh-univer-office" and p["version"] == "0.6.2" and p["default_enabled"] is True for p in manifest_plugins)
+    assert any(p["item"] == "dsh-md-plus" and p["version"] == "0.6.2" and p["default_enabled"] is True for p in manifest_plugins)
+    assert any(p["item"] == "dsh-genui" and p["version"] == "0.3.4" and p["default_enabled"] is True for p in manifest_plugins)
 
     retired = retired_builtin_ids()
+    assert "dsh-univer-office" not in retired
     for expected_retired in (
+        "dsh-office-kit",
+        "dsh-deepread",
+        "dsh-markdown-editor-typora",
+        "dsh-notify-me",
+        "dsh-drawai",
+        "dsh-file-review",
+        "dsh-agent-compare",
         "dsh-office-tools",
         "dsh-excel-chat",
         "@tt-a1i/archify-dsh",
@@ -179,6 +190,8 @@ def test_retired_builtin_ids_filtered_and_manifest_15_plugins_loaded():
         "mcp-office-toolkit",
         "mcp-enterprise-utils",
         "preset-platform-guide",
+        "preset-doc-writer",
+        "preset-portal-inspector",
         "skill-sgcc-gongwen",
     ):
         assert expected_retired in retired
@@ -191,21 +204,22 @@ def test_retired_builtin_ids_filtered_and_manifest_15_plugins_loaded():
         }
         for pkg_name in (
             "@deepseek-ai/dsh-experimental-voice-input-bundle",
-            "dsh-office-tools",
-            "dsh-excel-chat",
-            "@tt-a1i/archify-dsh",
-            "dsh-context",
-            "dsh-univer-office",
+            "dsh-office-kit",
+            "dsh-deepread",
             "dsh-markdown-editor-typora",
+            "dsh-notify-me",
+            "dsh-drawai",
             "dsh-file-review",
+            "dsh-agent-compare",
+            "dsh-univer-office",
+            "dsh-md-plus",
             "gongwen-skill",
         )
     ]
     index = build_market_index(docs, "http://verdaccio:4873")
     names = [p["name"] for p in index["plugins"]]
     assert names == [
-        "dsh-file-review",
-        "dsh-markdown-editor-typora",
+        "dsh-md-plus",
         "dsh-univer-office",
         "gongwen-skill",
     ]

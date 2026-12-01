@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 信通千问（dsh-web-intranet）五子栈解耦集群统一运维与平滑迁移脚本
+# 渝电光明（dsh-web-intranet）五子栈解耦集群统一运维与平滑迁移脚本
 set -euo pipefail
 
 DEPLOY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

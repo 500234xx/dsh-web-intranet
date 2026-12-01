@@ -610,27 +610,44 @@ class LibraryStore:
         scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
         return [item for _, _, item in scored[:lim]]
 
-    def search_chunks(self, username: str, query: str, *, limit: int = 8) -> list[dict]:
-        """MCP 分块全文检索：严格限定在调用者本人的 personal:<username> 空间内。"""
+    def search_chunks(
+        self,
+        username: str,
+        query: str,
+        *,
+        limit: int = 8,
+        path_prefix: str = "",
+    ) -> list[dict]:
+        """MCP 分块全文检索：严格限定在调用者本人的 personal:<username> 空间内，可选限定子目录前缀。"""
         self.ensure()
         sid = personal_space_id(username)
         lim = max(1, min(int(limit or 8), 30))
         q = str(query or "").strip()
         if not q:
             return []
+        norm_prefix = ""
+        if str(path_prefix or "").strip():
+            try:
+                norm_prefix = normalize_personal_rel_path(str(path_prefix).strip())
+            except ValueError:
+                norm_prefix = ""
         terms = [t for t in re.split(r"\s+", q) if t][:6]
 
         with self.engine.connect() as conn:
+            raw_docs = conn.execute(
+                text(
+                    "SELECT id, rel_path, title, ext, size_bytes, updated_at, content_text"
+                    " FROM library_docs"
+                    " WHERE space_id = :sid AND COALESCE(is_folder, 0) = 0 AND COALESCE(is_deleted, 0) = 0"
+                ),
+                {"sid": sid},
+            ).all()
             docs = {
                 r.id: r
-                for r in conn.execute(
-                    text(
-                        "SELECT id, rel_path, title, ext, size_bytes, updated_at, content_text"
-                        " FROM library_docs"
-                        " WHERE space_id = :sid AND COALESCE(is_folder, 0) = 0 AND COALESCE(is_deleted, 0) = 0"
-                    ),
-                    {"sid": sid},
-                ).all()
+                for r in raw_docs
+                if not norm_prefix
+                or (r.rel_path or "") == norm_prefix
+                or (r.rel_path or "").startswith(f"{norm_prefix}/")
             }
             if not docs:
                 return []
@@ -774,6 +791,10 @@ LIBRARY_MCP_TOOLS = [
             "type": "object",
             "properties": {
                 "query": {"type": "string", "description": "检索关键词或问题短语"},
+                "path_prefix": {
+                    "type": "string",
+                    "description": "可选限定检索的文件夹相对路径前缀（如 数据分析与图表专家 或 2026电网迎峰度冬）",
+                },
                 "limit": {"type": "integer", "description": "返回最大分块条数（默认 8）"},
             },
             "required": ["query"],
@@ -810,12 +831,14 @@ def handle_library_mcp_call(
             q = str(args.get("query") or "").strip()
             if not q:
                 return {"content": [{"type": "text", "text": "错误：query 检索词不能为空"}], "isError": True}
+            prefix = str(args.get("path_prefix") or "").strip()
             hits = library.search_chunks(
                 username,
                 q,
                 limit=int(args.get("limit") or 8),
+                path_prefix=prefix,
             )
-            audit.record(username, "library_search", q[:200], {"hits": len(hits)})
+            audit.record(username, "library_search", q[:200], {"hits": len(hits), "path_prefix": prefix})
             return {
                 "content": [
                     {

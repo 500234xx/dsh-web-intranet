@@ -303,6 +303,13 @@ function fmtTime(val, { dateOnly = false } = {}) {
   }
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
+function instanceApiUrl(apiPath) {
+  const clean = String(apiPath || "").replace(/^\/+/, "");
+  if (typeof window === "undefined") return `/${clean}`;
+  const m = String(window.location.pathname || "").match(/^(\/user\/[^/]+)/);
+  const prefix = m ? m[1] : "";
+  return `${prefix}/${clean}`;
+}
 function fillComposerInput(promptText, { onlyIfEmpty = false } = {}) {
   if (typeof document === "undefined" || !promptText) return false;
   const ce = document.querySelector('[data-composer-seat] [contenteditable="true"]') || document.querySelector('[data-composer-input="true"]') || document.querySelector('[contenteditable="true"][role="textbox"]') || document.querySelector('[contenteditable="true"]');
@@ -338,6 +345,81 @@ function fillComposerInput(promptText, { onlyIfEmpty = false } = {}) {
   else ta.value = promptText;
   ta.dispatchEvent(new Event("input", { bubbles: true }));
   ta.focus();
+  return true;
+}
+function submitComposerInput(promptText, { onlyIfEmpty = true } = {}) {
+  const filled = fillComposerInput(promptText, { onlyIfEmpty });
+  if (!filled || typeof document === "undefined") return false;
+  const isStopOrCancelBtn = (btn) => {
+    const lbl = String(
+      btn && (btn.getAttribute("aria-label") || btn.getAttribute("title") || btn.textContent) || ""
+    ).toLowerCase();
+    return lbl.includes("stop") || lbl.includes("停止") || lbl.includes("cancel") || lbl.includes("取消");
+  };
+  let attempts = 0;
+  const maxAttempts = 60;
+  const tryClickSend = () => {
+    attempts += 1;
+    try {
+      const anyStop = Array.from(document.querySelectorAll("button")).some(
+        (b) => !b.disabled && isStopOrCancelBtn(b)
+      );
+      if (anyStop && attempts < maxAttempts) {
+        setTimeout(tryClickSend, 250);
+        return;
+      }
+      fillComposerInput(promptText, { onlyIfEmpty: true });
+      const explicitSend = document.querySelector(
+        'button[aria-label="Send message"]:not([disabled]), button[aria-label*="发送"]:not([disabled])'
+      );
+      if (explicitSend) {
+        explicitSend.click();
+        return;
+      }
+      const equipBar = document.querySelector('[data-testid="composer-equipment-bar"]');
+      let card = document.querySelector("[data-composer-card]") || document.querySelector("[data-composer-seat]");
+      if (!card && equipBar) {
+        let p = equipBar.parentElement;
+        for (let i = 0; i < 4 && p; i += 1) {
+          if (p.querySelector('[contenteditable="true"][role="textbox"]')) {
+            card = p;
+            break;
+          }
+          p = p.parentElement;
+        }
+      }
+      if (card) {
+        const buttons = Array.from(card.querySelectorAll("button:not([disabled])")).filter(
+          (btn) => !btn.closest('[data-testid="composer-equipment-bar"]') && !btn.closest('[data-testid="composer-citation-strip"]') && btn.getAttribute("aria-label") !== "Add files or run commands" && !isStopOrCancelBtn(btn) && !btn.hasAttribute("aria-haspopup") && btn.getAttribute("aria-expanded") === null
+        );
+        const sendBtn = buttons[buttons.length - 1];
+        if (sendBtn) {
+          sendBtn.click();
+          return;
+        }
+      }
+      if (attempts < maxAttempts) {
+        setTimeout(tryClickSend, 250);
+        return;
+      }
+      const ce = document.querySelector('[contenteditable="true"][role="textbox"]') || document.querySelector('[data-composer-input="true"]') || document.querySelector('[contenteditable="true"]');
+      if (ce) {
+        ce.focus();
+        ce.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Enter",
+            code: "Enter",
+            keyCode: 13,
+            which: 13,
+            bubbles: true,
+            cancelable: true
+          })
+        );
+      }
+    } catch {
+    }
+  };
+  setTimeout(tryClickSend, 120);
   return true;
 }
 
@@ -646,7 +728,7 @@ function extractStepHostname(rawUrl) {
 function frameSrc(step) {
   if (!step) return "";
   if (step.local_file) {
-    return `api/dsh-web-browser/frame?file=${encodeURIComponent(step.local_file)}`;
+    return instanceApiUrl(`api/dsh-web-browser/frame?file=${encodeURIComponent(step.local_file)}`);
   }
   if (step.frame_id) {
     return `${PBASE}/api/me/browser-frames/${step.frame_id}.png`;
@@ -674,7 +756,7 @@ function InteractiveLoginView({ loginPause, onResumed }) {
     if (typeof document !== "undefined" && document.hidden) return;
     frameInflightRef.current = true;
     try {
-      const r = await fetch("api/dsh-web-browser/interact/frame", {
+      const r = await fetch(instanceApiUrl("api/dsh-web-browser/interact/frame"), {
         credentials: "same-origin",
         cache: "no-store"
       });
@@ -706,7 +788,7 @@ function InteractiveLoginView({ loginPause, onResumed }) {
   const postInteractEvent = (0, import_react4.useCallback)(
     async (payload, refreshSoon = false) => {
       try {
-        await fetch("api/dsh-web-browser/interact/event", {
+        await fetch(instanceApiUrl("api/dsh-web-browser/interact/event"), {
           method: "POST",
           credentials: "same-origin",
           headers: { "content-type": "application/json" },
@@ -884,7 +966,7 @@ function InteractiveLoginView({ loginPause, onResumed }) {
   const handleResumeClick = async () => {
     setResuming(true);
     try {
-      const r = await fetch("api/dsh-web-browser/interact/resume", {
+      const r = await fetch(instanceApiUrl("api/dsh-web-browser/interact/resume"), {
         method: "POST",
         credentials: "same-origin",
         headers: { "content-type": "application/json" },
@@ -898,10 +980,10 @@ function InteractiveLoginView({ loginPause, onResumed }) {
       }
       setFrame((prev) => ({ ...prev, imageSrc: "" }));
       const turnRunning = typeof document !== "undefined" && Boolean(document.querySelector("[data-chat-running]"));
-      const prefilled = !turnRunning ? fillComposerInput("我已完成页面登录，请继续执行刚才的网页任务。", { onlyIfEmpty: true }) : false;
+      const autoSent = !turnRunning ? submitComposerInput("我已完成页面登录，请继续执行刚才的网页任务。", { onlyIfEmpty: true }) : false;
       if (toast) {
         toast(
-          prefilled ? "已恢复自动操作，继续指令已填入对话输入框，按回车即可继续" : "已恢复自动操作，可继续对话指令"
+          autoSent ? "已完成登录接管，正在自动继续执行网页任务" : "已恢复自动操作，智能体将继续执行任务"
         );
       }
       onResumed(data);
@@ -1107,7 +1189,7 @@ function LivePanel({ sessionId, useStore, actions }) {
     if (typeof document !== "undefined" && document.hidden) return;
     try {
       const q = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : "";
-      const r = await fetch(`api/dsh-web-browser/status${q}`, {
+      const r = await fetch(instanceApiUrl(`api/dsh-web-browser/status${q}`), {
         credentials: "same-origin",
         cache: "no-store"
       });
@@ -1122,7 +1204,7 @@ function LivePanel({ sessionId, useStore, actions }) {
   }, [sessionId, applyStatusData]);
   (0, import_react4.useEffect)(() => {
     if (sessionId) {
-      fetch("api/dsh-web-browser/active-session", {
+      fetch(instanceApiUrl("api/dsh-web-browser/active-session"), {
         method: "POST",
         credentials: "same-origin",
         headers: { "content-type": "application/json" },
@@ -1483,7 +1565,7 @@ function apply(ctx) {
         if (inflight || typeof document !== "undefined" && document.hidden) return;
         inflight = true;
         try {
-          const r = await fetch("api/dsh-web-browser/status", {
+          const r = await fetch(instanceApiUrl("api/dsh-web-browser/status"), {
             credentials: "same-origin",
             cache: "no-store"
           });

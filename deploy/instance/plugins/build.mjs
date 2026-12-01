@@ -20,7 +20,6 @@ const PLUGINS = [
 function resolveEsbuildCmd() {
   const candidates = [
     process.env.ESBUILD_BIN,
-    path.resolve(__dirname, '../../../../dsh-supervision/plugin/dsh-web-supervision/node_modules/.bin/esbuild'),
     path.resolve(__dirname, '../../../node_modules/.bin/esbuild'),
   ].filter(Boolean);
 

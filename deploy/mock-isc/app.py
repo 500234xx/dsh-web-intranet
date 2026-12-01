@@ -427,29 +427,53 @@ async def _admin_gate(request: Request, call_next):
     return resp
 
 
-LOGIN_PAGE = """<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8">
-<title>统一权限平台登录 · 信通千问</title><style>
-*{box-sizing:border-box}
-body{font:13.5px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+CQ_BRAND_LOGO_URI = (
+    "data:image/svg+xml;base64,"
+    "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA5NiA5NiIgZmlsbD0ibm9uZSI+"
+    "CiAgPGRlZnM+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImNxLWJnIiB4MT0iMTAiIHkxPSI2IiB4Mj0iODYiIHkyPSI5MCIg"
+    "Z3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjMEI5"
+    "NDdDIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iNTIlIiBzdG9wLWNvbG9yPSIjMDA2QjVCIi8+CiAgICAgIDxzdG9wIG9mZnNl"
+    "dD0iMTAwJSIgc3RvcC1jb2xvcj0iIzAwNDkzRSIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICAgIDxsaW5lYXJHcmFkaWVu"
+    "dCBpZD0iY3EtcmltIiB4MT0iMTQiIHkxPSI2IiB4Mj0iODIiIHkyPSI5MCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25V"
+    "c2UiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjOUFGOEUxIiBzdG9wLW9wYWNpdHk9IjAuMzgiLz4K"
+    "ICAgICAgPHN0b3Agb2Zmc2V0PSI1NSUiIHN0b3AtY29sb3I9IiNGRkZGRkYiIHN0b3Atb3BhY2l0eT0iMC4wNiIvPgogICAg"
+    "ICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiMwMDJFMjciIHN0b3Atb3BhY2l0eT0iMC4yOCIvPgogICAgPC9s"
+    "aW5lYXJHcmFkaWVudD4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0iY3EtdGFpbCIgeDE9IjY2IiB5MT0iNTIiIHgyPSI4MCIg"
+    "eTI9IjY2IiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29s"
+    "b3I9IiNGRkZGRkYiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjOUVGN0UyIi8+CiAgICA8L2xp"
+    "bmVhckdyYWRpZW50PgogIDwvZGVmcz4KICA8cmVjdCB4PSI0IiB5PSI0IiB3aWR0aD0iODgiIGhlaWdodD0iODgiIHJ4PSIy"
+    "MiIgZmlsbD0idXJsKCNjcS1iZykiLz4KICA8cmVjdCB4PSI0Ljc1IiB5PSI0Ljc1IiB3aWR0aD0iODYuNSIgaGVpZ2h0PSI4"
+    "Ni41IiByeD0iMjEuMjUiIHN0cm9rZT0idXJsKCNjcS1yaW0pIiBzdHJva2Utd2lkdGg9IjEuNSIvPgogIDxwYXRoIGQ9Ik0z"
+    "OC45IDM3LjJBMTQuNSAxNC41IDAgMSAwIDM4LjkgNTguOCIgc3Ryb2tlPSIjRkZGRkZGIiBzdHJva2Utd2lkdGg9IjcuNiIg"
+    "c3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+CiAgPGNpcmNsZSBjeD0iNjMuNiIgY3k9IjQ4IiByPSIxNC41IiBzdHJva2U9IiNG"
+    "RkZGRkYiIHN0cm9rZS13aWR0aD0iNy42Ii8+CiAgPHBhdGggZD0iTTY4LjYgNTMuNkw3OS4yIDY0LjIiIHN0cm9rZT0idXJs"
+    "KCNjcS10YWlsKSIgc3Ryb2tlLXdpZHRoPSI3LjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgo8L3N2Zz4="
+)
+
+LOGIN_PAGE = f"""<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8">
+<title>统一权限平台登录 · 渝电光明</title>
+<link rel="icon" type="image/svg+xml" href="{CQ_BRAND_LOGO_URI}">
+<style>
+*{{box-sizing:border-box}}
+body{{font:13.5px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
 display:flex;justify-content:center;align-items:center;min-height:100vh;margin:0;
-background:#F7F8FA;color:#182220}
-.card{background:#FFFFFF;border:1px solid #E5EBE9;border-radius:12px;
-box-shadow:0 2px 10px rgba(17,27,25,.04);padding:34px 36px;width:380px;max-width:calc(100vw - 32px)}
-.logo{display:flex;align-items:center;gap:9px;margin-bottom:4px}
-.mark{width:26px;height:26px;border-radius:6px;background:#006B5B;color:#fff;
-display:flex;align-items:center;justify-content:center;font-weight:600;font-size:11.5px;letter-spacing:.3px}
-h1{font-size:17px;font-weight:600;margin:0;color:#111B19}
-p{color:#687673;font-size:12.5px;margin:4px 0 20px}
-label{display:block;font-size:12px;color:#52615E;margin:12px 0 5px;font-weight:500}
-input{width:100%;height:36px;padding:6px 11px;border:1px solid #D5DFDC;border-radius:7px;font:inherit;font-size:13px;background:#fff;color:#182220;transition:border-color .12s,box-shadow .12s}
-input:focus{outline:none;border-color:#006B5B;box-shadow:0 0 0 2.5px rgba(0,107,91,.11)}
-button{width:100%;height:36px;margin-top:16px;background:#006B5B;color:#fff;font-weight:500;
-border:0;border-radius:7px;font:inherit;font-size:13.5px;cursor:pointer;transition:background .12s}
-button:hover{background:#005447}
-.err{color:#C43228;font-size:12.5px;min-height:18px;margin-top:8px}
+background:#F7F9F8;color:#182220}}
+.card{{background:#FFFFFF;border:1px solid #E3ECE9;border-radius:14px;
+box-shadow:0 4px 20px rgba(0,78,66,.06);padding:36px 36px 32px;width:392px;max-width:calc(100vw - 32px)}}
+.logo{{display:flex;align-items:center;gap:11px;margin-bottom:22px;padding-bottom:16px;border-bottom:1px solid #EDF2F0}}
+.mark-logo{{width:36px;height:36px;display:block;flex-shrink:0;object-fit:contain}}
+.brand-txt{{display:flex;flex-direction:column;gap:2px}}
+h1{{font-size:18px;line-height:22px;font-weight:650;letter-spacing:.015em;margin:0;color:#111B19}}
+.sub{{color:#647370;font-size:12px;line-height:16px;margin:0}}
+label{{display:block;font-size:12px;color:#52615E;margin:12px 0 5px;font-weight:500}}
+input{{width:100%;height:38px;padding:6px 11px;border:1px solid #D5DFDC;border-radius:8px;font:inherit;font-size:13px;background:#fff;color:#182220;transition:border-color .12s,box-shadow .12s}}
+input:focus{{outline:none;border-color:#006B5B;box-shadow:0 0 0 2.5px rgba(0,107,91,.12)}}
+button{{width:100%;height:38px;margin-top:16px;background:#006B5B;color:#fff;font-weight:600;
+border:0;border-radius:8px;font:inherit;font-size:13.5px;cursor:pointer;transition:background .12s}}
+button:hover{{background:#005447}}
+.err{{color:#C43228;font-size:12.5px;min-height:18px;margin-top:8px}}
 </style></head><body><div class="card">
-<div class="logo"><div class="mark">ISC</div><h1>统一权限认证</h1></div>
-<p>信通千问 · 统一身份认证登录</p>
+<div class="logo"><img class="mark-logo" src="{CQ_BRAND_LOGO_URI}" width="36" height="36" alt="渝电光明"><div class="brand-txt"><h1>渝电光明</h1><p class="sub">统一权限认证 · ISC_SSO 单点登录</p></div></div>
 <form method="post" action="/isc_sso/oauth2.0/authorize">
 <input type="hidden" name="client_id" value="__CID__">
 <input type="hidden" name="redirect_uri" value="__URI__">
@@ -1196,179 +1220,6 @@ async def biz_demo_logout(request: Request):
     resp = RedirectResponse("/biz-demo/login", status_code=302)
     resp.delete_cookie(BIZ_COOKIE_NAME, path="/biz-demo")
     return resp
-
-
-DEMO_MCP_BEARER_TOKEN = "demo-secret-2026"
-
-DEMO_MCP_TOOLS = [
-    {
-        "name": "query_meeting_rooms",
-        "description": "查询内网办公楼会议室指定日期与时段的空闲预约状态、容纳人数及音视频投屏设备配置。",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "date": {"type": "string", "description": "查询日期（YYYY-MM-DD），默认当天"},
-                "time_slot": {"type": "string", "description": "期望时段（如 上午 / 下午 / 14:00-16:00），默认全天"},
-                "min_capacity": {"type": "integer", "description": "最少参会人数（可选）"},
-            },
-        },
-    },
-    {
-        "name": "query_duty_schedule",
-        "description": "查询各部门及业务中心当日或指定日期的值班排班表（带班负责人、主值/副值专责与值班内线）。",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "date": {"type": "string", "description": "查询日期（YYYY-MM-DD），默认当天"},
-                "dept": {"type": "string", "description": "部门或中心名称（如 调控中心 / 数字平台架构中心 / 安全监察部）"},
-            },
-        },
-    },
-]
-
-
-def _tool_demo_meeting_rooms(args: dict) -> str:
-    q_date = str(args.get("date") or time.strftime("%Y-%m-%d")).strip()[:10]
-    slot = str(args.get("time_slot") or "全天").strip()[:40]
-    min_cap = int(args.get("min_capacity") or 0)
-    rooms = [
-        {
-            "room": "综合楼 302 第一会议室",
-            "capacity": 24,
-            "equipment": "双屏无线投屏、高清视频终端",
-            "status": "空闲可约",
-            "available_slots": ["09:00-12:00", "14:00-18:00"],
-        },
-        {
-            "room": "综合楼 508 专题研讨室",
-            "capacity": 12,
-            "equipment": "电子白板、无线投屏",
-            "status": "下午空闲",
-            "available_slots": ["14:00-17:30"],
-        },
-        {
-            "room": "通信楼 201 应急会商室",
-            "capacity": 36,
-            "equipment": "多路视频会商系统、录音归档",
-            "status": "空闲可约",
-            "available_slots": ["08:30-12:00", "14:00-18:00"],
-        },
-    ]
-    if min_cap > 0:
-        rooms = [r for r in rooms if r["capacity"] >= min_cap]
-    return json.dumps(
-        {
-            "date": q_date,
-            "requested_slot": slot,
-            "available_count": len(rooms),
-            "rooms": rooms,
-        },
-        ensure_ascii=False,
-        indent=2,
-    )
-
-
-def _tool_demo_duty_schedule(args: dict) -> str:
-    q_date = str(args.get("date") or time.strftime("%Y-%m-%d")).strip()[:10]
-    dept_kw = str(args.get("dept") or "").strip()
-    schedules = [
-        {
-            "dept": "调控中心",
-            "leader": "陈值长",
-            "primary_duty": "周工",
-            "backup_duty": "林工",
-            "ext_phone": "8201",
-            "shift": "24小时双岗值守",
-        },
-        {
-            "dept": "数字平台架构中心",
-            "leader": "沈主任",
-            "primary_duty": "邓工",
-            "backup_duty": "王工",
-            "ext_phone": "8308",
-            "shift": "08:30-20:30 平台巡检",
-        },
-        {
-            "dept": "安全监察部",
-            "leader": "陈主任",
-            "primary_duty": "王专责",
-            "backup_duty": "张专责",
-            "ext_phone": "8110",
-            "shift": "全天应急联络",
-        },
-    ]
-    if dept_kw:
-        matched = [s for s in schedules if dept_kw in s["dept"]]
-        if matched:
-            schedules = matched
-    return json.dumps({"date": q_date, "schedules": schedules}, ensure_ascii=False, indent=2)
-
-
-@app.post("/mcp-demo")
-async def mock_demo_connector_mcp(request: Request):
-    """联调模拟容器提供的标准 Streamable-HTTP 扩展工具连接器演示端点（正式投产切真 ISC 时天然不带入生产）。"""
-    expected = (os.environ.get("DSH_DEMO_MCP_TOKEN") or DEMO_MCP_BEARER_TOKEN).strip()
-    auth = request.headers.get("authorization", "").strip()
-    if not auth.lower().startswith("bearer "):
-        return JSONResponse(
-            {"error": f"缺少鉴权请求头，请填写 Authorization: Bearer {DEMO_MCP_BEARER_TOKEN}"},
-            status_code=401,
-        )
-    parts = auth.split(None, 1)
-    provided = parts[1].strip() if len(parts) == 2 else ""
-    if not provided or not secrets.compare_digest(provided, expected):
-        return JSONResponse({"error": "连接器鉴权口令不正确，请核对 Bearer 令牌"}, status_code=401)
-    try:
-        body = await request.json()
-    except Exception:
-        return JSONResponse({"error": "invalid JSON body"}, status_code=400)
-    if not isinstance(body, dict):
-        return JSONResponse({"error": "invalid JSON body"}, status_code=400)
-
-    method = str(body.get("method") or "")
-    mid = body.get("id")
-    if method == "initialize":
-        proto = (body.get("params") or {}).get("protocolVersion") if isinstance(body.get("params"), dict) else None
-        return {
-            "jsonrpc": "2.0",
-            "id": mid,
-            "result": {
-                "protocolVersion": proto or "2024-11-05",
-                "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": "mcp-intranet-demo", "version": "2.1.0"},
-            },
-        }
-    if method == "ping":
-        return {"jsonrpc": "2.0", "id": mid, "result": {}}
-    if method.startswith("notifications/"):
-        return Response(status_code=202)
-    if method == "tools/list":
-        return {"jsonrpc": "2.0", "id": mid, "result": {"tools": DEMO_MCP_TOOLS}}
-    if method == "tools/call":
-        params = body.get("params") if isinstance(body.get("params"), dict) else {}
-        tname = str(params.get("name") or "")
-        targs = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
-        handlers = {
-            "query_meeting_rooms": _tool_demo_meeting_rooms,
-            "query_duty_schedule": _tool_demo_duty_schedule,
-        }
-        fn = handlers.get(tname)
-        if not fn:
-            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"unknown tool: {tname}"}}
-        try:
-            out_text = fn(targs)
-        except Exception as exc:
-            return {
-                "jsonrpc": "2.0",
-                "id": mid,
-                "result": {"content": [{"type": "text", "text": f"工具执行失败：{exc}"}], "isError": True},
-            }
-        return {
-            "jsonrpc": "2.0",
-            "id": mid,
-            "result": {"content": [{"type": "text", "text": out_text}], "isError": False},
-        }
-    return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}}
 
 
 @app.get("/")

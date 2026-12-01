@@ -1,10 +1,10 @@
-import './reactShim.js';
 import React from 'react';
 import { Icon, ensureQinghengStyles } from '@dsh-web/ui';
 import { LibraryPage } from './LibraryPage.jsx';
 import {
   NS,
   PANEL_ID,
+  buildSessionFileResourceUri,
   ensureLibraryStyles,
   extBadgeText,
   libraryFetch,
@@ -17,6 +17,18 @@ function LibraryNavIcon() {
       <Icon name="book" size={16} />
     </span>
   );
+}
+
+function resolveMountedOrActiveSessionId(ctx) {
+  const mounted = ctx.sidebarRight?.mounted?.getSnapshot?.();
+  if (mounted) return String(mounted);
+  const byId = ctx.sessions?.list?.getSnapshot?.()?.byId || {};
+  const mainRetained = Object.values(byId).find(
+    (s) => s && ((s.retainedBy && s.retainedBy.mainView) || 0) > 0,
+  );
+  if (mainRetained?.id) return String(mainRetained.id);
+  const firstAny = Object.values(byId).find((s) => s && s.id);
+  return firstAny?.id ? String(firstAny.id) : '';
 }
 
 export const inject = {
@@ -40,6 +52,65 @@ export function apply(ctx) {
   });
   const t = ctx.locale.bind(NS);
 
+  const openInNativeSidebar = async (rawRelPath) => {
+    const cleanRel = String(rawRelPath || '')
+      .replace(/\\/g, '/')
+      .replace(/^\/+/, '')
+      .trim();
+    if (!cleanRel || !ctx.sidebarRight) return false;
+
+    if (ctx.layout && typeof ctx.layout.closePanel === 'function') {
+      ctx.layout.closePanel();
+    } else if (ctx.layout && typeof ctx.layout.selectPanel === 'function') {
+      ctx.layout.selectPanel(null);
+    }
+
+    let sessionId = resolveMountedOrActiveSessionId(ctx);
+    if (!sessionId) {
+      if (typeof window !== 'undefined' && typeof window.__dshStartPresetSession === 'function') {
+        sessionId = (await window.__dshStartPresetSession('standard')) || '';
+      } else if (ctx.uiWorkspace && typeof ctx.uiWorkspace.startSession === 'function') {
+        ctx.uiWorkspace.startSession();
+      }
+    }
+
+    const deadline = Date.now() + 2400;
+    while (Date.now() < deadline) {
+      const mountedSid = ctx.sidebarRight?.mounted?.getSnapshot?.();
+      if (mountedSid) {
+        sessionId = String(mountedSid);
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    if (!sessionId) {
+      sessionId = resolveMountedOrActiveSessionId(ctx);
+    }
+    if (!sessionId) return false;
+
+    const address = buildSessionFileResourceUri(sessionId, cleanRel);
+    if (!address) return false;
+
+    try {
+      const mountedSid = ctx.sidebarRight?.mounted?.getSnapshot?.();
+      if (mountedSid && typeof ctx.sidebarRight.openResource === 'function') {
+        ctx.sidebarRight.openResource(address);
+        return true;
+      }
+      if (typeof ctx.sidebarRight.openResourceIn === 'function') {
+        ctx.sidebarRight.openResourceIn(sessionId, address);
+        return true;
+      }
+    } catch {
+      return false;
+    }
+    return false;
+  };
+
+  if (typeof window !== 'undefined') {
+    window.__dshOpenNativeFilePreview = openInNativeSidebar;
+  }
+
   ctx.slots.register(
     {
       name: 'main',
@@ -47,9 +118,7 @@ export function apply(ctx) {
       locale: NS,
       inject: () => ({
         layout: ctx.layout,
-        sidebarRight: ctx.sidebarRight,
-        sessions: ctx.sessions,
-        uiWorkspace: ctx.uiWorkspace,
+        onOpenNativePreview: openInNativeSidebar,
       }),
     },
     LibraryPage,
@@ -91,6 +160,7 @@ export function apply(ctx) {
             value: JSON.stringify({
               id: relPath,
               relPath,
+              scope: 'file',
               title: displayTitle,
               ext: d.ext || '',
             }),
@@ -117,6 +187,7 @@ export function apply(ctx) {
           {
             id: d.id || d.relPath,
             relPath: d.relPath || d.id,
+            scope: 'file',
             title: d.title || candidate.name,
             ext: d.ext || '',
           },

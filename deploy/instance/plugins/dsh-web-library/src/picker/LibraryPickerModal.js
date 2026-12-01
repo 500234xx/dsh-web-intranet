@@ -43,7 +43,7 @@ export function installGlobalPickerModal() {
     head.className = 'q-modal__head';
     const title = document.createElement('h3');
     title.className = 'q-modal__title';
-    title.textContent = '选择个人资料库文件';
+    title.textContent = '选择个人资料库问答范围';
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'q-icon-btn q-icon-btn--sm';
@@ -58,35 +58,151 @@ export function installGlobalPickerModal() {
     body.className = 'q-modal__body';
     body.style.cssText = 'display:flex;flex-direction:column;gap:12px;';
 
+    // 1. 一键选择「全量个人资料库」
+    const allLibBtn = document.createElement('button');
+    allLibBtn.type = 'button';
+    allLibBtn.setAttribute('data-testid', 'library-pick-all-btn');
+    allLibBtn.style.cssText =
+      'display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:12px 14px;border-radius:var(--q-r-md);border:1px solid var(--q-brand);background:var(--q-brand-subtle);color:var(--q-brand-text,var(--q-brand));cursor:pointer;text-align:left;font-family:var(--q-font-sans);';
+
+    const allLeft = document.createElement('span');
+    allLeft.style.cssText = 'display:flex;flex-direction:column;gap:2px;min-width:0;';
+    const allTitle = document.createElement('span');
+    allTitle.style.cssText = 'font-size:14px;font-weight:600;';
+    allTitle.textContent = '全量个人资料库（检索全部文件夹与文档）';
+    const allDesc = document.createElement('span');
+    allDesc.style.cssText = 'font-size:12px;color:var(--q-text-2);font-weight:400;';
+    allDesc.textContent = '不确定文件在哪个目录时直接选此项，智能体将自动跨全库检索并附上原文出处';
+    allLeft.appendChild(allTitle);
+    allLeft.appendChild(allDesc);
+
+    const allAct = document.createElement('span');
+    allAct.style.cssText = 'font-size:12.5px;font-weight:600;flex-shrink:0;';
+    allAct.textContent = '一键关联';
+    allLibBtn.appendChild(allLeft);
+    allLibBtn.appendChild(allAct);
+    allLibBtn.onclick = () => {
+      close();
+      if (onPicked) {
+        onPicked({
+          id: '__library_all__',
+          scope: 'all',
+          title: '全量个人资料库',
+        });
+      }
+    };
+
+    // 2. 按文件夹选择范围
+    const folderWrap = document.createElement('div');
+    folderWrap.style.cssText = 'display:none;flex-direction:column;gap:6px;';
+    const folderLabel = document.createElement('div');
+    folderLabel.className = 'q-subtle';
+    folderLabel.style.fontWeight = '600';
+    folderLabel.textContent = '或按文件夹限定范围：';
+    const folderChips = document.createElement('div');
+    folderChips.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;max-height:92px;overflow-y:auto;';
+    folderWrap.appendChild(folderLabel);
+    folderWrap.appendChild(folderChips);
+
+    // 3. 搜索并勾选单份或多份具体文件
+    const fileLabel = document.createElement('div');
+    fileLabel.className = 'q-subtle';
+    fileLabel.style.fontWeight = '600';
+    fileLabel.textContent = '或勾选具体文件（支持多选）：';
+
     const searchInput = document.createElement('input');
     searchInput.type = 'search';
     searchInput.className = 'q-input';
     searchInput.placeholder = '跨多级文件夹搜索文件名或正文关键词…';
+    searchInput.setAttribute('data-testid', 'library-picker-search');
 
     const listEl = document.createElement('div');
-    listEl.style.cssText = 'max-height:340px;overflow-y:auto;display:flex;flex-direction:column;';
+    listEl.style.cssText = 'max-height:240px;overflow-y:auto;display:flex;flex-direction:column;';
+
+    const selectedMap = new Map();
+    let currentItems = [];
+
+    const footer = document.createElement('div');
+    footer.className = 'q-modal__foot';
+    footer.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;';
+
+    const selHint = document.createElement('span');
+    selHint.className = 'q-subtle';
+    selHint.textContent = '未勾选文件（亦可双击单行直接选定）';
+
+    const footActions = document.createElement('div');
+    footActions.style.cssText = 'display:flex;align-items:center;gap:8px;';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'q-btn q-btn--ghost q-btn--sm';
+    cancelBtn.textContent = '取消';
+    cancelBtn.onclick = close;
+
+    const confirmBtn = document.createElement('button');
+    confirmBtn.type = 'button';
+    confirmBtn.className = 'q-btn q-btn--primary q-btn--sm';
+    confirmBtn.setAttribute('data-testid', 'library-picker-confirm-btn');
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = '确认关联所选文件';
+    confirmBtn.onclick = () => {
+      if (selectedMap.size === 0) return;
+      const chosen = [...selectedMap.values()];
+      close();
+      if (onPicked) {
+        onPicked(chosen.length === 1 ? chosen[0] : chosen);
+      }
+    };
+
+    const syncFooter = () => {
+      const cnt = selectedMap.size;
+      confirmBtn.disabled = cnt === 0;
+      confirmBtn.textContent = cnt > 0 ? `确认关联 (${cnt})` : '确认关联所选文件';
+      selHint.textContent = cnt > 0 ? `已勾选 ${cnt} 份文件` : '未勾选文件（亦可双击单行直接选定）';
+    };
+
+    footActions.appendChild(cancelBtn);
+    footActions.appendChild(confirmBtn);
+    footer.appendChild(selHint);
+    footer.appendChild(footActions);
 
     const renderDocs = (items) => {
+      currentItems = Array.isArray(items) ? items : [];
       listEl.replaceChildren();
-      const files = Array.isArray(items) ? items : [];
-      if (!files.length) {
+      if (!currentItems.length) {
         const empty = document.createElement('div');
         empty.className = 'q-subtle';
-        empty.style.cssText = 'padding:28px 12px;text-align:center;';
+        empty.style.cssText = 'padding:24px 12px;text-align:center;';
         empty.textContent = '未找到匹配的资料库文件';
         listEl.appendChild(empty);
         return;
       }
-      for (const d of files) {
+      for (const d of currentItems) {
         const relPath = d.rel_path || d.relPath || d.doc_id || '';
         if (!relPath) continue;
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.style.cssText =
-          'display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:10px 8px;border:0;border-bottom:1px solid var(--q-line);background:transparent;cursor:pointer;text-align:left;font-family:var(--q-font-sans);color:var(--q-text-1);';
+        const docMeta = {
+          id: relPath,
+          relPath,
+          scope: 'file',
+          title: d.title || relPath.split('/').pop(),
+          ext: d.ext || '',
+        };
+        const checked = selectedMap.has(relPath);
+
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.setAttribute('data-testid', `library-pick-file-${relPath}`);
+        row.style.cssText =
+          `display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:9px 8px;border:0;border-bottom:1px solid var(--q-line);background:${checked ? 'var(--q-brand-subtle)' : 'transparent'};cursor:pointer;text-align:left;font-family:var(--q-font-sans);color:var(--q-text-1);border-radius:var(--q-r-sm);`;
 
         const left = document.createElement('span');
         left.style.cssText = 'display:inline-flex;align-items:center;gap:8px;min-width:0;flex:1;';
+
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = checked;
+        cb.tabIndex = -1;
+        cb.style.cssText = 'accent-color:var(--q-brand);pointer-events:none;flex-shrink:0;';
 
         const badge = extBadgeText(d);
         const ext = document.createElement('span');
@@ -97,8 +213,9 @@ export function installGlobalPickerModal() {
         const nm = document.createElement('span');
         nm.style.cssText =
           'font-size:13.5px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
-        nm.textContent = d.title || relPath.split('/').pop();
+        nm.textContent = docMeta.title;
 
+        left.appendChild(cb);
         left.appendChild(ext);
         left.appendChild(nm);
 
@@ -107,20 +224,57 @@ export function installGlobalPickerModal() {
         sp.style.flexShrink = '0';
         sp.textContent = d.parent_path || d.parentPath || '根目录';
 
-        btn.appendChild(left);
-        btn.appendChild(sp);
-        btn.onclick = () => {
-          close();
-          if (onPicked) {
-            onPicked({
-              id: relPath,
-              relPath,
-              title: d.title || relPath.split('/').pop(),
-              ext: d.ext || '',
-            });
+        row.appendChild(left);
+        row.appendChild(sp);
+
+        row.onclick = () => {
+          if (selectedMap.has(relPath)) {
+            selectedMap.delete(relPath);
+          } else {
+            selectedMap.set(relPath, docMeta);
           }
+          syncFooter();
+          renderDocs(currentItems);
         };
-        listEl.appendChild(btn);
+        row.ondblclick = () => {
+          close();
+          if (onPicked) onPicked(docMeta);
+        };
+        listEl.appendChild(row);
+      }
+    };
+
+    const loadFolders = async () => {
+      try {
+        const treeData = await libraryFetch('tree');
+        const folders = Array.isArray(treeData && treeData.folders)
+          ? treeData.folders.filter((f) => f && f.relPath)
+          : [];
+        if (!folders.length) return;
+        folderChips.replaceChildren();
+        for (const f of folders.slice(0, 16)) {
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.setAttribute('data-testid', `library-pick-folder-${f.relPath}`);
+          chip.style.cssText =
+            'display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:var(--q-r-pill);border:1px solid var(--q-line-strong);background:var(--q-surface-1);color:var(--q-text-1);font-family:var(--q-font-sans);font-size:12.5px;font-weight:500;cursor:pointer;';
+          chip.textContent = `${f.relPath} (${f.fileCount || 0})`;
+          chip.onclick = () => {
+            close();
+            if (onPicked) {
+              onPicked({
+                id: `__folder__:${f.relPath}`,
+                scope: 'folder',
+                relPath: f.relPath,
+                title: `文件夹：${f.relPath}`,
+              });
+            }
+          };
+          folderChips.appendChild(chip);
+        }
+        folderWrap.style.display = 'flex';
+      } catch {
+        // ignore folder load failure
       }
     };
 
@@ -139,16 +293,21 @@ export function installGlobalPickerModal() {
       timer = setTimeout(() => void queryDocs(searchInput.value.trim()), 180);
     };
 
+    body.appendChild(allLibBtn);
+    body.appendChild(folderWrap);
+    body.appendChild(fileLabel);
     body.appendChild(searchInput);
     body.appendChild(listEl);
     modal.appendChild(head);
     modal.appendChild(body);
+    modal.appendChild(footer);
     wrap.appendChild(modal);
     root.appendChild(scrim);
     root.appendChild(wrap);
     document.body.appendChild(root);
 
     setTimeout(() => searchInput.focus(), 30);
+    void loadFolders();
     void queryDocs('');
   };
 }

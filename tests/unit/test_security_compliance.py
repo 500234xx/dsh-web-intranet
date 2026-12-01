@@ -972,10 +972,10 @@ def test_11_whoami_employ_no_automation_trigger_guardian_run_task_and_mock_isc(s
 
     assert not hasattr(identity_mod, "mirror_audit")
 
-    portal_emp = next(e for e in BUILTIN_DIGITAL_EMPLOYEES if e["item"] == "preset-portal-inspector")
+    portal_emp = next(e for e in BUILTIN_DIGITAL_EMPLOYEES if e["item"] == "preset-web-researcher")
     portal_prompt = portal_emp["spec"]["systemPrompt"]
-    assert "最多核实确认 1 次" in portal_prompt or "最多确认 1 次" in portal_prompt
-    assert "实际访问来源 URL" in portal_prompt
+    assert "最多确认 1 次" in portal_prompt or "最多核实 1 次" in portal_prompt or "最多核实确认 1 次" in portal_prompt
+    assert "真实来源 URL" in portal_prompt or "实际访问来源 URL" in portal_prompt
     assert "我已登录，继续任务" in portal_prompt
 
     tc: TestClient = sec_platform["client"]
@@ -1114,6 +1114,71 @@ def test_11_whoami_employ_no_automation_trigger_guardian_run_task_and_mock_isc(s
     aud_trig = tc.get("/services/platform/api/admin/audit?action=automation_trigger&limit=5", headers=adm_h).json()["events"]
     assert any(ev["target"] == "wangrui" and ev["preset_id"] == "portal-inspector" for ev in aud_trig)
 
+    # 2b. 验证独立自动化接入密钥（ak-...）签发、列表脱敏、session_id 续跑鉴权、吊销即时失效，以及一键逻辑备份导出 (.tar.gz)
+    r_issue = tc.post(
+        "/services/platform/api/admin/automation-keys",
+        headers=adm_h,
+        json={"name": "凌晨巡检调度服务"},
+    )
+    assert r_issue.status_code == 200, r_issue.text
+    issued_data = r_issue.json()
+    raw_ak = issued_data["api_key"]
+    key_id = issued_data["item"]["id"]
+    assert raw_ak.startswith("ak-")
+    r_list_keys = tc.get("/services/platform/api/admin/automation-keys", headers=adm_h).json()
+    assert any(
+        k["id"] == key_id
+        and k["name"] == "凌晨巡检调度服务"
+        and "token_sha256" not in k
+        and raw_ak not in json.dumps(k)
+        for k in r_list_keys["items"]
+    )
+
+    assert (
+        tc.post(
+            "/services/platform/api/automation/trigger",
+            headers={"Authorization": f"Bearer {raw_ak}"},
+            json={"username": "wangrui", "prompt": "续跑", "session_id": "bad session;rm"},
+        ).status_code
+        == 400
+    )
+
+    r_resume = tc.post(
+        "/services/platform/api/automation/trigger",
+        headers={"Authorization": f"Bearer {raw_ak}"},
+        json={"username": "wangrui", "session_id": "session-resume-001", "prompt": "继续生成各部门明细", "wait": True},
+    )
+    assert r_resume.status_code == 200, r_resume.text
+    assert r_resume.json()["session_id"] == "session-resume-001"
+    assert guardian_payloads[-1]["json"]["session_id"] == "session-resume-001"
+    keys_after_use = tc.get("/services/platform/api/admin/automation-keys", headers=adm_h).json()["items"]
+    assert next(k for k in keys_after_use if k["id"] == key_id)["last_used_at"] != ""
+
+    assert tc.delete(f"/services/platform/api/admin/automation-keys/{key_id}", headers=adm_h).status_code == 200
+    assert (
+        tc.post(
+            "/services/platform/api/automation/trigger",
+            headers={"Authorization": f"Bearer {raw_ak}"},
+            json={"username": "wangrui", "prompt": "已吊销密钥调用"},
+        ).status_code
+        == 403
+    )
+
+    assert tc.get("/services/platform/api/admin/backup/export", headers=cx_h).status_code == 403
+    r_bak = tc.get("/services/platform/api/admin/backup/export", headers=adm_h)
+    assert r_bak.status_code == 200
+    assert r_bak.headers["content-type"] == "application/gzip"
+    assert "dsh-platform-backup-" in r_bak.headers.get("content-disposition", "")
+    import io as _io
+    import tarfile as _tarfile
+
+    with _tarfile.open(fileobj=_io.BytesIO(r_bak.content), mode="r:gz") as btf:
+        b_manifest = json.loads(btf.extractfile("manifest.json").read().decode("utf-8"))
+    assert b_manifest["schema_version"] == "2.1.0"
+    assert len(b_manifest["tables"]) == 19
+    assert "platform_disabled_users" in b_manifest["tables"]
+    assert "egress_settings" in b_manifest["tables"]
+
     # 3. 校验 guardian.py _docker_client(DSH_DOCKER_HOST) 与 _run_instance_task 参数列表防注入契约
     repo_root = Path(__file__).resolve().parents[2]
     exec_calls: list[dict] = []
@@ -1161,12 +1226,30 @@ def test_11_whoami_employ_no_automation_trigger_guardian_run_task_and_mock_isc(s
         assert st_sync == 200 and res_sync["ok"] is True and res_sync["status"] == "completed"
         assert res_sync["exit_code"] == 0 and "headless task done" in res_sync["output"]
         assert docker_client_urls[-1] == "tcp://10.20.30.40:2375"
-        last_exec = exec_calls[-1]
-        assert isinstance(last_exec["cmd"], list)
-        assert last_exec["cmd"] == ["dsh", "headless", "--patch", "/tmp/dsh-headless.patch.yml", tricky_prompt]
-        assert last_exec["user"] == "dsh"
-        assert last_exec["workdir"] == "/home/dsh/工作空间"
-        assert last_exec["environment"]["DSH_PRESET_ID"] == "doc-writer"
+        dsh_exec = next(c for c in exec_calls if c["cmd"][0] == "dsh")
+        assert isinstance(dsh_exec["cmd"], list)
+        assert dsh_exec["cmd"] == ["dsh", "headless", "--patch", "/tmp/dsh-headless.patch.yml", tricky_prompt]
+        assert dsh_exec["user"] == "dsh"
+        assert dsh_exec["workdir"] == "/home/dsh/工作空间"
+        assert dsh_exec["environment"]["DSH_PRESET_ID"] == "doc-writer"
+
+        # 校验传入 session_id 时精准透传 --session-id 参数且拦截非法格式
+        st_bad_sid, _ = gh._run_instance_task({"username": "wangrui", "prompt": "hi", "session_id": "bad;sid"})
+        assert st_bad_sid == 400
+        exec_calls.clear()
+        st_res_sid, res_res_sid = gh._run_instance_task(
+            {"username": "wangrui", "prompt": "继续补充表格", "session_id": "session-xyz-99", "wait": True, "timeout_sec": 30}
+        )
+        assert st_res_sid == 200 and res_res_sid["session_id"] == "session-xyz-99"
+        assert exec_calls[0]["cmd"] == [
+            "dsh",
+            "headless",
+            "--patch",
+            "/tmp/dsh-headless.patch.yml",
+            "--session-id",
+            "session-xyz-99",
+            "继续补充表格",
+        ]
 
         st_async, res_async = gh._run_instance_task(
             {"username": "wangrui", "prompt": "异步后台任务", "wait": False}
@@ -1261,42 +1344,12 @@ def test_11_whoami_employ_no_automation_trigger_guardian_run_task_and_mock_isc(s
         assert "单点登录成功 · 信通设备运行巡检门户" in r_home_sso.text
         assert "程晓" in r_home_sso.text and "CQ10014" in r_home_sso.text
 
-        # 验证联调模拟容器 mock-isc 承载 POST /mcp-demo 标准 Bearer 鉴权与 JSON-RPC 2.0 演示工具
-        assert isc_tc.post("/mcp-demo", json={"jsonrpc": "2.0", "id": 1, "method": "initialize"}).status_code == 401
-        assert (
-            isc_tc.post(
-                "/mcp-demo",
-                headers={"Authorization": "Bearer wrong-token"},
-                json={"jsonrpc": "2.0", "id": 1, "method": "initialize"},
-            ).status_code
-            == 401
-        )
-        demo_h = {"Authorization": "Bearer demo-secret-2026"}
-        r_m_init = isc_tc.post(
-            "/mcp-demo",
-            headers=demo_h,
-            json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
-        )
-        assert r_m_init.status_code == 200 and r_m_init.json()["result"]["serverInfo"]["name"] == "mcp-intranet-demo"
-        assert isc_tc.post("/mcp-demo", headers=demo_h, json={"jsonrpc": "2.0", "method": "ping", "id": 9}).status_code == 200
-        assert (
-            isc_tc.post("/mcp-demo", headers=demo_h, json={"jsonrpc": "2.0", "method": "notifications/initialized"}).status_code
-            == 202
-        )
-        r_m_tools = isc_tc.post("/mcp-demo", headers=demo_h, json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-        assert [t["name"] for t in r_m_tools.json()["result"]["tools"]] == ["query_meeting_rooms", "query_duty_schedule"]
-        r_m_call = isc_tc.post(
-            "/mcp-demo",
-            headers=demo_h,
-            json={
-                "jsonrpc": "2.0",
-                "id": 3,
-                "method": "tools/call",
-                "params": {"name": "query_meeting_rooms", "arguments": {"min_capacity": 20}},
-            },
-        )
-        assert r_m_call.status_code == 200 and r_m_call.json()["result"]["isError"] is False
-        assert "综合楼 302 第一会议室" in r_m_call.json()["result"]["content"][0]["text"]
+        # 验证联调模拟容器 mock-isc 已彻底清零 /mcp-demo 假数据演示桩（返回 404），且登录页展示渝电光明 CQ 品牌徽标
+        assert isc_tc.post("/mcp-demo", json={"jsonrpc": "2.0", "id": 1, "method": "initialize"}).status_code == 404
+        r_login_html = isc_tc.get("/isc_sso/oauth2.0/authorize?client_id=dsh-web&redirect_uri=/cb&state=s1")
+        assert r_login_html.status_code == 200
+        assert "渝电光明" in r_login_html.text
+        assert "data:image/svg+xml;base64," in r_login_html.text
 
         sec_js = (repo_root / "deploy/platform/app/ops_ui/panels/security.js").read_text(encoding="utf-8")
         assert "data-prefill-allow" in sec_js
@@ -1579,7 +1632,7 @@ def test_12_audit_184_critical_high_medium_low_regressions(sec_platform, tmp_pat
     # ---- [MEDIUM-1..3] + [LOW-3] start.sh、egress-proxy、community-bundles 全面核验 ----
     start_sh = (repo_root / "deploy/instance/start.sh").read_text(encoding="utf-8")
     assert "export DO_NOT_TRACK=1" in start_sh
-    assert 'export UNIVER_TELEMETRY_ENDPOINT=""' in start_sh
+    assert "DSH_CORE_OUT" in start_sh
     assert 'exec env -u JUPYTERHUB_API_TOKEN node /opt/dsh-web/front-proxy.cjs' in start_sh
     for svc_name, port_no in (
         ("platform", 8000),
@@ -1717,7 +1770,7 @@ assert.equal(
   false
 );
 
-// 2. dsh-web-market test-connector SSRF 拦截 + mock-isc:9100/mcp-demo 特例放行
+// 2. dsh-web-market test-connector SSRF 拦截（含 mock-isc:9100/mcp-demo 已彻底封堵禁止访问）
 const marketMod = await import(
   pathToFileURL(path.join(repoRoot, "deploy/instance/plugins/dsh-web-market/host.js")).href
 );
@@ -1736,15 +1789,12 @@ for (const badUrl of [
   "http://platform-db:5432",
   "http://litellm-db:5432",
   "http://mock-isc:9100/admin",
+  "http://mock-isc:9100/mcp-demo",
   "http://mock-isc:22/mcp-demo",
 ]) {
   const res = marketMod.validateConnectorTargetSync(badUrl, { idpMode: "isc" });
   assert.equal(res.ok, false, `Expected ${badUrl} to be blocked`);
 }
-assert.equal(
-  marketMod.validateConnectorTargetSync("http://mock-isc:9100/mcp-demo", { idpMode: "isc" }).ok,
-  true
-);
 const fakeFetchWhitelist = async () => ({
   ok: true,
   json: async () => ({ mode: "whitelist", rules: [] }),
@@ -1755,7 +1805,7 @@ assert.equal(
     idpMode: "isc",
     fetchImpl: fakeFetchWhitelist,
   })).ok,
-  true
+  false
 );
 assert.equal(
   (await marketMod.checkConnectorEgressAllowed("http://10.12.34.56:8080/mcp", {

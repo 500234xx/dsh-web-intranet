@@ -10,6 +10,7 @@ import {
   useHostTheme,
 } from '@dsh-web/ui';
 import { DEFAULT_PRESETS, PBASE, resolveEmployeeChar } from '../defaults.js';
+import { applyPresetDefaultEquipment } from '../composer/citationBus.js';
 import { useRuntimeRoster } from '../runtimeBus.js';
 import { ensureBlankSessionWithPreset } from '../session/startPresetSession.js';
 
@@ -100,7 +101,10 @@ export function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
       const agentPresets = remote && remote.agentPresets;
       if (sid && agentPresets && typeof agentPresets.select === 'function') {
         const res = await agentPresets.select(sid, nextId);
-        if (res && res.ok !== false) return;
+        if (res && res.ok !== false) {
+          applyPresetDefaultEquipment(sid, nextId);
+          return;
+        }
       }
       await ensureBlankSessionWithPreset({ sessions, uiWorkspace, remote }, nextId);
     } catch {

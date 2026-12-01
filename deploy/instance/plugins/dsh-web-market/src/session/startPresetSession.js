@@ -1,4 +1,7 @@
-import { setActiveEquipmentSession } from '../composer/citationBus.js';
+import {
+  applyPresetDefaultEquipment,
+  setActiveEquipmentSession,
+} from '../composer/citationBus.js';
 
 function findMainViewBlankSession(sessions) {
   if (!sessions || !sessions.list || typeof sessions.list.getSnapshot !== 'function') {
@@ -94,6 +97,7 @@ export async function ensureBlankSessionWithPreset(
       const res = await agentPresets.select(blank.id, preset);
       if (res && res.ok !== false) {
         setActiveEquipmentSession(blank.id);
+        applyPresetDefaultEquipment(blank.id, preset);
         return blank.id;
       }
       blank = null;
@@ -123,6 +127,7 @@ export async function ensureBlankSessionWithPreset(
       }
     }
     setActiveEquipmentSession(blank.id);
+    applyPresetDefaultEquipment(blank.id, preset);
     return blank.id;
   }
 

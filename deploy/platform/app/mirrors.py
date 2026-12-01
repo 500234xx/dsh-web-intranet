@@ -251,7 +251,7 @@ GOLDEN_PYPI_PACKAGES: dict[str, dict] = {
 GOLDEN_NPM_PACKAGES: dict[str, dict] = {
     "@dsh-web/ui": {
         "category": "ui",
-        "summary_zh": "信通千问青衡设计系统官方 React 组件库与语义主题令牌",
+        "summary_zh": "渝电光明青衡设计系统官方 React 组件库与语义主题令牌",
         "featured": True,
     },
     "lucide-react": {
@@ -510,7 +510,13 @@ def register_mirrors_routes(
     def _err(status: int, msg: str):
         return JSONResponse({"error": msg}, status_code=status)
 
+    def _mirror_public_origin() -> str:
+        return os.environ.get("DSH_MIRROR_PUBLIC_ORIGIN", "").strip().rstrip("/")
+
     def _pub_origin(request: Request | None = None) -> str:
+        mirror_cfg = _mirror_public_origin()
+        if mirror_cfg:
+            return mirror_cfg
         cfg = (public_origin or os.environ.get("DSH_PUBLIC_ORIGIN") or "").strip().rstrip("/")
         if cfg:
             return cfg
@@ -720,6 +726,7 @@ def register_mirrors_routes(
         return {
             "public_index_url": f"{pub_orig}/pypi/simple/",
             "internal_index_url": f"{_pypi_public_url()}/simple/",
+            "mirror_public_origin": _mirror_public_origin(),
             "trusted_host": trusted_host,
             "categories": PYPI_CATEGORIES,
             "stats": {
@@ -1065,6 +1072,8 @@ def register_mirrors_routes(
         return {
             "public_registry_url": f"{pub_orig}/npm/",
             "internal_registry_url": reg,
+            "mirror_public_origin": _mirror_public_origin(),
+            "trusted_host": urllib.parse.urlparse(pub_orig).hostname or "127.0.0.1",
             "categories": NPM_CATEGORIES,
             "stats": {
                 "package_count": len(packages),
@@ -1238,6 +1247,8 @@ def register_mirrors_routes(
         return {
             "public_base_url": f"{pub_orig}/artifacts",
             "internal_base_url": f"{_pypi_public_url()}/artifacts",
+            "mirror_public_origin": _mirror_public_origin(),
+            "trusted_host": urllib.parse.urlparse(pub_orig).hostname or "127.0.0.1",
             "categories": payload.get("categories") or DEFAULT_ARTIFACT_CATEGORIES,
             "stats": payload.get("stats") or {"file_count": 0, "total_bytes": 0},
             "items": items_out,

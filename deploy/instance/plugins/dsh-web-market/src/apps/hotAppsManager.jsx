@@ -4,7 +4,7 @@ import * as JsxRuntimeModule from 'react/jsx-runtime';
 import * as PrimitivesModule from '@deepseek-ai/dsh-client-ui-primitives';
 import * as SlotsModule from '@deepseek-ai/dsh-client-ui-slots';
 import * as UiKitModule from '@dsh-web/ui';
-import { Icon } from '@dsh-web/ui';
+import { Icon, instanceApiUrl } from '@dsh-web/ui';
 import { runtimeBus } from '../runtimeBus.js';
 
 import pluginsManifest from '../../../../../plugins-manifest.json';
@@ -282,7 +282,7 @@ function mountGatewayIframeFallback(ctx, appMeta) {
 }
 
 async function fetchAppClientCode(item) {
-  const r = await fetch(`api/dsh-web-market/app-client?item=${encodeURIComponent(item)}`, {
+  const r = await fetch(instanceApiUrl(`api/dsh-web-market/app-client?item=${encodeURIComponent(item)}`), {
     credentials: 'same-origin',
   });
   if (!r.ok) return null;
@@ -521,7 +521,7 @@ export function installHotAppsManager(ctx) {
     }
     syncing = true;
     try {
-      const r = await fetch('api/dsh-web-market/catalog', { credentials: 'same-origin' });
+      const r = await fetch(instanceApiUrl('api/dsh-web-market/catalog'), { credentials: 'same-origin' });
       if (r.ok) {
         const data = await r.json();
         if (data && data.profilePluginVersions && typeof data.profilePluginVersions === 'object') {
@@ -540,7 +540,7 @@ export function installHotAppsManager(ctx) {
           await reconcileAuthorizedApps(appsList);
         }
       } else {
-        const fb = await fetch('api/dsh-web-market/runtime-state', { credentials: 'same-origin' });
+        const fb = await fetch(instanceApiUrl('api/dsh-web-market/runtime-state'), { credentials: 'same-origin' });
         if (fb.ok) {
           const fbData = await fb.json();
           if (

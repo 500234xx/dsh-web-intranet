@@ -613,7 +613,7 @@ def test_main_mcp_jsonrpc_and_ops_model_endpoints(tmp_path, monkeypatch):
     )
     monkeypatch.setenv(
         "DSH_MODEL_TIERS",
-        json.dumps([{"id": "dsh-default", "name": "信通千问", "default": "doubao-seed-2-0-lite", "contextWindow": 128000}]),
+        json.dumps([{"id": "dsh-default", "name": "渝电光明", "default": "doubao-seed-2-0-lite", "contextWindow": 128000}]),
     )
 
     import app.main as main_mod
@@ -818,34 +818,53 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
         rem_enables = [r.item for r in conn.execute(text("SELECT item FROM user_enables")).all()]
     assert not (set(rem_enables) & retired)
 
-    # 8 位核心办公数字员工 + 唯一内置技能 skill-platform-help + plugins-manifest.json 全部插件准确播种
+    # 4 位真工具链办公数字员工 + 4 项内置技能 + 4 款官方本地 MCP 连接器 + plugins-manifest.json 全部 10 款纯离线插件准确播种
     presets = [r for r in all_items.values() if r["category"] == "preset"]
     skills = [r for r in all_items.values() if r["category"] == "skill"]
     mcps = [r for r in all_items.values() if r["category"] == "mcp"]
     plugins = [r for r in all_items.values() if r["category"] == "plugin"]
-    assert len(presets) == 8
-    assert [s["item"] for s in skills] == ["skill-platform-help"]
-    assert skills[0]["default_enabled"] is True
-    assert mcps == []
-    assert len(plugins) == len(manifest["plugins"])
+    assert len(presets) == 4
+    assert {s["item"] for s in skills} == {
+        "skill-platform-help",
+        "skill-excel-reconcile",
+        "skill-docx-audit",
+        "skill-pdf-toolkit",
+    }
+    assert all(s["default_enabled"] is True for s in skills)
+    assert len(all_items["skill-excel-reconcile"]["spec"]["files"]) >= 1
+    assert {m["item"] for m in mcps} == {"mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"}
+    assert all(m["default_enabled"] is True for m in mcps)
+    assert len(plugins) == len(manifest["plugins"]) == 10
 
     for must_on, ver in (
         ("dsh-univer-office", "0.6.2"),
-        ("dsh-markdown-editor-typora", "2.1.11"),
-        ("dsh-file-review", "0.9.1"),
+        ("dsh-md-plus", "0.6.2"),
+        ("dsh-genui", "0.3.4"),
+        ("dsh-message-rewind", "1.4.1"),
+        ("@showin2333/dsh-plugin-share-image", "1.1.3"),
+        ("meow-memory", "0.33.4"),
     ):
         assert all_items[must_on]["default_enabled"] is True
         assert all_items[must_on]["version"] == ver
+    for opt_market, ver in (
+        ("gongwen-skill", "2.17.0"),
+        ("dsh-mask", "0.2.29"),
+    ):
+        assert all_items[opt_market]["default_enabled"] is False
+        assert all_items[opt_market]["version"] == ver
 
-    # build_market_index 自动过滤 Verdaccio 中可能残留的 retired_builtin_ids 包
+    # build_market_index 自动过滤 Verdaccio 中可能残留的 retired_builtin_ids 包，保留 dsh-univer-office 与 dsh-md-plus
     idx_out = build_market_index(
         [
             {"name": "dsh-office-tools", "versions": {"1.0.8": {"dsh": {"kind": "plugin", "title": "旧包"}}}},
+            {"name": "dsh-office-kit", "versions": {"0.4.8": {"dsh": {"kind": "plugin", "title": "已退役套件"}}}},
+            {"name": "dsh-deepread", "versions": {"1.0.1": {"dsh": {"kind": "plugin", "title": "已退役精读"}}}},
             {"name": "dsh-univer-office", "versions": {"0.6.2": {"dsh": {"kind": "plugin", "title": "Univer"}}}},
+            {"name": "dsh-md-plus", "versions": {"0.6.2": {"dsh": {"kind": "plugin", "title": "排版增强"}}}},
         ],
         "http://verdaccio:4873",
     )
-    assert [p["name"] for p in idx_out["plugins"]] == ["dsh-univer-office"]
+    assert [p["name"] for p in idx_out["plugins"]] == ["dsh-md-plus", "dsh-univer-office"]
 
     # toolkit_mcp.py 文件已物理删除且旧端点返回 404
     repo_root = Path(__file__).resolve().parents[2]
@@ -1239,13 +1258,12 @@ def test_phase2_catalog_workshop_and_html_extract_contracts(v2_env, monkeypatch)
     assert "<script>" not in extracted and "alert(1)" not in extracted
     assert "核心路由器运行平稳无告警" in extracted
 
-    # 内置数字员工：独立单字头像（文/汇/问/数/会）、零特定单位硬编码与底层库名
+    # 内置数字员工：独立单字头像（表/审/研/文）、零特定单位硬编码与底层库名
     expected_glyphs = {
-        "preset-doc-writer": "文",
-        "preset-ppt-expert": "汇",
-        "preset-kb-advisor": "问",
-        "preset-data-analyst": "数",
-        "preset-meeting-sec": "会",
+        "preset-table-reconciler": "表",
+        "preset-contract-auditor": "审",
+        "preset-web-researcher": "研",
+        "preset-doc-publisher": "文",
     }
     for item_key, expected_char in expected_glyphs.items():
         row = catalog.get_item(item_key)
@@ -1384,7 +1402,8 @@ def test_phase2_ops_ui_quotas_and_token_hygiene(tmp_path, monkeypatch):
     start_sh = (repo_root / "deploy/instance/start.sh").read_text(encoding="utf-8")
     assert "env -u JUPYTERHUB_API_TOKEN dsh web" in start_sh
     assert "chmod 0600 \"$_HOST_HUB_TOK_FILE\"" in start_sh
-    assert "exec jupyter standaloneproxy" in start_sh
+    assert "python3 /opt/dsh-web/run-standaloneproxy.py" in start_sh
+    assert "DSH_CORE_OUT" in start_sh
 
     host_tok_src = (repo_root / "deploy/instance/host-token.mjs").read_text(encoding="utf-8")
     assert "dsh.hostHubToken" in host_tok_src
@@ -1715,12 +1734,20 @@ def test_builtin_presets_hygiene_and_tgz_ops_hardening(v2_env, monkeypatch):
     import httpx
     from app.catalog import BUILTIN_DIGITAL_EMPLOYEES, split_tgz_frontend_and_service
 
-    # 1. 全部 8 位核心办公数字员工严禁出现 /home/dsh 等底层容器路径或已退役能力引用
-    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 8
+    # 1. 全部 4 位真工具链办公数字员工严禁出现 /home/dsh 等底层容器路径或已退役能力引用
+    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 4
+    valid_mcp_ids = {"platform", "mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"}
+    valid_skill_ids = {
+        "skill-platform-help",
+        "skill-excel-reconcile",
+        "skill-docx-audit",
+        "skill-pdf-toolkit",
+    }
     for emp in BUILTIN_DIGITAL_EMPLOYEES:
         sp = emp["spec"]
-        assert sp.get("mcps") == ["platform"]
-        assert set(sp.get("skills") or []) <= {"office", "office-docx", "office-xlsx", "office-pptx", "office-pdf"}
+        assert "platform" in (sp.get("mcps") or [])
+        assert set(sp.get("mcps") or []) <= valid_mcp_ids
+        assert set(sp.get("skills") or []) <= valid_skill_ids
         combined = "\n".join([
             emp.get("title", ""),
             emp.get("description", ""),

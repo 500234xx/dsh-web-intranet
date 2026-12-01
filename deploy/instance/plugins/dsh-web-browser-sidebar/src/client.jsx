@@ -1,5 +1,5 @@
 import React from 'react';
-import { ensureQinghengStyles } from '@dsh-web/ui';
+import { ensureQinghengStyles, instanceApiUrl } from '@dsh-web/ui';
 import * as P from '@deepseek-ai/dsh-client-ui-primitives';
 import { defineStore } from '@deepseek-ai/dsh-client-store';
 import { LivePanel } from './LivePanel.jsx';
@@ -83,7 +83,7 @@ export function apply(ctx) {
         if (inflight || (typeof document !== 'undefined' && document.hidden)) return;
         inflight = true;
         try {
-          const r = await fetch('api/dsh-web-browser/status', {
+          const r = await fetch(instanceApiUrl('api/dsh-web-browser/status'), {
             credentials: 'same-origin',
             cache: 'no-store',
           });

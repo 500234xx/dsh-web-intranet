@@ -1,6 +1,6 @@
 import React from 'react';
 import { Button, DataTable, DropdownMenu, Icon, Tag, fmtTime } from '@dsh-web/ui';
-import { extBadgeText, formatBytes } from '../libraryStyles.js';
+import { extBadgeText, formatBytes, libraryDownloadUrl } from '../libraryStyles.js';
 
 export function DocTable({
   items = [],
@@ -9,7 +9,7 @@ export function DocTable({
   showParentColumn = false,
   onRetry,
   onOpenRow,
-  onOpenWorkbench,
+  onCiteFolder,
   onCiteFile,
   onDraftWithFile,
   onNewSubfolder,
@@ -17,7 +17,7 @@ export function DocTable({
   onRenameItem,
   onDeleteItem,
   emptyTitle = '当前目录暂无文件',
-  emptyDesc = '可点击上方「新建文件夹」「新建文档」「上传文件」，或直接将本地文件拖拽到此区域上传。',
+  emptyDesc = '可点击上方「新建文件夹」「上传文件」，或直接将本地文件拖拽到此区域上传。',
   emptyAction,
 }) {
   const columns = [
@@ -91,6 +91,16 @@ export function DocTable({
         if (row.is_folder) {
           return (
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              {onCiteFolder ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  data-testid={`folder-cite-btn-${row.relPath}`}
+                  onClick={() => onCiteFolder(row)}
+                >
+                  提问
+                </Button>
+              ) : null}
               <Button
                 size="sm"
                 variant="ghost"
@@ -112,6 +122,16 @@ export function DocTable({
                   </button>
                 }
                 items={[
+                  ...(onCiteFolder
+                    ? [
+                        {
+                          key: 'askFolder',
+                          icon: 'message',
+                          label: '基于本目录提问',
+                          onClick: () => onCiteFolder(row),
+                        },
+                      ]
+                    : []),
                   {
                     key: 'subfolder',
                     icon: 'plus',
@@ -144,16 +164,17 @@ export function DocTable({
           );
         }
 
-        const downloadHref = `api/dsh-web-library/download?path=${encodeURIComponent(row.relPath)}`;
+        const downloadHref = libraryDownloadUrl(row.relPath);
+        const isUniverFile = String(row.ext || '').toLowerCase() === '.univer';
         return (
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <Button
               size="sm"
               variant="ghost"
-              data-testid={`doc-workbench-btn-${row.relPath}`}
-              onClick={() => onOpenWorkbench(row)}
+              data-testid={`doc-open-btn-${row.relPath}`}
+              onClick={() => onOpenRow(row)}
             >
-              工作台编辑
+              打开
             </Button>
             <Button
               size="sm"
@@ -178,10 +199,10 @@ export function DocTable({
               }
               items={[
                 {
-                  key: 'workbench',
-                  icon: 'external',
-                  label: '在工作台编辑器打开',
-                  onClick: () => onOpenWorkbench(row),
+                  key: 'open',
+                  icon: 'fileText',
+                  label: isUniverFile ? '在侧栏打开在线编辑' : '在侧栏打开预览',
+                  onClick: () => onOpenRow(row),
                 },
                 {
                   key: 'cite',

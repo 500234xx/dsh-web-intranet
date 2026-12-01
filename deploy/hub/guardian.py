@@ -262,6 +262,13 @@ class Handler(BaseHTTPRequestHandler):
             if not _USERNAME_RE.fullmatch(preset_id):
                 return 400, {"error": "非法 preset_id 格式"}
 
+        raw_sid = body.get("session_id")
+        session_id: str | None = None
+        if raw_sid is not None and str(raw_sid).strip():
+            session_id = str(raw_sid).strip()
+            if not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", session_id):
+                return 400, {"error": "非法 session_id 格式"}
+
         wait = bool(body.get("wait", False))
         try:
             timeout_sec = max(5, min(int(body.get("timeout_sec") or 120), 3600))
@@ -281,7 +288,10 @@ class Handler(BaseHTTPRequestHandler):
             return 409, {"error": f"实例容器未处于运行态: {cname}", "status": "not_running"}
 
         safe_prompt = (" " + prompt) if prompt.startswith("-") else prompt
-        cmd = ["dsh", "headless", "--patch", "/tmp/dsh-headless.patch.yml", safe_prompt]
+        cmd = ["dsh", "headless", "--patch", "/tmp/dsh-headless.patch.yml"]
+        if session_id:
+            cmd.extend(["--session-id", session_id])
+        cmd.append(safe_prompt)
 
         egress_proxy = os.environ.get("DSH_EGRESS_PROXY_URL", "http://egress-proxy:3128").strip()
         no_proxy = "127.0.0.1,localhost,platform,hub,verdaccio,pypi,model-gateway,mock-isc,egress-proxy"
@@ -315,14 +325,47 @@ class Handler(BaseHTTPRequestHandler):
                 "ok": True,
                 "username": username,
                 "preset_id": preset_id,
+                "session_id": session_id,
                 "wait": False,
                 "status": "dispatched",
             }
 
         box: dict = {}
+        started_ts = time.time()
+        probe_py = (
+            "import json, pathlib, sys; "
+            "root = pathlib.Path('/home/dsh/.dsh/sessions'); "
+            "mode = sys.argv[1]; "
+            "dirs = ([p for p in root.glob('*/session-*') if p.is_dir()] + [p for p in root.glob('session-*') if p.is_dir()]) if root.is_dir() else []; "
+            "print(json.dumps([p.name for p in dirs]) if mode == 'list' else ("
+            "  (lambda before, t0: ("
+            "    (lambda cands: (cands.sort(reverse=True), cands[0][2] if cands else '')[1])(["
+            "      (1 if p.name not in before else 0, max([p.stat().st_mtime] + [c.stat().st_mtime for c in p.iterdir()]), p.name)"
+            "      for p in dirs"
+            "      if p.name not in before or max([p.stat().st_mtime] + [c.stat().st_mtime for c in p.iterdir()]) >= t0"
+            "    ])"
+            "  ))(set(json.loads(sys.argv[2])), float(sys.argv[3]))"
+            "))"
+        )
 
         def _exec_sync():
             try:
+                before_json = "[]"
+                if not session_id:
+                    try:
+                        pre = container.exec_run(
+                            ["python3", "-c", probe_py, "list"],
+                            user="dsh",
+                            detach=False,
+                            demux=False,
+                        )
+                        pre_out = pre.output if hasattr(pre, "output") else pre[1]
+                        raw_pre = pre_out.decode("utf-8", errors="replace").strip() if isinstance(pre_out, (bytes, bytearray)) else str(pre_out or "").strip()
+                        if raw_pre.startswith("["):
+                            before_json = raw_pre
+                    except Exception:
+                        pass
+
                 res = container.exec_run(
                     cmd,
                     user="dsh",
@@ -338,17 +381,43 @@ class Handler(BaseHTTPRequestHandler):
                     box["text"] = out.decode("utf-8", errors="replace")
                 else:
                     box["text"] = str(out or "")
+                if not session_id:
+                    try:
+                        sid_probe = container.exec_run(
+                            [
+                                "python3",
+                                "-c",
+                                probe_py,
+                                "pick",
+                                before_json,
+                                str(started_ts - 3.0),
+                            ],
+                            user="dsh",
+                            detach=False,
+                            demux=False,
+                        )
+                        sid_out = sid_probe.output if hasattr(sid_probe, "output") else sid_probe[1]
+                        if isinstance(sid_out, (bytes, bytearray)):
+                            sid_str = sid_out.decode("utf-8", errors="replace").strip()
+                        else:
+                            sid_str = str(sid_out or "").strip()
+                        if sid_str and re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", sid_str):
+                            box["session_id"] = sid_str
+                    except Exception:
+                        pass
             except Exception as exc:
                 box["error"] = str(exc)
 
         worker = threading.Thread(target=_exec_sync, daemon=True)
         worker.start()
         worker.join(timeout_sec)
+        resolved_sid = session_id or box.get("session_id")
         if worker.is_alive():
             return 200, {
                 "ok": False,
                 "username": username,
                 "preset_id": preset_id,
+                "session_id": resolved_sid,
                 "wait": True,
                 "status": "timeout",
                 "exit_code": None,
@@ -365,6 +434,7 @@ class Handler(BaseHTTPRequestHandler):
             "ok": rc == 0,
             "username": username,
             "preset_id": preset_id,
+            "session_id": resolved_sid,
             "wait": True,
             "status": "completed" if rc == 0 else "failed",
             "exit_code": rc,

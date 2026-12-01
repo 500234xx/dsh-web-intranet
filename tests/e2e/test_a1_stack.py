@@ -229,7 +229,7 @@ def stack():
             "LLM_UPSTREAM_API_KEY=fake-upstream-key-for-tests\n"
             'LLM_MODELS=[{"id":"intranet-chat","name":"内网对话模型",'
             '"upstream":"fake-chat","contextWindow":200000}]\n'
-            'DSH_MODEL_TIERS=[{"id":"dsh-default","name":"信通千问",'
+            'DSH_MODEL_TIERS=[{"id":"dsh-default","name":"渝电光明",'
             '"default":"intranet-chat","contextWindow":200000}]\n'
             "DSH_DEFAULT_MODEL=dsh-default\n"
         )

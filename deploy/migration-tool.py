@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""信通千问（dsh-web-intranet）版本平滑数据导出与导入迁移工具。
+"""渝电光明（dsh-web-intranet）版本平滑数据导出与导入迁移工具。
 
 支持两种数据库访问模式：
 1. 显式传入 `--db-url <sqlalchemy_url>`（适用于跨机直连 PostgreSQL 或离线/单测验证）；
@@ -33,18 +33,22 @@ from typing import Any
 SCHEMA_VERSION = "2.1.0"
 PROJECT_NAME = os.environ.get("DSH_COMPOSE_PROJECT", "dsh-web")
 
-# 按外键/业务依赖拓扑排序的 15 张平台核心逻辑表
+# 按外键/业务依赖拓扑排序的 19 张平台核心逻辑表
 CORE_TABLES: tuple[str, ...] = (
     "isc_bizorgs",
     "isc_users",
     "isc_user_orgs",
     "platform_user_roles",
+    "platform_disabled_users",
     "platform_config",
     "platform_services",
     "catalog_items",
     "user_enables",
     "workshop_items",
     "publish_requests",
+    "mirror_package_meta",
+    "mirror_requests",
+    "egress_settings",
     "egress_whitelist",
     "library_docs",
     "library_doc_chunks",
@@ -377,10 +381,16 @@ def _fallback_not_null_default(col: Any) -> Any:
     return ""
 
 
-def _export_tables_sqlalchemy(db_url: str, tables_dir: Path) -> dict[str, int]:
+def _export_tables_sqlalchemy(
+    db_url: str | None,
+    tables_dir: Path,
+    *,
+    sa_engine: Any = None,
+) -> dict[str, int]:
     import sqlalchemy as sa
 
-    engine = sa.create_engine(db_url)
+    own_engine = sa_engine is None
+    engine = sa.create_engine(str(db_url)) if own_engine else sa_engine
     counts: dict[str, int] = {}
     try:
         insp = sa.inspect(engine)
@@ -408,7 +418,8 @@ def _export_tables_sqlalchemy(db_url: str, tables_dir: Path) -> dict[str, int]:
                         row_count += 1
                 counts[table_name] = row_count
     finally:
-        engine.dispose()
+        if own_engine:
+            engine.dispose()
     return counts
 
 
@@ -1064,6 +1075,7 @@ def export_migration(
     output_path: str | Path,
     *,
     db_url: str | None = None,
+    sa_engine: Any = None,
     skip_volumes: bool = False,
 ) -> dict[str, Any]:
     """执行完整迁移导出，返回生成的 manifest 字典。"""
@@ -1082,8 +1094,10 @@ def export_migration(
         tables_dir = staging_dir / "tables"
         tables_dir.mkdir(parents=True, exist_ok=True)
 
-        if db_url:
-            table_counts = _export_tables_sqlalchemy(db_url, tables_dir)
+        if sa_engine is not None or db_url:
+            table_counts = _export_tables_sqlalchemy(
+                db_url, tables_dir, sa_engine=sa_engine
+            )
         else:
             container = _detect_platform_db_container()
             table_counts = _export_from_container(container, staging_dir, tables_dir)
@@ -1147,7 +1161,7 @@ def import_migration(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="migration-tool.py",
-        description="信通千问（dsh-web-intranet）跨版本平滑数据导出与导入迁移工具",
+        description="渝电光明（dsh-web-intranet）跨版本平滑数据导出与导入迁移工具",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 

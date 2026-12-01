@@ -1,6 +1,6 @@
 import React from 'react';
 import { Avatar, Button, Drawer, Switch, Tag } from '@dsh-web/ui';
-import { resolveEmployeeChar } from '../defaults.js';
+import { resolveCapabilityChar, resolveEmployeeChar } from '../defaults.js';
 
 function categoryLabel(cat) {
   if (cat === 'preset') return '数字员工';
@@ -24,6 +24,7 @@ export function CatalogItemDrawer({
   onClose,
   onToggle,
   onStartChat,
+  onUseCapability,
   onClonePreset,
 }) {
   if (!item) return null;
@@ -32,7 +33,7 @@ export function CatalogItemDrawer({
   const char =
     item.category === 'preset'
       ? resolveEmployeeChar({ ...p, presetId: p.presetId || item.item, title: item.title })
-      : String(item.title || '能').slice(0, 1);
+      : resolveCapabilityChar(item.title, '能');
 
   const skills = Array.isArray(p.skills) ? p.skills : [];
   const mcps = Array.isArray(p.mcps) ? p.mcps : [];
@@ -82,6 +83,19 @@ export function CatalogItemDrawer({
               }}
             >
               复制为我的数字员工
+            </Button>
+          ) : null}
+          {(item.category === 'skill' || item.category === 'mcp') && onUseCapability ? (
+            <Button
+              variant="primary"
+              icon="message"
+              data-testid="catalog-use-in-chat-btn"
+              onClick={() => {
+                onClose();
+                onUseCapability(item);
+              }}
+            >
+              {item.enabled ? '去对话使用' : '开启并去对话使用'}
             </Button>
           ) : null}
           <Button variant="ghost" onClick={onClose}>

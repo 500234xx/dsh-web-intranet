@@ -6,6 +6,7 @@ verdaccio 已存在的版本跳过；通过受控账号 market-bot 获取 Bearer
 """
 
 import base64
+import hashlib
 import json
 import os
 import subprocess
@@ -32,7 +33,7 @@ def http(method: str, path: str, body=None, token: str | None = None,
         data=json.dumps(body).encode() if body is not None else None,
         headers=hdrs)
     try:
-        with urllib.request.urlopen(req, timeout=15) as r:
+        with urllib.request.urlopen(req, timeout=60) as r:
             return r.status, json.loads(r.read() or b"{}")
     except urllib.error.HTTPError as e:
         try:
@@ -77,6 +78,14 @@ def tgz_meta(tgz: Path) -> dict:
     with tarfile.open(tgz) as tf:
         m = tf.extractfile("package/package.json")
         return json.loads(m.read())
+
+
+def tgz_sha1(tgz: Path) -> str:
+    h = hashlib.sha1()
+    with tgz.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def force_unpublish(name: str, ver: str, only_version: bool,
@@ -137,12 +146,12 @@ def main() -> int:
             have_cache[name] = published_meta(name)
         remote = have_cache[name].get(ver)
         if remote is not None:
+            remote_shasum = str((remote.get("dist") or {}).get("shasum") or "").strip().lower()
+            local_shasum = tgz_sha1(t).lower()
             if (
-                remote.get("dsh") or {},
-                remote.get("peerDependenciesMeta") or {},
-            ) == (
-                meta.get("dsh") or {},
-                meta.get("peerDependenciesMeta") or {},
+                (remote.get("dsh") or {}, remote.get("peerDependenciesMeta") or {})
+                == (meta.get("dsh") or {}, meta.get("peerDependenciesMeta") or {})
+                and (not remote_shasum or remote_shasum == local_shasum)
             ):
                 skipped += 1
                 continue
@@ -155,7 +164,7 @@ def main() -> int:
                 continue
             if only_ver:
                 have_cache[name] = {}
-            print(f"[market-publish] {name}@{ver} 元数据变了，重发")
+            print(f"[market-publish] {name}@{ver} 元数据或包体已更新，重发")
         r = subprocess.run(
             ["npm", "publish", str(t), "--registry", REG,
              "--userconfig", str(npmrc), "--ignore-scripts"],

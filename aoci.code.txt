@@ -1,0 +1,360 @@
+#AOCI-CODE-VOLUME: 1
+
+===/Users/D/Desktop/dsh-web-intranet/===
+.gitattributes[FV2T]: F:锁定全仓文本文件检出换行符为LF，保证跨平台字节级基线一致 | R:- | A:- | S:AOCI校验依赖精确原始字节，禁止改为autocrlf
+.gitignore[FV3T]: F:声明Git忽略规则并白名单锁定7个底座内置插件目录 | R:code:deploy/instance/plugins/build.mjs | A:- | S:plugins/*默认忽略，新增内置插件须显式追加!白名单
+AGENTS.md[SG7S]: F:定义渝电光明底座仓边界铁律、定制规范、验证门禁、文档唯一事实索引与AOCI运行规约 | R:code:GLOSSARY.md,code:docs/specs/platform.md,code:docs/architecture.md,code:docs/agents/customization.md | A:- | S:本仓严禁混入任何垂直业务场景代码或直接修改@deepseek-ai/dsh上游构建产物
+GLOSSARY.md[SG7T]: F:定义底座与业务场景共用的标准领域词汇表、统一插件双轴模型、纯离线10插件矩阵、Univer在线编辑与原生预览分工及员工端禁用词清单 | R:code:docs/specs/platform.md,code:docs/agents/naming.md,code:docs/agents/domain.md | A:- | S:员工端严禁裸露容器路径、MCP、Playwright、Bash、System Prompt等底层术语及已废除旧词
+README.md[SG4T]: F:提供底座仓库定位概述（含Univer去水印编辑与10款纯离线插件）、权威文档导航与单机或五子栈起栈验证命令速查 | R:code:GLOSSARY.md,code:deploy/dshctl.sh,code:docs/specs/platform.md | A:- | S:-
+
+===/Users/D/Desktop/dsh-web-intranet/.github/workflows/===
+e2e.yml[OQ4T]: F:定义GitHub Actions端到端测试流水线，构建镜像并执行pytest套件 | R:code:deploy/.env.example,code:deploy/docker-compose.yml | A:e2e | S:CI冷机需将DSH_SPAWN_HTTP_TIMEOUT放大至600秒防拉起超时
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/===
+.env.example[FC6T]: F:定义单机与五子栈跨机部署所需的门户、认证、模型网关、数据库、软件源及远程Worker回连环境变量模板 | R:code:deploy/dshctl.sh,code:deploy/hub/jupyterhub_config.py,code:deploy/stacks/04-core/compose.yml,code:deploy/platform/app/main.py | A:- | S:DSH_IDLE_TIMEOUT必须大于DSH_ACTIVITY_INTERVAL且不低于60秒，否则Hub启动直接抛异常拒绝
+docker-compose.yml[FO6T]: F:通过Compose include聚合五个解耦子栈并补充单机合跑跨栈健康检查启动依赖 | R:code:deploy/dshctl.sh,code:deploy/stacks/01-data/compose.yml,code:deploy/stacks/02-mirrors/compose.yml,code:deploy/stacks/03-llm-gateway/compose.yml,code:deploy/stacks/04-core/compose.yml,code:deploy/stacks/05-worker/compose.yml | A:- | S:-
+dshctl.sh[EO8M]: F:提供五子栈集群创建隔离/出站网络、有序启停构建、状态日志查看及平滑数据导出导入CLI入口 | R:code:deploy/docker-compose.yml,code:deploy/migration-tool.py,code:deploy/stacks/04-core/compose.yml,code:deploy/stacks/05-worker/compose.yml | A:up,down,restart,status,logs,build | S:worker栈含一次性构建与同步任务故up时不加-d与--wait且restart all会跳过worker；down单栈保留共享网络与卷
+migration-tool.py[OR8L]: F:实现平台全部19张核心逻辑表与Docker持久卷的跨版本平滑导出导入工具，支持CLI与sa_engine进程内直调，内置manifest.json校验、Tar-Slip拦截及幂等Upsert | R:code:deploy/dshctl.sh,code:deploy/platform/app/foundation.py,code:deploy/platform/app/main.py | A:CORE_TABLES,export_migration,import_migration,main | S:严禁裸调extractall，外层归档与嵌套持久卷tar均须拦截软硬链接、设备节点与路径穿越；写库事务前完成全量JSONL解析与行数核对实现损坏零写入；恢复含次级唯一键表时先清理非同主键冲突行并执行序列setval对齐；跳过数据库物理卷
+offline-export.sh[OV5T]: F:汇总docker compose声明镜像与实例镜像并打包导出为离线部署tar包与images.txt清单 | R:code:deploy/dshctl.sh | A:offline-export.sh | S:读取.env中的DSH_INSTANCE_IMAGE须用grep/cut提取而不可直接source，避免含空格JSON环境变量引发Shell语法错误
+plugins-manifest.json[FE8S]: F:声明工作台10款纯离线精选插件（8款通用默认开启+2款专项按需开启）、已清退7款公网/冗余插件在内的退役黑名单与11款黄金前端npm包的唯一事实清单 | R:code:deploy/instance/community-bundles.py,code:deploy/instance/market-bundles.py,code:deploy/platform/app/catalog.py,code:deploy/platform/app/mirrors.py | A:plugins,retired_builtin_ids,golden_npm_packages | S:dsh-univer-office通过local_tarball绑定内网去水印同源包；仅gongwen-skill(neutralize_public_net)与dsh-mask两款专项插件default_enabled=false；catalog.py与fulfill-plugins按retired_builtin_ids自动清理残留
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/egress-proxy/===
+Dockerfile[FO2T]: F:构建监听3128端口的受控出站代理网关Python容器镜像 | R:code:deploy/egress-proxy/proxy.py | A:- | S:-
+proxy.py[ES8L]: F:实现双模HTTP/CONNECT受控出站代理网关，每2秒同步平台策略并拦截内网探测与上报阻断审计 | R:code:deploy/platform/app/main.py,code:deploy/platform/app/security.py,code:deploy/hub/jupyterhub_config.py | A:GET /healthz,CONNECT,check_destination,handle_client | S:即使在open模式仍默认拒绝私有内网IP与api.weixin.qq.com（须allow白名单显式放行），回环与169.254云元数据永久阻断；whitelist命中后120秒内临时放行常见静态CDN后缀
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/hub/===
+Dockerfile[FO4T]: F:构建集成ConfigurableHTTPProxy与自定义认证守护脚本的JupyterHub门户镜像 | R:code:deploy/hub/jupyterhub_config.py,code:deploy/hub/guardian.py,code:deploy/hub/requirements.txt | A:- | S:配置与模板必须拷入/etc/dsh-web而非/srv/jupyterhub，防止被hub-data持久卷挂载覆盖
+guardian.py[AR8L]: F:守护实例异常退出指数退避重拉与熔断、采集实时容器指标、编排全栈应用容器及支持session_id捕获与续跑的headless任务执行 | R:code:deploy/hub/jupyterhub_config.py,code:deploy/platform/app/main.py,code:deploy/instance/admin-patch.mjs | A:GET /stats,GET /apps/status,GET /apps/logs,POST /apps/deploy,POST /apps/remove,POST /instances/run-task | S:通过无com.docker.compose.container-number标签区分用户实例与基础设施容器；8091端口用Bearer鉴权；新建headless会话须穿透~/.dsh/sessions/*/session-*差量比对提取session_id并以--session-id续跑
+intranet_auth.py[EI7M]: F:实现本地账号密码认证、初始管理员口令同步、后台建号、授权翻转即时踢人及全量账号状态接口 | R:code:deploy/hub/jupyterhub_config.py,code:deploy/hub/templates/authorization-area.html,code:deploy/platform/app/identity.py | A:IntranetAuthenticator,POST /hub/create-user,POST /hub/authorize/<slug>,GET /hub/api-ext/users | S:启动时强制剥离内置admin角色与users.admin标志防管理员越权进他人容器；停用账号会立即停止实例、轮换cookie_id并清空api_tokens，且禁止停用platform-admin
+isc_auth.py[EI8M]: F:实现ISC_SSO三步OAuth2变种登录、多标签并发state池匹配、换号防串会话及平台准入熔断校验 | R:code:deploy/hub/jupyterhub_config.py,code:deploy/platform/app/identity.py,code:deploy/hub/templates/error.html | A:IscAuthenticator,IscLoginHandler,IscCallbackHandler | S:登录成功仅清dsh-platform-session且严禁清dsh-platform-oauth以免打断直跳/ops的OAuth周期；准入查询对platform不可达严格失败关闭；refresh_user绕过ISC一次性短期ticket直接复核平台准入表
+jupyterhub_config.py[AI9L]: F:编排JupyterHub统一门户路由、双模认证切换、角色最小权限、DockerSpawner双网与跨机远程Worker实例拉起、虚拟密钥签发及保活防误收 | R:code:deploy/hub/intranet_auth.py,code:deploy/hub/isc_auth.py,code:deploy/hub/guardian.py,code:deploy/platform/app/main.py,code:deploy/instance/start.sh | A:IntranetSpawner | S:拦截UserServerAPIHandler.delete仅对dsh-idle-culler豁免常驻保活用户；服务注册表过滤dsh-app-*且外部独立服务变更需重启Hub；CHP pid须放/tmp防重建撞号；支持DSH_INSTANCE_*覆盖远程Worker回连核心服务地址
+requirements.txt[FV3T]: F:锁定JupyterHub门户、DockerSpawner、认证器与空闲回收器Python依赖版本 | R:code:deploy/hub/Dockerfile | A:- | S:-
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/hub/templates/===
+authorization-area.html[CI3T]: F:覆盖NativeAuthenticator后台账号管理模板，补充XSRF保护的新建用户表单与POST授权开关 | R:code:deploy/hub/intranet_auth.py | A:- | S:依赖template_paths排在nativeauthenticator包模板之前同名覆盖生效
+error.html[CU4S]: F:渲染青衡风格门户错误页，区分平台准入拦截、账号停用与跨用户工作空间越权404转403提示 | R:code:deploy/hub/isc_auth.py,code:deploy/platform/app/ops_ui/qingheng.css | A:- | S:已登录用户访问他人/user/<name>返回404时由模板与前端脚本统一改写为403隔离提示
+home.html[CU2T]: F:渲染JupyterHub门户兜底首页，引导已登录员工进入个人工作台或退出登录 | R:code:deploy/hub/jupyterhub_config.py | A:- | S:-
+not_running.html[CU4T]: F:渲染实例休眠或启动失败提示页，支持读取平台公开配置公告与倒计时自动唤醒工作台 | R:code:deploy/hub/jupyterhub_config.py,code:deploy/platform/app/main.py | A:- | S:-
+spawn_pending.html[CU4S]: F:订阅JupyterHub拉起EventSource进度流并中文化展示实例准备进度条、平台公告与失败重试入口 | R:code:deploy/hub/jupyterhub_config.py,code:deploy/platform/app/main.py | A:- | S:-
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/===
+.dockerignore[FV3T]: F:排除插件目录node_modules与场景临时前端源码，仅完整放行7个底座骨架插件进入实例镜像构建上下文 | R:code:deploy/instance/Dockerfile | A:- | S:新增底座内置插件目录时须同步追加!plugins/<名>/**白名单，否则src在镜像构建时会被裁掉
+Dockerfile[FO7T]: F:构建锁定@deepseek-ai/dsh版本的用户实例镜像，预装办公Python库、Chromium软链、本地MCP服务、内网定制插件包缓存与平台宿主脚本 | R:code:deploy/plugins-manifest.json,code:deploy/instance/market-bundles.py,code:deploy/instance/community-bundles.py,code:deploy/instance/dsh-official-bundles-shim/index.js,code:deploy/instance/start.sh | A:- | S:构建期将Playwright Chromium软链至/usr/bin/chromium供Univer复用；删非HIDDEN官方包并拷入dsh-official-bundles-shim阻断公网目录
+admin-patch.mjs[AC9M]: F:根据环境变量校验并生成实例Web与Headless两套Cordis管理员补丁及/tmp/dsh-platform-config.json | R:code:deploy/instance/start.sh,code:deploy/instance/dsh-web-activity.mjs,code:deploy/instance/dsh-web-mcp.mjs,code:deploy/instance/dsh-web-branding.mjs,code:deploy/instance/dsh-web-workspace.mjs,code:deploy/instance/plugins/dsh-web-default-model/host.js | A:/tmp/dsh-admin.patch.yml,/tmp/dsh-headless.patch.yml,/tmp/dsh-platform-config.json | S:严禁禁用api-remotes/remote-access与ui-sidebar-documentpreview/ui-sidebar-files；严禁patch覆盖preset-standard的config否则会抹空标准工具树；headless中mcp-manager清空servers须写在insert之后
+audit-watch.mjs[IO8L]: F:增量监听实例会话.jsonl与.jsonl.zstd轨迹文件，配对合并工具调用与结果并可靠上报平台审计接口 | R:code:deploy/instance/host-token.mjs,code:deploy/instance/start.sh,code:deploy/platform/app/main.py | A:collectBatch | S:向/api/audit上报失败时不推进.audit-cursor.json以保重启补采；tool/call等待tool/result超20秒或遇turn/end会先行刷出避免阻塞丢记录
+browser-gate.mjs[MS9L]: F:提供本机8931(MCP)/9222(CDP)受控浏览器安全审计门面，执行后台防反控、出站白名单、红框逐帧抓拍与登录页实时人工接管 | R:code:deploy/instance/browser-start.sh,code:deploy/instance/browser-stop.sh,code:deploy/instance/playwright-mcp.json,code:deploy/instance/plugins/dsh-web-browser-sidebar/host.js,code:deploy/platform/app/main.py | A:GET /api/dsh-web-browser/status,GET /api/dsh-web-browser/interact/frame,POST /api/dsh-web-browser/interact/event,POST /api/dsh-web-browser/interact/resume,isPlatformAdminUrl,harvestAndStripSnapshotBoxes | S:启动读完DSH_BROWSER_HUB_TOKEN_FILE即删文件并清JUPYTERHUB_API_TOKEN；22秒超时若8932/9223仍存活严禁强杀或重放动作；登录/含密码框/平台页全标签禁evaluate/run_code，交互透传严守零按键日志且loginPause激活时禁闲置回收
+browser-start.sh[RO6T]: F:按需拉起持久目录无头Chromium(CDP 9223)与Playwright MCP(8932)进程并挂载受控出站代理 | R:code:deploy/instance/browser-gate.mjs,code:deploy/instance/playwright-mcp.json,code:deploy/egress-proxy/proxy.py | A:browser-start.sh | S:启动Chromium前须清理browser-profile下SingletonLock等残留锁软链，且通过--proxy-server强制走egress-proxy并严守底座纯主机绕行白名单
+browser-stop.sh[RO4T]: F:按端口特征终止闲置无头Chromium(9223)进程并保留常驻playwright-mcp(8932) | R:code:deploy/instance/browser-gate.mjs,code:deploy/instance/browser-start.sh | A:browser-stop.sh | S:仅回收9223端口Chromium进程，下次调用由browser-gate按需重拉
+community-bundles.py[OV8L]: F:构建期按plugins-manifest拉取并打包社区与本地定制插件及黄金前端包，执行跨平台optionalDependencies裁剪、JupyterHub子路径、HTTPS-WSS保活与公网纯离线净化 | R:code:deploy/plugins-manifest.json,code:deploy/instance/market-bundles.py,code:deploy/instance/market-publish.py,code:deploy/instance/fulfill-plugins.sh | A:resolve_local_tarball,sanitize_package_meta,patch_plugin_jupyterhub_subpath,sanitize_package_files,pack_stage_directory | S:须裁掉异构OS缺失optionalDependencies并将@deepseek-ai/* peer放宽为*且optional；Univer须剥离WS target的/user/<name>前缀且保留wss:防HTTPS降级Mixed Content；dsh-genui锁plus禁底栏钮；gongwen-skill离线替身；写.bundle-sha256
+dsh-web-activity.mjs[IR6T]: F:每30秒检测实例内running状态智能体并向JupyterHub上报活跃时间戳防空闲误回收 | R:code:deploy/instance/host-token.mjs,code:deploy/instance/admin-patch.mjs,code:deploy/hub/jupyterhub_config.py | A:apply | S:须同时刷新顶层last_activity与servers[''].last_activity；独立终端手动前台进程不在ctx.agents统计范围内
+dsh-web-branding.mjs[IU6S]: F:经webserver/index-inject向Web工作台注入国网绿主题CSS变量、内网产品名与CQ矢量图标同步脚本 | R:code:deploy/instance/admin-patch.mjs,code:deploy/instance/plugins/dsh-web-nav/src/hostCleanupCss.js | A:apply | S:webServer设为可选注入以兼容headless模式；产品名读取/tmp/dsh-platform-config.json
+dsh-web-mcp.mjs[IE7T]: F:向实例mcpManager注册平台内置MCP通道(platform)与本机受控浏览器MCP通道(127.0.0.1:8931/mcp) | R:code:deploy/instance/host-token.mjs,code:deploy/instance/browser-gate.mjs,code:deploy/platform/app/main.py | A:apply | S:headless模式下apply必须await平台MCP连接就绪(最长30秒超时)后再放行任务执行
+dsh-web-recover.mjs[IR7M]: F:暴露同源轻量心跳口/api/dsh-web-recover/ping并注入前端防抖恢复看门狗脚本 | R:code:deploy/instance/admin-patch.mjs,code:deploy/hub/jupyterhub_config.py | A:GET /api/dsh-web-recover/ping,apply | S:网络波动须连续3次失败才弹非阻塞提示条且不强刷页面；落入/hub/spawn(424)或/hub/login(401/403)均须2秒二次确认后才跳转唤醒或重登
+dsh-web-workspace.mjs[ID6S]: F:预设前端扁平会话列表视图并暴露会话删除持久化登记与审计上报接口 | R:code:deploy/instance/host-token.mjs,code:deploy/instance/admin-patch.mjs,code:deploy/instance/plugins/dsh-web-market/src/sidebar/SessionDeleteAction.jsx | A:POST /api/dsh-web-workspace/delete-session,apply | S:已删会话ID持久化在/home/dsh/.dsh/storages/deleted-sessions.json(保留最近500条)并同步上报session_delete审计
+front-proxy.cjs[EN7T]: F:监听实例对外8888端口并将HTTP与WebSocket流量反向代理至本机8889端口standaloneproxy，拦截/browser/*路径 | R:code:deploy/instance/run-standaloneproxy.py,code:deploy/instance/start.sh | A:- | S:/browser/*路径对未认证请求返回403、对已认证请求返回410 Gone，严禁开启直通远程浏览器画面
+fulfill-plugins.sh[OV8M]: F:在实例Web启动前向平台拉取用户能力声明，幂等实建已启用数字员工专属工作区目录并执行非系统插件差量卸载、安装升级与缓存自愈 | R:code:deploy/instance/start.sh,code:deploy/instance/community-bundles.py,code:deploy/instance/plugins/dsh-web-library/host.js,code:deploy/platform/app/main.py | A:fulfill-plugins.sh | S:.bundle-sha256指纹变化或遇ERR_PNPM_TARBALL_INTEGRITY时清空pnpm缓存与非file:依赖重装；保留file:协议的系统预装插件不被误卸；实建目录前校验realpath归属工作空间根
+host-token.mjs[CS7T]: F:从瞬态0600令牌文件读后即焚加载JUPYTERHUB_API_TOKEN并存入globalThis不可枚举Symbol供宿主模块复用 | R:code:deploy/instance/start.sh,code:deploy/instance/audit-watch.mjs,code:deploy/instance/dsh-web-mcp.mjs,code:deploy/instance/dsh-web-activity.mjs | A:readHostHubToken | S:读取后立即删除磁盘令牌文件并清除process.env.JUPYTERHUB_API_TOKEN，防止智能体子进程窃取实例身份令牌
+market-bundles.py[OV7M]: F:构建期按plugins-manifest解析官方可选DSH插件依赖闭包并连同@dsh-web/ui富化打包至market-bundles | R:code:deploy/plugins-manifest.json,code:deploy/instance/ui-kit/package.json,code:deploy/instance/community-bundles.py,code:deploy/instance/market-publish.py | A:enrich,closure,pack_ui_kit | S:必须在Dockerfile清理官方可选目录包之前运行；@dsh-web/ui打包前去除private并将peerDependencies全部标为optional
+market-publish.py[OV7S]: F:部署期以market-bot受控账号将market-bundles内全部tgz幂等发布至Verdaccio内网npm源，按元数据及包体SHA-1自动撤版重发 | R:code:deploy/instance/market-bundles.py,code:deploy/instance/community-bundles.py,code:deploy/verdaccio/config.yaml,code:deploy/stacks/05-worker/compose.yml | A:ensure_bot,tgz_sha1,force_unpublish,main | S:缺少MARKET_BOT_PASSWORD直接非零退出；同版本号若dsh、peerDependenciesMeta或dist.shasum与本地SHA-1不同则先强制unpublish再重发
+playwright-mcp.json[FC4T]: F:配置playwright-mcp连接本机9222端口CDP门面、动作导航超时及开启快照元素坐标boxes输出 | R:code:deploy/instance/browser-start.sh,code:deploy/instance/browser-gate.mjs | A:- | S:snapshot.boxes必须保持true，供browser-gate提取元素坐标绘制交互前红框并在回传模型前剥离
+preinstall-plugins.sh[OE7T]: F:按DSH_PLUGINS名单在用户实例web profile中幂等安装或覆盖系统预装插件、同步随包技能并卸载不在名单内的历史插件 | R:code:deploy/instance/start.sh | A:DSH_PLUGINS | S:启动前先清理profiles/web/*.lock残留锁；已在package.json声明的插件直接cp -a覆盖node_modules目录而禁止重跑dsh plugin add以防阻塞就绪超时；包名须与/opt/dsh-plugins子目录同名且不支持scoped包
+run-standaloneproxy.py[MN8S]: F:封装实例单用户Tornado安全反代服务，持久化容器签名密钥并实现并发安全的Hub OAuth回调状态校验 | R:code:deploy/instance/start.sh | A:main | S:将32字节cookie_secret以0600持久化于$DSH_HOME/.proxy-cookie-secret防容器重启引发全标签页OAuth风暴；/oauth_callback仅清理当前消费的单个state Cookie而禁止调用clear_oauth_state_cookies全清，消除首屏并发请求403冲突
+start.sh[ER9L]: F:执行用户实例容器root安全初始化（卷属主修复、Landlock校验、双网卡Default-Deny防火墙、跨机核心地址解析与DNS热刷新）后降权拉起插件对账、守护进程、dsh web与双层认证反代 | R:code:deploy/instance/admin-patch.mjs,code:deploy/instance/preinstall-plugins.sh,code:deploy/instance/fulfill-plugins.sh,code:deploy/instance/run-standaloneproxy.py,code:deploy/instance/front-proxy.cjs | A:start.sh | S:内核不支持Landlock(ABI<1)拒绝启动；已清理原dsh-office-kit运行环境预置；自动平滑升级旧版AGENTS.md为按数字员工目录落盘契约；JUPYTERHUB_API_TOKEN拆写0600瞬态文件并在就绪后unlink且子进程env -u剥离
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/dsh-official-bundles-shim/===
+index.js[IE7T]: F:作为dsh-plugin-manager局部影子包置空公网按需目录并仅保留磁盘现存的OPTIONAL_BUNDLES | R:code:deploy/instance/Dockerfile,code:deploy/instance/dsh-official-bundles-shim/package.json | A:OFFICIAL_ON_DEMAND_CATALOG,OPTIONAL_BUNDLES | S:置于dsh-plugin-manager局部node_modules以不影响dsh-app-boot；具名转发上游导出，升级DSH时若上游导出面变化会显式报错
+package.json[FE3T]: F:声明@deepseek-ai/dsh-official-bundles内网影子包模块身份与入口 | R:code:deploy/instance/dsh-official-bundles-shim/index.js | A:- | S:-
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/===
+build.mjs[XV7S]: F:使用本仓esbuild将4个客户端插件src/client.jsx与@dsh-web/ui编译包装为DSH模块加载器格式并在沙箱做冒烟校验 | R:code:deploy/instance/ui-kit/src/index.js,code:deploy/instance/plugins/dsh-web-nav/src/client.jsx,code:deploy/instance/plugins/dsh-web-market/src/client.jsx,code:deploy/instance/plugins/dsh-web-library/src/client.jsx | A:build.mjs | S:编译产物lib/client.js禁止手工编辑；仅允许external宿主react与@deepseek-ai/*，其余依赖在vm冒烟校验中遇require即报错拦截
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-browser-sidebar/===
+cordis.patch.yml[FE3T]: F:声明将dsh-web-browser-sidebar宿主入口host.js挂载入Cordis插件树 | R:code:deploy/instance/plugins/dsh-web-browser-sidebar/host.js,code:deploy/instance/plugins/dsh-web-browser-sidebar/package.json | A:- | S:-
+host.js[ES8M]: F:在工作台认证会话下向前端暴露受控浏览器状态、步骤关键帧读取、活跃会话同步及登录暂停期实时交互转发接口 | R:code:deploy/instance/browser-gate.mjs,code:deploy/instance/plugins/dsh-web-browser-sidebar/src/LivePanel.jsx | A:GET /api/dsh-web-browser/status,GET /api/dsh-web-browser/frame,GET /api/dsh-web-browser/interact/frame,POST /api/dsh-web-browser/interact/event,POST /api/dsh-web-browser/interact/resume,POST /api/dsh-web-browser/active-session | S:写接口强制执行isCrossSiteWrite同源校验防CSRF；frame文件参数严格校验frame-数字-数字.png防目录穿越；严禁记录interact/event请求体
+package.json[FE4T]: F:声明dsh-web-browser-sidebar插件包入口、Cordis补丁与右侧栏客户端槽位依赖 | R:code:deploy/instance/plugins/dsh-web-browser-sidebar/host.js,code:deploy/instance/plugins/dsh-web-browser-sidebar/lib/client.js | A:- | S:-
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-browser-sidebar/lib/===
+client.js[CU4L]: F:由build.mjs编译生成的受控浏览器右侧栏插件浏览器端Combo加载包 | R:code:deploy/instance/plugins/build.mjs,code:deploy/instance/plugins/dsh-web-browser-sidebar/src/client.jsx | A:apply,inject | S:构建产物勿直接手改，修改源码后须运行deploy/instance/plugins/build.mjs重新生成
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-browser-sidebar/locale/===
+zh.json[FL2T]: F:定义dsh-web-browser-sidebar插件中文名称「网页操作」与描述元数据 | R:code:deploy/instance/plugins/dsh-web-browser-sidebar/package.json | A:- | S:-
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-browser-sidebar/src/===
+LivePanel.jsx[CU7L]: F:渲染受控浏览器右侧面板，支持只读红框关键帧时间线回放、域名切换提示及登录暂停期250ms实时画面与IME键鼠桥接 | R:code:deploy/instance/plugins/dsh-web-browser-sidebar/host.js,code:deploy/instance/plugins/dsh-web-browser-sidebar/src/client.jsx,code:deploy/instance/ui-kit/src/index.js | A:LivePanel | S:交互输入桥接严禁在前端状态或控制台记录任何按键与粘贴文本；点击继续任务且对话未处于running态时自动向输入框发送继续执行指令
+client.jsx[EU6S]: F:注册右侧栏「网页操作」Tab与标题槽位，并每2秒轮询受控浏览器状态在登录暂停或新步骤产生时自动展开面板 | R:code:deploy/instance/plugins/dsh-web-browser-sidebar/src/LivePanel.jsx,code:deploy/instance/plugins/dsh-web-browser-sidebar/host.js | A:apply,inject,window.__dshOpenBrowserLive | S:挂载window.__dshOpenBrowserLive供聊天底栏或其他插件跨模块一键唤起右侧网页操作面板
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-default-model/===
+cordis.patch.yml[FE3T]: F:声明将dsh-web-default-model宿主入口host.js挂载入Cordis插件树 | R:code:deploy/instance/plugins/dsh-web-default-model/host.js | A:- | S:-
+host.js[DC7T]: F:提供agentDefaultModel服务，从/tmp/dsh-platform-config.json与DSH_MODEL_LIST选定intranet提供方默认模型档位 | R:code:deploy/instance/admin-patch.mjs,code:deploy/instance/plugins/dsh-web-default-model/package.json | A:agentDefaultModel,apply | S:headless模式无Web预装profile，必须由admin-patch显式insert本模块否则headless-runner会一直阻塞等待agentDefaultModel
+package.json[FE3T]: F:声明dsh-web-default-model插件包元数据与Cordis补丁入口 | R:code:deploy/instance/plugins/dsh-web-default-model/host.js | A:- | S:-
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-entry-menu/===
+cordis.patch.yml[FE2T]: F:声明将dsh-web-entry-menu宿主占位模块挂载入Cordis插件树 | R:code:deploy/instance/plugins/dsh-web-entry-menu/host.js | A:- | S:-
+host.js[EU2T]: F:提供dsh-web-entry-menu空操作宿主入口占位 | R:code:deploy/instance/plugins/dsh-web-entry-menu/lib/client.js | A:apply | S:-
+package.json[FE3T]: F:声明dsh-web-entry-menu插件包入口与侧栏客户端注入依赖 | R:code:deploy/instance/plugins/dsh-web-entry-menu/lib/client.js | A:- | S:-
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-entry-menu/lib/===
+client.js[EU5T]: F:以空操作客户端插件覆盖entry-customization槽位，隐藏左侧栏底部冗余「更多」菜单并平铺全部一级面板 | R:code:deploy/instance/admin-patch.mjs,code:deploy/instance/plugins/dsh-web-entry-menu/package.json | A:apply,inject | S:该插件无src目录且不在build.mjs编译列表内，直接维护lib/client.js手写ModuleLoader包；不得向sidebar.panellist.actions注册条目
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-entry-menu/locale/===
+zh.json[FL2T]: F:定义dsh-web-entry-menu插件中文标题与描述元数据 | R:code:deploy/instance/plugins/dsh-web-entry-menu/package.json | A:- | S:-
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-library/===
+cordis.patch.yml[FE3T]: F:声明将dsh-web-library宿主入口host.js挂载入Cordis插件树 | R:code:deploy/instance/plugins/dsh-web-library/host.js | A:- | S:-
+host.js[ED9L]: F:全开放映射个人工作空间多级资料库目录树、幂等实建已启用数字员工目录、提供上传移动下载删除、定时归整及平台全文索引增量同步 | R:code:deploy/instance/host-token.mjs,code:deploy/platform/app/library.py,code:deploy/platform/app/main.py,code:deploy/instance/plugins/dsh-web-library/src/LibraryPage.jsx | A:ensureWorkspaceEmployeeFolders,GET /api/dsh-web-library/tree,POST /api/dsh-web-library/upload,POST /api/dsh-web-library/move,GET /api/dsh-web-library/download,POST /api/dsh-web-library/tidy | S:已下线/create-doc、/read与/write页内编辑路由；resolveSafeWorkspacePath逐级lstat+realpath防软链逃逸且开放AGENTS.md与.log；根级上传归「个人上传与笔记/」，.univer纳入归整，inline下载禁.svg/.html并附nosniff
+package.json[FE4T]: F:声明dsh-web-library纯个人资料库插件包入口、Cordis补丁及右侧栏/会话/输入触发器等客户端槽位依赖（零第三方编辑器依赖） | R:code:deploy/instance/plugins/dsh-web-library/host.js,code:deploy/instance/plugins/dsh-web-library/src/client.jsx | A:- | S:-
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-library/locale/===
+zh.json[FL2T]: F:定义dsh-web-library插件中文名称「资料库」与描述元数据 | R:code:deploy/instance/plugins/dsh-web-library/package.json | A:- | S:-
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-library/src/===
+LibraryPage.jsx[CU7L]: F:渲染纯个人资料库多级文件管理主工作区，集成目录树、全文检索、拖拽上传、移动重命名下载删除、一键整理、三级范围提问与右侧栏预览/Univer打开 | R:code:deploy/instance/plugins/dsh-web-library/host.js,code:deploy/instance/plugins/dsh-web-library/src/client.jsx,code:deploy/instance/plugins/dsh-web-library/src/nav/FolderTreeNav.jsx,code:deploy/instance/plugins/dsh-web-library/src/list/DocTable.jsx | A:LibraryPage | S:已下线自研页内编辑器与「新建文档」按钮；点击文件统一经onOpenNativePreview走宿主sidebarRight打开Univer(.univer)或原生预览；带入对话加工映射在役数字员工presetId
+client.jsx[EU7M]: F:挂载左侧栏「资料库」一级入口、暴露右侧栏原生预览与Univer文件唤起桥接函数及输入框@个人资料库文件快捷引用源 | R:code:deploy/instance/plugins/dsh-web-library/src/LibraryPage.jsx,code:deploy/instance/plugins/dsh-web-library/src/libraryStyles.js,code:deploy/instance/plugins/dsh-web-library/src/picker/LibraryPickerModal.js | A:apply,inject,window.__dshOpenNativeFilePreview | S:严禁注册documentPreviews覆盖上游ui-sidebar-documentpreview与dsh-univer-office；唤起右侧栏打开文件前须关闭主面板并等待会话mounted就绪
+libraryStyles.js[CU5M]: F:提供个人资料库插件常量、dsh-resource会话文件URI编码、同源API封装libraryFetch及青衡目录树与.univer徽标样式注入 | R:code:deploy/instance/plugins/dsh-web-library/src/LibraryPage.jsx,code:deploy/instance/plugins/dsh-web-library/src/client.jsx,code:deploy/instance/plugins/dsh-web-library/src/list/DocTable.jsx | A:PANEL_ID,NS,buildSessionFileResourceUri,libraryFetch,ensureLibraryStyles | S:buildSessionFileResourceUri须对每段路径encodeURIComponent并还原冒号以对齐上游sidebar-files资源协议
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-library/src/list/===
+DocTable.jsx[CU5M]: F:渲染个人资料库目录与文件数据表，提供侧栏打开（.univer在线编辑或原生预览）、引用、基于目录提问、带入对话加工、移动重命名下载及删除菜单 | R:code:deploy/instance/plugins/dsh-web-library/src/LibraryPage.jsx,code:deploy/instance/plugins/dsh-web-library/src/libraryStyles.js | A:DocTable | S:已下线页内快速编辑入口；点击文件统一交由onOpenRow走右侧栏打开，仅按.univer后缀区分菜单文案为「在侧栏打开在线编辑」或「在侧栏打开预览」
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-library/src/nav/===
+FolderTreeNav.jsx[CU5S]: F:渲染资料库左侧递归多级文件夹导航树，展示各目录文件计数、悬停新建子文件夹入口及上传归口提示脚注 | R:code:deploy/instance/plugins/dsh-web-library/src/LibraryPage.jsx | A:FolderTreeNav | S:-
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-library/src/picker/===
+LibraryPickerModal.js[CU6M]: F:在window.__dshLibraryPickModal挂载原生DOM全局资料库选择器弹窗，支持全量库、指定文件夹及多选具体文件三级问答范围关联 | R:code:deploy/instance/plugins/dsh-web-library/src/client.jsx,code:deploy/instance/plugins/dsh-web-market/src/composer/EquipmentBar.jsx | A:installGlobalPickerModal,window.__dshLibraryPickModal | S:采用原生DOM直接挂载于document.body而非React组件树，确保跨插件槽位任意上下文均可零依赖唤起
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-library/src/search/===
+SearchResults.jsx[CU4S]: F:渲染个人资料库跨目录全文检索命中列表，支持多关键词高亮摘要、一键打开及挂载至对话引用 | R:code:deploy/instance/plugins/dsh-web-library/src/LibraryPage.jsx | A:SearchResults | S:-
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-market/===
+cordis.patch.yml[FE3T]: F:声明将dsh-web-market宿主入口host.js挂载入Cordis插件树 | R:code:deploy/instance/plugins/dsh-web-market/host.js | A:- | S:-
+host.js[AE9L]: F:热同步目录与个人工坊的数字员工/技能/连接器/全栈应用客户端，幂等实建已启用数字员工工作区目录，动态注入每轮装备与资料库引用提示词并提供沙箱试跑与探活 | R:code:deploy/instance/plugins/dsh-web-market/presets.mjs,code:deploy/instance/plugins/dsh-web-library/host.js,code:deploy/platform/app/main.py,code:deploy/plugins-manifest.json | A:GET /api/dsh-web-market/catalog,GET /api/dsh-web-market/app-client,POST /api/dsh-web-market/hot-sync,POST /api/dsh-web-market/session-equip,POST /api/dsh-web-market/run-skill-script,POST /api/dsh-web-market/test-connector | S:同步写入enabled-employee-folders.json并在工作空间实建已启用数字员工目录，同时经recent-agent-turns.json传递会话归属专员；引用办公原件拷入隐藏目录「资料库引用/」防覆写原件；连接器探活禁重定向且阻断内网核心服务与未加白私网IP；技能沙箱剥离JUPYTERHUB_API_TOKEN并脱敏容器路径
+package.json[FE4T]: F:声明dsh-web-market插件包入口、Cordis补丁及对话/会话/侧栏客户端注入依赖 | R:code:deploy/instance/plugins/dsh-web-market/host.js,code:deploy/instance/plugins/dsh-web-market/src/client.jsx | A:- | S:-
+presets.mjs[DE8M]: F:基于上游standard插件树克隆组装并热注册「通用助手」与数字员工PresetDefinition，注入按专员目录落盘提示词并管理~/.dsh/custom-presets自建配置 | R:code:deploy/instance/plugins/dsh-web-market/host.js,code:deploy/instance/admin-patch.mjs | A:PresetHotManager,writeCustomPresetFile,removeCustomPresetFile,loadCustomPresetFiles,sanitizeEmployeeFolderName | S:克隆standard插件树须保持浅克隆以保留Cordis !!js Expr与Symbol元数据；统一收口tool-web为fetch:true,search:false并清空dsh-doc开发者技能目录；提示词约束文件落入已建同名专员目录且严禁向用户暴露容器路径
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-market/lib/===
+client.js[CU4L]: F:由build.mjs编译生成的工具箱、数字员工三幕式对话组件与业务应用热挂载浏览器端Combo加载包 | R:code:deploy/instance/plugins/build.mjs,code:deploy/instance/plugins/dsh-web-market/src/client.jsx | A:apply,inject | S:构建产物勿直接手改，修改源码后须运行deploy/instance/plugins/build.mjs重新编译
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-market/locale/===
+en.json[FL2T]: F:定义dsh-web-market插件英文标题Toolbox与描述元数据 | R:code:deploy/instance/plugins/dsh-web-market/package.json | A:- | S:-
+zh.json[FL2T]: F:定义dsh-web-market插件中文标题「工具箱」与描述元数据 | R:code:deploy/instance/plugins/dsh-web-market/package.json | A:- | S:-
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-market/src/apps/===
+hotAppsManager.jsx[CU8L]: F:轮询并免重启热挂载新授权全栈业务应用客户端Bundle或同源网关iframe兜底面板，即时隐藏已撤权静态预装应用入口 | R:code:deploy/instance/plugins/dsh-web-market/host.js,code:deploy/instance/plugins/dsh-web-market/src/runtimeBus.js,code:deploy/plugins-manifest.json | A:installHotAppsManager | S:动态应用仅允许require宿主白名单模块(react/@deepseek-ai/dsh-client-ui-*/@dsh-web/ui)；静态预装应用被撤权时通过注入#dsh-revoked-apps-css隐藏侧栏按钮并关闭活跃面板
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-market/src/===
+client.jsx[EU7M]: F:挂载左侧栏「工具箱」主面板、空白会话数字员工选择区、会话头徽章、轮次发言身份、输入栏装备条与引用条带，启动会话分组与热应用管理 | R:code:deploy/instance/plugins/dsh-web-market/src/toolbox/ToolboxPage.jsx,code:deploy/instance/plugins/dsh-web-market/src/apps/hotAppsManager.jsx,code:deploy/instance/plugins/dsh-web-market/src/composer/EquipmentBar.jsx | A:apply,inject,window.__dshStartPresetSession | S:监听dsh:draft-with-doc跨插件事件按后缀自动映射doc-publisher/table-reconciler/contract-auditor新建会话并挂载引用文档
+defaults.js[CD5S]: F:定义工具箱插件命名空间常量、默认数字员工元数据兜底表及角色单字徽标提取函数 | R:code:deploy/instance/plugins/dsh-web-market/src/runtimeBus.js | A:PBASE,PANEL_ID,NS,DEFAULT_PRESETS,resolveCapabilityChar,resolveEmployeeChar | S:-
+marketStyles.js[CU5L]: F:定义并按需向页面head注入dsh-web-market全套样式（欢迎页数字员工网格、顶栏角色签、轮次发言身份、装备条、工具箱与工坊表单） | R:code:deploy/instance/plugins/dsh-web-market/src/client.jsx,code:deploy/instance/plugins/dsh-web-market/src/toolbox/ToolboxPage.jsx | A:ensureMarketStyles | S:通过固定节点ID dsh-web-market-css保证跨重渲染幂等单次注入
+runtimeBus.js[CD7S]: F:维护前端全局数字员工、技能、连接器、工作台插件与业务应用运行时花名册单例状态，并在窗口聚焦或可见时节流触发热同步 | R:code:deploy/instance/plugins/dsh-web-market/host.js,code:deploy/instance/plugins/dsh-web-market/src/defaults.js | A:runtimeBus,useRuntimeRoster | S:窗口focus与visibilitychange自动触发forceHotSync但受2500ms最小间隔与loading互斥锁保护
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-market/src/composer/===
+ComposerCitationStrip.jsx[CU5S]: F:在对话输入框上方渲染当前会话已关联的资料库范围/文件、技能及非浏览器连接器胶囊条带并支持单项移除或一键清空 | R:code:deploy/instance/plugins/dsh-web-market/src/composer/citationBus.js,code:deploy/instance/plugins/dsh-web-market/src/runtimeBus.js | A:ComposerCitationStrip | S:一键清空操作保留已点亮的browser网页操作开关状态而不误关
+EquipmentBar.jsx[CU6M]: F:渲染对话输入框底栏「上传文件 / 资料库 / 网页操作 / 技能与工具」四键操控条并同步会话装备至宿主 | R:code:deploy/instance/plugins/dsh-web-market/src/composer/citationBus.js,code:deploy/instance/plugins/dsh-web-library/src/picker/LibraryPickerModal.js | A:EquipmentBar | S:上传文件直传/api/dsh-web-library/upload根级(自动落入个人上传与笔记)并立即关联为本轮对话文件引用；切换会话时同步通知宿主更新active-session
+citationBus.js[CD7M]: F:维护按sessionKey严格隔离的前端会话装备与资料库引用状态总线，处理draft草稿态向正式会话迁移及数字员工默认装备自动挂载 | R:code:deploy/instance/plugins/dsh-web-market/host.js,code:deploy/instance/plugins/dsh-web-market/src/runtimeBus.js | A:syncEquipmentToHost,attachCitationToSession,applyPresetDefaultEquipment,migrateDraftEquipmentIfNeeded,window.__dshInsertLibraryCitation | S:选择全量个人资料库(scope=all)时自动剔除零散文件夹或旧全库项；切换数字员工仅替换上一角色自动带入的autoPreset装备而保留用户手动勾选能力
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-market/src/hero/===
+HeroPresetGrid.jsx[CU5S]: F:在空白新会话欢迎区渲染个性化问候、数字员工轻网格及推荐开场指令胶囊，联动切换会话预设与默认装备 | R:code:deploy/instance/plugins/dsh-web-market/src/runtimeBus.js,code:deploy/instance/plugins/dsh-web-market/src/composer/citationBus.js | A:HeroPresetGrid | S:优先读取globalThis.__dshNavIdentityState.cachedMe复用身份缓存并在未命中时回退查询/api/whoami；点击开场胶囊会将文本填入输入框并触发原生input事件
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-market/src/session/===
+HeaderBadge.jsx[CU4T]: F:在非空白会话顶栏渲染当前锁定数字员工的轻量只读徽标与角色提示 | R:code:deploy/instance/plugins/dsh-web-market/src/runtimeBus.js,code:deploy/instance/plugins/dsh-web-market/src/defaults.js | A:HeaderBadge | S:-
+TurnSpeaker.jsx[CU6M]: F:向对话消息流注册3类轮次发言人事件渲染节点，在每轮用户与数字员工消息块顶部锚定头像与发言身份行 | R:code:deploy/instance/plugins/dsh-web-market/src/runtimeBus.js,code:deploy/instance/plugins/dsh-web-market/src/defaults.js | A:TurnSpeaker,registerTurnSpeakerConversationNodes | S:按groupTree模式分别锚定于openingSeq(turn模式)或turnStartSeq-0.2(process模式)，保证流式输出与历史重进时零位移闪烁
+startPresetSession.js[CU6S]: F:关闭活跃侧栏面板并复用或新建主视图空白会话，锁定目标数字员工Preset并同步挂载其默认装备 | R:code:deploy/instance/plugins/dsh-web-market/src/composer/citationBus.js,code:deploy/instance/plugins/dsh-web-market/src/client.jsx | A:ensureBlankSessionWithPreset | S:兼容uiWorkspace.startSession无返回值行为，通过订阅sessions.list结合40ms轮询等待retainedBy.mainView空白会话就绪
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-market/src/sidebar/===
+GroupedSessions.jsx[CU6M]: F:支持左侧会话列表在「按时间」与「按员工」分组视图间切换，隐藏空白草稿行并提供按员工一键新建对话入口 | R:code:deploy/instance/plugins/dsh-web-market/src/runtimeBus.js,code:deploy/instance/plugins/dsh-web-market/src/session/startPresetSession.js | A:installSidebarEmployeeGrouping | S:直接操作侧栏[data-row-key^="session:"]真实DOM节点结合MutationObserver重排；侧栏宽度小于125px时自动隐藏分组切换器防挤压
+SessionDeleteAction.jsx[CU6M]: F:在左侧会话行悬停与聚焦时注入无闪烁删除按钮及二次确认框，联动前端归档停机与工作空间底层物理清理 | R:code:deploy/instance/plugins/dsh-web-market/src/client.jsx | A:installSessionDeleteActions | S:确认删除时须先后执行uiWorkspace.archiveSession(stopActivity:true)与POST /api/dsh-web-workspace/delete-session双重清理
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-market/src/toolbox/===
+CatalogGrid.jsx[CU4S]: F:渲染工具箱能力目录双列卡片网格、延迟骨架屏与空状态，支持打开详情抽屉及独立切换个人启用开关 | R:code:deploy/instance/plugins/dsh-web-market/src/toolbox/ToolboxPage.jsx,code:deploy/instance/plugins/dsh-web-market/src/defaults.js | A:CatalogGrid | S:-
+CatalogItemDrawer.jsx[CU5M]: F:展示工具箱能力详情抽屉（启用状态、技能Markdown摘录、预设装备清单、版本与可见范围），提供发起对话、复制数字员工及重启生效入口 | R:code:deploy/instance/plugins/dsh-web-market/src/toolbox/ToolboxPage.jsx,code:deploy/instance/plugins/dsh-web-market/src/defaults.js | A:CatalogItemDrawer | S:展示技能说明时自动剥离SKILL.md头部YAML Frontmatter块；仅plugin类目待生效时渲染重启工作台按钮
+IntranetMirrorsPanel.jsx[CU6L]: F:展示内网Python(PyPI)与前端Node(npm)离线镜像仓库配置指引、白名单包检索清单与一键复制安装命令面板 | R:code:deploy/instance/plugins/dsh-web-market/src/toolbox/ToolboxPage.jsx,code:deploy/platform/app/main.py | A:IntranetMirrorsPanel | S:优先采用服务端mirror_public_origin生成命令并在纯HTTP源自动追加--trusted-host；关键词检索自动穿透featured=false传递依赖；HTTP环境剪贴板不可用时回退隐藏textarea复制
+ToolboxPage.jsx[EU7L]: F:实现「工具箱」主页面，聚合能力目录启停、我的工坊自建与共享发布、内网依赖库面板及工作台插件重启生效闭环 | R:code:deploy/instance/plugins/dsh-web-market/src/workshop/WorkshopEditorPage.jsx,code:deploy/instance/plugins/dsh-web-market/src/toolbox/IntranetMirrorsPanel.jsx,code:deploy/instance/plugins/dsh-web-market/src/runtimeBus.js | A:ToolboxPage | S:切换preset/skill/mcp开关走runtimeBus热同步免重启，唯独切换plugin类目记录pendingPluginRestart并调用POST /api/instance/restart跳转/hub/spawn/<user>重拉容器
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-market/src/workshop/===
+ConnectorForm.jsx[CU5S]: F:渲染个人工坊MCP连接器配置表单，管理服务URL、单向掩码认证请求头及保存前连通性测试结果展示 | R:code:deploy/instance/plugins/dsh-web-market/src/workshop/WorkshopEditorPage.jsx | A:ConnectorForm | S:含hasStoredSecret标记的已存请求头留空表示保持原服务端密钥不变，页面永不回显历史明文密钥
+WorkshopEditorPage.jsx[CU7L]: F:实现个人工坊全屏编辑器，支持自建与编辑数字员工、带附件/试跑沙箱的技能及连接器，并同步宿主预设文件与热花名册 | R:code:deploy/instance/plugins/dsh-web-market/src/toolbox/ToolboxPage.jsx,code:deploy/instance/plugins/dsh-web-market/src/workshop/ConnectorForm.jsx,code:deploy/instance/plugins/dsh-web-market/host.js | A:WorkshopEditorPage | S:编辑草稿实时持久化于localStorage(dsh.ws.draft.<cat>.<id>)；保存或探活连接器时对未改动的已存密钥发送useStoredSecret:true防覆盖；技能单附件上限512KB
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-nav/===
+cordis.patch.yml[FE3T]: F:声明将dsh-web-nav宿主入口host.js挂载入Cordis插件树 | R:code:deploy/instance/plugins/dsh-web-nav/host.js | A:- | S:-
+host.js[FE3T]: F:提供dsh-web-nav纯前端账户与设置插件的空宿主侧挂载入口 | R:code:deploy/instance/plugins/dsh-web-nav/package.json | A:name,apply | S:-
+package.json[FE4T]: F:声明dsh-web-nav插件包导出映射、Cordis补丁及主题/设置/侧栏/快捷键等前端依赖注入清单 | R:code:deploy/instance/plugins/dsh-web-nav/host.js,code:deploy/instance/plugins/dsh-web-nav/src/client.jsx | A:- | S:-
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-nav/lib/===
+client.js[CU4L]: F:由build.mjs编译生成的个人身份胶囊、去开发者化设置面板（含对话可视化卡片偏好）与平台管理中心入口浏览器端Combo加载包 | R:code:deploy/instance/plugins/build.mjs,code:deploy/instance/plugins/dsh-web-nav/src/client.jsx | A:apply,inject | S:构建产物勿直接手改，修改源码后须运行deploy/instance/plugins/build.mjs重新编译
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-nav/locale/===
+en.json[FL2T]: F:定义dsh-web-nav插件英文标题Account与描述元数据 | R:code:deploy/instance/plugins/dsh-web-nav/package.json | A:- | S:-
+zh.json[FL2T]: F:定义dsh-web-nav插件中文标题「账户面板」与描述元数据 | R:code:deploy/instance/plugins/dsh-web-nav/package.json | A:- | S:-
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-nav/src/===
+AccountSection.jsx[CU5S]: F:渲染设置弹窗「账户」分栏，展示员工姓名、工号、所属组织与岗位职务，并提供运营管理台入口、工作台重启及退出登录按钮 | R:code:deploy/instance/plugins/dsh-web-nav/src/identity.js,code:deploy/instance/plugins/dsh-web-nav/src/client.jsx | A:AccountSection | S:仅is_admin管理员显示运营管理台外链；点击重启工作台需经二次确认并POST /api/instance/restart后跳转spawn_url
+BrandName.jsx[CU5S]: F:渲染侧栏与欢迎页「渝电光明」品牌徽标、产品字标及底栏宽窄自适应个人身份胶囊与管理后台快捷按钮 | R:code:deploy/instance/plugins/dsh-web-nav/src/identity.js,code:deploy/instance/plugins/dsh-web-nav/src/client.jsx | A:BrandMark,BrandName,AccountLauncher | S:侧栏折叠为窄轨模式时隐藏姓名与管理后台链接并切换右侧Tooltip；BrandName拦截点击冒泡防止触发宿主默认跳转
+GeneralSection.jsx[CU5M]: F:渲染精简版「偏好设置」分栏，固定展示浅色/深色外观、「对话可视化卡片」档位（默认全量）与字号、语言、对话视图、发送键及快捷键7项通用配置 | R:code:deploy/instance/plugins/dsh-web-nav/src/client.jsx | A:readRawThemePreference,normalizeThemePreference,GeneralSection | S:normalizeThemePreference遇非light/dark强制回写light；对话可视化卡片直连api/dsh-genui/prompt持久化并固定showPromptToggle:false防回显底栏冗余按钮
+SettingsPanel.jsx[CU5S]: F:定义设置弹窗状态Store、左侧分栏导航模态框SettingsPanel及底栏触发器与断线重连指示器壳层SettingsRoot | R:code:deploy/instance/plugins/dsh-web-nav/src/client.jsx | A:createSettingsShellStore,SettingsPanel,SettingsRoot | S:SettingsPanel通过Portal挂载到document.body并包裹QinghengRoot以隔离宿主样式层级
+client.jsx[EU7M]: F:挂载个人身份入口、裁剪仅保留账户与偏好两栏的设置壳层、品牌标识槽位，执行主题归一化、默认工作区自动绑定与宿主中文词条原地覆写 | R:code:deploy/instance/plugins/dsh-web-nav/src/SettingsPanel.jsx,code:deploy/instance/plugins/dsh-web-nav/src/GeneralSection.jsx,code:deploy/instance/plugins/dsh-web-nav/src/hostCleanupCss.js | A:inject,apply | S:覆写deliverables与chat词条必须在ctx.locale.dicts上原地修改并通过临时命名空间触发revision刷新，严禁直接调用register抢占上游命名空间；设置分栏白名单仅放行account与general
+hostCleanupCss.js[CU6L]: F:注入宿主界面精简与设置弹窗偏好行布局CSS，并通过MutationObserver标记隐藏侧栏与弹窗中裸露的底层「工作空间」路径副标题 | R:code:deploy/instance/plugins/dsh-web-nav/src/client.jsx | A:ensureHostCleanupStyles | S:严禁触碰.widthHandle拖拽柄与「对话/轨迹」切换栏；副标题清洗器跳过main主对话区与设置遮罩层防止误伤正文内容
+identity.js[CD5T]: F:按URL路径用户名校验并缓存当前登录人/services/platform/api/whoami身份信息与React订阅Hook | R:code:deploy/instance/plugins/dsh-web-nav/src/AccountSection.jsx,code:deploy/instance/plugins/dsh-web-market/src/hero/HeroPresetGrid.jsx | A:PBASE,expectedUrlUser,useIdentity | S:当缓存身份username与/user/<name>/路径不一致时自动强制warmSession重新换票，防止同浏览器切换账号串号
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-sample/===
+cordis.patch.yml[FE2T]: F:声明将示例插件dsh-web-sample宿主入口host.js挂载入Cordis插件树 | R:code:deploy/instance/plugins/dsh-web-sample/host.js | A:- | S:-
+host.js[IE4T]: F:实现开发示例插件宿主侧路由，提供连通性探针与基于实例Hub令牌回查平台身份的whoami演示接口 | R:code:deploy/instance/host-token.mjs,code:deploy/instance/plugins/dsh-web-sample/package.json | A:GET /api/dsh-web-sample/ping,GET /api/dsh-web-sample/whoami-instance | S:通过readHostHubToken读取内存隔离令牌并以Authorization: token头访问平台后端
+package.json[FE3T]: F:声明示例插件dsh-web-sample包入口、Cordis补丁与前端服务注入清单 | R:code:deploy/instance/plugins/dsh-web-sample/host.js,code:deploy/instance/plugins/dsh-web-sample/lib/client.js | A:- | S:-
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-sample/lib/===
+client.js[CU3S]: F:实现示例插件浏览器端侧栏入口与主面板，并排展示浏览器OAuth会话身份与实例内部令牌身份回显 | R:code:deploy/instance/plugins/dsh-web-sample/host.js,code:deploy/instance/plugins/dsh-web-sample/package.json | A:apply,inject | S:须显式包裹__ModuleLoader__.load工厂协议供combo拼接加载
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-sample/locale/===
+en.json[FL2T]: F:定义示例插件dsh-web-sample英文标题与描述元数据 | R:code:deploy/instance/plugins/dsh-web-sample/package.json | A:- | S:-
+zh.json[FL2T]: F:定义示例插件dsh-web-sample中文标题「示例插件」与描述元数据 | R:code:deploy/instance/plugins/dsh-web-sample/package.json | A:- | S:-
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/templates/===
+official-document-spec.md[SB4T]: F:提供对齐GB/T 9704的企业通知、请示、总结报告及会议纪要标准结构与Word字体页边距参考规范 | R:code:deploy/instance/start.sh | A:- | S:仅供数字员工生成正式文档时内部查阅，不得向终端用户暴露容器文件路径
+presentation-outline-spec.md[SB4T]: F:提供企业工作汇报与专项述职16:9演示文稿8-10页叙事框架、观点式标题与青衡克制配色版式规范 | R:code:deploy/instance/start.sh | A:- | S:仅供数字员工规划制作.pptx课件时内部查阅，不得向终端用户暴露容器文件路径
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/ui-kit/===
+build.mjs[XV6T]: F:拼接青衡设计系统CSS令牌与组件样式生成dist/qingheng.css、generatedStyles.js并同步至平台ops_ui，同时用esbuild打包@dsh-web/ui组件库 | R:code:deploy/instance/ui-kit/src/index.js,code:deploy/instance/ui-kit/dist/index.js,code:deploy/platform/app/ops_ui/qingheng.css | A:build.mjs | S:修改ui-kit样式或源码后必须先运行本脚本再执行deploy/instance/plugins/build.mjs，确保插件端与平台运营台样式同源同步
+package.json[FE4T]: F:声明内网共享前端组件包@dsh-web/ui的ESM导出入口、样式导出路径及React对等依赖 | R:code:deploy/instance/ui-kit/src/index.js,code:deploy/instance/ui-kit/dist/qingheng.css | A:- | S:-
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/ui-kit/dist/===
+index.js[CU5L]: F:由ui-kit/build.mjs打包生成的@dsh-web/ui青衡设计系统React组件、图标、品牌常量与平台请求工具ESM产物 | R:code:deploy/instance/ui-kit/build.mjs,code:deploy/instance/ui-kit/src/index.js | A:QinghengRoot,Button,Drawer,Modal,platformFetch,ensureQinghengStyles | S:构建产物勿直接手改，须改ui-kit/src源码后经ui-kit/build.mjs重编
+qingheng.css[CU4L]: F:由tokens.css、base.css与components.css拼接生成的青衡设计系统完整CSS构建产物 | R:code:deploy/instance/ui-kit/build.mjs,code:deploy/instance/ui-kit/src/tokens.css | A:- | S:构建产物勿直接手改，色值仅允许在ui-kit/src/tokens.css唯一事实源中定义
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/ui-kit/src/===
+base.css[CU4M]: F:定义青衡设计系统排版基线、最大1440px页面网格、720px阅读版心及无边框表面面板骨架样式 | R:code:deploy/instance/ui-kit/src/tokens.css,code:deploy/instance/ui-kit/build.mjs | A:- | S:-
+brand.js[CU4T]: F:定义「渝电光明」默认产品名称常量与CQ矢量徽标内联SVG Data URI单一事实源 | R:code:deploy/instance/ui-kit/src/index.js,code:deploy/instance/plugins/dsh-web-nav/src/BrandName.jsx | A:DEFAULT_PRODUCT_NAME,BRAND_LOGO_DATA_URI | S:-
+components.css[CU5L]: F:定义青衡设计系统q-*命名空间核心组件样式（按钮、输入框、下拉框、响应式无框数据表、抽屉、弹窗、指标条与时间线） | R:code:deploy/instance/ui-kit/src/tokens.css,code:deploy/instance/ui-kit/src/components.jsx,code:deploy/instance/ui-kit/build.mjs | A:- | S:禁止直接书写硬编码色值，所有颜色与圆角阴影必须引用tokens.css中的--q-*语义变量
+components.jsx[CU7L]: F:实现@dsh-web/ui全套React交互组件（QinghengRoot、Combobox、PersonPicker、DataTable、Drawer、Modal、Toast、Confirm等） | R:code:deploy/instance/ui-kit/src/utils.js,code:deploy/instance/ui-kit/src/icons.js,code:deploy/instance/ui-kit/src/components.css | A:QinghengRoot,Button,Combobox,PersonPicker,DataTable,Drawer | S:浮层组件统一经Portal挂载至document.body下的#q-portal-host并同步data-theme属性，防止宿主局部容器样式污染抽屉或下拉框；Combobox在Escape键触发stopImmediatePropagation防误关外层抽屉
+generatedStyles.js[CU3T]: F:导出由ui-kit/build.mjs自动拼接生成的QINGHENG_CSS内联样式字符串常量 | R:code:deploy/instance/ui-kit/build.mjs,code:deploy/instance/ui-kit/src/utils.js | A:QINGHENG_CSS | S:自动生成文件禁止手改，须经ui-kit/build.mjs重编
+icons.js[CU4T]: F:提供青衡设计系统24x24网格1.5px线宽单色线性SVG图标字典与Icon渲染组件 | R:code:deploy/instance/ui-kit/src/index.js,code:deploy/instance/ui-kit/src/components.jsx | A:Icon | S:未命中图标名时自动回退info图标且默认aria-hidden避免无意义屏幕阅读器播报
+index.js[CU5T]: F:汇总导出@dsh-web/ui组件库全部图标、品牌标识、运行时工具与React基础组件 | R:code:deploy/instance/ui-kit/src/components.jsx,code:deploy/instance/ui-kit/src/utils.js,code:deploy/instance/ui-kit/src/brand.js,code:deploy/instance/ui-kit/src/icons.js | A:QinghengRoot,Icon,platformFetch,warmSession,ensureQinghengStyles,submitComposerInput | S:-
+tokens.css[CU6M]: F:定义青衡设计系统浅色与深色双态CSS语义令牌（深青绿主色#006B5B、三层表面、灰阶、6色低饱和头像与图表色板） | R:code:deploy/instance/ui-kit/build.mjs,code:deploy/instance/ui-kit/src/components.css | A:- | S:全仓唯一允许定义色值的文件；同时兼容.dark、data-theme、data-ds-dark-theme与data-q-theme多种宿主深色选择器
+utils.js[CU7L]: F:提供青衡样式幂等注入、宿主明暗主题探测同步、跨插件共享OAuth预热warmSession、platformFetch请求封装、东八区时间格式化及对话输入框填充发送工具 | R:code:deploy/instance/ui-kit/src/generatedStyles.js,code:deploy/instance/ui-kit/src/index.js | A:ensureQinghengStyles,detectHostTheme,warmSession,platformFetch,instanceApiUrl,submitComposerInput | S:warmSession经globalThis.__dshWarmSessionState合并并发预热防state竞争且校验whoami匹配URL路径；submitComposerInput遇停止按钮活跃最多轮询15秒再发
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/mock-isc/===
+Dockerfile[OV3T]: F:构建基于python:3.12-slim的模拟ISC统一权限平台容器镜像并暴露9100端口 | R:code:deploy/mock-isc/app.py,code:deploy/stacks/04-core/compose.yml | A:- | S:-
+app.py[TI7L]: F:模拟国网ISC_SSO单点登录OAuth2三步换票、WSDL SOAP 1.1双公司组织用户推送、管理维护台及受控浏览器联调演示门户/biz-demo | R:code:deploy/hub/isc_auth.py,code:deploy/platform/app/isc_soap.py | A:GET /isc_sso/oauth2.0/authorize,POST /isc_sso/oauth2.0/accessToken,GET /isc_sso/oauth2.0/profile,GET /isc_sso/logout,GET /admin,GET /biz-demo/login | S:仅用于DSH_IDP=isc联调；/admin*缺密钥时Fail-Closed返403且Cookie写请求校Sec-Fetch-Site/Origin防CSRF；ST-票据600秒单次有效；logout严校同源重定向
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/model-gateway/===
+Dockerfile[OV4T]: F:构建基于官方LiteLLM Proxy v1.109.1的唯一逻辑模型网关容器镜像并挂载启动脚本 | R:code:deploy/model-gateway/entrypoint.sh,code:deploy/stacks/03-llm-gateway/compose.yml | A:- | S:-
+entrypoint.sh[ON8T]: F:校验模型网关必填环境变量、安全转义数据库密码并从LLM_MODELS动态渲染池模型配置后启动LiteLLM 4000端口服务 | R:code:deploy/model-gateway/Dockerfile,code:deploy/platform/app/foundation.py | A:LLM_MODELS,LITELLM_MASTER_KEY,LLM_UPSTREAM_BASE_URL,LLM_UPSTREAM_API_KEY | S:litellm-config.yaml仅允许注册LLM_MODELS原始池模型，严禁写入dsh-default等逻辑档位部署（逻辑档位由platform经LiteLLM管理API写入DB，双写会导致同名部署负载均衡分流使后台切档失效）
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/platform/===
+Dockerfile[OV4T]: F:构建平台后端FastAPI与Alembic运行容器镜像，安装PostgreSQL/ODBC/MariaDB客户端库并指定start.sh入口 | R:code:deploy/platform/requirements.txt,code:deploy/platform/start.sh | A:- | S:-
+alembic.ini[FP3T]: F:配置平台数据库Alembic迁移脚本目录与控制台日志格式 | R:code:deploy/platform/alembic/env.py | A:- | S:不硬编码连接串，DATABASE_URL统一由env.py从环境变量注入
+requirements.txt[FC5T]: F:锁定platform控制面Python运行依赖版本，涵盖FastAPI、SQLAlchemy、Alembic、httpx、itsdangerous与Office/PDF文档解析库 | R:code:deploy/platform/Dockerfile,code:deploy/platform/app/main.py,code:deploy/platform/app/library.py | A:fastapi,sqlalchemy,alembic,httpx,itsdangerous | S:全部依赖采用精确==版本钉死以保障离线构建可复现；扩充依赖须同步纳入离线预拉取缓存
+start.sh[OW7T]: F:platform容器启动入口脚本，对数据库密码执行URL百分号编码拼接DATABASE_URL后运行alembic upgrade head并exec启动uvicorn | R:code:deploy/platform/Dockerfile,code:deploy/platform/alembic/env.py,code:deploy/platform/app/main.py | A:DATABASE_URL,alembic upgrade head,uvicorn app.main:app | S:仅对DSH_PLATFORM_DB_DSN首个platform@注入URL编码密码，DSN模板用户名必须保持platform且缺环境变量时直接非零退出
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/platform/alembic/===
+env.py[PP5T]: F:从DATABASE_URL环境变量加载数据库连接并驱动Alembic离线或NullPool在线迁移事务 | R:code:deploy/platform/alembic.ini,code:deploy/platform/start.sh | A:run_migrations_offline,run_migrations_online | S:DATABASE_URL缺失时直接抛出KeyError阻断启动
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/platform/alembic/versions/===
+0001_init.py[PP4T]: F:执行Alembic初始迁移0001，创建记录访问用户与身份来源的seen_users表 | R:code:deploy/platform/alembic/env.py,code:deploy/platform/alembic/versions/0018_foundation.py | A:upgrade,downgrade | S:迁移链起点(down_revision=None)，严禁篡改历史revision标识
+0018_foundation.py[PP4T]: F:执行Alembic迁移0018，创建追加型操作审计表action_log与早期插件预装表plugin_presets | R:code:deploy/platform/alembic/versions/0001_init.py,code:deploy/platform/alembic/versions/0019_idp_sync.py | A:upgrade,downgrade | S:处于历史迁移链中间节点(0001->0018->0019)，严禁删除以保存量库升级连续性
+0019_idp_sync.py[PP4T]: F:执行Alembic迁移0019，创建早期通用IdP组织与用户同步表结构 | R:code:deploy/platform/alembic/versions/0018_foundation.py,code:deploy/platform/alembic/versions/0020_isc_sync.py | A:upgrade,downgrade | S:其创建的4张表在后续0020迁移中被清理，保留文件以维持Alembic线性修订链完整
+0020_isc_sync.py[PP5S]: F:执行Alembic迁移0020，清理0019旧表并按国网ISC WSDL契约创建isc_users、isc_bizorgs及业务角色映射7张同步落地表 | R:code:deploy/platform/alembic/versions/0019_idp_sync.py,code:deploy/platform/alembic/versions/0021_platform_roles.py,code:deploy/platform/app/isc_soap.py | A:upgrade,downgrade | S:各主表统一附带is_deleted、update_date与raw原始报文JSON列
+0021_platform_roles.py[PP4T]: F:执行Alembic迁移0021，创建平台自有内部角色授权表platform_user_roles | R:code:deploy/platform/alembic/versions/0020_isc_sync.py,code:deploy/platform/alembic/versions/0022_platform_config.py | A:upgrade,downgrade | S:-
+0022_platform_config.py[PP4T]: F:执行Alembic迁移0022，创建平台运行时键值配置表platform_config | R:code:deploy/platform/alembic/versions/0021_platform_roles.py,code:deploy/platform/alembic/versions/0023_platform_services.py | A:upgrade,downgrade | S:-
+0023_platform_services.py[PP4T]: F:执行Alembic迁移0023，创建外部业务场景服务注册与令牌表platform_services | R:code:deploy/platform/alembic/versions/0022_platform_config.py,code:deploy/platform/alembic/versions/0024_agent_tasks.py | A:upgrade,downgrade | S:服务令牌明文落库供Hub启动构建services接线表
+0024_agent_tasks.py[PP4T]: F:执行Alembic迁移0024，创建早期定时任务与Webhook触发器3张数据表 | R:code:deploy/platform/alembic/versions/0023_platform_services.py,code:deploy/platform/alembic/versions/0025_market_installs.py | A:upgrade,downgrade | S:所建3张表在0030迁移中已清理，保留文件以维持Alembic修订链连续
+0025_market_installs.py[PP4T]: F:执行Alembic迁移0025，创建早期工具箱用户安装声明表market_installs | R:code:deploy/platform/alembic/versions/0024_agent_tasks.py,code:deploy/platform/alembic/versions/0026_drop_plugin_presets.py | A:upgrade,downgrade | S:表数据在0031迁移中迁入catalog_items与user_enables后删除，保留修订链节点
+0026_drop_plugin_presets.py[PP4T]: F:执行Alembic迁移0026，删除早期按组织圈选预装规则表plugin_presets | R:code:deploy/platform/alembic/versions/0025_market_installs.py,code:deploy/platform/alembic/versions/0027_service_title.py | A:upgrade,downgrade | S:-
+0027_service_title.py[PP4T]: F:执行Alembic迁移0027，为platform_services表添加中文显示名列title | R:code:deploy/platform/alembic/versions/0026_drop_plugin_presets.py,code:deploy/platform/alembic/versions/0028_isc_complete_and_cleanup.py | A:upgrade,downgrade | S:-
+0028_isc_complete_and_cleanup.py[PP5T]: F:执行Alembic迁移0028，补齐isc_bizorgs与isc_users手册字段、创建多组织关系表isc_user_orgs并删除5张无消费方角色表 | R:code:deploy/platform/alembic/versions/0027_service_title.py,code:deploy/platform/alembic/versions/0029_audit_trajectory.py,code:deploy/platform/app/foundation.py | A:upgrade,downgrade | S:支持国网ISC手册BIZORG_ID(0..n)一人多组织兼职关系与BIZORG_CATLOG单位部门分类
+0029_audit_trajectory.py[PP5T]: F:执行Alembic迁移0029，为action_log补齐会话、轮次、步序、工具名、耗时与错误态结构化轨迹列及复合索引 | R:code:deploy/platform/alembic/versions/0028_isc_complete_and_cleanup.py,code:deploy/platform/alembic/versions/0030_drop_agent_tasks.py,code:deploy/platform/app/foundation.py | A:upgrade,downgrade | S:-
+0030_drop_agent_tasks.py[PP4T]: F:执行Alembic迁移0030，删除平台侧早期定时任务表agent_tasks、agent_task_runs与webhook_hooks | R:code:deploy/platform/alembic/versions/0029_audit_trajectory.py,code:deploy/platform/alembic/versions/0031_platform_v2.py | A:upgrade,downgrade | S:-
+0031_platform_v2.py[PP6M]: F:执行Alembic迁移0031，创建能力目录、个人工坊、上架审核、资料库全文分块、出站白名单与受控浏览器关键帧表并迁移清理market_installs | R:code:deploy/platform/alembic/versions/0030_drop_agent_tasks.py,code:deploy/platform/app/catalog.py,code:deploy/platform/app/library.py,code:deploy/platform/app/security.py | A:upgrade,downgrade | S:PostgreSQL环境为library_doc_chunks建立GIN全文索引；注意LibraryStore运行时以rel_path与chunk_text列为准需核对启动期DDL同步
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/platform/app/===
+builtin_capabilities.py[DB8L]: F:定义平台全员默认开启的内置能力矩阵：4位实战办公数字员工、4项技能（含确定性Python对账/合同验算/PDF拆表脚本与平台帮助）及4款官方本地stdio MCP连接器 | R:code:deploy/platform/app/catalog.py,code:deploy/platform/app/help_kb.py | A:BUILTIN_GENERAL_SKILLS,BUILTIN_GENERAL_MCPS,BUILTIN_DIGITAL_EMPLOYEES | S:4项内置技能与4款本地stdio连接器全部声明default_enabled=True并由CatalogStore播种入库，所有技能脚本以Base64内嵌，严禁引入空壳提示词或伪造模拟接口
+catalog.py[AB9L]: F:实现统一能力目录、通用能力默认开启播种、ISC四级组织子树可见性授权、个人工坊、上架审批发布Verdaccio及全栈一体包拆包部署与同源反代网关 | R:code:deploy/platform/app/builtin_capabilities.py,code:deploy/platform/app/foundation.py,code:deploy/platform/app/market_index.py,code:deploy/hub/guardian.py | A:CatalogStore,register_catalog_routes,org_subtree_usernames,build_workshop_tgz,split_tgz_frontend_and_service,publish_tgz_to_registry | S:seed_builtins将内置能力从default_enabled=0升级为1时同步清除历史disabled残留；读取目录与工坊MCP时单向掩码字面量headers密钥为******且保存继承未改密文；个人工坊仅开放streamable-http并禁连内部Host；全栈.tgz自动拆包调guardian部署并在/apps/{svc}剥离Cookie注入X-DSH-User头
+foundation.py[DI9L]: F:实现平台核心领域存储层，涵盖脱敏轨迹审计、配置中心、常驻保活、内部角色、ISC同步、账号熔断、平台准入、服务注册、软件源治理与ak-自动化密钥库 | R:code:deploy/platform/app/foundation_http.py,code:deploy/platform/app/main.py,code:deploy/platform/app/mirrors.py | A:AuditLog,ConfigStore,IscSyncStore,PlatformAccessStore,MirrorGovernanceStore,AutomationKeyStore | S:AuditLog仅允许追加且剥离敏感键与主密钥；IscSyncStore按UPDATE_DATE丢弃乱序旧包并保留墓碑；PlatformAccessStore对platform-admin无条件放行防锁死；AutomationKeyStore在platform_config仅存SHA-256哈希且hmac恒定时间比对并限50把上限
+foundation_http.py[EI8L]: F:挂载平台基座HTTP路由：多维轨迹审计查询与CSV导出、国网ISC原生SOAP/JSON组织人员同步、多公司通讯录投影、用户角色组与准入核验及场景服务注册管理 | R:code:deploy/platform/app/foundation.py,code:deploy/platform/app/isc_soap.py,code:deploy/platform/app/main.py | A:register_foundation | S:ISC同步落库后立即调Hub删退停用账号并预建活跃账号，若Hub暂不可达必须返回503迫使ISC重试整包而严禁静默返200；非管理员且非服务令牌读取/api/idp/directory时自动剥离mobile/email/employ_no隐私列；禁止撤销本人当前platform-admin角色
+help_kb.py[SB6L]: F:维护全员默认开启的内置技能skill-platform-help图文指南、同源静态配图路由GET /api/help/assets/{filename}及《DSH平台快速上手与常见问答》Markdown/Docx生成器单一事实源 | R:code:deploy/platform/app/builtin_capabilities.py,code:deploy/platform/app/main.py,code:docs/DSH平台快速上手与常见问答.md | A:HELP_SKILL_ID,build_platform_help_skill_md,build_platform_quickstart_markdown,build_platform_quickstart_docx,register_help_routes | S:静态配图路由仅放行非软链接的.png文件名并严格校验resolve路径防目录穿越；文案与platform.md保持4位专员、10款纯离线插件(8默认开+2按需)及Univer在线编辑一致
+identity.py[CI4T]: F:根据DSH_IDP环境变量返回当前身份源显示名称（ISC统一权限或本地账号） | R:code:deploy/platform/app/foundation_http.py | A:provider_name | S:-
+isc_soap.py[II7S]: F:解析国网ISC WebServices 16类SOAP 1.1/1.2同步推送XML报文并构造标准syncResponse回执报文 | R:code:deploy/platform/app/foundation_http.py,code:deploy/platform/app/foundation.py | A:MAX_SOAP_BODY_BYTES,WSDL_OPS,parse_soap_request,build_soap_response | S:强制限制10MB请求体上限并在UTF-8/UTF-16双编码层拦截DOCTYPE与ENTITY声明以防御XXE攻击；重复BIZORG_ID元素自动聚合成列表且EXTENDS键值提升至记录顶层
+library.py[DB8L]: F:实现严格按personal:<username>空间隔离的个人资料库结构化Markdown抽取(.docx/.xlsx/.pptx/.pdf/.csv/.html)、按章节分块检索索引及平台内置MCP检索读取工具 | R:code:deploy/platform/app/main.py,code:deploy/instance/plugins/dsh-web-library/host.js | A:LibraryStore,LIBRARY_MCP_TOOLS,handle_library_mcp_call,register_library_routes,extract_structured_markdown,split_into_chunks | S:平台仅存检索分块索引而文件真身存于用户工作空间卷；MCP工具调用严格绑定实例令牌属主本人空间，即使platform-admin亦禁止跨人检索或读取他人个人资料库；分块时自动剥离data:*;base64噪音并保留章节Markdown配图引用
+main.py[EB9L]: F:平台后端FastAPI主入口，收口双通道鉴权、内置MCP端点、常驻保活协程、支持ak-密钥与session_id续跑的外部自动化唤醒、逻辑备份一键导出、主备模型热切及运营台托管 | R:code:deploy/platform/app/catalog.py,code:deploy/platform/app/foundation.py,code:deploy/platform/app/foundation_http.py,code:deploy/platform/app/library.py,code:deploy/platform/app/security.py,code:deploy/migration-tool.py | A:app,whoami,mcp,api_automation_trigger,ops_create_automation_key,ops_export_backup | S:全量路由双挂空前缀与/services/platform前缀；Cookie写请求强制verify_same_origin_write；/api/automation/trigger同时支持ak-独立密钥与服务主令牌恒定时间鉴权并校验session_id透传guardian；模型切档先删同名旧部署再新建；/api/admin/backup/export直接复用migration-tool导出19表归档
+market_index.py[CE6S]: F:解析工作台插件唯一事实清单plugins-manifest.json，并将Verdaccio包元数据组装为DSH format-1工具箱索引结构 | R:code:deploy/plugins-manifest.json,code:deploy/platform/app/catalog.py | A:resolve_plugins_manifest_path,load_plugins_manifest,load_workbench_plugins_from_manifest,retired_builtin_ids,build_market_index | S:列入retired_builtin_ids的包在目录播种与format-1索引构建中均强制剔除
+mirrors.py[AB8L]: F:实现三合一离线内网软件源中心治理路由，覆盖Python(pip)、Node(npm)与通用驱动工具包(artifacts)的分类分层查询、管理员上传删除、元数据维护与员工缺包申请闭环 | R:code:deploy/platform/app/catalog.py,code:deploy/platform/app/foundation.py,code:deploy/pypi/app.py | A:GOLDEN_PYPI_PACKAGES,GOLDEN_NPM_PACKAGES,is_system_npm_package,is_dsh_exclusive,register_mirrors_routes | S:npm列表默认向普通用户隐藏@deepseek-ai/*与已纳管工作台插件/业务应用专属包（唯独@dsh-web/ui保留且排第一置顶）；对接pypi:8081管理口使用Bearer鉴权；系统核心npm包禁止删除；单用户待处理补包申请上限20条
+security.py[DS9L]: F:实现平台写请求同源CSRF校验、联网访问双模与黑白名单规则存储判定、受控浏览器关键帧PNG留痕存储及安全治理API路由注册 | R:code:deploy/platform/app/foundation.py,code:deploy/platform/app/main.py,code:deploy/egress-proxy/proxy.py,code:deploy/instance/browser-gate.mjs | A:verify_same_origin_write,parse_egress_target,EgressWhitelistStore,BrowserFrameStore,register_security_routes | S:verify_same_origin_write拒绝Sec-Fetch-Site=same-site防兄弟子域CSRF；is_url_allowed按核心服务->回环禁段->deny黑名单->allow白名单->私有IP默认拦->api.weixin.qq.com默认拦->open/whitelist顺序判定；单帧Base64限5.6MB防撑库；egress_settings运行时建表未列入migration-tool.py的CORE_TABLES
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/platform/app/ops_ui/===
+core.js[CU7L]: F:提供运营管理台前端核心框架：四大一级面板路由切换、东八区时间与组织树展平工具、审计动作与工具中文映射、同源API封装、弹窗/抽屉及顶栏全局健康巡检抽屉 | R:code:deploy/platform/app/ops_ui/index.html,code:deploy/platform/app/ops_ui/panels/overview.js,code:deploy/platform/app/ops_ui/panels/users.js,code:deploy/platform/app/ops_ui/panels/catalog.js,code:deploy/platform/app/ops_ui/panels/governance.js | A:BASE,api,openModal,confirmModal,openDrawer,switchPanel | S:兼容#models/#security/#external/#audit哈希路由平滑重定向至governance对应子页签；令牌签发弹窗强制dismissible=false防误触关闭丢密钥
+index.html[EU6T]: F:提供运营管理台单页应用HTML骨架，挂载左侧四大模块导航栏、顶栏健康状态胶囊、抽屉与模态框容器、会话回放层及core.js主入口 | R:code:deploy/platform/app/ops_ui/core.js,code:deploy/platform/app/ops_ui/ops.css,code:deploy/platform/app/ops_ui/qingheng.css | A:#ops-nav,#ops-view,#ops-portal,#ops-replay-root | S:静态资源均采用相对路径ops-assets/*引用，兼容/ops与/services/platform/ops双前缀挂载
+ops.css[CU5L]: F:定义运营管理台壳层、导航栏、概览栅格、四级组织树分栏、联网模式切换卡与会话关键帧回放屏布局样式 | R:code:deploy/platform/app/ops_ui/qingheng.css,code:deploy/platform/app/ops_ui/index.html | A:.ops-shell,.ops-overview-grid,.ops-split-layout,.ops-mode-grid,.ops-replay-screen | S:全部颜色与圆角须消费--q-*语义令牌，禁止硬编码裸色值以保持浅色与深色主题一致
+qingheng.css[CU6L]: F:运营管理台加载的青衡设计系统令牌与原子组件样式表，定义浅色与深色双主题语义变量及表格、按钮、抽屉、时间线等通用控件 | R:code:deploy/instance/ui-kit/src/tokens.css,code:deploy/platform/app/ops_ui/ops.css | A:.q-root,.q-portal-root,--q-brand,--q-bg,--q-text-1 | S:须与deploy/instance/ui-kit/src/tokens.css保持同源语义令牌，确保管理台与用户工作台插件视觉基线一致
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/platform/app/ops_ui/panels/===
+audit.js[AU6M]: F:渲染运营管理台安全审计面板，支持按组织子树与事件类型筛选对话会话、全屏双栏回放对话轨迹与受控浏览器红框关键帧及导出CSV | R:code:deploy/platform/app/ops_ui/core.js,code:deploy/platform/app/security.py,code:deploy/platform/app/main.py | A:renderAudit | S:关键帧放大模态框注册全局ArrowLeft/Right监听，须在DOM卸载或关闭时解绑防止监听器累积泄漏
+catalog.js[AB8L]: F:实现运营管理台应用与能力中心面板，覆盖业务应用、数字员工、技能、连接器、插件、三合一内网软件源及工坊上架审批与封禁巡检全流程 | R:code:deploy/platform/app/ops_ui/core.js,code:deploy/platform/app/catalog.py,code:deploy/platform/app/mirrors.py,code:deploy/platform/app/main.py | A:renderCatalog | S:带@scope目录ID须经encodeCatalogItemPath分段编码；MCP掩码密钥头******未改写时原样回传以防清空已存凭据；stdio连接器命令只读禁改；导入全栈.tgz遇网络闪断会重拉目录核验防误报失败
+governance.js[AU5T]: F:聚合运营管理台「模型、联网与审计」二级页签容器，按需挂载大模型网关、联网访问控制、外部服务与数据迁移及安全审计回放四个子面板 | R:code:deploy/platform/app/ops_ui/panels/models.js,code:deploy/platform/app/ops_ui/panels/security.js,code:deploy/platform/app/ops_ui/panels/external.js,code:deploy/platform/app/ops_ui/panels/audit.js | A:renderGovernance | S:切换子页签时须同步替换顶栏toolsEl工具槽位，避免残留上一子面板的操作按钮
+models.js[AU6M]: F:渲染运营管理台大模型网关面板，支持候选推理模型池管理、全员统一主备模型绑定、一键无感热切换与在线真实对话拨测 | R:code:deploy/platform/app/ops_ui/core.js,code:deploy/platform/app/main.py | A:renderModels | S:source为env的系统预置候选模型禁止前端删除；热备模型为空或与主用模型相同时禁用一键热切换
+overview.js[AU6M]: F:渲染运营管理台概览看板，汇总活跃成员、在线与闲置实例、热门数字员工排行、成员Token消耗榜、快捷操作向导与最近审计动态 | R:code:deploy/platform/app/ops_ui/core.js,code:deploy/platform/app/main.py | A:renderOverview | S:异步并发请求返回后须先校验view.isConnected再写DOM与全局健康徽标，防止切页竞态覆盖
+security.js[AS7L]: F:渲染运营管理台联网访问控制面板，支持open/whitelist双模零秒切换、经出站代理连通性拨测、allow/deny规则维护与拦截记录一键加白 | R:code:deploy/platform/app/ops_ui/core.js,code:deploy/platform/app/security.py,code:deploy/egress-proxy/proxy.py | A:renderSecurity | S:127.*、localhost与169.254.169.254禁段目标禁止展示一键加白按钮，防止误放行宿主机回环与云元数据网段
+users.js[AI7L]: F:渲染运营管理台组织与成员面板，实现ISC四级组织树去重计数筛选、实例启停与常驻保活、管理员授权、账号熔断、准入策略草稿预览及运行配额配置 | R:code:deploy/platform/app/ops_ui/core.js,code:deploy/platform/app/identity.py,code:deploy/platform/app/foundation_http.py,code:deploy/platform/app/main.py | A:renderUsers | S:组织节点匹配严格按bizorg_id子树集合并按username去重计数；当前登录管理员禁止取消自身权限；保存配额须同步换算idle_timeout_seconds
+external.js[AU6M]: F:渲染运营管理台「外部服务与数据迁移」子面板，提供ak-外部自动化接入密钥签发吊销、新任务与session_id续跑curl示例复制及19表逻辑备份包一键下载 | R:code:deploy/platform/app/ops_ui/core.js,code:deploy/platform/app/ops_ui/panels/governance.js,code:deploy/platform/app/main.py | A:renderExternal | S:签发明文ak-密钥弹窗强制dismissible=false仅展示一次；剪贴板API受限时回退隐藏textarea执行复制
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/pypi/===
+Dockerfile[OV6S]: F:构建三合一内网软件源镜像，预下载兼容Python 3.12与实例3.11双ABI的30余款黄金轮子闭包并生成本机配源助手离线压缩包 | R:code:deploy/pypi/app.py,code:deploy/stacks/02-mirrors/compose.yml | A:/opt/pypi-seed,/opt/artifacts-seed,EXPOSE 8080 8081 | S:构建期须同时拉取3.12默认轮子与--python-version 3.11二进制轮子，否则Python 3.11工作台实例离线安装C扩展包会失败
+app.py[EB8L]: F:单进程并发托管三合一内网软件源双端口服务：8080提供PEP 503索引、Verdaccio只读反代与离线工具下载，8081提供Bearer鉴权管理接口 | R:code:deploy/pypi/Dockerfile,code:deploy/platform/app/mirrors.py,code:deploy/verdaccio/config.yaml | A:create_apps,MirrorStorage,extract_python_pkg_metadata,normalize_pep503 | S:8080物理只读拒绝一切非GET/HEAD请求，反代Verdaccio时强制accept-encoding=identity以便重写JSON内tarball地址；8081强制校验Bearer DSH_PLATFORM_API_TOKEN；同名异哈希轮子返409禁覆盖，已删种子记入deleted_seeds防重启复生
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/stacks/01-data/===
+compose.yml[OD6T]: F:定义01-data数据底座子栈Compose编排，运行承载组织名录、能力目录、资料库索引与审计流水的platform-db(PostgreSQL 16) | R:code:deploy/dshctl.sh,code:deploy/stacks/04-core/compose.yml | A:platform-db,dsh-web-internal,platform-db-data | S:宿主机端口默认仅绑定127.0.0.1:15432避让本机5432且零公网暴露；internal网络须固定命名dsh-web-internal供跨子栈互通
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/stacks/02-mirrors/===
+compose.yml[OV6T]: F:定义02-mirrors离线软件源子栈Compose编排，部署零公网上游的verdaccio私有npm源与双端口pypi三合一软件源中心 | R:code:deploy/dshctl.sh,code:deploy/pypi/app.py,code:deploy/verdaccio/config.yaml | A:verdaccio,pypi,pypi-data,verdaccio-data | S:verdaccio与pypi管理口默认仅绑定宿主机127.0.0.1回环端口(14873/8082/8083)，严禁直接裸露8081管理口至不受控外网
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/stacks/03-llm-gateway/===
+compose.yml[OA7T]: F:定义03-llm-gateway大模型网关子栈Compose编排，包含仅挂内网段的litellm-db、唯一持有真实上游密钥的model-gateway及dev-mock假模型 | R:code:deploy/dshctl.sh,code:deploy/model-gateway/Dockerfile,code:deploy/model-gateway/entrypoint.sh | A:litellm-db,model-gateway,mock-llm,dsh-web-egress | S:STORE_MODEL_IN_DB须保持True以支持主备路由热切换落库；mock-llm受dev-mock profile隔离，正式生产栈默认不启动
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/stacks/04-core/===
+compose.yml[OW8S]: F:定义04-core平台核心门户与治理子栈Compose编排，联动运行hub门户、platform控制面、egress-proxy出站代理与mock-isc，支持跨机端口绑定与远程Worker回连配置 | R:code:deploy/dshctl.sh,code:deploy/hub/jupyterhub_config.py,code:deploy/platform/app/main.py,code:deploy/egress-proxy/proxy.py,code:deploy/migration-tool.py | A:hub,platform,egress-proxy,mock-isc | S:hub/platform/egress-proxy管理端口默认绑127.0.0.1并支持DSH_*_BIND跨机开放内网网卡；platform只读挂载plugins-manifest.json与migration-tool.py供目录播种与在线逻辑备份复用
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/stacks/05-worker/===
+compose.yml[OV6T]: F:定义05-worker个人实例镜像构建与离线包发布子栈，构建dsh-web-instance镜像并通过market-sync将内置插件与UI包幂等同步至verdaccio | R:code:deploy/dshctl.sh,code:deploy/instance/Dockerfile,code:deploy/instance/market-publish.py | A:instance-image,market-sync | S:instance-image构建须传入additional_contexts: deploy_root指向deploy目录；两个一次性任务均设restart:no完成后即退出
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/verdaccio/===
+config.yaml[FC6T]: F:配置Verdaccio内网离线npm仓库，清空全部公网uplinks，开放只读拉取、放宽单包体积至150mb并将publish/unpublish收敛至market-bot单账号 | R:code:deploy/stacks/02-mirrors/compose.yml,code:deploy/instance/market-publish.py,code:deploy/platform/app/mirrors.py | A:storage,max_body_size,auth.htpasswd,uplinks,packages | S:max_body_size=150mb支撑Univer大包发布；max_users=1锁定market-bot后禁止匿名注册；security.api.legacy须保持true兼容htpasswd基础鉴权
+
+===/Users/D/Desktop/dsh-web-intranet/docs/===
+DSH平台快速上手与常见问答.md[SU5T]: F:提供面向普通员工与平台管理员的快速上手卡片与10条高频排障FAQ，覆盖4位数字员工、个人资料库与Univer在线编辑、对话可视化卡片偏好、网页手登与10款纯离线插件 | R:code:deploy/platform/app/help_kb.py,code:tools/build_platform_quickstart.py,code:docs/manual.md | A:普通员工5分钟极速上手卡,个人多级资料库与Univer在线编辑速查卡,平台管理员治理速查卡,高频问题排障FAQ | S:由tools/build_platform_quickstart.py调用help_kb.py同源生成，勿脱离help_kb.py单独手改以免与skill-platform-help产生漂移
+architecture.md[SG8S]: F:绘制平台L0-L2访问面分层、员工工作台（含Univer 0.6.2、dsh-md-plus/dsh-genui与纯个人资料库）与运营管理台联动总表、01-05五子栈集群拓扑及合规边界 | R:code:docs/specs/platform.md,code:deploy/dshctl.sh,code:deploy/platform/app/main.py,code:deploy/hub/jupyterhub_config.py | A:访问面分层,页面功能联动总表,五子栈解耦集群架构,数据架构与平滑迁移 | S:页面入口、跨模块数据流或子栈拓扑发生结构变化时须与docs/specs/platform.md同步更新本图谱
+deployment.md[SO7T]: F:五子栈集群部署与运维手册，说明01-data至05-worker职责、dshctl.sh分栈启停与迁移、10款纯离线插件体验、关键.env配置、常驻保活唤醒及真ISC切换清单 | R:code:deploy/dshctl.sh,code:deploy/migration-tool.py,code:deploy/offline-export.sh | A:dshctl.sh up,dshctl.sh export,dshctl.sh import,.env关键配置项 | S:接真ISC须同步登记/hub/oauth_callback回调与/api/idp/isc/soap组织同步口，并配置DSH_PLATFORM_ADMINS防锁死
+foundation.md[SG3T]: F:早期地基决策归档跳转说明页，指引查阅唯一权威规格docs/specs/platform.md与docs/adr/ | R:code:docs/specs/platform.md | A:docs/specs/platform.md | S:本页不维护独立正文，现行契约以platform.md为准
+manual.md[SU7M]: F:渝电光明系统功能与操作说明书Markdown源稿，详述角色权限矩阵、P-01至P-32全量功能点及对话、个人资料库+Univer在线编辑、10款纯离线插件、软件源、管理台与五子栈操作流程 | R:code:tools/build_platform_manual.py,code:docs/specs/platform.md,code:docs/deployment.md | A:角色权限矩阵,P-01至P-32功能点总表,工作台与运营管理台分章操作指南 | S:作为tools/build_platform_manual.py的同源正文事实依据，修改后须同步运行生成脚本刷新docs/DSH平台操作手册.docx
+plugins.md[SE7T]: F:定义实例内系统必须件、跨仓业务应用与能力广场四类能力包（含10款纯离线插件策略）的分层来源、目录结构及window.__ModuleLoader__.load打包契约 | R:code:deploy/plugins-manifest.json,code:deploy/instance/plugins/dsh-web-sample/package.json,code:docs/agents/customization.md | A:三层能力来源,dsh.kind包结构契约,__ModuleLoader__前端包装规范 | S:浏览器端lib/client.js必须用__ModuleLoader__.load包裹并在dsh.client.inject声明全部外部前端依赖，裸CJS运行期会报错
+scenario-onboarding.md[SE8L]: F:扩展能力与业务场景接入手册，定义5类业务用途×2种装载通道选型、默认启用分层（含8默认+2按需纯离线插件）、技能/MCP三态、数字员工、插件、全栈应用、自动化唤醒与安全红线 | R:code:tools/build_scenario_onboarding.py,code:tools/ui-lint.mjs,code:deploy/hub/guardian.py,code:deploy/platform/app/catalog.py | A:五类用途双通道选型表,技能与MCP开发契约,数字员工与工作台插件契约,全栈业务应用.tgz契约,十条安全合规红线 | S:作为tools/build_scenario_onboarding.py唯一事实源产出docx与全类别脚手架zip；严禁写入测试明文口令；全栈应用禁止占用保留serviceName且写接口只信X-DSH-User实名头
+
+===/Users/D/Desktop/dsh-web-intranet/docs/adr/===
+0001-toolbox-catalog-and-user-declarations.md[SE4T]: F:记录ADR 0001架构决策：确立工具箱目录行与用户安装声明分离模型，实例启动仅加载系统必须件与本人声明件 | R:code:docs/adr/0003-digital-employees-library-and-egress-guard.md | A:ADR-0001 | S:早期部分条款已被ADR 0003与0006演进覆盖，现行契约以platform.md为准
+0002-access-faces-single-origin.md[SI6T]: F:记录ADR 0002架构决策：确立底座与业务场景共享单一对外域名与会话Cookie，按L0身份、L1平台、L2业务分层且平台管理员不兼任业务管理员 | R:code:docs/specs/platform.md,code:deploy/hub/jupyterhub_config.py | A:ADR-0002 | S:底座禁止写死具体业务场景管理入口；外部独立运行诉求通过独立部署整套底座与场景实现
+0003-digital-employees-library-and-egress-guard.md[SB5T]: F:记录ADR 0003架构决策：定义四大一级导航、业务应用剥离、同构DSH Preset数字员工、容器默认拒绝出站与受控无头Playwright截图留痕 | R:code:docs/adr/0006-foundation-convergence-personal-library-and-five-stack-cluster.md,code:docs/specs/platform.md | A:ADR-0003 | S:文内团队空间与加密凭据代填条款已由ADR 0006收敛为纯个人资料库与登录页暂停手登
+0004-qingheng-design-system.md[SU6T]: F:记录ADR 0004架构决策：确立@dsh-web/ui青衡设计系统构建期静态内联方案、90/8/2色彩配额、浅深主题语义令牌及扫视决策态与深度创作态密度分层 | R:code:deploy/instance/ui-kit/src/tokens.css,code:tools/ui-lint.mjs | A:ADR-0004 | S:前端插件须构建期打入@dsh-web/ui并通过Portal挂载浮层，且须通过ui-lint.mjs门禁扫描
+0005-onlyoffice-collaborative-kb-egress-proxy-and-ops-ia.md[SN5T]: F:记录ADR 0005架构决策：确立egress-proxy双模零秒切换受控出站代理网关、员工端底栏直白入口及工坊一句话智能生成岗位配置机制 | R:code:docs/adr/0006-foundation-convergence-personal-library-and-five-stack-cluster.md,code:deploy/egress-proxy/proxy.py | A:ADR-0005 | S:文内OnlyOffice协同与五模块管理台设计已由ADR 0006收敛为原生预览批注与四大治理模块
+0006-foundation-convergence-personal-library-and-five-stack-cluster.md[SG8T]: F:记录ADR 0006现行核心架构拍板：防抖看门狗与常驻保活、浅深双色与对话可视化偏好、纯个人资料库+去水印Univer 0.6.2+10款纯离线插件、登录页CDP手登及五子栈集群 | R:code:docs/specs/platform.md,code:deploy/plugins-manifest.json,code:deploy/dshctl.sh,code:deploy/migration-tool.py | A:ADR-0006 | S:现行最高优先级架构决策，已下线OnlyOffice、dsh-office-kit及资料库自研页内编辑器，所有实现与platform.md保持一致
+
+===/Users/D/Desktop/dsh-web-intranet/docs/agents/===
+customization.md[SE8T]: F:上游@deepseek-ai/dsh零手术定制维护账本，规定顶替、禁用、增量插入三种合法定制形态并登记6个系统必须件、宿主守护件与10款纯离线工作台插件边界 | R:code:deploy/instance/admin-patch.mjs,code:deploy/plugins-manifest.json,code:deploy/instance/preinstall-plugins.sh | A:三种合法定制形态,系统必须件维护表,上游插件禁用与保留边界 | S:严禁直接修改node_modules构建产物或覆盖上游documentPreviews槽位；升级@deepseek-ai/dsh版本时必须逐行核对本表槽位、服务契约与禁用清单
+domain.md[SG5T]: F:规定单上下文底座仓库领域文档消费纪律，要求编码与建票严格对齐GLOSSARY.md标准术语及docs/adr/架构决策 | R:code:GLOSSARY.md,code:docs/specs/platform.md | A:编码与开票前必读,维护纪律 | S:GLOSSARY.md仅承载概念定义而不堆代码细节；与既有ADR冲突时须显式对齐拍板后再落档
+engineering.md[SQ7T]: F:定义开发与审查共同遵守的六条工程铁律：源头直改零兼容层、先对齐落档后写码、全链路贯通、优先复用原生能力、真实栈验证与Fail-Loud禁假兜底 | R:code:AGENTS.md,code:docs/agents/review.md,code:docs/agents/customization.md | A:源头直改铁律,先落档后写码,Fail-Loud铁律 | S:外部服务或模型调用异常须直接向前端返回明确错误，严禁静默返回模拟假数据或硬编码短截断正文
+issue-tracker.md[SW4T]: F:规范底座仓库GitHub Issues票据操作约定，明确规格存docs/specs/不发Issue、场景票归独立场景仓及gh CLI标准命令 | R:code:docs/agents/spec.md,code:docs/agents/triage-labels.md | A:gh issue view,gh issue create,gh issue close | S:关闭票须先comment再close防已关票静默丢评论
+naming.md[SG5T]: F:统一服务路由、内部角色组、DSH_*环境变量、数据库表前缀、容器资产与票据编号域命名规范 | R:code:GLOSSARY.md,code:AGENTS.md | A:服务与路由命名,DSH_*环境变量前缀,票据域编号 | S:内部角色组名固定platform-admin不做前缀翻译；S域督办票已迁至独立仓不在本仓使用
+review.md[SQ6T]: F:规定PR与快修交付审查标准，要求需求追溯、唯一事实文档同步、真实浏览器全路径走查留图、测试全绿与五维代码洁净度核查 | R:code:docs/agents/engineering.md,code:AGENTS.md | A:必须改,建议改,没问题,审查通过 | S:用户可见改动必须在真实运行栈浏览器走完正反路径并留截图，仅跑脚本或只读代码不视为完成
+spec.md[SG5T]: F:规定docs/specs/行为规格活文档生命周期，明确每能力域单文件、行为变更同提交更新规格及与GLOSSARY/ADR的职责边界 | R:code:docs/specs/platform.md,code:GLOSSARY.md | A:规格生命周期,能力域单文件约定 | S:规格只记当前已定稿的行为契约与联动关系，下线能力须整段清理不留Deprecated占位语
+triage-labels.md[SW4T]: F:定义GitHub Issues五选一分诊状态标签与五个底座模块范围标签area/* | R:code:docs/agents/issue-tracker.md | A:ready-for-agent,needs-triage,area/a-base,area/p-platform | S:分诊状态严格五选一互斥；业务场景标签不在本底座仓使用
+
+===/Users/D/Desktop/dsh-web-intranet/docs/specs/===
+platform.md[SG9S]: F:平台底座唯一权威行为规格主页，定义ISC准入与保活唤醒、4位工具型专员、纯个人资料库+去水印Univer 0.6.2、10款纯离线插件与对话可视化偏好、登录页手登、四大管理模块与五子栈契约 | R:code:GLOSSARY.md,code:docs/adr/0006-foundation-convergence-personal-library-and-five-stack-cluster.md,code:deploy/platform/app/main.py,code:deploy/hub/jupyterhub_config.py | A:平台准入与保活唤醒契约,数字员工与内置帮助契约,个人资料库与Univer编辑契约,受控浏览器手登契约,运营管理台与五子栈契约 | S:底座行为契约唯一事实源，采用先落档后编码演进；2026-12-01纯离线10插件收敛、Univer 0.6.2去水印接入、dsh-genui设置收口与资料库自研编辑器清退均已对齐源码
+
+===/Users/D/Desktop/dsh-web-intranet/docs/tickets/===
+a7-removal-manifest.md[SC4T]: F:归档早期A7票据内网版上游DSH插件裁剪核对清单，记录公网账号、搜索、遥测、反馈与市场组件的补丁禁用方式 | R:code:deploy/instance/admin-patch.mjs,code:docs/agents/customization.md | A:A7裁剪核对表 | S:历史票据工件仅供溯源，现行禁用清单以admin-patch.mjs为准
+capacity.md[SP4T]: F:归档A9票据单机多实例并发拉起与对话容量压测报告，给出单实例内存基线、CPU/内存限额与空闲回收调优建议 | R:code:deploy/stacks/04-core/compose.yml | A:A9实测容量指标,单机资源配额建议 | S:历史压测基线工件，现行8小时回收与配额契约以platform.md为准
+
+===/Users/D/Desktop/dsh-web-intranet/tools/===
+build_platform_manual.py[XV6L]: F:生成正式图文版docs/DSH平台操作手册.docx，构建青衡配色封面、角色权限矩阵、P-01至P-32功能点总表及覆盖10款纯离线插件、Univer在线编辑与对话排版增强的七章图文规程 | R:code:docs/manual.md,code:deploy/platform/app/help_kb.py | A:build_manual,resolve_shot,FEATURE_MATRIX_ROWS,main | S:截图统一从DSH_PLATFORM_SHOTS_DIR或deploy/platform/assets/help/解析且禁止硬编码本机路径；正文与docs/manual.md保持单一事实对齐
+build_platform_quickstart.py[XV5T]: F:调用deploy/platform/app/help_kb.py同源生成可打印的docs/DSH平台快速上手与常见问答.md与配套.docx文件 | R:code:deploy/platform/app/help_kb.py,code:docs/DSH平台快速上手与常见问答.md | A:main,OUT_MD,OUT_DOCX | S:直接复用help_kb.py渲染函数确保离线速查卡与内置skill-platform-help同源；运行依赖python-docx环境
+build_scenario_onboarding.py[XV6L]: F:解析docs/scenario-onboarding.md生成DSH平台场景接入手册.docx，并打包覆盖技能/MCP/数字员工/插件/全栈应用五类工程脚手架、ui-lint门禁及准入评审表zip | R:code:docs/scenario-onboarding.md,code:tools/ui-lint.mjs,code:deploy/instance/ui-kit/src/tokens.css | A:build_scenario_onboarding_docx,build_extension_starter_kit_zip,verify_outputs,main | S:直接解析scenario-onboarding.md渲染docx并内嵌8张实机截图；打包zip前自动校验零明文口令且随包前端样板须通过ui-lint.mjs扫描
+pypi-import.py[XO6M]: F:零第三方依赖的Python离线轮子与源码包批量导入CLI，支持Hub表单、ISC统一认证及会话Cookie鉴权后分批上传至平台内网pip源 | R:code:deploy/platform/app/mirrors.py,code:deploy/pypi/app.py | A:main,login_platform_admin,upload_batches,collect_package_files | S:登录后若302跳未启动个人实例返502/503属预期放行并继续完成platform OAuth；POST必须携带同源Origin头以通过verify_same_origin_write校验
+ui-lint.mjs[XQ7S]: F:青衡设计系统前端静态合规门禁CLI，扫描拦截Emoji装饰符、非令牌硬编码颜色、dashed虚线框、禁用技术黑话与未在tokens.css定义的--q-*令牌 | R:code:deploy/instance/ui-kit/src/tokens.css,code:deploy/platform/app/ops_ui/qingheng.css,code:docs/adr/0004-qingheng-design-system.md | A:DEFINED_Q_TOKENS,FORBIDDEN_TERMS,collectFiles | S:ops_ui管理台豁免Streamable-HTTP与无头浏览器两词；SKIP_DIRS默认跳过lib目录故校验预编译插件client.js须直接传文件路径
+
+===/Users/D/Desktop/dsh-web-intranet/deploy/instance/plugins/dsh-web-library/lib/===
+client.js[CU4L]: F:由build.mjs编译生成的纯个人多级层级资料库、三级问答选择器及右侧栏预览唤起浏览器端Combo加载包 | R:code:deploy/instance/plugins/build.mjs,code:deploy/instance/plugins/dsh-web-library/src/client.jsx | A:apply,inject | S:构建产物勿直接手改，修改源码后须运行deploy/instance/plugins/build.mjs重新编译

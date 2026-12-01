@@ -12,6 +12,7 @@ import {
   Tag,
   Textarea,
   formatBytes,
+  instanceApiUrl,
   platformFetch,
   useConfirm,
   useDirtyGuard,
@@ -487,7 +488,7 @@ export function WorkshopEditorPage({
     setRunningScript(true);
     setRunResult(null);
     try {
-      const resp = await fetch('api/dsh-web-market/run-skill-script', {
+      const resp = await fetch(instanceApiUrl('api/dsh-web-market/run-skill-script'), {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'content-type': 'application/json' },
@@ -524,7 +525,7 @@ export function WorkshopEditorPage({
     setTestingMcp(true);
     setMcpTestResult(null);
     try {
-      const resp = await fetch('api/dsh-web-market/test-connector', {
+      const resp = await fetch(instanceApiUrl('api/dsh-web-market/test-connector'), {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'content-type': 'application/json' },
@@ -557,7 +558,7 @@ export function WorkshopEditorPage({
     if (!f) return;
     setArchiveName(f.name);
     if (!title.trim()) {
-      setTitle(f.name.replace(/\.(zip|md)$/i, ''));
+      setTitle(f.name.replace(/\.(tar\.gz|tgz|zip|md)$/i, ''));
     }
     const reader = new FileReader();
     reader.onload = () => {
@@ -877,10 +878,13 @@ export function WorkshopEditorPage({
           ) : null}
 
           {category === 'skill' ? (
-            <Field label="导入技能压缩包（可选）" hint="支持包含说明文档与模板脚本的 .zip 或 .md 文件">
+            <Field
+              label="导入技能包（可选）"
+              hint="兼容纯规范 .md、模板资料包（含 references/templates/assets）或复合脚本包（含 scripts）的 .zip / .tgz 文件"
+            >
               <FileDropzone
-                label={archiveName ? `已选择：${archiveName}` : '拖拽或选择技能包文件'}
-                accept=".zip,.md"
+                label={archiveName ? `已选择：${archiveName}` : '拖拽或选择技能文件（.md / .zip / .tgz）'}
+                accept=".zip,.tgz,.tar.gz,.md"
                 onFiles={handleFiles}
               />
             </Field>

@@ -1,11 +1,12 @@
 import { renderAudit } from './audit.js';
+import { renderExternal } from './external.js';
 import { renderModels } from './models.js';
 import { renderSecurity } from './security.js';
 
-let activeSubTab = 'models'; // 'models' | 'security' | 'audit'
+let activeSubTab = 'models'; // 'models' | 'security' | 'external' | 'audit'
 
 export async function renderGovernance(view, toolsEl, opts = {}) {
-  if (opts.tab && ['models', 'security', 'audit'].includes(opts.tab)) {
+  if (opts.tab && ['models', 'security', 'external', 'audit'].includes(opts.tab)) {
     activeSubTab = opts.tab;
   }
 
@@ -16,6 +17,9 @@ export async function renderGovernance(view, toolsEl, opts = {}) {
       </button>
       <button type="button" class="q-tab" role="tab" aria-selected="${activeSubTab === 'security'}" data-gtab="security">
         <span>联网访问控制</span>
+      </button>
+      <button type="button" class="q-tab" role="tab" aria-selected="${activeSubTab === 'external'}" data-gtab="external">
+        <span>外部服务与数据迁移</span>
       </button>
       <button type="button" class="q-tab" role="tab" aria-selected="${activeSubTab === 'audit'}" data-gtab="audit">
         <span>安全审计回放</span>
@@ -41,6 +45,8 @@ export async function renderGovernance(view, toolsEl, opts = {}) {
       await renderModels(subPanel, subTools);
     } else if (activeSubTab === 'security') {
       await renderSecurity(subPanel, subTools);
+    } else if (activeSubTab === 'external') {
+      await renderExternal(subPanel, subTools);
     } else {
       await renderAudit(subPanel, subTools);
     }

@@ -5,8 +5,8 @@
 1. **系统必须件（预装通道，`DSH_PLUGINS`）**：镜像 `/opt/dsh-plugins/` 下的 6 个平台骨架插件（`dsh-web-nav`、`dsh-web-library`、`dsh-web-market`、`dsh-web-browser-sidebar`、`dsh-web-entry-menu`、`dsh-web-default-model`），由 `start.sh` 调用 `preinstall-plugins.sh` 在实例启动时固定装入 `web` profile，不进入「工具箱 → 能力广场」卡片、用户不可卸载。
 2. **业务应用（`category = "app"`，跨仓挂载与免重启热同步契约）**：独立仓库开发的重界面业务应用（如 `../dsh-supervision` 的 `dsh-web-supervision` 或全栈一体包应用），在 `package.json` 声明 `"dsh": { "kind": "plugin", "appKind": "business-app" }`（全栈一体包可同时包含 `package/service/` 后端源码）打包为 `.tgz`，经运营管理台 `/ops`「应用与能力中心」上传（新上架应用默认可见范围为 `orgs=[]`，须显式勾选 ISC 组织子树后生效）。除实例启动期由 `fulfill-plugins.sh` 静态装入外，员工端前端通过轮询与窗口焦点事件同步本人已授权业务应用，支持新上架授权或刚下架应用免重启工作台动态挂载/移除左侧主导航入口与页内同源视图。
 3. **对话与工作台增强能力（`preset | skill | mcp | plugin`，能力广场 + 我的工坊）**：
-   - **官方与组织级能力（由单一事实清单 `deploy/plugins-manifest.json` 统一纳管）**：8 名平台内置数字员工、全员默认开启的内置图文答疑技能 **`skill-platform-help`「平台使用帮助」**（已清退 12 张与数字员工重复的三句话空壳卡片与自研凑数连接器 `toolkit_mcp.py`）及 **15 款精选离线通用 DSH 插件（`category="plugin"`，统一定义于 `deploy/plugins-manifest.json`：8 项核心预览编辑与聊天基础件默认开启 + 7 项独立通用插件放能力广场供用户按需加载）**，以及管理员上架/审核通过的能力进入「工具箱 → 能力广场」，按 ISC 四级组织树继承可见；`preset/skill/mcp` 启停由 `dsh-web-market/host.js` 即时热生效，`plugin` 启停由 `fulfill-plugins.sh` 经内网 `verdaccio` 幂等同步至个人 `web` profile（升级或增删插件仅需修改 `deploy/plugins-manifest.json`）。
-   - **我的工坊自建能力**：员工可在「工具箱 → 我的工坊」整页编辑器中编写/上传个人技能（`.md`/`.zip`）、登记受控出站范围内的扩展工具连接器（`mcp`，联调期可填入模拟服务演示端点 `http://mock-isc:9100/mcp-demo` + `Bearer demo-secret-2026` 一键测通）、组装个人数字员工（填写「岗位职责说明」，持久化至 `~/.dsh/custom-presets/` 并通过 `ctx.agentPresets.register()` 即刻挂载），并提交「申请上架」指定共享组织范围。
+   - **官方与组织级能力（由单一事实清单 `deploy/plugins-manifest.json` 与 `catalog.py` 统一纳管，遵循「纯离线、零冗余、通用默认开启、业务强相关按需开启」）**：4 位绑定真实工具链的内置数字员工、4 项通用内置技能（`skill-platform-help`、`skill-excel-reconcile`、`skill-docx-audit`、`skill-pdf-toolkit`）与 4 款官方开源本地 `stdio` MCP 连接器（`mcp-pdf`、`mcp-sqlite`、`mcp-fetch`、`mcp-time`）全部默认开启；**10 款纯离线工作台插件（`category="plugin"`：8 款通用办公与可视化默认开启［含内网去水印同源定制包 `dsh-univer-office@0.6.2`、`dsh-md-plus@0.6.2`、全量隐藏底栏按钮的 `dsh-genui@0.3.4` 等］+ 2 款专项按需开启［离线净化版 `gongwen-skill@2.17.0` 与 `dsh-mask@0.2.29`］；已彻底清退 7 款公网依赖或冗余插件）**，以及管理员上架/审核通过的能力进入「工具箱 → 能力广场」，按 ISC 四级组织树继承可见；`preset/skill/mcp` 启停由 `dsh-web-market/host.js` 即时热生效，`plugin` 启停由 `fulfill-plugins.sh` 经内网 `verdaccio` 幂等同步至个人 `web` profile（升级或增删插件仅需修改 `deploy/plugins-manifest.json`）。
+   - **我的工坊自建能力**：员工可在「工具箱 → 我的工坊」整页编辑器中编写/上传个人技能（`.md`/`.zip`）、登记受控出站范围内的扩展工具连接器（`mcp`）、组装个人数字员工（填写「岗位职责说明」，持久化至 `~/.dsh/custom-presets/` 并通过 `ctx.agentPresets.register()` 即刻挂载），并提交「申请上架」指定共享组织范围。
 
 ## 插件与能力包结构（以 `deploy/instance/plugins/dsh-web-sample` 脚手架为例）
 
@@ -28,5 +28,5 @@ dsh-web-sample/
   - **业务应用（`app`）**：`dsh.kind: "plugin"`（推荐显式标注 `dsh.appKind: "business-app"`）；
   - **数字员工（`preset`）**：`dsh.kind: "preset"`，携带 `dsh.preset`（`id`、`name`、`avatar`、`description`、`systemPrompt`、`skillNames`、`mcpServers`、`starters`）；
   - **技能（`skill`）**：`dsh.kind: "skill"`，包根含 `SKILL.md`；
-  - **扩展工具连接器（`mcp`）**：`dsh.kind: "mcp"`，声明 `dsh.mcp` 远程 Streamable-HTTP 连接规格（目标地址须在平台受控出站允许范围内，联调期可用 `http://mock-isc:9100/mcp-demo` 演示端点，可用 `${JUPYTERHUB_API_TOKEN}` 占位实例令牌）。
+  - **扩展工具连接器（`mcp`）**：`dsh.kind: "mcp"`，声明 `dsh.mcp` 本地受控 `stdio` 或远程 `streamable-http` 连接规格（远程目标地址须在平台受控出站允许范围内，可用 `${JUPYTERHUB_API_TOKEN}` 占位实例令牌）。
 - **全形态开发与挂载完整指南**：独立前端或全栈一体包业务应用、后端服务、多文件技能包、`streamable-http` 扩展工具连接器、数字员工组装与受控浏览器网页自动化的端到端接入步骤，详见 [docs/scenario-onboarding.md](scenario-onboarding.md) 及 `docs/DSH平台场景接入手册.docx`。

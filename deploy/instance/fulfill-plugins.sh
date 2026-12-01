@@ -50,17 +50,61 @@ rm -f "$OK_FLAG"
 if curl -sS -m 30 -H "Authorization: token ${JUPYTERHUB_API_TOKEN}" \
     "${DSH_PLATFORM_URL}/api/instance/market" > "${LIST}.raw" 2>/dev/null; then
     python3 -c '
-import json, sys
+import json, os, pathlib, re, sys
 try:
-    rows = json.load(open(sys.argv[1])).get("items") or []
+    rows = json.load(open(sys.argv[1], encoding="utf-8")).get("items") or []
 except Exception:
     sys.exit(1)
+
+def clean_folder(raw):
+    s = re.sub(r"[\x00-\x1f\x7f<>:\"/\\|?*]+", "", str(raw or ""))
+    s = re.sub(r"^\.+", "", s)
+    s = re.sub(r"\s+", " ", s).strip().rstrip(".")
+    return s
+
+folders = ["个人上传与笔记", "通用助手"]
 for r in rows:
-    if r.get("kind") != "plugin":
-        continue
-    name, ver = r.get("item"), (r.get("spec") or {}).get("version")
-    if name and ver:
-        print(f"{name}@{ver}")
+    kind = r.get("kind")
+    if kind == "plugin":
+        name, ver = r.get("item"), (r.get("spec") or {}).get("version")
+        if name and ver:
+            print(f"{name}@{ver}")
+    elif kind == "preset":
+        spec = r.get("spec") or {}
+        if isinstance(spec, str):
+            try:
+                spec = json.loads(spec)
+            except Exception:
+                spec = {}
+        p = spec.get("preset") if isinstance(spec.get("preset"), dict) else spec
+        title = clean_folder((p or {}).get("title") or r.get("title") or "")
+        if title and title not in folders:
+            folders.append(title)
+
+dsh_home = pathlib.Path(os.environ.get("DSH_HOME") or "/home/dsh/.dsh")
+custom_dir = dsh_home / "custom-presets"
+if custom_dir.is_dir():
+    for f in sorted(custom_dir.glob("*.json")):
+        try:
+            cp = json.loads(f.read_text("utf-8"))
+            title = clean_folder(cp.get("title") or "")
+            if title and title not in folders:
+                folders.append(title)
+        except Exception:
+            pass
+
+storages_dir = dsh_home / "storages"
+storages_dir.mkdir(parents=True, exist_ok=True)
+(storages_dir / "enabled-employee-folders.json").write_text(
+    json.dumps(folders, ensure_ascii=False, indent=2) + "\n", "utf-8"
+)
+ws_root = pathlib.Path(os.environ.get("DSH_WORKSPACE_ROOT") or os.path.expanduser("~/工作空间"))
+ws_root.mkdir(parents=True, exist_ok=True)
+real_ws = ws_root.resolve()
+for name in folders:
+    cand = (real_ws / name).resolve()
+    if cand.parent == real_ws and not cand.is_symlink():
+        cand.mkdir(parents=True, exist_ok=True)
 ' "${LIST}.raw" > "$LIST" && touch "$OK_FLAG"
 fi
 rm -f "${LIST}.raw"
@@ -73,13 +117,16 @@ if [ "${DSH_BUNDLE_CACHE_RESET:-0}" != "1" ] && [ -n "$CURRENT_BUNDLE_SHA" ] && 
     echo "[dsh-web] 检测到内置插件制品指纹更新 (${SAVED_BUNDLE_SHA:-initial} -> ${CURRENT_BUNDLE_SHA})，清理旧 pnpm 缓存以同步最新插件包" >&2
     purge_pnpm_caches
     python3 -c '
-import json, pathlib, shutil, sys
+import json, os, pathlib, shutil, sys
 pkg_file = pathlib.Path(sys.argv[1])
+keep_sys = {"@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app"} | set((os.environ.get("DSH_PLUGINS") or "dsh-web-nav dsh-web-library dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model").split())
 if pkg_file.is_file():
     data = json.loads(pkg_file.read_text("utf-8"))
     deps = data.get("dependencies")
+    kept = {}
     if isinstance(deps, dict):
-        removed = [k for k, v in list(deps.items()) if not str(v).startswith("file:")]
+        kept = {k: v for k, v in deps.items() if str(v).startswith("file:")}
+        removed = [k for k in list(deps.keys()) if k not in kept]
         for k in removed:
             deps.pop(k, None)
             nm_target = pkg_file.parent / "node_modules" / pathlib.Path(*k.split("/"))
@@ -87,17 +134,21 @@ if pkg_file.is_file():
                 nm_target.unlink(missing_ok=True)
             elif nm_target.exists():
                 shutil.rmtree(nm_target, ignore_errors=True)
-        pkg_file.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", "utf-8")
+    prof = (data.get("dsh") or {}).get("profile")
+    if isinstance(prof, dict) and isinstance(prof.get("bundles"), list):
+        prof["bundles"] = [b for b in prof["bundles"] if b in keep_sys or b in kept]
+    pkg_file.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", "utf-8")
 ' "$PROFILE_PKG" 2>/dev/null || true
     : > "$RECORD"
 fi
 
-# ① 先卸：汇总 .market-fulfilled 与 profile dependencies 里所有非 file:（非系统预装）插件，
-#    凡不在当前本人声明清单里的一律先行卸载。
+# ① 先卸：汇总 .market-fulfilled、profile dependencies 与 dsh.profile.bundles 里所有非系统预装插件，
+#    凡不在当前本人声明清单里的一律先行卸载并清理残留引用。
 CANDIDATES="$(mktemp)"
 python3 -c '
 import json, os, sys
 rec_path, pkg_path = sys.argv[1], sys.argv[2]
+keep_sys = {"@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app"} | set((os.environ.get("DSH_PLUGINS") or "dsh-web-nav dsh-web-library dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model").split())
 seen = set()
 if os.path.isfile(rec_path):
     for line in open(rec_path, encoding="utf-8"):
@@ -106,10 +157,15 @@ if os.path.isfile(rec_path):
             seen.add(s)
 if os.path.isfile(pkg_path):
     try:
-        deps = json.load(open(pkg_path, encoding="utf-8")).get("dependencies") or {}
+        data = json.load(open(pkg_path, encoding="utf-8"))
+        deps = data.get("dependencies") or {}
         for k, v in deps.items():
             if not str(v).startswith("file:"):
                 seen.add(k)
+        bundles = ((data.get("dsh") or {}).get("profile") or {}).get("bundles") or []
+        for b in bundles:
+            if isinstance(b, str) and b not in keep_sys and not str(deps.get(b, "")).startswith("file:"):
+                seen.add(b)
     except Exception:
         pass
 for name in sorted(seen):
@@ -127,8 +183,10 @@ import json, os, sys
 p, target = sys.argv[1], sys.argv[2]
 if not os.path.isfile(p):
     sys.exit(0)
-deps = json.load(open(p, encoding="utf-8")).get("dependencies") or {}
-if target in deps and not str(deps[target]).startswith("file:"):
+data = json.load(open(p, encoding="utf-8"))
+deps = data.get("dependencies") or {}
+bundles = ((data.get("dsh") or {}).get("profile") or {}).get("bundles") or []
+if (target in deps and not str(deps[target]).startswith("file:")) or target in bundles:
     print("1")
 ' "$PROFILE_PKG" "$name" 2>/dev/null || true)"
     if [ "$in_pkg" != "1" ]; then
@@ -148,9 +206,16 @@ pkg_file = pathlib.Path(sys.argv[1])
 target = sys.argv[2]
 if pkg_file.is_file():
     data = json.loads(pkg_file.read_text("utf-8"))
+    changed = False
     deps = data.get("dependencies")
     if isinstance(deps, dict) and target in deps and not str(deps[target]).startswith("file:"):
         deps.pop(target, None)
+        changed = True
+    prof = (data.get("dsh") or {}).get("profile")
+    if isinstance(prof, dict) and isinstance(prof.get("bundles"), list) and target in prof["bundles"]:
+        prof["bundles"] = [b for b in prof["bundles"] if b != target]
+        changed = True
+    if changed:
         pkg_file.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", "utf-8")
 nm_target = pkg_file.parent / "node_modules" / pathlib.Path(*target.split("/"))
 if nm_target.exists() or nm_target.is_symlink():

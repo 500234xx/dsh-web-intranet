@@ -1,4 +1,5 @@
 export { Icon } from './icons.js';
+export { DEFAULT_PRODUCT_NAME, BRAND_LOGO_DATA_URI } from './brand.js';
 export {
   ensureQinghengStyles,
   detectHostTheme,
@@ -14,6 +15,8 @@ export {
   useDelayedLoading,
   useResizeObserver,
   fillComposerInput,
+  submitComposerInput,
+  instanceApiUrl,
 } from './utils.js';
 export {
   QinghengRoot,

@@ -67,7 +67,7 @@ import time
 now = int(time.time())
 files = {
     "dsh-offline-helper-1.0.0/README.md": (
-        "# 信通千问 · 内网软件源本机配置助手 (v1.0.0)\n\n"
+        "# 渝电光明 · 内网软件源本机配置助手 (v1.0.0)\n\n"
         "本工具包用于在内网办公终端或研发环境一键配置平台内置的 Python (pip) 与 Node (npm) 离线软件源。\n\n"
         "## Linux / macOS 快速配置\n\n"
         "```bash\n"

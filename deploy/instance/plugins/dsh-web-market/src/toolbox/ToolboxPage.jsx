@@ -15,7 +15,8 @@ import {
   useConfirm,
   useToast,
 } from '@dsh-web/ui';
-import { PBASE, resolveEmployeeChar } from '../defaults.js';
+import { PBASE, resolveCapabilityChar, resolveEmployeeChar } from '../defaults.js';
+import { armCapabilityInSession } from '../composer/citationBus.js';
 import { runtimeBus } from '../runtimeBus.js';
 import { ensureBlankSessionWithPreset } from '../session/startPresetSession.js';
 import { WorkshopEditorPage } from '../workshop/WorkshopEditorPage.jsx';
@@ -78,6 +79,26 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
 
   useEffect(() => {
     void loadAll(false);
+    if (typeof window === 'undefined') return undefined;
+    let lastRefreshAt = 0;
+    const onFocusSync = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now - lastRefreshAt < 1500) return;
+      lastRefreshAt = now;
+      void loadAll(true);
+      void runtimeBus.refresh(true);
+    };
+    window.addEventListener('focus', onFocusSync);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onFocusSync);
+    }
+    return () => {
+      window.removeEventListener('focus', onFocusSync);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onFocusSync);
+      }
+    };
   }, [loadAll]);
 
   const handleRestartInstance = useCallback(async () => {
@@ -167,6 +188,44 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
       }
     },
     [layout, uiWorkspace, sessions, remote],
+  );
+
+  const launchCapabilityInChat = useCallback(
+    async (entry, { isWorkshop = false } = {}) => {
+      if (!entry) return;
+      const cat = entry.category;
+      const capId = isWorkshop ? `custom-${entry.slug}` : entry.item;
+      if (!capId) return;
+
+      if (!isWorkshop && !entry.enabled) {
+        setCatalogItems((prev) =>
+          prev.map((row) => (row.item === capId ? { ...row, enabled: true, mine: true } : row)),
+        );
+        try {
+          await platformFetch(PBASE, '/api/catalog/toggle', {
+            method: 'POST',
+            body: { name: capId, enabled: true },
+          });
+        } catch (err) {
+          if (toast) toast(err.message || '启用能力失败，请稍后重试', 'danger');
+          return;
+        }
+      }
+
+      await runtimeBus.refresh(true);
+      let sid = '';
+      try {
+        sid = await ensureBlankSessionWithPreset({ sessions, uiWorkspace, remote, layout }, 'standard');
+      } catch {
+        // fallback to draft session key
+      }
+      armCapabilityInSession(sid || 'draft', {
+        skillId: cat === 'skill' ? capId : '',
+        mcpId: cat === 'mcp' ? capId : '',
+      });
+      if (toast) toast(`已挂载「${entry.title || capId}」，可直接输入指令使用`);
+    },
+    [layout, uiWorkspace, sessions, remote, toast],
   );
 
   const handleClonePreset = useCallback((catItem) => {
@@ -345,12 +404,26 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
               }
             />
             {tab === 'catalog' && catFilter === 'mirrors' ? null : (
-              <SearchInput
-                value={searchQ}
-                onChange={setSearchQ}
-                placeholder="搜索名称或职责说明…"
-                style={{ width: 260 }}
-              />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <SearchInput
+                  value={searchQ}
+                  onChange={setSearchQ}
+                  placeholder="搜索名称或职责说明…"
+                  style={{ width: 260 }}
+                />
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon="refresh"
+                  data-testid="toolbox-refresh-btn"
+                  onClick={() => {
+                    void loadAll(false);
+                    void runtimeBus.refresh(true);
+                  }}
+                >
+                  刷新
+                </Button>
+              </div>
             )}
           </div>
 
@@ -421,7 +494,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
                     const char =
                       ws.category === 'preset'
                         ? resolveEmployeeChar({ ...(ws.spec || {}), title: ws.title })
-                        : String(ws.title || '工').slice(0, 1);
+                        : resolveCapabilityChar(ws.title, '工');
 
                     return (
                       <div
@@ -494,7 +567,14 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
                                   label: '发起对话',
                                   onClick: () => launchPresetChat(pid),
                                 }
-                              : null,
+                              : (ws.category === 'skill' || ws.category === 'mcp') && !banned
+                                ? {
+                                    key: 'use-chat',
+                                    icon: 'message',
+                                    label: '去对话使用',
+                                    onClick: () => launchCapabilityInChat(ws, { isWorkshop: true }),
+                                  }
+                                : null,
                             !banned
                               ? {
                                   key: 'edit',
@@ -577,6 +657,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
           onClose={() => setDrawerItemId(null)}
           onToggle={handleToggleItem}
           onStartChat={launchPresetChat}
+          onUseCapability={(it) => launchCapabilityInChat(it)}
           onClonePreset={handleClonePreset}
         />
     </div>

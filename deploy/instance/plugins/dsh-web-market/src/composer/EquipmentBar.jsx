@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Icon } from '@dsh-web/ui';
+import { Icon, instanceApiUrl } from '@dsh-web/ui';
 import { useRuntimeRoster } from '../runtimeBus.js';
 import {
   attachCitationToSession,
@@ -23,10 +23,12 @@ export function EquipmentBar({ sessionId }) {
   const sessionKey = sessionId || 'draft';
   const [equip, setEquip] = useState(() => getSessionEquipment(sessionKey));
   const [menuOpen, setMenuOpen] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [menuPos, setMenuPos] = useState({ top: 0, left: 0, openUp: false });
 
   const prevKeyRef = useRef(sessionKey);
   const barRef = useRef(null);
+  const uploadInputRef = useRef(null);
   const toolsBtnRef = useRef(null);
   const menuRef = useRef(null);
 
@@ -37,13 +39,13 @@ export function EquipmentBar({ sessionId }) {
     setEquip(migrated || getSessionEquipment(sessionKey));
 
     if (sessionId) {
-      fetch('api/dsh-web-market/session-equip', {
+      fetch(instanceApiUrl('api/dsh-web-market/session-equip'), {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ sessionId, activeOnly: true }),
       }).catch(() => {});
-      fetch('api/dsh-web-browser/active-session', {
+      fetch(instanceApiUrl('api/dsh-web-browser/active-session'), {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'content-type': 'application/json' },
@@ -92,13 +94,50 @@ export function EquipmentBar({ sessionId }) {
     const wasArmed = cur.mcps.includes(id);
     const nextMcps = wasArmed ? cur.mcps.filter((x) => x !== id) : [...cur.mcps, id];
     syncEquipmentToHost(sessionKey, { ...cur, mcps: nextMcps });
-    if (id === 'browser' && !wasArmed && typeof window.__dshOpenBrowserLive === 'function') {
-      window.__dshOpenBrowserLive(barRef.current || undefined);
-    }
   };
 
   const handleToggleBrowser = () => {
     toggleConnector('browser');
+  };
+
+  const handleUploadFiles = async (e) => {
+    const files = Array.from((e.target && e.target.files) || []);
+    if (e.target) e.target.value = '';
+    if (!files.length || uploading) return;
+    setUploading(true);
+    try {
+      const uploadedItems = [];
+      for (const f of files) {
+        const buf = await f.arrayBuffer();
+        const qs = new URLSearchParams({
+          parentPath: '',
+          filename: f.name,
+        });
+        const resp = await fetch(instanceApiUrl(`api/dsh-web-library/upload?${qs.toString()}`), {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': f.type || 'application/octet-stream' },
+          body: buf,
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (resp.ok && data && data.file && data.file.relPath) {
+          uploadedItems.push({
+            id: data.file.relPath,
+            relPath: data.file.relPath,
+            scope: 'file',
+            title: data.file.title || f.name,
+            ext: data.file.ext || '',
+          });
+        }
+      }
+      if (uploadedItems.length > 0) {
+        attachCitationToSession(uploadedItems, sessionKey);
+      }
+    } catch {
+      // ignore transient upload error
+    } finally {
+      setUploading(false);
+    }
   };
 
   const openLibraryPicker = () => {
@@ -126,30 +165,65 @@ export function EquipmentBar({ sessionId }) {
     setMenuOpen(true);
   };
 
+  const selectableSkills = useMemo(
+    () => (skills || []).filter((s) => s && (s.enabled !== false || equip.skills.includes(s.id))),
+    [skills, equip.skills],
+  );
+
   const nonBrowserTools = useMemo(
-    () => (mcps || []).filter((m) => m && m.id !== 'platform' && m.id !== 'browser'),
-    [mcps],
+    () =>
+      (mcps || []).filter(
+        (m) =>
+          m &&
+          m.id !== 'platform' &&
+          m.id !== 'browser' &&
+          (m.enabled !== false || equip.mcps.includes(m.id)),
+      ),
+    [mcps, equip.mcps],
   );
 
   const browserArmed = equip.mcps.includes('browser');
   const activeNonBrowserMcps = equip.mcps.filter((id) => id !== 'browser');
   const activeToolsCount = equip.skills.length + activeNonBrowserMcps.length;
   const citeCount = equip.citations.length;
-  const hasToolsDropdown = (skills && skills.length > 0) || nonBrowserTools.length > 0;
+  const hasAllScope = equip.citations.some((c) => c.scope === 'all' || c.id === '__library_all__');
+  const hasToolsDropdown = selectableSkills.length > 0 || nonBrowserTools.length > 0;
 
   return (
     <>
+      <input
+        ref={uploadInputRef}
+        type="file"
+        multiple
+        style={{ display: 'none' }}
+        onChange={handleUploadFiles}
+      />
+
       <div ref={barRef} className="q-equip-bar" data-testid="composer-equipment-bar">
+        <button
+          type="button"
+          className="q-equip-btn"
+          disabled={uploading}
+          data-testid="composer-upload-file-btn"
+          title="从本地电脑上传参考文档或表格（自动存入资料库「个人上传与笔记」并关联至本轮对话）"
+          onClick={() => uploadInputRef.current && uploadInputRef.current.click()}
+        >
+          <Icon name="upload" size={15} />
+          <span>{uploading ? '上传中…' : '上传文件'}</span>
+        </button>
+
         <button
           type="button"
           className={`q-equip-btn${citeCount > 0 ? ' q-equip-btn--active' : ''}`}
           data-testid="composer-cite-library-btn"
-          title="从个人资料库选择参考文档、表格或笔记"
+          title="关联全量个人资料库、指定文件夹或多份参考文件"
           onClick={openLibraryPicker}
         >
           <Icon name="book" size={15} />
           <span>资料库</span>
-          {citeCount > 0 ? <span className="q-equip-count">{citeCount}</span> : null}
+          {citeCount > 0 ? (
+            <span className="q-equip-count">{hasAllScope ? '全库' : citeCount}</span>
+          ) : null}
         </button>
 
         <button
@@ -157,7 +231,7 @@ export function EquipmentBar({ sessionId }) {
           className={`q-equip-btn${browserArmed ? ' q-equip-btn--active' : ''}`}
           aria-pressed={browserArmed ? 'true' : 'false'}
           data-testid="composer-browser-toggle-btn"
-          title="开启后可自动打开网页、查询公开动态并在右侧展示实时画面"
+          title="开启后可自动打开网页采集信息，遇到登录页自动弹出右侧面板供人工登录接管"
           onClick={handleToggleBrowser}
         >
           <Icon name="globe" size={15} />
@@ -198,10 +272,10 @@ export function EquipmentBar({ sessionId }) {
                 maxWidth: 320,
               }}
             >
-              {skills && skills.length > 0 ? (
+              {selectableSkills.length > 0 ? (
                 <>
                   <div className="q-combo__group">办公专业技能</div>
-                  {skills.map((s) => {
+                  {selectableSkills.map((s) => {
                     const armed = equip.skills.includes(s.id);
                     return (
                       <button
@@ -222,7 +296,7 @@ export function EquipmentBar({ sessionId }) {
                 </>
               ) : null}
 
-              {skills && skills.length > 0 && nonBrowserTools.length > 0 ? (
+              {selectableSkills.length > 0 && nonBrowserTools.length > 0 ? (
                 <div className="q-menu-sep" />
               ) : null}
 

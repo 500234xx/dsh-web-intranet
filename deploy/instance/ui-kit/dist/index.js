@@ -80,6 +80,10 @@ function Icon({ name, size = 16, filled = false, className = "", title, style })
   );
 }
 
+// deploy/instance/ui-kit/src/brand.js
+var DEFAULT_PRODUCT_NAME = "渝电光明";
+var BRAND_LOGO_DATA_URI = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA5NiA5NiIgZmlsbD0ibm9uZSI+CiAgPGRlZnM+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImNxLWJnIiB4MT0iMTAiIHkxPSI2IiB4Mj0iODYiIHkyPSI5MCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjMEI5NDdDIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iNTIlIiBzdG9wLWNvbG9yPSIjMDA2QjVCIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzAwNDkzRSIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0iY3EtcmltIiB4MT0iMTQiIHkxPSI2IiB4Mj0iODIiIHkyPSI5MCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjOUFGOEUxIiBzdG9wLW9wYWNpdHk9IjAuMzgiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSI1NSUiIHN0b3AtY29sb3I9IiNGRkZGRkYiIHN0b3Atb3BhY2l0eT0iMC4wNiIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiMwMDJFMjciIHN0b3Atb3BhY2l0eT0iMC4yOCIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0iY3EtdGFpbCIgeDE9IjY2IiB5MT0iNTIiIHgyPSI4MCIgeTI9IjY2IiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiNGRkZGRkYiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjOUVGN0UyIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogIDwvZGVmcz4KICA8cmVjdCB4PSI0IiB5PSI0IiB3aWR0aD0iODgiIGhlaWdodD0iODgiIHJ4PSIyMiIgZmlsbD0idXJsKCNjcS1iZykiLz4KICA8cmVjdCB4PSI0Ljc1IiB5PSI0Ljc1IiB3aWR0aD0iODYuNSIgaGVpZ2h0PSI4Ni41IiByeD0iMjEuMjUiIHN0cm9rZT0idXJsKCNjcS1yaW0pIiBzdHJva2Utd2lkdGg9IjEuNSIvPgogIDxwYXRoIGQ9Ik0zOC45IDM3LjJBMTQuNSAxNC41IDAgMSAwIDM4LjkgNTguOCIgc3Ryb2tlPSIjRkZGRkZGIiBzdHJva2Utd2lkdGg9IjcuNiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+CiAgPGNpcmNsZSBjeD0iNjMuNiIgY3k9IjQ4IiByPSIxNC41IiBzdHJva2U9IiNGRkZGRkYiIHN0cm9rZS13aWR0aD0iNy42Ii8+CiAgPHBhdGggZD0iTTY4LjYgNTMuNkw3OS4yIDY0LjIiIHN0cm9rZT0idXJsKCNjcS10YWlsKSIgc3Ryb2tlLXdpZHRoPSI3LjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgo8L3N2Zz4=";
+
 // deploy/instance/ui-kit/src/utils.js
 import { useEffect, useRef, useState } from "react";
 
@@ -453,6 +457,13 @@ function useResizeObserver(ref, onResize) {
     return () => ro.disconnect();
   }, [ref]);
 }
+function instanceApiUrl(apiPath) {
+  const clean = String(apiPath || "").replace(/^\/+/, "");
+  if (typeof window === "undefined") return `/${clean}`;
+  const m = String(window.location.pathname || "").match(/^(\/user\/[^/]+)/);
+  const prefix = m ? m[1] : "";
+  return `${prefix}/${clean}`;
+}
 function fillComposerInput(promptText, { onlyIfEmpty = false } = {}) {
   if (typeof document === "undefined" || !promptText) return false;
   const ce = document.querySelector('[data-composer-seat] [contenteditable="true"]') || document.querySelector('[data-composer-input="true"]') || document.querySelector('[contenteditable="true"][role="textbox"]') || document.querySelector('[contenteditable="true"]');
@@ -488,6 +499,81 @@ function fillComposerInput(promptText, { onlyIfEmpty = false } = {}) {
   else ta.value = promptText;
   ta.dispatchEvent(new Event("input", { bubbles: true }));
   ta.focus();
+  return true;
+}
+function submitComposerInput(promptText, { onlyIfEmpty = true } = {}) {
+  const filled = fillComposerInput(promptText, { onlyIfEmpty });
+  if (!filled || typeof document === "undefined") return false;
+  const isStopOrCancelBtn = (btn) => {
+    const lbl = String(
+      btn && (btn.getAttribute("aria-label") || btn.getAttribute("title") || btn.textContent) || ""
+    ).toLowerCase();
+    return lbl.includes("stop") || lbl.includes("停止") || lbl.includes("cancel") || lbl.includes("取消");
+  };
+  let attempts = 0;
+  const maxAttempts = 60;
+  const tryClickSend = () => {
+    attempts += 1;
+    try {
+      const anyStop = Array.from(document.querySelectorAll("button")).some(
+        (b) => !b.disabled && isStopOrCancelBtn(b)
+      );
+      if (anyStop && attempts < maxAttempts) {
+        setTimeout(tryClickSend, 250);
+        return;
+      }
+      fillComposerInput(promptText, { onlyIfEmpty: true });
+      const explicitSend = document.querySelector(
+        'button[aria-label="Send message"]:not([disabled]), button[aria-label*="发送"]:not([disabled])'
+      );
+      if (explicitSend) {
+        explicitSend.click();
+        return;
+      }
+      const equipBar = document.querySelector('[data-testid="composer-equipment-bar"]');
+      let card = document.querySelector("[data-composer-card]") || document.querySelector("[data-composer-seat]");
+      if (!card && equipBar) {
+        let p = equipBar.parentElement;
+        for (let i = 0; i < 4 && p; i += 1) {
+          if (p.querySelector('[contenteditable="true"][role="textbox"]')) {
+            card = p;
+            break;
+          }
+          p = p.parentElement;
+        }
+      }
+      if (card) {
+        const buttons = Array.from(card.querySelectorAll("button:not([disabled])")).filter(
+          (btn) => !btn.closest('[data-testid="composer-equipment-bar"]') && !btn.closest('[data-testid="composer-citation-strip"]') && btn.getAttribute("aria-label") !== "Add files or run commands" && !isStopOrCancelBtn(btn) && !btn.hasAttribute("aria-haspopup") && btn.getAttribute("aria-expanded") === null
+        );
+        const sendBtn = buttons[buttons.length - 1];
+        if (sendBtn) {
+          sendBtn.click();
+          return;
+        }
+      }
+      if (attempts < maxAttempts) {
+        setTimeout(tryClickSend, 250);
+        return;
+      }
+      const ce = document.querySelector('[contenteditable="true"][role="textbox"]') || document.querySelector('[data-composer-input="true"]') || document.querySelector('[contenteditable="true"]');
+      if (ce) {
+        ce.focus();
+        ce.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Enter",
+            code: "Enter",
+            keyCode: 13,
+            which: 13,
+            bubbles: true,
+            cancelable: true
+          })
+        );
+      }
+    } catch {
+    }
+  };
+  setTimeout(tryClickSend, 120);
   return true;
 }
 
@@ -1515,9 +1601,11 @@ function PolishDiffView({ originalText = "", suggestedText = "", title = "智能
 export {
   AttentionStrip,
   Avatar,
+  BRAND_LOGO_DATA_URI,
   Button,
   Combobox,
   CountBadge,
+  DEFAULT_PRODUCT_NAME,
   DataTable,
   Drawer,
   DropdownMenu,
@@ -1551,7 +1639,9 @@ export {
   formatBytes,
   getChartTokens,
   greetingNow,
+  instanceApiUrl,
   platformFetch,
+  submitComposerInput,
   useConfirm,
   useDelayedLoading,
   useDirtyGuard,

@@ -403,6 +403,14 @@ export function useResizeObserver(ref, onResize) {
   }, [ref]);
 }
 
+export function instanceApiUrl(apiPath) {
+  const clean = String(apiPath || '').replace(/^\/+/, '');
+  if (typeof window === 'undefined') return `/${clean}`;
+  const m = String(window.location.pathname || '').match(/^(\/user\/[^/]+)/);
+  const prefix = m ? m[1] : '';
+  return `${prefix}/${clean}`;
+}
+
 export function fillComposerInput(promptText, { onlyIfEmpty = false } = {}) {
   if (typeof document === 'undefined' || !promptText) return false;
   const ce =
@@ -446,5 +454,102 @@ export function fillComposerInput(promptText, { onlyIfEmpty = false } = {}) {
   else ta.value = promptText;
   ta.dispatchEvent(new Event('input', { bubbles: true }));
   ta.focus();
+  return true;
+}
+
+export function submitComposerInput(promptText, { onlyIfEmpty = true } = {}) {
+  const filled = fillComposerInput(promptText, { onlyIfEmpty });
+  if (!filled || typeof document === 'undefined') return false;
+
+  const isStopOrCancelBtn = (btn) => {
+    const lbl = String(
+      (btn && (btn.getAttribute('aria-label') || btn.getAttribute('title') || btn.textContent)) || '',
+    ).toLowerCase();
+    return lbl.includes('stop') || lbl.includes('停止') || lbl.includes('cancel') || lbl.includes('取消');
+  };
+
+  let attempts = 0;
+  const maxAttempts = 60; // up to 15s (60 * 250ms) if an agent turn is finishing streaming
+  const tryClickSend = () => {
+    attempts += 1;
+    try {
+      const anyStop = Array.from(document.querySelectorAll('button')).some(
+        (b) => !b.disabled && isStopOrCancelBtn(b),
+      );
+      if (anyStop && attempts < maxAttempts) {
+        setTimeout(tryClickSend, 250);
+        return;
+      }
+
+      // Re-ensure text is still present in case turn completion re-rendered composer
+      fillComposerInput(promptText, { onlyIfEmpty: true });
+
+      const explicitSend = document.querySelector(
+        'button[aria-label="Send message"]:not([disabled]), button[aria-label*="发送"]:not([disabled])',
+      );
+      if (explicitSend) {
+        explicitSend.click();
+        return;
+      }
+
+      const equipBar = document.querySelector('[data-testid="composer-equipment-bar"]');
+      let card =
+        document.querySelector('[data-composer-card]') ||
+        document.querySelector('[data-composer-seat]');
+      if (!card && equipBar) {
+        let p = equipBar.parentElement;
+        for (let i = 0; i < 4 && p; i += 1) {
+          if (p.querySelector('[contenteditable="true"][role="textbox"]')) {
+            card = p;
+            break;
+          }
+          p = p.parentElement;
+        }
+      }
+      if (card) {
+        const buttons = Array.from(card.querySelectorAll('button:not([disabled])')).filter(
+          (btn) =>
+            !btn.closest('[data-testid="composer-equipment-bar"]') &&
+            !btn.closest('[data-testid="composer-citation-strip"]') &&
+            btn.getAttribute('aria-label') !== 'Add files or run commands' &&
+            !isStopOrCancelBtn(btn) &&
+            !btn.hasAttribute('aria-haspopup') &&
+            btn.getAttribute('aria-expanded') === null,
+        );
+        const sendBtn = buttons[buttons.length - 1];
+        if (sendBtn) {
+          sendBtn.click();
+          return;
+        }
+      }
+
+      if (attempts < maxAttempts) {
+        setTimeout(tryClickSend, 250);
+        return;
+      }
+
+      const ce =
+        document.querySelector('[contenteditable="true"][role="textbox"]') ||
+        document.querySelector('[data-composer-input="true"]') ||
+        document.querySelector('[contenteditable="true"]');
+      if (ce) {
+        ce.focus();
+        ce.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Enter',
+            code: 'Enter',
+            keyCode: 13,
+            which: 13,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      }
+    } catch {
+      // ignore fallback dispatch errors
+    }
+  };
+
+  setTimeout(tryClickSend, 120);
   return true;
 }

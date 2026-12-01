@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -49,7 +51,9 @@ ACTIONS = {
     "egress_whitelist_add",
     "egress_whitelist_toggle",
     "egress_whitelist_remove",
+    "egress_test",
     "egress_blocked",
+    "mcp_probe",
     "library_sync",
     "library_read",
     "library_search",
@@ -57,6 +61,9 @@ ACTIONS = {
     "instance_stop",
     "instance_keep_alive_update",
     "automation_trigger",
+    "automation_key_create",
+    "automation_key_revoke",
+    "backup_export",
     "preset_select",
     "user_input",
     "assistant_step",
@@ -162,7 +169,7 @@ _TRAJECTORY_TEXT_KEYS = {
 }
 _TRAJECTORY_MAX = 2400
 _SECRET_VAL_RE = re.compile(
-    r"(?i)(bearer\s+[A-Za-z0-9._\-]{8,}|token\s+[A-Za-z0-9._\-]{16,}|sk-[A-Za-z0-9_\-]{10,}|dsh-svc-[A-Za-z0-9_\-]{12,})"
+    r"(?i)(bearer\s+[A-Za-z0-9._\-]{8,}|token\s+[A-Za-z0-9._\-]{16,}|sk-[A-Za-z0-9_\-]{10,}|ak-[A-Za-z0-9_\-]{12,}|dsh-svc-[A-Za-z0-9_\-]{12,})"
 )
 
 
@@ -2072,5 +2079,132 @@ class MirrorGovernanceStore:
             if not res.rowcount:
                 return None
         return self.get_request(int(req_id))
+
+
+class AutomationKeyStore:
+    """外部自动化唤醒独立 API 密钥管理（仅存 SHA-256 哈希，明文仅创建时展示一次）。"""
+
+    CONFIG_KEY = "automation_api_keys"
+
+    def __init__(self, engine):
+        self.engine = engine
+
+    def ensure(self) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE IF NOT EXISTS platform_config ("
+                    " key TEXT PRIMARY KEY,"
+                    " value TEXT NOT NULL,"
+                    " updated_by TEXT NOT NULL DEFAULT '',"
+                    " updated_at TEXT NOT NULL DEFAULT '')"
+                )
+            )
+
+    def _load_raw(self) -> list[dict]:
+        self.ensure()
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                text("SELECT value FROM platform_config WHERE key = :k"),
+                {"k": self.CONFIG_KEY},
+            ).first()
+        raw = str(row.value) if row and row.value is not None else "[]"
+        try:
+            arr = json.loads(raw)
+        except (ValueError, TypeError):
+            arr = []
+        if not isinstance(arr, list):
+            return []
+        return [r for r in arr if isinstance(r, dict) and r.get("id") and r.get("token_sha256")]
+
+    def _save_raw(self, actor: str, items: list[dict]) -> None:
+        self.ensure()
+        raw_val = json.dumps(items, ensure_ascii=False)
+        by = str(actor or "admin").strip()[:120]
+        now = now_iso()
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO platform_config (key, value, updated_by, updated_at)"
+                    " VALUES (:k, :v, :by, :at)"
+                    " ON CONFLICT (key) DO UPDATE SET"
+                    " value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at"
+                ),
+                {"k": self.CONFIG_KEY, "v": raw_val, "by": by, "at": now},
+            )
+
+    @staticmethod
+    def _public_view(row: dict) -> dict:
+        return {
+            "id": str(row.get("id") or ""),
+            "name": str(row.get("name") or ""),
+            "prefix": str(row.get("prefix") or ""),
+            "created_by": str(row.get("created_by") or ""),
+            "created_at": str(row.get("created_at") or ""),
+            "last_used_at": str(row.get("last_used_at") or ""),
+        }
+
+    def list_keys(self) -> list[dict]:
+        rows = self._load_raw()
+        rows.sort(key=lambda r: str(r.get("created_at") or ""), reverse=True)
+        return [self._public_view(r) for r in rows]
+
+    def create_key(self, actor: str, name: str) -> tuple[dict, str]:
+        clean_name = str(name or "").strip()
+        if not clean_name or len(clean_name) > 80:
+            raise ValueError("密钥名称不能为空且不超过 80 个字符")
+        rows = self._load_raw()
+        if len(rows) >= 50:
+            raise ValueError("自动化接入密钥数量已达上限（50 个），请先吊销不再使用的旧密钥")
+        key_id = f"akid-{secrets.token_hex(6)}"
+        raw_token = f"ak-{secrets.token_urlsafe(24)}"
+        token_sha = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+        rec = {
+            "id": key_id,
+            "name": clean_name,
+            "prefix": f"{raw_token[:10]}…",
+            "token_sha256": token_sha,
+            "created_by": str(actor or "admin").strip()[:120],
+            "created_at": now_iso(),
+            "last_used_at": "",
+        }
+        rows.append(rec)
+        self._save_raw(actor, rows)
+        return self._public_view(rec), raw_token
+
+    def revoke_key(self, actor: str, key_id: str) -> dict | None:
+        kid = str(key_id or "").strip()
+        if not kid:
+            return None
+        rows = self._load_raw()
+        removed = None
+        kept: list[dict] = []
+        for r in rows:
+            if str(r.get("id")) == kid and removed is None:
+                removed = r
+            else:
+                kept.append(r)
+        if removed is None:
+            return None
+        self._save_raw(actor, kept)
+        return self._public_view(removed)
+
+    def verify_and_touch(self, provided_token: str) -> dict | None:
+        tok = str(provided_token or "").strip()
+        if not tok or not tok.startswith("ak-"):
+            return None
+        cand_sha = hashlib.sha256(tok.encode("utf-8")).hexdigest()
+        rows = self._load_raw()
+        matched: dict | None = None
+        for r in rows:
+            stored_sha = str(r.get("token_sha256") or "")
+            if stored_sha and hmac.compare_digest(cand_sha, stored_sha):
+                matched = r
+        if matched is None:
+            return None
+        matched["last_used_at"] = now_iso()
+        self._save_raw("automation", rows)
+        return self._public_view(matched)
+
 
 

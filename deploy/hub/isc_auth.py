@@ -192,7 +192,7 @@ class IscCallbackHandler(OAuthCallbackHandler):
                     status_code=403,
                     status_message="Forbidden",
                     message=exc.log_message
-                    or "当前账号暂未开通『信通千问』平台使用权限，请联系管理员在运营管理台开通授权",
+                    or "当前账号暂未开通『渝电光明』平台使用权限，请联系管理员在运营管理台开通授权",
                     access_denied=True,
                 )
                 self.finish(html)
@@ -268,7 +268,7 @@ class IscAuthenticator(OAuthenticator):
         if not platform_allowed:
             raise web.HTTPError(
                 403,
-                "当前账号暂未开通『信通千问』平台使用权限，请联系管理员在运营管理台开通授权",
+                "当前账号暂未开通『渝电光明』平台使用权限，请联系管理员在运营管理台开通授权",
             )
         user_info["groups"] = groups
         return user_info

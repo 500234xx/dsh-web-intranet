@@ -1627,8 +1627,23 @@ def test_mirrors_categories_dsh_isolation_n1_perf_meta_override_and_requests_loo
         "下载 package.json 片段",
         "mirrors-batch-bar",
         "mirrors-request-drawer",
+        "mirrors-guide-toggle-btn",
+        "接入说明",
     ):
         assert token in market_bundle, f"missing employee UI token {token!r} in market lib/client.js"
+
+    # 6. 验证 DSH_MIRROR_PUBLIC_ORIGIN (固定 IP:Port) 优先覆盖软件源地址与 trusted_host
+    monkeypatch.setenv("DSH_MIRROR_PUBLIC_ORIGIN", "http://10.20.30.12:8082/")
+    pypi_override = client.get("/api/pypi/packages", headers=alice_brw).json()
+    npm_override = client.get("/api/mirrors/npm", headers=alice_brw).json()
+    art_override = client.get("/api/mirrors/artifacts", headers=alice_brw).json()
+    assert pypi_override["mirror_public_origin"] == "http://10.20.30.12:8082"
+    assert pypi_override["public_index_url"] == "http://10.20.30.12:8082/pypi/simple/"
+    assert pypi_override["trusted_host"] == "10.20.30.12"
+    assert npm_override["mirror_public_origin"] == "http://10.20.30.12:8082"
+    assert npm_override["public_registry_url"] == "http://10.20.30.12:8082/npm/"
+    assert art_override["mirror_public_origin"] == "http://10.20.30.12:8082"
+    assert art_override["public_base_url"] == "http://10.20.30.12:8082/artifacts"
 
     for ops_token in (
         "缺包需求（待处理",

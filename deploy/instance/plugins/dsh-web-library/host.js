@@ -1,6 +1,7 @@
 // dsh-web-library 宿主侧（ADR 0006 纯个人多级层级资料库）：
-// 1. 直接映射个人容器单一工作空间 /home/dsh/工作空间（全路径经 path.resolve + realpath 边界与防软链接逃逸锁死）；
-// 2. 五源按需懒建夹与自动归整（无 YYYY-MM 日期层）：
+// 1. 直接映射个人容器单一工作空间 /home/dsh/工作空间（全路径经 path.resolve + realpath 边界与防软链接逃逸锁死，AGENTS.md/.log 等正常文件全面开放）；
+// 2. 按已启用数字员工幂等实建专属目录与五源自动归整（无 YYYY-MM 日期层）：
+//    - 实例启动与目录同步时幂等实建已启用的各 <数字员工中文名称>/、通用助手/ 与 个人上传与笔记/
 //    - 点选数字员工会话产出 → <数字员工中文名称>/
 //    - 默认通用助手会话产出 → 通用助手/
 //    - 聊天框 ＋ 上传附件同步 & 资料库根级直接上传/新建 → 个人上传与笔记/
@@ -17,7 +18,6 @@ export const inject = {
   connection: { required: false },
   agents: { required: false },
   agentPresets: { required: false },
-  univer: { required: false },
 }
 
 const { readHostHubToken } = await import(
@@ -40,7 +40,9 @@ const ATTACHMENTS_FILES_DIR = path.resolve(
 const ATTACHMENT_STATE_FILE = path.join(DSH_HOME, '.library-attachment-sync.json')
 const INDEX_CACHE_FILE = path.join(DSH_HOME, '.library-personal-index-cache.json')
 const RECENT_TURNS_FILE = path.join(DSH_HOME, 'storages', 'recent-agent-turns.json')
+const ENABLED_EMPLOYEE_FOLDERS_FILE = path.join(DSH_HOME, 'storages', 'enabled-employee-folders.json')
 const RECENT_TURNS_SYM = Symbol.for('dsh.recentAgentTurns')
+const ENABLED_EMPLOYEE_FOLDERS_SYM = Symbol.for('dsh.enabledEmployeeFolders')
 
 export const PERSONAL_UPLOAD_FOLDER = '个人上传与笔记'
 export const UNTIDIED_FALLBACK_FOLDER = '待整理'
@@ -50,6 +52,7 @@ const HIDDEN_DIR_NAMES = new Set([
   'node_modules',
   '__pycache__',
   '资料库引用',
+  '.univer-cache',
   '.git',
   '.venv',
   '.dsh',
@@ -61,13 +64,17 @@ const HIDDEN_DIR_NAMES = new Set([
 ])
 
 const HIDDEN_FILE_NAMES_LOWER = new Set([
-  'agents.md',
-  'claude.md',
   '.ds_store',
   'thumbs.db',
 ])
 
+const INDEX_SKIPPED_ROOT_FILES_LOWER = new Set([
+  'agents.md',
+  'claude.md',
+])
+
 const HOME_TOP_DELIVERABLE_EXTS = new Set([
+  '.univer',
   '.docx',
   '.xlsx',
   '.xls',
@@ -126,13 +133,12 @@ const TEXT_EDITABLE_EXTS = new Set([
   '.xml',
   '.sql',
   '.css',
+  '.log',
   '.drawio',
   '.mm',
 ])
 
-const RICH_INDEXABLE_EXTS = new Set(['.docx', '.xlsx', '.pptx', '.pdf'])
-const UNIVER_SUPPORTED_EXTS = new Set(['.xlsx', '.xls', '.csv', '.tsv', '.docx', '.pptx'])
-const UNIVER_CACHE_DIR_NAME = '.univer-cache'
+const RICH_INDEXABLE_EXTS = new Set(['.docx', '.xlsx', '.xls', '.pptx', '.pdf'])
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'])
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 const MAX_TEXT_READ_BYTES = 5 * 1024 * 1024
@@ -187,15 +193,14 @@ export function isTempOrHiddenEntry(name) {
     HIDDEN_FILE_NAMES_LOWER.has(lower) ||
     lower.endsWith('.tmp') ||
     lower.endsWith('.temp') ||
-    lower.endsWith('.part') ||
-    lower.endsWith('.log')
+    lower.endsWith('.part')
   )
 }
 
-export function isCleanableTempFile(name, { includeLog = true } = {}) {
+export function isCleanableTempFile(name, { includeLog = false } = {}) {
   if (!name) return false
   const lower = String(name).toLowerCase()
-  if (name === '.DS_Store' || name === 'Thumbs.db') return true
+  if (lower === '.ds_store' || lower === 'thumbs.db') return true
   if (name.startsWith('~$')) return true
   if (lower.endsWith('.tmp') || lower.endsWith('.temp') || lower.endsWith('.part')) return true
   if (includeLog && lower.endsWith('.log')) return true
@@ -410,6 +415,42 @@ const SYSTEM_TOP_ORDER = new Map([
   [UNTIDIED_FALLBACK_FOLDER, 900],
 ])
 
+export function ensureWorkspaceEmployeeFolders({
+  wsRoot = WS_ROOT,
+  foldersFile = ENABLED_EMPLOYEE_FOLDERS_FILE,
+  folderNames = null,
+  includeDefaults = true,
+} = {}) {
+  const { fullPath: realRoot } = resolveSafeWorkspacePath(wsRoot, '', { allowRoot: true })
+  const wanted = new Set()
+  if (includeDefaults) {
+    wanted.add(PERSONAL_UPLOAD_FOLDER)
+    wanted.add(GENERAL_ASSISTANT_FOLDER)
+  }
+  const sourceList = Array.isArray(folderNames)
+    ? folderNames
+    : Array.isArray(globalThis[ENABLED_EMPLOYEE_FOLDERS_SYM])
+      ? globalThis[ENABLED_EMPLOYEE_FOLDERS_SYM]
+      : loadJsonFile(foldersFile, [])
+  if (Array.isArray(sourceList)) {
+    for (const raw of sourceList) {
+      const clean = sanitizeSegmentName(raw, { allowDotExt: false })
+      if (clean) wanted.add(clean)
+    }
+  }
+  const created = []
+  for (const dirName of wanted) {
+    try {
+      const { fullPath } = resolveSafeWorkspacePath(realRoot, dirName)
+      if (!fs.existsSync(fullPath)) {
+        fs.mkdirSync(fullPath, { recursive: true })
+        created.push(dirName)
+      }
+    } catch {}
+  }
+  return { ensured: [...wanted], created }
+}
+
 function compareEntries(a, b, depth) {
   if (a.is_folder !== b.is_folder) return a.is_folder ? -1 : 1
   if (a.is_folder && depth === 0) {
@@ -597,6 +638,18 @@ export function runWorkspaceTidy({
   let cleanedTempCount = 0
   const moved = []
 
+  // 0. 自动清理历史遗留的 .univer-cache 伴生目录残留
+  const legacyUniverDir = path.join(realWs, '.univer-cache')
+  if (fs.existsSync(legacyUniverDir)) {
+    try {
+      const lst = fs.lstatSync(legacyUniverDir)
+      if (!lst.isSymbolicLink() && lst.isDirectory()) {
+        fs.rmSync(legacyUniverDir, { recursive: true, force: true })
+        cleanedTempCount += 1
+      }
+    } catch {}
+  }
+
   // 1. 清理工作区顶层临时锁残留并归整散落裸文件（绝不触碰任何子文件夹及内部层级！）
   let wsTopEntries = []
   try {
@@ -607,7 +660,7 @@ export function runWorkspaceTidy({
     if (ent.isSymbolicLink() || ent.isDirectory()) continue
     if (!ent.isFile()) continue
     const full = path.join(realWs, ent.name)
-    if (isCleanableTempFile(ent.name, { includeLog: true })) {
+    if (isCleanableTempFile(ent.name, { includeLog: false })) {
       try {
         fs.unlinkSync(full)
         cleanedTempCount += 1
@@ -696,250 +749,11 @@ export function runWorkspaceTidy({
   }
 }
 
-const OFFICE_HELPER_PY = `
-import ast, json, pathlib, re, sys
+const OFFICE_TEXT_EXTRACT_PY = `
+import json, pathlib, sys
 
-mode = sys.argv[1]
-target = pathlib.Path(sys.argv[2])
+target = pathlib.Path(sys.argv[1])
 ext = target.suffix.lower()
-
-_CELL_REF_RE = re.compile(r"(?:'[^']+'!|[A-Za-z0-9_]+!)?\\$?([A-Za-z]{1,3})\\$?(\\d+)")
-_RANGE_RE = re.compile(r"^(?:'[^']+'!|[A-Za-z0-9_]+!)?\\$?([A-Za-z]{1,3})\\$?(\\d+):\\$?([A-Za-z]{1,3})\\$?(\\d+)$")
-_FUNC_CALL_RE = re.compile(r"\\b(SUM|AVERAGE|AVG|COUNT|COUNTA|MIN|MAX|ROUND|ABS)\\s*\\(([^()]*)\\)", re.IGNORECASE)
-
-def _col_to_idx(col_str):
-    n = 0
-    for ch in col_str.upper():
-        n = n * 26 + (ord(ch) - ord("A") + 1)
-    return n - 1
-
-def _fmt_num(val):
-    if isinstance(val, bool):
-        return str(val)
-    f = float(val)
-    if f.is_integer():
-        return str(int(f))
-    return f"{round(f, 6):.6f}".rstrip("0").rstrip(".")
-
-def _safe_arith_eval(expr):
-    node = ast.parse(expr, mode="eval")
-    def _eval(n):
-        if isinstance(n, ast.Expression):
-            return _eval(n.body)
-        if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)) and not isinstance(n.value, bool):
-            return float(n.value)
-        if isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.UAdd, ast.USub)):
-            v = _eval(n.operand)
-            return v if isinstance(n.op, ast.UAdd) else -v
-        if isinstance(n, ast.BinOp) and isinstance(n.op, (ast.Add, ast.Sub, ast.Mult, ast.Div)):
-            l, r = _eval(n.left), _eval(n.right)
-            if isinstance(n.op, ast.Add):
-                return l + r
-            if isinstance(n.op, ast.Sub):
-                return l - r
-            if isinstance(n.op, ast.Mult):
-                return l * r
-            if r == 0:
-                raise ZeroDivisionError("div0")
-            return l / r
-        raise ValueError("unsupported expr")
-    return _eval(node)
-
-def _load_xlsx_sheet_rows_with_formulas(xlsx_path, max_sheets=10, max_rows=160, max_cols=26):
-    import openpyxl
-    wb_val = openpyxl.load_workbook(str(xlsx_path), read_only=True, data_only=True)
-    wb_fml = None
-    out_sheets = []
-    try:
-        for name in wb_val.sheetnames[:max_sheets]:
-            ws_val = wb_val[name]
-            val_grid = []
-            truncated = False
-            has_none = False
-            for r_idx, row in enumerate(ws_val.iter_rows(values_only=True)):
-                if r_idx >= max_rows:
-                    truncated = True
-                    break
-                sliced = list(row or [])[:max_cols]
-                if any(v is None for v in sliced):
-                    has_none = True
-                val_grid.append(sliced)
-
-            fml_grid = None
-            if has_none:
-                if wb_fml is None:
-                    wb_fml = openpyxl.load_workbook(str(xlsx_path), read_only=True, data_only=False)
-                if name in wb_fml.sheetnames:
-                    ws_fml = wb_fml[name]
-                    fml_grid = []
-                    for r_idx, row in enumerate(ws_fml.iter_rows(values_only=True)):
-                        if r_idx >= max_rows:
-                            break
-                        fml_grid.append(list(row or [])[:max_cols])
-
-            memo = {}
-            def get_raw(r, c):
-                if fml_grid is not None and 0 <= r < len(fml_grid) and 0 <= c < len(fml_grid[r]):
-                    fv = fml_grid[r][c]
-                    if isinstance(fv, str) and fv.strip().startswith("="):
-                        return fv.strip()
-                if 0 <= r < len(val_grid) and 0 <= c < len(val_grid[r]):
-                    return val_grid[r][c]
-                return None
-
-            def to_float(v):
-                if v is None or isinstance(v, bool):
-                    return None
-                if isinstance(v, (int, float)):
-                    return float(v)
-                s = str(v).strip().replace(",", "")
-                if not s:
-                    return None
-                if s.endswith("%"):
-                    try:
-                        return float(s[:-1]) / 100.0
-                    except Exception:
-                        return None
-                try:
-                    return float(s)
-                except Exception:
-                    return None
-
-            def resolve_cell(r, c, visiting):
-                if (r, c) in memo:
-                    return memo[(r, c)]
-                if 0 <= r < len(val_grid) and 0 <= c < len(val_grid[r]) and val_grid[r][c] is not None:
-                    memo[(r, c)] = val_grid[r][c]
-                    return val_grid[r][c]
-                raw = get_raw(r, c)
-                if not (isinstance(raw, str) and raw.startswith("=")):
-                    memo[(r, c)] = raw
-                    return raw
-                if (r, c) in visiting:
-                    return raw
-                visiting = visiting | {(r, c)}
-                expr = raw[1:].strip()
-                try:
-                    for _ in range(8):
-                        m = _FUNC_CALL_RE.search(expr)
-                        if not m:
-                            break
-                        fn = m.group(1).upper()
-                        arg_str = m.group(2).strip()
-                        parts = [p.strip() for p in arg_str.split(",") if p.strip()] if arg_str else []
-                        nums = []
-                        non_empty = 0
-                        for part in parts:
-                            rm = _RANGE_RE.match(part)
-                            if rm:
-                                c1, r1 = _col_to_idx(rm.group(1)), int(rm.group(2)) - 1
-                                c2, r2 = _col_to_idx(rm.group(3)), int(rm.group(4)) - 1
-                                for rr in range(min(r1, r2), max(r1, r2) + 1):
-                                    for cc in range(min(c1, c2), max(c1, c2) + 1):
-                                        cv = resolve_cell(rr, cc, visiting)
-                                        if cv is not None and str(cv).strip() != "":
-                                            non_empty += 1
-                                        nf = to_float(cv)
-                                        if nf is not None:
-                                            nums.append(nf)
-                            else:
-                                cm = _CELL_REF_RE.fullmatch(part)
-                                if cm:
-                                    cv = resolve_cell(int(cm.group(2)) - 1, _col_to_idx(cm.group(1)), visiting)
-                                    if cv is not None and str(cv).strip() != "":
-                                        non_empty += 1
-                                    nf = to_float(cv)
-                                    if nf is not None:
-                                        nums.append(nf)
-                                else:
-                                    val_sub = _CELL_REF_RE.sub(
-                                        lambda cm2: str(to_float(resolve_cell(int(cm2.group(2)) - 1, _col_to_idx(cm2.group(1)), visiting)) or 0.0),
-                                        part,
-                                    )
-                                    nf = _safe_arith_eval(val_sub)
-                                    non_empty += 1
-                                    nums.append(nf)
-                        if fn == "SUM":
-                            rep = sum(nums)
-                        elif fn in ("AVERAGE", "AVG"):
-                            rep = (sum(nums) / len(nums)) if nums else 0.0
-                        elif fn == "COUNT":
-                            rep = float(len(nums))
-                        elif fn == "COUNTA":
-                            rep = float(non_empty)
-                        elif fn == "MIN":
-                            rep = min(nums) if nums else 0.0
-                        elif fn == "MAX":
-                            rep = max(nums) if nums else 0.0
-                        elif fn == "ROUND":
-                            rep = round(nums[0], int(nums[1]) if len(nums) > 1 else 0) if nums else 0.0
-                        elif fn == "ABS":
-                            rep = abs(nums[0]) if nums else 0.0
-                        else:
-                            raise ValueError("unsupported fn")
-                        expr = expr[:m.start()] + repr(float(rep)) + expr[m.end():]
-
-                    expr_sub = _CELL_REF_RE.sub(
-                        lambda cm: repr(
-                            float(
-                                to_float(resolve_cell(int(cm.group(2)) - 1, _col_to_idx(cm.group(1)), visiting))
-                                or 0.0
-                            )
-                        ),
-                        expr,
-                    )
-                    expr_sub = re.sub(r"(\\d+(?:\\.\\d+)?)%", r"(\\1/100.0)", expr_sub)
-                    computed = _safe_arith_eval(expr_sub)
-                    res_str = _fmt_num(computed)
-                    memo[(r, c)] = res_str
-                    return res_str
-                except Exception:
-                    memo[(r, c)] = raw
-                    return raw
-
-            rows = []
-            row_count = max(len(val_grid), len(fml_grid) if fml_grid is not None else 0)
-            for r_idx in range(row_count):
-                col_count = max(
-                    len(val_grid[r_idx]) if r_idx < len(val_grid) else 0,
-                    len(fml_grid[r_idx]) if (fml_grid is not None and r_idx < len(fml_grid)) else 0,
-                )
-                vals = []
-                for c_idx in range(min(col_count, max_cols)):
-                    v = resolve_cell(r_idx, c_idx, set())
-                    vals.append("" if v is None else (_fmt_num(v) if isinstance(v, float) else str(v)))
-                while vals and vals[-1] == "":
-                    vals.pop()
-                rows.append(vals)
-            max_c = max([len(r) for r in rows], default=0)
-            norm_rows = [r + [""] * (max_c - len(r)) for r in rows] if max_c > 0 else []
-            out_sheets.append({"name": name, "rows": norm_rows, "truncated": truncated})
-    finally:
-        wb_val.close()
-        if wb_fml is not None:
-            wb_fml.close()
-    return out_sheets
-
-def create_blank():
-    title = sys.argv[3] if len(sys.argv) > 3 else target.stem
-    if ext == ".docx":
-        import docx
-        doc = docx.Document()
-        doc.add_heading(title, level=1)
-        doc.add_paragraph("")
-        doc.save(str(target))
-        print(json.dumps({"ok": True}))
-        return
-    if ext == ".xlsx":
-        import openpyxl
-        wb = openpyxl.Workbook()
-        ws = wb.active
-        ws.title = "数据表1"
-        ws.append(["序号", "事项名称", "负责人", "备注"])
-        wb.save(str(target))
-        print(json.dumps({"ok": True}))
-        return
-    print(json.dumps({"ok": False, "error": "unsupported blank ext"}))
 
 def extract_text():
     chunks = []
@@ -956,12 +770,20 @@ def extract_text():
                 if any(cells):
                     chunks.append(" | ".join(cells))
     elif ext in (".xlsx", ".xls"):
-        for sh in _load_xlsx_sheet_rows_with_formulas(target, max_sheets=8, max_rows=200, max_cols=24):
-            chunks.append(f"[{sh['name']}]")
-            for row in sh["rows"]:
-                vals = [c.strip() for c in row if c and c.strip()]
-                if vals:
-                    chunks.append(" | ".join(vals))
+        import openpyxl
+        wb = openpyxl.load_workbook(str(target), data_only=True, read_only=True)
+        try:
+            for name in wb.sheetnames[:8]:
+                ws = wb[name]
+                chunks.append(f"[{name}]")
+                for r_idx, row in enumerate(ws.iter_rows(values_only=True)):
+                    if r_idx >= 200:
+                        break
+                    vals = [str(v).strip() for v in row[:24] if v is not None and str(v).strip()]
+                    if vals:
+                        chunks.append(" | ".join(vals))
+        finally:
+            wb.close()
     elif ext == ".pptx":
         import pptx
         prs = pptx.Presentation(str(target))
@@ -989,99 +811,22 @@ def extract_text():
     out = "\\n".join(chunks)[:48000]
     print(json.dumps({"ok": True, "text": out}, ensure_ascii=False))
 
-def preview_structured():
-    if ext in (".xlsx", ".xls"):
-        sheets = _load_xlsx_sheet_rows_with_formulas(target, max_sheets=10, max_rows=160, max_cols=26)
-        print(json.dumps({"ok": True, "mode": "xlsx", "sheets": sheets}, ensure_ascii=False))
-        return
-    if ext == ".docx":
-        import docx
-        from docx.oxml.table import CT_Tbl
-        from docx.oxml.text.paragraph import CT_P
-        from docx.table import Table
-        from docx.text.paragraph import Paragraph
-        doc = docx.Document(str(target))
-        blocks = []
-        plain = []
-        for child in doc.element.body.iterchildren():
-            if isinstance(child, CT_P):
-                p = Paragraph(child, doc)
-                txt = (p.text or "").strip()
-                if not txt:
-                    continue
-                plain.append(txt)
-                style_name = str(getattr(p.style, "name", "") or "").lower()
-                if "heading 1" in style_name or "title" in style_name:
-                    blocks.append({"kind": "heading", "level": 1, "text": txt})
-                elif "heading 2" in style_name:
-                    blocks.append({"kind": "heading", "level": 2, "text": txt})
-                elif "heading 3" in style_name:
-                    blocks.append({"kind": "heading", "level": 3, "text": txt})
-                else:
-                    blocks.append({"kind": "paragraph", "text": txt})
-            elif isinstance(child, CT_Tbl):
-                tbl = Table(child, doc)
-                rows = []
-                for row in tbl.rows[:120]:
-                    rows.append([(c.text or "").strip() for c in row.cells[:20]])
-                if rows:
-                    blocks.append({"kind": "table", "rows": rows})
-            if len(blocks) >= 260:
-                break
-        print(json.dumps({"ok": True, "mode": "docx", "blocks": blocks, "content_text": "\\n\\n".join(plain)[:32000]}, ensure_ascii=False))
-        return
-    if ext == ".pptx":
-        import pptx
-        prs = pptx.Presentation(str(target))
-        slides = []
-        for idx, slide in enumerate(prs.slides[:50], 1):
-            title = ""
-            if slide.shapes.title and slide.shapes.title.text:
-                title = slide.shapes.title.text.strip()
-            bullets = []
-            tables = []
-            for shape in slide.shapes:
-                if shape == slide.shapes.title:
-                    continue
-                if getattr(shape, "has_text_frame", False):
-                    for para in shape.text_frame.paragraphs:
-                        t = (para.text or "").strip()
-                        if t:
-                            bullets.append(t)
-                if getattr(shape, "has_table", False):
-                    t_rows = []
-                    for row in shape.table.rows[:30]:
-                        t_rows.append([(c.text or "").strip() for c in row.cells[:12]])
-                    if t_rows:
-                        tables.append(t_rows)
-            slides.append({"index": idx, "title": title or f"第 {idx} 页", "bullets": bullets[:24], "tables": tables})
-        print(json.dumps({"ok": True, "mode": "pptx", "slides": slides}, ensure_ascii=False))
-        return
-    print(json.dumps({"ok": False, "error": "unsupported preview ext"}))
-
 try:
-    if mode == "create_blank":
-        create_blank()
-    elif mode == "text":
-        extract_text()
-    elif mode == "preview":
-        preview_structured()
+    extract_text()
 except Exception as e:
     print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
 `
 
-function runOfficeHelper(mode, fullPath, extraArg = '') {
+function runOfficeTextExtractor(fullPath) {
   const py = resolvePythonBin()
-  const args = ['-c', OFFICE_HELPER_PY, mode, fullPath]
-  if (extraArg) args.push(extraArg)
-  const res = spawnSync(py, args, {
-    encoding: 'utf8',
-    timeout: 15_000,
+  const res = spawnSync(py, ["-c", OFFICE_TEXT_EXTRACT_PY, fullPath], {
+    encoding: "utf8",
+    timeout: 20_000,
     maxBuffer: 16 * 1024 * 1024,
   })
   if (res.status !== 0 || !res.stdout) return { ok: false }
   try {
-    return JSON.parse(res.stdout.trim().split('\n').pop() || '{}')
+    return JSON.parse(res.stdout.trim().split("\n").pop() || "{}")
   } catch {
     return { ok: false }
   }
@@ -1109,7 +854,7 @@ export function extractIndexableText(fullPath, ext, sizeBytes, textCache = null,
       extracted = ''
     }
   } else if (RICH_INDEXABLE_EXTS.has(ext)) {
-    const parsed = runOfficeHelper('text', fullPath)
+    const parsed = runOfficeTextExtractor(fullPath)
     if (parsed && parsed.ok && typeof parsed.text === 'string') {
       extracted = parsed.text
     }
@@ -1142,7 +887,10 @@ export function createPersonalIndexSyncer({
     syncing = true
     try {
       const tree = buildWorkspaceTree(wsRoot)
-      const digestSource = tree.flatFiles
+      const indexableFiles = tree.flatFiles.filter(
+        (f) => f.parentPath || !INDEX_SKIPPED_ROOT_FILES_LOWER.has(f.name.toLowerCase()),
+      )
+      const digestSource = indexableFiles
         .map((f) => `${f.relPath}:${Math.floor(f.updated_ms)}:${f.size_bytes}`)
         .join('|')
       const nextDigest = crypto.createHash('sha256').update(digestSource).digest('hex')
@@ -1154,7 +902,7 @@ export function createPersonalIndexSyncer({
       const nextCache = {}
       const { fullPath: realRoot } = resolveSafeWorkspacePath(wsRoot, '', { allowRoot: true })
 
-      const items = tree.flatFiles.map((f) => {
+      const items = indexableFiles.map((f) => {
         const full = path.join(realRoot, ...f.relPath.split('/'))
         const contentText = extractIndexableText(
           full,
@@ -1304,192 +1052,6 @@ export async function searchPersonalWorkspace({
   return [...resultsMap.values()].slice(0, cap)
 }
 
-export async function ensureCompanionUniverFile({
-  univerService,
-  wsRoot = WS_ROOT,
-  targetPath,
-} = {}) {
-  const { fullPath: srcFull, relPath, realRoot } = resolveSafeWorkspacePath(wsRoot, targetPath)
-  if (!fs.existsSync(srcFull) || !fs.statSync(srcFull).isFile()) {
-    throw new LibraryPathError('目标办公文档不存在', 404)
-  }
-  const ext = path.extname(srcFull).toLowerCase()
-  if (!UNIVER_SUPPORTED_EXTS.has(ext)) {
-    throw new LibraryPathError('该文件格式不支持转换为 Univer 工作簿', 400)
-  }
-  if (
-    ext === '.xls' ||
-    !univerService ||
-    typeof univerService.newFile !== 'function' ||
-    typeof univerService.worktree !== 'function' ||
-    typeof univerService.importUnitContent !== 'function'
-  ) {
-    return {
-      ok: true,
-      fallback: true,
-      sourceRelPath: relPath,
-      univerRelPath: relPath,
-    }
-  }
-
-  const cacheRoot = path.resolve(realRoot, UNIVER_CACHE_DIR_NAME)
-  const univerRelPath = `${UNIVER_CACHE_DIR_NAME}/${relPath}.univer`
-  const univerFullPath = path.resolve(realRoot, ...univerRelPath.split('/'))
-  if (!univerFullPath.startsWith(`${cacheRoot}${path.sep}`)) {
-    throw new LibraryPathError('伴生缓存路径越界', 403)
-  }
-  const metaFullPath = `${univerFullPath}.meta.json`
-
-  const srcStat = fs.statSync(srcFull)
-  const srcMtimeMs = Math.floor(srcStat.mtimeMs)
-  const prevMeta = loadJsonFile(metaFullPath, null)
-
-  if (
-    fs.existsSync(univerFullPath) &&
-    prevMeta &&
-    prevMeta.sourceMtimeMs === srcMtimeMs &&
-    prevMeta.sourceSize === srcStat.size
-  ) {
-    return {
-      ok: true,
-      cached: true,
-      sourceRelPath: relPath,
-      univerRelPath,
-      containerPath: univerFullPath,
-      unitId: String(prevMeta.unitId || ''),
-    }
-  }
-
-  fs.mkdirSync(path.dirname(univerFullPath), { recursive: true })
-  if (fs.existsSync(univerFullPath)) {
-    fs.rmSync(univerFullPath, { force: true })
-  }
-
-  await univerService.newFile({ workspace: realRoot, file: univerFullPath })
-  const wtCreated = await univerService.worktree({
-    action: 'create',
-    workspace: realRoot,
-    file: univerFullPath,
-    name: 'library-import',
-  })
-  const wtId = String(wtCreated?.result?.worktreeId || '').trim()
-  if (!wtId) {
-    throw new Error('创建 Univer 导入工作树失败')
-  }
-
-  const unitName = path.basename(srcFull, ext).trim() || '办公文档'
-  const imported = await univerService.importUnitContent({
-    workspace: realRoot,
-    file: univerFullPath,
-    source: srcFull,
-    worktreeId: wtId,
-    name: unitName,
-    ...(ext === '.docx' ? { docType: 'traditional' } : {}),
-  })
-  await univerService.worktree({
-    action: 'ready',
-    workspace: realRoot,
-    file: univerFullPath,
-    worktreeId: wtId,
-  })
-  await univerService.worktree({
-    action: 'merge',
-    workspace: realRoot,
-    file: univerFullPath,
-    worktreeId: wtId,
-  })
-
-  let resolvedUnitId = String(imported?.result?.unitId || '').trim()
-  if (!resolvedUnitId && typeof univerService.status === 'function') {
-    const stInfo = await univerService
-      .status({ workspace: realRoot, file: univerFullPath })
-      .catch(() => null)
-    resolvedUnitId = String(stInfo?.result?.trunk?.units?.[0]?.unitId || '').trim()
-  }
-
-  const uStat = fs.statSync(univerFullPath)
-  saveJsonFileAtomic(metaFullPath, {
-    sourceRelPath: relPath,
-    sourceMtimeMs: srcMtimeMs,
-    sourceSize: srcStat.size,
-    univerMtimeMs: Math.floor(uStat.mtimeMs),
-    unitId: resolvedUnitId,
-  })
-
-  return {
-    ok: true,
-    cached: false,
-    sourceRelPath: relPath,
-    univerRelPath,
-    containerPath: univerFullPath,
-    unitId: resolvedUnitId,
-  }
-}
-
-async function syncCompanionUniverBackIfEdited({
-  univerService,
-  realRoot,
-  relPath,
-  srcFullPath,
-} = {}) {
-  if (!univerService || typeof univerService.exportUnitContent !== 'function') return false
-  const ext = path.extname(srcFullPath).toLowerCase()
-  if (!UNIVER_SUPPORTED_EXTS.has(ext) || ext === '.xls') return false
-
-  const cacheRoot = path.resolve(realRoot, UNIVER_CACHE_DIR_NAME)
-  const univerFullPath = path.resolve(realRoot, UNIVER_CACHE_DIR_NAME, ...relPath.split('/')) + '.univer'
-  if (!univerFullPath.startsWith(`${cacheRoot}${path.sep}`) || !fs.existsSync(univerFullPath)) {
-    return false
-  }
-  const metaFullPath = `${univerFullPath}.meta.json`
-  const meta = loadJsonFile(metaFullPath, null)
-  if (!meta) return false
-
-  let uStat
-  let srcStat
-  try {
-    uStat = fs.statSync(univerFullPath)
-    srcStat = fs.statSync(srcFullPath)
-  } catch {
-    return false
-  }
-  const uMtime = Math.floor(uStat.mtimeMs)
-  const sMtime = Math.floor(srcStat.mtimeMs)
-  if (sMtime !== meta.sourceMtimeMs || uMtime <= Number(meta.univerMtimeMs || 0) + 50) {
-    return false
-  }
-
-  let targetUnitId = String(meta.unitId || '').trim()
-  if (!targetUnitId && typeof univerService.status === 'function') {
-    const stInfo = await univerService
-      .status({ workspace: realRoot, file: univerFullPath })
-      .catch(() => null)
-    targetUnitId = String(stInfo?.result?.trunk?.units?.[0]?.unitId || '').trim()
-  }
-  if (!targetUnitId) return false
-
-  try {
-    await univerService.exportUnitContent({
-      workspace: realRoot,
-      file: univerFullPath,
-      output: srcFullPath,
-      unitId: targetUnitId,
-    })
-    const nextSrc = fs.statSync(srcFullPath)
-    const nextUni = fs.statSync(univerFullPath)
-    saveJsonFileAtomic(metaFullPath, {
-      ...meta,
-      sourceMtimeMs: Math.floor(nextSrc.mtimeMs),
-      sourceSize: nextSrc.size,
-      univerMtimeMs: Math.floor(nextUni.mtimeMs),
-      unitId: targetUnitId,
-    })
-    return true
-  } catch {
-    return false
-  }
-}
-
 export async function apply(ctx) {
   const syncPersonalIndex = createPersonalIndexSyncer()
   let indexSyncTimer = null
@@ -1505,6 +1067,7 @@ export async function apply(ctx) {
   }
 
   const runTidyAndSync = async () => {
+    ensureWorkspaceEmployeeFolders()
     const res = runWorkspaceTidy()
     await syncPersonalIndex()
     return res
@@ -1535,11 +1098,11 @@ export async function apply(ctx) {
     })
   }
 
-  if (ctx.connection) {
+  const registerLibraryRoutes = (scope) => {
     const reg = (pathUrl, methods, handler) =>
-      ctx.effect(
+      scope.effect(
         () =>
-          ctx.connection.fetch.register({
+          scope.connection.fetch.register({
             path: pathUrl,
             methods,
             requestBody: 'buffered',
@@ -1561,6 +1124,7 @@ export async function apply(ctx) {
       )
 
     reg('/api/dsh-web-library/tree', ['GET'], async () => {
+      ensureWorkspaceEmployeeFolders()
       const attSync = syncChatAttachmentsToPersonalFolder()
       if (attSync.synced > 0) scheduleIndexSync(600)
       const tree = buildWorkspaceTree(WS_ROOT)
@@ -1597,72 +1161,6 @@ export async function apply(ctx) {
       }
       fs.mkdirSync(fullPath, { recursive: true })
       return jsonResp({ ok: true, relPath, name: path.basename(fullPath) })
-    })
-
-    reg('/api/dsh-web-library/create-doc', ['POST'], async (req) => {
-      const body = await req.json().catch(() => ({}))
-      const rawParent = String(body.parentPath || '').trim()
-      // 根级未选定子目录时，新建文档/笔记统一归入「个人上传与笔记/」
-      const effectiveParent = rawParent || PERSONAL_UPLOAD_FOLDER
-      const { fullPath: parentFull, relPath: parentRel } = resolveSafeWorkspacePath(
-        WS_ROOT,
-        effectiveParent,
-      )
-
-      let ext = String(body.ext || '.md').trim().toLowerCase()
-      if (!ext.startsWith('.')) ext = `.${ext}`
-      if (!['.md', '.csv', '.txt', '.docx', '.xlsx', '.json'].includes(ext)) {
-        return jsonResp({ ok: false, error: '不支持的新建文档类型' }, 400)
-      }
-
-      const rawTitle = String(body.title || '未命名文档').trim()
-      const stem = rawTitle.toLowerCase().endsWith(ext)
-        ? rawTitle.slice(0, -ext.length)
-        : rawTitle
-      const safeFilename = sanitizeSegmentName(`${stem || '未命名文档'}${ext}`)
-      if (!safeFilename) {
-        return jsonResp({ ok: false, error: '请输入有效的文档名称' }, 400)
-      }
-
-      fs.mkdirSync(parentFull, { recursive: true })
-      const allocated = allocateNonConflictingPath(parentFull, safeFilename)
-      const displayStem = path.basename(allocated.filename, ext)
-
-      if (ext === '.docx' || ext === '.xlsx') {
-        const created = runOfficeHelper('create_blank', allocated.fullPath, displayStem)
-        if (!created.ok) {
-          return jsonResp({ ok: false, error: created.error || '初始化空白办公文档失败' }, 500)
-        }
-      } else {
-        const defaultContent =
-          typeof body.content === 'string'
-            ? body.content
-            : ext === '.md'
-              ? `# ${displayStem}\n\n`
-              : ext === '.csv'
-                ? '列名 1,列名 2,列名 3\n,,\n'
-                : ext === '.json'
-                  ? '{\n  \n}\n'
-                  : ''
-        fs.writeFileSync(allocated.fullPath, defaultContent, 'utf8')
-      }
-
-      const st = fs.statSync(allocated.fullPath)
-      const fileRel = `${parentRel}/${allocated.filename}`
-      scheduleIndexSync(800)
-      return jsonResp({
-        ok: true,
-        file: {
-          id: fileRel,
-          relPath: fileRel,
-          parentPath: parentRel,
-          name: allocated.filename,
-          title: allocated.filename,
-          ext,
-          size_bytes: st.size,
-          updated_at: new Date(st.mtimeMs).toISOString(),
-        },
-      })
     })
 
     reg('/api/dsh-web-library/upload', ['POST'], async (req) => {
@@ -1794,123 +1292,13 @@ export async function apply(ctx) {
       return jsonResp({ ok: true, deleted: relPath })
     })
 
-    const resolveUniverService = () =>
-      ctx.univer || (typeof ctx.get === 'function' ? ctx.get('univer') : null)
-
-    reg('/api/dsh-web-library/open-univer', ['POST'], async (req) => {
-      const body = await req.json().catch(() => ({}))
-      const targetRaw = String(body.path || '').trim()
-      if (!targetRaw) return jsonResp({ ok: false, error: '缺少目标文件路径' }, 400)
-      const result = await ensureCompanionUniverFile({
-        univerService: resolveUniverService(),
-        wsRoot: WS_ROOT,
-        targetPath: targetRaw,
-      })
-      return jsonResp(result)
-    })
-
-    reg('/api/dsh-web-library/read', ['GET'], async (req) => {
-      const u = new URL(req.url || '/', 'http://127.0.0.1')
-      const targetRaw = u.searchParams.get('path') || ''
-      const { fullPath, relPath, realRoot } = resolveSafeWorkspacePath(WS_ROOT, targetRaw)
-      if (!fs.existsSync(fullPath)) {
-        return jsonResp({ ok: false, error: '未找到该文件' }, 404)
-      }
-      if (
-        await syncCompanionUniverBackIfEdited({
-          univerService: resolveUniverService(),
-          realRoot,
-          relPath,
-          srcFullPath: fullPath,
-        })
-      ) {
-        scheduleIndexSync(800)
-      }
-      const st = fs.statSync(fullPath)
-      if (!st.isFile()) {
-        return jsonResp({ ok: false, error: '目标路径是文件夹，无法按文件读取' }, 400)
-      }
-
-      const title = path.basename(fullPath)
-      const ext = path.extname(title).toLowerCase()
-      const baseMeta = {
-        ok: true,
-        id: relPath,
-        relPath,
-        parentPath: path.posix.dirname(relPath) === '.' ? '' : path.posix.dirname(relPath),
-        title,
-        ext,
-        size_bytes: st.size,
-        updated_at: new Date(st.mtimeMs).toISOString(),
-      }
-
-      if (TEXT_EDITABLE_EXTS.has(ext) && st.size <= MAX_TEXT_READ_BYTES) {
-        const content = fs.readFileSync(fullPath, 'utf8')
-        const mode = ext === '.csv' ? 'csv' : ext === '.md' || ext === '.markdown' ? 'markdown' : 'text'
-        return jsonResp({ ...baseMeta, mode, editable: true, content })
-      }
-      if (ext === '.xlsx' || ext === '.xls' || ext === '.docx' || ext === '.pptx') {
-        const preview = runOfficeHelper('preview', fullPath)
-        if (preview && preview.ok) {
-          return jsonResp({ ...baseMeta, ...preview, editable: false })
-        }
-      }
-      if (ext === '.pdf') {
-        return jsonResp({ ...baseMeta, mode: 'pdf', editable: false })
-      }
-      if (IMAGE_EXTS.has(ext)) {
-        return jsonResp({ ...baseMeta, mode: 'image', editable: false })
-      }
-      return jsonResp({ ...baseMeta, mode: 'card', editable: false })
-    })
-
-    reg('/api/dsh-web-library/write', ['PUT'], async (req) => {
-      const body = await req.json().catch(() => ({}))
-      const targetRaw = String(body.path || '').trim()
-      const { fullPath, relPath } = resolveSafeWorkspacePath(WS_ROOT, targetRaw)
-      if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
-        return jsonResp({ ok: false, error: '目标文件不存在' }, 404)
-      }
-      const ext = path.extname(fullPath).toLowerCase()
-      if (!TEXT_EDITABLE_EXTS.has(ext)) {
-        return jsonResp({ ok: false, error: '该格式请使用工作台专业编辑器修改保存' }, 400)
-      }
-      const content = typeof body.content === 'string' ? body.content : ''
-      fs.writeFileSync(fullPath, content, 'utf8')
-      const st = fs.statSync(fullPath)
-      scheduleIndexSync(800)
-      return jsonResp({
-        ok: true,
-        file: {
-          id: relPath,
-          relPath,
-          parentPath: path.posix.dirname(relPath) === '.' ? '' : path.posix.dirname(relPath),
-          name: path.basename(fullPath),
-          title: path.basename(fullPath),
-          ext,
-          size_bytes: st.size,
-          updated_at: new Date(st.mtimeMs).toISOString(),
-        },
-      })
-    })
-
     reg('/api/dsh-web-library/download', ['GET'], async (req) => {
       const u = new URL(req.url || '/', 'http://127.0.0.1')
       const targetRaw = u.searchParams.get('path') || ''
       const inline = u.searchParams.get('inline') === '1'
-      const { fullPath, relPath, realRoot } = resolveSafeWorkspacePath(WS_ROOT, targetRaw)
+      const { fullPath } = resolveSafeWorkspacePath(WS_ROOT, targetRaw)
       if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
         return jsonResp({ ok: false, error: '文件不存在' }, 404)
-      }
-      if (
-        await syncCompanionUniverBackIfEdited({
-          univerService: resolveUniverService(),
-          realRoot,
-          relPath,
-          srcFullPath: fullPath,
-        })
-      ) {
-        scheduleIndexSync(800)
       }
       const filename = path.basename(fullPath)
       const ext = path.extname(filename).toLowerCase()
@@ -1936,6 +1324,16 @@ export async function apply(ctx) {
     reg('/api/dsh-web-library/tidy', ['POST'], async () => {
       const res = await runTidyAndSync()
       return jsonResp({ ok: true, ...res })
+    })
+  }
+
+  if (ctx.connection?.fetch?.register) {
+    registerLibraryRoutes(ctx)
+  } else if (typeof ctx.inject === 'function') {
+    ctx.inject(['connection'], (scope) => {
+      if (scope.connection?.fetch?.register) {
+        registerLibraryRoutes(scope)
+      }
     })
   }
 

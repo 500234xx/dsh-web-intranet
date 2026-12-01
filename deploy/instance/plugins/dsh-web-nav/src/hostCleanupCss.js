@@ -1,22 +1,49 @@
 // 宿主界面统一修饰与设置弹窗布局样式（全量复用青衡设计系统 var(--q-*) 语义令牌）
 const HOST_CLEANUP_CSS = `
-/* 侧栏顶部静态品牌标识：纯排版锚点，不与「新对话」按钮重复竞争 */
+/* 侧栏顶部静态品牌标识：纯排版锚点，挂载渝电光明徽标与品牌字标，不与「+ 新会话」按钮重复竞争 */
+[class*="_brandIdentity"] {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  padding-left: 2px;
+}
+[class*="_brandMark"] {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex-shrink: 0 !important;
+}
+.q-brand-logo {
+  display: block;
+  object-fit: contain;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+[class*="_fishHitbox"] {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  cursor: default !important;
+}
+[class*="_fishHitbox"]:hover .q-brand-logo {
+  animation: none !important;
+  transform: none !important;
+}
 .q-nav-brand {
-  font-size: 16px;
+  display: inline-flex;
+  align-items: center;
+  font-size: 16.5px;
   line-height: 24px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-weight: 650;
+  letter-spacing: 0.015em;
   color: var(--dsw-alias-label-primary, var(--q-text-1));
   cursor: default;
   user-select: none;
-  padding: 2px 4px;
+  padding: 2px 2px 2px 0;
 }
 
-/* 单一事实源清零开发态角标、侧栏左上角、折叠窄栏及欢迎页的小鲸鱼徽标（严禁触碰 .widthHandle 与「对话 | 轨迹」栏） */
+/* 单一事实源清零开发态角标与宿主备用静态水印（严禁触碰 .widthHandle 与「对话 | 轨迹」栏） */
 [class*="_previewBadge"],
-[class*="_brandMark"],
-[class*="_railMark"],
-[class*="_fishHitbox"],
 [data-home-whale] {
   display: none !important;
 }
@@ -27,7 +54,6 @@ const HOST_CLEANUP_CSS = `
 [data-sidebar-workspace-header] button[aria-label*="workspace" i],
 button[aria-label="选择工作区"],
 button[aria-label="Choose workspace"],
-button:has([data-mp-docs-entry]),
 [data-raw-ws-sub="1"],
 aside [class*="_workspaceName"],
 nav [class*="_workspaceName"],
@@ -264,6 +290,20 @@ span[class*="_hostStatus"]:has(+ [data-presented-files-row]) {
   font-size: var(--q-fs-body);
   font-weight: 500;
   color: var(--q-text-1);
+}
+.dsh-st-pref-row {
+  align-items: center;
+}
+.dsh-st-pref-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.dsh-st-pref-hint {
+  font-size: var(--q-fs-caption);
+  line-height: 18px;
+  color: var(--q-text-3);
 }
 .dsh-st-item-group[data-general-item='font-size'] button[aria-controls] {
   display: none !important;

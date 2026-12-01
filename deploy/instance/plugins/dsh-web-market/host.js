@@ -78,6 +78,8 @@ const SKILLS_DIR = join(DSH_HOME, 'skills')
 const PROFILE_PKG = join(DSH_HOME, 'profiles', 'web', 'package.json')
 const STATE_FILE = join(SKILLS_DIR, '.dsh-web-market.json')
 const RECENT_TURNS_FILE = join(DSH_HOME, 'storages', 'recent-agent-turns.json')
+const ENABLED_EMPLOYEE_FOLDERS_FILE = join(DSH_HOME, 'storages', 'enabled-employee-folders.json')
+const ENABLED_EMPLOYEE_FOLDERS_SYM = Symbol.for('dsh.enabledEmployeeFolders')
 
 export const STAGED_CITATION_EXTS = new Set([
   '.docx',
@@ -156,6 +158,70 @@ function resolveLocalWorkspaceCitation(resolvedWs, rawRelOrId) {
   }
 }
 
+function listWorkspaceRelativeFiles(wsRoot = WS_ROOT, prefixFilter = '', maxItems = 30) {
+  const out = []
+  const hiddenDirs = new Set([
+    'node_modules',
+    '__pycache__',
+    '资料库引用',
+    '.univer-cache',
+    '.git',
+    '.venv',
+    '.dsh',
+    '.local',
+    '.config',
+    '.cache',
+    '.npm',
+    '.pnpm-store',
+  ])
+  const hiddenFiles = new Set(['agents.md', 'claude.md', '.ds_store', 'thumbs.db'])
+  const normPrefix = String(prefixFilter || '')
+    .replace(/\\/g, '/')
+    .replace(/^\/+|\/+$/g, '')
+    .trim()
+
+  const walk = (dirFull, relBase) => {
+    if (out.length >= maxItems) return
+    let entries = []
+    try {
+      entries = readdirSync(dirFull, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const ent of entries) {
+      if (out.length >= maxItems) break
+      if (!ent || !ent.name || ent.name.startsWith('.') || ent.name.startsWith('~$')) continue
+      if (ent.isSymbolicLink()) continue
+      const childRel = relBase ? `${relBase}/${ent.name}` : ent.name
+      const childFull = join(dirFull, ent.name)
+      if (ent.isDirectory()) {
+        if (hiddenDirs.has(ent.name)) continue
+        if (
+          normPrefix &&
+          childRel !== normPrefix &&
+          !childRel.startsWith(`${normPrefix}/`) &&
+          !normPrefix.startsWith(`${childRel}/`)
+        ) {
+          continue
+        }
+        walk(childFull, childRel)
+      } else if (ent.isFile()) {
+        const lower = ent.name.toLowerCase()
+        if (hiddenFiles.has(lower) || lower.endsWith('.tmp') || lower.endsWith('.temp') || lower.endsWith('.part')) continue
+        if (normPrefix && childRel !== normPrefix && !childRel.startsWith(`${normPrefix}/`)) {
+          continue
+        }
+        out.push(childRel)
+      }
+    }
+  }
+
+  try {
+    if (existsSync(wsRoot)) walk(resolve(wsRoot), '')
+  } catch {}
+  return out
+}
+
 export async function stageSessionCitations(
   citations,
   {
@@ -178,6 +244,15 @@ export async function stageSessionCitations(
       continue
     }
     const docId = String(c.id || c.relPath).trim()
+    if (
+      c.scope === 'all' ||
+      c.scope === 'folder' ||
+      docId === '__library_all__' ||
+      docId.startsWith('__folder__:')
+    ) {
+      out.push(c)
+      continue
+    }
     const initialExt =
       normalizeExt(c.ext) ||
       extname(String(c.relPath || c.title || docId)).toLowerCase()
@@ -559,6 +634,7 @@ const FORBIDDEN_CONNECTOR_HOSTS = new Set([
   'platform-db',
   'litellm-db',
   'egress-proxy',
+  'mock-isc',
 ])
 
 function parseIpv4Uint(ipStr) {
@@ -667,22 +743,6 @@ export function validateConnectorTargetSync(rawUrl, { idpMode = process.env.DSH_
     }
   }
 
-  if (host === 'mock-isc') {
-    const isIscDemo =
-      u.protocol === 'http:' &&
-      port === 9100 &&
-      u.pathname === '/mcp-demo' &&
-      (!idpMode || String(idpMode).trim().toLowerCase() === 'isc')
-    if (!isIscDemo) {
-      return {
-        ok: false,
-        status: 403,
-        latencyMs: 0,
-        message: '安全策略拦截：模拟认证容器仅开放 http://mock-isc:9100/mcp-demo 演示连接器端点',
-      }
-    }
-  }
-
   return { ok: true, cleanUrl, host, port, pathname: u.pathname, protocol: u.protocol }
 }
 
@@ -698,13 +758,7 @@ export async function checkConnectorEgressAllowed(
   const baseCheck = validateConnectorTargetSync(rawUrl, { idpMode })
   if (!baseCheck.ok) return baseCheck
 
-  const { cleanUrl, host, port, pathname, protocol } = baseCheck
-  const isMockDemo =
-    host === 'mock-isc' &&
-    protocol === 'http:' &&
-    port === 9100 &&
-    pathname === '/mcp-demo' &&
-    String(idpMode || '').trim().toLowerCase() === 'isc'
+  const { cleanUrl, host, port } = baseCheck
 
   let mode = 'open'
   let rules = []
@@ -762,10 +816,6 @@ export async function checkConnectorEgressAllowed(
     }
   }
 
-  if (isMockDemo) {
-    return { ok: true, cleanUrl }
-  }
-
   if (!matchedAllow && connectorDomainMatches(host, 'api.weixin.qq.com')) {
     return {
       ok: false,
@@ -806,9 +856,6 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
 def check_resolved_ip_safe(url):
     parsed = urllib.parse.urlsplit(url)
     host = (parsed.hostname or "").strip().lower().strip("[]")
-    port = parsed.port or (443 if parsed.scheme == "https" else 80)
-    if host == "mock-isc" and parsed.scheme == "http" and port == 9100 and parsed.path == "/mcp-demo":
-        return
     try:
         ip_lit = ipaddress.ip_address(host)
         if ip_lit.is_loopback or ip_lit.is_link_local or ip_lit.is_multicast or ip_lit.is_unspecified:
@@ -1033,7 +1080,6 @@ function resolveClientBundleFromDir(pkgRoot) {
 function normalizeSkillMarkdown(rawMd, skillId, rowMeta = {}) {
   const trimmed = String(rawMd || '').trim()
   if (!trimmed) return ''
-  if (trimmed.startsWith('---')) return `${trimmed}\n`
   const safeName =
     String(skillId || 'skill')
       .replace(/^@[^/]+\//, '')
@@ -1043,12 +1089,21 @@ function normalizeSkillMarkdown(rawMd, skillId, rowMeta = {}) {
   const rawDesc = String(rowMeta.description || rowMeta.title || safeName)
     .replace(/\r?\n/g, ' ')
     .trim()
+  if (trimmed.startsWith('---')) {
+    const endIdx = trimmed.indexOf('\n---', 3)
+    if (endIdx > 0) {
+      const body = trimmed.slice(endIdx + 4).replace(/^\s+/, '')
+      return `---\nname: ${safeName}\ndescription: ${JSON.stringify(rawDesc || safeName)}\n---\n\n${body}\n`
+    }
+    return `${trimmed}\n`
+  }
   return `---\nname: ${safeName}\ndescription: ${JSON.stringify(rawDesc || safeName)}\n---\n\n${trimmed}\n`
 }
 
 function installCatalogSkill(ctx, item, spec, row = {}) {
   const registry = String((spec && spec.registry) || '').replace(/\/$/, '')
   const version = spec && spec.version
+  const extraFiles = Array.isArray(spec && spec.files) ? spec.files : []
   if (registry && version) {
     const dest = skillDir(item)
     const installedPkgPath = join(dest, 'package.json')
@@ -1080,8 +1135,13 @@ function installCatalogSkill(ctx, item, spec, row = {}) {
             mkdirSync(SKILLS_DIR, { recursive: true })
             rmSync(dest, { recursive: true, force: true })
             spawnSync('cp', ['-Rf', join(dir, 'package'), dest])
-            writeSkillExtraFiles(dest, [])
-            if (existsSync(join(dest, 'SKILL.md'))) return true
+            const unpackedSkillMd = join(dest, 'SKILL.md')
+            if (existsSync(unpackedSkillMd)) {
+              const cleaned = normalizeSkillMarkdown(readFileSync(unpackedSkillMd, 'utf8'), item, row)
+              writeFileSync(unpackedSkillMd, cleaned, 'utf8')
+            }
+            writeSkillExtraFiles(dest, extraFiles)
+            if (existsSync(unpackedSkillMd)) return true
           }
         }
       } finally {
@@ -1094,17 +1154,24 @@ function installCatalogSkill(ctx, item, spec, row = {}) {
   if (spec && typeof spec.skill_md === 'string' && spec.skill_md.trim()) {
     const dest = skillDir(item)
     const normalizedMd = normalizeSkillMarkdown(spec.skill_md, item, row)
-    const extraFiles = Array.isArray(spec.files) ? spec.files : []
     const skillMdFile = join(dest, 'SKILL.md')
-    if (extraFiles.length === 0 && existsSync(skillMdFile)) {
+    const verFile = join(dest, '.skill-version')
+    const targetVer = String(version || '1.0.0').trim()
+    if (existsSync(skillMdFile) && existsSync(verFile)) {
       try {
-        if (readFileSync(skillMdFile, 'utf8') === normalizedMd) return true
+        if (
+          readFileSync(verFile, 'utf8').trim() === targetVer &&
+          readFileSync(skillMdFile, 'utf8') === normalizedMd
+        ) {
+          return true
+        }
       } catch {}
     }
     rmSync(dest, { recursive: true, force: true })
     mkdirSync(dest, { recursive: true })
     writeFileSync(skillMdFile, normalizedMd, 'utf8')
     writeSkillExtraFiles(dest, extraFiles)
+    writeFileSync(verFile, `${targetVer}\n`, 'utf8')
     return true
   }
   return false
@@ -1410,6 +1477,7 @@ export async function apply(ctx) {
           id: row.item,
           title: row.title || row.item,
           source: 'catalog',
+          enabled: row.enabled !== false,
         })
       }
     }
@@ -1423,6 +1491,7 @@ export async function apply(ctx) {
           id: key,
           title: ws.title,
           source: 'workshop',
+          enabled: true,
         })
       }
     }
@@ -1432,8 +1501,8 @@ export async function apply(ctx) {
     // 2. 连接器对账（目录启用连接器 + 个人工坊白名单远程连接器）
     const wantedMcps = new Map()
     const nextMcpsMeta = [
-      { id: 'platform', title: '个人资料库检索', source: 'builtin' },
-      { id: 'browser', title: '网页自动操作', source: 'builtin' },
+      { id: 'platform', title: '个人资料库检索', source: 'builtin', enabled: true },
+      { id: 'browser', title: '网页自动操作', source: 'builtin', enabled: true },
     ]
     for (const row of marketItems) {
       if (row.kind !== 'mcp') continue
@@ -1443,7 +1512,12 @@ export async function apply(ctx) {
           JSON.stringify(spec.mcp).replaceAll('${JUPYTERHUB_API_TOKEN}', TOKEN),
         )
         wantedMcps.set(row.item, conf)
-        nextMcpsMeta.push({ id: row.item, title: row.title || row.item, source: 'catalog' })
+        nextMcpsMeta.push({
+          id: row.item,
+          title: row.title || row.item,
+          source: 'catalog',
+          enabled: row.enabled !== false,
+        })
       }
     }
     for (const ws of activeWorkshop) {
@@ -1456,7 +1530,7 @@ export async function apply(ctx) {
           url: spec.url,
           ...(spec.headers && Object.keys(spec.headers).length ? { headers: spec.headers } : {}),
         })
-        nextMcpsMeta.push({ id: key, title: ws.title, source: 'workshop' })
+        nextMcpsMeta.push({ id: key, title: ws.title, source: 'workshop', enabled: true })
       }
     }
 
@@ -1591,6 +1665,30 @@ export async function apply(ctx) {
       .map((r) => r.item)
 
     await presetManager.sync(desiredPresets)
+    const activeEmployeeFolders = [
+      '个人上传与笔记',
+      '通用助手',
+      ...desiredPresets.map((p) => sanitizeEmployeeFolderName(p.title)),
+    ].filter((name, idx, arr) => Boolean(name) && arr.indexOf(name) === idx)
+    globalThis[ENABLED_EMPLOYEE_FOLDERS_SYM] = activeEmployeeFolders
+    try {
+      mkdirSync(dirname(ENABLED_EMPLOYEE_FOLDERS_FILE), { recursive: true })
+      writeFileSync(
+        ENABLED_EMPLOYEE_FOLDERS_FILE,
+        JSON.stringify(activeEmployeeFolders, null, 2) + '\n',
+        'utf8',
+      )
+      if (rawMarketItems.length > 0 || activeWorkshop.length > 0) {
+        mkdirSync(WS_ROOT, { recursive: true })
+        const realWs = realpathSync(WS_ROOT)
+        for (const folderName of activeEmployeeFolders) {
+          const targetDir = resolve(realWs, folderName)
+          if (targetDir.startsWith(`${realWs}${sep}`) && !existsSync(targetDir)) {
+            mkdirSync(targetDir, { recursive: true })
+          }
+        }
+      }
+    } catch {}
     syncBrowserMcp()
     return {
       roster: presetManager.getRoster(),
@@ -1729,7 +1827,48 @@ export async function apply(ctx) {
                 )
               }
               if (Array.isArray(eq.citations) && eq.citations.length) {
-                const docCites = eq.citations.filter((c) => c && (c.id || c.relPath))
+                const hasAllLib = eq.citations.some(
+                  (c) => c && (c.scope === 'all' || c.id === '__library_all__'),
+                )
+                const folderCites = eq.citations.filter(
+                  (c) =>
+                    c &&
+                    (c.scope === 'folder' || String(c.id || '').startsWith('__folder__:')),
+                )
+                const docCites = eq.citations.filter(
+                  (c) =>
+                    c &&
+                    (c.id || c.relPath) &&
+                    c.scope !== 'all' &&
+                    c.scope !== 'folder' &&
+                    c.id !== '__library_all__' &&
+                    !String(c.id || '').startsWith('__folder__:'),
+                )
+
+                if (hasAllLib) {
+                  const summaryPaths = listWorkspaceRelativeFiles(WS_ROOT, '', 30)
+                  const indexHint = summaryPaths.length
+                    ? `当前个人资料库已有文件概览：${summaryPaths.join('、')}`
+                    : '当前个人资料库暂无文件或正待同步'
+                  activeLines.push(
+                    `[本轮问答范围：全量个人资料库]：用户已开启全库检索问答（${indexHint}）。请优先调用 \`mcp__platform__library_search_chunks\` 在本人全量个人资料库中检索相关段落，并对命中文档调用 \`mcp__platform__library_read_document\`（或直接读取工作空间对应相对路径文件）核实全文；每项关键结论须标注 \`[出处：《文档标题》（所属文件夹）]\`；若全库未检索到依据请如实告知，严禁编造或暴露 \`/home/dsh\` 等底层路径。`,
+                  )
+                }
+
+                for (const fc of folderCites) {
+                  const folderRel = String(
+                    fc.relPath || String(fc.id || '').replace(/^__folder__:/, ''),
+                  ).trim()
+                  if (!folderRel) continue
+                  const inFolder = listWorkspaceRelativeFiles(WS_ROOT, folderRel, 25)
+                  const folderFilesHint = inFolder.length
+                    ? `目录下文件：${inFolder.join('、')}`
+                    : '该目录当前为空'
+                  activeLines.push(
+                    `[本轮限定检索的个人资料库文件夹]：「${folderRel}」（${folderFilesHint}）。请调用 \`mcp__platform__library_search_chunks\`（传入 \`path_prefix="${folderRel}"\`）及 \`mcp__platform__library_read_document\` 在该目录范围内检索作答并附上 \`[出处：《文档标题》（${folderRel}）]\`，严禁暴露 \`/home/dsh\` 等底层路径。`,
+                  )
+                }
+
                 if (docCites.length) {
                   const refs = docCites
                     .map((c) =>
@@ -1744,7 +1883,7 @@ export async function apply(ctx) {
                   for (const c of docCites) {
                     if (c && c.stagedFile) {
                       activeLines.push(
-                        `已在工作区 \`资料库引用/${c.stagedFile}\` 备好原文件工作副本；如需读取或基于原件加工生成新文档/表格/流程图，请读取该工作副本并将新产物保存至 \`/home/dsh/工作空间/${resolvedTurnRole.folderName}/\`（用户可在「资料库」或工作台编辑器中直接可视化预览编辑），切勿直接覆盖 \`资料库引用/\` 下的原件副本，且回复中切勿暴露 \`/home/dsh\` 路径。`,
+                        `已在工作区 \`资料库引用/${c.stagedFile}\` 备好原文件工作副本；如需读取或基于原件加工生成新文档/表格/流程图，请读取该工作副本并将新产物保存至 \`/home/dsh/工作空间/${resolvedTurnRole.folderName}/\`（用户可在「资料库」或对话右侧栏直接单人看改一体编辑），切勿直接覆盖 \`资料库引用/\` 下的原件副本，且回复中切勿暴露 \`/home/dsh\` 路径。`,
                       )
                     }
                   }

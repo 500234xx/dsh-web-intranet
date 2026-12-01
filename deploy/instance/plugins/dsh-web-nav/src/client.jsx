@@ -3,7 +3,7 @@ import { ensureQinghengStyles } from '@dsh-web/ui';
 import * as P from '@deepseek-ai/dsh-client-ui-primitives';
 import * as Slots from '@deepseek-ai/dsh-client-ui-slots';
 import { AccountSection } from './AccountSection.jsx';
-import { AccountLauncher, BrandName } from './BrandName.jsx';
+import { AccountLauncher, BrandMark, BrandName } from './BrandName.jsx';
 import { GeneralSection, normalizeThemePreference } from './GeneralSection.jsx';
 import { SettingsRoot, createSettingsShellStore } from './SettingsPanel.jsx';
 import { ensureHostCleanupStyles } from './hostCleanupCss.js';
@@ -24,10 +24,6 @@ export const inject = {
   uiWorkspace: { required: false },
   workspaces: { required: false },
 };
-
-function EmptyBrandMark() {
-  return null;
-}
 
 export function apply(ctx) {
   ensureQinghengStyles();
@@ -368,11 +364,11 @@ export function apply(ctx) {
   );
 
   ctx.slots.inject('sidebar.brand.mark', () =>
-    ctx.slots.register({ name: 'sidebar.brand.mark' }, EmptyBrandMark),
+    ctx.slots.register({ name: 'sidebar.brand.mark' }, BrandMark),
   );
 
   ctx.slots.inject('conversation.hero.brand.mark', () =>
-    ctx.slots.register({ name: 'conversation.hero.brand.mark' }, EmptyBrandMark),
+    ctx.slots.register({ name: 'conversation.hero.brand.mark' }, BrandMark),
   );
 
   ctx.slots.inject('sidebar.brand.name', () =>

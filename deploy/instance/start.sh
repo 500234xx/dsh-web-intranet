@@ -51,21 +51,10 @@ PY
     iptables -A OUTPUT -o lo -j ACCEPT
     iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
     iptables -A OUTPUT -d 127.0.0.11 -j ACCEPT  # docker 内置 DNS（先放行才能解析名字）
+    iptables -N DSH_CORE_OUT 2>/dev/null || iptables -F DSH_CORE_OUT
+    iptables -A OUTPUT -j DSH_CORE_OUT
 
-    _allow_host_port() {  # 解析主机名/IP 并仅放行精确目标 TCP 端口；解析不了告警但不拦启动
-        local host="$1" port="$2" ip
-        [ -n "$host" ] && [ -n "$port" ] || return 0
-        ip="$(getent ahostsv4 "$host" 2>/dev/null | awk '{print $1}' | awk '!seen[$0]++' || true)"
-        if [ -n "$ip" ]; then
-            for _ip in $ip; do
-                iptables -A OUTPUT -d "$_ip" -p tcp --dport "$port" -j ACCEPT
-            done
-            echo "[dsh-web] 核心服务放行 $host:$port ($ip)"
-        else
-            echo "[dsh-web] 核心服务解析失败: $host:$port（跳过）" >&2
-        fi
-    }
-    python3 - <<'PY' | while IFS=$'\t' read -r _h _p; do
+    _CORE_TARGETS="$(python3 - <<'PY'
 import json, os, urllib.parse
 
 pairs = [
@@ -90,9 +79,11 @@ def add_url(raw_url, default_port=None):
     pairs.append((u.hostname, int(port)))
 
 add_url(os.environ.get("DSH_PLATFORM_URL"), 8000)
+add_url(os.environ.get("JUPYTERHUB_API_URL"), 8081)
 add_url(os.environ.get("DSH_MODEL_BASE_URL"), 4000)
 add_url(os.environ.get("DSH_EGRESS_PROXY_URL"), 3128)
 add_url(os.environ.get("DSH_NPM_REGISTRY"), 4873)
+add_url(os.environ.get("DSH_PYPI_INTERNAL_URL"), 8080)
 
 try:
     svc_urls = json.loads(os.environ.get("DSH_SERVICE_URLS") or "{}")
@@ -109,14 +100,81 @@ for h, p in pairs:
         seen.add(key)
         print(f"{key[0]}\t{key[1]}")
 PY
-        [ -n "$_h" ] && [ -n "$_p" ] && _allow_host_port "$_h" "$_p"
+)"
+
+    # 分栈启动时序防竞争：若核心栈（platform / model-gateway）尚在拉起中，最多等待 15 秒完成首次 DNS 解析
+    for _wait_i in $(seq 1 15); do
+        if getent ahostsv4 platform >/dev/null 2>&1 && getent ahostsv4 model-gateway >/dev/null 2>&1; then
+            break
+        fi
+        sleep 1
     done
 
-    # 全局 pip 源指向内网离线 pypi 服务（严禁穿透外网公网源）
-    cat > /etc/pip.conf <<'PIPCONF'
+    _resolve_core_ip_ports() {
+        printf '%s\n' "$_CORE_TARGETS" | while IFS=$'\t' read -r _h _p; do
+            [ -n "$_h" ] && [ -n "$_p" ] || continue
+            _ips="$(getent ahostsv4 "$_h" 2>/dev/null | awk '{print $1}' | awk '!seen[$0]++' || true)"
+            for _ip in $_ips; do
+                printf '%s\t%s\t%s\n' "$_ip" "$_p" "$_h"
+            done
+        done
+    }
+
+    _INITIAL_RESOLVED="$(_resolve_core_ip_ports)"
+    _ACTIVE_PAIRS=""
+    while IFS=$'\t' read -r _ip _p _h; do
+        [ -n "$_ip" ] && [ -n "$_p" ] || continue
+        iptables -C DSH_CORE_OUT -d "$_ip" -p tcp --dport "$_p" -j ACCEPT 2>/dev/null \
+            || iptables -A DSH_CORE_OUT -d "$_ip" -p tcp --dport "$_p" -j ACCEPT
+        echo "[dsh-web] 核心服务放行 ${_h}:${_p} (${_ip})"
+        _ACTIVE_PAIRS="${_ACTIVE_PAIRS}${_ip}:${_p}"$'\n'
+    done <<< "$_INITIAL_RESOLVED"
+
+    # 启动只读、无令牌环境的 root 守护子进程：每 10 秒复核核心服务 DNS，
+    # 当任意核心子栈容器重建换 IP 时先加新规、再删旧规，实现 0 丢包热刷新且维持实例间严格隔离。
+    env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+        CORE_TARGETS="$_CORE_TARGETS" \
+        INIT_PAIRS="$_ACTIVE_PAIRS" \
+        /bin/bash -c '
+        active_pairs="$INIT_PAIRS"
+        while sleep 10; do
+            next_pairs=""
+            while IFS=$'\''\t'\'' read -r h p; do
+                [ -n "$h" ] && [ -n "$p" ] || continue
+                ips="$(getent ahostsv4 "$h" 2>/dev/null | awk '\''{print $1}'\'' | awk '\''!seen[$0]++'\'' || true)"
+                for ip in $ips; do
+                    next_pairs="${next_pairs}${ip}:${p}"$'\''\n'\''
+                done
+            done <<< "$CORE_TARGETS"
+            next_sorted="$(printf "%s" "$next_pairs" | sed "/^$/d" | sort -u)"
+            prev_sorted="$(printf "%s" "$active_pairs" | sed "/^$/d" | sort -u)"
+            [ -n "$next_sorted" ] || continue
+            [ "$next_sorted" != "$prev_sorted" ] || continue
+            while IFS=: read -r nip nport; do
+                [ -n "$nip" ] && [ -n "$nport" ] || continue
+                iptables -C DSH_CORE_OUT -d "$nip" -p tcp --dport "$nport" -j ACCEPT 2>/dev/null \
+                    || iptables -A DSH_CORE_OUT -d "$nip" -p tcp --dport "$nport" -j ACCEPT 2>/dev/null || true
+            done <<< "$next_sorted"
+            while IFS=: read -r oip oport; do
+                [ -n "$oip" ] && [ -n "$oport" ] || continue
+                if ! printf "%s\n" "$next_sorted" | grep -qxF "${oip}:${oport}"; then
+                    iptables -D DSH_CORE_OUT -d "$oip" -p tcp --dport "$oport" -j ACCEPT 2>/dev/null || true
+                fi
+            done <<< "$prev_sorted"
+            active_pairs="$next_sorted"
+        done
+    ' >/dev/null 2>&1 &
+    unset _CORE_TARGETS _INITIAL_RESOLVED _ACTIVE_PAIRS
+    unset -f _resolve_core_ip_ports
+
+    # 全局 pip 源指向内网离线 pypi 服务（严禁穿透外网公网源，支持跨机 DSH_PYPI_INTERNAL_URL）
+    _PYPI_BASE="${DSH_PYPI_INTERNAL_URL:-http://pypi:8080}"
+    _PYPI_BASE="${_PYPI_BASE%/}"
+    _PYPI_HOST="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.urlparse(sys.argv[1]).hostname or "pypi")' "$_PYPI_BASE")"
+    cat > /etc/pip.conf <<PIPCONF
 [global]
-index-url = http://pypi:8080/simple/
-trusted-host = pypi
+index-url = ${_PYPI_BASE}/simple/
+trusted-host = ${_PYPI_HOST}
 no-cache-dir = true
 disable-pip-version-check = true
 break-system-packages = true
@@ -180,7 +238,6 @@ for r in rules:
         fi
     fi
     unset -f _apply_egress_rule
-    unset -f _allow_host_port
 
     # 未命中白名单的 internal 与 egress 出站流量一律立即拒绝（Default Deny）
     iptables -A OUTPUT -j REJECT --reject-with icmp-port-unreachable
@@ -202,20 +259,34 @@ export HOME=/home/dsh
 export DSH_HOME="${DSH_HOME:-/home/dsh/.dsh}"
 export DSH_TELEMETRY_DISABLED=1
 export DO_NOT_TRACK=1
-export UNIVER_TELEMETRY_ENDPOINT=""
 export DSH_EGRESS_PROXY_URL="${DSH_EGRESS_PROXY_URL:-http://egress-proxy:3128}"
 export HTTP_PROXY="${DSH_EGRESS_PROXY_URL}"
 export HTTPS_PROXY="${DSH_EGRESS_PROXY_URL}"
 export http_proxy="${DSH_EGRESS_PROXY_URL}"
 export https_proxy="${DSH_EGRESS_PROXY_URL}"
-export NO_PROXY="127.0.0.1,localhost,platform,hub,verdaccio,pypi,model-gateway,mock-isc,egress-proxy,supervision"
+_EXTRA_NO_PROXY="$(python3 - <<'PY'
+import os, urllib.parse
+hosts = []
+for k in ("DSH_PLATFORM_URL", "JUPYTERHUB_API_URL", "DSH_MODEL_BASE_URL", "DSH_NPM_REGISTRY", "DSH_PYPI_INTERNAL_URL"):
+    v = (os.environ.get(k) or "").strip()
+    if v:
+        h = urllib.parse.urlparse(v).hostname
+        if h and h not in hosts:
+            hosts.append(h)
+print(",".join(hosts))
+PY
+)"
+export NO_PROXY="127.0.0.1,localhost,platform,hub,verdaccio,pypi,model-gateway,mock-isc,egress-proxy${_EXTRA_NO_PROXY:+,$_EXTRA_NO_PROXY}"
 export no_proxy="${NO_PROXY}"
 export PATH="/home/dsh/.local/bin:$PATH"
 mkdir -p "$DSH_HOME" "$HOME/.config/pip" "$HOME/.local/bin" "$(python3 -m site --user-site)"
-cat > "$HOME/.config/pip/pip.conf" <<'PIPCONF'
+_USER_PYPI_BASE="${DSH_PYPI_INTERNAL_URL:-http://pypi:8080}"
+_USER_PYPI_BASE="${_USER_PYPI_BASE%/}"
+_USER_PYPI_HOST="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.urlparse(sys.argv[1]).hostname or "pypi")' "$_USER_PYPI_BASE")"
+cat > "$HOME/.config/pip/pip.conf" <<PIPCONF
 [global]
-index-url = http://pypi:8080/simple/
-trusted-host = pypi
+index-url = ${_USER_PYPI_BASE}/simple/
+trusted-host = ${_USER_PYPI_HOST}
 no-cache-dir = true
 disable-pip-version-check = true
 break-system-packages = true
@@ -225,8 +296,8 @@ user = true
 PIPCONF
 
 # 固定单一默认工作空间（/home/dsh/工作空间）：
-# 彻底取消 YYYY-MM 日期层、知识收件箱与示例项目预建目录（所有系统归档夹均按需懒创建，保留存量用户卷既有文件不误删）；
-# 若存量用户卷上仍是未手动改动的旧版默认 AGENTS.md，自动平滑升级为按数字员工目录落盘契约。
+# 彻底取消 YYYY-MM 日期层、知识收件箱与示例项目预建目录（系统按已启用数字员工幂等实建专属目录，保留存量用户卷既有文件不误删）；
+# 若存量用户卷上仍是未手动改动的旧版默认 AGENTS.md，自动平滑升级为按数字员工专属目录落盘契约。
 _WS_DIR="$HOME/工作空间"
 mkdir -p "$_WS_DIR"
 python3 - "$_WS_DIR/AGENTS.md" <<'PY'
@@ -236,7 +307,7 @@ target = pathlib.Path(sys.argv[1])
 new_content = """# 个人空间协作约定
 
 - **直接响应优先**：面对日常问答、单次公文/材料咨询、政策解答或寒暄消息，请**直接切入业务主题作答**，严禁无故扫描工作区目录或读取无关文件。
-- **按数字员工目录落盘（严禁创建 `YYYY-MM` 日期目录）**：当任务需要生成正式办公文档、表格、课件或报告文件（如 `.docx`、`.xlsx`、`.pptx`、`.md`、`.csv`）时，请按需创建目录并直接保存在 `/home/dsh/工作空间/<当前数字员工中文名称>/` 下（默认未选专员时保存在 `/home/dsh/工作空间/通用助手/`，或保存在用户明确指定的业务子目录下）；**严禁创建 `YYYY-MM` 月度日期文件夹**，未产出文件时不要预建空目录，严禁自行编写网页爬虫、自动化抓取脚本或登录脚本存入个人空间。公文与演示汇报如需参考标准版式说明，可按需查阅 `/opt/dsh-web/templates/` 下的内置规范文件。
+- **按数字员工目录落盘（严禁创建 `YYYY-MM` 日期目录）**：个人空间已为每位已启用的数字员工建好同名专属目录，当任务需要生成正式办公文档、表格、课件或报告文件（如 `.docx`、`.xlsx`、`.pptx`、`.md`、`.csv`）时，请直接保存在 `/home/dsh/工作空间/<当前数字员工中文名称>/` 下（默认未选专员时保存在 `/home/dsh/工作空间/通用助手/`，或保存在用户明确指定的业务子目录下）；**严禁创建 `YYYY-MM` 月度日期文件夹**，严禁自行编写网页爬虫、自动化抓取脚本或登录脚本存入个人空间。公文与演示汇报如需参考标准版式说明，可按需查阅 `/opt/dsh-web/templates/` 下的内置规范文件。
 - **内网离线软件源直连**：运行环境 `pip` 与 `npm` 已默认绑定平台内网离线软件源，如需安装已收录扩展库可直接执行 `pip install <包名>`（自动装入个人空间持久目录），禁止携带公网源地址。
 - **网页受阻止损与登录页人工接管**：调用网页自动操作遇到业务登录页时，系统会自动暂停并提示用户在右侧「网页操作」面板中亲手输入或扫码登录，严禁向用户索取账号密码；遇到人机验证或连接超时最多核实 1 次即停止重试并如实说明原因，如需改用其他权威网站获取公开信息，须在回复开头明确提示用户已切换信源并标注实际来源网址。
 - **路径与底层工具名隔离**：目录与文件均使用清晰中文语义命名；向用户说明文件保存或查阅位置时，**统一表述为「资料库 → <当前数字员工名称>」（或对应文件夹名称）**，严禁在面向用户的回复中暴露 `/home/dsh/...` 或 `/opt/dsh-web/...` 等底层容器路径，也严禁输出 `Browser MCP`、`Playwright`、`Bash` 等底层英文工具名。
@@ -276,7 +347,12 @@ if not should_write:
             )
             and len(existing) < 2200
         )
-        if is_legacy_v1 or is_legacy_v2 or is_legacy_v3 or is_legacy_v4 or is_legacy_v5:
+        is_legacy_v6 = (
+            existing.lstrip().startswith("# 个人空间协作约定")
+            and "未产出文件时不要预建空目录" in existing
+            and len(existing) < 2400
+        )
+        if is_legacy_v1 or is_legacy_v2 or is_legacy_v3 or is_legacy_v4 or is_legacy_v5 or is_legacy_v6:
             should_write = True
     except Exception:
         pass
@@ -471,17 +547,22 @@ if [ -n "$_CUR_BUNDLE_SHA" ] && [ "$_CUR_BUNDLE_SHA" != "$_OLD_BUNDLE_SHA" ]; th
            "$DSH_HOME/profiles/web/pnpm-lock.yaml" "$DSH_HOME/profiles/web/node_modules" \
            "$DSH_HOME/.market-fulfilled" 2>/dev/null || true
     python3 -c '
-import json, pathlib, sys
+import json, os, pathlib, sys
 p = pathlib.Path(sys.argv[1])
+keep_sys = {"@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app"} | set((os.environ.get("DSH_PLUGINS") or "dsh-web-nav dsh-web-library dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model").split())
 if p.is_file():
     data = json.loads(p.read_text("utf-8"))
     deps = data.get("dependencies")
+    kept = {}
     if isinstance(deps, dict):
         kept = {k: v for k, v in deps.items() if isinstance(v, str) and v.startswith("file:")}
         if kept:
             data["dependencies"] = kept
         else:
             data.pop("dependencies", None)
+    prof = (data.get("dsh") or {}).get("profile")
+    if isinstance(prof, dict) and isinstance(prof.get("bundles"), list):
+        prof["bundles"] = [b for b in prof["bundles"] if b in keep_sys or b in kept]
     p.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", "utf-8")
 ' "$DSH_HOME/profiles/web/package.json" 2>/dev/null || true
     export DSH_BUNDLE_CACHE_RESET=1
@@ -594,7 +675,7 @@ cat > "${HOME}/.jupyter/jupyter_standalone_proxy_config.py" <<EOF
 c.StandaloneProxyServer.request_headers_override = {"Cookie": "${SET_COOKIE}"}
 EOF
 
-exec jupyter standaloneproxy \
+python3 /opt/dsh-web/run-standaloneproxy.py \
     --address=127.0.0.1 --port=8889 --server-port=3080 \
     --activity-interval=0 \
     -- sleep infinity &

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { instanceApiUrl } from '@dsh-web/ui';
 import { DEFAULT_PRESETS, resolveEmployeeChar } from './defaults.js';
 
 function normalizePresets(list) {
@@ -54,7 +55,7 @@ export const runtimeBus = {
     this.emit();
     try {
       const r = await fetch(
-        forceHotSync ? 'api/dsh-web-market/hot-sync' : 'api/dsh-web-market/runtime-state',
+        instanceApiUrl(forceHotSync ? 'api/dsh-web-market/hot-sync' : 'api/dsh-web-market/runtime-state'),
         forceHotSync
           ? {
               method: 'POST',
@@ -108,4 +109,19 @@ export function useRuntimeRoster() {
     mcps: runtimeBus.mcps,
     loading: runtimeBus.loading && !runtimeBus.loaded,
   };
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  let lastFocusSyncAt = 0;
+  const onFocusOrVisible = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const now = Date.now();
+    if (now - lastFocusSyncAt < 2500 || runtimeBus.loading) return;
+    lastFocusSyncAt = now;
+    void runtimeBus.refresh(true);
+  };
+  window.addEventListener('focus', onFocusOrVisible);
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+  }
 }

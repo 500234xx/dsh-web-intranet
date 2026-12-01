@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>信通千问 · 正在准备工作台</title>
+<title>渝电光明 · 正在准备工作台</title>
+<link rel="icon" type="image/png" href="/services/platform/ops-assets/brand-logo.png">
 <link rel="stylesheet" href="/services/platform/ops-assets/qingheng.css">
 <style>
   * { box-sizing: border-box; }
@@ -20,9 +21,11 @@
     text-align: center; box-shadow: var(--q-shadow-card);
   }
   .brand {
-    font-size: 20px; line-height: 28px; font-weight: 600;
-    letter-spacing: -0.015em; color: var(--q-text-1); margin-bottom: 20px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 9px;
+    font-size: 20px; line-height: 28px; font-weight: 650;
+    letter-spacing: 0.01em; color: var(--q-text-1); margin-bottom: 20px;
   }
+  .brand img { width: 28px; height: 28px; object-fit: contain; display: block; }
   h1 { font-size: 16px; line-height: 24px; font-weight: 600; margin: 0 0 6px; color: var(--q-text-1); }
   .hint { color: var(--q-text-2); font-size: 13px; margin: 0 0 22px; }
   .track {
@@ -57,7 +60,7 @@
 </head>
 <body class="q-root" data-theme="light">
 <div class="card">
-  <div class="brand" id="pf-name">信通千问</div>
+  <div class="brand"><img src="/services/platform/ops-assets/brand-logo.png" width="28" height="28" alt=""><span id="pf-name">渝电光明</span></div>
   <p class="pf-notice" id="pf-notice" hidden></p>
   <h1>正在为您准备工作台…</h1>
   <p class="hint">首次加载工作空间稍慢，就绪后将自动进入</p>

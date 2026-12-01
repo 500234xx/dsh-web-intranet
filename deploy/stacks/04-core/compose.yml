@@ -16,7 +16,14 @@ services:
       DSH_ACTIVITY_INTERVAL: ${DSH_ACTIVITY_INTERVAL:-300}
       DSH_BROWSER_IDLE_MS: ${DSH_BROWSER_IDLE_MS:-}
       DSH_DOCKER_HOST: ${DSH_DOCKER_HOST:-}
-      DSH_PRODUCT_NAME: ${DSH_PRODUCT_NAME:-信通千问}
+      DSH_WORKER_CONNECT_IP: ${DSH_WORKER_CONNECT_IP:-}
+      DSH_INSTANCE_PLATFORM_URL: ${DSH_INSTANCE_PLATFORM_URL:-}
+      DSH_INSTANCE_HUB_API_URL: ${DSH_INSTANCE_HUB_API_URL:-}
+      DSH_INSTANCE_EGRESS_PROXY_URL: ${DSH_INSTANCE_EGRESS_PROXY_URL:-}
+      DSH_INSTANCE_LLM_GATEWAY_URL: ${DSH_INSTANCE_LLM_GATEWAY_URL:-}
+      DSH_INSTANCE_PYPI_URL: ${DSH_INSTANCE_PYPI_URL:-}
+      DSH_INSTANCE_NPM_REGISTRY: ${DSH_INSTANCE_NPM_REGISTRY:-}
+      DSH_PRODUCT_NAME: ${DSH_PRODUCT_NAME:-渝电光明}
       DSH_WELCOME_NOTICE_VERSION: ${DSH_WELCOME_NOTICE_VERSION:-2026-09-28.1}
       DSH_DEFAULT_MODEL: ${DSH_DEFAULT_MODEL:-}
       DSH_SPAWN_HTTP_TIMEOUT: ${DSH_SPAWN_HTTP_TIMEOUT:-180}
@@ -43,6 +50,7 @@ services:
       JUPYTERHUB_API_URL: http://hub:8081/hub/api
     ports:
       - "${DSH_PUBLIC_PORT:-8000}:8000"
+      - "${DSH_HUB_API_BIND:-127.0.0.1}:${DSH_HUB_API_PORT:-18081}:8081"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - hub-data:/srv/jupyterhub
@@ -66,7 +74,8 @@ services:
       TZ: Asia/Shanghai
       JUPYTERHUB_API_URL: http://hub:8081/hub/api
       DSH_PUBLIC_ORIGIN: ${DSH_PUBLIC_ORIGIN}
-      DSH_PRODUCT_NAME: ${DSH_PRODUCT_NAME:-信通千问}
+      DSH_MIRROR_PUBLIC_ORIGIN: ${DSH_MIRROR_PUBLIC_ORIGIN:-}
+      DSH_PRODUCT_NAME: ${DSH_PRODUCT_NAME:-渝电光明}
       DSH_LOGIN_NOTICE: ${DSH_LOGIN_NOTICE:-}
       DSH_PLATFORM_API_TOKEN: ${DSH_PLATFORM_API_TOKEN}
       DSH_PLATFORM_SECRET: ${DSH_PLATFORM_SECRET}
@@ -99,10 +108,14 @@ services:
       DSH_EGRESS_PROXY_URL: http://egress-proxy:3128
       DSH_PLUGINS_MANIFEST: /app/plugins-manifest.json
       MARKET_BOT_PASSWORD: ${MARKET_BOT_PASSWORD:-}
+    ports:
+      - "${DSH_PLATFORM_BIND:-127.0.0.1}:${DSH_PLATFORM_PORT:-18000}:8000"
     volumes:
       - ../../plugins-manifest.json:/app/plugins-manifest.json:ro
+      - ../../migration-tool.py:/app/migration-tool.py:ro
     networks:
       - internal
+      - front
     healthcheck:
       test: ["CMD-SHELL", "python3 -c \"import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/healthz',timeout=5)\""]
       interval: 2s
@@ -122,6 +135,8 @@ services:
       DSH_PUBLIC_ORIGIN: ${DSH_PUBLIC_ORIGIN}
       DSH_ISC_BASE: ${DSH_ISC_BASE:-}
       DSH_ISC_PUBLIC_BASE: ${DSH_ISC_PUBLIC_BASE:-}
+    ports:
+      - "${DSH_EGRESS_BIND:-127.0.0.1}:${DSH_EGRESS_PORT:-13128}:3128"
     networks:
       - internal
       - egress

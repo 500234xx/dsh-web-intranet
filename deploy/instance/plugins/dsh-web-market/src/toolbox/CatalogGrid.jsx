@@ -1,6 +1,6 @@
 import React from 'react';
 import { Avatar, EmptyState, Skeleton, Switch, useDelayedLoading } from '@dsh-web/ui';
-import { resolveEmployeeChar } from '../defaults.js';
+import { resolveCapabilityChar, resolveEmployeeChar } from '../defaults.js';
 
 export function CatalogGrid({ items = [], loading = false, togglingSet = null, onSelectItem, onToggleItem }) {
   const showSkel = useDelayedLoading(loading, 300);
@@ -38,7 +38,7 @@ export function CatalogGrid({ items = [], loading = false, togglingSet = null, o
         const char =
           it.category === 'preset'
             ? resolveEmployeeChar({ ...p, presetId: p.presetId || it.item, title: it.title })
-            : String(it.title || '能').slice(0, 1);
+            : resolveCapabilityChar(it.title, '能');
 
         return (
           <div

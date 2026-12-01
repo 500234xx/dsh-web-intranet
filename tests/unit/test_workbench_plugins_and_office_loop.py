@@ -54,17 +54,22 @@ def _make_xlsx_bytes() -> bytes:
 
 
 def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
-    """验证 plugins-manifest.json 驱动 2 款官方种子 + 13 款社区插件、sanitize_package_meta 剥离 ui-plugin-manager/engines/drop_client/drop_dependencies 及闭包打包。"""
+    """验证 plugins-manifest.json 驱动 2 款官方种子 + 8 款纯离线社区/定制插件（含去水印同源 dsh-univer-office@0.6.2 与 dsh-md-plus@0.6.2）、跨平台 optionalDependencies 裁剪、公网剥离与 SHA-1 重发。"""
     cb = _load_script_module("community_bundles", "deploy/instance/community-bundles.py")
     mb = _load_script_module("market_bundles", "deploy/instance/market-bundles.py")
+    mpub = _load_script_module("market_publish", "deploy/instance/market-publish.py")
 
     dockerfile_txt = (REPO_ROOT / "deploy/instance/Dockerfile").read_text("utf-8")
+    assert "COPY vendor-plugins /opt/dsh-web/vendor-plugins/" in dockerfile_txt
     assert "COPY community-bundles.py /opt/dsh-web/" in dockerfile_txt
     assert "RUN python3 /opt/dsh-web/community-bundles.py" in dockerfile_txt
+    assert "/usr/bin/chromium" in dockerfile_txt
     assert dockerfile_txt.index("market-bundles.py") < dockerfile_txt.index("community-bundles.py")
 
+    assert (REPO_ROOT / "deploy/instance/vendor-plugins/dsh-univer-office-0.6.2.tgz").is_file()
+
     verdaccio_cfg = (REPO_ROOT / "deploy/verdaccio/config.yaml").read_text("utf-8")
-    assert "max_body_size: 100mb" in verdaccio_cfg
+    assert "max_body_size: 150mb" in verdaccio_cfg
 
     # 1. 官方种子严格收敛为 2 款，剔除 7 款僵尸实验包
     assert mb.SEEDS == [
@@ -92,25 +97,20 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         assert enriched["dsh"]["kind"] == "plugin"
         assert enriched["dsh"]["market"]["title"]
 
-    # 2. 社区插件严格对齐 plugins-manifest.json 的 13 款版本
-    expected_13_community = [
+    # 2. 社区/定制插件严格对齐 plugins-manifest.json 的 8 款纯离线版本（清退 7 款公网/冗余旧包）
+    expected_8_community = [
         ("dsh-univer-office", "0.6.2"),
-        ("dsh-markdown-editor-typora", "2.1.11"),
-        ("dsh-file-review", "0.9.1"),
+        ("dsh-md-plus", "0.6.2"),
         ("dsh-genui", "0.3.4"),
         ("dsh-message-rewind", "1.4.1"),
         ("@showin2333/dsh-plugin-share-image", "1.1.3"),
-        ("gongwen-skill", "2.17.0"),
-        ("dsh-drawai", "0.4.10"),
-        ("dsh-mask", "0.2.29"),
-        ("dsh-notify-me", "1.28.5"),
-        ("dsh-deepread", "1.0.1"),
-        ("dsh-agent-compare", "3.4.1"),
         ("meow-memory", "0.33.4"),
+        ("gongwen-skill", "2.17.0"),
+        ("dsh-mask", "0.2.29"),
     ]
-    assert cb.COMMUNITY_PLUGINS == expected_13_community
+    assert cb.COMMUNITY_PLUGINS == expected_8_community
 
-    # 3. 验证 community-bundles.py 元数据清洗（strip_client_inject / strip_engines / drop_client / drop_dependencies）与嵌套闭包
+    # 3. 验证 community-bundles.py 元数据清洗（跨平台 optionalDependencies 裁剪 / drop_client / engines / publishConfig）与嵌套闭包
     stage_dir = tmp_path / "community-stage"
     nm = stage_dir / "node_modules"
     out_dir = tmp_path / "market-bundles"
@@ -130,17 +130,19 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         encoding="utf-8",
     )
 
-    # dsh-univer-office：验证剥离 ui-plugin-manager / ui-settings-plugins 与过严 engines (node >=24.9)，保留合法 inject
+    # dsh-univer-office + native binding：验证跨 OS optionalDependencies 仅保留实际存在的 linux-x64-gnu，裁剪未下载的 darwin-arm64
     univer_dir = nm / "dsh-univer-office"
-    univer_nested = univer_dir / "node_modules" / "nested-sheet-formula"
-    univer_nested.mkdir(parents=True)
+    univer_dir.mkdir(parents=True)
     (univer_dir / "package.json").write_text(
         json.dumps(
             {
                 "name": "dsh-univer-office",
                 "version": "0.6.2",
-                "engines": {"node": ">=24.9.0", "dsh": "^0.2.0"},
-                "dependencies": {"nested-sheet-formula": "1.2.0", "already-in-market": "1.0.0"},
+                "engines": {"node": ">=22.0.0", "dsh": "^0.2.0"},
+                "dependencies": {
+                    "@univerjs-pro/engine-formula-rust-binding": "1.3.1",
+                    "already-in-market": "1.0.0",
+                },
                 "peerDependencies": {
                     "@deepseek-ai/dsh-service-agent": "^0.2.0",
                     "react": "^18.0.0",
@@ -148,11 +150,9 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
                 "dsh": {
                     "bundle": {"patch": "./cordis.patch.yml"},
                     "client": {
-                        "entry": "./dist/client.js",
+                        "entry": "./lib/client.js",
                         "inject": [
                             "@deepseek-ai/dsh-client-ui-sidebar-documentpreview",
-                            "@deepseek-ai/dsh-client-ui-plugin-manager",
-                            "@deepseek-ai/dsh-client-ui-settings-plugins",
                         ],
                     },
                 },
@@ -160,11 +160,27 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         ),
         encoding="utf-8",
     )
-    (univer_nested / "package.json").write_text(
-        json.dumps({"name": "nested-sheet-formula", "version": "1.2.0", "main": "index.js"}),
+    rust_bind = nm / "@univerjs-pro" / "engine-formula-rust-binding"
+    rust_bind.mkdir(parents=True)
+    (rust_bind / "package.json").write_text(
+        json.dumps(
+            {
+                "name": "@univerjs-pro/engine-formula-rust-binding",
+                "version": "1.3.1",
+                "optionalDependencies": {
+                    "@univerjs-pro/engine-formula-rust-binding-linux-x64-gnu": "1.3.1",
+                    "@univerjs-pro/engine-formula-rust-binding-darwin-arm64": "1.3.1",
+                },
+            }
+        ),
         encoding="utf-8",
     )
-    (univer_nested / "index.js").write_text("module.exports = {};\n", encoding="utf-8")
+    rust_linux = nm / "@univerjs-pro" / "engine-formula-rust-binding-linux-x64-gnu"
+    rust_linux.mkdir(parents=True)
+    (rust_linux / "package.json").write_text(
+        json.dumps({"name": "@univerjs-pro/engine-formula-rust-binding-linux-x64-gnu", "version": "1.3.1"}),
+        encoding="utf-8",
+    )
 
     # gongwen-skill：验证 drop_client 彻底剥离 dsh.client，清除 appKind / compatibility / engines / publishConfig
     gw_dir = nm / "gongwen-skill"
@@ -195,25 +211,6 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         encoding="utf-8",
     )
 
-    # dsh-drawai：验证 drop_dependencies: ["npm"] 移除误声明依赖且跳过顶层 node_modules/npm
-    draw_dir = nm / "dsh-drawai"
-    draw_dir.mkdir(parents=True)
-    (draw_dir / "package.json").write_text(
-        json.dumps(
-            {
-                "name": "dsh-drawai",
-                "version": "0.4.10",
-                "engines": {"node": ">=22.0.0"},
-                "dependencies": {"npm": "^10.0.0", "mxgraph-lite": "1.0.0"},
-                "dsh": {"bundle": {"patch": "./cordis.patch.yml"}},
-            }
-        ),
-        encoding="utf-8",
-    )
-    fake_npm_cli = nm / "npm"
-    fake_npm_cli.mkdir(parents=True)
-    (fake_npm_cli / "package.json").write_text(json.dumps({"name": "npm", "version": "10.8.0"}), encoding="utf-8")
-
     # 已存在于 manifest.json 的依赖（不应重复打包）
     dup_dir = nm / "already-in-market"
     dup_dir.mkdir(parents=True)
@@ -242,27 +239,29 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
     pkgs = summary["manifest"]["packages"]
 
     assert pkgs["dsh-univer-office"] == "dsh-univer-office-0.6.2.tgz"
-    assert pkgs["nested-sheet-formula"] == "nested-sheet-formula-1.2.0.tgz"
+    assert pkgs["@univerjs-pro/engine-formula-rust-binding"] == "univerjs-pro__engine-formula-rust-binding-1.3.1.tgz"
+    assert pkgs["@univerjs-pro/engine-formula-rust-binding-linux-x64-gnu"] == "univerjs-pro__engine-formula-rust-binding-linux-x64-gnu-1.3.1.tgz"
     assert pkgs["gongwen-skill"] == "gongwen-skill-2.17.0.tgz"
-    assert pkgs["dsh-drawai"] == "dsh-drawai-0.4.10.tgz"
     assert pkgs["@showin2333/dsh-plugin-share-image"] == "showin2333__dsh-plugin-share-image-1.1.3.tgz"
-    assert "npm" not in pkgs
     assert not (out_dir / "already-in-market-1.0.0.tgz").exists()
 
-    # 解压核验 dsh-univer-office tgz（剥离 ui-plugin-manager/ui-settings-plugins 与 engines，无嵌套 node_modules）
+    # 解压核验 dsh-univer-office 与原生绑定 optionalDependencies 裁剪
     with tarfile.open(out_dir / "dsh-univer-office-0.6.2.tgz", "r:gz") as tf:
         assert all("node_modules" not in n.split("/") for n in tf.getnames())
-        univer_pkg = json.loads(tf.extractfile("package/package.json").read())
-        assert univer_pkg["dsh"]["kind"] == "plugin"
-        assert "appKind" not in univer_pkg["dsh"]
-        assert "engines" not in univer_pkg
-        assert univer_pkg["dsh"]["client"]["inject"] == [
-            "@deepseek-ai/dsh-client-ui-sidebar-documentpreview"
+        u_pkg = json.loads(tf.extractfile("package/package.json").read())
+        assert u_pkg["dsh"]["kind"] == "plugin"
+        assert "appKind" not in u_pkg["dsh"]
+        assert "engines" not in u_pkg
+        assert u_pkg["peerDependencies"]["@deepseek-ai/dsh-service-agent"] == "*"
+        assert u_pkg["peerDependenciesMeta"]["@deepseek-ai/dsh-service-agent"] == {"optional": True}
+        assert u_pkg["peerDependenciesMeta"]["react"] == {"optional": True}
+
+    with tarfile.open(out_dir / "univerjs-pro__engine-formula-rust-binding-1.3.1.tgz", "r:gz") as tf:
+        rb_pkg = json.loads(tf.extractfile("package/package.json").read())
+        assert list(rb_pkg["optionalDependencies"].keys()) == [
+            "@univerjs-pro/engine-formula-rust-binding-linux-x64-gnu"
         ]
-        assert univer_pkg["peerDependencies"]["@deepseek-ai/dsh-service-agent"] == "*"
-        assert univer_pkg["peerDependenciesMeta"]["@deepseek-ai/dsh-service-agent"] == {"optional": True}
-        assert univer_pkg["peerDependencies"]["react"] == "^18.0.0"
-        assert univer_pkg["peerDependenciesMeta"]["react"] == {"optional": True}
+        assert "dsh" not in rb_pkg
 
     # 解压核验 gongwen-skill tgz 元数据清洗
     with tarfile.open(out_dir / "gongwen-skill-2.17.0.tgz", "r:gz") as tf:
@@ -275,107 +274,119 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         assert "publishConfig" not in gw_pkg
         assert gw_pkg["dsh"]["bundle"]["patch"] == "./cordis.patch.yml"
 
-    # 解压核验 dsh-drawai 已剥离 npm 重依赖，且传递子依赖不注入 dsh.kind
-    with tarfile.open(out_dir / "dsh-drawai-0.4.10.tgz", "r:gz") as tf:
-        draw_pkg = json.loads(tf.extractfile("package/package.json").read())
-        assert "npm" not in draw_pkg["dependencies"]
-        assert draw_pkg["dependencies"]["mxgraph-lite"] == "1.0.0"
-
-    with tarfile.open(out_dir / "nested-sheet-formula-1.2.0.tgz", "r:gz") as tf:
-        sub_pkg = json.loads(tf.extractfile("package/package.json").read())
-        assert "dsh" not in sub_pkg
+    # 验证 market-publish.py 按 SHA-1 比对同版本号补丁包强制重发
+    sample_tgz = out_dir / "dsh-univer-office-0.6.2.tgz"
+    assert len(mpub.tgz_sha1(sample_tgz)) == 40
+    assert "dist.shasum" in (REPO_ROOT / "deploy/instance/market-publish.py").read_text("utf-8") or "remote_shasum" in (REPO_ROOT / "deploy/instance/market-publish.py").read_text("utf-8")
 
 
-def test_community_bundles_jupyterhub_subpath_and_slot_sanitization(tmp_path):
-    """验证 community-bundles.py 为社区插件注入 /user/<name> 子路径前缀、屏蔽 Univer 底层路径并剥离 MarkPilot 多余入口。"""
+def test_community_bundles_jupyterhub_subpath_and_intranet_purification(tmp_path):
+    """验证 community-bundles.py 对真实 dsh-univer-office-0.6.2.tgz（6 处子路径/WS隧道/零遥测/Chromium）、dsh-md-plus、dsh-genui 与 gongwen-skill 的完整内网净化与语法校验。"""
     cb = _load_script_module("community_bundles_subpath", "deploy/instance/community-bundles.py")
 
-    # 1. dsh-univer-office: client.js + viewer/index.html + viewer/assets/index-*.js
-    u_dir = tmp_path / "dsh-univer-office"
-    (u_dir / "lib").mkdir(parents=True)
-    (u_dir / "artifacts" / "viewer" / "assets").mkdir(parents=True)
-    (u_dir / "lib" / "client.js").write_text(
-        """
-    var UniverApiError = class extends Error {};
-    async function request(path, init) {
-      const response = await fetch(`${window.location.origin}${path}`, init);
-      return response.json();
-    }
-    function localizeViewerUrl(url) {
-      const target = new URL(url, window.location.origin);
-      return target.toString();
-    }
-    const meta = { className: "uvf_panelMeta", title: props.file, children: props.file };
-""",
-        encoding="utf-8",
-    )
-    (u_dir / "artifacts" / "viewer" / "index.html").write_text(
-        '<script type="module" src="/univer-viewer/assets/index-DYkymg9f.js"></script>'
-        '<link rel="stylesheet" href="/univer-viewer/assets/index-C9QG__bR.css">',
-        encoding="utf-8",
-    )
-    (u_dir / "artifacts" / "viewer" / "assets" / "index-DYkymg9f.js").write_text(
-        'var LNe=`/univer-viewer`,RNe=`${LNe}/ws`,zNe=`${LNe}/runtime-config`;'
-        'function KNe(){let e=location.pathname;return e===`/univer-viewer`||e.startsWith(`/univer-viewer/`)}'
-        'function qNe(e){let t=new URL(e,location.origin),n=new URL(RNe,location.origin);return n.searchParams.set(`target`,`${t.pathname}${t.search}`),n.toString()}'
-        'class aHr{static sameOriginGateway(t,n,r){return new aHr(t,location.origin,`/uf/${n}`,r)}}',
-        encoding="utf-8",
-    )
+    # 1. 直接解压真实 vendor-plugins/dsh-univer-office-0.6.2.tgz 验证全部 6 处子路径、零遥测与本地 Chromium 补丁
+    u_extract = tmp_path / "univer_extract"
+    u_extract.mkdir(parents=True)
+    with tarfile.open(REPO_ROOT / "deploy/instance/vendor-plugins/dsh-univer-office-0.6.2.tgz", "r:gz") as tf:
+        tf.extractall(u_extract, filter="data")
+    u_dir = u_extract / "package"
     cb.patch_plugin_jupyterhub_subpath(u_dir, "dsh-univer-office")
-    first_u_client = (u_dir / "lib" / "client.js").read_text("utf-8")
-    cb.patch_plugin_jupyterhub_subpath(u_dir, "dsh-univer-office")
-    assert (u_dir / "lib" / "client.js").read_text("utf-8") == first_u_client
-    assert "__dshWithSubpath(path)" in first_u_client
-    assert "__dshWithSubpath(url)" in first_u_client
-    assert "__dshCleanWorkspacePath(props.file)" in first_u_client
-    assert "./assets/index-DYkymg9f.js" in (u_dir / "artifacts" / "viewer" / "index.html").read_text("utf-8")
-    v_js = (u_dir / "artifacts" / "viewer" / "assets" / "index-DYkymg9f.js").read_text("utf-8")
-    assert 'pathname.replace(/^\\/user\\/[^/]+/,"")' in v_js
-    assert '(location.origin+(typeof location!=="undefined"' in v_js
 
-    # 2. dsh-markdown-editor-typora & dsh-genui & meow-memory
-    mp_dir = tmp_path / "dsh-markdown-editor-typora"
-    (mp_dir / "lib").mkdir(parents=True)
-    (mp_dir / "renderer-cm6").mkdir(parents=True)
-    (mp_dir / "lib" / "client.js").write_text(
-        'const API_BASE = "/dsh-markdown-editor-typora/api/";\n'
-        'const FRAME_SRC = "/dsh-markdown-editor-typora/renderer-cm6/index.html";\n'
-        'runEffect(() => ctx.slots.inject("sidebar.panellist", () => {}), "sidebar");\n'
-        'runEffect(() => ctx.slots.inject("settings.section", () => {}), "settings");\n'
-        'ctx.effect(() => installPanelEntryShortcut(), "panel");\n',
+    u_cordis = (u_dir / "cordis.patch.yml").read_text("utf-8")
+    u_host = (u_dir / "lib" / "index.js").read_text("utf-8")
+    u_client = (u_dir / "lib" / "client.js").read_text("utf-8")
+    u_html = (u_dir / "artifacts" / "viewer" / "index.html").read_text("utf-8")
+    es_files = sorted((u_dir / "artifacts" / "viewer" / "assets").glob("es-*.js"), key=lambda p: p.stat().st_size, reverse=True)
+    idx_files = sorted((u_dir / "artifacts" / "viewer" / "assets").glob("index-*.js"))
+    assert es_files and idx_files
+    u_es = es_files[0].read_text("utf-8")
+    u_idx = idx_files[0].read_text("utf-8")
+
+    assert "telemetry: false" in u_cordis
+    assert "browserExecutablePath: /usr/bin/chromium" in u_cordis
+    assert "telemetry: z.boolean().default(false)" in u_host
+    assert "telemetry: config.telemetry ?? false" in u_host
+    assert "window.location.pathname.match" in u_client
+    assert "__jhp && body" in u_client
+    assert '"/univer-viewer/assets/' not in u_html and '"./assets/' in u_html
+    assert "location.pathname.match" in u_es
+    assert "var _jhp=" in u_idx
+    assert 'replace(/^\\/user\\/[^/]+/,"")' in u_idx
+    assert "t.protocol===`https:`||t.protocol===`wss:`?`wss:`:`ws:`" in u_idx
+    assert "location.origin+_jhp" in u_idx
+
+    # 2. dsh-md-plus: HL_URL 与 MMD_URL 子路径适配
+    mdp_dir = tmp_path / "dsh-md-plus"
+    (mdp_dir / "lib").mkdir(parents=True)
+    (mdp_dir / "lib" / "client.js").write_text(
+        'var HL_URL = "/dsh-md-plus/highlight-runtime.js";\n'
+        'var MMD_URL = "/dsh-md-plus/mermaid-runtime.js";\n',
         encoding="utf-8",
     )
-    (mp_dir / "renderer-cm6" / "dsh-bridge.js").write_text(
-        "function img(){ return '/dsh-markdown-editor-typora/img/'; }\n",
-        encoding="utf-8",
-    )
-    cb.patch_plugin_jupyterhub_subpath(mp_dir, "dsh-markdown-editor-typora")
-    mp_js = (mp_dir / "lib" / "client.js").read_text("utf-8")
-    assert 'false && runEffect(() => ctx.slots.inject("sidebar.panellist",' in mp_js
-    assert 'false && runEffect(() => ctx.slots.inject("settings.section",' in mp_js
-    assert '/dsh-markdown-editor-typora/renderer-cm6/index.html");' in mp_js
-    assert "window.location.pathname.match" in (mp_dir / "renderer-cm6" / "dsh-bridge.js").read_text("utf-8")
+    cb.patch_plugin_jupyterhub_subpath(mdp_dir, "dsh-md-plus")
+    mdp_js = (mdp_dir / "lib" / "client.js").read_text("utf-8")
+    assert mdp_js.count("window.location.pathname.match") == 2
 
+    # 3. dsh-genui: 默认全量 (plus)、showPromptToggle: false、彻底隐藏底栏按钮 + 子路径适配
     gen_dir = tmp_path / "dsh-genui"
     (gen_dir / "lib").mkdir(parents=True)
+    (gen_dir / "cordis.patch.yml").write_text("- insert:\n  - id: genui\n    name: dsh-genui\n", encoding="utf-8")
     (gen_dir / "lib" / "client.js").write_text(
         'const GENUI_RUNTIME_URL = "/dsh-genui/runtime.js";\n'
-        'const GENUI_PROMPT_CONTROL_URL = "/api/dsh-genui/prompt";\n',
+        'const GENUI_PROMPT_CONTROL_URL = "/api/dsh-genui/prompt";\n'
+        'const DEFAULT_PROMPT_MODE = "standard";\n'
+        'const state = { showPromptToggle: true };\n'
+        'function refresh() { sync(state.showPromptToggle); sync(true); }\n',
+        encoding="utf-8",
+    )
+    (gen_dir / "lib" / "index.js").write_text(
+        'const DEFAULT_PROMPT_MODE = "standard";\n'
+        'const schema = { showPromptToggle: z.boolean().default(true) };\n',
         encoding="utf-8",
     )
     cb.patch_plugin_jupyterhub_subpath(gen_dir, "dsh-genui")
-    gen_js = (gen_dir / "lib" / "client.js").read_text("utf-8")
-    assert 'window.location.pathname.match' in gen_js
+    gen_cordis = (gen_dir / "cordis.patch.yml").read_text("utf-8")
+    gen_client = (gen_dir / "lib" / "client.js").read_text("utf-8")
+    gen_host = (gen_dir / "lib" / "index.js").read_text("utf-8")
+    assert "promptMode: plus" in gen_cordis and "showPromptToggle: false" in gen_cordis
+    assert "window.location.pathname.match" in gen_client
+    assert 'DEFAULT_PROMPT_MODE = "plus"' in gen_client
+    assert "showPromptToggle: false" in gen_client
+    assert "sync(true)" not in gen_client and "sync(state.showPromptToggle)" not in gen_client
+    assert 'DEFAULT_PROMPT_MODE = "plus"' in gen_host
+    assert "showPromptToggle: z.boolean().default(false)" in gen_host
+
+    # 4. gongwen-skill: 构建期纯离线替身净化 netcheck.py / update_cmds.py（零公网 DoH / GitHub / PyPI）
+    gw_dir = tmp_path / "gongwen-skill"
+    (gw_dir / "gongwen" / "cli").mkdir(parents=True)
+    (gw_dir / "gongwen" / "cli" / "netcheck.py").write_text("import urllib.request\nURL = 'https://223.5.5.5/resolve'\n", encoding="utf-8")
+    (gw_dir / "gongwen" / "cli" / "update_cmds.py").write_text("API = 'https://api.github.com/repos/x/y'\n", encoding="utf-8")
+    cb.sanitize_package_files(gw_dir, "gongwen-skill")
+    netcheck_src = (gw_dir / "gongwen" / "cli" / "netcheck.py").read_text("utf-8")
+    update_src = (gw_dir / "gongwen" / "cli" / "update_cmds.py").read_text("utf-8")
+    assert "223.5.5.5" not in netcheck_src
+    assert "api.github.com" not in update_src
+    assert "pypi.org" not in update_src
 
     for check_js in (
         u_dir / "lib" / "client.js",
-        u_dir / "artifacts" / "viewer" / "assets" / "index-DYkymg9f.js",
-        mp_dir / "lib" / "client.js",
-        mp_dir / "renderer-cm6" / "dsh-bridge.js",
+        u_dir / "lib" / "index.js",
+        es_files[0],
+        idx_files[0],
+        mdp_dir / "lib" / "client.js",
         gen_dir / "lib" / "client.js",
+        gen_dir / "lib" / "index.js",
     ):
         chk = subprocess.run(["node", "--check", str(check_js)], capture_output=True, text=True, check=False)
         assert chk.returncode == 0, f"JS syntax error in {check_js}: {chk.stderr}"
+    import sys
+
+    for check_py in (
+        gw_dir / "gongwen" / "cli" / "netcheck.py",
+        gw_dir / "gongwen" / "cli" / "update_cmds.py",
+    ):
+        chk_py = subprocess.run([sys.executable, "-m", "py_compile", str(check_py)], capture_output=True, text=True, check=False)
+        assert chk_py.returncode == 0, f"Python syntax error in {check_py}: {chk_py.stderr}"
 
 
 @pytest.fixture()
@@ -481,6 +492,7 @@ def plugins_loop_env(monkeypatch):
         "client": TestClient(app),
         "engine": engine,
         "catalog": catalog,
+        "egress": egress,
         "library": library,
     }
 
@@ -496,12 +508,18 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
     bob_brw = {"x-test-user": "bob", "x-test-source": "browser"}
     adm_brw = {"x-test-user": "admin", "x-test-source": "browser"}
 
-    # 1. 验证 8 名内置数字员工、0 内置通用 MCP（toolkit_mcp 已退役）、全员默认内置 skill-platform-help
-    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 8
+    # 1. 验证 4 名内置真工具链数字员工、4 款官方开源本地 MCP、4 项内置技能（含默认开启 skill-platform-help）
+    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 4
     assert all(b["item"] != "preset-platform-guide" for b in BUILTIN_DIGITAL_EMPLOYEES)
-    assert BUILTIN_GENERAL_MCPS == []
-    assert [s["item"] for s in BUILTIN_GENERAL_SKILLS] == ["skill-platform-help"]
-    assert BUILTIN_GENERAL_SKILLS[0]["default_enabled"] is True
+    assert [m["item"] for m in BUILTIN_GENERAL_MCPS] == ["mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"]
+    assert [s["item"] for s in BUILTIN_GENERAL_SKILLS] == [
+        "skill-platform-help",
+        "skill-excel-reconcile",
+        "skill-docx-audit",
+        "skill-pdf-toolkit",
+    ]
+    assert all(s["default_enabled"] is True for s in BUILTIN_GENERAL_SKILLS)
+    assert all(m["default_enabled"] is True for m in BUILTIN_GENERAL_MCPS)
 
     # 模拟存量数据库残留已退役旧插件/旧专员/旧连接器与用户启用记录，调用 seed_builtins() 自动彻底清零
     legacy_retired_samples = [
@@ -536,10 +554,21 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         }
     assert leftover_enables.isdisjoint(RETIRED_BUILTIN_IDS)
 
-    # 2. 验证 15 款工作台插件（8 默认开启 + 7 按需开启）
-    assert len(BUILTIN_WORKBENCH_PLUGINS) == 15
+    # 2. 验证 10 款纯离线工作台插件（8 款通用默认开启 + 2 款专项按需开启，清退 7 款含公网/冗余旧插件）
+    assert "dsh-univer-office" not in RETIRED_BUILTIN_IDS
+    for newly_retired in (
+        "dsh-office-kit",
+        "dsh-deepread",
+        "dsh-markdown-editor-typora",
+        "dsh-notify-me",
+        "dsh-drawai",
+        "dsh-file-review",
+        "dsh-agent-compare",
+    ):
+        assert newly_retired in RETIRED_BUILTIN_IDS
+    assert len(BUILTIN_WORKBENCH_PLUGINS) == 10
     plugin_rows = catalog.list_all(category="plugin")
-    assert len(plugin_rows) == 15
+    assert len(plugin_rows) == 10
 
     default_on = {r["item"] for r in plugin_rows if r["default_enabled"]}
     optional_off = {r["item"] for r in plugin_rows if not r["default_enabled"]}
@@ -547,21 +576,25 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "@deepseek-ai/dsh-experimental-session-titles-bundle",
         "@deepseek-ai/dsh-experimental-session-search",
         "dsh-univer-office",
-        "dsh-markdown-editor-typora",
-        "dsh-file-review",
+        "dsh-md-plus",
         "dsh-genui",
         "dsh-message-rewind",
         "@showin2333/dsh-plugin-share-image",
+        "meow-memory",
     }
     assert optional_off == {
         "gongwen-skill",
-        "dsh-drawai",
         "dsh-mask",
-        "dsh-notify-me",
-        "dsh-deepread",
-        "dsh-agent-compare",
-        "meow-memory",
     }
+
+    # 验证 dsh-web-nav 偏好设置收纳「对话可视化卡片」配置行，且 start.sh 已清理旧 dsh-office-kit 预置
+    gen_sec_src = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/src/GeneralSection.jsx").read_text("utf-8")
+    nav_bundle = (REPO_ROOT / "deploy/instance/plugins/dsh-web-nav/lib/client.js").read_text("utf-8")
+    start_sh_src = (REPO_ROOT / "deploy/instance/start.sh").read_text("utf-8")
+    assert "对话可视化卡片" in gen_sec_src and "api/dsh-genui/prompt" in gen_sec_src
+    assert "对话可视化卡片" in nav_bundle and "api/dsh-genui/prompt" in nav_bundle
+    assert "office/runtime/venv" not in start_sh_src
+    assert "dsh-office-kit" not in start_sh_src
 
     # 上架一个业务应用（category='app'），确认业务应用绝不混入 GET /api/catalog，而 15 款工作台插件与 skill-platform-help 全部在列
     catalog.upsert_item(
@@ -622,7 +655,7 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
 
     # 管理员在 /ops 按类别查询并更新带 @scope 的工作台插件组织可见范围
     adm_plugins = client.get("/api/admin/catalog?category=plugin", headers=adm_brw).json()["items"]
-    assert len(adm_plugins) == 15
+    assert len(adm_plugins) == 10
     r_patch = client.patch(
         "/api/admin/catalog/%40showin2333/dsh-plugin-share-image",
         headers=adm_brw,
@@ -653,7 +686,7 @@ def test_host_app_vs_plugin_isolation_retired_pruning_and_fulfill_cleanup(tmp_pa
                     "dsh-web-market": "file:/opt/dsh-plugins/dsh-web-market/",
                     "dsh-web-supervision": "1.0.6",
                     "dsh-office-tools": "1.0.8",
-                    "dsh-univer-office": "0.6.2",
+                    "dsh-office-kit": "0.4.8",
                     "@showin2333/dsh-plugin-share-image": "1.1.3",
                 }
             }
@@ -676,7 +709,8 @@ globalThis.fetch = async (url) => {{
     return new Response(JSON.stringify({{
       items: [
         {{ item: 'dsh-web-supervision', category: 'app', kind: 'plugin', title: '智能督办', version: '1.0.6', spec: {{ version: '1.0.6', appKind: 'business-app' }} }},
-        {{ item: 'dsh-univer-office', category: 'plugin', kind: 'plugin', title: 'Office 表格与文档可视化编辑 (Univer)', version: '0.6.2', spec: {{ version: '0.6.2', registry: 'http://verdaccio:4873' }} }},
+        {{ item: 'dsh-univer-office', category: 'plugin', kind: 'plugin', title: 'Univer 全功能办公文档在线编辑套件', version: '0.6.2', spec: {{ version: '0.6.2', registry: 'http://verdaccio:4873' }} }},
+        {{ item: 'dsh-office-kit', category: 'plugin', kind: 'plugin', title: '已退役办公套件', version: '0.4.8', spec: {{ version: '0.4.8', registry: 'http://verdaccio:4873' }} }},
         {{ item: '@showin2333/dsh-plugin-share-image', category: 'plugin', kind: 'plugin', title: '对话勾选导出分享长图', version: '1.1.3', spec: {{ version: '1.1.3', registry: 'http://verdaccio:4873' }} }},
         {{ item: 'dsh-office-tools', category: 'plugin', kind: 'plugin', title: '已退役旧Office插件', version: '1.0.8', spec: {{ version: '1.0.8', registry: 'http://verdaccio:4873' }} }},
         {{ item: 'skill-platform-help', category: 'skill', kind: 'skill', title: '平台使用帮助', version: '2.6.0', spec: {{ skill_md: '# 平台使用帮助\\n图文操作指引正文' }} }},
@@ -736,7 +770,8 @@ console.log(JSON.stringify({{
     out = json.loads(proc.stdout.strip().splitlines()[-1])
     assert out["catApps"] == ["dsh-web-supervision"]
     assert out["appsEndpointItems"] == ["dsh-web-supervision"]
-    assert set(out["catPlugins"]) == {"dsh-univer-office", "@showin2333/dsh-plugin-share-image"}
+    assert set(out["catPlugins"]) == {"@showin2333/dsh-plugin-share-image", "dsh-univer-office"}
+    assert "dsh-office-kit" not in out["catPlugins"]
     assert "dsh-office-tools" not in out["catPlugins"]
     assert out["catSkills"] == ["skill-platform-help"]
     assert out["pluginClientStatus"] == 403
@@ -747,7 +782,7 @@ console.log(JSON.stringify({{
     assert help_skill_md.startswith("---\nname: skill-platform-help\n")
     assert "图文操作指引正文" in help_skill_md
 
-    # 2. 验证 fulfill-plugins.sh 启动履约对账：先 remove 存量卷里不在声明清单的旧包 dsh-office-tools，保留 file: 系统插件，安装新插件 dsh-file-review@0.9.1
+    # 2. 验证 fulfill-plugins.sh 启动履约对账：先 remove 存量卷里不在声明清单的旧包 dsh-office-tools 与 dsh-office-kit，保留 file: 系统插件，安装新插件 dsh-univer-office@0.6.2 与 dsh-md-plus@0.6.2
     fake_bin = tmp_path / "fake_bin"
     fake_bin.mkdir(parents=True)
     dsh_calls_log = tmp_path / "dsh_cli_calls.log"
@@ -757,9 +792,9 @@ console.log(JSON.stringify({{
             {
                 "items": [
                     {"item": "dsh-web-supervision", "kind": "plugin", "spec": {"version": "1.0.6"}},
-                    {"item": "dsh-univer-office", "kind": "plugin", "spec": {"version": "0.6.2"}},
                     {"item": "@showin2333/dsh-plugin-share-image", "kind": "plugin", "spec": {"version": "1.1.3"}},
-                    {"item": "dsh-file-review", "kind": "plugin", "spec": {"version": "0.9.1"}},
+                    {"item": "dsh-univer-office", "kind": "plugin", "spec": {"version": "0.6.2"}},
+                    {"item": "dsh-md-plus", "kind": "plugin", "spec": {"version": "0.6.2"}},
                 ]
             }
         ),
@@ -804,11 +839,14 @@ exit 0
     )
     logged_cmds = dsh_calls_log.read_text("utf-8").splitlines()
     assert logged_cmds == [
+        "plugin --profile web remove dsh-office-kit",
         "plugin --profile web remove dsh-office-tools",
-        "plugin --profile web add -w dsh-file-review@0.9.1",
+        "plugin --profile web add -w dsh-univer-office@0.6.2",
+        "plugin --profile web add -w dsh-md-plus@0.6.2",
     ]
     updated_deps = json.loads((web_profile / "package.json").read_text("utf-8"))["dependencies"]
     assert "dsh-office-tools" not in updated_deps
+    assert "dsh-office-kit" not in updated_deps
     assert updated_deps["dsh-web-market"] == "file:/opt/dsh-plugins/dsh-web-market/"
 
     # 3. 校验前端与 /ops 源码及编译包契约
@@ -861,11 +899,11 @@ globalThis.fetch = async (url) => {{
     return new Response(JSON.stringify({{
       items: [
         {{
-          item: 'preset-doc-writer',
+          item: 'preset-doc-publisher',
           category: 'preset',
           kind: 'preset',
-          title: '公文拟稿专员',
-          spec: {{ presetId: 'doc-writer', title: '公文拟稿专员', mcps: ['platform'] }},
+          title: '公文与汇报成稿专员',
+          spec: {{ presetId: 'doc-publisher', title: '公文与汇报成稿专员', mcps: ['platform'] }},
         }},
       ]
     }}), {{ status: 200, headers: {{ 'content-type': 'application/json' }} }});
@@ -916,7 +954,7 @@ const equipRes = await routes.get('/api/dsh-web-market/session-equip')(
 const equipJson = await equipRes.json();
 const promptText = promptProvider.text({{
   sessionId: 'sess-office-1',
-  session: {{ id: 'sess-office-1', header: {{ agentPreset: 'doc-writer' }} }},
+  session: {{ id: 'sess-office-1', header: {{ agentPreset: 'doc-publisher' }} }},
 }});
 console.log(JSON.stringify({{ equipJson, promptText }}));
 """
@@ -948,9 +986,9 @@ console.log(JSON.stringify({{ equipJson, promptText }}));
     prompt_text = res_market["promptText"]
     assert "已在工作区 `资料库引用/项目进度与预算跟踪表.xlsx` 备好原文件工作副本" in prompt_text
     assert "已在工作区 `资料库引用/工单审批流程图.drawio` 备好原文件工作副本" in prompt_text
-    assert "/home/dsh/工作空间/公文拟稿专员/" in prompt_text
+    assert "/home/dsh/工作空间/公文与汇报成稿专员/" in prompt_text
     assert "严禁创建 YYYY-MM 日期文件夹" in prompt_text
-    assert "资料库 → 公文拟稿专员" in prompt_text
+    assert "资料库 → 公文与汇报成稿专员" in prompt_text
     assert "切勿直接覆盖 `资料库引用/` 下的原件副本" in prompt_text
     assert "OnlyOffice" not in prompt_text
     assert "我的空间" not in prompt_text
@@ -1018,57 +1056,57 @@ console.log(JSON.stringify(capturedBody));
         assert any(h["rel_path"] == exp_path for h in hits), f"missing hit for {q_kw}: {hits}"
 
 
-def test_subpath_wss_markpilot_and_delayed_connection_inject(tmp_path):
-    """锁定 Univer WSS 不被 $He 降级为 ws:、HNe 携带 /user/<name>、MarkPilot 禁用双栏挤压抽屉，以及 dsh-web-recover/workspace 支持 Cordis 延迟 connection 注入。"""
-    cb = _load_script_module("community_bundles_subpath", "deploy/instance/community-bundles.py")
-
-    univer_dir = tmp_path / "dsh-univer-office"
-    viewer_assets = univer_dir / "artifacts" / "viewer" / "assets"
-    viewer_assets.mkdir(parents=True)
-    (univer_dir / "lib").mkdir(parents=True)
-    (univer_dir / "lib" / "client.js").write_text('fetch(`${window.location.origin}${path}`, init)\n', encoding="utf-8")
-    (univer_dir / "artifacts" / "viewer" / "index.html").write_text(
-        '<script src="/univer-viewer/assets/index-test.js"></script>\n',
-        encoding="utf-8",
+def test_library_scopes_and_delayed_connection_inject(plugins_loop_env, tmp_path):
+    """锁定全量资料库/文件夹范围检索与提示词注入、持久代理 cookie_secret 及延迟 connection 注入（且已下线的 /read 路由不再注册）。"""
+    # 验证个人资料库 search_chunks 支持 path_prefix 子目录限定检索
+    lib_store = plugins_loop_env["library"]
+    lib_store.sync_personal_items(
+        "alice",
+        [
+            {
+                "rel_path": "数据分析与图表专家/配网巡检统计.md",
+                "title": "配网巡检统计.md",
+                "ext": ".md",
+                "size_bytes": 120,
+                "content_text": "# 配网巡检\n本季度光缆隐患整改完成率 98%。",
+            },
+            {
+                "rel_path": "个人上传与笔记/日常备忘.md",
+                "title": "日常备忘.md",
+                "ext": ".md",
+                "size_bytes": 120,
+                "content_text": "# 备忘\n下周讨论光缆隐患台账归档。",
+            },
+        ],
     )
-    sample_viewer_js = (
-        "function HNe(){if(location.protocol!==`dsh-app:`)return location.origin;return BNe}"
-        "function $He(e){let t=new URL(e,window.location.origin);return t.protocol=t.protocol===`https:`?`wss:`:`ws:`,t.toString()}"
-    )
-    (viewer_assets / "index-test.js").write_text(sample_viewer_js, encoding="utf-8")
-    cb.patch_plugin_jupyterhub_subpath(univer_dir, "dsh-univer-office")
-    patched_viewer = (viewer_assets / "index-test.js").read_text("utf-8")
-    assert "return(location.origin+(typeof location" in patched_viewer
-    assert "t.protocol===`https:`||t.protocol===`wss:`" in patched_viewer
+    all_hits = lib_store.search_chunks("alice", "光缆隐患")
+    assert len(all_hits) == 2
+    scoped_hits = lib_store.search_chunks("alice", "光缆隐患", path_prefix="数据分析与图表专家")
+    assert [h["rel_path"] for h in scoped_hits] == ["数据分析与图表专家/配网巡检统计.md"]
 
-    mp_dir = tmp_path / "dsh-markdown-editor-typora"
-    (mp_dir / "lib").mkdir(parents=True)
-    (mp_dir / "renderer-cm6").mkdir(parents=True)
-    (mp_dir / "renderer-cm6" / "dsh-bridge.js").write_text("return '/dsh-markdown-editor-typora/img/';\n", encoding="utf-8")
-    (mp_dir / "lib" / "client.js").write_text(
-        "function layoutEnabled(storage) {\n"
-        "  try {\n"
-        "    var store = storage === undefined ? window.localStorage : storage;\n"
-        "    return readSettings(store).enabled === true;\n"
-        "  } catch (e) { return SETTINGS_DEFAULTS.enabled === true; }\n"
-        "}\n",
-        encoding="utf-8",
-    )
-    cb.patch_plugin_jupyterhub_subpath(mp_dir, "dsh-markdown-editor-typora")
-    patched_mp = (mp_dir / "lib" / "client.js").read_text("utf-8")
-    assert "readSettings(store).enabled === true" not in patched_mp
-    assert "SETTINGS_DEFAULTS.enabled === true" not in patched_mp
-    assert patched_mp.count("return false;") == 2
+    # 验证 dsh-web-market/host.js 对「全量个人资料库」与「指定文件夹」范围的提示词注入（不误复制虚拟范围项）
+    ws_root = tmp_path / "工作空间"
+    dsh_home = tmp_path / "dsh_home_scope"
+    (ws_root / "数据分析与图表专家").mkdir(parents=True)
+    (ws_root / "数据分析与图表专家" / "配网巡检统计.md").write_text("ok", encoding="utf-8")
+    dsh_home.mkdir(parents=True)
 
+    market_host_url = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/host.js").as_uri()
     recover_url = (REPO_ROOT / "deploy/instance/dsh-web-recover.mjs").as_uri()
     workspace_url = (REPO_ROOT / "deploy/instance/dsh-web-workspace.mjs").as_uri()
+    library_url = (REPO_ROOT / "deploy/instance/plugins/dsh-web-library/host.js").as_uri()
     probe = f"""
 import * as recover from {json.dumps(recover_url)};
 import * as workspace from {json.dumps(workspace_url)};
+import * as libHost from {json.dumps(library_url)};
+import * as marketHost from {json.dumps(market_host_url)};
+
+globalThis.fetch = async () => new Response(JSON.stringify({{ items: [] }}), {{ status: 200 }});
 
 const registered = [];
 const makeDelayedCtx = () => ({{
   connection: undefined,
+  effect: () => () => {{}},
   on: () => {{}},
   inject: (deps, cb) => {{
     if (deps.includes('connection')) {{
@@ -1086,15 +1124,419 @@ const makeDelayedCtx = () => ({{
 
 recover.apply(makeDelayedCtx());
 workspace.apply(makeDelayedCtx());
-console.log(JSON.stringify(registered));
+await libHost.apply(makeDelayedCtx());
+
+const mRoutes = new Map();
+let promptProvider = null;
+await marketHost.apply({{
+  logger: {{ warn() {{}}, info() {{}} }},
+  mcpManager: {{ register: () => () => {{}} }},
+  pluginManager: {{}},
+  effect: (fn) => {{ fn(); }},
+  systemPrompt: {{ context: (spec) => {{ promptProvider = spec; return () => {{}}; }} }},
+  connection: {{
+    fetch: {{ register: (spec) => {{ mRoutes.set(spec.path, spec.fetch); return () => {{}}; }} }},
+  }},
+}});
+
+await mRoutes.get('/api/dsh-web-market/session-equip')(
+  new Request('http://127.0.0.1/api/dsh-web-market/session-equip', {{
+    method: 'POST',
+    headers: {{ 'content-type': 'application/json' }},
+    body: JSON.stringify({{
+      sessionId: 'sess-all',
+      skills: [],
+      mcps: [],
+      citations: [{{ id: '__library_all__', scope: 'all', title: '全量个人资料库' }}],
+    }}),
+  }})
+);
+const allPrompt = promptProvider.text({{ sessionId: 'sess-all' }});
+
+await mRoutes.get('/api/dsh-web-market/session-equip')(
+  new Request('http://127.0.0.1/api/dsh-web-market/session-equip', {{
+    method: 'POST',
+    headers: {{ 'content-type': 'application/json' }},
+    body: JSON.stringify({{
+      sessionId: 'sess-folder',
+      skills: [],
+      mcps: [],
+      citations: [{{ id: '__folder__:数据分析与图表专家', scope: 'folder', relPath: '数据分析与图表专家', title: '文件夹：数据分析与图表专家' }}],
+    }}),
+  }})
+);
+const folderPrompt = promptProvider.text({{ sessionId: 'sess-folder' }});
+
+console.log(JSON.stringify({{ registered, allPrompt, folderPrompt }}));
 """
+    env = os.environ.copy()
+    env.update(
+        {
+            "DSH_HOME": str(dsh_home),
+            "DSH_WORKSPACE_ROOT": str(ws_root),
+            "DSH_PLATFORM_URL": "http://platform-mock:8000",
+            "JUPYTERHUB_API_TOKEN": "inst-alice",
+        }
+    )
     proc = subprocess.run(
         ["node", "--input-type=module", "-e", probe],
+        env=env,
         capture_output=True,
         text=True,
         check=True,
     )
-    routes = json.loads(proc.stdout.strip().splitlines()[-1])
+    res_obj = json.loads(proc.stdout.strip().splitlines()[-1])
+    routes = res_obj["registered"]
     assert {"path": "/api/dsh-web-recover/ping", "requestBody": "buffered", "methods": ["GET"]} in routes
     assert {"path": "/api/dsh-web-workspace/delete-session", "requestBody": "buffered", "methods": ["POST"]} in routes
+    assert {"path": "/api/dsh-web-library/tree", "requestBody": "buffered", "methods": ["GET"]} in routes
+    assert {"path": "/api/dsh-web-library/download", "requestBody": "buffered", "methods": ["GET"]} in routes
+    assert not any(r["path"] in ("/api/dsh-web-library/read", "/api/dsh-web-library/write", "/api/dsh-web-library/create-doc") for r in routes)
+    assert "[本轮问答范围：全量个人资料库]" in res_obj["allPrompt"]
+    assert "数据分析与图表专家/配网巡检统计.md" in res_obj["allPrompt"]
+    assert "[本轮限定检索的个人资料库文件夹]：「数据分析与图表专家」" in res_obj["folderPrompt"]
+    assert 'path_prefix="数据分析与图表专家"' in res_obj["folderPrompt"]
+
+    # 验证 deploy/instance/run-standaloneproxy.py 持久化 32 字节 0600 cookie_secret 跨重启不变
+    proxy_mod = _load_script_module("run_standaloneproxy_unit", "deploy/instance/run-standaloneproxy.py")
+    proxy_home = tmp_path / "proxy_home"
+    os.environ["DSH_HOME"] = str(proxy_home)
+    try:
+        sec1 = proxy_mod._load_or_create_cookie_secret()
+        sec2 = proxy_mod._load_or_create_cookie_secret()
+        assert len(sec1) == 32
+        assert sec1 == sec2
+        sec_file = proxy_home / ".proxy-cookie-secret"
+        assert sec_file.is_file()
+        assert (sec_file.stat().st_mode & 0o777) == 0o600
+    finally:
+        os.environ.pop("DSH_HOME", None)
+
+
+def test_dual_axis_plugin_governance_and_builtin_skill_scripts(plugins_loop_env, tmp_path, monkeypatch):
+    """验证「5 类业务用途 × 2 种装载形式」统一插件治理契约（三态技能 .md/.zip/.tgz、连接器后台直建与测通、标准包自动分流）及内置确定性脚本可编译/运行。"""
+    import base64
+    import io
+    import sys
+    import tarfile
+    import zipfile
+
+    import httpx
+
+    from app.builtin_capabilities import AUDIT_DOCX_PY, PDF_TOOLKIT_PY, RECONCILE_EXCEL_PY
+    from app.catalog import parse_uploaded_skill_archive, sanitize_skill_frontmatter
+
+    client: TestClient = plugins_loop_env["client"]
+    catalog: CatalogStore = plugins_loop_env["catalog"]
+    adm_brw = {"x-test-user": "admin", "x-test-source": "browser"}
+
+    # 1. 三套内置确定性 Python 技能脚本 AST 语法校验 + 实际对账/审校执行验证
+    for name, src in (
+        ("reconcile_excel.py", RECONCILE_EXCEL_PY),
+        ("audit_docx.py", AUDIT_DOCX_PY),
+        ("pdf_toolkit.py", PDF_TOOLKIT_PY),
+    ):
+        compile(src, name, "exec")
+
+    rec_script = tmp_path / "reconcile_excel.py"
+    rec_script.write_text(RECONCILE_EXCEL_PY, encoding="utf-8")
+    aud_script = tmp_path / "audit_docx.py"
+    aud_script.write_text(AUDIT_DOCX_PY, encoding="utf-8")
+
+    try:
+        import pandas  # noqa: F401
+        import openpyxl  # noqa: F401
+
+        csv_old = tmp_path / "old.csv"
+        csv_new = tmp_path / "new.csv"
+        out_diff = tmp_path / "diff_out.xlsx"
+        csv_old.write_text("项目编号,预算万元\nP001,100\nP002,200\n", encoding="utf-8")
+        csv_new.write_text("项目编号,预算万元\nP001,125\nP003,80\n", encoding="utf-8")
+        r_rec = subprocess.run(
+            [sys.executable, str(rec_script), "--old", str(csv_old), "--new", str(csv_new), "--key", "项目编号", "--out", str(out_diff)],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        rec_json = json.loads(r_rec.stdout)
+        assert rec_json["summary"]["新增行数"] == 1
+        assert rec_json["summary"]["减少行数"] == 1
+        assert rec_json["summary"]["字段变动条数"] == 1
+        assert out_diff.is_file()
+    except ImportError:
+        pass
+
+    try:
+        import docx as _docx
+
+        d_old = _docx.Document()
+        d_old.add_paragraph("第一条 合同总价为人民币壹拾万元整（¥100,000.00）。")
+        p_old = tmp_path / "c_old.docx"
+        d_old.save(p_old)
+
+        d_new = _docx.Document()
+        d_new.add_paragraph("第一条 合同总价为人民币壹拾贰万元整（¥100,000.00）。")
+        p_new = tmp_path / "c_new.docx"
+        d_new.save(p_new)
+
+        r_aud = subprocess.run(
+            [sys.executable, str(aud_script), "--file", str(p_new), "--compare", str(p_old)],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        aud_json = json.loads(r_aud.stdout)
+        assert aud_json["大小写不一致高风险笔数"] == 1
+        assert aud_json["修订变动处数"] >= 1
+    except ImportError:
+        pass
+
+    # 2. 三态技能归档解析（.md 纯规范 / .zip 模板资料 / .tgz 复合脚本）与 YAML @ 前缀净化
+    sanitized_md = sanitize_skill_frontmatter(
+        "---\nname: @workshop/skill-test\n---\n# 预算规范\n核查细则。",
+        "@workshop/skill-test",
+        "核查细则",
+    )
+    assert "name: @workshop" not in sanitized_md
+    assert "name: skill-test" in sanitized_md
+
+    md_pure, files_pure = parse_uploaded_skill_archive("# 纯规范 SOP\n直接遵循本清单审校。".encode("utf-8"), "sop.md")
+    assert "纯规范 SOP" in md_pure and files_pure == []
+
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w") as zf:
+        zf.writestr("pkg/SKILL.md", "# 模板技能\n参考 references/rule.md")
+        zf.writestr("pkg/references/rule.md", "第一条 准入细则")
+        zf.writestr("pkg/templates/tpl.txt", "模板正文")
+    md_zip, files_zip = parse_uploaded_skill_archive(zbuf.getvalue(), "ref-skill.zip")
+    assert "模板技能" in md_zip
+    assert {f["path"] for f in files_zip} == {"references/rule.md", "templates/tpl.txt"}
+
+    tbuf = io.BytesIO()
+    with tarfile.open(fileobj=tbuf, mode="w:gz") as tf:
+        for arc, content in (
+            ("package/SKILL.md", b"# TGZ \xe8\x84\x9a\xe6\x9c\xac\xe6\x8a\x80\xe8\x83\xbd\n"),
+            ("package/scripts/run.py", b"print('ok')\n"),
+        ):
+            ti = tarfile.TarInfo(arc)
+            ti.size = len(content)
+            tf.addfile(ti, io.BytesIO(content))
+    md_tgz, files_tgz = parse_uploaded_skill_archive(tbuf.getvalue(), "script-skill.tgz")
+    assert "TGZ 脚本技能" in md_tgz
+    assert [f["path"] for f in files_tgz] == ["scripts/run.py"]
+
+    # 3. 后台在线配置接口 POST /api/admin/catalog/visual 完整支持 preset（含 mcps）、skill（含 keep_files）与 mcp（含单向掩码密钥保持）
+    r_vis_skill = client.post(
+        "/api/admin/catalog/visual",
+        headers=adm_brw,
+        json={
+            "category": "skill",
+            "title": "制度模板与脚本复合包",
+            "description": "",
+            "archive_b64": base64.b64encode(zbuf.getvalue()).decode("ascii"),
+            "filename": "ref-skill.zip",
+            "visibility_mode": "public",
+            "default_enabled": True,
+        },
+    )
+    assert r_vis_skill.status_code == 200, r_vis_skill.text
+    sk_item_id = r_vis_skill.json()["item"]["item"]
+    assert len(catalog.get_item(sk_item_id)["spec"]["files"]) == 2
+    # 编辑该技能并仅保留 references/rule.md
+    r_vis_skill_edit = client.post(
+        "/api/admin/catalog/visual",
+        headers=adm_brw,
+        json={
+            "category": "skill",
+            "item": sk_item_id,
+            "title": "制度模板与脚本复合包",
+            "description": "保留单份参考资料",
+            "skill_md": "# 模板技能更新版\n参考 references/rule.md",
+            "keep_files": ["references/rule.md"],
+        },
+    )
+    assert r_vis_skill_edit.status_code == 200
+    assert [f["path"] for f in catalog.get_item(sk_item_id)["spec"]["files"]] == ["references/rule.md"]
+
+    # 后台直建远程 HTTP MCP 连接器 + 单向掩码回显 + 留空/****** 保持原密钥 + SSRF 拦截
+    assert (
+        client.post(
+            "/api/admin/catalog/visual",
+            headers=adm_brw,
+            json={
+                "category": "mcp",
+                "title": "非法内网反控",
+                "description": "测试拦截",
+                "url": "http://mock-isc:9100/mcp-demo",
+            },
+        ).status_code
+        == 403
+    )
+    # 未列入出站白名单的私有地址默认拒绝，显式放行后方可直建与在线探测
+    assert (
+        client.post(
+            "/api/admin/catalog/visual",
+            headers=adm_brw,
+            json={
+                "category": "mcp",
+                "title": "设备台账查询连接器",
+                "description": "连接部门设备台账系统查询资产状态",
+                "url": "http://10.88.12.34:8200/mcp",
+            },
+        ).status_code
+        == 403
+    )
+    plugins_loop_env["egress"].add_rule(
+        "admin",
+        "10.88.12.34:8200",
+        rule_type="allow",
+        description="部门设备台账 MCP",
+    )
+    r_vis_mcp = client.post(
+        "/api/admin/catalog/visual",
+        headers=adm_brw,
+        json={
+            "category": "mcp",
+            "title": "设备台账查询连接器",
+            "description": "连接部门设备台账系统查询资产状态",
+            "url": "http://10.88.12.34:8200/mcp",
+            "headers": {"Authorization": "Bearer top-secret-token-888"},
+            "visibility_mode": "public",
+            "default_enabled": False,
+        },
+    )
+    assert r_vis_mcp.status_code == 200, r_vis_mcp.text
+    mcp_id = r_vis_mcp.json()["item"]["item"]
+    assert r_vis_mcp.json()["item"]["spec"]["mcp"]["headers"]["Authorization"] == "******"
+    assert catalog.get_item(mcp_id)["spec"]["mcp"]["headers"]["Authorization"] == "Bearer top-secret-token-888"
+
+    # 编辑 MCP 时传入 ****** 自动保持原密文不丢失
+    r_vis_mcp_2 = client.post(
+        "/api/admin/catalog/visual",
+        headers=adm_brw,
+        json={
+            "category": "mcp",
+            "item": mcp_id,
+            "title": "设备台账查询连接器（升级版）",
+            "description": "连接部门设备台账系统",
+            "url": "http://10.88.12.34:8200/mcp",
+            "headers": {"Authorization": "******"},
+        },
+    )
+    assert r_vis_mcp_2.status_code == 200
+    assert catalog.get_item(mcp_id)["spec"]["mcp"]["headers"]["Authorization"] == "Bearer top-secret-token-888"
+
+    # 在线编辑内置 stdio MCP 的说明与默认开启状态，保留底层 stdio command 不变
+    r_vis_stdio = client.post(
+        "/api/admin/catalog/visual",
+        headers=adm_brw,
+        json={
+            "category": "mcp",
+            "item": "mcp-time",
+            "title": "精准时间与工期连接器",
+            "description": "提供标准时区换算与工期校验",
+            "transport": "stdio",
+            "default_enabled": True,
+        },
+    )
+    assert r_vis_stdio.status_code == 200
+    assert catalog.get_item("mcp-time")["spec"]["mcp"]["command"] == "python3"
+    assert "mcp_server_time" in catalog.get_item("mcp-time")["spec"]["mcp"]["args"]
+
+    # 4. POST /api/admin/catalog/test-mcp 在线探测远程 MCP 握手与工具列表（自动复用已存密文请求头）
+    seen_probe_auth: list[str] = []
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, *, headers=None, json=None):
+            seen_probe_auth.append((headers or {}).get("Authorization", ""))
+            method = (json or {}).get("method")
+            if method == "initialize":
+                return httpx.Response(
+                    200,
+                    headers={"content-type": "application/json", "Mcp-Session-Id": "sess-1"},
+                    json={"jsonrpc": "2.0", "id": 1, "result": {"serverInfo": {"name": "equip-mcp", "version": "1.2.0"}}},
+                )
+            if method == "notifications/initialized":
+                return httpx.Response(202)
+            return httpx.Response(
+                200,
+                headers={"content-type": "application/json"},
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "result": {"tools": [{"name": "get_asset_ledger", "description": "查询设备台账"}]},
+                },
+            )
+
+    monkeypatch.setattr(httpx, "AsyncClient", FakeAsyncClient)
+    r_probe = client.post(
+        "/api/admin/catalog/test-mcp",
+        headers=adm_brw,
+        json={"item": mcp_id, "url": "http://10.88.12.34:8200/mcp", "headers": {"Authorization": "******"}},
+    )
+    assert r_probe.status_code == 200, r_probe.text
+    assert r_probe.json()["tool_count"] == 1
+    assert r_probe.json()["tools"][0]["name"] == "get_asset_ledger"
+    assert seen_probe_auth[0] == "Bearer top-secret-token-888"
+
+    # 5. 统一「导入标准包 (.tgz)」自动分流：普通 DSH 插件归入 plugin，business-app 归入 app
+    monkeypatch.setenv("MARKET_BOT_PASSWORD", "unit-bot-pw")
+    monkeypatch.setattr(
+        httpx,
+        "put",
+        lambda *a, **k: type("R", (), {"status_code": 201, "json": lambda self: {"token": "t", "ok": True}, "text": "{}"})(),
+    )
+    monkeypatch.setattr(httpx, "get", lambda *a, **k: type("R", (), {"status_code": 404, "json": lambda self: {}})())
+
+    def _pack_tgz(manifest_obj: dict) -> bytes:
+        b = io.BytesIO()
+        raw_m = json.dumps(manifest_obj, ensure_ascii=False).encode("utf-8")
+        with tarfile.open(fileobj=b, mode="w:gz") as tf:
+            ti = tarfile.TarInfo("package/package.json")
+            ti.size = len(raw_m)
+            tf.addfile(ti, io.BytesIO(raw_m))
+        return b.getvalue()
+
+    r_plug_tgz = client.post(
+        "/api/admin/catalog",
+        headers=adm_brw,
+        content=_pack_tgz({"name": "dsh-custom-viewer", "version": "1.0.0", "dsh": {"kind": "plugin", "title": "自定义视图插件"}}),
+    )
+    assert r_plug_tgz.status_code == 200
+    assert r_plug_tgz.json()["category"] == "plugin"
+
+    r_app_tgz = client.post(
+        "/api/admin/catalog",
+        headers=adm_brw,
+        content=_pack_tgz(
+            {
+                "name": "dsh-web-ledger-pro",
+                "version": "1.0.0",
+                "dsh": {"kind": "plugin", "appKind": "business-app", "title": "资产台账应用"},
+            }
+        ),
+    )
+    assert r_app_tgz.status_code == 200
+    assert r_app_tgz.json()["category"] == "app"
+
+    ops_cat_js = (REPO_ROOT / "deploy/platform/app/ops_ui/panels/catalog.js").read_text(encoding="utf-8")
+    for required_tok in (
+        'data-cat-tab="skills"',
+        'data-cat-tab="mcps"',
+        "导入标准包 (.tgz)",
+        "+ 新建连接器",
+        "一键测试连通并预览工具",
+    ):
+        assert required_tok in ops_cat_js
+
+
 

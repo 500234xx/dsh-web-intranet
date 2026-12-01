@@ -7,8 +7,9 @@ import {
   QinghengRoot,
   StatusDot,
   Tag,
-  fillComposerInput,
   fmtTime,
+  instanceApiUrl,
+  submitComposerInput,
   useToast,
 } from '@dsh-web/ui';
 
@@ -104,7 +105,7 @@ function extractStepHostname(rawUrl) {
 function frameSrc(step) {
   if (!step) return '';
   if (step.local_file) {
-    return `api/dsh-web-browser/frame?file=${encodeURIComponent(step.local_file)}`;
+    return instanceApiUrl(`api/dsh-web-browser/frame?file=${encodeURIComponent(step.local_file)}`);
   }
   if (step.frame_id) {
     return `${PBASE}/api/me/browser-frames/${step.frame_id}.png`;
@@ -135,7 +136,7 @@ function InteractiveLoginView({ loginPause, onResumed }) {
     if (typeof document !== 'undefined' && document.hidden) return;
     frameInflightRef.current = true;
     try {
-      const r = await fetch('api/dsh-web-browser/interact/frame', {
+      const r = await fetch(instanceApiUrl('api/dsh-web-browser/interact/frame'), {
         credentials: 'same-origin',
         cache: 'no-store',
       });
@@ -174,7 +175,7 @@ function InteractiveLoginView({ loginPause, onResumed }) {
   const postInteractEvent = useCallback(
     async (payload, refreshSoon = false) => {
       try {
-        await fetch('api/dsh-web-browser/interact/event', {
+        await fetch(instanceApiUrl('api/dsh-web-browser/interact/event'), {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'content-type': 'application/json' },
@@ -368,7 +369,7 @@ function InteractiveLoginView({ loginPause, onResumed }) {
   const handleResumeClick = async () => {
     setResuming(true);
     try {
-      const r = await fetch('api/dsh-web-browser/interact/resume', {
+      const r = await fetch(instanceApiUrl('api/dsh-web-browser/interact/resume'), {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'content-type': 'application/json' },
@@ -383,14 +384,14 @@ function InteractiveLoginView({ loginPause, onResumed }) {
       setFrame((prev) => ({ ...prev, imageSrc: '' }));
       const turnRunning =
         typeof document !== 'undefined' && Boolean(document.querySelector('[data-chat-running]'));
-      const prefilled = !turnRunning
-        ? fillComposerInput('我已完成页面登录，请继续执行刚才的网页任务。', { onlyIfEmpty: true })
+      const autoSent = !turnRunning
+        ? submitComposerInput('我已完成页面登录，请继续执行刚才的网页任务。', { onlyIfEmpty: true })
         : false;
       if (toast) {
         toast(
-          prefilled
-            ? '已恢复自动操作，继续指令已填入对话输入框，按回车即可继续'
-            : '已恢复自动操作，可继续对话指令',
+          autoSent
+            ? '已完成登录接管，正在自动继续执行网页任务'
+            : '已恢复自动操作，智能体将继续执行任务',
         );
       }
       onResumed(data);
@@ -592,7 +593,7 @@ export function LivePanel({ sessionId, useStore, actions }) {
     if (typeof document !== 'undefined' && document.hidden) return;
     try {
       const q = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
-      const r = await fetch(`api/dsh-web-browser/status${q}`, {
+      const r = await fetch(instanceApiUrl(`api/dsh-web-browser/status${q}`), {
         credentials: 'same-origin',
         cache: 'no-store',
       });
@@ -609,7 +610,7 @@ export function LivePanel({ sessionId, useStore, actions }) {
 
   useEffect(() => {
     if (sessionId) {
-      fetch('api/dsh-web-browser/active-session', {
+      fetch(instanceApiUrl('api/dsh-web-browser/active-session'), {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'content-type': 'application/json' },

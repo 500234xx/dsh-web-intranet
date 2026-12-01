@@ -163,7 +163,7 @@ def test_personal_sync_idempotency_prune_missing_and_rich_extraction(lib_env):
     docx_raw = _build_sample_docx_bytes("冬季用电安全专项通知", "二楼核心机房双路UPS巡检须每日签字留痕。")
     xlsx_raw = _build_sample_xlsx_bytes(
         "预算执行表",
-        [["项目名称", "年度预算万元"], ["信通千问二期", "260"]],
+        [["项目名称", "年度预算万元"], ["渝电光明二期", "260"]],
     )
     items_batch_1 = [
         {
@@ -185,7 +185,7 @@ def test_personal_sync_idempotency_prune_missing_and_rich_extraction(lib_env):
             "title": "立项参数配置.json",
             "ext": ".json",
             "size_bytes": 68,
-            "content_text": '{"project": "信通千问", "budget_wan": 128}',
+            "content_text": '{"project": "渝电光明", "budget_wan": 128}',
         },
         {
             "rel_path": "技术方案与架构专员/工单审批流.drawio",
@@ -236,7 +236,7 @@ def test_personal_sync_idempotency_prune_missing_and_rich_extraction(lib_env):
 
     for query, expected_rel in [
         ("双路UPS巡检", "公文拟稿专员/用电安全通知.docx"),
-        ("信通千问二期", "数据分析与图表专家/预算跟踪表.xlsx"),
+        ("渝电光明二期", "数据分析与图表专家/预算跟踪表.xlsx"),
         ("budget_wan", "个人上传与笔记/立项参数配置.json"),
         ("跨处室联调会签节点", "技术方案与架构专员/工单审批流.drawio"),
         ("主备路由切换正常", "重点专项/2026迎峰度冬/现场踏勘纪要.md"),
@@ -446,10 +446,12 @@ def test_host_js_five_source_tidier_lazy_folders_routes_and_index_sync(tmp_path)
     home_orphan.write_bytes(b"\x89PNG\r\n\x1a\nfake-png")
     os.utime(home_orphan, (now_sec - 7200, now_sec - 7200))
 
-    # 待清理临时文件与锁文件
+    # 待清理临时锁文件与正常保留的工作空间文件（AGENTS.md 与 .log 均正常可读，不被误删误拦）
     (ws_root / "~$正在编辑锁文件.docx").write_bytes(b"lock")
     (ws_root / "崩溃残留.tmp").write_text("tmp", encoding="utf-8")
-    (ws_root / "debug_trace.log").write_text("log", encoding="utf-8")
+    ws_log = ws_root / "debug_trace.log"
+    ws_log.write_text("2026-12-01 INFO 运行巡检日志正常", encoding="utf-8")
+    os.utime(ws_log, (now_sec - 7200, now_sec - 7200))
     (ws_root / ".DS_Store").write_bytes(b"\x00\x00")
     (ws_root / "AGENTS.md").write_text("# 工作空间系统说明", encoding="utf-8")
 
@@ -543,7 +545,7 @@ const tidy2 = mod.runWorkspaceTidy({{
   nowMs: {now_ms} + 1000,
 }});
 
-// 注册路由验证根级新建/上传默认落「个人上传与笔记/」、子目录移动/防自嵌套、下载安全头与软链接逃逸拦截
+// 注册路由验证纯个人文件管理路由（已下线 create-doc/read/write）、根级上传默认落「个人上传与笔记/」、子目录移动/防自嵌套、下载安全头与软链接逃逸拦截
 const routes = new Map();
 const ctx = {{
   effect: (fn) => {{ fn(); }},
@@ -554,14 +556,6 @@ const ctx = {{
   }},
 }};
 await mod.apply(ctx);
-
-const rootCreateRes = await (await routes.get('/api/dsh-web-library/create-doc')(
-  new Request('http://127.0.0.1/api/dsh-web-library/create-doc', {{
-    method: 'POST',
-    headers: {{ 'content-type': 'application/json' }},
-    body: JSON.stringify({{ parentPath: '', title: '根级随手记', ext: '.md', content: '# 个人随手笔记\\n关键结论备忘' }}),
-  }})
-)).json();
 
 const rootUploadRes = await (await routes.get('/api/dsh-web-library/upload')(
   new Request('http://127.0.0.1/api/dsh-web-library/upload?parentPath=&filename=' + encodeURIComponent('架构草图.svg'), {{
@@ -583,15 +577,25 @@ const selfNestMove = await routes.get('/api/dsh-web-library/move')(
   }})
 );
 
-const symlinkAttempt = await routes.get('/api/dsh-web-library/read')(
-  new Request('http://127.0.0.1/api/dsh-web-library/read?path=' + encodeURIComponent('迎峰度冬专项/evil_symlink'))
+const symlinkAttempt = await routes.get('/api/dsh-web-library/download')(
+  new Request('http://127.0.0.1/api/dsh-web-library/download?path=' + encodeURIComponent('迎峰度冬专项/evil_symlink'))
 );
-const traversalAttempt = await routes.get('/api/dsh-web-library/read')(
-  new Request('http://127.0.0.1/api/dsh-web-library/read?path=' + encodeURIComponent('../package.json'))
+const traversalAttempt = await routes.get('/api/dsh-web-library/download')(
+  new Request('http://127.0.0.1/api/dsh-web-library/download?path=' + encodeURIComponent('../package.json'))
 );
-const hiddenAttempt = await routes.get('/api/dsh-web-library/read')(
-  new Request('http://127.0.0.1/api/dsh-web-library/read?path=' + encodeURIComponent('资料库引用/引用原件工作副本.md'))
+const hiddenAttempt = await routes.get('/api/dsh-web-library/download')(
+  new Request('http://127.0.0.1/api/dsh-web-library/download?path=' + encodeURIComponent('资料库引用/引用原件工作副本.md'))
 );
+const agentsDownload = await routes.get('/api/dsh-web-library/download')(
+  new Request('http://127.0.0.1/api/dsh-web-library/download?path=' + encodeURIComponent('AGENTS.md'))
+);
+const logDownload = await routes.get('/api/dsh-web-library/download')(
+  new Request('http://127.0.0.1/api/dsh-web-library/download?path=' + encodeURIComponent('待整理/debug_trace.log'))
+);
+const ensuredEmp = mod.ensureWorkspaceEmployeeFolders({{
+  wsRoot: {json.dumps(str(ws_root))},
+  folderNames: ['表格对账与数据专员', '合同与制度审校专员', '门户采编与调研专员', '公文与汇报成稿专员'],
+}});
 
 const syncer = mod.createPersonalIndexSyncer({{
   platformUrl: 'http://platform:8000',
@@ -614,7 +618,7 @@ const localHits = await mod.searchPersonalWorkspace({{
 console.log(JSON.stringify({{
   tidy1,
   tidy2,
-  rootCreateFile: rootCreateRes.file,
+  removedRoutesAbsent: !routes.has('/api/dsh-web-library/create-doc') && !routes.has('/api/dsh-web-library/read') && !routes.has('/api/dsh-web-library/write'),
   rootUploadFile: rootUploadRes.file,
   svgHeaders: {{
     contentType: svgDownload.headers.get('content-type'),
@@ -625,6 +629,10 @@ console.log(JSON.stringify({{
   symlinkStatus: symlinkAttempt.status,
   traversalStatus: traversalAttempt.status,
   hiddenStatus: hiddenAttempt.status,
+  agentsDownloadStatus: agentsDownload.status,
+  agentsDownloadText: await agentsDownload.text(),
+  logDownloadStatus: logDownload.status,
+  ensuredEmp,
   sync1,
   sync2,
   syncCallsCount: syncCalls.length,
@@ -653,10 +661,10 @@ console.log(JSON.stringify({{
     )
     out = json.loads(proc.stdout.strip().splitlines()[-1])
 
-    # 1. 验证五源归整与幂等二次运行
+    # 1. 验证五源归整与幂等二次运行（.log 正常保留归整，仅清理 ~$* / .tmp / .DS_Store）
     assert out["tidy1"]["syncedAttachments"] == 2
-    assert out["tidy1"]["cleanedTempCount"] == 4
-    assert out["tidy1"]["movedCount"] == 5
+    assert out["tidy1"]["cleanedTempCount"] == 3
+    assert out["tidy1"]["movedCount"] == 6
     assert out["tidy2"]["syncedAttachments"] == 0
     assert out["tidy2"]["movedCount"] == 0
 
@@ -666,20 +674,25 @@ console.log(JSON.stringify({{
     assert (ws_root / "个人上传与笔记" / "客户需求原始清单.txt").is_file()
     assert (ws_root / "个人上传与笔记" / "项目预算参考表.csv").is_file()
     assert (ws_root / "待整理" / "外部脚本导出指标.csv").is_file()
+    assert (ws_root / "待整理" / "debug_trace.log").is_file()
     assert (ws_root / "待整理" / "legacy_chart.png").is_file()
+    for emp_folder in ("表格对账与数据专员", "合同与制度审校专员", "门户采编与调研专员", "公文与汇报成稿专员", "通用助手", "个人上传与笔记"):
+        assert (ws_root / emp_folder).is_dir()
 
-    # 用户自建多级目录与家目录系统文件 100% 原位保留，临时锁文件彻底清除，无 YYYY-MM 目录
+    # 用户自建多级目录与家目录系统文件 100% 原位保留，临时锁文件彻底清除，AGENTS.md 与 .log 200 可下载
     assert (ws_root / "迎峰度冬专项" / "README.md").is_file()
     assert (ws_root / "迎峰度冬专项" / "一处室台账" / "变电站巡检表.csv").is_file()
     assert (user_home / "package.json").is_file()
     assert (user_home / "other_cache" / "keep_nested.png").is_file()
     assert not (ws_root / "~$正在编辑锁文件.docx").exists()
     assert not (ws_root / "崩溃残留.tmp").exists()
-    assert not (ws_root / "debug_trace.log").exists()
+    assert out["removedRoutesAbsent"] is True
+    assert out["agentsDownloadStatus"] == 200
+    assert "工作空间系统说明" in out["agentsDownloadText"]
+    assert out["logDownloadStatus"] == 200
     assert not any(p.name.startswith("2026-") for p in ws_root.iterdir())
 
-    # 2. 根级新建/上传自动归入「个人上传与笔记/」，SVG 下载强制 attachment + application/octet-stream + nosniff 防 XSS
-    assert out["rootCreateFile"]["relPath"] == "个人上传与笔记/根级随手记.md"
+    # 2. 根级上传自动归入「个人上传与笔记/」，SVG 下载强制 attachment + application/octet-stream + nosniff 防 XSS
     assert out["rootUploadFile"]["relPath"] == "个人上传与笔记/架构草图.svg"
     assert out["svgHeaders"]["contentType"] == "application/octet-stream"
     assert out["svgHeaders"]["disposition"].startswith("attachment;")
@@ -704,7 +717,6 @@ console.log(JSON.stringify({{
         "通用助手/日常沟通要点整理.txt",
         "个人上传与笔记/客户需求原始清单.txt",
         "个人上传与笔记/项目预算参考表.csv",
-        "个人上传与笔记/根级随手记.md",
         "个人上传与笔记/架构草图.svg",
         "待整理/外部脚本导出指标.csv",
         "待整理/legacy_chart.png",
@@ -721,40 +733,73 @@ console.log(JSON.stringify({{
 
 
 def test_library_frontend_pure_personal_tree_and_workbench_contracts():
-    """验证资料库前端已彻底清理共享空间/OnlyOffice 组件，收敛为纯个人多级文件夹树 + 工作台编辑器联动且零路径泄露。"""
+    """验证资料库前端已彻底清理共享空间、OnlyOffice 与全部自研页内编辑器，收敛为纯净多级文件管理、Univer 与原生侧栏预览入口且零路径泄露。"""
     lib_dir = REPO_ROOT / "deploy/instance/plugins/dsh-web-library"
     for removed_rel in (
+        "src/doc/DocumentPage.jsx",
+        "src/doc/RichMarkdownEditor.jsx",
+        "src/doc/SpreadsheetEditor.jsx",
+        "src/reactShim.js",
         "src/doc/OnlyOfficeEditor.jsx",
+        "src/doc/CsvEditor.jsx",
         "src/nav/SpaceNav.jsx",
         "src/space/SpaceMembersDrawer.jsx",
         "src/doc/CommentsDrawer.jsx",
+        "src/doc/SidebarDocumentEditor.jsx",
     ):
         assert not (lib_dir / removed_rel).exists(), f"obsolete file still exists: {removed_rel}"
+
+    pkg_json = json.loads((lib_dir / "package.json").read_text("utf-8"))
+    for removed_dep in ("@tiptap/core", "@tiptap/react", "@tiptap/starter-kit", "tiptap-markdown"):
+        assert removed_dep not in pkg_json.get("dependencies", {})
 
     tree_nav_src = (lib_dir / "src/nav/FolderTreeNav.jsx").read_text("utf-8")
     lib_page_src = (lib_dir / "src/LibraryPage.jsx").read_text("utf-8")
     doc_table_src = (lib_dir / "src/list/DocTable.jsx").read_text("utf-8")
-    styles_src = (lib_dir / "src/libraryStyles.js").read_text("utf-8")
+    client_src = (lib_dir / "src/client.jsx").read_text("utf-8")
     compiled_bundle = (lib_dir / "lib/client.js").read_text("utf-8")
 
     assert "个人资料库" in tree_nav_src
     assert "全部资料" in tree_nav_src
     assert "个人上传与笔记" in tree_nav_src
     assert "新建文件夹" in lib_page_src
-    assert "新建文档" in lib_page_src
+    assert "新建文档" not in lib_page_src
     assert "上传文件" in lib_page_src
     assert "一键整理" in lib_page_src
-    assert "工作台编辑" in doc_table_src
-    assert "dsh-resource://file/session/" in styles_src
+    assert "基于全库提问" in lib_page_src
+    assert "打开" in doc_table_src
+    assert "documentPreviews" not in client_src
+    assert "sidebar.right.tab.document" not in client_src
+    assert "sidebarRight" in client_src
 
-    for expected_ui_token in ("个人资料库", "全部资料", "个人上传与笔记", "新建文件夹", "一键整理", "工作台编辑"):
+    for expected_ui_token in (
+        "个人资料库",
+        "全部资料",
+        "个人上传与笔记",
+        "新建文件夹",
+        "一键整理",
+        "基于全库提问",
+        "全量个人资料库",
+        "dsh-resource://file/session/",
+    ):
         assert expected_ui_token in compiled_bundle
-    for forbidden_token in ("/home/dsh", "OnlyOffice", "onlyoffice", "共享知识库", "+ 新建 / 上传至本库"):
+    for forbidden_token in (
+        "/home/dsh/",
+        "OnlyOffice",
+        "onlyoffice",
+        "open-univer",
+        "共享知识库",
+        "+ 新建 / 上传至本库",
+        "/api/dsh-web-library/create-doc",
+        "/api/dsh-web-library/read",
+        "/api/dsh-web-library/write",
+    ):
         assert forbidden_token not in compiled_bundle
 
 
-def test_library_json_upload_xlsx_formula_eval_and_open_univer_companion(tmp_path):
-    """验证上传 .json 文件 200 成功、内联 .xlsx 公式自动求值展示以及 open-univer 伴生 .univer 转换与回写闭环。"""
+def test_library_json_upload_univer_tidy_and_office_text_extract(tmp_path):
+    """验证上传 .json 文件 200 成功、下线全部自研页内编辑接口、.univer 交付物支持归整且 .xlsx/.docx 仍可提取全文同步检索。"""
+    import docx
     import openpyxl
 
     ws_root = tmp_path / "工作空间"
@@ -762,7 +807,13 @@ def test_library_json_upload_xlsx_formula_eval_and_open_univer_companion(tmp_pat
     ws_root.mkdir(parents=True)
     dsh_home.mkdir(parents=True)
 
-    xlsx_dir = ws_root / "数据分析与图表专家"
+    # 模拟存量用户卷残留 .univer-cache（tidy 自动清理）与顶层正常 .univer 交付物（tidy 自动归入待整理）
+    legacy_univer = ws_root / ".univer-cache" / "旧缓存"
+    legacy_univer.mkdir(parents=True)
+    (legacy_univer / "old.univer").write_text("LEGACY", encoding="utf-8")
+    (ws_root / "年度负荷分析.univer").write_text('{"id":"u1","name":"年度负荷分析"}', encoding="utf-8")
+
+    xlsx_dir = ws_root / "表格对账与数据专员"
     xlsx_dir.mkdir(parents=True)
     xlsx_path = xlsx_dir / "迎峰度冬负荷汇总.xlsx"
     wb = openpyxl.Workbook()
@@ -771,47 +822,33 @@ def test_library_json_upload_xlsx_formula_eval_and_open_univer_companion(tmp_pat
     ws.append(["变电站", "峰值负荷MW"])
     ws.append(["城南站", 120])
     ws.append(["城北站", 180])
-    ws.append(["江北站", 300])
-    ws.append(["合计", "=SUM(B2:B4)"])
-    ws.append(["均值", "=AVERAGE(B2:B4)"])
-    ws.append(["站数", "=COUNT(B2:B4)"])
-    ws.append(["峰值", "=MAX(B2:B4)"])
-    ws.append(["谷值", "=MIN(B2:B4)"])
-    ws.append(["加权", "=B2+B3*2"])
-    ws.append(["复杂公式", "=XLOOKUP(A2,D:D,E:E)"])
     wb.save(str(xlsx_path))
+
+    docx_dir = ws_root / "公文与汇报成稿专员"
+    docx_dir.mkdir(parents=True)
+    docx_path = docx_dir / "安全检查通知.docx"
+    wdoc = docx.Document()
+    wdoc.add_heading("关于开展迎峰度冬用电安全检查的通知", level=1)
+    wdoc.add_paragraph("请各部门于本周五前完成机房消防巡检")
+    wdoc.save(str(docx_path))
 
     host_url = (REPO_ROOT / "deploy/instance/plugins/dsh-web-library/host.js").as_uri()
     probe = f"""
-import fs from 'node:fs';
-import path from 'node:path';
 const mod = await import({json.dumps(host_url)});
 const routes = new Map();
-const univerCalls = [];
-
-const fakeUniver = {{
-  async newFile({{ file }}) {{
-    univerCalls.push(['newFile', path.basename(file)]);
-    fs.mkdirSync(path.dirname(file), {{ recursive: true }});
-    fs.writeFileSync(file, 'UNIVER_V1');
-    return {{ ok: true }};
-  }},
-  async worktree({{ action, worktreeId }}) {{
-    univerCalls.push(['worktree', action, worktreeId || 'wt-1']);
-    return {{ ok: true, result: {{ action, worktreeId: worktreeId || 'wt-1' }} }};
-  }},
-  async importUnitContent({{ source, name }}) {{
-    univerCalls.push(['import', path.basename(source), name]);
-    return {{ ok: true, result: {{ unitId: 'unit-sheet-1' }} }};
-  }},
-  async exportUnitContent({{ file, output, unitId }}) {{
-    univerCalls.push(['export', path.basename(file), path.basename(output), unitId]);
-    return {{ ok: true }};
-  }},
+const syncCalls = [];
+globalThis.fetch = async (url, init) => {{
+  if (String(url).endsWith('/api/library/personal/sync')) {{
+    syncCalls.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({{ ok: true, synced: syncCalls[0].items.length, pruned: 0 }}), {{
+      status: 200,
+      headers: {{ 'content-type': 'application/json' }},
+    }});
+  }}
+  return new Response('not found', {{ status: 404 }});
 }};
 
 await mod.apply({{
-  univer: fakeUniver,
   connection: {{
     fetch: {{
       register: (cfg) => {{
@@ -833,48 +870,30 @@ const jsonUploadResp = await routes.get('POST /api/dsh-web-library/upload')(
 );
 const jsonUploadBody = await jsonUploadResp.json();
 
-// 2. 读取含公式的 .xlsx 预览
-const xlsxReadResp = await routes.get('GET /api/dsh-web-library/read')(
-  new Request('http://127.0.0.1/api/dsh-web-library/read?path=' + encodeURIComponent('数据分析与图表专家/迎峰度冬负荷汇总.xlsx')),
-);
-const xlsxPreview = await xlsxReadResp.json();
-
-// 3. open-univer 首次转换与二次缓存命中，且 .univer-cache 不污染目录树
-const u1Resp = await routes.get('POST /api/dsh-web-library/open-univer')(
-  new Request('http://127.0.0.1/api/dsh-web-library/open-univer', {{
-    method: 'POST',
-    headers: {{ 'content-type': 'application/json' }},
-    body: JSON.stringify({{ path: '数据分析与图表专家/迎峰度冬负荷汇总.xlsx' }}),
-  }}),
-);
-const u1 = await u1Resp.json();
-
-const u2Resp = await routes.get('POST /api/dsh-web-library/open-univer')(
-  new Request('http://127.0.0.1/api/dsh-web-library/open-univer', {{
-    method: 'POST',
-    headers: {{ 'content-type': 'application/json' }},
-    body: JSON.stringify({{ path: '数据分析与图表专家/迎峰度冬负荷汇总.xlsx' }}),
-  }}),
-);
-const u2 = await u2Resp.json();
-
+// 2. 执行一键整理，验证历史 .univer-cache 被清理且正常 .univer 交付物归入「待整理/」
+const tidyRes = mod.runWorkspaceTidy({{ wsRoot: {json.dumps(str(ws_root))}, userHome: {json.dumps(str(tmp_path))} }});
 const tree = mod.buildWorkspaceTree({json.dumps(str(ws_root))});
 
-// 模拟用户在 Univer 中编辑保存（伴生 .univer mtime 增加），随后读取原文件自动触发 exportUnitContent 回写
-const futureSec = (Date.now() + 5000) / 1000;
-fs.utimesSync(u1.containerPath, futureSec, futureSec);
-await routes.get('GET /api/dsh-web-library/read')(
-  new Request('http://127.0.0.1/api/dsh-web-library/read?path=' + encodeURIComponent('数据分析与图表专家/迎峰度冬负荷汇总.xlsx')),
-);
+// 3. 验证纯文本抽取（OFFICE_TEXT_EXTRACT_PY）仍可索引 .xlsx 与 .docx 正文
+const syncer = mod.createPersonalIndexSyncer({{
+  platformUrl: 'http://platform:8000',
+  token: 'inst-tok',
+  wsRoot: {json.dumps(str(ws_root))},
+  cacheFile: {json.dumps(str(dsh_home / '.index-cache.json'))},
+  fetchImpl: globalThis.fetch,
+}});
+await syncer();
 
 console.log(JSON.stringify({{
+  hasOpenUniverRoute: routes.has('POST /api/dsh-web-library/open-univer'),
+  hasCreateDocRoute: routes.has('POST /api/dsh-web-library/create-doc'),
+  hasReadRoute: routes.has('GET /api/dsh-web-library/read'),
+  hasWriteRoute: routes.has('PUT /api/dsh-web-library/write'),
   jsonUploadStatus: jsonUploadResp.status,
   jsonUploadBody,
-  xlsxRows: xlsxPreview.sheets?.[0]?.rows || [],
-  u1,
-  u2,
-  univerCalls,
+  tidyRes,
   folderNames: tree.folders.map((f) => f.relPath),
+  syncedItems: syncCalls[0]?.items || [],
 }}));
 """
     env = os.environ.copy()
@@ -896,25 +915,21 @@ console.log(JSON.stringify({{
     )
     out = json.loads(proc.stdout.strip().splitlines()[-1])
 
+    assert out["hasOpenUniverRoute"] is False
+    assert out["hasCreateDocRoute"] is False
+    assert out["hasReadRoute"] is False
+    assert out["hasWriteRoute"] is False
     assert out["jsonUploadStatus"] == 200
     assert out["jsonUploadBody"]["file"]["relPath"] == "个人上传与笔记/model_cfg.json"
     assert json.loads((ws_root / "个人上传与笔记" / "model_cfg.json").read_text("utf-8")) == {
         "retry": 3,
         "mode": "strict",
     }
-
-    row_map = {r[0]: r[1] for r in out["xlsxRows"] if len(r) >= 2}
-    assert row_map["合计"] == "600"
-    assert row_map["均值"] == "200"
-    assert row_map["站数"] == "3"
-    assert row_map["峰值"] == "300"
-    assert row_map["谷值"] == "120"
-    assert row_map["加权"] == "480"
-    assert row_map["复杂公式"] == "=XLOOKUP(A2,D:D,E:E)"
-
-    assert out["u1"]["ok"] is True and out["u1"]["cached"] is False
-    assert out["u1"]["univerRelPath"] == ".univer-cache/数据分析与图表专家/迎峰度冬负荷汇总.xlsx.univer"
-    assert out["u2"]["ok"] is True and out["u2"]["cached"] is True
+    assert not (ws_root / ".univer-cache").exists()
+    assert (ws_root / "待整理" / "年度负荷分析.univer").is_file()
     assert all(not f.startswith(".") for f in out["folderNames"])
-    assert ["export", "迎峰度冬负荷汇总.xlsx.univer", "迎峰度冬负荷汇总.xlsx", "unit-sheet-1"] in out["univerCalls"]
+
+    synced_by_path = {it["rel_path"]: it["content_text"] for it in out["syncedItems"]}
+    assert "城南站" in synced_by_path["表格对账与数据专员/迎峰度冬负荷汇总.xlsx"]
+    assert "机房消防巡检" in synced_by_path["公文与汇报成稿专员/安全检查通知.docx"]
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Button, Icon, Modal, ensureQinghengStyles, useHostTheme } from '@dsh-web/ui';
+import { Button, Icon, Modal, ensureQinghengStyles, instanceApiUrl, useHostTheme } from '@dsh-web/ui';
 import { clearSessionEquipment } from '../composer/citationBus.js';
 import { ensureBlankSessionWithPreset } from '../session/startPresetSession.js';
 
@@ -143,7 +143,7 @@ function SessionDeleteConfirmOverlay({ ctx }) {
       }
 
       clearSessionEquipment(sid);
-      fetch('api/dsh-web-workspace/delete-session', {
+      fetch(instanceApiUrl('api/dsh-web-workspace/delete-session'), {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'content-type': 'application/json' },

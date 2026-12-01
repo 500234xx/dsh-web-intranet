@@ -1,10 +1,36 @@
 import React from 'react';
-import { Avatar, Icon } from '@dsh-web/ui';
+import { Avatar, BRAND_LOGO_DATA_URI, DEFAULT_PRODUCT_NAME, Icon } from '@dsh-web/ui';
 import * as P from '@deepseek-ai/dsh-client-ui-primitives';
 import { expectedUrlUser, useIdentity } from './identity.js';
 
+export function BrandMark({ size = 24, className = '' }) {
+  const src =
+    (typeof window !== 'undefined' && window.__DSH_BRAND_LOGO__) || BRAND_LOGO_DATA_URI;
+  const px = Number(size) || 24;
+  return (
+    <img
+      src={src}
+      width={px}
+      height={px}
+      alt=""
+      aria-hidden="true"
+      draggable={false}
+      data-testid="brand-logo-img"
+      className={`q-brand-logo ${className}`.trim()}
+      style={{
+        width: px,
+        height: px,
+        objectFit: 'contain',
+        display: 'block',
+        flexShrink: 0,
+      }}
+    />
+  );
+}
+
 export function BrandName() {
-  const title = (typeof window !== 'undefined' && window.__DSH_PRODUCT_NAME__) || '信通千问';
+  const title =
+    (typeof window !== 'undefined' && window.__DSH_PRODUCT_NAME__) || DEFAULT_PRODUCT_NAME;
   return (
     <span
       className="q-nav-brand"

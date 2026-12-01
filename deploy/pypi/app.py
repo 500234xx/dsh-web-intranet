@@ -57,7 +57,7 @@ ARTIFACT_CATEGORY_MAP = {c["id"]: c["label"] for c in ARTIFACT_CATEGORIES}
 _SEED_ARTIFACT_META = {
     "dsh-offline-helper-1.0.0.tar.gz": {
         "version": "1.0.0",
-        "description": "信通千问内网 pip / npm 软件源本机终端一键配置脚本与离线排障说明",
+        "description": "渝电光明内网 pip / npm 软件源本机终端一键配置脚本与离线排障说明",
     }
 }
 

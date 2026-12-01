@@ -39,7 +39,7 @@ if [ "$UNIT" != "mcp" ]; then
       --disable-session-crashed-bubble --disable-infobars --test-type \
       --disable-gpu \
       --proxy-server="${_PROXY_URL}" \
-      --proxy-bypass-list="127.0.0.1;localhost;platform;hub;verdaccio;pypi;model-gateway;mock-isc;supervision" \
+      --proxy-bypass-list="127.0.0.1;localhost;platform;hub;verdaccio;pypi;model-gateway;mock-isc" \
       --lang=zh-CN \
       --user-data-dir="$PROFILE_DIR" \
       --remote-debugging-address=127.0.0.1 \

@@ -16,6 +16,13 @@ function cleanConnectorTitle(m) {
   return String(m.title || m.id).trim();
 }
 
+function resolveCitationIcon(c) {
+  if (!c) return 'book';
+  if (c.scope === 'all' || c.id === '__library_all__') return 'layers';
+  if (c.scope === 'folder' || String(c.id || '').startsWith('__folder__:')) return 'folder';
+  return 'book';
+}
+
 export function ComposerCitationStrip({ sessionId }) {
   const { skills, mcps } = useRuntimeRoster();
   const sessionKey = sessionId || 'draft';
@@ -90,14 +97,22 @@ export function ComposerCitationStrip({ sessionId }) {
     });
   };
 
-  const labelText = equip.citations.length > 0 ? '当前引用：' : '当前已启用：';
+  const hasScopeCitation = equip.citations.some(
+    (c) => c.scope === 'all' || c.scope === 'folder',
+  );
+  const labelText =
+    equip.citations.length > 0
+      ? hasScopeCitation
+        ? '问答范围：'
+        : '当前引用：'
+      : '当前已启用：';
 
   return (
     <div
       className="q-cite-strip"
       data-testid="composer-citation-strip"
       role="region"
-      aria-label="当前会话引用与能力"
+      aria-label="当前会话问答范围与能力"
     >
       <span className="q-cite-strip__label">
         <Icon name={equip.citations.length > 0 ? 'book' : 'layers'} size={14} />
@@ -108,7 +123,7 @@ export function ComposerCitationStrip({ sessionId }) {
         {equip.citations.map((c) => (
           <Tag
             key={`cite-${c.id}`}
-            icon="book"
+            icon={resolveCitationIcon(c)}
             className="q-cite-chip"
             onRemove={() => removeCitation(c.id)}
           >

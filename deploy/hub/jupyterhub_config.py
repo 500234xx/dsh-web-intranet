@@ -227,6 +227,9 @@ if IDLE_TIMEOUT <= ACTIVITY_INTERVAL:
         "采样到的 last_activity，回收时长不比采样间隔大就会误收活跃实例"
     )
 c.JupyterHub.last_activity_interval = ACTIVITY_INTERVAL
+# OAuth 访问令牌有效期覆盖空闲回收窗口（至少 16 小时），配合单实例持久 cookie_secret 与多状态池，
+# 消除使用中途高频触发 OAuth 重定向风暴；停用/撤权账号由 Hub Admin API 主动即时吊销令牌，不受此有效期影响。
+c.JupyterHub.oauth_token_expires_in = max(IDLE_TIMEOUT * 2, 57600)
 
 # 实例已停时，访问 /user/<name> 打开的"server not running"页在 N 秒后
 # 自动点 Launch 发起拉起——配合实例页面的恢复看门狗（A6），用户开着
@@ -333,7 +336,7 @@ class IntranetSpawner(DockerSpawner):
         return await super().create_object()
 
     async def start_object(self):
-        network = os.environ.get("DSH_EGRESS_NETWORK", "dsh-web_egress")
+        network = os.environ.get("DSH_EGRESS_NETWORK", "dsh-web-egress")
         try:
             await asyncio.to_thread(
                 self.client.connect_container_to_network,
@@ -367,24 +370,58 @@ c.Spawner.cmd = ["/opt/dsh-web/start.sh"]
 # NET_ADMIN 只给实例自己的 netns 配 iptables（internal 分段），非特权模式
 c.DockerSpawner.extra_host_config = {"cap_add": ["NET_ADMIN"]}
 
+_inst_hub_api_url = os.environ.get("DSH_INSTANCE_HUB_API_URL", "").strip().rstrip("/")
+if _inst_hub_api_url:
+    c.Spawner.hub_connect_url = _inst_hub_api_url
+
+_inst_platform_url = (
+    os.environ.get("DSH_INSTANCE_PLATFORM_URL", "").strip().rstrip("/")
+    or PLATFORM_INTERNAL_URL
+)
+_inst_egress_proxy_url = (
+    os.environ.get("DSH_INSTANCE_EGRESS_PROXY_URL", "").strip()
+    or os.environ.get("DSH_EGRESS_PROXY_URL", "http://egress-proxy:3128")
+)
+_inst_llm_gateway_url = (
+    os.environ.get("DSH_INSTANCE_LLM_GATEWAY_URL", "").strip().rstrip("/")
+    or LLM_GATEWAY_URL
+)
+_inst_npm_registry = (
+    os.environ.get("DSH_INSTANCE_NPM_REGISTRY", "").strip().rstrip("/")
+    or os.environ.get("DSH_NPM_REGISTRY", "http://verdaccio:4873").rstrip("/")
+)
+_inst_pypi_url = (
+    os.environ.get("DSH_INSTANCE_PYPI_URL", "").strip().rstrip("/")
+    or os.environ.get("DSH_PYPI_INTERNAL_URL", "http://pypi:8080").rstrip("/")
+)
+_inst_plugin_index_url = (
+    os.environ.get("DSH_INSTANCE_PLUGIN_INDEX_URL", "").strip()
+    or (
+        f"{_inst_platform_url}/plugin-index.json"
+        if os.environ.get("DSH_INSTANCE_PLATFORM_URL", "").strip()
+        else os.environ.get("DSH_PLUGIN_INDEX_URL", "")
+    )
+)
+
 # 传给实例的环境：对外来源（实例据此算 --public-url / --trusted-host）
 c.DockerSpawner.environment = {
     "DSH_PUBLIC_ORIGIN": PUBLIC_ORIGIN,
-    "DSH_MODEL_BASE_URL": LLM_GATEWAY_URL,
+    "DSH_MODEL_BASE_URL": _inst_llm_gateway_url,
     "DSH_MODEL_LIST": DSH_MODEL_LIST,
-    # 平台后端内网地址（实例直连并用自身令牌自证身份）
-    "DSH_PLATFORM_URL": PLATFORM_INTERNAL_URL,
+    # 平台后端内网地址（单机走容器网，跨机 Worker 可设 DSH_INSTANCE_PLATFORM_URL）
+    "DSH_PLATFORM_URL": _inst_platform_url,
     # 受控双模出站代理网关地址（供容器与受控浏览器统一走代理出站）
-    "DSH_EGRESS_PROXY_URL": os.environ.get("DSH_EGRESS_PROXY_URL", "http://egress-proxy:3128"),
+    "DSH_EGRESS_PROXY_URL": _inst_egress_proxy_url,
     # 已注册服务的地址表：实例用它放行 internal + 插件发现端点
     "DSH_SERVICE_URLS": json.dumps(DSH_SERVICE_URLS, ensure_ascii=False),
     # 场景插件等 headless 补位插入表（通用机制，底座不写死任何场景名）
     "DSH_HEADLESS_INSERTS": os.environ.get("DSH_HEADLESS_INSERTS", ""),
     # 系统必须件预装名单（平台骨架：对话/资料库/工具箱/受控浏览器实况/个人设置/默认模型）
     "DSH_PLUGINS": os.environ.get("DSH_PLUGINS", "dsh-web-nav dsh-web-library dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model"),
-    "DSH_PLUGIN_INDEX_URL": os.environ.get("DSH_PLUGIN_INDEX_URL", ""),
-    # pnpm 默认源：实例 .npmrc 的 registry，指内网源而非公网
-    "DSH_NPM_REGISTRY": os.environ.get("DSH_NPM_REGISTRY", "http://verdaccio:4873"),
+    "DSH_PLUGIN_INDEX_URL": _inst_plugin_index_url,
+    # pnpm / pip 默认内网离线源（跨机 Worker 支持 DSH_INSTANCE_* 寻址）
+    "DSH_NPM_REGISTRY": _inst_npm_registry,
+    "DSH_PYPI_INTERNAL_URL": _inst_pypi_url,
     # 官方 ISC_SSO 源地址（供实例内统一认证识别，不含任何口令凭据）
     "DSH_IDP": os.environ.get("DSH_IDP", ""),
     "DSH_ISC_BASE": os.environ.get("DSH_ISC_BASE", ""),
@@ -548,7 +585,7 @@ _install_keep_alive_cull_guard()
 
 
 def _egress_gateway(spawner) -> str:
-    network = os.environ.get("DSH_EGRESS_NETWORK", "dsh-web_egress")
+    network = os.environ.get("DSH_EGRESS_NETWORK", "dsh-web-egress")
     try:
         info = spawner.client.inspect_network(network)
     except Exception:

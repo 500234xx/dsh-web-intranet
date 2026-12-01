@@ -28,7 +28,6 @@ export function SearchResults({
   query,
   hits = [],
   onOpenRelPath,
-  onOpenWorkbench,
   onCiteHit,
   onClear,
 }) {
@@ -115,15 +114,9 @@ export function SearchResults({
                   <Button
                     size="sm"
                     variant="ghost"
-                    onClick={() =>
-                      onOpenWorkbench({
-                        relPath,
-                        title: h.title || relPath.split('/').pop(),
-                        ext: h.ext || '',
-                      })
-                    }
+                    onClick={() => onOpenRelPath(relPath)}
                   >
-                    工作台编辑
+                    打开
                   </Button>
                   <Button
                     size="sm"

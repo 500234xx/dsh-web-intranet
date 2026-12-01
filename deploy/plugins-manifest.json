@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "description": "信通千问（dsh-web-intranet）工作台通用插件与内网黄金前端包唯一事实清单。镜像构建脚本（market-bundles.py / community-bundles.py）与平台能力目录（catalog.py）共用本清单，后期升级或增删插件仅需维护此文件。",
+  "description": "渝电光明（dsh-web-intranet）工作台纯离线通用插件与内网黄金前端包唯一事实清单。镜像构建脚本（market-bundles.py / community-bundles.py）与平台能力目录（catalog.py）共用本清单，后期升级或增删插件仅需维护此文件。",
   "dsh_version": "0.2.2-rc.2",
   "plugins": [
     {
@@ -30,47 +30,24 @@
       "source": "community",
       "license": "Apache-2.0",
       "default_enabled": true,
-      "title": "Office 表格与文档可视化编辑 (Univer)",
-      "description": "在工作台内直接对 Excel、Word、PPT 进行可视化预览、工具栏排版编辑、公式实时重算、草稿差异审阅及导入导出。",
+      "local_tarball": "vendor-plugins/dsh-univer-office-0.6.2.tgz",
+      "title": "Univer 全功能办公文档在线编辑套件",
+      "description": "内网去水印同源定制版，覆盖 Word、Excel、PPT、多维表与画板实时可视化预览、草稿对比与导入导出，支持与数字员工协同精修办公文档。",
       "sanitize": {
-        "strip_client_inject": [
-          "@deepseek-ai/dsh-client-ui-plugin-manager",
-          "@deepseek-ai/dsh-client-ui-settings-plugins"
-        ],
-        "strip_engines": true
+        "strip_engines": true,
+        "univer_intranet_defaults": true
       }
     },
     {
-      "id": "dsh-markdown-editor-typora",
-      "npm_name": "dsh-markdown-editor-typora",
-      "version": "2.1.11",
+      "id": "dsh-md-plus",
+      "npm_name": "dsh-md-plus",
+      "version": "0.6.2",
       "source": "community",
       "license": "MIT",
       "default_enabled": true,
-      "title": "Markdown 所见即所得编辑 (MarkPilot)",
-      "description": "提供所见即所得的 Markdown 笔记与报告编辑体验，实时渲染章节标题、表格、任务清单与大纲结构。",
+      "title": "对话排版增强与流程图直渲",
+      "description": "纯离线在对话回复中直接渲染可缩放、全屏与导出 PNG/SVG 的 Mermaid 流程图，并自动提供长表粘性表头折叠、CSV/Markdown 复制及 JSON/CSV/日志语义卡片。",
       "sanitize": {
-        "strip_client_inject": [
-          "@deepseek-ai/dsh-client-ui-plugin-manager",
-          "@deepseek-ai/dsh-client-ui-settings-plugins"
-        ],
-        "strip_engines": true
-      }
-    },
-    {
-      "id": "dsh-file-review",
-      "npm_name": "dsh-file-review",
-      "version": "0.9.1",
-      "source": "community",
-      "license": "MIT",
-      "default_enabled": true,
-      "title": "文本与代码差异审阅编辑",
-      "description": "支持常见纯文本、配置文件、脚本与方案草稿的页内直接编辑及逐行红绿差异对比审阅。",
-      "sanitize": {
-        "strip_client_inject": [
-          "@deepseek-ai/dsh-client-ui-plugin-manager",
-          "@deepseek-ai/dsh-client-ui-settings-plugins"
-        ],
         "strip_engines": true
       }
     },
@@ -82,9 +59,10 @@
       "license": "MIT",
       "default_enabled": true,
       "title": "对话内联交互图表看板",
-      "description": "在对话回复中直接渲染可交互的数据统计图表、指标看板、结构化对比卡与测算视图。",
+      "description": "在对话回复中直接渲染可交互的数据统计图表、指标看板、结构化对比卡与测算视图，默认全量开启并可在「设置 → 偏好设置」中按需调整档位。",
       "sanitize": {
-        "strip_engines": true
+        "strip_engines": true,
+        "genui_intranet_defaults": true
       }
     },
     {
@@ -114,6 +92,19 @@
       }
     },
     {
+      "id": "meow-memory",
+      "npm_name": "meow-memory",
+      "version": "0.33.4",
+      "source": "community",
+      "license": "MIT",
+      "default_enabled": true,
+      "title": "跨会话个人长期记忆",
+      "description": "在个人隔离空间内记录常用写作偏好、统计口径与高频专业术语，跨新开会话自动延续个人办公习惯。",
+      "sanitize": {
+        "strip_engines": true
+      }
+    },
+    {
       "id": "gongwen-skill",
       "npm_name": "gongwen-skill",
       "version": "2.17.0",
@@ -121,24 +112,11 @@
       "license": "MIT",
       "default_enabled": false,
       "title": "国标公文格式修复与修订留痕（GB/T 9704）",
-      "description": "按 GB/T 9704 国标检查修复 24 类公文版式要素并生成红字修订留痕文档，定稿直接沉淀至个人资料库。",
+      "description": "按 GB/T 9704 国标检查修复 24 类公文版式要素并生成红字修订留痕文档，纯离线运行，定稿直接沉淀至个人资料库。",
       "sanitize": {
         "drop_client": true,
-        "strip_engines": true
-      }
-    },
-    {
-      "id": "dsh-drawai",
-      "npm_name": "dsh-drawai",
-      "version": "0.4.10",
-      "source": "community",
-      "license": "MIT",
-      "default_enabled": false,
-      "title": "右侧栏 .drawio 可编辑流程图画布",
-      "description": "在对话右侧栏提供可视化拖拽编辑的 .drawio 业务流程图与系统架构图画布，作品自动沉淀至个人资料库。",
-      "sanitize": {
-        "drop_dependencies": ["npm"],
-        "strip_engines": true
+        "strip_engines": true,
+        "neutralize_public_net": true
       }
     },
     {
@@ -153,61 +131,16 @@
       "sanitize": {
         "strip_engines": true
       }
-    },
-    {
-      "id": "dsh-notify-me",
-      "npm_name": "dsh-notify-me",
-      "version": "1.28.5",
-      "source": "community",
-      "license": "MIT",
-      "default_enabled": false,
-      "title": "长任务后台完成浏览器提醒",
-      "description": "当长篇报告编制、大表数据稽核或网页巡检在后台执行完毕时，自动通过浏览器页签闪烁与桌面通知提醒查看结果。",
-      "sanitize": {
-        "strip_engines": true
-      }
-    },
-    {
-      "id": "dsh-deepread",
-      "npm_name": "dsh-deepread",
-      "version": "1.0.1",
-      "source": "community",
-      "license": "MIT",
-      "default_enabled": false,
-      "title": "长篇制度报告精读与思维导图提取",
-      "description": "针对长篇管理制度、可研报告与技术规范书进行章节拆解精读，支持导出 XMind (.mm) 与 Mermaid 思维导图至个人资料库。",
-      "sanitize": {
-        "strip_engines": true
-      }
-    },
-    {
-      "id": "dsh-agent-compare",
-      "npm_name": "dsh-agent-compare",
-      "version": "3.4.1",
-      "source": "community",
-      "license": "MIT",
-      "default_enabled": false,
-      "title": "多方案并排盲选比稿",
-      "description": "对同一公文起草、汇报提纲或技术方案任务并行生成 2 至 4 套候选初稿并排对照比选，择优定稿。",
-      "sanitize": {
-        "strip_engines": true
-      }
-    },
-    {
-      "id": "meow-memory",
-      "npm_name": "meow-memory",
-      "version": "0.33.4",
-      "source": "community",
-      "license": "MIT",
-      "default_enabled": false,
-      "title": "跨会话个人长期记忆",
-      "description": "在个人隔离空间内记录常用写作偏好、统计口径与高频专业术语，跨新开会话自动延续个人办公习惯。",
-      "sanitize": {
-        "strip_engines": true
-      }
     }
   ],
   "retired_builtin_ids": [
+    "dsh-office-kit",
+    "dsh-deepread",
+    "dsh-markdown-editor-typora",
+    "dsh-notify-me",
+    "dsh-drawai",
+    "dsh-file-review",
+    "dsh-agent-compare",
     "dsh-office-tools",
     "dsh-excel-chat",
     "@tt-a1i/archify-dsh",
@@ -222,6 +155,14 @@
     "mcp-office-toolkit",
     "mcp-enterprise-utils",
     "preset-platform-guide",
+    "preset-doc-writer",
+    "preset-ppt-expert",
+    "preset-kb-advisor",
+    "preset-data-analyst",
+    "preset-meeting-sec",
+    "preset-compliance-reviewer",
+    "preset-tech-architect",
+    "preset-portal-inspector",
     "skill-sgcc-gongwen",
     "skill-exec-pptx",
     "skill-excel-ledger",

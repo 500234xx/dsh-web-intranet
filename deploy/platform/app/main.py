@@ -30,6 +30,7 @@ from sqlalchemy import create_engine, text
 from app.catalog import CatalogStore, register_catalog_routes
 from app.foundation import (
     AuditLog,
+    AutomationKeyStore,
     KeepAliveStore,
     PlatformAccessStore,
     ServiceStore,
@@ -127,6 +128,7 @@ service_store = ServiceStore(engine)
 user_status_store = UserStatusStore(engine)
 access_store = PlatformAccessStore(engine, is_admin_fn=lambda u: _is_admin(u))
 keep_alive_store = KeepAliveStore(engine)
+automation_key_store = AutomationKeyStore(engine)
 catalog_store = CatalogStore(engine)
 library_store = LibraryStore(engine)
 egress_store = EgressWhitelistStore(engine)
@@ -280,7 +282,7 @@ def whoami(request: Request):
         if not access_store.is_platform_access_allowed(name):
             return JSONResponse(
                 {
-                    "error": "当前账号暂未开通「信通千问」平台使用权限，请联系管理员在运营管理台开通授权",
+                    "error": "当前账号暂未开通「渝电光明」平台使用权限，请联系管理员在运营管理台开通授权",
                     "code": "not_authorized",
                 },
                 status_code=403,
@@ -387,7 +389,7 @@ def oauth_callback(request: Request, code: str = "", state: str = ""):
             return JSONResponse({"error": "account disabled"}, status_code=403)
     if not access_store.is_platform_access_allowed(name):
         accept = (request.headers.get("accept") or "").lower()
-        msg = "当前账号暂未开通「信通千问」平台使用权限，请联系管理员在运营管理台开通授权"
+        msg = "当前账号暂未开通「渝电光明」平台使用权限，请联系管理员在运营管理台开通授权"
         if "text/html" in accept and "application/json" not in accept:
             from fastapi.responses import HTMLResponse
 
@@ -563,7 +565,7 @@ def _check_platform_access(username: str):
     """平台准入范围硬拦截：未纳入准入范围的账号拒绝访问任何平台页面与 API（403）。"""
     if not access_store.is_platform_access_allowed(username):
         raise _AuthDenied(
-            "当前账号暂未开通「信通千问」平台使用权限，请联系管理员在运营管理台开通授权",
+            "当前账号暂未开通「渝电光明」平台使用权限，请联系管理员在运营管理台开通授权",
             403,
         )
 
@@ -745,9 +747,9 @@ def _render_access_denied_html(username: str, display_name: str = "", message: s
     import html as _html
 
     who = _html.escape(f"{display_name}（{username}）" if display_name else username)
-    prod = _html.escape(os.environ.get("DSH_PRODUCT_NAME", "信通千问"))
+    prod = _html.escape(os.environ.get("DSH_PRODUCT_NAME", "渝电光明"))
     msg = _html.escape(
-        message or f"当前账号暂未开通「{os.environ.get('DSH_PRODUCT_NAME', '信通千问')}」平台使用权限，请联系管理员在运营管理台开通授权"
+        message or f"当前账号暂未开通「{os.environ.get('DSH_PRODUCT_NAME', '渝电光明')}」平台使用权限，请联系管理员在运营管理台开通授权"
     )
     who_line = f'当前登录账号为 <span class="who">{who}</span>。<br>' if who else ""
     return f"""<!DOCTYPE html>
@@ -756,6 +758,7 @@ def _render_access_denied_html(username: str, display_name: str = "", message: s
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{prod} · 暂未开通访问权限</title>
+<link rel="icon" type="image/png" href="{SERVICE_PATH}/ops-assets/brand-logo.png">
 <link rel="stylesheet" href="{SERVICE_PATH}/ops-assets/qingheng.css">
 <style>
   * {{ box-sizing: border-box; }}
@@ -772,9 +775,11 @@ def _render_access_denied_html(username: str, display_name: str = "", message: s
     text-align: center; box-shadow: var(--q-shadow-card);
   }}
   .brand {{
-    font-size: 20px; line-height: 28px; font-weight: 600;
+    display: inline-flex; align-items: center; justify-content: center; gap: 9px;
+    font-size: 20px; line-height: 28px; font-weight: 650;
     color: var(--q-text-1); margin-bottom: 16px;
   }}
+  .brand img {{ width: 28px; height: 28px; object-fit: contain; display: block; }}
   h1 {{ font-size: 16px; font-weight: 600; margin: 0 0 8px; color: var(--q-text-1); }}
   .desc {{ color: var(--q-text-2); font-size: 13px; margin: 0 0 24px; line-height: 1.65; }}
   .who {{
@@ -793,7 +798,7 @@ def _render_access_denied_html(username: str, display_name: str = "", message: s
 </head>
 <body class="q-root" data-theme="light">
 <div class="card">
-  <div class="brand">{prod}</div>
+  <div class="brand"><img src="{SERVICE_PATH}/ops-assets/brand-logo.png" width="28" height="28" alt=""><span>{prod}</span></div>
   <h1>暂未开通平台使用权限</h1>
   <p class="desc">{who_line}{msg}</p>
   <div class="actions">
@@ -810,13 +815,14 @@ def _render_forbidden_html(username: str, display_name: str = "") -> str:
 
     who = _html.escape(f"{display_name}（{username}）" if display_name else username)
     user_href = f"/user/{urllib.parse.quote(username, safe='')}/" if username else "/hub/home"
-    prod = _html.escape(os.environ.get("DSH_PRODUCT_NAME", "信通千问"))
+    prod = _html.escape(os.environ.get("DSH_PRODUCT_NAME", "渝电光明"))
     return f"""<!DOCTYPE html>
 <html lang="zh">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{prod} · 访问受限</title>
+<link rel="icon" type="image/png" href="{SERVICE_PATH}/ops-assets/brand-logo.png">
 <link rel="stylesheet" href="{SERVICE_PATH}/ops-assets/qingheng.css">
 <style>
   * {{ box-sizing: border-box; }}
@@ -833,9 +839,11 @@ def _render_forbidden_html(username: str, display_name: str = "") -> str:
     text-align: center; box-shadow: var(--q-shadow-card);
   }}
   .brand {{
-    font-size: 20px; line-height: 28px; font-weight: 600;
+    display: inline-flex; align-items: center; justify-content: center; gap: 9px;
+    font-size: 20px; line-height: 28px; font-weight: 650;
     color: var(--q-text-1); margin-bottom: 16px;
   }}
+  .brand img {{ width: 28px; height: 28px; object-fit: contain; display: block; }}
   h1 {{ font-size: 16px; font-weight: 600; margin: 0 0 8px; color: var(--q-text-1); }}
   .desc {{ color: var(--q-text-2); font-size: 13px; margin: 0 0 24px; line-height: 1.65; }}
   .who {{
@@ -854,7 +862,7 @@ def _render_forbidden_html(username: str, display_name: str = "") -> str:
 </head>
 <body class="q-root" data-theme="light">
 <div class="card">
-  <div class="brand">{prod}</div>
+  <div class="brand"><img src="{SERVICE_PATH}/ops-assets/brand-logo.png" width="28" height="28" alt=""><span>{prod}</span></div>
   <h1>无权访问运营管理台</h1>
   <p class="desc">
     当前登录身份为 <span class="who">{who}</span>。<br>
@@ -918,6 +926,8 @@ def ops_assets(asset_path: str, request: Request):
         media_type = "application/javascript; charset=utf-8"
     elif ext == ".css":
         media_type = "text/css; charset=utf-8"
+    elif ext == ".png":
+        media_type = "image/png"
     else:
         return JSONResponse({"error": "unsupported asset", "code": "bad_asset"}, status_code=404)
     with open(full, "rb") as f:
@@ -1273,14 +1283,20 @@ async def ops_set_keep_alive(username: str, request: Request):
 
 
 async def api_automation_trigger(request: Request):
-    """受控外部自动化唤醒与任务投递入口（强制 Bearer DSH_PLATFORM_API_TOKEN 恒定时间比对）。"""
+    """受控外部自动化唤醒、任务投递与会话续跑入口（支持主令牌与独立 ak-... 密钥恒定时间鉴权）。"""
     auth = request.headers.get("authorization", "")
     parts = auth.split(None, 1)
     if len(parts) != 2 or parts[0].lower() != "bearer":
         return JSONResponse({"error": "Bearer token required"}, status_code=401)
     provided_token = parts[1].strip()
-    if not provided_token or not SERVICE_TOKEN or not hmac.compare_digest(provided_token, SERVICE_TOKEN):
+    if not provided_token:
         return JSONResponse({"error": "invalid bearer token"}, status_code=403)
+
+    is_master = bool(SERVICE_TOKEN and hmac.compare_digest(provided_token, SERVICE_TOKEN))
+    matched_key = None if is_master else automation_key_store.verify_and_touch(provided_token)
+    if not is_master and matched_key is None:
+        return JSONResponse({"error": "invalid bearer token"}, status_code=403)
+    caller_label = "master-token" if is_master else f"key:{matched_key['name']}"
 
     try:
         body = await request.json()
@@ -1296,6 +1312,10 @@ async def api_automation_trigger(request: Request):
     prompt = str(body.get("prompt") or "").strip()
     raw_preset = body.get("preset_id")
     preset_id = str(raw_preset).strip() if raw_preset is not None and str(raw_preset).strip() else None
+    raw_sid = body.get("session_id")
+    session_id = str(raw_sid).strip() if raw_sid is not None and str(raw_sid).strip() else None
+    if session_id and not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", session_id):
+        return JSONResponse({"error": "非法的 session_id 格式"}, status_code=400)
     wait = bool(body.get("wait", False))
     try:
         timeout_sec = max(5, min(600, int(body.get("timeout_sec", 120) or 120)))
@@ -1399,6 +1419,7 @@ async def api_automation_trigger(request: Request):
                         "username": username,
                         "prompt": prompt,
                         "preset_id": preset_id,
+                        **({"session_id": session_id} if session_id else {}),
                         "wait": wait,
                         "timeout_sec": timeout_sec,
                     },
@@ -1434,6 +1455,7 @@ async def api_automation_trigger(request: Request):
             )
         task_res = gr.json()
 
+    resolved_sid = (task_res.get("session_id") if isinstance(task_res, dict) else None) or session_id or ""
     audit_store.record(
         "automation",
         "automation_trigger",
@@ -1444,7 +1466,10 @@ async def api_automation_trigger(request: Request):
             "has_prompt": bool(prompt),
             "prompt_len": len(prompt),
             "wait": wait,
+            "caller": caller_label,
+            "resumed": bool(session_id),
         },
+        session_id=resolved_sid,
         preset_id=preset_id or "",
     )
     return {
@@ -1452,8 +1477,117 @@ async def api_automation_trigger(request: Request):
         "username": username,
         "spawned": spawned,
         "ready": True,
+        "session_id": resolved_sid or None,
         "task": task_res,
     }
+
+
+def ops_list_automation_keys(request: Request):
+    _, err = _require_admin(request)
+    if err:
+        return err
+    return {
+        "ok": True,
+        "public_origin": PUBLIC_ORIGIN,
+        "endpoint": f"{PUBLIC_ORIGIN}/services/platform/api/automation/trigger",
+        "items": automation_key_store.list_keys(),
+    }
+
+
+async def ops_create_automation_key(request: Request):
+    actor, err = _require_admin(request)
+    if err:
+        return err
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "请求体必须是合法 JSON"}, status_code=400)
+    name = str((body or {}).get("name") or "").strip() if isinstance(body, dict) else ""
+    try:
+        item, raw_token = automation_key_store.create_key(actor, name)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    audit_store.record(
+        actor,
+        "automation_key_create",
+        item["name"],
+        {"key_id": item["id"], "prefix": item["prefix"]},
+    )
+    return {"ok": True, "item": item, "api_key": raw_token}
+
+
+def ops_revoke_automation_key(key_id: str, request: Request):
+    actor, err = _require_admin(request)
+    if err:
+        return err
+    removed = automation_key_store.revoke_key(actor, key_id)
+    if removed is None:
+        return JSONResponse({"error": "未找到该自动化接入密钥"}, status_code=404)
+    audit_store.record(
+        actor,
+        "automation_key_revoke",
+        removed["name"],
+        {"key_id": removed["id"], "prefix": removed["prefix"]},
+    )
+    return {"ok": True, "revoked": removed}
+
+
+def _load_migration_tool_module():
+    import importlib.util
+    from pathlib import Path
+
+    candidates = [
+        Path("/app/migration-tool.py"),
+        Path(__file__).resolve().parents[2] / "migration-tool.py",
+    ]
+    for p in candidates:
+        if p.is_file():
+            spec = importlib.util.spec_from_file_location("dsh_migration_tool", p)
+            if spec and spec.loader:
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                return mod
+    raise RuntimeError("未找到 migration-tool.py 备份模块")
+
+
+async def ops_export_backup(request: Request):
+    actor, err = _require_admin(request)
+    if err:
+        return err
+    import datetime as _dt
+    import tempfile
+    from pathlib import Path
+
+    def _build_archive() -> tuple[bytes, dict]:
+        mod = _load_migration_tool_module()
+        with tempfile.TemporaryDirectory(prefix="dsh-ops-backup-") as td:
+            out_tar = Path(td) / "dsh-logical-backup.tar.gz"
+            manifest = mod.export_migration(out_tar, sa_engine=engine, skip_volumes=True)
+            return out_tar.read_bytes(), manifest
+
+    try:
+        tar_bytes, manifest = await asyncio.to_thread(_build_archive)
+    except Exception as exc:
+        return JSONResponse({"error": f"生成逻辑备份归档失败: {exc}"}, status_code=500)
+
+    sh_tz = _dt.timezone(_dt.timedelta(hours=8))
+    stamp = _dt.datetime.now(sh_tz).strftime("%Y%m%d-%H%M%S")
+    fname = f"dsh-platform-backup-{stamp}.tar.gz"
+    total_rows = sum(int(v or 0) for v in (manifest.get("tables") or {}).values())
+    audit_store.record(
+        actor,
+        "backup_export",
+        fname,
+        {"tables": len(manifest.get("tables") or {}), "rows": total_rows, "size_bytes": len(tar_bytes)},
+    )
+    return Response(
+        content=tar_bytes,
+        media_type="application/gzip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{fname}"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 def _probe(url: str, timeout: float = 3.0):
@@ -1576,7 +1710,7 @@ def ops_health(request: Request):
     return {"services": out_services}
 
 
-# ---- 唯一模型网关运营：员工端收敛为唯一逻辑模型（dsh-default / 信通千问），后台维护主备池与热切换 ----
+# ---- 唯一模型网关运营：员工端收敛为唯一逻辑模型（dsh-default / 渝电光明），后台维护主备池与热切换 ----
 
 _LITELLM = os.environ.get(
     "DSH_MODEL_GATEWAY_URL", "http://model-gateway:4000").rstrip("/")
@@ -1593,7 +1727,7 @@ def _tier_defs() -> list:
         return [
             {
                 "id": "dsh-default",
-                "name": "信通千问",
+                "name": "渝电光明",
                 "default": "intranet-chat",
                 "contextWindow": 200000,
             }
@@ -2046,12 +2180,26 @@ def ops_overview(request: Request):
         library_docs_total = 0
 
     top_presets = []
+    catalog_titles: dict[str, str] = {"standard": "通用助手"}
     try:
-        preset_titles = {"standard": "通用助手"}
-        for crow in catalog_store.list_all(category="preset"):
-            pid = (crow.get("spec") or {}).get("presetId") or crow["item"]
-            preset_titles[pid] = crow["title"]
-            preset_titles[crow["item"]] = crow["title"]
+        preset_canon: dict[str, tuple[str, str]] = {"standard": ("standard", "通用助手")}
+        for crow in catalog_store.list_all():
+            item_key = str(crow["item"])
+            title_val = str(crow["title"] or item_key)
+            catalog_titles[item_key] = title_val
+            short_key = item_key.split("/")[-1]
+            catalog_titles.setdefault(short_key, title_val)
+            if crow.get("category") == "preset":
+                pid = str((crow.get("spec") or {}).get("presetId") or "").strip()
+                aliases = {item_key, short_key}
+                if pid:
+                    aliases.add(pid)
+                if short_key.startswith("preset-"):
+                    aliases.add(short_key[7:])
+                for ak in aliases:
+                    if ak:
+                        preset_canon[ak] = (item_key, title_val)
+                        catalog_titles[ak] = title_val
         with engine.connect() as conn:
             tp_rows = conn.execute(
                 text(
@@ -2060,17 +2208,24 @@ def ops_overview(request: Request):
                     " WHERE preset_id IS NOT NULL AND preset_id <> ''"
                     " GROUP BY preset_id"
                     " ORDER BY cnt DESC"
-                    " LIMIT 6"
                 )
             ).all()
+        merged_presets: dict[str, dict] = {}
         for r_tp in tp_rows:
             pid = str(r_tp.preset_id)
-            top_presets.append({
-                "preset_id": pid,
-                "title": preset_titles.get(pid) or pid,
-                "count": int(r_tp.cnt or 0),
-                "sessions": int(r_tp.sess_cnt or 0),
-            })
+            if pid not in preset_canon:
+                continue
+            canon_id, canon_title = preset_canon[pid]
+            bucket = merged_presets.setdefault(
+                canon_id,
+                {"preset_id": canon_id, "title": canon_title, "count": 0, "sessions": 0},
+            )
+            bucket["count"] += int(r_tp.cnt or 0)
+            bucket["sessions"] += int(r_tp.sess_cnt or 0)
+        top_presets = sorted(
+            merged_presets.values(),
+            key=lambda x: (-x["count"], x["preset_id"]),
+        )[:6]
     except Exception:
         top_presets = []
 
@@ -2085,6 +2240,7 @@ def ops_overview(request: Request):
         "egress_mode": egress_mode,
         "library_docs_total": library_docs_total,
         "top_presets": top_presets,
+        "catalog_titles": catalog_titles,
         "health": health,
         "unhealthy": unhealthy,
         "ops_last": audit_store.list(12, exclude_actions=_sync_noise),
@@ -2637,6 +2793,26 @@ for prefix in ("", SERVICE_PATH):
         prefix + "/api/automation/trigger",
         api_automation_trigger,
         methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/automation-keys",
+        ops_list_automation_keys,
+        methods=["GET"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/automation-keys",
+        ops_create_automation_key,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/automation-keys/{key_id}",
+        ops_revoke_automation_key,
+        methods=["DELETE"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/backup/export",
+        ops_export_backup,
+        methods=["GET"],
     )
     app.add_api_route(
         prefix + "/api/admin/instances/{username}/stop",

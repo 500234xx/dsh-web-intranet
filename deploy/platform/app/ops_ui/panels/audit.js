@@ -5,6 +5,7 @@ import {
   api,
   auditActorLabel,
   auditTargetLabel,
+  buildCatalogTitleMap,
   closeModal,
   esc,
   flattenOrgTree,
@@ -99,7 +100,7 @@ function openFrameZoomModal(frames, startIdx) {
   renderIdx();
 }
 
-async function openSessionReplayReader(sid, actorLabel, presetLabel) {
+async function openSessionReplayReader(sid, actorLabel, presetLabel, catalogTitleMap) {
   const replayRoot = document.getElementById('ops-replay-root');
   if (!replayRoot) return;
 
@@ -150,7 +151,7 @@ async function openSessionReplayReader(sid, actorLabel, presetLabel) {
                           det.reason && ev.action !== 'turn_end' ? det.reason : '',
                         ].filter(Boolean);
                         const bodyText = bodyParts.join('\n');
-                        const targetDisp = auditTargetLabel(ev);
+                        const targetDisp = auditTargetLabel(ev, catalogTitleMap);
                         const toolBadge = ev.tool_name ? toolNameLabel(ev.tool_name) : '';
                         return `
                         <li class="q-tl__item" data-tone="${ev.is_error ? 'danger' : 'done'}">
@@ -205,14 +206,10 @@ async function openSessionReplayReader(sid, actorLabel, presetLabel) {
 
 export async function renderAudit(view, toolsEl) {
   const [catRes, uRes] = await Promise.all([
-    api('/admin/catalog?category=preset'),
+    api('/admin/catalog'),
     api('/admin/users'),
   ]);
-  const presetMap = { standard: '通用助手' };
-  for (const p of (catRes.data && catRes.data.items) || []) {
-    const pid = (p.spec && p.spec.presetId) || p.item;
-    presetMap[pid] = p.title;
-  }
+  const catalogTitleMap = buildCatalogTitleMap((catRes.data && catRes.data.items) || []);
   const users = (uRes.data && uRes.data.users) || [];
   const orgs = (uRes.data && uRes.data.orgs) || [];
   const userNameMap = new Map(users.map((u) => [u.username, u.real_name ? `${u.real_name} (${u.username})` : u.username]));
@@ -293,7 +290,7 @@ export async function renderAudit(view, toolsEl) {
                   ? sessions
                       .map((s) => {
                         const pid = s.preset_id || 'standard';
-                        const pLabel = presetMap[pid] || '通用助手';
+                        const pLabel = catalogTitleMap.get(pid) || '通用助手';
                         const actorDisp = auditActorLabel(s.actor, userNameMap);
                         return `
                     <tr class="q-row">
@@ -322,6 +319,7 @@ export async function renderAudit(view, toolsEl) {
             btn.getAttribute('data-open-replay'),
             btn.getAttribute('data-actor'),
             btn.getAttribute('data-preset'),
+            catalogTitleMap,
           );
       });
     } else {
@@ -351,7 +349,7 @@ export async function renderAudit(view, toolsEl) {
                     <td class="q-subtle q-nowrap">${esc(fmtTime(e.at))}</td>
                     <td class="q-nowrap" style="font-weight:500;">${esc(actorDisp)}</td>
                     <td><span class="q-tag">${esc(actionLabel(e.action))}</span></td>
-                    <td class="q-muted">${esc(String(auditTargetLabel(e) || '—').slice(0, 140))}</td>
+                    <td class="q-muted">${esc(String(auditTargetLabel(e, catalogTitleMap) || '—').slice(0, 140))}</td>
                     <td class="q-subtle">${e.duration_ms != null ? `${e.duration_ms} ms` : '—'}</td>
                   </tr>
                 `;

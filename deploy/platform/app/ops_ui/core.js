@@ -190,6 +190,9 @@ const ACTION_MAP = {
   instance_restart: '重启个人工作台',
   instance_keep_alive_update: '变更实例常驻保活',
   automation_trigger: '触发外部自动唤醒',
+  automation_key_create: '签发自动化接入密钥',
+  automation_key_revoke: '吊销自动化接入密钥',
+  backup_export: '导出平台逻辑备份',
   ops_recycle: '回收闲置实例',
   runtime_quota: '调整实例资源配额',
   preset_select: '切换数字员工',
@@ -230,6 +233,7 @@ const ACTION_MAP = {
   egress_rule_update: '更新联网访问规则',
   egress_rule_delete: '移除联网访问规则',
   egress_test: '执行网址连通测试',
+  mcp_probe: '测试连接器连通与工具发现',
   egress_blocked: '拦截受限网络访问',
   plugin_publish: '发布或编辑官方能力',
   plugin_unpublish: '下架目录能力',
@@ -285,7 +289,7 @@ export function actionLabel(code) {
 }
 
 const TOOL_NAME_MAP = {
-  'dsh-default': '信通千问模型',
+  'dsh-default': '渝电光明模型',
   controlled_playwright: '网页操作',
   browser_navigate: '网页访问',
   browser_navigate_back: '返回上一页',
@@ -399,11 +403,33 @@ export function auditActorLabel(actor, userNameMap) {
   return key;
 }
 
-export function auditTargetLabel(ev) {
+export function buildCatalogTitleMap(items) {
+  const map = new Map([['standard', '通用助手']]);
+  for (const row of Array.isArray(items) ? items : []) {
+    if (!row || !row.item) continue;
+    const itemKey = String(row.item);
+    const titleVal = String(row.title || itemKey);
+    map.set(itemKey, titleVal);
+    const shortKey = itemKey.split('/').pop() || itemKey;
+    if (!map.has(shortKey)) map.set(shortKey, titleVal);
+    if (row.category === 'preset') {
+      const pid = row.spec && row.spec.presetId ? String(row.spec.presetId).trim() : '';
+      if (pid) map.set(pid, titleVal);
+      if (shortKey.startsWith('preset-')) map.set(shortKey.slice(7), titleVal);
+    }
+  }
+  return map;
+}
+
+export function auditTargetLabel(ev, catalogTitleMap) {
   const t = String((ev && ev.target) || '').trim();
   const act = String((ev && ev.action) || '').trim();
   const det = (ev && ev.detail) || {};
   if (!t) return det.summary || det.url || '';
+  if (t === 'standard') return '通用助手';
+  if (catalogTitleMap && typeof catalogTitleMap.get === 'function' && catalogTitleMap.has(t)) {
+    return catalogTitleMap.get(t);
+  }
   if (t.startsWith('personal:')) return `个人资料库 (${t.slice(9)})`;
   if (t === 'self-restart') return '员工自助重启工作台';
   if (t === 'instances') return '工作台实例池';
@@ -420,7 +446,7 @@ export function auditTargetLabel(ev) {
   if (/^mcp__|^browser_|^controlled_playwright$/i.test(t)) {
     return det.summary || det.url || toolNameLabel(t);
   }
-  const slashMcp = t.match(/^(?:platform|mcp-demo)\/([a-z0-9_]+)$/i);
+  const slashMcp = t.match(/^platform\/([a-z0-9_]+)$/i);
   if (slashMcp) {
     return toolNameLabel(slashMcp[1]);
   }
@@ -760,6 +786,7 @@ const PANELS = {
 const LEGACY_PANEL_MAP = {
   models: { panel: 'governance', opts: { tab: 'models' } },
   security: { panel: 'governance', opts: { tab: 'security' } },
+  external: { panel: 'governance', opts: { tab: 'external' } },
   audit: { panel: 'governance', opts: { tab: 'audit' } },
 };
 

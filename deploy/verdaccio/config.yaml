@@ -1,5 +1,5 @@
 storage: /verdaccio/storage
-max_body_size: 100mb
+max_body_size: 150mb
 auth:
   htpasswd:
     file: /verdaccio/storage/htpasswd

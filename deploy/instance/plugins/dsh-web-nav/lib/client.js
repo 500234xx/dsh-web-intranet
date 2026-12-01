@@ -123,6 +123,10 @@ function Icon({ name, size = 16, filled = false, className = "", title, style })
   );
 }
 
+// deploy/instance/ui-kit/src/brand.js
+var DEFAULT_PRODUCT_NAME = "渝电光明";
+var BRAND_LOGO_DATA_URI = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA5NiA5NiIgZmlsbD0ibm9uZSI+CiAgPGRlZnM+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImNxLWJnIiB4MT0iMTAiIHkxPSI2IiB4Mj0iODYiIHkyPSI5MCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjMEI5NDdDIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iNTIlIiBzdG9wLWNvbG9yPSIjMDA2QjVCIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzAwNDkzRSIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0iY3EtcmltIiB4MT0iMTQiIHkxPSI2IiB4Mj0iODIiIHkyPSI5MCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjOUFGOEUxIiBzdG9wLW9wYWNpdHk9IjAuMzgiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSI1NSUiIHN0b3AtY29sb3I9IiNGRkZGRkYiIHN0b3Atb3BhY2l0eT0iMC4wNiIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiMwMDJFMjciIHN0b3Atb3BhY2l0eT0iMC4yOCIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0iY3EtdGFpbCIgeDE9IjY2IiB5MT0iNTIiIHgyPSI4MCIgeTI9IjY2IiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiNGRkZGRkYiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjOUVGN0UyIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogIDwvZGVmcz4KICA8cmVjdCB4PSI0IiB5PSI0IiB3aWR0aD0iODgiIGhlaWdodD0iODgiIHJ4PSIyMiIgZmlsbD0idXJsKCNjcS1iZykiLz4KICA8cmVjdCB4PSI0Ljc1IiB5PSI0Ljc1IiB3aWR0aD0iODYuNSIgaGVpZ2h0PSI4Ni41IiByeD0iMjEuMjUiIHN0cm9rZT0idXJsKCNjcS1yaW0pIiBzdHJva2Utd2lkdGg9IjEuNSIvPgogIDxwYXRoIGQ9Ik0zOC45IDM3LjJBMTQuNSAxNC41IDAgMSAwIDM4LjkgNTguOCIgc3Ryb2tlPSIjRkZGRkZGIiBzdHJva2Utd2lkdGg9IjcuNiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+CiAgPGNpcmNsZSBjeD0iNjMuNiIgY3k9IjQ4IiByPSIxNC41IiBzdHJva2U9IiNGRkZGRkYiIHN0cm9rZS13aWR0aD0iNy42Ii8+CiAgPHBhdGggZD0iTTY4LjYgNTMuNkw3OS4yIDY0LjIiIHN0cm9rZT0idXJsKCNjcS10YWlsKSIgc3Ryb2tlLXdpZHRoPSI3LjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgo8L3N2Zz4=";
+
 // deploy/instance/ui-kit/src/utils.js
 var import_react2 = require("react");
 
@@ -397,6 +401,13 @@ function avatarSlot(seed = "") {
     h = h * 31 + s.charCodeAt(i) >>> 0;
   }
   return h % 6;
+}
+function instanceApiUrl(apiPath) {
+  const clean = String(apiPath || "").replace(/^\/+/, "");
+  if (typeof window === "undefined") return `/${clean}`;
+  const m = String(window.location.pathname || "").match(/^(\/user\/[^/]+)/);
+  const prefix = m ? m[1] : "";
+  return `${prefix}/${clean}`;
 }
 
 // deploy/instance/ui-kit/src/components.jsx
@@ -811,8 +822,32 @@ function AccountSection() {
 var import_react6 = __toESM(require("react"), 1);
 var P = __toESM(require("@deepseek-ai/dsh-client-ui-primitives"), 1);
 var import_jsx_runtime3 = require("react/jsx-runtime");
+function BrandMark({ size = 24, className = "" }) {
+  const src = typeof window !== "undefined" && window.__DSH_BRAND_LOGO__ || BRAND_LOGO_DATA_URI;
+  const px = Number(size) || 24;
+  return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+    "img",
+    {
+      src,
+      width: px,
+      height: px,
+      alt: "",
+      "aria-hidden": "true",
+      draggable: false,
+      "data-testid": "brand-logo-img",
+      className: `q-brand-logo ${className}`.trim(),
+      style: {
+        width: px,
+        height: px,
+        objectFit: "contain",
+        display: "block",
+        flexShrink: 0
+      }
+    }
+  );
+}
 function BrandName() {
-  const title = typeof window !== "undefined" && window.__DSH_PRODUCT_NAME__ || "信通千问";
+  const title = typeof window !== "undefined" && window.__DSH_PRODUCT_NAME__ || DEFAULT_PRODUCT_NAME;
   return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
     "span",
     {
@@ -882,6 +917,7 @@ var import_react7 = __toESM(require("react"), 1);
 var import_jsx_runtime4 = require("react/jsx-runtime");
 var ALLOWED_GENERAL_ITEMS = [
   "appearance",
+  "genui-cards",
   "font-size",
   "language",
   "transcript-view",
@@ -892,6 +928,18 @@ var APPEARANCE_ITEMS = [
   { value: "light", label: "浅色", testId: "theme-opt-light" },
   { value: "dark", label: "深色", testId: "theme-opt-dark" }
 ];
+var GENUI_MODE_ITEMS = [
+  { value: "plus", label: "全量", testId: "genui-opt-plus" },
+  { value: "standard", label: "标准", testId: "genui-opt-standard" },
+  { value: "mini", label: "精简", testId: "genui-opt-mini" },
+  { value: "off", label: "关闭", testId: "genui-opt-off" }
+];
+var GENUI_MODE_HINTS = {
+  plus: "支持完整交互图表、数据看板、对比卡与测算组件（默认）",
+  standard: "按需生成常见统计图表与结构化摘要卡片",
+  mini: "仅在必要时生成轻量数据概览卡，保持回答简洁",
+  off: "仅输出纯文本与标准 Markdown 排版，不生成交互卡片"
+};
 function readRawThemePreference(themeSvc, snapOverride) {
   const snap = snapOverride !== void 0 ? snapOverride : themeSvc?.getTheme?.();
   if (typeof snap === "string" && snap) return snap;
@@ -954,8 +1002,84 @@ function AppearancePreferenceRow({ themeService, subscribeTheme }) {
     )
   ] });
 }
+function GenuiCardsPreferenceRow() {
+  const [available, setAvailable] = (0, import_react7.useState)(false);
+  const [mode, setMode] = (0, import_react7.useState)("plus");
+  const [saving, setSaving] = (0, import_react7.useState)(false);
+  const [errorMsg, setErrorMsg] = (0, import_react7.useState)("");
+  (0, import_react7.useEffect)(() => {
+    let alive = true;
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    fetch(instanceApiUrl("api/dsh-genui/prompt"), {
+      credentials: "same-origin",
+      signal: controller?.signal
+    }).then((resp) => {
+      if (!resp.ok) return null;
+      return resp.json();
+    }).then((data) => {
+      if (!alive || !data || typeof data !== "object") return;
+      const m = typeof data.mode === "string" && GENUI_MODE_HINTS[data.mode] ? data.mode : "plus";
+      setMode(m);
+      setAvailable(true);
+    }).catch(() => {
+    });
+    return () => {
+      alive = false;
+      controller?.abort();
+    };
+  }, []);
+  if (!available) return null;
+  const handleChange = async (nextVal) => {
+    const target = GENUI_MODE_HINTS[nextVal] ? nextVal : "plus";
+    const prev = mode;
+    setMode(target);
+    setSaving(true);
+    setErrorMsg("");
+    try {
+      const resp = await fetch(instanceApiUrl("api/dsh-genui/prompt"), {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ mode: target, showPromptToggle: false })
+      });
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+      const saved = await resp.json().catch(() => null);
+      const finalMode = saved && GENUI_MODE_HINTS[saved.mode] ? saved.mode : target;
+      setMode(finalMode);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("dsh-genui-prompt-state", {
+            detail: { mode: finalMode, showPromptToggle: false }
+          })
+        );
+      }
+    } catch {
+      setMode(prev);
+      setErrorMsg("保存失败，请稍后重试");
+    } finally {
+      setSaving(false);
+    }
+  };
+  return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "dsh-st-appearance-row dsh-st-pref-row", "data-testid": "settings-genui-row", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "dsh-st-pref-meta", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "dsh-st-appearance-label", children: "对话可视化卡片" }),
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "dsh-st-pref-hint", "data-testid": "settings-genui-hint", children: errorMsg || GENUI_MODE_HINTS[mode] })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { style: { opacity: saving ? 0.65 : 1, flexShrink: 0 }, children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+      Segmented,
+      {
+        items: GENUI_MODE_ITEMS,
+        value: mode,
+        onChange: handleChange,
+        testId: "settings-genui-segmented"
+      }
+    ) })
+  ] });
+}
 function GeneralSection({ renderSlot, themeService, subscribeTheme }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "dsh-st-general", "data-testid": "dsh-general-settings", children: ALLOWED_GENERAL_ITEMS.map((id) => /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "dsh-st-item-group", "data-general-item": id, children: id === "appearance" ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(AppearancePreferenceRow, { themeService, subscribeTheme }) : renderSlot("settings.general.item", {}, { only: id }) }, id)) });
+  return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "dsh-st-general", "data-testid": "dsh-general-settings", children: ALLOWED_GENERAL_ITEMS.map((id) => /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "dsh-st-item-group", "data-general-item": id, children: id === "appearance" ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(AppearancePreferenceRow, { themeService, subscribeTheme }) : id === "genui-cards" ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(GenuiCardsPreferenceRow, {}) : renderSlot("settings.general.item", {}, { only: id }) }, id)) });
 }
 
 // deploy/instance/plugins/dsh-web-nav/src/SettingsPanel.jsx
@@ -1094,23 +1218,50 @@ function SettingsRoot(props) {
 
 // deploy/instance/plugins/dsh-web-nav/src/hostCleanupCss.js
 var HOST_CLEANUP_CSS = `
-/* 侧栏顶部静态品牌标识：纯排版锚点，不与「新对话」按钮重复竞争 */
+/* 侧栏顶部静态品牌标识：纯排版锚点，挂载渝电光明徽标与品牌字标，不与「+ 新会话」按钮重复竞争 */
+[class*="_brandIdentity"] {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  padding-left: 2px;
+}
+[class*="_brandMark"] {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex-shrink: 0 !important;
+}
+.q-brand-logo {
+  display: block;
+  object-fit: contain;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+[class*="_fishHitbox"] {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  cursor: default !important;
+}
+[class*="_fishHitbox"]:hover .q-brand-logo {
+  animation: none !important;
+  transform: none !important;
+}
 .q-nav-brand {
-  font-size: 16px;
+  display: inline-flex;
+  align-items: center;
+  font-size: 16.5px;
   line-height: 24px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-weight: 650;
+  letter-spacing: 0.015em;
   color: var(--dsw-alias-label-primary, var(--q-text-1));
   cursor: default;
   user-select: none;
-  padding: 2px 4px;
+  padding: 2px 2px 2px 0;
 }
 
-/* 单一事实源清零开发态角标、侧栏左上角、折叠窄栏及欢迎页的小鲸鱼徽标（严禁触碰 .widthHandle 与「对话 | 轨迹」栏） */
+/* 单一事实源清零开发态角标与宿主备用静态水印（严禁触碰 .widthHandle 与「对话 | 轨迹」栏） */
 [class*="_previewBadge"],
-[class*="_brandMark"],
-[class*="_railMark"],
-[class*="_fishHitbox"],
 [data-home-whale] {
   display: none !important;
 }
@@ -1121,7 +1272,6 @@ var HOST_CLEANUP_CSS = `
 [data-sidebar-workspace-header] button[aria-label*="workspace" i],
 button[aria-label="选择工作区"],
 button[aria-label="Choose workspace"],
-button:has([data-mp-docs-entry]),
 [data-raw-ws-sub="1"],
 aside [class*="_workspaceName"],
 nav [class*="_workspaceName"],
@@ -1359,6 +1509,20 @@ span[class*="_hostStatus"]:has(+ [data-presented-files-row]) {
   font-weight: 500;
   color: var(--q-text-1);
 }
+.dsh-st-pref-row {
+  align-items: center;
+}
+.dsh-st-pref-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.dsh-st-pref-hint {
+  font-size: var(--q-fs-caption);
+  line-height: 18px;
+  color: var(--q-text-3);
+}
 .dsh-st-item-group[data-general-item='font-size'] button[aria-controls] {
   display: none !important;
 }
@@ -1495,9 +1659,6 @@ var inject = {
   uiWorkspace: { required: false },
   workspaces: { required: false }
 };
-function EmptyBrandMark() {
-  return null;
-}
 function apply(ctx) {
   ensureQinghengStyles();
   ensureHostCleanupStyles();
@@ -1808,11 +1969,11 @@ function apply(ctx) {
   );
   ctx.slots.inject(
     "sidebar.brand.mark",
-    () => ctx.slots.register({ name: "sidebar.brand.mark" }, EmptyBrandMark)
+    () => ctx.slots.register({ name: "sidebar.brand.mark" }, BrandMark)
   );
   ctx.slots.inject(
     "conversation.hero.brand.mark",
-    () => ctx.slots.register({ name: "conversation.hero.brand.mark" }, EmptyBrandMark)
+    () => ctx.slots.register({ name: "conversation.hero.brand.mark" }, BrandMark)
   );
   ctx.slots.inject(
     "sidebar.brand.name",
