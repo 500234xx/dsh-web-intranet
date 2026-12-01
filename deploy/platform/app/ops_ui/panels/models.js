@@ -1,6 +1,24 @@
 import { api, closeModal, confirmModal, esc, openModal, toast } from '../core.js';
 
+function slugifyPoolId(modelName, existingIds) {
+  let base = String(modelName || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 52);
+  if (!base || !/^[a-z0-9]/.test(base)) base = 'model';
+  if (!existingIds.has(base)) return base;
+  for (let i = 2; i < 100; i += 1) {
+    const candidate = `${base.slice(0, 56)}-${i}`;
+    if (!existingIds.has(candidate)) return candidate;
+  }
+  return `${base.slice(0, 48)}-${Date.now() % 10000}`;
+}
+
 export async function renderModels(view, toolsEl) {
+  let currentPrimaryId = 'dsh-default';
+  let existingPoolIds = new Set();
+
   if (toolsEl) {
     toolsEl.innerHTML = `
       <button type="button" class="q-btn q-btn--primary q-btn--sm" id="btn-add-pool-model">+ 新增候选模型</button>
@@ -14,25 +32,34 @@ export async function renderModels(view, toolsEl) {
         html: `
           <form id="pool-add-form" style="display:flex;flex-direction:column;gap:14px;">
             <div class="q-field">
-              <label class="q-field__label">池内标识（小写字母、数字与连字符）</label>
-              <input class="q-input" name="id" placeholder="例如 qwen3-72b-backup" required />
+              <label class="q-field__label">上游接口地址（可选，留空沿用默认网关上游）</label>
+              <input class="q-input" name="base_url" placeholder="例如 http://10.185.66.98:11434/v1" />
+            </div>
+            <div class="q-field">
+              <label class="q-field__label">调用密钥（可选，单向存储不回显）</label>
+              <input class="q-input" type="password" name="api_key" autocomplete="new-password" placeholder="留空表示无鉴权或沿用默认密钥" />
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-discover-models">探测上游模型列表</button>
+              <span class="q-subtle" id="discover-hint">填写上方接口地址与密钥后，可一键拉取可用模型并自动填入</span>
+            </div>
+            <div id="discover-result-slot"></div>
+            <div class="q-field">
+              <label class="q-field__label">上游真实模型名</label>
+              <input class="q-input" name="upstream" placeholder="可点击上方探测结果自动填入，或手动输入" required />
             </div>
             <div class="q-field">
               <label class="q-field__label">展示名称</label>
-              <input class="q-input" name="name" placeholder="例如 千问 72B 灾备集群" required />
+              <input class="q-input" name="name" placeholder="例如 MiniMax 27（内网）" required />
             </div>
             <div class="q-field">
-              <label class="q-field__label">上游真实模型名</label>
-              <input class="q-input" name="upstream" placeholder="例如 Qwen3-72B-Instruct" required />
+              <label class="q-field__label">池内标识（小写字母、数字与连字符）</label>
+              <input class="q-input" name="id" placeholder="例如 minimax27" required />
             </div>
-            <div class="q-field">
-              <label class="q-field__label">专属接口地址（可选，留空沿用默认网关上游）</label>
-              <input class="q-input" name="base_url" placeholder="http://10.10.20.5:8000/v1" />
-            </div>
-            <div class="q-field">
-              <label class="q-field__label">专属调用密钥（可选，单向加密存储不回显）</label>
-              <input class="q-input" type="password" name="api_key" autocomplete="new-password" placeholder="留空沿用默认密钥" />
-            </div>
+            <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+              <input type="checkbox" name="set_as_primary" value="1" />
+              <span>保存后立即设为全员主用推理模型</span>
+            </label>
             <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:6px;">
               <button type="button" class="q-btn q-btn--ghost q-btn--md" id="pool-cancel">取消</button>
               <button type="submit" class="q-btn q-btn--primary q-btn--md">保存候选模型</button>
@@ -40,27 +67,119 @@ export async function renderModels(view, toolsEl) {
           </form>
         `,
         onMount: (el) => {
+          const form = el.querySelector('#pool-add-form');
+          const baseInput = form.querySelector('input[name="base_url"]');
+          const keyInput = form.querySelector('input[name="api_key"]');
+          const upstreamInput = form.querySelector('input[name="upstream"]');
+          const nameInput = form.querySelector('input[name="name"]');
+          const idInput = form.querySelector('input[name="id"]');
+          const discoverBtn = form.querySelector('#btn-discover-models');
+          const discoverSlot = form.querySelector('#discover-result-slot');
+
+          let lastAutoName = '';
+          let lastAutoId = '';
+
+          const applySelectedModel = (modelId) => {
+            const val = String(modelId || '').trim();
+            if (!val) return;
+            upstreamInput.value = val;
+            if (!nameInput.value.trim() || nameInput.value.trim() === lastAutoName) {
+              nameInput.value = val;
+              lastAutoName = val;
+            }
+            if (!idInput.value.trim() || idInput.value.trim() === lastAutoId) {
+              const slug = slugifyPoolId(val, existingPoolIds);
+              idInput.value = slug;
+              lastAutoId = slug;
+            }
+          };
+
+          discoverBtn.onclick = async () => {
+            const baseUrl = baseInput.value.trim();
+            const apiKey = keyInput.value.trim();
+            if (!baseUrl) {
+              discoverSlot.innerHTML = `<div class="q-notice" data-tone="danger">请先填写上游接口地址（例如 http://10.185.66.98:11434/v1）</div>`;
+              baseInput.focus();
+              return;
+            }
+            discoverBtn.disabled = true;
+            discoverBtn.textContent = '探测中…';
+            discoverSlot.innerHTML = `<div class="q-notice">正在由服务端探测上游可用模型列表…</div>`;
+            const r = await api('/admin/model-pool/discover', {
+              method: 'POST',
+              body: { base_url: baseUrl, api_key: apiKey },
+            });
+            discoverBtn.disabled = false;
+            discoverBtn.textContent = '探测上游模型列表';
+
+            if (!r.ok) {
+              discoverSlot.innerHTML = `<div class="q-notice" data-tone="danger">${esc(r.error || '探测失败')}</div>`;
+              return;
+            }
+            const data = r.data || {};
+            const list = Array.isArray(data.models) ? data.models : [];
+            if (data.normalized_base_url) {
+              baseInput.value = data.normalized_base_url;
+            }
+            if (!list.length) {
+              discoverSlot.innerHTML = `<div class="q-notice">已连通上游（耗时 ${esc(data.ms)} ms），但接口未返回模型条目，请手动填写模型名。</div>`;
+              return;
+            }
+            discoverSlot.innerHTML = `
+              <div class="q-field" style="gap:6px;">
+                <label class="q-field__label">已探测到 ${list.length} 个可用模型（耗时 ${esc(data.ms)} ms），选择后自动填入下方</label>
+                <select class="q-input" id="discovered-model-select">
+                  ${list.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('')}
+                </select>
+              </div>
+            `;
+            const sel = discoverSlot.querySelector('#discovered-model-select');
+            applySelectedModel(list[0]);
+            sel.onchange = () => applySelectedModel(sel.value);
+          };
+
           el.querySelector('#pool-cancel').onclick = closeModal;
-          el.querySelector('#pool-add-form').onsubmit = async (ev) => {
+          form.onsubmit = async (ev) => {
             ev.preventDefault();
-            const fd = new FormData(ev.target);
+            const submitBtn = form.querySelector('button[type="submit"]');
+            if (submitBtn) submitBtn.disabled = true;
+            const fd = new FormData(form);
+            const poolId = String(fd.get('id') || '').trim();
+            const setPrimary = fd.get('set_as_primary') === '1';
             const r = await api('/admin/model-pool', {
               method: 'POST',
               body: {
-                id: String(fd.get('id') || '').trim(),
+                id: poolId,
                 name: String(fd.get('name') || '').trim(),
                 upstream: String(fd.get('upstream') || '').trim(),
                 base_url: String(fd.get('base_url') || '').trim(),
                 api_key: String(fd.get('api_key') || '').trim(),
               },
             });
-            if (r.ok) {
+            if (!r.ok) {
+              if (submitBtn) submitBtn.disabled = false;
+              toast(r.error || '登记失败', 'danger');
+              return;
+            }
+            if (setPrimary) {
+              const sw = await api('/admin/model-tiers', {
+                method: 'POST',
+                body: {
+                  mapping: { [currentPrimaryId]: poolId },
+                  primary_pool: poolId,
+                },
+              });
+              closeModal();
+              if (sw.ok) {
+                toast(`已登记并切换全员主用模型为 ${r.data.model.name || r.data.model.id}`);
+              } else {
+                toast(`候选模型已保存，但切换主用失败：${sw.error || '请手动保存主备配置'}`, 'danger');
+              }
+            } else {
               closeModal();
               toast(`已登记候选模型 ${r.data.model.name || r.data.model.id}`);
-              void renderModels(view, toolsEl);
-            } else {
-              toast(r.error || '登记失败', 'danger');
             }
+            void renderModels(view, toolsEl);
           };
         },
       });
@@ -71,6 +190,8 @@ export async function renderModels(view, toolsEl) {
   const md = mRes.data || {};
   const primaryId = md.primary_id || 'dsh-default';
   const pool = md.pool || [];
+  currentPrimaryId = primaryId;
+  existingPoolIds = new Set(pool.map((p) => p.id));
   const mapping = md.mapping || {};
   const curPrimaryPool = mapping[primaryId] || (pool[0] && pool[0].id) || '';
   const curBackupPool = md.backup_pool || '';

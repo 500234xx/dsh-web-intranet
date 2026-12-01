@@ -215,6 +215,7 @@ def test_1_unauthenticated_and_2_employee_privilege_escalation(sec_platform):
         ("GET", "/services/platform/api/admin/model-tiers", None),
         ("POST", "/services/platform/api/admin/model-tiers", {"mapping": {"dsh-default": "x"}}),
         ("POST", "/services/platform/api/admin/model-pool", {"pool_name": "p", "upstream_model": "m", "api_base": "http://x"}),
+        ("POST", "/services/platform/api/admin/model-pool/discover", {"base_url": "http://10.185.66.98:11434/v1"}),
         ("POST", "/services/platform/api/admin/model-swap", {}),
         ("PUT", "/services/platform/api/admin/egress-mode", {"mode": "open"}),
         ("POST", "/services/platform/api/admin/egress-whitelist", {"target": "evil.com", "rule_type": "allow"}),
@@ -653,6 +654,22 @@ def test_7_zero_secret_echo_and_onlyoffice_ssrf_block(sec_platform, monkeypatch)
     assert r_pool.status_code == 200
     assert "sk-top-secret-upstream-key-777" not in r_pool.text
     assert r_pool.json()["model"]["has_api_key"] is True
+
+    # 7.2b POST /api/admin/model-pool/discover 阻断回环/元数据/内网控制面并严禁回显 api_key
+    for bad_url in (
+        "http://127.0.0.1:11434/v1",
+        "http://localhost:8000/v1",
+        "http://169.254.169.254/latest/meta-data",
+        "http://platform:8000/v1",
+        "http://user:pass@10.185.66.98:11434/v1",
+    ):
+        r_bad = tc.post(
+            "/services/platform/api/admin/model-pool/discover",
+            headers=adm_h,
+            json={"base_url": bad_url, "api_key": "sk-never-echo-discover-key-999"},
+        )
+        assert r_bad.status_code == 400, f"expected 400 for {bad_url}, got {r_bad.status_code}: {r_bad.text}"
+        assert "sk-never-echo-discover-key-999" not in r_bad.text
 
     # 7.3 工坊 MCP 提交上架申请、管理员封禁/解封均严禁回显明文 headers
     tc.post(

@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 import asyncio
 import datetime
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -36,6 +37,7 @@ from app.foundation import (
     ServiceStore,
     UserStatusStore,
     now_iso,
+    scrub_secrets,
 )
 from app.foundation_http import register_foundation
 from app.help_kb import register_help_routes
@@ -1895,6 +1897,170 @@ def _pool_stored() -> list:
     return [x for x in extra if isinstance(x, dict) and x.get("id")]
 
 
+_FORBIDDEN_MODEL_PROBE_HOSTS = {
+    "localhost",
+    "platform",
+    "hub",
+    "platform-db",
+    "litellm-db",
+    "verdaccio",
+    "pypi",
+    "egress-proxy",
+    "mock-isc",
+}
+
+
+def _validate_upstream_model_base_url(raw_url: str) -> tuple[str | None, str | None]:
+    """校验待探测的上游模型接口地址，允许内网私网地址，阻断回环、元数据与平台内部核心面。"""
+    cleaned = str(raw_url or "").strip().rstrip("/")
+    if not cleaned:
+        return None, "请先填写上游接口地址（例如 http://10.185.66.98:11434/v1）"
+    parsed = urllib.parse.urlparse(cleaned)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return None, "接口地址要以 http(s):// 开头且包含有效主机地址"
+    if parsed.username or parsed.password:
+        return None, "接口地址中不得内嵌账号或口令"
+    host = parsed.hostname.lower()
+    if host in _FORBIDDEN_MODEL_PROBE_HOSTS:
+        return None, f"安全策略禁止探测平台内部或本地回环地址：{host}"
+    try:
+        ip_obj = ipaddress.ip_address(host)
+    except ValueError:
+        ip_obj = None
+    if ip_obj is not None and (
+        ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_unspecified
+    ):
+        return None, f"安全策略禁止探测回环或链路本地地址：{host}"
+    return cleaned, None
+
+
+def _extract_discovered_model_ids(payload: object) -> list[str]:
+    """兼容 OpenAI /v1/models（{data:[{id}]}）、{models:[{id|name}]} 与纯数组返回格式。"""
+    raw_items: list = []
+    if isinstance(payload, dict):
+        if isinstance(payload.get("data"), list):
+            raw_items = payload["data"]
+        elif isinstance(payload.get("models"), list):
+            raw_items = payload["models"]
+        else:
+            raise ValueError("上游响应缺少 data/models 模型数组字段")
+    elif isinstance(payload, list):
+        raw_items = payload
+    else:
+        raise ValueError("上游模型列表响应格式不正确")
+
+    seen: set[str] = set()
+    models: list[str] = []
+    for item in raw_items:
+        if isinstance(item, dict):
+            mid = str(item.get("id") or item.get("model") or item.get("name") or "").strip()
+        elif isinstance(item, str):
+            mid = item.strip()
+        else:
+            mid = ""
+        if mid and mid not in seen:
+            seen.add(mid)
+            models.append(mid[:200])
+            if len(models) >= 200:
+                break
+    return models
+
+
+async def ops_discover_pool_models(request: Request):
+    """由平台服务端代发 GET {base_url}/models 探测上游可用模型列表（密钥不出服务端、绝不回显）。"""
+    name, err = _require_admin(request)
+    if err:
+        return err
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "bad json"}, 400)
+
+    clean_base, url_err = _validate_upstream_model_base_url(body.get("base_url") or "")
+    if url_err or not clean_base:
+        return JSONResponse({"error": url_err or "无效的上游接口地址"}, 400)
+
+    api_key = str(body.get("api_key") or "").strip()
+    headers = {"Accept": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    if clean_base.endswith("/models"):
+        candidates = [(clean_base, clean_base[:-len("/models")] or clean_base)]
+    elif clean_base.endswith("/v1"):
+        candidates = [(f"{clean_base}/models", clean_base)]
+    else:
+        candidates = [
+            (f"{clean_base}/v1/models", f"{clean_base}/v1"),
+            (f"{clean_base}/models", clean_base),
+        ]
+
+    started = time.time()
+    used_endpoint = candidates[0][0]
+    normalized_base = candidates[0][1]
+    resp = None
+    try:
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
+            for idx, (ep, norm_base) in enumerate(candidates):
+                used_endpoint = ep
+                normalized_base = norm_base
+                resp = await client.get(ep, headers=headers)
+                if resp.status_code == 404 and idx + 1 < len(candidates):
+                    continue
+                break
+    except httpx.HTTPError as exc:
+        safe_err = scrub_secrets(str(exc))[:200]
+        if api_key:
+            safe_err = safe_err.replace(api_key, "[REDACTED]")
+        return JSONResponse({"error": f"连接上游模型服务失败：{safe_err}"}, 502)
+
+    elapsed_ms = int((time.time() - started) * 1000)
+    if resp is None:
+        return JSONResponse({"error": "探测上游模型服务失败"}, 502)
+    if resp.status_code in (401, 403):
+        return JSONResponse(
+            {"error": f"上游模型接口鉴权未通过（HTTP {resp.status_code}），请检查调用密钥"},
+            400,
+        )
+    if resp.status_code == 404:
+        return JSONResponse(
+            {"error": "上游未提供 OpenAI 兼容 /models 接口（HTTP 404），请核对接口地址（通常以 /v1 结尾）"},
+            502,
+        )
+    if resp.status_code >= 400:
+        return JSONResponse(
+            {"error": f"上游模型列表接口返回异常（HTTP {resp.status_code}）"},
+            502,
+        )
+
+    try:
+        payload = resp.json()
+    except ValueError:
+        return JSONResponse(
+            {"error": "上游返回了非 JSON 内容（例如 HTML 登录页），请确认接口地址指向 OpenAI 兼容 API 根路径（通常以 /v1 结尾）"},
+            502,
+        )
+
+    try:
+        models = _extract_discovered_model_ids(payload)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, 502)
+
+    audit_store.record(
+        name,
+        "model_pool_discover",
+        used_endpoint[:120],
+        {"count": len(models), "ms": elapsed_ms},
+    )
+    return {
+        "ok": True,
+        "endpoint": used_endpoint,
+        "normalized_base_url": normalized_base,
+        "ms": elapsed_ms,
+        "models": models,
+    }
+
+
 async def ops_add_pool_model(request: Request):
     """加池模型（多上游）：接口地址/密钥留空回落部署 env 的上游。"""
     name, err = _require_admin(request)
@@ -1912,14 +2078,15 @@ async def ops_add_pool_model(request: Request):
         return JSONResponse({"error": "要填真实上游模型名"}, 400)
     if mid in _pool():
         return JSONResponse({"error": f"池里已有 {mid}"}, 409)
-    base_url = str(body.get("base_url") or "").strip()
+    base_url = str(body.get("base_url") or "").strip().rstrip("/")
     if base_url and not base_url.startswith(("http://", "https://")):
         return JSONResponse({"error": "接口地址要以 http(s):// 开头"}, 400)
     entry = {"id": mid, "name": str(body.get("name") or mid)[:80],
              "upstream": upstream}
-    for key in ("base_url", "api_key"):
-        if str(body.get(key) or "").strip():
-            entry[key] = str(body[key]).strip()
+    if base_url:
+        entry["base_url"] = base_url
+    if str(body.get("api_key") or "").strip():
+        entry["api_key"] = str(body["api_key"]).strip()
     if body.get("contextWindow"):
         entry["contextWindow"] = body["contextWindow"]
     if body.get("maxOutput"):
@@ -2856,6 +3023,10 @@ for prefix in ("", SERVICE_PATH):
     )
     app.add_api_route(
         prefix + "/api/admin/model-pool", ops_add_pool_model,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/model-pool/discover", ops_discover_pool_models,
         methods=["POST"],
     )
     app.add_api_route(

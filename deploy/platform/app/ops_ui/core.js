@@ -268,6 +268,7 @@ const ACTION_MAP = {
   model_backup: '配置或热切热备模型',
   model_pool_add: '新增候选推理模型',
   model_pool_remove: '移除候选推理模型',
+  model_pool_discover: '探测上游可用模型列表',
 };
 
 export function actionLabel(code) {

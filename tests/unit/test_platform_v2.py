@@ -765,6 +765,84 @@ def test_main_mcp_jsonrpc_and_ops_model_endpoints(tmp_path, monkeypatch):
     assert r_swap.json()["primary_pool"] == "qwen-plus-bak"
     assert r_swap.json()["backup_pool"] == "doubao-seed-2-0-lite"
 
+    # 3. 验证上游模型列表探测（/v1/models、无 /v1 自动补全 + 404 回退 /models、401 报错、HTML 报错且不泄密钥）
+    discover_calls: list[tuple[str, dict]] = []
+
+    class FakeDiscoverResp:
+        def __init__(self, status_code: int, body=None, text_body: str = ""):
+            self.status_code = status_code
+            self._body = body
+            self.text = text_body
+
+        def json(self):
+            if self._body is None:
+                raise ValueError("not json")
+            return self._body
+
+    class FakeDiscoverClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, headers=None):
+            discover_calls.append((url, dict(headers or {})))
+            if url == "http://10.185.66.98:11434/v1/models":
+                return FakeDiscoverResp(
+                    200,
+                    {"data": [{"id": "minimax27"}, {"id": "Qwen3.8-Flash-Next"}, {"id": "minimax27"}]},
+                )
+            if url == "http://10.185.66.99:8014/custom/v1/models":
+                return FakeDiscoverResp(404, {"error": "not found"})
+            if url == "http://10.185.66.99:8014/custom/models":
+                return FakeDiscoverResp(200, {"models": [{"name": "Qwen3.8-Flash-Next"}]})
+            if url == "http://10.185.66.100:8014/api/v1/models":
+                return FakeDiscoverResp(401, {"error": "unauthorized"})
+            if url == "http://10.185.66.101:8014/v1/models":
+                return FakeDiscoverResp(200, None, "<html>login</html>")
+            return FakeDiscoverResp(500, {"error": "unexpected"})
+
+    monkeypatch.setattr(main_mod.httpx, "AsyncClient", FakeDiscoverClient)
+
+    r_disc1 = tc.post(
+        "/services/platform/api/admin/model-pool/discover",
+        json={"base_url": "http://10.185.66.98:11434", "api_key": "sk-intranet-secret-test"},
+    )
+    assert r_disc1.status_code == 200, r_disc1.text
+    d1 = r_disc1.json()
+    assert d1["ok"] is True
+    assert d1["endpoint"] == "http://10.185.66.98:11434/v1/models"
+    assert d1["normalized_base_url"] == "http://10.185.66.98:11434/v1"
+    assert d1["models"] == ["minimax27", "Qwen3.8-Flash-Next"]
+    assert "sk-intranet-secret-test" not in r_disc1.text
+    assert discover_calls[-1][1].get("Authorization") == "Bearer sk-intranet-secret-test"
+
+    r_disc2 = tc.post(
+        "/services/platform/api/admin/model-pool/discover",
+        json={"base_url": "http://10.185.66.99:8014/custom"},
+    )
+    assert r_disc2.status_code == 200, r_disc2.text
+    assert r_disc2.json()["endpoint"] == "http://10.185.66.99:8014/custom/models"
+    assert r_disc2.json()["normalized_base_url"] == "http://10.185.66.99:8014/custom"
+    assert r_disc2.json()["models"] == ["Qwen3.8-Flash-Next"]
+
+    r_disc_401 = tc.post(
+        "/services/platform/api/admin/model-pool/discover",
+        json={"base_url": "http://10.185.66.100:8014/api/v1", "api_key": "sk-bad-key-xyz"},
+    )
+    assert r_disc_401.status_code == 400
+    assert "sk-bad-key-xyz" not in r_disc_401.text
+
+    r_disc_html = tc.post(
+        "/services/platform/api/admin/model-pool/discover",
+        json={"base_url": "http://10.185.66.101:8014/v1"},
+    )
+    assert r_disc_html.status_code == 502
+
 
 def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkeypatch):
     """验证 plugins-manifest.json 唯一事实源加载、3 款默认开启办公插件注册、退役能力自动清退与 toolkit_mcp 清零。"""

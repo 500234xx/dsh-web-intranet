@@ -90,6 +90,7 @@ ACTIONS = {
     "model_backup",
     "model_pool_add",
     "model_pool_remove",
+    "model_pool_discover",
     "ops_recycle",
     "runtime_quota",
     "egress_mode_change",
