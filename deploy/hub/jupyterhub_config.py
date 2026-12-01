@@ -94,7 +94,7 @@ if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
 
     ISC_BASE = os.environ["DSH_ISC_BASE"].rstrip("/")
     ISC_PUBLIC = os.environ.get("DSH_ISC_PUBLIC_BASE", ISC_BASE).rstrip("/")
-    ISC_MODE = os.environ.get("DSH_ISC_MODE", "oauth2").strip().lower() or "oauth2"
+    ISC_MODE = os.environ.get("DSH_ISC_MODE", "cas_direct").strip().lower() or "cas_direct"
     ISC_JIT = os.environ.get("DSH_ISC_JIT_PROVISION", "1").strip().lower() not in (
         "0", "false", "off", "no"
     )
@@ -118,11 +118,12 @@ if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
     elif ISC_MODE == "cas_direct":
         from isc_auth import IscCasDirectAuthenticator
 
-        VERIFY_SERVICE = os.environ.get("DSH_ISC_VERIFY_SERVICE", "").strip()
-        if not VERIFY_SERVICE:
-            raise ValueError(
-                "DSH_ISC_MODE=cas_direct 时必须设置已入白名单的 DSH_ISC_VERIFY_SERVICE"
-            )
+        VERIFY_SERVICE = (
+            os.environ.get(
+                "DSH_ISC_VERIFY_SERVICE", "http://tbbb.cq.sgcc.com.cn:80/report_main"
+            ).strip()
+            or "http://tbbb.cq.sgcc.com.cn:80/report_main"
+        )
         c.JupyterHub.authenticator_class = IscCasDirectAuthenticator
         c.IscCasDirectAuthenticator.cas_base_url = ISC_BASE
         c.IscCasDirectAuthenticator.verify_service = VERIFY_SERVICE

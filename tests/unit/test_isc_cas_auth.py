@@ -699,3 +699,13 @@ def test_cookie_secret_windows_newline_binary_persistence(tmp_path, monkeypatch)
     sec2 = proxy_mod._load_or_create_cookie_secret()
     assert sec1 == forced_secret
     assert sec2 == forced_secret
+
+
+def test_default_isc_mode_is_cas_direct():
+    """验证默认 ISC 协议模式为模式 2（cas_direct 免白名单直连）且带默认 verify_service。"""
+    jh_src = (REPO_ROOT / "deploy/hub/jupyterhub_config.py").read_text(encoding="utf-8")
+    compose_src = (REPO_ROOT / "deploy/stacks/04-core/compose.yml").read_text(encoding="utf-8")
+    assert 'os.environ.get("DSH_ISC_MODE", "cas_direct")' in jh_src
+    assert "DSH_ISC_MODE: ${DSH_ISC_MODE:-cas_direct}" in compose_src
+    assert "http://tbbb.cq.sgcc.com.cn:80/report_main" in jh_src
+    assert "http://tbbb.cq.sgcc.com.cn:80/report_main" in compose_src
