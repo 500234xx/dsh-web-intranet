@@ -1,5 +1,28 @@
 // 宿主界面统一修饰与设置弹窗布局样式（全量复用青衡设计系统 var(--q-*) 语义令牌）
 const HOST_CLEANUP_CSS = `
+/* 统一宿主主操作按钮（对话发送 ↑ 按钮）、链接与交互高亮至青衡品牌色体系（浅色/深色双主题） */
+html body,
+html body[data-ds-dark-theme] {
+  --dsw-alias-button-info-fill: var(--q-brand);
+  --dsw-alias-button-info-hover: var(--q-brand-hover);
+  --dsw-alias-state-business-primary: var(--q-brand);
+  --dsw-alias-state-business-tertiary: var(--q-brand-subtle);
+  --dsw-alias-link: var(--q-brand-text);
+  --dsw-alias-toast-action: var(--q-brand-text);
+  --dsw-alias-brand-primary-new-colorprimary-new-color: var(--q-brand);
+  --dsw-specific-sidebar-nav-item-active-accent: var(--q-brand-subtle);
+}
+[data-composer-card] button[class*="_primary"] {
+  background: var(--q-brand) !important;
+  color: var(--q-text-on-brand) !important;
+}
+[data-composer-card] button[class*="_primary"]:hover:not(:disabled) {
+  background: var(--q-brand-hover) !important;
+}
+[data-composer-card] button[class*="_primary"]:active:not(:disabled) {
+  background: var(--q-brand-press) !important;
+}
+
 /* 侧栏顶部静态品牌标识：纯排版锚点，挂载渝电光明徽标与品牌字标，不与「+ 新会话」按钮重复竞争 */
 [class*="_brandIdentity"] {
   display: inline-flex !important;

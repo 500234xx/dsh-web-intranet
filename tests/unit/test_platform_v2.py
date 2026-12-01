@@ -909,10 +909,14 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
         "skill-docx-audit",
         "skill-pdf-toolkit",
         "sgcc-intranet-mail",
+        "skill-sgcc-writing",
+        "skill-sgcc-word",
     }
     assert all(s["default_enabled"] is True for s in skills)
     assert len(all_items["skill-excel-reconcile"]["spec"]["files"]) >= 1
     assert len(all_items["sgcc-intranet-mail"]["spec"]["files"]) == 4
+    assert len(all_items["skill-sgcc-writing"]["spec"]["files"]) == 5
+    assert len(all_items["skill-sgcc-word"]["spec"]["files"]) == 6
     assert {m["item"] for m in mcps} == {"mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"}
     assert all(m["default_enabled"] is True for m in mcps)
     assert len(plugins) == len(manifest["plugins"]) == 11
@@ -1836,6 +1840,8 @@ def test_builtin_presets_hygiene_and_tgz_ops_hardening(v2_env, monkeypatch):
         "skill-docx-audit",
         "skill-pdf-toolkit",
         "sgcc-intranet-mail",
+        "skill-sgcc-writing",
+        "skill-sgcc-word",
     }
     for emp in BUILTIN_DIGITAL_EMPLOYEES:
         sp = emp["spec"]

@@ -1,0 +1,22 @@
+{
+  "page_width_mm": 210,
+  "page_height_mm": 297,
+  "margin_top_mm": 37,
+  "margin_bottom_mm": 35,
+  "margin_left_mm": 28,
+  "margin_right_mm": 26,
+  "title_font": "方正小标宋简体",
+  "body_font": "仿宋",
+  "h1_font": "黑体",
+  "h2_font": "楷体",
+  "page_font": "宋体",
+  "title_size_pt": 22,
+  "body_size_pt": 16,
+  "title_after_pt": 29,
+  "line_spacing_pt": 29,
+  "table_size_pt": 12,
+  "table_line_spacing_pt": 18,
+  "page_size_pt": 14,
+  "footer_distance_mm": 23,
+  "page_numbers": true
+}

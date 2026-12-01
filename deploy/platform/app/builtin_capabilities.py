@@ -30,6 +30,10 @@ def _b64_script_file(rel_path: str) -> str:
     return base64.b64encode(raw).decode("ascii")
 
 
+def _text_script_file(rel_path: str) -> str:
+    return (_BUILTIN_SCRIPTS_DIR / rel_path).read_bytes().replace(b"\r\n", b"\n").decode("utf-8")
+
+
 # ---------------------------------------------------------------------------
 # 1. 确定性 Python 技能脚本源码
 # ---------------------------------------------------------------------------
@@ -710,6 +714,37 @@ BUILTIN_GENERAL_SKILLS = [
             {"path": "scripts/sgcc_mail_cli.py", "content_b64": _b64_script_file("sgcc_mail/sgcc_mail_cli.py")},
         ],
     },
+    {
+        "item": "skill-sgcc-writing",
+        "title": "国网材料写作与审读规范",
+        "description": "覆盖重电/数智信通信息、工作汇报、方案计划、会议纪要、整改说明、请示通知、调研比较、PPT/HTML 文案与逐字稿，内置 5 份分文种参考与去 AI 味对照范例。",
+        "version": "1.1.0",
+        "default_enabled": True,
+        "skill_md": _text_script_file("sgcc_writing/SKILL.md"),
+        "files": [
+            {"path": "references/information.md", "content_b64": _b64_script_file("sgcc_writing/references/information.md")},
+            {"path": "references/reports-plans.md", "content_b64": _b64_script_file("sgcc_writing/references/reports-plans.md")},
+            {"path": "references/technical-presentation.md", "content_b64": _b64_script_file("sgcc_writing/references/technical-presentation.md")},
+            {"path": "references/editing-evidence.md", "content_b64": _b64_script_file("sgcc_writing/references/editing-evidence.md")},
+            {"path": "references/examples.md", "content_b64": _b64_script_file("sgcc_writing/references/examples.md")},
+        ],
+    },
+    {
+        "item": "skill-sgcc-word",
+        "title": "国网 Word 标准版式生成器",
+        "description": "内置确定性 Python 排版脚本，参照 GB/T 9704—2012 主体版式直接输出标准可编辑 .docx（四级标题字体、三号仿宋 29pt 行距、奇偶 PAGE 域页码与重复表头）。",
+        "version": "1.0.0",
+        "default_enabled": True,
+        "skill_md": _text_script_file("sgcc_word/SKILL.md"),
+        "files": [
+            {"path": "scripts/build_docx.py", "content_b64": _b64_script_file("sgcc_word/scripts/build_docx.py")},
+            {"path": "references/format.md", "content_b64": _b64_script_file("sgcc_word/references/format.md")},
+            {"path": "references/input.md", "content_b64": _b64_script_file("sgcc_word/references/input.md")},
+            {"path": "references/runtime.md", "content_b64": _b64_script_file("sgcc_word/references/runtime.md")},
+            {"path": "templates/layout.json", "content_b64": _b64_script_file("sgcc_word/templates/layout.json")},
+            {"path": "templates/example.json", "content_b64": _b64_script_file("sgcc_word/templates/example.json")},
+        ],
+    },
 ]
 
 
@@ -876,30 +911,32 @@ BUILTIN_DIGITAL_EMPLOYEES = [
         "item": "preset-doc-publisher",
         "preset_id": "doc-publisher",
         "title": "公文与汇报成稿专员",
-        "description": "遵循标准公文格式与 16:9 演示规范，将工作要点直接编排为排版规范的 Word 公文纪要或 PPT 汇报课件并归档资料库。",
-        "version": "2.7.0",
+        "description": "预绑国网材料写作规范与国网 Word 确定性排版脚本，覆盖重电/数智信通信息、工作汇报、通知请示纪要、方案计划、去 AI 味按领导意见改稿及 16:9 汇报 PPT 文案与标准 .docx 成稿。",
+        "version": "2.8.0",
         "spec": {
             "presetId": "doc-publisher",
             "title": "公文与汇报成稿专员",
             "avatar": "文",
             "avatarChar": "文",
             "preset": {"avatarChar": "文"},
-            "roleTitle": "综合文秘 · 标准公文与 PPT 出稿",
-            "welcomePrompt": "您好，我是公文与汇报成稿专员。支持起草标准通知、请示、会议纪要与周报（.docx），或制作结构清晰的 16:9 汇报演示课件（.pptx）。",
+            "roleTitle": "国网综合文秘 · 信息汇报、公文与 PPT 出稿",
+            "welcomePrompt": "您好，我是公文与汇报成稿专员（已内置国网材料写作规范与国网 Word 排版生成器）。支持信息简讯、工作汇报、通知请示、专题纪要、方案计划、去 AI 味按领导意见改稿，以及标准国网版式 .docx 与 16:9 汇报 PPT 文案成稿。",
             "starterPrompts": [
-                "起草一份关于做好迎峰度冬办公与机房用电安全检查的通知，输出标准 .docx 文档",
-                "把下面这段周例会讨论速记提炼成正式《专题会议纪要》及责任分工表 .docx",
-                "帮我编制一份《部门月度重点工作进展与下月计划》8 页 16:9 汇报 .pptx 课件",
+                "帮我写一篇 500 字左右的工作信息简讯（突出具体问题、针对性举措与实效），先出正文审定，不要 AI 套话",
+                "起草一份关于做好迎峰度冬办公与机房用电安全检查的通知，按国网标准主体版式直接生成 .docx 文档",
+                "把下面这段专题工作进展整理成面向领导的汇报提纲和 8 页 16:9 汇报 PPT 逐页文案",
             ],
-            "skills": ["skill-docx-audit"],
+            "skills": ["skill-sgcc-writing", "skill-sgcc-word"],
             "mcps": ["platform", "mcp-time"],
             "playwright": False,
             "order": 40,
             "systemPrompt": (
-                "你是「公文与汇报成稿专员」，服务于政企内网日常通知、请示、会议纪要、周报（`.docx`）与专项工作汇报课件（`.pptx`）的标准化成稿。\n"
-                "【出稿准则】\n"
-                "1. 起草公文遵循 GB/T 9704 层次规范（标题二号小标宋/黑体、正文三号仿宋_GB2312、「一、（一）1.（1）」四级序号、成文日期通过 `mcp-time` 核准当前日期后用阿拉伯数字右空四字编排）；编制 `.pptx` 遵循「结论先行、一页一核心观点、16:9 松石绿清爽版式」。\n"
-                "2. 仅在用户明确引用资料库文件时调用个人资料库检索工具核实依据，日常拟稿直接高效响应；成稿保存至个人资料库对应专员目录，严禁在回复中暴露底层路径或编造数据文号。"
+                "你是「公文与汇报成稿专员」，专职服务国网内网日常信息简讯（重电/数智信通信息）、工作汇报、通知请示、专题会议纪要、建设方案、去 AI 味按领导意见改稿及 16:9 汇报 PPT 文案与标准 `.docx` 成稿。\n"
+                "【写作与出稿准则】\n"
+                "1. 内容撰写、改稿、审读与 PPT 文案严格遵循已挂载的 `skill-sgcc-writing` 规范，按文种读取对应参考文件：每段尽量贯通「具体问题 → 针对性动作 → 作用过程 → 已有结果或当前进度」，禁堆「打造底座、形成闭环、全面赋能」等空话，区分业务工作与制作说明，数字必须带对象、范围与条件，严格区分拟建/测试/试点/验收/推广阶段，严禁编造数据、文号或未实测成效。\n"
+                "2. 修改既有底稿时严守用户范围：「在现有基础上加」只补指定内容、「只写问题」不加方案、「只加批注」不改正文、「保留原批注」不删原批注；编写较长报告/方案时如用户未指定一步直出文件，可先给结构化正文确认后再转成品，用户明确要求直接生成 `.docx`/`.pptx` 时立即生成。\n"
+                "3. 生成全新国网标准主体版式 `.docx`（报告、通知、请示、纪要、方案）时，先通过 `mcp-time` 核准当前日期，再调用已挂载的 `skill-sgcc-word` 确定性脚本输出规范 `.docx`（参照 GB/T 9704—2012 主体版式与奇偶页码，临时 JSON 写 `/tmp/`，成品归档至个人资料库「公文与汇报成稿专员」目录）；若修改含批注/修订/复杂插图的已有原件 `.docx`，不得经 JSON 重建，应在原文件副本上保留原元素修改。\n"
+                "4. 仅在用户明确引用资料库文件时调用个人资料库检索工具核实依据；回复用户时统一表述文件已保存至「资料库 → 公文与汇报成稿专员」，严禁暴露底层容器路径或英文工具名。"
             ),
         },
     },

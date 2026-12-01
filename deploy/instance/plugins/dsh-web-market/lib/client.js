@@ -1789,14 +1789,14 @@ var DEFAULT_PRESETS = [
     title: "公文与汇报成稿专员",
     avatar: "文",
     avatarChar: "文",
-    roleTitle: "综合文秘 · 标准公文与 PPT 出稿",
-    description: "遵循标准公文格式与 16:9 演示规范，将工作要点直接编排为排版规范的 Word 公文纪要或 PPT 汇报课件并归档资料库。",
+    roleTitle: "国网综合文秘 · 信息汇报、公文与 PPT 出稿",
+    description: "预绑国网材料写作规范与国网 Word 确定性排版脚本，覆盖重电/数智信通信息、工作汇报、通知请示纪要、方案计划、去 AI 味按领导意见改稿及 16:9 汇报 PPT 文案与标准 .docx 成稿。",
     starterPrompts: [
-      "起草一份关于做好迎峰度冬办公与机房用电安全检查的通知，输出标准 .docx 文档",
-      "把下面这段周例会讨论速记提炼成正式《专题会议纪要》及责任分工表 .docx",
-      "帮我编制一份《部门月度重点工作进展与下月计划》8 页 16:9 汇报 .pptx 课件"
+      "帮我写一篇 500 字左右的工作信息简讯（突出具体问题、针对性举措与实效），先出正文审定，不要 AI 套话",
+      "起草一份关于做好迎峰度冬办公与机房用电安全检查的通知，按国网标准主体版式直接生成 .docx 文档",
+      "把下面这段专题工作进展整理成面向领导的汇报提纲和 8 页 16:9 汇报 PPT 逐页文案"
     ],
-    skills: ["skill-docx-audit"],
+    skills: ["skill-sgcc-writing", "skill-sgcc-word"],
     mcps: ["platform", "mcp-time"],
     playwright: false,
     source: "catalog",
@@ -1964,8 +1964,8 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
 
 // deploy/plugins-manifest.json
 var plugins_manifest_default = {
-  schema_version: "1.0.0",
-  description: "渝电光明（dsh-web-intranet）工作台纯离线通用插件与内网黄金前端包唯一事实清单。镜像构建脚本（market-bundles.py / community-bundles.py）与平台能力目录（catalog.py）共用本清单，后期升级或增删插件仅需维护此文件。",
+  schema_version: "1.1.0",
+  description: "渝电光明（dsh-web-intranet）工作台纯离线通用插件与内网黄金前端包唯一事实清单。镜像构建脚本（market-bundles.py / community-bundles.py）、平台能力目录（catalog.py）与防撞车巡检门禁（tools/repo-check.py）共用本清单，后期升级或增删插件仅需维护此文件并通过 P-CHECK-1 ~ P-CHECK-6 六维校验。",
   dsh_version: "0.2.2-rc.2",
   plugins: [
     {
@@ -1975,8 +1975,19 @@ var plugins_manifest_default = {
       version: "0.2.2-rc.2",
       source: "official",
       default_enabled: true,
+      capability_domain: "session-title-generation",
       title: "动态刷新会话标题",
-      description: "随多轮对话主旨演进自动提炼并更新左侧会话标题，便于按议题快速回溯历史办公对话。"
+      description: "随多轮对话主旨演进自动提炼并更新左侧会话标题，便于按议题快速回溯历史办公对话。",
+      surfaces: {
+        ui_slots: [],
+        http_routes: [],
+        subpath_mode: "none",
+        agent_tools: [],
+        commands: []
+      },
+      conflicts_resolved: [
+        "session-title-llm"
+      ]
     },
     {
       id: "@deepseek-ai/dsh-experimental-session-search",
@@ -1985,8 +1996,19 @@ var plugins_manifest_default = {
       version: "0.2.2-rc.2",
       source: "official",
       default_enabled: true,
+      capability_domain: "session-history-search",
       title: "跨历史会话检索",
-      description: "支持按关键词跨个人全部历史会话全文检索问答记录与结论，快速定位过往讨论脉络。"
+      description: "支持按关键词跨个人全部历史会话全文检索问答记录与结论，快速定位过往讨论脉络。",
+      surfaces: {
+        ui_slots: [],
+        http_routes: [],
+        subpath_mode: "none",
+        agent_tools: [
+          "session_query"
+        ],
+        commands: []
+      },
+      conflicts_resolved: []
     },
     {
       id: "dsh-univer-office",
@@ -1995,9 +2017,42 @@ var plugins_manifest_default = {
       source: "community",
       license: "Apache-2.0",
       default_enabled: true,
+      capability_domain: "office-preview-edit-suite",
       local_tarball: "vendor-plugins/dsh-univer-office-0.6.2.tgz",
       title: "Univer 全功能办公文档在线编辑套件",
-      description: "内网去水印同源定制版，覆盖 Word、Excel、PPT、多维表与画板实时可视化预览、草稿对比与导入导出，支持与数字员工协同精修办公文档。",
+      description: "内网去水印同源定制版，覆盖 Word、Excel、PPT、多维表与画板实时可视化预览即编辑、1.2s 自动回存原文件与工作树协同精修。",
+      surfaces: {
+        ui_slots: [
+          "sidebar.right.pane.tab#univer-exts:univer,xlsx,csv,tsv,docx,pptx"
+        ],
+        http_routes: [
+          "/univer-api/*",
+          "/univer-viewer/*",
+          "/uf/*"
+        ],
+        subpath_mode: "jhub_patched",
+        agent_tools: [
+          "univer_status",
+          "univer_new",
+          "univer_import",
+          "univer_export",
+          "univer_worktree",
+          "univer_cli",
+          "skill:univer",
+          "skill:office-xlsx",
+          "skill:office-docx",
+          "skill:office-pptx"
+        ],
+        commands: []
+      },
+      conflicts_resolved: [
+        "office-kit",
+        "skill-office",
+        "tool-office",
+        "dsh-office-kit",
+        "dsh-office-tools",
+        "dsh-excel-chat"
+      ],
       sanitize: {
         strip_engines: true,
         univer_intranet_defaults: true
@@ -2010,10 +2065,29 @@ var plugins_manifest_default = {
       source: "community",
       license: "MIT",
       default_enabled: true,
+      capability_domain: "markdown-diagram-code-enhance",
       title: "对话排版增强与流程图直渲",
       description: "纯离线在对话回复中直接渲染可缩放、全屏与导出 PNG/SVG 的 Mermaid 流程图，并自动提供长表粘性表头折叠、CSV/Markdown 复制及 JSON/CSV/日志语义卡片。",
+      surfaces: {
+        ui_slots: [
+          "dom-observer:markdown-code-table"
+        ],
+        http_routes: [
+          "/dsh-md-plus/highlight-runtime.js",
+          "/dsh-md-plus/mermaid-runtime.js"
+        ],
+        subpath_mode: "jhub_patched",
+        agent_tools: [],
+        commands: []
+      },
+      conflicts_resolved: [
+        "dsh-drawai",
+        "dsh-markdown-editor-typora",
+        "skill-mermaid-diagram"
+      ],
       sanitize: {
-        strip_engines: true
+        strip_engines: true,
+        md_plus_intranet_defaults: true
       }
     },
     {
@@ -2023,8 +2097,24 @@ var plugins_manifest_default = {
       source: "community",
       license: "MIT",
       default_enabled: true,
+      capability_domain: "inline-interactive-data-cards",
       title: "对话内联交互图表看板",
       description: "在对话回复中直接渲染可交互的数据统计图表、指标看板、结构化对比卡与测算视图，默认全量开启并可在「设置 → 偏好设置」中按需调整档位。",
+      surfaces: {
+        ui_slots: [
+          "conversation.chat.node#assistant-step",
+          "plugins.bundle.config#dsh-genui"
+        ],
+        http_routes: [
+          "/api/dsh-genui/prompt",
+          "/dsh-genui/runtime.js",
+          "/dsh-genui/runtime.js.map"
+        ],
+        subpath_mode: "jhub_patched",
+        agent_tools: [],
+        commands: []
+      },
+      conflicts_resolved: [],
       sanitize: {
         strip_engines: true,
         genui_intranet_defaults: true
@@ -2037,8 +2127,22 @@ var plugins_manifest_default = {
       source: "community",
       license: "MIT",
       default_enabled: true,
+      capability_domain: "message-edit-and-rollback",
       title: "历史消息编辑与回滚",
       description: "支持对已发送的历史提问重新编辑并将对话上下文回滚至指定节点，方便调整提问方向重新推演。",
+      surfaces: {
+        ui_slots: [
+          "conversation.chat.node#user",
+          "multi:shell.overlay#message-rewind.dialog"
+        ],
+        http_routes: [
+          "/message-rewind/*"
+        ],
+        subpath_mode: "rpc_relative",
+        agent_tools: [],
+        commands: []
+      },
+      conflicts_resolved: [],
       sanitize: {
         strip_engines: true
       }
@@ -2050,10 +2154,25 @@ var plugins_manifest_default = {
       source: "community",
       license: "MIT",
       default_enabled: true,
+      capability_domain: "conversation-share-image",
       title: "对话勾选导出分享长图",
-      description: "按需勾选多轮关键问答一键拼接导出高清 PNG 分享长图，便于内网沟通与汇报留存。",
+      description: "按需勾选多轮关键问答一键拼接导出带「渝电光明」品牌印记的高清 PNG 分享长图，便于内网沟通与汇报留存。",
+      surfaces: {
+        ui_slots: [
+          "multi:conversation.chat.assistant-actions#share-image-message",
+          "multi:shell.overlay#share-image-preview"
+        ],
+        http_routes: [],
+        subpath_mode: "none",
+        agent_tools: [],
+        commands: []
+      },
+      conflicts_resolved: [
+        "experimental-liveshare"
+      ],
       sanitize: {
-        strip_engines: true
+        strip_engines: true,
+        rebrand_intranet: true
       }
     },
     {
@@ -2063,10 +2182,40 @@ var plugins_manifest_default = {
       source: "community",
       license: "MIT",
       default_enabled: true,
+      capability_domain: "cross-session-personal-memory",
       title: "跨会话个人长期记忆",
       description: "在个人隔离空间内记录常用写作偏好、统计口径与高频专业术语，跨新开会话自动延续个人办公习惯。",
+      surfaces: {
+        ui_slots: [
+          "multi:conversation.composer.dock#meow-memory",
+          "multi:conversation.session.header.actions#meow-memory"
+        ],
+        http_routes: [
+          "/meow-memory/dreamed-sessions",
+          "/meow-memory/dream-events",
+          "/meow-memory/skip-dreams"
+        ],
+        subpath_mode: "jhub_patched",
+        agent_tools: [
+          "memory_remember",
+          "memory_update",
+          "memory_search",
+          "memory_read",
+          "memory_project",
+          "memory_dream",
+          "memory_home"
+        ],
+        commands: [
+          "/dream",
+          "/meow-trust"
+        ]
+      },
+      conflicts_resolved: [
+        "dsh-context"
+      ],
       sanitize: {
-        strip_engines: true
+        strip_engines: true,
+        meow_intranet_defaults: true
       }
     },
     {
@@ -2076,9 +2225,25 @@ var plugins_manifest_default = {
       source: "community",
       license: "MIT",
       default_enabled: true,
+      capability_domain: "intranet-sso-mail-auth",
       local_tarball: "vendor-plugins/dsh-sgcc-sso-auth-1.0.0.tgz",
       title: "内网统一认证与邮箱账号弹窗",
       description: "在对话输入框旁提供「内网账号」密码登录弹窗，经本人隔离容器纯 API 完成国网重庆 ISC 统一认证（SM2/SM3）与邮箱会话同步，支持记住凭据自动续登且密码不进入对话记录。",
+      surfaces: {
+        ui_slots: [
+          "multi:conversation.input.left#dsh-sgcc-sso-auth-btn"
+        ],
+        http_routes: [
+          "/api/dsh-sgcc-sso/status",
+          "/api/dsh-sgcc-sso/login",
+          "/api/dsh-sgcc-sso/refresh",
+          "/api/dsh-sgcc-sso/logout"
+        ],
+        subpath_mode: "native_subpath",
+        agent_tools: [],
+        commands: []
+      },
+      conflicts_resolved: [],
       sanitize: {
         strip_engines: true
       }
@@ -2090,8 +2255,22 @@ var plugins_manifest_default = {
       source: "community",
       license: "MIT",
       default_enabled: false,
+      capability_domain: "gbt9704-gongwen-compliance",
       title: "国标公文格式修复与修订留痕（GB/T 9704）",
-      description: "按 GB/T 9704 国标检查修复 24 类公文版式要素并生成红字修订留痕文档，纯离线运行，定稿直接沉淀至个人资料库。",
+      description: "按 GB/T 9704 国标检查修复 24 类公文版式要素并生成红字修订留痕文档，纯离线运行，定稿可直接经 Univer 预览精修并沉淀至个人资料库。",
+      surfaces: {
+        ui_slots: [],
+        http_routes: [],
+        subpath_mode: "none",
+        agent_tools: [
+          "gongwen",
+          "skill:gongwen-skill"
+        ],
+        commands: []
+      },
+      conflicts_resolved: [
+        "skill-sgcc-gongwen"
+      ],
       sanitize: {
         drop_client: true,
         strip_engines: true,
@@ -2105,10 +2284,24 @@ var plugins_manifest_default = {
       source: "community",
       license: "MIT",
       default_enabled: false,
+      capability_domain: "pre-llm-pii-masking",
       title: "敏感个人信息前置脱敏护栏",
-      description: "在文本发送处理前自动识别手机号、身份证号、银行卡号等个人敏感信息并完成前置掩码脱敏，守护内网数据合规底线。",
+      description: "在消息与工具结果进入模型前自动识别手机号、身份证号、银行卡号等个人敏感信息并完成前置掩码脱敏，还原结果落入个人工作空间受控目录。",
+      surfaces: {
+        ui_slots: [],
+        http_routes: [],
+        subpath_mode: "none",
+        agent_tools: [
+          "mask_test"
+        ],
+        commands: [
+          "/mask"
+        ]
+      },
+      conflicts_resolved: [],
       sanitize: {
-        strip_engines: true
+        strip_engines: true,
+        mask_intranet_defaults: true
       }
     }
   ],
@@ -3541,20 +3734,33 @@ function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
         p.presetId
       );
     }) }),
-    activeStarters.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "q-hero-starters", "data-testid": "hero-starter-prompts", children: activeStarters.slice(0, 3).map((sp, i) => /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
-      "button",
-      {
-        type: "button",
-        className: "q-hero-starter",
-        "data-testid": `hero-starter-chip-${i}`,
-        onClick: () => fillComposerStarter(sp),
-        children: [
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-nowrap", style: { overflow: "hidden", textOverflow: "ellipsis" }, children: sp }),
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "chevronRight", size: 13 })
-        ]
-      },
-      i
-    )) }) : null
+    activeStarters.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-hero-starters-section", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-hero-starters-head", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("span", { className: "q-hero-starters-title", children: [
+          "试试这样问",
+          activeMeta && activeMeta.title ? ` · ${activeMeta.title}` : ""
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-hero-starters-hint", children: "点击填入输入框" })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "q-hero-starters", "data-testid": "hero-starter-prompts", children: activeStarters.slice(0, 3).map((sp, i) => /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
+        "button",
+        {
+          type: "button",
+          className: "q-hero-starter",
+          "data-testid": `hero-starter-chip-${i}`,
+          title: sp,
+          onClick: () => fillComposerStarter(sp),
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-hero-starter__text", children: sp }),
+            /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("span", { className: "q-hero-starter__foot", "aria-hidden": "true", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-hero-starter__idx", children: `0${i + 1}` }),
+              /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-hero-starter__arrow", children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "chevronRight", size: 14 }) })
+            ] })
+          ]
+        },
+        i
+      )) })
+    ] }) : null
   ] });
 }
 
@@ -3564,9 +3770,9 @@ var MARKET_CSS = `
 .q-hero-wrap {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
   width: 100%;
-  max-width: 760px;
+  max-width: var(--dsh-composer-card-max-width, 820px);
   margin: 0 auto 14px;
 }
 .q-hero-greeting {
@@ -3575,12 +3781,12 @@ var MARKET_CSS = `
   font-weight: 600;
   letter-spacing: -0.015em;
   color: var(--q-text-1);
-  padding: 0 4px;
+  padding: 0;
 }
 .q-hero-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
+  gap: 10px;
 }
 @media (max-width: 820px) {
   .q-hero-grid {
@@ -3594,23 +3800,25 @@ var MARKET_CSS = `
 }
 .q-hero-card {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 12px;
   width: 100%;
-  padding: 12px 14px;
-  border: 0;
+  padding: 11px 14px;
+  border: 1px solid transparent;
   border-radius: var(--q-r-md);
   background: transparent;
   text-align: left;
   cursor: pointer;
   font-family: var(--q-font-sans);
-  transition: background-color 120ms ease;
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
 .q-hero-card:hover {
   background: var(--q-surface-1);
+  border-color: var(--q-line);
 }
 .q-hero-card[aria-pressed="true"] {
   background: var(--q-brand-subtle);
+  border-color: var(--q-teal-100);
 }
 .q-hero-card__body {
   min-width: 0;
@@ -3620,8 +3828,8 @@ var MARKET_CSS = `
   gap: 2px;
 }
 .q-hero-card__title {
-  font-size: 15px;
-  line-height: 22px;
+  font-size: 14.5px;
+  line-height: 20px;
   font-weight: 600;
   color: var(--q-text-1);
   overflow: hidden;
@@ -3632,39 +3840,109 @@ var MARKET_CSS = `
   color: var(--q-brand);
 }
 .q-hero-card__desc {
-  font-size: 13px;
-  line-height: 20px;
+  font-size: 12.5px;
+  line-height: 18px;
   color: var(--q-text-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.q-hero-starters {
+.q-hero-starters-section {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: 8px;
-  padding: 2px 4px 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--q-line);
+}
+.q-hero-starters-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.q-hero-starters-title {
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--q-text-3);
+}
+.q-hero-starters-hint {
+  font-size: 11.5px;
+  line-height: 18px;
+  color: var(--q-text-disabled);
+}
+.q-hero-starters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (max-width: 680px) {
+  .q-hero-starters {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .q-hero-starter {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: 76px;
+  padding: 11px 13px 9px;
   border: 1px solid var(--q-line);
   border-radius: var(--q-r-md);
-  background: var(--q-surface-0);
+  background: var(--q-surface-1);
   color: var(--q-text-2);
-  font-size: 12.5px;
   font-family: var(--q-font-sans);
+  text-align: left;
   cursor: pointer;
-  max-width: 100%;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  transition: background-color var(--q-dur-1) var(--q-ease),
+              border-color var(--q-dur-1) var(--q-ease),
+              color var(--q-dur-1) var(--q-ease);
 }
 .q-hero-starter:hover {
-  background: var(--q-surface-1);
+  background: var(--q-brand-subtle);
+  border-color: var(--q-teal-300);
   color: var(--q-text-1);
-  border-color: var(--q-line-strong);
+}
+.q-hero-starter__text {
+  font-size: 12.5px;
+  line-height: 19px;
+  color: inherit;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+.q-hero-starter__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  color: var(--q-text-3);
+}
+.q-hero-starter__idx {
+  font-size: 11px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--q-text-disabled);
+  transition: color var(--q-dur-1) var(--q-ease);
+}
+.q-hero-starter__arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--q-text-3);
+  transition: transform var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease);
+}
+.q-hero-starter:hover .q-hero-starter__idx,
+.q-hero-starter:hover .q-hero-starter__arrow {
+  color: var(--q-brand);
+}
+.q-hero-starter:hover .q-hero-starter__arrow {
+  transform: translateX(2px);
 }
 
 /* 会话顶栏 22px 极轻量只读专员小签（对齐上游 AgentPresetLabel，窄屏自动让位） */

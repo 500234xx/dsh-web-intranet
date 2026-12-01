@@ -163,21 +163,33 @@ export function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
       )}
 
       {activeStarters.length > 0 ? (
-        <div className="q-hero-starters" data-testid="hero-starter-prompts">
-          {activeStarters.slice(0, 3).map((sp, i) => (
-            <button
-              key={i}
-              type="button"
-              className="q-hero-starter"
-              data-testid={`hero-starter-chip-${i}`}
-              onClick={() => fillComposerStarter(sp)}
-            >
-              <span className="q-nowrap" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {sp}
-              </span>
-              <Icon name="chevronRight" size={13} />
-            </button>
-          ))}
+        <div className="q-hero-starters-section">
+          <div className="q-hero-starters-head">
+            <span className="q-hero-starters-title">
+              试试这样问{activeMeta && activeMeta.title ? ` · ${activeMeta.title}` : ''}
+            </span>
+            <span className="q-hero-starters-hint">点击填入输入框</span>
+          </div>
+          <div className="q-hero-starters" data-testid="hero-starter-prompts">
+            {activeStarters.slice(0, 3).map((sp, i) => (
+              <button
+                key={i}
+                type="button"
+                className="q-hero-starter"
+                data-testid={`hero-starter-chip-${i}`}
+                title={sp}
+                onClick={() => fillComposerStarter(sp)}
+              >
+                <span className="q-hero-starter__text">{sp}</span>
+                <span className="q-hero-starter__foot" aria-hidden="true">
+                  <span className="q-hero-starter__idx">{`0${i + 1}`}</span>
+                  <span className="q-hero-starter__arrow">
+                    <Icon name="chevronRight" size={14} />
+                  </span>
+                </span>
+              </button>
+            ))}
+          </div>
         </div>
       ) : null}
     </div>

@@ -166,6 +166,8 @@ def test_skill_platform_help_seeded_default_enabled_and_guide_preset_retired(hel
         "skill-docx-audit",
         "skill-pdf-toolkit",
         "sgcc-intranet-mail",
+        "skill-sgcc-writing",
+        "skill-sgcc-word",
     ]
 
     all_rows = {r["item"]: r for r in catalog.list_all()}

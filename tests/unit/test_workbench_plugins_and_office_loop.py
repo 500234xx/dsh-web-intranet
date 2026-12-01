@@ -654,7 +654,7 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
     bob_brw = {"x-test-user": "bob", "x-test-source": "browser"}
     adm_brw = {"x-test-user": "admin", "x-test-source": "browser"}
 
-    # 1. 验证 5 名内置真工具链数字员工、4 款官方开源本地 MCP、5 项内置技能（含默认开启 skill-platform-help 与 sgcc-intranet-mail）
+    # 1. 验证 5 名内置真工具链数字员工、4 款官方开源本地 MCP、7 项内置技能（含国网材料写作、国网 Word 版式生成器与内网邮箱技能）
     assert len(BUILTIN_DIGITAL_EMPLOYEES) == 5
     assert all(b["item"] != "preset-platform-guide" for b in BUILTIN_DIGITAL_EMPLOYEES)
     assert [m["item"] for m in BUILTIN_GENERAL_MCPS] == ["mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"]
@@ -664,6 +664,8 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "skill-docx-audit",
         "skill-pdf-toolkit",
         "sgcc-intranet-mail",
+        "skill-sgcc-writing",
+        "skill-sgcc-word",
     ]
     assert all(s["default_enabled"] is True for s in BUILTIN_GENERAL_SKILLS)
     assert all(m["default_enabled"] is True for m in BUILTIN_GENERAL_MCPS)

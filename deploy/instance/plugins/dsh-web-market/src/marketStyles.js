@@ -3,9 +3,9 @@ const MARKET_CSS = `
 .q-hero-wrap {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
   width: 100%;
-  max-width: 760px;
+  max-width: var(--dsh-composer-card-max-width, 820px);
   margin: 0 auto 14px;
 }
 .q-hero-greeting {
@@ -14,12 +14,12 @@ const MARKET_CSS = `
   font-weight: 600;
   letter-spacing: -0.015em;
   color: var(--q-text-1);
-  padding: 0 4px;
+  padding: 0;
 }
 .q-hero-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
+  gap: 10px;
 }
 @media (max-width: 820px) {
   .q-hero-grid {
@@ -33,23 +33,25 @@ const MARKET_CSS = `
 }
 .q-hero-card {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 12px;
   width: 100%;
-  padding: 12px 14px;
-  border: 0;
+  padding: 11px 14px;
+  border: 1px solid transparent;
   border-radius: var(--q-r-md);
   background: transparent;
   text-align: left;
   cursor: pointer;
   font-family: var(--q-font-sans);
-  transition: background-color 120ms ease;
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
 .q-hero-card:hover {
   background: var(--q-surface-1);
+  border-color: var(--q-line);
 }
 .q-hero-card[aria-pressed="true"] {
   background: var(--q-brand-subtle);
+  border-color: var(--q-teal-100);
 }
 .q-hero-card__body {
   min-width: 0;
@@ -59,8 +61,8 @@ const MARKET_CSS = `
   gap: 2px;
 }
 .q-hero-card__title {
-  font-size: 15px;
-  line-height: 22px;
+  font-size: 14.5px;
+  line-height: 20px;
   font-weight: 600;
   color: var(--q-text-1);
   overflow: hidden;
@@ -71,39 +73,109 @@ const MARKET_CSS = `
   color: var(--q-brand);
 }
 .q-hero-card__desc {
-  font-size: 13px;
-  line-height: 20px;
+  font-size: 12.5px;
+  line-height: 18px;
   color: var(--q-text-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.q-hero-starters {
+.q-hero-starters-section {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: 8px;
-  padding: 2px 4px 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--q-line);
+}
+.q-hero-starters-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.q-hero-starters-title {
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--q-text-3);
+}
+.q-hero-starters-hint {
+  font-size: 11.5px;
+  line-height: 18px;
+  color: var(--q-text-disabled);
+}
+.q-hero-starters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (max-width: 680px) {
+  .q-hero-starters {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .q-hero-starter {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: 76px;
+  padding: 11px 13px 9px;
   border: 1px solid var(--q-line);
   border-radius: var(--q-r-md);
-  background: var(--q-surface-0);
+  background: var(--q-surface-1);
   color: var(--q-text-2);
-  font-size: 12.5px;
   font-family: var(--q-font-sans);
+  text-align: left;
   cursor: pointer;
-  max-width: 100%;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  transition: background-color var(--q-dur-1) var(--q-ease),
+              border-color var(--q-dur-1) var(--q-ease),
+              color var(--q-dur-1) var(--q-ease);
 }
 .q-hero-starter:hover {
-  background: var(--q-surface-1);
+  background: var(--q-brand-subtle);
+  border-color: var(--q-teal-300);
   color: var(--q-text-1);
-  border-color: var(--q-line-strong);
+}
+.q-hero-starter__text {
+  font-size: 12.5px;
+  line-height: 19px;
+  color: inherit;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+.q-hero-starter__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  color: var(--q-text-3);
+}
+.q-hero-starter__idx {
+  font-size: 11px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--q-text-disabled);
+  transition: color var(--q-dur-1) var(--q-ease);
+}
+.q-hero-starter__arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--q-text-3);
+  transition: transform var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease);
+}
+.q-hero-starter:hover .q-hero-starter__idx,
+.q-hero-starter:hover .q-hero-starter__arrow {
+  color: var(--q-brand);
+}
+.q-hero-starter:hover .q-hero-starter__arrow {
+  transform: translateX(2px);
 }
 
 /* 会话顶栏 22px 极轻量只读专员小签（对齐上游 AgentPresetLabel，窄屏自动让位） */
