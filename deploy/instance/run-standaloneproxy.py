@@ -107,6 +107,23 @@ def _build_server_class():
             self.hub_auth.set_cookie(self, token)
             self.redirect(next_url or self.hub_auth.base_url)
 
+    class StaticManifestHandler(web.RequestHandler):
+        """静态直出无敏感信息的 Web Manifest，避免浏览器匿名拉取触发 OAuth/CORS 报错。"""
+
+        _BODY = (
+            '{"name":"渝电光明","short_name":"渝电光明",'
+            '"display":"standalone","background_color":"#ffffff","theme_color":"#006B5B"}\n'
+        )
+
+        def get(self):
+            self.set_header("Content-Type", "application/manifest+json; charset=utf-8")
+            self.set_header("Cache-Control", "public, max-age=86400")
+            self.write(self._BODY)
+
+        def head(self):
+            self.set_header("Content-Type", "application/manifest+json; charset=utf-8")
+            self.set_header("Cache-Control", "public, max-age=86400")
+
     class DshStandaloneProxyServer(StandaloneProxyServer):
         def create_app(self) -> web.Application:
             settings = dict(
@@ -130,6 +147,7 @@ def _build_server_class():
             return web.Application(
                 [
                     (f"^{base_url}$", RedirectHandler, dict(url=f"{base_url}/")),
+                    (f"^{base_url}/manifest\\.webmanifest$", StaticManifestHandler),
                     (f"^{base_url}/oauth_callback", ResilientHubOAuthCallbackHandler),
                     (f"^{base_url}/(.*)", proxy_handler, proxy_kwargs),
                 ],

@@ -1364,6 +1364,16 @@ console.log(JSON.stringify({{ registered, allPrompt, folderPrompt }}));
     finally:
         os.environ.pop("DSH_HOME", None)
 
+    # 验证 run-standaloneproxy.py 为 manifest.webmanifest 提供静态直出，避免匿名拉取触发 OAuth/CORS 报错
+    proxy_src = (REPO_ROOT / "deploy/instance/run-standaloneproxy.py").read_text(encoding="utf-8")
+    assert "StaticManifestHandler" in proxy_src
+    assert "/manifest\\\\.webmanifest$" in proxy_src
+    assert "application/manifest+json" in proxy_src
+
+    # 验证管理台 core.js 令牌复制按钮具备纯 HTTP 内网环境的 execCommand('copy') 兜底
+    ops_core_src = (REPO_ROOT / "deploy/platform/app/ops_ui/core.js").read_text(encoding="utf-8")
+    assert "document.execCommand('copy')" in ops_core_src
+
 
 def test_dual_axis_plugin_governance_and_builtin_skill_scripts(plugins_loop_env, tmp_path, monkeypatch):
     """验证「5 类业务用途 × 2 种装载形式」统一插件治理契约（三态技能 .md/.zip/.tgz、连接器后台直建与测通、标准包自动分流）及内置确定性脚本可编译/运行。"""

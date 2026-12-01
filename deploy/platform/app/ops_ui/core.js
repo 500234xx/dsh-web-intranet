@@ -638,11 +638,37 @@ export function openOneTimeTokenModal(svc) {
     `,
     onMount: (el) => {
       el.querySelector('#btn-copy-svc-token').onclick = async (ev) => {
-        try {
-          await navigator.clipboard.writeText(svc.token || '');
+        const val = String(svc.token || '');
+        let copied = false;
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          try {
+            await navigator.clipboard.writeText(val);
+            copied = true;
+          } catch {
+            // fallback below for plain HTTP intranet origins
+          }
+        }
+        if (!copied) {
+          const ta = document.createElement('textarea');
+          ta.value = val;
+          ta.setAttribute('readonly', 'readonly');
+          ta.style.position = 'fixed';
+          ta.style.top = '-9999px';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          try {
+            copied = Boolean(document.execCommand('copy'));
+          } catch {
+            copied = false;
+          } finally {
+            ta.remove();
+          }
+        }
+        if (copied) {
           ev.currentTarget.textContent = '已复制';
           toast('服务令牌已复制至剪贴板');
-        } catch {
+        } else {
           toast('请手动选中复制上方令牌文本', 'warn');
         }
       };
