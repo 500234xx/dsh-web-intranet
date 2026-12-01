@@ -1364,6 +1364,16 @@ console.log(JSON.stringify({{ registered, allPrompt, folderPrompt }}));
     finally:
         os.environ.pop("DSH_HOME", None)
 
+    # 验证 run-standaloneproxy.py 为 manifest.webmanifest 提供静态直出，避免匿名拉取触发 OAuth/CORS 报错
+    proxy_src = (REPO_ROOT / "deploy/instance/run-standaloneproxy.py").read_text(encoding="utf-8")
+    assert "StaticManifestHandler" in proxy_src
+    assert "/manifest\\\\.webmanifest$" in proxy_src
+    assert "application/manifest+json" in proxy_src
+
+    # 验证管理台 core.js 令牌复制按钮具备纯 HTTP 内网环境的 execCommand('copy') 兜底
+    ops_core_src = (REPO_ROOT / "deploy/platform/app/ops_ui/core.js").read_text(encoding="utf-8")
+    assert "document.execCommand('copy')" in ops_core_src
+
 
 def test_dual_axis_plugin_governance_and_builtin_skill_scripts(plugins_loop_env, tmp_path, monkeypatch):
     """验证「5 类业务用途 × 2 种装载形式」统一插件治理契约（三态技能 .md/.zip/.tgz、连接器后台直建与测通、标准包自动分流）及内置确定性脚本可编译/运行。"""
@@ -1895,6 +1905,9 @@ def test_meow_memory_fold_ui_patch_and_turn_speaker_suppression(tmp_path: Path):
     assert "data-meow-trace-btn" in patched
     assert "data-meow-collapse-btn" in patched
     assert "data-meow-inj-bar" in patched
+    assert "data-meow-dream-section" in patched
+    assert "--q-surface-0" not in patched
+    assert "max-height: min(68vh, 560px)" not in patched
     assert "border-radius:999px;" not in patched
 
     if shutil.which("node"):
@@ -1912,6 +1925,127 @@ def test_meow_memory_fold_ui_patch_and_turn_speaker_suppression(tmp_path: Path):
         assert "dsh-memory-bg-turn" in src_text
         assert "plugin:meow-memory" in src_text
         assert "[meow-memory-reflect]" in src_text
+        assert "isMemoryBgTurn" in src_text
+
+    # 回归验证：dsh-memory-bg-turn 绝不直接声明 buildLocationData（杜绝同轮多条反思触发
+    # ConversationLocationIndex.setHeadData "is already owned by" 崩溃）；
+    # 且经 dsh-turn-opening 单属主传递：独立后台反思轮隐藏说话人，正常人类提问+同轮多条反思保留说话人。
+    assert "key: 'dsh-memory-bg-turn'" not in turn_speaker_src
+    if shutil.which("node"):
+        probe = r"""
+import fs from 'node:fs';
+import vm from 'node:vm';
+
+const src = fs.readFileSync('deploy/instance/plugins/dsh-web-market/src/session/TurnSpeaker.jsx', 'utf8');
+const startIdx = src.indexOf('function resolveTurnLocation(');
+const fnCode = src.slice(startIdx).replace('export function registerTurnSpeakerConversationNodes', 'function registerTurnSpeakerConversationNodes') + '\n;globalThis.__reg = registerTurnSpeakerConversationNodes;';
+const sandbox = { console };
+vm.runInNewContext(fnCode, sandbox);
+
+const regs = [];
+sandbox.__reg({
+  uiConversation: {
+    events: {
+      register(def) { regs.push(def); },
+    },
+  },
+});
+
+const byKind = Object.fromEntries(regs.map((r) => [r.kind, r]));
+if (byKind['dsh-memory-bg-turn'].buildLocationData) {
+  throw new Error('dsh-memory-bg-turn must NOT define buildLocationData');
+}
+
+// 模拟 DSH ConversationLocationIndex.setHeadData 单属主硬约束
+const turnLocations = new Map();
+function getTurnLoc(turn) {
+  if (!turnLocations.has(turn)) {
+    turnLocations.set(turn, { turn, data: new Map(), owners: new Map() });
+  }
+  return turnLocations.get(turn);
+}
+const historyByKind = new Map();
+const nodesByKey = new Map();
+const reader = {
+  previous(kind) {
+    const arr = historyByKind.get(kind);
+    return arr && arr.length ? arr[arr.length - 1] : undefined;
+  },
+};
+
+function feed(event, turn, step) {
+  const turnLoc = getTurnLoc(turn);
+  const loc = step !== undefined
+    ? { kind: 'step', turn: turnLoc, step: { step } }
+    : { kind: 'turn', turn: turnLoc };
+  for (const reg of regs) {
+    const matcher = reg.match && reg.match[event.type];
+    if (!matcher) continue;
+    const m = matcher(event);
+    if (!m) continue;
+    const key = `./${reg.kind}/${m.id}`;
+    const matchObj = { event, location: loc, ...m };
+    let ctx = nodesByKey.get(key);
+    if (!ctx && m.role === 'start') {
+      ctx = { key, kind: reg.kind, id: m.id, start: matchObj, matches: [matchObj], current: new Map() };
+      ctx.state = reg.start(ctx, matchObj, reader);
+      nodesByKey.set(key, ctx);
+      if (!historyByKind.has(reg.kind)) historyByKind.set(reg.kind, []);
+      historyByKind.get(reg.kind).push(ctx);
+    } else if (ctx) {
+      ctx.matches.push(matchObj);
+      ctx.state = reg.update(ctx, matchObj, reader);
+    } else {
+      continue;
+    }
+    if (reg.buildLocationData) {
+      const ld = reg.buildLocationData(ctx, 'turn', undefined);
+      if (ld) {
+        const target = getTurnLoc(ld.turn);
+        const existingOwner = target.owners.get(ld.key);
+        if (existingOwner && existingOwner !== ctx.key) {
+          throw new Error(`conversation location data "${ld.key}" is already owned by ${existingOwner}`);
+        }
+        target.owners.set(ld.key, ctx.key);
+        target.data.set(ld.key, ld.value);
+      }
+    }
+  }
+}
+
+// 轮次 1：正常人类提问 + 同轮触发两次 meow-memory 反思（复现线上多反思同轮场景）
+feed({ seq: 1, type: 'turn/start', data: { turn: 1 } }, 1, undefined);
+feed({ seq: 2, type: 'user/message', surfaceOp: 'append', data: { id: 'u1', source: { kind: 'user' }, content: [{ type: 'text', text: '做表' }] } }, 1, 1);
+feed({ seq: 3, type: 'request/header', data: { turn: 1 } }, 1, 1);
+feed({ seq: 4, type: 'user/message', surfaceOp: 'append', data: { id: 'm1', source: { kind: 'plugin:meow-memory' }, content: [{ type: 'text', text: '[meow-memory-reflect] r1' }] } }, 1, 2);
+feed({ seq: 5, type: 'request/header', data: { turn: 1 } }, 1, 2);
+feed({ seq: 6, type: 'user/message', surfaceOp: 'append', data: { id: 'm2', source: { kind: 'plugin:meow-memory' }, content: [{ type: 'text', text: '[meow-memory-reflect] r2' }] } }, 1, 3);
+feed({ seq: 7, type: 'request/header', data: { turn: 1 } }, 1, 3);
+
+// 轮次 2：纯后台记忆反思轮（同轮两条反思消息，无人类提问）
+feed({ seq: 8, type: 'turn/start', data: { turn: 2 } }, 2, undefined);
+feed({ seq: 9, type: 'user/message', surfaceOp: 'append', data: { id: 'm3', source: { kind: 'plugin:meow-memory' }, content: [{ type: 'text', text: '[meow-memory-reflect] bg1' }] } }, 2, 1);
+feed({ seq: 10, type: 'user/message', surfaceOp: 'append', data: { id: 'm4', source: { kind: 'plugin:meow-memory' }, content: [{ type: 'text', text: '[meow-memory-reflect] bg2' }] } }, 2, 1);
+feed({ seq: 11, type: 'request/header', data: { turn: 2 } }, 2, 1);
+
+const speaker1 = byKind['dsh-turn-speaker'].buildViewNode(nodesByKey.get('./dsh-turn-speaker/1'));
+const speaker2 = byKind['dsh-turn-speaker'].buildViewNode(nodesByKey.get('./dsh-turn-speaker/2'));
+if (!speaker1 || speaker1.anchorSeq !== 2) {
+  throw new Error('Human turn with in-turn reflections should preserve speaker anchored at seq 2: ' + JSON.stringify(speaker1));
+}
+if (speaker2 !== null) {
+  throw new Error('Standalone meow-memory background turn should suppress speaker: ' + JSON.stringify(speaker2));
+}
+console.log('TURN_SPEAKER_MULTI_REFLECT_OK');
+"""
+        proc = subprocess.run(
+            ["node", "--input-type=module", "-e", probe],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+        )
+        assert proc.returncode == 0, proc.stderr or proc.stdout
+        assert "TURN_SPEAKER_MULTI_REFLECT_OK" in proc.stdout
 
 
 
