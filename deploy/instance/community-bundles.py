@@ -72,7 +72,7 @@ _SANITIZE_REV_RULE_KEYS = (
     "mask_intranet_defaults",
     "neutralize_public_net",
 )
-_INTRANET_SANITIZE_REV = 5
+_INTRANET_SANITIZE_REV = 6
 
 _OFFLINE_GONGWEN_NETCHECK_PY = '''#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
