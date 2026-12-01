@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tarfile
 
 from fastapi import FastAPI, Request
@@ -288,7 +289,10 @@ def test_community_bundles_jupyterhub_subpath_and_intranet_purification(tmp_path
     u_extract = tmp_path / "univer_extract"
     u_extract.mkdir(parents=True)
     with tarfile.open(REPO_ROOT / "deploy/instance/vendor-plugins/dsh-univer-office-0.6.2.tgz", "r:gz") as tf:
-        tf.extractall(u_extract, filter="data")
+        if hasattr(tarfile, "data_filter"):
+            tf.extractall(u_extract, filter="data")
+        else:
+            tf.extractall(u_extract)
     u_dir = u_extract / "package"
     cb.patch_plugin_jupyterhub_subpath(u_dir, "dsh-univer-office")
 
@@ -379,7 +383,6 @@ def test_community_bundles_jupyterhub_subpath_and_intranet_purification(tmp_path
     ):
         chk = subprocess.run(["node", "--check", str(check_js)], capture_output=True, text=True, check=False)
         assert chk.returncode == 0, f"JS syntax error in {check_js}: {chk.stderr}"
-    import sys
 
     for check_py in (
         gw_dir / "gongwen" / "cli" / "netcheck.py",
@@ -674,6 +677,7 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
     )
 
 
+@pytest.mark.linux_only
 def test_host_app_vs_plugin_isolation_retired_pruning_and_fulfill_cleanup(tmp_path):
     """验证 dsh-web-market/host.js 隔离 app/plugin、自动清退退役技能/插件，以及 fulfill-plugins.sh 卸载存量退役插件。"""
     dsh_home = tmp_path / "dsh_home"
@@ -1208,7 +1212,8 @@ console.log(JSON.stringify({{ registered, allPrompt, folderPrompt }}));
         assert sec1 == sec2
         sec_file = proxy_home / ".proxy-cookie-secret"
         assert sec_file.is_file()
-        assert (sec_file.stat().st_mode & 0o777) == 0o600
+        if os.name != "nt":
+            assert (sec_file.stat().st_mode & 0o777) == 0o600
     finally:
         os.environ.pop("DSH_HOME", None)
 

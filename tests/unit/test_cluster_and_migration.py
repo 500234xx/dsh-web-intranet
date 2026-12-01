@@ -395,6 +395,7 @@ def test_zero_onlyoffice_and_vault_residue_in_cluster_configs():
     assert "DSH_DOCKER_HOST=" in env_text
 
 
+@pytest.mark.linux_only
 def test_dshctl_syntax_help_and_dependency_order(tmp_path: Path):
     assert DSHCTL_PATH.is_file()
     assert os.access(DSHCTL_PATH, os.X_OK), "deploy/dshctl.sh 必须具备可执行权限"
@@ -903,6 +904,7 @@ def _create_upgraded_v21_schema(db_url: str) -> None:
     engine.dispose()
 
 
+@pytest.mark.linux_only
 def test_migration_export_wipe_schema_evolution_and_idempotent_import(tmp_path: Path):
     src_db = f"sqlite:///{tmp_path / 'src_v20.db'}"
     dst_db = f"sqlite:///{tmp_path / 'dst_v21.db'}"
@@ -1009,7 +1011,7 @@ def test_migration_sha256_tamper_and_rogue_file_rejection(tmp_path: Path):
     users_jsonl = tampered_dir / "tables" / "isc_users.jsonl"
     orig_text = users_jsonl.read_text(encoding="utf-8")
     assert "dengjunlin" in orig_text
-    users_jsonl.write_text(orig_text.replace("dengjunlin", "tamperedxx", 1), encoding="utf-8")
+    users_jsonl.write_text(orig_text.replace("dengjunlin", "tamperedxx", 1), encoding="utf-8", newline="\n")
 
     tampered_tar = tmp_path / "tampered.tar.gz"
     with tarfile.open(tampered_tar, mode="w:gz") as tf:
@@ -1033,7 +1035,7 @@ def test_migration_sha256_tamper_and_rogue_file_rejection(tmp_path: Path):
     # 2. 夹带未在 manifest.json 登记的额外文件必须立即拒绝
     rogue_dir = tmp_path / "rogue_dir"
     shutil.copytree(export_dir, rogue_dir)
-    (rogue_dir / "tables" / "rogue.jsonl").write_text("{}\n", encoding="utf-8")
+    (rogue_dir / "tables" / "rogue.jsonl").write_text("{}\n", encoding="utf-8", newline="\n")
     with pytest.raises(mig.MigrationIntegrityError, match="未在 manifest.json 登记"):
         mig.import_migration(rogue_dir, db_url=dst_db, skip_volumes=True)
 

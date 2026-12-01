@@ -965,6 +965,7 @@ def test_10_platform_access_policy_dual_gate_mcp_demo_and_shanghai_time(sec_plat
     assert "flattenOrgTree" in cat_js
 
 
+@pytest.mark.py312_only
 def test_11_whoami_employ_no_automation_trigger_guardian_run_task_and_mock_isc(sec_platform, monkeypatch):
     """验证 /api/whoami 返回 employ_no、POST /api/automation/trigger 与 guardian /instances/run-task 命令注入防护及 mock-isc 门户。"""
     import app.identity as identity_mod
@@ -1358,6 +1359,7 @@ def test_11_whoami_employ_no_automation_trigger_guardian_run_task_and_mock_isc(s
         sys.path.pop(0)
 
 
+@pytest.mark.py312_only
 def test_12_audit_184_critical_high_medium_low_regressions(sec_platform, tmp_path, monkeypatch):
     """全面回归验证 #184 网安审计 11 项问题（CRITICAL-1..2 / HIGH-1..3 / MEDIUM-1..3 / LOW-1..3）。"""
     import asyncio
