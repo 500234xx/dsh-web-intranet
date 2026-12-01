@@ -81,36 +81,24 @@ export function registerTurnSpeakerConversationNodes(scope) {
   const uiConv = scope && scope.uiConversation;
   if (!uiConv || !uiConv.events || typeof uiConv.events.register !== 'function') return;
 
-  // 标记后台记忆反思/梦境轮次（plugin:meow-memory 发起的非人类提问轮次）
+  // 记录后台记忆反思/梦境消息锚点（纯状态捕获节点，严禁写 buildLocationData 以免同轮多条反思触发多属主冲突）
   uiConv.events.register({
     kind: 'dsh-memory-bg-turn',
     match: {
       'user/message': (event) => {
         if (!isMemoryBackgroundMessage(event)) return null;
+        if (event.surfaceOp && event.surfaceOp !== 'append') return null;
         return { id: String(event.data.id || event.seq), role: 'start' };
       },
     },
     start: (_ctx, match) => {
       const loc = match.location;
       const turn = loc && (loc.kind === 'turn' || loc.kind === 'step') ? loc.turn.turn : undefined;
-      return { turn };
+      const step = loc && loc.kind === 'step' ? loc.step.step : undefined;
+      return { turn, step };
     },
     update: (context) => context.state,
     publication: () => 'none',
-    buildLocationData: (context, dataScope, previous) => {
-      if (dataScope !== 'turn') return null;
-      const st = context.state;
-      if (!st || typeof st.turn !== 'number') return null;
-      if (previous && previous.kind === 'turn' && previous.turn === st.turn && previous.key === 'dsh-memory-bg-turn') {
-        return previous;
-      }
-      return {
-        kind: 'turn',
-        turn: st.turn,
-        key: 'dsh-memory-bg-turn',
-        value: true,
-      };
-    },
   });
 
   // 记录人类提问与重试触发消息的轮次锚点（忽略 skill-invocation 等上下文注入）
@@ -136,7 +124,7 @@ export function registerTurnSpeakerConversationNodes(scope) {
     publication: () => 'none',
   });
 
-  // 在每轮首个 request/header 发布本轮 openingSeq 到 Turn LocationData（0ms 零延迟，早于首个流式 Token）
+  // 在每轮首个 request/header 发布本轮 openingSeq 与后台记忆轮次标记到 Turn LocationData（单属主保证 + 0ms 零延迟）
   uiConv.events.register({
     kind: 'dsh-turn-opening',
     match: {
@@ -152,7 +140,14 @@ export function registerTurnSpeakerConversationNodes(scope) {
         prevHuman && prevHuman.state && prevHuman.state.turn === turn && prevHuman.state.step === 1
           ? prevHuman.state.seq
           : undefined;
-      return { turn, isFirstInTurn, openingSeq };
+      const prevMemBg = isFirstInTurn && openingSeq === undefined ? reader.previous('dsh-memory-bg-turn') : undefined;
+      const isMemoryBgTurn = Boolean(
+        prevMemBg &&
+          prevMemBg.state &&
+          prevMemBg.state.turn === turn &&
+          (prevMemBg.state.step === undefined || prevMemBg.state.step === 1)
+      );
+      return { turn, isFirstInTurn, openingSeq, isMemoryBgTurn };
     },
     update: (context) => context.state,
     publication: () => 'none',
@@ -166,7 +161,8 @@ export function registerTurnSpeakerConversationNodes(scope) {
         previous.turn === st.turn &&
         previous.key === 'dsh-turn-opening' &&
         previous.value &&
-        previous.value.openingSeq === st.openingSeq
+        previous.value.openingSeq === st.openingSeq &&
+        Boolean(previous.value.isMemoryBgTurn) === Boolean(st.isMemoryBgTurn)
       ) {
         return previous;
       }
@@ -174,7 +170,7 @@ export function registerTurnSpeakerConversationNodes(scope) {
         kind: 'turn',
         turn: st.turn,
         key: 'dsh-turn-opening',
-        value: { openingSeq: st.openingSeq },
+        value: { openingSeq: st.openingSeq, isMemoryBgTurn: Boolean(st.isMemoryBgTurn) },
       };
     },
   });
@@ -224,14 +220,14 @@ export function registerTurnSpeakerConversationNodes(scope) {
       const state = context.state;
       if (!state) return null;
       const turnLoc = resolveTurnLocation(context);
-      if (turnLoc && turnLoc.data && turnLoc.data.get('dsh-memory-bg-turn')) {
+      const openingData = turnLoc && turnLoc.data ? turnLoc.data.get('dsh-turn-opening') : undefined;
+      if (openingData && openingData.isMemoryBgTurn) {
         return null;
       }
       const location =
         (context.start && context.start.location) ||
         (context.matches[0] && context.matches[0].location) ||
         { kind: 'unresolved' };
-      const openingData = turnLoc && turnLoc.data ? turnLoc.data.get('dsh-turn-opening') : undefined;
       const openingSeq = openingData && typeof openingData.openingSeq === 'number' ? openingData.openingSeq : undefined;
 
       // 当捕获到本轮首条人类提问锚点时，以 groupTree: 'turn' + anchorSeq = openingSeq 排在用户气泡之后、turn-process 之前；

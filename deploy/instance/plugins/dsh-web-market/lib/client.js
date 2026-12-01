@@ -4659,30 +4659,18 @@ function registerTurnSpeakerConversationNodes(scope) {
     match: {
       "user/message": (event) => {
         if (!isMemoryBackgroundMessage(event)) return null;
+        if (event.surfaceOp && event.surfaceOp !== "append") return null;
         return { id: String(event.data.id || event.seq), role: "start" };
       }
     },
     start: (_ctx, match) => {
       const loc = match.location;
       const turn = loc && (loc.kind === "turn" || loc.kind === "step") ? loc.turn.turn : void 0;
-      return { turn };
+      const step = loc && loc.kind === "step" ? loc.step.step : void 0;
+      return { turn, step };
     },
     update: (context) => context.state,
-    publication: () => "none",
-    buildLocationData: (context, dataScope, previous) => {
-      if (dataScope !== "turn") return null;
-      const st = context.state;
-      if (!st || typeof st.turn !== "number") return null;
-      if (previous && previous.kind === "turn" && previous.turn === st.turn && previous.key === "dsh-memory-bg-turn") {
-        return previous;
-      }
-      return {
-        kind: "turn",
-        turn: st.turn,
-        key: "dsh-memory-bg-turn",
-        value: true
-      };
-    }
+    publication: () => "none"
   });
   uiConv.events.register({
     kind: "dsh-opening-human",
@@ -4716,7 +4704,11 @@ function registerTurnSpeakerConversationNodes(scope) {
       const isFirstInTurn = turn !== void 0 && (!prevSelf || !prevSelf.state || prevSelf.state.turn !== turn);
       const prevHuman = isFirstInTurn ? reader.previous("dsh-opening-human") : void 0;
       const openingSeq = prevHuman && prevHuman.state && prevHuman.state.turn === turn && prevHuman.state.step === 1 ? prevHuman.state.seq : void 0;
-      return { turn, isFirstInTurn, openingSeq };
+      const prevMemBg = isFirstInTurn && openingSeq === void 0 ? reader.previous("dsh-memory-bg-turn") : void 0;
+      const isMemoryBgTurn = Boolean(
+        prevMemBg && prevMemBg.state && prevMemBg.state.turn === turn && (prevMemBg.state.step === void 0 || prevMemBg.state.step === 1)
+      );
+      return { turn, isFirstInTurn, openingSeq, isMemoryBgTurn };
     },
     update: (context) => context.state,
     publication: () => "none",
@@ -4724,14 +4716,14 @@ function registerTurnSpeakerConversationNodes(scope) {
       if (dataScope !== "turn") return null;
       const st = context.state;
       if (!st || !st.isFirstInTurn || typeof st.turn !== "number") return null;
-      if (previous && previous.kind === "turn" && previous.turn === st.turn && previous.key === "dsh-turn-opening" && previous.value && previous.value.openingSeq === st.openingSeq) {
+      if (previous && previous.kind === "turn" && previous.turn === st.turn && previous.key === "dsh-turn-opening" && previous.value && previous.value.openingSeq === st.openingSeq && Boolean(previous.value.isMemoryBgTurn) === Boolean(st.isMemoryBgTurn)) {
         return previous;
       }
       return {
         kind: "turn",
         turn: st.turn,
         key: "dsh-turn-opening",
-        value: { openingSeq: st.openingSeq }
+        value: { openingSeq: st.openingSeq, isMemoryBgTurn: Boolean(st.isMemoryBgTurn) }
       };
     }
   });
@@ -4779,11 +4771,11 @@ function registerTurnSpeakerConversationNodes(scope) {
       const state = context.state;
       if (!state) return null;
       const turnLoc = resolveTurnLocation(context);
-      if (turnLoc && turnLoc.data && turnLoc.data.get("dsh-memory-bg-turn")) {
+      const openingData = turnLoc && turnLoc.data ? turnLoc.data.get("dsh-turn-opening") : void 0;
+      if (openingData && openingData.isMemoryBgTurn) {
         return null;
       }
       const location2 = context.start && context.start.location || context.matches[0] && context.matches[0].location || { kind: "unresolved" };
-      const openingData = turnLoc && turnLoc.data ? turnLoc.data.get("dsh-turn-opening") : void 0;
       const openingSeq = openingData && typeof openingData.openingSeq === "number" ? openingData.openingSeq : void 0;
       const anchorSeq = openingSeq !== void 0 ? openingSeq : state.turnStartSeq - 0.2;
       const groupTree = openingSeq !== void 0 ? "turn" : "process";
