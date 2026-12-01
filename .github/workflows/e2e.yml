@@ -1,51 +1,168 @@
 name: e2e
 
 on:
-  pull_request:
-    branches: [main]
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
+    types: [labeled, synchronize, reopened]
+  schedule:
+    # Daily 02:00 Asia/Shanghai (18:00 UTC)
+    - cron: "0 18 * * *"
   workflow_dispatch:
+    inputs:
+      suite:
+        description: "E2E suite to execute"
+        required: true
+        default: "full"
+        type: choice
+        options:
+          - smoke
+          - full
+
+permissions:
+  contents: read
 
 concurrency:
   group: e2e-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  e2e:
+  e2e-smoke:
+    if: >-
+      github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && inputs.suite == 'smoke')
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - name: Skip when the test suite is not on this ref
-        id: guard
+      - name: Free runner disk space
         run: |
-          if [ ! -d tests/e2e ]; then echo "skip=true" >> "$GITHUB_OUTPUT"; fi
+          df -h
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost
+          docker system prune -af --volumes || true
+          df -h
 
-      - uses: actions/setup-python@v5
-        if: steps.guard.outputs.skip != 'true'
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: pyproject.toml
 
-      - name: Install test dependencies
-        if: steps.guard.outputs.skip != 'true'
-        run: pip install pytest requests websocket-client playwright openpyxl
+      - name: Install E2E dependencies
+        run: pip install ".[e2e]"
 
       - name: Prepare deploy env
-        if: steps.guard.outputs.skip != 'true'
         run: cp deploy/.env.example deploy/.env
 
       - name: Build stack images
-        if: steps.guard.outputs.skip != 'true'
-        run: docker compose -f deploy/docker-compose.yml -f tests/e2e/docker-compose.test.yml build
+        env:
+          DOCKER_BUILDKIT: "1"
+        run: docker compose -f deploy/docker-compose.yml -f tests/e2e/docker-compose.test.yml --profile dev-mock build
 
-      - name: Run e2e suite
-        if: steps.guard.outputs.skip != 'true'
+      - name: Run E2E smoke suite
+        env:
+          DSH_SPAWN_HTTP_TIMEOUT: "600"
+        run: pytest tests/e2e/test_a1_stack.py tests/e2e/test_a3_security.py tests/e2e/test_p1_platform.py -x -q
+
+      - name: Collect failure diagnostics
+        if: failure()
+        run: |
+          mkdir -p e2e-artifacts/logs e2e-artifacts/screenshots
+          ENV_FILE="deploy/.env.example"
+          if [ -f deploy/.env ]; then ENV_FILE="deploy/.env"; fi
+          docker ps -a > e2e-artifacts/docker-ps.txt 2>&1 || true
+          docker compose -f deploy/docker-compose.yml -f tests/e2e/docker-compose.test.yml --env-file "$ENV_FILE" ps > e2e-artifacts/compose-ps.txt 2>&1 || true
+          docker compose -f deploy/docker-compose.yml -f tests/e2e/docker-compose.test.yml --env-file "$ENV_FILE" logs --no-color --tail=300 > e2e-artifacts/logs/compose.log 2>&1 || true
+          for cid in $(docker ps -aq --filter "name=dsh-web-"); do
+            cname=$(docker inspect --format '{{.Name}}' "$cid" | sed 's#^/##')
+            docker logs --tail=200 "$cid" > "e2e-artifacts/logs/${cname}.log" 2>&1 || true
+          done
+          find tests /tmp -maxdepth 3 -type f -name '*.png' -mmin -180 2>/dev/null | head -n 100 | xargs -r -I{} cp {} e2e-artifacts/screenshots/ || true
+
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-smoke-failure-artifacts
+          path: e2e-artifacts/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  e2e-full:
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && inputs.suite != 'smoke') ||
+      (github.event_name == 'pull_request' &&
+        contains(github.event.pull_request.labels.*.name, 'run-e2e') &&
+        (github.event.action != 'labeled' || github.event.label.name == 'run-e2e'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free runner disk space
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost
+          docker system prune -af --volumes || true
+          df -h
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: pyproject.toml
+
+      - name: Install E2E dependencies
+        run: pip install ".[e2e]"
+
+      - name: Prepare deploy env
+        run: cp deploy/.env.example deploy/.env
+
+      - name: Build stack images
+        env:
+          DOCKER_BUILDKIT: "1"
+        run: docker compose -f deploy/docker-compose.yml -f tests/e2e/docker-compose.test.yml --profile dev-mock build
+
+      - name: Run full E2E suite
         env:
           A9_USERS: "3"
           A9_CHATTERS: "2"
-          # CI 冷机实例就绪远慢于真机（本地 17s、A9 真机 20 并发 180s 足够）：
-          # hub 等待与测试轮询两侧同源放大到 600s
           DSH_SPAWN_HTTP_TIMEOUT: "600"
         run: pytest tests/e2e -x -q
+
+      - name: Collect failure diagnostics
+        if: failure()
+        run: |
+          mkdir -p e2e-artifacts/logs e2e-artifacts/screenshots
+          ENV_FILE="deploy/.env.example"
+          if [ -f deploy/.env ]; then ENV_FILE="deploy/.env"; fi
+          docker ps -a > e2e-artifacts/docker-ps.txt 2>&1 || true
+          docker compose -f deploy/docker-compose.yml -f tests/e2e/docker-compose.test.yml --env-file "$ENV_FILE" ps > e2e-artifacts/compose-ps.txt 2>&1 || true
+          docker compose -f deploy/docker-compose.yml -f tests/e2e/docker-compose.test.yml --env-file "$ENV_FILE" logs --no-color --tail=300 > e2e-artifacts/logs/compose.log 2>&1 || true
+          for cid in $(docker ps -aq --filter "name=dsh-web-"); do
+            cname=$(docker inspect --format '{{.Name}}' "$cid" | sed 's#^/##')
+            docker logs --tail=200 "$cid" > "e2e-artifacts/logs/${cname}.log" 2>&1 || true
+          done
+          find tests /tmp -maxdepth 3 -type f -name '*.png' -mmin -180 2>/dev/null | head -n 100 | xargs -r -I{} cp {} e2e-artifacts/screenshots/ || true
+
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-full-failure-artifacts
+          path: e2e-artifacts/
+          if-no-files-found: ignore
+          retention-days: 7

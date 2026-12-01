@@ -1,0 +1,84 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dsh-web-intranet"
+version = "0.1.0"
+description = "内网多用户智能体平台底座（渝电光明）工程配置与验证基线"
+requires-python = ">=3.12"
+
+[project.optional-dependencies]
+dev = [
+    # Platform runtime dependencies (aligned with deploy/platform/requirements.txt)
+    "fastapi>=0.115.6",
+    "uvicorn[standard]>=0.32.1",
+    "sqlalchemy>=2.0.36",
+    "alembic>=1.14.0",
+    "psycopg2-binary>=2.9.10",
+    "httpx>=0.28.1",
+    "itsdangerous>=2.2.0",
+    "python-docx>=1.1.2",
+    "python-pptx>=1.0.2",
+    "openpyxl>=3.1.5",
+    "pypdf>=5.1.0",
+    "python-multipart>=0.0.19",
+    # Unit test & engineering lint toolchain
+    "pandas>=2.2",
+    "PyYAML>=6.0",
+    "pytest>=8.0",
+    "ruff>=0.8",
+]
+e2e = [
+    "pytest>=8.0",
+    "requests>=2.32",
+    "websocket-client>=1.8",
+    "playwright>=1.48",
+    "openpyxl>=3.1.5",
+]
+
+[tool.setuptools]
+packages = []
+py-modules = []
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+exclude = [".git", ".venv", ".aoci", "**/node_modules", "**/__pycache__"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = [
+    "E501",  # Chinese docstrings, prompts, and inline templates exceed 120 chars
+    "E402",  # Config/test scripts adjust sys.path before imports
+    "E702",  # Concise semicolon guard clauses in minimal HTTP handlers
+    "E741",  # Short loop variable names in existing E2E scripts
+    "I001",  # Existing import ordering across legacy modules
+    "UP012", # Explicit .encode("utf-8") kept for cross-platform clarity
+    "UP017", # datetime.timezone.utc kept for local Python 3.10 compatibility
+    "UP031", # Legacy percent-formatting in E2E scripts
+    "UP034", # Legacy parenthesized expressions in mock service
+    "UP041", # Legacy asyncio.TimeoutError alias in platform service
+    "B007",  # Retry loop counter variable
+    "B905",  # zip() without strict= in legacy utilities
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/e2e/browser.py" = ["F401", "F821"]
+"tests/e2e/test_*.py" = ["F401", "F811", "F841"]
+"deploy/mock-isc/app.py" = ["F401"]
+"deploy/platform/app/foundation_http.py" = ["F841"]
+"tests/unit/test_platform_v2.py" = ["F841"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers -ra"
+markers = [
+    "unit: fast pure-Python / SQLite unit tests",
+    "contract: foundation schema, plugin manifest, stack, and scenario contract tests",
+    "migration: Alembic schema migration and roundtrip tests",
+    "smoke: core Docker Compose E2E smoke tests (a1, a3, p1)",
+    "e2e: full Docker Compose + browser end-to-end tests",
+    "linux_only: requires Linux/POSIX bash, executable bits, or chmod semantics",
+    "py312_only: requires Python 3.12+ syntax (e.g. PEP 701 f-strings)",
+]

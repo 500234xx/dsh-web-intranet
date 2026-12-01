@@ -1,0 +1,84 @@
+name: ci
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  fast-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: |
+            deploy/platform/requirements.txt
+            pyproject.toml
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install platform and dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r deploy/platform/requirements.txt
+          pip install ".[dev]"
+
+      - name: Run strict fast verification gate
+        run: python tools/verify.py fast --strict
+
+  pg-migration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: dsh_ci_pg_password
+          POSTGRES_DB: dsh_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d dsh_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: deploy/platform/requirements.txt
+
+      - name: Install platform dependencies and pytest
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r deploy/platform/requirements.txt pytest
+
+      - name: Run real PostgreSQL 16 Alembic migration roundtrip check
+        run: python tools/verify.py pg --db-url postgresql://postgres:dsh_ci_pg_password@127.0.0.1:5432/dsh_ci
