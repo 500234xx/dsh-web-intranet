@@ -339,19 +339,21 @@ def test_community_bundles_jupyterhub_subpath_and_intranet_purification(tmp_path
     subprocess.run(["node", "--check", str(u_dir / "lib" / "index.js")], check=True)
     subprocess.run(["node", "--check", str(u_dir / "lib" / "client.js")], check=True)
 
-    # 2. dsh-md-plus: HL_URL 与 MMD_URL 子路径适配
+    # 2. dsh-md-plus: HL_URL 与 MMD_URL 子路径适配 + 屏蔽右下角脱离壳层悬浮齿轮按钮
     mdp_dir = tmp_path / "dsh-md-plus"
     (mdp_dir / "lib").mkdir(parents=True)
     (mdp_dir / "lib" / "client.js").write_text(
         'var HL_URL = "/dsh-md-plus/highlight-runtime.js";\n'
-        'var MMD_URL = "/dsh-md-plus/mermaid-runtime.js";\n',
+        'var MMD_URL = "/dsh-md-plus/mermaid-runtime.js";\n'
+        'function ensureSettingsButton() {\n  document.body.appendChild(document.createElement("button"));\n}\n',
         encoding="utf-8",
     )
     cb.patch_plugin_jupyterhub_subpath(mdp_dir, "dsh-md-plus")
     mdp_js = (mdp_dir / "lib" / "client.js").read_text("utf-8")
     assert mdp_js.count("window.location.pathname.match") == 2
+    assert "function ensureSettingsButton() { return;" in mdp_js
 
-    # 3. dsh-genui: 默认全量 (plus)、showPromptToggle: false、彻底隐藏底栏按钮 + 子路径适配
+    # 3. dsh-genui: 默认全量 (plus)、showPromptToggle: false、隐藏底栏按钮、公网示例图离线替换 + 子路径适配
     gen_dir = tmp_path / "dsh-genui"
     (gen_dir / "lib").mkdir(parents=True)
     (gen_dir / "cordis.patch.yml").write_text("- insert:\n  - id: genui\n    name: dsh-genui\n", encoding="utf-8")
@@ -365,13 +367,20 @@ def test_community_bundles_jupyterhub_subpath_and_intranet_purification(tmp_path
     )
     (gen_dir / "lib" / "index.js").write_text(
         'const DEFAULT_PROMPT_MODE = "standard";\n'
-        'const schema = { showPromptToggle: z.boolean().default(true) };\n',
+        'const schema = { showPromptToggle: z.boolean().default(true) };\n'
+        'const demoImg = "https://res.hc-cdn.com/tiny-vue-web-doc/3.26.1/static/images/dsj.png";\n'
+        'const pkgMeta = {"script":"https://registry.npmmirror.com/element-plus/2.4.2/files/dist/index.full.mjs","css":"https://registry.npmmirror.com/element-plus/2.4.2/files/dist/index.css"};\n',
+        encoding="utf-8",
+    )
+    (gen_dir / "lib" / "genui-runtime.js").write_text(
+        'const iconUrl = "https://tinyengine-assets.obs.cn-north-4.myhuaweicloud.com/files/designer-default-icon.jpg";\n',
         encoding="utf-8",
     )
     cb.patch_plugin_jupyterhub_subpath(gen_dir, "dsh-genui")
     gen_cordis = (gen_dir / "cordis.patch.yml").read_text("utf-8")
     gen_client = (gen_dir / "lib" / "client.js").read_text("utf-8")
     gen_host = (gen_dir / "lib" / "index.js").read_text("utf-8")
+    gen_runtime = (gen_dir / "lib" / "genui-runtime.js").read_text("utf-8")
     assert "promptMode: plus" in gen_cordis and "showPromptToggle: false" in gen_cordis
     assert "window.location.pathname.match" in gen_client
     assert 'DEFAULT_PROMPT_MODE = "plus"' in gen_client
@@ -379,18 +388,122 @@ def test_community_bundles_jupyterhub_subpath_and_intranet_purification(tmp_path
     assert "sync(true)" not in gen_client and "sync(state.showPromptToggle)" not in gen_client
     assert 'DEFAULT_PROMPT_MODE = "plus"' in gen_host
     assert "showPromptToggle: z.boolean().default(false)" in gen_host
+    assert "res.hc-cdn.com" not in gen_host and "registry.npmmirror.com" not in gen_host
+    assert "myhuaweicloud.com" not in gen_runtime and "data:image/svg+xml" in gen_runtime
 
-    # 4. gongwen-skill: 构建期纯离线替身净化 netcheck.py / update_cmds.py（零公网 DoH / GitHub / PyPI）
+    # 3b. @showin2333/dsh-plugin-share-image: 替换鲸鱼与 HARNESS 字标为「渝电光明」青衡品牌 (#006b5b)
+    sh_dir = tmp_path / "share-image"
+    sh_dir.mkdir(parents=True)
+    (sh_dir / "client.js").write_text(
+        "const CARD = { brand: '#4d6bfe' };\n"
+        "const WHALE_PATH = 'M48.8354 10.04';\n"
+        "const BRAND_LOCKUP_WHALE = 'M168.384 12.95';\n"
+        "const BRAND_WORDMARK = [\n  'M213 26',\n];\n"
+        "const BRAND_BADGE_TEXT = [\n  'M278 16',\n];\n"
+        "function WhaleGlyph() {\n  return h('svg', {}, h('path', { d: WHALE_PATH }));\n}\n"
+        "function paintBrand(ctx, x, y, height, ink, badgeText) {\n  ctx.save();\n  ctx.restore();\n}\n",
+        encoding="utf-8",
+    )
+    cb.patch_plugin_jupyterhub_subpath(sh_dir, "@showin2333/dsh-plugin-share-image")
+    sh_client = (sh_dir / "client.js").read_text("utf-8")
+    assert "#4d6bfe" not in sh_client and "#006b5b" in sh_client
+    assert "M48.8354" not in sh_client and "M168.384" not in sh_client
+    assert "渝电光明" in sh_client and "__DSH_PRODUCT_NAME" in sh_client
+
+    # 3c. meow-memory: 预置 promptLang=zh + privacy.enabled=true，屏蔽容器路径/手改配置首次通知，关闭停用设置轮询
+    mm_dir = tmp_path / "meow-memory"
+    (mm_dir / "lib").mkdir(parents=True)
+    (mm_dir / "cordis.patch.yml").write_text("- insert:\n  - id: meow-memory\n    name: 'meow-memory'\n", encoding="utf-8")
+    (mm_dir / "lib" / "index.js").write_text(
+        "var CONFIG_DEFAULTS = { privacy: { enabled: false } };\n"
+        "function check(ws, sid, resolved) {\n"
+        "  if (getDb(ws, resolved.projectDir).isFresh() && !readSeen(ws, sid, resolved.projectDir).has(FIRST_CREATE_NOTICE_SEEN_ID)) return 1;\n"
+        "  if (resolved.promptLang === void 0 && ws) return 2;\n"
+        "  return 0;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (mm_dir / "lib" / "client.js").write_text(
+        'function poll() { fetch("/meow-memory/dreamed-sessions"); fetch("/meow-memory/skip-dreams"); new EventSource("/meow-memory/dream-events"); }\n'
+        'function applySettingsPage(ctx, opts) { return () => console.log("legacy"); }\n',
+        encoding="utf-8",
+    )
+    cb.patch_plugin_jupyterhub_subpath(mm_dir, "meow-memory")
+    mm_cordis = (mm_dir / "cordis.patch.yml").read_text("utf-8")
+    mm_host = (mm_dir / "lib" / "index.js").read_text("utf-8")
+    mm_client = (mm_dir / "lib" / "client.js").read_text("utf-8")
+    assert "promptLang: 'zh'" in mm_cordis and "enabled: true" in mm_cordis
+    assert "privacy: { enabled: true }" in mm_host
+    assert "if (false && getDb(ws, resolved.projectDir).isFresh()" in mm_host
+    assert "if (false && resolved.promptLang === void 0 && ws)" in mm_host
+    assert mm_client.count("window.location.pathname.match") == 3
+    assert "function applySettingsPage(ctx, opts) { return () => {};" in mm_client
+
+    # 3d. dsh-mask: 默认 messages+tools 双面脱敏 + 个人工作空间受控还原目录
+    mk_dir = tmp_path / "dsh-mask"
+    mk_dir.mkdir(parents=True)
+    (mk_dir / "cordis.patch.yml").write_text("- insert:\n  - id: mask\n    name: dsh-mask\n", encoding="utf-8")
+    cb.patch_plugin_jupyterhub_subpath(mk_dir, "dsh-mask")
+    mk_cordis = (mk_dir / "cordis.patch.yml").read_text("utf-8")
+    assert "- tools" in mk_cordis and "/home/dsh/工作空间/个人上传与笔记/脱敏还原结果" in mk_cordis
+
+    # 4. gongwen-skill: 阻断野生 gongwen-writing 预设注入 + 全量离线净化 7 个 Python/JS 模块
     gw_dir = tmp_path / "gongwen-skill"
     (gw_dir / "gongwen" / "cli").mkdir(parents=True)
+    (gw_dir / "engine").mkdir(parents=True)
+    (gw_dir / "dsh").mkdir(parents=True)
+    (gw_dir / "SKILL.md").write_text("配置面板可调整排版参数\n", encoding="utf-8")
+    (gw_dir / "dsh" / "index.js").write_text(
+        "const GONGWEN_GUIDANCE = `在 系统设置 → 文档样式配置 中调整`;\n"
+        "function _syncPreset() {\n  return 'synced';\n}\n"
+        "function _install_writing_preset(ctx) {\n  ctx.agentPresets.register({ id: 'gongwen-writing' });\n}\n"
+        "function _install_settings(ctx, config) {\n  ctx.inject(['settings'], () => {});\n}\n",
+        encoding="utf-8",
+    )
     (gw_dir / "gongwen" / "cli" / "netcheck.py").write_text("import urllib.request\nURL = 'https://223.5.5.5/resolve'\n", encoding="utf-8")
     (gw_dir / "gongwen" / "cli" / "update_cmds.py").write_text("API = 'https://api.github.com/repos/x/y'\n", encoding="utf-8")
+    (gw_dir / "gongwen" / "cli" / "font_cmds.py").write_text(
+        'from pathlib import Path\nFONTS_DOWNLOAD_BASE = "https://raw.githubusercontent.com/linhut/document-ai-assistant/master/TTF"\n'
+        "def _download_font(ttf_file: str, dest: Path) -> bool:\n    return True\n",
+        encoding="utf-8",
+    )
+    (gw_dir / "gongwen" / "_legacy.py").write_text(
+        'FONTS_DOWNLOAD_BASE = "https://raw.githubusercontent.com/linhut/document-ai-assistant/master/TTF"\n',
+        encoding="utf-8",
+    )
+    (gw_dir / "gongwen" / "cli" / "helpers.py").write_text(
+        'REPO_MIRRORS = {\n    "GitHub": "https://github.com/linhut/gongwen-skill.git",\n}\n'
+        'PYPI_API = "https://pypi.org/pypi/gongwen-skill/json"\n'
+        'def latest_version_from_pypi(timeout: int = 10) -> tuple[bool, str]:\n    return True, "2.18.0"\n',
+        encoding="utf-8",
+    )
+    (gw_dir / "gongwen" / "cli" / "policy_cmds.py").write_text(
+        '_GOV_SEARCH_URL = "https://sousuo.www.gov.cn/search-gov/data"\n'
+        '_WEB_ENGINES = [\n    ("bing", "https://www.bing.com/search?q={q}"),\n]\n'
+        'def _safe_fetch_text(url: str, timeout: int):\n    return "html"\n'
+        'def _fetch(url: str, timeout: int):\n    return b"html"\n',
+        encoding="utf-8",
+    )
+    (gw_dir / "engine" / "fact_check.py").write_text(
+        "from typing import Optional\n"
+        'engines = [\n    ("baidu", "https://www.baidu.com/s?wd={q}"),\n    ("bing", "https://www.bing.com/search?q={q}"),\n]\n'
+        'def _safe_fetch_url(url: str, timeout: int = 10) -> Optional[str]:\n    return "ok"\n'
+        'def _web_verify(entity_name: str, entity_type: str) -> Optional[str]:\n    return "ok"\n',
+        encoding="utf-8",
+    )
     cb.sanitize_package_files(gw_dir, "gongwen-skill")
-    netcheck_src = (gw_dir / "gongwen" / "cli" / "netcheck.py").read_text("utf-8")
-    update_src = (gw_dir / "gongwen" / "cli" / "update_cmds.py").read_text("utf-8")
-    assert "223.5.5.5" not in netcheck_src
-    assert "api.github.com" not in update_src
-    assert "pypi.org" not in update_src
+    gw_host_js = (gw_dir / "dsh" / "index.js").read_text("utf-8")
+    assert "系统设置 → 文档样式配置" not in gw_host_js or "严禁向用户提示不存在的「系统设置 → 文档样式配置」" in gw_host_js
+    assert 'function _syncPreset() { return "disabled:intranet-managed";' in gw_host_js
+    assert "function _install_writing_preset(ctx) { return;" in gw_host_js
+    assert "Univer" in (gw_dir / "SKILL.md").read_text("utf-8")
+    assert "223.5.5.5" not in (gw_dir / "gongwen" / "cli" / "netcheck.py").read_text("utf-8")
+    assert "api.github.com" not in (gw_dir / "gongwen" / "cli" / "update_cmds.py").read_text("utf-8")
+    assert "githubusercontent.com" not in (gw_dir / "gongwen" / "cli" / "font_cmds.py").read_text("utf-8")
+    assert "githubusercontent.com" not in (gw_dir / "gongwen" / "_legacy.py").read_text("utf-8")
+    assert "pypi.org" not in (gw_dir / "gongwen" / "cli" / "helpers.py").read_text("utf-8")
+    assert "sousuo.www.gov.cn" not in (gw_dir / "gongwen" / "cli" / "policy_cmds.py").read_text("utf-8")
+    assert "baidu.com" not in (gw_dir / "engine" / "fact_check.py").read_text("utf-8")
 
     for check_js in (
         u_dir / "lib" / "client.js",
@@ -400,6 +513,11 @@ def test_community_bundles_jupyterhub_subpath_and_intranet_purification(tmp_path
         mdp_dir / "lib" / "client.js",
         gen_dir / "lib" / "client.js",
         gen_dir / "lib" / "index.js",
+        gen_dir / "lib" / "genui-runtime.js",
+        sh_dir / "client.js",
+        mm_dir / "lib" / "index.js",
+        mm_dir / "lib" / "client.js",
+        gw_dir / "dsh" / "index.js",
     ):
         chk = subprocess.run(["node", "--check", str(check_js)], capture_output=True, text=True, check=False)
         assert chk.returncode == 0, f"JS syntax error in {check_js}: {chk.stderr}"
@@ -407,6 +525,11 @@ def test_community_bundles_jupyterhub_subpath_and_intranet_purification(tmp_path
     for check_py in (
         gw_dir / "gongwen" / "cli" / "netcheck.py",
         gw_dir / "gongwen" / "cli" / "update_cmds.py",
+        gw_dir / "gongwen" / "cli" / "font_cmds.py",
+        gw_dir / "gongwen" / "_legacy.py",
+        gw_dir / "gongwen" / "cli" / "helpers.py",
+        gw_dir / "gongwen" / "cli" / "policy_cmds.py",
+        gw_dir / "engine" / "fact_check.py",
     ):
         chk_py = subprocess.run([sys.executable, "-m", "py_compile", str(check_py)], capture_output=True, text=True, check=False)
         assert chk_py.returncode == 0, f"Python syntax error in {check_py}: {chk_py.stderr}"
@@ -1580,11 +1703,11 @@ def test_univer_single_office_engine_disables_legacy_office_and_hides_shadow_uni
     subprocess.run(["node", str(REPO_ROOT / "deploy/instance/admin-patch.mjs")], env=env, check=True)
     patch_rows = json.loads(admin_out.read_text("utf-8"))
     disabled_ids = {r.get("id") for r in patch_rows if isinstance(r, dict) and r.get("disabled") is True}
-    assert {"office-kit", "skill-office", "tool-office"}.issubset(disabled_ids)
+    assert {"office-kit", "skill-office", "tool-office", "message-feedback", "command-feedback"}.issubset(disabled_ids)
     assert "ui-sidebar-documentpreview" not in disabled_ids
     assert "ui-sidebar-files" not in disabled_ids
 
-    # 验证 presets.mjs 克隆数字员工插件树时自动剥离顶层与分组内的 tool-office，并注入 Univer 标准交付提示词
+    # 验证 presets.mjs 克隆数字员工插件树时自动剥离顶层与分组内的 tool-office / tool-plugin-manager / tool-plugin-market / tool-schedule，并注入正交分工提示词
     node_script = f"""
 import {{ PresetHotManager }} from {json.dumps((REPO_ROOT / "deploy/instance/plugins/dsh-web-market/presets.mjs").as_uri())};
 import {{ buildWorkspaceTree }} from {json.dumps((REPO_ROOT / "deploy/instance/plugins/dsh-web-library/host.js").as_uri())};
@@ -1598,7 +1721,9 @@ const fakeRegistry = {{
         plugins: [
           {{ id: "persona", name: "@deepseek-ai/dsh-persona", config: {{ prefix: "" }} }},
           {{ id: "tool-office", name: "@deepseek-ai/dsh-tool-office" }},
-          {{ id: "grp", group: true, config: [{{ id: "tool-office", name: "@deepseek-ai/dsh-tool-office" }}, {{ id: "tool-fs", name: "@deepseek-ai/dsh-tool-fs" }}] }},
+          {{ id: "tool-plugin-manager", name: "@deepseek-ai/dsh-plugin-manager/tools" }},
+          {{ id: "tool-schedule", name: "@deepseek-ai/dsh-tool-schedule" }},
+          {{ id: "grp", group: true, config: [{{ id: "tool-office", name: "@deepseek-ai/dsh-tool-office" }}, {{ id: "tool-plugin-market", name: "@deepseek-ai/dsh-plugin-market/tools" }}, {{ id: "tool-fs", name: "@deepseek-ai/dsh-tool-fs" }}] }},
         ],
       }},
     }},
@@ -1630,10 +1755,12 @@ console.log(JSON.stringify({{ captured, flatNames: tree.flatFiles.map(f => f.rel
             flat_ids.append(p.get("id"))
             if p.get("group") and isinstance(p.get("config"), list):
                 flat_ids.extend(c.get("id") for c in p["config"])
-        assert "tool-office" not in flat_ids
+        for stripped_id in ("tool-office", "tool-plugin-manager", "tool-plugin-market", "tool-schedule"):
+            assert stripped_id not in flat_ids
         persona = next(p for p in preset_def["plugins"] if p.get("id") == "persona")
         assert ".univer-office-cache" in persona["config"]["prefix"]
         assert "univer_export" in persona["config"]["prefix"]
+        assert "skill-excel-reconcile" in persona["config"]["prefix"]
 
     # 同名 负荷台账.univer 与 .univer-office-cache 均自动隐藏，独立多维画板.univer 与 负荷台账.xlsx 正常可见
     assert "表格对账与数据专员/负荷台账.xlsx" in out["flatNames"]

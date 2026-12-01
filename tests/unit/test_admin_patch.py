@@ -57,7 +57,6 @@ def test_patch_keeps_local_capabilities_and_drops_branding(tmp_path):
         assert kept_off in disabled
     for restored in (
         "schedule",
-        "message-feedback",
         "web-fetch-http",
         # remote.* 服务桥：禁了 web 客户端整条起不来，必须保留
         "api-remotes",
@@ -89,6 +88,9 @@ def test_patch_keeps_local_capabilities_and_drops_branding(tmp_path):
         "entry-customization",
         "agent-default-model",
         "ui-settings-models",
+        "ui-message-feedback",
+        "message-feedback",
+        "command-feedback",
         "ui-brand-official",
     ):
         assert replaced in disabled, replaced
