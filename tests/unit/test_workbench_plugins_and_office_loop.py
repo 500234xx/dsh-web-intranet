@@ -1895,6 +1895,9 @@ def test_meow_memory_fold_ui_patch_and_turn_speaker_suppression(tmp_path: Path):
     assert "data-meow-trace-btn" in patched
     assert "data-meow-collapse-btn" in patched
     assert "data-meow-inj-bar" in patched
+    assert "data-meow-dream-section" in patched
+    assert "--q-surface-0" not in patched
+    assert "max-height: min(68vh, 560px)" not in patched
     assert "border-radius:999px;" not in patched
 
     if shutil.which("node"):
