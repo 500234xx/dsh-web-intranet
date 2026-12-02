@@ -65,6 +65,7 @@ cp .env.example .env
 | `DSH_DOCKER_HOST` / `DSH_DOCKER_HOSTS` | 可选：`04-core` 连接单台或多台远程 `05-worker` 实例宿主机的 Docker API 地址池（逗号分隔，支持既有容器亲和续连与最少在线实例自动择优分配；留空默认挂载本机 `/var/run/docker.sock`） |
 | `DSH_INSTANCE_IMAGE` | 用户实例镜像名（由 `05-worker` 构建，默认 `3g` 轻量化基线） |
 | `DSH_INSTANCE_CPU_LIMIT` / `DSH_INSTANCE_MEM_LIMIT` | 每实例 CPU 核数上限（默认 `2`）与内存上限（默认 `3g`） |
+| `DSH_INSTANCE_SECCOMP` | 实例 seccomp 策略（默认 `auto`：检测到宿主机 Docker `< 20.10.18` 时自动附带 `seccomp=unconfined` 放行内核 Landlock 系统调用 444/445/446，避免 `errno=38` 拒启；`>= 20.10.18` 保持默认 seccomp；亦支持显式 `default` / `unconfined`） |
 | `DSH_DOC_SERVICE_URLS` | 公共文档处理服务池后端地址（逗号分隔，默认 `http://doc-service:8090`，网关支持 `least-inflight` 多副本负载均衡） |
 | `DSH_VISION_SERVICE_URLS` / `DSH_SPEECH_SERVICE_URLS` | 可选：插拔式视觉（OCR，兼容 PaddleOCR/RapidOCR）与语音（ASR/TTS，兼容 Faster-Whisper/OpenedAI-Speech）公共服务后端地址池 |
 | `DSH_LLM_GATEWAY_URL` / `LITELLM_MASTER_KEY` | 模型网关内网地址与签发虚拟密钥的主密钥 |

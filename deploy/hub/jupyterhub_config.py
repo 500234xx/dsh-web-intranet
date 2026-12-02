@@ -431,6 +431,38 @@ def select_worker_node_for_user(
     return worker_hosts[0]
 
 
+# Moby/Docker v20.10.18 起默认 seccomp profile 才加入 landlock_create_ruleset / landlock_add_rule / landlock_restrict_self；
+# 旧版 Docker Engine（如 20.10.13）默认 seccomp 会对系统调用 444 返回 ENOSYS(errno=38)，导致实例 Landlock 硬检拒启。
+_LANDLOCK_DEFAULT_SECCOMP_MIN_DOCKER = (20, 10, 18)
+_WORKER_DOCKER_VERSIONS: dict[str, str] = {}
+_SECCOMP_WARNED_WORKERS: set[str] = set()
+
+
+def resolve_instance_seccomp_opt(mode: str, server_version: str = "") -> str | None:
+    """按 DSH_INSTANCE_SECCOMP 策略与目标宿主机 Docker 版本决定是否追加 seccomp=unconfined。
+
+    - default:    始终使用 Docker 默认 seccomp（最严，不降级）
+    - unconfined: 显式追加 seccomp=unconfined（适用于定制发行版旧 seccomp）
+    - auto(默认): Docker Engine < 20.10.18 自动放行以兼容 Landlock 沙箱，>= 20.10.18 保持默认 seccomp
+    """
+    import re as _re
+
+    norm = (mode or "auto").strip().lower() or "auto"
+    if norm == "default":
+        return None
+    if norm == "unconfined":
+        return "seccomp=unconfined"
+    if norm != "auto":
+        return None
+    m = _re.match(r"^\s*v?(\d+)\.(\d+)(?:\.(\d+))?", str(server_version or ""))
+    if not m:
+        return None
+    parsed = (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))
+    if parsed < _LANDLOCK_DEFAULT_SECCOMP_MIN_DOCKER:
+        return "seccomp=unconfined"
+    return None
+
+
 class IntranetSpawner(DockerSpawner):
     """实例先挂 internal。启动前再接 egress，支持单机 docker.sock 与多节点 DSH_DOCKER_HOSTS 自动调度。"""
 
@@ -483,6 +515,41 @@ class IntranetSpawner(DockerSpawner):
             self._bind_worker_url(chosen)
         return await super().get_object()
 
+    def _apply_seccomp_compat(self) -> None:
+        mode = (os.environ.get("DSH_INSTANCE_SECCOMP") or "auto").strip().lower() or "auto"
+        worker_key = self._selected_worker_url or "local"
+        ver = _WORKER_DOCKER_VERSIONS.get(worker_key, "")
+        if mode == "auto" and not ver:
+            try:
+                ver = str((self.client.version() or {}).get("Version") or "").strip()
+                if ver:
+                    _WORKER_DOCKER_VERSIONS[worker_key] = ver
+            except Exception:
+                ver = ""
+        seccomp_opt = resolve_instance_seccomp_opt(mode, ver)
+        hc = dict(self.extra_host_config or {})
+        existing = [
+            str(x) for x in (hc.get("security_opt") or []) if str(x) != "seccomp=unconfined"
+        ]
+        if seccomp_opt:
+            existing.append(seccomp_opt)
+            hc["security_opt"] = existing
+            if worker_key not in _SECCOMP_WARNED_WORKERS:
+                _SECCOMP_WARNED_WORKERS.add(worker_key)
+                self.log.warning(
+                    "[hub] Worker(%s) Docker=%s 启用 %s（DSH_INSTANCE_SECCOMP=%s）以放行内核 Landlock 沙箱；"
+                    "Docker < 20.10.18 建议后续升级宿主机 Docker Engine 至 20.10.18+",
+                    worker_key,
+                    ver or "unknown",
+                    seccomp_opt,
+                    mode,
+                )
+        elif existing:
+            hc["security_opt"] = existing
+        else:
+            hc.pop("security_opt", None)
+        self.extra_host_config = hc
+
     async def create_object(self):
         if WORKER_DOCKER_HOSTS:
             chosen = await asyncio.to_thread(
@@ -491,6 +558,7 @@ class IntranetSpawner(DockerSpawner):
                 WORKER_DOCKER_HOSTS,
             )
             self._bind_worker_url(chosen)
+        await asyncio.to_thread(self._apply_seccomp_compat)
         # 回收（stop+remove）还没走完名字仍占用时撞上重建：等尸体被清
         # 或自己强删（同名只会是本实例的旧容器），不能让页面吃 500。
         for attempt in range(15):
