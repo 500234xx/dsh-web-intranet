@@ -9,12 +9,20 @@
       pwsh -File deploy\build-offline.ps1                     # 构建全部镜像 + 导出压缩 + 打包
       pwsh -File deploy\build-offline.ps1 -SkipBuild          # 复用已构建好的本地镜像，仅重打包
       pwsh -File deploy\build-offline.ps1 -Version 1.0.0      # 指定发行版本号
+      pwsh -File deploy\build-offline.ps1 -Idp isc -IscMode cas_direct -AccessMode all -PlatformAdmins <管理员域账号>
 #>
 [CmdletBinding()]
 param(
     [string]$Version = "1.0.0",
     [string]$OutDir = "",
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [string]$Idp = "",
+    [string]$IscMode = "cas_direct",
+    [string]$IscBase = "http://cas.cq.sgcc.com.cn",
+    [string]$PortalBase = "http://portalnew.cq.sgcc.com.cn",
+    [string]$VerifyService = "http://tbbb.cq.sgcc.com.cn:80/report_main",
+    [string]$AccessMode = "",
+    [string]$PlatformAdmins = ""
 )
 $ErrorActionPreference = 'Stop'
 
@@ -186,6 +194,36 @@ $pyBin = (Get-Command python -ErrorAction SilentlyContinue).Source
 if (-not $pyBin) { $pyBin = (Get-Command python3).Source }
 & $pyBin -c $pyTransform $Stage
 if ($LASTEXITCODE -ne 0) { throw "离线 compose 净化失败（确认本机 Python 已装 PyYAML）" }
+
+# 如构建参数指定了内网 ISC 认证与准入预置，直接激活打包产物中的 deploy/.env.example（不污染仓库源模板）
+if ($Idp -or $AccessMode -or $PlatformAdmins) {
+    $stageEnvPath = Join-Path $StageDeploy '.env.example'
+    $envLines = [System.Collections.Generic.List[string]]::new()
+    $envLines.Add("")
+    $envLines.Add("# ---- 离线交付包预置认证与准入配置（首次 install.sh 自动生效，可按需编辑 deploy/.env） ----")
+    if ($Idp) {
+        $envLines.Add("DSH_IDP=$Idp")
+        if ($Idp.Trim().ToLower() -eq 'isc') {
+            $envLines.Add("DSH_ISC_MODE=$IscMode")
+            $envLines.Add("DSH_ISC_BASE=$IscBase")
+            $envLines.Add("DSH_ISC_PUBLIC_BASE=$IscBase")
+            $envLines.Add("DSH_PORTAL_BASE=$PortalBase")
+            $envLines.Add("DSH_ISC_VERIFY_SERVICE=$VerifyService")
+            $envLines.Add("DSH_ISC_JIT_PROVISION=1")
+            $envLines.Add("DSH_ISC_LOGOUT_PARAM=service")
+        }
+    }
+    if ($AccessMode) {
+        $envLines.Add("DSH_DEFAULT_ACCESS_MODE=$AccessMode")
+    }
+    if ($PlatformAdmins) {
+        $envLines.Add("DSH_PLATFORM_ADMINS=$PlatformAdmins")
+    }
+    $existingTxt = [IO.File]::ReadAllText($stageEnvPath, [Text.Encoding]::UTF8) -replace "`r`n", "`n"
+    $mergedTxt = $existingTxt.TrimEnd("`n") + "`n" + ($envLines -join "`n") + "`n"
+    [IO.File]::WriteAllText($stageEnvPath, $mergedTxt, (New-Object System.Text.UTF8Encoding $false))
+    Write-Host "    已预置离线包认证模板: DSH_IDP=$Idp DSH_ISC_MODE=$IscMode DSH_DEFAULT_ACCESS_MODE=$AccessMode DSH_PLATFORM_ADMINS=$PlatformAdmins" -ForegroundColor DarkCyan
+}
 
 # 写入 images.txt、install.sh（纯 LF）、部署说明.md（替换版本号）与 SHA256SUMS.txt
 [IO.File]::WriteAllText(

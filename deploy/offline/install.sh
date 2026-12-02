@@ -154,10 +154,18 @@ FINAL_ORIGIN="$(get_env_val "${ENV_FILE}" "DSH_PUBLIC_ORIGIN")"
 FINAL_ORIGIN="${FINAL_ORIGIN:-http://127.0.0.1:${FINAL_PORT}}"
 ADMIN_USER="$(get_env_val "${ENV_FILE}" "DSH_ADMIN_USER")"
 ADMIN_USER="${ADMIN_USER:-admin}"
+FINAL_IDP="$(get_env_val "${ENV_FILE}" "DSH_IDP")"
+FINAL_ISC_MODE="$(get_env_val "${ENV_FILE}" "DSH_ISC_MODE")"
+FINAL_ISC_MODE="${FINAL_ISC_MODE:-cas_direct}"
+FINAL_ACCESS_MODE="$(get_env_val "${ENV_FILE}" "DSH_DEFAULT_ACCESS_MODE")"
+FINAL_ADMINS="$(get_env_val "${ENV_FILE}" "DSH_PLATFORM_ADMINS")"
 
 say "    项目名称: ${PROJECT_NAME}"
 say "    对外端口: ${FINAL_PORT}"
 say "    对外地址: ${FINAL_ORIGIN}"
+if [ "${FINAL_IDP}" = "isc" ]; then
+  say "    认证模式: ISC (${FINAL_ISC_MODE}) / 准入策略: ${FINAL_ACCESS_MODE:-scoped} / 管理员: ${FINAL_ADMINS:-未指定}"
+fi
 
 # ── 4. 确保共享隔离网络存在 ─────────────────────────────────────
 say "==> [4/6] 确保内部隔离网络与受控出站网络就绪"
@@ -233,7 +241,12 @@ say " 访问地址:   ${FINAL_ORIGIN}"
 say " 运营管理台: ${FINAL_ORIGIN}/services/platform/ops"
 say " 容器时间:   ${CONTAINER_TIME}"
 if [ "${IS_FRESH}" = "1" ]; then
-  say " 初始管理员: ${ADMIN_USER}（请在 deploy/.env 修改 DSH_ADMIN_PASSWORD 及真实上游模型 LLM_UPSTREAM_BASE_URL / LLM_UPSTREAM_API_KEY 后重启对应子栈）"
+  if [ "${FINAL_IDP}" = "isc" ]; then
+    say " 认证模式:   ISC (${FINAL_ISC_MODE}) / 准入策略: ${FINAL_ACCESS_MODE:-scoped}"
+    say " 平台管理员: ${FINAL_ADMINS:-未指定}（使用真实内网 ISC 域账号与口令登录；请在 deploy/.env 配置上游模型 LLM_UPSTREAM_BASE_URL / LLM_UPSTREAM_API_KEY 后重跑 SKIP_LOAD=1 bash install.sh）"
+  else
+    say " 初始管理员: ${ADMIN_USER}（请在 deploy/.env 修改 DSH_ADMIN_PASSWORD 及真实上游模型 LLM_UPSTREAM_BASE_URL / LLM_UPSTREAM_API_KEY 后重启对应子栈）"
+  fi
 fi
 say ""
 say " 常用运维："
