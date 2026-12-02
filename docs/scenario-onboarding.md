@@ -664,6 +664,24 @@ async def create_borrow_record(request: Request):
 
 - **前端槽位与双主题规范**：在 `package/lib/client.js` 中通过 `ctx.slots.register({ name: 'main', key: NS }, AppView)` 与 `ctx.slots.inject('sidebar.panellist', ...)` 注册一级入口；所有容器底色、文字、边框、输入框与按钮**必须使用青衡语义令牌**（如 `var(--q-bg)`、`var(--q-surface-1)`、`var(--q-text-1)`、`var(--q-text-2)`、`var(--q-line-strong)`、`var(--q-brand)`、`var(--q-text-on-brand)`，或从平台内网 `npm` 源引入 `@dsh-web/ui` 组件库），确保员工在「设置 → 偏好设置」切换浅色与深色外观时高对比清晰无死角。
 - **个人容器 Node 宿主增强型业务应用（`cordis.patch.yml` + `host.js`，无 `package/service/`）**：针对需要直接读写本人工作空间文档、调用平台开放公共能力网关 `/api/open/v1/doc/*`（或容器内 `dsh-open` CLI / `DSH_DOC_RUNTIME_DIR=/opt/dsh-runtime` 同构桥接）及内网 `verdaccio` 黄金依赖包（`jszip`、`@xmldom/xmldom`、`pdfjs-dist`、`@napi-rs/canvas`、`sharp`）的单人隔离型业务应用，只需将 `dsh.kind: "plugin"`、`dsh.appKind: "business-app"`、`cordis.patch.yml`、`host.js` 与 `lib/client.js` 打成轻量纯代码 `.tgz`（`< 5MB`）经 `/ops → 导入标准包 (.tgz)` 上传并勾选授权组织：实例启动期由 `fulfill-plugins.sh` 从内网 `verdaccio` 离线装入 `web` profile 并挂载左侧一级导航，撤销授权 `< 1s` 即时隐藏；若已在线未重启实例新获授权，工作台自动展示青衡「重启工作台以启用应用服务」引导页与错误边界保护，杜绝未加载宿主路由时动态执行前端代码引发界面异常。
+- **业务应用随包透出原生数字员工（`dsh.digitalEmployee` 双入口同源契约）**：当业务应用既挂载左侧独立业务工作台面板，又在包内 `dsh.bundle.patch` 中静态注册了具备专属领域工具链的原生 Cordis 预设（如 `./presets/equip-desktop/cordis.patch.yml`）时，可在 `package.json` 的 `dsh` 对象中声明 `digitalEmployee` 元数据（无需在 `/ops → 官方数字员工` 重复二次创建）：
+  ```json
+  "digitalEmployee": {
+    "presetId": "equip-desktop",
+    "nativePreset": true,
+    "title": "设备巡检专员",
+    "avatar": "巡",
+    "roleTitle": "现场台账核验 · 缺陷定级与通报成稿",
+    "welcomePrompt": "支持围绕同一巡检项目与左侧业务面板共享台账与证据目录。",
+    "starterPrompts": [
+      "导入最新机房巡检记录并核查严重缺陷项",
+      "汇总当前项目待消缺清单并生成复核底稿",
+      "按标准模板导出正式巡检通报文档"
+    ],
+    "order": 25
+  }
+  ```
+  平台目录解析 `.tgz` 时原样保留 `spec.digitalEmployee` 下发至获权实例；`dsh-web-market` 同步 `availableApps` 时，若检测到当前实例已静态装载该预设（`ctx.agentPresets.definitions.has(presetId)`），即将其自动加入首页数字员工卡片名录（`PresetHotManager.getRoster()`）、会话顶栏与发言抬头及专属资料库目录（`activeEmployeeFolders`）；当 `nativePreset === true` 时仅登记 UI 名录元数据，绝不调用 `clonePluginsWithPersona` 覆盖该预设原有的专属 Cordis 工具树；当管理员撤销部门授权或下架该应用时，卡片与左侧应用菜单同步移除。
 
 ---
 

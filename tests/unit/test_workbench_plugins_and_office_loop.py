@@ -2048,6 +2048,260 @@ console.log('TURN_SPEAKER_MULTI_REFLECT_OK');
         assert "TURN_SPEAKER_MULTI_REFLECT_OK" in proc.stdout
 
 
+def test_business_app_bundled_native_digital_employee_passthrough_and_revocation(
+    plugins_loop_env, monkeypatch, tmp_path: Path
+):
+    """验证业务应用自带原生数字员工（dsh.digitalEmployee）目录原样透传、静态装载判定、原生工具树零覆盖及撤权同步移除。"""
+    import app.catalog as cat_mod
+
+    monkeypatch.setattr(cat_mod, "publish_tgz_to_registry", lambda data, manifest, reg: (True, "ok"))
+
+    client: TestClient = plugins_loop_env["client"]
+    adm_brw = {"x-test-user": "admin", "x-test-source": "browser"}
+    alice_inst = {"Authorization": "token inst-alice"}
+    bob_inst = {"Authorization": "token inst-bob"}
+
+    digital_emp_meta = {
+        "presetId": "equip-desktop",
+        "nativePreset": True,
+        "title": "设备巡检专员",
+        "avatar": "巡",
+        "avatarChar": "巡",
+        "roleTitle": "现场核查 · 缺陷定级与底稿成稿",
+        "description": "围绕同一巡检项目与左侧业务工作台同源协作。",
+        "welcomePrompt": "支持导入巡检记录、核验缺陷等级并生成正式底稿。",
+        "starterPrompts": [
+            "导入最新机房巡检记录并核查严重缺陷项",
+            "汇总当前项目待消缺清单并生成复核底稿",
+            "按标准模板导出正式巡检通报文档",
+        ],
+        "order": 25,
+    }
+
+    def _pack_app_tgz(manifest_obj: dict) -> bytes:
+        raw_manifest = json.dumps(manifest_obj, ensure_ascii=False, indent=2).encode("utf-8")
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+            ti = tarfile.TarInfo("package/package.json")
+            ti.size = len(raw_manifest)
+            tf.addfile(ti, io.BytesIO(raw_manifest))
+        return buf.getvalue()
+
+    # 1. 上传携带 dsh.digitalEmployee + requiresHostBoot 的业务应用 .tgz 并授权给 alice 所在部门 d_xt
+    r_pub = client.post(
+        "/api/admin/catalog?visibility_mode=orgs&org_ids=d_xt&default_enabled=true",
+        headers=adm_brw,
+        content=_pack_app_tgz(
+            {
+                "name": "dsh-web-equip",
+                "version": "0.5.0",
+                "dsh": {
+                    "kind": "plugin",
+                    "appKind": "business-app",
+                    "category": "app",
+                    "title": "设备巡检",
+                    "requiresHostBoot": True,
+                    "market": {"title": "设备巡检工作台", "summary": "设备巡检全流程工作台"},
+                    "digitalEmployee": digital_emp_meta,
+                },
+            }
+        ),
+    )
+    assert r_pub.status_code == 200, r_pub.text
+    pub_resp = r_pub.json()
+    assert pub_resp["category"] == "app"
+    pub_item = pub_resp["item"]
+    assert pub_item["category"] == "app"
+    assert pub_item["description"] == "设备巡检全流程工作台"
+    assert pub_item["spec"]["digitalEmployee"] == digital_emp_meta
+    assert pub_item["spec"]["requiresHostBoot"] is True
+
+    # 获权实例 alice 收到原样保留的 spec.digitalEmployee；未获权部门 bob 完全不可见
+    alice_mkt = {r["item"]: r for r in client.get("/api/instance/market", headers=alice_inst).json()["items"]}
+    bob_mkt = {r["item"]: r for r in client.get("/api/instance/market", headers=bob_inst).json()["items"]}
+    assert "dsh-web-equip" in alice_mkt
+    assert alice_mkt["dsh-web-equip"]["spec"]["digitalEmployee"] == digital_emp_meta
+    assert "dsh-web-equip" not in bob_mkt
+
+    # 2. 在真实 Node ESM 中驱动 dsh-web-market/host.js 与 presets.mjs 全链路同步：
+    #    Case A: definitions 未装载 equip-desktop 时不透出；
+    #    Case B: definitions 已静态装载 equip-desktop 且 nativePreset===true 时透出至 getRoster() 与 activeEmployeeFolders，且绝不调用 register / clonePluginsWithPersona 覆盖原生工具树；
+    #    Case C: 部门撤权或下架后同步从 getRoster() 与 activeEmployeeFolders 移除，同时保留原生 definitions 不误删。
+    market_app_item_json = json.dumps(alice_mkt["dsh-web-equip"], ensure_ascii=False)
+    host_uri = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/host.js").as_uri()
+    dsh_home = tmp_path / "dsh-home"
+    ws_root = tmp_path / "ws-root"
+    token_file = tmp_path / "hub.tok"
+    token_file.write_text("inst-alice\n", encoding="utf-8")
+
+    node_probe = f"""
+import http from 'node:http';
+import fs from 'node:fs';
+
+let authorizedItems = [];
+const srv = http.createServer((req, res) => {{
+  res.setHeader('content-type', 'application/json');
+  if (req.url === '/api/instance/market') {{
+    res.end(JSON.stringify({{ items: authorizedItems, workshop: [], banned_workshop_slugs: [] }}));
+    return;
+  }}
+  res.end(JSON.stringify({{ items: [] }}));
+}});
+await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+const port = srv.address().port;
+
+process.env.DSH_HOME = {json.dumps(str(dsh_home))};
+process.env.DSH_WORKSPACE_ROOT = {json.dumps(str(ws_root))};
+process.env.DSH_PLATFORM_URL = `http://127.0.0.1:${{port}}`;
+process.env.DSH_HOST_HUB_TOKEN_FILE = {json.dumps(str(token_file))};
+process.env.DSH_GLOBAL_BROWSER_MCP = '0';
+
+const registeredDefs = [];
+const unregisteredIds = [];
+const nativePluginTree = Object.freeze([
+  Object.freeze({{ id: 'equip-native-tool', name: './tools/equip-native.js', config: Object.freeze({{ strict: true }}) }}),
+]);
+const definitions = new Map([
+  [
+    'standard',
+    {{
+      config: {{
+        plugins: [{{ id: 'persona', name: '@deepseek-ai/dsh-persona', config: {{ prefix: '' }} }}],
+      }},
+    }},
+  ],
+]);
+
+const routes = new Map();
+const fakeCtx = {{
+  logger: {{ info() {{}}, warn() {{}}, error() {{}} }},
+  mcpManager: {{ register: () => () => {{}} }},
+  pluginManager: {{}},
+  agentPresets: {{
+    definitions,
+    async register(def) {{
+      registeredDefs.push(def);
+      return async () => {{
+        unregisteredIds.push(def.id);
+      }};
+    }},
+  }},
+  connection: {{
+    fetch: {{
+      register(spec) {{
+        routes.set(spec.path, spec.fetch);
+        return () => routes.delete(spec.path);
+      }},
+    }},
+  }},
+  effect(fn) {{
+    fn();
+  }},
+}};
+
+const mod = await import({json.dumps(host_uri)});
+await mod.apply(fakeCtx);
+await new Promise((r) => setTimeout(r, 30));
+
+// Case A: 应用虽已授权，但当前实例未静态装载 equip-desktop -> 不进入名录与文件夹
+authorizedItems = [{market_app_item_json}];
+let rSyncA = await (await routes.get('/api/dsh-web-market/hot-sync')(new Request('http://127.0.0.1/api/dsh-web-market/hot-sync', {{ method: 'POST' }}))).json();
+const foldersFile = {json.dumps(str(dsh_home / "storages/enabled-employee-folders.json"))};
+const foldersA = JSON.parse(fs.readFileSync(foldersFile, 'utf8'));
+
+// Case B: 实例静态装载了原生预设 equip-desktop -> 进入 getRoster() 与 activeEmployeeFolders，且零 register 覆盖
+const nativeRecord = {{ id: 'equip-desktop', config: {{ name: '设备巡检专员', plugins: nativePluginTree }} }};
+definitions.set('equip-desktop', nativeRecord);
+let rSyncB = await (await routes.get('/api/dsh-web-market/hot-sync')(new Request('http://127.0.0.1/api/dsh-web-market/hot-sync', {{ method: 'POST' }}))).json();
+const foldersB = JSON.parse(fs.readFileSync(foldersFile, 'utf8'));
+const diskFolderExistsB = fs.existsSync({json.dumps(str(ws_root / "设备巡检专员"))});
+
+// Case C: 部门撤权（authorizedItems 清空），前端轮询 GET /api/dsh-web-market/catalog 即刻同步移除卡片，且原生 definitions 完好无损
+authorizedItems = [];
+let rCatC = await (await routes.get('/api/dsh-web-market/catalog')(new Request('http://127.0.0.1/api/dsh-web-market/catalog'))).json();
+const foldersC = JSON.parse(fs.readFileSync(foldersFile, 'utf8'));
+
+srv.close();
+console.log(JSON.stringify({{
+  rosterIdsA: (rSyncA.roster || rSyncA.presets).map((p) => p.presetId),
+  foldersA,
+  rosterB: rSyncB.roster || rSyncB.presets,
+  foldersB,
+  diskFolderExistsB,
+  registeredIds: registeredDefs.map((d) => d.id),
+  unregisteredIds,
+  nativePluginsSameRef: definitions.get('equip-desktop').config.plugins === nativePluginTree,
+  nativeStillDefinedAfterRevoke: definitions.has('equip-desktop'),
+  rosterIdsC: (rCatC.presets || rCatC.roster).map((p) => p.presetId),
+  foldersC,
+}}));
+"""
+    proc = subprocess.run(
+        ["node", "--input-type=module", "-e", node_probe],
+        cwd=str(REPO_ROOT),
+        env={
+            **os.environ,
+            "NODE_USE_ENV_PROXY": "0",
+            "HTTP_PROXY": "",
+            "HTTPS_PROXY": "",
+            "NO_PROXY": "127.0.0.1,localhost",
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, proc.stderr or proc.stdout
+    probe_out = json.loads(proc.stdout.strip())
+
+    # Case A 断言：未静态装载时不透出
+    assert "equip-desktop" not in probe_out["rosterIdsA"]
+    assert "设备巡检专员" not in probe_out["foldersA"]
+
+    # Case B 断言：静态装载后透出名录与专属文件夹，且绝不调用 register / clonePluginsWithPersona 覆盖专属工具树
+    equip_entry = next((p for p in probe_out["rosterB"] if p["presetId"] == "equip-desktop"), None)
+    assert equip_entry is not None
+    assert equip_entry["nativePreset"] is True
+    assert equip_entry["title"] == "设备巡检专员"
+    assert equip_entry["avatarChar"] == "巡"
+    assert equip_entry["order"] == 25
+    assert len(equip_entry["starterPrompts"]) == 3
+    assert "设备巡检专员" in probe_out["foldersB"]
+    assert probe_out["diskFolderExistsB"] is True
+    assert "equip-desktop" not in probe_out["registeredIds"]
+    assert probe_out["nativePluginsSameRef"] is True
+
+    # Case C 断言：撤权或下架后从名录与 activeEmployeeFolders 同步移除，原生 definitions 不被误卸载
+    assert "equip-desktop" not in probe_out["rosterIdsC"]
+    assert "设备巡检专员" not in probe_out["foldersC"]
+    assert "equip-desktop" not in probe_out["unregisteredIds"]
+    assert probe_out["nativeStillDefinedAfterRevoke"] is True
+
+    # 3. 部门撤权与新包移除 digitalEmployee 均不残留旧元数据
+    r_revoke = client.patch(
+        "/api/admin/catalog/dsh-web-equip",
+        headers=adm_brw,
+        json={"visibility_mode": "orgs", "org_ids": [], "default_enabled": True},
+    )
+    assert r_revoke.status_code == 200
+    assert "dsh-web-equip" not in {
+        r["item"] for r in client.get("/api/instance/market", headers=alice_inst).json()["items"]
+    }
+
+    r_pub_v2 = client.post(
+        "/api/admin/catalog?visibility_mode=orgs&org_ids=d_xt&default_enabled=true",
+        headers=adm_brw,
+        content=_pack_app_tgz(
+            {
+                "name": "dsh-web-equip",
+                "version": "0.6.0",
+                "dsh": {"kind": "plugin", "appKind": "business-app", "title": "设备巡检"},
+            }
+        ),
+    )
+    assert r_pub_v2.status_code == 200
+    assert "digitalEmployee" not in r_pub_v2.json()["item"]["spec"]
+
+
+
 
 
 

@@ -98,12 +98,9 @@ function normalizeAppRecord(raw) {
     spec.managedGatewayPrefix ||
     spec.managed_gateway_prefix ||
     (managedService ? `/services/platform/apps/${managedService}` : '');
+  const requiresHostBoot = Boolean(raw.requiresHostBoot || spec.requiresHostBoot);
   const hasHostService = Boolean(
-    !managedService &&
-      (raw.hasHostService ||
-        raw.requiresHostBoot ||
-        spec.hasHostService ||
-        spec.requiresHostBoot),
+    requiresHostBoot || (!managedService && (raw.hasHostService || spec.hasHostService)),
   );
   return {
     item: String(raw.item),
@@ -111,6 +108,7 @@ function normalizeAppRecord(raw) {
     description: String(raw.description || ''),
     version: String(raw.version || spec.version || ''),
     staticBootVersion: String(raw.staticBootVersion || ''),
+    requiresHostBoot,
     hasHostService,
     managedService: String(managedService),
     managedGatewayPrefix: String(managedGatewayPrefix),
@@ -697,13 +695,21 @@ export function installHotAppsManager(ctx) {
     //    - 其余全栈应用动态执行 lib/client.js 并包裹 React 错误边界与异常回滚清理。
     for (const [item, appMeta] of desiredMap.entries()) {
       if (staticIds.has(item) || mountedDynamic.has(item)) continue;
-      if (appMeta.hasHostService && !appMeta.staticBootVersion && !appMeta.managedGatewayPrefix) {
+      if (
+        !appMeta.staticBootVersion &&
+        (appMeta.requiresHostBoot || (appMeta.hasHostService && !appMeta.managedGatewayPrefix))
+      ) {
         mountedDynamic.set(item, mountPendingHostRestartFallback(ctx, appMeta));
         continue;
       }
       try {
         const payload = await fetchAppClientPayload(item);
-        if (payload && payload.requiresHostBoot && !appMeta.staticBootVersion && !appMeta.managedGatewayPrefix) {
+        if (
+          payload &&
+          payload.requiresHostBoot &&
+          !appMeta.staticBootVersion &&
+          (appMeta.requiresHostBoot || !appMeta.managedGatewayPrefix)
+        ) {
           const enrichedMeta = {
             ...appMeta,
             title: payload.title || appMeta.title,
@@ -760,6 +766,9 @@ export function installHotAppsManager(ctx) {
         if (data && Array.isArray(data.plugins)) {
           runtimeBus.workbenchPluginIds = data.plugins;
         }
+        if (data && Array.isArray(data.presets || data.roster)) {
+          runtimeBus.syncPresetsFromPayload(data.presets || data.roster);
+        }
         const appsList = Array.isArray(data && data.apps)
           ? data.apps.filter(isBusinessAppEntry)
           : Array.isArray(data && data.items)
@@ -782,6 +791,9 @@ export function installHotAppsManager(ctx) {
           }
           if (fbData && Array.isArray(fbData.plugins)) {
             runtimeBus.workbenchPluginIds = fbData.plugins;
+          }
+          if (fbData && Array.isArray(fbData.presets || fbData.roster)) {
+            runtimeBus.syncPresetsFromPayload(fbData.presets || fbData.roster);
           }
           if (Array.isArray(fbData && fbData.apps)) {
             const filteredFbApps = fbData.apps.filter(isBusinessAppEntry);

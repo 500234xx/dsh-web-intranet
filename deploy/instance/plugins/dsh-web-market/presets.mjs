@@ -284,7 +284,7 @@ export class PresetHotManager {
       nextMap.set(meta.presetId, meta)
     }
 
-    // 1. 卸载已停用、删除或被管理员封禁的数字员工
+    // 1. 卸载已停用、删除、被管理员封禁或随业务应用撤权/下架的数字员工
     for (const [pid, unreg] of [...this.handles.entries()]) {
       if (!nextMap.has(pid)) {
         this.handles.delete(pid)
@@ -292,6 +292,11 @@ export class PresetHotManager {
         try {
           await unreg()
         } catch {}
+      }
+    }
+    for (const pid of [...this.rosterMeta.keys()]) {
+      if (!nextMap.has(pid)) {
+        this.rosterMeta.delete(pid)
       }
     }
 
@@ -381,6 +386,18 @@ export class PresetHotManager {
     let idx = 10
     for (const [pid, meta] of nextMap.entries()) {
       idx += 1
+      if (meta.nativePreset === true) {
+        // 业务应用自带原生 Preset：仅登记 UI 名录元数据，绝不调用 clonePluginsWithPersona 覆盖其专属 Cordis 工具树
+        if (this.handles.has(pid)) {
+          const oldUnreg = this.handles.get(pid)
+          this.handles.delete(pid)
+          try {
+            await oldUnreg()
+          } catch {}
+        }
+        this.rosterMeta.set(pid, meta)
+        continue
+      }
       const prevMeta = this.rosterMeta.get(pid)
       const sigChanged = JSON.stringify(prevMeta || {}) !== JSON.stringify(meta)
       if (this.handles.has(pid) && !sigChanged) continue
@@ -410,4 +427,80 @@ export class PresetHotManager {
       }
     }
   }
+}
+
+export function resolveAuthorizedAppDigitalEmployees(availableApps, ctx, retiredIds = new Set()) {
+  if (!Array.isArray(availableApps) || availableApps.length === 0) return []
+  const registry = ctx?.agentPresets || ctx?.get?.('agentPresets')
+  const definitions = registry?.definitions
+  if (!definitions || typeof definitions.has !== 'function') return []
+
+  const filterActiveIds = (arr) =>
+    Array.isArray(arr)
+      ? arr.map((x) => String(x).trim()).filter((x) => x && !retiredIds.has(x))
+      : []
+
+  const results = []
+  let orderFallback = 25
+  const seenIds = new Set()
+  for (const appRow of availableApps) {
+    if (!appRow) continue
+    let spec = {}
+    if (typeof appRow.spec === 'string') {
+      try {
+        spec = JSON.parse(appRow.spec || '{}')
+      } catch {
+        spec = {}
+      }
+    } else if (appRow.spec && typeof appRow.spec === 'object') {
+      spec = appRow.spec
+    }
+    const de =
+      spec.digitalEmployee &&
+      typeof spec.digitalEmployee === 'object' &&
+      !Array.isArray(spec.digitalEmployee)
+        ? spec.digitalEmployee
+        : null
+    if (!de) continue
+
+    const pid = String(de.presetId || '').trim()
+    if (!pid || pid === 'standard' || pid === 'platform-guide' || retiredIds.has(pid) || seenIds.has(pid)) {
+      continue
+    }
+    if (!definitions.has(pid)) continue
+
+    seenIds.add(pid)
+    const title = String(de.title || appRow.title || pid).trim()
+    const glyph = String(de.avatarChar || de.avatar || title.slice(0, 1) || '专').trim().slice(0, 1) || '专'
+    const isNative = Boolean(de.nativePreset)
+    const cleanedMcps = filterActiveIds(de.mcps)
+    results.push({
+      ...de,
+      presetId: pid,
+      item: appRow.item || de.item || pid,
+      appItem: appRow.item || '',
+      nativePreset: isNative,
+      title,
+      avatar: glyph,
+      avatarChar: glyph,
+      roleTitle: String(de.roleTitle || appRow.title || '数字员工').trim(),
+      description: String(de.description || de.welcomePrompt || appRow.description || '').trim(),
+      welcomePrompt: String(de.welcomePrompt || de.description || appRow.description || '').trim(),
+      starterPrompts: Array.isArray(de.starterPrompts) ? de.starterPrompts.map((s) => String(s)) : [],
+      systemPrompt: String(de.systemPrompt || ''),
+      skills: filterActiveIds(de.skills),
+      mcps: isNative ? cleanedMcps : cleanedMcps.length > 0 ? cleanedMcps : ['platform'],
+      playwright: Boolean(de.playwright),
+      source: 'app',
+      order: typeof de.order === 'number' && Number.isFinite(de.order) ? de.order : orderFallback++,
+    })
+  }
+  return results
+}
+
+export function buildActiveEmployeeFolders(desiredPresets) {
+  const list = Array.isArray(desiredPresets) ? desiredPresets : []
+  return ['个人上传与笔记', '通用助手', ...list.map((p) => sanitizeEmployeeFolderName(p?.title))].filter(
+    (name, idx, arr) => Boolean(name) && arr.indexOf(name) === idx,
+  )
 }

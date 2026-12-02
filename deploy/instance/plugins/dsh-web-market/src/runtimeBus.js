@@ -50,6 +50,24 @@ export const runtimeBus = {
     }
   },
 
+  syncPresetsFromPayload(rawPresets, shouldEmit = true) {
+    if (!Array.isArray(rawPresets) || rawPresets.length === 0) return false;
+    const nextPresets = normalizePresets(rawPresets);
+    const prevSig = JSON.stringify(
+      this.presets.map((p) => [p.presetId, p.title, p.order, p.roleTitle, p.avatarChar]),
+    );
+    const nextSig = JSON.stringify(
+      nextPresets.map((p) => [p.presetId, p.title, p.order, p.roleTitle, p.avatarChar]),
+    );
+    this.presets = nextPresets;
+    this.loaded = true;
+    if (shouldEmit && prevSig !== nextSig) {
+      this.emit();
+      return true;
+    }
+    return prevSig !== nextSig;
+  },
+
   async refresh(forceHotSync = false, extraBody = {}) {
     this.loading = true;
     this.emit();
@@ -67,10 +85,7 @@ export const runtimeBus = {
       );
       if (r.ok) {
         const data = await r.json();
-        const rawPresets = data.presets || data.roster;
-        if (Array.isArray(rawPresets) && rawPresets.length > 0) {
-          this.presets = normalizePresets(rawPresets);
-        }
+        this.syncPresetsFromPayload(data.presets || data.roster, false);
         if (Array.isArray(data.skills)) this.skills = data.skills;
         if (Array.isArray(data.mcps) && data.mcps.length > 0) this.mcps = data.mcps;
         if (data.profilePluginVersions && typeof data.profilePluginVersions === 'object') {

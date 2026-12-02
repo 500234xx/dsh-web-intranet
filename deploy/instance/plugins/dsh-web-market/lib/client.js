@@ -1890,6 +1890,23 @@ var runtimeBus = {
       }
     }
   },
+  syncPresetsFromPayload(rawPresets, shouldEmit = true) {
+    if (!Array.isArray(rawPresets) || rawPresets.length === 0) return false;
+    const nextPresets = normalizePresets(rawPresets);
+    const prevSig = JSON.stringify(
+      this.presets.map((p) => [p.presetId, p.title, p.order, p.roleTitle, p.avatarChar])
+    );
+    const nextSig = JSON.stringify(
+      nextPresets.map((p) => [p.presetId, p.title, p.order, p.roleTitle, p.avatarChar])
+    );
+    this.presets = nextPresets;
+    this.loaded = true;
+    if (shouldEmit && prevSig !== nextSig) {
+      this.emit();
+      return true;
+    }
+    return prevSig !== nextSig;
+  },
   async refresh(forceHotSync = false, extraBody = {}) {
     this.loading = true;
     this.emit();
@@ -1905,10 +1922,7 @@ var runtimeBus = {
       );
       if (r.ok) {
         const data = await r.json();
-        const rawPresets = data.presets || data.roster;
-        if (Array.isArray(rawPresets) && rawPresets.length > 0) {
-          this.presets = normalizePresets(rawPresets);
-        }
+        this.syncPresetsFromPayload(data.presets || data.roster, false);
         if (Array.isArray(data.skills)) this.skills = data.skills;
         if (Array.isArray(data.mcps) && data.mcps.length > 0) this.mcps = data.mcps;
         if (data.profilePluginVersions && typeof data.profilePluginVersions === "object") {
@@ -2436,8 +2450,9 @@ function normalizeAppRecord(raw) {
   const spec = raw.spec && typeof raw.spec === "object" ? raw.spec : {};
   const managedService = raw.managedService || raw.managed_service || spec.managedService || spec.managed_service || "";
   const managedGatewayPrefix = raw.managedGatewayPrefix || raw.managed_gateway_prefix || spec.managedGatewayPrefix || spec.managed_gateway_prefix || (managedService ? `/services/platform/apps/${managedService}` : "");
+  const requiresHostBoot = Boolean(raw.requiresHostBoot || spec.requiresHostBoot);
   const hasHostService = Boolean(
-    !managedService && (raw.hasHostService || raw.requiresHostBoot || spec.hasHostService || spec.requiresHostBoot)
+    requiresHostBoot || !managedService && (raw.hasHostService || spec.hasHostService)
   );
   return {
     item: String(raw.item),
@@ -2445,6 +2460,7 @@ function normalizeAppRecord(raw) {
     description: String(raw.description || ""),
     version: String(raw.version || spec.version || ""),
     staticBootVersion: String(raw.staticBootVersion || ""),
+    requiresHostBoot,
     hasHostService,
     managedService: String(managedService),
     managedGatewayPrefix: String(managedGatewayPrefix)
@@ -2919,13 +2935,13 @@ function installHotAppsManager(ctx) {
     syncSidebarDataPanelAttributes(ctx, revokedStaticIds, knownStaticTitles);
     for (const [item, appMeta] of desiredMap.entries()) {
       if (staticIds.has(item) || mountedDynamic.has(item)) continue;
-      if (appMeta.hasHostService && !appMeta.staticBootVersion && !appMeta.managedGatewayPrefix) {
+      if (!appMeta.staticBootVersion && (appMeta.requiresHostBoot || appMeta.hasHostService && !appMeta.managedGatewayPrefix)) {
         mountedDynamic.set(item, mountPendingHostRestartFallback(ctx, appMeta));
         continue;
       }
       try {
         const payload = await fetchAppClientPayload(item);
-        if (payload && payload.requiresHostBoot && !appMeta.staticBootVersion && !appMeta.managedGatewayPrefix) {
+        if (payload && payload.requiresHostBoot && !appMeta.staticBootVersion && (appMeta.requiresHostBoot || !appMeta.managedGatewayPrefix)) {
           const enrichedMeta = {
             ...appMeta,
             title: payload.title || appMeta.title,
@@ -2980,6 +2996,9 @@ function installHotAppsManager(ctx) {
         if (data && Array.isArray(data.plugins)) {
           runtimeBus.workbenchPluginIds = data.plugins;
         }
+        if (data && Array.isArray(data.presets || data.roster)) {
+          runtimeBus.syncPresetsFromPayload(data.presets || data.roster);
+        }
         const appsList = Array.isArray(data && data.apps) ? data.apps.filter(isBusinessAppEntry) : Array.isArray(data && data.items) ? data.items.filter(isBusinessAppEntry) : null;
         if (appsList !== null) {
           runtimeBus.apps = appsList;
@@ -2994,6 +3013,9 @@ function installHotAppsManager(ctx) {
           }
           if (fbData && Array.isArray(fbData.plugins)) {
             runtimeBus.workbenchPluginIds = fbData.plugins;
+          }
+          if (fbData && Array.isArray(fbData.presets || fbData.roster)) {
+            runtimeBus.syncPresetsFromPayload(fbData.presets || fbData.roster);
           }
           if (Array.isArray(fbData && fbData.apps)) {
             const filteredFbApps = fbData.apps.filter(isBusinessAppEntry);
@@ -3864,9 +3886,21 @@ function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
     });
   }, [sessions, sessionId]);
   const activePresetId = heroTarget.activePresetId;
-  const activeMeta = presets.find((p) => p.presetId === activePresetId) || presets[0] || DEFAULT_PRESETS[0];
+  const matchedActiveMeta = presets.find((p) => p.presetId === activePresetId);
+  const activeMeta = matchedActiveMeta || presets[0] || DEFAULT_PRESETS[0];
   const fallbackPreset = DEFAULT_PRESETS.find((p) => p.presetId === activePresetId) || DEFAULT_PRESETS[0];
   const activeStarters = activeMeta && Array.isArray(activeMeta.starterPrompts) && activeMeta.starterPrompts.length > 0 ? activeMeta.starterPrompts : fallbackPreset.starterPrompts || [];
+  (0, import_react7.useEffect)(() => {
+    if (loading || activePresetId === "standard" || matchedActiveMeta || presets.length === 0) {
+      return;
+    }
+    const sid = heroTarget.targetSessionId || sessionId;
+    const agentPresets = remote && remote.agentPresets;
+    if (sid && agentPresets && typeof agentPresets.select === "function") {
+      Promise.resolve(agentPresets.select(sid, "standard")).catch(() => {
+      });
+    }
+  }, [loading, activePresetId, matchedActiveMeta, presets.length, heroTarget.targetSessionId, sessionId, remote]);
   const onPickPreset = async (targetId) => {
     const nextId = targetId === activePresetId && targetId !== "standard" ? "standard" : targetId;
     try {
@@ -3886,7 +3920,7 @@ function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
   };
   const greetingText = displayName ? `${greetingNow()}，${displayName}` : greetingNow();
   const baseSlice = presets.slice(0, 9);
-  const visiblePresets = baseSlice.some((p) => p.presetId === activePresetId) || !activeMeta ? baseSlice : [...baseSlice.slice(0, 8), activeMeta];
+  const visiblePresets = baseSlice.some((p) => p.presetId === activePresetId) || !matchedActiveMeta ? baseSlice : [...baseSlice.slice(0, 8), matchedActiveMeta];
   return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-hero-wrap", "data-theme": hostTheme, "data-testid": "digital-employee-hero-cards", children: [
     /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "q-hero-greeting", "data-testid": "hero-greeting", children: greetingText }),
     showSkel && (!visiblePresets || visiblePresets.length === 0) ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "q-hero-grid", children: Array.from({ length: 6 }).map((_, idx) => /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { style: { padding: "12px 14px", display: "grid", gap: 8 }, children: [

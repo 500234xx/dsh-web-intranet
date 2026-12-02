@@ -87,12 +87,24 @@ export function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
   }, [sessions, sessionId]);
 
   const activePresetId = heroTarget.activePresetId;
-  const activeMeta = presets.find((p) => p.presetId === activePresetId) || presets[0] || DEFAULT_PRESETS[0];
+  const matchedActiveMeta = presets.find((p) => p.presetId === activePresetId);
+  const activeMeta = matchedActiveMeta || presets[0] || DEFAULT_PRESETS[0];
   const fallbackPreset = DEFAULT_PRESETS.find((p) => p.presetId === activePresetId) || DEFAULT_PRESETS[0];
   const activeStarters =
     activeMeta && Array.isArray(activeMeta.starterPrompts) && activeMeta.starterPrompts.length > 0
       ? activeMeta.starterPrompts
       : fallbackPreset.starterPrompts || [];
+
+  useEffect(() => {
+    if (loading || activePresetId === 'standard' || matchedActiveMeta || presets.length === 0) {
+      return;
+    }
+    const sid = heroTarget.targetSessionId || sessionId;
+    const agentPresets = remote && remote.agentPresets;
+    if (sid && agentPresets && typeof agentPresets.select === 'function') {
+      Promise.resolve(agentPresets.select(sid, 'standard')).catch(() => {});
+    }
+  }, [loading, activePresetId, matchedActiveMeta, presets.length, heroTarget.targetSessionId, sessionId, remote]);
 
   const onPickPreset = async (targetId) => {
     const nextId = targetId === activePresetId && targetId !== 'standard' ? 'standard' : targetId;
@@ -115,9 +127,9 @@ export function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
   const greetingText = displayName ? `${greetingNow()}，${displayName}` : greetingNow();
   const baseSlice = presets.slice(0, 9);
   const visiblePresets =
-    baseSlice.some((p) => p.presetId === activePresetId) || !activeMeta
+    baseSlice.some((p) => p.presetId === activePresetId) || !matchedActiveMeta
       ? baseSlice
-      : [...baseSlice.slice(0, 8), activeMeta];
+      : [...baseSlice.slice(0, 8), matchedActiveMeta];
 
   return (
     <div className="q-hero-wrap" data-theme={hostTheme} data-testid="digital-employee-hero-cards">

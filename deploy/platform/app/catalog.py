@@ -3112,11 +3112,12 @@ def register_catalog_routes(
                 return _err(400, "MCP 服务地址不可达: " + "、".join(dead))
 
         has_host_service = False
+        explicit_host_boot = dsh.get("requiresHostBoot")
         if kind == "plugin":
             frontend_data, manifest, has_host_service = normalize_plugin_tgz_for_intranet(
                 frontend_data, manifest
             )
-            if service_tar is not None:
+            if service_tar is not None and explicit_host_boot is not True:
                 has_host_service = False
 
         reg = _registry()
@@ -3129,7 +3130,17 @@ def register_catalog_routes(
 
         mkt = dsh.get("market") if isinstance(dsh.get("market"), dict) else {}
         title = str(mkt.get("title") or dsh.get("title") or pkg).strip()
-        desc = str(mkt.get("description") or manifest.get("description") or "").strip()
+        desc = str(
+            mkt.get("description") or mkt.get("summary") or manifest.get("description") or ""
+        ).strip()
+
+        raw_digital_employee = dsh.get("digitalEmployee")
+        digital_employee = (
+            dict(raw_digital_employee)
+            if isinstance(raw_digital_employee, dict)
+            and str(raw_digital_employee.get("presetId") or "").strip()
+            else None
+        )
 
         tgz_skill_extra: dict = {}
         if kind == "skill" and len(frontend_data) <= _WORKSHOP_ZIP_MAX:
@@ -3146,7 +3157,21 @@ def register_catalog_routes(
         q_vis = request.query_params.get("visibility_mode")
         q_orgs = request.query_params.get("org_ids")
         q_def = request.query_params.get("default_enabled")
+        prev_spec = dict((existing_cat or {}).get("spec") or {})
+        for _tgz_key in (
+            "digitalEmployee",
+            "hasHostService",
+            "requiresHostBoot",
+            "market",
+            "appKind",
+            "mcp",
+            "preset",
+            "skill_md",
+            "files",
+        ):
+            prev_spec.pop(_tgz_key, None)
         spec_payload = {
+            **prev_spec,
             "version": version,
             "registry": reg,
             **tgz_skill_extra,
@@ -3154,6 +3179,8 @@ def register_catalog_routes(
             **({"preset": dsh.get("preset")} if kind == "preset" and dsh.get("preset") else {}),
             **({"appKind": dsh.get("appKind")} if dsh.get("appKind") else {}),
             **({"hasHostService": True} if has_host_service else {}),
+            **({"requiresHostBoot": True} if explicit_host_boot is True else {}),
+            **({"digitalEmployee": digital_employee} if digital_employee else {}),
             **({"market": mkt} if mkt else {}),
             **(
                 {
@@ -3177,6 +3204,7 @@ def register_catalog_routes(
             default_enabled=(q_def.lower() in ("1", "true", "yes")) if q_def is not None else None,
             spec=spec_payload,
             source="admin",
+            replace_spec=True,
         )
         audit.record(
             actor,

@@ -23,8 +23,10 @@ import { dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   PresetHotManager,
+  buildActiveEmployeeFolders,
   loadCustomPresetFiles,
   removeCustomPresetFile,
+  resolveAuthorizedAppDigitalEmployees,
   sanitizeEmployeeFolderName,
   writeCustomPresetFile,
 } from './presets.mjs'
@@ -1318,8 +1320,9 @@ function normalizeAppEntry(row, staticVersions = {}) {
       (managedService ? `/services/platform/apps/${managedService}` : ''),
   ).trim()
   const staticBootVersion = String(staticVersions[row.item] || '')
+  const requiresHostBoot = Boolean(row.requiresHostBoot || spec.requiresHostBoot)
   const hasHostService = Boolean(
-    !managedService && (row.hasHostService || spec.hasHostService || spec.requiresHostBoot),
+    requiresHostBoot || (!managedService && (row.hasHostService || spec.hasHostService)),
   )
   return {
     item: row.item,
@@ -1329,6 +1332,7 @@ function normalizeAppEntry(row, staticVersions = {}) {
     description: row.description || (spec.market && spec.market.description) || '',
     version,
     staticBootVersion,
+    requiresHostBoot,
     hasHostService,
     managedService,
     managedGatewayPrefix,
@@ -1336,6 +1340,7 @@ function normalizeAppEntry(row, staticVersions = {}) {
       ...spec,
       version,
       ...(hasHostService ? { hasHostService: true } : {}),
+      ...(requiresHostBoot ? { requiresHostBoot: true } : {}),
       ...(managedService ? { managedService, managedGatewayPrefix } : {}),
     },
   }
@@ -1499,6 +1504,43 @@ export async function apply(ctx) {
   let availableMcps = []
   let availableApps = []
   let availablePlugins = []
+  let lastBaseDesiredPresets = []
+
+  async function reconcilePresetsAndEmployeeFolders(
+    basePresets,
+    apps,
+    shouldEnsureDiskDirs = false,
+  ) {
+    const seenPids = new Set(basePresets.map((p) => p.presetId))
+    const appEmployees = resolveAuthorizedAppDigitalEmployees(
+      apps,
+      ctx,
+      RETIRED_BUILTIN_IDS,
+    ).filter((p) => !seenPids.has(p.presetId))
+    const mergedPresets = [...basePresets, ...appEmployees]
+    await presetManager.sync(mergedPresets)
+    const activeEmployeeFolders = buildActiveEmployeeFolders(mergedPresets)
+    globalThis[ENABLED_EMPLOYEE_FOLDERS_SYM] = activeEmployeeFolders
+    try {
+      mkdirSync(dirname(ENABLED_EMPLOYEE_FOLDERS_FILE), { recursive: true })
+      writeFileSync(
+        ENABLED_EMPLOYEE_FOLDERS_FILE,
+        JSON.stringify(activeEmployeeFolders, null, 2) + '\n',
+        'utf8',
+      )
+      if (shouldEnsureDiskDirs) {
+        mkdirSync(WS_ROOT, { recursive: true })
+        const realWs = realpathSync(WS_ROOT)
+        for (const folderName of activeEmployeeFolders) {
+          const targetDir = resolve(realWs, folderName)
+          if (targetDir.startsWith(`${realWs}${sep}`) && !existsSync(targetDir)) {
+            mkdirSync(targetDir, { recursive: true })
+          }
+        }
+      }
+    } catch {}
+    return activeEmployeeFolders
+  }
 
   const syncBrowserMcp = () => {
     const wantBrowser = process.env.DSH_GLOBAL_BROWSER_MCP !== '0'
@@ -1733,31 +1775,12 @@ export async function apply(ctx) {
       .filter((r) => r && r.category === 'plugin' && r.item)
       .map((r) => r.item)
 
-    await presetManager.sync(desiredPresets)
-    const activeEmployeeFolders = [
-      '个人上传与笔记',
-      '通用助手',
-      ...desiredPresets.map((p) => sanitizeEmployeeFolderName(p.title)),
-    ].filter((name, idx, arr) => Boolean(name) && arr.indexOf(name) === idx)
-    globalThis[ENABLED_EMPLOYEE_FOLDERS_SYM] = activeEmployeeFolders
-    try {
-      mkdirSync(dirname(ENABLED_EMPLOYEE_FOLDERS_FILE), { recursive: true })
-      writeFileSync(
-        ENABLED_EMPLOYEE_FOLDERS_FILE,
-        JSON.stringify(activeEmployeeFolders, null, 2) + '\n',
-        'utf8',
-      )
-      if (rawMarketItems.length > 0 || activeWorkshop.length > 0) {
-        mkdirSync(WS_ROOT, { recursive: true })
-        const realWs = realpathSync(WS_ROOT)
-        for (const folderName of activeEmployeeFolders) {
-          const targetDir = resolve(realWs, folderName)
-          if (targetDir.startsWith(`${realWs}${sep}`) && !existsSync(targetDir)) {
-            mkdirSync(targetDir, { recursive: true })
-          }
-        }
-      }
-    } catch {}
+    lastBaseDesiredPresets = desiredPresets
+    await reconcilePresetsAndEmployeeFolders(
+      desiredPresets,
+      availableApps,
+      rawMarketItems.length > 0 || activeWorkshop.length > 0 || availableApps.length > 0,
+    )
     syncBrowserMcp()
     return {
       roster: presetManager.getRoster(),
@@ -2009,6 +2032,11 @@ export async function apply(ctx) {
             .map((r) => r.item)
           availableApps = liveApps
           availablePlugins = livePlugins
+          await reconcilePresetsAndEmployeeFolders(
+            lastBaseDesiredPresets,
+            liveApps,
+            liveApps.length > 0,
+          )
           return jsonResp({
             ok: true,
             apps: liveApps,
@@ -2040,12 +2068,18 @@ export async function apply(ctx) {
             .map((r) => r.item)
           availableApps = liveApps
           availablePlugins = livePlugins
+          await reconcilePresetsAndEmployeeFolders(
+            lastBaseDesiredPresets,
+            liveApps,
+            liveApps.length > 0,
+          )
           return jsonResp({
             ok: true,
             apps: liveApps,
             plugins: livePlugins,
             profilePlugins: Object.keys(bootProfilePluginVersions),
             profilePluginVersions: bootProfilePluginVersions,
+            presets: presetManager.getRoster(),
           })
         },
       }),

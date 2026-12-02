@@ -66,9 +66,21 @@ folders = ["个人上传与笔记", "通用助手"]
 for r in rows:
     kind = r.get("kind")
     if kind == "plugin":
-        name, ver = r.get("item"), (r.get("spec") or {}).get("version")
+        spec = r.get("spec") or {}
+        if isinstance(spec, str):
+            try:
+                spec = json.loads(spec)
+            except Exception:
+                spec = {}
+        name, ver = r.get("item"), spec.get("version")
         if name and ver:
             print(f"{name}@{ver}")
+        if r.get("category") == "app" and isinstance(spec.get("digitalEmployee"), dict):
+            de = spec["digitalEmployee"]
+            if str(de.get("presetId") or "").strip():
+                de_title = clean_folder(de.get("title") or r.get("title") or "")
+                if de_title and de_title not in folders:
+                    folders.append(de_title)
     elif kind == "preset":
         spec = r.get("spec") or {}
         if isinstance(spec, str):
