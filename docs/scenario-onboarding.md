@@ -48,6 +48,14 @@
 
 ![图 1-2：工具箱「内网软件源」展开「接入说明」获取本机离线配源命令与「+ 申请补充新包」闭环](../deploy/platform/assets/help/16_mirrors_guide_expanded.png)
 
+### 1.4 跨端统一语义层、渐进式披露（禁阉割）与开放健壮性设计准则
+
+所有接入平台的数字员工、技能、工作台插件与全栈业务场景（含同步交付桌面版的双端同源场景），在需求设计与迭代时必须共同遵守以下三条产品与工程理念：
+
+1. **跨端与跨入口统一语义层**：不论是桌面端、Web 端、左侧独立业务工作台页面，还是对话中的岗位数字员工（Preset），概念命名、工作空间目录结构、工具契约与交付物组织必须共享**同一套直观业务语义层**（禁止 Web 一套目录词条、桌面另一套、数字员工再造一套），确保从任一入口发起或接续工作时一眼看懂、双向互通。
+2. **通用路径显眼直达、底层高阶开放不阉割**：主界面、首屏卡片与主干目录聚焦普通用户最高频、最直白的业务动作与正式交付物，不主动将高阶参数或底层技术账本堆到首屏干扰视线；同时**严禁以“简化/防误触”为名阉割既有底层能力或黑盒隐藏真实文件**——工作空间内的原始资料快照、结构化过程数据、局部范围精确控制与会话级深度干预保持真实透明、按需可达，供高阶用户复核或跨数字员工二次协同直接取用。
+3. **以系统健壮性与自愈替代脆弱隐藏**：不靠“把底层目录藏起来不让用户碰”来维持系统运行，而是通过**原子写入备份、版本乐观锁（`ETag / digest`）、结构强校验、单任务故障隔离与索引自动扫描自愈**提升健壮性；即便底层个别文件被外部浏览、移动或异常修改，系统也能自动恢复索引或给出清晰可读的异常说明，绝不因局部变动拖垮全局工作台。
+
 ---
 
 ## 第 2 章 类别一：`技能 (Skill)` 三种内容形态开发与接入实战
@@ -140,16 +148,15 @@ package/
     └── check_budget_table.py
 ```
 
-- **个人工作台容器开箱预装 Python、离线文档运行时与宿主黄金 npm 包清单**（脚本与插件零公网直调）：
+- **「轻个人实例 + 弹性公共能力网关」预装库、共享服务与宿主黄金 npm 包清单**（Web 智能体、业务场景后端与本地 PC 智能体三方同源直调）：
 
-| 能力领域 | 容器已预装 / 内网源已就绪的库与运行时 | 说明 |
+| 能力领域 | 容器预装 / 公共服务网关 / 内网源已就绪能力 | 说明 |
 | --- | --- | --- |
-| **表格与数据分析** | `pandas`、`openpyxl`、`XlsxWriter`、`xlrd`、`tabulate` | 支持多工作表读写、旧版 `.xls` 解析、高亮单元格着色与原生公式写入 |
-| **公文、课件与 PDF** | `python-docx`、`python-pptx`、`reportlab`、`pdfplumber`、`pypdf`、`PyMuPDF` | 支持 `.docx / .pptx` 标准化生成及 `.pdf` 跨页表格提取、页面渲染与拆并 |
-| **无头 LibreOffice 转换** | `soffice`（精简 `libreoffice-*-nogui` + 思源黑体 `fonts-noto-cjk`） | 支撑旧版 `.doc / .xls / .ppt` OLE 转换与精确版式转 PDF；非 root 用户使用独立 `-env:UserInstallation=file:///tmp/<目录> --headless --convert-to pdf/docx/xlsx/pptx` 短时调用 |
-| **全格式归档流式解压** | `7z`（`7zip` + `7zip-rar`）、`zip / unzip`、`qpdf` | 完整支持 `.rar`（含 RAR4/RAR5）、`.7z`、`.zip` 探测（`7z l -slt -ba -sccUTF-8`）与单成员流式提取（`7z x -so -spd -y --`） |
-| **无头 Java 17 渲染** | `java`（`openjdk-17-jre-headless`，含 `java.desktop` 模块） | 在 `-Djava.awt.headless=true` 下支持 `BufferedImage` / `Graphics2D` 图像与中文渲染，供随包携带的纯离线 OFD 国标凭证/公文解析及 PDFBox 等 JAR 直接调用 |
-| **统一标准寻址契约** | `DSH_DOC_RUNTIME_DIR=/opt/dsh-runtime` | 与桌面端 `runtime/<platform>-<arch>/` 100% 同构软链：`/opt/dsh-runtime/office/program/soffice`、`/opt/dsh-runtime/java/bin/java`、`/opt/dsh-runtime/7zip/7z`，双端同源插件零分支寻址 |
+| **统一开放公共能力网关** | `dsh-open` CLI（容器免密钥直连 `http://127.0.0.1:18935/api/open/v1`）· 外部 REST `/services/platform/api/open/v1/<service>/*` · 按域独立 MCP `POST /services/platform/api/open/v1/<service>/mcp` | 统一收口 `doc`（LibreOffice 转换、PDF 逐页 PNG 光栅化、结构化提取、RAR/7z/ZIP 解压）、`idp`（组织名录）、`llm`（模型网关寻址）、`automation`（自动唤醒续跑）及可插拔 `vision`（OCR）/ `speech`（ASR/TTS）；支持 `scopes` 分权 `ak-...` 密钥与多副本 `least-inflight` 负载均衡 |
+| **表格与数据分析** | `pandas`、`openpyxl`、`XlsxWriter`、`xlrd`、`tabulate` | 员工容器内置，支持多工作表读写、旧版 `.xls` 解析、高亮单元格着色与原生公式写入 |
+| **公文、课件与 PDF** | `python-docx`、`python-pptx`、`reportlab`、`pdfplumber`、`pypdf`、`PyMuPDF` | 员工容器与 `doc-service` 均预置，支持 `.docx / .pptx` 标准化生成及 `.pdf` 跨页表格提取、页面渲染与拆并 |
+| **无头 LibreOffice 与 Java 17 公共引擎** | 独立无状态公共容器 `doc-service`（`libreoffice-*-nogui` + `openjdk-17-jre-headless` + 思源黑体 `fonts-noto-cjk`） | 剥离出员工个人容器（单实例上限收敛为 `3g`），集中提供高保真 `.doc / .xls / .ppt` 转换与 PDF/PNG 渲染，信号量限流且 `finally:` 即焚零文件留存；员工容器内 `/opt/dsh-runtime/office/program/soffice` 提供透明远端转换桥接脚本 |
+| **全格式归档流式解压** | `7z`（`7zip` + `p7zip-rar`）、`zip / unzip`、`qpdf`、`poppler-utils` | 员工容器与 `doc-service` 均内置 `/opt/dsh-runtime/7zip/7z`，完整支持 `.rar`（含 RAR4/RAR5）、`.7z`、`.zip` 列表探测与单成员流式限额提取 |
 | **中文图表与文本解析** | `matplotlib`（预置 `Noto Sans CJK SC`）、`Pillow`、`beautifulsoup4`、`lxml`、`pyyaml` | 绘制柱状图、折线图中文标题与坐标轴清晰零乱码 |
 | **宿主文档与前端黄金 npm 包** | `@dsh-web/ui`、`jszip@3.10.1`、`@xmldom/xmldom@0.9.12`、`pdfjs-dist@6.2.108`、`@napi-rs/canvas@1.0.8`、`sharp@0.35.4`（含 Linux x64 原生二进制子包）及 `echarts`、`xlsx`、`marked`、`dompurify`、`axios`、`dayjs`、`lodash-es`、`lucide-react`、`clsx`、`zustand`、`zod` | 全部预发布至内网 `verdaccio`，插件与业务应用 `.tgz` 仅需打包纯业务代码（`< 5MB`），安装时离线拉取宿主解析与光栅化依赖并在 Node 22 下直接 `import` |
 
@@ -656,18 +663,31 @@ async def create_borrow_record(request: Request):
 #### （3）前端挂载左侧主导航、Node 宿主型业务应用与青衡双主题自适应规范
 
 - **前端槽位与双主题规范**：在 `package/lib/client.js` 中通过 `ctx.slots.register({ name: 'main', key: NS }, AppView)` 与 `ctx.slots.inject('sidebar.panellist', ...)` 注册一级入口；所有容器底色、文字、边框、输入框与按钮**必须使用青衡语义令牌**（如 `var(--q-bg)`、`var(--q-surface-1)`、`var(--q-text-1)`、`var(--q-text-2)`、`var(--q-line-strong)`、`var(--q-brand)`、`var(--q-text-on-brand)`，或从平台内网 `npm` 源引入 `@dsh-web/ui` 组件库），确保员工在「设置 → 偏好设置」切换浅色与深色外观时高对比清晰无死角。
-- **个人容器 Node 宿主增强型业务应用（`cordis.patch.yml` + `host.js`，无 `package/service/`）**：针对需要直接读写本人工作空间文档、调用容器内 `DSH_DOC_RUNTIME_DIR=/opt/dsh-runtime`（`soffice` / `7z` / `java`）或复用内网 `verdaccio` 黄金依赖包（`jszip`、`@xmldom/xmldom`、`pdfjs-dist`、`@napi-rs/canvas`、`sharp`）的单人隔离型业务应用，只需将 `dsh.kind: "plugin"`、`dsh.appKind: "business-app"`、`cordis.patch.yml`、`host.js` 与 `lib/client.js` 打成轻量纯代码 `.tgz`（`< 5MB`）经 `/ops → 导入标准包 (.tgz)` 上传并勾选授权组织：实例启动期由 `fulfill-plugins.sh` 从内网 `verdaccio` 离线装入 `web` profile 并挂载左侧一级导航，撤销授权 `< 1s` 即时隐藏；若已在线未重启实例新获授权，工作台自动展示青衡「重启工作台以启用应用服务」引导页与错误边界保护，杜绝未加载宿主路由时动态执行前端代码引发界面异常。
+- **个人容器 Node 宿主增强型业务应用（`cordis.patch.yml` + `host.js`，无 `package/service/`）**：针对需要直接读写本人工作空间文档、调用平台开放公共能力网关 `/api/open/v1/doc/*`（或容器内 `dsh-open` CLI / `DSH_DOC_RUNTIME_DIR=/opt/dsh-runtime` 同构桥接）及内网 `verdaccio` 黄金依赖包（`jszip`、`@xmldom/xmldom`、`pdfjs-dist`、`@napi-rs/canvas`、`sharp`）的单人隔离型业务应用，只需将 `dsh.kind: "plugin"`、`dsh.appKind: "business-app"`、`cordis.patch.yml`、`host.js` 与 `lib/client.js` 打成轻量纯代码 `.tgz`（`< 5MB`）经 `/ops → 导入标准包 (.tgz)` 上传并勾选授权组织：实例启动期由 `fulfill-plugins.sh` 从内网 `verdaccio` 离线装入 `web` profile 并挂载左侧一级导航，撤销授权 `< 1s` 即时隐藏；若已在线未重启实例新获授权，工作台自动展示青衡「重启工作台以启用应用服务」引导页与错误边界保护，杜绝未加载宿主路由时动态执行前端代码引发界面异常。
 
 ---
 
-### 6.2 外部系统主动唤醒与自动化任务投递 / 会话恢复契约
+### 6.2 统一开放公共能力网关（`/api/open/v1/*` 双协议）与外部自动化唤醒契约
 
-针对外部定时调度中心、监控告警平台或独立业务应用后端需要**在无人值守时段主动唤醒指定员工的个人智能体工作台，自动完成日报汇总、数据对账或恢复续跑中断任务**的场景，平台提供标准受控自动化接口 `POST /services/platform/api/automation/trigger`：
+平台在 `/services/platform/api/open/v1/*`（容器内直连 `http://127.0.0.1:18935/api/open/v1/*` 或 `http://platform:8000/api/open/v1/*`）提供**跨场景统一的开放公共能力网关**，同时暴露 **REST HTTP**（供业务后端与脚本调用）与 **按能力域拆分的独立 Streamable-HTTP MCP**（`POST /services/platform/api/open/v1/<service>/mcp`，供 Web 工作台与员工本地桌面端智能体按需挂载，互不污染工具上下文）：
 
-#### （1）接入准备两步配置
+| 能力域标识 | REST 路由前缀 | 独立 MCP 连接地址 | 核心能力与复用底座 |
+| --- | --- | --- | --- |
+| **`doc`** | `/api/open/v1/doc/{convert,extract,archive/list,archive/extract}` | `/services/platform/api/open/v1/doc/mcp` | 无状态公共文档服务（`doc-service`，复用 LibreOffice Headless、7-Zip RAR、PyMuPDF 与 pdfplumber，转换即焚零留存） |
+| **`idp`** | `/api/open/v1/idp/{directory,user_groups}` | `/services/platform/api/open/v1/idp/mcp` | 四级组织树与实名成员名录只读查询（复用底座 `IscSyncStore`） |
+| **`llm`** | `/api/open/v1/llm/models` | `/services/platform/api/open/v1/llm/mcp` | 唯一逻辑模型网关（LiteLLM）可用模型与标准 OpenAI 兼容端点发现 |
+| **`automation`** | `/api/open/v1/automation/trigger`（兼容 `/api/automation/trigger`） | `/services/platform/api/open/v1/automation/mcp` | 冷态唤醒目标员工隔离容器新建自动化任务或传 `session_id` 恢复续跑会话 |
+| **`vision` / `speech`** | `/api/open/v1/vision/ocr` · `/api/open/v1/speech/{asr,tts}` | `/services/platform/api/open/v1/{vision,speech}/mcp` | 插拔式视觉 OCR（兼容 PaddleOCR/RapidOCR）与语音 ASR/TTS（兼容 Faster-Whisper/OpenedAI-Speech）多节点负载均衡域 |
 
-1. **签发独立外部自动化接入密钥（`ak-...`）**：
-   - 平台管理员进入 `/services/platform/ops → 模型、联网与审计 → 外部服务与数据迁移`；
+- **三类调用方同源接入示例**：
+  1. **Web 工作台智能体与技能脚本（零密钥直连）**：容器内直接执行 `dsh-open convert ./旧版材料.doc --to pdf -o ./转换结果.pdf`、`dsh-open extract ./报表.xls` 或 `dsh-open archive-list ./资料包.rar`；
+  2. **外部业务后端与手动脚本（持 `scopes` 分权 `ak-...` 调 REST）**：`curl -H "Authorization: Bearer ak-..." -F "file=@sample.doc" -F "target_format=pdf" https://<平台域名>/services/platform/api/open/v1/doc/convert -o sample.pdf`；
+  3. **员工本地 PC 智能体（挂载单域或按需组合 MCP）**：在本地客户端配置 Streamable-HTTP MCP 地址 `https://<平台域名>/services/platform/api/open/v1/doc/mcp`（或组合地址 `/api/open/v1/mcp?services=doc,idp`）及请求头 `Authorization: Bearer ak-...`。
+
+#### （1）外部自动化唤醒接入准备两步配置
+
+1. **签发带 `scopes` 最小权限的接入密钥（`ak-...`）**：
+   - 平台管理员进入 `/services/platform/ops → 模型、联网与审计 → 公共服务与外部接入`；
    - 点击签发独立的外部自动化调用密钥（以 `ak-` 开头，平台数据库仅存单向 SHA256 哈希摘要，绝不明文落盘；若密钥轮换可随时单把吊销，不影响底座内部服务通信；同栈受信任容器亦兼容 `Authorization: Bearer ${DSH_PLATFORM_API_TOKEN}`）。
 2. **按需开启重点值守账号「常驻保活」**：
    - 在 `/services/platform/ops → 组织与成员 → 成员与实例` 中，可为承担高频自动化值守任务的专责账号点亮 **「常驻保活」（`keep_alive`）** 开关，使其容器免除 8 小时空闲回收保持全天候热待命；

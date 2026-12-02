@@ -166,7 +166,7 @@ def test_five_stacks_structure_paths_and_include_wrapper():
         "01-data": {"platform-db"},
         "02-mirrors": {"pypi", "verdaccio"},
         "03-llm-gateway": {"litellm-db", "model-gateway", "mock-llm"},
-        "04-core": {"hub", "platform", "egress-proxy", "mock-isc"},
+        "04-core": {"hub", "platform", "doc-service", "egress-proxy", "mock-isc"},
         "05-worker": {"instance-image", "market-sync"},
     }
 

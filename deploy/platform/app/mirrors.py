@@ -580,11 +580,7 @@ def register_mirrors_routes(
         expected = _pf_token()
         if expected and secrets.compare_digest(tok, expected):
             return True
-        for svc in services.list(with_token=True):
-            st = svc.get("token") or ""
-            if st and secrets.compare_digest(tok, st):
-                return True
-        return False
+        return bool(services.verify_token(tok))
 
     def _check_same_origin(request: Request) -> JSONResponse | None:
         reason = verify_same_origin_write(request, public_origin)

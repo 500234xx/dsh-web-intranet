@@ -1665,30 +1665,48 @@ def test_doc_runtime_golden_native_bundles_and_host_business_app_contracts(tmp_p
     """
     from app.catalog import normalize_plugin_tgz_for_intranet
 
-    # 1. 实例镜像与启动脚本 /opt/dsh-runtime 标准契约
+    # 1. 瘦个人实例镜像（3g）与独立无状态公共 doc-service 容器标准契约
     dockerfile_txt = (REPO_ROOT / "deploy/instance/Dockerfile").read_text(encoding="utf-8")
+    docsvc_dockerfile_txt = (REPO_ROOT / "deploy/doc-service/Dockerfile").read_text(encoding="utf-8")
     start_sh_txt = (REPO_ROOT / "deploy/instance/start.sh").read_text(encoding="utf-8")
     compose_core_txt = (REPO_ROOT / "deploy/stacks/04-core/compose.yml").read_text(encoding="utf-8")
     env_example_txt = (REPO_ROOT / "deploy/.env.example").read_text(encoding="utf-8")
 
-    for req_pkg in (
+    # 员工个人容器剥离 LibreOffice 与 OpenJDK 重型套件，保留 7z(RAR) 与 dsh-open / soffice 远端透明桥接
+    for req_inst in (
+        "DSH_DOC_RUNTIME_DIR=/opt/dsh-runtime",
+        "DSH_OPEN_API_URL=http://127.0.0.1:18935/api/open/v1",
+        "7zip",
+        "p7zip-rar",
+        "COPY dsh-open.py /usr/local/bin/dsh-open",
+        "ln -sfn /usr/local/bin/dsh-open /opt/dsh-runtime/office/program/soffice",
+        "ln -sfn /usr/bin/7z /opt/dsh-runtime/7zip/7z",
+    ):
+        assert req_inst in dockerfile_txt, f"Instance Dockerfile missing slim contract token: {req_inst}"
+    assert "libreoffice-core-nogui" not in dockerfile_txt
+    assert "openjdk-17-jre-headless" not in dockerfile_txt
+    assert "xserver-xorg" not in dockerfile_txt
+
+    # 独立公共 doc-service 容器承载完整无头 LibreOffice + OpenJDK 17 + 7zip RAR
+    for req_docsvc in (
         "DSH_DOC_RUNTIME_DIR=/opt/dsh-runtime",
         "libreoffice-core-nogui",
         "libreoffice-writer-nogui",
         "libreoffice-calc-nogui",
         "libreoffice-impress-nogui",
+        "openjdk-17-jre-headless",
         "7zip",
         "p7zip-rar",
-        "openjdk-17-jre-headless",
-        "ln -sfn /usr/bin/soffice /opt/dsh-runtime/office/program/soffice",
-        "ln -sfn /usr/bin/java /opt/dsh-runtime/java/bin/java",
-        "ln -sfn /usr/bin/7z /opt/dsh-runtime/7zip/7z",
+        "USER docsvc",
     ):
-        assert req_pkg in dockerfile_txt, f"Dockerfile missing runtime contract token: {req_pkg}"
-    assert "xserver-xorg" not in dockerfile_txt
+        assert req_docsvc in docsvc_dockerfile_txt, f"doc-service Dockerfile missing token: {req_docsvc}"
+    assert "xserver-xorg" not in docsvc_dockerfile_txt
+
     assert 'export DSH_DOC_RUNTIME_DIR="${DSH_DOC_RUNTIME_DIR:-/opt/dsh-runtime}"' in start_sh_txt
-    assert "DSH_INSTANCE_MEM_LIMIT=4g" in env_example_txt
-    assert "${DSH_INSTANCE_MEM_LIMIT:-4g}" in compose_core_txt
+    assert 'export DSH_OPEN_API_URL="${DSH_OPEN_API_URL:-http://127.0.0.1:18935/api/open/v1}"' in start_sh_txt
+    assert "DSH_INSTANCE_MEM_LIMIT=3g" in env_example_txt
+    assert "${DSH_INSTANCE_MEM_LIMIT:-3g}" in compose_core_txt
+    assert "doc-service:" in compose_core_txt
 
     # 2. community-bundles.py 原生二进制子包保留、异构 optionalDependencies 裁剪与 engines 剥离
     cb = _load_module_from_path("dsh_cb_native_doc", REPO_ROOT / "deploy/instance/community-bundles.py")

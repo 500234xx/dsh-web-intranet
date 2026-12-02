@@ -2024,11 +2024,7 @@ def register_catalog_routes(
         pf_tok = service_token or os.environ.get("DSH_PLATFORM_API_TOKEN", "")
         if pf_tok and secrets.compare_digest(tok, pf_tok):
             return True
-        for svc in services.list(with_token=True):
-            st = svc.get("token") or ""
-            if st and secrets.compare_digest(tok, st):
-                return True
-        return False
+        return bool(services.verify_token(tok))
 
     def _admin(request: Request):
         name, source = identify(request)

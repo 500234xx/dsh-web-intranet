@@ -1,7 +1,7 @@
 ﻿<#
     渝电光明（dsh-web-intranet）内网离线部署镜像包 —— 构建脚本（在有外网的构建机上跑）
 
-    构建并导出全部 9 个 linux/amd64 单平台镜像（关闭 provenance/sbom 以兼容内网旧版 Docker），
+    构建并导出全部 10 个 linux/amd64 单平台镜像（关闭 provenance/sbom 以兼容内网旧版 Docker），
     搭配离线净化版五子栈编排文件与一键安装/升级脚本 install.sh，打成单个分发包：
       deploy\dist\dsh-web-offline-<版本>-amd64.tar
 
@@ -49,6 +49,7 @@ $AllImages = @(
     "dsh-web-model-gateway:local",
     "dsh-web-hub:local",
     "dsh-web-platform:local",
+    "dsh-web-doc-service:local",
     "dsh-web-egress-proxy:local",
     "dsh-web-mock-isc:local",
     $InstanceImage

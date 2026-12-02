@@ -1,0 +1,950 @@
+"""无状态公共离线文档处理服务（doc-service）。
+
+优先复用成熟开源能力：
+- LibreOffice Headless（soffice）：旧版 .doc/.xls/.ppt 与现代 Office 高保真版式互转及转 PDF
+- PyMuPDF（fitz）/ pdfplumber / poppler：PDF 逐页高清 PNG 光栅化与跨页表格/文本精确抽取
+- python-docx / openpyxl / xlrd / python-pptx：结构化 Markdown 与表格 JSON 提取
+- 7-Zip（含 RAR4/RAR5 解码器）：.rar / .7z / .zip 统一列表探测与防炸弹流式限额提取
+
+安全与隔离不变式：
+- 全程以非 root 用户运行，零持久卷，每次请求使用独立临时目录并在 finally 块无条件销毁（零业务文件留存）；
+- asyncio.Semaphore 并发护栏防并发挤爆内存，独立进程组超时强杀（os.killpg）；
+- 损坏、加密或超限文件严格 Fail-Loud 返回明确 HTTP 4xx/5xx JSON 错误，严禁静默返回假正文。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import csv
+import hmac
+import html as _html
+import io
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import subprocess
+import tempfile
+import urllib.parse
+import zipfile
+
+from fastapi import FastAPI, File, Form, Request, UploadFile
+from fastapi.responses import JSONResponse, Response
+
+RUNTIME_DIR = Path(os.environ.get("DSH_DOC_RUNTIME_DIR", "/opt/dsh-runtime"))
+MAX_CONCURRENCY = max(1, int(os.environ.get("DSH_DOC_MAX_CONCURRENCY", "4")))
+MAX_FILE_MB = max(1, int(os.environ.get("DSH_DOC_MAX_FILE_MB", "100")))
+MAX_FILE_BYTES = MAX_FILE_MB * 1024 * 1024
+MAX_EXTRACT_BYTES = max(1024 * 1024, int(os.environ.get("DSH_DOC_MAX_EXTRACT_BYTES", str(200 * 1024 * 1024))))
+CMD_TIMEOUT_SEC = max(10, int(os.environ.get("DSH_DOC_TIMEOUT_SEC", "90")))
+
+_SEMAPHORE = asyncio.Semaphore(MAX_CONCURRENCY)
+_INFLIGHT = 0
+
+CONVERT_TARGETS = {"pdf", "docx", "xlsx", "pptx", "png_pages"}
+DIRECT_SOFFICE_EXTS = {
+    ".doc",
+    ".docx",
+    ".xls",
+    ".xlsx",
+    ".ppt",
+    ".pptx",
+    ".rtf",
+    ".odt",
+    ".ods",
+    ".odp",
+    ".csv",
+    ".tsv",
+    ".txt",
+    ".md",
+    ".html",
+    ".htm",
+}
+MIME_MAP = {
+    "pdf": "application/pdf",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "zip": "application/zip",
+}
+
+app = FastAPI(title="dsh-web-doc-service", docs_url=None, redoc_url=None)
+
+
+def _resolve_bin(rel_runtime: str, fallback_names: tuple[str, ...]) -> str:
+    cand = RUNTIME_DIR / rel_runtime
+    if cand.is_file() and os.access(cand, os.X_OK):
+        return str(cand)
+    for name in fallback_names:
+        found = shutil.which(name)
+        if found:
+            return found
+    return ""
+
+
+def _check_internal_token(request: Request) -> JSONResponse | None:
+    expected = (os.environ.get("DSH_DOC_API_TOKEN") or "").strip()
+    if not expected:
+        return None
+    auth = (request.headers.get("authorization") or "").strip()
+    token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+    if not token or not hmac.compare_digest(token.encode("utf-8"), expected.encode("utf-8")):
+        return JSONResponse({"error": "unauthorized doc-service caller"}, status_code=401)
+    return None
+
+
+def _safe_filename(raw_name: str, default_name: str = "document.bin") -> str:
+    base = os.path.basename(str(raw_name or "").replace("\\", "/")).strip()
+    base = re.sub(r"[\x00-\x1f\x7f]", "", base)
+    return base[:180] if base and base not in {".", ".."} else default_name
+
+
+def _validate_archive_member(member: str) -> str:
+    cleaned = str(member or "").replace("\\", "/").strip()
+    if not cleaned or "\x00" in cleaned or cleaned.startswith("/"):
+        raise ValueError("归档成员路径非法（禁止空路径或绝对路径）")
+    parts = [p for p in cleaned.split("/") if p]
+    if not parts or any(p in {".", ".."} for p in parts):
+        raise ValueError("归档成员路径包含非法穿越段 '..'")
+    return "/".join(parts)
+
+
+def _parse_page_selection(pages_spec: str, total_pages: int) -> list[int]:
+    """解析 1-based 页码范围（如 '1-3,5'），越界直接抛 ValueError。"""
+    spec = (pages_spec or "").strip()
+    if not spec:
+        return list(range(1, total_pages + 1))
+    selected: list[int] = []
+    seen: set[int] = set()
+    for part in spec.split(","):
+        token = part.strip()
+        if not token:
+            continue
+        if "-" in token:
+            a_str, b_str = token.split("-", 1)
+            start, end = int(a_str), int(b_str)
+            if start < 1 or end < start or end > total_pages:
+                raise ValueError(f"页码范围 {token} 超出文档总页数 {total_pages}")
+            rng = range(start, end + 1)
+        else:
+            p = int(token)
+            if p < 1 or p > total_pages:
+                raise ValueError(f"页码 {p} 超出文档总页数 {total_pages}")
+            rng = range(p, p + 1)
+        for p in rng:
+            if p not in seen:
+                seen.add(p)
+                selected.append(p)
+    if not selected:
+        raise ValueError("未指定有效页码")
+    return selected
+
+
+def _run_bounded_cmd(
+    args: list[str],
+    *,
+    cwd: Path,
+    timeout_sec: int = CMD_TIMEOUT_SEC,
+    max_stdout_bytes: int = MAX_EXTRACT_BYTES,
+) -> bytes:
+    proc = subprocess.Popen(
+        args,
+        cwd=str(cwd),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+        env={**os.environ, "HOME": str(cwd), "NO_PROXY": "*"},
+    )
+    chunks: list[bytes] = []
+    total = 0
+    try:
+        assert proc.stdout is not None
+        assert proc.stderr is not None
+        # 在独立线程外使用 communicate 会一次性缓冲超大输出；这里使用 selector / 分块限额读取
+        import selectors
+        import time
+
+        deadline = time.monotonic() + timeout_sec
+        sel = selectors.DefaultSelector()
+        sel.register(proc.stdout, selectors.EVENT_READ, "stdout")
+        sel.register(proc.stderr, selectors.EVENT_READ, "stderr")
+        err_chunks: list[bytes] = []
+        err_len = 0
+        while sel.get_map():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f"子进程处理超时（>{timeout_sec}s）")
+            events = sel.select(timeout=min(0.25, remaining))
+            if not events and proc.poll() is not None:
+                # Drain any remaining bytes
+                events = sel.select(timeout=0.05)
+                if not events:
+                    break
+            for key, _ in events:
+                data = os.read(key.fileobj.fileno(), 65536)
+                if not data:
+                    sel.unregister(key.fileobj)
+                    continue
+                if key.data == "stdout":
+                    total += len(data)
+                    if total > max_stdout_bytes:
+                        raise OverflowError(f"解压或转换输出超出安全字节上限（>{max_stdout_bytes} bytes）")
+                    chunks.append(data)
+                else:
+                    if err_len < 32768:
+                        err_chunks.append(data)
+                        err_len += len(data)
+        sel.close()
+        rc = proc.wait(timeout=5)
+        if rc != 0:
+            err_msg = b"".join(err_chunks).decode("utf-8", errors="replace").strip()[-1200:]
+            out_msg = b"".join(chunks).decode("utf-8", errors="replace").strip()[-600:]
+            raise RuntimeError(f"命令执行失败（退出码 {rc}）：{err_msg or out_msg or args[0]}")
+        return b"".join(chunks)
+    except Exception:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except Exception:
+            proc.kill()
+        proc.wait()
+        raise
+
+
+def _soffice_convert(src_path: Path, target_fmt: str, work_dir: Path) -> Path:
+    soffice = _resolve_bin("office/program/soffice", ("soffice", "libreoffice"))
+    if not soffice:
+        raise FileNotFoundError("当前公共文档服务未检测到无头 LibreOffice (soffice) 运行时")
+    profile_dir = work_dir / "lo_profile"
+    user_dir = profile_dir / "user"
+    out_dir = work_dir / "lo_out"
+    user_dir.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    # 强制禁用文档宏执行，杜绝恶意宏文档攻击
+    (user_dir / "registrymodifications.xcu").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<oor:items xmlns:oor="http://openoffice.org/2001/registry">'
+        '<item oor:path="/org.openoffice.Office.Common/Security/Scripting">'
+        '<prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop>'
+        "</item></oor:items>",
+        encoding="utf-8",
+    )
+    profile_uri = profile_dir.resolve().as_uri()
+    _run_bounded_cmd(
+        [
+            soffice,
+            f"-env:UserInstallation={profile_uri}",
+            "--headless",
+            "--nologo",
+            "--nodefault",
+            "--norestore",
+            "--nofirststartwizard",
+            "--convert-to",
+            target_fmt,
+            "--outdir",
+            str(out_dir),
+            str(src_path),
+        ],
+        cwd=work_dir,
+    )
+    produced = sorted(p for p in out_dir.iterdir() if p.is_file() and p.suffix.lower() == f".{target_fmt}")
+    if len(produced) != 1 or produced[0].stat().st_size == 0:
+        raise RuntimeError(f"LibreOffice 未能生成有效的 .{target_fmt} 文件，原件可能已损坏或受密码加密保护")
+    return produced[0]
+
+
+def _render_pdf_pages_png(pdf_bytes: bytes, dpi: int, pages_spec: str, work_dir: Path) -> tuple[int, list[dict]]:
+    dpi = max(72, min(300, int(dpi or 150)))
+    try:
+        import fitz  # PyMuPDF
+
+        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+        try:
+            if doc.needs_pass:
+                raise ValueError("PDF 文件受密码保护，无法渲染页面")
+            total_pages = doc.page_count
+            if total_pages < 1:
+                raise ValueError("PDF 文件不包含任何有效页面")
+            selected = _parse_page_selection(pages_spec, total_pages)
+            pages_out: list[dict] = []
+            for pno in selected:
+                pix = doc.load_page(pno - 1).get_pixmap(dpi=dpi, alpha=False)
+                png_raw = pix.tobytes("png")
+                pages_out.append(
+                    {
+                        "page": pno,
+                        "width": pix.width,
+                        "height": pix.height,
+                        "mime": "image/png",
+                        "size_bytes": len(png_raw),
+                        "content_base64": base64.b64encode(png_raw).decode("ascii"),
+                    }
+                )
+            return total_pages, pages_out
+        finally:
+            doc.close()
+    except ImportError:
+        pass
+
+    # 回退：使用 pdfplumber / pypdfium2 或 poppler pdftoppm
+    import pdfplumber
+
+    with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
+        total_pages = len(pdf.pages)
+        if total_pages < 1:
+            raise ValueError("PDF 文件不包含任何有效页面")
+        selected = _parse_page_selection(pages_spec, total_pages)
+        pdftoppm = shutil.which("pdftoppm")
+        if pdftoppm:
+            pdf_file = work_dir / "render_in.pdf"
+            pdf_file.write_bytes(pdf_bytes)
+            pages_out = []
+            for pno in selected:
+                prefix = work_dir / f"page_{pno}"
+                _run_bounded_cmd(
+                    [pdftoppm, "-png", "-r", str(dpi), "-f", str(pno), "-l", str(pno), "-singlefile", str(pdf_file), str(prefix)],
+                    cwd=work_dir,
+                )
+                png_path = Path(f"{prefix}.png")
+                png_raw = png_path.read_bytes()
+                pages_out.append(
+                    {
+                        "page": pno,
+                        "mime": "image/png",
+                        "size_bytes": len(png_raw),
+                        "content_base64": base64.b64encode(png_raw).decode("ascii"),
+                    }
+                )
+            return total_pages, pages_out
+        pages_out = []
+        for pno in selected:
+            im = pdf.pages[pno - 1].to_image(resolution=dpi).original
+            buf = io.BytesIO()
+            im.save(buf, format="PNG")
+            png_raw = buf.getvalue()
+            pages_out.append(
+                {
+                    "page": pno,
+                    "width": im.width,
+                    "height": im.height,
+                    "mime": "image/png",
+                    "size_bytes": len(png_raw),
+                    "content_base64": base64.b64encode(png_raw).decode("ascii"),
+                }
+            )
+        return total_pages, pages_out
+
+
+def _split_chunks(markdown_text: str, max_chars: int = 800) -> list[dict]:
+    cleaned = (markdown_text or "").strip()
+    if not cleaned:
+        return []
+    chunks: list[dict] = []
+    cur_heading = "正文"
+    buf: list[str] = []
+    buf_len = 0
+    for line in cleaned.splitlines():
+        stripped = line.strip()
+        if re.match(r"^#{1,4}\s+", stripped):
+            if buf:
+                chunks.append({"heading": cur_heading, "text": "\n".join(buf).strip()})
+                buf, buf_len = [], 0
+            cur_heading = re.sub(r"^#{1,4}\s+", "", stripped)[:120]
+        if buf_len + len(line) > max_chars and buf:
+            chunks.append({"heading": cur_heading, "text": "\n".join(buf).strip()})
+            buf, buf_len = [], 0
+        buf.append(line)
+        buf_len += len(line) + 1
+    if buf:
+        chunks.append({"heading": cur_heading, "text": "\n".join(buf).strip()})
+    return chunks
+
+
+def _extract_structured(filename: str, raw_bytes: bytes, work_dir: Path, max_pages: int = 500) -> dict:
+    if not raw_bytes:
+        raise ValueError("上传文件内容为空")
+    ext = Path(filename).suffix.lower()
+    tables: list[dict] = []
+    page_count = 1
+
+    # 旧版 OLE 文档（.doc / .ppt）先经无头 LibreOffice 转为现代 OOXML 再提取结构化正文与表格
+    if ext == ".doc":
+        src = work_dir / _safe_filename(filename, "legacy.doc")
+        src.write_bytes(raw_bytes)
+        conv = _soffice_convert(src, "docx", work_dir)
+        raw_bytes = conv.read_bytes()
+        ext = ".docx"
+    elif ext == ".ppt":
+        src = work_dir / _safe_filename(filename, "legacy.ppt")
+        src.write_bytes(raw_bytes)
+        conv = _soffice_convert(src, "pptx", work_dir)
+        raw_bytes = conv.read_bytes()
+        ext = ".pptx"
+    elif ext == ".xls":
+        try:
+            import xlrd
+
+            book = xlrd.open_workbook(file_contents=raw_bytes)
+            md_parts: list[str] = []
+            page_count = book.nsheets
+            for sidx in range(book.nsheets):
+                sh = book.sheet_by_index(sidx)
+                md_parts.append(f"## 工作表：{sh.name}")
+                rows = []
+                for r in range(min(sh.nrows, 2000)):
+                    vals = [str(sh.cell_value(r, c)).strip().replace("\n", " ") for c in range(sh.ncols)]
+                    if any(vals):
+                        rows.append(vals)
+                if rows:
+                    tables.append({"source": sh.name, "rows": rows})
+                    cols = max(len(r) for r in rows)
+                    norm = [r + [""] * (cols - len(r)) for r in rows]
+                    md_parts.append("| " + " | ".join(norm[0]) + " |")
+                    md_parts.append("| " + " | ".join(["---"] * cols) + " |")
+                    for r in norm[1:]:
+                        md_parts.append("| " + " | ".join(r) + " |")
+            return {"markdown": "\n\n".join(md_parts).strip(), "tables": tables, "page_count": max(1, page_count)}
+        except ImportError:
+            src = work_dir / _safe_filename(filename, "legacy.xls")
+            src.write_bytes(raw_bytes)
+            conv = _soffice_convert(src, "xlsx", work_dir)
+            raw_bytes = conv.read_bytes()
+            ext = ".xlsx"
+
+    if ext == ".docx":
+        from docx import Document
+
+        doc = Document(io.BytesIO(raw_bytes))
+        parts: list[str] = []
+        for p in doc.paragraphs:
+            t = p.text.strip()
+            if not t:
+                continue
+            st = (p.style.name if p.style else "").lower()
+            if "heading 1" in st:
+                parts.append(f"# {t}")
+            elif "heading 2" in st:
+                parts.append(f"## {t}")
+            elif "heading 3" in st:
+                parts.append(f"### {t}")
+            else:
+                parts.append(t)
+        for tidx, tbl in enumerate(doc.tables, start=1):
+            rows = [[c.text.strip().replace("\n", " ") for c in r.cells] for r in tbl.rows]
+            if rows:
+                tables.append({"source": f"table_{tidx}", "rows": rows})
+                parts.append("| " + " | ".join(rows[0]) + " |")
+                parts.append("| " + " | ".join(["---"] * len(rows[0])) + " |")
+                for r in rows[1:]:
+                    parts.append("| " + " | ".join(r) + " |")
+        return {"markdown": "\n\n".join(parts).strip(), "tables": tables, "page_count": 1}
+
+    if ext == ".xlsx":
+        import openpyxl
+
+        wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), data_only=True, read_only=True)
+        try:
+            parts = []
+            page_count = len(wb.sheetnames)
+            for sheet_name in wb.sheetnames:
+                ws = wb[sheet_name]
+                parts.append(f"## 工作表：{sheet_name}")
+                rows = []
+                for row in ws.iter_rows(values_only=True):
+                    vals = ["" if v is None else str(v).strip().replace("\n", " ") for v in row]
+                    if any(vals):
+                        rows.append(vals)
+                    if len(rows) >= 2000:
+                        break
+                if rows:
+                    tables.append({"source": sheet_name, "rows": rows})
+                    cols = max(len(r) for r in rows)
+                    norm = [r + [""] * (cols - len(r)) for r in rows]
+                    parts.append("| " + " | ".join(norm[0]) + " |")
+                    parts.append("| " + " | ".join(["---"] * cols) + " |")
+                    for r in norm[1:]:
+                        parts.append("| " + " | ".join(r) + " |")
+            return {"markdown": "\n\n".join(parts).strip(), "tables": tables, "page_count": max(1, page_count)}
+        finally:
+            wb.close()
+
+    if ext == ".pptx":
+        from pptx import Presentation
+
+        prs = Presentation(io.BytesIO(raw_bytes))
+        parts = []
+        page_count = len(prs.slides)
+        for idx, slide in enumerate(prs.slides, start=1):
+            s_lines = [f"## 第 {idx} 页幻灯片"]
+            for shape in slide.shapes:
+                if getattr(shape, "has_text_frame", False):
+                    txt = "\n".join(p.text.strip() for p in shape.text_frame.paragraphs if p.text.strip())
+                    if txt:
+                        s_lines.append(txt)
+                if getattr(shape, "has_table", False):
+                    rows = [[c.text.strip().replace("\n", " ") for c in r.cells] for r in shape.table.rows]
+                    if rows:
+                        tables.append({"source": f"slide_{idx}", "rows": rows})
+                        s_lines.append("| " + " | ".join(rows[0]) + " |")
+                        s_lines.append("| " + " | ".join(["---"] * len(rows[0])) + " |")
+                        for r in rows[1:]:
+                            s_lines.append("| " + " | ".join(r) + " |")
+            parts.append("\n".join(s_lines))
+        return {"markdown": "\n\n".join(parts).strip(), "tables": tables, "page_count": max(1, page_count)}
+
+    if ext == ".pdf":
+        import pdfplumber
+
+        parts = []
+        with pdfplumber.open(io.BytesIO(raw_bytes)) as pdf:
+            page_count = len(pdf.pages)
+            for idx, page in enumerate(pdf.pages[: max(1, max_pages)], start=1):
+                txt = (page.extract_text() or "").strip()
+                page_block = [f"## 第 {idx} 页"]
+                if txt:
+                    page_block.append(txt)
+                for raw_tbl in page.extract_tables() or []:
+                    cleaned_rows = [
+                        [("" if cell is None else str(cell).strip().replace("\n", " ")) for cell in row]
+                        for row in raw_tbl
+                        if row and any(cell is not None and str(cell).strip() for cell in row)
+                    ]
+                    if cleaned_rows:
+                        tables.append({"source": f"page_{idx}", "rows": cleaned_rows})
+                parts.append("\n\n".join(page_block))
+        return {"markdown": "\n\n".join(parts).strip(), "tables": tables, "page_count": max(1, page_count)}
+
+    if ext in {".csv", ".tsv"}:
+        delim = "\t" if ext == ".tsv" else ","
+        txt = raw_bytes.decode("utf-8-sig", errors="replace")
+        rows = [
+            [c.strip().replace("\n", " ") for c in r]
+            for r in csv.reader(io.StringIO(txt), delimiter=delim)
+            if any(c.strip() for c in r)
+        ][:2000]
+        if not rows:
+            return {"markdown": "", "tables": [], "page_count": 1}
+        tables.append({"source": "sheet_1", "rows": rows})
+        cols = max(len(r) for r in rows)
+        norm = [r + [""] * (cols - len(r)) for r in rows]
+        lines = [
+            "| " + " | ".join(norm[0]) + " |",
+            "| " + " | ".join(["---"] * cols) + " |",
+            *("| " + " | ".join(r) + " |" for r in norm[1:]),
+        ]
+        return {"markdown": "\n".join(lines), "tables": tables, "page_count": 1}
+
+    if ext in {".html", ".htm"}:
+        from bs4 import BeautifulSoup
+
+        soup = BeautifulSoup(raw_bytes.decode("utf-8", errors="replace"), "lxml")
+        for tag in soup(["script", "style"]):
+            tag.decompose()
+        for tidx, tbl in enumerate(soup.find_all("table"), start=1):
+            rows = [
+                [cell.get_text(" ", strip=True) for cell in tr.find_all(["th", "td"])]
+                for tr in tbl.find_all("tr")
+            ]
+            rows = [r for r in rows if any(r)]
+            if rows:
+                tables.append({"source": f"html_table_{tidx}", "rows": rows})
+        text_out = _html.unescape(soup.get_text("\n", strip=True))
+        return {"markdown": text_out, "tables": tables, "page_count": 1}
+
+    if ext in {".md", ".txt", ".json", ".yaml", ".yml", ".xml", ".log"}:
+        return {"markdown": raw_bytes.decode("utf-8", errors="replace").strip(), "tables": [], "page_count": 1}
+
+    raise ValueError(f"暂不支持直接提取该文件后缀：{ext or '(无后缀)'}")
+
+
+def _list_archive_members(archive_path: Path, work_dir: Path) -> list[dict]:
+    seven_zip = _resolve_bin("7zip/7z", ("7z", "7zz"))
+    if seven_zip:
+        out = _run_bounded_cmd(
+            [seven_zip, "l", "-slt", "-ba", "-sccUTF-8", str(archive_path)],
+            cwd=work_dir,
+            max_stdout_bytes=16 * 1024 * 1024,
+        ).decode("utf-8", errors="replace")
+        entries: list[dict] = []
+        cur: dict[str, str] = {}
+        for line in out.splitlines() + [""]:
+            if not line.strip():
+                if "Path" in cur:
+                    raw_p = cur["Path"].replace("\\", "/")
+                    is_dir = cur.get("Folder", "-") == "+" or cur.get("Attributes", "").startswith("D")
+                    if not is_dir:
+                        entries.append(
+                            {
+                                "path": raw_p,
+                                "size_bytes": int(cur.get("Size") or 0),
+                                "packed_bytes": int(cur.get("Packed Size") or 0),
+                                "encrypted": cur.get("Encrypted", "-") == "+",
+                            }
+                        )
+                cur = {}
+                continue
+            if " = " in line:
+                k, v = line.split(" = ", 1)
+                cur[k.strip()] = v.strip()
+        return entries
+
+    if archive_path.suffix.lower() == ".zip":
+        with zipfile.ZipFile(archive_path, "r") as zf:
+            return [
+                {
+                    "path": zi.filename,
+                    "size_bytes": zi.file_size,
+                    "packed_bytes": zi.compress_size,
+                    "encrypted": bool(zi.flag_bits & 0x1),
+                }
+                for zi in zf.infolist()
+                if not zi.is_dir()
+            ]
+    raise FileNotFoundError("当前环境缺少 7z 二进制，无法列出非 ZIP 归档包")
+
+
+def _extract_archive_member(archive_path: Path, member: str, work_dir: Path) -> bytes:
+    safe_member = _validate_archive_member(member)
+    seven_zip = _resolve_bin("7zip/7z", ("7z", "7zz"))
+    if seven_zip:
+        # 先确认成员真实存在，避免 7z 对不存在成员静默返回 0 字节
+        members = {m["path"] for m in _list_archive_members(archive_path, work_dir)}
+        if safe_member not in members:
+            raise KeyError(f"归档包内不存在成员：{safe_member}")
+        return _run_bounded_cmd(
+            [seven_zip, "x", "-so", "-spd", "-y", "--", str(archive_path), safe_member],
+            cwd=work_dir,
+            max_stdout_bytes=MAX_EXTRACT_BYTES,
+        )
+
+    if archive_path.suffix.lower() == ".zip":
+        with zipfile.ZipFile(archive_path, "r") as zf:
+            try:
+                info = zf.getinfo(safe_member)
+            except KeyError as exc:
+                raise KeyError(f"归档包内不存在成员：{safe_member}") from exc
+            if info.file_size > MAX_EXTRACT_BYTES:
+                raise OverflowError(f"归档成员实际大小超过安全上限（>{MAX_EXTRACT_BYTES} bytes）")
+            with zf.open(info, "r") as fp:
+                buf = bytearray()
+                while True:
+                    chunk = fp.read(65536)
+                    if not chunk:
+                        break
+                    buf.extend(chunk)
+                    if len(buf) > MAX_EXTRACT_BYTES:
+                        raise OverflowError(f"归档成员实际解压字节超过安全上限（>{MAX_EXTRACT_BYTES} bytes）")
+                return bytes(buf)
+    raise FileNotFoundError("当前环境缺少 7z 二进制，无法解压非 ZIP 归档包")
+
+
+async def _read_input_payload(
+    request: Request,
+    file: UploadFile | None,
+) -> tuple[str, bytes, dict]:
+    ctype = (request.headers.get("content-type") or "").lower()
+    if "application/json" in ctype:
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise ValueError("JSON 请求体必须为对象")
+        fname = _safe_filename(body.get("filename") or "document.bin")
+        b64 = str(body.get("content_base64") or "").strip()
+        if not b64:
+            raise ValueError("缺少必填字段 content_base64")
+        raw = base64.b64decode(b64, validate=False)
+        if len(raw) > MAX_FILE_BYTES:
+            raise OverflowError(f"文件体积超过单次处理上限（{MAX_FILE_MB} MB）")
+        return fname, raw, body
+
+    if file is None:
+        raise ValueError("缺少上传文件字段 file")
+    fname = _safe_filename(file.filename or "document.bin")
+    buf = bytearray()
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        buf.extend(chunk)
+        if len(buf) > MAX_FILE_BYTES:
+            raise OverflowError(f"文件体积超过单次处理上限（{MAX_FILE_MB} MB）")
+    return fname, bytes(buf), {}
+
+
+@app.get("/healthz")
+async def healthz():
+    return {
+        "ok": True,
+        "service": "doc-service",
+        "inflight": _INFLIGHT,
+        "max_concurrency": MAX_CONCURRENCY,
+        "max_file_mb": MAX_FILE_MB,
+        "capabilities": ["convert", "extract", "archive_list", "archive_extract"],
+        "runtimes": {
+            "soffice": bool(_resolve_bin("office/program/soffice", ("soffice", "libreoffice"))),
+            "7z": bool(_resolve_bin("7zip/7z", ("7z", "7zz"))),
+            "java": bool(_resolve_bin("java/bin/java", ("java",))),
+        },
+    }
+
+
+@app.post("/v1/convert")
+async def v1_convert(
+    request: Request,
+    file: UploadFile | None = File(default=None),
+    target_format: str = Form(default="pdf"),
+    dpi: int = Form(default=150),
+    pages: str = Form(default=""),
+    response_mode: str = Form(default=""),
+):
+    global _INFLIGHT
+    auth_err = _check_internal_token(request)
+    if auth_err is not None:
+        return auth_err
+    try:
+        fname, raw_bytes, jbody = await _read_input_payload(request, file)
+    except OverflowError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=413)
+    except Exception as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+
+    fmt = str(jbody.get("target_format") or target_format or "pdf").strip().lower().lstrip(".")
+    dpi_val = int(jbody.get("dpi") or dpi or 150)
+    pages_val = str(jbody.get("pages") if "pages" in jbody else pages or "").strip()
+    mode = str(jbody.get("response_mode") or response_mode or ("json" if jbody else "binary")).strip().lower()
+    if fmt not in CONVERT_TARGETS:
+        return JSONResponse(
+            {"error": f"不支持的目标转换格式 '{fmt}'，支持：{sorted(CONVERT_TARGETS)}"},
+            status_code=400,
+        )
+    if not raw_bytes:
+        return JSONResponse({"error": "上传文件内容为空"}, status_code=400)
+
+    async with _SEMAPHORE:
+        _INFLIGHT += 1
+        tmp_dir = Path(tempfile.mkdtemp(prefix="dsh-docsvc-conv-"))
+        try:
+            src_ext = Path(fname).suffix.lower()
+            if fmt == "png_pages":
+                if src_ext == ".pdf":
+                    pdf_bytes = raw_bytes
+                elif src_ext in DIRECT_SOFFICE_EXTS:
+                    src_file = tmp_dir / fname
+                    src_file.write_bytes(raw_bytes)
+                    pdf_path = await asyncio.to_thread(_soffice_convert, src_file, "pdf", tmp_dir)
+                    pdf_bytes = pdf_path.read_bytes()
+                else:
+                    return JSONResponse({"error": f"不支持将该后缀渲染为页面图像：{src_ext or '(无后缀)'}"}, status_code=400)
+                total_pages, page_items = await asyncio.to_thread(
+                    _render_pdf_pages_png, pdf_bytes, dpi_val, pages_val, tmp_dir
+                )
+                if mode == "binary":
+                    zbuf = io.BytesIO()
+                    with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                        for item in page_items:
+                            zf.writestr(f"page-{item['page']:04d}.png", base64.b64decode(item["content_base64"]))
+                    out_zip = zbuf.getvalue()
+                    stem = Path(fname).stem or "pages"
+                    quoted = urllib.parse.quote(f"{stem}-pages.zip")
+                    return Response(
+                        content=out_zip,
+                        media_type="application/zip",
+                        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quoted}"},
+                    )
+                return {
+                    "ok": True,
+                    "source_filename": fname,
+                    "target_format": "png_pages",
+                    "page_count": total_pages,
+                    "pages": page_items,
+                }
+
+            if src_ext == f".{fmt}":
+                out_bytes = raw_bytes
+            else:
+                src_file = tmp_dir / fname
+                src_file.write_bytes(raw_bytes)
+                out_path = await asyncio.to_thread(_soffice_convert, src_file, fmt, tmp_dir)
+                out_bytes = out_path.read_bytes()
+
+            out_name = f"{Path(fname).stem or 'converted'}.{fmt}"
+            mime = MIME_MAP.get(fmt, "application/octet-stream")
+            if mode == "json":
+                return {
+                    "ok": True,
+                    "filename": out_name,
+                    "mime": mime,
+                    "size_bytes": len(out_bytes),
+                    "content_base64": base64.b64encode(out_bytes).decode("ascii"),
+                }
+            quoted = urllib.parse.quote(out_name)
+            return Response(
+                content=out_bytes,
+                media_type=mime,
+                headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quoted}"},
+            )
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=422)
+        except TimeoutError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=504)
+        except OverflowError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=413)
+        except FileNotFoundError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=503)
+        except Exception as exc:
+            return JSONResponse({"error": f"文档转换失败：{exc}"}, status_code=422)
+        finally:
+            _INFLIGHT -= 1
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+@app.post("/v1/extract")
+async def v1_extract(
+    request: Request,
+    file: UploadFile | None = File(default=None),
+    include_chunks: bool = Form(default=True),
+    max_pages: int = Form(default=500),
+):
+    global _INFLIGHT
+    auth_err = _check_internal_token(request)
+    if auth_err is not None:
+        return auth_err
+    try:
+        fname, raw_bytes, jbody = await _read_input_payload(request, file)
+    except OverflowError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=413)
+    except Exception as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+
+    inc_chunks = bool(jbody.get("include_chunks", include_chunks))
+    max_pg = max(1, min(2000, int(jbody.get("max_pages") or max_pages or 500)))
+
+    async with _SEMAPHORE:
+        _INFLIGHT += 1
+        tmp_dir = Path(tempfile.mkdtemp(prefix="dsh-docsvc-ext-"))
+        try:
+            res = await asyncio.to_thread(_extract_structured, fname, raw_bytes, tmp_dir, max_pg)
+            out = {
+                "ok": True,
+                "filename": fname,
+                "page_count": res["page_count"],
+                "markdown": res["markdown"],
+                "tables": res["tables"],
+            }
+            if inc_chunks:
+                out["chunks"] = _split_chunks(res["markdown"])
+            return out
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=422)
+        except TimeoutError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=504)
+        except FileNotFoundError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=503)
+        except Exception as exc:
+            return JSONResponse({"error": f"文档结构化提取失败：{exc}"}, status_code=422)
+        finally:
+            _INFLIGHT -= 1
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+@app.post("/v1/archive/list")
+async def v1_archive_list(
+    request: Request,
+    file: UploadFile | None = File(default=None),
+):
+    global _INFLIGHT
+    auth_err = _check_internal_token(request)
+    if auth_err is not None:
+        return auth_err
+    try:
+        fname, raw_bytes, _ = await _read_input_payload(request, file)
+    except OverflowError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=413)
+    except Exception as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+
+    async with _SEMAPHORE:
+        _INFLIGHT += 1
+        tmp_dir = Path(tempfile.mkdtemp(prefix="dsh-docsvc-arclist-"))
+        try:
+            arc_file = tmp_dir / fname
+            arc_file.write_bytes(raw_bytes)
+            members = await asyncio.to_thread(_list_archive_members, arc_file, tmp_dir)
+            return {
+                "ok": True,
+                "filename": fname,
+                "member_count": len(members),
+                "members": members,
+            }
+        except TimeoutError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=504)
+        except FileNotFoundError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=503)
+        except Exception as exc:
+            return JSONResponse({"error": f"归档列表读取失败：{exc}"}, status_code=422)
+        finally:
+            _INFLIGHT -= 1
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+@app.post("/v1/archive/extract")
+async def v1_archive_extract(
+    request: Request,
+    file: UploadFile | None = File(default=None),
+    member: str = Form(default=""),
+    response_mode: str = Form(default=""),
+):
+    global _INFLIGHT
+    auth_err = _check_internal_token(request)
+    if auth_err is not None:
+        return auth_err
+    try:
+        fname, raw_bytes, jbody = await _read_input_payload(request, file)
+    except OverflowError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=413)
+    except Exception as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+
+    target_member = str(jbody.get("member") or member or "").strip()
+    mode = str(jbody.get("response_mode") or response_mode or ("json" if jbody else "binary")).strip().lower()
+    try:
+        safe_member = _validate_archive_member(target_member)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+
+    async with _SEMAPHORE:
+        _INFLIGHT += 1
+        tmp_dir = Path(tempfile.mkdtemp(prefix="dsh-docsvc-arcext-"))
+        try:
+            arc_file = tmp_dir / fname
+            arc_file.write_bytes(raw_bytes)
+            extracted = await asyncio.to_thread(_extract_archive_member, arc_file, safe_member, tmp_dir)
+            base_name = os.path.basename(safe_member)
+            if mode == "json":
+                return {
+                    "ok": True,
+                    "archive": fname,
+                    "member": safe_member,
+                    "size_bytes": len(extracted),
+                    "content_base64": base64.b64encode(extracted).decode("ascii"),
+                }
+            quoted = urllib.parse.quote(base_name)
+            return Response(
+                content=extracted,
+                media_type="application/octet-stream",
+                headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quoted}"},
+            )
+        except KeyError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=404)
+        except OverflowError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=413)
+        except TimeoutError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=504)
+        except FileNotFoundError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=503)
+        except Exception as exc:
+            return JSONResponse({"error": f"归档成员提取失败：{exc}"}, status_code=422)
+        finally:
+            _INFLIGHT -= 1
+            shutil.rmtree(tmp_dir, ignore_errors=True)

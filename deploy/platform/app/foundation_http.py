@@ -72,13 +72,7 @@ def register_foundation(
         if not auth.lower().startswith("token "):
             return False
         token = auth.split(None, 1)[1].strip()
-        if not token:
-            return False
-        for svc in services.list(with_token=True):
-            st = svc.get("token") or ""
-            if st and secrets.compare_digest(token, st):
-                return True
-        return False
+        return bool(services.verify_token(token))
 
     def foundation_me(request: Request):
         name, source = identify(request)

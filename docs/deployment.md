@@ -11,8 +11,8 @@
 | **`01-data`** | `deploy/stacks/01-data/` | `platform-db`（PostgreSQL 16 + `platform-db-data` 持久卷） | 数据库节点（或直接对接内网高可用瀚高/金仓/PG 集群） |
 | **`02-mirrors`** | `deploy/stacks/02-mirrors/` | `pypi`（`:8080` 只读门面 / `:8081` 受控写）+ `verdaccio`（`:4873`） | 离线软件与插件源节点（挂载 `pypi-data` 与 `verdaccio-data`） |
 | **`03-llm-gateway`** | `deploy/stacks/03-llm-gateway/` | `model-gateway`（LiteLLM `:4000`）+ `litellm-db` | 模型路由网关节点（唯一持有上游模型密钥） |
-| **`04-core`** | `deploy/stacks/04-core/` | `hub`（对外唯一 `:8000` 入口）+ `platform` + `egress-proxy`（`+ mock-isc` 联调） | 核心门户与控制面节点（可通过 `DSH_DOCKER_HOST` 调度远程 Worker 实例池） |
-| **`05-worker`** | `deploy/stacks/05-worker/` | `instance-image`（用户实例镜像构建）+ `market-sync`（离线包发布） | 用户容器计算节点池（承载每用户 `dsh-web-<用户名>` 隔离容器与数据卷） |
+| **`04-core`** | `deploy/stacks/04-core/` | `hub`（对外唯一 `:8000` 入口）+ `platform`（含 `/api/open/v1/*` 统一开放公共能力网关）+ `doc-service`（`:8090` 无状态公共文档服务）+ `egress-proxy`（`+ mock-isc` 联调） | 核心门户、开放网关与控制面节点（可通过 `DSH_DOCKER_HOSTS` 自动负载均衡调度多台远程 Worker 实例池） |
+| **`05-worker`** | `deploy/stacks/05-worker/` | `instance-image`（`3g` 轻量化用户实例镜像构建）+ `market-sync`（离线包发布） | 用户容器弹性计算节点池（承载每用户 `dsh-web-<用户名>` 隔离容器与数据卷，支持多机横向扩容） |
 
 ### 常用运维命令（`dshctl.sh`）
 
@@ -62,23 +62,38 @@ cp .env.example .env
 | `DSH_PUBLIC_PORT` | 对外发布的门户端口（默认 `8000`） |
 | `DSH_MIRROR_PUBLIC_ORIGIN` | 可选：内网软件源对外固定 `http(s)://IP:Port` 地址（留空默认自动跟随浏览器当前访问地址，`http://` 自动附带 `--trusted-host`） |
 | `DSH_IDLE_TIMEOUT` | 实例默认空闲自动回收秒数（默认 `28800` 即 **8 小时**，最低保护 `≥ 60`；开启「常驻保活」的用户免除回收） |
-| `DSH_DOCKER_HOST` | 可选：`04-core` 连接远程 `05-worker` 实例宿主机的 Docker API 地址（留空默认挂载本机 `/var/run/docker.sock`） |
-| `DSH_INSTANCE_IMAGE` | 用户实例镜像名（由 `05-worker` 构建） |
-| `DSH_INSTANCE_CPU_LIMIT` / `DSH_INSTANCE_MEM_LIMIT` | 每实例 CPU 核数上限与内存上限 |
+| `DSH_DOCKER_HOST` / `DSH_DOCKER_HOSTS` | 可选：`04-core` 连接单台或多台远程 `05-worker` 实例宿主机的 Docker API 地址池（逗号分隔，支持既有容器亲和续连与最少在线实例自动择优分配；留空默认挂载本机 `/var/run/docker.sock`） |
+| `DSH_INSTANCE_IMAGE` | 用户实例镜像名（由 `05-worker` 构建，默认 `3g` 轻量化基线） |
+| `DSH_INSTANCE_CPU_LIMIT` / `DSH_INSTANCE_MEM_LIMIT` | 每实例 CPU 核数上限（默认 `2`）与内存上限（默认 `3g`） |
+| `DSH_DOC_SERVICE_URLS` | 公共文档处理服务池后端地址（逗号分隔，默认 `http://doc-service:8090`，网关支持 `least-inflight` 多副本负载均衡） |
+| `DSH_VISION_SERVICE_URLS` / `DSH_SPEECH_SERVICE_URLS` | 可选：插拔式视觉（OCR，兼容 PaddleOCR/RapidOCR）与语音（ASR/TTS，兼容 Faster-Whisper/OpenedAI-Speech）公共服务后端地址池 |
 | `DSH_LLM_GATEWAY_URL` / `LITELLM_MASTER_KEY` | 模型网关内网地址与签发虚拟密钥的主密钥 |
 | `LLM_UPSTREAM_BASE_URL` / `LLM_UPSTREAM_API_KEY` / `LLM_MODELS` | 真实上游模型地址、密钥与候选模型池定义（仅注入 `03-llm-gateway`） |
 | `DSH_PLATFORM_API_TOKEN` | 平台内部服务间共享令牌（用于 ISC 同步、`pypi:8081` 受控管理口及 **`POST /api/automation/trigger` 外部自动化唤醒接口**鉴权） |
 | `MARKET_BOT_PASSWORD` | 内网 `verdaccio` 受控发包/删包账号 `market-bot` 口令 |
 | `DSH_SEED_SERVICES` | 独立部署业务场景服务注册表（JSON：name/url/token） |
 
-## 四、实例稳定性、常驻保活与外部自动化唤醒机制
+## 四、实例稳定性、常驻保活、统一开放公共能力网关与外部自动化唤醒机制
 
 1. **防抖无感看门狗（`dsh-web-recover.mjs`）**：实例页面每 `15s` 以 `redirect: 'follow'` 静默探测同源 `/user/<name>/api/dsh-web-recover/ping` JSON 心跳（顺带无感续期 standaloneproxy OAuth 会话并自动清理地址栏 `?redirects=1`），网络瞬断须连续 `≥ 3` 次失败才显示顶部非阻塞弱提示条（恢复自动消失、绝不整页强刷），仅当连续 2 次（`2s` 快速二次确认）确认回落至 `/hub/user/`、`/hub/spawn`、HTTP `424`（实例已停止）或 `/hub/login`、`/isc_sso/`、`401/403`（会话失效/撤权）时才触发自动重拉跳转。
 2. **8 小时空闲回收与跨服务续期**：默认空闲超时 `28800s`（`8h`）；对话执行期由 `dsh-web-activity.mjs` 每 `30s` 续期，员工操作平台与同源业务应用时亦自动节流刷新活跃时间戳。
 3. **单用户「常驻保活」（`keep_alive`）**：在 `/ops → 组织与成员 → 成员与实例` 开启后，平台保活守护自动续期并在容器未运行时拉起实例，确保承担定时巡检或常驻任务的实例永不被 `idle-culler` 回收。
-4. **外部自动化自动拉起接口（`POST /services/platform/api/automation/trigger`）与 `/ops` 一键逻辑备份**：管理员可在 `/ops → 模型、联网与审计 → 外部服务与数据迁移` 签发/吊销独立外部自动化调用密钥（`ak-...` 单向哈希存储，亦兼容内部 `Bearer ${DSH_PLATFORM_API_TOKEN}`）；外部调度器持该 `Bearer` 令牌传入 `{"username": "<账号>", "prompt": "<任务指令>", "session_id": "<可选已有会话ID>"}`，若目标实例已停止则自动调用 Hub Spawner 唤醒容器、等待就绪后新建任务或按 `session_id` 恢复续跑既有自动化会话并写入审计日志；同页另提供 **`GET /api/admin/backup/export`** 一键下载逻辑数据备份包（`.tar.gz`）。
+4. **统一开放公共能力网关（`/services/platform/api/open/v1/*`）与分权 `ak-...` 密钥**：
+   - 在 `/ops → 模型、联网与审计 → 公共服务与外部接入` 提供可视化**公共服务目录墙**（展示 `idp` 组织名录、`llm` 模型网关、`automation` 自动唤醒、`doc` 公共文档处理、`vision` 视觉 OCR、`speech` 语音 ASR/TTS 及动态注册服务在线探针、并发负载、一键复制 REST 与按域独立 Streamable-HTTP MCP 地址 `/api/open/v1/<service>/mcp`）；
+   - Web 实例内内置内存隔离令牌回环代理（`127.0.0.1:18935`）与 `dsh-open` CLI 免密钥直连；外部业务后端、手动脚本及本地 PC 智能体持带 `scopes` 最小权限范围的 `Authorization: Bearer ak-...` 即可跨端调用，越权服务一律返回 `403` 并写入 `open_api_call` 审计流水；
+   - 同页完整保留 **`POST /services/platform/api/automation/trigger`**（支持冷态唤醒容器新建任务或传 `session_id` 恢复续跑会话）及 **`GET /api/admin/backup/export`** 一键逻辑备份包导出。
 
-## 五、三合一「内网软件与依赖源中心」与版本平滑迁移
+## 五、多节点云容器服务器（如 `5 × 16C32G`）生产集群推荐拓扑
+
+针对政企专有云提供多台规格一致的 Linux 虚拟机（例如 5 台 `16 vCPU / 32 GB RAM` 节点 + 云负载均衡 ELB + 大容量云硬盘 EVS）场景，无需改动任何业务代码，直接按五子栈角色拆分并开启 `DSH_DOCKER_HOSTS` 多节点池即可获得高并发弹性容量：
+
+| 节点角色 | 推荐承载子栈与组件 | 资源余量与并发承载说明 |
+|---|---|---|
+| **节点 1（控制门户与公共文档主节点）** | `01-data`（或对接云数据库）+ `02-mirrors` + `03-llm-gateway` + `04-core`（`hub` + `platform` + `doc-service` 副本 1 + `egress-proxy`） | 核心控制面常驻内存仅约 `2 GB`，剩余约 `26 GB` 算力专供 `doc-service` 高并发 LibreOffice/PDF 转换与挂载业务场景微后端 |
+| **节点 2（公共能力弹性扩容 + Worker 池 1）** | `doc-service` 副本 2（+ 后续按需挂载的开源 OCR / ASR / TTS 容器）+ `05-worker` 用户实例池 | 经 `DSH_DOC_SERVICE_URLS=http://<节点1内网IP>:8090,http://<节点2内网IP>:8090` 自动 `least-inflight` 分流；同时可承载 `10 ~ 15` 个在线员工实例 |
+| **节点 3 ~ 节点 5（纯 Worker 实例计算池）** | `05-worker` 用户实例镜像与隔离容器池（挂载大容量数据盘 `/var/lib/docker`） | 员工轻实例剥离重型套件后空闲实测约 `0.85 GB`、峰值上限 `3 GB`；3 台纯 Worker 节点即可稳态支撑 **`50 ~ 75` 人同时在线**、覆盖 **`300 ~ 500` 人规模组织**日常轮换使用 |
+
+## 六、三合一「内网软件与依赖源中心」与版本平滑迁移
 
 - **同源免密只读消费**：
   - Python 源：`pip install <包名> -i https://<平台域名>/pypi/simple/`（实例沙箱与 `guardian` 构建已预配直连 `http://pypi:8080/simple/`）；

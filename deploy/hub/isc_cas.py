@@ -375,7 +375,7 @@ def validate_cas_ticket_sync(
 ) -> tuple[str, dict[str, Any]]:
     """同步执行 CAS 3.0 `p3/serviceValidate` 验票并脱敏（供路线 B 与 CLI 探针调用）。"""
     val_url = build_cas_validate_url(isc_base, ticket, service_url)
-    opener = urllib.request.build_opener(_NoRedirectHandler())
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirectHandler())
     status, _hdrs, body = _http_call(
         opener,
         val_url,
@@ -423,6 +423,7 @@ def authenticate_cas_direct(
 
     jar = http.cookiejar.CookieJar()
     opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
         urllib.request.HTTPCookieProcessor(jar),
         _NoRedirectHandler(),
     )

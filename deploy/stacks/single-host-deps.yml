@@ -6,6 +6,8 @@ services:
     depends_on:
       platform-db:
         condition: service_healthy
+      doc-service:
+        condition: service_healthy
   hub:
     depends_on:
       model-gateway:

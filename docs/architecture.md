@@ -22,7 +22,7 @@ flowchart LR
         O1["1. 运营概览<br/>核心指标 / 活跃排行 / 顶栏常驻健康胶囊"]
         O2["2. 组织与成员<br/>ISC 四级组织树 / 平台准入范围(scoped·all)<br/>单用户常驻保活(keep_alive) / 实例配额"]
         O3["3. 应用与能力中心（5类用途×2种装载形式）<br/>业务应用·数字员工·技能·连接器·工作台插件<br/>在线配置(+新建/编辑/MCP测通) + 唯一导入标准包(.tgz)<br/>内网软件源(pip·npm·驱动) / 审核巡检"]
-        O4["4. 模型、联网与审计<br/>主备模型热切 / 双模出站代理与拨测加白<br/>外部服务密钥与备份导出 / 静态图文审计回放"]
+        O4["4. 模型、联网与审计<br/>主备模型热切 / 双模出站代理与拨测加白<br/>公共服务目录墙·分权ak密钥与备份导出 / 静态图文审计回放"]
     end
     subgraph USER["员工面 —— 个人 DSH 工作台 /user/&lt;账号&gt;/（四大一级导航）"]
         W1["1. 对话（数字员工 + 通用技能与MCP默认开启 + dsh-md-plus/dsh-genui可视化 + 删除会话）<br/>3x3 席位与引导词 → dsh-turn-speaker 专员抬头<br/>上方显著范围/引用条带 · 底栏 上传文件/资料库(全库·目录·文件)/网页操作/技能与工具"]
@@ -56,9 +56,10 @@ flowchart LR
 flowchart LR
     Browser["员工浏览器 / 研发本机终端 / 外部定时调度器"]
 
-    subgraph S04["04-core 核心控制与门户栈"]
-        CHP["hub :8000（统一入口 · OAuth 准入拦截 · 常驻保活守护 · extra_routes 同源软件源）"]
-        PLAT["platform :8000（四大模块 /ops · 能力目录 · 个人资料库索引 · /api/automation/trigger · 静态审计）"]
+    subgraph S04["04-core 核心控制与公共服务栈"]
+        CHP["hub :8000（统一入口 · OAuth 准入拦截 · 常驻保活守护 · DSH_DOCKER_HOSTS 多节点调度）"]
+        PLAT["platform :8000（四大模块 /ops · 能力目录 · /api/open/v1/* 统一开放公共能力网关 · 静态审计）"]
+        DOCS["doc-service :8090（无状态公共文档转换·PNG光栅化·结构化提取·RAR/7z/ZIP 解压）"]
         EGP["egress-proxy :3128（默认放行 / 严格白名单 0 秒热切）"]
     end
 
@@ -68,7 +69,7 @@ flowchart LR
 
     subgraph S02["02-mirrors 离线软件源栈"]
         PYPI["pypi :8080 只读门面 / :8081 内网受控管理口<br/>（/pypi/simple · /artifacts · /npm 只读反代）"]
-        VER["verdaccio :4873（内网 npm 与 10 款纯离线 DSH 插件源）"]
+        VER["verdaccio :4873（内网 npm · 11 款纯离线插件 · 16 款黄金依赖包）"]
     end
 
     subgraph S03["03-llm-gateway 模型路由栈"]
@@ -76,14 +77,14 @@ flowchart LR
         LDB[("litellm-db :5432")]
     end
 
-    subgraph S05["05-worker 用户实例计算节点池（本机或远程 DSH_DOCKER_HOST）"]
-        INST["每用户隔离容器 dsh-web-&lt;user&gt;<br/>dsh web + 个人多级资料库 + 去水印同源 Univer 0.6.2 在线编辑<br/>+ 持久会话 Chromium（登录页暂停 CDP 实时交互手登）"]
+    subgraph S05["05-worker 用户实例弹性节点池（本机或 DSH_DOCKER_HOSTS 多台 Worker 节点）"]
+        INST["每用户轻量隔离容器 dsh-web-&lt;user&gt;（默认 3g 上限）<br/>dsh web + 个人多级资料库 + Univer 0.6.2 在线办公画布<br/>+ 持久会话 Chromium（手登）+ 127.0.0.1:18935 公共服务回环代理 &amp; dsh-open CLI"]
         SCN["已挂载业务应用容器（如 dsh-supervision / dsh-app-*）"]
     end
 
     Browser --> CHP
     CHP --> PLAT & INST & SCN & PYPI
-    PLAT --> PDB & PYPI & VER & GW
+    PLAT --> PDB & PYPI & VER & GW & DOCS
     GW --> LDB
     INST --> GW & PLAT & EGP & PYPI & VER & SCN
 ```

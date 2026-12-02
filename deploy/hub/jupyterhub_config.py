@@ -279,7 +279,24 @@ c.JupyterHub.oauth_token_expires_in = max(IDLE_TIMEOUT * 2, 57600)
 # 页面遇到回收/容器消失不用手动刷新即可回到 DSH
 c.JupyterHub.implicit_spawn_seconds = 4
 
+def parse_worker_docker_hosts(raw_hosts: str = "", single_host: str = "") -> list[str]:
+    """解析单节点 DSH_DOCKER_HOST 或多节点池 DSH_DOCKER_HOSTS（逗号分隔，去重保序）。"""
+    merged: list[str] = []
+    for chunk in (raw_hosts or "").split(","):
+        val = chunk.strip()
+        if val and val not in merged:
+            merged.append(val)
+    single = (single_host or "").strip()
+    if single and single not in merged:
+        merged.append(single)
+    return merged
+
+
 DOCKER_HOST_URL = os.environ.get("DSH_DOCKER_HOST", "").strip()
+WORKER_DOCKER_HOSTS = parse_worker_docker_hosts(
+    os.environ.get("DSH_DOCKER_HOSTS", ""),
+    DOCKER_HOST_URL,
+)
 _cull_every = max(10, min(60, IDLE_TIMEOUT // 4))
 c.JupyterHub.services = [
     {
@@ -299,11 +316,12 @@ c.JupyterHub.services = [
         "name": "dsh-guardian",
         "command": [sys.executable, "/etc/dsh-web/guardian.py"],
         # JupyterHub 给 service 子进程的 env 只含 JUPYTERHUB_*，
-        # 平台令牌与可选远程 Docker 计算节点地址需显式传入
+        # 平台令牌与可选远程 Docker 计算节点池地址需显式传入
         "environment": {
             "DSH_PLATFORM_API_TOKEN": PLATFORM_API_TOKEN,
             "DSH_INTERNAL_NETWORK": INTERNAL_NETWORK,
             "DSH_DOCKER_HOST": DOCKER_HOST_URL,
+            "DSH_DOCKER_HOSTS": ",".join(WORKER_DOCKER_HOSTS),
             "DSH_EGRESS_PROXY_URL": os.environ.get("DSH_EGRESS_PROXY_URL", "http://egress-proxy:3128"),
         },
     },
@@ -351,14 +369,128 @@ c.JupyterHub.redirect_to_server = True
 c.Spawner.default_url = "/"
 
 # ---- 实例：DockerSpawner ----
+import urllib.parse
+import docker as _docker_sdk
 import docker.errors as docker_errors
 from dockerspawner import DockerSpawner
 
 
+def select_worker_node_for_user(
+    username: str,
+    worker_hosts: list[str],
+    *,
+    api_client_factory=None,
+) -> str:
+    """在多台 Worker 节点池中按「既有容器亲和 -> 既有数据卷亲和 -> 最少运行实例」选择目标节点。"""
+    if not worker_hosts:
+        return ""
+    if len(worker_hosts) == 1:
+        return worker_hosts[0]
+
+    cname = f"dsh-web-{username}"
+    factory = api_client_factory or (lambda url: _docker_sdk.APIClient(base_url=url, timeout=4))
+    volume_match = ""
+    candidates: list[tuple[int, int, str]] = []
+
+    for idx, host_url in enumerate(worker_hosts):
+        cli = None
+        try:
+            cli = factory(host_url)
+            all_ctrs = cli.containers(all=True)
+            running_users = 0
+            for item in all_ctrs:
+                names = [(n or "").lstrip("/") for n in (item.get("Names") or [])]
+                if cname in names:
+                    return host_url
+                labels = item.get("Labels") or {}
+                if (
+                    item.get("State") == "running"
+                    and any(n.startswith("dsh-web-") for n in names)
+                    and not labels.get("com.docker.compose.container-number")
+                ):
+                    running_users += 1
+            if not volume_match:
+                vols = (cli.volumes(filters={"name": cname}) or {}).get("Volumes") or []
+                if any(v.get("Name") == cname for v in vols):
+                    volume_match = host_url
+            candidates.append((running_users, idx, host_url))
+        except Exception:
+            continue
+        finally:
+            if cli is not None and hasattr(cli, "close"):
+                try:
+                    cli.close()
+                except Exception:
+                    pass
+
+    if volume_match:
+        return volume_match
+    if candidates:
+        candidates.sort(key=lambda t: (t[0], t[1]))
+        return candidates[0][2]
+    return worker_hosts[0]
+
+
 class IntranetSpawner(DockerSpawner):
-    """实例先挂 internal。启动前再接 egress，给出站路由（egress 全放开）。"""
+    """实例先挂 internal。启动前再接 egress，支持单机 docker.sock 与多节点 DSH_DOCKER_HOSTS 自动调度。"""
+
+    _selected_worker_url: str = ""
+
+    def _bind_worker_url(self, worker_url: str) -> None:
+        self._selected_worker_url = (worker_url or "").strip()
+        if not self._selected_worker_url:
+            return
+        self.client_kwargs = {"base_url": self._selected_worker_url}
+        explicit_connect_ip = os.environ.get("DSH_WORKER_CONNECT_IP", "").strip()
+        overlay_mode = os.environ.get("DSH_WORKER_OVERLAY", "").strip() == "1"
+        parsed = urllib.parse.urlparse(self._selected_worker_url)
+        if explicit_connect_ip:
+            self.host_ip = explicit_connect_ip
+        elif len(WORKER_DOCKER_HOSTS) > 1 and parsed.scheme in ("tcp", "http", "https") and parsed.hostname and not overlay_mode:
+            # 多台独立虚拟机无 Overlay 网络时，自动通过宿主动态映射端口回连对应 Worker 节点内网 IP
+            self.use_internal_ip = False
+            self.host_ip = "0.0.0.0"
+
+    def get_state(self):
+        state = super().get_state()
+        if self._selected_worker_url:
+            state["worker_docker_host"] = self._selected_worker_url
+        return state
+
+    def load_state(self, state):
+        super().load_state(state)
+        saved_host = str((state or {}).get("worker_docker_host") or "").strip()
+        if saved_host and (not WORKER_DOCKER_HOSTS or saved_host in WORKER_DOCKER_HOSTS):
+            self._bind_worker_url(saved_host)
+
+    async def get_ip_and_port(self):
+        ip, port = await super().get_ip_and_port()
+        if not self.use_internal_ip and ip in ("0.0.0.0", "127.0.0.1", "") and self._selected_worker_url:
+            explicit_ip = os.environ.get("DSH_WORKER_CONNECT_IP", "").strip()
+            parsed_host = urllib.parse.urlparse(self._selected_worker_url).hostname or ""
+            target_ip = explicit_ip or parsed_host
+            if target_ip:
+                return target_ip, port
+        return ip, port
+
+    async def get_object(self):
+        if WORKER_DOCKER_HOSTS and not self._selected_worker_url:
+            chosen = await asyncio.to_thread(
+                select_worker_node_for_user,
+                self.user.name,
+                WORKER_DOCKER_HOSTS,
+            )
+            self._bind_worker_url(chosen)
+        return await super().get_object()
 
     async def create_object(self):
+        if WORKER_DOCKER_HOSTS:
+            chosen = await asyncio.to_thread(
+                select_worker_node_for_user,
+                self.user.name,
+                WORKER_DOCKER_HOSTS,
+            )
+            self._bind_worker_url(chosen)
         # 回收（stop+remove）还没走完名字仍占用时撞上重建：等尸体被清
         # 或自己强删（同名只会是本实例的旧容器），不能让页面吃 500。
         for attempt in range(15):
@@ -393,8 +525,8 @@ class IntranetSpawner(DockerSpawner):
 
 
 c.JupyterHub.spawner_class = IntranetSpawner
-if DOCKER_HOST_URL:
-    c.DockerSpawner.client_kwargs = {"base_url": DOCKER_HOST_URL}
+if len(WORKER_DOCKER_HOSTS) == 1:
+    c.DockerSpawner.client_kwargs = {"base_url": WORKER_DOCKER_HOSTS[0]}
     _worker_connect_ip = os.environ.get("DSH_WORKER_CONNECT_IP", "").strip()
     if _worker_connect_ip:
         c.DockerSpawner.host_ip = _worker_connect_ip
@@ -674,6 +806,29 @@ def _fetch_runtime_quotas() -> dict:
 
 
 def _running_instance_count(spawner) -> int:
+    if len(WORKER_DOCKER_HOSTS) > 1:
+        total = 0
+        for host_url in WORKER_DOCKER_HOSTS:
+            cli = None
+            try:
+                cli = _docker_sdk.APIClient(base_url=host_url, timeout=4)
+                items = cli.containers(filters={"ancestor": INSTANCE_IMAGE})
+                total += sum(
+                    1 for item in items
+                    if not any(
+                        (n or "").lstrip("/") == spawner.container_name
+                        for n in (item.get("Names") or [])
+                    )
+                )
+            except Exception:
+                continue
+            finally:
+                if cli is not None:
+                    try:
+                        cli.close()
+                    except Exception:
+                        pass
+        return total
     try:
         items = spawner.client.containers(filters={"ancestor": INSTANCE_IMAGE})
         return sum(
@@ -734,9 +889,9 @@ async def _audit_post_stop(spawner):
 c.Spawner.pre_spawn_hook = _llm_pre_spawn_hook
 c.Spawner.post_stop_hook = _audit_post_stop
 
-# 实例资源上限（DockerSpawner 原生支持 cpu_limit/mem_limit；默认保底内存 4g 支撑 Chromium/Univer 与短时文档转换并发）
+# 实例资源上限（DockerSpawner 原生支持 cpu_limit/mem_limit；已剥离重型转换套件至公共 doc-service，默认单实例内存上限收敛为 3g）
 _cpu = os.environ.get("DSH_INSTANCE_CPU_LIMIT")
-_mem = (os.environ.get("DSH_INSTANCE_MEM_LIMIT") or "4g").strip()
+_mem = (os.environ.get("DSH_INSTANCE_MEM_LIMIT") or "3g").strip()
 if _cpu:
     c.DockerSpawner.cpu_limit = float(_cpu)
 if _mem:

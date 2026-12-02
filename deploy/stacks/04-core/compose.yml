@@ -11,11 +11,12 @@ services:
       DSH_ADMIN_PASSWORD: ${DSH_ADMIN_PASSWORD}
       DSH_INSTANCE_IMAGE: ${DSH_INSTANCE_IMAGE}
       DSH_INSTANCE_CPU_LIMIT: ${DSH_INSTANCE_CPU_LIMIT:-2}
-      DSH_INSTANCE_MEM_LIMIT: ${DSH_INSTANCE_MEM_LIMIT:-4g}
+      DSH_INSTANCE_MEM_LIMIT: ${DSH_INSTANCE_MEM_LIMIT:-3g}
       DSH_IDLE_TIMEOUT: ${DSH_IDLE_TIMEOUT:-28800}
       DSH_ACTIVITY_INTERVAL: ${DSH_ACTIVITY_INTERVAL:-300}
       DSH_BROWSER_IDLE_MS: ${DSH_BROWSER_IDLE_MS:-}
       DSH_DOCKER_HOST: ${DSH_DOCKER_HOST:-}
+      DSH_DOCKER_HOSTS: ${DSH_DOCKER_HOSTS:-}
       DSH_WORKER_CONNECT_IP: ${DSH_WORKER_CONNECT_IP:-}
       DSH_INSTANCE_PLATFORM_URL: ${DSH_INSTANCE_PLATFORM_URL:-}
       DSH_INSTANCE_HUB_API_URL: ${DSH_INSTANCE_HUB_API_URL:-}
@@ -104,7 +105,7 @@ services:
       DSH_ADMIN_USER: ${DSH_ADMIN_USER:-}
       DSH_PLATFORM_ADMINS: ${DSH_PLATFORM_ADMINS:-}
       DSH_INSTANCE_CPU_LIMIT: ${DSH_INSTANCE_CPU_LIMIT:-2}
-      DSH_INSTANCE_MEM_LIMIT: ${DSH_INSTANCE_MEM_LIMIT:-4g}
+      DSH_INSTANCE_MEM_LIMIT: ${DSH_INSTANCE_MEM_LIMIT:-3g}
       DSH_IDLE_TIMEOUT: ${DSH_IDLE_TIMEOUT:-28800}
       DSH_BROWSER_IDLE_MS: ${DSH_BROWSER_IDLE_MS:-120000}
       DSH_SPAWN_HTTP_TIMEOUT: ${DSH_SPAWN_HTTP_TIMEOUT:-180}
@@ -116,6 +117,9 @@ services:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
       LLM_UPSTREAM_EXTRA_HEADERS: ${LLM_UPSTREAM_EXTRA_HEADERS:-}
       DSH_EGRESS_PROXY_URL: http://egress-proxy:3128
+      DSH_DOC_SERVICE_URLS: ${DSH_DOC_SERVICE_URLS:-http://doc-service:8090}
+      DSH_VISION_SERVICE_URLS: ${DSH_VISION_SERVICE_URLS:-}
+      DSH_SPEECH_SERVICE_URLS: ${DSH_SPEECH_SERVICE_URLS:-}
       DSH_PLUGINS_MANIFEST: /app/plugins-manifest.json
       MARKET_BOT_PASSWORD: ${MARKET_BOT_PASSWORD:-}
     ports:
@@ -131,6 +135,27 @@ services:
       interval: 2s
       timeout: 5s
       retries: 30
+    restart: unless-stopped
+
+  # 无状态公共离线文档处理服务：统一承接 LibreOffice 格式转换、PDF/Office 逐页光栅化、结构化抽取与 RAR/7z/ZIP 解压（零业务文件留存）
+  doc-service:
+    build: ../../doc-service
+    image: dsh-web-doc-service:local
+    environment:
+      TZ: Asia/Shanghai
+      DSH_DOC_API_TOKEN: ${DSH_PLATFORM_API_TOKEN}
+      DSH_DOC_MAX_CONCURRENCY: ${DSH_DOC_MAX_CONCURRENCY:-4}
+      DSH_DOC_MAX_FILE_MB: ${DSH_DOC_MAX_FILE_MB:-100}
+      DSH_DOC_TIMEOUT_SEC: ${DSH_DOC_TIMEOUT_SEC:-90}
+    ports:
+      - "${DSH_DOC_SERVICE_BIND:-127.0.0.1}:${DSH_DOC_SERVICE_PORT:-18090}:8090"
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request;urllib.request.urlopen('http://127.0.0.1:8090/healthz',timeout=5)\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
     restart: unless-stopped
 
   # 受控双模出站代理网关：统一承接实例容器与受控浏览器出站访问，支持 0 秒免重启切换

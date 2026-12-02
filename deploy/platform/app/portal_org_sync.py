@@ -205,8 +205,8 @@ def _acquire_portal_cookie_jar_via_cas(
         else f"{portal}/{portal_entry.lstrip('/')}"
     )
     jar = http.cookiejar.CookieJar()
-    no_redir = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), _NoRedirect())
-    follow_opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    no_redir = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(jar), _NoRedirect())
+    follow_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(jar))
     ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) dsh-web-intranet/1.0"
 
     login_url = f"{isc}/isc_sso/login?service={urllib.parse.quote(service_url, safe='')}"
@@ -390,7 +390,7 @@ def fetch_portal_org_tree_and_users(
     try:
         if cookie_hdr:
             jar = http.cookiejar.CookieJar()
-            opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), _NoRedirect())
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(jar), _NoRedirect())
         elif username.strip() and password:
             jar = _acquire_portal_cookie_jar_via_cas(
                 isc_base=isc,
@@ -400,7 +400,7 @@ def fetch_portal_org_tree_and_users(
                 portal_entry=portal_entry,
                 timeout=timeout,
             )
-            opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), _NoRedirect())
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(jar), _NoRedirect())
         else:
             raise PortalSyncError("请提供门户 Cookie（JSESSIONID）或 ISC 域账号与口令")
 

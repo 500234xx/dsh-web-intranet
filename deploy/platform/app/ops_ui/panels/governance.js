@@ -19,7 +19,7 @@ export async function renderGovernance(view, toolsEl, opts = {}) {
         <span>联网访问控制</span>
       </button>
       <button type="button" class="q-tab" role="tab" aria-selected="${activeSubTab === 'external'}" data-gtab="external">
-        <span>外部服务与数据迁移</span>
+        <span>公共服务与外部接入</span>
       </button>
       <button type="button" class="q-tab" role="tab" aria-selected="${activeSubTab === 'audit'}" data-gtab="audit">
         <span>安全审计回放</span>

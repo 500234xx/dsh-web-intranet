@@ -557,6 +557,7 @@ function runSkillScriptInSandbox({ targetFile, content, args, skillMd, files }) 
           ...cleanBaseEnv,
           LANG: cleanBaseEnv.LANG || 'C.UTF-8',
           DSH_DOC_RUNTIME_DIR: cleanBaseEnv.DSH_DOC_RUNTIME_DIR || '/opt/dsh-runtime',
+          DSH_OPEN_API_URL: cleanBaseEnv.DSH_OPEN_API_URL || 'http://127.0.0.1:18935/api/open/v1',
           SKILL_DIR: runDir,
           WORKSPACE_DIR: sandboxWorkspace,
           PYTHONIOENCODING: 'utf-8',

@@ -46,12 +46,54 @@ def _fmt_started_at(raw_val) -> str:
         return s[:19]
 
 
-def _docker_client():
-    """支持可选 DSH_DOCKER_HOST 连接远程计算节点 Docker Engine，未配置时保持 docker.from_env()。"""
-    docker_host = os.environ.get("DSH_DOCKER_HOST", "").strip()
-    if docker_host:
-        return docker.DockerClient(base_url=docker_host)
+def parse_worker_docker_hosts(env_map: dict | None = None) -> list[str]:
+    """解析单节点 DSH_DOCKER_HOST 或多节点池 DSH_DOCKER_HOSTS（逗号分隔，去重保序）。"""
+    src = os.environ if env_map is None else env_map
+    merged: list[str] = []
+    for chunk in str(src.get("DSH_DOCKER_HOSTS") or "").split(","):
+        val = chunk.strip()
+        if val and val not in merged:
+            merged.append(val)
+    single = str(src.get("DSH_DOCKER_HOST") or "").strip()
+    if single and single not in merged:
+        merged.append(single)
+    return merged
+
+
+def _docker_client(base_url: str = ""):
+    """支持可选远程计算节点 Docker Engine，未指定时使用本机 docker.from_env()。"""
+    target = (base_url or "").strip()
+    if target:
+        return docker.DockerClient(base_url=target)
+    hosts = parse_worker_docker_hosts()
+    if hosts:
+        return docker.DockerClient(base_url=hosts[0])
     return docker.from_env()
+
+
+def _worker_docker_clients() -> list[tuple[str, object]]:
+    """返回全部配置的 Worker 节点客户端列表 [(node_label, client), ...]。"""
+    hosts = parse_worker_docker_hosts()
+    if not hosts:
+        return [("local", _docker_client())]
+    clients: list[tuple[str, object]] = []
+    for h in hosts:
+        label = urllib.parse.urlparse(h).hostname or h
+        try:
+            clients.append((label, _docker_client(h)))
+        except Exception:
+            continue
+    return clients
+
+
+def _find_instance_container(cname: str):
+    """跨全部 Worker 节点池定位指定用户的 dsh-web-<username> 容器。"""
+    for _, cli in _worker_docker_clients():
+        try:
+            return cli.containers.get(cname)
+        except Exception:
+            continue
+    return None
 
 
 API = os.environ["JUPYTERHUB_API_URL"].rstrip("/")
@@ -62,7 +104,7 @@ _APP_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,28}$")
 _USERNAME_RE = re.compile(r"^[a-zA-Z0-9._-]{1,64}$")
 _RESERVED_APPS = {
     "platform", "hub", "verdaccio", "model-gateway",
-    "egress-proxy", "mock-isc", "litellm-db", "platform-db",
+    "egress-proxy", "doc-service", "mock-isc", "litellm-db", "platform-db",
     "mock-llm", "market-sync", "instance-image",
     "pypi", "npm", "artifacts",
 }
@@ -114,10 +156,10 @@ def _respawn(user):
     print(f"[guardian] {user} 崩溃重拉 → spawn HTTP {code}", flush=True)
 
 
-def _watch_events():
+def _watch_node_events(host_url: str = ""):
     while True:
         try:
-            cli = _docker_client()
+            cli = _docker_client(host_url)
             for ev in cli.events(decode=True,
                                  filters={"type": "container", "event": "die"}):
                 attrs = (ev.get("Actor") or {}).get("Attributes", {})
@@ -136,12 +178,22 @@ def _watch_events():
                     code = 0
                 if code in IGNORE_EXIT:
                     continue
-                print(f"[guardian] {user} 实例异常退出 code={code}", flush=True)
+                print(f"[guardian] {user} 实例异常退出 code={code} (node={host_url or 'local'})", flush=True)
                 threading.Thread(target=_respawn, args=(user,),
                                  daemon=True).start()
         except Exception as exc:
-            print(f"[guardian] docker events 断流，5s 重连: {exc}", flush=True)
+            print(f"[guardian] docker events ({host_url or 'local'}) 断流，5s 重连: {exc}", flush=True)
             time.sleep(5)
+
+
+def _watch_events():
+    hosts = parse_worker_docker_hosts()
+    if len(hosts) <= 1:
+        _watch_node_events(hosts[0] if hosts else "")
+        return
+    for h in hosts[1:]:
+        threading.Thread(target=_watch_node_events, args=(h,), daemon=True).start()
+    _watch_node_events(hosts[0])
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -276,10 +328,8 @@ class Handler(BaseHTTPRequestHandler):
             return 400, {"error": "invalid timeout_sec"}
 
         cname = f"dsh-web-{username}"
-        cli = _docker_client()
-        try:
-            container = cli.containers.get(cname)
-        except Exception:
+        container = _find_instance_container(cname)
+        if container is None:
             return 404, {"error": f"实例容器不存在: {cname}", "status": "no_instance"}
 
         st = ((getattr(container, "attrs", None) or {}).get("State") or {})
@@ -298,6 +348,8 @@ class Handler(BaseHTTPRequestHandler):
         exec_env = {
             "HOME": "/home/dsh",
             "DSH_HOME": "/home/dsh/.dsh",
+            "DSH_DOC_RUNTIME_DIR": "/opt/dsh-runtime",
+            "DSH_OPEN_API_URL": "http://127.0.0.1:18935/api/open/v1",
             "DSH_TELEMETRY_DISABLED": "1",
             "PATH": "/home/dsh/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             "HTTP_PROXY": egress_proxy,
@@ -618,24 +670,24 @@ class Handler(BaseHTTPRequestHandler):
         return {"apps": apps}
 
     def _stats(self):
-        """并发采集运行中用户实例容器的实时 CPU/内存/PIDs（/ops 监测用）。"""
+        """并发采集全部 Worker 节点运行中用户实例容器的实时 CPU/内存/PIDs（/ops 监测用）。"""
         from concurrent.futures import ThreadPoolExecutor
 
-        cli = _docker_client()
         targets = []
-        try:
-            for c in cli.containers.list():
-                name = c.name or ""
-                if not name.startswith("dsh-web-"):
-                    continue
-                if (c.labels or {}).get("com.docker.compose.container-number"):
-                    continue
-                targets.append((name.removeprefix("dsh-web-"), c))
-        except Exception:
-            return {"stats": {}}
+        for node_label, cli in _worker_docker_clients():
+            try:
+                for c in cli.containers.list():
+                    name = c.name or ""
+                    if not name.startswith("dsh-web-"):
+                        continue
+                    if (c.labels or {}).get("com.docker.compose.container-number"):
+                        continue
+                    targets.append((name.removeprefix("dsh-web-"), c, node_label))
+            except Exception:
+                continue
 
         def _one(item):
-            user, c = item
+            user, c, node_label = item
             try:
                 st = c.stats(stream=False)
                 cpu_st = st.get("cpu_stats") or {}
@@ -668,6 +720,7 @@ class Handler(BaseHTTPRequestHandler):
                     "mem_pct": mem_pct,
                     "pids": int(pids),
                     "started_at": started,
+                    "node": node_label,
                 }
             except Exception:
                 return user, {}

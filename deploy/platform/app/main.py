@@ -48,6 +48,11 @@ from app.library import (
     handle_library_mcp_call,
     register_library_routes,
 )
+from app.open_gateway import (
+    OpenCapabilityRegistry,
+    dispatch_mcp_jsonrpc,
+    register_open_gateway_routes,
+)
 from app.security import (
     BrowserFrameStore,
     EgressWhitelistStore,
@@ -112,6 +117,7 @@ async def _security_headers_and_csrf_guard(request: Request, call_next):
         request.method.upper() in ("POST", "PUT", "PATCH", "DELETE")
         and not (request.headers.get("authorization") or "").strip()
         and not (request.headers.get("x-isc-token") or "").strip()
+        and not (request.headers.get("x-api-key") or "").strip()
         and bool(request.cookies.get(SESSION_COOKIE))
     ):
         csrf_err = verify_same_origin_write(request, PUBLIC_ORIGIN)
@@ -131,6 +137,7 @@ user_status_store = UserStatusStore(engine)
 access_store = PlatformAccessStore(engine, is_admin_fn=lambda u: _is_admin(u))
 keep_alive_store = KeepAliveStore(engine)
 automation_key_store = AutomationKeyStore(engine)
+open_capability_registry = OpenCapabilityRegistry(engine)
 catalog_store = CatalogStore(engine)
 library_store = LibraryStore(engine)
 egress_store = EgressWhitelistStore(engine)
@@ -452,72 +459,28 @@ async def mcp(request: Request):
     if not access_store.is_platform_access_allowed(name):
         return JSONResponse({"error": "platform access not authorized"}, status_code=403)
     _seen_user(name, "instance")
-    try:
-        body = await request.json()
-    except Exception:
-        return JSONResponse({"error": "invalid JSON body"}, status_code=400)
-    if not isinstance(body, dict):
-        return JSONResponse({"error": "invalid JSON body"}, status_code=400)
-    method = body.get("method", "")
-    mid = body.get("id")
 
-    def _result(res):
-        return {"jsonrpc": "2.0", "id": mid, "result": res}
-
-    def _error(code, msg):
-        return {
-            "jsonrpc": "2.0",
-            "id": mid,
-            "error": {"code": code, "message": msg},
-        }
-
-    if method == "initialize":
-        return _result(
-            {
-                "protocolVersion": body.get("params", {}).get(
-                    "protocolVersion", "2024-11-05"
-                ),
-                "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {
-                    "name": "dsh-web-platform",
-                    "version": "2.0.0",
-                },
-            }
-        )
-    if method == "ping":
-        return _result({})
-    if method.startswith("notifications/"):
-        return Response(status_code=202)
-    if method == "tools/list":
-        return _result({"tools": _MCP_TOOLS})
-    if method == "tools/call":
-        params = body.get("params")
-        if not isinstance(params, dict):
-            params = {}
-        tool = params.get("name")
-        if tool == "whoami":
-            return _result(
-                {
-                    "content": [{"type": "text", "text": name}],
-                    "isError": False,
-                }
+    def _handle_builtin_tool(tool_name: str, args: dict) -> dict:
+        if tool_name == "whoami":
+            return {"content": [{"type": "text", "text": name}], "isError": False}
+        if tool_name in _LIBRARY_TOOL_NAMES:
+            return handle_library_mcp_call(
+                library_store,
+                audit_store,
+                name,
+                tool_name,
+                args,
+                is_admin=False,
             )
-        if tool in _LIBRARY_TOOL_NAMES:
-            args = params.get("arguments")
-            if not isinstance(args, dict):
-                args = {}
-            return _result(
-                handle_library_mcp_call(
-                    library_store,
-                    audit_store,
-                    name,
-                    tool,
-                    args,
-                    is_admin=False,
-                )
-            )
-        return _error(-32601, f"unknown tool: {tool}")
-    return _error(-32601, f"method not found: {method}")
+        raise ValueError(f"unknown tool: {tool_name}")
+
+    return await dispatch_mcp_jsonrpc(
+        request,
+        server_name="dsh-web-platform",
+        server_version="2.0.0",
+        tools=_MCP_TOOLS,
+        call_handler=_handle_builtin_tool,
+    )
 
 
 
@@ -1295,18 +1258,29 @@ async def api_automation_trigger(request: Request):
         return JSONResponse({"error": "invalid bearer token"}, status_code=403)
 
     is_master = bool(SERVICE_TOKEN and hmac.compare_digest(provided_token, SERVICE_TOKEN))
-    matched_key = None if is_master else automation_key_store.verify_and_touch(provided_token)
+    matched_key = None if is_master else automation_key_store.verify_and_touch(provided_token, service_id="automation")
     if not is_master and matched_key is None:
         return JSONResponse({"error": "invalid bearer token"}, status_code=403)
+    if not is_master and not AutomationKeyStore.allows_scope(matched_key, "automation"):
+        return JSONResponse(
+            {
+                "error": f"当前接入密钥「{matched_key['name']}」未开通 'automation' 自动唤醒权限",
+                "code": "scope_denied",
+            },
+            status_code=403,
+        )
     caller_label = "master-token" if is_master else f"key:{matched_key['name']}"
-
     try:
         body = await request.json()
     except Exception:
         return JSONResponse({"error": "请求体必须是合法 JSON"}, status_code=400)
     if not isinstance(body, dict):
         return JSONResponse({"error": "请求体必须是 JSON 对象"}, status_code=400)
+    return await _execute_automation_trigger(request, body, caller_label)
 
+
+async def _execute_automation_trigger(_request: Request | None, body: dict, caller_label: str):
+    """共享外部自动化唤醒、任务投递与会话续跑执行内核（供 /api/automation/trigger 与开放网关共用）。"""
     username = str(body.get("username") or "").strip()
     if not _AUTOMATION_USERNAME_RE.match(username):
         return JSONResponse({"error": f"非法的用户名格式: {username}"}, status_code=400)
@@ -1492,6 +1466,8 @@ def ops_list_automation_keys(request: Request):
         "ok": True,
         "public_origin": PUBLIC_ORIGIN,
         "endpoint": f"{PUBLIC_ORIGIN}/services/platform/api/automation/trigger",
+        "open_gateway_base": f"{PUBLIC_ORIGIN}/services/platform/api/open/v1",
+        "available_scopes": [d["id"] for d in open_capability_registry.list_definitions()],
         "items": automation_key_store.list_keys(),
     }
 
@@ -1505,17 +1481,48 @@ async def ops_create_automation_key(request: Request):
     except Exception:
         return JSONResponse({"error": "请求体必须是合法 JSON"}, status_code=400)
     name = str((body or {}).get("name") or "").strip() if isinstance(body, dict) else ""
+    raw_scopes = body.get("scopes") if isinstance(body, dict) and "scopes" in body else None
     try:
-        item, raw_token = automation_key_store.create_key(actor, name)
+        item, raw_token = automation_key_store.create_key(actor, name, scopes=raw_scopes)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
     audit_store.record(
         actor,
         "automation_key_create",
         item["name"],
-        {"key_id": item["id"], "prefix": item["prefix"]},
+        {"key_id": item["id"], "prefix": item["prefix"], "scopes": item["scopes"]},
     )
     return {"ok": True, "item": item, "api_key": raw_token}
+
+
+async def ops_update_automation_key(key_id: str, request: Request):
+    actor, err = _require_admin(request)
+    if err:
+        return err
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "请求体必须是合法 JSON"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "请求体必须是 JSON 对象"}, status_code=400)
+    try:
+        updated = automation_key_store.update_key(
+            actor,
+            key_id,
+            scopes=body.get("scopes") if "scopes" in body else None,
+            name=body.get("name") if "name" in body else None,
+        )
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    if updated is None:
+        return JSONResponse({"error": "未找到该接入密钥"}, status_code=404)
+    audit_store.record(
+        actor,
+        "automation_key_update",
+        updated["name"],
+        {"key_id": updated["id"], "scopes": updated["scopes"]},
+    )
+    return {"ok": True, "item": updated}
 
 
 def ops_revoke_automation_key(key_id: str, request: Request):
@@ -1643,6 +1650,13 @@ def ops_health(request: Request):
         os.environ.get("DSH_EGRESS_PROXY_HEALTH_URL", "http://egress-proxy:3128/healthz"),
         True,
     ))
+    doc_defn = open_capability_registry.get_definition("doc")
+    doc_urls = (doc_defn or {}).get("urls") or []
+    checks.append((
+        "doc-service",
+        (doc_urls[0].rstrip("/") + "/healthz") if doc_urls else None,
+        True,
+    ))
     if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
         isc_base = os.environ.get("DSH_ISC_BASE", "").rstrip("/")
         checks.append((
@@ -1702,6 +1716,7 @@ def ops_health(request: Request):
         "verdaccio": "内部能力制品库",
         "pypi": "内网软件源",
         "egress-proxy": "联网受控代理",
+        "doc-service": "公共离线文档服务",
         "isc": "统一身份认证",
     }
     titles = {
@@ -2923,6 +2938,29 @@ for prefix in ("", SERVICE_PATH):
         service_token=SERVICE_TOKEN,
     )
     register_help_routes(app, prefix)
+    register_open_gateway_routes(
+        app,
+        prefix,
+        engine=engine,
+        registry=open_capability_registry,
+        automation_keys=automation_key_store,
+        services=service_store,
+        audit=audit_store,
+        identify=_identify,
+        require_admin=_require_admin,
+        roles_of=_roles_of,
+        service_token=SERVICE_TOKEN,
+        public_origin=PUBLIC_ORIGIN,
+        llm_gateway_url_fn=lambda: os.environ.get("DSH_LLM_GATEWAY_URL", "http://model-gateway:4000/v1"),
+        primary_model_fn=lambda: _tier_map().get("dsh-default", ""),
+        model_tiers_snapshot_fn=lambda: {
+            "tiers": _tier_defs(),
+            "mapping": _tier_map(),
+            "backup": _backup_pool_id(),
+            "pool": list(_pool().values()),
+        },
+        automation_trigger_fn=_execute_automation_trigger,
+    )
     app.add_api_route(prefix + "/", root_page, methods=["GET"])
     app.add_api_route(prefix + "/api/whoami", whoami, methods=["GET"])
     app.add_api_route(
@@ -2971,6 +3009,11 @@ for prefix in ("", SERVICE_PATH):
         prefix + "/api/admin/automation-keys",
         ops_create_automation_key,
         methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/automation-keys/{key_id}",
+        ops_update_automation_key,
+        methods=["PUT"],
     )
     app.add_api_route(
         prefix + "/api/admin/automation-keys/{key_id}",

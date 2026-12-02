@@ -62,7 +62,11 @@ ACTIONS = {
     "instance_keep_alive_update",
     "automation_trigger",
     "automation_key_create",
+    "automation_key_update",
     "automation_key_revoke",
+    "open_api_call",
+    "open_service_upsert",
+    "open_service_delete",
     "backup_export",
     "preset_select",
     "user_input",
@@ -647,6 +651,10 @@ CONFIG_KEYS = {
     "keep_alive_users": (
         "[]",
         "常驻保活成员用户名列表 JSON（后台守护协程定期续期并在未运行时自动拉起）",
+    ),
+    "open_capability_services": (
+        "{}",
+        "统一开放公共能力网关动态扩展服务与后端节点池配置 JSON",
     ),
 }
 
@@ -1945,6 +1953,18 @@ class ServiceStore:
             ), {"n": name}).rowcount
         return bool(n)
 
+    def verify_token(self, provided_token: str) -> str | None:
+        """恒定时间校验已注册场景服务令牌，命中返回服务名，未命中返回 None。"""
+        tok = str(provided_token or "").strip()
+        if not tok:
+            return None
+        matched_name: str | None = None
+        for svc in self.list(with_token=True):
+            st = str(svc.get("token") or "")
+            if st and secrets.compare_digest(tok, st):
+                matched_name = str(svc.get("name") or "")
+        return matched_name
+
 
 class MirrorGovernanceStore:
     """内网软件源包分类元数据覆盖表（mirror_package_meta）与员工缺包需求申请表（mirror_requests）。
@@ -2294,9 +2314,12 @@ class MirrorGovernanceStore:
 
 
 class AutomationKeyStore:
-    """外部自动化唤醒独立 API 密钥管理（仅存 SHA-256 哈希，明文仅创建时展示一次）。"""
+    """外部公共服务与自动化唤醒分权 API 密钥管理（仅存 SHA-256 哈希，支持最小权限 scopes）。"""
 
     CONFIG_KEY = "automation_api_keys"
+    DEFAULT_NEW_SCOPES = ("automation", "doc", "idp")
+    LEGACY_FALLBACK_SCOPES = ("automation",)
+    SCOPE_ID_RE = re.compile(r"^(\*|[a-z][a-z0-9_-]{1,31})$")
 
     def __init__(self, engine):
         self.engine = engine
@@ -2345,12 +2368,51 @@ class AutomationKeyStore:
                 {"k": self.CONFIG_KEY, "v": raw_val, "by": by, "at": now},
             )
 
-    @staticmethod
-    def _public_view(row: dict) -> dict:
+    @classmethod
+    def normalize_scopes(cls, raw_scopes: list[str] | tuple[str, ...] | None, *, default_new: bool = True) -> list[str]:
+        if raw_scopes is None:
+            return list(cls.DEFAULT_NEW_SCOPES if default_new else cls.LEGACY_FALLBACK_SCOPES)
+        if not isinstance(raw_scopes, (list, tuple)):
+            raise ValueError("权限范围 scopes 必须为非空字符串数组")
+        cleaned: list[str] = []
+        for item in raw_scopes:
+            s = str(item or "").strip().lower()
+            if not s:
+                continue
+            if not cls.SCOPE_ID_RE.match(s):
+                raise ValueError(f"非法的服务权限标识：{item}")
+            if s not in cleaned:
+                cleaned.append(s)
+        if not cleaned:
+            raise ValueError("至少需要勾选 1 项允许调用的服务范围")
+        if "*" in cleaned:
+            return ["*"]
+        return cleaned
+
+    @classmethod
+    def allows_scope(cls, key_view: dict | None, required_scope: str) -> bool:
+        if not key_view:
+            return False
+        scopes = key_view.get("scopes")
+        if not isinstance(scopes, list) or not scopes:
+            scopes = list(cls.LEGACY_FALLBACK_SCOPES)
+        req = str(required_scope or "").strip().lower()
+        return "*" in scopes or req in scopes
+
+    @classmethod
+    def _public_view(cls, row: dict) -> dict:
+        raw_sc = row.get("scopes")
+        if isinstance(raw_sc, list) and raw_sc:
+            eff_scopes = [str(s).strip().lower() for s in raw_sc if str(s).strip()]
+        else:
+            eff_scopes = list(cls.LEGACY_FALLBACK_SCOPES)
         return {
             "id": str(row.get("id") or ""),
             "name": str(row.get("name") or ""),
             "prefix": str(row.get("prefix") or ""),
+            "scopes": eff_scopes,
+            "call_count": int(row.get("call_count") or 0),
+            "last_service": str(row.get("last_service") or ""),
             "created_by": str(row.get("created_by") or ""),
             "created_at": str(row.get("created_at") or ""),
             "last_used_at": str(row.get("last_used_at") or ""),
@@ -2361,13 +2423,19 @@ class AutomationKeyStore:
         rows.sort(key=lambda r: str(r.get("created_at") or ""), reverse=True)
         return [self._public_view(r) for r in rows]
 
-    def create_key(self, actor: str, name: str) -> tuple[dict, str]:
+    def create_key(
+        self,
+        actor: str,
+        name: str,
+        scopes: list[str] | tuple[str, ...] | None = None,
+    ) -> tuple[dict, str]:
         clean_name = str(name or "").strip()
         if not clean_name or len(clean_name) > 80:
             raise ValueError("密钥名称不能为空且不超过 80 个字符")
+        norm_scopes = self.normalize_scopes(scopes, default_new=True)
         rows = self._load_raw()
         if len(rows) >= 50:
-            raise ValueError("自动化接入密钥数量已达上限（50 个），请先吊销不再使用的旧密钥")
+            raise ValueError("接入密钥数量已达上限（50 个），请先吊销不再使用的旧密钥")
         key_id = f"akid-{secrets.token_hex(6)}"
         raw_token = f"ak-{secrets.token_urlsafe(24)}"
         token_sha = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
@@ -2376,6 +2444,9 @@ class AutomationKeyStore:
             "name": clean_name,
             "prefix": f"{raw_token[:10]}…",
             "token_sha256": token_sha,
+            "scopes": norm_scopes,
+            "call_count": 0,
+            "last_service": "",
             "created_by": str(actor or "admin").strip()[:120],
             "created_at": now_iso(),
             "last_used_at": "",
@@ -2383,6 +2454,35 @@ class AutomationKeyStore:
         rows.append(rec)
         self._save_raw(actor, rows)
         return self._public_view(rec), raw_token
+
+    def update_key(
+        self,
+        actor: str,
+        key_id: str,
+        *,
+        scopes: list[str] | tuple[str, ...] | None = None,
+        name: str | None = None,
+    ) -> dict | None:
+        kid = str(key_id or "").strip()
+        if not kid:
+            return None
+        rows = self._load_raw()
+        target = None
+        for r in rows:
+            if str(r.get("id")) == kid:
+                target = r
+                break
+        if target is None:
+            return None
+        if scopes is not None:
+            target["scopes"] = self.normalize_scopes(scopes, default_new=False)
+        if name is not None:
+            clean_name = str(name).strip()
+            if not clean_name or len(clean_name) > 80:
+                raise ValueError("密钥名称不能为空且不超过 80 个字符")
+            target["name"] = clean_name
+        self._save_raw(actor, rows)
+        return self._public_view(target)
 
     def revoke_key(self, actor: str, key_id: str) -> dict | None:
         kid = str(key_id or "").strip()
@@ -2401,7 +2501,7 @@ class AutomationKeyStore:
         self._save_raw(actor, kept)
         return self._public_view(removed)
 
-    def verify_and_touch(self, provided_token: str) -> dict | None:
+    def verify_and_touch(self, provided_token: str, *, service_id: str = "") -> dict | None:
         tok = str(provided_token or "").strip()
         if not tok or not tok.startswith("ak-"):
             return None
@@ -2415,6 +2515,9 @@ class AutomationKeyStore:
         if matched is None:
             return None
         matched["last_used_at"] = now_iso()
+        matched["call_count"] = int(matched.get("call_count") or 0) + 1
+        if service_id:
+            matched["last_service"] = str(service_id).strip()[:32]
         self._save_raw("automation", rows)
         return self._public_view(matched)
 
