@@ -2661,7 +2661,16 @@ def main() -> None:
     shutil.rmtree(STAGE, ignore_errors=True)
     STAGE.mkdir(parents=True, exist_ok=True)
     (STAGE / "package.json").write_text(
-        json.dumps({"name": "dsh-community-stage", "private": True}, indent=2) + "\n",
+        json.dumps(
+            {
+                "name": "dsh-community-stage",
+                "private": True,
+                # 锁定已验证可用的 @puppeteer/browsers 3.3.0，规避上游 3.3.1 元数据与 tarball 404 断层
+                "overrides": {"@puppeteer/browsers": "3.3.0"},
+            },
+            indent=2,
+        )
+        + "\n",
         encoding="utf-8",
     )
     specs = _build_install_specs()
