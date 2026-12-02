@@ -79,6 +79,7 @@ __export(src_exports, {
   avatarSlot: () => avatarSlot,
   detectHostTheme: () => detectHostTheme,
   ensureQinghengStyles: () => ensureQinghengStyles,
+  expectedUrlUser: () => expectedUrlUser,
   fillComposerInput: () => fillComposerInput,
   fmtTime: () => fmtTime,
   formatBytes: () => formatBytes,
@@ -350,7 +351,7 @@ function getChartTokens(theme = "light") {
     series: dark ? ["#4CC3AE", "#6F9BAB", "#C9A868", "#9C88AE", "#9DAA74", "#5C6766"] : ["#006B5B", "#4F7A8A", "#A88A52", "#7D6A8C", "#7F8C5A", "#A9B2B0"]
   };
 }
-function expectedHostUser() {
+function expectedUrlUser() {
   if (typeof location === "undefined") return "";
   const m = location.pathname.match(/^\/user\/([^/]+)(?:\/|$)/);
   return m ? decodeURIComponent(m[1]) : "";
@@ -364,7 +365,7 @@ function getGlobalWarmState() {
 function warmSession(_serviceBase = "/services/platform", force = false) {
   const state = getGlobalWarmState();
   if (state.inflight) return state.inflight;
-  const expected = expectedHostUser();
+  const expected = expectedUrlUser();
   if (!force && state.ready && (!expected || !state.verifiedUser || state.verifiedUser === expected)) {
     return Promise.resolve(true);
   }
@@ -1704,9 +1705,6 @@ var JsxRuntimeModule = __toESM(require("react/jsx-runtime"), 1);
 var PrimitivesModule = __toESM(require("@deepseek-ai/dsh-client-ui-primitives"), 1);
 var SlotsModule = __toESM(require("@deepseek-ai/dsh-client-ui-slots"), 1);
 
-// deploy/instance/plugins/dsh-web-market/src/runtimeBus.js
-var import_react4 = require("react");
-
 // deploy/instance/plugins/dsh-web-market/src/defaults.js
 var PBASE = "/services/platform";
 var PANEL_ID = "dsh-web-market";
@@ -1851,6 +1849,7 @@ function resolveEmployeeChar(meta) {
 }
 
 // deploy/instance/plugins/dsh-web-market/src/runtimeBus.js
+var import_react4 = require("react");
 function normalizePresets(list) {
   if (!Array.isArray(list) || list.length === 0) return DEFAULT_PRESETS;
   const fallbackMap = new Map(DEFAULT_PRESETS.map((d) => [d.presetId, d]));
@@ -2359,12 +2358,18 @@ var plugins_manifest_default = {
     { name: "xlsx", version: "0.18.5" },
     { name: "marked", version: "15.0.3" },
     { name: "dompurify", version: "3.2.3" },
-    { name: "zod", version: "3.24.1" }
+    { name: "zod", version: "3.24.1" },
+    { name: "jszip", version: "3.10.1" },
+    { name: "@xmldom/xmldom", version: "0.9.12" },
+    { name: "pdfjs-dist", version: "6.2.108" },
+    { name: "@napi-rs/canvas", version: "1.0.8" },
+    { name: "sharp", version: "0.35.4" }
   ]
 };
 
 // deploy/instance/plugins/dsh-web-market/src/apps/hotAppsManager.jsx
 var import_jsx_runtime2 = require("react/jsx-runtime");
+var React3 = ReactModule.default || ReactModule;
 var BUILTIN_PANEL_IDS = /* @__PURE__ */ new Set([
   "library",
   "dsh-web-library",
@@ -2408,13 +2413,21 @@ function isBusinessAppEntry(raw) {
   const spec = raw.spec && typeof raw.spec === "object" ? raw.spec : {};
   return raw.category === "app" || spec.appKind === "business-app";
 }
+function deriveShortSlotKeys(pkgKey) {
+  if (!pkgKey) return [];
+  const unscoped = String(pkgKey).replace(/^@[^/]+\//, "");
+  const noWeb = unscoped.replace(/^dsh-web-/, "");
+  const noDsh = noWeb.replace(/^dsh-/, "");
+  return [...new Set([unscoped, noWeb, noDsh].filter(Boolean))];
+}
 function isAuthorizedStaticSlot(slotId, desiredMap) {
   if (!slotId || !desiredMap) return false;
   if (desiredMap.has(slotId)) return true;
   for (const pkgKey of desiredMap.keys()) {
     if (matchesPkgOrPrefix(slotId, pkgKey)) return true;
-    const shortKey = pkgKey.replace(/^@[^/]+\//, "").replace(/^dsh-web-/, "");
-    if (shortKey && matchesPkgOrPrefix(slotId, shortKey)) return true;
+    for (const shortKey of deriveShortSlotKeys(pkgKey)) {
+      if (matchesPkgOrPrefix(slotId, shortKey)) return true;
+    }
   }
   return false;
 }
@@ -2423,15 +2436,127 @@ function normalizeAppRecord(raw) {
   const spec = raw.spec && typeof raw.spec === "object" ? raw.spec : {};
   const managedService = raw.managedService || raw.managed_service || spec.managedService || spec.managed_service || "";
   const managedGatewayPrefix = raw.managedGatewayPrefix || raw.managed_gateway_prefix || spec.managedGatewayPrefix || spec.managed_gateway_prefix || (managedService ? `/services/platform/apps/${managedService}` : "");
+  const hasHostService = Boolean(
+    !managedService && (raw.hasHostService || raw.requiresHostBoot || spec.hasHostService || spec.requiresHostBoot)
+  );
   return {
     item: String(raw.item),
     title: String(raw.title || spec.title || raw.item),
     description: String(raw.description || ""),
     version: String(raw.version || spec.version || ""),
     staticBootVersion: String(raw.staticBootVersion || ""),
+    hasHostService,
     managedService: String(managedService),
     managedGatewayPrefix: String(managedGatewayPrefix)
   };
+}
+function PendingRestartAppView({ appMeta, reasonText }) {
+  const [restarting, setRestarting] = React3.useState(false);
+  const [errMsg, setErrMsg] = React3.useState("");
+  const handleRestart = async () => {
+    if (restarting) return;
+    setRestarting(true);
+    setErrMsg("");
+    try {
+      const res = await platformFetch(PBASE, "/api/instance/restart", {
+        method: "POST",
+        body: {}
+      });
+      const uname = expectedUrlUser();
+      const spawnUrl = res && res.spawn_url;
+      window.location.href = spawnUrl || (uname ? `/hub/spawn/${encodeURIComponent(uname)}` : "/hub/home");
+    } catch (err) {
+      setRestarting(false);
+      setErrMsg(String(err && err.message || "重启请求失败，请稍后重试"));
+    }
+  };
+  return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(QinghengRoot, { children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+    "div",
+    {
+      "data-testid": `pending-restart-app-${appMeta.item}`,
+      style: {
+        minHeight: "100%",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        padding: "32px 24px",
+        background: "var(--q-bg)",
+        color: "var(--q-text-1)"
+      },
+      children: /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
+        "div",
+        {
+          style: {
+            width: "100%",
+            maxWidth: "520px",
+            padding: "28px",
+            borderRadius: "12px",
+            background: "var(--q-surface-1)",
+            border: "1px solid var(--q-line)"
+          },
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: "10px", marginBottom: "12px" }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Icon, { name: "layers", size: 20 }),
+              /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("h2", { style: { margin: 0, fontSize: "18px", fontWeight: 600, color: "var(--q-text-1)" }, children: appMeta.title })
+            ] }),
+            appMeta.description ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { style: { margin: "0 0 12px 0", fontSize: "14px", color: "var(--q-text-2)", lineHeight: 1.6 }, children: appMeta.description }) : null,
+            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { style: { margin: "0 0 20px 0", fontSize: "14px", color: "var(--q-text-2)", lineHeight: 1.6 }, children: reasonText || "管理员已为您开通该业务应用权限。该应用包含工作台文档处理服务组件，重启个人工作台后即可完整启用全部功能（历史对话与资料库文件均完整保留）。" }),
+            errMsg ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { style: { margin: "0 0 16px 0", fontSize: "13px", color: "var(--q-danger)" }, children: errMsg }) : null,
+            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { style: { display: "flex", gap: "12px" }, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Button, { variant: "primary", disabled: restarting, onClick: handleRestart, children: restarting ? "正在重启个人工作台..." : "立即重启工作台启用" }) })
+          ]
+        }
+      )
+    }
+  ) });
+}
+var CachedSlotErrorBoundary = null;
+function getDynamicSlotErrorBoundary() {
+  if (CachedSlotErrorBoundary) return CachedSlotErrorBoundary;
+  const BaseComp = React3 && React3.Component || ReactModule.Component;
+  if (typeof BaseComp !== "function") return null;
+  class DynamicSlotErrorBoundary extends BaseComp {
+    constructor(props) {
+      super(props);
+      this.state = { hasError: false };
+    }
+    static getDerivedStateFromError() {
+      return { hasError: true };
+    }
+    componentDidCatch() {
+    }
+    render() {
+      if (this.state.hasError) {
+        if (this.props.slotName === "main") {
+          return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+            PendingRestartAppView,
+            {
+              appMeta: this.props.appMeta,
+              reasonText: "该业务应用包含待初始化的工作台服务组件，重启个人工作台后即可正常打开使用（历史对话与资料库文件均完整保留）。"
+            }
+          );
+        }
+        if (this.props.slotName === "sidebar.panellist") {
+          return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { style: { display: "inline-flex" }, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Icon, { name: "layers", size: 16 }) });
+        }
+        return null;
+      }
+      return this.props.children;
+    }
+  }
+  CachedSlotErrorBoundary = DynamicSlotErrorBoundary;
+  return CachedSlotErrorBoundary;
+}
+function wrapDynamicSlotComponent(Component2, slotName, appMeta) {
+  if (typeof Component2 !== "function" && !(Component2 && typeof Component2 === "object")) {
+    return Component2;
+  }
+  const Boundary = getDynamicSlotErrorBoundary();
+  if (!Boundary) return Component2;
+  function SafeDynamicSlotWrapper(props) {
+    return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Boundary, { slotName, appMeta, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Component2, { ...props }) });
+  }
+  SafeDynamicSlotWrapper.displayName = `SafeDynamicSlot(${appMeta.item}:${slotName || "slot"})`;
+  return SafeDynamicSlotWrapper;
 }
 function createBundleRequire(item) {
   return (modId) => {
@@ -2475,11 +2600,13 @@ function evaluateClientBundle(item, code) {
 function createScopedDynamicCtx(ctx, record) {
   const disposers = [];
   const panelIds = /* @__PURE__ */ new Set([record.item]);
-  const registerSlotTracked = (options, Component) => {
+  const registerSlotTracked = (options, Component2) => {
     if (options && (options.id || options.key)) {
       panelIds.add(String(options.id || options.key));
     }
-    const dispose = ctx.slots.register(options, Component);
+    const slotName = options && options.name ? String(options.name) : "";
+    const SafeComponent = wrapDynamicSlotComponent(Component2, slotName, record);
+    const dispose = ctx.slots.register(options, SafeComponent);
     if (typeof dispose === "function") disposers.push(dispose);
     return dispose;
   };
@@ -2586,7 +2713,38 @@ function mountGatewayIframeFallback(ctx, appMeta) {
   );
   return { panelIds, dispose: disposeAll, version: appMeta.version };
 }
-async function fetchAppClientCode(item) {
+function mountPendingHostRestartFallback(ctx, appMeta) {
+  const { scopedCtx, panelIds, disposeAll } = createScopedDynamicCtx(ctx, appMeta);
+  const ns = `dyn-app-pending-${appMeta.item}`;
+  const panelId = appMeta.item;
+  scopedCtx.locale.register(ns, {
+    zh: { panel: appMeta.title },
+    en: { panel: appMeta.title }
+  });
+  const t = scopedCtx.locale.bind(ns);
+  function PendingIcon() {
+    return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { style: { display: "inline-flex" }, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Icon, { name: "layers", size: 16 }) });
+  }
+  function PendingPanel() {
+    return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(PendingRestartAppView, { appMeta });
+  }
+  scopedCtx.slots.register({ name: "main", key: panelId, locale: ns }, PendingPanel);
+  scopedCtx.slots.inject(
+    "sidebar.panellist",
+    () => scopedCtx.slots.register(
+      {
+        name: "sidebar.panellist",
+        id: panelId,
+        order: 88,
+        locale: ns,
+        label: () => t("panel")
+      },
+      PendingIcon
+    )
+  );
+  return { panelIds, dispose: disposeAll, version: appMeta.version };
+}
+async function fetchAppClientPayload(item) {
   const r = await fetch(instanceApiUrl(`api/dsh-web-market/app-client?item=${encodeURIComponent(item)}`), {
     credentials: "same-origin"
   });
@@ -2595,12 +2753,17 @@ async function fetchAppClientCode(item) {
   if (ctype.includes("application/json")) {
     const data = await r.json();
     if (data && data.ok !== false && typeof data.code === "string" && data.code.trim()) {
-      return data.code;
+      return {
+        code: data.code,
+        requiresHostBoot: Boolean(data.requiresHostBoot),
+        title: data.title ? String(data.title) : "",
+        description: data.description ? String(data.description) : ""
+      };
     }
     return null;
   }
   const text = await r.text();
-  return text && text.trim() ? text : null;
+  return text && text.trim() ? { code: text, requiresHostBoot: false } : null;
 }
 function readSlotPanelEntries(ctx) {
   try {
@@ -2718,8 +2881,7 @@ function installHotAppsManager(ctx) {
         }
         const belongsToBootApp = [...bootAppPkgs].some((pkg) => {
           if (matchesPkgOrPrefix(pid, pkg) || opts.locale === pkg) return true;
-          const shortKey = pkg.replace(/^@[^/]+\//, "").replace(/^dsh-web-/, "");
-          return Boolean(shortKey && matchesPkgOrPrefix(pid, shortKey));
+          return deriveShortSlotKeys(pkg).some((sk) => matchesPkgOrPrefix(pid, sk));
         });
         if (belongsToBootApp) {
           staticIds.add(pid);
@@ -2757,12 +2919,30 @@ function installHotAppsManager(ctx) {
     syncSidebarDataPanelAttributes(ctx, revokedStaticIds, knownStaticTitles);
     for (const [item, appMeta] of desiredMap.entries()) {
       if (staticIds.has(item) || mountedDynamic.has(item)) continue;
+      if (appMeta.hasHostService && !appMeta.staticBootVersion && !appMeta.managedGatewayPrefix) {
+        mountedDynamic.set(item, mountPendingHostRestartFallback(ctx, appMeta));
+        continue;
+      }
       try {
-        const code = await fetchAppClientCode(item);
-        if (code) {
-          const pluginExports = evaluateClientBundle(item, code);
+        const payload = await fetchAppClientPayload(item);
+        if (payload && payload.requiresHostBoot && !appMeta.staticBootVersion && !appMeta.managedGatewayPrefix) {
+          const enrichedMeta = {
+            ...appMeta,
+            title: payload.title || appMeta.title,
+            description: payload.description || appMeta.description
+          };
+          mountedDynamic.set(item, mountPendingHostRestartFallback(ctx, enrichedMeta));
+          continue;
+        }
+        if (payload && payload.code) {
+          const pluginExports = evaluateClientBundle(item, payload.code);
           const { scopedCtx, panelIds, disposeAll } = createScopedDynamicCtx(ctx, appMeta);
-          pluginExports.apply(scopedCtx);
+          try {
+            await Promise.resolve(pluginExports.apply(scopedCtx));
+          } catch (applyErr) {
+            disposeAll();
+            throw applyErr;
+          }
           mountedDynamic.set(item, {
             panelIds,
             dispose: disposeAll,
@@ -2773,9 +2953,12 @@ function installHotAppsManager(ctx) {
           mountedDynamic.set(item, fallbackHandle);
         }
       } catch {
-        if (appMeta.managedGatewayPrefix && !mountedDynamic.has(item)) {
-          const fallbackHandle = mountGatewayIframeFallback(ctx, appMeta);
-          mountedDynamic.set(item, fallbackHandle);
+        if (!mountedDynamic.has(item)) {
+          if (appMeta.managedGatewayPrefix) {
+            mountedDynamic.set(item, mountGatewayIframeFallback(ctx, appMeta));
+          } else {
+            mountedDynamic.set(item, mountPendingHostRestartFallback(ctx, appMeta));
+          }
         }
       }
     }
@@ -8435,11 +8618,6 @@ pnpm config set registry ${npmRegistryUrl}`;
 
 // deploy/instance/plugins/dsh-web-market/src/toolbox/ToolboxPage.jsx
 var import_jsx_runtime14 = require("react/jsx-runtime");
-function expectedUrlUser() {
-  if (typeof location === "undefined") return "";
-  const m = location.pathname.match(/^\/user\/([^/]+)(?:\/|$)/);
-  return m ? decodeURIComponent(m[1]) : "";
-}
 function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
   const confirm = useConfirm();
   const toast = useToast();

@@ -1,12 +1,29 @@
 FROM node:22-slim
 
-RUN apt-get update \
+ENV LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
+    DSH_DOC_RUNTIME_DIR=/opt/dsh-runtime
+
+RUN if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
+        sed -i 's/^Components: main$/Components: main contrib non-free non-free-firmware/' /etc/apt/sources.list.d/debian.sources; \
+    elif [ -f /etc/apt/sources.list ]; then \
+        sed -i 's/ main$/ main contrib non-free non-free-firmware/' /etc/apt/sources.list; \
+    fi \
+    && apt-get update \
     && apt-get install -y --no-install-recommends \
        python3 python3-pip python3-venv python-is-python3 \
        git ripgrep file libatomic1 \
        curl ca-certificates iptables procps \
-       tini zstd fonts-noto-cjk poppler-utils qpdf jq zip unzip \
+       tini zstd fontconfig fonts-noto-cjk poppler-utils qpdf jq zip unzip \
+       7zip p7zip-rar \
+       libreoffice-core-nogui libreoffice-writer-nogui libreoffice-calc-nogui libreoffice-impress-nogui libreoffice-java-common \
+       openjdk-17-jre-headless \
        libpq5 unixodbc libmariadb3 \
+    && fc-cache -f \
+    && mkdir -p /opt/dsh-runtime/office/program /opt/dsh-runtime/java/bin /opt/dsh-runtime/7zip \
+    && ln -sfn /usr/bin/soffice /opt/dsh-runtime/office/program/soffice \
+    && ln -sfn /usr/bin/java /opt/dsh-runtime/java/bin/java \
+    && ln -sfn /usr/bin/7z /opt/dsh-runtime/7zip/7z \
     && rm -rf /var/lib/apt/lists/*
 
 # jupyter-server-proxy 的 standaloneproxy + 通用办公/数据分析/PDF/图表/HTTP/模板/数据库/Playwright Python 运行库 + 官方本地 MCP 服务
@@ -147,7 +164,115 @@ COPY plugins /opt/dsh-plugins/
 
 RUN chmod +x /opt/dsh-web/start.sh /opt/dsh-web/run-standaloneproxy.py /opt/dsh-web/browser-start.sh /opt/dsh-web/browser-stop.sh
 
-RUN useradd -m -s /bin/bash dsh && mkdir -p /home/dsh && chown dsh:dsh /home/dsh
+RUN useradd -m -s /bin/bash dsh && mkdir -p /home/dsh && chown dsh:dsh /home/dsh \
+    && su -s /bin/bash dsh -c 'python3 - <<'\''PY'\''
+import base64, os, pathlib, shutil, subprocess, tempfile
+import docx
+
+rt = pathlib.Path(os.environ["DSH_DOC_RUNTIME_DIR"])
+assert str(rt) == "/opt/dsh-runtime", f"unexpected DSH_DOC_RUNTIME_DIR={rt}"
+expected_links = {
+    rt / "office/program/soffice": "/usr/bin/soffice",
+    rt / "java/bin/java": "/usr/bin/java",
+    rt / "7zip/7z": "/usr/bin/7z",
+}
+for link_path, target in expected_links.items():
+    assert link_path.is_symlink(), f"missing symlink: {link_path}"
+    assert os.readlink(link_path) == target, f"symlink {link_path} -> {os.readlink(link_path)} != {target}"
+    assert os.access(link_path, os.X_OK), f"target not executable: {link_path}"
+
+tmp = pathlib.Path(tempfile.mkdtemp(prefix="dsh-doc-rt-verify-"))
+try:
+    # 1) 无头 LibreOffice 非 root 用户独立 UserInstallation 中文排版转 PDF 探活
+    doc_in = tmp / "probe.docx"
+    d = docx.Document()
+    d.add_heading("渝电光明离线文档转换探针", 1)
+    tbl = d.add_table(rows=2, cols=2)
+    tbl.cell(0, 0).text = "检查项"; tbl.cell(0, 1).text = "结论"
+    tbl.cell(1, 0).text = "中文表格渲染"; tbl.cell(1, 1).text = "正常通过"
+    d.save(str(doc_in))
+    lo_prof = tmp / "lo-profile"
+    subprocess.run(
+        [
+            str(rt / "office/program/soffice"),
+            f"-env:UserInstallation=file://{lo_prof}",
+            "--headless",
+            "--convert-to",
+            "pdf",
+            "--outdir",
+            str(tmp),
+            str(doc_in),
+        ],
+        check=True,
+    )
+    pdf_txt = subprocess.check_output(["pdftotext", str(tmp / "probe.pdf"), "-"], text=True)
+    assert "渝电光明离线文档转换探针" in pdf_txt and "中文表格渲染" in pdf_txt, f"LibreOffice PDF CJK check failed: {pdf_txt!r}"
+
+    # 2) 真实 RAR5 归档列表探测（7z l -slt -ba -sccUTF-8）与单成员流式提取（7z x -so -spd -y --）
+    rar_b64 = (
+        "UmFyIRoHAQAzkrXlCgEFBgAFAQGAgACHVkikNgIDC6cABKcApIMCsHlRoYAAARjn"
+        "m67lvZVBL+aguOmqjOagt+S+iy50eHQKAxNtlA9rC3bpK+a4neeUteWFieaYjlJB"
+        "UuS4reaWh+a1i+ivleWGheWuuS0yMDI2Ch13VlEDBQQA"
+    )
+    rar_file = tmp / "sample.rar"
+    rar_file.write_bytes(base64.b64decode(rar_b64))
+    listed = subprocess.check_output(
+        [str(rt / "7zip/7z"), "l", "-slt", "-ba", "-sccUTF-8", str(rar_file)],
+        text=True,
+    )
+    assert "Path = 目录A/核验样例.txt" in listed, f"7z RAR list failed: {listed!r}"
+    extracted = subprocess.check_output(
+        [str(rt / "7zip/7z"), "x", "-so", "-spd", "-y", "--", str(rar_file), "目录A/核验样例.txt"],
+        text=True,
+    )
+    assert extracted.strip() == "渝电光明RAR中文测试内容-2026", f"7z RAR extract failed: {extracted!r}"
+
+    # 3) 无头 Java 17 java.desktop 模块与 BufferedImage / Graphics2D 中文 PNG 渲染探活
+    mods = subprocess.check_output([str(rt / "java/bin/java"), "--list-modules"], text=True)
+    assert "java.desktop@" in mods, "openjdk-17-jre-headless missing java.desktop module"
+    awt_cls_b64 = (
+        "yv66vgAAAD0AmgoAAgADBwAEDAAFAAYBABBqYXZhL2xhbmcvT2JqZWN0AQAGPGluaXQ+AQADKClWCAAIAQARamF2YS5hd3QuaGVhZGxlc3MK"
+        "AAoACwcADAwADQAOAQARamF2YS9sYW5nL0Jvb2xlYW4BAApnZXRCb29sZWFuAQAVKExqYXZhL2xhbmcvU3RyaW5nOylaBwAQAQAfamF2YS9s"
+        "YW5nL0lsbGVnYWxTdGF0ZUV4Y2VwdGlvbggAEgEAH0V4cGVjdGVkIGphdmEuYXd0LmhlYWRsZXNzPXRydWUKAA8AFAwABQAVAQAVKExqYXZh"
+        "L2xhbmcvU3RyaW5nOylWBwAXAQAcamF2YS9hd3QvaW1hZ2UvQnVmZmVyZWRJbWFnZQoAFgAZDAAFABoBAAYoSUlJKVYKABYAHAwAHQAeAQAO"
+        "Y3JlYXRlR3JhcGhpY3MBABcoKUxqYXZhL2F3dC9HcmFwaGljczJEOwkAIAAhBwAiDAAjACQBABdqYXZhL2F3dC9SZW5kZXJpbmdIaW50cwEA"
+        "FUtFWV9URVhUX0FOVElBTElBU0lORwEAHUxqYXZhL2F3dC9SZW5kZXJpbmdIaW50cyRLZXk7CQAgACYMACcAKAEAF1ZBTFVFX1RFWFRfQU5U"
+        "SUFMSUFTX09OAQASTGphdmEvbGFuZy9PYmplY3Q7CgAqACsHACwMAC0ALgEAE2phdmEvYXd0L0dyYXBoaWNzMkQBABBzZXRSZW5kZXJpbmdI"
+        "aW50AQAyKExqYXZhL2F3dC9SZW5kZXJpbmdIaW50cyRLZXk7TGphdmEvbGFuZy9PYmplY3Q7KVYJADAAMQcAMgwAMwA0AQAOamF2YS9hd3Qv"
+        "Q29sb3IBAAVXSElURQEAEExqYXZhL2F3dC9Db2xvcjsKACoANgwANwA4AQAIc2V0Q29sb3IBABMoTGphdmEvYXd0L0NvbG9yOylWCgAqADoM"
+        "ADsAPAEACGZpbGxSZWN0AQAHKElJSUkpVgoAMAAZBwA/AQANamF2YS9hd3QvRm9udAgAQQEACVNhbnNTZXJpZgoAPgBDDAAFAEQBABcoTGph"
+        "dmEvbGFuZy9TdHJpbmc7SUkpVgoAKgBGDABHAEgBAAdzZXRGb250AQASKExqYXZhL2F3dC9Gb250OylWCABKAQAd5rid55S15YWJ5piOIE9G"
+        "RCDmuLLmn5PmjqLpkogKACoATAwATQBEAQAKZHJhd1N0cmluZwoAKgBPDABQAAYBAAdkaXNwb3NlBwBSAQAdamF2YS9pby9CeXRlQXJyYXlP"
+        "dXRwdXRTdHJlYW0KAFEAAwgAVQEAA3BuZwoAVwBYBwBZDABaAFsBABVqYXZheC9pbWFnZWlvL0ltYWdlSU8BAAV3cml0ZQEASShMamF2YS9h"
+        "d3QvaW1hZ2UvUmVuZGVyZWRJbWFnZTtMamF2YS9sYW5nL1N0cmluZztMamF2YS9pby9PdXRwdXRTdHJlYW07KVoIAF0BABZQTkcgd3JpdGVy"
+        "IHVuYXZhaWxhYmxlCgBRAF8MAGAAYQEAC3RvQnl0ZUFycmF5AQAEKClbQggAYwEAIUludmFsaWQgUE5HIGhlYWRlciBvciBlbXB0eSBpbWFn"
+        "ZQkAZQBmBwBnDABoAGkBABBqYXZhL2xhbmcvU3lzdGVtAQADb3V0AQAVTGphdmEvaW8vUHJpbnRTdHJlYW07CgAWAGsMAGwAbQEACGdldFdp"
+        "ZHRoAQADKClJCgAWAG8MAHAAbQEACWdldEhlaWdodBIAAAByDABzAHQBABdtYWtlQ29uY2F0V2l0aENvbnN0YW50cwEAFyhJSUkpTGphdmEv"
+        "bGFuZy9TdHJpbmc7CgB2AHcHAHgMAHkAFQEAE2phdmEvaW8vUHJpbnRTdHJlYW0BAAdwcmludGxuBwB7AQAOQXd0UmVuZGVyUHJvYmUBAARD"
+        "b2RlAQAPTGluZU51bWJlclRhYmxlAQAEbWFpbgEAFihbTGphdmEvbGFuZy9TdHJpbmc7KVYBAA1TdGFja01hcFRhYmxlBwCCAQACW0IBAApF"
+        "eGNlcHRpb25zBwCFAQATamF2YS9sYW5nL0V4Y2VwdGlvbgEAClNvdXJjZUZpbGUBABNBd3RSZW5kZXJQcm9iZS5qYXZhAQAQQm9vdHN0cmFw"
+        "TWV0aG9kcw8GAIoKAIsAjAcAjQwAcwCOAQAkamF2YS9sYW5nL2ludm9rZS9TdHJpbmdDb25jYXRGYWN0b3J5AQCYKExqYXZhL2xhbmcvaW52"
+        "b2tlL01ldGhvZEhhbmRsZXMkTG9va3VwO0xqYXZhL2xhbmcvU3RyaW5nO0xqYXZhL2xhbmcvaW52b2tlL01ldGhvZFR5cGU7TGphdmEvbGFu"
+        "Zy9TdHJpbmc7W0xqYXZhL2xhbmcvT2JqZWN0OylMamF2YS9sYW5nL2ludm9rZS9DYWxsU2l0ZTsIAJABAB1BV1RfUkVOREVSX09LIGJ5dGVz"
+        "PQEgdz0BIGg9AQEADElubmVyQ2xhc3NlcwcAkwEAG2phdmEvYXd0L1JlbmRlcmluZ0hpbnRzJEtleQEAA0tleQcAlgEAJWphdmEvbGFuZy9p"
+        "bnZva2UvTWV0aG9kSGFuZGxlcyRMb29rdXAHAJgBAB5qYXZhL2xhbmcvaW52b2tlL01ldGhvZEhhbmRsZXMBAAZMb29rdXAAIQB6AAIAAAAA"
+        "AAIAAQAFAAYAAQB8AAAAHQABAAEAAAAFKrcAAbEAAAABAH0AAAAGAAEAAAAJAAkAfgB/AAIAfAAAAWAABgAFAAAA5BIHuAAJmgANuwAPWRIR"
+        "twATv7sAFlkRAPAQQAW3ABhMK7YAG00ssgAfsgAltgApLLIAL7YANSwDAxEA8BBAtgA5LLsAMFkDEGsQW7cAPbYANSy7AD5ZEkAEEBS3AEK2"
+        "AEUsEkkQDBAmtgBLLLYATrsAUVm3AFNOKxJULbgAVpoADbsAD1kSXLcAE78ttgBeOgQZBL4RAMihACwZBAMzEQD/fhEAiaAAHhkEBDMQUKAA"
+        "FRkEBTMQTqAADBkEBjMQR58ADbsAD1kSYrcAE7+yAGQZBL4rtgBqK7YAbroAcQAAtgB1sQAAAAIAfQAAAE4AEwAAAAsACAAMABIADgAgAA8A"
+        "JQAQAC8AEQA2ABIAQQATAFEAFABhABUAawAWAG8AFwB3ABgAgQAZAIsAGwCRABwAwwAdAM0AHwDjACAAgAAAABYABBL+AHgHABYHACoHAFH8"
+        "ADcHAIEJAIMAAAAEAAEAhAADAIYAAAACAIcAiAAAAAgAAQCJAAEAjwCRAAAAEgACAJIAIACUBAkAlQCXAJkAGQ=="
+    )
+    (tmp / "AwtRenderProbe.class").write_bytes(base64.b64decode(awt_cls_b64))
+    awt_out = subprocess.check_output(
+        [str(rt / "java/bin/java"), "-Djava.awt.headless=true", "-cp", str(tmp), "AwtRenderProbe"],
+        text=True,
+    )
+    assert "AWT_RENDER_OK" in awt_out, f"Java AWT headless probe failed: {awt_out!r}"
+    print("[dsh-doc-runtime] non-root dsh self-check passed:", awt_out.strip())
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+PY'
 WORKDIR /home/dsh
 
 ENTRYPOINT ["tini", "-g", "--", "/opt/dsh-web/start.sh"]

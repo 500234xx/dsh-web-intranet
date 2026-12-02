@@ -247,7 +247,7 @@ GOLDEN_PYPI_PACKAGES: dict[str, dict] = {
     },
 }
 
-# 内网黄金标准 Node (npm) 主包字典（键为小写包名：@dsh-web/ui + 11 个通用开发主包）
+# 内网黄金标准 Node (npm) 主包字典（键为小写包名：@dsh-web/ui + 16 个前端与宿主文档/图像主包）
 GOLDEN_NPM_PACKAGES: dict[str, dict] = {
     "@dsh-web/ui": {
         "category": "ui",
@@ -269,9 +269,34 @@ GOLDEN_NPM_PACKAGES: dict[str, dict] = {
         "summary_zh": "Apache ECharts 企业级交互式统计图表与态势可视化引擎",
         "featured": True,
     },
+    "@napi-rs/canvas": {
+        "category": "viz",
+        "summary_zh": "基于 Skia 原生绑定的零系统依赖高性能 Node 2D 画布渲染与导图库",
+        "featured": True,
+    },
+    "sharp": {
+        "category": "viz",
+        "summary_zh": "基于 libvips 的高速图像缩放裁剪、页面转图、旋转纠偏与格式转换引擎",
+        "featured": True,
+    },
     "xlsx": {
         "category": "office",
         "summary_zh": "SheetJS 纯前端与 Node 电子表格（.xlsx / .csv）解析与导出库",
+        "featured": True,
+    },
+    "jszip": {
+        "category": "office",
+        "summary_zh": "ZIP 与 OOXML（.docx / .xlsx / .pptx / .ofd）归档流式解包与打包库",
+        "featured": True,
+    },
+    "@xmldom/xmldom": {
+        "category": "office",
+        "summary_zh": "兼容 W3C DOM Level 2 的纯离线 XML / OOXML / OFD 节点解析与序列化库",
+        "featured": True,
+    },
+    "pdfjs-dist": {
+        "category": "office",
+        "summary_zh": "Mozilla PDF.js 文档分页解析、版面文本坐标抽取与无头页面光栅化引擎",
         "featured": True,
     },
     "marked": {

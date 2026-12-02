@@ -9,6 +9,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.request
@@ -118,6 +119,23 @@ def force_unpublish(name: str, ver: str, only_version: bool,
     return False, last_err
 
 
+def _semver_sort_key(ver: str) -> tuple:
+    """按 SemVer 语义排序版本号，确保同包多版本（如 semver 7.6.3 与 7.10.0）由低到高依次发布。"""
+    clean = str(ver or "0.0.0").strip().lstrip("v")
+    core, _, pre = clean.partition("-")
+    core = core.split("+", 1)[0]
+    nums: list[int] = []
+    for part in core.split("."):
+        try:
+            nums.append(int(part))
+        except ValueError:
+            nums.append(0)
+    while len(nums) < 3:
+        nums.append(0)
+    # 正式版排在同核心版本的预发布版之后
+    return (tuple(nums), 1 if not pre else 0, pre)
+
+
 def main() -> int:
     if not BOT_PW:
         print("[market-publish] 未配置 MARKET_BOT_PASSWORD 环境变量，拒绝发布", file=sys.stderr)
@@ -135,12 +153,19 @@ def main() -> int:
     if not tgzs:
         print("[market-publish] market-bundles 里没有 tgz")
         return 1
-    # 先收集要发的版本；同版本但 dsh 或 peerDependenciesMeta 变了的
-    # 先 unpublish 再重发，其余幂等跳过
-    want = {t: tgz_meta(t) for t in tgzs}
+    # 先收集要发的版本并按 (包名, SemVer升序) 排列；同版本但 dsh、peerDependenciesMeta 或包体变了的
+    # 先 unpublish 再重发，其余幂等跳过；若源上已存在更高版本则附带独立 dist-tag 避免 npm 10 拒绝覆盖 latest
+    raw_want = [(t, tgz_meta(t)) for t in tgzs]
+    raw_want.sort(
+        key=lambda pair: (
+            str(pair[1].get("name") or ""),
+            _semver_sort_key(str(pair[1].get("version") or "0.0.0")),
+            pair[0].name,
+        )
+    )
     have_cache: dict[str, dict] = {}
     ok = skipped = failed = 0
-    for t, meta in want.items():
+    for t, meta in raw_want:
         name, ver = meta["name"], meta["version"]
         if name not in have_cache:
             have_cache[name] = published_meta(name)
@@ -164,11 +189,21 @@ def main() -> int:
                 continue
             if only_ver:
                 have_cache[name] = {}
+            else:
+                have_cache[name].pop(ver, None)
             print(f"[market-publish] {name}@{ver} 元数据或包体已更新，重发")
-        r = subprocess.run(
-            ["npm", "publish", str(t), "--registry", REG,
-             "--userconfig", str(npmrc), "--ignore-scripts"],
-            capture_output=True, text=True)
+        cur_key = _semver_sort_key(ver)
+        has_higher = any(
+            _semver_sort_key(ev) > cur_key for ev in (have_cache.get(name) or {}).keys()
+        )
+        pub_cmd = [
+            "npm", "publish", str(t), "--registry", REG,
+            "--userconfig", str(npmrc), "--ignore-scripts",
+        ]
+        if has_higher:
+            safe_tag = "legacy-" + re.sub(r"[^0-9A-Za-z-]+", "-", str(ver)).strip("-")
+            pub_cmd.extend(["--tag", safe_tag])
+        r = subprocess.run(pub_cmd, capture_output=True, text=True)
         if r.returncode == 0:
             ok += 1
             have_cache[name][ver] = meta

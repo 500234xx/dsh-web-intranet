@@ -11,6 +11,7 @@ import {
   StatusDot,
   Tabs,
   Tag,
+  expectedUrlUser,
   platformFetch,
   useConfirm,
   useToast,
@@ -23,12 +24,6 @@ import { WorkshopEditorPage } from '../workshop/WorkshopEditorPage.jsx';
 import { CatalogGrid } from './CatalogGrid.jsx';
 import { CatalogItemDrawer } from './CatalogItemDrawer.jsx';
 import { IntranetMirrorsPanel } from './IntranetMirrorsPanel.jsx';
-
-function expectedUrlUser() {
-  if (typeof location === 'undefined') return '';
-  const m = location.pathname.match(/^\/user\/([^/]+)(?:\/|$)/);
-  return m ? decodeURIComponent(m[1]) : '';
-}
 
 function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
   const confirm = useConfirm();

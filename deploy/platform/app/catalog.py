@@ -1309,6 +1309,109 @@ _TGZ_SINGLE_FILE_MAX = 20 * 1024 * 1024
 _TGZ_UNCOMPRESSED_MAX = 80 * 1024 * 1024
 _ZIP_SINGLE_FILE_MAX = 2 * 1024 * 1024
 _ZIP_UNCOMPRESSED_MAX = 12 * 1024 * 1024
+_DISABLED_CLIENT_INJECTS = {
+    "@deepseek-ai/dsh-client-ui-plugin-manager",
+    "@deepseek-ai/dsh-client-ui-settings-plugins",
+}
+_HOST_SERVICE_SIGNAL_RE = re.compile(
+    r"\b(?:connection|fetch\.register|agentTools|mcpManager|commands|agentPresets|systemPrompt|import\s*\(|require\s*\(|node:)\b"
+)
+
+
+def normalize_plugin_tgz_for_intranet(data: bytes, manifest: dict) -> tuple[bytes, dict, bool]:
+    """对上传的插件/业务应用 .tgz 执行内网离线兼容清洗，并识别是否包含非空 Node 宿主服务（cordis.patch.yml + host.js）：
+    1. 放宽 @deepseek-ai/* peerDependencies 为 '*' 并标记 peerDependenciesMeta[*].optional = True（防止离线 pnpm auto-install-peers 404）；
+    2. 移除 engines.dsh 版本锁与已停用客户端注入项；
+    3. 识别非托管外部容器（无 service/）且携带真实宿主逻辑或运行期 npm 依赖的业务应用（has_host_service=True）。
+    """
+    cleaned_manifest = json.loads(json.dumps(manifest))
+    changed = False
+
+    if isinstance(cleaned_manifest.get("engines"), dict) and "dsh" in cleaned_manifest["engines"]:
+        cleaned_manifest["engines"].pop("dsh", None)
+        if not cleaned_manifest["engines"]:
+            cleaned_manifest.pop("engines", None)
+        changed = True
+
+    dsh_meta = cleaned_manifest.get("dsh") if isinstance(cleaned_manifest.get("dsh"), dict) else {}
+    if isinstance(dsh_meta.get("client"), dict) and isinstance(dsh_meta["client"].get("inject"), list):
+        orig_inject = dsh_meta["client"]["inject"]
+        kept_inject = [x for x in orig_inject if str(x).strip() not in _DISABLED_CLIENT_INJECTS]
+        if kept_inject != orig_inject:
+            dsh_meta["client"]["inject"] = kept_inject
+            changed = True
+
+    peer_deps = cleaned_manifest.get("peerDependencies")
+    if isinstance(peer_deps, dict) and peer_deps:
+        peer_meta = (
+            dict(cleaned_manifest.get("peerDependenciesMeta"))
+            if isinstance(cleaned_manifest.get("peerDependenciesMeta"), dict)
+            else {}
+        )
+        for p_name in list(peer_deps.keys()):
+            if str(p_name).startswith("@deepseek-ai/") and peer_deps[p_name] != "*":
+                peer_deps[p_name] = "*"
+                changed = True
+            cur_pm = peer_meta.get(p_name)
+            if not isinstance(cur_pm, dict) or cur_pm.get("optional") is not True:
+                peer_meta[p_name] = {**(cur_pm if isinstance(cur_pm, dict) else {}), "optional": True}
+                changed = True
+        if cleaned_manifest.get("peerDependenciesMeta") != peer_meta:
+            cleaned_manifest["peerDependenciesMeta"] = peer_meta
+            changed = True
+
+    entries: list[tuple[str, bytes, int]] = []
+    entry_map: dict[str, bytes] = {}
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
+        for m in tf.getmembers():
+            if not m.isfile():
+                continue
+            norm = m.name.replace("\\", "/").lstrip("./")
+            fp = tf.extractfile(m)
+            raw = fp.read() if fp is not None else b""
+            entries.append((norm, raw, m.mode or 0o644))
+            entry_map[norm] = raw
+
+    has_host_service = False
+    explicit_flag = dsh_meta.get("requiresHostBoot")
+    has_patch = bool(
+        (isinstance(dsh_meta.get("bundle"), dict) and dsh_meta["bundle"].get("patch"))
+        or "package/cordis.patch.yml" in entry_map
+        or "package/cordis.patch.yaml" in entry_map
+    )
+    has_external_be = isinstance(dsh_meta.get("backend"), dict) and bool(
+        dsh_meta["backend"].get("serviceName") or dsh_meta["backend"].get("name")
+    )
+    if explicit_flag is True:
+        has_host_service = True
+    elif explicit_flag is False or has_external_be:
+        has_host_service = False
+    elif has_patch:
+        deps = cleaned_manifest.get("dependencies") if isinstance(cleaned_manifest.get("dependencies"), dict) else {}
+        if any(k and k != "@dsh-web/ui" for k in deps):
+            has_host_service = True
+        else:
+            main_rel = str(cleaned_manifest.get("main") or "host.js").strip().lstrip("./")
+            host_bytes = entry_map.get(f"package/{main_rel}") or entry_map.get("package/host.js") or b""
+            if host_bytes:
+                host_src = host_bytes.decode("utf-8", errors="ignore")
+                stripped = re.sub(r"/\*[\s\S]*?\*/|//.*$", "", host_src, flags=re.M)
+                if _HOST_SERVICE_SIGNAL_RE.search(stripped):
+                    has_host_service = True
+
+    if not changed:
+        return data, cleaned_manifest, has_host_service
+
+    new_pkg_bytes = (json.dumps(cleaned_manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    out_buf = io.BytesIO()
+    with tarfile.open(fileobj=out_buf, mode="w:gz") as tf_out:
+        for arc, content, mode in entries:
+            body = new_pkg_bytes if arc == "package/package.json" else content
+            ti = tarfile.TarInfo(arc)
+            ti.size = len(body)
+            ti.mode = mode
+            tf_out.addfile(ti, io.BytesIO(body))
+    return out_buf.getvalue(), cleaned_manifest, has_host_service
 
 
 def split_tgz_frontend_and_service(data: bytes, pkg: str, dsh: dict) -> tuple[bytes, bytes | None, dict]:
@@ -3012,6 +3115,14 @@ def register_catalog_routes(
                     await _cleanup_managed_service(managed_svc_name)
                 return _err(400, "MCP 服务地址不可达: " + "、".join(dead))
 
+        has_host_service = False
+        if kind == "plugin":
+            frontend_data, manifest, has_host_service = normalize_plugin_tgz_for_intranet(
+                frontend_data, manifest
+            )
+            if service_tar is not None:
+                has_host_service = False
+
         reg = _registry()
         ok, status_msg = publish_tgz_to_registry(frontend_data, manifest, reg)
         if not ok:
@@ -3046,6 +3157,7 @@ def register_catalog_routes(
             **({"mcp": dsh.get("mcp")} if kind == "mcp" and dsh.get("mcp") else {}),
             **({"preset": dsh.get("preset")} if kind == "preset" and dsh.get("preset") else {}),
             **({"appKind": dsh.get("appKind")} if dsh.get("appKind") else {}),
+            **({"hasHostService": True} if has_host_service else {}),
             **({"market": mkt} if mkt else {}),
             **(
                 {

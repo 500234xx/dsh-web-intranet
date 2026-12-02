@@ -1,13 +1,8 @@
 import { useEffect, useState } from 'react';
-import { platformFetch, warmSession } from '@dsh-web/ui';
+import { expectedUrlUser, platformFetch, warmSession } from '@dsh-web/ui';
 
+export { expectedUrlUser };
 export const PBASE = '/services/platform';
-
-export function expectedUrlUser() {
-  if (typeof location === 'undefined') return '';
-  const m = location.pathname.match(/^\/user\/([^/]+)(?:\/|$)/);
-  return m ? decodeURIComponent(m[1]) : '';
-}
 
 function getIdentityState() {
   if (!globalThis.__dshNavIdentityState) {

@@ -555,6 +555,8 @@ function runSkillScriptInSandbox({ targetFile, content, args, skillMd, files }) 
         cwd: sandboxWorkspace,
         env: {
           ...cleanBaseEnv,
+          LANG: cleanBaseEnv.LANG || 'C.UTF-8',
+          DSH_DOC_RUNTIME_DIR: cleanBaseEnv.DSH_DOC_RUNTIME_DIR || '/opt/dsh-runtime',
           SKILL_DIR: runDir,
           WORKSPACE_DIR: sandboxWorkspace,
           PYTHONIOENCODING: 'utf-8',
@@ -1053,7 +1055,46 @@ async function probeRemoteConnector({ url, headers, workshopId }) {
   })
 }
 
-function resolveClientBundleFromDir(pkgRoot) {
+const HOST_SERVICE_SIGNAL_RE =
+  /\b(?:connection|fetch\.register|agentTools|mcpManager|commands|agentPresets|systemPrompt|import\s*\(|require\s*\(|node:)\b/
+
+function detectRequiresHostBoot(pkgRoot, manifest = {}, spec = {}) {
+  const dshMeta = manifest && typeof manifest.dsh === 'object' ? manifest.dsh : {}
+  if (dshMeta.requiresHostBoot === true || spec.requiresHostBoot === true) return true
+  if (dshMeta.requiresHostBoot === false) return false
+  const hasExternalBackend = Boolean(
+    (dshMeta.backend && (dshMeta.backend.serviceName || dshMeta.backend.name)) ||
+      spec.managedService ||
+      spec.managed_service,
+  )
+  if (hasExternalBackend) return false
+  if (spec.hasHostService === true) return true
+
+  const hasPatch = Boolean(
+    (dshMeta.bundle && dshMeta.bundle.patch) ||
+      (pkgRoot && existsSync(join(pkgRoot, 'cordis.patch.yml'))) ||
+      (pkgRoot && existsSync(join(pkgRoot, 'cordis.patch.yaml'))),
+  )
+  if (!hasPatch) return false
+
+  const deps = manifest && typeof manifest.dependencies === 'object' ? manifest.dependencies : {}
+  if (Object.keys(deps).some((k) => k && k !== '@dsh-web/ui')) return true
+
+  const mainRel = String(manifest.main || 'host.js').replace(/^\.\//, '').replace(/^\/+/, '')
+  if (pkgRoot && mainRel && !mainRel.split('/').includes('..')) {
+    const hostPath = join(pkgRoot, mainRel)
+    if (hostPath.startsWith(pkgRoot) && existsSync(hostPath)) {
+      try {
+        const rawHost = readFileSync(hostPath, 'utf8')
+        const stripped = rawHost.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '')
+        if (HOST_SERVICE_SIGNAL_RE.test(stripped)) return true
+      } catch {}
+    }
+  }
+  return false
+}
+
+function resolveClientBundleFromDir(pkgRoot, spec = {}) {
   if (!existsSync(pkgRoot)) return null
   let manifest = {}
   const pkgJsonPath = join(pkgRoot, 'package.json')
@@ -1074,7 +1115,11 @@ function resolveClientBundleFromDir(pkgRoot) {
   if (!clientPath.startsWith(pkgRoot) || !existsSync(clientPath)) {
     return { error: '该应用包不含前端客户端模块（package/lib/client.js）', status: 404 }
   }
-  return { code: readFileSync(clientPath, 'utf8'), manifest }
+  return {
+    code: readFileSync(clientPath, 'utf8'),
+    manifest,
+    requiresHostBoot: detectRequiresHostBoot(pkgRoot, manifest, spec),
+  }
 }
 
 function normalizeSkillMarkdown(rawMd, skillId, rowMeta = {}) {
@@ -1272,6 +1317,9 @@ function normalizeAppEntry(row, staticVersions = {}) {
       (managedService ? `/services/platform/apps/${managedService}` : ''),
   ).trim()
   const staticBootVersion = String(staticVersions[row.item] || '')
+  const hasHostService = Boolean(
+    !managedService && (row.hasHostService || spec.hasHostService || spec.requiresHostBoot),
+  )
   return {
     item: row.item,
     category: 'app',
@@ -1280,11 +1328,13 @@ function normalizeAppEntry(row, staticVersions = {}) {
     description: row.description || (spec.market && spec.market.description) || '',
     version,
     staticBootVersion,
+    hasHostService,
     managedService,
     managedGatewayPrefix,
     spec: {
       ...spec,
       version,
+      ...(hasHostService ? { hasHostService: true } : {}),
       ...(managedService ? { managedService, managedGatewayPrefix } : {}),
     },
   }
@@ -1311,7 +1361,7 @@ async function fetchAppClientFromRegistry(appMeta) {
 
   // 2. 持久卷已安装的 web profile node_modules 直接命中（零网络请求）
   const profilePkgRoot = join(DSH_HOME, 'profiles', 'web', 'node_modules', ...pkg.split('/'))
-  const localProfileBundle = resolveClientBundleFromDir(profilePkgRoot)
+  const localProfileBundle = resolveClientBundleFromDir(profilePkgRoot, appMeta.spec || {})
   if (
     localProfileBundle &&
     !localProfileBundle.error &&
@@ -1334,7 +1384,16 @@ async function fetchAppClientFromRegistry(appMeta) {
         typeof diskCached.code === 'string' &&
         diskCached.code.trim()
       ) {
-        const cached = { code: diskCached.code, manifest: diskCached.manifest || {} }
+        const cachedManifest = diskCached.manifest || {}
+        const inferredRequiresHostBoot =
+          typeof diskCached.requiresHostBoot === 'boolean'
+            ? diskCached.requiresHostBoot
+            : detectRequiresHostBoot('', cachedManifest, appMeta.spec || {})
+        const cached = {
+          code: diskCached.code,
+          manifest: cachedManifest,
+          requiresHostBoot: inferredRequiresHostBoot,
+        }
         cacheBundleInMemory(exactKey, cached)
         return { ok: true, ...cached }
       }
@@ -1394,7 +1453,7 @@ async function fetchAppClientFromRegistry(appMeta) {
     if (un.status !== 0) {
       return { ok: false, status: 502, error: '解包应用制品失败' }
     }
-    const resolved = resolveClientBundleFromDir(join(dir, 'package'))
+    const resolved = resolveClientBundleFromDir(join(dir, 'package'), appMeta.spec || {})
     if (!resolved || resolved.error) {
       return {
         ok: false,
@@ -1402,13 +1461,22 @@ async function fetchAppClientFromRegistry(appMeta) {
         error: (resolved && resolved.error) || '该应用包不含前端客户端模块（package/lib/client.js）',
       }
     }
-    const cached = { code: resolved.code, manifest: resolved.manifest }
+    const cached = {
+      code: resolved.code,
+      manifest: resolved.manifest,
+      requiresHostBoot: Boolean(resolved.requiresHostBoot),
+    }
     cacheBundleInMemory(exactKey, cached)
     try {
       mkdirSync(APP_CLIENT_CACHE_DIR, { recursive: true })
       writeFileSync(
         diskCacheFile,
-        JSON.stringify({ version, code: cached.code, manifest: cached.manifest }),
+        JSON.stringify({
+          version,
+          code: cached.code,
+          manifest: cached.manifest,
+          requiresHostBoot: cached.requiresHostBoot,
+        }),
         'utf8',
       )
     } catch {}
@@ -2027,6 +2095,7 @@ export async function apply(ctx) {
             version: appMeta.version,
             title: resolvedTitle,
             description: appMeta.description,
+            requiresHostBoot: Boolean(loaded.requiresHostBoot || appMeta.hasHostService),
             managedService: appMeta.managedService,
             managedGatewayPrefix: appMeta.managedGatewayPrefix,
             spec: appMeta.spec,

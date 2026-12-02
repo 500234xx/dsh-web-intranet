@@ -301,12 +301,19 @@ def sanitize_package_meta(
             out.pop("optionalDependencies", None)
 
     # 5. 放宽全部 @deepseek-ai/* peerDependencies 为 "*"，并将所有 peerDependencies
-    #    统一标记 optional: true，防止离线环境下 pnpm v9 auto-install-peers 404
+    #    统一标记 optional: true，防止离线环境下 pnpm v9 auto-install-peers 404；
+    #    同时剔除未在 peerDependencies 声明且不在当前离线闭包内的孤立 peerDependenciesMeta（如 @types/node）
     peer_deps = out.get("peerDependencies")
     if isinstance(peer_deps, dict):
         peer_meta = out.get("peerDependenciesMeta")
         if not isinstance(peer_meta, dict):
             peer_meta = {}
+        if available_pkg_names is not None:
+            peer_meta = {
+                k: v
+                for k, v in peer_meta.items()
+                if k in peer_deps or k in available_pkg_names
+            }
         touched_peers = False
         for peer_name in list(peer_deps.keys()):
             if str(peer_name).startswith("@deepseek-ai/"):
@@ -319,6 +326,16 @@ def sanitize_package_meta(
             touched_peers = True
         if touched_peers or peer_meta:
             out["peerDependenciesMeta"] = peer_meta
+        else:
+            out.pop("peerDependenciesMeta", None)
+    elif available_pkg_names is not None and isinstance(out.get("peerDependenciesMeta"), dict):
+        kept_peer_meta = {
+            k: v for k, v in out["peerDependenciesMeta"].items() if k in available_pkg_names
+        }
+        if kept_peer_meta:
+            out["peerDependenciesMeta"] = kept_peer_meta
+        else:
+            out.pop("peerDependenciesMeta", None)
 
     # 6. 顶层社区插件确保设置 dsh.kind = "plugin"，严禁设置 appKind = "business-app"，移除旧版兼容限制；
     #    黄金标准通用 npm 开发包及普通传递子依赖严禁注入 dsh.kind = "plugin"，避免混入能力广场
@@ -2674,6 +2691,17 @@ def main() -> None:
         missing_golden = GOLDEN_NPM_PACKAGE_NAMES - summary["found_golden"]
         if missing_golden:
             raise RuntimeError(f"以下黄金标准前端包未在构建暂存目录就绪: {sorted(missing_golden)}")
+        packed_pkg_names = set((summary.get("manifest") or {}).get("packages") or {})
+        if "sharp" in GOLDEN_NPM_PACKAGE_NAMES:
+            has_sharp_bin = any(
+                p.startswith("@img/sharp-") and "libvips" not in p for p in packed_pkg_names
+            )
+            if not has_sharp_bin:
+                raise RuntimeError("sharp 当前架构原生二进制子包（@img/sharp-*）未打包进入 market-bundles")
+        if "@napi-rs/canvas" in GOLDEN_NPM_PACKAGE_NAMES:
+            has_canvas_bin = any(p.startswith("@napi-rs/canvas-") for p in packed_pkg_names)
+            if not has_canvas_bin:
+                raise RuntimeError("@napi-rs/canvas 当前架构原生二进制子包（@napi-rs/canvas-*）未打包进入 market-bundles")
     finally:
         shutil.rmtree(STAGE, ignore_errors=True)
         subprocess.run(["npm", "cache", "clean", "--force"], check=False)

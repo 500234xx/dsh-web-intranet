@@ -278,7 +278,7 @@ function useHostTheme() {
   }, []);
   return theme;
 }
-function expectedHostUser() {
+function expectedUrlUser() {
   if (typeof location === "undefined") return "";
   const m = location.pathname.match(/^\/user\/([^/]+)(?:\/|$)/);
   return m ? decodeURIComponent(m[1]) : "";
@@ -292,7 +292,7 @@ function getGlobalWarmState() {
 function warmSession(_serviceBase = "/services/platform", force = false) {
   const state = getGlobalWarmState();
   if (state.inflight) return state.inflight;
-  const expected = expectedHostUser();
+  const expected = expectedUrlUser();
   if (!force && state.ready && (!expected || !state.verifiedUser || state.verifiedUser === expected)) {
     return Promise.resolve(true);
   }
@@ -652,11 +652,6 @@ var import_react5 = __toESM(require("react"), 1);
 // deploy/instance/plugins/dsh-web-nav/src/identity.js
 var import_react4 = require("react");
 var PBASE = "/services/platform";
-function expectedUrlUser() {
-  if (typeof location === "undefined") return "";
-  const m = location.pathname.match(/^\/user\/([^/]+)(?:\/|$)/);
-  return m ? decodeURIComponent(m[1]) : "";
-}
 function getIdentityState() {
   if (!globalThis.__dshNavIdentityState) {
     globalThis.__dshNavIdentityState = { cachedMe: null, inflightMe: null };

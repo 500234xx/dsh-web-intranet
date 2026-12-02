@@ -691,9 +691,9 @@ async def _audit_post_stop(spawner):
 c.Spawner.pre_spawn_hook = _llm_pre_spawn_hook
 c.Spawner.post_stop_hook = _audit_post_stop
 
-# 实例资源上限（DockerSpawner 原生支持 cpu_limit/mem_limit）
+# 实例资源上限（DockerSpawner 原生支持 cpu_limit/mem_limit；默认保底内存 4g 支撑 Chromium/Univer 与短时文档转换并发）
 _cpu = os.environ.get("DSH_INSTANCE_CPU_LIMIT")
-_mem = os.environ.get("DSH_INSTANCE_MEM_LIMIT")
+_mem = (os.environ.get("DSH_INSTANCE_MEM_LIMIT") or "4g").strip()
 if _cpu:
     c.DockerSpawner.cpu_limit = float(_cpu)
 if _mem:

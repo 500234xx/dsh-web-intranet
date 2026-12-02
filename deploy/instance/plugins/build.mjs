@@ -43,6 +43,12 @@ function smokeVerifyBundle(pluginName, code, outFile) {
   };
   const noop = () => null;
   const stubReact = {
+    Component: class Component {
+      constructor(props) {
+        this.props = props;
+      }
+      setState() {}
+    },
     createElement: noop,
     Fragment: Symbol('Fragment'),
     createContext: (def) => ({ Provider: noop, Consumer: noop, _currentValue: def }),

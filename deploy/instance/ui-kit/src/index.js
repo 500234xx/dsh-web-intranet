@@ -5,6 +5,7 @@ export {
   detectHostTheme,
   useHostTheme,
   getChartTokens,
+  expectedUrlUser,
   warmSession,
   platformFetch,
   fmtTime,

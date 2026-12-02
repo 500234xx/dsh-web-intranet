@@ -140,14 +140,18 @@ package/
     └── check_budget_table.py
 ```
 
-- **个人工作台容器开箱预装 Python 与命令行工具清单**（脚本内直接 `import` 零联网即跑）：
+- **个人工作台容器开箱预装 Python、离线文档运行时与宿主黄金 npm 包清单**（脚本与插件零公网直调）：
 
-| 能力领域 | 容器已预装可直接使用的库 / 工具 | 说明 |
+| 能力领域 | 容器已预装 / 内网源已就绪的库与运行时 | 说明 |
 | --- | --- | --- |
-| **表格与数据分析** | `pandas`、`openpyxl`、`XlsxWriter`、`tabulate` | 支持多工作表读写、高亮单元格着色与原生公式写入 |
-| **公文、课件与版式** | `python-docx`、`python-pptx`、`reportlab`、`pdfplumber`、`pypdf` | 支持 `.docx / .pptx` 标准化生成及 `.pdf` 跨页表格无损提取、拆并 |
-| **中文图表与解析** | `matplotlib`（预置思源黑体 `Noto Sans CJK SC`）、`Pillow`、`beautifulsoup4`、`lxml`、`pyyaml` | 绘制柱状图、折线图中文标题与坐标轴清晰零乱码 |
-| **命令行与离线源** | `python3`、`node`（v22）、`jq`、`qpdf`、`pdftoppm`、`pdftotext`、`zip / unzip` | 如需额外包，容器已预配平台内网离线 `pip` / `npm` 源免参安装 |
+| **表格与数据分析** | `pandas`、`openpyxl`、`XlsxWriter`、`xlrd`、`tabulate` | 支持多工作表读写、旧版 `.xls` 解析、高亮单元格着色与原生公式写入 |
+| **公文、课件与 PDF** | `python-docx`、`python-pptx`、`reportlab`、`pdfplumber`、`pypdf`、`PyMuPDF` | 支持 `.docx / .pptx` 标准化生成及 `.pdf` 跨页表格提取、页面渲染与拆并 |
+| **无头 LibreOffice 转换** | `soffice`（精简 `libreoffice-*-nogui` + 思源黑体 `fonts-noto-cjk`） | 支撑旧版 `.doc / .xls / .ppt` OLE 转换与精确版式转 PDF；非 root 用户使用独立 `-env:UserInstallation=file:///tmp/<目录> --headless --convert-to pdf/docx/xlsx/pptx` 短时调用 |
+| **全格式归档流式解压** | `7z`（`7zip` + `7zip-rar`）、`zip / unzip`、`qpdf` | 完整支持 `.rar`（含 RAR4/RAR5）、`.7z`、`.zip` 探测（`7z l -slt -ba -sccUTF-8`）与单成员流式提取（`7z x -so -spd -y --`） |
+| **无头 Java 17 渲染** | `java`（`openjdk-17-jre-headless`，含 `java.desktop` 模块） | 在 `-Djava.awt.headless=true` 下支持 `BufferedImage` / `Graphics2D` 图像与中文渲染，供随包携带的纯离线 OFD 国标凭证/公文解析及 PDFBox 等 JAR 直接调用 |
+| **统一标准寻址契约** | `DSH_DOC_RUNTIME_DIR=/opt/dsh-runtime` | 与桌面端 `runtime/<platform>-<arch>/` 100% 同构软链：`/opt/dsh-runtime/office/program/soffice`、`/opt/dsh-runtime/java/bin/java`、`/opt/dsh-runtime/7zip/7z`，双端同源插件零分支寻址 |
+| **中文图表与文本解析** | `matplotlib`（预置 `Noto Sans CJK SC`）、`Pillow`、`beautifulsoup4`、`lxml`、`pyyaml` | 绘制柱状图、折线图中文标题与坐标轴清晰零乱码 |
+| **宿主文档与前端黄金 npm 包** | `@dsh-web/ui`、`jszip@3.10.1`、`@xmldom/xmldom@0.9.12`、`pdfjs-dist@6.2.108`、`@napi-rs/canvas@1.0.8`、`sharp@0.35.4`（含 Linux x64 原生二进制子包）及 `echarts`、`xlsx`、`marked`、`dompurify`、`axios`、`dayjs`、`lodash-es`、`lucide-react`、`clsx`、`zustand`、`zod` | 全部预发布至内网 `verdaccio`，插件与业务应用 `.tgz` 仅需打包纯业务代码（`< 5MB`），安装时离线拉取宿主解析与光栅化依赖并在 Node 22 下直接 `import` |
 
 - **复合脚本型 `SKILL.md` 标准模板**：
 
@@ -649,9 +653,10 @@ async def create_borrow_record(request: Request):
     return {"ok": True, "operator": user, "real_name": real_name, "equip_name": equip_name}
 ```
 
-#### （3）前端挂载左侧主导航与青衡双主题自适应规范
+#### （3）前端挂载左侧主导航、Node 宿主型业务应用与青衡双主题自适应规范
 
-在 `package/lib/client.js` 中通过 `ctx.slots.register({ name: 'main', key: NS }, AppView)` 与 `ctx.slots.inject('sidebar.panellist', ...)` 注册一级入口；所有容器底色、文字、边框、输入框与按钮**必须使用青衡语义令牌**（如 `var(--q-bg)`、`var(--q-surface-1)`、`var(--q-text-1)`、`var(--q-text-2)`、`var(--q-line-strong)`、`var(--q-brand)`、`var(--q-text-on-brand)`，或从平台内网 `npm` 源引入 `@dsh-web/ui` 组件库），确保员工在「设置 → 偏好设置」切换浅色与深色外观时高对比清晰无死角。
+- **前端槽位与双主题规范**：在 `package/lib/client.js` 中通过 `ctx.slots.register({ name: 'main', key: NS }, AppView)` 与 `ctx.slots.inject('sidebar.panellist', ...)` 注册一级入口；所有容器底色、文字、边框、输入框与按钮**必须使用青衡语义令牌**（如 `var(--q-bg)`、`var(--q-surface-1)`、`var(--q-text-1)`、`var(--q-text-2)`、`var(--q-line-strong)`、`var(--q-brand)`、`var(--q-text-on-brand)`，或从平台内网 `npm` 源引入 `@dsh-web/ui` 组件库），确保员工在「设置 → 偏好设置」切换浅色与深色外观时高对比清晰无死角。
+- **个人容器 Node 宿主增强型业务应用（`cordis.patch.yml` + `host.js`，无 `package/service/`）**：针对需要直接读写本人工作空间文档、调用容器内 `DSH_DOC_RUNTIME_DIR=/opt/dsh-runtime`（`soffice` / `7z` / `java`）或复用内网 `verdaccio` 黄金依赖包（`jszip`、`@xmldom/xmldom`、`pdfjs-dist`、`@napi-rs/canvas`、`sharp`）的单人隔离型业务应用，只需将 `dsh.kind: "plugin"`、`dsh.appKind: "business-app"`、`cordis.patch.yml`、`host.js` 与 `lib/client.js` 打成轻量纯代码 `.tgz`（`< 5MB`）经 `/ops → 导入标准包 (.tgz)` 上传并勾选授权组织：实例启动期由 `fulfill-plugins.sh` 从内网 `verdaccio` 离线装入 `web` profile 并挂载左侧一级导航，撤销授权 `< 1s` 即时隐藏；若已在线未重启实例新获授权，工作台自动展示青衡「重启工作台以启用应用服务」引导页与错误边界保护，杜绝未加载宿主路由时动态执行前端代码引发界面异常。
 
 ---
 

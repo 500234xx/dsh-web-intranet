@@ -256,6 +256,9 @@ elif [ "${1:-}" != "--as-user" ]; then
 fi
 
 export HOME=/home/dsh
+export LANG="${LANG:-C.UTF-8}"
+export LC_ALL="${LC_ALL:-C.UTF-8}"
+export DSH_DOC_RUNTIME_DIR="${DSH_DOC_RUNTIME_DIR:-/opt/dsh-runtime}"
 export DSH_HOME="${DSH_HOME:-/home/dsh/.dsh}"
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-/root/.cache/ms-playwright}"
 export DSH_TELEMETRY_DISABLED=1

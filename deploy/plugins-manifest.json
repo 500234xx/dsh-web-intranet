@@ -394,6 +394,11 @@
     { "name": "xlsx", "version": "0.18.5" },
     { "name": "marked", "version": "15.0.3" },
     { "name": "dompurify", "version": "3.2.3" },
-    { "name": "zod", "version": "3.24.1" }
+    { "name": "zod", "version": "3.24.1" },
+    { "name": "jszip", "version": "3.10.1" },
+    { "name": "@xmldom/xmldom", "version": "0.9.12" },
+    { "name": "pdfjs-dist", "version": "6.2.108" },
+    { "name": "@napi-rs/canvas", "version": "1.0.8" },
+    { "name": "sharp", "version": "0.35.4" }
   ]
 }

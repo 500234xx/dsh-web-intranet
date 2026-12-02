@@ -185,7 +185,7 @@ export function getChartTokens(theme = 'light') {
 }
 
 // 跨插件全局共享的同源 OAuth 会话预热状态机（挂在 globalThis，彻底消除多插件并发写 OAUTH_STATE_COOKIE 竞争）
-function expectedHostUser() {
+export function expectedUrlUser() {
   if (typeof location === 'undefined') return '';
   const m = location.pathname.match(/^\/user\/([^/]+)(?:\/|$)/);
   return m ? decodeURIComponent(m[1]) : '';
@@ -201,7 +201,7 @@ function getGlobalWarmState() {
 export function warmSession(_serviceBase = '/services/platform', force = false) {
   const state = getGlobalWarmState();
   if (state.inflight) return state.inflight;
-  const expected = expectedHostUser();
+  const expected = expectedUrlUser();
   if (!force && state.ready && (!expected || !state.verifiedUser || state.verifiedUser === expected)) {
     return Promise.resolve(true);
   }

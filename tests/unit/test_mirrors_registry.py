@@ -1198,6 +1198,11 @@ def test_golden_seed_packages_dual_abi_and_volume_diff_sync_without_resurrection
         "marked": "15.0.3",
         "dompurify": "3.2.3",
         "zod": "3.24.1",
+        "jszip": "3.10.1",
+        "@xmldom/xmldom": "0.9.12",
+        "pdfjs-dist": "6.2.108",
+        "@napi-rs/canvas": "1.0.8",
+        "sharp": "0.35.4",
     }
     stage = tmp_path / "cb-stage"
     out_bundles = tmp_path / "cb-out"
@@ -1244,7 +1249,7 @@ def test_mirrors_categories_dsh_isolation_n1_perf_meta_override_and_requests_loo
     assert [c["id"] for c in PYPI_CATEGORIES] == ["data", "office", "web", "db", "parse", "deps"]
     assert [c["id"] for c in NPM_CATEGORIES] == ["ui", "viz", "office", "utils", "build", "deps"]
     assert len(GOLDEN_PYPI_PACKAGES) >= 35
-    assert len(GOLDEN_NPM_PACKAGES) == 12
+    assert len(GOLDEN_NPM_PACKAGES) == 17
     assert GOLDEN_NPM_PACKAGES["@dsh-web/ui"]["category"] == "ui"
     assert GOLDEN_NPM_PACKAGES["@dsh-web/ui"]["featured"] is True
 
@@ -1649,5 +1654,200 @@ def test_mirrors_categories_dsh_isolation_n1_perf_meta_override_and_requests_loo
         "/admin/mirrors/requests/",
     ):
         assert ops_token in ops_catalog_js, f"missing ops UI token {ops_token!r} in ops_ui/panels/catalog.js"
+
+
+def test_doc_runtime_golden_native_bundles_and_host_business_app_contracts(tmp_path):
+    """验证跨场景通用离线文档运行时、5 款宿主文档/图像黄金 npm 包闭包清洗与宿主型 business-app 装载防护：
+    1. Dockerfile & start.sh 声明 DSH_DOC_RUNTIME_DIR=/opt/dsh-runtime、同构三软链、无头 LibreOffice、7zip+p7zip-rar 与 openjdk-17-jre-headless；
+    2. community-bundles.py 保留 Linux x64 原生 optionalDependencies 子包（.node/.so*），剔除异构平台依赖、过严 engines 与孤立 peerDependenciesMeta；
+    3. market-publish.py 按 SemVer 升序排列同包多版本（如 7.6.3 先于 7.10.0），防止 npm 10 latest 标签冲突；
+    4. normalize_plugin_tgz_for_intranet 与 hotAppsManager 正确识别含 cordis.patch.yml + host.js 的宿主型业务应用，清洗离线 peerDependencies 并提供未重启引导与 React 错误边界隔离。
+    """
+    from app.catalog import normalize_plugin_tgz_for_intranet
+
+    # 1. 实例镜像与启动脚本 /opt/dsh-runtime 标准契约
+    dockerfile_txt = (REPO_ROOT / "deploy/instance/Dockerfile").read_text(encoding="utf-8")
+    start_sh_txt = (REPO_ROOT / "deploy/instance/start.sh").read_text(encoding="utf-8")
+    compose_core_txt = (REPO_ROOT / "deploy/stacks/04-core/compose.yml").read_text(encoding="utf-8")
+    env_example_txt = (REPO_ROOT / "deploy/.env.example").read_text(encoding="utf-8")
+
+    for req_pkg in (
+        "DSH_DOC_RUNTIME_DIR=/opt/dsh-runtime",
+        "libreoffice-core-nogui",
+        "libreoffice-writer-nogui",
+        "libreoffice-calc-nogui",
+        "libreoffice-impress-nogui",
+        "7zip",
+        "p7zip-rar",
+        "openjdk-17-jre-headless",
+        "ln -sfn /usr/bin/soffice /opt/dsh-runtime/office/program/soffice",
+        "ln -sfn /usr/bin/java /opt/dsh-runtime/java/bin/java",
+        "ln -sfn /usr/bin/7z /opt/dsh-runtime/7zip/7z",
+    ):
+        assert req_pkg in dockerfile_txt, f"Dockerfile missing runtime contract token: {req_pkg}"
+    assert "xserver-xorg" not in dockerfile_txt
+    assert 'export DSH_DOC_RUNTIME_DIR="${DSH_DOC_RUNTIME_DIR:-/opt/dsh-runtime}"' in start_sh_txt
+    assert "DSH_INSTANCE_MEM_LIMIT=4g" in env_example_txt
+    assert "${DSH_INSTANCE_MEM_LIMIT:-4g}" in compose_core_txt
+
+    # 2. community-bundles.py 原生二进制子包保留、异构 optionalDependencies 裁剪与 engines 剥离
+    cb = _load_module_from_path("dsh_cb_native_doc", REPO_ROOT / "deploy/instance/community-bundles.py")
+    stage = tmp_path / "native-stage"
+    out_dir = tmp_path / "native-out"
+
+    pkg_specs = [
+        (
+            "sharp",
+            {
+                "name": "sharp",
+                "version": "0.35.4",
+                "engines": {"node": ">=20.9.0"},
+                "dependencies": {"semver": "^7.8.5"},
+                "optionalDependencies": {
+                    "@img/sharp-linux-x64": "0.35.4",
+                    "@img/sharp-libvips-linux-x64": "1.3.3",
+                    "@img/sharp-darwin-arm64": "0.35.4",
+                    "@img/sharp-win32-x64": "0.35.4",
+                },
+                "peerDependenciesMeta": {"@types/node": {"optional": True}},
+            },
+            {},
+        ),
+        (
+            "@img/sharp-linux-x64",
+            {
+                "name": "@img/sharp-linux-x64",
+                "version": "0.35.4",
+                "os": ["linux"],
+                "cpu": ["x64"],
+                "optionalDependencies": {"@img/sharp-libvips-linux-x64": "1.3.3"},
+            },
+            {"lib/sharp-linux-x64.node": b"\x7fELF-sharp-native"},
+        ),
+        (
+            "@img/sharp-libvips-linux-x64",
+            {"name": "@img/sharp-libvips-linux-x64", "version": "1.3.3", "os": ["linux"], "cpu": ["x64"]},
+            {"lib/libvips-cpp.so.42": b"\x7fELF-libvips"},
+        ),
+        (
+            "@napi-rs/canvas",
+            {
+                "name": "@napi-rs/canvas",
+                "version": "1.0.8",
+                "optionalDependencies": {
+                    "@napi-rs/canvas-linux-x64-gnu": "1.0.8",
+                    "@napi-rs/canvas-darwin-arm64": "1.0.8",
+                    "@napi-rs/canvas-win32-x64-msvc": "1.0.8",
+                },
+            },
+            {},
+        ),
+        (
+            "@napi-rs/canvas-linux-x64-gnu",
+            {"name": "@napi-rs/canvas-linux-x64-gnu", "version": "1.0.8", "os": ["linux"], "cpu": ["x64"]},
+            {"skia.linux-x64-gnu.node": b"\x7fELF-skia"},
+        ),
+        (
+            "pdfjs-dist",
+            {
+                "name": "pdfjs-dist",
+                "version": "6.2.108",
+                "engines": {"node": ">=22.13.0 || >=24"},
+                "optionalDependencies": {"@napi-rs/canvas": "^1.0.0"},
+            },
+            {"legacy/build/pdf.mjs": b"export const version = '6.2.108';\n"},
+        ),
+    ]
+    for pname, pmeta, extra_files in pkg_specs:
+        pdir = stage / "node_modules" / Path(*pname.split("/"))
+        pdir.mkdir(parents=True, exist_ok=True)
+        (pdir / "package.json").write_text(json.dumps(pmeta), encoding="utf-8")
+        for rel_f, f_bytes in extra_files.items():
+            fp = pdir / rel_f
+            fp.parent.mkdir(parents=True, exist_ok=True)
+            fp.write_bytes(f_bytes)
+
+    res = cb.pack_stage_directory(stage, out_dir)
+    assert {"sharp", "@napi-rs/canvas", "pdfjs-dist"}.issubset(res["found_golden"])
+    assert (out_dir / "img__sharp-linux-x64-0.35.4.tgz").is_file()
+    assert (out_dir / "img__sharp-libvips-linux-x64-1.3.3.tgz").is_file()
+    assert (out_dir / "napi-rs__canvas-linux-x64-gnu-1.0.8.tgz").is_file()
+
+    with tarfile.open(out_dir / "sharp-0.35.4.tgz", "r:gz") as tf:
+        sharp_meta = json.loads(tf.extractfile("package/package.json").read())
+        assert "engines" not in sharp_meta
+        assert "dsh" not in sharp_meta
+        assert "peerDependenciesMeta" not in sharp_meta
+        assert sharp_meta["optionalDependencies"] == {
+            "@img/sharp-linux-x64": "0.35.4",
+            "@img/sharp-libvips-linux-x64": "1.3.3",
+        }
+    with tarfile.open(out_dir / "img__sharp-linux-x64-0.35.4.tgz", "r:gz") as tf:
+        assert tf.extractfile("package/lib/sharp-linux-x64.node").read() == b"\x7fELF-sharp-native"
+    with tarfile.open(out_dir / "pdfjs-dist-6.2.108.tgz", "r:gz") as tf:
+        pdfjs_meta = json.loads(tf.extractfile("package/package.json").read())
+        assert "engines" not in pdfjs_meta
+        assert pdfjs_meta["optionalDependencies"] == {"@napi-rs/canvas": "^1.0.0"}
+
+    # 3. market-publish.py SemVer 排序契约（7.6.3 排在 7.10.0 之前）
+    mp = _load_module_from_path("dsh_mp_semver", REPO_ROOT / "deploy/instance/market-publish.py")
+    versions = ["7.10.0", "7.6.3", "7.8.5-rc.1", "7.8.5"]
+    assert sorted(versions, key=mp._semver_sort_key) == ["7.6.3", "7.8.5-rc.1", "7.8.5", "7.10.0"]
+
+    # 4. 宿主型 business-app (cordis.patch.yml + host.js) 离线归一化与前端热挂载保护
+    app_manifest = {
+        "name": "dsh-doc-archive-workbench",
+        "version": "1.0.0",
+        "main": "host.js",
+        "exports": {"./client": "./lib/client.js"},
+        "engines": {"node": ">=22", "dsh": "^0.2.0"},
+        "dependencies": {"jszip": "^3.10.1", "sharp": "^0.35.4"},
+        "peerDependencies": {
+            "@deepseek-ai/dsh-client-locale": "^0.2.2",
+            "react": "^18.0.0",
+        },
+        "dsh": {
+            "kind": "plugin",
+            "appKind": "business-app",
+            "title": "通用档案归档台",
+            "bundle": {"patch": "./cordis.patch.yml"},
+            "client": {
+                "platform": "web",
+                "inject": [
+                    "@deepseek-ai/dsh-client-locale",
+                    "@deepseek-ai/dsh-client-ui-plugin-manager",
+                ],
+            },
+        },
+    }
+    raw_buf = io.BytesIO()
+    with tarfile.open(fileobj=raw_buf, mode="w:gz") as tf:
+        for arc, body in [
+            ("package/package.json", json.dumps(app_manifest).encode("utf-8")),
+            ("package/cordis.patch.yml", b"- insert:\n    - id: doc-archive\n      name: ./host.js\n"),
+            ("package/host.js", b"export const inject = ['connection']; export function apply(ctx) { ctx.connection.fetch.register({ path: '/api/doc-archive/ping', methods: ['GET'], fetch: async () => new Response('ok') }); }\n"),
+            ("package/lib/client.js", b"window.__ModuleLoader__.load({ id: 'dsh-doc-archive-workbench', factory: () => ({ apply() {} }) });\n"),
+        ]:
+            ti = tarfile.TarInfo(arc)
+            ti.size = len(body)
+            tf.addfile(ti, io.BytesIO(body))
+
+    norm_bytes, norm_manifest, has_host = normalize_plugin_tgz_for_intranet(raw_buf.getvalue(), app_manifest)
+    assert has_host is True
+    assert "dsh" not in (norm_manifest.get("engines") or {})
+    assert norm_manifest["peerDependencies"]["@deepseek-ai/dsh-client-locale"] == "*"
+    assert norm_manifest["peerDependenciesMeta"]["@deepseek-ai/dsh-client-locale"] == {"optional": True}
+    assert norm_manifest["peerDependenciesMeta"]["react"] == {"optional": True}
+    assert norm_manifest["dsh"]["client"]["inject"] == ["@deepseek-ai/dsh-client-locale"]
+    with tarfile.open(fileobj=io.BytesIO(norm_bytes), mode="r:gz") as tf_check:
+        inner_pkg = json.loads(tf_check.extractfile("package/package.json").read())
+        assert inner_pkg["peerDependenciesMeta"]["@deepseek-ai/dsh-client-locale"] == {"optional": True}
+
+    hot_mgr_src = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/apps/hotAppsManager.jsx").read_text("utf-8")
+    market_compiled = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/lib/client.js").read_text("utf-8")
+    assert "DynamicSlotErrorBoundary" in hot_mgr_src
+    assert "mountPendingHostRestartFallback" in hot_mgr_src
+    assert "立即重启工作台启用" in market_compiled
+
 
 

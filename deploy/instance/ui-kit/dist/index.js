@@ -252,7 +252,7 @@ function getChartTokens(theme = "light") {
     series: dark ? ["#4CC3AE", "#6F9BAB", "#C9A868", "#9C88AE", "#9DAA74", "#5C6766"] : ["#006B5B", "#4F7A8A", "#A88A52", "#7D6A8C", "#7F8C5A", "#A9B2B0"]
   };
 }
-function expectedHostUser() {
+function expectedUrlUser() {
   if (typeof location === "undefined") return "";
   const m = location.pathname.match(/^\/user\/([^/]+)(?:\/|$)/);
   return m ? decodeURIComponent(m[1]) : "";
@@ -266,7 +266,7 @@ function getGlobalWarmState() {
 function warmSession(_serviceBase = "/services/platform", force = false) {
   const state = getGlobalWarmState();
   if (state.inflight) return state.inflight;
-  const expected = expectedHostUser();
+  const expected = expectedUrlUser();
   if (!force && state.ready && (!expected || !state.verifiedUser || state.verifiedUser === expected)) {
     return Promise.resolve(true);
   }
@@ -1634,6 +1634,7 @@ export {
   avatarSlot,
   detectHostTheme,
   ensureQinghengStyles,
+  expectedUrlUser,
   fillComposerInput,
   fmtTime,
   formatBytes,

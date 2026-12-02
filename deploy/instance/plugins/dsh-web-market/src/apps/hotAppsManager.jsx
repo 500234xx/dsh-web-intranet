@@ -4,10 +4,13 @@ import * as JsxRuntimeModule from 'react/jsx-runtime';
 import * as PrimitivesModule from '@deepseek-ai/dsh-client-ui-primitives';
 import * as SlotsModule from '@deepseek-ai/dsh-client-ui-slots';
 import * as UiKitModule from '@dsh-web/ui';
-import { Icon, instanceApiUrl } from '@dsh-web/ui';
+import { Button, Icon, QinghengRoot, expectedUrlUser, instanceApiUrl, platformFetch } from '@dsh-web/ui';
+import { PBASE } from '../defaults.js';
 import { runtimeBus } from '../runtimeBus.js';
 
 import pluginsManifest from '../../../../../plugins-manifest.json';
+
+const React = ReactModule.default || ReactModule;
 
 const BUILTIN_PANEL_IDS = new Set([
   'library',
@@ -60,13 +63,22 @@ function isBusinessAppEntry(raw) {
   return raw.category === 'app' || spec.appKind === 'business-app';
 }
 
+function deriveShortSlotKeys(pkgKey) {
+  if (!pkgKey) return [];
+  const unscoped = String(pkgKey).replace(/^@[^/]+\//, '');
+  const noWeb = unscoped.replace(/^dsh-web-/, '');
+  const noDsh = noWeb.replace(/^dsh-/, '');
+  return [...new Set([unscoped, noWeb, noDsh].filter(Boolean))];
+}
+
 function isAuthorizedStaticSlot(slotId, desiredMap) {
   if (!slotId || !desiredMap) return false;
   if (desiredMap.has(slotId)) return true;
   for (const pkgKey of desiredMap.keys()) {
     if (matchesPkgOrPrefix(slotId, pkgKey)) return true;
-    const shortKey = pkgKey.replace(/^@[^/]+\//, '').replace(/^dsh-web-/, '');
-    if (shortKey && matchesPkgOrPrefix(slotId, shortKey)) return true;
+    for (const shortKey of deriveShortSlotKeys(pkgKey)) {
+      if (matchesPkgOrPrefix(slotId, shortKey)) return true;
+    }
   }
   return false;
 }
@@ -86,15 +98,164 @@ function normalizeAppRecord(raw) {
     spec.managedGatewayPrefix ||
     spec.managed_gateway_prefix ||
     (managedService ? `/services/platform/apps/${managedService}` : '');
+  const hasHostService = Boolean(
+    !managedService &&
+      (raw.hasHostService ||
+        raw.requiresHostBoot ||
+        spec.hasHostService ||
+        spec.requiresHostBoot),
+  );
   return {
     item: String(raw.item),
     title: String(raw.title || spec.title || raw.item),
     description: String(raw.description || ''),
     version: String(raw.version || spec.version || ''),
     staticBootVersion: String(raw.staticBootVersion || ''),
+    hasHostService,
     managedService: String(managedService),
     managedGatewayPrefix: String(managedGatewayPrefix),
   };
+}
+
+function PendingRestartAppView({ appMeta, reasonText }) {
+  const [restarting, setRestarting] = React.useState(false);
+  const [errMsg, setErrMsg] = React.useState('');
+
+  const handleRestart = async () => {
+    if (restarting) return;
+    setRestarting(true);
+    setErrMsg('');
+    try {
+      const res = await platformFetch(PBASE, '/api/instance/restart', {
+        method: 'POST',
+        body: {},
+      });
+      const uname = expectedUrlUser();
+      const spawnUrl = res && res.spawn_url;
+      window.location.href =
+        spawnUrl || (uname ? `/hub/spawn/${encodeURIComponent(uname)}` : '/hub/home');
+    } catch (err) {
+      setRestarting(false);
+      setErrMsg(String((err && err.message) || '重启请求失败，请稍后重试'));
+    }
+  };
+
+  return (
+    <QinghengRoot>
+      <div
+        data-testid={`pending-restart-app-${appMeta.item}`}
+        style={{
+          minHeight: '100%',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '32px 24px',
+          background: 'var(--q-bg)',
+          color: 'var(--q-text-1)',
+        }}
+      >
+        <div
+          style={{
+            width: '100%',
+            maxWidth: '520px',
+            padding: '28px',
+            borderRadius: '12px',
+            background: 'var(--q-surface-1)',
+            border: '1px solid var(--q-line)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>
+            <Icon name="layers" size={20} />
+            <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 600, color: 'var(--q-text-1)' }}>
+              {appMeta.title}
+            </h2>
+          </div>
+          {appMeta.description ? (
+            <p style={{ margin: '0 0 12px 0', fontSize: '14px', color: 'var(--q-text-2)', lineHeight: 1.6 }}>
+              {appMeta.description}
+            </p>
+          ) : null}
+          <p style={{ margin: '0 0 20px 0', fontSize: '14px', color: 'var(--q-text-2)', lineHeight: 1.6 }}>
+            {reasonText ||
+              '管理员已为您开通该业务应用权限。该应用包含工作台文档处理服务组件，重启个人工作台后即可完整启用全部功能（历史对话与资料库文件均完整保留）。'}
+          </p>
+          {errMsg ? (
+            <p style={{ margin: '0 0 16px 0', fontSize: '13px', color: 'var(--q-danger)' }}>{errMsg}</p>
+          ) : null}
+          <div style={{ display: 'flex', gap: '12px' }}>
+            <Button variant="primary" disabled={restarting} onClick={handleRestart}>
+              {restarting ? '正在重启个人工作台...' : '立即重启工作台启用'}
+            </Button>
+          </div>
+        </div>
+      </div>
+    </QinghengRoot>
+  );
+}
+
+let CachedSlotErrorBoundary = null;
+
+function getDynamicSlotErrorBoundary() {
+  if (CachedSlotErrorBoundary) return CachedSlotErrorBoundary;
+  const BaseComp = (React && React.Component) || ReactModule.Component;
+  if (typeof BaseComp !== 'function') return null;
+
+  class DynamicSlotErrorBoundary extends BaseComp {
+    constructor(props) {
+      super(props);
+      this.state = { hasError: false };
+    }
+
+    static getDerivedStateFromError() {
+      return { hasError: true };
+    }
+
+    componentDidCatch() {
+      // Isolate dynamic business-app render failure so host workbench never crashes
+    }
+
+    render() {
+      if (this.state.hasError) {
+        if (this.props.slotName === 'main') {
+          return (
+            <PendingRestartAppView
+              appMeta={this.props.appMeta}
+              reasonText="该业务应用包含待初始化的工作台服务组件，重启个人工作台后即可正常打开使用（历史对话与资料库文件均完整保留）。"
+            />
+          );
+        }
+        if (this.props.slotName === 'sidebar.panellist') {
+          return (
+            <span style={{ display: 'inline-flex' }}>
+              <Icon name="layers" size={16} />
+            </span>
+          );
+        }
+        return null;
+      }
+      return this.props.children;
+    }
+  }
+
+  CachedSlotErrorBoundary = DynamicSlotErrorBoundary;
+  return CachedSlotErrorBoundary;
+}
+
+function wrapDynamicSlotComponent(Component, slotName, appMeta) {
+  if (typeof Component !== 'function' && !(Component && typeof Component === 'object')) {
+    return Component;
+  }
+  const Boundary = getDynamicSlotErrorBoundary();
+  if (!Boundary) return Component;
+  function SafeDynamicSlotWrapper(props) {
+    return (
+      <Boundary slotName={slotName} appMeta={appMeta}>
+        <Component {...props} />
+      </Boundary>
+    );
+  }
+  SafeDynamicSlotWrapper.displayName = `SafeDynamicSlot(${appMeta.item}:${slotName || 'slot'})`;
+  return SafeDynamicSlotWrapper;
 }
 
 function createBundleRequire(item) {
@@ -149,7 +310,9 @@ function createScopedDynamicCtx(ctx, record) {
     if (options && (options.id || options.key)) {
       panelIds.add(String(options.id || options.key));
     }
-    const dispose = ctx.slots.register(options, Component);
+    const slotName = options && options.name ? String(options.name) : '';
+    const SafeComponent = wrapDynamicSlotComponent(Component, slotName, record);
+    const dispose = ctx.slots.register(options, SafeComponent);
     if (typeof dispose === 'function') disposers.push(dispose);
     return dispose;
   };
@@ -281,7 +444,47 @@ function mountGatewayIframeFallback(ctx, appMeta) {
   return { panelIds, dispose: disposeAll, version: appMeta.version };
 }
 
-async function fetchAppClientCode(item) {
+function mountPendingHostRestartFallback(ctx, appMeta) {
+  const { scopedCtx, panelIds, disposeAll } = createScopedDynamicCtx(ctx, appMeta);
+  const ns = `dyn-app-pending-${appMeta.item}`;
+  const panelId = appMeta.item;
+
+  scopedCtx.locale.register(ns, {
+    zh: { panel: appMeta.title },
+    en: { panel: appMeta.title },
+  });
+  const t = scopedCtx.locale.bind(ns);
+
+  function PendingIcon() {
+    return (
+      <span style={{ display: 'inline-flex' }}>
+        <Icon name="layers" size={16} />
+      </span>
+    );
+  }
+
+  function PendingPanel() {
+    return <PendingRestartAppView appMeta={appMeta} />;
+  }
+
+  scopedCtx.slots.register({ name: 'main', key: panelId, locale: ns }, PendingPanel);
+  scopedCtx.slots.inject('sidebar.panellist', () =>
+    scopedCtx.slots.register(
+      {
+        name: 'sidebar.panellist',
+        id: panelId,
+        order: 88,
+        locale: ns,
+        label: () => t('panel'),
+      },
+      PendingIcon,
+    ),
+  );
+
+  return { panelIds, dispose: disposeAll, version: appMeta.version };
+}
+
+async function fetchAppClientPayload(item) {
   const r = await fetch(instanceApiUrl(`api/dsh-web-market/app-client?item=${encodeURIComponent(item)}`), {
     credentials: 'same-origin',
   });
@@ -290,12 +493,17 @@ async function fetchAppClientCode(item) {
   if (ctype.includes('application/json')) {
     const data = await r.json();
     if (data && data.ok !== false && typeof data.code === 'string' && data.code.trim()) {
-      return data.code;
+      return {
+        code: data.code,
+        requiresHostBoot: Boolean(data.requiresHostBoot),
+        title: data.title ? String(data.title) : '',
+        description: data.description ? String(data.description) : '',
+      };
     }
     return null;
   }
   const text = await r.text();
-  return text && text.trim() ? text : null;
+  return text && text.trim() ? { code: text, requiresHostBoot: false } : null;
 }
 
 function readSlotPanelEntries(ctx) {
@@ -441,8 +649,7 @@ export function installHotAppsManager(ctx) {
         }
         const belongsToBootApp = [...bootAppPkgs].some((pkg) => {
           if (matchesPkgOrPrefix(pid, pkg) || opts.locale === pkg) return true;
-          const shortKey = pkg.replace(/^@[^/]+\//, '').replace(/^dsh-web-/, '');
-          return Boolean(shortKey && matchesPkgOrPrefix(pid, shortKey));
+          return deriveShortSlotKeys(pkg).some((sk) => matchesPkgOrPrefix(pid, sk));
         });
         if (belongsToBootApp) {
           staticIds.add(pid);
@@ -485,15 +692,35 @@ export function installHotAppsManager(ctx) {
     }
     syncSidebarDataPanelAttributes(ctx, revokedStaticIds, knownStaticTitles);
 
-    // 3. 免重启热挂载新上架授权的全栈应用（拉取并执行其原生 lib/client.js）
+    // 3. 免重启热挂载新上架授权的业务应用：
+    //    - 若含未启动的 Node 宿主服务（cordis.patch.yml + host.js，无外部托管容器），挂载青衡重启引导面板，杜绝宿主路由未就绪导致前端报错崩溃；
+    //    - 其余全栈应用动态执行 lib/client.js 并包裹 React 错误边界与异常回滚清理。
     for (const [item, appMeta] of desiredMap.entries()) {
       if (staticIds.has(item) || mountedDynamic.has(item)) continue;
+      if (appMeta.hasHostService && !appMeta.staticBootVersion && !appMeta.managedGatewayPrefix) {
+        mountedDynamic.set(item, mountPendingHostRestartFallback(ctx, appMeta));
+        continue;
+      }
       try {
-        const code = await fetchAppClientCode(item);
-        if (code) {
-          const pluginExports = evaluateClientBundle(item, code);
+        const payload = await fetchAppClientPayload(item);
+        if (payload && payload.requiresHostBoot && !appMeta.staticBootVersion && !appMeta.managedGatewayPrefix) {
+          const enrichedMeta = {
+            ...appMeta,
+            title: payload.title || appMeta.title,
+            description: payload.description || appMeta.description,
+          };
+          mountedDynamic.set(item, mountPendingHostRestartFallback(ctx, enrichedMeta));
+          continue;
+        }
+        if (payload && payload.code) {
+          const pluginExports = evaluateClientBundle(item, payload.code);
           const { scopedCtx, panelIds, disposeAll } = createScopedDynamicCtx(ctx, appMeta);
-          pluginExports.apply(scopedCtx);
+          try {
+            await Promise.resolve(pluginExports.apply(scopedCtx));
+          } catch (applyErr) {
+            disposeAll();
+            throw applyErr;
+          }
           mountedDynamic.set(item, {
             panelIds,
             dispose: disposeAll,
@@ -504,9 +731,12 @@ export function installHotAppsManager(ctx) {
           mountedDynamic.set(item, fallbackHandle);
         }
       } catch {
-        if (appMeta.managedGatewayPrefix && !mountedDynamic.has(item)) {
-          const fallbackHandle = mountGatewayIframeFallback(ctx, appMeta);
-          mountedDynamic.set(item, fallbackHandle);
+        if (!mountedDynamic.has(item)) {
+          if (appMeta.managedGatewayPrefix) {
+            mountedDynamic.set(item, mountGatewayIframeFallback(ctx, appMeta));
+          } else {
+            mountedDynamic.set(item, mountPendingHostRestartFallback(ctx, appMeta));
+          }
         }
       }
     }
