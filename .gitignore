@@ -25,3 +25,9 @@ deploy/instance/plugins/*
 # AOCI agent host integration (machine-bound; do not commit)
 .codex/config.toml
 .codex/config.toml.backup.*
+
+# Offline bundled runtimes & wheels (ship with the devkit zip; not source code)
+_offline/
+
+# Playwright/CDP browser automation artifacts (machine-local, never commit)
+.playwright-mcp/

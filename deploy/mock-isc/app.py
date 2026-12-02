@@ -1315,12 +1315,16 @@ def _cas_login_html(service: str, err: str = "", *, force_captcha: bool = False)
     svc_esc = _esc(service)
     err_esc = _esc(err)
     captcha_html = '<input id="picture_code" name="picture_code">' if force_captcha else ""
+    # 与真实重庆 ISC 登录页 aostaritEncrypt options 同构；本 mock 用内建 SM2 密钥对可回读明文，
+    # 故取国密分支（isIE8=false, smPass=true）。真实 RSA 分支（isIE8=true）由 rsa_isc 与 ADR 实测背书。
     return f"""<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8">
 <title>ISC CAS 3.0 模拟登录</title>
-<script>window.__ISC_CFG = {{ encryptKey: "{_esc(_MOCK_SM2_PUB)}" }};</script>
+<script>var options = {{ encryptKey: "{_esc(_MOCK_SM2_PUB)}", smPass: true, isIE8: false }};</script>
 </head><body>
 <form method="post" action="/isc_sso/login?service={urllib.parse.quote(service, safe='')}">
   <input type="hidden" name="appId" value="mock-isc-cas-app">
+  <input type="hidden" name="authMode" id="apAuthMode" value="ACCOUNT_PASSWORD">
+  <input type="hidden" name="captchaPattern" value="embed">
   <input type="hidden" name="execution" value="e1s1">
   <input type="hidden" id="theRedirectUri" value="{svc_esc}">
   <input name="username" placeholder="ISC 域账号" required>
@@ -1339,60 +1343,14 @@ async def cas_login_get(service: str = "", captcha: str = ""):
     return HTMLResponse(_cas_login_html(service, force_captcha=force_cap), status_code=200)
 
 
-@app.post("/isc_sso/preLoginValidate/check")
-async def cas_pre_login_validate(
-    request: Request,
-    requestTime: str = "",
-    nonce: str = "",
-    sign: str = "",
-):
-    if not request.headers.get("origin"):
-        return JSONResponse({"error": "Invalid CORS request"}, status_code=403)
-    if _SM_CRYPTO is not None and not _SM_CRYPTO.verify_anti_replay(requestTime, nonce, sign):
-        return JSONResponse({"code": "L-999001", "message": "防重放签名校验失败"}, status_code=200)
-    try:
-        body = await request.json()
-    except Exception:
-        return JSONResponse({"code": "L-999002", "message": "请求体无效"}, status_code=200)
-    raw_user = _unwrap_maybe_sm2(str((body or {}).get("loginAccount") or ""))
-    risk = _cas_risk_code_for(raw_user)
-    if risk:
-        return JSONResponse({"code": risk, "message": f"风控拦截 {risk}"}, status_code=200)
-    return JSONResponse({"code": "100001", "message": "ok", "data": {}}, status_code=200)
-
-
-@app.post("/isc_sso/preLogin/check")
-async def cas_pre_login_check(
-    request: Request,
-    requestTime: str = "",
-    nonce: str = "",
-    sign: str = "",
-):
-    if not request.headers.get("origin"):
-        return JSONResponse({"error": "Invalid CORS request"}, status_code=403)
-    if _SM_CRYPTO is not None and not _SM_CRYPTO.verify_anti_replay(requestTime, nonce, sign):
-        return JSONResponse({"code": "L-999001", "message": "防重放签名校验失败"}, status_code=200)
-    try:
-        body = await request.json()
-    except Exception:
-        return JSONResponse({"code": "L-999002", "message": "请求体无效"}, status_code=200)
-    uname = urllib.parse.unquote(str((body or {}).get("username") or "").strip())
-    risk = _cas_risk_code_for(uname)
-    if risk:
-        return JSONResponse({"code": risk, "message": f"风控拦截 {risk}"}, status_code=200)
-    return JSONResponse(
-        {"code": "100002", "message": "ok", "data": {"userTicket": "ut-" + secrets.token_hex(8)}},
-        status_code=200,
-    )
-
-
 @app.post("/isc_sso/login", response_class=HTMLResponse)
 async def cas_login_post(request: Request, service: str = ""):
     if service and not _cas_service_allowed(service):
         return HTMLResponse("未认证授权的服务", status_code=500)
     form = await request.form()
     auth_mode = str(form.get("authMode") or "").strip()
-    if auth_mode == "ACCOUNT_PASSWORD":
+    direct = auth_mode == "ACCOUNT_PASSWORD"
+    if direct:
         if not request.headers.get("origin"):
             return HTMLResponse("Invalid CORS request", status_code=403)
         rt = str(form.get("requestTime") or "")
@@ -1401,10 +1359,17 @@ async def cas_login_post(request: Request, service: str = ""):
         if _SM_CRYPTO is not None and not _SM_CRYPTO.verify_anti_replay(rt, nc, sg):
             return HTMLResponse(_cas_login_html(service, "防重放校验失败"), status_code=200)
 
-    raw_user = str(form.get("username") or form.get("login_name") or "").strip()
-    login_name = urllib.parse.unquote(raw_user)
+    raw_user = str(form.get("username") or form.get("login_name") or "")
+    if direct:
+        raw_user = _unwrap_maybe_sm2(raw_user.strip())
+    login_name = urllib.parse.unquote(raw_user).strip()
     raw_pwd = str(form.get("password") or "")
-    plain_pwd = _unwrap_maybe_sm2(raw_pwd) if auth_mode == "ACCOUNT_PASSWORD" else raw_pwd
+    plain_pwd = _unwrap_maybe_sm2(raw_pwd) if direct else raw_pwd
+
+    if direct:
+        risk = _cas_risk_code_for(login_name)
+        if risk:
+            return HTMLResponse(f"风控拦截 {risk}", status_code=200)
 
     user = USERS.get(login_name)
     if not user or not secrets.compare_digest(str(user.get("password") or ""), str(plain_pwd)):

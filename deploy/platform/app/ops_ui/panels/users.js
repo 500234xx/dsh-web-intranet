@@ -1,5 +1,6 @@
 import {
   api,
+  closeModal,
   confirmModal,
   currentUser,
   esc,
@@ -7,6 +8,7 @@ import {
   fmtTime,
   formatUserDept,
   formatUserPost,
+  openModal,
   toast,
 } from '../core.js';
 
@@ -54,9 +56,281 @@ function buildOrgTree(orgs, users) {
 export async function renderUsers(view, toolsEl, opts = {}) {
   if (opts.tab) subTab = opts.tab;
 
+  const openPortalSyncModal = () => {
+    openModal({
+      title: '同步内网门户通讯录（信通组织与人员）',
+      size: 'm',
+      html: `
+        <form id="portal-sync-form" style="display:flex;flex-direction:column;gap:12px;">
+          <div class="q-notice">
+            仅只读拉取当前账号权限可见的组织树（默认同步信通分公司各级部门与班组，自动跳过项目厂商，绝不采集手机号等敏感列）。
+            凭据仅在本次请求内存瞬时使用、用后即焚；其他单位手动维护的组织与人员不会被清空。
+          </div>
+          <div style="display:flex;gap:14px;font-size:13px;">
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+              <input type="radio" name="auth_mode" value="cas" checked />
+              <span>ISC 域账号口令直连</span>
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+              <input type="radio" name="auth_mode" value="cookie" />
+              <span>门户 Cookie（JSESSIONID）</span>
+            </label>
+          </div>
+          <div id="portal-sync-cas-fields" style="display:flex;flex-direction:column;gap:10px;">
+            <div class="q-field">
+              <label class="q-field__label">ISC 域账号</label>
+              <input class="q-input" name="username" placeholder="请输入可登录门户的 ISC 域账号" autocomplete="username" />
+            </div>
+            <div class="q-field">
+              <label class="q-field__label">ISC 口令（仅内存瞬时换取门户会话，不落盘）</label>
+              <input class="q-input" type="password" name="password" placeholder="请输入 ISC 登录口令" autocomplete="current-password" />
+            </div>
+          </div>
+          <div id="portal-sync-cookie-fields" style="display:none;flex-direction:column;gap:10px;">
+            <div class="q-field">
+              <label class="q-field__label">门户 JSESSIONID 或完整 Cookie 头</label>
+              <input class="q-input" type="password" name="portal_cookie" placeholder="JSESSIONID=..." autocomplete="off" />
+            </div>
+          </div>
+          <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:13px;">
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+              <input type="checkbox" name="fetch_users" checked />
+              <span>同时同步部门下人员名录</span>
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+              <input type="checkbox" name="include_vendors" />
+              <span>包含「项目厂商」子树</span>
+            </label>
+          </div>
+          <div id="portal-sync-result"></div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:4px;">
+            <button type="button" class="q-btn q-btn--ghost q-btn--sm" id="portal-sync-cancel">取消</button>
+            <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="portal-sync-preview">先预览（不落库）</button>
+            <button type="submit" class="q-btn q-btn--primary q-btn--sm" id="portal-sync-submit">确认同步入库</button>
+          </div>
+        </form>
+      `,
+      onMount: (el) => {
+        const form = el.querySelector('#portal-sync-form');
+        const casBox = el.querySelector('#portal-sync-cas-fields');
+        const cookieBox = el.querySelector('#portal-sync-cookie-fields');
+        const resSlot = el.querySelector('#portal-sync-result');
+        const btnPreview = el.querySelector('#portal-sync-preview');
+        const btnSubmit = el.querySelector('#portal-sync-submit');
+
+        form.querySelectorAll('input[name="auth_mode"]').forEach((rad) => {
+          rad.onchange = () => {
+            const isCookie = form.querySelector('input[name="auth_mode"]:checked')?.value === 'cookie';
+            casBox.style.display = isCookie ? 'none' : 'flex';
+            cookieBox.style.display = isCookie ? 'flex' : 'none';
+          };
+        });
+        el.querySelector('#portal-sync-cancel').onclick = closeModal;
+
+        const runSync = async (dryRun) => {
+          const mode = form.querySelector('input[name="auth_mode"]:checked')?.value || 'cas';
+          const payload = {
+            dry_run: dryRun,
+            fetch_users: Boolean(form.querySelector('input[name="fetch_users"]')?.checked),
+            include_vendors: Boolean(form.querySelector('input[name="include_vendors"]')?.checked),
+          };
+          if (mode === 'cookie') {
+            payload.portal_cookie = (form.querySelector('input[name="portal_cookie"]')?.value || '').trim();
+          } else {
+            payload.username = (form.querySelector('input[name="username"]')?.value || '').trim();
+            payload.password = form.querySelector('input[name="password"]')?.value || '';
+          }
+          btnPreview.disabled = true;
+          btnSubmit.disabled = true;
+          resSlot.innerHTML = `<div class="q-notice">${dryRun ? '正在只读预览门户组织树与人员…' : '正在同步门户组织树与人员入库…'}</div>`;
+          const r = await api('/admin/idp/sync-portal', { method: 'POST', body: payload });
+          btnPreview.disabled = false;
+          btnSubmit.disabled = false;
+          if (!r.ok) {
+            resSlot.innerHTML = `<div class="q-notice" data-tone="danger">${esc(r.error || '同步失败')}</div>`;
+            return;
+          }
+          const st = (r.data && r.data.stats) || {};
+          if (dryRun) {
+            const sample = ((r.data && r.data.sample_orgs) || [])
+              .slice(0, 10)
+              .map((o) => `${o.bizorg_name} (${o.bizorg_id})`)
+              .join('、');
+            resSlot.innerHTML = `
+              <div class="q-notice" data-tone="success">
+                预览成功：可拉取 <strong>${st.orgs_count ?? 0}</strong> 个组织、<strong>${st.users_count ?? 0}</strong> 名人员
+                （400 抖动重试 ${st.retried_400_count ?? 0} 次，越界跳过 ${st.skipped_branches_count ?? 0} 枝）。
+                ${sample ? `<div style="margin-top:4px;font-size:12px;">样例节点：${esc(sample)}</div>` : ''}
+              </div>
+            `;
+            return;
+          }
+          toast(
+            `已同步 ${r.data.synced_orgs ?? 0} 个组织、${r.data.synced_users ?? 0} 名人员（手动维护记录保留完好）`,
+            'ok'
+          );
+          closeModal();
+          renderUsers(view, toolsEl, opts);
+        };
+
+        btnPreview.onclick = () => runSync(true);
+        form.onsubmit = (e) => {
+          e.preventDefault();
+          runSync(false);
+        };
+      },
+    });
+  };
+
+  const openManualMaintainModal = (curOrgs) => {
+    const orgOptions = [
+      '<option value="">（设为顶层单位）</option>',
+      ...curOrgs.map((o) => `<option value="${esc(o.bizorg_id)}">${esc(o.path || o.bizorg_name)} (${esc(o.bizorg_id)})</option>`),
+    ].join('');
+    const userOrgOptions = [
+      '<option value="">（暂不挂组织）</option>',
+      ...curOrgs.map((o) => `<option value="${esc(o.bizorg_id)}">${esc(o.path || o.bizorg_name)}</option>`),
+    ].join('');
+
+    openModal({
+      title: '手动维护组织与成员（补充非信通单位/特批人员）',
+      size: 'm',
+      html: `
+        <div style="display:flex;flex-direction:column;gap:14px;">
+          <div style="display:flex;gap:8px;">
+            <button type="button" class="q-btn q-btn--primary q-btn--sm" id="tab-manual-user">新增 / 更新成员</button>
+            <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="tab-manual-org">新增 / 更新组织</button>
+          </div>
+          <form id="manual-user-form" style="display:flex;flex-direction:column;gap:10px;">
+            <div class="q-field">
+              <label class="q-field__label">ISC 域账号（需与登录返回的 iscAdCode 一致）</label>
+              <input class="q-input" name="login_name" placeholder="例如 zhangsan" required />
+            </div>
+            <div class="q-field">
+              <label class="q-field__label">中文姓名</label>
+              <input class="q-input" name="real_name" placeholder="例如 张三" required />
+            </div>
+            <div class="q-field">
+              <label class="q-field__label">所属组织</label>
+              <select class="q-input" name="bizorg_id">${userOrgOptions}</select>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+              <div class="q-field">
+                <label class="q-field__label">岗位名称（可选）</label>
+                <input class="q-input" name="position_name" placeholder="例如 专责" />
+              </div>
+              <div class="q-field">
+                <label class="q-field__label">职务（可选）</label>
+                <input class="q-input" name="duty" placeholder="例如 主任" />
+              </div>
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:4px;">
+              <button type="button" class="q-btn q-btn--ghost q-btn--sm" data-close-manual="1">取消</button>
+              <button type="submit" class="q-btn q-btn--primary q-btn--sm">保存成员</button>
+            </div>
+          </form>
+          <form id="manual-org-form" style="display:none;flex-direction:column;gap:10px;">
+            <div class="q-field">
+              <label class="q-field__label">组织名称</label>
+              <input class="q-input" name="bizorg_name" placeholder="例如 星河供电公司 或 运行检修部" required />
+            </div>
+            <div class="q-field">
+              <label class="q-field__label">上级组织</label>
+              <select class="q-input" name="parent_bizorg_id">${orgOptions}</select>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+              <div class="q-field">
+                <label class="q-field__label">组织层级分类</label>
+                <select class="q-input" name="bizorg_catlog">
+                  <option value="2">部门 / 中心 / 班组</option>
+                  <option value="1">单位 / 分公司 / 省公司</option>
+                </select>
+              </div>
+              <div class="q-field">
+                <label class="q-field__label">组织编号 BIZORG_ID（留空自动生成）</label>
+                <input class="q-input" name="bizorg_id" placeholder="留空自动生成稳定编号" />
+              </div>
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:4px;">
+              <button type="button" class="q-btn q-btn--ghost q-btn--sm" data-close-manual="1">取消</button>
+              <button type="submit" class="q-btn q-btn--primary q-btn--sm">保存组织</button>
+            </div>
+          </form>
+        </div>
+      `,
+      onMount: (el) => {
+        const tabUser = el.querySelector('#tab-manual-user');
+        const tabOrg = el.querySelector('#tab-manual-org');
+        const fUser = el.querySelector('#manual-user-form');
+        const fOrg = el.querySelector('#manual-org-form');
+
+        const setTab = (which) => {
+          const isUser = which === 'user';
+          fUser.style.display = isUser ? 'flex' : 'none';
+          fOrg.style.display = isUser ? 'none' : 'flex';
+          tabUser.className = `q-btn q-btn--${isUser ? 'primary' : 'secondary'} q-btn--sm`;
+          tabOrg.className = `q-btn q-btn--${isUser ? 'secondary' : 'primary'} q-btn--sm`;
+        };
+        tabUser.onclick = () => setTab('user');
+        tabOrg.onclick = () => setTab('org');
+        el.querySelectorAll('[data-close-manual]').forEach((b) => {
+          b.onclick = closeModal;
+        });
+
+        fUser.onsubmit = async (e) => {
+          e.preventDefault();
+          const fd = new FormData(fUser);
+          const r = await api('/admin/idp/manual-user', {
+            method: 'POST',
+            body: {
+              login_name: String(fd.get('login_name') || '').trim(),
+              real_name: String(fd.get('real_name') || '').trim(),
+              bizorg_id: String(fd.get('bizorg_id') || '').trim(),
+              position_name: String(fd.get('position_name') || '').trim(),
+              duty: String(fd.get('duty') || '').trim(),
+            },
+          });
+          if (!r.ok) {
+            toast(r.error || '保存成员失败', 'err');
+            return;
+          }
+          toast(`已保存成员 ${r.data.username}`, 'ok');
+          closeModal();
+          renderUsers(view, toolsEl, opts);
+        };
+
+        fOrg.onsubmit = async (e) => {
+          e.preventDefault();
+          const fd = new FormData(fOrg);
+          const r = await api('/admin/idp/manual-org', {
+            method: 'POST',
+            body: {
+              bizorg_name: String(fd.get('bizorg_name') || '').trim(),
+              parent_bizorg_id: String(fd.get('parent_bizorg_id') || '').trim(),
+              bizorg_catlog: String(fd.get('bizorg_catlog') || '2').trim(),
+              bizorg_id: String(fd.get('bizorg_id') || '').trim(),
+            },
+          });
+          if (!r.ok) {
+            toast(r.error || '保存组织失败', 'err');
+            return;
+          }
+          toast(`已保存组织 ${r.data.bizorg_name}`, 'ok');
+          closeModal();
+          renderUsers(view, toolsEl, opts);
+        };
+      },
+    });
+  };
+
   if (toolsEl) {
-    toolsEl.innerHTML = `<button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-users-refresh">刷新</button>`;
+    toolsEl.innerHTML = `
+      <button type="button" class="q-btn q-btn--primary q-btn--sm" id="btn-users-sync-portal">同步门户组织架构</button>
+      <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-users-manual-maintain">手动维护组织/成员</button>
+      <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-users-refresh">刷新</button>
+    `;
     toolsEl.querySelector('#btn-users-refresh').onclick = () => renderUsers(view, toolsEl);
+    toolsEl.querySelector('#btn-users-sync-portal').onclick = openPortalSyncModal;
   }
 
   const [uRes, pRes, qRes, instRes] = await Promise.all([
@@ -67,6 +341,10 @@ export async function renderUsers(view, toolsEl, opts = {}) {
   ]);
   const users = (uRes.data && uRes.data.users) || [];
   const orgs = (uRes.data && uRes.data.orgs) || [];
+  if (toolsEl) {
+    const manualBtn = toolsEl.querySelector('#btn-users-manual-maintain');
+    if (manualBtn) manualBtn.onclick = () => openManualMaintainModal(orgs);
+  }
   const savedPolicy = (pRes.data && pRes.data.policy) || (uRes.data && uRes.data.access_policy) || {
     mode: 'all',
     org_ids: [],

@@ -88,7 +88,7 @@ c.JupyterHub.template_paths = [
 if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
     # ISC 统一权限平台：通过 DSH_ISC_MODE 区分协议模式：
     # - cas_sso（生产首选·路线 A）：Apereo CAS 3.0 跳转 + /hub/cas_callback + p3/serviceValidate
-    # - cas_direct（过渡免白名单·路线 B）：国密 SM2/SM3 表单直连换票 + p3/serviceValidate
+    # - cas_direct（过渡免白名单·路线 B）：账号密码 CAS 表单直连换票（口令按 aostaritEncrypt/RSA 加密）+ p3/serviceValidate
     # - oauth2（旧联调兼容）：/isc_sso/oauth2.0/* 变种三步（默认兼容现有 mock-isc 联调）
     from isc_cas import build_cas_logout_url
 

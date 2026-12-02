@@ -156,6 +156,9 @@ def register_foundation(
         "isc_syncBizRoleGroup", "isc_syncBizOrgRole",
         "isc_syncBizRoleOfUser", "isc_syncBizOrgRoleOfUser",
         "isc_jit_upsert",
+        "isc_portal_sync",
+        "manual_org_upsert",
+        "manual_user_upsert",
     }
 
     def _ts_key(at_str: str) -> float:
@@ -543,6 +546,228 @@ def register_foundation(
         )
         return {"ok": True, **res}
 
+    async def post_admin_sync_portal(request: Request):
+        """从内网门户通讯录只读同步可见组织树（默认信通分公司，过滤项目厂商）与人员名录。仅平台管理员。
+
+        安全红线：账号口令或门户 JSESSIONID 仅在本次请求栈帧内存瞬时使用，用后即焚、零落库、零打日志；
+        写入采用按 ID 幂等 Upsert，绝不覆盖或清空其他单位手动维护的组织与人员。
+        """
+        actor, err = _guard_admin(request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            return _json_error(400, "bad json")
+        if not isinstance(body, dict):
+            return _json_error(400, "bad json")
+
+        from app.portal_org_sync import PortalSyncError, fetch_portal_org_tree_and_users
+
+        portal_base = str(body.get("portal_base") or "").strip()
+        isc_base = str(body.get("isc_base") or "").strip()
+        portal_cookie = str(body.get("portal_cookie") or "").strip()
+        username = str(body.get("username") or "").strip()
+        password = str(body.get("password") or "")
+        include_vendors = bool(body.get("include_vendors", False))
+        fetch_users = bool(body.get("fetch_users", True))
+        dry_run = bool(body.get("dry_run", False))
+
+        if not portal_cookie and not (username and password):
+            return _json_error(400, "请填写一次性 ISC 域账号与口令，或粘贴门户 JSESSIONID Cookie")
+
+        try:
+            res = await asyncio.to_thread(
+                fetch_portal_org_tree_and_users,
+                portal_base=portal_base,
+                isc_base=isc_base,
+                portal_cookie=portal_cookie,
+                username=username,
+                password=password,
+                include_vendors=include_vendors,
+                fetch_users=fetch_users,
+            )
+        except PortalSyncError as exc:
+            return _json_error(400, str(exc))
+        except Exception as exc:
+            return _json_error(502, f"门户通讯录同步异常：{str(exc)[:160]}")
+        finally:
+            password = ""
+            portal_cookie = ""
+
+        stats = res.get("stats") or {}
+        orgs_list = res.get("orgs") or []
+        users_list = res.get("users") or []
+
+        if dry_run:
+            return {
+                "ok": True,
+                "dry_run": True,
+                "stats": stats,
+                "sample_orgs": [
+                    {
+                        "bizorg_id": o["BIZORG_ID"],
+                        "bizorg_name": o["BIZORG_NAME"],
+                        "parent_bizorg_id": o["PARENT_BIZORG_ID"],
+                        "bizorg_type": o.get("BIZORG_TYPE", ""),
+                    }
+                    for o in orgs_list[:40]
+                ],
+                "sample_users": [
+                    {
+                        "username": u["LOGIN_NAME"],
+                        "real_name": u["REAL_NAME"],
+                        "bizorg_id": u["BIZORG_ID"],
+                        "position": u.get("POSITION_NAME", ""),
+                    }
+                    for u in users_list[:30]
+                ],
+            }
+
+        org_counts = idp_sync.apply("syncBizOrganization", orgs_list) if orgs_list else {"syncBizOrganization": 0}
+        user_counts = idp_sync.apply("syncUser", users_list) if users_list else {"syncUser": 0}
+        _kick_deleted(user_counts.pop("deleted", []))
+        ensured = user_counts.pop("ensured", [])
+        if ensured:
+            _ensure_hub_users(ensured)
+
+        synced_orgs = int(org_counts.get("syncBizOrganization") or 0)
+        synced_users = int(user_counts.get("syncUser") or 0)
+        audit.record(
+            actor,
+            "isc_portal_sync",
+            "portal_address_book",
+            {
+                "synced_orgs": synced_orgs,
+                "synced_users": synced_users,
+                "include_vendors": include_vendors,
+                "skipped_branches": int(stats.get("skipped_branches_count") or 0),
+                "retried_400": int(stats.get("retried_400_count") or 0),
+            },
+        )
+        return {
+            "ok": True,
+            "dry_run": False,
+            "synced_orgs": synced_orgs,
+            "synced_users": synced_users,
+            "stats": stats,
+        }
+
+    async def post_admin_manual_org(request: Request):
+        """管理员手动维护补充组织节点（如非信通兄弟单位或临时协作部门），与门户自动同步互不覆盖。"""
+        actor, err = _guard_admin(request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            return _json_error(400, "bad json")
+        if not isinstance(body, dict):
+            return _json_error(400, "bad json")
+
+        name = str(body.get("bizorg_name") or "").strip()[:200]
+        oid = str(body.get("bizorg_id") or "").strip()[:100]
+        parent_id = str(body.get("parent_bizorg_id") or "").strip()[:100]
+        is_del = "1" if str(body.get("is_deleted") or "") == "1" else "0"
+        if not name and is_del != "1":
+            return _json_error(400, "请填写组织名称")
+        if not oid:
+            import hashlib as _hashlib
+
+            oid = "manual-" + _hashlib.sha1(f"{parent_id}/{name}".encode("utf-8")).hexdigest()[:10]
+        catlog = str(body.get("bizorg_catlog") or "").strip()
+        if catlog not in ("1", "2"):
+            catlog = "1" if not parent_id else "2"
+        org_type = str(body.get("bizorg_type") or "").strip()[:80] or ("单位" if catlog == "1" else "部门")
+        sort_no = str(body.get("sort_no") or "").strip()[:40] or "999"
+        ts_now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        rec = {
+            "BIZORG_ID": oid,
+            "BIZORG_NAME": name,
+            "PARENT_BIZORG_ID": parent_id,
+            "BIZORG_CATLOG": catlog,
+            "BIZORG_TYPE": org_type,
+            "SHORT_NAME": str(body.get("short_name") or "").strip()[:200] or name,
+            "SORT_NO": sort_no,
+            "IS_DELETED": is_del,
+            "UPDATE_DATE": ts_now,
+        }
+        idp_sync.apply("syncBizOrganization", [rec])
+        audit.record(
+            actor,
+            "manual_org_upsert",
+            oid,
+            {"bizorg_name": name, "parent_bizorg_id": parent_id, "is_deleted": is_del},
+        )
+        return {"ok": True, "bizorg_id": oid, "bizorg_name": name}
+
+    async def post_admin_manual_user(request: Request):
+        """管理员手动维护补充成员档案（如未在信通通讯录中的试点/协作账号），与门户自动同步互不覆盖。"""
+        actor, err = _guard_admin(request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            return _json_error(400, "bad json")
+        if not isinstance(body, dict):
+            return _json_error(400, "bad json")
+
+        login_name = str(body.get("login_name") or "").strip()[:200]
+        real_name = str(body.get("real_name") or "").strip()[:200]
+        if not login_name or not real_name:
+            return _json_error(400, "请填写 ISC 域账号与真实姓名")
+
+        from sqlalchemy import text as _sqla_text
+
+        uid = str(body.get("user_id") or "").strip()[:100]
+        if not uid:
+            with engine.connect() as conn:
+                old = conn.execute(
+                    _sqla_text(
+                        "SELECT user_id FROM isc_users WHERE login_name = :ln"
+                        " ORDER BY is_deleted ASC, update_date DESC LIMIT 1"
+                    ),
+                    {"ln": login_name},
+                ).first()
+                uid = str(old.user_id) if old and old.user_id else f"manual-{login_name}"
+
+        raw_orgs = body.get("bizorg_ids")
+        if isinstance(raw_orgs, list):
+            org_ids = [str(x or "").strip()[:100] for x in raw_orgs if str(x or "").strip()]
+        else:
+            single = str(body.get("bizorg_id") or "").strip()[:100]
+            org_ids = [x.strip() for x in single.split(",") if x.strip()] if single else []
+
+        ts_now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        rec = {
+            "USER_ID": uid,
+            "LOGIN_NAME": login_name,
+            "REAL_NAME": real_name,
+            "USER_STATUS": "0" if str(body.get("user_status") or "1").strip() == "0" else "1",
+            "BIZORG_ID": org_ids if len(org_ids) > 1 else (org_ids[0] if org_ids else ""),
+            "BASE_ORG_ID": org_ids[0] if org_ids else "",
+            "POSITION_NAME": str(body.get("position_name") or "").strip()[:200],
+            "DUTY": str(body.get("duty") or "").strip()[:100],
+            "EMPLOY_NO": str(body.get("employ_no") or "").strip()[:60],
+            "EMAIL": str(body.get("email") or "").strip()[:120],
+            "IS_DELETED": "1" if str(body.get("is_deleted") or "") == "1" else "0",
+            "UPDATE_DATE": ts_now,
+        }
+        counts = idp_sync.apply("syncUser", [rec])
+        _kick_deleted(counts.pop("deleted", []))
+        ensured = counts.pop("ensured", [])
+        if ensured:
+            _ensure_hub_users(ensured)
+        audit.record(
+            actor,
+            "manual_user_upsert",
+            login_name,
+            {"user_id": uid, "real_name": real_name, "org_count": len(org_ids)},
+        )
+        return {"ok": True, "username": login_name, "user_id": uid}
+
     def get_idp_user_groups(username: str, request: Request):
         """hub 登录及已注册场景服务查询用户的内部角色组名、账号启停与平台准入状态。
         直读 RoleStore、UserStatusStore / isc_users 与 PlatformAccessStore 唯一事实源。"""
@@ -848,6 +1073,21 @@ def register_foundation(
     app.add_api_route(
         prefix + "/api/idp/jit_upsert",
         post_idp_jit_upsert,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/idp/sync-portal",
+        post_admin_sync_portal,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/idp/manual-org",
+        post_admin_manual_org,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/idp/manual-user",
+        post_admin_manual_user,
         methods=["POST"],
     )
     app.add_api_route(

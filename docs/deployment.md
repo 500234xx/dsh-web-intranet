@@ -88,3 +88,39 @@ cp .env.example .env
   - 导出：`./dshctl.sh export ./backups/mig.tar.gz` — 自动导出 `platform-db` 核心业务表 JSON/SQL 快照、用户实例卷 `dsh-web-<用户名>` 及 `pypi-data` / `verdaccio-data` 制品，生成含 Schema 版本与全文件 `SHA256` 的 `manifest.json`；
   - 导入：`./dshctl.sh import ./backups/mig.tar.gz` — 校验 `SHA256` 清单完整性后幂等恢复数据库记录与持久卷，支撑跨大版本重构或单机拆多机无损升级。
 - **离线镜像导出与切换真 ISC 验收清单**：离线机部署使用 `cd deploy && ./offline-export.sh` 导出镜像 tar；接重庆真 ISC（Apereo CAS 3.0）时设置 `.env` 中 `DSH_IDP=isc`、`DSH_ISC_MODE=cas_direct`（默认模式 2 免白名单过渡，内置默认 `DSH_ISC_VERIFY_SERVICE=http://tbbb.cq.sgcc.com.cn:80/report_main`；正式域名白名单批复后改 `DSH_ISC_MODE=cas_sso` 切路线 A 单点跳登）、`DSH_ISC_BASE`、`DSH_ISC_PUBLIC_BASE`、`DSH_ISC_JIT_PROVISION=1` 与 `DSH_PLATFORM_ADMINS=<本人ISC账号>`，进内网先跑 `python tools/isc_probe.py` 完成白名单与 `<cas:user>` 脱敏字段核验，并按需通过 `POST /api/idp/isc/soap` 或 `python tools/import_org_roster.py`（写入 `POST /api/idp/sync`）导入四级组织树与全员名录（向统一权限平台登记回调 `https://<正式域名>/hub/cas_callback`）。
+
+---
+
+## 六、路线 A（`cas_sso`）上线前置：向统一权限平台申请 CAS `service` 白名单登记清单
+
+> 用途：本清单可**整块复制转发给统一权限平台（ISC）运维**。重庆真实 ISC 为标准 Apereo CAS 3.0，对本平台回调按 `service` 逐条白名单校验，未登记时 `/isc_sso/login`、`/isc_sso/logout` 一律返回 `HTTP 500 未认证授权的服务`。**地址定稿前维持 `DSH_ISC_MODE=cas_direct`（路线 B）过渡，登记完成仅改此一行即零代码切路线 A。**
+
+登记前请先确定平台**正式对外 Origin**（员工浏览器实际访问、且 CAS 要回跳的来源，写入 `.env` 的 `DSH_PUBLIC_ORIGIN`，形如 `http://<域名或固定IP>:8000`；若经反向代理收敛到 80/443 则以对外实际协议端口为准）。下表 `<ORIGIN>` 即该值。
+
+| # | 需登记/放行项 | 值（`<ORIGIN>` 定稿后替换） | 说明 |
+| --- | --- | --- | --- |
+| 1 | 登录回跳 `service`（应用回调） | `<ORIGIN>/hub/cas_callback` | CAS 认证成功后 302 回跳目标；平台后端验票时 `service` 参数与此**逐字符完全一致** |
+| 2 | 建议登记范围 | `<ORIGIN>/`（应用根前缀）或上表精确全串 | 请 ISC 明确 `service` 匹配为「前缀」还是「精确全串」，据此选择登记粒度 |
+| 3 | 单点登出回跳 `/isc_sso/logout` | `<ORIGIN>/hub/login` | 登出后回跳；**实测 logout 的 `service` 与 `redirect_uri` 同样受白名单校验**，未登记时二者皆 500，登记完成后由我方实测确认实际生效参数并回填 `DSH_ISC_LOGOUT_PARAM` |
+
+ISC 侧需知悉的平台调用事实：
+
+- 验票（平台后端主动发起，浏览器不参与）：`GET http://cas.cq.sgcc.com.cn/isc_sso/p3/serviceValidate?ticket=<ST>&service=<与登记回调逐字符一致>&format=XML`；
+- 期望票据校验响应体中 `<cas:user>` 以 **URL 编码的 JSON** 返回（CAS 默认行为即可），至少包含 `iscAdCode` 字段；
+- 若允许，请为本应用 `service` 关闭 / 放宽强制图形验证码与人机滑块，避免服务间验票被风控拦截。
+
+需要开通的网络方向（防火墙/安全组）：
+
+| 方向 | 源 → 目的 | 端口/协议 | 用途 |
+| --- | --- | --- | --- |
+| 浏览器侧 | 员工终端 → `cas.cq.sgcc.com.cn` | TCP 80/443 HTTP(S) | 跳转登录页与携票回调 |
+| 平台→ISC | 平台 Hub 容器 → `cas.cq.sgcc.com.cn` | TCP 80 HTTP | 后端 `p3/serviceValidate` 验票出站 |
+| ISC→平台 | CAS 服务端 → `<ORIGIN>` | TCP 8000（或反代 80/443）HTTP(S) | 登出/回调如为服务端跳则需要可达 |
+
+我方自查命令（Origin 定稿后验证是否已命中白名单，`HTTP 200`=已放行可切路线 A，`HTTP 500`=仍需登记）：
+
+```
+python tools/isc_probe.py whitelist --isc-base http://cas.cq.sgcc.com.cn --callback <ORIGIN>/hub/cas_callback
+```
+
+相关变量（`deploy/.env`）：`DSH_IDP=isc`、`DSH_ISC_MODE=cas_sso`、`DSH_PUBLIC_ORIGIN=<ORIGIN>`、`DSH_ISC_BASE=http://cas.cq.sgcc.com.cn`、`DSH_ISC_PUBLIC_BASE=http://cas.cq.sgcc.com.cn`、`DSH_ISC_LOGOUT_PARAM=service`、`DSH_ISC_JIT_PROVISION=1`。决策与红线背景见 [ADR 0007](adr/0007-isc-cas-real-integration.md)。

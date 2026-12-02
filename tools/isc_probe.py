@@ -3,8 +3,9 @@
 
 用途（对应 docs/plans/active/isc-cas-real-integration.md 进内网第一步 T1）：
 1. `whitelist`：探测拟部署回调地址是否已在 CAS 白名单内（HTTP 200 vs 500）、探测登录页健康与登出回跳参数；
-2. `login`：通过环境变量（ISC_PROBE_USER / ISC_PROBE_PASS）或交互安全输入，走 SM2/SM3 表单 5 步流跑通一次
-   `p3/serviceValidate`，**在内存中强制剔除全部 password/pwd 字段后**打印完整脱敏字段字典与推荐 `.env` 配置；
+2. `login`：通过环境变量（ISC_PROBE_USER / ISC_PROBE_PASS）或交互安全输入，走 CAS 账号密码表单直连
+   （口令按前端 aostaritEncrypt/RSA 加密）单 POST 换票并跑通一次 `p3/serviceValidate`，
+   **在内存中强制剔除全部 password/pwd 字段后**打印完整脱敏字段字典与推荐 `.env` 配置；
 3. `llm`：探测内网上游大模型服务是否支持标准 OpenAI `/v1/models`，并给出 `03-llm-gateway` 对接建议。
 
 安全红线：
@@ -103,7 +104,7 @@ def cmd_login(args: argparse.Namespace) -> int:
         print("[ERROR] 账号或口令为空，已中止。", file=sys.stderr)
         return 2
 
-    print(f"==> 正在使用 SM2/SM3 表单流向 {isc_base} 验票（verify_service={verify_service}）...")
+    print(f"==> 正在使用 CAS 账号密码表单直连（RSA 口令加密）向 {isc_base} 验票（verify_service={verify_service}）...")
     try:
         resolved_user, profile = authenticate_cas_direct(
             isc_base,
@@ -187,7 +188,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_wl.add_argument("--timeout", type=float, default=10.0)
     p_wl.set_defaults(func=cmd_whitelist)
 
-    p_lg = sub.add_parser("login", help="走 SM2/SM3 表单流实测一次脱敏验票并输出 <cas:user> 字段字典")
+    p_lg = sub.add_parser("login", help="走 CAS 账号密码表单直连（RSA 口令加密）实测一次脱敏验票并输出 <cas:user> 字段字典")
     p_lg.add_argument("--isc-base", default="http://cas.cq.sgcc.com.cn", help="ISC 服务根地址（不含 /isc_sso）")
     p_lg.add_argument(
         "--verify-service",

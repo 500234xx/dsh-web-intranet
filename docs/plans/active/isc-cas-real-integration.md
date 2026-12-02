@@ -4,13 +4,13 @@
 - 负责人：待进内网承接工程师 / 平台底座团队（按 [微型执行单约定](../README.md) 维护）
 - 目标：进入内网完成 4 项现场核实后，依据本单自包含协议情报直接实现重庆真实 `ISC_SSO`（Apereo CAS 3.0）单点登录、档案强制脱敏、JIT 自动注册与组织/准入闭环，最终核销 [README.md](../../../README.md) `U1` 与 [release-acceptance.md](../../reviews/release-acceptance.md) `R01`/`R12`。
 - 非目标：不引入任何垂直业务场景逻辑或专属文案；严禁复活 [ADR 0006](../../adr/0006-foundation-convergence-personal-library-and-five-stack-cluster.md) 已退役黑名单（如口令凭据保险箱与业务系统代填）；不再投入已实测否决的「挂靠既有平台反代当宿主」（方案 C）；不以 `mock-isc` 替代真内网验收结论。
-- 前置结论：**重庆内网 `http://cas.cq.sgcc.com.cn/isc_sso` 实测为 Apereo CAS 3.0（非仓内现行假定之 OAuth2 变种）**，`p3/serviceValidate` 返回的 `<cas:user>` 为 URL 编码 JSON 用户档案（含 `passWord` 必须第一时间脱敏），且 `service` 白名单为逐条前缀注册制；进内网先核实是否可注册 CAS `service` 白名单，以拍板走 **路线 A（标准 CAS 3.0）** 或过渡期 **路线 B（SM2/SM3 网页表单验密）**。
+- 前置结论：**重庆内网 `http://cas.cq.sgcc.com.cn/isc_sso` 实测为 Apereo CAS 3.0（非仓内现行假定之 OAuth2 变种）**，`p3/serviceValidate` 返回的 `<cas:user>` 为 URL 编码 JSON 用户档案（含 `passWord` 必须第一时间脱敏），且 `service` 白名单为逐条前缀注册制；进内网先核实是否可注册 CAS `service` 白名单，以拍板走 **路线 A（标准 CAS 3.0 单点跳登）** 或过渡期 **路线 B（CAS `fm1` 账号密码表单直连 + RSA 上行加密）**。
 
 ---
 
 ## 一、背景与现状纠偏
 
-1. **仓内现行实现与真实内网不匹配**：仓内 [isc_auth.py](../../../deploy/hub/isc_auth.py)（`IscAuthenticator`）、[jupyterhub_config.py](../../../deploy/hub/jupyterhub_config.py)（L88–L124）及联调容器 [mock-isc/app.py](../../../deploy/mock-isc/app.py) 当前均按通用手册假设实现 **OAuth2 变种三步**（`/isc_sso/oauth2.0/authorize` → `accessToken` → `profile`）。但 2026-11-24 重庆内网实测确认，真实 `cas.cq.sgcc.com.cn/isc_sso` 部署为 **Apereo CAS 3.0**（开放 `/isc_sso/login`、`/isc_sso/p3/serviceValidate`、`/isc_sso/serviceValidate`、`/isc_sso/logout`、SM2/SM3 网页预检表单流及 `/isc_sso/v1/tickets` CAS REST），直接切现有 OAuth2 配置进内网无法登录。
+1. **仓内现行实现与真实内网不匹配**：仓内 [isc_auth.py](../../../deploy/hub/isc_auth.py)（`IscAuthenticator`）、[jupyterhub_config.py](../../../deploy/hub/jupyterhub_config.py)（L88–L124）及联调容器 [mock-isc/app.py](../../../deploy/mock-isc/app.py) 当前均按通用手册假设实现 **OAuth2 变种三步**（`/isc_sso/oauth2.0/authorize` → `accessToken` → `profile`）。但 2026-11-24 重庆内网实测确认，真实 `cas.cq.sgcc.com.cn/isc_sso` 部署为 **Apereo CAS 3.0**（开放 `/isc_sso/login`、`/isc_sso/p3/serviceValidate`、`/isc_sso/serviceValidate`、`/isc_sso/logout`、账号密码 `fm1` 表单直投流及 `/isc_sso/v1/tickets` CAS REST），直接切现有 OAuth2 配置进内网无法登录。
 2. **可复用的既有底座能力**（改造时直接复用，不另起炉灶）：
    - **名录与四级组织落表**：[foundation.py](../../../deploy/platform/app/foundation.py) 中的 `IscSyncStore`（`isc_users`、`isc_bizorgs`、`isc_user_orgs`）、`directory_snapshot()` 与 [main.py](../../../deploy/platform/app/main.py) 的 `seen_users` 表；
    - **组织同步落点**：[foundation_http.py](../../../deploy/platform/app/foundation_http.py) 与 [isc_soap.py](../../../deploy/platform/app/isc_soap.py) 已支持 WSDL SOAP 1.1（`POST /api/idp/isc/soap`）及 JSON 批量导入（`POST /api/idp/sync`）；
@@ -65,49 +65,41 @@ username = str(clean_prof.get("iscAdCode") or clean_prof.get("iscUserSourceId") 
 
 ### 2.3 无白名单纯 API 验密通道（路线 B 依据，仅过渡用）
 
-#### A. 优先通道：SM2/SM3 网页表单四步流（纯 Python 标准库，零外部依赖）
+#### A. 实测通道：CAS `fm1` 账号密码表单直连 + `aostaritEncrypt` 上行加密（纯标准库，生产采用）
 
-与前端 `aostaritEncrypt`（`sm_encrypt.js` 非 IE8 分支）逐字节等价，完全适配内网离线镜像：
+> **2026-12-02 真机实测订正（推翻早期 OAuth2 手册情报）**：真实 `cas.cq.sgcc.com.cn/isc_sso` 登录页是**标准 Apereo CAS 3.0 `fm1` 单表单直投**，**没有** `preLoginValidate/check`、`preLogin/check` 两步 JSON 预检（早期"五步流"系按 OAuth2 通用手册误判，已废弃清零）。登录页内联 `var options = { encryptKey:"<modulusHex>#010001", smPass:false, isIE8:true };`，口令按 `isIE8` 走 **Dave-Shapiro RSA 分支**上行，账号 `username` 明文 URL 编码。
 
-- **密码学与防重放规范**：
-  - **SM3（GB/T 32905.5-2016）**：初始向量 `IV = [0x7380166F, 0x4914B2B9, 0x172442D7, 0xDA8A0600, 0xA96F30BC, 0x163138AA, 0xE38DEE4D, 0xB0FB0E4E]`，常量 `T_j = 0x79CC4519 (j<16) | 0x7A879D8A (j>=16)`。**【实测防坑点】消息尾部填充字节必须是 `0x80`（128），绝不是 `0x81`**（曾致双独立实现同错）；随后补 `0x00` 至 `len % 64 == 56` 再追加 64-bit 大端比特长度。标准自测向量：
-    - `sm3(b"abc") == "66c7f0f462eeedd9d1f2d46bdc10e4e24167c4875cf2f7a2297da02b8f4ba8e0"`
-    - `sm3(b"abcd" * 16) == "debe9ff92275b8a138604889c18e5a4d6fdb70e5387e5765293dcba39c0c5732"`
-  - **SM2（GB/T 32918.5，`sm2p256v1`）**：`C1C3C2` 顺序，`KDF(z, klen)` 按大端 `ct=1,2,...` 拼接 `SM3(x2||y2||ct_be32)`（全零重选随机数 `k ∈ [1, N-1]`），`C3 = SM3(x2||M||y2)`；密文编码为 **ASN.1 DER 小写 hex**：`SEQUENCE(0x30){ INTEGER(0x02) x1, INTEGER(0x02) y1, OCTET_STRING(0x04) C3, OCTET_STRING(0x04) C2 }`（DER 正整数最高位为 `1` 时须前补 `0x00`）。公钥去掉首字节 `04` 取后 128 hex（`x=[:64], y=[64:128]`），**每次运行时从登录页 HTML 提取，禁止硬编码**。标准曲线常数：
-    - `P  = 0xFFFFFFFEFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF00000000FFFFFFFFFFFFFFFF`
-    - `A  = 0xFFFFFFFEFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF00000000FFFFFFFFFFFFFFFC`
-    - `GX = 0x32C4AE2C1F1981195F9904466A39C9948FE30BBFF2660BE1715A4589334C74C7`
-    - `GY = 0xBC3736A2F4F6779C59BDCEE36B692153D0A9877CC62A474002DF32E52139F0A0`
-    - `N  = 0xFFFFFFFEFFFFFFFFFFFFFFFFFFFFFFFF7203DF6B21C6052B53BBF40939D54123`
-  - **Random8 字符集**：`ABCDEFGHJKMNPQRSTWXYZabcdefhijkmnprstwxyz2345678`（48 字符，去易混字符），用 `secrets` / `os.urandom` 随机生成 8 位。
-  - **加密与签名公式**：`encrypt_field(v, pubkey) = SM2_DER_HEX(SM3(v).lower() + Random8 + v)`；防重放参数 `requestTime = str(int(time.time() * 1000))`、`nonce = 32位uuid4无短横小写hex(第13位'4', 第17位[89ab])`、`sign = SM3(requestTime + "," + nonce)` 小写 hex。
-  - **请求头与解码细节**：所有 `POST` **必带同域 `Origin: http://cas.cq.sgcc.com.cn` 与 `Referer: <步骤1登录页URL>`**（缺 `Origin` 必报 `403 Invalid CORS request`）；响应需处理 `Content-Encoding: gzip` 并按 `utf-8` → `gb18030` 降级解码。
-- **5 步闭环报文**（每次登录新建独立内存 `CookieJar`，严禁跨用户复用，验票完成即销毁）：
+- **上行加密规范（前端 `aostaritEncrypt.string.encrypt(value, force)`）**：
+  - `smPass=false`（实测本 ISC）→ **只有 `password` 字段以 `force=true` 强制加密**；`username` 保持 `encodeURIComponent(user)` 明文。
+  - `isIE8=true`（实测本 ISC）→ **RSA 分支**（[`rsa_isc.py`](../../../deploy/hub/rsa_isc.py)，与生产 `RsaUtils.js` 逐字节对拍通过）：`password = RsaUtils.encryptedString( md5(pwd)_hex + Random8 + pwd )`；`encryptKey` 以 `#` 切分，前段为 modulus、后段为 exponent（缺省 `010001`）。
+  - `isIE8=false`（回退）→ 国密 SM2 分支 `encrypt_isc_field`。国密与 Random8 常数保留供回退与离线自测：
+    - `sm3(b"abc") == "66c7f0f462eeedd9d1f2d46bdc10e4e24167c4875cf2f7a2297da02b8f4ba8e0"`；`sm3(b"abcd"*16) == "debe9ff92275b8a138604889c18e5a4d6fdb70e5387e5765293dcba39c0c5732"`；**尾填充必为 `0x80` 绝非 `0x81`**。
+    - SM2 `sm2p256v1`/`C1C3C2`/ASN.1 DER 小写 hex；`encrypt_field(v,pub)=SM2_DER_HEX(SM3(v).lower()+Random8+v)`；Random8 字符集 `ABCDEFGHJKMNPQRSTWXYZabcdefhijkmnprstwxyz2345678`（48 字符去易混），`os.urandom` 取 8 位。
+  - **防重放三元组**：`requestTime = str(int(time.time()*1000))`、`nonce = uuid4().hex`（32 小写 hex）、**`sign = SM3(requestTime + "," + nonce)` 小写 hex**。
+  - **请求头与解码**：`POST /isc_sso/login` 带同域 `Origin` 与 `Referer`；响应处理 `Content-Encoding: gzip` 并按 `utf-8 → gb18030` 降级解码。
+- **3 步闭环报文**（每次登录新建独立内存 `CookieJar`，验票完成即销毁，不落盘 `TGC`）：
 
 | 步骤 | 请求 | 关键载荷与提取逻辑 |
 | --- | --- | --- |
-| 1 | `GET /isc_sso/login?service=<urlencode(verify_service)>` | 收 `SESSION`（`path=/isc_sso`）与 `BIGipServerpool-*`；正则提取 `name="appId" value="([^"]+)"`、`name="execution" value="([^"]*)"`（默认 `e1s1`）、`encryptKey:\s*"([0-9a-fA-F]+)"`、`id="theRedirectUri" value="([^"]*)"`。若 HTML 含 `id="picture_code"` **立即中止禁重试** |
-| 2 | `POST /isc_sso/preLoginValidate/check?requestTime&nonce&sign` | `Content-Type: application/json;charset=UTF-8`，Body：`{"loginAccount": encrypt_field(user), "password": encrypt_field(pwd), "typeMode": "", "authMode": "", "redirectUri": theRedirectUri}`；检查 `code`（`100001`/`100002` 放行，风控码立即中止） |
-| 3 | `POST /isc_sso/preLogin/check?requestTime&nonce&sign` | JSON Body = 步骤 4 全部表单字段 + `"redirectUri": theRedirectUri`（新生成 `requestTime`/`nonce`/`sign`）；若返回 `data.userTicket` 非空则回填至步骤 4 `userTicket` |
-| 4 | `POST <步骤1带service的login URL>`（禁自动跟随 302） | 表单（`application/x-www-form-urlencoded`）：`appId`, `authMode=ACCOUNT_PASSWORD`, `username=<urllib.parse.quote(user)>`（明文 URL 编码）, `password=<encrypt_field(pwd)>`, `captchaPattern=popup`, `execution`, `_eventId=submit`, `messageCode=""`, `requestTime`, `nonce`, `sign`, `[userTicket]`。成功 = `HTTP 302` 且 `Location` 含 `ticket=ST-...` |
-| 5 | `GET /isc_sso/p3/serviceValidate?ticket=<ST>&service=<verify_service>&format=XML` | 用步骤 4 拿到的 `ST` 与同一 `verify_service` 换取 `<cas:user>` 并**立即脱敏**；不访问第三方业务系统回调、不落盘 `TGC` |
+| 1 | `GET /isc_sso/login?service=<urlencode(verify_service)>` | 正则提取 `name="appId" value`、`name="execution" value`（默认 `e1s1`）、`name="captchaPattern" value`、`id="apAuthMode" value`（默认 `ACCOUNT_PASSWORD`）与内联 `options` 的 `encryptKey:"([0-9a-f]{120,600}(?:#[0-9a-f]{2,16})?)"`/`smPass`/`isIE8`；若 HTML 含 `id="picture_code"` 或非零 `id="captcha_popup"` **立即中止禁重试** |
+| 2 | `POST <步骤1带service的login URL>`（`application/x-www-form-urlencoded`，禁自动跟随 302） | 表单：`appId`、`authMode`、`username=<encodeURIComponent(user)>`（仅 `smPass` 真时加密）、`password=<aostaritEncrypt(pwd, force=true)>`（实测 RSA：`md5(pwd)+Random8+pwd` 走 `RsaUtils`）、`captchaPattern`、`execution`、`_eventId=submit`、`messageCode=""`、`requestTime`、`nonce`、`sign`。成功 = `HTTP 302` 且 `Location` 含 `ticket=ST-...`；非 302 即扫风控码/验证码后中止零重试 |
+| 3 | `GET /isc_sso/p3/serviceValidate?ticket=<ST>&service=<verify_service>&format=XML` | 用步骤 2 的 `ST` 与同一 `verify_service` 换 `<cas:user>` 并**立即脱敏**；平台 `username` 主键 = 档案 `iscAdCode`（兜底 `iscUserSourceId`）；**注意 `iscAdCode` 可能不等于登录输入账号** |
 
 - **风控拦截码强制停手表（零重试红线）**：
 
 | 返回码 / 现象 | 含义 | 强制动作 |
 | --- | --- | --- |
-| `100001` / `100002` | 预检放行 | 继续下一步 |
 | `L-100514` | 触发短信二次认证（SMS MFA） | **立即中止**并原样提示，禁止重试 |
 | `L-100515` / `L-100516` | 实名状态拦截 / 要求绑定手机号 | **立即中止**并提示人工在门户处理，禁止重试 |
 | `L-100517` | 登录 IP 不在单位允许网段 | **立即中止**并提示，禁止重试 |
-| HTML 含 `id="picture_code"` 或步骤 4 非 `302` | 图形验证码 / 口令错误 / 账号锁定 | **立即中止**并提示，连续重试有锁号风险 |
+| HTML 含 `id="picture_code"` / `captcha_popup` 或步骤 2 非 `302` | 人机验证码 / 口令错误 / 账号锁定 | **立即中止**并提示，连续重试有锁号风险 |
 
 #### B. 备选通道：CAS REST `/isc_sso/v1/tickets`（仅探针/调试，不推荐生产）
 
 1. `POST http://cas.cq.sgcc.com.cn/isc_sso/v1/tickets`（表单 `username=<明文>&password=<明文>`）→ `201 Created` + `Location: .../v1/tickets/TGT-...`；
 2. `POST /isc_sso/v1/tickets/<TGT>`（表单 `service=<已注册白名单URL>`）→ `200`，响应正文为 `ST-...`；
 3. 调 `p3/serviceValidate` 拿脱敏 `<cas:user>`。
-- **生产不推荐原因**：实测该通道**拒绝 SM2 密文（传密文报 `400 凭证有误`），仅收 HTTP 明文表单**，且绕过网页风控预检；仅可用于进内网 T1 快速探针或应急排查，生产过渡期若走路线 B 必须使用上节 SM2/SM3 网页表单流。
+- **生产不推荐原因**：实测该通道**仅收 HTTP 明文口令表单**（RSA/SM2 密文被拒报 `400 凭证有误`）**且明文过网**，绕过前端上行加密与风控预检；仅可用于进内网 T1 快速探针或应急排查，生产过渡期若走路线 B 必须使用上节 CAS `fm1` 表单直连（RSA 上行加密）流。
 
 ### 2.4 附带实测情报（供 `03-llm-gateway` 未来切内网模型池参考）
 
@@ -134,6 +126,7 @@ username = str(clean_prof.get("iscAdCode") or clean_prof.get("iscUserSourceId") 
 - **Q3｜组织树与人员全量名录的权威来源**
   - **核查动作**：`<cas:user>` 仅携带单节点 `baseOrgId`，无法凭空拼出 `/ops` 所需的四级组织树。依次确认：① ISC 运维能否开通向本平台 `POST /api/idp/isc/soap` 的定时/增量 SOAP 推送；② 能否从 HR/ISC 导出标准四级组织与人员表，经 `POST /api/idp/sync` 批量导入；③ 门户内置通讯录（`/up/apps/...`）是否提供可授权的只读同步接口。
   - **拍板出口**：三选一锁定 T7 实现方式，确保 `/api/idp/directory` 四级路径与多公司边界完整。
+  - **2026-12-02 实测收敛**：① SOAP 推送不通（见 T1 留痕）；③ 门户通讯录已完成逆向并复现接口（见 [ADR 0007](../../adr/0007-isc-cas-real-integration.md) 附注增补：普通账号服务端按数据权限裁剪、只见本单位子树，全司树拿不到），故 **T7 锁定 ② HR/ISC 标准四级表静态导入**；③ 仅留作未来获批全量只读授权账号后的自动同步候选。
 - **Q4｜首次 ISC 登录 JIT 自动注册后的默认准入策略与 `baseOrgId` 衔接**
   - **核查动作**：核实 `<cas:user>.baseOrgId` 与 Q3 组织树 `BIZORG_ID`（或 `BASE_ORG_CODE`）的主键对应关系；明确新用户首次通过 ISC 认证且 `isc_users` 无记录时的放行策略：
     - **推荐（`scoped` 最小暴露）**：先 JIT 落入 `isc_users` + `seen_users`，再走既有 `PlatformAccessStore.check_access()`——若 `baseOrgId` 命中已勾选 `org_ids` 子树则放行，未命中则返回双层 `403` 零唤醒，管理员可在 `/ops` 成员列表中直接看见该账号并一键加白/授权；
@@ -146,7 +139,7 @@ username = str(clean_prof.get("iscAdCode") or clean_prof.get("iscUserSourceId") 
 
 ### 4.1 路线 A vs 路线 B 架构对比
 
-| 维度 | 路线 A：`cas_sso`（标准 CAS 3.0·推荐终态） | 路线 B：`cas_direct`（SM2/SM3 表单直连·仅过渡） |
+| 维度 | 路线 A：`cas_sso`（标准 CAS 3.0·推荐终态） | 路线 B：`cas_direct`（CAS 表单直连 + RSA 上行·仅过渡） |
 | --- | --- | --- |
 | CAS 白名单要求 | **必须**注册 `<DSH_PUBLIC_ORIGIN>/hub/cas_callback` | 无需注册本域名，复用任一已注册 `DSH_ISC_VERIFY_SERVICE` |
 | 浏览器体验 | 标准 302 单点跳转；内网门户已登录则无感免密 | 在 Hub 登录页输入 ISC 域账号与密码，无跨站免密 |
@@ -159,7 +152,7 @@ username = str(clean_prof.get("iscAdCode") or clean_prof.get("iscUserSourceId") 
 ```text
 路线 A (/hub/cas_callback?ticket=ST) ─┐
                                       ├─▶ p3/serviceValidate ─▶ scrub_cas_profile(去 passWord/pwd)
-路线 B (Hub 表单 → SM2/SM3 4步出 ST) ─┘            │
+路线 B (Hub 表单 → RSA 口令加密 fm1 直投出 ST) ─┘            │
                                                     ▼ (DSH_ISC_JIT_PROVISION=1)
                                           POST /api/idp/jit_upsert (服务令牌)
                                                     │ 幂等写 isc_users(update_date="") + seen_users
@@ -178,7 +171,7 @@ username = str(clean_prof.get("iscAdCode") or clean_prof.get("iscUserSourceId") 
 ```dotenv
 # 统一身份开关（保持 isc 不变，兼容 platform 侧全部名录/准入/健康探针判断）
 DSH_IDP=isc
-# 认证协议模式：cas_sso（标准 CAS 3.0，生产首选）| cas_direct（SM2/SM3 过渡直连）
+# 认证协议模式：cas_sso（标准 CAS 3.0，生产首选）| cas_direct（CAS 表单直连 + RSA 上行·过渡）
 DSH_ISC_MODE=cas_sso
 # CAS 服务根地址（不含 /isc_sso 后缀；后端直连与浏览器跳转地址一致时 PUBLIC 可留空）
 DSH_ISC_BASE=http://cas.cq.sgcc.com.cn
@@ -197,7 +190,7 @@ DSH_DEFAULT_ACCESS_ORGS=<真实单位BIZORG_ID>
 
 ### 4.4 仓内受影响文件清单
 
-- **认证与配置**：[deploy/hub/isc_auth.py](../../../deploy/hub/isc_auth.py)（新增 `IscCasAuthenticator` / `CasLoginHandler` / `CasCallbackHandler`、公共脱敏与 JIT 调用函数，条件新增 `IscCasDirectAuthenticator`）、`deploy/hub/sm_crypto.py`（仅做路线 B 时新增纯标准库 SM2/SM3）、[deploy/hub/jupyterhub_config.py](../../../deploy/hub/jupyterhub_config.py)（按 `DSH_ISC_MODE` 路由与登出配置）、[deploy/stacks/04-core/compose.yml](../../../deploy/stacks/04-core/compose.yml)、[deploy/.env.example](../../../deploy/.env.example)。
+- **认证与配置**：[deploy/hub/isc_auth.py](../../../deploy/hub/isc_auth.py)（新增 `IscCasAuthenticator` / `CasLoginHandler` / `CasCallbackHandler`、公共脱敏与 JIT 调用函数，条件新增 `IscCasDirectAuthenticator`）、`deploy/hub/isc_cas.py`（CAS 3.0 协议与路线 B 表单直连核心）、`deploy/hub/rsa_isc.py`（路线 B 口令上行 `RsaUtils` Dave-Shapiro RSA 纯标准库等价）、`deploy/hub/sm_crypto.py`（防重放 SM3 与 `isIE8=false` 国密 SM2 回退）、[deploy/hub/jupyterhub_config.py](../../../deploy/hub/jupyterhub_config.py)（按 `DSH_ISC_MODE` 路由与登出配置）、[deploy/stacks/04-core/compose.yml](../../../deploy/stacks/04-core/compose.yml)、[deploy/.env.example](../../../deploy/.env.example)。
 - **平台 JIT 与探活**：[deploy/platform/app/foundation.py](../../../deploy/platform/app/foundation.py)（`IscSyncStore.upsert_jit_user()` 及新增 `isc_jit_upsert` 审计动作）、[deploy/platform/app/foundation_http.py](../../../deploy/platform/app/foundation_http.py)（新增受 `DSH_PLATFORM_API_TOKEN` 保护的 `POST /api/idp/jit_upsert`，联动写入 `isc_users` + `seen_users`）、[deploy/platform/app/main.py](../../../deploy/platform/app/main.py)（校准 `isc` 健康探针请求 `/isc_sso/login`，防根路径 `404`/`403` 误报红灯）。
 - **联调仿真与测试**：[deploy/mock-isc/app.py](../../../deploy/mock-isc/app.py)（升级为高保真 CAS 3.0 模拟器）、[tests/unit/test_isc_auth_multitab.py](../../../tests/unit/test_isc_auth_multitab.py) 及新增 `tests/unit/test_isc_cas_auth.py`。
 - **唯一事实文档**：新增 `docs/adr/0007-isc-cas-real-integration.md`，同步更新 [docs/specs/platform.md](../../specs/platform.md)、[docs/deployment.md](../../deployment.md)、[README.md](../../../README.md) 与 [docs/reviews/release-acceptance.md](../../reviews/release-acceptance.md)。
@@ -216,13 +209,13 @@ DSH_DEFAULT_ACCESS_ORGS=<真实单位BIZORG_ID>
 
 | ID | 任务 | 状态 | 负责模块 / 交付物 |
 | --- | --- | --- | --- |
-| T1 | **进内网信息探针**：验证 CAS `service` 白名单可行性；脱敏实跑 `p3/serviceValidate` 补齐 `<cas:user>` 全字段字典；确认 SOAP/通讯录/静态导入组织来源；核实 `/isc_sso/logout` 回跳参数与探活 URL | TODO | 内网只读探针记录（严禁含真实口令/未脱敏 XML） |
-| T2 | **拍板落档**：锁定路线 A/B/双模、JIT 默认准入策略与组织同步源；定版 ADR 并更新行为规格主页 | TODO | `docs/adr/0007-isc-cas-real-integration.md`、[docs/specs/platform.md](../../specs/platform.md) |
+| T1 | **进内网信息探针**：验证 CAS `service` 白名单可行性；脱敏实跑 `p3/serviceValidate` 补齐 `<cas:user>` 全字段字典；确认 SOAP/通讯录/静态导入组织来源；核实 `/isc_sso/logout` 回跳参数与探活 URL | DONE（内网实测留痕：组织名录改门户静态导入，SOAP 推送不通） | 内网只读探针记录（严禁含真实口令/未脱敏 XML） |
+| T2 | **拍板落档**：锁定路线 A/B/双模、JIT 默认准入策略与组织同步源；定版 ADR 并更新行为规格主页 | IN_PROGRESS（路线 B 已落地生产，待本 ADR 0007 评审定版） | `docs/adr/0007-isc-cas-real-integration.md`、[docs/specs/platform.md](../../specs/platform.md) |
 | T3 | **平台侧 JIT 自动注册接口**：新增受 `DSH_PLATFORM_API_TOKEN` 保护的 `POST /api/idp/jit_upsert`，幂等写入 `isc_users`（新行 `update_date=""` 不堵后续同步、已有行不冲刷丰富字段）+ `seen_users`，强制剥离 `password`/`pwd` 键并写审计 | DONE（待内网联调） | [foundation.py](../../../deploy/platform/app/foundation.py)、[foundation_http.py](../../../deploy/platform/app/foundation_http.py)、[main.py](../../../deploy/platform/app/main.py) |
 | T4 | **Hub 侧 `IscCasAuthenticator`（路线 A）**：实现 `/isc_sso/login` 跳转、`/hub/cas_callback` 回调、`p3/serviceValidate` XML+URL 解码 JSON 验票、强制脱敏、调 JIT + `/api/idp/user_groups` 双层准入、`/isc_sso/logout` 登出、多标签防串号与换号清 Cookie | DONE（待内网联调） | [isc_cas.py](../../../deploy/hub/isc_cas.py)、[isc_auth.py](../../../deploy/hub/isc_auth.py)、[jupyterhub_config.py](../../../deploy/hub/jupyterhub_config.py)、[04-core/compose.yml](../../../deploy/stacks/04-core/compose.yml) |
-| T5 | **【条件任务·仅无白名单走路线 B】`cas_direct` 直连登录**：实现纯标准库 SM2/SM3 四步网页表单客户端与登录页，`L-1005xx`/图形码透传即停、零口令落盘、日志脱敏与限流 | DONE（待内网联调） | [sm_crypto.py](../../../deploy/hub/sm_crypto.py)、[isc_cas.py](../../../deploy/hub/isc_cas.py)、[isc_auth.py](../../../deploy/hub/isc_auth.py)、[cas_login.html](../../../deploy/hub/templates/cas_login.html) |
+| T5 | **【条件任务·仅无白名单走路线 B】`cas_direct` 直连登录**：实现纯标准库 CAS 3.0 `fm1` 账号密码表单直连（口令按前端 `aostaritEncrypt` 走 RSA 上行、防重放 SM3 三元组、`isIE8=false` 回退 SM2），`L-1005xx`/验证码透传即停、零口令落盘、日志脱敏与限流 | DONE（生产落地，内网 RSA 通道已实测取票） | [rsa_isc.py](../../../deploy/hub/rsa_isc.py)、[sm_crypto.py](../../../deploy/hub/sm_crypto.py)、[isc_cas.py](../../../deploy/hub/isc_cas.py)、[isc_auth.py](../../../deploy/hub/isc_auth.py)、[cas_login.html](../../../deploy/hub/templates/cas_login.html) |
 | T6 | **`mock-isc` 协议保真升级**：补齐 CAS 3.0 `/isc_sso/login`、`/isc_sso/p3/serviceValidate`（返回同构 URL 编码 JSON `<cas:user>` 含待脱敏测试 `passWord`）、未注册 `service` 返 500 模拟及可选 `/isc_sso/v1/tickets` | DONE | [deploy/mock-isc/app.py](../../../deploy/mock-isc/app.py) |
-| T7 | **组织树与名录补齐落地**：按 T1 结论择一实施（接真实 ISC SOAP 推送 `/api/idp/isc/soap` / 四级组织静态 `/api/idp/sync` 导入脚本 / 经授权的只读通讯录同步）；已预置纯离线 Excel/CSV 四级树导入工具 `tools/import_org_roster.py` | IN_PROGRESS（待内网灌数） | [tools/import_org_roster.py](../../../tools/import_org_roster.py)、[tools/isc_probe.py](../../../tools/isc_probe.py)、[docs/deployment.md](../../deployment.md) |
+| T7 | **组织树与名录补齐落地**：当前落地「信通分公司门户通讯录一键同步（`/ops` + `tools/sync_portal_org.py`，严格锚定 BFS 父节点与 400 重试、默认过滤项目厂商、零 `extendInfo` 敏感列）+ 非信通单位 `/ops` 手动维护 / `tools/import_org_roster.py` 静态导入共存」 | DONE（待内网联调灌数） | [portal_org_sync.py](../../../deploy/platform/app/portal_org_sync.py)、[sync_portal_org.py](../../../tools/sync_portal_org.py)、[import_org_roster.py](../../../tools/import_org_roster.py)、[users.js](../../../deploy/platform/app/ops_ui/panels/users.js) |
 | T8 | **单元测试与安全红线回归**：覆盖 `p3/serviceValidate` 解析、`passWord` 必脱敏、未注册 500 报错、未获准入双层 403 零唤醒、JIT 幂等不覆写；若做 T5 覆盖 SM3 `0x80` 向量、SM2 加解密自测与 `L-1005xx` 即停 | DONE | [test_isc_auth_multitab.py](../../../tests/unit/test_isc_auth_multitab.py)、[test_isc_cas_auth.py](../../../tests/unit/test_isc_cas_auth.py) |
 | T9 | **内网真机端到端验收**：对照 [release-acceptance.md](../../reviews/release-acceptance.md) `R01`/`R12` 完成真 ISC 实机登录、退出、准入 403 零唤醒、换号、多标签留痕，并核销 [README.md](../../../README.md) `U1` | TODO | [release-acceptance.md](../../reviews/release-acceptance.md)、[README.md](../../../README.md) |
 | T10 | **收尾归档**：更新割接部署手册与 `.env.example`，跑通 `python tools/verify.py fast --strict` 全绿，将本单归档至 `docs/plans/archive/<YYYY-MM-DD>-isc-cas-real-integration.md` | TODO | [docs/deployment.md](../../deployment.md)、[deploy/.env.example](../../../deploy/.env.example)、`docs/plans/archive/` |

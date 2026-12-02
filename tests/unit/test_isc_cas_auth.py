@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import http.server
 import importlib.util
 import json
 import os
+import re
 import sys
 import threading
 import types
@@ -121,7 +123,53 @@ def test_cas_xml_parse_and_mandatory_password_scrub():
 
 
 # ---------------------------------------------------------------------------
-# 3. 路线 B 五步 SM2/SM3 表单流端到端联调（对接高保真 mock-isc）
+# 2b. aostaritEncrypt 字段加密分支选择器（RSA 结构 / SM2 往返 / 明文直通）
+# ---------------------------------------------------------------------------
+
+
+def test_aostarit_encrypt_branch_selection():
+    # ---- 无 encryptKey：force 与否都返回原文（无公钥时不加密） ----
+    assert isc_cas._aostarit_encrypt("secret", {}, force=True) == "secret"
+
+    # ---- 国密 SM2 分支（isIE8=false, smPass=true）：可用内建 SM2 私钥回读明文 ----
+    priv, pub = sm_crypto.sm2_generate_keypair()
+    sm2_fields = {"encryptKey": pub, "smPass": True, "isIE8": False}
+    enc_pwd = isc_cas._aostarit_encrypt("P@ss#2026!中文", sm2_fields, force=True)
+    assert sm_crypto.unwrap_isc_field(priv, enc_pwd) == "P@ss#2026!中文"
+
+    # username 走 encodeURIComponent 语义再加密（空格->%20，保留 !~*'()）
+    enc_user = isc_cas._aostarit_encrypt(
+        isc_cas._enc_uri_component("deng jun(x)"), sm2_fields, force=True
+    )
+    assert sm_crypto.unwrap_isc_field(priv, enc_user) == "deng%20jun(x)"
+
+    # smPass=false 且非 force：不加密直通（对齐前端 string.encrypt 语义）
+    noforce = {**sm2_fields, "smPass": False}
+    assert isc_cas._aostarit_encrypt("plainUser", noforce, force=False) == "plainUser"
+
+    # ---- RSA 分支（isIE8=true, encryptKey=modulus#exponent）：结构校验（结构，真实由 RsaUtils.js 实测背书）----
+    modulus_hex = format(int(hashlib.sha256(b"isc-rsa-modulus").hexdigest() * 4, 16) | 1, "x")
+    rsa_fields = {
+        "encryptKey": f"{modulus_hex}#10001",
+        "rsaModulus": modulus_hex,
+        "rsaExponent": "10001",
+        "smPass": False,
+        "isIE8": True,
+    }
+    c1 = isc_cas._aostarit_encrypt("Cqep.1234", rsa_fields, force=True)
+    c2 = isc_cas._aostarit_encrypt("Cqep.1234", rsa_fields, force=True)
+    assert c1 != "Cqep.1234"
+    assert c1 != c2  # envelope 内置 random8 -> 非确定密文
+    assert re.fullmatch(r"[0-9a-f]+( [0-9a-f]+)*", c1)
+    assert all(len(b) % 4 == 0 for b in c1.split(" "))
+
+    # RSA 分支同样吃 smPass=true + isIE8=true（优先 IE8 走 RSA）
+    both = {**rsa_fields, "smPass": True}
+    assert isc_cas._aostarit_encrypt("x", both, force=False) != "x"
+
+
+# ---------------------------------------------------------------------------
+# 3. 路线 B 账号密码表单直连端到端联调（对接高保真 mock-isc）
 # ---------------------------------------------------------------------------
 
 
@@ -178,8 +226,8 @@ class _AsgiBridgeServer:
         self.httpd.server_close()
 
 
-def test_cas_direct_five_step_flow_with_inline_cas_server():
-    """纯 FastAPI 内联 CAS 3.0 仿真器（跨 Python 3.10/3.12 全覆盖）：验证 SM2/SM3 五步流与风控即停红线。"""
+def test_cas_direct_form_flow_with_inline_cas_server():
+    """纯 FastAPI 内联 CAS 3.0 仿真器（SM2 分支回读明文，跨 Python 3.10/3.12）：验证表单直连单 POST 流与风控即停红线。"""
     priv, pub_hex = sm_crypto.sm2_generate_keypair()
     state = {"risk_code": "", "force_captcha": False, "tickets": {}}
     allowed_svc = "http://tbbb.cq.sgcc.com.cn:80/report_main"
@@ -191,28 +239,13 @@ def test_cas_direct_five_step_flow_with_inline_cas_server():
             return HTMLResponse("未认证授权的服务", status_code=500)
         cap = '<input id="picture_code">' if state["force_captcha"] else ""
         return HTMLResponse(
-            f'<script>encryptKey: "{pub_hex}"</script>'
-            f'<input name="appId" value="app1"><input name="execution" value="e1s1">'
-            f'<input id="theRedirectUri" value="{service}">{cap}'
+            '<script>var options = { encryptKey: "%s", smPass: true, isIE8: false };</script>'
+            '<input name="appId" value="app1">'
+            '<input name="authMode" id="apAuthMode" value="ACCOUNT_PASSWORD">'
+            '<input name="captchaPattern" value="embed">'
+            '<input name="execution" value="e1s1">'
+            '<input id="theRedirectUri" value="%s">%s' % (pub_hex, service, cap)
         )
-
-    @app.post("/isc_sso/preLoginValidate/check")
-    async def _pre1(request: Request, requestTime: str = "", nonce: str = "", sign: str = ""):
-        if not request.headers.get("origin"):
-            return JSONResponse({"error": "Invalid CORS"}, status_code=403)
-        assert sm_crypto.verify_anti_replay(requestTime, nonce, sign)
-        body = await request.json()
-        assert sm_crypto.unwrap_isc_field(priv, body["loginAccount"]) == "dengjunlin"
-        if state["risk_code"]:
-            return JSONResponse({"code": state["risk_code"], "message": "risk"})
-        return JSONResponse({"code": "100001"})
-
-    @app.post("/isc_sso/preLogin/check")
-    async def _pre2(request: Request, requestTime: str = "", nonce: str = "", sign: str = ""):
-        if not request.headers.get("origin"):
-            return JSONResponse({"error": "Invalid CORS"}, status_code=403)
-        assert sm_crypto.verify_anti_replay(requestTime, nonce, sign)
-        return JSONResponse({"code": "100002", "data": {"userTicket": "ut-1"}})
 
     @app.post("/isc_sso/login")
     async def _post_login(request: Request, service: str = ""):
@@ -224,9 +257,12 @@ def test_cas_direct_five_step_flow_with_inline_cas_server():
             str(form.get("nonce") or ""),
             str(form.get("sign") or ""),
         )
+        uname = urllib.parse.unquote(sm_crypto.unwrap_isc_field(priv, str(form.get("username") or "")))
         plain_pwd = sm_crypto.unwrap_isc_field(priv, str(form.get("password") or ""))
-        if plain_pwd != "Cqep.1234":
-            return HTMLResponse("口令错误", status_code=200)
+        if state["risk_code"]:
+            return HTMLResponse("风控拦截 %s" % state["risk_code"], status_code=200)
+        if uname != "dengjunlin" or plain_pwd != "Cqep.1234":
+            return HTMLResponse("账号或口令错误", status_code=200)
         st = "ST-inline-ok"
         state["tickets"][st] = service
         return RedirectResponse(f"{service}?ticket={st}", status_code=302)
@@ -286,7 +322,7 @@ def test_cas_direct_five_step_flow_with_inline_cas_server():
 
 
 @pytest.mark.skipif(sys.version_info < (3, 12), reason="deploy/mock-isc/app.py uses Python 3.12+ PEP 701 syntax")
-def test_cas_direct_five_step_flow_and_risk_guards(monkeypatch):
+def test_cas_direct_form_flow_and_risk_guards(monkeypatch):
     monkeypatch.setenv("DSH_MOCK_ISC_SYNC_ON_START", "0")
     monkeypatch.setenv("ISC_MOCK_CAS_WHITELIST", "http://tbbb.cq.sgcc.com.cn:80/report_main")
     monkeypatch.delenv("ISC_MOCK_FORCE_CAPTCHA", raising=False)
@@ -709,3 +745,220 @@ def test_default_isc_mode_is_cas_direct():
     assert "DSH_ISC_MODE: ${DSH_ISC_MODE:-cas_direct}" in compose_src
     assert "http://tbbb.cq.sgcc.com.cn:80/report_main" in jh_src
     assert "http://tbbb.cq.sgcc.com.cn:80/report_main" in compose_src
+
+
+def test_raise_direct_block_distinguishes_zero_captcha_popup():
+    """验证提交失败页若残留隐藏 `<input id="captcha_popup" value="0">` 不误判为验证码，仅非零值才报 CAPTCHA_REQUIRED。"""
+    with pytest.raises(isc_cas.CasDirectError) as e_zero:
+        isc_cas._raise_direct_block('<form><input id="captcha_popup" value="0">口令错误</form>')
+    assert e_zero.value.code == "INVALID_CREDENTIALS"
+
+    with pytest.raises(isc_cas.CasDirectError) as e_active:
+        isc_cas._raise_direct_block('<form><input id="captcha_popup" value="1"></form>')
+    assert e_active.value.code == "CAPTCHA_REQUIRED"
+
+
+def test_portal_org_sync_and_ops_manual_coexistence(tmp_path, monkeypatch):
+    """验证重庆门户通讯录信通组织树拉取（pId 陷阱锚定 BFS、400 抖动重试、项目厂商过滤、禁调 extendInfo）
+    以及 /ops 同步接口与手动维护其他单位组织/人员的无冲突共存。"""
+    plat_dir = str(REPO_ROOT / "deploy" / "platform")
+    if plat_dir not in sys.path:
+        sys.path.insert(0, plat_dir)
+
+    from sqlalchemy import create_engine, text
+    from app.foundation_http import register_foundation
+    from app.portal_org_sync import fetch_portal_org_tree_and_users
+
+    # 1) 构造仿真重庆门户通讯录（复现 ADR 0007 附注全部特征：// 路径、pId 假前缀、400 抖动、越界 400、项目厂商过滤）
+    portal_app = FastAPI()
+    portal_state = {"xt_dept_attempts": 0, "extend_called": False}
+
+    @portal_app.post("/up//apps/rest/address/getTreeNode")
+    async def _tree(request: Request):
+        if request.headers.get("x-requested-with") != "XMLHttpRequest":
+            return JSONResponse({"error": "missing xhr"}, status_code=400)
+        if "JSESSIONID=valid-portal-sid" not in (request.headers.get("cookie") or ""):
+            return RedirectResponse("/isc_sso/login", status_code=302)
+        form = await request.form()
+        pid = str(form.get("id") or "").strip()
+        if not pid:
+            return [{"id": "506SCQDL", "pId": "0", "name": "国网重庆市电力公司", "isParent": True}]
+        if pid == "506SCQDL":
+            return [
+                {"id": "ORG-XT", "pId": "506DXTGS", "name": "信息通信分公司", "isParent": True},
+                {"id": "ORG-VENDOR", "pId": "506DXTGS", "name": "项目厂商", "isParent": True},
+                {"id": "ORG-OUTSIDE", "pId": "506OTHER", "name": "其他越权单位", "isParent": True},
+            ]
+        if pid == "ORG-XT":
+            # 模拟前 2 次间歇性 400 抖动，第 3 次成功（验证指数退避重试）
+            portal_state["xt_dept_attempts"] += 1
+            if portal_state["xt_dept_attempts"] <= 2:
+                return JSONResponse({"msg": "无效的请求！"}, status_code=400)
+            return [
+                {"id": "ORG-XT-ARCH", "pId": "506DXTGS", "name": "数字平台架构中心", "isParent": True},
+                {"id": "ORG-XT-ZHB", "pId": "506DXTGS", "name": "综合管理部", "isParent": False},
+            ]
+        if pid == "ORG-XT-ARCH":
+            return [{"id": "ORG-XT-TEAM1", "pId": "506DXTGS", "name": "信息运维班", "isParent": False}]
+        if pid == "ORG-VENDOR":
+            return [{"id": "ORG-V1", "pId": "506V", "name": "外包项目组", "isParent": False}]
+        if pid == "ORG-OUTSIDE":
+            # 持续 400 表示真权限裁剪边界
+            return JSONResponse({"msg": "无效的请求！"}, status_code=400)
+        return []
+
+    @portal_app.get("/up//apps/rest/address/queryUserByOrgid")
+    async def _users(request: Request, orgId: str = "", pageNo: int = 1, pageSize: int = 100):
+        if request.headers.get("x-requested-with") != "XMLHttpRequest":
+            return JSONResponse({"error": "missing xhr"}, status_code=400)
+        if orgId == "ORG-XT-ARCH" and pageNo == 1:
+            return {
+                "data": {
+                    "total": 2,
+                    "list": [
+                        {
+                            "userId": "u-deng",
+                            "iscAdCode": "dengjunlin",
+                            "realName": "邓钧霖",
+                            "postName": "系统管理员",
+                            "employNo": "CQ10004",
+                        },
+                        {
+                            "userId": "u-cheng",
+                            "loginName": "chengxiao",
+                            "name": "程晓",
+                            "postName": "专责",
+                        },
+                    ],
+                }
+            }
+        if orgId == "ORG-XT-ZHB" and pageNo == 1:
+            # 模拟兼职人员（同时挂数字平台架构中心与综合管理部）
+            return {
+                "data": {
+                    "total": 1,
+                    "list": [
+                        {
+                            "userId": "u-deng",
+                            "iscAdCode": "dengjunlin",
+                            "realName": "邓钧霖",
+                            "duty": "兼职专责",
+                        }
+                    ],
+                }
+            }
+        return {"data": {"total": 0, "list": []}}
+
+    @portal_app.get("/up//apps/rest/address/extendInfo")
+    async def _extend():
+        portal_state["extend_called"] = True
+        return {"mobile": "13800000000"}
+
+    with _AsgiBridgeServer(portal_app) as portal_srv:
+        # 默认排除项目厂商
+        res = fetch_portal_org_tree_and_users(
+            portal_base=portal_srv.base_url,
+            portal_cookie="JSESSIONID=valid-portal-sid",
+            include_vendors=False,
+            retry_delays=(0.0, 0.0, 0.0),
+        )
+        assert portal_state["extend_called"] is False
+        assert res["stats"]["retried_400_count"] >= 2
+        assert res["stats"]["skipped_branches_count"] == 1  # ORG-OUTSIDE
+        orgs_by_id = {o["BIZORG_ID"]: o for o in res["orgs"]}
+        assert "ORG-VENDOR" not in orgs_by_id
+        # 严格校验陷阱①：PARENT_BIZORG_ID 锚定 BFS 展开父节点 id，而非返回的假 pId "506DXTGS"
+        assert orgs_by_id["ORG-XT"]["PARENT_BIZORG_ID"] == "506SCQDL"
+        assert orgs_by_id["ORG-XT-ARCH"]["PARENT_BIZORG_ID"] == "ORG-XT"
+        assert orgs_by_id["ORG-XT-TEAM1"]["PARENT_BIZORG_ID"] == "ORG-XT-ARCH"
+        # 校验兼职多部门聚合与零手机号采集
+        users_by_ln = {u["LOGIN_NAME"]: u for u in res["users"]}
+        assert set(users_by_ln["dengjunlin"]["BIZORG_ID"]) == {"ORG-XT-ARCH", "ORG-XT-ZHB"}
+        assert users_by_ln["dengjunlin"]["MOBILE"] == ""
+
+        # 2) 验证 /ops 管理员接口：手动维护其他单位 + 门户同步信通互不覆盖 + 非管理员 403
+        db_file = tmp_path / "ops_portal_sync.db"
+        engine = create_engine(f"sqlite:///{db_file}", future=True)
+        with engine.begin() as conn:
+            for ddl in (
+                "CREATE TABLE isc_bizorgs (bizorg_id TEXT PRIMARY KEY, bizorg_name TEXT, parent_bizorg_id TEXT, bizorg_type TEXT, bizorg_code TEXT, short_name TEXT, bizorg_catlog TEXT, sort_no TEXT, base_org_code TEXT, bizorg_desc TEXT, is_deleted INTEGER DEFAULT 0, update_date TEXT DEFAULT '', raw TEXT DEFAULT '{}')",
+                "CREATE TABLE isc_users (user_id TEXT PRIMARY KEY, login_name TEXT, real_name TEXT, user_status TEXT, bizorg_id TEXT, position_name TEXT, position_code TEXT, duty TEXT, employ_no TEXT, base_org_id TEXT, email TEXT, mobile TEXT, job TEXT, is_deleted INTEGER DEFAULT 0, update_date TEXT DEFAULT '', raw TEXT DEFAULT '{}')",
+                "CREATE TABLE isc_user_orgs (user_id TEXT, bizorg_id TEXT, is_primary INTEGER DEFAULT 0, update_date TEXT DEFAULT '', PRIMARY KEY (user_id, bizorg_id))",
+                "CREATE TABLE seen_users (username TEXT PRIMARY KEY, source TEXT DEFAULT '', last_seen TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
+                "CREATE TABLE action_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, actor TEXT, action TEXT, target TEXT, detail TEXT, session_id TEXT DEFAULT '', preset_id TEXT DEFAULT '', turn INTEGER, step INTEGER, call_id TEXT DEFAULT '', tool_name TEXT DEFAULT '', duration_ms INTEGER, is_error INTEGER DEFAULT 0)",
+                "CREATE TABLE platform_user_roles (username TEXT, role TEXT, granted_by TEXT DEFAULT '', granted_at TEXT DEFAULT '', PRIMARY KEY (username, role))",
+                "CREATE TABLE platform_services (name TEXT PRIMARY KEY, title TEXT DEFAULT '', url TEXT, healthz TEXT DEFAULT '/healthz', token TEXT DEFAULT '', created_by TEXT DEFAULT '', created_at TEXT DEFAULT '')",
+                "CREATE TABLE platform_disabled_users (username TEXT PRIMARY KEY, reason TEXT DEFAULT '', disabled_by TEXT DEFAULT '', disabled_at TEXT DEFAULT '')",
+                "CREATE TABLE platform_config (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_by TEXT DEFAULT '', updated_at TEXT DEFAULT '')",
+            ):
+                conn.execute(text(ddl))
+
+        cur_actor = {"name": "normaluser", "roles": []}
+        plat_app = FastAPI()
+        register_foundation(
+            plat_app,
+            "/services/platform",
+            engine,
+            identify=lambda req: (cur_actor["name"], "browser"),
+            roles_of=lambda u: cur_actor["roles"] if u == cur_actor["name"] else [],
+            service_token="svc-portal-tok",
+        )
+        tc = TestClient(plat_app)
+
+        # 非管理员一律 403
+        assert tc.post("/services/platform/api/admin/idp/sync-portal", json={}).status_code == 403
+        assert tc.post("/services/platform/api/admin/idp/manual-org", json={"bizorg_name": "X"}).status_code == 403
+        assert tc.post("/services/platform/api/admin/idp/manual-user", json={"login_name": "a", "real_name": "A"}).status_code == 403
+
+        # 切换为平台管理员：先手动维护一个非信通兄弟单位与人员
+        cur_actor["name"] = "dengjunlin"
+        cur_actor["roles"] = ["platform-admin"]
+        r_morg = tc.post(
+            "/services/platform/api/admin/idp/manual-org",
+            json={"bizorg_id": "manual-xinghe", "bizorg_name": "星河供电公司", "bizorg_catlog": "1"},
+        )
+        assert r_morg.status_code == 200 and r_morg.json()["bizorg_id"] == "manual-xinghe"
+        r_musr = tc.post(
+            "/services/platform/api/admin/idp/manual-user",
+            json={"login_name": "waibuce", "real_name": "张外", "bizorg_id": "manual-xinghe", "position_name": "外部试点"},
+        )
+        assert r_musr.status_code == 200
+
+        # 先 dry_run 预览，再正式同步信通门户通讯录（重置抖动计数确保正常通过）
+        portal_state["xt_dept_attempts"] = 3
+        r_dry = tc.post(
+            "/services/platform/api/admin/idp/sync-portal",
+            json={
+                "portal_base": portal_srv.base_url,
+                "portal_cookie": "JSESSIONID=valid-portal-sid",
+                "dry_run": True,
+            },
+        )
+        assert r_dry.status_code == 200 and r_dry.json()["dry_run"] is True
+        assert r_dry.json()["stats"]["orgs_count"] >= 4
+
+        r_real = tc.post(
+            "/services/platform/api/admin/idp/sync-portal",
+            json={
+                "portal_base": portal_srv.base_url,
+                "portal_cookie": "JSESSIONID=valid-portal-sid",
+                "dry_run": False,
+            },
+        )
+        assert r_real.status_code == 200 and r_real.json()["synced_orgs"] >= 4
+        assert r_real.json()["synced_users"] == 2
+
+        # 验证 GET /api/idp/directory 同时保留了「信通自动同步子树」与「手动维护的星河公司+张外」
+        r_dir = tc.get("/services/platform/api/idp/directory", headers={"Authorization": "token svc-portal-tok"})
+        assert r_dir.status_code == 200
+        dir_orgs = {o["bizorg_id"]: o for o in r_dir.json()["orgs"]}
+        dir_users = {u["username"]: u for u in r_dir.json()["users"]}
+        assert "ORG-XT-TEAM1" in dir_orgs and "信息运维班" in dir_orgs["ORG-XT-TEAM1"]["path"]
+        assert "manual-xinghe" in dir_orgs
+        assert "dengjunlin" in dir_users and "waibuce" in dir_users
+
+        # 审计日志零 Cookie/口令泄露
+        with engine.connect() as conn:
+            logs = [r[0] for r in conn.execute(text("SELECT detail FROM action_log WHERE action='isc_portal_sync'"))]
+            assert len(logs) == 1
+            assert "valid-portal-sid" not in (logs[0] or "")

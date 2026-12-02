@@ -102,6 +102,9 @@ ACTIONS = {
     "isc_syncBizRoleOfUser",
     "isc_syncBizOrgRoleOfUser",
     "isc_jit_upsert",
+    "isc_portal_sync",
+    "manual_org_upsert",
+    "manual_user_upsert",
 }
 
 # 实例令牌只能记自己的动作。账号、权限、上下架由 hub 的服务令牌记。

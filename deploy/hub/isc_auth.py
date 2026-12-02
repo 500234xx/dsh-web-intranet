@@ -1,10 +1,11 @@
-"""ISC_SSO 统一权限平台认证层（支持 Apereo CAS 3.0 路线 A、SM2/SM3 表单直连路线 B 与遗留 OAuth2 联调模式）。
+"""ISC_SSO 统一权限平台认证层（支持 Apereo CAS 3.0 路线 A、账号密码表单直连路线 B 与遗留 OAuth2 联调模式）。
 
 协议模式由 `DSH_IDP=isc` + `DSH_ISC_MODE` 控制：
 - `cas_sso`（生产首选 · 路线 A）：标准 Apereo CAS 3.0 三步（`/isc_sso/login` → `/hub/cas_callback?ticket=ST` → `p3/serviceValidate`），
   `<cas:user>` URL 解码 JSON 后第一时间剥离 `passWord`/`pwd`，平台后端零接触口令；
-- `cas_direct`（无白名单过渡 · 路线 B）：Hub 页面收集 ISC 域账号口令，在单次请求内存内走国密 SM2/SM3
-  五步表单换取 `ST` 并验票脱敏，零口令落盘、零日志泄露、命中 `L-100514`..`L-100517`/图形验证码立即停手并叠加防锁号限流；
+- `cas_direct`（无白名单过渡 · 路线 B）：Hub 页面收集 ISC 域账号口令，在单次请求内存内按前端
+  `aostaritEncrypt` 规则（真实重庆 ISC 为 RSA）加密口令后单表单 `POST /isc_sso/login` 换 `ST` 并验票脱敏，
+  零口令落盘、零日志泄露、命中 `L-100514`..`L-100517`/验证码立即停手并叠加防锁号限流；
 - `oauth2`（旧联调兼容）：保留既有 `/isc_sso/oauth2.0/*` 变种三步流程，待进内网完成全网核实后退役。
 
 所有模式统一闭环：
@@ -599,7 +600,7 @@ class IscCasAuthenticator(_JHubAuthenticator):
 
 
 # ============================================================================
-# 路线 B：无白名单过渡 SM2/SM3 网页表单直连认证器（DSH_ISC_MODE=cas_direct）
+# 路线 B：无白名单过渡 · 账号密码 CAS 表单直连认证器（DSH_ISC_MODE=cas_direct）
 # ============================================================================
 
 
@@ -718,7 +719,7 @@ class CasDirectLoginHandler(_JHubBaseHandler):
 
 
 class IscCasDirectAuthenticator(_JHubAuthenticator):
-    """路线 B：SM2/SM3 表单直连认证器（无白名单过渡专用；口令仅瞬时内存加密提交，零落盘零重试）。"""
+    """路线 B：CAS 账号密码表单直连认证器（无白名单过渡专用；口令仅瞬时内存按前端规则加密提交，零落盘零重试）。"""
 
     cas_base_url = _T_Unicode("", config=True)
     verify_service = _T_Unicode("", config=True)
