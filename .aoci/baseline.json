@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-12-01T05:28:45Z",
-  "updated_at": "2026-12-02T04:26:46Z",
+  "updated_at": "2026-12-02T04:44:16Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -227,9 +227,9 @@
     },
     "deploy/instance/Dockerfile": {
       "role": "index",
-      "sha256": "db0daf81e04b512fec53f50905f82a63df221c2f3cd4998681b6e016bb05d2ef",
-      "size": 15015,
-      "normalized_sha256": "db0daf81e04b512fec53f50905f82a63df221c2f3cd4998681b6e016bb05d2ef"
+      "sha256": "81eae2f2d6a91bfa8df37bae2abc28aa70ae127d283f24222dcf03f4146397d3",
+      "size": 15009,
+      "normalized_sha256": "81eae2f2d6a91bfa8df37bae2abc28aa70ae127d283f24222dcf03f4146397d3"
     },
     "deploy/instance/admin-patch.mjs": {
       "role": "index",

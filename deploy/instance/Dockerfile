@@ -165,7 +165,7 @@ COPY plugins /opt/dsh-plugins/
 RUN chmod +x /opt/dsh-web/start.sh /opt/dsh-web/run-standaloneproxy.py /opt/dsh-web/browser-start.sh /opt/dsh-web/browser-stop.sh
 
 RUN useradd -m -s /bin/bash dsh && mkdir -p /home/dsh && chown dsh:dsh /home/dsh \
-    && su -s /bin/bash dsh -c 'python3 - <<'\''PY'\''
+    && su -s /bin/bash dsh -c 'python3 -' <<'PY'
 import base64, os, pathlib, shutil, subprocess, tempfile
 import docx
 
@@ -272,7 +272,7 @@ try:
     print("[dsh-doc-runtime] non-root dsh self-check passed:", awt_out.strip())
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
-PY'
+PY
 WORKDIR /home/dsh
 
 ENTRYPOINT ["tini", "-g", "--", "/opt/dsh-web/start.sh"]
