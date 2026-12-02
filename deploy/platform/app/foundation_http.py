@@ -155,6 +155,7 @@ def register_foundation(
         "isc_syncUser", "isc_syncBizOrganization", "isc_syncBizRole",
         "isc_syncBizRoleGroup", "isc_syncBizOrgRole",
         "isc_syncBizRoleOfUser", "isc_syncBizOrgRoleOfUser",
+        "isc_jit_upsert",
     }
 
     def _ts_key(at_str: str) -> float:
@@ -516,6 +517,32 @@ def register_foundation(
                      "", {k: v for k, v in counts.items()})
         return {"ok": True, **counts}
 
+    async def post_idp_jit_upsert(request: Request):
+        """ISC CAS 验票成功后由 Hub 服务端调用的 JIT 幂等建档接口（仅服务令牌可调）。"""
+        if not _service(request):
+            return _json_error(403, "service token required")
+        try:
+            body = await request.json()
+        except Exception:
+            return _json_error(400, "bad json")
+        if not isinstance(body, dict):
+            return _json_error(400, "bad json")
+        try:
+            res = idp_sync.upsert_jit_user(body)
+        except ValueError as exc:
+            return _json_error(400, str(exc))
+        audit.record(
+            "isc",
+            "isc_jit_upsert",
+            res["username"],
+            {
+                "created": bool(res["created"]),
+                "base_org_id": res.get("base_org_id", ""),
+                "bizorg_id": res.get("bizorg_id", ""),
+            },
+        )
+        return {"ok": True, **res}
+
     def get_idp_user_groups(username: str, request: Request):
         """hub 登录及已注册场景服务查询用户的内部角色组名、账号启停与平台准入状态。
         直读 RoleStore、UserStatusStore / isc_users 与 PlatformAccessStore 唯一事实源。"""
@@ -818,6 +845,11 @@ def register_foundation(
         methods=["DELETE"],
     )
     app.add_api_route(prefix + "/api/idp/sync", post_idp_sync, methods=["POST"])
+    app.add_api_route(
+        prefix + "/api/idp/jit_upsert",
+        post_idp_jit_upsert,
+        methods=["POST"],
+    )
     app.add_api_route(
         prefix + "/api/idp/user_groups/{username}",
         get_idp_user_groups,

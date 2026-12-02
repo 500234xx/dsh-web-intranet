@@ -1644,9 +1644,10 @@ def ops_health(request: Request):
         True,
     ))
     if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
+        isc_base = os.environ.get("DSH_ISC_BASE", "").rstrip("/")
         checks.append((
             "isc",
-            os.environ.get("DSH_ISC_BASE", "").rstrip("/") or None,
+            f"{isc_base}/isc_sso/login" if isc_base else None,
             False,
         ))
 

@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ product_name or '渝电光明' }} · 统一身份登录</title>
+<link rel="icon" type="image/png" href="/services/platform/ops-assets/brand-logo.png">
+<link rel="stylesheet" href="/services/platform/ops-assets/qingheng.css">
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: flex;
+    align-items: center; justify-content: center;
+    font: 14px/1.6 var(--q-font-sans);
+    background: var(--q-canvas); color: var(--q-text-1);
+    padding: 20px;
+  }
+  .card {
+    width: 420px; max-width: 100%;
+    background: var(--q-surface-0); border: 1px solid var(--q-line);
+    border-radius: var(--q-r-lg); padding: 34px 32px 28px;
+    box-shadow: var(--q-shadow-card);
+  }
+  .brand {
+    display: flex; align-items: center; justify-content: center; gap: 10px;
+    font-size: 20px; line-height: 28px; font-weight: 650;
+    color: var(--q-text-1); margin-bottom: 6px;
+  }
+  .brand img { width: 28px; height: 28px; object-fit: contain; display: block; }
+  .subtitle {
+    text-align: center; font-size: 13px; color: var(--q-text-3);
+    margin: 0 0 24px;
+  }
+  .field { margin-bottom: 16px; }
+  .field label {
+    display: block; font-size: 13px; font-weight: 500;
+    color: var(--q-text-2); margin-bottom: 6px;
+  }
+  .field input {
+    width: 100%; height: 40px; padding: 0 12px;
+    font: inherit; color: var(--q-text-1);
+    background: var(--q-surface-0);
+    border: 1px solid var(--q-line-strong); border-radius: var(--q-r-md);
+    outline: none; transition: border-color .15s, box-shadow .15s;
+  }
+  .field input:focus {
+    border-color: var(--q-brand);
+    box-shadow: 0 0 0 3px var(--q-brand-subtle);
+  }
+  .alert {
+    margin: 0 0 16px; padding: 10px 12px; border-radius: var(--q-r-md);
+    font-size: 13px; line-height: 1.55;
+    background: var(--q-danger-bg); color: var(--q-danger);
+    border: 1px solid var(--q-danger-line, rgba(220, 38, 38, 0.2));
+  }
+  .notice {
+    margin: 0 0 16px; padding: 9px 12px; border-radius: var(--q-r-md);
+    font-size: 12.5px; line-height: 1.55;
+    background: var(--q-surface-1); color: var(--q-text-2);
+    border: 1px solid var(--q-line);
+  }
+  .submit-btn {
+    width: 100%; height: 40px; border: 0; border-radius: var(--q-r-md);
+    background: var(--q-brand); color: var(--q-brand-ink);
+    font: 500 14px/1 var(--q-font-sans); cursor: pointer;
+    transition: background .15s;
+  }
+  .submit-btn:hover { background: var(--q-brand-hover); }
+  .foot {
+    margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--q-line);
+    font-size: 12px; color: var(--q-text-3); line-height: 1.6;
+  }
+</style>
+</head>
+<body class="q-root" data-theme="light">
+<div class="card">
+  <div class="brand">
+    <img src="/services/platform/ops-assets/brand-logo.png" width="28" height="28" alt="">
+    <span>{{ product_name or '渝电光明' }}</span>
+  </div>
+  <p class="subtitle">请使用国网统一身份（ISC）域账号登录</p>
+
+  {% if login_notice %}
+  <div class="notice">{{ login_notice }}</div>
+  {% endif %}
+
+  {% if login_error %}
+  <div class="alert" role="alert">{{ login_error }}</div>
+  {% endif %}
+
+  <form method="post" action="/hub/login" autocomplete="on">
+    {% if next_url %}
+    <input type="hidden" name="next" value="{{ next_url }}">
+    {% endif %}
+    <div class="field">
+      <label for="isc-username">ISC 域账号</label>
+      <input id="isc-username" name="username" type="text" value="{{ username or '' }}" placeholder="请输入 ISC 域账号" autofocus required autocomplete="username">
+    </div>
+    <div class="field">
+      <label for="isc-password">登录口令</label>
+      <input id="isc-password" name="password" type="password" placeholder="请输入 ISC 登录口令" required autocomplete="current-password">
+    </div>
+    <button type="submit" class="submit-btn">登 录</button>
+  </form>
+
+  <div class="foot">
+    口令仅在本次认证瞬间经国密 SM2 加密提交至统一身份认证中心验票，平台严禁留存任何口令凭据。
+  </div>
+</div>
+</body>
+</html>

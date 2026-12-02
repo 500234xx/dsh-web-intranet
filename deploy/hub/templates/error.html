@@ -63,7 +63,7 @@
     <p class="desc">{{ message or '当前账号暂未开通『渝电光明』平台使用权限，请联系管理员在运营管理台开通授权' }}</p>
     <div class="actions">
       <a class="btn primary" href="/hub/logout">切换其他账号重新登录</a>
-      <a class="btn" href="/hub/oauth_login">重新发起认证</a>
+      <a class="btn" href="/hub/login">重新发起认证</a>
     </div>
   {% elif status_code == 403 or is_cross_workspace %}
     <div class="badge warn">!</div>
@@ -82,7 +82,7 @@
       <p class="desc">{{ message or '当前账号暂未开通『渝电光明』平台使用权限，请联系管理员在运营管理台开通授权' }}</p>
       <div class="actions">
         <a class="btn primary" href="/hub/logout">切换其他账号重新登录</a>
-        <a class="btn" href="/hub/oauth_login">前往统一登录</a>
+        <a class="btn" href="/hub/login">前往统一登录</a>
       </div>
     {% endif %}
   {% elif status_code == 404 %}
