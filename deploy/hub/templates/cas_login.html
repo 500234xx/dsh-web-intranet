@@ -89,6 +89,7 @@
   {% endif %}
 
   <form method="post" action="/hub/login" autocomplete="on">
+    <input type="hidden" name="_xsrf" value="{{ xsrf }}">
     {% if next_url %}
     <input type="hidden" name="next" value="{{ next_url }}">
     {% endif %}

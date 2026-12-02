@@ -78,11 +78,11 @@
         <a class="btn" href="/hub/logout">切换其他账号重新登录</a>
       </div>
     {% else %}
-      <h1>暂未开通平台使用权限</h1>
-      <p class="desc">{{ message or '当前账号暂未开通『渝电光明』平台使用权限，请联系管理员在运营管理台开通授权' }}</p>
+      <h1>请求校验未通过（403）</h1>
+      <p class="desc">{{ message or '页面会话或安全令牌已过期，请刷新登录页后重新提交。' }}</p>
       <div class="actions">
-        <a class="btn primary" href="/hub/logout">切换其他账号重新登录</a>
-        <a class="btn" href="/hub/login">前往统一登录</a>
+        <a class="btn primary" href="/hub/login">刷新重新登录</a>
+        <a class="btn" href="/hub/logout">清除会话重试</a>
       </div>
     {% endif %}
   {% elif status_code == 404 %}
