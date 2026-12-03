@@ -57,10 +57,10 @@ cp .env.example .env && chmod 600 .env
    - 通过内核 NFSv4 向内网节点 `2~5` 导出 `/data/apps`、`/data/fonts`（只读，存放企业授权正版公文字体 `.ttf/.ttc`）与 `/data/users`。
 2. **节点 2（公共文档引擎与托管组件服务池，`16C / 32G`）**：
    - 运行无状态 `doc-service` **双副本**（监听 `:32110, :32111`，每副本限额 `4C / 5G`），由 `DSH_DOC_SERVICE_URLS` 自动 `least-inflight` 负载均衡；
-   - 承载 `guardian` 托管的业务应用后端容器池（如督办服务等，`32200~32299` 固定段端口），剩余 `~17 GB` 内存可稳定运行 `12~18` 个微服务；可同步部署 `platform` 备节点。
+   - 承载 `guardian` 托管的业务应用后端容器池（如督办服务与审计服务等，`32200~32299` 固定段端口），剩余 `~17 GB` 内存可稳定运行 `12~18` 个微服务；可同步部署 `platform` 备节点。
 3. **节点 3 ~ 节点 5（专职员工隔离容器池 `DSH_DOCKER_HOSTS`，`3 × 16C / 32G`）**：
    - 每台配置 Docker 日志轮转（`max-size: 50m, max-file: 3`），通过 NFSv4 挂载 `/data/users` 与 `/data/fonts`；
-   - **秒级启动与防锁死挂载**：容器内 `/opt/dsh-web/golden-profile`（预烘焙全部 6 个系统必须件与 9 个默认开启插件）及 Chromium 本地运行锁使用节点本地高速盘 OverlayFS；仅将 `/home/dsh/工作空间` 绑定至 `/data/users/<user>/workspace`、将轻量会话与设置状态绑定至 `/data/users/<user>/dsh-state`；
+   - **秒级启动与防锁死挂载**：容器内 `/opt/dsh-web/golden-profile`（预烘焙全部 6 个系统必须件与 9 个默认开启插件）及 Chromium 本地运行锁使用节点本地高速盘 OverlayFS；仅将 `/home/dsh/工作空间` 绑定至 `/data/users/<user>/workspace`、将轻量会话与设置状态绑定至 `/data/users/<user>/state`；
    - 单实例上限 `DSH_INSTANCE_MEM_LIMIT=3g`（平时活跃 RSS 约 `0.8~1.2 GB`），生产建议设 `DSH_IDLE_TIMEOUT=7200`（2 小时休眠 + 看门狗自动唤醒），3 台专职 Worker 可稳定支撑 **55～65 名同时在线实例、300～600 名准入员工错峰日常使用**。
 
 ---
@@ -69,7 +69,7 @@ cp .env.example .env && chmod 600 .env
 
 | 变量 | 默认值 / 示例 | 说明 |
 | --- | --- | --- |
-| `DSH_PUBLIC_ORIGIN` | `http://127.0.0.1:31081` | 浏览器访问平台的完整对外 Origin（生产填 `http://<ELB_VIP>:31081`） |
+| `DSH_PUBLIC_ORIGIN` | `http://127.0.0.1:31081` | 浏览器访问平台的完整对外 Origin（生产填 `http://<ELB_VIP或正式域名>:31081`） |
 | `DSH_PUBLIC_PORT` | `31081` | 门户对外监听高端口 |
 | `DSH_TRUSTED_HOSTS` | 留空自动推导 | 可选：额外授信访问 `Host` 列表（逗号分隔，兼容 IP、`:31082` 备口与正式内网域名共存） |
 | `DSH_HUB_API_PORT` / `DSH_PLATFORM_PORT` / `DSH_EGRESS_PORT` / `DSH_LLM_GATEWAY_PORT` | `32101` / `32102` / `32103` / `32104` | 控制面各核心组件内网端口 |
@@ -77,16 +77,42 @@ cp .env.example .env && chmod 600 .env
 | `DSH_DOC_SERVICE_URLS` | `http://doc-service:8090` | 公共文档转换引擎地址池（多副本逗号分隔，如 `:32110,:32111`） |
 | `DSH_DOCKER_HOSTS` | 留空走本机 sock | 员工容器专职 Worker 节点 Docker 地址池 |
 | `DSH_WORKER_PORT_RANGE` / `DSH_APP_PORT_RANGE` | `32300-32499` / `32200-32299` | 员工容器与托管组件服务确定性宿主端口池 |
+| `DSH_INSTANCE_SECCOMP` | `auto` | 实例 seccomp 策略（默认 `auto`：宿主机 Docker `< 20.10.18` 时自动附带 `seccomp=unconfined` 放行内核 Landlock 系统调用 444/445/446，避免 `errno=38` 拒启；`>= 20.10.18` 保持默认 seccomp） |
 | `DSH_USER_DATA_ROOT` / `DSH_EXTRA_FONTS_DIR` | 留空走命名卷 | 生产共享目录根路径（如 `/data/users` 启用热冷分离挂载）与正版公文字库热挂载路径（如 `/data/fonts`） |
 | `DSH_IDLE_TIMEOUT` | `7200` | 实例默认空闲自动休眠秒数（2 小时；`keep_alive` 用户免回收） |
-| `DSH_IDP` / `DSH_ISC_MODE` | `isc` / `cas_direct` | 统一身份源与 CAS 模式（首日 `cas_direct` 免白名单上线，白名单批复后切 `cas_sso`） |
+| `DSH_IDP` / `DSH_ISC_MODE` | `isc` / `oauth2`（或 `cas_direct`） | 统一身份源与认证模式：`oauth2`（正式路线 A · 重庆官方 ISC_SSO OAuth2.0）\| `cas_direct`（未批 `CLIENT_ID` 过渡路线 B）\| `cas_sso`（CAS 3.0 兼容） |
 
 ---
 
-## 四、重庆内网 ISC CAS 3.0 两阶段零停机上线与白名单登记清单
+## 四、重庆内网 ISC 统一身份两阶段零停机上线与正式路线 A（`oauth2`）接入清单
 
-1. **阶段一（首日免等审批即刻投用）**：设 `DSH_IDP=isc`、`DSH_ISC_MODE=cas_direct`、`DSH_PLATFORM_ADMINS=<首批管理员ISC域账号>`。员工输真实域账号密码经后端内存瞬时 RSA 换票验票（自动剥离 `passWord` 键，零口令留存），跨单位未收录 `baseOrgId` 自动建兜底组织，管理员在 `/ops → 基础管控` 一键上传导入 `.xlsx/.csv` 组织花名册并配置准入部门。
-2. **阶段二（终态 302 免密单点 + WSDL 增量同步）**：填报《信息系统接入统一权限平台申请单》，向 ISC 运维登记以下地址后将 `DSH_ISC_MODE` 改为 `cas_sso`：
-   - **登录回跳 `service` 白名单**：`http://<ELB_VIP>:31081/hub/cas_callback`（若有正式域名同步追加 `http(s)://<正式域名>/hub/cas_callback`，建议按根前缀 `<ORIGIN>/` 放行以同时覆盖 `/isc_sso/logout?service=<ORIGIN>/hub/login` 单点登出回跳）；
-   - **组织人员 WSDL 同步适配器接收地址**（可选）：`http://<ELB_VIP>:31081/services/platform/api/idp/isc/soap`；
-   - 现场白名单生效自检：`python tools/isc_probe.py whitelist --isc-base http://cas.cq.sgcc.com.cn --callback http://<ELB_VIP>:31081/hub/cas_callback`。
+> 用途：第 4.2 节清单可**整块复制转发给统一权限平台（ISC）运维**，严格遵循国网重庆《ISC_SSO OAuth2 认证集成指导》。**在尚未批复 `CLIENT_ID` 与回调白名单前，首日可先以 `DSH_ISC_MODE=cas_direct`（过渡路线 B）即刻试运行；ISC 完成登记后仅改 `.env` 中 `DSH_ISC_MODE=oauth2` + `DSH_ISC_CLIENT_ID=<颁发值>` 即零代码切至正规单点登录。**
+
+### 4.1 阶段一（首日免等审批过渡运行：`DSH_ISC_MODE=cas_direct`）
+
+设 `DSH_IDP=isc`、`DSH_ISC_MODE=cas_direct`、`DSH_PLATFORM_ADMINS=<首批管理员ISC域账号>`。员工输入域账号密码经后端单次请求内存瞬时 RSA 换票验票（自动剥离 `passWord` 键，零口令留存），跨单位未收录 `baseOrgId` 自动建兜底组织，管理员在 `/ops → 基础管控` 一键上传导入 `.xlsx/.csv` 组织花名册并配置准入部门。
+
+### 4.2 阶段二（生产终态正式路线 A：`DSH_ISC_MODE=oauth2` 需向 ISC 申请的配置项）
+
+申请前先确定平台**正式对外 Origin**（员工浏览器实际访问、且 ISC 要回跳的来源，写入 `.env` 的 `DSH_PUBLIC_ORIGIN`，形如 `http://<ELB_VIP或正式域名>:31081`）。下表 `<ORIGIN>` 即该值：
+
+| # | 需 ISC 侧配置/反馈项 | 我方提供值 / 要求 | 说明 |
+| --- | --- | --- | --- |
+| 1 | **创建 OAuth2 应用并颁发 `client_id`** | 请新建应用并反馈 `isc_application.CLIENT_ID`（及如有 `client_secret` 一并告知，无则留空） | 我方填入 `.env` 的 `DSH_ISC_CLIENT_ID` |
+| 2 | **授权登录回调地址（`redirect_uri` 白名单）** | `<ORIGIN>/hub/oauth_callback` | ISC 认证通过后回跳目标（如支持前缀匹配可同时登记 `<ORIGIN>/`）；授权与换票均严格传递此完全一致 URL |
+| 3 | **单点注销回跳地址（`/isc_sso/logout`）** | `<ORIGIN>/hub/login` | 退出登录时跳转 `{ISC_PUBLIC}/isc_sso/logout?iscUserId=<用户ID>&redirect_uri=<urlencode(ORIGIN/hub/login)>`（外网 `sgid-sso` 则走 `?service=`） |
+| 4 | **确认正式 ISC OAuth2 服务地址与端口** | 如 `http://cas.cq.sgcc.com.cn` | 确认浏览器访问地址（`DSH_ISC_PUBLIC_BASE`）与后端服务器直连地址（`DSH_ISC_BASE`）是否一致 |
+| 5 | **确认返回形态与字段权限** | 确认 `response_type=token` 回调形式（`#access_token` 隐式或 `?ticket` 经 `accessToken` 换票），并确保 `profile` 返回 `iscAdCode` / `iscUserId` / `name` / `baseOrgId` | 平台底座已同时原生兼容隐式 `#access_token` 与 query `?ticket`（含 `accessToken` 返回 302 片段 / JSON / 表单文本三种形态） |
+| 6 | **组织人员 WSDL 同步适配器接收地址**（可选） | `<ORIGIN>/services/platform/api/idp/isc/soap` | 接收 ISC 16 类增量推送报文（未开通前走 `/ops` 花名册导入或门户通讯录同步） |
+
+### 4.3 拿到 `client_id` 后的现场自检与零代码切换
+
+```bash
+# 探测 ISC OAuth2 authorize 是否已放行该 client_id 与 redirect_uri（HTTP 200/302 登录页为正常）
+python tools/isc_probe.py oauth2 \
+  --isc-base http://cas.cq.sgcc.com.cn \
+  --client-id <ISC颁发的CLIENT_ID> \
+  --callback <ORIGIN>/hub/oauth_callback
+```
+
+确认通过后，更新 `deploy/.env`（`DSH_ISC_MODE=oauth2`、`DSH_ISC_CLIENT_ID=<ISC颁发的CLIENT_ID>`、`DSH_ISC_OAUTH_RESPONSE_TYPE=token`、`DSH_ISC_OAUTH_TOKEN_METHOD=auto`、`DSH_ISC_JIT_PROVISION=1`）并执行 `./dshctl.sh up core` 即可切换生效。（若部分历史局点仍按 CAS 3.0 `service` 白名单接入，底座同步保留 `DSH_ISC_MODE=cas_sso` + `/hub/cas_callback` 兼容模式，详见 [ADR 0007](adr/0007-isc-cas-real-integration.md)。）

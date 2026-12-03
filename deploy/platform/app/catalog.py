@@ -34,6 +34,7 @@ from app.market_index import (
     retired_builtin_ids,
 )
 from app.preflight import extract_native_presets_from_entries, run_preflight_check
+from app.security import verify_same_origin_write
 
 _SH_TZ = ZoneInfo("Asia/Shanghai")
 
@@ -3043,12 +3044,14 @@ def register_catalog_routes(
 
             guardian_url, pf_tok = _guardian_ctx()
             app_db_url = await asyncio.to_thread(ensure_managed_app_database, catalog.engine, managed_svc_name)
+            pub_orig = (os.environ.get("DSH_PUBLIC_ORIGIN") or "").strip().rstrip("/")
             dep_env = {
                 "DSH_PLATFORM_URL": "http://platform:8000",
                 "DSH_SERVICE_TOKEN": svc_tok,
                 "DSH_APP_DB_URL": app_db_url,
                 "DSH_OPEN_API_URL": "http://platform:8000/api/open/v1",
                 "DSH_DEFAULT_MODEL": (default_model_fn() if callable(default_model_fn) else "dsh-default"),
+                **({"DSH_PUBLIC_ORIGIN": pub_orig} if pub_orig else {}),
                 **({"DSH_LLM_BASE_URL": f"{gw_base.removesuffix('/v1')}/v1"} if gw_base else {}),
                 **({"DSH_LLM_API_KEY": llm_vkey} if llm_vkey else {}),
             }
@@ -3333,8 +3336,13 @@ def register_catalog_routes(
         uname, source = identify(request)
         if not uname or source not in ("browser", "instance"):
             return _err(401, "login required")
-        if source != "browser" and request.method.upper() not in ("GET", "HEAD", "OPTIONS"):
+        is_write_method = request.method.upper() not in ("GET", "HEAD", "OPTIONS")
+        if source != "browser" and is_write_method:
             return _err(403, "写操作仅允许浏览器登录会话发起")
+        if source == "browser" and is_write_method:
+            csrf_err = verify_same_origin_write(request, os.environ.get("DSH_PUBLIC_ORIGIN", ""))
+            if csrf_err is not None:
+                return csrf_err
 
         clean_svc = str(service_name or "").strip().lower()
         svc_row = services.get(clean_svc)
@@ -3372,6 +3380,12 @@ def register_catalog_routes(
         fwd_headers["X-DSH-User"] = uname
         fwd_headers["X-DSH-Source"] = source
         fwd_headers["X-DSH-Is-Admin"] = "1" if (source == "browser" and "platform-admin" in roles_of(uname)) else "0"
+        orig_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
+        if orig_host:
+            fwd_headers["X-Forwarded-Host"] = orig_host
+        orig_proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "http").split(",")[0].strip()
+        if orig_proto:
+            fwd_headers["X-Forwarded-Proto"] = orig_proto
 
         req_body = await request.body()
         try:

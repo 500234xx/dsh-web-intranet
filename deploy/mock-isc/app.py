@@ -534,6 +534,23 @@ async def authorize_post(
     if _is_inactive(user):
         return _page(client_id, redirect_uri, state, "账号已停用")
     ip = request.client.host if request.client else "127.0.0.1"
+    oauth_flow = os.environ.get("ISC_MOCK_OAUTH_FLOW", "ticket").strip().lower()
+    if oauth_flow == "implicit":
+        token = "AT-" + secrets.token_hex(24)
+        TOKENS[token] = {
+            "user": login_name,
+            "at": int(time.time() * 1000),
+            "ip": ip,
+        }
+        frag = urllib.parse.urlencode(
+            {
+                "access_token": token,
+                "state": state,
+                "expires": "7200",
+                "token_type": "bearer",
+            }
+        )
+        return RedirectResponse(f"{redirect_uri}#{frag}", status_code=302)
     ticket = _issue_ticket(login_name, redirect_uri, ip)
     sep = "&" if "?" in redirect_uri else "?"
     return RedirectResponse(
@@ -542,14 +559,20 @@ async def authorize_post(
     )
 
 
-@app.post("/isc_sso/oauth2.0/accessToken")
+@app.api_route("/isc_sso/oauth2.0/accessToken", methods=["GET", "POST"])
 @app.post("/oauth/token")
 async def access_token(request: Request):
-    form = await request.form()
-    ticket = form.get("code", "")
-    if form.get("client_id") != CLIENT_ID:
+    if request.method == "GET":
+        params = dict(request.query_params)
+    else:
+        form = await request.form()
+        params = dict(form)
+        for k, v in request.query_params.items():
+            params.setdefault(k, v)
+    ticket = str(params.get("code") or params.get("ticket") or "").strip()
+    if str(params.get("client_id") or "").strip() != CLIENT_ID:
         return JSONResponse({"error": "invalid_client"}, status_code=401)
-    provided_secret = form.get("client_secret")
+    provided_secret = params.get("client_secret")
     if (
         CLIENT_SECRET
         and provided_secret is not None
@@ -560,12 +583,29 @@ async def access_token(request: Request):
     t = TICKETS.pop(ticket, None)
     if not t or time.time() - t["at"] > 600:
         return JSONResponse({"error": "invalid_ticket"}, status_code=400)
-    token = "at-" + secrets.token_hex(24)
+    token = "AT-" + secrets.token_hex(24)
     TOKENS[token] = {
         "user": t["user"],
         "at": int(time.time() * 1000),
         "ip": t.get("ip", "127.0.0.1"),
     }
+    resp_mode = os.environ.get("ISC_MOCK_TOKEN_FORMAT", "json").strip().lower()
+    if resp_mode == "redirect":
+        cb = str(params.get("redirect_uri") or t.get("redirect_uri") or "").strip()
+        frag = urllib.parse.urlencode(
+            {
+                "access_token": token,
+                "state": str(params.get("state") or ""),
+                "expires": "7200",
+                "token_type": "bearer",
+            }
+        )
+        return RedirectResponse(f"{cb}#{frag}", status_code=302)
+    if resp_mode == "form":
+        return Response(
+            content=f"access_token={token}&expires=7200&token_type=bearer",
+            media_type="text/plain; charset=utf-8",
+        )
     return {
         "access_token": token,
         "expires": 7200,
@@ -580,14 +620,18 @@ async def profile(access_token: str = ""):
     user = USERS.get(login) if login else None
     if not user or _is_inactive(user):
         return JSONResponse({"error": "invalid_token"}, status_code=401)
-    # 完整对齐国网 OAuth2 手册全部 9 个返回字段
+    # 完整对齐国网重庆 OAuth2 手册与真机实测全部字段
+    ts = info.get("at", int(time.time() * 1000)) if isinstance(info, dict) else int(time.time() * 1000)
     return {
+        "id": user["USER_ID"],
         "iscUserId": user["USER_ID"],
         "scop": "0",
+        "state": 1,
         "provinceId": PROVINCE_ID,
+        "username": user["LOGIN_NAME"],
         "iscUserSourceId": user["LOGIN_NAME"],
         "iscAdCode": user["LOGIN_NAME"],
-        "logintime": str(info.get("at", int(time.time() * 1000))) if isinstance(info, dict) else str(int(time.time() * 1000)),
+        "logintime": ts,
         "name": user.get("REAL_NAME", ""),
         "ip": info.get("ip", "127.0.0.1") if isinstance(info, dict) else "127.0.0.1",
         "baseOrgId": user.get("BASE_ORG_ID") or _primary_org(user),

@@ -18,7 +18,7 @@ superseded_by: null
 2. **北向算力与模型接口存在多样鉴权头差异**：内网既有省公司人工智能平台推理接口，未来也将并存原生 GPU 推理集群（`vLLM`、`MinerU`、语音服务）；若在平台写死路径拼接或特判编排，会导致上游切换受阻。
 3. **容器启动慢与全目录挂 NFS 的锁死风险**：原启动链路每次执行 `chown -R /home/dsh`、跨机 Worker 盲等本地容器 DNS `15s`，且未在镜像内预装默认 Profile，导致首启/补丁升级串行执行 15 次 `pnpm` 写数万小文件；若将 `node_modules` 与 Chromium SQLite 目录直接置于 NFSv4，会引发严重 IOPS 退化与文件锁死锁。
 4. **公文字体缺失、大文档 WebSocket 断连与旧版二进制 Office 篡改隐患**：容器仅装 `fonts-noto-cjk`，缺少仿宋、楷体、小标宋与 `Times New Roman` 等宽兼容字库，导致服务端转 PDF/截图退化为单一黑体且分页漂移；Tornado 默认 `10MB` WS 帧上限与 Univer `3s` 网关超时在大文档下易断连；`.doc/.xls/.ppt` 若隐式改写会破坏审计证据原始哈希。
-5. **ISC 残留未验证 OAuth2 死分支且缺正式单点登出与跨单位兜底**。
+5. **ISC 需全面对齐重庆官方 OAuth2 正式规范并补齐单点登出、花名册导入与跨单位兜底**。
 6. **端口与运维面板收敛诉求**：生产防火墙已批准对外高端口 `31081`（主）与 `31082`（备），集群内网需全面收敛至 `32101 ~ 32499`（`> 30000` 且 `< 32768`）；`/ops` 需对齐国网四大管控板块，以「单张完整主表 + 多维筛选排序」取代碎片子页面，并提供免 SSH 容器/实例日志诊断。
 
 ## 决定
@@ -45,9 +45,9 @@ superseded_by: null
    - 在 `dsh-web-instance` 与 `doc-service` 内置开源宋体/小标宋、仿宋、楷体、黑体四族中文字体与 `Liberation/Carlito/Caladea` 西文等宽字体及 `/etc/fonts/conf.d/65-sgcc-doc-aliases.conf` 全别名映射，预留 `/opt/dsh-fonts`（对应 `/data/fonts`）零重编挂载企业正版字库并向前端下发 `@font-face`；
    - 放宽 `dsh-univer-office` `gatewayStartupTimeoutMs=30000` 与 `gatewayRequestTimeoutMs=20000`；
    - 点击 `.doc / .xls / .ppt`（97-2003）时经 `doc-service` 生成只读高清 PDF 保真预览（原始文件零字节改动），并提供显式按钮一键转为同目录 `.docx / .xlsx / .pptx` 进入 Univer 编辑。
-6. **`31081+` 全高端口矩阵、ISC CAS 3.0 正规收口与极简四板块 `/ops`**：
+6. **`31081+` 全高端口矩阵、ISC 正式三模认证闭环与极简四板块 `/ops`**：
    - 对外唯一正式门户锁定防火墙已批端口 **`31081`**（`31082` 留作灰度/备控），集群内网通信锁定 **`32101 ~ 32499`**（含托管应用池 `32200-32299` 与员工容器池 `32300-32499`）；
-   - 清退 `isc_auth.py` 未验证 `oauth2` 死代码，补齐 `/isc_sso/logout` 单点登出、多授信 Host 动态回调、跨单位 `baseOrgId` 自动兜底建组、`/ops` 网页导入 `.xlsx/.csv` 花名册及共用 `.sgcc-sso-state` 的纯 API 跨系统跳转技能 `skill-sgcc-isc-jump`；
+   - 对齐国网重庆官方《ISC_SSO OAuth2 认证集成指导》完善正式路线 A（`DSH_ISC_MODE=oauth2`）、过渡路线 B（`cas_direct`）与 CAS 3.0 兼容模式（`cas_sso`），补齐携 `iscUserId` 的 `/isc_sso/logout` 单点登出、多授信 Host 动态回调、跨单位 `baseOrgId` 自动兜底建组、`/ops` 网页导入 `.xlsx/.csv` 花名册及共用 `.sgcc-sso-state` 的纯 API 跨系统跳转技能 `skill-sgcc-isc-jump`；
    - `/ops` 重构对齐 **`1. 数据看板` · `2. 运营管控` · `3. 运维监控`（含免 SSH 容器/实例日志查看器与脱敏诊断包导出）· `4. 基础管控`** 四大板块。
 
 ## 后果

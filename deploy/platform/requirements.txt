@@ -12,3 +12,4 @@ pypdf==5.1.0
 python-multipart==0.0.19
 PyYAML==6.0.2
 scalar-fastapi==1.13.0
+apscheduler==3.11.0

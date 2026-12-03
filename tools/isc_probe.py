@@ -175,11 +175,71 @@ def cmd_llm(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_oauth2(args: argparse.Namespace) -> int:
+    isc_base = args.isc_base.rstrip("/")
+    client_id = args.client_id.strip()
+    callback = args.callback.strip()
+    state = "dshprobe" + str(int(__import__("time").time()))
+    auth_url = f"{isc_base}/isc_sso/oauth2.0/authorize?" + urllib.parse.urlencode(
+        {
+            "response_type": "token",
+            "client_id": client_id,
+            "redirect_uri": callback,
+            "state": state,
+        }
+    )
+    print(f"=== [1/2] 探测 ISC OAuth2 authorize 授权入口 ({isc_base}/isc_sso/oauth2.0/authorize) ===")
+    s1, h1, b1 = _http_get(auth_url, timeout=args.timeout)
+    loc1 = h1.get("location", "")
+    print(f"  HTTP {s1}" + (f" Location={loc1}" if loc1 else ""))
+    if s1 == 200 and "未认证授权的服务" not in b1 and "invalid_client" not in b1.lower():
+        print("  [PASS] authorize 返回登录页（HTTP 200），client_id 与 redirect_uri 已被 ISC 接受！")
+    elif s1 in (301, 302, 303, 307) and loc1 and "error=" not in loc1.lower():
+        print(f"  [PASS] authorize 返回重定向（HTTP {s1} -> {loc1}），请浏览器实测登录回跳。")
+    else:
+        print(f"  [WARN] 返回 HTTP {s1}（响应前 240 字符）：{b1[:240]}")
+        print("  请确认 ISC 管理员已创建该 CLIENT_ID 并登记 redirect_uri 白名单。")
+
+    print("\n=== [2/2] 探测 /isc_sso/logout 注销回跳（redirect_uri）===")
+    logout_target = args.logout_target or (
+        urllib.parse.urljoin(callback, "/hub/login") if callback else ""
+    )
+    lurl = f"{isc_base}/isc_sso/logout?" + urllib.parse.urlencode({"redirect_uri": logout_target})
+    s2, h2, _b2 = _http_get(lurl, timeout=args.timeout)
+    loc2 = h2.get("location", "")
+    print(f"  GET /isc_sso/logout?redirect_uri=... -> HTTP {s2}" + (f" Location={loc2}" if loc2 else ""))
+
+    if args.access_token:
+        print("\n=== [可选] 实测 /isc_sso/oauth2.0/profile?access_token=...（强制脱敏打印）===")
+        purl = f"{isc_base}/isc_sso/oauth2.0/profile?" + urllib.parse.urlencode(
+            {"access_token": args.access_token.strip()}
+        )
+        sp, _hp, bp = _http_get(purl, timeout=args.timeout)
+        print(f"  HTTP {sp}")
+        if sp == 200:
+            try:
+                raw_prof = json.loads(bp)
+                clean = scrub_cas_profile(raw_prof if isinstance(raw_prof, dict) else {})
+                print(json.dumps(clean, ensure_ascii=False, indent=2))
+            except ValueError:
+                print(f"  [WARN] 非 JSON 响应：{bp[:200]}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        description="重庆内网真实 ISC-SSO（CAS 3.0）与内网模型只读现场探针（Windows 离线直跑，无需 Docker）"
+        description="重庆内网真实 ISC-SSO（OAuth2.0 / CAS 3.0）与内网模型只读现场探针（Windows 离线直跑，无需 Docker）"
     )
     sub = p.add_subparsers(dest="cmd", required=True)
+
+    p_oa = sub.add_parser("oauth2", help="探测正式路线 A（ISC_SSO OAuth2.0）client_id、回调与注销是否已放行")
+    p_oa.add_argument("--isc-base", default="http://cas.cq.sgcc.com.cn", help="ISC 服务根地址（不含 /isc_sso）")
+    p_oa.add_argument("--client-id", required=True, help="ISC 统一权限管理员颁发的 CLIENT_ID")
+    p_oa.add_argument("--callback", required=True, help="平台回调地址，如 http://10.x.x.x:8000/hub/oauth_callback")
+    p_oa.add_argument("--logout-target", default="", help="登出回跳目标地址（默认同源 /hub/login）")
+    p_oa.add_argument("--access-token", default="", help="可选：已手工获取的 access_token，用于脱敏验证 profile 返回字段")
+    p_oa.add_argument("--timeout", type=float, default=10.0)
+    p_oa.set_defaults(func=cmd_oauth2)
 
     p_wl = sub.add_parser("whitelist", help="探测 CAS 回调白名单、登录页公钥与登出参数")
     p_wl.add_argument("--isc-base", default="http://cas.cq.sgcc.com.cn", help="ISC 服务根地址（不含 /isc_sso）")

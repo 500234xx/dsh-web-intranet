@@ -155,8 +155,17 @@ RUN python3 /opt/dsh-web/community-bundles.py
 COPY dsh-official-bundles-shim/ \
     /usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-plugin-manager/node_modules/@deepseek-ai/dsh-official-bundles/
 
+# 离线浏览器兼容包构建（复用官方 core-js-builder@3.51.0 + WHATWG AbortSignal 垫片，产物验证后清理构建依赖零残留）
+COPY dsh-web-compat-dom.js build-compat-bundle.mjs /opt/dsh-web/
+RUN mkdir -p /tmp/dsh-compat-build \
+    && cd /tmp/dsh-compat-build \
+    && npm init -y >/dev/null 2>&1 \
+    && npm install --no-audit --no-fund core-js-builder@3.51.0 \
+    && node /opt/dsh-web/build-compat-bundle.mjs /opt/dsh-web/dsh-web-compat-bundle.js \
+    && rm -rf /tmp/dsh-compat-build
+
 # 运行期宿主脚本、开放公共服务 CLI、内置帮助静态配图、参考模板与平台骨架插件
-COPY start.sh run-standaloneproxy.py preinstall-plugins.sh fulfill-plugins.sh bake-golden-profile.py admin-patch.mjs host-token.mjs browser-start.sh browser-stop.sh browser-gate.mjs front-proxy.cjs playwright-mcp.json market-publish.py dsh-web-activity.mjs dsh-web-recover.mjs dsh-web-branding.mjs dsh-web-workspace.mjs dsh-web-mcp.mjs audit-watch.mjs /opt/dsh-web/
+COPY start.sh run-standaloneproxy.py preinstall-plugins.sh fulfill-plugins.sh bake-golden-profile.py admin-patch.mjs host-token.mjs browser-start.sh browser-stop.sh browser-gate.mjs front-proxy.cjs playwright-mcp.json market-publish.py dsh-web-compat.mjs dsh-web-activity.mjs dsh-web-recover.mjs dsh-web-branding.mjs dsh-web-workspace.mjs dsh-web-mcp.mjs audit-watch.mjs /opt/dsh-web/
 COPY dsh-open.py /usr/local/bin/dsh-open
 COPY --from=deploy_root platform/assets/brand-logo.png /opt/dsh-web/brand-logo.png
 COPY --from=deploy_root platform/assets/help/ /opt/dsh-web/help-assets/

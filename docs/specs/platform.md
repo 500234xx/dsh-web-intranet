@@ -13,16 +13,16 @@
 
 ### 1. 认证、组织准入、Golden Profile 秒级启动与自动保活唤醒
 
-- **ISC CAS 3.0 正规双模单点登录、单点登出与三路组织同步**：
-  - 彻底移除未验证的旧 `oauth2` 死分支，仅保留经重庆内网实测验证的 **`cas_direct`（部署首日免白名单表单直连 + RSA 上行加密，零口令落盘）** 与 **`cas_sso`（白名单批复后标准 302 单点跳登，支持多授信 `Host` 动态拼装回调 `service` 并在 `p3/serviceValidate` 保持逐字符一致）**；退出登录时联动调用 **`/isc_sso/logout`** 销毁票据；
-  - `<cas:user>` 解码 JSON 在入口第一时间递归剥离含 `password`/`pwd` 键；平台 `username` 锚定 `iscAdCode`；
+- **ISC 统一身份正规三模认证（正式路线 A `oauth2` / 过渡路线 B `cas_direct` / 兼容 `cas_sso`）、单点登出与三路组织同步**：
+  - 遵循国网重庆《ISC_SSO OAuth2 认证集成指导》提供**正式路线 A（`DSH_ISC_MODE=oauth2`，生产首选）**：固定 `response_type=token` 发起授权，回调 `/hub/oauth_callback` 同时原生兼容隐式 `#access_token`（`Cache-Control: no-store` ES5 桥接页自动 XSRF POST）与 `?ticket`/`?code` 换票（`accessToken` 兼容 302 Location 片段、JSON、表单文本三种回包且 `POST` 405 自动回退 `GET`），登出时提取 `iscUserId` 联动 `/isc_sso/logout?iscUserId=...&redirect_uri=...` 销毁全局票据；同时保留 **`cas_direct`（未批 `CLIENT_ID` 前首日免白名单表单直连 + RSA 上行加密，零口令落盘）** 与 **`cas_sso`（Apereo CAS 3.0 兼容模式，支持多授信 `Host` 动态拼装回调 `service`）**；
+  - `oauth2/profile` 与 `<cas:user>` 在入口第一时间递归剥离含 `password`/`pwd` 键；平台 `username` 锚定 `iscAdCode`；
   - **三路组织名录互补**：① 接收正式 `isc_services_v1.0.wsdl` SOAP 增量推送（`POST /api/idp/isc/soap`）；② `/ops → 基础管控` 网页直接上传导入 `.xlsx/.csv` 组织与人员花名册（兼容门户信通子树只读同步）；③ 跨单位员工首次登录若 `baseOrgId` 未在本地库登记，`POST /api/idp/jit_upsert` 自动幂等创建 `待完善单位(<baseOrgId>)` 兜底组织节点，绝不卡死正常登录。
 - **双模准入拦截（零唤醒）**：支持 `scoped`（ISC 四级组织子树 + 特批个人白名单）与 `all`（全员正常账号开放）；未获准入账号在 Hub 与平台双层返回 `403` 中文受限页且绝不拉起容器。
 - **Golden Profile 镜像预烘焙（冷启/唤醒 `< 3~5s`）、热冷存储分离与防断连反代**：
   - **构建期预烘焙**：`dsh-web-instance` 在 `docker build` 阶段将 6 个系统必须件与 9 个全员默认开启功能插件完整预装至 `/opt/dsh-web/golden-profile`（落节点本地高速盘）；未自定义额外插件的员工启动时零 `pnpm` 解包直接复用，消除分钟级安装等待，并提供 **「重置插件运行环境（回退 Golden Profile，保留全部个人资料与历史对话）」** 2 秒自愈能力；
   - **消除启动阻塞**：移除每次启动的全盘 `chown -R /home/dsh` 遍历及跨机 Worker 对本地容器名的 `15s` DNS 盲等；
   - **热冷存储分离**：共享存储（NFSv4）仅挂载员工 `/home/dsh/工作空间` 与轻量持久状态 `/home/dsh/.dsh/{sessions,storages,custom-presets,skills,.sgcc-sso-state}`；`node_modules` 与 Chromium 运行期文件锁落节点本地盘，杜绝 NFS 小文件 IOPS 雪崩与 SQLite 锁死；
-  - **反代防断连与大帧支持**：`run-standaloneproxy.py` 将 `websocket_max_message_size` 调至 `100MB`，并在 `:8889 -> :3080` 内部转发段归一化 `Host / Origin / Cookie`，兼容负载均衡 VIP、域名与直连访问；配合 `dsh-web-recover.mjs` 防抖看门狗、默认空闲休眠回收、单用户 `keep_alive` 常驻保活及 `POST /api/automation/trigger`（支持 `session_id` 续跑）。
+  - **反代防断连、大帧支持、旧版 Docker Landlock 兼容与企业旧内核浏览器零侵入兼容**：`run-standaloneproxy.py` 将 `websocket_max_message_size` 调至 `100MB`，并在 `:8889 -> :3080` 内部转发段归一化 `Host / Origin / Cookie`，兼容负载均衡 VIP、域名与直连访问；`DSH_INSTANCE_SECCOMP=auto` 在宿主机 Docker `< 20.10.18` 时自动放行 Landlock 系统调用；`dsh-web-compat` 构建期内置 `core-js/actual`（`chrome>=88`）+ `AbortSignal` 垫片，现代浏览器零开销直通、国网安全浏览器等旧内核按需同步加载并复用于 Univer Viewer 与 PDF Worker；配合 `dsh-web-recover.mjs` 防抖看门狗、默认空闲休眠回收、单用户 `keep_alive` 常驻保活及 `POST /api/automation/trigger`（支持 `session_id` 续跑）。
 
 ### 2. 对话、原生数字员工与开发辅助双知识库
 

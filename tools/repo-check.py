@@ -72,6 +72,7 @@ SYSTEM_EXCLUSIVE_SLOTS: dict[str, str] = {
     "settings.launcher": "dsh-web-nav",
 }
 SYSTEM_HTTP_ROUTE_PREFIXES: dict[str, str] = {
+    "/dsh-compat/*": "dsh-web-compat",
     "/api/dsh-web-library/*": "dsh-web-library",
     "/api/dsh-web-market/*": "dsh-web-market",
     "/api/dsh-web-browser/*": "dsh-web-browser-sidebar",

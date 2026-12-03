@@ -2194,23 +2194,6 @@ def test_business_app_bundled_native_digital_employee_passthrough_and_revocation
     alice_inst = {"Authorization": "token inst-alice"}
     bob_inst = {"Authorization": "token inst-bob"}
 
-    digital_emp_meta = {
-        "presetId": "equip-desktop",
-        "nativePreset": True,
-        "title": "设备巡检专员",
-        "avatar": "巡",
-        "avatarChar": "巡",
-        "roleTitle": "现场核查 · 缺陷定级与底稿成稿",
-        "description": "围绕同一巡检项目与左侧业务工作台同源协作。",
-        "welcomePrompt": "支持导入巡检记录、核验缺陷等级并生成正式底稿。",
-        "starterPrompts": [
-            "导入最新机房巡检记录并核查严重缺陷项",
-            "汇总当前项目待消缺清单并生成复核底稿",
-            "按标准模板导出正式巡检通报文档",
-        ],
-        "order": 25,
-    }
-
     def _pack_app_tgz(manifest_obj: dict, patch_yml: str = "") -> bytes:
         raw_manifest = json.dumps(manifest_obj, ensure_ascii=False, indent=2).encode("utf-8")
         buf = io.BytesIO()

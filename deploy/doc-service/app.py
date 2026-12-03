@@ -27,6 +27,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+from typing import Annotated
 import urllib.parse
 import zipfile
 
@@ -692,7 +693,7 @@ async def healthz():
 @app.post("/v1/convert")
 async def v1_convert(
     request: Request,
-    file: UploadFile | None = File(default=None),
+    file: Annotated[UploadFile | None, File()] = None,
     target_format: str = Form(default="pdf"),
     dpi: int = Form(default=150),
     pages: str = Form(default=""),
@@ -802,7 +803,7 @@ async def v1_convert(
 @app.post("/v1/extract")
 async def v1_extract(
     request: Request,
-    file: UploadFile | None = File(default=None),
+    file: Annotated[UploadFile | None, File()] = None,
     include_chunks: bool = Form(default=True),
     max_pages: int = Form(default=500),
 ):
@@ -851,7 +852,7 @@ async def v1_extract(
 @app.post("/v1/archive/list")
 async def v1_archive_list(
     request: Request,
-    file: UploadFile | None = File(default=None),
+    file: Annotated[UploadFile | None, File()] = None,
 ):
     global _INFLIGHT
     auth_err = _check_internal_token(request)
@@ -891,7 +892,7 @@ async def v1_archive_list(
 @app.post("/v1/archive/extract")
 async def v1_archive_extract(
     request: Request,
-    file: UploadFile | None = File(default=None),
+    file: Annotated[UploadFile | None, File()] = None,
     member: str = Form(default=""),
     response_mode: str = Form(default=""),
 ):

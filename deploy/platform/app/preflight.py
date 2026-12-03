@@ -137,10 +137,39 @@ _PUBLIC_URL_RE = re.compile(
 _HARDCODED_ROOT_API_RE = re.compile(r"""(?:fetch|EventSource)\s*\(\s*['"`]/api/""")
 _BENIGN_URL_HOSTS = {
     "www.w3.org",
+    "w3.org",
     "schemas.openxmlformats.org",
     "schemas.microsoft.com",
+    "openoffice.org",
+    "docs.oasis-open.org",
     "purl.org",
+    "purl.oclc.org",
     "json-schema.org",
+    "developer.mozilla.org",
+    "mozilla.org",
+    "www.mozilla.org",
+    "blogs.adobe.com",
+    "www.adobe.com",
+    "ns.adobe.com",
+    "iptc.org",
+    "cipa.jp",
+    "tc39.es",
+    "www.ecma-international.org",
+    "whatwg.org",
+    "html.spec.whatwg.org",
+    "fetch.spec.whatwg.org",
+    "url.spec.whatwg.org",
+    "unicode.org",
+    "www.unicode.org",
+    "ietf.org",
+    "tools.ietf.org",
+    "datatracker.ietf.org",
+    "www.ietf.org",
+    "www.apache.org",
+    "apache.org",
+    "opensource.org",
+    "spdx.org",
+    "creativecommons.org",
     "localhost",
 }
 _BLOCKED_PUBLIC_HOSTS = {
@@ -148,27 +177,126 @@ _BLOCKED_PUBLIC_HOSTS = {
     "unpkg.com",
     "cdnjs.cloudflare.com",
     "esm.sh",
+    "skypack.dev",
+    "cdn.skypack.dev",
+    "ga.jspm.io",
     "fonts.googleapis.com",
     "fonts.gstatic.com",
+    "fonts.bunny.net",
     "api.openai.com",
     "api.anthropic.com",
+    "generativelanguage.googleapis.com",
     "sentry.io",
+    "browser.sentry-cdn.com",
     "app.posthog.com",
     "us.i.posthog.com",
+    "eu.i.posthog.com",
     "plausible.io",
     "www.googletagmanager.com",
     "www.google-analytics.com",
+    "hm.baidu.com",
     "registry.npmjs.org",
+    "registry.yarnpkg.com",
     "pypi.org",
     "files.pythonhosted.org",
 }
+_ACTIVE_NET_CALL_RE = re.compile(
+    r"""(?:fetch|EventSource|WebSocket|importScripts)\s*\(\s*['"`](https?://|wss?://)([^'"`\s)]+)"""
+    r"""|<(?:script|link|img|iframe)\b[^>]*?\b(?:src|href)\s*=\s*['"](https?://)([^'"\s>]+)"""
+    r"""|url\(\s*['"]?(https?://)([^'"\s)]+)"""
+    r"""|(?:httpx|requests)\.(?:get|post|put|delete|head|request)\s*\(\s*['"](https?://)([^'"\s)]+)"""
+    r"""|urlopen\s*\(\s*['"](https?://)([^'"\s)]+)""",
+    re.I,
+)
 
 _VM_SMOKE_SCRIPT = r"""
 const fs = require('node:fs');
 const vm = require('node:vm');
+const crypto = require('node:crypto');
 const targetFile = process.argv[1];
 const code = fs.readFileSync(targetFile, 'utf8');
 let registered = null;
+class DummyNode {
+  constructor(tag = 'div') {
+    this.tagName = String(tag).toUpperCase();
+    this.nodeName = this.tagName;
+    this.nodeType = 1;
+    this.style = new Proxy({}, { get: (t, k) => (k in t ? t[k] : ''), set: (t, k, v) => { t[k] = v; return true; } });
+    this.dataset = {};
+    this.children = [];
+    this.childNodes = this.children;
+    this.classList = { add() {}, remove() {}, toggle() { return false; }, contains() { return false; } };
+    this.ownerDocument = null;
+    this.parentNode = null;
+    this.parentElement = null;
+  }
+  appendChild(c) { if (c) { c.parentNode = this; c.parentElement = this; this.children.push(c); } return c; }
+  removeChild(c) { return c; }
+  insertBefore(c) { return this.appendChild(c); }
+  replaceChild(n) { return this.appendChild(n); }
+  replaceChildren(...cs) { this.children = []; cs.forEach((c) => this.appendChild(c)); }
+  remove() {}
+  cloneNode() { return new DummyNode(this.tagName); }
+  setAttribute(k, v) { this[k] = v; }
+  getAttribute(k) { return this[k] ?? null; }
+  removeAttribute(k) { delete this[k]; }
+  hasAttribute(k) { return k in this; }
+  addEventListener() {}
+  removeEventListener() {}
+  dispatchEvent() { return true; }
+  querySelector() { return null; }
+  querySelectorAll() { return []; }
+  getElementsByTagName() { return []; }
+  getElementsByClassName() { return []; }
+  getBoundingClientRect() { return { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0 }; }
+  getContext() {
+    return new Proxy({ canvas: this, measureText: () => ({ width: 8 }) }, { get: (t, k) => (k in t ? t[k] : () => {}) });
+  }
+  attachShadow() { return new DummyNode('shadow-root'); }
+  contains() { return false; }
+  matches() { return false; }
+  closest() { return null; }
+  focus() {}
+  blur() {}
+}
+class DummyEvent {
+  constructor(type, init = {}) { this.type = type; Object.assign(this, init); }
+  preventDefault() {}
+  stopPropagation() {}
+  stopImmediatePropagation() {}
+}
+class DummyObserver { observe() {} unobserve() {} disconnect() {} takeRecords() { return []; } }
+const makeStorage = () => {
+  const m = new Map();
+  return {
+    getItem: (k) => (m.has(String(k)) ? m.get(String(k)) : null),
+    setItem: (k, v) => m.set(String(k), String(v)),
+    removeItem: (k) => m.delete(String(k)),
+    clear: () => m.clear(),
+    key: (i) => Array.from(m.keys())[i] ?? null,
+    get length() { return m.size; },
+  };
+};
+const doc = new DummyNode('#document');
+doc.nodeType = 9;
+doc.documentElement = new DummyNode('html');
+doc.head = new DummyNode('head');
+doc.body = new DummyNode('body');
+doc.createElement = (tag) => { const n = new DummyNode(tag); n.ownerDocument = doc; return n; };
+doc.createElementNS = (_ns, tag) => doc.createElement(tag);
+doc.createTextNode = (txt) => ({ nodeType: 3, nodeValue: String(txt ?? ''), textContent: String(txt ?? '') });
+doc.createComment = (txt) => ({ nodeType: 8, nodeValue: String(txt ?? '') });
+doc.createDocumentFragment = () => new DummyNode('#fragment');
+doc.createRange = () => ({ setStart() {}, setEnd() {}, commonAncestorContainer: doc.body, createContextualFragment: () => new DummyNode('#fragment'), getBoundingClientRect: () => ({ width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0 }) });
+doc.createEvent = () => new DummyEvent('event');
+doc.getElementById = () => null;
+doc.activeElement = doc.body;
+doc.readyState = 'complete';
+doc.cookie = '';
+doc.fonts = { ready: Promise.resolve(), add() {}, check: () => true, load: () => Promise.resolve([]) };
+doc.adoptedStyleSheets = [];
+class DummyStyleSheet { replaceSync() {} replace() { return Promise.resolve(this); } insertRule() { return 0; } deleteRule() {} cssRules = []; }
+const loc = new URL('http://127.0.0.1:31081/user/preflight/');
 const sandbox = {
   __ModuleLoader__: { load(spec) { registered = spec; } },
   console,
@@ -180,11 +308,77 @@ const sandbox = {
   clearTimeout,
   setInterval,
   clearInterval,
+  queueMicrotask,
+  structuredClone: typeof structuredClone === 'function' ? structuredClone : (x) => JSON.parse(JSON.stringify(x)),
+  atob: (s) => Buffer.from(String(s), 'base64').toString('binary'),
+  btoa: (s) => Buffer.from(String(s), 'binary').toString('base64'),
+  crypto: crypto.webcrypto || { getRandomValues: (arr) => crypto.randomFillSync(arr), randomUUID: () => crypto.randomUUID() },
+  performance: { now: () => Date.now(), mark() {}, measure() {}, getEntriesByName: () => [] },
+  document: doc,
+  navigator: { userAgent: 'Mozilla/5.0 DSHPreflight/3.0', language: 'zh-CN', languages: ['zh-CN'], platform: 'Linux x86_64', clipboard: { writeText: () => Promise.resolve() }, maxTouchPoints: 0 },
+  location: { href: loc.href, origin: loc.origin, protocol: loc.protocol, host: loc.host, hostname: loc.hostname, port: loc.port, pathname: loc.pathname, search: '', hash: '', assign() {}, replace() {}, reload() {} },
+  history: { state: null, pushState() {}, replaceState() {}, back() {}, forward() {}, go() {} },
+  localStorage: makeStorage(),
+  sessionStorage: makeStorage(),
+  customElements: { get: () => undefined, define() {}, whenDefined: () => Promise.resolve() },
+  CSS: { supports: () => true, escape: (s) => String(s) },
+  CSSStyleSheet: DummyStyleSheet,
+  Node: DummyNode,
+  Element: DummyNode,
+  HTMLElement: DummyNode,
+  SVGElement: DummyNode,
+  HTMLCanvasElement: DummyNode,
+  DocumentFragment: DummyNode,
+  ShadowRoot: DummyNode,
+  Image: class extends DummyNode { constructor() { super('img'); } },
+  Event: DummyEvent,
+  CustomEvent: DummyEvent,
+  UIEvent: DummyEvent,
+  MouseEvent: DummyEvent,
+  KeyboardEvent: DummyEvent,
+  FocusEvent: DummyEvent,
+  InputEvent: DummyEvent,
+  EventTarget: DummyNode,
+  MutationObserver: DummyObserver,
+  ResizeObserver: DummyObserver,
+  IntersectionObserver: DummyObserver,
+  PerformanceObserver: DummyObserver,
+  DOMParser: class { parseFromString() { return doc; } },
+  XMLSerializer: class { serializeToString() { return ''; } },
+  FileReader: class { readAsDataURL() {} readAsText() {} readAsArrayBuffer() {} },
+  Blob: typeof Blob !== 'undefined' ? Blob : class {},
+  File: typeof File !== 'undefined' ? File : class {},
+  FormData: typeof FormData !== 'undefined' ? FormData : class {},
+  Headers: typeof Headers !== 'undefined' ? Headers : class {},
+  Request: typeof Request !== 'undefined' ? Request : class {},
+  Response: typeof Response !== 'undefined' ? Response : class {},
+  AbortController: typeof AbortController !== 'undefined' ? AbortController : class { signal = {}; abort() {} },
+  AbortSignal: typeof AbortSignal !== 'undefined' ? AbortSignal : class {},
+  Worker: class { postMessage() {} terminate() {} addEventListener() {} removeEventListener() {} },
+  MessageChannel: class { constructor() { this.port1 = { postMessage() {}, close() {} }; this.port2 = { postMessage() {}, close() {} }; } },
+  BroadcastChannel: class { postMessage() {} close() {} addEventListener() {} removeEventListener() {} },
+  WebSocket: class { close() {} send() {} addEventListener() {} },
+  EventSource: class { close() {} addEventListener() {} },
+  fetch: () => Promise.resolve({ ok: true, status: 200, json: async () => ({}), text: async () => '' }),
+  matchMedia: (q) => ({ matches: false, media: q, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} }),
+  getComputedStyle: () => new Proxy({ getPropertyValue: () => '' }, { get: (t, k) => (k in t ? t[k] : '') }),
+  requestAnimationFrame: (cb) => setTimeout(() => cb(Date.now()), 16),
+  cancelAnimationFrame: (id) => clearTimeout(id),
+  requestIdleCallback: (cb) => setTimeout(() => cb({ didTimeout: false, timeRemaining: () => 50 }), 1),
+  cancelIdleCallback: (id) => clearTimeout(id),
+  devicePixelRatio: 1,
+  innerWidth: 1440,
+  innerHeight: 900,
+  screen: { width: 1440, height: 900 },
+  DOMMatrix: class {},
+  Path2D: class {},
 };
 sandbox.globalThis = sandbox;
 sandbox.window = sandbox;
 sandbox.self = sandbox;
-vm.runInNewContext(code, sandbox, { filename: 'client.js', timeout: 2500 });
+sandbox.top = sandbox;
+sandbox.parent = sandbox;
+vm.runInNewContext(code, sandbox, { filename: 'client.js', timeout: 5000 });
 const hasLoad = registered && typeof registered.load === 'function';
 const hasFactory = registered && typeof registered.factory === 'function';
 if (!hasLoad && !hasFactory) {
@@ -192,7 +386,7 @@ if (!hasLoad && !hasFactory) {
   process.exit(2);
 }
 const isAllowedDep = (d) =>
-  d === 'react' || d === 'react/jsx-runtime' || String(d).startsWith('@deepseek-ai/');
+  d === 'react' || d === 'react-dom' || d === 'react-dom/client' || d === 'react/jsx-runtime' || String(d).startsWith('@deepseek-ai/');
 const badDeps = (registered.deps || []).filter((d) => !isAllowedDep(d));
 if (badDeps.length > 0) {
   console.error('client.js 存在未打入 Bundle 的外部运行时依赖: ' + badDeps.join(', '));
@@ -200,14 +394,14 @@ if (badDeps.length > 0) {
 }
 function ReactComponent(props) { this.props = props; }
 ReactComponent.prototype.isReactComponent = {};
-const fakeReact = new Proxy({ Component: ReactComponent, PureComponent: ReactComponent, createElement: () => null, Fragment: Symbol('F') }, {
+const fakeReact = new Proxy({ Component: ReactComponent, PureComponent: ReactComponent, createElement: () => null, createContext: (v) => ({ Provider: () => null, Consumer: () => null, _currentValue: v }), forwardRef: (fn) => fn, memo: (fn) => fn, Fragment: Symbol('F') }, {
   get(t, k) { return k in t ? t[k] : () => null; }
 });
 const fakeRequire = (dep) => {
   if (!isAllowedDep(dep)) {
     throw new Error('client.js require 了未打入 Bundle 的外部依赖: ' + dep);
   }
-  return dep === 'react' ? fakeReact : { jsx: () => null, jsxs: () => null, Fragment: Symbol('F') };
+  return dep === 'react' ? fakeReact : { jsx: () => null, jsxs: () => null, createPortal: () => null, Fragment: Symbol('F') };
 };
 const mod = hasLoad
   ? registered.load(...(registered.deps || []).map((d) => fakeRequire(d)))
@@ -229,17 +423,57 @@ def _find_repo_ui_lint() -> Path | None:
     return None
 
 
+def _is_compiled_vendor_bundle(rel: str, raw: bytes) -> bool:
+    """区分源码文件与 esbuild 编译后内联了 @dsh-web/ui tokens.css 或第三方库（echarts/superdoc/pdfjs）的产物包。"""
+    norm = f"/{rel.lower().lstrip('/')}"
+    if "/lib/" not in norm and "/dist/" not in norm:
+        return False
+    if len(raw) >= 65536:
+        return True
+    sample = raw.decode("utf-8", errors="ignore")
+    return "--q-brand:" in sample and "q-portal-host" in sample
+
+
+def _is_ui_target_file(rel: str) -> bool:
+    """仅对浏览器客户端 UI 文件执行样式规范扫描，排除 Node 宿主侧后端脚本（如 host.js、lib/io/*、lib/core/*、service/*）。"""
+    low = f"/{rel.lower().lstrip('/')}"
+    if any(seg in low for seg in ("/node_modules/", "/vendor/", "/assets/", "/service/", "/scripts/", "/presets/")):
+        return False
+    if low.endswith(("qingheng.css", "generatedstyles.js", ".d.ts", "/host.js", "/plugin.js", "/scope.js")):
+        return False
+    if low.endswith((".jsx", ".tsx", ".css", ".html")):
+        return True
+    if low.endswith((".js", ".mjs", ".ts")):
+        return "/client" in low or "/src/client/" in low or "/ui/" in low or "/components/" in low or "/panels/" in low
+    return False
+
+
 def _run_ui_lint_on_files(files_map: dict[str, bytes]) -> tuple[str, str]:
-    ui_files = {
-        k: v
-        for k, v in files_map.items()
-        if k.lower().endswith((".js", ".jsx", ".mjs", ".ts", ".tsx", ".css", ".html"))
-        and "/node_modules/" not in f"/{k}"
-        and "/vendor/" not in f"/{k}"
-        and not k.lower().endswith(("qingheng.css", "generatedstyles.js"))
-    }
-    if not ui_files:
+    all_ui_files = {k: v for k, v in files_map.items() if _is_ui_target_file(k)}
+    if not all_ui_files:
         return "pass", "包内不含自定义前端视图文件，跳过青衡样式扫描。"
+
+    source_ui_files = {k: v for k, v in all_ui_files.items() if not _is_compiled_vendor_bundle(k, v)}
+    compiled_bundles = {k: v for k, v in all_ui_files.items() if k not in source_ui_files}
+
+    q_css_path = Path(__file__).resolve().parent / "ops_ui" / "qingheng.css"
+    defined_tokens = set()
+    if q_css_path.is_file():
+        defined_tokens = set(re.findall(r"(--q-[a-zA-Z0-9_-]+)\s*:", q_css_path.read_text(encoding="utf-8")))
+
+    # 对预编译 Bundle 校验引用的 --q-* 样式令牌合法性（与 tools/ui-lint.mjs SKIP_DIRS 跳过 lib/ 口径一致，避免误判内联 tokens.css 与 echarts/superdoc 库）
+    if defined_tokens and compiled_bundles:
+        for rel, content in compiled_bundles.items():
+            txt = content.decode("utf-8", errors="ignore")
+            for m in re.finditer(r"var\(\s*(--q-[a-zA-Z0-9_-]+)", txt):
+                if m.group(1) not in defined_tokens:
+                    return "fail", f"青衡界面合规门禁未通过：{rel} 引用了未定义的样式令牌 `{m.group(1)}`"
+
+    if not source_ui_files:
+        return (
+            "pass",
+            f"预编译前端产物（{len(compiled_bundles)} 个文件）青衡 `--q-*` 语义令牌引用校验通过。",
+        )
 
     node_bin = shutil.which("node")
     lint_script = _find_repo_ui_lint()
@@ -247,8 +481,7 @@ def _run_ui_lint_on_files(files_map: dict[str, bytes]) -> tuple[str, str]:
         with tempfile.TemporaryDirectory(prefix="dsh-preflight-ui-") as td:
             td_path = Path(td)
             targets: list[str] = []
-            for rel, content in ui_files.items():
-                # 将 lib/client.js 临时映射为 check_client.js，绕过 SKIP_DIRS 对目录名 lib 的默认跳过以直接审查产物或源码
+            for rel, content in source_ui_files.items():
                 safe_rel = rel.replace("/lib/", "/bundle_out/").lstrip("/")
                 out_f = td_path / safe_rel
                 out_f.parent.mkdir(parents=True, exist_ok=True)
@@ -261,7 +494,7 @@ def _run_ui_lint_on_files(files_map: dict[str, bytes]) -> tuple[str, str]:
                 timeout=10,
             )
             if proc.returncode == 0:
-                return "pass", f"已通过 `ui-lint.mjs` 扫描（共核验 {len(ui_files)} 个前端文件，0 违规）。"
+                return "pass", f"已通过 `ui-lint.mjs` 扫描（共核验 {len(source_ui_files)} 个前端源码文件，0 违规）。"
             err_lines = [
                 ln.replace(td, "<pkg>")
                 for ln in (proc.stderr or proc.stdout or "").splitlines()
@@ -269,13 +502,8 @@ def _run_ui_lint_on_files(files_map: dict[str, bytes]) -> tuple[str, str]:
             ]
             return "fail", "青衡界面合规门禁未通过：" + "；".join(err_lines[:4])
 
-    # 容器内无 tools/ui-lint.mjs 时的轻量兜底：复用 ops_ui/qingheng.css 令牌集校验
-    q_css_path = Path(__file__).resolve().parent / "ops_ui" / "qingheng.css"
-    defined_tokens = set()
-    if q_css_path.is_file():
-        defined_tokens = set(re.findall(r"(--q-[a-zA-Z0-9_-]+)\s*:", q_css_path.read_text(encoding="utf-8")))
     issues: list[str] = []
-    for rel, content in ui_files.items():
+    for rel, content in source_ui_files.items():
         txt = content.decode("utf-8", errors="ignore")
         if re.search(r"\bdashed\b", txt):
             issues.append(f"{rel}: 禁止使用 dashed 虚线边框")
@@ -286,7 +514,23 @@ def _run_ui_lint_on_files(files_map: dict[str, bytes]) -> tuple[str, str]:
                     break
     if issues:
         return "fail", "；".join(issues[:4])
-    return "pass", f"已完成基础青衡令牌扫描（共 {len(ui_files)} 个前端文件）。"
+    return "pass", f"已完成基础青衡令牌扫描（共 {len(source_ui_files)} 个前端文件）。"
+
+
+def _is_intranet_or_benign_host(host: str) -> bool:
+    h = (host or "").lower()
+    if not h:
+        return True
+    if (
+        "." not in h
+        or h in _BENIGN_URL_HOSTS
+        or h in ("127.0.0.1", "localhost", "platform", "hub", "verdaccio", "pypi", "model-gateway", "doc-service", "example.com")
+        or h.startswith("dsh-app-")
+        or h.endswith((".sgcc.com.cn", ".example.com"))
+        or "example.intranet" in h
+    ):
+        return True
+    return False
 
 
 def _scan_zero_public_urls(files_map: dict[str, bytes]) -> tuple[str, str]:
@@ -296,23 +540,46 @@ def _scan_zero_public_urls(files_map: dict[str, bytes]) -> tuple[str, str]:
     doc_meta_exts = (".json", ".md")
     for rel, raw in files_map.items():
         low_rel = rel.lower()
+        if (
+            "/licenses/" in low_rel
+            or low_rel.endswith(("third_party_notices.md", "license", "license.md", "license.txt", ".d.ts", ".map"))
+        ):
+            continue
         if not low_rel.endswith(runtime_exts + doc_meta_exts):
             continue
         is_runtime = low_rel.endswith(runtime_exts)
+        is_vendor_bundle = _is_compiled_vendor_bundle(rel, raw)
         txt = raw.decode("utf-8", errors="ignore")
+
+        # 1) 主动网络加载/请求语法（fetch / script src / link href / CSS url() / httpx / requests）连接公网 -> 一律 fail
+        if is_runtime:
+            for am in _ACTIVE_NET_CALL_RE.finditer(txt):
+                groups = [g for g in am.groups() if g]
+                full_u = "".join(groups[:2])
+                host = (urllib.parse.urlparse(full_u).hostname or "").lower()
+                if not _is_intranet_or_benign_host(host):
+                    hard_hits.append(f"{rel} -> {full_u[:80]}")
+                    if len(hard_hits) >= 5:
+                        break
+
+        # 2) 命中公网 CDN / 字体源 / 外部遥测 / 公网模型 API 域名黑名单 -> 一律 fail；非编译打包源码中的其余公网 URL -> fail/warn
         for m in _PUBLIC_URL_RE.finditer(txt):
+            if len(hard_hits) >= 5:
+                break
             u = m.group(0)
             host = (urllib.parse.urlparse(u).hostname or "").lower()
-            if host in _BENIGN_URL_HOSTS or host == "example.com" or host.endswith(".example.com") or "example.intranet" in host:
+            if _is_intranet_or_benign_host(host):
                 continue
             item = f"{rel} -> {u[:80]}"
-            if is_runtime or host in _BLOCKED_PUBLIC_HOSTS:
-                hard_hits.append(item)
-            else:
+            if host in _BLOCKED_PUBLIC_HOSTS or any(host.endswith("." + bh) for bh in _BLOCKED_PUBLIC_HOSTS):
+                if item not in hard_hits:
+                    hard_hits.append(item)
+            elif is_runtime and not is_vendor_bundle:
+                if item not in hard_hits:
+                    hard_hits.append(item)
+            elif not is_runtime and len(warn_hits) < 5:
                 warn_hits.append(item)
-            if len(hard_hits) + len(warn_hits) >= 5:
-                break
-        if len(hard_hits) + len(warn_hits) >= 5:
+        if len(hard_hits) >= 5:
             break
     if hard_hits:
         return (
@@ -689,22 +956,32 @@ def _preflight_tgz_bundle(fname: str, raw_bytes: bytes, *, npm_registry_url: str
     else:
         checks.append({"id": "c6_vm", "title": "6. 前端 `client.js` 沙箱预加载冒烟", "status": "pass", "detail": "纯宿主侧 Bundle（无 `dsh.client`），跳过浏览器模块加载核验。"})
 
-    # Check 7: service/ Dockerfile & healthz contract
+    # Check 7: service/ Dockerfile or guardian zero-Dockerfile Python microservice & healthz contract
     svc_files = {k[len("package/service/") :]: v for k, v in entry_map.items() if k.startswith("package/service/")}
     if svc_files:
-        if "Dockerfile" not in svc_files:
-            checks.append({"id": "c7_service", "title": "7. 托管后端容器 (`service/`) 与健康契约", "status": "fail", "detail": "包含 `package/service/` 目录但缺少 `package/service/Dockerfile`。"})
+        has_dockerfile = "Dockerfile" in svc_files
+        has_py_entry = "app.py" in svc_files or "server.py" in svc_files
+        if not has_dockerfile and not has_py_entry:
+            checks.append(
+                {
+                    "id": "c7_service",
+                    "title": "7. 托管后端容器 (`service/`) 与健康契约",
+                    "status": "fail",
+                    "detail": "包含 `package/service/` 目录但既无 `Dockerfile` 也无标准入口 `app.py` / `server.py`。",
+                }
+            )
         else:
             has_healthz = any(b"healthz" in v for v in svc_files.values())
+            mode_desc = "`service/Dockerfile`" if has_dockerfile else "基于 `dsh-web-platform:local` 免 Dockerfile 的 `service/app.py`"
             checks.append(
                 {
                     "id": "c7_service",
                     "title": "7. 托管后端容器 (`service/`) 与健康契约",
                     "status": "pass" if has_healthz else "warn",
                     "detail": (
-                        "已核验 `service/Dockerfile` 与 `/healthz` 健康探针（导入时将在 `32200~32299` 端口池拉起并注入独立库 `DSH_APP_DB_URL`）。"
+                        f"已核验 {mode_desc} 与 `/healthz` 健康探针（导入时将在 `32200~32299` 端口池拉起并注入独立库 `DSH_APP_DB_URL`）。"
                         if has_healthz
-                        else "存在 `service/Dockerfile`，但未在服务源码中检索到 `/healthz` 探针实现，可能导致部署后探活超时。"
+                        else f"存在 {mode_desc}，但未在服务源码中检索到 `/healthz` 探针实现，可能导致部署后探活超时。"
                     ),
                 }
             )

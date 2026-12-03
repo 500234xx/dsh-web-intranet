@@ -1,6 +1,7 @@
 jupyterhub==5.4.3
 dockerspawner==14.0.0
 jupyterhub-nativeauthenticator==1.4.0
+oauthenticator==17.5.0
 jupyterhub-idle-culler==2.0.0
 docker==7.2.0
 pycurl

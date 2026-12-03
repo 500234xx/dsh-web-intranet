@@ -74,6 +74,33 @@ _SANITIZE_REV_RULE_KEYS = (
 )
 _INTRANET_SANITIZE_REV = 8
 
+# Univer Viewer（同源 iframe）按需复用实例宿主 /dsh-compat/polyfill.js 离线兼容包（纯 ES5，现代浏览器零开销直通）
+_UNIVER_VIEWER_COMPAT_TAG = (
+    "<script>"
+    "(function(){'use strict';var g=typeof globalThis!=='undefined'?globalThis:window;"
+    "if(g.crypto&&typeof g.crypto.getRandomValues==='function'&&typeof g.crypto.randomUUID!=='function'){"
+    "var u=function(){var b=new Uint8Array(16);g.crypto.getRandomValues(b);b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;"
+    "var h='';for(var i=0;i<16;i++){h+=(b[i]<16?'0':'')+b[i].toString(16);}"
+    "return h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20);};"
+    "try{Object.defineProperty(g.crypto,'randomUUID',{value:u,configurable:true,writable:true});}catch(e){}}"
+    "var need=typeof Promise!=='function'||typeof Promise.withResolvers!=='function'||"
+    "typeof AbortSignal!=='function'||typeof AbortSignal.any!=='function'||typeof AbortSignal.timeout!=='function'||"
+    "!AbortSignal.prototype||typeof AbortSignal.prototype.throwIfAborted!=='function'||!('reason' in AbortSignal.prototype)||"
+    "typeof Object.hasOwn!=='function'||typeof structuredClone!=='function'||"
+    "typeof Array.prototype.findLast!=='function'||typeof Array.prototype.toSorted!=='function'||"
+    "typeof Array.prototype.toReversed!=='function';"
+    "if(!need)return;"
+    "var src='';"
+    "try{if(window.parent&&window.parent!==window&&typeof window.parent.__DSH_COMPAT_URL__==='string')"
+    "src=window.parent.__DSH_COMPAT_URL__;}catch(e){}"
+    "if(!src){var m=location.pathname.match(/^(\\/user\\/[^/]+)(?:\\/|$)/);"
+    "src=(m?m[1]:'')+'/dsh-compat/polyfill.js';}"
+    "g.__DSH_COMPAT_URL__=src;g.__DSH_COMPAT_ACTIVE__=true;"
+    "document.write('<script src=\"'+src+'\"><'+'/script>');"
+    "})();"
+    "</script>"
+)
+
 _OFFLINE_GONGWEN_NETCHECK_PY = '''#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """gongwen.cli.netcheck -- 内网离线净化替身（已禁用公网 DoH 与外部自动下载）。"""
@@ -1185,17 +1212,26 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
 
     _patch_text_file(pkg_dir / "lib" / "client.js", _patch_univer_client)
 
-    # 4. artifacts/viewer/index.html: 静态资源改相对路径 ./assets/ 并挂载同源公文字库 ../api/dsh-web-fonts/fonts.css
-    def _patch_viewer_html(html_src: str) -> str:
-        out_html = html_src.replace('"/univer-viewer/assets/', '"./assets/')
+    # 4. artifacts/viewer/index.html: 静态资源改相对路径 ./assets/，在 <head> 首位注入旧内核按需兼容探测脚本
+    #    （复用宿主 /dsh-compat/polyfill.js），并挂载同源公文字库 ../api/dsh-web-fonts/fonts.css
+    def _patch_univer_viewer_html(src: str) -> str:
+        out = src.replace('"/univer-viewer/assets/', '"./assets/')
+        if "__DSH_COMPAT_URL__" not in out and "/dsh-compat/polyfill.js" not in out:
+            out = re.sub(
+                r"(<head(?:\s[^>]*)?>)",
+                lambda m: m.group(1) + "\n    " + _UNIVER_VIEWER_COMPAT_TAG,
+                out,
+                count=1,
+                flags=re.IGNORECASE,
+            )
         font_link = '<link rel="stylesheet" href="../api/dsh-web-fonts/fonts.css">'
-        if "dsh-web-fonts/fonts.css" not in out_html and "</head>" in out_html:
-            out_html = out_html.replace("</head>", f"  {font_link}\n</head>", 1)
-        return out_html
+        if "dsh-web-fonts/fonts.css" not in out and "</head>" in out:
+            out = out.replace("</head>", f"  {font_link}\n</head>", 1)
+        return out
 
     _patch_text_file(
         pkg_dir / "artifacts" / "viewer" / "index.html",
-        _patch_viewer_html,
+        _patch_univer_viewer_html,
     )
 
     # 5. artifacts/viewer/assets/es-*.js: Vite modulepreload 基础前缀动态跟随 /user/<username>

@@ -13,8 +13,9 @@ import functools
 import gzip
 import hmac
 import os
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Body, FastAPI, Path as PathParam, Query, Request
 from fastapi.openapi.utils import get_openapi
@@ -169,7 +170,7 @@ def _build_base_openapi_template() -> dict[str, Any]:
             "- **权限边界**：浏览器登录态或容器内回环调用仅允许操作本人实例；外部系统跨账号投递需持开通 `agent`（或 `automation`）权限范围的 `ak-*` 密钥。"
         ),
     )
-    async def _doc_agent_chat(body: AgentChatRequest = Body(...)):
+    async def _doc_agent_chat(body: Annotated[AgentChatRequest, Body()]):
         return None
 
     @ref_router.get(
@@ -208,7 +209,7 @@ def _build_base_openapi_template() -> dict[str, Any]:
             "- 后台支持为每个逻辑模型池挂载 1～N 个上游算力节点（省公司 AI 平台或自建 vLLM/GPU 集群），自动完成自定义鉴权 Header 注入、权重负载均衡与异常熔断转移。"
         ),
     )
-    async def _doc_llm_chat_completions(body: OpenAIChatCompletionRequest = Body(...)):
+    async def _doc_llm_chat_completions(body: Annotated[OpenAIChatCompletionRequest, Body()]):
         return None
 
     @ref_router.get(
@@ -226,7 +227,7 @@ def _build_base_openapi_template() -> dict[str, Any]:
         summary="Office / 旧版二进制文档 (.doc/.xls/.ppt) / PDF 高保真格式转换与转图",
         description="基于独立无状态 `doc-service` 容器池（LibreOffice Headless + 国网公文四体字库 + PyMuPDF），转换完成即焚零文件留存。",
     )
-    async def _doc_convert(body: DocConvertRequest = Body(...)):
+    async def _doc_convert(body: Annotated[DocConvertRequest, Body()]):
         return None
 
     @ref_router.post(
@@ -235,7 +236,7 @@ def _build_base_openapi_template() -> dict[str, Any]:
         summary="Word / Excel / PPT / PDF 结构化 Markdown 与表格抽取",
         description="提取各类办公文档的标题层级、Markdown 正文与结构化表格数据（复用 pdfplumber 与 python-docx/openpyxl/pptx）。",
     )
-    async def _doc_extract(body: DocExtractRequest = Body(...)):
+    async def _doc_extract(body: Annotated[DocExtractRequest, Body()]):
         return None
 
     @ref_router.post(
@@ -244,7 +245,7 @@ def _build_base_openapi_template() -> dict[str, Any]:
         summary="RAR / 7z / ZIP 压缩包目录安全预览",
         description="复用 7-Zip（含 RAR4/RAR5 解码器）只读列出归档包成员清单、原始大小与压缩比。",
     )
-    async def _doc_archive_list(body: DocArchiveListRequest = Body(...)):
+    async def _doc_archive_list(body: Annotated[DocArchiveListRequest, Body()]):
         return None
 
     @ref_router.post(
@@ -253,7 +254,7 @@ def _build_base_openapi_template() -> dict[str, Any]:
         summary="RAR / 7z / ZIP 单文件安全限额提取",
         description="从压缩包流式提取指定成员文件并返回 Base64（自动拦截软硬链接、路径穿越与解压炸弹）。",
     )
-    async def _doc_archive_extract(body: DocArchiveExtractRequest = Body(...)):
+    async def _doc_archive_extract(body: Annotated[DocArchiveExtractRequest, Body()]):
         return None
 
     @ref_router.get(
@@ -279,7 +280,7 @@ def _build_base_openapi_template() -> dict[str, Any]:
         summary="冷态唤醒目标员工隔离实例投递无人值守任务或按 session_id 续跑",
         description="供定时作业、RPA 或外部业务工单系统调用（需持含 `automation` 权限范围的 `ak-*` 密钥）。",
     )
-    async def _doc_automation_trigger(body: AutomationTriggerRequest = Body(...)):
+    async def _doc_automation_trigger(body: Annotated[AutomationTriggerRequest, Body()]):
         return None
 
     @ref_router.get(
@@ -298,8 +299,8 @@ def _build_base_openapi_template() -> dict[str, Any]:
         description="通过 `?services=agent,doc,idp` 按需组合挂载多个平台公共能力域工具，兼容桌面端 DSH、Claude Desktop、Cursor 等标准 MCP 客户端。",
     )
     async def _doc_combo_mcp(
+        body: Annotated[McpJsonRpcRequest, Body()],
         services: str = Query(default="doc,idp", description="逗号分隔的能力域标识列表，如 `agent,doc,idp`"),
-        body: McpJsonRpcRequest = Body(...),
     ):
         return None
 
@@ -309,8 +310,8 @@ def _build_base_openapi_template() -> dict[str, Any]:
         summary="单能力域独立 Streamable-HTTP MCP 端点（JSON-RPC 2.0）",
     )
     async def _doc_single_mcp(
+        body: Annotated[McpJsonRpcRequest, Body()],
         service_id: str = PathParam(..., description="能力域标识（如 `agent`、`doc`、`idp`、`llm`、`vision`、`speech`）"),
-        body: McpJsonRpcRequest = Body(...),
     ):
         return None
 

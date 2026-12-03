@@ -758,6 +758,35 @@ def test_cas_login_template_has_jupyterhub_xsrf_and_error_page_no_misleading_403
     assert "刷新重新登录" in err_html
 
 
+def test_instance_seccomp_auto_compat_for_legacy_docker():
+    """验证 DSH_INSTANCE_SECCOMP 策略：Docker < 20.10.18 自动放行 Landlock，>= 20.10.18 保持默认 seccomp。"""
+    jhub_src = (REPO_ROOT / "deploy/hub/jupyterhub_config.py").read_text(encoding="utf-8")
+    start_idx = jhub_src.index("_LANDLOCK_DEFAULT_SECCOMP_MIN_DOCKER =")
+    end_idx = jhub_src.index("class IntranetSpawner(")
+    ns: dict = {}
+    exec(compile(jhub_src[start_idx:end_idx], "resolve_instance_seccomp_opt", "exec"), ns)
+    resolve = ns["resolve_instance_seccomp_opt"]
+
+    # auto 模式按 Moby v20.10.18 边界精确切换
+    assert resolve("auto", "20.10.13") == "seccomp=unconfined"
+    assert resolve("auto", "20.10.17-ce") == "seccomp=unconfined"
+    assert resolve("auto", "19.03.15") == "seccomp=unconfined"
+    assert resolve("auto", "20.10.18") is None
+    assert resolve("auto", "24.0.7") is None
+    assert resolve("auto", "27.5.1") is None
+    assert resolve("auto", "") is None
+
+    # 显式策略覆盖
+    assert resolve("default", "20.10.13") is None
+    assert resolve("unconfined", "27.5.1") == "seccomp=unconfined"
+
+    # 编排与模板接线
+    compose_src = (REPO_ROOT / "deploy/stacks/04-core/compose.yml").read_text(encoding="utf-8")
+    env_src = (REPO_ROOT / "deploy/.env.example").read_text(encoding="utf-8")
+    assert "DSH_INSTANCE_SECCOMP: ${DSH_INSTANCE_SECCOMP:-auto}" in compose_src
+    assert "DSH_INSTANCE_SECCOMP=auto" in env_src
+
+
 def test_raise_direct_block_distinguishes_zero_captcha_popup():
     """验证提交失败页若残留隐藏 `<input id="captcha_popup" value="0">` 不误判为验证码，仅非零值才报 CAPTCHA_REQUIRED。"""
     with pytest.raises(isc_cas.CasDirectError) as e_zero:

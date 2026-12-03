@@ -91,9 +91,12 @@ c.JupyterHub.template_paths = [
 # 用户名是 ISC 的 iscAdCode（登录账号），改显示名不会换掉数据卷。
 
 if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
-    # ISC 统一权限平台：严格收敛至正规 Apereo CAS 3.0 双路线（零遗留 OAuth2 分支）：
-    # - cas_sso（生产首选·路线 A）：Apereo CAS 3.0 标准单点跳登 + /hub/cas_callback + p3/serviceValidate + /isc_sso/logout
-    # - cas_direct（过渡免白名单·路线 B）：单表单 RSA/SM2 内存加密换 ST + p3/serviceValidate 验票脱敏
+    # ISC 统一权限平台：通过 DSH_ISC_MODE 区分协议模式：
+    # - oauth2（正式路线 A · 生产首选）：国网重庆官方 ISC_SSO OAuth2.0（向 ISC 申请 CLIENT_ID 并登记
+    #   redirect_uri=<PUBLIC_ORIGIN>/hub/oauth_callback；后端零接触口令，固定 response_type=token，
+    #   兼容 #access_token 与 ?ticket 两种回跳、302/JSON/文本三种 accessToken 回包及携 iscUserId 单点注销）
+    # - cas_direct（过渡路线 B · 未批 CLIENT_ID 临时过渡）：账号密码 CAS 表单直连换票（口令按 aostaritEncrypt/RSA 加密）
+    # - cas_sso（CAS 3.0 兼容模式）：标准 Apereo CAS 3.0 跳转 + /hub/cas_callback + p3/serviceValidate
     from isc_cas import build_cas_logout_url
 
     ISC_BASE = os.environ["DSH_ISC_BASE"].rstrip("/")
@@ -143,9 +146,73 @@ if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
         c.IscCasDirectAuthenticator.enable_auth_state = True
         c.IscCasDirectAuthenticator.auto_login = False
         c.IscCasDirectAuthenticator.manage_groups = True
+    elif ISC_MODE in ("oauth2", "oauth2_sso"):
+        from isc_auth import IscAuthenticator, build_isc_oauth_logout_url
+
+        ISC_CLIENT_ID = os.environ.get("DSH_ISC_CLIENT_ID", "").strip()
+        if not ISC_CLIENT_ID:
+            raise RuntimeError(
+                "DSH_ISC_MODE=oauth2 必须配置由 ISC 统一权限平台颁发的 DSH_ISC_CLIENT_ID"
+            )
+        ISC_OAUTH_RESPONSE_TYPE = (
+            os.environ.get("DSH_ISC_OAUTH_RESPONSE_TYPE", "token").strip() or "token"
+        )
+        ISC_OAUTH_TOKEN_METHOD = (
+            os.environ.get("DSH_ISC_OAUTH_TOKEN_METHOD", "auto").strip().lower() or "auto"
+        )
+        ISC_OAUTH_LOGOUT_URL = (
+            os.environ.get("DSH_ISC_OAUTH_LOGOUT_URL", "").strip()
+            or f"{ISC_PUBLIC}/isc_sso/logout"
+        )
+        _default_oauth_logout_param = (
+            "service" if "sgid-sso" in ISC_OAUTH_LOGOUT_URL.lower() else "redirect_uri"
+        )
+        ISC_OAUTH_LOGOUT_PARAM = (
+            os.environ.get("DSH_ISC_OAUTH_LOGOUT_PARAM", "").strip()
+            or _default_oauth_logout_param
+        )
+        ISC_OAUTH_LOGOUT_RETURN = f"{PUBLIC_ORIGIN}/hub/login"
+
+        c.JupyterHub.authenticator_class = IscAuthenticator
+        c.IscAuthenticator.authorize_url = (
+            f"{ISC_PUBLIC}/isc_sso/oauth2.0/authorize"
+        )
+        c.IscAuthenticator.token_url = f"{ISC_BASE}/isc_sso/oauth2.0/accessToken"
+        c.IscAuthenticator.userdata_url = f"{ISC_BASE}/isc_sso/oauth2.0/profile"
+        c.IscAuthenticator.userdata_token_method = "url"
+        # 国网重庆 ISC_SSO OAuth2 要求凭证走参数体/查询串，不走 Basic header
+        c.IscAuthenticator.basic_auth = False
+        c.IscAuthenticator.client_id = ISC_CLIENT_ID
+        c.IscAuthenticator.client_secret = os.environ.get(
+            "DSH_ISC_CLIENT_SECRET", ""
+        ).strip()
+        c.IscAuthenticator.oauth_callback_url = (
+            f"{PUBLIC_ORIGIN}/hub/oauth_callback"
+        )
+        c.IscAuthenticator.oauth_response_type = ISC_OAUTH_RESPONSE_TYPE
+        c.IscAuthenticator.token_request_method = ISC_OAUTH_TOKEN_METHOD
+        c.IscAuthenticator.jit_provision = ISC_JIT
+        c.IscAuthenticator.scope = []
+        # 重庆 ISC_SSO OAuth2 authorize 参数表无 PKCE，关闭以免发送多余参数
+        c.IscAuthenticator.enable_pkce = False
+        # 单点注销：IscLogoutHandler 动态附带当前用户 iscUserId（外网 sgid-sso 切 param=service）
+        c.IscAuthenticator.isc_logout_base_url = ISC_OAUTH_LOGOUT_URL
+        c.IscAuthenticator.isc_logout_return_url = ISC_OAUTH_LOGOUT_RETURN
+        c.IscAuthenticator.isc_logout_param = ISC_OAUTH_LOGOUT_PARAM
+        c.IscAuthenticator.logout_redirect_url = build_isc_oauth_logout_url(
+            ISC_OAUTH_LOGOUT_URL,
+            ISC_OAUTH_LOGOUT_RETURN,
+            param_name=ISC_OAUTH_LOGOUT_PARAM,
+        )
+        c.IscAuthenticator.allow_all = True
+        c.IscAuthenticator.enable_auth_state = True
+        # 跳过 hub 的「Sign in with…」中间页：/hub/login 直接跳 ISC OAuth2 授权页
+        c.IscAuthenticator.auto_login = True
+        # 角色组名经 /api/idp/user_groups 拿（组名即角色名，platform-admin 等），由 get_user_groups 透传
+        c.IscAuthenticator.manage_groups = True
     else:
-        raise ValueError(
-            f"不支持的 DSH_ISC_MODE={ISC_MODE!r}（仅允许 cas_direct 或 cas_sso，历史 oauth2 已退役）"
+        raise RuntimeError(
+            f"不支持的 DSH_ISC_MODE={ISC_MODE!r}，可选值：oauth2（正式路线 A）| cas_direct（过渡路线 B）| cas_sso"
         )
 else:
     c.JupyterHub.authenticator_class = IntranetAuthenticator
@@ -468,6 +535,38 @@ def select_worker_node_for_user(
     return worker_hosts[0]
 
 
+# Moby/Docker v20.10.18 起默认 seccomp profile 才加入 landlock_create_ruleset / landlock_add_rule / landlock_restrict_self；
+# 旧版 Docker Engine（如 20.10.13）默认 seccomp 会对系统调用 444 返回 ENOSYS(errno=38)，导致实例 Landlock 硬检拒启。
+_LANDLOCK_DEFAULT_SECCOMP_MIN_DOCKER = (20, 10, 18)
+_WORKER_DOCKER_VERSIONS: dict[str, str] = {}
+_SECCOMP_WARNED_WORKERS: set[str] = set()
+
+
+def resolve_instance_seccomp_opt(mode: str, server_version: str = "") -> str | None:
+    """按 DSH_INSTANCE_SECCOMP 策略与目标宿主机 Docker 版本决定是否追加 seccomp=unconfined。
+
+    - default:    始终使用 Docker 默认 seccomp（最严，不降级）
+    - unconfined: 显式追加 seccomp=unconfined（适用于定制发行版旧 seccomp）
+    - auto(默认): Docker Engine < 20.10.18 自动放行以兼容 Landlock 沙箱，>= 20.10.18 保持默认 seccomp
+    """
+    import re as _re
+
+    norm = (mode or "auto").strip().lower() or "auto"
+    if norm == "default":
+        return None
+    if norm == "unconfined":
+        return "seccomp=unconfined"
+    if norm != "auto":
+        return None
+    m = _re.match(r"^\s*v?(\d+)\.(\d+)(?:\.(\d+))?", str(server_version or ""))
+    if not m:
+        return None
+    parsed = (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))
+    if parsed < _LANDLOCK_DEFAULT_SECCOMP_MIN_DOCKER:
+        return "seccomp=unconfined"
+    return None
+
+
 class IntranetSpawner(DockerSpawner):
     """实例先挂 internal。启动前再接 egress，支持单机 docker.sock 与多节点 DSH_DOCKER_HOSTS 自动调度。"""
 
@@ -520,6 +619,41 @@ class IntranetSpawner(DockerSpawner):
             self._bind_worker_url(chosen)
         return await super().get_object()
 
+    def _apply_seccomp_compat(self) -> None:
+        mode = (os.environ.get("DSH_INSTANCE_SECCOMP") or "auto").strip().lower() or "auto"
+        worker_key = self._selected_worker_url or "local"
+        ver = _WORKER_DOCKER_VERSIONS.get(worker_key, "")
+        if mode == "auto" and not ver:
+            try:
+                ver = str((self.client.version() or {}).get("Version") or "").strip()
+                if ver:
+                    _WORKER_DOCKER_VERSIONS[worker_key] = ver
+            except Exception:
+                ver = ""
+        seccomp_opt = resolve_instance_seccomp_opt(mode, ver)
+        hc = dict(self.extra_host_config or {})
+        existing = [
+            str(x) for x in (hc.get("security_opt") or []) if str(x) != "seccomp=unconfined"
+        ]
+        if seccomp_opt:
+            existing.append(seccomp_opt)
+            hc["security_opt"] = existing
+            if worker_key not in _SECCOMP_WARNED_WORKERS:
+                _SECCOMP_WARNED_WORKERS.add(worker_key)
+                self.log.warning(
+                    "[hub] Worker(%s) Docker=%s 启用 %s（DSH_INSTANCE_SECCOMP=%s）以放行内核 Landlock 沙箱；"
+                    "Docker < 20.10.18 建议后续升级宿主机 Docker Engine 至 20.10.18+",
+                    worker_key,
+                    ver or "unknown",
+                    seccomp_opt,
+                    mode,
+                )
+        elif existing:
+            hc["security_opt"] = existing
+        else:
+            hc.pop("security_opt", None)
+        self.extra_host_config = hc
+
     async def create_object(self):
         if WORKER_DOCKER_HOSTS:
             chosen = await asyncio.to_thread(
@@ -549,6 +683,7 @@ class IntranetSpawner(DockerSpawner):
             hc = dict(self.extra_host_config or {})
             hc["port_bindings"] = {self.port: (self.host_ip or "0.0.0.0", alloc_port)}
             self.extra_host_config = hc
+        await asyncio.to_thread(self._apply_seccomp_compat)
         # 回收（stop+remove）还没走完名字仍占用时撞上重建：等尸体被清
         # 或自己强删（同名只会是本实例的旧容器），不能让页面吃 500。
         for attempt in range(15):

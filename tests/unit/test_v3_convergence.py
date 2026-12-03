@@ -175,11 +175,14 @@ def test_v3_port_matrix_and_golden_profile_contracts():
         assert panel_id in index_html and label in index_html
     assert not (REPO_ROOT / "deploy/platform/app/ops_ui/panels/governance.js").exists()
 
-    # ISC 清理死代码 IscAuthenticator / oauthenticator
+    # ISC 正式三模认证契约（oauth2 正式路线 A + cas_direct 过渡路线 B + cas_sso 兼容模式）
     isc_auth_src = (REPO_ROOT / "deploy/hub/isc_auth.py").read_text(encoding="utf-8")
-    assert "class IscAuthenticator" not in isc_auth_src
+    assert "class IscAuthenticator" in isc_auth_src
+    assert "class IscCasAuthenticator" in isc_auth_src
+    assert "class IscCasDirectAuthenticator" in isc_auth_src
+    assert (REPO_ROOT / "deploy/hub/templates/oauth_fragment_callback.html").is_file()
     hub_reqs = (REPO_ROOT / "deploy/hub/requirements.txt").read_text(encoding="utf-8")
-    assert "oauthenticator" not in hub_reqs
+    assert "oauthenticator==17.5.0" in hub_reqs
 
 
 def test_v3_model_pools_custom_headers_and_passthrough_services(v3_app, monkeypatch):

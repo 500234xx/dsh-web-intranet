@@ -1214,8 +1214,6 @@ def test_phase1_security_hardening_contracts(v2_env, monkeypatch):
     5) 审核流去重、无组织归属申请 400 拦截、Verdaccio 不可达严格 502 Fail-Loud、封禁同步下架已发布能力；
     6) 团队空间协作者管理仅限创建者或平台管理员，且部门空间自动前缀公司简称。
     """
-    import httpx
-
     client: TestClient = v2_env["client"]
     alice_brw = {"x-test-user": "alice", "x-test-source": "browser"}
     alice_inst = {"x-test-user": "alice", "x-test-source": "instance"}
