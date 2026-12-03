@@ -1,12 +1,17 @@
-"""ISC_SSO 统一权限平台认证层（支持 Apereo CAS 3.0 路线 A、账号密码表单直连路线 B 与遗留 OAuth2 联调模式）。
+"""ISC_SSO 统一权限平台认证层（正式路线 A：ISC_SSO OAuth2.0；过渡路线 B：CAS 表单直连；兼容 CAS 3.0）。
 
 协议模式由 `DSH_IDP=isc` + `DSH_ISC_MODE` 控制：
-- `cas_sso`（生产首选 · 路线 A）：标准 Apereo CAS 3.0 三步（`/isc_sso/login` → `/hub/cas_callback?ticket=ST` → `p3/serviceValidate`），
-  `<cas:user>` URL 解码 JSON 后第一时间剥离 `passWord`/`pwd`，平台后端零接触口令；
-- `cas_direct`（无白名单过渡 · 路线 B）：Hub 页面收集 ISC 域账号口令，在单次请求内存内按前端
+- `oauth2`（生产首选 · 正式路线 A）：完全遵循国网重庆《ISC_SSO OAuth2 认证集成指导》——
+  `/isc_sso/oauth2.0/authorize`（固定 `response_type=token` + `client_id` + `redirect_uri` + `state`）
+  → 兼容回跳 `#access_token=...`（隐式片段前端桥接 POST）与 `?ticket=ST-...` / `?code=...` 换票
+  → `/isc_sso/oauth2.0/accessToken`（兼容 302 Location 片段、JSON、表单纯文本三种回包）
+  → `/isc_sso/oauth2.0/profile?access_token=...`（强制剥离敏感键、JIT 幂等建档、准入核验）
+  → `/isc_sso/logout?iscUserId=...&redirect_uri=...`（携用户 ID 单点注销，亦支持外网 `sgid-sso` `service=`）；
+- `cas_direct`（无 `client_id` 过渡 · 路线 B）：Hub 页面收集 ISC 域账号口令，在单次请求内存内按前端
   `aostaritEncrypt` 规则（真实重庆 ISC 为 RSA）加密口令后单表单 `POST /isc_sso/login` 换 `ST` 并验票脱敏，
   零口令落盘、零日志泄露、命中 `L-100514`..`L-100517`/验证码立即停手并叠加防锁号限流；
-- `oauth2`（旧联调兼容）：保留既有 `/isc_sso/oauth2.0/*` 变种三步流程，待进内网完成全网核实后退役。
+- `cas_sso`（CAS 3.0 兼容模式）：标准 Apereo CAS 3.0 三步（`/isc_sso/login` → `/hub/cas_callback?ticket=ST`
+  → `p3/serviceValidate`），供仍以 CAS `service` 白名单接入的局点复用。
 
 所有模式统一闭环：
   验票脱敏 →（可选）`POST /api/idp/jit_upsert` 幂等建档 → Fail-Closed `GET /api/idp/user_groups/{username}`
@@ -17,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import inspect
 import json as _json
 import os
 import re
@@ -26,6 +32,7 @@ import urllib.parse
 from collections import deque
 from pathlib import Path
 
+import oauthenticator.oauth2 as _oauthenticator_oauth2
 from oauthenticator.oauth2 import (
     STATE_COOKIE_NAME,
     OAuthCallbackHandler,
@@ -35,6 +42,8 @@ from oauthenticator.oauth2 import (
     _serialize_state,
 )
 from tornado import web
+
+_OAuthLogoutHandler = getattr(_oauthenticator_oauth2, "OAuthLogoutHandler", None)
 
 
 def _load_hub_isc_cas():
@@ -134,18 +143,18 @@ def _normalize_next_url_for_user(next_url: str | None, username: str | None) -> 
 
 
 class IscLoginHandler(OAuthLoginHandler):
-    """支持多标签页/多分屏同时发起登录：保留最近 N 个待完成 state_id，避免后台标签页重登覆盖当前登录页 state。"""
+    """正式路线 A（ISC_SSO OAuth2.0）登录跳转：固定 response_type=token、干净 state 并发池（防多标签互相覆盖）。"""
 
     def get(self):
         redirect_uri = self.authenticator.get_callback_url(self)
-        token_params = self.authenticator.extra_authorize_params.copy()
+        token_params = dict(getattr(self.authenticator, "extra_authorize_params", {}) or {})
         self.log.info(f"OAuth redirect: {redirect_uri}")
 
         state_id = self._generate_state_id()
         next_url = self._get_next_url()
         entry = {"state_id": state_id, "next_url": next_url}
 
-        if self.authenticator.enable_pkce:
+        if getattr(self.authenticator, "enable_pkce", False):
             code_verifier, code_challenge = self._generate_pkce_params()
             entry["code_verifier"] = code_verifier
             token_params["code_challenge"] = code_challenge
@@ -164,15 +173,225 @@ class IscLoginHandler(OAuthLoginHandler):
             "states": states,
         }
         self.set_state_cookie(_serialize_state(cookie_payload))
-        token_params["state"] = _serialize_state({"state_id": state_id})
+        # 国网重庆 ISC_SSO OAuth2 要求干净 URL-safe state（如 UUID/hex），不发送带 = 填充的 base64 JSON
+        token_params["state"] = state_id
 
+        response_type = (
+            str(getattr(self.authenticator, "oauth_response_type", "token") or "token").strip()
+            or "token"
+        )
         self.authorize_redirect(
             redirect_uri=redirect_uri,
             client_id=self.authenticator.client_id,
-            scope=self.authenticator.scope,
+            scope=getattr(self.authenticator, "scope", []),
             extra_params=token_params,
-            response_type="code",
+            response_type=response_type,
         )
+
+
+def extract_isc_oauth_state_id(
+    raw_state: str | None,
+    active_states: dict[str, dict] | None = None,
+) -> str:
+    """提取回调 state 对应的 state_id：优先直匹干净 UUID/hex，兼容旧版 base64 JSON 序列化格式。"""
+    cleaned = str(raw_state or "").strip()
+    if not cleaned:
+        return ""
+    if active_states and cleaned in active_states:
+        return cleaned
+    try:
+        decoded = _deserialize_state(cleaned)
+    except Exception:
+        decoded = None
+    if isinstance(decoded, dict):
+        sid = str(decoded.get("state_id") or "").strip()
+        if sid:
+            return sid
+    return cleaned
+
+
+def _parse_kv_query(raw: str) -> dict[str, str]:
+    parsed = urllib.parse.parse_qs(raw, keep_blank_values=False)
+    out: dict[str, str] = {}
+    for k, vals in parsed.items():
+        if vals:
+            out[str(k).strip()] = str(vals[0]).strip()
+    return out
+
+
+def _normalize_token_dict(raw: dict[str, object]) -> dict[str, object]:
+    err = str(raw.get("error_description") or raw.get("error") or "").strip()
+    token = str(raw.get("access_token") or "").strip()
+    if err and not token:
+        raise web.HTTPError(403, f"ISC 换取访问令牌失败：{err}")
+    if not token:
+        raise web.HTTPError(502, "ISC accessToken 响应缺少 access_token")
+    out: dict[str, object] = dict(raw)
+    out["access_token"] = token
+    out["token_type"] = str(raw.get("token_type") or "").strip() or "bearer"
+    for exp_key in ("expires", "expires_in"):
+        if exp_key in out and isinstance(out[exp_key], str) and str(out[exp_key]).isdigit():
+            out[exp_key] = int(str(out[exp_key]))
+    return out
+
+
+def parse_isc_oauth_token_response(
+    status_code: int,
+    headers: dict[str, str] | None,
+    body: bytes | str,
+) -> dict[str, object]:
+    """解析国网 ISC /isc_sso/oauth2.0/accessToken 的全部三种实网返回格式：
+
+    1. 301/302/303/307/308 重定向：Location 携带 `#access_token=...&state=...&expires=7200&token_type=bearer`
+       或 `?access_token=...`（重庆集成指导手册实示行为）；
+    2. 200 JSON 报文：`{"access_token":"AT-...","expires":7200,"token_type":"bearer"}`；
+    3. 200 表单纯文本（经典 Apereo CAS OAuth2）：`access_token=AT-...&expires=7200`。
+    """
+    hdr_lower = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
+    code = int(status_code or 0)
+
+    if code in (301, 302, 303, 307, 308):
+        loc = hdr_lower.get("location", "").strip()
+        if not loc:
+            raise web.HTTPError(502, "ISC accessToken 重定向缺少 Location 头")
+        parts = urllib.parse.urlsplit(loc)
+        merged: dict[str, object] = {}
+        if parts.query:
+            merged.update(_parse_kv_query(parts.query))
+        if parts.fragment:
+            merged.update(_parse_kv_query(parts.fragment))
+        if not merged.get("access_token") and not merged.get("error") and not merged.get("error_description"):
+            raise web.HTTPError(400, "ISC 授权票据已失效或未通过校验，请重新登录")
+        return _normalize_token_dict(merged)
+
+    text = body.decode("utf-8", "replace") if isinstance(body, (bytes, bytearray)) else str(body or "")
+    stripped = text.strip()
+
+    if code == 400:
+        detail = ""
+        if stripped.startswith("{"):
+            try:
+                err_obj = _json.loads(stripped)
+                if isinstance(err_obj, dict):
+                    detail = str(err_obj.get("error_description") or err_obj.get("error") or "").strip()
+            except Exception:
+                detail = ""
+        elif "=" in stripped:
+            kv = _parse_kv_query(stripped)
+            detail = kv.get("error_description") or kv.get("error") or ""
+        raise web.HTTPError(400, f"ISC 票据换取令牌失败（HTTP 400）{('：' + detail) if detail else ''}")
+
+    if code in (401, 403):
+        raise web.HTTPError(
+            403,
+            f"ISC accessToken 客户端鉴权未通过（HTTP {code}），请检查 DSH_ISC_CLIENT_ID 与回调地址配置",
+        )
+
+    if code != 200:
+        raise web.HTTPError(502, f"ISC accessToken 接口返回异常状态（HTTP {code}）")
+
+    if not stripped:
+        raise web.HTTPError(502, "ISC accessToken 返回空响应")
+
+    if stripped.startswith("{"):
+        try:
+            data = _json.loads(stripped)
+        except Exception as exc:
+            raise web.HTTPError(502, "ISC accessToken 返回非法 JSON") from exc
+        if not isinstance(data, dict):
+            raise web.HTTPError(502, "ISC accessToken 返回非对象 JSON")
+        return _normalize_token_dict(data)
+
+    if stripped.startswith(("http://", "https://")) or "#" in stripped:
+        parts = urllib.parse.urlsplit(stripped)
+        merged_url: dict[str, object] = {}
+        if parts.query:
+            merged_url.update(_parse_kv_query(parts.query))
+        if parts.fragment:
+            merged_url.update(_parse_kv_query(parts.fragment))
+        if merged_url.get("access_token") or merged_url.get("error"):
+            return _normalize_token_dict(merged_url)
+
+    if "=" in stripped:
+        kv_body = _parse_kv_query(stripped)
+        if kv_body.get("access_token") or kv_body.get("error") or kv_body.get("error_description"):
+            return _normalize_token_dict(kv_body)
+
+    raise web.HTTPError(502, "ISC accessToken 返回非预期响应格式")
+
+
+def normalize_isc_oauth_profile(raw_profile: object) -> dict:
+    """归一化并强制脱敏 ISC /isc_sso/oauth2.0/profile 用户档案。
+
+    兼容重庆平铺 JSON（含 iscAdCode/iscUserSourceId/username/iscUserId/id/name/baseOrgId/state/logintime）
+    及 Apereo CAS 嵌套 attributes 结构，第一时间剥离任何含 password/pwd 的敏感键。
+    """
+    if not isinstance(raw_profile, dict):
+        raise web.HTTPError(502, "ISC profile 返回格式异常（非 JSON 对象）")
+    merged: dict = dict(raw_profile)
+    attrs = merged.get("attributes")
+    if isinstance(attrs, dict):
+        for k, v in attrs.items():
+            if k not in merged or merged[k] in (None, ""):
+                if isinstance(v, list) and v:
+                    merged[k] = v[0]
+                else:
+                    merged[k] = v
+    clean = scrub_cas_profile(merged)
+    has_identity = any(
+        str(clean.get(k) or "").strip()
+        for k in ("iscAdCode", "iscUserSourceId", "username")
+    )
+    if clean.get("error") and not has_identity:
+        err_msg = str(clean.get("error_description") or clean.get("error") or "invalid_token").strip()
+        raise web.HTTPError(401, f"ISC 访问令牌校验失败：{err_msg}")
+    if not str(clean.get("iscUserId") or "").strip() and str(clean.get("id") or "").strip():
+        clean["iscUserId"] = str(clean["id"]).strip()
+    return clean
+
+
+def extract_isc_user_id_from_auth_state(auth_state: dict | None) -> str:
+    """从 JupyterHub auth_state 中提取 ISC_SSO 注销所需的 iscUserId。"""
+    if not isinstance(auth_state, dict):
+        return ""
+    for key in ("oauth_user", "cas_profile"):
+        prof = auth_state.get(key)
+        if isinstance(prof, dict):
+            uid = str(prof.get("iscUserId") or prof.get("id") or prof.get("USER_ID") or "").strip()
+            if uid:
+                return uid
+    return str(auth_state.get("iscUserId") or "").strip()
+
+
+def build_isc_oauth_logout_url(
+    logout_base_url: str,
+    return_url: str,
+    *,
+    isc_user_id: str = "",
+    param_name: str = "redirect_uri",
+) -> str:
+    """构造 ISC 单点注销跳转地址。
+
+    - 内网 `isc_sso`（默认 `param_name="redirect_uri"`）：
+      `{base}?iscUserId=<uid>&redirect_uri=<urlencode(return_url)>`（缺 uid 时仅带 redirect_uri）；
+    - 外网 `sgid-sso`（`param_name="service"`）：
+      `{base}?service=<urlencode(return_url)>`。
+    """
+    base = str(logout_base_url or "").strip().rstrip("?&")
+    if not base:
+        return ""
+    pname = str(param_name or "redirect_uri").strip() or "redirect_uri"
+    q_pairs: list[tuple[str, str]] = []
+    uid = str(isc_user_id or "").strip()
+    if uid and pname != "service":
+        q_pairs.append(("iscUserId", uid))
+    ret = str(return_url or "").strip()
+    if ret:
+        q_pairs.append((pname, ret))
+    if not q_pairs:
+        return base
+    sep = "&" if "?" in base else "?"
+    return f"{base}{sep}{urllib.parse.urlencode(q_pairs)}"
 
 
 def _safe_next_url(raw_next: str | None) -> str:
@@ -240,7 +459,7 @@ async def _platform_user_auth_request(username: str) -> tuple[list, bool, bool, 
 
 
 async def _platform_jit_upsert_request(profile: dict, *, logger=None) -> bool:
-    """将脱敏后的 CAS 用户档案幂等同步至平台 POST /api/idp/jit_upsert。"""
+    """将脱敏后的 ISC 用户档案幂等同步至平台 POST /api/idp/jit_upsert。"""
     from tornado.httpclient import AsyncHTTPClient, HTTPRequest
 
     base = os.environ.get("DSH_PLATFORM_INTERNAL_URL", "http://platform:8000").rstrip("/")
@@ -300,25 +519,45 @@ async def _render_403_access_denied(handler, message: str = "") -> None:
     handler.finish(html)
 
 
+async def _render_oauth_error_page(handler, status_code: int, message: str) -> None:
+    handler.set_status(status_code)
+    html = await handler.render_template(
+        "error.html",
+        status_code=status_code,
+        status_message="OAuth Error",
+        message=message or "统一身份认证回调校验未通过，请刷新重试",
+        access_denied=False,
+    )
+    handler.finish(html)
+
+
 class IscCallbackHandler(OAuthCallbackHandler):
-    """ISC 回调给的是 ticket 不是 code；按 state_id 精确匹配并发池并在过期刷新时平滑重发起登录。"""
+    """正式路线 A（ISC_SSO OAuth2.0）回调处理：
+
+    同时承接三种真实 ISC 回调形态：
+    1. Query `?ticket=ST-...&state=...` 或 `?code=...&state=...`（标准换票流）；
+    2. Fragment `#access_token=AT-...&state=...`（简化模式隐式回跳：GET 返回无缓存桥接页提取 hash 并经 XSRF POST 提交）；
+    3. Query `?access_token=AT-...&state=...`（免换票直查 profile）。
+    按 state_id 精确匹配并发池并在过期刷新时平滑重发起登录。
+    """
 
     _matched_state: dict | None = None
 
     def check_code(self):
-        if not (
-            self.get_argument("code", False)
-            or self.get_argument("ticket", False)
-        ):
-            raise web.HTTPError(400, "OAuth callback made without a code")
+        has_grant = any(
+            str(self.get_argument(k, "") or "").strip()
+            for k in ("code", "ticket", "access_token")
+        )
+        if not has_grant:
+            raise web.HTTPError(400, "OAuth callback made without a ticket, code, or access_token")
 
     def check_state(self):
         raw_cookie = (self.get_secure_cookie(STATE_COOKIE_NAME) or b"").decode("utf8", "replace")
-        url_state = self.get_argument("state", "")
+        url_state = str(self.get_argument("state", "") or "").strip()
         if not raw_cookie or not url_state:
             raise web.HTTPError(400, "OAuth state missing")
-        url_state_id = _deserialize_state(url_state).get("state_id")
         states = _decode_cookie_states(raw_cookie)
+        url_state_id = extract_isc_oauth_state_id(url_state, states)
         if not url_state_id or url_state_id not in states:
             self.log.warning(
                 "OAuth state mismatch: url=%s not in active pool %s",
@@ -353,7 +592,14 @@ class IscCallbackHandler(OAuthCallbackHandler):
         fallback = super().get_next_url(user)
         return _normalize_next_url_for_user(fallback, uname) or fallback
 
-    async def get(self):
+    async def _complete_callback(self):
+        oauth_err = str(self.get_argument("error", "") or "").strip()
+        if oauth_err:
+            desc = str(self.get_argument("error_description", "") or "").strip()
+            msg = f"统一身份认证中心返回错误：{desc or oauth_err}"
+            await _render_oauth_error_page(self, 400, msg)
+            return
+
         try:
             self.check_arguments()
         except web.HTTPError as exc:
@@ -378,18 +624,138 @@ class IscCallbackHandler(OAuthCallbackHandler):
                 return
             raise
         if user is None:
-            raise web.HTTPError(403, self.authenticator.custom_403_message)
+            await _render_403_access_denied(
+                self, getattr(self.authenticator, "custom_403_message", "")
+            )
+            return
         self.redirect(self.get_next_url(user))
+
+    async def get(self):
+        has_direct_param = any(
+            str(self.get_argument(k, "") or "").strip()
+            for k in ("error", "code", "ticket", "access_token")
+        )
+        if not has_direct_param:
+            # 浏览器不会把 #access_token=... 发往服务端；渲染无缓存桥接页提取 fragment 后经 XSRF POST 回传
+            if hasattr(self, "set_header"):
+                self.set_header("Cache-Control", "no-store, no-cache, must-revalidate")
+                self.set_header("Pragma", "no-cache")
+            fallback_url = (
+                f"/user/{self.current_user.name}/"
+                if getattr(self, "current_user", None)
+                else "/hub/oauth_login"
+            )
+            req = getattr(self, "request", None)
+            cb_path = getattr(req, "path", "") or "/hub/oauth_callback"
+            html = await self.render_template(
+                "oauth_fragment_callback.html",
+                callback_url=cb_path,
+                fallback_url=fallback_url,
+                product_name=os.environ.get("DSH_PRODUCT_NAME", "渝电光明"),
+            )
+            self.finish(html)
+            return
+        await self._complete_callback()
+
+    async def post(self):
+        await self._complete_callback()
+
+
+_OAuthLogoutBase = _OAuthLogoutHandler if _OAuthLogoutHandler is not None else _JHubBaseHandler
+
+
+class IscLogoutHandler(_OAuthLogoutBase):
+    """正式路线 A 单点注销：清理本地会话前提取 iscUserId，按国网规范回跳 /isc_sso/logout?iscUserId=...&redirect_uri=...。"""
+
+    _isc_user_id: str = ""
+
+    async def _capture_isc_user_id(self) -> None:
+        if self._isc_user_id:
+            return
+        user = getattr(self, "current_user", None)
+        if user is None and hasattr(self, "get_current_user"):
+            try:
+                maybe = self.get_current_user()
+                user = await maybe if inspect.isawaitable(maybe) else maybe
+            except Exception:
+                user = None
+        if user is None:
+            return
+        get_auth_state = getattr(user, "get_auth_state", None)
+        if callable(get_auth_state):
+            try:
+                auth_state = await get_auth_state()
+            except Exception:
+                auth_state = None
+            self._isc_user_id = extract_isc_user_id_from_auth_state(auth_state)
+
+    async def default_handle_logout(self):
+        await self._capture_isc_user_id()
+        parent = getattr(super(), "default_handle_logout", None)
+        if callable(parent):
+            res = parent()
+            if inspect.isawaitable(res):
+                await res
+
+    async def handle_logout(self):
+        await self._capture_isc_user_id()
+        _clear_stale_platform_cookie(self)
+        parent = getattr(super(), "handle_logout", None)
+        if callable(parent):
+            res = parent()
+            if inspect.isawaitable(res):
+                await res
+
+    async def render_logout_page(self):
+        auth = getattr(self, "authenticator", None)
+        logout_base = str(getattr(auth, "isc_logout_base_url", "") or "").strip()
+        logout_ret = str(getattr(auth, "isc_logout_return_url", "") or "").strip()
+        logout_param = str(getattr(auth, "isc_logout_param", "redirect_uri") or "redirect_uri").strip()
+        if logout_base:
+            target = build_isc_oauth_logout_url(
+                logout_base,
+                logout_ret,
+                isc_user_id=self._isc_user_id,
+                param_name=logout_param,
+            )
+            if target:
+                self.redirect(target)
+                return
+        parent = getattr(super(), "render_logout_page", None)
+        if callable(parent):
+            res = parent()
+            if inspect.isawaitable(res):
+                return await res
+            return res
+
+
+_OAUTH_SUPPORTS_TRAITS = hasattr(OAuthenticator, "class_traits")
 
 
 class IscAuthenticator(OAuthenticator):
-    """ISC_SSO OAuth2 变种（联调兼容模式）。用户名取 profile 的 iscAdCode。"""
+    """正式路线 A：国网重庆 ISC_SSO OAuth2.0 认证器（生产首选，平台后端零接触口令）。"""
 
     login_handler = IscLoginHandler
     callback_handler = IscCallbackHandler
+    logout_handler = IscLogoutHandler
     login_service = "ISC_SSO"
 
-    async def authenticate(self, handler, data):
+    if _OAUTH_SUPPORTS_TRAITS:
+        oauth_response_type = _T_Unicode("token", config=True)
+        token_request_method = _T_Unicode("auto", config=True)
+        jit_provision = _T_Bool(True, config=True)
+        isc_logout_base_url = _T_Unicode("", config=True)
+        isc_logout_return_url = _T_Unicode("", config=True)
+        isc_logout_param = _T_Unicode("redirect_uri", config=True)
+    else:
+        oauth_response_type = "token"
+        token_request_method = "auto"
+        jit_provision = True
+        isc_logout_base_url = ""
+        isc_logout_return_url = ""
+        isc_logout_param = "redirect_uri"
+
+    async def authenticate(self, handler, data=None):
         result = await super().authenticate(handler, data)
         if result and handler is not None:
             _clear_stale_platform_cookie(handler)
@@ -403,34 +769,150 @@ class IscAuthenticator(OAuthenticator):
         return result
 
     def build_access_tokens_request_params(self, handler, data=None):
-        ticket = handler.get_argument("code", "") or handler.get_argument(
-            "ticket", ""
-        )
+        direct_token = str(handler.get_argument("access_token", "") or "").strip()
+        if direct_token:
+            token_type = str(handler.get_argument("token_type", "") or "").strip() or "bearer"
+            expires = str(
+                handler.get_argument("expires", "") or handler.get_argument("expires_in", "") or ""
+            ).strip()
+            direct_params: dict[str, object] = {
+                "_direct_access_token": direct_token,
+                "token_type": token_type,
+            }
+            if expires:
+                direct_params["expires"] = int(expires) if expires.isdigit() else expires
+            return direct_params
+
+        ticket = str(
+            handler.get_argument("code", "") or handler.get_argument("ticket", "") or ""
+        ).strip()
         if not ticket:
             raise web.HTTPError(400, "Authentication Cancelled.")
-        params = {
+        params: dict[str, object] = {
             "client_id": self.client_id,
             "code": ticket,
             "redirect_uri": self.get_callback_url(handler),
-            "state": handler.get_argument("state", ""),
+            "state": str(handler.get_argument("state", "") or "").strip(),
         }
-        if self.client_secret:
+        if getattr(self, "client_secret", ""):
             params["client_secret"] = self.client_secret
+        extra_token_params = getattr(self, "token_params", None)
+        if isinstance(extra_token_params, dict) and extra_token_params:
+            params.update(extra_token_params)
         return params
 
+    async def get_token_info(self, handler, params):
+        if isinstance(params, dict) and params.get("_direct_access_token"):
+            out: dict[str, object] = {
+                "access_token": str(params["_direct_access_token"]).strip(),
+                "token_type": str(params.get("token_type") or "bearer").strip() or "bearer",
+            }
+            if "expires" in params:
+                out["expires"] = params["expires"]
+            return out
+
+        from tornado.httpclient import AsyncHTTPClient, HTTPRequest
+
+        clean_params = {
+            str(k): str(v)
+            for k, v in (params or {}).items()
+            if not str(k).startswith("_") and v is not None
+        }
+        headers_fn = getattr(self, "build_token_info_request_headers", None)
+        base_headers = dict(headers_fn()) if callable(headers_fn) else {}
+        base_headers.setdefault("User-Agent", "JupyterHub")
+        base_headers["Accept"] = "application/json, text/plain, */*"
+
+        method_pref = str(getattr(self, "token_request_method", "auto") or "auto").strip().lower()
+        validate_cert = bool(getattr(self, "validate_server_cert", True))
+        client = AsyncHTTPClient()
+
+        async def _send(method: str):
+            if method == "GET":
+                sep = "&" if "?" in self.token_url else "?"
+                url = f"{self.token_url}{sep}{urllib.parse.urlencode(clean_params)}"
+                req_hdrs = {k: v for k, v in base_headers.items() if k.lower() != "content-type"}
+                req = HTTPRequest(
+                    url,
+                    method="GET",
+                    headers=req_hdrs,
+                    follow_redirects=False,
+                    validate_cert=validate_cert,
+                    request_timeout=12,
+                )
+            else:
+                req_hdrs = dict(base_headers)
+                req_hdrs["Content-Type"] = "application/x-www-form-urlencoded; charset=utf-8"
+                req = HTTPRequest(
+                    self.token_url,
+                    method="POST",
+                    headers=req_hdrs,
+                    body=urllib.parse.urlencode(clean_params).encode("utf-8"),
+                    follow_redirects=False,
+                    validate_cert=validate_cert,
+                    request_timeout=12,
+                )
+            try:
+                return await client.fetch(req, raise_error=False)
+            except Exception as exc:
+                raise web.HTTPError(502, "无法连接统一身份认证中心（accessToken 请求异常）") from exc
+
+        if method_pref == "get":
+            resp = await _send("GET")
+        elif method_pref == "post":
+            resp = await _send("POST")
+        else:
+            resp = await _send("POST")
+            if int(getattr(resp, "code", 0) or 0) == 405:
+                resp = await _send("GET")
+
+        return parse_isc_oauth_token_response(
+            int(getattr(resp, "code", 500) or 500),
+            dict(getattr(resp, "headers", {}) or {}),
+            getattr(resp, "body", b"") or b"",
+        )
+
+    def build_userdata_request_headers(self, access_token, token_type):
+        headers = {
+            "Accept": "application/json, text/plain, */*",
+            "User-Agent": "JupyterHub",
+        }
+        if getattr(self, "userdata_token_method", "url") != "url":
+            tt = str(token_type or "Bearer").strip() or "Bearer"
+            auth_type = "Bearer" if tt.lower() == "bearer" else tt
+            headers["Authorization"] = f"{auth_type} {access_token}"
+        return headers
+
     def user_info_to_username(self, user_info):
-        name = user_info.get("iscAdCode") or user_info.get("iscUserSourceId")
+        name = str(
+            user_info.get("iscAdCode")
+            or user_info.get("iscUserSourceId")
+            or user_info.get("username")
+            or ""
+        ).strip()
         if not name:
-            raise web.HTTPError(500, f"ISC profile 缺 iscAdCode: {user_info}")
-        return str(name)
+            raise web.HTTPError(500, f"ISC profile 缺有效账号字段（iscAdCode/iscUserSourceId/username）: {list(user_info.keys())}")
+        return name
 
     async def token_to_user(self, token_info):
-        user_info = await super().token_to_user(token_info)
+        safe_token_info = dict(token_info or {})
+        if not safe_token_info.get("token_type"):
+            safe_token_info["token_type"] = "bearer"
+        raw_user_info = await super().token_to_user(safe_token_info)
+        user_info = normalize_isc_oauth_profile(raw_user_info)
         name = self.user_info_to_username(user_info)
+        if getattr(self, "jit_provision", True):
+            await self._platform_jit_upsert(user_info)
         groups, enabled, platform_allowed, deny_reason = await self._platform_user_auth(name)
         _enforce_platform_access(groups, enabled, platform_allowed, deny_reason)
         user_info["groups"] = groups
         return user_info
+
+    async def get_user_groups(self, auth_state: dict):
+        state_key = getattr(self, "user_auth_state_key", "oauth_user")
+        oauth_user = (auth_state or {}).get(state_key) or {}
+        groups = oauth_user.get("groups") or []
+        return {str(g) for g in groups if g}
 
     async def refresh_user(self, user, handler=None):
         groups, enabled, platform_allowed, _deny_reason = await self._platform_user_auth(user.name)
@@ -438,12 +920,15 @@ class IscAuthenticator(OAuthenticator):
             return False
         return {"name": user.name, "groups": groups}
 
+    async def _platform_jit_upsert(self, profile: dict) -> bool:
+        return await _platform_jit_upsert_request(profile, logger=getattr(self, "log", None))
+
     async def _platform_user_auth(self, username: str) -> tuple[list, bool, bool, str]:
         return await _platform_user_auth_request(username)
 
 
 # ============================================================================
-# 路线 A：重庆内网标准 Apereo CAS 3.0 认证器（DSH_ISC_MODE=cas_sso）
+# CAS 3.0 兼容模式：标准 Apereo CAS 3.0 认证器（DSH_ISC_MODE=cas_sso）
 # ============================================================================
 
 _CAS_NEXT_COOKIE = "dsh-cas-next"

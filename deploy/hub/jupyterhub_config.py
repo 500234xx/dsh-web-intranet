@@ -87,9 +87,11 @@ c.JupyterHub.template_paths = [
 
 if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
     # ISC 统一权限平台：通过 DSH_ISC_MODE 区分协议模式：
-    # - cas_sso（生产首选·路线 A）：Apereo CAS 3.0 跳转 + /hub/cas_callback + p3/serviceValidate
-    # - cas_direct（过渡免白名单·路线 B）：账号密码 CAS 表单直连换票（口令按 aostaritEncrypt/RSA 加密）+ p3/serviceValidate
-    # - oauth2（旧联调兼容）：/isc_sso/oauth2.0/* 变种三步（默认兼容现有 mock-isc 联调）
+    # - oauth2（正式路线 A · 生产首选）：国网重庆官方 ISC_SSO OAuth2.0（向 ISC 申请 CLIENT_ID 并登记
+    #   redirect_uri=<PUBLIC_ORIGIN>/hub/oauth_callback；后端零接触口令，固定 response_type=token，
+    #   兼容 #access_token 与 ?ticket 两种回跳、302/JSON/文本三种 accessToken 回包及携 iscUserId 单点注销）
+    # - cas_direct（过渡路线 B · 未批 CLIENT_ID 临时过渡）：账号密码 CAS 表单直连换票（口令按 aostaritEncrypt/RSA 加密）
+    # - cas_sso（CAS 3.0 兼容模式）：标准 Apereo CAS 3.0 跳转 + /hub/cas_callback + p3/serviceValidate
     from isc_cas import build_cas_logout_url
 
     ISC_BASE = os.environ["DSH_ISC_BASE"].rstrip("/")
@@ -133,8 +135,32 @@ if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
         c.IscCasDirectAuthenticator.enable_auth_state = True
         c.IscCasDirectAuthenticator.auto_login = False
         c.IscCasDirectAuthenticator.manage_groups = True
-    else:
-        from isc_auth import IscAuthenticator
+    elif ISC_MODE in ("oauth2", "oauth2_sso"):
+        from isc_auth import IscAuthenticator, build_isc_oauth_logout_url
+
+        ISC_CLIENT_ID = os.environ.get("DSH_ISC_CLIENT_ID", "").strip()
+        if not ISC_CLIENT_ID:
+            raise RuntimeError(
+                "DSH_ISC_MODE=oauth2 必须配置由 ISC 统一权限平台颁发的 DSH_ISC_CLIENT_ID"
+            )
+        ISC_OAUTH_RESPONSE_TYPE = (
+            os.environ.get("DSH_ISC_OAUTH_RESPONSE_TYPE", "token").strip() or "token"
+        )
+        ISC_OAUTH_TOKEN_METHOD = (
+            os.environ.get("DSH_ISC_OAUTH_TOKEN_METHOD", "auto").strip().lower() or "auto"
+        )
+        ISC_OAUTH_LOGOUT_URL = (
+            os.environ.get("DSH_ISC_OAUTH_LOGOUT_URL", "").strip()
+            or f"{ISC_PUBLIC}/isc_sso/logout"
+        )
+        _default_oauth_logout_param = (
+            "service" if "sgid-sso" in ISC_OAUTH_LOGOUT_URL.lower() else "redirect_uri"
+        )
+        ISC_OAUTH_LOGOUT_PARAM = (
+            os.environ.get("DSH_ISC_OAUTH_LOGOUT_PARAM", "").strip()
+            or _default_oauth_logout_param
+        )
+        ISC_OAUTH_LOGOUT_RETURN = f"{PUBLIC_ORIGIN}/hub/login"
 
         c.JupyterHub.authenticator_class = IscAuthenticator
         c.IscAuthenticator.authorize_url = (
@@ -143,28 +169,40 @@ if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
         c.IscAuthenticator.token_url = f"{ISC_BASE}/isc_sso/oauth2.0/accessToken"
         c.IscAuthenticator.userdata_url = f"{ISC_BASE}/isc_sso/oauth2.0/profile"
         c.IscAuthenticator.userdata_token_method = "url"
-        # ISC 要求凭证走 body 不走 Basic header
+        # 国网重庆 ISC_SSO OAuth2 要求凭证走参数体/查询串，不走 Basic header
         c.IscAuthenticator.basic_auth = False
-        c.IscAuthenticator.client_id = os.environ["DSH_ISC_CLIENT_ID"]
+        c.IscAuthenticator.client_id = ISC_CLIENT_ID
         c.IscAuthenticator.client_secret = os.environ.get(
             "DSH_ISC_CLIENT_SECRET", ""
-        )
+        ).strip()
         c.IscAuthenticator.oauth_callback_url = (
             f"{PUBLIC_ORIGIN}/hub/oauth_callback"
         )
+        c.IscAuthenticator.oauth_response_type = ISC_OAUTH_RESPONSE_TYPE
+        c.IscAuthenticator.token_request_method = ISC_OAUTH_TOKEN_METHOD
+        c.IscAuthenticator.jit_provision = ISC_JIT
         c.IscAuthenticator.scope = []
-        # ISC 是老式实现，authorize 参数表没有 PKCE，关掉免得多发参数
+        # 重庆 ISC_SSO OAuth2 authorize 参数表无 PKCE，关闭以免发送多余参数
         c.IscAuthenticator.enable_pkce = False
-        c.IscAuthenticator.logout_redirect_url = (
-            f"{ISC_PUBLIC}/isc_sso/logout"
-            f"?redirect_uri={PUBLIC_ORIGIN}/hub/login"
+        # 单点注销：IscLogoutHandler 动态附带当前用户 iscUserId（外网 sgid-sso 切 param=service）
+        c.IscAuthenticator.isc_logout_base_url = ISC_OAUTH_LOGOUT_URL
+        c.IscAuthenticator.isc_logout_return_url = ISC_OAUTH_LOGOUT_RETURN
+        c.IscAuthenticator.isc_logout_param = ISC_OAUTH_LOGOUT_PARAM
+        c.IscAuthenticator.logout_redirect_url = build_isc_oauth_logout_url(
+            ISC_OAUTH_LOGOUT_URL,
+            ISC_OAUTH_LOGOUT_RETURN,
+            param_name=ISC_OAUTH_LOGOUT_PARAM,
         )
         c.IscAuthenticator.allow_all = True
         c.IscAuthenticator.enable_auth_state = True
-        # 跳过 hub 的「Sign in with…」中间页：/hub/login 直接跳 ISC 登录页
+        # 跳过 hub 的「Sign in with…」中间页：/hub/login 直接跳 ISC OAuth2 授权页
         c.IscAuthenticator.auto_login = True
-        # 角色组名经 /api/idp/user_groups 拿（组名即角色名，platform-admin 等）
+        # 角色组名经 /api/idp/user_groups 拿（组名即角色名，platform-admin 等），由 get_user_groups 透传
         c.IscAuthenticator.manage_groups = True
+    else:
+        raise RuntimeError(
+            f"不支持的 DSH_ISC_MODE={ISC_MODE!r}，可选值：oauth2（正式路线 A）| cas_direct（过渡路线 B）| cas_sso"
+        )
 else:
     c.JupyterHub.authenticator_class = IntranetAuthenticator
 # 不用内置 admin 角色：它带 access:servers，管理员能进别人的 DSH。

@@ -103,40 +103,68 @@ cp .env.example .env
 - **平滑升级数据迁移（`deploy/migration-tool.py`）**：
   - 导出：`./dshctl.sh export ./backups/mig.tar.gz` — 自动导出 `platform-db` 核心业务表 JSON/SQL 快照、用户实例卷 `dsh-web-<用户名>` 及 `pypi-data` / `verdaccio-data` 制品，生成含 Schema 版本与全文件 `SHA256` 的 `manifest.json`；
   - 导入：`./dshctl.sh import ./backups/mig.tar.gz` — 校验 `SHA256` 清单完整性后幂等恢复数据库记录与持久卷，支撑跨大版本重构或单机拆多机无损升级。
-- **离线镜像导出与切换真 ISC 验收清单**：离线机部署使用 `cd deploy && ./offline-export.sh` 导出镜像 tar；接重庆真 ISC（Apereo CAS 3.0）时设置 `.env` 中 `DSH_IDP=isc`、`DSH_ISC_MODE=cas_direct`（默认模式 2 免白名单过渡，内置默认 `DSH_ISC_VERIFY_SERVICE=http://tbbb.cq.sgcc.com.cn:80/report_main`；正式域名白名单批复后改 `DSH_ISC_MODE=cas_sso` 切路线 A 单点跳登）、`DSH_ISC_BASE`、`DSH_ISC_PUBLIC_BASE`、`DSH_ISC_JIT_PROVISION=1` 与 `DSH_PLATFORM_ADMINS=<本人ISC账号>`，进内网先跑 `python tools/isc_probe.py` 完成白名单与 `<cas:user>` 脱敏字段核验，并按需通过 `POST /api/idp/isc/soap` 或 `python tools/import_org_roster.py`（写入 `POST /api/idp/sync`）导入四级组织树与全员名录（向统一权限平台登记回调 `https://<正式域名>/hub/cas_callback`）。
+- **离线镜像导出与切换真 ISC 验收清单**：离线机部署使用 `cd deploy && ./offline-export.sh` 导出镜像 tar；接重庆真 ISC 统一身份时，**生产正式路线 A** 为标准 **ISC_SSO OAuth2.0（`DSH_IDP=isc`、`DSH_ISC_MODE=oauth2`、`DSH_ISC_CLIENT_ID=<ISC颁发应用ID>`、`DSH_ISC_BASE`、`DSH_ISC_PUBLIC_BASE`、`DSH_ISC_JIT_PROVISION=1`、`DSH_PLATFORM_ADMINS=<本人ISC账号>`）**，向统一权限平台登记回调 `http(s)://<正式域名>/hub/oauth_callback`；在 `CLIENT_ID` 尚未批复前的过渡期可暂用路线 B（`DSH_ISC_MODE=cas_direct` + `DSH_ISC_VERIFY_SERVICE`），批复后改 `.env` 零代码切路线 A。并按需通过 `/ops` 门户通讯录同步或 `python tools/import_org_roster.py`（写入 `POST /api/idp/sync`）维护四级组织树与人员名录。
 
 ---
 
-## 六、路线 A（`cas_sso`）上线前置：向统一权限平台申请 CAS `service` 白名单登记清单
+## 七、正式路线 A（`oauth2`）上线前置：向统一权限平台（ISC）申请 OAuth2 应用接入配置清单
 
-> 用途：本清单可**整块复制转发给统一权限平台（ISC）运维**。重庆真实 ISC 为标准 Apereo CAS 3.0，对本平台回调按 `service` 逐条白名单校验，未登记时 `/isc_sso/login`、`/isc_sso/logout` 一律返回 `HTTP 500 未认证授权的服务`。**地址定稿前维持 `DSH_ISC_MODE=cas_direct`（路线 B）过渡，登记完成仅改此一行即零代码切路线 A。**
+> 用途：本清单可**整块复制转发给统一权限平台（ISC）运维**，严格遵循国网重庆《ISC_SSO OAuth2 认证集成指导》。**未批复 `CLIENT_ID` 与回调域名策略前可先以 `DSH_ISC_MODE=cas_direct`（过渡路线 B）试运行；ISC 完成下表登记后仅改 `.env` 中 `DSH_ISC_MODE=oauth2` + `DSH_ISC_CLIENT_ID=<颁发值>` 即零代码切至正规单点登录。**
 
-登记前请先确定平台**正式对外 Origin**（员工浏览器实际访问、且 CAS 要回跳的来源，写入 `.env` 的 `DSH_PUBLIC_ORIGIN`，形如 `http://<域名或固定IP>:8000`；若经反向代理收敛到 80/443 则以对外实际协议端口为准）。下表 `<ORIGIN>` 即该值。
+申请前请先确定平台**正式对外 Origin**（员工浏览器实际访问、且 ISC 要回跳的来源，写入 `.env` 的 `DSH_PUBLIC_ORIGIN`，形如 `http://<正式域名或固定IP>:8000`；若经反向代理收敛到 80/443 则以对外实际协议端口为准）。下表 `<ORIGIN>` 即该值。
 
-| # | 需登记/放行项 | 值（`<ORIGIN>` 定稿后替换） | 说明 |
+### 7.1 需要 ISC 运维侧登记/颁发的配置项
+
+| # | 需 ISC 侧配置/反馈项 | 我方提供值 / 要求 | 说明 |
 | --- | --- | --- | --- |
-| 1 | 登录回跳 `service`（应用回调） | `<ORIGIN>/hub/cas_callback` | CAS 认证成功后 302 回跳目标；平台后端验票时 `service` 参数与此**逐字符完全一致** |
-| 2 | 建议登记范围 | `<ORIGIN>/`（应用根前缀）或上表精确全串 | 请 ISC 明确 `service` 匹配为「前缀」还是「精确全串」，据此选择登记粒度 |
-| 3 | 单点登出回跳 `/isc_sso/logout` | `<ORIGIN>/hub/login` | 登出后回跳；**实测 logout 的 `service` 与 `redirect_uri` 同样受白名单校验**，未登记时二者皆 500，登记完成后由我方实测确认实际生效参数并回填 `DSH_ISC_LOGOUT_PARAM` |
+| 1 | **创建 OAuth2 应用并颁发 `client_id`** | 请新建应用并反馈 `isc_application.CLIENT_ID`（及如有 `client_secret` 一并告知，无则留空） | 我方填入 `.env` 的 `DSH_ISC_CLIENT_ID` |
+| 2 | **授权登录回调地址（`redirect_uri` 白名单）** | `<ORIGIN>/hub/oauth_callback` | ISC 认证通过后回跳目标（如 ISC 支持前缀匹配亦可同时登记 `<ORIGIN>/`）；我方授权与换票均严格传递此完全一致 URL |
+| 3 | **单点注销回跳地址（`/isc_sso/logout`）** | `<ORIGIN>/hub/login` | 员工点退出时，我方清理本地会话后跳转 `{ISC_PUBLIC}/isc_sso/logout?iscUserId=<用户ID>&redirect_uri=<urlencode(ORIGIN/hub/login)>`（外网 `sgid-sso` 则走 `?service=`），请将该回调纳入登出白名单 |
+| 4 | **确认正式 ISC OAuth2 服务地址与端口** | 如 `http://cas.cq.sgcc.com.cn` 或 `http://25.64.71.208:80` | 确认浏览器访问地址（`DSH_ISC_PUBLIC_BASE`）与后端服务器直连地址（`DSH_ISC_BASE`）是否一致、是否启用 HTTPS |
+| 5 | **确认返回形态与字段权限** | 确认 `response_type=token` 回调形式（`#access_token` 隐式或 `?ticket` 经 `accessToken` 换票），并确保 `profile` 返回 `iscAdCode` / `iscUserId` / `name` / `baseOrgId` | 平台底座已**同时原生兼容**隐式 `#access_token`、query `?ticket`（含 `accessToken` 返回 302 片段 / JSON / 表单文本三种形态） |
 
-ISC 侧需知悉的平台调用事实：
+### 7.2 我方平台实际调用的 ISC 接口明细（供 ISC 运维核对策略）
 
-- 验票（平台后端主动发起，浏览器不参与）：`GET http://cas.cq.sgcc.com.cn/isc_sso/p3/serviceValidate?ticket=<ST>&service=<与登记回调逐字符一致>&format=XML`；
-- 期望票据校验响应体中 `<cas:user>` 以 **URL 编码的 JSON** 返回（CAS 默认行为即可），至少包含 `iscAdCode` 字段；
-- 若允许，请为本应用 `service` 关闭 / 放宽强制图形验证码与人机滑块，避免服务间验票被风控拦截。
+1. **发起授权（浏览器 302）**：
+   `GET {ISC_PUBLIC}/isc_sso/oauth2.0/authorize?response_type=token&client_id=<CLIENT_ID>&redirect_uri=<urlencode(ORIGIN/hub/oauth_callback)>&state=<随机防重放串>`
+2. **票据换令牌（后端出站，仅回调返回 `?ticket=`/`?code=` 时触发）**：
+   `POST/GET {ISC_BASE}/isc_sso/oauth2.0/accessToken`（参数：`client_id`、`code`、`redirect_uri`、`state`，可选 `client_secret`）
+3. **查询实名档案（后端出站）**：
+   `GET {ISC_BASE}/isc_sso/oauth2.0/profile?access_token=<access_token>`
+4. **单点注销（浏览器 302）**：
+   - 内网：`GET {ISC_PUBLIC}/isc_sso/logout?iscUserId=<iscUserId>&redirect_uri=<urlencode(ORIGIN/hub/login)>`
+   - 外网（可选）：`GET http://id.sgcc.com.cn/sgid-sso/logout?service=<urlencode(ORIGIN/hub/login)>`
 
-需要开通的网络方向（防火墙/安全组）：
+### 7.3 需要开通的网络方向（防火墙/安全组）
 
 | 方向 | 源 → 目的 | 端口/协议 | 用途 |
 | --- | --- | --- | --- |
-| 浏览器侧 | 员工终端 → `cas.cq.sgcc.com.cn` | TCP 80/443 HTTP(S) | 跳转登录页与携票回调 |
-| 平台→ISC | 平台 Hub 容器 → `cas.cq.sgcc.com.cn` | TCP 80 HTTP | 后端 `p3/serviceValidate` 验票出站 |
-| ISC→平台 | CAS 服务端 → `<ORIGIN>` | TCP 8000（或反代 80/443）HTTP(S) | 登出/回调如为服务端跳则需要可达 |
+| 浏览器侧 | 员工终端 → ISC 认证地址（如 `cas.cq.sgcc.com.cn` / `25.64.71.208`） | TCP 80/443 HTTP(S) | 跳转授权登录页、携票回调与单点注销 |
+| 平台→ISC | 平台 Hub 宿主机/容器 → ISC 认证地址 | TCP 80/443 HTTP(S) | 后端服务端调用 `oauth2.0/accessToken` 与 `oauth2.0/profile` |
 
-我方自查命令（Origin 定稿后验证是否已命中白名单，`HTTP 200`=已放行可切路线 A，`HTTP 500`=仍需登记）：
+### 7.4 拿到 `client_id` 后的自查与一键切换
 
+```bash
+# 1. 探测 ISC OAuth2 authorize 是否已放行该 client_id 与 redirect_uri（HTTP 200/302 登录页为正常）
+python tools/isc_probe.py oauth2 \
+  --isc-base http://cas.cq.sgcc.com.cn \
+  --client-id <ISC颁发的CLIENT_ID> \
+  --callback <ORIGIN>/hub/oauth_callback
 ```
-python tools/isc_probe.py whitelist --isc-base http://cas.cq.sgcc.com.cn --callback <ORIGIN>/hub/cas_callback
+
+确认通过后，修改 `deploy/.env` 并重启 `core` 子栈即可零代码切换至正式路线 A：
+
+```dotenv
+DSH_IDP=isc
+DSH_ISC_MODE=oauth2
+DSH_PUBLIC_ORIGIN=<ORIGIN>
+DSH_ISC_BASE=<ISC后端根地址，如 http://cas.cq.sgcc.com.cn>
+DSH_ISC_PUBLIC_BASE=<ISC浏览器根地址，如 http://cas.cq.sgcc.com.cn>
+DSH_ISC_CLIENT_ID=<ISC颁发的CLIENT_ID>
+DSH_ISC_CLIENT_SECRET=
+DSH_ISC_OAUTH_RESPONSE_TYPE=token
+DSH_ISC_OAUTH_TOKEN_METHOD=auto
+DSH_ISC_JIT_PROVISION=1
 ```
 
-相关变量（`deploy/.env`）：`DSH_IDP=isc`、`DSH_ISC_MODE=cas_sso`、`DSH_PUBLIC_ORIGIN=<ORIGIN>`、`DSH_ISC_BASE=http://cas.cq.sgcc.com.cn`、`DSH_ISC_PUBLIC_BASE=http://cas.cq.sgcc.com.cn`、`DSH_ISC_LOGOUT_PARAM=service`、`DSH_ISC_JIT_PROVISION=1`。决策与红线背景见 [ADR 0007](adr/0007-isc-cas-real-integration.md)。
+（若部分历史局点仍以 CAS 3.0 `service` 白名单接入而非 OAuth2 `client_id`，平台仍兼容保留 `DSH_ISC_MODE=cas_sso` + `/hub/cas_callback` 与 `python tools/isc_probe.py whitelist`。决策演进与红线见 [ADR 0007](adr/0007-isc-cas-real-integration.md)。）

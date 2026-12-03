@@ -66,3 +66,16 @@ superseded_by: null
 3. **数据权限结论（关键）**：普通域账号的通讯录可见范围由**服务端按数据权限裁剪**——实测普通账号可见集仅「信通公司 + 项目厂商」子树共 21 个单位（深至班组 5 级），公司根下其余全司单位根本不返回，7 个越界枝一律 400。即：**全司四级组织树在普通账号权限下拿不到，属数据授权边界而非技术绕过问题**。
 4. **对决定的影响**：当前落地采用 **「信通门户自动同步 + 其他单位手动维护/静态导入共存」** 策略——已实现 [`deploy/platform/app/portal_org_sync.py`](../../deploy/platform/app/portal_org_sync.py)、`/ops` 后台「同步门户组织架构」「手动维护组织/成员」入口及 [`tools/sync_portal_org.py`](../../tools/sync_portal_org.py)，按上述 BFS 父节点锚定与 400 指数退避重试逻辑只读拉取信通分公司组织树与基础人员（默认过滤项目厂商、零敏感列 `extendInfo`），按 ID 幂等写入 `isc_bizorgs`/`isc_users` 绝不覆盖手动维护或 `tools/import_org_roster.py` 导入的其他单位数据；待未来获批全司只读授权账号或 HR 权威导出表时可无缝扩至全司。
 5. **如实声明**：本附注为一次性人工实测结论；未留存任何个人敏感数据，会话 Cookie 用后即弃、页内暂存已清理；文中出现的少量组织节点 ID 仅为结构说明，不进入平台数据。
+
+## 附注增补（2026-12-03）：正式路线 A 拍板收敛为重庆官方 `ISC_SSO OAuth2.0`（`DSH_ISC_MODE=oauth2`）
+
+2026-12-03 获取国网重庆《ISC_SSO OAuth2 认证集成指导》并与 ISC 运维确认：**新应用正规单点接入须向 ISC 申请应用 `CLIENT_ID`（`isc_application.CLIENT_ID`）并登记回调 `redirect_uri`，走 OAuth2 授权回跳流程**。据此对路线 A 做源头正规化改造（`cas_direct` 仍保留作为获批 `CLIENT_ID` 前的临时过渡，`cas_sso` 退为 CAS 3.0 兼容模式）：
+
+1. **严格对齐官方协议细节**（[`deploy/hub/isc_auth.py`](../../deploy/hub/isc_auth.py) `IscAuthenticator` + [`deploy/hub/templates/oauth_fragment_callback.html`](../../deploy/hub/templates/oauth_fragment_callback.html)）：
+   - 发起授权 `/isc_sso/oauth2.0/authorize`：**固定 `response_type=token`**（`DSH_ISC_OAUTH_RESPONSE_TYPE=token`）、传干净 URL-safe 随机 `state`（无 base64 `=` 填充）、关闭 PKCE、不发多余 `scope`；
+   - 回调 `/hub/oauth_callback` 同时承接 **3 种实网形态**：① 简化模式隐式 `#access_token=...&state=...`（`GET` 渲染 `Cache-Control: no-store` 青衡桥接页读取 `window.location.hash`、清理地址栏历史并经 JupyterHub `_xsrf` 自动 `POST` 回传）；② `?ticket=ST-...&state=...` / `?code=...&state=...` 换票流；③ `?access_token=...&state=...` 直查；显式 `?error=`/`#error=` 渲染 400 错误页防止死循环重定向；
+   - 换票 `/isc_sso/oauth2.0/accessToken`：`follow_redirects=False`、`auto` 模式 `POST` 遇 `405` 自动回退 `GET`（可配 `DSH_ISC_OAUTH_TOKEN_METHOD`），`parse_isc_oauth_token_response()` 统一兼容 **302 `Location` `#access_token=...` 片段、200 JSON、200 表单纯文本**三种回包，缺省 `token_type` 补齐 `"bearer"`；
+   - 查人 `/isc_sso/oauth2.0/profile?access_token=...`：兼容重庆真机平铺 JSON（含 `iscAdCode`/`iscUserSourceId`/`username`/`iscUserId`/`id`/`name`/`baseOrgId`/`state`/`logintime`）与嵌套 `attributes`，**第一时间走 `scrub_cas_profile()` 剔除任何 `password`/`pwd` 键**，接入 `POST /api/idp/jit_upsert`（`DSH_ISC_JIT_PROVISION=1`）与 Fail-Closed `/api/idp/user_groups/{username}`，并覆写 `get_user_groups()` 修复 `oauthenticator 17.5.0` 开启 `manage_groups=True` 时未配 `auth_state_groups_key` 导致清空 `platform-admin` 角色组的缺陷；
+   - 单点注销 `IscLogoutHandler`：在 `default_handle_logout()` 清理会话前提取当前用户 `iscUserId`，同步清理 `dsh-platform-session` 与 OAuth state Cookie，回跳 `{ISC_PUBLIC}/isc_sso/logout?iscUserId=<uid>&redirect_uri=<urlencode(PUBLIC_ORIGIN/hub/login)>`（亦支持通过 `DSH_ISC_OAUTH_LOGOUT_URL` 切换外网 `sgid-sso` `?service=`）。
+2. **ISC 侧申请与切换清单**：已同步落入 [`docs/deployment.md`](../deployment.md) 第七节及 [`deploy/.env.example`](../../deploy/.env.example)，并新增只读探测命令 `python tools/isc_probe.py oauth2` 供拿到 `CLIENT_ID` 后现场核验。
+3. **如实声明的未验证边界**：本次 OAuth2 正式路线 A 改造已在仓内通过全套协议解析、隐式片段桥接、三种 `accessToken` 回包、真机字段档案脱敏/JIT/准入 403/动态 `iscUserId` 注销单元测试与 `mock-isc` 校验；因正式应用 `CLIENT_ID` 尚待向重庆 ISC 运维申请批复，真实内网端到端 OAuth2 浏览器跳登与注销待批复后现场实机验收。

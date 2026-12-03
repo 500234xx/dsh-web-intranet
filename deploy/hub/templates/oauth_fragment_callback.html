@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ product_name or '渝电光明' }} · 正在完成统一身份认证</title>
+<link rel="icon" type="image/png" href="/services/platform/ops-assets/brand-logo.png">
+<link rel="stylesheet" href="/services/platform/ops-assets/qingheng.css">
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: flex;
+    align-items: center; justify-content: center;
+    font: 14px/1.6 var(--q-font-sans);
+    background: var(--q-canvas); color: var(--q-text-1);
+    padding: 20px;
+  }
+  .card {
+    width: 400px; max-width: 100%;
+    background: var(--q-surface-0); border: 1px solid var(--q-line);
+    border-radius: var(--q-r-lg); padding: 32px 28px;
+    box-shadow: var(--q-shadow-card); text-align: center;
+  }
+  .brand {
+    display: flex; align-items: center; justify-content: center; gap: 10px;
+    font-size: 18px; font-weight: 650; color: var(--q-text-1); margin-bottom: 14px;
+  }
+  .brand img { width: 26px; height: 26px; object-fit: contain; display: block; }
+  .msg { margin: 0; font-size: 13.5px; color: var(--q-text-2); }
+  .hint { margin: 12px 0 0; font-size: 12px; color: var(--q-text-3); }
+  .btn {
+    display: inline-block; margin-top: 16px; padding: 8px 16px;
+    border-radius: var(--q-r-md); background: var(--q-brand); color: var(--q-brand-ink);
+    text-decoration: none; font-size: 13px;
+  }
+</style>
+</head>
+<body class="q-root" data-theme="light">
+<div class="card">
+  <div class="brand">
+    <img src="/services/platform/ops-assets/brand-logo.png" width="26" height="26" alt="">
+    <span>{{ product_name or '渝电光明' }}</span>
+  </div>
+  <p class="msg" id="dsh-oauth-status">正在完成国网统一身份（ISC）单点登录校验，请稍候…</p>
+  <p class="hint">如页面长时间未跳转，请点击下方重新发起登录。</p>
+  <a class="btn" id="dsh-oauth-retry" href="{{ fallback_url or '/hub/oauth_login' }}">重新登录</a>
+  <noscript>
+    <p class="hint">当前浏览器已禁用脚本，请启用 JavaScript 后重新登录。</p>
+  </noscript>
+</div>
+
+<form id="dsh-oauth-bridge" method="post" action="{{ callback_url or '/hub/oauth_callback' }}" style="display:none">
+  <input type="hidden" name="_xsrf" value="{{ xsrf }}">
+  <input type="hidden" name="access_token" id="f-access_token" value="">
+  <input type="hidden" name="token_type" id="f-token_type" value="">
+  <input type="hidden" name="expires" id="f-expires" value="">
+  <input type="hidden" name="ticket" id="f-ticket" value="">
+  <input type="hidden" name="code" id="f-code" value="">
+  <input type="hidden" name="state" id="f-state" value="">
+  <input type="hidden" name="error" id="f-error" value="">
+  <input type="hidden" name="error_description" id="f-error_description" value="">
+</form>
+
+<script>
+(function () {
+  function parsePairs(raw) {
+    var out = {};
+    if (!raw) return out;
+    var s = raw.replace(/^[?#]+/, '');
+    if (!s) return out;
+    var parts = s.split('&');
+    for (var i = 0; i < parts.length; i++) {
+      var item = parts[i];
+      if (!item) continue;
+      var eq = item.indexOf('=');
+      var k = eq >= 0 ? item.slice(0, eq) : item;
+      var v = eq >= 0 ? item.slice(eq + 1) : '';
+      try { k = decodeURIComponent(k.replace(/\+/g, ' ')); } catch (e1) {}
+      try { v = decodeURIComponent(v.replace(/\+/g, ' ')); } catch (e2) {}
+      if (k) out[k] = v;
+    }
+    return out;
+  }
+
+  var qParams = parsePairs(window.location.search);
+  var hParams = parsePairs(window.location.hash);
+  function pick(name) {
+    if (hParams[name] !== undefined && hParams[name] !== '') return hParams[name];
+    if (qParams[name] !== undefined && qParams[name] !== '') return qParams[name];
+    return '';
+  }
+
+  var accessToken = pick('access_token');
+  var ticket = pick('ticket');
+  var code = pick('code');
+  var err = pick('error');
+  var fallback = document.getElementById('dsh-oauth-retry').getAttribute('href') || '/hub/oauth_login';
+
+  if (!accessToken && !ticket && !code && !err) {
+    window.location.replace(fallback);
+    return;
+  }
+
+  var fields = {
+    access_token: accessToken,
+    token_type: pick('token_type'),
+    expires: pick('expires') || pick('expires_in'),
+    ticket: ticket,
+    code: code,
+    state: pick('state'),
+    error: err,
+    error_description: pick('error_description')
+  };
+  for (var key in fields) {
+    if (Object.prototype.hasOwnProperty.call(fields, key)) {
+      var el = document.getElementById('f-' + key);
+      if (el) el.value = fields[key];
+    }
+  }
+
+  try {
+    if (window.history && window.history.replaceState) {
+      window.history.replaceState(null, document.title, window.location.pathname);
+    }
+  } catch (e3) {}
+
+  document.getElementById('dsh-oauth-bridge').submit();
+})();
+</script>
+</body>
+</html>
