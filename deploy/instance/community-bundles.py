@@ -72,7 +72,7 @@ _SANITIZE_REV_RULE_KEYS = (
     "mask_intranet_defaults",
     "neutralize_public_net",
 )
-_INTRANET_SANITIZE_REV = 7
+_INTRANET_SANITIZE_REV = 8
 
 _OFFLINE_GONGWEN_NETCHECK_PY = '''#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
@@ -438,6 +438,7 @@ const __obFsp = require("node:fs/promises");
 const __obPath = require("node:path");
 const __obCrypto = require("node:crypto");
 const __OB_EXTS = new Set([".xlsx", ".csv", ".tsv", ".docx", ".pptx"]);
+const __OB_BRIDGE_SCHEMA_VER = 2;
 const __obImportLocks = new Map();
 const __obSaveTimers = new Map();
 const __obExporting = new Set();
@@ -573,7 +574,8 @@ async function __obEnsureShadow(service, authorized, forceReload = false) {
       if (unit) {
         const hasUnexportedEdits = unit.headRev > (meta.lastExportedHeadRev ?? 0);
         const busySaving = __obExporting.has(metaPath) || __obSaveTimers.has(authorized.path);
-        const diskUnchanged = meta.mtimeMs === st.mtimeMs && meta.size === st.size;
+        const schemaCurrent = meta.bridgeVer === __OB_BRIDGE_SCHEMA_VER;
+        const diskUnchanged = schemaCurrent && meta.mtimeMs === st.mtimeMs && meta.size === st.size;
         if (diskUnchanged || hasUnexportedEdits || busySaving) {
           if (hasUnexportedEdits && canWritePath(authorized.workspace, authorized.path) && !__obSaveTimers.has(authorized.path) && !__obExporting.has(metaPath)) {
             __obScheduleAutoSave(service, authorized.workspace, metaPath, authorized.path);
@@ -623,6 +625,7 @@ async function __obEnsureShadow(service, authorized, forceReload = false) {
       await __obFsp.rm(prevMeta.shadowPath, { force: true }).catch(() => {});
     }
     const nextMeta = {
+      bridgeVer: __OB_BRIDGE_SCHEMA_VER,
       sourcePath: authorized.path,
       shadowPath,
       unitId: unit.unitId,
@@ -1143,6 +1146,179 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
                 return out
 
             _patch_text_file(idx_file, _patch_viewer_index)
+
+    # 7. 修复 OOXML w:docGrid/@w:charSpace (1/4096 pt) 被原生导入器误按 twips (1/20 pt) 放大 204.8 倍及网格步长乘法缺陷
+    _patch_univer_doc_grid_charspace(pkg_dir)
+
+
+_UNIVER_NATIVE_CHARSPACE_HELPER_TPL = """    const __DOCX_CHARSPACE_TWIPS_PER_4096PT = 4096 / 20;
+    async function __scaleNativeDocSnapshotCharSpace(rawSnapshot, collabMod, factor) {
+      if (!rawSnapshot || !rawSnapshot.doc || !rawSnapshot.doc.originalMeta) return rawSnapshot;
+      const docData = collabMod.transformSnapshotToDocumentData(rawSnapshot);
+      const ds = docData && docData.documentStyle;
+      const sbs = docData && docData.body && Array.isArray(docData.body.sectionBreaks) ? docData.body.sectionBreaks : null;
+      let touched = false;
+      if (ds && typeof ds.charSpace === "number" && Number.isFinite(ds.charSpace) && ds.charSpace !== 0) {
+        ds.charSpace *= factor;
+        touched = true;
+      }
+      if (sbs) {
+        for (const sb of sbs) {
+          if (sb && typeof sb.charSpace === "number" && Number.isFinite(sb.charSpace) && sb.charSpace !== 0) {
+            sb.charSpace *= factor;
+            touched = true;
+          }
+        }
+      }
+      if (!touched) return rawSnapshot;
+      const uid = docData.id || rawSnapshot.doc.unitID || rawSnapshot.unitID || "docx-unit";
+      docData.id = uid;
+      const { snapshot: rebuilt } = await collabMod.transformDocumentDataToSnapshot(
+        { metadata: void 0 },
+        docData,
+        rawSnapshot.unitID || uid,
+        rawSnapshot.rev ?? 1,
+        createSnapshotCollector().service
+      );
+      return {
+        ...rawSnapshot,
+        doc: {
+          ...rawSnapshot.doc,
+          originalMeta: rebuilt.doc.originalMeta
+        }
+      };
+    }
+"""
+
+_UNIVER_IMPORT_SNAPSHOT_RE = re.compile(
+    r"async function importSnapshot\(input, options, fileName, files\) \{\n"
+    r"      try \{\n"
+    r"        let binding = await loadNativeBinding\(\), (result\w*) = await binding\.exchangeImportToSnapshot\(\n"
+    r"          input,\n"
+    r"          JSON\.stringify\(nativeImportOptions\(options, fileName, files !== void 0\)\)\n"
+    r"        \);\n"
+    r"        return files && \(\1 = await applyImportFiles\(binding, \1, files\)\), fromNativeSnapshot\(\1\);"
+)
+
+_UNIVER_EXPORT_SNAPSHOT_RE = re.compile(
+    r"let snapshot = isSnapshot \? (data\w*) : await memoryToSnapshot\(\1, options\), input, nativeOptions;\n"
+    r"          try \{\n"
+    r"            input = toNativeSnapshot\(snapshot\), nativeOptions = JSON\.stringify\(nativeExportOptions\(options\)\);"
+)
+
+_UNIVER_CHARSPACE_APPLY_UNMIN_RE = re.compile(
+    r"function getCharSpaceApply\(charSpace = 0, defaultTabStop, gridType = (\w+)\.GridType\.LINES, snapToGrid = \1\.BooleanNumber\.TRUE\)\s*\{\s*"
+    r"let charSpaceApply = 1;\s*"
+    r"if \(validationGrid\(gridType, snapToGrid\)\) charSpaceApply = charSpace;\s*"
+    r"charSpaceApply \*= defaultTabStop;\s*"
+    r"return charSpaceApply;\s*\}"
+)
+
+_UNIVER_CHARSPACE_APPLY_MIN_RE = re.compile(
+    r"function (\w+)\(e=0,t,n=(\w+)\.LINES,r=(\w+)\.TRUE\)\{let i=1;return (\w+)\(n,r\)&&\(i=e\),i\*=t,i\}"
+)
+
+_UNIVER_GLYPH_WIDTH_MIN_RE = re.compile(
+    r"\(E=\(S\?\.width\?\?T\)\+\((\w+)\.hasCJK\(l\)\?a:a/2\),"
+)
+
+
+def _patch_univer_doc_grid_charspace(pkg_dir: Path) -> None:
+    """在 dsh-univer-office 原生快照导入导出边界与四套排版引擎中修复 OOXML w:docGrid/@w:charSpace 204.8 倍字距与网格步长缺陷。"""
+
+    def _patch_exchange_boundary(src: str) -> str:
+        if "__scaleNativeDocSnapshotCharSpace" in src:
+            return src
+        m_imp = _UNIVER_IMPORT_SNAPSHOT_RE.search(src)
+        if not m_imp:
+            return src
+        collab_matches = list(
+            re.finditer(r"var (import_collaboration\w*) = require_cjs\w*\(\);", src[: m_imp.start()])
+        )
+        if not collab_matches:
+            return src
+        collab_var = collab_matches[-1].group(1)
+        res_var = m_imp.group(1)
+        imp_replacement = (
+            _UNIVER_NATIVE_CHARSPACE_HELPER_TPL
+            + "    async function importSnapshot(input, options, fileName, files) {\n"
+            + "      try {\n"
+            + f"        let binding = await loadNativeBinding(), {res_var} = await binding.exchangeImportToSnapshot(\n"
+            + "          input,\n"
+            + "          JSON.stringify(nativeImportOptions(options, fileName, files !== void 0))\n"
+            + "        );\n"
+            + f"        files && ({res_var} = await applyImportFiles(binding, {res_var}, files));\n"
+            + f"        let __out = fromNativeSnapshot({res_var});\n"
+            + "        if (__out.snapshot && __out.snapshot.doc) {\n"
+            + "          __out = {\n"
+            + "            ...__out,\n"
+            + f"            snapshot: await __scaleNativeDocSnapshotCharSpace(__out.snapshot, {collab_var}, 1 / __DOCX_CHARSPACE_TWIPS_PER_4096PT)\n"
+            + "          };\n"
+            + "        }\n"
+            + "        return __out;"
+        )
+        out = src[: m_imp.start()] + imp_replacement + src[m_imp.end() :]
+        out, exp_count = _UNIVER_EXPORT_SNAPSHOT_RE.subn(
+            rf"let snapshot = isSnapshot ? \1 : await memoryToSnapshot(\1, options), input, nativeOptions;\n"
+            rf"          if (snapshot && snapshot.snapshot && snapshot.snapshot.doc) {{\n"
+            rf"            snapshot = {{\n"
+            rf"              ...snapshot,\n"
+            rf"              snapshot: await __scaleNativeDocSnapshotCharSpace(snapshot.snapshot, {collab_var}, __DOCX_CHARSPACE_TWIPS_PER_4096PT)\n"
+            rf"            }};\n"
+            rf"          }}\n"
+            rf"          try {{\n"
+            rf"            input = toNativeSnapshot(snapshot), nativeOptions = JSON.stringify(nativeExportOptions(options));",
+            out,
+            count=1,
+        )
+        if exp_count != 1:
+            raise RuntimeError(
+                "dsh-univer-office exportResult 签名不匹配，拒绝注入半边非对称 charSpace 缩放补丁"
+            )
+        return out
+
+    def _patch_layout_engine(src: str) -> str:
+        out = _UNIVER_CHARSPACE_APPLY_UNMIN_RE.sub(
+            r"function getCharSpaceApply(charSpace = 0, defaultTabStop, gridType = \1.GridType.LINES, snapToGrid = \1.BooleanNumber.TRUE) {\n"
+            r"      if (validationGrid(gridType, snapToGrid)) return Math.max(1, defaultTabStop + (Number.isFinite(charSpace) ? charSpace : 0));\n"
+            r"      return defaultTabStop;\n"
+            r"    }",
+            src,
+        )
+        out = _UNIVER_CHARSPACE_APPLY_MIN_RE.sub(
+            r"function \1(e=0,t,n=\2.LINES,r=\3.TRUE){return \4(n,r)?Math.max(1,t+(Number.isFinite(e)?e:0)):t}",
+            out,
+        )
+        out = out.replace(
+            "width = ((spacing === null || spacing === void 0 ? void 0 : spacing.width) ?? contentWidth) + (cjk.hasCJK(content) ? charSpace : charSpace / 2);",
+            "width = Math.max(1, ((spacing === null || spacing === void 0 ? void 0 : spacing.width) ?? contentWidth) + (cjk.hasCJK(content) ? charSpace : charSpace / 2));",
+        )
+        out = _UNIVER_GLYPH_WIDTH_MIN_RE.sub(
+            r"(E=Math.max(1,(S?.width??T)+(\1.hasCJK(l)?a:a/2)),",
+            out,
+        )
+        return out
+
+    artifacts_dir = pkg_dir / "artifacts"
+    if not artifacts_dir.is_dir():
+        return
+
+    for ex_file in (artifacts_dir / "unit-content-worker.mjs", artifacts_dir / "gateway.cjs"):
+        _patch_text_file(ex_file, _patch_exchange_boundary)
+
+    layout_targets: list[Path] = [artifacts_dir / "gateway.cjs"]
+    worker_chunks = artifacts_dir / "worker-chunks"
+    if worker_chunks.is_dir():
+        layout_targets.extend(sorted(worker_chunks.glob("chunk-*.mjs")))
+    viewer_assets = artifacts_dir / "viewer" / "assets"
+    if viewer_assets.is_dir():
+        layout_targets.extend(sorted(viewer_assets.glob("es-*.js")))
+    rm_assets = artifacts_dir / "render-machine" / "assets"
+    if rm_assets.is_dir():
+        layout_targets.extend(sorted(rm_assets.glob("index-*.js")))
+
+    for lt in layout_targets:
+        _patch_text_file(lt, _patch_layout_engine)
 
 
 _OFFLINE_PLACEHOLDER_SVG_URI = (

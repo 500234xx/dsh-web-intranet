@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-12-01T05:28:45Z",
-  "updated_at": "2026-12-02T11:04:13Z",
+  "updated_at": "2026-12-03T09:14:29Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -59,9 +59,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "128360db8403046d19e929547942acec2032414c479cf7ec185c18d9cec00795",
-      "size": 127057,
-      "normalized_sha256": "128360db8403046d19e929547942acec2032414c479cf7ec185c18d9cec00795"
+      "sha256": "b18469b41cafb3fe2f4aacf27147b1d59eadde238c27685379885bbced844d2e",
+      "size": 127064,
+      "normalized_sha256": "b18469b41cafb3fe2f4aacf27147b1d59eadde238c27685379885bbced844d2e"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -305,9 +305,9 @@
     },
     "deploy/instance/community-bundles.py": {
       "role": "index",
-      "sha256": "3ef76865321c3aad2bf08253d6eba96b85c580a5289b773e6907db4a347a390f",
-      "size": 114227,
-      "normalized_sha256": "3ef76865321c3aad2bf08253d6eba96b85c580a5289b773e6907db4a347a390f"
+      "sha256": "c798b5f2a577b508924adae24f0e12f300c70675a9ae988f86db79d0214a2d1b",
+      "size": 122530,
+      "normalized_sha256": "c798b5f2a577b508924adae24f0e12f300c70675a9ae988f86db79d0214a2d1b"
     },
     "deploy/instance/dsh-official-bundles-shim/index.js": {
       "role": "index",
@@ -1597,9 +1597,9 @@
     },
     "docs/agents/customization.md": {
       "role": "index",
-      "sha256": "29ea571bac32c7e50c1f2f09dcbe3b287b4287aca8745b467164a2d5f461d9de",
-      "size": 25812,
-      "normalized_sha256": "29ea571bac32c7e50c1f2f09dcbe3b287b4287aca8745b467164a2d5f461d9de"
+      "sha256": "7f7eaa14fb34198ef7c9214f6d62ec1d70dbd7aea63ec414931c365aa36eb912",
+      "size": 25900,
+      "normalized_sha256": "7f7eaa14fb34198ef7c9214f6d62ec1d70dbd7aea63ec414931c365aa36eb912"
     },
     "docs/agents/domain.md": {
       "role": "index",
@@ -1790,9 +1790,9 @@
     },
     "docs/specs/platform.md": {
       "role": "index",
-      "sha256": "a36a3e9acd0104d4929d29a09d81eef6068181e9dca018bcd61c94febb4fbca4",
-      "size": 50239,
-      "normalized_sha256": "a36a3e9acd0104d4929d29a09d81eef6068181e9dca018bcd61c94febb4fbca4"
+      "sha256": "0102565f1433c63762adf1561fe5bea038d4b4bbe4b21225ed31acb1c4a19836",
+      "size": 51433,
+      "normalized_sha256": "0102565f1433c63762adf1561fe5bea038d4b4bbe4b21225ed31acb1c4a19836"
     },
     "docs/tickets/a7-removal-manifest.md": {
       "role": "index",
@@ -2060,9 +2060,9 @@
     },
     "tests/unit/test_workbench_plugins_and_office_loop.py": {
       "role": "observe",
-      "sha256": "e7193ef1e7de3ce54ae48c123b64ad766494e6657b58bf2eb24a5e25f2775285",
-      "size": 107188,
-      "normalized_sha256": "e7193ef1e7de3ce54ae48c123b64ad766494e6657b58bf2eb24a5e25f2775285"
+      "sha256": "a1c157fac65e87df18bdbcd3702681460e982117f400044481704ebe4e34528a",
+      "size": 113092,
+      "normalized_sha256": "a1c157fac65e87df18bdbcd3702681460e982117f400044481704ebe4e34528a"
     },
     "tools/build_platform_manual.py": {
       "role": "index",

@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tarfile
@@ -323,6 +324,8 @@ def test_community_bundles_jupyterhub_subpath_and_intranet_purification(tmp_path
     assert "telemetry: config.telemetry ?? false" in u_host
     assert "__obEnsureShadow" in u_host
     assert "__obScheduleAutoSave" in u_host
+    assert "__OB_BRIDGE_SCHEMA_VER = 2" in u_host
+    assert "meta.bridgeVer === __OB_BRIDGE_SCHEMA_VER" in u_host
     assert '"/univer-api/office-reload"' in u_host
     assert '"/univer-api/office-save"' in u_host
     assert "window.location.pathname.match" in u_client
@@ -336,8 +339,135 @@ def test_community_bundles_jupyterhub_subpath_and_intranet_purification(tmp_path
     assert 'replace(/^\\/user\\/[^/]+/,"")' in u_idx
     assert "t.protocol===`https:`||t.protocol===`wss:`?`wss:`:`ws:`" in u_idx
     assert "location.origin+_jhp" in u_idx
+    assert cb._INTRANET_SANITIZE_REV >= 8
     subprocess.run(["node", "--check", str(u_dir / "lib" / "index.js")], check=True)
     subprocess.run(["node", "--check", str(u_dir / "lib" / "client.js")], check=True)
+
+    # 1b. 验证 OOXML w:docGrid/@w:charSpace (1/4096 pt vs twips 204.8x) 原生快照缩放往返与 4 套排版引擎步长加法修复
+    u_worker_path = u_dir / "artifacts" / "unit-content-worker.mjs"
+    u_gw_path = u_dir / "artifacts" / "gateway.cjs"
+    rm_files = sorted((u_dir / "artifacts" / "render-machine" / "assets").glob("index-*.js"))
+    wc_files = sorted((u_dir / "artifacts" / "worker-chunks").glob("chunk-*.mjs"))
+    assert rm_files and wc_files
+    for ex_path in (u_worker_path, u_gw_path):
+        ex_src = ex_path.read_text("utf-8")
+        assert "__scaleNativeDocSnapshotCharSpace" in ex_src
+        assert "1 / __DOCX_CHARSPACE_TWIPS_PER_4096PT" in ex_src
+        assert "snapshot && snapshot.snapshot && snapshot.snapshot.doc" in ex_src
+        subprocess.run(["node", "--check", str(ex_path)], check=True)
+    for bundle_path in [es_files[0], rm_files[0], *wc_files]:
+        subprocess.run(["node", "--check", str(bundle_path)], check=True)
+    for artifact_js in (u_dir / "artifacts").rglob("*"):
+        if artifact_js.is_file() and artifact_js.suffix in (".js", ".mjs", ".cjs"):
+            art_txt = artifact_js.read_text("utf-8")
+            assert "charSpaceApply *= defaultTabStop" not in art_txt
+            assert "&&(i=e),i*=t,i}" not in art_txt
+
+    worker_src = u_worker_path.read_text("utf-8")
+    cut_idx = worker_src.index("// src/workers/unit-content/entry.ts")
+    roundtrip_mjs = u_dir / "artifacts" / "verify_univer_charspace_roundtrip.mjs"
+    gw_fn_match = re.search(
+        r"function getCharSpaceApply\([^)]*\)\s*\{[^}]*\}", u_gw_path.read_text("utf-8")
+    )
+    es_fn_match = re.search(
+        r"function (\w+)\(e=0,t,n=(\w+)\.LINES,r=(\w+)\.TRUE\)\{return (\w+)\(n,r\)\?Math\.max\(1,t\+\(Number\.isFinite\(e\)\?e:0\)\):t\}",
+        u_es,
+    )
+    assert gw_fn_match and es_fn_match
+    es_fn_name, es_grid_var, es_bool_var, es_val_fn = es_fn_match.groups()
+    roundtrip_mjs.write_text(
+        worker_src[:cut_idx].replace(
+            "async function loadNativeBinding() {",
+            "async function loadNativeBinding() { if (globalThis.__mockBinding) return globalThis.__mockBinding;",
+        )
+        + """
+import assert from "node:assert/strict";
+const collab = require_cjs3();
+const core = require_cjs2();
+const exch = require_cjs4();
+const collector = {
+  async saveSheetBlock() { return { blockID: "", error: { code: 0, message: "" } }; },
+  async saveSnapshot() { return { error: { code: 0, message: "" } }; },
+};
+const nativeInflated = 4096 / 15; // w:charSpace="4096" (+1pt) mis-scaled 204.8x as twips by native binding
+const { snapshot: preSnap } = await collab.transformDocumentDataToSnapshot(
+  { metadata: undefined },
+  {
+    id: "doc-grid-1",
+    rev: 1,
+    title: "数字化部务虚工作会",
+    body: {
+      dataStream: "数字化部务虚工作会议材料\\r\\n\\n",
+      paragraphs: [{ startIndex: 12 }],
+      sectionBreaks: [{ startIndex: 14, charSpace: nativeInflated, linePitch: 20.8, gridType: 2 }],
+    },
+    documentStyle: { charSpace: nativeInflated, linePitch: 20.8, gridType: 2, defaultTabStop: 28 },
+  },
+  "doc-grid-1",
+  1,
+  collector
+);
+const { originalMeta, ...docRest } = preSnap.doc;
+let capturedExport = null;
+globalThis.__mockBinding = {
+  async __internalExchangeConfigure() {},
+  async exchangeImportToSnapshot() {
+    return {
+      snapshotJson: Buffer.from(JSON.stringify({ ...preSnap, doc: docRest })),
+      metadata: [{ kind: "doc", ownerId: undefined, data: Buffer.from(originalMeta) }],
+      sheetBlocks: [],
+    };
+  },
+  async exchangeExportSnapshot(input) {
+    capturedExport = input;
+    return Buffer.from("PK");
+  },
+};
+
+const importedEnv = await exch.importBufferToSnapshot(Buffer.from("x"), {
+  type: core.UniverInstanceType.UNIVER_DOC,
+  fileName: "a.docx",
+});
+const decoded = collab.transformSnapshotToDocumentData(importedEnv.snapshot);
+assert.ok(Math.abs(decoded.documentStyle.charSpace - 4 / 3) < 1e-9);
+assert.ok(Math.abs(decoded.body.sectionBreaks[0].charSpace - 4 / 3) < 1e-9);
+
+const importedMem = await exch.importBuffer(Buffer.from("x"), {
+  type: core.UniverInstanceType.UNIVER_DOC,
+  fileName: "a.docx",
+});
+assert.ok(Math.abs(importedMem.documentStyle.charSpace - 4 / 3) < 1e-9);
+
+await exch.exportSnapshotToBuffer(importedEnv, { type: core.UniverInstanceType.UNIVER_DOC, format: "docx" });
+const expSnap = JSON.parse(capturedExport.snapshotJson.toString("utf8"));
+expSnap.doc.originalMeta = capturedExport.metadata.find((m) => m.kind === "doc").data;
+const expDecoded = collab.transformSnapshotToDocumentData(expSnap);
+assert.equal(Math.round(expDecoded.documentStyle.charSpace * 15), 4096);
+assert.equal(Math.round(expDecoded.body.sectionBreaks[0].charSpace * 15), 4096);
+assert.ok(Math.abs(collab.transformSnapshotToDocumentData(importedEnv.snapshot).documentStyle.charSpace - 4 / 3) < 1e-9);
+
+const _univerjs_core = { GridType: { LINES: 1, LINES_AND_CHARS: 2 }, BooleanNumber: { TRUE: 1, FALSE: 0 } };
+const validationGrid = (g, s) => g === 2 && s === 1;
+"""
+        + gw_fn_match.group(0)
+        + f"\nconst {es_grid_var} = {{ LINES: 1, LINES_AND_CHARS: 2 }}, {es_bool_var} = {{ TRUE: 1 }};\n"
+        + f"const {es_val_fn} = (g, s) => g === 2 && s === 1;\n"
+        + es_fn_match.group(0)
+        + f"""
+for (const fn of [getCharSpaceApply, {es_fn_name}]) {{
+  assert.equal(fn(0, 21.33, 2, 1), 21.33);
+  assert.ok(Math.abs(fn(4 / 3, 21.33, 2, 1) - (21.33 + 4 / 3)) < 1e-9);
+  assert.equal(fn(-50, 21.33, 2, 1), 1);
+  assert.equal(fn(4 / 3, 21.33, 1, 1), 21.33);
+}}
+""",
+        encoding="utf-8",
+    )
+    subprocess.run(
+        ["node", str(roundtrip_mjs)],
+        env={**os.environ, "NODE_USE_ENV_PROXY": "0", "HTTP_PROXY": "", "HTTPS_PROXY": ""},
+        check=True,
+    )
 
     # 2. dsh-md-plus: HL_URL 与 MMD_URL 子路径适配 + 屏蔽右下角脱离壳层悬浮齿轮按钮
     mdp_dir = tmp_path / "dsh-md-plus"
