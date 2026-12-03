@@ -1,4 +1,5 @@
 import {
+  BASE,
   api,
   closeModal,
   confirmModal,
@@ -323,13 +324,92 @@ export async function renderUsers(view, toolsEl, opts = {}) {
     });
   };
 
+  const openRosterImportModal = () => {
+    openModal({
+      title: '网页导入组织架构与人员花名册 (.xlsx / .csv)',
+      size: 'm',
+      html: `
+        <form id="roster-import-form" style="display:flex;flex-direction:column;gap:12px;">
+          <div class="q-notice">
+            兼容「单表部门路径花名册」（如 <code>国网重庆市电力公司/数字化工作部/人工智能处</code>）与「双工作表标准名录」，自动补齐父子组织树并关联首次 CAS 登录员工。
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+            <span class="q-subtle">尚未准备表格？可先下载标准空白模板填写：</span>
+            <div style="display:flex;gap:8px;">
+              <a class="q-btn q-btn--secondary q-btn--sm" href="${BASE}/api/admin/idp/roster-template?format=xlsx" download>下载 Excel 模板 (.xlsx)</a>
+              <a class="q-btn q-btn--ghost q-btn--sm" href="${BASE}/api/admin/idp/roster-template?format=csv" download>下载 CSV 模板</a>
+            </div>
+          </div>
+          <div class="q-field">
+            <label class="q-field__label">选择花名册文件（支持 .xlsx 或 UTF-8/GBK .csv）</label>
+            <input class="q-input" type="file" name="file" id="roster-file-inp" accept=".xlsx,.csv" required style="padding-top:6px;" />
+          </div>
+          <div id="roster-import-result"></div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:4px;">
+            <button type="button" class="q-btn q-btn--ghost q-btn--sm" id="roster-import-cancel">取消</button>
+            <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="roster-import-preview">先预览解析结果</button>
+            <button type="submit" class="q-btn q-btn--primary q-btn--sm" id="roster-import-submit">确认导入入库</button>
+          </div>
+        </form>
+      `,
+      onMount: (el) => {
+        const form = el.querySelector('#roster-import-form');
+        const fileInp = el.querySelector('#roster-file-inp');
+        const resSlot = el.querySelector('#roster-import-result');
+        const btnPrev = el.querySelector('#roster-import-preview');
+        const btnSub = el.querySelector('#roster-import-submit');
+        el.querySelector('#roster-import-cancel').onclick = closeModal;
+
+        const runUpload = async (dryRun) => {
+          const f = fileInp.files && fileInp.files[0];
+          if (!f) {
+            toast('请先选择 .xlsx 或 .csv 花名册文件', 'warn');
+            return;
+          }
+          btnPrev.disabled = true;
+          btnSub.disabled = true;
+          resSlot.innerHTML = `<div class="q-notice">${dryRun ? '正在解析预览花名册…' : '正在写入组织与人员名录…'}</div>`;
+          const fd = new FormData();
+          fd.append('file', f);
+          const r = await api(`/admin/idp/import-roster${dryRun ? '?dry_run=1' : ''}`, {
+            method: 'POST',
+            body: fd,
+          });
+          btnPrev.disabled = false;
+          btnSub.disabled = false;
+          if (!r.ok) {
+            resSlot.innerHTML = `<div class="q-notice" data-tone="danger">${esc(r.error || '导入失败')}</div>`;
+            return;
+          }
+          const d = r.data || {};
+          const st = d.stats || {};
+          if (dryRun) {
+            resSlot.innerHTML = `<div class="q-notice">预览解析成功：识别组织节点 <b>${Number(st.orgs_count ?? 0)}</b> 个、人员记录 <b>${Number(st.users_count ?? 0)}</b> 条。确认无误后点击「确认导入入库」。</div>`;
+          } else {
+            closeModal();
+            toast(`已完成花名册导入：更新组织 ${Number(d.synced_orgs ?? st.orgs_count ?? 0)} 个、人员 ${Number(d.synced_users ?? st.users_count ?? 0)} 人`);
+            void renderUsers(view, toolsEl, opts);
+          }
+        };
+
+        btnPrev.onclick = () => void runUpload(true);
+        form.onsubmit = (ev) => {
+          ev.preventDefault();
+          void runUpload(false);
+        };
+      },
+    });
+  };
+
   if (toolsEl) {
     toolsEl.innerHTML = `
-      <button type="button" class="q-btn q-btn--primary q-btn--sm" id="btn-users-sync-portal">同步门户组织架构</button>
+      <button type="button" class="q-btn q-btn--primary q-btn--sm" id="btn-users-import-roster">导入花名册 (.xlsx/.csv)</button>
+      <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-users-sync-portal">同步门户组织架构</button>
       <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-users-manual-maintain">手动维护组织/成员</button>
       <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-users-refresh">刷新</button>
     `;
     toolsEl.querySelector('#btn-users-refresh').onclick = () => renderUsers(view, toolsEl);
+    toolsEl.querySelector('#btn-users-import-roster').onclick = openRosterImportModal;
     toolsEl.querySelector('#btn-users-sync-portal').onclick = openPortalSyncModal;
   }
 
@@ -962,7 +1042,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
             </div>
             <div class="q-field">
               <label class="q-field__label">单工作台内存上限</label>
-              <input class="q-input" name="instance_mem_limit" value="${esc(quotas.instance_mem_limit ?? '4g')}" placeholder="例如 4g 或 3072m" required />
+              <input class="q-input" name="instance_mem_limit" value="${esc(quotas.instance_mem_limit ?? '3g')}" placeholder="例如 3g 或 4g" required />
             </div>
             <div class="q-field">
               <label class="q-field__label">最大并发进程数</label>
@@ -974,7 +1054,7 @@ export async function renderUsers(view, toolsEl, opts = {}) {
             </div>
             <div class="q-field">
               <label class="q-field__label">工作台闲置自动回收（分钟，不少于 1 分钟）</label>
-              <input class="q-input" type="number" min="1" max="1440" name="idle_timeout_minutes" value="${esc(quotas.idle_timeout_minutes ?? 480)}" required />
+              <input class="q-input" type="number" min="1" max="1440" name="idle_timeout_minutes" value="${esc(quotas.idle_timeout_minutes ?? 120)}" required />
             </div>
             <div class="q-field">
               <label class="q-field__label">网页操作闲置释放（分钟）</label>

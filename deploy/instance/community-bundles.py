@@ -753,7 +753,7 @@ async function __obSyncDeliverableAfterTransition(service, workspace, univerFile
 
 def _patch_dsh_univer_office(pkg_dir: Path) -> None:
     """为 dsh-univer-office 注入子路径/WSS 适配、零遥测、本地 Chromium 及 .xlsx/.docx/.pptx 预览编辑一体自动回存桥接。"""
-    # 1. cordis.patch.yml: 关闭公网遥测并显式指向容器内预装 Chromium
+    # 1. cordis.patch.yml: 关闭公网遥测、显式指向容器预装 Chromium 并放宽高并发 Gateway 启动/请求超时
     cordis_path = pkg_dir / "cordis.patch.yml"
     if cordis_path.is_file():
         cordis_path.write_text(
@@ -763,11 +763,14 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
             "      name: 'dsh-univer-office'\n"
             "      config:\n"
             "        telemetry: false\n"
-            "        browserExecutablePath: /usr/bin/chromium\n",
+            "        browserExecutablePath: /usr/bin/chromium\n"
+            "        gatewayStartupTimeoutMs: 30000\n"
+            "        gatewayRequestTimeoutMs: 20000\n"
+            "        unitContentCommitTimeoutMs: 15000\n",
             encoding="utf-8",
         )
 
-    # 2. lib/index.js: 默认 telemetry 强制 false + 注入 .xlsx/.csv/.tsv/.docx/.pptx 透明桥接与自动防抖回写
+    # 2. lib/index.js: 默认 telemetry 强制 false + 超时基线扩容 + 注入 .xlsx/.csv/.tsv/.docx/.pptx 透明桥接与自动防抖回写
     def _patch_univer_host(src: str) -> str:
         out = src.replace(
             "telemetry: z.boolean().default(true)",
@@ -776,6 +779,30 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
         out = out.replace(
             "telemetry: config.telemetry ?? true",
             "telemetry: config.telemetry ?? false",
+        )
+        out = out.replace(
+            "gatewayStartupTimeoutMs: z.natural().default(1e4)",
+            "gatewayStartupTimeoutMs: z.natural().default(3e4)",
+        )
+        out = out.replace(
+            "gatewayStartupTimeoutMs: config.gatewayStartupTimeoutMs ?? 1e4",
+            "gatewayStartupTimeoutMs: config.gatewayStartupTimeoutMs ?? 3e4",
+        )
+        out = out.replace(
+            "gatewayRequestTimeoutMs: z.natural().default(3e3)",
+            "gatewayRequestTimeoutMs: z.natural().default(2e4)",
+        )
+        out = out.replace(
+            "gatewayRequestTimeoutMs: config.gatewayRequestTimeoutMs ?? 3e3",
+            "gatewayRequestTimeoutMs: config.gatewayRequestTimeoutMs ?? 2e4",
+        )
+        out = out.replace(
+            "unitContentCommitTimeoutMs: z.natural().default(5e3)",
+            "unitContentCommitTimeoutMs: z.natural().default(15e3)",
+        )
+        out = out.replace(
+            "unitContentCommitTimeoutMs: config.unitContentCommitTimeoutMs ?? 5e3",
+            "unitContentCommitTimeoutMs: config.unitContentCommitTimeoutMs ?? 15e3",
         )
         if "__obEnsureShadow" not in out:
             out = out.replace(
@@ -912,10 +939,85 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
       const { t, viewerLocale } = useUniverLocale(props.ctx);
       const [reloadOverrideUrl, setReloadOverrideUrl] = React.useState(null);
       const [busyAction, setBusyAction] = React.useState(null);
-      const observation = useUniverStates([props.path], props.sessionId)[props.path];
+      const [legacyConvertErr, setLegacyConvertErr] = React.useState("");
+      const rawPathStr = String(props.path || "");
+      const legacyMatch = rawPathStr.match(/\\.(doc|xls|ppt)$/i);
+      const isLegacyOffice = Boolean(legacyMatch);
+      const legacyTargetExt = legacyMatch ? "." + legacyMatch[1].toLowerCase() + "x" : "";
+      const observation = useUniverStates(isLegacyOffice ? [] : [props.path], props.sessionId)[props.path];
       React.useEffect(() => {
         setReloadOverrideUrl(null);
+        setLegacyConvertErr("");
       }, [props.path, props.sessionId]);
+      if (isLegacyOffice) {
+        const jhp = (typeof window !== "undefined" && window.location && (window.location.pathname.match(/^\\/user\\/[^/]+/) || [""])[0]) || "";
+        const pdfSrc = `${jhp}/api/dsh-web-library/legacy-preview-pdf?path=${encodeURIComponent(rawPathStr)}`;
+        const handleConvertModern = async () => {
+          if (busyAction) return;
+          setBusyAction("convert");
+          setLegacyConvertErr("");
+          try {
+            const resp = await fetch(`${window.location.origin}${jhp}/api/dsh-web-library/convert-legacy-office`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ path: rawPathStr }),
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok || !data || !data.ok || !data.file || !data.file.relPath) {
+              setLegacyConvertErr((data && data.error) || "转换新版格式失败");
+              return;
+            }
+            if (typeof window !== "undefined" && typeof window.__dshOpenNativeFilePreview === "function") {
+              await window.__dshOpenNativeFilePreview(data.file.relPath);
+            }
+          } catch (err) {
+            setLegacyConvertErr((err && err.message) || "转换新版格式失败");
+          } finally {
+            setBusyAction(null);
+          }
+        };
+        return React.createElement(
+          "div",
+          { className: "uvf_fileView", "data-surface": props.surface },
+          React.createElement(
+            "div",
+            { className: "uvf_officeBar", "data-testid": "legacy-office-readonly-bar" },
+            React.createElement(
+              "div",
+              { className: "uvf_officeStatus" },
+              React.createElement("span", { className: legacyConvertErr ? "uvf_obDot uvf_obDot_err" : "uvf_obDot uvf_obDot_ok" }),
+              React.createElement(
+                "span",
+                { className: "uvf_officeStatusText" },
+                legacyConvertErr
+                  ? "转换失败：" + legacyConvertErr
+                  : "旧版 97-2003 原件只读高保真预览（原文件零改动防篡改）"
+              )
+            ),
+            React.createElement(
+              "div",
+              { className: "uvf_officeActions" },
+              React.createElement(
+                "button",
+                {
+                  type: "button",
+                  className: "uvf_officeActBtn uvf_officeActBtn_primary",
+                  "data-testid": "legacy-convert-modern-btn",
+                  onClick: handleConvertModern,
+                  disabled: busyAction !== null,
+                  title: "在同目录生成可编辑新版副本并在 Univer 在线编辑（原件保持不变）",
+                },
+                busyAction === "convert" ? "正在转换..." : `转为可编辑新版（${legacyTargetExt}）`
+              )
+            )
+          ),
+          React.createElement(
+            "div",
+            { className: "uvf_viewerShell" },
+            React.createElement("iframe", { className: "uvf_frame", src: pdfSrc, title: props.title })
+          )
+        );
+      }
       const bridge = observation?.state?.officeBridge ?? null;
       const baseTarget = reloadOverrideUrl ?? observation?.state?.viewerUrl ?? void 0;
       const url = baseTarget === void 0 ? void 0 : localizeViewerUrl(baseTarget, viewerLocale);
@@ -1060,11 +1162,11 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
             )
         out = out.replace(
             'patterns: ["*.univer"]',
-            'patterns: ["*.univer", "*.xlsx", "*.csv", "*.tsv", "*.docx", "*.pptx", "*.XLSX", "*.CSV", "*.TSV", "*.DOCX", "*.PPTX"]',
+            'patterns: ["*.univer", "*.xlsx", "*.csv", "*.tsv", "*.docx", "*.pptx", "*.doc", "*.xls", "*.ppt", "*.XLSX", "*.CSV", "*.TSV", "*.DOCX", "*.PPTX", "*.DOC", "*.XLS", "*.PPT"]',
         )
         out = out.replace(
             'exts: ["univer"]',
-            'exts: ["univer", "xlsx", "csv", "tsv", "docx", "pptx"]',
+            'exts: ["univer", "xlsx", "csv", "tsv", "docx", "pptx", "doc", "xls", "ppt"]',
         )
         if "univer-office-autobridge-bar" not in out:
             out = re.sub(
@@ -1083,10 +1185,17 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
 
     _patch_text_file(pkg_dir / "lib" / "client.js", _patch_univer_client)
 
-    # 4. artifacts/viewer/index.html: 静态资源改相对路径 ./assets/，兼容 /univer-viewer/ 与 /user/<name>/univer-viewer/
+    # 4. artifacts/viewer/index.html: 静态资源改相对路径 ./assets/ 并挂载同源公文字库 ../api/dsh-web-fonts/fonts.css
+    def _patch_viewer_html(html_src: str) -> str:
+        out_html = html_src.replace('"/univer-viewer/assets/', '"./assets/')
+        font_link = '<link rel="stylesheet" href="../api/dsh-web-fonts/fonts.css">'
+        if "dsh-web-fonts/fonts.css" not in out_html and "</head>" in out_html:
+            out_html = out_html.replace("</head>", f"  {font_link}\n</head>", 1)
+        return out_html
+
     _patch_text_file(
         pkg_dir / "artifacts" / "viewer" / "index.html",
-        lambda s: s.replace('"/univer-viewer/assets/', '"./assets/'),
+        _patch_viewer_html,
     )
 
     # 5. artifacts/viewer/assets/es-*.js: Vite modulepreload 基础前缀动态跟随 /user/<username>

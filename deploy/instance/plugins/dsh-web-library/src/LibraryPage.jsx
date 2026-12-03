@@ -231,6 +231,27 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     [onOpenNativePreview],
   );
 
+  const handleConvertLegacyRow = useCallback(
+    async (fileRow) => {
+      if (!fileRow || !fileRow.relPath) return;
+      try {
+        if (toast) toast(`正在将《${fileRow.title}》转换为新版可编辑副本（原件保持不变）…`);
+        const res = await libraryFetch('convert-legacy-office', {
+          method: 'POST',
+          body: { path: fileRow.relPath },
+        });
+        await loadTree(true);
+        if (res && res.file && res.file.relPath) {
+          if (toast) toast(`已生成《${res.file.title}》，正在打开在线编辑`);
+          await handleOpenNativeSidebar(res.file.relPath);
+        }
+      } catch (err) {
+        if (toast) toast(err.message || '转换新版格式失败', 'danger');
+      }
+    },
+    [loadTree, handleOpenNativeSidebar, toast],
+  );
+
   const handleOpenRow = (row) => {
     if (!row) return;
     if (row.is_folder) {
@@ -715,6 +736,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
               onCiteFolder={handleCiteFolderRow}
               onCiteFile={handleCiteFile}
               onDraftWithFile={handleDraftWithFile}
+              onConvertLegacyFile={handleConvertLegacyRow}
               onNewSubfolder={(parentRel) => openMkdirModal(parentRel)}
               onMoveItem={openMoveModal}
               onRenameItem={openRenameModal}

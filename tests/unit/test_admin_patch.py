@@ -79,7 +79,6 @@ def test_patch_keeps_local_capabilities_and_drops_branding(tmp_path):
         "ui-agent-preset",
         "preset-ptc",
         "preset-minimal",
-        "preset-cordis",
         "ui-schedule",
         "ui-model-selection",
         "ui-permission",

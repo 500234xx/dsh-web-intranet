@@ -77,6 +77,7 @@ SYSTEM_HTTP_ROUTE_PREFIXES: dict[str, str] = {
     "/api/dsh-web-browser/*": "dsh-web-browser-sidebar",
     "/api/dsh-web-recover/*": "dsh-web-recover",
     "/api/dsh-web-workspace/*": "dsh-web-workspace",
+    "/api/dsh-web-fonts/*": "dsh-web-branding",
 }
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 YAML_KV_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*)\s*:\s*(.*)$")

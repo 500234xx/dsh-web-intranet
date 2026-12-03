@@ -1,12 +1,125 @@
-// dsh-web-branding: 内网版产品名与国网绿（#006B5B）工作台主题注入。
+// dsh-web-branding: 内网版产品名、国网绿（#006B5B）工作台主题注入及 /opt/dsh-fonts 免重构建公文字库同源投喂。
 // 严守 docs/agents/customization.md（零侵入上游 node_modules）：经
-// webserver/index-inject 注入国网绿主题变量并同步页面标题与标签页图标；
+// webserver/index-inject 注入国网绿主题变量、公文字库 @font-face 样式表并同步页面标题与标签页图标；
 // 宿主侧冗余元素隐藏统一归口 dsh-web-nav/src/hostCleanupCss.js 单一事实源。
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
+import path from 'node:path'
 
 export const name = 'dsh-web-branding'
 // headless 没有 webServer/index-inject；可选注入让本插件只在 web profile 生效
-export const inject = { webServer: { required: false } }
+export const inject = {
+  webServer: { required: false },
+  connection: { required: false },
+}
+
+const FONTS_DIR = path.resolve(process.env.DSH_FONTS_DIR || '/opt/dsh-fonts')
+const ALLOWED_FONT_EXTS = new Map([
+  ['.woff2', ['font/woff2', 'woff2']],
+  ['.woff', ['font/woff', 'woff']],
+  ['.ttf', ['font/ttf', 'truetype']],
+  ['.otf', ['font/otf', 'opentype']],
+  ['.ttc', ['font/collection', 'truetype']],
+])
+
+function queryFontconfigFamilies(fullPath) {
+  try {
+    const out = execFileSync('fc-scan', ['--format=%{family}\\n', fullPath], {
+      encoding: 'utf8',
+      timeout: 2000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    const families = new Set()
+    for (const line of String(out || '').split(/\r?\n/)) {
+      for (const part of line.split(',')) {
+        const clean = part.replace(/[\x00-\x1f\x7f"\\]/g, '').trim()
+        if (clean && clean.length <= 80) families.add(clean)
+      }
+    }
+    return families
+  } catch {
+    return new Set()
+  }
+}
+
+function inferFamiliesForFontFile(fullPath, filename) {
+  const ext = path.extname(filename).toLowerCase()
+  const stem = filename.slice(0, filename.length - ext.length).trim()
+  const families = queryFontconfigFamilies(fullPath)
+  if (stem) families.add(stem)
+
+  const joined = [...families].join('|').toLowerCase()
+  if (joined.includes('小标宋') || joined.includes('xiaobiaosong')) {
+    families.add('方正小标宋简体')
+    families.add('方正小标宋_GBK')
+    families.add('FZXiaoBiaoSong-B05S')
+  }
+  if (joined.includes('仿宋') || joined.includes('fangsong') || stem.toLowerCase() === 'simfang') {
+    families.add('仿宋_GB2312')
+    families.add('仿宋')
+    families.add('方正仿宋简体')
+    families.add('方正仿宋_GBK')
+    families.add('FangSong_GB2312')
+    families.add('FangSong')
+  }
+  if (joined.includes('楷体') || joined.includes('kaiti') || stem.toLowerCase() === 'simkai') {
+    families.add('楷体_GB2312')
+    families.add('楷体')
+    families.add('方正楷体_GBK')
+    families.add('KaiTi_GB2312')
+    families.add('KaiTi')
+  }
+  if (joined.includes('黑体') || joined.includes('heiti') || stem.toLowerCase() === 'simhei') {
+    families.add('方正黑体_GBK')
+    families.add('方正黑体简体')
+    families.add('黑体')
+    families.add('SimHei')
+  }
+  if (joined.includes('书宋') || stem.toLowerCase() === 'simsun') {
+    families.add('宋体')
+    families.add('SimSun')
+    families.add('方正书宋简体')
+  }
+  return [...families]
+}
+
+function buildFontsCss() {
+  if (!fs.existsSync(FONTS_DIR)) {
+    return '/* /opt/dsh-fonts not mounted */\n'
+  }
+  let entries = []
+  try {
+    entries = fs.readdirSync(FONTS_DIR, { withFileTypes: true })
+  } catch {
+    return '/* /opt/dsh-fonts unreadable */\n'
+  }
+  const rules = []
+  for (const ent of entries) {
+    if (!ent.isFile() && !ent.isSymbolicLink()) continue
+    if (ent.name.startsWith('.')) continue
+    const ext = path.extname(ent.name).toLowerCase()
+    const fmtInfo = ALLOWED_FONT_EXTS.get(ext)
+    if (!fmtInfo) continue
+    const full = path.join(FONTS_DIR, ent.name)
+    let st
+    try {
+      st = fs.statSync(full)
+    } catch {
+      continue
+    }
+    if (!st.isFile() || st.size <= 0) continue
+    const [, formatName] = fmtInfo
+    const fileUrl = `./file?name=${encodeURIComponent(ent.name)}`
+    for (const fam of inferFamiliesForFontFile(full, ent.name)) {
+      const safeFam = fam.replace(/["\\\r\n]/g, '').trim()
+      if (!safeFam) continue
+      rules.push(
+        `@font-face{font-family:"${safeFam}";src:local("${safeFam}"),url("${fileUrl}") format("${formatName}");font-display:swap;}`,
+      )
+    }
+  }
+  return rules.length > 0 ? rules.join('\n') + '\n' : '/* /opt/dsh-fonts: using built-in open-source SGCC aliases */\n'
+}
 
 const SGCC_THEME_CSS = `
 :root {
@@ -62,6 +175,71 @@ export function apply(ctx) {
       JSON.parse(fs.readFileSync('/tmp/dsh-platform-config.json', 'utf8'))
         .product_name || product
   } catch {}
+
+  const registerFontRoutes = (scope) => {
+    if (!scope?.connection?.fetch?.register) return
+    scope.effect(
+      () =>
+        scope.connection.fetch.register({
+          path: '/api/dsh-web-fonts/fonts.css',
+          methods: ['GET'],
+          fetch: async () =>
+            new Response(buildFontsCss(), {
+              status: 200,
+              headers: {
+                'content-type': 'text/css; charset=utf-8',
+                'cache-control': 'public, max-age=300',
+                'x-content-type-options': 'nosniff',
+              },
+            }),
+        }),
+      'dsh-web-branding: GET /api/dsh-web-fonts/fonts.css',
+    )
+    scope.effect(
+      () =>
+        scope.connection.fetch.register({
+          path: '/api/dsh-web-fonts/file',
+          methods: ['GET'],
+          fetch: async (req) => {
+            const u = new URL(req.url || '/', 'http://127.0.0.1')
+            const rawName = String(u.searchParams.get('name') || '').trim()
+            if (
+              !rawName ||
+              rawName.startsWith('.') ||
+              rawName.includes('/') ||
+              rawName.includes('\\') ||
+              rawName.includes('..')
+            ) {
+              return new Response('bad font name', { status: 400 })
+            }
+            const ext = path.extname(rawName).toLowerCase()
+            const fmtInfo = ALLOWED_FONT_EXTS.get(ext)
+            if (!fmtInfo) return new Response('unsupported font', { status: 404 })
+            const full = path.resolve(FONTS_DIR, rawName)
+            if (!full.startsWith(`${FONTS_DIR}${path.sep}`) || !fs.existsSync(full)) {
+              return new Response('not found', { status: 404 })
+            }
+            const buf = fs.readFileSync(full)
+            return new Response(buf, {
+              status: 200,
+              headers: {
+                'content-type': fmtInfo[0],
+                'cache-control': 'public, max-age=86400',
+                'x-content-type-options': 'nosniff',
+              },
+            })
+          },
+        }),
+      'dsh-web-branding: GET /api/dsh-web-fonts/file',
+    )
+  }
+
+  if (ctx.connection?.fetch?.register) {
+    registerFontRoutes(ctx)
+  } else if (typeof ctx.inject === 'function') {
+    ctx.inject(['connection'], registerFontRoutes)
+  }
+
   const cqSvgDataUri =
     'data:image/svg+xml;base64,' +
     'PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA5NiA5NiIgZmlsbD0ibm9uZSI+' +
@@ -96,12 +274,20 @@ export function apply(ctx) {
     table.push({
       kind: 'script',
       placement: 'head',
-      // 注入全局产品名与 CQ 品牌矢量徽标供原生品牌槽位读取，并持续同步页面 document.title 与标签页图标
+      // 注入全局产品名、CQ 品牌矢量徽标与同源公文字库样式表，并持续同步页面 document.title 与标签页图标
       text: `(function(){
         var t=${literal};
         var logo=${logoLiteral};
         window.__DSH_PRODUCT_NAME__=t;
         window.__DSH_BRAND_LOGO__=logo;
+        var jhp=(location.pathname.match(/^\\/user\\/[^/]+/)||[''])[0];
+        if(!document.getElementById('dsh-sgcc-fonts-css')){
+          var fl=document.createElement('link');
+          fl.id='dsh-sgcc-fonts-css';
+          fl.rel='stylesheet';
+          fl.href=jhp+'/api/dsh-web-fonts/fonts.css';
+          document.head.appendChild(fl);
+        }
         function syncTitle(){ if(document.title!==t) document.title=t; }
         function syncIcon(){
           var links=document.querySelectorAll('link[rel*="icon"]');

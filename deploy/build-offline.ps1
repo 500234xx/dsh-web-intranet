@@ -102,6 +102,7 @@ if ($SkipBuild) {
     Invoke-DockerBuildAmd64 -Tag "dsh-web-model-gateway:local" -Context (Join-Path $Deploy 'model-gateway')
     Invoke-DockerBuildAmd64 -Tag "dsh-web-hub:local"           -Context (Join-Path $Deploy 'hub')
     Invoke-DockerBuildAmd64 -Tag "dsh-web-platform:local"      -Context (Join-Path $Deploy 'platform')
+    Invoke-DockerBuildAmd64 -Tag "dsh-web-doc-service:local"   -Context (Join-Path $Deploy 'doc-service') -ExtraContexts @{ deploy_root = $Deploy }
     Invoke-DockerBuildAmd64 -Tag "dsh-web-egress-proxy:local"  -Context (Join-Path $Deploy 'egress-proxy')
     Invoke-DockerBuildAmd64 -Tag "dsh-web-mock-isc:local"      -Context (Join-Path $Deploy 'mock-isc')
     Invoke-DockerBuildAmd64 -Tag $InstanceImage                -Context (Join-Path $Deploy 'instance') -ExtraContexts @{ deploy_root = $Deploy }
@@ -142,6 +143,7 @@ foreach ($f in @('.env.example', 'dshctl.sh', 'docker-compose.yml', 'plugins-man
     Copy-Item -LiteralPath (Join-Path $Deploy $f) -Destination (Join-Path $StageDeploy $f)
 }
 Copy-Item -LiteralPath (Join-Path $Deploy 'verdaccio\config.yaml') -Destination (Join-Path $StageVerdaccio 'config.yaml')
+Copy-Item -LiteralPath (Join-Path $Deploy 'fonts') -Destination $StageDeploy -Recurse
 Copy-Item -LiteralPath (Join-Path $Deploy 'stacks') -Destination $StageDeploy -Recurse
 
 # 使用 Python 净化打包期 deploy/stacks/*/compose.yml：

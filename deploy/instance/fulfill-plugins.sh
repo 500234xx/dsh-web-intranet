@@ -21,6 +21,8 @@ export npm_config_fetch_retry_maxtimeout=3000
 
 RECORD="$DSH_HOME/.market-fulfilled"
 BUNDLE_STAMP="$DSH_HOME/.market-bundle-sha256"
+RESET_STAMP="$DSH_HOME/.profile-reset-nonce"
+GOLDEN_DIR="/opt/dsh-web/golden-profile"
 IMAGE_BUNDLE_SHA_FILE="/opt/dsh-web/market-bundles/.bundle-sha256"
 PROFILE_PKG="$DSH_HOME/profiles/web/package.json"
 rm -rf "$DSH_HOME/profiles/web/"*.lock 2>/dev/null || true
@@ -45,6 +47,7 @@ fi
 
 # 声明清单 → "name@version" 行（kind=plugin）。平台暂不可达时跳过本轮对账。
 LIST="$(mktemp)"
+RESET_NONCE_FILE="$(mktemp)"
 OK_FLAG="$(mktemp)"
 rm -f "$OK_FLAG"
 if curl -sS -m 30 -H "Authorization: token ${JUPYTERHUB_API_TOKEN}" \
@@ -52,9 +55,12 @@ if curl -sS -m 30 -H "Authorization: token ${JUPYTERHUB_API_TOKEN}" \
     python3 -c '
 import json, os, pathlib, re, sys
 try:
-    rows = json.load(open(sys.argv[1], encoding="utf-8")).get("items") or []
+    payload = json.load(open(sys.argv[1], encoding="utf-8"))
+    rows = payload.get("items") or []
 except Exception:
     sys.exit(1)
+
+pathlib.Path(sys.argv[2]).write_text(str(payload.get("profile_reset_nonce") or "").strip(), "utf-8")
 
 def clean_folder(raw):
     s = re.sub(r"[\x00-\x1f\x7f<>:\"/\\|?*]+", "", str(raw or ""))
@@ -75,12 +81,11 @@ for r in rows:
         name, ver = r.get("item"), spec.get("version")
         if name and ver:
             print(f"{name}@{ver}")
-        if r.get("category") == "app" and isinstance(spec.get("digitalEmployee"), dict):
-            de = spec["digitalEmployee"]
-            if str(de.get("presetId") or "").strip():
-                de_title = clean_folder(de.get("title") or r.get("title") or "")
-                if de_title and de_title not in folders:
-                    folders.append(de_title)
+        for np_item in (spec.get("nativePresets") or []):
+            if isinstance(np_item, dict) and str(np_item.get("presetId") or "").strip():
+                np_title = clean_folder(np_item.get("title") or r.get("title") or "")
+                if np_title and np_title not in folders:
+                    folders.append(np_title)
     elif kind == "preset":
         spec = r.get("spec") or {}
         if isinstance(spec, str):
@@ -117,11 +122,36 @@ for name in folders:
     cand = (real_ws / name).resolve()
     if cand.parent == real_ws and not cand.is_symlink():
         cand.mkdir(parents=True, exist_ok=True)
-' "${LIST}.raw" > "$LIST" && touch "$OK_FLAG"
+' "${LIST}.raw" "$RESET_NONCE_FILE" > "$LIST" && touch "$OK_FLAG"
 fi
 rm -f "${LIST}.raw"
 
-[ -f "$OK_FLAG" ] || { rm -f "$LIST" "$OK_FLAG"; exit 0; }
+[ -f "$OK_FLAG" ] || { rm -f "$LIST" "$RESET_NONCE_FILE" "$OK_FLAG"; exit 0; }
+
+REMOTE_RESET_NONCE="$(cat "$RESET_NONCE_FILE" 2>/dev/null || true)"
+rm -f "$RESET_NONCE_FILE"
+LOCAL_RESET_NONCE="$(tr -d '[:space:]' < "$RESET_STAMP" 2>/dev/null || true)"
+if [ -n "$REMOTE_RESET_NONCE" ] && [ "$REMOTE_RESET_NONCE" != "$LOCAL_RESET_NONCE" ]; then
+    echo "[dsh-web] 收到插件运行环境重置指令 (${REMOTE_RESET_NONCE})，恢复镜像黄金 Profile" >&2
+    purge_pnpm_caches
+    rm -rf "$DSH_HOME/profiles/web" "$DSH_HOME/.reset-golden-profile" 2>/dev/null || true
+    if [ -d "$GOLDEN_DIR" ] && [ -f "$GOLDEN_DIR/package.json" ]; then
+        mkdir -p "$DSH_HOME/profiles"
+        cp -a "$GOLDEN_DIR" "$DSH_HOME/profiles/web"
+        python3 - "$DSH_HOME" "$GOLDEN_DIR/.golden-meta.json" <<'PY'
+import json, pathlib, sys
+dsh_home = pathlib.Path(sys.argv[1])
+meta_file = pathlib.Path(sys.argv[2])
+if meta_file.is_file():
+    meta = json.loads(meta_file.read_text("utf-8"))
+    def_map = meta.get("default_plugins") or {}
+    (dsh_home / ".market-fulfilled").write_text("\n".join(sorted(def_map.keys())) + ("\n" if def_map else ""), "utf-8")
+PY
+    else
+        : > "$RECORD"
+    fi
+    printf '%s\n' "$REMOTE_RESET_NONCE" > "$RESET_STAMP"
+fi
 
 # 0. 若单独手动调用 fulfill-plugins.sh（未经 start.sh 0.4 预清理）且镜像离线插件包指纹已变更，
 #    清理存量卷内的旧 pnpm 缓存与非 file: 依赖映射，确保拉取最新制品且零完整性冲突。

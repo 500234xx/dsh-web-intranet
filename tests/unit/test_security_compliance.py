@@ -1546,7 +1546,7 @@ def test_12_audit_184_critical_high_medium_low_regressions(sec_platform, tmp_pat
     assert spec_hub_isc and spec_hub_isc.loader
     hub_isc_mod = importlib.util.module_from_spec(spec_hub_isc)
     spec_hub_isc.loader.exec_module(hub_isc_mod)
-    authn = hub_isc_mod.IscAuthenticator()
+    authn = hub_isc_mod.IscCasAuthenticator()
 
     monkeypatch.setenv("DSH_PLATFORM_API_TOKEN", "")
     assert asyncio.run(authn._platform_user_auth("wangrui")) == (
@@ -2051,7 +2051,7 @@ def test_isc_authenticator_refresh_user_allows_cold_automation_wakeup_without_oa
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
-    authenticator = mod.IscAuthenticator()
+    authenticator = mod.IscCasAuthenticator()
 
     async def _allow_auth(username: str):
         assert username == "yikedeng"

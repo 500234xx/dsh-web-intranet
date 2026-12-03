@@ -25,8 +25,13 @@ INTERNAL_NETWORK = os.environ["DSH_INTERNAL_NETWORK"]
 LLM_GATEWAY_URL = os.environ["DSH_LLM_GATEWAY_URL"].rstrip("/")
 LLM_MASTER_KEY = os.environ["LITELLM_MASTER_KEY"]
 LLM_MODELS = os.environ["LLM_MODELS"]
-# 档位清单：实例模型菜单只出这些，真实上游由运营后台在网关侧映射
+# 档位清单：实例模型菜单只出逻辑模型池 ID，真实多节点上游与自定义鉴权 Header 由运营后台在网关侧映射
 DSH_MODEL_TIERS = os.environ.get("DSH_MODEL_TIERS", "")
+_DEFAULT_LOGIC_TIERS = [
+    {"id": "dsh-default", "name": "渝电光明 · 主力通用池", "contextWindow": 200000},
+    {"id": "dsh-fast", "name": "渝电光明 · 轻量快答池", "contextWindow": 128000},
+    {"id": "dsh-vl", "name": "渝电光明 · 多模态视觉池", "contextWindow": 128000},
+]
 try:
     _tiers = [
         {"id": t["id"], "name": t.get("name", t["id"]),
@@ -35,7 +40,7 @@ try:
         and t.get("id")]
 except ValueError:
     _tiers = []
-DSH_MODEL_LIST = json.dumps(_tiers) if _tiers else LLM_MODELS
+DSH_MODEL_LIST = json.dumps(_tiers if _tiers else _DEFAULT_LOGIC_TIERS, ensure_ascii=False)
 # 平台后端（P1）：注册为 service 经 /services/platform 代理；
 # 实例在内网直连 http://platform:8000 并用 JUPYTERHUB_API_TOKEN 自证
 PLATFORM_API_TOKEN = os.environ["DSH_PLATFORM_API_TOKEN"]
@@ -86,10 +91,9 @@ c.JupyterHub.template_paths = [
 # 用户名是 ISC 的 iscAdCode（登录账号），改显示名不会换掉数据卷。
 
 if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
-    # ISC 统一权限平台：通过 DSH_ISC_MODE 区分协议模式：
-    # - cas_sso（生产首选·路线 A）：Apereo CAS 3.0 跳转 + /hub/cas_callback + p3/serviceValidate
-    # - cas_direct（过渡免白名单·路线 B）：账号密码 CAS 表单直连换票（口令按 aostaritEncrypt/RSA 加密）+ p3/serviceValidate
-    # - oauth2（旧联调兼容）：/isc_sso/oauth2.0/* 变种三步（默认兼容现有 mock-isc 联调）
+    # ISC 统一权限平台：严格收敛至正规 Apereo CAS 3.0 双路线（零遗留 OAuth2 分支）：
+    # - cas_sso（生产首选·路线 A）：Apereo CAS 3.0 标准单点跳登 + /hub/cas_callback + p3/serviceValidate + /isc_sso/logout
+    # - cas_direct（过渡免白名单·路线 B）：单表单 RSA/SM2 内存加密换 ST + p3/serviceValidate 验票脱敏
     from isc_cas import build_cas_logout_url
 
     ISC_BASE = os.environ["DSH_ISC_BASE"].rstrip("/")
@@ -99,6 +103,11 @@ if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
         "0", "false", "off", "no"
     )
     ISC_LOGOUT_PARAM = os.environ.get("DSH_ISC_LOGOUT_PARAM", "service").strip() or "service"
+    TRUSTED_HOSTS = [
+        h.strip().lower()
+        for h in os.environ.get("DSH_TRUSTED_HOSTS", "").split(",")
+        if h.strip()
+    ]
 
     if ISC_MODE == "cas_sso":
         from isc_auth import IscCasAuthenticator
@@ -107,6 +116,7 @@ if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
         c.IscCasAuthenticator.cas_base_url = ISC_BASE
         c.IscCasAuthenticator.cas_public_base_url = ISC_PUBLIC
         c.IscCasAuthenticator.cas_callback_url = f"{PUBLIC_ORIGIN}/hub/cas_callback"
+        c.IscCasAuthenticator.trusted_hosts = ",".join(TRUSTED_HOSTS)
         c.IscCasAuthenticator.jit_provision = ISC_JIT
         c.IscCasAuthenticator.logout_redirect_url = build_cas_logout_url(
             ISC_PUBLIC, f"{PUBLIC_ORIGIN}/hub/login", param_name=ISC_LOGOUT_PARAM
@@ -134,37 +144,9 @@ if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
         c.IscCasDirectAuthenticator.auto_login = False
         c.IscCasDirectAuthenticator.manage_groups = True
     else:
-        from isc_auth import IscAuthenticator
-
-        c.JupyterHub.authenticator_class = IscAuthenticator
-        c.IscAuthenticator.authorize_url = (
-            f"{ISC_PUBLIC}/isc_sso/oauth2.0/authorize"
+        raise ValueError(
+            f"不支持的 DSH_ISC_MODE={ISC_MODE!r}（仅允许 cas_direct 或 cas_sso，历史 oauth2 已退役）"
         )
-        c.IscAuthenticator.token_url = f"{ISC_BASE}/isc_sso/oauth2.0/accessToken"
-        c.IscAuthenticator.userdata_url = f"{ISC_BASE}/isc_sso/oauth2.0/profile"
-        c.IscAuthenticator.userdata_token_method = "url"
-        # ISC 要求凭证走 body 不走 Basic header
-        c.IscAuthenticator.basic_auth = False
-        c.IscAuthenticator.client_id = os.environ["DSH_ISC_CLIENT_ID"]
-        c.IscAuthenticator.client_secret = os.environ.get(
-            "DSH_ISC_CLIENT_SECRET", ""
-        )
-        c.IscAuthenticator.oauth_callback_url = (
-            f"{PUBLIC_ORIGIN}/hub/oauth_callback"
-        )
-        c.IscAuthenticator.scope = []
-        # ISC 是老式实现，authorize 参数表没有 PKCE，关掉免得多发参数
-        c.IscAuthenticator.enable_pkce = False
-        c.IscAuthenticator.logout_redirect_url = (
-            f"{ISC_PUBLIC}/isc_sso/logout"
-            f"?redirect_uri={PUBLIC_ORIGIN}/hub/login"
-        )
-        c.IscAuthenticator.allow_all = True
-        c.IscAuthenticator.enable_auth_state = True
-        # 跳过 hub 的「Sign in with…」中间页：/hub/login 直接跳 ISC 登录页
-        c.IscAuthenticator.auto_login = True
-        # 角色组名经 /api/idp/user_groups 拿（组名即角色名，platform-admin 等）
-        c.IscAuthenticator.manage_groups = True
 else:
     c.JupyterHub.authenticator_class = IntranetAuthenticator
 # 不用内置 admin 角色：它带 access:servers，管理员能进别人的 DSH。
@@ -256,8 +238,8 @@ c.Authenticator.refresh_pre_spawn = True
 # ---- 空闲回收：浏览器关了、也没智能体任务在跑，超过时长就停实例 ----
 # 浏览器开着 DSH 页面本身算活跃（hub 侧记录），不用插件；
 # 任务在跑由实例里的 dsh-web-activity 插件上报（见 deploy/instance/）；
-# 员工在平台与业务应用页操作由 platform 节流续期。默认 8 小时（28800s），下限保护 >= 60s。
-IDLE_TIMEOUT = int(os.environ.get("DSH_IDLE_TIMEOUT", "28800"))
+# 员工在平台与业务应用页操作由 platform 节流续期。默认 2 小时（7200s），下限保护 >= 60s。
+IDLE_TIMEOUT = int(os.environ.get("DSH_IDLE_TIMEOUT", "7200"))
 ACTIVITY_INTERVAL = int(os.environ.get("DSH_ACTIVITY_INTERVAL", "300"))
 if IDLE_TIMEOUT < 60:
     raise ValueError(
@@ -322,6 +304,10 @@ c.JupyterHub.services = [
             "DSH_INTERNAL_NETWORK": INTERNAL_NETWORK,
             "DSH_DOCKER_HOST": DOCKER_HOST_URL,
             "DSH_DOCKER_HOSTS": ",".join(WORKER_DOCKER_HOSTS),
+            "DSH_APP_PORT_RANGE": os.environ.get("DSH_APP_PORT_RANGE", "32200-32299"),
+            "DSH_WORKER_PORT_RANGE": os.environ.get("DSH_WORKER_PORT_RANGE", "32300-32499"),
+            "DSH_USER_DATA_ROOT": os.environ.get("DSH_USER_DATA_ROOT", ""),
+            "DSH_EXTRA_FONTS_DIR": os.environ.get("DSH_EXTRA_FONTS_DIR", ""),
             "DSH_EGRESS_PROXY_URL": os.environ.get("DSH_EGRESS_PROXY_URL", "http://egress-proxy:3128"),
         },
     },
@@ -369,10 +355,61 @@ c.JupyterHub.redirect_to_server = True
 c.Spawner.default_url = "/"
 
 # ---- 实例：DockerSpawner ----
+import re as _re
 import urllib.parse
+import zlib as _zlib
 import docker as _docker_sdk
 import docker.errors as docker_errors
 from dockerspawner import DockerSpawner
+
+
+def parse_port_range(raw_range: str, default: tuple[int, int] = (32300, 32499)) -> tuple[int, int]:
+    """解析确定性高端口区间（如 32300-32499，严格限制在 30000~32767 内避免撞上 Linux 临时端口）。"""
+    m = _re.match(r"^\s*(\d{4,5})\s*-\s*(\d{4,5})\s*$", str(raw_range or ""))
+    if not m:
+        return default
+    lo, hi = int(m.group(1)), int(m.group(2))
+    if lo < 10000 or hi > 65535 or lo > hi:
+        return default
+    return lo, hi
+
+
+def allocate_worker_host_port(
+    client,
+    username: str,
+    port_range: tuple[int, int] = (32300, 32499),
+) -> int:
+    """在目标 Worker Docker 节点上为员工实例分配确定性高端口（优先复用本人容器旧端口，否则环形线性探测空闲端口）。"""
+    lo, hi = port_range
+    span = hi - lo + 1
+    cname = f"dsh-web-{username}"
+    used: set[int] = set()
+    try:
+        for item in client.containers(all=True):
+            names = [(n or "").lstrip("/") for n in (item.get("Names") or [])]
+            ports = item.get("Ports") or []
+            for p in ports:
+                pub = p.get("PublicPort")
+                if isinstance(pub, int) and lo <= pub <= hi:
+                    if cname in names:
+                        return pub
+                    used.add(pub)
+    except Exception:
+        pass
+    offset = _zlib.crc32(username.encode("utf-8")) % span
+    for i in range(span):
+        cand = lo + ((offset + i) % span)
+        if cand not in used:
+            return cand
+    raise RuntimeError(f"Worker 节点高端口池 {lo}-{hi} 已满，无法分配空闲端口")
+
+
+WORKER_PORT_RANGE = parse_port_range(
+    os.environ.get("DSH_WORKER_PORT_RANGE", "32300-32499"),
+    default=(32300, 32499),
+)
+USER_DATA_ROOT = os.environ.get("DSH_USER_DATA_ROOT", "").strip().rstrip("/")
+EXTRA_FONTS_DIR = os.environ.get("DSH_EXTRA_FONTS_DIR", "").strip().rstrip("/")
 
 
 def select_worker_node_for_user(
@@ -491,6 +528,27 @@ class IntranetSpawner(DockerSpawner):
                 WORKER_DOCKER_HOSTS,
             )
             self._bind_worker_url(chosen)
+        safe_u = _re.sub(r"[^a-zA-Z0-9._-]", "_", self.user.name) or "user"
+        vols: dict = {f"dsh-web-{self.user.name}": "/home/dsh"}
+        if USER_DATA_ROOT:
+            # 热冷存储分置：仅将工作空间与轻量会话状态绑定至共享存储（如 NFSv4），node_modules 与浏览器锁保留在本机卷
+            vols[f"{USER_DATA_ROOT}/{safe_u}/workspace"] = {"bind": "/home/dsh/工作空间", "mode": "rw"}
+            vols[f"{USER_DATA_ROOT}/{safe_u}/state"] = {"bind": "/home/dsh/.dsh-persist", "mode": "rw"}
+            self.environment["DSH_PERSIST_STATE_DIR"] = "/home/dsh/.dsh-persist"
+        if EXTRA_FONTS_DIR:
+            vols[EXTRA_FONTS_DIR] = {"bind": "/opt/dsh-fonts", "mode": "ro"}
+        self.volumes = vols
+
+        if not self.use_internal_ip:
+            alloc_port = await asyncio.to_thread(
+                allocate_worker_host_port,
+                self.client,
+                self.user.name,
+                WORKER_PORT_RANGE,
+            )
+            hc = dict(self.extra_host_config or {})
+            hc["port_bindings"] = {self.port: (self.host_ip or "0.0.0.0", alloc_port)}
+            self.extra_host_config = hc
         # 回收（stop+remove）还没走完名字仍占用时撞上重建：等尸体被清
         # 或自己强删（同名只会是本实例的旧容器），不能让页面吃 500。
         for attempt in range(15):
@@ -581,6 +639,7 @@ _inst_plugin_index_url = (
 # 传给实例的环境：对外来源（实例据此算 --public-url / --trusted-host）
 c.DockerSpawner.environment = {
     "DSH_PUBLIC_ORIGIN": PUBLIC_ORIGIN,
+    "DSH_TRUSTED_HOSTS": os.environ.get("DSH_TRUSTED_HOSTS", ""),
     "DSH_MODEL_BASE_URL": _inst_llm_gateway_url,
     "DSH_MODEL_LIST": DSH_MODEL_LIST,
     # 平台后端内网地址（单机走容器网，跨机 Worker 可设 DSH_INSTANCE_PLATFORM_URL）
@@ -673,7 +732,7 @@ def _post_audit(action, actor, target="account"):
 intranet_auth.AUDIT_HOOK = lambda action, actor: _post_audit(action, actor)
 
 # ISC 模式同款：登录成功记一行 login。两种认证只激活一个，
-# 钩子都挂无妨——IscAuthenticator.authenticate 只在 ISC 模式被走到。
+# 钩子都挂无妨——IscCasAuthenticator / IscCasDirectAuthenticator 仅在 ISC 模式被走到。
 import isc_auth  # noqa: E402
 
 isc_auth.AUDIT_HOOK = lambda action, actor: _post_audit(action, actor)

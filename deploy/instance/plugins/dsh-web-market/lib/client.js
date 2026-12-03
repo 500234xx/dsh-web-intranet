@@ -2033,10 +2033,10 @@ var plugins_manifest_default = {
       capability_domain: "office-preview-edit-suite",
       local_tarball: "vendor-plugins/dsh-univer-office-0.6.2.tgz",
       title: "Univer 全功能办公文档在线编辑套件",
-      description: "内网去水印同源定制版，覆盖 Word、Excel、PPT、多维表与画板实时可视化预览即编辑、1.2s 自动回存原文件与工作树协同精修。",
+      description: "内网去水印同源定制版，覆盖新版 Word/Excel/PPT 实时可视化预览即编辑与自动回存，以及旧版 .doc/.xls/.ppt 零篡改高保真只读预览与一键转新版。",
       surfaces: {
         ui_slots: [
-          "sidebar.right.pane.tab#univer-exts:univer,xlsx,csv,tsv,docx,pptx"
+          "sidebar.right.pane.tab#univer-exts:univer,xlsx,csv,tsv,docx,pptx,doc,xls,ppt"
         ],
         http_routes: [
           "/univer-api/*",
@@ -8658,12 +8658,48 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
   const [tab, setTab] = (0, import_react16.useState)("catalog");
   const [catFilter, setCatFilter] = (0, import_react16.useState)("preset");
   const [searchQ, setSearchQ] = (0, import_react16.useState)("");
+  const [docsReady, setDocsReady] = (0, import_react16.useState)(false);
+  const [preflightOpen, setPreflightOpen] = (0, import_react16.useState)(false);
+  const [preflightBusy, setPreflightBusy] = (0, import_react16.useState)(false);
+  const [preflightResult, setPreflightResult] = (0, import_react16.useState)(null);
   const handleMainTabChange = (0, import_react16.useCallback)((nextTab) => {
     setTab(nextTab);
     if (nextTab === "workshop") {
       setCatFilter((prev) => prev === "mirrors" || prev === "plugin" ? "preset" : prev);
     }
-  }, []);
+    if (nextTab === "service-center" && !docsReady) {
+      void warmSession(PBASE).finally(() => setDocsReady(true));
+    }
+  }, [docsReady]);
+  const handleRunPreflightFile = (0, import_react16.useCallback)(
+    async (e) => {
+      const file = e.target && e.target.files && e.target.files[0];
+      if (!file) return;
+      e.target.value = "";
+      setPreflightBusy(true);
+      setPreflightResult(null);
+      try {
+        await warmSession(PBASE);
+        const fd = new FormData();
+        fd.append("file", file);
+        const resp = await fetch(`${PBASE}/api/me/workshop/preflight`, {
+          method: "POST",
+          credentials: "same-origin",
+          body: fd
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          throw new Error(data && data.error || `预检请求失败（HTTP ${resp.status}）`);
+        }
+        setPreflightResult(data);
+      } catch (err) {
+        if (toast) toast(err.message || "执行离线兼容性检测失败", "danger");
+      } finally {
+        setPreflightBusy(false);
+      }
+    },
+    [toast]
+  );
   const [catalogItems, setCatalogItems] = (0, import_react16.useState)([]);
   const [workshopItems, setWorkshopItems] = (0, import_react16.useState)([]);
   const [pubRequests, setPubRequests] = (0, import_react16.useState)([]);
@@ -8921,7 +8957,43 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
     /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "q-tb-inner", children: [
       /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }, children: [
         /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("h1", { style: { margin: 0, fontSize: 20, lineHeight: "28px", fontWeight: 600 }, "data-testid": "toolbox-page-title", children: "工具箱" }),
+        tab === "service-center" ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+            Button,
+            {
+              variant: "secondary",
+              icon: "download",
+              "data-testid": "service-center-download-openapi-btn",
+              onClick: () => {
+                window.open(`${PBASE}/api/open/v1/openapi.json`, "_blank", "noopener");
+              },
+              children: "下载接口规范 (openapi.json)"
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+            Button,
+            {
+              variant: "primary",
+              icon: "external",
+              "data-testid": "service-center-open-new-tab-btn",
+              onClick: () => {
+                window.open(`${PBASE}/api-docs`, "_blank", "noopener");
+              },
+              children: "新窗口全屏打开"
+            }
+          )
+        ] }) : null,
         tab === "workshop" ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+            Button,
+            {
+              variant: "secondary",
+              icon: "shield",
+              "data-testid": "workshop-preflight-btn",
+              onClick: () => setPreflightOpen(true),
+              children: "兼容性自测"
+            }
+          ),
           /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
             Button,
             {
@@ -8962,11 +9034,12 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
           testId: "toolbox-main-tabs",
           items: [
             { value: "catalog", label: "能力广场", count: catalogItems.length, testId: "tab-catalog" },
+            { value: "service-center", label: "服务中心", testId: "tab-service-center" },
             { value: "workshop", label: "我的工坊", count: workshopItems.length, testId: "tab-workshop" }
           ]
         }
       ),
-      /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "q-tb-toolbar", children: [
+      tab === "service-center" ? null : /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "q-tb-toolbar", children: [
         /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
           Segmented,
           {
@@ -9012,7 +9085,22 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
           )
         ] })
       ] }),
-      tab === "catalog" ? catFilter === "mirrors" ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(IntranetMirrorsPanel, {}) : /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(import_jsx_runtime14.Fragment, { children: [
+      tab === "service-center" ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { "data-testid": "toolbox-service-center-panel", style: { marginTop: 8 }, children: docsReady ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+        "iframe",
+        {
+          src: `${PBASE}/api-docs`,
+          title: "渝电光明服务中心接口手册",
+          "data-testid": "service-center-iframe",
+          style: {
+            width: "100%",
+            height: "calc(100vh - 190px)",
+            minHeight: 560,
+            border: "1px solid var(--q-line)",
+            borderRadius: "var(--q-r-md)",
+            background: "var(--q-surface-0)"
+          }
+        }
+      ) : /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "q-muted", style: { padding: "32px 0", textAlign: "center", fontSize: 13 }, children: "正在准备同源接口手册会话…" }) }) : tab === "catalog" ? catFilter === "mirrors" ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(IntranetMirrorsPanel, {}) : /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(import_jsx_runtime14.Fragment, { children: [
         catFilter === "plugin" && pluginPendingRestart ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
           InlineNotice,
           {
@@ -9204,6 +9292,96 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
         onStartChat: launchPresetChat,
         onUseCapability: (it) => launchCapabilityInChat(it),
         onClonePreset: handleClonePreset
+      }
+    ),
+    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+      Modal,
+      {
+        open: preflightOpen,
+        size: "m",
+        title: "扩展包离线兼容性测试台（零副作用内存沙箱）",
+        testId: "workshop-preflight-modal",
+        onClose: () => setPreflightOpen(false),
+        footer: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Button, { variant: "secondary", onClick: () => setPreflightOpen(false), children: "关闭" }),
+        children: /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 14 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "q-muted", style: { fontSize: 13, lineHeight: 1.6 }, children: "支持上传原生 DSH 插件/业务应用包（.tgz）或技能包（.zip / .md），在内存沙箱一次性执行结构契约、离线依赖闭包、零外网扫描、槽位路由防撞车、青衡界面门禁与前端模块预加载 7 项检测，不写入数据库或软件源。" }),
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { children: /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("label", { style: { display: "inline-block" }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+              "input",
+              {
+                type: "file",
+                accept: ".tgz,.gz,.zip,.md",
+                disabled: preflightBusy,
+                style: { display: "none" },
+                onChange: handleRunPreflightFile
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+              "span",
+              {
+                className: "q-btn q-btn--primary q-btn--md",
+                style: { cursor: preflightBusy ? "not-allowed" : "pointer" },
+                children: preflightBusy ? "正在沙箱检测…" : "选择扩展包文件开始检测 (.tgz / .zip / .md)"
+              }
+            )
+          ] }) }),
+          preflightResult ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
+            "div",
+            {
+              "data-testid": "workshop-preflight-report",
+              style: {
+                border: "1px solid var(--q-line)",
+                borderRadius: "var(--q-r-md)",
+                padding: 12,
+                background: "var(--q-surface-1)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 8
+              },
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("span", { style: { fontWeight: 600, fontSize: 13.5 }, children: [
+                    preflightResult.artifact_name || preflightResult.filename || "待检制品",
+                    preflightResult.detected_kind ? ` · ${preflightResult.detected_kind}` : ""
+                  ] }),
+                  /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+                    StatusDot,
+                    {
+                      tone: preflightResult.passed ? "ok" : "danger",
+                      label: preflightResult.passed ? "全部通过，可安全入库" : "存在阻断项，需按提示修复"
+                    }
+                  )
+                ] }),
+                (preflightResult.checks || []).map((chk) => /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
+                  "div",
+                  {
+                    style: {
+                      padding: "8px 10px",
+                      borderRadius: "var(--q-r-sm)",
+                      background: "var(--q-surface-0)",
+                      border: "1px solid var(--q-line)",
+                      fontSize: 12.5
+                    },
+                    children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }, children: [
+                        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { style: { fontWeight: 500 }, children: chk.title }),
+                        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+                          StatusDot,
+                          {
+                            tone: chk.status === "pass" ? "ok" : chk.status === "warn" ? "warn" : "danger",
+                            label: chk.status === "pass" ? "通过" : chk.status === "warn" ? "提示" : "未通过"
+                          }
+                        )
+                      ] }),
+                      chk.detail ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "q-muted", style: { marginTop: 4, lineHeight: 1.5 }, children: chk.detail }) : null
+                    ]
+                  },
+                  chk.id
+                ))
+              ]
+            }
+          ) : null
+        ] })
       }
     )
   ] });

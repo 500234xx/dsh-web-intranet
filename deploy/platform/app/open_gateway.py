@@ -21,7 +21,7 @@ from typing import Any, Callable
 import urllib.parse
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 import httpx
 
 from app.foundation import (
@@ -33,8 +33,33 @@ from app.foundation import (
 )
 
 SERVICE_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")
-FORBIDDEN_UPSTREAM_PORTS = {5432, 15432, 8081, 18081}
+FORBIDDEN_UPSTREAM_PORTS = {5432, 15432, 32108, 8081, 18081, 32101, 32106}
 FORBIDDEN_UPSTREAM_HOSTS = {"hub", "platform-db", "litellm-db", "platform"}
+
+
+def _merge_upstream_headers(raw_headers: Any, prev_headers: dict | None = None) -> dict[str, str]:
+    """合并上游服务池自定义鉴权/路由 Header 字典：对掩码占位符（******）自动保留已存密文。"""
+    prev = prev_headers if isinstance(prev_headers, dict) else {}
+    incoming = raw_headers if isinstance(raw_headers, dict) else {}
+    clean: dict[str, str] = {}
+    for k, v in incoming.items():
+        ck = str(k or "").strip()[:80]
+        if not ck or any(ch in ck for ch in ("\r", "\n", ":")):
+            continue
+        sv = str(v if v is not None else "")[:512]
+        if any(ch in sv for ch in ("\r", "\n")):
+            continue
+        if sv in ("******", "") and ck in prev:
+            clean[ck] = str(prev[ck])[:512]
+        elif sv and sv != "******":
+            clean[ck] = sv
+    return clean
+
+
+def _mask_upstream_headers(headers: dict | None) -> dict[str, str]:
+    if not isinstance(headers, dict):
+        return {}
+    return {str(k): "******" for k in headers if str(k).strip()}
 
 
 async def dispatch_mcp_jsonrpc(
@@ -248,8 +273,55 @@ IDP_MCP_TOOLS: list[dict] = [
 LLM_MCP_TOOLS: list[dict] = [
     {
         "name": "llm_list_models",
-        "description": "查询平台唯一逻辑模型网关（LiteLLM）当前生效的主备逻辑模型与接入端点",
+        "description": "查询平台逻辑模型路由池（dsh-default / dsh-fast / dsh-vl）当前生效节点与接入端点",
         "inputSchema": {"type": "object", "properties": {}},
+    },
+]
+
+AGENT_MCP_TOOLS: list[dict] = [
+    {
+        "name": "agent_chat",
+        "description": "向个人隔离 DSH 智能体实例发起或按 session_id 续接多轮对话（支持指定数字员工 preset_id 与工作空间文件引用）",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "username": {"type": "string", "description": "目标员工账号（个人会话可省略，默认当前登录人）"},
+                "message": {"type": "string", "description": "发送给智能体的对话消息或指令"},
+                "preset_id": {"type": "string", "description": "可选数字员工标识（默认 standard 通用助手）"},
+                "session_id": {"type": "string", "description": "可选历史会话 ID（传入则在同一会话多轮续聊）"},
+                "files": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "可选工作空间相对路径列表（如 ['个人上传与笔记/台账.xlsx']）",
+                },
+                "timeout_seconds": {"type": "integer", "description": "同步等待超时秒数（15~600，默认 180）"},
+            },
+            "required": ["message"],
+        },
+    },
+    {
+        "name": "agent_list_sessions",
+        "description": "查询用户个人 DSH 实例的历史对话会话列表（含 session_id、数字员工与最近活跃时间）",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "username": {"type": "string", "description": "目标员工账号（个人会话默认当前登录人）"},
+                "preset_id": {"type": "string", "description": "可选按数字员工标识过滤"},
+                "limit": {"type": "integer", "description": "返回条数上限（默认 30，最大 100）"},
+            },
+        },
+    },
+    {
+        "name": "agent_get_session_messages",
+        "description": "查询指定 DSH 会话（session_id）的结构化多轮消息记录与工作空间产出文件列表",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "username": {"type": "string", "description": "目标员工账号（个人会话默认当前登录人）"},
+                "session_id": {"type": "string", "description": "DSH 会话标识"},
+            },
+            "required": ["session_id"],
+        },
     },
 ]
 
@@ -328,6 +400,19 @@ class OpenCapabilityRegistry:
     CONFIG_KEY = "open_capability_services"
 
     BUILTIN_SPECS: tuple[dict, ...] = (
+        {
+            "id": "agent",
+            "title": "DSH 平台智能体多轮对话与会话服务",
+            "category": "智能体对话（原生会话）",
+            "description": "直调个人隔离 DSH 原生会话引擎发起或按 session_id 续接多轮数字员工对话（支持同步与 SSE 流式），会话记录与个人 Web 工作台同源互通。",
+            "mode": "native",
+            "rest_examples": [
+                "/api/open/v1/agent/chat",
+                "/api/open/v1/agent/sessions",
+                "/api/open/v1/agent/sessions/{session_id}/messages",
+            ],
+            "mcp_tools": AGENT_MCP_TOOLS,
+        },
         {
             "id": "doc",
             "title": "公共离线文档处理服务",
@@ -440,6 +525,7 @@ class OpenCapabilityRegistry:
                     "urls": urls,
                     "url_source": url_source,
                     "auth_token": str(ov.get("auth_token") or ""),
+                    "headers": dict(ov["headers"]) if isinstance(ov.get("headers"), dict) else {},
                 }
             )
 
@@ -460,6 +546,7 @@ class OpenCapabilityRegistry:
                     "health_path": str(custom.get("health_path") or "/healthz"),
                     "upstream_mcp_path": str(custom.get("upstream_mcp_path") or ""),
                     "auth_token": str(custom.get("auth_token") or ""),
+                    "headers": dict(custom["headers"]) if isinstance(custom.get("headers"), dict) else {},
                     "rest_examples": [f"/api/open/v1/{sid}/*"],
                     "mcp_tools": [],
                 }
@@ -495,6 +582,8 @@ class OpenCapabilityRegistry:
             entry["urls"] = validated_urls
             if "auth_token" in payload and payload["auth_token"] != "******":
                 entry["auth_token"] = str(payload.get("auth_token") or "").strip()
+            if "headers" in payload:
+                entry["headers"] = _merge_upstream_headers(payload.get("headers"), entry.get("headers"))
             overrides[sid] = entry
         else:
             if not validated_urls:
@@ -506,6 +595,11 @@ class OpenCapabilityRegistry:
             tok = prev.get("auth_token", "")
             if "auth_token" in payload and payload["auth_token"] != "******":
                 tok = str(payload.get("auth_token") or "").strip()
+            merged_hdrs = (
+                _merge_upstream_headers(payload.get("headers"), prev.get("headers"))
+                if "headers" in payload
+                else (dict(prev["headers"]) if isinstance(prev.get("headers"), dict) else {})
+            )
             health_path = str(payload.get("health_path") or "/healthz").strip()
             if not health_path.startswith("/"):
                 health_path = "/" + health_path
@@ -521,6 +615,7 @@ class OpenCapabilityRegistry:
                 "health_path": health_path,
                 "upstream_mcp_path": mcp_path,
                 "auth_token": tok,
+                "headers": merged_hdrs,
             }
         self._save_overrides(actor, overrides)
         res = self.get_definition(sid)
@@ -537,9 +632,11 @@ class OpenCapabilityRegistry:
         return True
 
 
-def _probe_node(url: str, health_path: str, token: str = "") -> dict:
+def _probe_node(url: str, health_path: str, token: str = "", extra_headers: dict[str, str] | None = None) -> dict:
     target = url.rstrip("/") + (health_path if health_path.startswith("/") else f"/{health_path}")
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    headers: dict[str, str] = dict(extra_headers or {})
+    if token and not any(k.lower() == "authorization" for k in headers):
+        headers["Authorization"] = f"Bearer {token}"
     t0 = time.monotonic()
     try:
         r = httpx.get(target, headers=headers, timeout=2.0, trust_env=False)
@@ -576,19 +673,20 @@ def build_catalog_snapshot(
     default_internal_token: str = "",
 ) -> list[dict]:
     defs = registry.list_definitions()
-    probe_jobs: list[tuple[str, str, str, str]] = []
+    probe_jobs: list[tuple[str, str, str, str, dict[str, str]]] = []
     for d in defs:
         if d["mode"] == "upstream_pool":
             tok = d.get("auth_token") or (default_internal_token if d["id"] == "doc" else "")
+            hdrs = d.get("headers") if isinstance(d.get("headers"), dict) else {}
             for u in d["urls"]:
-                probe_jobs.append((d["id"], u, d.get("health_path") or "/healthz", tok))
+                probe_jobs.append((d["id"], u, d.get("health_path") or "/healthz", tok, hdrs))
 
     probed_map: dict[tuple[str, str], dict] = {}
     if probe_jobs:
         with ThreadPoolExecutor(max_workers=min(8, len(probe_jobs))) as ex:
             futures = {
-                ex.submit(_probe_node, u, hp, tok): (sid, u)
-                for sid, u, hp, tok in probe_jobs
+                ex.submit(_probe_node, u, hp, tok, hdrs): (sid, u)
+                for sid, u, hp, tok, hdrs in probe_jobs
             }
             for fut, key in futures.items():
                 probed_map[key] = fut.result()
@@ -648,6 +746,7 @@ def build_catalog_snapshot(
             entry["health_path"] = d.get("health_path") or "/healthz"
             entry["upstream_mcp_path"] = d.get("upstream_mcp_path") or ""
             entry["has_auth_token"] = bool(d.get("auth_token"))
+            entry["headers"] = _mask_upstream_headers(d.get("headers"))
             entry["nodes"] = nodes_summary
         items.append(entry)
     return items
@@ -683,23 +782,35 @@ async def _forward_to_pool(
     if override_json is not None:
         fwd_headers["Content-Type"] = "application/json"
     elif request is not None:
-        ct = request.headers.get("content-type")
-        if ct:
-            fwd_headers["Content-Type"] = ct
-    accept = request.headers.get("accept") if request is not None else None
-    if accept:
-        fwd_headers["Accept"] = accept
+        # 纯透传保留调用方业务头（Content-Type / Accept / 自定义 X-* 业务头），剥离平台鉴权与逐跳头
+        _skip_req_headers = {
+            "host", "cookie", "authorization", "x-api-key", "content-length",
+            "connection", "keep-alive", "transfer-encoding", "upgrade",
+        }
+        for hk, hv in request.headers.items():
+            hkl = hk.lower()
+            if hkl in _skip_req_headers:
+                continue
+            if hkl in ("content-type", "accept", "accept-language") or hkl.startswith("x-"):
+                fwd_headers[hk] = hv
+
+    pool_headers = defn.get("headers") if isinstance(defn.get("headers"), dict) else {}
+    for pk, pv in pool_headers.items():
+        if str(pk).strip():
+            fwd_headers[str(pk).strip()] = str(pv)
 
     tok = defn.get("auth_token") or (default_internal_token if defn["id"] == "doc" else "")
-    if tok:
+    if tok and not any(k.lower() == "authorization" for k in fwd_headers):
         fwd_headers["Authorization"] = f"Bearer {tok}"
 
     query_str = request.url.query if request is not None else ""
+    clean_sub = subpath.lstrip("/")
     last_err = ""
     for node_url in candidates:
-        target = f"{node_url}/{subpath.lstrip('/')}"
+        target = f"{node_url}/{clean_sub}" if clean_sub else node_url
         if query_str and override_json is None:
-            target = f"{target}?{query_str}"
+            sep = "&" if "?" in target else "?"
+            target = f"{target}{sep}{query_str}"
         registry.pool.acquire(node_url)
         failed = False
         try:
@@ -747,9 +858,10 @@ def register_open_gateway_routes(
     service_token: str,
     public_origin: str,
     llm_gateway_url_fn: Callable[[], str],
-    primary_model_fn: Callable[[], str],
-    model_tiers_snapshot_fn: Callable[[], dict],
-    automation_trigger_fn: Callable[[Request, dict, str], Any],
+    llm_gateway_key_fn: Callable[[], str] = lambda: os.environ.get("LITELLM_MASTER_KEY", ""),
+    primary_model_fn: Callable[[], str] = lambda: "",
+    model_tiers_snapshot_fn: Callable[[], dict] = lambda: {},
+    automation_trigger_fn: Callable[[Request, dict, str], Any] = lambda *a: None,
 ) -> None:
     """挂载 /api/open/v1/* 统一开放公共能力网关与 /api/admin/open-services 管理路由。"""
 
@@ -768,7 +880,8 @@ def register_open_gateway_routes(
                 return {"actor": "service:platform", "source": "master_token", "scopes": ["*"], "privileged_idp": True}, None
             svc_name = services.verify_token(bearer)
             if svc_name:
-                allowed = {"idp", "doc", "vision", "speech", "llm"}
+                dynamic_ids = {d["id"] for d in registry.list_definitions() if d["id"] != "automation"}
+                allowed = {"agent", "idp", "doc", "vision", "speech", "llm"} | dynamic_ids
                 if required_scope and required_scope not in allowed:
                     return None, JSONResponse(
                         {"error": f"场景服务令牌未授权访问 '{required_scope}' 能力域", "code": "scope_denied"},
@@ -798,7 +911,8 @@ def register_open_gateway_routes(
         user, src = identify(request)
         if user:
             is_adm = "platform-admin" in roles_of(user)
-            allowed_user_scopes = {"doc", "vision", "speech", "llm", "idp"}
+            dynamic_ids = {d["id"] for d in registry.list_definitions() if d["id"] != "automation"}
+            allowed_user_scopes = {"agent", "doc", "vision", "speech", "llm", "idp"} | dynamic_ids
             if is_adm and src == "browser":
                 allowed_user_scopes.add("automation")
             if required_scope and required_scope not in allowed_user_scopes:
@@ -913,6 +1027,43 @@ def register_open_gateway_routes(
             _record_open_audit(caller, "llm", "mcp:llm_list_models")
             return {"content": [{"type": "text", "text": json.dumps(info, ensure_ascii=False)}], "isError": False}
 
+        if tool_name == "agent_chat":
+            res = await _execute_agent_chat(None, args, caller)
+            if isinstance(res, JSONResponse):
+                txt = res.body.decode("utf-8", errors="replace")
+                return {"content": [{"type": "text", "text": txt}], "isError": res.status_code >= 400}
+            return {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False)}], "isError": False}
+
+        if tool_name == "agent_list_sessions":
+            target_u, u_err = _resolve_agent_target_user(caller, args.get("username"))
+            if u_err is not None:
+                return {"content": [{"type": "text", "text": u_err.body.decode("utf-8", errors="replace")}], "isError": True}
+            lim = max(1, min(100, int(args.get("limit") or 30)))
+            pid = str(args.get("preset_id") or "").strip()
+            sessions = await asyncio.to_thread(
+                audit.list_sessions, actor=target_u, preset_id=pid, limit=lim
+            )
+            _record_open_audit(caller, "agent", "mcp:agent_list_sessions")
+            return {"content": [{"type": "text", "text": json.dumps({"username": target_u, "sessions": sessions}, ensure_ascii=False)}], "isError": False}
+
+        if tool_name == "agent_get_session_messages":
+            target_u, u_err = _resolve_agent_target_user(caller, args.get("username"))
+            if u_err is not None:
+                return {"content": [{"type": "text", "text": u_err.body.decode("utf-8", errors="replace")}], "isError": True}
+            sid_arg = str(args.get("session_id") or "").strip()
+            if not sid_arg:
+                return {"content": [{"type": "text", "text": json.dumps({"error": "缺少 session_id"}, ensure_ascii=False)}], "isError": True}
+            msg_payload = await asyncio.to_thread(_build_session_messages_payload, target_u, sid_arg)
+            if not msg_payload.get("found", False):
+                _record_open_audit(caller, "agent", "mcp:agent_get_session_messages", ok=False)
+                return {
+                    "content": [{"type": "text", "text": json.dumps({"error": "会话不存在或无权访问", "code": "session_not_found"}, ensure_ascii=False)}],
+                    "isError": True,
+                }
+            msg_payload.pop("found", None)
+            _record_open_audit(caller, "agent", "mcp:agent_get_session_messages")
+            return {"content": [{"type": "text", "text": json.dumps(msg_payload, ensure_ascii=False)}], "isError": False}
+
         if tool_name == "automation_trigger":
             res = await automation_trigger_fn(None, args, str(caller["actor"]))  # type: ignore[arg-type]
             if isinstance(res, JSONResponse):
@@ -987,6 +1138,152 @@ def register_open_gateway_routes(
             call_handler=lambda tname, targs: _call_domain_mcp_tool(caller, tname, targs),
         )
 
+    def _resolve_agent_target_user(caller: dict, requested_username: Any) -> tuple[str, JSONResponse | None]:
+        req_u = str(requested_username or "").strip()
+        src = str(caller.get("source") or "")
+        actor = str(caller.get("actor") or "")
+        caller_scopes = set(caller.get("scopes") or [])
+        can_cross_user = (
+            src in ("master_token", "api_key", "scenario_service")
+            or ("*" in caller_scopes)
+            or (src == "browser" and "automation" in caller_scopes)
+        )
+        if src in ("browser", "instance") and not req_u:
+            return actor, None
+        if not can_cross_user:
+            if req_u and req_u != actor:
+                return "", JSONResponse(
+                    {
+                        "error": "个人会话仅允许操作本人智能体实例；跨账号调用请使用授权的 ak-* 接入密钥",
+                        "code": "cross_user_denied",
+                    },
+                    status_code=403,
+                )
+            return actor, None
+        if not req_u:
+            return "", JSONResponse(
+                {"error": "使用外部密钥或服务令牌调用时必须指定目标员工账号 username"},
+                status_code=400,
+            )
+        return req_u, None
+
+    def _build_session_messages_payload(target_user: str, session_id: str) -> dict:
+        events = audit.list(actor=target_user, session_id=session_id, order="asc", limit=500)
+        messages: list[dict] = []
+        deliverables: list[str] = []
+        preset_id = ""
+        for ev in events:
+            if not preset_id and ev.get("preset_id"):
+                preset_id = str(ev["preset_id"])
+            act = str(ev.get("action") or "")
+            det = ev.get("detail") if isinstance(ev.get("detail"), dict) else {}
+            if act == "user_input":
+                txt = str(det.get("text") or det.get("prompt") or ev.get("target") or "").strip()
+                if txt:
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": txt,
+                            "turn": ev.get("turn"),
+                            "at": ev.get("at", ""),
+                        }
+                    )
+            elif act == "assistant_step":
+                txt = str(det.get("text") or det.get("reply") or ev.get("target") or "").strip()
+                if txt:
+                    messages.append(
+                        {
+                            "role": "assistant",
+                            "content": txt,
+                            "turn": ev.get("turn"),
+                            "step": ev.get("step"),
+                            "at": ev.get("at", ""),
+                        }
+                    )
+            elif act in ("tool_call", "mcp_call", "command"):
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_name": ev.get("tool_name") or act,
+                        "target": ev.get("target", ""),
+                        "duration_ms": ev.get("duration_ms"),
+                        "is_error": bool(ev.get("is_error")),
+                        "at": ev.get("at", ""),
+                    }
+                )
+            if act == "file_write":
+                fpath = str(ev.get("target") or det.get("path") or "").strip()
+                if fpath and fpath not in deliverables:
+                    deliverables.append(fpath)
+        return {
+            "ok": True,
+            "found": bool(events),
+            "username": target_user,
+            "session_id": session_id,
+            "preset_id": preset_id or "standard",
+            "messages": messages,
+            "deliverables": deliverables,
+        }
+
+    async def _execute_agent_chat(request: Request | None, body: dict, caller: dict):
+        target_u, u_err = _resolve_agent_target_user(caller, body.get("username"))
+        if u_err is not None:
+            return u_err
+        raw_msg = str(body.get("message") if "message" in body else body.get("prompt") or "").strip()
+        session_id = str(body.get("session_id") or "").strip()
+        preset_id = str(body.get("preset_id") or "").strip()
+        if not raw_msg and not session_id:
+            return JSONResponse({"error": "请提供对话内容 message（或续跑会话标识 session_id）"}, status_code=400)
+        raw_files = body.get("files")
+        safe_files: list[str] = []
+        if isinstance(raw_files, list):
+            for item in raw_files[:20]:
+                rel = str(item or "").strip().replace("\\", "/").lstrip("/")
+                if rel and ".." not in rel.split("/") and not rel.startswith("."):
+                    safe_files.append(rel[:240])
+        effective_prompt = raw_msg
+        if safe_files:
+            refs = "、".join(f"`{p}`" for p in safe_files)
+            effective_prompt = f"{raw_msg}\n\n[关联个人工作空间文件：{refs}]".strip()
+
+        timeout_sec = max(15, min(600, int(body.get("timeout_seconds") or body.get("timeout_sec") or 180)))
+        trig_body = {
+            "username": target_u,
+            "prompt": effective_prompt,
+            "preset_id": preset_id,
+            "session_id": session_id,
+            "wait": True,
+            "timeout_seconds": timeout_sec,
+        }
+        trig_res = await automation_trigger_fn(request, trig_body, str(caller.get("actor") or "agent_api"))
+        if isinstance(trig_res, JSONResponse):
+            _record_open_audit(caller, "agent", "chat", ok=False)
+            return trig_res
+        resolved_sid = str((trig_res or {}).get("session_id") or session_id or "")
+        task_info = (trig_res or {}).get("task") if isinstance((trig_res or {}).get("task"), dict) else {}
+        raw_output = str((task_info or {}).get("output") or "").strip()
+        hist = (
+            await asyncio.to_thread(_build_session_messages_payload, target_u, resolved_sid)
+            if resolved_sid
+            else {"messages": [], "deliverables": []}
+        )
+        assistant_msgs = [m["content"] for m in (hist.get("messages") or []) if m.get("role") == "assistant" and m.get("content")]
+        reply_text = assistant_msgs[-1] if assistant_msgs else raw_output
+        _record_open_audit(caller, "agent", "chat", ok=bool((trig_res or {}).get("ok", True)))
+        return {
+            "ok": bool((trig_res or {}).get("ok", True)) and (task_info.get("ok", True) is not False),
+            "id": f"agentchat-{int(time.time() * 1000)}",
+            "object": "agent.chat.completion",
+            "username": target_u,
+            "preset_id": preset_id or "standard",
+            "session_id": resolved_sid or None,
+            "spawned": bool((trig_res or {}).get("spawned", False)),
+            "status": str((task_info or {}).get("status") or "completed"),
+            "reply": reply_text,
+            "deliverables": hist.get("deliverables") or [],
+            "raw_output": raw_output[-4000:] if raw_output else "",
+        }
+
     async def open_service_rest(service_id: str, action_path: str, request: Request):
         sid = str(service_id or "").strip().lower()
         sub = str(action_path or "").strip("/")
@@ -997,6 +1294,71 @@ def register_open_gateway_routes(
         if err is not None:
             return err
         assert caller is not None
+
+        if sid == "agent":
+            if sub == "chat":
+                if request.method != "POST":
+                    return JSONResponse({"error": "Method Not Allowed"}, status_code=405)
+                try:
+                    body = await request.json()
+                except Exception:
+                    return JSONResponse({"error": "请求体必须是合法 JSON"}, status_code=400)
+                if not isinstance(body, dict):
+                    return JSONResponse({"error": "请求体必须是 JSON 对象"}, status_code=400)
+                if bool(body.get("stream", False)):
+                    target_check, u_err = _resolve_agent_target_user(caller, body.get("username"))
+                    if u_err is not None:
+                        return u_err
+
+                    async def _agent_sse():
+                        yield f"event: status\ndata: {json.dumps({'status': 'running', 'username': target_check}, ensure_ascii=False)}\n\n"
+                        outcome = await _execute_agent_chat(request, body, caller)
+                        if isinstance(outcome, JSONResponse):
+                            err_txt = outcome.body.decode("utf-8", errors="replace")
+                            yield f"event: error\ndata: {err_txt}\n\n"
+                        else:
+                            yield f"event: message\ndata: {json.dumps(outcome, ensure_ascii=False)}\n\n"
+                        yield "event: done\ndata: [DONE]\n\n"
+
+                    return StreamingResponse(
+                        _agent_sse(),
+                        media_type="text/event-stream",
+                        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+                    )
+                return await _execute_agent_chat(request, body, caller)
+
+            if sub == "sessions" and request.method == "GET":
+                target_u, u_err = _resolve_agent_target_user(caller, request.query_params.get("username"))
+                if u_err is not None:
+                    return u_err
+                try:
+                    lim = max(1, min(100, int(request.query_params.get("limit") or "30")))
+                except ValueError:
+                    lim = 30
+                pid = str(request.query_params.get("preset_id") or "").strip()
+                q = str(request.query_params.get("q") or "").strip()
+                sessions = await asyncio.to_thread(
+                    audit.list_sessions, actor=target_u, preset_id=pid, limit=lim, q=q
+                )
+                _record_open_audit(caller, "agent", "sessions")
+                return {"ok": True, "username": target_u, "sessions": sessions}
+
+            if sub.startswith("sessions/") and request.method == "GET":
+                rest_parts = [p for p in sub.split("/")[1:] if p]
+                if len(rest_parts) in (1, 2) and (len(rest_parts) == 1 or rest_parts[1] == "messages"):
+                    target_u, u_err = _resolve_agent_target_user(caller, request.query_params.get("username"))
+                    if u_err is not None:
+                        return u_err
+                    sid_val = rest_parts[0]
+                    payload = await asyncio.to_thread(_build_session_messages_payload, target_u, sid_val)
+                    if not payload.get("found", False):
+                        _record_open_audit(caller, "agent", "session_messages", ok=False)
+                        return JSONResponse({"error": "会话不存在或无权访问", "code": "session_not_found"}, status_code=404)
+                    payload.pop("found", None)
+                    _record_open_audit(caller, "agent", "session_messages")
+                    return payload
+
+            return JSONResponse({"error": f"未知的 agent 接口路径：{sub}"}, status_code=404)
 
         if sid == "idp":
             if request.method != "GET":
@@ -1014,17 +1376,81 @@ def register_open_gateway_routes(
             return JSONResponse({"error": f"未知的 idp 接口路径：{sub}"}, status_code=404)
 
         if sid == "llm":
-            if request.method != "GET" or sub != "models":
-                return JSONResponse({"error": f"未知的 llm 接口路径：{sub}"}, status_code=404)
-            snap = await asyncio.to_thread(model_tiers_snapshot_fn)
-            _record_open_audit(caller, "llm", "models")
-            return {
-                "ok": True,
-                "primary_logic_model": "dsh-default",
-                "primary_pool_model": primary_model_fn(),
-                "internal_openai_base_url": llm_gateway_url_fn(),
-                **snap,
-            }
+            if request.method == "GET" and sub in ("models", "v1/models"):
+                snap = await asyncio.to_thread(model_tiers_snapshot_fn)
+                tiers = snap.get("tiers") or []
+                now_epoch = int(time.time())
+                openai_models = [
+                    {
+                        "id": t.get("id"),
+                        "object": "model",
+                        "created": now_epoch,
+                        "owned_by": "dsh-model-gateway",
+                        "description": t.get("name", ""),
+                    }
+                    for t in tiers
+                    if t.get("id")
+                ]
+                _record_open_audit(caller, "llm", sub)
+                return {
+                    "ok": True,
+                    "object": "list",
+                    "data": openai_models,
+                    "primary_logic_model": "dsh-default",
+                    "primary_pool_model": primary_model_fn(),
+                    "internal_openai_base_url": llm_gateway_url_fn(),
+                    **snap,
+                }
+            if request.method == "POST" and sub in ("chat/completions", "v1/chat/completions"):
+                raw_body = await request.body()
+                try:
+                    parsed_req = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+                except Exception:
+                    return JSONResponse({"error": "请求体必须是合法 JSON"}, status_code=400)
+                if not isinstance(parsed_req, dict):
+                    return JSONResponse({"error": "请求体必须是 JSON 对象"}, status_code=400)
+                if not parsed_req.get("model"):
+                    parsed_req["model"] = "dsh-default"
+                is_stream = bool(parsed_req.get("stream", False))
+                gw_base = str(llm_gateway_url_fn() or "http://model-gateway:4000/v1").rstrip("/")
+                if not gw_base.endswith("/v1"):
+                    gw_base = f"{gw_base}/v1"
+                target_url = f"{gw_base}/chat/completions"
+                gw_key = str(llm_gateway_key_fn() or "").strip()
+                up_headers = {"Content-Type": "application/json"}
+                if gw_key:
+                    up_headers["Authorization"] = f"Bearer {gw_key}"
+                send_bytes = json.dumps(parsed_req, ensure_ascii=False).encode("utf-8")
+                if is_stream:
+                    async def _llm_sse_stream():
+                        try:
+                            async with httpx.AsyncClient(timeout=180.0, trust_env=False) as scli:
+                                async with scli.stream("POST", target_url, content=send_bytes, headers=up_headers) as sresp:
+                                    async for chunk in sresp.aiter_bytes():
+                                        yield chunk
+                        except httpx.HTTPError as exc:
+                            err_chunk = json.dumps({"error": {"message": f"模型网关连接失败: {exc}"}}, ensure_ascii=False)
+                            yield f"data: {err_chunk}\n\ndata: [DONE]\n\n".encode("utf-8")
+
+                    _record_open_audit(caller, "llm", "chat/completions:stream")
+                    return StreamingResponse(
+                        _llm_sse_stream(),
+                        media_type="text/event-stream",
+                        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+                    )
+                try:
+                    async with httpx.AsyncClient(timeout=180.0, trust_env=False) as cli:
+                        resp = await cli.post(target_url, content=send_bytes, headers=up_headers)
+                except httpx.HTTPError as exc:
+                    _record_open_audit(caller, "llm", "chat/completions", ok=False)
+                    return JSONResponse({"error": f"连接逻辑模型网关失败：{exc}"}, status_code=502)
+                _record_open_audit(caller, "llm", "chat/completions", ok=resp.status_code < 400)
+                return Response(
+                    content=resp.content,
+                    status_code=resp.status_code,
+                    media_type=resp.headers.get("content-type", "application/json"),
+                )
+            return JSONResponse({"error": f"未知的 llm 接口路径：{sub}"}, status_code=404)
 
         if sid == "automation":
             if request.method != "POST" or sub != "trigger":
@@ -1112,9 +1538,17 @@ def register_open_gateway_routes(
             actor,
             "open_service_upsert",
             saved["id"],
-            {"title": saved["title"], "urls": saved.get("urls") or [], "builtin": saved["builtin"]},
+            {
+                "title": saved["title"],
+                "urls": saved.get("urls") or [],
+                "builtin": saved["builtin"],
+                "header_keys": sorted((saved.get("headers") or {}).keys()),
+            },
         )
-        return {"ok": True, "service": {k: v for k, v in saved.items() if k != "auth_token"}}
+        safe_saved = {k: v for k, v in saved.items() if k != "auth_token"}
+        safe_saved["has_auth_token"] = bool(saved.get("auth_token"))
+        safe_saved["headers"] = _mask_upstream_headers(saved.get("headers"))
+        return {"ok": True, "service": safe_saved}
 
     async def ops_delete_open_service(service_id: str, request: Request):
         actor, err = require_admin(request)
@@ -1127,13 +1561,21 @@ def register_open_gateway_routes(
         audit.record(actor, "open_service_delete", service_id, {})
         return {"ok": True, "id": service_id}
 
+    async def open_service_root(service_id: str, request: Request):
+        return await open_service_rest(service_id, "", request)
+
     app.add_api_route(prefix + "/api/open/v1/catalog", open_catalog, methods=["GET"])
     app.add_api_route(prefix + "/api/open/v1/mcp", open_combo_mcp, methods=["POST"])
     app.add_api_route(prefix + "/api/open/v1/{service_id}/mcp", open_service_mcp, methods=["POST"])
     app.add_api_route(
+        prefix + "/api/open/v1/{service_id}",
+        open_service_root,
+        methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
+    )
+    app.add_api_route(
         prefix + "/api/open/v1/{service_id}/{action_path:path}",
         open_service_rest,
-        methods=["GET", "POST", "PUT", "DELETE"],
+        methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
     )
     app.add_api_route(prefix + "/api/admin/open-services", ops_list_open_services, methods=["GET"])
     app.add_api_route(prefix + "/api/admin/open-services", ops_upsert_open_service, methods=["POST"])

@@ -263,7 +263,7 @@ def test_five_stacks_structure_paths_and_include_wrapper():
 
     core_svcs = stack_docs["04-core"]["services"]
     hub_env = core_svcs["hub"]["environment"]
-    assert hub_env["DSH_IDLE_TIMEOUT"] == "${DSH_IDLE_TIMEOUT:-28800}"
+    assert hub_env["DSH_IDLE_TIMEOUT"] == "${DSH_IDLE_TIMEOUT:-7200}"
     assert "DSH_DOCKER_HOST" in hub_env
     assert "DSH_INSTANCE_PLATFORM_URL" in hub_env
     assert "DSH_INSTANCE_HUB_API_URL" in hub_env
@@ -391,7 +391,7 @@ def test_zero_onlyoffice_and_vault_residue_in_cluster_configs():
         assert "vault" not in lower, f"{fpath} 残留废弃 VAULT 配置"
 
     env_text = (DEPLOY_DIR / ".env.example").read_text(encoding="utf-8")
-    assert "DSH_IDLE_TIMEOUT=28800" in env_text
+    assert "DSH_IDLE_TIMEOUT=7200" in env_text
     assert "DSH_DOCKER_HOST=" in env_text
 
 

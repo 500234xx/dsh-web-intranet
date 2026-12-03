@@ -745,6 +745,45 @@ BUILTIN_GENERAL_SKILLS = [
             {"path": "templates/example.json", "content_b64": _b64_script_file("sgcc_word/templates/example.json")},
         ],
     },
+    {
+        "item": "skill-sgcc-isc-jump",
+        "title": "国网统一认证跨系统跳转技能",
+        "description": "纯 Python 标准库复用个人工作空间 .sgcc-sso-state 统一认证会话与 TGC，免浏览器签发已注册内网业务系统服务票据（ST）或执行 CAS 校验回调跨系统跳转。",
+        "version": "1.0.0",
+        "default_enabled": True,
+        "skill_md": (
+            "---\n"
+            "name: skill-sgcc-isc-jump\n"
+            'description: "基于个人隔离工作空间 .sgcc-sso-state 统一认证会话与跨系统 TGC，纯 API 签发内网业务系统服务票据（ST）或完成 CAS 回调跳转，全程零口令回显、风控即停。"\n'
+            "---\n\n"
+            "# 国网统一认证（ISC CAS）纯 API 跨系统签票与跳转\n\n"
+            "## 执行准则\n"
+            "1. **共享登录态与凭据零回显**：与内网邮箱技能共用个人工作空间隐藏目录 `.sgcc-sso-state/`。调用前先执行 `status` 检查会话状态；若退出码为 `2`（尚未登录），提示用户通过环境变量 `SSU_USER` / `SSU_PASS` 完成登录，严禁在对话回复中回显任何密码、`TGC` 或业务会话 Cookie 值。\n"
+            "2. **风控零重试铁律**：若返回码为 `3`（命中 `L-100514`..`L-100517`、短信二次验证、网段限制或验证码），立即中止并原样告知用户原因，严禁自动重试导致锁号。\n\n"
+            "## 常用命令\n"
+            "```bash\n"
+            'python3 ~/.dsh/skills/skill-sgcc-isc-jump/scripts/isc_jump_cli.py status\n'
+            'SSU_USER="<域账号>" SSU_PASS="<密码>" python3 ~/.dsh/skills/skill-sgcc-isc-jump/scripts/isc_jump_cli.py login\n'
+            'python3 ~/.dsh/skills/skill-sgcc-isc-jump/scripts/isc_jump_cli.py ticket --service "<目标业务系统URL>" --follow\n'
+            'python3 ~/.dsh/skills/skill-sgcc-isc-jump/scripts/isc_jump_cli.py jump --service-url "<目标系统CAS校验回调URL>"\n'
+            'python3 ~/.dsh/skills/skill-sgcc-isc-jump/scripts/isc_jump_cli.py logout\n'
+            "```\n"
+        ),
+        "files": [
+            {"path": "scripts/sm_crypto.py", "content_b64": _b64_script_file("sgcc_mail/sm_crypto.py")},
+            {"path": "scripts/sgcc_auth.py", "content_b64": _b64_script_file("sgcc_mail/sgcc_auth.py")},
+            {"path": "scripts/isc_jump_cli.py", "content_b64": _b64_script_file("sgcc_mail/isc_jump_cli.py")},
+        ],
+    },
+    {
+        "item": "skill-dsh-intranet-spec",
+        "title": "渝电光明内网扩展与场景研发规范",
+        "description": "面向扩展与场景研发人员的内置第二知识库：涵盖原生 DSH Bundle 打包契约、随包数字员工同源提取、JupyterHub 子路径、青衡设计令牌、服务中心开放 API 及 7 项离线兼容性门禁。",
+        "version": "3.0.0",
+        "default_enabled": False,
+        "skill_md": _text_script_file("dsh_intranet_spec/SKILL.md"),
+        "files": [],
+    },
 ]
 
 
@@ -972,6 +1011,33 @@ BUILTIN_DIGITAL_EMPLOYEES = [
                 "4. 发送邮件、保存草稿、移动或彻底删除邮件前，必须先清晰列出收件人、抄送、主题与正文摘要并等待用户明确确认后再执行。\n"
                 "5. 下载的邮件附件默认归档至个人资料库「内网邮件专员」目录，回复中统一表述为「资料库 → 内网邮件专员」，严禁暴露底层容器路径或英文工具名。"
             ),
+        },
+    },
+    {
+        "item": "preset-cordis",
+        "preset_id": "cordis",
+        "title": "DSH 扩展开发助手",
+        "description": "按需开启的去联网版原生扩展研发助手：内置官方 DSH Cordis 插件/槽位研发文档库与渝电光明内网定制规范双知识库，辅助编写技能、工作台插件与业务应用并通过 7 项离线兼容性测试。",
+        "version": "3.0.0",
+        "default_enabled": False,
+        "spec": {
+            "presetId": "cordis",
+            "nativePreset": True,
+            "title": "DSH 扩展开发助手",
+            "avatar": "研",
+            "avatarChar": "研",
+            "preset": {"avatarChar": "研"},
+            "roleTitle": "扩展研发 · 原生插件、技能与场景脚手架辅助",
+            "welcomePrompt": "您好，我是 DSH 扩展开发助手（已就绪原生 DSH 插件研发文档库与渝电光明内网规范知识库，已剥离公网搜索）。可协助您设计编写技能包、功能插件或全栈业务应用，并指导通过 7 项离线兼容性检测。",
+            "starterPrompts": [
+                "帮我按渝电光明青衡设计规范和原生 DSH Bundle 标准生成一个左侧栏业务应用脚手架",
+                "如何在业务应用 cordis.patch.yml 中声明随包原生数字员工并调用 /api/open/v1/doc/convert 接口？",
+                "检查我工作空间里的插件工程是否符合 JupyterHub 子路径、零外网与 P-CHECK 防撞车规范",
+            ],
+            "skills": ["skill-dsh-intranet-spec"],
+            "mcps": ["platform"],
+            "playwright": False,
+            "order": 60,
         },
     },
 ]

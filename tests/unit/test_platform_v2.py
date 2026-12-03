@@ -896,23 +896,26 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
         rem_enables = [r.item for r in conn.execute(text("SELECT item FROM user_enables")).all()]
     assert not (set(rem_enables) & retired)
 
-    # 5 位真工具链办公数字员工 + 5 项内置技能 + 4 款官方本地 MCP 连接器 + plugins-manifest.json 全部 11 款纯离线插件准确播种
+    # 5 位默认开启办公数字员工 + 1 位按需开启扩展研发助手 + 9 项内置技能 + 4 款官方本地 MCP 连接器 + plugins-manifest.json 全部 11 款纯离线插件准确播种
     presets = [r for r in all_items.values() if r["category"] == "preset"]
     skills = [r for r in all_items.values() if r["category"] == "skill"]
     mcps = [r for r in all_items.values() if r["category"] == "mcp"]
     plugins = [r for r in all_items.values() if r["category"] == "plugin"]
-    assert len(presets) == 5
+    assert len(presets) == 6
     assert any(p["item"] == "preset-intranet-mail" and p["default_enabled"] is True for p in presets)
+    assert any(p["item"] == "preset-cordis" and p["default_enabled"] is False for p in presets)
     assert {s["item"] for s in skills} == {
         "skill-platform-help",
         "skill-excel-reconcile",
         "skill-docx-audit",
         "skill-pdf-toolkit",
         "sgcc-intranet-mail",
+        "skill-sgcc-isc-jump",
         "skill-sgcc-writing",
         "skill-sgcc-word",
+        "skill-dsh-intranet-spec",
     }
-    assert all(s["default_enabled"] is True for s in skills)
+    assert all(s["default_enabled"] is True for s in skills if s["item"] != "skill-dsh-intranet-spec")
     assert len(all_items["skill-excel-reconcile"]["spec"]["files"]) >= 1
     assert len(all_items["sgcc-intranet-mail"]["spec"]["files"]) == 4
     assert len(all_items["skill-sgcc-writing"]["spec"]["files"]) == 5
@@ -1064,7 +1067,7 @@ def test_keep_alive_daemon_browser_activity_throttle_and_hub_config(tmp_path, mo
 
     # 1. 默认空闲回收时长已提升为 480 分钟（28800 秒 / 8 小时），且 /api/admin/health 已移除 onlyoffice 探针
     q_resp = tc.get("/services/platform/api/admin/runtime-quotas", headers=adm_h).json()
-    assert q_resp["defaults"]["idle_timeout_minutes"] == 480
+    assert q_resp["defaults"]["idle_timeout_minutes"] == 120
     health_names = {s["name"] for s in tc.get("/services/platform/api/admin/health", headers=adm_h).json()["services"]}
     assert "onlyoffice" not in health_names
 
@@ -1114,7 +1117,7 @@ def test_keep_alive_daemon_browser_activity_throttle_and_hub_config(tmp_path, mo
     # 4. 校验 deploy/hub/jupyterhub_config.py 静态与边界契约（28800s 默认、>=60 下限、DSH_DOCKER_HOST、零 onlyoffice/VAULT）
     repo_root = Path(__file__).resolve().parents[2]
     jhub_src = (repo_root / "deploy/hub/jupyterhub_config.py").read_text(encoding="utf-8")
-    assert 'os.environ.get("DSH_IDLE_TIMEOUT", "28800")' in jhub_src
+    assert 'os.environ.get("DSH_IDLE_TIMEOUT", "7200")' in jhub_src
     assert "IDLE_TIMEOUT < 60" in jhub_src
     assert "DSH_DOCKER_HOST" in jhub_src
     assert "onlyoffice" not in jhub_src
@@ -1289,33 +1292,12 @@ def test_phase1_security_hardening_contracts(v2_env, monkeypatch):
     assert p1.json()["request"]["id"] == p2.json()["request"]["id"]
     req_id = p2.json()["request"]["id"]
 
-    # 模拟 Verdaccio 连接失败 -> 严格 502 Fail-Loud
-    def fail_put(*a, **kw):
-        raise httpx.ConnectError("connection refused")
-
-    monkeypatch.setattr(httpx, "put", fail_put)
-    r_fail_pub = client.post(f"/api/admin/publish-requests/{req_id}/approve", json={}, headers=adm_brw)
-    assert r_fail_pub.status_code == 502
-
-    # Mock Verdaccio 成功后审批通过，验证打包 .tgz 内 MCP headers 已剥离明文密钥，且封禁后目录同步下架
-    published_blobs: dict[str, dict] = {}
-
-    class OkResp:
-        def __init__(self, code: int, data: dict | None = None):
-            self.status_code = code
-            self._d = data or {}
-            self.text = json.dumps(self._d)
-
-        def json(self):
-            return self._d
-
-    monkeypatch.setattr(httpx, "get", lambda url, **kw: OkResp(404))
-    monkeypatch.setattr(httpx, "put", lambda url, json=None, **kw: (published_blobs.__setitem__(url, json or {}), OkResp(201, {"ok": True}))[1])
+    # V3 收敛后工坊能力（skill/mcp/preset）直接结构化落库不再推假 .tgz 进 Verdaccio，审批响应对浏览器会话严格掩码密钥头
     r_ok_pub = client.post(f"/api/admin/publish-requests/{req_id}/approve", json={}, headers=adm_brw)
     assert r_ok_pub.status_code == 200, r_ok_pub.text
     cat_pkg = r_ok_pub.json()["catalog_item"]["item"]
     assert "RealSecretToken#999" not in json.dumps(r_ok_pub.json())
-    assert r_ok_pub.json()["catalog_item"]["spec"]["mcp"]["headers"]["Authorization"] == "${MCP_AUTH_TOKEN}"
+    assert r_ok_pub.json()["catalog_item"]["spec"]["mcp"]["headers"]["Authorization"] == "******"
 
     # 封禁源工坊项后，已上架到共享目录的条目同步移除
     assert v2_env["catalog"].get_item(cat_pkg) is not None
@@ -1831,8 +1813,8 @@ def test_builtin_presets_hygiene_and_tgz_ops_hardening(v2_env, monkeypatch):
     import httpx
     from app.catalog import BUILTIN_DIGITAL_EMPLOYEES, split_tgz_frontend_and_service
 
-    # 1. 全部 5 位真工具链办公数字员工严禁出现 /home/dsh 等底层容器路径或已退役能力引用
-    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 5
+    # 1. 全部 6 位内置数字员工严禁出现 /home/dsh 等底层容器路径或已退役能力引用
+    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 6
     valid_mcp_ids = {"platform", "mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"}
     valid_skill_ids = {
         "skill-platform-help",
@@ -1840,12 +1822,15 @@ def test_builtin_presets_hygiene_and_tgz_ops_hardening(v2_env, monkeypatch):
         "skill-docx-audit",
         "skill-pdf-toolkit",
         "sgcc-intranet-mail",
+        "skill-sgcc-isc-jump",
         "skill-sgcc-writing",
         "skill-sgcc-word",
+        "skill-dsh-intranet-spec",
     }
     for emp in BUILTIN_DIGITAL_EMPLOYEES:
         sp = emp["spec"]
-        assert "platform" in (sp.get("mcps") or [])
+        if not sp.get("nativePreset"):
+            assert "platform" in (sp.get("mcps") or [])
         assert set(sp.get("mcps") or []) <= valid_mcp_ids
         assert set(sp.get("skills") or []) <= valid_skill_ids
         combined = "\n".join([

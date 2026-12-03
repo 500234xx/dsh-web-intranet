@@ -1,15 +1,16 @@
-"""ISC_SSO 统一权限平台认证层（支持 Apereo CAS 3.0 路线 A、账号密码表单直连路线 B 与遗留 OAuth2 联调模式）。
+"""ISC_SSO 统一权限平台认证层（Apereo CAS 3.0 生产标准路线 A 与无白名单过渡表单直连路线 B）。
 
-协议模式由 `DSH_IDP=isc` + `DSH_ISC_MODE` 控制：
-- `cas_sso`（生产首选 · 路线 A）：标准 Apereo CAS 3.0 三步（`/isc_sso/login` → `/hub/cas_callback?ticket=ST` → `p3/serviceValidate`），
-  `<cas:user>` URL 解码 JSON 后第一时间剥离 `passWord`/`pwd`，平台后端零接触口令；
+协议模式由 `DSH_IDP=isc` + `DSH_ISC_MODE` 控制（历史联调 `oauth2` 分支已正式下线）：
+- `cas_sso`（生产首选 · 路线 A）：标准 Apereo CAS 3.0 三步（`/isc_sso/login` → `/hub/cas_callback?ticket=ST` → `p3/serviceValidate`）
+  及 `/isc_sso/logout` 单点登出，支持受信任 `Host` 动态回调地址对齐；`<cas:user>` URL 解码 JSON 后第一时间剥离
+  `passWord`/`pwd`，平台后端零接触口令；
 - `cas_direct`（无白名单过渡 · 路线 B）：Hub 页面收集 ISC 域账号口令，在单次请求内存内按前端
-  `aostaritEncrypt` 规则（真实重庆 ISC 为 RSA）加密口令后单表单 `POST /isc_sso/login` 换 `ST` 并验票脱敏，
-  零口令落盘、零日志泄露、命中 `L-100514`..`L-100517`/验证码立即停手并叠加防锁号限流；
-- `oauth2`（旧联调兼容）：保留既有 `/isc_sso/oauth2.0/*` 变种三步流程，待进内网完成全网核实后退役。
+  `aostaritEncrypt` 规则（真实重庆 ISC 为 RSA，非 IE8 回退国密 SM2）加密口令后单表单 `POST /isc_sso/login`
+  换 `ST` 并验票脱敏，零口令落盘、零日志泄露、命中 `L-100514`..`L-100517`/验证码立即停手并叠加防锁号限流。
 
-所有模式统一闭环：
-  验票脱敏 →（可选）`POST /api/idp/jit_upsert` 幂等建档 → Fail-Closed `GET /api/idp/user_groups/{username}`
+双模式统一闭环：
+  验票脱敏 →（可选）`POST /api/idp/jit_upsert` 幂等建档（含未同步部门占位组织自动补建）
+  → Fail-Closed `GET /api/idp/user_groups/{username}`
   → 未获准入/停用一律 403 中文受限页且零容器唤醒；通过则仅清旧 `dsh-platform-session`、记录 `login` 审计。
 """
 
@@ -26,15 +27,17 @@ import urllib.parse
 from collections import deque
 from pathlib import Path
 
-from oauthenticator.oauth2 import (
-    STATE_COOKIE_NAME,
-    OAuthCallbackHandler,
-    OAuthenticator,
-    OAuthLoginHandler,
-    _deserialize_state,
-    _serialize_state,
-)
-from tornado import web
+try:
+    from tornado import web
+except ImportError:  # pragma: no cover - 宿主机纯单测环境无 tornado 安装时的安全桩
+    class _WebStub:
+        class HTTPError(Exception):
+            def __init__(self, status_code: int = 500, log_message: str = "", *args):
+                super().__init__(log_message)
+                self.status_code = status_code
+                self.log_message = log_message
+
+    web = _WebStub()  # type: ignore[assignment]
 
 
 def _load_hub_isc_cas():
@@ -56,6 +59,7 @@ CasDirectError = _isc_cas.CasDirectError
 CasValidationError = _isc_cas.CasValidationError
 authenticate_cas_direct = _isc_cas.authenticate_cas_direct
 build_cas_login_url = _isc_cas.build_cas_login_url
+build_cas_logout_url = _isc_cas.build_cas_logout_url
 build_cas_validate_url = _isc_cas.build_cas_validate_url
 parse_cas_validate_xml = _isc_cas.parse_cas_validate_xml
 scrub_cas_profile = _isc_cas.scrub_cas_profile
@@ -97,30 +101,9 @@ except ImportError:  # pragma: no cover - 宿主机纯单测环境无 jupyterhub
         return default
 
 
-# jupyterhub_config 在登录成功后挂上审计回调。未挂上时登录照常
-# （与 intranet_auth 同一模式）。
+# jupyterhub_config 在登录成功后挂上审计回调。未挂上时登录照常（与 intranet_auth 同一模式）。
 AUDIT_HOOK = None
-_MAX_CONCURRENT_STATES = 12
 _USER_PATH_RE = re.compile(r"^/(?:hub/)?user/([^/]+)(?:/|$)")
-
-
-def _decode_cookie_states(raw_cookie: str) -> dict[str, dict]:
-    """解析 Cookie 中保存的多标签页并发 OAuth state 池（兼容旧单值格式）。"""
-    if not raw_cookie:
-        return {}
-    data = _deserialize_state(raw_cookie)
-    if not isinstance(data, dict):
-        return {}
-    pool: dict[str, dict] = {}
-    raw_states = data.get("states")
-    if isinstance(raw_states, dict):
-        for sid, entry in raw_states.items():
-            if isinstance(sid, str) and sid and isinstance(entry, dict):
-                pool[sid] = entry
-    sid = data.get("state_id")
-    if isinstance(sid, str) and sid and sid not in pool:
-        pool[sid] = {"state_id": sid, "next_url": data.get("next_url")}
-    return pool
 
 
 def _normalize_next_url_for_user(next_url: str | None, username: str | None) -> str | None:
@@ -131,48 +114,6 @@ def _normalize_next_url_for_user(next_url: str | None, username: str | None) -> 
     if m and m.group(1) != username:
         return f"/user/{username}/"
     return next_url
-
-
-class IscLoginHandler(OAuthLoginHandler):
-    """支持多标签页/多分屏同时发起登录：保留最近 N 个待完成 state_id，避免后台标签页重登覆盖当前登录页 state。"""
-
-    def get(self):
-        redirect_uri = self.authenticator.get_callback_url(self)
-        token_params = self.authenticator.extra_authorize_params.copy()
-        self.log.info(f"OAuth redirect: {redirect_uri}")
-
-        state_id = self._generate_state_id()
-        next_url = self._get_next_url()
-        entry = {"state_id": state_id, "next_url": next_url}
-
-        if self.authenticator.enable_pkce:
-            code_verifier, code_challenge = self._generate_pkce_params()
-            entry["code_verifier"] = code_verifier
-            token_params["code_challenge"] = code_challenge
-            token_params["code_challenge_method"] = "S256"
-
-        raw_prev = (self.get_secure_cookie(STATE_COOKIE_NAME) or b"").decode("utf8", "replace")
-        states = _decode_cookie_states(raw_prev)
-        states[state_id] = entry
-        if len(states) > _MAX_CONCURRENT_STATES:
-            for old_key in list(states.keys())[: len(states) - _MAX_CONCURRENT_STATES]:
-                states.pop(old_key, None)
-
-        cookie_payload = {
-            "state_id": state_id,
-            "next_url": next_url,
-            "states": states,
-        }
-        self.set_state_cookie(_serialize_state(cookie_payload))
-        token_params["state"] = _serialize_state({"state_id": state_id})
-
-        self.authorize_redirect(
-            redirect_uri=redirect_uri,
-            client_id=self.authenticator.client_id,
-            scope=self.authenticator.scope,
-            extra_params=token_params,
-            response_type="code",
-        )
 
 
 def _safe_next_url(raw_next: str | None) -> str:
@@ -300,157 +241,16 @@ async def _render_403_access_denied(handler, message: str = "") -> None:
     handler.finish(html)
 
 
-class IscCallbackHandler(OAuthCallbackHandler):
-    """ISC 回调给的是 ticket 不是 code；按 state_id 精确匹配并发池并在过期刷新时平滑重发起登录。"""
-
-    _matched_state: dict | None = None
-
-    def check_code(self):
-        if not (
-            self.get_argument("code", False)
-            or self.get_argument("ticket", False)
-        ):
-            raise web.HTTPError(400, "OAuth callback made without a code")
-
-    def check_state(self):
-        raw_cookie = (self.get_secure_cookie(STATE_COOKIE_NAME) or b"").decode("utf8", "replace")
-        url_state = self.get_argument("state", "")
-        if not raw_cookie or not url_state:
-            raise web.HTTPError(400, "OAuth state missing")
-        url_state_id = _deserialize_state(url_state).get("state_id")
-        states = _decode_cookie_states(raw_cookie)
-        if not url_state_id or url_state_id not in states:
-            self.log.warning(
-                "OAuth state mismatch: url=%s not in active pool %s",
-                url_state_id,
-                list(states.keys()),
-            )
-            raise web.HTTPError(400, "OAuth state mismatch")
-        self._matched_state = states.pop(url_state_id)
-        if states:
-            last_entry = next(reversed(states.values()))
-            self._set_cookie(
-                STATE_COOKIE_NAME,
-                _serialize_state({
-                    "state_id": last_entry.get("state_id"),
-                    "next_url": last_entry.get("next_url"),
-                    "states": states,
-                }),
-                expires_days=1,
-                httponly=True,
-            )
-        else:
-            self.clear_cookie(STATE_COOKIE_NAME)
-
-    def get_next_url(self, user=None):
-        uname = getattr(user, "name", None) if user is not None else None
-        if self._matched_state:
-            next_url = _normalize_next_url_for_user(
-                self._matched_state.get("next_url"), uname
-            )
-            if next_url:
-                return next_url
-        fallback = super().get_next_url(user)
-        return _normalize_next_url_for_user(fallback, uname) or fallback
-
-    async def get(self):
-        try:
-            self.check_arguments()
-        except web.HTTPError as exc:
-            if exc.status_code == 400:
-                if self.current_user:
-                    self.redirect(f"/user/{self.current_user.name}/")
-                else:
-                    self.redirect("/hub/oauth_login")
-                return
-            raise
-        try:
-            user = await self.login_user()
-        except web.HTTPError as exc:
-            if exc.status_code == 400:
-                if self.current_user:
-                    self.redirect(f"/user/{self.current_user.name}/")
-                else:
-                    self.redirect("/hub/oauth_login")
-                return
-            if exc.status_code == 403:
-                await _render_403_access_denied(self, exc.log_message or "")
-                return
-            raise
-        if user is None:
-            raise web.HTTPError(403, self.authenticator.custom_403_message)
-        self.redirect(self.get_next_url(user))
-
-
-class IscAuthenticator(OAuthenticator):
-    """ISC_SSO OAuth2 变种（联调兼容模式）。用户名取 profile 的 iscAdCode。"""
-
-    login_handler = IscLoginHandler
-    callback_handler = IscCallbackHandler
-    login_service = "ISC_SSO"
-
-    async def authenticate(self, handler, data):
-        result = await super().authenticate(handler, data)
-        if result and handler is not None:
-            _clear_stale_platform_cookie(handler)
-        if isinstance(result, str):
-            actor = result
-        elif isinstance(result, dict):
-            actor = str(result.get("name") or "")
-        else:
-            actor = str(getattr(result, "name", "") or "")
-        _emit_login_audit(actor, getattr(self, "log", None))
-        return result
-
-    def build_access_tokens_request_params(self, handler, data=None):
-        ticket = handler.get_argument("code", "") or handler.get_argument(
-            "ticket", ""
-        )
-        if not ticket:
-            raise web.HTTPError(400, "Authentication Cancelled.")
-        params = {
-            "client_id": self.client_id,
-            "code": ticket,
-            "redirect_uri": self.get_callback_url(handler),
-            "state": handler.get_argument("state", ""),
-        }
-        if self.client_secret:
-            params["client_secret"] = self.client_secret
-        return params
-
-    def user_info_to_username(self, user_info):
-        name = user_info.get("iscAdCode") or user_info.get("iscUserSourceId")
-        if not name:
-            raise web.HTTPError(500, f"ISC profile 缺 iscAdCode: {user_info}")
-        return str(name)
-
-    async def token_to_user(self, token_info):
-        user_info = await super().token_to_user(token_info)
-        name = self.user_info_to_username(user_info)
-        groups, enabled, platform_allowed, deny_reason = await self._platform_user_auth(name)
-        _enforce_platform_access(groups, enabled, platform_allowed, deny_reason)
-        user_info["groups"] = groups
-        return user_info
-
-    async def refresh_user(self, user, handler=None):
-        groups, enabled, platform_allowed, _deny_reason = await self._platform_user_auth(user.name)
-        if not enabled or not platform_allowed:
-            return False
-        return {"name": user.name, "groups": groups}
-
-    async def _platform_user_auth(self, username: str) -> tuple[list, bool, bool, str]:
-        return await _platform_user_auth_request(username)
-
-
 # ============================================================================
 # 路线 A：重庆内网标准 Apereo CAS 3.0 认证器（DSH_ISC_MODE=cas_sso）
 # ============================================================================
 
 _CAS_NEXT_COOKIE = "dsh-cas-next"
+_CAS_SERVICE_COOKIE = "dsh-cas-service"
 
 
 class CasLoginHandler(_JHubBaseHandler):
-    """302 跳转至重庆 ISC CAS 3.0 登录页，并在 HttpOnly 签名 Cookie 内记录同源 next 路径。"""
+    """302 跳转至重庆 ISC CAS 3.0 登录页，支持多标签页与受信任 Host 动态回调地址对齐。"""
 
     async def get(self):
         raw_next = _safe_next_url(self.get_argument("next", ""))
@@ -462,9 +262,17 @@ class CasLoginHandler(_JHubBaseHandler):
                 httponly=True,
                 path="/hub",
             )
+        cb_url = self.authenticator.resolve_callback_url(self)
+        self.set_secure_cookie(
+            _CAS_SERVICE_COOKIE,
+            cb_url,
+            expires_days=1,
+            httponly=True,
+            path="/hub",
+        )
         target = build_cas_login_url(
             self.authenticator.cas_public_base_url or self.authenticator.cas_base_url,
-            self.authenticator.cas_callback_url,
+            cb_url,
         )
         self.redirect(target)
 
@@ -481,8 +289,20 @@ class CasCallbackHandler(_JHubBaseHandler):
                 self.redirect(self.authenticator.login_url(self.hub.base_url))
             return
 
+        saved_service = ""
         try:
-            user = await self.login_user({"ticket": ticket})
+            raw_srv = self.get_secure_cookie(_CAS_SERVICE_COOKIE)
+            if raw_srv:
+                candidate = raw_srv.decode("utf-8", "replace").strip()
+                if self.authenticator.is_trusted_callback_url(candidate):
+                    saved_service = candidate
+            self.clear_cookie(_CAS_SERVICE_COOKIE, path="/hub")
+        except Exception:
+            saved_service = ""
+        service_url = saved_service or self.authenticator.resolve_callback_url(self)
+
+        try:
+            user = await self.login_user({"ticket": ticket, "service_url": service_url})
         except web.HTTPError as exc:
             if exc.status_code == 400:
                 if self.current_user:
@@ -518,6 +338,7 @@ class IscCasAuthenticator(_JHubAuthenticator):
     cas_base_url = _T_Unicode("", config=True)
     cas_public_base_url = _T_Unicode("", config=True)
     cas_callback_url = _T_Unicode("", config=True)
+    trusted_hosts = _T_Unicode("", config=True)
     jit_provision = _T_Bool(True, config=True)
     auto_login = True
     manage_groups = True
@@ -533,10 +354,79 @@ class IscCasAuthenticator(_JHubAuthenticator):
             (r"/cas_callback", CasCallbackHandler),
         ]
 
-    async def _validate_ticket(self, ticket: str) -> tuple[str, dict]:
+    def _trusted_host_set(self) -> set[str]:
+        allowed: set[str] = set()
+        default_cb = str(self.cas_callback_url or "").strip()
+        if default_cb:
+            p = urllib.parse.urlsplit(default_cb)
+            if p.netloc:
+                allowed.add(p.netloc.lower())
+        raw_trusted = str(getattr(self, "trusted_hosts", "") or os.environ.get("DSH_TRUSTED_HOSTS", ""))
+        for item in raw_trusted.split(","):
+            tok = item.strip().lower()
+            if not tok:
+                continue
+            if "://" in tok:
+                tok = urllib.parse.urlsplit(tok).netloc.lower()
+            if tok:
+                allowed.add(tok)
+        return allowed
+
+    def is_trusted_callback_url(self, candidate_url: str) -> bool:
+        raw = str(candidate_url or "").strip()
+        if not raw:
+            return False
+        p = urllib.parse.urlsplit(raw)
+        if p.scheme not in ("http", "https") or not p.netloc:
+            return False
+        if not p.path.endswith("/cas_callback"):
+            return False
+        allowed = self._trusted_host_set()
+        netloc_l = p.netloc.lower()
+        host_only = (p.hostname or "").lower()
+        return netloc_l in allowed or (bool(host_only) and host_only in allowed)
+
+    def resolve_callback_url(self, handler=None) -> str:
+        default_cb = str(self.cas_callback_url or "").strip()
+        if handler is None:
+            return default_cb
+        req = getattr(handler, "request", None)
+        req_host = str(getattr(req, "host", "") or "").strip()
+        if not req_host or any(ch in req_host for ch in ("/", "\\", "\r", "\n", " ", "@")):
+            return default_cb
+        allowed = self._trusted_host_set()
+        host_l = req_host.lower()
+        bare_host = host_l.split(":", 1)[0]
+        if host_l not in allowed and bare_host not in allowed:
+            return default_cb
+        default_parts = urllib.parse.urlsplit(default_cb) if default_cb else None
+        headers = getattr(req, "headers", None) or {}
+        fwd_proto = str(headers.get("X-Forwarded-Proto", "") or "").split(",", 1)[0].strip().lower()
+        scheme = (
+            fwd_proto
+            if fwd_proto in ("http", "https")
+            else (
+                default_parts.scheme
+                if default_parts and default_parts.scheme in ("http", "https")
+                else (str(getattr(req, "protocol", "http") or "http").lower())
+            )
+        )
+        cb_path = (
+            default_parts.path
+            if default_parts and default_parts.path
+            else "/hub/cas_callback"
+        )
+        return f"{scheme}://{req_host}{cb_path}"
+
+    async def _validate_ticket(self, ticket: str, service_url: str = "") -> tuple[str, dict]:
         from tornado.httpclient import AsyncHTTPClient, HTTPRequest
 
-        val_url = build_cas_validate_url(self.cas_base_url, ticket, self.cas_callback_url)
+        effective_service = (
+            service_url
+            if (service_url and self.is_trusted_callback_url(service_url))
+            else self.cas_callback_url
+        )
+        val_url = build_cas_validate_url(self.cas_base_url, ticket, effective_service)
         try:
             resp = await AsyncHTTPClient().fetch(
                 HTTPRequest(
@@ -573,11 +463,15 @@ class IscCasAuthenticator(_JHubAuthenticator):
         return await _platform_user_auth_request(username)
 
     async def authenticate(self, handler, data):
-        ticket = str((data or {}).get("ticket") or "").strip()
+        payload = data or {}
+        ticket = str(payload.get("ticket") or "").strip()
+        service_url = str(payload.get("service_url") or "").strip()
         if not ticket:
             raise web.HTTPError(400, "缺少 CAS 票据（ticket）")
+        if not service_url and handler is not None:
+            service_url = self.resolve_callback_url(handler)
 
-        username, clean_profile = await self._validate_ticket(ticket)
+        username, clean_profile = await self._validate_ticket(ticket, service_url=service_url)
         if self.jit_provision:
             await self._platform_jit_upsert(clean_profile)
 

@@ -10,6 +10,42 @@ proxy.on("error", (error, req, res) => {
   console.error("[dsh-web] proxy", req && req.url, error.message);
 });
 
+const PUBLIC_ORIGIN = String(process.env.DSH_PUBLIC_ORIGIN || "").trim().replace(/\/+$/, "");
+let PUBLIC_HOST = "";
+try {
+  if (PUBLIC_ORIGIN) PUBLIC_HOST = new URL(PUBLIC_ORIGIN).host.toLowerCase();
+} catch {}
+const TRUSTED_HOSTS = new Set(
+  [
+    PUBLIC_HOST,
+    ...String(process.env.DSH_TRUSTED_HOSTS || "")
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
+  ].filter(Boolean)
+);
+
+function isAllowedOrigin(req) {
+  const rawOrigin = req.headers.origin;
+  if (!rawOrigin) return true;
+  try {
+    const originHost = new URL(String(rawOrigin)).host.toLowerCase();
+    const reqHost = String(req.headers.host || "").trim().toLowerCase();
+    if (reqHost && originHost === reqHost) return true;
+    if (TRUSTED_HOSTS.has(originHost)) return true;
+    // 允许同主机名不同负载均衡端口转发（如 ELB 80/443 -> 31081）
+    const originName = originHost.split(":")[0];
+    const reqName = reqHost.split(":")[0];
+    const pubName = PUBLIC_HOST.split(":")[0];
+    if (originName && (originName === reqName || (pubName && originName === pubName))) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 function verifyInstanceSession(req) {
   return new Promise((resolve) => {
     const cookie = req.headers.cookie || "";
@@ -19,7 +55,7 @@ function verifyInstanceSession(req) {
       return;
     }
     const prefix = (req.url || "/").split("browser/")[0] || "/";
-    const headers = { host: req.headers.host || "127.0.0.1:8889" };
+    const headers = { host: req.headers.host || PUBLIC_HOST || "127.0.0.1:8889" };
     if (cookie) headers.cookie = cookie;
     if (auth) headers.authorization = auth;
     const probe = http.request(
@@ -69,9 +105,14 @@ const server = http.createServer(async (req, res) => {
     res.end(
       JSON.stringify({
         error:
-          "人机交互远程浏览器已退役，请使用绑定「受控网页自动化」的数字员工并通过「自动化执行实况」面板查看逐帧留痕",
+          "人机交互远程浏览器已退役，请使用绑定「受控网页自动化」的数字员工并通过「网页操作」面板查看逐帧留痕",
       })
     );
+    return;
+  }
+  if (!isAllowedOrigin(req)) {
+    res.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
+    res.end("cross-origin request blocked");
     return;
   }
   proxy.web(req, res, { target: "http://127.0.0.1:8889" });
@@ -80,6 +121,11 @@ const server = http.createServer(async (req, res) => {
 server.on("upgrade", async (req, socket, head) => {
   if (/\/browser\//.test(req.url || "")) {
     socket.write("HTTP/1.1 410 Gone\r\nConnection: close\r\n\r\n");
+    socket.destroy();
+    return;
+  }
+  if (!isAllowedOrigin(req)) {
+    socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
     socket.destroy();
     return;
   }

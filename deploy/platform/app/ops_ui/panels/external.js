@@ -5,12 +5,15 @@ import {
   confirmModal,
   esc,
   fmtDateTime,
+  formatCustomHeadersText,
   openModal,
+  parseCustomHeadersText,
   toast,
 } from '../core.js';
 
 const SCOPE_LABELS = {
   '*': '全部服务',
+  agent: '智能体对话 (agent)',
   doc: '文档处理 (doc)',
   idp: '组织名录 (idp)',
   llm: '模型网关 (llm)',
@@ -18,6 +21,41 @@ const SCOPE_LABELS = {
   vision: '视觉识别 (vision)',
   speech: '语音服务 (speech)',
 };
+
+export async function triggerPlatformBackupExport(btn) {
+  if (btn) btn.disabled = true;
+  const origText = btn ? btn.textContent : '';
+  if (btn) btn.textContent = '正在打包导出…';
+  try {
+    const resp = await fetch(`${BASE}/api/admin/backup/export`, {
+      credentials: 'same-origin',
+    });
+    if (!resp.ok) {
+      const errData = await resp.json().catch(() => ({}));
+      throw new Error(errData.error || `导出失败（HTTP ${resp.status}）`);
+    }
+    const blob = await resp.blob();
+    const disp = resp.headers.get('content-disposition') || '';
+    const m = disp.match(/filename="([^"]+)"/);
+    const filename = (m && m[1]) || 'dsh-platform-backup.tar.gz';
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    toast(`逻辑备份包 ${filename} 已生成并开始下载`);
+  } catch (err) {
+    toast((err && err.message) || '导出逻辑备份失败', 'danger');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = origText;
+    }
+  }
+}
 
 function scopeLabel(code) {
   return SCOPE_LABELS[code] || code;
@@ -76,15 +114,17 @@ function openIssuedAutomationKeyModal(item, rawKey) {
   });
 }
 
-export async function renderExternal(view, toolsEl) {
+export async function renderExternal(view, toolsEl, opts = {}) {
   let cachedServices = [];
-  let availableScopes = ['doc', 'idp', 'automation', 'llm', 'vision', 'speech'];
+  let availableScopes = ['agent', 'doc', 'idp', 'automation', 'llm', 'vision', 'speech'];
+  const hideBackup = Boolean(opts.hideBackupSection);
 
   if (toolsEl) {
     toolsEl.innerHTML = `
-      <button type="button" class="q-btn q-btn--secondary q-btn--md" id="ext-refresh-btn">刷新状态</button>
-      <button type="button" class="q-btn q-btn--secondary q-btn--md" id="ext-add-svc-btn">+ 登记扩展公共服务</button>
-      <button type="button" class="q-btn q-btn--primary q-btn--md" id="ext-issue-key-btn">+ 签发分权接入密钥</button>
+      <a class="q-btn q-btn--secondary q-btn--sm" href="api-docs" target="_blank" rel="noopener">打开服务中心（接口手册）</a>
+      <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="ext-refresh-btn">刷新状态</button>
+      <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="ext-add-svc-btn">+ 登记透传服务池</button>
+      <button type="button" class="q-btn q-btn--primary q-btn--sm" id="ext-issue-key-btn">+ 签发分权接入密钥</button>
     `;
   }
 
@@ -92,11 +132,12 @@ export async function renderExternal(view, toolsEl) {
     <section class="q-card" style="padding:20px 22px;display:flex;flex-direction:column;gap:16px;">
       <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;">
         <div style="display:flex;flex-direction:column;gap:4px;">
-          <h3 style="margin:0;font-size:16px;font-weight:600;color:var(--q-text-1);">统一开放公共能力目录与弹性节点池</h3>
+          <h3 style="margin:0;font-size:16px;font-weight:600;color:var(--q-text-1);">统一开放公共能力目录与纯透传服务池</h3>
           <div class="q-subtle" style="line-height:1.6;">
-            所有公共服务统一挂载于 <code>/services/platform/api/open/v1/&lt;服务标识&gt;/*</code>，同时提供标准 HTTP 接口与按域拆分的独立 Streamable-HTTP 协议连接地址（避免单通道堆积过多工具影响智能体推理准确率）。支持为文档、视觉、语音服务配置多台后端节点实现按负载自动分流。
+            所有公共能力（含智能体对话 <code>agent</code>、逻辑模型池 <code>llm</code>、文档处理 <code>doc</code> 及自定义 OCR/视觉/语音组件）统一挂载于 <code>/services/platform/api/open/v1/&lt;服务标识&gt;/*</code>，实时同步生成至<b>服务中心（OpenAPI 3.1 接口手册）</b>。网关按最少在途请求负载均衡并透明注入自定义鉴权请求头，不做私有响应封装。
           </div>
         </div>
+        <a class="q-btn q-btn--secondary q-btn--sm" href="api-docs" target="_blank" rel="noopener">查看 OpenAPI 3.1 手册与在线调试</a>
       </div>
       <div id="ext-services-wrap">
         <div class="q-subtle">正在探测公共能力目录与节点状态…</div>
@@ -118,6 +159,10 @@ export async function renderExternal(view, toolsEl) {
       <div id="ext-curl-wrap"></div>
     </section>
 
+    ${
+      hideBackup
+        ? ''
+        : `
     <section class="q-card" style="padding:20px 22px;display:flex;flex-direction:column;gap:14px;">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
         <div style="display:flex;flex-direction:column;gap:4px;">
@@ -128,16 +173,9 @@ export async function renderExternal(view, toolsEl) {
         </div>
         <button type="button" class="q-btn q-btn--primary q-btn--md" id="ext-export-backup-btn">导出逻辑备份包 (.tar.gz)</button>
       </div>
-      <div style="padding:12px 14px;border-radius:var(--q-r-md);background:var(--q-surface-1);border:1px solid var(--q-line);display:flex;flex-direction:column;gap:6px;">
-        <div style="font-size:13px;font-weight:600;color:var(--q-text-1);">命令行整栈恢复与含持久卷全量迁移参考</div>
-        <code style="font-family:var(--q-font-mono);font-size:12.5px;color:var(--q-text-2);white-space:pre-wrap;word-break:break-all;"># 1. 导入本页下载的逻辑备份包（自动跳过未知废弃列、按主键幂等合并）：
-cd deploy && ./dshctl.sh import --skip-volumes ./dsh-platform-backup-YYYYMMDD-HHMMSS.tar.gz
-
-# 2. 宿主机含用户工作空间与软件源持久卷的全量导出 / 恢复：
-cd deploy && ./dshctl.sh export ./backups/full-mig.tar.gz
-cd deploy && ./dshctl.sh import ./backups/full-mig.tar.gz</code>
-      </div>
     </section>
+    `
+    }
   `;
 
   const openServiceConfigModal = (svc = null) => {
@@ -189,6 +227,10 @@ cd deploy && ./dshctl.sh import ./backups/full-mig.tar.gz</code>
               <input class="q-input" type="password" id="svc-token-input" placeholder="${svc?.has_auth_token ? '已配置，留空保持不变' : '可选 Bearer 令牌'}" value="" />
             </label>
           </div>
+          <label style="display:flex;flex-direction:column;gap:6px;">
+            <span style="font-size:13px;font-weight:600;color:var(--q-text-1);">自定义上游鉴权请求头（可选，每行一条 Key: Value，****** 表示保留原服务端密钥）</span>
+            <textarea class="q-input" id="svc-headers-input" rows="3" placeholder="例如：&#10;X-App-Key: your-key&#10;api-key: your-secret" style="font-family:var(--q-font-mono);font-size:12.5px;">${esc(formatCustomHeadersText(svc?.headers))}</textarea>
+          </label>
           <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
             <button type="button" class="q-btn q-btn--secondary q-btn--md" id="svc-cancel-btn">取消</button>
             <button type="button" class="q-btn q-btn--primary q-btn--md" id="svc-save-btn">保存节点配置</button>
@@ -203,6 +245,7 @@ cd deploy && ./dshctl.sh import ./backups/full-mig.tar.gz</code>
             : (el.querySelector('#svc-id-input')?.value || '').trim().toLowerCase();
           const rawUrls = (el.querySelector('#svc-urls-input')?.value || '').trim();
           const rawTok = (el.querySelector('#svc-token-input')?.value || '').trim();
+          const parsedHeaders = parseCustomHeadersText(el.querySelector('#svc-headers-input')?.value || '');
           if (isEditBuiltin && !rawUrls) {
             await api(`/admin/open-services/${encodeURIComponent(sid)}`, { method: 'DELETE' });
             closeModal();
@@ -216,6 +259,7 @@ cd deploy && ./dshctl.sh import ./backups/full-mig.tar.gz</code>
               .split(',')
               .map((s) => s.trim())
               .filter(Boolean),
+            headers: parsedHeaders,
           };
           if (!isEditBuiltin) {
             payload.title = (el.querySelector('#svc-title-input')?.value || '').trim();
@@ -627,37 +671,8 @@ dsh-open convert ./历史台账.doc --to pdf -o ./历史台账.pdf`;
 
   const exportBtn = view.querySelector('#ext-export-backup-btn');
   if (exportBtn) {
-    exportBtn.onclick = async () => {
-      exportBtn.disabled = true;
-      const origText = exportBtn.textContent;
-      exportBtn.textContent = '正在打包导出…';
-      try {
-        const resp = await fetch(`${BASE}/api/admin/backup/export`, {
-          credentials: 'same-origin',
-        });
-        if (!resp.ok) {
-          const errData = await resp.json().catch(() => ({}));
-          throw new Error(errData.error || `导出失败（HTTP ${resp.status}）`);
-        }
-        const blob = await resp.blob();
-        const disp = resp.headers.get('content-disposition') || '';
-        const m = disp.match(/filename="([^"]+)"/);
-        const filename = (m && m[1]) || 'dsh-platform-backup.tar.gz';
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 5000);
-        toast(`逻辑备份包 ${filename} 已生成并开始下载`);
-      } catch (err) {
-        toast((err && err.message) || '导出逻辑备份失败', 'danger');
-      } finally {
-        exportBtn.disabled = false;
-        exportBtn.textContent = origText;
-      }
+    exportBtn.onclick = () => {
+      void triggerPlatformBackupExport(exportBtn);
     };
   }
 

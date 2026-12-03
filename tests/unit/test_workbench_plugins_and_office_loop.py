@@ -784,8 +784,9 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
     bob_brw = {"x-test-user": "bob", "x-test-source": "browser"}
     adm_brw = {"x-test-user": "admin", "x-test-source": "browser"}
 
-    # 1. 验证 5 名内置真工具链数字员工、4 款官方开源本地 MCP、7 项内置技能（含国网材料写作、国网 Word 版式生成器与内网邮箱技能）
-    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 5
+    # 1. 验证内置数字员工（5 名默认开启 + 1 名按需开启扩展研发助手）、4 款官方开源本地 MCP、9 项内置技能
+    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 6
+    assert sum(1 for b in BUILTIN_DIGITAL_EMPLOYEES if b.get("default_enabled", True)) == 5
     assert all(b["item"] != "preset-platform-guide" for b in BUILTIN_DIGITAL_EMPLOYEES)
     assert [m["item"] for m in BUILTIN_GENERAL_MCPS] == ["mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"]
     assert [s["item"] for s in BUILTIN_GENERAL_SKILLS] == [
@@ -796,8 +797,10 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "sgcc-intranet-mail",
         "skill-sgcc-writing",
         "skill-sgcc-word",
+        "skill-sgcc-isc-jump",
+        "skill-dsh-intranet-spec",
     ]
-    assert all(s["default_enabled"] is True for s in BUILTIN_GENERAL_SKILLS)
+    assert all(s["default_enabled"] is True for s in BUILTIN_GENERAL_SKILLS if s["item"] != "skill-dsh-intranet-spec")
     assert all(m["default_enabled"] is True for m in BUILTIN_GENERAL_MCPS)
 
     # 模拟存量数据库残留已退役旧插件/旧专员/旧连接器与用户启用记录，调用 seed_builtins() 自动彻底清零
@@ -2208,16 +2211,39 @@ def test_business_app_bundled_native_digital_employee_passthrough_and_revocation
         "order": 25,
     }
 
-    def _pack_app_tgz(manifest_obj: dict) -> bytes:
+    def _pack_app_tgz(manifest_obj: dict, patch_yml: str = "") -> bytes:
         raw_manifest = json.dumps(manifest_obj, ensure_ascii=False, indent=2).encode("utf-8")
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w:gz") as tf:
             ti = tarfile.TarInfo("package/package.json")
             ti.size = len(raw_manifest)
             tf.addfile(ti, io.BytesIO(raw_manifest))
+            if patch_yml:
+                raw_patch = patch_yml.encode("utf-8")
+                tp = tarfile.TarInfo("package/cordis.patch.yml")
+                tp.size = len(raw_patch)
+                tf.addfile(tp, io.BytesIO(raw_patch))
         return buf.getvalue()
 
-    # 1. 上传携带 dsh.digitalEmployee + requiresHostBoot 的业务应用 .tgz 并授权给 alice 所在部门 d_xt
+    native_patch_yml = (
+        "- insert:\n"
+        "    - id: preset-equip-desktop\n"
+        "      name: '@deepseek-ai/dsh-agent-preset'\n"
+        "      config:\n"
+        "        id: equip-desktop\n"
+        "        name: 设备巡检专员\n"
+        "        avatar: 巡\n"
+        "        roleTitle: 现场核查 · 缺陷定级与底稿成稿\n"
+        "        description: 围绕同一巡检项目与左侧业务工作台同源协作。\n"
+        "        welcomePrompt: 支持导入巡检记录、核验缺陷等级并生成正式底稿。\n"
+        "        order: 25\n"
+        "        starterPrompts:\n"
+        "          - 导入最新机房巡检记录并核查严重缺陷项\n"
+        "          - 汇总当前项目待消缺清单并生成复核底稿\n"
+        "          - 按标准模板导出正式巡检通报文档\n"
+    )
+
+    # 1. 上传在 cordis.patch.yml 声明原生 @deepseek-ai/dsh-agent-preset + requiresHostBoot 的业务应用 .tgz 并授权给 alice 所在部门 d_xt
     r_pub = client.post(
         "/api/admin/catalog?visibility_mode=orgs&org_ids=d_xt&default_enabled=true",
         headers=adm_brw,
@@ -2231,10 +2257,11 @@ def test_business_app_bundled_native_digital_employee_passthrough_and_revocation
                     "category": "app",
                     "title": "设备巡检",
                     "requiresHostBoot": True,
+                    "bundle": {"patch": "./cordis.patch.yml"},
                     "market": {"title": "设备巡检工作台", "summary": "设备巡检全流程工作台"},
-                    "digitalEmployee": digital_emp_meta,
                 },
-            }
+            },
+            native_patch_yml,
         ),
     )
     assert r_pub.status_code == 200, r_pub.text
@@ -2243,21 +2270,25 @@ def test_business_app_bundled_native_digital_employee_passthrough_and_revocation
     pub_item = pub_resp["item"]
     assert pub_item["category"] == "app"
     assert pub_item["description"] == "设备巡检全流程工作台"
-    assert pub_item["spec"]["digitalEmployee"] == digital_emp_meta
+    assert any(p["presetId"] == "equip-desktop" for p in pub_item["spec"]["nativePresets"])
     assert pub_item["spec"]["requiresHostBoot"] is True
 
-    # 获权实例 alice 收到原样保留的 spec.digitalEmployee；未获权部门 bob 完全不可见
+    # 获权实例 alice 收到应用与自动提取合入数字员工目录的 preset-equip-desktop；未获权部门 bob 完全不可见
     alice_mkt = {r["item"]: r for r in client.get("/api/instance/market", headers=alice_inst).json()["items"]}
     bob_mkt = {r["item"]: r for r in client.get("/api/instance/market", headers=bob_inst).json()["items"]}
     assert "dsh-web-equip" in alice_mkt
-    assert alice_mkt["dsh-web-equip"]["spec"]["digitalEmployee"] == digital_emp_meta
+    assert "preset-equip-desktop" in alice_mkt
     assert "dsh-web-equip" not in bob_mkt
+    assert "preset-equip-desktop" not in bob_mkt
 
     # 2. 在真实 Node ESM 中驱动 dsh-web-market/host.js 与 presets.mjs 全链路同步：
     #    Case A: definitions 未装载 equip-desktop 时不透出；
     #    Case B: definitions 已静态装载 equip-desktop 且 nativePreset===true 时透出至 getRoster() 与 activeEmployeeFolders，且绝不调用 register / clonePluginsWithPersona 覆盖原生工具树；
     #    Case C: 部门撤权或下架后同步从 getRoster() 与 activeEmployeeFolders 移除，同时保留原生 definitions 不误删。
-    market_app_item_json = json.dumps(alice_mkt["dsh-web-equip"], ensure_ascii=False)
+    market_app_items_json = json.dumps(
+        [alice_mkt["dsh-web-equip"], alice_mkt["preset-equip-desktop"]],
+        ensure_ascii=False,
+    )
     host_uri = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/host.js").as_uri()
     dsh_home = tmp_path / "dsh-home"
     ws_root = tmp_path / "ws-root"
@@ -2334,7 +2365,7 @@ await mod.apply(fakeCtx);
 await new Promise((r) => setTimeout(r, 30));
 
 // Case A: 应用虽已授权，但当前实例未静态装载 equip-desktop -> 不进入名录与文件夹
-authorizedItems = [{market_app_item_json}];
+authorizedItems = {market_app_items_json};
 let rSyncA = await (await routes.get('/api/dsh-web-market/hot-sync')(new Request('http://127.0.0.1/api/dsh-web-market/hot-sync', {{ method: 'POST' }}))).json();
 const foldersFile = {json.dumps(str(dsh_home / "storages/enabled-employee-folders.json"))};
 const foldersA = JSON.parse(fs.readFileSync(foldersFile, 'utf8'));

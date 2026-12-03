@@ -26,11 +26,14 @@ for _pkg in $KEEP_PLUGINS; do
     fi
     _installed="$DSH_HOME/profiles/web/node_modules/${_pkg}"
     if grep -q "\"${_pkg}\"" "$DSH_HOME/profiles/web/package.json" 2>/dev/null; then
-        # profile 已声明依赖（预装或市场装的都算）就直接覆盖文件——
-        # 再走 dsh plugin add 会在已有 profile 上卡住，实例过不了就绪时限。
-        mkdir -p "$_installed"
-        cp -a "$_d/." "$_installed/"
-        grep -qxF "$_pkg" "$PLUGIN_LIST" || echo "$_pkg" >> "$PLUGIN_LIST"
+        # 若刚由同镜像黄金 Profile 克隆就绪且目录已存在，直接跳过重复拷贝实现毫秒级放行
+        if [ "${DSH_BUNDLE_CACHE_RESET:-0}" = "1" ] && [ -d "$_installed" ] && [ -f "$DSH_HOME/profiles/web/.golden-meta.json" ]; then
+            grep -qxF "$_pkg" "$PLUGIN_LIST" || echo "$_pkg" >> "$PLUGIN_LIST"
+        else
+            mkdir -p "$_installed"
+            cp -a "$_d/." "$_installed/"
+            grep -qxF "$_pkg" "$PLUGIN_LIST" || echo "$_pkg" >> "$PLUGIN_LIST"
+        fi
     else
         echo "[dsh-web] 安装预装插件 ${_pkg}"
         if dsh plugin --profile web add -w "file://${_d}/"; then

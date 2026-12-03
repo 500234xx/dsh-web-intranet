@@ -99,9 +99,8 @@ const platformManaged = [
   "ui-settings-agent-loop",      // 同上
   "ui-settings-subagent",        // 同上
   "ui-agent-preset",             // 原生开发者预设页与芯片 → dsh-web-market 三幕式「数字员工」顶替
-  "preset-ptc",                  // 隐藏上游开发者向 PTC/Minimal/Cordis 技术预设，收敛为标准「通用助手」+ 数字员工
+  "preset-ptc",                  // 隐藏上游开发者向 PTC/Minimal 技术预设；preset-cordis 保留供按需启用「DSH 扩展开发助手」
   "preset-minimal",
-  "preset-cordis",
   "ui-schedule",                 // 侧栏「自动化任务」入口 → 严守左侧一级导航仅保留「对话 / 资料库 / 工具箱 / 已授权业务应用」
   "ui-model-selection",          // 员工端收敛为唯一逻辑模型（渝电光明），对用户隐藏模型切换菜单与深度思考开关
   "ui-permission",               // 权限模式选择器（仅可查看/工作区内修改/完全权限）→ 单一受控工作空间下固定默认工作区内修改，无需向业务用户暴露底层沙箱开关

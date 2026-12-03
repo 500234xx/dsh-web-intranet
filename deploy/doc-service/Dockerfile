@@ -11,16 +11,20 @@ RUN if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
     fi \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
-       tini file fontconfig fonts-noto-cjk poppler-utils qpdf zip unzip \
+       tini file fontconfig fonts-noto-cjk fonts-arphic-ukai fonts-arphic-uming fonts-wqy-zenhei \
+       fonts-liberation2 fonts-crosextra-carlito fonts-crosextra-caladea \
+       poppler-utils qpdf zip unzip \
        7zip p7zip-rar \
        libreoffice-core-nogui libreoffice-writer-nogui libreoffice-calc-nogui libreoffice-impress-nogui libreoffice-java-common \
        openjdk-17-jre-headless \
-    && fc-cache -f \
-    && mkdir -p /opt/dsh-runtime/office/program /opt/dsh-runtime/java/bin /opt/dsh-runtime/7zip \
+    && mkdir -p /opt/dsh-fonts /opt/dsh-runtime/office/program /opt/dsh-runtime/java/bin /opt/dsh-runtime/7zip \
     && ln -sfn /usr/bin/soffice /opt/dsh-runtime/office/program/soffice \
     && ln -sfn /usr/bin/java /opt/dsh-runtime/java/bin/java \
     && ln -sfn /usr/bin/7z /opt/dsh-runtime/7zip/7z \
     && rm -rf /var/lib/apt/lists/*
+
+COPY --from=deploy_root fonts/65-sgcc-doc-aliases.conf /etc/fonts/conf.d/65-sgcc-doc-aliases.conf
+RUN fc-cache -f
 
 WORKDIR /app
 COPY requirements.txt /app/requirements.txt

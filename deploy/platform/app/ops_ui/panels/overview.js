@@ -175,21 +175,21 @@ export async function renderOverview(view, toolsEl) {
             <span class="q-section-title">管理员常用操作向导</span>
           </div>
           <div class="ops-guide-grid">
-            <button type="button" class="ops-guide-card" data-guide="new-preset">
-              <span class="ops-guide-card__title">新建或管理数字员工</span>
-              <span class="ops-guide-card__desc">可视化编写或智能生成官方数字员工，免打包即刻发布</span>
+            <button type="button" class="ops-guide-card" data-guide="service-center">
+              <span class="ops-guide-card__title">打开服务中心（接口手册）</span>
+              <span class="ops-guide-card__desc">查阅 OpenAPI 3.1 智能体对话、模型池与公共能力接口并在线联调</span>
             </button>
             <button type="button" class="ops-guide-card" data-guide="org-acl">
-              <span class="ops-guide-card__title">按部门配置应用权限</span>
-              <span class="ops-guide-card__desc">按四级组织树精准指定业务应用与工具的可见范围</span>
+              <span class="ops-guide-card__title">业务应用与能力授权</span>
+              <span class="ops-guide-card__desc">按四级组织树分发业务应用与数字员工，或执行 7 项离线兼容性预检</span>
             </button>
             <button type="button" class="ops-guide-card" data-guide="keep-alive">
-              <span class="ops-guide-card__title">配置成员准入与常驻保活</span>
-              <span class="ops-guide-card__desc">管理组织子树准入白名单，或为值守账号开启实例常驻保活</span>
+              <span class="ops-guide-card__title">花名册导入与实例配额</span>
+              <span class="ops-guide-card__desc">网页上传 Excel/CSV 组织花名册，配置准入范围与常驻保活</span>
             </button>
             <button type="button" class="ops-guide-card" data-guide="egress">
-              <span class="ops-guide-card__title">配置联网访问策略</span>
-              <span class="ops-guide-card__desc">当前：${esc(egressModeText)}（共有 ${Number(d.egress_rules_count || 0)} 条规则）</span>
+              <span class="ops-guide-card__title">免命令行日志与联网策略</span>
+              <span class="ops-guide-card__desc">当前：${esc(egressModeText)}（支持一键导出脱敏诊断包与容器日志查看）</span>
             </button>
           </div>
         </section>
@@ -237,24 +237,30 @@ export async function renderOverview(view, toolsEl) {
   `;
 
   view.querySelector('#ov-attention-strip')?.addEventListener('click', () => {
-    void switchPanel('catalog', { tab: 'reviews' });
+    void switchPanel('operations', { section: 'catalog', tab: 'reviews' });
   });
-  view.querySelector('#metric-users')?.addEventListener('click', () => void switchPanel('users'));
-  view.querySelector('#metric-sessions')?.addEventListener('click', () => void switchPanel('governance', { tab: 'audit' }));
-  view.querySelector('#metric-catalog')?.addEventListener('click', () => void switchPanel('catalog'));
-  view.querySelector('#metric-library')?.addEventListener('click', () => void switchPanel('users'));
+  view.querySelector('#metric-users')?.addEventListener('click', () => void switchPanel('foundation', { section: 'users' }));
+  view.querySelector('#metric-sessions')?.addEventListener('click', () => void switchPanel('monitoring', { section: 'audit' }));
+  view.querySelector('#metric-catalog')?.addEventListener('click', () => void switchPanel('operations', { section: 'catalog' }));
+  view.querySelector('#metric-library')?.addEventListener('click', () => void switchPanel('foundation', { section: 'users' }));
 
-  view.querySelector('#ov-go-presets')?.addEventListener('click', () => void switchPanel('catalog', { tab: 'presets' }));
-  view.querySelector('#ov-go-models')?.addEventListener('click', () => void switchPanel('governance', { tab: 'models' }));
-  view.querySelector('#ov-go-audit')?.addEventListener('click', () => void switchPanel('governance', { tab: 'audit' }));
+  view.querySelector('#ov-go-presets')?.addEventListener('click', () =>
+    void switchPanel('operations', { section: 'catalog', tab: 'presets' }),
+  );
+  view.querySelector('#ov-go-models')?.addEventListener('click', () =>
+    void switchPanel('operations', { section: 'models' }),
+  );
+  view.querySelector('#ov-go-audit')?.addEventListener('click', () =>
+    void switchPanel('monitoring', { section: 'audit' }),
+  );
 
   view.querySelectorAll('[data-guide]').forEach((card) => {
     card.addEventListener('click', () => {
       const g = card.getAttribute('data-guide');
-      if (g === 'new-preset') void switchPanel('catalog', { tab: 'presets', openNewPreset: true });
-      else if (g === 'org-acl') void switchPanel('catalog', { tab: 'apps' });
-      else if (g === 'keep-alive') void switchPanel('users', { tab: 'list' });
-      else if (g === 'egress') void switchPanel('governance', { tab: 'security' });
+      if (g === 'service-center') window.open('api-docs', '_blank', 'noopener');
+      else if (g === 'org-acl') void switchPanel('operations', { section: 'catalog', tab: 'apps' });
+      else if (g === 'keep-alive') void switchPanel('foundation', { section: 'users', tab: 'list' });
+      else if (g === 'egress') void switchPanel('monitoring', { section: 'logs' });
     });
   });
 }

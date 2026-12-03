@@ -53,6 +53,7 @@ from app.open_gateway import (
     dispatch_mcp_jsonrpc,
     register_open_gateway_routes,
 )
+from app.service_center import register_service_center_routes
 from app.security import (
     BrowserFrameStore,
     EgressWhitelistStore,
@@ -1017,6 +1018,196 @@ def instance_restart(request: Request):
     return {"ok": True, "stopped": stopped, "spawn_url": f"/hub/spawn/{qname}"}
 
 
+def _perform_instance_plugin_reset(actor: str, target_user: str) -> tuple[int, dict]:
+    """一键重置指定用户的插件运行环境为镜像预烘焙黄金 Profile（保留工作空间文件与对话历史零丢失）。"""
+    qname = urllib.parse.quote(target_user, safe="")
+    nonce = catalog_store.mark_user_profile_reset(actor, target_user)
+    try:
+        httpx.post(
+            f"{GUARDIAN_URL}/instances/reset-plugins",
+            headers={"Authorization": f"Bearer {SERVICE_TOKEN}"},
+            json={"username": target_user},
+            timeout=10.0,
+        )
+    except Exception:
+        pass
+
+    user = _hub_user(target_user)
+    stopped: list[str] = []
+    if user:
+        servers = user.get("servers") or {}
+        for sname in list(servers.keys()):
+            del_path = (
+                f"/users/{qname}/server"
+                if sname in ("", "default")
+                else f"/users/{qname}/servers/{urllib.parse.quote(sname, safe='')}"
+            )
+            try:
+                r = _hub_delete(del_path)
+                if r.status_code in (200, 202, 204):
+                    stopped.append(sname or "default")
+            except httpx.HTTPError:
+                continue
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            cur = _hub_user(target_user) or {}
+            if not (cur.get("servers") or {}):
+                break
+            time.sleep(0.4)
+        try:
+            sp_res = _hub_post(f"/users/{qname}/server")
+            if sp_res.status_code in (404, 405):
+                _hub_post(f"/users/{qname}/servers/")
+        except httpx.HTTPError:
+            pass
+
+    audit_store.record(
+        actor,
+        "instance_reset_plugins",
+        target_user,
+        {"reset_nonce": nonce, "stopped": len(stopped)},
+    )
+    return 200, {
+        "ok": True,
+        "username": target_user,
+        "reset_nonce": nonce,
+        "stopped": stopped,
+        "spawn_url": f"/hub/spawn/{qname}",
+    }
+
+
+def instance_reset_plugins(request: Request):
+    """员工在设置页自助重置本人工作台插件运行环境（恢复黄金 Profile，工作空间与历史对话零丢失）。"""
+    name, source = _identify(request)
+    if not name or source != "browser":
+        return JSONResponse({"error": "login required"}, status_code=403)
+    code, payload = _perform_instance_plugin_reset(name, name)
+    return JSONResponse(payload, status_code=code)
+
+
+def ops_reset_instance_plugins(username: str, request: Request):
+    """管理员在 /ops 运维监控面板一键为指定成员重置实例插件运行环境。"""
+    actor, err = _require_admin(request)
+    if err:
+        return err
+    target = str(username or "").strip()
+    if not target:
+        return JSONResponse({"error": "用户名不能为空"}, status_code=400)
+    code, payload = _perform_instance_plugin_reset(actor, target)
+    return JSONResponse(payload, status_code=code)
+
+
+async def ops_diagnostics_logs(request: Request):
+    """免 SSH 在线日志查看器：统一读取核心控制面服务、指定用户实例（含履约日志）或托管应用最近日志并脱敏。"""
+    _, err = _require_admin(request)
+    if err:
+        return err
+    scope = (request.query_params.get("scope") or "core").strip().lower()
+    target = (request.query_params.get("target") or "platform").strip()
+    try:
+        tail = max(20, min(int(request.query_params.get("tail") or 200), 800))
+    except ValueError:
+        tail = 200
+
+    if scope == "core":
+        path = "/logs/core"
+        params = {"service": target.lower(), "tail": str(tail)}
+    elif scope == "instance":
+        path = "/logs/instance"
+        params = {"username": target, "tail": str(tail)}
+    elif scope == "app":
+        path = "/apps/logs"
+        params = {"service_name": target.lower(), "tail": str(tail)}
+    else:
+        return JSONResponse({"error": f"未知的日志查询范围: {scope}"}, status_code=400)
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as cli:
+            r = await cli.get(
+                f"{GUARDIAN_URL}{path}",
+                params=params,
+                headers={"Authorization": f"Bearer {SERVICE_TOKEN}"},
+            )
+    except httpx.HTTPError as exc:
+        return JSONResponse({"error": f"连接守护服务读取日志失败: {exc}"}, status_code=502)
+
+    if r.status_code != 200:
+        detail = r.json().get("error") if r.headers.get("content-type", "").startswith("application/json") else r.text[:200]
+        return JSONResponse({"error": detail or "日志目标不存在或未运行"}, status_code=r.status_code)
+
+    data = dict(r.json() if isinstance(r.json(), dict) else {})
+    if "logs" in data:
+        data["logs"] = scrub_secrets(str(data.get("logs") or ""))
+    if isinstance(data.get("boot_logs"), dict):
+        data["boot_logs"] = {
+            str(k): scrub_secrets(str(v or ""))
+            for k, v in data["boot_logs"].items()
+        }
+    return data
+
+
+async def ops_diagnostics_bundle(request: Request):
+    """一键导出脱敏诊断包（.zip）：含链路拨测快照、配额配置、最近异常审计与核心/目标用户容器日志，全程免 SSH。"""
+    import io as _io
+    import zipfile as _zipfile
+    from fastapi.responses import Response
+
+    actor, err = _require_admin(request)
+    if err:
+        return err
+    target_user = (request.query_params.get("username") or "").strip()
+    health_snap = await asyncio.to_thread(ops_health, request)
+    quotas_snap = _runtime_quotas()
+    recent_err_logs = [
+        r for r in audit_store.list(200)
+        if r.get("is_error") or "deny" in str(r.get("action") or "") or "block" in str(r.get("action") or "")
+    ][:100]
+
+    buf = _io.BytesIO()
+    with _zipfile.ZipFile(buf, mode="w", compression=_zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("health.json", scrub_secrets(json.dumps(health_snap, ensure_ascii=False, indent=2)))
+        zf.writestr("runtime_quotas.json", json.dumps(quotas_snap, ensure_ascii=False, indent=2))
+        zf.writestr("recent_alerts.json", scrub_secrets(json.dumps(recent_err_logs, ensure_ascii=False, indent=2)))
+        try:
+            async with httpx.AsyncClient(timeout=6.0) as cli:
+                for svc in ("hub", "platform", "model-gateway", "doc-service", "egress-proxy"):
+                    try:
+                        lr = await cli.get(
+                            f"{GUARDIAN_URL}/logs/core",
+                            params={"service": svc, "tail": "200"},
+                            headers={"Authorization": f"Bearer {SERVICE_TOKEN}"},
+                        )
+                        if lr.status_code == 200:
+                            zf.writestr(f"logs/core-{svc}.log", scrub_secrets(str(lr.json().get("logs") or "")))
+                    except Exception:
+                        continue
+                if target_user:
+                    try:
+                        ur = await cli.get(
+                            f"{GUARDIAN_URL}/logs/instance",
+                            params={"username": target_user, "tail": "250"},
+                            headers={"Authorization": f"Bearer {SERVICE_TOKEN}"},
+                        )
+                        if ur.status_code == 200:
+                            ud = ur.json()
+                            zf.writestr(f"logs/instance-{target_user}.log", scrub_secrets(str(ud.get("logs") or "")))
+                            for bname, btxt in (ud.get("boot_logs") or {}).items():
+                                zf.writestr(f"logs/instance-{target_user}-{bname}", scrub_secrets(str(btxt or "")))
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+    audit_store.record(actor, "diagnostics_export", target_user or "cluster", {})
+    ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M%S")
+    fname = f"dsh-diagnostics-{ts}.zip"
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"', "Cache-Control": "no-store"},
+    )
+
+
 def ops_stop_instance(username: str, request: Request):
     """停掉某用户的全部运行实例（强制下线）。仅平台管理员。"""
     name, err = _require_admin(request)
@@ -1735,6 +1926,28 @@ _LITELLM = os.environ.get(
 _LITELLM_KEY = os.environ.get("LITELLM_MASTER_KEY", "")
 
 
+_DEFAULT_MODEL_TIERS = [
+    {
+        "id": "dsh-default",
+        "name": "渝电光明 · 主力通用池",
+        "default": "intranet-chat",
+        "contextWindow": 200000,
+    },
+    {
+        "id": "dsh-fast",
+        "name": "渝电光明 · 轻量快答池",
+        "fallbackTier": "dsh-default",
+        "contextWindow": 128000,
+    },
+    {
+        "id": "dsh-vl",
+        "name": "渝电光明 · 多模态视觉池",
+        "fallbackTier": "dsh-default",
+        "contextWindow": 128000,
+    },
+]
+
+
 def _tier_defs() -> list:
     try:
         tiers = json.loads(os.environ.get("DSH_MODEL_TIERS") or "[]")
@@ -1742,14 +1955,7 @@ def _tier_defs() -> list:
         tiers = []
     valid = [t for t in tiers if isinstance(t, dict) and t.get("id")]
     if not valid:
-        return [
-            {
-                "id": "dsh-default",
-                "name": "渝电光明",
-                "default": "intranet-chat",
-                "contextWindow": 200000,
-            }
-        ]
+        return [dict(x) for x in _DEFAULT_MODEL_TIERS]
     return valid
 
 
@@ -1761,9 +1967,41 @@ def _primary_model_id() -> str:
     return defs[0]["id"]
 
 
+def _normalize_model_api_base(raw_url: str) -> str:
+    """将完整端点（如 .../chat/completions）或 OpenAI 根路径统一规整为 LiteLLM api_base，零厂商后缀强加。"""
+    clean = str(raw_url or "").strip().rstrip("/")
+    if clean.endswith("/chat/completions"):
+        clean = clean[: -len("/chat/completions")].rstrip("/")
+    return clean
+
+
+def _merge_model_headers(raw_headers, prev_headers: dict | None = None) -> dict[str, str]:
+    """合并上游模型节点自定义鉴权/路由 Header 字典：对 ****** 掩码占位自动继承已存密文。"""
+    prev = prev_headers if isinstance(prev_headers, dict) else {}
+    incoming = raw_headers if isinstance(raw_headers, dict) else {}
+    clean: dict[str, str] = {}
+    for k, v in incoming.items():
+        ck = str(k or "").strip()[:80]
+        if not ck or any(ch in ck for ch in ("\r", "\n", ":")):
+            continue
+        sv = str(v if v is not None else "")[:512]
+        if any(ch in sv for ch in ("\r", "\n")):
+            continue
+        if sv in ("******", "") and ck in prev:
+            clean[ck] = str(prev[ck])[:512]
+        elif sv and sv != "******":
+            clean[ck] = sv
+    return clean
+
+
+def _mask_model_headers(headers) -> dict[str, str]:
+    if not isinstance(headers, dict):
+        return {}
+    return {str(k): "******" for k in headers if str(k).strip()}
+
+
 def _pool() -> dict:
-    """池 = 部署侧 LLM_MODELS 播种 + 运营台加的模型（存平台库）。
-    env 是基底不可删；台加的可删（主用/热备引用时拒删）。"""
+    """池 = 部署侧 LLM_MODELS 播种 + 运营台加的模型节点（存平台库，支持完整端点 URL、自定义 Header 字典与权重）。"""
     pool = {}
     try:
         models = json.loads(os.environ.get("LLM_MODELS") or "[]")
@@ -1782,17 +2020,67 @@ def _pool() -> dict:
     return pool
 
 
-def _tier_map() -> dict:
+def _tier_routes() -> dict[str, list[str]]:
+    """读取各逻辑模型池显式绑定的 1~N 个上游节点列表（支持多节点加权负载均衡）。"""
     from app.foundation import ConfigStore
 
+    all_cfg = ConfigStore(engine).get_all()
     try:
-        saved = json.loads(
-            ConfigStore(engine).get_all().get("model_tiers") or "{}")
+        saved_routes = json.loads(all_cfg.get("model_pool_routes") or "{}")
     except ValueError:
-        saved = {}
+        saved_routes = {}
+    try:
+        saved_single = json.loads(all_cfg.get("model_tiers") or "{}")
+    except ValueError:
+        saved_single = {}
+    pool_map = _pool()
+    first = next(iter(pool_map), "")
+    routes: dict[str, list[str]] = {}
+    for t in _tier_defs():
+        tid = t["id"]
+        raw_r = saved_routes.get(tid)
+        nodes: list[str] = []
+        if isinstance(raw_r, list):
+            nodes = [str(x).strip() for x in raw_r if str(x).strip() in pool_map]
+        elif tid in saved_single and str(saved_single[tid]).strip() in pool_map:
+            nodes = [str(saved_single[tid]).strip()]
+        elif t.get("default") and str(t["default"]).strip() in pool_map:
+            nodes = [str(t["default"]).strip()]
+        elif not t.get("fallbackTier") and first:
+            nodes = [first]
+        # 去重保序
+        dedup: list[str] = []
+        for nid in nodes:
+            if nid not in dedup:
+                dedup.append(nid)
+        routes[tid] = dedup
+    return routes
+
+
+def _effective_tier_routes() -> tuple[dict[str, list[str]], dict[str, str]]:
+    """计算各逻辑模型池实际生效的节点列表（未单独配节点的 dsh-fast / dsh-vl 自动回退至 dsh-default 主力池）。"""
+    explicit = _tier_routes()
+    primary_id = _primary_model_id()
     first = next(iter(_pool()), "")
-    return {t["id"]: saved.get(t["id"]) or t.get("default") or first
-            for t in _tier_defs()}
+    primary_nodes = explicit.get(primary_id) or ([first] if first else [])
+    effective: dict[str, list[str]] = {}
+    inherited_from: dict[str, str] = {}
+    for t in _tier_defs():
+        tid = t["id"]
+        own = explicit.get(tid) or []
+        if own:
+            effective[tid] = list(own)
+        else:
+            fb = str(t.get("fallbackTier") or primary_id).strip() or primary_id
+            effective[tid] = list(explicit.get(fb) or primary_nodes)
+            if tid != fb and effective[tid]:
+                inherited_from[tid] = fb
+    return effective, inherited_from
+
+
+def _tier_map() -> dict:
+    eff, _ = _effective_tier_routes()
+    return {tid: (nodes[0] if nodes else "") for tid, nodes in eff.items()}
 
 
 def _backup_pool_id() -> str:
@@ -1809,19 +2097,54 @@ def _litellm(method: str, path: str, body=None) -> httpx.Response:
         json=body, timeout=15)
 
 
-def _apply_tier(tier_id: str, pool_id: str) -> str | None:
-    """逻辑模型重指向池模型：先撤该 model_name 的旧部署再新建，
-    避免同名多部署被负载均摊。返回错误串或 None。"""
-    m = _pool().get(pool_id)
-    if not m:
-        return f"模型池里没有 {pool_id}"
-    params = {
-        "model": f"openai/{m['upstream']}",
-        "api_base": m.get("base_url") or "os.environ/LLM_UPSTREAM_BASE_URL",
-        "api_key": m.get("api_key") or "os.environ/LLM_UPSTREAM_API_KEY",
+def _litellm_params_for_node(m: dict) -> dict:
+    raw_url = str(m.get("endpoint_url") or m.get("base_url") or "").strip()
+    api_base = _normalize_model_api_base(raw_url) if raw_url else "os.environ/LLM_UPSTREAM_BASE_URL"
+    env_extra: dict[str, str] = {}
+    raw_env_extra = (os.environ.get("LLM_UPSTREAM_EXTRA_HEADERS") or "").strip()
+    if raw_env_extra:
+        try:
+            parsed = json.loads(raw_env_extra)
+            if isinstance(parsed, dict):
+                env_extra = {str(k): str(v) for k, v in parsed.items() if str(k).strip()}
+        except ValueError:
+            pass
+    node_hdrs = m.get("headers") if isinstance(m.get("headers"), dict) else {}
+    merged_hdrs = {
+        **env_extra,
+        **{str(k).strip(): str(v) for k, v in node_hdrs.items() if str(k).strip()},
     }
-    if os.environ.get("LLM_UPSTREAM_EXTRA_HEADERS"):
+    raw_key = str(m.get("api_key") or "").strip()
+    if raw_key:
+        api_key = raw_key
+    elif merged_hdrs:
+        api_key = "custom-header-auth"
+    else:
+        api_key = "os.environ/LLM_UPSTREAM_API_KEY"
+    params: dict = {
+        "model": f"openai/{m['upstream']}",
+        "api_base": api_base,
+        "api_key": api_key,
+    }
+    if merged_hdrs:
+        params["extra_headers"] = merged_hdrs
+    elif raw_env_extra and not env_extra:
         params["extra_headers"] = "os.environ/LLM_UPSTREAM_EXTRA_HEADERS"
+    try:
+        weight = int(m.get("weight") or 1)
+    except (TypeError, ValueError):
+        weight = 1
+    if weight > 1:
+        params["weight"] = min(weight, 100)
+    return params
+
+
+def _apply_tier_nodes(tier_id: str, pool_ids: list[str]) -> str | None:
+    """将逻辑模型池同步至 LiteLLM：先清该 model_name 旧部署，再逐节点注册以实现多节点加权负载均衡与故障转移。"""
+    pool_map = _pool()
+    valid_nodes = [pid for pid in pool_ids if pid in pool_map]
+    if not valid_nodes:
+        return f"模型池节点为空或不存在: {pool_ids}"
     try:
         info = _litellm("GET", "/model/info")
         if info.status_code == 200:
@@ -1829,26 +2152,35 @@ def _apply_tier(tier_id: str, pool_id: str) -> str | None:
                 if d.get("model_name") == tier_id:
                     _litellm("POST", "/model/delete",
                              {"id": (d.get("model_info") or {}).get("id")})
-        r = _litellm("POST", "/model/new",
-                     {"model_name": tier_id, "litellm_params": params})
-        if r.status_code != 200:
-            return f"model/new HTTP {r.status_code}: {r.text[:150]}"
+        for pid in valid_nodes:
+            params = _litellm_params_for_node(pool_map[pid])
+            r = _litellm("POST", "/model/new",
+                         {"model_name": tier_id, "litellm_params": params})
+            if r.status_code != 200:
+                return f"model/new({pid}) HTTP {r.status_code}: {r.text[:150]}"
     except httpx.HTTPError as exc:
         return str(exc)[:200]
     return None
 
 
+def _apply_tier(tier_id: str, pool_id: str | list[str]) -> str | None:
+    nodes = [pool_id] if isinstance(pool_id, str) else list(pool_id)
+    return _apply_tier_nodes(tier_id, nodes)
+
+
 def _apply_tiers() -> None:
-    tmap = _tier_map()
+    eff, _ = _effective_tier_routes()
     primary_id = _primary_model_id()
-    primary_pool = tmap.get(primary_id) or next(iter(_pool()), "")
-    for tier_id, pool_id in tmap.items():
-        err = _apply_tier(tier_id, pool_id)
+    primary_nodes = eff.get(primary_id) or ([next(iter(_pool()), "")] if _pool() else [])
+    for tier_id, node_ids in eff.items():
+        if not node_ids:
+            continue
+        err = _apply_tier_nodes(tier_id, node_ids)
         if err:
-            print(f"[model-gateway] {tier_id}→{pool_id} 应用失败: {err}",
+            print(f"[model-gateway] {tier_id}→{node_ids} 应用失败: {err}",
                   flush=True)
-    if primary_pool and "dsh-default" not in tmap:
-        _apply_tier("dsh-default", primary_pool)
+    if primary_nodes and "dsh-default" not in eff:
+        _apply_tier_nodes("dsh-default", primary_nodes)
 
 
 def _apply_tiers_with_retry(attempts: int = 12) -> None:
@@ -1882,22 +2214,42 @@ def ops_model_tiers(request: Request):
             if isinstance(m, dict) and m.get("id")}
     except ValueError:
         env_ids = set()
-    tmap = _tier_map()
+    explicit_routes = _tier_routes()
+    eff_routes, inherited_from = _effective_tier_routes()
+    tmap = {tid: (nodes[0] if nodes else "") for tid, nodes in eff_routes.items()}
     primary_id = _primary_model_id()
     return {
         "primary_id": primary_id,
         "backup_pool": _backup_pool_id(),
-        "tiers": [{"id": t["id"], "name": t.get("name", t["id"]),
-                   "contextWindow": t.get("contextWindow")}
-                  for t in _tier_defs()],
-        # api_key 永不出端点——回显只带接口地址与窗口
+        "tiers": [
+            {
+                "id": t["id"],
+                "name": t.get("name", t["id"]),
+                "contextWindow": t.get("contextWindow"),
+                "fallbackTier": t.get("fallbackTier") or "",
+                "inherited_from": inherited_from.get(t["id"], ""),
+            }
+            for t in _tier_defs()
+        ],
+        # api_key 与自定义 headers 密文值永不出服务端
         "pool": [
-            {"id": k, "name": m.get("name", k), "upstream": m["upstream"],
-             "source": "env" if k in env_ids else "console",
-             "base_url": m.get("base_url", ""),
-             "contextWindow": m.get("contextWindow", "")}
-            for k, m in _pool().items()],
+            {
+                "id": k,
+                "name": m.get("name", k),
+                "upstream": m["upstream"],
+                "source": "env" if k in env_ids else "console",
+                "base_url": m.get("base_url", ""),
+                "endpoint_url": m.get("endpoint_url") or m.get("base_url", ""),
+                "weight": int(m.get("weight") or 1),
+                "has_api_key": bool(m.get("api_key")),
+                "headers": _mask_model_headers(m.get("headers")),
+                "contextWindow": m.get("contextWindow", ""),
+            }
+            for k, m in _pool().items()
+        ],
         "mapping": tmap,
+        "pool_routes": explicit_routes,
+        "effective_routes": eff_routes,
         "live": live,
     }
 
@@ -1992,13 +2344,19 @@ async def ops_discover_pool_models(request: Request):
     except Exception:
         return JSONResponse({"error": "bad json"}, 400)
 
-    clean_base, url_err = _validate_upstream_model_base_url(body.get("base_url") or "")
+    raw_probe_url = str(body.get("endpoint_url") or body.get("base_url") or "").strip()
+    clean_base, url_err = _validate_upstream_model_base_url(raw_probe_url)
     if url_err or not clean_base:
         return JSONResponse({"error": url_err or "无效的上游接口地址"}, 400)
+    clean_base = _normalize_model_api_base(clean_base)
 
+    existing_node = _pool().get(str(body.get("model_id") or "").strip()) or {}
     api_key = str(body.get("api_key") or "").strip()
-    headers = {"Accept": "application/json"}
-    if api_key:
+    if api_key == "******":
+        api_key = str(existing_node.get("api_key") or "").strip()
+    custom_hdrs = _merge_model_headers(body.get("headers"), existing_node.get("headers"))
+    headers = {"Accept": "application/json", **custom_hdrs}
+    if api_key and not any(k.lower() == "authorization" for k in headers):
         headers["Authorization"] = f"Bearer {api_key}"
 
     if clean_base.endswith("/models"):
@@ -2078,7 +2436,7 @@ async def ops_discover_pool_models(request: Request):
 
 
 async def ops_add_pool_model(request: Request):
-    """加池模型（多上游）：接口地址/密钥留空回落部署 env 的上游。"""
+    """新增模型池上游节点：支持完整端点 URL（不强制拼接 /V2）、自定义鉴权 Headers 字典与负载均衡权重。"""
     name, err = _require_admin(request)
     if err:
         return err
@@ -2088,21 +2446,39 @@ async def ops_add_pool_model(request: Request):
         return JSONResponse({"error": "bad json"}, 400)
     mid = str(body.get("id") or "").strip()
     upstream = str(body.get("upstream") or "").strip()
-    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,60}", mid):
-        return JSONResponse({"error": "模型 id 只能小写字母数字与连字符"}, 400)
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,60}", mid):
+        return JSONResponse({"error": "节点 id 只能使用小写字母、数字、连字符或下划线"}, 400)
     if not upstream or len(upstream) > 200:
         return JSONResponse({"error": "要填真实上游模型名"}, 400)
     if mid in _pool():
         return JSONResponse({"error": f"池里已有 {mid}"}, 409)
-    base_url = str(body.get("base_url") or "").strip().rstrip("/")
-    if base_url and not base_url.startswith(("http://", "https://")):
-        return JSONResponse({"error": "接口地址要以 http(s):// 开头"}, 400)
-    entry = {"id": mid, "name": str(body.get("name") or mid)[:80],
-             "upstream": upstream}
-    if base_url:
-        entry["base_url"] = base_url
-    if str(body.get("api_key") or "").strip():
-        entry["api_key"] = str(body["api_key"]).strip()
+    raw_ep = str(body.get("endpoint_url") or body.get("base_url") or "").strip().rstrip("/")
+    if raw_ep:
+        valid_ep, ep_err = _validate_upstream_model_base_url(raw_ep)
+        if ep_err or not valid_ep:
+            return JSONResponse({"error": ep_err or "接口地址不合法"}, 400)
+        raw_ep = valid_ep
+    norm_base = _normalize_model_api_base(raw_ep) if raw_ep else ""
+    try:
+        weight = max(1, min(100, int(body.get("weight") or 1)))
+    except (TypeError, ValueError):
+        weight = 1
+    custom_headers = _merge_model_headers(body.get("headers"), None)
+
+    entry: dict = {
+        "id": mid,
+        "name": str(body.get("name") or mid)[:80],
+        "upstream": upstream,
+        "weight": weight,
+    }
+    if raw_ep:
+        entry["endpoint_url"] = raw_ep
+        entry["base_url"] = norm_base
+    raw_key = str(body.get("api_key") or "").strip()
+    if raw_key and raw_key != "******":
+        entry["api_key"] = raw_key
+    if custom_headers:
+        entry["headers"] = custom_headers
     if body.get("contextWindow"):
         entry["contextWindow"] = body["contextWindow"]
     if body.get("maxOutput"):
@@ -2111,11 +2487,105 @@ async def ops_add_pool_model(request: Request):
 
     stored = _pool_stored()
     stored.append(entry)
-    ConfigStore(engine).set(name, "model_pool", json.dumps(stored))
-    audit_store.record(name, "model_pool_add", mid,
-                       {"upstream": upstream, "own_upstream": bool(base_url)})
-    safe_model = {k: v for k, v in entry.items() if k != "api_key"}
+    ConfigStore(engine).set(name, "model_pool", json.dumps(stored, ensure_ascii=False))
+    audit_store.record(
+        name,
+        "model_pool_add",
+        mid,
+        {
+            "upstream": upstream,
+            "own_upstream": bool(raw_ep),
+            "weight": weight,
+            "header_keys": sorted(custom_headers.keys()),
+        },
+    )
+    safe_model = {k: v for k, v in entry.items() if k not in ("api_key", "headers")}
     safe_model["has_api_key"] = bool(entry.get("api_key"))
+    safe_model["headers"] = _mask_model_headers(entry.get("headers"))
+    return {"ok": True, "model": safe_model}
+
+
+async def ops_update_pool_model(model_id: str, request: Request):
+    """编辑已有台加模型节点（保留 ****** 未改动的密钥与自定义 Header，并热重放所有关联逻辑模型池）。"""
+    name, err = _require_admin(request)
+    if err:
+        return err
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "bad json"}, 400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "bad json"}, 400)
+    from app.foundation import ConfigStore
+
+    stored = _pool_stored()
+    idx = next((i for i, x in enumerate(stored) if x.get("id") == model_id), -1)
+    if idx < 0:
+        return JSONResponse({"error": "未找到对应的台加模型节点（部署侧基底不可改）"}, 404)
+    prev = dict(stored[idx])
+    upstream = str(body.get("upstream") if "upstream" in body else prev.get("upstream") or "").strip()
+    if not upstream or len(upstream) > 200:
+        return JSONResponse({"error": "要填真实上游模型名"}, 400)
+    raw_ep = (
+        str(body.get("endpoint_url") if "endpoint_url" in body else body.get("base_url", prev.get("endpoint_url") or prev.get("base_url") or ""))
+        .strip()
+        .rstrip("/")
+    )
+    if raw_ep:
+        valid_ep, ep_err = _validate_upstream_model_base_url(raw_ep)
+        if ep_err or not valid_ep:
+            return JSONResponse({"error": ep_err or "接口地址不合法"}, 400)
+        raw_ep = valid_ep
+    try:
+        weight = max(1, min(100, int(body.get("weight", prev.get("weight") or 1))))
+    except (TypeError, ValueError):
+        weight = 1
+
+    updated: dict = {
+        "id": model_id,
+        "name": str(body.get("name") or prev.get("name") or model_id)[:80],
+        "upstream": upstream,
+        "weight": weight,
+    }
+    if raw_ep:
+        updated["endpoint_url"] = raw_ep
+        updated["base_url"] = _normalize_model_api_base(raw_ep)
+    if "api_key" in body:
+        rk = str(body.get("api_key") or "").strip()
+        if rk == "******" and prev.get("api_key"):
+            updated["api_key"] = prev["api_key"]
+        elif rk and rk != "******":
+            updated["api_key"] = rk
+    elif prev.get("api_key"):
+        updated["api_key"] = prev["api_key"]
+
+    merged_hdrs = (
+        _merge_model_headers(body.get("headers"), prev.get("headers"))
+        if "headers" in body
+        else (dict(prev["headers"]) if isinstance(prev.get("headers"), dict) else {})
+    )
+    if merged_hdrs:
+        updated["headers"] = merged_hdrs
+    if body.get("contextWindow", prev.get("contextWindow")):
+        updated["contextWindow"] = body.get("contextWindow", prev.get("contextWindow"))
+    if body.get("maxOutput", prev.get("maxOutput")):
+        updated["maxOutput"] = body.get("maxOutput", prev.get("maxOutput"))
+
+    stored[idx] = updated
+    ConfigStore(engine).set(name, "model_pool", json.dumps(stored, ensure_ascii=False))
+    eff_routes, _ = _effective_tier_routes()
+    for tid, nids in eff_routes.items():
+        if model_id in nids:
+            _apply_tier_nodes(tid, nids)
+    audit_store.record(
+        name,
+        "model_pool_update",
+        model_id,
+        {"upstream": upstream, "weight": weight, "header_keys": sorted(merged_hdrs.keys())},
+    )
+    safe_model = {k: v for k, v in updated.items() if k not in ("api_key", "headers")}
+    safe_model["has_api_key"] = bool(updated.get("api_key"))
+    safe_model["headers"] = _mask_model_headers(updated.get("headers"))
     return {"ok": True, "model": safe_model}
 
 
@@ -2130,10 +2600,11 @@ async def ops_remove_pool_model(model_id: str, request: Request):
     if len(rest) == len(stored):
         return JSONResponse({"error": "没有这个台加模型（部署侧基底不可删）"},
                             404)
-    if model_id in _tier_map().values() or model_id == _backup_pool_id():
+    referenced_in_routes = any(model_id in nids for nids in _tier_routes().values())
+    if referenced_in_routes or model_id in _tier_map().values() or model_id == _backup_pool_id():
         return JSONResponse(
-            {"error": f"{model_id} 正被主用或热备映射引用，请先调整映射后再移除"}, 409)
-    ConfigStore(engine).set(name, "model_pool", json.dumps(rest))
+            {"error": f"{model_id} 正被逻辑模型池或热备映射引用，请先调整路由池后再移除"}, 409)
+    ConfigStore(engine).set(name, "model_pool", json.dumps(rest, ensure_ascii=False))
     audit_store.record(name, "model_pool_remove", model_id, {})
     return {"ok": True}
 
@@ -2202,65 +2673,122 @@ async def ops_set_tier(request: Request):
         return JSONResponse({"error": "bad json"}, 400)
     from app.foundation import ConfigStore
 
-    wanted = body.get("mapping")
-    if not wanted and body.get("primary_pool"):
-        wanted = {_primary_model_id(): str(body["primary_pool"]).strip()}
-    if not (isinstance(wanted, dict) and wanted):
+    raw_routes = body.get("pool_routes")
+    raw_mapping = body.get("mapping")
+    if not raw_routes and not raw_mapping and body.get("primary_pool"):
+        raw_mapping = {_primary_model_id(): str(body["primary_pool"]).strip()}
+
+    wanted_routes: dict[str, list[str]] = {}
+    if isinstance(raw_routes, dict):
+        for tid, val in raw_routes.items():
+            if isinstance(val, list):
+                wanted_routes[str(tid)] = [str(x).strip() for x in val if str(x).strip()]
+            elif isinstance(val, str):
+                wanted_routes[str(tid)] = [val.strip()] if val.strip() else []
+    if isinstance(raw_mapping, dict):
+        for tid, val in raw_mapping.items():
+            if str(tid) in wanted_routes:
+                continue
+            if isinstance(val, list):
+                wanted_routes[str(tid)] = [str(x).strip() for x in val if str(x).strip()]
+            elif isinstance(val, str) and val.strip():
+                wanted_routes[str(tid)] = [val.strip()]
+
+    if not wanted_routes:
         return JSONResponse(
-            {"error": "mapping: {tier: pool} required", "code": "invalid_mapping"}, 400)
-    valid_tiers = {t["id"] for t in _tier_defs()}
-    bad_tier = [t for t in wanted if t not in valid_tiers]
+            {"error": "mapping 或 pool_routes 不能为空", "code": "invalid_mapping"}, 400)
+    valid_tiers = {t["id"]: t for t in _tier_defs()}
+    bad_tier = [t for t in wanted_routes if t not in valid_tiers]
     if bad_tier:
         return JSONResponse(
-            {"error": f"未知逻辑模型: {', '.join(bad_tier)}"}, 400)
-    bad_pool = [p for p in wanted.values() if p not in _pool()]
+            {"error": f"未知逻辑模型池: {', '.join(bad_tier)}"}, 400)
+    pool_map = _pool()
+    bad_pool = [
+        p
+        for nlist in wanted_routes.values()
+        for p in nlist
+        if p not in pool_map
+    ]
     if bad_pool:
         return JSONResponse(
-            {"error": f"池里没有: {', '.join(bad_pool)}"}, 400)
+            {"error": f"池里没有: {', '.join(sorted(set(bad_pool)))}"}, 400)
+    primary_id = _primary_model_id()
+    if primary_id in wanted_routes and not wanted_routes[primary_id]:
+        return JSONResponse(
+            {"error": f"主力通用池 {primary_id} 至少需要绑定 1 个上游节点"}, 400)
     if "backup_pool" in body:
         bp = str(body.get("backup_pool") or "").strip()
-        if bp and bp not in _pool():
+        if bp and bp not in pool_map:
             return JSONResponse({"error": f"模型池里没有热备模型: {bp}"}, 400)
         ConfigStore(engine).set(name, "model_backup", bp)
-        audit_store.record(name, "model_backup", _primary_model_id(), {"backup": bp})
+        audit_store.record(name, "model_backup", primary_id, {"backup": bp})
 
-    mapping = _tier_map()
-    mapping.update(wanted)
-    ConfigStore(engine).set(name, "model_tiers", json.dumps(mapping))
+    explicit_routes = _tier_routes()
+    for tid, nlist in wanted_routes.items():
+        dedup = []
+        for x in nlist:
+            if x not in dedup:
+                dedup.append(x)
+        explicit_routes[tid] = dedup
+    ConfigStore(engine).set(name, "model_pool_routes", json.dumps(explicit_routes, ensure_ascii=False))
+    eff_routes, _ = _effective_tier_routes()
+    single_map = {tid: (nids[0] if nids else "") for tid, nids in eff_routes.items()}
+    ConfigStore(engine).set(name, "model_tiers", json.dumps(single_map, ensure_ascii=False))
+
     errors = {}
-    for tier, pool in wanted.items():
-        err = _apply_tier(tier, pool)
-        audit_store.record(
-            name, "model_tier", tier, {"pool": pool, "err": err or ""})
+    for tier, nids in eff_routes.items():
+        if not nids:
+            continue
+        err = _apply_tier_nodes(tier, nids)
+        if tier in wanted_routes:
+            audit_store.record(
+                name, "model_tier", tier, {"pool": nids[0], "nodes": nids, "err": err or ""})
         if err:
             errors[tier] = err
     if errors:
         return JSONResponse(
-            {"ok": False, "error": f"已存映射但网关应用失败: {errors}"},
+            {"ok": False, "error": f"已存路由池但网关热更新失败: {errors}"},
             502)
-    return {"ok": True, "applied": wanted, "backup_pool": _backup_pool_id()}
+    applied_single = {tid: (eff_routes.get(tid) or [""])[0] for tid in wanted_routes}
+    return {
+        "ok": True,
+        "applied": applied_single,
+        "pool_routes": explicit_routes,
+        "effective_routes": eff_routes,
+        "backup_pool": _backup_pool_id(),
+    }
 
 
 async def ops_swap_backup(request: Request):
-    """一键主备热切换：将唯一逻辑模型的主用池与热备池对调并即时热更新 LiteLLM，员工侧零感知。"""
+    """一键主备热切换：将唯一主力逻辑池的主用节点与热备节点对调并即时热更新 LiteLLM，员工侧零感知。"""
     name, err = _require_admin(request)
     if err:
         return err
     from app.foundation import ConfigStore
 
     primary_id = _primary_model_id()
-    mapping = _tier_map()
-    cur_primary = mapping.get(primary_id) or ""
+    explicit_routes = _tier_routes()
+    cur_nodes = list(explicit_routes.get(primary_id) or [])
+    cur_primary = cur_nodes[0] if cur_nodes else (_tier_map().get(primary_id) or "")
     cur_backup = _backup_pool_id()
     if not cur_backup:
         return JSONResponse({"error": "尚未配置热备模型，请先在下拉框选择热备池模型并保存"}, 400)
     if cur_backup == cur_primary:
         return JSONResponse({"error": "当前热备模型与主用模型相同，无需切换"}, 400)
 
-    mapping[primary_id] = cur_backup
-    ConfigStore(engine).set(name, "model_tiers", json.dumps(mapping))
+    new_nodes = [cur_backup] + [x for x in cur_nodes[1:] if x != cur_backup]
+    explicit_routes[primary_id] = new_nodes
+    ConfigStore(engine).set(name, "model_pool_routes", json.dumps(explicit_routes, ensure_ascii=False))
+    eff_routes, _ = _effective_tier_routes()
+    single_map = {tid: (nids[0] if nids else "") for tid, nids in eff_routes.items()}
+    ConfigStore(engine).set(name, "model_tiers", json.dumps(single_map, ensure_ascii=False))
     ConfigStore(engine).set(name, "model_backup", cur_primary)
-    err_msg = _apply_tier(primary_id, cur_backup)
+    err_msg = None
+    for tid, nids in eff_routes.items():
+        if nids:
+            e = _apply_tier_nodes(tid, nids)
+            if e and not err_msg:
+                err_msg = e
     audit_store.record(
         name,
         "model_backup",
@@ -2438,9 +2966,9 @@ def _default_runtime_quotas() -> dict:
         cpu = float(os.environ.get("DSH_INSTANCE_CPU_LIMIT", "2") or 2)
     except ValueError:
         cpu = 2.0
-    mem = (os.environ.get("DSH_INSTANCE_MEM_LIMIT", "4g") or "4g").strip().lower()
+    mem = (os.environ.get("DSH_INSTANCE_MEM_LIMIT", "3g") or "3g").strip().lower()
     if not _MEM_SPEC_RE.match(mem):
-        mem = "4g"
+        mem = "3g"
     try:
         pids = int(os.environ.get("DSH_INSTANCE_PIDS_LIMIT", "512") or 512)
     except ValueError:
@@ -2450,10 +2978,10 @@ def _default_runtime_quotas() -> dict:
     except ValueError:
         max_conc = 0
     try:
-        raw_idle_s = int(os.environ.get("DSH_IDLE_TIMEOUT", "28800") or 28800)
+        raw_idle_s = int(os.environ.get("DSH_IDLE_TIMEOUT", "7200") or 7200)
         idle_m = max(1, max(60, raw_idle_s) // 60)
     except ValueError:
-        idle_m = 480
+        idle_m = 120
     try:
         browser_ms = os.environ.get("DSH_BROWSER_IDLE_MS", "")
         browser_m = int(browser_ms) // 60000 if browser_ms.strip() != "" else 2
@@ -2938,6 +3466,17 @@ for prefix in ("", SERVICE_PATH):
         service_token=SERVICE_TOKEN,
     )
     register_help_routes(app, prefix)
+    register_service_center_routes(
+        app,
+        prefix,
+        registry=open_capability_registry,
+        automation_keys=automation_key_store,
+        services=service_store,
+        identify=_identify,
+        service_token=SERVICE_TOKEN,
+        public_origin=PUBLIC_ORIGIN,
+        service_path=SERVICE_PATH,
+    )
     register_open_gateway_routes(
         app,
         prefix,
@@ -2951,13 +3490,28 @@ for prefix in ("", SERVICE_PATH):
         roles_of=_roles_of,
         service_token=SERVICE_TOKEN,
         public_origin=PUBLIC_ORIGIN,
-        llm_gateway_url_fn=lambda: os.environ.get("DSH_LLM_GATEWAY_URL", "http://model-gateway:4000/v1"),
+        llm_gateway_url_fn=lambda: (
+            os.environ.get("DSH_LLM_GATEWAY_URL")
+            or f"{os.environ.get('DSH_MODEL_GATEWAY_URL', 'http://model-gateway:4000').rstrip('/').removesuffix('/v1')}/v1"
+        ),
+        llm_gateway_key_fn=lambda: _LITELLM_KEY,
         primary_model_fn=lambda: _tier_map().get("dsh-default", ""),
         model_tiers_snapshot_fn=lambda: {
             "tiers": _tier_defs(),
             "mapping": _tier_map(),
+            "pool_routes": _tier_routes(),
+            "effective_routes": _effective_tier_routes()[0],
             "backup": _backup_pool_id(),
-            "pool": list(_pool().values()),
+            "pool": [
+                {
+                    "id": k,
+                    "name": m.get("name", k),
+                    "upstream": m.get("upstream", ""),
+                    "weight": int(m.get("weight") or 1),
+                    "contextWindow": m.get("contextWindow", ""),
+                }
+                for k, m in _pool().items()
+            ],
         },
         automation_trigger_fn=_execute_automation_trigger,
     )
@@ -2965,6 +3519,9 @@ for prefix in ("", SERVICE_PATH):
     app.add_api_route(prefix + "/api/whoami", whoami, methods=["GET"])
     app.add_api_route(
         prefix + "/api/instance/restart", instance_restart, methods=["POST"]
+    )
+    app.add_api_route(
+        prefix + "/api/instance/reset-plugins", instance_reset_plugins, methods=["POST"]
     )
     app.add_api_route(prefix + "/oauth_login", oauth_login, methods=["GET"])
     app.add_api_route(
@@ -3036,6 +3593,21 @@ for prefix in ("", SERVICE_PATH):
         methods=["POST"],
     )
     app.add_api_route(
+        prefix + "/api/admin/instances/{username}/reset-plugins",
+        ops_reset_instance_plugins,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/diagnostics/logs",
+        ops_diagnostics_logs,
+        methods=["GET"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/diagnostics/bundle",
+        ops_diagnostics_bundle,
+        methods=["GET"],
+    )
+    app.add_api_route(
         prefix + "/api/runtime-quotas",
         api_runtime_quotas,
         methods=["GET"],
@@ -3072,6 +3644,10 @@ for prefix in ("", SERVICE_PATH):
     app.add_api_route(
         prefix + "/api/admin/model-pool/discover", ops_discover_pool_models,
         methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/model-pool/{model_id}",
+        ops_update_pool_model, methods=["PUT"],
     )
     app.add_api_route(
         prefix + "/api/admin/model-pool/{model_id}",

@@ -21,22 +21,25 @@
 
       <nav class="ops-nav" id="ops-nav">
         <button type="button" class="ops-nav__item" data-panel="overview" aria-current="page">
-          <span>运营概览</span>
+          <span>数据看板</span>
         </button>
-        <button type="button" class="ops-nav__item" data-panel="users">
-          <span>组织与成员</span>
-        </button>
-        <button type="button" class="ops-nav__item" data-panel="catalog">
-          <span>应用与能力中心</span>
+        <button type="button" class="ops-nav__item" data-panel="operations">
+          <span>运营管控</span>
           <span class="q-count" data-tone="warn" id="ops-pending-badge" hidden>0</span>
         </button>
-        <button type="button" class="ops-nav__item" data-panel="governance">
-          <span>模型、联网与审计</span>
+        <button type="button" class="ops-nav__item" data-panel="monitoring">
+          <span>运维监控</span>
+        </button>
+        <button type="button" class="ops-nav__item" data-panel="foundation">
+          <span>基础管控</span>
         </button>
       </nav>
 
       <div class="ops-sidebar__foot">
         <div class="ops-who" id="ops-who">加载管理员身份…</div>
+        <a class="q-btn q-btn--ghost q-btn--sm" id="ops-open-service-center" href="api-docs" target="_blank" rel="noopener" style="width:100%;justify-content:center;">
+          服务中心（接口手册）
+        </a>
         <a class="q-btn q-btn--secondary q-btn--sm" id="ops-back-workbench" href="/hub/home" style="width:100%;justify-content:center;">
           返回我的工作台
         </a>
@@ -45,7 +48,7 @@
 
     <main class="ops-main">
       <header class="ops-topbar">
-        <h1 class="ops-topbar__title" id="ops-page-title">运营概览</h1>
+        <h1 class="ops-topbar__title" id="ops-page-title">数据看板</h1>
         <div class="ops-topbar__right">
           <div class="ops-topbar__tools" id="ops-topbar-tools"></div>
           <button type="button" class="ops-health-pill" data-tone="ok" id="ops-global-health-pill" title="点击查看底层组件探测详情">

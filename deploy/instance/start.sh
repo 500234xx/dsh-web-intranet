@@ -10,8 +10,22 @@ set -euo pipefail
 # （internal 只放行平台服务、egress 全放开）；随后降权到 dsh 用户重跑本
 # 脚本（--as-user），服务进程全非 root。
 if [ "$(id -u)" = "0" ] && [ "${1:-}" != "--as-user" ]; then
-    # 持久卷可能来自早期 root 运行的版本，或宿主重建后属主漂移；保证 dsh 可写
-    chown -R dsh:dsh /home/dsh
+    # 快速顶层属主检查（严禁对含上万文件的 node_modules 或 NFS 工作空间无条件执行 chown -R 阻塞启动）
+    _DSH_UID="$(id -u dsh)"
+    for _top_dir in /home/dsh /home/dsh/.dsh "/home/dsh/工作空间" "${DSH_PERSIST_STATE_DIR:-}"; do
+        [ -n "$_top_dir" ] || continue
+        mkdir -p "$_top_dir" 2>/dev/null || true
+        if [ "$(stat -c '%u' "$_top_dir" 2>/dev/null || echo 0)" != "$_DSH_UID" ]; then
+            chown dsh:dsh "$_top_dir" 2>/dev/null || true
+        fi
+    done
+    if [ -d /home/dsh/.dsh/storages ] && [ "$(stat -c '%u' /home/dsh/.dsh/storages 2>/dev/null || echo "$_DSH_UID")" = "0" ]; then
+        chown -R dsh:dsh /home/dsh/.dsh 2>/dev/null || true
+    fi
+    # 若宿主机挂载了扩展公文字库（/opt/dsh-fonts），刷新 fontconfig 索引
+    if [ -d /opt/dsh-fonts ] && ls /opt/dsh-fonts/*.[tToOwW]* >/dev/null 2>&1; then
+        fc-cache -f /opt/dsh-fonts >/dev/null 2>&1 || true
+    fi
 
     # Landlock 内核支持检查：完全不支持则拒绝启动（命令沙箱是安全边界，
     # 没有它工作区外写限制不成立）；ABI 较旧只告警——工作区外写仍然生效
@@ -102,13 +116,30 @@ for h, p in pairs:
 PY
 )"
 
-    # 分栈启动时序防竞争：若核心栈（platform / model-gateway）尚在拉起中，最多等待 15 秒完成首次 DNS 解析
+    # 分栈/跨节点启动时序防竞争：按实际配置的 DSH_PLATFORM_URL 与 DSH_MODEL_BASE_URL 提取目标主机（IP 字面量 0ms 直过，杜绝远程 Worker 空等 15s）
+    _WAIT_HOSTS="$(python3 - <<'PY'
+import os, urllib.parse
+for raw, fallback in (
+    (os.environ.get("DSH_PLATFORM_URL"), "platform"),
+    (os.environ.get("DSH_MODEL_BASE_URL"), "model-gateway"),
+):
+    h = urllib.parse.urlparse((raw or "").strip()).hostname if (raw or "").strip() else fallback
+    if h:
+        print(h)
+PY
+)"
     for _wait_i in $(seq 1 15); do
-        if getent ahostsv4 platform >/dev/null 2>&1 && getent ahostsv4 model-gateway >/dev/null 2>&1; then
-            break
-        fi
-        sleep 1
+        _all_ok=1
+        for _wh in $_WAIT_HOSTS; do
+            if ! getent ahostsv4 "$_wh" >/dev/null 2>&1; then
+                _all_ok=0
+                break
+            fi
+        done
+        [ "$_all_ok" = "1" ] && break
+        sleep 0.5
     done
+    unset _WAIT_HOSTS _all_ok
 
     _resolve_core_ip_ports() {
         printf '%s\n' "$_CORE_TARGETS" | while IFS=$'\t' read -r _h _p; do
@@ -285,6 +316,21 @@ export NO_PROXY="127.0.0.1,localhost,platform,hub,verdaccio,pypi,model-gateway,m
 export no_proxy="${NO_PROXY}"
 export PATH="/home/dsh/.local/bin:$PATH"
 mkdir -p "$DSH_HOME" "$HOME/.config/pip" "$HOME/.local/bin" "$(python3 -m site --user-site)"
+# 跨节点热冷存储分置：当挂载了 DSH_PERSIST_STATE_DIR（如 NFSv4 下的用户 state 目录）时，
+# 仅将轻量会话轨迹、记忆存储、自建数字员工与技能软链至共享存储，让 node_modules 与浏览器锁保留在本机高速盘
+if [ -n "${DSH_PERSIST_STATE_DIR:-}" ] && [ -d "${DSH_PERSIST_STATE_DIR}" ]; then
+    for _sub in sessions storages custom-presets skills; do
+        mkdir -p "${DSH_PERSIST_STATE_DIR}/${_sub}"
+        if [ -L "${DSH_HOME}/${_sub}" ]; then
+            continue
+        fi
+        if [ -d "${DSH_HOME}/${_sub}" ]; then
+            cp -rn "${DSH_HOME}/${_sub}/." "${DSH_PERSIST_STATE_DIR}/${_sub}/" 2>/dev/null || true
+            rm -rf "${DSH_HOME}/${_sub}"
+        fi
+        ln -sfn "${DSH_PERSIST_STATE_DIR}/${_sub}" "${DSH_HOME}/${_sub}"
+    done
+fi
 _USER_PYPI_BASE="${DSH_PYPI_INTERNAL_URL:-http://pypi:8080}"
 _USER_PYPI_BASE="${_USER_PYPI_BASE%/}"
 _USER_PYPI_HOST="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.urlparse(sys.argv[1]).hostname or "pypi")' "$_USER_PYPI_BASE")"
@@ -550,10 +596,11 @@ echo "[dsh-web] public-url: ${PUBLIC_URL} (authority: ${AUTHORITY})"
 # 0. 管理员补丁：把平台一侧的模型网关声明成默认提供方。
 node /opt/dsh-web/admin-patch.mjs
 
-# 0.4 镜像离线插件包指纹对账（平滑升级防 ERR_PNPM_TARBALL_INTEGRITY 锁冲突）：
-# 当镜像内 /opt/dsh-web/market-bundles/.bundle-sha256 发生变化时，先彻底清理存量卷的
-# pnpm 缓存、store、pnpm-lock.yaml 与隐藏虚拟仓锁 node_modules/.pnpm/lock.yaml，
-# 让紧随其后的 preinstall + fulfill 一次性干净重装最新插件制品（保留全部会话、设置与工作空间文件）。
+# 0.4 黄金 Profile 秒级播种与镜像离线插件包指纹对账：
+# 镜像已预烘焙 /opt/dsh-web/golden-profile（含 6 个系统必须件 + 9 款默认开启办公插件）。
+# 首启、点击「重置插件运行环境」或镜像离线插件指纹升级时，直接秒级克隆黄金 Profile（< 0.4s，零 pnpm 调用），
+# 保留存量用户额外开启的业务应用/插件声明交由紧随其后的 fulfill-plugins.sh 做极小差量补齐。
+_GOLDEN_DIR="/opt/dsh-web/golden-profile"
 _IMG_BUNDLE_SHA_FILE="/opt/dsh-web/market-bundles/.bundle-sha256"
 _VOL_BUNDLE_STAMP="$DSH_HOME/.market-bundle-sha256"
 _CUR_BUNDLE_SHA=""
@@ -564,7 +611,38 @@ _OLD_BUNDLE_SHA=""
 if [ -f "$_VOL_BUNDLE_STAMP" ]; then
     _OLD_BUNDLE_SHA="$(tr -d '[:space:]' < "$_VOL_BUNDLE_STAMP" 2>/dev/null || true)"
 fi
-if [ -n "$_CUR_BUNDLE_SHA" ] && [ "$_CUR_BUNDLE_SHA" != "$_OLD_BUNDLE_SHA" ]; then
+_DEFAULT_SYS_PLUGINS="dsh-web-nav dsh-web-library dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model"
+_EFF_SYS_PLUGINS="${DSH_PLUGINS-$_DEFAULT_SYS_PLUGINS}"
+
+_NEED_GOLDEN_CLONE=0
+if [ -d "$_GOLDEN_DIR" ] && [ -f "$_GOLDEN_DIR/package.json" ] && [ "$_EFF_SYS_PLUGINS" = "$_DEFAULT_SYS_PLUGINS" ]; then
+    if [ ! -f "$DSH_HOME/profiles/web/package.json" ] || [ -f "$DSH_HOME/.reset-golden-profile" ]; then
+        _NEED_GOLDEN_CLONE=1
+    elif [ -n "$_CUR_BUNDLE_SHA" ] && [ "$_CUR_BUNDLE_SHA" != "$_OLD_BUNDLE_SHA" ]; then
+        _NEED_GOLDEN_CLONE=1
+    fi
+fi
+
+if [ "$_NEED_GOLDEN_CLONE" = "1" ]; then
+    echo "[dsh-web] 采用预烘焙黄金 Profile 秒级初始化运行环境 (${_OLD_BUNDLE_SHA:-fresh} -> ${_CUR_BUNDLE_SHA:-golden})" >&2
+    rm -rf "$HOME/.cache/pnpm" "$HOME/.pnpm-state" "$HOME/.local/share/pnpm/store" \
+           "$DSH_HOME/profiles/web" "$DSH_HOME/.reset-golden-profile" 2>/dev/null || true
+    mkdir -p "$DSH_HOME/profiles"
+    cp -a "$_GOLDEN_DIR" "$DSH_HOME/profiles/web"
+    python3 - "$DSH_HOME" "$_GOLDEN_DIR/.golden-meta.json" <<'PY'
+import json, pathlib, sys
+dsh_home = pathlib.Path(sys.argv[1])
+meta_file = pathlib.Path(sys.argv[2])
+if meta_file.is_file():
+    meta = json.loads(meta_file.read_text("utf-8"))
+    sys_list = meta.get("system_plugins") or []
+    def_map = meta.get("default_plugins") or {}
+    (dsh_home / ".deploy-plugins").write_text("\n".join(sys_list) + ("\n" if sys_list else ""), "utf-8")
+    (dsh_home / ".market-fulfilled").write_text("\n".join(sorted(def_map.keys())) + ("\n" if def_map else ""), "utf-8")
+PY
+    [ -n "$_CUR_BUNDLE_SHA" ] && printf '%s\n' "$_CUR_BUNDLE_SHA" > "$_VOL_BUNDLE_STAMP"
+    export DSH_BUNDLE_CACHE_RESET=1
+elif [ -n "$_CUR_BUNDLE_SHA" ] && [ "$_CUR_BUNDLE_SHA" != "$_OLD_BUNDLE_SHA" ]; then
     echo "[dsh-web] 检测到镜像插件制品指纹变更 (${_OLD_BUNDLE_SHA:-none} -> ${_CUR_BUNDLE_SHA})，重置 profile 插件缓存以平滑升级" >&2
     rm -rf "$HOME/.cache/pnpm" "$HOME/.pnpm-state" "$HOME/.local/share/pnpm/store" \
            "$DSH_HOME/profiles/web/pnpm-lock.yaml" "$DSH_HOME/profiles/web/node_modules" \
@@ -590,16 +668,18 @@ if p.is_file():
 ' "$DSH_HOME/profiles/web/package.json" 2>/dev/null || true
     export DSH_BUNDLE_CACHE_RESET=1
 fi
-# web 进程启动时读取已装插件清单，后台才装上的要下次拉起才可见；
-# 且 15 秒兜底会杀掉没装完的 add，首启插件最多时会半途而废。
-# 之后的更新走后台，卡住不挡启动。
+
+ln -sfn /tmp/preinstall.log /tmp/dsh-preinstall.log 2>/dev/null || true
+ln -sfn /tmp/fulfill.log /tmp/dsh-fulfill.log 2>/dev/null || true
+ln -sfn /tmp/dsh.log /tmp/dsh-web.log 2>/dev/null || true
+
 if [ -f "$DSH_HOME/.deploy-plugins" ]; then
     setsid sh /opt/dsh-web/preinstall-plugins.sh \
         >/tmp/preinstall.log 2>&1 &
     _pre_pid=$!
-    for _ in $(seq 1 15); do
+    for _ in $(seq 1 75); do
         kill -0 "$_pre_pid" 2>/dev/null || break
-        sleep 1
+        sleep 0.2
     done
     if kill -0 "$_pre_pid" 2>/dev/null; then
         echo "[dsh-web] 预装更新超过 15 秒，先启动服务" >&2
@@ -611,9 +691,7 @@ else
     sh /opt/dsh-web/preinstall-plugins.sh >/tmp/preinstall.log 2>&1
 fi
 
-# 0.6 用户声明的插件履约：应用启动前装齐/对账卸载，实例一起来插件
-# 即可见（fulfill-plugins.sh 管插件——pnpm 大活，不能等应用 apply；
-# 技能/MCP 秒级，留给 dsh-web-market 的宿主侧）
+# 0.6 用户声明的插件履约：黄金 Profile 已预装全部默认项，此处仅对增量插件与业务应用做秒级对账
 sh /opt/dsh-web/fulfill-plugins.sh >/tmp/fulfill.log 2>&1
 
 # 令牌卫生（Token Hygiene）：将 JUPYTERHUB_API_TOKEN 写入各自独立的瞬态 0600 文件供宿主守护与插件读入内存后即刻销毁，
@@ -648,9 +726,9 @@ env -u JUPYTERHUB_API_TOKEN dsh web --patch /tmp/dsh-admin.patch.yml \
     > /tmp/dsh.log 2>&1 &
 DSH_PID=$!
 
-# 2. 等启动令牌行 "dsh web: http://...?token=..."
+# 2. 等启动令牌行 "dsh web: http://...?token=..."（高频 150ms 轮询压缩冷热就绪延迟）
 TOKEN_URL=""
-for _ in $(seq 1 1200); do
+for _ in $(seq 1 4000); do
     TOKEN_URL="$(grep -oE 'dsh web: https?://[^[:space:]]*' /tmp/dsh.log 2>/dev/null | head -1 || true)"
     TOKEN_URL="${TOKEN_URL#dsh web: }"
     if [ -n "${TOKEN_URL}" ]; then break; fi
@@ -660,7 +738,7 @@ for _ in $(seq 1 1200); do
         cat /tmp/dsh.log >&2
         exit 1
     fi
-    sleep 0.5
+    sleep 0.15
 done
 rm -f "$_HOST_HUB_TOK_FILE" "$_AUDIT_HUB_TOK_FILE" "$_BROWSER_HUB_TOK_FILE"
 if [ -z "${TOKEN_URL}" ]; then
@@ -671,17 +749,16 @@ fi
 
 # 3. 令牌换 cookie。DSH 的 browser-trust fence 校验 Host，
 #    必须用浏览器看到的外部 authority，不能用 127.0.0.1:3080。
-# DSH 打出来的是对外地址；容器内换本地监听口，令牌交换走根路径
 TOKEN="${TOKEN_URL##*token=}"
 LOCAL_TOKEN_URL="http://127.0.0.1:3080/?token=${TOKEN}"
 
 SET_COOKIE=""
-for _ in $(seq 1 20); do
+for _ in $(seq 1 60); do
     SET_COOKIE="$(curl -sS -D - -o /dev/null --max-time 10 \
         -H "Host: ${AUTHORITY}" "${LOCAL_TOKEN_URL}" \
         | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: \([^;]*\).*/\1/p' | head -1 || true)"
     if [ -n "${SET_COOKIE}" ]; then break; fi
-    sleep 0.5
+    sleep 0.15
 done
 if [ -z "${SET_COOKIE}" ]; then
     echo "[dsh-web] 令牌换 cookie 失败" >&2
@@ -689,13 +766,15 @@ if [ -z "${SET_COOKIE}" ]; then
 fi
 echo "[dsh-web] dsh 就绪，登录 cookie 已取得"
 
-# 4. standaloneproxy：校验 hub 会话、只允许本用户，把 cookie 注入每个转发请求
-#    （含 WebSocket）。--activity-interval=0：默认会无条件每 5 分钟上报"活跃"，
-#    使空闲回收永不触发；任务在跑时上报由后续票（A5）的 DSH 插件负责。
-# Dict trait 不接受命令行 JSON，写进 jupyter 自动加载的配置文件
+# 4. standaloneproxy：校验 hub 会话、只允许本用户，把 cookie 与对齐后的 Host/Origin 注入每个转发请求
+#    （含 WebSocket，消除负载均衡 VIP/域名切换触发的重新连接中 403 循环）。
 mkdir -p "${HOME}/.jupyter"
 cat > "${HOME}/.jupyter/jupyter_standalone_proxy_config.py" <<EOF
-c.StandaloneProxyServer.request_headers_override = {"Cookie": "${SET_COOKIE}"}
+c.StandaloneProxyServer.request_headers_override = {
+    "Cookie": "${SET_COOKIE}",
+    "Host": "${AUTHORITY}",
+    "Origin": "${DSH_PUBLIC_ORIGIN%/}",
+}
 EOF
 
 python3 /opt/dsh-web/run-standaloneproxy.py \

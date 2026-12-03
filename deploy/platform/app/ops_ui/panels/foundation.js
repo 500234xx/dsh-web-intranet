@@ -1,0 +1,87 @@
+import { renderCatalog } from './catalog.js';
+import { triggerPlatformBackupExport } from './external.js';
+import { renderUsers } from './users.js';
+
+let activeSection = 'users'; // 'users' | 'mirrors'
+
+export async function renderFoundation(view, toolsEl, opts = {}) {
+  if (opts.section && ['users', 'mirrors'].includes(opts.section)) {
+    activeSection = opts.section;
+  }
+
+  view.innerHTML = `
+    <div class="q-seg" role="group" aria-label="基础管控分栏" id="ops-foundation-seg" style="align-self:flex-start;">
+      <button type="button" class="q-seg__item" aria-pressed="${activeSection === 'users'}" data-fnd-sec="users">
+        组织、用户与实例配额
+      </button>
+      <button type="button" class="q-seg__item" aria-pressed="${activeSection === 'mirrors'}" data-fnd-sec="mirrors">
+        离线软件源与数据备份
+      </button>
+    </div>
+    <div id="ops-foundation-subview" style="display:flex;flex-direction:column;gap:20px;"></div>
+  `;
+
+  const subView = view.querySelector('#ops-foundation-subview');
+
+  const mountActive = async (forwardOpts = {}) => {
+    view.querySelectorAll('[data-fnd-sec]').forEach((b) => {
+      b.setAttribute('aria-pressed', b.getAttribute('data-fnd-sec') === activeSection ? 'true' : 'false');
+    });
+    if (!subView) return;
+    const subPanel = document.createElement('div');
+    subPanel.style.display = 'contents';
+    const subTools = document.createElement('div');
+    subTools.style.display = 'contents';
+    subView.replaceChildren(subPanel);
+    if (toolsEl) toolsEl.replaceChildren(subTools);
+
+    if (activeSection === 'users') {
+      await renderUsers(subPanel, subTools, forwardOpts);
+    } else {
+      const mirrorWrap = document.createElement('div');
+      mirrorWrap.style.display = 'flex';
+      mirrorWrap.style.flexDirection = 'column';
+      mirrorWrap.style.gap = '20px';
+
+      const catSlot = document.createElement('div');
+      catSlot.style.display = 'contents';
+      const backupCard = document.createElement('section');
+      backupCard.className = 'ops-card';
+      backupCard.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
+          <div style="display:flex;flex-direction:column;gap:4px;">
+            <span class="q-section-title">平台逻辑数据一键备份与跨版本无损恢复</span>
+            <div class="q-subtle" style="line-height:1.6;">
+              导出包含平台全部 19 张核心逻辑表（ISC 组织人员、准入范围、能力目录、个人工坊、软件源元数据、联网规则与审计流水）及 SHA-256 完整性清单的 <code>.tar.gz</code> 归档包。
+            </div>
+          </div>
+          <button type="button" class="q-btn q-btn--primary q-btn--md" id="fnd-export-backup-btn">导出逻辑备份包 (.tar.gz)</button>
+        </div>
+      `;
+      mirrorWrap.appendChild(catSlot);
+      mirrorWrap.appendChild(backupCard);
+      subPanel.appendChild(mirrorWrap);
+
+      const exportBtn = backupCard.querySelector('#fnd-export-backup-btn');
+      if (exportBtn) {
+        exportBtn.onclick = () => {
+          void triggerPlatformBackupExport(exportBtn);
+        };
+      }
+      await renderCatalog(catSlot, subTools, {
+        ...forwardOpts,
+        tab: 'mirrors',
+        mirrorsOnly: true,
+      });
+    }
+  };
+
+  view.querySelectorAll('[data-fnd-sec]').forEach((b) => {
+    b.onclick = () => {
+      activeSection = b.getAttribute('data-fnd-sec') || 'users';
+      void mountActive({});
+    };
+  });
+
+  await mountActive(opts);
+}

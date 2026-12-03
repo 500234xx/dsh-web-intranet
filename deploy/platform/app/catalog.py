@@ -27,12 +27,13 @@ from app.builtin_capabilities import (
     BUILTIN_GENERAL_MCPS,
     BUILTIN_GENERAL_SKILLS,
 )
-from app.foundation import directory_snapshot, now_iso, scrub_secrets, user_ancestor_orgs
+from app.foundation import ConfigStore, directory_snapshot, now_iso, scrub_secrets, user_ancestor_orgs
 from app.market_index import (
     build_market_index,
     load_workbench_plugins_from_manifest,
     retired_builtin_ids,
 )
+from app.preflight import extract_native_presets_from_entries, run_preflight_check
 
 _SH_TZ = ZoneInfo("Asia/Shanghai")
 
@@ -287,6 +288,7 @@ class CatalogStore:
             promoted_default_on: list[str] = []
 
             for b in BUILTIN_DIGITAL_EMPLOYEES:
+                emp_def_on = 1 if b.get("default_enabled", True) else 0
                 conn.execute(
                     text(
                         "INSERT INTO catalog_items"
@@ -294,9 +296,10 @@ class CatalogStore:
                         "  visibility_mode, org_ids, usernames, default_enabled,"
                         "  spec, source, created_by, created_at, updated_at)"
                         " VALUES (:item, 'preset', 'preset', :title, :desc, :ver,"
-                        "  'public', '[]', '[]', 1, :spec, 'builtin', 'system', :at, :at)"
+                        "  'public', '[]', '[]', :def_en, :spec, 'builtin', 'system', :at, :at)"
                         " ON CONFLICT (item) DO UPDATE SET"
                         " title = EXCLUDED.title, description = EXCLUDED.description,"
+                        " default_enabled = EXCLUDED.default_enabled,"
                         " spec = EXCLUDED.spec, version = EXCLUDED.version"
                     ),
                     {
@@ -304,6 +307,7 @@ class CatalogStore:
                         "title": b["title"],
                         "desc": b["description"],
                         "ver": b["version"],
+                        "def_en": emp_def_on,
                         "spec": json.dumps(b["spec"], ensure_ascii=False),
                         "at": now,
                     },
@@ -744,11 +748,49 @@ class CatalogStore:
         ws_all = self.list_workshop_items(username=username)
         workshop_active = [w for w in ws_all if w["status"] == "active"]
         banned_slugs = [w["slug"] for w in ws_all if w["status"] == "banned"]
+        reset_nonce = self.get_user_profile_reset_nonce(username)
         return {
             "items": items,
             "workshop": workshop_active,
             "banned_workshop_slugs": banned_slugs,
+            "profile_reset_nonce": reset_nonce,
         }
+
+    def get_user_profile_reset_nonce(self, username: str) -> str:
+        if not username:
+            return ""
+        conf = ConfigStore(self.engine)
+        conf.ensure()
+        raw = conf.get_all().get("profile_reset_nonces") or "{}"
+        try:
+            mp = json.loads(raw)
+        except Exception:
+            mp = {}
+        return str((mp or {}).get(username) or "") if isinstance(mp, dict) else ""
+
+    def mark_user_profile_reset(self, actor: str, username: str) -> str:
+        """清除用户个人对 plugin 类的覆盖开关并生成新的黄金 Profile 重置口令（保留工作区文件、数字员工、技能与连接器偏好）。"""
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "DELETE FROM user_enables WHERE username = :u AND item IN ("
+                    " SELECT item FROM catalog_items WHERE category = 'plugin')"
+                ),
+                {"u": username},
+            )
+        conf = ConfigStore(self.engine)
+        conf.ensure()
+        raw = conf.get_all().get("profile_reset_nonces") or "{}"
+        try:
+            mp = json.loads(raw)
+        except Exception:
+            mp = {}
+        if not isinstance(mp, dict):
+            mp = {}
+        nonce = f"{now_iso()}-{secrets.token_hex(4)}"
+        mp[username] = nonce
+        conf.set(str(actor or username)[:120], "profile_reset_nonces", json.dumps(mp, ensure_ascii=False))
+        return nonce
 
     # ---- 我的工坊（个人技能 / 受控远程连接器 / 自建数字员工） ----
 
@@ -1181,98 +1223,20 @@ def _mask_pub_req_for_browser(r: dict) -> dict:
     return out
 
 
-# ---- 标准 .tgz 内存打包与 Verdaccio 发布（支持多版本平滑升级） ----
+# ---- 原生 DSH Bundle (.tgz) 元数据与随包 @deepseek-ai/dsh-agent-preset 解析 ----
 
-def build_workshop_tgz(pkg_name: str, version: str, req_row: dict) -> bytes:
-    """将审核通过的工坊数字员工 / 技能 / 远程 MCP 打包为标准 npm .tgz 制品。"""
-    cat = req_row["category"]
-    payload = req_row.get("payload") or {}
-    title = req_row["title"]
-    desc = req_row.get("description") or title
 
-    dsh_meta: dict = {
-        "kind": cat,
-        "category": cat,
-        "title": title,
-        "market": {
-            "title": title,
-            "description": desc,
-            "author": req_row["username"],
-        },
-    }
-    extra_files: list[tuple[str, bytes]] = []
-
-    if cat == "skill":
-        raw_md = str(payload.get("skill_md") or "").strip()
-        desc = desc or extract_skill_summary(raw_md, title)
-        dsh_meta["market"]["description"] = desc
-        skill_md = sanitize_skill_frontmatter(raw_md, req_row["slug"], desc)
-        extra_files.append(("package/SKILL.md", skill_md.encode("utf-8")))
-        for f in payload.get("files") or []:
-            rel = str(f.get("path") or "").strip().lstrip("/")
-            if not rel or ".." in rel or rel == "SKILL.md" or rel == "package.json":
+def extract_native_presets_from_tgz(data: bytes, manifest: dict) -> list[dict]:
+    """从原生 DSH Bundle (.tgz) 的 dsh.bundle.patch 中静态提取全部 `@deepseek-ai/dsh-agent-preset` 声明。"""
+    entry_map: dict[str, bytes] = {}
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
+        for m in tf.getmembers():
+            if not m.isfile():
                 continue
-            try:
-                extra_files.append((f"package/{rel}", base64.b64decode(f.get("content_b64") or "")))
-            except Exception:
-                continue
-    elif cat == "mcp":
-        raw_hdrs = payload.get("headers") if isinstance(payload.get("headers"), dict) else {}
-        mcp_spec = {
-            "transport": "streamable-http",
-            "url": str(payload.get("url") or ""),
-            "headers": _mask_mcp_headers(raw_hdrs, "${MCP_AUTH_TOKEN}"),
-        }
-        dsh_meta["mcp"] = mcp_spec
-    elif cat == "preset":
-        preset_spec = {
-            "presetId": f"shared-{req_row['slug']}",
-            "title": title,
-            "avatar": str(payload.get("avatar") or title[:1]),
-            "avatarColor": str(payload.get("avatarColor") or "#006B5B"),
-            "roleTitle": str(payload.get("roleTitle") or "团队共享数字员工"),
-            "welcomePrompt": str(payload.get("welcomePrompt") or desc),
-            "starterPrompts": payload.get("starterPrompts") if isinstance(payload.get("starterPrompts"), list) else [],
-            "systemPrompt": str(payload.get("systemPrompt") or payload.get("prompt") or ""),
-            "skills": _parse_json_list(payload.get("skills")),
-            "mcps": _parse_json_list(payload.get("mcps")),
-            "playwright": bool(payload.get("playwright")),
-        }
-        dsh_meta["preset"] = preset_spec
-        dsh_meta["bundle"] = {"patch": "./cordis.patch.yml"}
-        patch_yml = (
-            f"# Auto-packaged Digital Employee Preset: {pkg_name}\n"
-            f"- insert:\n"
-            f"    - id: preset-shared-{req_row['slug']}\n"
-            f"      name: '@deepseek-ai/dsh-agent-preset'\n"
-            f"      config:\n"
-            f"        id: shared-{req_row['slug']}\n"
-            f"        name: {json.dumps(title, ensure_ascii=False)}\n"
-            f"        description: {json.dumps(desc, ensure_ascii=False)}\n"
-            f"        plugins:\n"
-            f"          - id: persona\n"
-            f"            name: '@deepseek-ai/dsh-persona'\n"
-            f"            config:\n"
-            f"              prefix: {json.dumps(preset_spec['systemPrompt'], ensure_ascii=False)}\n"
-        )
-        extra_files.append(("package/cordis.patch.yml", patch_yml.encode("utf-8")))
-
-    manifest = {
-        "name": pkg_name,
-        "version": version,
-        "description": desc,
-        "type": "module",
-        "dsh": dsh_meta,
-    }
-    manifest_bytes = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
-        for arcname, content in [("package/package.json", manifest_bytes), *extra_files]:
-            ti = tarfile.TarInfo(arcname)
-            ti.size = len(content)
-            tf.addfile(ti, io.BytesIO(content))
-    return buf.getvalue()
+            norm = m.name.replace("\\", "/").lstrip("./")
+            fp = tf.extractfile(m)
+            entry_map[norm] = fp.read() if fp is not None else b""
+    return extract_native_presets_from_entries(entry_map, manifest)
 
 
 def extract_tgz_manifest(data: bytes) -> dict:
@@ -1412,6 +1376,55 @@ def normalize_plugin_tgz_for_intranet(data: bytes, manifest: dict) -> tuple[byte
             ti.mode = mode
             tf_out.addfile(ti, io.BytesIO(body))
     return out_buf.getvalue(), cleaned_manifest, has_host_service
+
+
+def ensure_managed_app_database(engine, svc_name: str) -> str:
+    """为全栈托管业务应用（service/Dockerfile）在底座数据库实例中幂等创建独立隔离的 PostgreSQL 库与受限角色（非 PG 环境回退 /data/app.db）。"""
+    safe_ident = re.sub(r"[^a-z0-9_]", "_", str(svc_name or "").strip().lower()).strip("_")[:40]
+    if not safe_ident:
+        raise ValueError(f"非法的托管应用数据库标识: {svc_name}")
+    if engine.dialect.name != "postgresql":
+        return "sqlite:////data/app.db"
+
+    db_name = f"dsh_app_{safe_ident}"
+    role_name = f"dsh_app_{safe_ident}"
+    conf = ConfigStore(engine)
+    conf.ensure()
+    raw_secrets = conf.get_all().get("managed_app_db_passwords") or "{}"
+    try:
+        pw_map = json.loads(raw_secrets)
+    except Exception:
+        pw_map = {}
+    if not isinstance(pw_map, dict):
+        pw_map = {}
+    app_pw = str(pw_map.get(safe_ident) or "")
+    if not app_pw:
+        app_pw = secrets.token_hex(20)
+        pw_map[safe_ident] = app_pw
+        conf.set("system", "managed_app_db_passwords", json.dumps(pw_map))
+
+    escaped_pw = app_pw.replace("'", "''")
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        role_exists = conn.execute(
+            text("SELECT 1 FROM pg_roles WHERE rolname = :r"),
+            {"r": role_name},
+        ).scalar()
+        if not role_exists:
+            conn.execute(text(f"CREATE ROLE {role_name} WITH LOGIN PASSWORD '{escaped_pw}' NOSUPERUSER NOCREATEDB NOCREATEROLE"))
+        else:
+            conn.execute(text(f"ALTER ROLE {role_name} WITH LOGIN PASSWORD '{escaped_pw}'"))
+        db_exists = conn.execute(
+            text("SELECT 1 FROM pg_database WHERE datname = :d"),
+            {"d": db_name},
+        ).scalar()
+        if not db_exists:
+            conn.execute(text(f"CREATE DATABASE {db_name} OWNER {role_name} ENCODING 'UTF8'"))
+
+    url_obj = engine.url
+    host = url_obj.host or "platform-db"
+    port = url_obj.port or 5432
+    quoted_pw = urllib.parse.quote(app_pw, safe="")
+    return f"postgresql+psycopg2://{role_name}:{quoted_pw}@{host}:{port}/{db_name}"
 
 
 def split_tgz_frontend_and_service(data: bytes, pkg: str, dsh: dict) -> tuple[bytes, bytes | None, dict]:
@@ -2947,9 +2960,18 @@ def register_catalog_routes(
         if not isinstance(pkg, str) or not _PKG_NAME_RE.match(pkg):
             return _err(400, "bad name")
         dsh = manifest.get("dsh") if isinstance(manifest.get("dsh"), dict) else {}
-        kind = str(dsh.get("kind") or "plugin")
-        if kind not in KINDS:
-            return _err(400, "dsh.kind must be one of " + "/".join(KINDS))
+        kind = str(dsh.get("kind") or "plugin").strip()
+        if kind != "plugin":
+            return _err(
+                400,
+                f".tgz 制品仅支持原生 DSH 插件或业务应用（dsh.kind='plugin'，当前为 '{kind}'）；"
+                "技能请通过 .md/.zip 上传，MCP 请通过连接器配置登记，数字员工请在线组装或在 cordis.patch.yml 中声明原生 @deepseek-ai/dsh-agent-preset",
+            )
+        if "digitalEmployee" in dsh:
+            return _err(
+                400,
+                "已下线私有字段 dsh.digitalEmployee：请改为在包内 cordis.patch.yml 中声明标准 @deepseek-ai/dsh-agent-preset，平台将自动提取合入数字员工目录",
+            )
 
         existing_cat = catalog.get_item(pkg)
         q_cat = (request.query_params.get("category") or "").strip().lower()
@@ -2966,23 +2988,20 @@ def register_catalog_routes(
             "dsh-web-entry-menu",
             "dsh-web-default-model",
         }
-        if kind == "plugin":
-            is_business_app = (
-                dsh.get("appKind") == "business-app"
-                or q_cat == "app"
-                or dsh.get("category") == "app"
-                or service_tar is not None
-                or (existing_cat and existing_cat.get("category") == "app")
-                or (
-                    pkg.startswith("dsh-web-")
-                    and pkg not in _skeleton_plugins
-                    and q_cat != "plugin"
-                    and dsh.get("category") != "plugin"
-                )
+        is_business_app = (
+            dsh.get("appKind") == "business-app"
+            or q_cat == "app"
+            or dsh.get("category") == "app"
+            or service_tar is not None
+            or (existing_cat and existing_cat.get("category") == "app")
+            or (
+                pkg.startswith("dsh-web-")
+                and pkg not in _skeleton_plugins
+                and q_cat != "plugin"
+                and dsh.get("category") != "plugin"
             )
-            category = "app" if is_business_app else "plugin"
-        else:
-            category = kind
+        )
+        category = "app" if is_business_app else "plugin"
 
         managed_svc_name = ""
         if service_tar is not None:
@@ -3023,9 +3042,12 @@ def register_catalog_routes(
                     pass
 
             guardian_url, pf_tok = _guardian_ctx()
+            app_db_url = await asyncio.to_thread(ensure_managed_app_database, catalog.engine, managed_svc_name)
             dep_env = {
                 "DSH_PLATFORM_URL": "http://platform:8000",
                 "DSH_SERVICE_TOKEN": svc_tok,
+                "DSH_APP_DB_URL": app_db_url,
+                "DSH_OPEN_API_URL": "http://platform:8000/api/open/v1",
                 "DSH_DEFAULT_MODEL": (default_model_fn() if callable(default_model_fn) else "dsh-default"),
                 **({"DSH_LLM_BASE_URL": f"{gw_base.removesuffix('/v1')}/v1"} if gw_base else {}),
                 **({"DSH_LLM_API_KEY": llm_vkey} if llm_vkey else {}),
@@ -3081,44 +3103,20 @@ def register_catalog_routes(
                 await _cleanup_managed_service(managed_svc_name)
                 return _err(502, f"一体包后端服务 {probe_url} 启动自检超时。日志摘要: {logs_tail or '无输出'}")
 
-            if kind == "mcp":
-                mcp_obj = dict(dsh.get("mcp") or {})
-                mcp_obj.setdefault("transport", "streamable-http")
-                if not mcp_obj.get("url"):
-                    mcp_obj["url"] = f"{target_url}/mcp"
-                dsh = {**dsh, "mcp": mcp_obj}
-
-        if kind == "mcp":
-            entry = dsh.get("mcp") or {}
-            if entry.get("transport") not in ("stdio", "streamable-http"):
-                if managed_svc_name and not existing_cat:
-                    await _cleanup_managed_service(managed_svc_name)
-                return _err(
-                    400,
-                    "dsh.mcp.transport 必填且只能是 stdio / streamable-http",
-                )
-            urls = [u for u in _mcp_urls(entry) if u.startswith(("http://", "https://"))]
-            dead = []
-            for u in urls[:5]:
-                try:
-                    probe = httpx.get(u, timeout=6)
-                    if probe.status_code >= 500:
-                        dead.append(u)
-                except httpx.HTTPError:
-                    dead.append(u)
-            if dead:
-                if managed_svc_name and not existing_cat:
-                    await _cleanup_managed_service(managed_svc_name)
-                return _err(400, "MCP 服务地址不可达: " + "、".join(dead))
-
         has_host_service = False
         explicit_host_boot = dsh.get("requiresHostBoot")
-        if kind == "plugin":
-            frontend_data, manifest, has_host_service = normalize_plugin_tgz_for_intranet(
-                frontend_data, manifest
-            )
-            if service_tar is not None and explicit_host_boot is not True:
-                has_host_service = False
+        frontend_data, manifest, has_host_service = normalize_plugin_tgz_for_intranet(
+            frontend_data, manifest
+        )
+        if service_tar is not None and explicit_host_boot is not True:
+            has_host_service = False
+
+        try:
+            native_presets = extract_native_presets_from_tgz(frontend_data, manifest)
+        except Exception as exc:
+            if managed_svc_name and not existing_cat:
+                await _cleanup_managed_service(managed_svc_name)
+            return _err(400, f"解析 cordis.patch.yml 随包预设失败: {exc}")
 
         reg = _registry()
         ok, status_msg = publish_tgz_to_registry(frontend_data, manifest, reg)
@@ -3134,32 +3132,13 @@ def register_catalog_routes(
             mkt.get("description") or mkt.get("summary") or manifest.get("description") or ""
         ).strip()
 
-        raw_digital_employee = dsh.get("digitalEmployee")
-        digital_employee = (
-            dict(raw_digital_employee)
-            if isinstance(raw_digital_employee, dict)
-            and str(raw_digital_employee.get("presetId") or "").strip()
-            else None
-        )
-
-        tgz_skill_extra: dict = {}
-        if kind == "skill" and len(frontend_data) <= _WORKSHOP_ZIP_MAX:
-            try:
-                sk_md, sk_files = parse_uploaded_skill_archive(frontend_data, f"{pkg}.tgz")
-                if not desc:
-                    desc = extract_skill_summary(sk_md, title)
-                tgz_skill_extra["skill_md"] = sanitize_skill_frontmatter(sk_md, pkg, desc or title)
-                if sk_files:
-                    tgz_skill_extra["files"] = sk_files
-            except ValueError:
-                pass
-
         q_vis = request.query_params.get("visibility_mode")
         q_orgs = request.query_params.get("org_ids")
         q_def = request.query_params.get("default_enabled")
         prev_spec = dict((existing_cat or {}).get("spec") or {})
         for _tgz_key in (
             "digitalEmployee",
+            "nativePresets",
             "hasHostService",
             "requiresHostBoot",
             "market",
@@ -3174,13 +3153,10 @@ def register_catalog_routes(
             **prev_spec,
             "version": version,
             "registry": reg,
-            **tgz_skill_extra,
-            **({"mcp": dsh.get("mcp")} if kind == "mcp" and dsh.get("mcp") else {}),
-            **({"preset": dsh.get("preset")} if kind == "preset" and dsh.get("preset") else {}),
             **({"appKind": dsh.get("appKind")} if dsh.get("appKind") else {}),
             **({"hasHostService": True} if has_host_service else {}),
             **({"requiresHostBoot": True} if explicit_host_boot is True else {}),
-            **({"digitalEmployee": digital_employee} if digital_employee else {}),
+            **({"nativePresets": native_presets} if native_presets else {}),
             **({"market": mkt} if mkt else {}),
             **(
                 {
@@ -3206,11 +3182,59 @@ def register_catalog_routes(
             source="admin",
             replace_spec=True,
         )
+
+        # 将包内 cordis.patch.yml 声明的原生 @deepseek-ai/dsh-agent-preset 自动同步合入唯一【数字员工】表
+        active_preset_item_ids: set[str] = set()
+        for np in native_presets:
+            pid = str(np.get("presetId") or "").strip()
+            if not pid:
+                continue
+            p_item_id = f"preset-{pid}"
+            active_preset_item_ids.add(p_item_id)
+            prev_p = catalog.get_item(p_item_id)
+            prev_p_spec = dict((prev_p or {}).get("spec") or {})
+            merged_p_spec = {
+                **np,
+                **{
+                    k: prev_p_spec[k]
+                    for k in ("welcomePrompt", "starterPrompts", "roleTitle", "order", "avatar", "avatarChar")
+                    if k in prev_p_spec and prev_p_spec[k]
+                },
+                "presetId": pid,
+                "nativePreset": True,
+                "sourceApp": pkg,
+                "title": (prev_p or {}).get("title") or np.get("title") or pid,
+            }
+            catalog.upsert_item(
+                actor,
+                item=p_item_id,
+                category="preset",
+                kind="preset",
+                title=merged_p_spec["title"],
+                description=(prev_p or {}).get("description") or np.get("description") or desc,
+                version=version,
+                visibility_mode=(prev_p or {}).get("visibility_mode") or saved["visibility_mode"],
+                org_ids=(prev_p or {}).get("org_ids") if prev_p is not None else saved["org_ids"],
+                default_enabled=bool((prev_p or {}).get("default_enabled", True)),
+                spec=merged_p_spec,
+                source="app_bundle",
+                replace_spec=True,
+            )
+        for stale_p in catalog.list_all(category="preset"):
+            if stale_p.get("source") == "app_bundle" and (stale_p.get("spec") or {}).get("sourceApp") == pkg:
+                if stale_p["item"] not in active_preset_item_ids:
+                    catalog.remove_item(stale_p["item"])
+
         audit.record(
             actor,
             "plugin_publish",
             f"{pkg}@{version}",
-            {"kind": kind, "category": category, "bytes": len(data)},
+            {
+                "kind": kind,
+                "category": category,
+                "bytes": len(data),
+                "native_presets": [np["presetId"] for np in native_presets],
+            },
         )
         return {
             "ok": True,
@@ -3246,6 +3270,15 @@ def register_catalog_routes(
             return _err(400, str(exc))
         if not updated:
             return _err(404, "not found")
+        if updated.get("category") == "app" and ("visibility_mode" in body or "org_ids" in body):
+            for child_p in catalog.list_all(category="preset"):
+                if child_p.get("source") == "app_bundle" and (child_p.get("spec") or {}).get("sourceApp") == item:
+                    catalog.update_acl(
+                        child_p["item"],
+                        visibility_mode=updated["visibility_mode"],
+                        org_ids=updated["org_ids"],
+                        usernames=updated["usernames"],
+                    )
         audit.record(
             actor,
             "catalog_acl_update",
@@ -3286,6 +3319,9 @@ def register_catalog_routes(
         if not cur and not doc_found:
             return _err(404, "not found")
         removed = catalog.remove_item(name_arg)
+        for child_p in catalog.list_all(category="preset"):
+            if child_p.get("source") == "app_bundle" and (child_p.get("spec") or {}).get("sourceApp") == name_arg:
+                catalog.remove_item(child_p["item"])
         managed_svc = ((removed or cur or {}).get("spec") or {}).get("managedService")
         if managed_svc:
             await _cleanup_managed_service(managed_svc)
@@ -3419,14 +3455,6 @@ def register_catalog_routes(
         else:
             version = "1.0.0"
 
-        tgz_bytes = build_workshop_tgz(pkg_name, version, req_row)
-        manifest = extract_tgz_manifest(tgz_bytes)
-        reg = _registry()
-        ok, pub_msg = publish_tgz_to_registry(tgz_bytes, manifest, reg)
-        if not ok:
-            return _err(502, pub_msg)
-
-        dsh = manifest.get("dsh") or {}
         try:
             updated_req = catalog.mark_publish_request(
                 req_id,
@@ -3452,6 +3480,31 @@ def register_catalog_routes(
             else ""
         )
         approved_files = req_payload.get("files") if req_row["category"] == "skill" else None
+        approved_mcp = (
+            {
+                "transport": "streamable-http",
+                "url": str(req_payload.get("url") or ""),
+                "headers": dict(req_payload.get("headers") or {}) if isinstance(req_payload.get("headers"), dict) else {},
+            }
+            if req_row["category"] == "mcp"
+            else None
+        )
+        approved_preset = (
+            {
+                "presetId": f"shared-{req_row['slug']}",
+                "title": req_row["title"],
+                "avatar": str(req_payload.get("avatar") or req_row["title"][:1]),
+                "roleTitle": str(req_payload.get("roleTitle") or "团队共享数字员工"),
+                "welcomePrompt": str(req_payload.get("welcomePrompt") or req_desc or req_row["title"]),
+                "starterPrompts": req_payload.get("starterPrompts") if isinstance(req_payload.get("starterPrompts"), list) else [],
+                "systemPrompt": str(req_payload.get("systemPrompt") or req_payload.get("prompt") or ""),
+                "skills": _parse_json_list(req_payload.get("skills")),
+                "mcps": _parse_json_list(req_payload.get("mcps")),
+                "playwright": bool(req_payload.get("playwright")),
+            }
+            if req_row["category"] == "preset"
+            else None
+        )
 
         saved_cat = catalog.upsert_item(
             actor,
@@ -3466,10 +3519,9 @@ def register_catalog_routes(
             default_enabled=bool(body.get("default_enabled", False)),
             spec={
                 "version": version,
-                "registry": reg,
                 "author": req_row["username"],
-                **({"mcp": dsh.get("mcp")} if dsh.get("mcp") else {}),
-                **({"preset": dsh.get("preset")} if dsh.get("preset") else {}),
+                **({"mcp": approved_mcp} if approved_mcp else {}),
+                **({"preset": approved_preset} if approved_preset else {}),
                 **({"skill_md": approved_skill_md} if req_row["category"] == "skill" else {}),
                 **({"files": approved_files} if approved_files else {}),
             },
@@ -3482,7 +3534,11 @@ def register_catalog_routes(
             pkg_name,
             {"request_id": req_id, "submitter": req_row["username"], "visibility": vis_mode},
         )
-        return {"ok": True, "request": _mask_pub_req_for_browser(updated_req), "catalog_item": saved_cat}
+        return {
+            "ok": True,
+            "request": _mask_pub_req_for_browser(updated_req),
+            "catalog_item": _mask_catalog_item_for_browser(saved_cat),
+        }
 
     async def admin_reject_publish_request(req_id: int, request: Request):
         actor, err = _admin(request)
@@ -3563,6 +3619,75 @@ def register_catalog_routes(
         )
         return {"ok": True, "item": _mask_workshop_item_for_browser(updated)}
 
+    async def _read_preflight_upload(request: Request) -> tuple[str, bytes, JSONResponse | None]:
+        ctype = (request.headers.get("content-type") or "").lower()
+        if "multipart/form-data" in ctype:
+            try:
+                form = await request.form()
+            except Exception as exc:
+                return "", b"", _err(400, f"无法解析上传表单: {exc}")
+            upload = form.get("file")
+            if upload is None or not hasattr(upload, "read"):
+                return "", b"", _err(400, "缺少上传文件字段 file")
+            fname = str(getattr(upload, "filename", "") or request.query_params.get("filename") or "bundle.tgz").strip()
+            raw = await upload.read(_TGZ_MAX + 1)
+        else:
+            fname = str(
+                request.query_params.get("filename")
+                or request.headers.get("x-filename")
+                or "bundle.tgz"
+            ).strip()
+            raw = await request.body()
+        if not raw:
+            return fname, b"", _err(400, "上传文件内容为空")
+        if len(raw) > _TGZ_MAX:
+            return fname, b"", _err(400, "上传包体积超出安全上限")
+        return fname, raw, None
+
+    async def post_workshop_preflight(request: Request):
+        """普通授权用户在工作台「工具箱 / 我的工坊」执行的零副作用扩展包 7 项离线兼容性自测。"""
+        name, source = identify(request)
+        if not name or source not in ("browser", "instance"):
+            return _err(401, "login required")
+        fname, raw, uerr = await _read_preflight_upload(request)
+        if uerr is not None:
+            return uerr
+        report = await asyncio.to_thread(
+            run_preflight_check,
+            filename=fname,
+            raw_bytes=raw,
+            npm_registry_url=_registry(),
+        )
+        audit.record(
+            name,
+            "preflight_check",
+            str(report.get("artifact_name") or fname),
+            {"passed": bool(report.get("passed")), "kind": str(report.get("detected_kind") or ""), "scope": "workshop"},
+        )
+        return report
+
+    async def post_admin_catalog_preflight(request: Request):
+        """管理员在 /ops「运营管控」上架前执行的零副作用扩展包 7 项离线兼容性预检。"""
+        actor, err = _admin(request)
+        if err:
+            return err
+        fname, raw, uerr = await _read_preflight_upload(request)
+        if uerr is not None:
+            return uerr
+        report = await asyncio.to_thread(
+            run_preflight_check,
+            filename=fname,
+            raw_bytes=raw,
+            npm_registry_url=_registry(),
+        )
+        audit.record(
+            actor,
+            "preflight_check",
+            str(report.get("artifact_name") or fname),
+            {"passed": bool(report.get("passed")), "kind": str(report.get("detected_kind") or ""), "scope": "admin"},
+        )
+        return report
+
     # ---- plugin-index.json（供已认证会话或服务令牌读取已授权项） ----
     def plugin_index_v2(request: Request):
         reg = _registry()
@@ -3580,7 +3705,7 @@ def register_catalog_routes(
         documents = []
         synthetic = []
         for r in rows:
-            if r["source"] == "builtin" or r["kind"] == "preset" or (r["kind"] == "skill" and not (r.get("spec") or {}).get("registry")):
+            if r["source"] in ("builtin", "workshop", "app_bundle") or r["kind"] != "plugin":
                 synthetic.append(
                     {
                         "name": r["item"],
@@ -3653,9 +3778,11 @@ def register_catalog_routes(
     app.add_api_route(prefix + "/api/workshop/ai-draft", post_workshop_ai_draft, methods=["POST"])
     app.add_api_route(prefix + "/api/workshop/items/{item_id}", delete_my_workshop_item, methods=["DELETE"])
     app.add_api_route(prefix + "/api/workshop/publish-requests", post_publish_request, methods=["POST"])
+    app.add_api_route(prefix + "/api/me/workshop/preflight", post_workshop_preflight, methods=["POST"])
 
     app.add_api_route(prefix + "/api/admin/catalog", admin_list_catalog, methods=["GET"])
     app.add_api_route(prefix + "/api/admin/catalog", admin_publish_tgz, methods=["POST"])
+    app.add_api_route(prefix + "/api/admin/catalog/preflight", post_admin_catalog_preflight, methods=["POST"])
     app.add_api_route(prefix + "/api/admin/catalog/visual", admin_visual_save_catalog, methods=["POST"])
     app.add_api_route(prefix + "/api/admin/catalog/test-mcp", admin_test_mcp_connector, methods=["POST"])
     app.add_api_route(prefix + "/api/admin/apps/{service_name}/logs", admin_managed_app_logs, methods=["GET"])

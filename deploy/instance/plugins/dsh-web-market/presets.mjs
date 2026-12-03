@@ -255,6 +255,7 @@ export class PresetHotManager {
     this._standardBaseUrl = ''
     this._standardUnreg = null
     this._standardSyncedKey = ''
+    this._cordisSanitized = false
     this._syncChain = Promise.resolve()
   }
 
@@ -382,6 +383,27 @@ export class PresetHotManager {
       }
     }
 
+    // 2b. 对保留的上游原生 preset-cordis（DSH 扩展开发助手）原地收敛 tool-web（禁公网 search，完整保留原生 dsh-doc 与 tool-cordis）
+    if (!this._cordisSanitized) {
+      const cordisRec = registry.definitions?.get?.('cordis')
+      if (cordisRec && Array.isArray(cordisRec.config?.plugins)) {
+        const scrubCordisWeb = (rows) =>
+          rows.map((r) => {
+            if (!r || typeof r !== 'object') return r
+            if (r.id === 'tool-web' || r.name === '@deepseek-ai/dsh-tool-web') {
+              return { ...r, config: { ...(r.config || {}), fetch: true, search: false } }
+            }
+            if (r.group && Array.isArray(r.config)) {
+              return { ...r, config: scrubCordisWeb(r.config) }
+            }
+            return r
+          })
+        cordisRec.config.plugins = scrubCordisWeb(cordisRec.config.plugins)
+        cordisRec.config.name = 'DSH 扩展开发助手'
+        this._cordisSanitized = true
+      }
+    }
+
     // 3. 注册或热更新新增/变更的数字员工
     let idx = 10
     for (const [pid, meta] of nextMap.entries()) {
@@ -455,45 +477,39 @@ export function resolveAuthorizedAppDigitalEmployees(availableApps, ctx, retired
     } else if (appRow.spec && typeof appRow.spec === 'object') {
       spec = appRow.spec
     }
-    const de =
-      spec.digitalEmployee &&
-      typeof spec.digitalEmployee === 'object' &&
-      !Array.isArray(spec.digitalEmployee)
-        ? spec.digitalEmployee
-        : null
-    if (!de) continue
+    const rawList = Array.isArray(spec.nativePresets) ? spec.nativePresets : []
+    for (const np of rawList) {
+      if (!np || typeof np !== 'object') continue
+      const pid = String(np.presetId || np.id || '').trim()
+      if (!pid || pid === 'standard' || pid === 'platform-guide' || retiredIds.has(pid) || seenIds.has(pid)) {
+        continue
+      }
+      if (!definitions.has(pid)) continue
 
-    const pid = String(de.presetId || '').trim()
-    if (!pid || pid === 'standard' || pid === 'platform-guide' || retiredIds.has(pid) || seenIds.has(pid)) {
-      continue
+      seenIds.add(pid)
+      const title = String(np.title || np.name || appRow.title || pid).trim()
+      const glyph = String(np.avatarChar || np.avatar || title.slice(0, 1) || '专').trim().slice(0, 1) || '专'
+      results.push({
+        ...np,
+        presetId: pid,
+        item: np.item || `preset-${pid}`,
+        appItem: appRow.item || '',
+        nativePreset: true,
+        title,
+        avatar: glyph,
+        avatarChar: glyph,
+        roleTitle: String(np.roleTitle || appRow.title || '业务专属数字员工').trim(),
+        description: String(np.description || np.welcomePrompt || appRow.description || '').trim(),
+        welcomePrompt: String(np.welcomePrompt || np.description || appRow.description || '').trim(),
+        starterPrompts: Array.isArray(np.starterPrompts) ? np.starterPrompts.map((s) => String(s)) : [],
+        systemPrompt: '',
+        skills: filterActiveIds(np.skills),
+        mcps: filterActiveIds(np.mcps),
+        playwright: Boolean(np.playwright),
+        source: 'app',
+        order: typeof np.order === 'number' && Number.isFinite(np.order) ? np.order : orderFallback++,
+      })
     }
-    if (!definitions.has(pid)) continue
-
-    seenIds.add(pid)
-    const title = String(de.title || appRow.title || pid).trim()
-    const glyph = String(de.avatarChar || de.avatar || title.slice(0, 1) || '专').trim().slice(0, 1) || '专'
-    const isNative = Boolean(de.nativePreset)
-    const cleanedMcps = filterActiveIds(de.mcps)
-    results.push({
-      ...de,
-      presetId: pid,
-      item: appRow.item || de.item || pid,
-      appItem: appRow.item || '',
-      nativePreset: isNative,
-      title,
-      avatar: glyph,
-      avatarChar: glyph,
-      roleTitle: String(de.roleTitle || appRow.title || '数字员工').trim(),
-      description: String(de.description || de.welcomePrompt || appRow.description || '').trim(),
-      welcomePrompt: String(de.welcomePrompt || de.description || appRow.description || '').trim(),
-      starterPrompts: Array.isArray(de.starterPrompts) ? de.starterPrompts.map((s) => String(s)) : [],
-      systemPrompt: String(de.systemPrompt || ''),
-      skills: filterActiveIds(de.skills),
-      mcps: isNative ? cleanedMcps : cleanedMcps.length > 0 ? cleanedMcps : ['platform'],
-      playwright: Boolean(de.playwright),
-      source: 'app',
-      order: typeof de.order === 'number' && Number.isFinite(de.order) ? de.order : orderFallback++,
-    })
   }
   return results
 }

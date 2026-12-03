@@ -107,6 +107,11 @@ ACTIONS = {
     "isc_syncBizOrgRoleOfUser",
     "isc_jit_upsert",
     "isc_portal_sync",
+    "roster_import",
+    "preflight_check",
+    "instance_reset_plugins",
+    "diagnostics_export",
+    "model_pool_update",
     "manual_org_upsert",
     "manual_user_upsert",
 }
@@ -644,6 +649,10 @@ CONFIG_KEYS = {
         "[]",
         "运营台加的池模型 JSON 数组（env LLM_MODELS 是基底，不可删）",
     ),
+    "model_pool_routes": (
+        "{}",
+        "逻辑模型档位多节点加权路由映射 JSON：{逻辑档位ID: [节点id, ...]}",
+    ),
     "runtime_quotas": (
         "{}",
         "实例运行配额与回收策略 JSON（CPU/内存/PIDs/最大并发/空闲回收/浏览器闲置/启动超时/默认模型）",
@@ -1133,8 +1142,10 @@ class IscSyncStore:
         job = self._s(clean.get("job") or clean.get("JOB"), 120)
 
         with self.engine.begin() as conn:
-            # 优先匹配 isc_bizorgs.bizorg_id，若未命中则兼容按 base_org_code 映射
+            # 优先匹配 isc_bizorgs.bizorg_id，若未命中则兼容按 base_org_code 映射；
+            # 若仍未同步该组织节点，自动补建 update_date="" 的占位单位，避免新员工悬空丢失部门归属
             resolved_bizorg = base_org_id
+            stub_org_created = False
             if base_org_id:
                 direct = conn.execute(
                     text(
@@ -1153,6 +1164,43 @@ class IscSyncStore:
                     ).first()
                     if by_code is not None and by_code.bizorg_id:
                         resolved_bizorg = str(by_code.bizorg_id)
+                    else:
+                        stub_name = (
+                            self._s(
+                                clean.get("baseOrgName")
+                                or clean.get("orgName")
+                                or clean.get("BIZORG_NAME"),
+                                200,
+                            )
+                            or f"待完善单位({base_org_id})"
+                        )
+                        conn.execute(
+                            text("DELETE FROM isc_bizorgs WHERE bizorg_id = :oid AND COALESCE(is_deleted, 0) != 0"),
+                            {"oid": base_org_id},
+                        )
+                        exists_any = conn.execute(
+                            text("SELECT 1 FROM isc_bizorgs WHERE bizorg_id = :oid LIMIT 1"),
+                            {"oid": base_org_id},
+                        ).first()
+                        if exists_any is None:
+                            conn.execute(
+                                text(
+                                    "INSERT INTO isc_bizorgs (bizorg_id, bizorg_name,"
+                                    " parent_bizorg_id, bizorg_type,"
+                                    " bizorg_code, short_name, bizorg_catlog,"
+                                    " sort_no, base_org_code, bizorg_desc,"
+                                    " is_deleted, update_date, raw)"
+                                    " VALUES (:oid, :name, '', '待同步单位', '', :sn, '1', '999', :oid,"
+                                    " 'JIT自动补建占位组织（权威名录同步后自动覆盖）', 0, '', :raw)"
+                                ),
+                                {
+                                    "oid": base_org_id,
+                                    "name": stub_name,
+                                    "sn": stub_name[:60],
+                                    "raw": json.dumps({"stub": True, "base_org_id": base_org_id}, ensure_ascii=False),
+                                },
+                            )
+                            stub_org_created = True
 
             existing = conn.execute(
                 text(
@@ -1261,6 +1309,7 @@ class IscSyncStore:
             "created": created,
             "base_org_id": base_org_id,
             "bizorg_id": resolved_bizorg,
+            "stub_org_created": stub_org_created,
         }
 
 
@@ -2397,7 +2446,11 @@ class AutomationKeyStore:
         if not isinstance(scopes, list) or not scopes:
             scopes = list(cls.LEGACY_FALLBACK_SCOPES)
         req = str(required_scope or "").strip().lower()
-        return "*" in scopes or req in scopes
+        if "*" in scopes or req in scopes:
+            return True
+        if req == "agent" and "automation" in scopes:
+            return True
+        return False
 
     @classmethod
     def _public_view(cls, row: dict) -> dict:

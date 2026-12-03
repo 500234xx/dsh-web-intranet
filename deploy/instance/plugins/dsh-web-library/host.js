@@ -76,9 +76,11 @@ const INDEX_SKIPPED_ROOT_FILES_LOWER = new Set([
 const HOME_TOP_DELIVERABLE_EXTS = new Set([
   '.univer',
   '.docx',
+  '.doc',
   '.xlsx',
   '.xls',
   '.pptx',
+  '.ppt',
   '.pdf',
   '.md',
   '.csv',
@@ -138,7 +140,12 @@ const TEXT_EDITABLE_EXTS = new Set([
   '.mm',
 ])
 
-const RICH_INDEXABLE_EXTS = new Set(['.docx', '.xlsx', '.xls', '.pptx', '.pdf'])
+const RICH_INDEXABLE_EXTS = new Set(['.docx', '.doc', '.xlsx', '.xls', '.pptx', '.ppt', '.pdf'])
+const LEGACY_OFFICE_CONVERT_MAP = new Map([
+  ['.doc', 'docx'],
+  ['.xls', 'xlsx'],
+  ['.ppt', 'pptx'],
+])
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'])
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 const MAX_TEXT_READ_BYTES = 5 * 1024 * 1024
@@ -155,9 +162,11 @@ const MIME_BY_EXT = {
   '.gif': 'image/gif',
   '.svg': 'image/svg+xml',
   '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.doc': 'application/msword',
   '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   '.xls': 'application/vnd.ms-excel',
   '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  '.ppt': 'application/vnd.ms-powerpoint',
   '.csv': 'text/csv; charset=utf-8',
   '.md': 'text/markdown; charset=utf-8',
   '.txt': 'text/plain; charset=utf-8',
@@ -286,6 +295,115 @@ export function resolveSafeWorkspacePath(
 
   const relPath = path.relative(realRoot, candidate).split(path.sep).join('/')
   return { fullPath: candidate, relPath, realRoot }
+}
+
+function normalizeClientWorkspaceInput(wsRoot, rawInput) {
+  const s = String(rawInput ?? '').trim()
+  if (!s) return ''
+  const rootNorm = path.resolve(wsRoot).replace(/\\/g, '/').replace(/\/+$/, '')
+  const inNorm = s.replace(/\\/g, '/')
+  if (inNorm === rootNorm) return ''
+  if (inNorm.startsWith(`${rootNorm}/`)) {
+    return inNorm.slice(rootNorm.length + 1)
+  }
+  return s
+}
+
+async function convertViaOpenDocService(filename, srcBuf, targetFormat) {
+  const openBase = String(
+    process.env.DSH_OPEN_API_URL || `${PLATFORM}/api/open/v1`,
+  ).replace(/\/+$/, '')
+  const headers = { 'content-type': 'application/json' }
+  if (!openBase.includes('127.0.0.1:18935') && TOKEN) {
+    headers.authorization = `token ${TOKEN}`
+  }
+  const resp = await fetch(`${openBase}/doc/convert`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      filename,
+      content_base64: srcBuf.toString('base64'),
+      target_format: targetFormat,
+      response_mode: 'binary',
+    }),
+    signal: AbortSignal.timeout(90_000),
+  })
+  if (!resp.ok) {
+    const errTxt = await resp.text().catch(() => '')
+    let msg = `公共文档转换服务返回 HTTP ${resp.status}`
+    try {
+      const parsed = JSON.parse(errTxt)
+      if (parsed && parsed.error) msg = String(parsed.error)
+    } catch {}
+    throw new Error(msg)
+  }
+  const ctype = String(resp.headers.get('content-type') || '').toLowerCase()
+  if (ctype.includes('application/json')) {
+    const data = await resp.json()
+    if (data && data.content_base64) {
+      return Buffer.from(String(data.content_base64), 'base64')
+    }
+    throw new Error((data && data.error) || '文档转换响应缺少二进制载荷')
+  }
+  return Buffer.from(await resp.arrayBuffer())
+}
+
+export async function renderLegacyOfficePreviewPdf(wsRoot = WS_ROOT, rawPath = '') {
+  const relCandidate = normalizeClientWorkspaceInput(wsRoot, rawPath)
+  const { fullPath, realRoot } = resolveSafeWorkspacePath(wsRoot, relCandidate)
+  if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
+    throw new LibraryPathError('原文件不存在', 404)
+  }
+  const ext = path.extname(fullPath).toLowerCase()
+  if (!LEGACY_OFFICE_CONVERT_MAP.has(ext)) {
+    throw new LibraryPathError('仅支持 .doc / .xls / .ppt 旧版文档预览转换', 400)
+  }
+  const srcBuf = fs.readFileSync(fullPath)
+  const sha = crypto.createHash('sha256').update(srcBuf).digest('hex')
+  const cacheDir = path.join(realRoot, '.univer-office-cache', 'legacy-pdf')
+  fs.mkdirSync(cacheDir, { recursive: true })
+  const cachedPdf = path.join(cacheDir, `${sha}.pdf`)
+  if (fs.existsSync(cachedPdf) && fs.statSync(cachedPdf).size > 0) {
+    return { pdfBuf: fs.readFileSync(cachedPdf), filename: `${path.basename(fullPath, ext)}.pdf`, cached: true }
+  }
+  const pdfBuf = await convertViaOpenDocService(path.basename(fullPath), srcBuf, 'pdf')
+  const tmpPdf = `${cachedPdf}.${process.pid}.tmp`
+  fs.writeFileSync(tmpPdf, pdfBuf)
+  fs.renameSync(tmpPdf, cachedPdf)
+  return { pdfBuf, filename: `${path.basename(fullPath, ext)}.pdf`, cached: false }
+}
+
+export async function convertLegacyOfficeToModern(wsRoot = WS_ROOT, rawPath = '') {
+  const relCandidate = normalizeClientWorkspaceInput(wsRoot, rawPath)
+  const { fullPath, relPath, realRoot } = resolveSafeWorkspacePath(wsRoot, relCandidate)
+  if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
+    throw new LibraryPathError('原文件不存在', 404)
+  }
+  const ext = path.extname(fullPath).toLowerCase()
+  const targetFmt = LEGACY_OFFICE_CONVERT_MAP.get(ext)
+  if (!targetFmt) {
+    throw new LibraryPathError('仅支持将 .doc / .xls / .ppt 转换为新版 Office 格式', 400)
+  }
+  const srcBuf = fs.readFileSync(fullPath)
+  const modernBuf = await convertViaOpenDocService(path.basename(fullPath), srcBuf, targetFmt)
+  const dirFull = path.dirname(fullPath)
+  const stem = path.basename(fullPath, ext)
+  const desiredFilename = `${stem}.${targetFmt}`
+  const { filename: outFilename, fullPath: outFullPath } = allocateNonConflictingPath(dirFull, desiredFilename)
+  const tmpOut = `${outFullPath}.${process.pid}.tmp`
+  fs.writeFileSync(tmpOut, modernBuf)
+  fs.renameSync(tmpOut, outFullPath)
+  const outRelPath = path.relative(realRoot, outFullPath).split(path.sep).join('/')
+  return {
+    source_rel_path: relPath,
+    file: {
+      id: outRelPath,
+      relPath: outRelPath,
+      title: outFilename,
+      ext: `.${targetFmt}`,
+      size_bytes: modernBuf.length,
+    },
+  }
 }
 
 function allocateNonConflictingPath(dirFull, desiredFilename) {
@@ -1331,6 +1449,29 @@ export async function apply(ctx) {
           'cache-control': 'no-store',
         },
       })
+    })
+
+    reg('/api/dsh-web-library/legacy-preview-pdf', ['GET'], async (req) => {
+      const u = new URL(req.url || '/', 'http://127.0.0.1')
+      const targetRaw = u.searchParams.get('path') || ''
+      const { pdfBuf, filename } = await renderLegacyOfficePreviewPdf(WS_ROOT, targetRaw)
+      return new Response(pdfBuf, {
+        status: 200,
+        headers: {
+          'content-type': 'application/pdf',
+          'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(filename)}`,
+          'x-content-type-options': 'nosniff',
+          'cache-control': 'private, max-age=60',
+        },
+      })
+    })
+
+    reg('/api/dsh-web-library/convert-legacy-office', ['POST'], async (req) => {
+      const body = await req.json().catch(() => ({}))
+      const targetRaw = String(body.path || '').trim()
+      const res = await convertLegacyOfficeToModern(WS_ROOT, targetRaw)
+      scheduleIndexSync(600)
+      return jsonResp({ ok: true, ...res })
     })
 
     reg('/api/dsh-web-library/tidy', ['POST'], async () => {

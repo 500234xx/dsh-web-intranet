@@ -721,6 +721,7 @@ function AccountSection() {
   const confirm = useConfirm();
   const toast = useToast();
   const [restarting, setRestarting] = (0, import_react5.useState)(false);
+  const [resettingPlugins, setResettingPlugins] = (0, import_react5.useState)(false);
   const uname = me && me.username || expectedUrlUser() || "";
   const dname = me && me.display_name || uname || "—";
   const employNo = me && String(me.employ_no || "").trim() || "未配置";
@@ -748,6 +749,28 @@ function AccountSection() {
     } catch (err) {
       setRestarting(false);
       if (toast) toast(err.message || "重启请求失败，请稍后重试", "danger");
+    }
+  };
+  const handleResetPlugins = async () => {
+    const ok = confirm ? await confirm({
+      title: "重置插件运行环境？",
+      body: "将恢复为平台默认黄金插件环境并自动重启工作台，您的个人资料库全部文件、对话历史与自建数字员工均完整保留。",
+      confirmText: "确认重置并重启",
+      cancelText: "取消",
+      tone: "danger"
+    }) : window.confirm("确认重置插件运行环境并重启工作台？");
+    if (!ok) return;
+    setResettingPlugins(true);
+    try {
+      const res = await platformFetch(PBASE, "/api/instance/reset-plugins", {
+        method: "POST",
+        body: {}
+      });
+      const spawnUrl = res && res.spawn_url;
+      location.href = spawnUrl || (uname ? `/hub/spawn/${encodeURIComponent(uname)}` : "/hub/home");
+    } catch (err) {
+      setResettingPlugins(false);
+      if (toast) toast(err.message || "重置插件环境请求失败，请稍后重试", "danger");
     }
   };
   return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 20 }, "data-testid": "settings-account-section", children: [
@@ -793,9 +816,22 @@ function AccountSection() {
           variant: "secondary",
           icon: "refresh",
           busy: restarting,
+          disabled: resettingPlugins,
           "data-testid": "restart-instance-btn",
           onClick: handleRestart,
           children: restarting ? "正在重启…" : "重启工作台"
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+        Button,
+        {
+          variant: "secondary",
+          icon: "layers",
+          busy: resettingPlugins,
+          disabled: restarting,
+          "data-testid": "reset-plugins-btn",
+          onClick: handleResetPlugins,
+          children: resettingPlugins ? "正在重置…" : "重置插件运行环境"
         }
       ),
       /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(

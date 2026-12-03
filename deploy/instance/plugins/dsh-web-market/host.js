@@ -1684,6 +1684,7 @@ export async function apply(ctx) {
         ? arr.map((x) => String(x).trim()).filter((x) => x && !RETIRED_BUILTIN_IDS.has(x))
         : []
 
+    const regDefs = (ctx.agentPresets || ctx.get?.('agentPresets'))?.definitions
     const desiredPresets = []
     let orderIdx = 10
     for (const row of marketItems) {
@@ -1692,12 +1693,18 @@ export async function apply(ctx) {
       const p = spec && spec.preset && typeof spec.preset === 'object' ? { ...spec, ...spec.preset } : spec
       const pid = p.presetId || row.item
       if (pid === 'platform-guide' || RETIRED_BUILTIN_IDS.has(pid)) continue
+      const isNative = Boolean(p.nativePreset)
+      if (isNative && regDefs && typeof regDefs.has === 'function' && !regDefs.has(pid)) {
+        continue
+      }
       const glyph = p.avatarChar || p.avatar || (row.title || '专').slice(0, 1)
       booted.add(row.item)
       const cleanedMcps = filterActiveCapIds(p.mcps)
       desiredPresets.push({
         presetId: pid,
         item: row.item,
+        nativePreset: isNative,
+        ...(p.sourceApp ? { appItem: p.sourceApp } : {}),
         title: p.title || row.title || pid,
         avatar: glyph,
         avatarChar: glyph,
@@ -1705,11 +1712,11 @@ export async function apply(ctx) {
         description: row.description || p.welcomePrompt || '',
         welcomePrompt: p.welcomePrompt || row.description || '',
         starterPrompts: Array.isArray(p.starterPrompts) ? p.starterPrompts : [],
-        systemPrompt: p.systemPrompt || '',
+        systemPrompt: isNative ? '' : p.systemPrompt || '',
         skills: filterActiveCapIds(p.skills),
-        mcps: cleanedMcps.length > 0 ? cleanedMcps : ['platform'],
+        mcps: isNative ? cleanedMcps : cleanedMcps.length > 0 ? cleanedMcps : ['platform'],
         playwright: Boolean(p.playwright),
-        source: 'catalog',
+        source: isNative && p.sourceApp ? 'app' : 'catalog',
         order: p.order ?? orderIdx++,
       })
     }
@@ -2030,6 +2037,12 @@ export async function apply(ctx) {
           const livePlugins = marketItems
             .filter((r) => r && r.category === 'plugin' && r.item)
             .map((r) => r.item)
+          const livePresetSet = new Set(
+            marketItems.filter((r) => r && r.kind === 'preset' && r.item).map((r) => r.item),
+          )
+          lastBaseDesiredPresets = lastBaseDesiredPresets.filter(
+            (p) => p.source === 'workshop' || livePresetSet.has(p.item),
+          )
           availableApps = liveApps
           availablePlugins = livePlugins
           await reconcilePresetsAndEmployeeFolders(
@@ -2066,6 +2079,12 @@ export async function apply(ctx) {
           const livePlugins = marketItems
             .filter((r) => r && r.category === 'plugin' && r.item)
             .map((r) => r.item)
+          const livePresetSet = new Set(
+            marketItems.filter((r) => r && r.kind === 'preset' && r.item).map((r) => r.item),
+          )
+          lastBaseDesiredPresets = lastBaseDesiredPresets.filter(
+            (p) => p.source === 'workshop' || livePresetSet.has(p.item),
+          )
           availableApps = liveApps
           availablePlugins = livePlugins
           await reconcilePresetsAndEmployeeFolders(

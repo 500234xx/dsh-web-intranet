@@ -14,7 +14,7 @@
 
   # 3) 确认无误后推送至平台 POST /api/idp/sync（幂等按 ID 更新，不删其他手动维护组织/人员）
   set DSH_PLATFORM_API_TOKEN=<平台服务令牌>
-  python tools/sync_portal_org.py --platform-url http://127.0.0.1:18000
+  python tools/sync_portal_org.py --platform-url http://127.0.0.1:32102
 """
 
 from __future__ import annotations
@@ -78,7 +78,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-depth", type=int, default=6, help="组织树最大展开层级（默认 6）")
     p.add_argument("--dry-run", action="store_true", help="仅拉取并预览统计结果，不推送至平台")
     p.add_argument("--out", default="", help="可选：将转换后的标准同步 JSON 写出到本地文件供核对")
-    p.add_argument("--platform-url", default="http://127.0.0.1:18000", help="平台地址（直连或经 /services/platform）")
+    p.add_argument("--platform-url", default="http://127.0.0.1:32102", help="平台地址（直连或经 /services/platform）")
     p.add_argument("--token-env", default="DSH_PLATFORM_API_TOKEN", help="平台服务令牌环境变量名")
     return p
 

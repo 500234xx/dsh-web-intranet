@@ -16,6 +16,7 @@ import {
 } from '../core.js';
 
 let subTab = 'presets'; // 'apps' | 'presets' | 'skills' | 'mcps' | 'plugins' | 'mirrors' | 'reviews'
+let catalogMode = 'full'; // 'full' | 'excludeMirrors' | 'mirrorsOnly'
 let reviewFilter = 'all'; // 'all' | 'requests' | 'workshop'
 let mirrorKind = 'pypi'; // 'pypi' | 'npm' | 'artifacts' | 'requests'
 let mirrorKeyword = '';
@@ -137,6 +138,13 @@ function visSummary(item, orgMap) {
 }
 
 export async function renderCatalog(view, toolsEl, opts = {}) {
+  if (opts.mirrorsOnly === true) {
+    catalogMode = 'mirrorsOnly';
+  } else if (opts.excludeMirrors === true) {
+    catalogMode = 'excludeMirrors';
+  } else if (opts.mirrorsOnly === false && opts.excludeMirrors === false) {
+    catalogMode = 'full';
+  }
   if (opts.tab) {
     if (opts.tab === 'catalog') subTab = 'presets';
     else if (opts.tab === 'tools') subTab = 'skills';
@@ -146,6 +154,11 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
     } else {
       subTab = opts.tab;
     }
+  }
+  if (catalogMode === 'mirrorsOnly') {
+    subTab = 'mirrors';
+  } else if (catalogMode === 'excludeMirrors' && subTab === 'mirrors') {
+    subTab = 'presets';
   }
   if (opts.mirrorKind) {
     mirrorKind = opts.mirrorKind;
@@ -958,8 +971,105 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
     });
   };
 
+  const openPreflightTesterModal = () => {
+    openModal({
+      title: '扩展包离线兼容性预检（零副作用内存沙箱）',
+      size: 'l',
+      html: `
+        <div style="display:flex;flex-direction:column;gap:14px;">
+          <div class="q-subtle" style="line-height:1.6;">
+            支持上传原生 DSH 业务应用与插件包（<code>.tgz</code>，含随包 <code>@deepseek-ai/dsh-agent-preset</code>）或标准技能包（<code>.zip / .md</code>），在写入制品源前自动完成契约结构、离线依赖闭包、零公网地址、槽位子路径防撞车、青衡设计门禁、前端沙箱加载与后端健康探针 7 项合规体检。
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 14px;border-radius:var(--q-r-md);background:var(--q-surface-1);border:1px solid var(--q-line);">
+            <span style="font-size:13px;font-weight:500;color:var(--q-text-1);">选择本地待检包文件（上限 50 MB）</span>
+            <label class="q-btn q-btn--primary q-btn--sm" id="ops-preflight-pick-lbl" style="cursor:pointer;">
+              <span id="ops-preflight-pick-txt">选择文件并开始体检</span>
+              <input type="file" id="ops-preflight-file" accept=".tgz,.tar.gz,.zip,.md" style="display:none;" />
+            </label>
+          </div>
+          <div id="ops-preflight-result-slot">
+            <div class="q-subtle" style="padding:18px;text-align:center;">上传文件后在此展示 7 项结构化诊断报告</div>
+          </div>
+          <div style="display:flex;justify-content:flex-end;">
+            <button type="button" class="q-btn q-btn--secondary q-btn--md" id="ops-preflight-close">关闭</button>
+          </div>
+        </div>
+      `,
+      onMount: (el) => {
+        el.querySelector('#ops-preflight-close').onclick = closeModal;
+        const inp = el.querySelector('#ops-preflight-file');
+        const slot = el.querySelector('#ops-preflight-result-slot');
+        const txt = el.querySelector('#ops-preflight-pick-txt');
+        inp.onchange = async () => {
+          const f = inp.files && inp.files[0];
+          inp.value = '';
+          if (!f) return;
+          inp.disabled = true;
+          txt.textContent = '正在执行 7 项体检…';
+          slot.innerHTML = `<div class="q-notice">正在内存沙箱中检验 <b>${esc(f.name)}</b>…</div>`;
+          const fd = new FormData();
+          fd.append('file', f);
+          const r = await api('/admin/catalog/preflight', { method: 'POST', body: fd });
+          inp.disabled = false;
+          txt.textContent = '重新选择文件体检';
+          if (!r.ok) {
+            slot.innerHTML = `<div class="q-notice" data-tone="danger">${esc(r.error || '预检请求失败')}</div>`;
+            return;
+          }
+          const d = r.data || {};
+          const checks = Array.isArray(d.checks) ? d.checks : [];
+          const presets = Array.isArray(d.native_presets) ? d.native_presets : [];
+          slot.innerHTML = `
+            <div style="display:flex;flex-direction:column;gap:10px;">
+              <div class="q-notice" data-tone="${d.passed ? '' : 'danger'}">
+                <b>${d.passed ? '兼容性体检通过，可直接导入上架' : '检测到阻断项，请按下方详情修复后再上架'}</b>
+                · 识别制品：<code>${esc(d.artifact_name || f.name)}</code>（类型：<code>${esc(d.detected_kind || 'unknown')}</code>）
+                ${presets.length ? ` · 随包原生数字员工：${esc(presets.map((p) => p.title || p.id).join('、'))}` : ''}
+              </div>
+              <div class="q-table-wrap">
+                <table class="q-table q-table--compact">
+                  <thead>
+                    <tr>
+                      <th style="width:230px;">检查维度</th>
+                      <th style="width:92px;">结论</th>
+                      <th>诊断详情</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${checks
+                      .map((c) => {
+                        const tone = c.status === 'pass' ? 'ok' : c.status === 'warn' ? 'warn' : 'danger';
+                        const label = c.status === 'pass' ? '通过' : c.status === 'warn' ? '提示' : '阻断';
+                        return `
+                          <tr class="q-row">
+                            <td style="font-weight:500;">${esc(c.title)}</td>
+                            <td><span class="q-status" data-tone="${tone}"><i class="q-status__dot"></i><span>${label}</span></span></td>
+                            <td class="q-muted">${esc(c.detail || '')}</td>
+                          </tr>
+                        `;
+                      })
+                      .join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          `;
+        };
+      },
+    });
+  };
+
   const syncTopbarTools = () => {
     if (!toolsEl) return;
+    if (catalogMode === 'mirrorsOnly') {
+      toolsEl.innerHTML = `
+        <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-cat-refresh">刷新软件源</button>
+      `;
+      toolsEl.querySelector('#btn-cat-refresh')?.addEventListener('click', () =>
+        renderCatalog(view, toolsEl, { tab: 'mirrors', mirrorsOnly: true }),
+      );
+      return;
+    }
     const isVisualTab = subTab === 'presets' || subTab === 'skills' || subTab === 'mcps';
     const showTgz = isVisualTab || subTab === 'apps' || subTab === 'plugins';
     const tgzBtnVariant = subTab === 'apps' || subTab === 'plugins' ? 'q-btn--primary' : 'q-btn--secondary';
@@ -976,18 +1086,20 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
       ${
         showTgz
           ? `
-        <label class="q-btn ${tgzBtnVariant} q-btn--sm" id="ops-tgz-upload-btn" style="cursor:pointer;" title="统一导入符合 package.json + dsh.kind 规范的标准 .tgz 制品包（业务应用、工作台插件、复合技能或容器一体包均自动识别归类）">
+        <label class="q-btn ${tgzBtnVariant} q-btn--sm" id="ops-tgz-upload-btn" style="cursor:pointer;" title="统一导入符合原生 package.json + dsh.kind=plugin 规范的标准 .tgz 制品包（业务应用、工作台插件或含随包原生数字员工的一体包均自动识别归类）">
           <span id="ops-tgz-upload-label">导入标准包 (.tgz)</span>
           <input type="file" accept=".tgz,.tar.gz" id="ops-tgz-upload" style="display:none;" />
         </label>
       `
           : ''
       }
+      <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-cat-preflight">兼容性预检</button>
       <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-cat-refresh">刷新</button>
     `;
     toolsEl.querySelector('#btn-cat-new-preset')?.addEventListener('click', () => openVisualDrawer('preset', null));
     toolsEl.querySelector('#btn-cat-new-skill')?.addEventListener('click', () => openVisualDrawer('skill', null));
     toolsEl.querySelector('#btn-cat-new-mcp')?.addEventListener('click', () => openVisualDrawer('mcp', null));
+    toolsEl.querySelector('#btn-cat-preflight')?.addEventListener('click', openPreflightTesterModal);
     toolsEl.querySelector('#btn-cat-refresh')?.addEventListener('click', () =>
       renderCatalog(view, toolsEl, { tab: subTab }),
     );
@@ -2343,13 +2455,17 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
   const paint = () => {
     syncTopbarTools();
     view.innerHTML = `
+      ${
+        catalogMode === 'mirrorsOnly'
+          ? ''
+          : `
       <div class="q-tabs" role="tablist">
         <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'apps'}" data-ctab="apps" data-cat-tab="apps">
           <span>业务应用</span>
           <span class="q-count">${appItems.length}</span>
         </button>
         <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'presets'}" data-ctab="presets" data-cat-tab="presets">
-          <span>官方数字员工</span>
+          <span>数字员工</span>
           <span class="q-count">${presetItems.length}</span>
         </button>
         <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'skills'}" data-ctab="skills" data-cat-tab="skills">
@@ -2364,21 +2480,29 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           <span>工作台插件</span>
           <span class="q-count">${pluginItems.length}</span>
         </button>
+        ${
+          catalogMode === 'excludeMirrors'
+            ? ''
+            : `
         <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'mirrors'}" data-ctab="mirrors" data-cat-tab="mirrors">
           <span>内网软件源</span>
           <span class="q-count" data-tone="${mirrorPendingCount ? 'warn' : ''}">${mirrorPendingCount || mirrorsTotalCount}</span>
         </button>
+        `
+        }
         <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'reviews'}" data-ctab="reviews" data-cat-tab="reviews">
           <span>审核与合规巡检</span>
           <span class="q-count" data-tone="${pendingReqs.length ? 'warn' : ''}">${pendingReqs.length || wsItems.length}</span>
         </button>
       </div>
+      `
+      }
 
       ${
         subTab === 'apps'
           ? `
         <div class="ops-toolbar">
-          <div class="q-subtle">已授权的业务应用会自动挂载至对应部门员工左侧主导航栏（支持含 service/ 后端容器的全栈一体包与独立服务接入）。</div>
+          <div class="q-subtle">已授权的业务应用会自动挂载至对应部门员工左侧主导航栏（支持含 service/ 后端容器及随包原生数字员工的全栈一体包）。</div>
           <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-open-svc-drawer">后端服务路由配置</button>
         </div>
         ${renderCatalogTable(appItems, '暂未导入独立业务应用包（点击右上角「导入标准包 (.tgz)」即可一键自动识别部署并配置部门权限）')}
@@ -2386,16 +2510,16 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           : subTab === 'presets'
             ? `
         <div class="ops-toolbar">
-          <div class="q-subtle">对话首屏岗位角色插件（组合角色指令 + 关联技能 + 关联连接器 + 网页操作），支持在线配置或标准包导入。</div>
+          <div class="q-subtle">统一展示官方组装型数字员工与业务应用随包原生数字员工（@deepseek-ai/dsh-agent-preset），支持在线配置或随应用包自动提取合入。</div>
         </div>
-        ${renderCatalogTable(presetItems, '暂无官方数字员工')}
+        ${renderCatalogTable(presetItems, '暂无数字员工')}
       `
             : subTab === 'skills'
               ? `
         <div class="ops-toolbar">
-          <div class="q-subtle">注入对话上下文的方法论与领域知识插件，统一兼容「纯规范文档 · 制度参考与模板包 · 复合脚本包」三种内容形态。</div>
+          <div class="q-subtle">注入对话上下文的方法论与领域知识技能，统一兼容「纯规范文档 · 制度参考与模板包 · 复合脚本包（.md / .zip）」形态。</div>
         </div>
-        ${renderCatalogTable(skillItems, '暂无技能（点击右上角「+ 新建技能」可直接在线编写或导入 .md / .zip / .tgz）')}
+        ${renderCatalogTable(skillItems, '暂无技能（点击右上角「+ 新建技能」可直接在线编写或导入 .md / .zip）')}
       `
               : subTab === 'mcps'
                 ? `

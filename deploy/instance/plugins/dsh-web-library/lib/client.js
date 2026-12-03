@@ -1161,6 +1161,7 @@ function DocTable({
   onCiteFolder,
   onCiteFile,
   onDraftWithFile,
+  onConvertLegacyFile,
   onNewSubfolder,
   onMoveItem,
   onRenameItem,
@@ -1301,6 +1302,7 @@ function DocTable({
         }
         const downloadHref = libraryDownloadUrl(row.relPath);
         const lowerExt = String(row.ext || "").toLowerCase();
+        const isLegacyOffice = lowerExt === ".doc" || lowerExt === ".xls" || lowerExt === ".ppt";
         const isUniverEditable = lowerExt === ".univer" || lowerExt === ".xlsx" || lowerExt === ".csv" || lowerExt === ".tsv" || lowerExt === ".docx" || lowerExt === ".pptx";
         return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { style: { display: "inline-flex", alignItems: "center", gap: 6 }, children: [
           /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
@@ -1342,9 +1344,17 @@ function DocTable({
                 {
                   key: "open",
                   icon: "fileText",
-                  label: isUniverEditable ? "在侧栏预览与在线编辑" : "在侧栏打开预览",
+                  label: isUniverEditable ? "在侧栏预览与在线编辑" : isLegacyOffice ? "只读高保真预览（原件零篡改）" : "在侧栏打开预览",
                   onClick: () => onOpenRow(row)
                 },
+                ...isLegacyOffice && onConvertLegacyFile ? [
+                  {
+                    key: "convertLegacy",
+                    icon: "refresh",
+                    label: `转为可编辑新版（${lowerExt}x）`,
+                    onClick: () => onConvertLegacyFile(row)
+                  }
+                ] : [],
                 {
                   key: "cite",
                   icon: "message",
@@ -1871,6 +1881,26 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     },
     [onOpenNativePreview]
   );
+  const handleConvertLegacyRow = (0, import_react7.useCallback)(
+    async (fileRow) => {
+      if (!fileRow || !fileRow.relPath) return;
+      try {
+        if (toast) toast(`正在将《${fileRow.title}》转换为新版可编辑副本（原件保持不变）…`);
+        const res = await libraryFetch("convert-legacy-office", {
+          method: "POST",
+          body: { path: fileRow.relPath }
+        });
+        await loadTree(true);
+        if (res && res.file && res.file.relPath) {
+          if (toast) toast(`已生成《${res.file.title}》，正在打开在线编辑`);
+          await handleOpenNativeSidebar(res.file.relPath);
+        }
+      } catch (err) {
+        if (toast) toast(err.message || "转换新版格式失败", "danger");
+      }
+    },
+    [loadTree, handleOpenNativeSidebar, toast]
+  );
   const handleOpenRow = (row) => {
     if (!row) return;
     if (row.is_folder) {
@@ -2326,6 +2356,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
               onCiteFolder: handleCiteFolderRow,
               onCiteFile: handleCiteFile,
               onDraftWithFile: handleDraftWithFile,
+              onConvertLegacyFile: handleConvertLegacyRow,
               onNewSubfolder: (parentRel) => openMkdirModal(parentRel),
               onMoveItem: openMoveModal,
               onRenameItem: openRenameModal,

@@ -15,13 +15,17 @@ RUN if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
        python3 python3-pip python3-venv python-is-python3 \
        git ripgrep file libatomic1 \
        curl ca-certificates iptables procps \
-       tini zstd fontconfig fonts-noto-cjk poppler-utils qpdf jq zip unzip \
+       tini zstd fontconfig fonts-noto-cjk fonts-arphic-ukai fonts-arphic-uming fonts-wqy-zenhei \
+       fonts-liberation2 fonts-crosextra-carlito fonts-crosextra-caladea \
+       poppler-utils qpdf jq zip unzip \
        7zip p7zip-rar \
        libpq5 unixodbc libmariadb3 \
-    && fc-cache -f \
-    && mkdir -p /opt/dsh-runtime/office/program /opt/dsh-runtime/7zip \
+    && mkdir -p /opt/dsh-fonts /opt/dsh-runtime/office/program /opt/dsh-runtime/7zip \
     && ln -sfn /usr/bin/7z /opt/dsh-runtime/7zip/7z \
     && rm -rf /var/lib/apt/lists/*
+
+COPY --from=deploy_root fonts/65-sgcc-doc-aliases.conf /etc/fonts/conf.d/65-sgcc-doc-aliases.conf
+RUN fc-cache -f
 
 # jupyter-server-proxy 的 standaloneproxy + 通用办公/数据分析/PDF/图表/HTTP/模板/数据库/Playwright Python 运行库 + 官方本地 MCP 服务
 RUN pip3 install --no-cache-dir --break-system-packages \
@@ -152,7 +156,7 @@ COPY dsh-official-bundles-shim/ \
     /usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-plugin-manager/node_modules/@deepseek-ai/dsh-official-bundles/
 
 # 运行期宿主脚本、开放公共服务 CLI、内置帮助静态配图、参考模板与平台骨架插件
-COPY start.sh run-standaloneproxy.py preinstall-plugins.sh fulfill-plugins.sh admin-patch.mjs host-token.mjs browser-start.sh browser-stop.sh browser-gate.mjs front-proxy.cjs playwright-mcp.json market-publish.py dsh-web-activity.mjs dsh-web-recover.mjs dsh-web-branding.mjs dsh-web-workspace.mjs dsh-web-mcp.mjs audit-watch.mjs /opt/dsh-web/
+COPY start.sh run-standaloneproxy.py preinstall-plugins.sh fulfill-plugins.sh bake-golden-profile.py admin-patch.mjs host-token.mjs browser-start.sh browser-stop.sh browser-gate.mjs front-proxy.cjs playwright-mcp.json market-publish.py dsh-web-activity.mjs dsh-web-recover.mjs dsh-web-branding.mjs dsh-web-workspace.mjs dsh-web-mcp.mjs audit-watch.mjs /opt/dsh-web/
 COPY dsh-open.py /usr/local/bin/dsh-open
 COPY --from=deploy_root platform/assets/brand-logo.png /opt/dsh-web/brand-logo.png
 COPY --from=deploy_root platform/assets/help/ /opt/dsh-web/help-assets/
@@ -163,7 +167,9 @@ COPY plugins /opt/dsh-plugins/
 RUN chmod +x /opt/dsh-web/start.sh /opt/dsh-web/run-standaloneproxy.py /opt/dsh-web/browser-start.sh /opt/dsh-web/browser-stop.sh /usr/local/bin/dsh-open \
     && ln -sfn /usr/local/bin/dsh-open /opt/dsh-runtime/office/program/soffice
 
-RUN useradd -m -s /bin/bash dsh && mkdir -p /home/dsh && chown dsh:dsh /home/dsh \
+RUN useradd -m -s /bin/bash dsh && mkdir -p /home/dsh /opt/dsh-web/golden-profile && chown dsh:dsh /home/dsh /opt/dsh-web/golden-profile \
+    && su -s /bin/bash dsh -c 'python3 /opt/dsh-web/bake-golden-profile.py' \
+    && chmod -R a+rX /opt/dsh-web/golden-profile \
     && su -s /bin/bash dsh -c 'python3 -' <<'PY'
 import base64, os, pathlib, shutil, subprocess, tempfile
 

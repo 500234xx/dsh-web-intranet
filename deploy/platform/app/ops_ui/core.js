@@ -1,10 +1,33 @@
 import { renderOverview } from './panels/overview.js';
-import { renderUsers } from './panels/users.js';
-import { renderCatalog } from './panels/catalog.js';
-import { renderGovernance } from './panels/governance.js';
+import { renderOperations } from './panels/operations.js';
+import { renderMonitoring } from './panels/monitoring.js';
+import { renderFoundation } from './panels/foundation.js';
 
 export const BASE = location.pathname.startsWith('/services/platform') ? '/services/platform' : '';
 export const currentUser = { username: '', display_name: '' };
+
+export function parseCustomHeadersText(rawText) {
+  const out = {};
+  const lines = String(rawText || '').split(/\r?\n/);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const idx = line.indexOf(':');
+    if (idx <= 0) continue;
+    const key = line.slice(0, idx).trim();
+    const val = line.slice(idx + 1).trim();
+    if (key) out[key] = val;
+  }
+  return out;
+}
+
+export function formatCustomHeadersText(headersObj) {
+  if (!headersObj || typeof headersObj !== 'object') return '';
+  return Object.entries(headersObj)
+    .filter(([k]) => String(k || '').trim())
+    .map(([k, v]) => `${String(k).trim()}: ${String(v ?? '').trim()}`)
+    .join('\n');
+}
 
 export function esc(val) {
   return String(val ?? '')
@@ -271,8 +294,13 @@ const ACTION_MAP = {
   model_tier: '切换主用推理模型',
   model_backup: '配置或热切热备模型',
   model_pool_add: '新增候选推理模型',
+  model_pool_update: '更新候选模型配置',
   model_pool_remove: '移除候选推理模型',
   model_pool_discover: '探测上游可用模型列表',
+  roster_import: '批量导入组织与人员花名册',
+  preflight_check: '执行扩展包离线兼容性预检',
+  instance_reset_plugins: '重置工作台插件运行环境',
+  diagnostics_export: '导出平台脱敏运维诊断包',
 };
 
 export function actionLabel(code) {
@@ -485,6 +513,10 @@ export const ACTION_FILTER_OPTIONS = [
   { value: 'workshop_ban', label: '巡检封禁自建能力' },
   { value: 'egress_whitelist_add', label: '新增联网访问规则' },
   { value: 'model_tier', label: '切换主用推理模型' },
+  { value: 'roster_import', label: '批量导入组织与人员花名册' },
+  { value: 'preflight_check', label: '执行扩展包离线兼容性预检' },
+  { value: 'instance_reset_plugins', label: '重置工作台插件运行环境' },
+  { value: 'diagnostics_export', label: '导出平台脱敏运维诊断包' },
   { value: 'instance_start', label: '启动个人工作台' },
   { value: 'instance_stop', label: '停止个人工作台' },
 ];
@@ -814,17 +846,21 @@ export function openGlobalHealthDrawer() {
 }
 
 const PANELS = {
-  overview: { title: '运营概览', render: renderOverview },
-  users: { title: '组织与成员', render: renderUsers },
-  catalog: { title: '应用与能力中心', render: renderCatalog },
-  governance: { title: '模型、联网与审计', render: renderGovernance },
+  overview: { title: '数据看板', render: renderOverview },
+  operations: { title: '运营管控', render: renderOperations },
+  monitoring: { title: '运维监控', render: renderMonitoring },
+  foundation: { title: '基础管控', render: renderFoundation },
 };
 
 const LEGACY_PANEL_MAP = {
-  models: { panel: 'governance', opts: { tab: 'models' } },
-  security: { panel: 'governance', opts: { tab: 'security' } },
-  external: { panel: 'governance', opts: { tab: 'external' } },
-  audit: { panel: 'governance', opts: { tab: 'audit' } },
+  users: { panel: 'foundation', opts: { section: 'users' } },
+  mirrors: { panel: 'foundation', opts: { section: 'mirrors' } },
+  catalog: { panel: 'operations', opts: { section: 'catalog' } },
+  models: { panel: 'operations', opts: { section: 'models' } },
+  external: { panel: 'operations', opts: { section: 'services' } },
+  governance: { panel: 'monitoring', opts: { section: 'logs' } },
+  security: { panel: 'monitoring', opts: { section: 'security' } },
+  audit: { panel: 'monitoring', opts: { section: 'audit' } },
 };
 
 function resolvePanelTarget(panelKey, opts = {}) {

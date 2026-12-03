@@ -12,6 +12,7 @@ export function DocTable({
   onCiteFolder,
   onCiteFile,
   onDraftWithFile,
+  onConvertLegacyFile,
   onNewSubfolder,
   onMoveItem,
   onRenameItem,
@@ -166,6 +167,8 @@ export function DocTable({
 
         const downloadHref = libraryDownloadUrl(row.relPath);
         const lowerExt = String(row.ext || '').toLowerCase();
+        const isLegacyOffice =
+          lowerExt === '.doc' || lowerExt === '.xls' || lowerExt === '.ppt';
         const isUniverEditable =
           lowerExt === '.univer' ||
           lowerExt === '.xlsx' ||
@@ -208,9 +211,23 @@ export function DocTable({
                 {
                   key: 'open',
                   icon: 'fileText',
-                  label: isUniverEditable ? '在侧栏预览与在线编辑' : '在侧栏打开预览',
+                  label: isUniverEditable
+                    ? '在侧栏预览与在线编辑'
+                    : isLegacyOffice
+                      ? '只读高保真预览（原件零篡改）'
+                      : '在侧栏打开预览',
                   onClick: () => onOpenRow(row),
                 },
+                ...(isLegacyOffice && onConvertLegacyFile
+                  ? [
+                      {
+                        key: 'convertLegacy',
+                        icon: 'refresh',
+                        label: `转为可编辑新版（${lowerExt}x）`,
+                        onClick: () => onConvertLegacyFile(row),
+                      },
+                    ]
+                  : []),
                 {
                   key: 'cite',
                   icon: 'message',

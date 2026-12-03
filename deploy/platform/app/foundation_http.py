@@ -647,6 +647,140 @@ def register_foundation(
             "stats": stats,
         }
 
+    async def get_admin_roster_template(request: Request):
+        """下载标准组织架构与人员花名册 Excel (.xlsx) 模板。仅平台管理员。"""
+        _actor, err = _guard_admin(request)
+        if err:
+            return err
+        from app.roster_import import generate_excel_template_bytes
+
+        data = await asyncio.to_thread(generate_excel_template_bytes)
+        return Response(
+            content=data,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={
+                "Content-Disposition": "attachment; filename*=UTF-8''%E7%BB%84%E7%BB%87%E4%B8%8E%E4%BA%BA%E5%91%98%E8%8A%B1%E5%90%8D%E5%86%8C%E6%A8%A1%E6%9D%BF.xlsx",
+                "Cache-Control": "no-store",
+            },
+        )
+
+    async def post_admin_import_roster(request: Request):
+        """网页端上传 Excel (.xlsx) 或 CSV 花名册并幂等同步四级组织树与人员（支持 dry_run 预览）。"""
+        actor, err = _guard_admin(request)
+        if err:
+            return err
+        from app.roster_import import parse_roster_bytes
+
+        ctype = str(request.headers.get("content-type") or "").lower()
+        filename = "roster.xlsx"
+        raw_bytes = b""
+        dry_run = str(request.query_params.get("dry_run") or "").lower() in ("1", "true", "yes")
+
+        if "multipart/form-data" in ctype:
+            form = await request.form()
+            up = form.get("file")
+            if up is None or not hasattr(up, "read"):
+                return _json_error(400, "请上传 .xlsx 或 .csv 花名册文件（字段名 file）")
+            filename = str(getattr(up, "filename", "") or "roster.xlsx")
+            raw_bytes = await up.read()
+            if str(form.get("dry_run") or "").lower() in ("1", "true", "yes"):
+                dry_run = True
+        else:
+            try:
+                body = await request.json()
+            except Exception:
+                return _json_error(400, "请通过 multipart/form-data 上传文件或提交 JSON Base64 载荷")
+            if not isinstance(body, dict):
+                return _json_error(400, "bad json")
+            import base64
+
+            filename = str(body.get("filename") or "roster.xlsx")
+            b64 = str(body.get("content_base64") or "").strip()
+            if not b64:
+                return _json_error(400, "缺少花名册文件内容（content_base64）")
+            try:
+                raw_bytes = base64.b64decode(b64, validate=False)
+            except Exception:
+                return _json_error(400, "content_base64 解码失败")
+            if bool(body.get("dry_run", False)):
+                dry_run = True
+
+        if len(raw_bytes) > 20 * 1024 * 1024:
+            return _json_error(413, "花名册文件大小超过 20MB 上限")
+
+        try:
+            payload = await asyncio.to_thread(
+                parse_roster_bytes,
+                filename=filename,
+                content=raw_bytes,
+            )
+        except ValueError as exc:
+            return _json_error(400, str(exc))
+        except Exception as exc:
+            return _json_error(400, f"解析花名册文件失败：{str(exc)[:180]}")
+
+        orgs_list = payload.get("orgs") or []
+        users_list = payload.get("users") or []
+
+        if dry_run:
+            return {
+                "ok": True,
+                "dry_run": True,
+                "stats": {
+                    "orgs_count": len(orgs_list),
+                    "users_count": len(users_list),
+                },
+                "sample_orgs": [
+                    {
+                        "bizorg_id": o["BIZORG_ID"],
+                        "bizorg_name": o["BIZORG_NAME"],
+                        "parent_bizorg_id": o["PARENT_BIZORG_ID"],
+                        "bizorg_type": o.get("BIZORG_TYPE", ""),
+                    }
+                    for o in orgs_list[:40]
+                ],
+                "sample_users": [
+                    {
+                        "username": u["LOGIN_NAME"],
+                        "real_name": u["REAL_NAME"],
+                        "bizorg_id": u["BIZORG_ID"],
+                        "position": u.get("POSITION_NAME", ""),
+                    }
+                    for u in users_list[:30]
+                ],
+            }
+
+        org_counts = idp_sync.apply("syncBizOrganization", orgs_list) if orgs_list else {"syncBizOrganization": 0}
+        user_counts = idp_sync.apply("syncUser", users_list) if users_list else {"syncUser": 0}
+        _kick_deleted(user_counts.pop("deleted", []))
+        ensured = user_counts.pop("ensured", [])
+        if ensured:
+            _ensure_hub_users(ensured)
+
+        synced_orgs = int(org_counts.get("syncBizOrganization") or 0)
+        synced_users = int(user_counts.get("syncUser") or 0)
+        audit.record(
+            actor,
+            "roster_import",
+            filename[:180],
+            {
+                "synced_orgs": synced_orgs,
+                "synced_users": synced_users,
+                "total_orgs_parsed": len(orgs_list),
+                "total_users_parsed": len(users_list),
+            },
+        )
+        return {
+            "ok": True,
+            "dry_run": False,
+            "synced_orgs": synced_orgs,
+            "synced_users": synced_users,
+            "stats": {
+                "orgs_count": len(orgs_list),
+                "users_count": len(users_list),
+            },
+        }
+
     async def post_admin_manual_org(request: Request):
         """管理员手动维护补充组织节点（如非信通兄弟单位或临时协作部门），与门户自动同步互不覆盖。"""
         actor, err = _guard_admin(request)
@@ -1072,6 +1206,16 @@ def register_foundation(
     app.add_api_route(
         prefix + "/api/admin/idp/sync-portal",
         post_admin_sync_portal,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/idp/roster-template",
+        get_admin_roster_template,
+        methods=["GET"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/idp/import-roster",
+        post_admin_import_roster,
         methods=["POST"],
     )
     app.add_api_route(

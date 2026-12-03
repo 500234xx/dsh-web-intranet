@@ -18,7 +18,8 @@ from pathlib import Path
 
 
 def _load_or_create_cookie_secret() -> bytes:
-    dsh_home = Path(os.environ.get("DSH_HOME") or "/home/dsh/.dsh")
+    persist_dir = os.environ.get("DSH_PERSIST_STATE_DIR", "").strip()
+    dsh_home = Path(persist_dir) if persist_dir else Path(os.environ.get("DSH_HOME") or "/home/dsh/.dsh")
     secret_file = dsh_home / ".proxy-cookie-secret"
     try:
         if secret_file.is_file():
@@ -133,9 +134,10 @@ def _build_server_class():
                 hub_group=os.environ.get("JUPYTERHUB_GROUP", ""),
                 cookie_secret=_load_or_create_cookie_secret(),
                 cookie_max_age_days=7,
+                websocket_max_message_size=self.websocket_max_message_size or (100 * 1024 * 1024),
+                websocket_ping_interval=25,
+                websocket_ping_timeout=90,
             )
-            if self.websocket_max_message_size:
-                settings["websocket_max_message_size"] = self.websocket_max_message_size
 
             proxy_handler, proxy_kwargs = self.make_proxy_handler()
             hub_auth_cls = getattr(proxy_handler, "hub_auth_class", None)
