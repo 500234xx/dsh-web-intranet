@@ -98,7 +98,9 @@ def test_patch_keeps_local_capabilities_and_drops_branding(tmp_path):
     assert all(item.get("id") != "preset-standard" for item in patch)
     # 配置镜像服务 ui-settings 保持开启，供通用设置内外观/语言/字号/快捷键读写
     assert "ui-settings" not in disabled
-    # 产品名插件在配置中心化后回归：读平台下发的 product_name
+    # 旧内核兼容层与产品名插件在 web 模式挂载，且 compat 排在 web 专属插件首位
+    assert "dsh-web-compat" in inserted
+    assert inserted.index("dsh-web-compat") < inserted.index("dsh-web-recover")
     assert "dsh-web-branding" in inserted
     assert "dsh-web-mcp" in inserted
     assert "plugin-market" in inserted
@@ -154,3 +156,4 @@ def test_patch_still_points_at_intranet_model_and_replaces_general_settings(tmp_
         for row in item["insert"]
     ]
     assert inserted.count("mcp-manager") == 1
+    assert "dsh-web-compat" not in inserted

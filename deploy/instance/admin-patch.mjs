@@ -132,6 +132,7 @@ const commonInserts = [
 ];
 
 const webOnlyInserts = [
+  { id: "dsh-web-compat", name: "/opt/dsh-web/dsh-web-compat.mjs" },
   { id: "dsh-web-recover", name: "/opt/dsh-web/dsh-web-recover.mjs" },
   { id: "dsh-web-branding", name: "/opt/dsh-web/dsh-web-branding.mjs" },
   { id: "dsh-web-workspace", name: "/opt/dsh-web/dsh-web-workspace.mjs" },
