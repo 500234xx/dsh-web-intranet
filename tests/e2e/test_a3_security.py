@@ -19,7 +19,6 @@ from test_a1_stack import (
     docker,
     login,
     open_dsh,
-    stack,  # noqa: F401 — 复用同一个会话级栈 fixture
     wait_spawned,
 )
 

@@ -16,7 +16,7 @@ import pytest
 import requests
 from playwright.sync_api import sync_playwright
 
-from test_a1_stack import ADMIN, ADMIN_PW, ORIGIN, login, stack, wait_spawned
+from test_a1_stack import ADMIN, ADMIN_PW, ORIGIN, login, wait_spawned
 from browser import DshPage
 
 ADMIN_API = f"{ORIGIN}/services/platform/api/admin"

@@ -18,7 +18,6 @@ from test_a1_stack import (
     ORIGIN,
     login,
     open_dsh,
-    stack,
     wait_spawned,
 )
 

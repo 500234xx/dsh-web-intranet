@@ -14,7 +14,7 @@ import uuid
 import pytest
 import requests
 
-from test_a1_stack import ADMIN, ADMIN_PW, ORIGIN, compose, login, stack
+from test_a1_stack import ADMIN, ADMIN_PW, ORIGIN, compose, login
 
 ADMIN_API = f"{ORIGIN}/services/platform/api/admin"
 PLATFORM_LOGIN = f"{ORIGIN}/services/platform/oauth_login"

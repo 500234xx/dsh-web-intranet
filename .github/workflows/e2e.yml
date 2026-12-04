@@ -41,8 +41,12 @@ jobs:
       - name: Free runner disk space
         run: |
           df -h
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost
-          docker system prune -af --volumes || true
+          sudo rm -rf /usr/share/dotnet &
+          sudo rm -rf /opt/ghc &
+          sudo rm -rf /usr/local/lib/android &
+          sudo rm -rf /usr/local/share/boost &
+          (docker system prune -af --volumes || true) &
+          wait
           df -h
 
       - name: Set up Docker Buildx
@@ -55,23 +59,62 @@ jobs:
           cache: "pip"
           cache-dependency-path: pyproject.toml
 
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
+          restore-keys: |
+            playwright-${{ runner.os }}-
+
       - name: Install E2E dependencies
         run: |
           pip install ".[e2e]"
           command -v google-chrome >/dev/null 2>&1 || python -m playwright install --with-deps chromium
 
-      - name: Prepare deploy env
-        run: cp deploy/.env.example deploy/.env
+      - name: Prepare deploy env & Docker Bake plan
+        run: |
+          cp deploy/.env.example deploy/.env
+          docker compose \
+            -f deploy/docker-compose.yml \
+            -f tests/e2e/docker-compose.test.yml \
+            --env-file deploy/.env \
+            --profile dev-mock \
+            build --print > docker-bake.ci.json
 
-      - name: Build stack images
-        env:
-          DOCKER_BUILDKIT: "1"
-        run: docker compose -f deploy/docker-compose.yml -f tests/e2e/docker-compose.test.yml --profile dev-mock build
+      - name: Build stack images (with GHA BuildKit cache)
+        uses: docker/bake-action@v6
+        with:
+          source: .
+          files: docker-bake.ci.json
+          load: true
+          set: |
+            doc-service.cache-from=type=gha,scope=dsh-doc-service
+            doc-service.cache-to=type=gha,mode=max,scope=dsh-doc-service,ignore-error=true
+            egress-proxy.cache-from=type=gha,scope=dsh-egress-proxy
+            egress-proxy.cache-to=type=gha,mode=max,scope=dsh-egress-proxy,ignore-error=true
+            hub.cache-from=type=gha,scope=dsh-hub
+            hub.cache-to=type=gha,mode=max,scope=dsh-hub,ignore-error=true
+            instance-image.cache-from=type=gha,scope=dsh-instance-image
+            instance-image.cache-to=type=gha,mode=max,scope=dsh-instance-image,ignore-error=true
+            mock-isc.cache-from=type=gha,scope=dsh-mock-isc
+            mock-isc.cache-to=type=gha,mode=max,scope=dsh-mock-isc,ignore-error=true
+            mock-llm.cache-from=type=gha,scope=dsh-mock-llm
+            mock-llm.cache-to=type=gha,mode=max,scope=dsh-mock-llm,ignore-error=true
+            model-gateway.cache-from=type=gha,scope=dsh-model-gateway
+            model-gateway.cache-to=type=gha,mode=max,scope=dsh-model-gateway,ignore-error=true
+            platform.cache-from=type=gha,scope=dsh-platform
+            platform.cache-to=type=gha,mode=max,scope=dsh-platform,ignore-error=true
+            pypi.cache-from=type=gha,scope=dsh-pypi
+            pypi.cache-to=type=gha,mode=max,scope=dsh-pypi,ignore-error=true
 
       - name: Run E2E smoke suite
         env:
           DSH_SPAWN_HTTP_TIMEOUT: "600"
-        run: pytest tests/e2e/test_a1_stack.py tests/e2e/test_a3_security.py tests/e2e/test_p1_platform.py -x -q
+          DSH_E2E_SKIP_BUILD: "1"
+        run: |
+          rm -f docker-bake.ci.json
+          pytest tests/e2e/test_a1_stack.py tests/e2e/test_a3_security.py tests/e2e/test_p1_platform.py -x -q
 
       - name: Collect failure diagnostics
         if: failure()
@@ -113,8 +156,12 @@ jobs:
       - name: Free runner disk space
         run: |
           df -h
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost
-          docker system prune -af --volumes || true
+          sudo rm -rf /usr/share/dotnet &
+          sudo rm -rf /opt/ghc &
+          sudo rm -rf /usr/local/lib/android &
+          sudo rm -rf /usr/local/share/boost &
+          (docker system prune -af --volumes || true) &
+          wait
           df -h
 
       - name: Set up Docker Buildx
@@ -127,25 +174,64 @@ jobs:
           cache: "pip"
           cache-dependency-path: pyproject.toml
 
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
+          restore-keys: |
+            playwright-${{ runner.os }}-
+
       - name: Install E2E dependencies
         run: |
           pip install ".[e2e]"
           command -v google-chrome >/dev/null 2>&1 || python -m playwright install --with-deps chromium
 
-      - name: Prepare deploy env
-        run: cp deploy/.env.example deploy/.env
+      - name: Prepare deploy env & Docker Bake plan
+        run: |
+          cp deploy/.env.example deploy/.env
+          docker compose \
+            -f deploy/docker-compose.yml \
+            -f tests/e2e/docker-compose.test.yml \
+            --env-file deploy/.env \
+            --profile dev-mock \
+            build --print > docker-bake.ci.json
 
-      - name: Build stack images
-        env:
-          DOCKER_BUILDKIT: "1"
-        run: docker compose -f deploy/docker-compose.yml -f tests/e2e/docker-compose.test.yml --profile dev-mock build
+      - name: Build stack images (with GHA BuildKit cache)
+        uses: docker/bake-action@v6
+        with:
+          source: .
+          files: docker-bake.ci.json
+          load: true
+          set: |
+            doc-service.cache-from=type=gha,scope=dsh-doc-service
+            doc-service.cache-to=type=gha,mode=max,scope=dsh-doc-service,ignore-error=true
+            egress-proxy.cache-from=type=gha,scope=dsh-egress-proxy
+            egress-proxy.cache-to=type=gha,mode=max,scope=dsh-egress-proxy,ignore-error=true
+            hub.cache-from=type=gha,scope=dsh-hub
+            hub.cache-to=type=gha,mode=max,scope=dsh-hub,ignore-error=true
+            instance-image.cache-from=type=gha,scope=dsh-instance-image
+            instance-image.cache-to=type=gha,mode=max,scope=dsh-instance-image,ignore-error=true
+            mock-isc.cache-from=type=gha,scope=dsh-mock-isc
+            mock-isc.cache-to=type=gha,mode=max,scope=dsh-mock-isc,ignore-error=true
+            mock-llm.cache-from=type=gha,scope=dsh-mock-llm
+            mock-llm.cache-to=type=gha,mode=max,scope=dsh-mock-llm,ignore-error=true
+            model-gateway.cache-from=type=gha,scope=dsh-model-gateway
+            model-gateway.cache-to=type=gha,mode=max,scope=dsh-model-gateway,ignore-error=true
+            platform.cache-from=type=gha,scope=dsh-platform
+            platform.cache-to=type=gha,mode=max,scope=dsh-platform,ignore-error=true
+            pypi.cache-from=type=gha,scope=dsh-pypi
+            pypi.cache-to=type=gha,mode=max,scope=dsh-pypi,ignore-error=true
 
       - name: Run full E2E suite
         env:
           A9_USERS: "3"
           A9_CHATTERS: "2"
           DSH_SPAWN_HTTP_TIMEOUT: "600"
-        run: pytest tests/e2e -x -q
+          DSH_E2E_SKIP_BUILD: "1"
+        run: |
+          rm -f docker-bake.ci.json
+          pytest tests/e2e -x -q
 
       - name: Collect failure diagnostics
         if: failure()

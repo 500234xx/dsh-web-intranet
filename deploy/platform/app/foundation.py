@@ -1667,7 +1667,7 @@ class PlatformAccessStore:
             def_users = self._clean_str_list(os.environ.get("DSH_DEFAULT_ACCESS_USERS", "waibuce"))
             return self._persist_initial_scoped(def_orgs, def_users)
 
-        if self._has_org_o1():
+        if (os.environ.get("DSH_IDP") or "").strip().lower() == "isc" and self._has_org_o1():
             return self._persist_initial_scoped(["o1"], ["waibuce"])
 
         return {"mode": "all", "org_ids": [], "usernames": [], "updated_by": "", "updated_at": ""}

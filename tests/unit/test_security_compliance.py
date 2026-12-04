@@ -849,7 +849,16 @@ def test_10_platform_access_policy_dual_gate_mcp_demo_and_shanghai_time(sec_plat
     assert empty_store.get_policy()["mode"] == "all"
     assert empty_store.is_platform_access_allowed("anyone") is True
 
-    # 2. 存在 o1（信息通信分公司）且未显式配库行时，自动初始化并持久化 scoped: o1 + waibuce
+    # 1b. 本地模式（DSH_IDP 非 isc）即使库里已有 mock-isc 推送的 o1 也不得自动切 scoped 误锁本地新建用户
+    with main_mod.engine.begin() as conn:
+        conn.execute(text("DELETE FROM platform_config WHERE key = 'platform_access_policy'"))
+    monkeypatch.setenv("DSH_IDP", "")
+    local_store = PlatformAccessStore(main_mod.engine)
+    assert local_store.get_policy()["mode"] == "all"
+    assert local_store.is_platform_access_allowed("p1_local_user") is True
+    monkeypatch.setenv("DSH_IDP", "isc")
+
+    # 2. ISC 模式下存在 o1（信息通信分公司）且未显式配库行时，自动初始化并持久化 scoped: o1 + waibuce
     with main_mod.engine.begin() as conn:
         conn.execute(text("DELETE FROM platform_config WHERE key = 'platform_access_policy'"))
     IscSyncStore(main_mod.engine).apply(

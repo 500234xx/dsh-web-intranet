@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 import requests
 
-from test_a1_stack import ADMIN, ADMIN_PW, ORIGIN, docker, login, stack, wait_spawned
+from test_a1_stack import ADMIN, ADMIN_PW, ORIGIN, docker, login, wait_spawned
 
 PING_PATH = "api/dsh-web-sample/ping"
 E2E_DIR = Path(__file__).resolve().parent

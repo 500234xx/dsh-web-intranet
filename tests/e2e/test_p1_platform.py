@@ -16,7 +16,7 @@ import pytest
 import requests
 
 from test_a1_stack import (
-    ADMIN, ADMIN_PW, ORIGIN, docker, login, open_dsh, stack, wait_spawned,
+    ADMIN, ADMIN_PW, ORIGIN, docker, login, open_dsh, wait_spawned,
 )
 
 PLATFORM_WHOAMI = f"{ORIGIN}/services/platform/api/whoami"
