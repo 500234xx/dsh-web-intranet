@@ -251,7 +251,12 @@ def test_identity_chip_and_logout_browser(stack):
             assert (chip.first.get_attribute("title") or "").endswith(
                 ADMIN), "身份片 title 应带用户名"
             chip.first.click()
-            page.wait_for_selector("text=当前登录", timeout=30_000)
+            page.wait_for_selector(
+                "[role='dialog'] [data-testid='settings-account-section'], "
+                "[role='dialog']:has-text('登录账号'), "
+                "[role='dialog']:has-text('当前登录')",
+                timeout=30_000,
+            )
             # 账户页有自己一份 whoami，等它落到账号行（读取中→admin）
             page.wait_for_function(
                 "document.querySelector('[role=dialog]')"
@@ -260,6 +265,8 @@ def test_identity_chip_and_logout_browser(stack):
                 "[role='dialog']").inner_text()
             assert ADMIN in acct, acct[:200]
             assert page.locator(
+                "[role='dialog'] [data-testid='logout-btn'], "
+                "[role='dialog'] button:has-text('退出登录'), "
                 "[role='dialog'] a[href='/hub/logout']"
             ).count() >= 1, "账户页没有退出登录入口"
         finally:

@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import sys
+from typing import NoReturn
 import httpx
 
 DEFAULT_OPEN_URL = "http://127.0.0.1:18935/api/open/v1"
@@ -27,7 +28,7 @@ def _client_config() -> tuple[str, dict[str, str]]:
     return base, headers
 
 
-def _fail(msg: str, code: int = 1) -> "NoReturn":  # type: ignore[name-defined]
+def _fail(msg: str, code: int = 1) -> NoReturn:
     print(f"[dsh-open] {msg}", file=sys.stderr)
     sys.exit(code)
 

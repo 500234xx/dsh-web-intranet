@@ -17,7 +17,8 @@ import json
 import os
 import re
 import time
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 import urllib.parse
 
 from fastapi import FastAPI, Request

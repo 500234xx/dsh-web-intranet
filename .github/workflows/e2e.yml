@@ -56,7 +56,9 @@ jobs:
           cache-dependency-path: pyproject.toml
 
       - name: Install E2E dependencies
-        run: pip install ".[e2e]"
+        run: |
+          pip install ".[e2e]"
+          command -v google-chrome >/dev/null 2>&1 || python -m playwright install --with-deps chromium
 
       - name: Prepare deploy env
         run: cp deploy/.env.example deploy/.env
@@ -126,7 +128,9 @@ jobs:
           cache-dependency-path: pyproject.toml
 
       - name: Install E2E dependencies
-        run: pip install ".[e2e]"
+        run: |
+          pip install ".[e2e]"
+          command -v google-chrome >/dev/null 2>&1 || python -m playwright install --with-deps chromium
 
       - name: Prepare deploy env
         run: cp deploy/.env.example deploy/.env

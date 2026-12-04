@@ -200,7 +200,7 @@ def cmd_oauth2(args: argparse.Namespace) -> int:
         print(f"  [WARN] 返回 HTTP {s1}（响应前 240 字符）：{b1[:240]}")
         print("  请确认 ISC 管理员已创建该 CLIENT_ID 并登记 redirect_uri 白名单。")
 
-    print(f"\n=== [2/2] 探测 /isc_sso/logout 注销回跳（redirect_uri）===")
+    print("\n=== [2/2] 探测 /isc_sso/logout 注销回跳（redirect_uri）===")
     logout_target = args.logout_target or (
         urllib.parse.urljoin(callback, "/hub/login") if callback else ""
     )

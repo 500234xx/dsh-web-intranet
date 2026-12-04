@@ -59,14 +59,63 @@ def test_instance_processes_non_root():
                 "| awk '{print $1}' | sort -u").stdout
     uids = [u.strip() for u in out.splitlines() if u.strip()]
     assert uids == [dsh_uid], f"服务进程不全是 dsh 用户(uid={dsh_uid}): {uids}"
-    # 以 dsh 身份再探一遍：root 只允许 PID1 tini——入口以 root 起跑做
-    # 初始化后降权，tini 留守收尸（6f86c29 起，见 Dockerfile 注记）
-    roots = subprocess.run(
+    # 以 dsh 身份再探一遍：root 只允许 PID1 tini，以及 start.sh 启动的只读无令牌
+    # DSH_CORE_OUT 核心防火墙 DNS 热刷新守护及其短暂子进程（sleep/getent/iptables 等）
+    raw_ps = subprocess.run(
         ["docker", "exec", "--user", "dsh", f"dsh-web-{ADMIN}",
-         "sh", "-c", "ps -eo uid=,pid=,comm= | awk '$1==0 {print $2, $3}'"],
+         "ps", "-eo", "uid=,pid=,ppid=,comm="],
         capture_output=True, text=True, check=True,
     ).stdout.splitlines()
-    assert roots == ["1 tini"], f"root 进程超出预期（只允许 PID1 tini）: {roots}"
+    root_rows = []
+    for line in raw_ps:
+        parts = line.strip().split(None, 3)
+        if len(parts) < 4 or parts[0] != "0":
+            continue
+        root_rows.append((parts[1], parts[2], parts[3]))
+
+    assert any(pid == "1" and comm == "tini" for pid, _, comm in root_rows), (
+        f"缺少 PID1 tini: {root_rows}"
+    )
+
+    fw_sync = []
+    for pid, ppid, comm in root_rows:
+        if comm != "bash":
+            continue
+        cmdline = _exec(ADMIN, "cat", f"/proc/{pid}/cmdline", check=False).stdout
+        if "DSH_CORE_OUT" in cmdline:
+            fw_sync.append((pid, ppid, comm))
+    assert len(fw_sync) <= 1, f"DSH_CORE_OUT 守护进程不止一个: {fw_sync}"
+
+    fw_pid = fw_sync[0][0] if fw_sync else ""
+    if fw_pid:
+        # 核验该 root 守护确由 env -i 剥离全部平台/模型密钥，零凭证暴露
+        env_raw = _exec(ADMIN, "cat", f"/proc/{fw_pid}/environ").stdout
+        env_keys = {
+            item.split("=", 1)[0]
+            for item in env_raw.split("\x00")
+            if "=" in item
+        }
+        leaked = {
+            k for k in env_keys
+            if any(tok in k.upper() for tok in ("TOKEN", "SECRET", "KEY", "PASS"))
+        }
+        assert not leaked, f"DSH_CORE_OUT root 守护残留敏感环境变量: {sorted(leaked)}"
+
+    allowed_fw_children = {
+        "sleep", "getent", "awk", "sed", "sort", "grep",
+        "iptables", "iptables-nft", "iptables-legacy",
+        "xtables-nft-multi", "xtables-legacy-multi", "bash",
+    }
+    unexpected = []
+    for pid, ppid, comm in root_rows:
+        if pid == "1" and comm == "tini":
+            continue
+        if fw_pid and pid == fw_pid:
+            continue
+        if fw_pid and ppid == fw_pid and comm in allowed_fw_children:
+            continue
+        unexpected.append(f"{pid} (ppid={ppid}) {comm}")
+    assert not unexpected, f"root 进程超出预期（只允许 PID1 tini 与无令牌 DSH_CORE_OUT 守护）: {unexpected}"
 
 
 def test_instance_resource_limits():
