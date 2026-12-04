@@ -18,16 +18,20 @@ touch "$PLUGIN_LIST"
 : "${DSH_PLUGINS=dsh-web-nav dsh-web-library dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model}"
 # 浏览器用 DSH 自带的侧边浏览器，不另装画面插件
 KEEP_PLUGINS="${DSH_PLUGINS-}"
+_PLUGINS_DIR="${DSH_PLUGINS_DIR:-/opt/dsh-plugins}"
 for _pkg in $KEEP_PLUGINS; do
-    _d="/opt/dsh-plugins/${_pkg}"
+    _d="${_PLUGINS_DIR}/${_pkg}"
     if [ ! -d "$_d" ]; then
         echo "[dsh-web] 预装插件 ${_pkg} 不在镜像里（跳过）" >&2
         continue
     fi
     _installed="$DSH_HOME/profiles/web/node_modules/${_pkg}"
-    if grep -q "\"${_pkg}\"" "$DSH_HOME/profiles/web/package.json" 2>/dev/null; then
-        # profile 已声明依赖（预装或市场装的都算）就直接覆盖文件——
-        # 再走 dsh plugin add 会在已有 profile 上卡住，实例过不了就绪时限。
+    if grep -q "\"${_pkg}\"" "$DSH_HOME/profiles/web/package.json" 2>/dev/null \
+        && [ -f "$DSH_HOME/profiles/web/node_modules/.modules.yaml" ] \
+        && [ -d "$_installed" ]; then
+        # profile 已声明依赖且 pnpm node_modules 完整就绪（含 .modules.yaml）时直接原地同步文件——
+        # 再走 dsh plugin add 会在已有 profile 上拖慢启动；若 node_modules 缺失或非 pnpm 托管，
+        # 则走 else 分支以真实 dsh plugin add 重建，防止裸目录在后续 pnpm add 时被整目录清退。
         mkdir -p "$_installed"
         cp -a "$_d/." "$_installed/"
         grep -qxF "$_pkg" "$PLUGIN_LIST" || echo "$_pkg" >> "$PLUGIN_LIST"
@@ -41,7 +45,7 @@ for _pkg in $KEEP_PLUGINS; do
     fi
     # 插件随包技能：同步进 $DSH_HOME/skills/<name>/——
     # dsh-skill-filesystem 的 user-dsh 技能根，会话里自动可见
-    _sd="/opt/dsh-plugins/${_pkg}/skills"
+    _sd="${_PLUGINS_DIR}/${_pkg}/skills"
     if [ -d "$_sd" ]; then
         mkdir -p "$DSH_HOME/skills"
         for _sk in "$_sd"/*/; do
@@ -55,7 +59,7 @@ while IFS= read -r _pkg; do
     case " $KEEP_PLUGINS " in *" $_pkg "*) continue;; esac
     echo "[dsh-web] 卸载已移除的插件 ${_pkg}"
     # 连带清掉它同步过的技能目录
-    _sd="/opt/dsh-plugins/${_pkg}/skills"
+    _sd="${_PLUGINS_DIR}/${_pkg}/skills"
     if [ -d "$_sd" ]; then
         for _sk in "$_sd"/*/; do
             [ -d "$_sk" ] || continue

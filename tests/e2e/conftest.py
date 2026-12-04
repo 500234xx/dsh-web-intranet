@@ -59,6 +59,7 @@ def stack():
             "DSH_PLATFORM_API_TOKEN=e2e-platform-token\n"
             "DSH_PLATFORM_SECRET=e2e-platform-secret\n"
             "DSH_PLATFORM_DB_PASSWORD=e2e-platform-db\n"
+            "MARKET_BOT_PASSWORD=e2e-market-bot-pw\n"
             "LITELLM_MASTER_KEY=sk-e2e-master\n"
             # 含 @ : / % 的密码：转义若坏，网关连不上 DB、整条栈起不来——顺带覆盖
             "LITELLM_DB_PASSWORD=e2e-p@ss:w/rd%\n"
@@ -91,6 +92,9 @@ def stack():
         wait_http(f"{ORIGIN}/hub/login", timeout=180)
         # 平台也要就绪：迁移+uvicorn 起慢，未就绪时代理回 502/503 而非 401
         wait_http(f"{ORIGIN}/services/platform/healthz", timeout=180)
+        # 同步镜像内置离线插件与 @dsh-web/ui 到 verdaccio（与生产 install.sh / dshctl.sh up all 保持一致），
+        # 避免实例启动时 fulfill-plugins.sh 连打空 verdaccio 404 且让 /api/admin/catalog 发布闭环可测
+        compose("run", "--rm", "--no-deps", "market-sync")
         # 测试会拉起大量临时用户实例，每个实例一个卷；记下基线，收尾只删
         # 本轮新增的，避免 e2e 跑完留一堆孤儿卷（基础设施卷 dsh-web_* 不在
         # 这个前缀下，不会误删）
