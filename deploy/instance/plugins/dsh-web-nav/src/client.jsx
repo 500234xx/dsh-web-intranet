@@ -1,11 +1,16 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { ensureQinghengStyles } from '@dsh-web/ui';
 import * as P from '@deepseek-ai/dsh-client-ui-primitives';
 import * as Slots from '@deepseek-ai/dsh-client-ui-slots';
 import { AccountSection } from './AccountSection.jsx';
 import { AccountLauncher, BrandMark, BrandName } from './BrandName.jsx';
+import { CommandPalette } from './CommandPalette.jsx';
+import { FeedbackModalHost } from './FeedbackModal.jsx';
 import { GeneralSection, normalizeThemePreference } from './GeneralSection.jsx';
+import { OnboardingTour } from './OnboardingTour.jsx';
 import { SettingsRoot, createSettingsShellStore } from './SettingsPanel.jsx';
+import { WorkbenchTopBanners } from './WorkbenchTopBanners.jsx';
 import { ensureHostCleanupStyles } from './hostCleanupCss.js';
 
 const NS_NAV = 'dsh-web-nav';
@@ -21,6 +26,8 @@ export const inject = {
   shortcuts: { required: false },
   remoteAccess: { required: false },
   layout: { required: false },
+  sessions: { required: false },
+  uiSession: { required: false },
   uiWorkspace: { required: false },
   workspaces: { required: false },
 };
@@ -156,7 +163,7 @@ export function apply(ctx) {
     },
   });
 
-  // 在上游 ui-deliverables 与 ui-chat 完成词典注册后原地覆写中文词条（绝不抢调 register 占用命名空间）
+  // 在上游 ui-deliverables、ui-chat 与 ui-conversation 完成词典注册后原地覆写中文词条（绝不抢调 register 占用命名空间）
   const INPLACE_ZH_LOCALE_OVERRIDES = {
     deliverables: {
       'presented.unavailable':
@@ -167,6 +174,10 @@ export function apply(ctx) {
     chat: {
       'chat.deepDiving': '思考中',
       'chat.deepDivingFor': '思考中，用时 {duration} ···',
+    },
+    conversation: {
+      'placeholder.hero': '发消息或交代任务，/ 调用指令，@ 引用资料或对话',
+      'placeholder.default': '发消息或交代任务，/ 调用指令，@ 引用资料或对话',
     },
   };
   ctx.effect(() => {
@@ -180,7 +191,7 @@ export function apply(ctx) {
           if (!nsMap || typeof nsMap.entries !== 'function' || !nsMap.has('zh')) continue;
           for (const [lang, dict] of nsMap.entries()) {
             if (!dict || typeof dict !== 'object') continue;
-            if (nsName === 'chat' && lang !== 'zh') continue;
+            if ((nsName === 'chat' || nsName === 'conversation') && lang !== 'zh') continue;
             for (const [k, v] of Object.entries(overrides)) {
               if (dict[k] !== v) {
                 dict[k] = v;
@@ -383,6 +394,34 @@ export function apply(ctx) {
         inject: () => ({ t: tNav }),
       },
       AccountLauncher,
+    ),
+  );
+
+  function WorkbenchGlobalOverlays() {
+    if (typeof document === 'undefined' || !document.body) return null;
+    return createPortal(
+      <>
+        <WorkbenchTopBanners
+          layout={ctx.layout}
+          uiWorkspace={ctx.uiWorkspace}
+          uiSession={ctx.uiSession}
+          sessions={ctx.sessions}
+        />
+        <OnboardingTour layout={ctx.layout} />
+        <CommandPalette slots={ctx.slots} layout={ctx.layout} shortcuts={ctx.shortcuts} />
+        <FeedbackModalHost sessions={ctx.sessions} />
+      </>,
+      document.body,
+    );
+  }
+
+  ctx.slots.inject('shell.overlay', () =>
+    ctx.slots.register(
+      {
+        name: 'shell.overlay',
+        id: 'dsh-web-nav.overlays',
+      },
+      WorkbenchGlobalOverlays,
     ),
   );
 }

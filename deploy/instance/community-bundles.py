@@ -17,9 +17,11 @@
    - 为 dsh-univer-office 禁用公网遥测、绑定容器内置 `/usr/bin/chromium`，并注入 .xlsx/.csv/.tsv/.docx/.pptx 预览编辑一体与 1.2s 自动回存桥接；
    - 为 dsh-md-plus 移除右下角脱离壳层的悬浮齿轮按钮（防遮挡右侧 Univer / 网页操作面板）；
    - 为 dsh-genui 设置默认全量模式（plus）、隐藏输入框底栏费解的 `✨` 档位按钮并替换物料元数据中的公网示例图 URL；
-   - 为 @showin2333/dsh-plugin-share-image 移除官方鲸鱼与 HARNESS 字标，统一替换为「渝电光明」青衡品牌印记（#006b5b）；
+   - 为 @showin2333/dsh-plugin-share-image 移除官方鲸鱼与 HARNESS 字标，统一替换为「渝电小信」青衡品牌印记（#006b5b）；
    - 为 meow-memory 预置中文提示包（promptLang: 'zh'）与敏感凭据拒记红线（privacy.enabled: true），屏蔽暴露容器路径与引导手改配置的首次通知及无效设置轮询；
    - 为 gongwen-skill 阻断野生「公文写作模式（gongwen-writing）」预设注入、收敛职责边界提示词，并全量离线化公网 DoH/GitHub 字体/PyPI/政务搜索与网页核验请求；
+   - 为 dsh-ppt-master-wrapper 清洗全部示例公网 URL，确保纯内网离线零外部引用；
+   - 为社区插件浏览器端 client.js 执行 esbuild --target=chrome88 语法降级（跳过已降级或纯宿主包），兼容国网安全浏览器；
    - 为 dsh-mask 默认覆盖消息与工具结果双面脱敏（scope: [messages, tools]）并将脱敏还原目录绑定至个人工作空间受控子目录；
    - 对顶层社区插件确保 dsh.kind = "plugin"（绝不设 appKind = "business-app"），黄金前端包剥离 dsh 字段；
 4. 打成 package/ 前缀标准 .tgz 落入 /opt/dsh-web/market-bundles/ 并幂等更新 manifest.json 与 .bundle-sha256。
@@ -72,7 +74,7 @@ _SANITIZE_REV_RULE_KEYS = (
     "mask_intranet_defaults",
     "neutralize_public_net",
 )
-_INTRANET_SANITIZE_REV = 8
+_INTRANET_SANITIZE_REV = 11
 
 # Univer Viewer（同源 iframe）按需复用实例宿主 /dsh-compat/polyfill.js 离线兼容包（纯 ES5，现代浏览器零开销直通）
 _UNIVER_VIEWER_COMPAT_TAG = (
@@ -967,15 +969,22 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
       const [reloadOverrideUrl, setReloadOverrideUrl] = React.useState(null);
       const [busyAction, setBusyAction] = React.useState(null);
       const [legacyConvertErr, setLegacyConvertErr] = React.useState("");
+      const [iframeLoaded, setIframeLoaded] = React.useState(false);
       const rawPathStr = String(props.path || "");
       const legacyMatch = rawPathStr.match(/\\.(doc|xls|ppt)$/i);
       const isLegacyOffice = Boolean(legacyMatch);
       const legacyTargetExt = legacyMatch ? "." + legacyMatch[1].toLowerCase() + "x" : "";
       const observation = useUniverStates(isLegacyOffice ? [] : [props.path], props.sessionId)[props.path];
+      const bridge = observation?.state?.officeBridge ?? null;
+      const baseTarget = reloadOverrideUrl ?? observation?.state?.viewerUrl ?? void 0;
+      const url = baseTarget === void 0 ? void 0 : localizeViewerUrl(baseTarget, viewerLocale);
       React.useEffect(() => {
         setReloadOverrideUrl(null);
         setLegacyConvertErr("");
       }, [props.path, props.sessionId]);
+      React.useEffect(() => {
+        setIframeLoaded(false);
+      }, [isLegacyOffice, rawPathStr, url]);
       if (isLegacyOffice) {
         const jhp = (typeof window !== "undefined" && window.location && (window.location.pathname.match(/^\\/user\\/[^/]+/) || [""])[0]) || "";
         const pdfSrc = `${jhp}/api/dsh-web-library/legacy-preview-pdf?path=${encodeURIComponent(rawPathStr)}`;
@@ -1041,13 +1050,15 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
           React.createElement(
             "div",
             { className: "uvf_viewerShell" },
-            React.createElement("iframe", { className: "uvf_frame", src: pdfSrc, title: props.title })
+            React.createElement("iframe", {
+              className: iframeLoaded ? "uvf_frame uvf_frame_ready" : "uvf_frame uvf_frame_loading",
+              src: pdfSrc,
+              title: props.title,
+              onLoad: () => setIframeLoaded(true),
+            })
           )
         );
       }
-      const bridge = observation?.state?.officeBridge ?? null;
-      const baseTarget = reloadOverrideUrl ?? observation?.state?.viewerUrl ?? void 0;
-      const url = baseTarget === void 0 ? void 0 : localizeViewerUrl(baseTarget, viewerLocale);
       const handleReload = async () => {
         if (busyAction) return;
         setBusyAction("reload");
@@ -1156,7 +1167,12 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
                   loading: observation?.state === void 0,
                 })
               )
-            : React.createElement("iframe", { className: "uvf_frame", src: url, title: props.title })
+            : React.createElement("iframe", {
+                className: iframeLoaded ? "uvf_frame uvf_frame_ready" : "uvf_frame uvf_frame_loading",
+                src: url,
+                title: props.title,
+                onLoad: () => setIframeLoaded(true),
+              })
         )
       );
     }"""
@@ -1172,8 +1188,10 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
         ".uvf_officeActBtn{height:24px;padding:0 9px;border-radius:6px;border:1px solid var(--dsw-alias-border-l2,#d0d7de);background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1f2328);font-size:12px;cursor:pointer}"
         ".uvf_officeActBtn:hover{background:color-mix(in srgb,var(--dsw-alias-label-primary,#1f2328) 6%,var(--dsw-alias-bg-base,#fff))}"
         ".uvf_officeActBtn_primary{border-color:#006b5b;background:#006b5b;color:#fff}"
-        ".uvf_fileView>.uvf_viewerShell{flex:1;min-height:0;display:flex;flex-direction:column}"
-        ".uvf_fileView .uvf_frame{flex:1;width:100%;height:100%;border:0}"
+        ".uvf_fileView>.uvf_viewerShell{flex:1;min-height:0;display:flex;flex-direction:column;position:relative;background:var(--dsw-alias-bg-layer-1,#f6f8f7)}"
+        ".uvf_fileView .uvf_frame{flex:1;width:100%;height:100%;border:0;transition:opacity 180ms ease}"
+        ".uvf_fileView .uvf_frame_loading{opacity:0.04}"
+        ".uvf_fileView .uvf_frame_ready{opacity:1}"
     )
 
     def _patch_univer_client(src: str) -> str:
@@ -1195,6 +1213,10 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
             'exts: ["univer"]',
             'exts: ["univer", "xlsx", "csv", "tsv", "docx", "pptx", "doc", "xls", "ppt"]',
         )
+        out = out.replace(
+            "window.setInterval(() => void poll(), 900)",
+            "window.setInterval(() => void poll(), 3000)",
+        )
         if "univer-office-autobridge-bar" not in out:
             out = re.sub(
                 r"function UniverPreviewBody\(props\)\s*\{.*?\n    \}\n\n    // src/client/components/univer-file-viewer\.tsx",
@@ -1213,7 +1235,46 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
     _patch_text_file(pkg_dir / "lib" / "client.js", _patch_univer_client)
 
     # 4. artifacts/viewer/index.html: 静态资源改相对路径 ./assets/，在 <head> 首位注入旧内核按需兼容探测脚本
-    #    （复用宿主 /dsh-compat/polyfill.js），并挂载同源公文字库 ../api/dsh-web-fonts/fonts.css
+    #    （复用宿主 /dsh-compat/polyfill.js），挂载同源公文字库，并在保留 verbatim <div id="app"></div>
+    #    （供上游 gatewayIsHealthy 探活匹配）的前提下追加同级 #uvf-boot-skel 青衡骨架，Univer 挂载后纯 CSS 自动隐藏
+    _UNIVER_VIEWER_BOOT_SKELETON = (
+        '<div id="app"></div>'
+        '<style id="uvf-boot-skel-css">'
+        'html,body,#app{margin:0;padding:0;width:100%;height:100%;background:#f6f8f7;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}'
+        '@keyframes uvfSkelShimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}'
+        '@keyframes uvfSkelPulse{0%,100%{opacity:1}50%{opacity:.4}}'
+        '#app:not(:empty)~#uvf-boot-skel{display:none!important}'
+        '.uvf-boot-skel{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;width:100%;height:100%;box-sizing:border-box;background:#f6f8f7;color:#566174}'
+        '.uvf-boot-skel-bar{display:flex;align-items:center;justify-content:space-between;height:40px;padding:0 16px;background:#fff;border-bottom:1px solid #e6ecea;box-sizing:border-box}'
+        '.uvf-boot-skel-pills{display:flex;align-items:center;gap:10px}'
+        '.uvf-boot-skel-pill{height:12px;border-radius:6px;background:linear-gradient(90deg,#edf2f0 25%,#e2eae7 50%,#edf2f0 75%);background-size:200% 100%;animation:uvfSkelShimmer 1.4s ease-in-out infinite}'
+        '.uvf-boot-skel-status{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:#566174}'
+        '.uvf-boot-skel-dot{width:7px;height:7px;border-radius:999px;background:#006b5b;animation:uvfSkelPulse 1.2s ease-in-out infinite}'
+        '.uvf-boot-skel-body{flex:1;display:flex;justify-content:center;padding:24px 18px;box-sizing:border-box;overflow:hidden}'
+        '.uvf-boot-skel-sheet{width:min(760px,100%);background:#fff;border:1px solid #e6ecea;border-radius:8px;padding:28px 30px;box-sizing:border-box;display:flex;flex-direction:column;gap:14px}'
+        '.uvf-boot-skel-line{height:12px;border-radius:6px;background:linear-gradient(90deg,#f1f5f3 25%,#e5edea 50%,#f1f5f3 75%);background-size:200% 100%;animation:uvfSkelShimmer 1.4s ease-in-out infinite}'
+        '.uvf-boot-skel-title{height:20px;width:44%;margin-bottom:6px}'
+        '</style>'
+        '<div id="uvf-boot-skel" class="uvf-boot-skel" role="status" aria-live="polite">'
+        '<div class="uvf-boot-skel-bar">'
+        '<div class="uvf-boot-skel-pills">'
+        '<span class="uvf-boot-skel-pill" style="width:54px"></span>'
+        '<span class="uvf-boot-skel-pill" style="width:42px"></span>'
+        '<span class="uvf-boot-skel-pill" style="width:68px"></span>'
+        '</div>'
+        '<div class="uvf-boot-skel-status"><span class="uvf-boot-skel-dot"></span><span>正在加载在线文档工作区…</span></div>'
+        '</div>'
+        '<div class="uvf-boot-skel-body"><div class="uvf-boot-skel-sheet">'
+        '<div class="uvf-boot-skel-line uvf-boot-skel-title"></div>'
+        '<div class="uvf-boot-skel-line" style="width:92%"></div>'
+        '<div class="uvf-boot-skel-line" style="width:86%"></div>'
+        '<div class="uvf-boot-skel-line" style="width:78%"></div>'
+        '<div class="uvf-boot-skel-line" style="width:64%;margin-top:8px"></div>'
+        '<div class="uvf-boot-skel-line" style="width:88%"></div>'
+        '<div class="uvf-boot-skel-line" style="width:72%"></div>'
+        '</div></div></div>'
+    )
+
     def _patch_univer_viewer_html(src: str) -> str:
         out = src.replace('"/univer-viewer/assets/', '"./assets/')
         if "__DSH_COMPAT_URL__" not in out and "/dsh-compat/polyfill.js" not in out:
@@ -1227,6 +1288,8 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
         font_link = '<link rel="stylesheet" href="../api/dsh-web-fonts/fonts.css">'
         if "dsh-web-fonts/fonts.css" not in out and "</head>" in out:
             out = out.replace("</head>", f"  {font_link}\n</head>", 1)
+        if "uvf-boot-skel" not in out and '<div id="app"></div>' in out:
+            out = out.replace('<div id="app"></div>', _UNIVER_VIEWER_BOOT_SKELETON, 1)
         return out
 
     _patch_text_file(
@@ -2356,12 +2419,14 @@ _SHARE_IMAGE_MARK_GLYPH = """function WhaleGlyph() {
     }"""
 
 _SHARE_IMAGE_PAINT_BRAND = """function paintBrand(ctx, x, y, height, ink, badgeText) {
+      const rawGlobalTitle =
+        typeof globalThis !== 'undefined'
+          ? (globalThis.__DSH_PRODUCT_NAME__ || globalThis.__DSH_PRODUCT_NAME || '')
+          : '';
       const title =
-        typeof globalThis !== 'undefined' &&
-        typeof globalThis.__DSH_PRODUCT_NAME === 'string' &&
-        globalThis.__DSH_PRODUCT_NAME.trim() !== ''
-          ? globalThis.__DSH_PRODUCT_NAME.trim()
-          : '渝电光明';
+        typeof rawGlobalTitle === 'string' && rawGlobalTitle.trim() !== ''
+          ? rawGlobalTitle.trim()
+          : '渝电小信';
       const box = Math.max(12, Math.round(height * 1.08));
       const boxY = y + Math.round((height - box) / 2);
       const r = Math.max(3, Math.round(box * 0.24));
@@ -2384,7 +2449,7 @@ _SHARE_IMAGE_PAINT_BRAND = """function paintBrand(ctx, x, y, height, ink, badgeT
 
 
 def _patch_share_image(pkg_dir: Path) -> None:
-    """将 @showin2333/dsh-plugin-share-image 的 DeepSeek 鲸鱼与 HARNESS 字标替换为「渝电光明」青衡品牌印记（#006b5b）。"""
+    """将 @showin2333/dsh-plugin-share-image 的 DeepSeek 鲸鱼与 HARNESS 字标替换为「渝电小信」青衡品牌印记（#006b5b）。"""
     def _patch_share_client(src: str) -> str:
         out = src.replace("#4d6bfe", "#006b5b")
         out = re.sub(r"const WHALE_PATH = '[^']*';", "const WHALE_PATH = '';", out, count=1)
@@ -2407,7 +2472,7 @@ def _patch_share_image(pkg_dir: Path) -> None:
             out,
             count=1,
         )
-        if "__DSH_PRODUCT_NAME" not in out:
+        if "__DSH_PRODUCT_NAME__" not in out:
             out = re.sub(
                 r"function paintBrand\(ctx, x, y, height, ink, badgeText\)\s*\{[\s\S]*?ctx\.restore\(\);\s*\}",
                 _SHARE_IMAGE_PAINT_BRAND,
@@ -2809,21 +2874,213 @@ def patch_plugin_jupyterhub_subpath(pkg_dir: Path, pkg_name: str = "") -> None:
         _patch_dsh_mask(pkg_dir)
 
 
-def sanitize_package_files(pkg_dir: Path, pkg_name: str = "") -> None:
-    """执行包文件级内网净化：子路径适配、无碰撞收口、公网遥测清零及 gongwen-skill 全链路离线化。"""
-    if not pkg_name:
-        pkg_file = pkg_dir / "package.json"
-        if pkg_file.is_file():
+_ALLOWED_OFFLINE_URL_HOSTS = (
+    "www.w3.org",
+    "w3.org",
+    "schemas.openxmlformats.org",
+    "schemas.microsoft.com",
+    "purl.org",
+    "ns.adobe.com",
+    "127.0.0.1",
+    "localhost",
+)
+
+_PUBLIC_URL_RE = re.compile(r"https?://([a-zA-Z0-9.-]+)(?::\d+)?(?:/[^\s\"'`<>)\]]*)?")
+
+
+def _patch_ppt_master_wrapper(pkg_dir: Path) -> None:
+    """清洗 dsh-ppt-master-wrapper 内置模板、技能文档与脚本中的全部示例公网 URL，确保 100% 纯离线合规。"""
+    text_exts = {
+        ".md",
+        ".markdown",
+        ".js",
+        ".mjs",
+        ".cjs",
+        ".ts",
+        ".json",
+        ".py",
+        ".html",
+        ".htm",
+        ".css",
+        ".svg",
+        ".yml",
+        ".yaml",
+        ".txt",
+        ".xml",
+    }
+
+    def _scrub_url(match: re.Match[str]) -> str:
+        host = (match.group(1) or "").lower().rstrip(".")
+        for allowed in _ALLOWED_OFFLINE_URL_HOSTS:
+            if host == allowed or host.endswith(f".{allowed}"):
+                return match.group(0)
+        return "about:blank"
+
+    for root, dirs, files in os.walk(pkg_dir):
+        dirs[:] = [d for d in dirs if d != "node_modules" and not d.startswith(".git")]
+        root_p = Path(root)
+        for fn in files:
+            fpath = root_p / fn
+            if fpath.is_symlink() or fpath.suffix.lower() not in text_exts:
+                continue
             try:
-                pkg_name = str(json.loads(pkg_file.read_text("utf-8")).get("name") or "").strip()
+                raw = fpath.read_text("utf-8")
             except Exception:
-                pkg_name = ""
+                continue
+            cleaned = _PUBLIC_URL_RE.sub(_scrub_url, raw)
+            if cleaned != raw:
+                fpath.write_text(cleaned, encoding="utf-8")
+
+
+_CHROME88_BANNER = "/* __dsh_chrome88__ */"
+
+
+def _resolve_esbuild_bin() -> str | None:
+    env_bin = (os.environ.get("ESBUILD_BIN") or "").strip()
+    if env_bin and Path(env_bin).is_file():
+        return env_bin
+    which_bin = shutil.which("esbuild")
+    if which_bin:
+        return which_bin
+    candidates = [
+        Path("/usr/local/bin/esbuild"),
+        Path(__file__).resolve().parents[2] / "node_modules" / ".bin" / "esbuild",
+    ]
+    for cand in candidates:
+        if cand.is_file():
+            return str(cand)
+    return None
+
+
+def _collect_plugin_client_entries(pkg_dir: Path, meta: dict) -> list[Path]:
+    dsh_obj = meta.get("dsh")
+    if not isinstance(dsh_obj, dict) or not dsh_obj.get("client"):
+        return []
+
+    rel_candidates: list[str] = []
+    exports_obj = meta.get("exports")
+    if isinstance(exports_obj, dict):
+        client_exp = exports_obj.get("./client")
+        if isinstance(client_exp, str):
+            rel_candidates.append(client_exp)
+        elif isinstance(client_exp, dict):
+            for key in ("browser", "import", "default", "require"):
+                val = client_exp.get(key)
+                if isinstance(val, str):
+                    rel_candidates.append(val)
+
+    client_cfg = dsh_obj.get("client")
+    if isinstance(client_cfg, str):
+        rel_candidates.append(client_cfg)
+    elif isinstance(client_cfg, dict):
+        for key in ("entry", "main", "module"):
+            val = client_cfg.get(key)
+            if isinstance(val, str):
+                rel_candidates.append(val)
+
+    rel_candidates.extend(["./lib/client.js", "./dist/client.js", "./client.js"])
+
+    found: list[Path] = []
+    seen: set[Path] = set()
+    pkg_real = pkg_dir.resolve()
+    for rel in rel_candidates:
+        clean_rel = str(rel or "").strip().lstrip("./")
+        if not clean_rel:
+            continue
+        target = (pkg_dir / clean_rel).resolve()
+        if not str(target).startswith(f"{pkg_real}{os.sep}"):
+            continue
+        if target.is_file() and target.suffix.lower() in {".js", ".mjs", ".cjs"} and target not in seen:
+            seen.add(target)
+            found.append(target)
+    return found
+
+
+def downlevel_plugin_client_js(pkg_dir: Path, meta: dict | None = None) -> int:
+    """对含浏览器端入口的社区插件 client.js 执行 esbuild --target=chrome88 语法降级（跳过已降级或纯宿主包）。"""
+    if meta is None:
+        pkg_file = pkg_dir / "package.json"
+        if not pkg_file.is_file():
+            return 0
+        try:
+            meta = json.loads(pkg_file.read_text("utf-8"))
+        except Exception:
+            return 0
+
+    pkg_name = str((meta or {}).get("name") or "").strip()
+    if pkg_name and pkg_name not in COMMUNITY_PLUGIN_NAMES:
+        return 0
+
+    entries = _collect_plugin_client_entries(pkg_dir, meta or {})
+    if not entries:
+        return 0
+
+    esbuild_bin = _resolve_esbuild_bin()
+    if not esbuild_bin:
+        return 0
+
+    downleveled = 0
+    for client_path in entries:
+        try:
+            src = client_path.read_text("utf-8")
+        except Exception:
+            continue
+        if not src.strip() or "__dsh_chrome88__" in src[:320]:
+            continue
+        tmp_out = client_path.with_name(f".{client_path.name}.chrome88.tmp")
+        try:
+            proc = subprocess.run(
+                [
+                    esbuild_bin,
+                    str(client_path),
+                    "--loader:.js=js",
+                    "--loader:.mjs=js",
+                    "--loader:.cjs=js",
+                    "--target=chrome88",
+                    "--charset=utf8",
+                    f"--banner:js={_CHROME88_BANNER}",
+                    f"--outfile={tmp_out}",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if proc.returncode != 0:
+                raise RuntimeError(
+                    f"esbuild --target=chrome88 降级 {pkg_name} ({client_path.name}) 失败: "
+                    f"{(proc.stderr or proc.stdout or '').strip()[:400]}"
+                )
+            os.replace(tmp_out, client_path)
+            downleveled += 1
+        finally:
+            if tmp_out.exists():
+                tmp_out.unlink(missing_ok=True)
+    return downleveled
+
+
+def sanitize_package_files(pkg_dir: Path, pkg_name: str = "") -> None:
+    """执行包文件级内网净化：子路径适配、无碰撞收口、公网遥测清零、离线化清洗与 Chrome 88 语法降级。"""
+    pkg_meta: dict | None = None
+    pkg_file = pkg_dir / "package.json"
+    if pkg_file.is_file():
+        try:
+            pkg_meta = json.loads(pkg_file.read_text("utf-8"))
+            if not pkg_name:
+                pkg_name = str((pkg_meta or {}).get("name") or "").strip()
+        except Exception:
+            pkg_meta = None
 
     patch_plugin_jupyterhub_subpath(pkg_dir, pkg_name)
 
     spec_rules = (COMMUNITY_PLUGIN_SPECS.get(pkg_name) or {}).get("sanitize") or {}
-    if spec_rules.get("neutralize_public_net") or pkg_name == "gongwen-skill":
+    if pkg_name == "gongwen-skill":
         _patch_gongwen_skill(pkg_dir)
+    elif pkg_name == "dsh-ppt-master-wrapper":
+        _patch_ppt_master_wrapper(pkg_dir)
+    elif spec_rules.get("neutralize_public_net"):
+        _patch_ppt_master_wrapper(pkg_dir)
+
+    downlevel_plugin_client_js(pkg_dir, pkg_meta)
 
     build_info_path = pkg_dir / "lib" / "build-info.json"
     if not build_info_path.is_file():

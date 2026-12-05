@@ -31,8 +31,10 @@ COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
 
 COPY app.py /app/app.py
+COPY vendor/ofdrw-renderer.jar /opt/dsh-runtime/ofdrw-renderer.jar
 
 RUN useradd -m -s /bin/bash docsvc && chown -R docsvc:docsvc /app \
+    && chmod 0644 /opt/dsh-runtime/ofdrw-renderer.jar \
     && su -s /bin/bash docsvc -c 'python3 -' <<'PY'
 import base64, os, pathlib, shutil, subprocess, tempfile
 import docx, fitz
@@ -46,12 +48,14 @@ for rel, target in (
 ):
     link_path = rt / rel
     assert link_path.is_symlink() and os.readlink(link_path) == target and os.access(link_path, os.X_OK)
+ofd_jar = rt / "ofdrw-renderer.jar"
+assert ofd_jar.is_file() and ofd_jar.stat().st_size > 1024 * 1024
 
 tmp = pathlib.Path(tempfile.mkdtemp(prefix="docsvc-selfcheck-"))
 try:
     doc_in = tmp / "probe.docx"
     d = docx.Document()
-    d.add_heading("渝电光明公共文档服务转换探针", 1)
+    d.add_heading("渝电小信公共文档服务转换探针", 1)
     tbl = d.add_table(rows=2, cols=2)
     tbl.cell(0, 0).text = "模块"; tbl.cell(0, 1).text = "状态"
     tbl.cell(1, 0).text = "无头中文转换与光栅化"; tbl.cell(1, 1).text = "正常就绪"
@@ -73,10 +77,41 @@ try:
     pdf_doc = fitz.open(str(tmp / "probe.pdf"))
     assert pdf_doc.page_count >= 1
     txt = pdf_doc[0].get_text()
-    assert "渝电光明公共文档服务转换探针" in txt and "无头中文转换与光栅化" in txt, txt
+    assert "渝电小信公共文档服务转换探针" in txt and "无头中文转换与光栅化" in txt, txt
     png_bytes = pdf_doc[0].get_pixmap(dpi=120).tobytes("png")
     assert png_bytes.startswith(b"\x89PNG\r\n\x1a\n") and len(png_bytes) > 500
     pdf_doc.close()
+
+    ofd_sample = tmp / "sample.ofd"
+    ofd_out = tmp / "ofd-out"
+    subprocess.run(
+        [
+            str(rt / "java/bin/java"),
+            "-Djava.awt.headless=true",
+            "-cp",
+            str(ofd_jar),
+            "cn.dsh.audit.ofd.FixtureMain",
+            str(ofd_sample),
+            "渝电小信OFD版式公文自检",
+        ],
+        check=True,
+    )
+    subprocess.run(
+        [
+            str(rt / "java/bin/java"),
+            "-Djava.awt.headless=true",
+            "-cp",
+            str(ofd_jar),
+            "cn.dsh.audit.ofd.RenderMain",
+            str(ofd_sample),
+            str(ofd_out),
+            "200",
+            "100000000",
+            "5000",
+        ],
+        check=True,
+    )
+    assert (ofd_out / "pages.tsv").is_file() and (ofd_out / "page-count.txt").read_text("utf-8").strip() == "1"
 
     rar_b64 = (
         "UmFyIRoHAQAzkrXlCgEFBgAFAQGAgACHVkikNgIDC6cABKcApIMCsHlRoYAAARjn"

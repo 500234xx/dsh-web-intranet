@@ -1,6 +1,6 @@
-# 部署与集群运维（dsh-web-intranet V3 生产定版）
+# 部署与集群运维（「渝电小信」正式上线定版）
 
-支持单机一键开发起栈与 **`5 × 16C/32G (x86_64)` 五子栈跨节点生产部署**，全栈采用 **`31081+` 高端口矩阵**（零低端口冲突、零临时随机端口抢占），配套平滑逻辑备份导出/导入工具。
+支持单机一键开发起栈与 **`5 × 16C/32G (x86_64)` 五子栈跨节点生产部署**，全栈采用 **`31081+` 高端口矩阵**（内置一键自签私有根 CA + 多 SAN HTTPS 证书与独立 HTTP 引导跳转端口，零低端口冲突、零临时随机端口抢占），配套平滑逻辑备份导出/导入工具（支持 `--exclude-media`）。
 
 > **安全红线**：严禁在任何版本库文件或脚本参数中写入真实生产服务器 IP、云平台账号或明文口令；所有现场地址与密钥仅保存在部署机本地未入库的 `deploy/.env`（权限 `0600`）。
 
@@ -35,12 +35,14 @@ cp .env.example .env && chmod 600 .env
 # 单机开发一键启动全栈
 ./dshctl.sh up all
 
-# 多机按节点职责分栈启动
+# 多机按节点职责分栈启动与上线前全项体检
+./dshctl.sh doctor
 ./dshctl.sh up data && ./dshctl.sh up mirrors && ./dshctl.sh up llm && ./dshctl.sh up core
 ./dshctl.sh status
 
-# 跨版本或跨节点无损数据导出与恢复
+# 跨版本或跨节点无损数据导出、定时增量轮转备份（保留最近 7 份）与恢复
 ./dshctl.sh export ./backups/dsh-backup-$(date +%Y%m%d).tar.gz
+./dshctl.sh backup-auto ./backups --keep 7
 ./dshctl.sh import ./backups/dsh-backup-20261203.tar.gz
 ```
 
@@ -60,8 +62,19 @@ cp .env.example .env && chmod 600 .env
    - 承载 `guardian` 托管的业务应用后端容器池（如督办服务与审计服务等，`32200~32299` 固定段端口），剩余 `~17 GB` 内存可稳定运行 `12~18` 个微服务；可同步部署 `platform` 备节点。
 3. **节点 3 ~ 节点 5（专职员工隔离容器池 `DSH_DOCKER_HOSTS`，`3 × 16C / 32G`）**：
    - 每台配置 Docker 日志轮转（`max-size: 50m, max-file: 3`），通过 NFSv4 挂载 `/data/users` 与 `/data/fonts`；
-   - **秒级启动与防锁死挂载**：容器内 `/opt/dsh-web/golden-profile`（预烘焙全部 6 个系统必须件与 9 个默认开启插件）及 Chromium 本地运行锁使用节点本地高速盘 OverlayFS；仅将 `/home/dsh/工作空间` 绑定至 `/data/users/<user>/workspace`、将轻量会话与设置状态绑定至 `/data/users/<user>/state`；
-   - 单实例上限 `DSH_INSTANCE_MEM_LIMIT=3g`（平时活跃 RSS 约 `0.8~1.2 GB`），生产建议设 `DSH_IDLE_TIMEOUT=7200`（2 小时休眠 + 看门狗自动唤醒），3 台专职 Worker 可稳定支撑 **55～65 名同时在线实例、300～600 名准入员工错峰日常使用**。
+   - **秒级启动与防锁死挂载**：容器内 `/opt/dsh-web/golden-profile`（预烘焙全部 6 个系统必须件与 11 个默认开启插件）及 Chromium 本地运行锁使用节点本地高速盘 OverlayFS；仅将 `/home/dsh/工作空间` 绑定至 `/data/users/<user>/workspace`、将轻量会话与设置状态绑定至 `/data/users/<user>/state`；
+   - 单实例上限 `DSH_INSTANCE_MEM_LIMIT=2g`（实测空闲约 `430 MiB`、活跃对话峰值约 `600 MiB`），生产建议设 `DSH_IDLE_TIMEOUT=7200`（2 小时休眠 + 看门狗自动唤醒），集群可稳态承载 **50～65 台同时在线活跃实例、300～500 名获准入员工错峰日常流畅使用**。
+
+### 内网一键自签 HTTPS 启用流程（解决输 `https://` 无法安全连接并开启实时麦克风）
+
+```bash
+cd deploy
+# 读取 .env 中的 DSH_PUBLIC_ORIGIN 与 DSH_TRUSTED_HOSTS 一键签发 20 年私有根 CA 与含 IP/域名 SAN 的服务端证书
+./tls/gen-intranet-cert.sh
+# 在 deploy/.env 设置 DSH_TLS_ENABLE=1（可选设 DSH_HTTP_REDIRECT_PORT=31080 自动重定向至 HTTPS）后重启门户
+./dshctl.sh up core
+```
+终端电脑可在门户登录页或帮助中心一键下载 `yudian-xiaoxin-root-ca.crt` 安装至「受信任的根证书颁发机构」（若现场已有信通正式证书，直接替换 `deploy/tls/server.crt` 与 `server.key` 即可）。
 
 ---
 
@@ -90,7 +103,7 @@ cp .env.example .env && chmod 600 .env
 
 ### 4.1 阶段一（首日免等审批过渡运行：`DSH_ISC_MODE=cas_direct`）
 
-设 `DSH_IDP=isc`、`DSH_ISC_MODE=cas_direct`、`DSH_PLATFORM_ADMINS=<首批管理员ISC域账号>`。员工输入域账号密码经后端单次请求内存瞬时 RSA 换票验票（自动剥离 `passWord` 键，零口令留存），跨单位未收录 `baseOrgId` 自动建兜底组织，管理员在 `/ops → 基础管控` 一键上传导入 `.xlsx/.csv` 组织花名册并配置准入部门。
+设 `DSH_IDP=isc`、`DSH_ISC_MODE=cas_direct`、`DSH_PLATFORM_ADMINS=<首批管理员ISC域账号>`。员工输入域账号密码经后端单次请求内存瞬时 RSA 换票验票（自动剥离 `passWord` 键，零口令留存），管理员在 `/ops → 基础管控 → 用户与权限` 一键上传导入 `.xlsx/.csv` 人员与能力授权表即可直接赋权使用（零依赖 ISC 组织树）。
 
 ### 4.2 阶段二（生产终态正式路线 A：`DSH_ISC_MODE=oauth2` 需向 ISC 申请的配置项）
 

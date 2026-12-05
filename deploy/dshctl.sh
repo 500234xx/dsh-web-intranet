@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 渝电光明（dsh-web-intranet）五子栈解耦集群统一运维与平滑迁移脚本
+# 渝电小信（dsh-web-intranet）五子栈解耦集群统一运维与平滑迁移脚本
 set -euo pipefail
 
 DEPLOY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -14,16 +14,20 @@ usage() {
   cat <<'EOF'
 用法:
   ./dshctl.sh <command> [target] [options...]
-  ./dshctl.sh export <archive_path> [--db-url <url>] [--skip-volumes]
+  ./dshctl.sh doctor
+  ./dshctl.sh backup-auto [backup_dir] [--keep N]
+  ./dshctl.sh export <archive_path> [--db-url <url>] [--skip-volumes] [--exclude-media] [--keep <N>]
   ./dshctl.sh import <archive_path> [--db-url <url>] [--skip-volumes]
 
 集群管理命令 (command):
-  up        创建共享网络并启动指定子栈（all 按 data -> mirrors -> llm -> worker -> core 顺序拉起）
-  down      停止并移除指定子栈容器（分栈操作保留跨栈共享网络与持久卷）
-  restart   重启指定子栈服务
-  status    查看指定子栈（默认 all）容器运行与健康状态
-  logs      查看指定子栈（默认 all）日志（可附 -f --tail=100 等 compose 参数）
-  build     构建指定子栈（默认 all）容器镜像
+  up           创建共享网络并启动指定子栈（all 按 data -> mirrors -> llm -> worker -> core 顺序拉起）
+  down         停止并移除指定子栈容器（分栈操作保留跨栈共享网络与持久卷）
+  restart      重启指定子栈服务
+  status       查看指定子栈（默认 all）容器运行与健康状态
+  logs         查看指定子栈（默认 all）日志（可附 -f --tail=100 等 compose 参数）
+  build        构建指定子栈（默认 all）容器镜像
+  doctor       7 项预检与运行期巡检（端口矩阵 / 磁盘水位 / 内核 Landlock / TLS 证书 / 离线字体 / 主库 / 网关）
+  backup-auto  免媒体膨胀自动轮转逻辑备份（默认输出 ./backups，保留最新 7 份）
 
 子栈目标 (target):
   all       全部五个子栈（默认）
@@ -162,6 +166,384 @@ down_single_stack() {
   docker compose -p "${PROJECT_NAME}" -f "${compose_file}" --env-file "${env_file}" rm -f "$@"
 }
 
+backup_auto_usage() {
+  cat <<EOF
+用法:
+  ./dshctl.sh backup-auto [backup_dir] [--keep N]
+
+参数说明:
+  backup_dir   归档输出目录（默认: ./backups）
+  --keep N     保留最新 N 份 dsh-backup-*.tar.gz 归档（默认: 7，自动启用 --exclude-media）
+
+Crontab 每日凌晨 02:00 定时自动备份安装示例:
+  (crontab -l 2>/dev/null; echo "0 2 * * * cd ${DEPLOY_DIR} && ./dshctl.sh backup-auto ${DEPLOY_DIR}/backups --keep 7 >> ${DEPLOY_DIR}/backups/backup-auto.log 2>&1") | crontab -
+EOF
+}
+
+run_backup_auto() {
+  local backup_dir="${DEPLOY_DIR}/backups"
+  local dir_set=0
+  local keep=7
+  local -a passthrough=()
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -h|--help)
+        backup_auto_usage
+        return 0
+        ;;
+      --keep)
+        if [[ $# -lt 2 ]]; then
+          echo "[dshctl] 错误: --keep 需要指定正整数参数" >&2
+          return 2
+        fi
+        keep="$2"
+        shift 2
+        ;;
+      --keep=*)
+        keep="${1#--keep=}"
+        shift
+        ;;
+      --*)
+        passthrough+=("$1")
+        if [[ $# -ge 2 && "${2}" != -* && "$1" == "--db-url" ]]; then
+          passthrough+=("$2")
+          shift 2
+        else
+          shift
+        fi
+        ;;
+      *)
+        if [[ "${dir_set}" -eq 0 ]]; then
+          backup_dir="$1"
+          dir_set=1
+          shift
+        else
+          echo "[dshctl] 错误: 未知参数 '$1'" >&2
+          backup_auto_usage >&2
+          return 2
+        fi
+        ;;
+    esac
+  done
+
+  if ! [[ "${keep}" =~ ^[1-9][0-9]*$ ]]; then
+    echo "[dshctl] 错误: --keep 必须为 >= 1 的正整数（当前: ${keep}）" >&2
+    return 2
+  fi
+
+  mkdir -p "${backup_dir}"
+  local stamp
+  stamp="$(date +%Y%m%d-%H%M%S)"
+  local archive_file="${backup_dir%/}/dsh-backup-${stamp}.tar.gz"
+  local py_bin
+  py_bin="$(resolve_python)"
+
+  echo "==> 执行自动轮转备份 -> ${archive_file} (exclude-media=true, keep=${keep})"
+  "${py_bin}" "${DEPLOY_DIR}/migration-tool.py" export \
+    --output "${archive_file}" \
+    --exclude-media \
+    --keep "${keep}" \
+    "${passthrough[@]+"${passthrough[@]}"}"
+}
+
+run_doctor() {
+  if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+    cat <<'EOF'
+用法:
+  ./dshctl.sh doctor
+
+执行 7 项部署前预检与运行期健康巡检，逐项输出 [PASS] / [WARN] / [FAIL]:
+  1) 端口区间 31081 与 32101-32499 监听及冲突检测
+  2) 部署目录与 /var/lib/docker 磁盘容量水位（>=80% WARN, >=92% FAIL）
+  3) 宿主机内核版本与 Landlock LSM ABI 状态
+  4) TLS 证书（deploy/tls/server.crt）剩余有效天数（<30 天 WARN, 已过期 FAIL）
+  5) deploy/fonts 离线公文字体数量核验（>=49 个 .ttf/.otf/.ttc 为 PASS）
+  6) platform-db 主数据库容器与 pg_isready 探活（栈运行期）
+  7) platform (/healthz) 与 model-gateway 实时连通性（栈运行期）
+EOF
+    return 0
+  fi
+
+  local py_bin
+  py_bin="$(resolve_python)"
+  local env_cand="${DSH_ENV_FILE:-${DEPLOY_DIR}/.env}"
+  if [[ ! -f "${env_cand}" && -f "${DEPLOY_DIR}/.env.example" ]]; then
+    env_cand="${DEPLOY_DIR}/.env.example"
+  fi
+
+  DEPLOY_DIR_ARG="${DEPLOY_DIR}" ENV_FILE_ARG="${env_cand}" PROJECT_NAME_ARG="${PROJECT_NAME}" "${py_bin}" - <<'PY'
+from __future__ import annotations
+
+import ctypes
+import datetime as dt
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import urllib.request
+
+deploy_dir = Path(os.environ["DEPLOY_DIR_ARG"]).resolve()
+env_file = Path(os.environ["ENV_FILE_ARG"])
+project_name = os.environ.get("PROJECT_NAME_ARG", "dsh-web")
+
+file_env: dict[str, str] = {}
+if env_file.is_file():
+    for raw_ln in env_file.read_text(encoding="utf-8", errors="replace").splitlines():
+        ln = raw_ln.strip()
+        if not ln or ln.startswith("#") or "=" not in ln:
+            continue
+        k, v = ln.split("=", 1)
+        file_env[k.strip()] = v.strip().strip('"').strip("'")
+
+
+def cfg(key: str, default: str = "") -> str:
+    return (os.environ.get(key) or file_env.get(key) or default).strip()
+
+
+fail_count = 0
+
+
+def emit(status: str, title: str, detail: str) -> None:
+    global fail_count
+    if status == "FAIL":
+        fail_count += 1
+    print(f"[{status}] {title}: {detail}")
+
+
+# 采集运行中 Docker 容器与端口绑定映射
+docker_ok = False
+running_containers: dict[str, dict[str, str]] = {}
+docker_bound_ports: set[int] = set()
+try:
+    ps_proc = subprocess.run(
+        ["docker", "ps", "--format", "{{.Names}}\t{{.Status}}\t{{.Ports}}\t{{.Label \"com.docker.compose.service\"}}"],
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    if ps_proc.returncode == 0:
+        docker_ok = True
+        for line in ps_proc.stdout.splitlines():
+            parts = line.split("\t")
+            if len(parts) < 4:
+                continue
+            cname, cstatus, cports, csvc = parts[0].strip(), parts[1].strip(), parts[2].strip(), parts[3].strip()
+            running_containers[cname] = {"status": cstatus, "ports": cports, "service": csvc}
+            if cname.startswith(("dsh-", f"{project_name}-", f"{project_name}_")):
+                for m in re.finditer(r":(\d+)->", cports):
+                    docker_bound_ports.add(int(m.group(1)))
+except Exception:
+    docker_ok = False
+
+# 1) Port range 31081 & 32101-32499 listener / conflict status
+hub_port = int(cfg("DSH_HUB_PORT", "31081") or "31081")
+range_raw = cfg("DSH_PORT_SCAN_RANGE", "32101-32499")
+m_rng = re.match(r"^(\d+)-(\d+)$", range_raw)
+rng_lo, rng_hi = (int(m_rng.group(1)), int(m_rng.group(2))) if m_rng else (32101, 32499)
+key_ports = [hub_port, rng_lo, int(cfg("DSH_PLATFORM_HOST_PORT", "32102") or "32102"), int(cfg("DSH_GATEWAY_HOST_PORT", "32103") or "32103")]
+conflicts: list[int] = []
+active_own: list[int] = []
+for p in sorted(set(key_ports)):
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.2)
+        in_use = s.connect_ex(("127.0.0.1", p)) == 0
+    if in_use:
+        if p in docker_bound_ports or any(c.startswith(("dsh-", f"{project_name}-")) for c in running_containers):
+            active_own.append(p)
+        else:
+            conflicts.append(p)
+
+if conflicts:
+    emit("FAIL", f"端口矩阵检查 ({hub_port} & {rng_lo}-{rng_hi})", f"检测到非本集群进程占用关键端口 {conflicts}")
+elif active_own:
+    emit("PASS", f"端口矩阵检查 ({hub_port} & {rng_lo}-{rng_hi})", f"本集群服务正常监听端口 {active_own}，高端口池无外部冲突")
+else:
+    emit("PASS", f"端口矩阵检查 ({hub_port} & {rng_lo}-{rng_hi})", "目标端口区间全部空闲可用，无监听冲突")
+
+# 2) Disk usage on deploy dir & /var/lib/docker (WARN >=80%, FAIL >=92%)
+disk_checks: list[tuple[str, Path]] = [("部署目录", deploy_dir)]
+docker_var = Path("/var/lib/docker")
+if docker_var.exists():
+    disk_checks.append(("/var/lib/docker", docker_var))
+worst_disk_level = "PASS"
+disk_msgs: list[str] = []
+for d_name, d_path in disk_checks:
+    try:
+        du = shutil.disk_usage(d_path)
+        pct = round((du.used / du.total) * 100.0, 1) if du.total > 0 else 0.0
+        free_gb = round(du.free / (1024 ** 3), 1)
+        disk_msgs.append(f"{d_name} 已用 {pct}% (剩余 {free_gb} GB)")
+        if pct >= 92.0:
+            worst_disk_level = "FAIL"
+        elif pct >= 80.0 and worst_disk_level != "FAIL":
+            worst_disk_level = "WARN"
+    except OSError as exc:
+        disk_msgs.append(f"{d_name} 读取失败 ({exc})")
+emit(worst_disk_level, "磁盘容量水位", "；".join(disk_msgs))
+
+# 3) Kernel version & Landlock LSM ABI status
+sys_name = platform.system()
+rel = platform.release()
+if sys_name == "Linux":
+    lsm_path = Path("/sys/kernel/security/lsm")
+    lsm_txt = lsm_path.read_text(encoding="utf-8", errors="replace").strip() if lsm_path.is_file() else ""
+    abi_ver = -1
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        # __NR_landlock_create_ruleset = 444 on x86_64 / aarch64, LANDLOCK_CREATE_RULESET_VERSION = 1
+        abi_ver = int(libc.syscall(444, None, 0, 1))
+    except Exception:
+        abi_ver = -1
+    if "landlock" in lsm_txt or abi_ver >= 1:
+        abi_note = f"ABI v{abi_ver}" if abi_ver >= 1 else "LSM=landlock"
+        emit("PASS", "内核与 Landlock 沙箱", f"Linux {rel} ({abi_note} 已就绪)")
+    else:
+        emit("WARN", "内核与 Landlock 沙箱", f"Linux {rel}（未检测到 Landlock LSM ABI，建议升级内核 >= 5.13 并开启 lsm=landlock）")
+else:
+    vm_kernel = ""
+    if docker_ok:
+        kp = subprocess.run(["docker", "info", "--format", "{{.KernelVersion}}"], capture_output=True, text=True, timeout=4, check=False)
+        if kp.returncode == 0:
+            vm_kernel = kp.stdout.strip()
+    emit("PASS" if vm_kernel else "WARN", "内核与 Landlock 沙箱", f"开发宿主 {sys_name} {rel}" + (f"（Docker VM 内核 {vm_kernel}）" if vm_kernel else "（非 Linux 宿主，容器运行期检测 Landlock）"))
+
+# 4) TLS certificate remaining validity days (WARN <30d, FAIL if expired)
+tls_enable = cfg("DSH_TLS_ENABLE", "0").lower() in ("1", "true", "yes", "on")
+cert_env = cfg("DSH_TLS_CERT_FILE", "")
+cert_cands = [
+    deploy_dir / "tls" / "server.crt",
+    deploy_dir / "tls" / "certs" / "server.crt",
+]
+if cert_env and not cert_env.startswith("/etc/dsh-tls"):
+    cert_cands.insert(0, Path(cert_env))
+cert_found = next((p for p in cert_cands if p.is_file()), None)
+if cert_found is not None:
+    exp_dt = None
+    decode_fn = getattr(getattr(ssl, "_ssl", None), "_test_decode_cert", None)
+    if callable(decode_fn):
+        try:
+            info = decode_fn(str(cert_found)) or {}
+            if info.get("notAfter"):
+                exp_dt = dt.datetime.fromtimestamp(ssl.cert_time_to_seconds(info["notAfter"]), tz=dt.timezone.utc)
+        except Exception:
+            exp_dt = None
+    if exp_dt is None:
+        op = subprocess.run(["openssl", "x509", "-enddate", "-noout", "-in", str(cert_found)], capture_output=True, text=True, timeout=3, check=False)
+        if op.returncode == 0 and "=" in op.stdout:
+            exp_dt = dt.datetime.fromtimestamp(ssl.cert_time_to_seconds(op.stdout.split("=", 1)[1].strip()), tz=dt.timezone.utc)
+    if exp_dt is None:
+        emit("WARN", "TLS 证书有效期", f"无法解析证书到期时间 ({cert_found})")
+    else:
+        rem_days = (exp_dt - dt.datetime.now(dt.timezone.utc)).total_seconds() / 86400.0
+        if rem_days < 0:
+            emit("FAIL", "TLS 证书有效期", f"证书已过期 {abs(int(rem_days))} 天 ({cert_found})")
+        elif rem_days < 30:
+            emit("WARN", "TLS 证书有效期", f"证书剩余 {int(rem_days)} 天 (<30 天，请尽快续签: {cert_found})")
+        else:
+            emit("PASS", "TLS 证书有效期", f"证书有效，剩余 {int(rem_days)} 天 ({cert_found.relative_to(deploy_dir) if cert_found.is_relative_to(deploy_dir) else cert_found})")
+elif tls_enable:
+    emit("FAIL", "TLS 证书有效期", "已开启 DSH_TLS_ENABLE=1 但未找到 deploy/tls/server.crt，请先执行 bash deploy/tls/gen-intranet-cert.sh")
+else:
+    emit("PASS", "TLS 证书有效期", "当前未启用本地 TLS 证书（HTTP 模式或外部网关卸载）")
+
+# 5) deploy/fonts font file count (PASS >= 49 .ttf/.otf/.ttc files)
+fonts_dir = deploy_dir / "fonts"
+font_files = (
+    [p for p in fonts_dir.rglob("*") if p.is_file() and p.suffix.lower() in (".ttf", ".otf", ".ttc")]
+    if fonts_dir.is_dir()
+    else []
+)
+min_fonts = int(cfg("DSH_MIN_FONT_COUNT", "49") or "49")
+if len(font_files) >= min_fonts:
+    emit("PASS", "离线字体库核验 (deploy/fonts)", f"已检测到 {len(font_files)} 个字体文件 (>={min_fonts})")
+else:
+    emit("WARN", "离线字体库核验 (deploy/fonts)", f"当前检测到 {len(font_files)} 个 .ttf/.otf/.ttc 字体文件 (<{min_fonts}，建议补齐离线公文字体包)")
+
+# 6) platform-db PostgreSQL container health / pg_isready (if stack running)
+db_ctr = next(
+    (name for name, meta in running_containers.items() if meta["service"] == "platform-db" or "platform-db" in name),
+    "",
+)
+if db_ctr:
+    pg_proc = subprocess.run(
+        ["docker", "exec", db_ctr, "pg_isready", "-U", "platform", "-d", "platform"],
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    if pg_proc.returncode == 0:
+        emit("PASS", "主数据库健康度 (platform-db)", f"容器 {db_ctr} 运行正常，pg_isready 探活通过")
+    else:
+        emit("FAIL", "主数据库健康度 (platform-db)", f"容器 {db_ctr} pg_isready 失败: {pg_proc.stderr.strip() or pg_proc.stdout.strip()}")
+else:
+    emit("WARN", "主数据库健康度 (platform-db)", "数据库子栈当前未运行（起栈后自动执行 pg_isready 实时核验）")
+
+# 7) platform (/healthz) & model-gateway reachability (if stack running)
+pf_ctr = next(
+    (name for name, meta in running_containers.items() if meta["service"] == "platform" or name.endswith("-platform-1")),
+    "",
+)
+gw_ctr = next(
+    (name for name, meta in running_containers.items() if meta["service"] == "model-gateway" or "model-gateway" in name),
+    "",
+)
+
+
+def probe_http(url: str) -> bool:
+    try:
+        with urllib.request.urlopen(url, timeout=3) as resp:
+            return int(getattr(resp, "status", 200)) < 500
+    except Exception:
+        return False
+
+
+if not pf_ctr and not gw_ctr:
+    emit("WARN", "控制面与模型网关连通性", "核心控制面与模型网关子栈当前未运行（起栈后自动探活）")
+else:
+    pf_port = int(cfg("DSH_PLATFORM_HOST_PORT", "32102") or "32102")
+    gw_port = int(cfg("DSH_GATEWAY_HOST_PORT", "32103") or "32103")
+    pf_ok = probe_http(f"http://127.0.0.1:{pf_port}/healthz")
+    if not pf_ok and pf_ctr:
+        p_exec = subprocess.run(
+            ["docker", "exec", pf_ctr, "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"],
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+        pf_ok = p_exec.returncode == 0
+
+    gw_ok = probe_http(f"http://127.0.0.1:{gw_port}/health/liveliness")
+    if not gw_ok and pf_ctr:
+        g_exec = subprocess.run(
+            ["docker", "exec", pf_ctr, "python3", "-c", "import urllib.request; urllib.request.urlopen('http://model-gateway:4000/health/liveliness', timeout=3)"],
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+        gw_ok = g_exec.returncode == 0
+
+    if pf_ok and gw_ok:
+        emit("PASS", "控制面与模型网关连通性", f"platform(:{pf_port}/healthz) 与 model-gateway 均响应正常")
+    else:
+        bad = []
+        if not pf_ok:
+            bad.append(f"platform(http://127.0.0.1:{pf_port}/healthz 不可达)")
+        if not gw_ok:
+            bad.append("model-gateway(/health/liveliness 不可达)")
+        emit("FAIL", "控制面与模型网关连通性", "；".join(bad))
+
+sys.exit(1 if fail_count > 0 else 0)
+PY
+}
+
 main() {
   if [[ $# -eq 0 ]]; then
     usage
@@ -175,6 +557,14 @@ main() {
     -h|--help|help)
       usage
       exit 0
+      ;;
+    doctor)
+      run_doctor "$@"
+      exit $?
+      ;;
+    backup-auto)
+      run_backup_auto "$@"
+      exit $?
       ;;
     export)
       if [[ $# -lt 1 || "${1}" == -* ]]; then

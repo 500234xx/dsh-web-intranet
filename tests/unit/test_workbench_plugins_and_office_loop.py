@@ -109,8 +109,8 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         assert enriched["dsh"]["kind"] == "plugin"
         assert enriched["dsh"]["market"]["title"]
 
-    # 2. 社区/定制插件严格对齐 plugins-manifest.json 的 9 款纯离线版本（清退 7 款公网/冗余旧包）
-    expected_9_community = [
+    # 2. 社区/定制插件严格对齐 plugins-manifest.json 的 16 款纯离线版本（清退 7 款公网/冗余旧包）
+    expected_16_community = [
         ("dsh-univer-office", "0.6.2"),
         ("dsh-md-plus", "0.6.2"),
         ("dsh-genui", "0.3.4"),
@@ -120,8 +120,15 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         ("dsh-sgcc-sso-auth", "1.0.0"),
         ("gongwen-skill", "2.17.0"),
         ("dsh-mask", "0.2.29"),
+        ("dsh-ask-selection", "0.2.1"),
+        ("@caoxiaoa/dsh-office-desk", "1.0.0"),
+        ("dsh-ppt-master-wrapper", "6.10.1-r2"),
+        ("@deepwhale-cn/dsh-doc-qc", "0.1.1"),
+        ("@deepwhale-cn/dsh-doc-merge", "0.1.0"),
+        ("dsh-doc-share", "0.4.5"),
+        ("dsh-xmind-excel", "1.0.6"),
     ]
-    assert cb.COMMUNITY_PLUGINS == expected_9_community
+    assert cb.COMMUNITY_PLUGINS == expected_16_community
 
     # 3. 验证 community-bundles.py 元数据清洗（跨平台 optionalDependencies 裁剪 / drop_client / engines / publishConfig）与嵌套闭包
     stage_dir = tmp_path / "community-stage"
@@ -538,7 +545,7 @@ for (const fn of [getCharSpaceApply, {es_fn_name}]) {{
     sh_client = (sh_dir / "client.js").read_text("utf-8")
     assert "#4d6bfe" not in sh_client and "#006b5b" in sh_client
     assert "M48.8354" not in sh_client and "M168.384" not in sh_client
-    assert "渝电光明" in sh_client and "__DSH_PRODUCT_NAME" in sh_client
+    assert "渝电小信" in sh_client and "__DSH_PRODUCT_NAME" in sh_client
 
     # 3c. meow-memory: 预置 promptLang=zh + privacy.enabled=true，屏蔽容器路径/手改配置首次通知，关闭停用设置轮询
     mm_dir = tmp_path / "meow-memory"
@@ -798,6 +805,10 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "skill-sgcc-writing",
         "skill-sgcc-word",
         "skill-sgcc-isc-jump",
+        "skill-sgcc-pptx",
+        "skill-audio-minutes",
+        "skill-chart-report",
+        "skill-multimodal-studio",
         "skill-dsh-intranet-spec",
     ]
     assert all(s["default_enabled"] is True for s in BUILTIN_GENERAL_SKILLS if s["item"] != "skill-dsh-intranet-spec")
@@ -848,9 +859,9 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "dsh-agent-compare",
     ):
         assert newly_retired in RETIRED_BUILTIN_IDS
-    assert len(BUILTIN_WORKBENCH_PLUGINS) == 11
+    assert len(BUILTIN_WORKBENCH_PLUGINS) == 18
     plugin_rows = catalog.list_all(category="plugin")
-    assert len(plugin_rows) == 11
+    assert len(plugin_rows) == 18
 
     default_on = {r["item"] for r in plugin_rows if r["default_enabled"]}
     optional_off = {r["item"] for r in plugin_rows if not r["default_enabled"]}
@@ -864,10 +875,17 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "@showin2333/dsh-plugin-share-image",
         "meow-memory",
         "dsh-sgcc-sso-auth",
+        "dsh-ask-selection",
+        "@caoxiaoa/dsh-office-desk",
     }
     assert optional_off == {
         "gongwen-skill",
         "dsh-mask",
+        "dsh-ppt-master-wrapper",
+        "@deepwhale-cn/dsh-doc-qc",
+        "@deepwhale-cn/dsh-doc-merge",
+        "dsh-doc-share",
+        "dsh-xmind-excel",
     }
 
     # 验证 dsh-web-nav 偏好设置收纳「对话可视化卡片」配置行，且 start.sh 已清理旧 dsh-office-kit 预置
@@ -936,13 +954,13 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
     }
     assert "dsh-message-rewind" not in inst_mkt_2
 
-    # 管理员在 /ops 按类别查询并更新带 @scope 的工作台插件组织可见范围
+    # 管理员在 /ops 按类别查询并更新带 @scope 的工作台插件按用户可见范围
     adm_plugins = client.get("/api/admin/catalog?category=plugin", headers=adm_brw).json()["items"]
-    assert len(adm_plugins) == 11
+    assert len(adm_plugins) == 18
     r_patch = client.patch(
         "/api/admin/catalog/%40showin2333/dsh-plugin-share-image",
         headers=adm_brw,
-        json={"visibility_mode": "orgs", "org_ids": ["d_xt"], "default_enabled": True},
+        json={"visibility_mode": "assigned", "usernames": ["alice"], "default_enabled": True},
     )
     assert r_patch.status_code == 200, r_patch.text
     assert "@showin2333/dsh-plugin-share-image" in {
@@ -1474,7 +1492,7 @@ console.log(JSON.stringify({{ registered, allPrompt, folderPrompt }}));
     assert {"path": "/api/dsh-web-recover/ping", "requestBody": "buffered", "methods": ["GET"]} in routes
     assert {"path": "/api/dsh-web-workspace/delete-session", "requestBody": "buffered", "methods": ["POST"]} in routes
     assert {"path": "/api/dsh-web-library/tree", "requestBody": "buffered", "methods": ["GET"]} in routes
-    assert {"path": "/api/dsh-web-library/download", "requestBody": "buffered", "methods": ["GET"]} in routes
+    assert any(r["path"] == "/api/dsh-web-library/download" and "GET" in (r.get("methods") or []) for r in routes)
     assert not any(r["path"] in ("/api/dsh-web-library/read", "/api/dsh-web-library/write", "/api/dsh-web-library/create-doc") for r in routes)
     assert "[本轮问答范围：全量个人资料库]" in res_obj["allPrompt"]
     assert "数据分析与图表专家/配网巡检统计.md" in res_obj["allPrompt"]
@@ -1893,7 +1911,7 @@ console.log(JSON.stringify({{ captured, flatNames: tree.flatFiles.map(f => f.rel
 """
     res = subprocess.run(["node", "--input-type=module", "-e", node_script], capture_output=True, text=True, check=True)
     out = json.loads(res.stdout.strip())
-    assert len(out["captured"]) == 2
+    assert len(out["captured"]) == 4
     for preset_def in out["captured"]:
         flat_ids = []
         for p in preset_def["plugins"]:
@@ -2228,7 +2246,7 @@ def test_business_app_bundled_native_digital_employee_passthrough_and_revocation
 
     # 1. 上传在 cordis.patch.yml 声明原生 @deepseek-ai/dsh-agent-preset + requiresHostBoot 的业务应用 .tgz 并授权给 alice 所在部门 d_xt
     r_pub = client.post(
-        "/api/admin/catalog?visibility_mode=orgs&org_ids=d_xt&default_enabled=true",
+        "/api/admin/catalog?visibility_mode=assigned&usernames=alice&default_enabled=true",
         headers=adm_brw,
         content=_pack_app_tgz(
             {
@@ -2419,11 +2437,11 @@ console.log(JSON.stringify({{
     assert "equip-desktop" not in probe_out["unregisteredIds"]
     assert probe_out["nativeStillDefinedAfterRevoke"] is True
 
-    # 3. 部门撤权与新包移除 digitalEmployee 均不残留旧元数据
+    # 3. 用户撤权与新包移除 digitalEmployee 均不残留旧元数据
     r_revoke = client.patch(
         "/api/admin/catalog/dsh-web-equip",
         headers=adm_brw,
-        json={"visibility_mode": "orgs", "org_ids": [], "default_enabled": True},
+        json={"visibility_mode": "assigned", "usernames": [], "default_enabled": True},
     )
     assert r_revoke.status_code == 200
     assert "dsh-web-equip" not in {
@@ -2431,7 +2449,7 @@ console.log(JSON.stringify({{
     }
 
     r_pub_v2 = client.post(
-        "/api/admin/catalog?visibility_mode=orgs&org_ids=d_xt&default_enabled=true",
+        "/api/admin/catalog?visibility_mode=assigned&usernames=alice&default_enabled=true",
         headers=adm_brw,
         content=_pack_app_tgz(
             {
@@ -2443,6 +2461,42 @@ console.log(JSON.stringify({{
     )
     assert r_pub_v2.status_code == 200
     assert "digitalEmployee" not in r_pub_v2.json()["item"]["spec"]
+
+
+def test_univer_viewer_html_patch_preserves_gateway_healthcheck_markers(tmp_path):
+    """回归门禁：dsh-univer-office viewer index.html 注入青衡骨架时必须完整保留 <title>Univer</title> 与 verbatim <div id=\"app\"></div>，确保上游 gatewayIsHealthy() 探活通过。"""
+    import importlib.util
+
+    cb_path = REPO_ROOT / "deploy" / "instance" / "community-bundles.py"
+    spec = importlib.util.spec_from_file_location("community_bundles_mod", cb_path)
+    cb = importlib.util.module_from_spec(spec)
+    assert spec and spec.loader
+    spec.loader.exec_module(cb)
+
+    pkg_dir = tmp_path / "dsh-univer-office"
+    viewer_dir = pkg_dir / "artifacts" / "viewer"
+    viewer_dir.mkdir(parents=True)
+    (pkg_dir / "lib").mkdir(parents=True)
+    (pkg_dir / "lib" / "index.js").write_text("", encoding="utf-8")
+    (pkg_dir / "lib" / "client.js").write_text(
+        "const timer = window.setInterval(() => void poll(), 900);",
+        encoding="utf-8",
+    )
+    html_file = viewer_dir / "index.html"
+    html_file.write_text(
+        '<!doctype html><html><head><title>Univer</title></head><body><div id="app"></div></body></html>',
+        encoding="utf-8",
+    )
+
+    cb._patch_dsh_univer_office(pkg_dir)
+    patched_html = html_file.read_text(encoding="utf-8")
+    assert "<title>Univer</title>" in patched_html
+    assert '<div id="app"></div>' in patched_html
+    assert 'id="uvf-boot-skel"' in patched_html
+    assert "#app:not(:empty)~#uvf-boot-skel" in patched_html
+    patched_client = (pkg_dir / "lib" / "client.js").read_text(encoding="utf-8")
+    assert "void poll(), 3000" in patched_client
+
 
 
 

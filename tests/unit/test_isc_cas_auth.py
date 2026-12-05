@@ -738,13 +738,14 @@ def test_cookie_secret_windows_newline_binary_persistence(tmp_path, monkeypatch)
 
 
 def test_default_isc_mode_is_cas_direct():
-    """验证默认 ISC 协议模式为模式 2（cas_direct 免白名单直连）且带默认 verify_service。"""
+    """验证默认 ISC 协议模式为模式 2（cas_direct 免白名单直连）且零硬编码特定现场内网域名。"""
     jh_src = (REPO_ROOT / "deploy/hub/jupyterhub_config.py").read_text(encoding="utf-8")
     compose_src = (REPO_ROOT / "deploy/stacks/04-core/compose.yml").read_text(encoding="utf-8")
     assert 'os.environ.get("DSH_ISC_MODE", "cas_direct")' in jh_src
     assert "DSH_ISC_MODE: ${DSH_ISC_MODE:-cas_direct}" in compose_src
-    assert "http://tbbb.cq.sgcc.com.cn:80/report_main" in jh_src
-    assert "http://tbbb.cq.sgcc.com.cn:80/report_main" in compose_src
+    assert "tbbb.cq.sgcc.com.cn" not in jh_src
+    assert "DSH_ISC_VERIFY_SERVICE" in jh_src
+    assert "DSH_ISC_VERIFY_SERVICE" in compose_src
 
 
 def test_cas_login_template_has_jupyterhub_xsrf_and_error_page_no_misleading_403():

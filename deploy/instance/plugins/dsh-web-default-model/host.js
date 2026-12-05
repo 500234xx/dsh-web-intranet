@@ -3,10 +3,16 @@
 // （admin-patch 启动时拉取的 /tmp/dsh-platform-config.json，
 // default_model 键），候选集合是 DSH_MODEL_LIST 下发的模型档位。
 import fs from 'node:fs'
+import path from 'node:path'
 
 export const name = 'dsh-web-default-model'
 
 const PROVIDER = 'intranet'
+
+function userPrefPath() {
+    const dshHome = process.env.DSH_HOME || '/home/dsh/.dsh'
+    return path.join(dshHome, 'default-model.json')
+}
 
 function tiers() {
     try { return JSON.parse(process.env.DSH_MODEL_LIST || '[]') }
@@ -14,6 +20,12 @@ function tiers() {
 }
 
 function configuredDefault() {
+    try {
+        const userPref = JSON.parse(fs.readFileSync(userPrefPath(), 'utf8'))
+        if (userPref && typeof userPref.model === 'string' && userPref.model.trim()) {
+            return userPref.model.trim()
+        }
+    } catch {}
     try {
         const conf = JSON.parse(
             fs.readFileSync('/tmp/dsh-platform-config.json', 'utf8'))
@@ -24,8 +36,12 @@ function configuredDefault() {
 const state = (() => {
     const list = tiers()
     const want = configuredDefault()
-    const picked = list.some((m) => m.id === want)
-        ? want : (list[0] && list[0].id) || ''
+    const hasFast = list.some((m) => m && m.id === 'dsh-fast')
+    const picked = want && list.some((m) => m && m.id === want)
+        ? want
+        : hasFast
+            ? 'dsh-fast'
+            : (list[0] && list[0].id) || 'dsh-fast'
     return { provider: PROVIDER, model: picked, reasoningEffort: undefined }
 })()
 
@@ -46,15 +62,24 @@ export function apply(ctx) {
             state.provider = next.provider || state.provider
             state.model = next.model || state.model
             state.reasoningEffort = next.reasoningEffort
+            try {
+                const prefFile = userPrefPath()
+                fs.mkdirSync(path.dirname(prefFile), { recursive: true })
+                fs.writeFileSync(prefFile, JSON.stringify({
+                    provider: state.provider,
+                    model: state.model,
+                    reasoningEffort: state.reasoningEffort,
+                }) + '\n', 'utf8')
+            } catch {}
             const entry = ctx.fiber && ctx.fiber.entry
-            const editor = ctx.get('configEditor')
+            const editor = ctx.get && ctx.get('configEditor')
             if (!entry || !editor) return
             const saved = saves.then(() => editor.edit(entry, () => ({
                 provider: state.provider, model: state.model,
                 reasoningEffort: state.reasoningEffort,
             })))
             saves = saved.catch(() => {})
-            await saved
+            try { await saved } catch {}
         },
     })
 }

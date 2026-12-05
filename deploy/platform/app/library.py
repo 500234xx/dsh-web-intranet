@@ -866,11 +866,8 @@ def handle_library_mcp_call(
     username: str,
     tool_name: str,
     arguments: dict,
-    *,
-    is_admin: bool = False,
 ) -> dict:
     """执行个人资料库 MCP 工具调用，严格按实例令牌属主本人空间隔离（即使管理员亦不跨人读取）。"""
-    del is_admin
     args = arguments if isinstance(arguments, dict) else {}
     try:
         if tool_name == "library_search_chunks":

@@ -23,7 +23,64 @@ html body[data-ds-dark-theme] {
   background: var(--q-brand-press) !important;
 }
 
-/* 侧栏顶部静态品牌标识：纯排版锚点，挂载渝电光明徽标与品牌字标，不与「+ 新会话」按钮重复竞争 */
+/* 输入框底栏单行紧凑防折行护栏（1280x800 / 1440x900 严禁「内网账号」竖排断字或底栏多行堆叠，且严禁误覆盖隐藏文件选择器 input[type=file]） */
+[data-composer-card] input[type="file"],
+[data-composer-seat] input[type="file"],
+[data-dsh-composer-toolbar="true"] input[type="file"] {
+  display: none !important;
+}
+[data-composer-card] :is(div, footer, section):has([data-testid="composer-equipment-bar"]):not(:has([contenteditable="true"])):not(:has([role="textbox"])):not(:has(textarea)) {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  min-width: 0 !important;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+[data-composer-card] :is(div, footer, section):has([data-testid="composer-equipment-bar"]):not(:has([contenteditable="true"])):not(:has([role="textbox"])):not(:has(textarea))::-webkit-scrollbar {
+  display: none;
+}
+[data-composer-card] :is(div, footer, section):has([data-testid="composer-equipment-bar"]):not(:has([contenteditable="true"])):not(:has([role="textbox"])):not(:has(textarea)) > :not(input):not([hidden]):not([style*="display: none"]):not([style*="display:none"]):not(:has([data-testid="composer-equipment-bar"])) {
+  display: inline-flex !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  flex-shrink: 0 !important;
+  white-space: nowrap !important;
+}
+[data-dsh-composer-toolbar="true"] button,
+[data-dsh-composer-toolbar="true"] [role="button"],
+[data-composer-card] :is(div, footer, section):has([data-testid="composer-equipment-bar"]):not(:has([contenteditable="true"])):not(:has([role="textbox"])):not(:has(textarea)) button {
+  white-space: nowrap !important;
+  word-break: keep-all !important;
+  flex-shrink: 0 !important;
+}
+
+/* 右侧分屏预览（Univer / OFD / PDF iframe）青衡流光骨架底衬，消除首次挂载 ~0.8s 白屏闪烁 */
+[data-univer-iframe],
+.uvf_viewerShell,
+iframe.uvf_frame,
+iframe[src*="/univer-viewer"],
+iframe[src*="ofd-preview-pdf"],
+iframe[src*="legacy-preview-pdf"],
+[data-sidebar-right] iframe {
+  background-color: var(--q-surface-2);
+  background-image: var(--q-skeleton);
+  background-size: 200% 100%;
+  animation: q-shimmer 1.4s linear 8;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-univer-iframe],
+  .uvf_viewerShell,
+  iframe.uvf_frame,
+  iframe[src*="/univer-viewer"],
+  iframe[src*="ofd-preview-pdf"],
+  iframe[src*="legacy-preview-pdf"],
+  [data-sidebar-right] iframe {
+    animation: none;
+  }
+}
+
+/* 侧栏顶部静态品牌标识：纯排版锚点，挂载渝电小信徽标与品牌字标，不与「+ 新会话」按钮重复竞争 */
 [class*="_brandIdentity"] {
   display: inline-flex !important;
   align-items: center !important;
@@ -179,6 +236,26 @@ span[class*="_hostStatus"]:has(+ [data-presented-files-row]) {
   background: var(--q-brand-subtle);
   border-color: var(--q-brand);
 }
+.dsh-nav-quick-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--q-r-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--q-text-2);
+  cursor: pointer;
+  transition: background-color var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease), border-color var(--q-dur-1) var(--q-ease);
+}
+.dsh-nav-quick-btn:hover {
+  background: var(--q-surface-2);
+  border-color: var(--q-border-luminous);
+  color: var(--q-brand-text);
+}
 .dsh-nav-name {
   font-size: 13.5px;
   font-weight: 500;
@@ -219,9 +296,11 @@ span[class*="_hostStatus"]:has(+ [data-presented-files-row]) {
   max-width: calc(100vw - 32px);
   border-radius: var(--q-r-lg);
   overflow: hidden;
-  background: var(--q-surface-0);
-  border: 1px solid var(--q-line);
-  box-shadow: var(--q-shadow-pop);
+  background: var(--q-glass-bg);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--q-border-luminous);
+  box-shadow: var(--q-shadow-modal);
 }
 .dsh-st-panel:focus {
   outline: none;
@@ -392,6 +471,446 @@ span[class*="_hostStatus"]:has(+ [data-presented-files-row]) {
     width: auto;
     white-space: nowrap;
   }
+}
+
+/* 对话输入框下方纯技术遥测指标（tok/s、缓存命中）防窄屏/分屏截断为单字残片，同时完整保留办公台模板等业务入口 */
+[data-composer-seat] {
+  width: 100%;
+  container-type: inline-size;
+}
+[data-composer-dock] {
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+[data-composer-dock] [data-composer-stat] {
+  flex-shrink: 0;
+}
+@container (max-width: 620px) {
+  [data-composer-dock] [data-composer-stat="activity"],
+  [data-composer-dock] [data-composer-stat="usage"] {
+    display: none !important;
+  }
+}
+@media (max-width: 1366px) {
+  [class*="_frame"]:not([data-rightbar-collapsed]) [data-composer-dock] [data-composer-stat="activity"],
+  [class*="_frame"]:not([data-rightbar-collapsed]) [data-composer-dock] [data-composer-stat="usage"] {
+    display: none !important;
+  }
+}
+
+/* 顶栏通知与管理员只读巡检警示横幅：整体下移主壳层（含左侧栏 Logo、收起按钮与「新会话」按钮），严禁压盖 */
+html[data-dsh-has-top-banner="true"] #root {
+  padding-top: var(--q-top-banner-h, 0px) !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+  box-sizing: border-box !important;
+}
+.q-wb-top-banners {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1080;
+  display: flex;
+  flex-direction: column;
+  box-shadow: var(--q-shadow-pop);
+}
+.q-wb-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+  padding: 6px 16px;
+  font: 500 var(--q-fs-body-sm)/20px var(--q-font);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--q-line);
+}
+.q-wb-banner--inspect {
+  background: var(--q-warning-subtle);
+  color: var(--q-warning);
+  border-bottom-color: var(--q-line-strong);
+}
+.q-wb-banner--notice {
+  background: var(--q-brand-subtle);
+  color: var(--q-brand-text);
+  background-image: var(--q-glow-ambient);
+}
+.q-wb-banner--notice[data-tone="warn"],
+.q-wb-banner--notice[data-tone="warning"] {
+  background: var(--q-warning-subtle);
+  color: var(--q-warning);
+}
+.q-wb-banner--notice[data-tone="danger"],
+.q-wb-banner--notice[data-tone="error"] {
+  background: var(--q-danger-subtle);
+  color: var(--q-danger);
+}
+.q-wb-banner__main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.q-wb-banner__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.q-wb-banner__pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: var(--q-r-pill);
+  background: var(--q-surface-0);
+  color: var(--q-text-1);
+  font-size: var(--q-fs-caption);
+  font-weight: 500;
+}
+.q-wb-banner__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.q-wb-banner__link {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--q-r-sm);
+  border: 1px solid var(--q-border-luminous);
+  background: var(--q-surface-0);
+  color: var(--q-brand-text);
+  font-size: var(--q-fs-caption);
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--q-dur-1) var(--q-ease);
+}
+.q-wb-banner__link:hover {
+  background: var(--q-surface-2);
+}
+.q-wb-banner__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--q-r-sm);
+  background: transparent;
+  color: currentColor;
+  cursor: pointer;
+  opacity: 0.78;
+}
+.q-wb-banner__close:hover {
+  opacity: 1;
+  background: var(--q-surface-2);
+}
+
+/* 管理员只读巡检态：CSS 级锁定发言框、删除会话按钮与终端入口 */
+html[data-dsh-inspect-mode="true"] [data-composer-card],
+html[data-dsh-inspect-mode="true"] [data-composer-seat],
+html[data-dsh-inspect-mode="true"] [data-testid="composer-equipment-bar"] button {
+  pointer-events: none !important;
+  opacity: 0.56 !important;
+  user-select: none !important;
+}
+html[data-dsh-inspect-mode="true"] [data-testid="session-delete-btn"],
+html[data-dsh-inspect-mode="true"] button[aria-label*="删除会话"],
+html[data-dsh-inspect-mode="true"] button[aria-label*="Delete session" i],
+html[data-dsh-inspect-mode="true"] button[aria-label*="终端"],
+html[data-dsh-inspect-mode="true"] button[aria-label*="Terminal" i] {
+  display: none !important;
+}
+
+/* 首登 30s 三步极简聚光灯漫游卡片（无遮挡悬浮） */
+.q-tour-float-wrap {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 1090;
+  pointer-events: none;
+}
+.q-tour-card {
+  pointer-events: auto;
+  width: min(392px, calc(100vw - 32px));
+  padding: 18px 20px;
+  border-radius: var(--q-r-lg);
+  background: var(--q-glass-bg);
+  background-image: var(--q-glow-ambient);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--q-border-luminous);
+  box-shadow: var(--q-shadow-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  animation: q-zoom-in var(--q-dur-2) var(--q-ease);
+}
+.q-tour-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.q-tour-card__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: var(--q-r-pill);
+  background: var(--q-brand-subtle);
+  color: var(--q-brand-text);
+  font: 600 var(--q-fs-caption)/18px var(--q-font);
+}
+.q-tour-card__skip {
+  border: 0;
+  background: transparent;
+  color: var(--q-text-3);
+  font: 500 var(--q-fs-caption)/18px var(--q-font);
+  cursor: pointer;
+  padding: 2px 4px;
+}
+.q-tour-card__skip:hover {
+  color: var(--q-text-1);
+}
+.q-tour-card__title {
+  font: 600 var(--q-fs-title-sm)/22px var(--q-font);
+  color: var(--q-text-1);
+}
+.q-tour-card__desc {
+  font: 400 var(--q-fs-body-sm)/21px var(--q-font);
+  color: var(--q-text-2);
+}
+.q-tour-card__dots {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 2px;
+}
+.q-tour-card__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--q-r-pill);
+  background: var(--q-gray-300);
+  transition: width var(--q-dur-1) var(--q-ease), background-color var(--q-dur-1) var(--q-ease);
+}
+.q-tour-card__dot.active {
+  width: 18px;
+  background: var(--q-brand);
+}
+.q-tour-card__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+/* Ctrl/Cmd + K 极速毛玻璃指令面板 */
+.q-cmdk-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: var(--q-scrim);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: min(12vh, 96px) 16px 24px;
+  animation: q-fade var(--q-dur-1) var(--q-ease);
+}
+.q-cmdk-dialog {
+  width: min(640px, 100%);
+  max-height: min(560px, calc(100vh - 120px));
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--q-r-lg);
+  overflow: hidden;
+  background: var(--q-glass-bg);
+  background-image: var(--q-glow-ambient);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--q-border-luminous);
+  box-shadow: var(--q-shadow-modal);
+  animation: q-zoom-in var(--q-dur-2) var(--q-ease);
+}
+.q-cmdk-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--q-line);
+}
+.q-cmdk-search__icon {
+  color: var(--q-brand-text);
+  flex-shrink: 0;
+}
+.q-cmdk-search__input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--q-text-1);
+  font: 400 var(--q-fs-read)/24px var(--q-font);
+}
+.q-cmdk-search__input::placeholder {
+  color: var(--q-text-3);
+}
+.q-cmdk-kbd {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: var(--q-r-sm);
+  background: var(--q-surface-2);
+  border: 1px solid var(--q-line);
+  color: var(--q-text-3);
+  font: 500 11px/16px var(--q-font-mono);
+}
+.q-cmdk-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 10px;
+}
+.q-cmdk-empty {
+  padding: 36px 16px;
+  text-align: center;
+  color: var(--q-text-3);
+  font: 400 var(--q-fs-body)/22px var(--q-font);
+}
+.q-cmdk-group {
+  margin-bottom: 8px;
+}
+.q-cmdk-group__title {
+  padding: 6px 10px 4px;
+  color: var(--q-text-3);
+  font: 600 var(--q-fs-caption)/18px var(--q-font);
+}
+.q-cmdk-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--q-r-md);
+  background: transparent;
+  color: var(--q-text-1);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--q-dur-1) var(--q-ease), transform var(--q-dur-1) var(--q-ease);
+}
+.q-cmdk-item.active,
+.q-cmdk-item:hover:not(:disabled) {
+  background: var(--q-brand-subtle);
+}
+.q-cmdk-item:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+.q-cmdk-item__icon {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--q-r-sm);
+  background: var(--q-surface-2);
+  color: var(--q-brand-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.q-cmdk-item.active .q-cmdk-item__icon {
+  background: var(--q-surface-0);
+}
+.q-cmdk-item__body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.q-cmdk-item__title {
+  font: 500 var(--q-fs-body)/20px var(--q-font);
+  color: var(--q-text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.q-cmdk-item__sub {
+  font: 400 var(--q-fs-caption)/17px var(--q-font);
+  color: var(--q-text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.q-cmdk-item__enter {
+  flex-shrink: 0;
+  font: 500 var(--q-fs-caption)/18px var(--q-font);
+  color: var(--q-brand-text);
+  opacity: 0;
+  transition: opacity var(--q-dur-1) var(--q-ease);
+}
+.q-cmdk-item.active .q-cmdk-item__enter {
+  opacity: 1;
+}
+.q-cmdk-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 16px;
+  border-top: 1px solid var(--q-line);
+  background: var(--q-surface-1);
+  color: var(--q-text-3);
+  font: 400 var(--q-fs-caption)/18px var(--q-font);
+}
+
+/* 问题反馈历史列表 */
+.q-fb-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+.q-fb-item {
+  padding: 12px 14px;
+  border-radius: var(--q-r-md);
+  background: var(--q-surface-1);
+  border: 1px solid var(--q-line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.q-fb-item__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.q-fb-item__content {
+  font: 400 var(--q-fs-body)/22px var(--q-font);
+  color: var(--q-text-1);
+  white-space: pre-wrap;
+}
+.q-fb-item__err {
+  font: 400 var(--q-fs-caption)/18px var(--q-font-mono);
+  color: var(--q-text-3);
+}
+.q-fb-item__reply {
+  margin-top: 4px;
+  padding: 8px 10px;
+  border-radius: var(--q-r-sm);
+  background: var(--q-brand-subtle);
+  color: var(--q-text-1);
+  font: 400 var(--q-fs-body-sm)/20px var(--q-font);
+}
+.q-fb-item__reply-label {
+  font-weight: 600;
+  color: var(--q-brand-text);
 }
 `;
 

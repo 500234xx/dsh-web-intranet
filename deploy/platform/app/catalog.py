@@ -8,17 +8,21 @@ from datetime import datetime, timezone
 import hashlib
 import io
 import json
+import logging
+import mimetypes
 import os
 import re
 import secrets
 import tarfile
+import tempfile
+import time
 import urllib.parse
 import zipfile
 
 import httpx
 from fastapi import Request
-from fastapi.responses import JSONResponse, Response
-from sqlalchemy import text
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from sqlalchemy import inspect as sa_inspect, text
 
 from zoneinfo import ZoneInfo
 
@@ -27,7 +31,16 @@ from app.builtin_capabilities import (
     BUILTIN_GENERAL_MCPS,
     BUILTIN_GENERAL_SKILLS,
 )
-from app.foundation import ConfigStore, directory_snapshot, now_iso, scrub_secrets, user_ancestor_orgs
+from app.foundation import (
+    ConfigStore,
+    PlatformAccessStore,
+    UserStatusStore,
+    directory_snapshot,
+    get_platform_internal_url,
+    get_user_brief,
+    now_iso,
+    scrub_secrets,
+)
 from app.market_index import (
     build_market_index,
     load_workbench_plugins_from_manifest,
@@ -37,6 +50,7 @@ from app.preflight import extract_native_presets_from_entries, run_preflight_che
 from app.security import verify_same_origin_write
 
 _SH_TZ = ZoneInfo("Asia/Shanghai")
+logger = logging.getLogger("dsh.platform.catalog")
 
 
 def _fmt_shanghai_time(raw_val) -> str:
@@ -60,8 +74,84 @@ def _fmt_shanghai_time(raw_val) -> str:
 
 CATEGORIES = ("app", "preset", "skill", "mcp", "plugin")
 KINDS = ("plugin", "preset", "skill", "mcp")
-VISIBILITY_MODES = ("public", "orgs", "users")
+VISIBILITY_MODES = ("public", "assigned")
+VALID_GRANT_MODES = ("replace", "add", "remove")
+_LEGACY_VISIBILITY_ALIASES = {"all": "public", "public": "public", "assigned": "assigned", "orgs": "assigned", "users": "assigned"}
 WORKSHOP_CATEGORIES = ("preset", "skill", "mcp")
+
+
+def normalize_visibility_mode(raw_mode: str | None) -> str:
+    """将可见范围统一收敛为 public（全员公开）或 assigned（指定人员授权），平滑兼容旧参数别名。"""
+    clean = str(raw_mode or "").strip().lower()
+    if clean in _LEGACY_VISIBILITY_ALIASES:
+        return _LEGACY_VISIBILITY_ALIASES[clean]
+    raise ValueError(f"不支持的可见范围模式: {raw_mode}（仅支持 public 或 assigned）")
+
+
+_VERDACCIO_DOC_CACHE: dict[tuple[str, str], tuple[dict | None, float]] = {}
+_VERDACCIO_DOC_TTL_SEC = 300.0
+
+
+def invalidate_verdaccio_cache(pkg_name: str | None = None) -> None:
+    """发布或卸载插件时 0ms 即时清除 Verdaccio 包元数据缓存。"""
+    if not pkg_name:
+        _VERDACCIO_DOC_CACHE.clear()
+        return
+    stale = [k for k in _VERDACCIO_DOC_CACHE if k[1] == pkg_name]
+    for k in stale:
+        _VERDACCIO_DOC_CACHE.pop(k, None)
+
+
+def record_usage_daily(
+    engine,
+    *,
+    item_kind: str,
+    item_id: str,
+    username: str,
+    count_delta: int = 1,
+) -> None:
+    """轻量幂等按『日 × 能力类型 × 能力ID × 用户』记入 usage_daily，自动排除系统账号与管理员巡检。"""
+    uname = str(username or "").strip()
+    iid = str(item_id or "").strip()
+    ikind = str(item_kind or "").strip()
+    if not uname or not iid or not ikind:
+        return
+    if uname == "automation" or uname.startswith(("key:", "service:")):
+        return
+    day_str = datetime.now(_SH_TZ).strftime("%Y-%m-%d")
+    brief = get_user_brief(engine, uname) or {}
+    unit_name = str(brief.get("company_name") or "")[:190]
+    dept_name = str(brief.get("dept") or brief.get("dept_path") or "")[:190]
+    delta = max(1, int(count_delta or 1))
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO usage_daily (day, item_kind, item_id, username, unit_name, dept_name, call_count)"
+                    " VALUES (:d, :k, :i, :u, :un, :dn, :cnt)"
+                    " ON CONFLICT (day, item_kind, item_id, username) DO UPDATE SET"
+                    " call_count = usage_daily.call_count + :cnt,"
+                    " unit_name = CASE WHEN EXCLUDED.unit_name <> '' THEN EXCLUDED.unit_name ELSE usage_daily.unit_name END,"
+                    " dept_name = CASE WHEN EXCLUDED.dept_name <> '' THEN EXCLUDED.dept_name ELSE usage_daily.dept_name END"
+                ),
+                {
+                    "d": day_str,
+                    "k": ikind[:32],
+                    "i": iid[:190],
+                    "u": uname[:128],
+                    "un": unit_name,
+                    "dn": dept_name,
+                    "cnt": delta,
+                },
+            )
+    except Exception as exc:
+        logger.warning(
+            "写入 usage_daily 失败 (item_kind=%s, item_id=%s, username=%s): %s",
+            ikind,
+            iid,
+            uname,
+            exc,
+        )
 
 _TGZ_MAX = 50 * 1024 * 1024
 _WORKSHOP_ZIP_MAX = 8 * 1024 * 1024
@@ -194,6 +284,8 @@ class CatalogStore:
         self.engine = engine
 
     def ensure(self) -> None:
+        if getattr(self.engine, "_dsh_catalog_ensured", False):
+            return
         is_sqlite = self.engine.dialect.name == "sqlite"
         id_pk = "INTEGER PRIMARY KEY AUTOINCREMENT" if is_sqlite else "SERIAL PRIMARY KEY"
         with self.engine.begin() as conn:
@@ -214,9 +306,76 @@ class CatalogStore:
                     " source TEXT NOT NULL DEFAULT 'admin',"
                     " created_by TEXT NOT NULL DEFAULT '',"
                     " created_at TEXT NOT NULL DEFAULT '',"
-                    " updated_at TEXT NOT NULL DEFAULT '')"
+                    " updated_at TEXT NOT NULL DEFAULT '',"
+                    " demo_video_url TEXT NOT NULL DEFAULT '',"
+                    " manual_url TEXT NOT NULL DEFAULT '',"
+                    " screenshots_json TEXT NOT NULL DEFAULT '[]',"
+                    " owner_dept VARCHAR(190) NOT NULL DEFAULT '',"
+                    " owner_contact VARCHAR(190) NOT NULL DEFAULT '',"
+                    " featured BOOLEAN NOT NULL DEFAULT FALSE,"
+                    " ptc_enabled BOOLEAN NOT NULL DEFAULT FALSE)"
                 )
             )
+            cat_cols = {c["name"] for c in sa_inspect(conn).get_columns("catalog_items")}
+            for col_name, col_ddl in (
+                ("demo_video_url", "TEXT NOT NULL DEFAULT ''"),
+                ("manual_url", "TEXT NOT NULL DEFAULT ''"),
+                ("screenshots_json", "TEXT NOT NULL DEFAULT '[]'"),
+                ("owner_dept", "VARCHAR(190) NOT NULL DEFAULT ''"),
+                ("owner_contact", "VARCHAR(190) NOT NULL DEFAULT ''"),
+                ("featured", "BOOLEAN NOT NULL DEFAULT FALSE"),
+                ("ptc_enabled", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ):
+                if col_name not in cat_cols:
+                    conn.execute(text(f"ALTER TABLE catalog_items ADD COLUMN {col_name} {col_ddl}"))
+
+            conn.execute(
+                text(
+                    "CREATE TABLE IF NOT EXISTS user_capability_grants ("
+                    " username VARCHAR(128) NOT NULL,"
+                    " item_id VARCHAR(190) NOT NULL,"
+                    " granted_at VARCHAR(64) DEFAULT '',"
+                    " granted_by VARCHAR(128) DEFAULT '',"
+                    " PRIMARY KEY (username, item_id))"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE IF NOT EXISTS usage_daily ("
+                    " day VARCHAR(16) NOT NULL,"
+                    " item_kind VARCHAR(32) NOT NULL,"
+                    " item_id VARCHAR(190) NOT NULL,"
+                    " username VARCHAR(128) NOT NULL,"
+                    " unit_name VARCHAR(190) DEFAULT '',"
+                    " dept_name VARCHAR(190) DEFAULT '',"
+                    " call_count INTEGER NOT NULL DEFAULT 1,"
+                    " PRIMARY KEY (day, item_kind, item_id, username))"
+                )
+            )
+            # 平滑收敛旧库 catalog_items 中 orgs / users 可见性
+            for legacy_row in conn.execute(
+                text("SELECT item, visibility_mode, usernames, updated_at, created_by FROM catalog_items")
+            ).fetchall():
+                lv = str(legacy_row.visibility_mode or "public").strip()
+                if lv in ("orgs", "users", "assigned"):
+                    for u in _parse_json_list(legacy_row.usernames):
+                        conn.execute(
+                            text(
+                                "INSERT INTO user_capability_grants (username, item_id, granted_at, granted_by)"
+                                " VALUES (:u, :i, :at, :by) ON CONFLICT (username, item_id) DO NOTHING"
+                            ),
+                            {
+                                "u": u,
+                                "i": str(legacy_row.item),
+                                "at": str(legacy_row.updated_at or ""),
+                                "by": str(legacy_row.created_by or "system"),
+                            },
+                        )
+                    if lv != "assigned":
+                        conn.execute(
+                            text("UPDATE catalog_items SET visibility_mode = 'assigned' WHERE item = :i"),
+                            {"i": str(legacy_row.item)},
+                        )
             conn.execute(
                 text(
                     "CREATE TABLE IF NOT EXISTS user_enables ("
@@ -254,7 +413,7 @@ class CatalogStore:
                     " slug TEXT NOT NULL,"
                     " title TEXT NOT NULL,"
                     " description TEXT NOT NULL DEFAULT '',"
-                    " target_scope TEXT NOT NULL DEFAULT 'dept',"
+                    " target_scope TEXT NOT NULL DEFAULT 'assigned',"
                     " target_org_ids TEXT NOT NULL DEFAULT '[]',"
                     " payload_json TEXT NOT NULL DEFAULT '{}',"
                     " note TEXT NOT NULL DEFAULT '',"
@@ -266,6 +425,10 @@ class CatalogStore:
                     " reviewed_at TEXT NOT NULL DEFAULT '')"
                 )
             )
+        try:
+            self.engine._dsh_catalog_ensured = True
+        except Exception:
+            pass
 
     def seed_builtins(self) -> None:
         self.ensure()
@@ -415,11 +578,18 @@ class CatalogStore:
                 )
 
     @staticmethod
-    def _hydrate_row(r) -> dict:
+    def _hydrate_row(r, granted_users: list[str] | None = None) -> dict:
         try:
             spec = json.loads(r.spec or "{}")
         except Exception:
             spec = {}
+        raw_vis = str(r.visibility_mode or "public").strip()
+        vis = "public" if raw_vis in ("public", "all") else "assigned"
+        merged_users = _parse_json_list(
+            [*(granted_users or []), *_parse_json_list(r.usernames)]
+        )
+        screenshots = _parse_json_list(getattr(r, "screenshots_json", "[]"))
+        ptc_val = bool(getattr(r, "ptc_enabled", False) or spec.get("ptc_enabled", False))
         return {
             "item": r.item,
             "name": r.item,
@@ -428,10 +598,17 @@ class CatalogStore:
             "title": r.title or r.item,
             "description": r.description or "",
             "version": r.version or "0.1.0",
-            "visibility_mode": r.visibility_mode or "public",
+            "visibility_mode": vis,
             "org_ids": _parse_json_list(r.org_ids),
-            "usernames": _parse_json_list(r.usernames),
+            "usernames": merged_users,
             "default_enabled": bool(r.default_enabled),
+            "demo_video_url": str(getattr(r, "demo_video_url", "") or ""),
+            "manual_url": str(getattr(r, "manual_url", "") or ""),
+            "screenshots": screenshots,
+            "owner_dept": str(getattr(r, "owner_dept", "") or ""),
+            "owner_contact": str(getattr(r, "owner_contact", "") or ""),
+            "featured": bool(getattr(r, "featured", False)),
+            "ptc_enabled": ptc_val,
             "spec": spec,
             "source": r.source or "admin",
             "created_by": r.created_by or "",
@@ -439,38 +616,227 @@ class CatalogStore:
             "updated_at": r.updated_at or "",
         }
 
+    def list_user_grants(self, username: str) -> set[str]:
+        uname = str(username or "").strip()
+        if not uname:
+            return set()
+        self.ensure()
+        with self.engine.connect() as conn:
+            existing_items = {
+                str(r.item): (str(r.visibility_mode or "public").strip(), _parse_json_list(r.usernames))
+                for r in conn.execute(text("SELECT item, visibility_mode, usernames FROM catalog_items"))
+                if r.item
+            }
+            out = {
+                str(r.item_id)
+                for r in conn.execute(
+                    text("SELECT item_id FROM user_capability_grants WHERE username = :u"),
+                    {"u": uname},
+                )
+                if r.item_id and str(r.item_id) in existing_items
+            }
+            for item_id, (vis, unames) in existing_items.items():
+                if vis not in ("public", "all") and uname in unames:
+                    out.add(item_id)
+        return out
+
+    def list_all_grants_by_user(self) -> dict[str, list[str]]:
+        self.ensure()
+        sets_by_user: dict[str, set[str]] = {}
+        with self.engine.connect() as conn:
+            existing_items = {
+                str(r.item): (str(r.visibility_mode or "public").strip(), _parse_json_list(r.usernames))
+                for r in conn.execute(text("SELECT item, visibility_mode, usernames FROM catalog_items"))
+                if r.item
+            }
+            for r in conn.execute(
+                text("SELECT username, item_id FROM user_capability_grants ORDER BY item_id ASC")
+            ):
+                u = str(r.username or "").strip()
+                it = str(r.item_id or "").strip()
+                if u and it and it in existing_items:
+                    sets_by_user.setdefault(u, set()).add(it)
+            for item_id, (vis, unames) in existing_items.items():
+                if vis not in ("public", "all"):
+                    for u in unames:
+                        sets_by_user.setdefault(u, set()).add(item_id)
+        return {u: sorted(items) for u, items in sets_by_user.items()}
+
+    def list_all_grants_by_item(self) -> dict[str, list[str]]:
+        self.ensure()
+        sets_by_item: dict[str, set[str]] = {}
+        with self.engine.connect() as conn:
+            existing_items = {
+                str(r.item): (str(r.visibility_mode or "public").strip(), _parse_json_list(r.usernames))
+                for r in conn.execute(text("SELECT item, visibility_mode, usernames FROM catalog_items"))
+                if r.item
+            }
+            for r in conn.execute(
+                text("SELECT username, item_id FROM user_capability_grants ORDER BY username ASC")
+            ):
+                u = str(r.username or "").strip()
+                it = str(r.item_id or "").strip()
+                if u and it and it in existing_items:
+                    sets_by_item.setdefault(it, set()).add(u)
+            for item_id, (vis, unames) in existing_items.items():
+                if vis not in ("public", "all"):
+                    for u in unames:
+                        sets_by_item.setdefault(item_id, set()).add(u)
+        return {it: sorted(users) for it, users in sets_by_item.items()}
+
+    def set_user_grants(
+        self,
+        actor: str,
+        username: str,
+        item_ids: list[str],
+        *,
+        mode: str = "replace",
+    ) -> list[str]:
+        self.ensure()
+        uname = str(username or "").strip()
+        clean_mode = str(mode or "replace").strip().lower()
+        if clean_mode not in VALID_GRANT_MODES:
+            raise ValueError("grant_mode 仅支持 replace / add / remove")
+        if not uname:
+            return []
+        clean_items = _parse_json_list(item_ids)
+        now = now_iso()
+        by = str(actor or "admin").strip()[:120]
+        with self.engine.begin() as conn:
+            cat_rows = {
+                str(r.item): (str(r.visibility_mode or "public").strip(), _parse_json_list(r.usernames))
+                for r in conn.execute(text("SELECT item, visibility_mode, usernames FROM catalog_items"))
+                if r.item
+            }
+            prev_items = {
+                str(r.item_id)
+                for r in conn.execute(
+                    text("SELECT item_id FROM user_capability_grants WHERE username = :u"),
+                    {"u": uname},
+                )
+                if r.item_id
+            }
+            for item_id, (vis, unames) in cat_rows.items():
+                if vis not in ("public", "all") and uname in unames:
+                    prev_items.add(item_id)
+
+            affected_items = (prev_items | set(clean_items)) & set(cat_rows.keys())
+            # 变更前先将受影响条目的 catalog_items.usernames 幂等补齐至 user_capability_grants，避免丢失同条目其他人员授权
+            for iid in affected_items:
+                vis, unames = cat_rows[iid]
+                if vis not in ("public", "all"):
+                    for existing_u in unames:
+                        conn.execute(
+                            text(
+                                "INSERT INTO user_capability_grants (username, item_id, granted_at, granted_by)"
+                                " VALUES (:u, :i, :at, :by) ON CONFLICT (username, item_id) DO NOTHING"
+                            ),
+                            {"u": existing_u, "i": iid, "at": now, "by": by},
+                        )
+
+            if clean_mode == "replace":
+                conn.execute(
+                    text("DELETE FROM user_capability_grants WHERE username = :u"),
+                    {"u": uname},
+                )
+            if clean_mode in ("replace", "add"):
+                for iid in clean_items:
+                    conn.execute(
+                        text(
+                            "INSERT INTO user_capability_grants (username, item_id, granted_at, granted_by)"
+                            " VALUES (:u, :i, :at, :by) ON CONFLICT (username, item_id) DO NOTHING"
+                        ),
+                        {"u": uname, "i": iid, "at": now, "by": by},
+                    )
+            elif clean_mode == "remove" and clean_items:
+                ph = ", ".join(f":it_{idx}" for idx in range(len(clean_items)))
+                params = {"u": uname, **{f"it_{idx}": iid for idx, iid in enumerate(clean_items)}}
+                conn.execute(
+                    text(f"DELETE FROM user_capability_grants WHERE username = :u AND item_id IN ({ph})"),
+                    params,
+                )
+
+            # 双向同源写回 catalog_items.usernames，确保能力目录视图与用户权限表零漂移
+            for iid in affected_items:
+                synced_users = [
+                    str(r.username)
+                    for r in conn.execute(
+                        text("SELECT username FROM user_capability_grants WHERE item_id = :i ORDER BY username ASC"),
+                        {"i": iid},
+                    )
+                    if r.username
+                ]
+                conn.execute(
+                    text("UPDATE catalog_items SET usernames = :unames WHERE item = :i"),
+                    {"unames": json.dumps(synced_users, ensure_ascii=False), "i": iid},
+                )
+        return sorted(self.list_user_grants(uname))
+
+    def _sync_item_grants(self, conn, actor: str, item_id: str, usernames: list[str]) -> None:
+        conn.execute(
+            text("DELETE FROM user_capability_grants WHERE item_id = :i"),
+            {"i": item_id},
+        )
+        now = now_iso()
+        by = str(actor or "admin").strip()[:120]
+        for u in usernames:
+            conn.execute(
+                text(
+                    "INSERT INTO user_capability_grants (username, item_id, granted_at, granted_by)"
+                    " VALUES (:u, :i, :at, :by) ON CONFLICT (username, item_id) DO NOTHING"
+                ),
+                {"u": u, "i": item_id, "at": now, "by": by},
+            )
+
     def list_all(self, *, category: str = "") -> list[dict]:
+        self.ensure()
         where = " WHERE category = :cat" if category else ""
         params = {"cat": category} if category else {}
+        grants_by_item = self.list_all_grants_by_item()
         with self.engine.connect() as conn:
             rows = conn.execute(
                 text(
                     "SELECT item, category, kind, title, description, version,"
                     " visibility_mode, org_ids, usernames, default_enabled,"
-                    " spec, source, created_by, created_at, updated_at"
+                    " spec, source, created_by, created_at, updated_at,"
+                    " demo_video_url, manual_url, screenshots_json,"
+                    " owner_dept, owner_contact, featured, ptc_enabled"
                     f" FROM catalog_items{where}"
                     " ORDER BY CASE category"
                     "  WHEN 'app' THEN 1 WHEN 'preset' THEN 2"
                     "  WHEN 'skill' THEN 3 WHEN 'mcp' THEN 4"
                     "  WHEN 'plugin' THEN 5 ELSE 6 END,"
-                    " default_enabled DESC, item ASC"
+                    " featured DESC, default_enabled DESC, item ASC"
                 ),
                 params,
             ).all()
-        return [self._hydrate_row(r) for r in rows]
+        return [self._hydrate_row(r, grants_by_item.get(str(r.item))) for r in rows]
 
     def get_item(self, item: str) -> dict | None:
+        self.ensure()
         with self.engine.connect() as conn:
             r = conn.execute(
                 text(
                     "SELECT item, category, kind, title, description, version,"
                     " visibility_mode, org_ids, usernames, default_enabled,"
-                    " spec, source, created_by, created_at, updated_at"
+                    " spec, source, created_by, created_at, updated_at,"
+                    " demo_video_url, manual_url, screenshots_json,"
+                    " owner_dept, owner_contact, featured, ptc_enabled"
                     " FROM catalog_items WHERE item = :i"
                 ),
                 {"i": item},
             ).first()
-        return self._hydrate_row(r) if r else None
+            if not r:
+                return None
+            granted = [
+                str(gr.username)
+                for gr in conn.execute(
+                    text("SELECT username FROM user_capability_grants WHERE item_id = :i ORDER BY username"),
+                    {"i": item},
+                )
+                if gr.username
+            ]
+        return self._hydrate_row(r, granted)
 
     def upsert_item(
         self,
@@ -486,6 +852,13 @@ class CatalogStore:
         org_ids: list[str] | None = None,
         usernames: list[str] | None = None,
         default_enabled: bool | None = None,
+        demo_video_url: str | None = None,
+        manual_url: str | None = None,
+        screenshots: list[str] | None = None,
+        owner_dept: str | None = None,
+        owner_contact: str | None = None,
+        featured: bool | None = None,
+        ptc_enabled: bool | None = None,
         spec: dict | None = None,
         source: str = "admin",
         replace_spec: bool = False,
@@ -496,22 +869,29 @@ class CatalogStore:
             raise ValueError(f"不支持的安装单元类型: {kind}")
         existing = self.get_item(item)
         if visibility_mode:
-            vis = "public" if visibility_mode == "all" else visibility_mode
+            vis = normalize_visibility_mode(visibility_mode)
         elif existing:
             vis = existing["visibility_mode"]
         elif source == "builtin":
             vis = "public"
         else:
-            vis = "orgs"
-        if vis not in VISIBILITY_MODES:
-            raise ValueError(f"不支持的可见范围模式: {vis}")
-        oids = _parse_json_list(org_ids) if org_ids is not None else (existing["org_ids"] if existing else [])
+            vis = "assigned"
+        oids: list[str] = []
         unames = _parse_json_list(usernames) if usernames is not None else (existing["usernames"] if existing else [])
         if default_enabled is None:
             def_en = existing["default_enabled"] if existing else (category == "app")
         else:
             def_en = bool(default_enabled)
+        next_video = str(demo_video_url).strip() if demo_video_url is not None else (existing["demo_video_url"] if existing else "")
+        next_manual = str(manual_url).strip() if manual_url is not None else (existing["manual_url"] if existing else "")
+        next_shots = _parse_json_list(screenshots) if screenshots is not None else (existing["screenshots"] if existing else [])
+        next_owner_dept = str(owner_dept).strip()[:190] if owner_dept is not None else (existing["owner_dept"] if existing else "")
+        next_owner_contact = str(owner_contact).strip()[:190] if owner_contact is not None else (existing["owner_contact"] if existing else "")
+        next_featured = bool(featured) if featured is not None else (existing["featured"] if existing else False)
+        next_ptc = bool(ptc_enabled) if ptc_enabled is not None else (existing["ptc_enabled"] if existing else False)
         merged_spec = dict(spec or {}) if replace_spec else {**(existing["spec"] if existing else {}), **(spec or {})}
+        if category == "preset":
+            merged_spec["ptc_enabled"] = next_ptc
         now = now_iso()
         with self.engine.begin() as conn:
             conn.execute(
@@ -519,9 +899,12 @@ class CatalogStore:
                     "INSERT INTO catalog_items"
                     " (item, category, kind, title, description, version,"
                     "  visibility_mode, org_ids, usernames, default_enabled,"
-                    "  spec, source, created_by, created_at, updated_at)"
+                    "  spec, source, created_by, created_at, updated_at,"
+                    "  demo_video_url, manual_url, screenshots_json,"
+                    "  owner_dept, owner_contact, featured, ptc_enabled)"
                     " VALUES (:item, :cat, :kind, :title, :desc, :ver,"
-                    "  :vis, :oids, :unames, :def_en, :spec, :src, :by, :at, :at)"
+                    "  :vis, :oids, :unames, :def_en, :spec, :src, :by, :at, :at,"
+                    "  :vurl, :murl, :shots, :odept, :ocontact, :feat, :ptc)"
                     " ON CONFLICT (item) DO UPDATE SET"
                     " category = EXCLUDED.category,"
                     " kind = EXCLUDED.kind,"
@@ -533,6 +916,13 @@ class CatalogStore:
                     " usernames = EXCLUDED.usernames,"
                     " default_enabled = EXCLUDED.default_enabled,"
                     " spec = EXCLUDED.spec,"
+                    " demo_video_url = EXCLUDED.demo_video_url,"
+                    " manual_url = EXCLUDED.manual_url,"
+                    " screenshots_json = EXCLUDED.screenshots_json,"
+                    " owner_dept = EXCLUDED.owner_dept,"
+                    " owner_contact = EXCLUDED.owner_contact,"
+                    " featured = EXCLUDED.featured,"
+                    " ptc_enabled = EXCLUDED.ptc_enabled,"
                     " updated_at = EXCLUDED.updated_at"
                 ),
                 {
@@ -550,8 +940,17 @@ class CatalogStore:
                     "src": source,
                     "by": str(actor or "admin")[:120],
                     "at": now,
+                    "vurl": next_video,
+                    "murl": next_manual,
+                    "shots": json.dumps(next_shots, ensure_ascii=False),
+                    "odept": next_owner_dept,
+                    "ocontact": next_owner_contact,
+                    "feat": bool(next_featured),
+                    "ptc": bool(next_ptc),
                 },
             )
+            if usernames is not None or (visibility_mode is not None and vis == "public") or (vis == "assigned" and unames):
+                self._sync_item_grants(conn, actor, item, unames)
             if def_en and default_enabled is True:
                 conn.execute(
                     text("DELETE FROM user_enables WHERE item = :item AND state = 'disabled'"),
@@ -563,44 +962,75 @@ class CatalogStore:
         self,
         item: str,
         *,
+        actor: str = "admin",
         visibility_mode: str | None = None,
         org_ids: list[str] | None = None,
         usernames: list[str] | None = None,
         default_enabled: bool | None = None,
         title: str | None = None,
         description: str | None = None,
+        demo_video_url: str | None = None,
+        manual_url: str | None = None,
+        screenshots: list[str] | None = None,
+        owner_dept: str | None = None,
+        owner_contact: str | None = None,
+        featured: bool | None = None,
+        ptc_enabled: bool | None = None,
     ) -> dict | None:
         cur = self.get_item(item)
         if not cur:
             return None
-        raw_vis = "public" if visibility_mode == "all" else visibility_mode
-        vis = raw_vis if raw_vis is not None else cur["visibility_mode"]
-        if vis not in VISIBILITY_MODES:
-            raise ValueError(f"不支持的可见范围: {vis}")
-        oids = _parse_json_list(org_ids) if org_ids is not None else cur["org_ids"]
-        unames = _parse_json_list(usernames) if usernames is not None else cur["usernames"]
+        vis = normalize_visibility_mode(visibility_mode) if visibility_mode is not None else cur["visibility_mode"]
+        if usernames is not None:
+            unames = _parse_json_list(usernames)
+        elif visibility_mode is not None and vis == "public":
+            unames = []
+        else:
+            unames = cur["usernames"]
         def_en = bool(default_enabled) if default_enabled is not None else cur["default_enabled"]
         next_title = title.strip()[:200] if isinstance(title, str) and title.strip() else cur["title"]
         next_desc = description.strip()[:800] if isinstance(description, str) else cur["description"]
+        next_video = str(demo_video_url).strip() if demo_video_url is not None else cur["demo_video_url"]
+        next_manual = str(manual_url).strip() if manual_url is not None else cur["manual_url"]
+        next_shots = _parse_json_list(screenshots) if screenshots is not None else cur["screenshots"]
+        next_odept = str(owner_dept).strip()[:190] if owner_dept is not None else cur["owner_dept"]
+        next_ocontact = str(owner_contact).strip()[:190] if owner_contact is not None else cur["owner_contact"]
+        next_feat = bool(featured) if featured is not None else cur["featured"]
+        next_ptc = bool(ptc_enabled) if ptc_enabled is not None else cur["ptc_enabled"]
+        next_spec = dict(cur.get("spec") or {})
+        if cur["category"] == "preset" and ptc_enabled is not None:
+            next_spec["ptc_enabled"] = next_ptc
         with self.engine.begin() as conn:
             conn.execute(
                 text(
-                    "UPDATE catalog_items SET visibility_mode = :vis, org_ids = :oids,"
+                    "UPDATE catalog_items SET visibility_mode = :vis, org_ids = '[]',"
                     " usernames = :unames, default_enabled = :def_en,"
-                    " title = :title, description = :desc, updated_at = :at"
+                    " title = :title, description = :desc,"
+                    " demo_video_url = :vurl, manual_url = :murl, screenshots_json = :shots,"
+                    " owner_dept = :odept, owner_contact = :ocontact,"
+                    " featured = :feat, ptc_enabled = :ptc, spec = :spec, updated_at = :at"
                     " WHERE item = :item"
                 ),
                 {
                     "vis": vis,
-                    "oids": json.dumps(oids, ensure_ascii=False),
                     "unames": json.dumps(unames, ensure_ascii=False),
                     "def_en": 1 if def_en else 0,
                     "title": next_title,
                     "desc": next_desc,
+                    "vurl": next_video,
+                    "murl": next_manual,
+                    "shots": json.dumps(next_shots, ensure_ascii=False),
+                    "odept": next_odept,
+                    "ocontact": next_ocontact,
+                    "feat": bool(next_feat),
+                    "ptc": bool(next_ptc),
+                    "spec": json.dumps(next_spec, ensure_ascii=False),
                     "at": now_iso(),
                     "item": item,
                 },
             )
+            if usernames is not None or (visibility_mode is not None and vis == "public") or (vis == "assigned" and unames):
+                self._sync_item_grants(conn, actor, item, unames)
             if def_en and default_enabled is True:
                 conn.execute(
                     text("DELETE FROM user_enables WHERE item = :item AND state = 'disabled'"),
@@ -615,18 +1045,38 @@ class CatalogStore:
         with self.engine.begin() as conn:
             conn.execute(text("DELETE FROM catalog_items WHERE item = :i"), {"i": item})
             conn.execute(text("DELETE FROM user_enables WHERE item = :i"), {"i": item})
+            conn.execute(text("DELETE FROM user_capability_grants WHERE item_id = :i"), {"i": item})
         return cur
 
     @staticmethod
-    def is_authorized(row: dict, username: str, ancestor_orgs: set[str]) -> bool:
+    def is_authorized(
+        row: dict,
+        username: str,
+        user_grants: set[str] | None = None,
+        *,
+        is_admin: bool = False,
+    ) -> bool:
+        if is_admin:
+            return True
         mode = row.get("visibility_mode") or "public"
         if mode in ("public", "all"):
             return True
-        if username and username in set(row.get("usernames") or []):
+        uname = str(username or "").strip()
+        if not uname:
+            return False
+        if user_grants is not None and str(row.get("item") or "") in user_grants:
             return True
-        if mode == "orgs":
-            return bool(ancestor_orgs & set(row.get("org_ids") or []))
+        if uname in set(row.get("usernames") or []):
+            return True
         return False
+
+    def is_user_authorized(self, row: dict, username: str) -> bool:
+        uname = str(username or "").strip()
+        if not uname:
+            return False
+        is_adm = PlatformAccessStore(self.engine)._is_admin(uname)
+        grants = self.list_user_grants(uname) if not is_adm else set()
+        return self.is_authorized(row, uname, grants, is_admin=is_adm)
 
     def user_prefs(self, username: str) -> dict[str, str]:
         if not username:
@@ -653,27 +1103,66 @@ class CatalogStore:
             )
 
     def enabled_user_counts(self) -> dict[str, int]:
-        counts: dict[str, int] = {}
+        """精确计算含 default_enabled 与 public/assigned 规则的真实启用人数。"""
+        self.ensure()
+        snap = directory_snapshot(self.engine)
+        _, verdicts = PlatformAccessStore(self.engine).evaluate_directory_users(snap)
+        allowed_users = {u for u, (ok, _) in verdicts.items() if ok}
+        pf_disabled = UserStatusStore(self.engine).disabled_usernames()
+        try:
+            with self.engine.connect() as conn:
+                if sa_inspect(conn).has_table("seen_users"):
+                    for sr in conn.execute(text("SELECT username FROM seen_users")):
+                        su = str(sr.username or "").strip()
+                        if su and su not in pf_disabled and su not in verdicts:
+                            if PlatformAccessStore(self.engine).is_platform_access_allowed(su):
+                                allowed_users.add(su)
+        except Exception:
+            pass
+
+        enabled_by_item: dict[str, set[str]] = {}
+        disabled_by_item: dict[str, set[str]] = {}
         with self.engine.connect() as conn:
-            for r in conn.execute(
-                text(
-                    "SELECT item, COUNT(DISTINCT username) AS cnt"
-                    " FROM user_enables WHERE state = 'enabled' GROUP BY item"
-                )
-            ):
-                counts[str(r.item)] = int(r.cnt or 0)
+            for r in conn.execute(text("SELECT username, item, state FROM user_enables")):
+                u = str(r.username or "").strip()
+                it = str(r.item or "").strip()
+                if not u or not it or u in pf_disabled:
+                    continue
+                if str(r.state) == "enabled":
+                    enabled_by_item.setdefault(it, set()).add(u)
+                elif str(r.state) == "disabled":
+                    disabled_by_item.setdefault(it, set()).add(u)
+
+        grants_by_item = self.list_all_grants_by_item()
+        counts: dict[str, int] = {}
+        for row in self.list_all():
+            item_id = row["item"]
+            en_set = enabled_by_item.get(item_id, set())
+            dis_set = disabled_by_item.get(item_id, set())
+            if row["visibility_mode"] == "public":
+                auth_pool = allowed_users | en_set
+            else:
+                granted_set = set(grants_by_item.get(item_id) or row.get("usernames") or []) - pf_disabled
+                auth_pool = granted_set
+            if row["default_enabled"]:
+                eff = auth_pool - dis_set
+            else:
+                eff = auth_pool & en_set
+            counts[item_id] = len(eff)
         return counts
 
     def list_authorized_for_user(
         self, username: str, *, include_apps: bool = False
     ) -> list[dict]:
-        ancestors = user_ancestor_orgs(self.engine, username)
-        prefs = self.user_prefs(username)
+        uname = str(username or "").strip()
+        is_adm = PlatformAccessStore(self.engine)._is_admin(uname)
+        grants = self.list_user_grants(uname) if (uname and not is_adm) else set()
+        prefs = self.user_prefs(uname)
         out = []
         for row in self.list_all():
             if not include_apps and row["category"] == "app":
                 continue
-            if not self.is_authorized(row, username, ancestors):
+            if not self.is_authorized(row, uname, grants, is_admin=is_adm):
                 continue
             pref = prefs.get(row["item"])
             effective = (row["default_enabled"] and pref != "disabled") or (pref == "enabled")
@@ -720,6 +1209,12 @@ class CatalogStore:
                             "title": row["title"],
                             "description": row["description"],
                             "version": row["version"],
+                            "featured": bool(row.get("featured")),
+                            "demo_video_url": row.get("demo_video_url") or "",
+                            "manual_url": row.get("manual_url") or "",
+                            "screenshots": row.get("screenshots") or [],
+                            "owner_dept": row.get("owner_dept") or "",
+                            "owner_contact": row.get("owner_contact") or "",
                             "spec": {"registry": default_reg, **row["spec"], "version": row["version"]},
                         }
                     )
@@ -731,6 +1226,8 @@ class CatalogStore:
                 spec_out = {**row["spec"], "version": row["version"]}
                 if row["kind"] == "plugin":
                     spec_out.setdefault("registry", default_reg)
+                if row["category"] == "preset":
+                    spec_out["ptc_enabled"] = bool(row.get("ptc_enabled"))
                 items.append(
                     {
                         "item": row["item"],
@@ -742,6 +1239,13 @@ class CatalogStore:
                         "default_enabled": row["default_enabled"],
                         "enabled": bool(row["enabled"]),
                         "auto_bundled": not bool(row["enabled"]),
+                        "featured": bool(row.get("featured")),
+                        "ptc_enabled": bool(row.get("ptc_enabled")),
+                        "demo_video_url": row.get("demo_video_url") or "",
+                        "manual_url": row.get("manual_url") or "",
+                        "screenshots": row.get("screenshots") or [],
+                        "owner_dept": row.get("owner_dept") or "",
+                        "owner_contact": row.get("owner_contact") or "",
                         "spec": spec_out,
                     }
                 )
@@ -989,8 +1493,7 @@ class CatalogStore:
         username: str,
         *,
         workshop_item_id: int,
-        target_scope: str = "dept",
-        target_org_ids: list[str] | None = None,
+        target_scope: str = "assigned",
         note: str = "",
     ) -> dict:
         ws = self.get_workshop_item(workshop_item_id)
@@ -998,21 +1501,9 @@ class CatalogStore:
             raise LookupError("未找到该个人自建能力")
         if ws["status"] == "banned":
             raise PermissionError("该自建能力已被封禁，不可申请上架")
-        scope = str(target_scope or "dept").strip().lower()
-        if scope not in ("dept", "company", "orgs"):
-            raise ValueError("拟共享范围仅支持 dept（本部门）、company（本单位）或 orgs（指定组织）")
-
-        explicit_orgs = _parse_json_list(target_org_ids) if target_org_ids is not None else []
-        snap = directory_snapshot(self.engine)
-        u_info = next((u for u in snap.get("users") or [] if u["username"] == username), None)
-        target_orgs: list[str] = list(explicit_orgs)
-        if not target_orgs and u_info:
-            if scope == "dept":
-                target_orgs = [oid for oid in (u_info.get("bizorg_ids") or [u_info.get("bizorg_id")]) if oid]
-            elif scope == "company" and u_info.get("company_id"):
-                target_orgs = [u_info["company_id"]]
-        if scope == "orgs" and not target_orgs:
-            raise ValueError("请选择拟共享的组织范围")
+        scope = str(target_scope or "assigned").strip().lower()
+        if scope not in VISIBILITY_MODES:
+            raise ValueError("拟共享范围仅支持 public（全员公开）或 assigned（指定人员）")
 
         now = now_iso()
         params = {
@@ -1023,7 +1514,7 @@ class CatalogStore:
             "title": ws["title"],
             "desc": ws["description"],
             "scope": scope,
-            "oids": json.dumps(target_orgs, ensure_ascii=False),
+            "oids": "[]",
             "payload": json.dumps(ws["spec"], ensure_ascii=False),
             "note": str(note or "").strip()[:400],
             "at": now,
@@ -1079,6 +1570,8 @@ class CatalogStore:
             payload = json.loads(r.payload_json or "{}")
         except Exception:
             payload = {}
+        raw_scope = str(r.target_scope or "assigned").strip().lower()
+        norm_scope = "public" if raw_scope == "public" else "assigned"
         return {
             "id": r.id,
             "username": r.username,
@@ -1087,8 +1580,7 @@ class CatalogStore:
             "slug": r.slug,
             "title": r.title,
             "description": r.description or "",
-            "target_scope": r.target_scope or "dept",
-            "target_org_ids": _parse_json_list(r.target_org_ids),
+            "target_scope": norm_scope,
             "payload": payload,
             "note": r.note or "",
             "status": r.status or "pending",
@@ -1601,8 +2093,8 @@ def verdaccio_auth_headers(registry_url: str, *, force_refresh: bool = False) ->
                 pass
             _VERDACCIO_TOKEN_CACHE[cache_key] = basic_val
             return {"Authorization": basic_val}
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("获取 Verdaccio 认证令牌失败，回退 Basic Auth: %s", exc)
     return {"Authorization": basic_val}
 
 
@@ -1682,6 +2174,7 @@ def publish_tgz_to_registry(data: bytes, manifest: dict, registry_url: str) -> t
 
     if put.status_code not in (200, 201):
         return False, f"registry {put.status_code}: {put.text[:160]}"
+    invalidate_verdaccio_cache(pkg)
     return True, "published"
 
 
@@ -2092,9 +2585,8 @@ def register_catalog_routes(
         row = catalog.get_item(item_name)
         if not row:
             return _err(404, "not in catalog")
-        ancestors = user_ancestor_orgs(catalog.engine, name)
-        if not catalog.is_authorized(row, name, ancestors):
-            return _err(403, "当前账号所属组织无权启用该能力")
+        if not catalog.is_user_authorized(row, name):
+            return _err(403, "当前账号无权启用该能力，请联系管理员授权")
         enable_val = bool(body.get("enabled", True)) if forced_enable is None else forced_enable
         catalog.set_user_enable(name, item_name, enable_val)
         audit.record(
@@ -2358,8 +2850,7 @@ def register_catalog_routes(
             req_row = catalog.create_publish_request(
                 name,
                 workshop_item_id=int(body.get("workshop_item_id") or 0),
-                target_scope=str(body.get("target_scope") or "dept"),
-                target_org_ids=body.get("target_org_ids") if isinstance(body.get("target_org_ids"), list) else None,
+                target_scope=str(body.get("target_scope") or "assigned"),
                 note=str(body.get("note") or ""),
             )
         except LookupError as exc:
@@ -2551,13 +3042,18 @@ def register_catalog_routes(
             prev_spec = {}
 
         vis_mode = str(body.get("visibility_mode") or "").strip()
-        if vis_mode and vis_mode not in VISIBILITY_MODES:
-            return _err(400, f"不支持的可见范围: {vis_mode}")
-        resolved_vis = vis_mode or (existing["visibility_mode"] if existing else "public")
-        org_ids = _parse_json_list(body.get("org_ids")) if "org_ids" in body else (existing["org_ids"] if existing else [])
+        if vis_mode:
+            try:
+                resolved_vis = normalize_visibility_mode(vis_mode)
+            except ValueError as exc:
+                return _err(400, str(exc))
+        else:
+            resolved_vis = existing["visibility_mode"] if existing else "public"
+        org_ids: list[str] = []
         usernames = _parse_json_list(body.get("usernames")) if "usernames" in body else (existing["usernames"] if existing else [])
         default_def_flag = False if cat == "mcp" else True
         def_enabled = bool(body["default_enabled"]) if "default_enabled" in body else (existing["default_enabled"] if existing else default_def_flag)
+        ptc_flag = bool(body["ptc_enabled"]) if "ptc_enabled" in body else (existing["ptc_enabled"] if existing else False)
         replace_spec = False
 
         if cat == "preset":
@@ -2676,6 +3172,13 @@ def register_catalog_routes(
             org_ids=org_ids,
             usernames=usernames,
             default_enabled=def_enabled,
+            demo_video_url=str(body["demo_video_url"]).strip() if "demo_video_url" in body else None,
+            manual_url=str(body["manual_url"]).strip() if "manual_url" in body else None,
+            screenshots=body.get("screenshots") if "screenshots" in body else None,
+            owner_dept=str(body["owner_dept"]).strip() if "owner_dept" in body else None,
+            owner_contact=str(body["owner_contact"]).strip() if "owner_contact" in body else None,
+            featured=bool(body["featured"]) if "featured" in body else None,
+            ptc_enabled=ptc_flag if cat == "preset" else None,
             spec=spec_payload,
             source=existing["source"] if existing else "admin",
             replace_spec=replace_spec,
@@ -3045,11 +3548,12 @@ def register_catalog_routes(
             guardian_url, pf_tok = _guardian_ctx()
             app_db_url = await asyncio.to_thread(ensure_managed_app_database, catalog.engine, managed_svc_name)
             pub_orig = (os.environ.get("DSH_PUBLIC_ORIGIN") or "").strip().rstrip("/")
+            pf_internal = get_platform_internal_url()
             dep_env = {
-                "DSH_PLATFORM_URL": "http://platform:8000",
+                "DSH_PLATFORM_URL": pf_internal,
                 "DSH_SERVICE_TOKEN": svc_tok,
                 "DSH_APP_DB_URL": app_db_url,
-                "DSH_OPEN_API_URL": "http://platform:8000/api/open/v1",
+                "DSH_OPEN_API_URL": f"{pf_internal}/api/open/v1",
                 "DSH_DEFAULT_MODEL": (default_model_fn() if callable(default_model_fn) else "dsh-default"),
                 **({"DSH_PUBLIC_ORIGIN": pub_orig} if pub_orig else {}),
                 **({"DSH_LLM_BASE_URL": f"{gw_base.removesuffix('/v1')}/v1"} if gw_base else {}),
@@ -3136,8 +3640,14 @@ def register_catalog_routes(
         ).strip()
 
         q_vis = request.query_params.get("visibility_mode")
-        q_orgs = request.query_params.get("org_ids")
+        q_users = request.query_params.get("usernames")
         q_def = request.query_params.get("default_enabled")
+        norm_q_vis = None
+        if q_vis:
+            try:
+                norm_q_vis = normalize_visibility_mode(q_vis)
+            except ValueError as exc:
+                return _err(400, str(exc))
         prev_spec = dict((existing_cat or {}).get("spec") or {})
         for _tgz_key in (
             "digitalEmployee",
@@ -3178,8 +3688,8 @@ def register_catalog_routes(
             title=title,
             description=desc,
             version=version,
-            visibility_mode=q_vis if q_vis in VISIBILITY_MODES else None,
-            org_ids=q_orgs.split(",") if q_orgs is not None else None,
+            visibility_mode=norm_q_vis,
+            usernames=q_users.split(",") if q_users is not None else None,
             default_enabled=(q_def.lower() in ("1", "true", "yes")) if q_def is not None else None,
             spec=spec_payload,
             source="admin",
@@ -3197,10 +3707,15 @@ def register_catalog_routes(
             prev_p = catalog.get_item(p_item_id)
             prev_p_spec = dict((prev_p or {}).get("spec") or {})
             merged_p_spec = {
+                **{
+                    k: prev_p_spec[k]
+                    for k in ("avatar", "avatarChar")
+                    if k in prev_p_spec and prev_p_spec[k]
+                },
                 **np,
                 **{
                     k: prev_p_spec[k]
-                    for k in ("welcomePrompt", "starterPrompts", "roleTitle", "order", "avatar", "avatarChar")
+                    for k in ("welcomePrompt", "starterPrompts", "roleTitle", "order")
                     if k in prev_p_spec and prev_p_spec[k]
                 },
                 "presetId": pid,
@@ -3216,8 +3731,16 @@ def register_catalog_routes(
                 title=merged_p_spec["title"],
                 description=(prev_p or {}).get("description") or np.get("description") or desc,
                 version=version,
-                visibility_mode=(prev_p or {}).get("visibility_mode") or saved["visibility_mode"],
-                org_ids=(prev_p or {}).get("org_ids") if prev_p is not None else saved["org_ids"],
+                visibility_mode=(
+                    saved["visibility_mode"]
+                    if (q_vis is not None or prev_p is None)
+                    else prev_p.get("visibility_mode")
+                ),
+                usernames=(
+                    saved["usernames"]
+                    if (q_users is not None or prev_p is None)
+                    else prev_p.get("usernames")
+                ),
                 default_enabled=bool((prev_p or {}).get("default_enabled", True)),
                 spec=merged_p_spec,
                 source="app_bundle",
@@ -3248,6 +3771,213 @@ def register_catalog_routes(
             "item": _mask_catalog_item_for_browser(saved),
         }
 
+    def _resolve_media_root():
+        from pathlib import Path as _Path
+
+        configured = (os.environ.get("DSH_CATALOG_MEDIA_DIR") or "").strip()
+        if configured:
+            p = _Path(configured)
+            try:
+                p.mkdir(parents=True, exist_ok=True)
+                return p.resolve()
+            except OSError:
+                pass
+        default_dir = _Path("/var/lib/dsh-catalog-media")
+        try:
+            default_dir.mkdir(parents=True, exist_ok=True)
+            return default_dir.resolve()
+        except OSError:
+            fallback = _Path(tempfile.gettempdir()) / "dsh-catalog-media"
+            fallback.mkdir(parents=True, exist_ok=True)
+            return fallback.resolve()
+
+    _MEDIA_EXT_RULES = {
+        "video": ({".mp4", ".webm"}, 200 * 1024 * 1024),
+        "manual": ({".pdf", ".docx", ".pptx", ".md"}, 50 * 1024 * 1024),
+        "screenshot": ({".png", ".jpg", ".jpeg", ".webp", ".gif"}, 20 * 1024 * 1024),
+    }
+
+    async def admin_upload_catalog_media(item: str, request: Request):
+        """上传能力目录旁路展陈媒体（演示视频 / 操作手册 / 界面截图），落入 dsh-catalog-media 卷。"""
+        from pathlib import Path as _Path
+
+        actor, err = _admin(request)
+        if err:
+            return err
+        item_key = urllib.parse.unquote(item).strip()
+        cur = catalog.get_item(item_key)
+        if not cur:
+            return _err(404, "能力目录条目不存在")
+
+        ctype = (request.headers.get("content-type") or "").lower()
+        if "multipart/form-data" not in ctype:
+            return _err(400, "请通过 multipart/form-data 上传媒体文件")
+        form = await request.form()
+        kind = str(form.get("kind") or request.query_params.get("kind") or "").strip().lower()
+        if kind not in _MEDIA_EXT_RULES:
+            return _err(400, "媒体类型 kind 仅支持 video（视频）、manual（手册）或 screenshot（截图）")
+        up = form.get("file")
+        if up is None or not hasattr(up, "read"):
+            return _err(400, "缺少上传文件字段 file")
+        orig_name = str(getattr(up, "filename", "") or "media.bin").strip()
+        ext = _Path(orig_name).suffix.lower()
+        allowed_exts, max_bytes = _MEDIA_EXT_RULES[kind]
+        if ext not in allowed_exts:
+            return _err(400, f"{kind} 不支持 {ext or '无后缀'} 格式（允许：{', '.join(sorted(allowed_exts))}）")
+
+        raw = await up.read(max_bytes + 1)
+        if not raw:
+            return _err(400, "上传的媒体文件为空")
+        if len(raw) > max_bytes:
+            return _err(413, f"媒体文件体积超出上限（最大 {max_bytes // (1024 * 1024)}MB）")
+
+        safe_dir_name = re.sub(r"[^a-zA-Z0-9._-]+", "_", item_key).strip("_")[:100] or "item"
+        digest = hashlib.sha256(raw).hexdigest()[:12]
+        out_fname = f"{kind}-{digest}{ext}"
+        media_root = _resolve_media_root()
+        target_dir = (media_root / safe_dir_name).resolve()
+        if not target_dir.is_relative_to(media_root):
+            return _err(400, "非法的媒体存储路径")
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target_file = target_dir / out_fname
+        tmp_file = target_dir / f".tmp-{secrets.token_hex(4)}-{out_fname}"
+        tmp_file.write_bytes(raw)
+        os.replace(tmp_file, target_file)
+
+        rel_url = f"/services/platform/api/catalog-media/{safe_dir_name}/{out_fname}"
+        upd_kwargs: dict = {"actor": actor}
+        if kind == "video":
+            upd_kwargs["demo_video_url"] = rel_url
+        elif kind == "manual":
+            upd_kwargs["manual_url"] = rel_url
+        else:
+            replace_shots = str(form.get("replace") or "").lower() in ("1", "true", "yes")
+            cur_shots = [] if replace_shots else list(cur.get("screenshots") or [])
+            if rel_url not in cur_shots:
+                cur_shots.append(rel_url)
+            upd_kwargs["screenshots"] = cur_shots[:10]
+
+        updated = catalog.update_acl(item_key, **upd_kwargs)
+        audit.record(
+            actor,
+            "catalog_media_upload",
+            item_key,
+            {"kind": kind, "bytes": len(raw), "url": rel_url},
+        )
+        return {
+            "ok": True,
+            "kind": kind,
+            "url": rel_url,
+            "bytes": len(raw),
+            "item": _mask_catalog_item_for_browser(updated) if updated else None,
+        }
+
+    def get_catalog_media(media_path: str, request: Request):
+        """读取能力目录旁路展陈媒体，原生支持 HTTP 206 Partial Content（Range 流式分块响应）。"""
+        from pathlib import Path as _Path
+
+        uname, _src = identify(request)
+        if not uname and not _is_service_token(request):
+            return _err(401, "login required")
+        clean_rel = str(media_path or "").strip().lstrip("/")
+        if not clean_rel or "\x00" in clean_rel or "\\" in clean_rel or ".." in clean_rel.split("/"):
+            return _err(400, "非法的媒体路径")
+        media_root = _resolve_media_root()
+        target = (media_root / clean_rel).resolve()
+        if not target.is_relative_to(media_root) or target.is_symlink() or not target.is_file():
+            return _err(404, "媒体资源不存在")
+
+        file_size = target.stat().st_size
+        ext = target.suffix.lower()
+        mime_map = {
+            ".mp4": "video/mp4",
+            ".webm": "video/webm",
+            ".pdf": "application/pdf",
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".webp": "image/webp",
+            ".gif": "image/gif",
+            ".md": "text/markdown; charset=utf-8",
+        }
+        content_type = mime_map.get(ext) or mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+
+        def _iter_file_slice(path_obj: _Path, offset: int, length: int):
+            chunk_sz = 64 * 1024
+            remaining = length
+            with path_obj.open("rb") as fh:
+                fh.seek(offset)
+                while remaining > 0:
+                    data = fh.read(min(chunk_sz, remaining))
+                    if not data:
+                        break
+                    remaining -= len(data)
+                    yield data
+
+        range_hdr = (request.headers.get("range") or "").strip()
+        base_headers = {
+            "Accept-Ranges": "bytes",
+            "Cache-Control": "private, max-age=3600",
+        }
+        if request.method.upper() == "HEAD" and not range_hdr:
+            return Response(
+                content=b"",
+                status_code=200,
+                media_type=content_type,
+                headers={**base_headers, "Content-Length": str(file_size)},
+            )
+
+        if range_hdr:
+            m = re.match(r"^bytes=(\d*)-(\d*)$", range_hdr, flags=re.IGNORECASE)
+            if not m or (not m.group(1) and not m.group(2)) or file_size == 0:
+                return Response(
+                    content=b"",
+                    status_code=416,
+                    headers={"Content-Range": f"bytes */{file_size}", "Accept-Ranges": "bytes"},
+                )
+            s_str, e_str = m.group(1), m.group(2)
+            if s_str:
+                start = int(s_str)
+                end = int(e_str) if e_str else (file_size - 1)
+            else:
+                suffix_len = int(e_str)
+                if suffix_len <= 0:
+                    return Response(
+                        content=b"",
+                        status_code=416,
+                        headers={"Content-Range": f"bytes */{file_size}", "Accept-Ranges": "bytes"},
+                    )
+                start = max(0, file_size - suffix_len)
+                end = file_size - 1
+            if start >= file_size or start > end:
+                return Response(
+                    content=b"",
+                    status_code=416,
+                    headers={"Content-Range": f"bytes */{file_size}", "Accept-Ranges": "bytes"},
+                )
+            end = min(end, file_size - 1)
+            chunk_len = end - start + 1
+            headers_206 = {
+                **base_headers,
+                "Content-Range": f"bytes {start}-{end}/{file_size}",
+                "Content-Length": str(chunk_len),
+            }
+            if request.method.upper() == "HEAD":
+                return Response(content=b"", status_code=206, media_type=content_type, headers=headers_206)
+            return StreamingResponse(
+                _iter_file_slice(target, start, chunk_len),
+                status_code=206,
+                media_type=content_type,
+                headers=headers_206,
+            )
+
+        return StreamingResponse(
+            _iter_file_slice(target, 0, file_size),
+            status_code=200,
+            media_type=content_type,
+            headers={**base_headers, "Content-Length": str(file_size)},
+        )
+
     async def admin_patch_catalog(item: str, request: Request):
         actor, err = _admin(request)
         if err:
@@ -3262,24 +3992,31 @@ def register_catalog_routes(
         try:
             updated = catalog.update_acl(
                 item,
-                visibility_mode=body.get("visibility_mode"),
-                org_ids=body.get("org_ids") if "org_ids" in body else None,
+                actor=actor,
+                visibility_mode=body.get("visibility_mode") if "visibility_mode" in body else None,
                 usernames=body.get("usernames") if "usernames" in body else None,
                 default_enabled=body.get("default_enabled") if "default_enabled" in body else None,
                 title=body.get("title"),
                 description=body.get("description"),
+                demo_video_url=body.get("demo_video_url") if "demo_video_url" in body else None,
+                manual_url=body.get("manual_url") if "manual_url" in body else None,
+                screenshots=body.get("screenshots") if "screenshots" in body else None,
+                owner_dept=body.get("owner_dept") if "owner_dept" in body else None,
+                owner_contact=body.get("owner_contact") if "owner_contact" in body else None,
+                featured=body.get("featured") if "featured" in body else None,
+                ptc_enabled=body.get("ptc_enabled") if "ptc_enabled" in body else None,
             )
         except ValueError as exc:
             return _err(400, str(exc))
         if not updated:
             return _err(404, "not found")
-        if updated.get("category") == "app" and ("visibility_mode" in body or "org_ids" in body):
+        if updated.get("category") == "app" and ("visibility_mode" in body or "usernames" in body):
             for child_p in catalog.list_all(category="preset"):
                 if child_p.get("source") == "app_bundle" and (child_p.get("spec") or {}).get("sourceApp") == item:
                     catalog.update_acl(
                         child_p["item"],
+                        actor=actor,
                         visibility_mode=updated["visibility_mode"],
-                        org_ids=updated["org_ids"],
                         usernames=updated["usernames"],
                     )
         audit.record(
@@ -3289,7 +4026,8 @@ def register_catalog_routes(
             {
                 "visibility_mode": updated["visibility_mode"],
                 "default_enabled": updated["default_enabled"],
-                "org_count": len(updated["org_ids"]),
+                "user_count": len(updated["usernames"]),
+                "featured": bool(updated["featured"]),
             },
         )
         return {"ok": True, "item": _mask_catalog_item_for_browser(updated)}
@@ -3322,6 +4060,7 @@ def register_catalog_routes(
         if not cur and not doc_found:
             return _err(404, "not found")
         removed = catalog.remove_item(name_arg)
+        invalidate_verdaccio_cache(name_arg)
         for child_p in catalog.list_all(category="preset"):
             if child_p.get("source") == "app_bundle" and (child_p.get("spec") or {}).get("sourceApp") == name_arg:
                 catalog.remove_item(child_p["item"])
@@ -3357,9 +4096,8 @@ def register_catalog_routes(
                 break
         if app_row is None:
             return _err(404, f"业务应用 {clean_svc} 未在能力目录上架")
-        ancestors = user_ancestor_orgs(catalog.engine, uname)
-        if not catalog.is_authorized(app_row, uname, ancestors):
-            return _err(403, "当前账号所属部门无权访问该业务应用")
+        if not catalog.is_user_authorized(app_row, uname):
+            return _err(403, "当前账号无权访问该业务应用，请联系管理员开通授权")
 
         upstream_base = svc_row["url"].rstrip("/")
         rel_path = subpath.lstrip("/")
@@ -3398,6 +4136,30 @@ def register_catalog_routes(
                 )
         except httpx.HTTPError as exc:
             return _err(502, f"业务应用后端暂不可达: {exc}")
+
+        # 按 日 × 用户 × 应用 轻量幂等记入 usage_daily（排除静态资源子请求与巡检请求）
+        low_rel = rel_path.lower()
+        is_static_sub = (
+            low_rel.endswith(
+                (
+                    ".js", ".mjs", ".css", ".png", ".jpg", ".jpeg", ".gif",
+                    ".webp", ".svg", ".ico", ".woff", ".woff2", ".ttf", ".otf", ".map",
+                )
+            )
+            or low_rel.startswith(("assets/", "static/", "_next/", "favicon"))
+        )
+        if (
+            up_resp.status_code < 500
+            and not is_static_sub
+            and request.method.upper() != "OPTIONS"
+            and request.headers.get("x-dsh-inspect") != "1"
+        ):
+            record_usage_daily(
+                catalog.engine,
+                item_kind="app",
+                item_id=app_row["item"],
+                username=uname,
+            )
 
         resp_headers = {}
         for k, v in up_resp.headers.items():
@@ -3441,16 +4203,15 @@ def register_catalog_routes(
         if not isinstance(body, dict):
             body = {}
 
-        vis_mode = body.get("visibility_mode")
-        org_ids = body.get("org_ids")
-        if not vis_mode:
-            if req_row["target_org_ids"]:
-                vis_mode = "orgs"
-                org_ids = req_row["target_org_ids"]
-            elif org_ids:
-                vis_mode = "orgs"
-            else:
-                return _err(400, "无法自动识别申请人所属组织，请显式指定授权组织范围")
+        raw_vis_mode = body.get("visibility_mode")
+        usernames_grant = _parse_json_list(body.get("usernames")) if "usernames" in body else [req_row["username"]]
+        if raw_vis_mode:
+            try:
+                vis_mode = normalize_visibility_mode(raw_vis_mode)
+            except ValueError as exc:
+                return _err(400, str(exc))
+        else:
+            vis_mode = "public" if req_row.get("target_scope") == "public" else "assigned"
 
         # 若为远程 MCP，再次复核出站白名单合规性
         if req_row["category"] == "mcp":
@@ -3529,7 +4290,7 @@ def register_catalog_routes(
             description=req_desc,
             version=version,
             visibility_mode=vis_mode,
-            org_ids=org_ids,
+            usernames=usernames_grant if vis_mode == "assigned" else [],
             default_enabled=bool(body.get("default_enabled", False)),
             spec={
                 "version": version,
@@ -3743,13 +4504,24 @@ def register_catalog_routes(
                     }
                 )
                 continue
-            try:
-                detail = httpx.get(f"{reg}/{urllib.parse.quote(r['item'], safe='@/')}", timeout=5)
-                if detail.status_code == 200:
-                    documents.append(detail.json())
+            cache_key = (reg, r["item"])
+            now_mono = time.monotonic()
+            cached = _VERDACCIO_DOC_CACHE.get(cache_key)
+            if cached is not None and cached[1] > now_mono:
+                if cached[0] is not None:
+                    documents.append(cached[0])
                     continue
-            except httpx.HTTPError:
-                pass
+            else:
+                try:
+                    detail = httpx.get(f"{reg}/{urllib.parse.quote(r['item'], safe='@/')}", timeout=3)
+                    if detail.status_code == 200:
+                        doc_obj = detail.json()
+                        _VERDACCIO_DOC_CACHE[cache_key] = (doc_obj, now_mono + _VERDACCIO_DOC_TTL_SEC)
+                        documents.append(doc_obj)
+                        continue
+                    _VERDACCIO_DOC_CACHE[cache_key] = (None, now_mono + 30.0)
+                except httpx.HTTPError:
+                    _VERDACCIO_DOC_CACHE[cache_key] = (None, now_mono + 15.0)
             synthetic.append(
                 {
                     "name": r["item"],
@@ -3784,6 +4556,7 @@ def register_catalog_routes(
 
     app.add_api_route(prefix + "/api/catalog", user_catalog, methods=["GET"])
     app.add_api_route(prefix + "/api/catalog/toggle", toggle_catalog_item, methods=["POST"])
+    app.add_api_route(prefix + "/api/catalog-media/{media_path:path}", get_catalog_media, methods=["GET", "HEAD"])
 
     app.add_api_route(prefix + "/api/workshop/items", get_my_workshop, methods=["GET"])
     app.add_api_route(prefix + "/api/workshop/skills", post_workshop_skill, methods=["POST"])
@@ -3800,6 +4573,7 @@ def register_catalog_routes(
     app.add_api_route(prefix + "/api/admin/catalog/visual", admin_visual_save_catalog, methods=["POST"])
     app.add_api_route(prefix + "/api/admin/catalog/test-mcp", admin_test_mcp_connector, methods=["POST"])
     app.add_api_route(prefix + "/api/admin/apps/{service_name}/logs", admin_managed_app_logs, methods=["GET"])
+    app.add_api_route(prefix + "/api/admin/catalog/{item:path}/media", admin_upload_catalog_media, methods=["POST"])
     app.add_api_route(prefix + "/api/admin/catalog/{item:path}", admin_patch_catalog, methods=["PATCH"])
     app.add_api_route(prefix + "/api/admin/catalog/{name_arg:path}", admin_unpublish_catalog, methods=["DELETE"])
 

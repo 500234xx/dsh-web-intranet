@@ -13,6 +13,7 @@ export function DocTable({
   onCiteFile,
   onDraftWithFile,
   onConvertLegacyFile,
+  onPreviewOfd,
   onNewSubfolder,
   onMoveItem,
   onRenameItem,
@@ -155,7 +156,7 @@ export function DocTable({
                   {
                     key: 'del',
                     icon: 'trash',
-                    label: '删除文件夹',
+                    label: '移入回收站（7天保留）',
                     tone: 'danger',
                     onClick: () => onDeleteItem(row),
                   },
@@ -167,6 +168,7 @@ export function DocTable({
 
         const downloadHref = libraryDownloadUrl(row.relPath);
         const lowerExt = String(row.ext || '').toLowerCase();
+        const isOfd = lowerExt === '.ofd';
         const isLegacyOffice =
           lowerExt === '.doc' || lowerExt === '.xls' || lowerExt === '.ppt';
         const isUniverEditable =
@@ -182,9 +184,10 @@ export function DocTable({
               size="sm"
               variant="ghost"
               data-testid={`doc-open-btn-${row.relPath}`}
-              onClick={() => onOpenRow(row)}
+              title={isOfd ? '在侧栏保真预览（电子公文/发票）' : undefined}
+              onClick={() => (isOfd && onPreviewOfd ? onPreviewOfd(row) : onOpenRow(row))}
             >
-              打开
+              {isOfd ? '保真预览' : '打开'}
             </Button>
             <Button
               size="sm"
@@ -211,12 +214,14 @@ export function DocTable({
                 {
                   key: 'open',
                   icon: 'fileText',
-                  label: isUniverEditable
-                    ? '在侧栏预览与在线编辑'
-                    : isLegacyOffice
-                      ? '只读高保真预览（原件零篡改）'
-                      : '在侧栏打开预览',
-                  onClick: () => onOpenRow(row),
+                  label: isOfd
+                    ? '在侧栏保真预览（电子公文/发票）'
+                    : isUniverEditable
+                      ? '在侧栏预览与在线编辑'
+                      : isLegacyOffice
+                        ? '只读高保真预览（原件零篡改）'
+                        : '在侧栏打开预览',
+                  onClick: () => (isOfd && onPreviewOfd ? onPreviewOfd(row) : onOpenRow(row)),
                 },
                 ...(isLegacyOffice && onConvertLegacyFile
                   ? [
@@ -263,7 +268,7 @@ export function DocTable({
                 {
                   key: 'delete',
                   icon: 'trash',
-                  label: '删除',
+                  label: '移入回收站（7天保留）',
                   tone: 'danger',
                   onClick: () => onDeleteItem(row),
                 },

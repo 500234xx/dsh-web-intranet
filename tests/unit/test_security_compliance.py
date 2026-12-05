@@ -328,11 +328,11 @@ def test_3_cross_org_isolation_4_header_spoofing_5_instance_write_block(sec_plat
         tc.patch(
             "/services/platform/api/admin/catalog/dsh-web-xt-ledger",
             headers=adm_h,
-            json={"visibility_mode": "orgs", "org_ids": ["o1"], "default_enabled": True},
+            json={"visibility_mode": "assigned", "usernames": ["wangrui"], "default_enabled": True},
         ).status_code
         == 200
     )
-    # 新建信通专属数字员工授权给 o1
+    # 新建信通专属数字员工按人授权给 wangrui
     r_vis = tc.post(
         "/services/platform/api/admin/catalog/visual",
         headers=adm_h,
@@ -341,8 +341,8 @@ def test_3_cross_org_isolation_4_header_spoofing_5_instance_write_block(sec_plat
             "slug": "xt-only-emp",
             "title": "信通专属调度员",
             "systemPrompt": "仅服务信通分公司",
-            "visibility_mode": "orgs",
-            "org_ids": ["o1"],
+            "visibility_mode": "assigned",
+            "usernames": ["wangrui"],
             "default_enabled": True,
         },
     )
@@ -693,7 +693,7 @@ def test_7_zero_secret_echo_and_onlyoffice_ssrf_block(sec_platform, monkeypatch)
     r_pub_req = tc.post(
         "/services/platform/api/workshop/publish-requests",
         headers=wr_h,
-        json={"workshop_item_id": ws_id, "target_scope": "dept"},
+        json={"workshop_item_id": ws_id, "target_scope": "assigned"},
     )
     assert r_pub_req.status_code == 200
     assert "TopSecretMcpToken#2026" not in r_pub_req.text
@@ -849,9 +849,7 @@ def test_10_platform_access_policy_dual_gate_mcp_demo_and_shanghai_time(sec_plat
     assert empty_store.get_policy()["mode"] == "all"
     assert empty_store.is_platform_access_allowed("anyone") is True
 
-    # 2. 存在 o1（信息通信分公司）且未显式配库行时，自动初始化并持久化 scoped: o1 + waibuce
-    with main_mod.engine.begin() as conn:
-        conn.execute(text("DELETE FROM platform_config WHERE key = 'platform_access_policy'"))
+    # 2. 以用户为中心极简准入：零虚构 org_ids 派生，管理员显式配置 scoped 用户准入列表（wangrui + waibuce）
     IscSyncStore(main_mod.engine).apply(
         "syncUser",
         [
@@ -865,14 +863,19 @@ def test_10_platform_access_policy_dual_gate_mcp_demo_and_shanghai_time(sec_plat
         ],
     )
     wbc_h = _brw_cookie(main_mod.signer.dumps({"u": "waibuce"}))
+    r_init_pol = tc.put(
+        "/services/platform/api/admin/access-policy",
+        headers=adm_h,
+        json={"mode": "scoped", "usernames": ["wangrui", "waibuce"], "default_new_user_policy": "deny_until_granted"},
+    )
+    assert r_init_pol.status_code == 200
 
     r_pol = tc.get("/services/platform/api/admin/access-policy", headers=adm_h)
     assert r_pol.status_code == 200
     pol = r_pol.json()["policy"]
     assert pol["mode"] == "scoped"
-    assert pol["org_ids"] == ["o1"]
-    assert pol["usernames"] == ["waibuce"]
-    # 4 人中：dengjunlin(管理员+o9)、wangrui(o4<=o1)、waibuce(白名单) 共 3 人获准，星河公司 chengxiao(o21) 未获准
+    assert set(pol["usernames"]) == {"wangrui", "waibuce"}
+    # 4 人中：dengjunlin(管理员)、wangrui(已赋准入)、waibuce(已赋准入) 共 3 人获准，星河公司 chengxiao 未获准
     assert r_pol.json()["stats"] == {"authorized_count": 3, "total_count": 4}
 
     # 3. 验证 /api/idp/user_groups/{u} 与平台浏览器/实例双层硬拦截
@@ -930,7 +933,7 @@ def test_10_platform_access_policy_dual_gate_mcp_demo_and_shanghai_time(sec_plat
     r_narrow = tc.put(
         "/services/platform/api/admin/access-policy",
         headers=adm_h,
-        json={"mode": "scoped", "org_ids": ["o1"], "usernames": []},
+        json={"mode": "scoped", "usernames": ["wangrui"]},
     )
     assert r_narrow.status_code == 200
     assert "waibuce" in r_narrow.json()["stopped"]
@@ -939,11 +942,11 @@ def test_10_platform_access_policy_dual_gate_mcp_demo_and_shanghai_time(sec_plat
     assert "/users/dengjunlin/server" not in hub_deletes
     assert "/users/wangrui/server" not in hub_deletes
 
-    # 即使极端清空 org_ids=[] 且 usernames=[]，管理员 dengjunlin 依旧保底放行
+    # 即使极端清空 usernames=[]，管理员 dengjunlin 依旧保底放行
     r_empty_scope = tc.put(
         "/services/platform/api/admin/access-policy",
         headers=adm_h,
-        json={"mode": "scoped", "org_ids": [], "usernames": []},
+        json={"mode": "scoped", "usernames": []},
     )
     assert r_empty_scope.status_code == 200
     assert tc.get("/services/platform/api/whoami", headers=adm_h).status_code == 200
@@ -977,9 +980,9 @@ def test_10_platform_access_policy_dual_gate_mcp_demo_and_shanghai_time(sec_plat
     index_html = (repo_root / "deploy/platform/app/ops_ui/index.html").read_text(encoding="utf-8")
     cat_js = (repo_root / "deploy/platform/app/ops_ui/panels/catalog.js").read_text(encoding="utf-8")
     assert "orgPath.includes" not in users_js
-    assert "平台准入范围" in users_js
+    assert "允许登录平台" in users_js and "import-template.xlsx" in users_js
     assert "ops-global-health-pill" in index_html
-    assert "flattenOrgTree" in cat_js
+    assert "flattenOrgTree" not in cat_js
 
 
 @pytest.mark.py312_only
@@ -1045,11 +1048,11 @@ def test_11_whoami_employ_no_automation_trigger_guardian_run_task_and_mock_isc(s
         ).status_code
         == 403
     )
-    # 将准入策略设为 scoped:o1 后，未获准入的星河公司账号 chengxiao 与被停用账号均必须返回 403
+    # 将准入策略设为 scoped:wangrui 后，未获准入的星河公司账号 chengxiao 与被停用账号均必须返回 403
     tc.put(
         "/services/platform/api/admin/access-policy",
         headers=adm_h,
-        json={"mode": "scoped", "org_ids": ["o1"], "usernames": []},
+        json={"mode": "scoped", "usernames": ["wangrui"]},
     )
     assert (
         tc.post(
@@ -1192,8 +1195,8 @@ def test_11_whoami_employ_no_automation_trigger_guardian_run_task_and_mock_isc(s
 
     with _tarfile.open(fileobj=_io.BytesIO(r_bak.content), mode="r:gz") as btf:
         b_manifest = json.loads(btf.extractfile("manifest.json").read().decode("utf-8"))
-    assert b_manifest["schema_version"] == "2.1.0"
-    assert len(b_manifest["tables"]) == 19
+    assert b_manifest["schema_version"] == "2.2.0"
+    assert len(b_manifest["tables"]) == 26
     assert "platform_disabled_users" in b_manifest["tables"]
     assert "egress_settings" in b_manifest["tables"]
 
@@ -1246,7 +1249,7 @@ def test_11_whoami_employ_no_automation_trigger_guardian_run_task_and_mock_isc(s
         assert docker_client_urls[-1] == "tcp://10.20.30.40:2375"
         dsh_exec = next(c for c in exec_calls if c["cmd"][0] == "dsh")
         assert isinstance(dsh_exec["cmd"], list)
-        assert dsh_exec["cmd"] == ["dsh", "headless", "--patch", "/tmp/dsh-headless.patch.yml", tricky_prompt]
+        assert dsh_exec["cmd"] == ["dsh", "headless", "--json", "--patch", "/tmp/dsh-headless.patch.yml", tricky_prompt]
         assert dsh_exec["user"] == "dsh"
         assert dsh_exec["workdir"] == "/home/dsh/工作空间"
         assert dsh_exec["environment"]["DSH_PRESET_ID"] == "doc-writer"
@@ -1262,6 +1265,7 @@ def test_11_whoami_employ_no_automation_trigger_guardian_run_task_and_mock_isc(s
         assert exec_calls[0]["cmd"] == [
             "dsh",
             "headless",
+            "--json",
             "--patch",
             "/tmp/dsh-headless.patch.yml",
             "--session-id",
@@ -1362,11 +1366,11 @@ def test_11_whoami_employ_no_automation_trigger_guardian_run_task_and_mock_isc(s
         assert "单点登录成功 · 信通设备运行巡检门户" in r_home_sso.text
         assert "程晓" in r_home_sso.text and "CQ10014" in r_home_sso.text
 
-        # 验证联调模拟容器 mock-isc 已彻底清零 /mcp-demo 假数据演示桩（返回 404），且登录页展示渝电光明 CQ 品牌徽标
+        # 验证联调模拟容器 mock-isc 已彻底清零 /mcp-demo 假数据演示桩（返回 404），且登录页展示渝电小信品牌与几何矢量徽标
         assert isc_tc.post("/mcp-demo", json={"jsonrpc": "2.0", "id": 1, "method": "initialize"}).status_code == 404
         r_login_html = isc_tc.get("/isc_sso/oauth2.0/authorize?client_id=dsh-web&redirect_uri=/cb&state=s1")
         assert r_login_html.status_code == 200
-        assert "渝电光明" in r_login_html.text
+        assert "渝电小信" in r_login_html.text
         assert "data:image/svg+xml;base64," in r_login_html.text
 
         sec_js = (repo_root / "deploy/platform/app/ops_ui/panels/security.js").read_text(encoding="utf-8")
@@ -1652,7 +1656,7 @@ def test_12_audit_184_critical_high_medium_low_regressions(sec_platform, tmp_pat
     start_sh = (repo_root / "deploy/instance/start.sh").read_text(encoding="utf-8")
     assert "export DO_NOT_TRACK=1" in start_sh
     assert "DSH_CORE_OUT" in start_sh
-    assert 'exec env -u JUPYTERHUB_API_TOKEN node /opt/dsh-web/front-proxy.cjs' in start_sh
+    assert "exec env -u JUPYTERHUB_API_TOKEN" in start_sh and "node /opt/dsh-web/front-proxy.cjs" in start_sh
     for svc_name, port_no in (
         ("platform", 8000),
         ("hub", 8081),

@@ -1,3 +1,4 @@
+import { buildPanelSkeletonHtml } from '../core.js';
 import { renderCatalog } from './catalog.js';
 import { renderExternal } from './external.js';
 import { renderModels } from './models.js';
@@ -33,6 +34,7 @@ export async function renderOperations(view, toolsEl, opts = {}) {
     if (!subView) return;
     const subPanel = document.createElement('div');
     subPanel.style.display = 'contents';
+    subPanel.innerHTML = buildPanelSkeletonHtml();
     const subTools = document.createElement('div');
     subTools.style.display = 'contents';
     subView.replaceChildren(subPanel);

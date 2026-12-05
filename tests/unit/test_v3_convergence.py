@@ -275,26 +275,21 @@ def test_v3_model_pools_custom_headers_and_passthrough_services(v3_app, monkeypa
     assert r_svc.json()["service"]["headers"] == {"X-OCR-Token": "******"}
 
     captured_upstream: dict = {}
-
-    class FakeAsyncClient:
-        def __init__(self, *a, **kw):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *a):
-            return False
-
-        async def request(self, method, url, content=None, headers=None):
-            captured_upstream["method"] = method
-            captured_upstream["url"] = url
-            captured_upstream["headers"] = dict(headers or {})
-            return httpx.Response(200, json={"words_result": [{"words": "国网重庆电力"}]})
-
     import app.open_gateway as og_mod
 
-    monkeypatch.setattr(og_mod.httpx, "AsyncClient", FakeAsyncClient)
+    real_async_client = httpx.AsyncClient
+
+    def _mock_ocr_handler(req: httpx.Request) -> httpx.Response:
+        captured_upstream["method"] = req.method
+        captured_upstream["url"] = str(req.url)
+        captured_upstream["headers"] = req.headers
+        return httpx.Response(200, json={"words_result": [{"words": "国网重庆电力"}]})
+
+    monkeypatch.setattr(
+        og_mod.httpx,
+        "AsyncClient",
+        lambda *a, **kw: real_async_client(transport=httpx.MockTransport(_mock_ocr_handler)),
+    )
 
     r_pass = tc.post("/api/open/v1/ocr-pro/v1/recognize?lang=zh", json={"img": "b64"})
     assert r_pass.status_code == 200
@@ -618,13 +613,13 @@ def test_v3_native_bundle_preset_extraction_cordis_dev_and_preflight_7_checks(v3
     assert child_key in presets_after
     assert presets_after[child_key]["source"] == "app_bundle"
 
-    # 更新父应用可见组织范围时，随包原生专员自动同步组织范围
+    # 更新父应用可见用户范围时，随包原生专员自动同步授权用户集合
     r_acl = tc.patch(
         "/api/admin/catalog/dsh-web-audit-workbench",
-        json={"visibility_mode": "orgs", "org_ids": ["org_cq"]},
+        json={"visibility_mode": "assigned", "usernames": ["alice"]},
     )
     assert r_acl.status_code == 200
-    assert main_mod.catalog_store.get_item(child_key)["org_ids"] == ["org_cq"]
+    assert main_mod.catalog_store.get_item(child_key)["usernames"] == ["alice"]
 
     # 下架父应用时，随包原生专员同步清零不留孤儿行
     r_del = tc.delete("/api/admin/catalog/dsh-web-audit-workbench")

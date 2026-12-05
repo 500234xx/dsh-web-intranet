@@ -39,7 +39,8 @@ __export(client_exports, {
   inject: () => inject
 });
 module.exports = __toCommonJS(client_exports);
-var import_react9 = __toESM(require("react"), 1);
+var import_react13 = __toESM(require("react"), 1);
+var import_react_dom3 = require("react-dom");
 
 // deploy/instance/ui-kit/src/icons.js
 var import_react = __toESM(require("react"), 1);
@@ -97,7 +98,18 @@ var ICONS = {
   filter: ["M22 3H2l8 9.46V19l4 2v-8.54L22 3z"],
   building: ["M4 22h16", "M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18", "M10 6h4", "M10 10h4", "M10 14h4", "M10 18h4"],
   message: ["M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"],
-  play: ["m5 3 14 9-14 9V3z"]
+  play: ["m5 3 14 9-14 9V3z"],
+  pause: ["M6 4h4v16H6z", "M14 4h4v16h-4z"],
+  stop: ["M6 6h12v12H6z"],
+  bolt: ["M13 2 3 14h9l-1 8 10-12h-9l1-8z"],
+  spark: ["M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z"],
+  mic: ["M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z", "M19 10v2a7 7 0 0 1-14 0v-2", "M12 19v3", "M8 22h8"],
+  waveform: ["M2 12h2", "M6 8v8", "M10 4v16", "M14 7v10", "M18 9v6", "M22 12h-2"],
+  command: ["M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z"],
+  megaphone: ["m3 11 18-5v12L3 13v-2z", "M11.6 16.8a3 3 0 1 1-5.8-1.6"],
+  feedback: ["M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"],
+  compass: ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z", "m16.24 7.76-2.12 6.36-6.36 2.12 2.12-6.36 6.36-2.12Z"],
+  video: ["m22 8-6 4 6 4V8Z", "M2 6h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z"]
 };
 function Icon({ name, size = 16, filled = false, className = "", title, style }) {
   const paths = ICONS[name] || ICONS.info;
@@ -124,18 +136,18 @@ function Icon({ name, size = 16, filled = false, className = "", title, style })
 }
 
 // deploy/instance/ui-kit/src/brand.js
-var DEFAULT_PRODUCT_NAME = "渝电光明";
-var BRAND_LOGO_DATA_URI = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA5NiA5NiIgZmlsbD0ibm9uZSI+CiAgPGRlZnM+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImNxLWJnIiB4MT0iMTAiIHkxPSI2IiB4Mj0iODYiIHkyPSI5MCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjMEI5NDdDIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iNTIlIiBzdG9wLWNvbG9yPSIjMDA2QjVCIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzAwNDkzRSIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0iY3EtcmltIiB4MT0iMTQiIHkxPSI2IiB4Mj0iODIiIHkyPSI5MCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjOUFGOEUxIiBzdG9wLW9wYWNpdHk9IjAuMzgiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSI1NSUiIHN0b3AtY29sb3I9IiNGRkZGRkYiIHN0b3Atb3BhY2l0eT0iMC4wNiIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiMwMDJFMjciIHN0b3Atb3BhY2l0eT0iMC4yOCIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0iY3EtdGFpbCIgeDE9IjY2IiB5MT0iNTIiIHgyPSI4MCIgeTI9IjY2IiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiNGRkZGRkYiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjOUVGN0UyIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogIDwvZGVmcz4KICA8cmVjdCB4PSI0IiB5PSI0IiB3aWR0aD0iODgiIGhlaWdodD0iODgiIHJ4PSIyMiIgZmlsbD0idXJsKCNjcS1iZykiLz4KICA8cmVjdCB4PSI0Ljc1IiB5PSI0Ljc1IiB3aWR0aD0iODYuNSIgaGVpZ2h0PSI4Ni41IiByeD0iMjEuMjUiIHN0cm9rZT0idXJsKCNjcS1yaW0pIiBzdHJva2Utd2lkdGg9IjEuNSIvPgogIDxwYXRoIGQ9Ik0zOC45IDM3LjJBMTQuNSAxNC41IDAgMSAwIDM4LjkgNTguOCIgc3Ryb2tlPSIjRkZGRkZGIiBzdHJva2Utd2lkdGg9IjcuNiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+CiAgPGNpcmNsZSBjeD0iNjMuNiIgY3k9IjQ4IiByPSIxNC41IiBzdHJva2U9IiNGRkZGRkYiIHN0cm9rZS13aWR0aD0iNy42Ii8+CiAgPHBhdGggZD0iTTY4LjYgNTMuNkw3OS4yIDY0LjIiIHN0cm9rZT0idXJsKCNjcS10YWlsKSIgc3Ryb2tlLXdpZHRoPSI3LjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgo8L3N2Zz4=";
+var DEFAULT_PRODUCT_NAME = "渝电小信";
+var BRAND_LOGO_DATA_URI = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA5NiA5NiIgZmlsbD0ibm9uZSI+CiAgPGRlZnM+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9Inl4LWJnIiB4MT0iOCIgeTE9IjYiIHgyPSI4OCIgeTI9IjkwIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiMwRUE4OEQiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSI1MCUiIHN0b3AtY29sb3I9IiMwMDZCNUIiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMDAzRDMzIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJ5eC1yaW0iIHgxPSIxMiIgeTE9IjYiIHgyPSI4NCIgeTI9IjkwIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiNCMEZGRjAiIHN0b3Atb3BhY2l0eT0iMC40OCIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjUyJSIgc3RvcC1jb2xvcj0iI0ZGRkZGRiIgc3RvcC1vcGFjaXR5PSIwLjEwIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzAwMjgyMSIgc3RvcC1vcGFjaXR5PSIwLjM1Ii8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJ5eC1wcmlzbSIgeDE9IjI2IiB5MT0iMTgiIHgyPSI3MCIgeTI9Ijc4IiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiM4REZDRTYiIHN0b3Atb3BhY2l0eT0iMC4yNiIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiMwMEI4OUMiIHN0b3Atb3BhY2l0eT0iMC4wNiIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0ieXgtd2F2ZSIgeDE9IjE4IiB5MT0iNDgiIHgyPSI3OCIgeTI9IjQ4IiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiNEN0ZGRjYiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSI0OCUiIHN0b3AtY29sb3I9IiNGRkZGRkYiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjOUJGOEU0Ii8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogIDwvZGVmcz4KICA8cmVjdCB4PSI0IiB5PSI0IiB3aWR0aD0iODgiIGhlaWdodD0iODgiIHJ4PSIyMiIgZmlsbD0idXJsKCN5eC1iZykiLz4KICA8cmVjdCB4PSI0Ljc1IiB5PSI0Ljc1IiB3aWR0aD0iODYuNSIgaGVpZ2h0PSI4Ni41IiByeD0iMjEuMjUiIHN0cm9rZT0idXJsKCN5eC1yaW0pIiBzdHJva2Utd2lkdGg9IjEuNSIvPgogIDxwb2x5Z29uIHBvaW50cz0iNDgsMTUgNzYsMzEuNSA3Niw2NC41IDQ4LDgxIDIwLDY0LjUgMjAsMzEuNSIgZmlsbD0idXJsKCN5eC1wcmlzbSkiIHN0cm9rZT0iIzlDRjlFNiIgc3Ryb2tlLW9wYWNpdHk9IjAuMzQiIHN0cm9rZS13aWR0aD0iMS42IiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+CiAgPGNpcmNsZSBjeD0iNDgiIGN5PSI0OCIgcj0iMjIiIHN0cm9rZT0iIzhFRjdFMiIgc3Ryb2tlLW9wYWNpdHk9IjAuMjIiIHN0cm9rZS13aWR0aD0iMS41Ii8+CiAgPHBhdGggZD0iTTE5IDUxSDMxLjVMNDEuNSAyN0w1My41IDY4TDYzIDQyTDY4LjUgNDhINzciIHN0cm9rZT0idXJsKCN5eC13YXZlKSIgc3Ryb2tlLXdpZHRoPSI2LjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPgogIDxjaXJjbGUgY3g9IjE5IiBjeT0iNTEiIHI9IjQuMiIgZmlsbD0iI0ZGRkZGRiIvPgogIDxjaXJjbGUgY3g9IjQxLjUiIGN5PSIyNyIgcj0iMy42IiBmaWxsPSIjQjhGRkYwIi8+CiAgPGNpcmNsZSBjeD0iNzciIGN5PSI0OCIgcj0iNSIgZmlsbD0iI0ZGRkZGRiIvPgogIDxjaXJjbGUgY3g9Ijc3IiBjeT0iNDgiIHI9IjguNSIgc3Ryb2tlPSIjOUVGQkU3IiBzdHJva2Utb3BhY2l0eT0iMC40NiIgc3Ryb2tlLXdpZHRoPSIxLjgiLz4KPC9zdmc+";
 
 // deploy/instance/ui-kit/src/utils.js
 var import_react2 = require("react");
 
 // deploy/instance/ui-kit/src/generatedStyles.js
-var QINGHENG_CSS = '/* 青衡设计系统（Qingheng DS）语义令牌 —— 唯一允许定义色值的文件 */\n:root,\nbody,\n.q-root,\n[data-theme="light"] {\n  --q-gray-0: #FFFFFF;\n  --q-gray-25: #FAFBFB;\n  --q-gray-50: #F5F7F7;\n  --q-gray-100: #EEF1F1;\n  --q-gray-150: #E6EAEA;\n  --q-gray-200: #D9DFDE;\n  --q-gray-300: #C2CAC9;\n  --q-gray-400: #97A2A0;\n  --q-gray-500: #727D7B;\n  --q-gray-600: #566160;\n  --q-gray-700: #3D4746;\n  --q-gray-800: #262E2D;\n  --q-gray-900: #141A19;\n\n  --q-teal-50: #EDF6F4;\n  --q-teal-100: #D3EAE5;\n  --q-teal-300: #7FBFB2;\n  --q-teal-500: #14806E;\n  --q-teal-600: #006B5B;\n  --q-teal-700: #005A4C;\n  --q-teal-800: #00473C;\n\n  --q-red-50: #FDF3F2;\n  --q-red-600: #C8372D;\n  --q-amber-50: #FDF6EA;\n  --q-amber-600: #A8650A;\n\n  /* 三层表面 */\n  --q-bg: var(--dsw-alias-bg-base, #FFFFFF);\n  --q-surface-1: var(--dsw-alias-bg-layer-1, #FAFBFB);\n  --q-surface-2: var(--dsw-alias-bg-layer-2, #F5F7F7);\n  --q-surface-3: var(--dsw-alias-bg-layer-3, #EEF1F1);\n  --q-overlay: #FFFFFF;\n  --q-scrim: rgba(20, 26, 25, 0.32);\n\n  /* 文字灰阶 */\n  --q-text-1: var(--dsw-alias-label-primary, #141A19);\n  --q-text-2: var(--dsw-alias-label-secondary, #566160);\n  --q-text-3: var(--dsw-alias-label-tertiary, #727D7B);\n  --q-text-disabled: #A9B2B0;\n  --q-text-on-brand: #FFFFFF;\n\n  /* 线条 */\n  --q-line: var(--dsw-alias-border-l3, rgba(20, 26, 25, 0.08));\n  --q-line-strong: var(--dsw-alias-border-l2, rgba(20, 26, 25, 0.14));\n\n  /* 品牌与语义 */\n  --q-brand: #006B5B;\n  --q-brand-hover: #005A4C;\n  --q-brand-press: #00473C;\n  --q-brand-subtle: #EDF6F4;\n  --q-brand-text: #006B5B;\n  --q-focus: 0 0 0 3px rgba(0, 107, 91, 0.20);\n\n  --q-danger: #C8372D;\n  --q-danger-subtle: #FDF3F2;\n  --q-warning: #A8650A;\n  --q-warning-subtle: #FDF6EA;\n\n  /* 状态点 */\n  --q-dot-idle: #97A2A0;\n  --q-dot-active: #006B5B;\n  --q-dot-done: #566160;\n  --q-dot-warn: #C98A1A;\n  --q-dot-danger: #C8372D;\n\n  /* 浮层阴影 */\n  --q-shadow-seg: 0 1px 2px rgba(20, 26, 25, 0.08);\n  --q-shadow-pop: 0 0 0 1px rgba(20, 26, 25, 0.06), 0 8px 24px rgba(20, 26, 25, 0.08);\n  --q-shadow-drawer: 0 0 0 1px rgba(20, 26, 25, 0.06), -16px 0 40px rgba(20, 26, 25, 0.10);\n  --q-shadow-modal: 0 0 0 1px rgba(20, 26, 25, 0.06), 0 24px 64px rgba(20, 26, 25, 0.16);\n\n  /* 低饱和头像 6 色板 */\n  --q-av-bg-0: #E6F0EE; --q-av-fg-0: #0F5247;\n  --q-av-bg-1: #E8EDF2; --q-av-fg-1: #2C4863;\n  --q-av-bg-2: #F1ECE4; --q-av-fg-2: #634A26;\n  --q-av-bg-3: #EEEAF1; --q-av-fg-3: #4E3B63;\n  --q-av-bg-4: #ECEFE6; --q-av-fg-4: #3F5228;\n  --q-av-bg-5: #EEF0F0; --q-av-fg-5: #3D4746;\n\n  /* 图表色板 */\n  --q-chart-1: #006B5B;\n  --q-chart-2: #4F7A8A;\n  --q-chart-3: #A88A52;\n  --q-chart-4: #7D6A8C;\n  --q-chart-5: #7F8C5A;\n  --q-chart-6: #9DB0AD;\n  --q-chart-grid: rgba(20, 26, 25, 0.06);\n\n  /* 字体与字阶 */\n  --q-font: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;\n  --q-font-mono: "JetBrains Mono", "SF Mono", Consolas, "Liberation Mono", ui-monospace, monospace;\n\n  --q-fs-caption: 12px;\n  --q-fs-body-sm: 13px;\n  --q-fs-body: 14px;\n  --q-fs-title-sm: 15px;\n  --q-fs-title: 17px;\n  --q-fs-headline: 20px;\n  --q-fs-display: 28px;\n  --q-fs-read: 15px;\n  --q-fs-read-lg: 16px;\n\n  /* 间距与尺寸 */\n  --q-space-1: 4px;\n  --q-space-2: 8px;\n  --q-space-3: 12px;\n  --q-space-4: 16px;\n  --q-space-5: 20px;\n  --q-space-6: 24px;\n  --q-space-8: 32px;\n  --q-space-10: 40px;\n  --q-space-12: 48px;\n  --q-space-16: 64px;\n\n  --q-drawer-s: 480px;\n  --q-drawer-m: 720px;\n  --q-drawer-l: 960px;\n\n  --q-radius-xs: 4px;\n  --q-radius-sm: 6px;\n  --q-radius-md: 8px;\n  --q-radius-lg: 12px;\n\n  --q-ease: cubic-bezier(0.2, 0, 0, 1);\n  --q-dur-1: 120ms;\n  --q-dur-2: 180ms;\n  --q-dur-3: 240ms;\n\n  /* 组件层常用同源语义映射（跟随当前主题自动派发） */\n  --q-canvas: var(--q-bg);\n  --q-surface-0: var(--q-overlay);\n  --q-font-sans: var(--q-font);\n  --q-r-sm: var(--q-radius-sm);\n  --q-r-md: var(--q-radius-md);\n  --q-r-lg: var(--q-radius-lg);\n  --q-r-pill: 999px;\n  --q-warn: var(--q-warning);\n  --q-warn-bg: var(--q-warning-subtle);\n  --q-danger-bg: var(--q-danger-subtle);\n  --q-brand-ink: var(--q-text-on-brand);\n  --q-shadow-card: var(--q-shadow-pop);\n  --q-fs-title-lg: var(--q-fs-headline);\n  --q-lh-title-lg: 28px;\n  --q-lh-title-sm: 22px;\n  --q-dur-fast: var(--q-dur-1);\n  color-scheme: light;\n}\n\n.dark,\nhtml.dark,\nhtml.dark body,\nbody.dark,\n.q-root[data-theme="dark"],\n[data-theme="dark"],\n[data-theme="dark"] body,\n[data-color-scheme="dark"],\n[data-color-scheme="dark"] body,\n[data-color-mode="dark"],\n[data-color-mode="dark"] body,\n[data-ds-theme-source="dark"],\n[data-ds-theme-source="dark"] body,\n[data-ds-dark-theme],\n[data-ds-dark-theme] body,\n:root[data-q-theme="dark"],\n:root[data-q-theme="dark"] body {\n  --q-bg: var(--dsw-alias-bg-base, #111515);\n  --q-surface-1: var(--dsw-alias-bg-layer-1, #161B1B);\n  --q-surface-2: var(--dsw-alias-bg-layer-2, #1C2221);\n  --q-surface-3: var(--dsw-alias-bg-layer-3, #232A29);\n  --q-overlay: #1A1F1F;\n  --q-scrim: rgba(0, 0, 0, 0.56);\n\n  --q-text-1: var(--dsw-alias-label-primary, #E7EBEA);\n  --q-text-2: var(--dsw-alias-label-secondary, #A6AFAD);\n  --q-text-3: var(--dsw-alias-label-tertiary, #7D8785);\n  --q-text-disabled: #566060;\n  --q-text-on-brand: #06201B;\n\n  --q-line: var(--dsw-alias-border-l3, rgba(255, 255, 255, 0.08));\n  --q-line-strong: var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.15));\n\n  --q-brand: #3FB29E;\n  --q-brand-hover: #5CC2B0;\n  --q-brand-press: #2E9886;\n  --q-brand-subtle: rgba(63, 178, 158, 0.14);\n  --q-brand-text: #6CCAB8;\n  --q-focus: 0 0 0 3px rgba(63, 178, 158, 0.32);\n\n  --q-danger: #F0796F;\n  --q-danger-subtle: rgba(240, 121, 111, 0.14);\n  --q-warning: #E2A54A;\n  --q-warning-subtle: rgba(226, 165, 74, 0.14);\n\n  --q-dot-idle: #6B7573;\n  --q-dot-active: #3FB29E;\n  --q-dot-done: #A6AFAD;\n  --q-dot-warn: #E2A54A;\n  --q-dot-danger: #F0796F;\n\n  --q-shadow-seg: 0 1px 2px rgba(0, 0, 0, 0.36);\n  --q-shadow-pop: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 8px 24px rgba(0, 0, 0, 0.44);\n  --q-shadow-drawer: 0 0 0 1px rgba(255, 255, 255, 0.08), -16px 0 40px rgba(0, 0, 0, 0.48);\n  --q-shadow-modal: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 24px 64px rgba(0, 0, 0, 0.56);\n\n  --q-av-bg-0: rgba(63, 178, 158, 0.18); --q-av-fg-0: #7AD6C5;\n  --q-av-bg-1: rgba(111, 155, 171, 0.20); --q-av-fg-1: #B4D2DE;\n  --q-av-bg-2: rgba(201, 168, 104, 0.18); --q-av-fg-2: #E2C995;\n  --q-av-bg-3: rgba(156, 136, 174, 0.20); --q-av-fg-3: #D0C2DE;\n  --q-av-bg-4: rgba(157, 170, 116, 0.18); --q-av-fg-4: #C7D4A3;\n  --q-av-bg-5: rgba(166, 175, 173, 0.16); --q-av-fg-5: #CFD6D5;\n\n  --q-chart-1: #4CC3AE;\n  --q-chart-2: #6F9BAB;\n  --q-chart-3: #C9A868;\n  --q-chart-4: #9C88AE;\n  --q-chart-5: #9DAA74;\n  --q-chart-6: #5C7470;\n  --q-chart-grid: rgba(255, 255, 255, 0.07);\n  color-scheme: dark;\n}\n\n/* 青衡设计系统排版基线与双态布局骨架 */\n.q-root,\n.q-portal-root {\n  font-family: var(--q-font);\n  font-size: var(--q-fs-body);\n  line-height: 22px;\n  color: var(--q-text-1);\n  font-feature-settings: "tnum" 1;\n  -webkit-font-smoothing: antialiased;\n  box-sizing: border-box;\n}\n\n.q-root *,\n.q-root *::before,\n.q-root *::after,\n.q-portal-root *,\n.q-portal-root *::before,\n.q-portal-root *::after {\n  box-sizing: border-box;\n}\n\n.q-root {\n  width: 100%;\n  min-height: 100%;\n  background: var(--q-bg);\n}\n\n.q-page {\n  width: 100%;\n  max-width: 1440px;\n  margin: 0 auto;\n  padding: var(--q-space-6) var(--q-space-8) var(--q-space-10);\n}\n\n@media (max-width: 1024px) {\n  .q-page {\n    padding: var(--q-space-5) var(--q-space-5) var(--q-space-8);\n  }\n}\n\n/* 阅读与创作态版心（约 40 汉字/行） */\n.q-canvas-read {\n  width: 100%;\n  max-width: 720px;\n  margin: 0 auto;\n}\n\n.q-canvas-read--wide {\n  width: 100%;\n  max-width: 760px;\n  margin: 0 auto;\n}\n\n.q-prose {\n  font-size: var(--q-fs-read);\n  line-height: 26px;\n  color: var(--q-text-1);\n  text-wrap: pretty;\n  word-break: break-word;\n  white-space: pre-wrap;\n}\n\n.q-prose--lg {\n  font-size: var(--q-fs-read-lg);\n  line-height: 28px;\n}\n\n.q-prose p + p {\n  margin-top: var(--q-space-3);\n}\n\n.q-page-head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-4);\n  margin-bottom: var(--q-space-5);\n  flex-wrap: wrap;\n}\n\n.q-page-title {\n  margin: 0;\n  font-size: var(--q-fs-headline);\n  line-height: 28px;\n  font-weight: 600;\n  color: var(--q-text-1);\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-2);\n}\n\n.q-page-meta {\n  margin-top: 2px;\n  font-size: var(--q-fs-caption);\n  line-height: 18px;\n  color: var(--q-text-3);\n}\n\n.q-section {\n  margin-top: var(--q-space-8);\n}\n\n.q-section:first-child {\n  margin-top: 0;\n}\n\n.q-section-head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  margin-bottom: var(--q-space-3);\n  flex-wrap: wrap;\n}\n\n.q-section-title {\n  margin: 0;\n  font-size: var(--q-fs-title-sm);\n  line-height: 22px;\n  font-weight: 600;\n  color: var(--q-text-1);\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-2);\n}\n\n/* 无框表面面板 —— 仅靠底色明度差分区，不画边框 */\n.q-panel {\n  background: var(--q-surface-1);\n  border-radius: var(--q-radius-lg);\n  padding: var(--q-space-6);\n}\n\n.q-panel--compact {\n  padding: var(--q-space-4) var(--q-space-5);\n}\n\n.q-panel--highlight {\n  background: var(--q-brand-subtle);\n  border-radius: var(--q-radius-lg);\n  padding: var(--q-space-5);\n}\n\n.q-toolbar {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  margin-bottom: var(--q-space-4);\n  flex-wrap: wrap;\n}\n\n.q-toolbar__group {\n  display: flex;\n  align-items: center;\n  gap: var(--q-space-2);\n  flex-wrap: wrap;\n}\n\n.q-code {\n  font-family: var(--q-font-mono);\n  font-size: var(--q-fs-caption);\n  line-height: 18px;\n  color: var(--q-text-3);\n  font-weight: 400;\n  white-space: nowrap;\n}\n\n.q-mono {\n  font-family: var(--q-font-mono);\n  font-variant-numeric: tabular-nums;\n}\n\n.q-sep {\n  color: var(--q-text-3);\n  margin: 0 var(--q-space-1);\n  user-select: none;\n}\n\n.q-nowrap {\n  white-space: nowrap;\n}\n\n.q-muted {\n  color: var(--q-text-2);\n}\n\n.q-subtle {\n  color: var(--q-text-3);\n  font-size: var(--q-fs-caption);\n  line-height: 18px;\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .q-root *,\n  .q-portal-root * {\n    transition-duration: 0ms !important;\n    animation: none !important;\n  }\n}\n\n/* 青衡设计系统核心组件样式（q-* 命名空间，100% 令牌驱动） */\n\n/* 1. Button & IconButton */\n.q-btn {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  gap: 6px;\n  font: 500 var(--q-fs-body)/22px var(--q-font);\n  border: 0;\n  border-radius: var(--q-radius-md);\n  cursor: pointer;\n  white-space: nowrap;\n  text-decoration: none;\n  flex-shrink: 0;\n  transition: background var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease);\n}\n.q-btn--sm { height: 28px; padding: 0 10px; font-size: var(--q-fs-body-sm); line-height: 20px; border-radius: var(--q-radius-sm); }\n.q-btn--md { height: 32px; padding: 0 12px; }\n.q-btn--lg { height: 36px; padding: 0 16px; }\n\n.q-btn--primary { background: var(--q-brand); color: var(--q-text-on-brand); }\n.q-btn--primary:hover { background: var(--q-brand-hover); }\n.q-btn--primary:active { background: var(--q-brand-press); }\n\n.q-btn--secondary { background: var(--q-surface-2); color: var(--q-text-1); }\n.q-btn--secondary:hover { background: var(--q-surface-3); }\n\n.q-btn--ghost { background: transparent; color: var(--q-text-2); }\n.q-btn--ghost:hover { background: var(--q-surface-2); color: var(--q-text-1); }\n\n.q-btn--danger { background: transparent; color: var(--q-danger); }\n.q-btn--danger:hover { background: var(--q-danger-subtle); }\n\n.q-btn--danger-solid { background: var(--q-danger); color: var(--q-gray-0); }\n.q-btn--danger-solid:hover { opacity: 0.92; }\n\n.q-btn:focus-visible,\n.q-icon-btn:focus-visible {\n  outline: none;\n  box-shadow: var(--q-focus);\n}\n\n.q-btn[disabled],\n.q-btn[aria-busy="true"],\n.q-icon-btn[disabled] {\n  opacity: 0.48;\n  pointer-events: none;\n}\n\n.q-icon {\n  display: inline-block;\n  vertical-align: middle;\n  flex-shrink: 0;\n}\n\n.q-spin {\n  width: 14px;\n  height: 14px;\n  border: 1.75px solid currentColor;\n  border-right-color: transparent;\n  border-radius: 999px;\n  animation: q-spin 0.65s linear infinite;\n  flex-shrink: 0;\n}\n\n@keyframes q-spin {\n  to { transform: rotate(360deg); }\n}\n\n.q-icon-btn {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 32px;\n  height: 32px;\n  padding: 0;\n  border: 0;\n  border-radius: var(--q-radius-md);\n  background: transparent;\n  color: var(--q-text-3);\n  cursor: pointer;\n  flex-shrink: 0;\n  transition: background var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease);\n}\n.q-icon-btn--sm { width: 28px; height: 28px; border-radius: var(--q-radius-sm); }\n.q-icon-btn:hover { background: var(--q-surface-2); color: var(--q-text-1); }\n\n/* 2. Input / Search / Textarea / Field */\n.q-input {\n  height: 32px;\n  width: 100%;\n  padding: 0 12px;\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  background: var(--q-bg);\n  border: 1px solid var(--q-line-strong);\n  border-radius: var(--q-radius-md);\n  transition: border-color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease), width var(--q-dur-2) var(--q-ease);\n}\n.q-input--sm { height: 28px; padding: 0 10px; font-size: var(--q-fs-body-sm); border-radius: var(--q-radius-sm); }\n.q-input::placeholder,\n.q-textarea::placeholder { color: var(--q-text-3); }\n.q-input:hover,\n.q-textarea:hover { border-color: color-mix(in srgb, var(--q-text-1) 24%, transparent); }\n.q-input:focus,\n.q-textarea:focus { outline: none; border-color: var(--q-brand); box-shadow: var(--q-focus); }\n.q-input[aria-invalid="true"],\n.q-textarea[aria-invalid="true"] { border-color: var(--q-danger); }\n.q-input[readonly],\n.q-input[disabled],\n.q-textarea[readonly],\n.q-textarea[disabled] {\n  background: var(--q-surface-1);\n  color: var(--q-text-2);\n}\n\n.q-search-wrap {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  width: 240px;\n  max-width: 100%;\n  transition: width var(--q-dur-2) var(--q-ease);\n}\n.q-search-wrap:focus-within { width: 300px; }\n.q-search-wrap__icon {\n  position: absolute;\n  left: 10px;\n  color: var(--q-text-3);\n  pointer-events: none;\n}\n.q-search-wrap .q-input { padding-left: 32px; padding-right: 28px; }\n.q-search-wrap__clear {\n  position: absolute;\n  right: 4px;\n  width: 22px;\n  height: 22px;\n  border: 0;\n  border-radius: var(--q-radius-xs);\n  background: transparent;\n  color: var(--q-text-3);\n  cursor: pointer;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n}\n.q-search-wrap__clear:hover { color: var(--q-text-1); background: var(--q-surface-2); }\n\n.q-textarea {\n  width: 100%;\n  min-height: 88px;\n  padding: 8px 12px;\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  background: var(--q-bg);\n  border: 1px solid var(--q-line-strong);\n  border-radius: var(--q-radius-md);\n  resize: vertical;\n  transition: border-color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease);\n}\n.q-textarea--read {\n  font-size: var(--q-fs-read);\n  line-height: 26px;\n  padding: 12px 16px;\n  min-height: 160px;\n}\n.q-textarea--doc {\n  font-size: var(--q-fs-read-lg);\n  line-height: 28px;\n  padding: 16px 20px;\n  min-height: 360px;\n}\n\n.q-field { display: grid; gap: 6px; margin-bottom: var(--q-space-5); }\n.q-field:last-child { margin-bottom: 0; }\n.q-field__label {\n  font: 500 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n}\n.q-field__hint { font: 400 var(--q-fs-caption)/18px var(--q-font); color: var(--q-text-3); }\n.q-field__error { font: 400 var(--q-fs-caption)/18px var(--q-font); color: var(--q-danger); }\n\n/* 3. Popover / Combobox / DropdownMenu */\n.q-combo { position: relative; display: inline-block; width: 100%; min-width: 140px; }\n.q-combo--inline { width: auto; min-width: 148px; }\n.q-combo__trigger {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 8px;\n  text-align: left;\n  cursor: pointer;\n}\n.q-combo__value {\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  flex: 1;\n  min-width: 0;\n}\n.q-combo__placeholder { color: var(--q-text-3); }\n.q-combo__meta { color: var(--q-text-3); font-size: var(--q-fs-caption); }\n\n.q-pop {\n  background: var(--q-overlay);\n  color: var(--q-text-1);\n  border-radius: var(--q-radius-md);\n  box-shadow: var(--q-shadow-pop);\n  padding: 4px;\n  max-height: 320px;\n  overflow-y: auto;\n  z-index: 1200;\n}\n.q-combo__search-box { padding: 4px 4px 6px; position: sticky; top: 0; background: var(--q-overlay); z-index: 1; }\n.q-combo__group {\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  padding: 8px 8px 4px;\n}\n.q-combo__option {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 12px;\n  min-height: 32px;\n  padding: 4px 8px;\n  border-radius: var(--q-radius-sm);\n  font-size: var(--q-fs-body);\n  line-height: 20px;\n  color: var(--q-text-1);\n  cursor: pointer;\n  border: 0;\n  width: 100%;\n  background: transparent;\n  text-align: left;\n}\n.q-combo__option:hover,\n.q-combo__option[data-active="true"] { background: var(--q-surface-2); }\n.q-combo__option[aria-selected="true"] { color: var(--q-brand-text); font-weight: 500; background: var(--q-brand-subtle); }\n.q-combo__option-sub { font-size: var(--q-fs-caption); color: var(--q-text-3); white-space: nowrap; }\n\n.q-menu-item {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  width: 100%;\n  height: 32px;\n  padding: 0 10px;\n  border: 0;\n  border-radius: var(--q-radius-sm);\n  background: transparent;\n  color: var(--q-text-1);\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  cursor: pointer;\n  text-align: left;\n  white-space: nowrap;\n}\n.q-menu-item:hover { background: var(--q-surface-2); }\n.q-menu-item[data-tone="danger"] { color: var(--q-danger); }\n.q-menu-item[data-tone="danger"]:hover { background: var(--q-danger-subtle); }\n.q-menu-sep { height: 1px; background: var(--q-line); margin: 4px 0; }\n\n/* 4. Tabs & Segmented */\n.q-tabs {\n  display: flex;\n  align-items: center;\n  gap: var(--q-space-6);\n  border-bottom: 1px solid var(--q-line);\n  margin-bottom: var(--q-space-5);\n  overflow-x: auto;\n  overflow-y: hidden;\n  scrollbar-width: none;\n}\n.q-tabs::-webkit-scrollbar { display: none; }\n.q-tabs--sm { gap: var(--q-space-4); margin-bottom: var(--q-space-3); }\n.q-tab {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  padding: 10px 0;\n  border: 0;\n  background: transparent;\n  font: 500 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-2);\n  cursor: pointer;\n  white-space: nowrap;\n  flex-shrink: 0;\n  transition: color var(--q-dur-1) var(--q-ease);\n}\n.q-tabs--sm .q-tab { font-size: var(--q-fs-body-sm); padding: 8px 0; }\n.q-tab:hover { color: var(--q-text-1); }\n.q-tab[aria-selected="true"] { color: var(--q-text-1); font-weight: 600; }\n.q-tab[aria-selected="true"]::after {\n  content: "";\n  position: absolute;\n  left: 0;\n  right: 0;\n  bottom: 0;\n  height: 2px;\n  background: var(--q-brand);\n  border-radius: 2px;\n}\n\n.q-seg {\n  display: inline-flex;\n  align-items: center;\n  gap: 2px;\n  padding: 2px;\n  background: var(--q-surface-2);\n  border-radius: var(--q-radius-md);\n}\n.q-seg__item {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  height: 28px;\n  padding: 0 12px;\n  border: 0;\n  border-radius: var(--q-radius-sm);\n  background: transparent;\n  color: var(--q-text-2);\n  font: 500 var(--q-fs-body-sm)/20px var(--q-font);\n  cursor: pointer;\n  white-space: nowrap;\n  transition: background var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease);\n}\n.q-seg__item:hover { color: var(--q-text-1); }\n.q-seg__item[aria-pressed="true"],\n.q-seg__item[aria-selected="true"] {\n  background: var(--q-bg);\n  color: var(--q-text-1);\n  box-shadow: var(--q-shadow-seg);\n}\n\n/* 5. StatusDot / Tag / CountBadge */\n.q-status {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  white-space: nowrap;\n}\n.q-status__dot {\n  width: 6px;\n  height: 6px;\n  border-radius: 999px;\n  background: var(--q-dot-idle);\n  flex-shrink: 0;\n}\n.q-status[data-tone="active"],\n.q-status[data-tone="ok"] { color: var(--q-text-1); }\n.q-status[data-tone="active"] .q-status__dot,\n.q-status[data-tone="ok"] .q-status__dot { background: var(--q-dot-active); }\n.q-status[data-tone="done"] { color: var(--q-text-2); }\n.q-status[data-tone="done"] .q-status__dot { background: var(--q-dot-done); }\n.q-status[data-tone="warn"] { color: var(--q-warning); }\n.q-status[data-tone="warn"] .q-status__dot { background: var(--q-dot-warn); }\n.q-status[data-tone="danger"] { color: var(--q-danger); font-weight: 500; }\n.q-status[data-tone="danger"] .q-status__dot { background: var(--q-dot-danger); }\n\n.q-tag {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  height: 22px;\n  padding: 0 8px;\n  border-radius: var(--q-radius-xs);\n  background: var(--q-surface-2);\n  color: var(--q-text-2);\n  font: 400 var(--q-fs-caption)/22px var(--q-font);\n  white-space: nowrap;\n}\n.q-tag__rm {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 16px;\n  height: 16px;\n  padding: 0;\n  margin-right: -4px;\n  border: 0;\n  border-radius: var(--q-radius-xs);\n  background: transparent;\n  color: var(--q-text-3);\n  cursor: pointer;\n}\n.q-tag__rm:hover { color: var(--q-text-1); background: var(--q-surface-3); }\n\n.q-count {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  min-width: 18px;\n  height: 18px;\n  padding: 0 5px;\n  border-radius: 999px;\n  background: var(--q-surface-3);\n  color: var(--q-text-2);\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  font-variant-numeric: tabular-nums;\n}\n.q-count[data-tone="danger"] { background: var(--q-danger); color: var(--q-gray-0); }\n.q-count[data-tone="warn"] { background: var(--q-warning-subtle); color: var(--q-warning); }\n.q-count[data-tone="brand"] { background: var(--q-brand-subtle); color: var(--q-brand-text); }\n\n/* 6. DataTable（无外框，固定右侧操作列 + 响应式列优先级） */\n.q-table-wrap {\n  width: 100%;\n  overflow-x: auto;\n  scrollbar-gutter: stable;\n}\n.q-table {\n  width: 100%;\n  border-collapse: separate;\n  border-spacing: 0;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-1);\n}\n.q-table th {\n  position: sticky;\n  top: 0;\n  z-index: 2;\n  background: var(--q-bg);\n  height: 38px;\n  padding: 0 12px;\n  text-align: left;\n  vertical-align: middle;\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  border-bottom: 1px solid var(--q-line);\n  white-space: nowrap;\n}\n.q-table td {\n  padding: 12px;\n  border-bottom: 1px solid var(--q-line);\n  vertical-align: middle;\n}\n.q-table--compact td { padding: 8px 12px; }\n.q-row { transition: background var(--q-dur-1) var(--q-ease); }\n.q-row--clickable { cursor: pointer; }\n.q-row:hover td { background: var(--q-surface-1); }\n.q-row[aria-selected="true"] td { background: var(--q-brand-subtle); }\n\n.q-cell-title {\n  font: 500 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  display: -webkit-box;\n  -webkit-line-clamp: 2;\n  -webkit-box-orient: vertical;\n  overflow: hidden;\n}\n.q-cell-meta {\n  margin-top: 2px;\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  flex-wrap: wrap;\n}\n.q-col-main { min-width: 280px; }\n.q-col-person { min-width: 76px; white-space: nowrap; }\n.q-col-status { min-width: 160px; white-space: nowrap; }\n.q-table th.q-col-actions,\n.q-table td.q-col-actions,\n.q-col-actions {\n  position: sticky;\n  right: 0;\n  width: 1%;\n  white-space: nowrap;\n  background: var(--q-bg);\n  text-align: right;\n  vertical-align: middle;\n}\n.q-table th.q-col-actions {\n  z-index: 3;\n}\n.q-table td.q-col-actions > div,\n.q-actions {\n  display: inline-flex;\n  align-items: center;\n  justify-content: flex-end;\n  gap: 6px;\n  flex-wrap: nowrap;\n  white-space: nowrap;\n}\n.q-table td.q-col-actions .q-btn {\n  flex-shrink: 0;\n  white-space: nowrap;\n}\n.q-row:hover .q-col-actions { background: var(--q-surface-1); }\n.q-col-actions--hover .q-btn,\n.q-col-actions--hover .q-icon-btn { opacity: 0; transition: opacity var(--q-dur-1) var(--q-ease); }\n.q-row:hover .q-col-actions--hover .q-btn,\n.q-row:hover .q-col-actions--hover .q-icon-btn,\n.q-row:focus-within .q-col-actions--hover .q-btn,\n.q-row:focus-within .q-col-actions--hover .q-icon-btn,\n.q-col-actions[data-always="true"] .q-btn { opacity: 1; }\n@media (hover: none) {\n  .q-col-actions--hover .q-btn,\n  .q-col-actions--hover .q-icon-btn { opacity: 1; }\n}\n@media (max-width: 1100px) {\n  .q-table [data-pri="3"] { display: none; }\n}\n@media (max-width: 900px) {\n  .q-table [data-pri="2"] { display: none; }\n}\n\n/* 行内计数筛选器（台账工具栏） */\n.q-count-filters {\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-3);\n  flex-wrap: wrap;\n}\n.q-count-filter {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  padding: 4px 2px;\n  border: 0;\n  background: transparent;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  cursor: pointer;\n  border-bottom: 2px solid transparent;\n}\n.q-count-filter b { font-weight: 600; color: var(--q-text-1); font-variant-numeric: tabular-nums; }\n.q-count-filter[data-tone="danger"] b { color: var(--q-danger); }\n.q-count-filter[data-tone="warn"] b { color: var(--q-warning); }\n.q-count-filter[aria-pressed="true"] {\n  color: var(--q-brand-text);\n  border-bottom-color: var(--q-brand);\n}\n\n/* 7. Drawer & Modal */\n.q-scrim {\n  position: fixed;\n  inset: 0;\n  background: var(--q-scrim);\n  z-index: 1000;\n  animation: q-fade var(--q-dur-2) var(--q-ease);\n}\n.q-scrim--modal {\n  z-index: 1099;\n}\n.q-drawer {\n  position: fixed;\n  top: 8px;\n  right: 8px;\n  bottom: 8px;\n  width: var(--q-drawer-m);\n  max-width: calc(100vw - 24px);\n  background: var(--q-overlay);\n  color: var(--q-text-1);\n  border-radius: var(--q-radius-lg);\n  box-shadow: var(--q-shadow-drawer);\n  display: flex;\n  flex-direction: column;\n  z-index: 1001;\n  animation: q-slide-in var(--q-dur-3) var(--q-ease);\n}\n.q-drawer--s { width: var(--q-drawer-s); }\n.q-drawer--m { width: var(--q-drawer-m); }\n.q-drawer--l { width: var(--q-drawer-l); }\n\n.q-drawer__head {\n  position: relative;\n  padding: 20px 24px 16px;\n  border-bottom: 1px solid var(--q-line);\n}\n.q-drawer__eyebrow {\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  margin-bottom: 4px;\n  display: flex;\n  align-items: center;\n  gap: 6px;\n}\n.q-drawer__title {\n  margin: 0;\n  font: 600 var(--q-fs-title)/24px var(--q-font);\n  color: var(--q-text-1);\n  padding-right: 72px;\n}\n.q-drawer__hold {\n  margin-top: 8px;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  flex-wrap: wrap;\n}\n.q-drawer__hold b { font-weight: 500; color: var(--q-text-1); }\n.q-drawer__tools {\n  position: absolute;\n  top: 16px;\n  right: 16px;\n  display: flex;\n  align-items: center;\n  gap: 4px;\n}\n.q-drawer__body {\n  flex: 1;\n  overflow-y: auto;\n  padding: 24px;\n}\n.q-drawer__foot {\n  display: flex;\n  align-items: center;\n  justify-content: flex-end;\n  gap: 8px;\n  padding: 12px 24px;\n  border-top: 1px solid var(--q-line);\n  background: var(--q-overlay);\n  border-bottom-left-radius: var(--q-radius-lg);\n  border-bottom-right-radius: var(--q-radius-lg);\n}\n\n.q-modal-wrap {\n  position: fixed;\n  inset: 0;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  padding: 24px;\n  z-index: 1100;\n}\n.q-modal {\n  position: relative;\n  width: 400px;\n  max-width: calc(100vw - 32px);\n  max-height: calc(100vh - 48px);\n  background: var(--q-overlay);\n  color: var(--q-text-1);\n  border-radius: var(--q-radius-lg);\n  box-shadow: var(--q-shadow-modal);\n  display: flex;\n  flex-direction: column;\n  z-index: 1101;\n  animation: q-zoom-in var(--q-dur-2) var(--q-ease);\n}\n.q-modal--m { width: 560px; }\n.q-modal--l { width: 720px; }\n.q-modal__head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 12px;\n  padding: 20px 24px 12px;\n}\n.q-modal__title { margin: 0; font: 600 var(--q-fs-title)/24px var(--q-font); color: var(--q-text-1); }\n.q-modal__body { padding: 4px 24px 20px; overflow-y: auto; font: 400 var(--q-fs-read)/26px var(--q-font); color: var(--q-text-2); white-space: pre-wrap; }\n.q-modal__foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 24px 20px; }\n\n@keyframes q-fade { from { opacity: 0; } to { opacity: 1; } }\n@keyframes q-slide-in { from { transform: translateX(20px); opacity: 0; } to { transform: none; opacity: 1; } }\n@keyframes q-zoom-in { from { transform: scale(0.97); opacity: 0; } to { transform: none; opacity: 1; } }\n\n/* 8. AttentionStrip / InlineNotice / Toast */\n.q-strip {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  width: 100%;\n  min-height: 40px;\n  padding: 8px 16px;\n  margin-bottom: var(--q-space-4);\n  border: 0;\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  color: var(--q-text-2);\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  cursor: pointer;\n  text-align: left;\n  transition: background var(--q-dur-1) var(--q-ease);\n}\n.q-strip:hover { background: var(--q-surface-2); }\n.q-strip__go {\n  margin-left: auto;\n  color: var(--q-text-3);\n  display: inline-flex;\n  align-items: center;\n  gap: 2px;\n}\n\n.q-notice {\n  display: grid;\n  grid-template-columns: 1fr auto;\n  align-items: start;\n  gap: 12px;\n  padding: 12px 16px;\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  color: var(--q-text-1);\n  margin-bottom: var(--q-space-4);\n}\n.q-notice:has(> svg),\n.q-notice:has(> .q-notice__icon) {\n  grid-template-columns: 16px 1fr auto;\n}\n.q-notice__icon { margin-top: 3px; color: var(--q-text-2); }\n.q-notice[data-tone="danger"] { background: var(--q-danger-subtle); }\n.q-notice[data-tone="danger"] .q-notice__icon,\n.q-notice[data-tone="danger"] .q-notice__title { color: var(--q-danger); }\n.q-notice[data-tone="warn"] { background: var(--q-warning-subtle); }\n.q-notice[data-tone="warn"] .q-notice__icon,\n.q-notice[data-tone="warn"] .q-notice__title { color: var(--q-warning); }\n.q-notice[data-tone="brand"] { background: var(--q-brand-subtle); }\n.q-notice[data-tone="brand"] .q-notice__icon,\n.q-notice[data-tone="brand"] .q-notice__title { color: var(--q-brand-text); }\n.q-notice__title { font: 500 var(--q-fs-body)/22px var(--q-font); color: var(--q-text-1); }\n.q-notice__body { margin-top: 4px; font: 400 var(--q-fs-read)/26px var(--q-font); color: var(--q-text-1); white-space: pre-wrap; }\n\n.q-toast-stack {\n  position: fixed;\n  bottom: 24px;\n  left: 50%;\n  transform: translateX(-50%);\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  z-index: 1300;\n  pointer-events: none;\n}\n.q-toast {\n  pointer-events: auto;\n  min-width: 240px;\n  max-width: 480px;\n  padding: 10px 16px;\n  border-radius: var(--q-radius-md);\n  background: var(--q-text-1);\n  color: var(--q-bg);\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  box-shadow: var(--q-shadow-pop);\n  display: flex;\n  align-items: center;\n  gap: 8px;\n}\n.q-toast[data-tone="danger"] { background: var(--q-danger); color: var(--q-gray-0); }\n\n/* 9. MetricStrip（取代七彩顶线 KPI 卡） */\n.q-metrics {\n  display: grid;\n  grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));\n  gap: 12px 0;\n  padding: 4px 0 var(--q-space-5);\n}\n.q-metric {\n  display: flex;\n  flex-direction: column;\n  align-items: flex-start;\n  gap: 4px;\n  padding: 6px 24px;\n  border: 0;\n  border-left: 1px solid var(--q-line);\n  background: transparent;\n  cursor: pointer;\n  text-align: left;\n  font: inherit;\n  border-radius: 0;\n}\n.q-metric--static { cursor: default; }\n.q-metric:first-child { border-left: 0; padding-left: 0; }\n.q-metric__label { font: 400 var(--q-fs-body-sm)/20px var(--q-font); color: var(--q-text-2); }\n.q-metric__value {\n  font: 600 var(--q-fs-display)/36px var(--q-font);\n  color: var(--q-text-1);\n  font-variant-numeric: tabular-nums;\n}\n.q-metric[data-zero="true"] .q-metric__value { color: var(--q-text-3); }\n.q-metric[data-tone="danger"]:not([data-zero="true"]) .q-metric__value { color: var(--q-danger); }\n.q-metric[data-tone="warn"]:not([data-zero="true"]) .q-metric__value { color: var(--q-warning); }\n.q-metric:not(.q-metric--static):hover .q-metric__label { color: var(--q-text-1); }\n.q-metric[aria-pressed="true"] .q-metric__label { color: var(--q-brand-text); font-weight: 500; }\n.q-metric[aria-pressed="true"] .q-metric__value {\n  text-decoration: underline 2px var(--q-brand);\n  text-underline-offset: 6px;\n}\n.q-metric__sub { font: 400 var(--q-fs-caption)/18px var(--q-font); color: var(--q-text-3); }\n\n/* 10. EmptyState & Skeleton */\n.q-empty {\n  display: grid;\n  justify-items: center;\n  gap: 8px;\n  padding: 56px 24px;\n  text-align: center;\n  color: var(--q-text-3);\n}\n.q-empty__title { font: 500 var(--q-fs-body)/22px var(--q-font); color: var(--q-text-1); }\n.q-empty__desc { font: 400 var(--q-fs-body-sm)/20px var(--q-font); color: var(--q-text-2); max-width: 420px; }\n.q-empty__actions { margin-top: 8px; display: flex; gap: 8px; }\n\n.q-skel {\n  background: linear-gradient(90deg, var(--q-surface-2) 0%, var(--q-surface-3) 40%, var(--q-surface-2) 80%);\n  background-size: 200% 100%;\n  animation: q-shimmer 1.4s linear infinite;\n  border-radius: var(--q-radius-xs);\n}\n@keyframes q-shimmer { to { background-position: -200% 0; } }\n\n/* 11. Timeline（收折流转历史，完整显示意见全文） */\n.q-history { margin-top: var(--q-space-6); }\n.q-history__toggle {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  padding: 4px 0;\n  border: 0;\n  background: transparent;\n  font: 500 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  cursor: pointer;\n}\n.q-history__toggle:hover { color: var(--q-text-1); }\n.q-tl { list-style: none; margin: 12px 0 0; padding: 0; }\n.q-tl__item {\n  position: relative;\n  display: grid;\n  grid-template-columns: 96px 1fr;\n  gap: 12px;\n  padding: 0 0 16px 16px;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n}\n.q-tl__item::before {\n  content: "";\n  position: absolute;\n  left: 0;\n  top: 7px;\n  width: 6px;\n  height: 6px;\n  border-radius: 999px;\n  background: var(--q-dot-done);\n}\n.q-tl__item::after {\n  content: "";\n  position: absolute;\n  left: 2.5px;\n  top: 17px;\n  bottom: 0;\n  width: 1px;\n  background: var(--q-line);\n}\n.q-tl__item:last-child::after { display: none; }\n.q-tl__item[data-tone="active"]::before { background: var(--q-dot-active); }\n.q-tl__item[data-tone="danger"]::before { background: var(--q-dot-danger); }\n.q-tl__item[data-tone="idle"]::before { background: var(--q-dot-idle); }\n.q-tl__time { color: var(--q-text-3); font-variant-numeric: tabular-nums; font-size: var(--q-fs-caption); }\n.q-tl__main b { font-weight: 500; color: var(--q-text-1); }\n.q-tl__comment {\n  grid-column: 2;\n  margin-top: 4px;\n  font: 400 var(--q-fs-read)/26px var(--q-font);\n  color: var(--q-text-1);\n  white-space: pre-wrap;\n}\n\n/* 12. Avatar / Switch / Dropzone（无虚线） / HelpTip / Diff */\n.q-avatar {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 32px;\n  height: 32px;\n  border-radius: 999px;\n  font: 600 var(--q-fs-body)/1 var(--q-font);\n  flex-shrink: 0;\n  user-select: none;\n}\n.q-avatar--employee { width: 40px; height: 40px; border-radius: 10px; font-size: var(--q-fs-title-sm); }\n.q-avatar--sm { width: 24px; height: 24px; border-radius: 6px; font-size: var(--q-fs-caption); }\n.q-avatar--employee.q-avatar--sm { width: 24px; height: 24px; border-radius: 6px; font-size: var(--q-fs-caption); }\n.q-avatar[data-slot="0"] { background: var(--q-av-bg-0); color: var(--q-av-fg-0); }\n.q-avatar[data-slot="1"] { background: var(--q-av-bg-1); color: var(--q-av-fg-1); }\n.q-avatar[data-slot="2"] { background: var(--q-av-bg-2); color: var(--q-av-fg-2); }\n.q-avatar[data-slot="3"] { background: var(--q-av-bg-3); color: var(--q-av-fg-3); }\n.q-avatar[data-slot="4"] { background: var(--q-av-bg-4); color: var(--q-av-fg-4); }\n.q-avatar[data-slot="5"] { background: var(--q-av-bg-5); color: var(--q-av-fg-5); }\n\n.q-switch {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  width: 28px;\n  height: 16px;\n  padding: 2px;\n  border: 0;\n  border-radius: 999px;\n  background: var(--q-gray-300);\n  cursor: pointer;\n  flex-shrink: 0;\n  transition: background var(--q-dur-1) var(--q-ease);\n}\n.q-switch[aria-checked="true"] { background: var(--q-brand); }\n.q-switch__thumb {\n  width: 12px;\n  height: 12px;\n  border-radius: 999px;\n  background: var(--q-gray-0);\n  transition: transform var(--q-dur-1) var(--q-ease);\n}\n.q-switch[aria-checked="true"] .q-switch__thumb { transform: translateX(12px); }\n.q-switch[disabled] { opacity: 0.45; pointer-events: none; }\n\n.q-check {\n  display: inline-flex;\n  align-items: center;\n  gap: 8px;\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  cursor: pointer;\n}\n.q-check input[type="checkbox"],\n.q-check input[type="radio"] {\n  width: 16px;\n  height: 16px;\n  margin: 0;\n  accent-color: var(--q-brand);\n}\n\n/* 零虚线拖拽上传区 */\n.q-dropzone {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  padding: var(--q-space-4) var(--q-space-5);\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  border: 1px solid transparent;\n  cursor: pointer;\n  transition: background var(--q-dur-1) var(--q-ease), border-color var(--q-dur-1) var(--q-ease);\n}\n.q-dropzone:hover,\n.q-dropzone[data-drag="true"] {\n  background: var(--q-surface-2);\n  border-color: var(--q-brand);\n}\n\n.q-helptip {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  color: var(--q-text-3);\n  cursor: help;\n}\n.q-helptip__pop {\n  position: absolute;\n  left: 50%;\n  bottom: calc(100% + 8px);\n  transform: translateX(-50%);\n  width: max-content;\n  max-width: 280px;\n  padding: 8px 12px;\n  border-radius: var(--q-radius-md);\n  background: var(--q-overlay);\n  color: var(--q-text-2);\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  box-shadow: var(--q-shadow-pop);\n  z-index: 1250;\n  pointer-events: none;\n  white-space: normal;\n}\n\n/* 智能润色 / 智能汇编 前后对比面板 */\n.q-diff {\n  display: grid;\n  grid-template-columns: 1fr 1fr;\n  gap: var(--q-space-4);\n  padding: var(--q-space-4);\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  margin: var(--q-space-3) 0;\n}\n@media (max-width: 760px) {\n  .q-diff { grid-template-columns: 1fr; }\n}\n.q-diff__col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }\n.q-diff__head { font: 500 var(--q-fs-caption)/18px var(--q-font); color: var(--q-text-3); }\n.q-diff__box {\n  padding: 12px;\n  border-radius: var(--q-radius-sm);\n  background: var(--q-bg);\n  font: 400 var(--q-fs-read)/26px var(--q-font);\n  color: var(--q-text-1);\n  white-space: pre-wrap;\n  max-height: 280px;\n  overflow-y: auto;\n}\n.q-diff__box--new { background: var(--q-brand-subtle); }\n';
+var QINGHENG_CSS = '/* 青衡设计系统（Qingheng DS）语义令牌 —— 唯一允许定义色值的文件 */\n:root {\n  --q-top-banner-h: 0px;\n}\n\n:root,\nbody,\n.q-root,\n[data-theme="light"] {\n  --q-gray-0: #FFFFFF;\n  --q-gray-25: #FAFBFB;\n  --q-gray-50: #F5F7F7;\n  --q-gray-100: #EEF1F1;\n  --q-gray-150: #E6EAEA;\n  --q-gray-200: #D9DFDE;\n  --q-gray-300: #C2CAC9;\n  --q-gray-400: #97A2A0;\n  --q-gray-500: #727D7B;\n  --q-gray-600: #566160;\n  --q-gray-700: #3D4746;\n  --q-gray-800: #262E2D;\n  --q-gray-900: #141A19;\n\n  --q-teal-50: #EDF6F4;\n  --q-teal-100: #D3EAE5;\n  --q-teal-300: #7FBFB2;\n  --q-teal-500: #14806E;\n  --q-teal-600: #006B5B;\n  --q-teal-700: #005A4C;\n  --q-teal-800: #00473C;\n\n  --q-red-50: #FDF3F2;\n  --q-red-600: #C8372D;\n  --q-amber-50: #FDF6EA;\n  --q-amber-600: #A8650A;\n\n  /* 三层表面 */\n  --q-bg: var(--dsw-alias-bg-base, #FFFFFF);\n  --q-surface-1: var(--dsw-alias-bg-layer-1, #FAFBFB);\n  --q-surface-2: var(--dsw-alias-bg-layer-2, #F5F7F7);\n  --q-surface-3: var(--dsw-alias-bg-layer-3, #EEF1F1);\n  --q-overlay: #FFFFFF;\n  --q-scrim: rgba(20, 26, 25, 0.32);\n\n  /* 文字灰阶 */\n  --q-text-1: var(--dsw-alias-label-primary, #141A19);\n  --q-text-2: var(--dsw-alias-label-secondary, #566160);\n  --q-text-3: var(--dsw-alias-label-tertiary, #727D7B);\n  --q-text-disabled: #A9B2B0;\n  --q-text-on-brand: #FFFFFF;\n\n  /* 线条 */\n  --q-line: var(--dsw-alias-border-l3, rgba(20, 26, 25, 0.08));\n  --q-line-strong: var(--dsw-alias-border-l2, rgba(20, 26, 25, 0.14));\n\n  /* 品牌与语义 */\n  --q-brand: #006B5B;\n  --q-brand-hover: #005A4C;\n  --q-brand-press: #00473C;\n  --q-brand-subtle: #EDF6F4;\n  --q-brand-text: #006B5B;\n  --q-focus: 0 0 0 3px rgba(0, 107, 91, 0.20);\n\n  --q-danger: #C8372D;\n  --q-danger-subtle: #FDF3F2;\n  --q-warning: #A8650A;\n  --q-warning-subtle: #FDF6EA;\n\n  /* 状态点 */\n  --q-dot-idle: #97A2A0;\n  --q-dot-active: #006B5B;\n  --q-dot-done: #566160;\n  --q-dot-warn: #C98A1A;\n  --q-dot-danger: #C8372D;\n\n  /* 浮层阴影与青衡 2.0 毛玻璃景深令牌 */\n  --q-glass-bg: rgba(255, 255, 255, 0.84);\n  --q-glass-blur: blur(14px);\n  --q-border-luminous: rgba(0, 107, 91, 0.16);\n  --q-glow-ambient: radial-gradient(640px 140px at 14% 0%, rgba(0, 107, 91, 0.07), transparent 72%);\n  --q-shadow-elevated: 0 0 0 1px rgba(20, 26, 25, 0.06), 0 14px 36px -6px rgba(20, 26, 25, 0.12), 0 4px 12px -2px rgba(0, 107, 91, 0.06);\n  --q-shimmer-grad: linear-gradient(90deg, #F5F7F7 0%, #E6ECEB 45%, #F5F7F7 90%);\n  --q-luminous-inset: inset 0 1px 0 rgba(255, 255, 255, 0.72);\n  --q-shadow-seg: 0 1px 3px rgba(20, 26, 25, 0.09);\n  --q-shadow-pop: 0 0 0 1px rgba(20, 26, 25, 0.07), 0 10px 28px rgba(20, 26, 25, 0.10);\n  --q-shadow-drawer: 0 0 0 1px rgba(20, 26, 25, 0.07), -18px 0 44px rgba(20, 26, 25, 0.12);\n  --q-shadow-modal: 0 0 0 1px rgba(20, 26, 25, 0.08), 0 24px 68px rgba(20, 26, 25, 0.18);\n\n  /* 低饱和头像 6 色板 */\n  --q-av-bg-0: #E6F0EE; --q-av-fg-0: #0F5247;\n  --q-av-bg-1: #E8EDF2; --q-av-fg-1: #2C4863;\n  --q-av-bg-2: #F1ECE4; --q-av-fg-2: #634A26;\n  --q-av-bg-3: #EEEAF1; --q-av-fg-3: #4E3B63;\n  --q-av-bg-4: #ECEFE6; --q-av-fg-4: #3F5228;\n  --q-av-bg-5: #EEF0F0; --q-av-fg-5: #3D4746;\n\n  /* 图表色板 */\n  --q-chart-1: #006B5B;\n  --q-chart-2: #4F7A8A;\n  --q-chart-3: #A88A52;\n  --q-chart-4: #7D6A8C;\n  --q-chart-5: #7F8C5A;\n  --q-chart-6: #9DB0AD;\n  --q-chart-grid: rgba(20, 26, 25, 0.06);\n\n  /* 字体与字阶 */\n  --q-font: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;\n  --q-font-mono: "JetBrains Mono", "SF Mono", Consolas, "Liberation Mono", ui-monospace, monospace;\n\n  --q-fs-caption: 12px;\n  --q-fs-body-sm: 13px;\n  --q-fs-body: 14px;\n  --q-fs-title-sm: 15px;\n  --q-fs-title: 17px;\n  --q-fs-headline: 20px;\n  --q-fs-display: 28px;\n  --q-fs-read: 15px;\n  --q-fs-read-lg: 16px;\n\n  /* 间距与尺寸 */\n  --q-space-1: 4px;\n  --q-space-2: 8px;\n  --q-space-3: 12px;\n  --q-space-4: 16px;\n  --q-space-5: 20px;\n  --q-space-6: 24px;\n  --q-space-8: 32px;\n  --q-space-10: 40px;\n  --q-space-12: 48px;\n  --q-space-16: 64px;\n\n  --q-drawer-s: 480px;\n  --q-drawer-m: 720px;\n  --q-drawer-l: 960px;\n\n  --q-radius-xs: 4px;\n  --q-radius-sm: 6px;\n  --q-radius-md: 8px;\n  --q-radius-lg: 12px;\n\n  --q-ease: cubic-bezier(0.2, 0, 0, 1);\n  --q-dur-1: 120ms;\n  --q-dur-2: 180ms;\n  --q-dur-3: 240ms;\n\n  /* 组件层常用同源语义映射（跟随当前主题自动派发） */\n  --q-canvas: var(--q-bg);\n  --q-surface-0: var(--q-overlay);\n  --q-font-sans: var(--q-font);\n  --q-r-sm: var(--q-radius-sm);\n  --q-r-md: var(--q-radius-md);\n  --q-r-lg: var(--q-radius-lg);\n  --q-r-pill: 999px;\n  --q-warn: var(--q-warning);\n  --q-warn-bg: var(--q-warning-subtle);\n  --q-danger-bg: var(--q-danger-subtle);\n  --q-brand-ink: var(--q-text-on-brand);\n  --q-shadow-card: var(--q-shadow-pop);\n  --q-fs-title-lg: var(--q-fs-headline);\n  --q-lh-title-lg: 28px;\n  --q-lh-title-sm: 22px;\n  --q-dur-fast: var(--q-dur-1);\n  --q-skeleton: var(--q-shimmer-grad);\n  color-scheme: light;\n}\n\n.dark,\nhtml.dark,\nhtml.dark body,\nbody.dark,\n.q-root[data-theme="dark"],\n[data-theme="dark"],\n[data-theme="dark"] body,\n[data-color-scheme="dark"],\n[data-color-scheme="dark"] body,\n[data-color-mode="dark"],\n[data-color-mode="dark"] body,\n[data-ds-theme-source="dark"],\n[data-ds-theme-source="dark"] body,\n[data-ds-dark-theme],\n[data-ds-dark-theme] body,\n:root[data-q-theme="dark"],\n:root[data-q-theme="dark"] body {\n  --q-bg: var(--dsw-alias-bg-base, #111515);\n  --q-surface-1: var(--dsw-alias-bg-layer-1, #161B1B);\n  --q-surface-2: var(--dsw-alias-bg-layer-2, #1C2221);\n  --q-surface-3: var(--dsw-alias-bg-layer-3, #232A29);\n  --q-overlay: #1A1F1F;\n  --q-scrim: rgba(0, 0, 0, 0.56);\n\n  --q-text-1: var(--dsw-alias-label-primary, #E7EBEA);\n  --q-text-2: var(--dsw-alias-label-secondary, #A6AFAD);\n  --q-text-3: var(--dsw-alias-label-tertiary, #7D8785);\n  --q-text-disabled: #566060;\n  --q-text-on-brand: #06201B;\n\n  --q-line: var(--dsw-alias-border-l3, rgba(255, 255, 255, 0.08));\n  --q-line-strong: var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.15));\n\n  --q-brand: #3FB29E;\n  --q-brand-hover: #5CC2B0;\n  --q-brand-press: #2E9886;\n  --q-brand-subtle: rgba(63, 178, 158, 0.14);\n  --q-brand-text: #6CCAB8;\n  --q-focus: 0 0 0 3px rgba(63, 178, 158, 0.32);\n\n  --q-danger: #F0796F;\n  --q-danger-subtle: rgba(240, 121, 111, 0.14);\n  --q-warning: #E2A54A;\n  --q-warning-subtle: rgba(226, 165, 74, 0.14);\n\n  --q-dot-idle: #6B7573;\n  --q-dot-active: #3FB29E;\n  --q-dot-done: #A6AFAD;\n  --q-dot-warn: #E2A54A;\n  --q-dot-danger: #F0796F;\n\n  --q-glass-bg: rgba(24, 30, 30, 0.84);\n  --q-glass-blur: blur(14px);\n  --q-border-luminous: rgba(92, 194, 176, 0.24);\n  --q-glow-ambient: radial-gradient(640px 140px at 14% 0%, rgba(63, 178, 158, 0.14), transparent 72%);\n  --q-shadow-elevated: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 16px 40px -6px rgba(0, 0, 0, 0.54), 0 4px 12px -2px rgba(0, 0, 0, 0.34);\n  --q-shimmer-grad: linear-gradient(90deg, #1C2221 0%, #283130 45%, #1C2221 90%);\n  --q-luminous-inset: inset 0 1px 0 rgba(255, 255, 255, 0.08);\n  --q-shadow-seg: 0 1px 3px rgba(0, 0, 0, 0.42);\n  --q-shadow-pop: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 10px 28px rgba(0, 0, 0, 0.48);\n  --q-shadow-drawer: 0 0 0 1px rgba(255, 255, 255, 0.09), -18px 0 44px rgba(0, 0, 0, 0.52);\n  --q-shadow-modal: 0 0 0 1px rgba(255, 255, 255, 0.10), 0 24px 68px rgba(0, 0, 0, 0.60);\n\n  --q-av-bg-0: rgba(63, 178, 158, 0.18); --q-av-fg-0: #7AD6C5;\n  --q-av-bg-1: rgba(111, 155, 171, 0.20); --q-av-fg-1: #B4D2DE;\n  --q-av-bg-2: rgba(201, 168, 104, 0.18); --q-av-fg-2: #E2C995;\n  --q-av-bg-3: rgba(156, 136, 174, 0.20); --q-av-fg-3: #D0C2DE;\n  --q-av-bg-4: rgba(157, 170, 116, 0.18); --q-av-fg-4: #C7D4A3;\n  --q-av-bg-5: rgba(166, 175, 173, 0.16); --q-av-fg-5: #CFD6D5;\n\n  --q-chart-1: #4CC3AE;\n  --q-chart-2: #6F9BAB;\n  --q-chart-3: #C9A868;\n  --q-chart-4: #9C88AE;\n  --q-chart-5: #9DAA74;\n  --q-chart-6: #5C7470;\n  --q-chart-grid: rgba(255, 255, 255, 0.07);\n  color-scheme: dark;\n}\n\n/* 青衡设计系统排版基线与双态布局骨架 */\n.q-root,\n.q-portal-root {\n  font-family: var(--q-font);\n  font-size: var(--q-fs-body);\n  line-height: 22px;\n  color: var(--q-text-1);\n  font-feature-settings: "tnum" 1;\n  -webkit-font-smoothing: antialiased;\n  box-sizing: border-box;\n}\n\n.q-root *,\n.q-root *::before,\n.q-root *::after,\n.q-portal-root *,\n.q-portal-root *::before,\n.q-portal-root *::after {\n  box-sizing: border-box;\n}\n\n.q-root {\n  width: 100%;\n  min-height: 100%;\n  background: var(--q-bg);\n}\n\n.q-page {\n  width: 100%;\n  max-width: 1440px;\n  margin: 0 auto;\n  padding: var(--q-space-6) var(--q-space-8) var(--q-space-10);\n}\n\n@media (max-width: 1024px) {\n  .q-page {\n    padding: var(--q-space-5) var(--q-space-5) var(--q-space-8);\n  }\n}\n\n/* 阅读与创作态版心（约 40 汉字/行） */\n.q-canvas-read {\n  width: 100%;\n  max-width: 720px;\n  margin: 0 auto;\n}\n\n.q-canvas-read--wide {\n  width: 100%;\n  max-width: 760px;\n  margin: 0 auto;\n}\n\n.q-prose {\n  font-size: var(--q-fs-read);\n  line-height: 26px;\n  color: var(--q-text-1);\n  text-wrap: pretty;\n  word-break: break-word;\n  white-space: pre-wrap;\n}\n\n.q-prose--lg {\n  font-size: var(--q-fs-read-lg);\n  line-height: 28px;\n}\n\n.q-prose p + p {\n  margin-top: var(--q-space-3);\n}\n\n.q-page-head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-4);\n  margin-bottom: var(--q-space-5);\n  padding: var(--q-space-2) 0;\n  background-image: var(--q-glow-ambient);\n  flex-wrap: wrap;\n}\n\n.q-topbar-ambient {\n  background-color: var(--q-glass-bg);\n  background-image: var(--q-glow-ambient);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border-bottom: 1px solid var(--q-border-luminous);\n}\n\n.q-page-title {\n  margin: 0;\n  font-size: var(--q-fs-headline);\n  line-height: 28px;\n  font-weight: 600;\n  color: var(--q-text-1);\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-2);\n}\n\n.q-page-meta {\n  margin-top: 2px;\n  font-size: var(--q-fs-caption);\n  line-height: 18px;\n  color: var(--q-text-3);\n}\n\n.q-section {\n  margin-top: var(--q-space-8);\n}\n\n.q-section:first-child {\n  margin-top: 0;\n}\n\n.q-section-head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  margin-bottom: var(--q-space-3);\n  flex-wrap: wrap;\n}\n\n.q-section-title {\n  margin: 0;\n  font-size: var(--q-fs-title-sm);\n  line-height: 22px;\n  font-weight: 600;\n  color: var(--q-text-1);\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-2);\n}\n\n/* 表面面板与青衡 2.0 景深微光卡片 */\n.q-panel {\n  background: var(--q-surface-1);\n  border: 1px solid var(--q-line);\n  box-shadow: var(--q-luminous-inset);\n  border-radius: var(--q-radius-lg);\n  padding: var(--q-space-6);\n  transition: transform var(--q-dur-2) var(--q-ease), opacity var(--q-dur-2) var(--q-ease), box-shadow var(--q-dur-2) var(--q-ease), border-color var(--q-dur-1) var(--q-ease);\n}\n\n.q-card {\n  background: var(--q-surface-0);\n  border: 1px solid var(--q-line);\n  border-radius: var(--q-radius-lg);\n  box-shadow: var(--q-luminous-inset);\n  padding: var(--q-space-4) var(--q-space-5);\n  will-change: transform, opacity;\n  transition: transform var(--q-dur-2) var(--q-ease), opacity var(--q-dur-2) var(--q-ease), box-shadow var(--q-dur-2) var(--q-ease), border-color var(--q-dur-1) var(--q-ease);\n}\n\n.q-card--interactive:hover {\n  transform: translateY(-1px);\n  border-color: var(--q-border-luminous);\n  box-shadow: var(--q-shadow-elevated);\n}\n\n.q-panel--compact {\n  padding: var(--q-space-4) var(--q-space-5);\n}\n\n.q-panel--highlight {\n  background: var(--q-brand-subtle);\n  border: 1px solid var(--q-border-luminous);\n  border-radius: var(--q-radius-lg);\n  padding: var(--q-space-5);\n}\n\n.q-toolbar {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  margin-bottom: var(--q-space-4);\n  flex-wrap: wrap;\n}\n\n.q-toolbar__group {\n  display: flex;\n  align-items: center;\n  gap: var(--q-space-2);\n  flex-wrap: wrap;\n}\n\n.q-code {\n  font-family: var(--q-font-mono);\n  font-size: var(--q-fs-caption);\n  line-height: 18px;\n  color: var(--q-text-3);\n  font-weight: 400;\n  white-space: nowrap;\n}\n\n.q-mono {\n  font-family: var(--q-font-mono);\n  font-variant-numeric: tabular-nums;\n}\n\n.q-sep {\n  color: var(--q-text-3);\n  margin: 0 var(--q-space-1);\n  user-select: none;\n}\n\n.q-nowrap {\n  white-space: nowrap;\n}\n\n.q-muted {\n  color: var(--q-text-2);\n}\n\n.q-subtle {\n  color: var(--q-text-3);\n  font-size: var(--q-fs-caption);\n  line-height: 18px;\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .q-root *,\n  .q-portal-root * {\n    transition-duration: 0ms !important;\n    animation: none !important;\n  }\n}\n\n/* 青衡设计系统核心组件样式（q-* 命名空间，100% 令牌驱动） */\n\n/* 1. Button & IconButton */\n.q-btn {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  gap: 6px;\n  font: 500 var(--q-fs-body)/22px var(--q-font);\n  border: 1px solid transparent;\n  border-radius: var(--q-radius-md);\n  cursor: pointer;\n  white-space: nowrap;\n  text-decoration: none;\n  flex-shrink: 0;\n  will-change: transform, opacity;\n  transition: transform var(--q-dur-1) var(--q-ease), opacity var(--q-dur-1) var(--q-ease), background var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease), border-color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease);\n}\n.q-btn:active:not([disabled]):not([aria-busy="true"]) {\n  transform: scale(0.985);\n}\n.q-btn--sm { height: 28px; padding: 0 10px; font-size: var(--q-fs-body-sm); line-height: 20px; border-radius: var(--q-radius-sm); }\n.q-btn--md { height: 32px; padding: 0 12px; }\n.q-btn--lg { height: 36px; padding: 0 16px; }\n\n.q-btn--primary { background: var(--q-brand); color: var(--q-text-on-brand); border-color: var(--q-border-luminous); box-shadow: var(--q-luminous-inset); }\n.q-btn--primary:hover { background: var(--q-brand-hover); }\n.q-btn--primary:active { background: var(--q-brand-press); }\n\n.q-btn--secondary { background: var(--q-surface-2); color: var(--q-text-1); border-color: var(--q-line); box-shadow: var(--q-luminous-inset); }\n.q-btn--secondary:hover { background: var(--q-surface-3); border-color: var(--q-border-luminous); }\n\n.q-btn--ghost { background: transparent; color: var(--q-text-2); }\n.q-btn--ghost:hover { background: var(--q-surface-2); color: var(--q-text-1); }\n\n.q-btn--danger { background: transparent; color: var(--q-danger); }\n.q-btn--danger:hover { background: var(--q-danger-subtle); }\n\n.q-btn--danger-solid { background: var(--q-danger); color: var(--q-gray-0); }\n.q-btn--danger-solid:hover { opacity: 0.92; }\n\n.q-btn:focus-visible,\n.q-icon-btn:focus-visible {\n  outline: none;\n  box-shadow: var(--q-focus);\n}\n\n.q-btn[disabled],\n.q-btn[aria-busy="true"],\n.q-icon-btn[disabled] {\n  opacity: 0.48;\n  pointer-events: none;\n}\n\n.q-icon {\n  display: inline-block;\n  vertical-align: middle;\n  flex-shrink: 0;\n}\n\n.q-spin {\n  width: 14px;\n  height: 14px;\n  border: 1.75px solid currentColor;\n  border-right-color: transparent;\n  border-radius: 999px;\n  animation: q-spin 0.65s linear infinite;\n  flex-shrink: 0;\n}\n\n@keyframes q-spin {\n  to { transform: rotate(360deg); }\n}\n\n.q-icon-btn {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 32px;\n  height: 32px;\n  padding: 0;\n  border: 0;\n  border-radius: var(--q-radius-md);\n  background: transparent;\n  color: var(--q-text-3);\n  cursor: pointer;\n  flex-shrink: 0;\n  transition: background var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease);\n}\n.q-icon-btn--sm { width: 28px; height: 28px; border-radius: var(--q-radius-sm); }\n.q-icon-btn:hover { background: var(--q-surface-2); color: var(--q-text-1); }\n\n/* 2. Input / Search / Textarea / Field */\n.q-input {\n  height: 32px;\n  width: 100%;\n  padding: 0 12px;\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  background: var(--q-bg);\n  border: 1px solid var(--q-line-strong);\n  border-radius: var(--q-radius-md);\n  transition: border-color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease), width var(--q-dur-2) var(--q-ease);\n}\n.q-input--sm { height: 28px; padding: 0 10px; font-size: var(--q-fs-body-sm); border-radius: var(--q-radius-sm); }\n.q-input::placeholder,\n.q-textarea::placeholder { color: var(--q-text-3); }\n.q-input:hover,\n.q-textarea:hover { border-color: color-mix(in srgb, var(--q-text-1) 24%, transparent); }\n.q-input:focus,\n.q-textarea:focus { outline: none; border-color: var(--q-brand); box-shadow: var(--q-focus); }\n.q-input[aria-invalid="true"],\n.q-textarea[aria-invalid="true"] { border-color: var(--q-danger); }\n.q-input[readonly],\n.q-input[disabled],\n.q-textarea[readonly],\n.q-textarea[disabled] {\n  background: var(--q-surface-1);\n  color: var(--q-text-2);\n}\n\n.q-search-wrap {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  width: 240px;\n  max-width: 100%;\n  transition: width var(--q-dur-2) var(--q-ease);\n}\n.q-search-wrap:focus-within { width: 300px; }\n.q-search-wrap__icon {\n  position: absolute;\n  left: 10px;\n  color: var(--q-text-3);\n  pointer-events: none;\n}\n.q-search-wrap .q-input { padding-left: 32px; padding-right: 28px; }\n.q-search-wrap__clear {\n  position: absolute;\n  right: 4px;\n  width: 22px;\n  height: 22px;\n  border: 0;\n  border-radius: var(--q-radius-xs);\n  background: transparent;\n  color: var(--q-text-3);\n  cursor: pointer;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n}\n.q-search-wrap__clear:hover { color: var(--q-text-1); background: var(--q-surface-2); }\n\n.q-textarea {\n  width: 100%;\n  min-height: 88px;\n  padding: 8px 12px;\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  background: var(--q-bg);\n  border: 1px solid var(--q-line-strong);\n  border-radius: var(--q-radius-md);\n  resize: vertical;\n  transition: border-color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease);\n}\n.q-textarea--read {\n  font-size: var(--q-fs-read);\n  line-height: 26px;\n  padding: 12px 16px;\n  min-height: 160px;\n}\n.q-textarea--doc {\n  font-size: var(--q-fs-read-lg);\n  line-height: 28px;\n  padding: 16px 20px;\n  min-height: 360px;\n}\n\n.q-field { display: grid; gap: 6px; margin-bottom: var(--q-space-5); }\n.q-field:last-child { margin-bottom: 0; }\n.q-field__label {\n  font: 500 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n}\n.q-field__hint { font: 400 var(--q-fs-caption)/18px var(--q-font); color: var(--q-text-3); }\n.q-field__error { font: 400 var(--q-fs-caption)/18px var(--q-font); color: var(--q-danger); }\n\n/* 3. Popover / Combobox / DropdownMenu */\n.q-combo { position: relative; display: inline-block; width: 100%; min-width: 140px; }\n.q-combo--inline { width: auto; min-width: 148px; }\n.q-combo__trigger {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 8px;\n  text-align: left;\n  cursor: pointer;\n}\n.q-combo__value {\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  flex: 1;\n  min-width: 0;\n}\n.q-combo__placeholder { color: var(--q-text-3); }\n.q-combo__meta { color: var(--q-text-3); font-size: var(--q-fs-caption); }\n\n.q-pop {\n  background: var(--q-glass-bg);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border: 1px solid var(--q-border-luminous);\n  color: var(--q-text-1);\n  border-radius: var(--q-radius-md);\n  box-shadow: var(--q-shadow-elevated);\n  padding: 4px;\n  max-height: 320px;\n  overflow-y: auto;\n  z-index: 1200;\n  animation: q-zoom-in var(--q-dur-1) var(--q-ease);\n}\n.q-combo__search-box { padding: 4px 4px 6px; position: sticky; top: 0; background: var(--q-glass-bg); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); z-index: 1; }\n.q-combo__group {\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  padding: 8px 8px 4px;\n}\n.q-combo__option {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 12px;\n  min-height: 32px;\n  padding: 4px 8px;\n  border-radius: var(--q-radius-sm);\n  font-size: var(--q-fs-body);\n  line-height: 20px;\n  color: var(--q-text-1);\n  cursor: pointer;\n  border: 0;\n  width: 100%;\n  background: transparent;\n  text-align: left;\n}\n.q-combo__option:hover,\n.q-combo__option[data-active="true"] { background: var(--q-surface-2); }\n.q-combo__option[aria-selected="true"] { color: var(--q-brand-text); font-weight: 500; background: var(--q-brand-subtle); }\n.q-combo__option-sub { font-size: var(--q-fs-caption); color: var(--q-text-3); white-space: nowrap; }\n\n.q-menu-item {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  width: 100%;\n  height: 32px;\n  padding: 0 10px;\n  border: 0;\n  border-radius: var(--q-radius-sm);\n  background: transparent;\n  color: var(--q-text-1);\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  cursor: pointer;\n  text-align: left;\n  white-space: nowrap;\n}\n.q-menu-item:hover { background: var(--q-surface-2); }\n.q-menu-item[data-tone="danger"] { color: var(--q-danger); }\n.q-menu-item[data-tone="danger"]:hover { background: var(--q-danger-subtle); }\n.q-menu-sep { height: 1px; background: var(--q-line); margin: 4px 0; }\n\n/* 4. Tabs & Segmented */\n.q-tabs {\n  display: flex;\n  align-items: center;\n  gap: var(--q-space-6);\n  border-bottom: 1px solid var(--q-line);\n  margin-bottom: var(--q-space-5);\n  overflow-x: auto;\n  overflow-y: hidden;\n  scrollbar-width: none;\n}\n.q-tabs::-webkit-scrollbar { display: none; }\n.q-tabs--sm { gap: var(--q-space-4); margin-bottom: var(--q-space-3); }\n.q-tab {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  padding: 10px 0;\n  border: 0;\n  background: transparent;\n  font: 500 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-2);\n  cursor: pointer;\n  white-space: nowrap;\n  flex-shrink: 0;\n  transition: color var(--q-dur-1) var(--q-ease);\n}\n.q-tabs--sm .q-tab { font-size: var(--q-fs-body-sm); padding: 8px 0; }\n.q-tab:hover { color: var(--q-text-1); }\n.q-tab[aria-selected="true"] { color: var(--q-text-1); font-weight: 600; }\n.q-tab[aria-selected="true"]::after {\n  content: "";\n  position: absolute;\n  left: 0;\n  right: 0;\n  bottom: 0;\n  height: 2px;\n  background: var(--q-brand);\n  border-radius: 2px;\n}\n\n.q-seg {\n  display: inline-flex;\n  align-items: center;\n  gap: 2px;\n  padding: 2px;\n  background: var(--q-surface-2);\n  border: 1px solid var(--q-line);\n  border-radius: var(--q-radius-md);\n}\n.q-seg__item {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  height: 28px;\n  padding: 0 12px;\n  border: 1px solid transparent;\n  border-radius: var(--q-radius-sm);\n  background: transparent;\n  color: var(--q-text-2);\n  font: 500 var(--q-fs-body-sm)/20px var(--q-font);\n  cursor: pointer;\n  white-space: nowrap;\n  will-change: transform, opacity;\n  transition: transform var(--q-dur-1) var(--q-ease), opacity var(--q-dur-1) var(--q-ease), background var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease), border-color var(--q-dur-1) var(--q-ease), box-shadow var(--q-dur-1) var(--q-ease);\n}\n.q-seg__item:hover { color: var(--q-text-1); }\n.q-seg__item[aria-pressed="true"],\n.q-seg__item[aria-selected="true"] {\n  background: var(--q-bg);\n  color: var(--q-brand-text);\n  border-color: var(--q-border-luminous);\n  box-shadow: var(--q-shadow-seg), var(--q-luminous-inset);\n}\n\n/* 5. StatusDot / Tag / CountBadge */\n.q-status {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  white-space: nowrap;\n}\n.q-status__dot {\n  width: 6px;\n  height: 6px;\n  border-radius: 999px;\n  background: var(--q-dot-idle);\n  flex-shrink: 0;\n}\n.q-status[data-tone="active"],\n.q-status[data-tone="ok"] { color: var(--q-text-1); }\n.q-status[data-tone="active"] .q-status__dot,\n.q-status[data-tone="ok"] .q-status__dot { background: var(--q-dot-active); }\n.q-status[data-tone="done"] { color: var(--q-text-2); }\n.q-status[data-tone="done"] .q-status__dot { background: var(--q-dot-done); }\n.q-status[data-tone="warn"] { color: var(--q-warning); }\n.q-status[data-tone="warn"] .q-status__dot { background: var(--q-dot-warn); }\n.q-status[data-tone="danger"] { color: var(--q-danger); font-weight: 500; }\n.q-status[data-tone="danger"] .q-status__dot { background: var(--q-dot-danger); }\n\n.q-tag {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  height: 22px;\n  padding: 0 8px;\n  border-radius: var(--q-radius-xs);\n  background: var(--q-surface-2);\n  color: var(--q-text-2);\n  font: 400 var(--q-fs-caption)/22px var(--q-font);\n  white-space: nowrap;\n}\n.q-tag__rm {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 16px;\n  height: 16px;\n  padding: 0;\n  margin-right: -4px;\n  border: 0;\n  border-radius: var(--q-radius-xs);\n  background: transparent;\n  color: var(--q-text-3);\n  cursor: pointer;\n}\n.q-tag__rm:hover { color: var(--q-text-1); background: var(--q-surface-3); }\n\n.q-count {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  min-width: 18px;\n  height: 18px;\n  padding: 0 5px;\n  border-radius: 999px;\n  background: var(--q-surface-3);\n  color: var(--q-text-2);\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  font-variant-numeric: tabular-nums;\n}\n.q-count[data-tone="danger"] { background: var(--q-danger); color: var(--q-gray-0); }\n.q-count[data-tone="warn"] { background: var(--q-warning-subtle); color: var(--q-warning); }\n.q-count[data-tone="brand"] { background: var(--q-brand-subtle); color: var(--q-brand-text); }\n\n/* 6. DataTable（无外框，固定右侧操作列 + 响应式列优先级） */\n.q-table-wrap {\n  width: 100%;\n  overflow-x: auto;\n  scrollbar-gutter: stable;\n}\n.q-table {\n  width: 100%;\n  border-collapse: separate;\n  border-spacing: 0;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-1);\n}\n.q-table th {\n  position: sticky;\n  top: 0;\n  z-index: 2;\n  background: var(--q-bg);\n  height: 38px;\n  padding: 0 12px;\n  text-align: left;\n  vertical-align: middle;\n  font: 500 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  border-bottom: 1px solid var(--q-line);\n  white-space: nowrap;\n}\n.q-table td {\n  padding: 12px;\n  border-bottom: 1px solid var(--q-line);\n  vertical-align: middle;\n}\n.q-table--compact td { padding: 8px 12px; }\n.q-row { transition: background var(--q-dur-1) var(--q-ease); }\n.q-row--clickable { cursor: pointer; }\n.q-row:hover td { background: var(--q-surface-1); }\n.q-row[aria-selected="true"] td { background: var(--q-brand-subtle); }\n\n.q-cell-title {\n  font: 500 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  display: -webkit-box;\n  -webkit-line-clamp: 2;\n  -webkit-box-orient: vertical;\n  overflow: hidden;\n}\n.q-cell-meta {\n  margin-top: 2px;\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  flex-wrap: wrap;\n}\n.q-col-main { min-width: 280px; }\n.q-col-person { min-width: 76px; white-space: nowrap; }\n.q-col-status { min-width: 160px; white-space: nowrap; }\n.q-table th.q-col-actions,\n.q-table td.q-col-actions,\n.q-col-actions {\n  position: sticky;\n  right: 0;\n  width: 1%;\n  white-space: nowrap;\n  background: var(--q-bg);\n  text-align: right;\n  vertical-align: middle;\n}\n.q-table th.q-col-actions {\n  z-index: 3;\n}\n.q-table td.q-col-actions > div,\n.q-actions {\n  display: inline-flex;\n  align-items: center;\n  justify-content: flex-end;\n  gap: 6px;\n  flex-wrap: nowrap;\n  white-space: nowrap;\n}\n.q-table td.q-col-actions .q-btn {\n  flex-shrink: 0;\n  white-space: nowrap;\n}\n.q-row:hover .q-col-actions { background: var(--q-surface-1); }\n.q-col-actions--hover .q-btn,\n.q-col-actions--hover .q-icon-btn { opacity: 0; transition: opacity var(--q-dur-1) var(--q-ease); }\n.q-row:hover .q-col-actions--hover .q-btn,\n.q-row:hover .q-col-actions--hover .q-icon-btn,\n.q-row:focus-within .q-col-actions--hover .q-btn,\n.q-row:focus-within .q-col-actions--hover .q-icon-btn,\n.q-col-actions[data-always="true"] .q-btn { opacity: 1; }\n@media (hover: none) {\n  .q-col-actions--hover .q-btn,\n  .q-col-actions--hover .q-icon-btn { opacity: 1; }\n}\n@media (max-width: 1100px) {\n  .q-table [data-pri="3"] { display: none; }\n}\n@media (max-width: 900px) {\n  .q-table [data-pri="2"] { display: none; }\n}\n\n/* 行内计数筛选器（台账工具栏） */\n.q-count-filters {\n  display: inline-flex;\n  align-items: center;\n  gap: var(--q-space-3);\n  flex-wrap: wrap;\n}\n.q-count-filter {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  padding: 4px 2px;\n  border: 0;\n  background: transparent;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  cursor: pointer;\n  border-bottom: 2px solid transparent;\n}\n.q-count-filter b { font-weight: 600; color: var(--q-text-1); font-variant-numeric: tabular-nums; }\n.q-count-filter[data-tone="danger"] b { color: var(--q-danger); }\n.q-count-filter[data-tone="warn"] b { color: var(--q-warning); }\n.q-count-filter[aria-pressed="true"] {\n  color: var(--q-brand-text);\n  border-bottom-color: var(--q-brand);\n}\n\n/* 7. Drawer & Modal */\n.q-scrim {\n  position: fixed;\n  inset: 0;\n  background: var(--q-scrim);\n  z-index: 1000;\n  animation: q-fade var(--q-dur-2) var(--q-ease);\n}\n.q-scrim--modal {\n  z-index: 1099;\n}\n.q-drawer {\n  position: fixed;\n  top: 8px;\n  right: 8px;\n  bottom: 8px;\n  width: var(--q-drawer-m);\n  max-width: calc(100vw - 24px);\n  background: var(--q-glass-bg);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border: 1px solid var(--q-border-luminous);\n  color: var(--q-text-1);\n  border-radius: var(--q-radius-lg);\n  box-shadow: var(--q-shadow-drawer);\n  display: flex;\n  flex-direction: column;\n  z-index: 1001;\n  will-change: transform, opacity;\n  animation: q-slide-in var(--q-dur-3) var(--q-ease);\n}\n.q-drawer--s { width: var(--q-drawer-s); }\n.q-drawer--m { width: var(--q-drawer-m); }\n.q-drawer--l { width: var(--q-drawer-l); }\n\n.q-drawer__head {\n  position: relative;\n  padding: 20px 24px 16px;\n  background-image: var(--q-glow-ambient);\n  border-bottom: 1px solid var(--q-line);\n}\n.q-drawer__eyebrow {\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  color: var(--q-text-3);\n  margin-bottom: 4px;\n  display: flex;\n  align-items: center;\n  gap: 6px;\n}\n.q-drawer__title {\n  margin: 0;\n  font: 600 var(--q-fs-title)/24px var(--q-font);\n  color: var(--q-text-1);\n  padding-right: 72px;\n}\n.q-drawer__hold {\n  margin-top: 8px;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  flex-wrap: wrap;\n}\n.q-drawer__hold b { font-weight: 500; color: var(--q-text-1); }\n.q-drawer__tools {\n  position: absolute;\n  top: 16px;\n  right: 16px;\n  display: flex;\n  align-items: center;\n  gap: 4px;\n}\n.q-drawer__body {\n  flex: 1;\n  overflow-y: auto;\n  padding: 24px;\n}\n.q-drawer__foot {\n  display: flex;\n  align-items: center;\n  justify-content: flex-end;\n  gap: 8px;\n  padding: 12px 24px;\n  border-top: 1px solid var(--q-line);\n  background: var(--q-glass-bg);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border-bottom-left-radius: var(--q-radius-lg);\n  border-bottom-right-radius: var(--q-radius-lg);\n}\n\n.q-modal-wrap {\n  position: fixed;\n  inset: 0;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  padding: 24px;\n  z-index: 1100;\n}\n.q-modal {\n  position: relative;\n  width: 400px;\n  max-width: calc(100vw - 32px);\n  max-height: calc(100vh - 48px);\n  background: var(--q-glass-bg);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border: 1px solid var(--q-border-luminous);\n  color: var(--q-text-1);\n  border-radius: var(--q-radius-lg);\n  box-shadow: var(--q-shadow-modal);\n  display: flex;\n  flex-direction: column;\n  z-index: 1101;\n  will-change: transform, opacity;\n  animation: q-zoom-in var(--q-dur-2) var(--q-ease);\n}\n.q-modal--m { width: 560px; }\n.q-modal--l { width: 720px; }\n.q-modal__head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 12px;\n  padding: 20px 24px 12px;\n  background-image: var(--q-glow-ambient);\n}\n.q-modal__title { margin: 0; font: 600 var(--q-fs-title)/24px var(--q-font); color: var(--q-text-1); }\n.q-modal__body { padding: 4px 24px 20px; overflow-y: auto; font: 400 var(--q-fs-read)/26px var(--q-font); color: var(--q-text-2); white-space: pre-wrap; }\n.q-modal__foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 24px 20px; }\n\n@keyframes q-fade { from { opacity: 0; } to { opacity: 1; } }\n@keyframes q-slide-in { from { transform: translateX(20px); opacity: 0; } to { transform: none; opacity: 1; } }\n@keyframes q-zoom-in { from { transform: scale(0.97); opacity: 0; } to { transform: none; opacity: 1; } }\n\n/* 8. AttentionStrip / InlineNotice / Toast */\n.q-strip {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  width: 100%;\n  min-height: 40px;\n  padding: 8px 16px;\n  margin-bottom: var(--q-space-4);\n  border: 0;\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  color: var(--q-text-2);\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  cursor: pointer;\n  text-align: left;\n  transition: background var(--q-dur-1) var(--q-ease);\n}\n.q-strip:hover { background: var(--q-surface-2); }\n.q-strip__go {\n  margin-left: auto;\n  color: var(--q-text-3);\n  display: inline-flex;\n  align-items: center;\n  gap: 2px;\n}\n\n.q-notice {\n  display: grid;\n  grid-template-columns: 1fr auto;\n  align-items: start;\n  gap: 12px;\n  padding: 12px 16px;\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  color: var(--q-text-1);\n  margin-bottom: var(--q-space-4);\n}\n.q-notice:has(> svg),\n.q-notice:has(> .q-notice__icon) {\n  grid-template-columns: 16px 1fr auto;\n}\n.q-notice__icon { margin-top: 3px; color: var(--q-text-2); }\n.q-notice[data-tone="danger"] { background: var(--q-danger-subtle); }\n.q-notice[data-tone="danger"] .q-notice__icon,\n.q-notice[data-tone="danger"] .q-notice__title { color: var(--q-danger); }\n.q-notice[data-tone="warn"] { background: var(--q-warning-subtle); }\n.q-notice[data-tone="warn"] .q-notice__icon,\n.q-notice[data-tone="warn"] .q-notice__title { color: var(--q-warning); }\n.q-notice[data-tone="brand"] { background: var(--q-brand-subtle); }\n.q-notice[data-tone="brand"] .q-notice__icon,\n.q-notice[data-tone="brand"] .q-notice__title { color: var(--q-brand-text); }\n.q-notice__title { font: 500 var(--q-fs-body)/22px var(--q-font); color: var(--q-text-1); }\n.q-notice__body { margin-top: 4px; font: 400 var(--q-fs-read)/26px var(--q-font); color: var(--q-text-1); white-space: pre-wrap; }\n\n.q-toast-stack {\n  position: fixed;\n  bottom: 24px;\n  left: 50%;\n  transform: translateX(-50%);\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  z-index: 1300;\n  pointer-events: none;\n}\n.q-toast {\n  pointer-events: auto;\n  min-width: 240px;\n  max-width: 480px;\n  padding: 10px 16px;\n  border-radius: var(--q-radius-md);\n  background: var(--q-text-1);\n  color: var(--q-bg);\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  box-shadow: var(--q-shadow-pop);\n  display: flex;\n  align-items: center;\n  gap: 8px;\n}\n.q-toast[data-tone="danger"] { background: var(--q-danger); color: var(--q-gray-0); }\n\n/* 9. MetricStrip（取代七彩顶线 KPI 卡） */\n.q-metrics {\n  display: grid;\n  grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));\n  gap: 12px 0;\n  padding: 4px 0 var(--q-space-5);\n}\n.q-metric {\n  display: flex;\n  flex-direction: column;\n  align-items: flex-start;\n  gap: 4px;\n  padding: 6px 24px;\n  border: 0;\n  border-left: 1px solid var(--q-line);\n  background: transparent;\n  cursor: pointer;\n  text-align: left;\n  font: inherit;\n  border-radius: 0;\n}\n.q-metric--static { cursor: default; }\n.q-metric:first-child { border-left: 0; padding-left: 0; }\n.q-metric__label { font: 400 var(--q-fs-body-sm)/20px var(--q-font); color: var(--q-text-2); }\n.q-metric__value {\n  font: 600 var(--q-fs-display)/36px var(--q-font);\n  color: var(--q-text-1);\n  font-variant-numeric: tabular-nums;\n}\n.q-metric[data-zero="true"] .q-metric__value { color: var(--q-text-3); }\n.q-metric[data-tone="danger"]:not([data-zero="true"]) .q-metric__value { color: var(--q-danger); }\n.q-metric[data-tone="warn"]:not([data-zero="true"]) .q-metric__value { color: var(--q-warning); }\n.q-metric:not(.q-metric--static):hover .q-metric__label { color: var(--q-text-1); }\n.q-metric[aria-pressed="true"] .q-metric__label { color: var(--q-brand-text); font-weight: 500; }\n.q-metric[aria-pressed="true"] .q-metric__value {\n  text-decoration: underline 2px var(--q-brand);\n  text-underline-offset: 6px;\n}\n.q-metric__sub { font: 400 var(--q-fs-caption)/18px var(--q-font); color: var(--q-text-3); }\n\n/* 10. EmptyState & Skeleton */\n.q-empty {\n  display: grid;\n  justify-items: center;\n  gap: 8px;\n  padding: 56px 24px;\n  text-align: center;\n  color: var(--q-text-3);\n}\n.q-empty__title { font: 500 var(--q-fs-body)/22px var(--q-font); color: var(--q-text-1); }\n.q-empty__desc { font: 400 var(--q-fs-body-sm)/20px var(--q-font); color: var(--q-text-2); max-width: 420px; }\n.q-empty__actions { margin-top: 8px; display: flex; gap: 8px; }\n\n.q-skel,\n.q-skeleton {\n  background: var(--q-skeleton, var(--q-shimmer-grad));\n  background-size: 200% 100%;\n  animation: q-shimmer 1.4s linear infinite;\n  border-radius: var(--q-radius-xs);\n}\n@keyframes q-shimmer { to { background-position: -200% 0; } }\n\n/* 11. Timeline（收折流转历史，完整显示意见全文） */\n.q-history { margin-top: var(--q-space-6); }\n.q-history__toggle {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  padding: 4px 0;\n  border: 0;\n  background: transparent;\n  font: 500 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n  cursor: pointer;\n}\n.q-history__toggle:hover { color: var(--q-text-1); }\n.q-tl { list-style: none; margin: 12px 0 0; padding: 0; }\n.q-tl__item {\n  position: relative;\n  display: grid;\n  grid-template-columns: 96px 1fr;\n  gap: 12px;\n  padding: 0 0 16px 16px;\n  font: 400 var(--q-fs-body-sm)/20px var(--q-font);\n  color: var(--q-text-2);\n}\n.q-tl__item::before {\n  content: "";\n  position: absolute;\n  left: 0;\n  top: 7px;\n  width: 6px;\n  height: 6px;\n  border-radius: 999px;\n  background: var(--q-dot-done);\n}\n.q-tl__item::after {\n  content: "";\n  position: absolute;\n  left: 2.5px;\n  top: 17px;\n  bottom: 0;\n  width: 1px;\n  background: var(--q-line);\n}\n.q-tl__item:last-child::after { display: none; }\n.q-tl__item[data-tone="active"]::before { background: var(--q-dot-active); }\n.q-tl__item[data-tone="danger"]::before { background: var(--q-dot-danger); }\n.q-tl__item[data-tone="idle"]::before { background: var(--q-dot-idle); }\n.q-tl__time { color: var(--q-text-3); font-variant-numeric: tabular-nums; font-size: var(--q-fs-caption); }\n.q-tl__main b { font-weight: 500; color: var(--q-text-1); }\n.q-tl__comment {\n  grid-column: 2;\n  margin-top: 4px;\n  font: 400 var(--q-fs-read)/26px var(--q-font);\n  color: var(--q-text-1);\n  white-space: pre-wrap;\n}\n\n/* 12. Avatar / Switch / Dropzone（无虚线） / HelpTip / Diff */\n.q-avatar {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 32px;\n  height: 32px;\n  border-radius: 999px;\n  font: 600 var(--q-fs-body)/1 var(--q-font);\n  flex-shrink: 0;\n  user-select: none;\n}\n.q-avatar--employee { width: 40px; height: 40px; border-radius: 10px; font-size: var(--q-fs-title-sm); }\n.q-avatar--sm { width: 24px; height: 24px; border-radius: 6px; font-size: var(--q-fs-caption); }\n.q-avatar--employee.q-avatar--sm { width: 24px; height: 24px; border-radius: 6px; font-size: var(--q-fs-caption); }\n.q-avatar[data-slot="0"] { background: var(--q-av-bg-0); color: var(--q-av-fg-0); }\n.q-avatar[data-slot="1"] { background: var(--q-av-bg-1); color: var(--q-av-fg-1); }\n.q-avatar[data-slot="2"] { background: var(--q-av-bg-2); color: var(--q-av-fg-2); }\n.q-avatar[data-slot="3"] { background: var(--q-av-bg-3); color: var(--q-av-fg-3); }\n.q-avatar[data-slot="4"] { background: var(--q-av-bg-4); color: var(--q-av-fg-4); }\n.q-avatar[data-slot="5"] { background: var(--q-av-bg-5); color: var(--q-av-fg-5); }\n\n.q-switch {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  width: 28px;\n  height: 16px;\n  padding: 2px;\n  border: 0;\n  border-radius: 999px;\n  background: var(--q-gray-300);\n  cursor: pointer;\n  flex-shrink: 0;\n  transition: background var(--q-dur-1) var(--q-ease);\n}\n.q-switch[aria-checked="true"] { background: var(--q-brand); }\n.q-switch__thumb {\n  width: 12px;\n  height: 12px;\n  border-radius: 999px;\n  background: var(--q-gray-0);\n  transition: transform var(--q-dur-1) var(--q-ease);\n}\n.q-switch[aria-checked="true"] .q-switch__thumb { transform: translateX(12px); }\n.q-switch[disabled] { opacity: 0.45; pointer-events: none; }\n\n.q-check {\n  display: inline-flex;\n  align-items: center;\n  gap: 8px;\n  font: 400 var(--q-fs-body)/22px var(--q-font);\n  color: var(--q-text-1);\n  cursor: pointer;\n}\n.q-check input[type="checkbox"],\n.q-check input[type="radio"] {\n  width: 16px;\n  height: 16px;\n  margin: 0;\n  accent-color: var(--q-brand);\n}\n\n/* 零虚线拖拽上传区 */\n.q-dropzone {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--q-space-3);\n  padding: var(--q-space-4) var(--q-space-5);\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  border: 1px solid transparent;\n  cursor: pointer;\n  transition: background var(--q-dur-1) var(--q-ease), border-color var(--q-dur-1) var(--q-ease);\n}\n.q-dropzone:hover,\n.q-dropzone[data-drag="true"] {\n  background: var(--q-surface-2);\n  border-color: var(--q-brand);\n}\n\n.q-helptip {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  color: var(--q-text-3);\n  cursor: help;\n}\n.q-helptip__pop {\n  position: absolute;\n  left: 50%;\n  bottom: calc(100% + 8px);\n  transform: translateX(-50%);\n  width: max-content;\n  max-width: 280px;\n  padding: 8px 12px;\n  border-radius: var(--q-radius-md);\n  background: var(--q-glass-bg);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n  border: 1px solid var(--q-border-luminous);\n  color: var(--q-text-2);\n  font: 400 var(--q-fs-caption)/18px var(--q-font);\n  box-shadow: var(--q-shadow-elevated);\n  z-index: 1250;\n  pointer-events: none;\n  white-space: normal;\n}\n\n/* 智能润色 / 智能汇编 前后对比面板 */\n.q-diff {\n  display: grid;\n  grid-template-columns: 1fr 1fr;\n  gap: var(--q-space-4);\n  padding: var(--q-space-4);\n  border-radius: var(--q-radius-md);\n  background: var(--q-surface-1);\n  margin: var(--q-space-3) 0;\n}\n@media (max-width: 760px) {\n  .q-diff { grid-template-columns: 1fr; }\n}\n.q-diff__col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }\n.q-diff__head { font: 500 var(--q-fs-caption)/18px var(--q-font); color: var(--q-text-3); }\n.q-diff__box {\n  padding: 12px;\n  border-radius: var(--q-radius-sm);\n  background: var(--q-bg);\n  font: 400 var(--q-fs-read)/26px var(--q-font);\n  color: var(--q-text-1);\n  white-space: pre-wrap;\n  max-height: 280px;\n  overflow-y: auto;\n}\n.q-diff__box--new { background: var(--q-brand-subtle); }\n';
 
 // deploy/instance/ui-kit/src/utils.js
 var STYLE_EL_ID = "qingheng-ds-styles";
-var QINGHENG_STYLE_VERSION = "2";
+var QINGHENG_STYLE_VERSION = "5";
 var hostThemeObserverInstalled = false;
 function parseBgLuminance(rawBg) {
   const s = String(rawBg || "").trim();
@@ -278,6 +290,38 @@ function useHostTheme() {
   }, []);
   return theme;
 }
+function stripPtcSuffix(presetId) {
+  return String(presetId || "standard").replace(/--ptc$/, "") || "standard";
+}
+var INSPECT_STORAGE_KEYS = [
+  "dsh.inspect.active",
+  "dsh.inspect.owner",
+  "dsh.inspect.inspector",
+  "dsh.inspect.target_session"
+];
+function syncInspectStorageAndDom(normalized) {
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      if (normalized.active) {
+        sessionStorage.setItem("dsh.inspect.active", "1");
+        if (normalized.targetOwner) sessionStorage.setItem("dsh.inspect.owner", normalized.targetOwner);
+        if (normalized.inspector) sessionStorage.setItem("dsh.inspect.inspector", normalized.inspector);
+      } else {
+        for (const k of INSPECT_STORAGE_KEYS) {
+          sessionStorage.removeItem(k);
+        }
+      }
+    }
+  } catch {
+  }
+  if (typeof document !== "undefined" && document.documentElement) {
+    if (normalized.active) {
+      document.documentElement.setAttribute("data-dsh-inspect-mode", "true");
+    } else {
+      document.documentElement.removeAttribute("data-dsh-inspect-mode");
+    }
+  }
+}
 function expectedUrlUser() {
   if (typeof location === "undefined") return "";
   const m = location.pathname.match(/^\/user\/([^/]+)(?:\/|$)/);
@@ -289,20 +333,126 @@ function getGlobalWarmState() {
   }
   return globalThis.__dshWarmSessionState;
 }
+function getInspectContext() {
+  const expected = expectedUrlUser();
+  const cur = globalThis.__dshInspectContext;
+  if (cur && typeof cur === "object") {
+    if (cur.active && expected && cur.targetOwner && cur.targetOwner !== expected) {
+      return { active: false, inspector: "", targetOwner: expected };
+    }
+    return cur;
+  }
+  return { active: false, inspector: "", targetOwner: expected };
+}
+function setInspectContext(next) {
+  const prev = getInspectContext();
+  const active = Boolean(next?.active);
+  const normalized = {
+    active,
+    inspector: active ? String(next?.inspector || "") : "",
+    targetOwner: String(next?.targetOwner || expectedUrlUser() || "")
+  };
+  globalThis.__dshInspectContext = normalized;
+  syncInspectStorageAndDom(normalized);
+  if (typeof window !== "undefined" && (prev.active !== normalized.active || prev.inspector !== normalized.inspector || prev.targetOwner !== normalized.targetOwner)) {
+    try {
+      window.dispatchEvent(new CustomEvent("dsh:inspect-context", { detail: normalized }));
+    } catch {
+    }
+  }
+  return normalized;
+}
+function getSwrStore() {
+  if (!globalThis.__dshSwrCache) {
+    globalThis.__dshSwrCache = /* @__PURE__ */ new Map();
+  }
+  return globalThis.__dshSwrCache;
+}
+function peekSwrCache(key) {
+  const entry = getSwrStore().get(String(key || ""));
+  return entry && entry.hasValue ? entry.data : void 0;
+}
+function swrFetch(key, fetcher, ttlMs = 3e4, options = {}) {
+  const k = String(key || "");
+  const store = getSwrStore();
+  const entry = store.get(k);
+  const now = Date.now();
+  const force = Boolean(options?.force);
+  const onRevalidate = typeof options?.onRevalidate === "function" ? options.onRevalidate : null;
+  const triggerFetch = (silent) => {
+    const cur = store.get(k);
+    if (cur?.inflight) {
+      if (silent && onRevalidate) {
+        cur.inflight.then((fresh) => onRevalidate(fresh)).catch(() => {
+        });
+      }
+      return cur.inflight;
+    }
+    const p = Promise.resolve().then(() => fetcher()).then((fresh) => {
+      store.set(k, { data: fresh, hasValue: true, ts: Date.now(), inflight: null });
+      if (onRevalidate) {
+        try {
+          onRevalidate(fresh);
+        } catch {
+        }
+      }
+      if (silent && typeof window !== "undefined") {
+        try {
+          window.dispatchEvent(new CustomEvent("dsh:swr-revalidate", { detail: { key: k, data: fresh } }));
+        } catch {
+        }
+      }
+      return fresh;
+    }).catch((err) => {
+      const latest = store.get(k);
+      if (latest) latest.inflight = null;
+      if (!silent) throw err;
+      return latest?.data;
+    });
+    store.set(k, {
+      data: cur?.data,
+      hasValue: Boolean(cur?.hasValue),
+      ts: cur?.ts || 0,
+      inflight: p
+    });
+    return p;
+  };
+  if (!force && entry && entry.hasValue) {
+    const age = now - (entry.ts || 0);
+    if (age > Math.max(0, Number(ttlMs) || 0) || options?.revalidateOnMount) {
+      triggerFetch(true);
+    }
+    return Promise.resolve(entry.data);
+  }
+  return triggerFetch(false);
+}
 function warmSession(_serviceBase = "/services/platform", force = false) {
   const state = getGlobalWarmState();
   if (state.inflight) return state.inflight;
   const expected = expectedUrlUser();
-  if (!force && state.ready && (!expected || !state.verifiedUser || state.verifiedUser === expected)) {
+  const inspectCtx = getInspectContext();
+  if (!force && state.ready && (!expected || !state.verifiedUser || state.verifiedUser === expected || inspectCtx.active && inspectCtx.targetOwner === expected && state.verifiedUser === inspectCtx.inspector)) {
     return Promise.resolve(true);
   }
   state.inflight = (async () => {
     try {
-      if (!force) {
+      const probeWhoami = async () => {
         const probe = await fetch("/services/platform/api/whoami", { credentials: "include" });
-        if (probe.ok) {
-          const me = await probe.json().catch(() => null);
-          if (me && me.username && (!expected || me.username === expected)) {
+        if (!probe.ok) return null;
+        return probe.json().catch(() => null);
+      };
+      if (!force) {
+        const me = await probeWhoami();
+        if (me && me.username) {
+          const isAdmin = Boolean(me.is_admin || Array.isArray(me.roles) && me.roles.includes("platform-admin"));
+          if (!expected || me.username === expected) {
+            setInspectContext({ active: false, inspector: "", targetOwner: expected || me.username });
+            state.ready = true;
+            state.verifiedUser = me.username;
+            return true;
+          }
+          if (isAdmin) {
+            setInspectContext({ active: true, inspector: me.username, targetOwner: expected });
             state.ready = true;
             state.verifiedUser = me.username;
             return true;
@@ -318,8 +468,21 @@ function warmSession(_serviceBase = "/services/platform", force = false) {
         state.ready = false;
         return false;
       }
+      const meAfter = await probeWhoami();
+      if (meAfter && meAfter.username) {
+        const isAdmin = Boolean(
+          meAfter.is_admin || Array.isArray(meAfter.roles) && meAfter.roles.includes("platform-admin")
+        );
+        state.verifiedUser = meAfter.username;
+        if (expected && meAfter.username !== expected && isAdmin) {
+          setInspectContext({ active: true, inspector: meAfter.username, targetOwner: expected });
+        } else {
+          setInspectContext({ active: false, inspector: "", targetOwner: expected || meAfter.username });
+        }
+      } else if (!expected) {
+        state.verifiedUser = state.verifiedUser || "";
+      }
       state.ready = true;
-      state.verifiedUser = expected || state.verifiedUser;
       return true;
     } catch {
       state.ready = false;
@@ -359,8 +522,19 @@ function mapApiError(status, payload) {
   return { code: code || "network_error", message: serverMsg || "网络请求异常，请稍后重试", status };
 }
 async function platformFetch(serviceBase, path, options = {}) {
+  const method = String(options.method || "GET").toUpperCase();
+  const rejectIfInspectWrite = () => {
+    if (globalThis.__dshInspectContext?.active && method !== "GET" && method !== "HEAD") {
+      const err = new Error("管理员只读巡检模式下禁止执行写操作，已拦截对平台配置的修改");
+      err.status = 403;
+      err.code = "inspect_readonly";
+      throw err;
+    }
+  };
+  rejectIfInspectWrite();
   const base = serviceBase.replace(/\/+$/, "");
   await warmSession(base);
+  rejectIfInspectWrite();
   const headers = new Headers(options.headers || {});
   let body = options.body;
   if (body && typeof body === "object" && !(body instanceof FormData) && !(body instanceof Blob) && !(body instanceof ArrayBuffer)) {
@@ -393,6 +567,35 @@ async function platformFetch(serviceBase, path, options = {}) {
     throw err;
   }
   return data;
+}
+function fmtTime(val, { dateOnly = false } = {}) {
+  if (!val) return "—";
+  const raw = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    const curYear2 = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric" }).format(/* @__PURE__ */ new Date());
+    return raw.startsWith(`${curYear2}-`) && !dateOnly ? raw.slice(5) : raw;
+  }
+  const norm = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(raw) && !/[Z+-]\d{2}/.test(raw) ? raw.replace(" ", "T") + "+08:00" : raw;
+  const d = new Date(norm);
+  if (Number.isNaN(d.getTime())) return raw.slice(0, 16);
+  const parts = {};
+  for (const p of new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false
+  }).formatToParts(d)) {
+    parts[p.type] = p.value;
+  }
+  const curYear = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric" }).format(/* @__PURE__ */ new Date());
+  if (dateOnly) return `${parts.year}-${parts.month}-${parts.day}`;
+  if (parts.year === curYear) {
+    return `${parts.month}-${parts.day} ${parts.hour === "24" ? "00" : parts.hour}:${parts.minute}`;
+  }
+  return `${parts.year}-${parts.month}-${parts.day}`;
 }
 function avatarSlot(seed = "") {
   let h = 0;
@@ -459,19 +662,48 @@ function Button({
   disabled = false,
   type = "button",
   className = "",
+  onClick,
   children,
   ...rest
 }) {
+  const [autoBusy, setAutoBusy] = (0, import_react3.useState)(false);
+  const mountedRef = (0, import_react3.useRef)(true);
+  (0, import_react3.useEffect)(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const effectiveBusy = Boolean(busy || autoBusy);
+  const handleClick = (0, import_react3.useCallback)(
+    (e) => {
+      if (effectiveBusy || disabled) {
+        e.preventDefault();
+        return void 0;
+      }
+      if (typeof onClick !== "function") return void 0;
+      const ret = onClick(e);
+      if (ret && typeof ret.then === "function") {
+        setAutoBusy(true);
+        ret.finally(() => {
+          if (mountedRef.current) setAutoBusy(false);
+        });
+      }
+      return ret;
+    },
+    [effectiveBusy, disabled, onClick]
+  );
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
     "button",
     {
       type,
-      disabled: disabled || busy,
-      "aria-busy": busy ? "true" : void 0,
+      disabled: disabled || effectiveBusy,
+      "aria-busy": effectiveBusy ? "true" : void 0,
       className: `q-btn q-btn--${variant} q-btn--${size} ${className}`.trim(),
+      onClick: onClick ? handleClick : void 0,
       ...rest,
       children: [
-        busy ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "q-spin", "aria-hidden": "true" }) : icon ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Icon, { name: icon, size: size === "sm" ? 14 : 16 }) : null,
+        effectiveBusy ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "q-spin", "aria-hidden": "true" }) : icon ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Icon, { name: icon, size: size === "sm" ? 14 : 16 }) : null,
         children != null && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children })
       ]
     }
@@ -487,6 +719,60 @@ function IconButton({ icon, label, size = "md", className = "", ...rest }) {
       title: label,
       ...rest,
       children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Icon, { name: icon, size: 16 })
+    }
+  );
+}
+function Input({ size = "md", invalid = false, className = "", ...rest }) {
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+    "input",
+    {
+      "aria-invalid": invalid ? "true" : void 0,
+      className: `q-input ${size === "sm" ? "q-input--sm" : ""} ${className}`.trim(),
+      ...rest
+    }
+  );
+}
+function Textarea({ mode = "default", invalid = false, className = "", ...rest }) {
+  const modeCls = mode === "read" ? "q-textarea--read" : mode === "doc" ? "q-textarea--doc" : "";
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+    "textarea",
+    {
+      "aria-invalid": invalid ? "true" : void 0,
+      className: `q-textarea ${modeCls} ${className}`.trim(),
+      ...rest
+    }
+  );
+}
+function Field({ label, helpTip, hint, error, required = false, className = "", children }) {
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: `q-field ${className}`.trim(), children: [
+    label ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { className: "q-field__label", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
+        label,
+        required ? " *" : ""
+      ] }),
+      helpTip ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(HelpTip, { text: helpTip }) : null
+    ] }) : null,
+    children,
+    error ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "q-field__error", children: error }) : hint ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "q-field__hint", children: hint }) : null
+  ] });
+}
+function HelpTip({ text }) {
+  const [open, setOpen] = (0, import_react3.useState)(false);
+  if (!text) return null;
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+    "span",
+    {
+      className: "q-helptip",
+      tabIndex: 0,
+      onMouseEnter: () => setOpen(true),
+      onMouseLeave: () => setOpen(false),
+      onFocus: () => setOpen(true),
+      onBlur: () => setOpen(false),
+      "aria-label": text,
+      children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Icon, { name: "help", size: 15 }),
+        open ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "q-helptip__pop", role: "tooltip", children: text }) : null
+      ]
     }
   );
 }
@@ -511,6 +797,16 @@ function Segmented({ items = [], value, onChange, className = "", testId }) {
       String(it.value)
     );
   }) });
+}
+function Tag({ icon, onRemove, children, className = "" }) {
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: `q-tag ${className}`.trim(), children: [
+    icon ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Icon, { name: icon, size: 13 }) : null,
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children }),
+    onRemove ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: "q-tag__rm", "aria-label": "移除", onClick: (e) => {
+      e.stopPropagation();
+      onRemove();
+    }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Icon, { name: "x", size: 12 }) }) : null
+  ] });
 }
 function Modal({
   open = true,
@@ -630,6 +926,14 @@ function ToastProvider({ children, portalNode }) {
 function useToast() {
   return (0, import_react3.useContext)(ToastContext);
 }
+function EmptyState({ icon = "inbox", title, desc, action, className = "" }) {
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: `q-empty ${className}`.trim(), children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Icon, { name: icon, size: 20 }),
+    title ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "q-empty__title", children: title }) : null,
+    desc ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "q-empty__desc", children: desc }) : null,
+    action ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "q-empty__actions", children: action }) : null
+  ] });
+}
 function Avatar({ name = "", char, seed, kind = "person", size, className = "" }) {
   const glyph = char || String(name).trim().slice(0, 1) || "员";
   const slot = avatarSlot(seed || name || glyph);
@@ -643,41 +947,172 @@ function Avatar({ name = "", char, seed, kind = "person", size, className = "" }
 }
 
 // deploy/instance/plugins/dsh-web-nav/src/client.jsx
-var P3 = __toESM(require("@deepseek-ai/dsh-client-ui-primitives"), 1);
-var Slots = __toESM(require("@deepseek-ai/dsh-client-ui-slots"), 1);
+var P4 = __toESM(require("@deepseek-ai/dsh-client-ui-primitives"), 1);
+var Slots2 = __toESM(require("@deepseek-ai/dsh-client-ui-slots"), 1);
 
 // deploy/instance/plugins/dsh-web-nav/src/AccountSection.jsx
 var import_react5 = __toESM(require("react"), 1);
+var P = __toESM(require("@deepseek-ai/dsh-client-ui-primitives"), 1);
 
 // deploy/instance/plugins/dsh-web-nav/src/identity.js
 var import_react4 = require("react");
 var PBASE = "/services/platform";
 function getIdentityState() {
   if (!globalThis.__dshNavIdentityState) {
-    globalThis.__dshNavIdentityState = { cachedMe: null, inflightMe: null };
+    globalThis.__dshNavIdentityState = {
+      cachedMe: null,
+      inflightMe: null,
+      publicConfig: null,
+      inspectStatus: null,
+      inspectOwner: "",
+      inflightInspect: null
+    };
   }
   return globalThis.__dshNavIdentityState;
+}
+function mergePublicConfig(me, pubCfg) {
+  const merged = {
+    product_name: me && me.product_name || pubCfg && pubCfg.product_name || typeof window !== "undefined" && window.__DSH_PRODUCT_NAME__ || DEFAULT_PRODUCT_NAME,
+    is_admin: Boolean(
+      me && (me.is_admin || Array.isArray(me.roles) && me.roles.includes("platform-admin")) || pubCfg && pubCfg.is_admin
+    ),
+    announcement: me && me.announcement || pubCfg && pubCfg.announcement || null,
+    library_quota_mb: Number((me && me.library_quota_mb) ?? (pubCfg && pubCfg.library_quota_mb) ?? 2048) || 2048,
+    fast_mode_ptc_default: me && me.fast_mode_ptc_default !== void 0 ? Boolean(me.fast_mode_ptc_default) : pubCfg && pubCfg.fast_mode_ptc_default !== void 0 ? Boolean(pubCfg.fast_mode_ptc_default) : true,
+    tls_ca_available: Boolean(
+      (me && me.tls_ca_available) ?? (pubCfg && pubCfg.tls_ca_available)
+    )
+  };
+  globalThis.__dshPublicConfig = merged;
+  if (typeof window !== "undefined" && merged.product_name) {
+    window.__DSH_PRODUCT_NAME__ = merged.product_name;
+  }
+  return merged;
+}
+function isCacheValidForCurrentPage(cachedMe) {
+  if (!cachedMe) return false;
+  const expected = expectedUrlUser();
+  if (!expected || cachedMe.username === expected) return true;
+  const inspect = getInspectContext();
+  return Boolean(
+    inspect.active && inspect.targetOwner === expected && cachedMe.username === inspect.inspector
+  );
+}
+async function loadInspectStatus(force = false) {
+  const st = getIdentityState();
+  const expected = expectedUrlUser();
+  if (!force && st.inspectStatus && st.inspectOwner === expected) return st.inspectStatus;
+  if (st.inflightInspect) return st.inflightInspect;
+  st.inflightInspect = (async () => {
+    try {
+      const r = await fetch(instanceApiUrl("api/dsh-web-inspect/status"), {
+        credentials: "same-origin"
+      });
+      if (r.ok) {
+        const data = await r.json().catch(() => null);
+        if (data && typeof data === "object") {
+          const owner = String(data.owner || expected || "");
+          const inspector = String(data.inspector || "");
+          const isRealInspect = Boolean(
+            data.inspect_mode && (!expected || !owner || owner === expected) && (!inspector || !owner || inspector !== owner)
+          );
+          st.inspectStatus = { ...data, inspect_mode: isRealInspect };
+          st.inspectOwner = expected;
+          if (isRealInspect) {
+            setInspectContext({
+              active: true,
+              inspector,
+              targetOwner: owner
+            });
+          } else {
+            setInspectContext({
+              active: false,
+              inspector: "",
+              targetOwner: expected || owner
+            });
+          }
+          return st.inspectStatus;
+        }
+      }
+    } catch {
+    }
+    const fallback = getInspectContext();
+    return {
+      inspect_mode: Boolean(fallback.active),
+      owner: fallback.targetOwner || expected || "",
+      inspector: fallback.inspector || ""
+    };
+  })().finally(() => {
+    st.inflightInspect = null;
+  });
+  return st.inflightInspect;
 }
 async function loadIdentity(force = false) {
   const st = getIdentityState();
   const expected = expectedUrlUser();
-  if (!force && st.cachedMe && (!expected || st.cachedMe.username === expected)) {
+  if (!force && isCacheValidForCurrentPage(st.cachedMe)) {
     return st.cachedMe;
   }
   if (st.inflightMe) return st.inflightMe;
   st.inflightMe = (async () => {
     try {
+      const pubPromise = fetch(`${PBASE}/api/public-config`, { credentials: "include" }).then((r) => r.ok ? r.json() : null).catch(() => null);
       await warmSession(PBASE, force);
-      const me = await platformFetch(PBASE, "/api/whoami");
-      if (me && (!expected || me.username === expected)) {
-        st.cachedMe = me;
-        return me;
+      const [me, pubCfg] = await Promise.all([
+        platformFetch(PBASE, "/api/whoami").catch(() => null),
+        pubPromise
+      ]);
+      const cfg = mergePublicConfig(me, pubCfg);
+      st.publicConfig = cfg;
+      if (me && me.username) {
+        const isAdmin = Boolean(
+          me.is_admin || Array.isArray(me.roles) && me.roles.includes("platform-admin")
+        );
+        if (!expected || me.username === expected) {
+          setInspectContext({ active: false, inspector: "", targetOwner: expected || me.username });
+          st.cachedMe = { ...cfg, ...me, is_admin: isAdmin };
+          return st.cachedMe;
+        }
+        if (isAdmin) {
+          setInspectContext({
+            active: true,
+            inspector: me.username,
+            targetOwner: expected
+          });
+          st.cachedMe = {
+            ...cfg,
+            ...me,
+            is_admin: true,
+            inspect_mode: true,
+            inspect_target_owner: expected
+          };
+          return st.cachedMe;
+        }
       }
       await warmSession(PBASE, true);
-      const retry = await platformFetch(PBASE, "/api/whoami");
-      if (retry && (!expected || retry.username === expected)) {
-        st.cachedMe = retry;
-        return retry;
+      const retry = await platformFetch(PBASE, "/api/whoami").catch(() => null);
+      if (retry && retry.username) {
+        const isAdmin = Boolean(
+          retry.is_admin || Array.isArray(retry.roles) && retry.roles.includes("platform-admin")
+        );
+        const retryCfg = mergePublicConfig(retry, pubCfg);
+        st.publicConfig = retryCfg;
+        if (!expected || retry.username === expected) {
+          setInspectContext({ active: false, inspector: "", targetOwner: expected || retry.username });
+          st.cachedMe = { ...retryCfg, ...retry, is_admin: isAdmin };
+          return st.cachedMe;
+        }
+        if (isAdmin) {
+          setInspectContext({ active: true, inspector: retry.username, targetOwner: expected });
+          st.cachedMe = {
+            ...retryCfg,
+            ...retry,
+            is_admin: true,
+            inspect_mode: true,
+            inspect_target_owner: expected
+          };
+          return st.cachedMe;
+        }
       }
     } catch {
     }
@@ -689,19 +1124,37 @@ async function loadIdentity(force = false) {
 }
 function useIdentity() {
   const st = getIdentityState();
-  const expected = expectedUrlUser();
-  const initial = st.cachedMe && (!expected || st.cachedMe.username === expected) ? st.cachedMe : null;
+  const initial = isCacheValidForCurrentPage(st.cachedMe) ? st.cachedMe : null;
   const [me, setMe] = (0, import_react4.useState)(initial);
+  const [publicConfig, setPublicConfig] = (0, import_react4.useState)(
+    () => st.publicConfig || globalThis.__dshPublicConfig || null
+  );
+  const [inspectCtx, setInspectCtx] = (0, import_react4.useState)(() => getInspectContext());
   (0, import_react4.useEffect)(() => {
     let cancelled = false;
-    loadIdentity(!initial).then((res) => {
-      if (!cancelled && res) setMe(res);
+    loadInspectStatus(true).then(() => {
+      if (!cancelled) setInspectCtx(getInspectContext());
     });
+    loadIdentity(!initial).then((res) => {
+      if (cancelled) return;
+      if (res) setMe(res);
+      setPublicConfig(st.publicConfig || globalThis.__dshPublicConfig || null);
+      setInspectCtx(getInspectContext());
+    });
+    const onInspectChange = () => {
+      if (!cancelled) setInspectCtx(getInspectContext());
+    };
+    if (typeof window !== "undefined") {
+      window.addEventListener("dsh:inspect-context", onInspectChange);
+    }
     return () => {
       cancelled = true;
+      if (typeof window !== "undefined") {
+        window.removeEventListener("dsh:inspect-context", onInspectChange);
+      }
     };
   }, []);
-  return { me };
+  return { me, publicConfig, inspectCtx };
 }
 
 // deploy/instance/plugins/dsh-web-nav/src/AccountSection.jsx
@@ -717,11 +1170,12 @@ function formatRoleLine(position, duty) {
   return pos || dt || "—";
 }
 function AccountSection() {
-  const { me } = useIdentity();
+  const { me, publicConfig, inspectCtx } = useIdentity();
   const confirm = useConfirm();
   const toast = useToast();
   const [restarting, setRestarting] = (0, import_react5.useState)(false);
   const [resettingPlugins, setResettingPlugins] = (0, import_react5.useState)(false);
+  const inspectActive = Boolean(inspectCtx?.active);
   const uname = me && me.username || expectedUrlUser() || "";
   const dname = me && me.display_name || uname || "—";
   const employNo = me && String(me.employ_no || "").trim() || "未配置";
@@ -729,7 +1183,11 @@ function AccountSection() {
   const orgLine = rawOrg ? rawOrg.replace(/\s*\/\s*/g, " / ") : "—";
   const roleLine = formatRoleLine(me && me.position, me && me.duty);
   const isAdmin = Boolean(me && me.is_admin);
+  const tlsCaAvailable = Boolean(
+    me && me.tls_ca_available || publicConfig && publicConfig.tls_ca_available
+  );
   const handleRestart = async () => {
+    if (inspectActive) return;
     const ok = confirm ? await confirm({
       title: "重启个人工作台？",
       body: "正在执行的临时任务将中断，已保存的历史会话与资料库文件不受影响。",
@@ -752,6 +1210,7 @@ function AccountSection() {
     }
   };
   const handleResetPlugins = async () => {
+    if (inspectActive) return;
     const ok = confirm ? await confirm({
       title: "重置插件运行环境？",
       body: "将恢复为平台默认黄金插件环境并自动重启工作台，您的个人资料库全部文件、对话历史与自建数字员工均完整保留。",
@@ -773,12 +1232,23 @@ function AccountSection() {
       if (toast) toast(err.message || "重置插件环境请求失败，请稍后重试", "danger");
     }
   };
+  const handleReplayOnboarding = () => {
+    try {
+      if (P && typeof P.closeTopModal === "function") {
+        P.closeTopModal(document);
+      }
+    } catch {
+    }
+    setTimeout(() => {
+      window.dispatchEvent(new CustomEvent("dsh:replay-onboarding"));
+    }, 60);
+  };
   return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 20 }, "data-testid": "settings-account-section", children: [
     /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 12 }, children: [
       /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Avatar, { name: dname, seed: uname || dname }),
       /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { style: { minWidth: 0 }, children: [
         /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { style: { fontSize: 16, fontWeight: 600, color: "var(--q-text-1)" }, children: dname }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "q-subtle", children: uname || "已认证账号" })
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "q-subtle", children: inspectActive ? `${uname}（正在只读巡检实例：${inspectCtx.targetOwner || expectedUrlUser()}）` : uname || "已认证账号" })
       ] })
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "q-kv-list", children: [
@@ -810,13 +1280,40 @@ function AccountSection() {
           children: "运营管理台"
         }
       ) : null,
+      !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+        Button,
+        {
+          variant: "secondary",
+          icon: "compass",
+          "data-testid": "replay-onboarding-btn",
+          onClick: handleReplayOnboarding,
+          children: "重播新手引导"
+        }
+      ) : null,
+      tlsCaAvailable ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+        Button,
+        {
+          variant: "secondary",
+          icon: "download",
+          "data-testid": "download-root-ca-btn",
+          onClick: () => {
+            const a = document.createElement("a");
+            a.href = "/services/platform/api/public/root-ca.crt";
+            a.download = "dsh-intranet-root-ca.crt";
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+          },
+          children: "下载内网根证书"
+        }
+      ) : null,
       /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
         Button,
         {
           variant: "secondary",
           icon: "refresh",
           busy: restarting,
-          disabled: resettingPlugins,
+          disabled: resettingPlugins || inspectActive,
           "data-testid": "restart-instance-btn",
           onClick: handleRestart,
           children: restarting ? "正在重启…" : "重启工作台"
@@ -828,7 +1325,7 @@ function AccountSection() {
           variant: "secondary",
           icon: "layers",
           busy: resettingPlugins,
-          disabled: restarting,
+          disabled: restarting || inspectActive,
           "data-testid": "reset-plugins-btn",
           onClick: handleResetPlugins,
           children: resettingPlugins ? "正在重置…" : "重置插件运行环境"
@@ -851,7 +1348,7 @@ function AccountSection() {
 
 // deploy/instance/plugins/dsh-web-nav/src/BrandName.jsx
 var import_react6 = __toESM(require("react"), 1);
-var P = __toESM(require("@deepseek-ai/dsh-client-ui-primitives"), 1);
+var P2 = __toESM(require("@deepseek-ai/dsh-client-ui-primitives"), 1);
 var import_jsx_runtime3 = require("react/jsx-runtime");
 function BrandMark({ size = 24, className = "" }) {
   const src = typeof window !== "undefined" && window.__DSH_BRAND_LOGO__ || BRAND_LOGO_DATA_URI;
@@ -878,7 +1375,8 @@ function BrandMark({ size = 24, className = "" }) {
   );
 }
 function BrandName() {
-  const title = typeof window !== "undefined" && window.__DSH_PRODUCT_NAME__ || DEFAULT_PRODUCT_NAME;
+  const { me, publicConfig } = useIdentity();
+  const title = me && me.product_name || publicConfig && publicConfig.product_name || typeof window !== "undefined" && window.__DSH_PRODUCT_NAME__ || DEFAULT_PRODUCT_NAME;
   return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
     "span",
     {
@@ -893,7 +1391,7 @@ function BrandName() {
   );
 }
 function AccountLauncher({ wide, settingsOpen, openSettings, t }) {
-  const { me } = useIdentity();
+  const { me, inspectCtx } = useIdentity();
   const fallbackUser = expectedUrlUser();
   const name = me && me.username || fallbackUser || "";
   const label = me && me.display_name || name || (t ? t("account") : "账户");
@@ -901,7 +1399,8 @@ function AccountLauncher({ wide, settingsOpen, openSettings, t }) {
   const isAdmin = Boolean(
     me && (me.is_admin || Array.isArray(me.roles) && me.roles.includes("platform-admin"))
   );
-  const tipText = me && me.dept && name ? `${label} · ${me.dept} · ${name}` : name && label !== name ? `${label} · ${name}` : name || label;
+  const inspectActive = Boolean(inspectCtx?.active);
+  const tipText = inspectActive ? `巡检管理员：${label}（被巡检实例：${inspectCtx.targetOwner || fallbackUser}）` : me && me.dept && name ? `${label} · ${me.dept} · ${name}` : name && label !== name ? `${label} · ${name}` : name || label;
   const btn = /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
     "button",
     {
@@ -917,13 +1416,37 @@ function AccountLauncher({ wide, settingsOpen, openSettings, t }) {
       ]
     }
   );
-  if (!isWide && P && P.Tooltip) {
-    return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(P.Tooltip, { disabled: Boolean(settingsOpen), label: tipText, side: "right", children: btn });
+  if (!isWide && P2 && P2.Tooltip) {
+    return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(P2.Tooltip, { disabled: Boolean(settingsOpen), label: tipText, side: "right", children: btn });
   }
-  if (isWide && isAdmin) {
+  if (isWide) {
     return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
       btn,
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+        "button",
+        {
+          type: "button",
+          className: "dsh-nav-quick-btn",
+          "data-testid": "sidebar-cmdk-btn",
+          title: "全局指令面板 (Ctrl+K)",
+          "aria-label": "全局指令面板",
+          onClick: () => window.dispatchEvent(new CustomEvent("dsh:open-command-palette")),
+          children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Icon, { name: "command", size: 14 })
+        }
+      ),
+      !inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+        "button",
+        {
+          type: "button",
+          className: "dsh-nav-quick-btn",
+          "data-testid": "sidebar-feedback-btn",
+          title: "问题反馈",
+          "aria-label": "问题反馈",
+          onClick: () => window.dispatchEvent(new CustomEvent("dsh:open-feedback")),
+          children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Icon, { name: "feedback", size: 14 })
+        }
+      ) : null,
+      isAdmin ? /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
         "a",
         {
           className: "dsh-nav-ops-link",
@@ -937,15 +1460,824 @@ function AccountLauncher({ wide, settingsOpen, openSettings, t }) {
             /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { children: "管理后台" })
           ]
         }
-      )
+      ) : null
     ] });
   }
   return btn;
 }
 
-// deploy/instance/plugins/dsh-web-nav/src/GeneralSection.jsx
+// deploy/instance/plugins/dsh-web-nav/src/CommandPalette.jsx
 var import_react7 = __toESM(require("react"), 1);
+var Slots = __toESM(require("@deepseek-ai/dsh-client-ui-slots"), 1);
 var import_jsx_runtime4 = require("react/jsx-runtime");
+var SWR_RUNTIME_KEY = "cmdk:runtime-state";
+var SWR_CATALOG_KEY = "toolbox:catalog";
+var SWR_RECENT_FILES_KEY = "cmdk:recent-files";
+var FORMAL_OFFICE_EXTS = /* @__PURE__ */ new Set([
+  ".docx",
+  ".xlsx",
+  ".pptx",
+  ".pdf",
+  ".ofd",
+  ".doc",
+  ".xls",
+  ".ppt",
+  ".csv",
+  ".txt",
+  ".md"
+]);
+var PROCESS_META_EXTS = /* @__PURE__ */ new Set([".db", ".sqlite", ".sqlite3", ".json", ".jsonl", ".log"]);
+var PROCESS_META_NAMES = /* @__PURE__ */ new Set(["agents.md", "claude.md"]);
+function recentFilePriorityRank(file) {
+  const nameLower = String(file?.name || file?.title || "").trim().toLowerCase();
+  const ext = String(file?.ext || "").trim().toLowerCase();
+  if (PROCESS_META_NAMES.has(nameLower) || PROCESS_META_EXTS.has(ext)) return 2;
+  if (FORMAL_OFFICE_EXTS.has(ext)) return 0;
+  return 1;
+}
+function activatePanelById(layout, panelId) {
+  if (!layout) return;
+  try {
+    if (panelId === null) {
+      if (typeof layout.closePanel === "function") layout.closePanel();
+      else if (typeof layout.selectPanel === "function") layout.selectPanel(null);
+      return;
+    }
+    if (typeof layout.selectPanel === "function") layout.selectPanel(panelId);
+    else if (typeof layout.openPanel === "function") layout.openPanel(panelId);
+  } catch {
+  }
+}
+function CommandPalette({ slots, layout, shortcuts }) {
+  const { inspectCtx } = useIdentity();
+  const inspectActive = Boolean(inspectCtx?.active);
+  const [open, setOpen] = (0, import_react7.useState)(false);
+  const [query, setQuery] = (0, import_react7.useState)("");
+  const [activeIndex, setActiveIndex] = (0, import_react7.useState)(0);
+  const inputRef = (0, import_react7.useRef)(null);
+  const [runtimeData, setRuntimeData] = (0, import_react7.useState)(() => peekSwrCache(SWR_RUNTIME_KEY) || null);
+  const [runtimeLoading, setRuntimeLoading] = (0, import_react7.useState)(() => !peekSwrCache(SWR_RUNTIME_KEY));
+  const [catalogData, setCatalogData] = (0, import_react7.useState)(() => peekSwrCache(SWR_CATALOG_KEY) || null);
+  const [recentFiles, setRecentFiles] = (0, import_react7.useState)(() => peekSwrCache(SWR_RECENT_FILES_KEY) || []);
+  const refreshData = (0, import_react7.useCallback)(() => {
+    if (!peekSwrCache(SWR_RUNTIME_KEY)) setRuntimeLoading(true);
+    void swrFetch(
+      SWR_RUNTIME_KEY,
+      async () => {
+        const r = await fetch(instanceApiUrl("api/dsh-web-market/runtime-state"), {
+          credentials: "same-origin"
+        });
+        if (!r.ok) throw new Error("runtime-state failed");
+        return r.json();
+      },
+      2e4,
+      { onRevalidate: setRuntimeData }
+    ).then((d) => {
+      if (d) setRuntimeData(d);
+    }).catch(() => {
+    }).finally(() => {
+      setRuntimeLoading(false);
+    });
+    void swrFetch(
+      SWR_CATALOG_KEY,
+      () => platformFetch(PBASE, "/api/catalog"),
+      3e4,
+      { onRevalidate: setCatalogData }
+    ).then((d) => {
+      if (d) setCatalogData(d);
+    }).catch(() => {
+    });
+    void swrFetch(
+      SWR_RECENT_FILES_KEY,
+      async () => {
+        const r = await fetch(instanceApiUrl("api/dsh-web-library/files"), {
+          credentials: "same-origin"
+        });
+        if (!r.ok) throw new Error("library files failed");
+        const body = await r.json();
+        return Array.isArray(body?.items) ? body.items.slice(0, 30) : [];
+      },
+      15e3,
+      { onRevalidate: setRecentFiles }
+    ).then((items) => {
+      if (Array.isArray(items)) setRecentFiles(items);
+    }).catch(() => {
+    });
+  }, []);
+  (0, import_react7.useEffect)(() => {
+    let disposeShortcut = () => {
+    };
+    if (shortcuts && typeof shortcuts.register === "function") {
+      try {
+        disposeShortcut = shortcuts.register({
+          id: "workbench.commandPalette",
+          label: () => "全局指令面板",
+          aliases: ["command palette", "search", "指令面板"],
+          defaults: {
+            "desktop:macos": { code: "KeyK", modifiers: ["primary"] },
+            "desktop:windows": { code: "KeyK", modifiers: ["primary"] },
+            "desktop:linux": { code: "KeyK", modifiers: ["primary"] },
+            "web:macos": { code: "KeyK", modifiers: ["primary"] },
+            "web:windows": { code: "KeyK", modifiers: ["primary"] }
+          },
+          regions: ["page", "editable"],
+          resolve: () => ({
+            status: "handled",
+            run: () => {
+              setOpen((prev) => !prev);
+            }
+          })
+        });
+      } catch {
+      }
+    }
+    const onKeyDown = (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && String(e.key || "").toLowerCase() === "k") {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen((prev) => !prev);
+      } else if (e.key === "Escape") {
+        setOpen((prev) => {
+          if (prev) {
+            e.preventDefault();
+            return false;
+          }
+          return prev;
+        });
+      }
+    };
+    const onCustomOpen = () => setOpen(true);
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("dsh:open-command-palette", onCustomOpen);
+    return () => {
+      disposeShortcut();
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("dsh:open-command-palette", onCustomOpen);
+    };
+  }, [shortcuts]);
+  (0, import_react7.useEffect)(() => {
+    if (!open) return;
+    setQuery("");
+    setActiveIndex(0);
+    refreshData();
+    const t = setTimeout(() => {
+      if (inputRef.current) inputRef.current.focus();
+    }, 20);
+    return () => clearTimeout(t);
+  }, [open, refreshData]);
+  const allItems = (0, import_react7.useMemo)(() => {
+    const entries = [];
+    if (!inspectActive) {
+      entries.push({
+        id: "act:meeting-minutes",
+        group: "快捷动作",
+        icon: "waveform",
+        title: "新建智能会议纪要（防丢录音 / 多人声纹分离）",
+        subtitle: "录音或上传会议音频，分角色转写并一键生成正式公文纪要或推送督办",
+        keywords: "会议纪要 录音 语音 转写 声纹 督办 minutes audio",
+        run: async () => {
+          activatePanelById(layout, null);
+          if (typeof window.__dshStartPresetSession === "function") {
+            await window.__dshStartPresetSession("doc-publisher").catch(() => {
+            });
+          }
+          setTimeout(() => {
+            window.dispatchEvent(new CustomEvent("dsh:open-meeting-minutes"));
+          }, 80);
+        }
+      });
+      entries.push({
+        id: "act:feedback",
+        group: "快捷动作",
+        icon: "feedback",
+        title: "提交问题反馈 / 查看历史回复",
+        subtitle: "自动附带当前会话与数字员工上下文，直达平台运维团队",
+        keywords: "问题反馈 报错 建议 回复 feedback bug",
+        run: () => {
+          window.dispatchEvent(new CustomEvent("dsh:open-feedback"));
+        }
+      });
+    }
+    entries.push(
+      {
+        id: "nav:library",
+        group: "工作台导航",
+        icon: "book",
+        title: "打开个人资料库",
+        subtitle: "多级文件夹、在线编辑 Word/Excel/PPT、OFD 电子公文预览与 7 天回收站",
+        keywords: "资料库 文件 文档 回收站 ofd word excel ppt library",
+        run: () => activatePanelById(layout, "dsh-web-library")
+      },
+      {
+        id: "nav:toolbox-catalog",
+        group: "工具箱与服务中心",
+        icon: "toolbox",
+        title: "打开工具箱 · 能力广场",
+        subtitle: "按需启用数字员工、办公技能与工作台增强插件",
+        keywords: "工具箱 能力广场 插件 技能 市场 toolbox catalog",
+        run: () => {
+          activatePanelById(layout, "dsh-web-market");
+          setTimeout(() => {
+            window.dispatchEvent(
+              new CustomEvent("dsh:navigate-toolbox", { detail: { tab: "catalog" } })
+            );
+          }, 40);
+        }
+      },
+      {
+        id: "nav:service-center",
+        group: "工具箱与服务中心",
+        icon: "layers",
+        title: "打开工具箱 · 服务中心（开放能力接口）",
+        subtitle: "查看智能体会话、文档转换、语音转写、快速决策与名录开放接口契约",
+        keywords: "服务中心 开放接口 api 接口文档 内网镜像源 service center",
+        run: () => {
+          activatePanelById(layout, "dsh-web-market");
+          setTimeout(() => {
+            window.dispatchEvent(
+              new CustomEvent("dsh:navigate-toolbox", { detail: { tab: "service-center" } })
+            );
+          }, 40);
+        }
+      },
+      {
+        id: "nav:workshop",
+        group: "工具箱与服务中心",
+        icon: "spark",
+        title: "打开工具箱 · 我的工坊",
+        subtitle: "零代码组装个人专属数字员工、编写技能与申报共享",
+        keywords: "我的工坊 自建数字员工 技能 workshop",
+        run: () => {
+          activatePanelById(layout, "dsh-web-market");
+          setTimeout(() => {
+            window.dispatchEvent(
+              new CustomEvent("dsh:navigate-toolbox", { detail: { tab: "workshop" } })
+            );
+          }, 40);
+        }
+      }
+    );
+    const seenPanelIds = /* @__PURE__ */ new Set(["dsh-web-library", "dsh-web-market"]);
+    try {
+      const slotEntries = slots && typeof slots.entries === "function" && slots.entries("sidebar.panellist") || [];
+      for (const s of slotEntries) {
+        const pid = String(s.options && s.options.id || "").trim();
+        if (!pid || seenPanelIds.has(pid)) continue;
+        seenPanelIds.add(pid);
+        const label = String(Slots.resolveSlotLabel(s.options && s.options.label) || pid).trim();
+        entries.push({
+          id: `app:${pid}`,
+          group: "已安装业务应用",
+          icon: "grid",
+          title: label,
+          subtitle: "进入已授权挂载的独立业务工作台",
+          keywords: `${label} ${pid} 业务应用 督办 审计 app`,
+          run: () => activatePanelById(layout, pid)
+        });
+      }
+    } catch {
+    }
+    const runtimeApps = Array.isArray(runtimeData?.apps) ? runtimeData.apps : [];
+    for (const app of runtimeApps) {
+      const itemKey = String(app?.item || "").trim();
+      if (!itemKey || seenPanelIds.has(itemKey)) continue;
+      seenPanelIds.add(itemKey);
+      const title = String(app.title || itemKey);
+      entries.push({
+        id: `app-rt:${itemKey}`,
+        group: "已安装业务应用",
+        icon: "grid",
+        title,
+        subtitle: String(app.description || "打开已授权业务应用面板"),
+        keywords: `${title} ${itemKey} 业务应用 督办 审计`,
+        run: () => activatePanelById(layout, itemKey)
+      });
+    }
+    const basePresets = Array.isArray(runtimeData?.presets || runtimeData?.roster) ? runtimeData.presets || runtimeData.roster : [];
+    const catPresets = (Array.isArray(catalogData?.items) ? catalogData.items : []).filter((c) => c && c.category === "preset" && c.enabled !== false && (c.item || c.id)).map((c) => ({
+      presetId: String(c.spec && c.spec.presetId || c.item || c.id).replace(/^preset-/, ""),
+      title: c.title || c.item || c.id,
+      roleTitle: c.description || ""
+    }));
+    const presets = [...basePresets, ...catPresets];
+    const seenPresets = /* @__PURE__ */ new Set();
+    if (presets.length === 0 && runtimeLoading) {
+      entries.push({
+        id: "preset:__loading__",
+        group: "已授权数字员工（直接新建对话）",
+        icon: "user",
+        title: "正在加载已授权数字员工…",
+        subtitle: "花名册就绪后自动展示",
+        keywords: "数字员工 加载",
+        disabled: true,
+        run: () => {
+        }
+      });
+    } else {
+      for (const p of presets) {
+        const rawPid = String(p?.presetId || "").trim();
+        if (!rawPid) continue;
+        const baseId = stripPtcSuffix(rawPid);
+        if (!baseId || seenPresets.has(baseId)) continue;
+        seenPresets.add(baseId);
+        const title = String(p.title || (baseId === "standard" ? "通用助手" : baseId));
+        const sub = String(p.roleTitle || p.description || "新建专属数字员工对话");
+        entries.push({
+          id: `preset:${baseId}`,
+          group: "已授权数字员工（直接新建对话）",
+          icon: "user",
+          title: `${title}`,
+          subtitle: inspectActive ? `${sub}（只读巡检态不可发起新对话）` : `新建对话 · ${sub}`,
+          keywords: `${title} ${baseId} ${sub} 数字员工 对话`,
+          disabled: inspectActive,
+          run: async () => {
+            if (inspectActive) return;
+            if (typeof window.__dshStartPresetSession === "function") {
+              await window.__dshStartPresetSession(baseId);
+            } else {
+              activatePanelById(layout, null);
+            }
+          }
+        });
+      }
+    }
+    const catItems = Array.isArray(catalogData?.items) ? catalogData.items : [];
+    for (const c of catItems) {
+      const cid = String(c && (c.item || c.id) || "").trim();
+      if (!c || !cid || c.category === "preset" || c.category === "app") continue;
+      const title = String(c.title || cid);
+      const dept = c.owner_dept ? ` · ${c.owner_dept}` : "";
+      entries.push({
+        id: `cat:${cid}`,
+        group: "工具箱能力与服务中心",
+        icon: "toolbox",
+        title,
+        subtitle: `${c.enabled ? "已启用" : "可启用"}${dept} · ${String(c.description || "").slice(0, 64)}`,
+        keywords: `${title} ${cid} ${c.description || ""} ${c.owner_dept || ""}`,
+        run: () => {
+          activatePanelById(layout, "dsh-web-market");
+          setTimeout(() => {
+            window.dispatchEvent(
+              new CustomEvent("dsh:navigate-toolbox", {
+                detail: { tab: "catalog", category: c.category, itemId: cid }
+              })
+            );
+          }, 50);
+        }
+      });
+    }
+    if (Array.isArray(recentFiles)) {
+      const orderedFiles = [...recentFiles].sort((a, b) => {
+        const ra = recentFilePriorityRank(a);
+        const rb = recentFilePriorityRank(b);
+        if (ra !== rb) return ra - rb;
+        return Number(b?.updated_ms || 0) - Number(a?.updated_ms || 0);
+      });
+      for (const f of orderedFiles.slice(0, 24)) {
+        const rel = String(f?.relPath || f?.id || "").trim();
+        if (!rel) continue;
+        const name = String(f.title || f.name || rel.split("/").pop() || rel);
+        const ext = String(f.ext || "").toLowerCase();
+        entries.push({
+          id: `file:${rel}`,
+          group: "个人资料库近期文件（侧栏预览编辑）",
+          icon: "file",
+          title: name,
+          subtitle: `在右侧栏打开 · ${rel}`,
+          keywords: `${name} ${rel} ${ext} 文件 预览 编辑`,
+          run: async () => {
+            if (ext === ".ofd" && typeof window.__dshPreviewOfdInSidebar === "function") {
+              await window.__dshPreviewOfdInSidebar(rel);
+              return;
+            }
+            if (typeof window.__dshOpenNativeFilePreview === "function") {
+              const ok = await window.__dshOpenNativeFilePreview(rel);
+              if (ok) return;
+            }
+            activatePanelById(layout, "dsh-web-library");
+          }
+        });
+      }
+    }
+    return entries;
+  }, [runtimeData, runtimeLoading, catalogData, recentFiles, slots, layout, inspectActive]);
+  const filtered = (0, import_react7.useMemo)(() => {
+    const q = String(query || "").trim().toLowerCase();
+    if (!q) return allItems.slice(0, 28);
+    const terms = q.split(/\s+/).filter(Boolean);
+    return allItems.filter((item) => {
+      const hay = `${item.title} ${item.subtitle} ${item.group} ${item.keywords || ""}`.toLowerCase();
+      return terms.every((term) => hay.includes(term));
+    }).slice(0, 36);
+  }, [allItems, query]);
+  (0, import_react7.useEffect)(() => {
+    setActiveIndex(0);
+  }, [query]);
+  const executeItem = (0, import_react7.useCallback)((item) => {
+    if (!item || item.disabled) return;
+    setOpen(false);
+    Promise.resolve(item.run()).catch(() => {
+    });
+  }, []);
+  const handleInputKeyDown = (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActiveIndex((i) => filtered.length ? (i + 1) % filtered.length : 0);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActiveIndex((i) => filtered.length ? (i - 1 + filtered.length) % filtered.length : 0);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const target = filtered[activeIndex];
+      if (target) executeItem(target);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      setOpen(false);
+    }
+  };
+  if (!open) return null;
+  const grouped = [];
+  const groupMap = /* @__PURE__ */ new Map();
+  filtered.forEach((item, flatIdx) => {
+    let bucket = groupMap.get(item.group);
+    if (!bucket) {
+      bucket = { group: item.group, rows: [] };
+      groupMap.set(item.group, bucket);
+      grouped.push(bucket);
+    }
+    bucket.rows.push({ item, flatIdx });
+  });
+  return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(QinghengRoot, { children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+    "div",
+    {
+      className: "q-cmdk-scrim",
+      "data-testid": "command-palette-overlay",
+      onMouseDown: (e) => {
+        if (e.target === e.currentTarget) setOpen(false);
+      },
+      children: /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "q-cmdk-dialog", role: "dialog", "aria-modal": "true", "aria-label": "极速指令面板", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "q-cmdk-search", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Icon, { name: "search", size: 18, className: "q-cmdk-search__icon" }),
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+            "input",
+            {
+              ref: inputRef,
+              type: "text",
+              className: "q-cmdk-search__input",
+              "data-testid": "command-palette-input",
+              value: query,
+              onChange: (e) => setQuery(e.target.value),
+              onKeyDown: handleInputKeyDown,
+              placeholder: "搜索数字员工、业务应用、工具箱能力、资料库近期文件或快捷动作…"
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-cmdk-kbd", children: "ESC" })
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "q-cmdk-list", role: "listbox", children: grouped.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "q-cmdk-empty", children: "未找到匹配的员工、应用、能力或资料库文件" }) : grouped.map((g) => /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "q-cmdk-group", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "q-cmdk-group__title", children: g.group }),
+          g.rows.map(({ item, flatIdx }) => {
+            const active = flatIdx === activeIndex;
+            return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
+              "button",
+              {
+                type: "button",
+                role: "option",
+                "aria-selected": active,
+                disabled: item.disabled,
+                className: `q-cmdk-item${active ? " active" : ""}`,
+                "data-testid": `cmdk-item-${item.id}`,
+                onMouseEnter: () => setActiveIndex(flatIdx),
+                onClick: () => executeItem(item),
+                children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-cmdk-item__icon", children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Icon, { name: item.icon || "spark", size: 16 }) }),
+                  /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("span", { className: "q-cmdk-item__body", children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-cmdk-item__title", children: item.title }),
+                    item.subtitle ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-cmdk-item__sub", children: item.subtitle }) : null
+                  ] }),
+                  /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "q-cmdk-item__enter", children: "回车直达" })
+                ]
+              },
+              item.id
+            );
+          })
+        ] }, g.group)) }),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "q-cmdk-foot", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { children: "上下方向键选择 · 回车立即执行" }),
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { children: "快捷键 Ctrl + K / Cmd + K" })
+        ] })
+      ] })
+    }
+  ) });
+}
+
+// deploy/instance/plugins/dsh-web-nav/src/FeedbackModal.jsx
+var import_react8 = __toESM(require("react"), 1);
+var import_jsx_runtime5 = require("react/jsx-runtime");
+var SWR_RUNTIME_KEY2 = "cmdk:runtime-state";
+var CATEGORY_ITEMS = [
+  { value: "quality", label: "回答质量" },
+  { value: "tool", label: "文档与工具" },
+  { value: "ui", label: "界面体验" },
+  { value: "suggestion", label: "功能建议" },
+  { value: "other", label: "其他问题" }
+];
+var CATEGORY_LABEL_MAP = {
+  ...Object.fromEntries(CATEGORY_ITEMS.map((c) => [c.value, c.label])),
+  general: "常规反馈"
+};
+function isRawSessionId(text) {
+  return /^session-[a-z0-9_-]+$/i.test(String(text || "").trim());
+}
+function readDomSessionTitle(sessionId) {
+  if (typeof document === "undefined" || !sessionId) return "";
+  try {
+    const escaped = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(sessionId) : sessionId;
+    const row = document.querySelector(`[data-row-key="session:${escaped}"]`);
+    if (row) {
+      const txt = String(row.textContent || "").replace(/\s+/g, " ").trim();
+      if (txt && !isRawSessionId(txt)) return txt;
+    }
+  } catch {
+  }
+  return "";
+}
+function detectActiveSessionContext(sessions) {
+  let sessionId = "";
+  let sessionTitle = "";
+  let presetId = "";
+  let domPresetTitle = "";
+  try {
+    const byId = sessions?.list?.getSnapshot?.()?.byId || {};
+    const mainActive = Object.values(byId).find(
+      (s) => s && (s.retainedBy && s.retainedBy.mainView || 0) > 0
+    );
+    if (mainActive && mainActive.id) {
+      sessionId = String(mainActive.id);
+      const rawTitle = String(
+        mainActive.title || mainActive.name || mainActive.summary || mainActive.projectionValues?.title || ""
+      ).trim();
+      if (rawTitle && !isRawSessionId(rawTitle)) {
+        sessionTitle = rawTitle;
+      }
+      const rawPreset = mainActive.projectionValues?.agentPreset || mainActive.agentPreset || mainActive.presetId || "";
+      if (rawPreset) presetId = stripPtcSuffix(rawPreset);
+    }
+  } catch {
+  }
+  if (typeof window !== "undefined") {
+    const presetMap = window.__dshSessionPresetMap;
+    if (!presetId && sessionId && presetMap && typeof presetMap.get === "function") {
+      const mapped = presetMap.get(sessionId);
+      if (mapped) presetId = stripPtcSuffix(mapped);
+    }
+    if (typeof document !== "undefined") {
+      const badge = document.querySelector("[data-active-preset-id]");
+      if (badge) {
+        if (!presetId) {
+          const attr = badge.getAttribute("data-active-preset-id");
+          if (attr) presetId = stripPtcSuffix(attr);
+        }
+        const nameEl = badge.querySelector(".q-header-preset__name");
+        domPresetTitle = String((nameEl ? nameEl.textContent : "") || "").trim();
+      }
+    }
+  }
+  if (!sessionTitle && sessionId) {
+    sessionTitle = readDomSessionTitle(sessionId);
+  }
+  return {
+    sessionId,
+    sessionTitle,
+    presetId: stripPtcSuffix(presetId || "standard"),
+    domPresetTitle
+  };
+}
+function resolveEmployeeDisplayName(presetId, runtimeData, domPresetTitle) {
+  const cleanId = stripPtcSuffix(presetId || "standard");
+  const roster = Array.isArray(runtimeData?.presets || runtimeData?.roster) ? runtimeData.presets || runtimeData.roster : [];
+  const matched = roster.find((p) => p && stripPtcSuffix(p.presetId) === cleanId);
+  if (matched && matched.title) return String(matched.title).trim();
+  if (cleanId === "standard") return "通用助手";
+  if (domPresetTitle && domPresetTitle !== cleanId) return domPresetTitle;
+  return cleanId;
+}
+function formatSessionDisplayTitle(sessionId, sessionTitle) {
+  const cleanTitle = String(sessionTitle || "").trim();
+  if (cleanTitle && !isRawSessionId(cleanTitle)) {
+    return cleanTitle.length > 22 ? `${cleanTitle.slice(0, 22)}…` : cleanTitle;
+  }
+  return sessionId ? "当前对话" : "";
+}
+function FeedbackModalInner({ open, onClose, sessions }) {
+  const toast = useToast();
+  const { inspectCtx } = useIdentity();
+  const inspectActive = Boolean(inspectCtx?.active);
+  const [tab, setTab] = (0, import_react8.useState)("submit");
+  const [category, setCategory] = (0, import_react8.useState)("quality");
+  const [content, setContent] = (0, import_react8.useState)("");
+  const [errorSummary, setErrorSummary] = (0, import_react8.useState)("");
+  const [submitting, setSubmitting] = (0, import_react8.useState)(false);
+  const [ctxMeta, setCtxMeta] = (0, import_react8.useState)({
+    sessionId: "",
+    sessionTitle: "",
+    presetId: "standard",
+    domPresetTitle: ""
+  });
+  const [runtimeData, setRuntimeData] = (0, import_react8.useState)(() => peekSwrCache(SWR_RUNTIME_KEY2) || null);
+  const [historyList, setHistoryList] = (0, import_react8.useState)([]);
+  const [loadingHistory, setLoadingHistory] = (0, import_react8.useState)(false);
+  const loadHistory = (0, import_react8.useCallback)(async () => {
+    setLoadingHistory(true);
+    try {
+      const res = await platformFetch(PBASE, "/api/feedback/mine");
+      const items = Array.isArray(res?.tickets) ? res.tickets : Array.isArray(res) ? res : [];
+      setHistoryList(items);
+    } catch (err) {
+      if (toast) toast(err.message || "加载反馈记录失败", "danger");
+    } finally {
+      setLoadingHistory(false);
+    }
+  }, [toast]);
+  (0, import_react8.useEffect)(() => {
+    if (!open) return;
+    setCtxMeta(detectActiveSessionContext(sessions));
+    void swrFetch(
+      SWR_RUNTIME_KEY2,
+      async () => {
+        const r = await fetch(instanceApiUrl("api/dsh-web-market/runtime-state"), {
+          credentials: "same-origin"
+        });
+        if (!r.ok) throw new Error("runtime-state failed");
+        return r.json();
+      },
+      2e4,
+      { onRevalidate: setRuntimeData }
+    ).then((d) => {
+      if (d) setRuntimeData(d);
+    }).catch(() => {
+    });
+    if (tab === "history") {
+      void loadHistory();
+    }
+  }, [open, tab, sessions, loadHistory]);
+  const employeeDisplayName = (0, import_react8.useMemo)(
+    () => resolveEmployeeDisplayName(ctxMeta.presetId, runtimeData, ctxMeta.domPresetTitle),
+    [ctxMeta.presetId, ctxMeta.domPresetTitle, runtimeData]
+  );
+  const sessionDisplayTitle = (0, import_react8.useMemo)(
+    () => formatSessionDisplayTitle(ctxMeta.sessionId, ctxMeta.sessionTitle),
+    [ctxMeta.sessionId, ctxMeta.sessionTitle]
+  );
+  const handleSubmit = async () => {
+    const trimmed = String(content || "").trim();
+    if (!trimmed) {
+      if (toast) toast("请填写具体问题描述或建议内容", "danger");
+      return;
+    }
+    if (inspectActive) {
+      if (toast) toast("管理员只读巡检模式下不可代成员提交反馈", "danger");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await platformFetch(PBASE, "/api/feedback", {
+        method: "POST",
+        body: {
+          session_id: ctxMeta.sessionId || "",
+          preset_id: ctxMeta.presetId || "standard",
+          category,
+          content: trimmed,
+          error_summary: String(errorSummary || "").trim()
+        }
+      });
+      if (toast) toast("反馈已提交，感谢您的宝贵意见");
+      setContent("");
+      setErrorSummary("");
+      setTab("history");
+      void loadHistory();
+    } catch (err) {
+      if (toast) toast(err.message || "提交反馈失败，请稍后重试", "danger");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+  return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+    Modal,
+    {
+      open,
+      onClose,
+      title: "问题反馈与建议",
+      size: "l",
+      footer: tab === "submit" ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(import_jsx_runtime5.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Button, { variant: "secondary", onClick: onClose, children: "取消" }),
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+          Button,
+          {
+            variant: "primary",
+            busy: submitting,
+            disabled: inspectActive || !String(content || "").trim(),
+            "data-testid": "feedback-submit-btn",
+            onClick: handleSubmit,
+            children: "提交反馈"
+          }
+        )
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Button, { variant: "secondary", onClick: onClose, children: "关闭" }),
+      children: /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 16, whiteSpace: "normal" }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+            Segmented,
+            {
+              value: tab,
+              onChange: setTab,
+              items: [
+                { value: "submit", label: "提交新反馈" },
+                { value: "history", label: "我的反馈记录" }
+              ]
+            }
+          ),
+          tab === "submit" ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { style: { display: "flex", gap: 6, flexWrap: "wrap" }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Tag, { tone: "brand", children: [
+              "当前员工：",
+              employeeDisplayName
+            ] }),
+            ctxMeta.sessionId ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Tag, { children: [
+              "关联会话：",
+              sessionDisplayTitle
+            ] }) : /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Tag, { children: "未绑定具体会话" })
+          ] }) : null
+        ] }),
+        tab === "submit" ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 14 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Field, { label: "反馈类别", children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Segmented, { value: category, onChange: setCategory, items: CATEGORY_ITEMS }) }),
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Field, { label: "问题描述或改进建议", required: true, children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+            Textarea,
+            {
+              rows: 4,
+              "data-testid": "feedback-content-input",
+              value: content,
+              onChange: (e) => setContent(e.target.value),
+              placeholder: "请描述您遇到的问题现象、期望效果或改进建议…"
+            }
+          ) }),
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Field, { label: "异常提示摘要（选填）", hint: "如有页面报错文字可粘贴在此处，便于快速排查", children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+            Input,
+            {
+              "data-testid": "feedback-error-input",
+              value: errorSummary,
+              onChange: (e) => setErrorSummary(e.target.value),
+              placeholder: "选填：粘贴异常或报错提示信息"
+            }
+          ) })
+        ] }) : loadingHistory ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "q-subtle", style: { padding: "24px 0", textAlign: "center" }, children: "正在加载历史反馈记录…" }) : historyList.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+          EmptyState,
+          {
+            title: "暂无历史反馈记录",
+            description: "您提交的问题反馈与管理员处理回复将在此处集中展示。"
+          }
+        ) : /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "q-fb-history-list", "data-testid": "feedback-history-list", children: historyList.map((item, idx) => {
+          const replyText = String(
+            item.reply || item.admin_reply || item.resolution || ""
+          ).trim();
+          const statusRaw = String(item.status || "").toLowerCase();
+          const resolved = Boolean(replyText) || statusRaw === "resolved" || statusRaw === "replied" || statusRaw === "closed";
+          return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-fb-item", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-fb-item__head", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
+                /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Tag, { tone: resolved ? "brand" : "neutral", children: resolved ? "已回复" : "待处理" }),
+                /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { style: { fontWeight: 500, color: "var(--q-text-1)" }, children: CATEGORY_LABEL_MAP[item.category] || item.category || "问题反馈" })
+              ] }),
+              /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-subtle", children: fmtTime(item.created_at || item.at) })
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "q-fb-item__content", children: item.content }),
+            item.error_summary ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-fb-item__err", children: [
+              "异常摘要：",
+              item.error_summary
+            ] }) : null,
+            replyText ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-fb-item__reply", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-fb-item__reply-label", children: "处理回复：" }),
+              /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { children: replyText })
+            ] }) : null
+          ] }, item.ticket_id || item.id || idx);
+        }) })
+      ] })
+    }
+  );
+}
+function FeedbackModalHost({ sessions }) {
+  const [open, setOpen] = (0, import_react8.useState)(false);
+  (0, import_react8.useEffect)(() => {
+    const onOpen = () => setOpen(true);
+    window.addEventListener("dsh:open-feedback", onOpen);
+    return () => window.removeEventListener("dsh:open-feedback", onOpen);
+  }, []);
+  if (!open) return null;
+  return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(QinghengRoot, { children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(FeedbackModalInner, { open, onClose: () => setOpen(false), sessions }) });
+}
+
+// deploy/instance/plugins/dsh-web-nav/src/GeneralSection.jsx
+var import_react9 = __toESM(require("react"), 1);
+var import_jsx_runtime6 = require("react/jsx-runtime");
 var ALLOWED_GENERAL_ITEMS = [
   "appearance",
   "genui-cards",
@@ -997,8 +2329,8 @@ function normalizeThemePreference(themeSvc, snapOverride) {
   return "light";
 }
 function AppearancePreferenceRow({ themeService, subscribeTheme }) {
-  const [mode, setMode] = (0, import_react7.useState)(() => normalizeThemePreference(themeService));
-  (0, import_react7.useEffect)(() => {
+  const [mode, setMode] = (0, import_react9.useState)(() => normalizeThemePreference(themeService));
+  (0, import_react9.useEffect)(() => {
     const synced = normalizeThemePreference(themeService);
     setMode(synced);
     if (typeof subscribeTheme !== "function") return void 0;
@@ -1020,9 +2352,9 @@ function AppearancePreferenceRow({ themeService, subscribeTheme }) {
       }
     }
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "dsh-st-appearance-row", "data-testid": "settings-appearance-row", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "dsh-st-appearance-label", children: "外观" }),
-    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "dsh-st-appearance-row", "data-testid": "settings-appearance-row", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "dsh-st-appearance-label", children: "外观" }),
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
       Segmented,
       {
         items: APPEARANCE_ITEMS,
@@ -1034,11 +2366,11 @@ function AppearancePreferenceRow({ themeService, subscribeTheme }) {
   ] });
 }
 function GenuiCardsPreferenceRow() {
-  const [available, setAvailable] = (0, import_react7.useState)(false);
-  const [mode, setMode] = (0, import_react7.useState)("plus");
-  const [saving, setSaving] = (0, import_react7.useState)(false);
-  const [errorMsg, setErrorMsg] = (0, import_react7.useState)("");
-  (0, import_react7.useEffect)(() => {
+  const [available, setAvailable] = (0, import_react9.useState)(false);
+  const [mode, setMode] = (0, import_react9.useState)("plus");
+  const [saving, setSaving] = (0, import_react9.useState)(false);
+  const [errorMsg, setErrorMsg] = (0, import_react9.useState)("");
+  (0, import_react9.useEffect)(() => {
     let alive = true;
     const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
     fetch(instanceApiUrl("api/dsh-genui/prompt"), {
@@ -1093,12 +2425,12 @@ function GenuiCardsPreferenceRow() {
       setSaving(false);
     }
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "dsh-st-appearance-row dsh-st-pref-row", "data-testid": "settings-genui-row", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "dsh-st-pref-meta", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "dsh-st-appearance-label", children: "对话可视化卡片" }),
-      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "dsh-st-pref-hint", "data-testid": "settings-genui-hint", children: errorMsg || GENUI_MODE_HINTS[mode] })
+  return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "dsh-st-appearance-row dsh-st-pref-row", "data-testid": "settings-genui-row", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "dsh-st-pref-meta", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "dsh-st-appearance-label", children: "对话可视化卡片" }),
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "dsh-st-pref-hint", "data-testid": "settings-genui-hint", children: errorMsg || GENUI_MODE_HINTS[mode] })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { style: { opacity: saving ? 0.65 : 1, flexShrink: 0 }, children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { style: { opacity: saving ? 0.65 : 1, flexShrink: 0 }, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
       Segmented,
       {
         items: GENUI_MODE_ITEMS,
@@ -1110,15 +2442,183 @@ function GenuiCardsPreferenceRow() {
   ] });
 }
 function GeneralSection({ renderSlot, themeService, subscribeTheme }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "dsh-st-general", "data-testid": "dsh-general-settings", children: ALLOWED_GENERAL_ITEMS.map((id) => /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "dsh-st-item-group", "data-general-item": id, children: id === "appearance" ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(AppearancePreferenceRow, { themeService, subscribeTheme }) : id === "genui-cards" ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(GenuiCardsPreferenceRow, {}) : renderSlot("settings.general.item", {}, { only: id }) }, id)) });
+  return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "dsh-st-general", "data-testid": "dsh-general-settings", children: ALLOWED_GENERAL_ITEMS.map((id) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "dsh-st-item-group", "data-general-item": id, children: id === "appearance" ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(AppearancePreferenceRow, { themeService, subscribeTheme }) : id === "genui-cards" ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(GenuiCardsPreferenceRow, {}) : renderSlot("settings.general.item", {}, { only: id }) }, id)) });
+}
+
+// deploy/instance/plugins/dsh-web-nav/src/OnboardingTour.jsx
+var import_react10 = __toESM(require("react"), 1);
+var import_jsx_runtime7 = require("react/jsx-runtime");
+var TOUR_STORAGE_KEY = "dsh.onboarding.v2.done";
+var TOUR_STEPS = [
+  {
+    key: "employee-and-mode",
+    stepLabel: "第 1 / 3 步",
+    title: "选择专属数字员工与「极速 / 思考」模式",
+    desc: "在对话首页点选公文成稿、表格对账、合同审校等专属数字员工；输入框左下方提供「极速 | 思考」胶囊，默认开启极速并发处理，复杂推演可一键切至思考模式。",
+    icon: "bolt",
+    actionLabel: "回到对话首页",
+    actionKind: "home"
+  },
+  {
+    key: "library-and-trash",
+    stepLabel: "第 2 / 3 步",
+    title: "个人资料库在线编辑公文与 7 天回收站",
+    desc: "点击左侧「资料库」即可在线预览与编辑 Word、Excel、PPT，支持 OFD 电子公文保真预览；删除文件自动进入 7 天防误删回收站，随时可一键原位恢复。",
+    icon: "book",
+    actionLabel: "查看个人资料库",
+    actionKind: "library"
+  },
+  {
+    key: "toolbox-and-cmdk",
+    stepLabel: "第 3 / 3 步",
+    title: "工具箱启用办公能力与 Ctrl+K 全局直达",
+    desc: "在左侧「工具箱」按需启用办公技能、插件与业务应用，也可在「我的工坊」组装个人数字员工；随时按下 Ctrl + K（或 Cmd + K）即可毫秒级搜索直达任意功能。",
+    icon: "toolbox",
+    actionLabel: "查看工具箱",
+    actionKind: "toolbox"
+  }
+];
+function isTourCompleted() {
+  try {
+    return localStorage.getItem(TOUR_STORAGE_KEY) === "1";
+  } catch {
+    return true;
+  }
+}
+function markTourCompleted() {
+  try {
+    localStorage.setItem(TOUR_STORAGE_KEY, "1");
+  } catch {
+  }
+}
+function OnboardingTour({ layout }) {
+  const { inspectCtx } = useIdentity();
+  const inspectActive = Boolean(inspectCtx?.active);
+  const [open, setOpen] = (0, import_react10.useState)(false);
+  const [stepIdx, setStepIdx] = (0, import_react10.useState)(0);
+  (0, import_react10.useEffect)(() => {
+    if (inspectActive) {
+      setOpen(false);
+      return void 0;
+    }
+    let timer = null;
+    if (!isTourCompleted()) {
+      timer = setTimeout(() => {
+        setStepIdx(0);
+        setOpen(true);
+      }, 900);
+    }
+    const onReplay = () => {
+      setStepIdx(0);
+      setOpen(true);
+    };
+    window.addEventListener("dsh:replay-onboarding", onReplay);
+    return () => {
+      if (timer) clearTimeout(timer);
+      window.removeEventListener("dsh:replay-onboarding", onReplay);
+    };
+  }, [inspectActive]);
+  const handleFinishOrSkip = (0, import_react10.useCallback)(() => {
+    markTourCompleted();
+    setOpen(false);
+  }, []);
+  const handleStepAction = (0, import_react10.useCallback)(
+    (kind) => {
+      try {
+        if (kind === "home") {
+          if (layout?.closePanel) layout.closePanel();
+          else if (layout?.selectPanel) layout.selectPanel(null);
+        } else if (kind === "library") {
+          if (layout?.selectPanel) layout.selectPanel("dsh-web-library");
+          else if (layout?.openPanel) layout.openPanel("dsh-web-library");
+        } else if (kind === "toolbox") {
+          if (layout?.selectPanel) layout.selectPanel("dsh-web-market");
+          else if (layout?.openPanel) layout.openPanel("dsh-web-market");
+        }
+      } catch {
+      }
+    },
+    [layout]
+  );
+  if (!open || inspectActive) return null;
+  const step = TOUR_STEPS[stepIdx] || TOUR_STEPS[0];
+  const isLast = stepIdx >= TOUR_STEPS.length - 1;
+  return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(QinghengRoot, { children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-tour-float-wrap", "data-testid": "onboarding-tour-card", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "q-tour-card", role: "dialog", "aria-label": "新手快速引导", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "q-tour-card__head", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("span", { className: "q-tour-card__badge", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Icon, { name: step.icon, size: 14 }),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("span", { children: [
+          "30 秒快速上手 · ",
+          step.stepLabel
+        ] })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+        "button",
+        {
+          type: "button",
+          className: "q-tour-card__skip",
+          "data-testid": "onboarding-skip-btn",
+          onClick: handleFinishOrSkip,
+          children: "跳过引导"
+        }
+      )
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-tour-card__title", children: step.title }),
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-tour-card__desc", children: step.desc }),
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "q-tour-card__dots", "aria-hidden": "true", children: TOUR_STEPS.map((s, idx) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+      "span",
+      {
+        className: `q-tour-card__dot${idx === stepIdx ? " active" : ""}`
+      },
+      s.key
+    )) }),
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "q-tour-card__foot", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+        Button,
+        {
+          size: "sm",
+          variant: "ghost",
+          onClick: () => handleStepAction(step.actionKind),
+          children: step.actionLabel
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", gap: 8 }, children: [
+        stepIdx > 0 ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+          Button,
+          {
+            size: "sm",
+            variant: "secondary",
+            onClick: () => setStepIdx((i) => Math.max(0, i - 1)),
+            children: "上一步"
+          }
+        ) : null,
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+          Button,
+          {
+            size: "sm",
+            variant: "primary",
+            "data-testid": "onboarding-next-btn",
+            onClick: () => {
+              if (isLast) {
+                handleFinishOrSkip();
+              } else {
+                setStepIdx((i) => Math.min(TOUR_STEPS.length - 1, i + 1));
+              }
+            },
+            children: isLast ? "开始使用" : "下一步"
+          }
+        )
+      ] })
+    ] })
+  ] }) }) });
 }
 
 // deploy/instance/plugins/dsh-web-nav/src/SettingsPanel.jsx
-var import_react8 = __toESM(require("react"), 1);
+var import_react11 = __toESM(require("react"), 1);
 var import_react_dom2 = require("react-dom");
-var P2 = __toESM(require("@deepseek-ai/dsh-client-ui-primitives"), 1);
+var P3 = __toESM(require("@deepseek-ai/dsh-client-ui-primitives"), 1);
 var import_dsh_client_store = require("@deepseek-ai/dsh-client-store");
-var import_jsx_runtime5 = require("react/jsx-runtime");
+var import_jsx_runtime8 = require("react/jsx-runtime");
 function createSettingsShellStore() {
   return (0, import_dsh_client_store.defineStore)({
     init: () => ({ open: false, activeId: void 0 }),
@@ -1141,21 +2641,21 @@ function createSettingsShellStore() {
   });
 }
 function fallbackNavIcon(id) {
-  if (id === "account") return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "user", size: 16 });
-  return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "sliders", size: 16 });
+  if (id === "account") return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Icon, { name: "user", size: 16 });
+  return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Icon, { name: "sliders", size: 16 });
 }
 function SettingsPanel({ rows, renderSlot, activeId, onSelect, onClose, t }) {
   const activeRow = rows.find((r) => r.id === activeId) || rows[0];
   const active = activeRow ? activeRow.id : void 0;
-  const titleId = (0, import_react8.useId)();
-  const panelRef = (0, import_react8.useRef)(null);
-  if (P2 && P2.useModalLayer) {
-    P2.useModalLayer(panelRef, true, onClose);
+  const titleId = (0, import_react11.useId)();
+  const panelRef = (0, import_react11.useRef)(null);
+  if (P3 && P3.useModalLayer) {
+    P3.useModalLayer(panelRef, true, onClose);
   }
   return (0, import_react_dom2.createPortal)(
-    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(QinghengRoot, { children: /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "dsh-st-overlay", role: "presentation", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "dsh-st-mask", "aria-hidden": "true", onClick: onClose }),
-      /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
+    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(QinghengRoot, { children: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "dsh-st-overlay", role: "presentation", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "dsh-st-mask", "aria-hidden": "true", onClick: onClose }),
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
         "div",
         {
           ref: panelRef,
@@ -1167,8 +2667,8 @@ function SettingsPanel({ rows, renderSlot, activeId, onSelect, onClose, t }) {
           "aria-modal": "true",
           "aria-labelledby": titleId,
           children: [
-            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "dsh-st-nav-title", id: titleId, children: t("title") }),
-            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("nav", { className: "dsh-st-nav", children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "dsh-st-nav-list", children: rows.map((row) => /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "dsh-st-nav-title", id: titleId, children: t("title") }),
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("nav", { className: "dsh-st-nav", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "dsh-st-nav-list", children: rows.map((row) => /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
               "button",
               {
                 type: "button",
@@ -1177,21 +2677,21 @@ function SettingsPanel({ rows, renderSlot, activeId, onSelect, onClose, t }) {
                 "aria-current": row.id === active ? "true" : void 0,
                 onClick: () => onSelect(row.id),
                 children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { "aria-hidden": "true", style: { display: "inline-flex", alignItems: "center" }, children: renderSlot(
+                  /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { "aria-hidden": "true", style: { display: "inline-flex", alignItems: "center" }, children: renderSlot(
                     "settings.section.icon",
                     { size: 16, active: row.id === active },
                     { only: row.id, fallback: fallbackNavIcon(row.id) }
                   ) }),
-                  /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { children: row.label })
+                  /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { children: row.label })
                 ]
               },
               row.id
             )) }) }),
-            /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "dsh-st-header", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "dsh-st-sec-heading", children: activeRow ? activeRow.label : t("title") }),
-              /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(IconButton, { icon: "x", label: t("close"), size: "sm", onClick: onClose })
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "dsh-st-header", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "dsh-st-sec-heading", children: activeRow ? activeRow.label : t("title") }),
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(IconButton, { icon: "x", label: t("close"), size: "sm", onClick: onClose })
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "dsh-st-options", children: active !== void 0 ? renderSlot("settings.section", { close: onClose }, { only: active }) : null })
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "dsh-st-options", children: active !== void 0 ? renderSlot("settings.section", { close: onClose }, { only: active }) : null })
           ]
         }
       )
@@ -1208,8 +2708,8 @@ function SettingsRoot(props) {
   let connectionIndicator;
   if (connectionState === "connecting") connectionIndicator = "connecting";
   else if (connectionState === "disconnected") connectionIndicator = "disconnected";
-  return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(import_jsx_runtime5.Fragment, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: `dsh-st-trigger-row${wide ? "" : " rail"}`, children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: `dsh-st-trigger-row${wide ? "" : " rail"}`, children: [
       renderSlot("settings.launcher", {
         wide,
         settingsOpen: open,
@@ -1220,8 +2720,8 @@ function SettingsRoot(props) {
         openOnboarding: () => {
         }
       }),
-      wide && connectionIndicator && P2 && P2.ConnectionIndicator ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
-        P2.ConnectionIndicator,
+      wide && connectionIndicator && P3 && P3.ConnectionIndicator ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+        P3.ConnectionIndicator,
         {
           state: connectionIndicator,
           disconnectedLabel: t("connection.error"),
@@ -1233,7 +2733,7 @@ function SettingsRoot(props) {
         }
       ) : null
     ] }),
-    open ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+    open ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
       SettingsPanel,
       {
         rows,
@@ -1245,6 +2745,297 @@ function SettingsRoot(props) {
       }
     ) : null
   ] });
+}
+
+// deploy/instance/plugins/dsh-web-nav/src/WorkbenchTopBanners.jsx
+var import_react12 = __toESM(require("react"), 1);
+var import_jsx_runtime9 = require("react/jsx-runtime");
+var NOTICE_STORAGE_KEY = "dsh.notice.dismissed";
+function parseInspectSessionFromHash() {
+  if (typeof window === "undefined") return "";
+  const raw = String(window.location.hash || "").replace(/^#/, "");
+  if (!raw) return "";
+  const params = new URLSearchParams(raw.replace(/^[/?]+/, ""));
+  const byParam = params.get("inspect_session");
+  if (byParam) return String(byParam).trim();
+  const m = raw.match(/(?:^|[&#?])inspect_session=([^&#]+)/);
+  return m ? decodeURIComponent(m[1]).trim() : "";
+}
+function readDismissedVersion(inspectActive) {
+  try {
+    if (inspectActive) {
+      return sessionStorage.getItem(NOTICE_STORAGE_KEY) || "";
+    }
+    return localStorage.getItem(NOTICE_STORAGE_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+function writeDismissedVersion(version, inspectActive) {
+  const val = String(version || "1");
+  try {
+    if (inspectActive) {
+      sessionStorage.setItem(NOTICE_STORAGE_KEY, val);
+    } else {
+      localStorage.setItem(NOTICE_STORAGE_KEY, val);
+    }
+  } catch {
+  }
+}
+function tryClickTrajectoryTab() {
+  if (typeof document === "undefined") return false;
+  const candidates = document.querySelectorAll(
+    'main [role="tab"], main button, #root [role="tab"], #root header button'
+  );
+  for (const el of candidates) {
+    if (el.closest("aside, nav, .q-drawer, .q-modal, .dsh-st-overlay")) continue;
+    const text = String(el.textContent || "").trim();
+    const aria = String(el.getAttribute("aria-label") || "").trim();
+    const val = String(el.getAttribute("data-value") || el.getAttribute("value") || "").toLowerCase();
+    const isTrajectory = text === "轨迹" || text.toLowerCase() === "trajectory" || aria === "轨迹" || aria.toLowerCase() === "trajectory" || val === "trajectory";
+    if (!isTrajectory) continue;
+    const alreadyActive = el.getAttribute("aria-selected") === "true" || el.getAttribute("data-state") === "active" || el.getAttribute("aria-pressed") === "true";
+    if (!alreadyActive) {
+      el.click();
+    }
+    return true;
+  }
+  return false;
+}
+async function openSessionAndActivateTrajectory(targetSid, { layout, uiWorkspace, uiSession, sessions }) {
+  const sid = String(targetSid || "").trim();
+  if (!sid || typeof document === "undefined") return;
+  try {
+    if (layout?.closePanel) layout.closePanel();
+    else if (layout?.selectPanel) layout.selectPanel(null);
+  } catch {
+  }
+  for (let attempt = 0; attempt < 45; attempt += 1) {
+    let opened = false;
+    try {
+      if (uiWorkspace && typeof uiWorkspace.openSession === "function") {
+        await uiWorkspace.openSession(sid);
+        opened = true;
+      } else if (uiWorkspace && typeof uiWorkspace.selectSession === "function") {
+        await uiWorkspace.selectSession(sid);
+        opened = true;
+      } else if (uiSession && typeof uiSession.open === "function") {
+        await uiSession.open(sid);
+        opened = true;
+      }
+    } catch {
+    }
+    const rowEl = document.querySelector(`[data-row-key="session:${CSS.escape ? CSS.escape(sid) : sid}"]`);
+    if (rowEl && rowEl.getAttribute("aria-selected") !== "true") {
+      rowEl.click();
+      opened = true;
+    }
+    const byId = sessions?.list?.getSnapshot?.()?.byId || {};
+    const targetSnap = byId[sid];
+    const isMountedInMain = targetSnap && (targetSnap.retainedBy && targetSnap.retainedBy.mainView || 0) > 0;
+    if (opened || isMountedInMain || rowEl) {
+      for (let tabTry = 0; tabTry < 20; tabTry += 1) {
+        if (tryClickTrajectoryTab()) return;
+        await new Promise((r) => setTimeout(r, 120));
+      }
+      if (isMountedInMain) return;
+    }
+    await new Promise((r) => setTimeout(r, 220));
+  }
+}
+function WorkbenchTopBanners({ layout, uiWorkspace, uiSession, sessions }) {
+  const { me, publicConfig, inspectCtx } = useIdentity();
+  const wrapRef = (0, import_react12.useRef)(null);
+  const locatedSidRef = (0, import_react12.useRef)("");
+  const [hashInspectSid, setHashInspectSid] = (0, import_react12.useState)(() => parseInspectSessionFromHash());
+  const curUrlUser = expectedUrlUser();
+  const inspectActive = Boolean(
+    inspectCtx?.active && (!curUrlUser || !inspectCtx?.targetOwner || inspectCtx.targetOwner === curUrlUser)
+  );
+  const announcement = me && me.announcement || publicConfig && publicConfig.announcement || null;
+  const noticeText = String(announcement && (announcement.text || announcement.message) || "").trim();
+  const noticeVersion = String(announcement && (announcement.version || announcement.id) || "1");
+  const [dismissedVer, setDismissedVer] = (0, import_react12.useState)(() => readDismissedVersion(inspectActive));
+  (0, import_react12.useEffect)(() => {
+    setDismissedVer(readDismissedVersion(inspectActive));
+  }, [inspectActive, noticeVersion]);
+  (0, import_react12.useEffect)(() => {
+    void loadInspectStatus(true);
+    const onHash = () => {
+      const sid = parseInspectSessionFromHash();
+      if (sid) {
+        setHashInspectSid(sid);
+      }
+    };
+    onHash();
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+  (0, import_react12.useEffect)(() => {
+    if (!inspectActive || !hashInspectSid) return;
+    try {
+      sessionStorage.setItem("dsh.inspect.target_session", hashInspectSid);
+    } catch {
+    }
+  }, [inspectActive, hashInspectSid]);
+  (0, import_react12.useEffect)(() => {
+    if (typeof document === "undefined") return void 0;
+    if (!inspectActive) {
+      document.documentElement.removeAttribute("data-dsh-inspect-mode");
+      return void 0;
+    }
+    document.documentElement.setAttribute("data-dsh-inspect-mode", "true");
+    const blockComposerWrite = (e) => {
+      const t = e.target;
+      if (!t || typeof t.closest !== "function") return;
+      if (t.closest("[data-composer-card]") || t.closest("[data-composer-seat]") || t.closest('[data-testid="session-delete-btn"]') || t.closest('button[aria-label="Send message"]') || t.closest('button[aria-label*="发送"]')) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    document.addEventListener("submit", blockComposerWrite, true);
+    document.addEventListener("beforeinput", blockComposerWrite, true);
+    document.addEventListener("paste", blockComposerWrite, true);
+    document.addEventListener("drop", blockComposerWrite, true);
+    document.addEventListener("click", blockComposerWrite, true);
+    return () => {
+      document.removeEventListener("submit", blockComposerWrite, true);
+      document.removeEventListener("beforeinput", blockComposerWrite, true);
+      document.removeEventListener("paste", blockComposerWrite, true);
+      document.removeEventListener("drop", blockComposerWrite, true);
+      document.removeEventListener("click", blockComposerWrite, true);
+    };
+  }, [inspectActive]);
+  (0, import_react12.useEffect)(() => {
+    const targetSid = hashInspectSid || (() => {
+      try {
+        return inspectActive ? sessionStorage.getItem("dsh.inspect.target_session") || "" : "";
+      } catch {
+        return "";
+      }
+    })();
+    if (!targetSid || locatedSidRef.current === targetSid) return;
+    locatedSidRef.current = targetSid;
+    void openSessionAndActivateTrajectory(targetSid, { layout, uiWorkspace, uiSession, sessions });
+  }, [hashInspectSid, inspectActive, layout, uiWorkspace, uiSession, sessions]);
+  const showAnnouncement = Boolean(
+    announcement && announcement.enabled !== false && noticeText && dismissedVer !== noticeVersion
+  );
+  const hasAnyBanner = inspectActive || showAnnouncement;
+  (0, import_react12.useEffect)(() => {
+    if (typeof document === "undefined") return void 0;
+    const html = document.documentElement;
+    if (!hasAnyBanner) {
+      html.removeAttribute("data-dsh-has-top-banner");
+      html.style.setProperty("--q-top-banner-h", "0px");
+      return void 0;
+    }
+    html.setAttribute("data-dsh-has-top-banner", "true");
+    const syncHeight = () => {
+      const h = wrapRef.current ? Math.ceil(wrapRef.current.getBoundingClientRect().height) : 38;
+      html.style.setProperty("--q-top-banner-h", `${Math.max(36, h)}px`);
+    };
+    syncHeight();
+    const rafId = typeof requestAnimationFrame === "function" ? requestAnimationFrame(syncHeight) : 0;
+    let ro = null;
+    if (typeof ResizeObserver !== "undefined" && wrapRef.current) {
+      ro = new ResizeObserver(syncHeight);
+      ro.observe(wrapRef.current);
+    }
+    window.addEventListener("resize", syncHeight);
+    return () => {
+      if (rafId && typeof cancelAnimationFrame === "function") cancelAnimationFrame(rafId);
+      if (ro) ro.disconnect();
+      window.removeEventListener("resize", syncHeight);
+      html.removeAttribute("data-dsh-has-top-banner");
+      html.style.setProperty("--q-top-banner-h", "0px");
+    };
+  }, [hasAnyBanner, inspectActive, showAnnouncement]);
+  const handleDismissAnnouncement = (0, import_react12.useCallback)(() => {
+    writeDismissedVersion(noticeVersion, inspectActive);
+    setDismissedVer(noticeVersion);
+  }, [noticeVersion, inspectActive]);
+  if (!hasAnyBanner) return null;
+  const ownerLabel = inspectCtx?.targetOwner || expectedUrlUser() || "";
+  const noticeTone = String(announcement?.level || "info").toLowerCase();
+  return /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(QinghengRoot, { children: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { ref: wrapRef, className: "q-wb-top-banners", "data-testid": "workbench-top-banners", children: [
+    inspectActive ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
+      "div",
+      {
+        className: "q-wb-banner q-wb-banner--inspect",
+        role: "status",
+        "data-testid": "admin-inspect-readonly-banner",
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("span", { className: "q-wb-banner__main", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Icon, { name: "shield", size: 15 }),
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { children: "管理员只读巡检模式 · 正在巡检成员实例（已锁定发言、终端与文件修改）" }),
+            ownerLabel ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("span", { className: "q-wb-banner__pill", children: [
+              "被巡检实例：",
+              ownerLabel
+            ] }) : null
+          ] }),
+          hashInspectSid ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+            "button",
+            {
+              type: "button",
+              className: "q-wb-banner__link",
+              onClick: () => {
+                locatedSidRef.current = "";
+                void openSessionAndActivateTrajectory(hashInspectSid, {
+                  layout,
+                  uiWorkspace,
+                  uiSession,
+                  sessions
+                });
+              },
+              children: "重新定位巡检轨迹"
+            }
+          ) : null
+        ]
+      }
+    ) : null,
+    showAnnouncement ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
+      "div",
+      {
+        className: "q-wb-banner q-wb-banner--notice",
+        "data-tone": noticeTone,
+        role: "region",
+        "aria-label": "系统通知",
+        "data-testid": "workbench-announcement-banner",
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("span", { className: "q-wb-banner__main", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Icon, { name: "megaphone", size: 15 }),
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "q-wb-banner__text", children: noticeText })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("span", { className: "q-wb-banner__actions", children: [
+            announcement.link_url ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+              "a",
+              {
+                className: "q-wb-banner__link",
+                href: announcement.link_url,
+                target: String(announcement.link_url).endsWith(".crt") ? void 0 : "_blank",
+                download: String(announcement.link_url).endsWith(".crt") ? "dsh-intranet-root-ca.crt" : void 0,
+                rel: "noopener noreferrer",
+                "data-testid": "announcement-action-link",
+                children: announcement.link_label || "查看详情"
+              }
+            ) : null,
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+              "button",
+              {
+                type: "button",
+                className: "q-wb-banner__close",
+                "aria-label": "关闭公告",
+                "data-testid": "announcement-dismiss-btn",
+                onClick: handleDismissAnnouncement,
+                children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Icon, { name: "x", size: 14 })
+              }
+            )
+          ] })
+        ]
+      }
+    ) : null
+  ] }) });
 }
 
 // deploy/instance/plugins/dsh-web-nav/src/hostCleanupCss.js
@@ -1272,7 +3063,64 @@ html body[data-ds-dark-theme] {
   background: var(--q-brand-press) !important;
 }
 
-/* 侧栏顶部静态品牌标识：纯排版锚点，挂载渝电光明徽标与品牌字标，不与「+ 新会话」按钮重复竞争 */
+/* 输入框底栏单行紧凑防折行护栏（1280x800 / 1440x900 严禁「内网账号」竖排断字或底栏多行堆叠，且严禁误覆盖隐藏文件选择器 input[type=file]） */
+[data-composer-card] input[type="file"],
+[data-composer-seat] input[type="file"],
+[data-dsh-composer-toolbar="true"] input[type="file"] {
+  display: none !important;
+}
+[data-composer-card] :is(div, footer, section):has([data-testid="composer-equipment-bar"]):not(:has([contenteditable="true"])):not(:has([role="textbox"])):not(:has(textarea)) {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  min-width: 0 !important;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+[data-composer-card] :is(div, footer, section):has([data-testid="composer-equipment-bar"]):not(:has([contenteditable="true"])):not(:has([role="textbox"])):not(:has(textarea))::-webkit-scrollbar {
+  display: none;
+}
+[data-composer-card] :is(div, footer, section):has([data-testid="composer-equipment-bar"]):not(:has([contenteditable="true"])):not(:has([role="textbox"])):not(:has(textarea)) > :not(input):not([hidden]):not([style*="display: none"]):not([style*="display:none"]):not(:has([data-testid="composer-equipment-bar"])) {
+  display: inline-flex !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  flex-shrink: 0 !important;
+  white-space: nowrap !important;
+}
+[data-dsh-composer-toolbar="true"] button,
+[data-dsh-composer-toolbar="true"] [role="button"],
+[data-composer-card] :is(div, footer, section):has([data-testid="composer-equipment-bar"]):not(:has([contenteditable="true"])):not(:has([role="textbox"])):not(:has(textarea)) button {
+  white-space: nowrap !important;
+  word-break: keep-all !important;
+  flex-shrink: 0 !important;
+}
+
+/* 右侧分屏预览（Univer / OFD / PDF iframe）青衡流光骨架底衬，消除首次挂载 ~0.8s 白屏闪烁 */
+[data-univer-iframe],
+.uvf_viewerShell,
+iframe.uvf_frame,
+iframe[src*="/univer-viewer"],
+iframe[src*="ofd-preview-pdf"],
+iframe[src*="legacy-preview-pdf"],
+[data-sidebar-right] iframe {
+  background-color: var(--q-surface-2);
+  background-image: var(--q-skeleton);
+  background-size: 200% 100%;
+  animation: q-shimmer 1.4s linear 8;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-univer-iframe],
+  .uvf_viewerShell,
+  iframe.uvf_frame,
+  iframe[src*="/univer-viewer"],
+  iframe[src*="ofd-preview-pdf"],
+  iframe[src*="legacy-preview-pdf"],
+  [data-sidebar-right] iframe {
+    animation: none;
+  }
+}
+
+/* 侧栏顶部静态品牌标识：纯排版锚点，挂载渝电小信徽标与品牌字标，不与「+ 新会话」按钮重复竞争 */
 [class*="_brandIdentity"] {
   display: inline-flex !important;
   align-items: center !important;
@@ -1428,6 +3276,26 @@ span[class*="_hostStatus"]:has(+ [data-presented-files-row]) {
   background: var(--q-brand-subtle);
   border-color: var(--q-brand);
 }
+.dsh-nav-quick-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--q-r-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--q-text-2);
+  cursor: pointer;
+  transition: background-color var(--q-dur-1) var(--q-ease), color var(--q-dur-1) var(--q-ease), border-color var(--q-dur-1) var(--q-ease);
+}
+.dsh-nav-quick-btn:hover {
+  background: var(--q-surface-2);
+  border-color: var(--q-border-luminous);
+  color: var(--q-brand-text);
+}
 .dsh-nav-name {
   font-size: 13.5px;
   font-weight: 500;
@@ -1468,9 +3336,11 @@ span[class*="_hostStatus"]:has(+ [data-presented-files-row]) {
   max-width: calc(100vw - 32px);
   border-radius: var(--q-r-lg);
   overflow: hidden;
-  background: var(--q-surface-0);
-  border: 1px solid var(--q-line);
-  box-shadow: var(--q-shadow-pop);
+  background: var(--q-glass-bg);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--q-border-luminous);
+  box-shadow: var(--q-shadow-modal);
 }
 .dsh-st-panel:focus {
   outline: none;
@@ -1642,6 +3512,446 @@ span[class*="_hostStatus"]:has(+ [data-presented-files-row]) {
     white-space: nowrap;
   }
 }
+
+/* 对话输入框下方纯技术遥测指标（tok/s、缓存命中）防窄屏/分屏截断为单字残片，同时完整保留办公台模板等业务入口 */
+[data-composer-seat] {
+  width: 100%;
+  container-type: inline-size;
+}
+[data-composer-dock] {
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+[data-composer-dock] [data-composer-stat] {
+  flex-shrink: 0;
+}
+@container (max-width: 620px) {
+  [data-composer-dock] [data-composer-stat="activity"],
+  [data-composer-dock] [data-composer-stat="usage"] {
+    display: none !important;
+  }
+}
+@media (max-width: 1366px) {
+  [class*="_frame"]:not([data-rightbar-collapsed]) [data-composer-dock] [data-composer-stat="activity"],
+  [class*="_frame"]:not([data-rightbar-collapsed]) [data-composer-dock] [data-composer-stat="usage"] {
+    display: none !important;
+  }
+}
+
+/* 顶栏通知与管理员只读巡检警示横幅：整体下移主壳层（含左侧栏 Logo、收起按钮与「新会话」按钮），严禁压盖 */
+html[data-dsh-has-top-banner="true"] #root {
+  padding-top: var(--q-top-banner-h, 0px) !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+  box-sizing: border-box !important;
+}
+.q-wb-top-banners {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1080;
+  display: flex;
+  flex-direction: column;
+  box-shadow: var(--q-shadow-pop);
+}
+.q-wb-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+  padding: 6px 16px;
+  font: 500 var(--q-fs-body-sm)/20px var(--q-font);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--q-line);
+}
+.q-wb-banner--inspect {
+  background: var(--q-warning-subtle);
+  color: var(--q-warning);
+  border-bottom-color: var(--q-line-strong);
+}
+.q-wb-banner--notice {
+  background: var(--q-brand-subtle);
+  color: var(--q-brand-text);
+  background-image: var(--q-glow-ambient);
+}
+.q-wb-banner--notice[data-tone="warn"],
+.q-wb-banner--notice[data-tone="warning"] {
+  background: var(--q-warning-subtle);
+  color: var(--q-warning);
+}
+.q-wb-banner--notice[data-tone="danger"],
+.q-wb-banner--notice[data-tone="error"] {
+  background: var(--q-danger-subtle);
+  color: var(--q-danger);
+}
+.q-wb-banner__main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.q-wb-banner__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.q-wb-banner__pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: var(--q-r-pill);
+  background: var(--q-surface-0);
+  color: var(--q-text-1);
+  font-size: var(--q-fs-caption);
+  font-weight: 500;
+}
+.q-wb-banner__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.q-wb-banner__link {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--q-r-sm);
+  border: 1px solid var(--q-border-luminous);
+  background: var(--q-surface-0);
+  color: var(--q-brand-text);
+  font-size: var(--q-fs-caption);
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--q-dur-1) var(--q-ease);
+}
+.q-wb-banner__link:hover {
+  background: var(--q-surface-2);
+}
+.q-wb-banner__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--q-r-sm);
+  background: transparent;
+  color: currentColor;
+  cursor: pointer;
+  opacity: 0.78;
+}
+.q-wb-banner__close:hover {
+  opacity: 1;
+  background: var(--q-surface-2);
+}
+
+/* 管理员只读巡检态：CSS 级锁定发言框、删除会话按钮与终端入口 */
+html[data-dsh-inspect-mode="true"] [data-composer-card],
+html[data-dsh-inspect-mode="true"] [data-composer-seat],
+html[data-dsh-inspect-mode="true"] [data-testid="composer-equipment-bar"] button {
+  pointer-events: none !important;
+  opacity: 0.56 !important;
+  user-select: none !important;
+}
+html[data-dsh-inspect-mode="true"] [data-testid="session-delete-btn"],
+html[data-dsh-inspect-mode="true"] button[aria-label*="删除会话"],
+html[data-dsh-inspect-mode="true"] button[aria-label*="Delete session" i],
+html[data-dsh-inspect-mode="true"] button[aria-label*="终端"],
+html[data-dsh-inspect-mode="true"] button[aria-label*="Terminal" i] {
+  display: none !important;
+}
+
+/* 首登 30s 三步极简聚光灯漫游卡片（无遮挡悬浮） */
+.q-tour-float-wrap {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 1090;
+  pointer-events: none;
+}
+.q-tour-card {
+  pointer-events: auto;
+  width: min(392px, calc(100vw - 32px));
+  padding: 18px 20px;
+  border-radius: var(--q-r-lg);
+  background: var(--q-glass-bg);
+  background-image: var(--q-glow-ambient);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--q-border-luminous);
+  box-shadow: var(--q-shadow-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  animation: q-zoom-in var(--q-dur-2) var(--q-ease);
+}
+.q-tour-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.q-tour-card__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: var(--q-r-pill);
+  background: var(--q-brand-subtle);
+  color: var(--q-brand-text);
+  font: 600 var(--q-fs-caption)/18px var(--q-font);
+}
+.q-tour-card__skip {
+  border: 0;
+  background: transparent;
+  color: var(--q-text-3);
+  font: 500 var(--q-fs-caption)/18px var(--q-font);
+  cursor: pointer;
+  padding: 2px 4px;
+}
+.q-tour-card__skip:hover {
+  color: var(--q-text-1);
+}
+.q-tour-card__title {
+  font: 600 var(--q-fs-title-sm)/22px var(--q-font);
+  color: var(--q-text-1);
+}
+.q-tour-card__desc {
+  font: 400 var(--q-fs-body-sm)/21px var(--q-font);
+  color: var(--q-text-2);
+}
+.q-tour-card__dots {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 2px;
+}
+.q-tour-card__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--q-r-pill);
+  background: var(--q-gray-300);
+  transition: width var(--q-dur-1) var(--q-ease), background-color var(--q-dur-1) var(--q-ease);
+}
+.q-tour-card__dot.active {
+  width: 18px;
+  background: var(--q-brand);
+}
+.q-tour-card__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+/* Ctrl/Cmd + K 极速毛玻璃指令面板 */
+.q-cmdk-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: var(--q-scrim);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: min(12vh, 96px) 16px 24px;
+  animation: q-fade var(--q-dur-1) var(--q-ease);
+}
+.q-cmdk-dialog {
+  width: min(640px, 100%);
+  max-height: min(560px, calc(100vh - 120px));
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--q-r-lg);
+  overflow: hidden;
+  background: var(--q-glass-bg);
+  background-image: var(--q-glow-ambient);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--q-border-luminous);
+  box-shadow: var(--q-shadow-modal);
+  animation: q-zoom-in var(--q-dur-2) var(--q-ease);
+}
+.q-cmdk-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--q-line);
+}
+.q-cmdk-search__icon {
+  color: var(--q-brand-text);
+  flex-shrink: 0;
+}
+.q-cmdk-search__input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--q-text-1);
+  font: 400 var(--q-fs-read)/24px var(--q-font);
+}
+.q-cmdk-search__input::placeholder {
+  color: var(--q-text-3);
+}
+.q-cmdk-kbd {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: var(--q-r-sm);
+  background: var(--q-surface-2);
+  border: 1px solid var(--q-line);
+  color: var(--q-text-3);
+  font: 500 11px/16px var(--q-font-mono);
+}
+.q-cmdk-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 10px;
+}
+.q-cmdk-empty {
+  padding: 36px 16px;
+  text-align: center;
+  color: var(--q-text-3);
+  font: 400 var(--q-fs-body)/22px var(--q-font);
+}
+.q-cmdk-group {
+  margin-bottom: 8px;
+}
+.q-cmdk-group__title {
+  padding: 6px 10px 4px;
+  color: var(--q-text-3);
+  font: 600 var(--q-fs-caption)/18px var(--q-font);
+}
+.q-cmdk-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--q-r-md);
+  background: transparent;
+  color: var(--q-text-1);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--q-dur-1) var(--q-ease), transform var(--q-dur-1) var(--q-ease);
+}
+.q-cmdk-item.active,
+.q-cmdk-item:hover:not(:disabled) {
+  background: var(--q-brand-subtle);
+}
+.q-cmdk-item:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+.q-cmdk-item__icon {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--q-r-sm);
+  background: var(--q-surface-2);
+  color: var(--q-brand-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.q-cmdk-item.active .q-cmdk-item__icon {
+  background: var(--q-surface-0);
+}
+.q-cmdk-item__body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.q-cmdk-item__title {
+  font: 500 var(--q-fs-body)/20px var(--q-font);
+  color: var(--q-text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.q-cmdk-item__sub {
+  font: 400 var(--q-fs-caption)/17px var(--q-font);
+  color: var(--q-text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.q-cmdk-item__enter {
+  flex-shrink: 0;
+  font: 500 var(--q-fs-caption)/18px var(--q-font);
+  color: var(--q-brand-text);
+  opacity: 0;
+  transition: opacity var(--q-dur-1) var(--q-ease);
+}
+.q-cmdk-item.active .q-cmdk-item__enter {
+  opacity: 1;
+}
+.q-cmdk-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 16px;
+  border-top: 1px solid var(--q-line);
+  background: var(--q-surface-1);
+  color: var(--q-text-3);
+  font: 400 var(--q-fs-caption)/18px var(--q-font);
+}
+
+/* 问题反馈历史列表 */
+.q-fb-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+.q-fb-item {
+  padding: 12px 14px;
+  border-radius: var(--q-r-md);
+  background: var(--q-surface-1);
+  border: 1px solid var(--q-line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.q-fb-item__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.q-fb-item__content {
+  font: 400 var(--q-fs-body)/22px var(--q-font);
+  color: var(--q-text-1);
+  white-space: pre-wrap;
+}
+.q-fb-item__err {
+  font: 400 var(--q-fs-caption)/18px var(--q-font-mono);
+  color: var(--q-text-3);
+}
+.q-fb-item__reply {
+  margin-top: 4px;
+  padding: 8px 10px;
+  border-radius: var(--q-r-sm);
+  background: var(--q-brand-subtle);
+  color: var(--q-text-1);
+  font: 400 var(--q-fs-body-sm)/20px var(--q-font);
+}
+.q-fb-item__reply-label {
+  font-weight: 600;
+  color: var(--q-brand-text);
+}
 `;
 function installWorkspaceSubtitleScrubber() {
   if (typeof document === "undefined" || window.__dshWsSubScrubberInstalled) return;
@@ -1698,6 +4008,7 @@ function ensureHostCleanupStyles() {
 }
 
 // deploy/instance/plugins/dsh-web-nav/src/client.jsx
+var import_jsx_runtime10 = require("react/jsx-runtime");
 var NS_NAV = "dsh-web-nav";
 var NS_SETTINGS = "settings";
 var ALLOWED_SETTINGS_SECTION_IDS = /* @__PURE__ */ new Set(["account", "general"]);
@@ -1710,6 +4021,8 @@ var inject = {
   shortcuts: { required: false },
   remoteAccess: { required: false },
   layout: { required: false },
+  sessions: { required: false },
+  uiSession: { required: false },
   uiWorkspace: { required: false },
   workspaces: { required: false }
 };
@@ -1840,6 +4153,10 @@ function apply(ctx) {
     chat: {
       "chat.deepDiving": "思考中",
       "chat.deepDivingFor": "思考中，用时 {duration} ···"
+    },
+    conversation: {
+      "placeholder.hero": "发消息或交代任务，/ 调用指令，@ 引用资料或对话",
+      "placeholder.default": "发消息或交代任务，/ 调用指令，@ 引用资料或对话"
     }
   };
   ctx.effect(() => {
@@ -1853,7 +4170,7 @@ function apply(ctx) {
           if (!nsMap || typeof nsMap.entries !== "function" || !nsMap.has("zh")) continue;
           for (const [lang, dict] of nsMap.entries()) {
             if (!dict || typeof dict !== "object") continue;
-            if (nsName === "chat" && lang !== "zh") continue;
+            if ((nsName === "chat" || nsName === "conversation") && lang !== "zh") continue;
             for (const [k, v] of Object.entries(overrides)) {
               if (dict[k] !== v) {
                 dict[k] = v;
@@ -1898,7 +4215,7 @@ function apply(ctx) {
             rows = ctx.slots.entries("settings.section").filter((e) => ALLOWED_SETTINGS_SECTION_IDS.has(e.options && e.options.id || "")).map((e) => ({
               id: e.options && e.options.id || "",
               order: e.options && e.options.order || 0,
-              label: Slots.resolveSlotLabel(e.options && e.options.label) || ""
+              label: Slots2.resolveSlotLabel(e.options && e.options.label) || ""
             })).sort((a, b) => a.order - b.order);
           }
           return rows;
@@ -1944,8 +4261,8 @@ function apply(ctx) {
           return {
             status: "handled",
             run: () => {
-              if (modal === "settings" && P3 && P3.closeTopModal) {
-                P3.closeTopModal(document);
+              if (modal === "settings" && P4 && P4.closeTopModal) {
+                P4.closeTopModal(document);
               } else {
                 shellInstance.actions.open();
               }
@@ -2042,6 +4359,36 @@ function apply(ctx) {
         inject: () => ({ t: tNav })
       },
       AccountLauncher
+    )
+  );
+  function WorkbenchGlobalOverlays() {
+    if (typeof document === "undefined" || !document.body) return null;
+    return (0, import_react_dom3.createPortal)(
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+          WorkbenchTopBanners,
+          {
+            layout: ctx.layout,
+            uiWorkspace: ctx.uiWorkspace,
+            uiSession: ctx.uiSession,
+            sessions: ctx.sessions
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(OnboardingTour, { layout: ctx.layout }),
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(CommandPalette, { slots: ctx.slots, layout: ctx.layout, shortcuts: ctx.shortcuts }),
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(FeedbackModalHost, { sessions: ctx.sessions })
+      ] }),
+      document.body
+    );
+  }
+  ctx.slots.inject(
+    "shell.overlay",
+    () => ctx.slots.register(
+      {
+        name: "shell.overlay",
+        id: "dsh-web-nav.overlays"
+      },
+      WorkbenchGlobalOverlays
     )
   );
 }

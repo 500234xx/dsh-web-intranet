@@ -105,6 +105,10 @@ for f in .env.example dshctl.sh docker-compose.yml plugins-manifest.json migrati
 done
 cp "${SCRIPT_DIR}/verdaccio/config.yaml" "${STAGE}/deploy/verdaccio/config.yaml"
 cp -R "${SCRIPT_DIR}/fonts" "${STAGE}/deploy/fonts"
+if [ -d "${SCRIPT_DIR}/tls" ]; then
+  mkdir -p "${STAGE}/deploy/tls"
+  cp -f "${SCRIPT_DIR}/tls/"*.sh "${STAGE}/deploy/tls/" 2>/dev/null || true
+fi
 cp -R "${SCRIPT_DIR}/stacks" "${STAGE}/deploy/stacks"
 
 "${PY_BIN}" - "${STAGE}" <<'PY'

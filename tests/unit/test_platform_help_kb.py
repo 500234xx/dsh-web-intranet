@@ -170,6 +170,10 @@ def test_skill_platform_help_seeded_default_enabled_and_guide_preset_retired(hel
         "skill-sgcc-writing",
         "skill-sgcc-word",
         "skill-sgcc-isc-jump",
+        "skill-sgcc-pptx",
+        "skill-audio-minutes",
+        "skill-chart-report",
+        "skill-multimodal-studio",
         "skill-dsh-intranet-spec",
     ]
 

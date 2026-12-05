@@ -13,7 +13,7 @@ if (!base) die("DSH_MODEL_BASE_URL 未配置");
 // 退役）：hub 经 DockerSpawner.environment 下发，这里直接读 env。
 // branding 等实例内插件按这个文件读产品名。
 const instanceConfig = {
-  product_name: process.env.DSH_PRODUCT_NAME || "DSH",
+  product_name: process.env.DSH_PRODUCT_NAME || "渝电小信",
   welcome_notice_version:
     process.env.DSH_WELCOME_NOTICE_VERSION || "2026-09-28.1",
   default_model: process.env.DSH_DEFAULT_MODEL || "",
@@ -102,7 +102,7 @@ const platformManaged = [
   "preset-ptc",                  // 隐藏上游开发者向 PTC/Minimal 技术预设；preset-cordis 保留供按需启用「DSH 扩展开发助手」
   "preset-minimal",
   "ui-schedule",                 // 侧栏「自动化任务」入口 → 严守左侧一级导航仅保留「对话 / 资料库 / 工具箱 / 已授权业务应用」
-  "ui-model-selection",          // 员工端收敛为唯一逻辑模型（渝电光明），对用户隐藏模型切换菜单与深度思考开关
+  "ui-model-selection",          // 员工端对用户隐藏底层模型下拉菜单，由操控条「极速 | 思考」双态胶囊接管
   "ui-permission",               // 权限模式选择器（仅可查看/工作区内修改/完全权限）→ 单一受控工作空间下固定默认工作区内修改，无需向业务用户暴露底层沙箱开关
   "ui-settings-session-log",     // 公网 Session Log 上传开关 → 内网无用
   "ui-sidebar-browser",          // 侧栏浏览器 → dsh-web-browser-sidebar 顶替

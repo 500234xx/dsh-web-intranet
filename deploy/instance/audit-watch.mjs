@@ -193,6 +193,60 @@ function classifyTool(name, input, rawArgs = '', viaPtc = false) {
             detail: { url: page, ...baseDetail },
         }
     }
+    if (/^(present|tool[-_]?present)$/i.test(n)) {
+        const wsRootNorm = String(process.env.DSH_WORKSPACE_ROOT || '/home/dsh/工作空间')
+            .replace(/\\/g, '/')
+            .replace(/\/+$/, '')
+        const toWorkspaceRelPath = (rawItem) => {
+            const rawStr =
+                typeof rawItem === 'string'
+                    ? rawItem
+                    : (rawItem &&
+                          typeof rawItem === 'object' &&
+                          (rawItem.path ||
+                              rawItem.file ||
+                              rawItem.file_path ||
+                              rawItem.rel_path ||
+                              rawItem.target ||
+                              rawItem.uri)) ||
+                      ''
+            let clean = String(rawStr || '').trim().replace(/\\/g, '/')
+            if (!clean) return ''
+            clean = clean.replace(/^file:\/\//i, '')
+            if (wsRootNorm && clean.startsWith(`${wsRootNorm}/`)) {
+                clean = clean.slice(wsRootNorm.length + 1)
+            }
+            clean = clean.replace(/^\/home\/dsh\/工作空间\/+/, '')
+            return clean.replace(/^\.\//, '').replace(/^\/+/, '')
+        }
+
+        const relFiles = []
+        const arrayCandidates = [input.files, input.paths, input.artifacts, input.items]
+        for (const arr of arrayCandidates) {
+            if (!Array.isArray(arr)) continue
+            for (const entry of arr) {
+                const rel = toWorkspaceRelPath(entry)
+                if (rel && !relFiles.includes(rel)) relFiles.push(rel)
+            }
+        }
+        const singleRel = toWorkspaceRelPath(
+            filePath || input.file || input.rel_path || input.target || input.uri,
+        )
+        if (singleRel && !relFiles.includes(singleRel)) relFiles.push(singleRel)
+
+        const primaryTarget = relFiles.length > 0 ? relFiles.join(', ') : (desc ? `present: ${desc}` : 'present')
+        return {
+            action: 'tool_call',
+            target: primaryTarget.slice(0, 400),
+            tool_name: 'present',
+            detail: {
+                ...(relFiles[0] ? { path: relFiles[0], rel_path: relFiles[0] } : {}),
+                ...(relFiles.length > 0 ? { files: relFiles, paths: relFiles } : {}),
+                ...baseDetail,
+            },
+        }
+    }
+
     if (/^run_code$/i.test(n)) {
         return {
             action: 'ptc_call',

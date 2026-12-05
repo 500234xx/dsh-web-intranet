@@ -4,6 +4,7 @@ import {
   Button,
   DropdownMenu,
   EmptyState,
+  Icon,
   InlineNotice,
   Modal,
   QinghengRoot,
@@ -13,7 +14,12 @@ import {
   Tabs,
   Tag,
   expectedUrlUser,
+  fmtTime,
+  getInspectContext,
+  mutateSwrCache,
+  peekSwrCache,
   platformFetch,
+  swrFetch,
   useConfirm,
   useToast,
   warmSession,
@@ -26,6 +32,66 @@ import { WorkshopEditorPage } from '../workshop/WorkshopEditorPage.jsx';
 import { CatalogGrid } from './CatalogGrid.jsx';
 import { CatalogItemDrawer } from './CatalogItemDrawer.jsx';
 import { IntranetMirrorsPanel } from './IntranetMirrorsPanel.jsx';
+
+const DRAFT_KEY_PREFIX = 'dsh.ws.draft.';
+const STARTER_KIT_HREF = `${PBASE}/api/public/extension-starter-kit.zip`;
+
+const WORKSHOP_CAT_LABELS = {
+  preset: '数字员工',
+  skill: '办公技能',
+  mcp: '扩展工具连接器',
+};
+
+const PREFLIGHT_CHECKS_SPEC = [
+  '1. 包结构与清单合法性',
+  '2. 离线依赖闭包完备性',
+  '3. 零公网请求与外链扫描',
+  '4. 槽位/路由/工具防撞车校验',
+  '5. 青衡 UI 设计规范扫描',
+  '6. 客户端/宿主模块沙箱预加载',
+  '7. 全栈服务健康契约核验',
+];
+
+function scanWorkshopLocalDrafts() {
+  if (typeof window === 'undefined' || !window.localStorage) return [];
+  const list = [];
+  try {
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const key = window.localStorage.key(i);
+      if (!key || !key.startsWith(DRAFT_KEY_PREFIX)) continue;
+      const rest = key.slice(DRAFT_KEY_PREFIX.length);
+      const dotIdx = rest.indexOf('.');
+      if (dotIdx <= 0) continue;
+      const category = rest.slice(0, dotIdx);
+      const targetId = rest.slice(dotIdx + 1);
+      if (!WORKSHOP_CAT_LABELS[category] || !targetId) continue;
+      const raw = window.localStorage.getItem(key);
+      if (!raw) continue;
+      let parsed = null;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        parsed = null;
+      }
+      if (!parsed || typeof parsed !== 'object') continue;
+      list.push({
+        key,
+        category,
+        targetId,
+        title: String(parsed.title || '').trim(),
+        desc: String(parsed.desc || '').trim(),
+        updatedAt: parsed.updatedAt ? String(parsed.updatedAt) : '',
+      });
+    }
+  } catch {
+    return [];
+  }
+  return list.sort((a, b) => {
+    const ta = a.updatedAt ? Date.parse(a.updatedAt) || 0 : 0;
+    const tb = b.updatedAt ? Date.parse(b.updatedAt) || 0 : 0;
+    return tb - ta || a.key.localeCompare(b.key);
+  });
+}
 
 function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
   const confirm = useConfirm();
@@ -79,37 +145,153 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
     [toast],
   );
 
-  const [catalogItems, setCatalogItems] = useState([]);
-  const [workshopItems, setWorkshopItems] = useState([]);
-  const [pubRequests, setPubRequests] = useState([]);
-  const [myOrg, setMyOrg] = useState({});
-  const [loading, setLoading] = useState(true);
+  const initialCat = peekSwrCache('toolbox:catalog');
+  const initialWs = peekSwrCache('toolbox:workshop');
+
+  const [catalogItems, setCatalogItems] = useState(() =>
+    Array.isArray(initialCat?.items) ? initialCat.items : [],
+  );
+  const [workshopItems, setWorkshopItems] = useState(() =>
+    Array.isArray(initialWs?.items) ? initialWs.items : [],
+  );
+  const [pubRequests, setPubRequests] = useState(() =>
+    Array.isArray(initialWs?.publish_requests) ? initialWs.publish_requests : [],
+  );
+  const [loading, setLoading] = useState(() => !initialCat);
 
   const [drawerItemId, setDrawerItemId] = useState(null);
   const [editorState, setEditorState] = useState(null); // { category: 'preset'|'skill'|'mcp', item: obj|null }
+  const [localDrafts, setLocalDrafts] = useState(() => scanWorkshopLocalDrafts());
+  const [inspectActive, setInspectActive] = useState(() => Boolean(getInspectContext().active));
   const [togglingSet, setTogglingSet] = useState(() => new Set());
   const [pluginPendingRestart, setPluginPendingRestart] = useState(false);
   const [restartingInstance, setRestartingInstance] = useState(false);
 
-  const loadAll = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
-    try {
-      const [catRes, wsRes] = await Promise.all([
-        platformFetch(PBASE, '/api/catalog').catch(() => ({ items: [] })),
-        platformFetch(PBASE, '/api/workshop/items').catch(() => ({ items: [], publish_requests: [] })),
-      ]);
-      const items = Array.isArray(catRes.items) ? catRes.items : [];
-      setCatalogItems(items);
-      runtimeBus.workbenchPluginIds = items
-        .filter((x) => x && x.category === 'plugin' && x.item)
-        .map((x) => x.item);
-      setWorkshopItems(Array.isArray(wsRes.items) ? wsRes.items : []);
-      setPubRequests(Array.isArray(wsRes.publish_requests) ? wsRes.publish_requests : []);
-      if (wsRes.my_org) setMyOrg(wsRes.my_org);
-    } finally {
-      if (!silent) setLoading(false);
-    }
+  const refreshLocalDrafts = useCallback(() => {
+    setLocalDrafts(scanWorkshopLocalDrafts());
   }, []);
+
+  useEffect(() => {
+    if (tab === 'workshop' && !editorState) {
+      refreshLocalDrafts();
+    }
+  }, [tab, editorState, refreshLocalDrafts]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const syncInspect = () => setInspectActive(Boolean(getInspectContext().active));
+    syncInspect();
+    window.addEventListener('dsh:inspect-context', syncInspect);
+    window.addEventListener('storage', refreshLocalDrafts);
+    return () => {
+      window.removeEventListener('dsh:inspect-context', syncInspect);
+      window.removeEventListener('storage', refreshLocalDrafts);
+    };
+  }, [refreshLocalDrafts]);
+
+  const handleResumeDraft = useCallback(
+    (draft) => {
+      if (!draft || getInspectContext().active) return;
+      const matched =
+        draft.targetId === 'new'
+          ? null
+          : workshopItems.find((w) => String(w.id) === String(draft.targetId)) || {
+              id: draft.targetId,
+              category: draft.category,
+              title: draft.title || '',
+              description: draft.desc || '',
+              spec: {},
+            };
+      setCatFilter(draft.category);
+      setEditorState({ category: draft.category, item: matched });
+    },
+    [workshopItems],
+  );
+
+  const handleDiscardDraft = useCallback(
+    (draft) => {
+      if (!draft || getInspectContext().active) return;
+      try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+          window.localStorage.removeItem(draft.key);
+        }
+      } catch {
+        // ignore
+      }
+      refreshLocalDrafts();
+      if (toast) toast('已丢弃本地草稿');
+    },
+    [refreshLocalDrafts, toast],
+  );
+
+  const handleDiscardAllDrafts = useCallback(() => {
+    if (getInspectContext().active || !localDrafts.length) return;
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        for (const d of localDrafts) {
+          if (d && d.key) window.localStorage.removeItem(d.key);
+        }
+      }
+    } catch {
+      // ignore
+    }
+    refreshLocalDrafts();
+    if (toast) toast('已清空全部未提交本地草稿');
+  }, [localDrafts, refreshLocalDrafts, toast]);
+
+  const applyCatalogPayload = useCallback((catRes) => {
+    const items = Array.isArray(catRes?.items) ? catRes.items : [];
+    setCatalogItems(items);
+    runtimeBus.workbenchPluginIds = items
+      .filter((x) => x && x.category === 'plugin' && x.item)
+      .map((x) => x.item);
+  }, []);
+
+  const applyWorkshopPayload = useCallback((wsRes) => {
+    if (!wsRes) return;
+    setWorkshopItems(Array.isArray(wsRes.items) ? wsRes.items : []);
+    setPubRequests(Array.isArray(wsRes.publish_requests) ? wsRes.publish_requests : []);
+  }, []);
+
+  const loadAll = useCallback(
+    async (silent = false) => {
+      const hasWarm = Boolean(peekSwrCache('toolbox:catalog'));
+      if (!silent && !hasWarm) setLoading(true);
+      try {
+        const [catRes, wsRes] = await Promise.all([
+          swrFetch(
+            'toolbox:catalog',
+            () => platformFetch(PBASE, '/api/catalog').catch(() => ({ items: [] })),
+            25000,
+            {
+              force: silent,
+              revalidateOnMount: true,
+              onRevalidate: applyCatalogPayload,
+            },
+          ),
+          swrFetch(
+            'toolbox:workshop',
+            () =>
+              platformFetch(PBASE, '/api/workshop/items').catch(() => ({
+                items: [],
+                publish_requests: [],
+              })),
+            25000,
+            {
+              force: silent,
+              revalidateOnMount: true,
+              onRevalidate: applyWorkshopPayload,
+            },
+          ),
+        ]);
+        applyCatalogPayload(catRes);
+        applyWorkshopPayload(wsRes);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [applyCatalogPayload, applyWorkshopPayload],
+  );
 
   useEffect(() => {
     void loadAll(false);
@@ -123,17 +305,25 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
       void loadAll(true);
       void runtimeBus.refresh(true);
     };
+    const onNavigateToolbox = (ev) => {
+      const detail = (ev && ev.detail) || {};
+      if (detail.tab) handleMainTabChange(detail.tab);
+      if (detail.category) setCatFilter(detail.category);
+      if (detail.itemId) setDrawerItemId(detail.itemId);
+    };
     window.addEventListener('focus', onFocusSync);
+    window.addEventListener('dsh:navigate-toolbox', onNavigateToolbox);
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', onFocusSync);
     }
     return () => {
       window.removeEventListener('focus', onFocusSync);
+      window.removeEventListener('dsh:navigate-toolbox', onNavigateToolbox);
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onFocusSync);
       }
     };
-  }, [loadAll]);
+  }, [loadAll, handleMainTabChange]);
 
   const handleRestartInstance = useCallback(async () => {
     const ok = confirm
@@ -180,12 +370,31 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
         if (!ok) return;
       }
 
-      // 乐观更新，零全页闪烁
+      // 乐观更新（<16ms 即刻翻转，同步更新启用人数缓存，失败回滚提示）
       const prevEnabled = Boolean(item.enabled);
+      const prevCount = Number.isFinite(Number(item.enabled_count)) ? Number(item.enabled_count) : undefined;
+      const nextCount =
+        prevCount !== undefined
+          ? Math.max(0, prevCount + (nextEnabled ? 1 : -1))
+          : undefined;
+      const patchRows = (rows, en, cnt) =>
+        (rows || []).map((row) =>
+          row.item === item.item
+            ? {
+                ...row,
+                enabled: en,
+                mine: en,
+                ...(cnt !== undefined ? { enabled_count: cnt } : {}),
+              }
+            : row,
+        );
+
       setTogglingSet((prev) => new Set(prev).add(item.item));
-      setCatalogItems((prev) =>
-        prev.map((row) => (row.item === item.item ? { ...row, enabled: nextEnabled, mine: nextEnabled } : row)),
-      );
+      setCatalogItems((prev) => {
+        const updated = patchRows(prev, nextEnabled, nextCount);
+        mutateSwrCache('toolbox:catalog', { items: updated });
+        return updated;
+      });
 
       try {
         await platformFetch(PBASE, '/api/catalog/toggle', {
@@ -197,10 +406,12 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
         }
         void runtimeBus.refresh(true);
       } catch (err) {
-        setCatalogItems((prev) =>
-          prev.map((row) => (row.item === item.item ? { ...row, enabled: prevEnabled, mine: prevEnabled } : row)),
-        );
-        if (toast) toast(err.message || '切换状态失败，请重试', 'danger');
+        setCatalogItems((prev) => {
+          const rolled = patchRows(prev, prevEnabled, prevCount);
+          mutateSwrCache('toolbox:catalog', { items: rolled });
+          return rolled;
+        });
+        if (toast) toast(err.message || '切换状态失败，已恢复原状态', 'danger');
       } finally {
         setTogglingSet((prev) => {
           const next = new Set(prev);
@@ -278,6 +489,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
         skills: Array.isArray(p.skills) ? p.skills : [],
         mcps: Array.isArray(p.mcps) && p.mcps.length > 0 ? p.mcps : ['platform'],
         playwright: Boolean(p.playwright),
+        ptcEnabled: Boolean(p.ptcEnabled ?? p.ptc_enabled ?? catItem.ptc_enabled),
         starterPrompts: Array.isArray(p.starterPrompts) ? p.starterPrompts : [],
       },
     };
@@ -310,11 +522,15 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
 
   const filteredCatalog = useMemo(() => {
     const q = searchQ.trim().toLowerCase();
-    return catalogItems.filter((it) => {
-      if (it.category !== catFilter) return false;
-      if (!q) return true;
-      return `${it.title || ''} ${it.description || ''} ${it.item || ''}`.toLowerCase().includes(q);
-    });
+    return catalogItems
+      .filter((it) => {
+        if (it.category !== catFilter) return false;
+        if (!q) return true;
+        return `${it.title || ''} ${it.description || ''} ${it.item || ''} ${it.owner_dept || ''}`
+          .toLowerCase()
+          .includes(q);
+      })
+      .sort((a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured)));
   }, [catalogItems, catFilter, searchQ]);
 
   const filteredWorkshop = useMemo(() => {
@@ -358,9 +574,12 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
           initialItem={editorState.item}
           catalogItems={catalogItems}
           workshopItems={workshopItems}
-          myOrg={myOrg}
-          onBack={() => setEditorState(null)}
+          onBack={() => {
+            setEditorState(null);
+            refreshLocalDrafts();
+          }}
           onSaved={async () => {
+            refreshLocalDrafts();
             await runtimeBus.refresh(true);
             await loadAll(true);
           }}
@@ -402,6 +621,16 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
             ) : null}
             {tab === 'workshop' ? (
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <a
+                  href={STARTER_KIT_HREF}
+                  download="extension-starter-kit.zip"
+                  className="q-btn q-btn--secondary q-btn--md"
+                  data-testid="workshop-starter-kit-btn"
+                  style={{ textDecoration: 'none' }}
+                >
+                  <Icon name="download" size={16} />
+                  <span>下载标准扩展脚手架包 (.zip)</span>
+                </a>
                 <Button
                   variant="secondary"
                   icon="shield"
@@ -410,30 +639,34 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
                 >
                   兼容性自测
                 </Button>
-                <Button
-                  variant="primary"
-                  icon="plus"
-                  data-testid="workshop-create-preset-btn"
-                  onClick={() => setEditorState({ category: 'preset', item: null })}
-                >
-                  新建数字员工
-                </Button>
-                <Button
-                  variant="secondary"
-                  icon="plus"
-                  data-testid="workshop-create-skill-btn"
-                  onClick={() => setEditorState({ category: 'skill', item: null })}
-                >
-                  新建技能
-                </Button>
-                <Button
-                  variant="secondary"
-                  icon="plus"
-                  data-testid="workshop-create-mcp-btn"
-                  onClick={() => setEditorState({ category: 'mcp', item: null })}
-                >
-                  接入扩展工具连接器
-                </Button>
+                {!inspectActive ? (
+                  <>
+                    <Button
+                      variant="primary"
+                      icon="plus"
+                      data-testid="workshop-create-preset-btn"
+                      onClick={() => setEditorState({ category: 'preset', item: null })}
+                    >
+                      新建数字员工
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      icon="plus"
+                      data-testid="workshop-create-skill-btn"
+                      onClick={() => setEditorState({ category: 'skill', item: null })}
+                    >
+                      新建技能
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      icon="plus"
+                      data-testid="workshop-create-mcp-btn"
+                      onClick={() => setEditorState({ category: 'mcp', item: null })}
+                    >
+                      接入扩展工具连接器
+                    </Button>
+                  </>
+                ) : null}
               </div>
             ) : null}
           </div>
@@ -501,7 +734,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
               {docsReady ? (
                 <iframe
                   src={`${PBASE}/api-docs`}
-                  title="渝电光明服务中心接口手册"
+                  title="渝电小信服务中心接口手册"
                   data-testid="service-center-iframe"
                   style={{
                     width: '100%',
@@ -555,23 +788,106 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
             )
           ) : (
             <>
+              {localDrafts.length > 0 ? (
+                <section className="q-ws-drafts-card" data-testid="workshop-local-drafts-banner">
+                  <div className="q-ws-drafts-head">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <Icon name="penLine" size={16} />
+                      <span className="q-ws-drafts-title">未提交本地草稿</span>
+                      <Tag>{`${localDrafts.length} 份`}</Tag>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                      <span className="q-subtle">
+                        以下修改仅暂存于本地浏览器，点击「继续编辑」并保存后正式生效
+                      </span>
+                      {localDrafts.length > 1 && !(inspectActive || getInspectContext().active) ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          icon="trash"
+                          data-testid="workshop-draft-discard-all"
+                          onClick={handleDiscardAllDrafts}
+                        >
+                          清空全部草稿
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                  <div className="q-ws-drafts-list">
+                    {localDrafts.map((d) => {
+                      const matched =
+                        d.targetId === 'new'
+                          ? null
+                          : workshopItems.find((w) => String(w.id) === String(d.targetId)) || null;
+                      const catLabel = WORKSHOP_CAT_LABELS[d.category] || d.category;
+                      const displayTitle =
+                        d.title ||
+                        (matched && matched.title) ||
+                        (d.targetId === 'new' ? `未命名${catLabel}` : `${catLabel}草稿`);
+                      const isReadOnlyInspect = Boolean(inspectActive || getInspectContext().active);
+                      return (
+                        <div
+                          key={d.key}
+                          className="q-ws-draft-row"
+                          data-testid={`workshop-draft-row-${d.category}-${d.targetId}`}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flexWrap: 'wrap' }}>
+                            <span className="q-ws-draft-name" title={displayTitle}>
+                              {displayTitle}
+                            </span>
+                            <Tag>{catLabel}</Tag>
+                            <span className="q-subtle">
+                              {d.updatedAt ? `暂存时间：${fmtTime(d.updatedAt)}` : '本地自动暂存'}
+                            </span>
+                          </div>
+                          {!isReadOnlyInspect ? (
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                              <Button
+                                size="sm"
+                                variant="primary"
+                                icon="pencil"
+                                data-testid={`workshop-draft-resume-${d.category}-${d.targetId}`}
+                                onClick={() => handleResumeDraft(d)}
+                              >
+                                继续编辑
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                icon="trash"
+                                data-testid={`workshop-draft-discard-${d.category}-${d.targetId}`}
+                                onClick={() => handleDiscardDraft(d)}
+                              >
+                                丢弃草稿
+                              </Button>
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              ) : null}
+
               {filteredWorkshop.length === 0 ? (
                 <EmptyState
                   icon="toolbox"
                   title={`暂无自建${catFilter === 'preset' ? '数字员工' : catFilter === 'skill' ? '办公技能' : '扩展工具连接器'}`}
-                  desc="点击右上角按钮创建个人专属数字员工、技能或扩展工具连接器，保存后在本人对话中立即可用；试用成熟后可申请上架共享给部门同事。"
+                  desc="点击右上角按钮创建个人专属数字员工、技能或扩展工具连接器，保存后在本人对话中立即可用；试用成熟后可申请上架共享给平台同事。"
                   action={
-                    <Button
-                      variant="primary"
-                      icon="plus"
-                      onClick={() => setEditorState({ category: catFilter, item: null })}
-                    >
-                      {catFilter === 'preset'
-                        ? '新建数字员工'
-                        : catFilter === 'skill'
-                          ? '新建技能'
-                          : '接入扩展工具连接器'}
-                    </Button>
+                    !inspectActive ? (
+                      <Button
+                        variant="primary"
+                        icon="plus"
+                        onClick={() => setEditorState({ category: catFilter, item: null })}
+                      >
+                        {catFilter === 'preset'
+                          ? '新建数字员工'
+                          : catFilter === 'skill'
+                            ? '新建技能'
+                            : '接入扩展工具连接器'}
+                      </Button>
+                    ) : null
                   }
                 />
               ) : (
@@ -712,7 +1028,9 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
                           <span style={{ fontWeight: 500 }} className="q-nowrap">
                             {r.title}
                           </span>
-                          <Tag>{r.target_scope === 'company' ? '本单位' : '本部门'}</Tag>
+                          <Tag>
+                            {r.target_scope === 'public' || r.target_scope === 'company' ? '全员公开' : '指定人员可用'}
+                          </Tag>
                         </div>
                         <StatusDot
                           tone={
@@ -766,9 +1084,17 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div className="q-muted" style={{ fontSize: 13, lineHeight: 1.6 }}>
-              支持上传原生 DSH 插件/业务应用包（.tgz）或技能包（.zip / .md），在内存沙箱一次性执行结构契约、离线依赖闭包、零外网扫描、槽位路由防撞车、青衡界面门禁与前端模块预加载 7 项检测，不写入数据库或软件源。
+              支持上传原生 DSH 插件/业务应用包（.tgz）或技能包（.zip / .md），在零副作用内存沙箱一次性执行以下全部 7 项离线准入核验（不写入平台数据库或内网软件源）：
             </div>
-            <div>
+            <div className="q-preflight-checks-grid" data-testid="workshop-preflight-7checks">
+              {PREFLIGHT_CHECKS_SPEC.map((itemText) => (
+                <div key={itemText} className="q-preflight-check-pill">
+                  <Icon name="checkCircle" size={14} />
+                  <span>{itemText}</span>
+                </div>
+              ))}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
               <label style={{ display: 'inline-block' }}>
                 <input
                   type="file"
@@ -784,6 +1110,16 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
                   {preflightBusy ? '正在沙箱检测…' : '选择扩展包文件开始检测 (.tgz / .zip / .md)'}
                 </span>
               </label>
+              <a
+                href={STARTER_KIT_HREF}
+                download="extension-starter-kit.zip"
+                className="q-btn q-btn--secondary q-btn--md"
+                data-testid="preflight-starter-kit-btn"
+                style={{ textDecoration: 'none' }}
+              >
+                <Icon name="download" size={16} />
+                <span>下载标准扩展脚手架包 (.zip)</span>
+              </a>
             </div>
             {preflightResult ? (
               <div

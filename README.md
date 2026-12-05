@@ -1,6 +1,6 @@
 # dsh-web-intranet
 
-内网多用户智能体与数字员工平台底座（「渝电光明」）：统一身份（ISC_SSO）、每用户独立隔离 DSH 实例（支持常驻保活与外部自动化唤醒）、唯一逻辑模型网关、个人多级层级资料库（纯净文件管理 + 内网去水印同源版 `dsh-univer-office@0.6.2` 在线办公编辑 + DSH 原生侧栏预览）、工具箱 10 款纯离线插件与三合一离线软件源、受控浏览器（登录页暂停实时交互手登）、五子栈解耦集群编排及静态合规审计。**本仓严守纯底座边界**，业务场景（如平级仓库 `../dsh-supervision`）一律一场景一独立仓，经底座标准机制挂载。
+内网多用户智能体与数字员工平台底座（「渝电小信」）：统一身份（ISC_SSO）、以用户为中心的极简人员与 Excel 授权、每用户独立隔离 DSH 实例（Golden Profile 秒级拉起、常驻保活与自动化唤醒）、极速（默认关思考+原生 PTC 并发）/思考两档模型路由池与 System-One 快速决策网关、个人多级层级资料库（7 天防误删回收站 + 去水印 `dsh-univer-office@0.6.2` + `OFDRW` `.ofd` 原生解析 + 49 款真字库）、工具箱旁路视频/手册展陈与 18 款纯离线插件、受控浏览器（登录页暂停手登）、五子栈解耦集群编排及管理员原生轨迹只读巡检审计。**本仓严守纯底座边界**，业务场景（如平级仓库 `../dsh-supervision`、`../dsh-audit-plugin`）一律一场景一独立仓，经底座标准机制挂载。
 
 ## 底座阶段里程碑与验收基线
 
@@ -39,11 +39,11 @@
 
 - [GLOSSARY.md](GLOSSARY.md) — 底座与场景共用标准词汇表
 - [docs/specs/platform.md](docs/specs/platform.md) — 平台目标态唯一权威行为规格
-- [docs/adr/](docs/adr/) — 重大架构取舍记录（`0001..0006` 已冻结为不可变基线，最新定版见 [ADR 0006](docs/adr/0006-foundation-convergence-personal-library-and-five-stack-cluster.md)）
-- [docs/architecture.md](docs/architecture.md) — 四张架构视图与全平台页面功能联动表
+- [docs/adr/](docs/adr/) — 重大架构取舍记录（最新定版见 [ADR 0009](docs/adr/0009-xiaoxin-user-acl-system-one-ptc-and-native-trajectory.md)）
+- [docs/architecture.md](docs/architecture.md) — 架构视图与全平台页面功能联动表
 - [docs/agents/customization.md](docs/agents/customization.md) — 上游 `@deepseek-ai/dsh` 定制与版本升级维护账本
-- [docs/deployment.md](docs/deployment.md) — 五子栈集群部署、版本平滑数据迁移与真 ISC 切换手册
-- [docs/manual.md](docs/manual.md) — 「渝电光明」人工智能平台底座系统功能与操作说明书（配套图文版 [docs/DSH平台操作手册.docx](docs/DSH平台操作手册.docx)）
+- [docs/deployment.md](docs/deployment.md) — 五子栈集群部署、一键自签 HTTPS、版本平滑数据迁移与真 ISC 切换手册
+- [docs/manual.md](docs/manual.md) — 「渝电小信」人工智能平台底座系统功能与操作说明书（配套图文版 [docs/DSH平台操作手册.docx](docs/DSH平台操作手册.docx)）
 - [docs/DSH平台快速上手与常见问答.md](docs/DSH平台快速上手与常见问答.md) — 平台 5 分钟快速上手速查卡与高频排障 FAQ（配套 [docs/DSH平台快速上手与常见问答.docx](docs/DSH平台快速上手与常见问答.docx)，与全员默认开启的内置技能 `skill-platform-help` 共享单一事实源）
 - [docs/scenario-onboarding.md](docs/scenario-onboarding.md) — 场景接入与扩展开发规范手册（配套 [docs/DSH平台场景接入手册.docx](docs/DSH平台场景接入手册.docx)）
 - [docs/plugins.md](docs/plugins.md) — 系统必须件预装机制与工具箱包结构

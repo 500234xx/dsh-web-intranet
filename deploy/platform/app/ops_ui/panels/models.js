@@ -9,6 +9,13 @@ import {
   toast,
 } from '../core.js';
 
+const DIALECT_LABELS = {
+  none: '标准无推理开关 (none)',
+  qwen3_vllm: 'Qwen3 / vLLM (enable_thinking)',
+  deepseek_glm: 'DeepSeek / GLM (thinking.type)',
+  openai_reasoning: 'OpenAI Reasoning (reasoning_effort)',
+};
+
 function slugifyPoolId(modelName, existingIds) {
   let base = String(modelName || '')
     .toLowerCase()
@@ -31,13 +38,15 @@ export async function renderModels(view, toolsEl) {
   const openPoolNodeModal = (existingNode = null) => {
     const isEdit = Boolean(existingNode);
     const curHeadersText = formatCustomHeadersText(existingNode?.headers);
+    const curDialect = String(existingNode?.thinking_dialect || 'none');
+
     openModal({
       title: isEdit ? `编辑候选推理节点 · ${existingNode.name}` : '登记上游候选推理节点',
       size: 'm',
       html: `
         <form id="pool-node-form" style="display:flex;flex-direction:column;gap:14px;">
           <div class="q-subtle" style="line-height:1.55;">
-            统一兼容内网 AI 开放平台与原生大模型服务（vLLM / Ollama / MindIE / OpenAI 兼容端点）：按原样填写接口地址与自定义鉴权请求头，平台绝不硬编码拼接私有路径前缀。
+            统一兼容内网 AI 开放平台与原生大模型服务（vLLM / Ollama / MindIE / OpenAI 兼容端点）：按原样填写接口地址与思考开关方言，同一混合思考模型挂载至「极速模式」时将自动注入关思考参数、挂载至「思考模式」时自动注入开思考参数。
           </div>
           <div class="q-field">
             <label class="q-field__label">上游接口地址（完整 Base URL 或 /chat/completions 地址，留空沿用默认网关上游）</label>
@@ -54,6 +63,15 @@ export async function renderModels(view, toolsEl) {
             </div>
           </div>
           <div class="q-field">
+            <label class="q-field__label">思考开关协议方言（thinking_dialect）</label>
+            <select class="q-input" name="thinking_dialect">
+              <option value="none" ${curDialect === 'none' ? 'selected' : ''}>标准对话模型（不注入额外思考参数）</option>
+              <option value="qwen3_vllm" ${curDialect === 'qwen3_vllm' ? 'selected' : ''}>Qwen3 / vLLM（极速关 chat_template_kwargs.enable_thinking）</option>
+              <option value="deepseek_glm" ${curDialect === 'deepseek_glm' ? 'selected' : ''}>DeepSeek-V3.1+ / GLM-4.5+（极速注入 thinking.type=disabled）</option>
+              <option value="openai_reasoning" ${curDialect === 'openai_reasoning' ? 'selected' : ''}>OpenAI Reasoning 兼容（极速 low / 思考 high）</option>
+            </select>
+          </div>
+          <div class="q-field">
             <label class="q-field__label">自定义鉴权 HTTP 请求头（可选，每行一条 Key: Value；****** 表示保留原值）</label>
             <textarea class="q-input" name="custom_headers" rows="3" placeholder="例如：&#10;X-App-Key: your-app-key&#10;api-key: your-secret" style="font-family:var(--q-font-mono);font-size:12.5px;">${esc(curHeadersText)}</textarea>
           </div>
@@ -65,16 +83,16 @@ export async function renderModels(view, toolsEl) {
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
             <div class="q-field">
               <label class="q-field__label">上游真实模型名</label>
-              <input class="q-input" name="upstream" value="${esc(existingNode?.upstream || '')}" placeholder="例如 Qwen2.5-72B-Instruct" required />
+              <input class="q-input" name="upstream" value="${esc(existingNode?.upstream || '')}" placeholder="例如 Qwen3-32B" required />
             </div>
             <div class="q-field">
               <label class="q-field__label">管理台展示名称</label>
-              <input class="q-input" name="name" value="${esc(existingNode?.name || '')}" placeholder="例如 千问72B（生产节点A）" required />
+              <input class="q-input" name="name" value="${esc(existingNode?.name || '')}" placeholder="例如 千问3-32B（生产节点A）" required />
             </div>
           </div>
           <div class="q-field">
             <label class="q-field__label">池内节点标识（小写字母、数字与连字符）</label>
-            <input class="q-input" name="id" value="${esc(existingNode?.id || '')}" placeholder="例如 qwen72b-node-a" ${isEdit ? 'disabled' : 'required'} />
+            <input class="q-input" name="id" value="${esc(existingNode?.id || '')}" placeholder="例如 qwen3-node-a" ${isEdit ? 'disabled' : 'required'} />
           </div>
           ${
             isEdit
@@ -82,7 +100,7 @@ export async function renderModels(view, toolsEl) {
               : `
             <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
               <input type="checkbox" name="set_as_primary" value="1" />
-              <span>保存后立即加入主力通用池（dsh-default）</span>
+              <span>保存后立即加入思考模式主力池（${esc(currentPrimaryId)}）</span>
             </label>
           `
           }
@@ -177,6 +195,7 @@ export async function renderModels(view, toolsEl) {
             upstream: String(fd.get('upstream') || '').trim(),
             endpoint_url: String(fd.get('endpoint_url') || '').trim(),
             weight: Number.parseInt(String(fd.get('weight') || '1'), 10) || 1,
+            thinking_dialect: String(fd.get('thinking_dialect') || 'none').trim(),
             headers: parseCustomHeadersText(String(fd.get('custom_headers') || '')),
           };
           if (rawKey) {
@@ -230,13 +249,16 @@ export async function renderModels(view, toolsEl) {
   const mRes = await api('/admin/model-tiers');
   const md = mRes.data || {};
   const primaryId = md.primary_id || 'dsh-default';
+  const defaultChatModel = md.default_model || 'dsh-fast';
+  const fastPtcDefault = md.fast_mode_ptc_default !== false;
+  const autoThinkingUpgrade = Boolean(md.auto_thinking_upgrade);
   const pool = md.pool || [];
   const tiers = Array.isArray(md.tiers) && md.tiers.length
     ? md.tiers
     : [
-        { id: 'dsh-default', name: '主力通用模型池' },
-        { id: 'dsh-fast', name: '轻量快答模型池', fallbackTier: 'dsh-default' },
-        { id: 'dsh-vl', name: '视觉多模态模型池', fallbackTier: 'dsh-default' },
+        { id: 'dsh-fast', name: '渝电小信 · 极速模式', fallbackTier: 'dsh-default' },
+        { id: 'dsh-default', name: '渝电小信 · 思考模式' },
+        { id: 'dsh-vl', name: '渝电小信 · 多模态视觉池', fallbackTier: 'dsh-default' },
       ];
   currentPrimaryId = primaryId;
   existingPoolIds = new Set(pool.map((p) => p.id));
@@ -249,9 +271,12 @@ export async function renderModels(view, toolsEl) {
   view.innerHTML = `
     <section class="ops-section">
       <div class="q-section-head">
-        <span class="q-section-title">三大逻辑模型负载均衡池与无感主备热切换</span>
+        <div>
+          <span class="q-section-title">极速 / 思考双档逻辑模型池与多节点负载均衡</span>
+          <span class="q-subtle" style="margin-left:8px;">当前工作台默认档位：<code>${esc(defaultChatModel)}</code></span>
+        </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-probe-primary">一键在线拨测 (${esc(primaryId)})</button>
+          <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-probe-primary">一键在线拨测 (${esc(defaultChatModel)})</button>
           <button type="button" class="q-btn q-btn--primary q-btn--sm" id="btn-swap-backup" ${!curBackupPool || curBackupPool === curPrimaryPool ? 'disabled' : ''}>
             一键主备热切换
           </button>
@@ -268,20 +293,30 @@ export async function renderModels(view, toolsEl) {
               const explicitList = Array.isArray(explicitRoutes[tid]) ? explicitRoutes[tid] : [];
               const effList = Array.isArray(effectiveRoutes[tid]) ? effectiveRoutes[tid] : [];
               const checkedSet = new Set(explicitList.length ? explicitList : tid === primaryId ? effList : []);
+              const modeHint =
+                tid === 'dsh-fast'
+                  ? '工作台默认档：对混合推理节点自动注入关闭思考参数，首字秒回'
+                  : tid === 'dsh-default'
+                    ? '深度推理档：自动开启思维链推理，处理复杂长文审校与跨表规划'
+                    : '图像与扫描件多模态理解池';
               const inheritedHint =
                 !explicitList.length && t.inherited_from
-                  ? `未单独勾选节点，当前自动回退继承 ${t.inherited_from}`
+                  ? `未单独勾选节点，当前自动回退复用 ${t.inherited_from}（按档位注入思考开关）`
                   : `已绑定 ${effList.length} 个负载均衡节点`;
               return `
                 <div class="ops-card" style="display:flex;flex-direction:column;gap:10px;">
                   <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
                     <div>
-                      <div style="font-weight:600;font-size:14.5px;color:var(--q-text-1);">${esc(t.name)}</div>
+                      <div style="display:flex;align-items:center;gap:6px;">
+                        <span style="font-weight:600;font-size:14.5px;color:var(--q-text-1);">${esc(t.name)}</span>
+                        ${tid === defaultChatModel ? '<span class="q-tag">默认档</span>' : ''}
+                      </div>
                       <code style="font-size:12px;color:var(--q-text-3);">${esc(tid)}</code>
                     </div>
                     <button type="button" class="q-btn q-btn--ghost q-btn--sm" data-probe-tier="${esc(tid)}">拨测</button>
                   </div>
-                  <div class="q-subtle">${esc(inheritedHint)}</div>
+                  <div class="q-subtle">${esc(modeHint)}</div>
+                  <div class="q-subtle" style="font-size:12px;">${esc(inheritedHint)}</div>
                   <div class="ops-org-list" style="max-height:168px;padding:6px 8px;">
                     ${pool
                       .map(
@@ -303,24 +338,43 @@ export async function renderModels(view, toolsEl) {
             .join('')}
         </div>
 
-        <div class="ops-card ops-card--subtle" style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
-          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;flex:1;min-width:260px;">
-            <span style="font-weight:600;font-size:14px;">热备灾备节点：</span>
-            <select class="q-input" name="backup_pool" style="max-width:340px;">
-              <option value="">— 暂不指定热备节点 —</option>
-              ${pool
-                .map(
-                  (p) => `
-                <option value="${esc(p.id)}" ${p.id === curBackupPool ? 'selected' : ''}>
-                  ${esc(p.name)} (${esc(p.upstream)})
-                </option>
-              `,
-                )
-                .join('')}
-            </select>
-            <span class="q-subtle">工作台、业务应用与外部调用统一请求逻辑池 ID，后台修改节点权重或切换主备零秒生效。</span>
+        <div class="ops-card ops-card--subtle" style="display:flex;flex-direction:column;gap:12px;">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;">
+            <label style="display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border-radius:var(--q-r-md);background:var(--q-surface-0);border:1px solid var(--q-line);cursor:pointer;">
+              <input type="checkbox" name="fast_mode_ptc_default" ${fastPtcDefault ? 'checked' : ''} style="margin-top:3px;" />
+              <div>
+                <div style="font-weight:600;font-size:13.5px;color:var(--q-text-1);">极速档默认开启 PTC（程序化批量工具编排）</div>
+                <div class="q-subtle" style="font-size:12px;">开启后，极速模式在单轮沙箱脚本内串联多步工具调用，显著降低多轮往返时延</div>
+              </div>
+            </label>
+            <label style="display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border-radius:var(--q-r-md);background:var(--q-surface-0);border:1px solid var(--q-line);cursor:pointer;">
+              <input type="checkbox" name="auto_thinking_upgrade" ${autoThinkingUpgrade ? 'checked' : ''} style="margin-top:3px;" />
+              <div>
+                <div style="font-weight:600;font-size:13.5px;color:var(--q-text-1);">启用 decision System-One 前置自动升档</div>
+                <div class="q-subtle" style="font-size:12px;">当开放网关已配置健康 <code>decision</code> 节点时，200ms 超时内评估 <code>need_thinking &gt; 0.85</code> 自动转思考模式（超时或未配 0ms 直走极速档）</div>
+              </div>
+            </label>
           </div>
-          <button type="submit" class="q-btn q-btn--primary q-btn--md">保存模型池路由配置</button>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding-top:4px;border-top:1px solid var(--q-line);">
+            <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;flex:1;min-width:260px;">
+              <span style="font-weight:600;font-size:14px;">热备灾备节点：</span>
+              <select class="q-input" name="backup_pool" style="max-width:340px;">
+                <option value="">— 暂不指定热备节点 —</option>
+                ${pool
+                  .map(
+                    (p) => `
+                  <option value="${esc(p.id)}" ${p.id === curBackupPool ? 'selected' : ''}>
+                    ${esc(p.name)} (${esc(p.upstream)})
+                  </option>
+                `,
+                  )
+                  .join('')}
+              </select>
+              <span class="q-subtle">修改节点权重、思考方言或切换主备后立即在线生效。</span>
+            </div>
+            <button type="submit" class="q-btn q-btn--primary q-btn--md">保存模型池路由与策略</button>
+          </div>
         </div>
       </form>
     </section>
@@ -336,6 +390,7 @@ export async function renderModels(view, toolsEl) {
               <th>展示名称</th>
               <th>池内标识</th>
               <th>真实上游模型名</th>
+              <th>思考开关方言</th>
               <th>接口地址与鉴权头</th>
               <th style="width:76px;">权重</th>
               <th style="width:104px;">来源</th>
@@ -350,11 +405,13 @@ export async function renderModels(view, toolsEl) {
                   p.has_api_key ? 'Bearer' : '',
                   ...hdrKeys.map((k) => `Header:${k}`),
                 ].filter(Boolean);
+                const dialectKey = String(p.thinking_dialect || 'none');
                 return `
               <tr class="q-row">
                 <td style="font-weight:500;">${esc(p.name)}</td>
                 <td><code>${esc(p.id)}</code></td>
                 <td><code>${esc(p.upstream)}</code></td>
+                <td><span class="q-tag">${esc(DIALECT_LABELS[dialectKey] || dialectKey)}</span></td>
                 <td>
                   <div class="q-subtle">${esc(p.endpoint_url || p.base_url || '默认网关上游')}</div>
                   ${authBadges.length ? `<div class="q-subtle" style="font-size:11.5px;">鉴权：${esc(authBadges.join(' · '))}</div>` : ''}
@@ -394,7 +451,7 @@ export async function renderModels(view, toolsEl) {
       poolRoutes[t.id] = checked;
     }
     if (!poolRoutes[primaryId] || poolRoutes[primaryId].length === 0) {
-      toast(`主力通用池 ${primaryId} 至少需勾选 1 个上游节点`, 'warn');
+      toast(`思考主力池 ${primaryId} 至少需勾选 1 个上游节点`, 'warn');
       return;
     }
     if (subBtn) subBtn.disabled = true;
@@ -406,11 +463,13 @@ export async function renderModels(view, toolsEl) {
         pool_routes: poolRoutes,
         primary_pool: poolRoutes[primaryId][0],
         backup_pool: nextBackup,
+        fast_mode_ptc_default: Boolean(ev.target.querySelector('input[name="fast_mode_ptc_default"]')?.checked),
+        auto_thinking_upgrade: Boolean(ev.target.querySelector('input[name="auto_thinking_upgrade"]')?.checked),
       },
     });
     if (subBtn) subBtn.disabled = false;
     if (r.ok) {
-      toast('模型池多节点负载均衡路由已保存并实时同步至网关');
+      toast('极速/思考两档模型路由与自动升档策略已保存生效');
       void renderModels(view, toolsEl);
     } else {
       toast(r.error || '保存模型池配置失败', 'danger');
@@ -420,7 +479,7 @@ export async function renderModels(view, toolsEl) {
   view.querySelector('#btn-swap-backup')?.addEventListener('click', async () => {
     const ok = await confirmModal({
       title: '执行一键主备热切换？',
-      body: `将立即把主力通用池流量从「${primaryDisplay}」切换至热备节点「${backupDisplay}」，在线员工无感知无缝衔接。`,
+      body: `将立即把思考主力池流量从「${primaryDisplay}」切换至热备节点「${backupDisplay}」，在线员工无感知无缝衔接。`,
       confirmText: '确认热切换',
     });
     if (!ok) return;
@@ -438,7 +497,7 @@ export async function renderModels(view, toolsEl) {
     if (triggerBtn) triggerBtn.disabled = true;
     const slot = view.querySelector('#probe-result-slot');
     slot.innerHTML = `<div class="q-notice">正在向逻辑模型池 <code>${esc(tierId)}</code> 发送真实对话拨测请求…</div>`;
-    const r = await api(`/admin/model-test/${encodeURIComponent(tierId)}`);
+    const r = await api(`/admin/model-test/${encodeURIComponent(tierId)}`, { noCache: true });
     if (triggerBtn) triggerBtn.disabled = false;
     const d = r.data || {};
     if (r.ok && d.ok) {
@@ -449,7 +508,7 @@ export async function renderModels(view, toolsEl) {
   };
 
   view.querySelector('#btn-probe-primary')?.addEventListener('click', (ev) => {
-    void runProbeTier(primaryId, ev.currentTarget);
+    void runProbeTier(defaultChatModel, ev.currentTarget);
   });
 
   view.querySelectorAll('[data-probe-tier]').forEach((btn) => {

@@ -29,8 +29,12 @@ export function BrandMark({ size = 24, className = '' }) {
 }
 
 export function BrandName() {
+  const { me, publicConfig } = useIdentity();
   const title =
-    (typeof window !== 'undefined' && window.__DSH_PRODUCT_NAME__) || DEFAULT_PRODUCT_NAME;
+    (me && me.product_name) ||
+    (publicConfig && publicConfig.product_name) ||
+    (typeof window !== 'undefined' && window.__DSH_PRODUCT_NAME__) ||
+    DEFAULT_PRODUCT_NAME;
   return (
     <span
       className="q-nav-brand"
@@ -46,7 +50,7 @@ export function BrandName() {
 }
 
 export function AccountLauncher({ wide, settingsOpen, openSettings, t }) {
-  const { me } = useIdentity();
+  const { me, inspectCtx } = useIdentity();
   const fallbackUser = expectedUrlUser();
   const name = (me && me.username) || fallbackUser || '';
   const label = (me && me.display_name) || name || (t ? t('account') : '账户');
@@ -54,8 +58,10 @@ export function AccountLauncher({ wide, settingsOpen, openSettings, t }) {
   const isAdmin = Boolean(
     me && (me.is_admin || (Array.isArray(me.roles) && me.roles.includes('platform-admin'))),
   );
-  const tipText =
-    me && me.dept && name
+  const inspectActive = Boolean(inspectCtx?.active);
+  const tipText = inspectActive
+    ? `巡检管理员：${label}（被巡检实例：${inspectCtx.targetOwner || fallbackUser}）`
+    : me && me.dept && name
       ? `${label} · ${me.dept} · ${name}`
       : name && label !== name
         ? `${label} · ${name}`
@@ -83,21 +89,45 @@ export function AccountLauncher({ wide, settingsOpen, openSettings, t }) {
     );
   }
 
-  if (isWide && isAdmin) {
+  if (isWide) {
     return (
       <>
         {btn}
-        <a
-          className="dsh-nav-ops-link"
-          data-testid="sidebar-ops-admin-btn"
-          href="/services/platform/ops"
-          target="_blank"
-          rel="noopener noreferrer"
-          title="打开平台运营管理台"
+        <button
+          type="button"
+          className="dsh-nav-quick-btn"
+          data-testid="sidebar-cmdk-btn"
+          title="全局指令面板 (Ctrl+K)"
+          aria-label="全局指令面板"
+          onClick={() => window.dispatchEvent(new CustomEvent('dsh:open-command-palette'))}
         >
-          <Icon name="sliders" size={13} />
-          <span>管理后台</span>
-        </a>
+          <Icon name="command" size={14} />
+        </button>
+        {!inspectActive ? (
+          <button
+            type="button"
+            className="dsh-nav-quick-btn"
+            data-testid="sidebar-feedback-btn"
+            title="问题反馈"
+            aria-label="问题反馈"
+            onClick={() => window.dispatchEvent(new CustomEvent('dsh:open-feedback'))}
+          >
+            <Icon name="feedback" size={14} />
+          </button>
+        ) : null}
+        {isAdmin ? (
+          <a
+            className="dsh-nav-ops-link"
+            data-testid="sidebar-ops-admin-btn"
+            href="/services/platform/ops"
+            target="_blank"
+            rel="noopener noreferrer"
+            title="打开平台运营管理台"
+          >
+            <Icon name="sliders" size={13} />
+            <span>管理后台</span>
+          </a>
+        ) : null}
       </>
     );
   }

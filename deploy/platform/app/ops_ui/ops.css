@@ -116,6 +116,8 @@ html, body {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  max-width: 100%;
+  overflow-x: clip;
   background: var(--q-surface-0);
 }
 .ops-topbar {
@@ -127,8 +129,9 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px 14px;
   flex-wrap: wrap;
+  min-width: 0;
   background: var(--q-surface-0);
   border-bottom: 1px solid var(--q-line);
 }
@@ -138,18 +141,26 @@ html, body {
   line-height: 26px;
   font-weight: 600;
   color: var(--q-text-1);
+  min-width: 0;
 }
 .ops-topbar__right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: flex-end;
+  gap: 8px;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
-.ops-topbar__tools {
+.ops-topbar__tools,
+#ops-topbar-tools,
+#ops-panel-tools {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* 顶栏系统健康状态胶囊按钮 */
@@ -189,6 +200,7 @@ html, body {
   padding: 24px 28px 56px;
   max-width: 1600px;
   width: 100%;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 24px;
@@ -198,6 +210,7 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
 }
 .ops-toolbar {
   display: flex;
@@ -205,18 +218,22 @@ html, body {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+  min-width: 0;
 }
 .ops-filters {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .ops-card-pair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
+  min-width: 0;
 }
 .ops-card {
   padding: 20px;
@@ -226,6 +243,7 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  min-width: 0;
 }
 .ops-card--subtle {
   background: var(--q-surface-1);
@@ -548,6 +566,254 @@ html, body {
 .q-toast[data-tone="warn"] {
   background: var(--q-warning);
   color: var(--q-gray-0);
+}
+
+/* 主动巡检风险横幅（磁盘容量 >80% / TLS 证书 <30d） */
+.ops-alerts-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.ops-alerts-stack[hidden] {
+  display: none;
+}
+
+/* 青衡微光骨架屏（切换分栏零白屏闪烁） */
+@keyframes ops-shimmer-wave {
+  0% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+.q-skeleton {
+  display: block;
+  border-radius: var(--q-r-md);
+  background-color: var(--q-surface-2);
+  background-image: var(--q-shimmer-grad);
+  background-size: 220% 100%;
+  animation: ops-shimmer-wave 1.35s ease-in-out infinite;
+}
+.ops-skeleton-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+.ops-skeleton-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+.ops-skeleton-card {
+  padding: 18px 20px;
+  border-radius: var(--q-r-lg);
+  border: 1px solid var(--q-line);
+  background: var(--q-surface-0);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* 核心链路健康卡片栅格与窄屏防溢出 */
+.ops-health-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+.ops-health-card {
+  padding: 10px 12px;
+  border-radius: var(--q-r-md);
+  background: var(--q-surface-1);
+  border: 1px solid var(--q-line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.ops-health-card__title {
+  font-weight: 500;
+  font-size: 13px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 用户名录多态快筛胶囊与客户端分页条 */
+.ops-pill-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.ops-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--q-r-pill);
+  border: 1px solid var(--q-line);
+  background: var(--q-surface-1);
+  color: var(--q-text-2);
+  font-family: var(--q-font-sans);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.ops-filter-pill:hover {
+  background: var(--q-surface-2);
+  color: var(--q-text-1);
+}
+.ops-filter-pill[aria-pressed="true"] {
+  background: var(--q-brand-subtle);
+  border-color: var(--q-brand);
+  color: var(--q-brand);
+  font-weight: 600;
+}
+.ops-filter-pill__count {
+  padding: 1px 6px;
+  border-radius: var(--q-r-pill);
+  background: var(--q-surface-0);
+  color: var(--q-text-3);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.ops-filter-pill[aria-pressed="true"] .ops-filter-pill__count {
+  background: var(--q-brand);
+  color: var(--q-brand-ink);
+}
+.ops-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: var(--q-r-md);
+  border: 1px solid var(--q-line);
+  background: var(--q-surface-1);
+  min-width: 0;
+}
+.ops-pagination__controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* 运营趋势纯令牌柱状图与闲置能力折叠条 */
+.ops-trend-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--q-text-2);
+}
+.ops-trend-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--q-radius-xs);
+  margin-right: 5px;
+  vertical-align: -1px;
+}
+.ops-trend-swatch--calls {
+  background: var(--q-chart-1);
+}
+.ops-trend-swatch--users {
+  background: var(--q-chart-2);
+}
+.ops-trend-svg-wrap {
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  padding: 8px 4px 2px;
+  border-radius: var(--q-r-md);
+  background: var(--q-surface-1);
+  border: 1px solid var(--q-line);
+}
+.ops-zero-details {
+  padding: 12px 16px;
+  border-radius: var(--q-r-lg);
+  border: 1px solid var(--q-line);
+  background: var(--q-surface-1);
+  min-width: 0;
+}
+.ops-zero-details summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--q-text-1);
+  list-style: none;
+}
+.ops-zero-details summary::-webkit-details-marker {
+  display: none;
+}
+.ops-zero-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--q-line);
+}
+
+.q-table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+@media (max-width: 1366px) {
+  .ops-shell {
+    grid-template-columns: 196px minmax(0, 1fr);
+    width: 100%;
+    max-width: 100vw;
+    overflow-x: hidden;
+  }
+  .ops-topbar {
+    padding: 8px 16px;
+    gap: 8px 10px;
+  }
+  .ops-content {
+    padding: 16px 18px 40px;
+    gap: 16px;
+  }
+  .ops-overview-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ops-split-layout {
+    grid-template-columns: 204px minmax(0, 1fr);
+    gap: 12px;
+  }
+  .q-metrics {
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  }
+  .q-metric {
+    padding: 6px 16px;
+  }
+  .q-seg {
+    flex-wrap: wrap;
+    max-width: 100%;
+    height: auto;
+  }
 }
 
 @media (max-width: 980px) {

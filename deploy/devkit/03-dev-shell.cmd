@@ -1,7 +1,7 @@
 @echo off
 cd /d "%~dp0"
 call "%~dp0_offline\env.cmd"
-echo [渝电光明 内网离线开发终端]
+echo [渝电小信 内网离线开发终端]
 echo Python: %VIRTUAL_ENV%\Scripts\python.exe
 echo Node:   %DSH_OFFLINE_DIR%\node\node.exe
 echo esbuild:%ESBUILD_BIN%

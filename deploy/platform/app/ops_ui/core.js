@@ -100,89 +100,6 @@ export function fmtDateTime(val) {
   return `${parts.year}-${parts.month}-${parts.day} ${hh}:${parts.minute}:${parts.second}`;
 }
 
-export function flattenOrgTree(orgs, keyword = '') {
-  const byId = new Map();
-  for (const o of orgs || []) {
-    if (o && o.bizorg_id) byId.set(o.bizorg_id, o);
-  }
-  const sortOrgs = (a, b) => {
-    const sa = Number.parseInt(String(a.sort_no ?? ''), 10);
-    const sb = Number.parseInt(String(b.sort_no ?? ''), 10);
-    const na = Number.isFinite(sa);
-    const nb = Number.isFinite(sb);
-    if (na && nb && sa !== sb) return sa - sb;
-    if (na !== nb) return na ? -1 : 1;
-    return String(a.bizorg_name || '').localeCompare(String(b.bizorg_name || ''), 'zh-CN');
-  };
-  const childrenMap = new Map();
-  for (const o of byId.values()) {
-    const pid = o.parent_bizorg_id && byId.has(o.parent_bizorg_id) ? o.parent_bizorg_id : '';
-    if (!childrenMap.has(pid)) childrenMap.set(pid, []);
-    childrenMap.get(pid).push(o);
-  }
-  for (const arr of childrenMap.values()) arr.sort(sortOrgs);
-
-  const subtreeMap = new Map();
-  const collectSubtree = (oid, visiting = new Set()) => {
-    if (subtreeMap.has(oid)) return subtreeMap.get(oid);
-    const set = new Set([oid]);
-    if (visiting.has(oid)) return set;
-    visiting.add(oid);
-    for (const ch of childrenMap.get(oid) || []) {
-      for (const subId of collectSubtree(ch.bizorg_id, visiting)) set.add(subId);
-    }
-    subtreeMap.set(oid, set);
-    return set;
-  };
-  for (const oid of byId.keys()) collectSubtree(oid);
-
-  const kw = String(keyword || '').trim().toLowerCase();
-  const keepSet = new Set();
-  if (kw) {
-    for (const o of byId.values()) {
-      const hay = `${o.bizorg_name || ''} ${o.short_name || ''} ${o.path || ''} ${o.bizorg_id}`.toLowerCase();
-      if (hay.includes(kw)) {
-        let cur = o.bizorg_id;
-        const seen = new Set();
-        while (cur && !seen.has(cur) && byId.has(cur)) {
-          seen.add(cur);
-          keepSet.add(cur);
-          const p = byId.get(cur).parent_bizorg_id || '';
-          cur = byId.has(p) ? p : '';
-        }
-      }
-    }
-  }
-
-  const rows = [];
-  const visited = new Set();
-  const walk = (parentId, depth, ancestorIds) => {
-    for (const node of childrenMap.get(parentId) || []) {
-      const oid = node.bizorg_id;
-      if (visited.has(oid)) continue;
-      if (kw && !keepSet.has(oid)) continue;
-      visited.add(oid);
-      rows.push({
-        org: node,
-        depth,
-        ancestorIds,
-      });
-      walk(oid, depth + 1, [...ancestorIds, oid]);
-    }
-  };
-  walk('', 0, []);
-
-  for (const node of [...byId.values()].sort(sortOrgs)) {
-    const oid = node.bizorg_id;
-    if (!visited.has(oid) && (!kw || keepSet.has(oid))) {
-      visited.add(oid);
-      rows.push({ org: node, depth: 0, ancestorIds: [] });
-    }
-  }
-
-  return { byId, childrenMap, subtreeMap, rows };
-}
-
 export function fmtBytes(bytes) {
   const n = Number(bytes || 0);
   if (!n || n <= 0) return '0 B';
@@ -298,6 +215,16 @@ const ACTION_MAP = {
   model_pool_remove: '移除候选推理模型',
   model_pool_discover: '探测上游可用模型列表',
   roster_import: '批量导入组织与人员花名册',
+  user_permissions_batch: '批量变更用户与能力授权',
+  user_permissions_import: 'Excel批量导入用户与权限',
+  admin_inspect_instance: '管理员原生轨迹只读巡检',
+  feedback_submit: '提交问题反馈工单',
+  feedback_reply: '处理用户反馈工单',
+  catalog_media_upload: '上传能力展陈媒体',
+  open_category_upsert: '维护开放服务分类',
+  open_category_delete: '删除开放服务分类',
+  open_service_probe: '拨测开放服务节点',
+  system_settings_update: '更新平台公告与全局参数',
   preflight_check: '执行扩展包离线兼容性预检',
   instance_reset_plugins: '重置工作台插件运行环境',
   diagnostics_export: '导出平台脱敏运维诊断包',
@@ -322,7 +249,10 @@ export function actionLabel(code) {
 }
 
 const TOOL_NAME_MAP = {
-  'dsh-default': '渝电光明模型',
+  'dsh-default': '渝电小信思考模型',
+  'dsh-fast': '渝电小信极速模型',
+  'dsh-vl': '渝电小信视觉模型',
+  decision_evaluate: '快速分类决策',
   controlled_playwright: '网页操作',
   browser_navigate: '网页访问',
   browser_navigate_back: '返回上一页',
@@ -521,7 +451,68 @@ export const ACTION_FILTER_OPTIONS = [
   { value: 'instance_stop', label: '停止个人工作台' },
 ];
 
+const _SWR_MEM_CACHE = new Map();
+const _SWR_PREFIX = 'dsh_ops_swr_v1:';
+const _SWR_MAX_AGE_MS = 20000;
+
+export function clearOpsSwrCache() {
+  _SWR_MEM_CACHE.clear();
+  try {
+    const keys = [];
+    for (let i = 0; i < sessionStorage.length; i += 1) {
+      const k = sessionStorage.key(i);
+      if (k && k.startsWith(_SWR_PREFIX)) keys.push(k);
+    }
+    for (const k of keys) sessionStorage.removeItem(k);
+  } catch {
+    // ignore storage quota/privacy restrictions
+  }
+}
+
+function _readSwrCache(path) {
+  const now = Date.now();
+  const mem = _SWR_MEM_CACHE.get(path);
+  if (mem && now - mem.ts <= _SWR_MAX_AGE_MS) return mem;
+  try {
+    const raw = sessionStorage.getItem(_SWR_PREFIX + path);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && now - Number(parsed.ts || 0) <= _SWR_MAX_AGE_MS) {
+      _SWR_MEM_CACHE.set(path, parsed);
+      return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function _writeSwrCache(path, respObj) {
+  const entry = { ts: Date.now(), resp: respObj };
+  _SWR_MEM_CACHE.set(path, entry);
+  try {
+    const serialized = JSON.stringify(entry);
+    if (serialized.length <= 180000) {
+      sessionStorage.setItem(_SWR_PREFIX + path, serialized);
+    }
+  } catch {
+    // ignore quota exceeded
+  }
+}
+
 export async function api(path, options = {}) {
+  const method = String(options.method || 'GET').toUpperCase();
+  const isGet = method === 'GET' && !options.noCache;
+  if (method !== 'GET') {
+    clearOpsSwrCache();
+  } else if (isGet && options.swr !== false) {
+    const hit = _readSwrCache(path);
+    if (hit && hit.resp && Date.now() - hit.ts <= 3500) {
+      // 3.5s 内热切换分栏秒级直出，并在后台静默重验刷新缓存
+      void api(path, { ...options, noCache: true });
+      return hit.resp;
+    }
+  }
   const headers = new Headers(options.headers || {});
   let body = options.body;
   if (body && typeof body === 'object' && !(body instanceof FormData) && !(body instanceof Blob) && !(body instanceof ArrayBuffer)) {
@@ -530,11 +521,14 @@ export async function api(path, options = {}) {
   } else if (typeof body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
+  const fetchOpts = { ...options };
+  delete fetchOpts.noCache;
+  delete fetchOpts.swr;
   let res;
   try {
     res = await fetch(`${BASE}/api${path}`, {
       credentials: 'same-origin',
-      ...options,
+      ...fetchOpts,
       headers,
       body,
     });
@@ -554,7 +548,11 @@ export async function api(path, options = {}) {
     data.detail ||
     data.message ||
     (res.ok ? '' : `请求失败（HTTP ${res.status}）`);
-  return { ok: res.ok, status: res.status, networkError: false, data, error: errMsg };
+  const out = { ok: res.ok, status: res.status, networkError: false, data, error: errMsg };
+  if (isGet && res.ok) {
+    _writeSwrCache(path, out);
+  }
+  return out;
 }
 
 export function toast(message, tone = 'default') {
@@ -656,6 +654,43 @@ export function confirmModal({
   });
 }
 
+export async function copyText(text, successMsg = '已复制到剪贴板') {
+  const val = String(text || '');
+  if (!val) return false;
+  let copied = false;
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    try {
+      await navigator.clipboard.writeText(val);
+      copied = true;
+    } catch {
+      // fallback below for plain HTTP intranet origins
+    }
+  }
+  if (!copied) {
+    const ta = document.createElement('textarea');
+    ta.value = val;
+    ta.setAttribute('readonly', 'readonly');
+    ta.style.position = 'fixed';
+    ta.style.top = '-9999px';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      copied = Boolean(document.execCommand('copy'));
+    } catch {
+      copied = false;
+    } finally {
+      ta.remove();
+    }
+  }
+  if (copied) {
+    if (successMsg) toast(successMsg);
+  } else {
+    toast('浏览器不支持自动复制，请手动选中文本复制', 'warn');
+  }
+  return copied;
+}
+
 export function openOneTimeTokenModal(svc) {
   openModal({
     title: '业务服务接入令牌已签发',
@@ -675,38 +710,10 @@ export function openOneTimeTokenModal(svc) {
     `,
     onMount: (el) => {
       el.querySelector('#btn-copy-svc-token').onclick = async (ev) => {
-        const val = String(svc.token || '');
-        let copied = false;
-        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-          try {
-            await navigator.clipboard.writeText(val);
-            copied = true;
-          } catch {
-            // fallback below for plain HTTP intranet origins
-          }
-        }
-        if (!copied) {
-          const ta = document.createElement('textarea');
-          ta.value = val;
-          ta.setAttribute('readonly', 'readonly');
-          ta.style.position = 'fixed';
-          ta.style.top = '-9999px';
-          ta.style.opacity = '0';
-          document.body.appendChild(ta);
-          ta.select();
-          try {
-            copied = Boolean(document.execCommand('copy'));
-          } catch {
-            copied = false;
-          } finally {
-            ta.remove();
-          }
-        }
-        if (copied) {
-          ev.currentTarget.textContent = '已复制';
-          toast('服务令牌已复制至剪贴板');
-        } else {
-          toast('请手动选中复制上方令牌文本', 'warn');
+        const btn = ev.currentTarget;
+        const copied = await copyText(String(svc.token || ''), '服务令牌已复制至剪贴板');
+        if (copied && btn) {
+          btn.textContent = '已复制';
         }
       };
       el.querySelector('#btn-ack-svc-token').onclick = closeModal;
@@ -754,24 +761,71 @@ export function updatePendingBadge(count) {
 }
 
 let cachedHealthServices = [];
+let cachedOpsAlerts = [];
 
-export function updateGlobalHealth(services) {
+export function updateOpsAlerts(alerts) {
+  if (!Array.isArray(alerts)) return;
+  cachedOpsAlerts = alerts;
+  const view = document.getElementById('ops-view');
+  const contentEl = document.querySelector('.ops-content') || (view ? view.parentElement : null);
+  if (!contentEl) return;
+  let slot = document.getElementById('ops-proactive-alerts');
+  if (!slot) {
+    slot = document.createElement('div');
+    slot.id = 'ops-proactive-alerts';
+    slot.className = 'ops-alerts-stack';
+    contentEl.insertBefore(slot, contentEl.firstChild);
+  }
+  if (!alerts.length) {
+    slot.hidden = true;
+    slot.replaceChildren();
+    return;
+  }
+  slot.hidden = false;
+  slot.innerHTML = alerts
+    .map((a) => {
+      const tone = a.level === 'danger' ? 'danger' : 'warn';
+      const prefix = a.level === 'danger' ? '紧急运维告警' : '容量与证书预警';
+      return `<div class="q-notice" data-tone="${tone}" data-alert-code="${esc(a.code || '')}"><b>${prefix}：</b>${esc(a.message || '')}</div>`;
+    })
+    .join('');
+}
+
+export function updateGlobalHealth(services, alerts) {
+  if (Array.isArray(alerts)) {
+    updateOpsAlerts(alerts);
+  }
   if (!Array.isArray(services)) return;
   cachedHealthServices = services;
   const pill = document.getElementById('ops-global-health-pill');
   const txt = document.getElementById('ops-global-health-text');
   if (!pill || !txt) return;
   const unhealthy = services.filter((s) => !s.ok && !s.optional);
-  pill.dataset.tone = unhealthy.length > 0 ? 'warn' : 'ok';
-  txt.textContent = unhealthy.length > 0 ? `${unhealthy.length} 项服务待关注` : '系统服务正常';
+  const totalIssues = unhealthy.length + cachedOpsAlerts.length;
+  pill.dataset.tone = totalIssues > 0 ? 'warn' : 'ok';
+  txt.textContent = totalIssues > 0 ? `${totalIssues} 项服务或容量待关注` : '系统服务正常';
 }
 
 export async function refreshGlobalHealth() {
   const r = await api('/admin/health');
-  if (r.ok && r.data && Array.isArray(r.data.services)) {
-    updateGlobalHealth(r.data.services);
+  if (r.ok && r.data) {
+    if (Array.isArray(r.data.ops_alerts)) {
+      updateOpsAlerts(r.data.ops_alerts);
+    }
+    if (Array.isArray(r.data.services)) {
+      updateGlobalHealth(r.data.services);
+    }
   }
   return cachedHealthServices;
+}
+
+export async function refreshOpsAlerts() {
+  const r = await api('/admin/stats/usage?days=30');
+  if (r.ok && r.data && Array.isArray(r.data.ops_alerts)) {
+    updateOpsAlerts(r.data.ops_alerts);
+    updateGlobalHealth(cachedHealthServices);
+  }
+  return cachedOpsAlerts;
 }
 
 export function openGlobalHealthDrawer() {
@@ -878,12 +932,49 @@ function resolvePanelTarget(panelKey, opts = {}) {
 }
 
 let currentPanel = 'overview';
+let renderedPanel = '';
 let switchSeq = 0;
+
+export function buildPanelSkeletonHtml() {
+  return `
+    <div class="ops-skeleton-wrap" aria-busy="true" aria-label="正在加载模块内容">
+      <div class="ops-skeleton-metrics">
+        <div class="ops-skeleton-card">
+          <span class="q-skeleton" style="height:13px;width:48%;"></span>
+          <span class="q-skeleton" style="height:26px;width:62%;"></span>
+          <span class="q-skeleton" style="height:12px;width:76%;"></span>
+        </div>
+        <div class="ops-skeleton-card">
+          <span class="q-skeleton" style="height:13px;width:42%;"></span>
+          <span class="q-skeleton" style="height:26px;width:54%;"></span>
+          <span class="q-skeleton" style="height:12px;width:70%;"></span>
+        </div>
+        <div class="ops-skeleton-card">
+          <span class="q-skeleton" style="height:13px;width:50%;"></span>
+          <span class="q-skeleton" style="height:26px;width:48%;"></span>
+          <span class="q-skeleton" style="height:12px;width:72%;"></span>
+        </div>
+        <div class="ops-skeleton-card">
+          <span class="q-skeleton" style="height:13px;width:44%;"></span>
+          <span class="q-skeleton" style="height:26px;width:58%;"></span>
+          <span class="q-skeleton" style="height:12px;width:66%;"></span>
+        </div>
+      </div>
+      <div class="ops-skeleton-card">
+        <span class="q-skeleton" style="height:16px;width:30%;"></span>
+        <span class="q-skeleton" style="height:34px;width:100%;"></span>
+        <span class="q-skeleton" style="height:34px;width:100%;"></span>
+        <span class="q-skeleton" style="height:34px;width:92%;"></span>
+      </div>
+    </div>
+  `;
+}
 
 export async function switchPanel(panelKey, opts = {}) {
   const { key, mergedOpts } = resolvePanelTarget(panelKey, opts);
+  const isDifferentPanel = key !== renderedPanel;
   currentPanel = key;
-  ++switchSeq;
+  const mySeq = ++switchSeq;
 
   if (location.hash !== `#${key}`) {
     history.replaceState(null, '', `#${key}`);
@@ -902,12 +993,18 @@ export async function switchPanel(panelKey, opts = {}) {
 
   const panelView = document.createElement('div');
   panelView.style.display = 'contents';
+  if (isDifferentPanel || view.children.length === 0) {
+    panelView.innerHTML = buildPanelSkeletonHtml();
+  }
   const panelTools = document.createElement('div');
   panelTools.style.display = 'contents';
   view.replaceChildren(panelView);
   if (toolsEl) toolsEl.replaceChildren(panelTools);
 
   await PANELS[key].render(panelView, panelTools, mergedOpts);
+  if (mySeq === switchSeq) {
+    renderedPanel = key;
+  }
 }
 
 document.addEventListener('keydown', (e) => {
@@ -934,9 +1031,109 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+export async function openSystemSettingsModal() {
+  const r = await api('/admin/system-settings', { noCache: true });
+  const d = (r.ok && (r.data?.settings || r.data)) || {};
+  const ann = d.announcement && typeof d.announcement === 'object' ? d.announcement : {};
+  const caAvail = Boolean(d.tls_ca_available);
+
+  openModal({
+    title: '平台全局品牌、顶栏公告与策略设置',
+    size: 'm',
+    html: `
+      <form id="ops-sys-settings-form" style="display:flex;flex-direction:column;gap:14px;">
+        <div style="display:grid;grid-template-columns:1fr 180px;gap:12px;">
+          <div class="q-field">
+            <label class="q-field__label">平台产品品牌名称</label>
+            <input class="q-input" name="product_name" value="${esc(d.product_name || '渝电小信')}" required />
+          </div>
+          <div class="q-field">
+            <label class="q-field__label">个人资料库配额 (MB)</label>
+            <input class="q-input" type="number" min="50" max="102400" name="library_quota_mb" value="${esc(d.library_quota_mb ?? 2048)}" required />
+          </div>
+        </div>
+        <div class="q-field">
+          <label class="q-field__label">登录页提示语（可选）</label>
+          <input class="q-input" name="login_notice" value="${esc(d.login_notice || '')}" placeholder="例如：请使用国网统一身份域账号登录" />
+        </div>
+        <div class="ops-card ops-card--subtle" style="padding:14px 16px;display:flex;flex-direction:column;gap:10px;">
+          <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;">
+            <span style="font-size:13.5px;font-weight:600;color:var(--q-text-1);">开启全站可关闭顶栏通知公告</span>
+            <input type="checkbox" name="ann_enabled" ${ann.enabled ? 'checked' : ''} />
+          </label>
+          <div style="display:grid;grid-template-columns:140px 1fr;gap:10px;">
+            <div class="q-field">
+              <label class="q-field__label">公告提示级别</label>
+              <select class="q-input" name="ann_level">
+                <option value="info" ${(ann.level || 'info') === 'info' ? 'selected' : ''}>常规通知</option>
+                <option value="warn" ${ann.level === 'warn' ? 'selected' : ''}>重要提醒</option>
+              </select>
+            </div>
+            <div class="q-field">
+              <label class="q-field__label">公告正文（更新内容后员工端将自动重新展示一次）</label>
+              <input class="q-input" name="ann_message" value="${esc(ann.message || '')}" placeholder="例如：本周五 22:00-23:00 进行模型节点扩容，在线会话不受影响" />
+            </div>
+          </div>
+        </div>
+        ${
+          caAvail
+            ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:var(--q-r-md);background:var(--q-surface-1);border:1px solid var(--q-line);">
+                <span class="q-subtle">已检测到内网自签根证书就绪，终端浏览器导入后可消除 HTTPS 证书警告：</span>
+                <a class="q-btn q-btn--secondary q-btn--sm" href="${BASE}/api/public/root-ca.crt" download>下载内网根证书 (.crt)</a>
+              </div>`
+            : ''
+        }
+        <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:4px;">
+          <button type="button" class="q-btn q-btn--ghost q-btn--md" id="sys-set-cancel">取消</button>
+          <button type="submit" class="q-btn q-btn--primary q-btn--md" id="sys-set-save">保存全局设置</button>
+        </div>
+      </form>
+    `,
+    onMount: (el) => {
+      el.querySelector('#sys-set-cancel').onclick = closeModal;
+      el.querySelector('#ops-sys-settings-form').onsubmit = async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target);
+        const pName = String(fd.get('product_name') || '渝电小信').trim() || '渝电小信';
+        const annMsg = String(fd.get('ann_message') || '').trim();
+        const annOn = Boolean(fd.get('ann_enabled')) && Boolean(annMsg);
+        const saveBtn = el.querySelector('#sys-set-save');
+        if (saveBtn) saveBtn.disabled = true;
+        const resp = await api('/admin/system-settings', {
+          method: 'PUT',
+          body: {
+            product_name: pName,
+            library_quota_mb: Number(fd.get('library_quota_mb') || 2048),
+            login_notice: String(fd.get('login_notice') || '').trim(),
+            announcement: {
+              enabled: annOn,
+              level: String(fd.get('ann_level') || 'info'),
+              message: annMsg,
+              dismissible: true,
+            },
+          },
+        });
+        if (saveBtn) saveBtn.disabled = false;
+        if (!resp.ok) {
+          toast(resp.error || '保存系统设置失败', 'danger');
+          return;
+        }
+        const brandEl = document.getElementById('ops-brand-name');
+        if (brandEl) brandEl.textContent = pName;
+        document.title = `${pName} · 运营管理台`;
+        closeModal();
+        toast('全局品牌与公告设置已即时生效');
+      };
+    },
+  });
+}
+
 async function boot() {
   document.getElementById('ops-global-health-pill')?.addEventListener('click', () => {
     openGlobalHealthDrawer();
+  });
+  document.getElementById('ops-btn-sys-settings')?.addEventListener('click', () => {
+    void openSystemSettingsModal();
   });
 
   document.getElementById('ops-nav')?.addEventListener('click', (e) => {
@@ -966,9 +1163,15 @@ async function boot() {
     if (whoEl) whoEl.textContent = `${currentUser.display_name} · 管理员`;
     const backEl = document.getElementById('ops-back-workbench');
     if (backEl && u.username) backEl.href = `/user/${encodeURIComponent(u.username)}/`;
+    if (u.product_name) {
+      const brandEl = document.getElementById('ops-brand-name');
+      if (brandEl) brandEl.textContent = u.product_name;
+      document.title = `${u.product_name} · 运营管理台`;
+    }
   }
 
   void refreshGlobalHealth();
+  void refreshOpsAlerts();
   const initialHash = (location.hash || '').slice(1);
   await switchPanel(initialHash || currentPanel);
 }

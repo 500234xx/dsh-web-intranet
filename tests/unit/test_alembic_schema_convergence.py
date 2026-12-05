@@ -39,7 +39,7 @@ def _alembic_cfg(db_url: str, monkeypatch) -> Config:
 
 
 def test_alembic_0001_to_head_matches_core_tables_and_stores(tmp_path: Path, monkeypatch):
-    """新库从 0001 一路升级到 head(0032)：覆盖全部 19 张核心表、清零 7 张退役表、library_doc_chunks.chunk_text 可直接读写检索。"""
+    """新库从 0001 一路升级到 head(0033)：覆盖全部 26 张核心表、清零 7 张退役表、library_doc_chunks.chunk_text 可直接读写检索。"""
     db_url = f"sqlite:///{(tmp_path / 'fresh.db').as_posix()}"
     cfg = _alembic_cfg(db_url, monkeypatch)
     command.upgrade(cfg, "head")
@@ -48,7 +48,7 @@ def test_alembic_0001_to_head_matches_core_tables_and_stores(tmp_path: Path, mon
     try:
         with engine.connect() as conn:
             rev = MigrationContext.configure(conn).get_current_revision()
-        assert rev == "0032"
+        assert rev == "0033"
 
         insp = sa.inspect(engine)
         tables = set(insp.get_table_names())

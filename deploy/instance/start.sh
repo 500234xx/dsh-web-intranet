@@ -301,14 +301,27 @@ export HTTPS_PROXY="${DSH_EGRESS_PROXY_URL}"
 export http_proxy="${DSH_EGRESS_PROXY_URL}"
 export https_proxy="${DSH_EGRESS_PROXY_URL}"
 _EXTRA_NO_PROXY="$(python3 - <<'PY'
-import os, urllib.parse
+import json, os, urllib.parse
 hosts = []
-for k in ("DSH_PLATFORM_URL", "JUPYTERHUB_API_URL", "DSH_MODEL_BASE_URL", "DSH_NPM_REGISTRY", "DSH_PYPI_INTERNAL_URL"):
-    v = (os.environ.get(k) or "").strip()
-    if v:
-        h = urllib.parse.urlparse(v).hostname
-        if h and h not in hosts:
-            hosts.append(h)
+def _push_host(raw):
+    v = str(raw or "").strip()
+    if not v:
+        return
+    h = urllib.parse.urlparse(v).hostname
+    if h and h not in hosts:
+        hosts.append(h)
+
+for k in ("DSH_PLATFORM_URL", "JUPYTERHUB_API_URL", "DSH_MODEL_BASE_URL", "DSH_NPM_REGISTRY", "DSH_PYPI_INTERNAL_URL", "DSH_SUPERVISION_SERVICE_URL"):
+    _push_host(os.environ.get(k))
+
+try:
+    svc_map = json.loads(os.environ.get("DSH_SERVICE_URLS") or "{}")
+except Exception:
+    svc_map = {}
+if isinstance(svc_map, dict):
+    for sv in svc_map.values():
+        _push_host(sv)
+
 print(",".join(hosts))
 PY
 )"
@@ -577,7 +590,9 @@ PY
 # DSH 的 profile 自己就是 pnpm workspace 根，插件页的 pnpm add 不带 -w。
 # 这个开关只让安装落到 profile 根上，不改变包的来源。
 touch "$HOME/.npmrc"
+export NPM_CONFIG_STORE_DIR="${NPM_CONFIG_STORE_DIR:-/opt/dsh-web/pnpm-store}"
 grep -q '^ignore-workspace-root-check=' "$HOME/.npmrc" || echo 'ignore-workspace-root-check=true' >> "$HOME/.npmrc"
+grep -q '^store-dir=' "$HOME/.npmrc" || echo "store-dir=${NPM_CONFIG_STORE_DIR}" >> "$HOME/.npmrc"
 # pnpm 默认源钉到内网 registry：插件页「安装源」里 pnpm 默认那一档
 # 与不带 --registry 的安装都走它，公网源只剩手填且连不通。
 DSH_NPM_REGISTRY="${DSH_NPM_REGISTRY:-http://verdaccio:4873}"
@@ -699,13 +714,14 @@ sh /opt/dsh-web/fulfill-plugins.sh >/tmp/fulfill.log 2>&1
 _HOST_HUB_TOK_FILE="/tmp/.dsh-host-hub.tok"
 _AUDIT_HUB_TOK_FILE="/tmp/.dsh-audit-hub.tok"
 _BROWSER_HUB_TOK_FILE="/tmp/.dsh-browser-hub.tok"
+_PROXY_HUB_TOK_FILE="/tmp/.dsh-proxy-hub.tok"
 _old_umask="$(umask)"
 umask 077
-for _tf in "$_HOST_HUB_TOK_FILE" "$_AUDIT_HUB_TOK_FILE" "$_BROWSER_HUB_TOK_FILE"; do
+for _tf in "$_HOST_HUB_TOK_FILE" "$_AUDIT_HUB_TOK_FILE" "$_BROWSER_HUB_TOK_FILE" "$_PROXY_HUB_TOK_FILE"; do
     printf '%s' "${JUPYTERHUB_API_TOKEN:-}" > "$_tf"
 done
 chmod 0600 "$_HOST_HUB_TOK_FILE"
-chmod 0600 "$_AUDIT_HUB_TOK_FILE" "$_BROWSER_HUB_TOK_FILE"
+chmod 0600 "$_AUDIT_HUB_TOK_FILE" "$_BROWSER_HUB_TOK_FILE" "$_PROXY_HUB_TOK_FILE"
 umask "$_old_umask"
 
 # 只记新出现的命令和网址，不回放旧会话，也不上传对话原文。
@@ -733,7 +749,7 @@ for _ in $(seq 1 4000); do
     TOKEN_URL="${TOKEN_URL#dsh web: }"
     if [ -n "${TOKEN_URL}" ]; then break; fi
     if ! kill -0 "${DSH_PID}" 2>/dev/null; then
-        rm -f "$_HOST_HUB_TOK_FILE" "$_AUDIT_HUB_TOK_FILE" "$_BROWSER_HUB_TOK_FILE"
+        rm -f "$_HOST_HUB_TOK_FILE" "$_AUDIT_HUB_TOK_FILE" "$_BROWSER_HUB_TOK_FILE" "$_PROXY_HUB_TOK_FILE"
         echo "[dsh-web] dsh 启动失败：" >&2
         cat /tmp/dsh.log >&2
         exit 1
@@ -742,6 +758,7 @@ for _ in $(seq 1 4000); do
 done
 rm -f "$_HOST_HUB_TOK_FILE" "$_AUDIT_HUB_TOK_FILE" "$_BROWSER_HUB_TOK_FILE"
 if [ -z "${TOKEN_URL}" ]; then
+    rm -f "$_PROXY_HUB_TOK_FILE"
     echo "[dsh-web] 10 分钟内没有等到 dsh 启动令牌" >&2
     cat /tmp/dsh.log >&2
     exit 1
@@ -761,6 +778,7 @@ for _ in $(seq 1 60); do
     sleep 0.15
 done
 if [ -z "${SET_COOKIE}" ]; then
+    rm -f "$_PROXY_HUB_TOK_FILE"
     echo "[dsh-web] 令牌换 cookie 失败" >&2
     exit 1
 fi
@@ -782,4 +800,4 @@ python3 /opt/dsh-web/run-standaloneproxy.py \
     --activity-interval=0 \
     -- sleep infinity &
 export NODE_PATH=/usr/local/lib/node_modules
-exec env -u JUPYTERHUB_API_TOKEN node /opt/dsh-web/front-proxy.cjs
+exec env -u JUPYTERHUB_API_TOKEN DSH_PROXY_HUB_TOKEN_FILE="$_PROXY_HUB_TOK_FILE" node /opt/dsh-web/front-proxy.cjs

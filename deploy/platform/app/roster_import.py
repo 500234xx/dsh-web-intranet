@@ -9,10 +9,44 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+# 共享模板视觉常量（支持通过环境变量 DSH_BRAND_PRIMARY_HEX 动态覆盖品牌主色）
+DEFAULT_TEMPLATE_HEADER_HEX = "006B5B"
+DEFAULT_TEMPLATE_NOTE_BG_HEX = "EEF6F4"
+DEFAULT_TEMPLATE_FONT_NAME = "Microsoft YaHei"
+
+VALID_USERNAME_RE = re.compile(r"^[A-Za-z0-9._@-]{1,128}$")
+CLEAR_GRANT_TOKENS = frozenset({"清空", "clear", "none"})
+_DELIMITED_SPLIT_RE = re.compile(r"[,，;；\s\n]+")
+_DELIMITED_PIPE_SPLIT_RE = re.compile(r"[,，;；|\s\n]+")
+
+
+def split_delimited_tokens(raw: str, *, include_pipe: bool = False) -> list[str]:
+    """按半角/全角逗号、分号、空白及换行切分标识符并保序去重（供 Excel 导入与开放网关共用）。"""
+    text_val = str(raw or "").strip()
+    if not text_val:
+        return []
+    pat = _DELIMITED_PIPE_SPLIT_RE if include_pipe else _DELIMITED_SPLIT_RE
+    out: list[str] = []
+    seen: set[str] = set()
+    for tok in pat.split(text_val):
+        clean = tok.strip()
+        if clean and clean not in seen:
+            seen.add(clean)
+            out.append(clean)
+    return out
+
+
+def _resolve_template_hex(color_hex: str | None = None, fallback: str = DEFAULT_TEMPLATE_HEADER_HEX) -> str:
+    raw = str(color_hex or os.environ.get("DSH_BRAND_PRIMARY_HEX") or fallback).strip().lstrip("#")
+    if re.fullmatch(r"[0-9A-Fa-f]{6}", raw):
+        return raw.upper()
+    return fallback
 
 # 中英文列名映射（兼容常见 HR / ISC / 通讯录导出表头）
 _ORG_COL_ALIASES: dict[str, tuple[str, ...]] = {
@@ -56,6 +90,11 @@ def _norm_header(h: Any) -> str:
     return re.sub(r"[\s_\-（）()]+", "", str(h or "").strip().lower())
 
 
+def _strip_header_hint(h: Any) -> str:
+    no_hint = re.sub(r"[（(][^）)]*[）)]", "", str(h or "").strip())
+    return _norm_header(no_hint)
+
+
 def _build_col_map(headers: list[Any], aliases: dict[str, tuple[str, ...]]) -> dict[str, int]:
     norm_lookup: dict[str, str] = {}
     for canonical, alts in aliases.items():
@@ -64,7 +103,7 @@ def _build_col_map(headers: list[Any], aliases: dict[str, tuple[str, ...]]) -> d
             norm_lookup[_norm_header(a)] = canonical
     mapping: dict[str, int] = {}
     for idx, raw_h in enumerate(headers):
-        key = norm_lookup.get(_norm_header(raw_h))
+        key = norm_lookup.get(_norm_header(raw_h)) or norm_lookup.get(_strip_header_hint(raw_h))
         if key and key not in mapping:
             mapping[key] = idx
     return mapping
@@ -343,24 +382,24 @@ def generate_excel_template_bytes() -> bytes:
     ws_flat.append([
         "zhangsan",
         "张三",
-        "国网重庆市电力公司/信息通信分公司/数字平台架构中心",
-        "国网重庆市电力公司/信息通信分公司/综合管理部",
+        "示例电力公司/示例分公司/数字平台中心",
+        "示例电力公司/示例分公司/综合管理部",
         "智能体平台系统管理员",
         "系统管理员",
-        "CQ10001",
-        "zhangsan@cq.sgcc.com.cn",
+        "EMP10001",
+        "zhangsan@example.local",
         "",
         "1",
     ])
     ws_flat.append([
         "lisi",
         "李四",
-        "国网重庆市电力公司/信息通信分公司/数字平台架构中心/信息运维班",
+        "示例电力公司/示例分公司/数字平台中心/信息运维班",
         "",
-        "数字平台架构中心专责",
+        "数字平台中心专责",
         "专责",
-        "CQ10002",
-        "lisi@cq.sgcc.com.cn",
+        "EMP10002",
+        "lisi@example.local",
         "",
         "1",
     ])
@@ -376,3 +415,326 @@ def generate_excel_template(out_path: Path) -> None:
     """写出标准组织与人员花名册 Excel 模板到指定路径。"""
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_bytes(generate_excel_template_bytes())
+
+
+# ---- 「渝电小信」以用户为中心的一表批量导入与双 Sheet 模板 ----
+
+_USER_PERM_COL_ALIASES: dict[str, tuple[str, ...]] = {
+    "USERNAME": ("登录账号", "域账号", "账号", "用户名", "login_name", "username", "iscadcode"),
+    "REAL_NAME": ("姓名", "真实姓名", "中文姓名", "real_name", "name"),
+    "UNIT_NAME": ("所属单位", "单位", "公司", "单位名称", "company_name", "unit_name"),
+    "DEPT_NAME": ("所属部门", "部门", "部门名称", "处室", "班组", "dept", "dept_name"),
+    "POSITION": ("岗位", "岗位名称", "职务", "position", "position_name", "duty"),
+    "ALLOWED": (
+        "允许登录平台(是/否)",
+        "允许登录平台（是/否）",
+        "允许登录平台",
+        "允许登录",
+        "登录准入",
+        "是否允许登录",
+        "allowed",
+    ),
+    "GRANTED_ITEMS": (
+        "授权能力id清单",
+        "授权能力清单",
+        "授权能力id",
+        "可用能力id清单",
+        "授权场景与能力",
+        "granted_items",
+        "items",
+    ),
+}
+
+_VALID_USERNAME_RE = VALID_USERNAME_RE
+_TRUE_TOKENS = {"是", "1", "true", "yes", "y", "允许", "开通", "启用"}
+_FALSE_TOKENS = {"否", "0", "false", "no", "n", "禁止", "拦截", "关闭", "停用"}
+
+
+def generate_user_permissions_template_bytes(
+    catalog_items: list[dict[str, Any]] | None = None,
+    *,
+    header_color: str | None = None,
+) -> bytes:
+    """生成『以用户为中心』双 Sheet 标准授权导入模板（.xlsx）：
+    - Sheet 1：用户与权限导入表（登录账号 | 姓名 | 所属单位 | 所属部门 | 岗位 | 允许登录平台(是/否) | 授权能力ID清单）
+    - Sheet 2：只读参考表《当前平台已接入场景与能力字典》与填写规则说明
+    """
+    import openpyxl
+    from openpyxl.comments import Comment
+    from openpyxl.styles import Alignment, Font, PatternFill
+
+    wb = openpyxl.Workbook()
+    ws_users = wb.active
+    ws_users.title = "用户与权限导入"
+
+    primary_hex = _resolve_template_hex(header_color)
+    hdr_fill = PatternFill(fill_type="solid", start_color=primary_hex, end_color=primary_hex)
+    note_fill = PatternFill(
+        fill_type="solid",
+        start_color=DEFAULT_TEMPLATE_NOTE_BG_HEX,
+        end_color=DEFAULT_TEMPLATE_NOTE_BG_HEX,
+    )
+    hdr_font = Font(name=DEFAULT_TEMPLATE_FONT_NAME, size=11, bold=True, color="FFFFFF")
+    body_font = Font(name=DEFAULT_TEMPLATE_FONT_NAME, size=10)
+    note_font = Font(name=DEFAULT_TEMPLATE_FONT_NAME, size=10, bold=True, color=primary_hex)
+
+    headers_s1 = [
+        "登录账号",
+        "姓名",
+        "所属单位",
+        "所属部门",
+        "岗位",
+        "允许登录平台(是/否)",
+        "授权能力ID清单（留空=保留原授权，填「清空」=清除全部）",
+    ]
+    ws_users.append(headers_s1)
+    for col_idx in range(1, len(headers_s1) + 1):
+        cell = ws_users.cell(row=1, column=col_idx)
+        cell.fill = hdr_fill
+        cell.font = hdr_font
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+    ws_users.cell(row=1, column=7).comment = Comment(
+        "填写规则：\n"
+        "1. 留空 = 保留该员工原有授权不变；\n"
+        "2. 填写「清空」（或 CLEAR / NONE）= 清除全部指定授权；\n"
+        "3. 填写能力ID（可用逗号/分号/空格分隔，对照 Sheet 2 字典）= 覆写替换为所填能力ID清单。",
+        "平台模板说明",
+    )
+
+    sample_item_id = ""
+    for it in catalog_items or []:
+        if str(it.get("visibility_mode") or "") != "public" and it.get("item"):
+            sample_item_id = str(it["item"])
+            break
+    if not sample_item_id and catalog_items:
+        sample_item_id = str(catalog_items[0].get("item") or "")
+
+    sample_rows = [
+        [
+            "zhangsan",
+            "张三",
+            "示例单位A",
+            "示例业务部门",
+            "业务专责",
+            "是",
+            sample_item_id,
+        ],
+        [
+            "lisi",
+            "李四",
+            "示例单位B",
+            "示例职能部门",
+            "数据分析师",
+            "是",
+            "",
+        ],
+        [
+            "wangwu",
+            "王五",
+            "示例单位B",
+            "示例运维部门",
+            "运维专责",
+            "是",
+            "清空",
+        ],
+    ]
+    for r_vals in sample_rows:
+        ws_users.append(r_vals)
+        for col_idx in range(1, len(headers_s1) + 1):
+            ws_users.cell(row=ws_users.max_row, column=col_idx).font = body_font
+
+    widths_s1 = [18, 14, 24, 22, 18, 22, 54]
+    for idx, w in enumerate(widths_s1, start=1):
+        ws_users.column_dimensions[openpyxl.utils.get_column_letter(idx)].width = w
+
+    ws_dict = wb.create_sheet("当前平台已接入场景与能力字典")
+    headers_s2 = ["能力ID", "能力名称", "能力分类", "可见范围", "默认启用", "归口部门", "功能说明"]
+    ws_dict.append(headers_s2)
+    for col_idx in range(1, len(headers_s2) + 1):
+        cell = ws_dict.cell(row=1, column=col_idx)
+        cell.fill = hdr_fill
+        cell.font = hdr_font
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+
+    cat_labels = {
+        "app": "业务应用",
+        "plugin": "工作台插件",
+        "preset": "数字员工",
+        "skill": "专业技能",
+        "mcp": "连接器(MCP)",
+    }
+    for it in catalog_items or []:
+        vis = "全员公开(public)" if str(it.get("visibility_mode") or "public") == "public" else "指定人员授权(assigned)"
+        ws_dict.append(
+            [
+                str(it.get("item") or ""),
+                str(it.get("title") or ""),
+                cat_labels.get(str(it.get("category") or ""), str(it.get("category") or "")),
+                vis,
+                "是" if it.get("default_enabled") else "否",
+                str(it.get("owner_dept") or ""),
+                str(it.get("description") or "")[:200],
+            ]
+        )
+        for col_idx in range(1, len(headers_s2) + 1):
+            ws_dict.cell(row=ws_dict.max_row, column=col_idx).font = body_font
+
+    ws_dict.append([])
+    ws_dict.append(
+        [
+            "填写规则说明",
+            "留空=保留原有授权不变；填写「清空」（或 CLEAR / NONE）=清除全部指定授权；填写能力ID清单（逗号/分号/空格分隔）=覆写替换为所填授权。",
+            "",
+            "",
+            "",
+            "",
+            "",
+        ]
+    )
+    note_row_idx = ws_dict.max_row
+    ws_dict.merge_cells(start_row=note_row_idx, start_column=2, end_row=note_row_idx, end_column=7)
+    ws_dict.cell(row=note_row_idx, column=1).font = note_font
+    ws_dict.cell(row=note_row_idx, column=1).fill = note_fill
+    for col_idx in range(2, len(headers_s2) + 1):
+        nc = ws_dict.cell(row=note_row_idx, column=col_idx)
+        nc.font = body_font
+        nc.fill = note_fill
+
+    widths_s2 = [34, 24, 16, 22, 12, 22, 52]
+    for idx, w in enumerate(widths_s2, start=1):
+        ws_dict.column_dimensions[openpyxl.utils.get_column_letter(idx)].width = w
+    ws_dict.protection.sheet = True
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def parse_user_permissions_excel_bytes(
+    *,
+    filename: str,
+    content: bytes,
+    valid_item_ids: set[str] | None = None,
+) -> dict[str, Any]:
+    """解析『用户与权限导入』Excel/CSV，严格不自动派生任何假 orgs，返回有效行与逐行错误明细。"""
+    if not content:
+        raise ValueError("上传的导入文件为空")
+    suffix = Path(str(filename or "users.xlsx")).suffix.lower()
+    target_rows: list[list[Any]] | None = None
+    if suffix == ".csv":
+        target_rows = _read_csv_bytes(content)
+    elif suffix in (".xlsx", ".xlsm"):
+        import openpyxl
+
+        wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+        try:
+            for sname in wb.sheetnames:
+                if "字典" in sname or "参考" in sname:
+                    continue
+                ws = wb[sname]
+                raw_rows = [list(r) for r in ws.iter_rows(values_only=True)]
+                if not raw_rows:
+                    continue
+                cmap_try = _build_col_map(raw_rows[0], _USER_PERM_COL_ALIASES)
+                if "USERNAME" in cmap_try:
+                    target_rows = raw_rows
+                    break
+        finally:
+            wb.close()
+    else:
+        raise ValueError(f"不支持的文件格式: {suffix or '未知'}（仅支持 .xlsx / .csv）")
+
+    if not target_rows:
+        raise ValueError("未找到包含『登录账号』列的有效工作表，请下载标准模板填写后重试")
+
+    cmap = _build_col_map(target_rows[0], _USER_PERM_COL_ALIASES)
+    if "USERNAME" not in cmap:
+        raise ValueError("表头缺少必填列：登录账号")
+
+    records: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+    seen_users: dict[str, int] = {}
+
+    for offset, row in enumerate(target_rows[1:], start=2):
+        if not row or not any(c is not None and str(c).strip() != "" for c in row):
+            continue
+        username = _cell_str(row, cmap.get("USERNAME"))
+        real_name = _cell_str(row, cmap.get("REAL_NAME"))
+        unit_name = _cell_str(row, cmap.get("UNIT_NAME"))
+        dept_name = _cell_str(row, cmap.get("DEPT_NAME"))
+        position = _cell_str(row, cmap.get("POSITION"))
+        raw_allowed = _cell_str(row, cmap.get("ALLOWED"))
+        raw_grants = _cell_str(row, cmap.get("GRANTED_ITEMS"))
+
+        if not username:
+            errors.append({"row": offset, "username": "", "error": "登录账号不能为空"})
+            continue
+        if not _VALID_USERNAME_RE.match(username):
+            errors.append({"row": offset, "username": username, "error": f"登录账号格式非法: {username}"})
+            continue
+        if username in seen_users:
+            errors.append(
+                {
+                    "row": offset,
+                    "username": username,
+                    "error": f"登录账号与第 {seen_users[username]} 行重复",
+                }
+            )
+            continue
+
+        allowed_norm = raw_allowed.strip().lower()
+        if not allowed_norm or allowed_norm in _TRUE_TOKENS:
+            allowed_val = True
+        elif allowed_norm in _FALSE_TOKENS:
+            allowed_val = False
+        else:
+            errors.append(
+                {
+                    "row": offset,
+                    "username": username,
+                    "error": f"『允许登录平台(是/否)』列取值非法（{raw_allowed}），仅允许填『是』或『否』",
+                }
+            )
+            continue
+
+        has_grants_col = "GRANTED_ITEMS" in cmap
+        grant_list: list[str] = []
+        grant_action = "keep"
+        if has_grants_col:
+            cleaned_grants = raw_grants.strip()
+            if not cleaned_grants:
+                grant_action = "keep"
+            elif cleaned_grants.lower() in CLEAR_GRANT_TOKENS:
+                grant_action = "clear"
+            else:
+                grant_list = split_delimited_tokens(cleaned_grants, include_pipe=True)
+                grant_action = "replace" if grant_list else "keep"
+        if valid_item_ids is not None and grant_action == "replace" and grant_list:
+            unknown = [gid for gid in grant_list if gid not in valid_item_ids]
+            if unknown:
+                errors.append(
+                    {
+                        "row": offset,
+                        "username": username,
+                        "error": f"存在未上架或不存在的授权能力ID: {', '.join(unknown)}",
+                    }
+                )
+                continue
+
+        seen_users[username] = offset
+        records.append(
+            {
+                "row": offset,
+                "username": username,
+                "real_name": real_name[:200],
+                "unit_name": unit_name[:190],
+                "dept_name": dept_name[:190],
+                "position": position[:200],
+                "allowed": allowed_val,
+                "granted_items": grant_list,
+                "has_grants_col": has_grants_col,
+                "grant_action": grant_action,
+            }
+        )
+
+    return {"records": records, "errors": errors}

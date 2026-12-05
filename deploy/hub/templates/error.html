@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>渝电光明 · 访问提示</title>
+<title>渝电小信 · 访问提示</title>
 <link rel="icon" type="image/png" href="/services/platform/ops-assets/brand-logo.png">
 <link rel="stylesheet" href="/services/platform/ops-assets/qingheng.css">
 <style>
@@ -54,13 +54,13 @@
 </head>
 <body class="q-root" data-theme="light">
 <div class="card">
-  <div class="brand"><img src="/services/platform/ops-assets/brand-logo.png" width="28" height="28" alt=""><span id="pf-name">渝电光明</span></div>
+  <div class="brand"><img src="/services/platform/ops-assets/brand-logo.png" width="28" height="28" alt=""><span id="pf-name">渝电小信</span></div>
   {% set is_cross_workspace = (status_code == 404 and user and request and request.uri and ('/user/' in request.uri)) %}
   {% set is_platform_gate = (status_code == 403 and (access_denied is defined and access_denied or (message and ('未开通' in message or '使用权限' in message or '停用' in message)))) %}
   {% if is_platform_gate %}
     <div class="badge warn">!</div>
     <h1>{{ '账号已被停用' if (message and '停用' in message) else '暂未开通平台使用权限' }}</h1>
-    <p class="desc">{{ message or '当前账号暂未开通『渝电光明』平台使用权限，请联系管理员在运营管理台开通授权' }}</p>
+    <p class="desc">{{ message or '当前账号暂未开通『渝电小信』平台使用权限，请联系管理员在运营管理台开通授权' }}</p>
     <div class="actions">
       <a class="btn primary" href="/hub/logout">切换其他账号重新登录</a>
       <a class="btn" href="/hub/login">重新发起认证</a>

@@ -27,10 +27,11 @@ LLM_MASTER_KEY = os.environ["LITELLM_MASTER_KEY"]
 LLM_MODELS = os.environ["LLM_MODELS"]
 # 档位清单：实例模型菜单只出逻辑模型池 ID，真实多节点上游与自定义鉴权 Header 由运营后台在网关侧映射
 DSH_MODEL_TIERS = os.environ.get("DSH_MODEL_TIERS", "")
+_PRODUCT_NAME = os.environ.get("DSH_PRODUCT_NAME", "渝电小信").strip() or "渝电小信"
 _DEFAULT_LOGIC_TIERS = [
-    {"id": "dsh-default", "name": "渝电光明 · 主力通用池", "contextWindow": 200000},
-    {"id": "dsh-fast", "name": "渝电光明 · 轻量快答池", "contextWindow": 128000},
-    {"id": "dsh-vl", "name": "渝电光明 · 多模态视觉池", "contextWindow": 128000},
+    {"id": "dsh-fast", "name": f"{_PRODUCT_NAME} · 极速模式", "contextWindow": 128000},
+    {"id": "dsh-default", "name": f"{_PRODUCT_NAME} · 思考模式", "contextWindow": 200000},
+    {"id": "dsh-vl", "name": f"{_PRODUCT_NAME} · 多模态视觉池", "contextWindow": 128000},
 ]
 try:
     _tiers = [
@@ -132,10 +133,8 @@ if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
         from isc_auth import IscCasDirectAuthenticator
 
         VERIFY_SERVICE = (
-            os.environ.get(
-                "DSH_ISC_VERIFY_SERVICE", "http://tbbb.cq.sgcc.com.cn:80/report_main"
-            ).strip()
-            or "http://tbbb.cq.sgcc.com.cn:80/report_main"
+            os.environ.get("DSH_ISC_VERIFY_SERVICE", "").strip()
+            or f"{PUBLIC_ORIGIN}/hub/login"
         )
         c.JupyterHub.authenticator_class = IscCasDirectAuthenticator
         c.IscCasDirectAuthenticator.cas_base_url = ISC_BASE
@@ -240,13 +239,12 @@ c.JupyterHub.load_roles = [
     },
     {
         "name": ADMIN_ROLE,
-        "description": "账号管理员：建号、启停用、改密；"
-        "看不到别人的对话和文件",
+        "description": "平台管理员：账号与权限管理、实例启停及 front-proxy 服务端只读护栏下的原生轨迹巡检（普通 user 绝不授予 access:servers）",
         "scopes": [
-            # 账号管理页（authorize/create-user/change-password）只需
-            # admin:users；停实例走平台 /ops（经 hub 内部 API 不经
-            # scope）。platform-admin 是最高分组，不能再拆给小管理员。
             "admin:users",
+            "admin:servers",
+            "access:servers",
+            "servers",
         ],
         "users": [ADMIN_USER] if ADMIN_USER else [],
         "groups": ["platform-admin"],
@@ -255,12 +253,15 @@ c.JupyterHub.load_roles = [
     # （判断平台管理员）。read:users 覆盖 /api/users/<name>
     # 的 roles 字段和 api-ext 账号表；read:servers 给运维门户看实例状态；
     # delete:servers + admin:users 给 ISC 删除同步踢人（停实例+吊销令牌）；
+    # admin:groups + read:groups 供 /ops 实时同步 platform-admin 组成员；
     # users:activity 供跨服务活跃续期与 keep_alive 守护协程上报活跃度
     {
         "name": "platform-api",
         "scopes": [
             "read:users", "list:users", "read:servers",
             "delete:servers", "admin:users", "tokens", "admin:servers",
+            "access:servers",
+            "read:groups", "admin:groups",
             "users:activity",
         ],
         "services": ["platform"],
@@ -376,6 +377,9 @@ c.JupyterHub.services = [
             "DSH_USER_DATA_ROOT": os.environ.get("DSH_USER_DATA_ROOT", ""),
             "DSH_EXTRA_FONTS_DIR": os.environ.get("DSH_EXTRA_FONTS_DIR", ""),
             "DSH_EGRESS_PROXY_URL": os.environ.get("DSH_EGRESS_PROXY_URL", "http://egress-proxy:3128"),
+            "DSH_APP_CPU_LIMIT": os.environ.get("DSH_APP_CPU_LIMIT", "2"),
+            "DSH_APP_MEM_LIMIT": os.environ.get("DSH_APP_MEM_LIMIT", "512m"),
+            "DSH_APP_OPEN_API_URL": os.environ.get("DSH_APP_OPEN_API_URL", "http://platform:8000/api/open/v1"),
         },
     },
     # 平台后端。url 让 hub 把 /services/platform/*
@@ -409,9 +413,119 @@ c.NativeAuthenticator.enable_signup = False  # 账号只由管理员创建
 c.NativeAuthenticator.minimum_password_length = 4
 c.NativeAuthenticator.check_common_password = False
 
-# ---- 对外入口 ----
-# 浏览器只到 8000（可配置端口），CHP 把 /user/<name>/ 转给该用户的容器
-c.JupyterHub.bind_url = "http://0.0.0.0:8000"
+# ---- 对外入口与可选一键自签 HTTPS（DSH_TLS_ENABLE=1）----
+def resolve_hub_tls_config(env_map: dict | None = None) -> dict:
+    """解析门户 TLS 配置与可选 HTTP->HTTPS 308 跳转端口（严禁占用 31082 灰度备口）。"""
+    src = os.environ if env_map is None else env_map
+    tls_on = str(src.get("DSH_TLS_ENABLE") or "0").strip().lower() in ("1", "true", "yes", "on")
+    raw_redir = str(src.get("DSH_HTTP_REDIRECT_PORT") or "").strip()
+    redirect_port: int | None = None
+    if raw_redir:
+        if not raw_redir.isdigit():
+            raise ValueError(f"DSH_HTTP_REDIRECT_PORT 非法端口值: {raw_redir!r}")
+        redirect_port = int(raw_redir)
+        if redirect_port == 31082:
+            raise ValueError("DSH_HTTP_REDIRECT_PORT 严禁占用 31082 灰度备口，请改用其他空闲高端口（如 31080）")
+        if redirect_port < 1 or redirect_port > 65535:
+            raise ValueError(f"DSH_HTTP_REDIRECT_PORT 超出合法端口范围: {redirect_port}")
+    if not tls_on:
+        return {
+            "enabled": False,
+            "bind_url": "http://0.0.0.0:8000",
+            "ssl_cert": "",
+            "ssl_key": "",
+            "redirect_port": None,
+        }
+    cert_file = str(src.get("DSH_TLS_CERT_FILE") or "/etc/dsh-tls/certs/server.crt").strip()
+    key_file = str(src.get("DSH_TLS_KEY_FILE") or "/etc/dsh-tls/certs/server.key").strip()
+    if not os.path.isfile(cert_file) or not os.path.isfile(key_file):
+        raise RuntimeError(
+            f"已开启 DSH_TLS_ENABLE=1，但未找到服务端证书或私钥（cert={cert_file}, key={key_file}）；"
+            "请先执行 bash deploy/tls/gen-intranet-cert.sh 生成内网证书。"
+        )
+    return {
+        "enabled": True,
+        "bind_url": "https://0.0.0.0:8000",
+        "ssl_cert": cert_file,
+        "ssl_key": key_file,
+        "redirect_port": redirect_port,
+    }
+
+
+def build_https_redirect_location(host_header: str, request_target: str, public_origin: str) -> str:
+    """构造防开放重定向的 HTTP -> HTTPS 308 Location 地址。"""
+    import urllib.parse as _up
+
+    parsed_origin = _up.urlparse(public_origin if "://" in public_origin else f"https://{public_origin}")
+    default_netloc = parsed_origin.netloc or "127.0.0.1:31081"
+    target_port = parsed_origin.port
+    clean_host = str(host_header or "").strip().split("/")[0].strip()
+    if clean_host:
+        host_only = clean_host.split(":")[0]
+        netloc = f"{host_only}:{target_port}" if target_port else host_only
+    else:
+        netloc = default_netloc
+    path = str(request_target or "/").strip()
+    if not path.startswith("/") or path.startswith("//"):
+        path = "/" + path.lstrip("/")
+    return f"https://{netloc}{path}"
+
+
+def _start_http_to_https_redirect_daemon(redirect_port: int, public_origin: str) -> None:
+    """在独立守护事件循环启动零依赖异步 HTTP -> HTTPS 308 跳转监听器（不占用 31082 备口）。"""
+    import asyncio as _aio
+    import threading as _th
+
+    async def _handle_client(reader: _aio.StreamReader, writer: _aio.StreamWriter) -> None:
+        try:
+            raw = await _aio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=5.0)
+        except Exception:
+            writer.close()
+            return
+        try:
+            lines = raw.decode("latin-1", errors="replace").split("\r\n")
+            req_parts = (lines[0] if lines else "").split(" ")
+            req_target = req_parts[1] if len(req_parts) >= 2 else "/"
+            host_hdr = ""
+            for ln in lines[1:]:
+                if ln.lower().startswith("host:"):
+                    host_hdr = ln.split(":", 1)[1].strip()
+                    break
+            loc = build_https_redirect_location(host_hdr, req_target, public_origin)
+            resp = (
+                "HTTP/1.1 308 Permanent Redirect\r\n"
+                f"Location: {loc}\r\n"
+                "Content-Length: 0\r\n"
+                "Connection: close\r\n\r\n"
+            ).encode("latin-1", errors="replace")
+            writer.write(resp)
+            await writer.drain()
+        except Exception:
+            pass
+        finally:
+            writer.close()
+
+    def _runner() -> None:
+        loop = _aio.new_event_loop()
+        _aio.set_event_loop(loop)
+        try:
+            srv = loop.run_until_complete(_aio.start_server(_handle_client, "0.0.0.0", redirect_port))
+            print(f"[hub] HTTP->HTTPS 308 跳转协程已监听 0.0.0.0:{redirect_port}", flush=True)
+            loop.run_forever()
+            srv.close()
+        except Exception as exc:
+            print(f"[hub] 启动 HTTP->HTTPS 308 跳转监听失败(port={redirect_port}): {exc}", file=sys.stderr)
+
+    _th.Thread(target=_runner, name="dsh-https-redirect", daemon=True).start()
+
+
+_HUB_TLS = resolve_hub_tls_config()
+c.JupyterHub.bind_url = _HUB_TLS["bind_url"]
+if _HUB_TLS["enabled"]:
+    c.JupyterHub.ssl_cert = _HUB_TLS["ssl_cert"]
+    c.JupyterHub.ssl_key = _HUB_TLS["ssl_key"]
+    if _HUB_TLS["redirect_port"] and os.environ.get("DSH_SKIP_REDIRECT_DAEMON") != "1":
+        _start_http_to_https_redirect_daemon(int(_HUB_TLS["redirect_port"]), PUBLIC_ORIGIN)
 c.JupyterHub.hub_ip = "0.0.0.0"
 c.JupyterHub.hub_bind_url = "http://:8081"
 # 实例容器里访问 hub API 用的地址（同一张 internal 网）
@@ -796,10 +910,10 @@ c.DockerSpawner.environment = {
     "DSH_ISC_BASE": os.environ.get("DSH_ISC_BASE", ""),
     "DSH_ISC_PUBLIC_BASE": os.environ.get("DSH_ISC_PUBLIC_BASE", ""),
     # 运行配置随部署 .env 定死
-    "DSH_PRODUCT_NAME": os.environ.get("DSH_PRODUCT_NAME", "DSH"),
+    "DSH_PRODUCT_NAME": os.environ.get("DSH_PRODUCT_NAME", "渝电小信"),
     "DSH_WELCOME_NOTICE_VERSION": os.environ.get(
         "DSH_WELCOME_NOTICE_VERSION", "2026-09-28.1"),
-    "DSH_DEFAULT_MODEL": os.environ.get("DSH_DEFAULT_MODEL", "dsh-default"),
+    "DSH_DEFAULT_MODEL": os.environ.get("DSH_DEFAULT_MODEL", "dsh-fast"),
     # 受控无头浏览器无任务闲置多久自动停（ms），默认 120000（2 分钟），0=不回收
     "DSH_BROWSER_IDLE_MS": os.environ.get("DSH_BROWSER_IDLE_MS", "120000"),
 }
@@ -953,6 +1067,89 @@ def _install_keep_alive_cull_guard():
 _install_keep_alive_cull_guard()
 
 
+def is_internal_oauth_rbac_authorized(handler, user, oauth_client, requested_scopes=None) -> bool:
+    """判断内部 OAuth 客户端是否已通过 JupyterHub RBAC 范围校验并可免除英文 Authorize 二次确认页。
+
+    安全边界（绝不放宽跨实例访问红线）：
+    1. 仅限 Hub 内部受控客户端：`jupyterhub-user-*`（绑定 spawner）或 `service-*`（绑定 service）；
+       任何未知或外部第三方客户端一律返回 False（保留确认页）。
+    2. 必须二次调用 `handler.get_scope_filter` 核验当前登录用户确实持有目标实例 `access:servers`
+       （本人实例或持 `platform-admin` 角色的只读巡检员）或目标服务 `access:services` 权限；
+       普通员工访问他人 `/user/<other>/` 因无 `access:servers` 范围，在 `OAuthAuthorizeHandler.get`
+       前置校验即返回 HTTP 403，且本函数亦严格返回 False。
+    3. 若存在 ORM 上下文，进一步复核 `requested_scopes` 无任何超出当前用户 RBAC 角色的越权 scope。
+    """
+    if user is None or oauth_client is None:
+        return False
+    client_id = str(getattr(oauth_client, "identifier", "") or "").strip()
+    spawner = getattr(oauth_client, "spawner", None)
+    service = getattr(oauth_client, "service", None)
+    get_filter = getattr(handler, "get_scope_filter", None)
+    if not callable(get_filter):
+        return False
+
+    if client_id.startswith("jupyterhub-user-") and spawner is not None:
+        scope_filter = get_filter("access:servers")
+        if not callable(scope_filter) or not scope_filter(spawner, kind="server"):
+            return False
+    elif client_id.startswith("service-") and service is not None:
+        scope_filter = get_filter("access:services")
+        if not callable(scope_filter) or not scope_filter(service, kind="service"):
+            return False
+    else:
+        return False
+
+    if (
+        requested_scopes
+        and getattr(user, "orm_user", None) is not None
+        and getattr(handler, "db", None) is not None
+    ):
+        try:
+            from jupyterhub import roles as _jh_roles
+            from jupyterhub import scopes as _jh_scopes
+
+            user_scopes = set(_jh_roles.roles_to_scopes(_jh_roles.get_roles_for(user.orm_user)))
+            req_base = {*_jh_scopes.identify_scopes(), *_jh_scopes.access_scopes(oauth_client)}
+            user_scopes |= {"inherit", *req_base}
+            _, disallowed = _jh_scopes._resolve_requested_scopes(
+                set(requested_scopes),
+                user_scopes,
+                user=user.orm_user,
+                client=oauth_client,
+                db=handler.db,
+            )
+            if disallowed:
+                return False
+        except Exception:
+            return False
+
+    return True
+
+
+def _install_internal_oauth_auto_confirm():
+    """消除管理员跨实例原生轨迹只读巡检时的 JupyterHub 默认英文 Authorize 确认页（RBAC 已验权前提下）。"""
+    try:
+        from jupyterhub.apihandlers.auth import OAuthAuthorizeHandler
+    except Exception:
+        return
+    if getattr(OAuthAuthorizeHandler.needs_oauth_confirm, "_dsh_auto_confirm", False):
+        return
+    orig_needs_confirm = OAuthAuthorizeHandler.needs_oauth_confirm
+
+    def needs_oauth_confirm(self, user, oauth_client, requested_scopes):
+        if not orig_needs_confirm(self, user, oauth_client, requested_scopes):
+            return False
+        if is_internal_oauth_rbac_authorized(self, user, oauth_client, requested_scopes):
+            return False
+        return True
+
+    needs_oauth_confirm._dsh_auto_confirm = True
+    OAuthAuthorizeHandler.needs_oauth_confirm = needs_oauth_confirm
+
+
+_install_internal_oauth_auto_confirm()
+
+
 def _egress_gateway(spawner) -> str:
     network = os.environ.get("DSH_EGRESS_NETWORK", "dsh-web-egress")
     try:
@@ -1083,9 +1280,9 @@ async def _audit_post_stop(spawner):
 c.Spawner.pre_spawn_hook = _llm_pre_spawn_hook
 c.Spawner.post_stop_hook = _audit_post_stop
 
-# 实例资源上限（DockerSpawner 原生支持 cpu_limit/mem_limit；已剥离重型转换套件至公共 doc-service，默认单实例内存上限收敛为 3g）
+# 实例资源上限（DockerSpawner 原生支持 cpu_limit/mem_limit；已剥离重型转换套件至公共 doc-service，默认单实例内存上限调优为 2g）
 _cpu = os.environ.get("DSH_INSTANCE_CPU_LIMIT")
-_mem = (os.environ.get("DSH_INSTANCE_MEM_LIMIT") or "3g").strip()
+_mem = (os.environ.get("DSH_INSTANCE_MEM_LIMIT") or "2g").strip()
 if _cpu:
     c.DockerSpawner.cpu_limit = float(_cpu)
 if _mem:

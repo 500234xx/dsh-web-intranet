@@ -46,7 +46,7 @@ def _load_or_create_cookie_secret() -> bytes:
 
 
 def _build_server_class():
-    from jupyterhub.services.auth import HubOAuthCallbackHandler
+    from jupyterhub.services.auth import HubOAuthenticated, HubOAuthCallbackHandler
     from jupyter_server_proxy.standalone.app import StandaloneProxyServer
     from tornado import web
     from tornado.log import app_log
@@ -111,19 +111,59 @@ def _build_server_class():
     class StaticManifestHandler(web.RequestHandler):
         """静态直出无敏感信息的 Web Manifest，避免浏览器匿名拉取触发 OAuth/CORS 报错。"""
 
-        _BODY = (
-            '{"name":"渝电光明","short_name":"渝电光明",'
-            '"display":"standalone","background_color":"#ffffff","theme_color":"#006B5B"}\n'
-        )
+        @classmethod
+        def _body(cls) -> str:
+            import json as _json
+            prod = (os.environ.get("DSH_PRODUCT_NAME") or "渝电小信").strip() or "渝电小信"
+            return (
+                _json.dumps(
+                    {
+                        "name": prod,
+                        "short_name": prod,
+                        "display": "standalone",
+                        "background_color": "#ffffff",
+                        "theme_color": "#006B5B",
+                    },
+                    ensure_ascii=False,
+                )
+                + "\n"
+            )
 
         def get(self):
             self.set_header("Content-Type", "application/manifest+json; charset=utf-8")
             self.set_header("Cache-Control", "public, max-age=86400")
-            self.write(self._BODY)
+            self.write(self._body())
 
         def head(self):
             self.set_header("Content-Type", "application/manifest+json; charset=utf-8")
             self.set_header("Cache-Control", "public, max-age=86400")
+
+    class HubVisitorProbeHandler(HubOAuthenticated, web.RequestHandler):
+        """仅向容器内本机 front-proxy 提供当前 Hub OAuth 访客真实身份，辅助跨实例只读巡检核验。"""
+
+        def check_xsrf_cookie(self):
+            return None
+
+        def get(self):
+            remote_ip = (self.request.remote_ip or "").strip()
+            if remote_ip not in ("127.0.0.1", "::1", "localhost"):
+                raise HTTPError(403, "local probe only")
+            user = self.get_current_user()
+            if not user or not isinstance(user, dict):
+                self.set_status(401)
+                self.set_header("Content-Type", "application/json; charset=utf-8")
+                self.finish({"authenticated": False})
+                return
+            self.set_header("Content-Type", "application/json; charset=utf-8")
+            self.finish(
+                {
+                    "authenticated": True,
+                    "username": str(user.get("name") or ""),
+                    "admin": bool(user.get("admin")),
+                    "roles": list(user.get("roles") or []),
+                    "groups": list(user.get("groups") or []),
+                }
+            )
 
     class DshStandaloneProxyServer(StandaloneProxyServer):
         def create_app(self) -> web.Application:
@@ -150,6 +190,7 @@ def _build_server_class():
                 [
                     (f"^{base_url}$", RedirectHandler, dict(url=f"{base_url}/")),
                     (f"^{base_url}/manifest\\.webmanifest$", StaticManifestHandler),
+                    (f"^{base_url}/__dsh_hub_visitor__$", HubVisitorProbeHandler),
                     (f"^{base_url}/oauth_callback", ResilientHubOAuthCallbackHandler),
                     (f"^{base_url}/(.*)", proxy_handler, proxy_kwargs),
                 ],

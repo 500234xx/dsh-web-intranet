@@ -8,11 +8,18 @@ services:
     environment:
       DSH_PUBLIC_ORIGIN: ${DSH_PUBLIC_ORIGIN}
       DSH_TRUSTED_HOSTS: ${DSH_TRUSTED_HOSTS:-}
+      DSH_TLS_ENABLE: ${DSH_TLS_ENABLE:-0}
+      DSH_TLS_CERT_FILE: ${DSH_TLS_CERT_FILE:-/etc/dsh-tls/certs/server.crt}
+      DSH_TLS_KEY_FILE: ${DSH_TLS_KEY_FILE:-/etc/dsh-tls/certs/server.key}
+      DSH_TLS_CA_FILE: ${DSH_TLS_CA_FILE:-/etc/dsh-tls/certs/yudian-xiaoxin-root-ca.crt}
+      DSH_HTTP_REDIRECT_PORT: ${DSH_HTTP_REDIRECT_PORT:-}
       DSH_ADMIN_USER: ${DSH_ADMIN_USER}
       DSH_ADMIN_PASSWORD: ${DSH_ADMIN_PASSWORD}
       DSH_INSTANCE_IMAGE: ${DSH_INSTANCE_IMAGE}
       DSH_INSTANCE_CPU_LIMIT: ${DSH_INSTANCE_CPU_LIMIT:-2}
-      DSH_INSTANCE_MEM_LIMIT: ${DSH_INSTANCE_MEM_LIMIT:-3g}
+      DSH_INSTANCE_MEM_LIMIT: ${DSH_INSTANCE_MEM_LIMIT:-2g}
+      DSH_APP_CPU_LIMIT: ${DSH_APP_CPU_LIMIT:-2}
+      DSH_APP_MEM_LIMIT: ${DSH_APP_MEM_LIMIT:-512m}
       DSH_INSTANCE_SECCOMP: ${DSH_INSTANCE_SECCOMP:-auto}
       DSH_IDLE_TIMEOUT: ${DSH_IDLE_TIMEOUT:-7200}
       DSH_ACTIVITY_INTERVAL: ${DSH_ACTIVITY_INTERVAL:-300}
@@ -30,9 +37,9 @@ services:
       DSH_INSTANCE_LLM_GATEWAY_URL: ${DSH_INSTANCE_LLM_GATEWAY_URL:-}
       DSH_INSTANCE_PYPI_URL: ${DSH_INSTANCE_PYPI_URL:-}
       DSH_INSTANCE_NPM_REGISTRY: ${DSH_INSTANCE_NPM_REGISTRY:-}
-      DSH_PRODUCT_NAME: ${DSH_PRODUCT_NAME:-渝电光明}
+      DSH_PRODUCT_NAME: ${DSH_PRODUCT_NAME:-渝电小信}
       DSH_WELCOME_NOTICE_VERSION: ${DSH_WELCOME_NOTICE_VERSION:-2026-09-28.1}
-      DSH_DEFAULT_MODEL: ${DSH_DEFAULT_MODEL:-}
+      DSH_DEFAULT_MODEL: ${DSH_DEFAULT_MODEL:-dsh-fast}
       DSH_SPAWN_HTTP_TIMEOUT: ${DSH_SPAWN_HTTP_TIMEOUT:-180}
       DSH_LLM_GATEWAY_URL: ${DSH_LLM_GATEWAY_URL:-http://model-gateway:4000/v1}
       DSH_PYPI_INTERNAL_URL: ${DSH_PYPI_INTERNAL_URL:-http://pypi:8080}
@@ -47,7 +54,7 @@ services:
       DSH_ISC_MODE: ${DSH_ISC_MODE:-cas_direct}
       DSH_ISC_BASE: ${DSH_ISC_BASE:-}
       DSH_ISC_PUBLIC_BASE: ${DSH_ISC_PUBLIC_BASE:-}
-      DSH_ISC_VERIFY_SERVICE: ${DSH_ISC_VERIFY_SERVICE:-http://tbbb.cq.sgcc.com.cn:80/report_main}
+      DSH_ISC_VERIFY_SERVICE: ${DSH_ISC_VERIFY_SERVICE:-}
       DSH_ISC_JIT_PROVISION: ${DSH_ISC_JIT_PROVISION:-1}
       DSH_ISC_LOGOUT_PARAM: ${DSH_ISC_LOGOUT_PARAM:-service}
       DSH_ISC_CLIENT_ID: ${DSH_ISC_CLIENT_ID:-}
@@ -70,6 +77,7 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - hub-data:/srv/jupyterhub
+      - ../../tls:/etc/dsh-tls:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks:
@@ -91,13 +99,18 @@ services:
       JUPYTERHUB_API_URL: http://hub:8081/hub/api
       DSH_PUBLIC_ORIGIN: ${DSH_PUBLIC_ORIGIN}
       DSH_MIRROR_PUBLIC_ORIGIN: ${DSH_MIRROR_PUBLIC_ORIGIN:-}
-      DSH_PRODUCT_NAME: ${DSH_PRODUCT_NAME:-渝电光明}
+      DSH_PRODUCT_NAME: ${DSH_PRODUCT_NAME:-渝电小信}
       DSH_LOGIN_NOTICE: ${DSH_LOGIN_NOTICE:-}
+      DSH_TLS_CA_FILE: ${DSH_TLS_CA_FILE:-/etc/dsh-tls/certs/yudian-xiaoxin-root-ca.crt}
+      DSH_CATALOG_MEDIA_DIR: ${DSH_CATALOG_MEDIA_DIR:-/var/lib/dsh-catalog-media}
       DSH_PLATFORM_API_TOKEN: ${DSH_PLATFORM_API_TOKEN}
       DSH_PLATFORM_SECRET: ${DSH_PLATFORM_SECRET}
       DSH_DB_URL: ${DSH_DB_URL:-postgresql+psycopg2://platform@platform-db:5432/platform}
       DSH_PLATFORM_DB_DSN: ${DSH_DB_URL:-postgresql+psycopg2://platform@platform-db:5432/platform}
       DSH_PLATFORM_DB_PASSWORD: ${DSH_PLATFORM_DB_PASSWORD}
+      DSH_DB_POOL_SIZE: ${DSH_DB_POOL_SIZE:-20}
+      DSH_DB_MAX_OVERFLOW: ${DSH_DB_MAX_OVERFLOW:-30}
+      DSH_DB_DIALECT_COMPAT: ${DSH_DB_DIALECT_COMPAT:-}
       DSH_VERDACCIO_URL: ${DSH_VERDACCIO_URL:-http://verdaccio:4873}
       DSH_NPM_REGISTRY: ${DSH_VERDACCIO_URL:-http://verdaccio:4873}
       DSH_PYPI_INTERNAL_URL: ${DSH_PYPI_INTERNAL_URL:-http://pypi:8080}
@@ -108,18 +121,18 @@ services:
       DSH_ISC_MODE: ${DSH_ISC_MODE:-cas_direct}
       DSH_ISC_BASE: ${DSH_ISC_BASE:-}
       DSH_ISC_PUBLIC_BASE: ${DSH_ISC_PUBLIC_BASE:-}
-      DSH_PORTAL_BASE: ${DSH_PORTAL_BASE:-http://portalnew.cq.sgcc.com.cn}
+      DSH_PORTAL_BASE: ${DSH_PORTAL_BASE:-}
       DSH_DEFAULT_ACCESS_MODE: ${DSH_DEFAULT_ACCESS_MODE:-}
-      DSH_DEFAULT_ACCESS_ORGS: ${DSH_DEFAULT_ACCESS_ORGS:-}
+      DSH_DEFAULT_NEW_USER_POLICY: ${DSH_DEFAULT_NEW_USER_POLICY:-allow_public}
       DSH_DEFAULT_ACCESS_USERS: ${DSH_DEFAULT_ACCESS_USERS:-}
       DSH_ADMIN_USER: ${DSH_ADMIN_USER:-}
       DSH_PLATFORM_ADMINS: ${DSH_PLATFORM_ADMINS:-}
       DSH_INSTANCE_CPU_LIMIT: ${DSH_INSTANCE_CPU_LIMIT:-2}
-      DSH_INSTANCE_MEM_LIMIT: ${DSH_INSTANCE_MEM_LIMIT:-3g}
+      DSH_INSTANCE_MEM_LIMIT: ${DSH_INSTANCE_MEM_LIMIT:-2g}
       DSH_IDLE_TIMEOUT: ${DSH_IDLE_TIMEOUT:-7200}
       DSH_BROWSER_IDLE_MS: ${DSH_BROWSER_IDLE_MS:-120000}
       DSH_SPAWN_HTTP_TIMEOUT: ${DSH_SPAWN_HTTP_TIMEOUT:-180}
-      DSH_DEFAULT_MODEL: ${DSH_DEFAULT_MODEL:-dsh-default}
+      DSH_DEFAULT_MODEL: ${DSH_DEFAULT_MODEL:-dsh-fast}
       LLM_MODELS: ${LLM_MODELS}
       DSH_MODEL_TIERS: ${DSH_MODEL_TIERS:-}
       DSH_LLM_GATEWAY_URL: ${DSH_LLM_GATEWAY_URL:-http://model-gateway:4000/v1}
@@ -130,6 +143,9 @@ services:
       DSH_DOC_SERVICE_URLS: ${DSH_DOC_SERVICE_URLS:-http://doc-service:8090}
       DSH_VISION_SERVICE_URLS: ${DSH_VISION_SERVICE_URLS:-}
       DSH_SPEECH_SERVICE_URLS: ${DSH_SPEECH_SERVICE_URLS:-}
+      DSH_DECISION_SERVICE_URLS: ${DSH_DECISION_SERVICE_URLS:-}
+      DSH_IMAGE_SERVICE_URLS: ${DSH_IMAGE_SERVICE_URLS:-}
+      DSH_EMBEDDING_SERVICE_URLS: ${DSH_EMBEDDING_SERVICE_URLS:-}
       DSH_PLUGINS_MANIFEST: /app/plugins-manifest.json
       MARKET_BOT_PASSWORD: ${MARKET_BOT_PASSWORD:-}
     ports:
@@ -137,6 +153,8 @@ services:
     volumes:
       - ../../plugins-manifest.json:/app/plugins-manifest.json:ro
       - ../../migration-tool.py:/app/migration-tool.py:ro
+      - ../../tls:/etc/dsh-tls:ro
+      - dsh-catalog-media:/var/lib/dsh-catalog-media
     networks:
       - internal
       - front
@@ -228,3 +246,4 @@ networks:
 
 volumes:
   hub-data:
+  dsh-catalog-media:

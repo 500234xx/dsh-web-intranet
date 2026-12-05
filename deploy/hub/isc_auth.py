@@ -531,6 +531,10 @@ async def _platform_jit_upsert_request(profile: dict, *, logger=None) -> bool:
         return False
 
 
+def _product_brand_name() -> str:
+    return (os.environ.get("DSH_PRODUCT_NAME") or "渝电小信").strip() or "渝电小信"
+
+
 def _enforce_platform_access(
     groups: list,
     enabled: bool,
@@ -542,9 +546,10 @@ def _enforce_platform_access(
             raise web.HTTPError(403, deny_reason)
         raise web.HTTPError(403, "当前账号已被平台管理员停用，请联系管理员恢复")
     if not platform_allowed:
+        brand = _product_brand_name()
         raise web.HTTPError(
             403,
-            "当前账号暂未开通『渝电光明』平台使用权限，请联系管理员在运营管理台开通授权",
+            f"当前账号暂未开通『{brand}』平台使用权限，请联系管理员在运营管理台开通授权",
         )
     return groups
 
@@ -552,12 +557,13 @@ def _enforce_platform_access(
 async def _render_403_access_denied(handler, message: str = "") -> None:
     _clear_stale_platform_cookie(handler)
     handler.set_status(403)
+    brand = _product_brand_name()
     html = await handler.render_template(
         "error.html",
         status_code=403,
         status_message="Forbidden",
         message=message
-        or "当前账号暂未开通『渝电光明』平台使用权限，请联系管理员在运营管理台开通授权",
+        or f"当前账号暂未开通『{brand}』平台使用权限，请联系管理员在运营管理台开通授权",
         access_denied=True,
     )
     handler.finish(html)
@@ -695,7 +701,7 @@ class IscCallbackHandler(OAuthCallbackHandler):
                 "oauth_fragment_callback.html",
                 callback_url=cb_path,
                 fallback_url=fallback_url,
-                product_name=os.environ.get("DSH_PRODUCT_NAME", "渝电光明"),
+                product_name=_product_brand_name(),
             )
             self.finish(html)
             return
@@ -1284,7 +1290,7 @@ class CasDirectLoginHandler(_JHubBaseHandler):
             username=username,
             login_error=error,
             next_url=_safe_next_url(next_url),
-            product_name=os.environ.get("DSH_PRODUCT_NAME", "渝电光明"),
+            product_name=_product_brand_name(),
             login_notice=os.environ.get("DSH_LOGIN_NOTICE", ""),
         )
         self.finish(html)

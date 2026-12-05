@@ -85,6 +85,397 @@ def _resolve_bin(rel_runtime: str, fallback_names: tuple[str, ...]) -> str:
     return ""
 
 
+def _resolve_ofd_renderer_jar() -> str:
+    env_jar = (os.environ.get("DSH_OFD_RENDERER_JAR") or "").strip()
+    for cand in (
+        Path(env_jar) if env_jar else None,
+        RUNTIME_DIR / "ofdrw-renderer.jar",
+        Path(__file__).resolve().parent / "vendor" / "ofdrw-renderer.jar",
+    ):
+        if cand is not None and cand.is_file():
+            return str(cand)
+    return ""
+
+
+def _xml_local_name(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1].rsplit(":", 1)[-1] if tag else ""
+
+
+def _parse_ofd_box_mm(raw_box: str | None, default: tuple[float, float] = (210.0, 297.0)) -> tuple[float, float]:
+    if not raw_box:
+        return default
+    parts = [p for p in str(raw_box).replace(",", " ").split() if p]
+    if len(parts) >= 4:
+        try:
+            w = float(parts[2])
+            h = float(parts[3])
+            if w > 1.0 and h > 1.0:
+                return w, h
+        except ValueError:
+            pass
+    return default
+
+
+def _extract_ofd_xml_pages(raw_bytes: bytes, max_pages: int = 200) -> list[dict]:
+    """校验国标 GB/T 33190 OFD ZIP 包结构并解析各页毫米幅面与 TextObject 坐标文本。"""
+    import xml.etree.ElementTree as ET
+
+    if not zipfile.is_zipfile(io.BytesIO(raw_bytes)):
+        raise ValueError("非法的 OFD 文件（文件不是合法的 OFD/ZIP 容器或已损坏）")
+    with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as zf:
+        names = set(zf.namelist())
+        ofd_entry = next((n for n in names if n.lower() == "ofd.xml"), "")
+        if not ofd_entry:
+            raise ValueError("非法的 OFD 文件（缺少根入口 OFD.xml）")
+        try:
+            ofd_root = ET.fromstring(zf.read(ofd_entry))
+        except Exception as exc:
+            raise ValueError(f"OFD.xml 解析失败：{exc}") from exc
+
+        doc_roots: list[str] = []
+        for elem in ofd_root.iter():
+            if _xml_local_name(elem.tag) == "DocRoot" and (elem.text or "").strip():
+                doc_roots.append((elem.text or "").strip().lstrip("/"))
+        if not doc_roots:
+            doc_roots = [n for n in sorted(names) if n.lower().endswith("document.xml")]
+        if not doc_roots:
+            raise ValueError("OFD 文件缺少 Document.xml 文档描述结构")
+
+        pages_out: list[dict] = []
+        for doc_rel in doc_roots:
+            matched_doc = next((n for n in names if n == doc_rel or n.lower() == doc_rel.lower()), "")
+            if not matched_doc:
+                continue
+            doc_dir = str(Path(matched_doc).parent).replace("\\", "/")
+            if doc_dir == ".":
+                doc_dir = ""
+            doc_xml = ET.fromstring(zf.read(matched_doc))
+            doc_w, doc_h = (210.0, 297.0)
+            page_locs: list[str] = []
+            for elem in doc_xml.iter():
+                lname = _xml_local_name(elem.tag)
+                if lname == "PhysicalBox" and (elem.text or "").strip():
+                    doc_w, doc_h = _parse_ofd_box_mm(elem.text, (doc_w, doc_h))
+                elif lname == "Page":
+                    base_loc = elem.attrib.get("BaseLoc") or ""
+                    if base_loc:
+                        rel_p = base_loc.lstrip("/")
+                        if doc_dir and not rel_p.startswith(doc_dir + "/"):
+                            cand_p = f"{doc_dir}/{rel_p}"
+                            if cand_p in names:
+                                rel_p = cand_p
+                        page_locs.append(rel_p)
+
+            for p_loc in page_locs:
+                if len(pages_out) >= max_pages:
+                    break
+                matched_page = next((n for n in names if n == p_loc or n.lower() == p_loc.lower()), "")
+                pw, ph = doc_w, doc_h
+                spans: list[dict] = []
+                if matched_page:
+                    try:
+                        p_xml = ET.fromstring(zf.read(matched_page))
+                        for elem in p_xml.iter():
+                            lname = _xml_local_name(elem.tag)
+                            if lname == "PhysicalBox" and (elem.text or "").strip():
+                                pw, ph = _parse_ofd_box_mm(elem.text, (pw, ph))
+                            elif lname == "TextObject":
+                                b_raw = (elem.attrib.get("Boundary") or "0 0 0 0").replace(",", " ").split()
+                                try:
+                                    bx = float(b_raw[0]) if len(b_raw) > 0 else 0.0
+                                    by = float(b_raw[1]) if len(b_raw) > 1 else 0.0
+                                    bh = float(b_raw[3]) if len(b_raw) > 3 else 4.2
+                                except ValueError:
+                                    bx, by, bh = 0.0, 0.0, 4.2
+                                try:
+                                    fsize_mm = float(elem.attrib.get("Size") or "4.2")
+                                except ValueError:
+                                    fsize_mm = 4.2
+                                for tc in elem.iter():
+                                    if _xml_local_name(tc.tag) == "TextCode":
+                                        txt_val = "".join(tc.itertext()).strip()
+                                        if not txt_val:
+                                            continue
+                                        try:
+                                            tx = bx + float((tc.attrib.get("X") or "0").split()[0])
+                                        except ValueError:
+                                            tx = bx
+                                        try:
+                                            ty = by + float((tc.attrib.get("Y") or "0").split()[0])
+                                        except ValueError:
+                                            ty = by + bh
+                                        spans.append(
+                                            {
+                                                "x_mm": max(0.0, tx),
+                                                "y_mm": max(0.0, ty),
+                                                "size_mm": max(2.0, min(fsize_mm, 36.0)),
+                                                "text": txt_val,
+                                            }
+                                        )
+                    except Exception:
+                        pass
+                spans.sort(key=lambda s: (round(s["y_mm"] / 2.0), s["x_mm"]))
+                lines_grouped: list[str] = []
+                cur_bucket: int | None = None
+                cur_parts: list[str] = []
+                for sp in spans:
+                    bkt = int(round(sp["y_mm"] / 2.2))
+                    if cur_bucket is None or bkt == cur_bucket:
+                        cur_bucket = bkt
+                        cur_parts.append(sp["text"])
+                    else:
+                        lines_grouped.append("".join(cur_parts))
+                        cur_bucket = bkt
+                        cur_parts = [sp["text"]]
+                if cur_parts:
+                    lines_grouped.append("".join(cur_parts))
+                pages_out.append(
+                    {
+                        "page": len(pages_out) + 1,
+                        "width_mm": pw,
+                        "height_mm": ph,
+                        "spans": spans,
+                        "text": "\n".join(lines_grouped).strip(),
+                    }
+                )
+        if not pages_out:
+            raise ValueError("OFD 文档未包含任何有效页面")
+        return pages_out
+
+
+def _invoke_ofdrw_renderer(ofd_path: Path, out_dir: Path, max_pages: int = 200) -> None:
+    """调用内置 ofdrw-renderer.jar 渲染含电子签章（StampAnnot）的高清 PNG 与逐页文本。"""
+    java_bin = _resolve_bin("java/bin/java", ("java",))
+    if not java_bin:
+        raise FileNotFoundError("当前文档服务缺少 Java 运行时（java），无法执行 OFD 含章版式渲染")
+    jar_path = _resolve_ofd_renderer_jar()
+    if not jar_path:
+        raise FileNotFoundError("当前文档服务未找到 ofdrw-renderer.jar（/opt/dsh-runtime/ofdrw-renderer.jar）")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    _run_bounded_cmd(
+        [
+            java_bin,
+            "-Djava.awt.headless=true",
+            "-cp",
+            jar_path,
+            "cn.dsh.audit.ofd.RenderMain",
+            str(ofd_path),
+            str(out_dir),
+            str(max(1, min(int(max_pages or 200), 500))),
+            "100000000",
+            "5000",
+        ],
+        cwd=out_dir,
+    )
+
+
+def _render_ofd_bundle(raw_bytes: bytes, work_dir: Path, max_pages: int = 200) -> dict:
+    """执行 OFD XML 坐标解析 + ofdrw-renderer 高清含印章图像渲染，汇总逐页结构。"""
+    xml_pages = _extract_ofd_xml_pages(raw_bytes, max_pages=max_pages)
+    xml_by_pno = {p["page"]: p for p in xml_pages}
+    ofd_in = work_dir / "source.ofd"
+    ofd_out = work_dir / "ofd_rendered"
+    ofd_in.write_bytes(raw_bytes)
+    _invoke_ofdrw_renderer(ofd_in, ofd_out, max_pages=max_pages)
+
+    tsv_path = ofd_out / "pages.tsv"
+    if not tsv_path.is_file():
+        raise RuntimeError("OFD 渲染器未产出 pages.tsv 页面索引清单")
+    pages: list[dict] = []
+    for row_idx, raw_line in enumerate(tsv_path.read_text("utf-8", errors="replace").splitlines()):
+        line = raw_line.strip()
+        if not line:
+            continue
+        cols = raw_line.split("\t")
+        if len(cols) < 6:
+            continue
+        # cn.dsh.audit.ofd.RenderMain pages.tsv 列格式：
+        # 0:index(0-based)  1:width_mm  2:height_mm  3:imageName(in images/)  4:textName(page-<i>.txt)  5:hasVisual(0|1)
+        raw_idx = int(cols[0])
+        pno = raw_idx + 1 if raw_idx == row_idx else max(1, raw_idx)
+        w_mm = float(cols[1]) if cols[1] else 210.0
+        h_mm = float(cols[2]) if cols[2] else 297.0
+        img_rel = cols[3].strip()
+        txt_rel = cols[4].strip()
+        txt_val = ""
+        if txt_rel and (ofd_out / txt_rel).is_file():
+            txt_val = (ofd_out / txt_rel).read_text("utf-8", errors="replace").strip()
+        xml_info = xml_by_pno.get(pno) or {}
+        if not txt_val and xml_info.get("text"):
+            txt_val = str(xml_info["text"])
+        img_bytes = b""
+        if img_rel:
+            cand_img = ofd_out / "images" / img_rel
+            if not cand_img.is_file():
+                cand_img = ofd_out / img_rel
+            if cand_img.is_file():
+                img_bytes = cand_img.read_bytes()
+        if not img_bytes:
+            raise RuntimeError(f"OFD 第 {pno} 页未产出有效渲染图像")
+        pages.append(
+            {
+                "page": pno,
+                "width_mm": w_mm if w_mm > 1.0 else float(xml_info.get("width_mm") or 210.0),
+                "height_mm": h_mm if h_mm > 1.0 else float(xml_info.get("height_mm") or 297.0),
+                "text": txt_val,
+                "spans": xml_info.get("spans") or [],
+                "png_bytes": img_bytes,
+            }
+        )
+    if not pages:
+        raise RuntimeError("OFD 渲染结果为空")
+    return {"page_count": len(pages), "pages": pages}
+
+
+def _build_searchable_ofd_pdf(bundle: dict, pages_spec: str = "") -> bytes:
+    """将 OFD 逐页高清含印章 PNG 按毫米物理尺寸拼成标准 PDF，并嵌入透明可检索中文文本层（render_mode=3）。"""
+    all_pages = bundle.get("pages") or []
+    total_pages = len(all_pages)
+    if total_pages < 1:
+        raise ValueError("OFD 文档不包含任何可转换页面")
+    selected_pnos = set(_parse_page_selection(pages_spec, total_pages))
+    chosen = [p for p in all_pages if p["page"] in selected_pnos]
+
+    try:
+        import fitz  # PyMuPDF
+
+        doc = fitz.open()
+        try:
+            for p in chosen:
+                w_pt = max(72.0, float(p["width_mm"]) * 72.0 / 25.4)
+                h_pt = max(72.0, float(p["height_mm"]) * 72.0 / 25.4)
+                pdf_page = doc.new_page(width=w_pt, height=h_pt)
+                rect = fitz.Rect(0, 0, w_pt, h_pt)
+                pdf_page.insert_image(rect, stream=p["png_bytes"])
+                spans = p.get("spans") or []
+                if spans:
+                    for sp in spans:
+                        x_pt = max(4.0, min(w_pt - 8.0, float(sp["x_mm"]) * 72.0 / 25.4))
+                        y_pt = max(10.0, min(h_pt - 4.0, float(sp["y_mm"]) * 72.0 / 25.4))
+                        fsize_pt = max(6.0, min(36.0, float(sp.get("size_mm") or 4.2) * 72.0 / 25.4))
+                        pdf_page.insert_text(
+                            (x_pt, y_pt),
+                            str(sp["text"]),
+                            fontname="china-s",
+                            fontsize=fsize_pt,
+                            render_mode=3,
+                        )
+                elif p.get("text"):
+                    y_cursor = 36.0
+                    for line in str(p["text"]).splitlines():
+                        s_line = line.strip()
+                        if not s_line:
+                            continue
+                        pdf_page.insert_text(
+                            (36.0, min(h_pt - 12.0, y_cursor)),
+                            s_line,
+                            fontname="china-s",
+                            fontsize=11.0,
+                            render_mode=3,
+                        )
+                        y_cursor += 16.0
+            return doc.tobytes(garbage=3, deflate=True)
+        finally:
+            doc.close()
+    except ImportError:
+        pass
+
+    # 轻量环境无 PyMuPDF 时回退：使用 Pillow + pypdf 合成毫米尺寸图像页与 3 Tr 透明 UniGB-UTF16-H 可检索文本层
+    from PIL import Image
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.generic import (
+        ArrayObject,
+        DecodedStreamObject,
+        DictionaryObject,
+        NameObject,
+        NumberObject,
+        TextStringObject,
+    )
+
+    writer = PdfWriter()
+    for p in chosen:
+        w_pt = max(72.0, float(p["width_mm"]) * 72.0 / 25.4)
+        h_pt = max(72.0, float(p["height_mm"]) * 72.0 / 25.4)
+        with Image.open(io.BytesIO(p["png_bytes"])) as im:
+            rgb_im = im.convert("RGB")
+            img_pdf_buf = io.BytesIO()
+            dpi_x = max(72.0, rgb_im.width * 25.4 / max(1.0, float(p["width_mm"])))
+            rgb_im.save(img_pdf_buf, format="PDF", resolution=dpi_x)
+        img_reader = PdfReader(io.BytesIO(img_pdf_buf.getvalue()))
+        pdf_page = writer.add_page(img_reader.pages[0])
+        pdf_page.scale_to(w_pt, h_pt)
+
+        lines_to_embed: list[tuple[float, float, float, str]] = []
+        spans = p.get("spans") or []
+        if spans:
+            for sp in spans:
+                x_pt = max(4.0, min(w_pt - 8.0, float(sp["x_mm"]) * 72.0 / 25.4))
+                y_pdf = max(8.0, min(h_pt - 8.0, h_pt - float(sp["y_mm"]) * 72.0 / 25.4))
+                fsize_pt = max(6.0, min(36.0, float(sp.get("size_mm") or 4.2) * 72.0 / 25.4))
+                lines_to_embed.append((x_pt, y_pdf, fsize_pt, str(sp["text"])))
+        elif p.get("text"):
+            y_pdf = h_pt - 36.0
+            for ln in str(p["text"]).splitlines():
+                s_ln = ln.strip()
+                if s_ln:
+                    lines_to_embed.append((36.0, max(12.0, y_pdf), 11.0, s_ln))
+                    y_pdf -= 16.0
+
+        if lines_to_embed:
+            font_dict = DictionaryObject(
+                {
+                    NameObject("/Type"): NameObject("/Font"),
+                    NameObject("/Subtype"): NameObject("/Type0"),
+                    NameObject("/BaseFont"): NameObject("/STSong-Light"),
+                    NameObject("/Encoding"): NameObject("/UniGB-UTF16-H"),
+                    NameObject("/DescendantFonts"): ArrayObject(
+                        [
+                            DictionaryObject(
+                                {
+                                    NameObject("/Type"): NameObject("/Font"),
+                                    NameObject("/Subtype"): NameObject("/CIDFontType0"),
+                                    NameObject("/BaseFont"): NameObject("/STSong-Light"),
+                                    NameObject("/CIDSystemInfo"): DictionaryObject(
+                                        {
+                                            NameObject("/Registry"): TextStringObject("Adobe"),
+                                            NameObject("/Ordering"): TextStringObject("GB1"),
+                                            NameObject("/Supplement"): NumberObject(5),
+                                        }
+                                    ),
+                                }
+                            )
+                        ]
+                    ),
+                }
+            )
+            res_dict = pdf_page.get("/Resources") or DictionaryObject()
+            font_map = res_dict.get("/Font") or DictionaryObject()
+            font_map[NameObject("/FOfd")] = writer._add_object(font_dict)
+            res_dict[NameObject("/Font")] = font_map
+            pdf_page[NameObject("/Resources")] = res_dict
+
+            ops = ["q", "BT", "3 Tr"]
+            for x_pt, y_pdf, f_pt, txt_str in lines_to_embed:
+                hex_str = txt_str.encode("utf-16-be").hex().upper()
+                ops.append(f"/FOfd {f_pt:.2f} Tf 1 0 0 1 {x_pt:.2f} {y_pdf:.2f} Tm <{hex_str}> Tj")
+            ops.extend(["ET", "Q"])
+            txt_stream = DecodedStreamObject()
+            txt_stream.set_data(("\n".join(ops) + "\n").encode("ascii"))
+            txt_ref = writer._add_object(txt_stream)
+            orig_contents = pdf_page.get("/Contents")
+            if isinstance(orig_contents, ArrayObject):
+                orig_contents.append(txt_ref)
+                pdf_page[NameObject("/Contents")] = orig_contents
+            elif orig_contents is not None:
+                pdf_page[NameObject("/Contents")] = ArrayObject([orig_contents, txt_ref])
+            else:
+                pdf_page[NameObject("/Contents")] = txt_ref
+
+    out_pdf = io.BytesIO()
+    writer.write(out_pdf)
+    return out_pdf.getvalue()
+
+
 def _check_internal_token(request: Request) -> JSONResponse | None:
     expected = (os.environ.get("DSH_DOC_API_TOKEN") or "").strip()
     if not expected:
@@ -495,6 +886,29 @@ def _extract_structured(filename: str, raw_bytes: bytes, work_dir: Path, max_pag
             parts.append("\n".join(s_lines))
         return {"markdown": "\n\n".join(parts).strip(), "tables": tables, "page_count": max(1, page_count)}
 
+    if ext == ".ofd":
+        pages_data: list[dict]
+        try:
+            bundle = _render_ofd_bundle(raw_bytes, work_dir, max_pages=min(max_pages, 200))
+            pages_data = bundle["pages"]
+        except FileNotFoundError:
+            # 若轻量宿主环境未安装 Java 运行时但 OFD 含标准 XML 文字对象，仍提取结构化正文；若无文字则原样抛错
+            xml_pages = _extract_ofd_xml_pages(raw_bytes, max_pages=min(max_pages, 200))
+            if not any(p.get("text") for p in xml_pages):
+                raise
+            pages_data = xml_pages
+        parts = []
+        for p in pages_data:
+            blk = [f"## 第 {p['page']} 页"]
+            if p.get("text"):
+                blk.append(str(p["text"]).strip())
+            parts.append("\n\n".join(blk))
+        return {
+            "markdown": "\n\n".join(parts).strip(),
+            "tables": tables,
+            "page_count": max(1, len(pages_data)),
+        }
+
     if ext == ".pdf":
         import pdfplumber
 
@@ -686,6 +1100,7 @@ async def healthz():
             "soffice": bool(_resolve_bin("office/program/soffice", ("soffice", "libreoffice"))),
             "7z": bool(_resolve_bin("7zip/7z", ("7z", "7zz"))),
             "java": bool(_resolve_bin("java/bin/java", ("java",))),
+            "ofd_renderer": bool(_resolve_bin("java/bin/java", ("java",)) and _resolve_ofd_renderer_jar()),
         },
     }
 
@@ -728,18 +1143,41 @@ async def v1_convert(
         try:
             src_ext = Path(fname).suffix.lower()
             if fmt == "png_pages":
-                if src_ext == ".pdf":
-                    pdf_bytes = raw_bytes
-                elif src_ext in DIRECT_SOFFICE_EXTS:
-                    src_file = tmp_dir / fname
-                    src_file.write_bytes(raw_bytes)
-                    pdf_path = await asyncio.to_thread(_soffice_convert, src_file, "pdf", tmp_dir)
-                    pdf_bytes = pdf_path.read_bytes()
+                if src_ext == ".ofd":
+                    bundle = await asyncio.to_thread(_render_ofd_bundle, raw_bytes, tmp_dir, 200)
+                    total_pages = int(bundle["page_count"])
+                    selected = _parse_page_selection(pages_val, total_pages)
+                    by_pno = {p["page"]: p for p in bundle["pages"]}
+                    from PIL import Image
+
+                    page_items = []
+                    for pno in selected:
+                        png_raw = by_pno[pno]["png_bytes"]
+                        with Image.open(io.BytesIO(png_raw)) as im:
+                            pw, ph = im.size
+                        page_items.append(
+                            {
+                                "page": pno,
+                                "width": pw,
+                                "height": ph,
+                                "mime": "image/png",
+                                "size_bytes": len(png_raw),
+                                "content_base64": base64.b64encode(png_raw).decode("ascii"),
+                            }
+                        )
                 else:
-                    return JSONResponse({"error": f"不支持将该后缀渲染为页面图像：{src_ext or '(无后缀)'}"}, status_code=400)
-                total_pages, page_items = await asyncio.to_thread(
-                    _render_pdf_pages_png, pdf_bytes, dpi_val, pages_val, tmp_dir
-                )
+                    if src_ext == ".pdf":
+                        pdf_bytes = raw_bytes
+                    elif src_ext in DIRECT_SOFFICE_EXTS:
+                        src_file = tmp_dir / fname
+                        src_file.write_bytes(raw_bytes)
+                        pdf_path = await asyncio.to_thread(_soffice_convert, src_file, "pdf", tmp_dir)
+                        pdf_bytes = pdf_path.read_bytes()
+                    else:
+                        return JSONResponse({"error": f"不支持将该后缀渲染为页面图像：{src_ext or '(无后缀)'}"}, status_code=400)
+                    total_pages, page_items = await asyncio.to_thread(
+                        _render_pdf_pages_png, pdf_bytes, dpi_val, pages_val, tmp_dir
+                    )
                 if mode == "binary":
                     zbuf = io.BytesIO()
                     with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -761,7 +1199,15 @@ async def v1_convert(
                     "pages": page_items,
                 }
 
-            if src_ext == f".{fmt}":
+            if src_ext == ".ofd":
+                if fmt != "pdf":
+                    return JSONResponse(
+                        {"error": f".ofd 国标版式文档原生支持转换为 'pdf' 或 'png_pages'，不支持直接转为 '{fmt}'"},
+                        status_code=400,
+                    )
+                bundle = await asyncio.to_thread(_render_ofd_bundle, raw_bytes, tmp_dir, 200)
+                out_bytes = await asyncio.to_thread(_build_searchable_ofd_pdf, bundle, pages_val)
+            elif src_ext == f".{fmt}":
                 out_bytes = raw_bytes
             else:
                 src_file = tmp_dir / fname

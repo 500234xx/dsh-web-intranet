@@ -1,7 +1,7 @@
-# 「渝电光明」（DSH 平台）扩展能力与业务场景接入手册
+# 「渝电小信」（DSH 平台）扩展能力与业务场景接入手册
 
-> **正式交付套件**：同目录 [DSH平台场景接入手册.docx](DSH平台场景接入手册.docx) 与工程脚手架压缩包 `docs/渝电光明底座扩展开发手册与脚手架包.zip`（内含《`场景接入安全合规准入评审表.xlsx`》、前端合规门禁脚本 `ui-lint.mjs`、青衡设计令牌 `tokens.css` 及覆盖全部 **5 大扩展类别** 的可运行脚手架源码与成品包，均由 [build_scenario_onboarding.py](../tools/build_scenario_onboarding.py) 同源构建生成）。
-> **纯底座边界铁律**：「渝电光明」（`dsh-web-intranet`）严守企业内网多用户智能体平台底座边界——统一收口统一身份认证（ISC_SSO）、四级组织权限树、一人一隔离容器与单用户常驻保活、外部自动化唤醒、唯一逻辑模型网关、纯个人多级层级资料库、通用工作台插件市场、受控浏览器（登录页暂停实时手登）、三合一离线内网软件源与静态安全审计，**底座仓库绝不耦合任何垂直业务场景代码与测试**。各业务部门及外部承建团队新增技能、扩展工具连接器、岗位数字员工、工作台插件或独立全栈业务系统，一律遵循本手册 **「先轻后重 · 5 类业务用途 × 2 种装载通道」** 标准机制挂载，**无需修改平台底座一行源码**。
+> **正式交付套件**：同目录 [DSH平台场景接入手册.docx](DSH平台场景接入手册.docx) 与工程脚手架压缩包 `docs/渝电小信底座扩展开发手册与脚手架包.zip`（内含《`场景接入安全合规准入评审表.xlsx`》、前端合规门禁脚本 `ui-lint.mjs`、青衡设计令牌 `tokens.css` 及覆盖全部 **5 大扩展类别** 的可运行脚手架源码与成品包，均由 [build_scenario_onboarding.py](../tools/build_scenario_onboarding.py) 同源构建生成）。
+> **纯底座边界铁律**：「渝电小信」（`dsh-web-intranet`）严守企业内网多用户智能体平台底座边界——统一收口统一身份认证（ISC_SSO）、零组织树强耦合按人员精准授权（`public / assigned`）、一人一隔离容器与单用户常驻保活、外部自动化唤醒、后台配置「极速（无思考 + PTC）/ 思考」双档逻辑模型池与非生成式快速判断服务、纯个人多级层级资料库、通用工作台插件市场与控制面侧挂展陈、受控浏览器（登录页暂停实时手登）、三合一离线内网软件源与原生轨迹只读巡检审计，**底座仓库绝不耦合任何垂直业务场景代码与测试**。各业务部门及外部承建团队新增技能、扩展工具连接器、岗位数字员工、工作台插件或独立全栈业务系统，一律遵循本手册 **「先轻后重 · 5 类业务用途 × 2 种装载通道」** 标准机制挂载，**无需修改平台底座一行源码**。
 
 ---
 
@@ -26,20 +26,20 @@
 | **2. MCP 工具连接 / 组件服务**<br>(`mcp` / `service`) | 标准 MCP（`stdio` / `Streamable-HTTP`）或标准 HTTP REST / `Dockerfile` | 需要让智能体或场景后端**调用外部业务数据库、传统 HTTP API 或外部 OCR/语音算力池**，且密钥留在服务端不下发个人容器 | **首选通道**：在 `/ops → 运营管控` 填目标地址 + 自定义单向掩码请求头（支持多节点负载均衡纯透传池与一键测通预览工具） | 需平台托管后端时，将 `service/Dockerfile`（暴露 `GET /healthz`）打入包内由 `guardian` 托管于 `32200~32299` | 官方通用本地工具设为 **默认开启**；垂直业务连接器与透传池按部门或 `scopes` 最小权限授权 |
 | **3. 数字员工**<br>(`preset`) | 原生 `@deepseek-ai/dsh-agent-preset` | 需要把 **岗位职责说明 + 3 条开场引导词 + 专属技能 + 工具连接 + 受控网页操作开关** 组装成岗位专员（自动建专属资料库目录） | **在线组装**：`/ops` 或 `我的工坊` 可视化勾选技能与连接器（支持一句话智能生成草稿） | **原生提取**：业务应用 `.tgz` 在 `cordis.patch.yml` 声明 `@deepseek-ai/dsh-agent-preset`，导入时自动合入【数字员工】表且保留原生工具树 | 全公司高频通用岗位设为 **默认开启**；业务条线专员按 ISC 部门子树可见开放 |
 | **4. 功能插件**<br>(`plugin`) | 原生 DSH Bundle `.tgz`（`dsh.bundle.patch` + 可选 `dsh.client`） | 需要扩展对话工作台的**局部槽位面板、右侧栏专属预览器/画布、消息操作条或个人容器 `/api/` 宿主增强接口** | 后台行内支持配置「授权范围」与切换「默认开启 / 按需开启」 | **标准装载通道**：先跑 7 项「兼容性测试」，通过后经 `导入标准包 (.tgz)` 入库发布至内网 `verdaccio` | 零干扰通用增强件设为 **默认开启**；特定文种或发送前置拦截插件设为 **按需开启** |
-| **5. 业务应用**<br>(`app`) | 原生 DSH Bundle `.tgz`（带 `dsh.appKind: "business-app"`，可选含 `service/` 与原生 `Preset`） | 需要建设**挂在工作台最左侧一级主导航栏、拥有独立多页面工作台（或独立持久化数据库与跨部门流转）**的垂直业务系统（如督办、项目审计） | 后台行内支持「授权范围」（ISC 四级组织树）、免 SSH「容器日志」查看与一键「下架」 | **标准装载通道**：经「兼容性测试」验证后一键导入，同时自动归位左侧菜单、托管后端容器（含独立库）与随包原生数字员工 | **强制按需授权**：新上架默认可见范围为空（`orgs=[]`），必须显式勾选目标 ISC 组织子树后生效 |
+| **5. 业务应用**<br>(`app`) | 原生 DSH Bundle `.tgz`（带 `dsh.appKind: "business-app"`，可选含 `service/` 与原生 `Preset`） | 需要建设**挂在工作台最左侧一级主导航栏、拥有独立多页面工作台（或独立持久化数据库与跨部门流转）**的垂直业务系统（如督办、项目审计） | 后台行内支持「授权范围」（全员公开 `public` / 指定人员授权 `assigned`）与侧挂展陈视频手册维护、免 SSH「容器日志」查看与一键「下架」 | **标准装载通道**：经「兼容性测试」验证后一键导入，同时自动归位左侧菜单、托管后端容器（含独立库）与随包原生数字员工 | **强制按需授权**：新上架默认为指定范围（`assigned`），经 `/ops → 用户与权限` 勾选人员或 Excel 批量导入授权后生效 |
 
 ![图 1-1：运营管理台「应用与能力中心」七栏治理架构、本栏专属新建与顶栏唯一「导入标准包 (.tgz)」](../deploy/platform/assets/help/17_ops_skills_7tabs_and_inline_toggle.png)
 
-### 1.2 默认启用策略与组织可见性治理铁律
+### 1.2 默认启用策略与按人员精准授权治理铁律
 
-为兼顾「普通员工开箱好用」与「垂直业务最小权限隔离」，平台对所有扩展能力执行严格的治理分层：
+为兼顾「普通员工开箱好用」与「ISC 缺少组织信息时依然 100% 可用且严格隔离」，平台对所有扩展能力执行「全员公开 (`public`) / 指定范围 (`assigned`)」两态治理分层（详见 [ADR 0009](adr/0009-xiaoxin-user-acl-system-one-ptc-and-native-trajectory.md)）：
 
 1. **通用基础能力默认开启（`default_enabled: true`）**：
-   - 凡属全员日常办公高频共用、纯离线无公网依赖且无跨部门数据越权风险的基础能力——包括平台内置的 **4 位工具型数字员工**（表格对账与数据专员、合同与制度审校专员、门户采编与调研专员、公文与汇报成稿专员）、**4 项通用内置技能**（平台使用帮助、Excel 双表对账与异常稽核、Word 修订比对与合同金额核验、PDF 表格提取与拆并工具箱）、**4 款官方开源本地连接器**（PDF 分页精读、SQLite 数据分析、网页正文速抓、精准时间与工期），以及 **8 款纯离线通用工作台插件**（`dsh-univer-office` 去水印同源办公编辑、`dsh-md-plus` 对话排版与流程图直渲、`dsh-genui` 交互图表看板〔默认全量、可在设置调整〕、动态会话标题、跨会话检索、消息编辑回滚、导出分享长图与跨会话长期记忆）——统一设为 `default_enabled: true`，员工首次登录无需手动去工具箱翻找开关即可直接使用；
+   - 凡属全员日常办公高频共用、纯离线无公网依赖且无数据越权风险的基础能力——包括平台内置的 **5 位工具型数字员工**（含公文汇报与内网邮件专员）、**13 项通用内置技能**（含国网写作、Word/PPT 排版、智能会议纪要、统计图表报告、多模态创作与平台使用帮助等）、**4 款官方开源本地连接器**，以及 **11 款默认开启的纯离线通用工作台插件**（`dsh-univer-office` 去水印同源办公编辑、`dsh-md-plus` 流程图与表格增强、`dsh-genui` 交互看板、`dsh-ask-selection` 划词追问、`@caoxiaoa/dsh-office-desk` 办公常用工具台、动态会话标题、跨会话检索、消息回滚、导出分享长图、个人长期记忆等）——统一设为 `public` 且 `default_enabled: true`，员工首次登录零开关负担即可直接使用；
    - 当管理员在 `/ops` 将某项能力切换为「默认开启」时，平台会自动清除历史残留的个人 `disabled` 覆盖记录，确保全员策略即时对齐。
-2. **垂直业务强相关能力按需或按 ISC 组织子树授权开启（`default_enabled: false`）**：
-   - 凡属特定业务部门专属规程技能、对接内部生产数据库/业务 API 的远程 MCP 连接器、特定文种/发送前置拦截的 **2 款专项工作台插件**（国标公文格式修复与修订留痕〔纯离线净化版〕、敏感个人信息前置脱敏护栏），以及所有 **全栈业务应用（`app`）**，一律设为 `default_enabled: false`；
-   - 管理员通过「授权范围」按 **ISC 四级组织树**（省公司 → 直属单位/市公司 → 部门/中心 → 班组，勾选父节点自动继承覆盖下属处室与班组）精准框定可见人员范围，未获授权单位的员工既看不到入口，直连同源接口也会被网关硬拦截返回 `403`。
+2. **垂直业务强相关能力设为指定范围（`assigned`）按人员精准授权（`default_enabled: false`）**：
+   - 凡属特定业务部门专属规程技能、对接内部生产数据库/业务 API 的远程 MCP 连接器、**7 款专项按需工作台插件**（国标公文修复、PPT 母版编排、公文合规质检、多文档汇编合并、文档内网分享、思维导图与表格互转、敏感信息前置脱敏），以及所有 **全栈业务应用（`app`）**，一律设为 `default_enabled: false`；
+   - 管理员在 `/ops → 基础管控 → 用户与权限` 通过单人勾选或下载双表 Excel 模板批量导入人员能力授权（`user_capability_grants`），**零依赖 ISC 组织架构树且绝不自动派生假组织节点**；未获授权人员既看不到入口，直连同源接口也会被网关硬拦截返回 `403`。业务场景内部的业务角色与归口部门同样应在场景自身按人员与 Excel 独立配置。
 
 ### 1.3 研发环境与离线依赖供给（三合一「内网软件源」与实名认证说明）
 
@@ -182,6 +182,13 @@ python3 "$SKILL_SCRIPT" --input "<待核查Excel路径>" --output "./预算核�
 ![图 2-1：工具箱「技能」详情抽屉查阅确定性脚本调用要点并点击「开启并去对话使用」](../deploy/platform/assets/help/13_toolbox_skill_drawer_use_btn.png)
 
 ![图 2-2：点击后一键跳回对话工作台并在输入框正上方自动预挂目标技能](../deploy/platform/assets/help/14_skill_jumped_to_chat.png)
+
+### 2.4 形态 ④：外部业务系统 CLI 接入（业务侧 `SKILL.md + scripts/` + 底座透传服务池）
+
+在极速 `PTC`（编程式并发工具调用）与多步链式数据处理场景下，把外部业务系统封装为命令行脚本并配合 `SKILL.md` 使用，比大体积 Schema 更省上下文且支持管道编排。职责分工保持极简正交：
+
+1. **业务系统侧（CLI 封装主体）**：将业务接口或经 `CLI-Anything` 改造的无接口软件封装为支持 `--help` 与 `--json` 的脚本，放入标准 `Skill (.zip)` 的 `scripts/` 目录（或将依赖 `.whl` 发布至 `/ops → 离线软件源`）；
+2. **小信平台侧（服务接入与按人控权）**：管理员在 `/ops → 运营管控 → 公共能力与接入密钥 → + 登记透传服务池` 填入外部系统 URL 与单向掩码鉴权 Header，并设置 **`全员公开（public）`** 或 **`指定人员可用（assigned）`**；容器内业务脚本直接请求免密回环口 `http://127.0.0.1:18935/api/open/v1/<service_id>/...`（或直接调 `dsh-open call <service_id>/<subpath> --json`），生产密钥全程零进个人容器，且平台网关自动完成人员级 `403` 拦截、`X-DSH-Caller` 实名透传与 `usage_daily` 计量。
 
 ---
 
@@ -565,18 +572,18 @@ package/
 }
 ```
 
-#### （2）同源代理网关安全契约（`X-DSH-User` 实名身份 + `x-dsh-source: browser` 写防伪 + ISC 组织树查询）
+#### （2）同源代理网关安全契约（`X-DSH-User` 实名身份 + `x-dsh-source: browser` 写防伪 + 实名档案查询）
 
-全栈业务应用前端统一通过同源相对路径 `/services/platform/apps/<serviceName>/api/...`（`credentials: 'same-origin'`）请求后端。平台网关在完成会话认证、ISC 组织可见性校验与 CSRF 同源校验后，向后端容器注入以下受信任请求头与环境变量：
+全栈业务应用前端统一通过同源相对路径 `/services/platform/apps/<serviceName>/api/...`（`credentials: 'same-origin'`）请求后端。平台网关在完成会话认证、人员能力可见性校验与 CSRF 同源校验后，向后端容器注入以下受信任请求头与环境变量：
 
 | 注入类别 | 名称 | 安全语义与开发必守规则 |
 | --- | --- | --- |
 | **网关注入请求头** | `X-DSH-User` | 当前登录员工的真实账号（网关层 100% 剥离并覆盖外部伪造同名头）；**后端必须且只能从此头读取操作人身份，严禁信任前端请求体传来的用户名** |
 | **网关注入请求头** | `X-DSH-Source` | 请求来源标识：`browser` 表示真实浏览器交互会话，`instance` 表示容器内脚本调用；**所有 `POST / PUT / PATCH / DELETE` 增删改写接口必须在网关与后端双重校验 `x-dsh-source == "browser"`，非浏览器来源一律返回 `403`** |
-| **网关注入请求头** | `X-DSH-Is-Admin` | `"1"` 为平台管理员，`"0"` 为普通员工（注：业务内部审批角色应由业务表自行按组织/岗位维护，不与底座管理员混同） |
+| **网关注入请求头** | `X-DSH-Is-Admin` | `"1"` 为平台管理员，`"0"` 为普通员工（注：业务内部审批角色与归口部门必须由业务场景按人员与 Excel 自行维护，零强依赖底座组织树） |
 | **容器环境变量** | `DSH_APP_DATA_DIR` / `DSH_APP_DB_URL` | `/data` 独立持久卷与平台在 `platform-db` 自动创建的独立隔离库 `postgresql://platform:***@platform-db:5432/dsh_app_<serviceName>`（升级重建容器不丢数据） |
-| **容器环境变量** | `DSH_PLATFORM_URL` / `DSH_SERVICE_TOKEN` | 平台内网地址 `http://platform:8000` 与只读服务令牌，供后端调 `GET /api/idp/directory` 查询 ISC 四级组织架构树与实名人员档案 |
-| **容器环境变量** | `DSH_LLM_BASE_URL` / `DSH_LLM_API_KEY` | 唯一逻辑模型网关 `http://model-gateway:4000/v1` 与应用专属密钥（支持 `dsh-default`、`dsh-fast`、`dsh-vl` 三大逻辑负载均衡池） |
+| **容器环境变量** | `DSH_PLATFORM_URL` / `DSH_SERVICE_TOKEN` | 平台内网地址 `http://platform:8000` 与只读服务令牌，供后端调 `GET /api/idp/directory` 查询实名人员档案（`company_name`/`dept`/`position` 为可选展示字段，缺失时场景须照常工作） |
+| **容器环境变量** | `DSH_LLM_BASE_URL` / `DSH_LLM_API_KEY` | 唯一逻辑模型网关 `http://model-gateway:4000/v1` 与应用专属密钥（支持 `dsh-fast` 极速池、`dsh-default` 思考池、`dsh-vl` 视觉池） |
 
 **后端完整安全鉴权、组织树查询、外部库连接与实名审计日志模板（`service/app.py` 核心片段）**：
 
@@ -663,16 +670,18 @@ async def create_borrow_record(request: Request):
 
 | 能力域标识 | REST 路由前缀 | 独立 MCP 连接地址 | 核心能力与复用底座 |
 | --- | --- | --- | --- |
-| **`agent`** | `/api/open/v1/agent/{chat,sessions,sessions/{id}/messages}` | `/services/platform/api/open/v1/agent/mcp` | **平台智能体标准对话接口族**：支持同步 JSON 与 `stream: true` SSE 流式返回、指定 `preset_id` 数字员工、传 `session_id` 多轮续聊与 `files` 资料库附件（与员工 Web 工作台共享 `.dsh/sessions`） |
-| **`llm`** | `/api/open/v1/llm/v1/{chat/completions,models}` | `/services/platform/api/open/v1/llm/mcp` | **OpenAI 100% 兼容模型路由池**：按权重负载均衡调用 `dsh-default`（主力池）、`dsh-fast`（快答池）、`dsh-vl`（视觉池），底层自动注入各节点自定义鉴权请求头 |
-| **`doc`** | `/api/open/v1/doc/{convert,extract,archive/list,archive/extract}` | `/services/platform/api/open/v1/doc/mcp` | 无状态公共文档服务（`doc-service`，复用 LibreOffice Headless、7-Zip RAR、PyMuPDF 与 pdfplumber，配齐国网公文四体字库，转换即焚零留存） |
-| **`idp`** | `/api/open/v1/idp/{directory,user_groups}` | `/services/platform/api/open/v1/idp/mcp` | 四级组织树与实名成员名录只读查询（复用底座 `IscSyncStore`） |
+| **`agent`** | `/api/open/v1/agent/{chat,jobs/{id},sessions,sessions/{id}/messages}` | `/services/platform/api/open/v1/agent/mcp` | **平台智能体标准对话接口族**：复用 `dsh headless --json` 无损提取回复与 `present` 交付物，支持 `mode`（`fast` 极速默认启用 PTC / `think` 思考）、`async: true` 异步任务轮询、指定 `preset_id` 与多轮续聊 |
+| **`llm`** | `/api/open/v1/llm/v1/{chat/completions,models}` | `/services/platform/api/open/v1/llm/mcp` | **OpenAI 100% 兼容双向流式模型池**：按权重负载均衡调用 `dsh-fast`（极速池）、`dsh-default`（思考池）、`dsh-vl`（视觉池），底层按节点方言自动注入思考强度与鉴权头 |
+| **`decision`** | `/api/open/v1/decision/evaluate` | `/services/platform/api/open/v1/decision/mcp` | **「系统一」非生成式快速判断服务**：兼容开源 `Strands Decider / Von / NanoJev / Karpo Decision / GLiClass` 校准概率判别（`noul / choice / score` + `probabilities` + `confidence`），未配地址时优雅待命 |
+| **`doc`** | `/api/open/v1/doc/{convert,extract,archive/list,archive/extract}` | `/services/platform/api/open/v1/doc/mcp` | 无状态公共文档服务（`doc-service`，复用 LibreOffice Headless、OpenJDK 17 + `ofdrw-renderer` 原生 `.ofd` 转双层 PDF/带印章 PNG 与提取、7-Zip RAR、PyMuPDF 与 49 套公文字库，转换即焚零留存） |
+| **`library`** | `/api/open/v1/library/{list,upload,search,download}` | `/services/platform/api/open/v1/library/mcp` | **个人资料库外向流式服务族**：严格按 `subjects` 授权对本人或指定人员个人资料库执行目录列举、流式上传下载与全文检索（硬拦截 `.dsh/.sgcc-sso-state/.trash`） |
+| **`idp`** | `/api/open/v1/idp/{directory,user_groups}` | `/services/platform/api/open/v1/idp/mcp` | 实名成员名录与可选组织展示属性只读查询（零自动派生假组织） |
 | **`automation`** | `/api/open/v1/automation/trigger`（兼容 `/api/automation/trigger`） | `/services/platform/api/open/v1/automation/mcp` | 冷态唤醒目标员工隔离容器新建自动化任务或传 `session_id` 恢复续跑会话 |
-| **`vision` / `speech` / `<custom>`** | `/api/open/v1/<service>/*` | `/services/platform/api/open/v1/<service>/mcp` | **纯透传组件服务池**：后台登记任意内网 OCR、ASR/TTS 或自定义 HTTP 组件节点池与自定义鉴权 Header，网关按 `least-inflight` 透明转发，不做私有协议改写 |
+| **`vision` / `speech` / `<custom>`** | `/api/open/v1/<service>/*` | `/services/platform/api/open/v1/<service>/mcp` | **双向流式纯透传组件服务池**：后台动态维护有序服务类别、节点池与自定义鉴权 Header（含 `speech` 短语音转写与 `/speech/diarize` 说话人分离），按 `least-inflight` 流式透传 |
 
 - **三类调用方同源接入示例**：
-  1. **Web 工作台智能体与技能脚本（零密钥直连）**：容器内直接执行 `dsh-open convert ./旧版材料.doc --to pdf -o ./转换结果.pdf`、`dsh-open extract ./报表.xls` 或 `dsh-open archive-list ./资料包.rar`；
-  2. **外部业务后端与手动脚本（持 `scopes` 分权 `ak-...` 调 REST）**：`curl -H "Authorization: Bearer ak-..." -F "file=@sample.doc" -F "target_format=pdf" https://<平台域名>/services/platform/api/open/v1/doc/convert -o sample.pdf`；
+  1. **Web 工作台智能体与技能脚本（`dsh-open` 2.0 零密钥直连，全命令支持 `--json`）**：容器内直接执行 `dsh-open directory employees --json`、`dsh-open library list --json`、`dsh-open library search "巡检报告" --json`、`dsh-open agent run "汇总本周缺陷" --preset standard --json`、`dsh-open decide --state "工单描述" -q "是否紧急:yes,no" --json`、`dsh-open convert ./旧版材料.doc --to pdf -o ./转换结果.pdf` 或 `dsh-open call <service_id>/<subpath> -X POST -d '{"k":"v"}' --json`；
+  2. **外部业务后端与手动脚本（持 `scopes` 分权 `ak-...` 调 REST 或 `dsh-open`）**：既可设置 `DSH_OPEN_API_URL=https://<平台域名>/services/platform/api/open/v1` + `DSH_OPEN_API_KEY=ak-...` 直接复用同一份 `dsh-open` 脚本，也可直接 `curl -H "Authorization: Bearer ak-..." -F "file=@sample.doc" -F "target_format=pdf" https://<平台域名>/services/platform/api/open/v1/doc/convert -o sample.pdf`；
   3. **员工本地 PC 智能体（挂载单域或按需组合 MCP）**：在本地客户端配置 Streamable-HTTP MCP 地址 `https://<平台域名>/services/platform/api/open/v1/doc/mcp`（或组合地址 `/api/open/v1/mcp?services=doc,idp`）及请求头 `Authorization: Bearer ak-...`。
 
 #### （1）外部自动化唤醒接入准备两步配置
@@ -764,7 +773,7 @@ flowchart LR
 | **红线 02**<br>口令零明文留存 | **代码、文档、配置与日志零明文密码**<br>严禁硬编码测试/生产口令；受控网页登录统一走个人持久会话实时交互手登 | 全局检索交付包是否含硬编码密码/私钥；测试网页操作访问带密码框的内网登录页 | 零硬编码口令；遇到登录页自动暂停并在右侧实时画布由员工亲手登录，后台零按键日志落盘 |
 | **红线 03**<br>受控出站与防反控 | **严守联网白名单与 SSRF 防护**<br>禁止私建公网隧道，受控浏览器硬阻断反访平台管理后台 `/ops` | 在严格白名单模式下拨测未加白域名；在对话开启「网页操作」尝试打开 `/services/platform/ops` | 未加白地址被代理阻断并记录拦截流水；受控浏览器立即拦截访问平台管理后台 |
 | **红线 04**<br>非浏览器禁写 | **业务写接口强制校验真实浏览器来源**<br>防止容器内自动化脚本伪造浏览器请求篡改业务审批台账 | 阅读后端写接口代码并尝试不带 `x-dsh-source: browser` 直接 `POST / PUT / DELETE` 业务接口 | 真实网页操作正常返回 `200`；非浏览器来源发起的写操作 100% 被拦截返回 `403` |
-| **红线 05**<br>跨部门硬隔离 | **遵循最小权限原则按组织子树隔离**<br>业务应用默认 `orgs=[]`，垂直业务连接器与专项能力默认 `default_enabled=false` | 将应用仅授权给试点部门，使用未纳入该组织子树的其他部门实名账号登录工作台并直输业务 API | 未授权账号左侧主导航完全不显示该应用图标，地址栏直连业务接口严格返回 `403` |
+| **红线 05**<br>最小权限按人硬隔离 | **遵循最小权限原则按人员授权硬隔离**<br>业务应用默认为指定范围（`assigned`），垂直连接器与专项能力默认 `default_enabled=false` | 将应用仅授权给试点人员，使用未获授权的其他实名账号登录工作台并直输业务 API | 未授权账号左侧主导航完全不显示该应用图标，地址栏直连业务接口严格返回 `403` |
 | **红线 06**<br>实名头防伪造 | **操作人身份只认网关 `X-DSH-User`**<br>严禁采信前端表单或 Query 参数传来的 `username` | 手工在浏览器请求头伪造 `X-DSH-User: admin` 调用业务新增接口，核查落库记录与运行日志 | 网关自动剥离伪造头并覆盖为当前真实登录账号，业务表与审计日志记录本人真实账号与姓名 |
 | **红线 07**<br>密钥单向掩码 | **连接器鉴权头与外部密钥只进不出**<br>所有认证请求头与 `ak-...` 自动化密钥单向加密/哈希存储 | 在 `/ops` 新建或编辑带 `Authorization` 的扩展工具连接器保存后重新打开编辑抽屉并查看网络响应 | 已存请求头显示 `******` 且编辑留空自动保持原密文，任何接口响应与日志均不回显明文 |
 | **红线 08**<br>路径与压缩包安全 | **禁路径穿越、禁保留服务名、禁裸露底层目录**<br>包内禁含 `../` 或软链接、禁特权指令，对话回复禁露 `/home/dsh/...` | 检查包内归档条目与 `serviceName`；触发技能生成文档观察对话回复文案 | 归档安全扫描通过；回复统一引导前往「资料库」对应专员文件夹查看，无服务器绝对路径裸露 |
@@ -773,12 +782,12 @@ flowchart LR
 
 ---
 
-## 第 7 章 配套《渝电光明底座扩展开发手册与脚手架包.zip》目录与速查
+## 第 7 章 配套《渝电小信底座扩展开发手册与脚手架包.zip》目录与速查
 
-同目录自动构建产出的 **`docs/渝电光明底座扩展开发手册与脚手架包.zip`** 已按 **5 大扩展类别** 配齐开箱即用的源码脚手架、预打包成品包（`.md / .zip / .tgz`）、前端静态门禁工具与 Excel 安全准入评审表：
+同目录自动构建产出的 **`docs/渝电小信底座扩展开发手册与脚手架包.zip`** 已按 **5 大扩展类别** 配齐开箱即用的源码脚手架、预打包成品包（`.md / .zip / .tgz`）、前端静态门禁工具与 Excel 安全准入评审表：
 
 ```text
-渝电光明底座扩展开发手册与脚手架包/
+渝电小信底座扩展开发手册与脚手架包/
 ├── DSH平台场景接入手册.docx                          # 图文并茂的正式版场景接入手册（内嵌实机高清截图）
 ├── scenario-onboarding.md                            # 单一事实源 Markdown 技术规范全文
 ├── 场景接入安全合规准入评审表.xlsx                    # 含《准入申请签字单》与《十条红线逐项评审表》（带下拉校验与公式汇总）

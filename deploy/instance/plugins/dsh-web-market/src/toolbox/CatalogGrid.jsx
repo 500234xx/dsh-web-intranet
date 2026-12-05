@@ -1,8 +1,8 @@
 import React from 'react';
-import { Avatar, EmptyState, Skeleton, Switch, useDelayedLoading } from '@dsh-web/ui';
+import { Avatar, EmptyState, Icon, Skeleton, Switch, Tag, useDelayedLoading } from '@dsh-web/ui';
 import { resolveCapabilityChar, resolveEmployeeChar } from '../defaults.js';
 
-export function CatalogGrid({ items = [], loading = false, togglingSet = null, onSelectItem, onToggleItem }) {
+export function CatalogGrid({ items = [], loading = false, onSelectItem, onToggleItem }) {
   const showSkel = useDelayedLoading(loading, 300);
 
   if (loading && showSkel && items.length === 0) {
@@ -40,12 +40,18 @@ export function CatalogGrid({ items = [], loading = false, togglingSet = null, o
             ? resolveEmployeeChar({ ...p, presetId: p.presetId || it.item, title: it.title })
             : resolveCapabilityChar(it.title, '能');
 
+        const isFeatured = Boolean(it.featured);
+        const ownerDept = String(it.owner_dept || '').trim();
+        const enabledCount = Number(it.enabled_count);
+        const hasEnabledCount = Number.isFinite(enabledCount) && enabledCount >= 0;
+        const hasVideo = Boolean(String(it.demo_video_url || '').trim());
+
         return (
           <div
             key={it.item}
             role="button"
             tabIndex={0}
-            className="q-tb-item"
+            className={`q-tb-item${isFeatured ? ' q-tb-item--featured' : ''}`}
             data-testid={`catalog-card-${it.item}`}
             onClick={() => onSelectItem(it)}
             onKeyDown={(e) => {
@@ -60,36 +66,28 @@ export function CatalogGrid({ items = [], loading = false, togglingSet = null, o
               char={char}
               seed={it.item}
             />
-            <div style={{ minWidth: 0, flex: 1 }}>
-              <div
-                style={{
-                  fontSize: 14.5,
-                  fontWeight: 600,
-                  color: 'var(--q-text-1)',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {it.title}
+            <div className="q-tb-item__body">
+              <div className="q-tb-item__head">
+                <span className="q-tb-item__title">{it.title}</span>
+                {isFeatured ? <Tag tone="brand">重点推荐</Tag> : null}
+                {hasVideo ? (
+                  <span className="q-tb-video-pill" title="含实机演示视频">
+                    <Icon name="video" size={12} />
+                  </span>
+                ) : null}
               </div>
-              <div
-                className="q-muted"
-                style={{
-                  fontSize: 13,
-                  lineHeight: '20px',
-                  marginTop: 2,
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                }}
-              >
+              <div className="q-muted q-tb-item__desc" title={it.description || ''}>
                 {it.description || '点击查看详细说明'}
+              </div>
+              <div className="q-tb-meta-row">
+                {ownerDept ? <span className="q-tb-dept-tag">{ownerDept}</span> : null}
+                {hasEnabledCount ? (
+                  <span className="q-tb-count-text">{`${enabledCount} 人已启用`}</span>
+                ) : null}
               </div>
             </div>
             <Switch
               checked={Boolean(it.enabled)}
-              disabled={Boolean(togglingSet && togglingSet.has(it.item))}
               label={`启用 ${it.title}`}
               testId={`catalog-switch-${it.item}`}
               onChange={(next) => onToggleItem(it, next)}

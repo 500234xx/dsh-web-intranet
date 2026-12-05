@@ -5,32 +5,174 @@ import csv
 from datetime import datetime, timezone
 import io
 import json
+import logging
 import os
 import secrets
 import urllib.parse
 
 import httpx
 
+from pathlib import Path
+
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response
+from sqlalchemy import text as sqla_text
 
 from app import identity
-from app.catalog import org_subtree_usernames
+from app.catalog import VALID_GRANT_MODES, org_subtree_usernames
 from app.foundation import (
+    DEFAULT_LIBRARY_QUOTA_MB,
     INSTANCE_ACTIONS,
     INTERNAL_ROLES,
     SERVICE_ACTIONS,
     AuditLog,
     ConfigStore,
     IscSyncStore,
+    KeepAliveStore,
     PlatformAccessStore,
     RoleStore,
     ServiceStore,
     UserStatusStore,
     access,
     directory_snapshot,
+    get_product_name,
+    get_user_brief,
+    parse_announcement_config,
 )
 from app.isc_soap import MAX_SOAP_BODY_BYTES, build_soap_response, parse_soap_request
+
+logger = logging.getLogger("dsh.platform.foundation_http")
+
+
+def _parse_bool_flag(val) -> bool:
+    if isinstance(val, bool):
+        return val
+    return str(val or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def stop_and_kick_hub_user(
+    username: str,
+    *,
+    service_token: str = "",
+    hub_api_url: str = "",
+    hub_user_fn=None,
+    hub_delete_fn=None,
+) -> dict:
+    """共享「停用并踢 Hub 会话」实现：停止用户全部运行中实例并删除 Hub 用户实体，绝不静默吞掉 Hub 错误。"""
+    uname = str(username or "").strip()
+    if not uname:
+        return {"stopped_servers": [], "kicked": False, "warnings": []}
+    hub = (hub_api_url or os.environ.get("JUPYTERHUB_API_URL", "")).rstrip("/")
+    if hub_user_fn is None and (not hub or not service_token):
+        return {"stopped_servers": [], "kicked": False, "warnings": []}
+
+    headers = {"Authorization": f"token {service_token}"}
+    q_u = urllib.parse.quote(uname, safe="")
+    stopped_servers: list[str] = []
+    session_kicked = False
+    warnings: list[str] = []
+
+    def _do_delete(path: str):
+        if hub_delete_fn is not None:
+            return hub_delete_fn(path)
+        return httpx.delete(f"{hub}{path}", headers=headers, timeout=10.0)
+
+    h_user = None
+    try:
+        if hub_user_fn is not None:
+            h_user = hub_user_fn(uname)
+        else:
+            ur = httpx.get(f"{hub}/users/{q_u}", headers=headers, timeout=6.0)
+            if ur.status_code == 200:
+                h_user = ur.json() or {}
+            elif ur.status_code != 404:
+                msg = f"查询 Hub 用户 {uname} 状态失败（HTTP {ur.status_code}）"
+                logger.warning(msg)
+                warnings.append(msg)
+    except httpx.HTTPError as exc:
+        msg = f"连接 Hub 查询用户 {uname} 失败：{exc}"
+        logger.warning(msg)
+        warnings.append(msg)
+
+    if isinstance(h_user, dict):
+        servers = h_user.get("servers") or {}
+        for sname in list(servers.keys()):
+            del_path = (
+                f"/users/{q_u}/server"
+                if sname in ("", "default")
+                else f"/users/{q_u}/servers/{urllib.parse.quote(sname, safe='')}"
+            )
+            try:
+                sr = _do_delete(del_path)
+                if sr.status_code in (200, 202, 204):
+                    stopped_servers.append(sname or "default")
+                elif sr.status_code != 404:
+                    msg = f"停止 Hub 实例 {uname}/{sname or 'default'} 失败（HTTP {sr.status_code}）"
+                    logger.warning(msg)
+                    warnings.append(msg)
+            except httpx.HTTPError as exc:
+                msg = f"停止 Hub 实例 {uname}/{sname or 'default'} 通信失败：{exc}"
+                logger.warning(msg)
+                warnings.append(msg)
+
+    try:
+        dr = _do_delete(f"/users/{q_u}")
+        if dr.status_code in (200, 202, 204):
+            session_kicked = True
+        elif dr.status_code != 404:
+            msg = f"吊销 Hub 用户会话 {uname} 失败（HTTP {dr.status_code}）"
+            logger.warning(msg)
+            warnings.append(msg)
+    except httpx.HTTPError as exc:
+        msg = f"吊销 Hub 用户会话 {uname} 通信失败：{exc}"
+        logger.warning(msg)
+        warnings.append(msg)
+
+    return {
+        "stopped_servers": stopped_servers,
+        "kicked": bool(stopped_servers) or session_kicked,
+        "warnings": warnings,
+    }
+
+
+def _find_tls_ca_file() -> Path | None:
+    candidates = [
+        (os.environ.get("DSH_TLS_CA_FILE") or "").strip(),
+        "/etc/dsh-tls/certs/yudian-xiaoxin-root-ca.crt",
+        str(Path(__file__).resolve().parents[2] / "tls" / "certs" / "yudian-xiaoxin-root-ca.crt"),
+    ]
+    for c in candidates:
+        if not c:
+            continue
+        p = Path(c)
+        if p.is_file() and p.stat().st_size > 0:
+            return p
+    return None
+
+
+def build_public_config_payload(engine) -> dict:
+    conf = ConfigStore(engine).get_all()
+    prod_name = get_product_name(engine)
+    login_notice = os.environ.get("DSH_LOGIN_NOTICE", "")
+    announcement = parse_announcement_config(conf.get("announcement"))
+    try:
+        quota_mb = max(64, int(conf.get("library_quota_mb") or DEFAULT_LIBRARY_QUOTA_MB))
+    except (TypeError, ValueError):
+        quota_mb = DEFAULT_LIBRARY_QUOTA_MB
+    ptc_default = str(conf.get("fast_mode_ptc_default") or "1").strip().lower() not in ("0", "false", "no")
+    auto_upgrade = str(conf.get("auto_thinking_upgrade") or "0").strip().lower() in ("1", "true", "yes")
+    tls_ca_available = _find_tls_ca_file() is not None
+    data = {
+        "product_name": prod_name,
+        "login_notice": login_notice,
+        "announcement": announcement,
+        "library_quota_mb": quota_mb,
+        "fast_mode_ptc_default": ptc_default,
+        "auto_thinking_upgrade": auto_upgrade,
+        "tls_ca_available": tls_ca_available,
+        "root_ca_url": "/services/platform/api/public/root-ca.crt" if tls_ca_available else "",
+    }
+    return {"config": data, **data}
 
 
 def register_foundation(
@@ -42,15 +184,101 @@ def register_foundation(
     service_token,
     ai_calls=None,
     on_access_policy_change=None,
+    catalog=None,
+    evict_user_caches_fn=None,
 ):
     audit = AuditLog(engine)
     idp_sync = IscSyncStore(engine)
     roles = RoleStore(engine)
     config = ConfigStore(engine)
     services = ServiceStore(engine)
+    keep_alive = KeepAliveStore(engine)
     access_policy = PlatformAccessStore(
         engine, is_admin_fn=lambda u: "platform-admin" in set(roles_of(u) or ())
     )
+
+    def _evict(username: str | None = None, *, warnings: list[str] | None = None) -> str | None:
+        if callable(evict_user_caches_fn):
+            try:
+                evict_user_caches_fn(username)
+            except Exception as exc:
+                logger.exception("驱逐用户缓存失败 (username=%s)", username or "*")
+                msg = f"缓存驱逐失败（{username or '全量'}）：{exc}"
+                if warnings is not None:
+                    warnings.append(msg)
+                return msg
+        return None
+
+    def _sync_hub_admin_group(
+        username: str,
+        is_grant: bool,
+        *,
+        warnings: list[str] | None = None,
+    ) -> str | None:
+        """当本地管理员变更时，实时同步 JupyterHub platform-admin 用户组成员关系。"""
+        hub = os.environ.get("JUPYTERHUB_API_URL", "").rstrip("/")
+        uname = str(username or "").strip()
+        if not hub or not service_token or not uname:
+            return None
+        headers = {"Authorization": f"token {service_token}"}
+        try:
+            if is_grant:
+                r = httpx.post(
+                    f"{hub}/groups/platform-admin/users",
+                    headers=headers,
+                    json={"users": [uname]},
+                    timeout=5.0,
+                )
+                if r.status_code == 404:
+                    cr = httpx.post(
+                        f"{hub}/groups/platform-admin",
+                        headers=headers,
+                        json={"name": "platform-admin"},
+                        timeout=5.0,
+                    )
+                    if cr.status_code >= 400 and cr.status_code != 409:
+                        msg = f"创建 Hub platform-admin 用户组失败（HTTP {cr.status_code}）"
+                        logger.warning(msg)
+                        if warnings is not None:
+                            warnings.append(msg)
+                        return msg
+                    r = httpx.post(
+                        f"{hub}/groups/platform-admin/users",
+                        headers=headers,
+                        json={"users": [uname]},
+                        timeout=5.0,
+                    )
+                if r.status_code >= 400 and r.status_code != 409:
+                    msg = f"同步授予 Hub platform-admin 组失败（{uname}，HTTP {r.status_code}）"
+                    logger.warning(msg)
+                    if warnings is not None:
+                        warnings.append(msg)
+                    return msg
+            else:
+                r = httpx.request(
+                    "DELETE",
+                    f"{hub}/groups/platform-admin/users",
+                    headers=headers,
+                    json={"users": [uname]},
+                    timeout=5.0,
+                )
+                if r.status_code >= 400 and r.status_code != 404:
+                    msg = f"同步移出 Hub platform-admin 组失败（{uname}，HTTP {r.status_code}）"
+                    logger.warning(msg)
+                    if warnings is not None:
+                        warnings.append(msg)
+                    return msg
+        except Exception as exc:
+            logger.exception(
+                "同步 JupyterHub platform-admin 用户组异常 (username=%s, grant=%s)",
+                uname,
+                is_grant,
+            )
+            msg = f"同步 Hub 管理员组失败（{uname}）：{exc}"
+            if warnings is not None:
+                warnings.append(msg)
+            return msg
+        return None
 
     def _json_error(status, message):
         return JSONResponse({"error": message}, status_code=status)
@@ -390,6 +618,7 @@ def register_foundation(
                 )
             _kick_deleted(counts.pop("deleted", []))
             hub_unreachable = _ensure_hub_users(counts.pop("ensured", []))
+            _evict()
             if hub_unreachable:
                 return Response(
                     content=build_soap_response(
@@ -506,6 +735,7 @@ def register_foundation(
             return _json_error(400, str(exc))
         _kick_deleted(counts.pop("deleted", []))
         hub_unreachable = _ensure_hub_users(counts.pop("ensured", []))
+        _evict()
         if hub_unreachable:
             # hub 未就绪：DB 行已幂等落库，重推整包无副作用；静默回
             # 200 会让这批人的 hub 建档永久丢失（ISC 推送方有重试循环）
@@ -528,6 +758,7 @@ def register_foundation(
             res = idp_sync.upsert_jit_user(body)
         except ValueError as exc:
             return _json_error(400, str(exc))
+        _evict(res.get("username"))
         audit.record(
             "isc",
             "isc_jit_upsert",
@@ -624,6 +855,7 @@ def register_foundation(
         ensured = user_counts.pop("ensured", [])
         if ensured:
             _ensure_hub_users(ensured)
+        _evict()
 
         synced_orgs = int(org_counts.get("syncBizOrganization") or 0)
         synced_users = int(user_counts.get("syncUser") or 0)
@@ -756,6 +988,7 @@ def register_foundation(
         ensured = user_counts.pop("ensured", [])
         if ensured:
             _ensure_hub_users(ensured)
+        _evict()
 
         synced_orgs = int(org_counts.get("syncBizOrganization") or 0)
         synced_users = int(user_counts.get("syncUser") or 0)
@@ -868,6 +1101,8 @@ def register_foundation(
             single = str(body.get("bizorg_id") or "").strip()[:100]
             org_ids = [x.strip() for x in single.split(",") if x.strip()] if single else []
 
+        unit_txt = str(body.get("unit_name") or body.get("company_name") or "").strip()[:190]
+        dept_txt = str(body.get("dept_name") or body.get("dept") or "").strip()[:190]
         ts_now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         rec = {
             "USER_ID": uid,
@@ -876,7 +1111,9 @@ def register_foundation(
             "USER_STATUS": "0" if str(body.get("user_status") or "1").strip() == "0" else "1",
             "BIZORG_ID": org_ids if len(org_ids) > 1 else (org_ids[0] if org_ids else ""),
             "BASE_ORG_ID": org_ids[0] if org_ids else "",
-            "POSITION_NAME": str(body.get("position_name") or "").strip()[:200],
+            "COMPANY_NAME": unit_txt,
+            "DEPT_NAME": dept_txt,
+            "POSITION_NAME": str(body.get("position_name") or body.get("position") or "").strip()[:200],
             "DUTY": str(body.get("duty") or "").strip()[:100],
             "EMPLOY_NO": str(body.get("employ_no") or "").strip()[:60],
             "EMAIL": str(body.get("email") or "").strip()[:120],
@@ -884,17 +1121,27 @@ def register_foundation(
             "UPDATE_DATE": ts_now,
         }
         counts = idp_sync.apply("syncUser", [rec])
+        if "allowed" in body:
+            access_policy.set_user_access_batch(actor, [login_name], bool(body.get("allowed")), note="manual_user")
+        if "granted_items" in body and catalog is not None and isinstance(body.get("granted_items"), list):
+            catalog.set_user_grants(actor, login_name, body.get("granted_items") or [], mode="replace")
+        warnings: list[str] = []
         _kick_deleted(counts.pop("deleted", []))
         ensured = counts.pop("ensured", [])
         if ensured:
-            _ensure_hub_users(ensured)
+            unreach = _ensure_hub_users(ensured)
+            if unreach > 0:
+                msg = f"Hub 用户建档通信失败（{unreach} 名用户未就位）"
+                logger.warning(msg)
+                warnings.append(msg)
+        _evict(login_name, warnings=warnings)
         audit.record(
             actor,
             "manual_user_upsert",
             login_name,
             {"user_id": uid, "real_name": real_name, "org_count": len(org_ids)},
         )
-        return {"ok": True, "username": login_name, "user_id": uid}
+        return {"ok": True, "username": login_name, "user_id": uid, "warnings": warnings}
 
     def get_idp_user_groups(username: str, request: Request):
         """hub 登录及已注册场景服务查询用户的内部角色组名、账号启停与平台准入状态。
@@ -915,9 +1162,8 @@ def register_foundation(
             }
         is_enabled = not UserStatusStore(engine).is_disabled(uname)
         if is_enabled:
-            snap = directory_snapshot(engine)
-            u_row = next((u for u in (snap.get("users") or []) if u.get("username") == uname), None)
-            if u_row is not None and not u_row.get("enabled", True):
+            u_brief = get_user_brief(engine, uname)
+            if u_brief is not None and not u_brief.get("enabled", True):
                 is_enabled = False
         if not is_enabled:
             return {
@@ -964,12 +1210,19 @@ def register_foundation(
         try:
             updated = access_policy.set_policy(
                 actor,
-                mode=str(body.get("mode") or ""),
+                mode=str(body.get("mode") or "scoped"),
                 org_ids=body.get("org_ids") if "org_ids" in body else None,
                 usernames=body.get("usernames") if "usernames" in body else None,
+                default_new_user_policy=(
+                    str(body.get("default_new_user_policy"))
+                    if "default_new_user_policy" in body
+                    else None
+                ),
             )
         except ValueError as exc:
             return _json_error(400, str(exc))
+        warnings: list[str] = []
+        _evict(warnings=warnings)
 
         stopped_users: list[str] = []
         if callable(on_access_policy_change):
@@ -977,7 +1230,9 @@ def register_foundation(
                 res = await asyncio.to_thread(on_access_policy_change)
                 if isinstance(res, list):
                     stopped_users = res
-            except Exception:
+            except Exception as exc:
+                logger.exception("执行准入策略变更联动回调失败")
+                warnings.append(f"联动回收未准入实例失败：{exc}")
                 stopped_users = []
 
         audit.record(
@@ -997,6 +1252,7 @@ def register_foundation(
             "ok": True,
             "policy": updated,
             "stopped": stopped_users,
+            "warnings": warnings,
             "stats": {
                 "authorized_count": sum(1 for ok, _ in verdicts.values() if ok),
                 "total_count": len(snap.get("users") or []),
@@ -1062,28 +1318,593 @@ def register_foundation(
             body = await request.json()
         except Exception:
             return _json_error(400, "bad json")
+        target_u = str((body or {}).get("username") or "").strip()
+        target_r = str((body or {}).get("role") or "").strip()
         try:
             was_empty = not roles.list()
-            roles.grant(
-                str((body or {}).get("username") or ""),
-                str((body or {}).get("role") or ""),
-            )
+            roles.grant(target_u, target_r)
             if was_empty and name:
                 roles.grant(name, "platform-admin")
         except ValueError as exc:
             return _json_error(400, str(exc))
-        audit.record(name, "permission_change",
-                     str((body or {}).get("username") or ""),
-                     {"grant": str((body or {}).get("role") or "")})
-        return {"ok": True}
+        warnings: list[str] = []
+        if target_r == "platform-admin":
+            _sync_hub_admin_group(target_u, True, warnings=warnings)
+            if was_empty and name and name != target_u:
+                _sync_hub_admin_group(name, True, warnings=warnings)
+        _evict(target_u, warnings=warnings)
+        audit.record(name, "permission_change", target_u, {"grant": target_r})
+        return {"ok": True, "warnings": warnings}
 
     def get_public_config(request: Request):
-        """免登公开配置：hub 登录/等待页渲染用。配置中心机制退役
-        （O1），产品名/登录页文案随部署 .env 定死，这里直接读 env。"""
-        return {"config": {
-            "product_name": os.environ.get("DSH_PRODUCT_NAME", "DSH"),
-            "login_notice": os.environ.get("DSH_LOGIN_NOTICE", ""),
-        }}
+        """免登公开配置：返回品牌名、顶栏可关闭公告、资料库配额、极速 PTC 默认开关与自签根证书可用状态。"""
+        return build_public_config_payload(engine)
+
+    def get_public_root_ca(request: Request):
+        """免登下载内网自签 20 年根证书（yudian-xiaoxin-root-ca.crt）。"""
+        ca_path = _find_tls_ca_file()
+        if ca_path is None:
+            return _json_error(404, "当前环境未生成内网自签根证书（请先运行 deploy/tls/gen-intranet-cert.sh）")
+        return Response(
+            content=ca_path.read_bytes(),
+            media_type="application/x-x509-ca-cert",
+            headers={
+                "Content-Disposition": 'attachment; filename="yudian-xiaoxin-root-ca.crt"',
+                "Cache-Control": "public, max-age=3600",
+            },
+        )
+
+    def get_admin_system_settings(request: Request):
+        _, err = _guard_admin(request)
+        if err:
+            return err
+        conf = config.get_all()
+        return {
+            "ok": True,
+            "product_name": get_product_name(engine),
+            "configured_product_name": str(conf.get("product_name") or ""),
+            "announcement": parse_announcement_config(conf.get("announcement")),
+            "raw_announcement": str(conf.get("announcement") or ""),
+            "library_quota_mb": int(conf.get("library_quota_mb") or DEFAULT_LIBRARY_QUOTA_MB),
+            "fast_mode_ptc_default": str(conf.get("fast_mode_ptc_default") or "1").strip().lower() not in ("0", "false", "no"),
+            "auto_thinking_upgrade": str(conf.get("auto_thinking_upgrade") or "0").strip().lower() in ("1", "true", "yes"),
+            "tls_ca_available": _find_tls_ca_file() is not None,
+        }
+
+    async def put_admin_system_settings(request: Request):
+        actor, err = _guard_admin(request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            return _json_error(400, "bad json")
+        if not isinstance(body, dict):
+            return _json_error(400, "bad json")
+        changed: dict = {}
+        if "product_name" in body:
+            pname = str(body.get("product_name") or "").strip()[:60]
+            config.set(actor, "product_name", pname)
+            changed["product_name"] = pname
+        if "announcement" in body:
+            raw_ann = body.get("announcement")
+            if isinstance(raw_ann, dict):
+                ann_str = json.dumps(raw_ann, ensure_ascii=False)
+            else:
+                ann_str = str(raw_ann or "").strip()[:600]
+            config.set(actor, "announcement", ann_str)
+            changed["announcement"] = bool(ann_str)
+        if "library_quota_mb" in body:
+            try:
+                q_mb = max(64, min(102400, int(body.get("library_quota_mb"))))
+            except (TypeError, ValueError):
+                return _json_error(400, "资料库配额需为 64 ~ 102400 之间的整数（MB）")
+            config.set(actor, "library_quota_mb", str(q_mb))
+            changed["library_quota_mb"] = q_mb
+        if "fast_mode_ptc_default" in body:
+            ptc_v = "1" if bool(body.get("fast_mode_ptc_default")) else "0"
+            config.set(actor, "fast_mode_ptc_default", ptc_v)
+            changed["fast_mode_ptc_default"] = bool(body.get("fast_mode_ptc_default"))
+        if "auto_thinking_upgrade" in body:
+            upg_v = "1" if bool(body.get("auto_thinking_upgrade")) else "0"
+            config.set(actor, "auto_thinking_upgrade", upg_v)
+            changed["auto_thinking_upgrade"] = bool(body.get("auto_thinking_upgrade"))
+        if changed:
+            audit.record(actor, "announcement_update", "system_settings", changed)
+        return get_admin_system_settings(request)
+
+    def get_admin_users_permissions(request: Request):
+        """『用户与权限』单大表统一接口：返回全量用户、单位/部门/岗位文本、登录准入布尔值与 granted_items 数组。"""
+        _, err = _guard_admin(request)
+        if err:
+            return err
+        snap = directory_snapshot(engine)
+        policy, access_verdicts = access_policy.evaluate_directory_users(snap)
+        explicit_map = access_policy.list_user_access_map()
+        grants_map = catalog.list_all_grants_by_user() if catalog is not None else {}
+        keep_alive_set = set(keep_alive.list_usernames())
+        role_map: dict[str, list[str]] = {}
+        for r in roles.list():
+            role_map.setdefault(r["username"], []).append(r["role"])
+
+        users_by_name = {u["username"]: u for u in (snap.get("users") or []) if u.get("username")}
+        activity: dict[str, dict] = {}
+        hub = os.environ.get("JUPYTERHUB_API_URL", "").rstrip("/")
+        if hub and service_token:
+            try:
+                hr = httpx.get(
+                    f"{hub}/users",
+                    headers={"Authorization": f"token {service_token}"},
+                    timeout=6.0,
+                )
+                if hr.status_code == 200:
+                    for hu in hr.json() or []:
+                        if isinstance(hu, dict) and hu.get("name"):
+                            servers = hu.get("servers") or {}
+                            activity[str(hu["name"])] = {
+                                "last_activity": hu.get("last_activity") or "",
+                                "running": any(s.get("ready") for s in servers.values()),
+                            }
+            except httpx.HTTPError:
+                pass
+
+        all_names = sorted(set(users_by_name) | set(activity) | set(explicit_map) | set(grants_map))
+        units_set: set[str] = set()
+        depts_set: set[str] = set()
+        rows_out: list[dict] = []
+        for uname in all_names:
+            u = users_by_name.get(uname) or {}
+            act = activity.get(uname) or {}
+            if uname in access_verdicts:
+                pf_allowed, deny_reason = access_verdicts[uname]
+            else:
+                pf_allowed, deny_reason = access_policy.check_access(uname)
+            unit_name = str(u.get("company_name") or "").strip()
+            dept_name = str(u.get("dept") or u.get("dept_path") or "").strip()
+            if unit_name:
+                units_set.add(unit_name)
+            if dept_name:
+                depts_set.add(dept_name)
+            rows_out.append(
+                {
+                    "username": uname,
+                    "real_name": u.get("real_name") or "",
+                    "unit_name": unit_name,
+                    "company_name": unit_name,
+                    "dept_name": dept_name,
+                    "dept": u.get("dept_path") or dept_name,
+                    "position": u.get("position_name") or "",
+                    "employ_no": u.get("employ_no") or "",
+                    "enabled": bool(u.get("enabled", not UserStatusStore(engine).is_disabled(uname))),
+                    "allowed": bool(pf_allowed),
+                    "platform_allowed": bool(pf_allowed),
+                    "explicit_allowed": explicit_map.get(uname),
+                    "deny_reason": deny_reason,
+                    "roles": role_map.get(uname, []),
+                    "keep_alive": uname in keep_alive_set,
+                    "running": bool(act.get("running")),
+                    "last_activity": act.get("last_activity") or "",
+                    "granted_items": grants_map.get(uname, []),
+                }
+            )
+
+        assignable_items = []
+        if catalog is not None:
+            for cit in catalog.list_all():
+                assignable_items.append(
+                    {
+                        "item": cit["item"],
+                        "title": cit["title"],
+                        "category": cit["category"],
+                        "visibility_mode": cit["visibility_mode"],
+                        "default_enabled": cit["default_enabled"],
+                    }
+                )
+
+        return {
+            "ok": True,
+            "users": rows_out,
+            "units": sorted(units_set),
+            "depts": sorted(depts_set),
+            "access_policy": policy,
+            "assignable_items": assignable_items,
+        }
+
+    async def post_admin_users_permissions_batch(request: Request):
+        """支持单人或多选用户批量设置登录准入开关 + 增删覆写 granted_items；全量前置校验零半提交，0ms 驱逐缓存并联动踢会话。"""
+        actor, err = _guard_admin(request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            return _json_error(400, "bad json")
+        if not isinstance(body, dict):
+            return _json_error(400, "bad json")
+
+        raw_users = body.get("usernames")
+        if raw_users is None and body.get("username"):
+            raw_users = [body.get("username")]
+        target_users = access_policy._clean_str_list(raw_users)
+        has_policy_change = "default_new_user_policy" in body or "mode" in body
+        has_allowed = "allowed" in body and body["allowed"] is not None
+        has_enabled = "enabled" in body and body["enabled"] is not None
+        has_grants = "granted_items" in body
+        has_user_mutation = has_allowed or has_enabled or has_grants
+
+        # ---- 阶段 1：全量前置校验（任何失败立即返回 400 且零落库） ----
+        if not target_users and not has_policy_change:
+            return _json_error(400, "请至少选择 1 名目标用户或指定全局默认准入策略")
+        if has_user_mutation and not target_users:
+            return _json_error(400, "请至少选择 1 名目标用户")
+
+        next_mode: str | None = None
+        next_new_user_pol: str | None = None
+        if has_policy_change:
+            cur_pol = access_policy.get_policy()
+            cand_mode = str(body.get("mode") if "mode" in body and body.get("mode") is not None else cur_pol["mode"])
+            cand_new_pol = (
+                str(body["default_new_user_policy"])
+                if "default_new_user_policy" in body and body.get("default_new_user_policy") is not None
+                else cur_pol.get("default_new_user_policy")
+            )
+            try:
+                access_policy.validate_policy_params(
+                    mode=cand_mode,
+                    default_new_user_policy=cand_new_pol,
+                )
+            except ValueError as exc:
+                return _json_error(400, str(exc))
+            next_mode = cand_mode
+            next_new_user_pol = cand_new_pol
+
+        want_allowed: bool | None = bool(body["allowed"]) if has_allowed else None
+        if want_allowed is False:
+            for u in target_users:
+                if u == actor or "platform-admin" in set(roles_of(u) or ()):
+                    return _json_error(400, f"不能撤回平台管理员（{u}）的登录准入权限")
+
+        want_en: bool | None = bool(body["enabled"]) if has_enabled else None
+        if want_en is False:
+            for u in target_users:
+                if u == actor or "platform-admin" in set(roles_of(u) or ()):
+                    return _json_error(400, f"不能停用平台管理员（{u}）账号")
+
+        grant_mode = str(body.get("grant_mode") or "replace").strip().lower()
+        if "grant_mode" in body or has_grants:
+            if grant_mode not in VALID_GRANT_MODES:
+                return _json_error(400, "grant_mode 仅支持 replace / add / remove")
+
+        clean_grant_items: list[str] = []
+        if has_grants:
+            if catalog is None:
+                return _json_error(400, "当前平台未挂载能力目录，无法执行能力赋权")
+            raw_grants = body.get("granted_items")
+            if not isinstance(raw_grants, list):
+                return _json_error(400, "granted_items 必须为能力 ID 数组")
+            valid_ids = {x["item"] for x in catalog.list_all()}
+            bad_ids: list[str] = []
+            for x in raw_grants:
+                if not isinstance(x, str):
+                    return _json_error(400, "granted_items 中的能力 ID 必须为字符串")
+                sid = x.strip()
+                if not sid:
+                    continue
+                if sid not in valid_ids:
+                    bad_ids.append(sid)
+                elif sid not in clean_grant_items:
+                    clean_grant_items.append(sid)
+            if bad_ids:
+                return _json_error(400, f"存在不存在的能力 ID: {', '.join(bad_ids)}")
+
+        # ---- 阶段 2：全部校验通过，执行落库与状态联动 ----
+        if has_policy_change and next_mode is not None:
+            access_policy.set_policy(
+                actor,
+                mode=next_mode,
+                default_new_user_policy=next_new_user_pol,
+            )
+        if want_allowed is not None:
+            access_policy.set_user_access_batch(actor, target_users, want_allowed, note="ops_batch")
+        if want_en is not None:
+            status_store = UserStatusStore(engine)
+            for u in target_users:
+                status_store.set_disabled(u, not want_en, actor=actor, reason="ops_batch")
+        if has_grants and catalog is not None:
+            for u in target_users:
+                catalog.set_user_grants(actor, u, clean_grant_items, mode=grant_mode)
+
+        stopped_users: list[str] = []
+        ensured_users: list[str] = []
+        warnings: list[str] = []
+        for u in target_users:
+            _evict(u, warnings=warnings)
+            is_dis = UserStatusStore(engine).is_disabled(u)
+            is_ok = (not is_dis) and access_policy.is_platform_access_allowed(u)
+            if not is_ok:
+                kick_res = stop_and_kick_hub_user(u, service_token=service_token)
+                warnings.extend(kick_res["warnings"])
+                if kick_res["kicked"]:
+                    stopped_users.append(u)
+            else:
+                ensured_users.append(u)
+        if ensured_users:
+            unreach = _ensure_hub_users(ensured_users)
+            if unreach > 0:
+                msg = f"Hub 用户建档通信失败（{unreach} 名用户未就位）"
+                logger.warning(msg)
+                warnings.append(msg)
+        if has_policy_change:
+            _evict(warnings=warnings)
+            if callable(on_access_policy_change):
+                try:
+                    extra_stopped = await asyncio.to_thread(on_access_policy_change)
+                    if isinstance(extra_stopped, list):
+                        for su in extra_stopped:
+                            if su not in stopped_users:
+                                stopped_users.append(su)
+                except Exception as exc:
+                    logger.exception("批量权限变更触发准入策略回调失败")
+                    warnings.append(f"联动回收未准入实例失败：{exc}")
+
+        audit.record(
+            actor,
+            "user_permissions_batch",
+            ",".join(target_users[:5]) or "policy",
+            {
+                "user_count": len(target_users),
+                "grant_mode": grant_mode if has_grants else "",
+                "stopped_count": len(stopped_users),
+            },
+        )
+        return {
+            "ok": True,
+            "hub_synced": len(warnings) == 0,
+            "updated_count": len(target_users),
+            "stopped": stopped_users,
+            "warnings": warnings,
+            "access_policy": access_policy.get_policy(),
+        }
+
+    async def get_admin_users_import_template(request: Request):
+        """下载『用户与权限』双 Sheet 标准 Excel 模板（含当前平台已接入场景与能力字典）。"""
+        _, err = _guard_admin(request)
+        if err:
+            return err
+        from app.roster_import import generate_user_permissions_template_bytes
+
+        items = catalog.list_all() if catalog is not None else []
+        xlsx_bytes = await asyncio.to_thread(generate_user_permissions_template_bytes, items)
+        return Response(
+            content=xlsx_bytes,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={
+                "Content-Disposition": "attachment; filename*=UTF-8''%E7%94%A8%E6%88%B7%E4%B8%8E%E6%9D%83%E9%99%90%E5%AF%BC%E5%85%A5%E6%A8%A1%E6%9D%BF.xlsx",
+                "Cache-Control": "no-store",
+            },
+        )
+
+    async def post_admin_users_import_excel(request: Request):
+        """幂等批量建号/更新单位部门岗位文本/设置登录准入与 user_capability_grants（严禁派生假 orgs），支持 dry_run 预检。"""
+        actor, err = _guard_admin(request)
+        if err:
+            return err
+        from app.roster_import import parse_user_permissions_excel_bytes
+
+        ctype = str(request.headers.get("content-type") or "").lower()
+        filename = "users.xlsx"
+        raw_bytes = b""
+        dry_run = _parse_bool_flag(request.query_params.get("dry_run"))
+        if "multipart/form-data" in ctype:
+            form = await request.form()
+            if not dry_run and form.get("dry_run") is not None:
+                dry_run = _parse_bool_flag(form.get("dry_run"))
+            up = form.get("file")
+            if up is None or not hasattr(up, "read"):
+                return _json_error(400, "请上传 .xlsx 或 .csv 文件（字段名 file）")
+            filename = str(getattr(up, "filename", "") or "users.xlsx")
+            raw_bytes = await up.read()
+        else:
+            try:
+                body = await request.json()
+            except Exception:
+                return _json_error(400, "请通过 multipart/form-data 上传文件或提交 JSON Base64 载荷")
+            if not isinstance(body, dict):
+                return _json_error(400, "bad json")
+            if not dry_run and "dry_run" in body:
+                dry_run = _parse_bool_flag(body.get("dry_run"))
+            import base64
+
+            filename = str(body.get("filename") or "users.xlsx")
+            b64 = str(body.get("content_base64") or "").strip()
+            if not b64:
+                return _json_error(400, "缺少文件内容（content_base64）")
+            try:
+                raw_bytes = base64.b64decode(b64, validate=False)
+            except Exception:
+                return _json_error(400, "content_base64 解码失败")
+
+        if len(raw_bytes) > 20 * 1024 * 1024:
+            return _json_error(413, "导入文件大小超过 20MB 上限")
+
+        valid_ids = {x["item"] for x in catalog.list_all()} if catalog is not None else None
+        try:
+            parsed = await asyncio.to_thread(
+                parse_user_permissions_excel_bytes,
+                filename=filename,
+                content=raw_bytes,
+                valid_item_ids=valid_ids,
+            )
+        except ValueError as exc:
+            return _json_error(400, str(exc))
+        except Exception as exc:
+            return _json_error(400, f"解析 Excel 导入文件失败：{str(exc)[:180]}")
+
+        records = parsed.get("records") or []
+        errors = parsed.get("errors") or []
+        ts_now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        created_cnt = 0
+        updated_cnt = 0
+        allowed_to_ensure: list[str] = []
+        revoked_to_kick: list[str] = []
+        existing_grants_map = catalog.list_all_grants_by_user() if catalog is not None else {}
+
+        existing_map: dict[str, dict] = {}
+        with engine.connect() as conn:
+            for r in conn.execute(
+                sqla_text(
+                    "SELECT user_id, login_name, real_name, bizorg_id, position_name,"
+                    " duty, employ_no, email, mobile, job, raw"
+                    " FROM isc_users WHERE COALESCE(is_deleted, 0) = 0"
+                    " ORDER BY update_date ASC"
+                )
+            ):
+                ln = str(r.login_name or "").strip()
+                if ln:
+                    raw_d = {}
+                    if r.raw:
+                        try:
+                            pr = json.loads(r.raw)
+                            if isinstance(pr, dict):
+                                raw_d = pr
+                        except Exception:
+                            raw_d = {}
+                    existing_map[ln] = {
+                        "user_id": str(r.user_id or f"u-{ln}"),
+                        "real_name": str(r.real_name or ""),
+                        "bizorg_id": str(r.bizorg_id or ""),
+                        "position_name": str(r.position_name or ""),
+                        "duty": str(r.duty or ""),
+                        "employ_no": str(r.employ_no or ""),
+                        "email": str(r.email or ""),
+                        "mobile": str(r.mobile or ""),
+                        "job": str(r.job or ""),
+                        "raw": raw_d,
+                    }
+
+        sync_batch: list[dict] = []
+        preview_rows: list[dict] = []
+        grant_ops: list[tuple[str, str, list[str]]] = []
+        access_ops: list[tuple[str, bool]] = []
+        for rec in records:
+            uname = rec["username"]
+            prev = existing_map.get(uname)
+            if prev:
+                updated_cnt += 1
+            else:
+                created_cnt += 1
+            prev_raw = dict((prev or {}).get("raw") or {})
+            unit_val = rec["unit_name"] or str(prev_raw.get("COMPANY_NAME") or prev_raw.get("company_name") or "")
+            dept_val = rec["dept_name"] or str(prev_raw.get("DEPT_NAME") or prev_raw.get("dept") or "")
+            real_name_val = rec["real_name"] or (prev or {}).get("real_name") or uname
+            pos_val = rec["position"] or (prev or {}).get("position_name") or ""
+            is_adm_target = (uname == actor) or ("platform-admin" in set(roles_of(uname) or ()))
+            eff_allowed = True if is_adm_target else bool(rec["allowed"])
+            g_action = str(rec.get("grant_action") or "keep")
+            prev_grants = list(existing_grants_map.get(uname) or [])
+            if g_action == "clear":
+                next_grants: list[str] = []
+            elif g_action == "replace":
+                next_grants = list(rec.get("granted_items") or [])
+            else:
+                next_grants = prev_grants
+
+            preview_rows.append(
+                {
+                    "row": rec["row"],
+                    "action": "update" if prev else "create",
+                    "username": uname,
+                    "real_name": real_name_val,
+                    "unit_name": unit_val,
+                    "dept_name": dept_val,
+                    "position": pos_val,
+                    "allowed": eff_allowed,
+                    "grant_action": g_action,
+                    "previous_grants": prev_grants,
+                    "next_grants": next_grants,
+                }
+            )
+            sync_batch.append(
+                {
+                    "USER_ID": (prev or {}).get("user_id") or f"u-{uname}",
+                    "LOGIN_NAME": uname,
+                    "REAL_NAME": real_name_val,
+                    "USER_STATUS": "1",
+                    "BIZORG_ID": (prev or {}).get("bizorg_id") or "",
+                    "COMPANY_NAME": unit_val,
+                    "DEPT_NAME": dept_val,
+                    "POSITION_NAME": pos_val,
+                    "DUTY": (prev or {}).get("duty") or "",
+                    "EMPLOY_NO": (prev or {}).get("employ_no") or "",
+                    "EMAIL": (prev or {}).get("email") or "",
+                    "MOBILE": (prev or {}).get("mobile") or "",
+                    "JOB": (prev or {}).get("job") or "",
+                    "IS_DELETED": "0",
+                    "UPDATE_DATE": ts_now,
+                }
+            )
+            access_ops.append((uname, eff_allowed))
+            if g_action in ("clear", "replace"):
+                grant_ops.append((uname, g_action, next_grants))
+            if eff_allowed:
+                allowed_to_ensure.append(uname)
+            else:
+                revoked_to_kick.append(uname)
+
+        if dry_run:
+            return {
+                "ok": True,
+                "dry_run": True,
+                "imported_count": len(records),
+                "created_count": created_cnt,
+                "updated_count": updated_cnt,
+                "error_count": len(errors),
+                "errors": errors,
+                "preview": preview_rows,
+            }
+
+        for uname, eff_allowed in access_ops:
+            access_policy.set_user_access_batch(actor, [uname], eff_allowed, note="excel_import")
+        if catalog is not None:
+            for uname, g_action, next_grants in grant_ops:
+                catalog.set_user_grants(actor, uname, [] if g_action == "clear" else next_grants, mode="replace")
+        if sync_batch:
+            idp_sync.apply("syncUser", sync_batch)
+
+        warnings: list[str] = []
+        if allowed_to_ensure:
+            unreach = _ensure_hub_users(allowed_to_ensure)
+            if unreach > 0:
+                msg = f"Hub 用户建档通信失败（{unreach} 名用户未就位）"
+                logger.warning(msg)
+                warnings.append(msg)
+        for ku in revoked_to_kick:
+            kick_res = stop_and_kick_hub_user(ku, service_token=service_token)
+            warnings.extend(kick_res["warnings"])
+        _evict(warnings=warnings)
+
+        audit.record(
+            actor,
+            "user_excel_import",
+            filename[:180],
+            {
+                "imported_count": len(records),
+                "created_count": created_cnt,
+                "updated_count": updated_cnt,
+                "error_count": len(errors),
+            },
+        )
+        return {
+            "ok": True,
+            "dry_run": False,
+            "hub_synced": len(warnings) == 0,
+            "imported_count": len(records),
+            "created_count": created_cnt,
+            "updated_count": updated_cnt,
+            "error_count": len(errors),
+            "errors": errors,
+            "warnings": warnings,
+        }
 
     def list_services(request: Request):
         """服务接入名单：实例拿它放行 internal（不含令牌）。"""
@@ -1152,8 +1973,12 @@ def register_foundation(
             return _json_error(400, "不能撤销本人当前的平台管理员权限")
         if not roles.revoke(target_user, target_role):
             return _json_error(404, "not found")
+        warnings: list[str] = []
+        if target_role == "platform-admin":
+            _sync_hub_admin_group(target_user, False, warnings=warnings)
+        _evict(target_user, warnings=warnings)
         audit.record(name, "permission_change", target_user, {"revoke": target_role})
-        return {"ok": True}
+        return {"ok": True, "warnings": warnings}
 
     app.add_api_route(prefix + "/api/foundation/me", foundation_me, methods=["GET"])
     app.add_api_route(prefix + "/api/audit", post_audit, methods=["POST"])
@@ -1175,6 +2000,36 @@ def register_foundation(
     )
     app.add_api_route(
         prefix + "/api/public/config", get_public_config, methods=["GET"]
+    )
+    app.add_api_route(
+        prefix + "/api/public-config", get_public_config, methods=["GET"]
+    )
+    app.add_api_route(
+        prefix + "/api/public/root-ca.crt", get_public_root_ca, methods=["GET"]
+    )
+    app.add_api_route(
+        prefix + "/api/admin/system-settings", get_admin_system_settings, methods=["GET"]
+    )
+    app.add_api_route(
+        prefix + "/api/admin/system-settings", put_admin_system_settings, methods=["PUT"]
+    )
+    app.add_api_route(
+        prefix + "/api/admin/users/permissions", get_admin_users_permissions, methods=["GET"]
+    )
+    app.add_api_route(
+        prefix + "/api/admin/users/permissions/batch",
+        post_admin_users_permissions_batch,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/users/import-template.xlsx",
+        get_admin_users_import_template,
+        methods=["GET"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/users/import-excel",
+        post_admin_users_import_excel,
+        methods=["POST"],
     )
     app.add_api_route(
         prefix + "/api/services", list_services, methods=["GET"]

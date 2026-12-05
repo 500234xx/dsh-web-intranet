@@ -147,14 +147,18 @@ def main() -> None:
         fake_home = stage_root / "home"
         dsh_home = fake_home / ".dsh"
         dsh_home.mkdir(parents=True, exist_ok=True)
+        pnpm_store_dir = Path(os.environ.get("NPM_CONFIG_STORE_DIR") or "/opt/dsh-web/pnpm-store")
+        pnpm_store_dir.mkdir(parents=True, exist_ok=True)
         (fake_home / ".npmrc").write_text(
-            f"ignore-workspace-root-check=true\nregistry=http://127.0.0.1:{port}\nfetch-retries=1\n",
+            f"ignore-workspace-root-check=true\nstore-dir={pnpm_store_dir}\nregistry=http://127.0.0.1:{port}\nfetch-retries=1\n",
             encoding="utf-8",
         )
         env = {
             **os.environ,
             "HOME": str(fake_home),
             "DSH_HOME": str(dsh_home),
+            "NPM_CONFIG_STORE_DIR": str(pnpm_store_dir),
+            "npm_config_store_dir": str(pnpm_store_dir),
             "npm_config_registry": f"http://127.0.0.1:{port}",
             "DSH_TELEMETRY_DISABLED": "1",
         }
@@ -213,9 +217,14 @@ def main() -> None:
             encoding="utf-8",
         )
 
-        if GOLDEN_OUT_DIR.exists():
-            shutil.rmtree(GOLDEN_OUT_DIR)
-        shutil.move(str(built_prof), str(GOLDEN_OUT_DIR))
+        GOLDEN_OUT_DIR.mkdir(parents=True, exist_ok=True)
+        for existing in list(GOLDEN_OUT_DIR.iterdir()):
+            if existing.is_dir() and not existing.is_symlink():
+                shutil.rmtree(existing)
+            else:
+                existing.unlink()
+        for item in list(built_prof.iterdir()):
+            shutil.move(str(item), str(GOLDEN_OUT_DIR / item.name))
         print(
             f"[golden-profile] 预烘焙完成：{len(installed_sys)} 个系统件 + {len(installed_defaults)} 个默认插件 -> {GOLDEN_OUT_DIR}",
             flush=True,

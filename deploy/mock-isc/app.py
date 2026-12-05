@@ -176,7 +176,7 @@ SEED = {
         },
         {
             # 5. 信通督办专责 + 督办场景管理员
-            "USER_ID": "u-yikedeng", "LOGIN_NAME": "yikedeng", "REAL_NAME": "易剋㔁",
+            "USER_ID": "u-yikedeng", "LOGIN_NAME": "yikedeng", "REAL_NAME": "易剋燈",
             "USER_STATUS": "1", "BIZORG_ID": "o2", "BASE_ORG_ID": "o2",
             "POSITION_CODE": "P1005", "POSITION_NAME": "综合管理部督办专责",
             "DUTY": "督办专责", "EMPLOY_NO": "CQ10005", "EMAIL": "yikedeng@cqxt.sgcc.local",
@@ -427,53 +427,65 @@ async def _admin_gate(request: Request, call_next):
     return resp
 
 
-CQ_BRAND_LOGO_URI = (
+PRODUCT_NAME = (os.environ.get("DSH_PRODUCT_NAME") or "").strip() or "渝电小信"
+
+BRAND_LOGO_URI = (
     "data:image/svg+xml;base64,"
     "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA5NiA5NiIgZmlsbD0ibm9uZSI+"
-    "CiAgPGRlZnM+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImNxLWJnIiB4MT0iMTAiIHkxPSI2IiB4Mj0iODYiIHkyPSI5MCIg"
-    "Z3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjMEI5"
-    "NDdDIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iNTIlIiBzdG9wLWNvbG9yPSIjMDA2QjVCIi8+CiAgICAgIDxzdG9wIG9mZnNl"
-    "dD0iMTAwJSIgc3RvcC1jb2xvcj0iIzAwNDkzRSIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICAgIDxsaW5lYXJHcmFkaWVu"
-    "dCBpZD0iY3EtcmltIiB4MT0iMTQiIHkxPSI2IiB4Mj0iODIiIHkyPSI5MCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25V"
-    "c2UiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjOUFGOEUxIiBzdG9wLW9wYWNpdHk9IjAuMzgiLz4K"
-    "ICAgICAgPHN0b3Agb2Zmc2V0PSI1NSUiIHN0b3AtY29sb3I9IiNGRkZGRkYiIHN0b3Atb3BhY2l0eT0iMC4wNiIvPgogICAg"
-    "ICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiMwMDJFMjciIHN0b3Atb3BhY2l0eT0iMC4yOCIvPgogICAgPC9s"
-    "aW5lYXJHcmFkaWVudD4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0iY3EtdGFpbCIgeDE9IjY2IiB5MT0iNTIiIHgyPSI4MCIg"
-    "eTI9IjY2IiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29s"
-    "b3I9IiNGRkZGRkYiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjOUVGN0UyIi8+CiAgICA8L2xp"
-    "bmVhckdyYWRpZW50PgogIDwvZGVmcz4KICA8cmVjdCB4PSI0IiB5PSI0IiB3aWR0aD0iODgiIGhlaWdodD0iODgiIHJ4PSIy"
-    "MiIgZmlsbD0idXJsKCNjcS1iZykiLz4KICA8cmVjdCB4PSI0Ljc1IiB5PSI0Ljc1IiB3aWR0aD0iODYuNSIgaGVpZ2h0PSI4"
-    "Ni41IiByeD0iMjEuMjUiIHN0cm9rZT0idXJsKCNjcS1yaW0pIiBzdHJva2Utd2lkdGg9IjEuNSIvPgogIDxwYXRoIGQ9Ik0z"
-    "OC45IDM3LjJBMTQuNSAxNC41IDAgMSAwIDM4LjkgNTguOCIgc3Ryb2tlPSIjRkZGRkZGIiBzdHJva2Utd2lkdGg9IjcuNiIg"
-    "c3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+CiAgPGNpcmNsZSBjeD0iNjMuNiIgY3k9IjQ4IiByPSIxNC41IiBzdHJva2U9IiNG"
-    "RkZGRkYiIHN0cm9rZS13aWR0aD0iNy42Ii8+CiAgPHBhdGggZD0iTTY4LjYgNTMuNkw3OS4yIDY0LjIiIHN0cm9rZT0idXJs"
-    "KCNjcS10YWlsKSIgc3Ryb2tlLXdpZHRoPSI3LjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgo8L3N2Zz4="
+    "CiAgPGRlZnM+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9Inl4LWJnIiB4MT0iOCIgeTE9IjYiIHgyPSI4OCIgeTI9IjkwIiBn"
+    "cmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiMwRUE4"
+    "OEQiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSI1MCUiIHN0b3AtY29sb3I9IiMwMDZCNUIiLz4KICAgICAgPHN0b3Agb2Zmc2V0"
+    "PSIxMDAlIiBzdG9wLWNvbG9yPSIjMDAzRDMzIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogICAgPGxpbmVhckdyYWRpZW50"
+    "IGlkPSJ5eC1yaW0iIHgxPSIxMiIgeTE9IjYiIHgyPSI4NCIgeTI9IjkwIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVz"
+    "ZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiNCMEZGRjAiIHN0b3Atb3BhY2l0eT0iMC40OCIvPgog"
+    "ICAgICA8c3RvcCBvZmZzZXQ9IjUyJSIgc3RvcC1jb2xvcj0iI0ZGRkZGRiIgc3RvcC1vcGFjaXR5PSIwLjEwIi8+CiAgICAg"
+    "IDxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzAwMjgyMSIgc3RvcC1vcGFjaXR5PSIwLjM1Ii8+CiAgICA8L2xp"
+    "bmVhckdyYWRpZW50PgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJ5eC1wcmlzbSIgeDE9IjI2IiB5MT0iMTgiIHgyPSI3MCIg"
+    "eTI9Ijc4IiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29s"
+    "b3I9IiM4REZDRTYiIHN0b3Atb3BhY2l0eT0iMC4yNiIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9"
+    "IiMwMEI4OUMiIHN0b3Atb3BhY2l0eT0iMC4wNiIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICAgIDxsaW5lYXJHcmFkaWVu"
+    "dCBpZD0ieXgtd2F2ZSIgeDE9IjE4IiB5MT0iNDgiIHgyPSI3OCIgeTI9IjQ4IiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VP"
+    "blVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiNEN0ZGRjYiLz4KICAgICAgPHN0b3Agb2Zmc2V0"
+    "PSI0OCUiIHN0b3AtY29sb3I9IiNGRkZGRkYiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjOUJG"
+    "OEU0Ii8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogIDwvZGVmcz4KICA8cmVjdCB4PSI0IiB5PSI0IiB3aWR0aD0iODgiIGhl"
+    "aWdodD0iODgiIHJ4PSIyMiIgZmlsbD0idXJsKCN5eC1iZykiLz4KICA8cmVjdCB4PSI0Ljc1IiB5PSI0Ljc1IiB3aWR0aD0i"
+    "ODYuNSIgaGVpZ2h0PSI4Ni41IiByeD0iMjEuMjUiIHN0cm9rZT0idXJsKCN5eC1yaW0pIiBzdHJva2Utd2lkdGg9IjEuNSIv"
+    "PgogIDxwb2x5Z29uIHBvaW50cz0iNDgsMTUgNzYsMzEuNSA3Niw2NC41IDQ4LDgxIDIwLDY0LjUgMjAsMzEuNSIgZmlsbD0i"
+    "dXJsKCN5eC1wcmlzbSkiIHN0cm9rZT0iIzlDRjlFNiIgc3Ryb2tlLW9wYWNpdHk9IjAuMzQiIHN0cm9rZS13aWR0aD0iMS42"
+    "IiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+CiAgPGNpcmNsZSBjeD0iNDgiIGN5PSI0OCIgcj0iMjIiIHN0cm9rZT0iIzhF"
+    "RjdFMiIgc3Ryb2tlLW9wYWNpdHk9IjAuMjIiIHN0cm9rZS13aWR0aD0iMS41Ii8+CiAgPHBhdGggZD0iTTE5IDUxSDMxLjVM"
+    "NDEuNSAyN0w1My41IDY4TDYzIDQyTDY4LjUgNDhINzciIHN0cm9rZT0idXJsKCN5eC13YXZlKSIgc3Ryb2tlLXdpZHRoPSI2"
+    "LjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPgogIDxjaXJjbGUgY3g9IjE5IiBj"
+    "eT0iNTEiIHI9IjQuMiIgZmlsbD0iI0ZGRkZGRiIvPgogIDxjaXJjbGUgY3g9IjQxLjUiIGN5PSIyNyIgcj0iMy42IiBmaWxs"
+    "PSIjQjhGRkYwIi8+CiAgPGNpcmNsZSBjeD0iNzciIGN5PSI0OCIgcj0iNSIgZmlsbD0iI0ZGRkZGRiIvPgogIDxjaXJjbGUg"
+    "Y3g9Ijc3IiBjeT0iNDgiIHI9IjguNSIgc3Ryb2tlPSIjOUVGQkU3IiBzdHJva2Utb3BhY2l0eT0iMC40NiIgc3Ryb2tlLXdp"
+    "ZHRoPSIxLjgiLz4KPC9zdmc+"
 )
 
 LOGIN_PAGE = f"""<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8">
-<title>统一权限平台登录 · 渝电光明</title>
-<link rel="icon" type="image/svg+xml" href="{CQ_BRAND_LOGO_URI}">
+<title>统一权限平台登录 · {html.escape(PRODUCT_NAME)}</title>
+<link rel="icon" type="image/svg+xml" href="{BRAND_LOGO_URI}">
 <style>
 *{{box-sizing:border-box}}
 body{{font:13.5px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
 display:flex;justify-content:center;align-items:center;min-height:100vh;margin:0;
-background:#F7F9F8;color:#182220}}
-.card{{background:#FFFFFF;border:1px solid #E3ECE9;border-radius:14px;
-box-shadow:0 4px 20px rgba(0,78,66,.06);padding:36px 36px 32px;width:392px;max-width:calc(100vw - 32px)}}
-.logo{{display:flex;align-items:center;gap:11px;margin-bottom:22px;padding-bottom:16px;border-bottom:1px solid #EDF2F0}}
-.mark-logo{{width:36px;height:36px;display:block;flex-shrink:0;object-fit:contain}}
+background:radial-gradient(120% 80% at 50% 0%,rgba(14,168,141,.08) 0%,rgba(247,249,248,0) 65%),#F7F9F8;color:#182220}}
+.card{{background:rgba(255,255,255,.94);backdrop-filter:blur(14px);border:1px solid #E3ECE9;border-radius:16px;
+box-shadow:0 12px 36px rgba(0,78,66,.08),inset 0 1px 0 rgba(255,255,255,.9);padding:36px 36px 32px;width:396px;max-width:calc(100vw - 32px)}}
+.logo{{display:flex;align-items:center;gap:12px;margin-bottom:22px;padding-bottom:16px;border-bottom:1px solid #EDF2F0}}
+.mark-logo{{width:38px;height:38px;display:block;flex-shrink:0;object-fit:contain}}
 .brand-txt{{display:flex;flex-direction:column;gap:2px}}
 h1{{font-size:18px;line-height:22px;font-weight:650;letter-spacing:.015em;margin:0;color:#111B19}}
 .sub{{color:#647370;font-size:12px;line-height:16px;margin:0}}
 label{{display:block;font-size:12px;color:#52615E;margin:12px 0 5px;font-weight:500}}
-input{{width:100%;height:38px;padding:6px 11px;border:1px solid #D5DFDC;border-radius:8px;font:inherit;font-size:13px;background:#fff;color:#182220;transition:border-color .12s,box-shadow .12s}}
-input:focus{{outline:none;border-color:#006B5B;box-shadow:0 0 0 2.5px rgba(0,107,91,.12)}}
-button{{width:100%;height:38px;margin-top:16px;background:#006B5B;color:#fff;font-weight:600;
-border:0;border-radius:8px;font:inherit;font-size:13.5px;cursor:pointer;transition:background .12s}}
-button:hover{{background:#005447}}
+input{{width:100%;height:38px;padding:6px 11px;border:1px solid #D5DFDC;border-radius:8px;font:inherit;font-size:13px;background:#fff;color:#182220;transition:border-color .15s,box-shadow .15s}}
+input:focus{{outline:none;border-color:#006B5B;box-shadow:0 0 0 3px rgba(0,107,91,.14)}}
+button{{width:100%;height:40px;margin-top:16px;background:linear-gradient(180deg,#067D6B 0%,#006B5B 100%);color:#fff;font-weight:600;
+border:0;border-radius:9px;font:inherit;font-size:13.5px;cursor:pointer;box-shadow:0 4px 12px rgba(0,107,91,.22);transition:transform .12s,box-shadow .15s}}
+button:hover{{transform:translateY(-1px);box-shadow:0 6px 16px rgba(0,107,91,.28)}}
 .err{{color:#C43228;font-size:12.5px;min-height:18px;margin-top:8px}}
 </style></head><body><div class="card">
-<div class="logo"><img class="mark-logo" src="{CQ_BRAND_LOGO_URI}" width="36" height="36" alt="渝电光明"><div class="brand-txt"><h1>渝电光明</h1><p class="sub">统一权限认证 · ISC_SSO 单点登录</p></div></div>
+<div class="logo"><img class="mark-logo" src="{BRAND_LOGO_URI}" width="38" height="38" alt="{html.escape(PRODUCT_NAME)}"><div class="brand-txt"><h1>{html.escape(PRODUCT_NAME)}</h1><p class="sub">统一权限认证 · ISC_SSO 单点登录</p></div></div>
 <form method="post" action="/isc_sso/oauth2.0/authorize">
 <input type="hidden" name="client_id" value="__CID__">
 <input type="hidden" name="redirect_uri" value="__URI__">

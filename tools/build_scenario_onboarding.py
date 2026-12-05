@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""从单一事实源 docs/scenario-onboarding.md 生成《DSH平台场景接入手册.docx》与《渝电光明底座扩展开发手册与脚手架包.zip》。
+"""从单一事实源 docs/scenario-onboarding.md 生成《DSH平台场景接入手册.docx》与《渝电小信底座扩展开发手册与脚手架包.zip》。
 
-严守「渝电光明」纯底座边界与代码洁净度铁律：
+严守「渝电小信」纯底座边界与代码洁净度铁律：
 - 正文、选型总表、五类扩展实战、外部自动化唤醒契约与十条安全红线直接解析 docs/scenario-onboarding.md，零双份维护漂移；
 - 实机截图统一从 DSH_PLATFORM_SHOTS_DIR 环境变量或仓内 deploy/platform/assets/help/ 解析内嵌，零本机绝对路径硬编码；
 - 配套脚手架压缩包覆盖全部 5 大扩展类别（技能三态、MCP 连接器三态、数字员工、工作台插件、全栈业务应用 + 外部自动化唤醒），
@@ -33,7 +33,7 @@ from PIL import Image
 REPO = Path(__file__).resolve().parents[1]
 SRC_MD = REPO / "docs" / "scenario-onboarding.md"
 ONBOARD_DOCX = REPO / "docs" / "DSH平台场景接入手册.docx"
-EXT_KIT_ZIP = REPO / "docs" / "渝电光明底座扩展开发手册与脚手架包.zip"
+EXT_KIT_ZIP = REPO / "docs" / "渝电小信底座扩展开发手册与脚手架包.zip"
 HELP_ASSETS_DIR = REPO / "deploy" / "platform" / "assets" / "help"
 
 HEX_BRAND = "0F6B58"
@@ -213,7 +213,7 @@ def build_scenario_onboarding_docx() -> Path:
     hdr_p = sec.header.paragraphs[0]
     hdr_p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
     _set_run_font(
-        hdr_p.add_run("「渝电光明」人工智能平台底座 · 扩展能力与业务场景接入开发手册"),
+        hdr_p.add_run("「渝电小信」人工智能平台底座 · 扩展能力与业务场景接入开发手册"),
         size=8.5,
         color=RGB_MUTED,
     )
@@ -242,7 +242,7 @@ def build_scenario_onboarding_docx() -> Path:
     tp.alignment = WD_ALIGN_PARAGRAPH.CENTER
     tp.paragraph_format.space_before = Pt(28)
     tp.paragraph_format.space_after = Pt(6)
-    _set_run_font(tp.add_run("「渝电光明」扩展能力与业务场景接入手册"), size=20, bold=True, color=RGB_DARK)
+    _set_run_font(tp.add_run("「渝电小信」扩展能力与业务场景接入手册"), size=20, bold=True, color=RGB_DARK)
 
     sp = doc.add_paragraph()
     sp.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -453,7 +453,7 @@ def _make_admission_review_workbook_bytes() -> bytes:
     font_bold = Font(name="Microsoft YaHei", size=9.5, bold=True, color="102420")
 
     ws_chk.merge_cells("A1:H1")
-    ws_chk["A1"] = "「渝电光明」5 类扩展能力与垂直业务场景准入安全及技术契约评审清单"
+    ws_chk["A1"] = "「渝电小信」5 类扩展能力与垂直业务场景准入安全及技术契约评审清单"
     ws_chk["A1"].fill = f_banner
     ws_chk["A1"].font = font_banner
     ws_chk["A1"].alignment = Alignment(horizontal="center", vertical="center")
@@ -473,7 +473,7 @@ def _make_admission_review_workbook_bytes() -> bytes:
         ("R-02", "口令零留存红线", "代码、SKILL.md、文档与日志零明文口令/私钥；受控网页登录统一走个人持久会话实时交互手登", "全类别", "已满足"),
         ("R-03", "受控出站与防反控", "外部请求严守联网访问控制白名单与 SSRF 防护，严禁私拉隧道或通过受控浏览器访问 /ops 管理台", "skill/mcp/preset/app", "已满足"),
         ("R-04", "非浏览器禁写红线", "全栈应用写接口（POST/PUT/PATCH/DELETE）强制校验 X-DSH-Source: browser，拦截容器脚本伪造写请求", "app", "已满足"),
-        ("R-05", "组织隔离与按需开启", "通用基础能力默认开启；垂直业务连接器、专项插件与业务应用设为按需开启（default_enabled=false）并按 ISC 组织树授权", "全类别", "已满足"),
+        ("R-05", "人员精准授权与按需开启", "通用基础能力默认开启；垂直连接器、专项插件与业务应用设为按需开启（default_enabled=false）并按人员精准授权（assigned）", "全类别", "已满足"),
         ("R-06", "实名身份防伪造", "全栈后端仅信任同源网关注入的 X-DSH-User 实名头，严禁采信前端请求体传来的操作人账号", "app", "已满足"),
         ("R-07", "密钥单向掩码存储", "远程 MCP 鉴权请求头与 ak-... 外部自动化密钥单向加密/哈希存储，界面与响应零明文回显", "mcp/app", "已满足"),
         ("R-08", "归档与路径安全", "包内禁含 ../ 或软链接，SKILL.md name 合法无 @ 前缀，严禁占用保留服务名，回复禁露服务器底层路径", "全类别", "已满足"),
@@ -519,7 +519,7 @@ def _make_admission_review_workbook_bytes() -> bytes:
         ws_chk.column_dimensions[get_column_letter(ci)].width = w
 
     ws_info.merge_cells("A1:D1")
-    ws_info["A1"] = "「渝电光明」扩展能力与垂直业务场景准入申请审批单"
+    ws_info["A1"] = "「渝电小信」扩展能力与垂直业务场景准入申请审批单"
     ws_info["A1"].fill = f_banner
     ws_info["A1"].font = font_banner
     ws_info["A1"].alignment = Alignment(horizontal="center", vertical="center")
@@ -1332,7 +1332,7 @@ def build_extension_starter_kit_zip() -> Path:
     )
 
     review_xlsx = _make_admission_review_workbook_bytes()
-    root = "渝电光明底座扩展开发手册与脚手架包"
+    root = "渝电小信底座扩展开发手册与脚手架包"
     with zipfile.ZipFile(EXT_KIT_ZIP, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         # 顶层核心交付件
         zf.write(ONBOARD_DOCX, arcname=f"{root}/DSH平台场景接入手册.docx")

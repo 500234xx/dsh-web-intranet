@@ -15,6 +15,8 @@ set -e
 : "${DSH_PLATFORM_URL:?}"
 : "${JUPYTERHUB_API_TOKEN:?}"
 
+export NPM_CONFIG_STORE_DIR="${NPM_CONFIG_STORE_DIR:-/opt/dsh-web/pnpm-store}"
+export npm_config_store_dir="${NPM_CONFIG_STORE_DIR}"
 export npm_config_fetch_retries=1
 export npm_config_fetch_retry_mintimeout=1000
 export npm_config_fetch_retry_maxtimeout=3000
@@ -130,7 +132,10 @@ rm -f "${LIST}.raw"
 
 REMOTE_RESET_NONCE="$(cat "$RESET_NONCE_FILE" 2>/dev/null || true)"
 rm -f "$RESET_NONCE_FILE"
-LOCAL_RESET_NONCE="$(tr -d '[:space:]' < "$RESET_STAMP" 2>/dev/null || true)"
+LOCAL_RESET_NONCE=""
+if [ -f "$RESET_STAMP" ]; then
+    LOCAL_RESET_NONCE="$(tr -d '[:space:]' < "$RESET_STAMP" 2>/dev/null || true)"
+fi
 if [ -n "$REMOTE_RESET_NONCE" ] && [ "$REMOTE_RESET_NONCE" != "$LOCAL_RESET_NONCE" ]; then
     echo "[dsh-web] 收到插件运行环境重置指令 (${REMOTE_RESET_NONCE})，恢复镜像黄金 Profile" >&2
     purge_pnpm_caches

@@ -230,7 +230,7 @@ def pack_ui_kit() -> tuple[str, str] | None:
     meta.pop("private", None)
     meta.setdefault(
         "description",
-        "渝电光明青衡设计系统共享前端组件库（React 组件、单色图标与亮暗双模语义令牌）",
+        "渝电小信青衡 2.0 设计系统共享前端组件库（React 组件、单色图标与亮暗双模语义令牌）",
     )
     peer_deps = meta.get("peerDependencies") or {}
     if isinstance(peer_deps, dict) and peer_deps:

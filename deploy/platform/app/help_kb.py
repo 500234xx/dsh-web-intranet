@@ -1,6 +1,6 @@
 """内置图文技能 `skill-platform-help`（「平台使用帮助」）、同源配图路由与《DSH平台快速上手与常见问答》单一事实源。
 
-严守底座纯净边界：仅覆盖「渝电光明」平台通用底座能力（四大一级工作面、4 位内置工具型数字员工、4 项通用内置技能、
+严守底座纯净边界：仅覆盖「渝电小信」平台通用底座能力（四大一级工作面、4 位内置工具型数字员工、4 项通用内置技能、
 4 款官方开源本地连接器、10 款纯离线工作台插件［8 款通用默认开启（含去水印同源 Univer 0.6.2 办公编辑、
 dsh-md-plus 流程图与排版增强、全量隐藏底栏按钮的 dsh-genui 图表看板）+ 2 款专项按需开启］、纯个人多级层级资料库
 与 Univer 在线编辑及原生侧栏预览分工、全库/目录/文件三级问答、网页操作持久会话与
@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse, Response
 HELP_SKILL_ID = "skill-platform-help"
 HELP_SKILL_TITLE = "平台使用帮助"
 HELP_SKILL_DESC = (
-    "「渝电光明」平台功能图文使用指南与常见问答，涵盖四大工作面、4 位工具型数字员工、个人多级资料库、"
+    "「渝电小信」平台功能图文使用指南与常见问答，涵盖四大工作面、4 位工具型数字员工、个人多级资料库、"
     "Univer 办公在线编辑与原生侧栏预览、对话可视化图表配置、网页操作登录页暂停手动登录、工具箱 10 款纯离线插件与内网软件源。"
 )
 
@@ -31,7 +31,7 @@ HELP_IMAGE_SPECS: tuple[tuple[str, str, str], ...] = (
     (
         "home",
         "01_home_hero_and_nav.png",
-        "图 1：「渝电光明」工作台首页、四大一级工作面与 4 位内置工具型数字员工引导词",
+        "图 1：「渝电小信」工作台首页、四大一级工作面与 4 位内置工具型数字员工引导词",
     ),
     (
         "chat",
@@ -173,9 +173,9 @@ name: {HELP_SKILL_ID}
 description: {HELP_SKILL_DESC}
 ---
 
-# 「渝电光明」平台使用帮助（官方图文指南）
+# 「渝电小信」平台使用帮助（官方图文指南）
 
-当用户询问「渝电光明」平台底座的功能入口、内置数字员工与工具链、个人资料库目录管理、Univer 办公在线编辑与原生侧栏预览、对话可视化卡片配置、网页操作登录页手动登录、工具箱 10 款纯离线插件、我的工坊、内网软件源或管理后台操作方法时，请严格依据本指南分步作答，并在对应步骤下方原样保留配图 Markdown（`![图题](/services/platform/api/help/assets/<name>.png)`），切勿编造不存在的菜单或修改配图地址。
+当用户询问「渝电小信」平台底座的功能入口、内置数字员工与工具链、个人资料库目录管理、Univer 办公在线编辑与原生侧栏预览、对话可视化卡片配置、网页操作登录页手动登录、工具箱 10 款纯离线插件、我的工坊、内网软件源或管理后台操作方法时，请严格依据本指南分步作答，并在对应步骤下方原样保留配图 Markdown（`![图题](/services/platform/api/help/assets/<name>.png)`），切勿编造不存在的菜单或修改配图地址。
 
 ## 一、四大一级工作面、4 位内置工具型数字员工与双主题外观
 
@@ -250,7 +250,7 @@ def build_platform_quickstart_markdown(*, image_mode: str = "docs_rel") -> str:
         f"| {idx} | {q.split('：', 1)[-1]} | {why} | {how} |"
         for idx, (q, why, how, _img) in enumerate(QUICKSTART_FAQS, start=1)
     )
-    return f"""# 「渝电光明」（DSH 平台）快速上手与常见问答
+    return f"""# 「渝电小信」（DSH 平台）快速上手与常见问答
 
 > **适用范围**：平台全体员工与系统管理员日常案头速查（纯平台通用底座指南，与全员默认开启的内置技能「平台使用帮助」共享同一事实源）。
 
@@ -412,7 +412,7 @@ def build_platform_quickstart_docx() -> bytes:
 
     title_p = doc.add_paragraph()
     title_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    _font(title_p.add_run("「渝电光明」（DSH 平台）快速上手与常见问答"), size=18.0, bold=True, color=DARK)
+    _font(title_p.add_run("「渝电小信」（DSH 平台）快速上手与常见问答"), size=18.0, bold=True, color=DARK)
 
     sub_p = doc.add_paragraph()
     sub_p.alignment = WD_ALIGN_PARAGRAPH.CENTER

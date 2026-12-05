@@ -1,11 +1,11 @@
 ---
 name: skill-dsh-intranet-spec
-description: "「渝电光明」内网多用户平台定制与扩展开发规范手册（第二知识库）：涵盖原生 DSH Bundle 打包契约、随包 @deepseek-ai/dsh-agent-preset 数字员工同源提取、JupyterHub 子路径规则、青衡 @dsh-web/ui 设计令牌、/api/open/v1/* 服务中心开放接口及 7 项离线兼容性测试门禁。"
+description: "「渝电小信」内网多用户平台定制与扩展开发规范手册（第二知识库）：涵盖原生 DSH Bundle 打包契约、随包 @deepseek-ai/dsh-agent-preset 数字员工同源提取、JupyterHub 子路径规则、青衡 @dsh-web/ui 设计令牌、/api/open/v1/* 服务中心开放接口及 7 项离线兼容性测试门禁。"
 ---
 
-# 渝电光明（dsh-web-intranet）内网扩展与业务应用研发规范
+# 渝电小信（dsh-web-intranet）内网扩展与业务应用研发规范
 
-本技能作为原生 `dsh-doc`（第一知识库：DSH 内核 Cordis、槽位与插件生命周期）的配套**内网底座规范知识库（第二知识库）**。在编写供「渝电光明」平台导入的技能、功能插件或业务应用（`.tgz`）时，请同时遵守以下内网契约：
+本技能作为原生 `dsh-doc`（第一知识库：DSH 内核 Cordis、槽位与插件生命周期）的配套**内网底座规范知识库（第二知识库）**。在编写供「渝电小信」平台导入的技能、功能插件或业务应用（`.tgz`）时，请同时遵守以下内网契约：
 
 ## 1. 100% 原生 `@deepseek-ai/dsh` 制品契约（零私有打包方言）
 

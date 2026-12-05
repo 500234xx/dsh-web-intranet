@@ -75,7 +75,17 @@
   justify-content: space-between;
   gap: var(--q-space-4);
   margin-bottom: var(--q-space-5);
+  padding: var(--q-space-2) 0;
+  background-image: var(--q-glow-ambient);
   flex-wrap: wrap;
+}
+
+.q-topbar-ambient {
+  background-color: var(--q-glass-bg);
+  background-image: var(--q-glow-ambient);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--q-border-luminous);
 }
 
 .q-page-title {
@@ -124,11 +134,30 @@
   gap: var(--q-space-2);
 }
 
-/* 无框表面面板 —— 仅靠底色明度差分区，不画边框 */
+/* 表面面板与青衡 2.0 景深微光卡片 */
 .q-panel {
   background: var(--q-surface-1);
+  border: 1px solid var(--q-line);
+  box-shadow: var(--q-luminous-inset);
   border-radius: var(--q-radius-lg);
   padding: var(--q-space-6);
+  transition: transform var(--q-dur-2) var(--q-ease), opacity var(--q-dur-2) var(--q-ease), box-shadow var(--q-dur-2) var(--q-ease), border-color var(--q-dur-1) var(--q-ease);
+}
+
+.q-card {
+  background: var(--q-surface-0);
+  border: 1px solid var(--q-line);
+  border-radius: var(--q-radius-lg);
+  box-shadow: var(--q-luminous-inset);
+  padding: var(--q-space-4) var(--q-space-5);
+  will-change: transform, opacity;
+  transition: transform var(--q-dur-2) var(--q-ease), opacity var(--q-dur-2) var(--q-ease), box-shadow var(--q-dur-2) var(--q-ease), border-color var(--q-dur-1) var(--q-ease);
+}
+
+.q-card--interactive:hover {
+  transform: translateY(-1px);
+  border-color: var(--q-border-luminous);
+  box-shadow: var(--q-shadow-elevated);
 }
 
 .q-panel--compact {
@@ -137,6 +166,7 @@
 
 .q-panel--highlight {
   background: var(--q-brand-subtle);
+  border: 1px solid var(--q-border-luminous);
   border-radius: var(--q-radius-lg);
   padding: var(--q-space-5);
 }

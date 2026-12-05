@@ -39,3 +39,10 @@ deploy/fonts/*.otf
 deploy/fonts/*.woff
 deploy/fonts/*.woff2
 !deploy/fonts/README.md
+
+# Local vendor binary JARs (e.g. shaded ofdrw-renderer.jar baked into doc-service image)
+deploy/doc-service/vendor/*.jar
+deploy/tls/*.crt
+deploy/tls/*.key
+deploy/tls/*.csr
+deploy/tls/*.srl

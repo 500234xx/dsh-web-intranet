@@ -229,15 +229,15 @@ def test_isc_four_level_subtree_acl_and_business_app_upgrade(v2_env, monkeypatch
     assert r1.json()["category"] == "app"
     assert r1.json()["item"]["default_enabled"] is True
 
-    # 2. 管理员将督办工作台授权给第 3 级部门「信通部(d_xt)」
+    # 2. 管理员将督办工作台按人授权给员工 alice（以用户为中心极简 ACL）
     r_acl = client.patch(
         "/api/admin/catalog/dsh-web-supervision",
-        json={"visibility_mode": "orgs", "org_ids": ["d_xt"], "default_enabled": True},
+        json={"visibility_mode": "assigned", "usernames": ["alice"], "default_enabled": True},
         headers=adm_h,
     )
     assert r_acl.status_code == 200
 
-    # 3. 平滑发布升级 v0.2.0：验证 Verdaccio 合并两个版本且保留管理员配好的信通部 ACL
+    # 3. 平滑发布升级 v0.2.0：验证 Verdaccio 合并两个版本且保留管理员配好的按人授权 ACL
     sup_v2 = _make_tgz(
         {
             "name": "dsh-web-supervision",
@@ -249,7 +249,7 @@ def test_isc_four_level_subtree_acl_and_business_app_upgrade(v2_env, monkeypatch
     r2 = client.post("/api/admin/catalog", content=sup_v2, headers=adm_h)
     assert r2.status_code == 200, r2.text
     assert set(registry_docs["dsh-web-supervision"]["versions"].keys()) == {"0.1.0", "0.2.0"}
-    assert r2.json()["item"]["org_ids"] == ["d_xt"]
+    assert r2.json()["item"]["usernames"] == ["alice"]
 
     # 4. 第 4 级子班组「智能运检班(t_yj)」的 alice 实例启动拉取 /api/instance/market：
     #    因 t_yj 隶属 d_xt 子树，无需手工安装即自动挂载 v0.2.0 业务应用；而营销部 bob 不可见！
@@ -384,18 +384,19 @@ def test_workshop_egress_guard_publish_review_and_ban(v2_env, monkeypatch):
 
     r_sub = client.post(
         "/api/workshop/publish-requests",
-        json={"workshop_item_id": ws_id, "target_scope": "dept", "note": "运检班内部试用成熟"},
+        json={"workshop_item_id": ws_id, "target_scope": "assigned", "note": "运检班内部试用成熟"},
         headers=alice_h,
     )
     assert r_sub.status_code == 200
     req_id = r_sub.json()["request"]["id"]
 
-    # 4. 管理员审批通过：自动生成 .tgz 并按运检班组织范围上架至能力目录
+    # 4. 管理员审批通过：按用户级 assigned 授权范围上架至能力目录（默认赋予提交人 alice）
     r_app = client.post(f"/api/admin/publish-requests/{req_id}/approve", json={}, headers=adm_h)
     assert r_app.status_code == 200, r_app.text
     pub_pkg = r_app.json()["catalog_item"]["item"]
     assert pub_pkg == "@workshop/preset-alice-yj-helper"
-    assert r_app.json()["catalog_item"]["org_ids"] == ["t_yj"]
+    assert r_app.json()["catalog_item"]["visibility_mode"] == "assigned"
+    assert r_app.json()["catalog_item"]["usernames"] == ["alice"]
 
     # 5. 管理员巡检一键封禁后，alice 无法再更新被封禁工坊条目
     r_ban = client.post(
@@ -486,7 +487,7 @@ def test_personal_library_sync_search_prune_and_mcp_strict_isolation(v2_env):
 
     # 3. MCP 工具校验：library_search_chunks 与按 doc_id / rel_path 调用 library_read_document，且禁跨人读取
     alice_search = handle_library_mcp_call(
-        library, audit, "alice", "library_search_chunks", {"query": "双路由"}, is_admin=False
+        library, audit, "alice", "library_search_chunks", {"query": "双路由"}
     )
     assert alice_search["isError"] is False
     hits = json.loads(alice_search["content"][0]["text"])["hits"]
@@ -513,7 +514,7 @@ def test_personal_library_sync_search_prune_and_mcp_strict_isolation(v2_env):
 
     # bob 或管理员 admin 尝试读取 alice 的 doc_id 必须返回 isError=True
     assert handle_library_mcp_call(library, audit, "bob", "library_read_document", {"doc_id": doc_id})["isError"] is True
-    assert handle_library_mcp_call(library, audit, "admin", "library_read_document", {"doc_id": doc_id}, is_admin=True)["isError"] is True
+    assert handle_library_mcp_call(library, audit, "admin", "library_read_document", {"doc_id": doc_id})["isError"] is True
 
     # 4. prune_missing=True 自动清退工作空间已删除的旧草稿
     r_prune = client.post(
@@ -913,6 +914,10 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
         "skill-sgcc-isc-jump",
         "skill-sgcc-writing",
         "skill-sgcc-word",
+        "skill-sgcc-pptx",
+        "skill-audio-minutes",
+        "skill-chart-report",
+        "skill-multimodal-studio",
         "skill-dsh-intranet-spec",
     }
     assert all(s["default_enabled"] is True for s in skills if s["item"] != "skill-dsh-intranet-spec")
@@ -922,7 +927,7 @@ def test_plugins_manifest_seed_purge_and_market_index_filtering(tmp_path, monkey
     assert len(all_items["skill-sgcc-word"]["spec"]["files"]) == 6
     assert {m["item"] for m in mcps} == {"mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"}
     assert all(m["default_enabled"] is True for m in mcps)
-    assert len(plugins) == len(manifest["plugins"]) == 11
+    assert len(plugins) == len(manifest["plugins"]) == 18
 
     # 3 条重庆内网核心出站白名单由 _seed_internal_roles() 幂等预设且支持管理员停用不被重启覆盖
     seeded_egress = {r["target"]: r for r in main_mod.egress_store.list_rules()}
@@ -1283,9 +1288,17 @@ def test_phase1_security_hardening_contracts(v2_env, monkeypatch):
     inst_ws = client.get("/api/workshop/items", headers=alice_inst).json()["items"]
     assert next(x for x in inst_ws if x["id"] == mcp_ws_id)["spec"]["headers"]["Authorization"] == "Bearer RealSecretToken#999"
 
-    # 5. 同一工坊项重复提交上架审核自动合并单号；Verdaccio 不可达时严格返回 502（零假放行）；封禁同步下架
-    p1 = client.post("/api/workshop/publish-requests", json={"workshop_item_id": mcp_ws_id, "target_scope": "dept"}, headers=alice_brw)
-    p2 = client.post("/api/workshop/publish-requests", json={"workshop_item_id": mcp_ws_id, "target_scope": "company", "note": "更新范围"}, headers=alice_brw)
+    # 5. 同一工坊项重复提交上架审核自动合并单号；旧组织树范围 dept/company/orgs 严格 400；封禁同步下架
+    assert (
+        client.post(
+            "/api/workshop/publish-requests",
+            json={"workshop_item_id": mcp_ws_id, "target_scope": "dept"},
+            headers=alice_brw,
+        ).status_code
+        == 400
+    )
+    p1 = client.post("/api/workshop/publish-requests", json={"workshop_item_id": mcp_ws_id, "target_scope": "assigned"}, headers=alice_brw)
+    p2 = client.post("/api/workshop/publish-requests", json={"workshop_item_id": mcp_ws_id, "target_scope": "public", "note": "更新范围"}, headers=alice_brw)
     assert p1.status_code == 200 and p2.status_code == 200
     assert p1.json()["request"]["id"] == p2.json()["request"]["id"]
     req_id = p2.json()["request"]["id"]
@@ -1293,6 +1306,7 @@ def test_phase1_security_hardening_contracts(v2_env, monkeypatch):
     # V3 收敛后工坊能力（skill/mcp/preset）直接结构化落库不再推假 .tgz 进 Verdaccio，审批响应对浏览器会话严格掩码密钥头
     r_ok_pub = client.post(f"/api/admin/publish-requests/{req_id}/approve", json={}, headers=adm_brw)
     assert r_ok_pub.status_code == 200, r_ok_pub.text
+    assert r_ok_pub.json()["catalog_item"]["visibility_mode"] == "public"
     cat_pkg = r_ok_pub.json()["catalog_item"]["item"]
     assert "RealSecretToken#999" not in json.dumps(r_ok_pub.json())
     assert r_ok_pub.json()["catalog_item"]["spec"]["mcp"]["headers"]["Authorization"] == "******"
@@ -1302,7 +1316,7 @@ def test_phase1_security_hardening_contracts(v2_env, monkeypatch):
     client.post(f"/api/admin/workshop-items/{mcp_ws_id}/ban", json={"reason": "合规下线"}, headers=adm_brw)
     assert v2_env["catalog"].get_item(cat_pkg) is None
 
-    # 无组织归属账号申请本部门上架且管理员未指定 org_ids 时返回 400（绝不回退为 public 全员公开）
+    # 申请指定人员（assigned）上架时，审核通过默认先授权给申请人本人（绝不回退为 public 全员公开）
     orphan_h = {"x-test-user": "orphan_u", "x-test-source": "browser"}
     r_orphan_sk = client.post(
         "/api/workshop/skills",
@@ -1311,12 +1325,13 @@ def test_phase1_security_hardening_contracts(v2_env, monkeypatch):
     )
     orphan_req = client.post(
         "/api/workshop/publish-requests",
-        json={"workshop_item_id": r_orphan_sk.json()["item"]["id"], "target_scope": "dept"},
+        json={"workshop_item_id": r_orphan_sk.json()["item"]["id"], "target_scope": "assigned"},
         headers=orphan_h,
     ).json()["request"]["id"]
     r_orphan_app = client.post(f"/api/admin/publish-requests/{orphan_req}/approve", json={}, headers=adm_brw)
-    assert r_orphan_app.status_code == 400
-    assert "组织" in r_orphan_app.json()["error"]
+    assert r_orphan_app.status_code == 200
+    assert r_orphan_app.json()["catalog_item"]["visibility_mode"] == "assigned"
+    assert r_orphan_app.json()["catalog_item"]["usernames"] == ["orphan_u"]
 
 
 def test_phase2_catalog_workshop_and_html_extract_contracts(v2_env, monkeypatch):
@@ -1335,10 +1350,10 @@ def test_phase2_catalog_workshop_and_html_extract_contracts(v2_env, monkeypatch)
     assert "<script>" not in extracted and "alert(1)" not in extracted
     assert "核心路由器运行平稳无告警" in extracted
 
-    # 内置数字员工：独立单字头像（表/审/研/文）、零特定单位硬编码与底层库名
+    # 内置数字员工：独立单字头像（表/合/研/文）、零特定单位硬编码与底层库名
     expected_glyphs = {
         "preset-table-reconciler": "表",
-        "preset-contract-auditor": "审",
+        "preset-contract-auditor": "合",
         "preset-web-researcher": "研",
         "preset-doc-publisher": "文",
     }
@@ -1363,8 +1378,8 @@ def test_phase2_catalog_workshop_and_html_extract_contracts(v2_env, monkeypatch)
     )
     r_new_app = client.post("/api/admin/catalog", content=new_app_tgz, headers=adm_h)
     assert r_new_app.status_code == 200, r_new_app.text
-    assert r_new_app.json()["item"]["visibility_mode"] == "orgs"
-    assert r_new_app.json()["item"]["org_ids"] == []
+    assert r_new_app.json()["item"]["visibility_mode"] == "assigned"
+    assert r_new_app.json()["item"]["usernames"] == []
     alice_inst_items = client.get(
         "/api/instance/market",
         headers={"x-test-user": "alice", "x-test-source": "instance"},
@@ -1779,7 +1794,7 @@ def test_fullstack_all_in_one_tgz_deploy_gateway_acl_and_cleanup(v2_env, monkeyp
     client.patch(
         "/api/admin/catalog/dsh-web-equip-ledger",
         headers=adm_brw,
-        json={"visibility_mode": "orgs", "org_ids": ["d_xt"]},
+        json={"visibility_mode": "assigned", "usernames": ["alice"]},
     )
     assert client.get("/apps/equip-ledger/api/records", headers=ext_brw).status_code == 403
     # 实例通道禁止写操作
@@ -1823,6 +1838,10 @@ def test_builtin_presets_hygiene_and_tgz_ops_hardening(v2_env, monkeypatch):
         "skill-sgcc-isc-jump",
         "skill-sgcc-writing",
         "skill-sgcc-word",
+        "skill-sgcc-pptx",
+        "skill-audio-minutes",
+        "skill-chart-report",
+        "skill-multimodal-studio",
         "skill-dsh-intranet-spec",
     }
     for emp in BUILTIN_DIGITAL_EMPLOYEES:

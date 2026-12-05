@@ -1,4 +1,4 @@
-"""sgcc_mail_cli.py — 国网内网邮件纯 API 客户端命令行（适配渝电光明容器）。"""
+"""sgcc_mail_cli.py — 国网内网邮件纯 API 客户端命令行（适配渝电小信容器）。"""
 from __future__ import annotations
 
 import argparse

@@ -1,10 +1,11 @@
 import React from 'react';
-import { Icon, IconButton } from '@dsh-web/ui';
+import { Icon, IconButton, formatBytes } from '@dsh-web/ui';
 
 function FolderTreeBranch({
   nodes = [],
   depth = 0,
   selectedPath = '',
+  trashActive = false,
   expandedSet,
   onToggleExpand,
   onSelectFolder,
@@ -17,7 +18,7 @@ function FolderTreeBranch({
     const subFolders = (node.children || []).filter((c) => c.is_folder);
     const hasSubFolders = subFolders.length > 0;
     const isExpanded = expandedSet.has(node.relPath);
-    const isActive = selectedPath === node.relPath;
+    const isActive = !trashActive && selectedPath === node.relPath;
 
     return (
       <React.Fragment key={node.relPath}>
@@ -78,6 +79,7 @@ function FolderTreeBranch({
             nodes={subFolders}
             depth={depth + 1}
             selectedPath={selectedPath}
+            trashActive={trashActive}
             expandedSet={expandedSet}
             onToggleExpand={onToggleExpand}
             onSelectFolder={onSelectFolder}
@@ -92,13 +94,24 @@ function FolderTreeBranch({
 export function FolderTreeNav({
   rootNode,
   selectedPath = '',
+  trashActive = false,
+  trashCount = 0,
+  quota = null,
   expandedSet,
   onToggleExpand,
   onSelectFolder,
+  onSelectTrash,
   onNewSubfolder,
 }) {
   const topFolders = ((rootNode && rootNode.children) || []).filter((c) => c.is_folder);
   const totalFiles = (rootNode && rootNode.fileCount) || 0;
+
+  const usedBytes = Math.max(0, Number(quota?.used_bytes || 0));
+  const quotaMb = Math.max(1, Number(quota?.quota_mb || 2048));
+  const quotaBytes = quotaMb * 1024 * 1024;
+  const pct = Math.min(100, Math.max(0, (usedBytes / quotaBytes) * 100));
+  const quotaTone = pct >= 92 ? 'danger' : pct >= 80 ? 'warn' : 'brand';
+  const quotaLabel = quotaMb >= 1024 ? `${(quotaMb / 1024).toFixed(quotaMb % 1024 === 0 ? 0 : 1)} GB` : `${quotaMb} MB`;
 
   return (
     <aside className="q-lib-nav" aria-label="资料库文件夹树" data-testid="library-folder-tree">
@@ -118,7 +131,7 @@ export function FolderTreeNav({
 
       <div className="q-lib-tree-list">
         <div
-          className={`q-lib-tree-row${selectedPath === '' ? ' is-active' : ''}`}
+          className={`q-lib-tree-row${!trashActive && selectedPath === '' ? ' is-active' : ''}`}
           data-testid="folder-tree-root"
         >
           <span style={{ width: 20, flexShrink: 0 }} />
@@ -137,6 +150,7 @@ export function FolderTreeNav({
           nodes={topFolders}
           depth={0}
           selectedPath={selectedPath}
+          trashActive={trashActive}
           expandedSet={expandedSet}
           onToggleExpand={onToggleExpand}
           onSelectFolder={onSelectFolder}
@@ -144,8 +158,37 @@ export function FolderTreeNav({
         />
       </div>
 
-      <div className="q-lib-nav-foot">
-        对话生成的正式成果自动归入对应数字员工文件夹；本地上传默认归入「个人上传与笔记」。
+      <div className="q-lib-bottom-dock">
+        <button
+          type="button"
+          className={`q-lib-trash-btn${trashActive ? ' is-active' : ''}`}
+          data-testid="folder-tree-trash-btn"
+          onClick={() => (onSelectTrash ? onSelectTrash() : undefined)}
+        >
+          <Icon name="trash" size={15} />
+          <span className="q-lib-tree-name">回收站（7天保留）</span>
+          <span className="q-lib-tree-count">{trashCount}</span>
+        </button>
+
+        <div className="q-lib-quota-card" data-testid="library-quota-bar">
+          <div className="q-lib-quota-head">
+            <span>个人存储空间</span>
+            <span className="q-lib-quota-nums">
+              {formatBytes(usedBytes)} / {quotaLabel}
+            </span>
+          </div>
+          <div className="q-lib-quota-track" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
+            <div
+              className="q-lib-quota-fill"
+              data-tone={quotaTone}
+              style={{ width: `${usedBytes > 0 ? Math.max(2, pct) : 0}%` }}
+            />
+          </div>
+        </div>
+
+        <div className="q-lib-nav-foot">
+          对话生成的正式成果自动归入对应数字员工文件夹；删除文件在回收站保留 7 天。
+        </div>
       </div>
     </aside>
   );

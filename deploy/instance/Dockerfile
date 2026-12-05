@@ -69,7 +69,7 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright
 
 # dsh plugin 安装走 pnpm（profile 是 pnpm workspace）。全局装 pnpm 与官方 PDF MCP 服务；
 # 同时复用单份 Chromium 二进制供 Node @playwright/mcp、dsh-univer-office 与 Python playwright 共用（构建期实测验通）。
-RUN npm install -g pnpm@9.15.9 http-proxy@1.18.1 @playwright/mcp@0.0.86 @modelcontextprotocol/server-pdf@2.0.4 \
+RUN npm install -g pnpm@9.15.9 esbuild@0.25.0 http-proxy@1.18.1 @playwright/mcp@0.0.86 @modelcontextprotocol/server-pdf@2.0.4 \
     && /usr/local/lib/node_modules/@playwright/mcp/node_modules/.bin/playwright-core install --with-deps chromium \
     && ln -sfn "$(ls /root/.cache/ms-playwright/chromium-*/chrome-linux*/chrome | head -1)" /usr/bin/chromium \
     && python3 - <<'PY'
@@ -176,9 +176,12 @@ COPY plugins /opt/dsh-plugins/
 RUN chmod +x /opt/dsh-web/start.sh /opt/dsh-web/run-standaloneproxy.py /opt/dsh-web/browser-start.sh /opt/dsh-web/browser-stop.sh /usr/local/bin/dsh-open \
     && ln -sfn /usr/local/bin/dsh-open /opt/dsh-runtime/office/program/soffice
 
-RUN useradd -m -s /bin/bash dsh && mkdir -p /home/dsh /opt/dsh-web/golden-profile && chown dsh:dsh /home/dsh /opt/dsh-web/golden-profile \
-    && su -s /bin/bash dsh -c 'python3 /opt/dsh-web/bake-golden-profile.py' \
+ENV NPM_CONFIG_STORE_DIR=/opt/dsh-web/pnpm-store
+
+RUN useradd -m -s /bin/bash dsh && mkdir -p /home/dsh /opt/dsh-web/golden-profile /opt/dsh-web/pnpm-store && chown dsh:dsh /home/dsh /opt/dsh-web/golden-profile /opt/dsh-web/pnpm-store \
+    && su -s /bin/bash dsh -c 'NPM_CONFIG_STORE_DIR=/opt/dsh-web/pnpm-store python3 /opt/dsh-web/bake-golden-profile.py' \
     && chmod -R a+rX /opt/dsh-web/golden-profile \
+    && chown -R dsh:dsh /opt/dsh-web/pnpm-store \
     && su -s /bin/bash dsh -c 'python3 -' <<'PY'
 import base64, os, pathlib, shutil, subprocess, tempfile
 

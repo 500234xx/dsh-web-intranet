@@ -1704,8 +1704,8 @@ def test_doc_runtime_golden_native_bundles_and_host_business_app_contracts(tmp_p
 
     assert 'export DSH_DOC_RUNTIME_DIR="${DSH_DOC_RUNTIME_DIR:-/opt/dsh-runtime}"' in start_sh_txt
     assert 'export DSH_OPEN_API_URL="${DSH_OPEN_API_URL:-http://127.0.0.1:18935/api/open/v1}"' in start_sh_txt
-    assert "DSH_INSTANCE_MEM_LIMIT=3g" in env_example_txt
-    assert "${DSH_INSTANCE_MEM_LIMIT:-3g}" in compose_core_txt
+    assert "DSH_INSTANCE_MEM_LIMIT=2g" in env_example_txt
+    assert "${DSH_INSTANCE_MEM_LIMIT:-2g}" in compose_core_txt
     assert "doc-service:" in compose_core_txt
 
     # 2. community-bundles.py 原生二进制子包保留、异构 optionalDependencies 裁剪与 engines 剥离

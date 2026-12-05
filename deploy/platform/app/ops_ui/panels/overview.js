@@ -1,4 +1,5 @@
 import {
+  BASE,
   actionLabel,
   api,
   auditActorLabel,
@@ -9,34 +10,150 @@ import {
   switchPanel,
   toast,
   updateGlobalHealth,
+  updateOpsAlerts,
   updatePendingBadge,
 } from '../core.js';
 
-export async function renderOverview(view, toolsEl) {
-  const [ovRes, usageRes, uRes] = await Promise.all([
+const CAT_LABELS = {
+  app: '业务应用',
+  plugin: '工作台插件',
+  preset: '数字员工',
+  skill: '办公技能',
+  mcp: '扩展连接器',
+};
+
+let selectedDays = 30;
+
+function renderDailyTrendSvg(dailyTrend) {
+  const rows = Array.isArray(dailyTrend) ? dailyTrend : [];
+  if (!rows.length) {
+    return `<div class="q-subtle" style="padding:20px 0;text-align:center;">选定统计周期内暂无活跃与调用趋势数据</div>`;
+  }
+  const svgW = 760;
+  const svgH = 186;
+  const padL = 42;
+  const padR = 14;
+  const padT = 14;
+  const padB = 28;
+  const plotW = svgW - padL - padR;
+  const plotH = svgH - padT - padB;
+  const maxVal = Math.max(
+    4,
+    ...rows.map((r) => Math.max(Number(r.invocations || 0), Number(r.active_users || 0))),
+  );
+  const slotW = plotW / rows.length;
+  const pairW = Math.min(22, Math.max(3, slotW * 0.72));
+  const barW = Math.max(1.4, (pairW - (rows.length > 45 ? 0.6 : 1.6)) / 2);
+  const gapW = Math.max(0.4, pairW - barW * 2);
+  const labelStride = rows.length <= 10 ? 1 : rows.length <= 35 ? 5 : 15;
+
+  const gridLines = [0, 0.5, 1]
+    .map((ratio) => {
+      const y = (padT + plotH * (1 - ratio)).toFixed(1);
+      const tickVal = Math.round(maxVal * ratio);
+      return `
+        <line x1="${padL}" y1="${y}" x2="${svgW - padR}" y2="${y}" stroke="var(--q-chart-grid)" stroke-width="1" />
+        <text x="${padL - 6}" y="${Number(y) + 4}" text-anchor="end" fill="var(--q-text-3)" font-size="11">${tickVal}</text>
+      `;
+    })
+    .join('');
+
+  const barsAndLabels = rows
+    .map((r, idx) => {
+      const calls = Number(r.invocations || 0);
+      const uv = Number(r.active_users || 0);
+      const cx = padL + idx * slotW + slotW / 2;
+      const xCalls = cx - pairW / 2;
+      const xUv = xCalls + barW + gapW;
+      const hCalls = calls > 0 ? Math.max(3, (calls / maxVal) * plotH) : 1;
+      const hUv = uv > 0 ? Math.max(3, (uv / maxVal) * plotH) : 1;
+      const yCalls = padT + plotH - hCalls;
+      const yUv = padT + plotH - hUv;
+      const shortDate = String(r.date || '').slice(5);
+      const showLabel = idx === 0 || idx === rows.length - 1 || (idx % labelStride === 0 && rows.length - 1 - idx >= Math.ceil(labelStride / 2));
+      return `
+        <g>
+          <title>${esc(r.date)}：能力调用 ${calls} 次 · 活跃员工 ${uv} 人</title>
+          <rect x="${xCalls.toFixed(1)}" y="${yCalls.toFixed(1)}" width="${barW.toFixed(1)}" height="${hCalls.toFixed(1)}" rx="1.5" fill="var(--q-chart-1)" />
+          <rect x="${xUv.toFixed(1)}" y="${yUv.toFixed(1)}" width="${barW.toFixed(1)}" height="${hUv.toFixed(1)}" rx="1.5" fill="var(--q-chart-2)" />
+          ${
+            showLabel
+              ? `<text x="${cx.toFixed(1)}" y="${svgH - 8}" text-anchor="middle" fill="var(--q-text-3)" font-size="10.5">${esc(shortDate)}</text>`
+              : ''
+          }
+        </g>
+      `;
+    })
+    .join('');
+
+  return `
+    <div class="ops-trend-svg-wrap" data-testid="ops-daily-trend-chart">
+      <svg viewBox="0 0 ${svgW} ${svgH}" width="100%" height="${svgH}" role="img" aria-label="每日活跃与能力调用趋势图" style="display:block;font-family:var(--q-font-sans);">
+        ${gridLines}
+        ${barsAndLabels}
+      </svg>
+    </div>
+  `;
+}
+
+export async function renderOverview(view, toolsEl, opts = {}) {
+  if (opts && [7, 30, 90].includes(Number(opts.days))) {
+    selectedDays = Number(opts.days);
+  }
+  const [ovRes, usageRes, uRes, statsRes] = await Promise.all([
     api('/admin/overview'),
     api('/admin/ai-usage'),
     api('/admin/users'),
+    api(`/admin/stats/usage?days=${selectedDays}`),
   ]);
   const d = ovRes.data || {};
   const usage = usageRes.data || {};
   const users = (uRes.data && uRes.data.users) || [];
+  const stats = statsRes.data || {};
+  const capStats = Array.isArray(stats.by_capability) ? stats.by_capability : [];
+  const orgStats = Array.isArray(stats.by_org) ? stats.by_org : [];
+  const dailyTrend = Array.isArray(stats.daily_trend) ? stats.daily_trend : [];
+  const zeroCaps = Array.isArray(stats.zero_usage_capabilities) ? stats.zero_usage_capabilities : [];
+  const gwMetrics = stats.gateway_metrics || {};
+  const dedup = stats.global_dedup_totals || {};
+
   const userNameMap = new Map(users.map((u) => [u.username, u.real_name || u.username]));
   const catalogTitleMap = new Map(Object.entries(d.catalog_titles || {}));
 
   if (!view.isConnected) return;
   updatePendingBadge(d.pending_publish_requests || 0);
+  if (Array.isArray(stats.ops_alerts)) {
+    updateOpsAlerts(stats.ops_alerts);
+  }
 
   const health = Array.isArray(d.health) ? d.health : [];
-  if (health.length) updateGlobalHealth(health);
+  if (health.length) updateGlobalHealth(health, stats.ops_alerts);
   const pendingCount = Number(d.pending_publish_requests || 0);
   const idleCount = Array.isArray(d.instances_idle) ? d.instances_idle.length : 0;
 
   if (toolsEl) {
     toolsEl.innerHTML = `
+      <div class="q-seg" role="group" aria-label="统计周期切换">
+        <button type="button" class="q-seg__item" aria-pressed="${selectedDays === 7}" data-ov-days="7">近 7 天</button>
+        <button type="button" class="q-seg__item" aria-pressed="${selectedDays === 30}" data-ov-days="30">近 30 天</button>
+        <button type="button" class="q-seg__item" aria-pressed="${selectedDays === 90}" data-ov-days="90">近 90 天</button>
+      </div>
+      <button type="button" class="q-btn q-btn--primary q-btn--sm" id="btn-ov-export-xlsx">导出统计报表 (.xlsx)</button>
       <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-ov-recycle">回收闲置实例</button>
       <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-ov-refresh">刷新</button>
     `;
+    toolsEl.querySelectorAll('[data-ov-days]').forEach((btn) => {
+      btn.onclick = () => {
+        const nextDays = Number.parseInt(btn.getAttribute('data-ov-days') || '30', 10);
+        if ([7, 30, 90].includes(nextDays) && nextDays !== selectedDays) {
+          selectedDays = nextDays;
+          void renderOverview(view, toolsEl);
+        }
+      };
+    });
+    toolsEl.querySelector('#btn-ov-export-xlsx').onclick = () => {
+      window.open(`${BASE}/api/admin/stats/export.xlsx?days=${selectedDays}`, '_blank', 'noopener');
+    };
     toolsEl.querySelector('#btn-ov-refresh').onclick = () => renderOverview(view, toolsEl);
     toolsEl.querySelector('#btn-ov-recycle').onclick = async () => {
       const ok = await confirmModal({
@@ -84,19 +201,19 @@ export async function renderOverview(view, toolsEl) {
 
     <div class="q-metrics">
       <button type="button" class="q-metric" id="metric-users">
-        <span class="q-metric__label">活跃成员 / 总人数</span>
-        <span class="q-metric__value">${Number(d.users_active_today || 0)} / ${Number(d.users_total || 0)}</span>
+        <span class="q-metric__label">活跃成员 / 总人数（去重）</span>
+        <span class="q-metric__value">${Number(d.users_active_today || 0)} / ${Number(dedup.total_users ?? d.users_total ?? 0)}</span>
         <span class="q-metric__sub">在线工作台 ${Number(d.instances_running || 0)} 个${idleCount > 0 ? ` · 闲置 ${idleCount} 个` : ''}</span>
       </button>
       <button type="button" class="q-metric" id="metric-sessions">
         <span class="q-metric__label">今日对话会话</span>
         <span class="q-metric__value">${Number(d.sessions_today || 0)}</span>
-        <span class="q-metric__sub">东八区自然日已开展协作会话</span>
+        <span class="q-metric__sub">近 ${selectedDays} 日累计 ${Number(dedup.session_count || 0)} 会话（已剔除系统巡检）</span>
       </button>
       <button type="button" class="q-metric" data-tone="${pendingCount > 0 ? 'warn' : ''}" id="metric-catalog">
-        <span class="q-metric__label">已启用应用与数字员工</span>
+        <span class="q-metric__label">已上架场景与能力</span>
         <span class="q-metric__value">${Number(d.catalog_total || 0)}</span>
-        <span class="q-metric__sub">${pendingCount > 0 ? `${pendingCount} 项申请待审批` : '全员与部门按需分发就绪'}</span>
+        <span class="q-metric__sub">${pendingCount > 0 ? `${pendingCount} 项申请待审批` : '全员公开与按人精准授权就绪'}</span>
       </button>
       <button type="button" class="q-metric" id="metric-library">
         <span class="q-metric__label">个人资料库索引文档</span>
@@ -104,6 +221,178 @@ export async function renderOverview(view, toolsEl) {
         <span class="q-metric__sub">各成员工作空间已同步全文检索文档总数</span>
       </button>
     </div>
+
+    <section class="ops-card" style="display:flex;flex-direction:column;gap:12px;">
+      <div class="q-section-head" style="margin-bottom:0;">
+        <div>
+          <span class="q-section-title">每日活跃与能力调用趋势（近 ${selectedDays} 日）</span>
+          <span class="q-subtle" style="margin-left:8px;">按自然日统计真实员工去重活跃数与场景能力调用量（已剔除管理员巡检）</span>
+        </div>
+        <div class="ops-trend-legend">
+          <span><i class="ops-trend-swatch ops-trend-swatch--calls"></i>能力调用次数</span>
+          <span><i class="ops-trend-swatch ops-trend-swatch--users"></i>活跃员工数 (UV)</span>
+        </div>
+      </div>
+      ${renderDailyTrendSvg(dailyTrend)}
+    </section>
+
+    <section class="ops-card" style="display:flex;flex-direction:column;gap:12px;" data-testid="ops-gateway-quality-section">
+      <div class="q-section-head" style="margin-bottom:0;">
+        <div>
+          <span class="q-section-title">模型与工具执行质量（近 ${selectedDays} 日）</span>
+          <span class="q-subtle" style="margin-left:8px;">聚合开放能力网关、模型推理与工具执行日志耗时及报错分布</span>
+        </div>
+      </div>
+      <div class="q-metrics">
+        <div class="q-metric">
+          <span class="q-metric__label">总调用次数</span>
+          <span class="q-metric__value">${Number(gwMetrics.total_calls || 0).toLocaleString()}</span>
+          <span class="q-metric__sub">开放接口、模型与工具执行总计</span>
+        </div>
+        <div class="q-metric">
+          <span class="q-metric__label">平均响应耗时</span>
+          <span class="q-metric__value">${Number(gwMetrics.avg_duration_ms || 0)} ms</span>
+          <span class="q-metric__sub">具备耗时采样的真实调用均值</span>
+        </div>
+        <div class="q-metric" data-tone="${Number(gwMetrics.error_rate_pct || 0) >= 5 ? 'danger' : Number(gwMetrics.error_rate_pct || 0) >= 1 ? 'warn' : ''}">
+          <span class="q-metric__label">异常报错率</span>
+          <span class="q-metric__value">${Number(gwMetrics.error_rate_pct || 0).toFixed(2)}%</span>
+          <span class="q-metric__sub">异常次数 ${Number(gwMetrics.error_calls || 0)} 次</span>
+        </div>
+        <div class="q-metric" data-tone="${zeroCaps.length > 0 ? 'warn' : ''}">
+          <span class="q-metric__label">零调用闲置能力数</span>
+          <span class="q-metric__value">${zeroCaps.length}</span>
+          <span class="q-metric__sub">近 ${selectedDays} 日无任何调用记录</span>
+        </div>
+      </div>
+      ${
+        zeroCaps.length > 0
+          ? `<details class="ops-zero-details" data-testid="ops-zero-usage-strip">
+              <summary>
+                <span>零调用闲置能力提醒：近 ${selectedDays} 日共有 ${zeroCaps.length} 项已上架能力为 0 次调用</span>
+                <span class="q-subtle">展开查看明细 ›</span>
+              </summary>
+              <div class="ops-zero-tags">
+                ${zeroCaps
+                  .map(
+                    (z) =>
+                      `<span class="q-tag">${esc(z.title || z.id)} · ${esc(CAT_LABELS[z.category] || z.category)}</span>`,
+                  )
+                  .join('')}
+              </div>
+            </details>`
+          : `<div class="q-subtle">零调用闲置能力提醒：近 ${selectedDays} 日全部已上架能力均有真实调用记录。</div>`
+      }
+    </section>
+
+    <section class="ops-card" style="display:flex;flex-direction:column;gap:12px;">
+      <div class="q-section-head" style="margin-bottom:0;">
+        <div>
+          <span class="q-section-title">分场景与能力运营明细（近 ${selectedDays} 日）</span>
+          <span class="q-subtle" style="margin-left:8px;">含默认开启折算的真实启用人数与去系统调用独立活跃 UV</span>
+        </div>
+        <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="ov-export-xlsx-inline">导出三表合一报表 (.xlsx)</button>
+      </div>
+      <div class="q-table-wrap" style="max-height:320px;overflow:auto;">
+        <table class="q-table q-table--compact" data-testid="ops-stats-capability-table">
+          <thead>
+            <tr>
+              <th>场景与能力名称</th>
+              <th style="width:96px;">类型</th>
+              <th style="width:96px;">可见范围</th>
+              <th style="width:136px;">归口部门</th>
+              <th style="width:110px;">真实启用人数</th>
+              <th style="width:110px;">活跃人数 (UV)</th>
+              <th style="width:100px;">关联会话</th>
+              <th style="width:100px;">调用次数</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${
+              capStats.length
+                ? capStats
+                    .map(
+                      (r) => `
+                  <tr class="q-row">
+                    <td>
+                      <div style="display:flex;align-items:center;gap:6px;">
+                        <span style="font-weight:500;">${esc(r.title || r.item)}</span>
+                        ${r.featured ? '<span class="q-tag">重点推广</span>' : ''}
+                      </div>
+                      <div class="q-subtle" style="font-family:var(--q-font-mono);font-size:11.5px;">${esc(r.item)}</div>
+                    </td>
+                    <td><span class="q-tag">${esc(CAT_LABELS[r.category] || r.category)}</span></td>
+                    <td class="q-subtle">${r.visibility_mode === 'public' ? '全员公开' : '指定人员'}</td>
+                    <td class="q-subtle">${esc(r.owner_dept || '—')}</td>
+                    <td style="font-weight:500;">${Number(r.installed_users || 0)}</td>
+                    <td>${Number(r.active_users || 0)}</td>
+                    <td class="q-subtle">${Number(r.session_count || 0)}</td>
+                    <td style="font-weight:500;">${Number(r.call_count || 0)}</td>
+                  </tr>
+                `,
+                    )
+                    .join('')
+                : `<tr><td colspan="8" class="q-subtle" style="padding:18px;text-align:center;">暂无已上架场景或能力明细</td></tr>`
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="ops-card" style="display:flex;flex-direction:column;gap:12px;">
+      <div class="q-section-head" style="margin-bottom:0;">
+        <div>
+          <span class="q-section-title">分单位部门成效统计（近 ${selectedDays} 日 · 底部全局总人数按 DISTINCT 账号去重）</span>
+        </div>
+        <button type="button" class="q-btn q-btn--ghost q-btn--sm" id="ov-go-users-acl">用户与权限管理 ›</button>
+      </div>
+      <div class="q-table-wrap" style="max-height:300px;overflow:auto;">
+        <table class="q-table q-table--compact" data-testid="ops-stats-org-table">
+          <thead>
+            <tr>
+              <th>所属单位</th>
+              <th>所属部门</th>
+              <th style="width:104px;">登记人数</th>
+              <th style="width:104px;">已准入人数</th>
+              <th style="width:116px;">活跃人数 (UV)</th>
+              <th style="width:116px;">智能体会话数</th>
+              <th style="width:116px;">能力调用次数</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${
+              orgStats.length
+                ? orgStats
+                    .map(
+                      (r) => `
+                  <tr class="q-row">
+                    <td style="font-weight:500;">${esc(r.unit_name || '未填单位')}</td>
+                    <td class="q-muted">${esc(r.dept_name || '未填部门')}</td>
+                    <td>${Number(r.total_users || 0)}</td>
+                    <td>${Number(r.authorized_users || 0)}</td>
+                    <td style="font-weight:500;">${Number(r.active_users || 0)}</td>
+                    <td>${Number(r.session_count || 0)}</td>
+                    <td>${Number(r.call_count || 0)}</td>
+                  </tr>
+                `,
+                    )
+                    .join('')
+                : `<tr><td colspan="7" class="q-subtle" style="padding:18px;text-align:center;">暂无单位部门成效数据</td></tr>`
+            }
+          </tbody>
+          <tfoot>
+            <tr class="q-row" style="background:var(--q-surface-1);font-weight:600;">
+              <td colspan="2">全局总计（按唯一账号 DISTINCT 去重）</td>
+              <td>${Number(dedup.total_users || 0)}</td>
+              <td>${Number(dedup.authorized_users || 0)}</td>
+              <td>${Number(dedup.active_users || 0)}</td>
+              <td>${Number(dedup.session_count || 0)}</td>
+              <td>${Number(dedup.call_count || 0)}</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </section>
 
     <div class="ops-overview-grid">
       <div class="ops-col-stack">
@@ -177,19 +466,19 @@ export async function renderOverview(view, toolsEl) {
           <div class="ops-guide-grid">
             <button type="button" class="ops-guide-card" data-guide="service-center">
               <span class="ops-guide-card__title">打开服务中心（接口手册）</span>
-              <span class="ops-guide-card__desc">查阅 OpenAPI 3.1 智能体对话、模型池与公共能力接口并在线联调</span>
+              <span class="ops-guide-card__desc">查阅 OpenAPI 3.1 智能体对话、System-One 快速决策与公共文档接口</span>
             </button>
             <button type="button" class="ops-guide-card" data-guide="org-acl">
-              <span class="ops-guide-card__title">业务应用与能力授权</span>
-              <span class="ops-guide-card__desc">按四级组织树分发业务应用与数字员工，或执行 7 项离线兼容性预检</span>
+              <span class="ops-guide-card__title">能力展陈与精准授权</span>
+              <span class="ops-guide-card__desc">上传演示视频/操作手册，按全员公开或指定员工分发业务应用与数字员工</span>
             </button>
             <button type="button" class="ops-guide-card" data-guide="keep-alive">
-              <span class="ops-guide-card__title">花名册导入与实例配额</span>
-              <span class="ops-guide-card__desc">网页上传 Excel/CSV 组织花名册，配置准入范围与常驻保活</span>
+              <span class="ops-guide-card__title">Excel 一表批量导入授权</span>
+              <span class="ops-guide-card__desc">下载带能力字典的 Excel 模板，一次完成人员建档、登录准入与能力赋权</span>
             </button>
             <button type="button" class="ops-guide-card" data-guide="egress">
-              <span class="ops-guide-card__title">免命令行日志与联网策略</span>
-              <span class="ops-guide-card__desc">当前：${esc(egressModeText)}（支持一键导出脱敏诊断包与容器日志查看）</span>
+              <span class="ops-guide-card__title">反馈工单与原生轨迹巡检</span>
+              <span class="ops-guide-card__desc">处理员工反馈工单，当前联网：${esc(egressModeText)}</span>
             </button>
           </div>
         </section>
@@ -236,6 +525,12 @@ export async function renderOverview(view, toolsEl) {
     </div>
   `;
 
+  view.querySelector('#ov-export-xlsx-inline')?.addEventListener('click', () => {
+    window.open(`${BASE}/api/admin/stats/export.xlsx?days=${selectedDays}`, '_blank', 'noopener');
+  });
+  view.querySelector('#ov-go-users-acl')?.addEventListener('click', () => {
+    void switchPanel('foundation', { section: 'users' });
+  });
   view.querySelector('#ov-attention-strip')?.addEventListener('click', () => {
     void switchPanel('operations', { section: 'catalog', tab: 'reviews' });
   });
@@ -260,7 +555,7 @@ export async function renderOverview(view, toolsEl) {
       if (g === 'service-center') window.open('api-docs', '_blank', 'noopener');
       else if (g === 'org-acl') void switchPanel('operations', { section: 'catalog', tab: 'apps' });
       else if (g === 'keep-alive') void switchPanel('foundation', { section: 'users', tab: 'list' });
-      else if (g === 'egress') void switchPanel('monitoring', { section: 'logs' });
+      else if (g === 'egress') void switchPanel('monitoring', { section: 'feedback' });
     });
   });
 }

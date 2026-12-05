@@ -1,5 +1,5 @@
 import React, { memo, useEffect, useState } from 'react';
-import { Avatar } from '@dsh-web/ui';
+import { Avatar, stripPtcSuffix } from '@dsh-web/ui';
 import { resolveEmployeeChar } from '../defaults.js';
 import { useRuntimeRoster } from '../runtimeBus.js';
 
@@ -8,7 +8,8 @@ function readSessionPresetId(sessions, sessionId) {
     return 'standard';
   }
   const s = (sessions.list.getSnapshot().byId || {})[sessionId];
-  return (s && s.projectionValues && s.projectionValues.agentPreset) || 'standard';
+  const raw = (s && s.projectionValues && s.projectionValues.agentPreset) || 'standard';
+  return stripPtcSuffix(raw);
 }
 
 export const TurnSpeaker = memo(function TurnSpeaker({ sessionId, sessions }) {

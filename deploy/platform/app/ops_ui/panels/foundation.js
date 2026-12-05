@@ -1,3 +1,4 @@
+import { buildPanelSkeletonHtml } from '../core.js';
 import { renderCatalog } from './catalog.js';
 import { triggerPlatformBackupExport } from './external.js';
 import { renderUsers } from './users.js';
@@ -12,7 +13,7 @@ export async function renderFoundation(view, toolsEl, opts = {}) {
   view.innerHTML = `
     <div class="q-seg" role="group" aria-label="基础管控分栏" id="ops-foundation-seg" style="align-self:flex-start;">
       <button type="button" class="q-seg__item" aria-pressed="${activeSection === 'users'}" data-fnd-sec="users">
-        组织、用户与实例配额
+        用户与权限及实例配额
       </button>
       <button type="button" class="q-seg__item" aria-pressed="${activeSection === 'mirrors'}" data-fnd-sec="mirrors">
         离线软件源与数据备份
@@ -32,6 +33,9 @@ export async function renderFoundation(view, toolsEl, opts = {}) {
     subPanel.style.display = 'contents';
     const subTools = document.createElement('div');
     subTools.style.display = 'contents';
+    if (activeSection === 'users') {
+      subPanel.innerHTML = buildPanelSkeletonHtml();
+    }
     subView.replaceChildren(subPanel);
     if (toolsEl) toolsEl.replaceChildren(subTools);
 
@@ -45,6 +49,7 @@ export async function renderFoundation(view, toolsEl, opts = {}) {
 
       const catSlot = document.createElement('div');
       catSlot.style.display = 'contents';
+      catSlot.innerHTML = buildPanelSkeletonHtml();
       const backupCard = document.createElement('section');
       backupCard.className = 'ops-card';
       backupCard.innerHTML = `
@@ -52,7 +57,7 @@ export async function renderFoundation(view, toolsEl, opts = {}) {
           <div style="display:flex;flex-direction:column;gap:4px;">
             <span class="q-section-title">平台逻辑数据一键备份与跨版本无损恢复</span>
             <div class="q-subtle" style="line-height:1.6;">
-              导出包含平台全部 19 张核心逻辑表（ISC 组织人员、准入范围、能力目录、个人工坊、软件源元数据、联网规则与审计流水）及 SHA-256 完整性清单的 <code>.tar.gz</code> 归档包。
+              导出包含平台全部 26 张核心逻辑表（用户与权限、能力目录、开放服务分类、接入密钥、反馈工单、日活跃统计与审计流水，在线导出默认跳过展陈媒体大文件卷）及 SHA-256 完整性清单的 <code>.tar.gz</code> 归档包。
             </div>
           </div>
           <button type="button" class="q-btn q-btn--primary q-btn--md" id="fnd-export-backup-btn">导出逻辑备份包 (.tar.gz)</button>

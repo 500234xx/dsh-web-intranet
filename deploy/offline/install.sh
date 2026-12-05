@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 渝电光明（dsh-web-intranet）内网离线部署镜像包 —— 一键安装 / 平滑升级脚本
+# 渝电小信（dsh-web-intranet）内网离线部署镜像包 —— 一键安装 / 平滑升级脚本
 #
 # 用法：
 #   bash install.sh                                         # 默认高端口 31081，加载全部 10 个镜像并启动五子栈
@@ -235,7 +235,7 @@ CONTAINER_TIME="$(compose_stack "04-core" exec -T platform date '+%Y-%m-%d %H:%M
 
 say ""
 say "============================================================"
-say " 渝电光明（dsh-web-intranet）离线部署完成！"
+say " 渝电小信（dsh-web-intranet）离线部署完成！"
 say "============================================================"
 say " 访问地址:   ${FINAL_ORIGIN}"
 say " 运营管理台: ${FINAL_ORIGIN}/services/platform/ops"

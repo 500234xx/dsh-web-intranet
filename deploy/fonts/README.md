@@ -1,6 +1,16 @@
-# 生产公文字库免重构建挂载目录（`/opt/dsh-fonts`）
+# 渝电小信 · 国网公文与标准办公字库目录（`/opt/dsh-fonts`）
 
-本目录默认以只读方式挂载至 `doc-service`、员工工作台实例（`dsh-web-instance`）与全栈托管应用容器的 `/opt/dsh-fonts:ro`（亦可通过 `deploy/.env` 的 `DSH_EXTRA_FONTS_DIR=/data/fonts` 指向宿主机共享字库目录）。
+本目录随 `doc-service` 与用户工作台实例只读挂载至 `/opt/dsh-fonts:ro`，配合 `65-sgcc-doc-aliases.conf` 实现 **49 款真实办公字库置顶 + 开源等宽回退** 的公文与报表零失真渲染（涵盖 `.docx` / `.pptx` / `.xlsx` / `.ofd` / `.pdf` 及 `matplotlib` 统计图）：
 
-- **开箱即用底座（无需放入商业字体即可正常排版）**：镜像内置开源中日韩四体（宋 / 仿宋 / 楷 / 黑）与等宽兼容西文字体（`Liberation` / `Carlito` / `Caladea`），并配置 `/etc/fonts/conf.d/65-sgcc-doc-aliases.conf` 自动承接 `方正小标宋简体`、`仿宋_GB2312`、`方正黑体_GBK`、`楷体_GB2312`、`Times New Roman` 等公文标准字体名，杜绝缺字方块与折行漂移。
-- **零重构建增强（可选）**：若单位具备正版商业公文字体授权，将 `.ttf / .ttc / .otf / .woff2` 字库文件放入宿主机 `DSH_EXTRA_FONTS_DIR`（或本目录），容器启动自动执行 `fc-cache -f` 并向浏览器端 Univer 画布暴露同源 `@font-face`，无需重新构建任何 Docker 镜像（`*.ttf/*.ttc/*.otf/*.woff*` 已列入 `.gitignore`，不会误提交入仓）。
+1. **红头与公文核心四体（GB/T 9704）**：
+   - 红头大字：`FZCCHK.ttf`（`方正超粗黑_GBK` / `FZChaoCuHei-M10`）
+   - 标题二号小标宋：`FZXBSJW.ttf`（`FZXiaoBiaoSong-B05S` / `方正小标宋简体`）、`FZXBSK.ttf`（`方正小标宋_GBK`）
+   - 一级标题三号黑体：`FZHTK.ttf`（`方正黑体_GBK`）、`simhei.ttf`（`SimHei` / `黑体`）
+   - 二级标题三号楷体：`FZKTK.ttf`（`方正楷体_GBK`）、`simkai.ttf`（`KaiTi` / `楷体`）、`STKAITI.ttf`
+   - 正文三号仿宋：`仿宋_GB2312.ttf`（`FangSong_GB2312`）、`FZFSK.ttf`（`方正仿宋_GBK`）、`simfang.ttf`、`STFANGSO.ttf`
+2. **常用中文与西文办公字族**：
+   - 宋体/书宋/中宋：`FZSSK.ttf`、`simsun.ttc`、`simsunb.ttf`、`SimsunExtG.ttf`、`STSONG.ttf`、`STZHONGS.ttf`
+   - 现代无衬线与展示字体：`msyh*.ttc`（微软雅黑）、`Deng*.ttf`（等线）、`FZLSK.ttf`、`FZSTK.ttf`、`FZWBK.ttf`、`FZYTK.ttf`、`SIMLI.ttf`、`SIMYOU.ttf`、`STXIHEI.ttf`、`STXINGKA.ttf`、`STXINWEI.ttf`
+   - 西文与数字等宽兼容：`times*.ttf`（Times New Roman）、`arial*.ttf`、`calibri*.ttf`、`cambria*.ttc/ttf`、`consola.ttf`、`cour.ttf`
+
+如需在宿主机指定外部字库目录覆盖挂载，可在 `deploy/.env` 中配置 `DSH_EXTRA_FONTS_DIR=/path/to/fonts`，无需重新构建容器镜像。

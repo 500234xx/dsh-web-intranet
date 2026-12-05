@@ -10,12 +10,18 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 import asyncio
 import datetime
+import hashlib
 import hmac
+import io
 import ipaddress
 import json
+import logging
 import os
 import re
 import secrets
+import shutil
+import ssl
+import subprocess
 import threading
 import time
 import urllib.parse
@@ -26,20 +32,28 @@ from fastapi import FastAPI, Request
 from fastapi.responses import (
     JSONResponse, RedirectResponse, Response)
 from itsdangerous import BadSignature, URLSafeTimedSerializer
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect as sa_inspect, text
 
 from app.catalog import CatalogStore, register_catalog_routes
 from app.foundation import (
     AuditLog,
     AutomationKeyStore,
+    ConfigStore,
     KeepAliveStore,
     PlatformAccessStore,
     ServiceStore,
     UserStatusStore,
+    directory_snapshot,
+    get_product_name,
+    get_user_brief,
     now_iso,
     scrub_secrets,
 )
-from app.foundation_http import register_foundation
+from app.foundation_http import (
+    build_public_config_payload,
+    register_foundation,
+    stop_and_kick_hub_user,
+)
 from app.help_kb import register_help_routes
 from app.mirrors import register_mirrors_routes
 from app.library import (
@@ -63,6 +77,7 @@ from app.security import (
 
 
 
+logger = logging.getLogger("dsh.platform.main")
 HUB_API = os.environ["JUPYTERHUB_API_URL"].rstrip("/")
 # /api-ext 挂在 hub 根路径下（认证器注册的页面级路由），不在 /hub/api 下
 HUB_BASE = HUB_API.removesuffix("/api")
@@ -78,35 +93,92 @@ OAUTH_STATE_COOKIE = "dsh-platform-oauth"
 signer = URLSafeTimedSerializer(
     os.environ["DSH_PLATFORM_SECRET"], salt="dsh-platform"
 )
-# lock_timeout 防"某事务 idle 占着行锁"拖死整个服务；
-# idle_in_transaction_session_timeout 清掉客户端断开留下的事务
-engine = create_engine(
-    DATABASE_URL,
-    pool_pre_ping=True,
-    connect_args=(
-        {
-            "options": "-c lock_timeout=10s"
-                       " -c idle_in_transaction_session_timeout=30s"
-        }
-        if DATABASE_URL.startswith("postgresql")
-        else {}
-    ),
-)
+def _build_db_engine(
+    db_url: str | None = None,
+    *,
+    dialect_compat: str | None = None,
+    pool_size: int | None = None,
+    max_overflow: int | None = None,
+):
+    """创建平台数据库引擎：支持可配连接池（默认 20/30，recycle=1800s）与 GaussDB 会话参数兼容。"""
+    target_url = str(db_url if db_url is not None else DATABASE_URL).strip()
+    compat_mode = str(
+        dialect_compat
+        if dialect_compat is not None
+        else os.environ.get("DSH_DB_DIALECT_COMPAT", "")
+    ).strip().lower()
+    is_pg = target_url.startswith("postgresql")
+    is_sqlite = target_url.startswith("sqlite")
+    is_gaussdb = compat_mode == "gaussdb" or "gaussdb" in target_url.lower()
+
+    try:
+        resolved_pool_size = max(1, int(pool_size if pool_size is not None else os.environ.get("DSH_DB_POOL_SIZE", "20") or 20))
+    except (TypeError, ValueError):
+        resolved_pool_size = 20
+    try:
+        resolved_max_overflow = max(0, int(max_overflow if max_overflow is not None else os.environ.get("DSH_DB_MAX_OVERFLOW", "30") or 30))
+    except (TypeError, ValueError):
+        resolved_max_overflow = 30
+
+    connect_args: dict = {}
+    if is_pg and not is_gaussdb:
+        connect_args["options"] = (
+            "-c lock_timeout=10s"
+            " -c idle_in_transaction_session_timeout=30s"
+        )
+
+    engine_kwargs: dict = {
+        "pool_pre_ping": True,
+        "pool_recycle": 1800,
+        "connect_args": connect_args,
+    }
+    if not is_sqlite:
+        engine_kwargs["pool_size"] = resolved_pool_size
+        engine_kwargs["max_overflow"] = resolved_max_overflow
+
+    eng = create_engine(target_url, **engine_kwargs)
+    if is_pg and not is_gaussdb:
+        # 若实际连接的 GaussDB 未显式设 DSH_DB_DIALECT_COMPAT=gaussdb 且拒绝 idle_in_transaction_session_timeout，自动回退重试
+        from sqlalchemy import event as _sa_event
+
+        @_sa_event.listens_for(eng, "do_connect")
+        def _pg_gaussdb_connect_fallback(dialect, conn_rec, cargs, cparams):
+            try:
+                return dialect.connect(*cargs, **cparams)
+            except Exception as exc:
+                if "idle_in_transaction_session_timeout" in str(exc) and "options" in cparams:
+                    retry_params = {k: v for k, v in cparams.items() if k != "options"}
+                    cparams.pop("options", None)
+                    return dialect.connect(*cargs, **retry_params)
+                raise
+
+    return eng
+
+
+engine = _build_db_engine()
+
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     _seed_internal_roles()
     stop_event = asyncio.Event()
     daemon_task = asyncio.create_task(_keep_alive_daemon(stop_event))
+    gw_health_task = None
+    if hasattr(open_capability_registry, "health_probe_daemon"):
+        gw_health_task = asyncio.create_task(open_capability_registry.health_probe_daemon(stop_event))
     try:
         yield
     finally:
         stop_event.set()
         daemon_task.cancel()
-        try:
-            await daemon_task
-        except asyncio.CancelledError:
-            pass
+        if gw_health_task is not None:
+            gw_health_task.cancel()
+        for t in (daemon_task, gw_health_task):
+            if t is not None:
+                try:
+                    await t
+                except asyncio.CancelledError:
+                    pass
 
 
 app = FastAPI(title="dsh-web platform", lifespan=_lifespan)
@@ -193,32 +265,109 @@ def _maybe_touch_hub_activity(username: str) -> bool:
     return True
 
 
+TOKEN_USER_CACHE_TTL_SEC = 30.0
+USER_BRIEF_CACHE_TTL_SEC = 15.0
+SEEN_USER_WRITE_THROTTLE_SEC = 60.0
+
+_USER_CACHE_LOCK = threading.Lock()
+_TOKEN_USER_CACHE: dict[str, tuple[str, float]] = {}
+_USER_BRIEF_CACHE: dict[str, tuple[dict | None, float]] = {}
+_SEEN_USER_LAST_WRITE: dict[tuple[str, str], float] = {}
+
+
+def evict_user_caches(username: str | None = None) -> None:
+    """0ms 同步驱逐进程内令牌与用户档案缓存（账号启停、准入调整、角色变更、Excel 导入时立即调用）。"""
+    target = str(username or "").strip() if username is not None else None
+    with _USER_CACHE_LOCK:
+        if not target:
+            _TOKEN_USER_CACHE.clear()
+            _USER_BRIEF_CACHE.clear()
+            _SEEN_USER_LAST_WRITE.clear()
+            return
+        _USER_BRIEF_CACHE.pop(target, None)
+        stale_tokens = [k for k, (u, _) in _TOKEN_USER_CACHE.items() if u == target]
+        for k in stale_tokens:
+            _TOKEN_USER_CACHE.pop(k, None)
+        stale_seen = [k for k in _SEEN_USER_LAST_WRITE if k[0] == target]
+        for k in stale_seen:
+            _SEEN_USER_LAST_WRITE.pop(k, None)
+
+
+def _cached_user_brief(username: str) -> dict | None:
+    uname = str(username or "").strip()
+    if not uname:
+        return None
+    now_mono = time.monotonic()
+    with _USER_CACHE_LOCK:
+        cached = _USER_BRIEF_CACHE.get(uname)
+        if cached is not None and cached[1] > now_mono:
+            return dict(cached[0]) if cached[0] is not None else None
+    brief = get_user_brief(engine, uname)
+    with _USER_CACHE_LOCK:
+        _USER_BRIEF_CACHE[uname] = (dict(brief) if brief is not None else None, now_mono + USER_BRIEF_CACHE_TTL_SEC)
+    return brief
+
+
 def _seen_user(username: str, source: str) -> None:
-    """记下访问过的用户（兼作库读写通路的最小用例）。"""
-    with engine.begin() as conn:
-        conn.execute(
-            text(
-                "INSERT INTO seen_users (username, source) VALUES (:u, :s)"
-                " ON CONFLICT (username) DO UPDATE SET"
-                " source = :s, last_seen = CURRENT_TIMESTAMP"
-            ),
-            {"u": username, "s": source},
-        )
+    """记下访问过的用户（每用户每来源 60s 节流写库；首次访问立即落库）。"""
+    uname = str(username or "").strip()
+    src = str(source or "").strip()
+    if not uname:
+        return
+    now_mono = time.monotonic()
+    key = (uname, src)
+    with _USER_CACHE_LOCK:
+        last_ts = _SEEN_USER_LAST_WRITE.get(key)
+        if last_ts is not None and (now_mono - last_ts) < SEEN_USER_WRITE_THROTTLE_SEC:
+            return
+        _SEEN_USER_LAST_WRITE[key] = now_mono
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO seen_users (username, source) VALUES (:u, :s)"
+                    " ON CONFLICT (username) DO UPDATE SET"
+                    " source = :s, last_seen = CURRENT_TIMESTAMP"
+                ),
+                {"u": uname, "s": src},
+            )
+    except Exception:
+        with _USER_CACHE_LOCK:
+            _SEEN_USER_LAST_WRITE.pop(key, None)
+        raise
 
 
 def _user_for_token(token: str) -> str | None:
-    """用调用方的令牌问 hub 它是谁的；无效返回 None。"""
+    """用调用方的令牌问 hub 它是谁的（带 SHA-256 30s 短 TTL 内存缓存）；无效返回 None。"""
+    clean_tok = str(token or "").strip()
+    if not clean_tok:
+        return None
+    tok_sha = hashlib.sha256(clean_tok.encode("utf-8")).hexdigest()
+    now_mono = time.monotonic()
+    with _USER_CACHE_LOCK:
+        cached = _TOKEN_USER_CACHE.get(tok_sha)
+        if cached is not None and cached[1] > now_mono:
+            return cached[0]
     try:
         r = httpx.get(
             f"{HUB_API}/user",
-            headers={"Authorization": f"token {token}"},
+            headers={"Authorization": f"token {clean_tok}"},
             timeout=10,
         )
     except httpx.HTTPError:
         return None
     if r.status_code != 200:
+        with _USER_CACHE_LOCK:
+            _TOKEN_USER_CACHE.pop(tok_sha, None)
         return None
-    return r.json().get("name")
+    payload = r.json()
+    if isinstance(payload, dict) and payload.get("kind") == "service":
+        return None
+    resolved = payload.get("name") if isinstance(payload, dict) else None
+    if resolved:
+        with _USER_CACHE_LOCK:
+            _TOKEN_USER_CACHE[tok_sha] = (str(resolved), now_mono + TOKEN_USER_CACHE_TTL_SEC)
+    return resolved
 
 
 def _browser_user(request: Request) -> str | None:
@@ -232,23 +381,17 @@ def _browser_user(request: Request) -> str | None:
 
 
 def _user_profile(username: str) -> dict:
-    """读取本人 ISC 名录资料（姓名、工号、单位、部门路径、岗位、职务），供身份卡与设置页展示。"""
-    from app.foundation import directory_snapshot
-
-    try:
-        snap = directory_snapshot(engine)
-        for u in snap.get("users") or []:
-            if u.get("username") == username:
-                return {
-                    "display_name": u.get("real_name") or "",
-                    "employ_no": u.get("employ_no") or "",
-                    "company_name": u.get("company_name") or "",
-                    "dept": u.get("dept_path") or "",
-                    "position": u.get("position_name") or "",
-                    "duty": u.get("duty") or "",
-                }
-    except Exception:
-        pass
+    """按主键单行点查 + 15s 短缓存读取本人资料（彻底告别全表 directory_snapshot）。"""
+    brief = _cached_user_brief(username)
+    if brief is not None:
+        return {
+            "display_name": brief.get("real_name") or "",
+            "employ_no": brief.get("employ_no") or "",
+            "company_name": brief.get("company_name") or "",
+            "dept": brief.get("dept_path") or brief.get("dept") or "",
+            "position": brief.get("position_name") or "",
+            "duty": brief.get("duty") or "",
+        }
     return {
         "display_name": "",
         "employ_no": "",
@@ -268,16 +411,23 @@ def _is_instance_account_disabled(username: str) -> bool:
         return True
     if user_status_store.is_disabled(username):
         return True
-    try:
-        from app.foundation import directory_snapshot
-
-        snap = directory_snapshot(engine)
-        for u in snap.get("users") or []:
-            if u.get("username") == username:
-                return not bool(u.get("enabled", True))
-    except Exception:
-        pass
+    brief = _cached_user_brief(username)
+    if brief is not None:
+        return not bool(brief.get("enabled", True))
     return False
+
+
+def _whoami_public_extras() -> dict:
+    pub = build_public_config_payload(engine)
+    return {
+        "product_name": pub["product_name"],
+        "announcement": pub["announcement"],
+        "library_quota_mb": pub["library_quota_mb"],
+        "fast_mode_ptc_default": pub["fast_mode_ptc_default"],
+        "auto_thinking_upgrade": pub["auto_thinking_upgrade"],
+        "tls_ca_available": pub["tls_ca_available"],
+        "root_ca_url": pub["root_ca_url"],
+    }
 
 
 def whoami(request: Request):
@@ -290,16 +440,17 @@ def whoami(request: Request):
         if _is_instance_account_disabled(name):
             return JSONResponse({"error": "account disabled"}, status_code=401)
         if not access_store.is_platform_access_allowed(name):
+            prod = get_product_name(engine)
             return JSONResponse(
                 {
-                    "error": "当前账号暂未开通「渝电光明」平台使用权限，请联系管理员在运营管理台开通授权",
+                    "error": f"当前账号暂未开通「{prod}」平台使用权限，请联系管理员在运营管理台开通授权",
                     "code": "not_authorized",
                 },
                 status_code=403,
             )
         _seen_user(name, "instance")
         prof = _user_profile(name)
-        return {"username": name, "source": "instance", **prof}
+        return {"username": name, "source": "instance", **prof, **_whoami_public_extras()}
     name = _browser_user(request)
     if name:
         _check_enabled(name)
@@ -312,6 +463,7 @@ def whoami(request: Request):
             "source": "browser",
             **prof,
             "is_admin": _is_admin(name),
+            **_whoami_public_extras(),
         }
     return JSONResponse(
         {
@@ -387,11 +539,8 @@ def oauth_callback(request: Request, code: str = "", state: str = ""):
     if user_status_store.is_disabled(name):
         return JSONResponse({"error": "account disabled"}, status_code=403)
     if os.environ.get("DSH_IDP", "").strip().lower() == "isc":
-        from app.foundation import directory_snapshot
-
-        snap = directory_snapshot(engine)
-        umap = {u["username"]: u for u in (snap.get("users") or []) if u.get("username")}
-        if name in umap and not umap[name].get("enabled", True):
+        u_brief = _cached_user_brief(name)
+        if u_brief is not None and not u_brief.get("enabled", True):
             return JSONResponse({"error": "account disabled"}, status_code=403)
     else:
         directory = _users_directory()
@@ -399,7 +548,8 @@ def oauth_callback(request: Request, code: str = "", state: str = ""):
             return JSONResponse({"error": "account disabled"}, status_code=403)
     if not access_store.is_platform_access_allowed(name):
         accept = (request.headers.get("accept") or "").lower()
-        msg = "当前账号暂未开通「渝电光明」平台使用权限，请联系管理员在运营管理台开通授权"
+        prod = get_product_name(engine)
+        msg = f"当前账号暂未开通「{prod}」平台使用权限，请联系管理员在运营管理台开通授权"
         if "text/html" in accept and "application/json" not in accept:
             from fastapi.responses import HTMLResponse
 
@@ -471,7 +621,6 @@ async def mcp(request: Request):
                 name,
                 tool_name,
                 args,
-                is_admin=False,
             )
         raise ValueError(f"unknown tool: {tool_name}")
 
@@ -530,8 +679,9 @@ def _check_enabled(username: str):
 def _check_platform_access(username: str):
     """平台准入范围硬拦截：未纳入准入范围的账号拒绝访问任何平台页面与 API（403）。"""
     if not access_store.is_platform_access_allowed(username):
+        prod = get_product_name(engine)
         raise _AuthDenied(
-            "当前账号暂未开通「渝电光明」平台使用权限，请联系管理员在运营管理台开通授权",
+            f"当前账号暂未开通「{prod}」平台使用权限，请联系管理员在运营管理台开通授权",
             403,
         )
 
@@ -713,9 +863,10 @@ def _render_access_denied_html(username: str, display_name: str = "", message: s
     import html as _html
 
     who = _html.escape(f"{display_name}（{username}）" if display_name else username)
-    prod = _html.escape(os.environ.get("DSH_PRODUCT_NAME", "渝电光明"))
+    prod_raw = get_product_name(engine)
+    prod = _html.escape(prod_raw)
     msg = _html.escape(
-        message or f"当前账号暂未开通「{os.environ.get('DSH_PRODUCT_NAME', '渝电光明')}」平台使用权限，请联系管理员在运营管理台开通授权"
+        message or f"当前账号暂未开通「{prod_raw}」平台使用权限，请联系管理员在运营管理台开通授权"
     )
     who_line = f'当前登录账号为 <span class="who">{who}</span>。<br>' if who else ""
     return f"""<!DOCTYPE html>
@@ -781,7 +932,7 @@ def _render_forbidden_html(username: str, display_name: str = "") -> str:
 
     who = _html.escape(f"{display_name}（{username}）" if display_name else username)
     user_href = f"/user/{urllib.parse.quote(username, safe='')}/" if username else "/hub/home"
-    prod = _html.escape(os.environ.get("DSH_PRODUCT_NAME", "渝电光明"))
+    prod = _html.escape(get_product_name(engine))
     return f"""<!DOCTYPE html>
 <html lang="zh">
 <head>
@@ -1097,8 +1248,67 @@ def ops_reset_instance_plugins(username: str, request: Request):
     return JSONResponse(payload, status_code=code)
 
 
+def _extract_service_container_hint(raw_url: str) -> str:
+    host = (urllib.parse.urlparse(str(raw_url or "")).hostname or "").strip().lower()
+    if not host or host in ("localhost", "127.0.0.1", "::1"):
+        return ""
+    try:
+        ipaddress.ip_address(host)
+        return ""
+    except ValueError:
+        pass
+    return host if re.fullmatch(r"[a-z0-9][a-z0-9_.-]{1,63}", host) else ""
+
+
+def ops_log_targets(request: Request):
+    """返回 /ops 免 SSH 日志查看器可选目标：核心控制面组件、已接入外部场景服务（platform_services）与托管业务应用。"""
+    _, err = _require_admin(request)
+    if err:
+        return err
+    core_services = [
+        {"id": "platform", "label": "控制面与开放网关 (platform)"},
+        {"id": "hub", "label": "门户认证与实例调度 (hub)"},
+        {"id": "model-gateway", "label": "逻辑模型网关 (model-gateway)"},
+        {"id": "doc-service", "label": "离线公共文档处理 (doc-service)"},
+        {"id": "egress-proxy", "label": "受控出站代理 (egress-proxy)"},
+        {"id": "pypi", "label": "离线 Python/驱动软件源 (pypi)"},
+        {"id": "verdaccio", "label": "离线前端/插件制品源 (verdaccio)"},
+        {"id": "platform-db", "label": "平台主数据库 (platform-db)"},
+    ]
+    managed_apps: list[dict] = []
+    managed_svc_set: set[str] = set()
+    for ci in catalog_store.list_all():
+        if ci.get("category") != "app":
+            continue
+        msvc = str((ci.get("spec") or {}).get("managedService") or "").strip().lower()
+        if msvc:
+            managed_svc_set.add(msvc)
+            managed_apps.append({"svc": msvc, "title": ci.get("title") or ci["item"]})
+
+    external_services: list[dict] = []
+    for s in service_store.list():
+        sname = str(s.get("name") or "").strip().lower()
+        surl = str(s.get("url") or "").strip()
+        if not sname or sname in managed_svc_set or "://dsh-app-" in surl:
+            continue
+        external_services.append(
+            {
+                "name": sname,
+                "title": str(s.get("title") or sname).strip() or sname,
+                "url": surl,
+                "container_hint": _extract_service_container_hint(surl),
+            }
+        )
+    return {
+        "ok": True,
+        "core_services": core_services,
+        "external_services": external_services,
+        "managed_apps": managed_apps,
+    }
+
+
 async def ops_diagnostics_logs(request: Request):
-    """免 SSH 在线日志查看器：统一读取核心控制面服务、指定用户实例（含履约日志）或托管应用最近日志并脱敏。"""
+    """免 SSH 在线日志查看器：统一读取核心控制面服务、已接入外部场景服务、指定用户实例或托管应用最近日志并脱敏。"""
     _, err = _require_admin(request)
     if err:
         return err
@@ -1109,9 +1319,26 @@ async def ops_diagnostics_logs(request: Request):
     except ValueError:
         tail = 200
 
+    registered_svcs = {str(s.get("name") or "").strip().lower(): s for s in service_store.list()}
+    if scope == "core" and target.lower().startswith("service:"):
+        scope = "service"
+        target = target.split(":", 1)[1].strip()
+    elif scope == "core" and target.lower() in registered_svcs and target.lower() not in {
+        "hub", "platform", "model-gateway", "doc-service", "egress-proxy", "pypi", "verdaccio", "platform-db", "litellm-db"
+    }:
+        scope = "service"
+
     if scope == "core":
         path = "/logs/core"
         params = {"service": target.lower(), "tail": str(tail)}
+    elif scope == "service":
+        svc_key = target.lower()
+        svc_row = registered_svcs.get(svc_key)
+        if not svc_row:
+            return JSONResponse({"error": f"未在服务接入表登记的场景服务，拒绝读取容器日志: {target}"}, status_code=403)
+        hint = _extract_service_container_hint(str(svc_row.get("url") or ""))
+        path = "/logs/service"
+        params = {"service": svc_key, "tail": str(tail), **({"container_hint": hint} if hint else {})}
     elif scope == "instance":
         path = "/logs/instance"
         params = {"username": target, "tail": str(tail)}
@@ -1179,6 +1406,22 @@ async def ops_diagnostics_bundle(request: Request):
                         )
                         if lr.status_code == 200:
                             zf.writestr(f"logs/core-{svc}.log", scrub_secrets(str(lr.json().get("logs") or "")))
+                    except Exception:
+                        continue
+                for srow in service_store.list():
+                    sname = str(srow.get("name") or "").strip().lower()
+                    surl = str(srow.get("url") or "").strip()
+                    if not sname or "://dsh-app-" in surl:
+                        continue
+                    try:
+                        hint = _extract_service_container_hint(surl)
+                        sr = await cli.get(
+                            f"{GUARDIAN_URL}/logs/service",
+                            params={"service": sname, "tail": "200", **({"container_hint": hint} if hint else {})},
+                            headers={"Authorization": f"Bearer {SERVICE_TOKEN}"},
+                        )
+                        if sr.status_code == 200:
+                            zf.writestr(f"logs/service-{sname}.log", scrub_secrets(str(sr.json().get("logs") or "")))
                     except Exception:
                         continue
                 if target_user:
@@ -1484,10 +1727,11 @@ async def _execute_automation_trigger(_request: Request | None, body: dict, call
     if session_id and not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", session_id):
         return JSONResponse({"error": "非法的 session_id 格式"}, status_code=400)
     wait = bool(body.get("wait", False))
+    raw_timeout = body.get("timeout_sec", 180)
     try:
-        timeout_sec = max(5, min(600, int(body.get("timeout_sec", 120) or 120)))
+        timeout_sec = max(15, min(600, int(180 if raw_timeout is None or raw_timeout == "" else raw_timeout)))
     except (TypeError, ValueError):
-        return JSONResponse({"error": "timeout_sec 必须为整数"}, status_code=400)
+        return JSONResponse({"error": "timeout_sec 必须为 15~600 之间的整数"}, status_code=400)
 
     directory = await asyncio.to_thread(_users_directory)
     from app.foundation import directory_snapshot
@@ -1673,15 +1917,23 @@ async def ops_create_automation_key(request: Request):
         return JSONResponse({"error": "请求体必须是合法 JSON"}, status_code=400)
     name = str((body or {}).get("name") or "").strip() if isinstance(body, dict) else ""
     raw_scopes = body.get("scopes") if isinstance(body, dict) and "scopes" in body else None
+    raw_subjects = body.get("subjects") if isinstance(body, dict) and "subjects" in body else None
     try:
-        item, raw_token = automation_key_store.create_key(actor, name, scopes=raw_scopes)
+        item, raw_token = automation_key_store.create_key(
+            actor, name, scopes=raw_scopes, subjects=raw_subjects
+        )
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
     audit_store.record(
         actor,
         "automation_key_create",
         item["name"],
-        {"key_id": item["id"], "prefix": item["prefix"], "scopes": item["scopes"]},
+        {
+            "key_id": item["id"],
+            "prefix": item["prefix"],
+            "scopes_cnt": len(item["scopes"]),
+            "subjects_cnt": len(item.get("subjects") or []),
+        },
     )
     return {"ok": True, "item": item, "api_key": raw_token}
 
@@ -1701,6 +1953,7 @@ async def ops_update_automation_key(key_id: str, request: Request):
             actor,
             key_id,
             scopes=body.get("scopes") if "scopes" in body else None,
+            subjects=body.get("subjects") if "subjects" in body else None,
             name=body.get("name") if "name" in body else None,
         )
     except ValueError as exc:
@@ -1711,7 +1964,11 @@ async def ops_update_automation_key(key_id: str, request: Request):
         actor,
         "automation_key_update",
         updated["name"],
-        {"key_id": updated["id"], "scopes": updated["scopes"]},
+        {
+            "key_id": updated["id"],
+            "scopes_cnt": len(updated["scopes"]),
+            "subjects_cnt": len(updated.get("subjects") or []),
+        },
     )
     return {"ok": True, "item": updated}
 
@@ -1762,7 +2019,9 @@ async def ops_export_backup(request: Request):
         mod = _load_migration_tool_module()
         with tempfile.TemporaryDirectory(prefix="dsh-ops-backup-") as td:
             out_tar = Path(td) / "dsh-logical-backup.tar.gz"
-            manifest = mod.export_migration(out_tar, sa_engine=engine, skip_volumes=True)
+            manifest = mod.export_migration(
+                out_tar, sa_engine=engine, skip_volumes=True, exclude_media=True
+            )
             return out_tar.read_bytes(), manifest
 
     try:
@@ -1916,36 +2175,54 @@ def ops_health(request: Request):
     }
     for s in out_services:
         s["title"] = titles.get(s["name"], "")
-    return {"services": out_services}
+    return {"services": out_services, "ops_alerts": _collect_ops_alerts()}
 
 
-# ---- 唯一模型网关运营：员工端收敛为唯一逻辑模型（dsh-default / 渝电光明），后台维护主备池与热切换 ----
+# ---- 模型网关运营：极速模式（dsh-fast，默认关思考+开 PTC）与思考模式（dsh-default）两档路由池 ----
 
 _LITELLM = os.environ.get(
     "DSH_MODEL_GATEWAY_URL", "http://model-gateway:4000").rstrip("/")
 _LITELLM_KEY = os.environ.get("LITELLM_MASTER_KEY", "")
 
+THINKING_DIALECTS = ("none", "openai_reasoning", "qwen3_vllm", "deepseek_glm")
 
 _DEFAULT_MODEL_TIERS = [
     {
+        "id": "dsh-fast",
+        "name": "渝电小信 · 极速模式",
+        "fallbackTier": "dsh-default",
+        "contextWindow": 128000,
+    },
+    {
         "id": "dsh-default",
-        "name": "渝电光明 · 主力通用池",
+        "name": "渝电小信 · 思考模式",
         "default": "intranet-chat",
         "contextWindow": 200000,
     },
     {
-        "id": "dsh-fast",
-        "name": "渝电光明 · 轻量快答池",
-        "fallbackTier": "dsh-default",
-        "contextWindow": 128000,
-    },
-    {
         "id": "dsh-vl",
-        "name": "渝电光明 · 多模态视觉池",
+        "name": "渝电小信 · 多模态视觉池",
         "fallbackTier": "dsh-default",
         "contextWindow": 128000,
     },
 ]
+
+
+def _normalize_thinking_dialect(raw_val) -> str:
+    clean = str(raw_val or "none").strip().lower()
+    return clean if clean in THINKING_DIALECTS else "none"
+
+
+def build_thinking_dialect_params(dialect: str, *, enable_thinking: bool) -> dict:
+    """按节点 thinking_dialect 生成极速档（关闭思考）或思考档（开启思考）的协议注入参数。"""
+    d = _normalize_thinking_dialect(dialect)
+    if d == "qwen3_vllm":
+        return {"chat_template_kwargs": {"enable_thinking": bool(enable_thinking)}}
+    if d == "deepseek_glm":
+        return {"thinking": {"type": "enabled" if enable_thinking else "disabled"}}
+    if d == "openai_reasoning":
+        return {"reasoning_effort": "high" if enable_thinking else "low"}
+    return {}
 
 
 def _tier_defs() -> list:
@@ -1955,7 +2232,14 @@ def _tier_defs() -> list:
         tiers = []
     valid = [t for t in tiers if isinstance(t, dict) and t.get("id")]
     if not valid:
-        return [dict(x) for x in _DEFAULT_MODEL_TIERS]
+        prod = get_product_name(engine)
+        return [
+            {
+                **x,
+                "name": x["name"].replace("渝电小信", prod) if prod != "渝电小信" else x["name"],
+            }
+            for x in _DEFAULT_MODEL_TIERS
+        ]
     return valid
 
 
@@ -1965,6 +2249,17 @@ def _primary_model_id() -> str:
         if t["id"] == "dsh-default":
             return "dsh-default"
     return defs[0]["id"]
+
+
+def _default_chat_model_id() -> str:
+    want = (os.environ.get("DSH_DEFAULT_MODEL") or "dsh-fast").strip() or "dsh-fast"
+    defs = _tier_defs()
+    if any(t["id"] == want for t in defs):
+        return want
+    for t in defs:
+        if t["id"] == "dsh-fast":
+            return "dsh-fast"
+    return _primary_model_id()
 
 
 def _normalize_model_api_base(raw_url: str) -> str:
@@ -2097,7 +2392,7 @@ def _litellm(method: str, path: str, body=None) -> httpx.Response:
         json=body, timeout=15)
 
 
-def _litellm_params_for_node(m: dict) -> dict:
+def _litellm_params_for_node(m: dict, *, tier_id: str = "") -> dict:
     raw_url = str(m.get("endpoint_url") or m.get("base_url") or "").strip()
     api_base = _normalize_model_api_base(raw_url) if raw_url else "os.environ/LLM_UPSTREAM_BASE_URL"
     env_extra: dict[str, str] = {}
@@ -2136,6 +2431,16 @@ def _litellm_params_for_node(m: dict) -> dict:
         weight = 1
     if weight > 1:
         params["weight"] = min(weight, 100)
+
+    dialect = _normalize_thinking_dialect(m.get("thinking_dialect"))
+    if dialect != "none" and tier_id in ("dsh-fast", "dsh-default"):
+        dialect_payload = build_thinking_dialect_params(
+            dialect, enable_thinking=(tier_id == "dsh-default")
+        )
+        if "reasoning_effort" in dialect_payload:
+            params["reasoning_effort"] = dialect_payload["reasoning_effort"]
+        elif dialect_payload:
+            params["extra_body"] = dialect_payload
     return params
 
 
@@ -2153,7 +2458,7 @@ def _apply_tier_nodes(tier_id: str, pool_ids: list[str]) -> str | None:
                     _litellm("POST", "/model/delete",
                              {"id": (d.get("model_info") or {}).get("id")})
         for pid in valid_nodes:
-            params = _litellm_params_for_node(pool_map[pid])
+            params = _litellm_params_for_node(pool_map[pid], tier_id=tier_id)
             r = _litellm("POST", "/model/new",
                          {"model_name": tier_id, "litellm_params": params})
             if r.status_code != 200:
@@ -2218,9 +2523,19 @@ def ops_model_tiers(request: Request):
     eff_routes, inherited_from = _effective_tier_routes()
     tmap = {tid: (nodes[0] if nodes else "") for tid, nodes in eff_routes.items()}
     primary_id = _primary_model_id()
+    conf_all = ConfigStore(engine).get_all()
+    fast_ptc_default = str(conf_all.get("fast_mode_ptc_default") or "1").strip().lower() not in ("0", "false", "no")
+    auto_upgrade = str(conf_all.get("auto_thinking_upgrade") or "0").strip().lower() in ("1", "true", "yes")
+    dec_defn = open_capability_registry.get_definition("decision") or {}
+    decision_configured = bool(dec_defn.get("urls"))
     return {
         "primary_id": primary_id,
+        "default_model": _default_chat_model_id(),
         "backup_pool": _backup_pool_id(),
+        "fast_mode_ptc_default": fast_ptc_default,
+        "auto_thinking_upgrade": auto_upgrade,
+        "decision_configured": decision_configured,
+        "thinking_dialects": list(THINKING_DIALECTS),
         "tiers": [
             {
                 "id": t["id"],
@@ -2241,6 +2556,7 @@ def ops_model_tiers(request: Request):
                 "base_url": m.get("base_url", ""),
                 "endpoint_url": m.get("endpoint_url") or m.get("base_url", ""),
                 "weight": int(m.get("weight") or 1),
+                "thinking_dialect": _normalize_thinking_dialect(m.get("thinking_dialect")),
                 "has_api_key": bool(m.get("api_key")),
                 "headers": _mask_model_headers(m.get("headers")),
                 "contextWindow": m.get("contextWindow", ""),
@@ -2464,12 +2780,16 @@ async def ops_add_pool_model(request: Request):
     except (TypeError, ValueError):
         weight = 1
     custom_headers = _merge_model_headers(body.get("headers"), None)
+    raw_dialect = str(body.get("thinking_dialect") or "none").strip().lower()
+    if raw_dialect not in THINKING_DIALECTS:
+        return JSONResponse({"error": f"不支持的 thinking_dialect: {raw_dialect}"}, 400)
 
     entry: dict = {
         "id": mid,
         "name": str(body.get("name") or mid)[:80],
         "upstream": upstream,
         "weight": weight,
+        "thinking_dialect": raw_dialect,
     }
     if raw_ep:
         entry["endpoint_url"] = raw_ep
@@ -2541,11 +2861,16 @@ async def ops_update_pool_model(model_id: str, request: Request):
     except (TypeError, ValueError):
         weight = 1
 
+    raw_dialect = str(body.get("thinking_dialect", prev.get("thinking_dialect") or "none")).strip().lower()
+    if raw_dialect not in THINKING_DIALECTS:
+        return JSONResponse({"error": f"不支持的 thinking_dialect: {raw_dialect}"}, 400)
+
     updated: dict = {
         "id": model_id,
         "name": str(body.get("name") or prev.get("name") or model_id)[:80],
         "upstream": upstream,
         "weight": weight,
+        "thinking_dialect": raw_dialect,
     }
     if raw_ep:
         updated["endpoint_url"] = raw_ep
@@ -2673,6 +2998,15 @@ async def ops_set_tier(request: Request):
         return JSONResponse({"error": "bad json"}, 400)
     from app.foundation import ConfigStore
 
+    conf_store = ConfigStore(engine)
+    flags_updated = False
+    if "fast_mode_ptc_default" in body:
+        conf_store.set(name, "fast_mode_ptc_default", "1" if bool(body.get("fast_mode_ptc_default")) else "0")
+        flags_updated = True
+    if "auto_thinking_upgrade" in body:
+        conf_store.set(name, "auto_thinking_upgrade", "1" if bool(body.get("auto_thinking_upgrade")) else "0")
+        flags_updated = True
+
     raw_routes = body.get("pool_routes")
     raw_mapping = body.get("mapping")
     if not raw_routes and not raw_mapping and body.get("primary_pool"):
@@ -2695,6 +3029,18 @@ async def ops_set_tier(request: Request):
                 wanted_routes[str(tid)] = [val.strip()]
 
     if not wanted_routes:
+        if flags_updated:
+            eff_routes, _ = _effective_tier_routes()
+            all_cfg = conf_store.get_all()
+            return {
+                "ok": True,
+                "applied": {},
+                "pool_routes": _tier_routes(),
+                "effective_routes": eff_routes,
+                "backup_pool": _backup_pool_id(),
+                "fast_mode_ptc_default": str(all_cfg.get("fast_mode_ptc_default") or "1") not in ("0", "false"),
+                "auto_thinking_upgrade": str(all_cfg.get("auto_thinking_upgrade") or "0") in ("1", "true"),
+            }
         return JSONResponse(
             {"error": "mapping 或 pool_routes 不能为空", "code": "invalid_mapping"}, 400)
     valid_tiers = {t["id"]: t for t in _tier_defs()}
@@ -2851,13 +3197,24 @@ def ops_overview(request: Request):
     )
     with engine.connect() as conn:
         active_today = conn.execute(
-            text("SELECT COUNT(*) FROM seen_users"
-                 " WHERE last_seen >= :s AND last_seen < :e"),
+            text(
+                "SELECT COUNT(*) FROM seen_users"
+                " WHERE last_seen >= :s AND last_seen < :e"
+                " AND username <> 'automation'"
+                " AND username NOT LIKE 'key:%'"
+                " AND username NOT LIKE 'service:%'"
+            ),
             {"s": seen_start, "e": seen_end},
         ).scalar() or 0
         sessions_today = conn.execute(
-            text("SELECT COUNT(DISTINCT session_id) FROM action_log"
-                 " WHERE session_id <> '' AND at >= :s AND at < :e"),
+            text(
+                "SELECT COUNT(DISTINCT session_id) FROM action_log"
+                " WHERE session_id <> '' AND at >= :s AND at < :e"
+                " AND action <> 'admin_inspect_instance'"
+                " AND actor <> 'automation'"
+                " AND actor NOT LIKE 'key:%'"
+                " AND actor NOT LIKE 'service:%'"
+            ),
             {"s": utc_start_dt.isoformat(), "e": utc_end_dt.isoformat()},
         ).scalar() or 0
     health = ops_health(request)["services"]
@@ -2917,6 +3274,10 @@ def ops_overview(request: Request):
                     "SELECT preset_id, COUNT(*) AS cnt, COUNT(DISTINCT session_id) AS sess_cnt"
                     " FROM action_log"
                     " WHERE preset_id IS NOT NULL AND preset_id <> ''"
+                    " AND action <> 'admin_inspect_instance'"
+                    " AND actor <> 'automation'"
+                    " AND actor NOT LIKE 'key:%'"
+                    " AND actor NOT LIKE 'service:%'"
                     " GROUP BY preset_id"
                     " ORDER BY cnt DESC"
                 )
@@ -2966,9 +3327,9 @@ def _default_runtime_quotas() -> dict:
         cpu = float(os.environ.get("DSH_INSTANCE_CPU_LIMIT", "2") or 2)
     except ValueError:
         cpu = 2.0
-    mem = (os.environ.get("DSH_INSTANCE_MEM_LIMIT", "3g") or "3g").strip().lower()
+    mem = (os.environ.get("DSH_INSTANCE_MEM_LIMIT", "2g") or "2g").strip().lower()
     if not _MEM_SPEC_RE.match(mem):
-        mem = "3g"
+        mem = "2g"
     try:
         pids = int(os.environ.get("DSH_INSTANCE_PIDS_LIMIT", "512") or 512)
     except ValueError:
@@ -2999,7 +3360,7 @@ def _default_runtime_quotas() -> dict:
         "idle_timeout_minutes": idle_m,
         "browser_idle_minutes": max(0, browser_m),
         "spawn_http_timeout": spawn_t,
-        "default_model_tier": os.environ.get("DSH_DEFAULT_MODEL", "dsh-default").strip() or "dsh-default",
+        "default_model_tier": os.environ.get("DSH_DEFAULT_MODEL", "dsh-fast").strip() or "dsh-fast",
     }
 
 
@@ -3374,40 +3735,991 @@ async def ops_set_user_status(username: str, request: Request):
         return JSONResponse({"error": f"未找到成员账号: {target}"}, status_code=404)
 
     user_status_store.set_disabled(target, not enabled, actor=actor, reason=reason)
+    evict_user_caches(target)
     q_user = urllib.parse.quote(target, safe="")
-    stopped_servers = []
+    stopped_servers: list[str] = []
+    warnings: list[str] = []
     if not enabled:
-        h_user = _hub_user(target)
-        if h_user:
-            for sname in list((h_user.get("servers") or {}).keys()):
-                del_path = (
-                    f"/users/{q_user}/server"
-                    if sname in ("", "default")
-                    else f"/users/{q_user}/servers/{urllib.parse.quote(sname, safe='')}"
-                )
-                try:
-                    sr = _hub_delete(del_path)
-                    if sr.status_code in (200, 202, 204):
-                        stopped_servers.append(sname or "default")
-                except httpx.HTTPError:
-                    pass
-        try:
-            _hub_delete(f"/users/{q_user}")
-        except httpx.HTTPError:
-            pass
+        kick_res = stop_and_kick_hub_user(
+            target,
+            service_token=SERVICE_TOKEN,
+            hub_api_url=HUB_API,
+            hub_user_fn=_hub_user,
+            hub_delete_fn=_hub_delete,
+        )
+        stopped_servers = kick_res["stopped_servers"]
+        warnings.extend(kick_res["warnings"])
     else:
         try:
-            _hub_post(f"/users/{q_user}")
-        except httpx.HTTPError:
-            pass
+            pr = _hub_post(f"/users/{q_user}")
+            if pr.status_code not in (200, 201, 202, 409):
+                msg = f"在 Hub 恢复建档用户 {target} 失败（HTTP {pr.status_code}）"
+                logger.warning(msg)
+                warnings.append(msg)
+        except httpx.HTTPError as exc:
+            msg = f"在 Hub 恢复建档用户 {target} 通信失败：{exc}"
+            logger.warning(msg)
+            warnings.append(msg)
 
     audit_store.record(
         actor,
         "account_update",
         target,
-        {"enabled": enabled, "stopped": len(stopped_servers), **({"reason": reason} if reason else {})},
+        {
+            "enabled": enabled,
+            "stopped": len(stopped_servers),
+            "hub_synced": len(warnings) == 0,
+            **({"reason": reason} if reason else {}),
+            **({"warnings": warnings} if warnings else {}),
+        },
     )
-    return {"ok": True, "username": target, "enabled": enabled, "stopped": stopped_servers}
+    return {
+        "ok": len(warnings) == 0,
+        "hub_synced": len(warnings) == 0,
+        "username": target,
+        "enabled": enabled,
+        "stopped": stopped_servers,
+        "warnings": warnings,
+    }
+
+
+# ---- 问题反馈工单、管理员原生轨迹巡检核验与三 Sheet 运营统计导出 ----
+
+class FeedbackStore:
+    STATUSES = ("open", "in_progress", "resolved", "closed")
+
+    def __init__(self, db_engine):
+        self.engine = db_engine
+
+    def ensure(self) -> None:
+        if getattr(self.engine, "_dsh_feedback_ensured", False):
+            return
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE IF NOT EXISTS feedback_tickets ("
+                    " ticket_id VARCHAR(64) PRIMARY KEY,"
+                    " username VARCHAR(128) NOT NULL,"
+                    " session_id VARCHAR(128) DEFAULT '',"
+                    " preset_id VARCHAR(128) DEFAULT '',"
+                    " category VARCHAR(64) DEFAULT 'general',"
+                    " content TEXT NOT NULL,"
+                    " error_summary TEXT DEFAULT '',"
+                    " status VARCHAR(32) NOT NULL DEFAULT 'open',"
+                    " admin_reply TEXT DEFAULT '',"
+                    " created_at VARCHAR(64) NOT NULL,"
+                    " updated_at VARCHAR(64) NOT NULL)"
+                )
+            )
+        try:
+            self.engine._dsh_feedback_ensured = True
+        except Exception:
+            pass
+
+    @staticmethod
+    def _row_to_dict(r) -> dict:
+        sid = str(r.session_id or "")
+        uname = str(r.username or "")
+        q_u = urllib.parse.quote(uname, safe="")
+        q_s = urllib.parse.quote(sid, safe="")
+        return {
+            "ticket_id": str(r.ticket_id),
+            "username": uname,
+            "session_id": sid,
+            "preset_id": str(r.preset_id or ""),
+            "category": str(r.category or "general"),
+            "content": str(r.content or ""),
+            "error_summary": str(r.error_summary or ""),
+            "status": str(r.status or "open"),
+            "admin_reply": str(r.admin_reply or ""),
+            "created_at": str(r.created_at or ""),
+            "updated_at": str(r.updated_at or ""),
+            "inspect_url": f"/user/{q_u}/#inspect_session={q_s}" if (uname and sid) else (f"/user/{q_u}/" if uname else ""),
+        }
+
+    def create(
+        self,
+        username: str,
+        *,
+        content: str,
+        category: str = "general",
+        session_id: str = "",
+        preset_id: str = "",
+        error_summary: str = "",
+    ) -> dict:
+        self.ensure()
+        clean_content = str(content or "").strip()
+        if not clean_content:
+            raise ValueError("请填写问题反馈描述内容")
+        tid = f"tkt-{secrets.token_hex(6)}"
+        now = now_iso()
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO feedback_tickets"
+                    " (ticket_id, username, session_id, preset_id, category,"
+                    "  content, error_summary, status, admin_reply, created_at, updated_at)"
+                    " VALUES (:tid, :u, :sid, :pid, :cat, :cnt, :err, 'open', '', :at, :at)"
+                ),
+                {
+                    "tid": tid,
+                    "u": str(username).strip()[:128],
+                    "sid": str(session_id or "").strip()[:128],
+                    "pid": str(preset_id or "").strip()[:128],
+                    "cat": str(category or "general").strip()[:64] or "general",
+                    "cnt": clean_content[:4000],
+                    "err": scrub_secrets(str(error_summary or ""))[:2000],
+                    "at": now,
+                },
+            )
+        return self.get(tid) or {"ticket_id": tid}
+
+    def get(self, ticket_id: str) -> dict | None:
+        self.ensure()
+        with self.engine.connect() as conn:
+            r = conn.execute(
+                text("SELECT * FROM feedback_tickets WHERE ticket_id = :tid LIMIT 1"),
+                {"tid": str(ticket_id or "").strip()},
+            ).first()
+        return self._row_to_dict(r) if r else None
+
+    def list_tickets(self, *, username: str = "", status: str = "", q: str = "", limit: int = 200) -> list[dict]:
+        self.ensure()
+        clauses = []
+        params: dict = {"n": max(1, min(int(limit), 500))}
+        if username:
+            clauses.append("username = :u")
+            params["u"] = username
+        if status and status in self.STATUSES:
+            clauses.append("status = :st")
+            params["st"] = status
+        if q:
+            clauses.append("(content LIKE :q OR username LIKE :q OR session_id LIKE :q OR error_summary LIKE :q)")
+            params["q"] = f"%{q}%"
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                text(f"SELECT * FROM feedback_tickets{where} ORDER BY created_at DESC LIMIT :n"),
+                params,
+            ).all()
+        return [self._row_to_dict(r) for r in rows]
+
+    def count_pending(self) -> int:
+        self.ensure()
+        with self.engine.connect() as conn:
+            return int(
+                conn.execute(
+                    text("SELECT COUNT(*) FROM feedback_tickets WHERE status IN ('open', 'in_progress')")
+                ).scalar()
+                or 0
+            )
+
+    def update(self, ticket_id: str, *, status: str | None = None, admin_reply: str | None = None) -> dict | None:
+        cur = self.get(ticket_id)
+        if not cur:
+            return None
+        next_status = cur["status"]
+        if status is not None and str(status).strip():
+            cand = str(status).strip().lower()
+            if cand not in self.STATUSES:
+                raise ValueError(f"工单状态仅支持: {', '.join(self.STATUSES)}")
+            next_status = cand
+        next_reply = str(admin_reply).strip()[:3000] if admin_reply is not None else cur["admin_reply"]
+        now = now_iso()
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE feedback_tickets SET status = :st, admin_reply = :rp, updated_at = :at"
+                    " WHERE ticket_id = :tid"
+                ),
+                {"st": next_status, "rp": next_reply, "at": now, "tid": cur["ticket_id"]},
+            )
+        return self.get(cur["ticket_id"])
+
+
+feedback_store = FeedbackStore(engine)
+
+
+async def api_submit_feedback(request: Request):
+    uname, source = _identify(request)
+    if not uname or source not in ("browser", "instance"):
+        return JSONResponse({"error": "login required"}, status_code=401)
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "bad json"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "bad json"}, status_code=400)
+    try:
+        tkt = feedback_store.create(
+            uname,
+            content=str(body.get("content") or ""),
+            category=str(body.get("category") or "general"),
+            session_id=str(body.get("session_id") or ""),
+            preset_id=str(body.get("preset_id") or ""),
+            error_summary=str(body.get("error_summary") or ""),
+        )
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    audit_store.record(
+        uname,
+        "feedback_submit",
+        tkt["ticket_id"],
+        {"category": tkt.get("category", ""), "has_session": bool(tkt.get("session_id"))},
+        session_id=tkt.get("session_id", ""),
+        preset_id=tkt.get("preset_id", ""),
+    )
+    return {"ok": True, "ticket": tkt}
+
+
+def api_list_my_feedback(request: Request):
+    uname, source = _identify(request)
+    if not uname or source not in ("browser", "instance"):
+        return JSONResponse({"error": "login required"}, status_code=401)
+    return {"ok": True, "tickets": feedback_store.list_tickets(username=uname, limit=100)}
+
+
+def ops_list_feedback(request: Request):
+    _, err = _require_admin(request)
+    if err:
+        return err
+    st = (request.query_params.get("status") or "").strip().lower()
+    q = (request.query_params.get("q") or "").strip()
+    items = feedback_store.list_tickets(status=st, q=q, limit=300)
+    snap = directory_snapshot(engine)
+    umap = {u["username"]: u for u in (snap.get("users") or []) if u.get("username")}
+    for it in items:
+        u = umap.get(it["username"]) or {}
+        it["real_name"] = u.get("real_name") or it["username"]
+        it["unit_name"] = u.get("company_name") or ""
+        it["dept_name"] = u.get("dept") or u.get("dept_path") or ""
+    pending_cnt = feedback_store.count_pending()
+    return {
+        "ok": True,
+        "pending_count": pending_cnt,
+        "open_count": pending_cnt,
+        "tickets": items,
+    }
+
+
+async def ops_patch_feedback(ticket_id: str, request: Request):
+    actor, err = _require_admin(request)
+    if err:
+        return err
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "bad json"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "bad json"}, status_code=400)
+    try:
+        updated = feedback_store.update(
+            ticket_id,
+            status=body.get("status") if "status" in body else None,
+            admin_reply=body.get("admin_reply") if "admin_reply" in body else None,
+        )
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    if not updated:
+        return JSONResponse({"error": "反馈工单不存在"}, status_code=404)
+    audit_store.record(
+        actor,
+        "feedback_reply",
+        updated["ticket_id"],
+        {"status": updated["status"], "has_reply": bool(updated["admin_reply"])},
+    )
+    return {"ok": True, "ticket": updated}
+
+
+_INSPECT_AUDIT_THROTTLE: dict[tuple[str, str, str], float] = {}
+_INSPECT_LOCK = threading.Lock()
+
+
+def api_internal_verify_inspector(request: Request):
+    """内部快速巡检核验口（供实例 front-proxy.cjs 核验访问者是否为非属主 platform-admin，并记录 admin_inspect_instance 审计）。"""
+    target_user = (
+        request.query_params.get("target_user")
+        or request.query_params.get("owner")
+        or request.headers.get("x-dsh-target-user")
+        or request.headers.get("x-dsh-owner")
+        or ""
+    ).strip()
+    inspect_session = (
+        request.query_params.get("session_id")
+        or request.query_params.get("inspect_session")
+        or request.headers.get("x-dsh-inspect-session")
+        or ""
+    ).strip()
+
+    auth = (request.headers.get("authorization") or "").strip()
+    provided_tok = ""
+    if auth.lower().startswith("token "):
+        provided_tok = auth.split(None, 1)[1].strip()
+    elif auth.lower().startswith("bearer "):
+        provided_tok = auth.split(None, 1)[1].strip()
+
+    is_service_caller = bool(
+        provided_tok and SERVICE_TOKEN and secrets.compare_digest(provided_tok, SERVICE_TOKEN)
+    )
+    token_owner = ""
+    if not is_service_caller and provided_tok:
+        token_owner = str(_user_for_token(provided_tok) or "").strip()
+    is_owner_instance_caller = bool(
+        token_owner and (not target_user or token_owner == target_user)
+    )
+    if not is_service_caller and not is_owner_instance_caller:
+        return JSONResponse({"ok": False, "allowed": False, "error": "service or owner instance token required"}, status_code=403)
+    if not target_user and token_owner:
+        target_user = token_owner
+
+    raw_cookie_val = (
+        request.query_params.get("session_cookie")
+        or request.headers.get("x-dsh-session-cookie")
+        or ""
+    ).strip()
+    if not raw_cookie_val:
+        forwarded_cookies = request.headers.get("x-forwarded-cookie") or request.headers.get("cookie") or ""
+        for part in forwarded_cookies.split(";"):
+            kv = part.strip()
+            if kv.startswith(f"{SESSION_COOKIE}="):
+                raw_cookie_val = kv[len(SESSION_COOKIE) + 1 :].strip()
+                break
+
+    inspector = ""
+    if raw_cookie_val:
+        try:
+            inspector = str(signer.loads(raw_cookie_val, max_age=86400).get("u") or "").strip()
+        except BadSignature:
+            inspector = ""
+    if not inspector:
+        hub_tok = (request.query_params.get("hub_token") or request.headers.get("x-dsh-hub-token") or "").strip()
+        if hub_tok:
+            inspector = str(_user_for_token(hub_tok) or "").strip()
+    if not inspector:
+        inspector = (
+            request.query_params.get("inspector")
+            or request.query_params.get("username")
+            or ""
+        ).strip()
+
+    if not inspector or _is_instance_account_disabled(inspector) or not _is_admin(inspector):
+        return JSONResponse({"ok": False, "allowed": False, "error": "not platform-admin"}, status_code=403)
+
+    is_owner = bool(target_user and inspector == target_user)
+    if target_user and not is_owner:
+        now_m = time.monotonic()
+        t_key = (inspector, target_user, inspect_session)
+        should_log = False
+        with _INSPECT_LOCK:
+            last_m = _INSPECT_AUDIT_THROTTLE.get(t_key)
+            if last_m is None or (now_m - last_m) >= 60.0:
+                _INSPECT_AUDIT_THROTTLE[t_key] = now_m
+                should_log = True
+        if should_log:
+            audit_store.record(
+                inspector,
+                "admin_inspect_instance",
+                target_user,
+                {"read_only": True, **({"inspect_session": inspect_session} if inspect_session else {})},
+                session_id=inspect_session,
+            )
+
+    return {
+        "ok": True,
+        "allowed": True,
+        "username": inspector,
+        "inspector": inspector,
+        "target_user": target_user,
+        "is_admin": True,
+        "is_owner": is_owner,
+        "inspect_mode": not is_owner,
+        "read_only": not is_owner,
+    }
+
+
+def _parse_tls_cert_not_after_utc(cert_path: str) -> datetime.datetime | None:
+    """离线解析 X.509 PEM 证书到期时间（优先 stdlib ssl._ssl._test_decode_cert，回退 cryptography / openssl）。"""
+    if not cert_path or not os.path.isfile(cert_path):
+        return None
+    test_decode = getattr(getattr(ssl, "_ssl", None), "_test_decode_cert", None)
+    if callable(test_decode):
+        try:
+            decoded = test_decode(cert_path) or {}
+            not_after_raw = decoded.get("notAfter")
+            if not_after_raw:
+                epoch_sec = ssl.cert_time_to_seconds(not_after_raw)
+                return datetime.datetime.fromtimestamp(epoch_sec, tz=datetime.timezone.utc)
+        except Exception:
+            pass
+    try:
+        from cryptography import x509 as _x509
+
+        raw_pem = open(cert_path, "rb").read()
+        cert_obj = _x509.load_pem_x509_certificate(raw_pem)
+        dt_val = getattr(cert_obj, "not_valid_after_utc", None) or cert_obj.not_valid_after
+        if dt_val is not None:
+            return dt_val if dt_val.tzinfo else dt_val.replace(tzinfo=datetime.timezone.utc)
+    except Exception:
+        pass
+    try:
+        proc = subprocess.run(
+            ["openssl", "x509", "-enddate", "-noout", "-in", cert_path],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        if proc.returncode == 0 and "=" in proc.stdout:
+            val = proc.stdout.split("=", 1)[1].strip()
+            epoch_sec = ssl.cert_time_to_seconds(val)
+            return datetime.datetime.fromtimestamp(epoch_sec, tz=datetime.timezone.utc)
+    except Exception:
+        pass
+    return None
+
+
+def _collect_ops_alerts() -> list[dict]:
+    """主动采集宿主机/容器磁盘水位（>=80% warn / >=90% danger）与 TLS 证书剩余有效期（<30d warn / <7d danger）。"""
+    alerts: list[dict] = []
+    disk_targets: list[tuple[str, str]] = [("/", "系统分区 (/)")]
+    data_disk = os.environ.get("DSH_DATA_DISK_PATH", "").strip()
+    if data_disk and data_disk != "/":
+        disk_targets.append((data_disk, f"数据盘 ({data_disk})"))
+
+    seen_fs_stats: set[tuple[int, int, int]] = set()
+    for dpath, dlabel in disk_targets:
+        try:
+            du = shutil.disk_usage(dpath)
+        except OSError:
+            continue
+        if not du.total or du.total <= 0:
+            continue
+        sig = (int(du.total), int(du.used), int(du.free))
+        if dpath != "/" and sig in seen_fs_stats:
+            continue
+        seen_fs_stats.add(sig)
+        pct = round((du.used / du.total) * 100.0, 1)
+        free_gb = round(du.free / (1024 ** 3), 1)
+        if pct >= 90.0:
+            alerts.append(
+                {
+                    "level": "danger",
+                    "code": "disk_usage",
+                    "message": f"{dlabel} 磁盘使用率已达 {pct}%（仅剩 {free_gb} GB），请立即清理过期归档或扩容存储卷",
+                }
+            )
+        elif pct >= 80.0:
+            alerts.append(
+                {
+                    "level": "warn",
+                    "code": "disk_usage",
+                    "message": f"{dlabel} 磁盘使用率达 {pct}%（剩余 {free_gb} GB），建议提前规划扩容或执行定时备份清理",
+                }
+            )
+
+    explicit_cert = os.environ.get("DSH_TLS_CERT_FILE", "").strip()
+    cert_candidates = (
+        [explicit_cert]
+        if explicit_cert
+        else ["/etc/dsh-tls/server.crt", "/etc/dsh-tls/certs/server.crt"]
+    )
+    cert_path = next((p for p in cert_candidates if p and os.path.isfile(p)), "")
+    if cert_path:
+        not_after_utc = _parse_tls_cert_not_after_utc(cert_path)
+        if not_after_utc is not None:
+            rem_days = (not_after_utc - datetime.datetime.now(datetime.timezone.utc)).total_seconds() / 86400.0
+            rem_int = int(rem_days)
+            if rem_days < 0:
+                alerts.append(
+                    {
+                        "level": "danger",
+                        "code": "tls_cert_expiry",
+                        "message": f"HTTPS 服务端证书已过期 {abs(rem_int)} 天（{cert_path}），请立即轮换证书",
+                    }
+                )
+            elif rem_days < 7:
+                alerts.append(
+                    {
+                        "level": "danger",
+                        "code": "tls_cert_expiry",
+                        "message": f"HTTPS 服务端证书剩余有效期不足 7 天（仅剩 {max(0, rem_int)} 天），请尽快更新证书",
+                    }
+                )
+            elif rem_days < 30:
+                alerts.append(
+                    {
+                        "level": "warn",
+                        "code": "tls_cert_expiry",
+                        "message": f"HTTPS 服务端证书剩余有效期不足 30 天（剩余 {rem_int} 天），建议提前安排续签",
+                    }
+                )
+    return alerts
+
+
+_EXEC_GATEWAY_ACTIONS: frozenset[str] = frozenset(
+    {
+        "open_api_call",
+        "ai_call",
+        "tool_call",
+        "mcp_call",
+        "ptc_call",
+        "automation_trigger",
+        "turn_end",
+        "decision_evaluate",
+        "command",
+        "fetch_url",
+    }
+)
+
+
+def _compute_usage_statistics(days: int = 30) -> dict:
+    """聚合最近 N 天的总览指标、每日趋势、执行质量 KPI、零调用能力、分能力明细与分单位部门成效。"""
+    from zoneinfo import ZoneInfo
+
+    sh_tz = ZoneInfo("Asia/Shanghai")
+    clean_days = max(1, min(int(days or 30), 365))
+    sh_now = datetime.datetime.now(sh_tz)
+    since_dt = (sh_now - datetime.timedelta(days=clean_days - 1)).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    since_day = since_dt.strftime("%Y-%m-%d")
+    since_utc_iso = since_dt.astimezone(datetime.timezone.utc).isoformat()
+    seen_since = (
+        since_dt.astimezone(datetime.timezone.utc)
+        if engine.dialect.name == "postgresql"
+        else since_dt.astimezone(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    )
+
+    window_dates = [
+        (since_dt + datetime.timedelta(days=idx)).strftime("%Y-%m-%d")
+        for idx in range(clean_days)
+    ]
+    trend_users: dict[str, set[str]] = {d_str: set() for d_str in window_dates}
+    trend_calls: dict[str, int] = {d_str: 0 for d_str in window_dates}
+
+    def _to_shanghai_day(raw_val) -> str:
+        if raw_val is None:
+            return ""
+        if isinstance(raw_val, datetime.datetime):
+            dt_obj = raw_val if raw_val.tzinfo else raw_val.replace(tzinfo=datetime.timezone.utc)
+            return dt_obj.astimezone(sh_tz).strftime("%Y-%m-%d")
+        if isinstance(raw_val, datetime.date):
+            return raw_val.strftime("%Y-%m-%d")
+        s = str(raw_val).strip()
+        if not s:
+            return ""
+        norm = s.replace("Z", "+00:00")
+        if " " in norm and "T" not in norm:
+            norm = norm.replace(" ", "T", 1)
+        try:
+            dt_obj = datetime.datetime.fromisoformat(norm)
+            if dt_obj.tzinfo is None:
+                dt_obj = dt_obj.replace(tzinfo=datetime.timezone.utc)
+            return dt_obj.astimezone(sh_tz).strftime("%Y-%m-%d")
+        except ValueError:
+            return s[:10] if len(s) >= 10 else ""
+
+    snap = directory_snapshot(engine)
+    _, verdicts = access_store.evaluate_directory_users(snap)
+    users_by_name = {u["username"]: u for u in (snap.get("users") or []) if u.get("username")}
+    authorized_set = {u for u, (ok, _) in verdicts.items() if ok}
+
+    def _is_human_actor(actor_name: str) -> bool:
+        a = str(actor_name or "").strip()
+        if not a or a in ("automation", "isc", "system", "migration", "downgrade"):
+            return False
+        if a.startswith(("key:", "service:")):
+            return False
+        return True
+
+    catalog_items = catalog_store.list_all()
+    installed_counts = catalog_store.enabled_user_counts()
+    feedback_store.ensure()
+    catalog_store.ensure()
+
+    # 归一化数字员工别名 -> catalog item
+    preset_alias_to_item: dict[str, str] = {}
+    for ci in catalog_items:
+        item_id = ci["item"]
+        if ci["category"] == "preset":
+            pid = str((ci.get("spec") or {}).get("presetId") or "").strip()
+            for al in (item_id, item_id.removeprefix("preset-"), pid):
+                if al:
+                    preset_alias_to_item[al] = item_id
+
+    cap_users: dict[str, set[str]] = {}
+    cap_calls: dict[str, int] = {}
+    cap_sessions: dict[str, set[str]] = {}
+    active_human_users: set[str] = set()
+    user_sessions: dict[str, set[str]] = {}
+    user_calls: dict[str, int] = {}
+    user_org_fallback: dict[str, tuple[str, str]] = {}
+    gw_total_calls = 0
+    gw_error_calls = 0
+    gw_durations: list[int] = []
+
+    with engine.connect() as conn:
+        if sa_inspect(conn).has_table("seen_users"):
+            for r in conn.execute(
+                text("SELECT username, last_seen FROM seen_users WHERE last_seen >= :s"),
+                {"s": seen_since},
+            ):
+                un = str(r.username or "").strip()
+                if _is_human_actor(un):
+                    active_human_users.add(un)
+                    d_key = _to_shanghai_day(r.last_seen)
+                    if d_key in trend_users:
+                        trend_users[d_key].add(un)
+
+        if sa_inspect(conn).has_table("usage_daily"):
+            for r in conn.execute(
+                text(
+                    "SELECT day, item_kind, item_id, username, unit_name, dept_name, call_count"
+                    " FROM usage_daily WHERE day >= :d"
+                ),
+                {"d": since_day},
+            ):
+                un = str(r.username or "").strip()
+                iid = str(r.item_id or "").strip()
+                if not _is_human_actor(un) or not iid:
+                    continue
+                cnt = int(r.call_count or 0)
+                d_key = str(r.day or "").strip()[:10]
+                active_human_users.add(un)
+                if d_key in trend_users:
+                    trend_users[d_key].add(un)
+                    trend_calls[d_key] += cnt
+                cap_users.setdefault(iid, set()).add(un)
+                cap_calls[iid] = cap_calls.get(iid, 0) + cnt
+                user_calls[un] = user_calls.get(un, 0) + cnt
+                if r.unit_name or r.dept_name:
+                    user_org_fallback[un] = (str(r.unit_name or ""), str(r.dept_name or ""))
+
+        for r in conn.execute(
+            text(
+                "SELECT at, actor, action, target, session_id, preset_id, duration_ms, is_error"
+                " FROM action_log WHERE at >= :s AND action <> 'admin_inspect_instance'"
+            ),
+            {"s": since_utc_iso},
+        ):
+            act = str(r.action or "")
+            has_dur = r.duration_ms is not None
+            is_err = bool(r.is_error)
+            if act != "egress_blocked" and (
+                act in _EXEC_GATEWAY_ACTIONS or act == "assistant_step" or act.startswith("browser_") or has_dur
+            ):
+                gw_total_calls += 1
+                if is_err:
+                    gw_error_calls += 1
+                if has_dur:
+                    try:
+                        gw_durations.append(max(0, int(r.duration_ms)))
+                    except (TypeError, ValueError):
+                        pass
+
+            un = str(r.actor or "").strip()
+            if not _is_human_actor(un):
+                continue
+            sid = str(r.session_id or "")
+            pid = str(r.preset_id or "")
+            d_key = _to_shanghai_day(r.at)
+            if sid:
+                active_human_users.add(un)
+                user_sessions.setdefault(un, set()).add(sid)
+                if d_key in trend_users:
+                    trend_users[d_key].add(un)
+            if act in ("user_input", "turn_end", "open_api_call", "mcp_call", "ptc_call", "tool_call"):
+                active_human_users.add(un)
+                if d_key in trend_users:
+                    trend_users[d_key].add(un)
+                inc = 1 if act in ("user_input", "open_api_call") else 0
+                user_calls[un] = user_calls.get(un, 0) + inc
+                if inc and d_key in trend_calls:
+                    trend_calls[d_key] += inc
+            if pid and pid in preset_alias_to_item:
+                mapped_item = preset_alias_to_item[pid]
+                cap_users.setdefault(mapped_item, set()).add(un)
+                if act == "user_input":
+                    cap_calls[mapped_item] = cap_calls.get(mapped_item, 0) + 1
+                if sid:
+                    cap_sessions.setdefault(mapped_item, set()).add(sid)
+
+        open_tickets = feedback_store.count_pending()
+
+    by_capability: list[dict] = []
+    for ci in catalog_items:
+        iid = ci["item"]
+        by_capability.append(
+            {
+                "item": iid,
+                "title": ci["title"],
+                "category": ci["category"],
+                "visibility_mode": ci["visibility_mode"],
+                "owner_dept": ci.get("owner_dept") or "",
+                "featured": bool(ci.get("featured")),
+                "installed_users": int(installed_counts.get(iid, 0)),
+                "active_users": len(cap_users.get(iid, set())),
+                "session_count": len(cap_sessions.get(iid, set())),
+                "call_count": int(cap_calls.get(iid, 0)),
+            }
+        )
+    by_capability.sort(key=lambda x: (-x["call_count"], -x["active_users"], -x["installed_users"], x["item"]))
+
+    # 按 单位 × 部门 聚合（同时维护全局 DISTINCT username 去重汇总）
+    org_buckets: dict[tuple[str, str], dict] = {}
+    all_known_humans = (set(users_by_name.keys()) | active_human_users)
+    global_total_users: set[str] = set()
+    global_auth_users: set[str] = set()
+    global_active_users: set[str] = set()
+    global_sessions: set[str] = set()
+    global_calls_sum = 0
+
+    for uname in sorted(all_known_humans):
+        if not _is_human_actor(uname):
+            continue
+        u = users_by_name.get(uname) or {}
+        fb_unit, fb_dept = user_org_fallback.get(uname, ("", ""))
+        unit_name = str(u.get("company_name") or fb_unit or "未分配单位").strip()
+        dept_name = str(u.get("dept") or u.get("dept_path") or fb_dept or "未分配部门").strip()
+        key = (unit_name, dept_name)
+        b = org_buckets.setdefault(
+            key,
+            {
+                "unit_name": unit_name,
+                "dept_name": dept_name,
+                "_total_set": set(),
+                "_auth_set": set(),
+                "_active_set": set(),
+                "_sess_set": set(),
+                "call_count": 0,
+            },
+        )
+        b["_total_set"].add(uname)
+        global_total_users.add(uname)
+        is_auth = (uname in authorized_set) or access_store.is_platform_access_allowed(uname)
+        if is_auth:
+            b["_auth_set"].add(uname)
+            global_auth_users.add(uname)
+        if uname in active_human_users:
+            b["_active_set"].add(uname)
+            global_active_users.add(uname)
+        u_sids = user_sessions.get(uname, set())
+        b["_sess_set"].update(u_sids)
+        global_sessions.update(u_sids)
+        c_val = int(user_calls.get(uname, 0))
+        b["call_count"] += c_val
+        global_calls_sum += c_val
+
+    by_org: list[dict] = []
+    for b in org_buckets.values():
+        by_org.append(
+            {
+                "unit_name": b["unit_name"],
+                "dept_name": b["dept_name"],
+                "total_users": len(b["_total_set"]),
+                "authorized_users": len(b["_auth_set"]),
+                "active_users": len(b["_active_set"]),
+                "session_count": len(b["_sess_set"]),
+                "call_count": b["call_count"],
+            }
+        )
+    by_org.sort(key=lambda x: (-x["active_users"], -x["call_count"], x["unit_name"], x["dept_name"]))
+
+    daily_trend = [
+        {
+            "date": d_str,
+            "active_users": len(trend_users[d_str]),
+            "invocations": int(trend_calls[d_str]),
+        }
+        for d_str in window_dates
+    ]
+    zero_usage_capabilities = [
+        {
+            "id": r["item"],
+            "title": r["title"],
+            "category": r["category"],
+        }
+        for r in by_capability
+        if r["call_count"] == 0
+    ]
+    gateway_metrics = {
+        "total_calls": int(gw_total_calls),
+        "error_calls": int(gw_error_calls),
+        "error_rate_pct": round((gw_error_calls / gw_total_calls) * 100.0, 2) if gw_total_calls > 0 else 0.0,
+        "avg_duration_ms": int(round(sum(gw_durations) / len(gw_durations))) if gw_durations else 0,
+    }
+    ops_alerts = _collect_ops_alerts()
+
+    summary = {
+        "window_days": clean_days,
+        "since_day": since_day,
+        "total_users": len(global_total_users),
+        "authorized_users": len(global_auth_users),
+        "active_users": len(global_active_users),
+        "total_sessions": len(global_sessions),
+        "total_calls": global_calls_sum,
+        "catalog_total": len(catalog_items),
+        "zero_usage_count": len(zero_usage_capabilities),
+        "open_feedback_tickets": open_tickets,
+    }
+    return {
+        "ok": True,
+        "window_days": clean_days,
+        "overview": summary,
+        "daily_trend": daily_trend,
+        "zero_usage_capabilities": zero_usage_capabilities,
+        "gateway_metrics": gateway_metrics,
+        "ops_alerts": ops_alerts,
+        "by_capability": by_capability,
+        "by_org": by_org,
+        "global_dedup_totals": {
+            "total_users": len(global_total_users),
+            "authorized_users": len(global_auth_users),
+            "active_users": len(global_active_users),
+            "session_count": len(global_sessions),
+            "call_count": global_calls_sum,
+        },
+    }
+
+
+def ops_stats_usage(request: Request):
+    _, err = _require_admin(request)
+    if err:
+        return err
+    try:
+        days = int(request.query_params.get("days") or 30)
+    except ValueError:
+        days = 30
+    return _compute_usage_statistics(days=days)
+
+
+def ops_stats_export_xlsx(request: Request):
+    """生成三 Sheet 标准运营成效统计报表（总览指标 / 分场景与能力运营明细 / 分单位部门成效［全局去重］）。"""
+    _, err = _require_admin(request)
+    if err:
+        return err
+    try:
+        days = int(request.query_params.get("days") or 30)
+    except ValueError:
+        days = 30
+    stats = _compute_usage_statistics(days=days)
+    ov = stats["overview"]
+    dedup = stats["global_dedup_totals"]
+    prod = get_product_name(engine)
+
+    import openpyxl
+    from openpyxl.styles import Alignment, Font, PatternFill
+
+    wb = openpyxl.Workbook()
+    hdr_fill = PatternFill(fill_type="solid", start_color="006B5B", end_color="006B5B")
+    sub_fill = PatternFill(fill_type="solid", start_color="E6F2EF", end_color="E6F2EF")
+    hdr_font = Font(name="Microsoft YaHei", size=11, bold=True, color="FFFFFF")
+    bold_font = Font(name="Microsoft YaHei", size=10, bold=True)
+    body_font = Font(name="Microsoft YaHei", size=10)
+
+    def _style_header(ws, count: int, widths: list[int]):
+        for c in range(1, count + 1):
+            cell = ws.cell(row=1, column=c)
+            cell.fill = hdr_fill
+            cell.font = hdr_font
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+        for idx, w in enumerate(widths, start=1):
+            ws.column_dimensions[openpyxl.utils.get_column_letter(idx)].width = w
+
+    # Sheet 1: 总览指标
+    ws1 = wb.active
+    ws1.title = "总览指标"
+    ws1.append(["指标名称", "统计数值", "统计口径说明"])
+    _style_header(ws1, 3, [28, 18, 52])
+    gw = stats.get("gateway_metrics") or {}
+    s1_rows = [
+        ("平台名称", prod, "当前平台品牌标识"),
+        ("统计周期（天）", ov["window_days"], f"自 {ov['since_day']} 起至今日（北京时间）"),
+        ("纳管总人数（全局去重）", ov["total_users"], "按 DISTINCT username 去重，剔除系统与自动化密钥"),
+        ("已开通准入人数（全局去重）", ov["authorized_users"], "满足平台登录准入策略的唯一实名员工数"),
+        ("活跃使用人数 UV（全局去重）", ov["active_users"], "周期内发生真实会话或应用调用的唯一员工数（剔除管理员巡检）"),
+        ("累计智能体会话数", ov["total_sessions"], "真实员工智能体交互会话数"),
+        ("累计场景与能力调用次数", ov["total_calls"], "业务应用访问与智能体任务调用总次数"),
+        ("模型与工具执行总次数", gw.get("total_calls", 0), "周期内开放网关、模型与工具执行日志总数"),
+        ("平均执行响应耗时 (ms)", gw.get("avg_duration_ms", 0), "周期内具备耗时记录的模型与工具调用均值"),
+        ("执行异常报错率 (%)", gw.get("error_rate_pct", 0.0), "周期内执行错误事件占执行总次数比例"),
+        ("已上架场景与能力总数", ov["catalog_total"], "含业务应用、工作台插件、数字员工、技能与连接器"),
+        ("周期零调用闲置能力数", len(stats.get("zero_usage_capabilities") or []), "周期内调用次数为 0 的已上架能力数量"),
+        ("待处理反馈工单数", ov["open_feedback_tickets"], "状态为 open 或 in_progress 的员工反馈工单"),
+    ]
+    for r_vals in s1_rows:
+        ws1.append(list(r_vals))
+        for c in range(1, 4):
+            ws1.cell(row=ws1.max_row, column=c).font = body_font
+
+    # Sheet 2: 分场景与能力运营明细
+    ws2 = wb.create_sheet("分场景与能力运营明细")
+    ws2.append(["能力ID", "能力名称", "能力分类", "可见范围", "归口部门", "重点推广", "真实启用人数", "周期活跃人数(UV)", "关联会话数", "周期调用次数"])
+    _style_header(ws2, 10, [30, 24, 14, 14, 20, 12, 16, 18, 14, 16])
+    for row in stats["by_capability"]:
+        ws2.append(
+            [
+                row["item"],
+                row["title"],
+                row["category"],
+                row["visibility_mode"],
+                row["owner_dept"],
+                "是" if row["featured"] else "否",
+                row["installed_users"],
+                row["active_users"],
+                row["session_count"],
+                row["call_count"],
+            ]
+        )
+        for c in range(1, 11):
+            ws2.cell(row=ws2.max_row, column=c).font = body_font
+
+    # Sheet 3: 分单位部门成效
+    ws3 = wb.create_sheet("分单位部门成效")
+    ws3.append(["所属单位", "所属部门", "登记人数", "已准入人数", "活跃人数(UV)", "智能体会话数", "能力调用次数"])
+    _style_header(ws3, 7, [30, 26, 14, 14, 16, 16, 16])
+    for row in stats["by_org"]:
+        ws3.append(
+            [
+                row["unit_name"],
+                row["dept_name"],
+                row["total_users"],
+                row["authorized_users"],
+                row["active_users"],
+                row["session_count"],
+                row["call_count"],
+            ]
+        )
+        for c in range(1, 8):
+            ws3.cell(row=ws3.max_row, column=c).font = body_font
+
+    ws3.append(
+        [
+            "全局总计（按人员 DISTINCT 去重）",
+            "—",
+            dedup["total_users"],
+            dedup["authorized_users"],
+            dedup["active_users"],
+            dedup["session_count"],
+            dedup["call_count"],
+        ]
+    )
+    for c in range(1, 8):
+        cell = ws3.cell(row=ws3.max_row, column=c)
+        cell.font = bold_font
+        cell.fill = sub_fill
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    stamp = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).strftime("%Y%m%d")
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="xiaoxin-usage-report-{stamp}.xlsx"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 # 同一套路由挂两份：浏览器经 hub 代理走 /services/platform 前缀，
@@ -3422,6 +4734,8 @@ for prefix in ("", SERVICE_PATH):
         SERVICE_TOKEN,
         ai_calls=_ai_call_events,
         on_access_policy_change=_revoke_unauthorized_hub_instances,
+        catalog=catalog_store,
+        evict_user_caches_fn=evict_user_caches,
     )
     register_catalog_routes(
         app,
@@ -3435,7 +4749,7 @@ for prefix in ("", SERVICE_PATH):
         service_token=SERVICE_TOKEN,
         gateway_url_fn=lambda: _LITELLM,
         master_key=_LITELLM_KEY,
-        default_model_fn=_primary_model_id,
+        default_model_fn=_default_chat_model_id,
     )
     register_mirrors_routes(
         app,
@@ -3469,6 +4783,7 @@ for prefix in ("", SERVICE_PATH):
     register_service_center_routes(
         app,
         prefix,
+        engine=engine,
         registry=open_capability_registry,
         automation_keys=automation_key_store,
         services=service_store,
@@ -3484,12 +4799,15 @@ for prefix in ("", SERVICE_PATH):
         registry=open_capability_registry,
         automation_keys=automation_key_store,
         services=service_store,
+        catalog=catalog_store,
+        library=library_store,
         audit=audit_store,
         identify=_identify,
         require_admin=_require_admin,
         roles_of=_roles_of,
         service_token=SERVICE_TOKEN,
         public_origin=PUBLIC_ORIGIN,
+        hub_api_url=HUB_API,
         llm_gateway_url_fn=lambda: (
             os.environ.get("DSH_LLM_GATEWAY_URL")
             or f"{os.environ.get('DSH_MODEL_GATEWAY_URL', 'http://model-gateway:4000').rstrip('/').removesuffix('/v1')}/v1"
@@ -3497,6 +4815,9 @@ for prefix in ("", SERVICE_PATH):
         llm_gateway_key_fn=lambda: _LITELLM_KEY,
         primary_model_fn=lambda: _tier_map().get("dsh-default", ""),
         model_tiers_snapshot_fn=lambda: {
+            "default_model": _default_chat_model_id(),
+            "fast_mode_ptc_default": str(ConfigStore(engine).get_all().get("fast_mode_ptc_default") or "1").strip().lower() not in ("0", "false", "no"),
+            "auto_thinking_upgrade": str(ConfigStore(engine).get_all().get("auto_thinking_upgrade") or "0").strip().lower() in ("1", "true", "yes"),
             "tiers": _tier_defs(),
             "mapping": _tier_map(),
             "pool_routes": _tier_routes(),
@@ -3508,6 +4829,7 @@ for prefix in ("", SERVICE_PATH):
                     "name": m.get("name", k),
                     "upstream": m.get("upstream", ""),
                     "weight": int(m.get("weight") or 1),
+                    "thinking_dialect": _normalize_thinking_dialect(m.get("thinking_dialect")),
                     "contextWindow": m.get("contextWindow", ""),
                 }
                 for k, m in _pool().items()
@@ -3531,6 +4853,9 @@ for prefix in ("", SERVICE_PATH):
     # P3 MCP 通道（streamable-http）：实例直连，含身份核验与个人资料库检索读取
     app.add_api_route(prefix + "/mcp", mcp, methods=["POST"])
     app.add_api_route(prefix + "/ops", ops_page, methods=["GET"])
+    app.add_api_route(
+        prefix + "/ops/ops-assets/{asset_path:path}", ops_assets, methods=["GET"]
+    )
     app.add_api_route(
         prefix + "/ops-assets/{asset_path:path}", ops_assets, methods=["GET"]
     )
@@ -3596,6 +4921,11 @@ for prefix in ("", SERVICE_PATH):
         prefix + "/api/admin/instances/{username}/reset-plugins",
         ops_reset_instance_plugins,
         methods=["POST"],
+    )
+    app.add_api_route(
+        prefix + "/api/admin/ops/log-targets",
+        ops_log_targets,
+        methods=["GET"],
     )
     app.add_api_route(
         prefix + "/api/admin/diagnostics/logs",
@@ -3674,6 +5004,17 @@ for prefix in ("", SERVICE_PATH):
         ops_set_user_status,
         methods=["POST"],
     )
+    app.add_api_route(prefix + "/api/feedback", api_submit_feedback, methods=["POST"])
+    app.add_api_route(prefix + "/api/feedback/mine", api_list_my_feedback, methods=["GET"])
+    app.add_api_route(prefix + "/api/admin/feedback", ops_list_feedback, methods=["GET"])
+    app.add_api_route(prefix + "/api/admin/feedback/{ticket_id}", ops_patch_feedback, methods=["PATCH"])
+    app.add_api_route(
+        prefix + "/api/internal/verify-inspector",
+        api_internal_verify_inspector,
+        methods=["GET"],
+    )
+    app.add_api_route(prefix + "/api/admin/stats/usage", ops_stats_usage, methods=["GET"])
+    app.add_api_route(prefix + "/api/admin/stats/export.xlsx", ops_stats_export_xlsx, methods=["GET"])
 
 
 def _seed_internal_roles():
@@ -3688,6 +5029,9 @@ def _seed_internal_roles():
     catalog_store.ensure()
     catalog_store.seed_builtins()
     library_store.ensure()
+    feedback_store.ensure()
+    automation_key_store.ensure()
+    open_capability_registry.ensure()
 
     names = [
         n.strip()
