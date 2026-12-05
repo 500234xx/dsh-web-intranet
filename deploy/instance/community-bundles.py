@@ -680,11 +680,21 @@ async function __obEnsureShadow(service, authorized, forceReload = false) {
     }
   }
 }
+function __obPublicFileLabel(absPath) {
+  const base = __obPath.basename(String(absPath || ""));
+  if (!base) return "预览文件";
+  if (String(absPath || "").includes(".univer-office-cache") || String(absPath || "").includes("/home/dsh/")) {
+    return base.replace(/^[a-f0-9]{8,}-/, "") || "预览文件";
+  }
+  return base;
+}
 async function __obBuildOfficeState(service, authorized, sessionId, forceReload = false) {
   const { meta, unit } = await __obEnsureShadow(service, authorized, forceReload);
   const rawState = await service.fileState({ workspace: authorized.workspace, file: meta.shadowPath });
-  const editable = canWritePath(authorized.workspace, authorized.path);
-  const viewerUrl = `${VIEWER_BASE}/?file=${encodeURIComponent(fileKeyOf(meta.shadowPath))}&mode=embedded&scope=trunk&editable=${editable ? "true" : "false"}&unit=${encodeURIComponent(unit.unitId)}${forceReload ? `&reload=${Date.now()}` : ""}`;
+  const previewReadonly = typeof globalThis !== "undefined" && globalThis.sessionStorage && globalThis.sessionStorage.getItem("dsh-office-open-mode") === "readonly";
+  const editable = !previewReadonly && canWritePath(authorized.workspace, authorized.path);
+  const publicName = __obPublicFileLabel(authorized.path);
+  const viewerUrl = `${VIEWER_BASE}/?file=${encodeURIComponent(fileKeyOf(meta.shadowPath))}&mode=embedded&scope=trunk&editable=${editable ? "true" : "false"}&unit=${encodeURIComponent(unit.unitId)}&title=${encodeURIComponent(publicName)}${forceReload ? `&reload=${Date.now()}` : ""}`;
   const liveStatus = __obSaveStatus.get(authorized.path) || {
     status: meta.savedAt ? "saved" : "idle",
     savedAt: meta.savedAt || null,
@@ -696,7 +706,7 @@ async function __obBuildOfficeState(service, authorized, sessionId, forceReload 
     viewerUrl,
     officeBridge: {
       sourcePath: authorized.path,
-      fileName: __obPath.basename(authorized.path),
+      fileName: __obPublicFileLabel(authorized.path),
       ext: meta.ext,
       unitId: unit.unitId,
       headRev: unit.headRev,
@@ -976,8 +986,10 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
       const legacyTargetExt = legacyMatch ? "." + legacyMatch[1].toLowerCase() + "x" : "";
       const observation = useUniverStates(isLegacyOffice ? [] : [props.path], props.sessionId)[props.path];
       const bridge = observation?.state?.officeBridge ?? null;
+      const readOnlyPreview = typeof sessionStorage !== "undefined" && sessionStorage.getItem("dsh-office-open-mode") === "readonly";
       const baseTarget = reloadOverrideUrl ?? observation?.state?.viewerUrl ?? void 0;
-      const url = baseTarget === void 0 ? void 0 : localizeViewerUrl(baseTarget, viewerLocale);
+      const localized = baseTarget === void 0 ? void 0 : localizeViewerUrl(baseTarget, viewerLocale);
+      const url = !readOnlyPreview || typeof localized !== "string" ? localized : localized.replace(/editable=true/g, "editable=false");
       React.useEffect(() => {
         setReloadOverrideUrl(null);
         setLegacyConvertErr("");
@@ -1099,7 +1111,7 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
       let statusNode = null;
       if (bridge) {
         const st = busyAction === "save" ? "saving" : bridge.saveStatus;
-        let statusText = "预览与在线编辑一体 · 修改自动保存至原文件";
+        let statusText = readOnlyPreview || bridge.editable === false ? "只读预览 · 不会改写原文件" : "预览与在线编辑一体 · 修改自动保存至原文件";
         let dotClass = "uvf_obDot";
         if (st === "saving") {
           statusText = "正在自动保存至原文件...";
@@ -1170,7 +1182,7 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
             : React.createElement("iframe", {
                 className: iframeLoaded ? "uvf_frame uvf_frame_ready" : "uvf_frame uvf_frame_loading",
                 src: url,
-                title: props.title,
+                title: (bridge && bridge.fileName) || props.title,
                 onLoad: () => setIframeLoaded(true),
               })
         )

@@ -402,39 +402,56 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     void handleOpenNativeSidebar(row.relPath);
   };
 
+  const attachScopeOnFreshSession = useCallback(
+    async (citation) => {
+      let sessionId = '';
+      if (typeof window !== 'undefined' && typeof window.__dshStartPresetSession === 'function') {
+        sessionId = (await window.__dshStartPresetSession('standard')) || '';
+      }
+      if (typeof window !== 'undefined' && typeof window.__dshInsertLibraryCitation === 'function') {
+        window.__dshInsertLibraryCitation(citation, sessionId || undefined);
+      }
+      if (toast) {
+        const label =
+          citation && citation.scope === 'folder'
+            ? `已在新会话关联「${citation.title || citation.relPath}」`
+            : '已在新会话关联「全量个人资料库」';
+        toast(label);
+      }
+    },
+    [toast],
+  );
+
   const handleCiteScope = useCallback(
     (folderRel = '') => {
       const cleanFolder = String(folderRel || '').trim();
-      if (layout && typeof layout.closePanel === 'function') {
-        layout.closePanel();
-      } else if (layout && typeof layout.selectPanel === 'function') {
-        layout.selectPanel(null);
+      if (
+        !cleanFolder &&
+        typeof window !== 'undefined' &&
+        typeof window.__dshLibraryPickModal === 'function'
+      ) {
+        window.__dshLibraryPickModal((picked) => {
+          const item = Array.isArray(picked) ? picked[0] : picked;
+          if (!item) return;
+          void attachScopeOnFreshSession(item);
+        });
+        return;
       }
-      if (typeof window !== 'undefined' && typeof window.__dshInsertLibraryCitation === 'function') {
-        if (!cleanFolder) {
-          window.__dshInsertLibraryCitation({
-            id: '__library_all__',
-            scope: 'all',
-            title: '全量个人资料库',
-          });
-        } else {
-          window.__dshInsertLibraryCitation({
+      const citation = cleanFolder
+        ? {
             id: `__folder__:${cleanFolder}`,
             scope: 'folder',
             relPath: cleanFolder,
             title: `文件夹：${cleanFolder}`,
-          });
-        }
-      }
-      if (toast) {
-        toast(
-          cleanFolder
-            ? `已关联「${cleanFolder}」目录范围，可直接输入问题`
-            : '已关联「全量个人资料库」，可直接针对全部资料提问',
-        );
-      }
+          }
+        : {
+            id: '__library_all__',
+            scope: 'all',
+            title: '全量个人资料库',
+          };
+      void attachScopeOnFreshSession(citation);
     },
-    [layout, toast],
+    [attachScopeOnFreshSession],
   );
 
   const handleCiteFolderRow = useCallback(
@@ -587,18 +604,53 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
   };
 
   const handleTidyNow = async () => {
+    let preview = null;
+    try {
+      preview = await libraryFetch('tidy', { method: 'POST', body: { dryRun: true } });
+    } catch (err) {
+      if (toast) toast(err.message || '读取整理预览失败', 'danger');
+      return;
+    }
+    const moves = Array.isArray(preview.moved) ? preview.moved : [];
+    const cleanedCount = Number(preview.cleanedTempCount || 0);
+    const syncedAtt = Number(preview.syncedAttachments || 0);
+    if (moves.length === 0 && cleanedCount === 0 && syncedAtt === 0) {
+      if (toast) toast('当前资料库目录整洁，无散落文件或临时残留需整理');
+      return;
+    }
+    const previewLines = moves
+      .slice(0, 6)
+      .map((m) => `${m.from} → ${m.to}`)
+      .join('\n');
+    const more = moves.length > 6 ? `\n等共 ${moves.length} 项` : '';
+    const body = [
+      `将归整散落文件 ${moves.length} 项，同步对话附件 ${syncedAtt} 项，清理临时残留 ${cleanedCount} 项。`,
+      previewLines ? `预览：\n${previewLines}${more}` : '',
+      '已在子文件夹中的文件不会被移动。',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const ok = confirm
+      ? await confirm({
+          title: '整理资料库？',
+          body,
+          confirmText: '开始整理',
+          cancelText: '取消',
+        })
+      : window.confirm(body);
+    if (!ok) return;
     setTidying(true);
     try {
       const res = await libraryFetch('tidy', { method: 'POST', body: {} });
       await loadTree(true);
       const movedCount = Number(res.movedCount || 0);
-      const cleanedCount = Number(res.cleanedTempCount || 0);
-      const syncedAtt = Number(res.syncedAttachments || 0);
-      if (movedCount === 0 && cleanedCount === 0 && syncedAtt === 0) {
-        if (toast) toast('当前资料库目录整洁，无散落文件或临时残留需整理');
+      const cleanedDone = Number(res.cleanedTempCount || 0);
+      const syncedDone = Number(res.syncedAttachments || 0);
+      if (movedCount === 0 && cleanedDone === 0 && syncedDone === 0) {
+        if (toast) toast('整理完成，没有需要移动的文件');
       } else if (toast) {
         toast(
-          `整理完成：归整散落文件 ${movedCount} 项，同步附件 ${syncedAtt} 项，清理临时残留 ${cleanedCount} 项`,
+          `整理完成：归整散落文件 ${movedCount} 项，同步附件 ${syncedDone} 项，清理临时残留 ${cleanedDone} 项`,
         );
       }
     } catch (err) {
@@ -823,6 +875,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     <div className="q-lib-shell" data-testid="dsh-library-page">
       <FolderTreeNav
         rootNode={treeRoot}
+        loading={loading}
         selectedPath={selectedFolder}
         trashActive={viewMode === 'trash'}
         trashCount={trashItems.length}

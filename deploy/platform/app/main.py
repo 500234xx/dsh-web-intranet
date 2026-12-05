@@ -486,9 +486,51 @@ def _sanitize_next_url(raw_next: str | None) -> str:
     return val
 
 
+def _iframe_session_bridge_html(next_url: str) -> str:
+    """嵌入窗口不能跟着跳到 Hub：Hub 的 frame-ancestors 'none' 会把 iframe 刷成空白。"""
+    payload = json.dumps(next_url)
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>正在准备登录状态</title>
+<style>
+body {{ margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
+  font:14px/1.6 "PingFang SC","Microsoft YaHei",sans-serif; color:#3D4746; background:#fff; }}
+</style></head>
+<body><p data-testid="iframe-session-bridge">正在准备登录状态，请稍候…</p>
+<script>
+const nextUrl = {payload};
+const retryKey = "dsh-frame-session-retry";
+function go() {{ location.replace(nextUrl); }}
+window.addEventListener("message", (ev) => {{
+  if (ev.origin !== location.origin) return;
+  const data = ev.data || {{}};
+  if (data.type === "dsh-warm-session-done" && data.ok) go();
+}});
+if (window.parent && window.parent !== window) {{
+  if (sessionStorage.getItem(retryKey) === nextUrl) {{
+    document.body.textContent = "登录状态未能在嵌入窗口中完成。请使用「新窗口全屏打开」。";
+  }} else {{
+    sessionStorage.setItem(retryKey, nextUrl);
+    window.parent.postMessage({{ type: "dsh-warm-session" }}, location.origin);
+  }}
+}} else {{
+  location.replace("/services/platform/oauth_login?next=" + encodeURIComponent(nextUrl));
+}}
+</script></body></html>"""
+
+
 async def oauth_login(request: Request):
     state = secrets.token_urlsafe(16)
     next_url = _sanitize_next_url(request.query_params.get("next", "/"))
+    if (request.headers.get("sec-fetch-dest") or "").strip().lower() == "iframe":
+        from fastapi.responses import HTMLResponse
+
+        return HTMLResponse(
+            _iframe_session_bridge_html(next_url),
+            headers={
+                "Cache-Control": "no-store",
+                "Content-Security-Policy": "frame-ancestors 'self'",
+            },
+        )
     query = urllib.parse.urlencode(
         {
             "client_id": CLIENT_ID,
@@ -3148,6 +3190,55 @@ async def ops_swap_backup(request: Request):
 
 # ---- 工作台：/ops 首屏一屏看全 ----
 
+def parse_event_timestamp(raw):
+    """把审计时间戳归一成带时区的 UTC datetime。无法解析时返回 None。"""
+    if raw is None:
+        return None
+    if isinstance(raw, datetime.datetime):
+        dt = raw
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=datetime.timezone.utc)
+        return dt.astimezone(datetime.timezone.utc)
+    text_val = str(raw).strip()
+    if not text_val:
+        return None
+    try:
+        dt = datetime.datetime.fromisoformat(text_val.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt.astimezone(datetime.timezone.utc)
+
+
+def timestamp_in_half_open(raw, start: datetime.datetime, end: datetime.datetime) -> bool:
+    dt = parse_event_timestamp(raw)
+    if dt is None:
+        return False
+    return start <= dt < end
+
+
+def _distinct_ids_in_window(conn, *, table: str, id_sql: str, ts_sql: str, start, end, where_sql: str = "") -> set[str]:
+    """按真实时间窗统计，避免把不同偏移量的 ISO 文本做字符串比较。"""
+    floor = (start - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+    extra = f" AND ({where_sql})" if where_sql else ""
+    rows = conn.execute(
+        text(
+            f"SELECT {id_sql} AS ident, {ts_sql} AS ts FROM {table}"
+            f" WHERE {ts_sql} >= :floor{extra}"
+        ),
+        {"floor": floor},
+    ).all()
+    found: set[str] = set()
+    for row in rows:
+        ident = str(row.ident or "").strip()
+        if not ident:
+            continue
+        if timestamp_in_half_open(row.ts, start, end):
+            found.add(ident)
+    return found
+
+
 def ops_overview(request: Request):
     name, err = _require_admin(request)
     if err:
@@ -3185,38 +3276,36 @@ def ops_overview(request: Request):
     sh_day_end = sh_day_start + datetime.timedelta(days=1)
     utc_start_dt = sh_day_start.astimezone(datetime.timezone.utc)
     utc_end_dt = sh_day_end.astimezone(datetime.timezone.utc)
-    seen_start = (
-        utc_start_dt
-        if engine.dialect.name == "postgresql"
-        else utc_start_dt.strftime("%Y-%m-%d %H:%M:%S")
-    )
-    seen_end = (
-        utc_end_dt
-        if engine.dialect.name == "postgresql"
-        else utc_end_dt.strftime("%Y-%m-%d %H:%M:%S")
-    )
     with engine.connect() as conn:
-        active_today = conn.execute(
-            text(
-                "SELECT COUNT(*) FROM seen_users"
-                " WHERE last_seen >= :s AND last_seen < :e"
-                " AND username <> 'automation'"
-                " AND username NOT LIKE 'key:%'"
-                " AND username NOT LIKE 'service:%'"
+        active_names = _distinct_ids_in_window(
+            conn,
+            table="seen_users",
+            id_sql="username",
+            ts_sql="last_seen",
+            start=utc_start_dt,
+            end=utc_end_dt,
+            where_sql="username <> 'automation' AND username NOT LIKE 'key:%' AND username NOT LIKE 'service:%'",
+        )
+        session_ids = _distinct_ids_in_window(
+            conn,
+            table="action_log",
+            id_sql="session_id",
+            ts_sql="at",
+            start=utc_start_dt,
+            end=utc_end_dt,
+            where_sql=(
+                "session_id <> '' AND action <> 'admin_inspect_instance'"
+                " AND actor <> 'automation' AND actor NOT LIKE 'key:%' AND actor NOT LIKE 'service:%'"
             ),
-            {"s": seen_start, "e": seen_end},
-        ).scalar() or 0
-        sessions_today = conn.execute(
-            text(
-                "SELECT COUNT(DISTINCT session_id) FROM action_log"
-                " WHERE session_id <> '' AND at >= :s AND at < :e"
-                " AND action <> 'admin_inspect_instance'"
-                " AND actor <> 'automation'"
-                " AND actor NOT LIKE 'key:%'"
-                " AND actor NOT LIKE 'service:%'"
-            ),
-            {"s": utc_start_dt.isoformat(), "e": utc_end_dt.isoformat()},
-        ).scalar() or 0
+        )
+    if users.status_code == 200:
+        for u in users.json():
+            uname = str(u.get("name") or "").strip()
+            servers = (u.get("servers") or {}).values()
+            if uname and any(s.get("ready") for s in servers):
+                active_names.add(uname)
+    active_today = len(active_names)
+    sessions_today = len(session_ids)
     health = ops_health(request)["services"]
     unhealthy = [s["name"] for s in health if not s.get("ok") and not s.get("optional")]
     _sync_noise = {

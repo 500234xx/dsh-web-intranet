@@ -912,6 +912,14 @@ html[data-dsh-inspect-mode="true"] button[aria-label*="Terminal" i] {
   font-weight: 600;
   color: var(--q-brand-text);
 }
+
+button:disabled,
+button[aria-disabled="true"],
+[role="button"][aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.5;
+  filter: grayscale(0.35);
+}
 `;
 
 function installWorkspaceSubtitleScrubber() {

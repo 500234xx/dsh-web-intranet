@@ -24,7 +24,7 @@ import {
   useToast,
   warmSession,
 } from '@dsh-web/ui';
-import { PBASE, resolveCapabilityChar, resolveEmployeeChar } from '../defaults.js';
+import { PBASE, resolveCapabilityChar, resolveEmployeeChar, withSystemAssistant } from '../defaults.js';
 import { armCapabilityInSession } from '../composer/citationBus.js';
 import { runtimeBus } from '../runtimeBus.js';
 import { ensureBlankSessionWithPreset } from '../session/startPresetSession.js';
@@ -520,9 +520,11 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
     }
   };
 
+  const visibleCatalog = useMemo(() => withSystemAssistant(catalogItems), [catalogItems]);
+
   const filteredCatalog = useMemo(() => {
     const q = searchQ.trim().toLowerCase();
-    return catalogItems
+    return visibleCatalog
       .filter((it) => {
         if (it.category !== catFilter) return false;
         if (!q) return true;
@@ -531,7 +533,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
           .includes(q);
       })
       .sort((a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured)));
-  }, [catalogItems, catFilter, searchQ]);
+  }, [visibleCatalog, catFilter, searchQ]);
 
   const filteredWorkshop = useMemo(() => {
     const q = searchQ.trim().toLowerCase();
@@ -548,14 +550,14 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
   );
 
   const countsByCat = useMemo(() => {
-    const src = tab === 'catalog' ? catalogItems : workshopItems;
+    const src = tab === 'catalog' ? visibleCatalog : workshopItems;
     return {
       preset: src.filter((x) => x.category === 'preset').length,
       skill: src.filter((x) => x.category === 'skill').length,
       mcp: src.filter((x) => x.category === 'mcp').length,
       plugin: src.filter((x) => x.category === 'plugin').length,
     };
-  }, [tab, catalogItems, workshopItems]);
+  }, [tab, visibleCatalog, workshopItems]);
 
   const pubStatusByWorkshopKey = useMemo(() => {
     const map = new Map();
@@ -676,9 +678,9 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
             onChange={handleMainTabChange}
             testId="toolbox-main-tabs"
             items={[
-              { value: 'catalog', label: '能力广场', count: catalogItems.length, testId: 'tab-catalog' },
+              { value: 'catalog', label: '能力广场', count: loading ? null : visibleCatalog.length, testId: 'tab-catalog' },
               { value: 'service-center', label: '服务中心', testId: 'tab-service-center' },
-              { value: 'workshop', label: '我的工坊', count: workshopItems.length, testId: 'tab-workshop' },
+              { value: 'workshop', label: '我的工坊', count: loading ? null : workshopItems.length, testId: 'tab-workshop' },
             ]}
           />
 
@@ -691,16 +693,16 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
               items={
                 tab === 'catalog'
                   ? [
-                      { value: 'preset', label: '数字员工', count: countsByCat.preset, testId: 'seg-preset' },
-                      { value: 'skill', label: '技能', count: countsByCat.skill, testId: 'seg-skill' },
-                      { value: 'mcp', label: '扩展工具连接器', count: countsByCat.mcp, testId: 'seg-mcp' },
-                      { value: 'plugin', label: '工作台插件', count: countsByCat.plugin, testId: 'seg-plugin' },
+                      { value: 'preset', label: '数字员工', count: loading ? null : countsByCat.preset, testId: 'seg-preset' },
+                      { value: 'skill', label: '技能', count: loading ? null : countsByCat.skill, testId: 'seg-skill' },
+                      { value: 'mcp', label: '扩展工具连接器', count: loading ? null : countsByCat.mcp, testId: 'seg-mcp' },
+                      { value: 'plugin', label: '工作台插件', count: loading ? null : countsByCat.plugin, testId: 'seg-plugin' },
                       { value: 'mirrors', label: '内网软件源', testId: 'toolbox-tab-mirrors' },
                     ]
                   : [
-                      { value: 'preset', label: '数字员工', count: countsByCat.preset, testId: 'seg-preset' },
-                      { value: 'skill', label: '技能', count: countsByCat.skill, testId: 'seg-skill' },
-                      { value: 'mcp', label: '扩展工具连接器', count: countsByCat.mcp, testId: 'seg-mcp' },
+                      { value: 'preset', label: '数字员工', count: loading ? null : countsByCat.preset, testId: 'seg-preset' },
+                      { value: 'skill', label: '技能', count: loading ? null : countsByCat.skill, testId: 'seg-skill' },
+                      { value: 'mcp', label: '扩展工具连接器', count: loading ? null : countsByCat.mcp, testId: 'seg-mcp' },
                     ]
               }
             />
@@ -869,7 +871,7 @@ function ToolboxPageInner({ layout, uiWorkspace, sessions, remote }) {
                 </section>
               ) : null}
 
-              {filteredWorkshop.length === 0 ? (
+              {!loading && filteredWorkshop.length === 0 ? (
                 <EmptyState
                   icon="toolbox"
                   title={`暂无自建${catFilter === 'preset' ? '数字员工' : catFilter === 'skill' ? '办公技能' : '扩展工具连接器'}`}

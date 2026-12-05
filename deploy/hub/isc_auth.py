@@ -438,6 +438,14 @@ def build_isc_oauth_logout_url(
     return f"{base}{sep}{urllib.parse.urlencode(q_pairs)}"
 
 
+def platform_session_bootstrap_url(next_url: str | None) -> str:
+    """登录成功后先签发平台会话，再进入工作台，避免业务应用在 Cookie 就绪前打出 401。"""
+    nxt = _safe_next_url(next_url) or "/hub/home"
+    if nxt.startswith("/services/platform/oauth_"):
+        return nxt
+    return "/services/platform/oauth_login?next=" + urllib.parse.quote(nxt, safe="")
+
+
 def _safe_next_url(raw_next: str | None) -> str:
     """只接受同源相对路径，阻断开放重定向（//evil、http://evil、反斜杠）。"""
     nxt = str(raw_next or "").strip()
@@ -678,7 +686,7 @@ class IscCallbackHandler(OAuthCallbackHandler):
                 self, getattr(self.authenticator, "custom_403_message", "")
             )
             return
-        self.redirect(self.get_next_url(user))
+        self.redirect(platform_session_bootstrap_url(self.get_next_url(user)))
 
     async def get(self):
         has_direct_param = any(
@@ -1065,7 +1073,7 @@ class CasCallbackHandler(_JHubBaseHandler):
             saved_next = ""
 
         next_url = _normalize_next_url_for_user(saved_next, user.name) or f"/user/{user.name}/"
-        self.redirect(next_url)
+        self.redirect(platform_session_bootstrap_url(next_url))
 
 
 class IscCasAuthenticator(_JHubAuthenticator):
@@ -1345,7 +1353,7 @@ class CasDirectLoginHandler(_JHubBaseHandler):
             return
 
         next_url = _normalize_next_url_for_user(raw_next, user.name) or f"/user/{user.name}/"
-        self.redirect(next_url)
+        self.redirect(platform_session_bootstrap_url(next_url))
 
 
 class IscCasDirectAuthenticator(_JHubAuthenticator):

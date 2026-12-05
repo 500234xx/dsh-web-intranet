@@ -209,6 +209,8 @@ export async function renderUsers(view, toolsEl, opts = {}) {
   };
   const assignableItems = (permRes.data && permRes.data.assignable_items) || [];
   const quotas = (qRes.data && qRes.data.quotas) || {};
+  const quotaDefaults = (qRes.data && qRes.data.defaults) || {};
+  const memDefault = String(quotaDefaults.instance_mem_limit || '2g');
   const instMap = new Map(((instRes.data && instRes.data.instances) || []).map((it) => [it.username, it]));
 
   const validUserSet = new Set(users.map((u) => u.username));
@@ -747,8 +749,8 @@ export async function renderUsers(view, toolsEl, opts = {}) {
               <input class="q-input" type="number" step="0.5" min="0.5" max="32" name="instance_cpu_limit" value="${esc(quotas.instance_cpu_limit ?? 2)}" required />
             </div>
             <div class="q-field">
-              <label class="q-field__label">单工作台内存上限（默认调优 2g）</label>
-              <input class="q-input" name="instance_mem_limit" value="${esc(quotas.instance_mem_limit ?? '2g')}" placeholder="例如 2g 或 3g" required />
+              <label class="q-field__label">单工作台内存上限（默认 ${esc(memDefault)}）</label>
+              <input class="q-input" name="instance_mem_limit" value="${esc(quotas.instance_mem_limit || memDefault)}" placeholder="例如 ${esc(memDefault)} 或 3072m" required />
             </div>
             <div class="q-field">
               <label class="q-field__label">最大并发进程数</label>

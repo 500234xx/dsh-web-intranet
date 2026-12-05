@@ -149,3 +149,30 @@ export function resolveEmployeeChar(meta) {
   }
   return resolveCapabilityChar(title, '专');
 }
+
+export function systemAssistantCatalogItem(presets = DEFAULT_PRESETS) {
+  const preset = (presets || []).find((p) => p && p.presetId === 'standard' && p.source === 'system');
+  if (!preset) return null;
+  return {
+    item: preset.presetId,
+    category: 'preset',
+    title: preset.title,
+    description: preset.description,
+    enabled: true,
+    systemAgent: true,
+    spec: preset,
+  };
+}
+
+export function withSystemAssistant(items, presets = DEFAULT_PRESETS) {
+  const list = Array.isArray(items) ? items : [];
+  const assistant = systemAssistantCatalogItem(presets);
+  if (!assistant) return list;
+  const present = list.some((it) => {
+    if (!it) return false;
+    const spec = it.spec || {};
+    const pid = spec.presetId || (spec.preset && spec.preset.presetId) || '';
+    return it.item === assistant.item || pid === 'standard';
+  });
+  return present ? list : [assistant, ...list];
+}

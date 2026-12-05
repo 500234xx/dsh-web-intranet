@@ -395,6 +395,21 @@ export function swrFetch(key, fetcher, ttlMs = 30000, options = {}) {
   return triggerFetch(false);
 }
 
+export function installSessionWarmBridge(serviceBase = '/services/platform') {
+  if (typeof window === 'undefined' || window.__dshSessionWarmBridge) return;
+  window.__dshSessionWarmBridge = true;
+  window.addEventListener('message', (ev) => {
+    if (ev.origin !== window.location.origin) return;
+    const data = ev.data || {};
+    if (data.type !== 'dsh-warm-session') return;
+    Promise.resolve(warmSession(serviceBase, true)).then((ok) => {
+      if (ev.source && typeof ev.source.postMessage === 'function') {
+        ev.source.postMessage({ type: 'dsh-warm-session-done', ok: Boolean(ok) }, window.location.origin);
+      }
+    });
+  });
+}
+
 export function warmSession(_serviceBase = '/services/platform', force = false) {
   const state = getGlobalWarmState();
   if (state.inflight) return state.inflight;

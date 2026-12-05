@@ -1,6 +1,6 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
-import { ensureQinghengStyles } from '@dsh-web/ui';
+import { ensureQinghengStyles, installSessionWarmBridge, warmSession } from '@dsh-web/ui';
 import * as P from '@deepseek-ai/dsh-client-ui-primitives';
 import * as Slots from '@deepseek-ai/dsh-client-ui-slots';
 import { AccountSection } from './AccountSection.jsx';
@@ -12,6 +12,64 @@ import { OnboardingTour } from './OnboardingTour.jsx';
 import { SettingsRoot, createSettingsShellStore } from './SettingsPanel.jsx';
 import { WorkbenchTopBanners } from './WorkbenchTopBanners.jsx';
 import { ensureHostCleanupStyles } from './hostCleanupCss.js';
+
+const FOREIGN_HERO_TAGLINE = /into the unknown/i;
+
+export function shouldAdoptChineseDefault(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return false;
+  const explicit = snapshot.preference ?? snapshot.savedLocale ?? snapshot.explicitLocale;
+  if (explicit === 'en' || explicit === 'zh' || explicit === 'zh-CN') return false;
+  if (snapshot.source === 'user' || snapshot.userSet === true) return false;
+  const active = String(snapshot.locale || snapshot.lang || '');
+  if (active === 'zh' || active === 'zh-CN') return false;
+  return snapshot.unset === true || snapshot.initialized === false || explicit === '';
+}
+
+function adoptChineseLocaleDefault(localeSvc) {
+  if (!localeSvc || typeof localeSvc.getSnapshot !== 'function') return;
+  let snap = null;
+  try {
+    snap = localeSvc.getSnapshot();
+  } catch {
+    return;
+  }
+  if (!shouldAdoptChineseDefault(snap)) return;
+  for (const name of ['setLocale', 'setLanguage']) {
+    if (typeof localeSvc[name] !== 'function') continue;
+    try {
+      const ret = localeSvc[name]('zh');
+      if (ret && typeof ret.then === 'function') ret.catch(() => {});
+      return;
+    } catch {
+      // 上游没有该写入口时保持现状，不覆盖已保存的英文偏好
+    }
+  }
+}
+
+function stripForeignHeroTagline() {
+  if (typeof document === 'undefined') return;
+  const scrub = () => {
+    const walker = document.createTreeWalker(document.body || document, NodeFilter.SHOW_TEXT);
+    const hits = [];
+    while (walker.nextNode()) hits.push(walker.currentNode);
+    for (const node of hits) {
+      const raw = node.nodeValue || '';
+      if (FOREIGN_HERO_TAGLINE.test(raw)) {
+        node.nodeValue = raw.replace(FOREIGN_HERO_TAGLINE, '').trim();
+        continue;
+      }
+      const trimmed = raw.trim();
+      if (trimmed.includes('/.univer-office-cache/') || trimmed.startsWith('/home/dsh/')) {
+        const base = trimmed.split('/').filter(Boolean).pop() || '预览文件';
+        node.nodeValue = raw.replace(trimmed, base.replace(/^[a-f0-9]{8,}-/, ''));
+      }
+    }
+  };
+  scrub();
+  if (typeof MutationObserver === 'undefined' || !document.body) return;
+  const obs = new MutationObserver(() => scrub());
+  obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+}
 
 const NS_NAV = 'dsh-web-nav';
 const NS_SETTINGS = 'settings';
@@ -35,6 +93,10 @@ export const inject = {
 export function apply(ctx) {
   ensureQinghengStyles();
   ensureHostCleanupStyles();
+  installSessionWarmBridge();
+  void warmSession();
+  adoptChineseLocaleDefault(ctx && ctx.locale);
+  stripForeignHeroTagline();
 
   // 初始化及主题变更时：若历史偏好残留 'system'（或非 'light'/'dark'），立即自动归一化为 'light'
   const themeSvc = ctx.theme || (ctx.get && ctx.get('theme')) || null;

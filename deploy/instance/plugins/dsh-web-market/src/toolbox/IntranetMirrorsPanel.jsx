@@ -18,7 +18,6 @@ import {
   fmtTime,
   formatBytes,
   platformFetch,
-  useDelayedLoading,
   useToast,
 } from '@dsh-web/ui';
 import { PBASE } from '../defaults.js';
@@ -164,7 +163,6 @@ export function IntranetMirrorsPanel() {
 
   const [loading, setLoading] = useState(true);
   const [errors, setErrors] = useState({ pypi: '', npm: '', artifacts: '' });
-  const showSkel = useDelayedLoading(loading, 240);
 
   // 缺包需求申请抽屉状态
   const [reqDrawerOpen, setReqDrawerOpen] = useState(false);
@@ -613,19 +611,19 @@ export function IntranetMirrorsPanel() {
             {
               value: 'pypi',
               label: 'Python (pip)',
-              count: pypiData.projects.length,
+              count: loading ? null : pypiData.projects.length,
               testId: 'mirrors-tab-pypi',
             },
             {
               value: 'npm',
               label: 'Node (npm)',
-              count: npmData.packages.length,
+              count: loading ? null : npmData.packages.length,
               testId: 'mirrors-tab-npm',
             },
             {
               value: 'artifacts',
               label: '驱动与工具包',
-              count: artData.items.length,
+              count: loading ? null : artData.items.length,
               testId: 'mirrors-tab-artifacts',
             },
           ]}
@@ -1085,7 +1083,7 @@ export function IntranetMirrorsPanel() {
             </Button>
           }
         />
-      ) : loading && showSkel ? (
+      ) : loading ? (
         <div className="q-mirror-list" aria-hidden="true">
           {Array.from({ length: 5 }).map((_, idx) => (
             <div key={idx} className="q-mirror-row">

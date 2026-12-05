@@ -14,6 +14,7 @@ export {
   invalidateSwrCache,
   swrFetch,
   warmSession,
+  installSessionWarmBridge,
   platformFetch,
   fmtTime,
   formatBytes,

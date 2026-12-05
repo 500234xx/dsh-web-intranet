@@ -1000,6 +1000,7 @@ export async function switchPanel(panelKey, opts = {}) {
   panelTools.style.display = 'contents';
   view.replaceChildren(panelView);
   if (toolsEl) toolsEl.replaceChildren(panelTools);
+  panelView.innerHTML = '<div class="q-subtle" data-testid="ops-panel-loading" style="padding:28px 4px;">正在读取，请稍候…</div>';
 
   await PANELS[key].render(panelView, panelTools, mergedOpts);
   if (mySeq === switchSeq) {

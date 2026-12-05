@@ -46,10 +46,15 @@
 }
 
 .q-btn[disabled],
+.q-btn[aria-disabled="true"],
 .q-btn[aria-busy="true"],
-.q-icon-btn[disabled] {
-  opacity: 0.48;
+.q-icon-btn[disabled],
+.q-icon-btn[aria-disabled="true"] {
+  opacity: 0.45;
+  filter: grayscale(0.45);
+  cursor: not-allowed;
   pointer-events: none;
+  box-shadow: none;
 }
 
 .q-icon {
