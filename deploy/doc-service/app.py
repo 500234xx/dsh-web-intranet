@@ -327,6 +327,60 @@ def _render_ofd_bundle(raw_bytes: bytes, work_dir: Path, max_pages: int = 200) -
     return {"page_count": len(pages), "pages": pages}
 
 
+def _unicode_tounicode_cmap(text: str) -> bytes:
+    """Identity bfchar CMap so pypdf/fitz read UTF-16 character codes as Unicode.
+
+    pypdf 5.1 decodes /UniGB-UTF16-H as gb18030 and then falls back to latin-1,
+    which turns a correct UTF-16-BE text layer into mojibake. /Identity-H is
+    decoded as utf-16-be; the CMap keeps other extractors on the same mapping.
+    """
+    codes = sorted({ord(ch) for ch in text if ch.strip() and ord(ch) < 0x10000})
+    if not codes:
+        return b""
+    sections: list[str] = []
+    for offset in range(0, len(codes), 100):
+        chunk = codes[offset : offset + 100]
+        rows = "\n".join(f"<{cp:04X}> <{cp:04X}>" for cp in chunk)
+        sections.append(f"{len(chunk)} beginbfchar\n{rows}\nendbfchar")
+    body = "\n".join(sections)
+    return (
+        "/CIDInit /ProcSet findresource begin\n"
+        "12 dict begin\n"
+        "begincmap\n"
+        "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n"
+        "/CMapName /Adobe-Identity-UCS def\n"
+        "/CMapType 2 def\n"
+        "1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n"
+        f"{body}\n"
+        "endcmap\n"
+        "CMapName currentdict /CMap defineresource pop\n"
+        "end\nend\n"
+    ).encode("ascii")
+
+
+def _page_search_text(page: dict) -> str:
+    spans = page.get("spans") or []
+    if spans:
+        return "".join(str(sp.get("text") or "") for sp in spans)
+    return str(page.get("text") or "")
+
+
+def _retag_fitz_cjk_font(doc, text: str) -> None:
+    """Point china-s at /Identity-H plus ToUnicode so the invisible layer is extractable."""
+    cmap = _unicode_tounicode_cmap(text)
+    if not cmap:
+        return
+    font_xrefs = [xref for xref in range(1, doc.xref_length()) if "/UniGB-UTF16-H" in doc.xref_object(xref)]
+    if not font_xrefs:
+        return
+    tu = doc.get_new_xref()
+    doc.update_object(tu, f"<< /Length {len(cmap)} >>")
+    doc.update_stream(tu, cmap)
+    for xref in font_xrefs:
+        doc.xref_set_key(xref, "Encoding", "/Identity-H")
+        doc.xref_set_key(xref, "ToUnicode", f"{tu} 0 R")
+
+
 def _build_searchable_ofd_pdf(bundle: dict, pages_spec: str = "") -> bytes:
     """将 OFD 逐页高清含印章 PNG 按毫米物理尺寸拼成标准 PDF，并嵌入透明可检索中文文本层（render_mode=3）。"""
     all_pages = bundle.get("pages") or []
@@ -374,6 +428,7 @@ def _build_searchable_ofd_pdf(bundle: dict, pages_spec: str = "") -> bytes:
                             render_mode=3,
                         )
                         y_cursor += 16.0
+            _retag_fitz_cjk_font(doc, "".join(_page_search_text(p) for p in chosen))
             return doc.tobytes(garbage=3, deflate=True)
         finally:
             doc.close()
@@ -427,7 +482,7 @@ def _build_searchable_ofd_pdf(bundle: dict, pages_spec: str = "") -> bytes:
                     NameObject("/Type"): NameObject("/Font"),
                     NameObject("/Subtype"): NameObject("/Type0"),
                     NameObject("/BaseFont"): NameObject("/STSong-Light"),
-                    NameObject("/Encoding"): NameObject("/UniGB-UTF16-H"),
+                    NameObject("/Encoding"): NameObject("/Identity-H"),
                     NameObject("/DescendantFonts"): ArrayObject(
                         [
                             DictionaryObject(
@@ -448,6 +503,11 @@ def _build_searchable_ofd_pdf(bundle: dict, pages_spec: str = "") -> bytes:
                     ),
                 }
             )
+            cmap = _unicode_tounicode_cmap("".join(item[3] for item in lines_to_embed))
+            if cmap:
+                tu_stream = DecodedStreamObject()
+                tu_stream.set_data(cmap)
+                font_dict[NameObject("/ToUnicode")] = writer._add_object(tu_stream)
             res_dict = pdf_page.get("/Resources") or DictionaryObject()
             font_map = res_dict.get("/Font") or DictionaryObject()
             font_map[NameObject("/FOfd")] = writer._add_object(font_dict)
