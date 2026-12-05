@@ -827,7 +827,7 @@ def test_8_disabled_account_circuit_breaker_and_9_egress_blocked_audit(sec_platf
 
 
 def test_10_platform_access_policy_dual_gate_mcp_demo_and_shanghai_time(sec_platform, monkeypatch):
-    """验证平台使用准入控制（自动默认 scoped:o1+waibuce、管理员永不锁死、双层 403 拦截、缩窄范围停在线实例）、
+    """验证平台使用准入控制（本地模式默认 all 不误锁、管理员显式 scoped 用户列表、管理员永不锁死、双层 403 拦截、缩窄范围停在线实例）、
     /mcp-demo Bearer 鉴权与演示工具调用，以及容器 StartedAt 北京时间转换与 /ops 前端修复。"""
     from sqlalchemy import create_engine
 
@@ -848,6 +848,15 @@ def test_10_platform_access_policy_dual_gate_mcp_demo_and_shanghai_time(sec_plat
     empty_store = PlatformAccessStore(empty_eng)
     assert empty_store.get_policy()["mode"] == "all"
     assert empty_store.is_platform_access_allowed("anyone") is True
+
+    # 1b. 本地模式（DSH_IDP 非 isc）即使库里已有 mock-isc 推送的 o1 也不得自动切 scoped 误锁本地新建用户
+    with main_mod.engine.begin() as conn:
+        conn.execute(text("DELETE FROM platform_config WHERE key = 'platform_access_policy'"))
+    monkeypatch.setenv("DSH_IDP", "")
+    local_store = PlatformAccessStore(main_mod.engine)
+    assert local_store.get_policy()["mode"] == "all"
+    assert local_store.is_platform_access_allowed("p1_local_user") is True
+    monkeypatch.setenv("DSH_IDP", "isc")
 
     # 2. 以用户为中心极简准入：零虚构 org_ids 派生，管理员显式配置 scoped 用户准入列表（wangrui + waibuce）
     IscSyncStore(main_mod.engine).apply(

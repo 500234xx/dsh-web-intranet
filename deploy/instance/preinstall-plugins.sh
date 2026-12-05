@@ -18,21 +18,31 @@ touch "$PLUGIN_LIST"
 : "${DSH_PLUGINS=dsh-web-nav dsh-web-library dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model}"
 # 浏览器用 DSH 自带的侧边浏览器，不另装画面插件
 KEEP_PLUGINS="${DSH_PLUGINS-}"
+_PLUGINS_DIR="${DSH_PLUGINS_DIR:-/opt/dsh-plugins}"
 for _pkg in $KEEP_PLUGINS; do
-    _d="/opt/dsh-plugins/${_pkg}"
+    _d="${_PLUGINS_DIR}/${_pkg}"
     if [ ! -d "$_d" ]; then
         echo "[dsh-web] 预装插件 ${_pkg} 不在镜像里（跳过）" >&2
         continue
     fi
     _installed="$DSH_HOME/profiles/web/node_modules/${_pkg}"
     if grep -q "\"${_pkg}\"" "$DSH_HOME/profiles/web/package.json" 2>/dev/null; then
-        # 若刚由同镜像黄金 Profile 克隆就绪且目录已存在，直接跳过重复拷贝实现毫秒级放行
+        # 黄金 Profile 刚克隆且插件目录已在时跳过重复拷贝，毫秒级放行。
         if [ "${DSH_BUNDLE_CACHE_RESET:-0}" = "1" ] && [ -d "$_installed" ] && [ -f "$DSH_HOME/profiles/web/.golden-meta.json" ]; then
             grep -qxF "$_pkg" "$PLUGIN_LIST" || echo "$_pkg" >> "$PLUGIN_LIST"
-        else
+        # pnpm node_modules 完整（含 .modules.yaml）时原地同步。缺 .modules.yaml 或目录时走真实
+        # dsh plugin add，避免裸 cp -a 后被后续 pnpm add 整目录清退。
+        elif [ -f "$DSH_HOME/profiles/web/node_modules/.modules.yaml" ] && [ -d "$_installed" ]; then
             mkdir -p "$_installed"
             cp -a "$_d/." "$_installed/"
             grep -qxF "$_pkg" "$PLUGIN_LIST" || echo "$_pkg" >> "$PLUGIN_LIST"
+        else
+            echo "[dsh-web] 安装预装插件 ${_pkg}"
+            if dsh plugin --profile web add -w "file://${_d}/"; then
+                grep -qxF "$_pkg" "$PLUGIN_LIST" || echo "$_pkg" >> "$PLUGIN_LIST"
+            else
+                echo "[dsh-web] 插件 ${_pkg} 安装失败（跳过）" >&2
+            fi
         fi
     else
         echo "[dsh-web] 安装预装插件 ${_pkg}"
@@ -44,7 +54,7 @@ for _pkg in $KEEP_PLUGINS; do
     fi
     # 插件随包技能：同步进 $DSH_HOME/skills/<name>/——
     # dsh-skill-filesystem 的 user-dsh 技能根，会话里自动可见
-    _sd="/opt/dsh-plugins/${_pkg}/skills"
+    _sd="${_PLUGINS_DIR}/${_pkg}/skills"
     if [ -d "$_sd" ]; then
         mkdir -p "$DSH_HOME/skills"
         for _sk in "$_sd"/*/; do
@@ -58,7 +68,7 @@ while IFS= read -r _pkg; do
     case " $KEEP_PLUGINS " in *" $_pkg "*) continue;; esac
     echo "[dsh-web] 卸载已移除的插件 ${_pkg}"
     # 连带清掉它同步过的技能目录
-    _sd="/opt/dsh-plugins/${_pkg}/skills"
+    _sd="${_PLUGINS_DIR}/${_pkg}/skills"
     if [ -d "$_sd" ]; then
         for _sk in "$_sd"/*/; do
             [ -d "$_sk" ] || continue

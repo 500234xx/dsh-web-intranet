@@ -16,7 +16,7 @@ import time
 
 import pytest
 
-from test_a1_stack import ADMIN, ADMIN_PW, ORIGIN, docker, login, stack, wait_spawned
+from test_a1_stack import ADMIN, ADMIN_PW, ORIGIN, docker, login, wait_spawned
 from test_a2_llm import _dsh_headless
 
 # 仍然关掉的是必须上网的入口

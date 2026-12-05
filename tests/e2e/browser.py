@@ -50,6 +50,7 @@ class DshPage:
     def open_dsh(self, username=ADMIN, timeout=300_000):
         """进实例页并等 DSH SPA 就绪（含拉起/spawn-pending 全程）。"""
         page = self.page
+        deadline = time.time() + timeout / 1000
         try:
             page.goto(f"{ORIGIN}/user/{username}/",
                       wait_until="domcontentloaded")
@@ -57,7 +58,6 @@ class DshPage:
             # 导航瞬断（route 消失/502 页）属于「还没就绪」，继续轮询
             if time.time() >= deadline:
                 raise
-        deadline = time.time() + timeout / 1000
         while time.time() < deadline:
             if page.locator(READY_ENTRY).count() > 0:
                 self.dismiss_first_run_dialogs()

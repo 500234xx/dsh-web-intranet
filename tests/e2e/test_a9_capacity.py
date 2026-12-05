@@ -23,7 +23,7 @@ import pytest  # noqa: F401
 import requests
 
 from test_a1_stack import (
-    ADMIN, ADMIN_PW, ORIGIN, docker, login, open_dsh, stack, wait_spawned,  # noqa: F401
+    ADMIN, ADMIN_PW, ORIGIN, docker, login, open_dsh, wait_spawned,  # noqa: F401
 )
 from test_a2_llm import _dsh_headless
 from test_a4_admin import create_via_admin_page

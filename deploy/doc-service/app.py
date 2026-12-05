@@ -27,7 +27,6 @@ import shutil
 import signal
 import subprocess
 import tempfile
-from typing import Annotated
 import urllib.parse
 import zipfile
 
@@ -43,6 +42,7 @@ CMD_TIMEOUT_SEC = max(10, int(os.environ.get("DSH_DOC_TIMEOUT_SEC", "90")))
 
 _SEMAPHORE = asyncio.Semaphore(MAX_CONCURRENCY)
 _INFLIGHT = 0
+_OPTIONAL_FILE = File(default=None)
 
 CONVERT_TARGETS = {"pdf", "docx", "xlsx", "pptx", "png_pages"}
 DIRECT_SOFFICE_EXTS = {
@@ -1108,7 +1108,7 @@ async def healthz():
 @app.post("/v1/convert")
 async def v1_convert(
     request: Request,
-    file: Annotated[UploadFile | None, File()] = None,
+    file: UploadFile | None = _OPTIONAL_FILE,
     target_format: str = Form(default="pdf"),
     dpi: int = Form(default=150),
     pages: str = Form(default=""),
@@ -1249,7 +1249,7 @@ async def v1_convert(
 @app.post("/v1/extract")
 async def v1_extract(
     request: Request,
-    file: Annotated[UploadFile | None, File()] = None,
+    file: UploadFile | None = _OPTIONAL_FILE,
     include_chunks: bool = Form(default=True),
     max_pages: int = Form(default=500),
 ):
@@ -1298,7 +1298,7 @@ async def v1_extract(
 @app.post("/v1/archive/list")
 async def v1_archive_list(
     request: Request,
-    file: Annotated[UploadFile | None, File()] = None,
+    file: UploadFile | None = _OPTIONAL_FILE,
 ):
     global _INFLIGHT
     auth_err = _check_internal_token(request)
@@ -1338,7 +1338,7 @@ async def v1_archive_list(
 @app.post("/v1/archive/extract")
 async def v1_archive_extract(
     request: Request,
-    file: Annotated[UploadFile | None, File()] = None,
+    file: UploadFile | None = _OPTIONAL_FILE,
     member: str = Form(default=""),
     response_mode: str = Form(default=""),
 ):

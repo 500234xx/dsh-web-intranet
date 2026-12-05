@@ -661,34 +661,53 @@ elif [ -n "$_CUR_BUNDLE_SHA" ] && [ "$_CUR_BUNDLE_SHA" != "$_OLD_BUNDLE_SHA" ]; 
     echo "[dsh-web] 检测到镜像插件制品指纹变更 (${_OLD_BUNDLE_SHA:-none} -> ${_CUR_BUNDLE_SHA})，重置 profile 插件缓存以平滑升级" >&2
     rm -rf "$HOME/.cache/pnpm" "$HOME/.pnpm-state" "$HOME/.local/share/pnpm/store" \
            "$DSH_HOME/profiles/web/pnpm-lock.yaml" "$DSH_HOME/profiles/web/node_modules" \
-           "$DSH_HOME/.market-fulfilled" 2>/dev/null || true
+           "$DSH_HOME/.market-fulfilled" "$DSH_HOME/.deploy-plugins" 2>/dev/null || true
     python3 -c '
 import json, os, pathlib, sys
 p = pathlib.Path(sys.argv[1])
-keep_sys = {"@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app"} | set((os.environ.get("DSH_PLUGINS") or "dsh-web-nav dsh-web-library dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model").split())
+base_sys = {"@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app"}
+raw_plugins = os.environ.get("DSH_PLUGINS")
+if raw_plugins is None:
+    raw_plugins = "dsh-web-nav dsh-web-library dsh-web-market dsh-web-browser-sidebar dsh-web-entry-menu dsh-web-default-model"
+preinstall_pkgs = set(raw_plugins.split())
 if p.is_file():
     data = json.loads(p.read_text("utf-8"))
     deps = data.get("dependencies")
     kept = {}
     if isinstance(deps, dict):
-        kept = {k: v for k, v in deps.items() if isinstance(v, str) and v.startswith("file:")}
+        # node_modules 与 pnpm-lock.yaml 已整目录重置：同步移除非 file: 依赖及镜像预装插件条目，
+        # 让紧随其后的 preinstall-plugins.sh 经真实 dsh plugin add 重建 pnpm 管理的 node_modules（含 .modules.yaml），
+        # 避免走裸 cp -a 后被 fulfill-plugins.sh 里的 pnpm add 整目录清退导致骨架插件全部消失。
+        kept = {
+            k: v
+            for k, v in deps.items()
+            if isinstance(v, str)
+            and v.startswith("file:")
+            and not v.startswith("file:/opt/dsh-plugins/")
+            and not v.startswith("file:///opt/dsh-plugins/")
+            and k not in preinstall_pkgs
+        }
         if kept:
             data["dependencies"] = kept
         else:
             data.pop("dependencies", None)
     prof = (data.get("dsh") or {}).get("profile")
     if isinstance(prof, dict) and isinstance(prof.get("bundles"), list):
-        prof["bundles"] = [b for b in prof["bundles"] if b in keep_sys or b in kept]
+        prof["bundles"] = [b for b in prof["bundles"] if b in base_sys or b in kept]
     p.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", "utf-8")
 ' "$DSH_HOME/profiles/web/package.json" 2>/dev/null || true
     export DSH_BUNDLE_CACHE_RESET=1
 fi
-
 ln -sfn /tmp/preinstall.log /tmp/dsh-preinstall.log 2>/dev/null || true
 ln -sfn /tmp/fulfill.log /tmp/dsh-fulfill.log 2>/dev/null || true
 ln -sfn /tmp/dsh.log /tmp/dsh-web.log 2>/dev/null || true
 
-if [ -f "$DSH_HOME/.deploy-plugins" ]; then
+# web 进程启动时读取已装插件清单，后台才装上的要下次拉起才可见；
+# 且 15 秒兜底会杀掉没装完的 add，首启/升级重置必须同步装齐。
+# 仅在已装过且 pnpm node_modules 完整就绪（含 .modules.yaml）时走 15 秒后台快路径。
+if [ -f "$DSH_HOME/.deploy-plugins" ] \
+    && [ "${DSH_BUNDLE_CACHE_RESET:-0}" != "1" ] \
+    && [ -f "$DSH_HOME/profiles/web/node_modules/.modules.yaml" ]; then
     setsid sh /opt/dsh-web/preinstall-plugins.sh \
         >/tmp/preinstall.log 2>&1 &
     _pre_pid=$!

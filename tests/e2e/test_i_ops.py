@@ -9,7 +9,7 @@
 
 import pytest
 
-from test_a1_stack import ADMIN, ADMIN_PW, ORIGIN, compose, login, stack
+from test_a1_stack import ADMIN, ADMIN_PW, ORIGIN, compose, login
 from test_g_ops import ADMIN_API, PLATFORM_LOGIN
 
 API = f"{ORIGIN}/services/platform/api"

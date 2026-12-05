@@ -2498,6 +2498,133 @@ def test_univer_viewer_html_patch_preserves_gateway_healthcheck_markers(tmp_path
     assert "void poll(), 3000" in patched_client
 
 
+def test_start_sh_bundle_reset_and_preinstall_guards_contract(tmp_path):
+    """回归：镜像指纹重置/存量卷 node_modules 缺失 .modules.yaml 时，
+    start.sh 与 preinstall-plugins.sh 必须清掉 .deploy-plugins 与镜像预装插件依赖，
+    迫使走同步真实 `dsh plugin add` 重建 pnpm 托管 node_modules，防止裸 cp -a 后被 pnpm 整目录清退。"""
+    start_sh = (REPO_ROOT / "deploy/instance/start.sh").read_text("utf-8")
+    preinstall_sh = (REPO_ROOT / "deploy/instance/preinstall-plugins.sh").read_text("utf-8")
+
+    assert '"$DSH_HOME/.deploy-plugins"' in start_sh
+    assert 'not v.startswith("file:/opt/dsh-plugins/")' in start_sh
+    assert '[ "${DSH_BUNDLE_CACHE_RESET:-0}" != "1" ]' in start_sh
+    assert '[ -f "$DSH_HOME/profiles/web/node_modules/.modules.yaml" ]' in start_sh
+    assert '[ -f "$DSH_HOME/profiles/web/node_modules/.modules.yaml" ]' in preinstall_sh
+    assert '[ -d "$_installed" ]' in preinstall_sh
+
+    # 真实执行 start.sh 0.4 中的 package.json 重置脚本片段，核验镜像预装件与市场件都被清干净且不伤及基础包与自定义本地包
+    start_idx = start_sh.index("检测到镜像插件制品指纹变更")
+    py_start = start_sh.index("python3 -c '", start_idx) + len("python3 -c '")
+    py_end = start_sh.index('\' "$DSH_HOME/profiles/web/package.json"', py_start)
+    reset_py = start_sh[py_start:py_end]
+
+    pkg_path = tmp_path / "package.json"
+    pkg_path.write_text(
+        json.dumps(
+            {
+                "dependencies": {
+                    "dsh-web-sample": "file:/opt/dsh-plugins/dsh-web-sample",
+                    "dsh-web-nav": "file:///opt/dsh-plugins/dsh-web-nav/",
+                    "dsh-univer-office": "0.6.2",
+                    "custom-local-pkg": "file:/tmp/custom-local-pkg",
+                },
+                "dsh": {
+                    "profile": {
+                        "bundles": [
+                            "@deepseek-ai/dsh-base",
+                            "@deepseek-ai/dsh-web-app",
+                            "dsh-web-sample",
+                            "dsh-web-nav",
+                            "dsh-univer-office",
+                            "custom-local-pkg",
+                        ]
+                    }
+                },
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", reset_py, str(pkg_path)],
+        env={**os.environ, "DSH_PLUGINS": "dsh-web-sample dsh-web-nav"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert proc.returncode == 0
+    after = json.loads(pkg_path.read_text("utf-8"))
+    assert after["dependencies"] == {"custom-local-pkg": "file:/tmp/custom-local-pkg"}
+    assert after["dsh"]["profile"]["bundles"] == [
+        "@deepseek-ai/dsh-base",
+        "@deepseek-ai/dsh-web-app",
+        "custom-local-pkg",
+    ]
+
+
+@pytest.mark.linux_only
+def test_preinstall_plugins_sh_rebuilds_when_modules_yaml_missing(tmp_path):
+    """Linux/POSIX 实跑 preinstall-plugins.sh：缺 .modules.yaml 时必走 dsh plugin add，完整时走原地 cp -a 快路径。"""
+    dsh_home = tmp_path / "dsh_home"
+    web_profile = dsh_home / "profiles" / "web"
+    web_profile.mkdir(parents=True)
+    plugins_dir = tmp_path / "opt_plugins"
+    sample_src = plugins_dir / "dsh-web-sample"
+    sample_src.mkdir(parents=True)
+    (sample_src / "host.js").write_text("// v2\n", encoding="utf-8")
+
+    # 场景 1：package.json 仍记录依赖，但 node_modules/.modules.yaml 缺失（模拟升级清缓存或残缺卷）
+    (web_profile / "package.json").write_text(
+        json.dumps({"dependencies": {"dsh-web-sample": f"file:{sample_src}"}}, indent=2),
+        encoding="utf-8",
+    )
+    fake_bin = tmp_path / "fake_bin"
+    fake_bin.mkdir()
+    dsh_log = tmp_path / "dsh_calls.log"
+    dsh_shim = fake_bin / "dsh"
+    dsh_shim.write_text(
+        f"""#!/bin/sh
+echo "$*" >> {json.dumps(str(dsh_log))}
+mkdir -p "$DSH_HOME/profiles/web/node_modules/dsh-web-sample"
+printf 'storeDir: /tmp/store\\n' > "$DSH_HOME/profiles/web/node_modules/.modules.yaml"
+cp -a {json.dumps(str(sample_src))}/. "$DSH_HOME/profiles/web/node_modules/dsh-web-sample/"
+exit 0
+""",
+        encoding="utf-8",
+    )
+    dsh_shim.chmod(0o755)
+
+    env = os.environ.copy()
+    env.update(
+        {
+            "PATH": f"{fake_bin}{os.pathsep}{env.get('PATH', '')}",
+            "DSH_HOME": str(dsh_home),
+            "DSH_PLUGINS": "dsh-web-sample",
+            "DSH_PLUGINS_DIR": str(plugins_dir),
+        }
+    )
+    subprocess.run(
+        ["sh", str(REPO_ROOT / "deploy/instance/preinstall-plugins.sh")],
+        env=env,
+        check=True,
+    )
+    calls_1 = dsh_log.read_text("utf-8").splitlines()
+    assert len(calls_1) == 1
+    assert calls_1[0].startswith("plugin --profile web add -w file://")
+    assert (web_profile / "node_modules" / ".modules.yaml").is_file()
+
+    # 场景 2：pnpm node_modules 与 .modules.yaml 均完整就绪时，走原地同步快路径不再重复调用 dsh plugin add
+    (sample_src / "host.js").write_text("// v3\n", encoding="utf-8")
+    subprocess.run(
+        ["sh", str(REPO_ROOT / "deploy/instance/preinstall-plugins.sh")],
+        env=env,
+        check=True,
+    )
+    calls_2 = dsh_log.read_text("utf-8").splitlines()
+    assert calls_2 == calls_1, f"完整 pnpm node_modules 下不应重复调用 dsh plugin add: {calls_2}"
+    assert (web_profile / "node_modules" / "dsh-web-sample" / "host.js").read_text("utf-8") == "// v3\n"
+
+
 
 
 

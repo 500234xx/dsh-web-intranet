@@ -17,7 +17,7 @@ import pytest
 import requests
 
 from test_a1_stack import (
-    ADMIN, ADMIN_PW, ORIGIN, docker, login, stack, wait_spawned,
+    ADMIN, ADMIN_PW, ORIGIN, docker, login, wait_spawned,
 )
 from test_a2_llm import _dsh_headless
 from test_a4_admin import create_via_admin_page

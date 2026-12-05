@@ -2159,6 +2159,8 @@ class PlatformAccessStore:
             new_pol = self._resolve_default_new_user_policy("scoped")
             return self._persist_initial_scoped(def_users, new_pol)
 
+        # 本地模式与未显式配置的 ISC 均默认全员开放，不从组织树虚构 org 准入。
+        # GitHub 侧 local-mode 修复（DSH_IDP 非 isc 不得误锁）由该默认值覆盖。
         new_pol = self._resolve_default_new_user_policy("all")
         return {
             "mode": "all",
