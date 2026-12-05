@@ -13,6 +13,20 @@ from datetime import datetime, timezone
 from sqlalchemy import inspect, text
 
 
+DEFAULT_LIBRARY_QUOTA_MB = 2048
+DEFAULT_PLATFORM_INTERNAL_URL = "http://platform:8000"
+
+
+def get_platform_internal_url() -> str:
+    """读取容器内网访问控制面底座的地址（支持 DSH_INSTANCE_PLATFORM_URL / DSH_PLATFORM_INTERNAL_URL 覆盖）。"""
+    raw = (
+        os.environ.get("DSH_INSTANCE_PLATFORM_URL")
+        or os.environ.get("DSH_PLATFORM_INTERNAL_URL")
+        or DEFAULT_PLATFORM_INTERNAL_URL
+    )
+    return raw.strip().rstrip("/") or DEFAULT_PLATFORM_INTERNAL_URL
+
+
 def now_iso() -> str:
     """统一生成 UTC ISO-8601 时间戳。"""
     return datetime.now(timezone.utc).isoformat()
@@ -107,8 +121,22 @@ ACTIONS = {
     "isc_syncBizOrgRoleOfUser",
     "isc_jit_upsert",
     "isc_portal_sync",
+    "roster_import",
+    "preflight_check",
+    "instance_reset_plugins",
+    "diagnostics_export",
+    "model_pool_update",
     "manual_org_upsert",
     "manual_user_upsert",
+    "admin_inspect_instance",
+    "feedback_submit",
+    "feedback_reply",
+    "open_category_upsert",
+    "open_category_delete",
+    "catalog_media_upload",
+    "user_permissions_batch",
+    "user_excel_import",
+    "announcement_update",
 }
 
 # 实例令牌只能记自己的动作。账号、权限、上下架由 hub 的服务令牌记。
@@ -146,6 +174,7 @@ SERVICE_ACTIONS = {
     "instance_stop",
     "egress_blocked",
     "isc_jit_upsert",
+    "admin_inspect_instance",
 }
 
 _DENY = {
@@ -259,6 +288,13 @@ class AuditLog:
                 conn.execute(
                     text("ALTER TABLE action_log ADD COLUMN preset_id TEXT NOT NULL DEFAULT ''")
                 )
+        with self.engine.begin() as conn:
+            conn.execute(
+                text("CREATE INDEX IF NOT EXISTS ix_action_log_action_at ON action_log (action, at)")
+            )
+            conn.execute(
+                text("CREATE INDEX IF NOT EXISTS ix_action_log_actor_at ON action_log (actor, at)")
+            )
 
     @staticmethod
     def _opt_int(val):
@@ -468,8 +504,15 @@ class AuditLog:
     ) -> list:
         """按会话聚合轨迹概要（标题、数字员工、轮次、工具调用数、Token、总耗时、错误数），供运营台下钻回放。"""
         limit = max(1, min(int(limit), 200))
-        clauses = ["session_id <> ''"]
+        clauses = [
+            "session_id <> ''",
+            "action <> 'admin_inspect_instance'",
+        ]
         params: dict = {"n": limit}
+        if not actor:
+            clauses.append("actor <> 'automation'")
+            clauses.append("actor NOT LIKE 'key:%'")
+            clauses.append("actor NOT LIKE 'service:%'")
         if action:
             clauses.append(
                 "session_id IN (SELECT DISTINCT session_id FROM action_log"
@@ -634,15 +677,19 @@ INTERNAL_ROLES = ("platform-admin",)
 CONFIG_KEYS = {
     "model_tiers": (
         "{}",
-        "唯一逻辑模型映射 JSON：{模型逻辑ID: 池模型id}，运营后台改完经网关热更新",
+        "逻辑模型映射 JSON：{模型逻辑ID: 池模型id}，运营后台改完经网关热更新",
     ),
     "model_backup": (
         "",
-        "唯一逻辑模型的热备池模型 ID（主用故障时可一键热切）",
+        "逻辑模型的热备池模型 ID（主用故障时可一键热切）",
     ),
     "model_pool": (
         "[]",
         "运营台加的池模型 JSON 数组（env LLM_MODELS 是基底，不可删）",
+    ),
+    "model_pool_routes": (
+        "{}",
+        "逻辑模型档位多节点加权路由映射 JSON：{逻辑档位ID: [节点id, ...]}",
     ),
     "runtime_quotas": (
         "{}",
@@ -656,14 +703,107 @@ CONFIG_KEYS = {
         "{}",
         "统一开放公共能力网关动态扩展服务与后端节点池配置 JSON",
     ),
+    "profile_reset_nonces": (
+        "{}",
+        "用户黄金 Profile 插件重置口令映射 JSON",
+    ),
+    "product_name": (
+        "",
+        "平台产品品牌显示名称（留空默认读取 DSH_PRODUCT_NAME 或『渝电小信』）",
+    ),
+    "announcement": (
+        "",
+        "全局顶栏可关闭系统公告配置（JSON 或纯文本）",
+    ),
+    "library_quota_mb": (
+        str(DEFAULT_LIBRARY_QUOTA_MB),
+        "个人资料库单用户容量配额上限（MB）",
+    ),
+    "fast_mode_ptc_default": (
+        "1",
+        "极速模式（dsh-fast）默认开启 PTC 编排开关（1/0）",
+    ),
+    "auto_thinking_upgrade": (
+        "0",
+        "启用 decision System-One 前置自动升档思考模式开关（1/0）",
+    ),
+    "default_new_user_policy": (
+        "",
+        "新实名登录用户默认准入策略（allow_public | deny_until_granted）",
+    ),
+    "managed_app_db_passwords": (
+        "{}",
+        "全栈托管应用独立数据库密码映射（内部敏感键）",
+    ),
 }
 
 
-class ConfigStore:
-    def __init__(self, engine):
-        self.engine = engine
+def get_product_name(engine=None) -> str:
+    """读取平台动态产品品牌名：优先 ConfigStore('product_name') -> DSH_PRODUCT_NAME -> '渝电小信'。"""
+    if engine is not None:
+        try:
+            cfg_name = str(ConfigStore(engine).get_all().get("product_name") or "").strip()
+            if cfg_name:
+                return cfg_name
+        except Exception:
+            pass
+    return (os.environ.get("DSH_PRODUCT_NAME") or "").strip() or "渝电小信"
 
-    def ensure(self) -> None:
+
+def parse_announcement_config(raw_val: str | None) -> dict | None:
+    """归一化解析顶栏可关闭公告配置。无有效公告时返回 None。"""
+    s = str(raw_val or "").strip()
+    if not s:
+        return None
+    if s.startswith("{"):
+        try:
+            obj = json.loads(s)
+            if isinstance(obj, dict):
+                if obj.get("enabled") is False:
+                    return None
+                msg = str(obj.get("message") or obj.get("text") or obj.get("content") or "").strip()
+                if not msg:
+                    return None
+                ann_id = str(obj.get("id") or hashlib.sha1(msg.encode("utf-8")).hexdigest()[:10])
+                level = str(obj.get("level") or "info").strip().lower()
+                if level not in ("info", "warn", "warning", "success"):
+                    level = "info"
+                return {
+                    "id": ann_id,
+                    "version": str(obj.get("version") or ann_id),
+                    "enabled": True,
+                    "message": msg[:500],
+                    "text": msg[:500],
+                    "level": "warn" if level == "warning" else level,
+                    "dismissible": bool(obj.get("dismissible", True)),
+                    "link_url": str(obj.get("link_url") or "").strip(),
+                    "link_label": str(obj.get("link_label") or "").strip(),
+                }
+        except Exception:
+            pass
+    ann_id = hashlib.sha1(s.encode("utf-8")).hexdigest()[:10]
+    return {
+        "id": ann_id,
+        "version": ann_id,
+        "enabled": True,
+        "message": s[:500],
+        "text": s[:500],
+        "level": "info",
+        "dismissible": True,
+        "link_url": "",
+        "link_label": "",
+    }
+
+
+class ConfigStore:
+    def __init__(self, engine, *, ensure_on_init: bool = False):
+        self.engine = engine
+        if ensure_on_init:
+            self.ensure()
+
+    def ensure(self, *, force: bool = False) -> None:
+        if not force and getattr(self.engine, "_dsh_config_ensured", False):
+            return
         with self.engine.begin() as conn:
             conn.execute(text(
                 "CREATE TABLE IF NOT EXISTS platform_config ("
@@ -679,15 +819,29 @@ class ConfigStore:
                     " SELECT :k, :v, '' WHERE NOT EXISTS (SELECT 1 FROM"
                     " platform_config WHERE key=:k)"
                 ), {"k": key, "v": default})
+        try:
+            self.engine._dsh_config_ensured = True
+        except Exception:
+            pass
 
     def get_all(self) -> dict:
+        self.ensure()
         conf = {k: v for k, (v, _d) in CONFIG_KEYS.items()}
-        with self.engine.connect() as conn:
-            for r in conn.execute(text(
-                "SELECT key, value FROM platform_config"
-            )):
-                if r.key in conf:
-                    conf[r.key] = r.value
+        try:
+            with self.engine.connect() as conn:
+                for r in conn.execute(text(
+                    "SELECT key, value FROM platform_config"
+                )):
+                    if r.key in conf:
+                        conf[r.key] = r.value
+        except Exception:
+            self.ensure(force=True)
+            with self.engine.connect() as conn:
+                for r in conn.execute(text(
+                    "SELECT key, value FROM platform_config"
+                )):
+                    if r.key in conf:
+                        conf[r.key] = r.value
         return conf
 
     def set(self, actor: str, key: str, value) -> str:
@@ -1133,8 +1287,10 @@ class IscSyncStore:
         job = self._s(clean.get("job") or clean.get("JOB"), 120)
 
         with self.engine.begin() as conn:
-            # 优先匹配 isc_bizorgs.bizorg_id，若未命中则兼容按 base_org_code 映射
+            # 优先匹配 isc_bizorgs.bizorg_id，若未命中则兼容按 base_org_code 映射；
+            # 若仍未同步该组织节点，自动补建 update_date="" 的占位单位，避免新员工悬空丢失部门归属
             resolved_bizorg = base_org_id
+            stub_org_created = False
             if base_org_id:
                 direct = conn.execute(
                     text(
@@ -1153,6 +1309,43 @@ class IscSyncStore:
                     ).first()
                     if by_code is not None and by_code.bizorg_id:
                         resolved_bizorg = str(by_code.bizorg_id)
+                    else:
+                        stub_name = (
+                            self._s(
+                                clean.get("baseOrgName")
+                                or clean.get("orgName")
+                                or clean.get("BIZORG_NAME"),
+                                200,
+                            )
+                            or f"待完善单位({base_org_id})"
+                        )
+                        conn.execute(
+                            text("DELETE FROM isc_bizorgs WHERE bizorg_id = :oid AND COALESCE(is_deleted, 0) != 0"),
+                            {"oid": base_org_id},
+                        )
+                        exists_any = conn.execute(
+                            text("SELECT 1 FROM isc_bizorgs WHERE bizorg_id = :oid LIMIT 1"),
+                            {"oid": base_org_id},
+                        ).first()
+                        if exists_any is None:
+                            conn.execute(
+                                text(
+                                    "INSERT INTO isc_bizorgs (bizorg_id, bizorg_name,"
+                                    " parent_bizorg_id, bizorg_type,"
+                                    " bizorg_code, short_name, bizorg_catlog,"
+                                    " sort_no, base_org_code, bizorg_desc,"
+                                    " is_deleted, update_date, raw)"
+                                    " VALUES (:oid, :name, '', '待同步单位', '', :sn, '1', '999', :oid,"
+                                    " 'JIT自动补建占位组织（权威名录同步后自动覆盖）', 0, '', :raw)"
+                                ),
+                                {
+                                    "oid": base_org_id,
+                                    "name": stub_name,
+                                    "sn": stub_name[:60],
+                                    "raw": json.dumps({"stub": True, "base_org_id": base_org_id}, ensure_ascii=False),
+                                },
+                            )
+                            stub_org_created = True
 
             existing = conn.execute(
                 text(
@@ -1261,6 +1454,7 @@ class IscSyncStore:
             "created": created,
             "base_org_id": base_org_id,
             "bizorg_id": resolved_bizorg,
+            "stub_org_created": stub_org_created,
         }
 
 
@@ -1375,7 +1569,7 @@ def directory_snapshot(engine) -> dict:
             for r in conn.execute(text(
                 "SELECT user_id, login_name, real_name, user_status, bizorg_id,"
                 " position_name, position_code, duty, employ_no, base_org_id,"
-                " email, mobile, job, is_deleted, update_date"
+                " email, mobile, job, is_deleted, update_date, raw"
                 " FROM isc_users ORDER BY update_date ASC, is_deleted DESC"
             )):
                 ln = (r.login_name or "").strip()
@@ -1390,6 +1584,26 @@ def directory_snapshot(engine) -> dict:
                 oids = user_orgs_map.get(r.user_id) or (
                     [r.bizorg_id] if r.bizorg_id else []
                 )
+                raw_obj: dict = {}
+                if r.raw:
+                    try:
+                        parsed_raw = json.loads(r.raw)
+                        if isinstance(parsed_raw, dict):
+                            raw_obj = parsed_raw
+                    except Exception:
+                        raw_obj = {}
+                txt_company = str(
+                    raw_obj.get("COMPANY_NAME")
+                    or raw_obj.get("company_name")
+                    or raw_obj.get("unit_name")
+                    or ""
+                ).strip()
+                txt_dept = str(
+                    raw_obj.get("DEPT_NAME")
+                    or raw_obj.get("dept")
+                    or raw_obj.get("dept_name")
+                    or ""
+                ).strip()
                 latest_users[ln] = {
                     "user_id": r.user_id,
                     "username": ln,
@@ -1407,6 +1621,8 @@ def directory_snapshot(engine) -> dict:
                     "email": r.email or "",
                     "mobile": r.mobile or "",
                     "job": r.job or "",
+                    "_txt_company": txt_company,
+                    "_txt_dept": txt_dept,
                 }
     except Exception:
         return {"companies": [], "orgs": [], "users": []}
@@ -1494,20 +1710,208 @@ def directory_snapshot(engine) -> dict:
 
     users_out = []
     for ln in sorted(latest_users.keys()):
-        u = latest_users[ln]
+        u = dict(latest_users[ln])
+        txt_company = u.pop("_txt_company", "")
+        txt_dept = u.pop("_txt_dept", "")
         if u["is_deleted"]:
             continue
         cid, cname, cshort = _company_of(u["bizorg_id"])
         paths = [_org_path(x) for x in u["bizorg_ids"] if _org_path(x)]
+        resolved_cname = cname or txt_company
+        resolved_cshort = (cshort or cname) or txt_company
+        if paths:
+            resolved_dept_path = paths[0]
+        elif txt_company and txt_dept:
+            resolved_dept_path = f"{txt_company}/{txt_dept}"
+            paths = [resolved_dept_path]
+        elif txt_dept or txt_company:
+            resolved_dept_path = txt_dept or txt_company
+            paths = [resolved_dept_path]
+        else:
+            resolved_dept_path = ""
         users_out.append({
             **u,
             "company_id": cid,
-            "company_name": cname,
-            "company_short_name": cshort or cname,
-            "dept_path": paths[0] if paths else "",
+            "company_name": resolved_cname,
+            "company_short_name": resolved_cshort,
+            "dept": txt_dept or (resolved_dept_path.split("/")[-1] if resolved_dept_path else ""),
+            "dept_path": resolved_dept_path,
             "dept_paths": paths,
         })
     return {"companies": companies, "orgs": active_orgs, "users": users_out}
+
+
+def get_user_brief(engine, username: str) -> dict | None:
+    """按登录名对 isc_users 执行单行点查，避免 whoami / 鉴权热路径全表扫描 directory_snapshot。"""
+    uname = str(username or "").strip()
+    if not uname:
+        return None
+    pf_disabled = False
+    try:
+        with engine.connect() as conn:
+            try:
+                dis_row = conn.execute(
+                    text("SELECT 1 FROM platform_disabled_users WHERE username = :u LIMIT 1"),
+                    {"u": uname},
+                ).first()
+                pf_disabled = dis_row is not None
+            except Exception:
+                pf_disabled = False
+
+            u_row = None
+            for r in conn.execute(
+                text(
+                    "SELECT user_id, login_name, real_name, user_status, bizorg_id,"
+                    " position_name, position_code, duty, employ_no, base_org_id,"
+                    " email, mobile, job, is_deleted, update_date, raw"
+                    " FROM isc_users WHERE login_name = :u"
+                    " ORDER BY update_date ASC, is_deleted DESC"
+                ),
+                {"u": uname},
+            ):
+                u_row = r
+            if u_row is None:
+                if pf_disabled:
+                    return {
+                        "username": uname,
+                        "real_name": uname,
+                        "enabled": False,
+                        "is_deleted": 0,
+                        "company_id": "",
+                        "company_name": "",
+                        "company_short_name": "",
+                        "dept": "",
+                        "dept_path": "",
+                        "dept_paths": [],
+                        "bizorg_id": "",
+                        "bizorg_ids": [],
+                        "position_name": "",
+                        "duty": "",
+                        "employ_no": "",
+                        "email": "",
+                        "mobile": "",
+                        "job": "",
+                    }
+                return None
+
+            is_del = int(u_row.is_deleted or 0)
+            st = str(u_row.user_status or "1").strip().lower()
+            inactive = pf_disabled or (is_del == 1) or st in ("0", "2", "disabled", "inactive", "停用", "冻结")
+
+            oids: list[str] = []
+            try:
+                for orow in conn.execute(
+                    text(
+                        "SELECT bizorg_id FROM isc_user_orgs"
+                        " WHERE user_id = :uid ORDER BY is_primary DESC, bizorg_id ASC"
+                    ),
+                    {"uid": u_row.user_id},
+                ):
+                    if orow.bizorg_id and orow.bizorg_id not in oids:
+                        oids.append(str(orow.bizorg_id))
+            except Exception:
+                pass
+            if u_row.bizorg_id and str(u_row.bizorg_id) not in oids:
+                oids.insert(0, str(u_row.bizorg_id))
+
+            raw_obj: dict = {}
+            if u_row.raw:
+                try:
+                    parsed_raw = json.loads(u_row.raw)
+                    if isinstance(parsed_raw, dict):
+                        raw_obj = parsed_raw
+                except Exception:
+                    raw_obj = {}
+
+            txt_company = str(
+                raw_obj.get("COMPANY_NAME")
+                or raw_obj.get("company_name")
+                or raw_obj.get("unit_name")
+                or ""
+            ).strip()
+            txt_dept = str(
+                raw_obj.get("DEPT_NAME")
+                or raw_obj.get("dept")
+                or raw_obj.get("dept_name")
+                or ""
+            ).strip()
+
+            def _walk_org(start_oid: str) -> tuple[str, str, str, str]:
+                cur = start_oid
+                seen: set[str] = set()
+                names: list[str] = []
+                comp = ("", "", "")
+                fallback = ("", "", "")
+                while cur and cur not in seen:
+                    seen.add(cur)
+                    orow = conn.execute(
+                        text(
+                            "SELECT bizorg_id, bizorg_name, short_name, parent_bizorg_id,"
+                            " bizorg_catlog, is_deleted FROM isc_bizorgs WHERE bizorg_id = :oid LIMIT 1"
+                        ),
+                        {"oid": cur},
+                    ).first()
+                    if orow is None or int(orow.is_deleted or 0):
+                        break
+                    bname = str(orow.bizorg_name or "")
+                    bshort = str(orow.short_name or "")
+                    names.append(bname)
+                    fallback = (str(orow.bizorg_id), bname, bshort)
+                    if str(orow.bizorg_catlog or "") == "1" and not comp[0]:
+                        comp = (str(orow.bizorg_id), bname, bshort)
+                    cur = str(orow.parent_bizorg_id or "")
+                names.reverse()
+                final_comp = comp if comp[0] else fallback
+                return final_comp[0], final_comp[1], final_comp[2], "/".join(x for x in names if x)
+
+            cid, cname, cshort = "", "", ""
+            paths: list[str] = []
+            for idx, oid in enumerate(oids):
+                w_cid, w_cname, w_cshort, w_path = _walk_org(oid)
+                if idx == 0:
+                    cid, cname, cshort = w_cid, w_cname, w_cshort
+                if w_path and w_path not in paths:
+                    paths.append(w_path)
+
+            resolved_cname = cname or txt_company
+            resolved_cshort = (cshort or cname) or txt_company
+            if paths:
+                resolved_dept_path = paths[0]
+            elif txt_company and txt_dept:
+                resolved_dept_path = f"{txt_company}/{txt_dept}"
+                paths = [resolved_dept_path]
+            elif txt_dept or txt_company:
+                resolved_dept_path = txt_dept or txt_company
+                paths = [resolved_dept_path]
+            else:
+                resolved_dept_path = ""
+
+            return {
+                "user_id": str(u_row.user_id or uname),
+                "username": uname,
+                "real_name": str(u_row.real_name or ""),
+                "user_status": str(u_row.user_status or "1"),
+                "enabled": not inactive,
+                "is_deleted": is_del,
+                "bizorg_id": str(u_row.bizorg_id or (oids[0] if oids else "")),
+                "bizorg_ids": oids,
+                "company_id": cid,
+                "company_name": resolved_cname,
+                "company_short_name": resolved_cshort,
+                "dept": txt_dept or (resolved_dept_path.split("/")[-1] if resolved_dept_path else ""),
+                "dept_path": resolved_dept_path,
+                "dept_paths": paths,
+                "position_name": str(u_row.position_name or ""),
+                "position_code": str(u_row.position_code or ""),
+                "duty": str(u_row.duty or ""),
+                "employ_no": str(u_row.employ_no or ""),
+                "base_org_id": str(u_row.base_org_id or ""),
+                "email": str(u_row.email or ""),
+                "mobile": str(u_row.mobile or ""),
+                "job": str(u_row.job or ""),
+            }
+    except Exception:
+        return None
 
 
 def user_ancestor_orgs(engine, username: str) -> set[str]:
@@ -1559,28 +1963,40 @@ def user_ancestor_orgs(engine, username: str) -> set[str]:
 
 
 class PlatformAccessStore:
-    """平台使用准入控制（持久化于 platform_config key='platform_access_policy'）：
-    支持 mode='scoped'（按勾选 ISC 组织子树 org_ids + 跨单位特批个人白名单 usernames）
-    与 mode='all'（全员开放）；platform-admin 始终自动保底放行防误锁死。
+    """以用户为中心的平台使用准入控制（取消组织子树递归鉴权与假 orgs 派生）：
+    - 持久化于 platform_user_access 表（逐用户显式 allowed=True/False）与 platform_config('platform_access_policy')；
+    - 支持 mode='scoped'（按用户级准入 + default_new_user_policy: 'allow_public' | 'deny_until_granted'）
+      与 mode='all'（全员开放，但显式标 allowed=False 的用户仍被拦截）；
+    - 对历史遗留 mode='orgs' 自动平滑读取为 'scoped' 用户级准入，不再按 org_ids 递归；
+    - platform-admin 始终自动保底放行防误锁死。
     """
 
     POLICY_KEY = "platform_access_policy"
+    NEW_USER_POLICIES = ("allow_public", "deny_until_granted")
 
     def __init__(self, engine, *, is_admin_fn=None):
         self.engine = engine
         self._is_admin_fn = is_admin_fn
 
     def ensure(self) -> None:
+        ConfigStore(self.engine).ensure()
+        if getattr(self.engine, "_dsh_user_access_ensured", False):
+            return
         with self.engine.begin() as conn:
             conn.execute(
                 text(
-                    "CREATE TABLE IF NOT EXISTS platform_config ("
-                    " key TEXT PRIMARY KEY,"
-                    " value TEXT NOT NULL,"
-                    " updated_by TEXT NOT NULL DEFAULT '',"
-                    " updated_at TEXT NOT NULL DEFAULT '')"
+                    "CREATE TABLE IF NOT EXISTS platform_user_access ("
+                    " username VARCHAR(128) PRIMARY KEY,"
+                    " allowed BOOLEAN NOT NULL DEFAULT TRUE,"
+                    " note TEXT DEFAULT '',"
+                    " updated_by VARCHAR(128) DEFAULT '',"
+                    " updated_at VARCHAR(64) DEFAULT '')"
                 )
             )
+        try:
+            self.engine._dsh_user_access_ensured = True
+        except Exception:
+            pass
 
     @staticmethod
     def _clean_str_list(vals) -> list[str]:
@@ -1598,25 +2014,87 @@ class PlatformAccessStore:
                 out.append(s[:160])
         return out
 
-    def _has_org_o1(self) -> bool:
+    def _resolve_default_new_user_policy(self, mode: str, raw_val: str | None = None) -> str:
+        cand = str(raw_val or "").strip().lower()
+        if cand in self.NEW_USER_POLICIES:
+            return cand
+        try:
+            cfg_pol = str(ConfigStore(self.engine).get_all().get("default_new_user_policy") or "").strip().lower()
+            if cfg_pol in self.NEW_USER_POLICIES:
+                return cfg_pol
+        except Exception:
+            pass
+        env_pol = (os.environ.get("DSH_DEFAULT_NEW_USER_POLICY") or "").strip().lower()
+        if env_pol in self.NEW_USER_POLICIES:
+            return env_pol
+        return "allow_public" if mode == "all" else "deny_until_granted"
+
+    def list_user_access_map(self) -> dict[str, bool]:
+        self.ensure()
+        out: dict[str, bool] = {}
+        try:
+            with self.engine.connect() as conn:
+                for r in conn.execute(text("SELECT username, allowed FROM platform_user_access")):
+                    u = str(r.username or "").strip()
+                    if u:
+                        out[u] = bool(r.allowed)
+        except Exception:
+            self.ensure()
+        return out
+
+    def get_user_explicit_access(self, username: str) -> bool | None:
+        uname = str(username or "").strip()
+        if not uname:
+            return None
+        self.ensure()
         try:
             with self.engine.connect() as conn:
                 row = conn.execute(
-                    text(
-                        "SELECT 1 FROM isc_bizorgs"
-                        " WHERE bizorg_id = 'o1' AND COALESCE(is_deleted, 0) = 0"
-                        " LIMIT 1"
-                    )
+                    text("SELECT allowed FROM platform_user_access WHERE username = :u LIMIT 1"),
+                    {"u": uname},
                 ).first()
-                return row is not None
+                if row is not None:
+                    return bool(row.allowed)
         except Exception:
-            return False
+            pass
+        return None
 
-    def _persist_initial_scoped(self, org_ids: list[str], usernames: list[str]) -> dict:
+    def set_user_access_batch(
+        self,
+        actor: str,
+        usernames: list[str],
+        allowed: bool,
+        *,
+        note: str = "",
+    ) -> int:
+        self.ensure()
+        clean_users = self._clean_str_list(usernames)
+        if not clean_users:
+            return 0
+        now = now_iso()
+        by = str(actor or "admin").strip()[:120]
+        clean_note = str(note or "").strip()[:300]
+        with self.engine.begin() as conn:
+            for u in clean_users:
+                conn.execute(
+                    text(
+                        "INSERT INTO platform_user_access (username, allowed, note, updated_by, updated_at)"
+                        " VALUES (:u, :al, :nt, :by, :at)"
+                        " ON CONFLICT (username) DO UPDATE SET"
+                        " allowed = EXCLUDED.allowed, note = EXCLUDED.note,"
+                        " updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at"
+                    ),
+                    {"u": u, "al": bool(allowed), "nt": clean_note, "by": by, "at": now},
+                )
+        return len(clean_users)
+
+    def _persist_initial_scoped(self, usernames: list[str], default_new_user_policy: str) -> dict:
+        clean_users = self._clean_str_list(usernames)
         payload_obj = {
             "mode": "scoped",
-            "org_ids": self._clean_str_list(org_ids),
-            "usernames": self._clean_str_list(usernames),
+            "org_ids": [],
+            "usernames": clean_users,
+            "default_new_user_policy": default_new_user_policy,
         }
         now = now_iso()
         raw_val = json.dumps(payload_obj, ensure_ascii=False)
@@ -1631,6 +2109,8 @@ class PlatformAccessStore:
                     ),
                     {"k": self.POLICY_KEY, "v": raw_val, "at": now},
                 )
+            if clean_users:
+                self.set_user_access_batch("system", clean_users, True, note="initial_seed")
         except Exception:
             pass
         return {**payload_obj, "updated_by": "system", "updated_at": now}
@@ -1648,29 +2128,67 @@ class PlatformAccessStore:
                 ).first()
             if row and row.value:
                 parsed = json.loads(row.value)
-                if isinstance(parsed, dict) and parsed.get("mode") in ("scoped", "all"):
-                    return {
-                        "mode": parsed["mode"],
-                        "org_ids": self._clean_str_list(parsed.get("org_ids")),
-                        "usernames": self._clean_str_list(parsed.get("usernames")),
-                        "updated_by": row.updated_by or "",
-                        "updated_at": row.updated_at or "",
-                    }
+                if isinstance(parsed, dict):
+                    raw_mode = str(parsed.get("mode") or "").strip().lower()
+                    # 旧库残留 mode='orgs' 或 'user_grants' 自动平滑读取为 scoped 用户级准入
+                    norm_mode = "all" if raw_mode == "all" else ("scoped" if raw_mode in ("scoped", "orgs", "user_grants") else "")
+                    if norm_mode:
+                        new_pol = self._resolve_default_new_user_policy(
+                            norm_mode, parsed.get("default_new_user_policy")
+                        )
+                        explicit_allowed = [
+                            u for u, ok in self.list_user_access_map().items() if ok
+                        ]
+                        merged_users = self._clean_str_list(
+                            [*(parsed.get("usernames") or []), *explicit_allowed]
+                        )
+                        return {
+                            "mode": norm_mode,
+                            "org_ids": [],
+                            "usernames": merged_users,
+                            "default_new_user_policy": new_pol,
+                            "updated_by": row.updated_by or "",
+                            "updated_at": row.updated_at or "",
+                        }
         except Exception:
             pass
 
         env_mode = (os.environ.get("DSH_DEFAULT_ACCESS_MODE") or "").strip().lower()
-        if env_mode == "all":
-            return {"mode": "all", "org_ids": [], "usernames": [], "updated_by": "", "updated_at": ""}
-        if env_mode == "scoped":
-            def_orgs = self._clean_str_list(os.environ.get("DSH_DEFAULT_ACCESS_ORGS", "o1"))
-            def_users = self._clean_str_list(os.environ.get("DSH_DEFAULT_ACCESS_USERS", "waibuce"))
-            return self._persist_initial_scoped(def_orgs, def_users)
+        if env_mode in ("scoped", "orgs", "user_grants"):
+            def_users = self._clean_str_list(os.environ.get("DSH_DEFAULT_ACCESS_USERS", ""))
+            new_pol = self._resolve_default_new_user_policy("scoped")
+            return self._persist_initial_scoped(def_users, new_pol)
 
-        if (os.environ.get("DSH_IDP") or "").strip().lower() == "isc" and self._has_org_o1():
-            return self._persist_initial_scoped(["o1"], ["waibuce"])
+        # 本地模式与未显式配置的 ISC 均默认全员开放，不从组织树虚构 org 准入。
+        # GitHub 侧 local-mode 修复（DSH_IDP 非 isc 不得误锁）由该默认值覆盖。
+        new_pol = self._resolve_default_new_user_policy("all")
+        return {
+            "mode": "all",
+            "org_ids": [],
+            "usernames": [],
+            "default_new_user_policy": new_pol,
+            "updated_by": "",
+            "updated_at": "",
+        }
 
-        return {"mode": "all", "org_ids": [], "usernames": [], "updated_by": "", "updated_at": ""}
+    @classmethod
+    def validate_policy_params(
+        cls,
+        *,
+        mode: str,
+        default_new_user_policy: str | None = None,
+    ) -> tuple[str, str | None]:
+        raw_mode = str(mode or "").strip().lower()
+        if raw_mode in ("user_grants", "orgs"):
+            raw_mode = "scoped"
+        if raw_mode not in ("scoped", "all"):
+            raise ValueError("准入模式仅支持 scoped（按用户准入）或 all（全员开放）")
+        cand_pol: str | None = None
+        if default_new_user_policy is not None and str(default_new_user_policy).strip():
+            cand_pol = str(default_new_user_policy).strip().lower()
+            if cand_pol not in cls.NEW_USER_POLICIES:
+                raise ValueError("default_new_user_policy 仅支持 allow_public 或 deny_until_granted")
+        return raw_mode, cand_pol
 
     def set_policy(
         self,
@@ -1679,17 +2197,27 @@ class PlatformAccessStore:
         mode: str,
         org_ids=None,
         usernames=None,
+        default_new_user_policy: str | None = None,
     ) -> dict:
-        clean_mode = str(mode or "").strip().lower()
-        if clean_mode not in ("scoped", "all"):
-            raise ValueError("准入模式仅支持 scoped（按授权范围准入）或 all（全员开放）")
+        raw_mode, cand_pol = self.validate_policy_params(
+            mode=mode,
+            default_new_user_policy=default_new_user_policy,
+        )
         cur = self.get_policy()
-        next_orgs = self._clean_str_list(org_ids) if org_ids is not None else cur["org_ids"]
         next_users = self._clean_str_list(usernames) if usernames is not None else cur["usernames"]
+        if cand_pol is not None:
+            next_new_pol = cand_pol
+        else:
+            next_new_pol = (
+                "deny_until_granted"
+                if (raw_mode == "scoped" and default_new_user_policy is None and cur["mode"] == "all")
+                else self._resolve_default_new_user_policy(raw_mode, cur.get("default_new_user_policy"))
+            )
         payload_obj = {
-            "mode": clean_mode,
-            "org_ids": next_orgs,
+            "mode": raw_mode,
+            "org_ids": [],
             "usernames": next_users,
+            "default_new_user_policy": next_new_pol,
         }
         raw_val = json.dumps(payload_obj, ensure_ascii=False)
         if len(raw_val) > 65536:
@@ -1698,6 +2226,16 @@ class PlatformAccessStore:
         by = str(actor or "admin").strip()[:120]
         self.ensure()
         with self.engine.begin() as conn:
+            if cand_pol is not None:
+                conn.execute(
+                    text(
+                        "INSERT INTO platform_config (key, value, updated_by, updated_at)"
+                        " VALUES ('default_new_user_policy', :v, :by, :at)"
+                        " ON CONFLICT (key) DO UPDATE SET"
+                        " value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at"
+                    ),
+                    {"v": next_new_pol, "by": by, "at": now},
+                )
             conn.execute(
                 text(
                     "INSERT INTO platform_config (key, value, updated_by, updated_at)"
@@ -1707,6 +2245,29 @@ class PlatformAccessStore:
                 ),
                 {"k": self.POLICY_KEY, "v": raw_val, "by": by, "at": now},
             )
+            if usernames is not None:
+                # 同步平台级用户准入表：显式传入 usernames 列表时覆写白名单
+                existing_rows = {
+                    str(r.username): bool(r.allowed)
+                    for r in conn.execute(text("SELECT username, allowed FROM platform_user_access"))
+                }
+                next_set = set(next_users)
+                for u in next_users:
+                    conn.execute(
+                        text(
+                            "INSERT INTO platform_user_access (username, allowed, note, updated_by, updated_at)"
+                            " VALUES (:u, :al, '', :by, :at)"
+                            " ON CONFLICT (username) DO UPDATE SET"
+                            " allowed = EXCLUDED.allowed, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at"
+                        ),
+                        {"u": u, "al": True, "by": by, "at": now},
+                    )
+                for old_u, was_allowed in existing_rows.items():
+                    if was_allowed and old_u not in next_set and raw_mode == "scoped":
+                        conn.execute(
+                            text("DELETE FROM platform_user_access WHERE username = :u"),
+                            {"u": old_u},
+                        )
         return {**payload_obj, "updated_by": by, "updated_at": now}
 
     def _is_admin(self, username: str) -> bool:
@@ -1769,12 +2330,17 @@ class PlatformAccessStore:
             return True, ""
         if UserStatusStore(self.engine).is_disabled(uname) or self._is_isc_user_disabled(uname):
             return False, "disabled"
+        explicit = self.get_user_explicit_access(uname)
+        if explicit is False:
+            return False, "not_authorized"
+        if explicit is True:
+            return True, ""
         policy = self.get_policy()
         if policy["mode"] == "all":
             return True, ""
         if uname in set(policy["usernames"]):
             return True, ""
-        if bool(set(user_ancestor_orgs(self.engine, uname)) & set(policy["org_ids"])):
+        if policy.get("default_new_user_policy") == "allow_public":
             return True, ""
         return False, "not_authorized"
 
@@ -1782,12 +2348,13 @@ class PlatformAccessStore:
         return self.check_access(username)[0]
 
     def evaluate_directory_users(self, snap: dict | None = None) -> tuple[dict, dict[str, tuple[bool, str]]]:
-        """批量计算通讯录全量人员的平台准入状态，避免管理台列表 N+1 查询。"""
+        """批量计算通讯录全量人员的平台准入状态（纯用户级判定，零组织树递归，零 N+1 查询）。"""
         snap_data = snap if isinstance(snap, dict) else directory_snapshot(self.engine)
         policy = self.get_policy()
         mode = policy["mode"]
-        allowed_orgs = set(policy["org_ids"])
+        new_pol = policy.get("default_new_user_policy") or "deny_until_granted"
         allowed_users = set(policy["usernames"])
+        explicit_map = self.list_user_access_map()
         pf_disabled = UserStatusStore(self.engine).disabled_usernames()
 
         admin_users: set[str] = set()
@@ -1800,23 +2367,6 @@ class PlatformAccessStore:
         except Exception:
             pass
 
-        parents = {
-            str(o["bizorg_id"]): str(o.get("parent_bizorg_id") or "")
-            for o in (snap_data.get("orgs") or [])
-            if o.get("bizorg_id")
-        }
-
-        def _ancestors_of(oids: list[str]) -> set[str]:
-            res: set[str] = set()
-            for oid in oids:
-                cur = str(oid or "").strip()
-                seen = set()
-                while cur and cur not in seen:
-                    seen.add(cur)
-                    res.add(cur)
-                    cur = parents.get(cur, "")
-            return res
-
         verdicts: dict[str, tuple[bool, str]] = {}
         for u in snap_data.get("users") or []:
             uname = str(u.get("username") or "").strip()
@@ -1828,16 +2378,11 @@ class PlatformAccessStore:
             if (uname in pf_disabled) or not bool(u.get("enabled", True)):
                 verdicts[uname] = (False, "disabled")
                 continue
-            if mode == "all":
-                verdicts[uname] = (True, "")
+            exp = explicit_map.get(uname)
+            if exp is False:
+                verdicts[uname] = (False, "not_authorized")
                 continue
-            if uname in allowed_users:
-                verdicts[uname] = (True, "")
-                continue
-            u_oids = list(u.get("bizorg_ids") or [])
-            if u.get("bizorg_id") and u["bizorg_id"] not in u_oids:
-                u_oids.append(u["bizorg_id"])
-            if bool(_ancestors_of(u_oids) & allowed_orgs):
+            if exp is True or mode == "all" or uname in allowed_users or new_pol == "allow_public":
                 verdicts[uname] = (True, "")
             else:
                 verdicts[uname] = (False, "not_authorized")
@@ -2314,59 +2859,137 @@ class MirrorGovernanceStore:
 
 
 class AutomationKeyStore:
-    """外部公共服务与自动化唤醒分权 API 密钥管理（仅存 SHA-256 哈希，支持最小权限 scopes）。"""
+    """外部公共服务与自动化唤醒分权 API 密钥管理（automation_keys 表，仅存 SHA-256 哈希，支持 scopes 与 subjects 人员边界）。"""
 
     CONFIG_KEY = "automation_api_keys"
     DEFAULT_NEW_SCOPES = ("automation", "doc", "idp")
     LEGACY_FALLBACK_SCOPES = ("automation",)
     SCOPE_ID_RE = re.compile(r"^(\*|[a-z][a-z0-9_-]{1,31})$")
+    SUBJECT_RE = re.compile(r"^(\*|[A-Za-z0-9._@-]{1,128})$")
 
     def __init__(self, engine):
         self.engine = engine
 
     def ensure(self) -> None:
+        ConfigStore(self.engine).ensure()
+        if getattr(self.engine, "_dsh_ak_ensured", False):
+            return
         with self.engine.begin() as conn:
             conn.execute(
                 text(
-                    "CREATE TABLE IF NOT EXISTS platform_config ("
-                    " key TEXT PRIMARY KEY,"
-                    " value TEXT NOT NULL,"
-                    " updated_by TEXT NOT NULL DEFAULT '',"
-                    " updated_at TEXT NOT NULL DEFAULT '')"
+                    "CREATE TABLE IF NOT EXISTS automation_keys ("
+                    " key_id VARCHAR(64) PRIMARY KEY,"
+                    " name VARCHAR(190) NOT NULL DEFAULT '',"
+                    " prefix VARCHAR(64) NOT NULL DEFAULT '',"
+                    " token_sha256 VARCHAR(128) NOT NULL DEFAULT '',"
+                    " scopes_json TEXT NOT NULL DEFAULT '[]',"
+                    " subjects_json TEXT NOT NULL DEFAULT '[\"*\"]',"
+                    " enabled BOOLEAN NOT NULL DEFAULT TRUE,"
+                    " created_by VARCHAR(128) NOT NULL DEFAULT '',"
+                    " created_at VARCHAR(64) NOT NULL DEFAULT '',"
+                    " last_used_at VARCHAR(64) NOT NULL DEFAULT '',"
+                    " revoked_at VARCHAR(64) NOT NULL DEFAULT '')"
                 )
             )
+            cols = {c["name"] for c in inspect(conn).get_columns("automation_keys")}
+            if "subjects_json" not in cols:
+                conn.execute(
+                    text("ALTER TABLE automation_keys ADD COLUMN subjects_json TEXT NOT NULL DEFAULT '[\"*\"]'")
+                )
+            # 平滑迁移存量 platform_config('automation_api_keys') 中的历史记录
+            cnt = conn.execute(text("SELECT COUNT(*) FROM automation_keys")).scalar() or 0
+            if int(cnt) == 0:
+                row = conn.execute(
+                    text("SELECT value FROM platform_config WHERE key = :k"),
+                    {"k": self.CONFIG_KEY},
+                ).first()
+                if row and row.value:
+                    try:
+                        legacy = json.loads(row.value)
+                    except Exception:
+                        legacy = []
+                    if isinstance(legacy, list):
+                        for rec in legacy:
+                            if not isinstance(rec, dict) or not rec.get("id") or not rec.get("token_sha256"):
+                                continue
+                            sc = rec.get("scopes") if isinstance(rec.get("scopes"), list) else list(self.LEGACY_FALLBACK_SCOPES)
+                            subs = rec.get("subjects") if isinstance(rec.get("subjects"), list) else ["*"]
+                            conn.execute(
+                                text(
+                                    "INSERT INTO automation_keys"
+                                    " (key_id, name, prefix, token_sha256, scopes_json, subjects_json,"
+                                    "  enabled, created_by, created_at, last_used_at, revoked_at)"
+                                    " VALUES (:id, :name, :pfx, :sha, :sc, :sub, :en, :by, :cat, :lu, '')"
+                                    " ON CONFLICT (key_id) DO NOTHING"
+                                ),
+                                {
+                                    "id": str(rec["id"]),
+                                    "name": str(rec.get("name") or ""),
+                                    "pfx": str(rec.get("prefix") or ""),
+                                    "sha": str(rec["token_sha256"]),
+                                    "sc": json.dumps(sc, ensure_ascii=False),
+                                    "sub": json.dumps(subs or ["*"], ensure_ascii=False),
+                                    "en": bool(rec.get("enabled", True)),
+                                    "by": str(rec.get("created_by") or ""),
+                                    "cat": str(rec.get("created_at") or ""),
+                                    "lu": str(rec.get("last_used_at") or ""),
+                                },
+                            )
+        try:
+            self.engine._dsh_ak_ensured = True
+        except Exception:
+            pass
+
+    def _runtime_stats(self) -> dict[str, dict]:
+        st = getattr(self.engine, "_dsh_ak_stats", None)
+        if not isinstance(st, dict):
+            st = {}
+            try:
+                self.engine._dsh_ak_stats = st
+            except Exception:
+                pass
+        return st
 
     def _load_raw(self) -> list[dict]:
         self.ensure()
+        stats = self._runtime_stats()
+        out: list[dict] = []
         with self.engine.connect() as conn:
-            row = conn.execute(
-                text("SELECT value FROM platform_config WHERE key = :k"),
-                {"k": self.CONFIG_KEY},
-            ).first()
-        raw = str(row.value) if row and row.value is not None else "[]"
-        try:
-            arr = json.loads(raw)
-        except (ValueError, TypeError):
-            arr = []
-        if not isinstance(arr, list):
-            return []
-        return [r for r in arr if isinstance(r, dict) and r.get("id") and r.get("token_sha256")]
-
-    def _save_raw(self, actor: str, items: list[dict]) -> None:
-        self.ensure()
-        raw_val = json.dumps(items, ensure_ascii=False)
-        by = str(actor or "admin").strip()[:120]
-        now = now_iso()
-        with self.engine.begin() as conn:
-            conn.execute(
+            rows = conn.execute(
                 text(
-                    "INSERT INTO platform_config (key, value, updated_by, updated_at)"
-                    " VALUES (:k, :v, :by, :at)"
-                    " ON CONFLICT (key) DO UPDATE SET"
-                    " value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at"
-                ),
-                {"k": self.CONFIG_KEY, "v": raw_val, "by": by, "at": now},
+                    "SELECT key_id, name, prefix, token_sha256, scopes_json, subjects_json,"
+                    " enabled, created_by, created_at, last_used_at, revoked_at"
+                    " FROM automation_keys"
+                )
+            ).all()
+        for r in rows:
+            if not bool(r.enabled) or str(r.revoked_at or "").strip():
+                continue
+            try:
+                sc = json.loads(r.scopes_json or "[]")
+            except Exception:
+                sc = []
+            try:
+                subs = json.loads(r.subjects_json or '["*"]')
+            except Exception:
+                subs = ["*"]
+            meta = stats.get(str(r.key_id)) or {}
+            out.append(
+                {
+                    "id": str(r.key_id),
+                    "name": str(r.name or ""),
+                    "prefix": str(r.prefix or ""),
+                    "token_sha256": str(r.token_sha256 or ""),
+                    "scopes": sc if isinstance(sc, list) else [],
+                    "subjects": subs if isinstance(subs, list) and subs else ["*"],
+                    "call_count": int(meta.get("call_count") or 0),
+                    "last_service": str(meta.get("last_service") or ""),
+                    "created_by": str(r.created_by or ""),
+                    "created_at": str(r.created_at or ""),
+                    "last_used_at": str(r.last_used_at or ""),
+                }
             )
+        return out
 
     @classmethod
     def normalize_scopes(cls, raw_scopes: list[str] | tuple[str, ...] | None, *, default_new: bool = True) -> list[str]:
@@ -2390,6 +3013,26 @@ class AutomationKeyStore:
         return cleaned
 
     @classmethod
+    def normalize_subjects(cls, raw_subjects: list[str] | tuple[str, ...] | str | None) -> list[str]:
+        if raw_subjects is None:
+            return ["*"]
+        if isinstance(raw_subjects, str):
+            items = [x.strip() for x in re.split(r"[,，;；\s]+", raw_subjects) if x.strip()]
+        elif isinstance(raw_subjects, (list, tuple)):
+            items = [str(x or "").strip() for x in raw_subjects if str(x or "").strip()]
+        else:
+            raise ValueError("允许代理的人员范围 subjects 格式非法")
+        if not items or "*" in items:
+            return ["*"]
+        cleaned: list[str] = []
+        for s in items:
+            if not cls.SUBJECT_RE.match(s):
+                raise ValueError(f"非法的账号标识：{s}")
+            if s not in cleaned:
+                cleaned.append(s)
+        return cleaned or ["*"]
+
+    @classmethod
     def allows_scope(cls, key_view: dict | None, required_scope: str) -> bool:
         if not key_view:
             return False
@@ -2397,7 +3040,23 @@ class AutomationKeyStore:
         if not isinstance(scopes, list) or not scopes:
             scopes = list(cls.LEGACY_FALLBACK_SCOPES)
         req = str(required_scope or "").strip().lower()
-        return "*" in scopes or req in scopes
+        if "*" in scopes or req in scopes:
+            return True
+        if req == "agent" and "automation" in scopes:
+            return True
+        return False
+
+    @classmethod
+    def allows_subject(cls, key_view: dict | None, username: str) -> bool:
+        if not key_view:
+            return False
+        target = str(username or "").strip()
+        if not target:
+            return False
+        subs = key_view.get("subjects")
+        if not isinstance(subs, list) or not subs:
+            return True
+        return "*" in subs or target in subs
 
     @classmethod
     def _public_view(cls, row: dict) -> dict:
@@ -2406,11 +3065,17 @@ class AutomationKeyStore:
             eff_scopes = [str(s).strip().lower() for s in raw_sc if str(s).strip()]
         else:
             eff_scopes = list(cls.LEGACY_FALLBACK_SCOPES)
+        raw_subs = row.get("subjects")
+        if isinstance(raw_subs, list) and raw_subs:
+            eff_subs = [str(u).strip() for u in raw_subs if str(u).strip()] or ["*"]
+        else:
+            eff_subs = ["*"]
         return {
             "id": str(row.get("id") or ""),
             "name": str(row.get("name") or ""),
             "prefix": str(row.get("prefix") or ""),
             "scopes": eff_scopes,
+            "subjects": eff_subs,
             "call_count": int(row.get("call_count") or 0),
             "last_service": str(row.get("last_service") or ""),
             "created_by": str(row.get("created_by") or ""),
@@ -2428,31 +3093,54 @@ class AutomationKeyStore:
         actor: str,
         name: str,
         scopes: list[str] | tuple[str, ...] | None = None,
+        subjects: list[str] | tuple[str, ...] | str | None = None,
     ) -> tuple[dict, str]:
         clean_name = str(name or "").strip()
         if not clean_name or len(clean_name) > 80:
             raise ValueError("密钥名称不能为空且不超过 80 个字符")
         norm_scopes = self.normalize_scopes(scopes, default_new=True)
+        norm_subjects = self.normalize_subjects(subjects)
         rows = self._load_raw()
         if len(rows) >= 50:
             raise ValueError("接入密钥数量已达上限（50 个），请先吊销不再使用的旧密钥")
         key_id = f"akid-{secrets.token_hex(6)}"
         raw_token = f"ak-{secrets.token_urlsafe(24)}"
         token_sha = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+        created_at = now_iso()
+        created_by = str(actor or "admin").strip()[:120]
         rec = {
             "id": key_id,
             "name": clean_name,
             "prefix": f"{raw_token[:10]}…",
             "token_sha256": token_sha,
             "scopes": norm_scopes,
+            "subjects": norm_subjects,
             "call_count": 0,
             "last_service": "",
-            "created_by": str(actor or "admin").strip()[:120],
-            "created_at": now_iso(),
+            "created_by": created_by,
+            "created_at": created_at,
             "last_used_at": "",
         }
-        rows.append(rec)
-        self._save_raw(actor, rows)
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO automation_keys"
+                    " (key_id, name, prefix, token_sha256, scopes_json, subjects_json,"
+                    "  enabled, created_by, created_at, last_used_at, revoked_at)"
+                    " VALUES (:id, :name, :pfx, :sha, :sc, :sub, :en, :by, :cat, '', '')"
+                ),
+                {
+                    "id": key_id,
+                    "name": clean_name,
+                    "pfx": rec["prefix"],
+                    "sha": token_sha,
+                    "sc": json.dumps(norm_scopes, ensure_ascii=False),
+                    "sub": json.dumps(norm_subjects, ensure_ascii=False),
+                    "en": True,
+                    "by": created_by,
+                    "cat": created_at,
+                },
+            )
         return self._public_view(rec), raw_token
 
     def update_key(
@@ -2461,27 +3149,38 @@ class AutomationKeyStore:
         key_id: str,
         *,
         scopes: list[str] | tuple[str, ...] | None = None,
+        subjects: list[str] | tuple[str, ...] | str | None = None,
         name: str | None = None,
     ) -> dict | None:
         kid = str(key_id or "").strip()
         if not kid:
             return None
         rows = self._load_raw()
-        target = None
-        for r in rows:
-            if str(r.get("id")) == kid:
-                target = r
-                break
+        target = next((r for r in rows if str(r.get("id")) == kid), None)
         if target is None:
             return None
         if scopes is not None:
             target["scopes"] = self.normalize_scopes(scopes, default_new=False)
+        if subjects is not None:
+            target["subjects"] = self.normalize_subjects(subjects)
         if name is not None:
             clean_name = str(name).strip()
             if not clean_name or len(clean_name) > 80:
                 raise ValueError("密钥名称不能为空且不超过 80 个字符")
             target["name"] = clean_name
-        self._save_raw(actor, rows)
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE automation_keys SET name = :name, scopes_json = :sc, subjects_json = :sub"
+                    " WHERE key_id = :id"
+                ),
+                {
+                    "id": kid,
+                    "name": target["name"],
+                    "sc": json.dumps(target["scopes"], ensure_ascii=False),
+                    "sub": json.dumps(target["subjects"], ensure_ascii=False),
+                },
+            )
         return self._public_view(target)
 
     def revoke_key(self, actor: str, key_id: str) -> dict | None:
@@ -2489,16 +3188,12 @@ class AutomationKeyStore:
         if not kid:
             return None
         rows = self._load_raw()
-        removed = None
-        kept: list[dict] = []
-        for r in rows:
-            if str(r.get("id")) == kid and removed is None:
-                removed = r
-            else:
-                kept.append(r)
+        removed = next((r for r in rows if str(r.get("id")) == kid), None)
         if removed is None:
             return None
-        self._save_raw(actor, kept)
+        with self.engine.begin() as conn:
+            conn.execute(text("DELETE FROM automation_keys WHERE key_id = :id"), {"id": kid})
+        self._runtime_stats().pop(kid, None)
         return self._public_view(removed)
 
     def verify_and_touch(self, provided_token: str, *, service_id: str = "") -> dict | None:
@@ -2512,13 +3207,23 @@ class AutomationKeyStore:
             stored_sha = str(r.get("token_sha256") or "")
             if stored_sha and hmac.compare_digest(cand_sha, stored_sha):
                 matched = r
+                break
         if matched is None:
             return None
-        matched["last_used_at"] = now_iso()
-        matched["call_count"] = int(matched.get("call_count") or 0) + 1
+        now = now_iso()
+        matched["last_used_at"] = now
+        stats = self._runtime_stats()
+        meta = stats.setdefault(matched["id"], {"call_count": 0, "last_service": ""})
+        meta["call_count"] = int(meta.get("call_count") or 0) + 1
         if service_id:
-            matched["last_service"] = str(service_id).strip()[:32]
-        self._save_raw("automation", rows)
+            meta["last_service"] = str(service_id).strip()[:32]
+        matched["call_count"] = meta["call_count"]
+        matched["last_service"] = meta["last_service"]
+        with self.engine.begin() as conn:
+            conn.execute(
+                text("UPDATE automation_keys SET last_used_at = :lu WHERE key_id = :id"),
+                {"lu": now, "id": matched["id"]},
+            )
         return self._public_view(matched)
 
 

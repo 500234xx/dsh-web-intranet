@@ -182,6 +182,35 @@ def _step_ui_lint(strict: bool) -> StepResult:
     return StepResult("ui-lint", "FAIL", elapsed, f"exit {proc.returncode}")
 
 
+def _step_ui_build_freshness(strict: bool) -> StepResult:
+    t0 = time.monotonic()
+    node_bin = shutil.which("node")
+    if not node_bin:
+        status = "FAIL" if strict else "SKIP"
+        return StepResult("ui-build-freshness", status, time.monotonic() - t0, "node not installed")
+    checks = (
+        ("ui-kit", [node_bin, "deploy/instance/ui-kit/build.mjs", "--check"]),
+        ("plugins", [node_bin, "deploy/instance/plugins/build.mjs", "--check"]),
+    )
+    for label, cmd in checks:
+        proc = _run_cmd(cmd)
+        if proc.returncode != 0:
+            print(f"  [ui-build-freshness:{label}]")
+            print(_tail_output(proc, max_lines=30))
+            return StepResult(
+                "ui-build-freshness",
+                "FAIL",
+                time.monotonic() - t0,
+                f"{label} stale (run 'make build-ui')",
+            )
+    return StepResult(
+        "ui-build-freshness",
+        "PASS",
+        time.monotonic() - t0,
+        "ui-kit + 4 plugins byte-for-byte fresh",
+    )
+
+
 def _step_repo_check(strict: bool) -> StepResult:
     t0 = time.monotonic()
     script = REPO_ROOT / "tools" / "repo-check.py"
@@ -289,6 +318,7 @@ def run_fast(strict: bool, only: set[str] | None = None) -> int:
     steps = [
         ("ruff", _step_ruff),
         ("ui-lint", _step_ui_lint),
+        ("ui-build-freshness", _step_ui_build_freshness),
         ("repo-check", _step_repo_check),
         ("shell-syntax", _step_shell_syntax),
         ("compose-config", _step_compose_config),
@@ -357,8 +387,8 @@ def _verify_pg_migrations(raw_db_url: str) -> list[StepResult]:
         cfg.set_main_option("script_location", str(PLATFORM_DIR / "alembic"))
         expected_head = ScriptDirectory.from_config(cfg).get_current_head()
         core_tables = _load_core_tables()
-        if len(core_tables) != 19:
-            raise AssertionError(f"Expected 19 CORE_TABLES, got {len(core_tables)}")
+        if len(core_tables) != 26:
+            raise AssertionError(f"Expected 26 CORE_TABLES, got {len(core_tables)}")
 
         # 1. Fresh DB: 0001 -> head
         t0 = time.monotonic()
@@ -382,6 +412,10 @@ def _verify_pg_migrations(raw_db_url: str) -> list[StepResult]:
             assert doc_cols.isdisjoint(RETIRED_LIBRARY_DOC_COLS), f"Retired library_docs cols: {doc_cols & RETIRED_LIBRARY_DOC_COLS}"
             ew_cols = {c["name"] for c in insp.get_columns("egress_whitelist")}
             assert "rule_type" in ew_cols, "egress_whitelist.rule_type missing"
+            cat_cols = {c["name"] for c in insp.get_columns("catalog_items")}
+            assert {"demo_video_url", "manual_url", "ptc_enabled"}.issubset(cat_cols), f"Missing 0033 catalog_items cols: {sorted(cat_cols)}"
+            ak_cols = {c["name"] for c in insp.get_columns("automation_keys")}
+            assert "subjects_json" in ak_cols, "automation_keys.subjects_json missing"
 
             fts_def = conn.execute(
                 sa.text(
@@ -395,7 +429,7 @@ def _verify_pg_migrations(raw_db_url: str) -> list[StepResult]:
                 "pg-upgrade-head",
                 "PASS",
                 time.monotonic() - t0,
-                f"rev={expected_head}, 19 CORE_TABLES + seen_users ok, 7 retired absent, GIN FTS ok",
+                f"rev={expected_head}, 26 CORE_TABLES + seen_users ok, 7 retired absent, GIN FTS ok",
             )
         )
 
@@ -633,7 +667,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--only",
         default="",
-        help="Comma-separated subset of fast steps (ruff,ui-lint,repo-check,shell-syntax,compose-config,unit-tests)",
+        help="Comma-separated subset of fast steps (ruff,ui-lint,ui-build-freshness,repo-check,shell-syntax,compose-config,unit-tests)",
     )
     parser.add_argument(
         "--db-url",

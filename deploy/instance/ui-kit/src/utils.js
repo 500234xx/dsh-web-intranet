@@ -1,9 +1,9 @@
-// 青衡设计系统运行时工具：样式幂等注入、宿主主题监听、会话预热、错误映射、北京时间与图表色板
+// 青衡设计系统运行时工具：样式幂等注入、宿主主题监听、会话预热、错误映射、北京时间、剪贴板与预设标识规范化
 import { useEffect, useRef, useState } from 'react';
 import { QINGHENG_CSS } from './generatedStyles.js';
 
 const STYLE_EL_ID = 'qingheng-ds-styles';
-const QINGHENG_STYLE_VERSION = '2';
+const QINGHENG_STYLE_VERSION = '5';
 let hostThemeObserverInstalled = false;
 
 function parseBgLuminance(rawBg) {
@@ -164,24 +164,77 @@ export function useHostTheme() {
   return theme;
 }
 
-export function getChartTokens(theme = 'light') {
-  const dark = theme === 'dark';
-  return {
-    dark,
-    brand: dark ? '#4CC3AE' : '#006B5B',
-    coop: dark ? '#5C7470' : '#9DB0AD',
-    danger: dark ? '#FF8A80' : '#C8372D',
-    warning: dark ? '#F0B45A' : '#A8650A',
-    text1: dark ? '#EAF2F3' : '#141A19',
-    text2: dark ? '#9FB2B6' : '#566160',
-    text3: dark ? '#728A8F' : '#727D7B',
-    grid: dark ? 'rgba(255,255,255,0.07)' : 'rgba(20,26,25,0.06)',
-    bg: dark ? '#161B1B' : '#FAFBFB',
-    tooltipBg: dark ? '#1A1F1F' : '#FFFFFF',
-    series: dark
-      ? ['#4CC3AE', '#6F9BAB', '#C9A868', '#9C88AE', '#9DAA74', '#5C6766']
-      : ['#006B5B', '#4F7A8A', '#A88A52', '#7D6A8C', '#7F8C5A', '#A9B2B0'],
-  };
+export function stripPtcSuffix(presetId) {
+  return String(presetId || 'standard').replace(/--ptc$/, '') || 'standard';
+}
+
+export async function copyToClipboard(text) {
+  const value = String(text || '');
+  if (!value) return false;
+  if (
+    typeof navigator !== 'undefined' &&
+    navigator.clipboard &&
+    typeof navigator.clipboard.writeText === 'function'
+  ) {
+    try {
+      await navigator.clipboard.writeText(value);
+      return true;
+    } catch {
+      // fallback to textarea copy for plain HTTP intranet origins
+    }
+  }
+  if (typeof document === 'undefined' || !document.body) return false;
+  const area = document.createElement('textarea');
+  area.value = value;
+  area.setAttribute('readonly', 'readonly');
+  area.style.position = 'fixed';
+  area.style.top = '-9999px';
+  area.style.opacity = '0';
+  document.body.appendChild(area);
+  area.focus({ preventScroll: true });
+  area.select();
+  area.setSelectionRange(0, value.length);
+  let ok = false;
+  try {
+    ok = Boolean(document.execCommand('copy'));
+  } catch {
+    ok = false;
+  } finally {
+    area.remove();
+  }
+  return ok;
+}
+
+const INSPECT_STORAGE_KEYS = [
+  'dsh.inspect.active',
+  'dsh.inspect.owner',
+  'dsh.inspect.inspector',
+  'dsh.inspect.target_session',
+];
+
+function syncInspectStorageAndDom(normalized) {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      if (normalized.active) {
+        sessionStorage.setItem('dsh.inspect.active', '1');
+        if (normalized.targetOwner) sessionStorage.setItem('dsh.inspect.owner', normalized.targetOwner);
+        if (normalized.inspector) sessionStorage.setItem('dsh.inspect.inspector', normalized.inspector);
+      } else {
+        for (const k of INSPECT_STORAGE_KEYS) {
+          sessionStorage.removeItem(k);
+        }
+      }
+    }
+  } catch {
+    // ignore sessionStorage error
+  }
+  if (typeof document !== 'undefined' && document.documentElement) {
+    if (normalized.active) {
+      document.documentElement.setAttribute('data-dsh-inspect-mode', 'true');
+    } else {
+      document.documentElement.removeAttribute('data-dsh-inspect-mode');
+    }
+  }
 }
 
 // 跨插件全局共享的同源 OAuth 会话预热状态机（挂在 globalThis，彻底消除多插件并发写 OAUTH_STATE_COOKIE 竞争）
@@ -198,20 +251,185 @@ function getGlobalWarmState() {
   return globalThis.__dshWarmSessionState;
 }
 
+export function getInspectContext() {
+  const expected = expectedUrlUser();
+  const cur = globalThis.__dshInspectContext;
+  if (cur && typeof cur === 'object') {
+    if (cur.active && expected && cur.targetOwner && cur.targetOwner !== expected) {
+      return { active: false, inspector: '', targetOwner: expected };
+    }
+    return cur;
+  }
+  return { active: false, inspector: '', targetOwner: expected };
+}
+
+export function setInspectContext(next) {
+  const prev = getInspectContext();
+  const active = Boolean(next?.active);
+  const normalized = {
+    active,
+    inspector: active ? String(next?.inspector || '') : '',
+    targetOwner: String(next?.targetOwner || expectedUrlUser() || ''),
+  };
+  globalThis.__dshInspectContext = normalized;
+  syncInspectStorageAndDom(normalized);
+  if (
+    typeof window !== 'undefined' &&
+    (prev.active !== normalized.active ||
+      prev.inspector !== normalized.inspector ||
+      prev.targetOwner !== normalized.targetOwner)
+  ) {
+    try {
+      window.dispatchEvent(new CustomEvent('dsh:inspect-context', { detail: normalized }));
+    } catch {
+      // ignore CustomEvent dispatch errors
+    }
+  }
+  return normalized;
+}
+
+function getSwrStore() {
+  if (!globalThis.__dshSwrCache) {
+    globalThis.__dshSwrCache = new Map();
+  }
+  return globalThis.__dshSwrCache;
+}
+
+export function peekSwrCache(key) {
+  const entry = getSwrStore().get(String(key || ''));
+  return entry && entry.hasValue ? entry.data : undefined;
+}
+
+export function mutateSwrCache(key, updater) {
+  const k = String(key || '');
+  const store = getSwrStore();
+  const prevEntry = store.get(k);
+  const prevVal = prevEntry && prevEntry.hasValue ? prevEntry.data : undefined;
+  const nextVal = typeof updater === 'function' ? updater(prevVal) : updater;
+  store.set(k, {
+    data: nextVal,
+    hasValue: true,
+    ts: Date.now(),
+    inflight: prevEntry?.inflight || null,
+  });
+  if (typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(new CustomEvent('dsh:swr-revalidate', { detail: { key: k, data: nextVal } }));
+    } catch {
+      // ignore
+    }
+  }
+  return nextVal;
+}
+
+export function invalidateSwrCache(prefix = '') {
+  const store = getSwrStore();
+  if (!prefix) {
+    store.clear();
+    return;
+  }
+  const p = String(prefix);
+  for (const k of Array.from(store.keys())) {
+    if (k.startsWith(p)) store.delete(k);
+  }
+}
+
+export function swrFetch(key, fetcher, ttlMs = 30000, options = {}) {
+  const k = String(key || '');
+  const store = getSwrStore();
+  const entry = store.get(k);
+  const now = Date.now();
+  const force = Boolean(options?.force);
+  const onRevalidate = typeof options?.onRevalidate === 'function' ? options.onRevalidate : null;
+
+  const triggerFetch = (silent) => {
+    const cur = store.get(k);
+    if (cur?.inflight) {
+      if (silent && onRevalidate) {
+        cur.inflight.then((fresh) => onRevalidate(fresh)).catch(() => {});
+      }
+      return cur.inflight;
+    }
+    const p = Promise.resolve()
+      .then(() => fetcher())
+      .then((fresh) => {
+        store.set(k, { data: fresh, hasValue: true, ts: Date.now(), inflight: null });
+        if (onRevalidate) {
+          try {
+            onRevalidate(fresh);
+          } catch {
+            // ignore callback errors
+          }
+        }
+        if (silent && typeof window !== 'undefined') {
+          try {
+            window.dispatchEvent(new CustomEvent('dsh:swr-revalidate', { detail: { key: k, data: fresh } }));
+          } catch {
+            // ignore
+          }
+        }
+        return fresh;
+      })
+      .catch((err) => {
+        const latest = store.get(k);
+        if (latest) latest.inflight = null;
+        if (!silent) throw err;
+        return latest?.data;
+      });
+    store.set(k, {
+      data: cur?.data,
+      hasValue: Boolean(cur?.hasValue),
+      ts: cur?.ts || 0,
+      inflight: p,
+    });
+    return p;
+  };
+
+  if (!force && entry && entry.hasValue) {
+    const age = now - (entry.ts || 0);
+    if (age > Math.max(0, Number(ttlMs) || 0) || options?.revalidateOnMount) {
+      triggerFetch(true);
+    }
+    return Promise.resolve(entry.data);
+  }
+  return triggerFetch(false);
+}
+
 export function warmSession(_serviceBase = '/services/platform', force = false) {
   const state = getGlobalWarmState();
   if (state.inflight) return state.inflight;
   const expected = expectedUrlUser();
-  if (!force && state.ready && (!expected || !state.verifiedUser || state.verifiedUser === expected)) {
+  const inspectCtx = getInspectContext();
+  if (
+    !force &&
+    state.ready &&
+    (!expected ||
+      !state.verifiedUser ||
+      state.verifiedUser === expected ||
+      (inspectCtx.active && inspectCtx.targetOwner === expected && state.verifiedUser === inspectCtx.inspector))
+  ) {
     return Promise.resolve(true);
   }
   state.inflight = (async () => {
     try {
-      if (!force) {
+      const probeWhoami = async () => {
         const probe = await fetch('/services/platform/api/whoami', { credentials: 'include' });
-        if (probe.ok) {
-          const me = await probe.json().catch(() => null);
-          if (me && me.username && (!expected || me.username === expected)) {
+        if (!probe.ok) return null;
+        return probe.json().catch(() => null);
+      };
+
+      if (!force) {
+        const me = await probeWhoami();
+        if (me && me.username) {
+          const isAdmin = Boolean(me.is_admin || (Array.isArray(me.roles) && me.roles.includes('platform-admin')));
+          if (!expected || me.username === expected) {
+            setInspectContext({ active: false, inspector: '', targetOwner: expected || me.username });
+            state.ready = true;
+            state.verifiedUser = me.username;
+            return true;
+          }
+          if (isAdmin) {
+            setInspectContext({ active: true, inspector: me.username, targetOwner: expected });
             state.ready = true;
             state.verifiedUser = me.username;
             return true;
@@ -227,8 +445,21 @@ export function warmSession(_serviceBase = '/services/platform', force = false) 
         state.ready = false;
         return false;
       }
+      const meAfter = await probeWhoami();
+      if (meAfter && meAfter.username) {
+        const isAdmin = Boolean(
+          meAfter.is_admin || (Array.isArray(meAfter.roles) && meAfter.roles.includes('platform-admin')),
+        );
+        state.verifiedUser = meAfter.username;
+        if (expected && meAfter.username !== expected && isAdmin) {
+          setInspectContext({ active: true, inspector: meAfter.username, targetOwner: expected });
+        } else {
+          setInspectContext({ active: false, inspector: '', targetOwner: expected || meAfter.username });
+        }
+      } else if (!expected) {
+        state.verifiedUser = state.verifiedUser || '';
+      }
       state.ready = true;
-      state.verifiedUser = expected || state.verifiedUser;
       return true;
     } catch {
       state.ready = false;
@@ -270,8 +501,19 @@ function mapApiError(status, payload) {
 }
 
 export async function platformFetch(serviceBase, path, options = {}) {
+  const method = String(options.method || 'GET').toUpperCase();
+  const rejectIfInspectWrite = () => {
+    if (globalThis.__dshInspectContext?.active && method !== 'GET' && method !== 'HEAD') {
+      const err = new Error('管理员只读巡检模式下禁止执行写操作，已拦截对平台配置的修改');
+      err.status = 403;
+      err.code = 'inspect_readonly';
+      throw err;
+    }
+  };
+  rejectIfInspectWrite();
   const base = serviceBase.replace(/\/+$/, '');
   await warmSession(base);
+  rejectIfInspectWrite();
   const headers = new Headers(options.headers || {});
   let body = options.body;
   if (body && typeof body === 'object' && !(body instanceof FormData) && !(body instanceof Blob) && !(body instanceof ArrayBuffer)) {

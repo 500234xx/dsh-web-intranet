@@ -15,13 +15,17 @@ RUN if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
        python3 python3-pip python3-venv python-is-python3 \
        git ripgrep file libatomic1 \
        curl ca-certificates iptables procps \
-       tini zstd fontconfig fonts-noto-cjk poppler-utils qpdf jq zip unzip \
+       tini zstd fontconfig fonts-noto-cjk fonts-arphic-ukai fonts-arphic-uming fonts-wqy-zenhei \
+       fonts-liberation2 fonts-crosextra-carlito fonts-crosextra-caladea \
+       poppler-utils qpdf jq zip unzip \
        7zip p7zip-rar \
        libpq5 unixodbc libmariadb3 \
-    && fc-cache -f \
-    && mkdir -p /opt/dsh-runtime/office/program /opt/dsh-runtime/7zip \
+    && mkdir -p /opt/dsh-fonts /opt/dsh-runtime/office/program /opt/dsh-runtime/7zip \
     && ln -sfn /usr/bin/7z /opt/dsh-runtime/7zip/7z \
     && rm -rf /var/lib/apt/lists/*
+
+COPY --from=deploy_root fonts/65-sgcc-doc-aliases.conf /etc/fonts/conf.d/65-sgcc-doc-aliases.conf
+RUN fc-cache -f
 
 # jupyter-server-proxy 的 standaloneproxy + 通用办公/数据分析/PDF/图表/HTTP/模板/数据库/Playwright Python 运行库 + 官方本地 MCP 服务
 RUN pip3 install --no-cache-dir --break-system-packages \
@@ -65,7 +69,7 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright
 
 # dsh plugin 安装走 pnpm（profile 是 pnpm workspace）。全局装 pnpm 与官方 PDF MCP 服务；
 # 同时复用单份 Chromium 二进制供 Node @playwright/mcp、dsh-univer-office 与 Python playwright 共用（构建期实测验通）。
-RUN npm install -g pnpm@9.15.9 http-proxy@1.18.1 @playwright/mcp@0.0.86 @modelcontextprotocol/server-pdf@2.0.4 \
+RUN npm install -g pnpm@9.15.9 esbuild@0.25.0 http-proxy@1.18.1 @playwright/mcp@0.0.86 @modelcontextprotocol/server-pdf@2.0.4 \
     && /usr/local/lib/node_modules/@playwright/mcp/node_modules/.bin/playwright-core install --with-deps chromium \
     && ln -sfn "$(ls /root/.cache/ms-playwright/chromium-*/chrome-linux*/chrome | head -1)" /usr/bin/chromium \
     && python3 - <<'PY'
@@ -161,7 +165,7 @@ RUN mkdir -p /tmp/dsh-compat-build \
     && rm -rf /tmp/dsh-compat-build
 
 # 运行期宿主脚本、开放公共服务 CLI、内置帮助静态配图、参考模板与平台骨架插件
-COPY start.sh run-standaloneproxy.py preinstall-plugins.sh fulfill-plugins.sh admin-patch.mjs host-token.mjs browser-start.sh browser-stop.sh browser-gate.mjs front-proxy.cjs playwright-mcp.json market-publish.py dsh-web-compat.mjs dsh-web-activity.mjs dsh-web-recover.mjs dsh-web-branding.mjs dsh-web-workspace.mjs dsh-web-mcp.mjs audit-watch.mjs /opt/dsh-web/
+COPY start.sh run-standaloneproxy.py preinstall-plugins.sh fulfill-plugins.sh bake-golden-profile.py admin-patch.mjs host-token.mjs browser-start.sh browser-stop.sh browser-gate.mjs front-proxy.cjs playwright-mcp.json market-publish.py dsh-web-compat.mjs dsh-web-activity.mjs dsh-web-recover.mjs dsh-web-branding.mjs dsh-web-workspace.mjs dsh-web-mcp.mjs audit-watch.mjs /opt/dsh-web/
 COPY dsh-open.py /usr/local/bin/dsh-open
 COPY --from=deploy_root platform/assets/brand-logo.png /opt/dsh-web/brand-logo.png
 COPY --from=deploy_root platform/assets/help/ /opt/dsh-web/help-assets/
@@ -172,7 +176,12 @@ COPY plugins /opt/dsh-plugins/
 RUN chmod +x /opt/dsh-web/start.sh /opt/dsh-web/run-standaloneproxy.py /opt/dsh-web/browser-start.sh /opt/dsh-web/browser-stop.sh /usr/local/bin/dsh-open \
     && ln -sfn /usr/local/bin/dsh-open /opt/dsh-runtime/office/program/soffice
 
-RUN useradd -m -s /bin/bash dsh && mkdir -p /home/dsh && chown dsh:dsh /home/dsh \
+ENV NPM_CONFIG_STORE_DIR=/opt/dsh-web/pnpm-store
+
+RUN useradd -m -s /bin/bash dsh && mkdir -p /home/dsh /opt/dsh-web/golden-profile /opt/dsh-web/pnpm-store && chown dsh:dsh /home/dsh /opt/dsh-web/golden-profile /opt/dsh-web/pnpm-store \
+    && su -s /bin/bash dsh -c 'NPM_CONFIG_STORE_DIR=/opt/dsh-web/pnpm-store python3 /opt/dsh-web/bake-golden-profile.py' \
+    && chmod -R a+rX /opt/dsh-web/golden-profile \
+    && chown -R dsh:dsh /opt/dsh-web/pnpm-store \
     && su -s /bin/bash dsh -c 'python3 -' <<'PY'
 import base64, os, pathlib, shutil, subprocess, tempfile
 

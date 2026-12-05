@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import * as P from '@deepseek-ai/dsh-client-ui-primitives';
 import { Avatar, Button, platformFetch, useConfirm, useToast } from '@dsh-web/ui';
 import { PBASE, expectedUrlUser, useIdentity } from './identity.js';
 
@@ -14,11 +15,13 @@ function formatRoleLine(position, duty) {
 }
 
 export function AccountSection() {
-  const { me } = useIdentity();
+  const { me, publicConfig, inspectCtx } = useIdentity();
   const confirm = useConfirm();
   const toast = useToast();
   const [restarting, setRestarting] = useState(false);
+  const [resettingPlugins, setResettingPlugins] = useState(false);
 
+  const inspectActive = Boolean(inspectCtx?.active);
   const uname = (me && me.username) || expectedUrlUser() || '';
   const dname = (me && me.display_name) || uname || '—';
   const employNo = (me && String(me.employ_no || '').trim()) || '未配置';
@@ -26,8 +29,12 @@ export function AccountSection() {
   const orgLine = rawOrg ? rawOrg.replace(/\s*\/\s*/g, ' / ') : '—';
   const roleLine = formatRoleLine(me && me.position, me && me.duty);
   const isAdmin = Boolean(me && me.is_admin);
+  const tlsCaAvailable = Boolean(
+    (me && me.tls_ca_available) || (publicConfig && publicConfig.tls_ca_available),
+  );
 
   const handleRestart = async () => {
+    if (inspectActive) return;
     const ok = confirm
       ? await confirm({
           title: '重启个人工作台？',
@@ -53,13 +60,57 @@ export function AccountSection() {
     }
   };
 
+  const handleResetPlugins = async () => {
+    if (inspectActive) return;
+    const ok = confirm
+      ? await confirm({
+          title: '重置插件运行环境？',
+          body: '将恢复为平台默认黄金插件环境并自动重启工作台，您的个人资料库全部文件、对话历史与自建数字员工均完整保留。',
+          confirmText: '确认重置并重启',
+          cancelText: '取消',
+          tone: 'danger',
+        })
+      : window.confirm('确认重置插件运行环境并重启工作台？');
+    if (!ok) return;
+
+    setResettingPlugins(true);
+    try {
+      const res = await platformFetch(PBASE, '/api/instance/reset-plugins', {
+        method: 'POST',
+        body: {},
+      });
+      const spawnUrl = res && res.spawn_url;
+      location.href = spawnUrl || (uname ? `/hub/spawn/${encodeURIComponent(uname)}` : '/hub/home');
+    } catch (err) {
+      setResettingPlugins(false);
+      if (toast) toast(err.message || '重置插件环境请求失败，请稍后重试', 'danger');
+    }
+  };
+
+  const handleReplayOnboarding = () => {
+    try {
+      if (P && typeof P.closeTopModal === 'function') {
+        P.closeTopModal(document);
+      }
+    } catch {
+      // ignore
+    }
+    setTimeout(() => {
+      window.dispatchEvent(new CustomEvent('dsh:replay-onboarding'));
+    }, 60);
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }} data-testid="settings-account-section">
       <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
         <Avatar name={dname} seed={uname || dname} />
         <div style={{ minWidth: 0 }}>
           <div style={{ fontSize: 16, fontWeight: 600, color: 'var(--q-text-1)' }}>{dname}</div>
-          <div className="q-subtle">{uname || '已认证账号'}</div>
+          <div className="q-subtle">
+            {inspectActive
+              ? `${uname}（正在只读巡检实例：${inspectCtx.targetOwner || expectedUrlUser()}）`
+              : uname || '已认证账号'}
+          </div>
         </div>
       </div>
 
@@ -95,14 +146,52 @@ export function AccountSection() {
             运营管理台
           </Button>
         ) : null}
+        {!inspectActive ? (
+          <Button
+            variant="secondary"
+            icon="compass"
+            data-testid="replay-onboarding-btn"
+            onClick={handleReplayOnboarding}
+          >
+            重播新手引导
+          </Button>
+        ) : null}
+        {tlsCaAvailable ? (
+          <Button
+            variant="secondary"
+            icon="download"
+            data-testid="download-root-ca-btn"
+            onClick={() => {
+              const a = document.createElement('a');
+              a.href = '/services/platform/api/public/root-ca.crt';
+              a.download = 'dsh-intranet-root-ca.crt';
+              document.body.appendChild(a);
+              a.click();
+              a.remove();
+            }}
+          >
+            下载内网根证书
+          </Button>
+        ) : null}
         <Button
           variant="secondary"
           icon="refresh"
           busy={restarting}
+          disabled={resettingPlugins || inspectActive}
           data-testid="restart-instance-btn"
           onClick={handleRestart}
         >
           {restarting ? '正在重启…' : '重启工作台'}
+        </Button>
+        <Button
+          variant="secondary"
+          icon="layers"
+          busy={resettingPlugins}
+          disabled={restarting || inspectActive}
+          data-testid="reset-plugins-btn"
+          onClick={handleResetPlugins}
+        >
+          {resettingPlugins ? '正在重置…' : '重置插件运行环境'}
         </Button>
         <Button
           variant="ghost"

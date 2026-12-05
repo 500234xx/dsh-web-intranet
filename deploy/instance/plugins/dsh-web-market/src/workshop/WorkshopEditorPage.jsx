@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Avatar,
   Button,
@@ -12,6 +12,7 @@ import {
   Tag,
   Textarea,
   formatBytes,
+  getInspectContext,
   instanceApiUrl,
   platformFetch,
   useConfirm,
@@ -163,7 +164,6 @@ export function WorkshopEditorPage({
   initialItem = null,
   catalogItems = [],
   workshopItems = [],
-  myOrg = {},
   onBack,
   onSaved,
 }) {
@@ -229,6 +229,11 @@ export function WorkshopEditorPage({
       ? savedDraft.playwright
       : Boolean(editSpec.playwright),
   );
+  const [ptcEnabled, setPtcEnabled] = useState(() =>
+    savedDraft && typeof savedDraft.ptcEnabled === 'boolean'
+      ? savedDraft.ptcEnabled
+      : Boolean(editSpec.ptcEnabled ?? editSpec.ptc_enabled),
+  );
   const [skillMd, setSkillMd] = useState(
     () => (savedDraft && savedDraft.skillMd) ?? (editSpec.skill_md || ''),
   );
@@ -270,11 +275,54 @@ export function WorkshopEditorPage({
   const [errText, setErrText] = useState('');
 
   const [publishOpen, setPublishOpen] = useState(false);
-  const [publishScope, setPublishScope] = useState('dept');
+  const [publishScope, setPublishScope] = useState('public');
   const [publishNote, setPublishNote] = useState('');
   const [publishing, setPublishing] = useState(false);
 
   useDirtyGuard(dirty);
+
+  const persistDraftSnapshot = useCallback(() => {
+    if (getInspectContext().active || typeof localStorage === 'undefined') return;
+    try {
+      localStorage.setItem(
+        draftKey,
+        JSON.stringify({
+          title,
+          desc,
+          avatarChar,
+          roleTitle,
+          jobPrompt,
+          starterPrompts,
+          selectedSkills,
+          selectedMcps,
+          playwright,
+          ptcEnabled,
+          skillMd,
+          skillFiles,
+          mcpUrl,
+          updatedAt: new Date().toISOString(),
+        }),
+      );
+      setAutoSaveAt(nowHHmm());
+    } catch {
+      // ignore storage quota
+    }
+  }, [
+    draftKey,
+    title,
+    desc,
+    avatarChar,
+    roleTitle,
+    jobPrompt,
+    starterPrompts,
+    selectedSkills,
+    selectedMcps,
+    playwright,
+    ptcEnabled,
+    skillMd,
+    skillFiles,
+    mcpUrl,
+  ]);
 
   const mountedRef = useRef(false);
   const skipNextDirtyRef = useRef(false);
@@ -289,45 +337,10 @@ export function WorkshopEditorPage({
     }
     setDirty(true);
     const timer = setTimeout(() => {
-      try {
-        localStorage.setItem(
-          draftKey,
-          JSON.stringify({
-            title,
-            desc,
-            avatarChar,
-            roleTitle,
-            jobPrompt,
-            starterPrompts,
-            selectedSkills,
-            selectedMcps,
-            playwright,
-            skillMd,
-            skillFiles,
-            mcpUrl,
-          }),
-        );
-        setAutoSaveAt(nowHHmm());
-      } catch {
-        // ignore storage quota
-      }
+      persistDraftSnapshot();
     }, 1500);
     return () => clearTimeout(timer);
-  }, [
-    title,
-    desc,
-    avatarChar,
-    roleTitle,
-    jobPrompt,
-    starterPrompts,
-    selectedSkills,
-    selectedMcps,
-    playwright,
-    skillMd,
-    skillFiles,
-    mcpUrl,
-    draftKey,
-  ]);
+  }, [persistDraftSnapshot]);
 
   const skillOptions = useMemo(() => {
     const map = new Map();
@@ -373,23 +386,21 @@ export function WorkshopEditorPage({
     return Array.from(map.values());
   }, [runtimeMcps, catalogItems, workshopItems]);
 
-  const scopeOptions = useMemo(() => {
-    const opts = [
+  const scopeOptions = useMemo(
+    () => [
       {
-        value: 'dept',
-        label: myOrg.dept_name ? `本部门 · ${myOrg.dept_name}` : '本部门可见',
-        sub: '所属部门及下级班组成员可见',
+        value: 'public',
+        label: '全员公开',
+        sub: '管理员审批通过后，平台全部已准入成员均可启用',
       },
-    ];
-    if (myOrg.company_id || myOrg.company_name) {
-      opts.push({
-        value: 'company',
-        label: myOrg.company_name ? `本单位 · ${myOrg.company_name}` : '本单位可见',
-        sub: '所属单位全体成员可见',
-      });
-    }
-    return opts;
-  }, [myOrg]);
+      {
+        value: 'assigned',
+        label: '指定人员可用',
+        sub: '管理员审批通过后，仅对管理员定向授权的人员开放',
+      },
+    ],
+    [],
+  );
 
   const handleBack = async () => {
     if (dirty) {
@@ -403,6 +414,7 @@ export function WorkshopEditorPage({
           })
         : window.confirm('放弃未正式保存的修改？');
       if (!ok) return;
+      persistDraftSnapshot();
     }
     onBack();
   };
@@ -604,6 +616,8 @@ export function WorkshopEditorPage({
           skills: selectedSkills,
           mcps: selectedMcps,
           playwright,
+          ptcEnabled,
+          ptc_enabled: ptcEnabled,
         };
       } else if (category === 'skill') {
         path = '/api/workshop/skills';
@@ -872,6 +886,32 @@ export function WorkshopEditorPage({
                   label="启用网页操作能力"
                   testId="ws-playwright-switch"
                   onChange={setPlaywright}
+                />
+              </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  paddingTop: 12,
+                  borderTop: '1px solid var(--q-line)',
+                }}
+              >
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--q-text-1)' }}>
+                    启用编程式并发工具加速（PTC）
+                  </div>
+                  <div className="q-subtle">
+                    开启后可在单轮内并发编排多步文档核对与数据计算，显著提速批量办公任务
+                  </div>
+                </div>
+                <Switch
+                  checked={ptcEnabled}
+                  label="启用编程式并发工具加速（PTC）"
+                  testId="ws-ptc-switch"
+                  onChange={setPtcEnabled}
                 />
               </div>
             </>
@@ -1245,12 +1285,12 @@ export function WorkshopEditorPage({
         }
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <Field label="拟共享组织范围" required hint="管理员审批通过后，将按所选组织范围向对应同事开放">
+          <Field label="拟发布可见范围" required hint="管理员审批通过后，将按所选可见范围发布至能力广场">
             <Combobox
               value={publishScope}
-              onChange={(v) => setPublishScope(v || 'dept')}
+              onChange={(v) => setPublishScope(v || 'public')}
               options={scopeOptions}
-              placeholder="选择可见组织范围"
+              placeholder="选择拟发布可见范围"
               testId="ws-publish-scope"
             />
           </Field>

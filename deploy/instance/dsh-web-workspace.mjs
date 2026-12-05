@@ -38,8 +38,10 @@ function jsonResp(obj, status = 200) {
 
 const WORKSPACE_CLIENT_JS = `(function(){
   // 在 React 挂载前把原生会话列表视图固定为扁平单列表（groupBy: 'flat'），
-  // 消除底层「工作空间」目录套娃；文档与项目沉淀统一归口左侧一级入口「资料库」。
+  // 消除底层「工作空间」目录套娃；巡检态严格隔离不写 localStorage。
   try {
+    if (/(^|[#&?])(inspect_session=|inspect_mode=1)/.test((location.hash || '') + (location.search || ''))) return;
+    try { if (sessionStorage.getItem('dsh.inspect.active') === '1') return; } catch (e) {}
     var raw = localStorage.getItem('dsh.workspace.view.v5');
     var st = raw ? JSON.parse(raw) : {};
     if (!st || typeof st !== 'object') st = {};

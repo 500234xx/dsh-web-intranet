@@ -55,6 +55,9 @@ export async function libraryFetch(subPath, init = {}) {
     body !== null &&
     !(body instanceof ArrayBuffer) &&
     !ArrayBuffer.isView(body) &&
+    !(typeof Blob !== 'undefined' && body instanceof Blob) &&
+    !(typeof FormData !== 'undefined' && body instanceof FormData) &&
+    !(typeof ReadableStream !== 'undefined' && body instanceof ReadableStream) &&
     typeof body !== 'string'
   ) {
     headers['content-type'] = headers['content-type'] || 'application/json';
@@ -197,9 +200,83 @@ const LIBRARY_CSS = `
   background: var(--q-surface-3);
   color: var(--q-brand);
 }
-.q-lib-nav-foot {
-  padding: 10px 10px 4px;
+.q-lib-bottom-dock {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
   border-top: 1px solid var(--q-line);
+}
+.q-lib-trash-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--q-r-md);
+  background: transparent;
+  color: var(--q-text-2);
+  font-family: var(--q-font-sans);
+  font-size: 13.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.q-lib-trash-btn:hover {
+  background: var(--q-surface-2);
+  color: var(--q-text-1);
+}
+.q-lib-trash-btn.is-active {
+  background: var(--q-brand-subtle);
+  color: var(--q-brand);
+  font-weight: 600;
+}
+.q-lib-quota-card {
+  padding: 8px 10px;
+  border-radius: var(--q-r-md);
+  background: var(--q-surface-2);
+  border: 1px solid var(--q-line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.q-lib-quota-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--q-text-2);
+}
+.q-lib-quota-nums {
+  font-family: var(--q-font-mono);
+  font-size: 11px;
+  color: var(--q-text-3);
+}
+.q-lib-quota-track {
+  width: 100%;
+  height: 5px;
+  border-radius: var(--q-r-pill);
+  background: var(--q-surface-3);
+  overflow: hidden;
+}
+.q-lib-quota-fill {
+  height: 100%;
+  border-radius: var(--q-r-pill);
+  background: var(--q-brand);
+  transition: width 240ms var(--q-ease);
+}
+.q-lib-quota-fill[data-tone="warn"] {
+  background: var(--q-warning);
+}
+.q-lib-quota-fill[data-tone="danger"] {
+  background: var(--q-danger);
+}
+.q-lib-nav-foot {
+  padding: 4px 6px 2px;
   font-size: 12px;
   line-height: 18px;
   color: var(--q-text-3);
@@ -318,6 +395,7 @@ const LIBRARY_CSS = `
 .q-ext-badge[data-ext="XLSX"],
 .q-ext-badge[data-ext="XLS"],
 .q-ext-badge[data-ext="PPTX"],
+.q-ext-badge[data-ext="OFD"],
 .q-ext-badge[data-ext="UNIVER"] {
   background: var(--q-brand-subtle);
   color: var(--q-brand-text);
@@ -327,6 +405,14 @@ const LIBRARY_CSS = `
   color: var(--q-brand);
   padding: 0 2px;
   border-radius: 2px;
+}
+/* 资料库触发右侧分屏文档预览时的青衡流光底衬兜底 */
+.q-lib-preview-shimmer,
+.uvf_fileView > .uvf_viewerShell {
+  background-color: var(--q-surface-2);
+  background-image: var(--q-skeleton);
+  background-size: 200% 100%;
+  animation: q-shimmer 1.4s linear 8;
 }
 @media (max-width: 820px) {
   .q-lib-shell {

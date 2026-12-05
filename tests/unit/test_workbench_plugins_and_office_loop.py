@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tarfile
@@ -108,8 +109,8 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         assert enriched["dsh"]["kind"] == "plugin"
         assert enriched["dsh"]["market"]["title"]
 
-    # 2. 社区/定制插件严格对齐 plugins-manifest.json 的 9 款纯离线版本（清退 7 款公网/冗余旧包）
-    expected_9_community = [
+    # 2. 社区/定制插件严格对齐 plugins-manifest.json 的 16 款纯离线版本（清退 7 款公网/冗余旧包）
+    expected_16_community = [
         ("dsh-univer-office", "0.6.2"),
         ("dsh-md-plus", "0.6.2"),
         ("dsh-genui", "0.3.4"),
@@ -119,8 +120,15 @@ def test_community_and_market_bundles_sanitization_and_closure(tmp_path):
         ("dsh-sgcc-sso-auth", "1.0.0"),
         ("gongwen-skill", "2.17.0"),
         ("dsh-mask", "0.2.29"),
+        ("dsh-ask-selection", "0.2.1"),
+        ("@caoxiaoa/dsh-office-desk", "1.0.0"),
+        ("dsh-ppt-master-wrapper", "6.10.1-r2"),
+        ("@deepwhale-cn/dsh-doc-qc", "0.1.1"),
+        ("@deepwhale-cn/dsh-doc-merge", "0.1.0"),
+        ("dsh-doc-share", "0.4.5"),
+        ("dsh-xmind-excel", "1.0.6"),
     ]
-    assert cb.COMMUNITY_PLUGINS == expected_9_community
+    assert cb.COMMUNITY_PLUGINS == expected_16_community
 
     # 3. 验证 community-bundles.py 元数据清洗（跨平台 optionalDependencies 裁剪 / drop_client / engines / publishConfig）与嵌套闭包
     stage_dir = tmp_path / "community-stage"
@@ -323,6 +331,8 @@ def test_community_bundles_jupyterhub_subpath_and_intranet_purification(tmp_path
     assert "telemetry: config.telemetry ?? false" in u_host
     assert "__obEnsureShadow" in u_host
     assert "__obScheduleAutoSave" in u_host
+    assert "__OB_BRIDGE_SCHEMA_VER = 2" in u_host
+    assert "meta.bridgeVer === __OB_BRIDGE_SCHEMA_VER" in u_host
     assert '"/univer-api/office-reload"' in u_host
     assert '"/univer-api/office-save"' in u_host
     assert "window.location.pathname.match" in u_client
@@ -336,8 +346,135 @@ def test_community_bundles_jupyterhub_subpath_and_intranet_purification(tmp_path
     assert 'replace(/^\\/user\\/[^/]+/,"")' in u_idx
     assert "t.protocol===`https:`||t.protocol===`wss:`?`wss:`:`ws:`" in u_idx
     assert "location.origin+_jhp" in u_idx
+    assert cb._INTRANET_SANITIZE_REV >= 8
     subprocess.run(["node", "--check", str(u_dir / "lib" / "index.js")], check=True)
     subprocess.run(["node", "--check", str(u_dir / "lib" / "client.js")], check=True)
+
+    # 1b. 验证 OOXML w:docGrid/@w:charSpace (1/4096 pt vs twips 204.8x) 原生快照缩放往返与 4 套排版引擎步长加法修复
+    u_worker_path = u_dir / "artifacts" / "unit-content-worker.mjs"
+    u_gw_path = u_dir / "artifacts" / "gateway.cjs"
+    rm_files = sorted((u_dir / "artifacts" / "render-machine" / "assets").glob("index-*.js"))
+    wc_files = sorted((u_dir / "artifacts" / "worker-chunks").glob("chunk-*.mjs"))
+    assert rm_files and wc_files
+    for ex_path in (u_worker_path, u_gw_path):
+        ex_src = ex_path.read_text("utf-8")
+        assert "__scaleNativeDocSnapshotCharSpace" in ex_src
+        assert "1 / __DOCX_CHARSPACE_TWIPS_PER_4096PT" in ex_src
+        assert "snapshot && snapshot.snapshot && snapshot.snapshot.doc" in ex_src
+        subprocess.run(["node", "--check", str(ex_path)], check=True)
+    for bundle_path in [es_files[0], rm_files[0], *wc_files]:
+        subprocess.run(["node", "--check", str(bundle_path)], check=True)
+    for artifact_js in (u_dir / "artifacts").rglob("*"):
+        if artifact_js.is_file() and artifact_js.suffix in (".js", ".mjs", ".cjs"):
+            art_txt = artifact_js.read_text("utf-8")
+            assert "charSpaceApply *= defaultTabStop" not in art_txt
+            assert "&&(i=e),i*=t,i}" not in art_txt
+
+    worker_src = u_worker_path.read_text("utf-8")
+    cut_idx = worker_src.index("// src/workers/unit-content/entry.ts")
+    roundtrip_mjs = u_dir / "artifacts" / "verify_univer_charspace_roundtrip.mjs"
+    gw_fn_match = re.search(
+        r"function getCharSpaceApply\([^)]*\)\s*\{[^}]*\}", u_gw_path.read_text("utf-8")
+    )
+    es_fn_match = re.search(
+        r"function (\w+)\(e=0,t,n=(\w+)\.LINES,r=(\w+)\.TRUE\)\{return (\w+)\(n,r\)\?Math\.max\(1,t\+\(Number\.isFinite\(e\)\?e:0\)\):t\}",
+        u_es,
+    )
+    assert gw_fn_match and es_fn_match
+    es_fn_name, es_grid_var, es_bool_var, es_val_fn = es_fn_match.groups()
+    roundtrip_mjs.write_text(
+        worker_src[:cut_idx].replace(
+            "async function loadNativeBinding() {",
+            "async function loadNativeBinding() { if (globalThis.__mockBinding) return globalThis.__mockBinding;",
+        )
+        + """
+import assert from "node:assert/strict";
+const collab = require_cjs3();
+const core = require_cjs2();
+const exch = require_cjs4();
+const collector = {
+  async saveSheetBlock() { return { blockID: "", error: { code: 0, message: "" } }; },
+  async saveSnapshot() { return { error: { code: 0, message: "" } }; },
+};
+const nativeInflated = 4096 / 15; // w:charSpace="4096" (+1pt) mis-scaled 204.8x as twips by native binding
+const { snapshot: preSnap } = await collab.transformDocumentDataToSnapshot(
+  { metadata: undefined },
+  {
+    id: "doc-grid-1",
+    rev: 1,
+    title: "数字化部务虚工作会",
+    body: {
+      dataStream: "数字化部务虚工作会议材料\\r\\n\\n",
+      paragraphs: [{ startIndex: 12 }],
+      sectionBreaks: [{ startIndex: 14, charSpace: nativeInflated, linePitch: 20.8, gridType: 2 }],
+    },
+    documentStyle: { charSpace: nativeInflated, linePitch: 20.8, gridType: 2, defaultTabStop: 28 },
+  },
+  "doc-grid-1",
+  1,
+  collector
+);
+const { originalMeta, ...docRest } = preSnap.doc;
+let capturedExport = null;
+globalThis.__mockBinding = {
+  async __internalExchangeConfigure() {},
+  async exchangeImportToSnapshot() {
+    return {
+      snapshotJson: Buffer.from(JSON.stringify({ ...preSnap, doc: docRest })),
+      metadata: [{ kind: "doc", ownerId: undefined, data: Buffer.from(originalMeta) }],
+      sheetBlocks: [],
+    };
+  },
+  async exchangeExportSnapshot(input) {
+    capturedExport = input;
+    return Buffer.from("PK");
+  },
+};
+
+const importedEnv = await exch.importBufferToSnapshot(Buffer.from("x"), {
+  type: core.UniverInstanceType.UNIVER_DOC,
+  fileName: "a.docx",
+});
+const decoded = collab.transformSnapshotToDocumentData(importedEnv.snapshot);
+assert.ok(Math.abs(decoded.documentStyle.charSpace - 4 / 3) < 1e-9);
+assert.ok(Math.abs(decoded.body.sectionBreaks[0].charSpace - 4 / 3) < 1e-9);
+
+const importedMem = await exch.importBuffer(Buffer.from("x"), {
+  type: core.UniverInstanceType.UNIVER_DOC,
+  fileName: "a.docx",
+});
+assert.ok(Math.abs(importedMem.documentStyle.charSpace - 4 / 3) < 1e-9);
+
+await exch.exportSnapshotToBuffer(importedEnv, { type: core.UniverInstanceType.UNIVER_DOC, format: "docx" });
+const expSnap = JSON.parse(capturedExport.snapshotJson.toString("utf8"));
+expSnap.doc.originalMeta = capturedExport.metadata.find((m) => m.kind === "doc").data;
+const expDecoded = collab.transformSnapshotToDocumentData(expSnap);
+assert.equal(Math.round(expDecoded.documentStyle.charSpace * 15), 4096);
+assert.equal(Math.round(expDecoded.body.sectionBreaks[0].charSpace * 15), 4096);
+assert.ok(Math.abs(collab.transformSnapshotToDocumentData(importedEnv.snapshot).documentStyle.charSpace - 4 / 3) < 1e-9);
+
+const _univerjs_core = { GridType: { LINES: 1, LINES_AND_CHARS: 2 }, BooleanNumber: { TRUE: 1, FALSE: 0 } };
+const validationGrid = (g, s) => g === 2 && s === 1;
+"""
+        + gw_fn_match.group(0)
+        + f"\nconst {es_grid_var} = {{ LINES: 1, LINES_AND_CHARS: 2 }}, {es_bool_var} = {{ TRUE: 1 }};\n"
+        + f"const {es_val_fn} = (g, s) => g === 2 && s === 1;\n"
+        + es_fn_match.group(0)
+        + f"""
+for (const fn of [getCharSpaceApply, {es_fn_name}]) {{
+  assert.equal(fn(0, 21.33, 2, 1), 21.33);
+  assert.ok(Math.abs(fn(4 / 3, 21.33, 2, 1) - (21.33 + 4 / 3)) < 1e-9);
+  assert.equal(fn(-50, 21.33, 2, 1), 1);
+  assert.equal(fn(4 / 3, 21.33, 1, 1), 21.33);
+}}
+""",
+        encoding="utf-8",
+    )
+    subprocess.run(
+        ["node", str(roundtrip_mjs)],
+        env={**os.environ, "NODE_USE_ENV_PROXY": "0", "HTTP_PROXY": "", "HTTPS_PROXY": ""},
+        check=True,
+    )
 
     # 2. dsh-md-plus: HL_URL 与 MMD_URL 子路径适配 + 屏蔽右下角脱离壳层悬浮齿轮按钮
     mdp_dir = tmp_path / "dsh-md-plus"
@@ -408,7 +545,7 @@ def test_community_bundles_jupyterhub_subpath_and_intranet_purification(tmp_path
     sh_client = (sh_dir / "client.js").read_text("utf-8")
     assert "#4d6bfe" not in sh_client and "#006b5b" in sh_client
     assert "M48.8354" not in sh_client and "M168.384" not in sh_client
-    assert "渝电光明" in sh_client and "__DSH_PRODUCT_NAME" in sh_client
+    assert "渝电小信" in sh_client and "__DSH_PRODUCT_NAME" in sh_client
 
     # 3c. meow-memory: 预置 promptLang=zh + privacy.enabled=true，屏蔽容器路径/手改配置首次通知，关闭停用设置轮询
     mm_dir = tmp_path / "meow-memory"
@@ -654,8 +791,9 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
     bob_brw = {"x-test-user": "bob", "x-test-source": "browser"}
     adm_brw = {"x-test-user": "admin", "x-test-source": "browser"}
 
-    # 1. 验证 5 名内置真工具链数字员工、4 款官方开源本地 MCP、7 项内置技能（含国网材料写作、国网 Word 版式生成器与内网邮箱技能）
-    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 5
+    # 1. 验证内置数字员工（5 名默认开启 + 1 名按需开启扩展研发助手）、4 款官方开源本地 MCP、9 项内置技能
+    assert len(BUILTIN_DIGITAL_EMPLOYEES) == 6
+    assert sum(1 for b in BUILTIN_DIGITAL_EMPLOYEES if b.get("default_enabled", True)) == 5
     assert all(b["item"] != "preset-platform-guide" for b in BUILTIN_DIGITAL_EMPLOYEES)
     assert [m["item"] for m in BUILTIN_GENERAL_MCPS] == ["mcp-pdf", "mcp-sqlite", "mcp-fetch", "mcp-time"]
     assert [s["item"] for s in BUILTIN_GENERAL_SKILLS] == [
@@ -666,8 +804,14 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "sgcc-intranet-mail",
         "skill-sgcc-writing",
         "skill-sgcc-word",
+        "skill-sgcc-isc-jump",
+        "skill-sgcc-pptx",
+        "skill-audio-minutes",
+        "skill-chart-report",
+        "skill-multimodal-studio",
+        "skill-dsh-intranet-spec",
     ]
-    assert all(s["default_enabled"] is True for s in BUILTIN_GENERAL_SKILLS)
+    assert all(s["default_enabled"] is True for s in BUILTIN_GENERAL_SKILLS if s["item"] != "skill-dsh-intranet-spec")
     assert all(m["default_enabled"] is True for m in BUILTIN_GENERAL_MCPS)
 
     # 模拟存量数据库残留已退役旧插件/旧专员/旧连接器与用户启用记录，调用 seed_builtins() 自动彻底清零
@@ -715,9 +859,9 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "dsh-agent-compare",
     ):
         assert newly_retired in RETIRED_BUILTIN_IDS
-    assert len(BUILTIN_WORKBENCH_PLUGINS) == 11
+    assert len(BUILTIN_WORKBENCH_PLUGINS) == 18
     plugin_rows = catalog.list_all(category="plugin")
-    assert len(plugin_rows) == 11
+    assert len(plugin_rows) == 18
 
     default_on = {r["item"] for r in plugin_rows if r["default_enabled"]}
     optional_off = {r["item"] for r in plugin_rows if not r["default_enabled"]}
@@ -731,10 +875,17 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
         "@showin2333/dsh-plugin-share-image",
         "meow-memory",
         "dsh-sgcc-sso-auth",
+        "dsh-ask-selection",
+        "@caoxiaoa/dsh-office-desk",
     }
     assert optional_off == {
         "gongwen-skill",
         "dsh-mask",
+        "dsh-ppt-master-wrapper",
+        "@deepwhale-cn/dsh-doc-qc",
+        "@deepwhale-cn/dsh-doc-merge",
+        "dsh-doc-share",
+        "dsh-xmind-excel",
     }
 
     # 验证 dsh-web-nav 偏好设置收纳「对话可视化卡片」配置行，且 start.sh 已清理旧 dsh-office-kit 预置
@@ -803,13 +954,13 @@ def test_catalog_15_workbench_plugins_retired_cleanup_and_ops_governance(plugins
     }
     assert "dsh-message-rewind" not in inst_mkt_2
 
-    # 管理员在 /ops 按类别查询并更新带 @scope 的工作台插件组织可见范围
+    # 管理员在 /ops 按类别查询并更新带 @scope 的工作台插件按用户可见范围
     adm_plugins = client.get("/api/admin/catalog?category=plugin", headers=adm_brw).json()["items"]
-    assert len(adm_plugins) == 11
+    assert len(adm_plugins) == 18
     r_patch = client.patch(
         "/api/admin/catalog/%40showin2333/dsh-plugin-share-image",
         headers=adm_brw,
-        json={"visibility_mode": "orgs", "org_ids": ["d_xt"], "default_enabled": True},
+        json={"visibility_mode": "assigned", "usernames": ["alice"], "default_enabled": True},
     )
     assert r_patch.status_code == 200, r_patch.text
     assert "@showin2333/dsh-plugin-share-image" in {
@@ -1341,7 +1492,7 @@ console.log(JSON.stringify({{ registered, allPrompt, folderPrompt }}));
     assert {"path": "/api/dsh-web-recover/ping", "requestBody": "buffered", "methods": ["GET"]} in routes
     assert {"path": "/api/dsh-web-workspace/delete-session", "requestBody": "buffered", "methods": ["POST"]} in routes
     assert {"path": "/api/dsh-web-library/tree", "requestBody": "buffered", "methods": ["GET"]} in routes
-    assert {"path": "/api/dsh-web-library/download", "requestBody": "buffered", "methods": ["GET"]} in routes
+    assert any(r["path"] == "/api/dsh-web-library/download" and "GET" in (r.get("methods") or []) for r in routes)
     assert not any(r["path"] in ("/api/dsh-web-library/read", "/api/dsh-web-library/write", "/api/dsh-web-library/create-doc") for r in routes)
     assert "[本轮问答范围：全量个人资料库]" in res_obj["allPrompt"]
     assert "数据分析与图表专家/配网巡检统计.md" in res_obj["allPrompt"]
@@ -1760,7 +1911,7 @@ console.log(JSON.stringify({{ captured, flatNames: tree.flatFiles.map(f => f.rel
 """
     res = subprocess.run(["node", "--input-type=module", "-e", node_script], capture_output=True, text=True, check=True)
     out = json.loads(res.stdout.strip())
-    assert len(out["captured"]) == 2
+    assert len(out["captured"]) == 4
     for preset_def in out["captured"]:
         flat_ids = []
         for p in preset_def["plugins"]:
@@ -2061,35 +2212,41 @@ def test_business_app_bundled_native_digital_employee_passthrough_and_revocation
     alice_inst = {"Authorization": "token inst-alice"}
     bob_inst = {"Authorization": "token inst-bob"}
 
-    digital_emp_meta = {
-        "presetId": "equip-desktop",
-        "nativePreset": True,
-        "title": "设备巡检专员",
-        "avatar": "巡",
-        "avatarChar": "巡",
-        "roleTitle": "现场核查 · 缺陷定级与底稿成稿",
-        "description": "围绕同一巡检项目与左侧业务工作台同源协作。",
-        "welcomePrompt": "支持导入巡检记录、核验缺陷等级并生成正式底稿。",
-        "starterPrompts": [
-            "导入最新机房巡检记录并核查严重缺陷项",
-            "汇总当前项目待消缺清单并生成复核底稿",
-            "按标准模板导出正式巡检通报文档",
-        ],
-        "order": 25,
-    }
-
-    def _pack_app_tgz(manifest_obj: dict) -> bytes:
+    def _pack_app_tgz(manifest_obj: dict, patch_yml: str = "") -> bytes:
         raw_manifest = json.dumps(manifest_obj, ensure_ascii=False, indent=2).encode("utf-8")
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w:gz") as tf:
             ti = tarfile.TarInfo("package/package.json")
             ti.size = len(raw_manifest)
             tf.addfile(ti, io.BytesIO(raw_manifest))
+            if patch_yml:
+                raw_patch = patch_yml.encode("utf-8")
+                tp = tarfile.TarInfo("package/cordis.patch.yml")
+                tp.size = len(raw_patch)
+                tf.addfile(tp, io.BytesIO(raw_patch))
         return buf.getvalue()
 
-    # 1. 上传携带 dsh.digitalEmployee + requiresHostBoot 的业务应用 .tgz 并授权给 alice 所在部门 d_xt
+    native_patch_yml = (
+        "- insert:\n"
+        "    - id: preset-equip-desktop\n"
+        "      name: '@deepseek-ai/dsh-agent-preset'\n"
+        "      config:\n"
+        "        id: equip-desktop\n"
+        "        name: 设备巡检专员\n"
+        "        avatar: 巡\n"
+        "        roleTitle: 现场核查 · 缺陷定级与底稿成稿\n"
+        "        description: 围绕同一巡检项目与左侧业务工作台同源协作。\n"
+        "        welcomePrompt: 支持导入巡检记录、核验缺陷等级并生成正式底稿。\n"
+        "        order: 25\n"
+        "        starterPrompts:\n"
+        "          - 导入最新机房巡检记录并核查严重缺陷项\n"
+        "          - 汇总当前项目待消缺清单并生成复核底稿\n"
+        "          - 按标准模板导出正式巡检通报文档\n"
+    )
+
+    # 1. 上传在 cordis.patch.yml 声明原生 @deepseek-ai/dsh-agent-preset + requiresHostBoot 的业务应用 .tgz 并授权给 alice 所在部门 d_xt
     r_pub = client.post(
-        "/api/admin/catalog?visibility_mode=orgs&org_ids=d_xt&default_enabled=true",
+        "/api/admin/catalog?visibility_mode=assigned&usernames=alice&default_enabled=true",
         headers=adm_brw,
         content=_pack_app_tgz(
             {
@@ -2101,10 +2258,11 @@ def test_business_app_bundled_native_digital_employee_passthrough_and_revocation
                     "category": "app",
                     "title": "设备巡检",
                     "requiresHostBoot": True,
+                    "bundle": {"patch": "./cordis.patch.yml"},
                     "market": {"title": "设备巡检工作台", "summary": "设备巡检全流程工作台"},
-                    "digitalEmployee": digital_emp_meta,
                 },
-            }
+            },
+            native_patch_yml,
         ),
     )
     assert r_pub.status_code == 200, r_pub.text
@@ -2113,21 +2271,25 @@ def test_business_app_bundled_native_digital_employee_passthrough_and_revocation
     pub_item = pub_resp["item"]
     assert pub_item["category"] == "app"
     assert pub_item["description"] == "设备巡检全流程工作台"
-    assert pub_item["spec"]["digitalEmployee"] == digital_emp_meta
+    assert any(p["presetId"] == "equip-desktop" for p in pub_item["spec"]["nativePresets"])
     assert pub_item["spec"]["requiresHostBoot"] is True
 
-    # 获权实例 alice 收到原样保留的 spec.digitalEmployee；未获权部门 bob 完全不可见
+    # 获权实例 alice 收到应用与自动提取合入数字员工目录的 preset-equip-desktop；未获权部门 bob 完全不可见
     alice_mkt = {r["item"]: r for r in client.get("/api/instance/market", headers=alice_inst).json()["items"]}
     bob_mkt = {r["item"]: r for r in client.get("/api/instance/market", headers=bob_inst).json()["items"]}
     assert "dsh-web-equip" in alice_mkt
-    assert alice_mkt["dsh-web-equip"]["spec"]["digitalEmployee"] == digital_emp_meta
+    assert "preset-equip-desktop" in alice_mkt
     assert "dsh-web-equip" not in bob_mkt
+    assert "preset-equip-desktop" not in bob_mkt
 
     # 2. 在真实 Node ESM 中驱动 dsh-web-market/host.js 与 presets.mjs 全链路同步：
     #    Case A: definitions 未装载 equip-desktop 时不透出；
     #    Case B: definitions 已静态装载 equip-desktop 且 nativePreset===true 时透出至 getRoster() 与 activeEmployeeFolders，且绝不调用 register / clonePluginsWithPersona 覆盖原生工具树；
     #    Case C: 部门撤权或下架后同步从 getRoster() 与 activeEmployeeFolders 移除，同时保留原生 definitions 不误删。
-    market_app_item_json = json.dumps(alice_mkt["dsh-web-equip"], ensure_ascii=False)
+    market_app_items_json = json.dumps(
+        [alice_mkt["dsh-web-equip"], alice_mkt["preset-equip-desktop"]],
+        ensure_ascii=False,
+    )
     host_uri = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/host.js").as_uri()
     dsh_home = tmp_path / "dsh-home"
     ws_root = tmp_path / "ws-root"
@@ -2204,7 +2366,7 @@ await mod.apply(fakeCtx);
 await new Promise((r) => setTimeout(r, 30));
 
 // Case A: 应用虽已授权，但当前实例未静态装载 equip-desktop -> 不进入名录与文件夹
-authorizedItems = [{market_app_item_json}];
+authorizedItems = {market_app_items_json};
 let rSyncA = await (await routes.get('/api/dsh-web-market/hot-sync')(new Request('http://127.0.0.1/api/dsh-web-market/hot-sync', {{ method: 'POST' }}))).json();
 const foldersFile = {json.dumps(str(dsh_home / "storages/enabled-employee-folders.json"))};
 const foldersA = JSON.parse(fs.readFileSync(foldersFile, 'utf8'));
@@ -2275,11 +2437,11 @@ console.log(JSON.stringify({{
     assert "equip-desktop" not in probe_out["unregisteredIds"]
     assert probe_out["nativeStillDefinedAfterRevoke"] is True
 
-    # 3. 部门撤权与新包移除 digitalEmployee 均不残留旧元数据
+    # 3. 用户撤权与新包移除 digitalEmployee 均不残留旧元数据
     r_revoke = client.patch(
         "/api/admin/catalog/dsh-web-equip",
         headers=adm_brw,
-        json={"visibility_mode": "orgs", "org_ids": [], "default_enabled": True},
+        json={"visibility_mode": "assigned", "usernames": [], "default_enabled": True},
     )
     assert r_revoke.status_code == 200
     assert "dsh-web-equip" not in {
@@ -2287,7 +2449,7 @@ console.log(JSON.stringify({{
     }
 
     r_pub_v2 = client.post(
-        "/api/admin/catalog?visibility_mode=orgs&org_ids=d_xt&default_enabled=true",
+        "/api/admin/catalog?visibility_mode=assigned&usernames=alice&default_enabled=true",
         headers=adm_brw,
         content=_pack_app_tgz(
             {
@@ -2299,6 +2461,41 @@ console.log(JSON.stringify({{
     )
     assert r_pub_v2.status_code == 200
     assert "digitalEmployee" not in r_pub_v2.json()["item"]["spec"]
+
+
+def test_univer_viewer_html_patch_preserves_gateway_healthcheck_markers(tmp_path):
+    """回归门禁：dsh-univer-office viewer index.html 注入青衡骨架时必须完整保留 <title>Univer</title> 与 verbatim <div id=\"app\"></div>，确保上游 gatewayIsHealthy() 探活通过。"""
+    import importlib.util
+
+    cb_path = REPO_ROOT / "deploy" / "instance" / "community-bundles.py"
+    spec = importlib.util.spec_from_file_location("community_bundles_mod", cb_path)
+    cb = importlib.util.module_from_spec(spec)
+    assert spec and spec.loader
+    spec.loader.exec_module(cb)
+
+    pkg_dir = tmp_path / "dsh-univer-office"
+    viewer_dir = pkg_dir / "artifacts" / "viewer"
+    viewer_dir.mkdir(parents=True)
+    (pkg_dir / "lib").mkdir(parents=True)
+    (pkg_dir / "lib" / "index.js").write_text("", encoding="utf-8")
+    (pkg_dir / "lib" / "client.js").write_text(
+        "const timer = window.setInterval(() => void poll(), 900);",
+        encoding="utf-8",
+    )
+    html_file = viewer_dir / "index.html"
+    html_file.write_text(
+        '<!doctype html><html><head><title>Univer</title></head><body><div id="app"></div></body></html>',
+        encoding="utf-8",
+    )
+
+    cb._patch_dsh_univer_office(pkg_dir)
+    patched_html = html_file.read_text(encoding="utf-8")
+    assert "<title>Univer</title>" in patched_html
+    assert '<div id="app"></div>' in patched_html
+    assert 'id="uvf-boot-skel"' in patched_html
+    assert "#app:not(:empty)~#uvf-boot-skel" in patched_html
+    patched_client = (pkg_dir / "lib" / "client.js").read_text(encoding="utf-8")
+    assert "void poll(), 3000" in patched_client
 
 
 def test_start_sh_bundle_reset_and_preinstall_guards_contract(tmp_path):
@@ -2316,7 +2513,7 @@ def test_start_sh_bundle_reset_and_preinstall_guards_contract(tmp_path):
     assert '[ -d "$_installed" ]' in preinstall_sh
 
     # 真实执行 start.sh 0.4 中的 package.json 重置脚本片段，核验镜像预装件与市场件都被清干净且不伤及基础包与自定义本地包
-    start_idx = start_sh.index('if [ -n "$_CUR_BUNDLE_SHA" ] && [ "$_CUR_BUNDLE_SHA" != "$_OLD_BUNDLE_SHA" ]; then')
+    start_idx = start_sh.index("检测到镜像插件制品指纹变更")
     py_start = start_sh.index("python3 -c '", start_idx) + len("python3 -c '")
     py_end = start_sh.index('\' "$DSH_HOME/profiles/web/package.json"', py_start)
     reset_py = start_sh[py_start:py_end]

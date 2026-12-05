@@ -326,7 +326,7 @@ def test_personal_library_strict_cross_user_isolation_and_mcp_tools(lib_env):
     assert "出处：《核心机房整改方案.md》（公文拟稿专员/核心机房整改方案.md）" in top_hit["citation"]
     alice_doc_id = top_hit["doc_id"]
 
-    # 2. bob 与管理员（即使 is_admin=True）检索或按 doc_id / rel_path 读取 alice 文档均严格隔离失败
+    # 2. bob 与管理员（即使平台管理员身份）检索或按 doc_id / rel_path 读取 alice 文档均严格隔离失败
     bob_search = handle_library_mcp_call(
         library,
         audit,
@@ -342,7 +342,6 @@ def test_personal_library_strict_cross_user_isolation_and_mcp_tools(lib_env):
         "admin",
         "library_read_document",
         {"doc_id": alice_doc_id},
-        is_admin=True,
     )
     assert admin_cross_read_by_id["isError"] is True
     assert "未在本人个人资料库中找到文档" in admin_cross_read_by_id["content"][0]["text"]
@@ -761,7 +760,7 @@ def test_library_frontend_pure_personal_tree_and_workbench_contracts():
 
     assert "个人资料库" in tree_nav_src
     assert "全部资料" in tree_nav_src
-    assert "个人上传与笔记" in tree_nav_src
+    assert "回收站" in tree_nav_src
     assert "新建文件夹" in lib_page_src
     assert "新建文档" not in lib_page_src
     assert "上传文件" in lib_page_src
@@ -775,7 +774,7 @@ def test_library_frontend_pure_personal_tree_and_workbench_contracts():
     for expected_ui_token in (
         "个人资料库",
         "全部资料",
-        "个人上传与笔记",
+        "回收站",
         "新建文件夹",
         "一键整理",
         "基于全库提问",

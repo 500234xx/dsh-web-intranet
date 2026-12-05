@@ -1,3 +1,4 @@
+import { stripPtcSuffix } from '@dsh-web/ui';
 import { resolveEmployeeChar } from '../defaults.js';
 import { runtimeBus } from '../runtimeBus.js';
 import { ensureBlankSessionWithPreset } from '../session/startPresetSession.js';
@@ -119,7 +120,8 @@ export function installSidebarEmployeeGrouping(ctx) {
       }
       const sid = key.replace(/^session:/, '');
       const sObj = byId[sid];
-      const pid = (sObj && sObj.projectionValues && sObj.projectionValues.agentPreset) || 'standard';
+      const rawPid = (sObj && sObj.projectionValues && sObj.projectionValues.agentPreset) || 'standard';
+      const pid = stripPtcSuffix(rawPid);
       const ts = Number((sObj && (sObj.updatedAt || sObj.createdAt)) || 0);
       const isBlank = sObj ? Boolean(sObj.blank) : !rowEl.querySelector(':scope > span:nth-child(3)');
       return { rowEl, key, sid, pid, ts, isBlank, origIdx: firstSeenOrder.get(key) || 0 };

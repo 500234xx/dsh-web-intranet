@@ -1,3 +1,5 @@
+import { stripPtcSuffix } from '@dsh-web/ui';
+
 export const PBASE = '/services/platform';
 export const PANEL_ID = 'dsh-web-market';
 export const NS = 'dsh-web-market';
@@ -26,7 +28,7 @@ export const DEFAULT_PRESETS = [
     title: '表格对账与数据专员',
     avatar: '表',
     avatarChar: '表',
-    roleTitle: '数据稽核 · 双表对账与 SQL 统计',
+    roleTitle: '数据核验 · 双表对账与统计分析',
     description: '预绑 Excel 双表确定性对账脚本、SQLite 分析与时间工具，精准核对台账差异、清洗异常并绘制中文统计图表。',
     starterPrompts: [
       '对比我上传的新旧两份月度预算执行表，导出高亮标注差异的 .xlsx 对账结果',
@@ -42,8 +44,8 @@ export const DEFAULT_PRESETS = [
   {
     presetId: 'contract-auditor',
     title: '合同与制度审校专员',
-    avatar: '审',
-    avatarChar: '审',
+    avatar: '合',
+    avatarChar: '合',
     roleTitle: '法务内控 · 金额验算与新旧稿比对',
     description: '预绑 Word 大小写金额验算脚本、PDF 表格提取工具与 PDF 分页精读连接器，精准排查合同风险与制度修订差异。',
     starterPrompts: [
@@ -128,17 +130,22 @@ export function resolveEmployeeChar(meta) {
   const presetMap = {
     standard: '通',
     'table-reconciler': '表',
-    'contract-auditor': '审',
+    'contract-auditor': '合',
     'web-researcher': '研',
     'doc-publisher': '文',
     'intranet-mail': '邮',
   };
-  if (meta.presetId && presetMap[meta.presetId]) return presetMap[meta.presetId];
+  const pid = meta.presetId ? stripPtcSuffix(meta.presetId) : '';
+  if (pid && presetMap[pid]) return presetMap[pid];
+  const title = String(meta.title || '').trim();
+  if (title.includes('项目审计')) return '审';
+  if (title.includes('合同') && title.includes('审校')) return '合';
   const explicit = String(
     meta.avatarChar || (meta.preset && meta.preset.avatarChar) || meta.avatar || '',
   ).trim();
-  if (explicit && !/^[0-9_@.-]$/.test(explicit.slice(0, 1))) {
-    return explicit.slice(0, 1);
+  const explicitChar = explicit.slice(0, 1);
+  if (explicitChar && explicitChar !== '稽' && !/^[0-9_@.-]$/.test(explicitChar)) {
+    return explicitChar;
   }
-  return resolveCapabilityChar(meta.title, '专');
+  return resolveCapabilityChar(title, '专');
 }

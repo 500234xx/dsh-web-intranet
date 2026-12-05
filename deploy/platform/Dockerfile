@@ -2,7 +2,7 @@ FROM python:3.12-slim
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-       libpq5 unixodbc libmariadb3 curl ca-certificates \
+       libpq5 unixodbc libmariadb3 nodejs curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

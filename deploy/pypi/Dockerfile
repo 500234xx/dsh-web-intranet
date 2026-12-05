@@ -53,6 +53,7 @@ RUN set -eux; \
        "typing_extensions>=4.10.0" \
        "iniconfig>=2.0.0" \
        "packaging>=24.0" \
+       "apscheduler>=3.10.0,<4.0.0" \
        > /tmp/seed-reqs.txt; \
     pip download --only-binary=:all: -d /opt/pypi-seed -r /tmp/seed-reqs.txt; \
     pip download --only-binary=:all: --python-version 3.11 -d /opt/pypi-seed -r /tmp/seed-reqs.txt; \
@@ -80,7 +81,7 @@ files = {
     "dsh-offline-helper-1.0.0/setup-mirrors.sh": (
         "#!/usr/bin/env bash\n"
         "set -euo pipefail\n"
-        "ORIGIN=\"${1:-http://127.0.0.1:8000}\"\n"
+        "ORIGIN=\"${1:-http://127.0.0.1:31081}\"\n"
         "ORIGIN=\"${ORIGIN%/}\"\n"
         "HOST=\"$(echo \"$ORIGIN\" | sed -E 's#^https?://([^/:]+).*#\\1#')\"\n"
         "pip config set global.index-url \"${ORIGIN}/pypi/simple/\"\n"
@@ -93,7 +94,7 @@ files = {
         "echo \"已绑定内网软件源: ${ORIGIN}\"\n"
     ),
     "dsh-offline-helper-1.0.0/setup-mirrors.ps1": (
-        "param([string]$Origin = \"http://127.0.0.1:8000\")\n"
+        "param([string]$Origin = \"http://127.0.0.1:31081\")\n"
         "$Origin = $Origin.TrimEnd('/')\n"
         "$Uri = [System.Uri]$Origin\n"
         "pip config set global.index-url \"$Origin/pypi/simple/\"\n"

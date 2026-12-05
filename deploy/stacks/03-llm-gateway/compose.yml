@@ -19,7 +19,7 @@ services:
       - internal
     restart: unless-stopped
 
-  # 唯一模型路由网关：唯一持有真实上游模型密钥的服务
+  # 唯一透明模型路由池网关：唯一持有真实上游模型密钥与自定义鉴权 Header 的服务（宿主机高端口默认 32104）
   model-gateway:
     build: ../../model-gateway
     image: dsh-web-model-gateway:local
@@ -34,7 +34,7 @@ services:
       LITELLM_DB_PASSWORD: ${LITELLM_DB_PASSWORD}
       LITELLM_DB_DSN: postgresql://litellm@litellm-db:5432/litellm
     ports:
-      - "${DSH_LLM_GATEWAY_BIND:-127.0.0.1}:${DSH_LLM_GATEWAY_PORT:-14000}:4000"
+      - "${DSH_LLM_GATEWAY_BIND:-127.0.0.1}:${DSH_LLM_GATEWAY_PORT:-32104}:4000"
     healthcheck:
       test: ["CMD-SHELL", "python3 -c \"import urllib.request;urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness',timeout=5)\""]
       interval: 5s

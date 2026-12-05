@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
   Drawer,
@@ -14,6 +14,7 @@ import {
   Switch,
   Tag,
   Textarea,
+  copyToClipboard,
   fmtTime,
   formatBytes,
   platformFetch,
@@ -80,36 +81,6 @@ const ECOSYSTEM_LABEL = {
   artifacts: '驱动与工具包',
 };
 
-async function copyTextToClipboard(text) {
-  const value = String(text || '');
-  if (!value) return false;
-  if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-    try {
-      await navigator.clipboard.writeText(value);
-      return true;
-    } catch {
-      // fallback to textarea copy for plain HTTP intranet origins
-    }
-  }
-  if (typeof document === 'undefined') return false;
-  const area = document.createElement('textarea');
-  area.value = value;
-  area.setAttribute('readonly', 'readonly');
-  area.style.position = 'fixed';
-  area.style.top = '-9999px';
-  area.style.opacity = '0';
-  document.body.appendChild(area);
-  area.select();
-  let ok = false;
-  try {
-    ok = document.execCommand('copy');
-  } catch {
-    ok = false;
-  }
-  document.body.removeChild(area);
-  return ok;
-}
-
 function triggerTextDownload(filename, content, mimeType = 'text/plain;charset=utf-8') {
   if (typeof document === 'undefined' || typeof Blob === 'undefined') return;
   const blob = new Blob([content], { type: mimeType });
@@ -168,6 +139,8 @@ export function IntranetMirrorsPanel() {
 
   const [selectedPypi, setSelectedPypi] = useState([]);
   const [selectedNpm, setSelectedNpm] = useState([]);
+  const [copiedKey, setCopiedKey] = useState('');
+  const copiedTimerRef = useRef(null);
 
   const [pypiData, setPypiData] = useState({
     public_index_url: '',
@@ -268,14 +241,23 @@ export function IntranetMirrorsPanel() {
 
   useEffect(() => {
     void loadMirrors(false);
+    return () => {
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+    };
   }, [loadMirrors]);
 
   const handleCopy = useCallback(
-    async (cmdText, successMsg = '已复制命令') => {
-      const ok = await copyTextToClipboard(cmdText);
-      if (toast) {
-        if (ok) toast(successMsg);
-        else toast('浏览器剪贴板受限，请手动选中命令复制', 'danger');
+    async (cmdText, keyId = 'cmd') => {
+      const ok = await copyToClipboard(cmdText);
+      if (ok) {
+        setCopiedKey(keyId);
+        if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = setTimeout(() => {
+          setCopiedKey((prev) => (prev === keyId ? '' : prev));
+        }, 1800);
+        if (toast) toast('已复制到剪贴板');
+      } else if (toast) {
+        toast('浏览器剪贴板受限，请手动选中命令复制', 'danger');
       }
     },
     [toast],
@@ -551,11 +533,11 @@ export function IntranetMirrorsPanel() {
     return '';
   }, [subTab, selectedPypi, selectedNpm, effectiveIsHttp, effectiveHostname, pypiIndexUrl, npmRegistryUrl]);
 
-  const handleBatchExport = useCallback(() => {
+  const batchSnippetPayload = useMemo(() => {
     if (subTab === 'pypi' && selectedPypi.length > 0) {
       const byName = new Map(pypiData.projects.map((p) => [p.name, p]));
       const lines = [
-        '# 渝电光明内网 Python 软件源依赖清单',
+        '# 渝电小信内网 Python 软件源依赖清单',
         `--index-url ${pypiIndexUrl}`,
         ...(effectiveIsHttp ? [`--trusted-host ${effectiveHostname}`] : []),
         '',
@@ -565,9 +547,12 @@ export function IntranetMirrorsPanel() {
         }),
         '',
       ];
-      triggerTextDownload('requirements.txt', lines.join('\n'));
-      if (toast) toast('已导出 requirements.txt');
-      return;
+      return {
+        filename: 'requirements.txt',
+        content: lines.join('\n'),
+        mimeType: 'text/plain;charset=utf-8',
+        exportToast: '已导出 requirements.txt',
+      };
     }
     if (subTab === 'npm' && selectedNpm.length > 0) {
       const byName = new Map(npmData.packages.map((p) => [p.name, p]));
@@ -576,10 +561,14 @@ export function IntranetMirrorsPanel() {
         const ver = byName.get(name)?.latest_version;
         deps[name] = ver ? `^${ver}` : '*';
       }
-      const snippet = `${JSON.stringify({ dependencies: deps }, null, 2)}\n`;
-      triggerTextDownload('package.dependencies.json', snippet, 'application/json;charset=utf-8');
-      if (toast) toast('已导出 package.json 依赖片段');
+      return {
+        filename: 'package.dependencies.json',
+        content: `${JSON.stringify({ dependencies: deps }, null, 2)}\n`,
+        mimeType: 'application/json;charset=utf-8',
+        exportToast: '已导出 package.json 依赖片段',
+      };
     }
+    return null;
   }, [
     subTab,
     selectedPypi,
@@ -589,8 +578,17 @@ export function IntranetMirrorsPanel() {
     pypiIndexUrl,
     effectiveIsHttp,
     effectiveHostname,
-    toast,
   ]);
+
+  const handleBatchExport = useCallback(() => {
+    if (!batchSnippetPayload) return;
+    triggerTextDownload(
+      batchSnippetPayload.filename,
+      batchSnippetPayload.content,
+      batchSnippetPayload.mimeType,
+    );
+    if (toast) toast(batchSnippetPayload.exportToast);
+  }, [batchSnippetPayload, toast]);
 
   const activeError = errors[subTab];
   const filteredPypi = filteredPypiResult.rows;
@@ -736,11 +734,11 @@ export function IntranetMirrorsPanel() {
                   <Button
                     size="sm"
                     variant="secondary"
-                    icon="copy"
+                    icon={copiedKey === 'pypi-config' ? 'check' : 'copy'}
                     data-testid="mirrors-copy-pypi-config"
-                    onClick={() => handleCopy(pypiPersistCmd, '已复制本机配源命令')}
+                    onClick={() => handleCopy(pypiPersistCmd, 'pypi-config')}
                   >
-                    复制配置命令
+                    {copiedKey === 'pypi-config' ? '已复制' : '复制一键配源命令'}
                   </Button>
                 </div>
                 <pre className="q-mirror-cmd-box__code">{pypiPersistCmd}</pre>
@@ -751,11 +749,11 @@ export function IntranetMirrorsPanel() {
                   <Button
                     size="sm"
                     variant="secondary"
-                    icon="copy"
+                    icon={copiedKey === 'pypi-once' ? 'check' : 'copy'}
                     data-testid="mirrors-copy-pypi-once"
-                    onClick={() => handleCopy(pypiSingleCmd, '已复制安装命令')}
+                    onClick={() => handleCopy(pypiSingleCmd, 'pypi-once')}
                   >
-                    复制安装命令
+                    {copiedKey === 'pypi-once' ? '已复制' : '复制安装命令'}
                   </Button>
                 </div>
                 <pre className="q-mirror-cmd-box__code">{pypiSingleCmd}</pre>
@@ -771,11 +769,11 @@ export function IntranetMirrorsPanel() {
                   <Button
                     size="sm"
                     variant="secondary"
-                    icon="copy"
+                    icon={copiedKey === 'npm-config' ? 'check' : 'copy'}
                     data-testid="mirrors-copy-npm-config"
-                    onClick={() => handleCopy(npmConfigCmd, '已复制 npm/pnpm 配源命令')}
+                    onClick={() => handleCopy(npmConfigCmd, 'npm-config')}
                   >
-                    复制配置命令
+                    {copiedKey === 'npm-config' ? '已复制' : '复制一键配源命令'}
                   </Button>
                 </div>
                 <pre className="q-mirror-cmd-box__code">{npmConfigCmd}</pre>
@@ -786,11 +784,11 @@ export function IntranetMirrorsPanel() {
                   <Button
                     size="sm"
                     variant="secondary"
-                    icon="copy"
+                    icon={copiedKey === 'uikit-install' ? 'check' : 'copy'}
                     data-testid="mirrors-copy-uikit-install"
-                    onClick={() => handleCopy(uiKitInstallCmd, '已复制 @dsh-web/ui 安装命令')}
+                    onClick={() => handleCopy(uiKitInstallCmd, 'uikit-install')}
                   >
-                    复制安装命令
+                    {copiedKey === 'uikit-install' ? '已复制' : '复制安装命令'}
                   </Button>
                 </div>
                 <pre className="q-mirror-cmd-box__code">{uiKitInstallCmd}</pre>
@@ -805,11 +803,11 @@ export function IntranetMirrorsPanel() {
                 <Button
                   size="sm"
                   variant="secondary"
-                  icon="copy"
+                  icon={copiedKey === 'artifacts-curl' ? 'check' : 'copy'}
                   data-testid="mirrors-copy-artifacts-curl"
-                  onClick={() => handleCopy(artifactTerminalCmd, '已复制下载命令')}
+                  onClick={() => handleCopy(artifactTerminalCmd, 'artifacts-curl')}
                 >
-                  复制拉取命令
+                  {copiedKey === 'artifacts-curl' ? '已复制' : '复制拉取命令'}
                 </Button>
               </div>
               <pre className="q-mirror-cmd-box__code">{artifactTerminalCmd}</pre>
@@ -875,15 +873,16 @@ export function IntranetMirrorsPanel() {
             <Button
               size="sm"
               variant="secondary"
-              icon="copy"
+              icon={copiedKey === 'source-url' ? 'check' : 'copy'}
+              data-testid="mirrors-copy-source-url"
               onClick={() =>
                 handleCopy(
                   subTab === 'pypi' ? pypiIndexUrl : subTab === 'npm' ? npmRegistryUrl : artifactsBaseUrl,
-                  '已复制软件源地址',
+                  'source-url',
                 )
               }
             >
-              复制源地址
+              {copiedKey === 'source-url' ? '已复制' : '复制源地址'}
             </Button>
           </div>
         )}
@@ -1036,12 +1035,23 @@ export function IntranetMirrorsPanel() {
             <Button
               size="sm"
               variant="primary"
-              icon="copy"
+              icon={copiedKey === 'batch-cmd' ? 'check' : 'copy'}
               data-testid="mirrors-batch-copy-cmd"
-              onClick={() => handleCopy(batchInstallCmd, `已复制 ${activeSelectedList.length} 个包的合并安装命令`)}
+              onClick={() => handleCopy(batchInstallCmd, 'batch-cmd')}
             >
-              复制合并安装命令
+              {copiedKey === 'batch-cmd' ? '已复制' : '复制合并安装命令'}
             </Button>
+            {batchSnippetPayload ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={copiedKey === 'batch-snippet' ? 'check' : 'copy'}
+                data-testid="mirrors-batch-copy-snippet"
+                onClick={() => handleCopy(batchSnippetPayload.content, 'batch-snippet')}
+              >
+                {copiedKey === 'batch-snippet' ? '已复制' : '复制依赖片段'}
+              </Button>
+            ) : null}
             <Button
               size="sm"
               variant="secondary"
@@ -1188,11 +1198,11 @@ export function IntranetMirrorsPanel() {
                     <Button
                       size="sm"
                       variant="secondary"
-                      icon="copy"
+                      icon={copiedKey === `pypi:${proj.name}` ? 'check' : 'copy'}
                       data-testid={`mirror-copy-pypi-${proj.name}`}
-                      onClick={() => handleCopy(installCmd, `已复制 ${proj.name} 安装命令`)}
+                      onClick={() => handleCopy(installCmd, `pypi:${proj.name}`)}
                     >
-                      复制安装命令
+                      {copiedKey === `pypi:${proj.name}` ? '已复制' : '复制安装命令'}
                     </Button>
                   </div>
                 </div>
@@ -1305,11 +1315,11 @@ export function IntranetMirrorsPanel() {
                     <Button
                       size="sm"
                       variant="secondary"
-                      icon="copy"
+                      icon={copiedKey === `npm:${pkg.name}` ? 'check' : 'copy'}
                       data-testid={`mirror-copy-npm-${pkg.name}`}
-                      onClick={() => handleCopy(installCmd, `已复制 ${pkg.name} 安装命令`)}
+                      onClick={() => handleCopy(installCmd, `npm:${pkg.name}`)}
                     >
-                      复制安装命令
+                      {copiedKey === `npm:${pkg.name}` ? '已复制' : '复制安装命令'}
                     </Button>
                   </div>
                 </div>
@@ -1385,11 +1395,11 @@ export function IntranetMirrorsPanel() {
                   <Button
                     size="sm"
                     variant="secondary"
-                    icon="copy"
+                    icon={copiedKey === `art:${rowKey}` ? 'check' : 'copy'}
                     data-testid={`mirror-copy-artifact-${rowKey}`}
-                    onClick={() => handleCopy(curlCmd, '已复制下载命令')}
+                    onClick={() => handleCopy(curlCmd, `art:${rowKey}`)}
                   >
-                    复制链接
+                    {copiedKey === `art:${rowKey}` ? '已复制' : '复制链接'}
                   </Button>
                 </div>
               </div>

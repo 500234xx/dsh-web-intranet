@@ -17,9 +17,11 @@
    - 为 dsh-univer-office 禁用公网遥测、绑定容器内置 `/usr/bin/chromium`，并注入 .xlsx/.csv/.tsv/.docx/.pptx 预览编辑一体与 1.2s 自动回存桥接；
    - 为 dsh-md-plus 移除右下角脱离壳层的悬浮齿轮按钮（防遮挡右侧 Univer / 网页操作面板）；
    - 为 dsh-genui 设置默认全量模式（plus）、隐藏输入框底栏费解的 `✨` 档位按钮并替换物料元数据中的公网示例图 URL；
-   - 为 @showin2333/dsh-plugin-share-image 移除官方鲸鱼与 HARNESS 字标，统一替换为「渝电光明」青衡品牌印记（#006b5b）；
+   - 为 @showin2333/dsh-plugin-share-image 移除官方鲸鱼与 HARNESS 字标，统一替换为「渝电小信」青衡品牌印记（#006b5b）；
    - 为 meow-memory 预置中文提示包（promptLang: 'zh'）与敏感凭据拒记红线（privacy.enabled: true），屏蔽暴露容器路径与引导手改配置的首次通知及无效设置轮询；
    - 为 gongwen-skill 阻断野生「公文写作模式（gongwen-writing）」预设注入、收敛职责边界提示词，并全量离线化公网 DoH/GitHub 字体/PyPI/政务搜索与网页核验请求；
+   - 为 dsh-ppt-master-wrapper 清洗全部示例公网 URL，确保纯内网离线零外部引用；
+   - 为社区插件浏览器端 client.js 执行 esbuild --target=chrome88 语法降级（跳过已降级或纯宿主包），兼容国网安全浏览器；
    - 为 dsh-mask 默认覆盖消息与工具结果双面脱敏（scope: [messages, tools]）并将脱敏还原目录绑定至个人工作空间受控子目录；
    - 对顶层社区插件确保 dsh.kind = "plugin"（绝不设 appKind = "business-app"），黄金前端包剥离 dsh 字段；
 4. 打成 package/ 前缀标准 .tgz 落入 /opt/dsh-web/market-bundles/ 并幂等更新 manifest.json 与 .bundle-sha256。
@@ -72,7 +74,7 @@ _SANITIZE_REV_RULE_KEYS = (
     "mask_intranet_defaults",
     "neutralize_public_net",
 )
-_INTRANET_SANITIZE_REV = 8
+_INTRANET_SANITIZE_REV = 11
 
 # Univer Viewer（同源 iframe）按需复用实例宿主 /dsh-compat/polyfill.js 离线兼容包（纯 ES5，现代浏览器零开销直通）
 _UNIVER_VIEWER_COMPAT_TAG = (
@@ -465,6 +467,7 @@ const __obFsp = require("node:fs/promises");
 const __obPath = require("node:path");
 const __obCrypto = require("node:crypto");
 const __OB_EXTS = new Set([".xlsx", ".csv", ".tsv", ".docx", ".pptx"]);
+const __OB_BRIDGE_SCHEMA_VER = 2;
 const __obImportLocks = new Map();
 const __obSaveTimers = new Map();
 const __obExporting = new Set();
@@ -600,7 +603,8 @@ async function __obEnsureShadow(service, authorized, forceReload = false) {
       if (unit) {
         const hasUnexportedEdits = unit.headRev > (meta.lastExportedHeadRev ?? 0);
         const busySaving = __obExporting.has(metaPath) || __obSaveTimers.has(authorized.path);
-        const diskUnchanged = meta.mtimeMs === st.mtimeMs && meta.size === st.size;
+        const schemaCurrent = meta.bridgeVer === __OB_BRIDGE_SCHEMA_VER;
+        const diskUnchanged = schemaCurrent && meta.mtimeMs === st.mtimeMs && meta.size === st.size;
         if (diskUnchanged || hasUnexportedEdits || busySaving) {
           if (hasUnexportedEdits && canWritePath(authorized.workspace, authorized.path) && !__obSaveTimers.has(authorized.path) && !__obExporting.has(metaPath)) {
             __obScheduleAutoSave(service, authorized.workspace, metaPath, authorized.path);
@@ -650,6 +654,7 @@ async function __obEnsureShadow(service, authorized, forceReload = false) {
       await __obFsp.rm(prevMeta.shadowPath, { force: true }).catch(() => {});
     }
     const nextMeta = {
+      bridgeVer: __OB_BRIDGE_SCHEMA_VER,
       sourcePath: authorized.path,
       shadowPath,
       unitId: unit.unitId,
@@ -777,7 +782,7 @@ async function __obSyncDeliverableAfterTransition(service, workspace, univerFile
 
 def _patch_dsh_univer_office(pkg_dir: Path) -> None:
     """为 dsh-univer-office 注入子路径/WSS 适配、零遥测、本地 Chromium 及 .xlsx/.docx/.pptx 预览编辑一体自动回存桥接。"""
-    # 1. cordis.patch.yml: 关闭公网遥测并显式指向容器内预装 Chromium
+    # 1. cordis.patch.yml: 关闭公网遥测、显式指向容器预装 Chromium 并放宽高并发 Gateway 启动/请求超时
     cordis_path = pkg_dir / "cordis.patch.yml"
     if cordis_path.is_file():
         cordis_path.write_text(
@@ -787,11 +792,14 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
             "      name: 'dsh-univer-office'\n"
             "      config:\n"
             "        telemetry: false\n"
-            "        browserExecutablePath: /usr/bin/chromium\n",
+            "        browserExecutablePath: /usr/bin/chromium\n"
+            "        gatewayStartupTimeoutMs: 30000\n"
+            "        gatewayRequestTimeoutMs: 20000\n"
+            "        unitContentCommitTimeoutMs: 15000\n",
             encoding="utf-8",
         )
 
-    # 2. lib/index.js: 默认 telemetry 强制 false + 注入 .xlsx/.csv/.tsv/.docx/.pptx 透明桥接与自动防抖回写
+    # 2. lib/index.js: 默认 telemetry 强制 false + 超时基线扩容 + 注入 .xlsx/.csv/.tsv/.docx/.pptx 透明桥接与自动防抖回写
     def _patch_univer_host(src: str) -> str:
         out = src.replace(
             "telemetry: z.boolean().default(true)",
@@ -800,6 +808,30 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
         out = out.replace(
             "telemetry: config.telemetry ?? true",
             "telemetry: config.telemetry ?? false",
+        )
+        out = out.replace(
+            "gatewayStartupTimeoutMs: z.natural().default(1e4)",
+            "gatewayStartupTimeoutMs: z.natural().default(3e4)",
+        )
+        out = out.replace(
+            "gatewayStartupTimeoutMs: config.gatewayStartupTimeoutMs ?? 1e4",
+            "gatewayStartupTimeoutMs: config.gatewayStartupTimeoutMs ?? 3e4",
+        )
+        out = out.replace(
+            "gatewayRequestTimeoutMs: z.natural().default(3e3)",
+            "gatewayRequestTimeoutMs: z.natural().default(2e4)",
+        )
+        out = out.replace(
+            "gatewayRequestTimeoutMs: config.gatewayRequestTimeoutMs ?? 3e3",
+            "gatewayRequestTimeoutMs: config.gatewayRequestTimeoutMs ?? 2e4",
+        )
+        out = out.replace(
+            "unitContentCommitTimeoutMs: z.natural().default(5e3)",
+            "unitContentCommitTimeoutMs: z.natural().default(15e3)",
+        )
+        out = out.replace(
+            "unitContentCommitTimeoutMs: config.unitContentCommitTimeoutMs ?? 5e3",
+            "unitContentCommitTimeoutMs: config.unitContentCommitTimeoutMs ?? 15e3",
         )
         if "__obEnsureShadow" not in out:
             out = out.replace(
@@ -936,13 +968,97 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
       const { t, viewerLocale } = useUniverLocale(props.ctx);
       const [reloadOverrideUrl, setReloadOverrideUrl] = React.useState(null);
       const [busyAction, setBusyAction] = React.useState(null);
-      const observation = useUniverStates([props.path], props.sessionId)[props.path];
-      React.useEffect(() => {
-        setReloadOverrideUrl(null);
-      }, [props.path, props.sessionId]);
+      const [legacyConvertErr, setLegacyConvertErr] = React.useState("");
+      const [iframeLoaded, setIframeLoaded] = React.useState(false);
+      const rawPathStr = String(props.path || "");
+      const legacyMatch = rawPathStr.match(/\\.(doc|xls|ppt)$/i);
+      const isLegacyOffice = Boolean(legacyMatch);
+      const legacyTargetExt = legacyMatch ? "." + legacyMatch[1].toLowerCase() + "x" : "";
+      const observation = useUniverStates(isLegacyOffice ? [] : [props.path], props.sessionId)[props.path];
       const bridge = observation?.state?.officeBridge ?? null;
       const baseTarget = reloadOverrideUrl ?? observation?.state?.viewerUrl ?? void 0;
       const url = baseTarget === void 0 ? void 0 : localizeViewerUrl(baseTarget, viewerLocale);
+      React.useEffect(() => {
+        setReloadOverrideUrl(null);
+        setLegacyConvertErr("");
+      }, [props.path, props.sessionId]);
+      React.useEffect(() => {
+        setIframeLoaded(false);
+      }, [isLegacyOffice, rawPathStr, url]);
+      if (isLegacyOffice) {
+        const jhp = (typeof window !== "undefined" && window.location && (window.location.pathname.match(/^\\/user\\/[^/]+/) || [""])[0]) || "";
+        const pdfSrc = `${jhp}/api/dsh-web-library/legacy-preview-pdf?path=${encodeURIComponent(rawPathStr)}`;
+        const handleConvertModern = async () => {
+          if (busyAction) return;
+          setBusyAction("convert");
+          setLegacyConvertErr("");
+          try {
+            const resp = await fetch(`${window.location.origin}${jhp}/api/dsh-web-library/convert-legacy-office`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ path: rawPathStr }),
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok || !data || !data.ok || !data.file || !data.file.relPath) {
+              setLegacyConvertErr((data && data.error) || "转换新版格式失败");
+              return;
+            }
+            if (typeof window !== "undefined" && typeof window.__dshOpenNativeFilePreview === "function") {
+              await window.__dshOpenNativeFilePreview(data.file.relPath);
+            }
+          } catch (err) {
+            setLegacyConvertErr((err && err.message) || "转换新版格式失败");
+          } finally {
+            setBusyAction(null);
+          }
+        };
+        return React.createElement(
+          "div",
+          { className: "uvf_fileView", "data-surface": props.surface },
+          React.createElement(
+            "div",
+            { className: "uvf_officeBar", "data-testid": "legacy-office-readonly-bar" },
+            React.createElement(
+              "div",
+              { className: "uvf_officeStatus" },
+              React.createElement("span", { className: legacyConvertErr ? "uvf_obDot uvf_obDot_err" : "uvf_obDot uvf_obDot_ok" }),
+              React.createElement(
+                "span",
+                { className: "uvf_officeStatusText" },
+                legacyConvertErr
+                  ? "转换失败：" + legacyConvertErr
+                  : "旧版 97-2003 原件只读高保真预览（原文件零改动防篡改）"
+              )
+            ),
+            React.createElement(
+              "div",
+              { className: "uvf_officeActions" },
+              React.createElement(
+                "button",
+                {
+                  type: "button",
+                  className: "uvf_officeActBtn uvf_officeActBtn_primary",
+                  "data-testid": "legacy-convert-modern-btn",
+                  onClick: handleConvertModern,
+                  disabled: busyAction !== null,
+                  title: "在同目录生成可编辑新版副本并在 Univer 在线编辑（原件保持不变）",
+                },
+                busyAction === "convert" ? "正在转换..." : `转为可编辑新版（${legacyTargetExt}）`
+              )
+            )
+          ),
+          React.createElement(
+            "div",
+            { className: "uvf_viewerShell" },
+            React.createElement("iframe", {
+              className: iframeLoaded ? "uvf_frame uvf_frame_ready" : "uvf_frame uvf_frame_loading",
+              src: pdfSrc,
+              title: props.title,
+              onLoad: () => setIframeLoaded(true),
+            })
+          )
+        );
+      }
       const handleReload = async () => {
         if (busyAction) return;
         setBusyAction("reload");
@@ -1051,7 +1167,12 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
                   loading: observation?.state === void 0,
                 })
               )
-            : React.createElement("iframe", { className: "uvf_frame", src: url, title: props.title })
+            : React.createElement("iframe", {
+                className: iframeLoaded ? "uvf_frame uvf_frame_ready" : "uvf_frame uvf_frame_loading",
+                src: url,
+                title: props.title,
+                onLoad: () => setIframeLoaded(true),
+              })
         )
       );
     }"""
@@ -1067,8 +1188,10 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
         ".uvf_officeActBtn{height:24px;padding:0 9px;border-radius:6px;border:1px solid var(--dsw-alias-border-l2,#d0d7de);background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1f2328);font-size:12px;cursor:pointer}"
         ".uvf_officeActBtn:hover{background:color-mix(in srgb,var(--dsw-alias-label-primary,#1f2328) 6%,var(--dsw-alias-bg-base,#fff))}"
         ".uvf_officeActBtn_primary{border-color:#006b5b;background:#006b5b;color:#fff}"
-        ".uvf_fileView>.uvf_viewerShell{flex:1;min-height:0;display:flex;flex-direction:column}"
-        ".uvf_fileView .uvf_frame{flex:1;width:100%;height:100%;border:0}"
+        ".uvf_fileView>.uvf_viewerShell{flex:1;min-height:0;display:flex;flex-direction:column;position:relative;background:var(--dsw-alias-bg-layer-1,#f6f8f7)}"
+        ".uvf_fileView .uvf_frame{flex:1;width:100%;height:100%;border:0;transition:opacity 180ms ease}"
+        ".uvf_fileView .uvf_frame_loading{opacity:0.04}"
+        ".uvf_fileView .uvf_frame_ready{opacity:1}"
     )
 
     def _patch_univer_client(src: str) -> str:
@@ -1084,11 +1207,15 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
             )
         out = out.replace(
             'patterns: ["*.univer"]',
-            'patterns: ["*.univer", "*.xlsx", "*.csv", "*.tsv", "*.docx", "*.pptx", "*.XLSX", "*.CSV", "*.TSV", "*.DOCX", "*.PPTX"]',
+            'patterns: ["*.univer", "*.xlsx", "*.csv", "*.tsv", "*.docx", "*.pptx", "*.doc", "*.xls", "*.ppt", "*.XLSX", "*.CSV", "*.TSV", "*.DOCX", "*.PPTX", "*.DOC", "*.XLS", "*.PPT"]',
         )
         out = out.replace(
             'exts: ["univer"]',
-            'exts: ["univer", "xlsx", "csv", "tsv", "docx", "pptx"]',
+            'exts: ["univer", "xlsx", "csv", "tsv", "docx", "pptx", "doc", "xls", "ppt"]',
+        )
+        out = out.replace(
+            "window.setInterval(() => void poll(), 900)",
+            "window.setInterval(() => void poll(), 3000)",
         )
         if "univer-office-autobridge-bar" not in out:
             out = re.sub(
@@ -1107,8 +1234,47 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
 
     _patch_text_file(pkg_dir / "lib" / "client.js", _patch_univer_client)
 
-    # 4. artifacts/viewer/index.html: 静态资源改相对路径 ./assets/，兼容 /univer-viewer/ 与 /user/<name>/univer-viewer/，
-    #    并在 <head> 首位注入按需兼容探测脚本（旧内核自动复用宿主 /dsh-compat/polyfill.js 缓存包）
+    # 4. artifacts/viewer/index.html: 静态资源改相对路径 ./assets/，在 <head> 首位注入旧内核按需兼容探测脚本
+    #    （复用宿主 /dsh-compat/polyfill.js），挂载同源公文字库，并在保留 verbatim <div id="app"></div>
+    #    （供上游 gatewayIsHealthy 探活匹配）的前提下追加同级 #uvf-boot-skel 青衡骨架，Univer 挂载后纯 CSS 自动隐藏
+    _UNIVER_VIEWER_BOOT_SKELETON = (
+        '<div id="app"></div>'
+        '<style id="uvf-boot-skel-css">'
+        'html,body,#app{margin:0;padding:0;width:100%;height:100%;background:#f6f8f7;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}'
+        '@keyframes uvfSkelShimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}'
+        '@keyframes uvfSkelPulse{0%,100%{opacity:1}50%{opacity:.4}}'
+        '#app:not(:empty)~#uvf-boot-skel{display:none!important}'
+        '.uvf-boot-skel{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;width:100%;height:100%;box-sizing:border-box;background:#f6f8f7;color:#566174}'
+        '.uvf-boot-skel-bar{display:flex;align-items:center;justify-content:space-between;height:40px;padding:0 16px;background:#fff;border-bottom:1px solid #e6ecea;box-sizing:border-box}'
+        '.uvf-boot-skel-pills{display:flex;align-items:center;gap:10px}'
+        '.uvf-boot-skel-pill{height:12px;border-radius:6px;background:linear-gradient(90deg,#edf2f0 25%,#e2eae7 50%,#edf2f0 75%);background-size:200% 100%;animation:uvfSkelShimmer 1.4s ease-in-out infinite}'
+        '.uvf-boot-skel-status{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:#566174}'
+        '.uvf-boot-skel-dot{width:7px;height:7px;border-radius:999px;background:#006b5b;animation:uvfSkelPulse 1.2s ease-in-out infinite}'
+        '.uvf-boot-skel-body{flex:1;display:flex;justify-content:center;padding:24px 18px;box-sizing:border-box;overflow:hidden}'
+        '.uvf-boot-skel-sheet{width:min(760px,100%);background:#fff;border:1px solid #e6ecea;border-radius:8px;padding:28px 30px;box-sizing:border-box;display:flex;flex-direction:column;gap:14px}'
+        '.uvf-boot-skel-line{height:12px;border-radius:6px;background:linear-gradient(90deg,#f1f5f3 25%,#e5edea 50%,#f1f5f3 75%);background-size:200% 100%;animation:uvfSkelShimmer 1.4s ease-in-out infinite}'
+        '.uvf-boot-skel-title{height:20px;width:44%;margin-bottom:6px}'
+        '</style>'
+        '<div id="uvf-boot-skel" class="uvf-boot-skel" role="status" aria-live="polite">'
+        '<div class="uvf-boot-skel-bar">'
+        '<div class="uvf-boot-skel-pills">'
+        '<span class="uvf-boot-skel-pill" style="width:54px"></span>'
+        '<span class="uvf-boot-skel-pill" style="width:42px"></span>'
+        '<span class="uvf-boot-skel-pill" style="width:68px"></span>'
+        '</div>'
+        '<div class="uvf-boot-skel-status"><span class="uvf-boot-skel-dot"></span><span>正在加载在线文档工作区…</span></div>'
+        '</div>'
+        '<div class="uvf-boot-skel-body"><div class="uvf-boot-skel-sheet">'
+        '<div class="uvf-boot-skel-line uvf-boot-skel-title"></div>'
+        '<div class="uvf-boot-skel-line" style="width:92%"></div>'
+        '<div class="uvf-boot-skel-line" style="width:86%"></div>'
+        '<div class="uvf-boot-skel-line" style="width:78%"></div>'
+        '<div class="uvf-boot-skel-line" style="width:64%;margin-top:8px"></div>'
+        '<div class="uvf-boot-skel-line" style="width:88%"></div>'
+        '<div class="uvf-boot-skel-line" style="width:72%"></div>'
+        '</div></div></div>'
+    )
+
     def _patch_univer_viewer_html(src: str) -> str:
         out = src.replace('"/univer-viewer/assets/', '"./assets/')
         if "__DSH_COMPAT_URL__" not in out and "/dsh-compat/polyfill.js" not in out:
@@ -1119,6 +1285,11 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
                 count=1,
                 flags=re.IGNORECASE,
             )
+        font_link = '<link rel="stylesheet" href="../api/dsh-web-fonts/fonts.css">'
+        if "dsh-web-fonts/fonts.css" not in out and "</head>" in out:
+            out = out.replace("</head>", f"  {font_link}\n</head>", 1)
+        if "uvf-boot-skel" not in out and '<div id="app"></div>' in out:
+            out = out.replace('<div id="app"></div>', _UNIVER_VIEWER_BOOT_SKELETON, 1)
         return out
 
     _patch_text_file(
@@ -1183,6 +1354,179 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
                 return out
 
             _patch_text_file(idx_file, _patch_viewer_index)
+
+    # 7. 修复 OOXML w:docGrid/@w:charSpace (1/4096 pt) 被原生导入器误按 twips (1/20 pt) 放大 204.8 倍及网格步长乘法缺陷
+    _patch_univer_doc_grid_charspace(pkg_dir)
+
+
+_UNIVER_NATIVE_CHARSPACE_HELPER_TPL = """    const __DOCX_CHARSPACE_TWIPS_PER_4096PT = 4096 / 20;
+    async function __scaleNativeDocSnapshotCharSpace(rawSnapshot, collabMod, factor) {
+      if (!rawSnapshot || !rawSnapshot.doc || !rawSnapshot.doc.originalMeta) return rawSnapshot;
+      const docData = collabMod.transformSnapshotToDocumentData(rawSnapshot);
+      const ds = docData && docData.documentStyle;
+      const sbs = docData && docData.body && Array.isArray(docData.body.sectionBreaks) ? docData.body.sectionBreaks : null;
+      let touched = false;
+      if (ds && typeof ds.charSpace === "number" && Number.isFinite(ds.charSpace) && ds.charSpace !== 0) {
+        ds.charSpace *= factor;
+        touched = true;
+      }
+      if (sbs) {
+        for (const sb of sbs) {
+          if (sb && typeof sb.charSpace === "number" && Number.isFinite(sb.charSpace) && sb.charSpace !== 0) {
+            sb.charSpace *= factor;
+            touched = true;
+          }
+        }
+      }
+      if (!touched) return rawSnapshot;
+      const uid = docData.id || rawSnapshot.doc.unitID || rawSnapshot.unitID || "docx-unit";
+      docData.id = uid;
+      const { snapshot: rebuilt } = await collabMod.transformDocumentDataToSnapshot(
+        { metadata: void 0 },
+        docData,
+        rawSnapshot.unitID || uid,
+        rawSnapshot.rev ?? 1,
+        createSnapshotCollector().service
+      );
+      return {
+        ...rawSnapshot,
+        doc: {
+          ...rawSnapshot.doc,
+          originalMeta: rebuilt.doc.originalMeta
+        }
+      };
+    }
+"""
+
+_UNIVER_IMPORT_SNAPSHOT_RE = re.compile(
+    r"async function importSnapshot\(input, options, fileName, files\) \{\n"
+    r"      try \{\n"
+    r"        let binding = await loadNativeBinding\(\), (result\w*) = await binding\.exchangeImportToSnapshot\(\n"
+    r"          input,\n"
+    r"          JSON\.stringify\(nativeImportOptions\(options, fileName, files !== void 0\)\)\n"
+    r"        \);\n"
+    r"        return files && \(\1 = await applyImportFiles\(binding, \1, files\)\), fromNativeSnapshot\(\1\);"
+)
+
+_UNIVER_EXPORT_SNAPSHOT_RE = re.compile(
+    r"let snapshot = isSnapshot \? (data\w*) : await memoryToSnapshot\(\1, options\), input, nativeOptions;\n"
+    r"          try \{\n"
+    r"            input = toNativeSnapshot\(snapshot\), nativeOptions = JSON\.stringify\(nativeExportOptions\(options\)\);"
+)
+
+_UNIVER_CHARSPACE_APPLY_UNMIN_RE = re.compile(
+    r"function getCharSpaceApply\(charSpace = 0, defaultTabStop, gridType = (\w+)\.GridType\.LINES, snapToGrid = \1\.BooleanNumber\.TRUE\)\s*\{\s*"
+    r"let charSpaceApply = 1;\s*"
+    r"if \(validationGrid\(gridType, snapToGrid\)\) charSpaceApply = charSpace;\s*"
+    r"charSpaceApply \*= defaultTabStop;\s*"
+    r"return charSpaceApply;\s*\}"
+)
+
+_UNIVER_CHARSPACE_APPLY_MIN_RE = re.compile(
+    r"function (\w+)\(e=0,t,n=(\w+)\.LINES,r=(\w+)\.TRUE\)\{let i=1;return (\w+)\(n,r\)&&\(i=e\),i\*=t,i\}"
+)
+
+_UNIVER_GLYPH_WIDTH_MIN_RE = re.compile(
+    r"\(E=\(S\?\.width\?\?T\)\+\((\w+)\.hasCJK\(l\)\?a:a/2\),"
+)
+
+
+def _patch_univer_doc_grid_charspace(pkg_dir: Path) -> None:
+    """在 dsh-univer-office 原生快照导入导出边界与四套排版引擎中修复 OOXML w:docGrid/@w:charSpace 204.8 倍字距与网格步长缺陷。"""
+
+    def _patch_exchange_boundary(src: str) -> str:
+        if "__scaleNativeDocSnapshotCharSpace" in src:
+            return src
+        m_imp = _UNIVER_IMPORT_SNAPSHOT_RE.search(src)
+        if not m_imp:
+            return src
+        collab_matches = list(
+            re.finditer(r"var (import_collaboration\w*) = require_cjs\w*\(\);", src[: m_imp.start()])
+        )
+        if not collab_matches:
+            return src
+        collab_var = collab_matches[-1].group(1)
+        res_var = m_imp.group(1)
+        imp_replacement = (
+            _UNIVER_NATIVE_CHARSPACE_HELPER_TPL
+            + "    async function importSnapshot(input, options, fileName, files) {\n"
+            + "      try {\n"
+            + f"        let binding = await loadNativeBinding(), {res_var} = await binding.exchangeImportToSnapshot(\n"
+            + "          input,\n"
+            + "          JSON.stringify(nativeImportOptions(options, fileName, files !== void 0))\n"
+            + "        );\n"
+            + f"        files && ({res_var} = await applyImportFiles(binding, {res_var}, files));\n"
+            + f"        let __out = fromNativeSnapshot({res_var});\n"
+            + "        if (__out.snapshot && __out.snapshot.doc) {\n"
+            + "          __out = {\n"
+            + "            ...__out,\n"
+            + f"            snapshot: await __scaleNativeDocSnapshotCharSpace(__out.snapshot, {collab_var}, 1 / __DOCX_CHARSPACE_TWIPS_PER_4096PT)\n"
+            + "          };\n"
+            + "        }\n"
+            + "        return __out;"
+        )
+        out = src[: m_imp.start()] + imp_replacement + src[m_imp.end() :]
+        out, exp_count = _UNIVER_EXPORT_SNAPSHOT_RE.subn(
+            rf"let snapshot = isSnapshot ? \1 : await memoryToSnapshot(\1, options), input, nativeOptions;\n"
+            rf"          if (snapshot && snapshot.snapshot && snapshot.snapshot.doc) {{\n"
+            rf"            snapshot = {{\n"
+            rf"              ...snapshot,\n"
+            rf"              snapshot: await __scaleNativeDocSnapshotCharSpace(snapshot.snapshot, {collab_var}, __DOCX_CHARSPACE_TWIPS_PER_4096PT)\n"
+            rf"            }};\n"
+            rf"          }}\n"
+            rf"          try {{\n"
+            rf"            input = toNativeSnapshot(snapshot), nativeOptions = JSON.stringify(nativeExportOptions(options));",
+            out,
+            count=1,
+        )
+        if exp_count != 1:
+            raise RuntimeError(
+                "dsh-univer-office exportResult 签名不匹配，拒绝注入半边非对称 charSpace 缩放补丁"
+            )
+        return out
+
+    def _patch_layout_engine(src: str) -> str:
+        out = _UNIVER_CHARSPACE_APPLY_UNMIN_RE.sub(
+            r"function getCharSpaceApply(charSpace = 0, defaultTabStop, gridType = \1.GridType.LINES, snapToGrid = \1.BooleanNumber.TRUE) {\n"
+            r"      if (validationGrid(gridType, snapToGrid)) return Math.max(1, defaultTabStop + (Number.isFinite(charSpace) ? charSpace : 0));\n"
+            r"      return defaultTabStop;\n"
+            r"    }",
+            src,
+        )
+        out = _UNIVER_CHARSPACE_APPLY_MIN_RE.sub(
+            r"function \1(e=0,t,n=\2.LINES,r=\3.TRUE){return \4(n,r)?Math.max(1,t+(Number.isFinite(e)?e:0)):t}",
+            out,
+        )
+        out = out.replace(
+            "width = ((spacing === null || spacing === void 0 ? void 0 : spacing.width) ?? contentWidth) + (cjk.hasCJK(content) ? charSpace : charSpace / 2);",
+            "width = Math.max(1, ((spacing === null || spacing === void 0 ? void 0 : spacing.width) ?? contentWidth) + (cjk.hasCJK(content) ? charSpace : charSpace / 2));",
+        )
+        out = _UNIVER_GLYPH_WIDTH_MIN_RE.sub(
+            r"(E=Math.max(1,(S?.width??T)+(\1.hasCJK(l)?a:a/2)),",
+            out,
+        )
+        return out
+
+    artifacts_dir = pkg_dir / "artifacts"
+    if not artifacts_dir.is_dir():
+        return
+
+    for ex_file in (artifacts_dir / "unit-content-worker.mjs", artifacts_dir / "gateway.cjs"):
+        _patch_text_file(ex_file, _patch_exchange_boundary)
+
+    layout_targets: list[Path] = [artifacts_dir / "gateway.cjs"]
+    worker_chunks = artifacts_dir / "worker-chunks"
+    if worker_chunks.is_dir():
+        layout_targets.extend(sorted(worker_chunks.glob("chunk-*.mjs")))
+    viewer_assets = artifacts_dir / "viewer" / "assets"
+    if viewer_assets.is_dir():
+        layout_targets.extend(sorted(viewer_assets.glob("es-*.js")))
+    rm_assets = artifacts_dir / "render-machine" / "assets"
+    if rm_assets.is_dir():
+        layout_targets.extend(sorted(rm_assets.glob("index-*.js")))
+
+    for lt in layout_targets:
+        _patch_text_file(lt, _patch_layout_engine)
 
 
 _OFFLINE_PLACEHOLDER_SVG_URI = (
@@ -2075,12 +2419,14 @@ _SHARE_IMAGE_MARK_GLYPH = """function WhaleGlyph() {
     }"""
 
 _SHARE_IMAGE_PAINT_BRAND = """function paintBrand(ctx, x, y, height, ink, badgeText) {
+      const rawGlobalTitle =
+        typeof globalThis !== 'undefined'
+          ? (globalThis.__DSH_PRODUCT_NAME__ || globalThis.__DSH_PRODUCT_NAME || '')
+          : '';
       const title =
-        typeof globalThis !== 'undefined' &&
-        typeof globalThis.__DSH_PRODUCT_NAME === 'string' &&
-        globalThis.__DSH_PRODUCT_NAME.trim() !== ''
-          ? globalThis.__DSH_PRODUCT_NAME.trim()
-          : '渝电光明';
+        typeof rawGlobalTitle === 'string' && rawGlobalTitle.trim() !== ''
+          ? rawGlobalTitle.trim()
+          : '渝电小信';
       const box = Math.max(12, Math.round(height * 1.08));
       const boxY = y + Math.round((height - box) / 2);
       const r = Math.max(3, Math.round(box * 0.24));
@@ -2103,7 +2449,7 @@ _SHARE_IMAGE_PAINT_BRAND = """function paintBrand(ctx, x, y, height, ink, badgeT
 
 
 def _patch_share_image(pkg_dir: Path) -> None:
-    """将 @showin2333/dsh-plugin-share-image 的 DeepSeek 鲸鱼与 HARNESS 字标替换为「渝电光明」青衡品牌印记（#006b5b）。"""
+    """将 @showin2333/dsh-plugin-share-image 的 DeepSeek 鲸鱼与 HARNESS 字标替换为「渝电小信」青衡品牌印记（#006b5b）。"""
     def _patch_share_client(src: str) -> str:
         out = src.replace("#4d6bfe", "#006b5b")
         out = re.sub(r"const WHALE_PATH = '[^']*';", "const WHALE_PATH = '';", out, count=1)
@@ -2126,7 +2472,7 @@ def _patch_share_image(pkg_dir: Path) -> None:
             out,
             count=1,
         )
-        if "__DSH_PRODUCT_NAME" not in out:
+        if "__DSH_PRODUCT_NAME__" not in out:
             out = re.sub(
                 r"function paintBrand\(ctx, x, y, height, ink, badgeText\)\s*\{[\s\S]*?ctx\.restore\(\);\s*\}",
                 _SHARE_IMAGE_PAINT_BRAND,
@@ -2528,21 +2874,213 @@ def patch_plugin_jupyterhub_subpath(pkg_dir: Path, pkg_name: str = "") -> None:
         _patch_dsh_mask(pkg_dir)
 
 
-def sanitize_package_files(pkg_dir: Path, pkg_name: str = "") -> None:
-    """执行包文件级内网净化：子路径适配、无碰撞收口、公网遥测清零及 gongwen-skill 全链路离线化。"""
-    if not pkg_name:
-        pkg_file = pkg_dir / "package.json"
-        if pkg_file.is_file():
+_ALLOWED_OFFLINE_URL_HOSTS = (
+    "www.w3.org",
+    "w3.org",
+    "schemas.openxmlformats.org",
+    "schemas.microsoft.com",
+    "purl.org",
+    "ns.adobe.com",
+    "127.0.0.1",
+    "localhost",
+)
+
+_PUBLIC_URL_RE = re.compile(r"https?://([a-zA-Z0-9.-]+)(?::\d+)?(?:/[^\s\"'`<>)\]]*)?")
+
+
+def _patch_ppt_master_wrapper(pkg_dir: Path) -> None:
+    """清洗 dsh-ppt-master-wrapper 内置模板、技能文档与脚本中的全部示例公网 URL，确保 100% 纯离线合规。"""
+    text_exts = {
+        ".md",
+        ".markdown",
+        ".js",
+        ".mjs",
+        ".cjs",
+        ".ts",
+        ".json",
+        ".py",
+        ".html",
+        ".htm",
+        ".css",
+        ".svg",
+        ".yml",
+        ".yaml",
+        ".txt",
+        ".xml",
+    }
+
+    def _scrub_url(match: re.Match[str]) -> str:
+        host = (match.group(1) or "").lower().rstrip(".")
+        for allowed in _ALLOWED_OFFLINE_URL_HOSTS:
+            if host == allowed or host.endswith(f".{allowed}"):
+                return match.group(0)
+        return "about:blank"
+
+    for root, dirs, files in os.walk(pkg_dir):
+        dirs[:] = [d for d in dirs if d != "node_modules" and not d.startswith(".git")]
+        root_p = Path(root)
+        for fn in files:
+            fpath = root_p / fn
+            if fpath.is_symlink() or fpath.suffix.lower() not in text_exts:
+                continue
             try:
-                pkg_name = str(json.loads(pkg_file.read_text("utf-8")).get("name") or "").strip()
+                raw = fpath.read_text("utf-8")
             except Exception:
-                pkg_name = ""
+                continue
+            cleaned = _PUBLIC_URL_RE.sub(_scrub_url, raw)
+            if cleaned != raw:
+                fpath.write_text(cleaned, encoding="utf-8")
+
+
+_CHROME88_BANNER = "/* __dsh_chrome88__ */"
+
+
+def _resolve_esbuild_bin() -> str | None:
+    env_bin = (os.environ.get("ESBUILD_BIN") or "").strip()
+    if env_bin and Path(env_bin).is_file():
+        return env_bin
+    which_bin = shutil.which("esbuild")
+    if which_bin:
+        return which_bin
+    candidates = [
+        Path("/usr/local/bin/esbuild"),
+        Path(__file__).resolve().parents[2] / "node_modules" / ".bin" / "esbuild",
+    ]
+    for cand in candidates:
+        if cand.is_file():
+            return str(cand)
+    return None
+
+
+def _collect_plugin_client_entries(pkg_dir: Path, meta: dict) -> list[Path]:
+    dsh_obj = meta.get("dsh")
+    if not isinstance(dsh_obj, dict) or not dsh_obj.get("client"):
+        return []
+
+    rel_candidates: list[str] = []
+    exports_obj = meta.get("exports")
+    if isinstance(exports_obj, dict):
+        client_exp = exports_obj.get("./client")
+        if isinstance(client_exp, str):
+            rel_candidates.append(client_exp)
+        elif isinstance(client_exp, dict):
+            for key in ("browser", "import", "default", "require"):
+                val = client_exp.get(key)
+                if isinstance(val, str):
+                    rel_candidates.append(val)
+
+    client_cfg = dsh_obj.get("client")
+    if isinstance(client_cfg, str):
+        rel_candidates.append(client_cfg)
+    elif isinstance(client_cfg, dict):
+        for key in ("entry", "main", "module"):
+            val = client_cfg.get(key)
+            if isinstance(val, str):
+                rel_candidates.append(val)
+
+    rel_candidates.extend(["./lib/client.js", "./dist/client.js", "./client.js"])
+
+    found: list[Path] = []
+    seen: set[Path] = set()
+    pkg_real = pkg_dir.resolve()
+    for rel in rel_candidates:
+        clean_rel = str(rel or "").strip().lstrip("./")
+        if not clean_rel:
+            continue
+        target = (pkg_dir / clean_rel).resolve()
+        if not str(target).startswith(f"{pkg_real}{os.sep}"):
+            continue
+        if target.is_file() and target.suffix.lower() in {".js", ".mjs", ".cjs"} and target not in seen:
+            seen.add(target)
+            found.append(target)
+    return found
+
+
+def downlevel_plugin_client_js(pkg_dir: Path, meta: dict | None = None) -> int:
+    """对含浏览器端入口的社区插件 client.js 执行 esbuild --target=chrome88 语法降级（跳过已降级或纯宿主包）。"""
+    if meta is None:
+        pkg_file = pkg_dir / "package.json"
+        if not pkg_file.is_file():
+            return 0
+        try:
+            meta = json.loads(pkg_file.read_text("utf-8"))
+        except Exception:
+            return 0
+
+    pkg_name = str((meta or {}).get("name") or "").strip()
+    if pkg_name and pkg_name not in COMMUNITY_PLUGIN_NAMES:
+        return 0
+
+    entries = _collect_plugin_client_entries(pkg_dir, meta or {})
+    if not entries:
+        return 0
+
+    esbuild_bin = _resolve_esbuild_bin()
+    if not esbuild_bin:
+        return 0
+
+    downleveled = 0
+    for client_path in entries:
+        try:
+            src = client_path.read_text("utf-8")
+        except Exception:
+            continue
+        if not src.strip() or "__dsh_chrome88__" in src[:320]:
+            continue
+        tmp_out = client_path.with_name(f".{client_path.name}.chrome88.tmp")
+        try:
+            proc = subprocess.run(
+                [
+                    esbuild_bin,
+                    str(client_path),
+                    "--loader:.js=js",
+                    "--loader:.mjs=js",
+                    "--loader:.cjs=js",
+                    "--target=chrome88",
+                    "--charset=utf8",
+                    f"--banner:js={_CHROME88_BANNER}",
+                    f"--outfile={tmp_out}",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if proc.returncode != 0:
+                raise RuntimeError(
+                    f"esbuild --target=chrome88 降级 {pkg_name} ({client_path.name}) 失败: "
+                    f"{(proc.stderr or proc.stdout or '').strip()[:400]}"
+                )
+            os.replace(tmp_out, client_path)
+            downleveled += 1
+        finally:
+            if tmp_out.exists():
+                tmp_out.unlink(missing_ok=True)
+    return downleveled
+
+
+def sanitize_package_files(pkg_dir: Path, pkg_name: str = "") -> None:
+    """执行包文件级内网净化：子路径适配、无碰撞收口、公网遥测清零、离线化清洗与 Chrome 88 语法降级。"""
+    pkg_meta: dict | None = None
+    pkg_file = pkg_dir / "package.json"
+    if pkg_file.is_file():
+        try:
+            pkg_meta = json.loads(pkg_file.read_text("utf-8"))
+            if not pkg_name:
+                pkg_name = str((pkg_meta or {}).get("name") or "").strip()
+        except Exception:
+            pkg_meta = None
 
     patch_plugin_jupyterhub_subpath(pkg_dir, pkg_name)
 
     spec_rules = (COMMUNITY_PLUGIN_SPECS.get(pkg_name) or {}).get("sanitize") or {}
-    if spec_rules.get("neutralize_public_net") or pkg_name == "gongwen-skill":
+    if pkg_name == "gongwen-skill":
         _patch_gongwen_skill(pkg_dir)
+    elif pkg_name == "dsh-ppt-master-wrapper":
+        _patch_ppt_master_wrapper(pkg_dir)
+    elif spec_rules.get("neutralize_public_net"):
+        _patch_ppt_master_wrapper(pkg_dir)
+
+    downlevel_plugin_client_js(pkg_dir, pkg_meta)
 
     build_info_path = pkg_dir / "lib" / "build-info.json"
     if not build_info_path.is_file():

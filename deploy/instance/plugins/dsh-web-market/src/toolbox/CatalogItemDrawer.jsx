@@ -1,5 +1,5 @@
 import React from 'react';
-import { Avatar, Button, Drawer, Switch, Tag } from '@dsh-web/ui';
+import { Avatar, Button, Drawer, Icon, Switch, Tag } from '@dsh-web/ui';
 import { resolveCapabilityChar, resolveEmployeeChar } from '../defaults.js';
 
 function categoryLabel(cat) {
@@ -38,6 +38,16 @@ export function CatalogItemDrawer({
   const skills = Array.isArray(p.skills) ? p.skills : [];
   const mcps = Array.isArray(p.mcps) ? p.mcps : [];
   const presetId = p.presetId || item.item;
+
+  const demoVideoUrl = String(item.demo_video_url || '').trim();
+  const manualUrl = String(item.manual_url || '').trim();
+  const screenshots = Array.isArray(item.screenshots)
+    ? item.screenshots.map((u) => String(u || '').trim()).filter(Boolean)
+    : [];
+  const ownerDept = String(item.owner_dept || '').trim();
+  const ownerContact = String(item.owner_contact || '').trim();
+  const enabledCount = Number(item.enabled_count);
+  const hasEnabledCount = Number.isFinite(enabledCount) && enabledCount >= 0;
 
   return (
     <Drawer
@@ -122,7 +132,13 @@ export function CatalogItemDrawer({
               seed={item.item}
             />
             <div style={{ minWidth: 0 }}>
-              <div style={{ fontWeight: 600, fontSize: 15, color: 'var(--q-text-1)' }}>{item.title}</div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span style={{ fontWeight: 600, fontSize: 15, color: 'var(--q-text-1)' }}>
+                  {item.title}
+                </span>
+                {item.featured ? <Tag tone="brand">重点推荐</Tag> : null}
+                {item.ptc_enabled || p.ptcEnabled ? <Tag>并发加速</Tag> : null}
+              </div>
               <div className="q-subtle">
                 {item.source === 'builtin'
                   ? '平台预置'
@@ -130,6 +146,7 @@ export function CatalogItemDrawer({
                     ? '工坊共享'
                     : '组织分发'}
                 {item.default_enabled ? ' · 默认开启' : ''}
+                {hasEnabledCount ? ` · ${enabledCount} 人已启用` : ''}
               </div>
             </div>
           </div>
@@ -144,6 +161,60 @@ export function CatalogItemDrawer({
             />
           </div>
         </div>
+
+        {demoVideoUrl ? (
+          <div data-testid="catalog-drawer-video-section">
+            <div className="q-section-title" style={{ marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Icon name="video" size={15} />
+              <span>实机操作演示视频</span>
+            </div>
+            <video
+              controls
+              preload="metadata"
+              src={demoVideoUrl}
+              className="q-tb-demo-video"
+              data-testid="catalog-demo-video"
+            />
+          </div>
+        ) : null}
+
+        {manualUrl ? (
+          <div className="q-tb-manual-bar" data-testid="catalog-drawer-manual-bar">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Icon name="fileText" size={16} />
+              <span style={{ fontWeight: 500, color: 'var(--q-text-1)', fontSize: 13.5 }}>
+                配套使用操作手册
+              </span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Button
+                size="sm"
+                variant="secondary"
+                icon="external"
+                data-testid="catalog-manual-preview-btn"
+                onClick={() => window.open(manualUrl, '_blank', 'noopener')}
+              >
+                在线预览手册
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                icon="download"
+                data-testid="catalog-manual-download-btn"
+                onClick={() => {
+                  const a = document.createElement('a');
+                  a.href = manualUrl;
+                  a.download = '';
+                  document.body.appendChild(a);
+                  a.click();
+                  a.remove();
+                }}
+              >
+                下载手册
+              </Button>
+            </div>
+          </div>
+        ) : null}
 
         <div className="q-prose">
           <p>{item.description || p.welcomePrompt || '暂无详细说明。'}</p>
@@ -179,6 +250,28 @@ export function CatalogItemDrawer({
             </div>
           ) : null}
         </div>
+
+        {screenshots.length > 0 ? (
+          <div data-testid="catalog-drawer-screenshots">
+            <div className="q-section-title" style={{ marginBottom: 8 }}>
+              界面与成果截图画廊
+            </div>
+            <div className="q-tb-gallery">
+              {screenshots.map((src, idx) => (
+                <a
+                  key={`${src}-${idx}`}
+                  href={src}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="q-tb-gallery__card"
+                  title="点击在新标签页查看高清原图"
+                >
+                  <img src={src} alt={`${item.title} 截图 ${idx + 1}`} className="q-tb-gallery__img" loading="lazy" />
+                </a>
+              ))}
+            </div>
+          </div>
+        ) : null}
 
         {Array.isArray(p.starterPrompts) && p.starterPrompts.length > 0 ? (
           <div>
@@ -235,7 +328,13 @@ export function CatalogItemDrawer({
         ) : null}
 
         <div
-          style={{ borderTop: '1px solid var(--q-line)', paddingTop: 12, display: 'flex', gap: 16 }}
+          style={{
+            borderTop: '1px solid var(--q-line)',
+            paddingTop: 12,
+            display: 'flex',
+            gap: '8px 18px',
+            flexWrap: 'wrap',
+          }}
           className="q-subtle"
         >
           <span>{`当前版本：v${item.version || '1.0.0'}`}</span>
@@ -248,6 +347,8 @@ export function CatalogItemDrawer({
                   : '指定成员可用'
             }`}
           </span>
+          {ownerDept ? <span>{`归口部门：${ownerDept}`}</span> : null}
+          {ownerContact ? <span>{`责任联系人：${ownerContact}`}</span> : null}
         </div>
       </div>
     </Drawer>

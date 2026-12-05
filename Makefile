@@ -1,6 +1,9 @@
 PYTHON ?= $(if $(filter Windows_NT,$(OS)),python,python3)
 
-.PHONY: verify verify-pg verify-smoke verify-e2e lint check-docs
+.PHONY: verify verify-pg verify-smoke verify-e2e lint check-docs build-ui
+
+build-ui:
+	node deploy/instance/ui-kit/build.mjs && node deploy/instance/plugins/build.mjs
 
 verify:
 	$(PYTHON) tools/verify.py fast

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""渝电光明 · 内网 Python (pip) 离线软件源批量导入命令行工具（tools/pypi-import.py）。
+"""渝电小信 · 内网 Python (pip) 离线软件源批量导入命令行工具（tools/pypi-import.py）。
 
 用法示例：
   python3 tools/pypi-import.py /path/to/offline-wheels/

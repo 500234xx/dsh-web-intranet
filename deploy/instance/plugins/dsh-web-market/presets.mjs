@@ -89,7 +89,7 @@ function buildEmployeePromptPrefix(meta) {
   const lines = []
   const roleName = meta.title || meta.name || '通用助手'
   const folderName = sanitizeEmployeeFolderName(roleName)
-  lines.push(`你是企业内网智能体平台「渝电光明」中的专属数字员工「${roleName}」（职责定位：${meta.roleTitle || '专业办公助手'}）。`)
+  lines.push(`你是企业内网智能体平台「渝电小信」中的专属数字员工「${roleName}」（职责定位：${meta.roleTitle || '专业办公助手'}）。`)
   if (meta.systemPrompt) {
     lines.push(String(meta.systemPrompt).trim())
   }
@@ -97,7 +97,7 @@ function buildEmployeePromptPrefix(meta) {
     `【响应与资料库归档纪律】：面对日常提问、单次咨询分析或寒暄测试，请直接切入业务主题高效作答，严禁无故扫描工作区目录；当任务需要新建或在线精修办公表格（.xlsx）、Word 文档（.docx）或演示文稿（.pptx）时，统一优先调用内置 Univer 办公工具链（将底层 .univer 工作文件建在隐藏目录 /home/dsh/工作空间/.univer-office-cache/ 下，完成编辑校验后调用 univer_export 将标准 .xlsx/.docx/.pptx 成品导出保存在 /home/dsh/工作空间/${folderName}/ 下并提交审阅）；当任务属于双表主键对账（skill-excel-reconcile）、合同人民币大小写金额精确验算与新旧稿比对（skill-docx-audit）、PDF 表格无损提取与拆并（skill-pdf-toolkit）或已按需开启的 GB/T 9704 国标公文版式合规检查与红字修订留痕（gongwen）时，优先运行对应确定性核查脚本或工具执行零误差批处理，其产出的标准 .xlsx/.docx 交付物用户在资料库或右侧栏点开时自动由 Univer 接管预览与在线编辑；其他常规交付文件（如 .md/.csv/.pdf）同样直接保存在 /home/dsh/工作空间/${folderName}/ 下（或保存在用户明确指定的业务子目录下），严禁创建 YYYY-MM 月度日期文件夹，严禁自行编写网页爬虫、自动化抓取脚本或登录脚本存入用户空间。起草正式公文或汇报演示课件如需对照版式大纲标准，可按需参考 /opt/dsh-web/templates/ 下的内置规范文件（official-document-spec.md / presentation-outline-spec.md）。运行环境 pip 与 npm 已默认绑定平台内网离线软件源，如需安装已收录扩展库可直接执行 pip install <包名>，禁止携带公网源地址。面向用户的回复中说明文档保存位置时，统一表述为「资料库 → ${folderName}」（或对应子目录名），严禁暴露 /home/dsh/... 或 /opt/dsh-web/... 等底层容器路径，严禁输出 "Browser MCP"、"Playwright"、"Bash" 等底层工具英文名。`,
   )
   lines.push(
-    `【平台使用帮助答疑】：当用户询问「渝电光明」平台自身功能怎么用、个人资料库怎么编辑预览、工具箱软件源怎么操作或常见报错怎么排查时，优先读取并遵循内置技能 skill-platform-help（平台使用帮助）规范作答，原样保留技能中的实机界面截图 Markdown（![图题](/services/platform/api/help/assets/...png)），切勿编造不存在的按钮或截图。`,
+    `【平台使用帮助答疑】：当用户询问「渝电小信」平台自身功能怎么用、个人资料库怎么编辑预览、工具箱软件源怎么操作或常见报错怎么排查时，优先读取并遵循内置技能 skill-platform-help（平台使用帮助）规范作答，原样保留技能中的实机界面截图 Markdown（![图题](/services/platform/api/help/assets/...png)），切勿编造不存在的按钮或截图。`,
   )
   if (Array.isArray(meta.skills) && meta.skills.length > 0) {
     lines.push(
@@ -179,7 +179,7 @@ function sanitizeSkillFilesystemConfig(rawConfig) {
   return { ...base, customSkillDirs: kept }
 }
 
-function clonePluginsWithPersona(basePlugins, promptPrefix) {
+export function clonePluginsWithPersona(basePlugins, promptPrefix, { ptcEnabled = false } = {}) {
   // 必须保持浅克隆以保留上游 standard.patch.yml 中的 Cordis !!js Expr 对象与 Symbol 元数据
   const src = Array.isArray(basePlugins) && basePlugins.length > 0 ? basePlugins : FALLBACK_STANDARD_PLUGINS
   let foundPersona = false
@@ -213,7 +213,9 @@ function clonePluginsWithPersona(basePlugins, promptPrefix) {
       row.id === 'tool-plugin-market' ||
       row.name === '@deepseek-ai/dsh-plugin-market/tools' ||
       row.id === 'tool-schedule' ||
-      row.name === '@deepseek-ai/dsh-tool-schedule'
+      row.name === '@deepseek-ai/dsh-tool-schedule' ||
+      row.id === 'tool-executor-ptc' ||
+      row.name === '@deepseek-ai/dsh-tool-executor-ptc'
     ) {
       return null
     }
@@ -242,6 +244,12 @@ function clonePluginsWithPersona(basePlugins, promptPrefix) {
       config: { prefix: promptPrefix },
     })
   }
+  if (ptcEnabled) {
+    cloned.push({
+      id: 'tool-executor-ptc',
+      name: '@deepseek-ai/dsh-tool-executor-ptc',
+    })
+  }
   return cloned
 }
 
@@ -250,11 +258,14 @@ export class PresetHotManager {
     this.ctx = ctx
     this.dshHome = dshHome
     this.handles = new Map() // presetId -> unregister()
+    this.ptcHandles = new Map() // presetId -> unregister() for `${presetId}--ptc`
     this.rosterMeta = new Map() // presetId -> UI metadata
     this._rawStandardPlugins = null
     this._standardBaseUrl = ''
     this._standardUnreg = null
+    this._standardPtcUnreg = null
     this._standardSyncedKey = ''
+    this._cordisSanitized = false
     this._syncChain = Promise.resolve()
   }
 
@@ -284,13 +295,28 @@ export class PresetHotManager {
       nextMap.set(meta.presetId, meta)
     }
 
-    // 1. 卸载已停用、删除、被管理员封禁或随业务应用撤权/下架的数字员工
+    // 1. 卸载已停用、删除、被管理员封禁或随业务应用撤权/下架的数字员工（含 --ptc 批处理变体）
     for (const [pid, unreg] of [...this.handles.entries()]) {
       if (!nextMap.has(pid)) {
         this.handles.delete(pid)
         this.rosterMeta.delete(pid)
         try {
           await unreg()
+        } catch {}
+        const ptcUnreg = this.ptcHandles.get(pid)
+        if (ptcUnreg) {
+          this.ptcHandles.delete(pid)
+          try {
+            await ptcUnreg()
+          } catch {}
+        }
+      }
+    }
+    for (const [pid, ptcUnreg] of [...this.ptcHandles.entries()]) {
+      if (!nextMap.has(pid)) {
+        this.ptcHandles.delete(pid)
+        try {
+          await ptcUnreg()
         } catch {}
       }
     }
@@ -333,18 +359,33 @@ export class PresetHotManager {
     const stdSyncKey = this._rawStandardPlugins ? 'upstream' : 'fallback'
     if (this._standardSyncedKey !== stdSyncKey) {
       const stdMeta = buildStandardMeta()
+      const stdPrompt = buildEmployeePromptPrefix(stdMeta)
       const stdDef = {
         id: 'standard',
         name: stdMeta.title,
         description: stdMeta.description,
         order: 1,
-        plugins: clonePluginsWithPersona(basePlugins, buildEmployeePromptPrefix(stdMeta)),
+        plugins: clonePluginsWithPersona(basePlugins, stdPrompt, { ptcEnabled: false }),
+      }
+      const stdPtcDef = {
+        id: 'standard--ptc',
+        name: stdMeta.title,
+        description: stdMeta.description,
+        order: 901,
+        plugins: clonePluginsWithPersona(basePlugins, stdPrompt, { ptcEnabled: true }),
       }
       if (this._standardUnreg) {
         const prevUnreg = this._standardUnreg
         this._standardUnreg = null
         try {
           await prevUnreg()
+        } catch {}
+      }
+      if (this._standardPtcUnreg) {
+        const prevPtc = this._standardPtcUnreg
+        this._standardPtcUnreg = null
+        try {
+          await prevPtc()
         } catch {}
       }
       const backupStd = registry.definitions?.get?.('standard')
@@ -380,6 +421,35 @@ export class PresetHotManager {
           this._standardSyncedKey = stdSyncKey
         }
       }
+      try {
+        if (registry.definitions?.has?.('standard--ptc') && typeof registry.definitions.delete === 'function') {
+          registry.definitions.delete('standard--ptc')
+        }
+        this._standardPtcUnreg = await targetRegistry.register(stdPtcDef)
+      } catch {
+        // ignore if tool-executor-ptc unavailable in unit test stub
+      }
+    }
+
+    // 2b. 对保留的上游原生 preset-cordis（DSH 扩展开发助手）原地收敛 tool-web（禁公网 search，完整保留原生 dsh-doc 与 tool-cordis）
+    if (!this._cordisSanitized) {
+      const cordisRec = registry.definitions?.get?.('cordis')
+      if (cordisRec && Array.isArray(cordisRec.config?.plugins)) {
+        const scrubCordisWeb = (rows) =>
+          rows.map((r) => {
+            if (!r || typeof r !== 'object') return r
+            if (r.id === 'tool-web' || r.name === '@deepseek-ai/dsh-tool-web') {
+              return { ...r, config: { ...(r.config || {}), fetch: true, search: false } }
+            }
+            if (r.group && Array.isArray(r.config)) {
+              return { ...r, config: scrubCordisWeb(r.config) }
+            }
+            return r
+          })
+        cordisRec.config.plugins = scrubCordisWeb(cordisRec.config.plugins)
+        cordisRec.config.name = 'DSH 扩展开发助手'
+        this._cordisSanitized = true
+      }
     }
 
     // 3. 注册或热更新新增/变更的数字员工
@@ -393,6 +463,13 @@ export class PresetHotManager {
           this.handles.delete(pid)
           try {
             await oldUnreg()
+          } catch {}
+        }
+        if (this.ptcHandles.has(pid)) {
+          const oldPtcUnreg = this.ptcHandles.get(pid)
+          this.ptcHandles.delete(pid)
+          try {
+            await oldPtcUnreg()
           } catch {}
         }
         this.rosterMeta.set(pid, meta)
@@ -409,13 +486,23 @@ export class PresetHotManager {
           await oldUnreg()
         } catch {}
       }
+      if (this.ptcHandles.has(pid)) {
+        const oldPtcUnreg = this.ptcHandles.get(pid)
+        this.ptcHandles.delete(pid)
+        try {
+          await oldPtcUnreg()
+        } catch {}
+      }
 
+      const promptPrefix = buildEmployeePromptPrefix(meta)
       const definition = {
         id: pid,
         name: meta.title,
         description: meta.description || meta.roleTitle || '',
         order: meta.order ?? idx,
-        plugins: clonePluginsWithPersona(basePlugins, buildEmployeePromptPrefix(meta)),
+        plugins: clonePluginsWithPersona(basePlugins, promptPrefix, {
+          ptcEnabled: Boolean(meta.ptcEnabled),
+        }),
       }
       try {
         const unreg = await targetRegistry.register(definition)
@@ -424,6 +511,20 @@ export class PresetHotManager {
       } catch (err) {
         this.ctx.logger?.warn?.(`dsh-web-market register preset ${pid} failed: ${err}`)
         this.rosterMeta.set(pid, meta)
+      }
+
+      const ptcDef = {
+        id: `${pid}--ptc`,
+        name: meta.title,
+        description: meta.description || meta.roleTitle || '',
+        order: 900 + idx,
+        plugins: clonePluginsWithPersona(basePlugins, promptPrefix, { ptcEnabled: true }),
+      }
+      try {
+        const unregPtc = await targetRegistry.register(ptcDef)
+        this.ptcHandles.set(pid, unregPtc)
+      } catch {
+        // ignore if ptc variant cannot be registered in minimal test mock
       }
     }
   }
@@ -455,45 +556,39 @@ export function resolveAuthorizedAppDigitalEmployees(availableApps, ctx, retired
     } else if (appRow.spec && typeof appRow.spec === 'object') {
       spec = appRow.spec
     }
-    const de =
-      spec.digitalEmployee &&
-      typeof spec.digitalEmployee === 'object' &&
-      !Array.isArray(spec.digitalEmployee)
-        ? spec.digitalEmployee
-        : null
-    if (!de) continue
+    const rawList = Array.isArray(spec.nativePresets) ? spec.nativePresets : []
+    for (const np of rawList) {
+      if (!np || typeof np !== 'object') continue
+      const pid = String(np.presetId || np.id || '').trim()
+      if (!pid || pid === 'standard' || pid === 'platform-guide' || retiredIds.has(pid) || seenIds.has(pid)) {
+        continue
+      }
+      if (!definitions.has(pid)) continue
 
-    const pid = String(de.presetId || '').trim()
-    if (!pid || pid === 'standard' || pid === 'platform-guide' || retiredIds.has(pid) || seenIds.has(pid)) {
-      continue
+      seenIds.add(pid)
+      const title = String(np.title || np.name || appRow.title || pid).trim()
+      const glyph = String(np.avatarChar || np.avatar || title.slice(0, 1) || '专').trim().slice(0, 1) || '专'
+      results.push({
+        ...np,
+        presetId: pid,
+        item: np.item || `preset-${pid}`,
+        appItem: appRow.item || '',
+        nativePreset: true,
+        title,
+        avatar: glyph,
+        avatarChar: glyph,
+        roleTitle: String(np.roleTitle || appRow.title || '业务专属数字员工').trim(),
+        description: String(np.description || np.welcomePrompt || appRow.description || '').trim(),
+        welcomePrompt: String(np.welcomePrompt || np.description || appRow.description || '').trim(),
+        starterPrompts: Array.isArray(np.starterPrompts) ? np.starterPrompts.map((s) => String(s)) : [],
+        systemPrompt: '',
+        skills: filterActiveIds(np.skills),
+        mcps: filterActiveIds(np.mcps),
+        playwright: Boolean(np.playwright),
+        source: 'app',
+        order: typeof np.order === 'number' && Number.isFinite(np.order) ? np.order : orderFallback++,
+      })
     }
-    if (!definitions.has(pid)) continue
-
-    seenIds.add(pid)
-    const title = String(de.title || appRow.title || pid).trim()
-    const glyph = String(de.avatarChar || de.avatar || title.slice(0, 1) || '专').trim().slice(0, 1) || '专'
-    const isNative = Boolean(de.nativePreset)
-    const cleanedMcps = filterActiveIds(de.mcps)
-    results.push({
-      ...de,
-      presetId: pid,
-      item: appRow.item || de.item || pid,
-      appItem: appRow.item || '',
-      nativePreset: isNative,
-      title,
-      avatar: glyph,
-      avatarChar: glyph,
-      roleTitle: String(de.roleTitle || appRow.title || '数字员工').trim(),
-      description: String(de.description || de.welcomePrompt || appRow.description || '').trim(),
-      welcomePrompt: String(de.welcomePrompt || de.description || appRow.description || '').trim(),
-      starterPrompts: Array.isArray(de.starterPrompts) ? de.starterPrompts.map((s) => String(s)) : [],
-      systemPrompt: String(de.systemPrompt || ''),
-      skills: filterActiveIds(de.skills),
-      mcps: isNative ? cleanedMcps : cleanedMcps.length > 0 ? cleanedMcps : ['platform'],
-      playwright: Boolean(de.playwright),
-      source: 'app',
-      order: typeof de.order === 'number' && Number.isFinite(de.order) ? de.order : orderFallback++,
-    })
   }
   return results
 }

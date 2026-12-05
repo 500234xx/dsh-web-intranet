@@ -55,7 +55,7 @@ def test_plugins_manifest_catalog_and_tarballs_contract():
     manifest = json.loads((DEPLOY_DIR / "plugins-manifest.json").read_text(encoding="utf-8"))
     assert manifest["schema_version"] and manifest["dsh_version"]
     plugins = manifest["plugins"]
-    assert isinstance(plugins, list) and len(plugins) == 11
+    assert isinstance(plugins, list) and len(plugins) == 18
 
     seen_ids: set[str] = set()
     default_on: list[str] = []
@@ -80,7 +80,7 @@ def test_plugins_manifest_catalog_and_tarballs_contract():
             assert pkg_meta["name"] == entry["npm_name"]
             assert pkg_meta["version"] == entry["version"]
 
-    assert len(default_on) == 9 and len(default_off) == 2
+    assert len(default_on) == 11 and len(default_off) == 7
     assert len(BUILTIN_WORKBENCH_PLUGINS) == len(plugins)
     catalog_by_id = {p["item"]: p for p in BUILTIN_WORKBENCH_PLUGINS}
     for entry in plugins:
@@ -338,7 +338,7 @@ def test_downstream_scenario_idp_directory_and_tgz_app_contract(tmp_path: Path, 
         )
         assert r_app.status_code == 200 and r_app.json()["category"] == "app"
         stored_app = catalog.get_item("dsh-web-supervision")
-        assert stored_app is not None and stored_app["visibility_mode"] == "orgs" and stored_app["org_ids"] == []
+        assert stored_app is not None and stored_app["visibility_mode"] == "assigned" and stored_app["usernames"] == []
         assert "dsh-web-supervision" not in {
             x["item"] for x in client.get("/api/catalog", headers={"x-test-user": "wangrui"}).json()["items"]
         }

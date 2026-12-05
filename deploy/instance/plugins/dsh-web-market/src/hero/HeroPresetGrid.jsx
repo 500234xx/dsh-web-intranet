@@ -6,11 +6,11 @@ import {
   fillComposerInput,
   greetingNow,
   platformFetch,
+  stripPtcSuffix,
   useDelayedLoading,
   useHostTheme,
 } from '@dsh-web/ui';
 import { DEFAULT_PRESETS, PBASE, resolveEmployeeChar } from '../defaults.js';
-import { applyPresetDefaultEquipment } from '../composer/citationBus.js';
 import { useRuntimeRoster } from '../runtimeBus.js';
 import { ensureBlankSessionWithPreset } from '../session/startPresetSession.js';
 
@@ -59,10 +59,11 @@ function resolveHeroSessionTarget(sessions, sessionId) {
   const curSession =
     (sessionId && sessionMap[sessionId]) ||
     Object.values(sessionMap).find((s) => s && s.blank && ((s.retainedBy && s.retainedBy.mainView) || 0) > 0);
+  const rawPreset =
+    (curSession && curSession.projectionValues && curSession.projectionValues.agentPreset) || 'standard';
   return {
     targetSessionId: (curSession && curSession.id) || sessionId || '',
-    activePresetId:
-      (curSession && curSession.projectionValues && curSession.projectionValues.agentPreset) || 'standard',
+    activePresetId: stripPtcSuffix(rawPreset),
   };
 }
 
@@ -108,20 +109,7 @@ export function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
 
   const onPickPreset = async (targetId) => {
     const nextId = targetId === activePresetId && targetId !== 'standard' ? 'standard' : targetId;
-    try {
-      const sid = heroTarget.targetSessionId || sessionId;
-      const agentPresets = remote && remote.agentPresets;
-      if (sid && agentPresets && typeof agentPresets.select === 'function') {
-        const res = await agentPresets.select(sid, nextId);
-        if (res && res.ok !== false) {
-          applyPresetDefaultEquipment(sid, nextId);
-          return;
-        }
-      }
-      await ensureBlankSessionWithPreset({ sessions, uiWorkspace, remote }, nextId);
-    } catch {
-      await ensureBlankSessionWithPreset({ sessions, uiWorkspace, remote }, nextId);
-    }
+    await ensureBlankSessionWithPreset({ sessions, uiWorkspace, remote }, nextId);
   };
 
   const greetingText = displayName ? `${greetingNow()}，${displayName}` : greetingNow();
@@ -138,7 +126,7 @@ export function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
       </div>
 
       {showSkel && (!visiblePresets || visiblePresets.length === 0) ? (
-        <div className="q-hero-grid">
+        <div className="q-hero-grid" data-count={visiblePresets.length}>
           {Array.from({ length: 6 }).map((_, idx) => (
             <div key={idx} style={{ padding: '12px 14px', display: 'grid', gap: 8 }}>
               <Skeleton width="64%" height={15} />
@@ -147,7 +135,7 @@ export function HeroPresetGrid({ sessionId, sessions, remote, uiWorkspace }) {
           ))}
         </div>
       ) : (
-        <div className="q-hero-grid">
+        <div className="q-hero-grid" data-count={visiblePresets.length}>
           {visiblePresets.map((p) => {
             const isSel = p.presetId === activePresetId;
             const char = resolveEmployeeChar(p);

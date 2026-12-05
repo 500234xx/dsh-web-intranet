@@ -12,10 +12,12 @@ import { spawnSync } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { Readable } from 'node:stream'
 
 export const name = 'dsh-web-library'
 export const inject = {
   connection: { required: false },
+  webServer: { required: false },
   agents: { required: false },
   agentPresets: { required: false },
 }
@@ -52,6 +54,9 @@ const HIDDEN_DIR_NAMES = new Set([
   'node_modules',
   '__pycache__',
   '资料库引用',
+  '.trash',
+  '.sgcc-sso-state',
+  '.univer-office-cache',
   '.univer-cache',
   '.git',
   '.venv',
@@ -76,9 +81,11 @@ const INDEX_SKIPPED_ROOT_FILES_LOWER = new Set([
 const HOME_TOP_DELIVERABLE_EXTS = new Set([
   '.univer',
   '.docx',
+  '.doc',
   '.xlsx',
   '.xls',
   '.pptx',
+  '.ppt',
   '.pdf',
   '.md',
   '.csv',
@@ -138,16 +145,28 @@ const TEXT_EDITABLE_EXTS = new Set([
   '.mm',
 ])
 
-const RICH_INDEXABLE_EXTS = new Set(['.docx', '.xlsx', '.xls', '.pptx', '.pdf'])
+const RICH_INDEXABLE_EXTS = new Set(['.docx', '.doc', '.xlsx', '.xls', '.pptx', '.ppt', '.pdf'])
+const LEGACY_OFFICE_CONVERT_MAP = new Map([
+  ['.doc', 'docx'],
+  ['.xls', 'xlsx'],
+  ['.ppt', 'pptx'],
+])
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'])
-const MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+export const MAX_UPLOAD_BYTES = 200 * 1024 * 1024
+const MAX_INDEX_FILE_BYTES = 50 * 1024 * 1024
 const MAX_TEXT_READ_BYTES = 5 * 1024 * 1024
 const TIDY_INTERVAL_MS = 30 * 60 * 1000
 const POST_TURN_TIDY_DEBOUNCE_MS = 15 * 1000
 const ACTIVE_TURN_MATCH_WINDOW_MS = 5 * 60 * 1000
+export const TRASH_DIR_NAME = '.trash'
+export const TRASH_RETENTION_DAYS = 7
+export const TRASH_RETENTION_MS = TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000
+export const MEETING_RECORDINGS_SUBFOLDER = `${PERSONAL_UPLOAD_FOLDER}/会议录音`
+const ACTIVE_RECORDINGS_FILE = path.join(DSH_HOME, 'storages', 'active-recordings.json')
 
 const MIME_BY_EXT = {
   '.pdf': 'application/pdf',
+  '.ofd': 'application/ofd',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
@@ -155,13 +174,21 @@ const MIME_BY_EXT = {
   '.gif': 'image/gif',
   '.svg': 'image/svg+xml',
   '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.doc': 'application/msword',
   '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   '.xls': 'application/vnd.ms-excel',
   '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  '.ppt': 'application/vnd.ms-powerpoint',
   '.csv': 'text/csv; charset=utf-8',
   '.md': 'text/markdown; charset=utf-8',
   '.txt': 'text/plain; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.wav': 'audio/wav',
+  '.webm': 'audio/webm',
+  '.ogg': 'audio/ogg',
+  '.mp4': 'video/mp4',
 }
 
 function resolvePythonBin() {
@@ -288,6 +315,167 @@ export function resolveSafeWorkspacePath(
   return { fullPath: candidate, relPath, realRoot }
 }
 
+function normalizeClientWorkspaceInput(wsRoot, rawInput) {
+  const s = String(rawInput ?? '').trim()
+  if (!s) return ''
+  const rootNorm = path.resolve(wsRoot).replace(/\\/g, '/').replace(/\/+$/, '')
+  const inNorm = s.replace(/\\/g, '/')
+  if (inNorm === rootNorm) return ''
+  if (inNorm.startsWith(`${rootNorm}/`)) {
+    return inNorm.slice(rootNorm.length + 1)
+  }
+  return s
+}
+
+async function convertViaOpenDocService(filename, srcBuf, targetFormat) {
+  const openBase = String(
+    process.env.DSH_OPEN_API_URL || `${PLATFORM}/api/open/v1`,
+  ).replace(/\/+$/, '')
+  const headers = { 'content-type': 'application/json' }
+  if (!openBase.includes('127.0.0.1:18935') && TOKEN) {
+    headers.authorization = `token ${TOKEN}`
+  }
+  const resp = await fetch(`${openBase}/doc/convert`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      filename,
+      content_base64: srcBuf.toString('base64'),
+      target_format: targetFormat,
+      response_mode: 'binary',
+    }),
+    signal: AbortSignal.timeout(90_000),
+  })
+  if (!resp.ok) {
+    const errTxt = await resp.text().catch(() => '')
+    let msg = `公共文档转换服务返回 HTTP ${resp.status}`
+    try {
+      const parsed = JSON.parse(errTxt)
+      if (parsed && parsed.error) msg = String(parsed.error)
+    } catch {}
+    throw new Error(msg)
+  }
+  const ctype = String(resp.headers.get('content-type') || '').toLowerCase()
+  if (ctype.includes('application/json')) {
+    const data = await resp.json()
+    if (data && data.content_base64) {
+      return Buffer.from(String(data.content_base64), 'base64')
+    }
+    throw new Error((data && data.error) || '文档转换响应缺少二进制载荷')
+  }
+  return Buffer.from(await resp.arrayBuffer())
+}
+
+export async function renderLegacyOfficePreviewPdf(wsRoot = WS_ROOT, rawPath = '') {
+  const relCandidate = normalizeClientWorkspaceInput(wsRoot, rawPath)
+  const { fullPath, realRoot } = resolveSafeWorkspacePath(wsRoot, relCandidate)
+  if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
+    throw new LibraryPathError('原文件不存在', 404)
+  }
+  const ext = path.extname(fullPath).toLowerCase()
+  if (!LEGACY_OFFICE_CONVERT_MAP.has(ext)) {
+    throw new LibraryPathError('仅支持 .doc / .xls / .ppt 旧版文档预览转换', 400)
+  }
+  const srcBuf = fs.readFileSync(fullPath)
+  const sha = crypto.createHash('sha256').update(srcBuf).digest('hex')
+  const cacheDir = path.join(realRoot, '.univer-office-cache', 'legacy-pdf')
+  fs.mkdirSync(cacheDir, { recursive: true })
+  const cachedPdf = path.join(cacheDir, `${sha}.pdf`)
+  if (fs.existsSync(cachedPdf) && fs.statSync(cachedPdf).size > 0) {
+    return { pdfBuf: fs.readFileSync(cachedPdf), filename: `${path.basename(fullPath, ext)}.pdf`, cached: true }
+  }
+  const pdfBuf = await convertViaOpenDocService(path.basename(fullPath), srcBuf, 'pdf')
+  const tmpPdf = `${cachedPdf}.${process.pid}.tmp`
+  fs.writeFileSync(tmpPdf, pdfBuf)
+  fs.renameSync(tmpPdf, cachedPdf)
+  return { pdfBuf, filename: `${path.basename(fullPath, ext)}.pdf`, cached: false }
+}
+
+export async function renderOfdPreviewPdf(wsRoot = WS_ROOT, rawPath = '') {
+  const relCandidate = normalizeClientWorkspaceInput(wsRoot, rawPath)
+  const { fullPath, relPath, realRoot } = resolveSafeWorkspacePath(wsRoot, relCandidate)
+  if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
+    throw new LibraryPathError('原 OFD 文件不存在', 404)
+  }
+  const ext = path.extname(fullPath).toLowerCase()
+  if (ext !== '.ofd') {
+    throw new LibraryPathError('仅支持对 .ofd 电子公文或电子发票执行保真预览转换', 400)
+  }
+  const srcBuf = fs.readFileSync(fullPath)
+  const hash12 = crypto
+    .createHash('sha256')
+    .update(`${relPath}\0`)
+    .update(srcBuf)
+    .digest('hex')
+    .slice(0, 12)
+  const rawStem = path.basename(fullPath, ext)
+  const cleanOriginalStem = sanitizeSegmentName(rawStem, { allowDotExt: false }) || 'ofd_doc'
+  const outName = `${cleanOriginalStem}.pdf`
+  const cacheSubDir = `.univer-office-cache/ofd-preview/${hash12}`
+  const cacheDir = path.join(realRoot, '.univer-office-cache', 'ofd-preview', hash12)
+  fs.mkdirSync(cacheDir, { recursive: true })
+  const cachedPdf = path.resolve(cacheDir, outName)
+  if (path.dirname(cachedPdf) !== cacheDir || !cachedPdf.startsWith(`${realRoot}${path.sep}`)) {
+    throw new LibraryPathError('预览缓存路径校验未通过', 403)
+  }
+  const previewRelPath = `${cacheSubDir}/${outName}`
+
+  if (fs.existsSync(cachedPdf) && fs.statSync(cachedPdf).size > 0) {
+    return {
+      sourceRelPath: relPath,
+      previewRelPath,
+      pdfFullPath: cachedPdf,
+      filename: outName,
+      cached: true,
+    }
+  }
+
+  const pdfBuf = await convertViaOpenDocService(path.basename(fullPath), srcBuf, 'pdf')
+  const tmpPdf = `${cachedPdf}.${process.pid}.tmp`
+  fs.writeFileSync(tmpPdf, pdfBuf)
+  fs.renameSync(tmpPdf, cachedPdf)
+  return {
+    sourceRelPath: relPath,
+    previewRelPath,
+    pdfFullPath: cachedPdf,
+    filename: outName,
+    cached: false,
+  }
+}
+
+export async function convertLegacyOfficeToModern(wsRoot = WS_ROOT, rawPath = '') {
+  const relCandidate = normalizeClientWorkspaceInput(wsRoot, rawPath)
+  const { fullPath, relPath, realRoot } = resolveSafeWorkspacePath(wsRoot, relCandidate)
+  if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
+    throw new LibraryPathError('原文件不存在', 404)
+  }
+  const ext = path.extname(fullPath).toLowerCase()
+  const targetFmt = LEGACY_OFFICE_CONVERT_MAP.get(ext)
+  if (!targetFmt) {
+    throw new LibraryPathError('仅支持将 .doc / .xls / .ppt 转换为新版 Office 格式', 400)
+  }
+  const srcBuf = fs.readFileSync(fullPath)
+  const modernBuf = await convertViaOpenDocService(path.basename(fullPath), srcBuf, targetFmt)
+  const dirFull = path.dirname(fullPath)
+  const stem = path.basename(fullPath, ext)
+  const desiredFilename = `${stem}.${targetFmt}`
+  const { filename: outFilename, fullPath: outFullPath } = allocateNonConflictingPath(dirFull, desiredFilename)
+  const tmpOut = `${outFullPath}.${process.pid}.tmp`
+  fs.writeFileSync(tmpOut, modernBuf)
+  fs.renameSync(tmpOut, outFullPath)
+  const outRelPath = path.relative(realRoot, outFullPath).split(path.sep).join('/')
+  return {
+    source_rel_path: relPath,
+    file: {
+      id: outRelPath,
+      relPath: outRelPath,
+      title: outFilename,
+      ext: `.${targetFmt}`,
+      size_bytes: modernBuf.length,
+    },
+  }
+}
+
 function allocateNonConflictingPath(dirFull, desiredFilename) {
   const ext = path.extname(desiredFilename)
   const stem = ext ? desiredFilename.slice(0, -ext.length) : desiredFilename
@@ -327,11 +515,512 @@ function moveFileAcrossDevices(srcFull, destFull) {
     fs.renameSync(srcFull, destFull)
   } catch (err) {
     if (err && err.code === 'EXDEV') {
-      fs.copyFileSync(srcFull, destFull)
-      fs.unlinkSync(srcFull)
+      fs.cpSync(srcFull, destFull, { recursive: true })
+      fs.rmSync(srcFull, { recursive: true, force: true })
       return
     }
     throw err
+  }
+}
+
+function calcEntrySizeBytes(targetFull, maxDepth = 10) {
+  if (maxDepth < 0) return 0
+  let lst
+  try {
+    lst = fs.lstatSync(targetFull)
+  } catch {
+    return 0
+  }
+  if (lst.isSymbolicLink()) return 0
+  if (lst.isFile()) return lst.size || 0
+  if (!lst.isDirectory()) return 0
+  let sum = 0
+  let entries = []
+  try {
+    entries = fs.readdirSync(targetFull, { withFileTypes: true })
+  } catch {
+    return 0
+  }
+  for (const ent of entries) {
+    if (ent.isSymbolicLink()) continue
+    sum += calcEntrySizeBytes(path.join(targetFull, ent.name), maxDepth - 1)
+  }
+  return sum
+}
+
+function getTrashDirAndIndex(wsRoot = WS_ROOT) {
+  const { fullPath: realRoot } = resolveSafeWorkspacePath(wsRoot, '', { allowRoot: true })
+  const trashDir = path.join(realRoot, TRASH_DIR_NAME)
+  const indexFile = path.join(trashDir, 'index.json')
+  return { realRoot, trashDir, indexFile }
+}
+
+function readTrashIndex(indexFile) {
+  const raw = loadJsonFile(indexFile, { version: 1, items: [] })
+  return Array.isArray(raw?.items) ? raw.items : []
+}
+
+function writeTrashIndex(indexFile, items) {
+  saveJsonFileAtomic(indexFile, { version: 1, items })
+}
+
+export function purgeExpiredTrash(wsRoot = WS_ROOT, nowMs = Date.now()) {
+  const { trashDir, indexFile } = getTrashDirAndIndex(wsRoot)
+  if (!fs.existsSync(trashDir)) return { purgedCount: 0, remaining: [] }
+
+  const curItems = readTrashIndex(indexFile)
+  const kept = []
+  const keptStoredNames = new Set()
+  let purgedCount = 0
+
+  for (const item of curItems) {
+    if (!item || !item.id || !item.storedName) continue
+    const storedFull = path.resolve(trashDir, String(item.storedName))
+    if (!storedFull.startsWith(`${trashDir}${path.sep}`)) continue
+    const deletedMs = Date.parse(String(item.deletedAt || '')) || 0
+    const expired = deletedMs > 0 && nowMs - deletedMs > TRASH_RETENTION_MS
+    const exists = fs.existsSync(storedFull)
+    if (expired || !exists) {
+      if (exists) {
+        try {
+          fs.rmSync(storedFull, { recursive: true, force: true })
+        } catch {}
+      }
+      purgedCount += 1
+      continue
+    }
+    kept.push(item)
+    keptStoredNames.add(String(item.storedName))
+  }
+
+  // 顺带清理 .trash 下未登记且超过 7 天的孤立残留
+  try {
+    for (const ent of fs.readdirSync(trashDir, { withFileTypes: true })) {
+      if (ent.name === 'index.json' || ent.name.endsWith('.tmp')) continue
+      if (keptStoredNames.has(ent.name)) continue
+      const full = path.join(trashDir, ent.name)
+      const st = fs.lstatSync(full)
+      if (nowMs - (st.mtimeMs || 0) > TRASH_RETENTION_MS) {
+        fs.rmSync(full, { recursive: true, force: true })
+        purgedCount += 1
+      }
+    }
+  } catch {}
+
+  if (purgedCount > 0 || kept.length !== curItems.length) {
+    writeTrashIndex(indexFile, kept)
+  }
+  return { purgedCount, remaining: kept }
+}
+
+export function moveToTrash(wsRoot = WS_ROOT, rawTarget = '', nowMs = Date.now()) {
+  const relCandidate = normalizeClientWorkspaceInput(wsRoot, rawTarget)
+  const { fullPath, relPath } = resolveSafeWorkspacePath(wsRoot, relCandidate)
+  if (!fs.existsSync(fullPath)) {
+    throw new LibraryPathError('目标文件或文件夹不存在', 404)
+  }
+  const lst = fs.lstatSync(fullPath)
+  const isFolder = lst.isDirectory()
+  const origName = path.basename(fullPath)
+  const sizeBytes = calcEntrySizeBytes(fullPath)
+
+  const { trashDir, indexFile } = getTrashDirAndIndex(wsRoot)
+  fs.mkdirSync(trashDir, { recursive: true })
+  purgeExpiredTrash(wsRoot, nowMs)
+
+  const id = `${nowMs.toString(36)}_${crypto.randomBytes(4).toString('hex')}`
+  const safeLeaf = origName.replace(/[/\\:\x00-\x1f]/g, '_').slice(0, 100) || 'item'
+  const storedName = `${id}__${safeLeaf}`
+  const storedFull = path.join(trashDir, storedName)
+
+  moveFileAcrossDevices(fullPath, storedFull)
+
+  const entry = {
+    id,
+    storedName,
+    origName,
+    origPath: relPath,
+    parentPath: path.posix.dirname(relPath) === '.' ? '' : path.posix.dirname(relPath),
+    ext: isFolder ? '' : path.extname(origName).toLowerCase(),
+    is_folder: isFolder,
+    size_bytes: sizeBytes,
+    deletedAt: new Date(nowMs).toISOString(),
+    expiresAt: new Date(nowMs + TRASH_RETENTION_MS).toISOString(),
+  }
+
+  const cur = readTrashIndex(indexFile)
+  cur.unshift(entry)
+  writeTrashIndex(indexFile, cur)
+  return entry
+}
+
+export function listTrashItems(wsRoot = WS_ROOT, nowMs = Date.now()) {
+  const { remaining } = purgeExpiredTrash(wsRoot, nowMs)
+  return [...remaining].sort(
+    (a, b) => (Date.parse(b.deletedAt || '') || 0) - (Date.parse(a.deletedAt || '') || 0),
+  )
+}
+
+export function restoreTrashItem(wsRoot = WS_ROOT, trashId = '') {
+  const cleanId = String(trashId || '').trim()
+  if (!cleanId) throw new LibraryPathError('缺少回收站条目 ID', 400)
+
+  const { realRoot, trashDir, indexFile } = getTrashDirAndIndex(wsRoot)
+  const items = readTrashIndex(indexFile)
+  const idx = items.findIndex((it) => it && String(it.id) === cleanId)
+  if (idx < 0) {
+    throw new LibraryPathError('该回收站条目不存在或已过期清理', 404)
+  }
+
+  const entry = items[idx]
+  const storedFull = path.resolve(trashDir, String(entry.storedName || ''))
+  if (!storedFull.startsWith(`${trashDir}${path.sep}`) || !fs.existsSync(storedFull)) {
+    items.splice(idx, 1)
+    writeTrashIndex(indexFile, items)
+    throw new LibraryPathError('回收站原文件已不存在', 404)
+  }
+
+  const origParentRel =
+    path.posix.dirname(String(entry.origPath || '')) === '.'
+      ? ''
+      : path.posix.dirname(String(entry.origPath || ''))
+  const { fullPath: parentFull, relPath: parentRel } = resolveSafeWorkspacePath(
+    realRoot,
+    origParentRel,
+    { allowRoot: true },
+  )
+  fs.mkdirSync(parentFull, { recursive: true })
+  const desiredName =
+    sanitizeSegmentName(entry.origName, { allowDotExt: !entry.is_folder }) || '恢复文件'
+  const allocated = allocateNonConflictingPath(parentFull, desiredName)
+
+  moveFileAcrossDevices(storedFull, allocated.fullPath)
+  items.splice(idx, 1)
+  writeTrashIndex(indexFile, items)
+
+  const restoredRel = parentRel ? `${parentRel}/${allocated.filename}` : allocated.filename
+  return {
+    id: cleanId,
+    origPath: entry.origPath,
+    restoredPath: restoredRel,
+    title: allocated.filename,
+    is_folder: Boolean(entry.is_folder),
+  }
+}
+
+export function emptyTrash(wsRoot = WS_ROOT, onlyId = '') {
+  const { trashDir, indexFile } = getTrashDirAndIndex(wsRoot)
+  if (!fs.existsSync(trashDir)) return { removedCount: 0 }
+
+  const cleanOnlyId = String(onlyId || '').trim()
+  const items = readTrashIndex(indexFile)
+  if (cleanOnlyId) {
+    const rest = []
+    let removedCount = 0
+    for (const it of items) {
+      if (it && String(it.id) === cleanOnlyId) {
+        const storedFull = path.resolve(trashDir, String(it.storedName || ''))
+        if (storedFull.startsWith(`${trashDir}${path.sep}`) && fs.existsSync(storedFull)) {
+          fs.rmSync(storedFull, { recursive: true, force: true })
+        }
+        removedCount += 1
+      } else {
+        rest.push(it)
+      }
+    }
+    writeTrashIndex(indexFile, rest)
+    return { removedCount }
+  }
+
+  let removedCount = 0
+  for (const ent of fs.readdirSync(trashDir, { withFileTypes: true })) {
+    if (ent.name === 'index.json') continue
+    try {
+      fs.rmSync(path.join(trashDir, ent.name), { recursive: true, force: true })
+      removedCount += 1
+    } catch {}
+  }
+  writeTrashIndex(indexFile, [])
+  return { removedCount }
+}
+
+// 30 秒缓存的个人存储空间统计与平台配额查询
+export const DEFAULT_QUOTA_MB = 2048
+const PLATFORM_CONFIG_PATH = process.env.DSH_PLATFORM_CONFIG_PATH || '/tmp/dsh-platform-config.json'
+const QUOTA_CACHE_TTL_MS = 30_000
+let quotaCache = { ts: 0, usedBytes: 0, quotaMb: DEFAULT_QUOTA_MB }
+
+export function invalidateQuotaCache() {
+  quotaCache.ts = 0
+}
+
+async function resolvePlatformQuotaMb(fetchImpl = globalThis.fetch) {
+  let fallbackMb = Number(process.env.DSH_LIBRARY_QUOTA_MB || 0) || DEFAULT_QUOTA_MB
+  try {
+    if (fs.existsSync(PLATFORM_CONFIG_PATH)) {
+      const cfg = JSON.parse(fs.readFileSync(PLATFORM_CONFIG_PATH, 'utf8'))
+      if (Number(cfg?.library_quota_mb) > 0) fallbackMb = Number(cfg.library_quota_mb)
+    }
+  } catch {}
+  if (typeof fetchImpl !== 'function' || !PLATFORM) return fallbackMb
+  try {
+    const headers = {}
+    if (TOKEN) headers.Authorization = `token ${TOKEN}`
+    const r = await fetchImpl(`${PLATFORM}/api/public-config`, {
+      headers,
+      signal: AbortSignal.timeout(2500),
+    })
+    if (r.ok) {
+      const data = await r.json().catch(() => null)
+      if (Number(data?.library_quota_mb) > 0) {
+        return Number(data.library_quota_mb)
+      }
+    }
+  } catch {}
+  return fallbackMb
+}
+
+export async function computeWorkspaceQuota(wsRoot = WS_ROOT, { force = false, fetchImpl = globalThis.fetch } = {}) {
+  const now = Date.now()
+  if (!force && quotaCache.ts > 0 && now - quotaCache.ts < QUOTA_CACHE_TTL_MS) {
+    return {
+      used_bytes: quotaCache.usedBytes,
+      quota_mb: quotaCache.quotaMb,
+      quota_bytes: quotaCache.quotaMb * 1024 * 1024,
+    }
+  }
+
+  const { fullPath: realRoot } = resolveSafeWorkspacePath(wsRoot, '', { allowRoot: true })
+  const skipQuotaDirs = new Set([
+    'node_modules',
+    '__pycache__',
+    '.git',
+    '.venv',
+    '.dsh',
+    '.local',
+    '.config',
+    '.cache',
+    '.npm',
+    '.pnpm-store',
+    '.univer-office-cache',
+    '.univer-cache',
+  ])
+
+  const walkSize = (dirPath, depth) => {
+    if (depth > 12) return 0
+    let entries = []
+    try {
+      entries = fs.readdirSync(dirPath, { withFileTypes: true })
+    } catch {
+      return 0
+    }
+    let total = 0
+    for (const ent of entries) {
+      if (ent.isSymbolicLink()) continue
+      if (skipQuotaDirs.has(ent.name)) continue
+      const full = path.join(dirPath, ent.name)
+      if (ent.isDirectory()) {
+        total += walkSize(full, depth + 1)
+      } else if (ent.isFile()) {
+        try {
+          total += fs.statSync(full).size || 0
+        } catch {}
+      }
+    }
+    return total
+  }
+
+  const usedBytes = walkSize(realRoot, 0)
+  const quotaMb = await resolvePlatformQuotaMb(fetchImpl)
+  quotaCache = { ts: Date.now(), usedBytes, quotaMb }
+  return {
+    used_bytes: usedBytes,
+    quota_mb: quotaMb,
+    quota_bytes: quotaMb * 1024 * 1024,
+  }
+}
+
+function formatQuotaBytesZh(bytes) {
+  const n = Math.max(0, Number(bytes || 0))
+  if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`
+  if (n >= 1024) return `${Math.round(n / 1024)} KB`
+  return `${n} B`
+}
+
+export async function assertWorkspaceQuotaAvailable(
+  incomingBytes,
+  { wsRoot = WS_ROOT, fetchImpl = globalThis.fetch } = {},
+) {
+  const need = Math.max(0, Number(incomingBytes || 0))
+  if (need <= 0) return
+  const q = await computeWorkspaceQuota(wsRoot, { force: true, fetchImpl })
+  if (q.quota_bytes > 0 && q.used_bytes + need > q.quota_bytes) {
+    const remain = Math.max(0, q.quota_bytes - q.used_bytes)
+    throw new LibraryPathError(
+      `个人资料库存储空间不足：当前已用 ${formatQuotaBytesZh(q.used_bytes)} / 上限 ${q.quota_mb} MB（剩余 ${formatQuotaBytesZh(remain)}），无法写入 ${formatQuotaBytesZh(need)}。请清理不需要的文件或清空回收站后重试`,
+      413,
+    )
+  }
+}
+
+// 会议录音 30s 分片防丢追加与定稿归档（直接写入 个人上传与笔记/会议录音/ 正式音频文件，关页零丢失）
+function sanitizeRecordingId(rawId) {
+  const clean = String(rawId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64)
+  if (!clean) throw new LibraryPathError('缺少有效的录音会话标识 recordingId', 400)
+  return clean
+}
+
+function formatRecordingTimestamp(nowMs = Date.now()) {
+  const parts = {}
+  for (const p of new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).formatToParts(new Date(nowMs))) {
+    parts[p.type] = p.value
+  }
+  const hh = parts.hour === '24' ? '00' : parts.hour
+  return `${parts.year}${parts.month}${parts.day}_${hh}${parts.minute}${parts.second}`
+}
+
+export function appendMeetingRecordingChunk({
+  wsRoot = WS_ROOT,
+  stateFile = ACTIVE_RECORDINGS_FILE,
+  recordingId,
+  chunkBuffer,
+  ext = '.webm',
+  title = '',
+} = {}) {
+  const recId = sanitizeRecordingId(recordingId)
+  if (!Buffer.isBuffer(chunkBuffer) || chunkBuffer.byteLength === 0) {
+    throw new LibraryPathError('录音分片数据为空', 400)
+  }
+
+  const allowedRecExts = new Set(['.webm', '.mp3', '.m4a', '.wav', '.ogg'])
+  const normExt = allowedRecExts.has(String(ext || '').toLowerCase())
+    ? String(ext).toLowerCase()
+    : '.webm'
+
+  const { fullPath: recDirFull, relPath: recDirRel } = resolveSafeWorkspacePath(
+    wsRoot,
+    MEETING_RECORDINGS_SUBFOLDER,
+  )
+  fs.mkdirSync(recDirFull, { recursive: true })
+
+  const state = loadJsonFile(stateFile, {})
+  let sessionMeta = state[recId]
+  let targetFull = ''
+
+  if (sessionMeta && sessionMeta.relPath) {
+    try {
+      const resolved = resolveSafeWorkspacePath(wsRoot, sessionMeta.relPath)
+      if (fs.existsSync(resolved.fullPath)) {
+        targetFull = resolved.fullPath
+      }
+    } catch {
+      targetFull = ''
+    }
+  }
+
+  if (!targetFull) {
+    const baseStem =
+      sanitizeSegmentName(title, { allowDotExt: false }) ||
+      `会议录音_${formatRecordingTimestamp()}`
+    const desiredFilename = baseStem.toLowerCase().endsWith(normExt)
+      ? baseStem
+      : `${baseStem}${normExt}`
+    const allocated = allocateNonConflictingPath(recDirFull, desiredFilename)
+    targetFull = allocated.fullPath
+    const relPath = `${recDirRel}/${allocated.filename}`
+    sessionMeta = {
+      recordingId: recId,
+      relPath,
+      filename: allocated.filename,
+      ext: normExt,
+      createdAt: new Date().toISOString(),
+    }
+    state[recId] = sessionMeta
+  }
+
+  const existingSize = fs.existsSync(targetFull) ? fs.statSync(targetFull).size : 0
+  if (existingSize + chunkBuffer.byteLength > MAX_UPLOAD_BYTES) {
+    throw new LibraryPathError('会议录音总大小超出 200 MB 上限', 413)
+  }
+
+  fs.appendFileSync(targetFull, chunkBuffer)
+  const st = fs.statSync(targetFull)
+  sessionMeta.updatedAt = new Date(st.mtimeMs).toISOString()
+  sessionMeta.size_bytes = st.size
+  state[recId] = sessionMeta
+  saveJsonFileAtomic(stateFile, state)
+
+  return {
+    recordingId: recId,
+    relPath: sessionMeta.relPath,
+    filename: sessionMeta.filename,
+    size_bytes: st.size,
+  }
+}
+
+export function finalizeMeetingRecording({
+  wsRoot = WS_ROOT,
+  stateFile = ACTIVE_RECORDINGS_FILE,
+  recordingId,
+  title = '',
+} = {}) {
+  const recId = sanitizeRecordingId(recordingId)
+  const state = loadJsonFile(stateFile, {})
+  const sessionMeta = state[recId]
+  if (!sessionMeta || !sessionMeta.relPath) {
+    throw new LibraryPathError('未找到进行中的会议录音记录', 404)
+  }
+
+  const { fullPath: curFull, relPath: curRel } = resolveSafeWorkspacePath(wsRoot, sessionMeta.relPath)
+  if (!fs.existsSync(curFull)) {
+    delete state[recId]
+    saveJsonFileAtomic(stateFile, state)
+    throw new LibraryPathError('录音文件不存在或已被移除', 404)
+  }
+
+  let finalFull = curFull
+  let finalRel = curRel
+  let finalFilename = path.basename(curFull)
+  const curExt = path.extname(finalFilename).toLowerCase()
+
+  const customStem = sanitizeSegmentName(title, { allowDotExt: false })
+  if (customStem) {
+    const desiredName = customStem.toLowerCase().endsWith(curExt)
+      ? customStem
+      : `${customStem}${curExt}`
+    if (desiredName !== finalFilename) {
+      const dirFull = path.dirname(curFull)
+      const dirRel = path.posix.dirname(curRel) === '.' ? '' : path.posix.dirname(curRel)
+      const allocated = allocateNonConflictingPath(dirFull, desiredName)
+      moveFileAcrossDevices(curFull, allocated.fullPath)
+      finalFull = allocated.fullPath
+      finalFilename = allocated.filename
+      finalRel = dirRel ? `${dirRel}/${finalFilename}` : finalFilename
+    }
+  }
+
+  delete state[recId]
+  saveJsonFileAtomic(stateFile, state)
+  const st = fs.statSync(finalFull)
+  return {
+    id: finalRel,
+    relPath: finalRel,
+    parentPath: path.posix.dirname(finalRel) === '.' ? '' : path.posix.dirname(finalRel),
+    name: finalFilename,
+    title: finalFilename,
+    ext: curExt,
+    size_bytes: st.size,
+    updated_at: new Date(st.mtimeMs).toISOString(),
   }
 }
 
@@ -451,6 +1140,31 @@ export function ensureWorkspaceEmployeeFolders({
   return { ensured: [...wanted], created }
 }
 
+const FORMAL_OFFICE_EXTS = new Set([
+  '.docx',
+  '.xlsx',
+  '.pptx',
+  '.pdf',
+  '.ofd',
+  '.doc',
+  '.xls',
+  '.ppt',
+  '.csv',
+  '.txt',
+  '.md',
+])
+
+const PROCESS_META_EXTS = new Set(['.db', '.sqlite', '.sqlite3', '.json', '.jsonl', '.log'])
+
+function fileDisplayPriority(entry) {
+  const nameLower = String(entry?.name || '').toLowerCase()
+  if (nameLower === 'agents.md' || nameLower === 'claude.md') return 2
+  const ext = String(entry?.ext || path.extname(nameLower)).toLowerCase()
+  if (PROCESS_META_EXTS.has(ext)) return 2
+  if (FORMAL_OFFICE_EXTS.has(ext)) return 0
+  return 1
+}
+
 function compareEntries(a, b, depth) {
   if (a.is_folder !== b.is_folder) return a.is_folder ? -1 : 1
   if (a.is_folder && depth === 0) {
@@ -458,8 +1172,12 @@ function compareEntries(a, b, depth) {
     const rankB = SYSTEM_TOP_ORDER.get(b.name) ?? 100
     if (rankA !== rankB) return rankA - rankB
   }
-  if (!a.is_folder && a.updated_ms !== b.updated_ms) {
-    return b.updated_ms - a.updated_ms
+  if (!a.is_folder) {
+    const prioDiff = fileDisplayPriority(a) - fileDisplayPriority(b)
+    if (prioDiff !== 0) return prioDiff
+    if (a.updated_ms !== b.updated_ms) {
+      return b.updated_ms - a.updated_ms
+    }
   }
   return a.name.localeCompare(b.name, 'zh-CN')
 }
@@ -566,7 +1284,12 @@ export function buildWorkspaceTree(wsRoot = WS_ROOT) {
   }
 
   const rootRes = walkDir(realRoot, '', 0)
-  flatFiles.sort((a, b) => b.updated_ms - a.updated_ms || a.name.localeCompare(b.name, 'zh-CN'))
+  flatFiles.sort(
+    (a, b) =>
+      fileDisplayPriority(a) - fileDisplayPriority(b) ||
+      b.updated_ms - a.updated_ms ||
+      a.name.localeCompare(b.name, 'zh-CN'),
+  )
 
   return {
     root: {
@@ -845,7 +1568,7 @@ function runOfficeTextExtractor(fullPath) {
 }
 
 export function extractIndexableText(fullPath, ext, sizeBytes, textCache = null, cacheKey = '') {
-  if (sizeBytes <= 0 || sizeBytes > MAX_UPLOAD_BYTES) return ''
+  if (sizeBytes <= 0 || sizeBytes > MAX_INDEX_FILE_BYTES) return ''
   const sig = (() => {
     try {
       const st = fs.statSync(fullPath)
@@ -1080,7 +1803,9 @@ export async function apply(ctx) {
 
   const runTidyAndSync = async () => {
     ensureWorkspaceEmployeeFolders()
+    purgeExpiredTrash(WS_ROOT)
     const res = runWorkspaceTidy()
+    invalidateQuotaCache()
     await syncPersonalIndex()
     return res
   }
@@ -1138,9 +1863,88 @@ export async function apply(ctx) {
     reg('/api/dsh-web-library/tree', ['GET'], async () => {
       ensureWorkspaceEmployeeFolders()
       const attSync = syncChatAttachmentsToPersonalFolder()
-      if (attSync.synced > 0) scheduleIndexSync(600)
+      if (attSync.synced > 0) {
+        invalidateQuotaCache()
+        scheduleIndexSync(600)
+      }
       const tree = buildWorkspaceTree(WS_ROOT)
       return jsonResp({ ok: true, ...tree })
+    })
+
+    reg('/api/dsh-web-library/files', ['GET'], async (req) => {
+      const u = new URL(req.url || '/', 'http://127.0.0.1')
+      const limit = Math.max(1, Math.min(100, Number(u.searchParams.get('limit') || 30)))
+      const tree = buildWorkspaceTree(WS_ROOT)
+      return jsonResp({ ok: true, items: tree.flatFiles.slice(0, limit) })
+    })
+
+    reg('/api/dsh-web-library/quota', ['GET'], async (req) => {
+      const u = new URL(req.url || '/', 'http://127.0.0.1')
+      const force = u.searchParams.get('refresh') === '1'
+      const quota = await computeWorkspaceQuota(WS_ROOT, { force })
+      return jsonResp({ ok: true, ...quota })
+    })
+
+    reg('/api/dsh-web-library/trash', ['GET'], async () => {
+      const items = listTrashItems(WS_ROOT)
+      return jsonResp({ ok: true, items, retention_days: TRASH_RETENTION_DAYS })
+    })
+
+    reg('/api/dsh-web-library/trash/restore', ['POST'], async (req) => {
+      const body = await req.json().catch(() => ({}))
+      const restored = restoreTrashItem(WS_ROOT, body.id)
+      invalidateQuotaCache()
+      scheduleIndexSync(600)
+      return jsonResp({ ok: true, ...restored })
+    })
+
+    reg('/api/dsh-web-library/trash/empty', ['POST'], async (req) => {
+      const body = await req.json().catch(() => ({}))
+      const res = emptyTrash(WS_ROOT, body.id || '')
+      invalidateQuotaCache()
+      return jsonResp({ ok: true, ...res })
+    })
+
+    reg('/api/dsh-web-library/recording/append', ['POST'], async (req) => {
+      const u = new URL(req.url || '/', 'http://127.0.0.1')
+      const ctype = String(req.headers?.get?.('content-type') || '').toLowerCase()
+      let recordingId = String(u.searchParams.get('recordingId') || '').trim()
+      let ext = String(u.searchParams.get('ext') || '.webm').trim()
+      let title = String(u.searchParams.get('title') || '').trim()
+      let chunkBuf = null
+
+      if (!recordingId && ctype.includes('application/json')) {
+        const body = await req.json().catch(() => ({}))
+        recordingId = String(body.recordingId || '').trim()
+        ext = String(body.ext || '.webm').trim()
+        title = String(body.title || '').trim()
+        chunkBuf = Buffer.from(String(body.chunk_b64 || ''), 'base64')
+      } else {
+        chunkBuf = Buffer.from(await req.arrayBuffer())
+      }
+
+      await assertWorkspaceQuotaAvailable(chunkBuf.byteLength, { wsRoot: WS_ROOT })
+      const res = appendMeetingRecordingChunk({
+        wsRoot: WS_ROOT,
+        recordingId,
+        chunkBuffer: chunkBuf,
+        ext,
+        title,
+      })
+      invalidateQuotaCache()
+      return jsonResp({ ok: true, ...res })
+    })
+
+    reg('/api/dsh-web-library/recording/finalize', ['POST'], async (req) => {
+      const body = await req.json().catch(() => ({}))
+      const file = finalizeMeetingRecording({
+        wsRoot: WS_ROOT,
+        recordingId: body.recordingId,
+        title: body.title || '',
+      })
+      invalidateQuotaCache()
+      scheduleIndexSync(800)
+      return jsonResp({ ok: true, file })
     })
 
     reg('/api/dsh-web-library/search', ['GET'], async (req) => {
@@ -1175,62 +1979,224 @@ export async function apply(ctx) {
       return jsonResp({ ok: true, relPath, name: path.basename(fullPath) })
     })
 
-    reg('/api/dsh-web-library/upload', ['POST'], async (req) => {
-      const u = new URL(req.url || '/', 'http://127.0.0.1')
-      const ctype = String(req.headers?.get?.('content-type') || '').toLowerCase()
-      let rawParent = ''
-      let rawFilename = ''
-      let buf = null
-
-      if (!u.searchParams.get('filename') && ctype.includes('application/json')) {
-        const body = await req.json().catch(() => ({}))
-        rawParent = String(body.parentPath || '').trim()
-        rawFilename = String(body.filename || body.title || '').trim()
-        buf = Buffer.from(String(body.content_b64 || ''), 'base64')
-      } else {
-        rawParent = String(u.searchParams.get('parentPath') || '').trim()
-        rawFilename = String(u.searchParams.get('filename') || '').trim()
-        buf = Buffer.from(await req.arrayBuffer())
+    const finalizeUploadedTempFile = async (rawParent, rawFilename, tmpFilePath, byteLen) => {
+      const cleanupTmp = () => {
+        try {
+          if (tmpFilePath && fs.existsSync(tmpFilePath)) fs.unlinkSync(tmpFilePath)
+        } catch {}
       }
+      try {
+        if (!rawFilename) {
+          throw new LibraryPathError('缺少上传文件名', 400)
+        }
+        if (byteLen > MAX_UPLOAD_BYTES) {
+          throw new LibraryPathError('单个上传文件不能超过 200 MB', 413)
+        }
+        const leafName = rawFilename.replace(/\\/g, '/').split('/').pop() || ''
+        const safeName = sanitizeSegmentName(leafName)
+        if (!safeName) {
+          throw new LibraryPathError('文件名不合法或属于受保护系统文件', 400)
+        }
+        await assertWorkspaceQuotaAvailable(byteLen, { wsRoot: WS_ROOT })
+        const effectiveParent = rawParent || PERSONAL_UPLOAD_FOLDER
+        const { fullPath: parentFull, relPath: parentRel } = resolveSafeWorkspacePath(
+          WS_ROOT,
+          effectiveParent,
+        )
+        fs.mkdirSync(parentFull, { recursive: true })
+        const allocated = allocateNonConflictingPath(parentFull, safeName)
+        moveFileAcrossDevices(tmpFilePath, allocated.fullPath)
 
-      if (!rawFilename) return jsonResp({ ok: false, error: '缺少上传文件名' }, 400)
-      if (!buf || buf.byteLength > MAX_UPLOAD_BYTES) {
-        return jsonResp({ ok: false, error: '单个上传文件不能超过 50 MB' }, 413)
+        const st = fs.statSync(allocated.fullPath)
+        const fileRel = `${parentRel}/${allocated.filename}`
+        invalidateQuotaCache()
+        scheduleIndexSync(800)
+        return {
+          ok: true,
+          file: {
+            id: fileRel,
+            relPath: fileRel,
+            parentPath: parentRel,
+            name: allocated.filename,
+            title: allocated.filename,
+            ext: path.extname(allocated.filename).toLowerCase(),
+            size_bytes: st.size,
+            updated_at: new Date(st.mtimeMs).toISOString(),
+          },
+        }
+      } catch (err) {
+        cleanupTmp()
+        throw err
       }
+    }
 
-      const leafName = rawFilename.replace(/\\/g, '/').split('/').pop() || ''
-      const safeName = sanitizeSegmentName(leafName)
-      if (!safeName) {
-        return jsonResp({ ok: false, error: '文件名不合法或属于受保护系统文件' }, 400)
-      }
+    const webServerSvc = scope.webServer || ctx.webServer || null
+    if (webServerSvc && typeof webServerSvc.register === 'function') {
+      scope.effect(
+        () =>
+          webServerSvc.register({
+            auth: 'required',
+            kind: 'exact',
+            path: '/api/dsh-web-library/upload',
+            handler: async (req, res, peer) => {
+              const sendNodeJson = (status, obj) => {
+                if (res.headersSent) return
+                const payload = JSON.stringify(obj)
+                res.writeHead(status, {
+                  'content-type': 'application/json; charset=utf-8',
+                  'content-length': Buffer.byteLength(payload),
+                })
+                res.end(payload)
+              }
+              let tmpFile = ''
+              try {
+                if (peer && peer.signal?.aborted) {
+                  sendNodeJson(401, { ok: false, error: 'unauthorized' })
+                  return
+                }
+                if (!peer && typeof scope.connection?.requestRejection === 'function') {
+                  const rej = scope.connection.requestRejection(req)
+                  if (rej) {
+                    sendNodeJson(typeof rej === 'number' ? rej : 401, { ok: false, error: 'unauthorized' })
+                    return
+                  }
+                }
+                if (String(req.method || '').toUpperCase() !== 'POST') {
+                  sendNodeJson(405, { ok: false, error: 'method not allowed' })
+                  return
+                }
 
-      // 根级未选定子目录时，默认存入「个人上传与笔记/」
-      const effectiveParent = rawParent || PERSONAL_UPLOAD_FOLDER
-      const { fullPath: parentFull, relPath: parentRel } = resolveSafeWorkspacePath(
-        WS_ROOT,
-        effectiveParent,
+                const u = new URL(req.url || '/', 'http://127.0.0.1')
+                const ctype = String(req.headers['content-type'] || '').toLowerCase()
+                const { fullPath: realRoot } = resolveSafeWorkspacePath(WS_ROOT, '', { allowRoot: true })
+                const stageDir = path.join(realRoot, '.univer-office-cache', 'upload-staging')
+                fs.mkdirSync(stageDir, { recursive: true })
+                tmpFile = path.join(
+                  stageDir,
+                  `up_${Date.now()}_${crypto.randomBytes(6).toString('hex')}.part`,
+                )
+
+                if (!u.searchParams.get('filename') && ctype.includes('application/json')) {
+                  const chunks = []
+                  let rawTotal = 0
+                  for await (const chunk of req) {
+                    rawTotal += chunk.length
+                    if (rawTotal > Math.ceil(MAX_UPLOAD_BYTES * 1.4)) {
+                      sendNodeJson(413, { ok: false, error: '单个上传文件不能超过 200 MB' })
+                      return
+                    }
+                    chunks.push(chunk)
+                  }
+                  const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
+                  const buf = Buffer.from(String(body.content_b64 || ''), 'base64')
+                  fs.writeFileSync(tmpFile, buf)
+                  const out = await finalizeUploadedTempFile(
+                    String(body.parentPath || '').trim(),
+                    String(body.filename || body.title || '').trim(),
+                    tmpFile,
+                    buf.byteLength,
+                  )
+                  sendNodeJson(200, out)
+                  return
+                }
+
+                const rawParent = String(u.searchParams.get('parentPath') || '').trim()
+                const rawFilename = String(u.searchParams.get('filename') || '').trim()
+                let written = 0
+                let exceeded = false
+                const ws = fs.createWriteStream(tmpFile)
+                try {
+                  for await (const chunk of req) {
+                    written += chunk.length
+                    if (written > MAX_UPLOAD_BYTES) {
+                      exceeded = true
+                      break
+                    }
+                    if (!ws.write(chunk)) {
+                      await new Promise((r) => ws.once('drain', r))
+                    }
+                  }
+                } finally {
+                  await new Promise((r) => ws.end(r))
+                }
+                if (exceeded) {
+                  try { fs.unlinkSync(tmpFile) } catch {}
+                  sendNodeJson(413, { ok: false, error: '单个上传文件不能超过 200 MB' })
+                  return
+                }
+                const out = await finalizeUploadedTempFile(rawParent, rawFilename, tmpFile, written)
+                sendNodeJson(200, out)
+              } catch (err) {
+                if (tmpFile) {
+                  try {
+                    if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile)
+                  } catch {}
+                }
+                if (err instanceof LibraryPathError) {
+                  sendNodeJson(err.status || 400, { ok: false, error: err.message })
+                  return
+                }
+                sendNodeJson(500, { ok: false, error: String(err?.message || '上传文件失败') })
+              }
+            },
+          }),
+        'dsh-web-library: streaming POST /api/dsh-web-library/upload',
       )
-      fs.mkdirSync(parentFull, { recursive: true })
-      const allocated = allocateNonConflictingPath(parentFull, safeName)
-      fs.writeFileSync(allocated.fullPath, buf)
+    } else {
+      reg('/api/dsh-web-library/upload', ['POST'], async (req) => {
+        const u = new URL(req.url || '/', 'http://127.0.0.1')
+        const ctype = String(req.headers?.get?.('content-type') || '').toLowerCase()
+        const { fullPath: realRoot } = resolveSafeWorkspacePath(WS_ROOT, '', { allowRoot: true })
+        const stageDir = path.join(realRoot, '.univer-office-cache', 'upload-staging')
+        fs.mkdirSync(stageDir, { recursive: true })
+        const tmpFile = path.join(
+          stageDir,
+          `up_${Date.now()}_${crypto.randomBytes(6).toString('hex')}.part`,
+        )
 
-      const st = fs.statSync(allocated.fullPath)
-      const fileRel = `${parentRel}/${allocated.filename}`
-      scheduleIndexSync(800)
-      return jsonResp({
-        ok: true,
-        file: {
-          id: fileRel,
-          relPath: fileRel,
-          parentPath: parentRel,
-          name: allocated.filename,
-          title: allocated.filename,
-          ext: path.extname(allocated.filename).toLowerCase(),
-          size_bytes: st.size,
-          updated_at: new Date(st.mtimeMs).toISOString(),
-        },
+        if (!u.searchParams.get('filename') && ctype.includes('application/json')) {
+          const body = await req.json().catch(() => ({}))
+          const buf = Buffer.from(String(body.content_b64 || ''), 'base64')
+          fs.writeFileSync(tmpFile, buf)
+          return jsonResp(
+            await finalizeUploadedTempFile(
+              String(body.parentPath || '').trim(),
+              String(body.filename || body.title || '').trim(),
+              tmpFile,
+              buf.byteLength,
+            ),
+          )
+        }
+
+        const rawParent = String(u.searchParams.get('parentPath') || '').trim()
+        const rawFilename = String(u.searchParams.get('filename') || '').trim()
+        if (req.body && typeof req.body[Symbol.asyncIterator] === 'function') {
+          let written = 0
+          const ws = fs.createWriteStream(tmpFile)
+          try {
+            for await (const chunk of req.body) {
+              const bufChunk = Buffer.from(chunk)
+              written += bufChunk.byteLength
+              if (written > MAX_UPLOAD_BYTES) {
+                ws.destroy()
+                try { fs.unlinkSync(tmpFile) } catch {}
+                return jsonResp({ ok: false, error: '单个上传文件不能超过 200 MB' }, 413)
+              }
+              if (!ws.write(bufChunk)) {
+                await new Promise((r) => ws.once('drain', r))
+              }
+            }
+          } finally {
+            await new Promise((r) => ws.end(r))
+          }
+          return jsonResp(await finalizeUploadedTempFile(rawParent, rawFilename, tmpFile, written))
+        }
+
+        const buf = Buffer.from(await req.arrayBuffer())
+        fs.writeFileSync(tmpFile, buf)
+        return jsonResp(await finalizeUploadedTempFile(rawParent, rawFilename, tmpFile, buf.byteLength))
       })
-    })
+    }
 
     reg('/api/dsh-web-library/move', ['POST'], async (req) => {
       const body = await req.json().catch(() => ({}))
@@ -1295,21 +2261,36 @@ export async function apply(ctx) {
     reg('/api/dsh-web-library/delete', ['POST'], async (req) => {
       const body = await req.json().catch(() => ({}))
       const targetRaw = String(body.path || '').trim()
-      const { fullPath, relPath } = resolveSafeWorkspacePath(WS_ROOT, targetRaw)
-      if (!fs.existsSync(fullPath)) {
-        return jsonResp({ ok: false, error: '目标文件或文件夹不存在' }, 404)
+      if (body.permanent === true) {
+        const { fullPath, relPath } = resolveSafeWorkspacePath(WS_ROOT, targetRaw)
+        if (!fs.existsSync(fullPath)) {
+          return jsonResp({ ok: false, error: '目标文件或文件夹不存在' }, 404)
+        }
+        fs.rmSync(fullPath, { recursive: true, force: false })
+        invalidateQuotaCache()
+        scheduleIndexSync(600)
+        return jsonResp({ ok: true, deleted: relPath, permanent: true })
       }
-      fs.rmSync(fullPath, { recursive: true, force: false })
+      const trashed = moveToTrash(WS_ROOT, targetRaw)
+      invalidateQuotaCache()
       scheduleIndexSync(600)
-      return jsonResp({ ok: true, deleted: relPath })
+      return jsonResp({
+        ok: true,
+        deleted: trashed.origPath,
+        trashed,
+      })
     })
 
-    reg('/api/dsh-web-library/download', ['GET'], async (req) => {
+    reg('/api/dsh-web-library/download', ['GET', 'HEAD'], async (req) => {
       const u = new URL(req.url || '/', 'http://127.0.0.1')
       const targetRaw = u.searchParams.get('path') || ''
       const inline = u.searchParams.get('inline') === '1'
       const { fullPath } = resolveSafeWorkspacePath(WS_ROOT, targetRaw)
-      if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
+      if (!fs.existsSync(fullPath)) {
+        return jsonResp({ ok: false, error: '文件不存在' }, 404)
+      }
+      const st = fs.statSync(fullPath)
+      if (!st.isFile()) {
         return jsonResp({ ok: false, error: '文件不存在' }, 404)
       }
       const filename = path.basename(fullPath)
@@ -1321,16 +2302,90 @@ export async function apply(ctx) {
           ? 'application/octet-stream'
           : MIME_BY_EXT[ext] || 'application/octet-stream'
       const disposition = `${safeInline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(filename)}`
-      const buf = fs.readFileSync(fullPath)
-      return new Response(buf, {
+      const headers = {
+        'content-type': contentType,
+        'content-length': String(st.size),
+        'content-disposition': disposition,
+        'x-content-type-options': 'nosniff',
+        'cache-control': 'no-store',
+      }
+      if (req?.method === 'HEAD') {
+        return new Response(null, { status: 200, headers })
+      }
+      const stream = Readable.toWeb(fs.createReadStream(fullPath))
+      return new Response(stream, { status: 200, headers })
+    })
+
+    reg('/api/dsh-web-library/preview-ofd', ['POST'], async (req) => {
+      const body = await req.json().catch(() => ({}))
+      const targetRaw = String(body.path || '').trim()
+      const res = await renderOfdPreviewPdf(WS_ROOT, targetRaw)
+      return jsonResp({
+        ok: true,
+        source_rel_path: res.sourceRelPath,
+        preview_rel_path: res.previewRelPath,
+        preview_url: `/api/dsh-web-library/ofd-preview-pdf?path=${encodeURIComponent(res.sourceRelPath)}`,
+        filename: res.filename,
+        cached: res.cached,
+      })
+    })
+
+    reg('/api/dsh-web-library/ofd-preview-meta', ['GET'], async (req) => {
+      const u = new URL(req.url || '/', 'http://127.0.0.1')
+      const targetRaw = u.searchParams.get('path') || ''
+      const res = await renderOfdPreviewPdf(WS_ROOT, targetRaw)
+      return jsonResp({
+        ok: true,
+        source_rel_path: res.sourceRelPath,
+        preview_rel_path: res.previewRelPath,
+        preview_url: `/api/dsh-web-library/ofd-preview-pdf?path=${encodeURIComponent(res.sourceRelPath)}`,
+        filename: res.filename,
+        cached: res.cached,
+      })
+    })
+
+    reg('/api/dsh-web-library/ofd-preview-pdf', ['GET', 'HEAD'], async (req) => {
+      const u = new URL(req.url || '/', 'http://127.0.0.1')
+      const targetRaw = u.searchParams.get('path') || ''
+      const { pdfFullPath, filename } = await renderOfdPreviewPdf(WS_ROOT, targetRaw)
+      const st = fs.statSync(pdfFullPath)
+      const headers = {
+        'content-type': 'application/pdf',
+        'content-length': String(st.size),
+        'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(filename)}`,
+        'x-content-type-options': 'nosniff',
+        'cache-control': 'private, max-age=120',
+      }
+      if (req?.method === 'HEAD') {
+        return new Response(null, { status: 200, headers })
+      }
+      return new Response(Readable.toWeb(fs.createReadStream(pdfFullPath)), {
+        status: 200,
+        headers,
+      })
+    })
+
+    reg('/api/dsh-web-library/legacy-preview-pdf', ['GET'], async (req) => {
+      const u = new URL(req.url || '/', 'http://127.0.0.1')
+      const targetRaw = u.searchParams.get('path') || ''
+      const { pdfBuf, filename } = await renderLegacyOfficePreviewPdf(WS_ROOT, targetRaw)
+      return new Response(pdfBuf, {
         status: 200,
         headers: {
-          'content-type': contentType,
-          'content-disposition': disposition,
+          'content-type': 'application/pdf',
+          'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(filename)}`,
           'x-content-type-options': 'nosniff',
-          'cache-control': 'no-store',
+          'cache-control': 'private, max-age=60',
         },
       })
+    })
+
+    reg('/api/dsh-web-library/convert-legacy-office', ['POST'], async (req) => {
+      const body = await req.json().catch(() => ({}))
+      const targetRaw = String(body.path || '').trim()
+      const res = await convertLegacyOfficeToModern(WS_ROOT, targetRaw)
+      scheduleIndexSync(600)
+      return jsonResp({ ok: true, ...res })
     })
 
     reg('/api/dsh-web-library/tidy', ['POST'], async () => {

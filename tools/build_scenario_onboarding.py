@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""从单一事实源 docs/scenario-onboarding.md 生成《DSH平台场景接入手册.docx》与《渝电光明底座扩展开发手册与脚手架包.zip》。
+"""从单一事实源 docs/scenario-onboarding.md 生成《DSH平台场景接入手册.docx》与《渝电小信底座扩展开发手册与脚手架包.zip》。
 
-严守「渝电光明」纯底座边界与代码洁净度铁律：
+严守「渝电小信」纯底座边界与代码洁净度铁律：
 - 正文、选型总表、五类扩展实战、外部自动化唤醒契约与十条安全红线直接解析 docs/scenario-onboarding.md，零双份维护漂移；
 - 实机截图统一从 DSH_PLATFORM_SHOTS_DIR 环境变量或仓内 deploy/platform/assets/help/ 解析内嵌，零本机绝对路径硬编码；
 - 配套脚手架压缩包覆盖全部 5 大扩展类别（技能三态、MCP 连接器三态、数字员工、工作台插件、全栈业务应用 + 外部自动化唤醒），
@@ -33,7 +33,7 @@ from PIL import Image
 REPO = Path(__file__).resolve().parents[1]
 SRC_MD = REPO / "docs" / "scenario-onboarding.md"
 ONBOARD_DOCX = REPO / "docs" / "DSH平台场景接入手册.docx"
-EXT_KIT_ZIP = REPO / "docs" / "渝电光明底座扩展开发手册与脚手架包.zip"
+EXT_KIT_ZIP = REPO / "docs" / "渝电小信底座扩展开发手册与脚手架包.zip"
 HELP_ASSETS_DIR = REPO / "deploy" / "platform" / "assets" / "help"
 
 HEX_BRAND = "0F6B58"
@@ -213,7 +213,7 @@ def build_scenario_onboarding_docx() -> Path:
     hdr_p = sec.header.paragraphs[0]
     hdr_p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
     _set_run_font(
-        hdr_p.add_run("「渝电光明」人工智能平台底座 · 扩展能力与业务场景接入开发手册"),
+        hdr_p.add_run("「渝电小信」人工智能平台底座 · 扩展能力与业务场景接入开发手册"),
         size=8.5,
         color=RGB_MUTED,
     )
@@ -242,7 +242,7 @@ def build_scenario_onboarding_docx() -> Path:
     tp.alignment = WD_ALIGN_PARAGRAPH.CENTER
     tp.paragraph_format.space_before = Pt(28)
     tp.paragraph_format.space_after = Pt(6)
-    _set_run_font(tp.add_run("「渝电光明」扩展能力与业务场景接入手册"), size=20, bold=True, color=RGB_DARK)
+    _set_run_font(tp.add_run("「渝电小信」扩展能力与业务场景接入手册"), size=20, bold=True, color=RGB_DARK)
 
     sp = doc.add_paragraph()
     sp.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -453,7 +453,7 @@ def _make_admission_review_workbook_bytes() -> bytes:
     font_bold = Font(name="Microsoft YaHei", size=9.5, bold=True, color="102420")
 
     ws_chk.merge_cells("A1:H1")
-    ws_chk["A1"] = "「渝电光明」5 类扩展能力与垂直业务场景准入安全及技术契约评审清单"
+    ws_chk["A1"] = "「渝电小信」5 类扩展能力与垂直业务场景准入安全及技术契约评审清单"
     ws_chk["A1"].fill = f_banner
     ws_chk["A1"].font = font_banner
     ws_chk["A1"].alignment = Alignment(horizontal="center", vertical="center")
@@ -473,7 +473,7 @@ def _make_admission_review_workbook_bytes() -> bytes:
         ("R-02", "口令零留存红线", "代码、SKILL.md、文档与日志零明文口令/私钥；受控网页登录统一走个人持久会话实时交互手登", "全类别", "已满足"),
         ("R-03", "受控出站与防反控", "外部请求严守联网访问控制白名单与 SSRF 防护，严禁私拉隧道或通过受控浏览器访问 /ops 管理台", "skill/mcp/preset/app", "已满足"),
         ("R-04", "非浏览器禁写红线", "全栈应用写接口（POST/PUT/PATCH/DELETE）强制校验 X-DSH-Source: browser，拦截容器脚本伪造写请求", "app", "已满足"),
-        ("R-05", "组织隔离与按需开启", "通用基础能力默认开启；垂直业务连接器、专项插件与业务应用设为按需开启（default_enabled=false）并按 ISC 组织树授权", "全类别", "已满足"),
+        ("R-05", "人员精准授权与按需开启", "通用基础能力默认开启；垂直连接器、专项插件与业务应用设为按需开启（default_enabled=false）并按人员精准授权（assigned）", "全类别", "已满足"),
         ("R-06", "实名身份防伪造", "全栈后端仅信任同源网关注入的 X-DSH-User 实名头，严禁采信前端请求体传来的操作人账号", "app", "已满足"),
         ("R-07", "密钥单向掩码存储", "远程 MCP 鉴权请求头与 ak-... 外部自动化密钥单向加密/哈希存储，界面与响应零明文回显", "mcp/app", "已满足"),
         ("R-08", "归档与路径安全", "包内禁含 ../ 或软链接，SKILL.md name 合法无 @ 前缀，严禁占用保留服务名，回复禁露服务器底层路径", "全类别", "已满足"),
@@ -519,7 +519,7 @@ def _make_admission_review_workbook_bytes() -> bytes:
         ws_chk.column_dimensions[get_column_letter(ci)].width = w
 
     ws_info.merge_cells("A1:D1")
-    ws_info["A1"] = "「渝电光明」扩展能力与垂直业务场景准入申请审批单"
+    ws_info["A1"] = "「渝电小信」扩展能力与垂直业务场景准入申请审批单"
     ws_info["A1"].fill = f_banner
     ws_info["A1"].font = font_banner
     ws_info["A1"].alignment = Alignment(horizontal="center", vertical="center")
@@ -667,38 +667,10 @@ def build_extension_starter_kit_zip() -> Path:
         "if __name__ == '__main__':\n"
         "    main()\n"
     )
-    script_skill_pkg = json.dumps(
-        {
-            "name": "skill-budget-checker",
-            "version": "1.0.0",
-            "description": "运行确定性 Python 脚本核对 Excel 预算明细表超支项并生成核查通报 Word 文档",
-            "dsh": {"kind": "skill", "title": "预算明细表确定性对账核查"},
-        },
-        ensure_ascii=False,
-        indent=2,
-    ) + "\n"
-    pack_skill_tgz_py = (
-        '"""纯 Python 一键生成可经 /ops「导入标准包 (.tgz)」导入的复合脚本技能包。"""\n'
-        "from pathlib import Path\n"
-        "import tarfile\n\n"
-        "HERE = Path(__file__).resolve().parent\n"
-        "OUT = HERE / 'skill-budget-checker-1.0.0.tgz'\n"
-        "with tarfile.open(OUT, 'w:gz') as tf:\n"
-        "    for rel in ('package.json', 'SKILL.md', 'scripts/check_budget_table.py'):\n"
-        "        tf.add(HERE / rel, arcname=f'package/{rel}')\n"
-        "print('Generated:', OUT)\n"
-    )
     script_skill_zip = _pack_zip_bytes(
         [
             ("SKILL.md", script_skill_md),
             ("scripts/check_budget_table.py", script_skill_py),
-        ]
-    )
-    script_skill_tgz = _pack_tgz_bytes(
-        [
-            ("package/package.json", script_skill_pkg),
-            ("package/SKILL.md", script_skill_md),
-            ("package/scripts/check_budget_table.py", script_skill_py),
         ]
     )
 
@@ -757,54 +729,37 @@ def build_extension_starter_kit_zip() -> Path:
     )
     mcp_remote_reqs = "fastapi>=0.115.0\nuvicorn>=0.30.0\n"
 
-    mcp_decl_pkg = json.dumps(
+    mcp_connector_cfg = json.dumps(
         {
             "name": "mcp-device-ledger",
-            "version": "1.0.0",
-            "description": "实时查询机房设备维保台账与巡检工单进度（声明式远程连接器包）",
-            "dsh": {
-                "kind": "mcp",
-                "title": "设备维保台账查询连接器",
-                "mcp": {
-                    "transport": "streamable-http",
-                    "url": "http://10.20.30.50:8200/mcp",
-                    "headers": {"X-Instance-Token": "${JUPYTERHUB_API_TOKEN}"},
-                },
-            },
+            "title": "设备维保台账查询连接器",
+            "transport": "streamable-http",
+            "url": "http://10.20.30.50:8200/mcp",
+            "headers": {"X-Instance-Token": "${JUPYTERHUB_API_TOKEN}"},
         },
         ensure_ascii=False,
         indent=2,
     ) + "\n"
-    pack_decl_mcp_py = (
-        '"""纯 Python 一键生成声明式 MCP 连接器 .tgz 标准包。"""\n'
-        "from pathlib import Path\n"
-        "import tarfile\n\n"
-        "HERE = Path(__file__).resolve().parent\n"
-        "OUT = HERE / 'mcp-device-ledger-1.0.0.tgz'\n"
-        "with tarfile.open(OUT, 'w:gz') as tf:\n"
-        "    tf.add(HERE / 'package.json', arcname='package/package.json')\n"
-        "print('Generated:', OUT)\n"
-    )
-    mcp_decl_tgz = _pack_tgz_bytes([("package/package.json", mcp_decl_pkg)])
 
     mcp_hosted_pkg = json.dumps(
         {
-            "name": "mcp-equip-hosted",
+            "name": "dsh-mcp-equip-hosted",
             "version": "1.0.0",
-            "description": "随包附带服务端容器源码的自托管设备台账连接器一体包",
+            "type": "module",
+            "main": "host.js",
+            "description": "随包附带服务端容器源码的原生托管设备台账连接器服务包",
             "dsh": {
-                "kind": "mcp",
-                "title": "自托管设备台账连接器",
-                "backend": {"serviceName": "equip-mcp", "port": 8000},
-                "mcp": {
-                    "transport": "streamable-http",
-                    "url": "http://dsh-app-equip-mcp:8000/mcp",
-                },
+                "kind": "plugin",
+                "title": "自托管设备台账连接器服务",
+                "backend": {"serviceName": "equip-mcp", "port": 8000, "healthz": "/healthz"},
+                "bundle": {"patch": "./cordis.patch.yml"},
             },
         },
         ensure_ascii=False,
         indent=2,
     ) + "\n"
+    mcp_hosted_patch = "- insert:\n    - id: dsh-mcp-equip-hosted\n      name: ./host.js\n"
+    mcp_hosted_host = "export const name = 'dsh-mcp-equip-hosted';\nexport function apply() {}\n"
     mcp_hosted_dockerfile = (
         "FROM python:3.12-slim\n"
         "WORKDIR /app\n"
@@ -815,12 +770,12 @@ def build_extension_starter_kit_zip() -> Path:
         'CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]\n'
     )
     pack_hosted_mcp_py = (
-        '"""一键打包带 service/Dockerfile 的自托管容器连接器 .tgz。"""\n'
+        '"""一键打包带 service/Dockerfile 的原生托管服务连接器 .tgz。"""\n'
         "from pathlib import Path\n"
         "import tarfile\n\n"
         "HERE = Path(__file__).resolve().parent\n"
-        "OUT = HERE / 'mcp-equip-hosted-1.0.0.tgz'\n"
-        "for_pack = ('package.json', 'service/Dockerfile', 'service/requirements.txt', 'service/app.py')\n"
+        "OUT = HERE / 'dsh-mcp-equip-hosted-1.0.0.tgz'\n"
+        "for_pack = ('package.json', 'cordis.patch.yml', 'host.js', 'service/Dockerfile', 'service/requirements.txt', 'service/app.py')\n"
         "with tarfile.open(OUT, 'w:gz') as tf:\n"
         "    for rel in for_pack:\n"
         "        tf.add(HERE / rel, arcname=f'package/{rel}')\n"
@@ -829,6 +784,8 @@ def build_extension_starter_kit_zip() -> Path:
     mcp_hosted_tgz = _pack_tgz_bytes(
         [
             ("package/package.json", mcp_hosted_pkg),
+            ("package/cordis.patch.yml", mcp_hosted_patch),
+            ("package/host.js", mcp_hosted_host),
             ("package/service/Dockerfile", mcp_hosted_dockerfile),
             ("package/service/requirements.txt", mcp_remote_reqs),
             ("package/service/app.py", mcp_remote_app_py),
@@ -836,52 +793,59 @@ def build_extension_starter_kit_zip() -> Path:
     )
 
     # =========================================================================
-    # 03. 数字员工（Preset）脚手架
+    # 03. 原生 @deepseek-ai/dsh-agent-preset 数字员工包脚手架
     # =========================================================================
     preset_pkg = json.dumps(
         {
-            "name": "preset-equip-inspector",
+            "name": "dsh-preset-equip-inspector",
             "version": "1.0.0",
-            "description": "预绑设备维保台账查询连接器与巡检通报技能，一站式完成台账核查与标准通报成稿。",
+            "type": "module",
+            "main": "host.js",
+            "description": "原生 DSH Agent Preset 数字员工标准包样板（导入时自动合入数字员工目录）。",
             "dsh": {
-                "kind": "preset",
-                "title": "设备巡检与台账专员",
-                "preset": {
-                    "id": "equip-inspector",
-                    "name": "设备巡检与台账专员",
-                    "avatar": "巡",
-                    "roleTitle": "运检支撑 · 台账查询与通报成稿",
-                    "description": "结合设备台账连接器与巡检母版技能，精准核查在运状态并输出标准通报文档。",
-                    "starterPrompts": [
-                        "查询核心机房精密空调维保台账状态，排查即将到期的设备清单",
-                        "根据我上传的本周机房巡检记录表，按三级缺陷标准定级并输出正式通报 .docx",
-                        "汇总本月各班组巡检消缺完成率并绘制对比柱状图",
-                    ],
-                    "skillNames": ["comm-room-inspection-report", "skill-excel-reconcile"],
-                    "mcpServers": ["platform", "mcp-device-ledger", "mcp-time"],
-                    "playwright": False,
-                    "systemPrompt": (
-                        "你是「设备巡检与台账专员」。查询设备状态优先调用 mcp-device-ledger 工具，"
-                        "核对表格调用 skill-excel-reconcile 脚本，编制通报遵循 comm-room-inspection-report 规范。"
-                        "严禁编造设备编号，生成文档保存在个人资料库本专员目录下，回复中严禁露出服务器底层绝对路径。"
-                    ),
-                },
+                "kind": "plugin",
+                "title": "设备巡检与台账专员扩展包",
+                "bundle": {"patch": "./cordis.patch.yml"},
             },
         },
         ensure_ascii=False,
         indent=2,
     ) + "\n"
+    preset_patch_yml = (
+        "- insert:\n"
+        "    - id: preset-equip-inspector\n"
+        "      name: '@deepseek-ai/dsh-agent-preset'\n"
+        "      config:\n"
+        "        id: equip-inspector\n"
+        "        name: 设备巡检与台账专员\n"
+        "        description: 结合设备台账连接器与巡检母版技能，精准核查在运状态并输出标准通报文档。\n"
+        "        order: 25\n"
+        "        starterPrompts:\n"
+        "          - 查询核心机房精密空调维保台账状态，排查即将到期的设备清单\n"
+        "          - 根据我上传的本周机房巡检记录表，按三级缺陷标准定级并输出正式通报 .docx\n"
+        "          - 汇总本月各班组巡检消缺完成率并绘制对比柱状图\n"
+        "        systemPrompt: >-\n"
+        "          你是「设备巡检与台账专员」。严禁编造设备编号，生成文档保存在个人资料库本专员目录下。\n"
+    )
+    preset_host_js = "export const name = 'dsh-preset-equip-inspector';\nexport function apply() {}\n"
     pack_preset_py = (
-        '"""纯 Python 一键生成数字员工 .tgz 标准包。"""\n'
+        '"""纯 Python 一键生成原生 DSH Agent Preset 数字员工 .tgz 标准包。"""\n'
         "from pathlib import Path\n"
         "import tarfile\n\n"
         "HERE = Path(__file__).resolve().parent\n"
-        "OUT = HERE / 'preset-equip-inspector-1.0.0.tgz'\n"
+        "OUT = HERE / 'dsh-preset-equip-inspector-1.0.0.tgz'\n"
         "with tarfile.open(OUT, 'w:gz') as tf:\n"
-        "    tf.add(HERE / 'package.json', arcname='package/package.json')\n"
+        "    for rel in ('package.json', 'cordis.patch.yml', 'host.js'):\n"
+        "        tf.add(HERE / rel, arcname=f'package/{rel}')\n"
         "print('Generated:', OUT)\n"
     )
-    preset_tgz = _pack_tgz_bytes([("package/package.json", preset_pkg)])
+    preset_tgz = _pack_tgz_bytes(
+        [
+            ("package/package.json", preset_pkg),
+            ("package/cordis.patch.yml", preset_patch_yml),
+            ("package/host.js", preset_host_js),
+        ]
+    )
 
     # =========================================================================
     # 04. 工作台插件（Workbench Plugin，无 business-app 标记）脚手架
@@ -1026,7 +990,18 @@ def build_extension_starter_kit_zip() -> Path:
         ensure_ascii=False,
         indent=2,
     ) + "\n"
-    app_patch_yml = "- insert:\n    - id: dsh-web-equip-ledger\n      name: ./host.js\n"
+    app_patch_yml = (
+        "- insert:\n"
+        "    - id: dsh-web-equip-ledger\n"
+        "      name: ./host.js\n"
+        "    - id: preset-equip-ledger-assistant\n"
+        "      name: '@deepseek-ai/dsh-agent-preset'\n"
+        "      config:\n"
+        "        id: equip-ledger-assistant\n"
+        "        name: 设备借还核查专员\n"
+        "        description: 随设备借用业务应用同源分发的原生数字员工，协助盘点逾期未还仪器并导出催还清单。\n"
+        "        order: 28\n"
+    )
     app_host_js = "export const name = 'dsh-web-equip-ledger';\nexport function apply() {}\n"
     app_client_js = (
         "window.__ModuleLoader__.load({\n"
@@ -1357,7 +1332,7 @@ def build_extension_starter_kit_zip() -> Path:
     )
 
     review_xlsx = _make_admission_review_workbook_bytes()
-    root = "渝电光明底座扩展开发手册与脚手架包"
+    root = "渝电小信底座扩展开发手册与脚手架包"
     with zipfile.ZipFile(EXT_KIT_ZIP, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         # 顶层核心交付件
         zf.write(ONBOARD_DOCX, arcname=f"{root}/DSH平台场景接入手册.docx")
@@ -1368,7 +1343,7 @@ def build_extension_starter_kit_zip() -> Path:
         if tokens_css.is_file():
             zf.write(tokens_css, arcname=f"{root}/tokens.css")
 
-        # 类别 1：技能三态
+        # 类别 1：标准 Agent Skills (.md / .zip)
         s1 = f"{root}/scaffolds/01-skills"
         zf.writestr(f"{s1}/01-pure-sop-skill.md", sop_skill_md.encode("utf-8"))
         zf.writestr(f"{s1}/02-template-ref-skill/SKILL.md", tpl_skill_md.encode("utf-8"))
@@ -1377,30 +1352,29 @@ def build_extension_starter_kit_zip() -> Path:
         zf.writestr(f"{s1}/02-template-ref-skill.zip", tpl_skill_zip)
         zf.writestr(f"{s1}/03-script-skill/SKILL.md", script_skill_md.encode("utf-8"))
         zf.writestr(f"{s1}/03-script-skill/scripts/check_budget_table.py", script_skill_py.encode("utf-8"))
-        zf.writestr(f"{s1}/03-script-skill/package.json", script_skill_pkg.encode("utf-8"))
-        zf.writestr(f"{s1}/03-script-skill/pack_skill_tgz.py", pack_skill_tgz_py.encode("utf-8"))
         zf.writestr(f"{s1}/03-script-skill.zip", script_skill_zip)
-        zf.writestr(f"{s1}/skill-budget-checker-1.0.0.tgz", script_skill_tgz)
 
-        # 类别 2：MCP 连接器三态
+        # 类别 2：MCP 连接器与原生托管服务包
         s2 = f"{root}/scaffolds/02-mcp-connectors"
         zf.writestr(f"{s2}/remote-http-mcp-server/app.py", mcp_remote_app_py.encode("utf-8"))
         zf.writestr(f"{s2}/remote-http-mcp-server/requirements.txt", mcp_remote_reqs.encode("utf-8"))
-        zf.writestr(f"{s2}/declarative-mcp-pkg/package.json", mcp_decl_pkg.encode("utf-8"))
-        zf.writestr(f"{s2}/declarative-mcp-pkg/pack_mcp_tgz.py", pack_decl_mcp_py.encode("utf-8"))
-        zf.writestr(f"{s2}/declarative-mcp-pkg/mcp-device-ledger-1.0.0.tgz", mcp_decl_tgz)
+        zf.writestr(f"{s2}/remote-http-mcp-server/connector-config.json", mcp_connector_cfg.encode("utf-8"))
         zf.writestr(f"{s2}/self-hosted-mcp-pkg/package.json", mcp_hosted_pkg.encode("utf-8"))
+        zf.writestr(f"{s2}/self-hosted-mcp-pkg/cordis.patch.yml", mcp_hosted_patch.encode("utf-8"))
+        zf.writestr(f"{s2}/self-hosted-mcp-pkg/host.js", mcp_hosted_host.encode("utf-8"))
         zf.writestr(f"{s2}/self-hosted-mcp-pkg/service/Dockerfile", mcp_hosted_dockerfile.encode("utf-8"))
         zf.writestr(f"{s2}/self-hosted-mcp-pkg/service/requirements.txt", mcp_remote_reqs.encode("utf-8"))
         zf.writestr(f"{s2}/self-hosted-mcp-pkg/service/app.py", mcp_remote_app_py.encode("utf-8"))
         zf.writestr(f"{s2}/self-hosted-mcp-pkg/pack_self_hosted_mcp_tgz.py", pack_hosted_mcp_py.encode("utf-8"))
-        zf.writestr(f"{s2}/self-hosted-mcp-pkg/mcp-equip-hosted-1.0.0.tgz", mcp_hosted_tgz)
+        zf.writestr(f"{s2}/self-hosted-mcp-pkg/dsh-mcp-equip-hosted-1.0.0.tgz", mcp_hosted_tgz)
 
-        # 类别 3：数字员工
-        s3 = f"{root}/scaffolds/03-digital-employee/preset-equip-inspector"
+        # 类别 3：原生 @deepseek-ai/dsh-agent-preset 数字员工
+        s3 = f"{root}/scaffolds/03-digital-employee/dsh-preset-equip-inspector"
         zf.writestr(f"{s3}/package.json", preset_pkg.encode("utf-8"))
+        zf.writestr(f"{s3}/cordis.patch.yml", preset_patch_yml.encode("utf-8"))
+        zf.writestr(f"{s3}/host.js", preset_host_js.encode("utf-8"))
         zf.writestr(f"{s3}/pack_preset_tgz.py", pack_preset_py.encode("utf-8"))
-        zf.writestr(f"{s3}/preset-equip-inspector-1.0.0.tgz", preset_tgz)
+        zf.writestr(f"{s3}/dsh-preset-equip-inspector-1.0.0.tgz", preset_tgz)
 
         # 类别 4：工作台插件
         s4 = f"{root}/scaffolds/04-workbench-plugin/dsh-custom-panel"

@@ -52,27 +52,41 @@ class IntranetAuthenticator(NativeAuthenticator):
         return username
 
     def _strip_builtin_admin_role(self):
-        """内置 admin 角色含 access:servers（能进别人的实例），平台用
-        自建 platform-admin 角色代替（见 jupyterhub_config.load_roles）。
-        早期配置可能给账号授过 admin，撤销所有残留授予。"""
+        """剥离 JupyterHub 内置 admin 角色与 users.admin 标志位，统一收敛至受控
+        platform-admin 角色与分组（跨实例访问由实例 front-proxy 强制施加只读护栏并记审计）。"""
         role = orm.Role.find(self.db, "admin")
-        if role is None:
-            return
-        holders = [u for u in self.db.query(orm.User).all() if role in u.roles]
-        for user in holders:
-            user.roles.remove(role)
-        # users.admin=True 的账号会在每次启动时被重新授回 admin 角色，
-        # 标志位也要清掉
+        holders = []
+        if role is not None:
+            holders = [u for u in self.db.query(orm.User).all() if role in u.roles]
+            for user in holders:
+                user.roles.remove(role)
+        # users.admin=True 的账号会在每次启动时被重新授回内置 admin 角色，标志位清零
         flagged = [u for u in self.db.query(orm.User).all() if u.admin]
         for user in flagged:
             user.admin = False
-        if holders or flagged:
+
+        # 确保 platform-admin 组存在，供 /ops 动态增删本地管理员时实时同步 Hub 组成员关系
+        adm_group = orm.Group.find(self.db, name="platform-admin")
+        created_grp = False
+        if adm_group is None:
+            adm_group = orm.Group(name="platform-admin")
+            self.db.add(adm_group)
+            created_grp = True
+        admin_name = (os.environ.get("DSH_ADMIN_USER") or "").strip()
+        if admin_name:
+            adm_orm = orm.User.find(self.db, name=admin_name)
+            if adm_orm is not None and adm_orm not in adm_group.users:
+                adm_group.users.append(adm_orm)
+                created_grp = True
+
+        if holders or flagged or created_grp:
             self.db.commit()
-            self.log.info(
-                "已撤销 %d 个账号的内置 admin 角色（由 platform-admin 代替）：%s",
-                len(holders),
-                ", ".join(u.name for u in holders),
-            )
+            if holders:
+                self.log.info(
+                    "已撤销 %d 个账号的内置 admin 角色（统一收敛至 platform-admin）：%s",
+                    len(holders),
+                    ", ".join(u.name for u in holders),
+                )
 
     def _create_authorized(self, username, password):
         """建一个立即可用的账号；create_user 在 enable_signup=False 时

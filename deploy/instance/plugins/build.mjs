@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '../../..');
 const UI_KIT_ENTRY = path.resolve(__dirname, '../ui-kit/src/index.js');
 
 const PLUGINS = [
@@ -120,7 +121,7 @@ function smokeVerifyBundle(pluginName, code, outFile) {
   }
 }
 
-function buildPlugin(esbuild, pluginName) {
+function buildPlugin(esbuild, pluginName, { checkOnly = false } = {}) {
   const pluginDir = path.join(__dirname, pluginName);
   const entry = path.join(pluginDir, 'src', 'client.jsx');
   const outDir = path.join(pluginDir, 'lib');
@@ -129,7 +130,9 @@ function buildPlugin(esbuild, pluginName) {
   if (!fs.existsSync(entry)) {
     throw new Error(`Missing plugin entry: ${entry}`);
   }
-  fs.mkdirSync(outDir, { recursive: true });
+  if (!checkOnly) {
+    fs.mkdirSync(outDir, { recursive: true });
+  }
 
   const args = [
     ...esbuild.prefixArgs,
@@ -148,6 +151,7 @@ function buildPlugin(esbuild, pluginName) {
   ];
 
   const res = spawnSync(esbuild.cmd, args, {
+    cwd: REPO_ROOT,
     encoding: 'utf8',
     maxBuffer: 32 * 1024 * 1024,
   });
@@ -171,23 +175,48 @@ function buildPlugin(esbuild, pluginName) {
   ].join('\n');
 
   smokeVerifyBundle(pluginName, wrapped, outFile);
+
+  if (checkOnly) {
+    const rel = path.relative(REPO_ROOT, outFile).split(path.sep).join('/');
+    if (!fs.existsSync(outFile)) {
+      return { stale: `${rel} (missing)` };
+    }
+    const diskBuf = fs.readFileSync(outFile);
+    const expectedBuf = Buffer.from(wrapped, 'utf8');
+    return { stale: diskBuf.equals(expectedBuf) ? null : rel };
+  }
+
   fs.writeFileSync(outFile, wrapped, 'utf8');
   const kb = (Buffer.byteLength(wrapped, 'utf8') / 1024).toFixed(1);
   console.log(`[build] ${pluginName} -> lib/client.js (${kb} KB)`);
+  return { stale: null };
 }
 
 function main() {
   if (!fs.existsSync(UI_KIT_ENTRY)) {
     throw new Error(`Missing @dsh-web/ui entry at ${UI_KIT_ENTRY}`);
   }
+  const checkOnly = process.argv.includes('--check');
   const filter = process.argv.slice(2).filter((a) => !a.startsWith('-'));
   const targets = filter.length ? PLUGINS.filter((p) => filter.includes(p)) : PLUGINS;
   if (!targets.length) {
     throw new Error(`No matching plugins for filter: ${filter.join(', ')}`);
   }
   const esbuild = resolveEsbuildCmd();
+  const staleList = [];
   for (const name of targets) {
-    buildPlugin(esbuild, name);
+    const res = buildPlugin(esbuild, name, { checkOnly });
+    if (res.stale) staleList.push(res.stale);
+  }
+  if (checkOnly) {
+    if (staleList.length > 0) {
+      console.error(
+        `[build] Stale client plugin bundle(s) detected:\n${staleList.map((f) => `  - ${f}`).join('\n')}\nRun 'make build-ui' to rebuild.`,
+      );
+      process.exit(1);
+    }
+    console.log(`[build] Freshness check passed for ${targets.length} client plugins.`);
+    return;
   }
   console.log(`[build] All ${targets.length} client plugins compiled & verified.`);
 }

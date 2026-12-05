@@ -1,7 +1,18 @@
+const crypto = require("crypto");
+const fs = require("fs");
 const http = require("http");
-const httpProxy = require("http-proxy");
+const https = require("https");
 
-const proxy = httpProxy.createProxyServer({ ws: true, xfwd: false });
+let httpProxy = null;
+try {
+  httpProxy = require("http-proxy");
+} catch (err) {
+  if (require.main === module) throw err;
+}
+
+const proxy = httpProxy
+  ? httpProxy.createProxyServer({ ws: true, xfwd: false })
+  : { web() {}, ws() {}, on() {} };
 proxy.on("error", (error, req, res) => {
   if (res && res.writeHead && !res.headersSent) {
     res.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
@@ -9,6 +20,396 @@ proxy.on("error", (error, req, res) => {
   }
   console.error("[dsh-web] proxy", req && req.url, error.message);
 });
+
+const OWNER_USER = String(process.env.JUPYTERHUB_USER || "").trim();
+const PLATFORM_URL = String(process.env.DSH_PLATFORM_URL || "").trim().replace(/\/+$/, "");
+const PUBLIC_ORIGIN = String(process.env.DSH_PUBLIC_ORIGIN || "").trim().replace(/\/+$/, "");
+
+function loadAndUnlinkProxyHubToken() {
+  const tokFile = String(process.env.DSH_PROXY_HUB_TOKEN_FILE || "").trim();
+  if (tokFile) {
+    try {
+      const val = fs.readFileSync(tokFile, "utf8").trim();
+      try {
+        fs.unlinkSync(tokFile);
+      } catch {}
+      if (val) return val;
+    } catch {}
+  }
+  return String(process.env.JUPYTERHUB_API_TOKEN || "").trim();
+}
+
+const HUB_TOKEN = loadAndUnlinkProxyHubToken();
+
+let PUBLIC_HOST = "";
+try {
+  if (PUBLIC_ORIGIN) PUBLIC_HOST = new URL(PUBLIC_ORIGIN).host.toLowerCase();
+} catch {}
+const TRUSTED_HOSTS = new Set(
+  [
+    PUBLIC_HOST,
+    ...String(process.env.DSH_TRUSTED_HOSTS || "")
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
+  ].filter(Boolean)
+);
+
+function isAllowedOrigin(req) {
+  const rawOrigin = req.headers.origin;
+  if (!rawOrigin) return true;
+  try {
+    const originHost = new URL(String(rawOrigin)).host.toLowerCase();
+    const reqHost = String(req.headers.host || "").trim().toLowerCase();
+    if (reqHost && originHost === reqHost) return true;
+    if (TRUSTED_HOSTS.has(originHost)) return true;
+    // 允许同主机名不同负载均衡端口转发（如 ELB 80/443 -> 31081）
+    const originName = originHost.split(":")[0];
+    const reqName = reqHost.split(":")[0];
+    const pubName = PUBLIC_HOST.split(":")[0];
+    if (originName && (originName === reqName || (pubName && originName === pubName))) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function splitUrlPath(rawUrl) {
+  const full = String(rawUrl || "/");
+  const pathname = full.split("?")[0] || "/";
+  const m = pathname.match(/^(\/user\/[^/]+)(\/.*)?$/);
+  if (m) {
+    return {
+      pathname,
+      userPrefix: m[1],
+      subPath: m[2] || "/",
+    };
+  }
+  return {
+    pathname,
+    userPrefix: "",
+    subPath: pathname.startsWith("/") ? pathname : `/${pathname}`,
+  };
+}
+
+function sendJson(res, statusCode, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(statusCode, {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+  });
+  res.end(body);
+}
+
+function rejectSocketJson(socket, statusCode, statusText, payload) {
+  try {
+    const body = JSON.stringify(payload);
+    socket.write(
+      `HTTP/1.1 ${statusCode} ${statusText}\r\n` +
+        "Content-Type: application/json; charset=utf-8\r\n" +
+        `Content-Length: ${Buffer.byteLength(body)}\r\n` +
+        "Connection: close\r\n\r\n" +
+        body
+    );
+  } catch {}
+  try {
+    socket.destroy();
+  } catch {}
+}
+
+function fetchInternalJson(targetUrl, headers = {}, timeoutMs = 2500) {
+  return new Promise((resolve) => {
+    let parsed;
+    try {
+      parsed = new URL(targetUrl);
+    } catch {
+      resolve(null);
+      return;
+    }
+    const client = parsed.protocol === "https:" ? https : http;
+    const req = client.request(
+      parsed,
+      {
+        method: "GET",
+        headers: {
+          accept: "application/json",
+          ...headers,
+        },
+        timeout: timeoutMs,
+      },
+      (resp) => {
+        const status = resp.statusCode || 500;
+        const chunks = [];
+        let total = 0;
+        resp.on("data", (chunk) => {
+          total += chunk.length;
+          if (total <= 65536) chunks.push(chunk);
+        });
+        resp.on("end", () => {
+          if (status < 200 || status >= 300) {
+            resolve(null);
+            return;
+          }
+          try {
+            const parsedBody = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+            resolve(parsedBody && typeof parsedBody === "object" ? parsedBody : null);
+          } catch {
+            resolve(null);
+          }
+        });
+      }
+    );
+    req.on("error", () => resolve(null));
+    req.on("timeout", () => {
+      req.destroy();
+      resolve(null);
+    });
+    req.end();
+  });
+}
+
+// 15s 来访身份核验内存缓存：避免高频静态资源与 API 请求重复往返平台服务
+const VISITOR_CACHE_TTL_MS = 15_000;
+const VISITOR_CACHE_MAX = 512;
+const visitorCache = new Map();
+const visitorInflight = new Map();
+
+function pruneVisitorCache(now) {
+  if (visitorCache.size <= VISITOR_CACHE_MAX) return;
+  for (const [k, v] of visitorCache.entries()) {
+    if (now - v.ts > VISITOR_CACHE_TTL_MS) visitorCache.delete(k);
+  }
+  while (visitorCache.size > VISITOR_CACHE_MAX) {
+    const oldest = visitorCache.keys().next().value;
+    if (!oldest) break;
+    visitorCache.delete(oldest);
+  }
+}
+
+async function resolveVisitorIdentity(req) {
+  const cookie = String(req.headers.cookie || "").trim();
+  const auth = String(req.headers.authorization || "").trim();
+  if (!cookie && !auth) {
+    return { authenticated: false, username: "", isAdmin: false };
+  }
+
+  const { userPrefix } = splitUrlPath(req.url);
+  const cacheKey = crypto
+    .createHash("sha256")
+    .update(`${userPrefix}\n${cookie}\n${auth}`)
+    .digest("hex");
+
+  const now = Date.now();
+  const hit = visitorCache.get(cacheKey);
+  if (hit && now - hit.ts < hit.ttl) {
+    return hit.value;
+  }
+
+  if (visitorInflight.has(cacheKey)) {
+    return visitorInflight.get(cacheKey);
+  }
+
+  const task = (async () => {
+    try {
+      // 1) 优先用 dsh-platform-session / Authorization 调平台 /api/whoami 核验真实身份与管理员角色
+      if (PLATFORM_URL && (cookie.includes("dsh-platform-session") || auth)) {
+        const hdrs = {};
+        if (cookie) hdrs.cookie = cookie;
+        if (auth) hdrs.authorization = auth;
+        const me = await fetchInternalJson(`${PLATFORM_URL}/api/whoami`, hdrs, 2500);
+        if (me && typeof me.username === "string" && me.username.trim()) {
+          const username = me.username.trim();
+          const roles = Array.isArray(me.roles) ? me.roles : [];
+          const isAdmin = Boolean(me.is_admin || roles.includes("platform-admin"));
+          const res = { authenticated: true, username, isAdmin };
+          pruneVisitorCache(Date.now());
+          visitorCache.set(cacheKey, { value: res, ts: Date.now(), ttl: VISITOR_CACHE_TTL_MS });
+          return res;
+        }
+      }
+
+      // 2) 调用平台内部巡检核验接口 /api/internal/verify-inspector
+      if (PLATFORM_URL && cookie) {
+        const hdrs = { cookie };
+        if (HUB_TOKEN) hdrs.authorization = `token ${HUB_TOKEN}`;
+        if (OWNER_USER) hdrs["x-dsh-owner"] = OWNER_USER;
+        const q = OWNER_USER ? `?owner=${encodeURIComponent(OWNER_USER)}` : "";
+        const verified = await fetchInternalJson(
+          `${PLATFORM_URL}/api/internal/verify-inspector${q}`,
+          hdrs,
+          2500
+        );
+        const vUser = String(
+          verified?.username || verified?.inspector || verified?.visitor || ""
+        ).trim();
+        if (verified && vUser) {
+          const roles = Array.isArray(verified.roles) ? verified.roles : [];
+          const isAdmin = Boolean(
+            verified.is_admin || verified.inspect_mode || roles.includes("platform-admin")
+          );
+          const res = { authenticated: true, username: vUser, isAdmin };
+          pruneVisitorCache(Date.now());
+          visitorCache.set(cacheKey, { value: res, ts: Date.now(), ttl: VISITOR_CACHE_TTL_MS });
+          return res;
+        }
+      }
+
+      // 3) 回退探测本机 standaloneproxy 已验签的 Hub OAuth Cookie 身份（兼容平台 Cookie 仅限 /services/platform 路径）
+      if (cookie) {
+        const probePath = `${userPrefix || ""}/__dsh_hub_visitor__`;
+        const hubProbe = await fetchInternalJson(
+          `http://127.0.0.1:8889${probePath.startsWith("/") ? probePath : `/${probePath}`}`,
+          {
+            cookie,
+            host: req.headers.host || PUBLIC_HOST || "127.0.0.1:8889",
+          },
+          1800
+        );
+        if (hubProbe && hubProbe.authenticated && hubProbe.username) {
+          const username = String(hubProbe.username).trim();
+          const roles = Array.isArray(hubProbe.roles) ? hubProbe.roles : [];
+          const groups = Array.isArray(hubProbe.groups) ? hubProbe.groups : [];
+          let isAdmin = Boolean(
+            hubProbe.admin ||
+              roles.includes("platform-admin") ||
+              roles.includes("admin") ||
+              groups.includes("platform-admin")
+          );
+          if (!isAdmin && OWNER_USER && username !== OWNER_USER && PLATFORM_URL) {
+            const hdrs = { cookie };
+            if (HUB_TOKEN) hdrs.authorization = `token ${HUB_TOKEN}`;
+            const checkUrl =
+              `${PLATFORM_URL}/api/internal/verify-inspector?owner=${encodeURIComponent(OWNER_USER)}` +
+              `&inspector=${encodeURIComponent(username)}&username=${encodeURIComponent(username)}`;
+            const pCheck = await fetchInternalJson(checkUrl, hdrs, 2000);
+            if (pCheck) {
+              isAdmin = Boolean(pCheck.is_admin || pCheck.inspect_mode || pCheck.allowed);
+            }
+          }
+          const res = { authenticated: true, username, isAdmin };
+          pruneVisitorCache(Date.now());
+          visitorCache.set(cacheKey, { value: res, ts: Date.now(), ttl: VISITOR_CACHE_TTL_MS });
+          return res;
+        }
+      }
+
+      const anon = { authenticated: false, username: "", isAdmin: false };
+      visitorCache.set(cacheKey, { value: anon, ts: Date.now(), ttl: 600 });
+      return anon;
+    } finally {
+      visitorInflight.delete(cacheKey);
+    }
+  })();
+
+  visitorInflight.set(cacheKey, task);
+  return task;
+}
+
+// 管理员跨实例巡检审计留痕（同一管理员 10 分钟内进入不重复刷屏，首次进入立即异步上报）
+const reportedInspectors = new Map();
+const AUDIT_DEDUP_TTL_MS = 10 * 60 * 1000;
+
+function reportAdminInspectAudit(inspector, req) {
+  if (!PLATFORM_URL || !inspector || !OWNER_USER) return;
+  const now = Date.now();
+  const lastTs = reportedInspectors.get(inspector) || 0;
+  if (now - lastTs < AUDIT_DEDUP_TTL_MS) return;
+  reportedInspectors.set(inspector, now);
+
+  try {
+    const verifyUrl =
+      `${PLATFORM_URL}/api/internal/verify-inspector?target_user=${encodeURIComponent(OWNER_USER)}` +
+      `&inspector=${encodeURIComponent(inspector)}`;
+    const headers = {};
+    if (HUB_TOKEN) headers.authorization = `token ${HUB_TOKEN}`;
+    if (req && req.headers && req.headers.cookie) headers.cookie = req.headers.cookie;
+    void fetchInternalJson(verifyUrl, headers, 4000);
+  } catch {}
+}
+
+function checkInspectGuardrail(methodRaw, rawPath, subPath) {
+  const method = String(methodRaw || "GET").toUpperCase();
+  const isReadMethod = method === "GET" || method === "HEAD";
+
+  // 1) 拦截一切含 terminal 字样的终端 HTTP/WebSocket RPC 与路由
+  if (/terminal/i.test(rawPath) || /terminal/i.test(subPath)) {
+    return {
+      blocked: true,
+      reason: "terminal_disabled_in_inspect_mode",
+      message: "管理员只读巡检模式下已硬拦截终端访问",
+    };
+  }
+
+  // 2) 拦截受控浏览器实时手登交互口与活动接管口
+  if (
+    subPath === "/api/dsh-web-browser/active-session" ||
+    subPath === "/api/dsh-web-browser/interact" ||
+    subPath.startsWith("/api/dsh-web-browser/interact/")
+  ) {
+    return {
+      blocked: true,
+      reason: "browser_interact_disabled_in_inspect_mode",
+      message: "管理员只读巡检模式下禁止接管或操作成员受控浏览器",
+    };
+  }
+
+  // 3) 拦截内网 SSO 与邮箱凭据口（零口令/会话泄露与改动）
+  if (subPath === "/api/dsh-sgcc-sso" || subPath.startsWith("/api/dsh-sgcc-sso/")) {
+    return {
+      blocked: true,
+      reason: "sso_credentials_disabled_in_inspect_mode",
+      message: "管理员只读巡检模式下禁止访问或修改成员内网认证凭据",
+    };
+  }
+
+  // 4) 拦截 Univer 在线套件一切写保存/动作接口
+  if (
+    subPath === "/univer-api/office-save" ||
+    subPath === "/univer-api/worktree-action" ||
+    subPath === "/univer-api/office-reload" ||
+    /^\/univer-api\/.*(save|write|import|create|new|delete|remove|patch|put|action)/i.test(subPath) ||
+    (!isReadMethod &&
+      (subPath === "/uf" ||
+        subPath.startsWith("/uf/") ||
+        subPath === "/univer-viewer" ||
+        subPath.startsWith("/univer-viewer/")))
+  ) {
+    return {
+      blocked: true,
+      reason: "univer_write_disabled_in_inspect_mode",
+      message: "管理员只读巡检模式下禁止保存或修改成员办公文档",
+    };
+  }
+
+  // 5) 拦截资料库、工作区、工具箱与对话状态插件一切非 GET/HEAD 写删请求
+  if (!isReadMethod) {
+    const protectedPrefixes = [
+      "/api/dsh-web-library",
+      "/api/dsh-web-workspace",
+      "/api/dsh-web-market",
+      "/api/dsh-genui",
+      "/message-rewind",
+      "/meow-memory",
+    ];
+    if (
+      protectedPrefixes.some((p) => subPath === p || subPath.startsWith(`${p}/`)) ||
+      method === "PUT" ||
+      method === "PATCH" ||
+      method === "DELETE"
+    ) {
+      return {
+        blocked: true,
+        reason: "workspace_write_disabled_in_inspect_mode",
+        message: "管理员只读巡检模式下禁止新建、上传、编辑或删除成员数据",
+      };
+    }
+  }
+
+  return { blocked: false, reason: "", message: "" };
+}
 
 function verifyInstanceSession(req) {
   return new Promise((resolve) => {
@@ -19,7 +420,7 @@ function verifyInstanceSession(req) {
       return;
     }
     const prefix = (req.url || "/").split("browser/")[0] || "/";
-    const headers = { host: req.headers.host || "127.0.0.1:8889" };
+    const headers = { host: req.headers.host || PUBLIC_HOST || "127.0.0.1:8889" };
     if (cookie) headers.cookie = cookie;
     if (auth) headers.authorization = auth;
     const probe = http.request(
@@ -56,34 +457,176 @@ function verifyInstanceSession(req) {
 }
 
 const server = http.createServer(async (req, res) => {
-  const path = (req.url || "").split("?")[0];
+  const { pathname, subPath } = splitUrlPath(req.url);
+
+  // 屏蔽内部身份探针被外部直接访问
+  if (subPath === "/__dsh_hub_visitor__") {
+    res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+    res.end("not found");
+    return;
+  }
+
   // 历史人机交互远程画面路由（/browser/*）已随 Platform 2.0 彻底退役，未授权回 403，已授权回 410
-  if (/\/browser\//.test(path)) {
+  if (/\/browser\//.test(pathname)) {
     const ok = await verifyInstanceSession(req);
     if (!ok) {
       res.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
       res.end("forbidden");
       return;
     }
-    res.writeHead(410, { "content-type": "application/json; charset=utf-8" });
-    res.end(
-      JSON.stringify({
-        error:
-          "人机交互远程浏览器已退役，请使用绑定「受控网页自动化」的数字员工并通过「自动化执行实况」面板查看逐帧留痕",
-      })
-    );
+    sendJson(res, 410, {
+      error:
+        "人机交互远程浏览器已退役，请使用绑定「受控网页自动化」的数字员工并通过「网页操作」面板查看逐帧留痕",
+    });
     return;
   }
+
+  if (!isAllowedOrigin(req)) {
+    res.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
+    res.end("cross-origin request blocked");
+    return;
+  }
+
+  // 放行 Hub OAuth 回调与静态 Web Manifest，避免阻断初次握手
+  if (subPath.startsWith("/oauth_callback") || subPath === "/manifest.webmanifest") {
+    proxy.web(req, res, { target: "http://127.0.0.1:8889" });
+    return;
+  }
+
+  const identity = await resolveVisitorIdentity(req);
+  if (
+    identity.authenticated &&
+    OWNER_USER &&
+    identity.username &&
+    identity.username !== OWNER_USER &&
+    !identity.isAdmin
+  ) {
+    sendJson(res, 403, {
+      code: "forbidden_cross_user",
+      error: "禁止跨账号访问其他成员的工作空间实例",
+    });
+    return;
+  }
+
+  const inspectMode = Boolean(
+    identity.authenticated &&
+      OWNER_USER &&
+      identity.username &&
+      identity.username !== OWNER_USER &&
+      identity.isAdmin
+  );
+
+  // 本机只读巡检状态查询接口（支持 /api/dsh-web-inspect/status 与 /user/<u_enc>/api/dsh-web-inspect/status）
+  if (subPath === "/api/dsh-web-inspect/status") {
+    const method = String(req.method || "GET").toUpperCase();
+    if (method !== "GET" && method !== "HEAD") {
+      sendJson(res, 405, { error: "method not allowed" });
+      return;
+    }
+    if (!identity.authenticated) {
+      const sessionOk = await verifyInstanceSession(req);
+      if (!sessionOk) {
+        sendJson(res, 401, { error: "unauthorized" });
+        return;
+      }
+      sendJson(res, 200, { inspect_mode: false, owner: OWNER_USER });
+      return;
+    }
+    if (inspectMode) {
+      reportAdminInspectAudit(identity.username, req);
+      sendJson(res, 200, {
+        inspect_mode: true,
+        owner: OWNER_USER,
+        inspector: identity.username,
+      });
+      return;
+    }
+    sendJson(res, 200, {
+      inspect_mode: false,
+      owner: OWNER_USER || identity.username,
+    });
+    return;
+  }
+
+  if (inspectMode) {
+    reportAdminInspectAudit(identity.username, req);
+    const guard = checkInspectGuardrail(req.method, pathname, subPath);
+    if (guard.blocked) {
+      sendJson(res, 403, {
+        code: "inspect_readonly",
+        reason: guard.reason,
+        inspect_mode: true,
+        owner: OWNER_USER,
+        inspector: identity.username,
+        error: guard.message,
+      });
+      return;
+    }
+  }
+
   proxy.web(req, res, { target: "http://127.0.0.1:8889" });
 });
 
 server.on("upgrade", async (req, socket, head) => {
-  if (/\/browser\//.test(req.url || "")) {
+  const { pathname, subPath } = splitUrlPath(req.url);
+  if (/\/browser\//.test(pathname)) {
     socket.write("HTTP/1.1 410 Gone\r\nConnection: close\r\n\r\n");
     socket.destroy();
     return;
   }
+  if (!isAllowedOrigin(req)) {
+    socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+    socket.destroy();
+    return;
+  }
+
+  const identity = await resolveVisitorIdentity(req);
+  if (
+    identity.authenticated &&
+    OWNER_USER &&
+    identity.username &&
+    identity.username !== OWNER_USER &&
+    !identity.isAdmin
+  ) {
+    rejectSocketJson(socket, 403, "Forbidden", {
+      code: "forbidden_cross_user",
+      error: "禁止跨账号连接其他成员的工作空间实例",
+    });
+    return;
+  }
+
+  const inspectMode = Boolean(
+    identity.authenticated &&
+      OWNER_USER &&
+      identity.username &&
+      identity.username !== OWNER_USER &&
+      identity.isAdmin
+  );
+
+  if (inspectMode) {
+    reportAdminInspectAudit(identity.username, req);
+    const guard = checkInspectGuardrail("GET", pathname, subPath);
+    if (guard.blocked) {
+      rejectSocketJson(socket, 403, "Forbidden", {
+        code: "inspect_readonly",
+        reason: guard.reason,
+        inspect_mode: true,
+        error: guard.message,
+      });
+      return;
+    }
+  }
+
   proxy.ws(req, socket, head, { target: "http://127.0.0.1:8889" });
 });
 
-server.listen(8888, "0.0.0.0");
+if (require.main === module) {
+  server.listen(8888, "0.0.0.0");
+}
+
+module.exports = {
+  server,
+  splitUrlPath,
+  checkInspectGuardrail,
+  resolveVisitorIdentity,
+};

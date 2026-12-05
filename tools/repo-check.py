@@ -78,6 +78,7 @@ SYSTEM_HTTP_ROUTE_PREFIXES: dict[str, str] = {
     "/api/dsh-web-browser/*": "dsh-web-browser-sidebar",
     "/api/dsh-web-recover/*": "dsh-web-recover",
     "/api/dsh-web-workspace/*": "dsh-web-workspace",
+    "/api/dsh-web-fonts/*": "dsh-web-branding",
 }
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 YAML_KV_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*)\s*:\s*(.*)$")
@@ -440,8 +441,8 @@ def check_r5_plugins_manifest_sync(root: Path) -> list[str]:
     if not isinstance(plugins, list):
         return ["deploy/plugins-manifest.json: `plugins` 字段缺失或非数组"]
 
-    if len(plugins) != 11:
-        errors.append(f"deploy/plugins-manifest.json: 插件数量应为 11，当前 {len(plugins)}")
+    if len(plugins) != 18:
+        errors.append(f"deploy/plugins-manifest.json: 插件数量应为 18，当前 {len(plugins)}")
 
     enabled_ids: set[str] = set()
     disabled_ids: set[str] = set()
@@ -642,9 +643,9 @@ def check_r5_plugins_manifest_sync(root: Path) -> list[str]:
             else:
                 seen_commands[cmd_name] = pid
 
-    if len(enabled_ids) != 9 or len(disabled_ids) != 2:
+    if len(enabled_ids) != 11 or len(disabled_ids) != 7:
         errors.append(
-            "deploy/plugins-manifest.json: default_enabled 分布应为 9 true / 2 false，"
+            "deploy/plugins-manifest.json: default_enabled 分布应为 11 true / 7 false，"
             f"当前 {len(enabled_ids)} true / {len(disabled_ids)} false"
         )
 

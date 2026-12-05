@@ -26,15 +26,24 @@ for _pkg in $KEEP_PLUGINS; do
         continue
     fi
     _installed="$DSH_HOME/profiles/web/node_modules/${_pkg}"
-    if grep -q "\"${_pkg}\"" "$DSH_HOME/profiles/web/package.json" 2>/dev/null \
-        && [ -f "$DSH_HOME/profiles/web/node_modules/.modules.yaml" ] \
-        && [ -d "$_installed" ]; then
-        # profile 已声明依赖且 pnpm node_modules 完整就绪（含 .modules.yaml）时直接原地同步文件——
-        # 再走 dsh plugin add 会在已有 profile 上拖慢启动；若 node_modules 缺失或非 pnpm 托管，
-        # 则走 else 分支以真实 dsh plugin add 重建，防止裸目录在后续 pnpm add 时被整目录清退。
-        mkdir -p "$_installed"
-        cp -a "$_d/." "$_installed/"
-        grep -qxF "$_pkg" "$PLUGIN_LIST" || echo "$_pkg" >> "$PLUGIN_LIST"
+    if grep -q "\"${_pkg}\"" "$DSH_HOME/profiles/web/package.json" 2>/dev/null; then
+        # 黄金 Profile 刚克隆且插件目录已在时跳过重复拷贝，毫秒级放行。
+        if [ "${DSH_BUNDLE_CACHE_RESET:-0}" = "1" ] && [ -d "$_installed" ] && [ -f "$DSH_HOME/profiles/web/.golden-meta.json" ]; then
+            grep -qxF "$_pkg" "$PLUGIN_LIST" || echo "$_pkg" >> "$PLUGIN_LIST"
+        # pnpm node_modules 完整（含 .modules.yaml）时原地同步。缺 .modules.yaml 或目录时走真实
+        # dsh plugin add，避免裸 cp -a 后被后续 pnpm add 整目录清退。
+        elif [ -f "$DSH_HOME/profiles/web/node_modules/.modules.yaml" ] && [ -d "$_installed" ]; then
+            mkdir -p "$_installed"
+            cp -a "$_d/." "$_installed/"
+            grep -qxF "$_pkg" "$PLUGIN_LIST" || echo "$_pkg" >> "$PLUGIN_LIST"
+        else
+            echo "[dsh-web] 安装预装插件 ${_pkg}"
+            if dsh plugin --profile web add -w "file://${_d}/"; then
+                grep -qxF "$_pkg" "$PLUGIN_LIST" || echo "$_pkg" >> "$PLUGIN_LIST"
+            else
+                echo "[dsh-web] 插件 ${_pkg} 安装失败（跳过）" >&2
+            fi
+        fi
     else
         echo "[dsh-web] 安装预装插件 ${_pkg}"
         if dsh plugin --profile web add -w "file://${_d}/"; then

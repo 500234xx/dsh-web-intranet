@@ -23,6 +23,7 @@ dev = [
     "openpyxl>=3.1.5",
     "pypdf>=5.1.0",
     "python-multipart>=0.0.19",
+    "scalar-fastapi>=1.13.0",
     # Unit test & engineering lint toolchain
     "pandas>=2.2",
     "PyYAML>=6.0",

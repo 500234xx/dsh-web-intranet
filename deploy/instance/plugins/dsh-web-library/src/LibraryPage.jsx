@@ -1,16 +1,26 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
+  DataTable,
   Field,
   Icon,
+  InlineNotice,
   Input,
   Modal,
   QinghengRoot,
   SearchInput,
+  Tag,
+  fmtTime,
+  instanceApiUrl,
+  mutateSwrCache,
+  peekSwrCache,
+  swrFetch,
   useConfirm,
   useToast,
 } from '@dsh-web/ui';
 import {
+  extBadgeText,
+  formatBytes,
   libraryDownloadUrl,
   libraryFetch,
   normalizeRenamedTitle,
@@ -18,6 +28,10 @@ import {
 import { DocTable } from './list/DocTable.jsx';
 import { FolderTreeNav } from './nav/FolderTreeNav.jsx';
 import { SearchResults } from './search/SearchResults.jsx';
+
+const SWR_TREE_KEY = 'library:tree';
+const SWR_QUOTA_KEY = 'library:quota';
+const SWR_TRASH_KEY = 'library:trash';
 
 function findFolderNode(node, targetRelPath) {
   if (!node) return null;
@@ -46,12 +60,23 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
   const confirm = useConfirm();
   const toast = useToast();
 
-  const [treeRoot, setTreeRoot] = useState(null);
-  const [allFolders, setAllFolders] = useState([]);
+  const initialTree = peekSwrCache(SWR_TREE_KEY);
+  const [treeRoot, setTreeRoot] = useState(() => initialTree?.root || null);
+  const [allFolders, setAllFolders] = useState(() =>
+    Array.isArray(initialTree?.folders) ? initialTree.folders : [],
+  );
   const [selectedFolder, setSelectedFolder] = useState('');
+  const [viewMode, setViewMode] = useState('files'); // 'files' | 'trash'
   const [expandedFolders, setExpandedFolders] = useState(() => new Set());
 
-  const [loading, setLoading] = useState(true);
+  const [trashItems, setTrashItems] = useState(() => {
+    const cachedTrash = peekSwrCache(SWR_TRASH_KEY);
+    return Array.isArray(cachedTrash?.items) ? cachedTrash.items : [];
+  });
+  const [trashLoading, setTrashLoading] = useState(false);
+  const [quota, setQuota] = useState(() => peekSwrCache(SWR_QUOTA_KEY) || null);
+
+  const [loading, setLoading] = useState(() => !initialTree?.root);
   const [loadErr, setLoadErr] = useState(null);
   const [tidying, setTidying] = useState(false);
   const [draggingOver, setDraggingOver] = useState(false);
@@ -77,29 +102,75 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
   const searchSeqRef = useRef(0);
   const searchTimerRef = useRef(null);
 
-  const loadTree = useCallback(async (silent = false) => {
-    const seq = ++treeSeqRef.current;
-    if (!silent) setLoading(true);
-    setLoadErr(null);
+  const loadQuotaAndTrashSummary = useCallback(async (force = false) => {
     try {
-      const data = await libraryFetch('tree');
-      if (seq !== treeSeqRef.current) return null;
-      setTreeRoot(data.root || null);
-      setAllFolders(Array.isArray(data.folders) ? data.folders : []);
-      return data;
-    } catch (err) {
-      if (seq !== treeSeqRef.current) return null;
-      setLoadErr(err.message || '加载个人资料库目录失败');
-      return null;
-    } finally {
-      if (!silent && seq === treeSeqRef.current) {
-        setLoading(false);
-      }
+      const [qData, tData] = await Promise.all([
+        swrFetch(
+          SWR_QUOTA_KEY,
+          () => libraryFetch(force ? 'quota?refresh=1' : 'quota'),
+          30000,
+          { force, onRevalidate: setQuota },
+        ),
+        swrFetch(
+          SWR_TRASH_KEY,
+          () => libraryFetch('trash'),
+          15000,
+          {
+            force,
+            onRevalidate: (fresh) => {
+              if (fresh && Array.isArray(fresh.items)) setTrashItems(fresh.items);
+            },
+          },
+        ),
+      ]);
+      if (qData) setQuota(qData);
+      if (tData && Array.isArray(tData.items)) setTrashItems(tData.items);
+    } catch {
+      // ignore background quota/trash summary errors
     }
   }, []);
 
+  const loadTree = useCallback(
+    async (silent = false, forceNetwork = false) => {
+      const seq = ++treeSeqRef.current;
+      const hasWarm = Boolean(peekSwrCache(SWR_TREE_KEY)?.root);
+      if (!silent && !hasWarm) setLoading(true);
+      setLoadErr(null);
+      try {
+        const applyTreeData = (d) => {
+          if (!d) return;
+          setTreeRoot(d.root || null);
+          setAllFolders(Array.isArray(d.folders) ? d.folders : []);
+        };
+        const data = await swrFetch(
+          SWR_TREE_KEY,
+          () => libraryFetch('tree'),
+          20000,
+          {
+            force: forceNetwork || silent,
+            revalidateOnMount: true,
+            onRevalidate: applyTreeData,
+          },
+        );
+        if (seq !== treeSeqRef.current) return null;
+        applyTreeData(data);
+        void loadQuotaAndTrashSummary(Boolean(forceNetwork || silent));
+        return data;
+      } catch (err) {
+        if (seq !== treeSeqRef.current) return null;
+        setLoadErr(err.message || '加载个人资料库目录失败');
+        return null;
+      } finally {
+        if (seq === treeSeqRef.current) {
+          setLoading(false);
+        }
+      }
+    },
+    [loadQuotaAndTrashSummary],
+  );
+
   useEffect(() => {
-    void loadTree(false);
+    void loadTree(false, false);
   }, [loadTree]);
 
   useEffect(() => {
@@ -156,6 +227,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
 
   const handleSelectFolder = useCallback(
     (folderRel) => {
+      setViewMode('files');
       setSearchQ('');
       setSearchHits(null);
       setSelectedFolder(folderRel);
@@ -163,6 +235,31 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     },
     [ensureExpandedTo],
   );
+
+  const handleSelectTrashView = useCallback(async () => {
+    setViewMode('trash');
+    setSearchQ('');
+    setSearchHits(null);
+    if (!peekSwrCache(SWR_TRASH_KEY)) setTrashLoading(true);
+    try {
+      const res = await swrFetch(
+        SWR_TRASH_KEY,
+        () => libraryFetch('trash'),
+        10000,
+        {
+          revalidateOnMount: true,
+          onRevalidate: (fresh) => {
+            if (fresh && Array.isArray(fresh.items)) setTrashItems(fresh.items);
+          },
+        },
+      );
+      if (res && Array.isArray(res.items)) setTrashItems(res.items);
+    } catch (err) {
+      if (toast) toast(err.message || '加载回收站失败', 'danger');
+    } finally {
+      setTrashLoading(false);
+    }
+  }, [toast]);
 
   const executeSearch = useCallback(
     async (rawQuery) => {
@@ -195,7 +292,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     }
     searchTimerRef.current = setTimeout(() => {
       void executeSearch(trimmed);
-    }, 220);
+    }, 150);
   };
 
   const handleRunSearch = async (e) => {
@@ -231,10 +328,75 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     [onOpenNativePreview],
   );
 
+  const handleConvertLegacyRow = useCallback(
+    async (fileRow) => {
+      if (!fileRow || !fileRow.relPath) return;
+      try {
+        if (toast) toast(`正在将《${fileRow.title}》转换为新版可编辑副本（原件保持不变）…`);
+        const res = await libraryFetch('convert-legacy-office', {
+          method: 'POST',
+          body: { path: fileRow.relPath },
+        });
+        await loadTree(true);
+        if (res && res.file && res.file.relPath) {
+          if (toast) toast(`已生成《${res.file.title}》，正在打开在线编辑`);
+          await handleOpenNativeSidebar(res.file.relPath);
+        }
+      } catch (err) {
+        if (toast) toast(err.message || '转换新版格式失败', 'danger');
+      }
+    },
+    [loadTree, handleOpenNativeSidebar, toast],
+  );
+
+  const handlePreviewOfd = useCallback(
+    async (fileOrRel) => {
+      const rel =
+        typeof fileOrRel === 'string'
+          ? fileOrRel
+          : (fileOrRel && (fileOrRel.relPath || fileOrRel.rel_path || fileOrRel.id)) || '';
+      const title =
+        (typeof fileOrRel === 'object' && fileOrRel && fileOrRel.title) ||
+        rel.split('/').pop() ||
+        '电子公文';
+      if (!rel) return;
+      try {
+        if (toast) toast(`正在准备《${title}》高清保真版式预览…`);
+        if (typeof window !== 'undefined' && typeof window.__dshPreviewOfdInSidebar === 'function') {
+          const opened = await window.__dshPreviewOfdInSidebar(rel);
+          if (opened) return;
+        }
+        const isInspect = Boolean(globalThis.__dshInspectContext?.active);
+        const res = isInspect
+          ? await libraryFetch(`ofd-preview-meta?path=${encodeURIComponent(rel)}`)
+          : await libraryFetch('preview-ofd', {
+              method: 'POST',
+              body: { path: rel },
+            });
+        if (res && res.preview_rel_path) {
+          await handleOpenNativeSidebar(res.preview_rel_path);
+          return;
+        }
+        window.open(
+          instanceApiUrl(`api/dsh-web-library/ofd-preview-pdf?path=${encodeURIComponent(rel)}`),
+          '_blank',
+          'noopener',
+        );
+      } catch (err) {
+        if (toast) toast(err.message || '转换预览 OFD 电子公文失败', 'danger');
+      }
+    },
+    [handleOpenNativeSidebar, toast],
+  );
+
   const handleOpenRow = (row) => {
     if (!row) return;
     if (row.is_folder) {
       handleSelectFolder(row.relPath);
+      return;
+    }
+    if (String(row.ext || '').toLowerCase() === '.ofd') {
+      void handlePreviewOfd(row);
       return;
     }
     void handleOpenNativeSidebar(row.relPath);
@@ -376,9 +538,12 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
       const arr = Array.from(fileList || []);
       if (!arr.length) return;
       let lastFile = null;
+      let uploadedCount = 0;
       for (const f of arr) {
         try {
-          const buf = await f.arrayBuffer();
+          if (f.size > 200 * 1024 * 1024) {
+            throw new Error(`文件《${f.name}》超过 200 MB 上限`);
+          }
           const qs = new URLSearchParams({
             parentPath: selectedFolder || '',
             filename: f.name,
@@ -386,31 +551,33 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
           const res = await libraryFetch(`upload?${qs.toString()}`, {
             method: 'POST',
             headers: { 'content-type': f.type || 'application/octet-stream' },
-            body: buf,
+            body: f,
           });
           if (res && res.file) {
             lastFile = res.file;
+            uploadedCount += 1;
           }
         } catch (err) {
           if (toast) toast(err.message || `上传 ${f.name} 失败`, 'danger');
         }
       }
-      await loadTree(true);
-      if (lastFile) {
+      await loadTree(true, true);
+      if (lastFile && uploadedCount > 0) {
         if (lastFile.parentPath) {
           ensureExpandedTo(lastFile.parentPath);
-          if (!selectedFolder) setSelectedFolder(lastFile.parentPath);
+          if (!selectedFolder && viewMode !== 'trash') setSelectedFolder(lastFile.parentPath);
         }
+        if (viewMode === 'trash') setViewMode('files');
         if (toast) {
           toast(
-            arr.length === 1
+            uploadedCount === 1
               ? `已上传至「${lastFile.parentPath}」：${lastFile.title}`
-              : `已上传 ${arr.length} 个文件至「${lastFile.parentPath}」`,
+              : `已上传 ${uploadedCount} 个文件至「${lastFile.parentPath}」`,
           );
         }
       }
     },
-    [selectedFolder, loadTree, ensureExpandedTo, toast],
+    [selectedFolder, viewMode, loadTree, ensureExpandedTo, toast],
   );
 
   const handleUploadInput = async (e) => {
@@ -528,15 +695,15 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     if (!item) return;
     const ok = confirm
       ? await confirm({
-          title: `删除「${item.title}」？`,
+          title: `将「${item.title}」移入回收站？`,
           body: item.is_folder
-            ? '删除文件夹将同时移除其中包含的全部子文件夹和文档，且不可恢复。'
-            : '删除后该文件将从个人资料库与工作空间中移除，且不可恢复。',
-          confirmText: '确认删除',
+            ? '移入回收站后，该文件夹及内部全部文件将保留 7 天，期间可随时一键原位恢复。'
+            : '移入回收站后将保留 7 天，期间可随时一键原位恢复，到期自动清理。',
+          confirmText: '移入回收站',
           cancelText: '取消',
           tone: 'danger',
         })
-      : window.confirm(`确认删除「${item.title}」？`);
+      : window.confirm(`确认将「${item.title}」移入回收站？`);
     if (!ok) return;
 
     try {
@@ -544,10 +711,80 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
         method: 'POST',
         body: { path: item.relPath },
       });
-      await loadTree(true);
-      if (toast) toast(`已删除「${item.title}」`);
+      await Promise.all([loadTree(true, true), loadQuotaAndTrashSummary(true)]);
+      if (toast) toast(`已移入回收站：「${item.title}」（保留 7 天）`);
     } catch (err) {
-      if (toast) toast(err.message || '删除失败', 'danger');
+      if (toast) toast(err.message || '移入回收站失败', 'danger');
+    }
+  };
+
+  const handleRestoreTrashItem = async (trashRow) => {
+    if (!trashRow || !trashRow.id) return;
+    try {
+      const res = await libraryFetch('trash/restore', {
+        method: 'POST',
+        body: { id: trashRow.id },
+      });
+      const nextTrash = trashItems.filter((it) => it.id !== trashRow.id);
+      setTrashItems(nextTrash);
+      mutateSwrCache(SWR_TRASH_KEY, { ok: true, items: nextTrash, retention_days: 7 });
+      await loadTree(true, true);
+      if (toast) toast(`已原位恢复至「${res.restoredPath || trashRow.origPath}」`);
+    } catch (err) {
+      if (toast) toast(err.message || '恢复文件失败', 'danger');
+    }
+  };
+
+  const handlePermanentDeleteTrashItem = async (trashRow) => {
+    if (!trashRow || !trashRow.id) return;
+    const ok = confirm
+      ? await confirm({
+          title: `彻底删除「${trashRow.origName}」？`,
+          body: '彻底删除后将立即释放存储空间，且无法再恢复。',
+          confirmText: '彻底删除',
+          cancelText: '取消',
+          tone: 'danger',
+        })
+      : window.confirm(`确认彻底删除「${trashRow.origName}」？`);
+    if (!ok) return;
+    try {
+      await libraryFetch('trash/empty', {
+        method: 'POST',
+        body: { id: trashRow.id },
+      });
+      const nextTrash = trashItems.filter((it) => it.id !== trashRow.id);
+      setTrashItems(nextTrash);
+      mutateSwrCache(SWR_TRASH_KEY, { ok: true, items: nextTrash, retention_days: 7 });
+      void loadQuotaAndTrashSummary(true);
+      if (toast) toast(`已彻底删除「${trashRow.origName}」`);
+    } catch (err) {
+      if (toast) toast(err.message || '彻底删除失败', 'danger');
+    }
+  };
+
+  const handleEmptyAllTrash = async () => {
+    if (!trashItems.length) return;
+    const ok = confirm
+      ? await confirm({
+          title: '清空回收站？',
+          body: `将永久移除回收站内的全部 ${trashItems.length} 个项目并释放个人存储空间，此操作不可恢复。`,
+          confirmText: '确认清空',
+          cancelText: '取消',
+          tone: 'danger',
+        })
+      : window.confirm('确认清空回收站？');
+    if (!ok) return;
+    try {
+      await libraryFetch('trash/empty', {
+        method: 'POST',
+        body: {},
+      });
+      setTrashItems([]);
+      mutateSwrCache(SWR_TRASH_KEY, { ok: true, items: [], retention_days: 7 });
+      void loadQuotaAndTrashSummary(true);
+      if (toast) toast('回收站已清空');
+    } catch (err) {
+      if (toast) toast(err.message || '清空回收站失败', 'danger');
     }
   };
 
@@ -587,9 +824,13 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
       <FolderTreeNav
         rootNode={treeRoot}
         selectedPath={selectedFolder}
+        trashActive={viewMode === 'trash'}
+        trashCount={trashItems.length}
+        quota={quota}
         expandedSet={expandedFolders}
         onToggleExpand={handleToggleExpand}
         onSelectFolder={handleSelectFolder}
+        onSelectTrash={handleSelectTrashView}
         onNewSubfolder={(parentRel) => openMkdirModal(parentRel)}
       />
 
@@ -616,92 +857,225 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
         ) : null}
 
         <header className="q-lib-topbar">
-          <nav className="q-lib-crumbs" aria-label="当前目录路径" data-testid="library-breadcrumbs">
-            <button
-              type="button"
-              className={`q-lib-crumb-btn${selectedFolder === '' ? ' is-current' : ''}`}
-              onClick={() => handleSelectFolder('')}
-            >
-              全部资料
-            </button>
-            {breadcrumbs.map((crumb, idx) => {
-              const isLast = idx === breadcrumbs.length - 1;
-              return (
-                <React.Fragment key={crumb.relPath}>
-                  <span className="q-sep">/</span>
-                  <button
-                    type="button"
-                    className={`q-lib-crumb-btn${isLast ? ' is-current' : ''}`}
-                    onClick={() => handleSelectFolder(crumb.relPath)}
-                  >
-                    {crumb.name}
-                  </button>
-                </React.Fragment>
-              );
-            })}
-          </nav>
+          {viewMode === 'trash' ? (
+            <nav className="q-lib-crumbs" aria-label="回收站视图" data-testid="library-trash-header">
+              <span className="q-lib-crumb-btn is-current">回收站（7天自动清理）</span>
+            </nav>
+          ) : (
+            <nav className="q-lib-crumbs" aria-label="当前目录路径" data-testid="library-breadcrumbs">
+              <button
+                type="button"
+                className={`q-lib-crumb-btn${selectedFolder === '' ? ' is-current' : ''}`}
+                onClick={() => handleSelectFolder('')}
+              >
+                全部资料
+              </button>
+              {breadcrumbs.map((crumb, idx) => {
+                const isLast = idx === breadcrumbs.length - 1;
+                return (
+                  <React.Fragment key={crumb.relPath}>
+                    <span className="q-sep">/</span>
+                    <button
+                      type="button"
+                      className={`q-lib-crumb-btn${isLast ? ' is-current' : ''}`}
+                      onClick={() => handleSelectFolder(crumb.relPath)}
+                    >
+                      {crumb.name}
+                    </button>
+                  </React.Fragment>
+                );
+              })}
+            </nav>
+          )}
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <form onSubmit={handleRunSearch} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-              <SearchInput
-                value={searchQ}
-                onChange={handleSearchChange}
-                placeholder="搜索文件名或全文内容…"
-                style={{ width: 220 }}
-                data-testid="library-search-input"
-              />
-            </form>
+          {viewMode === 'trash' ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <Button
+                size="sm"
+                variant="secondary"
+                icon="refresh"
+                onClick={() => void handleSelectTrashView()}
+              >
+                刷新
+              </Button>
+              <Button
+                size="sm"
+                variant="danger"
+                icon="trash"
+                disabled={!trashItems.length}
+                data-testid="lib-empty-trash-btn"
+                onClick={handleEmptyAllTrash}
+              >
+                清空回收站
+              </Button>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <form onSubmit={handleRunSearch} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <SearchInput
+                  value={searchQ}
+                  onChange={handleSearchChange}
+                  placeholder="搜索文件名或全文内容…"
+                  style={{ width: 220 }}
+                  data-testid="library-search-input"
+                />
+              </form>
 
-            <Button
-              size="sm"
-              variant="secondary"
-              icon="message"
-              data-testid="lib-ask-scope-btn"
-              onClick={() => handleCiteScope(selectedFolder)}
-            >
-              {selectedFolder ? '基于本目录提问' : '基于全库提问'}
-            </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                icon="message"
+                data-testid="lib-ask-scope-btn"
+                onClick={() => handleCiteScope(selectedFolder)}
+              >
+                {selectedFolder ? '基于本目录提问' : '基于全库提问'}
+              </Button>
 
-            <Button
-              size="sm"
-              variant="secondary"
-              icon="plus"
-              data-testid="lib-mkdir-btn"
-              onClick={() => openMkdirModal(selectedFolder)}
-            >
-              新建文件夹
-            </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                icon="plus"
+                data-testid="lib-mkdir-btn"
+                onClick={() => openMkdirModal(selectedFolder)}
+              >
+                新建文件夹
+              </Button>
 
-            <Button
-              size="sm"
-              variant="primary"
-              icon="upload"
-              data-testid="lib-upload-btn"
-              onClick={() => uploadInputRef.current && uploadInputRef.current.click()}
-            >
-              上传文件
-            </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                icon="upload"
+                data-testid="lib-upload-btn"
+                onClick={() => uploadInputRef.current && uploadInputRef.current.click()}
+              >
+                上传文件
+              </Button>
 
-            <Button
-              size="sm"
-              variant="ghost"
-              icon="refresh"
-              busy={tidying}
-              data-testid="lib-tidy-btn"
-              title="自动清理根目录临时锁文件，并将散落裸文件归整至对应数字员工或待整理文件夹"
-              onClick={handleTidyNow}
-            >
-              一键整理
-            </Button>
-          </div>
+              <Button
+                size="sm"
+                variant="ghost"
+                icon="refresh"
+                busy={tidying}
+                data-testid="lib-tidy-btn"
+                title="自动清理根目录临时锁文件，并将散落裸文件归整至对应数字员工或待整理文件夹"
+                onClick={handleTidyNow}
+              >
+                一键整理
+              </Button>
+            </div>
+          )}
         </header>
 
         <div className="q-lib-content">
-          {searchHits !== null ? (
+          {viewMode === 'trash' ? (
+            <>
+              <InlineNotice tone="brand" title="防误删保护已开启">
+                移入回收站的文件与文件夹自删除起保留 7 天，期间点击「原位恢复」即可无冲突还原至原目录（若原路径已有同名新文件将自动编号保留双份）。
+              </InlineNotice>
+              <DataTable
+                rowKey="id"
+                loading={trashLoading}
+                rows={trashItems}
+                emptyTitle="回收站为空"
+                emptyDesc="近 7 天内没有删除的文件或文件夹。"
+                ariaLabel="资料库回收站列表"
+                testId="library-trash-table"
+                columns={[
+                  {
+                    key: 'origName',
+                    title: '原名称',
+                    render: (row) => {
+                      const badge = extBadgeText(row);
+                      return (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                          {row.is_folder ? (
+                            <Icon name="folder" size={16} style={{ color: 'var(--q-brand)', flexShrink: 0 }} />
+                          ) : (
+                            <span className="q-ext-badge" data-ext={badge}>
+                              {badge}
+                            </span>
+                          )}
+                          <span
+                            style={{
+                              fontWeight: 500,
+                              color: 'var(--q-text-1)',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                            title={row.origName}
+                          >
+                            {row.origName}
+                          </span>
+                          {row.is_folder ? <Tag>文件夹</Tag> : null}
+                        </div>
+                      );
+                    },
+                  },
+                  {
+                    key: 'origPath',
+                    title: '原所在位置',
+                    priority: '2',
+                    width: '220px',
+                    render: (row) => (
+                      <span className="q-muted q-nowrap" title={row.origPath}>
+                        {row.parentPath || '根目录'}
+                      </span>
+                    ),
+                  },
+                  {
+                    key: 'size_bytes',
+                    title: '大小',
+                    priority: '3',
+                    width: '104px',
+                    render: (row) => <span className="q-subtle">{formatBytes(row.size_bytes)}</span>,
+                  },
+                  {
+                    key: 'deletedAt',
+                    title: '删除时间',
+                    priority: '2',
+                    width: '140px',
+                    render: (row) => <span className="q-subtle">{fmtTime(row.deletedAt)}</span>,
+                  },
+                  {
+                    key: 'actions',
+                    title: '操作',
+                    isActions: true,
+                    alwaysShowActions: true,
+                    width: '188px',
+                    render: (row) => (
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          data-testid={`trash-restore-btn-${row.id}`}
+                          onClick={() => void handleRestoreTrashItem(row)}
+                        >
+                          原位恢复
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          data-testid={`trash-purge-btn-${row.id}`}
+                          onClick={() => void handlePermanentDeleteTrashItem(row)}
+                        >
+                          彻底删除
+                        </Button>
+                      </div>
+                    ),
+                  },
+                ]}
+              />
+            </>
+          ) : searchHits !== null ? (
             <SearchResults
               query={searchQ}
               hits={searchHits}
-              onOpenRelPath={(rel) => void handleOpenNativeSidebar(rel)}
+              onOpenRelPath={(rel) =>
+                String(rel || '').toLowerCase().endsWith('.ofd')
+                  ? void handlePreviewOfd(rel)
+                  : void handleOpenNativeSidebar(rel)
+              }
               onCiteHit={handleCiteFile}
               onClear={handleClearSearch}
             />
@@ -710,11 +1084,13 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
               items={currentItems}
               loading={loading}
               error={loadErr}
-              onRetry={() => void loadTree(false)}
+              onRetry={() => void loadTree(false, true)}
               onOpenRow={handleOpenRow}
               onCiteFolder={handleCiteFolderRow}
               onCiteFile={handleCiteFile}
               onDraftWithFile={handleDraftWithFile}
+              onConvertLegacyFile={handleConvertLegacyRow}
+              onPreviewOfd={handlePreviewOfd}
               onNewSubfolder={(parentRel) => openMkdirModal(parentRel)}
               onMoveItem={openMoveModal}
               onRenameItem={openRenameModal}

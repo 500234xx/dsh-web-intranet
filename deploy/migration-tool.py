@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""渝电光明（dsh-web-intranet）版本平滑数据导出与导入迁移工具。
+"""渝电小信（dsh-web-intranet）版本平滑数据导出与导入迁移工具。
 
 支持两种数据库访问模式：
 1. 显式传入 `--db-url <sqlalchemy_url>`（适用于跨机直连 PostgreSQL 或离线/单测验证）；
@@ -17,6 +17,7 @@ import argparse
 import base64
 import datetime as dt
 import decimal
+import fnmatch
 import hashlib
 import hmac
 import json
@@ -30,19 +31,23 @@ import tempfile
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-SCHEMA_VERSION = "2.1.0"
+SCHEMA_VERSION = "2.2.0"
 PROJECT_NAME = os.environ.get("DSH_COMPOSE_PROJECT", "dsh-web")
 
-# 按外键/业务依赖拓扑排序的 19 张平台核心逻辑表
+# 按外键/业务依赖拓扑排序的 26 张平台核心逻辑表
 CORE_TABLES: tuple[str, ...] = (
     "isc_bizorgs",
     "isc_users",
     "isc_user_orgs",
     "platform_user_roles",
     "platform_disabled_users",
+    "platform_user_access",
     "platform_config",
     "platform_services",
+    "open_service_categories",
+    "automation_keys",
     "catalog_items",
+    "user_capability_grants",
     "user_enables",
     "workshop_items",
     "publish_requests",
@@ -52,6 +57,9 @@ CORE_TABLES: tuple[str, ...] = (
     "egress_whitelist",
     "library_docs",
     "library_doc_chunks",
+    "usage_daily",
+    "feedback_tickets",
+    "agent_async_jobs",
     "action_log",
     "audit_browser_frames",
 )
@@ -60,7 +68,10 @@ INFRA_LOGICAL_VOLUMES: tuple[str, ...] = (
     "pypi-data",
     "verdaccio-data",
     "hub-data",
+    "dsh-catalog-media",
 )
+
+MEDIA_LOGICAL_VOLUMES: frozenset[str] = frozenset({"dsh-catalog-media"})
 
 _SAFE_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _USER_VOL_RE = re.compile(r"^dsh-web-[A-Za-z0-9._-]+$")
@@ -873,7 +884,11 @@ def _pick_volume_helper_image() -> str:
     return "postgres:16-alpine"
 
 
-def _export_volumes(volumes_dir: Path) -> list[dict[str, Any]]:
+def _export_volumes(
+    volumes_dir: Path,
+    *,
+    exclude_media: bool = False,
+) -> list[dict[str, Any]]:
     proc = subprocess.run(
         ["docker", "volume", "ls", "--format", "{{.Name}}"],
         capture_output=True,
@@ -896,6 +911,8 @@ def _export_volumes(volumes_dir: Path) -> list[dict[str, Any]]:
     }
 
     for logical in INFRA_LOGICAL_VOLUMES:
+        if exclude_media and logical in MEDIA_LOGICAL_VOLUMES:
+            continue
         prefixed = f"{PROJECT_NAME}_{logical}"
         if prefixed in existing_vols:
             targets.append(("infra", logical, prefixed))
@@ -1022,6 +1039,7 @@ def _build_manifest(
     table_counts: dict[str, int],
     volumes_meta: list[dict[str, Any]],
     skip_volumes: bool,
+    exclude_media: bool = False,
 ) -> dict[str, Any]:
     rel_files = _scan_directory_no_symlinks(staging_dir)
     files_manifest: dict[str, dict[str, Any]] = {}
@@ -1038,6 +1056,7 @@ def _build_manifest(
         "schema_version": SCHEMA_VERSION,
         "exported_at": _utc_now_iso(),
         "skip_volumes": bool(skip_volumes),
+        "exclude_media": bool(exclude_media),
         "tables": table_counts,
         "volumes": volumes_meta,
         "files": files_manifest,
@@ -1071,14 +1090,61 @@ def _pack_directory_to_tar_gz(staging_dir: Path, output_tar: Path) -> None:
         raise
 
 
+def prune_backup_archives(archive_path: str | Path, keep: int) -> list[Path]:
+    """扫描归档所在目录中的 dsh-backup-*.tar.gz 与 dsh-auto-backup-*.tar.gz，按修改时间倒序保留最新 keep 份。"""
+    if int(keep) < 1:
+        raise MigrationError(f"--keep 必须为不小于 1 的正整数，当前值: {keep}")
+    target = Path(archive_path)
+    parent = target.parent
+    if not parent.is_dir():
+        return []
+    target_resolved = target.resolve() if target.exists() else None
+
+    matched: list[tuple[int, str, Path]] = []
+    for item in parent.iterdir():
+        if item.is_symlink() or not item.is_file():
+            continue
+        if fnmatch.fnmatch(item.name, "dsh-backup-*.tar.gz") or fnmatch.fnmatch(
+            item.name, "dsh-auto-backup-*.tar.gz"
+        ):
+            try:
+                st = item.stat()
+            except OSError:
+                continue
+            matched.append((int(st.st_mtime_ns), item.name, item))
+
+    matched.sort(key=lambda t: (t[0], t[1]), reverse=True)
+    if len(matched) <= keep:
+        return []
+
+    kept_paths = {t[2].resolve() for t in matched[:keep]}
+    if target_resolved is not None and any(t[2].resolve() == target_resolved for t in matched):
+        if target_resolved not in kept_paths and kept_paths:
+            # 确保本次刚刚生成的归档不会因文件系统秒级时钟颗粒度而被误删
+            oldest_kept = matched[keep - 1][2].resolve()
+            kept_paths.discard(oldest_kept)
+            kept_paths.add(target_resolved)
+
+    removed: list[Path] = []
+    for _, _, cand in matched:
+        if cand.resolve() not in kept_paths:
+            cand.unlink(missing_ok=True)
+            removed.append(cand)
+    return removed
+
+
 def export_migration(
     output_path: str | Path,
     *,
     db_url: str | None = None,
     sa_engine: Any = None,
     skip_volumes: bool = False,
+    exclude_media: bool = False,
+    keep: int | None = None,
 ) -> dict[str, Any]:
     """执行完整迁移导出，返回生成的 manifest 字典。"""
+    if keep is not None and int(keep) < 1:
+        raise MigrationError(f"--keep 必须为不小于 1 的正整数，当前值: {keep}")
     out = Path(output_path)
     as_tar = _is_tar_archive_path(out)
 
@@ -1104,11 +1170,22 @@ def export_migration(
 
         volumes_meta: list[dict[str, Any]] = []
         if not skip_volumes:
-            volumes_meta = _export_volumes(staging_dir / "volumes")
+            volumes_meta = _export_volumes(
+                staging_dir / "volumes", exclude_media=bool(exclude_media)
+            )
 
-        manifest = _build_manifest(staging_dir, table_counts, volumes_meta, skip_volumes)
+        manifest = _build_manifest(
+            staging_dir,
+            table_counts,
+            volumes_meta,
+            skip_volumes,
+            exclude_media=bool(exclude_media),
+        )
         if as_tar:
             _pack_directory_to_tar_gz(staging_dir, out)
+
+    if keep is not None:
+        prune_backup_archives(out, int(keep))
 
     return manifest
 
@@ -1161,14 +1238,20 @@ def import_migration(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="migration-tool.py",
-        description="渝电光明（dsh-web-intranet）跨版本平滑数据导出与导入迁移工具",
+        description="渝电小信（dsh-web-intranet）跨版本平滑数据导出与导入迁移工具",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
     exp = sub.add_parser("export", help="导出核心业务表、持久卷与 SHA256 校验清单")
     exp.add_argument(
+        "output_pos",
+        nargs="?",
+        default="",
+        help="可选位置参数输出路径（等价于 --output）",
+    )
+    exp.add_argument(
         "--output",
-        required=True,
+        default="",
         help="输出目录或 .tar.gz / .tgz 归档路径",
     )
     exp.add_argument(
@@ -1180,6 +1263,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--skip-volumes",
         action="store_true",
         help="仅导出逻辑数据库表，跳过容器持久卷打包",
+    )
+    exp.add_argument(
+        "--exclude-media",
+        action="store_true",
+        help="导出持久卷时跳过 dsh-catalog-media 展陈媒体卷（防止大体积视频归档膨胀）",
+    )
+    exp.add_argument(
+        "--keep",
+        type=int,
+        default=None,
+        help="导出成功后在归档同目录保留最新 N 份 dsh-backup-*.tar.gz 归档（N >= 1）",
     )
 
     imp = sub.add_parser("import", help="校验 SHA256 与路径安全后跨版本幂等导入数据")
@@ -1208,14 +1302,19 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.command == "export":
+            resolved_out = (args.output or args.output_pos or "").strip()
+            if not resolved_out:
+                raise MigrationError("export 必须通过 --output 或位置参数指定输出归档路径")
             manifest = export_migration(
-                args.output,
+                resolved_out,
                 db_url=db_url,
                 skip_volumes=bool(args.skip_volumes),
+                exclude_media=bool(getattr(args, "exclude_media", False)),
+                keep=args.keep,
             )
             total_rows = sum(manifest["tables"].values())
             print(
-                f"[migration] 导出成功 -> {args.output} "
+                f"[migration] 导出成功 -> {resolved_out} "
                 f"(schema={manifest['schema_version']}, "
                 f"tables={len(manifest['tables'])}, rows={total_rows}, "
                 f"files={len(manifest['files'])})"

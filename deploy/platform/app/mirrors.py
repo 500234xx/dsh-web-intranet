@@ -251,7 +251,7 @@ GOLDEN_PYPI_PACKAGES: dict[str, dict] = {
 GOLDEN_NPM_PACKAGES: dict[str, dict] = {
     "@dsh-web/ui": {
         "category": "ui",
-        "summary_zh": "渝电光明青衡设计系统官方 React 组件库与语义主题令牌",
+        "summary_zh": "渝电小信青衡设计系统官方 React 组件库与语义主题令牌",
         "featured": True,
     },
     "lucide-react": {

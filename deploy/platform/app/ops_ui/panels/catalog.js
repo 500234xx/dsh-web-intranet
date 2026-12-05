@@ -3,8 +3,8 @@ import {
   closeDrawer,
   closeModal,
   confirmModal,
+  copyText,
   esc,
-  flattenOrgTree,
   fmtBytes,
   fmtDateTime,
   fmtTime,
@@ -16,6 +16,7 @@ import {
 } from '../core.js';
 
 let subTab = 'presets'; // 'apps' | 'presets' | 'skills' | 'mcps' | 'plugins' | 'mirrors' | 'reviews'
+let catalogMode = 'full'; // 'full' | 'excludeMirrors' | 'mirrorsOnly'
 let reviewFilter = 'all'; // 'all' | 'requests' | 'workshop'
 let mirrorKind = 'pypi'; // 'pypi' | 'npm' | 'artifacts' | 'requests'
 let mirrorKeyword = '';
@@ -49,34 +50,6 @@ const MIRROR_ECO_LABELS = {
   npm: 'Node (npm)',
   artifacts: '驱动与工具包',
 };
-
-async function copyText(text, msg = '已复制命令至剪贴板') {
-  const val = String(text || '');
-  if (!val) return;
-  try {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(val);
-      toast(msg);
-      return;
-    }
-  } catch {
-    // fallback for HTTP intranet origins
-  }
-  const ta = document.createElement('textarea');
-  ta.value = val;
-  ta.style.position = 'fixed';
-  ta.style.opacity = '0';
-  document.body.appendChild(ta);
-  ta.select();
-  try {
-    document.execCommand('copy');
-    toast(msg);
-  } catch {
-    toast('浏览器不支持自动复制，请手动选中文本复制', 'warn');
-  } finally {
-    ta.remove();
-  }
-}
 
 function catLabel(cat) {
   if (cat === 'app') return '业务应用';
@@ -124,19 +97,20 @@ function encodeCatalogItemPath(rawItem) {
     .join('/');
 }
 
-function visSummary(item, orgMap) {
+function visSummary(item) {
   if (item.visibility_mode === 'public') return '全员公开';
-  if (item.visibility_mode === 'users') {
-    const cnt = (item.usernames || []).length;
-    return cnt ? `指定成员 (${cnt} 人)` : '未指定成员';
-  }
-  const oids = item.org_ids || [];
-  if (!oids.length) return '暂未授权部门';
-  const names = oids.map((id) => (orgMap.get(id) && orgMap.get(id).bizorg_name) || id);
-  return names.length <= 2 ? names.join('、') : `${names.slice(0, 2).join('、')} 等 ${names.length} 个部门`;
+  const cnt = (item.usernames || []).length;
+  return cnt ? `指定人员 (${cnt} 人)` : '指定人员 (待勾选)';
 }
 
 export async function renderCatalog(view, toolsEl, opts = {}) {
+  if (opts.mirrorsOnly === true) {
+    catalogMode = 'mirrorsOnly';
+  } else if (opts.excludeMirrors === true) {
+    catalogMode = 'excludeMirrors';
+  } else if (opts.mirrorsOnly === false && opts.excludeMirrors === false) {
+    catalogMode = 'full';
+  }
   if (opts.tab) {
     if (opts.tab === 'catalog') subTab = 'presets';
     else if (opts.tab === 'tools') subTab = 'skills';
@@ -146,6 +120,11 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
     } else {
       subTab = opts.tab;
     }
+  }
+  if (catalogMode === 'mirrorsOnly') {
+    subTab = 'mirrors';
+  } else if (catalogMode === 'excludeMirrors' && subTab === 'mirrors') {
+    subTab = 'presets';
   }
   if (opts.mirrorKind) {
     mirrorKind = opts.mirrorKind;
@@ -164,9 +143,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
   const items = (catRes.data && catRes.data.items) || [];
   const requests = (reqRes.data && reqRes.data.requests) || [];
   const wsItems = (wsRes.data && wsRes.data.items) || [];
-  const orgs = (uRes.data && uRes.data.orgs) || [];
   const users = (uRes.data && uRes.data.users) || [];
-  const orgMap = new Map(orgs.map((o) => [o.bizorg_id, o]));
 
   const pypiData = pypiRes.data || {};
   const npmData = npmRes.data || {};
@@ -333,11 +310,15 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
     let selectedMcps = new Set(
       (Array.isArray(p.mcps) ? p.mcps : []).filter((id) => id && id !== 'platform'),
     );
-    let visMode = (editItem && editItem.visibility_mode) || 'public';
-    let selectedOrgs = new Set((editItem && editItem.org_ids) || []);
+    let visMode = editItem && editItem.visibility_mode !== 'public' ? 'assigned' : 'public';
+    let selectedUserSet = new Set((editItem && editItem.usernames) || []);
     let selectedUsers = ((editItem && editItem.usernames) || []).join(', ');
     let defEnabled = editItem ? Boolean(editItem.default_enabled) : !isMcp;
     let pwEnabled = Boolean(p.playwright);
+    let ptcEnabled = Boolean((editItem && editItem.ptc_enabled) || p.ptc_enabled);
+    let featuredVal = Boolean(editItem && editItem.featured);
+    let ownerDept = String((editItem && editItem.owner_dept) || '');
+    let ownerContact = String((editItem && editItem.owner_contact) || '');
     let skillArchiveB64 = '';
     let skillArchiveName = '';
     let readingArchive = false;
@@ -490,6 +471,13 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
               </div>
               <input type="checkbox" id="vis-pw-check" ${pwEnabled ? 'checked' : ''} />
             </label>
+            <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--q-line);border-radius:var(--q-r-md);cursor:pointer;">
+              <div>
+                <div style="font-size:13.5px;font-weight:500;">开启 PTC 程序化批量工具编排</div>
+                <div class="q-subtle">允许该数字员工在单轮沙箱脚本内批量编排多步工具调用，提升复杂查表与审校效率</div>
+              </div>
+              <input type="checkbox" id="vis-ptc-check" ${ptcEnabled ? 'checked' : ''} />
+            </label>
           `
               : isSkill
                 ? `
@@ -568,31 +556,24 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           }
 
           <div class="q-field" style="padding-top:8px;border-top:1px solid var(--q-line);">
-            <label class="q-field__label">可见范围</label>
+            <label class="q-field__label">可见范围（以用户为中心授权）</label>
             <div class="q-seg" role="group" id="vis-scope-seg">
-              <button type="button" class="q-seg__item" aria-pressed="${visMode === 'public'}" data-vmode="public">全员公开</button>
-              <button type="button" class="q-seg__item" aria-pressed="${visMode === 'orgs'}" data-vmode="orgs">指定部门</button>
-              <button type="button" class="q-seg__item" aria-pressed="${visMode === 'users'}" data-vmode="users">指定账号</button>
+              <button type="button" class="q-seg__item" aria-pressed="${visMode === 'public'}" data-vmode="public">全员公开 (public)</button>
+              <button type="button" class="q-seg__item" aria-pressed="${visMode === 'assigned'}" data-vmode="assigned">指定人员 (assigned)</button>
             </div>
           </div>
 
-          <div id="vis-users-box" ${visMode === 'users' ? '' : 'hidden'}>
+          <div id="vis-users-box" ${visMode === 'assigned' ? '' : 'hidden'}>
             <div class="q-field">
-              <label class="q-field__label">指定登录账号（逗号分隔）</label>
+              <label class="q-field__label">勾选或填写授权人员账号（逗号分隔）</label>
               <input class="q-input" id="vis-users-inp" value="${esc(selectedUsers)}" placeholder="例如 zhangsan, lisi" />
-            </div>
-          </div>
-
-          <div id="vis-orgs-box" ${visMode === 'orgs' ? '' : 'hidden'}>
-            <div style="display:flex;flex-direction:column;gap:8px;">
-              <input type="search" class="q-input q-input--sm" id="vis-org-search" placeholder="搜索单位、部门或班组名称…" />
-              <div class="ops-org-list" style="max-height:180px;" id="vis-org-list">
-                ${flattenOrgTree(orgs)
-                  .rows.map(
-                    ({ org: o, depth }) => `
-                  <label class="ops-org-item" style="padding-left:${12 + depth * 18}px;">
-                    <input type="checkbox" data-vis-org="${esc(o.bizorg_id)}" ${selectedOrgs.has(o.bizorg_id) ? 'checked' : ''} />
-                    <span style="font-weight:${depth <= 1 ? '600' : '400'};">${esc(o.bizorg_name)}</span>
+              <div class="ops-org-list" style="max-height:150px;margin-top:6px;">
+                ${users
+                  .map(
+                    (u) => `
+                  <label class="ops-org-item" style="justify-content:space-between;">
+                    <span><input type="checkbox" data-vis-user-cb="${esc(u.username)}" ${selectedUserSet.has(u.username) ? 'checked' : ''} /> ${esc(u.real_name || u.username)} <span class="q-subtle">(${esc(u.username)})</span></span>
+                    <span class="q-subtle">${esc(u.company_name || u.dept || '')}</span>
                   </label>
                 `,
                   )
@@ -600,6 +581,25 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
               </div>
             </div>
           </div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+            <div class="q-field">
+              <label class="q-field__label">归口业务部门（可选）</label>
+              <input class="q-input" name="owner_dept" value="${esc(ownerDept)}" placeholder="例如 数字化工作部" />
+            </div>
+            <div class="q-field">
+              <label class="q-field__label">业务联系人 / 运维群（可选）</label>
+              <input class="q-input" name="owner_contact" value="${esc(ownerContact)}" placeholder="例如 张工 / 支撑群" />
+            </div>
+          </div>
+
+          <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;">
+            <div>
+              <div style="font-size:13.5px;font-weight:500;">设为重点推广（工具箱置顶推荐）</div>
+              <div class="q-subtle">开启后在全员工具箱首屏优先置顶展示</div>
+            </div>
+            <input type="checkbox" id="vis-featured-check" ${featuredVal ? 'checked' : ''} />
+          </label>
 
           <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;">
             <div>
@@ -642,6 +642,12 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
 
         root.querySelector('#vis-pw-check')?.addEventListener('change', (e) => {
           pwEnabled = e.target.checked;
+        });
+        root.querySelector('#vis-ptc-check')?.addEventListener('change', (e) => {
+          ptcEnabled = e.target.checked;
+        });
+        root.querySelector('#vis-featured-check')?.addEventListener('change', (e) => {
+          featuredVal = e.target.checked;
         });
         root.querySelector('#vis-def-enabled')?.addEventListener('change', (e) => {
           defEnabled = e.target.checked;
@@ -786,45 +792,31 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             root.querySelectorAll('[data-vmode]').forEach((b) => {
               b.setAttribute('aria-pressed', b.getAttribute('data-vmode') === visMode ? 'true' : 'false');
             });
-            const orgBox = root.querySelector('#vis-orgs-box');
-            if (orgBox) orgBox.hidden = visMode !== 'orgs';
             const userBox = root.querySelector('#vis-users-box');
-            if (userBox) userBox.hidden = visMode !== 'users';
+            if (userBox) userBox.hidden = visMode !== 'assigned';
           };
         });
-        root.querySelector('#vis-users-inp')?.addEventListener('input', (e) => {
+        const visUsersInp = root.querySelector('#vis-users-inp');
+        visUsersInp?.addEventListener('input', (e) => {
           selectedUsers = e.target.value;
-        });
-
-        const bindVisOrgCheckboxes = () => {
-          root.querySelectorAll('[data-vis-org]').forEach((cb) => {
-            cb.onchange = () => {
-              const oid = cb.getAttribute('data-vis-org');
-              if (cb.checked) selectedOrgs.add(oid);
-              else selectedOrgs.delete(oid);
-            };
+          selectedUserSet = new Set(
+            selectedUsers
+              .split(/[,\s，]+/)
+              .map((s) => s.trim())
+              .filter(Boolean),
+          );
+          root.querySelectorAll('[data-vis-user-cb]').forEach((cb) => {
+            cb.checked = selectedUserSet.has(cb.getAttribute('data-vis-user-cb'));
           });
-        };
-        bindVisOrgCheckboxes();
-
-        root.querySelector('#vis-org-search')?.addEventListener('input', (e) => {
-          const kw = e.target.value;
-          const listEl = root.querySelector('#vis-org-list');
-          if (!listEl) return;
-          const { rows } = flattenOrgTree(orgs, kw);
-          listEl.innerHTML = rows.length
-            ? rows
-                .map(
-                  ({ org: o, depth }) => `
-                <label class="ops-org-item" style="padding-left:${12 + depth * 18}px;">
-                  <input type="checkbox" data-vis-org="${esc(o.bizorg_id)}" ${selectedOrgs.has(o.bizorg_id) ? 'checked' : ''} />
-                  <span style="font-weight:${depth <= 1 ? '600' : '400'};">${esc(o.bizorg_name)}</span>
-                </label>
-              `,
-                )
-                .join('')
-            : `<div class="q-subtle" style="padding:14px;text-align:center;">未匹配到对应的组织或部门</div>`;
-          bindVisOrgCheckboxes();
+        });
+        root.querySelectorAll('[data-vis-user-cb]').forEach((cb) => {
+          cb.onchange = () => {
+            const un = cb.getAttribute('data-vis-user-cb');
+            if (cb.checked) selectedUserSet.add(un);
+            else selectedUserSet.delete(un);
+            selectedUsers = Array.from(selectedUserSet).join(', ');
+            if (visUsersInp) visUsersInp.value = selectedUsers;
+          };
         });
 
         root.querySelector('#vis-ai-draft-btn')?.addEventListener('click', async (ev) => {
@@ -880,10 +872,6 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             toast('请填写名称', 'warn');
             return;
           }
-          if (visMode === 'orgs' && selectedOrgs.size === 0) {
-            toast('请至少勾选一个授权开放的部门', 'warn');
-            return;
-          }
           const unameArr = selectedUsers
             .split(/[,\s，]+/)
             .map((s) => s.trim())
@@ -894,9 +882,12 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             title,
             description,
             visibility_mode: visMode,
-            org_ids: Array.from(selectedOrgs),
             usernames: unameArr,
             default_enabled: defEnabled,
+            featured: featuredVal,
+            owner_dept: String(fd.get('owner_dept') || '').trim(),
+            owner_contact: String(fd.get('owner_contact') || '').trim(),
+            ptc_enabled: ptcEnabled,
           };
           if (isPreset) {
             const sysPrompt = String(fd.get('systemPrompt') || '').trim();
@@ -958,8 +949,105 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
     });
   };
 
+  const openPreflightTesterModal = () => {
+    openModal({
+      title: '扩展包离线兼容性预检（零副作用内存沙箱）',
+      size: 'l',
+      html: `
+        <div style="display:flex;flex-direction:column;gap:14px;">
+          <div class="q-subtle" style="line-height:1.6;">
+            支持上传原生 DSH 业务应用与插件包（<code>.tgz</code>，含随包 <code>@deepseek-ai/dsh-agent-preset</code>）或标准技能包（<code>.zip / .md</code>），在写入制品源前自动完成契约结构、离线依赖闭包、零公网地址、槽位子路径防撞车、青衡设计门禁、前端沙箱加载与后端健康探针 7 项合规体检。
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 14px;border-radius:var(--q-r-md);background:var(--q-surface-1);border:1px solid var(--q-line);">
+            <span style="font-size:13px;font-weight:500;color:var(--q-text-1);">选择本地待检包文件（上限 50 MB）</span>
+            <label class="q-btn q-btn--primary q-btn--sm" id="ops-preflight-pick-lbl" style="cursor:pointer;">
+              <span id="ops-preflight-pick-txt">选择文件并开始体检</span>
+              <input type="file" id="ops-preflight-file" accept=".tgz,.tar.gz,.zip,.md" style="display:none;" />
+            </label>
+          </div>
+          <div id="ops-preflight-result-slot">
+            <div class="q-subtle" style="padding:18px;text-align:center;">上传文件后在此展示 7 项结构化诊断报告</div>
+          </div>
+          <div style="display:flex;justify-content:flex-end;">
+            <button type="button" class="q-btn q-btn--secondary q-btn--md" id="ops-preflight-close">关闭</button>
+          </div>
+        </div>
+      `,
+      onMount: (el) => {
+        el.querySelector('#ops-preflight-close').onclick = closeModal;
+        const inp = el.querySelector('#ops-preflight-file');
+        const slot = el.querySelector('#ops-preflight-result-slot');
+        const txt = el.querySelector('#ops-preflight-pick-txt');
+        inp.onchange = async () => {
+          const f = inp.files && inp.files[0];
+          inp.value = '';
+          if (!f) return;
+          inp.disabled = true;
+          txt.textContent = '正在执行 7 项体检…';
+          slot.innerHTML = `<div class="q-notice">正在内存沙箱中检验 <b>${esc(f.name)}</b>…</div>`;
+          const fd = new FormData();
+          fd.append('file', f);
+          const r = await api('/admin/catalog/preflight', { method: 'POST', body: fd });
+          inp.disabled = false;
+          txt.textContent = '重新选择文件体检';
+          if (!r.ok) {
+            slot.innerHTML = `<div class="q-notice" data-tone="danger">${esc(r.error || '预检请求失败')}</div>`;
+            return;
+          }
+          const d = r.data || {};
+          const checks = Array.isArray(d.checks) ? d.checks : [];
+          const presets = Array.isArray(d.native_presets) ? d.native_presets : [];
+          slot.innerHTML = `
+            <div style="display:flex;flex-direction:column;gap:10px;">
+              <div class="q-notice" data-tone="${d.passed ? '' : 'danger'}">
+                <b>${d.passed ? '兼容性体检通过，可直接导入上架' : '检测到阻断项，请按下方详情修复后再上架'}</b>
+                · 识别制品：<code>${esc(d.artifact_name || f.name)}</code>（类型：<code>${esc(d.detected_kind || 'unknown')}</code>）
+                ${presets.length ? ` · 随包原生数字员工：${esc(presets.map((p) => p.title || p.id).join('、'))}` : ''}
+              </div>
+              <div class="q-table-wrap">
+                <table class="q-table q-table--compact">
+                  <thead>
+                    <tr>
+                      <th style="width:230px;">检查维度</th>
+                      <th style="width:92px;">结论</th>
+                      <th>诊断详情</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${checks
+                      .map((c) => {
+                        const tone = c.status === 'pass' ? 'ok' : c.status === 'warn' ? 'warn' : 'danger';
+                        const label = c.status === 'pass' ? '通过' : c.status === 'warn' ? '提示' : '阻断';
+                        return `
+                          <tr class="q-row">
+                            <td style="font-weight:500;">${esc(c.title)}</td>
+                            <td><span class="q-status" data-tone="${tone}"><i class="q-status__dot"></i><span>${label}</span></span></td>
+                            <td class="q-muted">${esc(c.detail || '')}</td>
+                          </tr>
+                        `;
+                      })
+                      .join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          `;
+        };
+      },
+    });
+  };
+
   const syncTopbarTools = () => {
     if (!toolsEl) return;
+    if (catalogMode === 'mirrorsOnly') {
+      toolsEl.innerHTML = `
+        <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-cat-refresh">刷新软件源</button>
+      `;
+      toolsEl.querySelector('#btn-cat-refresh')?.addEventListener('click', () =>
+        renderCatalog(view, toolsEl, { tab: 'mirrors', mirrorsOnly: true }),
+      );
+      return;
+    }
     const isVisualTab = subTab === 'presets' || subTab === 'skills' || subTab === 'mcps';
     const showTgz = isVisualTab || subTab === 'apps' || subTab === 'plugins';
     const tgzBtnVariant = subTab === 'apps' || subTab === 'plugins' ? 'q-btn--primary' : 'q-btn--secondary';
@@ -976,18 +1064,20 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
       ${
         showTgz
           ? `
-        <label class="q-btn ${tgzBtnVariant} q-btn--sm" id="ops-tgz-upload-btn" style="cursor:pointer;" title="统一导入符合 package.json + dsh.kind 规范的标准 .tgz 制品包（业务应用、工作台插件、复合技能或容器一体包均自动识别归类）">
+        <label class="q-btn ${tgzBtnVariant} q-btn--sm" id="ops-tgz-upload-btn" style="cursor:pointer;" title="统一导入符合原生 package.json + dsh.kind=plugin 规范的标准 .tgz 制品包（业务应用、工作台插件或含随包原生数字员工的一体包均自动识别归类）">
           <span id="ops-tgz-upload-label">导入标准包 (.tgz)</span>
           <input type="file" accept=".tgz,.tar.gz" id="ops-tgz-upload" style="display:none;" />
         </label>
       `
           : ''
       }
+      <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-cat-preflight">兼容性预检</button>
       <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-cat-refresh">刷新</button>
     `;
     toolsEl.querySelector('#btn-cat-new-preset')?.addEventListener('click', () => openVisualDrawer('preset', null));
     toolsEl.querySelector('#btn-cat-new-skill')?.addEventListener('click', () => openVisualDrawer('skill', null));
     toolsEl.querySelector('#btn-cat-new-mcp')?.addEventListener('click', () => openVisualDrawer('mcp', null));
+    toolsEl.querySelector('#btn-cat-preflight')?.addEventListener('click', openPreflightTesterModal);
     toolsEl.querySelector('#btn-cat-refresh')?.addEventListener('click', () =>
       renderCatalog(view, toolsEl, { tab: subTab }),
     );
@@ -1054,89 +1144,174 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
   };
 
   const openAclDrawer = (item) => {
-    let visMode = item.visibility_mode || 'orgs';
-    let selectedOrgs = new Set(item.org_ids || []);
+    let visMode = item.visibility_mode === 'public' ? 'public' : 'assigned';
+    let selectedUserSet = new Set(item.usernames || []);
     let selectedUsers = (item.usernames || []).join(', ');
     let defEnabled = Boolean(item.default_enabled);
-    let orgKw = '';
+    let featuredVal = Boolean(item.featured);
+    let ptcEnabled = Boolean(item.ptc_enabled);
+    let ownerDept = String(item.owner_dept || '');
+    let ownerContact = String(item.owner_contact || '');
+    let demoVideoUrl = String(item.demo_video_url || '');
+    let manualUrl = String(item.manual_url || '');
+    let screenshots = Array.isArray(item.screenshots) ? [...item.screenshots] : [];
+    let userKw = '';
 
     openDrawer({
-      eyebrow: catLabel(item.category),
-      title: `${item.title} · 授权范围`,
+      eyebrow: `${catLabel(item.category)} · 控制面旁路治理`,
+      title: `${item.title} · 授权范围与展陈设置`,
       size: 'm',
       html: `<div id="acl-drawer-inner"></div>`,
       footerHtml: `
         <button type="button" class="q-btn q-btn--ghost q-btn--md" id="acl-cancel">取消</button>
-        <button type="button" class="q-btn q-btn--primary q-btn--md" id="acl-save">保存授权</button>
+        <button type="button" class="q-btn q-btn--primary q-btn--md" id="acl-save">保存治理配置</button>
       `,
       onMount: (root) => {
         const inner = root.querySelector('#acl-drawer-inner');
-        const buildOrgListHtml = () => {
-          const { rows } = flattenOrgTree(orgs, orgKw);
-          if (!rows.length) {
-            return `<div class="q-subtle" style="padding:16px;text-align:center;">未匹配到对应的组织或部门</div>`;
-          }
-          return rows
-            .map(({ org: o, depth, ancestorIds }) => {
-              const checked = selectedOrgs.has(o.bizorg_id);
-              const coveredByParent = !checked && ancestorIds.some((aid) => selectedOrgs.has(aid));
-              return `
-                <label class="ops-org-item" style="padding-left:${12 + depth * 18}px;">
-                  <input type="checkbox" data-oid="${esc(o.bizorg_id)}" ${checked ? 'checked' : ''} />
-                  <span style="font-weight:${depth <= 1 ? '600' : '400'};">${esc(o.bizorg_name)}</span>
-                  ${coveredByParent ? '<span class="q-subtle">（已随上级部门覆盖）</span>' : ''}
-                </label>
-              `;
-            })
-            .join('');
-        };
 
-        const bindOrgCheckboxes = (listEl, countEl) => {
-          listEl.querySelectorAll('[data-oid]').forEach((cb) => {
-            cb.onchange = () => {
-              const oid = cb.getAttribute('data-oid');
-              if (cb.checked) selectedOrgs.add(oid);
-              else selectedOrgs.delete(oid);
-              if (countEl) countEl.textContent = String(selectedOrgs.size);
-              listEl.innerHTML = buildOrgListHtml();
-              bindOrgCheckboxes(listEl, countEl);
-            };
+        const uploadMediaFile = async (kind, fileObj, btnLabelEl) => {
+          if (!fileObj) return;
+          const origTxt = btnLabelEl ? btnLabelEl.textContent : '';
+          if (btnLabelEl) btnLabelEl.textContent = '上传中…';
+          const fd = new FormData();
+          fd.append('kind', kind);
+          fd.append('file', fileObj);
+          const r = await api(`/admin/catalog/${encodeCatalogItemPath(item.item)}/media`, {
+            method: 'POST',
+            body: fd,
           });
+          if (btnLabelEl) btnLabelEl.textContent = origTxt;
+          if (!r.ok) {
+            toast(r.error || '上传展陈媒体失败', 'danger');
+            return;
+          }
+          const updated = r.data?.item || {};
+          demoVideoUrl = String(updated.demo_video_url ?? demoVideoUrl);
+          manualUrl = String(updated.manual_url ?? manualUrl);
+          if (Array.isArray(updated.screenshots)) screenshots = [...updated.screenshots];
+          toast('展陈媒体已上传并自动挂载至目录（支持 HTTP 206 流式播放）');
+          renderInner();
         };
 
         const renderInner = () => {
+          const kw = userKw.trim().toLowerCase();
+          const filteredUsers = users.filter((u) => {
+            if (!kw) return true;
+            return `${u.real_name || ''} ${u.username || ''} ${u.company_name || ''} ${u.dept || ''}`
+              .toLowerCase()
+              .includes(kw);
+          });
+
           inner.innerHTML = `
             <div style="display:flex;flex-direction:column;gap:16px;">
               <div class="q-field">
-                <label class="q-field__label">可见范围模式</label>
+                <label class="q-field__label">可见范围模式（以用户为中心授权）</label>
                 <div class="q-seg" role="group">
-                  <button type="button" class="q-seg__item" aria-pressed="${visMode === 'orgs'}" data-vis="orgs">按部门组织树</button>
-                  <button type="button" class="q-seg__item" aria-pressed="${visMode === 'public'}" data-vis="public">全员公开</button>
-                  <button type="button" class="q-seg__item" aria-pressed="${visMode === 'users'}" data-vis="users">指定账号</button>
+                  <button type="button" class="q-seg__item" aria-pressed="${visMode === 'public'}" data-vis="public">全员公开 (public)</button>
+                  <button type="button" class="q-seg__item" aria-pressed="${visMode === 'assigned'}" data-vis="assigned">指定人员 (assigned)</button>
                 </div>
               </div>
 
               ${
-                visMode === 'orgs'
+                visMode === 'assigned'
                   ? `
                 <div class="q-field">
-                  <label class="q-field__label">勾选授权部门（自动覆盖下属处室与班组 · 已选 <span id="acl-org-count">${selectedOrgs.size}</span> 项）</label>
-                  <input type="search" class="q-input q-input--sm" id="acl-org-search" value="${esc(orgKw)}" placeholder="搜索单位、部门或班组名称…" />
-                  <div class="ops-org-list" id="acl-org-list">${buildOrgListHtml()}</div>
+                  <label class="q-field__label">已授权员工账号（共勾选 <span id="acl-u-cnt">${selectedUserSet.size}</span> 人）</label>
+                  <input class="q-input q-input--sm" id="acl-users-inp" value="${esc(selectedUsers)}" placeholder="支持直接粘贴账号（逗号分隔）或在下方检索勾选" />
+                  <input type="search" class="q-input q-input--sm" id="acl-user-search" value="${esc(userKw)}" placeholder="按姓名、账号或单位搜索员工…" style="margin-top:6px;" />
+                  <div class="ops-org-list" style="max-height:190px;margin-top:6px;">
+                    ${
+                      filteredUsers.length
+                        ? filteredUsers
+                            .map(
+                              (u) => `
+                        <label class="ops-org-item" style="justify-content:space-between;">
+                          <span>
+                            <input type="checkbox" data-acl-user="${esc(u.username)}" ${selectedUserSet.has(u.username) ? 'checked' : ''} />
+                            <span style="font-weight:500;">${esc(u.real_name || u.username)}</span>
+                            <span class="q-subtle">(${esc(u.username)})</span>
+                          </span>
+                          <span class="q-subtle">${esc(u.company_name || u.dept || '')}</span>
+                        </label>
+                      `,
+                            )
+                            .join('')
+                        : `<div class="q-subtle" style="padding:14px;text-align:center;">无匹配员工</div>`
+                    }
+                  </div>
                 </div>
               `
-                  : visMode === 'users'
-                    ? `
-                <div class="q-field">
-                  <label class="q-field__label">指定登录账号（逗号分隔）</label>
-                  <input class="q-input" id="acl-users-inp" value="${esc(selectedUsers)}" placeholder="例如 zhangsan, lisi" />
-                  <div class="q-field__hint">当前在册成员共 ${users.length} 人</div>
-                </div>
-              `
-                    : `<div class="q-notice">设为全员公开后，所有登录员工均可在工作台看到并使用该能力。</div>`
+                  : `<div class="q-notice">设为全员公开后，所有获平台登录准入的员工均可在工具箱查看并使用该能力。</div>`
               }
 
-              <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:10px;border-top:1px solid var(--q-line);cursor:pointer;">
+              <div class="ops-card ops-card--subtle" style="padding:14px 16px;display:flex;flex-direction:column;gap:12px;">
+                <div style="font-size:13.5px;font-weight:600;color:var(--q-text-1);">控制面旁路展陈媒体（不侵入标准 .tgz 包体）</div>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+                  <div style="min-width:0;flex:1;">
+                    <div style="font-size:13px;font-weight:500;">演示视频 (.mp4 / .webm · 原生支持拖动进度条)</div>
+                    <div class="q-subtle" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${demoVideoUrl ? `<a href="${esc(demoVideoUrl)}" target="_blank" rel="noopener">${esc(demoVideoUrl)}</a>` : '尚未上传演示视频'}</div>
+                  </div>
+                  <label class="q-btn q-btn--secondary q-btn--sm" style="cursor:pointer;">
+                    <span id="lbl-up-video">上传视频</span>
+                    <input type="file" id="inp-up-video" accept=".mp4,.webm" style="display:none;" />
+                  </label>
+                </div>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--q-line);">
+                  <div style="min-width:0;flex:1;">
+                    <div style="font-size:13px;font-weight:500;">操作手册文档 (.pdf / .docx / .pptx)</div>
+                    <div class="q-subtle" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${manualUrl ? `<a href="${esc(manualUrl)}" target="_blank" rel="noopener">${esc(manualUrl)}</a>` : '尚未上传操作手册'}</div>
+                  </div>
+                  <label class="q-btn q-btn--secondary q-btn--sm" style="cursor:pointer;">
+                    <span id="lbl-up-manual">上传手册</span>
+                    <input type="file" id="inp-up-manual" accept=".pdf,.docx,.pptx,.md" style="display:none;" />
+                  </label>
+                </div>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--q-line);">
+                  <div style="min-width:0;flex:1;">
+                    <div style="font-size:13px;font-weight:500;">界面预览截图 (${screenshots.length} 张)</div>
+                    <div class="q-subtle">${screenshots.length ? screenshots.map((u, i) => `<a href="${esc(u)}" target="_blank" rel="noopener">截图${i + 1}</a>`).join(' · ') : '尚未上传截图'}</div>
+                  </div>
+                  <label class="q-btn q-btn--secondary q-btn--sm" style="cursor:pointer;">
+                    <span id="lbl-up-shot">追加截图</span>
+                    <input type="file" id="inp-up-shot" accept=".png,.jpg,.jpeg,.webp" style="display:none;" />
+                  </label>
+                </div>
+              </div>
+
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+                <div class="q-field">
+                  <label class="q-field__label">归口部门</label>
+                  <input class="q-input q-input--sm" id="acl-owner-dept" value="${esc(ownerDept)}" placeholder="例如 数字化工作部" />
+                </div>
+                <div class="q-field">
+                  <label class="q-field__label">联系人 / 运维支撑群</label>
+                  <input class="q-input q-input--sm" id="acl-owner-contact" value="${esc(ownerContact)}" placeholder="例如 张工 / 内网支撑群" />
+                </div>
+              </div>
+
+              <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:8px;border-top:1px solid var(--q-line);cursor:pointer;">
+                <div>
+                  <div style="font-size:13.5px;font-weight:500;">重点推广置顶（featured）</div>
+                  <div class="q-subtle">在员工工具箱目录中置顶优先推荐</div>
+                </div>
+                <input type="checkbox" id="acl-featured" ${featuredVal ? 'checked' : ''} />
+              </label>
+
+              ${
+                item.category === 'preset'
+                  ? `
+                <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;">
+                  <div>
+                    <div style="font-size:13.5px;font-weight:500;">开启 PTC 批量工具编排</div>
+                    <div class="q-subtle">允许该数字员工在沙箱内单轮组合调用多步工具</div>
+                  </div>
+                  <input type="checkbox" id="acl-ptc" ${ptcEnabled ? 'checked' : ''} />
+                </label>
+              `
+                  : ''
+              }
+
+              <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;">
                 <div>
                   <div style="font-size:13.5px;font-weight:500;">授权范围内默认开启</div>
                   <div class="q-subtle">开启后无需员工手动前往工具箱打开开关</div>
@@ -1153,24 +1328,75 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             };
           });
 
-          const orgSearch = inner.querySelector('#acl-org-search');
-          const orgList = inner.querySelector('#acl-org-list');
-          const orgCount = inner.querySelector('#acl-org-count');
-          if (orgList) bindOrgCheckboxes(orgList, orgCount);
-          if (orgSearch && orgList) {
-            orgSearch.addEventListener('input', (e) => {
-              orgKw = e.target.value;
-              orgList.innerHTML = buildOrgListHtml();
-              bindOrgCheckboxes(orgList, orgCount);
-            });
-          }
-
           inner.querySelector('#acl-users-inp')?.addEventListener('input', (e) => {
             selectedUsers = e.target.value;
+            selectedUserSet = new Set(
+              selectedUsers
+                .split(/[,\s，]+/)
+                .map((s) => s.trim())
+                .filter(Boolean),
+            );
+            const cntEl = inner.querySelector('#acl-u-cnt');
+            if (cntEl) cntEl.textContent = String(selectedUserSet.size);
+            inner.querySelectorAll('[data-acl-user]').forEach((cb) => {
+              cb.checked = selectedUserSet.has(cb.getAttribute('data-acl-user'));
+            });
           });
 
+          inner.querySelector('#acl-user-search')?.addEventListener('input', (e) => {
+            userKw = e.target.value;
+            const pos = e.target.selectionStart;
+            renderInner();
+            const sEl = inner.querySelector('#acl-user-search');
+            if (sEl) {
+              sEl.focus();
+              if (pos != null) sEl.setSelectionRange(pos, pos);
+            }
+          });
+
+          inner.querySelectorAll('[data-acl-user]').forEach((cb) => {
+            cb.onchange = () => {
+              const un = cb.getAttribute('data-acl-user');
+              if (cb.checked) selectedUserSet.add(un);
+              else selectedUserSet.delete(un);
+              selectedUsers = Array.from(selectedUserSet).join(', ');
+              const inp = inner.querySelector('#acl-users-inp');
+              if (inp) inp.value = selectedUsers;
+              const cntEl = inner.querySelector('#acl-u-cnt');
+              if (cntEl) cntEl.textContent = String(selectedUserSet.size);
+            };
+          });
+
+          inner.querySelector('#acl-owner-dept')?.addEventListener('input', (e) => {
+            ownerDept = e.target.value;
+          });
+          inner.querySelector('#acl-owner-contact')?.addEventListener('input', (e) => {
+            ownerContact = e.target.value;
+          });
+          inner.querySelector('#acl-featured')?.addEventListener('change', (e) => {
+            featuredVal = e.target.checked;
+          });
+          inner.querySelector('#acl-ptc')?.addEventListener('change', (e) => {
+            ptcEnabled = e.target.checked;
+          });
           inner.querySelector('#acl-def-enabled')?.addEventListener('change', (e) => {
             defEnabled = e.target.checked;
+          });
+
+          inner.querySelector('#inp-up-video')?.addEventListener('change', (e) => {
+            const f = e.target.files && e.target.files[0];
+            e.target.value = '';
+            void uploadMediaFile('video', f, inner.querySelector('#lbl-up-video'));
+          });
+          inner.querySelector('#inp-up-manual')?.addEventListener('change', (e) => {
+            const f = e.target.files && e.target.files[0];
+            e.target.value = '';
+            void uploadMediaFile('manual', f, inner.querySelector('#lbl-up-manual'));
+          });
+          inner.querySelector('#inp-up-shot')?.addEventListener('change', (e) => {
+            const f = e.target.files && e.target.files[0];
+            e.target.value = '';
+            void uploadMediaFile('screenshot', f, inner.querySelector('#lbl-up-shot'));
           });
         };
 
@@ -1188,15 +1414,18 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
             method: 'PATCH',
             body: {
               visibility_mode: visMode,
-              org_ids: Array.from(selectedOrgs),
               usernames: unameArr,
               default_enabled: defEnabled,
+              featured: featuredVal,
+              owner_dept: ownerDept.trim(),
+              owner_contact: ownerContact.trim(),
+              ptc_enabled: ptcEnabled,
             },
           });
           saveBtn.disabled = false;
           if (r.ok) {
             closeDrawer();
-            toast(`已更新「${item.title}」的授权范围`);
+            toast(`已保存「${item.title}」的授权与展陈治理配置`);
             void renderCatalog(view, toolsEl, { tab: subTab });
           } else {
             toast(r.error || '保存授权失败', 'danger');
@@ -1362,10 +1591,10 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           <thead>
             <tr>
               <th>名称与场景说明</th>
-              <th style="width:104px;">分类</th>
-              <th style="width:184px;">可见组织范围</th>
-              <th style="width:116px;">默认状态</th>
-              <th class="q-col-actions">操作</th>
+              <th style="width:84px;white-space:nowrap;">分类</th>
+              <th style="min-width:176px;white-space:nowrap;">可见与授权范围</th>
+              <th style="min-width:96px;white-space:nowrap;">默认状态</th>
+              <th class="q-col-actions" style="min-width:205px;white-space:nowrap;">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -1395,20 +1624,23 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                     <div style="min-width:0;">
                       <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                         <span style="font-weight:600;color:var(--q-text-1);">${esc(it.title)}</span>
+                        ${it.featured ? `<span class="q-tag">重点推广</span>` : ''}
                         ${fTag ? `<span class="q-tag">${esc(fTag)}</span>` : ''}
+                        ${it.demo_video_url ? `<span class="q-tag">含视频</span>` : ''}
+                        ${it.manual_url ? `<span class="q-tag">含手册</span>` : ''}
                         ${
                           hasManagedBackend
                             ? `<span class="q-status" data-tone="${rtOk ? 'ok' : 'danger'}"><i class="q-status__dot"></i><span>${esc(managedBadgeText)}</span></span>`
                             : ''
                         }
                       </div>
-                      <div class="q-subtle" style="max-width:560px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px;">${esc(subSummary)}</div>
+                      <div class="q-subtle" style="max-width:min(360px,22vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px;">${esc(subSummary)}</div>
                     </div>
                   </div>
                 </td>
                 <td class="q-nowrap"><span class="q-tag">${esc(catLabel(it.category))}</span></td>
-                <td class="q-muted q-nowrap">${esc(visSummary(it, orgMap))}</td>
-                <td class="q-nowrap">
+                <td class="q-muted q-nowrap" style="min-width:176px;white-space:nowrap;">${esc(visSummary(it))} · ${Number(it.enabled_user_count || 0)} 人启用</td>
+                <td class="q-nowrap" style="min-width:96px;white-space:nowrap;">
                   <button
                     type="button"
                     class="q-btn q-btn--ghost q-btn--sm"
@@ -1435,7 +1667,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                         ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-edit-visual="${esc(it.item)}">编辑</button>`
                         : ''
                     }
-                    <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-acl-item="${esc(it.item)}">授权范围</button>
+                    <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-acl-item="${esc(it.item)}">授权与展陈</button>
                     ${
                       it.source !== 'builtin'
                         ? `<button type="button" class="q-btn q-btn--danger q-btn--sm" data-del-item="${esc(it.item)}" data-del-title="${esc(it.title)}" data-has-svc="${hasManagedBackend ? '1' : '0'}">下架</button>`
@@ -2343,13 +2575,17 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
   const paint = () => {
     syncTopbarTools();
     view.innerHTML = `
+      ${
+        catalogMode === 'mirrorsOnly'
+          ? ''
+          : `
       <div class="q-tabs" role="tablist">
         <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'apps'}" data-ctab="apps" data-cat-tab="apps">
           <span>业务应用</span>
           <span class="q-count">${appItems.length}</span>
         </button>
         <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'presets'}" data-ctab="presets" data-cat-tab="presets">
-          <span>官方数字员工</span>
+          <span>数字员工</span>
           <span class="q-count">${presetItems.length}</span>
         </button>
         <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'skills'}" data-ctab="skills" data-cat-tab="skills">
@@ -2364,21 +2600,29 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           <span>工作台插件</span>
           <span class="q-count">${pluginItems.length}</span>
         </button>
+        ${
+          catalogMode === 'excludeMirrors'
+            ? ''
+            : `
         <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'mirrors'}" data-ctab="mirrors" data-cat-tab="mirrors">
           <span>内网软件源</span>
           <span class="q-count" data-tone="${mirrorPendingCount ? 'warn' : ''}">${mirrorPendingCount || mirrorsTotalCount}</span>
         </button>
+        `
+        }
         <button type="button" class="q-tab" role="tab" aria-selected="${subTab === 'reviews'}" data-ctab="reviews" data-cat-tab="reviews">
           <span>审核与合规巡检</span>
           <span class="q-count" data-tone="${pendingReqs.length ? 'warn' : ''}">${pendingReqs.length || wsItems.length}</span>
         </button>
       </div>
+      `
+      }
 
       ${
         subTab === 'apps'
           ? `
         <div class="ops-toolbar">
-          <div class="q-subtle">已授权的业务应用会自动挂载至对应部门员工左侧主导航栏（支持含 service/ 后端容器的全栈一体包与独立服务接入）。</div>
+          <div class="q-subtle">已授权的业务应用会自动挂载至对应部门员工左侧主导航栏（支持含 service/ 后端容器及随包原生数字员工的全栈一体包）。</div>
           <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-open-svc-drawer">后端服务路由配置</button>
         </div>
         ${renderCatalogTable(appItems, '暂未导入独立业务应用包（点击右上角「导入标准包 (.tgz)」即可一键自动识别部署并配置部门权限）')}
@@ -2386,16 +2630,16 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
           : subTab === 'presets'
             ? `
         <div class="ops-toolbar">
-          <div class="q-subtle">对话首屏岗位角色插件（组合角色指令 + 关联技能 + 关联连接器 + 网页操作），支持在线配置或标准包导入。</div>
+          <div class="q-subtle">统一展示官方组装型数字员工与业务应用随包原生数字员工（@deepseek-ai/dsh-agent-preset），支持在线配置或随应用包自动提取合入。</div>
         </div>
-        ${renderCatalogTable(presetItems, '暂无官方数字员工')}
+        ${renderCatalogTable(presetItems, '暂无数字员工')}
       `
             : subTab === 'skills'
               ? `
         <div class="ops-toolbar">
-          <div class="q-subtle">注入对话上下文的方法论与领域知识插件，统一兼容「纯规范文档 · 制度参考与模板包 · 复合脚本包」三种内容形态。</div>
+          <div class="q-subtle">注入对话上下文的方法论与领域知识技能，统一兼容「纯规范文档 · 制度参考与模板包 · 复合脚本包（.md / .zip）」形态。</div>
         </div>
-        ${renderCatalogTable(skillItems, '暂无技能（点击右上角「+ 新建技能」可直接在线编写或导入 .md / .zip / .tgz）')}
+        ${renderCatalogTable(skillItems, '暂无技能（点击右上角「+ 新建技能」可直接在线编写或导入 .md / .zip）')}
       `
               : subTab === 'mcps'
                 ? `
@@ -2436,7 +2680,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                     <th>能力名称与说明</th>
                     <th style="width:96px;">分类</th>
                     <th>申请人 / 部门</th>
-                    <th>拟共享范围</th>
+                    <th>拟发布可见范围</th>
                     <th style="width:110px;">状态</th>
                     <th style="width:128px;">提交时间</th>
                     <th class="q-col-actions" style="width:208px;">操作</th>
@@ -2448,9 +2692,9 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
                       ? requests
                           .map((r) => {
                             const scopeText =
-                              (r.target_org_ids || [])
-                                .map((oid) => (orgMap.get(oid) && orgMap.get(oid).bizorg_name) || oid)
-                                .join('、') || (r.target_scope === 'company' ? '本单位' : '本部门');
+                              r.target_scope === 'public' || r.target_scope === 'company'
+                                ? '全员公开'
+                                : '指定人员可用';
                             return `
                         <tr class="q-row">
                           <td>
@@ -2754,7 +2998,7 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
         const id = btn.getAttribute('data-approve-req');
         const ok = await confirmModal({
           title: '批准上架该能力？',
-          body: '系统将自动按申请人提交的部门组织范围发布至能力广场。',
+          body: '批准后将按所选可见与授权范围发布至能力广场，后续可随时在「授权与展陈」中调整。',
           confirmText: '批准上架',
         });
         if (!ok) return;

@@ -36,6 +36,7 @@ export const inject = {
   mcpManager: { required: true },
   pluginManager: { required: true },
   connection: { required: true },
+  agentDefaultModel: { required: false },
   agentPresets: { required: false },
   agents: { required: false },
   systemPrompt: { required: false },
@@ -166,6 +167,9 @@ function listWorkspaceRelativeFiles(wsRoot = WS_ROOT, prefixFilter = '', maxItem
     'node_modules',
     '__pycache__',
     '资料库引用',
+    '.trash',
+    '.sgcc-sso-state',
+    '.univer-office-cache',
     '.univer-cache',
     '.git',
     '.venv',
@@ -1684,6 +1688,7 @@ export async function apply(ctx) {
         ? arr.map((x) => String(x).trim()).filter((x) => x && !RETIRED_BUILTIN_IDS.has(x))
         : []
 
+    const regDefs = (ctx.agentPresets || ctx.get?.('agentPresets'))?.definitions
     const desiredPresets = []
     let orderIdx = 10
     for (const row of marketItems) {
@@ -1692,12 +1697,18 @@ export async function apply(ctx) {
       const p = spec && spec.preset && typeof spec.preset === 'object' ? { ...spec, ...spec.preset } : spec
       const pid = p.presetId || row.item
       if (pid === 'platform-guide' || RETIRED_BUILTIN_IDS.has(pid)) continue
+      const isNative = Boolean(p.nativePreset)
+      if (isNative && regDefs && typeof regDefs.has === 'function' && !regDefs.has(pid)) {
+        continue
+      }
       const glyph = p.avatarChar || p.avatar || (row.title || '专').slice(0, 1)
       booted.add(row.item)
       const cleanedMcps = filterActiveCapIds(p.mcps)
       desiredPresets.push({
         presetId: pid,
         item: row.item,
+        nativePreset: isNative,
+        ...(p.sourceApp ? { appItem: p.sourceApp } : {}),
         title: p.title || row.title || pid,
         avatar: glyph,
         avatarChar: glyph,
@@ -1705,11 +1716,12 @@ export async function apply(ctx) {
         description: row.description || p.welcomePrompt || '',
         welcomePrompt: p.welcomePrompt || row.description || '',
         starterPrompts: Array.isArray(p.starterPrompts) ? p.starterPrompts : [],
-        systemPrompt: p.systemPrompt || '',
+        systemPrompt: isNative ? '' : p.systemPrompt || '',
         skills: filterActiveCapIds(p.skills),
-        mcps: cleanedMcps.length > 0 ? cleanedMcps : ['platform'],
+        mcps: isNative ? cleanedMcps : cleanedMcps.length > 0 ? cleanedMcps : ['platform'],
         playwright: Boolean(p.playwright),
-        source: 'catalog',
+        ptcEnabled: Boolean(p.ptcEnabled ?? p.ptc_enabled ?? row.ptc_enabled),
+        source: isNative && p.sourceApp ? 'app' : 'catalog',
         order: p.order ?? orderIdx++,
       })
     }
@@ -1741,6 +1753,7 @@ export async function apply(ctx) {
         skills: filterActiveCapIds(p.skills),
         mcps: cleanedMcps.length > 0 ? cleanedMcps : ['platform'],
         playwright: Boolean(p.playwright),
+        ptcEnabled: Boolean(p.ptcEnabled ?? p.ptc_enabled ?? ws.ptc_enabled),
         source: 'workshop',
         order: 50 + orderIdx++,
       }
@@ -1817,14 +1830,17 @@ export async function apply(ctx) {
         ''
       if (projVal && typeof projVal === 'string') presetId = projVal
     } catch {}
-    if (!presetId || presetId === 'standard') {
+    const basePresetId = String(presetId || 'standard').replace(/--ptc$/, '') || 'standard'
+    if (!basePresetId || basePresetId === 'standard') {
       return { presetId: 'standard', folderName: '通用助手' }
     }
-    const rosterHit = presetManager.getRoster().find((m) => m.presetId === presetId)
-    const regName = ctx.agentPresets?.definitions?.get?.(presetId)?.config?.name
+    const rosterHit = presetManager.getRoster().find((m) => m.presetId === basePresetId)
+    const regName =
+      ctx.agentPresets?.definitions?.get?.(basePresetId)?.config?.name ||
+      ctx.agentPresets?.definitions?.get?.(presetId)?.config?.name
     const rawTitle = rosterHit?.title || regName || '通用助手'
     return {
-      presetId,
+      presetId: basePresetId,
       folderName: sanitizeEmployeeFolderName(rawTitle),
     }
   }
@@ -1995,6 +2011,41 @@ export async function apply(ctx) {
   }
 
   // 注册宿主 HTTP 接口供前端工具箱、动态全栈应用挂载与对话三幕式组件调用
+  let fallbackModelId = 'dsh-fast'
+  ctx.effect(
+    () =>
+      ctx.connection.fetch.register({
+        path: '/api/dsh-web-market/model-mode',
+        methods: ['GET', 'POST'],
+        requestBody: 'buffered',
+        fetch: async (req) => {
+          const modelSvc = ctx.agentDefaultModel || (ctx.get && ctx.get('agentDefaultModel')) || null
+          if (String(req?.method || 'GET').toUpperCase() === 'GET') {
+            const cur = (modelSvc && typeof modelSvc.currentSelection === 'function' && modelSvc.currentSelection()) || {}
+            const modelId = String(cur.model || fallbackModelId || 'dsh-fast')
+            const mode = modelId === 'dsh-default' ? 'thinking' : 'fast'
+            return jsonResp({ ok: true, mode, model: modelId })
+          }
+          const body = await req.json().catch(() => ({}))
+          const wantMode =
+            body.mode === 'thinking' || body.model === 'dsh-default' ? 'thinking' : 'fast'
+          const targetModel = wantMode === 'thinking' ? 'dsh-default' : 'dsh-fast'
+          fallbackModelId = targetModel
+          if (modelSvc && typeof modelSvc.saveSelection === 'function') {
+            try {
+              await modelSvc.saveSelection({
+                provider: 'intranet',
+                model: targetModel,
+              })
+            } catch {
+              // admin-patch injected entry may reject configEditor.edit; in-memory & file state already updated
+            }
+          }
+          return jsonResp({ ok: true, mode: wantMode, model: targetModel })
+        },
+      }),
+    'dsh-web-market: GET/POST /api/dsh-web-market/model-mode',
+  )
   ctx.effect(
     () =>
       ctx.connection.fetch.register({
@@ -2030,6 +2081,12 @@ export async function apply(ctx) {
           const livePlugins = marketItems
             .filter((r) => r && r.category === 'plugin' && r.item)
             .map((r) => r.item)
+          const livePresetSet = new Set(
+            marketItems.filter((r) => r && r.kind === 'preset' && r.item).map((r) => r.item),
+          )
+          lastBaseDesiredPresets = lastBaseDesiredPresets.filter(
+            (p) => p.source === 'workshop' || livePresetSet.has(p.item),
+          )
           availableApps = liveApps
           availablePlugins = livePlugins
           await reconcilePresetsAndEmployeeFolders(
@@ -2066,6 +2123,12 @@ export async function apply(ctx) {
           const livePlugins = marketItems
             .filter((r) => r && r.category === 'plugin' && r.item)
             .map((r) => r.item)
+          const livePresetSet = new Set(
+            marketItems.filter((r) => r && r.kind === 'preset' && r.item).map((r) => r.item),
+          )
+          lastBaseDesiredPresets = lastBaseDesiredPresets.filter(
+            (p) => p.source === 'workshop' || livePresetSet.has(p.item),
+          )
           availableApps = liveApps
           availablePlugins = livePlugins
           await reconcilePresetsAndEmployeeFolders(

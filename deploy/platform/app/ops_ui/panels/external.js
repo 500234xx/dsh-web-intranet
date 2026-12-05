@@ -3,54 +3,73 @@ import {
   api,
   closeModal,
   confirmModal,
+  copyText,
   esc,
   fmtDateTime,
+  formatCustomHeadersText,
   openModal,
+  parseCustomHeadersText,
   toast,
 } from '../core.js';
 
 const SCOPE_LABELS = {
   '*': '全部服务',
-  doc: '文档处理 (doc)',
-  idp: '组织名录 (idp)',
+  agent: '智能体对话 (agent)',
+  decision: '快速决策 (decision)',
+  doc: '文档与OFD处理 (doc)',
+  library: '个人资料库 (library)',
+  directory: '能力目录名录 (directory)',
+  idp: '人员名录 (idp)',
   llm: '模型网关 (llm)',
   automation: '自动唤醒 (automation)',
-  vision: '视觉识别 (vision)',
-  speech: '语音服务 (speech)',
+  vision: '视觉与OCR (vision)',
+  speech: '语音与声纹分离 (speech)',
+  image: '图像生成 (image)',
+  embedding: '向量重排 (embedding)',
 };
+
+export async function triggerPlatformBackupExport(btn) {
+  if (btn) btn.disabled = true;
+  const origText = btn ? btn.textContent : '';
+  if (btn) btn.textContent = '正在打包导出…';
+  try {
+    const resp = await fetch(`${BASE}/api/admin/backup/export`, {
+      credentials: 'same-origin',
+    });
+    if (!resp.ok) {
+      const errData = await resp.json().catch(() => ({}));
+      throw new Error(errData.error || `导出失败（HTTP ${resp.status}）`);
+    }
+    const blob = await resp.blob();
+    const disp = resp.headers.get('content-disposition') || '';
+    const m = disp.match(/filename="([^"]+)"/);
+    const filename = (m && m[1]) || 'dsh-platform-backup.tar.gz';
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    toast(`逻辑备份包 ${filename} 已生成并开始下载`);
+  } catch (err) {
+    toast((err && err.message) || '导出逻辑备份失败', 'danger');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = origText;
+    }
+  }
+}
 
 function scopeLabel(code) {
   return SCOPE_LABELS[code] || code;
 }
 
-async function copyText(text, successMsg) {
-  try {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(text);
-      toast(successMsg);
-      return true;
-    }
-  } catch {}
-  const ta = document.createElement('textarea');
-  ta.value = text;
-  ta.style.position = 'fixed';
-  ta.style.opacity = '0';
-  document.body.appendChild(ta);
-  ta.select();
-  try {
-    document.execCommand('copy');
-    toast(successMsg);
-    return true;
-  } catch {
-    toast('请手动选中文本完成复制', 'warn');
-    return false;
-  } finally {
-    ta.remove();
-  }
-}
-
 function openIssuedAutomationKeyModal(item, rawKey) {
   const scopesText = (item.scopes || []).map(scopeLabel).join('、') || '默认范围';
+  const subjText = (item.subjects || ['*']).join(', ');
   openModal({
     title: '开放服务分权接入密钥已签发',
     size: 'm',
@@ -58,7 +77,7 @@ function openIssuedAutomationKeyModal(item, rawKey) {
     html: `
       <div style="display:flex;flex-direction:column;gap:14px;">
         <div class="q-muted" style="line-height:1.6;">
-          调用方 <b>${esc(item.name)}</b>（已授权：<b>${esc(scopesText)}</b>）的接入密钥已完成签发。服务端仅保存单向哈希，<b>明文密钥仅在本次显示一次</b>，请立即复制妥善保管：
+          调用方 <b>${esc(item.name)}</b>（服务范围：<b>${esc(scopesText)}</b> · 允许人员边界：<code>${esc(subjText)}</code>）的接入密钥已签发。服务端仅保存单向哈希，<b>明文密钥仅显示一次</b>，请立即复制妥善保管：
         </div>
         <div class="ops-token-box" id="issued-automation-key">${esc(rawKey)}</div>
         <div style="display:flex;justify-content:flex-end;gap:8px;">
@@ -76,15 +95,19 @@ function openIssuedAutomationKeyModal(item, rawKey) {
   });
 }
 
-export async function renderExternal(view, toolsEl) {
+export async function renderExternal(view, toolsEl, opts = {}) {
   let cachedServices = [];
-  let availableScopes = ['doc', 'idp', 'automation', 'llm', 'vision', 'speech'];
+  let cachedCategories = [];
+  let availableScopes = ['agent', 'decision', 'doc', 'library', 'directory', 'idp', 'automation', 'llm', 'vision', 'speech'];
+  const hideBackup = Boolean(opts.hideBackupSection);
 
   if (toolsEl) {
     toolsEl.innerHTML = `
-      <button type="button" class="q-btn q-btn--secondary q-btn--md" id="ext-refresh-btn">刷新状态</button>
-      <button type="button" class="q-btn q-btn--secondary q-btn--md" id="ext-add-svc-btn">+ 登记扩展公共服务</button>
-      <button type="button" class="q-btn q-btn--primary q-btn--md" id="ext-issue-key-btn">+ 签发分权接入密钥</button>
+      <a class="q-btn q-btn--secondary q-btn--sm" href="api-docs" target="_blank" rel="noopener">打开服务中心（接口手册）</a>
+      <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="ext-cats-btn">服务分类管理</button>
+      <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="ext-refresh-btn">刷新状态</button>
+      <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="ext-add-svc-btn">+ 登记透传服务池</button>
+      <button type="button" class="q-btn q-btn--primary q-btn--sm" id="ext-issue-key-btn">+ 签发分权接入密钥</button>
     `;
   }
 
@@ -92,23 +115,24 @@ export async function renderExternal(view, toolsEl) {
     <section class="q-card" style="padding:20px 22px;display:flex;flex-direction:column;gap:16px;">
       <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;">
         <div style="display:flex;flex-direction:column;gap:4px;">
-          <h3 style="margin:0;font-size:16px;font-weight:600;color:var(--q-text-1);">统一开放公共能力目录与弹性节点池</h3>
+          <h3 style="margin:0;font-size:16px;font-weight:600;color:var(--q-text-1);">统一开放公共能力目录与双向真流式服务池</h3>
           <div class="q-subtle" style="line-height:1.6;">
-            所有公共服务统一挂载于 <code>/services/platform/api/open/v1/&lt;服务标识&gt;/*</code>，同时提供标准 HTTP 接口与按域拆分的独立 Streamable-HTTP 协议连接地址（避免单通道堆积过多工具影响智能体推理准确率）。支持为文档、视觉、语音服务配置多台后端节点实现按负载自动分流。
+            所有公共能力（含智能体对话 <code>agent</code>、快速决策 <code>decision</code>、逻辑模型池 <code>llm</code>、含 OFD 的文档服务 <code>doc</code>、个人资料库 <code>library</code> 及自定义视觉/语音/图像算力）统一挂载于 <code>/services/platform/api/open/v1/&lt;服务标识&gt;/*</code>，按有序分类动态同步至<b>服务中心（OpenAPI 3.1 手册）</b>。
           </div>
         </div>
+        <a class="q-btn q-btn--secondary q-btn--sm" href="api-docs" target="_blank" rel="noopener">查看 OpenAPI 3.1 手册与在线调试</a>
       </div>
       <div id="ext-services-wrap">
-        <div class="q-subtle">正在探测公共能力目录与节点状态…</div>
+        <div class="q-subtle">正在读取后台内存健康快照…</div>
       </div>
     </section>
 
     <section class="q-card" style="padding:20px 22px;display:flex;flex-direction:column;gap:16px;">
       <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;">
         <div style="display:flex;flex-direction:column;gap:4px;">
-          <h3 style="margin:0;font-size:16px;font-weight:600;color:var(--q-text-1);">外部业务后端与本地智能体分权接入密钥</h3>
+          <h3 style="margin:0;font-size:16px;font-weight:600;color:var(--q-text-1);">外部业务后端与本地智能体分权接入密钥（支持人员代理边界）</h3>
           <div class="q-subtle" style="line-height:1.6;">
-            个人工作台内部可通过内置 <code>dsh-open</code> 命令行免密钥直连公共服务；外部业务系统、手动脚本与员工办公电脑上的本地智能体使用下方 <code>ak-...</code> 独立密钥按授权范围调用，可随时调整服务权限或单把吊销。
+            个人工作台内部可通过内置 <code>dsh-open</code> 命令行免密钥直连公共服务；外部业务系统与办公桌面智能体使用下方 <code>ak-...</code> 独立密钥按授权服务范围（<code>scopes</code>）与允许代理的用户账号边界（<code>subjects</code>）受控调用。
           </div>
         </div>
       </div>
@@ -118,27 +142,141 @@ export async function renderExternal(view, toolsEl) {
       <div id="ext-curl-wrap"></div>
     </section>
 
+    ${
+      hideBackup
+        ? ''
+        : `
     <section class="q-card" style="padding:20px 22px;display:flex;flex-direction:column;gap:14px;">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
         <div style="display:flex;flex-direction:column;gap:4px;">
           <h3 style="margin:0;font-size:16px;font-weight:600;color:var(--q-text-1);">平台逻辑数据一键备份与跨版本平滑迁移</h3>
           <div class="q-subtle" style="line-height:1.6;">
-            导出包含平台全部 19 张核心逻辑表（ISC 组织人员、准入范围、能力目录、个人工坊、软件源元数据、联网白名单与审计流水）及 SHA-256 完整性清单的 <code>.tar.gz</code> 归档包，可直接用于跨机器或新版本平滑恢复。
+            导出包含平台全部 26 张核心逻辑表（在线导出默认跳过展陈媒体大文件卷）及 SHA-256 完整性清单的 <code>.tar.gz</code> 归档包，可直接用于跨机器或新版本平滑恢复。
           </div>
         </div>
         <button type="button" class="q-btn q-btn--primary q-btn--md" id="ext-export-backup-btn">导出逻辑备份包 (.tar.gz)</button>
       </div>
-      <div style="padding:12px 14px;border-radius:var(--q-r-md);background:var(--q-surface-1);border:1px solid var(--q-line);display:flex;flex-direction:column;gap:6px;">
-        <div style="font-size:13px;font-weight:600;color:var(--q-text-1);">命令行整栈恢复与含持久卷全量迁移参考</div>
-        <code style="font-family:var(--q-font-mono);font-size:12.5px;color:var(--q-text-2);white-space:pre-wrap;word-break:break-all;"># 1. 导入本页下载的逻辑备份包（自动跳过未知废弃列、按主键幂等合并）：
-cd deploy && ./dshctl.sh import --skip-volumes ./dsh-platform-backup-YYYYMMDD-HHMMSS.tar.gz
-
-# 2. 宿主机含用户工作空间与软件源持久卷的全量导出 / 恢复：
-cd deploy && ./dshctl.sh export ./backups/full-mig.tar.gz
-cd deploy && ./dshctl.sh import ./backups/full-mig.tar.gz</code>
-      </div>
     </section>
+    `
+    }
   `;
+
+  const openCategoriesModal = () => {
+    const renderCatList = (hostEl) => {
+      hostEl.innerHTML = `
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          <div class="q-subtle">有序分类直接决定服务中心（OpenAPI 3.1）分组顺序；下属仍挂载有服务的非空分类受保护禁止删除。</div>
+          <div class="q-table-wrap" style="max-height:260px;overflow:auto;">
+            <table class="q-table q-table--compact">
+              <thead>
+                <tr>
+                  <th style="width:128px;">分类标识</th>
+                  <th>分类显示名称</th>
+                  <th style="width:92px;">排序权重</th>
+                  <th style="width:128px;text-align:right;">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${cachedCategories
+                  .map(
+                    (c) => `
+                  <tr class="q-row">
+                    <td><code>${esc(c.category_id)}</code></td>
+                    <td><input class="q-input q-input--sm" data-cat-title="${esc(c.category_id)}" value="${esc(c.title)}" /></td>
+                    <td><input class="q-input q-input--sm" type="number" data-cat-sort="${esc(c.category_id)}" value="${esc(c.sort_order ?? 100)}" /></td>
+                    <td style="text-align:right;">
+                      <button type="button" class="q-btn q-btn--ghost q-btn--sm" data-save-cat="${esc(c.category_id)}">保存</button>
+                      <button type="button" class="q-btn q-btn--ghost q-btn--sm" style="color:var(--q-danger);" data-del-cat="${esc(c.category_id)}">删除</button>
+                    </td>
+                  </tr>
+                `,
+                  )
+                  .join('')}
+              </tbody>
+            </table>
+          </div>
+          <form id="new-open-cat-form" style="display:grid;grid-template-columns:140px 1fr 100px auto;gap:8px;align-items:end;padding-top:8px;border-top:1px solid var(--q-line);">
+            <div class="q-field">
+              <label class="q-field__label">新分类标识</label>
+              <input class="q-input q-input--sm" name="category_id" placeholder="如 grid-ai" required />
+            </div>
+            <div class="q-field">
+              <label class="q-field__label">分类名称</label>
+              <input class="q-input q-input--sm" name="title" placeholder="如 电网专业算法" required />
+            </div>
+            <div class="q-field">
+              <label class="q-field__label">排序号</label>
+              <input class="q-input q-input--sm" type="number" name="sort_order" value="60" required />
+            </div>
+            <button type="submit" class="q-btn q-btn--primary q-btn--sm">新增分类</button>
+          </form>
+        </div>
+      `;
+
+      hostEl.querySelectorAll('[data-save-cat]').forEach((btn) => {
+        btn.onclick = async () => {
+          const cid = btn.getAttribute('data-save-cat');
+          const titleVal = hostEl.querySelector(`[data-cat-title="${cid}"]`)?.value || '';
+          const sortVal = Number(hostEl.querySelector(`[data-cat-sort="${cid}"]`)?.value || 100);
+          const r = await api(`/admin/open-categories/${encodeURIComponent(cid)}`, {
+            method: 'PUT',
+            body: { title: titleVal.trim(), sort_order: sortVal },
+          });
+          if (!r.ok) {
+            toast(r.error || '更新分类失败', 'danger');
+            return;
+          }
+          toast('服务分类已更新');
+          await loadAll();
+          renderCatList(hostEl);
+        };
+      });
+
+      hostEl.querySelectorAll('[data-del-cat]').forEach((btn) => {
+        btn.onclick = async () => {
+          const cid = btn.getAttribute('data-del-cat');
+          const r = await api(`/admin/open-categories/${encodeURIComponent(cid)}`, { method: 'DELETE' });
+          if (!r.ok) {
+            toast(r.error || '删除分类失败（非空分类禁止删除）', 'danger');
+            return;
+          }
+          toast(`已删除分类 ${cid}`);
+          await loadAll();
+          renderCatList(hostEl);
+        };
+      });
+
+      hostEl.querySelector('#new-open-cat-form').onsubmit = async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target);
+        const r = await api('/admin/open-categories', {
+          method: 'POST',
+          body: {
+            category_id: String(fd.get('category_id') || '').trim(),
+            title: String(fd.get('title') || '').trim(),
+            sort_order: Number(fd.get('sort_order') || 100),
+          },
+        });
+        if (!r.ok) {
+          toast(r.error || '新增分类失败', 'danger');
+          return;
+        }
+        toast('已新增开放服务分类');
+        await loadAll();
+        renderCatList(hostEl);
+      };
+    };
+
+    openModal({
+      title: '开放能力服务中心有序分类管理',
+      size: 'm',
+      html: `<div id="open-cats-modal-slot"></div>`,
+      onMount: (el) => {
+        const slot = el.querySelector('#open-cats-modal-slot');
+        if (slot) renderCatList(slot);
+      },
+    });
+  };
 
   const openServiceConfigModal = (svc = null) => {
     const isEditBuiltin = Boolean(svc && svc.builtin);
@@ -149,6 +287,9 @@ cd deploy && ./dshctl.sh import ./backups/full-mig.tar.gz</code>
         ? `编辑扩展公共服务 · ${svc.title}`
         : '登记自定义扩展公共服务';
     const curUrls = Array.isArray(svc?.urls) ? svc.urls.join(', ') : '';
+    const curCatId = svc?.category_id || (cachedCategories[0] && cachedCategories[0].category_id) || 'multimodal';
+    const showAdapter = (svc && svc.id === 'decision') || Boolean(svc?.adapter);
+    const curAdapter = svc?.adapter || 'system_one';
 
     openModal({
       title: titleText,
@@ -157,7 +298,7 @@ cd deploy && ./dshctl.sh import ./backups/full-mig.tar.gz</code>
         <div style="display:flex;flex-direction:column;gap:14px;">
           ${
             isEditBuiltin
-              ? `<div class="q-subtle" style="line-height:1.6;">支持填入单台或多台无状态服务节点地址（英文逗号分隔），网关将按最少在途请求自动负载均衡并在单节点故障时平滑转移。清空保存将恢复环境变量默认地址。</div>`
+              ? `<div class="q-subtle" style="line-height:1.6;">支持填入单台或多台服务节点地址（英文逗号分隔），网关按最少在途请求负载均衡并执行双向流式透传。留空保存则显式置为待接入空置（返回清晰 503，绝不静默假兜底）。</div>`
               : `
                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
                   <label style="display:flex;flex-direction:column;gap:6px;">
@@ -169,58 +310,172 @@ cd deploy && ./dshctl.sh import ./backups/full-mig.tar.gz</code>
                     <input class="q-input" id="svc-title-input" placeholder="例如：电子签章验真服务" value="${esc(svc?.title || '')}" />
                   </label>
                 </div>
-                <label style="display:flex;flex-direction:column;gap:6px;">
-                  <span style="font-size:13px;font-weight:600;color:var(--q-text-1);">用途说明</span>
-                  <input class="q-input" id="svc-desc-input" placeholder="简要说明该公共服务提供的核心接口能力" value="${esc(svc?.description || '')}" />
-                </label>
+                <div style="display:grid;grid-template-columns:180px 1fr;gap:12px;">
+                  <label style="display:flex;flex-direction:column;gap:6px;">
+                    <span style="font-size:13px;font-weight:600;color:var(--q-text-1);">所属服务分类</span>
+                    <select class="q-input" id="svc-cat-select">
+                      ${cachedCategories
+                        .map(
+                          (c) =>
+                            `<option value="${esc(c.category_id)}" ${c.category_id === curCatId ? 'selected' : ''}>${esc(c.title)}</option>`,
+                        )
+                        .join('')}
+                    </select>
+                  </label>
+                  <label style="display:flex;flex-direction:column;gap:6px;">
+                    <span style="font-size:13px;font-weight:600;color:var(--q-text-1);">用途说明</span>
+                    <input class="q-input" id="svc-desc-input" placeholder="简要说明该公共服务提供的核心接口能力" value="${esc(svc?.description || '')}" />
+                  </label>
+                </div>
+                <div style="display:grid;grid-template-columns:180px 1fr;gap:12px;">
+                  <label style="display:flex;flex-direction:column;gap:6px;">
+                    <span style="font-size:13px;font-weight:600;color:var(--q-text-1);">调用权限范围</span>
+                    <select class="q-input" id="svc-vmode-select">
+                      <option value="public" ${(svc?.visibility_mode || 'public') === 'public' ? 'selected' : ''}>全员公开</option>
+                      <option value="assigned" ${svc?.visibility_mode === 'assigned' ? 'selected' : ''}>指定人员可用</option>
+                    </select>
+                  </label>
+                  <label id="svc-allowed-users-wrap" style="display:${svc?.visibility_mode === 'assigned' ? 'flex' : 'none'};flex-direction:column;gap:6px;">
+                    <span style="font-size:13px;font-weight:600;color:var(--q-text-1);">获权调用账号（支持中英文逗号、分号或换行分隔，平台管理员默认可用）</span>
+                    <textarea class="q-input" id="svc-allowed-users-input" rows="2" placeholder="例如：zhangsan，lisi 或每行一个账号">${esc(Array.isArray(svc?.allowed_users) ? svc.allowed_users.join(', ') : '')}</textarea>
+                  </label>
+                </div>
               `
+          }
+          ${
+            showAdapter
+              ? `
+              <label style="display:flex;flex-direction:column;gap:6px;">
+                <span style="font-size:13px;font-weight:600;color:var(--q-text-1);">协议适配器（decision 快速决策后端形态）</span>
+                <select class="q-input" id="svc-adapter-select">
+                  <option value="system_one" ${curAdapter === 'system_one' ? 'selected' : ''}>System-One 原生服务（Strands Decider / Von 同构直连）</option>
+                  <option value="openai_structured" ${curAdapter === 'openai_structured' ? 'selected' : ''}>OpenAI Structured Outputs 兼容小模型（自动编译严格 JSON Schema）</option>
+                </select>
+              </label>
+            `
+              : ''
           }
           <label style="display:flex;flex-direction:column;gap:6px;">
             <span style="font-size:13px;font-weight:600;color:var(--q-text-1);">后端节点池地址（多节点用英文逗号分隔）</span>
-            <input class="q-input" id="svc-urls-input" placeholder="例如：http://doc-service:8090, http://10.20.30.12:8090" value="${esc(curUrls)}" />
+            <input class="q-input" id="svc-urls-input" placeholder="例如：http://10.20.30.12:8090" value="${esc(curUrls)}" />
           </label>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
             <label style="display:flex;flex-direction:column;gap:6px;">
-              <span style="font-size:13px;font-weight:600;color:var(--q-text-1);">健康检查路径</span>
-              <input class="q-input" id="svc-health-input" value="${esc(svc?.health_path || '/healthz')}" ${isEditBuiltin ? 'disabled' : ''} />
+              <span style="font-size:13px;font-weight:600;color:var(--q-text-1);">健康检查路径（仅 2xx/3xx 判健康）</span>
+              <input class="q-input" id="svc-health-input" value="${esc(svc?.health_path || '/healthz')}" />
             </label>
             <label style="display:flex;flex-direction:column;gap:6px;">
               <span style="font-size:13px;font-weight:600;color:var(--q-text-1);">后端内部鉴权令牌（可选）</span>
               <input class="q-input" type="password" id="svc-token-input" placeholder="${svc?.has_auth_token ? '已配置，留空保持不变' : '可选 Bearer 令牌'}" value="" />
             </label>
           </div>
-          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
-            <button type="button" class="q-btn q-btn--secondary q-btn--md" id="svc-cancel-btn">取消</button>
-            <button type="button" class="q-btn q-btn--primary q-btn--md" id="svc-save-btn">保存节点配置</button>
+          <label style="display:flex;flex-direction:column;gap:6px;">
+            <span style="font-size:13px;font-weight:600;color:var(--q-text-1);">自定义上游鉴权请求头（可选，每行一条 Key: Value，****** 表示保留原服务端密钥）</span>
+            <textarea class="q-input" id="svc-headers-input" rows="3" placeholder="例如：&#10;X-App-Key: your-key&#10;api-key: your-secret" style="font-family:var(--q-font-mono);font-size:12.5px;">${esc(formatCustomHeadersText(svc?.headers))}</textarea>
+          </label>
+          <div id="svc-probe-slot"></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px;flex-wrap:wrap;">
+            <div style="display:flex;gap:8px;">
+              <button type="button" class="q-btn q-btn--secondary q-btn--md" id="svc-probe-btn">保存前一键拨测</button>
+              ${
+                isEditBuiltin
+                  ? `<button type="button" class="q-btn q-btn--ghost q-btn--md" id="svc-reset-env-btn">恢复默认环境变量</button>`
+                  : ''
+              }
+            </div>
+            <div style="display:flex;gap:8px;">
+              <button type="button" class="q-btn q-btn--secondary q-btn--md" id="svc-cancel-btn">取消</button>
+              <button type="button" class="q-btn q-btn--primary q-btn--md" id="svc-save-btn">保存节点配置</button>
+            </div>
           </div>
         </div>
       `,
       onMount: (el) => {
         el.querySelector('#svc-cancel-btn').onclick = closeModal;
+        const probeSlot = el.querySelector('#svc-probe-slot');
+        const vmodeSel = el.querySelector('#svc-vmode-select');
+        const allowedWrap = el.querySelector('#svc-allowed-users-wrap');
+        if (vmodeSel && allowedWrap) {
+          vmodeSel.onchange = () => {
+            allowedWrap.style.display = vmodeSel.value === 'assigned' ? 'flex' : 'none';
+          };
+        }
+
+        el.querySelector('#svc-probe-btn').onclick = async (ev) => {
+          const rawUrls = (el.querySelector('#svc-urls-input')?.value || '')
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+          if (!rawUrls.length) {
+            toast('请先填写至少 1 个待拨测的节点 URL', 'warn');
+            return;
+          }
+          const btn = ev.currentTarget;
+          btn.disabled = true;
+          btn.textContent = '正在拨测…';
+          const rawTok = (el.querySelector('#svc-token-input')?.value || '').trim();
+          const r = await api('/admin/open-services/probe', {
+            method: 'POST',
+            body: {
+              id: svc?.id || '',
+              url: rawUrls[0],
+              health_path: (el.querySelector('#svc-health-input')?.value || '/healthz').trim(),
+              auth_token: rawTok || (svc?.has_auth_token ? '******' : ''),
+              headers: parseCustomHeadersText(el.querySelector('#svc-headers-input')?.value || ''),
+            },
+          });
+          btn.disabled = false;
+          btn.textContent = '保存前一键拨测';
+          const d = r.data || {};
+          if (r.ok && d.ok) {
+            probeSlot.innerHTML = `<div class="q-notice">拨测通过：HTTP ${esc(d.status_code)} · 耗时 ${esc(d.ms)} ms · ${esc(d.diagnosis_zh || '节点健康')}</div>`;
+          } else {
+            probeSlot.innerHTML = `<div class="q-notice" data-tone="danger">拨测未通过：${esc(d.diagnosis_zh || r.error || '节点不可达')}</div>`;
+          }
+        };
+
+        el.querySelector('#svc-reset-env-btn')?.addEventListener('click', async () => {
+          await api(`/admin/open-services/${encodeURIComponent(svc.id)}`, { method: 'DELETE' });
+          closeModal();
+          toast(`已恢复「${svc.title}」默认环境变量节点配置`);
+          await loadAll();
+        });
+
         el.querySelector('#svc-save-btn').onclick = async () => {
           const sid = isEditBuiltin
             ? svc.id
             : (el.querySelector('#svc-id-input')?.value || '').trim().toLowerCase();
           const rawUrls = (el.querySelector('#svc-urls-input')?.value || '').trim();
           const rawTok = (el.querySelector('#svc-token-input')?.value || '').trim();
-          if (isEditBuiltin && !rawUrls) {
-            await api(`/admin/open-services/${encodeURIComponent(sid)}`, { method: 'DELETE' });
-            closeModal();
-            toast(`已恢复「${svc.title}」默认环境变量节点配置`);
-            await loadAll();
-            return;
-          }
+          const parsedHeaders = parseCustomHeadersText(el.querySelector('#svc-headers-input')?.value || '');
           const payload = {
             id: sid,
             urls: rawUrls
               .split(',')
               .map((s) => s.trim())
               .filter(Boolean),
+            health_path: (el.querySelector('#svc-health-input')?.value || '/healthz').trim(),
+            headers: parsedHeaders,
           };
+          const adapterEl = el.querySelector('#svc-adapter-select');
+          if (adapterEl) payload.adapter = adapterEl.value;
           if (!isEditBuiltin) {
             payload.title = (el.querySelector('#svc-title-input')?.value || '').trim();
             payload.description = (el.querySelector('#svc-desc-input')?.value || '').trim();
-            payload.health_path = (el.querySelector('#svc-health-input')?.value || '/healthz').trim();
+            payload.category_id = (el.querySelector('#svc-cat-select')?.value || 'multimodal').trim();
+            const vmodeVal = (el.querySelector('#svc-vmode-select')?.value || 'public').trim();
+            payload.visibility_mode = vmodeVal;
+            payload.allowed_users =
+              vmodeVal === 'assigned'
+                ? Array.from(
+                    new Set(
+                      (el.querySelector('#svc-allowed-users-input')?.value || '')
+                        .split(/[,，;；\s]+/)
+                        .map((s) => s.trim())
+                        .filter(Boolean),
+                    ),
+                  )
+                : [];
           }
           if (rawTok) {
             payload.auth_token = rawTok;
@@ -241,7 +496,10 @@ cd deploy && ./dshctl.sh import ./backups/full-mig.tar.gz</code>
   };
 
   const loadServices = async () => {
-    const res = await api('/admin/open-services');
+    const [res, catRes] = await Promise.all([
+      api('/admin/open-services'),
+      api('/admin/open-categories'),
+    ]);
     if (!view.isConnected) return;
     const wrap = view.querySelector('#ext-services-wrap');
     if (!wrap) return;
@@ -249,6 +507,7 @@ cd deploy && ./dshctl.sh import ./backups/full-mig.tar.gz</code>
       wrap.innerHTML = `<div class="q-subtle" style="color:var(--q-danger);">${esc(res.error || '加载公共能力目录失败')}</div>`;
       return;
     }
+    cachedCategories = Array.isArray(catRes.data?.categories) ? catRes.data.categories : [];
     cachedServices = Array.isArray(res.data?.services) ? res.data.services : [];
     availableScopes = cachedServices.map((s) => s.id);
 
@@ -257,11 +516,11 @@ cd deploy && ./dshctl.sh import ./backups/full-mig.tar.gz</code>
         <table class="q-table q-table--compact" data-testid="ops-open-services-table">
           <thead>
             <tr>
-              <th style="width:210px;">公共能力服务</th>
+              <th style="width:220px;">公共能力服务</th>
               <th style="width:132px;">运行状态</th>
               <th>能力说明与后端节点</th>
               <th style="width:290px;">统一调用入口（点击一键复制）</th>
-              <th style="width:116px;text-align:right;">节点治理</th>
+              <th style="width:124px;text-align:right;">节点治理</th>
             </tr>
           </thead>
           <tbody>
@@ -275,13 +534,13 @@ cd deploy && ./dshctl.sh import ./backups/full-mig.tar.gz</code>
                       ? '平台原生就绪'
                       : `在线 (${s.healthy_nodes}/${s.total_nodes})`
                     : s.status === 'unconfigured'
-                      ? '待挂载节点'
+                      ? '待接入空置'
                       : `节点离线 (0/${s.total_nodes})`;
                 const nodeBadges = Array.isArray(s.nodes) && s.nodes.length
                   ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">${s.nodes
                       .map(
                         (n) =>
-                          `<span style="font-size:12px;padding:2px 8px;border-radius:var(--q-r-sm);background:var(--q-surface-2);color:var(--q-text-2);font-family:var(--q-font-mono);">${esc(n.url)}${n.ok ? ` · ${n.ms}ms` : ' · 不可达'}</span>`,
+                          `<span style="font-size:12px;padding:2px 8px;border-radius:var(--q-r-sm);background:var(--q-surface-2);color:var(--q-text-2);font-family:var(--q-font-mono);">${esc(n.url)}${n.ok ? ` · ${n.ms}ms` : ` · ${n.diagnosis_zh || '不可达'}`}</span>`,
                       )
                       .join('')}</div>`
                   : '';
@@ -289,7 +548,7 @@ cd deploy && ./dshctl.sh import ./backups/full-mig.tar.gz</code>
                   <tr class="q-row">
                     <td>
                       <div style="font-weight:600;color:var(--q-text-1);">${esc(s.title)}</div>
-                      <div class="q-subtle" style="font-family:var(--q-font-mono);font-size:12px;">${esc(s.id)} · ${esc(s.category || '')}</div>
+                      <div class="q-subtle" style="font-family:var(--q-font-mono);font-size:12px;">${esc(s.id)} · ${esc(s.category || '')}${s.adapter ? ` · ${esc(s.adapter)}` : ''}${!s.builtin && s.visibility_mode === 'assigned' ? ` · 指定人员 (${Number(s.allowed_user_count || 0)}人)` : ''}</div>
                     </td>
                     <td>
                       <span class="q-status" data-tone="${tone}">
@@ -304,7 +563,11 @@ cd deploy && ./dshctl.sh import ./backups/full-mig.tar.gz</code>
                     <td>
                       <div style="display:flex;gap:6px;flex-wrap:wrap;">
                         <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-copy-url="${esc(s.rest_base_url)}" data-copy-label="${esc(s.title)} HTTP 接口前缀">复制 HTTP 地址</button>
-                        <button type="button" class="q-btn q-btn--secondary q-btn--sm" data-copy-url="${esc(s.mcp_url)}" data-copy-label="${esc(s.title)} 独立连接地址">复制智能体连接地址</button>
+                        ${
+                          s.mcp_url
+                            ? `<button type="button" class="q-btn q-btn--secondary q-btn--sm" data-copy-url="${esc(s.mcp_url)}" data-copy-label="${esc(s.title)} 独立连接地址">复制智能体连接地址</button>`
+                            : ''
+                        }
                       </div>
                     </td>
                     <td style="text-align:right;">
@@ -366,23 +629,31 @@ cd deploy && ./dshctl.sh import ./backups/full-mig.tar.gz</code>
 
   const openKeyModal = (existingKey = null) => {
     const isEdit = Boolean(existingKey);
-    const curScopes = new Set(existingKey?.scopes || ['doc', 'idp', 'automation']);
+    const curScopes = new Set(existingKey?.scopes || ['doc', 'decision', 'idp']);
+    const curSubjects = Array.isArray(existingKey?.subjects) && existingKey.subjects.length
+      ? existingKey.subjects.join(', ')
+      : '*';
     const scopeChoices = availableScopes.length
       ? availableScopes
-      : ['doc', 'idp', 'automation', 'llm', 'vision', 'speech'];
+      : ['agent', 'decision', 'doc', 'library', 'directory', 'idp', 'automation', 'llm', 'vision', 'speech'];
 
     openModal({
-      title: isEdit ? `调整密钥服务权限 · ${existingKey.name}` : '签发开放服务分权接入密钥',
+      title: isEdit ? `调整密钥服务与人员边界 · ${existingKey.name}` : '签发开放服务分权接入密钥',
       size: 'm',
       html: `
         <div style="display:flex;flex-direction:column;gap:14px;">
           <label style="display:flex;flex-direction:column;gap:6px;">
             <span style="font-size:13px;font-weight:600;color:var(--q-text-1);">调用方或场景名称</span>
-            <input class="q-input" id="ak-name-input" placeholder="例如：票据核查服务 / 张三本地桌面智能体" value="${esc(existingKey?.name || '')}" />
+            <input class="q-input" id="ak-name-input" placeholder="例如：审计场景后端 / 张三本地桌面智能体" value="${esc(existingKey?.name || '')}" />
+          </label>
+          <label style="display:flex;flex-direction:column;gap:6px;">
+            <span style="font-size:13px;font-weight:600;color:var(--q-text-1);">允许代理的用户账号边界（subjects · 填 * 表示不限人员，多账号用逗号分隔）</span>
+            <input class="q-input" id="ak-subjects-input" placeholder="例如：* 或 zhangsan, lisi" value="${esc(curSubjects)}" />
+            <span class="q-subtle">个人桌面智能体建议绑定本人账号（如 <code>zhangsan</code>），调用 <code>agent/chat</code> 与 <code>library/*</code> 时将严格限制在该名单内。</span>
           </label>
           <div style="display:flex;flex-direction:column;gap:8px;">
             <span style="font-size:13px;font-weight:600;color:var(--q-text-1);">允许调用的公共服务范围（最小权限控制）</span>
-            <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:12px;border-radius:var(--q-r-md);background:var(--q-surface-1);border:1px solid var(--q-line);">
+            <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:12px;border-radius:var(--q-r-md);background:var(--q-surface-1);border:1px solid var(--q-line);max-height:220px;overflow:auto;">
               ${scopeChoices
                 .map(
                   (sc) => `
@@ -405,6 +676,11 @@ cd deploy && ./dshctl.sh import ./backups/full-mig.tar.gz</code>
         el.querySelector('#ak-cancel-btn').onclick = closeModal;
         el.querySelector('#ak-submit-btn').onclick = async () => {
           const name = (el.querySelector('#ak-name-input')?.value || '').trim();
+          const rawSubj = (el.querySelector('#ak-subjects-input')?.value || '*').trim();
+          const subjects = rawSubj
+            .split(/[,\s，]+/)
+            .map((s) => s.trim())
+            .filter(Boolean);
           const picked = [...el.querySelectorAll('[data-ak-scope]:checked')].map((cb) =>
             cb.getAttribute('data-ak-scope'),
           );
@@ -416,23 +692,24 @@ cd deploy && ./dshctl.sh import ./backups/full-mig.tar.gz</code>
             toast('请至少勾选 1 项允许调用的服务范围', 'warn');
             return;
           }
+          const finalSubjects = subjects.length ? subjects : ['*'];
           if (isEdit) {
             const r = await api(`/admin/automation-keys/${encodeURIComponent(existingKey.id)}`, {
               method: 'PUT',
-              body: { name, scopes: picked },
+              body: { name, scopes: picked, subjects: finalSubjects },
             });
             if (!r.ok) {
               toast(r.error || '更新密钥权限失败', 'danger');
               return;
             }
             closeModal();
-            toast(`已更新密钥「${name}」的服务权限`);
+            toast(`已更新密钥「${name}」的服务与人员边界`);
             await loadKeys();
             return;
           }
           const r = await api('/admin/automation-keys', {
             method: 'POST',
-            body: { name, scopes: picked },
+            body: { name, scopes: picked, subjects: finalSubjects },
           });
           if (!r.ok || !r.data?.api_key) {
             toast(r.error || '签发密钥失败', 'danger');
@@ -461,13 +738,11 @@ cd deploy && ./dshctl.sh import ./backups/full-mig.tar.gz</code>
     const items = Array.isArray(res.data?.items) ? res.data.items : [];
     const openBase =
       res.data?.open_gateway_base || `${location.origin}${BASE}/api/open/v1`;
-    const endpoint =
-      res.data?.endpoint || `${location.origin}${BASE}/api/automation/trigger`;
 
     if (items.length === 0) {
       keysWrap.innerHTML = `
         <div style="padding:18px;border-radius:var(--q-r-md);background:var(--q-surface-1);border:1px solid var(--q-line);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-          <div class="q-subtle">当前尚未签发外部接入密钥。点击右上角「+ 签发分权接入密钥」即可为外部业务系统或本地智能体创建受控凭据。</div>
+          <div class="q-subtle">当前尚未签发外部接入密钥。点击右上角「+ 签发分权接入密钥」即可创建受控凭据。</div>
         </div>
       `;
     } else {
@@ -478,9 +753,10 @@ cd deploy && ./dshctl.sh import ./backups/full-mig.tar.gz</code>
               <tr>
                 <th>调用方名称</th>
                 <th style="width:136px;">密钥前缀</th>
+                <th style="width:140px;">人员边界</th>
                 <th>已授权服务范围</th>
-                <th style="width:120px;">累计调用</th>
-                <th style="width:164px;">最近使用</th>
+                <th style="width:110px;">累计调用</th>
+                <th style="width:154px;">最近使用</th>
                 <th style="width:138px;text-align:right;">操作</th>
               </tr>
             </thead>
@@ -493,6 +769,8 @@ cd deploy && ./dshctl.sh import ./backups/full-mig.tar.gz</code>
                         `<span style="font-size:12px;padding:2px 8px;border-radius:var(--q-r-sm);background:var(--q-brand-subtle);color:var(--q-brand-text);">${esc(scopeLabel(s))}</span>`,
                     )
                     .join(' ');
+                  const subjArr = Array.isArray(k.subjects) && k.subjects.length ? k.subjects : ['*'];
+                  const subjLabel = subjArr.includes('*') ? '全部人员 (*)' : subjArr.join(', ');
                   const callStat = k.call_count
                     ? `${k.call_count} 次${k.last_service ? ` (${k.last_service})` : ''}`
                     : '0 次';
@@ -500,6 +778,7 @@ cd deploy && ./dshctl.sh import ./backups/full-mig.tar.gz</code>
                     <tr class="q-row">
                       <td style="font-weight:600;color:var(--q-text-1);">${esc(k.name)}</td>
                       <td><code style="font-family:var(--q-font-mono);font-size:12.5px;">${esc(k.prefix)}</code></td>
+                      <td><code style="font-size:12px;">${esc(subjLabel)}</code></td>
                       <td><div style="display:flex;gap:4px;flex-wrap:wrap;">${scBadges}</div></td>
                       <td class="q-subtle">${esc(callStat)}</td>
                       <td class="q-subtle">${k.last_used_at ? esc(fmtDateTime(k.last_used_at)) : '尚未使用'}</td>
@@ -548,65 +827,58 @@ cd deploy && ./dshctl.sh import ./backups/full-mig.tar.gz</code>
       });
     }
 
-    const curlDocConvert = `# 1) 外部系统或脚本调用公共文档转换（.doc/.xls/.ppt -> PDF/Office/PNG）：
+    const curlDocConvert = `# 1) 外部系统调用国标 .ofd / 旧版 Office 转可检索 PDF：
 curl -X POST "${openBase}/doc/convert" \\
   -H "Authorization: Bearer ak-<替换为已授权 doc 的密钥>" \\
-  -F "file=@./历史台账.doc" -F "target_format=pdf" -o 历史台账.pdf
+  -F "file=@./红头通知.ofd" -F "target_format=pdf" -o 红头通知.pdf
 
 # 2) 工作台容器内技能脚本免密钥直连：
-dsh-open convert ./历史台账.doc --to pdf -o ./历史台账.pdf`;
+dsh-open convert ./红头通知.ofd --to pdf -o ./红头通知.pdf`;
 
-    const mcpClientSnippet = `{
-  "mcpServers": {
-    "dsh-doc": {
-      "type": "streamable-http",
-      "url": "${openBase}/doc/mcp",
-      "headers": {
-        "Authorization": "Bearer ak-<替换为已授权 doc 的密钥>"
-      }
-    }
-  }
-}`;
-
-    const curlAutoTrigger = `curl -X POST "${endpoint}" \\
-  -H "Authorization: Bearer ak-<替换为已授权 automation 的密钥>" \\
+    const curlDecision = `curl -X POST "${openBase}/decision/evaluate" \\
+  -H "Authorization: Bearer ak-<替换为已授权 decision 的密钥>" \\
   -H "Content-Type: application/json" \\
-  -d '{"username":"chengxiao","preset_id":"table-reconciler","prompt":"汇总今日巡检台账差异并生成报告","wait":true,"timeout_sec":180}'`;
+  -d '{"state":{"text":"申请紧急抢修消缺"},"questions":{"urgent":{"type":"noul","instructions":"是否属于紧急消缺工单"}}}'`;
+
+    const curlAsyncAgent = `curl -X POST "${openBase}/agent/chat" \\
+  -H "Authorization: Bearer ak-<替换为已授权 agent 的密钥>" \\
+  -H "Content-Type: application/json" \\
+  -d '{"username":"wangrui","preset_id":"table-reconciler","message":"完成月度预算对账并生成差异表","async":true}'`;
 
     curlWrap.innerHTML = `
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;">
         <div style="padding:12px 14px;border-radius:var(--q-r-md);background:var(--q-surface-1);border:1px solid var(--q-line);display:flex;flex-direction:column;gap:8px;">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-            <span style="font-size:13px;font-weight:600;color:var(--q-text-1);">示例 1：外部脚本与容器内调用文档转换</span>
+            <span style="font-size:13px;font-weight:600;color:var(--q-text-1);">示例 1：国标 OFD / 文档含章转换</span>
             <button type="button" class="q-btn q-btn--ghost q-btn--sm" id="btn-copy-curl-doc">复制命令</button>
           </div>
           <code style="font-family:var(--q-font-mono);font-size:12px;color:var(--q-text-2);white-space:pre-wrap;word-break:break-all;">${esc(curlDocConvert)}</code>
         </div>
         <div style="padding:12px 14px;border-radius:var(--q-r-md);background:var(--q-surface-1);border:1px solid var(--q-line);display:flex;flex-direction:column;gap:8px;">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-            <span style="font-size:13px;font-weight:600;color:var(--q-text-1);">示例 2：本地桌面智能体挂载单域服务配置</span>
-            <button type="button" class="q-btn q-btn--ghost q-btn--sm" id="btn-copy-mcp-cfg">复制配置</button>
+            <span style="font-size:13px;font-weight:600;color:var(--q-text-1);">示例 2：System-One 毫秒级快速决策</span>
+            <button type="button" class="q-btn q-btn--ghost q-btn--sm" id="btn-copy-mcp-cfg">复制命令</button>
           </div>
-          <code style="font-family:var(--q-font-mono);font-size:12px;color:var(--q-text-2);white-space:pre-wrap;word-break:break-all;">${esc(mcpClientSnippet)}</code>
+          <code style="font-family:var(--q-font-mono);font-size:12px;color:var(--q-text-2);white-space:pre-wrap;word-break:break-all;">${esc(curlDecision)}</code>
         </div>
         <div style="padding:12px 14px;border-radius:var(--q-r-md);background:var(--q-surface-1);border:1px solid var(--q-line);display:flex;flex-direction:column;gap:8px;">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-            <span style="font-size:13px;font-weight:600;color:var(--q-text-1);">示例 3：唤醒个人工作台投递或续跑任务</span>
+            <span style="font-size:13px;font-weight:600;color:var(--q-text-1);">示例 3：无损异步智能体任务投递 (202)</span>
             <button type="button" class="q-btn q-btn--ghost q-btn--sm" id="btn-copy-curl-auto">复制命令</button>
           </div>
-          <code style="font-family:var(--q-font-mono);font-size:12px;color:var(--q-text-2);white-space:pre-wrap;word-break:break-all;">${esc(curlAutoTrigger)}</code>
+          <code style="font-family:var(--q-font-mono);font-size:12px;color:var(--q-text-2);white-space:pre-wrap;word-break:break-all;">${esc(curlAsyncAgent)}</code>
         </div>
       </div>
     `;
 
     curlWrap.querySelector('#btn-copy-curl-doc')?.addEventListener('click', () => {
-      void copyText(curlDocConvert, '文档服务调用示例已复制');
+      void copyText(curlDocConvert, 'OFD/文档转换示例已复制');
     });
     curlWrap.querySelector('#btn-copy-mcp-cfg')?.addEventListener('click', () => {
-      void copyText(mcpClientSnippet, '智能体连接配置已复制');
+      void copyText(curlDecision, 'System-One 快速决策示例已复制');
     });
     curlWrap.querySelector('#btn-copy-curl-auto')?.addEventListener('click', () => {
-      void copyText(curlAutoTrigger, '自动唤醒调用示例已复制');
+      void copyText(curlAsyncAgent, '异步智能体调用示例已复制');
     });
   };
 
@@ -615,6 +887,9 @@ dsh-open convert ./历史台账.doc --to pdf -o ./历史台账.pdf`;
     await loadKeys();
   };
 
+  toolsEl?.querySelector('#ext-cats-btn')?.addEventListener('click', () => {
+    openCategoriesModal();
+  });
   toolsEl?.querySelector('#ext-refresh-btn')?.addEventListener('click', () => {
     void loadAll();
   });
@@ -627,37 +902,8 @@ dsh-open convert ./历史台账.doc --to pdf -o ./历史台账.pdf`;
 
   const exportBtn = view.querySelector('#ext-export-backup-btn');
   if (exportBtn) {
-    exportBtn.onclick = async () => {
-      exportBtn.disabled = true;
-      const origText = exportBtn.textContent;
-      exportBtn.textContent = '正在打包导出…';
-      try {
-        const resp = await fetch(`${BASE}/api/admin/backup/export`, {
-          credentials: 'same-origin',
-        });
-        if (!resp.ok) {
-          const errData = await resp.json().catch(() => ({}));
-          throw new Error(errData.error || `导出失败（HTTP ${resp.status}）`);
-        }
-        const blob = await resp.blob();
-        const disp = resp.headers.get('content-disposition') || '';
-        const m = disp.match(/filename="([^"]+)"/);
-        const filename = (m && m[1]) || 'dsh-platform-backup.tar.gz';
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 5000);
-        toast(`逻辑备份包 ${filename} 已生成并开始下载`);
-      } catch (err) {
-        toast((err && err.message) || '导出逻辑备份失败', 'danger');
-      } finally {
-        exportBtn.disabled = false;
-        exportBtn.textContent = origText;
-      }
+    exportBtn.onclick = () => {
+      void triggerPlatformBackupExport(exportBtn);
     };
   }
 

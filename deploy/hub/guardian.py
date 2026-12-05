@@ -22,6 +22,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from zoneinfo import ZoneInfo
 
@@ -60,6 +61,56 @@ def parse_worker_docker_hosts(env_map: dict | None = None) -> list[str]:
     return merged
 
 
+_CORE_LOG_SERVICES = {"hub", "platform", "model-gateway", "doc-service", "egress-proxy", "pypi", "verdaccio", "platform-db", "litellm-db"}
+_SCENARIO_SVC_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{1,63}$")
+
+
+def parse_port_range(raw_range: str, default: tuple[int, int] = (32200, 32299)) -> tuple[int, int]:
+    """解析确定性高端口区间（默认托管应用 32200-32299）。"""
+    m = re.match(r"^\s*(\d{4,5})\s*-\s*(\d{4,5})\s*$", str(raw_range or ""))
+    if not m:
+        return default
+    lo, hi = int(m.group(1)), int(m.group(2))
+    if lo < 10000 or hi > 65535 or lo > hi:
+        return default
+    return lo, hi
+
+
+def allocate_app_host_port(cli, svc_name: str, port_range: tuple[int, int] = (32200, 32299)) -> int:
+    """在 32200-32299 端口池中为全栈托管应用分配确定性宿主机高端口（同服务升级优先保持原端口）。"""
+    lo, hi = port_range
+    span = hi - lo + 1
+    cname = f"dsh-app-{svc_name}"
+    used: set[int] = set()
+    try:
+        for c in cli.containers.list(all=True):
+            labels = c.labels or {}
+            raw_hp = labels.get("dsh.host_port")
+            hp = int(raw_hp) if str(raw_hp or "").isdigit() else None
+            if hp is None:
+                p_map = ((c.attrs or {}).get("HostConfig") or {}).get("PortBindings") or {}
+                for binds in p_map.values():
+                    for b in binds or []:
+                        raw_bp = b.get("HostPort") if isinstance(b, dict) else None
+                        if str(raw_bp or "").isdigit():
+                            cand_p = int(raw_bp)
+                            if lo <= cand_p <= hi:
+                                hp = cand_p
+                                break
+            if hp is not None and lo <= hp <= hi:
+                if c.name == cname or labels.get("dsh.managed_app") == svc_name:
+                    return hp
+                used.add(hp)
+    except Exception:
+        pass
+    offset = zlib.crc32(svc_name.encode("utf-8")) % span
+    for i in range(span):
+        cand = lo + ((offset + i) % span)
+        if cand not in used:
+            return cand
+    raise RuntimeError(f"全栈应用高端口池 {lo}-{hi} 已耗尽")
+
+
 def _docker_client(base_url: str = ""):
     """支持可选远程计算节点 Docker Engine，未指定时使用本机 docker.from_env()。"""
     target = (base_url or "").strip()
@@ -86,14 +137,19 @@ def _worker_docker_clients() -> list[tuple[str, object]]:
     return clients
 
 
+def _core_docker_client():
+    """核心控制面本地 Docker 客户端（始终连接 04-core 所在宿主机 docker.sock）。"""
+    return docker.from_env()
+
+
 def _find_instance_container(cname: str):
-    """跨全部 Worker 节点池定位指定用户的 dsh-web-<username> 容器。"""
-    for _, cli in _worker_docker_clients():
+    """跨全部 Worker 节点池定位指定用户的 dsh-web-<username> 容器（返回 (node_label, container) 或 (None, None)）。"""
+    for node_label, cli in _worker_docker_clients():
         try:
-            return cli.containers.get(cname)
+            return node_label, cli.containers.get(cname)
         except Exception:
             continue
-    return None
+    return None, None
 
 
 API = os.environ["JUPYTERHUB_API_URL"].rstrip("/")
@@ -196,6 +252,179 @@ def _watch_events():
     _watch_node_events(hosts[0])
 
 
+def _normalize_workspace_rel_path(raw_path: str, workspace_root: str = "/home/dsh/工作空间") -> str:
+    """将工具输出的绝对或相对路径规整为工作空间内安全相对路径；排除隐藏系统目录。"""
+    p = str(raw_path or "").strip().replace("\\", "/")
+    if not p:
+        return ""
+    ws_norm = workspace_root.rstrip("/")
+    if p.startswith(ws_norm + "/"):
+        p = p[len(ws_norm) + 1 :]
+    elif p == ws_norm:
+        return ""
+    elif p.startswith("/"):
+        return ""
+    while p.startswith("./"):
+        p = p[2:]
+    p = p.strip("/")
+    if not p:
+        return ""
+    parts = [seg for seg in p.split("/") if seg]
+    if not parts or any(seg in (".", "..") for seg in parts):
+        return ""
+    if parts[0] in (".dsh", ".sgcc-sso-state", ".trash") or parts[0].startswith("."):
+        return ""
+    return "/".join(parts)
+
+
+def parse_headless_json_stream(
+    raw_text: str,
+    *,
+    workspace_root: str = "/home/dsh/工作空间",
+) -> dict:
+    """解析 `dsh headless --json` JSONL 结构化输出流（兼容纯文本测试桩回退）。
+
+    无损提取：
+    - `reply`：完整最终回复正文（不受 action_log 2200 字截断）；
+    - `session_id`：流内上报的会话标识；
+    - `deliverables`：`tool_name == 'present'` 显式交付物路径列表（去重保序）。
+    """
+    text = str(raw_text or "")
+    parsed_events: list[dict] = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or not line.startswith("{"):
+            continue
+        try:
+            evt = json.loads(line)
+        except Exception:
+            continue
+        if isinstance(evt, dict):
+            parsed_events.append(evt)
+
+    if not parsed_events:
+        return {
+            "is_json_stream": False,
+            "session_id": "",
+            "reply": text.strip(),
+            "deliverables": [],
+        }
+
+    session_id = ""
+    final_reply = ""
+    last_assistant_msg = ""
+    delta_chunks: list[str] = []
+    deliverables: list[str] = []
+
+    def _add_deliverable(cand: object) -> None:
+        if isinstance(cand, str):
+            norm = _normalize_workspace_rel_path(cand, workspace_root)
+            if norm and norm not in deliverables:
+                deliverables.append(norm)
+        elif isinstance(cand, list):
+            for item in cand:
+                _add_deliverable(item)
+        elif isinstance(cand, dict):
+            for k in ("file_path", "path", "filepath", "file", "files", "paths"):
+                if k in cand:
+                    _add_deliverable(cand[k])
+
+    def _extract_content_text(val: object) -> str:
+        if isinstance(val, str):
+            return val
+        if isinstance(val, list):
+            parts: list[str] = []
+            for blk in val:
+                if isinstance(blk, str):
+                    parts.append(blk)
+                elif isinstance(blk, dict):
+                    btype = str(blk.get("type") or "text").lower()
+                    if btype in ("text", "output_text", "markdown") and isinstance(blk.get("text"), str):
+                        parts.append(blk["text"])
+                    elif btype in ("tool_use", "tool_call") and str(blk.get("name") or blk.get("tool_name") or "") == "present":
+                        _add_deliverable(blk.get("input") or blk.get("arguments") or blk.get("args") or {})
+            return "".join(parts)
+        if isinstance(val, dict):
+            if isinstance(val.get("text"), str):
+                return val["text"]
+            if "content" in val:
+                return _extract_content_text(val.get("content"))
+        return ""
+
+    for evt in parsed_events:
+        sid_cand = (
+            evt.get("session_id")
+            or evt.get("sessionId")
+            or ((evt.get("session") or {}).get("id") if isinstance(evt.get("session"), dict) else "")
+        )
+        if isinstance(sid_cand, str) and sid_cand.strip():
+            session_id = sid_cand.strip()
+
+        if "deliverables" in evt:
+            _add_deliverable(evt.get("deliverables"))
+
+        tname = str(evt.get("tool_name") or evt.get("tool") or evt.get("name") or "").strip()
+        etype = str(evt.get("type") or evt.get("event") or "").strip().lower()
+        if tname == "present":
+            _add_deliverable(evt.get("arguments") or evt.get("input") or evt.get("args") or evt)
+            _add_deliverable(evt.get("file_path") or evt.get("path") or evt.get("files"))
+
+        for tc in (evt.get("tool_calls") or []) if isinstance(evt.get("tool_calls"), list) else []:
+            if isinstance(tc, dict):
+                fn = tc.get("function") if isinstance(tc.get("function"), dict) else tc
+                fn_name = str(fn.get("name") or tc.get("tool_name") or "").strip()
+                if fn_name == "present":
+                    raw_args = fn.get("arguments") if "arguments" in fn else tc.get("input")
+                    if isinstance(raw_args, str):
+                        try:
+                            raw_args = json.loads(raw_args)
+                        except Exception:
+                            raw_args = {"path": raw_args}
+                    _add_deliverable(raw_args)
+
+        if etype in ("text_delta", "assistant_delta", "content_block_delta", "delta"):
+            delta_val = evt.get("delta")
+            if isinstance(delta_val, dict):
+                delta_txt = str(delta_val.get("text") or delta_val.get("content") or "")
+            elif isinstance(delta_val, str):
+                delta_txt = delta_val
+            else:
+                delta_txt = str(evt.get("text") or "")
+            if delta_txt:
+                delta_chunks.append(delta_txt)
+            continue
+
+        if etype in ("final", "result", "turn_complete", "done"):
+            cand_final = (
+                evt.get("reply")
+                if isinstance(evt.get("reply"), str)
+                else (
+                    evt.get("final")
+                    if isinstance(evt.get("final"), str)
+                    else _extract_content_text(evt.get("result") or evt.get("message") or evt.get("content") or evt.get("text") or "")
+                )
+            )
+            if cand_final.strip():
+                final_reply = cand_final.strip()
+            continue
+
+        role = str(evt.get("role") or ((evt.get("message") or {}).get("role") if isinstance(evt.get("message"), dict) else "")).lower()
+        if role == "assistant" or etype in ("assistant", "assistant_message", "message"):
+            msg_obj = evt.get("message") if isinstance(evt.get("message"), dict) else evt
+            txt_blk = _extract_content_text(msg_obj.get("content") if "content" in msg_obj else msg_obj.get("text") or "")
+            if txt_blk.strip():
+                last_assistant_msg = txt_blk.strip()
+                delta_chunks.clear()
+
+    resolved_reply = final_reply or last_assistant_msg or "".join(delta_chunks).strip()
+    return {
+        "is_json_stream": True,
+        "session_id": session_id,
+        "reply": resolved_reply,
+        "deliverables": deliverables,
+    }
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -265,6 +494,50 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:
                 self._json(404, {"error": str(exc)})
             return
+        if parsed.path == "/logs/core":
+            qs = urllib.parse.parse_qs(parsed.query)
+            svc = (qs.get("service") or [""])[0].strip().lower()
+            try:
+                tail = max(20, min(int((qs.get("tail") or ["200"])[0]), 800))
+            except ValueError:
+                tail = 200
+            if svc in _CORE_LOG_SERVICES:
+                self._json(*self._core_service_logs(svc, tail))
+                return
+            if _SCENARIO_SVC_RE.fullmatch(svc) and svc not in _RESERVED_APPS:
+                hint = (qs.get("container_hint") or [""])[0].strip().lower()
+                self._json(*self._external_service_logs(svc, tail, container_hint=hint))
+                return
+            self._json(400, {"error": f"不支持的核心服务标识: {svc}"})
+            return
+        if parsed.path == "/logs/service":
+            qs = urllib.parse.parse_qs(parsed.query)
+            svc = (qs.get("service") or [""])[0].strip().lower()
+            hint = (qs.get("container_hint") or [""])[0].strip().lower()
+            if not _SCENARIO_SVC_RE.fullmatch(svc) or svc in _RESERVED_APPS:
+                self._json(400, {"error": f"非法或受保留的外部服务标识: {svc}"})
+                return
+            if hint and not _SCENARIO_SVC_RE.fullmatch(hint):
+                self._json(400, {"error": "非法 container_hint 格式"})
+                return
+            try:
+                tail = max(20, min(int((qs.get("tail") or ["200"])[0]), 800))
+            except ValueError:
+                tail = 200
+            self._json(*self._external_service_logs(svc, tail, container_hint=hint))
+            return
+        if parsed.path == "/logs/instance":
+            qs = urllib.parse.parse_qs(parsed.query)
+            username = (qs.get("username") or [""])[0].strip()
+            if not _USERNAME_RE.fullmatch(username):
+                self._json(400, {"error": "非法用户名格式"})
+                return
+            try:
+                tail = max(20, min(int((qs.get("tail") or ["200"])[0]), 800))
+            except ValueError:
+                tail = 200
+            self._json(*self._instance_logs(username, tail))
+            return
         self.send_response(404); self.end_headers()
 
     def do_POST(self):
@@ -294,10 +567,228 @@ class Handler(BaseHTTPRequestHandler):
             res_code, res_obj = self._run_instance_task(body)
             self._json(res_code, res_obj)
             return
+        if parsed.path == "/instances/reset-plugins":
+            res_code, res_obj = self._reset_instance_plugins(body)
+            self._json(res_code, res_obj)
+            return
         self.send_response(404); self.end_headers()
 
+    def _core_service_logs(self, svc: str, tail: int) -> tuple[int, dict]:
+        cli = _core_docker_client()
+        matched = None
+        try:
+            ctrs = cli.containers.list(all=True, filters={"label": f"com.docker.compose.service={svc}"})
+            if ctrs:
+                matched = ctrs[0]
+            else:
+                for cand in (f"dsh-web-{svc}-1", svc):
+                    try:
+                        matched = cli.containers.get(cand)
+                        break
+                    except Exception:
+                        continue
+        except Exception as exc:
+            return 502, {"error": f"读取核心 Docker 守护进程失败: {exc}"}
+        if matched is None:
+            return 404, {"error": f"未在当前主控节点找到核心服务容器: {svc}"}
+        attrs = matched.attrs or {}
+        st = attrs.get("State") or {}
+        cfg = attrs.get("Config") or {}
+        logs = matched.logs(tail=tail).decode("utf-8", errors="replace")
+        return 200, {
+            "ok": True,
+            "service": svc,
+            "container": matched.name,
+            "status": str(st.get("Status") or "unknown"),
+            "running": bool(st.get("Running")),
+            "started_at": _fmt_started_at(st.get("StartedAt")),
+            "restart_count": int(attrs.get("RestartCount") or 0),
+            "image": str(cfg.get("Image") or ""),
+            "logs": logs,
+        }
+
+    def _external_service_logs(
+        self, svc: str, tail: int, *, container_hint: str = ""
+    ) -> tuple[int, dict]:
+        """读取已接入外部场景后端容器（如 supervision / dsh-supervision*）日志，严格阻断无关宿主机容器。"""
+        if not _SCENARIO_SVC_RE.fullmatch(svc) or svc in _RESERVED_APPS:
+            return 400, {"error": f"非法或受保护的外部场景服务标识: {svc}"}
+        clean_hint = (container_hint or "").strip().lower()
+        if clean_hint and not _SCENARIO_SVC_RE.fullmatch(clean_hint):
+            return 400, {"error": "非法 container_hint 格式"}
+
+        cli = _core_docker_client()
+        try:
+            all_ctrs = cli.containers.list(all=True)
+        except Exception as exc:
+            return 502, {"error": f"读取核心 Docker 守护进程失败: {exc}"}
+
+        slug_variants = {svc}
+        if svc.startswith("dsh-"):
+            slug_variants.add(svc.removeprefix("dsh-"))
+        else:
+            slug_variants.add(f"dsh-{svc}")
+        if clean_hint:
+            slug_variants.add(clean_hint)
+
+        exact_names: set[str] = set()
+        dsh_prefixes: tuple[str, ...] = tuple(
+            sorted({f"dsh-{s}" for s in slug_variants} | {f"dsh-web-{s}" for s in slug_variants})
+        )
+        for s in slug_variants:
+            exact_names.update(
+                {
+                    s,
+                    f"{s}-1",
+                    f"{s}-backend",
+                    f"{s}-backend-1",
+                    f"dsh-{s}",
+                    f"dsh-{s}-1",
+                    f"dsh-{s}-backend-1",
+                    f"dsh-web-{s}",
+                    f"dsh-web-{s}-1",
+                    f"dsh-app-{s}",
+                }
+            )
+
+        matched = None
+        for c in all_ctrs:
+            cname = str(getattr(c, "name", "") or "").lstrip("/").lower()
+            if not cname:
+                continue
+            # 严禁通过外部服务日志入口越界读取员工个人工作台容器或底座核心容器
+            labels = getattr(c, "labels", None) or {}
+            compose_svc = str(labels.get("com.docker.compose.service") or "").strip().lower()
+            if compose_svc in _CORE_LOG_SERVICES or cname in _CORE_LOG_SERVICES:
+                continue
+            if cname.startswith("dsh-web-") and not labels.get("com.docker.compose.container-number") and cname not in exact_names:
+                continue
+
+            attrs = getattr(c, "attrs", None) or {}
+            networks = ((attrs.get("NetworkSettings") or {}).get("Networks")) or {}
+            on_internal_net = INTERNAL_NET in networks or any(
+                "dsh" in str(net_k).lower() for net_k in networks.keys()
+            )
+            net_aliases: set[str] = set()
+            for net_cfg in networks.values():
+                if isinstance(net_cfg, dict):
+                    for al in net_cfg.get("Aliases") or []:
+                        if al:
+                            net_aliases.add(str(al).strip().lower())
+
+            name_matched = (
+                cname in exact_names
+                or cname.startswith(tuple(f"{p}-" for p in dsh_prefixes))
+                or compose_svc in slug_variants
+                or bool(net_aliases & slug_variants)
+            )
+            if not name_matched:
+                continue
+
+            # 安全硬门禁：仅允许 `dsh-` 命名前缀容器或挂载在平台内部隔离网络上的已登记场景容器
+            if not (cname.startswith("dsh-") or on_internal_net):
+                continue
+
+            matched = c
+            st = attrs.get("State") or {}
+            if st.get("Running"):
+                break
+
+        if matched is None:
+            return 404, {"error": f"未找到已接入场景服务容器: {svc}（请确认场景容器已启动并接入内部网络）"}
+
+        attrs = getattr(matched, "attrs", None) or {}
+        st = attrs.get("State") or {}
+        cfg = attrs.get("Config") or {}
+        logs = matched.logs(tail=tail).decode("utf-8", errors="replace")
+        return 200, {
+            "ok": True,
+            "service": svc,
+            "container": matched.name,
+            "status": str(st.get("Status") or "unknown"),
+            "running": bool(st.get("Running")),
+            "started_at": _fmt_started_at(st.get("StartedAt")),
+            "restart_count": int(attrs.get("RestartCount") or 0),
+            "image": str(cfg.get("Image") or ""),
+            "logs": logs,
+        }
+
+    def _instance_logs(self, username: str, tail: int) -> tuple[int, dict]:
+        cname = f"dsh-web-{username}"
+        node_label, container = _find_instance_container(cname)
+        if container is None:
+            return 404, {"error": f"用户 {username} 当前无运行或残留实例容器", "status": "no_instance"}
+        attrs = getattr(container, "attrs", None) or {}
+        st = attrs.get("State") or {}
+        running = bool(st.get("Running")) or getattr(container, "status", "") == "running"
+        try:
+            ctr_logs = container.logs(tail=tail).decode("utf-8", errors="replace")
+        except Exception as exc:
+            ctr_logs = f"[读取容器日志失败: {exc}]"
+        boot_logs: dict[str, str] = {}
+        if running:
+            read_py = (
+                "import json, pathlib, sys; n = int(sys.argv[1]); out = {}; "
+                "paths = ['/tmp/dsh-preinstall.log', '/tmp/dsh-fulfill.log', '/tmp/dsh-web.log']; "
+                "[out.__setitem__(pathlib.Path(p).name, '\\n'.join(pathlib.Path(p).read_text('utf-8','replace').splitlines()[-n:])) "
+                " for p in paths if pathlib.Path(p).is_file()]; "
+                "print(json.dumps(out, ensure_ascii=False))"
+            )
+            try:
+                res = container.exec_run(["python3", "-c", read_py, str(min(tail, 300))], user="dsh", detach=False)
+                out = res.output if hasattr(res, "output") else res[1]
+                raw_txt = out.decode("utf-8", errors="replace").strip() if isinstance(out, (bytes, bytearray)) else str(out or "").strip()
+                if raw_txt.startswith("{"):
+                    boot_logs = json.loads(raw_txt)
+            except Exception:
+                pass
+        return 200, {
+            "ok": True,
+            "username": username,
+            "node": node_label or "local",
+            "container": cname,
+            "status": str(st.get("Status") or ("running" if running else "stopped")),
+            "running": running,
+            "started_at": _fmt_started_at(st.get("StartedAt")),
+            "logs": ctr_logs,
+            "boot_logs": boot_logs,
+        }
+
+    def _reset_instance_plugins(self, body: dict) -> tuple[int, dict]:
+        username = str(body.get("username") or "").strip()
+        if not _USERNAME_RE.fullmatch(username):
+            return 400, {"error": "非法用户名格式"}
+        cname = f"dsh-web-{username}"
+        node_label, container = _find_instance_container(cname)
+        cleaned_live = False
+        if container is not None:
+            st = ((getattr(container, "attrs", None) or {}).get("State") or {})
+            if bool(st.get("Running")) or getattr(container, "status", "") == "running":
+                try:
+                    container.exec_run(
+                        [
+                            "python3",
+                            "-c",
+                            "import pathlib, shutil; p = pathlib.Path('/home/dsh/.dsh/profiles/web'); "
+                            "shutil.rmtree(p, ignore_errors=True); "
+                            "f = pathlib.Path('/home/dsh/.dsh/.reset-golden-profile'); "
+                            "f.parent.mkdir(parents=True, exist_ok=True); f.write_text('1', 'utf-8')",
+                        ],
+                        user="dsh",
+                        detach=False,
+                    )
+                    cleaned_live = True
+                except Exception:
+                    pass
+        return 200, {
+            "ok": True,
+            "username": username,
+            "node": node_label or "",
+            "cleaned_live": cleaned_live,
+        }
+
     def _run_instance_task(self, body: dict) -> tuple[int, dict]:
-        """在指定用户的运行中实例容器内以 user="dsh"、参数列表 cmd=[...] 安全执行 dsh headless 任务。"""
+        """在指定用户的运行中实例容器内以 user="dsh"、参数列表 cmd=[...] 安全执行 dsh headless --json 任务。"""
         username = str(body.get("username") or "").strip()
         if not _USERNAME_RE.fullmatch(username):
             return 400, {"error": "非法用户名格式"}
@@ -328,7 +819,7 @@ class Handler(BaseHTTPRequestHandler):
             return 400, {"error": "invalid timeout_sec"}
 
         cname = f"dsh-web-{username}"
-        container = _find_instance_container(cname)
+        _, container = _find_instance_container(cname)
         if container is None:
             return 404, {"error": f"实例容器不存在: {cname}", "status": "no_instance"}
 
@@ -338,7 +829,7 @@ class Handler(BaseHTTPRequestHandler):
             return 409, {"error": f"实例容器未处于运行态: {cname}", "status": "not_running"}
 
         safe_prompt = (" " + prompt) if prompt.startswith("-") else prompt
-        cmd = ["dsh", "headless", "--patch", "/tmp/dsh-headless.patch.yml"]
+        cmd = ["dsh", "headless", "--json", "--patch", "/tmp/dsh-headless.patch.yml"]
         if session_id:
             cmd.extend(["--session-id", session_id])
         cmd.append(safe_prompt)
@@ -385,19 +876,29 @@ class Handler(BaseHTTPRequestHandler):
         box: dict = {}
         started_ts = time.time()
         probe_py = (
-            "import json, pathlib, sys; "
+            "import json, os, pathlib, sys; "
             "root = pathlib.Path('/home/dsh/.dsh/sessions'); "
+            "ws = pathlib.Path('/home/dsh/工作空间'); "
             "mode = sys.argv[1]; "
             "dirs = ([p for p in root.glob('*/session-*') if p.is_dir()] + [p for p in root.glob('session-*') if p.is_dir()]) if root.is_dir() else []; "
-            "print(json.dumps([p.name for p in dirs]) if mode == 'list' else ("
-            "  (lambda before, t0: ("
-            "    (lambda cands: (cands.sort(reverse=True), cands[0][2] if cands else '')[1])(["
-            "      (1 if p.name not in before else 0, max([p.stat().st_mtime] + [c.stat().st_mtime for c in p.iterdir()]), p.name)"
-            "      for p in dirs"
-            "      if p.name not in before or max([p.stat().st_mtime] + [c.stat().st_mtime for c in p.iterdir()]) >= t0"
-            "    ])"
-            "  ))(set(json.loads(sys.argv[2])), float(sys.argv[3]))"
-            "))"
+            "if mode == 'list': "
+            "  print(json.dumps([p.name for p in dirs])); "
+            "else: "
+            "  before = set(json.loads(sys.argv[2])); t0 = float(sys.argv[3]); "
+            "  cands = [(1 if p.name not in before else 0, max([p.stat().st_mtime] + [c.stat().st_mtime for c in p.iterdir()]), p.name) "
+            "    for p in dirs if p.name not in before or max([p.stat().st_mtime] + [c.stat().st_mtime for c in p.iterdir()]) >= t0]; "
+            "  cands.sort(reverse=True); sid = cands[0][2] if cands else ''; "
+            "  files = []; "
+            "  if ws.is_dir(): "
+            "    for r, dnames, fnames in os.walk(ws): "
+            "      dnames[:] = [d for d in dnames if not d.startswith('.') and d not in ('node_modules', '__pycache__')]; "
+            "      for fn in fnames: "
+            "        if fn.startswith('.'): continue; "
+            "        fp = pathlib.Path(r) / fn; "
+            "        try: "
+            "          if fp.stat().st_mtime >= t0: files.append(fp.relative_to(ws).as_posix()); "
+            "        except Exception: pass; "
+            "  print(json.dumps({'session_id': sid, 'files': sorted(files)[:40]}, ensure_ascii=False))"
         )
 
         def _exec_sync():
@@ -428,35 +929,65 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 rc = res.exit_code if hasattr(res, "exit_code") else res[0]
                 out = res.output if hasattr(res, "output") else res[1]
+                raw_txt = out.decode("utf-8", errors="replace") if isinstance(out, (bytes, bytearray)) else str(out or "")
+                # 兼容旧版未支持 --json 的测试桩二进制平滑回退
+                if int(rc if rc is not None else 0) != 0 and "--json" in raw_txt and any(
+                    tok in raw_txt.lower() for tok in ("unknown option", "unrecognized", "unknown argument")
+                ):
+                    fallback_cmd = [arg for arg in cmd if arg != "--json"]
+                    res = container.exec_run(
+                        fallback_cmd,
+                        user="dsh",
+                        workdir="/home/dsh/工作空间",
+                        environment=exec_env,
+                        detach=False,
+                        demux=False,
+                    )
+                    rc = res.exit_code if hasattr(res, "exit_code") else res[0]
+                    out = res.output if hasattr(res, "output") else res[1]
+                    raw_txt = out.decode("utf-8", errors="replace") if isinstance(out, (bytes, bytearray)) else str(out or "")
+
                 box["rc"] = int(rc if rc is not None else 0)
-                if isinstance(out, (bytes, bytearray)):
-                    box["text"] = out.decode("utf-8", errors="replace")
-                else:
-                    box["text"] = str(out or "")
-                if not session_id:
-                    try:
-                        sid_probe = container.exec_run(
-                            [
-                                "python3",
-                                "-c",
-                                probe_py,
-                                "pick",
-                                before_json,
-                                str(started_ts - 3.0),
-                            ],
-                            user="dsh",
-                            detach=False,
-                            demux=False,
-                        )
-                        sid_out = sid_probe.output if hasattr(sid_probe, "output") else sid_probe[1]
-                        if isinstance(sid_out, (bytes, bytearray)):
-                            sid_str = sid_out.decode("utf-8", errors="replace").strip()
-                        else:
-                            sid_str = str(sid_out or "").strip()
-                        if sid_str and re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", sid_str):
-                            box["session_id"] = sid_str
-                    except Exception:
-                        pass
+                box["text"] = raw_txt
+                parsed_stream = parse_headless_json_stream(raw_txt)
+                box["reply"] = parsed_stream["reply"]
+                box["deliverables"] = list(parsed_stream["deliverables"])
+                if parsed_stream["session_id"] and re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", parsed_stream["session_id"]):
+                    box["session_id"] = parsed_stream["session_id"]
+
+                try:
+                    post_probe = container.exec_run(
+                        [
+                            "python3",
+                            "-c",
+                            probe_py,
+                            "pick",
+                            before_json,
+                            str(started_ts - 1.0),
+                        ],
+                        user="dsh",
+                        detach=False,
+                        demux=False,
+                    )
+                    post_out = post_probe.output if hasattr(post_probe, "output") else post_probe[1]
+                    post_str = (
+                        post_out.decode("utf-8", errors="replace").strip()
+                        if isinstance(post_out, (bytes, bytearray))
+                        else str(post_out or "").strip()
+                    )
+                    if post_str.startswith("{"):
+                        post_obj = json.loads(post_str)
+                        cand_sid = str(post_obj.get("session_id") or "").strip()
+                        if not session_id and not box.get("session_id") and cand_sid and re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", cand_sid):
+                            box["session_id"] = cand_sid
+                        for wf in post_obj.get("files") or []:
+                            norm_wf = _normalize_workspace_rel_path(str(wf))
+                            if norm_wf and norm_wf not in box["deliverables"]:
+                                box["deliverables"].append(norm_wf)
+                    elif not session_id and not box.get("session_id") and post_str and re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", post_str):
+                        box["session_id"] = post_str
+                except Exception:
+                    pass
             except Exception as exc:
                 box["error"] = str(exc)
 
@@ -473,6 +1004,8 @@ class Handler(BaseHTTPRequestHandler):
                 "wait": True,
                 "status": "timeout",
                 "exit_code": None,
+                "reply": str(box.get("reply") or ""),
+                "deliverables": list(box.get("deliverables") or []),
                 "output": str(box.get("text") or "")[-8000:],
             }
         if "error" in box:
@@ -490,6 +1023,8 @@ class Handler(BaseHTTPRequestHandler):
             "wait": True,
             "status": "completed" if rc == 0 else "failed",
             "exit_code": rc,
+            "reply": str(box.get("reply") or ""),
+            "deliverables": list(box.get("deliverables") or []),
             "output": str(box.get("text") or "")[-8000:],
         }
 
@@ -575,7 +1110,12 @@ class Handler(BaseHTTPRequestHandler):
                         f'CMD ["uvicorn", "{entry_mod}", "--host", "0.0.0.0", "--port", "{port}"]\n'
                     )
 
-            cli = _docker_client()
+            cli = _core_docker_client()
+            app_port_range = parse_port_range(
+                os.environ.get("DSH_APP_PORT_RANGE", "32200-32299"),
+                default=(32200, 32299),
+            )
+            host_port = allocate_app_host_port(cli, svc, app_port_range)
             img_tag = f"dsh-app-{svc}:{ver}"
             cli.images.build(
                 path=tmpdir_real,
@@ -596,16 +1136,36 @@ class Handler(BaseHTTPRequestHandler):
                 pass
 
             vol_name = f"dsh-app-data-{svc}"
+            app_volumes = {vol_name: {"bind": "/data", "mode": "rw"}}
+            extra_fonts = os.environ.get("DSH_EXTRA_FONTS_DIR", "").strip().rstrip("/")
+            if extra_fonts and os.path.isdir(extra_fonts):
+                app_volumes[extra_fonts] = {"bind": "/opt/dsh-fonts", "mode": "ro"}
+            app_bind_ip = os.environ.get("DSH_APP_PORT_BIND", "127.0.0.1").strip() or "127.0.0.1"
+            default_open_api_url = (
+                os.environ.get("DSH_APP_OPEN_API_URL", "http://platform:8000/api/open/v1").strip()
+                or "http://platform:8000/api/open/v1"
+            )
+            mem_limit_val = str(body.get("mem_limit") or os.environ.get("DSH_APP_MEM_LIMIT") or "512m").strip() or "512m"
+            raw_cpu_lim = body.get("cpu_limit") if body.get("cpu_limit") is not None else os.environ.get("DSH_APP_CPU_LIMIT", "2")
+            try:
+                cpu_float = max(0.25, min(float(raw_cpu_lim), 32.0))
+            except (TypeError, ValueError):
+                cpu_float = 2.0
+            nano_cpus_val = int(cpu_float * 1_000_000_000)
+
             cli.containers.run(
                 img_tag,
                 name=cname,
                 detach=True,
                 network=INTERNAL_NET,
-                volumes={vol_name: {"bind": "/data", "mode": "rw"}},
+                ports={f"{port}/tcp": (app_bind_ip, host_port)},
+                volumes=app_volumes,
                 environment={
                     "TZ": "Asia/Shanghai",
                     "DSH_APP_NAME": svc,
                     "DSH_APP_DATA_DIR": "/data",
+                    "DSH_APP_HOST_PORT": str(host_port),
+                    "DSH_OPEN_API_URL": default_open_api_url,
                     **safe_env,
                 },
                 privileged=False,
@@ -615,18 +1175,24 @@ class Handler(BaseHTTPRequestHandler):
                     "SYS_BOOT", "MAC_ADMIN", "MAC_OVERRIDE", "MKNOD",
                     "AUDIT_CONTROL", "NET_ADMIN",
                 ],
-                mem_limit="512m",
+                mem_limit=mem_limit_val,
+                nano_cpus=nano_cpus_val,
                 pids_limit=256,
                 labels={
                     "dsh.managed_app": svc,
                     "dsh.version": ver,
+                    "dsh.host_port": str(host_port),
                     "com.docker.compose.project": "",
                     "com.docker.compose.service": "",
                 },
                 restart_policy={"Name": "unless-stopped"},
+                log_config={
+                    "Type": "json-file",
+                    "Config": {"max-size": "50m", "max-file": "3"},
+                },
             )
-            print(f"[guardian] 全栈应用后端已启动: {cname} ({img_tag})", flush=True)
-            return 200, {"ok": True, "container": cname, "url": f"http://{cname}:{port}"}
+            print(f"[guardian] 全栈应用后端已启动: {cname} ({img_tag}, host_port={host_port})", flush=True)
+            return 200, {"ok": True, "container": cname, "url": f"http://{cname}:{port}", "host_port": host_port}
         except Exception as exc:
             return 500, {"error": f"构建或启动应用后端容器失败: {exc}"}
         finally:
@@ -664,6 +1230,7 @@ class Handler(BaseHTTPRequestHandler):
                     "running": bool(st.get("Running")),
                     "started_at": _fmt_started_at(st.get("StartedAt")),
                     "version": str(labels.get("dsh.version") or ""),
+                    "host_port": int(labels["dsh.host_port"]) if str(labels.get("dsh.host_port") or "").isdigit() else None,
                 }
         except Exception:
             pass

@@ -248,13 +248,14 @@ def test_five_stacks_structure_paths_and_include_wrapper():
         for vol_name in (doc.get("volumes") or {}).keys():
             all_volumes.add(vol_name)
 
-    # 持久卷集合与原线上编排完全一致（移除 onlyoffice-data）
+    # 持久卷集合与原线上编排完全一致（移除 onlyoffice-data，含 dsh-catalog-media 旁路媒体卷）
     assert all_volumes == {
         "platform-db-data",
         "litellm-db-data",
         "hub-data",
         "pypi-data",
         "verdaccio-data",
+        "dsh-catalog-media",
     }
 
     # 核对各子栈核心契约细节
@@ -263,7 +264,7 @@ def test_five_stacks_structure_paths_and_include_wrapper():
 
     core_svcs = stack_docs["04-core"]["services"]
     hub_env = core_svcs["hub"]["environment"]
-    assert hub_env["DSH_IDLE_TIMEOUT"] == "${DSH_IDLE_TIMEOUT:-28800}"
+    assert hub_env["DSH_IDLE_TIMEOUT"] == "${DSH_IDLE_TIMEOUT:-7200}"
     assert "DSH_DOCKER_HOST" in hub_env
     assert "DSH_INSTANCE_PLATFORM_URL" in hub_env
     assert "DSH_INSTANCE_HUB_API_URL" in hub_env
@@ -391,7 +392,7 @@ def test_zero_onlyoffice_and_vault_residue_in_cluster_configs():
         assert "vault" not in lower, f"{fpath} 残留废弃 VAULT 配置"
 
     env_text = (DEPLOY_DIR / ".env.example").read_text(encoding="utf-8")
-    assert "DSH_IDLE_TIMEOUT=28800" in env_text
+    assert "DSH_IDLE_TIMEOUT=7200" in env_text
     assert "DSH_DOCKER_HOST=" in env_text
 
 
@@ -889,6 +890,76 @@ def _create_upgraded_v21_schema(db_url: str) -> None:
             " key TEXT PRIMARY KEY,"
             " value TEXT NOT NULL)"
         ))
+        conn.execute(sa.text(
+            "CREATE TABLE automation_keys ("
+            " id TEXT PRIMARY KEY,"
+            " name TEXT NOT NULL DEFAULT '',"
+            " token_prefix TEXT NOT NULL DEFAULT '',"
+            " token_sha256 TEXT NOT NULL DEFAULT '',"
+            " scopes_json TEXT NOT NULL DEFAULT '[]',"
+            " subjects_json TEXT NOT NULL DEFAULT '[\"*\"]')"
+        ))
+        conn.execute(sa.text(
+            "CREATE TABLE user_capability_grants ("
+            " username TEXT NOT NULL,"
+            " item_id TEXT NOT NULL,"
+            " granted_at TEXT,"
+            " granted_by TEXT,"
+            " PRIMARY KEY (username, item_id))"
+        ))
+        conn.execute(sa.text(
+            "CREATE TABLE platform_user_access ("
+            " username TEXT PRIMARY KEY,"
+            " allowed INTEGER NOT NULL DEFAULT 1,"
+            " note TEXT,"
+            " updated_by TEXT,"
+            " updated_at TEXT)"
+        ))
+        conn.execute(sa.text(
+            "CREATE TABLE open_service_categories ("
+            " category_id TEXT PRIMARY KEY,"
+            " title TEXT NOT NULL,"
+            " sort_order INTEGER NOT NULL DEFAULT 100,"
+            " updated_at TEXT)"
+        ))
+        conn.execute(sa.text(
+            "CREATE TABLE usage_daily ("
+            " day TEXT NOT NULL,"
+            " item_kind TEXT NOT NULL,"
+            " item_id TEXT NOT NULL,"
+            " username TEXT NOT NULL,"
+            " unit_name TEXT,"
+            " dept_name TEXT,"
+            " call_count INTEGER NOT NULL DEFAULT 1,"
+            " PRIMARY KEY (day, item_kind, item_id, username))"
+        ))
+        conn.execute(sa.text(
+            "CREATE TABLE feedback_tickets ("
+            " ticket_id TEXT PRIMARY KEY,"
+            " username TEXT NOT NULL,"
+            " session_id TEXT,"
+            " preset_id TEXT,"
+            " category TEXT,"
+            " content TEXT NOT NULL,"
+            " error_summary TEXT,"
+            " status TEXT NOT NULL DEFAULT 'open',"
+            " admin_reply TEXT,"
+            " created_at TEXT NOT NULL,"
+            " updated_at TEXT NOT NULL)"
+        ))
+        conn.execute(sa.text(
+            "CREATE TABLE agent_async_jobs ("
+            " job_id TEXT PRIMARY KEY,"
+            " username TEXT NOT NULL,"
+            " session_id TEXT,"
+            " preset_id TEXT,"
+            " status TEXT NOT NULL,"
+            " reply TEXT,"
+            " deliverables_json TEXT,"
+            " error TEXT,"
+            " created_at TEXT NOT NULL,"
+            " finished_at TEXT)"
+        ))
 
         # 预置旧值与次级唯一键冲突种子，验证按主键/唯一键幂等 Upsert 覆盖恢复
         conn.execute(
@@ -932,12 +1003,23 @@ def test_migration_export_wipe_schema_evolution_and_idempotent_import(tmp_path: 
     with tarfile.open(archive_path, mode="r:gz") as tf:
         manifest_bytes = tf.extractfile("manifest.json").read()
     manifest = json.loads(manifest_bytes.decode("utf-8"))
-    assert manifest["schema_version"] == "2.1.0"
+    v22_new_tables = {
+        "automation_keys",
+        "user_capability_grants",
+        "platform_user_access",
+        "open_service_categories",
+        "usage_daily",
+        "feedback_tickets",
+        "agent_async_jobs",
+    }
+    assert manifest["schema_version"] == "2.2.0"
     assert set(manifest["tables"].keys()) == set(mig.CORE_TABLES)
-    assert all(count == 1 for count in manifest["tables"].values())
+    for tname, count in manifest["tables"].items():
+        expected_cnt = 0 if tname in v22_new_tables else 1
+        assert count == expected_cnt, f"{tname} 导出计数异常: {count}"
     assert len(manifest["files"]) == len(mig.CORE_TABLES)
 
-    # 源库清空后再建异构 v2.1 新库，验证跨版本自适应导入与二次重复导入幂等性
+    # 源库清空后再建异构 v2.2 新库，验证跨版本自适应导入与二次重复导入幂等性
     _create_upgraded_v21_schema(dst_db)
 
     for attempt in range(2):
@@ -960,7 +1042,8 @@ def test_migration_export_wipe_schema_evolution_and_idempotent_import(tmp_path: 
     with dst_engine.connect() as conn:
         for table_name in mig.CORE_TABLES:
             cnt = conn.execute(sa.text(f'SELECT COUNT(*) FROM "{table_name}"')).scalar_one()
-            assert cnt == 1, f"{table_name} 恢复行数不符: {cnt}"
+            expected_cnt = 0 if table_name in v22_new_tables else 1
+            assert cnt == expected_cnt, f"{table_name} 恢复行数不符: {cnt}"
 
         user_row = conn.execute(
             sa.text("SELECT login_name, real_name, employ_no, keep_alive_note, raw FROM isc_users WHERE user_id='u1'")

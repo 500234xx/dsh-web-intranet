@@ -19,6 +19,118 @@ function LibraryNavIcon() {
   );
 }
 
+const NARROW_SPLIT_VIEWPORT_MAX_W = 1366;
+
+function findLeftSidebarContext() {
+  if (typeof document === 'undefined') return { sidebarEl: null, expanded: false, brandEl: null };
+  const launcher = document.querySelector('[data-testid="account-launcher-btn"]');
+  const wsHeader = document.querySelector('[data-sidebar-workspace-header]');
+  const brandEl = document.querySelector('.q-nav-brand, [class*="_brandIdentity"]');
+  const anchor = launcher || wsHeader || brandEl;
+  const sidebarEl = anchor
+    ? anchor.closest('aside, nav, [data-sidebar-left]') ||
+      (anchor.parentElement && anchor.parentElement.parentElement) ||
+      null
+    : null;
+
+  if (launcher && launcher.classList.contains('rail')) {
+    return { sidebarEl, expanded: false, brandEl };
+  }
+  if (sidebarEl) {
+    const w = sidebarEl.getBoundingClientRect().width;
+    return { sidebarEl, expanded: w >= 140, brandEl };
+  }
+  return { sidebarEl: null, expanded: Boolean(launcher && !launcher.classList.contains('rail')), brandEl };
+}
+
+let _lastAutoCollapseAt = 0;
+
+function collapseLeftSidebarOnNarrowViewport(ctx) {
+  if (typeof window === 'undefined' || window.innerWidth > NARROW_SPLIT_VIEWPORT_MAX_W) {
+    return false;
+  }
+  const now = Date.now();
+  if (now - _lastAutoCollapseAt < 900) {
+    return false;
+  }
+  const initial = findLeftSidebarContext();
+  if (!initial.expanded) return false;
+
+  const layoutSvc = ctx && ctx.layout;
+  try {
+    if (layoutSvc && typeof layoutSvc.toggleSidebar === 'function') {
+      _lastAutoCollapseAt = now;
+      layoutSvc.toggleSidebar();
+      return true;
+    }
+    if (layoutSvc && typeof layoutSvc.collapseSidebar === 'function') {
+      _lastAutoCollapseAt = now;
+      layoutSvc.collapseSidebar();
+      return true;
+    }
+  } catch {
+    // fallback to native DOM toggle button below
+  }
+
+  if (!findLeftSidebarContext().expanded) return true;
+  if (typeof document === 'undefined') return false;
+
+  const { sidebarEl, brandEl } = findLeftSidebarContext();
+  const scopeRoot = sidebarEl || document;
+  const buttons = Array.from(scopeRoot.querySelectorAll('button:not([disabled])'));
+  const explicitToggle = buttons.find((btn) => {
+    if (
+      btn.closest('main, [data-sidebar-right], .q-drawer, .q-modal, .dsh-st-overlay') ||
+      btn.hasAttribute('data-testid') ||
+      btn.hasAttribute('data-row-key') ||
+      btn.className?.includes?.('_fishHitbox')
+    ) {
+      return false;
+    }
+    const label = `${btn.getAttribute('aria-label') || ''} ${btn.getAttribute('title') || ''}`.trim();
+    return /(收起|折叠|隐藏|切换).*(侧栏|侧边栏|导航)|(collapse|toggle|hide)\s*(left\s*)?sidebar/i.test(
+      label,
+    );
+  });
+
+  if (explicitToggle) {
+    explicitToggle.click();
+    return true;
+  }
+
+  // 回退定位左侧栏顶部品牌栏右侧的原生折叠按钮（[渝电小信   ◧]），点击触发原生状态切换
+  if (brandEl) {
+    let topBar = brandEl.parentElement;
+    for (let depth = 0; depth < 3 && topBar && topBar !== sidebarEl; depth += 1) {
+      const topBarBtns = Array.from(topBar.querySelectorAll('button:not([disabled])')).filter(
+        (btn) =>
+          !brandEl.contains(btn) &&
+          !btn.hasAttribute('data-testid') &&
+          !String(btn.className || '').includes('_fishHitbox'),
+      );
+      if (topBarBtns.length === 1) {
+        const rect = topBarBtns[0].getBoundingClientRect();
+        if (rect.width > 0 && rect.left < 340 && rect.top < 96) {
+          topBarBtns[0].click();
+          return true;
+        }
+      }
+      topBar = topBar.parentElement;
+    }
+  }
+  return false;
+}
+
+function isRightPreviewPaneOpen() {
+  if (typeof document === 'undefined') return false;
+  const previewEl = document.querySelector(
+    '.uvf_fileView, iframe.uvf_frame, [data-univer-iframe], iframe[src*="/univer-viewer"], iframe[src*="ofd-preview-pdf"], iframe[src*="legacy-preview-pdf"], [data-sidebar-right]',
+  );
+  if (!previewEl) return false;
+  const rect = previewEl.getBoundingClientRect();
+  return rect.width > 80 && rect.height > 80;
+}
+
 function resolveMountedOrActiveSessionId(ctx) {
   const mounted = ctx.sidebarRight?.mounted?.getSnapshot?.();
   if (mounted) return String(mounted);
@@ -93,12 +205,19 @@ export function apply(ctx) {
 
     try {
       const mountedSid = ctx.sidebarRight?.mounted?.getSnapshot?.();
+      let opened = false;
       if (mountedSid && typeof ctx.sidebarRight.openResource === 'function') {
         ctx.sidebarRight.openResource(address);
-        return true;
-      }
-      if (typeof ctx.sidebarRight.openResourceIn === 'function') {
+        opened = true;
+      } else if (typeof ctx.sidebarRight.openResourceIn === 'function') {
         ctx.sidebarRight.openResourceIn(sessionId, address);
+        opened = true;
+      }
+      if (opened) {
+        collapseLeftSidebarOnNarrowViewport(ctx);
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => collapseLeftSidebarOnNarrowViewport(ctx));
+        }
         return true;
       }
     } catch {
@@ -107,8 +226,56 @@ export function apply(ctx) {
     return false;
   };
 
+  const previewOfdInNativeSidebar = async (rawRelPath) => {
+    const cleanRel = String(rawRelPath || '')
+      .replace(/\\/g, '/')
+      .replace(/^\/+/, '')
+      .trim();
+    if (!cleanRel) return false;
+    const isInspect = Boolean(globalThis.__dshInspectContext?.active);
+    const res = isInspect
+      ? await libraryFetch(`ofd-preview-meta?path=${encodeURIComponent(cleanRel)}`)
+      : await libraryFetch('preview-ofd', {
+          method: 'POST',
+          body: { path: cleanRel },
+        });
+    if (res && res.preview_rel_path) {
+      const ok = await openInNativeSidebar(res.preview_rel_path);
+      if (ok) return true;
+    }
+    return false;
+  };
+
   if (typeof window !== 'undefined') {
     window.__dshOpenNativeFilePreview = openInNativeSidebar;
+    window.__dshPreviewOfdInSidebar = previewOfdInNativeSidebar;
+
+    // 监听对话流文件卡片或 Univer 右侧分屏首次展开（仅在关闭 -> 打开上升沿触发，保留用户随时手动重展开左侧栏的自由）
+    ctx.effect(() => {
+      if (typeof document === 'undefined' || !document.body || typeof MutationObserver === 'undefined') {
+        return () => {};
+      }
+      let wasRightOpen = isRightPreviewPaneOpen();
+      let rafId = 0;
+      const checkTransition = () => {
+        rafId = 0;
+        const nowOpen = isRightPreviewPaneOpen();
+        if (!wasRightOpen && nowOpen) {
+          collapseLeftSidebarOnNarrowViewport(ctx);
+        }
+        wasRightOpen = nowOpen;
+      };
+      const mo = new MutationObserver(() => {
+        if (!rafId) {
+          rafId = requestAnimationFrame(checkTransition);
+        }
+      });
+      mo.observe(document.body, { childList: true, subtree: true });
+      return () => {
+        mo.disconnect();
+        if (rafId) cancelAnimationFrame(rafId);
+      };
+    }, 'dsh-web-library: narrow viewport split-screen auto-collapse');
   }
 
   ctx.slots.register(

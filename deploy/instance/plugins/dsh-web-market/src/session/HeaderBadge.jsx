@@ -1,5 +1,5 @@
 import React, { memo, useEffect, useState } from 'react';
-import { avatarSlot } from '@dsh-web/ui';
+import { avatarSlot, stripPtcSuffix } from '@dsh-web/ui';
 import { resolveEmployeeChar } from '../defaults.js';
 import { useRuntimeRoster } from '../runtimeBus.js';
 
@@ -9,9 +9,10 @@ function readHeaderSessionState(sessions, sessionId) {
   }
   const s = (sessions.list.getSnapshot().byId || {})[sessionId];
   if (!s || s.blank) return { visible: false, presetId: 'standard' };
+  const rawPreset = (s.projectionValues && s.projectionValues.agentPreset) || 'standard';
   return {
     visible: true,
-    presetId: (s.projectionValues && s.projectionValues.agentPreset) || 'standard',
+    presetId: stripPtcSuffix(rawPreset),
   };
 }
 
@@ -48,6 +49,7 @@ export const HeaderBadge = memo(function HeaderBadge({ sessionId, sessions }) {
       className="q-header-preset"
       data-testid="locked-digital-employee-badge"
       data-preset-id={meta.presetId}
+      data-active-preset-id={meta.presetId}
       title={tip || undefined}
     >
       <span className="q-header-preset__dot" data-slot={slot} aria-hidden="true">

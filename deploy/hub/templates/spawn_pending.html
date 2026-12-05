@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>渝电光明 · 正在准备工作台</title>
+<title>渝电小信 · 正在准备工作台</title>
 <link rel="icon" type="image/png" href="/services/platform/ops-assets/brand-logo.png">
 <link rel="stylesheet" href="/services/platform/ops-assets/qingheng.css">
 <style>
@@ -60,7 +60,7 @@
 </head>
 <body class="q-root" data-theme="light">
 <div class="card">
-  <div class="brand"><img src="/services/platform/ops-assets/brand-logo.png" width="28" height="28" alt=""><span id="pf-name">渝电光明</span></div>
+  <div class="brand"><img src="/services/platform/ops-assets/brand-logo.png" width="28" height="28" alt=""><span id="pf-name">渝电小信</span></div>
   <p class="pf-notice" id="pf-notice" hidden></p>
   <h1>正在为您准备工作台…</h1>
   <p class="hint">首次加载工作空间稍慢，就绪后将自动进入</p>
@@ -76,6 +76,19 @@
   var bar = document.getElementById('progress-bar');
   var msg = document.getElementById('progress-message');
   var log = document.getElementById('progress-log');
+  var progressUrl = "{{ progress_url }}";
+  var backoffScheduleMs = [1500, 3000, 6000, 10000];
+  var retryAttempt = 0;
+  var settled = false;
+  var evtSource = null;
+
+  function appendLog(text) {
+    if (!text) return;
+    var line = document.createElement('div');
+    line.textContent = text;
+    log.appendChild(line);
+  }
+
   function localizeProgress(raw) {
     if (!raw) return '';
     var clean = String(raw).replace(/<[^>]+>/g, '').trim();
@@ -87,31 +100,79 @@
     if (low.indexOf('spawn failed') === 0) return '工作台启动未完成：' + clean.slice(12).replace(/^:\s*/, '');
     return clean;
   }
-  var evtSource = new EventSource("{{ progress_url }}");
-  evtSource.onmessage = function(e) {
-    var evt = JSON.parse(e.data);
-    if (evt.progress !== undefined) {
-      bar.style.width = Math.max(12, Number(evt.progress) || 0) + '%';
+
+  function scheduleReconnect(reasonText) {
+    if (settled) return;
+    if (evtSource) {
+      try { evtSource.close(); } catch (e0) {}
+      evtSource = null;
     }
-    var rawText = evt.message !== undefined ? evt.message : evt.html_message;
-    var text = localizeProgress(rawText);
-    if (text) {
-      msg.textContent = text;
-      var line = document.createElement('div');
-      line.textContent = text;
-      log.appendChild(line);
+    var idx = retryAttempt < backoffScheduleMs.length ? retryAttempt : backoffScheduleMs.length - 1;
+    var baseDelay = backoffScheduleMs[idx];
+    var delayMs = baseDelay + Math.floor(Math.random() * 400);
+    retryAttempt += 1;
+    if (reasonText) {
+      msg.textContent = reasonText;
     }
-    if (evt.ready) {
-      evtSource.close();
-      window.location.reload();
+    setTimeout(connectProgressStream, delayMs);
+  }
+
+  function connectProgressStream() {
+    if (settled) return;
+    try {
+      evtSource = new EventSource(progressUrl);
+    } catch (err) {
+      scheduleReconnect('正在连接工作台进度通道，稍后自动重试…');
+      return;
     }
-    if (evt.failed) {
-      evtSource.close();
-      bar.className = 'bar failed';
-      document.getElementById('retry').style.display = 'inline-flex';
-      document.getElementById('progress-details').open = true;
-    }
-  };
+    evtSource.onopen = function() {
+      retryAttempt = 0;
+    };
+    evtSource.onmessage = function(e) {
+      retryAttempt = 0;
+      var evt;
+      try { evt = JSON.parse(e.data); } catch (pErr) { return; }
+      if (evt.progress !== undefined) {
+        bar.style.width = Math.max(12, Number(evt.progress) || 0) + '%';
+      }
+      var rawText = evt.message !== undefined ? evt.message : evt.html_message;
+      var text = localizeProgress(rawText);
+      if (text) {
+        msg.textContent = text;
+        appendLog(text);
+      }
+      if (evt.ready) {
+        settled = true;
+        evtSource.close();
+        window.location.reload();
+      }
+      if (evt.failed) {
+        settled = true;
+        evtSource.close();
+        bar.className = 'bar failed';
+        document.getElementById('retry').style.display = 'inline-flex';
+        document.getElementById('progress-details').open = true;
+      }
+    };
+    evtSource.onerror = function() {
+      if (settled) return;
+      if (evtSource) {
+        try { evtSource.close(); } catch (e1) {}
+        evtSource = null;
+      }
+      fetch(progressUrl, { method: 'HEAD', credentials: 'same-origin', cache: 'no-store' }).then(function(r) {
+        if (r && r.status === 429) {
+          scheduleReconnect('当前并发唤醒人数较多（429），正在平滑排队重试…');
+        } else {
+          scheduleReconnect('正在同步工作台唤醒进度，请稍候…');
+        }
+      }).catch(function() {
+        scheduleReconnect('网络短暂波动，正在平滑重连唤醒进度…');
+      });
+    };
+  }
+
+  connectProgressStream();
 </script>
 <script>
   fetch('/services/platform/api/public/config').then(function(r) {

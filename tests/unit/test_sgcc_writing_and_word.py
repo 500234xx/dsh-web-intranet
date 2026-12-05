@@ -59,12 +59,13 @@ def test_sgcc_writing_and_word_skills_offline_clean_and_bound_to_doc_publisher()
     # 校验公文与汇报成稿专员（后端 + 前端默认配置）一致换绑两项国网技能
     doc_emp = next(e for e in BUILTIN_DIGITAL_EMPLOYEES if e["item"] == "preset-doc-publisher")
     sp = doc_emp["spec"]
-    assert sp["skills"] == ["skill-sgcc-writing", "skill-sgcc-word"]
+    assert sp["skills"][:2] == ["skill-sgcc-writing", "skill-sgcc-word"]
+    assert "skill-sgcc-pptx" in sp["skills"]
     assert sp["mcps"] == ["platform", "mcp-time"]
     assert len(sp["starterPrompts"]) == 3
 
     defaults_js = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/defaults.js").read_text("utf-8")
-    assert "skills: ['skill-sgcc-writing', 'skill-sgcc-word']" in defaults_js
+    assert "'skill-sgcc-writing'" in defaults_js and "'skill-sgcc-word'" in defaults_js
 
 
 def test_sgcc_word_build_docx_cli_doctor_and_generate(tmp_path):

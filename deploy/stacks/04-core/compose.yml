@@ -1,23 +1,35 @@
 name: dsh-web
 
 services:
-  # 唯一对外门户入口：统一认证、实例调度与反向代理（默认 8 小时空闲回收，支持远程 Worker 池）
+  # 唯一对外门户入口（默认 :31081 对外，:32101 集群内网 API；默认 2 小时空闲休眠 + 看门狗自动唤醒）
   hub:
     build: ../../hub
     image: dsh-web-hub:local
     environment:
       DSH_PUBLIC_ORIGIN: ${DSH_PUBLIC_ORIGIN}
+      DSH_TRUSTED_HOSTS: ${DSH_TRUSTED_HOSTS:-}
+      DSH_TLS_ENABLE: ${DSH_TLS_ENABLE:-0}
+      DSH_TLS_CERT_FILE: ${DSH_TLS_CERT_FILE:-/etc/dsh-tls/certs/server.crt}
+      DSH_TLS_KEY_FILE: ${DSH_TLS_KEY_FILE:-/etc/dsh-tls/certs/server.key}
+      DSH_TLS_CA_FILE: ${DSH_TLS_CA_FILE:-/etc/dsh-tls/certs/yudian-xiaoxin-root-ca.crt}
+      DSH_HTTP_REDIRECT_PORT: ${DSH_HTTP_REDIRECT_PORT:-}
       DSH_ADMIN_USER: ${DSH_ADMIN_USER}
       DSH_ADMIN_PASSWORD: ${DSH_ADMIN_PASSWORD}
       DSH_INSTANCE_IMAGE: ${DSH_INSTANCE_IMAGE}
       DSH_INSTANCE_CPU_LIMIT: ${DSH_INSTANCE_CPU_LIMIT:-2}
-      DSH_INSTANCE_MEM_LIMIT: ${DSH_INSTANCE_MEM_LIMIT:-3g}
+      DSH_INSTANCE_MEM_LIMIT: ${DSH_INSTANCE_MEM_LIMIT:-2g}
+      DSH_APP_CPU_LIMIT: ${DSH_APP_CPU_LIMIT:-2}
+      DSH_APP_MEM_LIMIT: ${DSH_APP_MEM_LIMIT:-512m}
       DSH_INSTANCE_SECCOMP: ${DSH_INSTANCE_SECCOMP:-auto}
-      DSH_IDLE_TIMEOUT: ${DSH_IDLE_TIMEOUT:-28800}
+      DSH_IDLE_TIMEOUT: ${DSH_IDLE_TIMEOUT:-7200}
       DSH_ACTIVITY_INTERVAL: ${DSH_ACTIVITY_INTERVAL:-300}
       DSH_BROWSER_IDLE_MS: ${DSH_BROWSER_IDLE_MS:-}
       DSH_DOCKER_HOST: ${DSH_DOCKER_HOST:-}
       DSH_DOCKER_HOSTS: ${DSH_DOCKER_HOSTS:-}
+      DSH_APP_PORT_RANGE: ${DSH_APP_PORT_RANGE:-32200-32299}
+      DSH_WORKER_PORT_RANGE: ${DSH_WORKER_PORT_RANGE:-32300-32499}
+      DSH_USER_DATA_ROOT: ${DSH_USER_DATA_ROOT:-}
+      DSH_EXTRA_FONTS_DIR: ${DSH_EXTRA_FONTS_DIR:-}
       DSH_WORKER_CONNECT_IP: ${DSH_WORKER_CONNECT_IP:-}
       DSH_INSTANCE_PLATFORM_URL: ${DSH_INSTANCE_PLATFORM_URL:-}
       DSH_INSTANCE_HUB_API_URL: ${DSH_INSTANCE_HUB_API_URL:-}
@@ -25,9 +37,9 @@ services:
       DSH_INSTANCE_LLM_GATEWAY_URL: ${DSH_INSTANCE_LLM_GATEWAY_URL:-}
       DSH_INSTANCE_PYPI_URL: ${DSH_INSTANCE_PYPI_URL:-}
       DSH_INSTANCE_NPM_REGISTRY: ${DSH_INSTANCE_NPM_REGISTRY:-}
-      DSH_PRODUCT_NAME: ${DSH_PRODUCT_NAME:-渝电光明}
+      DSH_PRODUCT_NAME: ${DSH_PRODUCT_NAME:-渝电小信}
       DSH_WELCOME_NOTICE_VERSION: ${DSH_WELCOME_NOTICE_VERSION:-2026-09-28.1}
-      DSH_DEFAULT_MODEL: ${DSH_DEFAULT_MODEL:-}
+      DSH_DEFAULT_MODEL: ${DSH_DEFAULT_MODEL:-dsh-fast}
       DSH_SPAWN_HTTP_TIMEOUT: ${DSH_SPAWN_HTTP_TIMEOUT:-180}
       DSH_LLM_GATEWAY_URL: ${DSH_LLM_GATEWAY_URL:-http://model-gateway:4000/v1}
       DSH_PYPI_INTERNAL_URL: ${DSH_PYPI_INTERNAL_URL:-http://pypi:8080}
@@ -42,7 +54,7 @@ services:
       DSH_ISC_MODE: ${DSH_ISC_MODE:-cas_direct}
       DSH_ISC_BASE: ${DSH_ISC_BASE:-}
       DSH_ISC_PUBLIC_BASE: ${DSH_ISC_PUBLIC_BASE:-}
-      DSH_ISC_VERIFY_SERVICE: ${DSH_ISC_VERIFY_SERVICE:-http://tbbb.cq.sgcc.com.cn:80/report_main}
+      DSH_ISC_VERIFY_SERVICE: ${DSH_ISC_VERIFY_SERVICE:-}
       DSH_ISC_JIT_PROVISION: ${DSH_ISC_JIT_PROVISION:-1}
       DSH_ISC_LOGOUT_PARAM: ${DSH_ISC_LOGOUT_PARAM:-service}
       DSH_ISC_CLIENT_ID: ${DSH_ISC_CLIENT_ID:-}
@@ -60,11 +72,12 @@ services:
       DSH_EGRESS_NETWORK: ${DSH_EGRESS_NETWORK:-dsh-web-egress}
       JUPYTERHUB_API_URL: http://hub:8081/hub/api
     ports:
-      - "${DSH_PUBLIC_PORT:-8000}:8000"
-      - "${DSH_HUB_API_BIND:-127.0.0.1}:${DSH_HUB_API_PORT:-18081}:8081"
+      - "${DSH_PUBLIC_PORT:-31081}:8000"
+      - "${DSH_HUB_API_BIND:-127.0.0.1}:${DSH_HUB_API_PORT:-32101}:8081"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - hub-data:/srv/jupyterhub
+      - ../../tls:/etc/dsh-tls:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks:
@@ -77,7 +90,7 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
-  # 平台控制面与治理内核（经 /services/platform 同源代理，跨机时支持环境变量寻址）
+  # 平台控制面与治理内核（经 /services/platform 同源代理，宿主机内网高端口默认 32102）
   platform:
     build: ../../platform
     image: dsh-web-platform:local
@@ -86,13 +99,18 @@ services:
       JUPYTERHUB_API_URL: http://hub:8081/hub/api
       DSH_PUBLIC_ORIGIN: ${DSH_PUBLIC_ORIGIN}
       DSH_MIRROR_PUBLIC_ORIGIN: ${DSH_MIRROR_PUBLIC_ORIGIN:-}
-      DSH_PRODUCT_NAME: ${DSH_PRODUCT_NAME:-渝电光明}
+      DSH_PRODUCT_NAME: ${DSH_PRODUCT_NAME:-渝电小信}
       DSH_LOGIN_NOTICE: ${DSH_LOGIN_NOTICE:-}
+      DSH_TLS_CA_FILE: ${DSH_TLS_CA_FILE:-/etc/dsh-tls/certs/yudian-xiaoxin-root-ca.crt}
+      DSH_CATALOG_MEDIA_DIR: ${DSH_CATALOG_MEDIA_DIR:-/var/lib/dsh-catalog-media}
       DSH_PLATFORM_API_TOKEN: ${DSH_PLATFORM_API_TOKEN}
       DSH_PLATFORM_SECRET: ${DSH_PLATFORM_SECRET}
       DSH_DB_URL: ${DSH_DB_URL:-postgresql+psycopg2://platform@platform-db:5432/platform}
       DSH_PLATFORM_DB_DSN: ${DSH_DB_URL:-postgresql+psycopg2://platform@platform-db:5432/platform}
       DSH_PLATFORM_DB_PASSWORD: ${DSH_PLATFORM_DB_PASSWORD}
+      DSH_DB_POOL_SIZE: ${DSH_DB_POOL_SIZE:-20}
+      DSH_DB_MAX_OVERFLOW: ${DSH_DB_MAX_OVERFLOW:-30}
+      DSH_DB_DIALECT_COMPAT: ${DSH_DB_DIALECT_COMPAT:-}
       DSH_VERDACCIO_URL: ${DSH_VERDACCIO_URL:-http://verdaccio:4873}
       DSH_NPM_REGISTRY: ${DSH_VERDACCIO_URL:-http://verdaccio:4873}
       DSH_PYPI_INTERNAL_URL: ${DSH_PYPI_INTERNAL_URL:-http://pypi:8080}
@@ -103,18 +121,18 @@ services:
       DSH_ISC_MODE: ${DSH_ISC_MODE:-cas_direct}
       DSH_ISC_BASE: ${DSH_ISC_BASE:-}
       DSH_ISC_PUBLIC_BASE: ${DSH_ISC_PUBLIC_BASE:-}
-      DSH_PORTAL_BASE: ${DSH_PORTAL_BASE:-http://portalnew.cq.sgcc.com.cn}
+      DSH_PORTAL_BASE: ${DSH_PORTAL_BASE:-}
       DSH_DEFAULT_ACCESS_MODE: ${DSH_DEFAULT_ACCESS_MODE:-}
-      DSH_DEFAULT_ACCESS_ORGS: ${DSH_DEFAULT_ACCESS_ORGS:-}
+      DSH_DEFAULT_NEW_USER_POLICY: ${DSH_DEFAULT_NEW_USER_POLICY:-allow_public}
       DSH_DEFAULT_ACCESS_USERS: ${DSH_DEFAULT_ACCESS_USERS:-}
       DSH_ADMIN_USER: ${DSH_ADMIN_USER:-}
       DSH_PLATFORM_ADMINS: ${DSH_PLATFORM_ADMINS:-}
       DSH_INSTANCE_CPU_LIMIT: ${DSH_INSTANCE_CPU_LIMIT:-2}
-      DSH_INSTANCE_MEM_LIMIT: ${DSH_INSTANCE_MEM_LIMIT:-3g}
-      DSH_IDLE_TIMEOUT: ${DSH_IDLE_TIMEOUT:-28800}
+      DSH_INSTANCE_MEM_LIMIT: ${DSH_INSTANCE_MEM_LIMIT:-2g}
+      DSH_IDLE_TIMEOUT: ${DSH_IDLE_TIMEOUT:-7200}
       DSH_BROWSER_IDLE_MS: ${DSH_BROWSER_IDLE_MS:-120000}
       DSH_SPAWN_HTTP_TIMEOUT: ${DSH_SPAWN_HTTP_TIMEOUT:-180}
-      DSH_DEFAULT_MODEL: ${DSH_DEFAULT_MODEL:-dsh-default}
+      DSH_DEFAULT_MODEL: ${DSH_DEFAULT_MODEL:-dsh-fast}
       LLM_MODELS: ${LLM_MODELS}
       DSH_MODEL_TIERS: ${DSH_MODEL_TIERS:-}
       DSH_LLM_GATEWAY_URL: ${DSH_LLM_GATEWAY_URL:-http://model-gateway:4000/v1}
@@ -125,13 +143,18 @@ services:
       DSH_DOC_SERVICE_URLS: ${DSH_DOC_SERVICE_URLS:-http://doc-service:8090}
       DSH_VISION_SERVICE_URLS: ${DSH_VISION_SERVICE_URLS:-}
       DSH_SPEECH_SERVICE_URLS: ${DSH_SPEECH_SERVICE_URLS:-}
+      DSH_DECISION_SERVICE_URLS: ${DSH_DECISION_SERVICE_URLS:-}
+      DSH_IMAGE_SERVICE_URLS: ${DSH_IMAGE_SERVICE_URLS:-}
+      DSH_EMBEDDING_SERVICE_URLS: ${DSH_EMBEDDING_SERVICE_URLS:-}
       DSH_PLUGINS_MANIFEST: /app/plugins-manifest.json
       MARKET_BOT_PASSWORD: ${MARKET_BOT_PASSWORD:-}
     ports:
-      - "${DSH_PLATFORM_BIND:-127.0.0.1}:${DSH_PLATFORM_PORT:-18000}:8000"
+      - "${DSH_PLATFORM_BIND:-127.0.0.1}:${DSH_PLATFORM_PORT:-32102}:8000"
     volumes:
       - ../../plugins-manifest.json:/app/plugins-manifest.json:ro
       - ../../migration-tool.py:/app/migration-tool.py:ro
+      - ../../tls:/etc/dsh-tls:ro
+      - dsh-catalog-media:/var/lib/dsh-catalog-media
     networks:
       - internal
       - front
@@ -142,9 +165,12 @@ services:
       retries: 30
     restart: unless-stopped
 
-  # 无状态公共离线文档处理服务：统一承接 LibreOffice 格式转换、PDF/Office 逐页光栅化、结构化抽取与 RAR/7z/ZIP 解压（零业务文件留存）
+  # 无状态公共离线文档处理服务（宿主机高端口默认 32110，支持 /opt/dsh-fonts 免重构建字库挂载）
   doc-service:
-    build: ../../doc-service
+    build:
+      context: ../../doc-service
+      additional_contexts:
+        deploy_root: ../..
     image: dsh-web-doc-service:local
     environment:
       TZ: Asia/Shanghai
@@ -153,7 +179,9 @@ services:
       DSH_DOC_MAX_FILE_MB: ${DSH_DOC_MAX_FILE_MB:-100}
       DSH_DOC_TIMEOUT_SEC: ${DSH_DOC_TIMEOUT_SEC:-90}
     ports:
-      - "${DSH_DOC_SERVICE_BIND:-127.0.0.1}:${DSH_DOC_SERVICE_PORT:-18090}:8090"
+      - "${DSH_DOC_SERVICE_BIND:-127.0.0.1}:${DSH_DOC_SERVICE_PORT:-32110}:8090"
+    volumes:
+      - ${DSH_EXTRA_FONTS_DIR:-../../fonts}:/opt/dsh-fonts:ro
     networks:
       - internal
     healthcheck:
@@ -163,7 +191,7 @@ services:
       retries: 20
     restart: unless-stopped
 
-  # 受控双模出站代理网关：统一承接实例容器与受控浏览器出站访问，支持 0 秒免重启切换
+  # 受控双模出站代理网关（宿主机高端口默认 32103）
   egress-proxy:
     build: ../../egress-proxy
     image: dsh-web-egress-proxy:local
@@ -176,7 +204,7 @@ services:
       DSH_ISC_BASE: ${DSH_ISC_BASE:-}
       DSH_ISC_PUBLIC_BASE: ${DSH_ISC_PUBLIC_BASE:-}
     ports:
-      - "${DSH_EGRESS_BIND:-127.0.0.1}:${DSH_EGRESS_PORT:-13128}:3128"
+      - "${DSH_EGRESS_BIND:-127.0.0.1}:${DSH_EGRESS_PORT:-32103}:3128"
     networks:
       - internal
       - egress
@@ -190,21 +218,19 @@ services:
       retries: 20
     restart: unless-stopped
 
-  # 联调模拟 ISC_SSO 服务（正式内网切换真 ISC 后不对外使用）
+  # 联调模拟 ISC_SSO 服务（容器网内 :9100，宿主机回环高端口默认 32109；正式内网切换真 ISC 后不对外使用）
   mock-isc:
     build: ../../mock-isc
     image: dsh-web-mock-isc:local
     environment:
       TZ: Asia/Shanghai
-      ISC_MOCK_CLIENT_ID: ${DSH_ISC_CLIENT_ID:-dsh-web}
-      ISC_MOCK_CLIENT_SECRET: ${DSH_ISC_CLIENT_SECRET:-}
       DSH_MOCK_ISC_ADMIN_KEY: ${DSH_MOCK_ISC_ADMIN_KEY:-}
       DSH_MOCK_ISC_SYNC_ON_START: ${DSH_MOCK_ISC_SYNC_ON_START:-1}
       DSH_PUBLIC_ORIGIN: ${DSH_PUBLIC_ORIGIN:-}
       ISC_MOCK_DATA: ${ISC_MOCK_DATA:-}
       DSH_PLATFORM_API_TOKEN: ${DSH_PLATFORM_API_TOKEN}
     ports:
-      - "${DSH_ISC_BIND:-127.0.0.1}:9100:9100"
+      - "${DSH_ISC_BIND:-127.0.0.1}:${DSH_MOCK_ISC_PORT:-32109}:9100"
     networks:
       - internal
       - front
@@ -220,3 +246,4 @@ networks:
 
 volumes:
   hub-data:
+  dsh-catalog-media:

@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import importlib.util
 import io
-import json
 from pathlib import Path
 import sys
 import zipfile
@@ -306,35 +305,33 @@ def test_open_gateway_dual_protocols_scoped_keys_failover_and_dsh_open_cli(monke
         automation_trigger_fn=fake_auto_trigger,
     )
 
-    # 模拟多节点池：doc-node-1 返回 503 故障，验证自动故障转移至 doc-node-2
+    # 模拟多节点池：doc-node-1 返回 503 故障，验证自动故障转移至 doc-node-2（走真实 httpx 流式 build_request + send）
     node_hits: list[str] = []
+    node_headers: list[dict[str, str]] = []
+    real_async_client = httpx.AsyncClient
 
-    class FakeAsyncClient:
-        def __init__(self, **kwargs):
-            pass
+    def _mock_upstream_handler(req: httpx.Request) -> httpx.Response:
+        url = str(req.url)
+        node_hits.append(url)
+        node_headers.append({k.lower(): v for k, v in req.headers.items()})
+        if url.startswith("http://doc-node-1:8090"):
+            return httpx.Response(503, json={"error": "node-1 overloaded"})
+        if url.endswith("/v1/extract"):
+            return httpx.Response(
+                200,
+                json={"ok": True, "markdown": "# 节点2成功提取", "tables": [], "page_count": 1},
+            )
+        if url.endswith("/v1/convert"):
+            return httpx.Response(200, content=b"%PDF-1.4-from-node-2", headers={"content-type": "application/pdf"})
+        if url.endswith("/v1/ocr"):
+            return httpx.Response(200, json={"ok": True, "text": "增值税专用发票"})
+        return httpx.Response(200, json={"ok": True})
 
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            return False
-
-        async def request(self, method: str, url: str, content: bytes = b"", headers: dict | None = None):
-            node_hits.append(url)
-            if url.startswith("http://doc-node-1:8090"):
-                return httpx.Response(503, json={"error": "node-1 overloaded"})
-            if url.endswith("/v1/extract"):
-                return httpx.Response(
-                    200,
-                    json={"ok": True, "markdown": "# 节点2成功提取", "tables": [], "page_count": 1},
-                )
-            if url.endswith("/v1/convert"):
-                return httpx.Response(200, content=b"%PDF-1.4-from-node-2", headers={"content-type": "application/pdf"})
-            if url.endswith("/v1/ocr"):
-                return httpx.Response(200, json={"ok": True, "text": "增值税专用发票"})
-            return httpx.Response(200, json={"ok": True})
-
-    monkeypatch.setattr(httpx, "AsyncClient", FakeAsyncClient)
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **kwargs: real_async_client(transport=httpx.MockTransport(_mock_upstream_handler)),
+    )
     monkeypatch.setattr(
         "app.open_gateway._probe_node",
         lambda url, hp, tok="": {"url": url, "ok": "node-2" in url or "ocr-node" in url, "ms": 4, "detail": 200},
@@ -354,6 +351,10 @@ def test_open_gateway_dual_protocols_scoped_keys_failover_and_dsh_open_cli(monke
     assert r_doc_ok.status_code == 200
     assert r_doc_ok.json()["markdown"] == "# 节点2成功提取"
     assert any("doc-node-1" in u for u in node_hits) and any("doc-node-2" in u for u in node_hits)
+    import urllib.parse
+
+    assert urllib.parse.unquote(node_headers[-1].get("x-dsh-caller") or "") == "key:票据文档脚本"
+    assert node_headers[-1].get("x-dsh-source") == "api_key"
 
     r_idp_denied = cli.get(
         "/services/platform/api/open/v1/idp/directory",
@@ -381,13 +382,9 @@ def test_open_gateway_dual_protocols_scoped_keys_failover_and_dsh_open_cli(monke
 
     # 存量未写 scopes 字段的历史密钥默认仅允许 ['automation']
     with engine.begin() as conn:
-        raw_arr = json.loads(
-            conn.execute(text("SELECT value FROM platform_config WHERE key = 'automation_api_keys'")).scalar_one()
-        )
-        raw_arr[0].pop("scopes", None)
         conn.execute(
-            text("UPDATE platform_config SET value = :v WHERE key = 'automation_api_keys'"),
-            {"v": json.dumps(raw_arr)},
+            text("UPDATE automation_keys SET scopes_json = '[]' WHERE key_id = :kid"),
+            {"kid": doc_key_meta["id"]},
         )
     assert ak_store.list_keys()[0]["scopes"] == ["automation"]
     assert cli.post(
@@ -477,6 +474,8 @@ def test_open_gateway_dual_protocols_scoped_keys_failover_and_dsh_open_cli(monke
     )
     assert r_ocr_ok.status_code == 200
     assert r_ocr_ok.json()["text"] == "增值税专用发票"
+    assert node_headers[-1].get("x-dsh-caller") == "zhangsan"
+    assert node_headers[-1].get("x-dsh-source") == "instance"
 
     # 5) dsh-open CLI 与 /opt/dsh-runtime/office/program/soffice 远端桥接验证
     dsh_open = _load_module("dsh_open_cli_mod", REPO_ROOT / "deploy/instance/dsh-open.py")

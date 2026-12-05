@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# 渝电光明（dsh-web-intranet）内网离线部署镜像包 —— 一键安装 / 平滑升级脚本
+# 渝电小信（dsh-web-intranet）内网离线部署镜像包 —— 一键安装 / 平滑升级脚本
 #
 # 用法：
-#   bash install.sh                                         # 默认端口 8000，加载全部 9 个镜像并启动五子栈
-#   PORT=8080 bash install.sh                               # 指定对外门户端口
-#   PORT=8080 PUBLIC_ORIGIN=http://10.20.30.40:8080 bash install.sh
+#   bash install.sh                                         # 默认高端口 31081，加载全部 10 个镜像并启动五子栈
+#   PORT=31082 bash install.sh                              # 指定对外门户端口（灰度备口）
+#   PORT=31081 PUBLIC_ORIGIN=http://<ELB_VIP>:31081 bash install.sh
 #   SKIP_LOAD=1 bash install.sh                             # 镜像已加载过，跳过 docker load 直接重启/升级
 #   PROJECT_NAME=dsh-web bash install.sh                    # 自定义 Compose 项目名（默认 dsh-web）
 set -euo pipefail
@@ -119,7 +119,7 @@ if [ ! -f "${ENV_FILE}" ]; then
   cp "${ENV_EXAMPLE}" "${ENV_FILE}"
   chmod 600 "${ENV_FILE}" 2>/dev/null || true
 
-  INIT_PORT="${PORT:-8000}"
+  INIT_PORT="${PORT:-31081}"
   HOST_IP="$(detect_host_ip)"
   INIT_ORIGIN="${PUBLIC_ORIGIN:-http://${HOST_IP}:${INIT_PORT}}"
   INIT_ORIGIN="${INIT_ORIGIN%/}"
@@ -149,7 +149,7 @@ set_env_kv "${ENV_FILE}" "DSH_INTERNAL_NETWORK" "${INTERNAL_NET}"
 set_env_kv "${ENV_FILE}" "DSH_EGRESS_NETWORK" "${EGRESS_NET}"
 
 FINAL_PORT="$(get_env_val "${ENV_FILE}" "DSH_PUBLIC_PORT")"
-FINAL_PORT="${FINAL_PORT:-8000}"
+FINAL_PORT="${FINAL_PORT:-31081}"
 FINAL_ORIGIN="$(get_env_val "${ENV_FILE}" "DSH_PUBLIC_ORIGIN")"
 FINAL_ORIGIN="${FINAL_ORIGIN:-http://127.0.0.1:${FINAL_PORT}}"
 ADMIN_USER="$(get_env_val "${ENV_FILE}" "DSH_ADMIN_USER")"
@@ -235,7 +235,7 @@ CONTAINER_TIME="$(compose_stack "04-core" exec -T platform date '+%Y-%m-%d %H:%M
 
 say ""
 say "============================================================"
-say " 渝电光明（dsh-web-intranet）离线部署完成！"
+say " 渝电小信（dsh-web-intranet）离线部署完成！"
 say "============================================================"
 say " 访问地址:   ${FINAL_ORIGIN}"
 say " 运营管理台: ${FINAL_ORIGIN}/services/platform/ops"
