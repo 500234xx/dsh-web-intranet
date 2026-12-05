@@ -25,6 +25,7 @@ import {
   libraryFetch,
   normalizeRenamedTitle,
 } from './libraryStyles.js';
+import { trashNavLabel } from './libraryCopy.js';
 import { DocTable } from './list/DocTable.jsx';
 import { FolderTreeNav } from './nav/FolderTreeNav.jsx';
 import { SearchResults } from './search/SearchResults.jsx';
@@ -912,7 +913,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
         <header className="q-lib-topbar">
           {viewMode === 'trash' ? (
             <nav className="q-lib-crumbs" aria-label="回收站视图" data-testid="library-trash-header">
-              <span className="q-lib-crumb-btn is-current">回收站（7天自动清理）</span>
+              <span className="q-lib-crumb-btn is-current">{trashNavLabel}</span>
             </nav>
           ) : (
             <nav className="q-lib-crumbs" aria-label="当前目录路径" data-testid="library-breadcrumbs">

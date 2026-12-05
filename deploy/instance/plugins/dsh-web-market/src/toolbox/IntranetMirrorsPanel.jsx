@@ -134,6 +134,7 @@ export function IntranetMirrorsPanel() {
   const [npmCat, setNpmCat] = useState('all');
   const [artifactCat, setArtifactCat] = useState('all');
   const [showDeps, setShowDeps] = useState(false);
+  const depsFoldResolved = useRef(false);
   const [keyword, setKeyword] = useState('');
 
   const [selectedPypi, setSelectedPypi] = useState([]);
@@ -232,6 +233,15 @@ export function IntranetMirrorsPanel() {
         });
       }
       setErrors(nextErr);
+      if (!depsFoldResolved.current && (pypiRes || npmRes)) {
+        const projects = pypiRes && Array.isArray(pypiRes.projects) ? pypiRes.projects : [];
+        const packages = npmRes && Array.isArray(npmRes.packages) ? npmRes.packages : [];
+        const loadedButUnfeatured =
+          (projects.length > 0 && projects.every((p) => p && p.featured === false)) ||
+          (packages.length > 0 && packages.every((p) => p && p.featured === false));
+        if (loadedButUnfeatured) setShowDeps(true);
+        depsFoldResolved.current = true;
+      }
       if (!silent) setLoading(false);
     },
     [loadMyRequests],
@@ -898,7 +908,7 @@ export function IntranetMirrorsPanel() {
               items={PYPI_CATEGORIES.map((c) => ({
                 value: c.value,
                 label: c.label,
-                count: pypiCountsByCat[c.value] ?? 0,
+                count: loading ? null : (pypiCountsByCat[c.value] ?? 0),
                 testId: `mirrors-pypi-cat-${c.value}`,
               }))}
             />
@@ -932,7 +942,7 @@ export function IntranetMirrorsPanel() {
               items={npmCategoryItems.map((c) => ({
                 value: c.value,
                 label: c.label,
-                count: npmCountsByCat[c.value] ?? 0,
+                count: loading ? null : (npmCountsByCat[c.value] ?? 0),
                 testId: `mirrors-npm-cat-${c.value}`,
               }))}
             />

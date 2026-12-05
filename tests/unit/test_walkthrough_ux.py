@@ -146,6 +146,45 @@ def test_tidy_preview_is_invoked_before_confirm():
     assert "dryRun: true" in host
 
 
+def test_feedback_labels_come_from_one_vocabulary():
+    src = (REPO / "deploy/platform/app/main.py").read_text(encoding="utf-8")
+    assert "FEEDBACK_CATEGORY_LABELS" in src and "回答质量" in src
+    assert "回复质量" not in src
+    employee = (REPO / "deploy/instance/plugins/dsh-web-nav/src/FeedbackModal.jsx").read_text(encoding="utf-8")
+    ops = (REPO / "deploy/platform/app/ops_ui/panels/monitoring.js").read_text(encoding="utf-8")
+    assert "status_label" in employee and "admin_reply" in employee
+    assert "已回复" not in employee
+    assert "status_label" in ops and "category_label" in ops
+    assert "回复质量" not in ops
+
+
+def test_trash_labels_do_not_contradict():
+    page = (REPO / "deploy/instance/plugins/dsh-web-library/src/LibraryPage.jsx").read_text(encoding="utf-8")
+    tree = (REPO / "deploy/instance/plugins/dsh-web-library/src/nav/FolderTreeNav.jsx").read_text(encoding="utf-8")
+    table = (REPO / "deploy/instance/plugins/dsh-web-library/src/list/DocTable.jsx").read_text(encoding="utf-8")
+    host = (REPO / "deploy/instance/plugins/dsh-web-library/host.js").read_text(encoding="utf-8")
+    assert "7天自动清理" not in page
+    assert "trashNavLabel" in page and "trashNavLabel" in tree
+    assert "trashMoveLabel" in table
+    assert "TRASH_RETENTION_DAYS = 7" in host
+
+
+def test_unfeatured_mirror_inventory_is_not_left_at_zero():
+    src = (REPO / "deploy/instance/plugins/dsh-web-market/src/toolbox/IntranetMirrorsPanel.jsx").read_text(encoding="utf-8")
+    assert "depsFoldResolved" in src
+    assert "loadedButUnfeatured" in src
+    assert "setShowDeps(true)" in src
+
+
+def test_ofd_preview_does_not_surface_cache_path():
+    host = (REPO / "deploy/instance/plugins/dsh-web-library/host.js").read_text(encoding="utf-8")
+    bridge = (REPO / "deploy/instance/community-bundles.py").read_text(encoding="utf-8")
+    assert "display-title.txt" in host and "source_title" in host
+    assert "display-title.txt" in bridge
+    nav = (REPO / "deploy/instance/plugins/dsh-web-nav/src/client.jsx").read_text(encoding="utf-8")
+    assert "univer-office-cache" in nav
+
+
 @pytest.mark.parametrize(
     "path",
     [

@@ -681,9 +681,20 @@ async function __obEnsureShadow(service, authorized, forceReload = false) {
   }
 }
 function __obPublicFileLabel(absPath) {
-  const base = __obPath.basename(String(absPath || ""));
+  const text = String(absPath || "");
+  const base = __obPath.basename(text);
   if (!base) return "预览文件";
-  if (String(absPath || "").includes(".univer-office-cache") || String(absPath || "").includes("/home/dsh/")) {
+  if (text.includes(".univer-office-cache")) {
+    try {
+      const note = __obPath.join(__obPath.dirname(text), "display-title.txt");
+      if (__obFs.existsSync(note)) {
+        const title = String(__obFs.readFileSync(note, "utf8") || "").split("\n")[0].trim();
+        if (title && !title.includes("/") && !title.includes("\\")) return title;
+      }
+    } catch (_err) {}
+    return base.replace(/^[a-f0-9]{8,}-/, "") || "预览文件";
+  }
+  if (text.includes("/home/dsh/")) {
     return base.replace(/^[a-f0-9]{8,}-/, "") || "预览文件";
   }
   return base;

@@ -1991,17 +1991,6 @@ function CommandPalette({ slots, layout, shortcuts }) {
 var import_react8 = __toESM(require("react"), 1);
 var import_jsx_runtime5 = require("react/jsx-runtime");
 var SWR_RUNTIME_KEY2 = "cmdk:runtime-state";
-var CATEGORY_ITEMS = [
-  { value: "quality", label: "回答质量" },
-  { value: "tool", label: "文档与工具" },
-  { value: "ui", label: "界面体验" },
-  { value: "suggestion", label: "功能建议" },
-  { value: "other", label: "其他问题" }
-];
-var CATEGORY_LABEL_MAP = {
-  ...Object.fromEntries(CATEGORY_ITEMS.map((c) => [c.value, c.label])),
-  general: "常规反馈"
-};
 function isRawSessionId(text) {
   return /^session-[a-z0-9_-]+$/i.test(String(text || "").trim());
 }
@@ -2103,12 +2092,16 @@ function FeedbackModalInner({ open, onClose, sessions }) {
   const [runtimeData, setRuntimeData] = (0, import_react8.useState)(() => peekSwrCache(SWR_RUNTIME_KEY2) || null);
   const [historyList, setHistoryList] = (0, import_react8.useState)([]);
   const [loadingHistory, setLoadingHistory] = (0, import_react8.useState)(false);
+  const [categories, setCategories] = (0, import_react8.useState)([]);
+  const [statuses, setStatuses] = (0, import_react8.useState)([]);
   const loadHistory = (0, import_react8.useCallback)(async () => {
     setLoadingHistory(true);
     try {
       const res = await platformFetch(PBASE, "/api/feedback/mine");
       const items = Array.isArray(res?.tickets) ? res.tickets : Array.isArray(res) ? res : [];
       setHistoryList(items);
+      if (Array.isArray(res?.categories) && res.categories.length) setCategories(res.categories);
+      if (Array.isArray(res?.statuses) && res.statuses.length) setStatuses(res.statuses);
     } catch (err) {
       if (toast) toast(err.message || "加载反馈记录失败", "danger");
     } finally {
@@ -2133,10 +2126,8 @@ function FeedbackModalInner({ open, onClose, sessions }) {
       if (d) setRuntimeData(d);
     }).catch(() => {
     });
-    if (tab === "history") {
-      void loadHistory();
-    }
-  }, [open, tab, sessions, loadHistory]);
+    void loadHistory();
+  }, [open, sessions, loadHistory]);
   const employeeDisplayName = (0, import_react8.useMemo)(
     () => resolveEmployeeDisplayName(ctxMeta.presetId, runtimeData, ctxMeta.domPresetTitle),
     [ctxMeta.presetId, ctxMeta.domPresetTitle, runtimeData]
@@ -2224,7 +2215,7 @@ function FeedbackModalInner({ open, onClose, sessions }) {
           ] }) : null
         ] }),
         tab === "submit" ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 14 }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Field, { label: "反馈类别", children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Segmented, { value: category, onChange: setCategory, items: CATEGORY_ITEMS }) }),
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Field, { label: "反馈类别", children: categories.length ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Segmented, { value: category, onChange: setCategory, items: categories }) : /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "q-subtle", children: "正在读取反馈分类…" }) }),
           /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Field, { label: "问题描述或改进建议", required: true, children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
             Textarea,
             {
@@ -2251,16 +2242,16 @@ function FeedbackModalInner({ open, onClose, sessions }) {
             description: "您提交的问题反馈与管理员处理回复将在此处集中展示。"
           }
         ) : /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "q-fb-history-list", "data-testid": "feedback-history-list", children: historyList.map((item, idx) => {
-          const replyText = String(
-            item.reply || item.admin_reply || item.resolution || ""
-          ).trim();
+          const replyText = String(item.admin_reply || "").trim();
           const statusRaw = String(item.status || "").toLowerCase();
-          const resolved = Boolean(replyText) || statusRaw === "resolved" || statusRaw === "replied" || statusRaw === "closed";
+          const statusLabel = item.status_label || statuses.find((s) => s.value === statusRaw)?.label || statusRaw;
+          const categoryLabel = item.category_label || categories.find((c) => c.value === item.category)?.label || item.category || "问题反馈";
+          const tone = statusRaw === "resolved" || statusRaw === "closed" ? "brand" : "neutral";
           return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-fb-item", children: [
             /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "q-fb-item__head", children: [
               /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
-                /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Tag, { tone: resolved ? "brand" : "neutral", children: resolved ? "已回复" : "待处理" }),
-                /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { style: { fontWeight: 500, color: "var(--q-text-1)" }, children: CATEGORY_LABEL_MAP[item.category] || item.category || "问题反馈" })
+                /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Tag, { tone, children: statusLabel }),
+                /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { style: { fontWeight: 500, color: "var(--q-text-1)" }, children: categoryLabel })
               ] }),
               /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-subtle", children: fmtTime(item.created_at || item.at) })
             ] }),
@@ -4062,6 +4053,16 @@ function adoptChineseLocaleDefault(localeSvc) {
     }
   }
 }
+function officePublicLabel(pathText) {
+  const base = String(pathText || "").split("/").filter(Boolean).pop() || "预览文件";
+  try {
+    const all = JSON.parse(sessionStorage.getItem("dsh-office-public-labels") || "{}");
+    const hit = Object.keys(all).find((key) => key && String(pathText).includes(key));
+    if (hit && all[hit]) return String(all[hit]);
+  } catch {
+  }
+  return base.replace(/^[a-f0-9]{8,}-/, "");
+}
 function stripForeignHeroTagline() {
   if (typeof document === "undefined") return;
   const scrub = () => {
@@ -4074,11 +4075,13 @@ function stripForeignHeroTagline() {
         node.nodeValue = raw.replace(FOREIGN_HERO_TAGLINE, "").trim();
         continue;
       }
-      const trimmed = raw.trim();
-      if (trimmed.includes("/.univer-office-cache/") || trimmed.startsWith("/home/dsh/")) {
-        const base = trimmed.split("/").filter(Boolean).pop() || "预览文件";
-        node.nodeValue = raw.replace(trimmed, base.replace(/^[a-f0-9]{8,}-/, ""));
-      }
+      const cacheRe = /(?:\/home\/dsh\/[^\s"'<>]*|(?:^|[\s"'<>])\.univer-office-cache\/[^\s"'<>]*)/g;
+      const next = raw.replace(cacheRe, (match) => {
+        const prefix = match.slice(0, match.length - match.trimStart().length);
+        const pathText = match.trimStart().replace(/^['"<>]/, "");
+        return `${prefix}${officePublicLabel(pathText)}`;
+      });
+      if (next !== raw) node.nodeValue = next;
     }
   };
   scrub();

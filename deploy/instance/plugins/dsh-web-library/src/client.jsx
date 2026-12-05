@@ -248,6 +248,17 @@ export function apply(ctx) {
           body: { path: cleanRel },
         });
     if (res && res.preview_rel_path) {
+      const sourceTitle = String(res.source_title || '').trim();
+      if (sourceTitle && typeof sessionStorage !== 'undefined') {
+        try {
+          const key = 'dsh-office-public-labels';
+          const all = JSON.parse(sessionStorage.getItem(key) || '{}');
+          all[String(res.preview_rel_path)] = sourceTitle;
+          sessionStorage.setItem(key, JSON.stringify(all));
+        } catch {
+          // 标题记忆失败时仍打开预览，界面只显示文件名
+        }
+      }
       const ok = await openInNativeSidebar(res.preview_rel_path);
       if (ok) return true;
     }

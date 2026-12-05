@@ -46,6 +46,18 @@ function adoptChineseLocaleDefault(localeSvc) {
   }
 }
 
+function officePublicLabel(pathText) {
+  const base = String(pathText || '').split('/').filter(Boolean).pop() || '预览文件';
+  try {
+    const all = JSON.parse(sessionStorage.getItem('dsh-office-public-labels') || '{}');
+    const hit = Object.keys(all).find((key) => key && String(pathText).includes(key));
+    if (hit && all[hit]) return String(all[hit]);
+  } catch {
+    // 没有记住原标题时退回文件名
+  }
+  return base.replace(/^[a-f0-9]{8,}-/, '');
+}
+
 function stripForeignHeroTagline() {
   if (typeof document === 'undefined') return;
   const scrub = () => {
@@ -58,11 +70,13 @@ function stripForeignHeroTagline() {
         node.nodeValue = raw.replace(FOREIGN_HERO_TAGLINE, '').trim();
         continue;
       }
-      const trimmed = raw.trim();
-      if (trimmed.includes('/.univer-office-cache/') || trimmed.startsWith('/home/dsh/')) {
-        const base = trimmed.split('/').filter(Boolean).pop() || '预览文件';
-        node.nodeValue = raw.replace(trimmed, base.replace(/^[a-f0-9]{8,}-/, ''));
-      }
+      const cacheRe = /(?:\/home\/dsh\/[^\s"'<>]*|(?:^|[\s"'<>])\.univer-office-cache\/[^\s"'<>]*)/g;
+      const next = raw.replace(cacheRe, (match) => {
+        const prefix = match.slice(0, match.length - match.trimStart().length);
+        const pathText = match.trimStart().replace(/^['"<>]/, '');
+        return `${prefix}${officePublicLabel(pathText)}`;
+      });
+      if (next !== raw) node.nodeValue = next;
     }
   };
   scrub();

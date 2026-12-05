@@ -419,6 +419,8 @@ export async function renderOfdPreviewPdf(wsRoot = WS_ROOT, rawPath = '') {
     throw new LibraryPathError('预览缓存路径校验未通过', 403)
   }
   const previewRelPath = `${cacheSubDir}/${outName}`
+  const sourceTitle = `${cleanOriginalStem}.ofd`
+  fs.writeFileSync(path.join(cacheDir, 'display-title.txt'), `${sourceTitle}\n`, 'utf8')
 
   if (fs.existsSync(cachedPdf) && fs.statSync(cachedPdf).size > 0) {
     return {
@@ -426,6 +428,7 @@ export async function renderOfdPreviewPdf(wsRoot = WS_ROOT, rawPath = '') {
       previewRelPath,
       pdfFullPath: cachedPdf,
       filename: outName,
+      sourceTitle,
       cached: true,
     }
   }
@@ -439,6 +442,7 @@ export async function renderOfdPreviewPdf(wsRoot = WS_ROOT, rawPath = '') {
     previewRelPath,
     pdfFullPath: cachedPdf,
     filename: outName,
+    sourceTitle,
     cached: false,
   }
 }
@@ -2353,6 +2357,7 @@ export async function apply(ctx) {
         preview_rel_path: res.previewRelPath,
         preview_url: `/api/dsh-web-library/ofd-preview-pdf?path=${encodeURIComponent(res.sourceRelPath)}`,
         filename: res.filename,
+        source_title: res.sourceTitle,
         cached: res.cached,
       })
     })
@@ -2367,6 +2372,7 @@ export async function apply(ctx) {
         preview_rel_path: res.previewRelPath,
         preview_url: `/api/dsh-web-library/ofd-preview-pdf?path=${encodeURIComponent(res.sourceRelPath)}`,
         filename: res.filename,
+        source_title: res.sourceTitle,
         cached: res.cached,
       })
     })

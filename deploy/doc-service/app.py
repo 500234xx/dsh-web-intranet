@@ -400,6 +400,8 @@ def _build_searchable_ofd_pdf(bundle: dict, pages_spec: str = "") -> bytes:
                 h_pt = max(72.0, float(p["height_mm"]) * 72.0 / 25.4)
                 pdf_page = doc.new_page(width=w_pt, height=h_pt)
                 rect = fitz.Rect(0, 0, w_pt, h_pt)
+                # 可见版式是 OFD 渲染器给出的 PNG。拉丁字母或数字在画面上被拆开时，间距来自该外部栅格，
+                # 下面的透明文本层只供检索，不能把画面上的字距拼回去。
                 pdf_page.insert_image(rect, stream=p["png_bytes"])
                 spans = p.get("spans") or []
                 if spans:

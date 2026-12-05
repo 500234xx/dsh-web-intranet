@@ -3874,8 +3874,38 @@ async def ops_set_user_status(username: str, request: Request):
 
 # ---- 问题反馈工单、管理员原生轨迹巡检核验与三 Sheet 运营统计导出 ----
 
+# 员工提单与运维工单共用这一套分类、状态文案。改这里，两边接口一起变。
+FEEDBACK_CATEGORY_LABELS = {
+    "quality": "回答质量",
+    "tool": "文档与工具",
+    "ui": "界面体验",
+    "suggestion": "功能建议",
+    "other": "其他问题",
+    "general": "常规反馈",
+}
+FEEDBACK_STATUS_LABELS = {
+    "open": "待处理",
+    "in_progress": "处理中",
+    "resolved": "已解决",
+    "closed": "已关闭",
+}
+
+
+def feedback_vocabulary() -> dict:
+    return {
+        "categories": [
+            {"value": key, "label": label}
+            for key, label in FEEDBACK_CATEGORY_LABELS.items()
+            if key != "general"
+        ],
+        "statuses": [
+            {"value": key, "label": label} for key, label in FEEDBACK_STATUS_LABELS.items()
+        ],
+    }
+
+
 class FeedbackStore:
-    STATUSES = ("open", "in_progress", "resolved", "closed")
+    STATUSES = tuple(FEEDBACK_STATUS_LABELS)
 
     def __init__(self, db_engine):
         self.engine = db_engine
@@ -3921,6 +3951,10 @@ class FeedbackStore:
             "error_summary": str(r.error_summary or ""),
             "status": str(r.status or "open"),
             "admin_reply": str(r.admin_reply or ""),
+            "status_label": FEEDBACK_STATUS_LABELS.get(str(r.status or "open"), str(r.status or "")),
+            "category_label": FEEDBACK_CATEGORY_LABELS.get(
+                str(r.category or "general"), str(r.category or "")
+            ),
             "created_at": str(r.created_at or ""),
             "updated_at": str(r.updated_at or ""),
             "inspect_url": f"/user/{q_u}/#inspect_session={q_s}" if (uname and sid) else (f"/user/{q_u}/" if uname else ""),
@@ -4065,7 +4099,11 @@ def api_list_my_feedback(request: Request):
     uname, source = _identify(request)
     if not uname or source not in ("browser", "instance"):
         return JSONResponse({"error": "login required"}, status_code=401)
-    return {"ok": True, "tickets": feedback_store.list_tickets(username=uname, limit=100)}
+    return {
+        "ok": True,
+        "tickets": feedback_store.list_tickets(username=uname, limit=100),
+        **feedback_vocabulary(),
+    }
 
 
 def ops_list_feedback(request: Request):
@@ -4088,6 +4126,7 @@ def ops_list_feedback(request: Request):
         "pending_count": pending_cnt,
         "open_count": pending_cnt,
         "tickets": items,
+        **feedback_vocabulary(),
     }
 
 

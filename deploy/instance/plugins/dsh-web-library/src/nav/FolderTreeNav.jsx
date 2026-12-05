@@ -1,5 +1,6 @@
 import React from 'react';
 import { Icon, IconButton, formatBytes } from '@dsh-web/ui';
+import { trashFootNote, trashNavLabel } from '../libraryCopy.js';
 
 function FolderTreeBranch({
   nodes = [],
@@ -175,7 +176,7 @@ export function FolderTreeNav({
           onClick={() => (onSelectTrash ? onSelectTrash() : undefined)}
         >
           <Icon name="trash" size={15} />
-          <span className="q-lib-tree-name">回收站（7天保留）</span>
+          <span className="q-lib-tree-name">{trashNavLabel}</span>
           <span className="q-lib-tree-count">{trashCount}</span>
         </button>
 
@@ -196,7 +197,7 @@ export function FolderTreeNav({
         </div>
 
         <div className="q-lib-nav-foot">
-          对话生成的正式成果自动归入对应数字员工文件夹；删除文件在回收站保留 7 天。
+          {trashFootNote}
         </div>
       </div>
     </aside>

@@ -9342,6 +9342,7 @@ function IntranetMirrorsPanel() {
   const [npmCat, setNpmCat] = (0, import_react16.useState)("all");
   const [artifactCat, setArtifactCat] = (0, import_react16.useState)("all");
   const [showDeps, setShowDeps] = (0, import_react16.useState)(false);
+  const depsFoldResolved = (0, import_react16.useRef)(false);
   const [keyword, setKeyword] = (0, import_react16.useState)("");
   const [selectedPypi, setSelectedPypi] = (0, import_react16.useState)([]);
   const [selectedNpm, setSelectedNpm] = (0, import_react16.useState)([]);
@@ -9431,6 +9432,13 @@ function IntranetMirrorsPanel() {
         });
       }
       setErrors(nextErr);
+      if (!depsFoldResolved.current && (pypiRes || npmRes)) {
+        const projects = pypiRes && Array.isArray(pypiRes.projects) ? pypiRes.projects : [];
+        const packages = npmRes && Array.isArray(npmRes.packages) ? npmRes.packages : [];
+        const loadedButUnfeatured = projects.length > 0 && projects.every((p) => p && p.featured === false) || packages.length > 0 && packages.every((p) => p && p.featured === false);
+        if (loadedButUnfeatured) setShowDeps(true);
+        depsFoldResolved.current = true;
+      }
       if (!silent) setLoading(false);
     },
     [loadMyRequests]
@@ -10047,7 +10055,7 @@ pnpm config set registry ${npmRegistryUrl}`;
           items: PYPI_CATEGORIES.map((c) => ({
             value: c.value,
             label: c.label,
-            count: pypiCountsByCat[c.value] ?? 0,
+            count: loading ? null : pypiCountsByCat[c.value] ?? 0,
             testId: `mirrors-pypi-cat-${c.value}`
           }))
         }
@@ -10093,7 +10101,7 @@ pnpm config set registry ${npmRegistryUrl}`;
           items: npmCategoryItems.map((c) => ({
             value: c.value,
             label: c.label,
-            count: npmCountsByCat[c.value] ?? 0,
+            count: loading ? null : npmCountsByCat[c.value] ?? 0,
             testId: `mirrors-npm-cat-${c.value}`
           }))
         }

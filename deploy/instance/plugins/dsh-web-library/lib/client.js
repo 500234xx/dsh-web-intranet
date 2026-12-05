@@ -1353,6 +1353,12 @@ function ensureLibraryStyles() {
   document.head.appendChild(el);
 }
 
+// deploy/instance/plugins/dsh-web-library/src/libraryCopy.js
+var TRASH_RETENTION_DAYS = 7;
+var trashNavLabel = `回收站（保留 ${TRASH_RETENTION_DAYS} 天）`;
+var trashMoveLabel = `移入回收站（保留 ${TRASH_RETENTION_DAYS} 天）`;
+var trashFootNote = `对话生成的正式成果自动归入对应数字员工文件夹；删除文件在回收站保留 ${TRASH_RETENTION_DAYS} 天，到期自动清理。`;
+
 // deploy/instance/plugins/dsh-web-library/src/list/DocTable.jsx
 var import_react4 = __toESM(require("react"), 1);
 var import_jsx_runtime2 = require("react/jsx-runtime");
@@ -1497,7 +1503,7 @@ function DocTable({
                   {
                     key: "del",
                     icon: "trash",
-                    label: "移入回收站（7天保留）",
+                    label: trashMoveLabel,
                     tone: "danger",
                     onClick: () => onDeleteItem(row)
                   }
@@ -1598,7 +1604,7 @@ function DocTable({
                 {
                   key: "delete",
                   icon: "trash",
-                  label: "移入回收站（7天保留）",
+                  label: trashMoveLabel,
                   tone: "danger",
                   onClick: () => onDeleteItem(row)
                 }
@@ -1814,7 +1820,7 @@ function FolderTreeNav({
           onClick: () => onSelectTrash ? onSelectTrash() : void 0,
           children: [
             /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Icon, { name: "trash", size: 15 }),
-            /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "q-lib-tree-name", children: "回收站（7天保留）" }),
+            /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "q-lib-tree-name", children: trashNavLabel }),
             /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "q-lib-tree-count", children: trashCount })
           ]
         }
@@ -1837,7 +1843,7 @@ function FolderTreeNav({
           }
         ) })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "q-lib-nav-foot", children: "对话生成的正式成果自动归入对应数字员工文件夹；删除文件在回收站保留 7 天。" })
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "q-lib-nav-foot", children: trashFootNote })
     ] })
   ] });
 }
@@ -2743,7 +2749,7 @@ ${previewLines}${more}` : "",
             /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { children: `松开鼠标即可上传文件至「${effectiveUploadFolderLabel}」` })
           ] }) : null,
           /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("header", { className: "q-lib-topbar", children: [
-            viewMode === "trash" ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("nav", { className: "q-lib-crumbs", "aria-label": "回收站视图", "data-testid": "library-trash-header", children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-lib-crumb-btn is-current", children: "回收站（7天自动清理）" }) }) : /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("nav", { className: "q-lib-crumbs", "aria-label": "当前目录路径", "data-testid": "library-breadcrumbs", children: [
+            viewMode === "trash" ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("nav", { className: "q-lib-crumbs", "aria-label": "回收站视图", "data-testid": "library-trash-header", children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "q-lib-crumb-btn is-current", children: trashNavLabel }) }) : /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("nav", { className: "q-lib-crumbs", "aria-label": "当前目录路径", "data-testid": "library-breadcrumbs", children: [
               /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
                 "button",
                 {
@@ -3588,6 +3594,16 @@ function apply(ctx) {
       body: { path: cleanRel }
     });
     if (res && res.preview_rel_path) {
+      const sourceTitle = String(res.source_title || "").trim();
+      if (sourceTitle && typeof sessionStorage !== "undefined") {
+        try {
+          const key = "dsh-office-public-labels";
+          const all = JSON.parse(sessionStorage.getItem(key) || "{}");
+          all[String(res.preview_rel_path)] = sourceTitle;
+          sessionStorage.setItem(key, JSON.stringify(all));
+        } catch {
+        }
+      }
       const ok = await openInNativeSidebar(res.preview_rel_path);
       if (ok) return true;
     }

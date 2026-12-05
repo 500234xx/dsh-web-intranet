@@ -1,6 +1,7 @@
 import React from 'react';
 import { Button, DataTable, DropdownMenu, Icon, Tag, fmtTime } from '@dsh-web/ui';
 import { extBadgeText, formatBytes, libraryDownloadUrl } from '../libraryStyles.js';
+import { trashMoveLabel } from '../libraryCopy.js';
 
 export function DocTable({
   items = [],
@@ -156,7 +157,7 @@ export function DocTable({
                   {
                     key: 'del',
                     icon: 'trash',
-                    label: '移入回收站（7天保留）',
+                    label: trashMoveLabel,
                     tone: 'danger',
                     onClick: () => onDeleteItem(row),
                   },
@@ -268,7 +269,7 @@ export function DocTable({
                 {
                   key: 'delete',
                   icon: 'trash',
-                  label: '移入回收站（7天保留）',
+                  label: trashMoveLabel,
                   tone: 'danger',
                   onClick: () => onDeleteItem(row),
                 },
