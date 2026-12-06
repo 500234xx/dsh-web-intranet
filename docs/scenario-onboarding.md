@@ -22,10 +22,10 @@
 
 | 业务用途类别 | 标准制品规范 | 什么时候选这一类？（业务选型判据） | 通道 A：在线配置 / 标准文件直传 | 通道 B：原生 DSH Bundle（`.tgz`）导入 | 默认启用与授权建议 |
 | --- | --- | --- | --- | --- | --- |
-| **1. 技能**<br>(`skill`) | 行业通用 Agent Skills（`SKILL.md` `.md` 或含 `scripts/templates/references` 的 `.zip`） | 需要教会 AI **部门制度口径、标准作业规程（SOP）、公文/通报参考模板**，或附带 **确定性 Python 脚本** 零误差完成算表、验算金额、抽 PDF 表与画中文统计图 | **唯一标准通道**：`/ops` 或 `我的工坊` 在线写 `SKILL.md`、直传 `.md/.zip`、沙箱试跑并支持行内编辑 | 随功能插件/业务应用 `.tgz` 内 `skills/` 目录自动挂载 | 全员通用基础技能设为 **默认开启**；部门专项业务规程按组织子树授权并设为 **按需开启** |
-| **2. MCP 工具连接 / 组件服务**<br>(`mcp` / `service`) | 标准 MCP（`stdio` / `Streamable-HTTP`）或标准 HTTP REST / `Dockerfile` | 需要让智能体或场景后端**调用外部业务数据库、传统 HTTP API 或外部 OCR/语音算力池**，且密钥留在服务端不下发个人容器 | **首选通道**：在 `/ops → 运营管控` 填目标地址 + 自定义单向掩码请求头（支持多节点负载均衡纯透传池与一键测通预览工具） | 需平台托管后端时，将 `service/Dockerfile`（暴露 `GET /healthz`）打入包内由 `guardian` 托管于 `32200~32299` | 官方通用本地工具设为 **默认开启**；垂直业务连接器与透传池按部门或 `scopes` 最小权限授权 |
-| **3. 数字员工**<br>(`preset`) | 原生 `@deepseek-ai/dsh-agent-preset` | 需要把 **岗位职责说明 + 3 条开场引导词 + 专属技能 + 工具连接 + 受控网页操作开关** 组装成岗位专员（自动建专属资料库目录） | **在线组装**：`/ops` 或 `我的工坊` 可视化勾选技能与连接器（支持一句话智能生成草稿） | **原生提取**：业务应用 `.tgz` 在 `cordis.patch.yml` 声明 `@deepseek-ai/dsh-agent-preset`，导入时自动合入【数字员工】表且保留原生工具树 | 全公司高频通用岗位设为 **默认开启**；业务条线专员按 ISC 部门子树可见开放 |
-| **4. 功能插件**<br>(`plugin`) | 原生 DSH Bundle `.tgz`（`dsh.bundle.patch` + 可选 `dsh.client`） | 需要扩展对话工作台的**局部槽位面板、右侧栏专属预览器/画布、消息操作条或个人容器 `/api/` 宿主增强接口** | 后台行内支持配置「授权范围」与切换「默认开启 / 按需开启」 | **标准装载通道**：先跑 7 项「兼容性测试」，通过后经 `导入标准包 (.tgz)` 入库发布至内网 `verdaccio` | 零干扰通用增强件设为 **默认开启**；特定文种或发送前置拦截插件设为 **按需开启** |
+| **1. 技能**<br>(`skill`) | 行业通用 Agent Skills（`SKILL.md` `.md` 或含 `scripts/templates/references` 的 `.zip`） | 需要教会 AI **部门制度口径、标准作业规程（SOP）、公文/通报参考模板**，或附带 **确定性 Python 脚本** 零误差完成算表、验算金额、抽 PDF 表与画中文统计图 | **唯一标准通道**：`/ops` 或 `我的工坊` 在线写 `SKILL.md`、直传 `.md/.zip`、沙箱试跑并支持行内编辑 | 随功能插件/业务应用 `.tgz` 内 `skills/` 目录自动挂载 | 全员通用基础技能设为 **默认开启**；专项业务规程设为 `assigned` 按人员精准授权并设为 **按需开启** |
+| **2. MCP 工具连接 / 组件服务**<br>(`mcp` / `service`) | 标准 MCP（`stdio` / `Streamable-HTTP`）或标准 HTTP REST / `Dockerfile` | 需要让智能体或场景后端**调用外部业务数据库、传统 HTTP API 或外部 OCR/语音算力池**，且密钥留在服务端不下发个人容器 | **首选通道**：在 `/ops → 运营管控` 填目标地址 + 自定义单向掩码请求头（支持多节点负载均衡纯透传池与一键测通预览工具） | 需平台托管后端时，将 `service/Dockerfile`（暴露 `GET /healthz`）打入包内由 `guardian` 托管于 `32200~32299` | 官方通用本地工具设为 **默认开启**；垂直业务连接器与透传池按人员（`assigned`）或 `scopes` 最小权限授权 |
+| **3. 数字员工**<br>(`preset`) | 原生 `@deepseek-ai/dsh-agent-preset` | 需要把 **岗位职责说明 + 3 条开场引导词 + 专属技能 + 工具连接 + 受控网页操作开关** 组装成岗位专员（自动建专属资料库目录） | **在线组装**：`/ops` 或 `我的工坊` 可视化勾选技能与连接器（支持一句话智能生成草稿） | **原生提取**：业务应用 `.tgz` 在 `cordis.patch.yml` 声明 `@deepseek-ai/dsh-agent-preset`，导入时自动合入【数字员工】表且保留原生工具树 | 全能「通用助手」设为 **默认开启**；业务条线专员按人员（`assigned`）可见开放 |
+| **4. 功能插件**<br>(`plugin`) | 原生 DSH Bundle `.tgz`（`dsh.bundle.patch` + 可选 `dsh.client`） | 需要扩展对话工作台的**局部槽位面板、右侧栏专属预览器/画布、消息操作条或个人容器 `/api/` 宿主增强接口** | 后台行内支持配置「授权范围」（`public / assigned`）与切换「默认开启 / 按需开启」 | **标准装载通道**：先跑 7 项「兼容性测试」，通过后经 `导入标准包 (.tgz)` 入库发布至内网 `verdaccio` | 零干扰通用增强件设为 **默认开启**；特定文种或发送前置拦截插件设为 **按需开启** |
 | **5. 业务应用**<br>(`app`) | 原生 DSH Bundle `.tgz`（带 `dsh.appKind: "business-app"`，可选含 `service/` 与原生 `Preset`） | 需要建设**挂在工作台最左侧一级主导航栏、拥有独立多页面工作台（或独立持久化数据库与跨部门流转）**的垂直业务系统（如督办、项目审计） | 后台行内支持「授权范围」（全员公开 `public` / 指定人员授权 `assigned`）与侧挂展陈视频手册维护、免 SSH「容器日志」查看与一键「下架」 | **标准装载通道**：经「兼容性测试」验证后一键导入，同时自动归位左侧菜单、托管后端容器（含独立库）与随包原生数字员工 | **强制按需授权**：新上架默认为指定范围（`assigned`），经 `/ops → 用户与权限` 勾选人员或 Excel 批量导入授权后生效 |
 
 ![图 1-1：运营管理台「应用与能力中心」七栏治理架构、本栏专属新建与顶栏唯一「导入标准包 (.tgz)」](../deploy/platform/assets/help/17_ops_skills_7tabs_and_inline_toggle.png)
@@ -35,15 +35,15 @@
 为兼顾「普通员工开箱好用」与「ISC 缺少组织信息时依然 100% 可用且严格隔离」，平台对所有扩展能力执行「全员公开 (`public`) / 指定范围 (`assigned`)」两态治理分层（详见 [ADR 0009](adr/0009-xiaoxin-user-acl-system-one-ptc-and-native-trajectory.md)）：
 
 1. **通用基础能力默认开启（`default_enabled: true`）**：
-   - 凡属全员日常办公高频共用、纯离线无公网依赖且无数据越权风险的基础能力——包括平台内置的全能 **「通用助手」**、**11 项默认开启的通用内置技能**（含国网写作、Word/PPT 排版、语音与会议纪要、统计图表报告、多模态创作与平台使用帮助等）、**4 款官方开源本地连接器**，以及 **10 款默认开启的纯离线通用工作台插件**（`dsh-univer-office` 去水印同源办公编辑、`dsh-sgcc-sso` 统一认证助手、`dsh-selection-edit` 划词改写、`dsh-doc-outline` 长文大纲、`dsh-md-plus` 流程图与表格增强、`dsh-genui` 交互看板、动态会话标题、跨会话检索、消息回滚、个人长期记忆）——统一设为 `public` 且 `default_enabled: true`，员工首次登录零开关负担即可直接使用；
+   - 凡属全员日常办公高频共用、纯离线无公网依赖且无数据越权风险的基础能力——包括平台内置的全能 **「通用助手」**、**11 项默认开启的通用内置技能**（含国网写作、Word/PPT 排版、语音与会议纪要、统计图表报告、多模态创作与平台使用帮助等）、**4 款官方开源本地连接器**，以及 **10 款默认开启的纯离线通用工作台插件**（`dsh-univer-office` 去水印同源办公编辑、`dsh-sgcc-sso-auth` 统一认证与邮箱弹窗、`dsh-ask-selection` 划词右键追问改稿、`dsh-md-plus` 流程图与表格增强、`dsh-genui` 交互看板、`@showin2333/dsh-plugin-share-image` 勾选分享长图、动态会话标题、跨会话检索、消息回滚、`meow-memory` 个人长期记忆）——统一设为 `public` 且 `default_enabled: true`，员工首次登录零开关负担即可直接使用；
    - 当管理员在 `/ops` 将某项能力切换为「默认开启」时，平台会自动清除历史残留的个人 `disabled` 覆盖记录，确保全员策略即时对齐。
 2. **垂直业务强相关能力设为指定范围（`assigned`）按人员精准授权（`default_enabled: false`）**：
-   - 凡属特定业务部门专属规程技能、对接内部生产数据库/业务 API 的远程 MCP 连接器、**4 款专项按需工作台插件**（国标公文修复、多源文档智能合稿、流程图与导图转 Excel 台账、敏感信息前置脱敏），以及所有 **全栈业务应用（`app`）**，一律设为 `default_enabled: false`；
+   - 凡属特定业务部门专属规程技能、对接内部生产数据库/业务 API 的远程 MCP 连接器、**4 款专项按需工作台插件**（`gongwen-skill` 国标公文修复、`@deepwhale-cn/dsh-doc-merge` 多部门材料合稿、`dsh-xmind-excel` 思维导图转 Excel 台账、`dsh-mask` 敏感信息前置脱敏），以及所有 **全栈业务应用（`app`）**，一律设为 `default_enabled: false`；
    - 管理员在 `/ops → 基础管控 → 用户与权限` 通过单人勾选或下载双表 Excel 模板批量导入人员能力授权（`user_capability_grants`），**零依赖 ISC 组织架构树且绝不自动派生假组织节点**；未获授权人员既看不到入口，直连同源接口也会被网关硬拦截返回 `403`。业务场景内部的业务角色与归口部门同样应在场景自身按人员与 Excel 独立配置。
 
 ### 1.3 研发环境与离线依赖供给（三合一「内网软件源」与实名认证说明）
 
-- **统一实名认证与操作入口**：开发联调与管理员准入操作均通过企业统一身份认证（ISC_SSO）实名账号单点登录（严禁在任何文档、代码或脚本中硬编码明文测试密码）；具备 `platform-admin` 角色的准入负责人在工作台左下角姓名旁点击 **「管理后台」** 即可进入 `/services/platform/ops`。验证跨部门 `403` 权限隔离时，使用未纳入目标应用组织子树的普通员工实名账号对照核验即可。
+- **统一实名认证与操作入口**：开发联调与管理员准入操作均通过企业统一身份认证（ISC_SSO）实名账号单点登录（严禁在任何文档、代码或脚本中硬编码明文测试密码）；具备 `platform-admin` 角色的准入负责人在工作台左下角姓名旁点击 **「管理后台」** 即可进入 `/services/platform/ops`。验证跨账号 `403` 权限隔离时，使用未获授该 `assigned` 能力的普通员工实名账号对照核验即可。
 - **三合一纯离线「内网软件源」支撑**：平台内置纯手动托管、零公网回源的 `Python (pip)`、`Node (npm)`（含官方青衡组件库 `@dsh-web/ui`）与 `驱动与工具包`（数据库驱动、运行时、CLI 插件、中文字体）只读软件源。在「工具箱 → 开发者中心 → 内网软件源」点击右上角默认折叠的 **「接入说明」** 按钮，即可一键复制 `macOS / Linux` 或 `Windows PowerShell` 本机永久配源命令（默认自动适配当前访问域名，`http://` 环境自动附带 `--trusted-host`，亦支持运维通过 `DSH_MIRROR_PUBLIC_ORIGIN` 固定 `http://<IP>:<Port>` 源地址）；若缺少特定依赖包，点击 **`+ 申请补充新包`** 在线提报即可由管理员入库全员复用。
 
 ![图 1-2：工具箱「内网软件源」展开「接入说明」获取本机离线配源命令与「+ 申请补充新包」闭环](../deploy/platform/assets/help/16_mirrors_guide_expanded.png)
@@ -93,8 +93,8 @@ description: 按电网检修停电信息发布规范起草与审校停电通知�
 ```
 
 - **接入操作步骤**：
-  1. 管理员进入 `/services/platform/ops → 应用与能力中心 → 技能`，点击右上角 **`+ 新建技能`**（员工自用进入 `工具箱 → 我的工坊 → + 新建技能`）；
-  2. 直接上传 `01-pure-sop-skill.md` 文件（或在线粘贴 Markdown 正文），确认自动提取的名称与场景简介，选择可见组织范围（通用设为「全员公开」，部门专用选「指定部门」且不勾选默认开启），点击 **「保存并发布」** 即刻生效。
+  1. 管理员进入 `/services/platform/ops → 运营管控 → 能力目录与上架审批 → 技能`，点击右上角 **`+ 新建技能`**（员工自用进入 `工具箱 → 我的工坊 → + 新建技能`）；
+  2. 直接上传 `01-pure-sop-skill.md` 文件（或在线粘贴 Markdown 正文），确认自动提取的名称与场景简介，选择可见范围（通用设为 `全员公开 public`，专项规程选 `指定范围 assigned` 且不勾选默认开启，后在「用户与权限」勾选人员或导入 Excel 授权），点击 **「保存并发布」** 即刻生效。
 
 ### 2.3 形态 ②：制度参考与标准模板型（`SKILL.md` + `references/*.md` + `templates/*`）
 
@@ -273,8 +273,8 @@ async def mcp_endpoint(request: Request, authorization: str = Header(default="")
    - 在「鉴权请求头」中按需配置密钥头（如键填 `Authorization`、值填 `Bearer <生产访问令牌>`）。**安全铁律**：所有请求头密钥经平台后端单向加密落库，保存后任何界面与接口响应均仅显示掩码 `******` 绝不回显明文；后续再次点行内 **`编辑`** 修改名称或授权时，**请求头值留空即自动保持原密文不变**。
 3. **第 3 步（点击「一键测试连通并预览工具」现场核验）**：
    - 点击抽屉中的 **「一键测试连通并预览工具」** 按钮，平台立即向目标地址发起标准 `initialize` 与 `tools/list` 握手，当场回显响应延迟及解析出的全部工具名称、中文描述与入参结构（若地址不通或鉴权失败直接报中文错误原因，零假数据兜底）。
-4. **第 4 步（按组织子树授权发布）**：
-   - 选择「可见范围」（如勾选特定业务部门，保持「在授权范围内默认启用」未勾选以遵循业务强相关按需开启原则），点击 **「保存并发布」**。获权员工在 `工具箱 → 扩展工具连接器` 中点亮开关或点击「去对话使用」即可在对话中实时调用。
+4. **第 4 步（按人员授权发布）**：
+   - 选择「可见范围」（如设为 `指定范围 assigned`，保持「默认启用」未勾选以遵循业务强相关按需开启原则），点击 **「保存并发布」** 并在「用户与权限」勾选人员或导入 Excel 授权。获权员工在 `工具箱 → 能力目录 → 工具连接器` 中点亮开关即可在对话中实时调用。
 
 ![图 3-1：运营管理台「新建扩展工具连接器」可视化配置抽屉、单向掩码请求头与「一键测试连通并预览工具」](../deploy/platform/assets/help/18_ops_mcp_visual_drawer.png)
 
@@ -493,7 +493,7 @@ window.__ModuleLoader__.load({
 ### 5.2 插件准入防撞车六维必检门禁（`P-CHECK-1` ~ `P-CHECK-6`）与标准导入闭环
 
 1. **插件准入与防撞车六维必检红线**（任何自研或引入的工作台插件入库前必须逐条核验）：
-   - **`P-CHECK-1` 能力域唯一（零重复造轮子）**：先核对平台已内置的 14 款工作台插件职责域（如办公文档在线预览编辑已统一归口 `dsh-univer-office` 并通过 `@dsh-web/ui` `<DocumentSurface />`、`openDocumentSidebar()`、`mountOfficeBuffer()`、`renderOfficeBufferPages()` 向全平台插件开放复用、内网统一认证与邮箱会话同步归口 `dsh-sgcc-sso`、流程图与长表增强归口 `dsh-md-plus`、交互数据卡片归口 `dsh-genui`），同一能力域只保留唯一主责插件，严禁引入功能撞车的同类插件或在业务包内捆绑 `superdoc`、`@fortune-sheet/*` 等重复办公或表格编辑器；
+   - **`P-CHECK-1` 能力域唯一（零重复造轮子）**：先核对平台已内置的 14 款工作台插件职责域（如办公文档在线预览编辑已统一归口 `dsh-univer-office` 并通过 `@dsh-web/ui` `<DocumentSurface />`、`openDocumentSidebar()`、`mountOfficeBuffer()`、`renderOfficeBufferPages()` 向全平台插件开放复用、内网统一认证与邮箱会话同步归口 `dsh-sgcc-sso-auth`、划词追问改稿归口 `dsh-ask-selection`、流程图与长表增强归口 `dsh-md-plus`、交互数据卡片归口 `dsh-genui`），同一能力域只保留唯一主责插件，严禁引入功能撞车的同类插件或在业务包内捆绑 `superdoc`、`@fortune-sheet/*` 等重复办公或表格编辑器；
    - **`P-CHECK-2` 前端槽位、浮层与品牌视觉正交**：平台已停用 `@deepseek-ai/dsh-client-ui-plugin-manager` 与 `@deepseek-ai/dsh-client-ui-settings-plugins`，**严禁**在 `dsh.client.inject` 中声明已停用模块；核清独占槽位与文件后缀 `exts` 无抢占，严禁在页面右下角挂载常驻高 `z-index` 悬浮按钮遮挡右侧栏面板，严禁在弹窗或导出图片回显上游小鲸鱼徽标与官方外文字标；
    - **`P-CHECK-3` JupyterHub 子路径与 HTTPS/WSS 同源适配**：员工工作台运行在 `/user/<username>/` 子路径下；前端发起 `fetch`、`EventSource`、`<script>`、`<iframe>` 请求时须使用相对路径（如 `'api/dsh-custom-panel/status'`）或动态拼接 `/user/<username>` 前缀，且 WebSocket 在 HTTPS 环境下严禁将 `wss:` 降级为明文 `ws:`；
    - **`P-CHECK-4` 智能体工具、技能与数字员工零矛盾**：工作台插件严禁私自调用 `agentPresets.register()` 注册未受控数字员工或引用已停用工具（`tool-office`、`tool-plugin-manager`、`tool-schedule`），严禁在提示词中要求修改 `.dsh/profiles/` 配置文件或向用户裸露底层容器绝对路径；
@@ -502,7 +502,7 @@ window.__ModuleLoader__.load({
 2. **静态合规扫描、打包与自动归类流程**：
    - 执行 `node ui-lint.mjs scaffolds/04-workbench-plugin/dsh-custom-panel/lib/client.js`，确认输出 `PASSED (1 files clean, 0 violations)`；
    - 在插件目录执行 `npm pack`（或运行脚手架自带的免 Node 脚本 `python3 pack_plugin_tgz.py`）生成 `dsh-custom-panel-1.0.0.tgz`；
-   - 管理员在 `/services/platform/ops → 应用与能力中心` 点击顶栏唯一 **`导入标准包 (.tgz)`** 上传该文件，平台检测到 `dsh.kind === "plugin"` 且无 `business-app` 标记，即自动分流归入 **「工作台插件」** 栏目；配置可见组织范围后，获权员工在 `工具箱 → 工作台插件` 开启并点击「立即重启工作台生效」即可完成装载（后续升级上传新版本 `.tgz` 时，容器自动比对 `.bundle-sha256` 指纹刷新缓存平滑升级）。
+   - 管理员在 `/services/platform/ops → 运营管控` 先通过 7 项「兼容性测试」，再点击 **`导入标准包 (.tgz)`** 上传该文件，平台检测到 `dsh.kind === "plugin"` 且无 `business-app` 标记，即自动分流归入 **「工作台插件」** 栏目；配置可见范围（`public` 或 `assigned` 按人授权）后，获权员工在 `工具箱 → 能力目录 → 工作台插件` 开启并点击「立即重启工作台生效」即可完成装载（后续升级上传新版本 `.tgz` 时，容器自动比对 `.bundle-sha256` 指纹刷新缓存平滑升级）。
 
 ![图 5-1：运营管理台「工作台插件」治理页签与顶栏唯一「导入标准包 (.tgz)」工程包入口](../deploy/platform/assets/help/19_ops_plugins_topbar_clean.png)
 

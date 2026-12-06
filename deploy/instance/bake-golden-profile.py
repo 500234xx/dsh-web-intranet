@@ -4,7 +4,7 @@
 原理：
 1. 在本机 127.0.0.1 临时启动零公网依赖的内存 npm 只读源，直接索引 /opt/dsh-web/market-bundles/*.tgz；
 2. 以非 root 用户一次性将 6 个系统骨架插件（DSH_PLUGINS）与 plugins-manifest.json 中全部 default_enabled=true
-   的默认办公插件（共 9 款，含 dsh-univer-office 等）预装进黄金 web profile；
+   的默认办公插件（共 10 款，含 dsh-univer-office 等）预装进黄金 web profile；
 3. 移除临时锁文件中的本机临时端口痕迹并写入 .golden-meta.json 与 .bundle-sha256，清理 pnpm 临时 store 避免镜像体积膨胀；
 4. 运行期新用户首启、平台升级或点击「重置插件运行环境」时，直接秒级拷贝黄金 Profile（< 0.4s，0 次 pnpm 调用）。
 """

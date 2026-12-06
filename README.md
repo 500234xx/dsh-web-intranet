@@ -1,6 +1,6 @@
 # dsh-web-intranet
 
-内网多用户智能体与数字员工平台底座（「渝电小信」）：统一身份（ISC_SSO）、以用户为中心的极简人员与 Excel 授权、每用户独立隔离 DSH 实例（Golden Profile 秒级拉起、常驻保活与自动化唤醒）、极速（默认关思考+原生 PTC 并发）/思考两档模型路由池与 System-One 快速决策网关、个人多级层级资料库（7 天防误删回收站 + 去水印 `dsh-univer-office@0.6.2` + `OFDRW` `.ofd` 原生解析 + 49 款真字库）、工具箱旁路视频/手册展陈与 18 款纯离线插件、受控浏览器（登录页暂停手登）、五子栈解耦集群编排及管理员原生轨迹只读巡检审计。**本仓严守纯底座边界**，业务场景（如平级仓库 `../dsh-supervision`、`../dsh-audit-plugin`）一律一场景一独立仓，经底座标准机制挂载。
+内网多用户智能体与数字员工平台底座（「渝电小信」）：统一身份（ISC_SSO）、以用户为中心的极简人员与 Excel 授权、每用户独立隔离 DSH 实例（Golden Profile 秒级拉起、热实例预热池、常驻保活与自动化唤醒）、极速（默认关思考+原生 PTC 并发）/思考两档模型路由池与 System-One 快速决策网关、个人多级层级资料库（7 天防误删回收站 + 去水印 `dsh-univer-office@0.6.2` + `OFDRW` `.ofd` 原生解析 + 49 款真字库）、工具箱旁路视频/手册展陈与 14 款纯离线插件、受控浏览器（登录页暂停手登）、五子栈解耦集群编排及管理员原生轨迹只读巡检审计。**本仓严守纯底座边界**，业务场景（如平级仓库 `../dsh-supervision`、`../dsh-audit-plugin`）一律一场景一独立仓，经底座标准机制挂载。
 
 ## 底座阶段里程碑与验收基线
 
@@ -10,20 +10,21 @@
 | M2 平台 2.0 与青衡视觉 | 四大一级工作面、同构数字员工 Preset、青衡 `@dsh-web/ui` 与 `ui-lint` 门禁 | [ADR 0003](docs/adr/0003-digital-employees-library-and-egress-guard.md) / [ADR 0004](docs/adr/0004-qingheng-design-system.md) | 已落地 |
 | M3 离线源与出站治理 | 三合一离线软件源（pip/npm/驱动）、双模 `egress-proxy` 0 秒热切、双模平台准入控制 | [docs/deployment.md](docs/deployment.md) / `deploy/stacks/02-mirrors/` | 已落地 |
 | M4 纯底座收敛定版 | 纯个人多级资料库 + 去水印 `dsh-univer-office@0.6.2` + 10 款纯离线插件、零口令持久浏览器手登、常驻保活与 `ak-...` 唤醒、五子栈集群、Alembic `0032` 收敛 | [ADR 0006](docs/adr/0006-foundation-convergence-personal-library-and-five-stack-cluster.md) / `957e89c` | 已落地 |
-| M5 轻量化工程治理 | `tools/verify.py` 分层门禁、PR 快检 + 真 PG16 迁移 CI、`tools/repo-check.py` 防漂移门禁、ADR 冻结与契约/发版验收体系 | [tools/repo-check.py](tools/repo-check.py) / [docs/plans/README.md](docs/plans/README.md) | 落地中 |
+| M5 轻量化工程治理 | `tools/verify.py` 分层门禁、PR 快检 + 真 PG16 迁移 CI、`tools/repo-check.py` 防漂移门禁、ADR 冻结与契约/发版验收体系 | [tools/repo-check.py](tools/repo-check.py) / [docs/plans/README.md](docs/plans/README.md) | 已落地 |
 
 ## 仍未验证与待联调清单（Honest Unverified Ledger）
 
 > 凡未在真实目标环境完成实测的边界项均如实登记于此；禁止用单元测试或 `mock-isc` 替代真实生产环境验收结论。
 
-**已核销**：正式门户 `https://dsh.500234.cn` 的官方 ISC SSO 登录已于 2026-12-05/06 实机走查通过。该次只核销登录，不包含国网 SOAP 组织同步、单点注销、换号或准入 403 全链路。
+**已核销**：
+- 正式门户 `https://dsh.500234.cn` 的官方 ISC SSO 登录已于 `2026-12-05/06` 实机走查通过（仅核销登录，不含国网 SOAP 组织同步、单点注销、换号或准入 `403` 全链路）。
+- 原 `U3`（真实 `postgres:16-alpine` Alembic `upgrade head → downgrade 0031 → upgrade head` 升降级往返演练）已于 `2026-12-06` 在 GitHub Actions `ci.yml`（`pg-migration`）及云端 Linux 环境 `python tools/verify.py pg` 实跑全绿核销。
 
 | 编号 | 待验证项 | 当前替代验证手段 | 真实闭环条件 |
 | --- | --- | --- | --- |
-| U1 | **国网 SOAP 组织同步**（正式门户 ISC SSO 登录已核销，见上） | 仅以联调容器 `mock-isc` 与单元测试验证同步路径 | 真实 SOAP 组织同步实测通过 |
-| U2 | **多物理机跨节点五子栈集群部署**（`01-data ~ 05-worker` + `DSH_DOCKER_HOST`） | 仅验证单机聚合编排与 Compose 双配置校验 | 跨物理机分栈部署、远程 Worker 建容器并实测回连与恢复 |
-| U3 | **真实 PostgreSQL 16 `0031 → 0032` 升降级迁移演练** | 本地 SQLite 单测验证逻辑（待 `ci.yml` `pg-migration` 首次真机运行） | `ci.yml` `pg-migration` 或本地 `python tools/verify.py pg` 实跑全绿 |
-| U4 | **Issue `#104` 试用环境一键复位脚本** | 尚未纳入本次工程治理改造 | 作为新治理基线上线后的第一张业务工程样板票单独交付并实测 |
+| U1 | **国网 SOAP 组织同步与真 ISC 注销/换号/403 全链路**（正式门户 ISC SSO 登录已核销，见上） | 联调容器 `mock-isc`、门户静态导入与单元测试 | 真实内网环境实测通过 |
+| U2 | **多物理机跨节点五子栈集群部署**（`01-data ~ 05-worker` + `DSH_DOCKER_HOST`） | 单机聚合编排与 Compose 双配置校验 | 跨物理机分栈部署、远程 Worker 建容器并实测回连与恢复 |
+| U4 | **Issue `#104` 试用环境一键复位脚本**（`needs-triage`） | 待与维护者对齐删表/保正式 ISC 数据边界后再编码 | 边界拍板落档后独立交付并实测 |
 
 ## 一键验证与运维速查
 

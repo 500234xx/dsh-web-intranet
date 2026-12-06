@@ -1,6 +1,6 @@
-// dsh-web-market 宿主侧（ADR 0006 收敛定版）：
-// 1. 履约平台已授权且启用的官方/组织共享数字员工（Preset）、技能（Skill，含全员默认内置 skill-platform-help）与受控连接器；
-// 2. 自动清理 plugins-manifest.json 中已退役的旧技能/旧预设残留，保持 8 名核心办公数字员工纯净；
+// dsh-web-market 宿主侧（ADR 0009 收敛定版）：
+// 1. 履约平台已授权且启用的数字员工（全能「通用助手」、按需扩展开发助手及业务应用随包专员）、技能（含全员默认内置 skill-platform-help 等 11 项）与受控连接器；
+// 2. 自动清理 plugins-manifest.json 中已退役的旧插件/旧技能/旧预设残留，保持全能通用助手与已授权场景专员纯净；
 // 3. 同步员工「我的工坊」个人自建技能（落 ~/.dsh/skills/custom-*）、白名单远程连接器与个人自建数字员工（落 ~/.dsh/custom-presets/）；
 // 4. 通过 ctx.systemPrompt.context 动态注入会话单轮挂载的「技能 / 工具连接器 / @个人资料库文件」上下文，并记录会话所属数字员工供资料库自动归整。
 import { spawn, spawnSync } from 'node:child_process'

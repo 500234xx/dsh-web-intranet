@@ -3445,15 +3445,21 @@ def register_catalog_routes(
             pass
 
     async def admin_publish_tgz(request: Request):
-        """上传 .tgz 上架至能力目录（跨仓标准接线 POST /api/admin/catalog）：
+        """上传 .tgz 上架至能力目录（跨仓标准接线 POST /api/admin/catalog，兼容裸字节流与 multipart/form-data file 字段）：
         - 若 package.json 含 dsh.appKind == 'business-app' 或 kind == 'plugin'，自动归入 category='app'（业务应用），
-          首次上架默认 default_enabled=True, visibility_mode='orgs', org_ids=[]（升级版本时保留已配置的组织 ACL）；
+          首次上架默认 default_enabled=True, visibility_mode='assigned', usernames=[]（升级版本时保留已配置的人员 ACL）；
         - 支持含 package/service/ 的全栈一体包自动起容器、健康探测与平滑版本升级。
         """
         actor, err = _admin(request)
         if err:
             return err
-        data = await request.body()
+        ctype = (request.headers.get("content-type") or "").lower()
+        if "multipart/form-data" in ctype:
+            _, data, uerr = await _read_preflight_upload(request)
+            if uerr is not None:
+                return uerr
+        else:
+            data = await request.body()
         if not data or len(data) > _TGZ_MAX:
             return _err(400, "bad size")
         try:

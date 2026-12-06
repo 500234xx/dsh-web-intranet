@@ -2595,10 +2595,10 @@ export async function renderCatalog(view, toolsEl, opts = {}) {
         subTab === 'apps'
           ? `
         <div class="ops-toolbar">
-          <div class="q-subtle">已授权的业务应用会自动挂载至对应部门员工左侧主导航栏（支持含 service/ 后端容器及随包原生数字员工的全栈一体包）。</div>
+          <div class="q-subtle">已授权的业务应用会自动挂载至获权人员左侧主导航栏（支持含 service/ 后端容器及随包原生数字员工的全栈一体包）。</div>
           <button type="button" class="q-btn q-btn--secondary q-btn--sm" id="btn-open-svc-drawer">后端服务路由配置</button>
         </div>
-        ${renderCatalogTable(appItems, '暂未导入独立业务应用包（点击右上角「导入标准包 (.tgz)」即可一键自动识别部署并配置部门权限）')}
+        ${renderCatalogTable(appItems, '暂未导入独立业务应用包（点击右上角「导入标准包 (.tgz)」即可一键自动识别部署并配置人员权限）')}
       `
           : subTab === 'presets'
             ? `

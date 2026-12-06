@@ -1003,3 +1003,22 @@ def test_portal_org_sync_and_ops_manual_coexistence(tmp_path, monkeypatch):
             logs = [r[0] for r in conn.execute(text("SELECT detail FROM action_log WHERE action='isc_portal_sync'"))]
             assert len(logs) == 1
             assert "valid-portal-sid" not in (logs[0] or "")
+
+
+def test_platform_session_bootstrap_url_preserves_inflight_platform_oauth():
+    """未登录直接访问 /services/platform/ops 时，next 为 /hub/api/oauth2/authorize?client_id=service-platform...，
+    不得二次包裹 /services/platform/oauth_login 冲刷原 oauth_state Cookie。"""
+    isc_auth = _load_module("_test_hub_isc_auth", "deploy/hub/isc_auth.py")
+    inflight = (
+        "/hub/api/oauth2/authorize?client_id=service-platform"
+        "&redirect_uri=http%3A%2F%2F127.0.0.1%3A31081%2Fservices%2Fplatform%2Foauth_callback"
+        "&response_type=code&state=state-keep-1"
+    )
+    assert isc_auth.platform_session_bootstrap_url(inflight) == inflight
+    assert isc_auth.platform_session_bootstrap_url("/services/platform/oauth_login?next=%2Fops") == (
+        "/services/platform/oauth_login?next=%2Fops"
+    )
+    other_svc = "/hub/api/oauth2/authorize?client_id=service-supervision&state=s2"
+    assert isc_auth.platform_session_bootstrap_url(other_svc).startswith("/services/platform/oauth_login?next=")
+    assert isc_auth.platform_session_bootstrap_url("/user/alice/") == "/services/platform/oauth_login?next=%2Fuser%2Falice%2F"
+

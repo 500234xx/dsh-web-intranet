@@ -710,6 +710,35 @@ def check_r5_plugins_manifest_sync(root: Path) -> list[str]:
                 errors.append(
                     f"docs/agents/customization.md: 第六节正交关系表未登记 `{owner_pid}` 的 capability_domain `{cap_domain}`"
                 )
+
+    forbidden_plugin_drifts = (
+        "18 款纯离线插件",
+        "11 款默认开启插件",
+        "11默认插件预烘焙",
+        "dsh-doc-outline",
+        "dsh-selection-edit",
+        "dsh-diagram-to-excel",
+    )
+    drift_scan_targets = (
+        "README.md",
+        "docs/architecture.md",
+        "docs/plugins.md",
+        "docs/manual.md",
+        "docs/scenario-onboarding.md",
+        "docs/DSH平台快速上手与常见问答.md",
+        "deploy/platform/app/help_kb.py",
+        "tools/build_platform_manual.py",
+    )
+    for rel_target in drift_scan_targets:
+        t_path = root / rel_target
+        if not t_path.is_file():
+            continue
+        for lineno, line in enumerate(t_path.read_text(encoding="utf-8").splitlines(), 1):
+            for bad_tok in forbidden_plugin_drifts:
+                if bad_tok in line and not _line_clause_is_retirement_statement(line, bad_tok):
+                    errors.append(
+                        f"{rel_target}:{lineno}: [P-CHECK-6] 存在与 plugins-manifest.json 漂移的伪插件名或旧数量 `{bad_tok}`"
+                    )
     return errors
 
 
