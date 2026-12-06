@@ -25,6 +25,15 @@
    - **`POST /services/platform/api/admin/catalog` 上传格式双向兼容**（`deploy/platform/app/catalog.py:3447-3466`）：此前 `/preflight` 兼容 `multipart/form-data`（`file` 字段）与裸字节流，而正式上架接口仅读取 `request.body()` 裸字节流，导致跨仓脚本以 `multipart/form-data` 提交时报 `400 {"error":"bad tarball"}`。现统一复用 `_read_preflight_upload()` 双向兼容裸 `application/gzip` 与 `multipart/form-data`，并修正函数文档注释中的人员级默认 ACL 说明。
 4. **真实 PostgreSQL 16 迁移核销（`U3`）与历史计划单治理**：
    - `python3 tools/verify.py pg` 实测 `postgres:16-alpine` `0001 → 0033 → 0031 → 0033` 往返与 GIN FTS 全绿，同步勾选 `README.md` `U3`；归档已完成 [2026-12-06-platform-v3-convergence.md](../plans/archive/2026-12-06-platform-v3-convergence.md)，更新 [isc-cas-real-integration.md](../plans/active/isc-cas-real-integration.md) `T2=DONE`。
+5. **修复 `2526339` 跨挂载点 `cp -al` `EXDEV` 与 `dash` `IFS=$'\t'` 导致线上用户卷丢失 6 款骨架插件及底部「退出登录 / 切换账号」入口的回归缺陷**：
+   - **根因 1（跨设备硬链失败残留空目录导致嵌套 `profiles/web/golden-profile`）**：`2526339` 在 `deploy/instance/start.sh` 与 `deploy/instance/fulfill-plugins.sh` 使用 `cp -al "$_GOLDEN_DIR" "$DSH_HOME/profiles/web" 2>/dev/null || cp -a "$_GOLDEN_DIR" "$DSH_HOME/profiles/web"`；生产 Docker 环境下 `/opt/dsh-web/golden-profile`（容器 `overlay2`）与 `/home/dsh`（独立用户命名卷 `dsh-web-<user>`）跨设备触发 `EXDEV`，`cp -al` 先建出空 `profiles/web` 目录树与悬空软链再报错退出，紧随其后的 `cp -a` 因目标目录已存在而把黄金 Profile 误拷入嵌套子目录 `profiles/web/golden-profile/`，导致 `profiles/web/package.json` 与全部 6 款 `dsh-web-*` 骨架插件（`dsh-web-nav`、`dsh-web-library`、`dsh-web-market` 等）及 10 款默认办公插件全部丢失，界面退回上游默认 `DSH 本地构建` 鲸鱼图标且无「资料库 / 工具箱 / 账户设置 / 退出登录」。
+   - **根因 2（`/bin/sh` = `dash` 下 `IFS=$'\t'` 按字母 `t` 截断包名）**：`deploy/instance/fulfill-plugins.sh` 被 `sh`（Debian `dash`）调用时，`IFS=$'\t'` 不解析转义而把字母 `t` 当作分隔符，导致凡包名含 `t` 的插件（如 `dsh-web-audit`、`dsh-sgcc-sso-auth`）被截断安装失败，仅不含字母 `t` 的 `dsh-web-supervision` 成功装入。
+   - **源头修复与坏卷自愈**：
+     - `deploy/instance/start.sh:646-706,770-790`：新增同设备号校验 + `cp -a "$_GOLDEN_DIR/." "$DSH_HOME/profiles/web/"` 防嵌套克隆函数 `_clone_golden_profile()`，以及 `_check_sys_plugins_intact()` 骨架完整性门禁——凡检测到存量持久卷存在残留 `profiles/web/golden-profile` 或任一系统骨架插件缺失，即使 `.market-bundle-sha256` 未变也自动触发 `heal-corrupted-profile` 秒级自愈（100% 保留 `工作空间` 与 `storages/` 会话历史）；
+     - `deploy/instance/fulfill-plugins.sh:144-165,330-360`：修复重置恢复分支跨设备拷贝与 `.deploy-plugins` 同步，并将 `IFS=$'\t'` 替换为纯 POSIX `_TAB="$(printf '\t')"`；
+     - `deploy/instance/preinstall-plugins.sh:29-58`：校验 `package.json`（含 `dsh.profile.bundles`）与非空安装目录，杜绝悬空软链误走 `cp -a` 快路径；
+     - `deploy/instance/bake-golden-profile.py:140-209`：将构建暂存目录对齐为 5 层深度（`/tmp/dsh-gb-xxxx/.dsh/profiles/web`，与运行期 `/home/dsh/.dsh/profiles/web` 软链层级完全一致）并归一化 `.modules.yaml` 默认源为 `http://verdaccio:4873`；
+     - `deploy/instance/plugins/dsh-web-nav/src/AccountSection.jsx:196-205`（同步重编 `lib/client.js`）：将账户页「退出登录」升级为显式描边次按钮「`退出登录 / 切换账号`」；新增回归单测 `tests/unit/test_workbench_plugins_and_office_loop.py:2671-2840`。
 
 ### 1.2 督办仓 `dsh-supervision@2.2.0`
 
@@ -49,29 +58,29 @@
 
 ```text
 ==> [1/7] ruff
-    [PASS] ruff (0.02s) All checks passed!
+    [PASS] ruff (0.03s) All checks passed!
 ==> [2/7] ui-lint
     [PASS] ui-lint (0.11s) [ui-lint] PASSED (76 files clean, 0 violations)
 ==> [3/7] ui-build-freshness
-    [PASS] ui-build-freshness (6.32s) ui-kit + 4 plugins byte-for-byte fresh
+    [PASS] ui-build-freshness (6.28s) ui-kit + 4 plugins byte-for-byte fresh
 ==> [4/7] repo-check
-    [PASS] repo-check (0.19s) Summary: 0 error(s), 0 warning(s)
+    [PASS] repo-check (0.20s) Summary: 0 error(s), 0 warning(s)
 ==> [5/7] shell-syntax
     [PASS] shell-syntax (0.05s) 12 scripts ok
 ==> [6/7] compose-config
     [PASS] compose-config (0.53s) single-host + e2e-overlay ok
 ==> [7/7] unit-tests
-    [PASS] unit-tests (99.39s) 172 passed, 1 warning in 98.08s (0:01:38)
+    [PASS] unit-tests (98.12s) 174 passed, 1 warning in 96.71s (0:01:36)
 
 === verify fast summary ===
-  [PASS] ruff                       0.02s - All checks passed!
+  [PASS] ruff                       0.03s - All checks passed!
   [PASS] ui-lint                    0.11s - [ui-lint] PASSED (76 files clean, 0 violations)
-  [PASS] ui-build-freshness         6.32s - ui-kit + 4 plugins byte-for-byte fresh
-  [PASS] repo-check                 0.19s - Summary: 0 error(s), 0 warning(s)
+  [PASS] ui-build-freshness         6.28s - ui-kit + 4 plugins byte-for-byte fresh
+  [PASS] repo-check                 0.20s - Summary: 0 error(s), 0 warning(s)
   [PASS] shell-syntax               0.05s - 12 scripts ok
   [PASS] compose-config             0.53s - single-host + e2e-overlay ok
-  [PASS] unit-tests                99.39s - 172 passed, 1 warning in 98.08s (0:01:38)
-Total: 7 PASS, 0 FAIL, 0 SKIP (106.61s)
+  [PASS] unit-tests                98.12s - 174 passed, 1 warning in 96.71s (0:01:36)
+Total: 7 PASS, 0 FAIL, 0 SKIP (105.31s)
 ```
 
 ```text
@@ -137,27 +146,47 @@ SUMMARY: 7 passed, 0 skipped, 0 FAILED
 4. **上游零手术与依赖克制（通过）**：`@deepseek-ai/dsh@0.2.2-rc.2` 零 `node_modules` 手术修改，未新增任何非必要第三方依赖。
 5. **Fail-Loud 与错误可观测（通过）**：`start.sh` 在无 Landlock 内核上显式拒启报错而非降级裸奔；预检失败、未授权 `403` 与并发乐观锁冲突均结构化报错。
 
-- **必须改**：无（本轮发现的 4 项跨仓与运行期缺陷已全部源头修复并复验清零）。
+- **必须改**：无（本轮发现的 6 项跨仓与运行期缺陷已全部源头修复并复验清零）。
 - **建议改**：`/services/platform/ops` 当前固定 `data-theme="light"` 浅色工作面（工作台 `/user/<name>/` 支持浅/深双主题切换），后续若运营管理台有夜间值班诉求可按需接入顶栏主题切换器。
 - **审查结论**：**审查通过（本地待同步）**。
 
 ---
 
-## 五、未验证边界显式声明
+## 五、工作台容器命名卷坏卷自愈实测与未验证边界显式声明
 
-1. **个人工作台容器 `/user/<name>/` 内嵌界面实机走查**：本云端 Firecracker microVM 内核为 `Linux 6.18.65` 且 `/sys/kernel/security/lsm = lockdown,capability`（未编译开启 `CONFIG_SECURITY_LANDLOCK`，`syscall 444 -> errno=38 ENOSYS`），`deploy/instance/start.sh` 按底座安全红线预期拒绝启动个人容器；因此工作台内资料库、工具箱三栏、督办侧栏与数字化审计面板的浏览器浅/深双主题实机点击走查，须在同步回具备 Landlock 的 Linux 宿主机或 Mac Docker Desktop VM 后补跑确认。
+1. **个人工作台真实跨卷自愈与桌面/手机双端浅深双主题实测（已验）**：
+   - 在真实独立 Docker 命名卷（`overlay2` 镜像层 → 独立命名卷 `/home/dsh`）先复现 `2526339` `EXDEV` 坏卷现场（残留 `profiles/web/golden-profile`、已打 `.market-bundle-sha256` 戳记且仅剩 `dsh-web-supervision`），随后运行修复后的 `start.sh` + `fulfill-plugins.sh`：自动命中 `heal-corrupted-profile` 秒级自愈并批量装齐 `6` 款系统骨架件 + `10` 款默认办公插件 + `dsh-web-supervision@2.2.0` + `dsh-web-audit@0.7.0`（用户 `storages/` 历史与 `工作空间` 100% 保留）；
+   - 通过容器内 Playwright Chromium 完成 `1440×900` 桌面端与 `390×844` 移动端（对话首页、左侧抽屉菜单、账户设置页「`退出登录 / 切换账号`」按钮）浅/深双主题零报错截图走查（零 `pageerror`、零 `DSH 本地构建` / `预览版` 残留）。
+   - 受限于云端 Firecracker microVM 内核（`Linux 6.18.65`，`/sys/kernel/security/lsm = lockdown,capability`）未编译开启 `CONFIG_SECURITY_LANDLOCK`，`start.sh` root 段仍按安全红线拒启完整 `/user/<name>/` 沙箱入口，完整 Hub Spawner 链路待回具备 Landlock 的宿主机或 Mac Docker VM 复跑 `verify.py smoke`。
 2. **真实内网生产环境项（`U1` / `U2` / `R12`）**：真实国网重庆 `ISC_SSO` 单点登录/登出/SOAP 增量同步，以及 5 台物理机五子栈跨主机部署连通性，尚未在真内网环境实测。
 3. **待拍板事项（`U4`）与桌面物理安装器**：Issue `#104`（`needs-triage` 试用环境复位脚本）待维护者确认清库边界后再编码；Windows 桌面端 `.exe` 离线安装包未在 Linux 云端实机运行。
-4. **AOCI 仓库认知索引维护**：本云端容器未安装 `aoci` CLI 二进制，严守规范未手改 `aoci.txt` / `.aoci/baseline.json`，须在同步回 Mac 后运行一次 `aoci_maintain` 对齐受变更条目的认知摘要。
+4. **AOCI 仓库认知索引维护**：本云端容器未安装 `aoci` CLI 二进制，严守规范未手改 `aoci.txt` / `.aoci/baseline.json`，须在同步回 Mac 后运行一次 `aoci_maintain` 对齐受变更条目的认知摘要（含 `start.sh`、`fulfill-plugins.sh`、`preinstall-plugins.sh`、`bake-golden-profile.py`、`AccountSection.jsx`）。
 
 ---
 
-## 六、Mac 恢复连接后一键同步与收尾手册
+## 六、线上服务器（如 `dsh.500234.cn`）恢复步骤与 Mac 重连同步手册
 
-当维护者 Mac 网络恢复后，可按以下任一方式无损同步三仓 `chore/post-v3-cleanup-and-verify` 分支：
+### 6.1 线上环境一键平滑修复（100% 保留所有用户历史对话与资料库文件）
+待本分支推送到远端后，在线上服务器 `dsh-web-intranet/deploy` 目录执行：
 
-### 方式 A：由本云端会话直接推送分支至 GitHub，Mac 端拉取合入（最省力）
-在聊天中告知“Mac 已恢复，请推送同步”，本云端智能体将把三仓 `chore/post-v3-cleanup-and-verify` 推送至远端，随后在 Mac 上执行：
+```bash
+git pull
+./dshctl.sh up worker               # 重建含修复脚本的 dsh-web-instance:0.2.2-rc.2 并同步 verdaccio
+docker ps -q --filter "name=^dsh-web-" \
+  | while read -r cid; do
+      nm="$(docker inspect --format '{{.Name}}' "$cid" | sed 's#^/##')"
+      case "$nm" in
+        dsh-web-hub|dsh-web-platform|dsh-web-egress-proxy|dsh-web-doc-service|dsh-web-platform-db|dsh-web-litellm-db|dsh-web-model-gateway|dsh-web-pypi|dsh-web-verdaccio|dsh-web-mock-*) ;;
+        dsh-web-*) echo "Recreating user instance $nm" && docker rm -f "$cid" ;;
+      esac
+    done
+```
+> 用户刷新网页时，JupyterHub 看门狗自动以新镜像拉起实例，`start.sh` 自动识别残损 `profiles/web` 并秒级自愈全部 6 款骨架插件（左上角 `渝电小信`、左侧 `资料库 / 工具箱 / 督办 / 数字化审计`、左下角个人头像与 `退出登录 / 切换账号` 立即恢复），历史会话与资料库原件无损保留。
+
+### 6.2 Mac 恢复连接后一键同步与收尾步骤
+
+#### 方式 A：由本云端会话直接推送分支至 GitHub，Mac 端拉取合入（最省力）
+在聊天中告知“请推送分支”，本云端智能体将把三仓 `chore/post-v3-cleanup-and-verify` 推送至远端，随后在 Mac 上执行：
 
 ```bash
 for repo in dsh-web-intranet dsh-supervision dsh-audit-plugin; do
@@ -171,8 +200,8 @@ for repo in dsh-web-intranet dsh-supervision dsh-audit-plugin; do
 done
 ```
 
-### 方式 B：Mac 合入后执行的收尾动作（约 2 分钟）
+#### 方式 B：Mac 合入后执行的收尾动作（约 2 分钟）
 
-1. 在 `dsh-web-intranet` 会话中调用一次 `aoci_maintain`（并按需 `aoci_update_entry`），使 `aoci.txt` 与本轮修改的 `help_kb.py`、`isc_auth.py`、`catalog.py`、`ops_ui/panels/catalog.js`、`repo-check.py` 摘要对齐；
+1. 在 `dsh-web-intranet` 会话中调用一次 `aoci_maintain`（并按需 `aoci_update_entry`），使 `aoci.txt` 与本轮修改的 `start.sh`、`fulfill-plugins.sh`、`preinstall-plugins.sh`、`bake-golden-profile.py`、`AccountSection.jsx`、`help_kb.py`、`isc_auth.py`、`catalog.py`、`ops_ui/panels/catalog.js`、`repo-check.py` 摘要对齐；
 2. 若需在 Mac Docker Desktop（内置 Linux VM 已开启 Landlock LSM）补跑个人容器工作台真浏览器冒烟，执行 `python3 tools/verify.py smoke`；
 3. 将三仓已合入的 `docs/plans/active/*.md` 按生命周期约定移入各自 `docs/plans/archive/2026-12-06-*.md`。

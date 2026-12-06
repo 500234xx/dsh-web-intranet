@@ -137,14 +137,16 @@ def main() -> None:
         allow_reuse_address = True
         daemon_threads = True
 
-    stage_root = Path(tempfile.mkdtemp(prefix="dsh-golden-bake-"))
+    # 直接使用 /tmp/dsh-gb-xxxx 作为临时 HOME，使 .dsh/profiles/web 路径深度固定为 5 层，
+    # 与运行期 /home/dsh/.dsh/profiles/web 完全一致（file+..+..+..+..+..+opt+dsh-plugins+*）。
+    stage_root = Path(tempfile.mkdtemp(prefix="dsh-gb-", dir="/tmp"))
     srv = ReusableTCPServer(("127.0.0.1", 0), LocalNpmHandler)
     port = srv.server_address[1]
     srv_thread = threading.Thread(target=srv.serve_forever, daemon=True)
     srv_thread.start()
 
     try:
-        fake_home = stage_root / "home"
+        fake_home = stage_root
         dsh_home = fake_home / ".dsh"
         dsh_home.mkdir(parents=True, exist_ok=True)
         pnpm_store_dir = Path(os.environ.get("NPM_CONFIG_STORE_DIR") or "/opt/dsh-web/pnpm-store")
@@ -191,11 +193,21 @@ def main() -> None:
         if not (built_prof / "package.json").is_file():
             raise RuntimeError("黄金 Profile 构建后缺少 package.json")
 
-        # 移除包含临时回环端口的 lockfile，保留完整已解析 node_modules 与 package.json
+        # 移除包含临时回环端口的 lockfile 与构建日志，并将 .modules.yaml 默认源归一化为内网 verdaccio
         for lock_rel in ("pnpm-lock.yaml", "node_modules/.pnpm/lock.yaml"):
             lp = built_prof / lock_rel
             if lp.is_file():
                 lp.unlink()
+        shutil.rmtree(built_prof / ".plugin-manager" / "logs", ignore_errors=True)
+        modules_yaml = built_prof / "node_modules" / ".modules.yaml"
+        if modules_yaml.is_file():
+            raw_mod = modules_yaml.read_text("utf-8")
+            modules_yaml.write_text(
+                raw_mod.replace(f"http://127.0.0.1:{port}/", "http://verdaccio:4873/").replace(
+                    f"http://127.0.0.1:{port}", "http://verdaccio:4873"
+                ),
+                encoding="utf-8",
+            )
 
         bundle_sha = ""
         sha_file = BUNDLES_DIR / ".bundle-sha256"

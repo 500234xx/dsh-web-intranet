@@ -26,13 +26,33 @@ for _pkg in $KEEP_PLUGINS; do
         continue
     fi
     _installed="$DSH_HOME/profiles/web/node_modules/${_pkg}"
-    if grep -q "\"${_pkg}\"" "$DSH_HOME/profiles/web/package.json" 2>/dev/null; then
-        # 黄金 Profile 刚克隆且插件目录已在时跳过重复拷贝，毫秒级放行。
-        if [ "${DSH_BUNDLE_CACHE_RESET:-0}" = "1" ] && [ -d "$_installed" ] && [ -f "$DSH_HOME/profiles/web/.golden-meta.json" ]; then
+    _in_pkg_manifest="$(python3 - "$DSH_HOME/profiles/web/package.json" "$_pkg" <<'PY' 2>/dev/null || true
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+name = sys.argv[2]
+if not p.is_file():
+    sys.exit(0)
+data = json.loads(p.read_text("utf-8"))
+deps = data.get("dependencies") or {}
+if name not in deps:
+    sys.exit(0)
+bundles = ((data.get("dsh") or {}).get("profile") or {}).get("bundles")
+if isinstance(bundles, list) and name not in bundles:
+    sys.exit(0)
+print("1")
+PY
+)"
+    _inst_nonempty=0
+    if [ -d "$_installed" ] && [ -n "$(ls -A "$_installed" 2>/dev/null || true)" ]; then
+        _inst_nonempty=1
+    fi
+    if [ "$_in_pkg_manifest" = "1" ]; then
+        # 黄金 Profile 刚克隆且插件目录非空时跳过重复拷贝，毫秒级放行。
+        if [ "${DSH_BUNDLE_CACHE_RESET:-0}" = "1" ] && [ "$_inst_nonempty" = "1" ] && [ -f "$DSH_HOME/profiles/web/.golden-meta.json" ]; then
             grep -qxF "$_pkg" "$PLUGIN_LIST" || echo "$_pkg" >> "$PLUGIN_LIST"
-        # pnpm node_modules 完整（含 .modules.yaml）时原地同步。缺 .modules.yaml 或目录时走真实
-        # dsh plugin add，避免裸 cp -a 后被后续 pnpm add 整目录清退。
-        elif [ -f "$DSH_HOME/profiles/web/node_modules/.modules.yaml" ] && [ -d "$_installed" ]; then
+        # pnpm node_modules 完整（含 .modules.yaml）且目标插件目录非空时原地同步；
+        # 缺 .modules.yaml、空目录或悬空软链时走真实 dsh plugin add 重建。
+        elif [ -f "$DSH_HOME/profiles/web/node_modules/.modules.yaml" ] && [ "$_inst_nonempty" = "1" ]; then
             mkdir -p "$_installed"
             cp -a "$_d/." "$_installed/"
             grep -qxF "$_pkg" "$PLUGIN_LIST" || echo "$_pkg" >> "$PLUGIN_LIST"

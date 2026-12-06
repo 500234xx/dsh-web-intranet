@@ -2668,6 +2668,179 @@ srv.close();
     assert res.returncode == 0, f"Node test failed: {res.stderr}\n{res.stdout}"
 
 
+@pytest.mark.linux_only
+def test_golden_profile_cross_device_clone_and_corrupted_skeleton_self_heal(tmp_path):
+    """回归 2526339 跨挂载点 cp -al EXDEV 嵌套 golden-profile 缺陷与存量坏卷启动自愈。"""
+    start_sh = (REPO_ROOT / "deploy/instance/start.sh").read_text("utf-8")
+    assert 'cp -al "$_GOLDEN_DIR/." "$DSH_HOME/profiles/web/"' in start_sh
+    assert 'cp -a "$_GOLDEN_DIR/." "$DSH_HOME/profiles/web/"' in start_sh
+    assert 'cp -a "$_GOLDEN_DIR" "$DSH_HOME/profiles/web"' not in start_sh
+
+    fulfill_sh = (REPO_ROOT / "deploy/instance/fulfill-plugins.sh").read_text("utf-8")
+    assert 'cp -a "$GOLDEN_DIR/." "$DSH_HOME/profiles/web/"' in fulfill_sh
+    assert 'cp -a "$GOLDEN_DIR" "$DSH_HOME/profiles/web"' not in fulfill_sh
+    assert "IFS=$'\\t'" not in fulfill_sh
+
+    golden_dir = tmp_path / "golden-profile"
+    sys_pkgs = [
+        "dsh-web-nav",
+        "dsh-web-library",
+        "dsh-web-market",
+        "dsh-web-browser-sidebar",
+        "dsh-web-entry-menu",
+        "dsh-web-default-model",
+    ]
+    (golden_dir / "node_modules").mkdir(parents=True)
+    (golden_dir / "node_modules" / ".modules.yaml").write_text(
+        "storeDir: /opt/dsh-web/pnpm-store/v3\n", encoding="utf-8"
+    )
+    for sp in sys_pkgs:
+        pdir = golden_dir / "node_modules" / sp
+        pdir.mkdir(parents=True)
+        (pdir / "package.json").write_text(json.dumps({"name": sp, "version": "0.1.0"}), encoding="utf-8")
+    (golden_dir / "package.json").write_text(
+        json.dumps(
+            {
+                "name": "dsh-profile-web",
+                "dependencies": {sp: f"file:/opt/dsh-plugins/{sp}/" for sp in sys_pkgs},
+                "dsh": {"profile": {"bundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", *sys_pkgs]}},
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    dsh_home = tmp_path / "user_vol"
+    corrupted_web = dsh_home / "profiles" / "web"
+    # 模拟 2526339 跨卷 cp -al 失败残留嵌套 golden-profile 且仅剩业务应用 dsh-web-supervision 的坏卷
+    (corrupted_web / "golden-profile").mkdir(parents=True)
+    (corrupted_web / "node_modules").mkdir(parents=True)
+    (corrupted_web / "node_modules" / ".modules.yaml").write_text("storeDir: /tmp\n", encoding="utf-8")
+    (corrupted_web / "package.json").write_text(
+        json.dumps(
+            {
+                "name": "dsh-profile-web",
+                "dependencies": {"dsh-web-supervision": "2.2.0"},
+                "dsh": {"profile": {"bundles": ["@deepseek-ai/dsh-base", "dsh-web-supervision"]}},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    fn_start = start_sh.index("_clone_golden_profile() {")
+    fn_end = start_sh.index("_NEED_GOLDEN_CLONE=0")
+    extracted_fns = start_sh[fn_start:fn_end]
+
+    harness = f"""#!/bin/bash
+set -euo pipefail
+_GOLDEN_DIR={json.dumps(str(golden_dir))}
+DSH_HOME={json.dumps(str(dsh_home))}
+_REQ={json.dumps(" ".join(sys_pkgs))}
+{extracted_fns}
+if _check_sys_plugins_intact "$_REQ"; then
+    echo "UNEXPECTED_OK_ON_CORRUPTED"
+    exit 1
+fi
+rm -rf "$DSH_HOME/profiles/web"
+mkdir -p "$DSH_HOME/profiles/web"
+cp -a "$_GOLDEN_DIR/." "$DSH_HOME/profiles/web/"
+_check_sys_plugins_intact "$_REQ"
+test ! -e "$DSH_HOME/profiles/web/golden-profile"
+_clone_golden_profile
+_check_sys_plugins_intact "$_REQ"
+test ! -e "$DSH_HOME/profiles/web/golden-profile"
+"""
+    proc = subprocess.run(["bash", "-c", harness], capture_output=True, text=True)
+    assert proc.returncode == 0, f"Self-heal harness failed: {proc.stderr}\n{proc.stdout}"
+
+
+@pytest.mark.linux_only
+def test_fulfill_plugins_sh_posix_tab_parsing_preserves_t_in_package_names(tmp_path):
+    """实跑 /bin/sh fulfill-plugins.sh：验证含字母 t 的包名不被截断。"""
+    import http.server
+    import socketserver
+    import threading
+
+    market_payload = {
+        "profile_reset_nonce": "nonce-heal-1",
+        "items": [
+            {"kind": "plugin", "item": "dsh-web-audit", "title": "数字化审计", "spec": {"version": "0.7.0"}},
+            {"kind": "plugin", "item": "dsh-sgcc-sso-auth", "title": "内网认证", "spec": {"version": "1.0.0"}},
+            {"kind": "plugin", "item": "dsh-web-supervision", "title": "督办", "spec": {"version": "2.2.0"}},
+        ],
+    }
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            body = json.dumps(market_payload).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    class ReusableServer(socketserver.TCPServer):
+        allow_reuse_address = True
+
+    srv = ReusableServer(("127.0.0.1", 0), Handler)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+
+    try:
+        dsh_home = tmp_path / "dsh_home"
+        ws_root = tmp_path / "ws"
+        dsh_home.mkdir()
+        ws_root.mkdir()
+        fake_bin = tmp_path / "bin"
+        fake_bin.mkdir()
+        dsh_log = tmp_path / "dsh.log"
+        dsh_shim = fake_bin / "dsh"
+        dsh_shim.write_text(
+            f"""#!/bin/sh
+echo "$*" >> {json.dumps(str(dsh_log))}
+exit 0
+""",
+            encoding="utf-8",
+        )
+        dsh_shim.chmod(0o755)
+
+        env = {
+            **os.environ,
+            "PATH": f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}",
+            "HOME": str(tmp_path),
+            "DSH_HOME": str(dsh_home),
+            "DSH_WORKSPACE_ROOT": str(ws_root),
+            "DSH_PLATFORM_URL": f"http://127.0.0.1:{port}",
+            "JUPYTERHUB_API_TOKEN": "tok-test",
+            "HTTP_PROXY": "",
+            "HTTPS_PROXY": "",
+            "http_proxy": "",
+            "https_proxy": "",
+            "NO_PROXY": "127.0.0.1,localhost",
+            "no_proxy": "127.0.0.1,localhost",
+        }
+        proc = subprocess.run(
+            ["sh", str(REPO_ROOT / "deploy/instance/fulfill-plugins.sh")],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        assert proc.returncode == 0, f"fulfill-plugins.sh failed: {proc.stderr}\n{proc.stdout}"
+        calls = dsh_log.read_text("utf-8").splitlines()
+        assert calls == [
+            "plugin --profile web add -w dsh-web-audit@0.7.0 dsh-sgcc-sso-auth@1.0.0 dsh-web-supervision@2.2.0"
+        ], f"Expected intact package specs (no split on 't'), got: {calls}"
+        fulfilled = set((dsh_home / ".market-fulfilled").read_text("utf-8").splitlines())
+        assert fulfilled == {"dsh-web-audit", "dsh-sgcc-sso-auth", "dsh-web-supervision"}
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
 
 
 

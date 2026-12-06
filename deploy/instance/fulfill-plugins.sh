@@ -141,15 +141,26 @@ if [ -n "$REMOTE_RESET_NONCE" ] && [ "$REMOTE_RESET_NONCE" != "$LOCAL_RESET_NONC
     purge_pnpm_caches
     rm -rf "$DSH_HOME/profiles/web" "$DSH_HOME/.reset-golden-profile" 2>/dev/null || true
     if [ -d "$GOLDEN_DIR" ] && [ -f "$GOLDEN_DIR/package.json" ]; then
-        mkdir -p "$DSH_HOME/profiles"
-        cp -al "$GOLDEN_DIR" "$DSH_HOME/profiles/web" 2>/dev/null || cp -a "$GOLDEN_DIR" "$DSH_HOME/profiles/web"
+        mkdir -p "$DSH_HOME/profiles/web"
+        _g_dev="$(stat -c '%d' "$GOLDEN_DIR" 2>/dev/null || true)"
+        _p_dev="$(stat -c '%d' "$DSH_HOME/profiles/web" 2>/dev/null || true)"
+        if [ -n "$_g_dev" ] && [ "$_g_dev" = "$_p_dev" ] && cp -al "$GOLDEN_DIR/." "$DSH_HOME/profiles/web/" 2>/dev/null; then
+            :
+        else
+            rm -rf "$DSH_HOME/profiles/web" 2>/dev/null || true
+            mkdir -p "$DSH_HOME/profiles/web"
+            cp -a "$GOLDEN_DIR/." "$DSH_HOME/profiles/web/"
+        fi
         python3 - "$DSH_HOME" "$GOLDEN_DIR/.golden-meta.json" <<'PY'
 import json, pathlib, sys
 dsh_home = pathlib.Path(sys.argv[1])
 meta_file = pathlib.Path(sys.argv[2])
 if meta_file.is_file():
     meta = json.loads(meta_file.read_text("utf-8"))
+    sys_list = meta.get("system_plugins") or []
     def_map = meta.get("default_plugins") or {}
+    if sys_list:
+        (dsh_home / ".deploy-plugins").write_text("\n".join(sys_list) + "\n", "utf-8")
     (dsh_home / ".market-fulfilled").write_text("\n".join(sorted(def_map.keys())) + ("\n" if def_map else ""), "utf-8")
 PY
     else
@@ -316,8 +327,9 @@ if rec_changed:
 PY
 
 if [ -s "$TO_ADD_FILE" ]; then
+    _TAB="$(printf '\t')"
     BATCH_SPECS=""
-    while IFS=$'\t' read -r spec have_ver; do
+    while IFS="$_TAB" read -r spec have_ver; do
         [ -n "$spec" ] || continue
         name="${spec%@*}"
         if [ -n "$have_ver" ]; then
@@ -330,7 +342,7 @@ if [ -s "$TO_ADD_FILE" ]; then
 
     # shellcheck disable=SC2086
     if [ -n "$BATCH_SPECS" ] && dsh plugin --profile web add -w $BATCH_SPECS >/tmp/fulfill-add.log 2>&1; then
-        while IFS=$'\t' read -r spec _; do
+        while IFS="$_TAB" read -r spec _; do
             [ -n "$spec" ] || continue
             name="${spec%@*}"
             grep -qxF "$name" "$RECORD" || echo "$name" >> "$RECORD"
@@ -340,7 +352,7 @@ if [ -s "$TO_ADD_FILE" ]; then
             echo "[dsh-web] 检测到批量安装缓存完整性冲突，清理 pnpm 缓存后逐项重试" >&2
             purge_pnpm_caches
         fi
-        while IFS=$'\t' read -r spec _; do
+        while IFS="$_TAB" read -r spec _; do
             [ -n "$spec" ] || continue
             name="${spec%@*}"
             if dsh plugin --profile web add -w "$spec" >/tmp/fulfill-add.log 2>&1; then
