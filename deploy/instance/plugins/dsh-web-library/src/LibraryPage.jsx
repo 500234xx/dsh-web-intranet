@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Button,
   DataTable,
+  DocumentSurface,
+  Drawer,
   Field,
   Icon,
   InlineNotice,
@@ -96,6 +98,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
   const [moveTarget, setMoveTarget] = useState(null);
   const [moveDestDir, setMoveDestDir] = useState('');
   const [moveBusy, setMoveBusy] = useState(false);
+  const [previewDrawer, setPreviewDrawer] = useState(null);
 
   const uploadInputRef = useRef(null);
   const dragDepthRef = useRef(0);
@@ -309,8 +312,36 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
     setSearchHits(null);
   };
 
+  const openInPageDrawer = useCallback((fileOrRel, { readOnly = true } = {}) => {
+    const rel =
+      typeof fileOrRel === 'string'
+        ? fileOrRel
+        : (fileOrRel && (fileOrRel.relPath || fileOrRel.rel_path || fileOrRel.id)) || '';
+    const cleanRel = String(rel || '')
+      .replace(/\\/g, '/')
+      .replace(/^\/+/, '')
+      .trim();
+    if (!cleanRel) return false;
+    const title =
+      (typeof fileOrRel === 'object' && fileOrRel && fileOrRel.title) ||
+      cleanRel.split('/').pop() ||
+      '资料预览';
+    const parentLabel = cleanRel.includes('/')
+      ? cleanRel.split('/').slice(0, -1).join(' / ')
+      : '资料库根目录';
+    setPreviewDrawer({
+      relPath: cleanRel,
+      title,
+      parentLabel,
+      readOnly: Boolean(readOnly),
+    });
+    return true;
+  }, []);
+
   const handleOpenNativeSidebar = useCallback(
-    async (fileOrRel) => {
+    async (fileOrRel, options = {}) => {
+      const readOnly = options.readOnly !== false;
+      if (openInPageDrawer(fileOrRel, { readOnly })) return;
       const rel =
         typeof fileOrRel === 'string'
           ? fileOrRel
@@ -321,12 +352,12 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
         (typeof window !== 'undefined' && window.__dshOpenNativeFilePreview) ||
         null;
       if (typeof opener === 'function') {
-        const opened = await opener(rel);
+        const opened = await opener(rel, options);
         if (opened) return;
       }
       window.open(libraryDownloadUrl(rel), '_blank', 'noopener');
     },
-    [onOpenNativePreview],
+    [openInPageDrawer, onOpenNativePreview],
   );
 
   const handleConvertLegacyRow = useCallback(
@@ -341,7 +372,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
         await loadTree(true);
         if (res && res.file && res.file.relPath) {
           if (toast) toast(`已生成《${res.file.title}》，正在打开在线编辑`);
-          await handleOpenNativeSidebar(res.file.relPath);
+          await handleOpenNativeSidebar(res.file, { readOnly: false });
         }
       } catch (err) {
         if (toast) toast(err.message || '转换新版格式失败', 'danger');
@@ -352,42 +383,19 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
 
   const handlePreviewOfd = useCallback(
     async (fileOrRel) => {
+      if (openInPageDrawer(fileOrRel, { readOnly: true })) return;
       const rel =
         typeof fileOrRel === 'string'
           ? fileOrRel
           : (fileOrRel && (fileOrRel.relPath || fileOrRel.rel_path || fileOrRel.id)) || '';
-      const title =
-        (typeof fileOrRel === 'object' && fileOrRel && fileOrRel.title) ||
-        rel.split('/').pop() ||
-        '电子公文';
       if (!rel) return;
-      try {
-        if (toast) toast(`正在准备《${title}》高清保真版式预览…`);
-        if (typeof window !== 'undefined' && typeof window.__dshPreviewOfdInSidebar === 'function') {
-          const opened = await window.__dshPreviewOfdInSidebar(rel);
-          if (opened) return;
-        }
-        const isInspect = Boolean(globalThis.__dshInspectContext?.active);
-        const res = isInspect
-          ? await libraryFetch(`ofd-preview-meta?path=${encodeURIComponent(rel)}`)
-          : await libraryFetch('preview-ofd', {
-              method: 'POST',
-              body: { path: rel },
-            });
-        if (res && res.preview_rel_path) {
-          await handleOpenNativeSidebar(res.preview_rel_path);
-          return;
-        }
-        window.open(
-          instanceApiUrl(`api/dsh-web-library/ofd-preview-pdf?path=${encodeURIComponent(rel)}`),
-          '_blank',
-          'noopener',
-        );
-      } catch (err) {
-        if (toast) toast(err.message || '转换预览 OFD 电子公文失败', 'danger');
-      }
+      window.open(
+        instanceApiUrl(`api/dsh-web-library/ofd-preview-pdf?path=${encodeURIComponent(rel)}`),
+        '_blank',
+        'noopener',
+      );
     },
-    [handleOpenNativeSidebar, toast],
+    [openInPageDrawer],
   );
 
   const handleOpenRow = (row) => {
@@ -400,7 +408,7 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
       void handlePreviewOfd(row);
       return;
     }
-    void handleOpenNativeSidebar(row.relPath);
+    void handleOpenNativeSidebar(row, { readOnly: true });
   };
 
   const attachScopeOnFreshSession = useCallback(
@@ -1305,6 +1313,69 @@ function LibraryPageInner({ layout, onOpenNativePreview }) {
           })}
         </div>
       </Modal>
+
+      <Drawer
+        open={Boolean(previewDrawer)}
+        size="xl"
+        bodyFlush
+        eyebrow={previewDrawer ? `个人资料库 · ${previewDrawer.parentLabel}` : undefined}
+        title={previewDrawer ? previewDrawer.title : '文档预览'}
+        onClose={() => setPreviewDrawer(null)}
+        testId="library-document-drawer"
+        tools={
+          previewDrawer ? (
+            <>
+              <Button
+                size="sm"
+                variant="secondary"
+                icon="message"
+                onClick={() => {
+                  const target = previewDrawer;
+                  setPreviewDrawer(null);
+                  handleCiteFile({
+                    relPath: target.relPath,
+                    title: target.title,
+                    ext: target.relPath.includes('.')
+                      ? `.${target.relPath.split('.').pop()}`
+                      : '',
+                  });
+                }}
+              >
+                引用提问
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                icon="download"
+                onClick={() => {
+                  window.open(libraryDownloadUrl(previewDrawer.relPath), '_blank', 'noopener');
+                }}
+              >
+                下载原件
+              </Button>
+            </>
+          ) : null
+        }
+      >
+        {previewDrawer ? (
+          <DocumentSurface
+            path={previewDrawer.relPath}
+            title={previewDrawer.title}
+            readOnly={previewDrawer.readOnly}
+            onToggleReadOnly={(nextRo) =>
+              setPreviewDrawer((prev) => (prev ? { ...prev, readOnly: Boolean(nextRo) } : prev))
+            }
+            onConverted={async (newFile) => {
+              await loadTree(true, true);
+              if (newFile && newFile.relPath) {
+                if (toast) toast(`已生成可编辑新版《${newFile.title}》`);
+                openInPageDrawer(newFile, { readOnly: false });
+              }
+            }}
+            testId="library-document-surface"
+          />
+        ) : null}
+      </Drawer>
     </div>
   );
 }

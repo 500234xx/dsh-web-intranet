@@ -1,11 +1,13 @@
 {
   "name": "@dsh-web/ui",
   "version": "1.0.0",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "main": "./src/index.js",
   "exports": {
     ".": "./src/index.js",
+    "./office-buffer": "./src/officeBuffer.js",
     "./styles.css": "./dist/qingheng.css"
   },
   "peerDependencies": {

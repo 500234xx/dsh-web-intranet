@@ -78,6 +78,28 @@ function stripForeignHeroTagline() {
       });
       if (next !== raw) node.nodeValue = next;
     }
+    const root = document.body || document.documentElement;
+    if (root && typeof root.querySelectorAll === 'function') {
+      const titledEls = root.querySelectorAll('[title*="/home/dsh/"], [title*=".univer-office-cache"]');
+      for (const el of titledEls) {
+        const oldTitle = el.getAttribute('title') || '';
+        const cleanLabel = officePublicLabel(oldTitle);
+        if (cleanLabel && cleanLabel !== oldTitle) {
+          el.setAttribute('title', cleanLabel);
+        }
+        const subWalker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        const subNodes = [];
+        while (subWalker.nextNode()) subNodes.push(subWalker.currentNode);
+        for (const sn of subNodes) {
+          const val = (sn.nodeValue || '').trim();
+          if (/^[a-f0-9]{10,24}$/i.test(val) || val === '.univer-office-cache' || val === 'ofd-preview') {
+            sn.nodeValue = '';
+          } else if (/^[a-f0-9]{10,24}\s+\S/.test(val)) {
+            sn.nodeValue = val.replace(/^[a-f0-9]{10,24}\s+/, '');
+          }
+        }
+      }
+    }
   };
   scrub();
   if (typeof MutationObserver === 'undefined' || !document.body) return;

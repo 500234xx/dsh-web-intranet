@@ -1067,6 +1067,7 @@ body.dark,
 .q-drawer--s { width: var(--q-drawer-s); }
 .q-drawer--m { width: var(--q-drawer-m); }
 .q-drawer--l { width: var(--q-drawer-l); }
+.q-drawer--xl { width: min(1040px, 76vw); }
 
 .q-drawer__head {
   position: relative;
@@ -1507,3 +1508,116 @@ body.dark,
   overflow-y: auto;
 }
 .q-diff__box--new { background: var(--q-brand-subtle); }
+
+.q-drawer__body--flush {
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* 全平台统一文档预览与受控缓冲编辑表面 */
+.q-doc-surface,
+.q-doc-surface__host,
+.q-doc-buffer {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 480px;
+  background: var(--q-surface-1);
+  position: relative;
+  overflow: hidden;
+}
+
+.q-doc-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--q-space-3);
+  min-height: 40px;
+  padding: 6px var(--q-space-4);
+  background: var(--q-surface-1);
+  border-bottom: 1px solid var(--q-line);
+  flex-shrink: 0;
+}
+
+.q-doc-bar__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--q-space-2);
+  flex-shrink: 0;
+}
+
+.q-doc-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  background: var(--q-surface-1);
+}
+
+.q-doc-stage--image {
+  align-items: center;
+  justify-content: center;
+  padding: var(--q-space-5);
+  overflow: auto;
+}
+
+.q-doc-stage--scroll {
+  overflow: auto;
+  background: var(--q-bg);
+}
+
+.q-doc-frame {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--q-bg);
+  transition: opacity var(--q-dur-2) var(--q-ease);
+}
+
+.q-doc-frame--loading {
+  opacity: 0.04;
+}
+
+.q-doc-frame--ready {
+  opacity: 1;
+}
+
+.q-doc-skel {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--q-space-6);
+  font: 400 var(--q-fs-body-sm)/20px var(--q-font);
+  color: var(--q-text-3);
+  background: var(--q-surface-1);
+  background-image: var(--q-shimmer-grad);
+  background-size: 240% 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.q-doc-image {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: var(--q-radius-sm);
+  box-shadow: var(--q-shadow-card);
+}
+
+.q-doc-text {
+  margin: 0;
+  padding: var(--q-space-5);
+  font: 400 var(--q-fs-body-sm)/22px var(--q-font-mono);
+  color: var(--q-text-1);
+  white-space: pre-wrap;
+  word-break: break-word;
+}

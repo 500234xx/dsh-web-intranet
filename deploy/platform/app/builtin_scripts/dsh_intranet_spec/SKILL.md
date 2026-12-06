@@ -18,7 +18,7 @@ description: "「渝电小信」内网多用户平台定制与扩展开发规范
 ## 2. JupyterHub 子路径与纯离线依赖闭包
 
 1. **多租户子路径自适应**：员工工作台运行于 `/user/<username>/` 子路径下。前端发起宿主同源请求请使用相对路径或从 `window.location.pathname.match(/^\/user\/[^/]+/)` 提取子路径前缀，**严禁硬编码根路径 `fetch('/api/...')`**；请求平台服务固定以 `/services/platform` 为前缀。
-2. **纯离线依赖与黄金包复用**：容器处于内网受控网络，禁止包含公网 CDN、遥测域名或 `engines.dsh` 死锁；前端 `lib/client.js` 须以 `__ModuleLoader__.load({ deps, load })` 包装且仅 external 宿主 `react` 与 `@deepseek-ai/*`（并剥离已由平台接管的 `@deepseek-ai/dsh-client-ui-plugin-manager` 与 `@deepseek-ai/dsh-client-ui-settings-plugins`）；可直接复用内网源预置的 `@dsh-web/ui`、`jszip`、`@xmldom/xmldom`、`pdfjs-dist`、`echarts`、`xlsx`、`marked`、`dompurify`、`dayjs`、`zod` 等 17 款黄金 npm 包与 40 款 Python 黄金轮子。
+2. **纯离线依赖与黄金包复用**：容器处于内网受控网络，禁止包含公网 CDN、遥测域名或 `engines.dsh` 死锁；前端 `lib/client.js` 须以 `__ModuleLoader__.load({ deps, load })` 包装且仅 external 宿主 `react` 与 `@deepseek-ai/*`（并剥离已由平台接管的 `@deepseek-ai/dsh-client-ui-plugin-manager` 与 `@deepseek-ai/dsh-client-ui-settings-plugins`）；可直接复用内网源预置的 `@dsh-web/ui`（含 `<DocumentSurface />`、`openDocumentSidebar()`、`mountOfficeBuffer()` 统一文档预览编辑接缝，严禁业务包重复捆绑 `superdoc` 等第二套办公编辑器）、`jszip`、`@xmldom/xmldom`、`pdfjs-dist`、`echarts`、`xlsx`、`marked`、`dompurify`、`dayjs`、`zod` 等 17 款黄金 npm 包与 40 款 Python 黄金轮子。
 
 ## 3. 青衡设计系统（`@dsh-web/ui`）与 `ui-lint` 硬门禁
 

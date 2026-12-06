@@ -365,11 +365,15 @@ function checkInspectGuardrail(methodRaw, rawPath, subPath) {
     };
   }
 
-  // 4) 拦截 Univer 在线套件一切写保存/动作接口
+  // 4) 拦截 Univer 在线套件一切写保存/动作接口（只读巡检仅放行 editable=false 的瞬态缓冲查看与 buffer-close）
+  const isReadOnlyBufferOpen =
+    subPath === "/univer-api/buffer-open" && /[?&]editable=(?:false|0)(?:&|$)/i.test(String(rawPath || ""));
   if (
     subPath === "/univer-api/office-save" ||
     subPath === "/univer-api/worktree-action" ||
     subPath === "/univer-api/office-reload" ||
+    subPath === "/univer-api/buffer-export" ||
+    (subPath === "/univer-api/buffer-open" && !isReadOnlyBufferOpen) ||
     /^\/univer-api\/.*(save|write|import|create|new|delete|remove|patch|put|action)/i.test(subPath) ||
     (!isReadMethod &&
       (subPath === "/uf" ||

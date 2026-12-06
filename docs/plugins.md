@@ -31,7 +31,7 @@ my-dsh-extension/
 
 1. **原生 Manifest 与 Preset 语法**：校验 `package.json`、全部 `cordis.patch.yml` 及原生 `@deepseek-ai/dsh-agent-preset` 结构合法，拦截已废止的假 `.tgz` 方言。
 2. **内网离线依赖闭包**：核对 `dependencies` / `optionalDependencies` 在平台内网 `Verdaccio`（含 `@dsh-web/ui` 与 16 款黄金包及 Linux `x64` 二进制子包）全部可解。
-3. **`P-CHECK-1` 能力域与冲突正交**：能力职责唯一，不与现役插件冲突。
+3. **`P-CHECK-1` 能力域与冲突正交**：能力职责唯一，不与现役插件冲突；严禁业务应用或功能插件私自捆绑 `superdoc`、`@onlyoffice/*` 等第二套重型办公编辑器（文档内嵌预览与受控改稿统一调用 `@dsh-web/ui` 的 `<DocumentSurface />`、`openDocumentSidebar()` 与 `mountOfficeBuffer()`）。
 4. **`P-CHECK-2` 槽位、浮层与青衡 `ui-lint`**：独占槽位与预览后缀零重叠，剥离已停用客户端注入项，无硬编码裸色值、Emoji 噪音或上游鲸鱼水印。
 5. **`P-CHECK-3` JupyterHub 子路径与 WSS 安全**：前端绝对路径请求适配 `/user/<username>` 子路径，HTTPS 下严禁降级 `ws:`。
 6. **`P-CHECK-4 & P-CHECK-5` 零矛盾与 100% 纯离线**：不挂载已禁用工具、不裸露 `/home/dsh` 路径、零公网 URL 与零遥测泄漏，并在 Node `vm` 沙箱通过 `client.js` 加载冒烟测试（全栈包同步核验 `service/Dockerfile` 与 `/healthz`）。

@@ -755,6 +755,7 @@ export function DataTable({
 export function Drawer({
   open = true,
   size = 'm',
+  bodyFlush = false,
   eyebrow,
   title,
   holdBar,
@@ -820,7 +821,7 @@ export function Drawer({
             <IconButton icon="x" label="关闭" onClick={() => requestClose(false)} />
           </div>
         </header>
-        <div className="q-drawer__body">{children}</div>
+        <div className={`q-drawer__body ${bodyFlush ? 'q-drawer__body--flush' : ''}`.trim()}>{children}</div>
         {footer ? <footer className="q-drawer__foot">{footer}</footer> : null}
       </aside>
     </Portal>

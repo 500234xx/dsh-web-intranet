@@ -74,7 +74,7 @@ _SANITIZE_REV_RULE_KEYS = (
     "mask_intranet_defaults",
     "neutralize_public_net",
 )
-_INTRANET_SANITIZE_REV = 11
+_INTRANET_SANITIZE_REV = 12
 
 # Univer Viewer（同源 iframe）按需复用实例宿主 /dsh-compat/polyfill.js 离线兼容包（纯 ES5，现代浏览器零开销直通）
 _UNIVER_VIEWER_COMPAT_TAG = (
@@ -461,17 +461,24 @@ def _patch_text_file(file_path: Path, transform) -> bool:
 
 
 _UNIVER_OFFICE_HOST_BRIDGE_SNIPPET = r"""
-// === DSH Intranet Office Bridge: .xlsx/.csv/.tsv/.docx/.pptx direct Univer preview+edit & auto-save ===
+// === DSH Intranet Office Bridge: .xlsx/.csv/.tsv/.docx/.pptx direct Univer preview+edit, workspace-direct & controlled buffer mode ===
 const __obFs = require("node:fs");
 const __obFsp = require("node:fs/promises");
 const __obPath = require("node:path");
 const __obCrypto = require("node:crypto");
+const __obOs = require("node:os");
 const __OB_EXTS = new Set([".xlsx", ".csv", ".tsv", ".docx", ".pptx"]);
 const __OB_BRIDGE_SCHEMA_VER = 2;
 const __obImportLocks = new Map();
 const __obSaveTimers = new Map();
 const __obExporting = new Set();
 const __obSaveStatus = new Map();
+const __OB_BUFFER_ROOT = __obPath.join(__obOs.tmpdir(), "dsh-univer-buffers");
+const __OB_BUFFER_TTL_MS = Number(process.env.DSH_UNIVER_BUFFER_TTL_MS || 6 * 3600 * 1000);
+const __OB_BUFFER_MAX = Number(process.env.DSH_UNIVER_BUFFER_MAX || 24);
+const __OB_BUFFER_MAX_BYTES = Number(process.env.DSH_UNIVER_BUFFER_MAX_BYTES || 25 * 1024 * 1024);
+const __obBuffers = new Map();
+const __obBufferShadowIndex = new Set();
 
 function __obExt(p) {
   if (typeof p !== "string") return "";
@@ -586,7 +593,7 @@ function __obScheduleAutoSave(service, workspace, metaPath, sourcePath) {
   }, 1200);
   __obSaveTimers.set(sourcePath, timer);
 }
-async function __obEnsureShadow(service, authorized, forceReload = false) {
+async function __obEnsureShadow(service, authorized, forceReload = false, suppressAutoSave = false) {
   const key = authorized.path;
   const run = async () => {
     const { cacheDir, hash, metaPath } = __obCachePaths(authorized.workspace, authorized.path);
@@ -606,7 +613,7 @@ async function __obEnsureShadow(service, authorized, forceReload = false) {
         const schemaCurrent = meta.bridgeVer === __OB_BRIDGE_SCHEMA_VER;
         const diskUnchanged = schemaCurrent && meta.mtimeMs === st.mtimeMs && meta.size === st.size;
         if (diskUnchanged || hasUnexportedEdits || busySaving) {
-          if (hasUnexportedEdits && canWritePath(authorized.workspace, authorized.path) && !__obSaveTimers.has(authorized.path) && !__obExporting.has(metaPath)) {
+          if (!suppressAutoSave && hasUnexportedEdits && canWritePath(authorized.workspace, authorized.path) && !__obSaveTimers.has(authorized.path) && !__obExporting.has(metaPath)) {
             __obScheduleAutoSave(service, authorized.workspace, metaPath, authorized.path);
           }
           return { meta, unit, metaPath };
@@ -699,11 +706,10 @@ function __obPublicFileLabel(absPath) {
   }
   return base;
 }
-async function __obBuildOfficeState(service, authorized, sessionId, forceReload = false) {
-  const { meta, unit } = await __obEnsureShadow(service, authorized, forceReload);
+async function __obBuildOfficeState(service, authorized, sessionId, forceReload = false, forceReadOnly = false) {
+  const { meta, unit } = await __obEnsureShadow(service, authorized, forceReload, Boolean(forceReadOnly));
   const rawState = await service.fileState({ workspace: authorized.workspace, file: meta.shadowPath });
-  const previewReadonly = typeof globalThis !== "undefined" && globalThis.sessionStorage && globalThis.sessionStorage.getItem("dsh-office-open-mode") === "readonly";
-  const editable = !previewReadonly && canWritePath(authorized.workspace, authorized.path);
+  const editable = !forceReadOnly && canWritePath(authorized.workspace, authorized.path);
   const publicName = __obPublicFileLabel(authorized.path);
   const viewerUrl = `${VIEWER_BASE}/?file=${encodeURIComponent(fileKeyOf(meta.shadowPath))}&mode=embedded&scope=trunk&editable=${editable ? "true" : "false"}&unit=${encodeURIComponent(unit.unitId)}&title=${encodeURIComponent(publicName)}${forceReload ? `&reload=${Date.now()}` : ""}`;
   const liveStatus = __obSaveStatus.get(authorized.path) || {
@@ -728,6 +734,213 @@ async function __obBuildOfficeState(service, authorized, sessionId, forceReload 
     },
   };
   return typeof sessionId === "string" ? withSessionScope(enriched, sessionId) : enriched;
+}
+function __obResolveDefaultWorkspaceRoot() {
+  const candidates = [
+    process.env.DSH_WORKSPACE_DIR,
+    __obPath.join(__obOs.homedir(), "工作空间"),
+  ].filter((v) => typeof v === "string" && v.trim().length > 0);
+  for (const cand of candidates) {
+    try {
+      const real = __obFs.realpathSync(cand);
+      if (__obFs.statSync(real).isDirectory()) return real;
+    } catch {}
+  }
+  throw new UniverError("默认工作空间目录不可用", "SESSION_SCOPE_UNAVAILABLE");
+}
+function __obResolveWorkspaceFile(rawValue) {
+  const raw = String(rawValue || "").trim();
+  if (!raw || raw.includes("\0")) {
+    throw new UniverError("file is required", "INVALID_REQUEST");
+  }
+  const rootReal = __obResolveDefaultWorkspaceRoot();
+  const normalizedRel = raw.replace(/\\/g, "/").replace(/^\/+/, "");
+  const candidate = __obPath.isAbsolute(raw) ? __obPath.resolve(raw) : __obPath.resolve(rootReal, normalizedRel);
+  let targetReal;
+  try {
+    targetReal = __obFs.realpathSync(candidate);
+  } catch {
+    throw new UniverError("目标办公文件不存在", "INVALID_FILE_PATH");
+  }
+  if (targetReal === rootReal || !targetReal.startsWith(rootReal + __obPath.sep)) {
+    throw new UniverError("禁止访问工作空间以外的路径", "SESSION_SCOPE_DENIED");
+  }
+  const relInside = __obPath.relative(rootReal, targetReal).split(__obPath.sep);
+  const topSeg = relInside[0] || "";
+  if (topSeg === ".trash" || topSeg === ".dsh" || topSeg === ".sgcc-sso-state") {
+    throw new UniverError("禁止直接在线挂载回收站或系统私有目录", "SESSION_SCOPE_DENIED");
+  }
+  return { workspace: rootReal, path: targetReal };
+}
+function __obReadRawBody(request, maxBytes = __OB_BUFFER_MAX_BYTES) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    request.on("data", (chunk) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > maxBytes) {
+        reject(new UniverError("文稿体积超过在线缓冲编辑上限", "INVALID_REQUEST"));
+        request.destroy();
+        return;
+      }
+      chunks.push(buf);
+    });
+    request.on("end", () => resolve(Buffer.concat(chunks)));
+    request.on("error", (err) => reject(err));
+  });
+}
+async function __obPruneBuffers() {
+  const now = Date.now();
+  for (const [id, entry] of __obBuffers.entries()) {
+    if (now - entry.touchedAt > __OB_BUFFER_TTL_MS) {
+      __obBuffers.delete(id);
+      __obBufferShadowIndex.delete(entry.shadowPath);
+      await __obFsp.rm(entry.dir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+  while (__obBuffers.size >= __OB_BUFFER_MAX) {
+    let oldestId = null;
+    let oldestTs = Infinity;
+    for (const [id, entry] of __obBuffers.entries()) {
+      if (entry.touchedAt < oldestTs) {
+        oldestTs = entry.touchedAt;
+        oldestId = id;
+      }
+    }
+    if (!oldestId) break;
+    const evicted = __obBuffers.get(oldestId);
+    __obBuffers.delete(oldestId);
+    if (evicted) {
+      __obBufferShadowIndex.delete(evicted.shadowPath);
+      await __obFsp.rm(evicted.dir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+}
+async function __obBufferOpen(service, rawBuf, rawName, editable) {
+  if (!Buffer.isBuffer(rawBuf) || rawBuf.length < 4) {
+    throw new UniverError("文稿字节内容为空或格式无效", "INVALID_REQUEST");
+  }
+  const safeName = (__obPath.basename(String(rawName || "文稿.docx")).replace(/[\r\n\0/\\]+/g, "_").trim()) || "文稿.docx";
+  const ext = __OB_EXTS.has(__obExt(safeName)) ? __obExt(safeName) : ".docx";
+  if ((ext === ".docx" || ext === ".xlsx" || ext === ".pptx") && (rawBuf[0] !== 0x50 || rawBuf[1] !== 0x4b)) {
+    throw new UniverError("Office 文稿字节头校验未通过（非有效 OOXML 包）", "INVALID_REQUEST");
+  }
+  await __obPruneBuffers();
+  const bufferId = __obCrypto.randomBytes(12).toString("hex");
+  const dir = __obPath.join(__OB_BUFFER_ROOT, bufferId);
+  await __obFsp.mkdir(dir, { recursive: true, mode: 0o700 });
+  const sourcePath = __obPath.join(dir, `source${ext}`);
+  const shadowPath = __obPath.join(dir, "buffer.univer");
+  const stem = __obPath.basename(safeName, __obPath.extname(safeName)) || "文稿";
+  try {
+    await __obFsp.writeFile(sourcePath, rawBuf, { mode: 0o600 });
+    await service.newFile({ workspace: dir, file: shadowPath });
+    const wtCreated = await service.worktree({
+      workspace: dir,
+      file: shadowPath,
+      action: "create",
+      name: "buffer-open",
+    });
+    const wtId = wtCreated.result.worktreeId;
+    await service.importUnitContent({
+      workspace: dir,
+      file: shadowPath,
+      source: sourcePath,
+      worktreeId: wtId,
+      name: stem,
+      ...(ext === ".docx" ? { docType: "traditional" } : {}),
+    });
+    await service.worktree({ workspace: dir, file: shadowPath, action: "ready", worktreeId: wtId });
+    await service.worktree({ workspace: dir, file: shadowPath, action: "merge", worktreeId: wtId });
+    const units = await __obQueryTrunkUnits(service, shadowPath);
+    const unit = units[0];
+    if (!unit) {
+      throw new UniverError("导入缓冲文稿后未生成可用单元", "INVALID_REQUEST");
+    }
+    const allowEdit = Boolean(editable);
+    const entry = {
+      bufferId,
+      dir,
+      sourcePath,
+      shadowPath,
+      ext,
+      fileName: safeName,
+      unitId: unit.unitId,
+      initialHeadRev: unit.headRev,
+      editable: allowEdit,
+      touchedAt: Date.now(),
+    };
+    __obBuffers.set(bufferId, entry);
+    __obBufferShadowIndex.add(shadowPath);
+    const viewerUrl = `${VIEWER_BASE}/?file=${encodeURIComponent(fileKeyOf(shadowPath))}&mode=embedded&scope=trunk&editable=${allowEdit ? "true" : "false"}&unit=${encodeURIComponent(unit.unitId)}&sessionId=__buffer__&title=${encodeURIComponent(safeName)}`;
+    return {
+      ok: true,
+      bufferId,
+      unitId: unit.unitId,
+      headRev: unit.headRev,
+      editable: allowEdit,
+      fileName: safeName,
+      viewerUrl,
+    };
+  } catch (err) {
+    __obBufferShadowIndex.delete(shadowPath);
+    await __obFsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+    throw err;
+  }
+}
+async function __obBufferState(service, bufferId) {
+  const entry = __obBuffers.get(String(bufferId || ""));
+  if (!entry) {
+    throw new UniverError("文稿缓冲会话不存在或已过期，请重新打开", "INVALID_FILE_PATH");
+  }
+  entry.touchedAt = Date.now();
+  const units = await __obQueryTrunkUnits(service, entry.shadowPath);
+  const unit = (entry.unitId && units.find((u) => u.unitId === entry.unitId)) || units[0];
+  const headRev = unit ? unit.headRev : entry.initialHeadRev;
+  return {
+    ok: true,
+    bufferId: entry.bufferId,
+    unitId: entry.unitId,
+    headRev,
+    initialHeadRev: entry.initialHeadRev,
+    dirty: Boolean(entry.editable && headRev > entry.initialHeadRev),
+    editable: entry.editable,
+  };
+}
+async function __obBufferExport(service, bufferId) {
+  const entry = __obBuffers.get(String(bufferId || ""));
+  if (!entry) {
+    throw new UniverError("文稿缓冲会话不存在或已过期，请重新打开", "INVALID_FILE_PATH");
+  }
+  entry.touchedAt = Date.now();
+  const units = await __obQueryTrunkUnits(service, entry.shadowPath);
+  const unit = (entry.unitId && units.find((u) => u.unitId === entry.unitId)) || units[0];
+  if (!unit) {
+    throw new UniverError("缓冲文稿单元不可用", "INVALID_REQUEST");
+  }
+  const outPath = __obPath.join(entry.dir, `export-${Date.now()}-${Math.random().toString(36).slice(2, 6)}${entry.ext}`);
+  try {
+    await service.exportUnitContent({
+      workspace: entry.dir,
+      file: entry.shadowPath,
+      output: outPath,
+      unitId: unit.unitId,
+    });
+    const bytes = await __obFsp.readFile(outPath);
+    return { bytes, headRev: unit.headRev, fileName: entry.fileName };
+  } finally {
+    await __obFsp.rm(outPath, { force: true }).catch(() => {});
+  }
+}
+async function __obBufferClose(bufferId) {
+  const id = String(bufferId || "");
+  const entry = __obBuffers.get(id);
+  if (!entry) return { ok: true, closed: false };
+  __obBuffers.delete(id);
+  __obBufferShadowIndex.delete(entry.shadowPath);
+  await __obFsp.rm(entry.dir, { recursive: true, force: true }).catch(() => {});
+  return { ok: true, closed: true };
 }
 async function __obSyncDeliverableAfterTransition(service, workspace, univerFilePath, action, wtId) {
   try {
@@ -856,6 +1069,39 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
         )
         if "__obEnsureShadow" not in out:
             out = out.replace(
+                "async function resolveAuthorizedFile(value, sessionId, sessions, resolvePath, sandbox) {\n"
+                '  if (typeof value !== "string" || value.length === 0) {\n'
+                '    throw new UniverError("file is required", "INVALID_REQUEST");\n'
+                "  }\n"
+                '  if (typeof sessionId !== "string" || sessionId.length === 0) {\n'
+                '    throw new UniverError("sessionId is required", "INVALID_REQUEST");\n'
+                "  }\n"
+                "  const scope = sessionFileScope(sessions.get(SessionId(sessionId)), sandbox?.());\n"
+                "  return resolvePath(scope, value);\n"
+                "}",
+                _UNIVER_OFFICE_HOST_BRIDGE_SNIPPET
+                + "\nasync function resolveAuthorizedFile(value, sessionId, sessions, resolvePath, sandbox) {\n"
+                '  if (typeof value !== "string" || value.length === 0) {\n'
+                '    throw new UniverError("file is required", "INVALID_REQUEST");\n'
+                "  }\n"
+                '  if (typeof sessionId !== "string" || sessionId.length === 0) {\n'
+                '    throw new UniverError("sessionId is required", "INVALID_REQUEST");\n'
+                "  }\n"
+                '  if (sessionId === "__buffer__") {\n'
+                "    if (!__obBufferShadowIndex.has(value)) {\n"
+                '      throw new UniverError("文稿缓冲会话无效或已过期", "SESSION_SCOPE_DENIED");\n'
+                "    }\n"
+                "    return { workspace: __obPath.dirname(value), path: value };\n"
+                "  }\n"
+                '  if (sessionId === "__workspace__") {\n'
+                "    return __obResolveWorkspaceFile(value);\n"
+                "  }\n"
+                "  const scope = sessionFileScope(sessions.get(SessionId(sessionId)), sandbox?.());\n"
+                "  return resolvePath(scope, value);\n"
+                "}",
+                1,
+            )
+            out = out.replace(
                 "async function stateRoute(service, sessions, file, sessionId, sandbox) {\n"
                 "  const authorized = await resolveAuthorizedFile(\n"
                 "    file,\n"
@@ -867,11 +1113,10 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
                 "  const state = await service.fileState({ workspace: authorized.workspace, file: authorized.path });\n"
                 '  return typeof sessionId === "string" ? withSessionScope(state, sessionId) : state;\n'
                 "}",
-                _UNIVER_OFFICE_HOST_BRIDGE_SNIPPET
-                + "\nasync function stateRoute(service, sessions, file, sessionId, sandbox) {\n"
+                "async function stateRoute(service, sessions, file, sessionId, sandbox, forceReadOnly = false) {\n"
                 "  if (typeof file === \"string\" && __isObFile(file)) {\n"
                 "    const authorizedOffice = await resolveAuthorizedFile(file, sessionId, sessions, resolveReadableFile, sandbox);\n"
-                "    return __obBuildOfficeState(service, authorizedOffice, sessionId, false);\n"
+                "    return __obBuildOfficeState(service, authorizedOffice, sessionId, false, forceReadOnly);\n"
                 "  }\n"
                 "  const authorized = await resolveAuthorizedFile(\n"
                 "    file,\n"
@@ -880,9 +1125,44 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
                 "    resolveReadableUniverPath,\n"
                 "    sandbox\n"
                 "  );\n"
-                "  const state = await service.fileState({ workspace: authorized.workspace, file: authorized.path });\n"
+                "  const rawState = await service.fileState({ workspace: authorized.workspace, file: authorized.path });\n"
+                "  const state = forceReadOnly && rawState && typeof rawState.viewerUrl === \"string\"\n"
+                "    ? { ...rawState, viewerUrl: rawState.viewerUrl.replace(/editable=true/g, \"editable=false\") }\n"
+                "    : rawState;\n"
                 '  return typeof sessionId === "string" ? withSessionScope(state, sessionId) : state;\n'
                 "}",
+                1,
+            )
+            out = out.replace(
+                '      if (request.method === "GET" && url.pathname === "/univer-api/state") {\n'
+                "        sendJson(\n"
+                "          response,\n"
+                "          200,\n"
+                "          await stateRoute(\n"
+                "            service,\n"
+                "            sessions,\n"
+                '            url.searchParams.get("file"),\n'
+                '            url.searchParams.get("sessionId"),\n'
+                "            sandbox\n"
+                "          )\n"
+                "        );\n"
+                "        return;\n"
+                "      }",
+                '      if (request.method === "GET" && url.pathname === "/univer-api/state") {\n'
+                "        sendJson(\n"
+                "          response,\n"
+                "          200,\n"
+                "          await stateRoute(\n"
+                "            service,\n"
+                "            sessions,\n"
+                '            url.searchParams.get("file"),\n'
+                '            url.searchParams.get("sessionId"),\n'
+                "            sandbox,\n"
+                '            url.searchParams.get("readonly") === "1"\n'
+                "          )\n"
+                "        );\n"
+                "        return;\n"
+                "      }",
                 1,
             )
             out = out.replace(
@@ -940,7 +1220,7 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
                 '      if (request.method === "POST" && url.pathname === "/univer-api/office-reload") {\n'
                 "        const body = await readJsonBody(request);\n"
                 "        const authorizedOffice = await resolveAuthorizedFile(body?.file, body?.sessionId, sessions, resolveReadableFile, sandbox);\n"
-                "        sendJson(response, 200, await __obBuildOfficeState(service, authorizedOffice, body?.sessionId, true));\n"
+                "        sendJson(response, 200, await __obBuildOfficeState(service, authorizedOffice, body?.sessionId, true, Boolean(body?.readOnly)));\n"
                 "        return;\n"
                 "      }\n"
                 '      if (request.method === "POST" && url.pathname === "/univer-api/office-save") {\n'
@@ -948,7 +1228,42 @@ def _patch_dsh_univer_office(pkg_dir: Path) -> None:
                 "        const authorizedOffice = await resolveAuthorizedFile(body?.file, body?.sessionId, sessions, resolveWritableFile, sandbox);\n"
                 "        const { metaPath } = __obCachePaths(authorizedOffice.workspace, authorizedOffice.path);\n"
                 "        await __obFlushExport(service, authorizedOffice.workspace, metaPath);\n"
-                "        sendJson(response, 200, await __obBuildOfficeState(service, authorizedOffice, body?.sessionId, false));\n"
+                "        sendJson(response, 200, await __obBuildOfficeState(service, authorizedOffice, body?.sessionId, false, false));\n"
+                "        return;\n"
+                "      }\n"
+                '      if (request.method === "POST" && url.pathname === "/univer-api/buffer-open") {\n'
+                '        const ct = String(request.headers["content-type"] || "").toLowerCase();\n'
+                "        let rawBuf;\n"
+                '        let nameParam = url.searchParams.get("name") || "文稿.docx";\n'
+                '        let editableParam = url.searchParams.get("editable") !== "false" && url.searchParams.get("editable") !== "0";\n'
+                '        if (ct.includes("application/json")) {\n'
+                "          const parsed = JSON.parse((await __obReadRawBody(request)).toString(\"utf8\") || \"{}\");\n"
+                '          rawBuf = Buffer.from(String(parsed?.base64 || ""), "base64");\n'
+                "          if (parsed?.name) nameParam = String(parsed.name);\n"
+                '          if (typeof parsed?.editable === "boolean") editableParam = parsed.editable;\n'
+                "        } else {\n"
+                "          rawBuf = await __obReadRawBody(request);\n"
+                "        }\n"
+                "        sendJson(response, 200, await __obBufferOpen(service, rawBuf, nameParam, editableParam));\n"
+                "        return;\n"
+                "      }\n"
+                '      if (request.method === "GET" && url.pathname === "/univer-api/buffer-state") {\n'
+                '        sendJson(response, 200, await __obBufferState(service, url.searchParams.get("id")));\n'
+                "        return;\n"
+                "      }\n"
+                '      if (request.method === "POST" && url.pathname === "/univer-api/buffer-export") {\n'
+                '        const exported = await __obBufferExport(service, url.searchParams.get("id"));\n'
+                "        response.writeHead(200, {\n"
+                '          "content-type": "application/octet-stream",\n'
+                '          "cache-control": "no-store",\n'
+                '          "x-univer-head-rev": String(exported.headRev),\n'
+                '          "content-length": String(exported.bytes.length),\n'
+                "        });\n"
+                "        response.end(exported.bytes);\n"
+                "        return;\n"
+                "      }\n"
+                '      if (request.method === "POST" && url.pathname === "/univer-api/buffer-close") {\n'
+                '        sendJson(response, 200, await __obBufferClose(url.searchParams.get("id")));\n'
                 "        return;\n"
                 "      }",
                 1,

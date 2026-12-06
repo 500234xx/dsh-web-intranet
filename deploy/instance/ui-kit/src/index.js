@@ -60,3 +60,9 @@ export {
   FileDropzone,
   PolishDiffView,
 } from './components.jsx';
+export {
+  DocumentSurface,
+  mountOfficeBuffer,
+  openDocumentSidebar,
+  resolveUniverViewerUrl,
+} from './document.jsx';

@@ -890,14 +890,32 @@ def _preflight_tgz_bundle(fname: str, raw_bytes: bytes, *, npm_registry_url: str
     u_status, u_detail = _scan_zero_public_urls(entry_map)
     checks.append({"id": "c3_offline", "title": "3. 零公网与遥测地址扫描", "status": u_status, "detail": u_detail})
 
-    # Check 4: P-CHECK-1~4 slot, route & JupyterHub subpath collision check
+    # Check 4: P-CHECK-1~4 slot, route, duplicate editor & JupyterHub subpath collision check
     pcheck_fails: list[str] = []
     pcheck_warns: list[str] = []
+    duplicate_office_editors = {
+        "superdoc",
+        "@superdoc/docx-engine",
+        "@onlyoffice/document-editor-react",
+        "@onlyoffice/document-editor-vue",
+        "@onlyoffice/docs-integration-sdk",
+    }
+    if pkg_name not in ("dsh-univer-office", "@obstinate/dsh-univer-office"):
+        bundled_dup_editors = sorted(set(deps.keys()) & duplicate_office_editors)
+        if bundled_dup_editors:
+            pcheck_fails.append(
+                f"违反 P-CHECK-1 唯一能力域原则：禁止业务插件重复捆绑独立办公编辑器 `{', '.join(bundled_dup_editors)}`，请统一调用 `@dsh-web/ui` 的 `<DocumentSurface />` 或 `mountOfficeBuffer()`（底层复用底座 `Univer`）"
+            )
     reserved_routes = ("/api/dsh-web-library/", "/api/dsh-web-market/", "/api/dsh-web-browser/", "/api/dsh-web-recover/", "/api/dsh-web-fonts/")
     for rel, raw in entry_map.items():
         if not rel.endswith((".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx")):
             continue
         txt = raw.decode("utf-8", errors="ignore")
+        if pkg_name not in ("dsh-univer-office", "@obstinate/dsh-univer-office"):
+            if re.search(r"""(?:\bfrom\s+['"]superdoc['"]|\brequire\(\s*['"]superdoc['"]\s*\)|\bnew\s+SuperDoc\s*\()""", txt):
+                pcheck_fails.append(
+                    f"{rel}: 违反 P-CHECK-1 唯一能力域原则，检测到捆绑 `SuperDoc` 独立办公编辑器；请改用 `@dsh-web/ui` 的 `<DocumentSurface />` 或 `mountOfficeBuffer()`"
+                )
         if pkg_name not in ("dsh-web-library", "dsh-web-market", "dsh-web-browser-sidebar"):
             for rr in reserved_routes:
                 if f"'{rr}" in txt or f'"{rr}' in txt:

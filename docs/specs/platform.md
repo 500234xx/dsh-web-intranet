@@ -38,14 +38,15 @@
 
 - **100% 公网标准 `.tgz` + 平台控制面旁路展陈**：
   - 能力广场支持查看每个场景/插件/数字员工/技能的 **演示视频（存入 `dsh-catalog-media` 卷，支持 `HTTP 206 Range` 秒开拖动）**、**操作手册（`.pdf/.docx/.pptx` 在线预览下载）**、实操截图、归口业务部门/联系人、重点推广置顶标签与真实启用人数；个人工坊提交上架审核同样采用 `public`（全员公开）/ `assigned`（指定人员）二选一口径，不含组织树范围选项；
-  - **18 款纯离线功能插件（单一事实源 `deploy/plugins-manifest.json`）**：11 款默认开启（含新增 `dsh-ask-selection@0.2.1` 选中追问改稿、`@caoxiaoa/dsh-office-desk@1.0.0` 公文汇报提纲架）+ 7 款按需开启（含新增 `dsh-ppt-master-wrapper@6.10.1-r2`、`@deepwhale-cn/dsh-doc-qc@0.1.1`、`@deepwhale-cn/dsh-doc-merge@0.1.0`、`dsh-doc-share@0.4.5`、`dsh-xmind-excel@1.0.6`），全部通过 `P-CHECK-1 ~ P-CHECK-6` 与 7 项离线兼容性预检门禁。
+  - **18 款纯离线功能插件（单一事实源 `deploy/plugins-manifest.json`）**：11 款默认开启（含新增 `dsh-ask-selection@0.2.1` 选中追问改稿、`@caoxiaoa/dsh-office-desk@1.0.0` 公文汇报提纲架）+ 7 款按需开启（含新增 `dsh-ppt-master-wrapper@6.10.1-r2`、`@deepwhale-cn/dsh-doc-qc@0.1.1`、`@deepwhale-cn/dsh-doc-merge@0.1.0`、`dsh-doc-share@0.4.5`、`dsh-xmind-excel@1.0.6`），全部通过 `P-CHECK-1 ~ P-CHECK-6` 与 7 项离线兼容性预检门禁；`preflight` 同步硬拦截业务插件私自捆绑 `superdoc`、`@onlyoffice/*` 等重复重型办公编辑器，统一收口至底座 `@dsh-web/ui` 与 `dsh-univer-office`。
 
-### 4. 个人层级资料库（含回收站与配额水位）、49 款真字库、`.ofd` 原生解析与 Univer 加固
+### 4. 个人层级资料库（含回收站与配额水位）、49 款真字库、`.ofd` 原生解析与全平台统一 Univer 能力
 
 - **7 天防误删回收站（`.trash/`）与空间配额硬限制**：删除文件默认移入隐藏 `.trash/`（排除出智能体目录树与检索索引，支持一键原位还原与清空），侧栏展示可配置的个人空间配额水位条，上传文件与会议录音追加前实时校验剩余空间（超额返回 `413` 阻断落盘）。
-- **49 款全场景真字库、`.ofd` 电子公文/发票与 Univer 0.6.2**：
+- **49 款全场景真字库、`.ofd` 电子公文/发票与全平台统一 Univer 0.6.2 文档能力**：
   - `/opt/dsh-fonts` 只读挂载 49 款国网方正公文字库、Windows 中易/GB2312、微软雅黑/等线、生僻字扩展（ExtB/ExtG）与数学公式真字库，`65-sgcc-doc-aliases.conf` 置顶真字族，`dsh-web-branding.mjs` 内存缓存 `fonts.css` 并异步流式 + `ETag/304` 下发；
-  - `doc-service` 复用内置 OpenJDK 17 与 Apache-2.0 `OFDRW` 原生支持 `.ofd` 转 PDF/逐页高清 PNG 与结构化抽取（预览缓存文件保持原始中文文件名，不裸露内部缓存路径）；`.xlsx/.csv/.tsv/.docx/.pptx/.univer` 由 `dsh-univer-office@0.6.2` 预览即编辑自动回存并附加载骨架态；视口宽度 `<= 1366px` 打开右侧栏文档预览时自动收窄左侧导航栏释放阅读空间；`.doc/.xls/.ppt` 原件零篡改 PDF 只读预览并支持一键转新版。
+  - `doc-service` 复用内置 OpenJDK 17 与 Apache-2.0 `OFDRW` 原生支持 `.ofd` 转 PDF/逐页高清 PNG 与结构化抽取（预览缓存文件保持原始中文文件名，不裸露内部缓存路径与哈希目录）；`.xlsx/.csv/.tsv/.docx/.pptx/.univer` 由 `dsh-univer-office@0.6.2` 独家接管并附加载骨架态，同时在宿主侧暴露免会话依赖的 `/univer-api/workspace-open` 与受控字节缓冲接口 `/univer-api/buffer-{open,state,export,close}`（瞬态缓冲隔离于系统临时目录、零占用工作空间配额）；
+  - `@dsh-web/ui` 向底座与全部扩展插件统一导出 **`<DocumentSurface />`**（支持工作区路径预览/在线编辑、`.ofd`/`.pdf`/图片/文本及老 `.doc/.xls/.ppt` 只读保真预览+一键转新版）、**`openDocumentSidebar()`** 与 **`mountOfficeBuffer()`**（支持业务插件传入字节流实现 `ETag / If-Match` 乐观锁保存与历史版本只读查看）；在「资料库」页内点击文件直接滑出内嵌 `<DocumentSurface />` 右侧分屏抽屉（默认只读预览、支持一键切换在线编辑，保持当前目录树上下文不跳出）；对话视图宽度 `<= 1366px` 打开右侧栏文档预览时自动收窄左侧导航栏释放阅读空间。
 
 ### 5. 双向真流式开放网关（`/api/open/v1/*`）、System-One 决策服务与离线 Scalar 服务中心
 
@@ -80,3 +81,4 @@
 | 2026-12-04（「渝电小信」正式上线定版 ADR 0009） | **全面升级为「渝电小信」正式投产版**：① 升级品牌「渝电小信」、新矢量徽标、青衡 2.0 科技感 UI 与 49 款全场景真字库流式服务；② 取消按组织树鉴权与假组织派生，全面转向「以用户为中心」的人员与 Excel 一表授权（督办同步改为内部按人员+Excel 配置）；③ 新增 `Jev` 同构 `decision` System-One 快速决策服务契约，前端收敛为「极速（默认关思考+开原生 PTC）/ 思考」两档且 `PTC` 支持免打包热切；④ 开放网关升级为双向真流式透传，补齐同源流式 `/library/*`、基于 `headless --json` 的无损同步/异步 `agent/chat`、`doc-service` `OFDRW` 原生 `.ofd` 解析及双层语音（含长时会议声纹分离转纪要）；⑤ 新增工具箱旁路视频/手册展陈、三 Sheet `.xlsx` 成效报表、管理员跨实例原生轨迹只读巡检（`front-proxy` 服务端硬护栏）、7 天回收站、一键反馈、`Ctrl/Cmd+K`、一键自签 HTTPS 及 0ms 驱逐高性能缓存 | 本文件 / GLOSSARY.md / [ADR 0009](../adr/0009-xiaoxin-user-acl-system-one-ptc-and-native-trajectory.md) / docs/architecture.md / docs/deployment.md / docs/agents/customization.md |
 | 2026-12-05（`dsh-open` 脚本化补齐与外部服务按人控权） | ① 补齐 `dsh-open` 全能力脚本操作（新增 `directory`、`library`、`agent` 与全参数 `call`，修复 `decide/ocr/embed` 契约并统一支持 `--json`）；② 开放网关自定义透传服务新增 `public/assigned` 按人员调用权限隔离、`X-DSH-Caller` 实名透传与 `usage_daily` 计量 | 本文件 / GLOSSARY.md / docs/scenario-onboarding.md / docs/manual.md |
 | 2026-12-05（全方位审查加固与一致性收敛） | ① 封堵管理员浏览器会话借开放网关跨人读写通道（跨人调用统一收口 `ak-*` + `subjects`），统一 `agent/chat` `timeout_sec` 透传、全路径 `X-DSH-Caller` 注入及权限变更前置全量校验（零半提交）；② Excel 导入授权列留空保留原授权、显式「清空」才清除并支持试跑预检，个人工坊上架收敛为 `public/assigned` 二选一，资料库上传/录音强制配额 `413` 拦截；③ 修复巡检态 `sessionStorage` 残留、反馈列表与工单状态默认误关单、`.docx` 分屏预览与前端青衡细节 | 本文件 / deploy/platform/app/* / deploy/instance/* |
+| 2026-12-06（全平台文档预览编辑统一收口至 Univer） | ① `dsh-univer-office` 宿主新增免会话依赖的 `/univer-api/workspace-open` 与受控字节缓冲接口 `/univer-api/buffer-{open,state,export,close}`，`@dsh-web/ui` 统一导出 `<DocumentSurface />`、`openDocumentSidebar()` 与 `mountOfficeBuffer()`；② 资料库页内点击预览直接弹出 `<DocumentSurface />` 右侧分屏抽屉（默认只读、一键切在线编辑，保持目录上下文且零缓存哈希裸露）；③ `preflight` 新增 `P-CHECK-1` 重复重型办公编辑器（`superdoc` 等）拦截护栏，支撑审计等全平台插件清退 `SuperDoc` 统一复用 `Univer` | 本文件 / GLOSSARY.md / deploy/instance/community-bundles.py / deploy/instance/ui-kit/* / deploy/platform/app/preflight.py |

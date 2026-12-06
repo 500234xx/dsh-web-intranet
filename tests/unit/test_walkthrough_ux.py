@@ -196,3 +196,90 @@ def test_ofd_preview_does_not_surface_cache_path():
 def test_first_paint_does_not_publish_zero_counts(path):
     text = (REPO / path).read_text(encoding="utf-8")
     assert "loading ? null" in text or "loading && rows.length === 0" in text
+
+
+def test_unified_document_surface_and_library_in_page_drawer():
+    ui_idx = (REPO / "deploy/instance/ui-kit/src/index.js").read_text(encoding="utf-8")
+    for sym in ("DocumentSurface", "mountOfficeBuffer", "openDocumentSidebar"):
+        assert sym in ui_idx
+    buf_mod = (REPO / "deploy/instance/ui-kit/src/officeBuffer.js").read_text(encoding="utf-8")
+    doc_mod = (REPO / "deploy/instance/ui-kit/src/document.jsx").read_text(encoding="utf-8")
+    assert "univer-api/buffer-open" in buf_mod
+    assert "univer-api/buffer-state" in buf_mod
+    assert "univer-api/buffer-export" in buf_mod
+    assert "univer-api/buffer-close" in buf_mod
+    assert "__workspace__" in doc_mod
+    lib_page = (REPO / "deploy/instance/plugins/dsh-web-library/src/LibraryPage.jsx").read_text(encoding="utf-8")
+    assert 'testId="library-document-drawer"' in lib_page
+    assert "<DocumentSurface" in lib_page
+
+
+def test_preflight_rejects_duplicate_office_editors_and_allows_ui_kit_bridge():
+    import io
+    import json
+    import tarfile
+
+    from app.preflight import run_preflight_check
+
+    def _make_tgz(deps: dict, client_code: str) -> bytes:
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+            pkg = {
+                "name": "dsh-demo-doc-app",
+                "version": "0.1.0",
+                "dependencies": deps,
+                "dsh": {
+                    "kind": "plugin",
+                    "appKind": "business-app",
+                    "bundle": {"patch": "./cordis.patch.yml"},
+                    "client": {"entry": "./lib/client.js", "inject": ["slots", "locale"]},
+                },
+            }
+            for arc_name, payload in [
+                ("package/package.json", json.dumps(pkg).encode("utf-8")),
+                ("package/cordis.patch.yml", b"[]\n"),
+                ("package/lib/client.js", client_code.encode("utf-8")),
+            ]:
+                ti = tarfile.TarInfo(name=arc_name)
+                ti.size = len(payload)
+                tf.addfile(ti, io.BytesIO(payload))
+        return buf.getvalue()
+
+    bad_tgz = _make_tgz(
+        {"superdoc": "1.46.3"},
+        "window.__ModuleLoader__.load({ id: 'dsh-demo-doc-app', factory: () => ({ inject: ['slots'], apply() { new SuperDoc({}); } }) });\n",
+    )
+    bad_res = run_preflight_check(filename="dsh-demo-doc-app-0.1.0.tgz", raw_bytes=bad_tgz)
+    c4_bad = next(c for c in bad_res["checks"] if c["id"] == "c4_pcheck")
+    assert c4_bad["status"] == "fail"
+    assert "P-CHECK-1" in c4_bad["detail"]
+
+    good_tgz = _make_tgz(
+        {"@dsh-web/ui": "1.0.0"},
+        "window.__ModuleLoader__.load({ id: 'dsh-demo-doc-app', factory: () => ({ inject: ['slots'], apply() {} }) });\n",
+    )
+    good_res = run_preflight_check(filename="dsh-demo-doc-app-0.1.0.tgz", raw_bytes=good_tgz)
+    c4_good = next(c for c in good_res["checks"] if c["id"] == "c4_pcheck")
+    assert c4_good["status"] == "pass"
+
+
+def test_front_proxy_inspect_guardrail_permits_readonly_buffer_only():
+    import subprocess
+
+    script = r"""
+const fs = require("node:fs");
+const src = fs.readFileSync("deploy/instance/front-proxy.cjs", "utf8");
+const m = src.match(/function checkInspectGuardrail[\s\S]*?\n\}/);
+if (!m) process.exit(2);
+const fn = new Function(m[0] + "; return checkInspectGuardrail;")();
+const ro = fn("POST", "/user/alice/univer-api/buffer-open?name=a.docx&editable=false", "/univer-api/buffer-open");
+const rw = fn("POST", "/user/alice/univer-api/buffer-open?name=a.docx&editable=true", "/univer-api/buffer-open");
+const exp = fn("POST", "/user/alice/univer-api/buffer-export?id=abc", "/univer-api/buffer-export");
+const cls = fn("POST", "/user/alice/univer-api/buffer-close?id=abc", "/univer-api/buffer-close");
+if (ro.blocked || cls.blocked || !rw.blocked || !exp.blocked) {
+  console.error({ ro, rw, exp, cls });
+  process.exit(1);
+}
+"""
+    proc = subprocess.run(["node", "-e", script], cwd=REPO, capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr or proc.stdout

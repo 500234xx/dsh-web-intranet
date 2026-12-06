@@ -150,7 +150,7 @@ description: 对照通信机房巡检分级判定细则分析巡检记录，并�
 | **无头 LibreOffice 与 Java 17 公共引擎** | 独立无状态公共容器 `doc-service`（`libreoffice-*-nogui` + `openjdk-17-jre-headless` + 思源黑体 `fonts-noto-cjk`） | 剥离出员工个人容器（单实例上限收敛为 `3g`），集中提供高保真 `.doc / .xls / .ppt` 转换与 PDF/PNG 渲染，信号量限流且 `finally:` 即焚零文件留存；员工容器内 `/opt/dsh-runtime/office/program/soffice` 提供透明远端转换桥接脚本 |
 | **全格式归档流式解压** | `7z`（`7zip` + `p7zip-rar`）、`zip / unzip`、`qpdf`、`poppler-utils` | 员工容器与 `doc-service` 均内置 `/opt/dsh-runtime/7zip/7z`，完整支持 `.rar`（含 RAR4/RAR5）、`.7z`、`.zip` 列表探测与单成员流式限额提取 |
 | **中文图表与文本解析** | `matplotlib`（预置 `Noto Sans CJK SC`）、`Pillow`、`beautifulsoup4`、`lxml`、`pyyaml` | 绘制柱状图、折线图中文标题与坐标轴清晰零乱码 |
-| **宿主文档与前端黄金 npm 包** | `@dsh-web/ui`、`jszip@3.10.1`、`@xmldom/xmldom@0.9.12`、`pdfjs-dist@6.2.108`、`@napi-rs/canvas@1.0.8`、`sharp@0.35.4`（含 Linux x64 原生二进制子包）及 `echarts`、`xlsx`、`marked`、`dompurify`、`axios`、`dayjs`、`lodash-es`、`lucide-react`、`clsx`、`zustand`、`zod` | 全部预发布至内网 `verdaccio`，插件与业务应用 `.tgz` 仅需打包纯业务代码（`< 5MB`），安装时离线拉取宿主解析与光栅化依赖并在 Node 22 下直接 `import` |
+| **宿主文档与前端黄金 npm 包** | `@dsh-web/ui`（含 `<DocumentSurface />`、`openDocumentSidebar()`、`mountOfficeBuffer()` 统一文档预览编辑接缝）、`jszip@3.10.1`、`@xmldom/xmldom@0.9.12`、`pdfjs-dist@6.2.108`、`@napi-rs/canvas@1.0.8`、`sharp@0.35.4`（含 Linux x64 原生二进制子包）及 `echarts`、`xlsx`、`marked`、`dompurify`、`axios`、`dayjs`、`lodash-es`、`lucide-react`、`clsx`、`zustand`、`zod` | 全部预发布至内网 `verdaccio`，插件与业务应用 `.tgz` 仅需打包纯业务代码（`< 5MB`），内嵌或右侧栏文档预览编辑统一复用 `@dsh-web/ui`（严禁私自打包 `superdoc` 等第二套办公编辑器），安装时离线拉取宿主解析与光栅化依赖并在 Node 22 下直接 `import` |
 
 - **复合脚本型 `SKILL.md` 标准模板**：
 
@@ -493,7 +493,7 @@ window.__ModuleLoader__.load({
 ### 5.2 插件准入防撞车六维必检门禁（`P-CHECK-1` ~ `P-CHECK-6`）与标准导入闭环
 
 1. **插件准入与防撞车六维必检红线**（任何自研或引入的工作台插件入库前必须逐条核验）：
-   - **`P-CHECK-1` 能力域唯一（零重复造轮子）**：先核对平台已内置的 11 款工作台插件职责域（如办公文档在线预览编辑已统一归口 `dsh-univer-office`、内网统一认证与邮箱会话同步归口 `dsh-sgcc-sso-auth`、流程图与长表增强归口 `dsh-md-plus`、交互数据卡片归口 `dsh-genui`），同一能力域只保留唯一主责插件，严禁引入功能撞车的同类插件；
+   - **`P-CHECK-1` 能力域唯一（零重复造轮子）**：先核对平台已内置的 11 款工作台插件职责域（如办公文档在线预览编辑已统一归口 `dsh-univer-office` 并通过 `@dsh-web/ui` `<DocumentSurface />`、`openDocumentSidebar()`、`mountOfficeBuffer()` 向全平台插件开放复用、内网统一认证与邮箱会话同步归口 `dsh-sgcc-sso-auth`、流程图与长表增强归口 `dsh-md-plus`、交互数据卡片归口 `dsh-genui`），同一能力域只保留唯一主责插件，严禁引入功能撞车的同类插件或在业务包内捆绑 `superdoc` 等重复办公编辑器；
    - **`P-CHECK-2` 前端槽位、浮层与品牌视觉正交**：平台已停用 `@deepseek-ai/dsh-client-ui-plugin-manager` 与 `@deepseek-ai/dsh-client-ui-settings-plugins`，**严禁**在 `dsh.client.inject` 中声明已停用模块；核清独占槽位与文件后缀 `exts` 无抢占，严禁在页面右下角挂载常驻高 `z-index` 悬浮按钮遮挡右侧栏面板，严禁在弹窗或导出图片回显上游小鲸鱼徽标与官方外文字标；
    - **`P-CHECK-3` JupyterHub 子路径与 HTTPS/WSS 同源适配**：员工工作台运行在 `/user/<username>/` 子路径下；前端发起 `fetch`、`EventSource`、`<script>`、`<iframe>` 请求时须使用相对路径（如 `'api/dsh-custom-panel/status'`）或动态拼接 `/user/<username>` 前缀，且 WebSocket 在 HTTPS 环境下严禁将 `wss:` 降级为明文 `ws:`；
    - **`P-CHECK-4` 智能体工具、技能与数字员工零矛盾**：工作台插件严禁私自调用 `agentPresets.register()` 注册未受控数字员工或引用已停用工具（`tool-office`、`tool-plugin-manager`、`tool-schedule`），严禁在提示词中要求修改 `.dsh/profiles/` 配置文件或向用户裸露底层容器绝对路径；

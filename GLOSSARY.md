@@ -33,7 +33,7 @@
 
 - **资料库（Personal Hierarchical Library）**：与本人容器 `/home/dsh/工作空间` 1:1 贯通的纯个人多级目录文件管理与问答资料空间，内置 **7 天防误删回收站（`.trash/`）** 与空间配额水位条，支持三级问答范围挂载与 `@` 快捷引用。
 - **办公文档预览编辑一体、`.ofd` 原生解析与旧版格式零篡改预览**：
-  - `.xlsx / .csv / .tsv / .docx / .pptx / .univer` 由去水印定制版 **`dsh-univer-office@0.6.2`** 独家接管，点开即改、防抖自动回写原文件；
+  - `.xlsx / .csv / .tsv / .docx / .pptx / .univer` 由去水印定制版 **`dsh-univer-office@0.6.2`**（Apache-2.0）独家接管，并通过 `@dsh-web/ui` 暴露标准组件与编程接缝（`<DocumentSurface />`、`openDocumentSidebar()`、`mountOfficeBuffer()`），统一支撑对话交付物右侧分屏、个人资料库页内右侧分屏抽屉（默认只读预览、一键切换在线编辑自动回存）以及各业务应用页内受控版本锁改稿（严禁业务插件自带 `superdoc` 等第二套重型办公编辑器）；
   - `.ofd` 电子公文与数电发票由 `doc-service` 复用 Apache-2.0 `OFDRW` 原生转 PDF/高清 PNG 预览并抽取结构化正文；
   - `.doc / .xls / .ppt` 采用原件零篡改 PDF 只读保真预览 + 显式一键转为新版进 Univer 编辑；
   - 容器内置开源公文四体并支持通过 `/opt/dsh-fonts` 只读挂载 49 款国网公文、微软雅黑/等线、超大生僻字（ExtB/ExtG）与数学公式真字库，按需异步流式向前端下发 `@font-face`。

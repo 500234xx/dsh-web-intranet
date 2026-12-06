@@ -335,6 +335,14 @@ def test_community_bundles_jupyterhub_subpath_and_intranet_purification(tmp_path
     assert "meta.bridgeVer === __OB_BRIDGE_SCHEMA_VER" in u_host
     assert '"/univer-api/office-reload"' in u_host
     assert '"/univer-api/office-save"' in u_host
+    assert '"/univer-api/buffer-open"' in u_host
+    assert '"/univer-api/buffer-state"' in u_host
+    assert '"/univer-api/buffer-export"' in u_host
+    assert '"/univer-api/buffer-close"' in u_host
+    assert 'sessionId === "__buffer__"' in u_host
+    assert 'sessionId === "__workspace__"' in u_host
+    assert "<title>Univer</title>" in u_html
+    assert '<div id="app"></div>' in u_html
     assert "window.location.pathname.match" in u_client
     assert "__jhp && body" in u_client
     assert '"*.xlsx"' in u_client and '"*.docx"' in u_client and '"*.pptx"' in u_client and '"*.csv"' in u_client
