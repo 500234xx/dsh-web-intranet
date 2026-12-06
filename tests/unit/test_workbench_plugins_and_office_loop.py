@@ -3023,6 +3023,7 @@ assert.equal(sanitizeServerErrorText("服务连接超时，请稍后重试"), "�
     class _FakeHubAuth:
         state_cookie_name = "jupyterhub-user-dengjunlin-oauth-state"
         cookie_path = "/user/dengjunlin/"
+        cookie_options: dict[str, object] = {}
 
         def set_state_cookie(self, handler, next_url=None):
             return "legacy"
@@ -3030,21 +3031,25 @@ assert.equal(sanitizeServerErrorText("服务连接超时，请稍后重试"), "�
         def generate_state(self, next_url=None, **extra_state):
             return json.dumps({"next_url": next_url or "", **extra_state})
 
-        def _set_cookie(self, _handler, name, value, **_kwargs):
-            issued_cookies.append((name, value))
-
         def _clear_cookie(self, *_args, **_kwargs):
             pass
 
+    def _make_empty_handler():
+        return types.SimpleNamespace(
+            request=types.SimpleNamespace(cookies={}, headers={}, protocol="https"),
+            set_secure_cookie=lambda name, val, **kw: issued_cookies.append((name, val, kw)),
+        )
+
     fake_auth = _FakeHubAuth()
     proxy_mod._install_concurrent_safe_state_cookies(fake_auth)
-    empty_handler_a = types.SimpleNamespace(request=types.SimpleNamespace(cookies={}))
-    empty_handler_b = types.SimpleNamespace(request=types.SimpleNamespace(cookies={}))
+    empty_handler_a = _make_empty_handler()
+    empty_handler_b = _make_empty_handler()
     st_a = fake_auth.set_state_cookie(empty_handler_a, next_url="/user/dengjunlin/")
     st_b = fake_auth.set_state_cookie(empty_handler_b, next_url="/user/dengjunlin/api/ping")
     assert len(issued_cookies) == 2
-    name_a, _ = issued_cookies[0]
-    name_b, _ = issued_cookies[1]
+    name_a, _, kw_a = issued_cookies[0]
+    name_b, _, _ = issued_cookies[1]
+    assert kw_a.get("httponly") is True and kw_a.get("max_age") == 600 and kw_a.get("secure") is True
     assert name_a.startswith("jupyterhub-user-dengjunlin-oauth-state-")
     assert name_b.startswith("jupyterhub-user-dengjunlin-oauth-state-")
     assert name_a != name_b

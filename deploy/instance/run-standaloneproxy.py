@@ -16,7 +16,6 @@ import logging
 import os
 import re
 import secrets
-import time
 from pathlib import Path
 
 
@@ -66,20 +65,31 @@ def _install_concurrent_safe_state_cookies(hub_auth) -> None:
                     hub_auth._clear_cookie(handler, stale_name, path=hub_auth.cookie_path)
 
         gen_state = getattr(hub_auth, "generate_state", None)
-        set_cookie_fn = getattr(hub_auth, "_set_cookie", None)
-        if callable(gen_state) and callable(set_cookie_fn):
+        set_secure_cookie_fn = getattr(handler, "set_secure_cookie", None)
+        if callable(gen_state) and callable(set_secure_cookie_fn):
             suffix = secrets.token_urlsafe(9).replace("-", "").replace("_", "")[:12] or secrets.token_hex(6)
             cookie_name = f"{hub_auth.state_cookie_name}-{suffix}"
-            extra_state = {"cookie_name": cookie_name}
-            b64_state = gen_state(next_url, **extra_state)
-            set_cookie_fn(
-                handler,
-                cookie_name,
-                b64_state,
-                expires_days=None,
-                expires=time.time() + 600,
-            )
-            return b64_state
+            state_id = gen_state(next_url, cookie_name=cookie_name)
+            kwargs: dict[str, object] = {
+                "path": hub_auth.cookie_path,
+                "httponly": True,
+                "max_age": 600,
+            }
+            public_url = (os.getenv("JUPYTERHUB_PUBLIC_URL") or "").strip().lower()
+            req = getattr(handler, "request", None)
+            xfp = (req.headers.get("X-Forwarded-Proto") if req is not None and getattr(req, "headers", None) else "") or ""
+            req_proto = str(xfp.split(",")[0].strip() or getattr(req, "protocol", "") or "").lower()
+            if public_url:
+                if public_url.startswith("https://"):
+                    kwargs["secure"] = True
+            elif req_proto == "https":
+                kwargs["secure"] = True
+            no_override_keys = set(kwargs.keys()) | {"expires_days", "expires"}
+            for key, value in (getattr(hub_auth, "cookie_options", None) or {}).items():
+                if str(key).lower() not in no_override_keys:
+                    kwargs[key] = value
+            set_secure_cookie_fn(cookie_name, state_id, **kwargs)
+            return state_id
 
         return orig_set_state_cookie(handler, next_url=next_url)
 
@@ -162,11 +172,14 @@ def _build_server_class():
                 raise HTTPError(403, "oauth state does not match. Try logging in again.")
 
             # 仅在 arg_state == cookie_state 校验通过后清除当前单条 state Cookie，绝不提前误删并发回调的同名 Cookie
-            self.hub_auth._clear_cookie(self, cookie_name, path=self.hub_auth.cookie_path)
             next_url = _safe_local_redirect_url(
                 self.hub_auth.get_next_url(cookie_state),
                 self.hub_auth.base_url,
             )
+            self.hub_auth._clear_cookie(self, cookie_name, path=self.hub_auth.cookie_path)
+            clear_state_fn = getattr(self.hub_auth, "clear_oauth_state", None)
+            if callable(clear_state_fn):
+                clear_state_fn(cookie_state)
 
             loop = asyncio.get_running_loop()
             done_fut = loop.create_future()
@@ -260,7 +273,9 @@ def _build_server_class():
             )
 
             proxy_handler, proxy_kwargs = self.make_proxy_handler()
-            hub_auth_cls = getattr(proxy_handler, "hub_auth_class", None)
+            hub_auth_cls = getattr(proxy_handler, "hub_auth_class", None) or getattr(
+                HubOAuthenticated, "hub_auth_class", None
+            )
             if hub_auth_cls is not None and hasattr(hub_auth_cls, "instance"):
                 hub_auth = hub_auth_cls.instance(config=self.config)
                 hub_auth.cache_max_age = 600
