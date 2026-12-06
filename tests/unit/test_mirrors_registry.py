@@ -1698,9 +1698,19 @@ def test_doc_runtime_golden_native_bundles_and_host_business_app_contracts(tmp_p
         "7zip",
         "p7zip-rar",
         "USER docsvc",
+        "AS ofd-builder",
+        "COPY --from=ofd-builder /build/target/ofdrw-renderer.jar /opt/dsh-runtime/ofdrw-renderer.jar",
+        "cn.dsh.doc.ofd.FixtureMain",
+        "cn.dsh.doc.ofd.RenderMain",
     ):
         assert req_docsvc in docsvc_dockerfile_txt, f"doc-service Dockerfile missing token: {req_docsvc}"
     assert "xserver-xorg" not in docsvc_dockerfile_txt
+    assert "COPY vendor/ofdrw-renderer.jar" not in docsvc_dockerfile_txt
+    assert "cn.dsh.audit.ofd" not in docsvc_dockerfile_txt
+    docsvc_app_txt = (REPO_ROOT / "deploy/doc-service/app.py").read_text(encoding="utf-8")
+    assert "cn.dsh.doc.ofd.RenderMain" in docsvc_app_txt
+    assert "cn.dsh.audit.ofd" not in docsvc_app_txt
+    assert (REPO_ROOT / "deploy/doc-service/ofdrw-renderer/pom.xml").is_file()
 
     assert 'export DSH_DOC_RUNTIME_DIR="${DSH_DOC_RUNTIME_DIR:-/opt/dsh-runtime}"' in start_sh_txt
     assert 'export DSH_OPEN_API_URL="${DSH_OPEN_API_URL:-http://127.0.0.1:18935/api/open/v1}"' in start_sh_txt

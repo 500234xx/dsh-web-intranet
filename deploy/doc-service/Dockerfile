@@ -1,3 +1,11 @@
+FROM maven:3.9-eclipse-temurin-17 AS ofd-builder
+
+WORKDIR /build
+COPY ofdrw-renderer/pom.xml /build/pom.xml
+RUN mvn -B -q dependency:go-offline
+COPY ofdrw-renderer/src /build/src
+RUN mvn -B -q package -DskipTests
+
 FROM python:3.12-slim-bookworm
 
 ENV LANG=C.UTF-8 \
@@ -31,7 +39,7 @@ COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
 
 COPY app.py /app/app.py
-COPY vendor/ofdrw-renderer.jar /opt/dsh-runtime/ofdrw-renderer.jar
+COPY --from=ofd-builder /build/target/ofdrw-renderer.jar /opt/dsh-runtime/ofdrw-renderer.jar
 
 RUN useradd -m -s /bin/bash docsvc && chown -R docsvc:docsvc /app \
     && chmod 0644 /opt/dsh-runtime/ofdrw-renderer.jar \
@@ -90,7 +98,7 @@ try:
             "-Djava.awt.headless=true",
             "-cp",
             str(ofd_jar),
-            "cn.dsh.audit.ofd.FixtureMain",
+            "cn.dsh.doc.ofd.FixtureMain",
             str(ofd_sample),
             "渝电小信OFD版式公文自检",
         ],
@@ -102,7 +110,7 @@ try:
             "-Djava.awt.headless=true",
             "-cp",
             str(ofd_jar),
-            "cn.dsh.audit.ofd.RenderMain",
+            "cn.dsh.doc.ofd.RenderMain",
             str(ofd_sample),
             str(ofd_out),
             "200",
@@ -112,6 +120,8 @@ try:
         check=True,
     )
     assert (ofd_out / "pages.tsv").is_file() and (ofd_out / "page-count.txt").read_text("utf-8").strip() == "1"
+    assert (ofd_out / "images" / "0.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+    assert "渝电小信OFD版式公文自检" in (ofd_out / "page-0.txt").read_text("utf-8")
 
     rar_b64 = (
         "UmFyIRoHAQAzkrXlCgEFBgAFAQGAgACHVkikNgIDC6cABKcApIMCsHlRoYAAARjn"

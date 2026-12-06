@@ -286,7 +286,7 @@ def _invoke_ofdrw_renderer(ofd_path: Path, out_dir: Path, max_pages: int = 200) 
         [
             "-cp",
             jar_path,
-            "cn.dsh.audit.ofd.RenderMain",
+            "cn.dsh.doc.ofd.RenderMain",
             str(ofd_path),
             str(out_dir),
             str(max(1, min(int(max_pages or 200), 500))),
@@ -320,7 +320,7 @@ def _render_ofd_bundle(raw_bytes: bytes, work_dir: Path, max_pages: int = 200) -
         cols = raw_line.split("\t")
         if len(cols) < 6:
             continue
-        # cn.dsh.audit.ofd.RenderMain pages.tsv 列格式：
+        # cn.dsh.doc.ofd.RenderMain pages.tsv 列格式：
         # 0:index(0-based)  1:width_mm  2:height_mm  3:imageName(in images/)  4:textName(page-<i>.txt)  5:hasVisual(0|1)
         raw_idx = int(cols[0])
         pno = raw_idx + 1 if raw_idx == row_idx else max(1, raw_idx)

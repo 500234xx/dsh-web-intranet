@@ -1,0 +1,4 @@
+__pycache__/
+*.pyc
+vendor/*.jar
+ofdrw-renderer/target/

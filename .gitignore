@@ -40,8 +40,9 @@ deploy/fonts/*.woff
 deploy/fonts/*.woff2
 !deploy/fonts/README.md
 
-# Local vendor binary JARs (e.g. shaded ofdrw-renderer.jar baked into doc-service image)
+# Local vendor binary JARs & Maven target outputs (ofdrw-renderer is multi-stage built in Dockerfile)
 deploy/doc-service/vendor/*.jar
+deploy/doc-service/ofdrw-renderer/target/
 deploy/tls/*.crt
 deploy/tls/*.key
 deploy/tls/*.csr
