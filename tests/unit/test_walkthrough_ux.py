@@ -6,6 +6,7 @@ import asyncio
 import datetime
 import importlib
 import importlib.util
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -274,8 +275,6 @@ def test_preflight_rejects_duplicate_office_editors_and_allows_ui_kit_bridge():
 
 
 def test_front_proxy_inspect_guardrail_permits_readonly_buffer_only():
-    import subprocess
-
     script = r"""
 const fs = require("node:fs");
 const src = fs.readFileSync("deploy/instance/front-proxy.cjs", "utf8");
@@ -297,11 +296,36 @@ if (ro.blocked || pg.blocked || cls.blocked || !rw.blocked || !exp.blocked) {
 
 
 def test_unified_flows_voice_toolbox_palette_and_prewarm(monkeypatch, tmp_path):
-    # 1. CommandPalette 业务应用去重 + notranslate 防浏览器误弹翻译条
+    # 1. CommandPalette 业务应用去重（含 /panel 子路径与 -desktop 后缀归一化）+ 顶栏横幅 Drawer/Modal 避让 + notranslate
     palette_src = (REPO / "deploy/instance/plugins/dsh-web-nav/src/CommandPalette.jsx").read_text("utf-8")
     nav_client_src = (REPO / "deploy/instance/plugins/dsh-web-nav/src/client.jsx").read_text("utf-8")
-    assert "deriveShortSlotKeys" in palette_src
+    components_css = (REPO / "deploy/instance/ui-kit/src/components.css").read_text("utf-8")
+    dist_css = (REPO / "deploy/instance/ui-kit/dist/qingheng.css").read_text("utf-8")
+    ui_utils_src = (REPO / "deploy/instance/ui-kit/src/utils.js").read_text("utf-8")
+    assert "deriveShortSlotKeys" in palette_src and "seenAppTitles" in palette_src
     assert 'setAttribute("translate", "no")' in nav_client_src or "translate" in nav_client_src
+    assert "top: calc(var(--q-top-banner-h, 0px) + 8px);" in components_css
+    assert "top: calc(var(--q-top-banner-h, 0px) + 8px);" in dist_css
+    assert "max-height: calc(100vh - var(--q-top-banner-h, 0px) - 48px);" in components_css
+    assert "QINGHENG_STYLE_VERSION = '6'" in ui_utils_src
+
+    slot_dedup_js = r"""
+const fs = require("node:fs");
+const assert = require("node:assert");
+const src = fs.readFileSync("deploy/instance/plugins/dsh-web-nav/src/CommandPalette.jsx", "utf8");
+const m = src.match(/export function deriveShortSlotKeys[\s\S]*?\n\}/);
+if (!m) process.exit(2);
+const fnBody = m[0].replace(/^export\s+/, "");
+const deriveShortSlotKeys = new Function(fnBody + "; return deriveShortSlotKeys;")();
+const supAppKeys = new Set(deriveShortSlotKeys("dsh-web-supervision"));
+const supSlotKeys = deriveShortSlotKeys("dsh-web-supervision/panel");
+assert.ok(supSlotKeys.some((k) => supAppKeys.has(k)), "dsh-web-supervision/panel must match dsh-web-supervision");
+const audAppKeys = new Set(deriveShortSlotKeys("dsh-web-audit"));
+const audSlotKeys = deriveShortSlotKeys("audit-desktop");
+assert.ok(audSlotKeys.some((k) => audAppKeys.has(k)), "audit-desktop must match dsh-web-audit");
+"""
+    proc_dedup = subprocess.run(["node", "-e", slot_dedup_js], cwd=REPO, capture_output=True, text=True, check=False)
+    assert proc_dedup.returncode == 0, proc_dedup.stderr or proc_dedup.stdout
 
     # 2. 工具箱收敛为三栏且零「重点推广/重点推荐」置顶噪音，对话底栏语音与会议纪要合一
     toolbox_src = (REPO / "deploy/instance/plugins/dsh-web-market/src/toolbox/ToolboxPage.jsx").read_text("utf-8")

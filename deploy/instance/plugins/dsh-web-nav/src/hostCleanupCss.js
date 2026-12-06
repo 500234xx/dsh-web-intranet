@@ -271,7 +271,10 @@ span[class*="_hostStatus"]:has(+ [data-presented-files-row]) {
 /* 设置弹窗两栏骨架 */
 .dsh-st-overlay {
   position: fixed;
-  inset: 0;
+  top: var(--q-top-banner-h, 0px);
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: 1000;
   display: flex;
   align-items: center;
@@ -292,7 +295,7 @@ span[class*="_hostStatus"]:has(+ [data-presented-files-row]) {
     'title header'
     'nav options';
   width: 720px;
-  height: min(600px, calc(100vh - 56px));
+  height: min(600px, calc(100vh - var(--q-top-banner-h, 0px) - 48px));
   max-width: calc(100vw - 32px);
   border-radius: var(--q-r-lg);
   overflow: hidden;
@@ -715,7 +718,10 @@ html[data-dsh-inspect-mode="true"] button[aria-label*="Terminal" i] {
 /* Ctrl/Cmd + K 极速毛玻璃指令面板 */
 .q-cmdk-scrim {
   position: fixed;
-  inset: 0;
+  top: var(--q-top-banner-h, 0px);
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: 1200;
   background: var(--q-scrim);
   display: flex;
@@ -726,7 +732,7 @@ html[data-dsh-inspect-mode="true"] button[aria-label*="Terminal" i] {
 }
 .q-cmdk-dialog {
   width: min(640px, 100%);
-  max-height: min(560px, calc(100vh - 120px));
+  max-height: min(560px, calc(100vh - var(--q-top-banner-h, 0px) - 120px));
   display: flex;
   flex-direction: column;
   border-radius: var(--q-r-lg);

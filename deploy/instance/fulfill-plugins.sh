@@ -24,6 +24,7 @@ export npm_config_fetch_retry_maxtimeout=3000
 RECORD="$DSH_HOME/.market-fulfilled"
 BUNDLE_STAMP="$DSH_HOME/.market-bundle-sha256"
 RESET_STAMP="$DSH_HOME/.profile-reset-nonce"
+DIGEST_FILE="$DSH_HOME/.market-pkg-digests.json"
 GOLDEN_DIR="/opt/dsh-web/golden-profile"
 IMAGE_BUNDLE_SHA_FILE="/opt/dsh-web/market-bundles/.bundle-sha256"
 PROFILE_PKG="$DSH_HOME/profiles/web/package.json"
@@ -32,6 +33,7 @@ touch "$RECORD"
 
 purge_pnpm_caches() {
     rm -rf "$HOME/.cache/pnpm" "$HOME/.pnpm-state" "$HOME/.local/share/pnpm/store" \
+           "${NPM_CONFIG_STORE_DIR}"/*/metadata* "${NPM_CONFIG_STORE_DIR}"/metadata* \
            "$DSH_HOME/profiles/web/pnpm-lock.yaml" \
            "$DSH_HOME/profiles/web/node_modules/.pnpm/lock.yaml" 2>/dev/null || true
 }
@@ -50,6 +52,7 @@ fi
 # 声明清单 → "name@version" 行（kind=plugin）。平台暂不可达时跳过本轮对账。
 LIST="$(mktemp)"
 RESET_NONCE_FILE="$(mktemp)"
+REMOTE_DIGESTS_FILE="$(mktemp)"
 OK_FLAG="$(mktemp)"
 rm -f "$OK_FLAG"
 if curl -sS -m 8 -H "Authorization: token ${JUPYTERHUB_API_TOKEN}" \
@@ -71,6 +74,7 @@ def clean_folder(raw):
     return s
 
 folders = ["个人上传与笔记", "通用助手"]
+remote_digests = {}
 for r in rows:
     kind = r.get("kind")
     if kind == "plugin":
@@ -81,8 +85,11 @@ for r in rows:
             except Exception:
                 spec = {}
         name, ver = r.get("item"), spec.get("version")
+        tar_sha = str(spec.get("tarballSha256") or spec.get("sha256") or "").strip().lower()
         if name and ver:
             print(f"{name}@{ver}")
+            if tar_sha:
+                remote_digests[str(name)] = tar_sha
         for np_item in (spec.get("nativePresets") or []):
             if isinstance(np_item, dict) and str(np_item.get("presetId") or "").strip():
                 np_title = clean_folder(np_item.get("title") or r.get("title") or "")
@@ -99,6 +106,8 @@ for r in rows:
         title = clean_folder((p or {}).get("title") or r.get("title") or "")
         if title and title not in folders:
             folders.append(title)
+
+pathlib.Path(sys.argv[3]).write_text(json.dumps(remote_digests, ensure_ascii=False), "utf-8")
 
 dsh_home = pathlib.Path(os.environ.get("DSH_HOME") or "/home/dsh/.dsh")
 custom_dir = dsh_home / "custom-presets"
@@ -124,11 +133,11 @@ for name in folders:
     cand = (real_ws / name).resolve()
     if cand.parent == real_ws and not cand.is_symlink():
         cand.mkdir(parents=True, exist_ok=True)
-' "${LIST}.raw" "$RESET_NONCE_FILE" > "$LIST" && touch "$OK_FLAG"
+' "${LIST}.raw" "$RESET_NONCE_FILE" "$REMOTE_DIGESTS_FILE" > "$LIST" && touch "$OK_FLAG"
 fi
 rm -f "${LIST}.raw"
 
-[ -f "$OK_FLAG" ] || { rm -f "$LIST" "$RESET_NONCE_FILE" "$OK_FLAG"; exit 0; }
+[ -f "$OK_FLAG" ] || { rm -f "$LIST" "$RESET_NONCE_FILE" "$REMOTE_DIGESTS_FILE" "$OK_FLAG"; exit 0; }
 
 REMOTE_RESET_NONCE="$(cat "$RESET_NONCE_FILE" 2>/dev/null || true)"
 rm -f "$RESET_NONCE_FILE"
@@ -139,7 +148,7 @@ fi
 if [ -n "$REMOTE_RESET_NONCE" ] && [ "$REMOTE_RESET_NONCE" != "$LOCAL_RESET_NONCE" ]; then
     echo "[dsh-web] 收到插件运行环境重置指令 (${REMOTE_RESET_NONCE})，恢复镜像黄金 Profile" >&2
     purge_pnpm_caches
-    rm -rf "$DSH_HOME/profiles/web" "$DSH_HOME/.reset-golden-profile" 2>/dev/null || true
+    rm -rf "$DSH_HOME/profiles/web" "$DSH_HOME/.reset-golden-profile" "$DIGEST_FILE" 2>/dev/null || true
     if [ -d "$GOLDEN_DIR" ] && [ -f "$GOLDEN_DIR/package.json" ]; then
         mkdir -p "$DSH_HOME/profiles/web"
         _g_dev="$(stat -c '%d' "$GOLDEN_DIR" 2>/dev/null || true)"
@@ -198,6 +207,7 @@ if pkg_file.is_file():
     pkg_file.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", "utf-8")
 ' "$PROFILE_PKG" 2>/dev/null || true
     : > "$RECORD"
+    rm -f "$DIGEST_FILE" 2>/dev/null || true
 fi
 
 # ① 先卸：汇总 .market-fulfilled、profile dependencies 与 dsh.profile.bundles 里所有非系统预装插件，
@@ -230,6 +240,55 @@ for name in sorted(seen):
     print(name)
 ' "$RECORD" "$PROFILE_PKG" > "$CANDIDATES"
 
+drop_saved_digest() {
+    [ -f "$DIGEST_FILE" ] || return 0
+    python3 -c '
+import json, pathlib, sys
+p, key = pathlib.Path(sys.argv[1]), sys.argv[2]
+try:
+    d = json.loads(p.read_text("utf-8"))
+except Exception:
+    d = {}
+if isinstance(d, dict) and key in d:
+    d.pop(key, None)
+    p.write_text(json.dumps(d, ensure_ascii=False, indent=2) + "\n", "utf-8")
+' "$DIGEST_FILE" "$1" 2>/dev/null || true
+}
+
+cleanup_profile_pkg_entry() {
+    python3 -c '
+import json, pathlib, shutil, sys
+pkg_file = pathlib.Path(sys.argv[1])
+target = sys.argv[2]
+if pkg_file.is_file():
+    data = json.loads(pkg_file.read_text("utf-8"))
+    changed = False
+    deps = data.get("dependencies")
+    if isinstance(deps, dict) and target in deps and not str(deps[target]).startswith("file:"):
+        deps.pop(target, None)
+        changed = True
+    prof = (data.get("dsh") or {}).get("profile")
+    if isinstance(prof, dict) and isinstance(prof.get("bundles"), list) and target in prof["bundles"]:
+        prof["bundles"] = [b for b in prof["bundles"] if b != target]
+        changed = True
+    if changed:
+        pkg_file.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", "utf-8")
+nm_root = pkg_file.parent / "node_modules"
+nm_target = nm_root / pathlib.Path(*target.split("/"))
+if nm_target.exists() or nm_target.is_symlink():
+    if nm_target.is_symlink() or nm_target.is_file():
+        nm_target.unlink(missing_ok=True)
+    else:
+        shutil.rmtree(nm_target, ignore_errors=True)
+pnpm_dir = nm_root / ".pnpm"
+if pnpm_dir.is_dir():
+    pnpm_prefix = target.replace("/", "+") + "@"
+    for entry in pnpm_dir.iterdir():
+        if entry.name.startswith(pnpm_prefix):
+            shutil.rmtree(entry, ignore_errors=True)
+' "$PROFILE_PKG" "$1" 2>/dev/null || true
+}
+
 WANTED_NAMES=" $(sed 's/@[^@]*$//' "$LIST" | tr '\n' ' ') "
 while IFS= read -r name; do
     [ -n "$name" ] || continue
@@ -250,6 +309,7 @@ if (target in deps and not str(deps[target]).startswith("file:")) or target in b
     if [ "$in_pkg" != "1" ]; then
         grep -vxF "$name" "$RECORD" > "$RECORD.tmp" || true
         mv "$RECORD.tmp" "$RECORD"
+        drop_saved_digest "$name"
         continue
     fi
     echo "[dsh-web] 声明已撤或插件已退役，卸载 ${name}" >&2
@@ -258,49 +318,46 @@ if (target in deps and not str(deps[target]).startswith("file:")) or target in b
         mv "$RECORD.tmp" "$RECORD"
     else
         echo "[dsh-web] CLI 卸载 ${name} 返回非零，执行 profile 清单兜底清理" >&2
-        python3 -c '
-import json, pathlib, shutil, sys
-pkg_file = pathlib.Path(sys.argv[1])
-target = sys.argv[2]
-if pkg_file.is_file():
-    data = json.loads(pkg_file.read_text("utf-8"))
-    changed = False
-    deps = data.get("dependencies")
-    if isinstance(deps, dict) and target in deps and not str(deps[target]).startswith("file:"):
-        deps.pop(target, None)
-        changed = True
-    prof = (data.get("dsh") or {}).get("profile")
-    if isinstance(prof, dict) and isinstance(prof.get("bundles"), list) and target in prof["bundles"]:
-        prof["bundles"] = [b for b in prof["bundles"] if b != target]
-        changed = True
-    if changed:
-        pkg_file.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", "utf-8")
-nm_target = pkg_file.parent / "node_modules" / pathlib.Path(*target.split("/"))
-if nm_target.exists() or nm_target.is_symlink():
-    if nm_target.is_symlink() or nm_target.is_file():
-        nm_target.unlink(missing_ok=True)
-    else:
-        shutil.rmtree(nm_target, ignore_errors=True)
-' "$PROFILE_PKG" "$name" 2>/dev/null || true
+        cleanup_profile_pkg_entry "$name"
         grep -vxF "$name" "$RECORD" > "$RECORD.tmp" || true
         mv "$RECORD.tmp" "$RECORD"
     fi
+    drop_saved_digest "$name"
 done < "$CANDIDATES"
 
-# ② 再装：单次比对 profile 找出全部缺失或需升版的插件，优先单次批量调用 dsh plugin add -w 合并解析与安装（多应用冷启耗时减半），
-#    仅在批量安装报错时自动清缓存并逐包降级重试，兼顾极速启动与单包故障隔离。
+# ② 再装：单次比对 profile 版本与制品 SHA-256 摘要找出全部缺失、升版或同版本重发的插件，
+#    优先单次批量调用 dsh plugin add -w 合并解析与安装，批量报错时自动清缓存并逐包降级重试。
 ADD_FAILED=0
 TO_ADD_FILE="$(mktemp)"
-python3 - "$LIST" "$PROFILE_PKG" "$RECORD" > "$TO_ADD_FILE" <<'PY'
+python3 - "$LIST" "$PROFILE_PKG" "$RECORD" "$REMOTE_DIGESTS_FILE" "$DIGEST_FILE" > "$TO_ADD_FILE" <<'PY'
 import json, pathlib, sys
 
-list_file, pkg_file, rec_file = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
+list_file = pathlib.Path(sys.argv[1])
+pkg_file = pathlib.Path(sys.argv[2])
+rec_file = pathlib.Path(sys.argv[3])
+remote_digests_file = pathlib.Path(sys.argv[4])
+saved_digests_file = pathlib.Path(sys.argv[5])
+
 deps = {}
 if pkg_file.is_file():
     try:
         deps = (json.loads(pkg_file.read_text("utf-8")).get("dependencies")) or {}
     except Exception:
         deps = {}
+
+remote_digests = {}
+if remote_digests_file.is_file():
+    try:
+        remote_digests = json.loads(remote_digests_file.read_text("utf-8")) or {}
+    except Exception:
+        remote_digests = {}
+
+saved_digests = {}
+if saved_digests_file.is_file():
+    try:
+        saved_digests = json.loads(saved_digests_file.read_text("utf-8")) or {}
+    except Exception:
+        saved_digests = {}
 
 recorded = set()
 if rec_file.is_file():
@@ -315,12 +372,16 @@ for raw in list_file.read_text("utf-8").splitlines():
     name, ver = spec[:at_idx], spec[at_idx + 1 :]
     raw_have = str(deps.get(name, ""))
     have_ver = "" if raw_have.startswith("file:") else raw_have.lstrip("^~")
-    if have_ver == ver:
+    want_sha = str(remote_digests.get(name) or "").strip().lower()
+    have_sha = str(saved_digests.get(name) or "").strip().lower()
+    digest_mismatch = bool(want_sha and have_sha != want_sha)
+    if have_ver == ver and not digest_mismatch:
         if name not in recorded:
             recorded.add(name)
             rec_changed = True
         continue
-    print(f"{spec}\t{have_ver}")
+    reason = "digest" if (have_ver == ver and digest_mismatch) else "version"
+    print(f"{spec}\t{have_ver}\t{reason}\t{want_sha}")
 
 if rec_changed:
     rec_file.write_text("\n".join(sorted(recorded)) + ("\n" if recorded else ""), "utf-8")
@@ -328,11 +389,34 @@ PY
 
 if [ -s "$TO_ADD_FILE" ]; then
     _TAB="$(printf '\t')"
+    HAS_DIGEST_REINSTALL=0
+    while IFS="$_TAB" read -r spec have_ver reason _; do
+        [ -n "$spec" ] || continue
+        if [ "$reason" = "digest" ]; then
+            HAS_DIGEST_REINSTALL=1
+            break
+        fi
+    done < "$TO_ADD_FILE"
+
+    if [ "$HAS_DIGEST_REINSTALL" -eq 1 ]; then
+        purge_pnpm_caches
+        while IFS="$_TAB" read -r spec have_ver reason _; do
+            [ -n "$spec" ] || continue
+            [ "$reason" = "digest" ] || continue
+            name="${spec%@*}"
+            echo "[dsh-web] 检测到同版本制品摘要更新 (${spec})，卸载旧缓存包并重装最新制品" >&2
+            dsh plugin --profile web remove "$name" >/tmp/fulfill-rm.log 2>&1 || true
+            cleanup_profile_pkg_entry "$name"
+        done < "$TO_ADD_FILE"
+    fi
+
     BATCH_SPECS=""
-    while IFS="$_TAB" read -r spec have_ver; do
+    while IFS="$_TAB" read -r spec have_ver reason _; do
         [ -n "$spec" ] || continue
         name="${spec%@*}"
-        if [ -n "$have_ver" ]; then
+        if [ "$reason" = "digest" ]; then
+            :
+        elif [ -n "$have_ver" ]; then
             echo "[dsh-web] 声明履约升级 ${name} ${have_ver} → ${spec}" >&2
         else
             echo "[dsh-web] 声明履约安装 ${spec}" >&2
@@ -340,29 +424,59 @@ if [ -s "$TO_ADD_FILE" ]; then
         BATCH_SPECS="${BATCH_SPECS:+$BATCH_SPECS }${spec}"
     done < "$TO_ADD_FILE"
 
+    ADDED_OK_FILE="$(mktemp)"
     # shellcheck disable=SC2086
     if [ -n "$BATCH_SPECS" ] && dsh plugin --profile web add -w $BATCH_SPECS >/tmp/fulfill-add.log 2>&1; then
-        while IFS="$_TAB" read -r spec _; do
+        while IFS="$_TAB" read -r spec _ _ want_sha; do
             [ -n "$spec" ] || continue
             name="${spec%@*}"
             grep -qxF "$name" "$RECORD" || echo "$name" >> "$RECORD"
+            printf '%s\t%s\n' "$name" "$want_sha" >> "$ADDED_OK_FILE"
         done < "$TO_ADD_FILE"
     else
         if grep -qE "ERR_PNPM_TARBALL_INTEGRITY|ERR_PNPM_OUTDATED_LOCKFILE|ERR_PNPM_LOCKFILE" /tmp/fulfill-add.log 2>/dev/null; then
             echo "[dsh-web] 检测到批量安装缓存完整性冲突，清理 pnpm 缓存后逐项重试" >&2
             purge_pnpm_caches
         fi
-        while IFS="$_TAB" read -r spec _; do
+        while IFS="$_TAB" read -r spec _ _ want_sha; do
             [ -n "$spec" ] || continue
             name="${spec%@*}"
             if dsh plugin --profile web add -w "$spec" >/tmp/fulfill-add.log 2>&1; then
                 grep -qxF "$name" "$RECORD" || echo "$name" >> "$RECORD"
+                printf '%s\t%s\n' "$name" "$want_sha" >> "$ADDED_OK_FILE"
             else
                 ADD_FAILED=1
                 echo "[dsh-web] 声明履约 ${spec} 失败（跳过，下次启动重试）" >&2
             fi
         done < "$TO_ADD_FILE"
     fi
+
+    if [ -s "$ADDED_OK_FILE" ]; then
+        python3 - "$DIGEST_FILE" "$ADDED_OK_FILE" <<'PY'
+import json, pathlib, sys
+digest_path, ok_path = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+saved = {}
+if digest_path.is_file():
+    try:
+        saved = json.loads(digest_path.read_text("utf-8")) or {}
+    except Exception:
+        saved = {}
+if not isinstance(saved, dict):
+    saved = {}
+changed = False
+for ln in ok_path.read_text("utf-8").splitlines():
+    if "\t" not in ln:
+        continue
+    pkg_name, sha = ln.split("\t", 1)
+    pkg_name, sha = pkg_name.strip(), sha.strip().lower()
+    if pkg_name and sha and saved.get(pkg_name) != sha:
+        saved[pkg_name] = sha
+        changed = True
+if changed:
+    digest_path.write_text(json.dumps(saved, ensure_ascii=False, indent=2) + "\n", "utf-8")
+PY
+    fi
+    rm -f "$ADDED_OK_FILE"
 fi
 rm -f "$TO_ADD_FILE"
 
@@ -370,4 +484,4 @@ if [ "$ADD_FAILED" -eq 0 ] && [ -n "$CURRENT_BUNDLE_SHA" ]; then
     printf '%s\n' "$CURRENT_BUNDLE_SHA" > "$BUNDLE_STAMP"
 fi
 
-rm -f "$LIST" "$OK_FLAG" "$CANDIDATES"
+rm -f "$LIST" "$OK_FLAG" "$CANDIDATES" "$REMOTE_DIGESTS_FILE"

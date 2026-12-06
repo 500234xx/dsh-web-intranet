@@ -3064,3 +3064,167 @@ assert.equal(sanitizeServerErrorText("服务连接超时，请稍后重试"), "�
     workshop_editor = (REPO_ROOT / "deploy/instance/plugins/dsh-web-market/src/workshop/WorkshopEditorPage.jsx").read_text("utf-8")
     assert "（PTC）" not in workshop_editor and "(PTC)" not in workshop_editor
 
+
+@pytest.mark.linux_only
+def test_fulfill_plugins_sh_reinstalls_same_version_when_tarball_sha256_changes(tmp_path):
+    """实跑 /bin/sh fulfill-plugins.sh：同版本 .tgz 重发（tarballSha256 变更或存量老卷未记录摘要）时自动清缓存重装，摘要一致时零开销跳过。"""
+    import http.server
+    import socketserver
+    import threading
+
+    sha_v1 = "1" * 64
+    sha_v2 = "2" * 64
+    state = {
+        "items": [
+            {
+                "kind": "plugin",
+                "item": "dsh-web-demo-app",
+                "title": "示例应用",
+                "spec": {"version": "0.7.0", "tarballSha256": sha_v1},
+            },
+            {
+                "kind": "plugin",
+                "item": "dsh-univer-office",
+                "title": "办公组件",
+                "spec": {"version": "0.6.2"},
+            },
+        ]
+    }
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            body = json.dumps({"profile_reset_nonce": "", "items": state["items"]}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    class ReusableServer(socketserver.TCPServer):
+        allow_reuse_address = True
+
+    srv = ReusableServer(("127.0.0.1", 0), Handler)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+
+    try:
+        dsh_home = tmp_path / "dsh_home"
+        ws_root = tmp_path / "ws"
+        web_prof = dsh_home / "profiles" / "web"
+        stale_pnpm_dir = web_prof / "node_modules" / ".pnpm" / "dsh-web-demo-app@0.7.0"
+        stale_pnpm_dir.mkdir(parents=True)
+        (stale_pnpm_dir / "stale.js").write_text("readonly-old", encoding="utf-8")
+        ws_root.mkdir()
+        (web_prof / "package.json").write_text(
+            json.dumps(
+                {
+                    "name": "dsh-profile-web",
+                    "dependencies": {
+                        "dsh-web-nav": "file:/opt/dsh-plugins/dsh-web-nav/",
+                        "dsh-web-demo-app": "0.7.0",
+                        "dsh-univer-office": "0.6.2",
+                    },
+                    "dsh": {"profile": {"bundles": ["dsh-web-nav", "dsh-web-demo-app", "dsh-univer-office"]}},
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        (dsh_home / ".market-fulfilled").write_text("dsh-web-demo-app\ndsh-univer-office\n", encoding="utf-8")
+
+        fake_bin = tmp_path / "bin"
+        fake_bin.mkdir()
+        dsh_log = tmp_path / "dsh.log"
+        dsh_shim = fake_bin / "dsh"
+        dsh_shim.write_text(
+            f"""#!/bin/sh
+echo "$*" >> {json.dumps(str(dsh_log))}
+if [ "$1" = "plugin" ] && [ "$4" = "add" ]; then
+  python3 -c '
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p, encoding="utf-8"))
+deps = d.setdefault("dependencies", {{}})
+bundles = d.setdefault("dsh", {{}}).setdefault("profile", {{}}).setdefault("bundles", [])
+for sp in sys.argv[2:]:
+    at = sp.rfind("@")
+    nm, vr = sp[:at], sp[at + 1 :]
+    deps[nm] = vr
+    if nm not in bundles:
+        bundles.append(nm)
+open(p, "w", encoding="utf-8").write(json.dumps(d, indent=2))
+' "$DSH_HOME/profiles/web/package.json" "$6"
+fi
+exit 0
+""",
+            encoding="utf-8",
+        )
+        dsh_shim.chmod(0o755)
+
+        env = {
+            **os.environ,
+            "PATH": f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}",
+            "HOME": str(tmp_path),
+            "DSH_HOME": str(dsh_home),
+            "DSH_WORKSPACE_ROOT": str(ws_root),
+            "DSH_PLATFORM_URL": f"http://127.0.0.1:{port}",
+            "JUPYTERHUB_API_TOKEN": "tok-test",
+            "HTTP_PROXY": "",
+            "HTTPS_PROXY": "",
+            "http_proxy": "",
+            "https_proxy": "",
+            "NO_PROXY": "127.0.0.1,localhost",
+            "no_proxy": "127.0.0.1,localhost",
+        }
+
+        # 1) 存量老卷同版本 0.7.0 但尚无 .market-pkg-digests.json：仅重装含 tarballSha256 的包并清退残留 .pnpm 虚拟存储
+        proc1 = subprocess.run(
+            ["sh", str(REPO_ROOT / "deploy/instance/fulfill-plugins.sh")],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        assert proc1.returncode == 0, proc1.stderr
+        assert not stale_pnpm_dir.exists()
+        assert dsh_log.read_text("utf-8").splitlines() == [
+            "plugin --profile web remove dsh-web-demo-app",
+            "plugin --profile web add -w dsh-web-demo-app@0.7.0",
+        ]
+        digests1 = json.loads((dsh_home / ".market-pkg-digests.json").read_text("utf-8"))
+        assert digests1 == {"dsh-web-demo-app": sha_v1}
+
+        # 2) 摘要未变再次启动：0 次 dsh CLI 调用直接跳过
+        dsh_log.write_text("", encoding="utf-8")
+        proc2 = subprocess.run(
+            ["sh", str(REPO_ROOT / "deploy/instance/fulfill-plugins.sh")],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        assert proc2.returncode == 0, proc2.stderr
+        assert dsh_log.read_text("utf-8").splitlines() == []
+
+        # 3) 同版本 0.7.0 重新发布新制品（sha_v2）：自动卸载旧包重装并更新摘要
+        state["items"][0]["spec"]["tarballSha256"] = sha_v2
+        proc3 = subprocess.run(
+            ["sh", str(REPO_ROOT / "deploy/instance/fulfill-plugins.sh")],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        assert proc3.returncode == 0, proc3.stderr
+        assert dsh_log.read_text("utf-8").splitlines() == [
+            "plugin --profile web remove dsh-web-demo-app",
+            "plugin --profile web add -w dsh-web-demo-app@0.7.0",
+        ]
+        digests3 = json.loads((dsh_home / ".market-pkg-digests.json").read_text("utf-8"))
+        assert digests3 == {"dsh-web-demo-app": sha_v2}
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+

@@ -3745,6 +3745,7 @@ def register_catalog_routes(
             return _err(400, f"解析 cordis.patch.yml 随包预设失败: {exc}")
 
         reg = _registry()
+        tarball_sha256 = hashlib.sha256(frontend_data).hexdigest()
         ok, status_msg = publish_tgz_to_registry(frontend_data, manifest, reg)
         if not ok:
             await _rollback_managed_on_publish_err()
@@ -3777,6 +3778,7 @@ def register_catalog_routes(
             "serviceName",
             "managedService",
             "managedGatewayPrefix",
+            "tarballSha256",
             "mcp",
             "preset",
             "skill_md",
@@ -3787,6 +3789,7 @@ def register_catalog_routes(
             **prev_spec,
             "version": version,
             "registry": reg,
+            "tarballSha256": tarball_sha256,
             **({"appKind": dsh.get("appKind")} if dsh.get("appKind") else {}),
             **({"hasHostService": True} if has_host_service else {}),
             **({"requiresHostBoot": True} if explicit_host_boot is True else {}),

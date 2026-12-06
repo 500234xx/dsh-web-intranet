@@ -559,7 +559,10 @@
 /* 7. Drawer & Modal */
 .q-scrim {
   position: fixed;
-  inset: 0;
+  top: var(--q-top-banner-h, 0px);
+  right: 0;
+  bottom: 0;
+  left: 0;
   background: var(--q-scrim);
   z-index: 1000;
   animation: q-fade var(--q-dur-2) var(--q-ease);
@@ -569,7 +572,7 @@
 }
 .q-drawer {
   position: fixed;
-  top: 8px;
+  top: calc(var(--q-top-banner-h, 0px) + 8px);
   right: 8px;
   bottom: 8px;
   width: var(--q-drawer-m);
@@ -651,7 +654,10 @@
 
 .q-modal-wrap {
   position: fixed;
-  inset: 0;
+  top: var(--q-top-banner-h, 0px);
+  right: 0;
+  bottom: 0;
+  left: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -662,7 +668,7 @@
   position: relative;
   width: 400px;
   max-width: calc(100vw - 32px);
-  max-height: calc(100vh - 48px);
+  max-height: calc(100vh - var(--q-top-banner-h, 0px) - 48px);
   background: var(--q-glass-bg);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);

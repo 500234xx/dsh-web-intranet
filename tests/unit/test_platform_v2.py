@@ -263,6 +263,7 @@ def test_isc_four_level_subtree_acl_and_business_app_upgrade(v2_env, monkeypatch
     ).json()["items"]
     alice_sup = next((x for x in alice_mkt if x["item"] == "dsh-web-supervision"), None)
     assert alice_sup and alice_sup["spec"]["version"] == "0.2.0"
+    assert len(alice_sup["spec"].get("tarballSha256") or "") == 64
     assert all(x["item"] != "dsh-web-supervision" for x in bob_mkt)
 
 

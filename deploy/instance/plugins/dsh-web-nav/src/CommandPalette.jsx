@@ -39,13 +39,25 @@ function recentFilePriorityRank(file) {
   return 1;
 }
 
-function deriveShortSlotKeys(pkgKey) {
+export function deriveShortSlotKeys(pkgKey) {
   if (!pkgKey) return [];
   const raw = String(pkgKey).trim();
-  const unscoped = raw.replace(/^@[^/]+\//, '');
-  const noWeb = unscoped.replace(/^dsh-web-/, '');
-  const noDsh = noWeb.replace(/^dsh-/, '');
-  return [...new Set([raw, unscoped, noWeb, noDsh].filter(Boolean))];
+  if (!raw) return [];
+  const withoutSubpath = raw.replace(/\/.*$/, '');
+  const out = new Set();
+  for (const seed of [raw, withoutSubpath]) {
+    if (!seed) continue;
+    const unscoped = seed.replace(/^@[^/]+\//, '');
+    const noWeb = unscoped.replace(/^dsh-web-/, '');
+    const noDsh = noWeb.replace(/^dsh-/, '');
+    for (const cand of [seed, unscoped, noWeb, noDsh]) {
+      if (!cand) continue;
+      out.add(cand);
+      const strippedSuffix = cand.replace(/-(?:desktop|panel|app|workbench)$/i, '');
+      if (strippedSuffix) out.add(strippedSuffix);
+    }
+  }
+  return [...out];
 }
 
 function activatePanelById(layout, panelId) {
@@ -297,10 +309,12 @@ export function CommandPalette({ slots, layout, shortcuts }) {
       },
     );
 
-    // 2. 已安装业务应用（与左侧栏槽位键同源去重，确保每个业务应用仅出现一次且回车精准打开真实面板）
+    // 2. 已安装业务应用（与左侧栏槽位键及标题同源去重，确保每个业务应用仅出现一次且回车精准打开真实面板）
     const seenPanelIds = new Set(['library', 'dsh-web-library', 'dsh-web-market']);
+    const seenAppTitles = new Set();
     const runtimeApps = Array.isArray(runtimeData?.apps) ? runtimeData.apps : [];
     const runtimeAppByAlias = new Map();
+    const runtimeAppByTitle = new Map();
     for (const app of runtimeApps) {
       const itemKey = String(app?.item || '').trim();
       if (!itemKey) continue;
@@ -308,6 +322,10 @@ export function CommandPalette({ slots, layout, shortcuts }) {
         if (!runtimeAppByAlias.has(alias)) {
           runtimeAppByAlias.set(alias, app);
         }
+      }
+      const normAppTitle = String(app?.title || '').trim().toLowerCase();
+      if (normAppTitle && !runtimeAppByTitle.has(normAppTitle)) {
+        runtimeAppByTitle.set(normAppTitle, app);
       }
     }
 
@@ -318,9 +336,14 @@ export function CommandPalette({ slots, layout, shortcuts }) {
         const pid = String((s.options && s.options.id) || '').trim();
         if (!pid || seenPanelIds.has(pid)) continue;
         seenPanelIds.add(pid);
+        for (const alias of deriveShortSlotKeys(pid)) {
+          seenPanelIds.add(alias);
+        }
+        const rawLabel = String(Slots.resolveSlotLabel(s.options && s.options.label) || pid).trim();
         const matchedApp =
           runtimeAppByAlias.get(pid) ||
           deriveShortSlotKeys(pid).map((k) => runtimeAppByAlias.get(k)).find(Boolean) ||
+          runtimeAppByTitle.get(rawLabel.toLowerCase()) ||
           null;
         if (matchedApp?.item) {
           matchedAppItems.add(String(matchedApp.item));
@@ -328,8 +351,10 @@ export function CommandPalette({ slots, layout, shortcuts }) {
             seenPanelIds.add(alias);
           }
         }
-        const rawLabel = String(Slots.resolveSlotLabel(s.options && s.options.label) || pid).trim();
-        const label = rawLabel === '审计' ? '数字化审计' : rawLabel;
+        const label = String(matchedApp?.title || rawLabel).trim();
+        const normLabel = label.toLowerCase();
+        if (normLabel && seenAppTitles.has(normLabel)) continue;
+        if (normLabel) seenAppTitles.add(normLabel);
         const desc = String(matchedApp?.description || '进入已授权挂载的独立业务工作台').trim();
         entries.push({
           id: `app:${pid}`,
@@ -337,7 +362,7 @@ export function CommandPalette({ slots, layout, shortcuts }) {
           icon: 'grid',
           title: label,
           subtitle: desc,
-          keywords: `${label} ${pid} ${matchedApp?.item || ''} 业务应用 督办 审计 app`,
+          keywords: `${label} ${pid} ${matchedApp?.item || ''} ${desc} 业务应用 工作台 app`,
           run: () => activatePanelById(layout, pid),
         });
       }
@@ -350,16 +375,18 @@ export function CommandPalette({ slots, layout, shortcuts }) {
       if (!itemKey || matchedAppItems.has(itemKey) || seenPanelIds.has(itemKey)) continue;
       const aliases = deriveShortSlotKeys(itemKey);
       if (aliases.some((a) => seenPanelIds.has(a))) continue;
+      const title = String(app.title || itemKey).trim();
+      const normTitle = title.toLowerCase();
+      if (normTitle && seenAppTitles.has(normTitle)) continue;
       for (const a of aliases) seenPanelIds.add(a);
-      const rawTitle = String(app.title || itemKey).trim();
-      const title = rawTitle === '项目审计专员' || rawTitle === '审计' ? '数字化审计' : rawTitle;
+      if (normTitle) seenAppTitles.add(normTitle);
       entries.push({
         id: `app-rt:${itemKey}`,
         group: '已安装业务应用',
         icon: 'grid',
         title,
         subtitle: String(app.description || '打开已授权业务应用面板'),
-        keywords: `${title} ${itemKey} 业务应用 督办 审计`,
+        keywords: `${title} ${itemKey} ${app.description || ''} 业务应用 工作台 app`,
         run: () => activatePanelById(layout, itemKey),
       });
     }
